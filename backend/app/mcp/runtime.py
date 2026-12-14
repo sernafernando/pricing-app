@@ -36,6 +36,7 @@ from app.core.config import settings
 from app.core.database import get_db
 from app.core.rate_limit import limiter
 from app.mcp import lectura, store, tools
+from app.mcp import mail
 from app.mcp.write import tools as write_tools
 from app.mcp.write.context import ORIGEN_MCP, WriteContext, WriteError
 from app.models.mcp_oauth import McpConnection, McpToolCall
@@ -79,7 +80,12 @@ class McpRuntime:
         base = base.rstrip("/")
         try:
             openapi = self._app_getter().openapi()
-            catalog = {**tools.build_catalog(openapi), **write_tools.build_catalog(openapi), **lectura.build(openapi)}
+            catalog = {
+                **tools.build_catalog(openapi),
+                **write_tools.build_catalog(openapi),
+                **lectura.build(openapi),
+                **mail.build(openapi),
+            }
         except Exception:  # noqa: BLE001 - a broken catalog must not take the app down; MCP stays off (404)
             logger.exception("MCP disabled: the tool catalog could not be built")
             yield

@@ -12,6 +12,16 @@ like a chat's close): origen 'mail' with `mail_mensaje_id`, one row per mail ite
 `no_correspondia`.
 """
 
+from typing import Sequence, Union
+
+import sqlalchemy as sa
+from alembic import op
+
+revision: str = "20270136_mail_envios"
+down_revision: Union[str, None] = "20270135_mail_mensajes"
+branch_labels: Union[str, Sequence[str], None] = None
+depends_on: Union[str, Sequence[str], None] = None
+
 ORIGEN_ANTES = (
     "(origen = 'llamada' AND anura_llamada_id IS NOT NULL AND whatsapp_chat_id IS NULL) OR "
     "(origen = 'whatsapp' AND whatsapp_chat_id IS NOT NULL AND anura_llamada_id IS NULL)"
@@ -23,16 +33,6 @@ ORIGEN_AHORA = (
 )
 CIERRE_ANTES = "tipo NOT IN ('no_correspondia', 'contactado_mail') OR origen = 'whatsapp'"
 CIERRE_AHORA = "tipo NOT IN ('no_correspondia', 'contactado_mail') OR origen IN ('whatsapp', 'mail')"
-
-from typing import Sequence, Union
-
-import sqlalchemy as sa
-from alembic import op
-
-revision: str = "20270136_mail_envios"
-down_revision: Union[str, None] = "20270135_mail_mensajes"
-branch_labels: Union[str, Sequence[str], None] = None
-depends_on: Union[str, Sequence[str], None] = None
 
 
 def upgrade() -> None:

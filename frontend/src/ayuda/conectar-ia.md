@@ -18,7 +18,7 @@ Se pueden conectar:
 
 En todos los casos:
 
-- Para quien solo tiene el permiso **mcp.conectar**, todo es de **solo lectura**: la IA no puede cambiar precios, publicaciones ni ningún otro dato. Para modificar hace falta además **mcp.escribir** (ver más abajo).
+- Para quien solo tiene el permiso **mcp.conectar**, todo es de **solo lectura**: la IA no puede cambiar precios, publicaciones ni ningún otro dato (la excepción es el mail: ver **Mail** más abajo). Para modificar hace falta además **mcp.escribir** (ver más abajo).
 - Trabaja **con tus mismos permisos**: ve lo mismo que ves vos en la aplicación, ni más ni menos. Si no podés ver costos o ganancias, la IA tampoco.
 - Puede consultar publicaciones de Mercado Libre, métricas de Mercado Libre, ventas de Mercado Libre y por fuera, la auditoría de stock, y productos con sus precios.
 - Otras pantallas de Pricing se van sumando de a una. Para esas, la IA primero pide la lista de consultas disponibles y después hace la que necesita. En esa lista solo aparecen las consultas de las pantallas que vos podés abrir: si no tenés el permiso de una pantalla, la IA tampoco la puede consultar.
@@ -121,6 +121,12 @@ Siempre con estas reglas:
 - **Banda de markup (C1)**: si la publicación tiene la banda C1 activa en los criterios de aplicación de Promociones, el markup después del cambio tiene que quedar dentro de esa banda; si no, la fila queda bloqueada como *fuera de banda*. Para cambios de precio de un producto vale la banda más estrecha de sus publicaciones activas. Si los criterios no se pueden leer, la fila se bloquea.
 - **Tus permisos**: la IA solo puede hacer lo que podés hacer vos en la aplicación.
 - **Deshacer**: cada cambio queda en **Gestión → Acciones IA**, con quién lo pidió, desde qué aplicación, el antes y el después y el motivo. Desde ahí se deshace con **Deshacer** (una acción) o **Deshacer plan** (toda la orden).
+
+## Mail
+
+Si tenés el permiso **Ver mail** (mail.ver), la IA lee los buzones que tenés asignados, y solo esos: busca mails, los abre (cada lectura queda en la auditoría) y ve tus borradores. También puede **guardar un borrador**: aparece en **CRM → Mail → Borradores** marcado **IA**, para que lo revises y lo envíes vos.
+
+Con el permiso **Enviar mail** (mail.escribir), la IA además puede **enviar**, desde tus buzones y con hasta 10 destinatarios por campo. No hace falta **mcp.escribir**. Cada envío queda en la auditoría como hecho desde la IA.
 
 ## Mensajes que pueden aparecer
 

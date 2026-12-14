@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { ArrowLeft, FileText, Inbox, Link2, Paperclip, PenLine, Reply, Search, Send } from 'lucide-react';
 import api from '../services/api';
@@ -29,6 +29,8 @@ export default function MailBandeja() {
   const puedeEscribir = tienePermiso('mail.escribir');
   const [redactando, setRedactando] = useState(null); // the composer's initial values
   const [borradores, setBorradores] = useState(null); // my drafts, when that list is open
+  const cierre = useRef(null); // the composer's close after a send
+  useEffect(() => () => clearTimeout(cierre.current), []);
   const [buzones, setBuzones] = useState([]);
   const [filtros, setFiltros] = useState({ buzon_id: '', carpeta: '', q: '', vinculo: '' });
   const [searchParams] = useSearchParams();
@@ -210,7 +212,7 @@ export default function MailBandeja() {
           onEnviado={(data) => {
             setBorradores(null);
             // Stay open while it offers to mark the customer's unanswered WhatsApp chats.
-            if (!data.whatsapp_sin_responder?.length) setTimeout(() => setRedactando(null), 1500);
+            if (!data.whatsapp_sin_responder?.length) cierre.current = setTimeout(() => setRedactando(null), 1500);
           }}
         />
       )}

@@ -1,0 +1,96 @@
+"""Mail E7 (handoffs/mail-imap-plan.md §2): the user's MCP drafts and sends from their own mailboxes.
+
+Both tools call the app's endpoints as the connected user (`loopback.send_write`, allowlisted), so the mailbox
+scoping, the 10-recipient cap and the permissions are the screen's: `mail_borrador` needs mail.ver, `mail_enviar`
+mail.escribir (owner: "cuando esté activado el permiso de escribir, eso quedaría habilitado"), not the MCP's pricing
+write scope. Everything is marked origen 'mcp' and audited.
+Reads are lectura entries (`crm_mail_*`).
+"""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+from app.mcp import loopback
+from app.mcp.tools import BuiltTool, ToolCallError, ToolSpec, build_tool
+
+_REDACCION: dict[str, Any] = {
+    "buzon_id": {"type": "integer", "description": "One of your mailboxes (crm_mail_mis_buzones)."},
+    "para": {"type": "array", "items": {"type": "string"}, "maxItems": 10, "description": "1 to 10 addresses."},
+    "cc": {"type": "array", "items": {"type": "string"}, "maxItems": 10},
+    "asunto": {"type": "string", "maxLength": 500},
+    "cuerpo": {"type": "string", "maxLength": 200000, "description": "Plain text."},
+    "en_respuesta_a": {"type": "integer", "description": "The mail id it answers (keeps the thread)."},
+}
+
+
+def _redaccion(args: dict[str, Any]) -> dict[str, Any]:
+    if not args.get("buzon_id") or not args.get("para"):
+        raise ToolCallError("Faltan buzon_id y al menos un destinatario en para")
+    cuerpo = {
+        "buzon_id": args["buzon_id"],
+        "para": list(args["para"]),
+        "cc": list(args.get("cc") or []),
+        "asunto": args.get("asunto", ""),
+        "cuerpo": args.get("cuerpo", ""),
+    }
+    if args.get("en_respuesta_a"):
+        cuerpo["en_respuesta_a"] = args["en_respuesta_a"]
+    return {**cuerpo, "origen": "mcp"}
+
+
+async def _post(path: str, cuerpo: dict[str, Any], username: str) -> Any:
+    status, contenido = await loopback.send_write("POST", path, {}, cuerpo, loopback.identity_headers(username))
+    try:
+        datos = json.loads(contenido or b"null")
+    except ValueError:
+        datos = None
+    if 200 <= status < 300:
+        return datos
+    mensaje = None
+    if isinstance(datos, dict):
+        mensaje = (datos.get("error") or {}).get("message") or datos.get("detail")
+    if not isinstance(mensaje, str):
+        mensaje = f"La app respondió {status}"
+    raise ToolCallError(mensaje, status="denied" if status in (401, 403) else "error")
+
+
+async def borrador(tool: Any, args: dict[str, Any], username: str) -> Any:
+    return await _post("/api/mail/borradores", _redaccion(args), username)
+
+
+async def enviar(tool: Any, args: dict[str, Any], username: str) -> Any:
+    if args.get("borrador_id"):
+        cuerpo = {"borrador_id": args["borrador_id"], "origen": "mcp"}
+    else:
+        cuerpo = _redaccion(args)
+    return await _post("/api/mail/enviar", cuerpo, username)
+
+
+# Built on the mailbox list (no parameters of its own); the runner answers instead of a GET.
+SPECS: tuple[ToolSpec, ...] = (
+    ToolSpec(
+        "mail_borrador",
+        "/api/mail/mis-buzones",
+        "Mail: guardar un borrador",
+        "Save a mail draft in one of your mailboxes (it shows in CRM → Mail → Borradores, marked IA, for you to "
+        "review and send). Needs mail.ver.",
+        extra_properties=_REDACCION,
+        runner=borrador,
+    ),
+    ToolSpec(
+        "mail_enviar",
+        "/api/mail/mis-buzones",
+        "Mail: enviar",
+        "Send a mail from one of your mailboxes now, or one of your drafts by borrador_id. At most 10 recipients per "
+        "field, no mass mail. Needs mail.escribir.",
+        extra_properties={**_REDACCION, "borrador_id": {"type": "integer", "description": "Send this draft."}},
+        runner=enviar,
+    ),
+)
+NAMES = frozenset(s.name for s in SPECS)
+
+
+def build(openapi: dict[str, Any]) -> dict[str, BuiltTool]:
+    return {spec.name: build_tool(openapi, spec) for spec in SPECS}

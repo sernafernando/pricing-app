@@ -49,6 +49,7 @@ class Redaccion(BaseModel):
     asunto: Asunto = ""
     cuerpo: Cuerpo = ""
     en_respuesta_a: Optional[int] = None
+    origen: Literal["ui", "mcp"] = "ui"  # "mcp": the user's AI assistant (shown as IA in Borradores)
 
 
 class Envio(BaseModel):
@@ -63,6 +64,7 @@ class Envio(BaseModel):
     asunto: Asunto = ""
     cuerpo: Cuerpo = ""
     en_respuesta_a: Optional[int] = None
+    origen: Literal["ui", "mcp"] = "ui"
 
 
 class BorradorCambio(BaseModel):
@@ -179,7 +181,7 @@ def enviar(pedido: Envio, db: Session = Depends(get_db), usuario: Usuario = Depe
     borrador_id = borrador.id if borrador is not None else None
     cliente_original = original.cliente_cust_id if original is not None else None
     resultado = enviar_ahora(
-        db, usuario, buzon, para=para, cc=cc, asunto=asunto, cuerpo=cuerpo, original=original, origen="ui"
+        db, usuario, buzon, para=para, cc=cc, asunto=asunto, cuerpo=cuerpo, original=original, origen=pedido.origen
     )
     if borrador_id is not None:
         db.query(MailBorrador).filter(MailBorrador.id == borrador_id).delete()
@@ -222,7 +224,7 @@ def crear_borrador(
         cc=[str(c) for c in pedido.cc],
         asunto=pedido.asunto,
         cuerpo=pedido.cuerpo,
-        origen="ui",
+        origen=pedido.origen,
     )
     db.add(b)
     db.commit()
