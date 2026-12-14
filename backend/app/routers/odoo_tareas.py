@@ -2,7 +2,8 @@
 
 Every call goes to Odoo AS the logged-in person, with his own key: `get_odoo_cliente` builds the client from the
 session user only, and no request parameter can name whose key is used. Odoo's own rights and record rules decide
-what he sees and may do. All endpoints need `odoo.calendario_tareas`.
+what he sees and may do. All endpoints need `odoo.calendario_tareas`; project administration (`/equipos`, creating
+or editing a project, its stages) also needs `odoo.proyectos`.
 
 `cust_id` / `ref` map to `pricing_cust_id` / `pricing_ref`, fields of the Odoo module `pricing_bridge_links` (§8.2)
 that may not be installed yet: they are sent to Odoo only when the request uses them. Deadlines are ISO with a
@@ -22,21 +23,105 @@ from app.models.usuario import Usuario
 
 # Shared with the calendar proxy; they will move to a shared Odoo router module.
 from app.routers.odoo_calendario import _errores_odoo, get_odoo_cliente
-from app.schemas.odoo_tareas import ProyectoOut, TableroOut, TareaCrear, TareaEditar, TareaMover, TareaOut
+from app.schemas.odoo_tareas import (
+    ProyectoCrear,
+    ProyectoDetalle,
+    ProyectoEditar,
+    ProyectoEquipo,
+    ProyectoEtapas,
+    ProyectoOut,
+    TableroOut,
+    TareaCrear,
+    TareaEditar,
+    TareaEtapaOut,
+    TareaMover,
+    TareaOut,
+)
 from app.services.odoo import tareas as servicio
 from app.services.odoo.credenciales import OdooCliente
+from app.services.odoo.sync import PERMISO_PROYECTOS
 from app.services.permisos_service import verificar_permiso
 
 router = APIRouter(prefix="/odoo/tareas", tags=["odoo-tareas"])
 
 PERMISO_CLIENTES = "clientes.ver"
 VINCULO_CLIENTE = {"cust_id", "ref"}
+SIN_PERMISO_PROYECTOS = f"Necesitás el permiso {PERMISO_PROYECTOS}."
 
 
 def _exigir_clientes(db: Session, usuario: Usuario) -> None:
     """A customer link (`cust_id` / `ref`) is the customer file's data: reading or writing it needs `clientes.ver`."""
     if not verificar_permiso(db, usuario, PERMISO_CLIENTES):
         raise HTTPException(status.HTTP_403_FORBIDDEN, f"Permiso requerido: {PERMISO_CLIENTES}")
+
+
+def get_cliente_proyectos(
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+    cliente: OdooCliente = Depends(get_odoo_cliente),
+) -> OdooCliente:
+    """The person's own Odoo client, for project administration: also needs `odoo.proyectos` (checked before any
+    Odoo call). His twin holds Odoo's project manager group for as long as he has the permission."""
+    if not verificar_permiso(db, current_user, PERMISO_PROYECTOS):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, SIN_PERMISO_PROYECTOS)
+    return cliente
+
+
+@router.get("/equipos", response_model=List[ProyectoEquipo])
+def equipos(
+    db: Session = Depends(get_db),
+    cliente: OdooCliente = Depends(get_cliente_proyectos),
+) -> List[ProyectoEquipo]:
+    """Pricing teams as a member picker shortcut: each with its members that have an Odoo user."""
+    return servicio.equipos(db)
+
+
+@router.post("/proyectos", response_model=ProyectoDetalle, status_code=status.HTTP_201_CREATED)
+def crear_proyecto(
+    datos: ProyectoCrear,
+    db: Session = Depends(get_db),
+    cliente: OdooCliente = Depends(get_cliente_proyectos),
+) -> ProyectoDetalle:
+    """Creates a project only its followers see, with the stages Pendiente / En curso / Hecho. `miembros` are Pricing
+    usuario_ids (any without an Odoo user answers 422); the creator always follows it."""
+    with _errores_odoo():
+        return servicio.crear_proyecto(db, cliente, datos)
+
+
+@router.get("/proyectos/{proyecto_id}", response_model=ProyectoDetalle)
+def detalle_proyecto(
+    proyecto_id: int = Path(..., ge=1),
+    db: Session = Depends(get_db),
+    cliente: OdooCliente = Depends(get_cliente_proyectos),
+) -> ProyectoDetalle:
+    """The project's name, who follows it (Pricing users, or Odoo's name for anyone else) and its stages in order."""
+    with _errores_odoo():
+        return servicio.detalle_proyecto(db, cliente, proyecto_id)
+
+
+@router.patch("/proyectos/{proyecto_id}", response_model=ProyectoDetalle)
+def editar_proyecto(
+    datos: ProyectoEditar,
+    proyecto_id: int = Path(..., ge=1),
+    db: Session = Depends(get_db),
+    cliente: OdooCliente = Depends(get_cliente_proyectos),
+) -> ProyectoDetalle:
+    """Renames the project and/or replaces its followers that are Pricing users with `miembros`. Followers without a
+    Pricing user stay, and so does the person himself."""
+    with _errores_odoo():
+        return servicio.editar_proyecto(db, cliente, proyecto_id, datos)
+
+
+@router.put("/proyectos/{proyecto_id}/etapas", response_model=List[TareaEtapaOut])
+def ordenar_etapas(
+    datos: ProyectoEtapas,
+    proyecto_id: int = Path(..., ge=1),
+    cliente: OdooCliente = Depends(get_cliente_proyectos),
+) -> List[TareaEtapaOut]:
+    """Renames, adds (`id` null) and reorders the project's stages. Every current stage must be in the list: stages
+    are not deleted from Pricing (422)."""
+    with _errores_odoo():
+        return servicio.ordenar_etapas(cliente, proyecto_id, datos)
 
 
 @router.get("/proyectos", response_model=List[ProyectoOut])

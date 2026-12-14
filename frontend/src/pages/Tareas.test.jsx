@@ -11,9 +11,10 @@ import { MemoryRouter } from 'react-router-dom';
 import api from '../services/api';
 import Tareas from './Tareas';
 
-vi.mock('../services/api', () => ({ default: { get: vi.fn(), post: vi.fn(), patch: vi.fn() } }));
+vi.mock('../services/api', () => ({ default: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), put: vi.fn() } }));
+const permisos = vi.hoisted(() => ({ codigos: new Set() }));
 vi.mock('../contexts/PermisosContext', () => ({
-  usePermisos: () => ({ tienePermiso: (code) => code === 'odoo.calendario_tareas' }),
+  usePermisos: () => ({ tienePermiso: (code) => permisos.codigos.has(code) }),
 }));
 const dnd = vi.hoisted(() => ({ onDragEnd: null }));
 vi.mock('@dnd-kit/core', async (importOriginal) => {
@@ -104,8 +105,11 @@ beforeEach(() => {
   vi.clearAllMocks();
   dnd.onDragEnd = null;
   tablero = [LLAMAR, COTIZAR, ENVIAR];
+  permisos.codigos = new Set(['odoo.calendario_tareas']);
   respuestas();
 });
+
+const administra = () => permisos.codigos.add('odoo.proyectos');
 
 describe('Tareas: board', () => {
   it('shows the first project with its columns in order and each card in its column', async () => {
@@ -215,13 +219,89 @@ describe('Tareas: board', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Odoo no responde. Probá en un rato.');
   });
 
-  it('says so when there is no project', async () => {
+  it('with no project, tells who cannot create them to ask to be added, and offers no task nor project', async () => {
     api.get.mockImplementation((url) =>
       url === '/odoo/tareas/proyectos' ? Promise.resolve({ data: [] }) : Promise.reject(new Error(url)),
     );
     renderTareas();
 
-    expect(await screen.findByText('No hay proyectos activos en Odoo.')).toBeInTheDocument();
+    expect(await screen.findByText('No tenés proyectos: pedile a quien administra proyectos que te sume')).toBeInTheDocument();
+    expect(screen.queryByText('No hay proyectos activos en Odoo.')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Nueva tarea' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Nuevo proyecto' })).not.toBeInTheDocument();
+  });
+
+  it('with no project, who manages projects is invited to create the first one', async () => {
+    administra();
+    api.get.mockImplementation((url) =>
+      url === '/odoo/tareas/proyectos' ? Promise.resolve({ data: [] }) : Promise.reject(new Error(url)),
+    );
+    renderTareas();
+
+    expect(await screen.findByText('Todavía no hay proyectos: creá el primero con «Nuevo proyecto».')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Nuevo proyecto' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Nueva tarea' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Editar proyecto' })).not.toBeInTheDocument();
+  });
+});
+
+describe('Tareas: projects', () => {
+  it('without odoo.proyectos there is no button to create or edit projects', async () => {
+    renderTareas();
+    await screen.findByText('Llamar a Quiroga');
+
+    expect(screen.getByRole('button', { name: 'Nueva tarea' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Nuevo proyecto' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Editar proyecto' })).not.toBeInTheDocument();
+  });
+
+  it('with odoo.proyectos both buttons appear, and "Editar proyecto" opens the selected one', async () => {
+    administra();
+    const user = userEvent.setup();
+    renderTareas();
+    await screen.findByText('Llamar a Quiroga');
+    api.get.mockImplementation((url) => {
+      if (url === '/odoo/tareas/proyectos/7')
+        return Promise.resolve({ data: { id: 7, nombre: 'Ventas mayoristas', miembros: [], etapas: ETAPAS } });
+      if (url === '/odoo/tareas/equipos') return Promise.resolve({ data: [] });
+      if (url === '/odoo/personas') return Promise.resolve({ data: PERSONAS });
+      return Promise.reject(new Error(`unexpected GET ${url}`));
+    });
+
+    expect(screen.getByRole('button', { name: 'Nuevo proyecto' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Editar proyecto' }));
+
+    const modal = await dialogo('Editar proyecto');
+    expect(await within(modal).findByDisplayValue('Ventas mayoristas')).toBeInTheDocument();
+    expect(api.get).toHaveBeenCalledWith('/odoo/tareas/proyectos/7');
+  });
+
+  it('creating the first project reloads the list and opens its board', async () => {
+    administra();
+    const user = userEvent.setup();
+    let lista = [];
+    api.get.mockImplementation((url) => {
+      if (url === '/odoo/tareas/proyectos') return Promise.resolve({ data: lista });
+      if (url === '/odoo/personas') return Promise.resolve({ data: PERSONAS });
+      if (url === '/odoo/tareas/equipos') return Promise.resolve({ data: [] });
+      if (url === '/odoo/tareas/proyectos/21/tablero') return Promise.resolve({ data: { etapas: ETAPAS, tareas: [] } });
+      return Promise.reject(new Error(`unexpected GET ${url}`));
+    });
+    renderTareas();
+    await user.click(await screen.findByRole('button', { name: 'Nuevo proyecto' }));
+    const modal = await dialogo('Nuevo proyecto');
+    api.post.mockImplementation(() => {
+      lista = [{ id: 21, nombre: 'Compras', mis_abiertas: 0 }];
+      return Promise.resolve({ data: { id: 21, nombre: 'Compras', miembros: [], etapas: [] } });
+    });
+
+    await user.type(within(modal).getByLabelText('Nombre'), 'Compras');
+    await user.click(within(modal).getByRole('button', { name: 'Crear' }));
+
+    await waitFor(sinDialogo);
+    expect(api.post).toHaveBeenCalledWith('/odoo/tareas/proyectos', { nombre: 'Compras', miembros: [] });
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith('/odoo/tareas/proyectos/21/tablero', { params: {} }));
+    expect(screen.getByLabelText('Proyecto')).toHaveValue('21');
   });
 });
 

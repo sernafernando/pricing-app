@@ -16,6 +16,7 @@ from app.models.rol import Rol
 from app.models.usuario import Usuario
 from app.services.odoo import rpc
 from app.services.odoo.credenciales import PERMISO_USAR, guardar_credencial
+from app.services.odoo.sync import PERMISO_PROYECTOS
 from app.services.permisos_service import PermisosService
 from tests.services.odoo.test_odoo_p2_sync import CLAVE_FERNET, nuevo_usuario
 
@@ -166,6 +167,35 @@ class TestPermisos:
         assert r.status_code == 200, r.text
         assert _encolados(db) == set()
 
+    def test_granting_odoo_proyectos_by_override_enqueues_a_sync(
+        self, client, db, admin, admin_auth_headers, con_odoo, rol_admin, grant_permiso
+    ):
+        grant_permiso(rol_admin, PERMISO_PROYECTOS)  # creates the permission; VENTAS does not hold it
+
+        r = client.post(
+            "/api/permisos/override",
+            json={"usuario_id": con_odoo.id, "permiso_codigo": PERMISO_PROYECTOS, "concedido": True},
+            headers=admin_auth_headers,
+        )
+
+        assert r.status_code == 200, r.text
+        assert r.json()["success"] is True and r.json()["concedido"] is True
+        assert not _clave_borrada(db, con_odoo.id)  # still holds odoo.calendario_tareas: only a re-sync
+        assert _encolados(db) == {con_odoo.id}
+
+    def test_deleting_the_odoo_proyectos_override_enqueues_a_sync(
+        self, client, db, admin, admin_auth_headers, con_odoo, rol_admin, grant_permiso
+    ):
+        grant_permiso(rol_admin, PERMISO_PROYECTOS)
+        PermisosService(db).agregar_override(con_odoo.id, PERMISO_PROYECTOS, True, otorgado_por_id=admin.id)
+        db.commit()
+
+        r = client.delete(f"/api/permisos/override/{con_odoo.id}/{PERMISO_PROYECTOS}", headers=admin_auth_headers)
+
+        assert r.status_code == 200 and r.json()["success"] is True
+        assert not _clave_borrada(db, con_odoo.id)
+        assert _encolados(db) == {con_odoo.id}
+
     def test_deleting_the_odoo_grant_override_erases_the_key(
         self, client, db, admin, admin_auth_headers, rol_ventas, rol_admin, grant_permiso
     ):
@@ -201,6 +231,30 @@ class TestRoles:
 
         assert r.status_code == 200 and r.json()["permisos_asignados"] == 1
         assert _encolados(db) == set()
+
+    def test_adding_and_removing_odoo_proyectos_on_a_role_reaches_its_users(
+        self, client, db, admin, admin_auth_headers, con_odoo, rol_ventas, rol_admin, grant_permiso
+    ):
+        grant_permiso(rol_admin, PERMISO_PROYECTOS)  # creates the permission
+        db.commit()
+
+        r = client.put(
+            f"/api/roles/{rol_ventas.id}/permisos",
+            json={"permisos": [PERMISO_USAR, PERMISO_PROYECTOS]},
+            headers=admin_auth_headers,
+        )
+        assert r.status_code == 200 and r.json()["permisos_asignados"] == 2
+        assert _encolados(db) == {con_odoo.id}
+
+        db.query(OdooSyncPendiente).delete()
+        db.commit()
+        r = client.put(
+            f"/api/roles/{rol_ventas.id}/permisos", json={"permisos": [PERMISO_USAR]}, headers=admin_auth_headers
+        )
+
+        assert r.status_code == 200 and r.json()["permisos_asignados"] == 1
+        assert not _clave_borrada(db, con_odoo.id)
+        assert _encolados(db) == {con_odoo.id}
 
 
 class TestAltas:

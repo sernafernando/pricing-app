@@ -23,6 +23,21 @@ export const odooTareasAPI = {
    */
   tarea: async (id) => (await api.get(`${TAREAS}/${id}`)).data,
 
+  /** Pricing teams, as a shortcut to pick project members (needs odoo.proyectos): `[{id, nombre, usuario_ids}]`. */
+  equipos: async () => (await api.get(`${TAREAS}/equipos`)).data,
+
+  /** One project to edit (needs odoo.proyectos): `{id, nombre, miembros: [{usuario_id, nombre}], etapas}`. */
+  proyecto: async (id) => (await api.get(`${TAREAS}/proyectos/${id}`)).data,
+
+  /** A new project `{nombre, miembros: [usuario_id]}` (needs odoo.proyectos); answers the project. */
+  crearProyecto: async (proyecto) => (await api.post(`${TAREAS}/proyectos`, proyecto)).data,
+
+  /** Writes only the fields given (`{nombre?, miembros?}`); answers the project. */
+  editarProyecto: async (id, cambios) => (await api.patch(`${TAREAS}/proyectos/${id}`, cambios)).data,
+
+  /** A project's stages in their new order, `[{id | null, nombre}]` (null = a new stage); answers the stages. */
+  guardarEtapas: async (id, etapas) => (await api.put(`${TAREAS}/proyectos/${id}/etapas`, { etapas })).data,
+
   /** Pricing users with an Odoo twin, to assign: `[{usuario_id, nombre}]`. */
   personas: async () => (await api.get('/odoo/personas')).data,
 
