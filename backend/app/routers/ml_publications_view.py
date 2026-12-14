@@ -2145,6 +2145,7 @@ def _read_stock_audit(
     level: Optional[StockAuditLevel] = None,
     page: Optional[slice] = None,
     canal: str = stock_audit.CANAL_ML,
+    ocultar_sin_stock: bool = False,
 ) -> _StockAuditRead:
     """The stock audit for `user` (the view and its export share it): the order checked against what the caller may
     see (422 unknown, 403 a sales or margin order without its permission), every row built, narrowed to the drilled
@@ -2182,7 +2183,7 @@ def _read_stock_audit(
         listing.bound(db)
         f = _in_pm_scope(listing.resolve_pm_pairs(db, f), user, auth_db)
         rate = stock_audit.read_rate(db)
-        audit = stock_audit.build(db, f, rate)
+        audit = stock_audit.build(db, f, rate, ocultar_sin_stock=ocultar_sin_stock)
         stock_audit.add_groups(db, audit)
         if level.grupo_marca or level.grupo_categoria:
             audit = stock_audit.restrict(audit, level.grupo_marca, level.grupo_categoria)
@@ -2308,6 +2309,9 @@ def get_stock_audit(
     offset: int = Query(0, ge=0),
     level: StockAuditLevel = Depends(stock_audit_level),
     canal: str = Depends(stock_audit_canal),
+    ocultar_sin_stock: bool = Query(
+        False, description="hide the rows whose stock (ERP + Full) is 0 (metricas-auditoria S6); off by default"
+    ),
     db: Session = Depends(get_view_db),
     auth_db: Session = Depends(get_db),  # the Métricas permissions (see `get_items`)
 ) -> dict[str, Any]:
@@ -2315,7 +2319,18 @@ def get_stock_audit(
     its variants under it, what its ERP and Full stock is worth at cost in USD and ARS (the day's BNA rate), and the
     KPI strip over every row (`stock_audit`). `nivel` groups the rows by brand or category (S1-S2), `grupo_*`
     narrows them to one group (rows, total and KPIs)."""
-    read = _read_stock_audit(user, f, orden, dir, db, auth_db, level, page=slice(offset, offset + limit), canal=canal)
+    read = _read_stock_audit(
+        user,
+        f,
+        orden,
+        dir,
+        db,
+        auth_db,
+        level,
+        page=slice(offset, offset + limit),
+        canal=canal,
+        ocultar_sin_stock=ocultar_sin_stock,
+    )
     drilled = (
         {"grupo_nombres": stock_audit.drill_names(read.audit, level.grupo_marca, level.grupo_categoria)}
         if level.grupo_marca or level.grupo_categoria
@@ -2360,13 +2375,16 @@ def export_stock_audit(
     dir: str = Query("desc", pattern="^(asc|desc)$"),
     level: StockAuditLevel = Depends(stock_audit_level),
     canal: str = Depends(stock_audit_canal),
+    ocultar_sin_stock: bool = Query(
+        False, description="hide the rows whose stock (ERP + Full) is 0 (metricas-auditoria S6); off by default"
+    ),
     db: Session = Depends(get_view_db),
     auth_db: Session = Depends(get_db),
 ) -> Response:
     """The Auditoría de stock as an Excel workbook (L7): EVERY row of the view (not the page) in its order, with the
     same filters and permissions, each base product followed by its variants and packs (`export.stock_audit_lines`).
     The audit is built in memory as the view builds it, so the file is one response, not a stream."""
-    read = _read_stock_audit(user, f, orden, dir, db, auth_db, level, canal=canal)
+    read = _read_stock_audit(user, f, orden, dir, db, auth_db, level, canal=canal, ocultar_sin_stock=ocultar_sin_stock)
     rows = [_stock_audit_out(read, r, orden, dir) for r in read.ordered]
     if read.nivel != stock_audit.PRODUCTO:
         _attach_group_products(read, rows, orden, dir)

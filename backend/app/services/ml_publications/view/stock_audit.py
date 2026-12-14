@@ -670,22 +670,30 @@ class Audit:
     costos: dict[int, lote.Costo] = field(default_factory=dict)
 
 
-def build(db: Session, f: PublicationFilter, rate: Rate) -> Audit:
-    """Every base row with stock under the filter (module docstring)."""
+def build(db: Session, f: PublicationFilter, rate: Rate, *, ocultar_sin_stock: bool = False) -> Audit:
+    """Every base row the filter reaches through its publications, plus the products with stock and no publication
+    (module docstring); `ocultar_sin_stock` (metricas-auditoria S6) drops the rows whose ERP + Full is 0."""
     pairs = _pairs(db, f)
     stock_only: list[int] = []
     if publication_filter_in(f) is None:
         stock_only = [
             item for (item,) in db.execute(product_select(replace(f, sin_mla=True), T.p.item_id).where(T.p.stock > 0))
         ]
-    return _assemble(db, pairs, stock_only, rate)
+    return _assemble(db, pairs, stock_only, rate, ocultar_sin_stock=ocultar_sin_stock)
 
 
 def _assemble(
-    db: Session, pairs: list[tuple[str, int]], stock_only: list[int], rate: Rate, *, valued: bool = True
+    db: Session,
+    pairs: list[tuple[str, int]],
+    stock_only: list[int],
+    rate: Rate,
+    *,
+    valued: bool = True,
+    ocultar_sin_stock: bool = False,
 ) -> Audit:
     """The base rows of these (MLA, product) pairs and stock-only products, with their stock (S3-S6); `valued`
-    False skips the cost read (the whole products of `_whole_products` give units only)."""
+    False skips the cost read (the whole products of `_whole_products` give units only); `ocultar_sin_stock` keeps
+    only the rows with ERP + Full above 0."""
     components = _bom(db)
     linked = {product for _, product in pairs} | set(stock_only)
     combo_ids = [p for p in linked if p in components]
@@ -762,8 +770,8 @@ def _assemble(
             v.full_unidades_base = int(units * v.cantidad)
             r.full.add_part(v.full_unidades_base, usd, ars, sin_costo=v.product.costo_si is None)
 
-    with_stock = [r for r in rows.values() if r.erp.unidades > 0 or r.full.unidades > 0]
-    return Audit(with_stock, rate, _active(db, {m for r in with_stock for m in r.publications}), costos)
+    listed = [r for r in rows.values() if not ocultar_sin_stock or r.erp.unidades > 0 or r.full.unidades > 0]
+    return Audit(listed, rate, _active(db, {m for r in listed for m in r.publications}), costos)
 
 
 def summed_from_rows(db: Session, members: list[tuple[str, str, Decimal]], sell_in_out: bool) -> SummedSales:
