@@ -140,6 +140,24 @@ class TestAccess:
         assert client.put(f"{LAYOUTS}/auditoria", headers=cast["admin"], json={"columns": COLUMNS}).status_code == 200
         assert _layout(db, cast["ids"]["admin"], "auditoria").column_layout == COLUMNS
 
+    def test_auditoria_in_metricas_needs_no_publicaciones_ml_permission(self, client, db, cast, grant_permiso):
+        """The Auditoría moved to Métricas ML (metricas-auditoria): its own permission opens its view there."""
+        from app.models.rol import Rol
+
+        rol = Rol(codigo="AUDITA", nombre="Audita", es_sistema=False, orden=98, activo=True)
+        db.add(rol)
+        db.flush()
+        for codigo in ("ml_metricas.ver", AUDITORIA):
+            grant_permiso(rol, codigo)
+        carla = _user(db, rol, "carla")
+        db.commit()
+        h = _headers(carla)
+        assert client.put(f"{LAYOUTS}/auditoria", headers=h, json={"columns": COLUMNS}).status_code == 200
+        assert _layout(db, carla.id, "auditoria").column_layout == COLUMNS
+        assert client.get(PRESETS, headers=h, params={"vista": "auditoria"}).status_code == 200
+        assert _create(client, h, vista="auditoria").status_code == 201
+        assert client.get(f"{LAYOUTS}/publicacion", headers=h).status_code == 403
+
     def test_an_unknown_vista_is_422(self, client, db, cast):
         h = cast["ana"]
         assert client.get(f"{LAYOUTS}/otra", headers=h).status_code == 422

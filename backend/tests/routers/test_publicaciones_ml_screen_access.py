@@ -136,3 +136,23 @@ class TestNeither:
     def test_superadmin_reads_the_screen(self, client, pg, rma_superadmin_user):
         headers = {"Authorization": f"Bearer {make_access_token(rma_superadmin_user)}"}
         assert client.get("/api/ml-publications/view/items", headers=headers).status_code == 200
+
+
+class TestAuditoriaEnMetricas:
+    """The Auditoría moved to Métricas ML (metricas-auditoria): opening a product there lists its publications with
+    the Auditoría's own permission, without a Publicaciones ML one; the rest of the screen stays closed."""
+
+    @pytest.fixture()
+    def auditoria_only(self, db, rol_ventas, auth_headers):
+        grant(db, rol_ventas, "ml_publicaciones.ver_auditoria_stock")
+        return auth_headers
+
+    def test_the_audit_lists_a_products_publications(self, client, pg, auditoria_only):
+        with pg.begin() as conn:
+            view_tests.TestContract.fill(None, conn)
+        response = client.get("/api/ml-publications/view/items", headers=auditoria_only)
+        assert response.status_code == 200, response.text
+        assert response.json()["items"]
+
+    def test_the_rest_of_publicaciones_ml_stays_closed(self, client, pg, auditoria_only):
+        assert client.get("/api/ml-publications/view/groups", headers=auditoria_only).status_code == 403

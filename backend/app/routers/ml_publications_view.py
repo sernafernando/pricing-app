@@ -71,15 +71,13 @@ from app.core.constants import PERMISOS_PUBLICACIONES_ML
 from app.core.database import get_background_db, get_db
 from app.core.exceptions import ErrorCode, api_error
 from app.models.usuario import Usuario
-
 from app.schemas.costo_ppp import PppPayload
 from app.schemas.costo_si import CostoSiPayload
 from app.schemas.ml_publications_view import OpcionesEnvioResponse
 from app.schemas.sell_in_out_producto import SellInOutProducto
 from app.services import oc_pendiente, pm_scope
 from app.services.costo_si import lote
-from app.services.ml_daily_metrics import board, kpi_strip
-from app.services.ml_daily_metrics import acceso_canal
+from app.services.ml_daily_metrics import acceso_canal, board, kpi_strip
 from app.services.ml_daily_metrics import visibilidad as vis
 from app.services.ml_daily_metrics.sales import NO_PRODUCT
 from app.services import envio_producto_eleccion as envio_producto
@@ -141,6 +139,8 @@ COLOR_OF_PRODUCT = "color_por_producto"  # the one they carry with `colores` / `
 PERMISO_METRICAS = "ml_metricas.ver"  # the KPI strip is Métricas' numbers: seeing them needs seeing Métricas
 PERMISO_GESTIONAR = "ml_ops.gestionar"  # what lets the screen offer "Resincronizar"
 PERMISO_AUDITORIA_STOCK = "ml_publicaciones.ver_auditoria_stock"  # the Auditoría de stock view
+# Who may list publications (`/items`): the screen, or the Auditoría in Métricas ML opening a product's publications.
+PERMISOS_ITEMS = [*PERMISOS_PUBLICACIONES_ML, PERMISO_AUDITORIA_STOCK]
 PERMISO_PAUSAR = "ml_publicaciones.pausar"  # what lets the screen offer "Pausar" / "Activar"
 # Choosing a product's shipping cost changes its prices' markups: the permission of Productos' main price edit
 # (Productos.jsx `puedeEditarPrecioClasica`, one of `/precios/set-rapido`'s PERMISOS_EDITAR_PRODUCTOS).
@@ -1544,9 +1544,8 @@ class ItemsAsk:
 
 
 def items_ask(
-    user: Usuario = Depends(
-        require_algun_permiso(PERMISOS_PUBLICACIONES_ML)
-    ),  # first: who may ask comes before what is asked
+    # First: who may ask comes before what is asked. The routes using it check their own screen first.
+    user: Usuario = Depends(require_algun_permiso(PERMISOS_ITEMS)),
     orden: Optional[str] = Query(
         None,
         description=(
@@ -1627,9 +1626,7 @@ def _facet_counts(db: Session, f: PublicationFilter) -> dict[str, Any]:
 @router.get("/items", response_model=ItemsResponse, response_model_exclude_unset=True)
 def get_items(
     response: Response,
-    user: Usuario = Depends(
-        require_algun_permiso(PERMISOS_PUBLICACIONES_ML)
-    ),  # first: who may ask comes before what is asked
+    user: Usuario = Depends(require_algun_permiso(PERMISOS_ITEMS)),  # first: who may ask comes before what is asked
     f: PublicationFilter = Depends(filter_query),
     ask: ItemsAsk = Depends(items_ask),
     limit: int = Query(listing.DEFAULT_LIMIT, ge=1, le=listing.MAX_LIMIT),
