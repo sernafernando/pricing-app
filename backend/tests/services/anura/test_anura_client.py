@@ -7,6 +7,7 @@ expires. Errors carry the call and the status, never a token, a number or a name
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from urllib.parse import parse_qs
 
 import httpx
@@ -369,3 +370,65 @@ def test_a_network_error_on_extra_info_is_an_anura_error_with_its_type() -> None
     with pytest.raises(AnuraError) as err:
         client.extra_info(9001)
     assert str(err.value) == "Anura extra-info: ConnectError"
+
+
+# --- the accounts with their extensions (internos' labels, owner 14/12) -----------------------------------------
+
+_ACCOUNTS_INFO = Path(__file__).resolve().parents[2] / "fixtures" / "anura" / "accounts_info.json"
+
+
+def test_cuentas_info_reads_each_account_with_its_extension_and_type() -> None:
+    requests: list[httpx.Request] = []
+    body = _ACCOUNTS_INFO.read_bytes()
+    client = AnuraClient(
+        "https://api.test/GCAPI/rest",
+        FakeTokens(),
+        transport=_api(requests, httpx.Response(200, content=body, headers={"content-type": "application/json"})),
+    )
+
+    got = client.cuentas_info(timeout=4.0)
+
+    assert got == [
+        {"id": 9400, "nombre": "Recepcion", "extension": "400", "tipo": "Usuario"},
+        {"id": 9101, "nombre": "Ventas2", "extension": "101", "tipo": "Usuario"},
+        {"id": 9502, "nombre": "Persona Inventada", "extension": "502", "tipo": "Usuario"},
+        {"id": 9102, "nombre": "VENTAS", "extension": "102", "tipo": "Grupo"},
+        {"id": 9103, "nombre": "PREATENDEDOR PRINICIPAL", "extension": "103", "tipo": "Preatendedor"},
+        # "334 ; *869": the all-digits extension, never the feature code
+        {"id": 9334, "nombre": "Mi Correo de Voz", "extension": "334", "tipo": "Voicemail"},
+    ]
+    (request,) = requests
+    assert request.method == "GET"
+    assert request.url.path == "/GCAPI/rest/tenants/config/accounts/info"
+    assert request.headers["authorization"] == "Bearer access-x"
+    assert set(request.extensions["timeout"].values()) == {4.0}
+
+
+def test_cuentas_info_skips_malformed_accounts_and_takes_the_first_extension_when_none_is_digits() -> None:
+    rows = [
+        {"account": {"id": "x", "name": "Sin id"}},
+        "no es un objeto",
+        {"account": {"id": 7, "name": "  Caja  "}, "type": None, "extensionList": ["*9", "*10"]},
+        {"account": {"id": 8, "name": ""}, "extensionList": []},
+    ]
+    client = AnuraClient(
+        "https://api.test/GCAPI/rest", FakeTokens(), transport=_api([], httpx.Response(200, json=rows))
+    )
+
+    assert client.cuentas_info() == [
+        {"id": 7, "nombre": "Caja", "extension": "*9", "tipo": None},
+        {"id": 8, "nombre": None, "extension": None, "tipo": None},
+    ]
+
+
+def test_cuentas_info_with_no_accounts_is_empty_and_a_failure_reports_the_status_only() -> None:
+    assert (
+        AnuraClient("https://api.test/GCAPI/rest", FakeTokens(), transport=_api([], httpx.Response(204))).cuentas_info()
+        == []
+    )
+    client = AnuraClient(
+        "https://api.test/GCAPI/rest", FakeTokens(), transport=_api([], httpx.Response(429, json={"echo": "Agente1"}))
+    )
+    with pytest.raises(AnuraError) as err:
+        client.cuentas_info()
+    assert err.value.status == 429 and "Agente1" not in str(err.value)

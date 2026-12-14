@@ -64,10 +64,17 @@ def db(monkeypatch) -> Iterator[Session]:
         with engine.begin() as conn:
             conn.execute(text("CREATE TABLE usuarios (id INTEGER PRIMARY KEY, sm_id INTEGER, activo BOOLEAN)"))
             conn.execute(text(f"INSERT INTO usuarios (id, sm_id, activo) VALUES (1, {SM_ANA}, true), (2, NULL, true)"))
+            conn.execute(text("CREATE TABLE rrhh_empleados (id SERIAL PRIMARY KEY, usuario_id INTEGER)"))
             conn.execute(
-                text("CREATE TABLE rrhh_empleados (id SERIAL PRIMARY KEY, usuario_id INTEGER, anura_cuenta_id BIGINT)")
+                text(
+                    "CREATE TABLE rrhh_empleado_internos (id SERIAL PRIMARY KEY, empleado_id INTEGER NOT NULL, "
+                    "anura_cuenta_id BIGINT NOT NULL UNIQUE)"
+                )
             )
-            conn.execute(text(f"INSERT INTO rrhh_empleados (usuario_id, anura_cuenta_id) VALUES ({ANA}, {CUENTA})"))
+            conn.execute(text(f"INSERT INTO rrhh_empleados (id, usuario_id) VALUES (1, {ANA})"))
+            conn.execute(
+                text(f"INSERT INTO rrhh_empleado_internos (empleado_id, anura_cuenta_id) VALUES (1, {CUENTA})")
+            )
             # The target of crm_clasificaciones.mail_mensaje_id (mail-imap E6).
             conn.execute(text("CREATE TABLE mail_mensajes (id BIGINT PRIMARY KEY)"))
             for table in _TABLES:

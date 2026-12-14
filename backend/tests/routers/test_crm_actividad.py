@@ -12,7 +12,7 @@ import pytest
 from app.core.security import get_password_hash
 from app.models.anura import AnuraLlamada
 from app.models.crm_actividad import CrmActividadDiaria
-from app.models.rrhh_empleado import RRHHEmpleado
+from app.models.rrhh_empleado import RRHHEmpleado, RRHHEmpleadoInterno
 from app.models.usuario import AuthProvider, RolUsuario, Usuario
 from app.services import crm_actividad as servicio
 from app.services import crm_whatsapp_conversaciones as whatsapp
@@ -327,12 +327,13 @@ class TestListado:
         assert leer() == antes
 
 
-# D4a 2b: `llamadas` is never typed; it is the day's Anura calls of the seller's extension (legajo → anura_cuenta_id).
+# D4a 2b: `llamadas` is never typed; it is the day's Anura calls of the seller's internos (legajo → its internos).
 _ART = ZoneInfo("America/Argentina/Buenos_Aires")
 _llamada_ids = iter(range(9000, 10000))
 
 
-def _legajo(db, usuario: Usuario, cuenta: int | None) -> None:
+def _legajo(db, usuario: Usuario, cuenta: int | list[int] | None) -> None:
+    """The user's legajo holding the interno `cuenta` (several when a list; none when None)."""
     e = RRHHEmpleado(
         nombre="N",
         apellido=usuario.username,
@@ -341,8 +342,10 @@ def _legajo(db, usuario: Usuario, cuenta: int | None) -> None:
         fecha_ingreso=date(2024, 1, 1),
         usuario_id=usuario.id,
     )
-    e.anura_cuenta_id = cuenta
     db.add(e)
+    db.flush()
+    for c in [] if cuenta is None else [cuenta] if isinstance(cuenta, int) else cuenta:
+        db.add(RRHHEmpleadoInterno(empleado_id=e.id, anura_cuenta_id=c))
     db.flush()
 
 
@@ -392,6 +395,34 @@ class TestLlamadas:
             if v["usuario_id"] in (sin_legajo.id, sin_interno.id):
                 assert "llamadas" not in v["dias"][0], v["nombre"]
 
+    def test_a_seller_with_several_internos_counts_the_calls_of_all_of_them(
+        self, client, db, auth_headers, admin_auth_headers, active_user, cargar, equipo
+    ):
+        """Owner 14/12: a person may hold several internos (e.g. Recepción and Ventas2); a call on any of them,
+        also one answered by them (`cuenta_atendio_id`), counts for that person."""
+        _legajo(db, active_user, [4343, 4400])
+        _llamada(db, 4343, datetime(2026, 12, 8, 9, 0))
+        _llamada(db, 4400, datetime(2026, 12, 8, 10, 0), "entrante")
+        db.add(
+            AnuraLlamada(
+                anura_id=next(_llamada_ids),
+                fecha=datetime(2026, 12, 8, 11, 0, tzinfo=_ART).astimezone(UTC),
+                direccion="IN",
+                cuenta_id=9100,  # routed through a group, answered by the second interno
+                cuenta_atendio_id=4400,
+            )
+        )
+        _llamada(db, 5555, datetime(2026, 12, 8, 12, 0))  # someone else's
+        db.flush()
+        assert client.get(DIA.format("2026-12-08"), headers=auth_headers).json()["llamadas"] == 3
+        r = client.get(
+            LISTA,
+            params={"desde": "2026-12-08", "hasta": "2026-12-08", "usuario_id": active_user.id},
+            headers=admin_auth_headers,
+        )
+        assert r.status_code == 200, r.text
+        assert r.json()["vendedores"][0]["dias"][0]["llamadas"] == 3
+
     def test_the_own_day_carries_its_calls_and_a_typed_value_is_refused(
         self, client, db, auth_headers, active_user, cargar
     ):
@@ -410,16 +441,19 @@ class TestLlamadas:
     def test_call_queries_do_not_grow_with_sellers(
         self, client, db, admin_auth_headers, rol_ventas, equipo, query_counter
     ):
-        def leer() -> int:
+        def leer() -> tuple[int, int]:
             with query_counter() as counter:
                 client.get(LISTA, params={"desde": "2026-12-01", "hasta": "2026-12-09"}, headers=admin_auth_headers)
-            return counter.matching("anura_llamadas")
+            return counter.matching("anura_llamadas"), counter.matching("rrhh_empleado_internos")
 
         uno = _usuario(db, rol_ventas, "Vendedora Uno", sm_id=5)
         _legajo(db, uno, 4343)
         antes = leer()
         for i in range(4):
             otro = _usuario(db, rol_ventas, f"Vendedor {i}", sm_id=20 + i)
-            _legajo(db, otro, 5000 + i)
+            _legajo(db, otro, [5000 + i, 6000 + i])  # several internos each: still one query
             _llamada(db, 5000 + i, datetime(2026, 12, 3, 10, 0))
-        assert leer() == antes == 2  # the sellers' calls, and the sales group's unattributed ones
+            _llamada(db, 6000 + i, datetime(2026, 12, 3, 11, 0))
+        # The sellers' calls and the sales group's unattributed ones; the internos read once (plus the group's
+        # subquery, inside the second calls query).
+        assert leer() == antes == (2, 2)

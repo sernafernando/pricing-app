@@ -152,6 +152,11 @@ def _segundos(valor: Any) -> Optional[int]:
         return None
 
 
+def _recortado(valor: Any, largo: int) -> Optional[str]:
+    """A stripped text cut to its column's length, or None when it is not text or is blank."""
+    return (valor.strip()[:largo] or None) if isinstance(valor, str) else None
+
+
 class AnuraClient:
     """GET-only access to the tenant's call history (`/tenants/stats/cdrs/`), a call's extra info and its accounts."""
 
@@ -245,6 +250,36 @@ class AnuraClient:
                 repetidos.add(nombre)
             cuentas[nombre] = int(ident)
         return {n: i for n, i in cuentas.items() if n not in repetidos}
+
+    def cuentas_info(self, *, timeout: Optional[float] = None) -> list[dict[str, Any]]:
+        """The tenant's accounts with their extension (`GET /tenants/config/accounts/info`, an array of
+        AccountInfoDTO): `{id, nombre, extension, tipo}` each, the internos' labels. `extension` is the first entry of
+        `extensionList` that is all digits (a voicemail also lists a feature code such as "*869"), else the first one;
+        `tipo` is `type.name`. An entry without a numeric `account.id` is skipped."""
+        body = self._get_json("accounts-info", "/tenants/config/accounts/info", timeout)
+        if body is None:
+            return []
+        if not isinstance(body, list):
+            raise AnuraError("accounts-info", kind="InvalidJSON")
+        cuentas: list[dict[str, Any]] = []
+        for item in body:
+            account = item.get("account") if isinstance(item, dict) else None
+            if not isinstance(account, dict) or not str(account.get("id", "")).isdigit():
+                continue
+            nombre = account.get("name")
+            tipo = item.get("type")
+            tipo = tipo.get("name") if isinstance(tipo, dict) else None
+            extensiones = [str(e).strip() for e in item.get("extensionList") or [] if str(e).strip()]
+            extension = next((e for e in extensiones if e.isdigit()), extensiones[0] if extensiones else None)
+            cuentas.append(
+                {
+                    "id": int(account["id"]),
+                    "nombre": _recortado(nombre, 120),
+                    "extension": _recortado(extension, 20),
+                    "tipo": _recortado(tipo, 40),
+                }
+            )
+        return cuentas
 
     def extra_info(self, cdr_id: int, *, timeout: Optional[float] = None) -> dict[str, str]:
         """A call's extra info (`GET /tenants/stats/cdrs/{cdrId}/extra-info`): its `extraInfo` object (for a call
