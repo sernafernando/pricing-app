@@ -1,16 +1,17 @@
 import { useCallback, useEffect, useState } from 'react';
-import { UserPlus } from 'lucide-react';
+import { UserPlus, X } from 'lucide-react';
 import { rrhhAPI } from '../../services/api';
 import { apiErrorMessage } from '../../utils/apiErrorMessage';
 import styles from './LegajoUnificacion.module.css';
 
 /**
- * The legajo's identity links (CRM D4 §6): its ERP vendedor (`sm_id`), the company WhatsApp lines and the Anura
- * account, saved together in one request. Reading needs `rrhh.ver` (the page's); without `rrhh.unificar` the same controls show, off and with no save.
+ * The legajo's identity links (CRM D4 §6): its ERP vendedor (`sm_id`), the company WhatsApp lines and its Anura
+ * internos (several per person, owner 14/12), saved together in one request. Reading needs `rrhh.ver` (the page's); without `rrhh.unificar` the same controls show, off and with no save.
  *
  * The vendedor and the lines hang from the legajo's user, so a legajo without one gets them off, with the reason and
- * the "Crear usuario" action (`onCrearUsuario`); the Anura account needs no user. A link another legajo holds is
+ * the "Crear usuario" action (`onCrearUsuario`); the internos need no user. A link another legajo holds is
  * named in its option; saving one makes the server answer 409 naming the holder, and "Mover y guardar" takes it.
+ * An interno is always shown by the label the server gives ("Recepción (ext. 400)"), never by its account id.
  *
  * `children` renders after the lines: the room for the legajo's "WhatsApp de trabajo" field (whatsapp-vendedores
  * W3), which belongs to this same section. `recarga` changes when something outside (a new user) changed the links.
@@ -29,7 +30,7 @@ export default function LegajoUnificacion({ empleadoId, puedeUnificar, onCrearUs
     setForm({
       sm_id: actual.sm_id ?? null,
       phone_ids: actual.whatsapp.map((linea) => linea.phone_id),
-      anura_cuenta_id: actual.anura?.cuenta_id ?? null,
+      anura_cuenta_ids: actual.internos.map((interno) => interno.cuenta_id),
     });
   }, []);
 
@@ -67,13 +68,19 @@ export default function LegajoUnificacion({ empleadoId, puedeUnificar, onCrearUs
         : [...form.phone_ids, phoneId],
     });
 
+  const agregarInterno = (cuentaId) => {
+    if (!form.anura_cuenta_ids.includes(cuentaId)) cambiar({ anura_cuenta_ids: [...form.anura_cuenta_ids, cuentaId] });
+  };
+  const quitarInterno = (cuentaId) =>
+    cambiar({ anura_cuenta_ids: form.anura_cuenta_ids.filter((id) => id !== cuentaId) });
+
   const guardar = async (mover) => {
     setGuardando(true);
     setError(null);
     setConflicto(null);
     setGuardado(false);
     const body = !datos.usuario_id
-      ? { sm_id: null, phone_ids: [], anura_cuenta_id: form.anura_cuenta_id, mover }
+      ? { sm_id: null, phone_ids: [], anura_cuenta_ids: form.anura_cuenta_ids, mover }
       : { ...form, mover };
     try {
       const { data } = await rrhhAPI.guardarUnificacion(empleadoId, body);
@@ -100,9 +107,12 @@ export default function LegajoUnificacion({ empleadoId, puedeUnificar, onCrearUs
   const vendedores = opciones.vendedores.some((v) => v.sm_id === datos.sm_id) || datos.sm_id == null
     ? opciones.vendedores
     : [{ sm_id: datos.sm_id, nombre: datos.vendedor ?? `Vendedor ${datos.sm_id}` }, ...opciones.vendedores];
+  // Labels by account id: the options' and the legajo's own (an own interno may be missing from the options).
+  const etiquetas = new Map([...datos.internos, ...opciones.internos].map((i) => [i.cuenta_id, i.nombre]));
+  const disponibles = opciones.internos.filter((i) => !form.anura_cuenta_ids.includes(i.cuenta_id));
 
   return (
-    <section className={styles.section} aria-label="Vendedor, WhatsApp y Anura">
+    <section className={styles.section} aria-label="Vendedor, WhatsApp e internos">
       {sinUsuario && (
         <div className={styles.notice}>
           <span>El vendedor y las líneas de WhatsApp van en el usuario del legajo: este legajo necesita un usuario.</span>
@@ -148,22 +158,45 @@ export default function LegajoUnificacion({ empleadoId, puedeUnificar, onCrearUs
 
       {children}
 
-      <label className={styles.field}>
-        <span className={styles.label}>Cuenta de Anura</span>
+      <fieldset className={styles.lineas} disabled={!puedeUnificar}>
+        <legend className={styles.label}>Internos</legend>
+        {form.anura_cuenta_ids.length === 0 ? (
+          <span className={styles.empty}>Sin internos</span>
+        ) : (
+          <ul className={styles.internos}>
+            {form.anura_cuenta_ids.map((cuentaId) => {
+              const nombre = etiquetas.get(cuentaId) ?? 'Interno sin nombre';
+              return (
+                <li key={cuentaId} className={styles.interno}>
+                  <span>{nombre}</span>
+                  <button
+                    type="button"
+                    className={styles.quitar}
+                    aria-label={`Quitar ${nombre}`}
+                    title="Quitar"
+                    onClick={() => quitarInterno(cuentaId)}
+                  >
+                    <X size={14} aria-hidden="true" />
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
         <select
           className={styles.picker}
-          value={form.anura_cuenta_id ?? ''}
-          disabled={!puedeUnificar}
-          onChange={(e) => cambiar({ anura_cuenta_id: e.target.value === '' ? null : Number(e.target.value) })}
+          aria-label="Agregar interno"
+          value=""
+          onChange={(e) => e.target.value !== '' && agregarInterno(Number(e.target.value))}
         >
-          <option value="">Sin cuenta</option>
-          {opciones.anura.map((cuenta) => (
-            <option key={cuenta.cuenta_id} value={cuenta.cuenta_id}>
-              {`${cuenta.cuenta_nombre ?? `Cuenta ${cuenta.cuenta_id}`}${deOtro(cuenta.legajo)}`}
+          <option value="">Agregar interno…</option>
+          {disponibles.map((interno) => (
+            <option key={interno.cuenta_id} value={interno.cuenta_id}>
+              {`${interno.nombre}${deOtro(interno.legajo)}`}
             </option>
           ))}
         </select>
-      </label>
+      </fieldset>
 
       {error && <div className={styles.error} role="alert">{error}</div>}
       {conflicto && (

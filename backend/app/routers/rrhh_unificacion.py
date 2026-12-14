@@ -1,4 +1,5 @@
-"""The legajo's identity links (CRM D4 §6): GBP vendedor, company WhatsApp numbers and Anura extension. Reading needs
+"""The legajo's identity links (CRM D4 §6): GBP vendedor, company WhatsApp numbers and Anura internos (several per
+person, owner 14/12; each by its label, "<name> (ext. <extension>)", never its id in the UI). Reading needs
 `rrhh.ver`; writing needs `rrhh.unificar`. Logic in `app.services.rrhh_unificacion`."""
 
 from __future__ import annotations
@@ -26,9 +27,9 @@ class WhatsappLinea(BaseModel):
     session: str
 
 
-class AnuraCuenta(BaseModel):
-    cuenta_id: int
-    cuenta_nombre: Optional[str] = None
+class Interno(BaseModel):
+    cuenta_id: int  # Anura's account id: what the save sends back, never shown
+    nombre: str  # the label to show
 
 
 class UnificacionOut(BaseModel):
@@ -37,14 +38,15 @@ class UnificacionOut(BaseModel):
     sm_id: Optional[int] = None
     vendedor: Optional[str] = None
     whatsapp: List[WhatsappLinea]
-    anura: Optional[AnuraCuenta] = None
+    internos: List[Interno]
 
 
 class UnificacionIn(BaseModel):
     sm_id: Optional[int] = None
     phone_ids: List[int] = Field(default_factory=list)
-    anura_cuenta_id: Optional[int] = None
-    # Take an extension, number or vendedor that another legajo holds (it loses it).
+    # The legajo's internos after the save (Anura account ids): the ones left out are removed.
+    anura_cuenta_ids: List[int] = Field(default_factory=list)
+    # Take an interno, number or vendedor that another legajo holds (it loses it).
     mover: bool = False
 
 
@@ -64,14 +66,14 @@ class WhatsappOpcion(WhatsappLinea):
     legajo: Optional[LegajoDueno] = None
 
 
-class AnuraOpcion(AnuraCuenta):
+class InternoOpcion(Interno):
     legajo: Optional[LegajoDueno] = None
 
 
 class UnificacionOpciones(BaseModel):
     vendedores: List[VendedorOpcion]
     whatsapp: List[WhatsappOpcion]
-    anura: List[AnuraOpcion]
+    internos: List[InternoOpcion]
 
 
 @router.get("/empleados/{empleado_id}/unificacion", response_model=UnificacionOut)
@@ -80,7 +82,7 @@ def leer_unificacion(
     db: Session = Depends(get_db),
     _: Usuario = Depends(require_permiso(PERMISO_VER)),
 ) -> UnificacionOut:
-    """The legajo's vendedor, WhatsApp numbers and Anura extension, with their names. 404 unknown legajo."""
+    """The legajo's vendedor, WhatsApp numbers and Anura internos, with their names. 404 unknown legajo."""
     try:
         return UnificacionOut(**rrhh_unificacion.leer(db, empleado_id))
     except rrhh_unificacion.UnificacionError as error:
@@ -92,8 +94,8 @@ def opciones_unificacion(
     db: Session = Depends(get_db),
     _: Usuario = Depends(require_permiso(PERMISO_VER)),
 ) -> UnificacionOpciones:
-    """The enabled vendedores, the active WhatsApp numbers and the Anura extensions seen in the last 90 days (plus
-    the assigned ones), each with the legajo that holds it."""
+    """The enabled vendedores, the active WhatsApp numbers and the Anura internos (Anura's accounts and those seen in
+    the last 90 days, plus the assigned ones, by label), each with the legajo that holds it."""
     return UnificacionOpciones(**rrhh_unificacion.opciones(db))
 
 
@@ -112,7 +114,7 @@ def guardar_unificacion(
             empleado_id,
             datos.sm_id,
             datos.phone_ids,
-            datos.anura_cuenta_id,
+            datos.anura_cuenta_ids,
             datos.mover,
             current_user,
         )

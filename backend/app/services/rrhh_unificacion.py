@@ -1,14 +1,15 @@
 """A seller's identity hangs from their legajo (CRM D4 §6, owner L-owner 09/12 15:20): the GBP vendedor, the company
-WhatsApp numbers and the Anura extension, assigned in one place. Each link keeps ONE source of truth, so whatever
+WhatsApp numbers and the Anura internos, assigned in one place. Each link keeps ONE source of truth, so whatever
 already reads it is unchanged:
 - GBP vendedor: `usuarios.sm_id` of the legajo's user, written with `usuario_vendedor.aplicar` (validated, audited);
 - WhatsApp numbers: `whatsapp_phones.sm_id`, a line is the legajo's when it carries the legajo user's vendedor; NULL is
   a shared line;
-- Anura extension: `rrhh_empleados.anura_cuenta_id`.
+- Anura internos: `rrhh_empleado_internos`, several per legajo (owner 14/12: e.g. "Recepción" and "Ventas2").
 
-An extension, a number or a vendedor belongs to at most one legajo: taking one from another legajo needs `mover`.
+An interno, a number or a vendedor belongs to at most one legajo: taking one from another legajo needs `mover`.
 One save writes the three in one transaction; every change goes to the legajo history (and the vendedor also to the
-usuario-vendedor audit)."""
+usuario-vendedor audit), one entry per interno added or removed. An interno is shown by its label (`_etiquetas`:
+"<name> (ext. <extension>)" from Anura's accounts), never by its id."""
 
 from __future__ import annotations
 
@@ -18,10 +19,10 @@ from typing import Any, Dict, Iterable, List, Optional
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.sql.elements import ColumnElement
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
-from app.models.anura import AnuraLlamada
-from app.models.rrhh_empleado import RRHHEmpleado
+from app.models.anura import AnuraCuenta, AnuraLlamada
+from app.models.rrhh_empleado import RRHHEmpleado, RRHHEmpleadoInterno
 from app.models.rrhh_legajo_historial import RRHHLegajoHistorial
 from app.models.usuario import Usuario
 from app.models.whatsapp import WhatsappPhone
@@ -32,6 +33,7 @@ DIAS_ANURA = 90
 SIN_USUARIO = "El legajo no tiene usuario: creale uno para asignarle vendedor o números"
 SIN_VENDEDOR = "El legajo no tiene vendedor: asignale uno para asignarle números"
 CONCURRENTE = "Otro cambio asignó lo mismo recién: recargá el legajo y volvé a guardar"
+SIN_NOMBRE = "Interno sin nombre"
 
 
 class UnificacionError(ValueError):
@@ -94,6 +96,29 @@ def _nombres_anura(db: Session, cuenta_ids: Optional[Iterable[int]] = None) -> D
     return nombres
 
 
+def _etiquetas(db: Session, cuenta_ids: Optional[Iterable[int]] = None) -> Dict[int, str]:
+    """Each Anura account's label (only `cuenta_ids` when given; every known one otherwise: Anura's accounts list and
+    the accounts seen in calls lately): "<name> (ext. <extension>)", just the name when no extension is known, the
+    call history's name when Anura's list has none, never the id."""
+    ids = None if cuenta_ids is None else set(cuenta_ids)
+    consulta = select(AnuraCuenta)
+    if ids is not None:
+        consulta = consulta.where(AnuraCuenta.id.in_(ids))
+    cuentas = {c.id: c for c in db.scalars(consulta)}
+    historial = _nombres_anura(db, ids)
+    etiquetas: Dict[int, str] = {}
+    for cuenta_id in ids if ids is not None else set(cuentas) | set(historial):
+        cuenta = cuentas.get(cuenta_id)
+        nombre = (cuenta.nombre if cuenta else None) or historial.get(cuenta_id) or SIN_NOMBRE
+        extension = cuenta.extension if cuenta else None
+        etiquetas[cuenta_id] = f"{nombre} (ext. {extension})" if extension else nombre
+    return etiquetas
+
+
+def _por_etiqueta(etiquetas: Dict[int, str], cuenta_id: int) -> tuple[str, int]:
+    return (etiquetas.get(cuenta_id, SIN_NOMBRE).casefold(), cuenta_id)
+
+
 def _empleado(db: Session, empleado_id: int) -> RRHHEmpleado:
     empleado = db.get(RRHHEmpleado, empleado_id)
     if empleado is None:
@@ -114,7 +139,7 @@ def _historial(db: Session, empleado: RRHHEmpleado, campo: str, antes: Any, desp
 
 
 def leer(db: Session, empleado_id: int) -> Dict[str, Any]:
-    """The legajo's three links with their names. 404 for an unknown legajo."""
+    """The legajo's three links with their names (the internos by label). 404 for an unknown legajo."""
     empleado = _empleado(db, empleado_id)
     sm_id = empleado.usuario.sm_id if empleado.usuario is not None else None
     phones = (
@@ -124,18 +149,22 @@ def leer(db: Session, empleado_id: int) -> Dict[str, Any]:
         if sm_id
         else []
     )
-    anura = None
-    if empleado.anura_cuenta_id is not None:
-        nombre = _nombres_anura(db, [empleado.anura_cuenta_id]).get(empleado.anura_cuenta_id)
-        anura = {"cuenta_id": empleado.anura_cuenta_id, "cuenta_nombre": nombre}
+    propios = list(db.scalars(select(RRHHEmpleadoInterno.anura_cuenta_id).where(_internos_de(empleado))))
+    etiquetas = _etiquetas(db, propios) if propios else {}
     return {
         "empleado_id": empleado.id,
         "usuario_id": empleado.usuario_id,
         "sm_id": sm_id,
         "vendedor": usuario_vendedor.nombres(db, [sm_id]).get(sm_id) if sm_id else None,
         "whatsapp": [{"phone_id": p.id, "label": p.label, "session": p.session} for p in phones],
-        "anura": anura,
+        "internos": [
+            {"cuenta_id": c, "nombre": etiquetas[c]} for c in sorted(propios, key=lambda c: _por_etiqueta(etiquetas, c))
+        ],
     }
+
+
+def _internos_de(empleado: RRHHEmpleado) -> ColumnElement[bool]:
+    return RRHHEmpleadoInterno.empleado_id == empleado.id
 
 
 def opciones(db: Session) -> Dict[str, List[Dict[str, Any]]]:
@@ -144,10 +173,11 @@ def opciones(db: Session) -> Dict[str, List[Dict[str, Any]]]:
     phones = db.scalars(select(WhatsappPhone).where(_activa()).order_by(WhatsappPhone.label)).all()
     por_vendedor = _legajos_por_vendedor(db, [i for i, _ in vendedores] + [p.sm_id for p in phones])
     asignadas = {
-        e.anura_cuenta_id: e for e in db.scalars(select(RRHHEmpleado).where(RRHHEmpleado.anura_cuenta_id.isnot(None)))
+        i.anura_cuenta_id: i.empleado
+        for i in db.scalars(select(RRHHEmpleadoInterno).options(joinedload(RRHHEmpleadoInterno.empleado)))
     }
-    nombres = _nombres_anura(db)
-    cuentas = sorted(set(nombres) | set(asignadas))
+    etiquetas = _etiquetas(db)
+    cuentas = sorted(set(etiquetas) | set(asignadas), key=lambda c: _por_etiqueta(etiquetas, c))
     return {
         "vendedores": [{"sm_id": i, "nombre": n, "legajo": _dueno(por_vendedor.get(i))} for i, n in vendedores],
         "whatsapp": [
@@ -159,8 +189,9 @@ def opciones(db: Session) -> Dict[str, List[Dict[str, Any]]]:
             }
             for p in phones
         ],
-        "anura": [
-            {"cuenta_id": c, "cuenta_nombre": nombres.get(c), "legajo": _dueno(asignadas.get(c))} for c in cuentas
+        "internos": [
+            {"cuenta_id": c, "nombre": etiquetas.get(c, SIN_NOMBRE), "legajo": _dueno(asignadas.get(c))}
+            for c in cuentas
         ],
     }
 
@@ -170,18 +201,19 @@ def guardar(
     empleado_id: int,
     sm_id: Optional[int],
     phone_ids: List[int],
-    anura_cuenta_id: Optional[int],
+    anura_cuenta_ids: List[int],
     mover: bool,
     actor: Usuario,
 ) -> Dict[str, Any]:
     """Write the legajo's three links in one transaction (one commit) and answer them like `leer`. After the save,
-    the numbers carrying the legajo's vendedor are exactly `phone_ids`; a number dropped from the list becomes
-    shared, and only if it was this legajo's. 404 unknown legajo; 422 seller or numbers without a user, numbers
-    without a seller, an unknown or inactive number, an unknown seller; 409 an extension, number or seller held by
-    another legajo while `mover` is false (the detail names the holder); with `mover` the holder loses it. A save that
-    loses a race for the extension (its unique index, at any flush or the commit) is a 409 too, never a 500."""
+    the numbers carrying the legajo's vendedor are exactly `phone_ids` and its internos exactly `anura_cuenta_ids`; a
+    number dropped from the list becomes shared, and only if it was this legajo's. 404 unknown legajo; 422 seller or
+    numbers without a user, numbers without a seller, an unknown or inactive number, an unknown seller; 409 an
+    interno, number or seller held by another legajo while `mover` is false (the detail names the holder); with
+    `mover` the holder loses it. A save that loses a race for an interno (its unique index, at any flush or the
+    commit) is a 409 too, never a 500."""
     try:
-        return _guardar(db, empleado_id, sm_id, phone_ids, anura_cuenta_id, mover, actor)
+        return _guardar(db, empleado_id, sm_id, phone_ids, anura_cuenta_ids, mover, actor)
     except IntegrityError as error:
         db.rollback()
         raise UnificacionError(CONCURRENTE, status=409) from error
@@ -192,7 +224,7 @@ def _guardar(
     empleado_id: int,
     sm_id: Optional[int],
     phone_ids: List[int],
-    anura_cuenta_id: Optional[int],
+    anura_cuenta_ids: List[int],
     mover: bool,
     actor: Usuario,
 ) -> Dict[str, Any]:
@@ -231,11 +263,26 @@ def _guardar(
             titular = por_vendedor.get(p.sm_id)
             quien = _texto_dueno(titular) if titular else f"el vendedor {nombres.get(p.sm_id, p.sm_id)}"
             conflictos.append(f"el número {p.label} lo tiene {quien}")
-    titular_anura = None
-    if anura_cuenta_id is not None and anura_cuenta_id != empleado.anura_cuenta_id:
-        titular_anura = db.scalar(select(RRHHEmpleado).where(RRHHEmpleado.anura_cuenta_id == anura_cuenta_id))
-        if titular_anura is not None:
-            conflictos.append(f"el interno {anura_cuenta_id} lo tiene el {_texto_dueno(titular_anura)}")
+    pedidos_internos = list(dict.fromkeys(anura_cuenta_ids))
+    actuales = {i.anura_cuenta_id: i for i in db.scalars(select(RRHHEmpleadoInterno).where(_internos_de(empleado)))}
+    nuevos = [c for c in pedidos_internos if c not in actuales]
+    quitados = [c for c in sorted(actuales) if c not in set(pedidos_internos)]
+    de_otros = (
+        {
+            i.anura_cuenta_id: i
+            for i in db.scalars(
+                select(RRHHEmpleadoInterno)
+                .options(joinedload(RRHHEmpleadoInterno.empleado))
+                .where(RRHHEmpleadoInterno.anura_cuenta_id.in_(nuevos))
+            )
+        }
+        if nuevos
+        else {}
+    )
+    etiquetas = _etiquetas(db, nuevos + quitados) if nuevos or quitados else {}
+    for c in nuevos:
+        if c in de_otros:
+            conflictos.append(f"el interno {etiquetas[c]} lo tiene el {_texto_dueno(de_otros[c].empleado)}")
     if conflictos and not mover:
         raise UnificacionError("Ya asignado a otro legajo: " + "; ".join(conflictos) + ".", status=409)
 
@@ -245,13 +292,20 @@ def _guardar(
         db.rollback()
         raise UnificacionError(str(error), status=error.status) from error
 
-    if anura_cuenta_id != empleado.anura_cuenta_id:
-        if titular_anura is not None:
-            titular_anura.anura_cuenta_id = None
-            _historial(db, titular_anura, "interno_anura", anura_cuenta_id, None, actor)
-            db.flush()  # free the unique extension before this legajo takes it
-        _historial(db, empleado, "interno_anura", empleado.anura_cuenta_id, anura_cuenta_id, actor)
-        empleado.anura_cuenta_id = anura_cuenta_id
+    # One history entry per interno added or removed; a moved one also on the legajo that loses it.
+    for c in quitados:
+        db.delete(actuales[c])
+        _historial(db, empleado, "interno_anura", etiquetas[c], None, actor)
+    for c in nuevos:
+        fila = de_otros.get(c)
+        if fila is not None:
+            _historial(db, fila.empleado, "interno_anura", etiquetas[c], None, actor)
+            fila.empleado = empleado
+        else:
+            db.add(RRHHEmpleadoInterno(empleado_id=empleado.id, anura_cuenta_id=c))
+        _historial(db, empleado, "interno_anura", None, etiquetas[c], actor)
+    if quitados or nuevos:
+        db.flush()  # a lost race on an interno (its unique index) surfaces here, as the 409 of `guardar`
 
     def previo(phone: WhatsappPhone) -> Optional[RRHHEmpleado]:
         """The legajo the number belonged to before this save."""
