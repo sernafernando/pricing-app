@@ -19,6 +19,7 @@ from typing import Any
 import httpx
 from dateutil import parser as dateutil_parser
 from fastapi import HTTPException, status
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -31,7 +32,7 @@ from app.models.purchase_order_detail import PurchaseOrderDetail
 from app.models.purchase_order_header import PurchaseOrderHeader
 from app.models.usuario import Usuario
 from app.services.oc_recibido import (
-    bloquear_pedidos_de_oc,
+    bloquear_pedidos_de_ocs,
     cantidad_con_piso,
     recibido,
     recibido_en_pricing_por_pod,
@@ -300,8 +301,9 @@ def sync_oc_triple(
     oc_bra_id: int,
     oc_poh_id: int,
 ) -> dict[str, Any]:
-    """Pull one OC from GBP and apply it to the mirror (see ``_aplicar_oc``)."""
+    """Pull one OC from GBP, lock its pedidos and apply it to the mirror (see ``_aplicar_oc``)."""
     headers, details = _fetch_oc(oc_comp_id, oc_bra_id, oc_poh_id)
+    bloquear_pedidos_de_ocs(db, [(oc_comp_id, oc_bra_id, oc_poh_id)])
     return _aplicar_oc(
         db, oc_comp_id=oc_comp_id, oc_bra_id=oc_bra_id, oc_poh_id=oc_poh_id, headers=headers, details=details
     )
@@ -330,8 +332,7 @@ def _aplicar_oc(
 
     detail_counts = {"created": 0, "updated": 0, "deleted": 0, "error": 0}
     cambios: list[dict[str, Any]] = []
-    # Lock the OC's pedidos (same row receipt entry locks) BEFORE reading what was received; held until commit.
-    bloquear_pedidos_de_oc(db, oc_comp_id, oc_bra_id, oc_poh_id)
+    # The caller already holds the lock of the OC's pedidos (the row receipt entry locks): read what was received now.
     ingresos = recibido_en_pricing_por_pod(db, [(oc_comp_id, oc_bra_id, oc_poh_id)])
     seen_pod_ids: set[int] = set()
     for record in details:
@@ -456,6 +457,14 @@ def sync_ocs_for_pedido(
 
     # Every OC is read from GBP first: no pedido lock is held while GBP answers.
     leidas = [((c, b, p), _fetch_oc(c, b, p)) for c, b, p in triples]
+    # Then every pedido of those OCs is locked once, in id order, BEFORE reading what was received; held until commit.
+    try:
+        bloquear_pedidos_de_ocs(db, triples)
+    except OperationalError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="El pedido está siendo recibido en Depósito. Reintentá en unos segundos.",
+        ) from exc
     results = [
         _aplicar_oc(db, oc_comp_id=c, oc_bra_id=b, oc_poh_id=p, headers=headers, details=details)
         for (c, b, p), (headers, details) in leidas

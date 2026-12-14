@@ -15,6 +15,7 @@ from unittest.mock import patch
 
 import pytest
 from fastapi import HTTPException
+from sqlalchemy.exc import OperationalError
 
 from app.models.compra_evento import CompraEvento
 from app.models.empresa import Empresa
@@ -450,17 +451,41 @@ def test_every_oc_is_fetched_from_gbp_before_any_pedido_is_locked(db, pedido, ac
             return [_HEADER, header_501]
         return [_gbp(1, item_id=100, qty=5), {**_gbp(1, item_id=100, qty=5), "poh_id": 501}]
 
-    real_lock = oc_mirror_sync_service.bloquear_pedidos_de_oc
+    real_lock = oc_mirror_sync_service.bloquear_pedidos_de_ocs
 
-    def _lock(*args: Any, **kwargs: Any) -> list[int]:
-        llamadas.append("lock")
-        return real_lock(*args, **kwargs)
+    def _lock(db_: Any, triples: Any) -> list[int]:
+        llamadas.append(f"lock {sorted(triples)}")
+        return real_lock(db_, triples)
 
     with patch.object(oc_mirror_sync_service, "_fetch_gbp", side_effect=_fetch):
-        with patch.object(oc_mirror_sync_service, "bloquear_pedidos_de_oc", side_effect=_lock):
+        with patch.object(oc_mirror_sync_service, "bloquear_pedidos_de_ocs", side_effect=_lock):
             oc_mirror_sync_service.sync_ocs_for_pedido(db, pedido_id=pedido.id, usuario=active_user)
 
-    assert llamadas == ["gbp", "gbp", "gbp", "gbp", "lock", "lock"]
+    # One lock for the pedidos of every OC, in id order (two crossed refreshes cannot deadlock), after all of GBP.
+    assert llamadas == ["gbp", "gbp", "gbp", "gbp", "lock [(1, 45, 500), (1, 45, 501)]"]
+
+
+def test_a_pedido_held_by_depósito_past_the_lock_timeout_answers_409_and_changes_nothing(
+    db, pedido, active_user
+) -> None:
+    db.add(_line(1, item_id=100, qty="10"))
+    db.flush()
+
+    def _timeout(*args: Any, **kwargs: Any) -> list[int]:
+        raise OperationalError("SELECT ... FOR UPDATE", {}, Exception("canceling statement due to lock timeout"))
+
+    with patch.object(
+        oc_mirror_sync_service,
+        "_fetch_gbp",
+        side_effect=lambda p: [_HEADER] if "Header" in p["strScriptLabel"] else [_gbp(1, item_id=100, qty=2)],
+    ):
+        with patch.object(oc_mirror_sync_service, "bloquear_pedidos_de_ocs", side_effect=_timeout):
+            with pytest.raises(HTTPException) as exc:
+                oc_mirror_sync_service.sync_ocs_for_pedido(db, pedido_id=pedido.id, usuario=active_user)
+
+    assert exc.value.status_code == 409
+    assert "Depósito" in exc.value.detail
+    assert _row(db, 1).pod_qty == Decimal("10")
 
 
 def test_a_gbp_price_with_more_decimals_than_stored_is_not_a_change_every_time(db, pedido, active_user) -> None:
