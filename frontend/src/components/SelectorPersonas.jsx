@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { SearchInput } from './shared/ProductFiltersPanel';
 import marcas from './shared/ProductFiltersPanel.module.css';
 import styles from './SelectorPersonas.module.css';
@@ -19,10 +19,8 @@ const normalizar = (texto) =>
  */
 export default function SelectorPersonas({ personas, seleccionados, onChange, titulo, disabled = false }) {
   const [busqueda, setBusqueda] = useState('');
-  const visibles = useMemo(() => {
-    const buscado = normalizar(busqueda.trim());
-    return buscado ? personas.filter((p) => normalizar(p.nombre).includes(buscado)) : personas;
-  }, [personas, busqueda]);
+  const buscado = normalizar(busqueda.trim());
+  const visibles = buscado ? personas.filter((p) => normalizar(p.nombre).includes(buscado)) : personas;
 
   const alternar = (usuarioId) => {
     const siguiente = new Set(seleccionados);

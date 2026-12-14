@@ -2,6 +2,7 @@ import { useEffect, useId, useMemo, useState } from 'react';
 import ModalTesla from '../ModalTesla';
 import SelectorPersonas from '../SelectorPersonas';
 import { odooTareasAPI } from '../../services/odooTareas';
+import { useAuthStore } from '../../store/authStore';
 import { inputAVence, motivo, venceAInput } from './tablero';
 import styles from './Tareas.module.css';
 
@@ -57,11 +58,18 @@ function cuerpo(form, inicial, { nueva, etapaId }) {
  * Create or edit a task (study §8.4). Assignees are the Pricing users with an Odoo twin (`/odoo/calendario/personas`); an
  * assignee Odoo has without a Pricing user is shown, and is replaced only if the assignees are changed here.
  */
+/** The people list leaves the signed-in user out (it is the calendar's invitees list); a task can be one's own. */
+const asignables = (personas, yo) =>
+  yo?.id == null || personas.some((p) => p.usuario_id === yo.id)
+    ? personas
+    : [{ usuario_id: yo.id, nombre: yo.nombre }, ...personas];
+
 export default function TareaModal({ tarea, proyectoId, etapaId, proyectos, onGuardada, onCerrar }) {
   const nueva = !tarea;
   const inicial = useMemo(() => formularioDe(tarea, proyectoId), [tarea, proyectoId]);
   const [form, setForm] = useState(inicial);
   const [personas, setPersonas] = useState([]);
+  const yo = useAuthStore((estado) => estado.user);
   const [error, setError] = useState(null);
   const [guardando, setGuardando] = useState(false);
   const id = useId();
@@ -152,7 +160,7 @@ export default function TareaModal({ tarea, proyectoId, etapaId, proyectos, onGu
           <legend>Asignados</legend>
           <SelectorPersonas
             titulo="Personas asignadas"
-            personas={personas}
+            personas={asignables(personas, yo)}
             seleccionados={form.asignados}
             onChange={(asignados) => cambiar('asignados', asignados)}
           />

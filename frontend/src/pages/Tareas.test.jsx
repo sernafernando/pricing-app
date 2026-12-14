@@ -336,6 +336,28 @@ describe('Tareas: create and edit', () => {
     expect(llamadasTablero().length).toBe(2); // reloaded after creating
   });
 
+  it('the signed-in user can take a task, and sees himself ticked on a task of his', async () => {
+    // The global authStore mock (src/test/setup.js) signs in { id: 1, nombre: 'Test User' }; the people route leaves
+    // the signed-in user out, so the modal adds him.
+    tablero = [...tablero, tarea({ id: 35, nombre: 'Mía', etapa_id: 1, orden: 3, asignados: [{ usuario_id: 1, nombre: null }] })];
+    const user = userEvent.setup();
+    renderTareas();
+    await user.click(await screen.findByRole('button', { name: 'Abrir Mía' }));
+    let modal = await dialogo('Editar tarea');
+    expect(await within(modal).findByLabelText('Test User')).toBeChecked();
+    await user.click(within(modal).getByRole('button', { name: 'Cancelar' }));
+    await waitFor(sinDialogo);
+
+    api.post.mockResolvedValue({ data: tarea({ id: 41, nombre: 'Llamar', etapa_id: 1, orden: 4 }) });
+    await user.click(screen.getByRole('button', { name: 'Nueva tarea' }));
+    modal = await dialogo('Nueva tarea');
+    await user.type(within(modal).getByLabelText('Nombre'), 'Llamar');
+    await user.click(await within(modal).findByLabelText('Test User'));
+    await user.click(within(modal).getByRole('button', { name: 'Crear' }));
+
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/odoo/tareas', expect.objectContaining({ asignados: [1] })));
+  });
+
   it('a task needs a name', async () => {
     const user = userEvent.setup();
     renderTareas();

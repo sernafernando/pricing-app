@@ -114,7 +114,11 @@ class TestAcceso:
 class TestSinEquipos:
     def test_projects_offer_no_team_shortcut(self, client, gestor, odoo: FakeOdoo) -> None:
         """Owner decision: project members are chosen person by person; the color-sharing teams are not groups."""
-        assert _llamar(client, "GET", gestor, "/equipos").status_code in (404, 405)
+        from app.routers.odoo_tareas import router
+
+        assert [r.path for r in router.routes if r.path.endswith("/equipos")] == []
+        # "/equipos" now only matches "/{tarea_id}" and fails its int validation, before any Odoo call
+        assert _llamar(client, "GET", gestor, "/equipos").status_code == 422
         assert odoo.llamadas == []
 
 
