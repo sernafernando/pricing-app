@@ -17,19 +17,19 @@
   max-width: 520px;
 }
 
-/* The search stands out: the brand's color on its border and a light brand tint behind it, in both themes (two
-   classes, so it wins over the search box's own look without !important). */
-.searchSlot .searchInput {
+/* The search stands out: the brand's color on its border and a light brand tint behind it, in both themes (the class
+   twice, so it wins over the search box's own look without !important). */
+.searchInput.searchInput {
   border: 2px solid var(--brand-primary);
   background: var(--brand-primary-light);
   color: var(--text-primary);
 }
 
-.searchSlot .searchInput::placeholder {
+.searchInput.searchInput::placeholder {
   color: var(--text-secondary);
 }
 
-.searchSlot .searchInput:focus {
+.searchInput.searchInput:focus {
   border-color: var(--brand-focus-ring);
   box-shadow: 0 0 0 1px var(--brand-focus-ring);
 }
