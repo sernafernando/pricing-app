@@ -49,6 +49,14 @@ class Lector:
     todas_lineas: bool = False
 
 
+TODAS_LINEAS = "whatsapp.ver_todas_lineas"
+
+
+def lector_de(db: Session, usuario: Usuario) -> Lector:
+    """The inbox reader for `usuario`: the one rule every screen that reads or points at a chat uses (ecc2)."""
+    return Lector(usuario.id, usuario.sm_id, verificar_permiso(db, usuario, TODAS_LINEAS))
+
+
 def _vigente(ahora: datetime):
     return and_(A.revocado_at.is_(None), A.desde <= ahora, or_(A.hasta.is_(None), A.hasta > ahora))
 
