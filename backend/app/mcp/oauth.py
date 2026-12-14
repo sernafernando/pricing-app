@@ -217,7 +217,7 @@ def get_pending_request(
     """What the consent card shows: who asks and for what."""
     row = _pending(db, req)
     host, local = redirect_target(row.redirect_uri)
-    granted = store.granted_scope(db, store.load_user(db, current_user.id), row.scope)
+    granted = store.granted_scope(db, store.load_user(db, current_user.id))
     return PendingRequestResponse(
         client_name=_client_name(row.client_id),
         scope=row.scope,
@@ -239,8 +239,9 @@ def decide_request(
     current_user: Usuario = Depends(get_current_user),
 ) -> DecisionResponse:
     """The logged-in user approves (needs mcp.conectar) or denies. Approving issues a one-time code bound to
-    this user; the redirect target is built only from the stored, validated request. A requested pricing.write is
-    dropped here when the user lacks mcp.escribir: the connection gets a read-only token."""
+    this user; the redirect target is built only from the stored, validated request. The scope is granted here by
+    permission (store.granted_scope): pricing.write when the user holds mcp.escribir, even if the client asked only
+    for pricing.read; read only otherwise, even if write was asked."""
     row = _pending(db, req)
     if not body.approve:
         row.decided_at = store.now()
@@ -250,7 +251,7 @@ def decide_request(
     if not store.may_connect(db, usuario):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Falta el permiso mcp.conectar")
     code = store.new_secret()
-    row.scope = store.granted_scope(db, usuario, row.scope)
+    row.scope = store.granted_scope(db, usuario)
     row.decided_at = store.now()
     row.usuario_id = usuario.id
     row.code_hash = store.hash_secret(code)
