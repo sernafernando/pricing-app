@@ -296,6 +296,8 @@ describe('TabPedidosCompra — chip tones and con faltantes overlap', () => {
     renderTab({
       ...PEDIDO_CON_NUMERO,
       estado: 'con_faltantes',
+      // Logistics chip lives in Proceso; Estado is payment axis (Cuenta corriente).
+      eje_procesal: 'faltantes_sin_res',
       oc_vinculada: true,
       ocs: [{ oc_comp_id: 1, oc_bra_id: 1, oc_poh_id: 100 }],
       factura_cargada: true,
@@ -307,8 +309,9 @@ describe('TabPedidosCompra — chip tones and con faltantes overlap', () => {
     expect(screen.getByTestId('chip-factura-cargada')).toHaveAttribute('data-tone', 'success');
     expect(screen.getByTestId('chip-match-error')).toHaveAttribute('data-tone', 'danger');
     const estado = screen.getByTestId('estado-cell');
-    expect(estado).toHaveTextContent(/con faltantes/i);
+    expect(estado).toHaveTextContent(/cuenta corriente/i);
     expect(estado).toHaveAttribute('data-layout', 'no-clip');
+    expect(screen.getByTestId('proceso-cell')).toHaveTextContent(/faltantes/i);
     expect(screen.getByTestId('proceso-cell')).toHaveAttribute('data-layout', 'no-clip');
   });
 });
@@ -395,7 +398,7 @@ describe('TabPedidosCompra — Fecha pago col width', () => {
 
     expect(await screen.findByText('P-01-2026-00001')).toBeInTheDocument();
     expect(colWidthByHeader('Fecha pago')).toBe('110px');
-    expect(colWidthByHeader('Estado')).toBe('152px');
+    expect(colWidthByHeader('Estado')).toBe('168px');
     expect(colWidthByHeader('Proceso')).toBe('220px');
     expect(Number.parseInt(colWidthByHeader(''), 10)).toBeLessThan(180);
   });
@@ -501,6 +504,17 @@ describe('TabPedidosCompra — OC, producto/EAN and creado por filters', () => {
 
     await user.type(input, 'A');
     await waitFor(() => expect(lastListParams()).toMatchObject({ q_producto: 'TA' }));
+  });
+
+  it('sends q_factura contains search separately from pedido number', async () => {
+    const user = userEvent.setup();
+    renderWithCreadores();
+    await screen.findByText('P-01-2026-00001');
+
+    await user.type(screen.getByPlaceholderText('Nº factura…'), '289132');
+
+    await waitFor(() => expect(lastListParams()).toMatchObject({ q_factura: '289132' }));
+    expect(lastListParams()).not.toHaveProperty('q_numero');
   });
 
   it('sends creado_por_id as a number for the chosen creator', async () => {
