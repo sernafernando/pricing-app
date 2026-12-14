@@ -6,10 +6,20 @@
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import MailBandeja from './MailBandeja';
 import api from '../services/api';
 
-vi.mock('../services/api', () => ({ default: { get: vi.fn() } }));
+vi.mock('../services/api', () => ({ default: { get: vi.fn(), post: vi.fn() } }));
+const permisos = new Set(['mail.ver', 'clientes.editar_contacto']);
+vi.mock('../contexts/PermisosContext', () => ({ usePermisos: () => ({ tienePermiso: (p) => permisos.has(p) }) }));
+
+const abrir = (ruta = '/mail') =>
+  render(
+    <MemoryRouter initialEntries={[ruta]}>
+      <MailBandeja />
+    </MemoryRouter>,
+  );
 
 const RESUMEN = {
   id: 11,
@@ -23,6 +33,8 @@ const RESUMEN = {
   tiene_adjuntos: true,
   hilo_id: '<h1@example.org>',
   extracto: '¿Tienen stock?',
+  contraparte: 'cliente@example.org',
+  vinculo: null,
 };
 
 const COMPLETO = {
@@ -47,7 +59,7 @@ beforeEach(() => {
 
 describe('MailBandeja', () => {
   it('lists the mail and filters through the API', async () => {
-    render(<MailBandeja />);
+    abrir();
     expect(await screen.findByText('Consulta de stock')).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('Buzón'), { target: { value: '1' } });
     fireEvent.click(screen.getByRole('button', { name: 'Enviados' }));
@@ -57,10 +69,40 @@ describe('MailBandeja', () => {
         params: { buzon_id: 1, carpeta: 'enviados', q: 'stock', offset: 0, limit: 50 },
       }),
     );
+    fireEvent.click(screen.getByRole('button', { name: 'Sin vincular' }));
+    await waitFor(() =>
+      expect(api.get).toHaveBeenLastCalledWith('/mail/mensajes', {
+        params: { buzon_id: 1, carpeta: 'enviados', q: 'stock', vinculo: 'sin_vincular', offset: 0, limit: 50 },
+      }),
+    );
+  });
+
+  it('opens the message given in the address (from a ficha)', async () => {
+    abrir('/mail?mensaje=11');
+    expect(await screen.findByRole('article')).toHaveTextContent('¿Tienen stock?');
+  });
+
+  it('links an unlinked mail to a customer and shows the link', async () => {
+    api.get.mockImplementation((url) => {
+      if (url === '/mail/vincular/clientes') return Promise.resolve({ data: [{ id: 100, nombre: 'Cliente GBP SA' }] });
+      if (url === '/mail/mensajes/11') return Promise.resolve({ data: COMPLETO });
+      if (url === '/mail/mensajes') return Promise.resolve({ data: { total: 1, mensajes: [RESUMEN] } });
+      return Promise.resolve({ data: [] });
+    });
+    api.post.mockResolvedValue({ data: { ...COMPLETO, vinculo: { tipo: 'cliente', id: 100, nombre: 'Cliente GBP SA' } } });
+    abrir();
+    fireEvent.click(await screen.findByText('Consulta de stock'));
+    await screen.findByRole('article');
+    expect(screen.queryByRole('button', { name: 'Vincular a proveedor' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Vincular a cliente' }));
+    fireEvent.change(screen.getByLabelText('Buscar cliente'), { target: { value: 'cliente' } });
+    fireEvent.click(await screen.findByRole('button', { name: 'Cliente GBP SA' }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/mail/mensajes/11/vincular', { cliente_cust_id: 100 }));
+    expect(await screen.findAllByText('Cliente: Cliente GBP SA')).toHaveLength(2); // the reader and the list row
   });
 
   it('reads a message: new text first, sanitized original, attachments and thread', async () => {
-    render(<MailBandeja />);
+    abrir();
     fireEvent.click(await screen.findByText('Consulta de stock'));
     const lector = await screen.findByRole('article');
     expect(lector).toHaveTextContent('¿Tienen stock?');

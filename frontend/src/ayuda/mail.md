@@ -16,6 +16,14 @@ Muestra el mail de los buzones de la empresa que tenés asignados, recibidos y e
 - Los adjuntos se bajan tocando su nombre: se traen del servidor en ese momento.
 - **Conversación** lista los mails del mismo hilo; tocá uno para abrirlo.
 
+### Vinculación con clientes y proveedores
+
+- Un mail se vincula solo al cliente o proveedor que tiene esa dirección en su ABM (el mail de GBP o los contactos cargados en Pricing). La fila y el mail abierto muestran **Cliente: …** o **Proveedor: …**.
+- **Sin vincular** muestra los mails que no se pudieron vincular.
+- En un mail sin vincular, **Vincular a cliente** o **Vincular a proveedor** busca por nombre. Al elegir, la dirección del mail **se agrega a los contactos** de ese cliente o proveedor (solo en Pricing, nunca en GBP) y todos los mails de esa dirección quedan vinculados. Queda en la auditoría.
+- Para vincular a un cliente hace falta el permiso para editar contactos de clientes; para un proveedor, el de gestionar proveedores.
+- Los mails vinculados aparecen en la ficha del cliente, del proveedor y en las oportunidades del cliente.
+
 ## Preguntas frecuentes
 
 **¿Por qué no veo un buzón?**

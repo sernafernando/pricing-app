@@ -20,6 +20,8 @@ Es el pipeline de ventas que antes se llevaba en la planilla CRM_PIPELINE. Cada 
 - Una etapa desactivada solo aparece mientras tenga oportunidades, y no se puede mover nada a ella.
 - **Ver métricas** abre la tasa de cierre y el embudo por vendedor y mes (CRM → Métricas del pipeline).
 
+- Si la oportunidad es de un cliente y tenés el permiso **Ver mail** (mail.ver), al abrirla ves los mails de ese cliente en tus buzones.
+
 ## Ponderado por vendedor
 
 Arriba del tablero está la tabla **Ponderado por vendedor**: cuántas oportunidades **abiertas** tiene cada vendedor y la suma de sus montos ponderados. Las ganadas y las perdidas no suman. Con el permiso para ver el equipo, el selector **Vendedor** muestra solo las de uno.

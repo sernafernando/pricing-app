@@ -20,10 +20,28 @@ from app.core.secretos import SecretoIlegible, SecretosNoConfigurados
 from app.models.mail_mensaje import MailMensaje
 from app.models.usuario import Usuario
 from app.services.mail import bandeja as servicio
+from app.models.proveedor import Proveedor
+from app.services import crm_oportunidades
+from app.services.cliente_contacto import texto
 from app.services.mail import vinculos
 from app.services.permisos_service import PermisosService
 
 PERMISO_VER = "mail.ver"
+TIPOS_CONOCIDOS = frozenset(
+    {
+        "application/pdf",
+        "image/png",
+        "image/jpeg",
+        "image/gif",
+        "text/plain",
+        "text/csv",
+        "application/zip",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "application/vnd.ms-excel",
+        "application/msword",
+    }
+)
 PERMISO_CONTACTO_CLIENTE = "clientes.editar_contacto"
 PERMISO_PROVEEDORES = "administracion.gestionar_proveedores"
 
@@ -194,6 +212,45 @@ def _completo(db: Session, m: MailMensaje) -> MensajeCompleto:
     )
 
 
+class Opcion(BaseModel):
+    id: int
+    nombre: Optional[str]
+
+
+def _exigir(db: Session, usuario: Usuario, permiso: str) -> None:
+    if not PermisosService(db).tiene_permiso(usuario, permiso):
+        raise HTTPException(status_code=403, detail=f"Falta el permiso {permiso}")
+
+
+@router.get("/vincular/clientes", response_model=List[Opcion])
+def buscar_clientes(
+    q: str = Query(..., min_length=2, max_length=100),
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(get_current_user),
+) -> List[Opcion]:
+    """The customer picker of "Vincular": the same search as the Clientes list, by name."""
+    _exigir(db, usuario, PERMISO_CONTACTO_CLIENTE)
+    return [Opcion(id=c.cust_id, nombre=texto(c.cust_name)) for c in crm_oportunidades.buscar_clientes(db, q, 20)]
+
+
+@router.get("/vincular/proveedores", response_model=List[Opcion])
+def buscar_proveedores(
+    q: str = Query(..., min_length=2, max_length=100),
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(get_current_user),
+) -> List[Opcion]:
+    _exigir(db, usuario, PERMISO_PROVEEDORES)
+    literal = q.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    filas = (
+        db.query(Proveedor.id, Proveedor.nombre)
+        .filter(Proveedor.activo.is_(True), Proveedor.nombre.ilike(f"%{literal}%", escape="\\"))
+        .order_by(Proveedor.nombre)
+        .limit(20)
+        .all()
+    )
+    return [Opcion(id=i, nombre=n) for i, n in filas]
+
+
 @router.post("/mensajes/{mensaje_id}/vincular", response_model=MensajeCompleto)
 def vincular(
     mensaje_id: int,
@@ -203,9 +260,7 @@ def vincular(
 ) -> MensajeCompleto:
     """Link a mail by hand: its address is added to the customer's contacts (or the supplier's), so it needs the
     permission that edits that ABM too."""
-    permiso = PERMISO_CONTACTO_CLIENTE if pedido.cliente_cust_id is not None else PERMISO_PROVEEDORES
-    if not PermisosService(db).tiene_permiso(usuario, permiso):
-        raise HTTPException(status_code=403, detail=f"Falta el permiso {permiso}")
+    _exigir(db, usuario, PERMISO_CONTACTO_CLIENTE if pedido.cliente_cust_id is not None else PERMISO_PROVEEDORES)
     m = _mensaje(db, usuario, mensaje_id)
     try:
         if pedido.cliente_cust_id is not None:
@@ -227,7 +282,9 @@ def adjunto(
     meta = next((a for a in servicio.adjuntos(db, m.id) if a.indice == indice), None)
     if meta is None:
         raise HTTPException(status_code=404, detail="Adjunto no encontrado")
-    nombre, tipo = meta.nombre or f"adjunto-{indice}", meta.tipo or "application/octet-stream"
+    nombre = meta.nombre or f"adjunto-{indice}"
+    # The type the mail declares only when it is a plain document or image; anything else downloads as bytes.
+    tipo = meta.tipo if (meta.tipo or "").lower() in TIPOS_CONOCIDOS else "application/octet-stream"
     try:
         contenido = servicio.contenido_adjunto(db, m, indice)
     except servicio.AdjuntoNoDisponible:

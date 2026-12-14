@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
-import { ArrowLeft, Inbox, Paperclip, Search, Send } from 'lucide-react';
+import { useSearchParams } from 'react-router-dom';
+import { ArrowLeft, Inbox, Link2, Paperclip, Search, Send } from 'lucide-react';
 import api from '../services/api';
+import VincularMail from '../components/mail/VincularMail';
 import { sanitizeHtml } from '../utils/sanitizeHtml';
 import styles from './MailBandeja.module.css';
 
@@ -14,12 +16,15 @@ const CARPETAS = [
 const TAGS_MAIL = ['div', 'span', 'table', 'thead', 'tbody', 'tr', 'td', 'th', 'h1', 'h2', 'h3', 'h4', 'blockquote', 'pre', 'code', 'hr'];
 
 const fecha = (iso) => (iso ? new Date(iso).toLocaleString('es-AR', { dateStyle: 'short', timeStyle: 'short' }) : '');
+const etiquetaVinculo = (v) => (v ? `${v.tipo === 'cliente' ? 'Cliente' : 'Proveedor'}: ${v.nombre || `#${v.id}`}` : null);
 const remitente = (m) => (m.entrante ? m.de_nombre || m.de : `Para: ${(m.para || []).join(', ')}`);
 
 // CRM → Mail: the mail of the mailboxes assigned to me (mail.ver), read-only in this stage.
 export default function MailBandeja() {
   const [buzones, setBuzones] = useState([]);
-  const [filtros, setFiltros] = useState({ buzon_id: '', carpeta: '', q: '' });
+  const [filtros, setFiltros] = useState({ buzon_id: '', carpeta: '', q: '', vinculo: '' });
+  const [searchParams] = useSearchParams();
+  const pedido = searchParams.get('mensaje');
   const [pagina, setPagina] = useState({ total: 0, mensajes: [] });
   const [offset, setOffset] = useState(0);
   const [abierto, setAbierto] = useState(null);
@@ -38,12 +43,16 @@ export default function MailBandeja() {
     if (filtros.buzon_id) params.buzon_id = Number(filtros.buzon_id);
     if (filtros.carpeta) params.carpeta = filtros.carpeta;
     if (filtros.q.trim()) params.q = filtros.q.trim();
-    const orden = ['buzon_id', 'carpeta', 'q', 'offset', 'limit'];
+    if (filtros.vinculo) params.vinculo = filtros.vinculo;
+    const orden = ['buzon_id', 'carpeta', 'q', 'vinculo', 'offset', 'limit'];
     const ordenados = Object.fromEntries(orden.filter((k) => k in params).map((k) => [k, params[k]]));
     const t = setTimeout(() => {
       api
         .get('/mail/mensajes', { params: ordenados })
-        .then(({ data }) => setPagina(data))
+        .then(({ data }) => {
+          setPagina(data);
+          setError(null);
+        })
         .catch(() => setError('No se pudo cargar el mail'));
     }, 250);
     return () => clearTimeout(t);
@@ -59,9 +68,22 @@ export default function MailBandeja() {
     try {
       const { data } = await api.get(`/mail/mensajes/${id}`);
       setAbierto(data);
+      setError(null);
     } catch {
       setError('No se pudo abrir el mail');
     }
+  };
+
+  useEffect(() => {
+    if (pedido) abrir(Number(pedido));
+  }, [pedido]); // eslint-disable-line react-hooks/exhaustive-deps -- open the ficha's mail once per address
+
+  const vinculado = (data) => {
+    setAbierto(data);
+    setPagina((p) => ({
+      ...p,
+      mensajes: p.mensajes.map((m) => (m.contraparte === data.contraparte && !m.vinculo ? { ...m, vinculo: data.vinculo } : m)),
+    }));
   };
 
   const bajar = async (adjunto) => {
@@ -113,6 +135,14 @@ export default function MailBandeja() {
               </button>
             ))}
           </div>
+          <button
+            type="button"
+            className={`${styles.segmento} ${filtros.vinculo ? styles.segmentoActivo : ''}`}
+            aria-pressed={Boolean(filtros.vinculo)}
+            onClick={() => filtrar({ vinculo: filtros.vinculo ? '' : 'sin_vincular' })}
+          >
+            Sin vincular
+          </button>
           <label className={styles.buscar}>
             <Search size={14} />
             <input
@@ -151,6 +181,11 @@ export default function MailBandeja() {
                   {m.tiene_adjuntos && <Paperclip size={12} />}
                 </span>
                 <span className={styles.extracto}>{m.extracto}</span>
+                {m.vinculo && (
+                  <span className={styles.chip}>
+                    <Link2 size={10} /> {etiquetaVinculo(m.vinculo)}
+                  </span>
+                )}
               </button>
             </li>
           ))}
@@ -184,6 +219,13 @@ export default function MailBandeja() {
               {abierto.cc?.length > 0 && <div>CC: {abierto.cc.join(', ')}</div>}
               <div>{fecha(abierto.fecha)}</div>
             </div>
+            {abierto.vinculo ? (
+              <span className={styles.chip}>
+                <Link2 size={12} /> {etiquetaVinculo(abierto.vinculo)}
+              </span>
+            ) : (
+              <VincularMail mensaje={abierto} onVinculado={vinculado} />
+            )}
             {original && abierto.html ? (
               <div
                 data-testid="mail-html"

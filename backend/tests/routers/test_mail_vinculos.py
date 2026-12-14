@@ -150,3 +150,25 @@ class TestManual:
         assert client.post(url, json={"proveedor_id": abm.id}, headers=auth_headers).status_code == 403
         assert client.post(url, json={}, headers=auth_headers).status_code == 422
         assert db.query(ClienteContacto).filter_by(cust_id=100).count() == 0
+
+
+class TestBuscadores:
+    def test_pickers_need_the_abm_permission_and_find_by_name(
+        self, client, db, auth_headers, rol_ventas, grant_permiso, abm, monkeypatch
+    ):
+        from app.services import crm_oportunidades
+
+        grant_permiso(rol_ventas, "mail.ver")
+        assert client.get("/api/mail/vincular/clientes", params={"q": "cli"}, headers=auth_headers).status_code == 403
+        assert (
+            client.get("/api/mail/vincular/proveedores", params={"q": "pro"}, headers=auth_headers).status_code == 403
+        )
+        grant_permiso(rol_ventas, "clientes.editar_contacto")
+        grant_permiso(rol_ventas, "administracion.gestionar_proveedores")
+        monkeypatch.setattr(
+            crm_oportunidades, "buscar_clientes", lambda db, q, limit: db.query(TBCustomer).filter_by(cust_id=100).all()
+        )
+        clientes = client.get("/api/mail/vincular/clientes", params={"q": "cli"}, headers=auth_headers).json()
+        assert clientes == [{"id": 100, "nombre": "Cliente GBP SA"}]
+        proveedores = client.get("/api/mail/vincular/proveedores", params={"q": "ejem"}, headers=auth_headers).json()
+        assert proveedores == [{"id": abm.id, "nombre": "Proveedor Ejemplo"}]

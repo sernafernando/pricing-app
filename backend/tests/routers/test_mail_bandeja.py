@@ -157,7 +157,7 @@ class TestLeer:
         r = client.get(f"/api/mail/mensajes/{m3.id}/adjuntos/0", headers=auth_headers)
         assert r.status_code == 200
         assert r.content == b"%PDF-1.4"
-        assert r.headers["content-type"].startswith("application/pdf")
+        assert r.headers["content-type"].startswith("application/pdf")  # a known type keeps its type
         assert 'attachment; filename="factura.pdf"' in r.headers["content-disposition"]
         assert vistos["pedido"] == ("compras@example.com", CLAVE, "INBOX", 7, 3, 0)
         assert client.get(f"/api/mail/mensajes/{m3.id}/adjuntos/5", headers=auth_headers).status_code == 404
