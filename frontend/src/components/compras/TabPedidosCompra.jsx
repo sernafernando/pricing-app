@@ -73,7 +73,7 @@ const COLUMNS = [
   { key: 'monto', label: 'Saldo', align: 'right', width: '180px' },
   { key: 'plazo', label: 'Plazo', width: '120px' },
   { key: 'fecha_pago', label: 'Fecha pago', width: '110px' },
-  { key: 'estado', label: 'Estado', width: '152px' },
+  { key: 'estado', label: 'Estado', width: '168px' },
   { key: 'proceso', label: 'Proceso', width: '220px' },
   { key: 'acciones', label: '', align: 'right', width: '104px' },
 ];

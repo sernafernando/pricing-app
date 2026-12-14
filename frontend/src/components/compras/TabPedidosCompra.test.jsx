@@ -296,6 +296,8 @@ describe('TabPedidosCompra — chip tones and con faltantes overlap', () => {
     renderTab({
       ...PEDIDO_CON_NUMERO,
       estado: 'con_faltantes',
+      // Logistics chip lives in Proceso; Estado is payment axis (Cuenta corriente).
+      eje_procesal: 'faltantes_sin_res',
       oc_vinculada: true,
       ocs: [{ oc_comp_id: 1, oc_bra_id: 1, oc_poh_id: 100 }],
       factura_cargada: true,
@@ -307,7 +309,6 @@ describe('TabPedidosCompra — chip tones and con faltantes overlap', () => {
     expect(screen.getByTestId('chip-factura-cargada')).toHaveAttribute('data-tone', 'success');
     expect(screen.getByTestId('chip-match-error')).toHaveAttribute('data-tone', 'danger');
     const estado = screen.getByTestId('estado-cell');
-    // Pedidos Estado = payment axis: unpaid logistics → Cuenta corriente
     expect(estado).toHaveTextContent(/cuenta corriente/i);
     expect(estado).toHaveAttribute('data-layout', 'no-clip');
     expect(screen.getByTestId('proceso-cell')).toHaveTextContent(/faltantes/i);
@@ -397,7 +398,7 @@ describe('TabPedidosCompra — Fecha pago col width', () => {
 
     expect(await screen.findByText('P-01-2026-00001')).toBeInTheDocument();
     expect(colWidthByHeader('Fecha pago')).toBe('110px');
-    expect(colWidthByHeader('Estado')).toBe('152px');
+    expect(colWidthByHeader('Estado')).toBe('168px');
     expect(colWidthByHeader('Proceso')).toBe('220px');
     expect(Number.parseInt(colWidthByHeader(''), 10)).toBeLessThan(180);
   });

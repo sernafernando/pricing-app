@@ -50,7 +50,8 @@ const PEDIDO_CHIPS = {
   moneda: 'ARS',
   monto: '1000.00',
   estado: 'con_faltantes',
-  eje_procesal: 'por_recibir',
+  // Proceso chip carries logistics; Estado shows payment (Cuenta corriente).
+  eje_procesal: 'faltantes_sin_res',
   oc_vinculada: true,
   oc_match_status: 'error',
   factura_cargada: true,
@@ -142,8 +143,8 @@ describe('TabPedidosCompra — painted Proceso chip colors', () => {
   });
 });
 
-describe('TabPedidosCompra — Con faltantes vs Proceso layout', () => {
-  it('keeps the Con faltantes badge visible and not covered by Proceso', async () => {
+describe('TabPedidosCompra — payment Estado vs Proceso layout', () => {
+  it('keeps the payment Estado badge visible and not covered by Proceso', async () => {
     const container = await renderTab();
     const estado = container.querySelector('[data-testid="estado-cell"]');
     const proceso = container.querySelector('[data-testid="proceso-cell"]');
@@ -151,7 +152,7 @@ describe('TabPedidosCompra — Con faltantes vs Proceso layout', () => {
     expect(proceso).toBeTruthy();
     // Pedidos Estado = payment axis (unpaid logistics → Cuenta corriente).
     expect(estado.textContent).toMatch(/cuenta corriente/i);
-    expect(proceso.textContent).toMatch(/faltantes|por recibir|retir/i);
+    expect(proceso.textContent).toMatch(/faltantes/i);
 
     const estadoCs = getComputedStyle(estado);
     const procesoCs = getComputedStyle(proceso);
