@@ -16,6 +16,7 @@ Las columnas son:
 - **Grupo Ventas (sin atribuir)**: una fila aparte, solo con todos los vendedores a la vista, con las llamadas entrantes al grupo Ventas de las que Anura no dice qué interno las atendió (o que nadie atendió). Así no desaparecen.
 - **Sin clasificar** y **Sin responder**: lo que le falta resolver ese día. Cuando hay alguno se marca con un ícono de alerta.
 - **Respondidas por mail** y **Cerradas sin respuesta**: los chats sin responder que el vendedor cerró con **Contactado por mail** o con **Listo (no requiere respuesta)**. No cuentan como sin responder, pero se ven aparte para que no sea trabajo escondido. Los de mail cuentan como que pedían respuesta, sin tiempo de respuesta.
+- **Requerían respuesta**, **Respondidas**, **Sin responder** y el tiempo de respuesta incluyen los mails de clientes de los buzones asignados a cada vendedor (un buzón compartido cuenta para todos los que lo tienen). Un mail cerrado como **Listo** cuenta en **Cerradas sin respuesta**.
 - **Mediana de respuesta**: cuánto tardó en contestar el primer mensaje del cliente, en minutos.
 - Una columna por clase: **Contacto efectivo**, **Prospecto nuevo**, **Cotización**, **Seguimiento** e **Incidente**.
 - **Nuevos clientes** y **Conversiones**, cuando están disponibles: los clientes cuya primera compra fue ese día en una factura del vendedor, y cuántos de ellos venían de un prospecto con seguimiento.

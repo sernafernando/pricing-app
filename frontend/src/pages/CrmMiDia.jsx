@@ -6,7 +6,7 @@ import { useAuthStore } from '../store/authStore';
 import { motivo } from '../components/whatsappBandeja/formato';
 import CargaManual from '../components/crmMiDia/CargaManual';
 import ItemFila from '../components/crmMiDia/ItemFila';
-import { CIERRES, CLASES, clave, correr, esCierre, hoy, minutos, ordenar } from '../components/crmMiDia/formato';
+import { CIERRES, CLASES, cierresDe, clave, correr, esCierre, hoy, minutos, ordenar } from '../components/crmMiDia/formato';
 import styles from '../components/crmMiDia/MiDia.module.css';
 
 const TECLAS = Object.fromEntries([...CLASES, ...CIERRES].map((c) => [c.tecla, c.tipo]));
@@ -151,7 +151,7 @@ export default function CrmMiDia() {
       else if (e.key === 'ArrowUp' || e.key === 'k') setActual((n) => Math.max(n - 1, 0));
       else if (e.key in TECLAS) {
         const tipo = TECLAS[e.key];
-        if (esCierre(tipo) ? item.origen === 'whatsapp' && !item.clasificable : item.clasificable) marcar(actual, tipo);
+        if (esCierre(tipo) ? cierresDe(item).some((c) => c.tipo === tipo) && !item.clasificable : item.clasificable) marcar(actual, tipo);
       } else if ((e.key === 'Delete' || e.key === 'Backspace') && item.tipo) marcar(actual, null);
       else return;
       e.preventDefault();

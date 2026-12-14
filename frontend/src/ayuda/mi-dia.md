@@ -21,11 +21,19 @@ Arriba se ven los números del día: **Llamadas**, **Conversaciones**, **Sin cla
 
 Se puede corregir hoy y los 7 días anteriores. Los días más viejos se ven en **Solo lectura**.
 
+### Mails de clientes
+
+- Cada mail que un cliente vinculado manda a un buzón que tenés asignado (a vos o a tu rol) aparece en tu día como un ítem con ícono de sobre. Queda **Sin responder** apenas llega, igual que un chat, y va arriba.
+- Si el buzón es compartido, el mail aparece en el día de todos los que lo tienen asignado; cuando uno responde, queda respondido para todos.
+- Se da por respondido cuando se contesta desde ese buzón en el mismo hilo (desde Pricing o desde Ferozo). **Responder** lo abre en **CRM → Mail**.
+- Un mail no se clasifica. Si no necesita respuesta, cerralo con **Listo (no requiere respuesta)** (tecla 0): queda cerrado para todos los del buzón y se puede deshacer.
+- Cuando le mandás un mail desde Pricing a un cliente que tiene un WhatsApp sin responder, al enviar te ofrece marcar ese chat como **Contactado por mail** con un clic. Nunca se marca solo.
+
 ## Ver el día de otro vendedor
 
 Con el permiso **Ver la actividad del equipo** (crm.ver_equipo) aparece arriba el selector **Vendedor**. Si sos vendedor abre en tu día; si no, abre en el primer vendedor de la lista.
 
 1. Elegí un vendedor en **Vendedor**: ves su día tal como lo ve él (sus llamadas, sus chats, sus sin responder y sus números).
 2. Mirar no cambia nada: no marca mensajes como leídos ni le mueve los contadores.
-3. Podés clasificar y marcar **Contactado por mail** o **Listo** por él. La marca queda en su día y cuenta para él (en Mi día y en Actividad del equipo); en la auditoría queda que la pusiste vos, para ese vendedor.
+3. Podés clasificar y marcar **Contactado por mail** o **Listo** por él, y cerrar como **Listo** sus mails de clientes. La marca queda en su día y cuenta para él (en Mi día y en Actividad del equipo); en la auditoría queda que la pusiste vos, para ese vendedor.
 4. La **Carga manual** es solo de tu propio día: en el día de otro vendedor no aparece.

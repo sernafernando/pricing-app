@@ -981,6 +981,32 @@ LECTURA.update(
     }
 )
 
+# Company mail (handoffs/mail-imap-plan.md E7): the user's MCP reads only the mailboxes assigned to them (the endpoints
+# scope it: another mailbox is a 404); reading a mail through the MCP is audited like on the screen.
+LECTURA.update(
+    {
+        "crm_mail_mis_buzones": Entrada(
+            "/api/mail/mis-buzones", "CRM", "Buzones de mail asignados a vos (dirección y nombre)", ("mail.ver",)
+        ),
+        "crm_mail_mensajes": Entrada(
+            "/api/mail/mensajes",
+            "CRM",
+            "Mails de tus buzones, del más nuevo: buscar por asunto o remitente, recibidos o enviados, sin vincular, "
+            "o los de un cliente (cliente_cust_id) o proveedor (proveedor_id)",
+            ("mail.ver",),
+        ),
+        "crm_mail_mensaje": Entrada(
+            "/api/mail/mensajes/{mensaje_id}",
+            "CRM",
+            "Un mail completo de tus buzones: texto nuevo, original, adjuntos y su conversación (queda auditado)",
+            ("mail.ver",),
+        ),
+        "crm_mail_borradores": Entrada(
+            "/api/mail/borradores", "CRM", "Tus borradores de mail (los de la pantalla y los de la IA)", ("mail.ver",)
+        ),
+    }
+)
+
 
 @dataclass
 class LecturaTool(tools.BuiltTool):

@@ -4,7 +4,7 @@ The single `rrhh_empleados.anura_cuenta_id` becomes the table `rrhh_empleado_int
 one person), every existing mapping copied; `anura_cuentas` keeps Anura's accounts for their labels. The downgrade
 keeps one interno per person (the lowest id): lossy for people with two or more.
 
-Chained after `20270137_odoo_proyectos_permiso` and on the single head line (checked through alembic's
+Chained after `20270136_mail_envios` and on the single head line (checked through alembic's
 `ScriptDirectory`); the up/down tests run this revision through alembic's `MigrationContext`/`Operations` against a
 throwaway schema built as the parent leaves the tables it touches (as
 `test_migration_anura_cuenta_atendio_postgres.py`)."""
@@ -81,9 +81,9 @@ def _seed(engine: Engine) -> None:
         )
 
 
-def test_chains_after_the_odoo_proyectos_permiso_and_is_on_the_single_head_line() -> None:
+def test_chains_after_mail_envios_and_is_on_the_single_head_line() -> None:
     module = _module()
-    assert (module.revision, module.down_revision) == (_REVISION, "20270137_odoo_proyectos_permiso")
+    assert (module.revision, module.down_revision) == (_REVISION, "20270136_mail_envios")
     script = ScriptDirectory(os.path.join(_BACKEND, "alembic"))
     heads = script.get_heads()
     assert len(heads) == 1

@@ -9,7 +9,8 @@ from app.core.database import Base
 
 LLAMADA = "llamada"
 WHATSAPP = "whatsapp"
-ORIGENES = (LLAMADA, WHATSAPP)
+MAIL = "mail"  # a customer's mail thread (mail-imap E6): only closed "Listo", never classified
+ORIGENES = (LLAMADA, WHATSAPP, MAIL)
 # The five classes of Rediseño L3, in the screen's order; each one is a counter of the day.
 TIPOS = ("contacto_efectivo", "prospecto_nuevo", "cotizacion", "seguimiento", "incidente")
 # Owner L5: an unanswered WhatsApp chat that needed no answer (thanks/ok, spam, noise). Not a class: it counts for
@@ -35,6 +36,10 @@ class CrmClasificacion(Base):
     # CASCADE: an item gone upstream takes its class with it; the class means nothing without it.
     anura_llamada_id = Column(BigInteger, ForeignKey("anura_llamadas.id", ondelete="CASCADE"), nullable=True)
     whatsapp_chat_id = Column(BigInteger, ForeignKey("whatsapp_chats.id", ondelete="CASCADE"), nullable=True)
+    # A mail item is its thread's first received mail of the day (20270136_mail_envios).
+    mail_mensaje_id = Column(
+        BigInteger().with_variant(Integer, "sqlite"), ForeignKey("mail_mensajes.id", ondelete="CASCADE"), nullable=True
+    )
     tipo = Column(String(20), nullable=False)
     cust_id = Column(Integer, nullable=True)
     clasificado_por = Column(Integer, ForeignKey("usuarios.id", ondelete="SET NULL"), nullable=True)
@@ -43,15 +48,20 @@ class CrmClasificacion(Base):
     __table_args__ = (
         UniqueConstraint("anura_llamada_id", name="uq_crm_clasificaciones_llamada"),
         UniqueConstraint("whatsapp_chat_id", "fecha", name="uq_crm_clasificaciones_chat_fecha"),
+        UniqueConstraint("mail_mensaje_id", "fecha", name="uq_crm_clasificaciones_mail_fecha"),
         CheckConstraint(f"tipo IN ({', '.join(repr(t) for t in MARCAS)})", name="ck_crm_clasificaciones_tipo"),
         CheckConstraint(
-            "(origen = 'llamada' AND anura_llamada_id IS NOT NULL AND whatsapp_chat_id IS NULL) OR "
-            "(origen = 'whatsapp' AND whatsapp_chat_id IS NOT NULL AND anura_llamada_id IS NULL)",
+            "(origen = 'llamada' AND anura_llamada_id IS NOT NULL AND whatsapp_chat_id IS NULL "
+            "AND mail_mensaje_id IS NULL) OR "
+            "(origen = 'whatsapp' AND whatsapp_chat_id IS NOT NULL AND anura_llamada_id IS NULL "
+            "AND mail_mensaje_id IS NULL) OR "
+            "(origen = 'mail' AND mail_mensaje_id IS NOT NULL AND anura_llamada_id IS NULL AND whatsapp_chat_id IS NULL)",
             name="ck_crm_clasificaciones_origen",
         ),
         CheckConstraint(
-            f"tipo NOT IN ({', '.join(repr(t) for t in CIERRES)}) OR origen = 'whatsapp'",
+            f"tipo NOT IN ({', '.join(repr(t) for t in CIERRES)}) OR origen IN ('whatsapp', 'mail')",
             name="ck_crm_clasificaciones_cierre_whatsapp",
         ),
+        CheckConstraint(f"origen <> 'mail' OR tipo = '{NO_CORRESPONDIA}'", name="ck_crm_clasificaciones_mail_listo"),
         Index("ix_crm_clasificaciones_usuario_fecha", "usuario_id", "fecha"),
     )

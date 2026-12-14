@@ -22,6 +22,7 @@ import {
   EyeOff,
 } from 'lucide-react';
 import SearchInput from '../components/SearchInput';
+import MailVinculados from '../components/mail/MailVinculados';
 import { useSSEChannel } from '../hooks/useSSEChannel';
 
 registrarPagina({
@@ -632,6 +633,9 @@ export default function AdministracionProveedores() {
                 canEdit={tienePermiso('administracion.gestionar_proveedores')}
                 onRefresh={() => fetchDetalle(selectedId)}
               />
+
+              {/* Mails vinculados (mail.ver, solo mis buzones) */}
+              <MailVinculados filtro={{ proveedor_id: detalle.id }} />
 
               {/* Marcas */}
               <MarcasSection proveedorId={detalle.id} />

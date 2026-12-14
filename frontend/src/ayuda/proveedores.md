@@ -26,6 +26,10 @@ Columnas: datos del proveedor (razón social, CUIT, etc.).
 
 - **Sync ERP**: actualiza proveedores desde el ERP.
 
+### Mails
+
+Con el permiso **Ver mail** (mail.ver), el detalle del proveedor muestra los mails vinculados a él en tus buzones. Tocá uno para abrirlo en **CRM → Mail**.
+
 ## Preguntas frecuentes
 
 **¿De dónde salen los proveedores?**

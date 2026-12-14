@@ -13,7 +13,7 @@ lossy: a person with two or more internos keeps only that one, the others are dr
 which the next sync rebuilds after an upgrade).
 
 Revision ID: 20270138_anura_internos
-Revises: 20270137_odoo_proyectos_permiso
+Revises: 20270136_mail_envios
 """
 
 from typing import Sequence, Union
@@ -22,7 +22,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "20270138_anura_internos"
-down_revision: Union[str, None] = "20270137_odoo_proyectos_permiso"
+down_revision: Union[str, None] = "20270136_mail_envios"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

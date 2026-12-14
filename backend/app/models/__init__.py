@@ -341,6 +341,11 @@ from app.models.crm_clasificacion import CrmClasificacion
 # CRM pipeline: stages, opportunities and their history (crm-d4 D4b); registered for the same reason.
 from app.models.crm_oportunidades import CrmEtapa, CrmOportunidad, CrmOportunidadHistorial
 
+# Company mailboxes (mail-imap E1); registered for the same reason.
+from app.models.mail_buzon import MailBuzon, MailBuzonAsignacion
+from app.models.mail_mensaje import MailAdjunto, MailMensaje, MailSyncEstado
+from app.models.mail_envio import MailBorrador, MailEnvio
+
 __all__ = [
     "ProductoERP",
     "ProductoPricing",
@@ -683,6 +688,13 @@ __all__ = [
     "CrmEtapa",
     "CrmOportunidad",
     "CrmOportunidadHistorial",
+    "MailBuzon",
+    "MailBuzonAsignacion",
+    "MailAdjunto",
+    "MailMensaje",
+    "MailSyncEstado",
+    "MailBorrador",
+    "MailEnvio",
     "CrmActividadDiaria",
     "CrmClasificacion",
     "OdooCredencial",

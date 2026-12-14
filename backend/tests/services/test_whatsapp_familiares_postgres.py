@@ -86,6 +86,8 @@ def db() -> Iterator[Session]:
         with engine.begin() as conn:
             conn.execute(text("CREATE TABLE usuarios (id INTEGER PRIMARY KEY)"))
             conn.execute(text("INSERT INTO usuarios (id) VALUES (1), (2), (3), (4), (5)"))
+            # The target of crm_clasificaciones.mail_mensaje_id (mail-imap E6).
+            conn.execute(text("CREATE TABLE mail_mensajes (id BIGINT PRIMARY KEY)"))
             for table in _TABLES:
                 table.create(bind=conn)
             # W4's hand-offs, only the columns "Míos" reads (the real table also points at envíos and legajos).
