@@ -17,11 +17,10 @@
   max-width: 520px;
 }
 
-/* The search stands out: the brand's color on its border and a light brand tint behind it, in both themes (the class
-   twice, so it wins over the search box's own look without !important). */
+/* The search stands out: the brand's color on its border, in both themes (the class twice, so it wins over the search
+   box's own border without !important). The box's background and padding stay the kit's (css-guard rule 2). */
 .searchInput.searchInput {
   border: 2px solid var(--brand-primary);
-  background: var(--brand-primary-light);
   color: var(--text-primary);
 }
 

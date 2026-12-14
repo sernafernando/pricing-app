@@ -417,6 +417,13 @@ CATALOG: tuple[ToolSpec, ...] = (
         "Métricas ML drill-down by shipping type.",
     ),
     ToolSpec(
+        "metricas_board_ranking_marcas",
+        "/api/ml-metricas/board/ranking-marcas",
+        "Métricas ML: ranking de marcas",
+        "Métricas ML's top 5 brands under the board's filters, by sort gross|gross_sin_iva|units|total_gauss|"
+        "total_gauss_sell|markup|markup_sell (margin sorts only with the profit view).",
+    ),
+    ToolSpec(
         "metricas_board_vendedores",
         "/api/ml-metricas/board/vendedores",
         "Métricas: resumen por vendedor",

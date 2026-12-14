@@ -176,6 +176,8 @@ UI_FILTERS: dict[str, ToolFilters] = {
             ("Ver por (Marca / Categoría / Producto)", "nivel"),
             ("Marca abierta (drill)", "grupo_marca"),
             ("Categoría abierta (drill)", "grupo_categoria"),
+            ("Ventas de (Todo / ML / Por fuera)", "canal"),
+            ("Ocultar sin stock", "ocultar_sin_stock"),
         ),
         has_tienda=True,
     ),
@@ -260,6 +262,7 @@ UI_FILTERS: dict[str, ToolFilters] = {
         has_tienda=True,
     ),
     "metricas_board_envios": ToolFilters("Métricas ML › Envíos", METRICAS_COMMON, has_tienda=True),
+    "metricas_board_ranking_marcas": ToolFilters("Métricas ML › Ranking de marcas", METRICAS_COMMON, has_tienda=True),
     "metricas_board_vendedores": ToolFilters(
         "Métricas › Por fuera › Vista Por vendedor", METRICAS_COMMON, has_tienda=True
     ),
