@@ -606,7 +606,7 @@ describe('Métricas ML board c/ SO (visual)', () => {
       const headers = [...document.querySelectorAll('thead th')].map((th) => th.textContent.trim());
       expect(headers).toEqual(expect.arrayContaining(['Sell out', 'Total c/ SO', 'Markup c/ SO']));
       expect(document.body.textContent).not.toMatch(/sell in/i);
-      expect(screen.getByTestId('kpi-sell-in-out').first()).toHaveTextContent(/^C\/ SO:/);
+      expect(screen.getByTestId('kpi-sin-sell-out').first()).toHaveTextContent(/^Sin SO:/);
       // The sell out group sits at the far right of the table: scroll the card there for the shot.
       const scroller = document.querySelector('[data-table-scroll]');
       scroller.scrollLeft = scroller.scrollWidth;

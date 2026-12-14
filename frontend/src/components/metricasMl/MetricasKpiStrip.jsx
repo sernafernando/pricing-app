@@ -143,20 +143,27 @@ function SellOutFlags({ pendientes = 0, estimados = 0 }) {
   );
 }
 
-/** A figure WITH the sell out added to the profit ("c/ SO", Costo SI T3 D1), under the same figure without it. */
-function WithSellInOut({ children, pendientes = 0, estimados = 0 }) {
+/** The same figure WITHOUT the sell out, small under the big one that adds it (metricas-auditoria S9, owner: "que el
+ * número que se vea sea primero el con sell out y en chico esté el sin sell out"), with its comparison chip. */
+function WithoutSellOut({ children, delta = null }) {
   return (
-    // The figure (and its flags) wraps as a whole under the label in a narrow card, never mid-amount.
-    <span className={`${styles.subtitle} ${styles.sellLine}`} data-testid="kpi-sell-in-out">
-      <span>C/ SO:</span>{' '}
+    // The figure wraps as a whole under the label in a narrow card, never mid-amount.
+    <span className={`${styles.subtitle} ${styles.sellLine}`} data-testid="kpi-sin-sell-out">
+      <span>Sin SO:</span>{' '}
       <span className={styles.sellValue}>
         <strong data-money>{children}</strong>
-        {(pendientes > 0 || estimados > 0) && (
-          <span className={styles.sellFlags}>
-            <SellOutFlags pendientes={pendientes} estimados={estimados} />
-          </span>
-        )}
+        {delta}
       </span>
+    </span>
+  );
+}
+
+/** The big figure's "c/ SO" mark and its caveats (sales left out for want of a rate, estimated rates). */
+function ConSellOutMark({ pendientes = 0, estimados = 0 }) {
+  return (
+    <span className={styles.sellFlags} data-testid="kpi-con-sell-out">
+      <span className={styles.conSoTag}>c/ SO</span>
+      <SellOutFlags pendientes={pendientes} estimados={estimados} />
     </span>
   );
 }
@@ -237,6 +244,11 @@ export default function MetricasKpiStrip({
   const tp = canSeeMargin ? (kpis.total_tp ?? null) : null;
   // `kpis.sell_in_out` exists only with the profit view (never for `tplink.solo`).
   const sell = canSeeMargin ? (kpis.sell_in_out ?? null) : null;
+  // With a sell out the big figure adds it and the one without it goes small underneath (metricas-auditoria S9).
+  const tgConSo = sell?.total_gauss != null;
+  const markupConSo = tgConSo && sell.markup_pct != null;
+  const tgShown = tgConSo ? sell.total_gauss : tg?.value;
+  const markupShown = markupConSo ? sell.markup_pct : markup?.value;
   const ageingTotal = ageing.up_to_30 + ageing.from_31_to_60 + ageing.over_60;
   const activePct = pctOf(withSales.value, withSales.of_total);
   const todo = canal === 'todo';
@@ -312,11 +324,20 @@ export default function MetricasKpiStrip({
         {canSeeMargin ? (
           <>
             <div className={styles.valueRow}>
-              <span className={`${styles.value} ${styles[`money_${moneyTone(tg.value)}`] || ''}`} data-money data-kpi-value>
-                {formatSignedMoney(tg.value)}
+              <span className={`${styles.value} ${styles[`money_${moneyTone(tgShown)}`] || ''}`} data-money data-kpi-value>
+                {formatSignedMoney(tgShown)}
               </span>
-              <DeltaChip value={tg.delta_pct} format={formatDeltaPct} />
+              {tgConSo ? (
+                <ConSellOutMark pendientes={sell.sell_out_pendientes} estimados={sell.sell_out_estimados} />
+              ) : (
+                <DeltaChip value={tg.delta_pct} format={formatDeltaPct} />
+              )}
             </div>
+            {tgConSo && (
+              <WithoutSellOut delta={<DeltaChip value={tg.delta_pct} format={formatDeltaPct} />}>
+                {formatSignedMoney(tg.value)}
+              </WithoutSellOut>
+            )}
             {ads && (
               <div className={styles.adjustedRow}>
                 <Adjusted original={originalAmount(tg.value, ads.subtracted_total)} />
@@ -339,7 +360,6 @@ export default function MetricasKpiStrip({
                 {otro?.margin != null && <FigureLine label={otroLabel}>{formatSignedMoney(otro.margin)}</FigureLine>}
               </>
             )}
-            {sell && sell.total_gauss != null && <WithSellInOut pendientes={sell.sell_out_pendientes} estimados={sell.sell_out_estimados}>{formatSignedMoney(sell.total_gauss)}</WithSellInOut>}
             {sparks && <Sparkline values={tg.series} width={200} height={22} tone={deltaTone(tg.delta_pct)} className={styles.spark} label="Total Gauss por día" />}
           </>
         ) : (
@@ -353,11 +373,16 @@ export default function MetricasKpiStrip({
         {canSeeMargin ? (
           <>
             <div className={styles.valueRow}>
-              <span className={`${styles.value} ${styles[`markup_${markupTone(markup.value)}`] || ''}`} data-kpi-value>
-                {formatPct(markup.value)}
+              <span className={`${styles.value} ${styles[`markup_${markupTone(markupShown)}`] || ''}`} data-kpi-value>
+                {formatPct(markupShown)}
               </span>
-              <DeltaChip value={markup.delta_pp} format={formatDeltaPp} />
+              {markupConSo ? <ConSellOutMark /> : <DeltaChip value={markup.delta_pp} format={formatDeltaPp} />}
             </div>
+            {markupConSo && (
+              <WithoutSellOut delta={<DeltaChip value={markup.delta_pp} format={formatDeltaPp} />}>
+                {formatPct(markup.value)}
+              </WithoutSellOut>
+            )}
             {ads && (
               <div className={styles.adjustedRow}>
                 <Adjusted />
@@ -378,7 +403,6 @@ export default function MetricasKpiStrip({
                 {otro?.markup_pct != null && <FigureLine label={otroLabel}>{formatPct(otro.markup_pct)}</FigureLine>}
               </>
             )}
-            {sell && sell.total_gauss != null && <WithSellInOut>{formatPct(sell.markup_pct)}</WithSellInOut>}
             {sparks && <Sparkline values={markup.series} width={200} height={22} tone={deltaTone(markup.delta_pp)} className={styles.spark} label="Markup por día" />}
           </>
         ) : (
