@@ -20,6 +20,8 @@ LECTORES = re.compile(
 CONOCIDOS = {
     "models/__init__.py",
     "models/whatsapp.py",
+    "routers/crm_oportunidades.py",  # CRM opportunities: the origin chat id only through bandeja.legibles (visible)
+    "models/crm_oportunidades.py",  # CRM opportunities: a foreign key to the origin chat, reads no chat data
     "models/crm_clasificacion.py",  # CRM item classes: a foreign key to the chat, reads no chat data
     "models/whatsapp_carpetas.py",  # folders and flags: a foreign key to the chat, reads no chat data
     "services/anura/contacto_cliente.py",
