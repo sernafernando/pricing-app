@@ -11,7 +11,7 @@ from typing import Optional
 from email_reply_parser import EmailReplyParser
 from imap_tools import AND, MailBox
 from sqlalchemy import or_
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, defer
 
 from app.core.secretos import cifrador_mail
 from app.models.auditoria import ENTIDAD_MAIL_MENSAJE, Auditoria, TipoAccion
@@ -107,7 +107,8 @@ def listar(
         )
     total = consulta.count()
     pagina = (
-        consulta.order_by(MailMensaje.fecha.desc().nulls_last(), MailMensaje.id.desc())
+        consulta.options(defer(MailMensaje.html))  # a page shows an excerpt of the text, never the HTML
+        .order_by(MailMensaje.fecha.desc().nulls_last(), MailMensaje.id.desc())
         .offset(offset)
         .limit(limit)
         .all()

@@ -97,7 +97,8 @@ def armar(
     m["Message-ID"] = make_msgid(domain=dominio)
     if original is not None and original.message_id:
         m["In-Reply-To"] = original.message_id
-        m["References"] = " ".join(filter(None, [original.referencias, original.message_id]))
+        # The thread is the first References id, else In-Reply-To (`sync._hilo`): keep it first.
+        m["References"] = " ".join(filter(None, [original.referencias or original.in_reply_to, original.message_id]))
     m.set_content(cuerpo or "")
     return m
 

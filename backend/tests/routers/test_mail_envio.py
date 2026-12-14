@@ -144,6 +144,20 @@ class TestEnviar:
         assert (audit.usuario_id, audit.entidad_id) == (active_user.id, buzon.id)
         assert audit.valores_nuevos["para"] == ["cliente@cliente.example"] and CLAVE not in str(audit.valores_nuevos)
 
+    def test_a_reply_to_a_mail_without_references_keeps_its_thread(
+        self, client, db, auth_headers, escribir, buzon, servidor
+    ):
+        """The sync threads a mail by its first References id, else In-Reply-To: the reply must start the same way."""
+        original = _original(db, buzon)
+        original.referencias, original.in_reply_to = None, "<x@cliente.example>"
+        db.commit()
+        r = client.post(
+            ENVIAR, json={**CUERPO, "buzon_id": buzon.id, "en_respuesta_a": original.id}, headers=auth_headers
+        )
+        assert r.status_code == 200, r.text
+        mensaje = email.message_from_bytes(servidor["smtp"][0][-1], policy=policy.default)
+        assert mensaje["References"] == "<x@cliente.example> <orig@cliente.example>"
+
     @pytest.mark.parametrize(
         "cambio",
         [

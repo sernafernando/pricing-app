@@ -74,6 +74,15 @@ def conversaciones(db: Session, usuario_ids: list[int], desde: date, hasta: date
     inicio, fin = _limites(desde, hasta)
     recibidos = (
         db.query(MailMensaje)
+        .with_entities(  # only what a CRM item needs: never the bodies
+            MailMensaje.id,
+            MailMensaje.buzon_id,
+            MailMensaje.hilo_id,
+            MailMensaje.fecha,
+            MailMensaje.cliente_cust_id,
+            MailMensaje.de,
+            MailMensaje.de_nombre,
+        )
         .filter(
             MailMensaje.buzon_id.in_(list(owners)),
             MailMensaje.entrante.is_(True),
