@@ -80,7 +80,7 @@ class CrmOportunidad(Base):
 
 
 class CrmOportunidadHistorial(Base):
-    """The values after each change of stage, probability, amount or next action (and on create), with who and when."""
+    """The values after each change of any edited field (and on create), with who and when."""
 
     __tablename__ = "crm_oportunidad_historial"
 
@@ -94,5 +94,9 @@ class CrmOportunidadHistorial(Base):
     # The seller and customer after the change too, so a reassignment shows (ecc2 pre-review).
     vendedor_id = Column(Integer, ForeignKey("usuarios.id", ondelete="SET NULL"), nullable=True)
     cust_id = Column(Integer, nullable=True)
+    empresa = Column(String(LARGO_EMPRESA), nullable=True)
+    segmento = Column(String(10), nullable=True)
+    categoria = Column(String(LARGO_CATEGORIA), nullable=True)
+    observaciones = Column(Text, nullable=True)
     usuario_id = Column(Integer, ForeignKey("usuarios.id", ondelete="SET NULL"), nullable=True)  # who changed it
     creado_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
