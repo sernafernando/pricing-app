@@ -149,7 +149,9 @@ describe('TabPedidosCompra — Con faltantes vs Proceso layout', () => {
     const proceso = container.querySelector('[data-testid="proceso-cell"]');
     expect(estado).toBeTruthy();
     expect(proceso).toBeTruthy();
-    expect(estado.textContent).toMatch(/con faltantes/i);
+    // Pedidos Estado = payment axis (unpaid logistics → Cuenta corriente).
+    expect(estado.textContent).toMatch(/cuenta corriente/i);
+    expect(proceso.textContent).toMatch(/faltantes|por recibir|retir/i);
 
     const estadoCs = getComputedStyle(estado);
     const procesoCs = getComputedStyle(proceso);

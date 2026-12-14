@@ -830,6 +830,7 @@ export default function TabPedidosCompra() {
           <div className={styles.estadoCell} data-testid="estado-cell" data-layout="no-clip">
             <EstadoBadge
               variant="pedido"
+              ejePago
               estado={p.estado}
               pagadoEn={p.pagado_en}
               saldo={p.saldo_pendiente}

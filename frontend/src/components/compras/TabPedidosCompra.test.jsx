@@ -307,8 +307,10 @@ describe('TabPedidosCompra — chip tones and con faltantes overlap', () => {
     expect(screen.getByTestId('chip-factura-cargada')).toHaveAttribute('data-tone', 'success');
     expect(screen.getByTestId('chip-match-error')).toHaveAttribute('data-tone', 'danger');
     const estado = screen.getByTestId('estado-cell');
-    expect(estado).toHaveTextContent(/con faltantes/i);
+    // Pedidos Estado = payment axis: unpaid logistics → Cuenta corriente
+    expect(estado).toHaveTextContent(/cuenta corriente/i);
     expect(estado).toHaveAttribute('data-layout', 'no-clip');
+    expect(screen.getByTestId('proceso-cell')).toHaveTextContent(/faltantes/i);
     expect(screen.getByTestId('proceso-cell')).toHaveAttribute('data-layout', 'no-clip');
   });
 });

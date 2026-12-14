@@ -621,6 +621,7 @@ export default function ModalPedidoDetalle({ pedidoId, onClose }) {
                 <div className={styles.infoValue}>
                   <EstadoBadge
                     variant="pedido"
+                    ejePago
                     estado={pedido.estado}
                     pagadoEn={pedido.pagado_en}
                     saldo={pedido.saldo_pendiente}

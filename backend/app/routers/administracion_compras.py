@@ -41,8 +41,9 @@ from typing import Any, Optional
 
 from fastapi import APIRouter, BackgroundTasks, Body, Depends, File, Form, HTTPException, Query, UploadFile, status
 from fastapi.responses import FileResponse, Response
-from sqlalchemy import exists, func as sa_func, or_
+from sqlalchemy import BigInteger, bindparam, exists, func as sa_func, or_
 from sqlalchemy import select, text
+from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.api.deps import get_current_user, require_algun_permiso, require_permiso
@@ -613,7 +614,12 @@ def _op_response_with_pedidos(db: Session, op: OrdenPago, *, puede_eliminar: boo
 
 
 def _op_ids_matching_q_factura(db: Session, q_factura: str) -> set[int]:
-    """OP ids that reference a factura (items events and/or linked pedidos)."""
+    """OP ids that reference a factura (items events and/or linked pedidos).
+
+    Latest ``items_registrados`` / ``items_editados`` per OP is filtered in SQL
+    (ILIKE on ``item->>'numero_factura'``, optional match on pedido ids in items).
+    Imputations to pedidos whose factura matches are included as well.
+    """
     term = (q_factura or "").strip()
     if not term:
         return set()
@@ -647,37 +653,62 @@ def _op_ids_matching_q_factura(db: Session, q_factura: str) -> set[int]:
             .all()
         )
 
-    events = (
-        db.query(CompraEvento)
-        .filter(
-            CompraEvento.entidad_tipo == CompraEvento.ENTIDAD_TIPO_ORDEN_PAGO,
-            CompraEvento.tipo.in_(("items_registrados", "items_editados")),
-        )
-        .order_by(CompraEvento.entidad_id.asc(), CompraEvento.id.desc())
-        .all()
-    )
-    seen_op: set[int] = set()
-    term_cf = term.casefold()
-    for ev in events:
-        oid = int(ev.entidad_id)
-        if oid in seen_op:
-            continue
-        seen_op.add(oid)
-        items = (ev.payload or {}).get("items") or []
-        for it in items:
-            nf = it.get("numero_factura")
-            if nf is not None and term_cf in str(nf).casefold():
-                op_ids.add(oid)
-                break
-            if not ped_ids or it.get("tipo") != "pedido_compra" or it.get("id") is None:
-                continue
-            try:
-                pid = int(it["id"])
-            except (TypeError, ValueError):
-                continue
-            if pid in ped_ids:
-                op_ids.add(oid)
-                break
+    escaped = term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    pattern = f"%{escaped}%"
+
+    # DISTINCT ON latest items event per OP + lateral unnest of payload->items.
+    # Factura match always; pedido-id match only when we already resolved ped_ids.
+    if ped_ids:
+        rows = db.execute(
+            text(
+                """
+                WITH latest AS (
+                    SELECT DISTINCT ON (entidad_id)
+                        entidad_id AS op_id,
+                        payload
+                    FROM compras_eventos
+                    WHERE entidad_tipo = 'orden_pago'
+                      AND tipo IN ('items_registrados', 'items_editados')
+                    ORDER BY entidad_id, id DESC
+                )
+                SELECT DISTINCT latest.op_id
+                FROM latest
+                CROSS JOIN LATERAL jsonb_array_elements(
+                    COALESCE(latest.payload->'items', '[]'::jsonb)
+                ) AS item
+                WHERE item->>'numero_factura' ILIKE :pattern ESCAPE '\\'
+                   OR (
+                        item->>'tipo' = 'pedido_compra'
+                        AND NULLIF(item->>'id', '')::bigint = ANY(:ped_ids)
+                   )
+                """
+            ).bindparams(bindparam("ped_ids", type_=ARRAY(BigInteger))),
+            {"pattern": pattern, "ped_ids": sorted(ped_ids)},
+        ).all()
+    else:
+        rows = db.execute(
+            text(
+                """
+                WITH latest AS (
+                    SELECT DISTINCT ON (entidad_id)
+                        entidad_id AS op_id,
+                        payload
+                    FROM compras_eventos
+                    WHERE entidad_tipo = 'orden_pago'
+                      AND tipo IN ('items_registrados', 'items_editados')
+                    ORDER BY entidad_id, id DESC
+                )
+                SELECT DISTINCT latest.op_id
+                FROM latest
+                CROSS JOIN LATERAL jsonb_array_elements(
+                    COALESCE(latest.payload->'items', '[]'::jsonb)
+                ) AS item
+                WHERE item->>'numero_factura' ILIKE :pattern ESCAPE '\\'
+                """
+            ),
+            {"pattern": pattern},
+        ).all()
+    op_ids.update(int(r[0]) for r in rows)
     return op_ids
 
 
