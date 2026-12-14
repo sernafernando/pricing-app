@@ -40,13 +40,16 @@ export default function PanelMailBuzones() {
   const [ocupado, setOcupado] = useState(false);
 
   useEffect(() => {
-    Promise.all([api.get('/mail/buzones'), api.get('/usuarios'), api.get('/roles')])
-      .then(([b, u, r]) => {
-        setBuzones(b.data || []);
-        setUsuarios((u.data || []).filter((x) => x.activo !== false));
-        setRoles(r.data || []);
-      })
+    api
+      .get('/mail/buzones')
+      .then(({ data }) => setBuzones(data || []))
       .catch((err) => setMensaje({ tipo: 'error', texto: errorDe(err, 'No se pudieron cargar los buzones') }));
+    // The pickers need the user and role lists, which have their own permissions: without them the mailboxes still
+    // show (assignments as #id) and there is nobody to pick.
+    Promise.allSettled([api.get('/usuarios'), api.get('/roles')]).then(([u, r]) => {
+      if (u.status === 'fulfilled') setUsuarios((u.value.data || []).filter((x) => x.activo !== false));
+      if (r.status === 'fulfilled') setRoles(r.value.data || []);
+    });
   }, []);
 
   const nombreUsuario = (id) => usuarios.find((u) => u.id === id)?.nombre ?? `#${id}`;

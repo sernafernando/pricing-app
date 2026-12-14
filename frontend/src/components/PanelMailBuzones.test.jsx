@@ -50,6 +50,15 @@ describe('PanelMailBuzones', () => {
     expect(within(fila).getByText('Contraseña cargada')).toBeInTheDocument();
   });
 
+  it('still lists the mailboxes when the user or role list is forbidden', async () => {
+    api.get.mockImplementation((url) =>
+      url === '/mail/buzones' ? Promise.resolve({ data: [BUZON] }) : Promise.reject({ response: { status: 403 } }),
+    );
+    render(<PanelMailBuzones />);
+    const fila = await screen.findByRole('row', { name: /ventas@example.com/ });
+    expect(within(fila).getByText('#1')).toBeInTheDocument();
+  });
+
   it('creates a mailbox with its password', async () => {
     api.post.mockResolvedValue({ data: { ...BUZON, id: 8, direccion: 'compras@example.com' } });
     render(<PanelMailBuzones />);

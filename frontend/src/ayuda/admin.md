@@ -10,7 +10,7 @@ Panel de administración con pestañas: General, Empresas, Comisiones, Subcatego
 
 ## Cómo se usa
 
-Arriba hay nueve pestañas: **General**, **Empresas**, **Comisiones**, **Subcategorías**, **Constantes Pricing**, **Tiendas Oficiales**, **Marcas sin stock**, **Usuarios** y **Roles**. Con el permiso **Administrar buzones de mail** (mail.administrar) aparece una décima: **Mail**.
+Arriba están las pestañas **General**, **Empresas**, **Comisiones**, **Subcategorías**, **Constantes Pricing**, **Tiendas Oficiales**, **Marcas sin stock**, **Usuarios** y **Roles**, y **Mail** si tenés el permiso **Administrar buzones de mail** (mail.administrar).
 
 En **General** se puede sincronizar todo (tipo de cambio, productos ERP, etc.) y hay limpieza masiva de rebate/web transferencia (con confirmación por palabra). En las demás pestañas se gestionan empresas, comisiones, subcategorías, constantes de pricing, tiendas oficiales, permisos de usuarios y roles.
 
