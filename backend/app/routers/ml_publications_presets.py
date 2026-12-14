@@ -79,6 +79,8 @@ PERMISOS_WHATSAPP = ["whatsapp.ver"]
 # order of the panels, the ones removed (`visibility` false) and the ones folded (`plegados`). Layout only, no presets.
 VISTA_PANELES_METRICAS = "paneles_metricas"
 VISTA_PANELES_TIENDA_NUBE = "paneles_tienda_nube"
+# Métricas' panels: every permission that opens `/metricas-ml`, the old dashboard's included (metricas-auditoria S7).
+PERMISOS_PANELES_METRICAS = [*PERMISOS_METRICAS_ML, "ventas_ml.ver_dashboard"]
 PERMISOS_PANELES_TIENDA_NUBE = ["ventas_tn.ver_dashboard"]
 VISTA_PANELES_VENTAS_FUERA = "paneles_ventas_fuera"
 PERMISOS_PANELES_VENTAS_FUERA = ["ventas_fuera.ver_dashboard"]
@@ -92,7 +94,7 @@ _PANTALLAS = {
     VISTA_TIENDA: (PERMISOS_TIENDA, PERMISO_PRESETS_COMPARTIDOS_TIENDA),
     VISTA_METRICAS_CLIENTES: (PERMISOS_METRICAS_CLIENTES, PERMISO_PRESETS_COMPARTIDOS_METRICAS),
     VISTA_WHATSAPP: (PERMISOS_WHATSAPP, None),  # no presets: never asked for a shared-presets permission
-    VISTA_PANELES_METRICAS: (PERMISOS_METRICAS_ML, None),
+    VISTA_PANELES_METRICAS: (PERMISOS_PANELES_METRICAS, None),
     VISTA_PANELES_TIENDA_NUBE: (PERMISOS_PANELES_TIENDA_NUBE, None),
     VISTA_PANELES_VENTAS_FUERA: (PERMISOS_PANELES_VENTAS_FUERA, None),
     VISTA_PANELES_TPLINK: (PERMISOS_PANELES_TPLINK, None),
@@ -106,6 +108,7 @@ screen_user = require_algun_permiso(
         *PERMISOS_METRICAS_ML,
         *PERMISOS_TIENDA,
         *PERMISOS_WHATSAPP,
+        *PERMISOS_PANELES_METRICAS,
         *PERMISOS_PANELES_TIENDA_NUBE,
         *PERMISOS_PANELES_VENTAS_FUERA,
         *PERMISOS_PANELES_TPLINK,
