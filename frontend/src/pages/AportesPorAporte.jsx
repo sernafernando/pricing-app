@@ -25,8 +25,14 @@ const CHANNELS = [
   { value: 'all', label: 'Todos' },
   { value: 'product_ads', label: 'Product Ads' },
   { value: 'display', label: 'Display' },
+  { value: 'coupon', label: 'Cupón' },
 ];
-const CHANNEL_BADGES = { product_ads: { text: 'Product Ads', tone: 'info' }, display: { text: 'Display', tone: 'purple' } };
+// `coupon`: an aporte to a seller coupon campaign (ml-coupon-campaigns S9).
+const CHANNEL_BADGES = {
+  product_ads: { text: 'Product Ads', tone: 'info' },
+  display: { text: 'Display', tone: 'purple' },
+  coupon: { text: 'Cupón', tone: 'success' },
+};
 const KINDS = { percentage: 'Porcentaje', fixed_amount: 'Monto fijo' };
 const SETTLEMENT_BADGES = {
   full: { text: 'Se recibe todo', tone: 'info' },
