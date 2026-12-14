@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Search } from 'lucide-react';
+import SearchInput from './SearchInput';
 import { buscarEnMenu } from '../utils/buscarMenu';
 import styles from './MenuBuscador.module.css';
 
@@ -56,26 +56,24 @@ export default function MenuBuscador({ secciones, claves, onIr, onCerrar, onBusc
 
   return (
     <div className={styles.buscador}>
-      <div className={styles.campo}>
-        <Search size={14} aria-hidden="true" className={styles.icono} />
-        <input
-          type="search"
-          role="combobox"
-          aria-label="Buscar en el menú"
-          aria-keyshortcuts="/"
-          aria-expanded={buscando}
-          aria-controls={buscando ? listaId : undefined}
-          aria-activedescendant={buscando && resultados[activo] ? `${listaId}-${activo}` : undefined}
-          aria-autocomplete="list"
-          placeholder="Buscar en el menú ( / )"
-          className={styles.input}
-          ref={inputRef}
-          value={texto}
-          onChange={(e) => cambiar(e.target.value)}
-          onKeyDown={teclas}
-          autoFocus={autoFocus}
-        />
-      </div>
+      <SearchInput
+        ref={inputRef}
+        size="sm"
+        value={texto}
+        onChange={cambiar}
+        onKeyDown={teclas}
+        autoFocus={autoFocus}
+        placeholder="Buscar en el menú ( º )"
+        inputProps={{
+          role: 'combobox',
+          'aria-label': 'Buscar en el menú',
+          'aria-keyshortcuts': 'º',
+          'aria-expanded': buscando,
+          'aria-controls': buscando ? listaId : undefined,
+          'aria-activedescendant': buscando && resultados[activo] ? `${listaId}-${activo}` : undefined,
+          'aria-autocomplete': 'list',
+        }}
+      />
       {buscando && (
         <ul id={listaId} role="listbox" aria-label="Resultados del menú" className={styles.lista}>
           {resultados.map((resultado, i) => (
@@ -92,6 +90,7 @@ export default function MenuBuscador({ secciones, claves, onIr, onCerrar, onBusc
             >
               <span className={styles.etiqueta}>{resultado.item.label}</span>
               <span className={styles.seccion}>{resultado.seccion.title}</span>
+              {resultado.item.oculto && <span className={styles.oculto}>oculto</span>}
             </li>
           ))}
         </ul>
