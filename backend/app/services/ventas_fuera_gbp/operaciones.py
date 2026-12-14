@@ -347,10 +347,13 @@ def _anular_dobles_con_nc_de_otra_serie(db: Session, documentos: list[DocumentoG
         {
             "clientes": sorted({int(c) for c, _, _ in dobles}),
             "dias": sorted({f for _, f, _ in dobles}),
-            "leidos": [d.ct_transaction for d in documentos],
+            # An NC counted already (here or in another channel) nets the sale; one read but left out can cancel.
+            "leidos": [d.ct_transaction for d in documentos if d.estado in (OK, EN_OTRO_CANAL)] or [0],
         },
     ).all()
-    disponibles: dict[tuple, int] = Counter((str(n.cust_id), n.dia, _dinero(abs(n.ct_total))) for n in notas)
+    disponibles: dict[tuple, int] = Counter(
+        (str(n.cust_id), n.dia, abs(_dinero(n.ct_total))) for n in notas if n.ct_total is not None
+    )
     for (cliente, fecha, _), docs in dobles.items():
         docs = sorted(docs, key=lambda d: d.ct_transaction)
         clave_nc = (cliente, fecha, abs(docs[0].importe))
@@ -665,7 +668,8 @@ def aplicar(db: Session, plan: Plan, desde: date, hasta: date, *, tomar_pdf: boo
     follow their GBP line (`_llevar_overrides`); the ones that cannot are listed in `Resultado.overrides_sin_llevar`.
     A key another GBP operation holds (a GBP document the run does not see) leaves the document out as CLAVE_DUPLICADA
     and both operations as they are. Any document a check leaves out keeps the operation it had (its last good
-    version); one counted in another channel (EN_OTRO_CANAL) loses it.
+    version); one counted in another channel (EN_OTRO_CANAL) or cancelled by an NC of the customer (ANULADA_POR_NC)
+    loses it.
 
     The write runs in a savepoint and is checked (study §8.3, `_descuadrados`) before it stays: when a written document
     does not add up, the savepoint is rolled back, the document is left out as NO_CUADRA_AGREGADO (keeping what it had)
@@ -694,12 +698,12 @@ def _escribir(db: Session, plan: Plan, desde: date, hasta: date, tomar_pdf: bool
     }
     escritas: dict[tuple, list[VentaFueraOperacionLinea]] = {}
     # Fail closed: an operation whose document a check left out (a key clash, it does not add up, also on a retry)
-    # keeps its last good version; only a document gone from the scope, from GBP or counted in another channel loses
-    # it.
+    # keeps its last good version; only a document gone from the scope, from GBP, counted in another channel or
+    # cancelled by an NC of the customer (ANULADA_POR_NC, owner 14/12) loses it.
     vigentes: set[int] = {
         d.ct_transaction
         for d in plan.documentos
-        if d.estado not in (OK, EN_OTRO_CANAL) and d.ct_transaction in guardadas
+        if d.estado not in (OK, EN_OTRO_CANAL, ANULADA_POR_NC) and d.ct_transaction in guardadas
     }
     for doc in plan.ok:
         op = existentes.por_ct.get(doc.ct_transaction)

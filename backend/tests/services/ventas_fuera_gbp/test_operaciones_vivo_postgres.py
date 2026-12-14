@@ -588,6 +588,31 @@ def test_an_nc_of_the_customer_from_another_series_and_seller_cancels_one_of_two
     assert plan.posibles_dobles == []
 
 
+def test_an_nc_issued_after_both_invoices_were_loaded_takes_the_duplicate_out(engine: Engine, db: Session) -> None:
+    """The NC always comes after the invoices: the next load drops the duplicate already loaded."""
+    a, b = _dobles_de_68000(engine)
+    _cargar(db)
+    assert _op(db, b) is not None
+
+    _nc_otra_serie(engine)
+    plan = _cargar(db)
+
+    assert _op(db, a) is not None
+    assert _op(db, b) is None
+    assert plan.posibles_dobles == []
+
+
+def test_an_nc_without_total_does_not_break_the_load(engine: Engine, db: Session) -> None:
+    a, b = _dobles_de_68000(engine)
+    nc = _nc_otra_serie(engine)
+    _run(engine, "UPDATE tb_commercial_transactions SET ct_total = NULL WHERE ct_transaction = :ct", ct=nc)
+
+    plan = _cargar(db)
+
+    assert _op(db, a) is not None and _op(db, b) is not None
+    assert plan.posibles_dobles == [(a, b)]
+
+
 def test_an_nc_of_another_customer_does_not_cancel_the_duplicate(engine: Engine, db: Session) -> None:
     a, b = _dobles_de_68000(engine)
     _nc_otra_serie(engine, cliente=CLIENTE + 1)
