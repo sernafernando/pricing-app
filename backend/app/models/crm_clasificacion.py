@@ -14,8 +14,14 @@ ORIGENES = (LLAMADA, WHATSAPP)
 TIPOS = ("contacto_efectivo", "prospecto_nuevo", "cotizacion", "seguimiento", "incidente")
 # Owner L5: an unanswered WhatsApp chat that needed no answer (thanks/ok, spam, noise). Not a class: it counts for
 # nothing and only takes the chat out of the pending items and out of response time.
-NO_CORRESPONDIA = "no_correspondia"
-MARCAS = TIPOS + (NO_CORRESPONDIA,)
+NO_CORRESPONDIA = "no_correspondia"  # shown as "Listo (no requiere respuesta)"
+# Owner (2026-12-11): an unanswered chat the seller answered by mail instead. It leaves the pending items too, and the
+# team view counts it apart ("respondidas por mail"), so it is not hidden work.
+CONTACTADO_MAIL = "contactado_mail"
+# The marks that close an unanswered chat without a WhatsApp reply. Shared by Mi día and the WhatsApp inbox: a mark
+# newer than the customer's last message takes the chat out of "sin responder" everywhere; a new message reopens it.
+CIERRES = (NO_CORRESPONDIA, CONTACTADO_MAIL)
+MARCAS = TIPOS + CIERRES
 
 
 class CrmClasificacion(Base):
@@ -44,8 +50,8 @@ class CrmClasificacion(Base):
             name="ck_crm_clasificaciones_origen",
         ),
         CheckConstraint(
-            f"tipo <> '{NO_CORRESPONDIA}' OR origen = 'whatsapp'",
-            name="ck_crm_clasificaciones_no_correspondia_whatsapp",
+            f"tipo NOT IN ({', '.join(repr(t) for t in CIERRES)}) OR origen = 'whatsapp'",
+            name="ck_crm_clasificaciones_cierre_whatsapp",
         ),
         Index("ix_crm_clasificaciones_usuario_fecha", "usuario_id", "fecha"),
     )

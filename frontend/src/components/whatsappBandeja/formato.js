@@ -165,3 +165,9 @@ export function partes(texto) {
   if (desde < texto.length) out.push({ texto: texto.slice(desde) });
   return out;
 }
+
+/** The two marks that close an unanswered chat without a WhatsApp reply, shared with CRM → Mi día. */
+export const CIERRES = {
+  contactado_mail: 'Contactado por mail',
+  no_correspondia: 'Listo (no requiere respuesta)',
+};

@@ -13,6 +13,8 @@ import pytest
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.models.anura import AnuraLlamada
+from app.models.crm_clasificacion import CrmClasificacion
 from app.models.cliente_contacto import ClienteVendedor
 from app.models.tb_customer import TBCustomer
 from app.models.tb_salesman import TBSalesman
@@ -46,6 +48,9 @@ _TABLES = [
     WhatsappChatCarpeta.__table__,
     WhatsappEtiqueta.__table__,
     WhatsappChatEtiqueta.__table__,
+    AnuraLlamada.__table__,
+    # The inbox "sin responder" skips chats closed with Contactado por mail / Listo (CRM marks).
+    CrmClasificacion.__table__,
 ]
 BETO = Lector(usuario_id=1, sm_id=31)  # owns the `beto` line
 OTRO = Lector(usuario_id=2, sm_id=None)  # no line of his own

@@ -1893,3 +1893,31 @@ button.etiquetaOn:hover {
 .productoDatos strong {
   color: var(--cf-text-primary);
 }
+
+/* "Contactado por mail" / "Listo (no requiere respuesta)" and Deshacer in the conversation header. */
+.cierre {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.cierreBoton {
+  padding: 4px 10px;
+  border: 1px solid var(--cf-border-default);
+  border-radius: 8px;
+  background: var(--cf-bg-card);
+  color: var(--cf-text-primary);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.cierreBoton:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.cierreError {
+  color: var(--cf-accent-red);
+  font-size: 12px;
+}
