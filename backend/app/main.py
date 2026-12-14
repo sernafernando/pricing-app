@@ -99,6 +99,7 @@ from app.routers import (
     cliente_contacto,
     crm_oportunidades,
     crm_actividad,
+    mail_buzones,
     whatsapp_vinculos,
     whatsapp_bandeja,
     whatsapp_carpetas,
@@ -465,6 +466,7 @@ app.include_router(costo_si_override.router, prefix="/api")
 app.include_router(cliente_contacto.router, prefix="/api")
 app.include_router(crm_oportunidades.router, prefix="/api")
 app.include_router(crm_actividad.router, prefix="/api")
+app.include_router(mail_buzones.router, prefix="/api")
 app.include_router(whatsapp_vinculos.router, prefix="/api")
 app.include_router(whatsapp_bandeja.router, prefix="/api")
 app.include_router(whatsapp_carpetas.router, prefix="/api")

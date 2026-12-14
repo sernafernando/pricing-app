@@ -125,6 +125,10 @@ class TipoAccion(str, enum.Enum):
     ODOO_CUENTA_SINCRONIZADA = "odoo_cuenta_sincronizada"
     ODOO_CLAVE_EMITIDA = "odoo_clave_emitida"
     ODOO_ACCESO_REVOCADO = "odoo_acceso_revocado"
+    # Company mailboxes (mail-imap E1): entidad_id = the mailbox id; values never hold the password
+    MAIL_BUZON_CREADO = "mail_buzon_creado"
+    MAIL_BUZON_EDITADO = "mail_buzon_editado"
+    MAIL_BUZON_ASIGNADO = "mail_buzon_asignado"
 
 
 # Actions about another entity, and which one: they record its id in `entidad_tipo`/`entidad_id`, never in `item_id`
@@ -139,6 +143,7 @@ ENTIDAD_WHATSAPP_INTERNO = "whatsapp_interno"
 ENTIDAD_WHATSAPP_LINEA = "whatsapp_linea"
 ENTIDAD_USUARIO = "usuario"
 ENTIDAD_TN_PRODUCTO = "tn_producto"  # Tienda Nube's own product id, not ours
+ENTIDAD_MAIL_BUZON = "mail_buzon"
 ENTIDAD_POR_TIPO = {
     TipoAccion.CLIENTE_CONTACTO_AGREGADO: ENTIDAD_CLIENTE,
     TipoAccion.CLIENTE_CONTACTO_BORRADO: ENTIDAD_CLIENTE,
@@ -164,6 +169,9 @@ ENTIDAD_POR_TIPO = {
     TipoAccion.ODOO_CLAVE_EMITIDA: ENTIDAD_USUARIO,
     TipoAccion.ODOO_ACCESO_REVOCADO: ENTIDAD_USUARIO,
     TipoAccion.TN_DESPUBLICAR: ENTIDAD_TN_PRODUCTO,
+    TipoAccion.MAIL_BUZON_CREADO: ENTIDAD_MAIL_BUZON,
+    TipoAccion.MAIL_BUZON_EDITADO: ENTIDAD_MAIL_BUZON,
+    TipoAccion.MAIL_BUZON_ASIGNADO: ENTIDAD_MAIL_BUZON,
 }
 TIPOS_DE_OTRA_ENTIDAD = frozenset(ENTIDAD_POR_TIPO)
 # The actions whose `item_id` is a product (or NULL): the only rows a product's history and the product filters read.

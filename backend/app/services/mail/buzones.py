@@ -1,0 +1,212 @@
+"""Mail E1 (handoffs/mail-imap-plan.md §2): the owner's mailbox ABM, its assignments and "Probar conexión".
+
+The password is encrypted on the way in (`cifrador_mail`) and decrypted only inside `probar`, right before logging in.
+No message raised or stored here carries it: a login error from the server is scrubbed before it is kept.
+"""
+
+from __future__ import annotations
+
+import imaplib
+import re
+import smtplib
+import ssl
+from typing import Iterable, Optional
+
+from sqlalchemy.orm import Session
+
+from app.core.secretos import cifrador_mail
+from app.models.auditoria import ENTIDAD_MAIL_BUZON, Auditoria, TipoAccion
+from app.models.mail_buzon import MailBuzon, MailBuzonAsignacion
+from app.models.rol import Rol
+from app.models.usuario import Usuario
+
+TIMEOUT_SEGUNDOS = 15
+LARGO_ERROR = 300
+# Fallback when the server does not flag its Sent folder (RFC 6154 special-use \Sent).
+CARPETAS_ENVIADOS = ("Sent", "INBOX.Sent", "Enviados", "INBOX.Enviados", "Sent Items", "Sent Messages")
+# One line of an IMAP LIST answer: (flags) "delimiter" name, e.g. (\\HasNoChildren \\Sent) "." "INBOX.Sent".
+LINEA_LIST = re.compile(r'^\((?P<flags>[^)]*)\) (?:"[^"]*"|NIL) (?P<nombre>.+)$')
+CAMPOS_EDITABLES = (
+    "direccion",
+    "nombre",
+    "imap_host",
+    "imap_puerto",
+    "smtp_host",
+    "smtp_puerto",
+    "usuario",
+    "activo",
+)
+
+
+class DireccionDuplicada(ValueError):
+    """Another mailbox already has this address."""
+
+
+class AsignacionInvalida(ValueError):
+    """An assigned user or role does not exist."""
+
+
+def normalizar(direccion: str) -> str:
+    return direccion.strip().lower()
+
+
+def _auditar(db: Session, quien: int, tipo: TipoAccion, buzon_id: int, antes: Optional[dict], despues: dict) -> None:
+    db.add(
+        Auditoria(
+            usuario_id=quien,
+            tipo_accion=tipo,
+            entidad_tipo=ENTIDAD_MAIL_BUZON,
+            entidad_id=buzon_id,
+            valores_anteriores=antes,
+            valores_nuevos=despues,
+        )
+    )
+
+
+def _publico(buzon: MailBuzon) -> dict:
+    """What the audit may keep of a mailbox: everything but the password."""
+    return {campo: getattr(buzon, campo) for campo in CAMPOS_EDITABLES}
+
+
+def _verificar_direccion(db: Session, direccion: str, propio_id: Optional[int] = None) -> None:
+    otro = db.query(MailBuzon.id).filter(MailBuzon.direccion == direccion).first()
+    if otro is not None and otro.id != propio_id:
+        raise DireccionDuplicada(direccion)
+
+
+def crear(db: Session, datos: dict, quien: int) -> MailBuzon:
+    datos = dict(datos)
+    password = datos.pop("password")
+    datos["direccion"] = normalizar(datos["direccion"])
+    _verificar_direccion(db, datos["direccion"])
+    token = cifrador_mail().cifrar(password)  # raises SecretosNoConfigurados before anything is stored
+    buzon = MailBuzon(**datos, password_cifrada=token, creado_por=quien)
+    db.add(buzon)
+    db.flush()
+    _auditar(db, quien, TipoAccion.MAIL_BUZON_CREADO, buzon.id, None, _publico(buzon))
+    db.commit()
+    db.refresh(buzon)
+    return buzon
+
+
+def editar(db: Session, buzon: MailBuzon, cambios: dict, quien: int) -> MailBuzon:
+    cambios = dict(cambios)
+    password = cambios.pop("password", None)
+    if "direccion" in cambios:
+        cambios["direccion"] = normalizar(cambios["direccion"])
+        _verificar_direccion(db, cambios["direccion"], buzon.id)
+    antes, despues = {}, {}
+    for campo, valor in cambios.items():
+        if getattr(buzon, campo) != valor:
+            antes[campo], despues[campo] = getattr(buzon, campo), valor
+            setattr(buzon, campo, valor)
+    if password is not None:
+        buzon.password_cifrada = cifrador_mail().cifrar(password)
+        despues["password"] = "cambiada"
+    if despues:
+        _auditar(db, quien, TipoAccion.MAIL_BUZON_EDITADO, buzon.id, antes, despues)
+    db.commit()
+    db.refresh(buzon)
+    return buzon
+
+
+def asignaciones(db: Session, buzon_id: int) -> tuple[list[int], list[int]]:
+    filas = db.query(MailBuzonAsignacion).filter(MailBuzonAsignacion.buzon_id == buzon_id).all()
+    usuarios = sorted(f.usuario_id for f in filas if f.usuario_id is not None)
+    roles = sorted(f.rol_id for f in filas if f.rol_id is not None)
+    return usuarios, roles
+
+
+def _existen(db: Session, modelo, ids: Iterable[int]) -> bool:
+    ids = set(ids)
+    return not ids or db.query(modelo.id).filter(modelo.id.in_(ids)).count() == len(ids)
+
+
+def asignar(db: Session, buzon: MailBuzon, usuario_ids: list[int], rol_ids: list[int], quien: int) -> None:
+    usuario_ids, rol_ids = sorted(set(usuario_ids)), sorted(set(rol_ids))
+    if not _existen(db, Usuario, usuario_ids) or not _existen(db, Rol, rol_ids):
+        raise AsignacionInvalida()
+    antes_u, antes_r = asignaciones(db, buzon.id)
+    if (antes_u, antes_r) == (usuario_ids, rol_ids):
+        return
+    db.query(MailBuzonAsignacion).filter(MailBuzonAsignacion.buzon_id == buzon.id).delete()
+    db.add_all(MailBuzonAsignacion(buzon_id=buzon.id, usuario_id=u) for u in usuario_ids)
+    db.add_all(MailBuzonAsignacion(buzon_id=buzon.id, rol_id=r) for r in rol_ids)
+    _auditar(
+        db,
+        quien,
+        TipoAccion.MAIL_BUZON_ASIGNADO,
+        buzon.id,
+        {"usuario_ids": antes_u, "rol_ids": antes_r},
+        {"usuario_ids": usuario_ids, "rol_ids": rol_ids},
+    )
+    db.commit()
+
+
+def probar_imap(host: str, puerto: int, usuario: str, password: str) -> Optional[str]:
+    """Log into IMAP and return the Sent folder's name (None when none is found)."""
+    conexion = imaplib.IMAP4_SSL(host, puerto, ssl_context=ssl.create_default_context(), timeout=TIMEOUT_SEGUNDOS)
+    try:
+        conexion.login(usuario, password)
+        _, carpetas = conexion.list()
+        nombres = []
+        for linea in carpetas or []:
+            texto = linea.decode(errors="replace") if isinstance(linea, bytes) else str(linea)
+            partes = LINEA_LIST.match(texto)
+            if partes is None:
+                continue
+            nombre = partes["nombre"].strip().strip('"')
+            if "\\sent" in partes["flags"].lower().split():
+                return nombre
+            nombres.append(nombre)
+        return next((n for n in CARPETAS_ENVIADOS if n in nombres), None)
+    finally:
+        try:
+            conexion.logout()
+        except Exception:  # noqa: BLE001 - closing a dead session must not hide the real outcome
+            pass
+
+
+def probar_smtp(host: str, puerto: int, usuario: str, password: str) -> None:
+    contexto = ssl.create_default_context()
+    if puerto == 465:
+        conexion = smtplib.SMTP_SSL(host, puerto, context=contexto, timeout=TIMEOUT_SEGUNDOS)
+    else:
+        conexion = smtplib.SMTP(host, puerto, timeout=TIMEOUT_SEGUNDOS)
+        conexion.starttls(context=contexto)
+    try:
+        conexion.login(usuario, password)
+    finally:
+        try:
+            conexion.quit()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def _sin_password(error: Exception, password: str) -> str:
+    texto = str(error) or type(error).__name__
+    if password:
+        texto = texto.replace(password, "***")
+    return texto[:LARGO_ERROR]
+
+
+def probar(db: Session, buzon: MailBuzon) -> dict:
+    password = cifrador_mail().descifrar(buzon.password_cifrada)
+    errores: list[str] = []
+    imap_ok = smtp_ok = False
+    carpeta = buzon.carpeta_enviados
+    try:
+        carpeta = probar_imap(buzon.imap_host, buzon.imap_puerto, buzon.usuario, password) or carpeta
+        imap_ok = True
+    except Exception as e:  # noqa: BLE001 - any failure is the answer the owner needs, never a 500
+        errores.append(f"IMAP: {_sin_password(e, password)}")
+    try:
+        probar_smtp(buzon.smtp_host, buzon.smtp_puerto, buzon.usuario, password)
+        smtp_ok = True
+    except Exception as e:  # noqa: BLE001
+        errores.append(f"SMTP: {_sin_password(e, password)}")
+    error = " · ".join(errores) or None
+    buzon.carpeta_enviados = carpeta
+    buzon.ultimo_error = error[:500] if error else None
+    db.commit()
+    return {"imap_ok": imap_ok, "smtp_ok": smtp_ok, "carpeta_enviados": carpeta, "error": error}

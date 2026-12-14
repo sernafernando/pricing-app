@@ -147,6 +147,9 @@ class Settings(BaseSettings):
     ODOO_CA_BUNDLE: Optional[str] = None
     ODOO_CREDENTIALS_KEYS: Optional[str] = None
     ODOO_TIMEOUT_SEGUNDOS: float = 15.0
+    # Company mail (handoffs/mail-imap-plan.md): comma-separated Fernet keys, newest first, that encrypt the stored
+    # mailbox passwords (`app.core.secretos.cifrador_mail`); never in the database. Unset: no mailbox can be saved.
+    MAIL_CREDENTIALS_KEYS: Optional[str] = None
     # The provisioning credential (study §2.1): uid and API key of a member of `pricing_bridge.group_key_issuer`.
     # Used ONLY by `app.services.odoo.provision` to create/disable twins and mint/revoke their keys; never logged,
     # never in the database. Unset: the user sync is off (the worker skips).
