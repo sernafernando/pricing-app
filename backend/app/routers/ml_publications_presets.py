@@ -80,7 +80,8 @@ PERMISOS_WHATSAPP = ["whatsapp.ver"]
 VISTA_PANELES_METRICAS = "paneles_metricas"
 VISTA_PANELES_TIENDA_NUBE = "paneles_tienda_nube"
 # Métricas' panels: every permission that opens `/metricas-ml`, the old dashboard's included (metricas-auditoria S7).
-PERMISOS_PANELES_METRICAS = [*PERMISOS_METRICAS_ML, "ventas_ml.ver_dashboard"]
+# Métricas ML also opens with the stock audit's permission alone, showing only its panels (metricas-auditoria S2).
+PERMISOS_PANELES_METRICAS = [*PERMISOS_METRICAS_ML, "ventas_ml.ver_dashboard", "ml_publicaciones.ver_auditoria_stock"]
 PERMISOS_PANELES_TIENDA_NUBE = ["ventas_tn.ver_dashboard"]
 VISTA_PANELES_VENTAS_FUERA = "paneles_ventas_fuera"
 PERMISOS_PANELES_VENTAS_FUERA = ["ventas_fuera.ver_dashboard"]

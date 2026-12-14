@@ -12,5 +12,6 @@
 - El canal de arriba (**ML**, **Por fuera**, **Todo**) cambia solo las ventas, el markup, el facturado, la última venta, el ageing y la cobertura: **Por fuera** son las ventas fuera de ML (Tienda Nube incluida) y **Todo** suma las dos. El stock y su valor son siempre los mismos.
 - **Ocultar sin stock** (en el panel **Filtros**, apagado al entrar): deja afuera los productos con stock total (ERP + Full) en 0. Apagado, la auditoría muestra también los productos publicados sin stock. Se guarda en los presets como los demás filtros.
 - Un PM con el permiso ve solo los productos de sus marcas y categorías.
+- Quien tiene **Ver auditoría de stock** pero no Métricas entra igual a **Métricas ML** (está en el menú) y ve solo la auditoría, en el canal ML.
 
 > En **Publicaciones ML** la vista ya no está; un link viejo abre **Publicaciones**.

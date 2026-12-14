@@ -1189,6 +1189,18 @@ export default function MetricasML() {
     </>
   );
 
+  // The stock audit's permission alone (it left Publicaciones ML, metricas-auditoria S2): only the audit's panels, on
+  // the ML channel and without the board's filters, which need Métricas' own permissions.
+  if (!puedeVer && canAudit) {
+    return (
+      <div className={styles.container}>
+        <OcultarSinStock value={ocultarSinStock} onChange={setOcultarSinStock} />
+        <AuditoriaValorStock audit={auditoria} />
+        <AuditoriaTable audit={auditoria} />
+      </div>
+    );
+  }
+
   if (!puedeVer) {
     return (
       <div className={styles.container}>
