@@ -154,11 +154,12 @@ def nombres(db: Session, mensajes: list[MailMensaje]) -> tuple[dict[int, str], d
     cust_ids = {m.cliente_cust_id for m in mensajes if m.cliente_cust_id}
     prov_ids = {m.proveedor_id for m in mensajes if m.proveedor_id}
     clientes = (
-        dict(
-            db.query(TBCustomer.cust_id, TBCustomer.cust_name).filter(
+        {
+            i: cliente_contacto.texto(n)
+            for i, n in db.query(TBCustomer.cust_id, TBCustomer.cust_name).filter(
                 TBCustomer.comp_id == COMP_ID, TBCustomer.cust_id.in_(cust_ids)
             )
-        )
+        }
         if cust_ids
         else {}
     )

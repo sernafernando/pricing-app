@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { ArrowLeft, Inbox, Link2, Paperclip, Search, Send } from 'lucide-react';
+import { ArrowLeft, FileText, Inbox, Link2, Paperclip, PenLine, Reply, Search, Send } from 'lucide-react';
 import api from '../services/api';
 import VincularMail from '../components/mail/VincularMail';
+import Redactar from '../components/mail/Redactar';
+import { usePermisos } from '../contexts/PermisosContext';
 import { sanitizeHtml } from '../utils/sanitizeHtml';
 import styles from './MailBandeja.module.css';
 
@@ -19,8 +21,14 @@ const fecha = (iso) => (iso ? new Date(iso).toLocaleString('es-AR', { dateStyle:
 const etiquetaVinculo = (v) => (v ? `${v.tipo === 'cliente' ? 'Cliente' : 'Proveedor'}: ${v.nombre || `#${v.id}`}` : null);
 const remitente = (m) => (m.entrante ? m.de_nombre || m.de : `Para: ${(m.para || []).join(', ')}`);
 
-// CRM → Mail: the mail of the mailboxes assigned to me (mail.ver), read-only in this stage.
+const asuntoRespuesta = (asunto) => (/^re:/i.test(asunto || '') ? asunto : `Re: ${asunto || ''}`.trim());
+
+// CRM → Mail: the mail of the mailboxes assigned to me (mail.ver); with mail.escribir, write, reply and my drafts.
 export default function MailBandeja() {
+  const { tienePermiso } = usePermisos();
+  const puedeEscribir = tienePermiso('mail.escribir');
+  const [redactando, setRedactando] = useState(null); // the composer's initial values
+  const [borradores, setBorradores] = useState(null); // my drafts, when that list is open
   const [buzones, setBuzones] = useState([]);
   const [filtros, setFiltros] = useState({ buzon_id: '', carpeta: '', q: '', vinculo: '' });
   const [searchParams] = useSearchParams();
@@ -78,6 +86,19 @@ export default function MailBandeja() {
     if (pedido) abrir(Number(pedido));
   }, [pedido]); // eslint-disable-line react-hooks/exhaustive-deps -- open the ficha's mail once per address
 
+  const verBorradores = async () => {
+    if (borradores) {
+      setBorradores(null);
+      return;
+    }
+    try {
+      const { data } = await api.get('/mail/borradores');
+      setBorradores(data);
+    } catch {
+      setError('No se pudieron cargar tus borradores');
+    }
+  };
+
   const vinculado = (data) => {
     setAbierto(data);
     setPagina((p) => ({
@@ -94,7 +115,7 @@ export default function MailBandeja() {
       a.href = url;
       a.download = adjunto.nombre || `adjunto-${adjunto.indice}`;
       a.click();
-      URL.revokeObjectURL(url);
+      setTimeout(() => URL.revokeObjectURL(url), 1000); // some browsers start the download after click returns
     } catch {
       setError('No se pudo bajar el adjunto');
     }
@@ -143,6 +164,24 @@ export default function MailBandeja() {
           >
             Sin vincular
           </button>
+          {puedeEscribir && (
+            <>
+              <button
+                type="button"
+                className={`${styles.segmento} ${borradores ? styles.segmentoActivo : ''}`}
+                onClick={verBorradores}
+              >
+                Borradores
+              </button>
+              <button
+                type="button"
+                className={styles.boton}
+                onClick={() => setRedactando({ buzon_id: filtros.buzon_id ? Number(filtros.buzon_id) : undefined })}
+              >
+                <PenLine size={14} /> Nuevo mail
+              </button>
+            </>
+          )}
           <label className={styles.buscar}>
             <Search size={14} />
             <input
@@ -160,6 +199,40 @@ export default function MailBandeja() {
         <div className={styles.error} role="alert">
           {error}
         </div>
+      )}
+
+      {redactando && (
+        <Redactar
+          key={JSON.stringify(redactando)}
+          buzones={buzones}
+          inicial={redactando}
+          onCerrar={() => setRedactando(null)}
+          onEnviado={() => {
+            setBorradores(null);
+            setTimeout(() => setRedactando(null), 1500);
+          }}
+        />
+      )}
+
+      {borradores && (
+        <ul className={styles.lista} aria-label="Borradores">
+          {borradores.map((b) => (
+            <li key={b.id}>
+              <button
+                type="button"
+                className={styles.fila}
+                onClick={() => setRedactando({ ...b, borrador_id: b.id })}
+              >
+                <span className={styles.filaArriba}>
+                  <FileText size={12} /> <span className={styles.remitente}>{(b.para || []).join(', ') || '(sin destinatario)'}</span>
+                  {b.origen === 'mcp' && <span className={styles.chip}>IA</span>}
+                </span>
+                <span className={styles.asunto}>{b.asunto || '(sin asunto)'}</span>
+              </button>
+            </li>
+          ))}
+          {borradores.length === 0 && <li className={styles.vacio}>No tenés borradores.</li>}
+        </ul>
       )}
 
       <div className={styles.cuerpo}>
@@ -219,6 +292,22 @@ export default function MailBandeja() {
               {abierto.cc?.length > 0 && <div>CC: {abierto.cc.join(', ')}</div>}
               <div>{fecha(abierto.fecha)}</div>
             </div>
+            {puedeEscribir && (
+              <button
+                type="button"
+                className={styles.boton}
+                onClick={() =>
+                  setRedactando({
+                    buzon_id: abierto.buzon_id,
+                    para: abierto.contraparte ? [abierto.contraparte] : [],
+                    asunto: asuntoRespuesta(abierto.asunto),
+                    en_respuesta_a: abierto.id,
+                  })
+                }
+              >
+                <Reply size={14} /> Responder
+              </button>
+            )}
             {abierto.vinculo ? (
               <span className={styles.chip}>
                 <Link2 size={12} /> {etiquetaVinculo(abierto.vinculo)}

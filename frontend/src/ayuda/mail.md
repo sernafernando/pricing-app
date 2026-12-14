@@ -2,7 +2,7 @@
 
 Área: CRM
 Ruta: CRM → Mail
-Permiso: Ver mail (mail.ver). Además, el buzón tiene que estar asignado a vos o a uno de tus roles (lo asigna el owner en Admin → Mail).
+Permiso: Ver mail (mail.ver); para responder y escribir, Enviar mail (mail.escribir). Además, el buzón tiene que estar asignado a vos o a uno de tus roles (lo asigna el owner en Admin → Mail).
 
 ## Para qué sirve
 
@@ -15,6 +15,16 @@ Muestra el mail de los buzones de la empresa que tenés asignados, recibidos y e
 - Tocá un mail para leerlo. Se muestra primero solo el texto nuevo, sin la parte citada de mails anteriores. **Ver original** muestra el mail completo, sin imágenes externas ni código.
 - Los adjuntos se bajan tocando su nombre: se traen del servidor en ese momento.
 - **Conversación** lista los mails del mismo hilo; tocá uno para abrirlo.
+
+### Responder y escribir
+
+Con el permiso **Enviar mail** (mail.escribir):
+
+- **Responder** en un mail abierto arma la respuesta al mismo hilo, desde el mismo buzón.
+- **Nuevo mail** escribe desde uno de tus buzones. Para y CC aceptan hasta 10 direcciones cada uno, separadas por coma.
+- **Enviar** lo manda por el servidor de la empresa y guarda una copia en Enviados, que también se ve en la web de Ferozo. Si la copia falla, el mail igual sale y te avisa.
+- **Guardar borrador** lo deja en **Borradores** para seguir después. Ahí también aparecen los borradores que armó tu asistente de IA (marcados **IA**): revisalos y enviálos vos.
+- Cada envío queda en la auditoría.
 
 ### Vinculación con clientes y proveedores
 
@@ -30,4 +40,4 @@ Muestra el mail de los buzones de la empresa que tenés asignados, recibidos y e
 Porque no está asignado a vos ni a tus roles. Pedíselo al owner.
 
 **¿Leer un mail lo marca como leído en Ferozo?**
-No. Pricing solo lee: no marca, no mueve ni borra nada en el servidor. Cada lectura queda registrada en la auditoría.
+No. Pricing no marca, no mueve ni borra nada en el servidor; solo agrega a Enviados los mails que mandás desde acá. Cada lectura queda registrada en la auditoría.

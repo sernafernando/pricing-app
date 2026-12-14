@@ -11,7 +11,7 @@ import MailBandeja from './MailBandeja';
 import api from '../services/api';
 
 vi.mock('../services/api', () => ({ default: { get: vi.fn(), post: vi.fn() } }));
-const permisos = new Set(['mail.ver', 'clientes.editar_contacto']);
+const permisos = new Set(['mail.ver', 'mail.escribir', 'clientes.editar_contacto']);
 vi.mock('../contexts/PermisosContext', () => ({ usePermisos: () => ({ tienePermiso: (p) => permisos.has(p) }) }));
 
 const abrir = (ruta = '/mail') =>
@@ -99,6 +99,25 @@ describe('MailBandeja', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Cliente GBP SA' }));
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/mail/mensajes/11/vincular', { cliente_cust_id: 100 }));
     expect(await screen.findAllByText('Cliente: Cliente GBP SA')).toHaveLength(2); // the reader and the list row
+  });
+
+  it('replies from the reader and lists my drafts', async () => {
+    api.get.mockImplementation((url) => {
+      if (url === '/mail/borradores')
+        return Promise.resolve({ data: [{ id: 3, buzon_id: 1, para: ['x@example.org'], cc: [], asunto: 'Borrador uno', cuerpo: '', origen: 'mcp', en_respuesta_a: null }] });
+      if (url === '/mail/mis-buzones') return Promise.resolve({ data: [{ id: 1, direccion: 'ventas@example.com', nombre: 'Ventas' }] });
+      if (url === '/mail/mensajes/11') return Promise.resolve({ data: COMPLETO });
+      return Promise.resolve({ data: { total: 1, mensajes: [RESUMEN] } });
+    });
+    abrir();
+    fireEvent.click(await screen.findByText('Consulta de stock'));
+    await screen.findByRole('article');
+    fireEvent.click(screen.getByRole('button', { name: 'Responder' }));
+    expect(screen.getByLabelText('Para')).toHaveValue('cliente@example.org');
+    expect(screen.getByLabelText('Asunto')).toHaveValue('Re: Consulta de stock');
+    fireEvent.click(screen.getByRole('button', { name: 'Borradores' }));
+    fireEvent.click(await screen.findByRole('button', { name: /Borrador uno/ }));
+    expect(screen.getByLabelText('Para')).toHaveValue('x@example.org');
   });
 
   it('reads a message: new text first, sanitized original, attachments and thread', async () => {

@@ -67,3 +67,44 @@
 .error {
   color: var(--error);
 }
+
+.redactar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 16px;
+  border: 1px solid var(--border-primary);
+  border-radius: var(--radius-sm);
+  background: var(--bg-primary);
+}
+
+.campoRedactar {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--text-secondary);
+  font-size: 0.85rem;
+}
+
+.textarea {
+  composes: field from '../../styles/forms-tesla.css';
+  resize: vertical;
+}
+
+.botonPrimario {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border: 1px solid var(--brand-primary);
+  border-radius: var(--radius-sm);
+  background: var(--brand-primary);
+  color: var(--text-inverse);
+  cursor: pointer;
+}
+
+.botonPrimario:disabled,
+.boton:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
