@@ -12,6 +12,8 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from mcp.types import ToolAnnotations
+
 from app.mcp import loopback
 from app.mcp.tools import BuiltTool, ToolCallError, ToolSpec, build_tool
 
@@ -90,6 +92,13 @@ SPECS: tuple[ToolSpec, ...] = (
     ),
 )
 NAMES = frozenset(s.name for s in SPECS)
+# Never read-only: the client asks the person before a draft is saved, and treats a send as a real, outward action.
+ANNOTATIONS = {
+    "mail_borrador": ToolAnnotations(
+        readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=False
+    ),
+    "mail_enviar": ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint=False, openWorldHint=True),
+}
 
 
 def build(openapi: dict[str, Any]) -> dict[str, BuiltTool]:

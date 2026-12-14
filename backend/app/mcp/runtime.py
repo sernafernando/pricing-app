@@ -285,7 +285,7 @@ class _PricingMcpServer(MCPServer):
                 title=t.spec.title,
                 description=t.spec.description,
                 input_schema=t.input_schema,
-                annotations=write_tools.ANNOTATIONS.get(t.spec.name, _READ_ONLY),
+                annotations={**write_tools.ANNOTATIONS, **mail.ANNOTATIONS}.get(t.spec.name, _READ_ONLY),
             )
             for t in self._catalog.values()
             if can_write or t.spec.name not in write_tools.NAMES

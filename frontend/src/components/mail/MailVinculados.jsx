@@ -16,11 +16,15 @@ export default function MailVinculados({ filtro }) {
   const [mensajes, setMensajes] = useState(null);
 
   useEffect(() => {
-    if (!puede) return;
+    if (!puede) return undefined;
+    let vigente = true; // a slow answer for a previous ficha must not overwrite this one
     api
       .get('/mail/mensajes', { params: { ...JSON.parse(clave), limit: 20 } })
-      .then(({ data }) => setMensajes(data.mensajes))
-      .catch(() => setMensajes([]));
+      .then(({ data }) => vigente && setMensajes(data.mensajes))
+      .catch(() => vigente && setMensajes([]));
+    return () => {
+      vigente = false;
+    };
   }, [puede, clave]);
 
   if (!puede || mensajes === null) return null;

@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom';
 import { Mail, MessageCircle, PhoneIncoming, PhoneOutgoing, Reply } from 'lucide-react';
 import { CIERRES, CLASES, cierresDe, esCierre, hora, sinResponder } from './formato';
 import styles from './MiDia.module.css';
@@ -35,9 +36,9 @@ export default function ItemFila({ item, actual, editable, guardando, onElegir, 
       <Estado item={item} />
       <span className={styles.clases}>
         {item.origen === 'mail' && (
-          <a className={styles.clase} href={`/mail?mensaje=${item.id}`} onClick={(e) => e.stopPropagation()}>
+          <Link className={styles.clase} to={`/mail?mensaje=${item.id}`} onClick={(e) => e.stopPropagation()}>
             <Reply size={12} /> Responder
-          </a>
+          </Link>
         )}
         {item.clasificable &&
           CLASES.map((c) => (

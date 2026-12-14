@@ -3,6 +3,7 @@ the user's assigned mailboxes. A mailbox or mail that is not the user's answers 
 
 from __future__ import annotations
 
+import logging
 from datetime import date, datetime, timedelta
 from typing import Annotated, List, Literal, Optional
 
@@ -22,6 +23,8 @@ from app.services import crm_mail_conversaciones as crm_mail
 from app.services.mail import bandeja
 from app.services.mail import vinculos
 from app.services.mail import envio as servicio
+
+logger = logging.getLogger(__name__)
 
 PERMISO_VER = "mail.ver"
 PERMISO_ESCRIBIR = "mail.escribir"
@@ -186,7 +189,11 @@ def enviar(pedido: Envio, db: Session = Depends(get_db), usuario: Usuario = Depe
     if borrador_id is not None:
         db.query(MailBorrador).filter(MailBorrador.id == borrador_id).delete()
         db.commit()
-    resultado.whatsapp_sin_responder = chats_a_ofrecer(db, usuario, para + cc, cliente_original)
+    try:
+        resultado.whatsapp_sin_responder = chats_a_ofrecer(db, usuario, para + cc, cliente_original)
+    except Exception as e:  # noqa: BLE001 - the mail is out: an offer that fails must not look like a failed send
+        db.rollback()
+        logger.warning("mail: no se pudieron buscar los WhatsApp sin responder: %s", type(e).__name__)
     return resultado
 
 
