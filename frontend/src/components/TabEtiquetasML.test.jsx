@@ -327,6 +327,19 @@ describe('TabEtiquetasML: precio de venta ML', () => {
 });
 
 describe('TabEtiquetasML: presets', () => {
+  it('a negative or non-numeric price is not sent, and an error detail that is not text never breaks the tab', async () => {
+    rutas();
+    render(<TabEtiquetasML />);
+    await screen.findByRole('button', { name: 'Ver envíos de R1 — Prod R1' });
+    fireEvent.change(screen.getByLabelText('Precio de venta ML mínimo'), { target: { value: '-1' } });
+    await new Promise((r) => setTimeout(r, 450));
+    const params = api.get.mock.calls.filter(([url]) => url !== '/logisticas').map(([, c]) => c.params);
+    expect(params.every((p) => !('precio_min' in p))).toBe(true);
+    api.get.mockRejectedValue({ response: { status: 422, data: { detail: [{ loc: ['query'], msg: 'bad' }] } } });
+    fireEvent.change(screen.getByLabelText('Precio de venta ML máximo'), { target: { value: '5' } });
+    expect(await screen.findByRole('status')).toHaveTextContent('No se pudo cargar la lista');
+  });
+
   it('applies a shared preset: its filters and its mensajería', async () => {
     rutas();
     mlPublicationsPresetsAPI.list.mockResolvedValue([PRESET_MOTO]);

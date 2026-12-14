@@ -1082,7 +1082,7 @@ class TestEtiquetasMl:
         def con(mensajeria):
             return {**ETIQUETAS_PAYLOAD, "params": {**ETIQUETAS_PAYLOAD["params"], "mensajeria": mensajeria}}
 
-        for invalida in ("4", "999", "moto"):
+        for invalida in ("4", "999", "moto", "²", "-3"):
             resp = _create(client, cata, vista="etiquetas_ml", compartido=True, nombre="X", payload=con(invalida))
             assert resp.status_code == 422, invalida
         assert _count(db, MlPublicacionesPreset) == 0

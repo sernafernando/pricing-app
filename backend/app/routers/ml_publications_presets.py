@@ -25,6 +25,7 @@ Access to each view is its screen's: `PERMISOS_PUBLICACIONES_ML` for the Publica
 
 from __future__ import annotations
 
+import re
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Query, Response, status
@@ -176,7 +177,8 @@ def _check_mensajeria(db: Session, vista: str, payload: Optional[dict]) -> None:
     if valor is None:
         return
     activa = (
-        valor.isdigit()
+        isinstance(valor, str)
+        and re.fullmatch(r"[0-9]{1,9}", valor) is not None
         and db.query(Logistica.id).filter(Logistica.id == int(valor), Logistica.activa.is_(True)).first() is not None
     )
     if not activa:

@@ -641,7 +641,8 @@ def test_asignar_pide_el_permiso_de_la_pestana(hacer_cliente, mensajerias, pgdb)
 
 
 def test_conflictos_solo_mira_envios_de_la_pestana(hacer_cliente, mensajerias, pgdb):
-    body = {"preset_id": 10, "shipment_ids": ["102", "107", "999"]}
+    # "²" is a Unicode digit for str.isdigit() but not an int: ignored, never a 500.
+    body = {"preset_id": 10, "shipment_ids": ["102", "107", "999", "²"]}
     assert hacer_cliente().post(f"{MENSAJERIA_URL}/conflictos", json=body).json()["cambiarian"] == []
 
 

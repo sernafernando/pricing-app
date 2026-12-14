@@ -69,11 +69,19 @@ function resumenAsignacion(a) {
   return partes.join(', ');
 }
 
+// The API's `detail` only when it is text: a validation error sends a list, which React cannot render.
+const detalle = (err, porDefecto) => {
+  const d = err.response?.data?.detail;
+  return typeof d === 'string' && d ? d : porDefecto;
+};
+
+const esPrecio = (valor) => /^\d+(\.\d{1,2})?$/.test(valor);
+
 const MENSAJE_PENDIENTE = {
   permiso:
     'Zebra Browser Print está pidiendo permiso para usar este sitio. Aceptá el aviso de Zebra Browser Print en esta PC y tocá Reintentar.',
   error_envio:
-    'No se pudo enviar a la impresora. Revisá que la Zebra esté prendida y conectada y tocá Reintentar, o descargá el archivo.',
+    'No se pudo enviar a la impresora. Antes de reintentar, revisá si la etiqueta ya salió (la Zebra pudo imprimirla igual). Si no salió, revisá que esté prendida y conectada y tocá Reintentar, o descargá el archivo.',
 };
 
 function resumenCarga(r) {
@@ -158,13 +166,14 @@ export default function TabEtiquetasML() {
       if (tamano) params.tamano = tamano;
       if (domicilio) params.domicilio = domicilio;
       if (zona) params.zona = zona;
-      if (precioMin) params.precio_min = precioMin;
-      if (precioMax) params.precio_max = precioMax;
+      // Only a valid amount (>= 0) reaches the API: anything else is the same as no limit.
+      if (esPrecio(precioMin)) params.precio_min = precioMin;
+      if (esPrecio(precioMax)) params.precio_max = precioMax;
       const { data } = await api.get('/preparacion/etiquetas-ml', { params });
       setEnvios(data);
       setSeleccion(new Set());
     } catch (err) {
-      setMensaje({ tipo: 'error', texto: err.response?.data?.detail || 'No se pudo cargar la lista' });
+      setMensaje({ tipo: 'error', texto: detalle(err, 'No se pudo cargar la lista') });
     } finally {
       setLoading(false);
     }
@@ -195,7 +204,7 @@ export default function TabEtiquetasML() {
         });
         lineas.push(resumenAsignacion(data));
       } catch (err) {
-        lineas.push(`No se pudo asignar la mensajería: ${err.response?.data?.detail || 'error'}`);
+        lineas.push(`No se pudo asignar la mensajería: ${detalle(err, 'error')}`);
         tipoMensaje = 'aviso';
       }
     }
@@ -241,7 +250,7 @@ export default function TabEtiquetasML() {
       if (data.zpl) await enviar(trabajo);
       else setMensaje({ tipo: trabajo.tipo, texto: lineas.join('\n') });
     } catch (err) {
-      setMensaje({ tipo: 'error', texto: err.response?.data?.detail || 'No se pudo imprimir' });
+      setMensaje({ tipo: 'error', texto: detalle(err, 'No se pudo imprimir') });
     } finally {
       setImprimiendo(false);
     }
@@ -262,7 +271,7 @@ export default function TabEtiquetasML() {
           return;
         }
       } catch (err) {
-        setMensaje({ tipo: 'error', texto: err.response?.data?.detail || 'No se pudo revisar la mensajería del preset' });
+        setMensaje({ tipo: 'error', texto: detalle(err, 'No se pudo revisar la mensajería del preset') });
         return;
       }
     }

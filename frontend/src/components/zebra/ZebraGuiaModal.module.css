@@ -1,12 +1,12 @@
 .contenido {
   font-size: var(--font-sm);
   line-height: var(--leading-snug);
-  color: var(--cf-text-primary);
+  color: var(--text-primary);
 }
 
 .nota {
   margin: 0 0 var(--space-4);
-  color: var(--cf-text-secondary);
+  color: var(--text-secondary);
 }
 
 .pasos {
@@ -17,5 +17,5 @@
 }
 
 .pasos a {
-  color: var(--cf-accent-blue);
+  color: var(--brand-primary);
 }

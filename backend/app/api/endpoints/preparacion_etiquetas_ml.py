@@ -9,6 +9,7 @@
 """
 
 import logging
+import re
 import uuid
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
@@ -232,6 +233,8 @@ def imprimir_etiquetas_ml(
 # needs `envios_flex.asignar_logistica`, as in Envíos Flex. The history trigger audits every change.
 
 VISTA_PRESETS = "etiquetas_ml"
+# An id as the client sends it: ASCII digits only (str.isdigit() also takes "²", which int() refuses).
+ENTERO = re.compile(r"[0-9]{1,18}")
 
 
 class ConflictosRequest(BaseModel):
@@ -269,7 +272,7 @@ def _mensajeria_del_preset(db: Session, preset_id: int) -> Logistica:
     if preset is None or preset.vista != VISTA_PRESETS or preset.usuario_id is not None:
         raise HTTPException(status_code=404, detail="Preset no encontrado")
     valor = ((preset.payload or {}).get("params") or {}).get("mensajeria", "")
-    if not str(valor).isdigit():
+    if not ENTERO.fullmatch(str(valor)):
         raise HTTPException(status_code=422, detail="El preset no tiene mensajería")
     logistica = db.query(Logistica).filter(Logistica.id == int(valor), Logistica.activa.is_(True)).first()
     if logistica is None:
@@ -279,7 +282,7 @@ def _mensajeria_del_preset(db: Session, preset_id: int) -> Logistica:
 
 def _de_la_pestana(db: Session, shipment_ids: List[str]) -> tuple[List[str], List[str]]:
     """Split the ids into this tab's shipments (printable or printed at ML) and the rest."""
-    numericos = [int(sid) for sid in set(shipment_ids) if sid.isdigit()]
+    numericos = [int(sid) for sid in set(shipment_ids) if ENTERO.fullmatch(sid)]
     validos = {str(e.shipment_id) for e in servicio.envios_imprimibles(db, True, numericos)} if numericos else set()
     return sorted(validos), sorted(set(shipment_ids) - validos)
 
