@@ -773,6 +773,28 @@ def test_the_accounts_are_read_at_most_once_a_day(pg: Engine) -> None:
     assert len(otro_dia.pedidas) == 1
 
 
+class VaciaClient(CuentasClient):
+    """Anura answering an empty accounts list."""
+
+    def cuentas_info(self, *, timeout: float | None = None) -> list[dict[str, Any]]:
+        self.pedidas.append(timeout)
+        return []
+
+
+@pytest.mark.postgres
+@pytest.mark.usefixtures("_sin_backfill")
+def test_an_empty_accounts_list_is_not_asked_again_the_same_day(pg: Engine) -> None:
+    vacia = VaciaClient()
+    assert _sync(pg, vacia)["cuentas_anura"] == 0
+    assert len(vacia.pedidas) == 1
+    assert _estado(pg)["cuentas_leidas_at"] == NOW
+
+    luego = CuentasClient()
+    assert _sync(pg, luego, now=NOW + timedelta(hours=23))["cuentas_anura"] == 0
+    assert luego.pedidas == []
+    assert _sync(pg, CuentasClient(), now=NOW + timedelta(hours=24, minutes=5))["cuentas_anura"] == 6
+
+
 @pytest.mark.postgres
 @pytest.mark.usefixtures("_sin_backfill")
 @pytest.mark.parametrize("error", [AnuraError("accounts-info", status=500), AnuraError("accounts-info", status=429)])

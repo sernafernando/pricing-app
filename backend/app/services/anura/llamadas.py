@@ -353,12 +353,14 @@ def refrescar_cuentas(
 ) -> int:
     """Store Anura's accounts with their extension and type (`anura_cuentas`, upserted by id), at most once every
     `CUENTAS_CADA`: the labels of the internos, "<name> (ext. <extension>)". Last in the run, so it never delays the
-    calls. A failed read (a 429 included) only ends this step, logged by status, and is retried on the next run (an
-    empty answer too); a refused token propagates like the other steps. Returns how many accounts were stored."""
+    calls. A failed read (a 429 included) only ends this step, logged by status, and is retried on the next run; an
+    answer, even an empty one, is not asked again for a day (`anura_sync_estado.cuentas_leidas_at`). A refused token
+    propagates like the other steps. Returns how many accounts were stored."""
     if should_stop():
         return 0
     with session_factory() as db:
-        ultima = db.scalar(select(func.max(AnuraCuenta.actualizado_at)))
+        estado = db.get(AnuraSyncEstado, 1)
+        ultima = estado.cuentas_leidas_at if estado else None
     if ultima is not None and (ultima if ultima.tzinfo else ultima.replace(tzinfo=UTC)) > now - CUENTAS_CADA:
         return 0
     espera = _espera(tiempo_restante, CUENTAS_TIMEOUT_SEG)
@@ -372,14 +374,15 @@ def refrescar_cuentas(
         logger.warning("anura accounts: %s", exc)
         return 0
     filas = {c["id"]: {**c, "actualizado_at": now} for c in leidas}
-    if not filas:
-        return 0
-    stmt = insert(AnuraCuenta).values(list(filas.values()))
-    stmt = stmt.on_conflict_do_update(
-        index_elements=["id"], set_={c: stmt.excluded[c] for c in ("nombre", "extension", "tipo", "actualizado_at")}
-    )
     with session_factory() as db:
-        db.execute(stmt)
+        if filas:
+            stmt = insert(AnuraCuenta).values(list(filas.values()))
+            stmt = stmt.on_conflict_do_update(
+                index_elements=["id"],
+                set_={c: stmt.excluded[c] for c in ("nombre", "extension", "tipo", "actualizado_at")},
+            )
+            db.execute(stmt)
+        _estado(db).cuentas_leidas_at = now
         db.commit()
     return len(filas)
 

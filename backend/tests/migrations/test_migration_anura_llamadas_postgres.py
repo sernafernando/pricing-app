@@ -20,7 +20,10 @@ from tests.conftest import POSTGRES_TEST_URL, _postgres_reachable
 _BACKEND = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 _REVISION = "20261212_anura_llamadas"
 # Columns a later migration adds (20270133_anura_cuenta_atendio): the model has them, this migration does not.
-POSTERIORES = {"anura_llamadas": {"cuenta_atendio_id", "atendio_leido_at"}}
+POSTERIORES = {
+    "anura_llamadas": {"cuenta_atendio_id", "atendio_leido_at"},
+    "anura_sync_estado": {"cuentas_leidas_at"},  # 20270138
+}
 
 
 def _module():

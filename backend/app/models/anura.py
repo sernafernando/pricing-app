@@ -48,6 +48,8 @@ class AnuraSyncEstado(Base):
     backfill_hasta = Column(Date, nullable=True)
     backfill_vacios = Column(Integer, nullable=False, server_default="0")
     backfill_completo_at = Column(DateTime(timezone=True), nullable=True)
+    # When Anura's accounts list was last read (even empty): it is read at most once a day.
+    cuentas_leidas_at = Column(DateTime(timezone=True), nullable=True)
     actualizado_at = Column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (CheckConstraint("id = 1", name="ck_anura_sync_estado_unica"),)

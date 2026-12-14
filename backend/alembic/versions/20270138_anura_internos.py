@@ -5,7 +5,8 @@ to at most one person.
   `rrhh_empleados.anura_cuenta_id` (20270109): every existing mapping is copied, then the column and its unique index
   are dropped.
 - `anura_cuentas`: Anura's accounts (`GET /tenants/config/accounts/info`) with their name, extension and type, so an
-  interno is shown as "<name> (ext. <extension>)", never by its id. Filled by the `anura.llamadas` sync once a day.
+  interno is shown as "<name> (ext. <extension>)", never by its id. Filled by the `anura.llamadas` sync once a day
+  (`anura_sync_estado.cuentas_leidas_at`, set even when Anura answers an empty list).
 
 Downgrade: the column and its unique index come back with ONE interno per person, the lowest `anura_cuenta_id`. It is
 lossy: a person with two or more internos keeps only that one, the others are dropped (and `anura_cuentas` with them,
@@ -53,9 +54,12 @@ def upgrade() -> None:
         sa.Column("tipo", sa.String(40), nullable=True),
         sa.Column("actualizado_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
     )
+    # When the accounts list was last read, even empty: it is read at most once a day.
+    op.add_column("anura_sync_estado", sa.Column("cuentas_leidas_at", sa.DateTime(timezone=True), nullable=True))
 
 
 def downgrade() -> None:
+    op.drop_column("anura_sync_estado", "cuentas_leidas_at")
     op.drop_table("anura_cuentas")
     op.add_column("rrhh_empleados", sa.Column("anura_cuenta_id", sa.BigInteger(), nullable=True))
     # Lossy (see the module docstring): one interno per person, the lowest.

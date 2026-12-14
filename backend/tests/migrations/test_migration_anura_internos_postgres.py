@@ -65,9 +65,10 @@ def engine() -> Iterator[Engine]:
 
 
 def _seed(engine: Engine) -> None:
-    """`rrhh_empleados` as 20270109 leaves it (only what this migration touches): three people with an interno,
-    two without."""
+    """`rrhh_empleados` as 20270109 leaves it and `anura_sync_estado` (only what this migration touches): three people
+    with an interno, two without."""
     with engine.begin() as conn:
+        conn.execute(text("CREATE TABLE anura_sync_estado (id INTEGER PRIMARY KEY)"))
         conn.execute(
             text("CREATE TABLE rrhh_empleados (id SERIAL PRIMARY KEY, legajo VARCHAR(20), anura_cuenta_id BIGINT)")
         )
@@ -103,6 +104,7 @@ def test_upgrade_copies_every_mapping_and_drops_the_single_column(engine: Engine
         assert conn.execute(text("SELECT count(*) FROM anura_cuentas")).scalar() == 0
     insp = inspect(engine)
     assert "anura_cuenta_id" not in {c["name"] for c in insp.get_columns("rrhh_empleados")}
+    assert "cuentas_leidas_at" in {c["name"] for c in insp.get_columns("anura_sync_estado")}
     assert {c["name"] for c in insp.get_columns("anura_cuentas")} == {
         "id",
         "nombre",
@@ -138,5 +140,6 @@ def test_downgrade_keeps_the_lowest_interno_of_each_person(engine: Engine) -> No
         assert [tuple(r) for r in filas] == [(1, 9001), (2, None), (3, 9101), (4, None), (5, 9502)]
     insp = inspect(engine)
     assert not {"rrhh_empleado_internos", "anura_cuentas"} & set(insp.get_table_names())
+    assert "cuentas_leidas_at" not in {c["name"] for c in insp.get_columns("anura_sync_estado")}
     (indice,) = [i for i in insp.get_indexes("rrhh_empleados") if i["name"] == "ix_rrhh_empleados_anura_cuenta_id"]
     assert indice["unique"] and indice["column_names"] == ["anura_cuenta_id"]

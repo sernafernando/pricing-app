@@ -303,6 +303,22 @@ class TestGuardar:
 
 
 class TestOpciones:
+    def test_internos_anura_does_not_name_are_told_apart_by_their_extension(
+        self, client, db, admin_auth_headers, datos, unificar
+    ):
+        db.add_all(
+            [
+                AnuraCuenta(id=9333, nombre=None, extension="333", tipo="Voicemail"),
+                AnuraCuenta(id=9334, nombre=None, extension="334", tipo="Voicemail"),
+            ]
+        )
+        db.commit()
+        nombres = {
+            i["cuenta_id"]: i["nombre"] for i in client.get(OPCIONES, headers=admin_auth_headers).json()["internos"]
+        }
+        assert (nombres[9333], nombres[9334]) == ("Interno sin nombre (ext. 333)", "Interno sin nombre (ext. 334)")
+        assert "9333" not in nombres[9333] and "9334" not in nombres[9334]  # never the account id
+
     def test_options_with_their_current_owner(self, client, admin_auth_headers, datos, unificar):
         _put(client, admin_auth_headers, datos["beto"], sm_id=6, phone_ids=[datos["l2"].id], anura_cuenta_ids=[900])
         r = client.get(OPCIONES, headers=admin_auth_headers)
