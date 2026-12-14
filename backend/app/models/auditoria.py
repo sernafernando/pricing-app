@@ -111,6 +111,9 @@ class TipoAccion(str, enum.Enum):
     WHATSAPP_CHAT_DERIVADO = "whatsapp_chat_derivado"  # W4: a chat handed off to a seller's own WhatsApp
     # An unanswered chat closed ("Contactado por mail" / "Listo (no requiere respuesta)") or reopened (Deshacer).
     WHATSAPP_CHAT_CIERRE = "whatsapp_chat_cierre"
+    # A Mi día class set by someone else (crm.ver_equipo) for the seller: entidad_id = the seller's user id; values
+    # hold the item (origen, item_id), its day and the class before and after.
+    CRM_ITEM_CLASIFICADO_POR_OTRO = "crm_item_clasificado_por_otro"
     # Lines and familiar numbers (whatsapp-familiar-plan F3): entidad_id = the line (phone) id; values hold the owner,
     # label, state or how many numbers, never a number.
     WHATSAPP_LINEA_CREADA = "whatsapp_linea_creada"
@@ -160,6 +163,7 @@ ENTIDAD_POR_TIPO = {
     TipoAccion.WHATSAPP_FAMILIAR_BORRADO: ENTIDAD_WHATSAPP_LINEA,
     TipoAccion.WHATSAPP_FAMILIAR_ADOPTADO: ENTIDAD_WHATSAPP_LINEA,
     TipoAccion.USUARIO_VENDEDOR_VINCULADO: ENTIDAD_USUARIO,
+    TipoAccion.CRM_ITEM_CLASIFICADO_POR_OTRO: ENTIDAD_USUARIO,
     TipoAccion.ODOO_CUENTA_SINCRONIZADA: ENTIDAD_USUARIO,
     TipoAccion.ODOO_CLAVE_EMITIDA: ENTIDAD_USUARIO,
     TipoAccion.ODOO_ACCESO_REVOCADO: ENTIDAD_USUARIO,
