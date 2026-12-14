@@ -23,7 +23,7 @@ from typing import Any, Optional, Sequence
 from sqlalchemy.orm import Session
 
 from app.schemas.odoo_tareas import (
-    EtapaOut,
+    TareaEtapaOut,
     PersonaTarea,
     ProyectoOut,
     ProyectoTarea,
@@ -259,7 +259,7 @@ def tablero(db: Session, cliente: OdooCliente, proyecto_id: int, plegadas: bool)
         dominio.append(("stage_id", "not in", plegadas_ids))
     tareas = cliente.call(TAREA, "search_read", dominio, fields=CAMPOS, order="sequence, id", limit=LIMITE)
     return TableroOut(
-        etapas=[EtapaOut(id=e["id"], nombre=e.get("name") or "", plegada=bool(e.get("fold"))) for e in etapas],
+        etapas=[TareaEtapaOut(id=e["id"], nombre=e.get("name") or "", plegada=bool(e.get("fold"))) for e in etapas],
         tareas=filas_tarea(db, cliente, tareas or [], False),
     )
 
@@ -276,6 +276,15 @@ def mis_tareas(db: Session, cliente: OdooCliente, cust_id: Optional[int] = None)
         limit=LIMITE,
     )
     return filas_tarea(db, cliente, tareas or [], con_vinculo)
+
+
+def obtener_tarea(db: Session, cliente: OdooCliente, tarea_id: int) -> TareaOut:
+    """One task's row (study §9.5). A search, not a `read`: a task the person may not see is simply not found, so
+    gone and not visible are both `OdooNoExiste` (404)."""
+    tareas = cliente.call(TAREA, "search_read", [("id", "=", tarea_id)], fields=CAMPOS, limit=1)
+    if not tareas:
+        raise OdooNoExiste(f"{TAREA}.search_read", "missing")
+    return filas_tarea(db, cliente, tareas, False)[0]
 
 
 def crear_tarea(db: Session, cliente: OdooCliente, datos: TareaCrear) -> TareaOut:

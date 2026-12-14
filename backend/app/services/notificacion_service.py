@@ -278,6 +278,8 @@ class NotificacionService:
         tipo: str,
         mensaje: str,
         severidad: Optional[SeveridadNotificacion] = None,
+        *,
+        commit: bool = True,
         **campos_adicionales,
     ) -> Optional[Notificacion]:
         """
@@ -290,6 +292,7 @@ class NotificacionService:
             tipo: Tipo de notificación
             mensaje: Mensaje descriptivo
             severidad: Severidad manual (si None, se calcula automáticamente)
+            commit: True (default) commitea; False solo hace flush y el caller decide el commit
             **campos_adicionales: Otros campos (item_id, markup_real, etc)
 
         Returns:
@@ -330,8 +333,11 @@ class NotificacionService:
         )
 
         self.db.add(notificacion)
-        self.db.commit()
-        self.db.refresh(notificacion)
+        if commit:
+            self.db.commit()
+            self.db.refresh(notificacion)
+        else:
+            self.db.flush()
 
         logger.info(
             f"Notificación creada: tipo={tipo}, severidad={severidad.value}, user_id={user_id}, item_id={item_id}"

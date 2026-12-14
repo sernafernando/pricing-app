@@ -5,6 +5,8 @@ Notification families: how /notificaciones and the bell group notification tipos
 - markup: ``markup_bajo``
 - tecnicas: technical alerts (``ml_bot.*``, ``tickets.*``, ``odoo.*``)
 - otras: everything else
+- agenda ("Tareas y eventos"): the Odoo bell notices ``agenda.*`` (study §9.5), user-facing; item_id is the Odoo
+  task or event id, not a product
 """
 
 from __future__ import annotations
@@ -15,16 +17,19 @@ from sqlalchemy import ColumnElement, and_, not_, or_
 
 from app.models.notificacion import Notificacion
 
-Familia = Literal["compras", "markup", "tecnicas", "otras"]
+Familia = Literal["compras", "markup", "tecnicas", "otras", "agenda"]
 FAMILIAS: tuple[str, ...] = get_args(Familia)
 
 _PREFIJOS_TECNICAS = ("ml_bot.", "tickets.", "odoo.")
+_PREFIJO_AGENDA = "agenda."
 
 
 def familia_de_tipo(tipo: str) -> str:
     """Family of a notification tipo."""
     if tipo.startswith("compras."):
         return "compras"
+    if tipo.startswith(_PREFIJO_AGENDA):
+        return "agenda"
     if tipo == "markup_bajo":
         return "markup"
     if tipo.startswith(_PREFIJOS_TECNICAS):
@@ -45,6 +50,10 @@ def _es_tecnica() -> ColumnElement[bool]:
     return or_(*(Notificacion.tipo.like(f"{prefijo}%") for prefijo in _PREFIJOS_TECNICAS))
 
 
+def _es_agenda() -> ColumnElement[bool]:
+    return Notificacion.tipo.like(f"{_PREFIJO_AGENDA}%")
+
+
 def filtro_familia(familia: str) -> ColumnElement[bool]:
     """SQL condition matching the notifications of a family."""
     if familia == "compras":
@@ -53,8 +62,10 @@ def filtro_familia(familia: str) -> ColumnElement[bool]:
         return Notificacion.tipo == "markup_bajo"
     if familia == "tecnicas":
         return _es_tecnica()
+    if familia == "agenda":
+        return _es_agenda()
     if familia == "otras":
-        return and_(not_(_es_compras()), Notificacion.tipo != "markup_bajo", not_(_es_tecnica()))
+        return and_(not_(_es_compras()), Notificacion.tipo != "markup_bajo", not_(_es_tecnica()), not_(_es_agenda()))
     raise ValueError(f"Unknown notification family: {familia}")
 
 
