@@ -313,7 +313,9 @@ describe('Tareas: create and edit', () => {
     await user.click(within(columna('En curso')).getByRole('button', { name: 'Nueva tarea en En curso' }));
     const modal = await dialogo('Nueva tarea');
     await user.type(within(modal).getByLabelText('Nombre'), 'Revisar stock');
-    await user.click(await within(modal).findByLabelText('Carla Méndez'));
+    const asignados = await within(modal).findByRole('group', { name: 'Personas asignadas' });
+    await user.type(within(asignados).getByPlaceholderText('Buscar persona...'), 'carla');
+    await user.click(await within(asignados).findByLabelText('Carla Méndez'));
     await user.type(within(modal).getByLabelText('Vence'), '2026-12-11');
     await user.click(within(modal).getByLabelText('Prioritaria'));
     await user.type(within(modal).getByLabelText('Descripción'), 'Contar notebooks');

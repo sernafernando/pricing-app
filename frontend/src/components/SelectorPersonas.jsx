@@ -6,7 +6,7 @@ import styles from './SelectorPersonas.module.css';
 const normalizar = (texto) =>
   String(texto ?? '')
     .normalize('NFD')
-    .replace(/[̀-ͯ]/g, '')
+    .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase();
 
 /**

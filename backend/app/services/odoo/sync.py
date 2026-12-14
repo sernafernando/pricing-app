@@ -144,6 +144,7 @@ def encolar_titulares(db: Session) -> list[int]:
     """Enqueue every user who must have a twin now (active, with `odoo.calendario_tareas`), so the worker re-sets each
     twin's groups from his current permissions. For grants that bypassed the hooks (a permission migration seeding a
     role). Idempotent; never calls Odoo; does not commit. Returns the enqueued ids."""
+    # One permission read per active user: a one-off for a few dozen users, never a request path.
     ids = [
         u.id for u in db.query(Usuario).filter(Usuario.activo.is_(True)).order_by(Usuario.id) if debe_tener_odoo(db, u)
     ]

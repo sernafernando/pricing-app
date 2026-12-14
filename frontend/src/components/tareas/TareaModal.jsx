@@ -1,5 +1,6 @@
 import { useEffect, useId, useMemo, useState } from 'react';
 import ModalTesla from '../ModalTesla';
+import SelectorPersonas from '../SelectorPersonas';
 import { odooTareasAPI } from '../../services/odooTareas';
 import { inputAVence, motivo, venceAInput } from './tablero';
 import styles from './Tareas.module.css';
@@ -79,13 +80,6 @@ export default function TareaModal({ tarea, proyectoId, etapaId, proyectos, onGu
   }, []);
 
   const cambiar = (clave, valor) => setForm((f) => ({ ...f, [clave]: valor }));
-  const alternar = (usuarioId) =>
-    setForm((f) => {
-      const asignados = new Set(f.asignados);
-      if (asignados.has(usuarioId)) asignados.delete(usuarioId);
-      else asignados.add(usuarioId);
-      return { ...f, asignados };
-    });
 
   const guardar = async (e) => {
     e?.preventDefault();
@@ -156,14 +150,12 @@ export default function TareaModal({ tarea, proyectoId, etapaId, proyectos, onGu
         </div>
         <fieldset className={styles.campo}>
           <legend>Asignados</legend>
-          <div className={styles.personas}>
-            {personas.map((p) => (
-              <label key={p.usuario_id} className={styles.check}>
-                <input type="checkbox" checked={form.asignados.has(p.usuario_id)} onChange={() => alternar(p.usuario_id)} />
-                {p.nombre}
-              </label>
-            ))}
-          </div>
+          <SelectorPersonas
+            titulo="Personas asignadas"
+            personas={personas}
+            seleccionados={form.asignados}
+            onChange={(asignados) => cambiar('asignados', asignados)}
+          />
           {sinUsuario.length > 0 && (
             <span className={styles.nota}>
               También en Odoo: {sinUsuario.map((p) => p.nombre).join(', ')} (sin usuario en Pricing; se quita si cambiás los
