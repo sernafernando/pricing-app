@@ -27,6 +27,9 @@ class AnuraLlamada(Base):
     segundos_facturados = Column(Integer, nullable=False, server_default="0")
     cuenta_id = Column(BigInteger, nullable=True)
     cuenta_nombre = Column(String(120), nullable=True)
+    # The account that answered an incoming call routed through a group or IVR (`cuenta_id` is the router); NULL
+    # until the sync resolves it from the call's extra info, or when Anura names no account.
+    cuenta_atendio_id = Column(BigInteger, nullable=True, index=True)
     grabada = Column(Boolean, nullable=False, server_default="false")
     leida_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
 

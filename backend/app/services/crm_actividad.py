@@ -21,7 +21,7 @@ from statistics import median
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -37,6 +37,11 @@ from app.services.anura.llamadas import atendida
 
 MAX_DIAS = 93
 DIAS_CORRECCION = 7  # rolling window for loading or correcting a past day (owner 10/12)
+# The extension a call counts for: who answered it when Anura says so (a call routed through a group such as VENTAS
+# is answered by one seller's extension), else the account that made or routed it. One account per call, never two.
+CUENTA_DE_LA_LLAMADA = func.coalesce(AnuraLlamada.cuenta_atendio_id, AnuraLlamada.cuenta_id)
+# The sales group: its incoming calls with no known answering extension are shown apart, never lost (owner).
+GRUPO_VENTAS = "ventas"
 CARGADO = "cargado"
 SIN_CARGAR = "sin_cargar"
 # Each class of crm_clasificaciones is the counter of the day with this name.
@@ -150,10 +155,10 @@ def _llamadas(db: Session, cuentas_: list[int], desde: date, hasta: date) -> dic
         return {}
     inicio, fin = limites(desde, hasta)
     filas = db.execute(
-        select(AnuraLlamada.cuenta_id, AnuraLlamada.fecha, AnuraLlamada.estado, AnuraLlamada.segundos_facturados)
+        select(CUENTA_DE_LA_LLAMADA, AnuraLlamada.fecha, AnuraLlamada.estado, AnuraLlamada.segundos_facturados)
         .add_columns(CrmClasificacion.tipo)
         .outerjoin(CrmClasificacion, CrmClasificacion.anura_llamada_id == AnuraLlamada.id)
-        .where(AnuraLlamada.cuenta_id.in_(cuentas_), AnuraLlamada.fecha >= inicio, AnuraLlamada.fecha < fin)
+        .where(CUENTA_DE_LA_LLAMADA.in_(cuentas_), AnuraLlamada.fecha >= inicio, AnuraLlamada.fecha < fin)
     )
     dias: dict[tuple[int, date], _DiaLlamadas] = {}
     for cuenta, momento, estado, facturados, tipo in filas:
@@ -164,6 +169,23 @@ def _llamadas(db: Session, cuentas_: list[int], desde: date, hasta: date) -> dic
         elif atendida(estado, facturados):
             dia.pendientes += 1
     return dias
+
+
+def sin_atribuir(db: Session, desde: date, hasta: date) -> list[dict[str, Any]]:
+    """Per Buenos Aires day, the incoming calls of the sales group that no extension is known to have answered
+    (Anura did not say who, or the call was missed): the "Grupo Ventas (sin atribuir)" row of the team's activity."""
+    inicio, fin = limites(desde, hasta)
+    momentos = db.scalars(
+        select(AnuraLlamada.fecha).where(
+            AnuraLlamada.direccion == "IN",
+            AnuraLlamada.cuenta_atendio_id.is_(None),
+            func.lower(AnuraLlamada.cuenta_nombre) == GRUPO_VENTAS,
+            AnuraLlamada.fecha >= inicio,
+            AnuraLlamada.fecha < fin,
+        )
+    )
+    por_dia = Counter(dia_de(m) for m in momentos)
+    return [{"fecha": fecha, "llamadas": por_dia[fecha]} for fecha in sorted(por_dia)]
 
 
 def _chats_clasificados(
@@ -372,6 +394,8 @@ def listar(db: Session, desde: date, hasta: date, usuario_id: int | None) -> dic
     return {
         "desde": desde,
         "hasta": hasta,
+        # The whole team's view only: one seller's view never shows the group's calls.
+        "sin_atribuir": sin_atribuir(db, desde, hasta) if usuario_id is None else [],
         "vendedores": [
             {
                 "usuario_id": v.id,

@@ -176,6 +176,12 @@ class FakeClient:
         self.timeouts.append(timeout)
         return [c for dia, cs in self.por_dia.items() if desde.date() <= dia < hasta.date() for c in cs]
 
+    def cuentas(self, *, timeout: float | None = None) -> dict[str, int]:
+        return {}
+
+    def extra_info(self, cdr_id: int, *, timeout: float | None = None) -> dict[str, str]:
+        return {}
+
 
 def _sync(pg: Engine, client: FakeClient, now: datetime = NOW, stop=lambda: False, restante=None) -> dict[str, Any]:
     extra = {} if restante is None else {"tiempo_restante": restante}
@@ -220,7 +226,7 @@ def test_the_first_run_reads_the_last_day_then_walks_back_one_day_at_a_time(pg: 
     assert estado["backfill_hasta"] == date(2026, 11, 30)
     assert estado["backfill_vacios"] == 1
     assert estado["backfill_completo_at"] is None
-    assert detail == {"nuevas": 1, "backfill_hasta": "2026-11-30", "backfill_completo": False}
+    assert detail == {"nuevas": 1, "atendio_atribuidas": 0, "backfill_hasta": "2026-11-30", "backfill_completo": False}
 
 
 @pytest.mark.postgres
@@ -295,3 +301,215 @@ def test_a_run_without_time_left_asks_nothing(pg: Engine) -> None:
     assert client.ventanas == []
     assert _estado(pg) is None
     assert detail["nuevas"] == 0
+
+
+# --- who answered an incoming call routed through a group (cuenta_atendio_id) ----------------------------------
+
+
+# Captured shape (prod, one group IN call answered via MULTIDIAL), with invented names and ids.
+def extra(cdr_id: int, agente: str | None = "Agente1") -> dict[str, Any]:
+    info = {"CDRX_ACCOUNT_NAME": "GRUPO A", "CDRX_DIAL_TERMINAL_NAME": "100"}
+    if agente is not None:
+        info["CDRX_DIAL_ACCOUNT_NAME"] = agente
+    return {"action": "MULTIDIAL", "cdrId": cdr_id, "extraInfo": info}
+
+
+CUENTAS = [{"id": 501, "name": "GRUPO A"}, {"id": 502, "name": "Agente1"}, {"id": 503, "name": "Agente2"}]
+
+
+def grupo(anura_id: int, minuto: int, **extra_cdr: Any) -> dict[str, Any]:
+    """An incoming call to the group, answered, dialed `minuto` minutes after 10:00 today (Buenos Aires): inside the
+    recent window of the first run and of the next one (3 h overlap)."""
+    campos = {
+        "dialTime": f"2026-12-03T10:{minuto:02d}:00-03:00",
+        "status": "ANSWER",
+        "lastAction": "MULTIDIAL",
+        "account": {"id": 501, "name": "GRUPO A"},
+    }
+    return cdr(anura_id, "IN", **{**campos, **extra_cdr})
+
+
+class AtendioClient(FakeClient):
+    """Anura returning `calls` for the recent window, the accounts list and each call's extra info (the captured
+    `extraInfo` object)."""
+
+    def __init__(self, calls: list[dict[str, Any]], infos: dict[int, Any], cuentas: list[dict[str, Any]] = CUENTAS):
+        super().__init__({})
+        self.calls = calls
+        self.infos = infos
+        self._cuentas = cuentas
+        self.leidas: list[int] = []
+        self.cuentas_leidas = 0
+
+    def cdrs(self, desde: datetime, hasta: datetime, *, timeout: float | None = None) -> list[dict[str, Any]]:
+        super().cdrs(desde, hasta, timeout=timeout)
+        return self.calls
+
+    def cuentas(self, *, timeout: float | None = None) -> dict[str, int]:
+        self.cuentas_leidas += 1
+        return {c["name"]: c["id"] for c in self._cuentas}
+
+    def extra_info(self, cdr_id: int, *, timeout: float | None = None) -> dict[str, str]:
+        self.leidas.append(cdr_id)
+        info = self.infos.get(cdr_id, {})
+        if isinstance(info, Exception):
+            raise info
+        return info.get("extraInfo") or {}
+
+
+def _atendio(pg: Engine) -> dict[int, Any]:
+    with pg.connect() as conn:
+        return dict(conn.execute(text("SELECT anura_id, cuenta_atendio_id FROM anura_llamadas")).all())
+
+
+@pytest.fixture()
+def _sin_backfill(monkeypatch) -> None:
+    monkeypatch.setattr(llamadas, "BACKFILL_DIAS_POR_PASADA", 0)
+
+
+@pytest.mark.postgres
+@pytest.mark.usefixtures("_sin_backfill")
+def test_the_answering_account_is_resolved_from_the_extra_info(pg: Engine) -> None:
+    client = AtendioClient([grupo(31, 10), grupo(32, 20)], {31: extra(31), 32: extra(32, "Agente2")})
+
+    detail = _sync(pg, client)
+
+    assert _atendio(pg) == {31: 502, 32: 503}
+    assert client.cuentas_leidas == 1  # once per run, not once per call
+    assert detail["atendio_atribuidas"] == 2
+    with pg.connect() as conn:  # the router stays in cuenta_id
+        assert conn.execute(text("SELECT cuenta_id FROM anura_llamadas WHERE anura_id = 31")).scalar() == 501
+
+
+@pytest.mark.postgres
+@pytest.mark.usefixtures("_sin_backfill")
+def test_an_unknown_or_missing_account_name_stays_null(pg: Engine) -> None:
+    client = AtendioClient([grupo(31, 10), grupo(32, 20)], {31: extra(31, "Nadie"), 32: extra(32, None)})
+
+    detail = _sync(pg, client)
+
+    assert _atendio(pg) == {31: None, 32: None}
+    assert detail["atendio_atribuidas"] == 0
+
+
+@pytest.mark.postgres
+@pytest.mark.usefixtures("_sin_backfill")
+def test_a_failed_extra_info_skips_that_call_and_the_run_succeeds(pg: Engine) -> None:
+    from app.services.anura.client import AnuraError
+
+    client = AtendioClient([grupo(31, 10), grupo(32, 20)], {31: AnuraError("extra-info", status=500), 32: extra(32)})
+
+    detail = _sync(pg, client)
+
+    assert _atendio(pg) == {31: None, 32: 502}
+    assert detail["nuevas"] == 2
+    assert _estado(pg)["reconciliado_hasta"] == NOW
+
+    # The failed one is retried on the next run; the attributed one is never read again.
+    retry = AtendioClient([grupo(31, 10), grupo(32, 20)], {31: extra(31)})
+    _sync(pg, retry, now=NOW + timedelta(minutes=5))
+    assert retry.leidas == [31]
+    assert _atendio(pg) == {31: 502, 32: 502}
+
+
+@pytest.mark.postgres
+@pytest.mark.usefixtures("_sin_backfill")
+def test_attributed_calls_are_never_read_again_and_accounts_are_not_read_without_work(pg: Engine) -> None:
+    _sync(pg, AtendioClient([grupo(31, 10)], {31: extra(31)}))
+
+    again = AtendioClient([grupo(31, 10)], {31: extra(31, "Agente2")})
+    detail = _sync(pg, again, now=NOW + timedelta(minutes=5))
+
+    assert again.leidas == []
+    assert again.cuentas_leidas == 0
+    assert _atendio(pg) == {31: 502}  # a re-read of the window keeps the attribution
+    assert detail["atendio_atribuidas"] == 0
+
+
+@pytest.mark.postgres
+@pytest.mark.usefixtures("_sin_backfill")
+def test_outgoing_and_unanswered_incoming_calls_are_not_read(pg: Engine) -> None:
+    calls = [
+        cdr(41, "OUT", calling="201", called="011 4321-6789", dialTime="2026-12-03T10:01:00-03:00"),
+        grupo(42, 2, status="NO ANSWER", billSeconds=0),
+        grupo(43, 3, status="BUSY", billSeconds=0),
+        grupo(44, 4, status="NO ANSWER", billSeconds=12),  # billed seconds: answered
+    ]
+    client = AtendioClient(calls, {44: extra(44)})
+
+    _sync(pg, client)
+
+    assert client.leidas == [44]
+    assert _atendio(pg) == {41: None, 42: None, 43: None, 44: 502}
+
+
+@pytest.mark.postgres
+@pytest.mark.usefixtures("_sin_backfill")
+def test_each_run_reads_a_bounded_number_of_calls_oldest_first(pg: Engine, monkeypatch) -> None:
+    monkeypatch.setattr(llamadas, "ATENDIO_POR_CORRIDA", 2)
+    calls = [grupo(50 + i, 10 + i) for i in range(4)]
+    infos = {50 + i: extra(50 + i) for i in range(4)}
+
+    first = AtendioClient(calls, infos)
+    _sync(pg, first)
+    second = AtendioClient(calls, infos)
+    _sync(pg, second, now=NOW + timedelta(minutes=5))
+
+    assert first.leidas == [50, 51]
+    assert second.leidas == [52, 53]
+
+
+@pytest.mark.postgres
+@pytest.mark.usefixtures("_sin_backfill")
+def test_a_rate_limit_stops_the_attribution_and_keeps_the_stored_calls(pg: Engine) -> None:
+    from app.services.anura.client import AnuraError, AnuraRateLimitError
+
+    for limite in (AnuraRateLimitError("token", status=429), AnuraError("extra-info", status=429)):
+        client = AtendioClient([grupo(31, 10), grupo(32, 20), grupo(33, 30)], {31: extra(31), 32: limite})
+
+        detail = _sync(pg, client)
+
+        assert client.leidas == [31, 32]  # nothing after the rate limit
+        assert _atendio(pg) == {31: 502, 32: None, 33: None}
+        assert detail["nuevas"] == 3 and detail["atendio_atribuidas"] == 1
+        with pg.begin() as conn:
+            conn.execute(text("TRUNCATE anura_llamadas, anura_sync_estado"))
+
+
+@pytest.mark.postgres
+@pytest.mark.usefixtures("_sin_backfill")
+def test_a_failed_accounts_list_leaves_every_call_null_and_the_run_succeeds(pg: Engine) -> None:
+    from app.services.anura.client import AnuraError
+
+    class SinCuentas(AtendioClient):
+        def cuentas(self, *, timeout: float | None = None) -> dict[str, int]:
+            raise AnuraError("accounts", status=500)
+
+    client = SinCuentas([grupo(31, 10)], {31: extra(31)})
+
+    detail = _sync(pg, client)
+
+    assert _atendio(pg) == {31: None}
+    assert detail["nuevas"] == 1 and detail["atendio_atribuidas"] == 0
+
+
+@pytest.mark.postgres
+@pytest.mark.usefixtures("_sin_backfill")
+def test_extra_info_is_never_awaited_holding_a_database_connection_and_fits_the_budget(pg: Engine) -> None:
+    tomadas: list[int] = []
+    timeouts: list[float | None] = []
+
+    class Espia(AtendioClient):
+        def extra_info(self, cdr_id: int, *, timeout: float | None = None) -> dict[str, str]:
+            tomadas.append(pg.pool.checkedout())
+            timeouts.append(timeout)
+            return super().extra_info(cdr_id, timeout=timeout)
+
+    client = Espia([grupo(31, 10), grupo(32, 20)], {31: extra(31), 32: extra(32)})
+    restantes = iter([200.0, 200.0, 200.0, llamadas.MIN_FETCH_SEG - 1])  # run, call 31, accounts, call 32
+
+    _sync(pg, client, restante=lambda: next(restantes, 0.0))
+
+    assert tomadas == [0]  # the second call had too little budget left to start
+    assert timeouts == [llamadas.EXTRA_INFO_TIMEOUT_SEG]
+    assert _atendio(pg) == {31: 502, 32: None}

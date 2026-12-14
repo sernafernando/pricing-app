@@ -3,7 +3,10 @@
 Each run of the `anura.llamadas` handler:
 1. re-reads the recent window, from `SOLAPE` before the end of the last one up to now (a call's CDR appears when it
    ends, dated when it was dialed), and
-2. walks the backfill back one Buenos Aires day at a time, at most `BACKFILL_DIAS_POR_PASADA` days per run, until
+2. resolves who answered the answered incoming calls of that window (`atribuir_atendio`): `cuenta_id` of a call
+   routed through a group (VENTAS, an IVR) is the router, so the account that answered is read from the call's extra
+   info, at most `ATENDIO_POR_CORRIDA` calls per run, and
+3. walks the backfill back one Buenos Aires day at a time, at most `BACKFILL_DIAS_POR_PASADA` days per run, until
    `BACKFILL_DIAS_VACIOS` empty days in a row mark the start of Anura's history; then it is never read again.
 
 Every call is upserted by Anura's `id`, so re-reading a window never duplicates. Only what the customer panel shows is
@@ -18,12 +21,13 @@ from datetime import UTC, date, datetime, time, timedelta
 from typing import Any, Callable, Iterable, Optional, Protocol
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import text
+from sqlalchemy import select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from app.models.anura import AnuraLlamada, AnuraSyncEstado
 from app.services import telefonos
+from app.services.anura.client import AnuraError, AnuraRateLimitError, AnuraTokenError
 
 ART = ZoneInfo("America/Argentina/Buenos_Aires")
 SOLAPE = timedelta(hours=3)
@@ -36,12 +40,21 @@ ESTADOS_ATENDIDA = {"ANSWERED", "ANSWER"}
 CDRS_TIMEOUT_SEG = 60.0
 MIN_FETCH_SEG = 10.0
 MARGEN_SEG = 5.0
+# Who answered (`cuenta_atendio_id`): at most this many extra-info reads per run, each waiting at most
+# EXTRA_INFO_TIMEOUT_SEG, so a run stays short and Anura's rate limits are respected.
+ATENDIO_POR_CORRIDA = 50
+EXTRA_INFO_TIMEOUT_SEG = 10.0
+CLAVE_ATENDIO = "CDRX_DIAL_ACCOUNT_NAME"
 
 SessionFactory = Callable[[], AbstractContextManager[Session]]
 
 
 class Client(Protocol):
     def cdrs(self, desde: datetime, hasta: datetime, *, timeout: Optional[float] = None) -> list[dict[str, Any]]: ...
+
+    def cuentas(self, *, timeout: Optional[float] = None) -> dict[str, int]: ...
+
+    def extra_info(self, cdr_id: int, *, timeout: Optional[float] = None) -> dict[str, str]: ...
 
 
 def atendida(estado: Optional[str], segundos_facturados: Optional[int]) -> bool:
@@ -147,12 +160,86 @@ def _leer_estado(session_factory: SessionFactory) -> tuple[Optional[datetime], O
         return estado.reconciliado_hasta, estado.backfill_hasta, estado.backfill_completo_at
 
 
-def _espera(tiempo_restante: Callable[[], float]) -> Optional[float]:
+def _espera(tiempo_restante: Callable[[], float], tope: float = CDRS_TIMEOUT_SEG) -> Optional[float]:
     """How long the next fetch may wait on Anura, or None when too little of the run's budget is left to start it."""
     restante = tiempo_restante()
     if restante < MIN_FETCH_SEG:
         return None
-    return min(CDRS_TIMEOUT_SEG, restante - MARGEN_SEG)
+    return min(tope, restante - MARGEN_SEG)
+
+
+def _sin_atender(session_factory: SessionFactory, desde: datetime) -> list[int]:
+    """Anura ids of the answered incoming calls dialed since `desde` whose answering account is not resolved yet,
+    oldest first, at most `ATENDIO_POR_CORRIDA`. Read and released at once (Anura is never awaited holding it)."""
+    with session_factory() as db:
+        filas = db.execute(
+            select(AnuraLlamada.anura_id, AnuraLlamada.estado, AnuraLlamada.segundos_facturados)
+            .where(
+                AnuraLlamada.direccion == "IN",
+                AnuraLlamada.cuenta_atendio_id.is_(None),
+                AnuraLlamada.fecha >= desde,
+            )
+            .order_by(AnuraLlamada.fecha, AnuraLlamada.anura_id)
+        ).all()
+    return [anura_id for anura_id, estado, segundos in filas if atendida(estado, segundos)][:ATENDIO_POR_CORRIDA]
+
+
+def atribuir_atendio(
+    session_factory: SessionFactory,
+    client: Client,
+    *,
+    desde: datetime,
+    should_stop: Callable[[], bool],
+    tiempo_restante: Callable[[], float],
+) -> int:
+    """Resolve `cuenta_atendio_id` of the answered incoming calls dialed since `desde` (the window the run just
+    read): the call's extra info names the account that answered (`CDRX_DIAL_ACCOUNT_NAME`), resolved to its id with
+    the accounts list, read once and only when there is a name to resolve. An unknown name or no name leaves NULL.
+    A failed read skips that call (retried next run); a rate limit, a failed accounts list, a stop request or the end
+    of the budget ends the step. Only a refused token propagates (the handler stops polling). Returns how many calls
+    were attributed; never fails the calls already stored."""
+    pendientes = _sin_atender(session_factory, desde)
+    cuentas: Optional[dict[str, int]] = None
+    atribuidas: dict[int, int] = {}
+    for anura_id in pendientes:
+        if should_stop():
+            break
+        espera = _espera(tiempo_restante, EXTRA_INFO_TIMEOUT_SEG)
+        if espera is None:
+            break
+        try:
+            nombre = (client.extra_info(anura_id, timeout=espera).get(CLAVE_ATENDIO) or "").strip()
+        except AnuraTokenError:
+            raise
+        except AnuraError as exc:
+            if isinstance(exc, AnuraRateLimitError) or exc.status == 429:
+                break
+            continue
+        if not nombre:
+            continue
+        if cuentas is None:
+            espera = _espera(tiempo_restante, EXTRA_INFO_TIMEOUT_SEG)
+            if espera is None:
+                break
+            try:
+                cuentas = client.cuentas(timeout=espera)
+            except AnuraTokenError:
+                raise
+            except AnuraError:
+                break
+        if nombre in cuentas:
+            atribuidas[anura_id] = cuentas[nombre]
+    if not atribuidas:
+        return 0
+    with session_factory() as db:
+        for anura_id, cuenta in atribuidas.items():
+            db.execute(
+                update(AnuraLlamada)
+                .where(AnuraLlamada.anura_id == anura_id, AnuraLlamada.cuenta_atendio_id.is_(None))
+                .values(cuenta_atendio_id=cuenta)
+            )
+        db.commit()
+    return len(atribuidas)
 
 
 def sincronizar(
@@ -163,14 +250,15 @@ def sincronizar(
     should_stop: Callable[[], bool],
     tiempo_restante: Callable[[], float] = lambda: math.inf,
 ) -> dict[str, Any]:
-    """One run: the recent window, then backfill days until the pass limit, a stop request or the history's start.
+    """One run: the recent window, who answered its incoming calls (`atribuir_atendio`), then backfill days until the
+    pass limit, a stop request or the history's start.
     Each window commits with its progress, so a stopped run keeps what it read. Anura is always asked with no
     database connection taken: the state is read first, then the window fetched, then the state row locked to store
     it. A backfill day another run already stored ends this run's backfill. `tiempo_restante` (seconds left of the
     handler's budget) bounds every wait on Anura (`_espera`), so a run never outlives it."""
     espera = _espera(tiempo_restante)
     if espera is None:
-        return {"nuevas": 0, **_avance(session_factory)}
+        return {"nuevas": 0, "atendio_atribuidas": 0, **_avance(session_factory)}
     reconciliado_hasta, _, _ = _leer_estado(session_factory)
     desde = (reconciliado_hasta or now - PRIMERA_VENTANA) - SOLAPE
     recientes = client.cdrs(_local(desde), _local(now), timeout=espera)
@@ -180,6 +268,10 @@ def sincronizar(
         estado.reconciliado_hasta = now
         estado.actualizado_at = now
         db.commit()
+
+    atendio = atribuir_atendio(
+        session_factory, client, desde=desde, should_stop=should_stop, tiempo_restante=tiempo_restante
+    )
 
     for _ in range(BACKFILL_DIAS_POR_PASADA):
         if should_stop():
@@ -207,7 +299,7 @@ def sincronizar(
             estado.actualizado_at = now
             db.commit()
 
-    return {"nuevas": nuevas, **_avance(session_factory)}
+    return {"nuevas": nuevas, "atendio_atribuidas": atendio, **_avance(session_factory)}
 
 
 def _avance(session_factory: SessionFactory) -> dict[str, Any]:

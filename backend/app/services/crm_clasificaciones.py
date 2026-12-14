@@ -76,7 +76,7 @@ def _llamadas_del_dia(db: Session, usuario_id: int, fecha: date) -> list[AnuraLl
     return list(
         db.scalars(
             select(AnuraLlamada)
-            .where(AnuraLlamada.cuenta_id == cuenta, AnuraLlamada.fecha >= inicio, AnuraLlamada.fecha < fin)
+            .where(actividad.CUENTA_DE_LA_LLAMADA == cuenta, AnuraLlamada.fecha >= inicio, AnuraLlamada.fecha < fin)
             .order_by(AnuraLlamada.fecha, AnuraLlamada.id)
         )
     )
@@ -156,7 +156,12 @@ def clasificar(
     if origen == LLAMADA:
         llamada = db.get(AnuraLlamada, item_id)
         cuenta = actividad.cuentas(db, [usuario_id]).get(usuario_id)
-        if llamada is None or cuenta is None or llamada.cuenta_id != cuenta or actividad.dia_de(llamada.fecha) != fecha:
+        if (
+            llamada is None
+            or cuenta is None
+            or (llamada.cuenta_atendio_id or llamada.cuenta_id) != cuenta  # as CUENTA_DE_LA_LLAMADA
+            or actividad.dia_de(llamada.fecha) != fecha
+        ):
             raise _no_esta()
         if not atendida(llamada.estado, llamada.segundos_facturados):
             raise actividad.ActividadError(422, "Solo se clasifican las llamadas atendidas")

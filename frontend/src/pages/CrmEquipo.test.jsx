@@ -133,6 +133,17 @@ describe('CrmEquipo', () => {
     expect(celda(ana, 'Conversiones')).toHaveTextContent('1');
   });
 
+  it('shows the sales group calls nobody is known to have answered apart, only for the whole team', async () => {
+    api.get.mockResolvedValue({ data: { ...EQUIPO, sin_atribuir: [{ fecha: '2026-12-09', llamadas: 4 }] } });
+    render(<CrmEquipo />);
+    await nombre('Vendedora Ana');
+    const grupo = fila('Grupo Ventas (sin atribuir)');
+    expect(celda(grupo, 'Día')).toHaveTextContent('mié 09/12');
+    expect(celda(grupo, 'Llamadas')).toHaveTextContent('4');
+    fireEvent.change(screen.getByLabelText('Vendedor'), { target: { value: '2' } });
+    expect(screen.queryByRole('cell', { name: 'Grupo Ventas (sin atribuir)' })).not.toBeInTheDocument();
+  });
+
   it('filters one seller without asking the API again', async () => {
     render(<CrmEquipo />);
     await nombre('Vendedora Ana');

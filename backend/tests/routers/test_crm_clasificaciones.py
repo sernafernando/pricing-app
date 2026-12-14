@@ -59,17 +59,18 @@ _ids = iter(range(20_000, 21_000))
 
 
 def _llamada(
-    db, cuenta: int | None, local: datetime, atendida: bool = True, numero: str = "1144445555"
+    db, cuenta: int | None, local: datetime, atendida: bool = True, numero: str = "1144445555", **extra
 ) -> AnuraLlamada:
-    llamada = AnuraLlamada(
-        anura_id=next(_ids),
-        fecha=local.replace(tzinfo=_ART).astimezone(UTC),
-        direccion="saliente",
-        numero_externo=numero,
-        estado="ANSWERED" if atendida else "NO ANSWER",
-        segundos_facturados=40 if atendida else 0,
-        cuenta_id=cuenta,
-    )
+    datos = {
+        "anura_id": next(_ids),
+        "fecha": local.replace(tzinfo=_ART).astimezone(UTC),
+        "direccion": "saliente",
+        "numero_externo": numero,
+        "estado": "ANSWERED" if atendida else "NO ANSWER",
+        "segundos_facturados": 40 if atendida else 0,
+        "cuenta_id": cuenta,
+    }
+    llamada = AnuraLlamada(**{**datos, **extra})
     db.add(llamada)
     db.flush()
     return llamada
@@ -664,3 +665,47 @@ class TestMiDiaDeOtroVendedor:
             "fecha": "2026-12-08",
             "vendedor_id": active_user.id,
         }
+
+
+class TestLlamadasDelGrupo:
+    """Owner: an incoming call routed through the VENTAS group counts for the seller whose extension answered it
+    (Anura's extra-info names it, stored as `cuenta_atendio_id`); the group's calls nobody is known to have answered
+    are shown apart in the team's activity as "Grupo Ventas (sin atribuir)", never lost."""
+
+    GRUPO = 9100
+
+    def _del_grupo(self, db, local: datetime, atendio: int | None, **extra) -> AnuraLlamada:
+        datos = {"direccion": "IN", "cuenta_nombre": "VENTAS", "cuenta_atendio_id": atendio, **extra}
+        return _llamada(db, self.GRUPO, local, **datos)
+
+    def test_a_group_call_answered_by_the_seller_is_on_their_day_and_counts_once(
+        self, client, db, auth_headers, active_user, admin_user, cargar
+    ):
+        _legajo(db, active_user, 4343)
+        _legajo(db, admin_user, self.GRUPO)  # whoever holds the group's account never gets the answered call
+        atendida = self._del_grupo(db, datetime(2026, 12, 8, 10, 0), 4343)
+        (item,) = client.get(ITEMS.format("2026-12-08"), headers=auth_headers).json()["items"]
+        assert (item["id"], item["clasificable"]) == (atendida.id, True)
+        assert _clasificar(client, auth_headers, "2026-12-08", atendida, "cotizacion").status_code == 200
+        dia = client.get(DIA.format("2026-12-08"), headers=auth_headers).json()
+        assert (dia["llamadas"], dia["cotizaciones"], dia["sin_clasificar"]) == (1, 1, 0)
+        del_grupo = servicio.leer_dia(db, admin_user.id, date(2026, 12, 8))
+        assert (del_grupo["llamadas"], del_grupo["cotizaciones"]) == (0, 0)
+
+    def test_the_team_view_shows_the_groups_unattributed_calls_per_day(
+        self, client, db, admin_auth_headers, active_user, equipo
+    ):
+        self._del_grupo(db, datetime(2026, 12, 8, 10, 0), None)
+        self._del_grupo(db, datetime(2026, 12, 8, 11, 0), None, estado="NO ANSWER", segundos_facturados=0)
+        self._del_grupo(db, datetime(2026, 12, 7, 9, 0), None)
+        self._del_grupo(db, datetime(2026, 12, 8, 12, 0), 4343)  # attributed: it is the seller's
+        self._del_grupo(db, datetime(2026, 12, 8, 13, 0), None, direccion="OUT")  # not an incoming call
+        _llamada(db, 9200, datetime(2026, 12, 8, 14, 0), direccion="IN", cuenta_nombre="SOPORTE")  # another group
+        r = client.get(LISTA, params={"desde": "2026-12-07", "hasta": "2026-12-09"}, headers=admin_auth_headers)
+        assert r.status_code == 200, r.text
+        assert r.json()["sin_atribuir"] == [
+            {"fecha": "2026-12-07", "llamadas": 1},
+            {"fecha": "2026-12-08", "llamadas": 2},
+        ]
+        uno = {"desde": "2026-12-07", "hasta": "2026-12-09", "usuario_id": active_user.id}
+        assert client.get(LISTA, params=uno, headers=admin_auth_headers).json()["sin_atribuir"] == []

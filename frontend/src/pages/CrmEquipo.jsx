@@ -71,6 +71,8 @@ export default function CrmEquipo() {
         .flatMap((v) => v.dias.map((dia) => ({ vendedor: v, dia }))),
     [equipo, vendedor],
   );
+  // "Grupo Ventas (sin atribuir)": the group's incoming calls nobody is known to have answered, in the whole team's view.
+  const grupo = vendedor ? [] : (equipo?.sin_atribuir ?? []);
   const clientes = useMemo(
     () => CLIENTES.filter((c) => equipo?.vendedores.some((v) => v.dias.some((d) => c.campo in d))),
     [equipo],
@@ -115,9 +117,9 @@ export default function CrmEquipo() {
         </p>
       )}
 
-      {equipo && filas.length === 0 && <p className={styles.vacio}>No hay vendedores con días en este rango.</p>}
+      {equipo && filas.length === 0 && grupo.length === 0 && <p className={styles.vacio}>No hay vendedores con días en este rango.</p>}
 
-      {filas.length > 0 && (
+      {(filas.length > 0 || grupo.length > 0) && (
         <div className={`table-container-tesla ${styles.contenedor}`}>
           <table className={`table-tesla ${styles.tabla}`} aria-label="Actividad del equipo">
             <thead className="table-tesla-head">
@@ -165,6 +167,17 @@ export default function CrmEquipo() {
                   ))}
                   <td>{manual(dia, 'reuniones')}</td>
                   <td>{manual(dia, 'emails')}</td>
+                </tr>
+              ))}
+              {grupo.map((dia) => (
+                <tr key={`grupo-ventas-${dia.fecha}`}>
+                  <td className={styles.fijo}>Grupo Ventas (sin atribuir)</td>
+                  <td>{diaCorto(dia.fecha)}</td>
+                  <td className={styles.apagado}>—</td>
+                  <td>{dia.llamadas}</td>
+                  <td className={styles.apagado} colSpan={8 + CLASES.length + clientes.length}>
+                    Entrantes al grupo Ventas sin un interno que las atendió
+                  </td>
                 </tr>
               ))}
             </tbody>

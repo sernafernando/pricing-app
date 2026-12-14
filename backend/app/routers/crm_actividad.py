@@ -85,9 +85,18 @@ class VendedorActividad(BaseModel):
     dias: List[DiaActividad]
 
 
+class SinAtribuir(BaseModel):
+    """One day of the sales group's incoming calls that no extension is known to have answered."""
+
+    fecha: date
+    llamadas: int
+
+
 class ActividadEquipo(BaseModel):
     desde: date
     hasta: date
+    # "Grupo Ventas (sin atribuir)": only in the whole team's view, days with at least one such call.
+    sin_atribuir: List[SinAtribuir] = []
     vendedores: List[VendedorActividad]
 
 
