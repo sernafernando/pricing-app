@@ -17,7 +17,7 @@ import logging
 import ssl
 from contextlib import AbstractContextManager
 from datetime import UTC, datetime
-from typing import Any, Callable, Iterable, Optional, Protocol
+from typing import Any, Callable, Iterable, Iterator, Optional, Protocol
 
 from imap_tools import AND, MailBox, MailMessage
 from sqlalchemy.orm import Session
@@ -36,6 +36,8 @@ LOTE_BACKFILL = 100  # per folder per run at night: ~3.000 per hour, so the hist
 TIMEOUT_SEGUNDOS = 30
 LARGO_CUERPO = 1_000_000  # characters of text and of HTML kept per message
 LARGO_ERROR = 500
+# Messages per IMAP FETCH: a batch of mail with big attachments is never held in the worker's memory all at once.
+TANDA_FETCH = 5
 LARGO_ID = 255  # Message-ID, In-Reply-To and the thread id are indexed: long enough for real ids, short for btree
 
 
@@ -44,7 +46,7 @@ class ConexionImap(Protocol):
 
     def uids(self, carpeta: str, desde: int = 1, hasta: Optional[int] = None) -> list[int]: ...
 
-    def traer(self, carpeta: str, uids: list[int]) -> list[tuple[int, Any]]: ...
+    def traer(self, carpeta: str, uids: list[int]) -> Iterable[tuple[int, Any]]: ...
 
     def carpeta_enviados(self) -> Optional[str]: ...
 
@@ -74,10 +76,13 @@ class _ImapTools:
         rango = f"UID {desde}:{hasta if hasta is not None else '*'}"
         return sorted(u for u in (int(x) for x in self._mb.uids(rango)) if u >= desde and (hasta is None or u <= hasta))
 
-    def traer(self, carpeta: str, uids: list[int]) -> list[tuple[int, MailMessage]]:
+    def traer(self, carpeta: str, uids: list[int]) -> Iterator[tuple[int, MailMessage]]:
         self._abrir(carpeta)
-        por_uid = {int(m.uid): m for m in self._mb.fetch(AND(uid=[str(u) for u in uids]), mark_seen=False, bulk=True)}
-        return [(u, por_uid[u]) for u in uids if u in por_uid]
+        """Yields as they arrive, `TANDA_FETCH` per FETCH: the caller keeps only the trimmed row of each one."""
+        pedidos = set(uids)
+        for m in self._mb.fetch(AND(uid=[str(u) for u in uids]), mark_seen=False, bulk=TANDA_FETCH):
+            if int(m.uid) in pedidos:
+                yield int(m.uid), m
 
     def carpeta_enviados(self) -> Optional[str]:
         """The Sent folder: the one flagged special-use \\Sent, else a usual name (`buzones.CARPETAS_ENVIADOS`)."""
