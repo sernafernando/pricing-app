@@ -23,10 +23,13 @@ const METRICAS = [
  * filters as the rest of the board (`params`, the board's own query: S10), answered by `/board/ranking-marcas` (the
  * board grouped by brand, sorted by the metric, five rows).
  */
-export default function RankingMarcas({ params, canSeeMargin = false, conSellOut = false, sinIva = false }) {
+const NINGUNA = new Set();
+
+export default function RankingMarcas({ params, canSeeMargin = false, ocultas = NINGUNA, conSellOut = false, sinIva = false }) {
   const [metric, setMetric] = useState('gross');
   const [state, setState] = useState({ rows: [], loading: true, error: false });
-  const options = METRICAS.filter((m) => canSeeMargin || !m.margin);
+  // Ganancia and markup need the whole profit view, and a fuera figure the user cannot see is not offered either.
+  const options = METRICAS.filter((m) => (canSeeMargin || !m.margin) && !ocultas.has(m.value));
   const shown = options.some((m) => m.value === metric) ? metric : 'gross';
   const sort = rankingSort(shown, { conSellOut, sinIva });
   const key = JSON.stringify(params);

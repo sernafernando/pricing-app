@@ -1576,10 +1576,12 @@ export default function MetricasML() {
           {
             id: 'ranking_marcas',
             label: 'Ranking de marcas',
-            node: (
+            // A `tplink.solo` user only groups by tienda: no brand ranking for them.
+            node: tpSolo ? null : (
               <RankingMarcas
                 params={filterParams}
-                canSeeMargin={canSeeMargin && !tpSolo}
+                canSeeMargin={margenCompleto}
+                ocultas={ocultas}
                 conSellOut={Boolean(canSeeMargin && shownBoard?.kpis?.sell_in_out)}
                 sinIva={sinIva}
               />

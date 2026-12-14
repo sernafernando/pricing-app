@@ -1555,3 +1555,14 @@ class TestRankingMarcas:
         assert (
             client.get(RANKING_URL, params={**PERIODO, "sort": "gross"}, headers=admin_auth_headers).status_code == 200
         )
+
+    def test_takes_only_the_ranking_sorts(self, client, board_data, admin_auth_headers):
+        resp = client.get(RANKING_URL, params={**PERIODO, "sort": "listing_kind"}, headers=admin_auth_headers)
+        assert resp.status_code == 422
+        assert "listing_kind" in resp.text
+
+    def test_a_tplink_solo_user_gets_no_brand_view(self, client, board_data, admin_auth_headers, monkeypatch):
+        monkeypatch.setattr(ml_metricas, "_tp_solo_of", lambda tp_solo, db, user: True)
+        resp = client.get(RANKING_URL, params={**PERIODO, "sort": "gross"}, headers=admin_auth_headers)
+        assert resp.status_code == 422
+        assert "tienda" in resp.text

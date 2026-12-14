@@ -67,6 +67,13 @@ describe('RankingMarcas', () => {
     expect(screen.queryByRole('button', { name: 'Markup' })).not.toBeInTheDocument();
   });
 
+  it('does not offer a figure the user cannot see on this channel', async () => {
+    render(<RankingMarcas params={FILTROS} canSeeMargin ocultas={new Set(['markup'])} />);
+    await screen.findAllByRole('listitem');
+    expect(screen.getByRole('button', { name: 'Ganancia' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Markup' })).not.toBeInTheDocument();
+  });
+
   it('says so when the ranking cannot be read', async () => {
     api.get.mockRejectedValue(new Error('500'));
     render(<RankingMarcas params={FILTROS} />);

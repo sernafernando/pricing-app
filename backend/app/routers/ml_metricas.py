@@ -1249,10 +1249,21 @@ def get_board(
 # "Ranking de marcas" (metricas-auditoria S8, owner: "intentemos ver si entran las primeras 5"): the brands one ranking
 # answers. The page shows them all, or four where five do not fit.
 RANKING_MARCAS = 5
+# The sorts the ranking offers: sales (with or without VAT), units, ganancia and markup (with or without sell out).
+RANKING_SORTS = ("gross", "gross_sin_iva", "units", "total_gauss", "total_gauss_sell", "markup", "markup_sell")
+
+
+def _ranking_sin_tp_solo(
+    current_user: Usuario = Depends(require_ver), db: Session = Depends(get_db), tp_solo: TpSolo = None
+) -> None:
+    """A `tplink.solo` user only groups by tienda: no brand ranking (422), checked before the board filter."""
+    if _tp_solo_of(tp_solo, db, current_user):
+        raise HTTPException(status_code=422, detail=f"tplink.solo: sólo se agrupa por {TP_SOLO_DIMENSION}")
 
 
 @router.get("/board/ranking-marcas", response_model=BoardResponse)
 def get_ranking_marcas(
+    _sin_tp_solo: None = Depends(_ranking_sin_tp_solo),
     f: board.BoardFilter = Depends(board_filter_tp),
     current_user: Usuario = Depends(require_ver),
     db: Session = Depends(get_db),
@@ -1260,7 +1271,11 @@ def get_ranking_marcas(
 ) -> Union[BoardResponse, JSONResponse]:
     """The period's top brands by `sort` (gross, units, total_gauss, markup, or their c/ SO and sin IVA keys): the
     board grouped by brand, first page of five, over EXACTLY the board's filters and the viewer's scope (S10). The
-    same permissions and answers as `/board` (a margin sort without the profit view is 403)."""
+    same permissions and answers as `/board` (a margin sort without the profit view is 403). The filter is checked
+    for the product view, so the brand view's own rules are checked here: a `tplink.solo` user only groups by tienda
+    (422), and only the ranking's sorts are taken (422)."""
+    if f.sort not in RANKING_SORTS:
+        raise HTTPException(status_code=422, detail=f"El ranking no se ordena por {f.sort}")
     return get_board(
         replace(f, group_by="group", dimension="marca"),
         limit=RANKING_MARCAS,

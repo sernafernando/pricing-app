@@ -9,7 +9,7 @@ import { useQueryFilters } from '../hooks/useQueryFilters';
 import { usePermisos } from '../contexts/PermisosContext';
 import { PERMISO_EDITAR_COSTO } from '../constants/permisosVentas';
 import SearchInput from '../components/SearchInput';
-import { Star, DollarSign } from 'lucide-react';
+import { Star, DollarSign, Wallet, Tag, TrendingUp, Receipt, Building2, User } from 'lucide-react';
 import { resultadoOperacionTN } from '../utils/resultadoOperacionTN';
 import usePanelLayout from '../components/metricasPaneles/usePanelLayout';
 import PanelStack, { PanelesPicker } from '../components/metricasPaneles/PanelStack';
@@ -681,7 +681,7 @@ export default function DashboardTiendaNube() {
   const kpisPanel = () => (
     <div className={styles.kpisContainer}>
       <div className={styles.kpiCard}>
-        <div className={styles.kpiIcon}>💰</div>
+        <div className={styles.kpiIcon}><Wallet size={22} aria-hidden="true" /></div>
         <div className={styles.kpiContent}>
           <div className={styles.kpiLabel}>Total Facturado (sin IVA)</div>
           <div className={styles.kpiValue}>{formatearMoneda(stats.monto_total_sin_iva)}</div>
@@ -694,7 +694,7 @@ export default function DashboardTiendaNube() {
       </div>
 
       <div className={styles.kpiCard} style={{ borderLeftColor: '#f59e0b' }}>
-        <div className={styles.kpiIcon}>🏷️</div>
+        <div className={styles.kpiIcon}><Tag size={22} aria-hidden="true" /></div>
         <div className={styles.kpiContent}>
           <div className={styles.kpiLabel}>Comisión Tienda Nube ({stats.comision_tn_porcentaje}%)</div>
           <div className={styles.kpiValue} style={{ color: '#f59e0b' }}>{formatearMoneda(stats.comision_tn_total)}</div>
@@ -705,7 +705,7 @@ export default function DashboardTiendaNube() {
       </div>
 
       <div className={`${styles.kpiCard} ${styles.kpiGanancia}`}>
-        <div className={styles.kpiIcon}>📈</div>
+        <div className={styles.kpiIcon}><TrendingUp size={22} aria-hidden="true" /></div>
         <div className={styles.kpiContent}>
           <div className={styles.kpiLabel}>Ganancia Bruta</div>
           <div className={styles.kpiValue}>{puedeVerGanancia ? formatearMoneda(calcularGanancia()) : '***'}</div>
@@ -720,7 +720,7 @@ export default function DashboardTiendaNube() {
       </div>
 
       <div className={`${styles.kpiCard} ${styles.kpiLimpio}`}>
-        <div className={styles.kpiIcon}>🧾</div>
+        <div className={styles.kpiIcon}><Receipt size={22} aria-hidden="true" /></div>
         <div className={styles.kpiContent}>
           <div className={styles.kpiLabel}>Total con IVA</div>
           <div className={styles.kpiValue}>{formatearMoneda(stats.monto_total_con_iva)}</div>
@@ -771,7 +771,7 @@ export default function DashboardTiendaNube() {
     <div className={styles.chartsGrid}>
       {/* Ventas por Sucursal */}
       <div className={styles.chartCard}>
-        <h3 className={styles.chartTitle}>🏢 Por Sucursal</h3>
+        <h3 className={styles.chartTitle}><Building2 size={18} aria-hidden="true" /> Por Sucursal</h3>
         <div className={styles.rankingList}>
           {(() => {
             const sucursales = Object.entries(stats.por_sucursal || {})
@@ -806,7 +806,7 @@ export default function DashboardTiendaNube() {
 
       {/* Ventas por Vendedor */}
       <div className={styles.chartCard}>
-        <h3 className={styles.chartTitle}>👤 Por Vendedor</h3>
+        <h3 className={styles.chartTitle}><User size={18} aria-hidden="true" /> Por Vendedor</h3>
         <div className={styles.rankingList}>
           {(() => {
             const vendedores = Object.entries(stats.por_vendedor || {})
@@ -845,7 +845,7 @@ export default function DashboardTiendaNube() {
     <div className={styles.chartsGrid}>
       {/* Ventas por Marca */}
       <div className={styles.chartCard}>
-        <h3 className={styles.chartTitle}>🏷️ Top Marcas</h3>
+        <h3 className={styles.chartTitle}><Tag size={18} aria-hidden="true" /> Top Marcas</h3>
         <div className={styles.rankingList}>
           {(() => {
             const maxVenta = ventasPorMarca[0]?.monto_sin_iva || 1;
@@ -1084,7 +1084,6 @@ export default function DashboardTiendaNube() {
             </button>
           )}
 
-          {/* Filtro de VENDEDORES: selector múltiple (visible en todas las tabs) */}
         </div>
 
         {/* Tabs */}

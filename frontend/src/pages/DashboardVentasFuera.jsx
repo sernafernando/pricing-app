@@ -1186,7 +1186,6 @@ export default function DashboardVentasFuera() {
             </button>
           )}
 
-          {/* Filtro de SUCURSAL: selector múltiple (visible en todas las tabs) */}
         </div>
 
         {/* Tabs */}
