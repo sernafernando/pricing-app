@@ -36,7 +36,7 @@ import logging
 import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from types import SimpleNamespace
 from typing import Any, Optional
@@ -324,7 +324,8 @@ _NC_DEL_CLIENTE = f"""
 SELECT ct.ct_transaction, ct.cust_id, CAST(ct.ct_date AS date) AS dia, ct.ct_total
 FROM tb_commercial_transactions ct
 JOIN tb_document_file tdf ON tdf.comp_id = ct.comp_id AND tdf.bra_id = ct.bra_id AND tdf.df_id = ct.df_id
-WHERE ct.comp_id = 1 AND ct.cust_id = ANY(:clientes) AND CAST(ct.ct_date AS date) = ANY(:dias)
+WHERE ct.comp_id = 1 AND ct.cust_id = ANY(:clientes) AND ct.ct_date >= :desde AND ct.ct_date < :hasta
+  AND CAST(ct.ct_date AS date) = ANY(:dias)
   AND tdf.df_desc ~ 'Nc\\s' AND NOT (ct.ct_transaction = ANY(:leidos)) AND {documento_presente("ct")}
 ORDER BY ct.ct_transaction
 """
@@ -338,15 +339,17 @@ def _anular_dobles_con_nc_de_otra_serie(db: Session, documentos: list[DocumentoG
     grupos: dict[tuple, list[DocumentoGbp]] = defaultdict(list)
     for d in documentos:
         if d.tipo == "Fc" and d.estado == OK and d.cliente_codigo is not None:
-            grupos[(d.cliente_codigo, d.fecha, d.total_lineas)].append(d)
+            grupos[(d.cliente_codigo, d.fecha, d.total_lineas, abs(d.importe))].append(d)
     dobles = {clave: docs for clave, docs in grupos.items() if len(docs) > 1}
     if not dobles:
         return
     notas = db.execute(
         text(_NC_DEL_CLIENTE),
         {
-            "clientes": sorted({int(c) for c, _, _ in dobles}),
-            "dias": sorted({f for _, f, _ in dobles}),
+            "clientes": sorted({int(c) for c, _, _, _ in dobles}),
+            "dias": sorted({f for _, f, _, _ in dobles}),
+            "desde": min(f for _, f, _, _ in dobles),
+            "hasta": max(f for _, f, _, _ in dobles) + timedelta(days=1),
             # An NC counted already (here or in another channel) nets the sale; one read but left out can cancel.
             "leidos": [d.ct_transaction for d in documentos if d.estado in (OK, EN_OTRO_CANAL)] or [0],
         },
@@ -354,9 +357,9 @@ def _anular_dobles_con_nc_de_otra_serie(db: Session, documentos: list[DocumentoG
     disponibles: dict[tuple, int] = Counter(
         (str(n.cust_id), n.dia, abs(_dinero(n.ct_total))) for n in notas if n.ct_total is not None
     )
-    for (cliente, fecha, _), docs in dobles.items():
+    for (cliente, fecha, _, importe), docs in dobles.items():
         docs = sorted(docs, key=lambda d: d.ct_transaction)
-        clave_nc = (cliente, fecha, abs(docs[0].importe))
+        clave_nc = (cliente, fecha, importe)
         for d in docs[1:]:
             if disponibles[clave_nc] <= 0:
                 break
