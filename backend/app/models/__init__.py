@@ -343,6 +343,7 @@ from app.models.crm_oportunidades import CrmEtapa, CrmOportunidad, CrmOportunida
 
 # Company mailboxes (mail-imap E1); registered for the same reason.
 from app.models.mail_buzon import MailBuzon, MailBuzonAsignacion
+from app.models.mail_mensaje import MailAdjunto, MailMensaje, MailSyncEstado
 
 __all__ = [
     "ProductoERP",
@@ -686,6 +687,9 @@ __all__ = [
     "CrmOportunidadHistorial",
     "MailBuzon",
     "MailBuzonAsignacion",
+    "MailAdjunto",
+    "MailMensaje",
+    "MailSyncEstado",
     "CrmActividadDiaria",
     "CrmClasificacion",
     "OdooCredencial",
