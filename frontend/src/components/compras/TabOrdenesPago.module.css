@@ -80,8 +80,32 @@
   color: var(--cf-text-secondary);
 }
 
+.tdMonoMuted {
+  font-family: var(--font-mono);
+  font-size: var(--font-xs);
+  color: var(--cf-text-tertiary);
+}
+
 .tdSecondary {
   color: var(--cf-text-secondary);
+}
+
+.pedidosSinImputar {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+
+.leyendaSinImputar {
+  font-size: var(--font-xs);
+  line-height: 1.2;
+  color: var(--cf-text-tertiary);
+  text-transform: lowercase;
+}
+
+.searchWrapper {
+  min-width: 140px;
 }
 
 .rowActions {
