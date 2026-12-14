@@ -92,7 +92,7 @@ describe('PanelMailBuzones', () => {
     render(<PanelMailBuzones />);
     fireEvent.click(await screen.findByRole('button', { name: 'Probar ventas@example.com' }));
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/mail/buzones/7/probar'));
-    expect(await screen.findByRole('status')).toHaveTextContent('SMTP: authentication failed');
+    expect(await screen.findByRole('alert')).toHaveTextContent('SMTP: authentication failed');
   });
 
   it('saves who sees the mailbox', async () => {

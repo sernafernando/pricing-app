@@ -146,7 +146,7 @@ export default function PanelMailBuzones() {
       </div>
 
       {mensaje && (
-        <div className={`${styles.mensaje} ${styles[mensaje.tipo]}`} role="status">
+        <div className={`${styles.mensaje} ${styles[mensaje.tipo]}`} role={mensaje.tipo === 'error' ? 'alert' : 'status'}>
           {mensaje.texto}
         </div>
       )}
