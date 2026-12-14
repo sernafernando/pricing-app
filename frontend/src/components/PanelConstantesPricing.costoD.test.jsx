@@ -154,4 +154,53 @@ describe('PanelConstantesPricing - Costo D', () => {
       expect(window.alert).not.toHaveBeenCalled();
     });
   });
+
+  describe('a past date before other versions only changes Costo D (owner)', () => {
+    const ENERO = { ...ACTUAL, id: 1, fecha_desde: '2026-01-01', fecha_hasta: '2026-09-02', varios_porcentaje: 5 };
+    const SETIEMBRE = { ...ACTUAL, id: 2, fecha_desde: '2026-09-02', fecha_hasta: null, varios_porcentaje: 9 };
+
+    beforeEach(() => {
+      api.get.mockImplementation((url) =>
+        Promise.resolve({ data: url === '/pricing-constants' ? [SETIEMBRE, ENERO] : SETIEMBRE }),
+      );
+    });
+
+    const abrirConFecha = async (user, fecha) => {
+      render(<PanelConstantesPricing />);
+      await user.click(await screen.findByRole('button', { name: '+ Nueva Versión (Futuro)' }));
+      fireEvent.change(screen.getByText('Fecha Desde:').closest('.form-group').querySelector('input'), {
+        target: { value: fecha },
+      });
+    };
+
+    it('shows only Costo D and says the other values stay as they were that date', async () => {
+      await abrirConFecha(userEvent.setup(), '2026-06-01');
+
+      const form = document.querySelector('.form-constantes');
+      expect(within(form).queryByText('Monto Tier 1:')).not.toBeInTheDocument();
+      expect(within(form).queryByText('Varios (%):')).not.toBeInTheDocument();
+      expect(within(form).getByText('Costo D (%):')).toBeInTheDocument();
+      expect(within(form).getByRole('note')).toHaveTextContent(
+        'Fecha anterior a otras versiones: solo cambia el Costo D. Los demás valores quedan como estaban en la versión vigente esa fecha. Para cambiar Varios o los tiers, cargá una versión nueva con la fecha de hoy.',
+      );
+    });
+
+    it('sends only the date and Costo D', async () => {
+      const user = userEvent.setup();
+      await abrirConFecha(user, '2026-06-01');
+      fireEvent.change(campo('Costo D (%):'), { target: { value: '8' } });
+
+      await user.click(screen.getByRole('button', { name: 'Guardar' }));
+
+      expect(api.post).toHaveBeenCalledWith('/pricing-constants', { fecha_desde: '2026-06-01', costo_d_porcentaje: 8 });
+    });
+
+    it('a date after every version is the normal form with all the values', async () => {
+      await abrirConFecha(userEvent.setup(), '2026-12-20');
+
+      const form = document.querySelector('.form-constantes');
+      expect(within(form).getByText('Monto Tier 1:')).toBeInTheDocument();
+      expect(within(form).queryByRole('note')).not.toBeInTheDocument();
+    });
+  });
 });
