@@ -536,6 +536,78 @@ def test_a_possible_double_invoice_is_only_a_warning(engine: Engine, db: Session
     assert plan.posibles_dobles == [(a, b)]
 
 
+DF_NC_OTRA_SERIE, VENDEDOR_OTRO = 116, 10
+
+
+def _dobles_de_68000(engine: Engine) -> tuple[int, int]:
+    """The prod case (owner, 14/12): two anticipated Fc B of the same customer and day for $68,000 each (net
+    $56,198.35), from two por fuera series."""
+    a, _ = _doc(engine, [{"item": NB, "precio": "56198.35"}], df=DF_FC_A, total="68000.00")
+    b, _ = _doc(engine, [{"item": NB, "precio": "56198.35"}], df=65, total="68000.00")
+    return a, b
+
+
+def _nc_otra_serie(engine: Engine, *, cliente: int = CLIENTE, dia: datetime = DIA) -> int:
+    """A Nc B of another series and seller, outside the por fuera documents the loader reads."""
+    _run(
+        engine,
+        f"INSERT INTO tb_document_file (comp_id, bra_id, df_id, df_desc) VALUES (1, 1, {DF_NC_OTRA_SERIE},"
+        " '21.Nc B 0003 Grupo Gauss') ON CONFLICT DO NOTHING",
+    )
+    nc, _ = _doc(
+        engine,
+        [{"item": NB, "precio": "56198.35"}],
+        df=DF_NC_OTRA_SERIE,
+        sd=3,
+        sm=VENDEDOR_OTRO,
+        total="68000.00",
+        dia=dia,
+    )
+    if cliente != CLIENTE:
+        _run(engine, "UPDATE tb_commercial_transactions SET cust_id = :c WHERE ct_transaction = :ct", c=cliente, ct=nc)
+    return nc
+
+
+def test_an_nc_of_the_customer_from_another_series_and_seller_cancels_one_of_two_equal_invoices(
+    engine: Engine, db: Session
+) -> None:
+    """Owner, 14/12: 'Si una venta se factura dos veces tiene que tener una nc sino son 2 facturas por más que sean
+    iguales.' The NC cancels the duplicate whatever its series or seller: only one invoice counts."""
+    a, b = _dobles_de_68000(engine)
+    nc = _nc_otra_serie(engine)
+
+    plan = _cargar(db)
+
+    assert _op(db, a) is not None
+    assert _op(db, b) is None
+    assert _op(db, nc) is None  # out of the por fuera documents: it only cancels, it is not loaded
+    assert {d.ct_transaction: d.estado for d in plan.documentos if d.ct_transaction in (a, b)} == {
+        a: vivo.OK,
+        b: vivo.ANULADA_POR_NC,
+    }
+    assert plan.posibles_dobles == []
+
+
+def test_an_nc_of_another_customer_does_not_cancel_the_duplicate(engine: Engine, db: Session) -> None:
+    a, b = _dobles_de_68000(engine)
+    _nc_otra_serie(engine, cliente=CLIENTE + 1)
+
+    plan = _cargar(db)
+
+    assert _op(db, a) is not None and _op(db, b) is not None
+    assert plan.posibles_dobles == [(a, b)]
+
+
+def test_an_nc_of_another_day_does_not_cancel_the_duplicate(engine: Engine, db: Session) -> None:
+    a, b = _dobles_de_68000(engine)
+    _nc_otra_serie(engine, dia=DIA + timedelta(days=1))
+
+    plan = _cargar(db)
+
+    assert _op(db, a) is not None and _op(db, b) is not None
+    assert plan.posibles_dobles == [(a, b)]
+
+
 def _ctx() -> WorkerContext:
     return WorkerContext(deadline=datetime.now(UTC) + timedelta(seconds=60), worker_name="w")
 

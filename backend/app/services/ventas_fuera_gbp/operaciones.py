@@ -82,6 +82,9 @@ NO_CUADRA_AGREGADO = "no_cuadra_agregado"
 EN_PDF = "en_pdf"  # kept for old logs; no longer set (the PDF operation coexists as a control)
 # Already counted in TN or ML (`canales.contado_en_otro_canal`): not por fuera.
 EN_OTRO_CANAL = "en_otro_canal"
+# Owner, 14/12: "Si una venta se factura dos veces tiene que tener una nc sino son 2 facturas por más que sean iguales."
+# One of two equal invoices whose cancelling NC is outside the por fuera documents (another series or seller).
+ANULADA_POR_NC = "anulada_por_nc"
 # Why a manual fix of a PDF line could not follow the document's GBP line (dry-run and `aplicar` report them).
 SIN_DOC_GBP = "sin documento GBP"
 ITEM_AUSENTE = "el producto no está en el documento GBP"
@@ -317,6 +320,47 @@ def _resolver_productos(db: Session, documentos: list[DocumentoGbp]) -> None:
         ln.costo = None if unitario is None else _centavos(unitario * ln.cantidad)
 
 
+_NC_DEL_CLIENTE = f"""
+SELECT ct.ct_transaction, ct.cust_id, CAST(ct.ct_date AS date) AS dia, ct.ct_total
+FROM tb_commercial_transactions ct
+JOIN tb_document_file tdf ON tdf.comp_id = ct.comp_id AND tdf.bra_id = ct.bra_id AND tdf.df_id = ct.df_id
+WHERE ct.comp_id = 1 AND ct.cust_id = ANY(:clientes) AND CAST(ct.ct_date AS date) = ANY(:dias)
+  AND tdf.df_desc ~ 'Nc\\s' AND NOT (ct.ct_transaction = ANY(:leidos)) AND {documento_presente("ct")}
+ORDER BY ct.ct_transaction
+"""
+
+
+def _anular_dobles_con_nc_de_otra_serie(db: Session, documentos: list[DocumentoGbp]) -> None:
+    """Owner rule (14/12): equal invoices (same customer, day and amount, as ``_posibles_dobles``) are cancelled by an
+    NC of that customer, day and amount from ANY series or seller. An NC among the por fuera documents already counts
+    (negative); one outside them (another series or seller) is not loaded, so it cancels one invoice instead: the
+    later one (by ct_transaction) leaves the load as ``ANULADA_POR_NC``. Each NC cancels one invoice."""
+    grupos: dict[tuple, list[DocumentoGbp]] = defaultdict(list)
+    for d in documentos:
+        if d.tipo == "Fc" and d.estado == OK and d.cliente_codigo is not None:
+            grupos[(d.cliente_codigo, d.fecha, d.total_lineas)].append(d)
+    dobles = {clave: docs for clave, docs in grupos.items() if len(docs) > 1}
+    if not dobles:
+        return
+    notas = db.execute(
+        text(_NC_DEL_CLIENTE),
+        {
+            "clientes": sorted({int(c) for c, _, _ in dobles}),
+            "dias": sorted({f for _, f, _ in dobles}),
+            "leidos": [d.ct_transaction for d in documentos],
+        },
+    ).all()
+    disponibles: dict[tuple, int] = Counter((str(n.cust_id), n.dia, _dinero(abs(n.ct_total))) for n in notas)
+    for (cliente, fecha, _), docs in dobles.items():
+        docs = sorted(docs, key=lambda d: d.ct_transaction)
+        clave_nc = (cliente, fecha, abs(docs[0].importe))
+        for d in docs[1:]:
+            if disponibles[clave_nc] <= 0:
+                break
+            disponibles[clave_nc] -= 1
+            d.estado = ANULADA_POR_NC  # logged and reported with the other left-out documents
+
+
 def _posibles_dobles(documentos: list[DocumentoGbp]) -> list[tuple[int, int]]:
     """Study §7.4: two invoices of the same customer, day and amount, not offset by a credit note of that customer and
     day for the same amount. A warning only."""
@@ -366,6 +410,7 @@ def planificar(db: Session, desde: date, hasta: date) -> Plan:
         else:
             d.estado = SIN_VENTA
     _resolver_productos(db, [d for d in a_armar if d.estado == OK])
+    _anular_dobles_con_nc_de_otra_serie(db, documentos)
     plan = Plan(documentos)
     plan.posibles_dobles = _posibles_dobles(documentos)
     for d in plan.excluidos:
