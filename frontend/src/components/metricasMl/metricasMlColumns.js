@@ -2,7 +2,7 @@ import { chainHeader } from '../../utils/metricasMlLevels';
 import { TP_MARKUP_HINT } from '../../utils/metricasMlTp';
 import { COSTO_LABELS } from '../../utils/metricasMlCanal';
 import { ivaLabel } from '../../utils/metricasMlIva';
-import { COVERAGE_HINT, ROTATION_HINT } from '../publicacionesMl/auditoria/rotationCells';
+import { COVERAGE_HINT, ROTATION_HINT } from './auditoria/rotationCells';
 
 /** The rotation columns start hidden (metricas-rotacion L1): each shown one costs a read of their own. */
 export const ROTACION_OCULTAS = { cobertura: false, rotacion: false };

@@ -13,8 +13,9 @@ import api, { productosAPI } from '../services/api';
 import { BOARD_RESPONSE } from '../test/visual/metricasMlFixtures';
 import { seedTiendasOficiales, resetTiendasOficiales } from '../test/tiendasOficialesFixtures';
 
+// Without the stock audit: its panels have their own tests (MetricasML.auditoria.test.jsx).
 vi.mock('../contexts/PermisosContext', () => ({
-  usePermisos: () => ({ permisos: [], tienePermiso: () => true, cargandoPermisos: false }),
+  usePermisos: () => ({ permisos: [], tienePermiso: (code) => code !== 'ml_publicaciones.ver_auditoria_stock', cargandoPermisos: false }),
   PermisosProvider: ({ children }) => children,
 }));
 

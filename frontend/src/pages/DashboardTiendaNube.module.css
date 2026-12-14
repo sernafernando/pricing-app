@@ -36,3 +36,22 @@
 .apilado {
   margin-top: 4px;
 }
+
+/* metricas-auditoria S7: the title with the "Paneles" button, and the filters as a panel of their own. */
+.titleRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-md);
+}
+
+.filtrosPanel {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--spacing-md);
+  padding: var(--spacing-sm) var(--spacing-md);
+  background: var(--cf-bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-lg);
+}

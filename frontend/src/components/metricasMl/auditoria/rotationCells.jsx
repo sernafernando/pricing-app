@@ -4,7 +4,7 @@
  * `stock_audit.rotation_out`), with the formula and its numbers in the tooltip. One place, so both screens read alike.
  */
 import { formatRatio, formatUnits } from '../../../utils/metricasMlFormat';
-import cellStyles from '../cells.module.css';
+import cellStyles from '../../publicacionesMl/cells.module.css';
 import styles from './rotationCells.module.css';
 
 const dash = <span className={cellStyles.empty}>—</span>;

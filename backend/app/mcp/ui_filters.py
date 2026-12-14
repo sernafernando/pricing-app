@@ -169,13 +169,15 @@ UI_FILTERS: dict[str, ToolFilters] = {
         has_tienda=True,
     ),
     "pubml_stock_audit": ToolFilters(
-        "Publicaciones ML › Auditoría de stock",
+        "Métricas ML › paneles Valor stock y Auditoría de stock",
         PUBML_COMMON
         + PUBML_SORT
         + (
             ("Ver por (Marca / Categoría / Producto)", "nivel"),
             ("Marca abierta (drill)", "grupo_marca"),
             ("Categoría abierta (drill)", "grupo_categoria"),
+            ("Canal (ML / Por fuera / Todo): solo las columnas de ventas", "canal"),
+            ("Ocultar sin stock", "ocultar_sin_stock"),
         ),
         has_tienda=True,
     ),
@@ -260,6 +262,7 @@ UI_FILTERS: dict[str, ToolFilters] = {
         has_tienda=True,
     ),
     "metricas_board_envios": ToolFilters("Métricas ML › Envíos", METRICAS_COMMON, has_tienda=True),
+    "metricas_board_ranking_marcas": ToolFilters("Métricas ML › Ranking de marcas", METRICAS_COMMON, has_tienda=True),
     "metricas_board_vendedores": ToolFilters(
         "Métricas › Por fuera › Vista Por vendedor", METRICAS_COMMON, has_tienda=True
     ),

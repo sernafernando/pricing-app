@@ -45,6 +45,15 @@ vi.mock('react-router-dom', async () => ({
 }));
 
 vi.mock('../../services/api', () => ({
+  // The audit's table imports these from Publicaciones ML's cells; never called here.
+  preciosAPI: {},
+  promocionesAPI: {},
+  offsetsGananciaAPI: {},
+  mlItemOverridesAPI: {},
+  productoBanlistAPI: {},
+  productosPropiosAPI: {},
+  // The stock audit's panels import it; this test denies their permission (MetricasML.auditoria.test.jsx has them).
+  publicacionesMlAPI: { stockAudit: vi.fn(), items: vi.fn() },
   default: {
     get: vi.fn(),
     post: vi.fn(),
@@ -63,7 +72,7 @@ vi.mock('../../services/api', () => ({
 }));
 
 vi.mock('../../contexts/PermisosContext', () => ({
-  usePermisos: () => ({ permisos: [], tienePermiso: () => true, cargandoPermisos: false }),
+  usePermisos: () => ({ permisos: [], tienePermiso: (code) => code !== 'ml_publicaciones.ver_auditoria_stock', cargandoPermisos: false }),
   PermisosProvider: ({ children }) => children,
 }));
 
@@ -72,9 +81,28 @@ const routeGet = (url) => {
     return { data: { ...BOARD_RESPONSE, refreshed_at: new Date(Date.now() - 3 * 60 * 1000).toISOString() } };
   }
   if (url.startsWith('/ml-metricas/board/products/')) return { data: EPSON_PUBLICATIONS };
+  if (url === '/ml-metricas/board/ranking-marcas') return { data: { rows: RANKING_MARCAS } };
   if (url === '/usuarios/pms') return { data: [] };
   return { data: {} };
 };
+
+// Demo brands for the "Ranking de marcas" panel (metricas-auditoria S8), shaped like the board's brand rows.
+const RANKING_MARCAS = [
+  ['Epson', 1840, 48210300.5, 6120400.2, 14.6, 6402100.2, 15.3],
+  ['Lenovo', 615, 39120800, 4210300.8, 12.1, null, null],
+  ['HP', 902, 21450600.75, 2980100.1, 16.1, 3050200.4, 16.5],
+  ['TP-Link', 2310, 18730200, 2410500.3, 14.8, null, null],
+  ['Kingston', 1205, 9870400.4, 1320600, 15.4, null, null],
+].map(([title, units, gross, tg, markup, tgSo, markupSo]) => ({
+  key: title.toLowerCase(),
+  title,
+  units,
+  gross,
+  gross_sin_iva: gross / 1.21,
+  total_gauss: tg,
+  markup_pct: markup,
+  sell_in_out: tgSo == null ? null : { total_gauss: tgSo, markup_pct: markupSo },
+}));
 
 const SHOTS_DIR = import.meta.env.VITE_METRICAS_SHOTS_DIR;
 
@@ -606,7 +634,7 @@ describe('Métricas ML board c/ SO (visual)', () => {
       const headers = [...document.querySelectorAll('thead th')].map((th) => th.textContent.trim());
       expect(headers).toEqual(expect.arrayContaining(['Sell out', 'Total c/ SO', 'Markup c/ SO']));
       expect(document.body.textContent).not.toMatch(/sell in/i);
-      expect(screen.getByTestId('kpi-sell-in-out').first()).toHaveTextContent(/^C\/ SO:/);
+      expect(screen.getByTestId('kpi-sin-sell-out').first()).toHaveTextContent(/^Sin SO:/);
       // The sell out group sits at the far right of the table: scroll the card there for the shot.
       const scroller = document.querySelector('[data-table-scroll]');
       scroller.scrollLeft = scroller.scrollWidth;
@@ -748,6 +776,31 @@ describe('Métricas ML resizable columns (visual, L60)', () => {
         expect(label.scrollWidth, th.textContent).toBeLessThanOrEqual(label.clientWidth);
         expect(th.title).toBe(label.textContent);
       }
+      screen.unmount();
+    });
+  }
+});
+
+// metricas-auditoria S7 / S8: the fixed top bar, the panels with their bars and the "Ranking de marcas" panel at 1440.
+describe('Métricas ML panels and Ranking de marcas (visual)', () => {
+  beforeEach(() => {
+    api.get.mockReset();
+    api.get.mockImplementation((url) => Promise.resolve(routeGet(url)));
+  });
+
+  for (const theme of THEMES) {
+    it(`1440x900 ${theme}: the top bar, the panels and the five brands in one row`, async () => {
+      const size = { width: 1440, height: 900 };
+      const screen = await renderPage({ ...size, theme, sidebar: 'open' });
+      await expect.element(screen.getByText('Kingston')).toBeVisible();
+      const ranking = document.querySelector('[data-panel="ranking_marcas"]');
+      const items = [...ranking.querySelectorAll('li')];
+      expect(items).toHaveLength(5);
+      expect(new Set(items.map((li) => Math.round(li.getBoundingClientRect().top))).size).toBe(1);
+      await shot(`paneles-ranking-1440-${theme}`, size);
+      await screen.getByRole('button', { name: 'Ocultar Filtros' }).click();
+      await expect.element(screen.getByRole('button', { name: 'Mostrar Filtros' })).toBeVisible();
+      await shot(`paneles-filtros-plegados-1440-${theme}`, size);
       screen.unmount();
     });
   }

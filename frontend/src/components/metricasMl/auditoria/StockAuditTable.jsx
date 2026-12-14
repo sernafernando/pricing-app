@@ -1,8 +1,8 @@
 import { ChevronDown, ChevronRight, CornerDownRight, Cpu, Tag, TriangleAlert } from 'lucide-react';
 import { TableShell } from '../../kit';
-import { buildColumns } from '../columns';
-import { BranchState, NodeSummary } from '../NodeCells';
-import MarkupCell, { SisoMarkupCell } from '../MarkupCell';
+import { buildColumns } from '../../publicacionesMl/columns';
+import { BranchState, NodeSummary } from '../../publicacionesMl/NodeCells';
+import MarkupCell, { SisoMarkupCell } from '../../publicacionesMl/MarkupCell';
 import {
   AgeingCell,
   GrossCell,
@@ -13,14 +13,14 @@ import {
   TotalGaussCell,
   UnitsCell,
   UnitsTrendCell,
-} from '../MetricsCells';
-import { formatRatio, formatUnits } from '../../../utils/metricasMlFormat';
+} from '../../publicacionesMl/MetricsCells';
+import { formatUnits } from '../../../utils/metricasMlFormat';
 import { auditMarkup, auditMetrics, drillOf, fromVariants, isPack, salesSplit, valueOf } from './stockAuditRows';
 import { AUDIT_GROUPS } from './auditOptions';
-import cellStyles from '../cells.module.css';
-import nodeStyles from '../NodeCells.module.css';
+import cellStyles from '../../publicacionesMl/cells.module.css';
+import nodeStyles from '../../publicacionesMl/NodeCells.module.css';
 import styles from './StockAudit.module.css';
-import { COVERAGE_HINT, CoverageCell, ROTATION_HINT, RotationCell, WHOLE_PRODUCT } from './rotationCells';
+import { COVERAGE_HINT, CoverageCell, WHOLE_PRODUCT } from './rotationCells';
 
 /**
  * The Auditoría de stock table (approved mock v2): marca › categoría › product › variante › publicación
@@ -237,10 +237,6 @@ function PromoCounts({ counts }) {
  * stock), "—" only with neither. */
 const originCoverage = (origin) =>
   origin?.cobertura_infinita ? '∞' : origin?.dias_cobertura == null ? '—' : formatUnits(Math.round(origin.dias_cobertura));
-/** One origin's rotation: "∞" when it sold with an average stock of 0 (out of stock: sold ÷ 0 has no number). */
-const originRotation = (origin) =>
-  origin?.rotacion_infinita ? '∞' : origin?.rotacion == null ? '—' : formatRatio(origin.rotacion);
-
 /** A Rotación figure with its "ERP · Full" line under it, when the row has one. */
 function RotationFigure({ children, ventas, of }) {
   const origin = ventas?.por_origen;
@@ -567,8 +563,9 @@ function buildAuditColumns({ canSeeSales, canSeeMargin, rate, nivel, onToggle, o
         render: (row) => (row.type === 'item' ? item('total_gauss_30d', row) : row.node ? <TotalGaussCell metrics={metricsOf(row)} /> : null),
       });
     }
-    // Rotación (rotacion S2): a publication shows its own last sale and ageing; its coverage and rotation are its
-    // product's (the ERP stock is shared), so they stay on the product and variant rows. A product's or variant's
+    // Rotación (rotacion S2): a publication shows its own last sale and ageing; its coverage is its product's (the ERP
+    // stock is shared), so it stays on the product and variant rows. Rotación (veces) is not ported (metricas-auditoria
+    // S5: "de rotación solo se traen esas 3 columnas"). A product's or variant's
     // figures are the whole product's, whatever the filter (L2).
     columns.push(
       {
@@ -606,24 +603,6 @@ function buildAuditColumns({ canSeeSales, canSeeMargin, rate, nivel, onToggle, o
           row.node ? (
             <RotationFigure ventas={row.node.ventas} of={originCoverage}>
               <CoverageCell ventas={row.node.ventas} />
-            </RotationFigure>
-          ) : row.item ? (
-            dash
-          ) : null,
-      },
-      {
-        key: 'rotacion',
-        group: ROTACION,
-        header: <span title={ROTATION_HINT}>Veces</span>,
-        label: 'Rotación (veces)',
-        width: 76,
-        sortable: true,
-        align: 'center',
-        fit: true,
-        render: (row) =>
-          row.node ? (
-            <RotationFigure ventas={row.node.ventas} of={originRotation}>
-              <RotationCell ventas={row.node.ventas} />
             </RotationFigure>
           ) : row.item ? (
             dash
