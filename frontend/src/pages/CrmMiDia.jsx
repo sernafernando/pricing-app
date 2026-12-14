@@ -4,10 +4,10 @@ import api from '../services/api';
 import { motivo } from '../components/whatsappBandeja/formato';
 import CargaManual from '../components/crmMiDia/CargaManual';
 import ItemFila from '../components/crmMiDia/ItemFila';
-import { CLASES, NO_CORRESPONDIA, clave, correr, hoy, minutos, ordenar } from '../components/crmMiDia/formato';
+import { CIERRES, CLASES, clave, correr, esCierre, hoy, minutos, ordenar } from '../components/crmMiDia/formato';
 import styles from '../components/crmMiDia/MiDia.module.css';
 
-const TECLAS = Object.fromEntries([...CLASES.map((c) => [c.tecla, c.tipo]), ['0', NO_CORRESPONDIA]]);
+const TECLAS = Object.fromEntries([...CLASES, ...CIERRES].map((c) => [c.tecla, c.tipo]));
 const ESCRIBIENDO = ['INPUT', 'TEXTAREA', 'SELECT'];
 
 /** One counter of the header. */
@@ -105,7 +105,7 @@ export default function CrmMiDia() {
       else if (e.key === 'ArrowUp' || e.key === 'k') setActual((n) => Math.max(n - 1, 0));
       else if (e.key in TECLAS) {
         const tipo = TECLAS[e.key];
-        if (tipo === NO_CORRESPONDIA ? item.origen === 'whatsapp' && !item.clasificable : item.clasificable) marcar(actual, tipo);
+        if (esCierre(tipo) ? item.origen === 'whatsapp' && !item.clasificable : item.clasificable) marcar(actual, tipo);
       } else if ((e.key === 'Delete' || e.key === 'Backspace') && item.tipo) marcar(actual, null);
       else return;
       e.preventDefault();
@@ -152,8 +152,9 @@ export default function CrmMiDia() {
       {lista && (
         <>
           <p className={styles.ayuda}>
-            Elegí una fila (o movete con ↑ ↓, o <kbd>j</kbd> <kbd>k</kbd>) y tocá <kbd>1</kbd>…<kbd>5</kbd> para la clase,
-            <kbd>0</kbd> si el chat no pedía respuesta y <kbd>Supr</kbd> o <kbd>⌫</kbd> para quitarla.
+            Elegí una fila (o movete con ↑ ↓, o <kbd>j</kbd> <kbd>k</kbd>) y tocá <kbd>1</kbd>…<kbd>5</kbd> para la clase,{' '}
+            <kbd>9</kbd> si lo contactaste por mail, <kbd>0</kbd> si no pedía respuesta (listo) y <kbd>Supr</kbd> o <kbd>⌫</kbd>{' '}
+            para quitarla.
           </p>
           {lista.items.length === 0 ? (
             <p className={styles.vacio}>No hay llamadas ni conversaciones este día.</p>

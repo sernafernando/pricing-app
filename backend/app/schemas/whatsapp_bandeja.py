@@ -2,7 +2,7 @@
 
 from dataclasses import asdict
 from datetime import datetime
-from typing import Annotated, Dict, List, Optional
+from typing import Annotated, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -49,6 +49,9 @@ class ChatOut(BaseModel):
     volvio_a_escribir: bool
     ultimo_mensaje: Optional[datetime] = None
     sin_responder_desde: Optional[datetime] = None
+    # "Contactado por mail" (contactado_mail) or "Listo (no requiere respuesta)" (no_correspondia), shared with CRM
+    # Mi día, while newer than the customer's last message: the chat is then not "sin responder".
+    cierre: Optional[Literal["contactado_mail", "no_correspondia"]] = None
     ultimo: Optional[UltimoOut] = None
     cust_id: Optional[int] = None
     cliente: Optional[str] = None

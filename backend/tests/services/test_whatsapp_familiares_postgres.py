@@ -16,6 +16,8 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.models.auditoria import Auditoria
+from app.models.anura import AnuraLlamada
+from app.models.crm_clasificacion import CrmClasificacion
 from app.models.cliente_contacto import ClienteVendedor
 from app.models.tb_customer import TBCustomer
 from app.models.tb_salesman import TBSalesman
@@ -52,6 +54,9 @@ _TABLES = [
     WhatsappFamiliar.__table__,
     WhatsappEnvio.__table__,
     Auditoria.__table__,
+    AnuraLlamada.__table__,
+    # The inbox "sin responder" skips chats closed with Contactado por mail / Listo (CRM marks).
+    CrmClasificacion.__table__,
 ]
 AHORA = datetime(2026, 12, 9, 12, 0, tzinfo=UTC)
 H = timedelta(hours=1)
