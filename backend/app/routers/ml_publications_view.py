@@ -2134,6 +2134,7 @@ def _in_pm_scope(f: PublicationFilter, user: Usuario, auth_db: Session) -> Publi
     # Upper-cased by the database; trimmed here, as `filters.normalized_text` keys the products.
     own = {(marca.strip(), categoria.strip()) for marca, categoria in scope if marca and categoria}
     allowed = own & set(f.pm_pairs) if f.pms else own
+    # An empty `pm_pairs` with `pms` set means NO pair (an empty audit), never "no filter" (`filters._pm` answers `false()`).
     return replace(f, pms=f.pms or (user.id,), pm_pairs=tuple(sorted(allowed)))
 
 

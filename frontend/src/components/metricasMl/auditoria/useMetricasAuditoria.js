@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { publicacionesMlAPI } from '../../../services/api';
 import { usePermisos } from '../../../contexts/PermisosContext';
 import { appendPage } from '../../../utils/appendPage';
@@ -58,7 +58,10 @@ export default function useMetricasAuditoria({
   const asked = auditPermissions(canal, tienePermiso);
   // A publication's shipping split is Métricas ML's (`ml_metricas.ver`), whatever the channel.
   const mlSales = tienePermiso('ml_metricas.ver');
-  const filterOptions = { canal, searchQuery, productFilters, ocultarSinStock };
+  const filterOptions = useMemo(
+    () => ({ canal, searchQuery, productFilters, ocultarSinStock }),
+    [canal, searchQuery, productFilters, ocultarSinStock],
+  );
   const filterKey = JSON.stringify(auditFilterParams(filterOptions));
   const [view, setView] = useState({ filterKey, nivel: AUDIT_LEVELS[0], drill: NO_DRILL, sort: null, page: 1, expanded: [] });
   // New filters: page 1, nothing open (the level and the sort stay).

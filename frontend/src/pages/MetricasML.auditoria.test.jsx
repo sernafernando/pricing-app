@@ -87,6 +87,16 @@ describe('the stock audit on Métricas ML', () => {
     expect(screen.queryByRole('switch', { name: 'Ocultar sin stock' })).not.toBeInTheDocument();
   });
 
+  it('with both audit panels folded, the audit is not asked (the server builds it whole)', async () => {
+    renderWithRouter(<MetricasML />);
+    await screen.findByText(PRODUCTO);
+    expect(lastAudit().enabled).toBe(true);
+    await userEvent.click(screen.getByRole('button', { name: 'Ocultar Valor stock' }));
+    expect(lastAudit().enabled).toBe(true);
+    await userEvent.click(screen.getByRole('button', { name: 'Ocultar Auditoría de stock' }));
+    await waitFor(() => expect(lastAudit().enabled).toBe(false));
+  });
+
   it("the board's channel drives the audit's sales (S1)", async () => {
     renderWithRouter(<MetricasML />);
     await screen.findByText(PRODUCTO);

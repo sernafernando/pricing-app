@@ -825,7 +825,15 @@ export default function MetricasML() {
   // The stock audit's panels: Métricas' search, product filters and channel (S1: only its sales columns change) and
   // its own "Ocultar sin stock" (S6); the server narrows a PM to their own products (S3).
   const canAudit = tienePermiso(AUDIT_PERMISSION);
-  const auditoria = useMetricasAuditoria({ canal, searchQuery, productFilters, ocultarSinStock, enabled: canAudit });
+  // The server builds the whole audit per request: asked only while one of its panels is on show and unfolded.
+  const auditaAlguno = ['auditoria_valor', 'auditoria'].some((id) => paneles.isShown(id) && !paneles.isFolded(id));
+  const auditoria = useMetricasAuditoria({
+    canal,
+    searchQuery,
+    productFilters,
+    ocultarSinStock,
+    enabled: canAudit && auditaAlguno,
+  });
   const kpiVisibleFigura = (id) => kpiVisible(id) && !ocultas.has(id);
   // "Filas finas": the board's Sheets-like density, remembered per browser; only the look changes.
   const { dense, toggleDense } = useRowDensity('metricas-ml.filas-finas');
