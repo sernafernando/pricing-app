@@ -303,6 +303,20 @@ describe('CrmMiDia', () => {
       await waitFor(() => expect(api.put).toHaveBeenCalledWith('/crm/actividad/2026-12-10/items/whatsapp/88', { tipo: 'contactado_mail' }, ...deCinco));
     });
 
+    it('a viewer listed as a seller but without a day of their own is never offered to themselves', async () => {
+      permisos = ['crm.ver_equipo'];
+      api.get.mockImplementation((url) => {
+        if (url === '/crm/actividad') return Promise.resolve({ data: { vendedores: [{ usuario_id: YO, nombre: 'Yo Inventado', dias: [] }, ...VENDEDORES] } });
+        if (url.endsWith('/items')) return Promise.resolve({ data: { fecha: '2026-12-10', editable: true, items } });
+        return Promise.resolve({ data: DIA });
+      });
+      render(<CrmMiDia />);
+      const selector = await screen.findByRole('combobox', { name: 'Vendedor' });
+      await waitFor(() => expect(selector).toHaveValue('5'));
+      expect(within(selector).queryByRole('option', { name: 'Yo Inventado' })).not.toBeInTheDocument();
+      await screen.findByRole('region', { name: 'Resumen del día' });
+    });
+
     it('a seller with crm.ver_equipo opens their own day and switches to another seller', async () => {
       permisos = ['crm.cargar_actividad', 'crm.ver_equipo'];
       api.get.mockImplementation((url) => {

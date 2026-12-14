@@ -67,7 +67,10 @@ export default function CrmMiDia() {
       .get('/crm/actividad', { params: { desde: dia, hasta: dia } })
       .then(({ data }) => {
         if (!activa) return;
-        const lista = data.vendedores.map(({ usuario_id, nombre }) => ({ usuario_id, nombre }));
+        // Without a day of your own (no crm.cargar_actividad) you are never offered as a seller to open.
+        const lista = data.vendedores
+          .filter((v) => propio || v.usuario_id !== yo)
+          .map(({ usuario_id, nombre }) => ({ usuario_id, nombre }));
         setVendedores(lista);
         const soyVendedor = propio && lista.some((v) => v.usuario_id === yo);
         if (!soyVendedor && lista.length) setVendedor(lista[0].usuario_id);
@@ -164,7 +167,7 @@ export default function CrmMiDia() {
           <label className={styles.vendedor}>
             Vendedor
             <select
-              className={styles.fecha}
+              className={styles.selector}
               value={vendedor ?? yo ?? ''}
               onChange={(e) => setVendedor(Number(e.target.value) === yo ? null : Number(e.target.value))}
             >

@@ -41,6 +41,10 @@
   composes: inputSm from '../../styles/forms-tesla.css';
 }
 
+.selector {
+  composes: inputSm from '../../styles/forms-tesla.css';
+}
+
 .resumen {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
