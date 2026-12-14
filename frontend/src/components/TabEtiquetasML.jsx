@@ -1,7 +1,13 @@
-import { Fragment, useCallback, useEffect, useState } from 'react';
-import { Printer, RefreshCw, ChevronDown, ChevronRight } from 'lucide-react';
+import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
+import { Printer, RefreshCw, ChevronDown, ChevronRight, Truck } from 'lucide-react';
 import api from '../services/api';
-import { printZpl } from '../services/zebraPrint';
+import { descargarZpl, guardarImpresora, impresoraGuardada, listarImpresoras, printZpl } from '../services/zebraPrint';
+import { usePermisos } from '../contexts/PermisosContext';
+import { useDebounce } from '../hooks/useDebounce';
+import ModalTesla from './ModalTesla';
+import PresetMenu from './publicacionesMl/presets/PresetMenu';
+import usePresets from './publicacionesMl/presets/usePresets';
+import ZebraGuiaModal from './zebra/ZebraGuiaModal';
 import styles from './TabEtiquetasML.module.css';
 import {
   DOMICILIOS,
@@ -21,6 +27,53 @@ const TIPOS = [
   { key: 'colecta', label: 'Colecta' },
 ];
 
+// Shared filter presets of this tab (etiquetas-presets-mensajeria S1-S5): `ml_publicaciones_presets`, view
+// `etiquetas_ml`. A preset is filters only (no columns) plus, optionally, one existing mensajería (`logisticas`) that
+// is assigned to every shipment printed while it is active (S6). Who creates, edits and deletes them: envios_flex.config.
+const PRESETS_VISTA = 'etiquetas_ml';
+const PERMISO_PRESETS = 'envios_flex.config';
+const SIN_COLUMNAS = { visibility: {}, order: [] };
+const FILTROS = [
+  'tipo',
+  'tamano',
+  'domicilio',
+  'zona',
+  'agrupar_zona',
+  'agrupar_domicilio',
+  'incluir_impresos',
+  'precio_min',
+  'precio_max',
+  'mensajeria',
+];
+const SI = '1';
+
+/** The tab's filters as a preset stores them: only the known keys with a value, all strings. */
+function normalizarFiltros(params = {}) {
+  const limpio = {};
+  FILTROS.forEach((key) => {
+    const valor = params[key];
+    if (valor !== undefined && valor !== null && String(valor) !== '') limpio[key] = String(valor);
+  });
+  return limpio;
+}
+
+const formatoPrecio = new Intl.NumberFormat('es-AR', { maximumFractionDigits: 0 });
+const precioLabel = (precio) => (precio === null || precio === undefined ? null : `$ ${formatoPrecio.format(Number(precio))}`);
+
+function resumenAsignacion(a) {
+  const partes = [`Mensajería ${a.mensajeria}: ${a.asignadas.length} asignadas`];
+  if (a.conservadas.length) partes.push(`${a.conservadas.length} conservaron la suya`);
+  if (a.sin_etiqueta.length) partes.push(`${a.sin_etiqueta.length} sin cargar en Envíos Flex (no se les asigna)`);
+  return partes.join(', ');
+}
+
+const MENSAJE_PENDIENTE = {
+  permiso:
+    'Zebra Browser Print está pidiendo permiso para usar este sitio. Aceptá el aviso de Zebra Browser Print en esta PC y tocá Reintentar.',
+  error_envio:
+    'No se pudo enviar a la impresora. Revisá que la Zebra esté prendida y conectada y tocá Reintentar, o descargá el archivo.',
+};
+
 function resumenCarga(r) {
   const partes = [];
   if (r.flex) partes.push(`Envíos Flex: ${r.flex.nuevas} nuevas, ${r.flex.duplicadas} ya estaban`);
@@ -29,24 +82,71 @@ function resumenCarga(r) {
 }
 
 export default function TabEtiquetasML() {
+  const { tienePermiso } = usePermisos();
+  const puedeEditarPresets = tienePermiso(PERMISO_PRESETS);
+  const presets = usePresets(PRESETS_VISTA);
+  const [presetId, setPresetId] = useState(null);
+  const [filtros, setFiltros] = useState({});
+  const [logisticas, setLogisticas] = useState([]);
   const [envios, setEnvios] = useState([]);
-  const [tipo, setTipo] = useState('');
-  const [tamano, setTamano] = useState('');
-  const [domicilio, setDomicilio] = useState('');
-  const [zonaElegida, setZona] = useState('');
-  const [agruparZonaElegido, setAgruparZona] = useState(false);
-  const [agruparDomicilio, setAgruparDomicilio] = useState(false);
-  const [incluirImpresos, setIncluirImpresos] = useState(false);
   const [loading, setLoading] = useState(false);
   const [imprimiendo, setImprimiendo] = useState(false);
   const [seleccion, setSeleccion] = useState(new Set());
   const [abiertos, setAbiertos] = useState(new Set());
   const [mensaje, setMensaje] = useState(null);
+  // A print waiting for the operator: Browser Print's permission popup, or a failed send (retry or download).
+  const [pendiente, setPendiente] = useState(null);
+  // "N ya tienen otra mensajería": asked once before printing (S6).
+  const [confirmacion, setConfirmacion] = useState(null);
+  const [zebra, setZebra] = useState({ estado: 'buscando', impresoras: [] });
+  const [impresora, setImpresora] = useState(() => impresoraGuardada());
+  const [guiaAbierta, setGuiaAbierta] = useState(false);
 
+  const setFiltro = (key, valor) => setFiltros((prev) => normalizarFiltros({ ...prev, [key]: valor }));
+  const { tipo = '', tamano = '', domicilio = '', mensajeria = '' } = filtros;
+  const incluirImpresos = filtros.incluir_impresos === SI;
+  const agruparDomicilio = filtros.agrupar_domicilio === SI;
   // Zone (cordón) only exists for Flex and Turbo: with any other method its filter and grouping are off and hidden.
   const conZona = TIPOS_CON_ZONA.includes(tipo);
-  const zona = conZona ? zonaElegida : '';
-  const agruparZona = conZona && agruparZonaElegido;
+  const zona = conZona ? (filtros.zona ?? '') : '';
+  const agruparZona = conZona && filtros.agrupar_zona === SI;
+  // Typing a price does not ask the server on every key.
+  const precioMin = useDebounce(filtros.precio_min ?? '', 400);
+  const precioMax = useDebounce(filtros.precio_max ?? '', 400);
+
+  const presetActivo = presets.items.find((p) => p.id === presetId) ?? null;
+  // The mensajería assigned at print time is the one saved in the active preset, never an unsaved change.
+  const mensajeriaActiva = presetActivo?.payload?.params?.mensajeria ?? '';
+  const nombreLogistica = (id) => logisticas.find((l) => String(l.id) === String(id))?.nombre ?? `#${id}`;
+
+  // PresetMenu's view of a tab without columns: only which preset is active.
+  const vistaPresets = useMemo(
+    () => ({
+      presetId,
+      matches: () => true,
+      current: SIN_COLUMNAS,
+      applyLayout: (_columns, id) => setPresetId(id),
+      setPresetId,
+    }),
+    [presetId],
+  );
+  const aplicarFiltros = useCallback((params) => setFiltros(normalizarFiltros(params)), []);
+
+  useEffect(() => {
+    api
+      .get('/logisticas')
+      .then(({ data }) => setLogisticas(Array.isArray(data) ? data.filter((l) => l.nombre && l.activa !== false) : []))
+      .catch(() => setLogisticas([]));
+  }, []);
+
+  const buscarImpresoras = useCallback(async () => {
+    setZebra({ estado: 'buscando', impresoras: [] });
+    setZebra(await listarImpresoras());
+  }, []);
+
+  useEffect(() => {
+    buscarImpresoras();
+  }, [buscarImpresoras]);
 
   const cargar = useCallback(async () => {
     setLoading(true);
@@ -56,6 +156,8 @@ export default function TabEtiquetasML() {
       if (tamano) params.tamano = tamano;
       if (domicilio) params.domicilio = domicilio;
       if (zona) params.zona = zona;
+      if (precioMin) params.precio_min = precioMin;
+      if (precioMax) params.precio_max = precioMax;
       const { data } = await api.get('/preparacion/etiquetas-ml', { params });
       setEnvios(data);
       setSeleccion(new Set());
@@ -64,19 +166,54 @@ export default function TabEtiquetasML() {
     } finally {
       setLoading(false);
     }
-  }, [tipo, tamano, domicilio, zona, incluirImpresos]);
+  }, [tipo, tamano, domicilio, zona, incluirImpresos, precioMin, precioMax]);
 
   useEffect(() => {
     cargar();
   }, [cargar]);
 
-  const imprimir = async (ids, nombre) => {
-    if (ids.length === 0) return;
+  // After the labels are out (sent to the Zebra or downloaded): the summary and, with a preset, its mensajería.
+  const terminar = async (trabajo, resultado) => {
+    const lineas = [...trabajo.lineas];
+    let tipoMensaje = trabajo.tipo;
+    if (resultado.method === 'download') {
+      lineas.push(
+        resultado.estado === 'no_disponible'
+          ? 'No se encontró Zebra Browser Print. Se descargó el archivo .zpl.'
+          : 'Se descargó el archivo .zpl.',
+      );
+    }
+    if (trabajo.presetId && trabajo.impresos.length) {
+      try {
+        const { data } = await api.post('/preparacion/etiquetas-ml/mensajeria', {
+          preset_id: trabajo.presetId,
+          shipment_ids: trabajo.impresos,
+          sobrescribir: trabajo.sobrescribir,
+        });
+        lineas.push(resumenAsignacion(data));
+      } catch (err) {
+        lineas.push(`No se pudo asignar la mensajería: ${err.response?.data?.detail || 'error'}`);
+        tipoMensaje = 'aviso';
+      }
+    }
+    setMensaje({ tipo: tipoMensaje, texto: lineas.join('\n') });
+    await cargar();
+  };
+
+  const enviar = async (trabajo) => {
+    setPendiente(null);
+    const resultado = await printZpl(trabajo.zpl, trabajo.nombre, { reintentable: true });
+    if (resultado.method === 'none') {
+      setPendiente({ ...trabajo, estado: resultado.estado });
+      return;
+    }
+    await terminar(trabajo, resultado);
+  };
+
+  const imprimirYAsignar = async (ids, nombre, sobrescribir) => {
     setImprimiendo(true);
-    setMensaje(null);
     try {
       const { data } = await api.post('/preparacion/etiquetas-ml/imprimir', { shipment_ids: ids });
-      if (data.zpl) await printZpl(data.zpl, nombre);
       const lineas = [`Impresas: ${data.impresos.length} de ${ids.length}`];
       if (data.carga_activa && !data.carga_omitida) {
         const carga = resumenCarga(data);
@@ -84,13 +221,57 @@ export default function TabEtiquetasML() {
       }
       if (data.carga_omitida) lineas.push(data.carga_omitida);
       data.errores.forEach((e) => lineas.push(`${e.shipment_id}: ${e.error}`));
-      setMensaje({ tipo: data.errores.length || data.carga_omitida ? 'aviso' : 'ok', texto: lineas.join('\n') });
-      await cargar();
+      const trabajo = {
+        zpl: data.zpl,
+        nombre,
+        impresos: data.impresos,
+        sobrescribir,
+        presetId: mensajeriaActiva ? presetActivo.id : null,
+        lineas,
+        tipo: data.errores.length || data.carga_omitida ? 'aviso' : 'ok',
+      };
+      if (data.zpl) await enviar(trabajo);
+      else setMensaje({ tipo: trabajo.tipo, texto: lineas.join('\n') });
     } catch (err) {
       setMensaje({ tipo: 'error', texto: err.response?.data?.detail || 'No se pudo imprimir' });
     } finally {
       setImprimiendo(false);
     }
+  };
+
+  const imprimir = async (ids, nombre) => {
+    if (ids.length === 0) return;
+    setMensaje(null);
+    setPendiente(null);
+    if (mensajeriaActiva) {
+      try {
+        const { data } = await api.post('/preparacion/etiquetas-ml/mensajeria/conflictos', {
+          preset_id: presetActivo.id,
+          shipment_ids: ids,
+        });
+        if (data.cambiarian.length) {
+          setConfirmacion({ ids, nombre, cambiarian: data.cambiarian, mensajeria: data.mensajeria });
+          return;
+        }
+      } catch (err) {
+        setMensaje({ tipo: 'error', texto: err.response?.data?.detail || 'No se pudo revisar la mensajería del preset' });
+        return;
+      }
+    }
+    await imprimirYAsignar(ids, nombre, false);
+  };
+
+  const confirmar = (sobrescribir) => {
+    const { ids, nombre } = confirmacion;
+    setConfirmacion(null);
+    imprimirYAsignar(ids, nombre, sobrescribir);
+  };
+
+  const descargarPendiente = () => {
+    const trabajo = pendiente;
+    setPendiente(null);
+    descargarZpl(trabajo.zpl, trabajo.nombre);
+    terminar(trabajo, { method: 'download', estado: 'manual' });
   };
 
   const alternar = (setter, key) =>
@@ -148,6 +329,11 @@ export default function TabEtiquetasML() {
                   <span className={styles.tipo}>{domicilioLabel(e.domicilio ?? 'sin_dato')}</span>
                   {e.zona && <span className={styles.tipo}>{zonaLabel(e.zona)}</span>}
                   {e.impreso && <span className={styles.impreso}>Impreso</span>}
+                  {precioLabel(e.precio) ? (
+                    <span className={styles.precio}>{precioLabel(e.precio)}</span>
+                  ) : (
+                    <span className={styles.sinPrecio}>sin precio</span>
+                  )}
                   <span className={styles.detalle}>
                     {e.productos.map((x) => `${x.cantidad} × ${x.codigo}`).join(', ')}
                   </span>
@@ -170,18 +356,47 @@ export default function TabEtiquetasML() {
   return (
     <div className={styles.container}>
       <div className={styles.controles}>
+        <PresetMenu
+          presets={presets}
+          view={vistaPresets}
+          presetParams={filtros}
+          applyPresetParams={aplicarFiltros}
+          normalizeParams={normalizarFiltros}
+          canShare={puedeEditarPresets}
+          soloCompartidos
+          buttonClassName={styles.boton}
+        />
+        {mensajeriaActiva && (
+          <span className={styles.chip}>
+            <Truck size={14} aria-hidden="true" /> Mensajería al imprimir: {nombreLogistica(mensajeriaActiva)}
+          </span>
+        )}
+        {puedeEditarPresets && (
+          <select
+            value={mensajeria}
+            onChange={(e) => setFiltro('mensajeria', e.target.value)}
+            aria-label="Mensajería del preset"
+            title="Se guarda con el preset: al imprimir se asigna a los envíos"
+            className={styles.select}
+          >
+            <option value="">Sin mensajería</option>
+            {logisticas.map((l) => (
+              <option key={l.id} value={String(l.id)}>{l.nombre}</option>
+            ))}
+          </select>
+        )}
         <div className={styles.segmentos} role="group" aria-label="Tipo de envío">
           {TIPOS.map((t) => (
             <button
               key={t.key || 'todos'}
               className={`${styles.segmento} ${tipo === t.key ? styles.segmentoActivo : ''}`}
-              onClick={() => setTipo(t.key)}
+              onClick={() => setFiltro('tipo', t.key)}
             >
               {t.label}
             </button>
           ))}
         </div>
-        <select value={tamano} onChange={(e) => setTamano(e.target.value)} aria-label="Tamaño" className={styles.select}>
+        <select value={tamano} onChange={(e) => setFiltro('tamano', e.target.value)} aria-label="Tamaño" className={styles.select}>
           <option value="">Todos los tamaños</option>
           {TAMANOS.map((t) => (
             <option key={t.key} value={t.key}>{t.label}</option>
@@ -189,7 +404,7 @@ export default function TabEtiquetasML() {
         </select>
         <select
           value={domicilio}
-          onChange={(e) => setDomicilio(e.target.value)}
+          onChange={(e) => setFiltro('domicilio', e.target.value)}
           aria-label="Tipo de domicilio"
           className={styles.select}
         >
@@ -199,7 +414,7 @@ export default function TabEtiquetasML() {
           ))}
         </select>
         {conZona && (
-          <select value={zona} onChange={(e) => setZona(e.target.value)} aria-label="Zona" className={styles.select}>
+          <select value={zona} onChange={(e) => setFiltro('zona', e.target.value)} aria-label="Zona" className={styles.select}>
             <option value="">Todas las zonas</option>
             {ZONAS.map((z) => (
               <option key={z.key} value={z.key}>{z.label}</option>
@@ -210,7 +425,7 @@ export default function TabEtiquetasML() {
           <button
             className={`${styles.boton} ${agruparZona ? styles.segmentoActivo : ''}`}
             aria-pressed={agruparZona}
-            onClick={() => setAgruparZona(!agruparZona)}
+            onClick={() => setFiltro('agrupar_zona', agruparZona ? '' : SI)}
           >
             Agrupar por zona
           </button>
@@ -218,12 +433,39 @@ export default function TabEtiquetasML() {
         <button
           className={`${styles.boton} ${agruparDomicilio ? styles.segmentoActivo : ''}`}
           aria-pressed={agruparDomicilio}
-          onClick={() => setAgruparDomicilio(!agruparDomicilio)}
+          onClick={() => setFiltro('agrupar_domicilio', agruparDomicilio ? '' : SI)}
         >
           Agrupar por tipo
         </button>
+        <span className={styles.rango} role="group" aria-label="Precio de venta ML">
+          Precio ML
+          <input
+            type="number"
+            min="0"
+            inputMode="numeric"
+            className={styles.inputPrecio}
+            placeholder="Mín."
+            aria-label="Precio de venta ML mínimo"
+            value={filtros.precio_min ?? ''}
+            onChange={(e) => setFiltro('precio_min', e.target.value)}
+          />
+          <input
+            type="number"
+            min="0"
+            inputMode="numeric"
+            className={styles.inputPrecio}
+            placeholder="Máx."
+            aria-label="Precio de venta ML máximo"
+            value={filtros.precio_max ?? ''}
+            onChange={(e) => setFiltro('precio_max', e.target.value)}
+          />
+        </span>
         <label className={styles.check}>
-          <input type="checkbox" checked={incluirImpresos} onChange={(e) => setIncluirImpresos(e.target.checked)} />
+          <input
+            type="checkbox"
+            checked={incluirImpresos}
+            onChange={(e) => setFiltro('incluir_impresos', e.target.checked ? SI : '')}
+          />
           Incluir ya impresos
         </label>
         <button className={styles.boton} onClick={cargar} disabled={loading}>
@@ -238,11 +480,100 @@ export default function TabEtiquetasML() {
         </button>
       </div>
 
+      <div className={styles.impresora}>
+        {zebra.estado === 'buscando' && <span>Buscando impresora Zebra…</span>}
+        {zebra.estado === 'ok' && zebra.impresoras.length === 1 && <span>Impresora: {zebra.impresoras[0].name}</span>}
+        {zebra.estado === 'ok' && zebra.impresoras.length > 1 && (
+          <label className={styles.check}>
+            Impresora
+            <select
+              className={styles.select}
+              aria-label="Impresora"
+              value={zebra.impresoras.some((p) => p.uid === impresora) ? impresora : zebra.impresoras[0].uid}
+              onChange={(e) => {
+                guardarImpresora(e.target.value);
+                setImpresora(e.target.value);
+              }}
+            >
+              {zebra.impresoras.map((p) => (
+                <option key={p.uid} value={p.uid}>{p.name}</option>
+              ))}
+            </select>
+          </label>
+        )}
+        {zebra.estado === 'ok' && zebra.impresoras.length === 0 && (
+          <span>Zebra Browser Print no ve ninguna impresora: las etiquetas se descargan como archivo.</span>
+        )}
+        {zebra.estado === 'permiso' && (
+          <span>Zebra Browser Print está pidiendo permiso para este sitio: aceptá el aviso en esta PC.</span>
+        )}
+        {zebra.estado === 'no_disponible' && (
+          <span>Sin Zebra Browser Print en esta PC: las etiquetas se descargan como archivo.</span>
+        )}
+        {zebra.estado !== 'buscando' && (zebra.estado !== 'ok' || zebra.impresoras.length === 0) && (
+          <button type="button" className={styles.boton} onClick={buscarImpresoras}>
+            Buscar impresora de nuevo
+          </button>
+        )}
+        {zebra.estado !== 'ok' && zebra.estado !== 'buscando' && (
+          <button type="button" className={styles.link} onClick={() => setGuiaAbierta(true)}>
+            Cómo instalar Zebra Browser Print
+          </button>
+        )}
+      </div>
+
+      {pendiente && (
+        <div className={`${styles.mensaje} ${styles.aviso}`} role="alert">
+          <p className={styles.textoPendiente}>{MENSAJE_PENDIENTE[pendiente.estado]}</p>
+          <div className={styles.acciones}>
+            <button type="button" className={styles.botonPrimario} onClick={() => enviar(pendiente)}>
+              <Printer size={14} /> Reintentar
+            </button>
+            <button type="button" className={styles.boton} onClick={descargarPendiente}>
+              Descargar .zpl
+            </button>
+          </div>
+        </div>
+      )}
+
       {mensaje && (
         <div className={`${styles.mensaje} ${styles[mensaje.tipo]}`} role="status">
           {mensaje.texto}
         </div>
       )}
+
+      {confirmacion && (
+        <ModalTesla
+          isOpen
+          onClose={() => setConfirmacion(null)}
+          title="Cambiar la mensajería"
+          size="sm"
+          closeOnOverlay={false}
+          footer={
+            <div className="btn-group-tesla right">
+              <button type="button" className="btn-tesla ghost sm" onClick={() => setConfirmacion(null)}>
+                Cancelar
+              </button>
+              <button type="button" className="btn-tesla outline sm" onClick={() => confirmar(false)}>
+                Mantener la actual
+              </button>
+              <button type="button" className="btn-tesla outline-subtle-primary sm" onClick={() => confirmar(true)}>
+                Cambiar a {confirmacion.mensajeria}
+              </button>
+            </div>
+          }
+        >
+          <p>
+            {confirmacion.cambiarian.length === 1
+              ? '1 envío ya tiene otra mensajería.'
+              : `${confirmacion.cambiarian.length} envíos ya tienen otra mensajería.`}{' '}
+            ¿Los cambiamos a <strong>{confirmacion.mensajeria}</strong> al imprimir? Si los mantenés, la mensajería del
+            preset se asigna solo al resto.
+          </p>
+        </ModalTesla>
+      )}
+
+      {guiaAbierta && <ZebraGuiaModal onClose={() => setGuiaAbierta(false)} />}
 
       {!loading && grupos.length === 0 && <p className={styles.vacio}>No hay etiquetas para imprimir.</p>}
 

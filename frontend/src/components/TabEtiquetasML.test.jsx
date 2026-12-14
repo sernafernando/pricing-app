@@ -9,10 +9,24 @@ import { render, screen, within, fireEvent, waitFor } from '@testing-library/rea
 import TabEtiquetasML from './TabEtiquetasML';
 import { agrupar } from './etiquetasMlGrupos';
 import api from '../services/api';
-import { printZpl } from '../services/zebraPrint';
+import { descargarZpl, listarImpresoras, printZpl } from '../services/zebraPrint';
+import { mlPublicationsPresetsAPI } from '../services/mlPublicationsPresets';
 
 vi.mock('../services/api', () => ({ default: { get: vi.fn(), post: vi.fn() } }));
-vi.mock('../services/zebraPrint', () => ({ printZpl: vi.fn() }));
+vi.mock('../services/zebraPrint', () => ({
+  ZEBRA_DESCARGA_URL: 'https://www.zebra.com/browser-print',
+  ZEBRA_SSL_URL: 'https://127.0.0.1:9101/ssl_support',
+  printZpl: vi.fn(),
+  descargarZpl: vi.fn(),
+  listarImpresoras: vi.fn(),
+  guardarImpresora: vi.fn(),
+  impresoraGuardada: vi.fn(() => null),
+}));
+vi.mock('../services/mlPublicationsPresets', () => ({
+  mlPublicationsPresetsAPI: { list: vi.fn(), create: vi.fn(), update: vi.fn(), remove: vi.fn() },
+}));
+const permisos = new Set();
+vi.mock('../contexts/PermisosContext', () => ({ usePermisos: () => ({ tienePermiso: (p) => permisos.has(p) }) }));
 
 const envio = (shipment_id, tamano, grupo, cantidad = 1, tipo = 'flex', domicilio = 'particular', zona = 'caba') => ({
   shipment_id,
@@ -42,8 +56,12 @@ const MEZCLA = [
 
 beforeEach(() => {
   vi.clearAllMocks();
+  localStorage.clear();
+  permisos.clear();
   api.get.mockResolvedValue({ data: ENVIOS });
   printZpl.mockResolvedValue({ method: 'zebra', success: true });
+  listarImpresoras.mockResolvedValue({ estado: 'ok', impresoras: [{ uid: 'z1', name: 'ZD420' }] });
+  mlPublicationsPresetsAPI.list.mockResolvedValue([]);
 });
 
 describe('agrupar', () => {
@@ -107,7 +125,7 @@ describe('TabEtiquetasML', () => {
     });
     render(<TabEtiquetasML />);
     fireEvent.click(await screen.findByRole('button', { name: /Imprimir lote chico/ }));
-    await waitFor(() => expect(printZpl).toHaveBeenCalledWith('^XA^XZ', 'lote-chico'));
+    await waitFor(() => expect(printZpl).toHaveBeenCalledWith('^XA^XZ', 'lote-chico', { reintentable: true }));
     expect(api.post).toHaveBeenCalledWith('/preparacion/etiquetas-ml/imprimir', { shipment_ids: ['1', '2', '3'] });
     const estado = await screen.findByRole('status');
     expect(estado).toHaveTextContent('Impresas: 3 de 3');
@@ -229,5 +247,248 @@ describe('TabEtiquetasML', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Colecta' }));
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Agrupar por zona' })).not.toBeInTheDocument());
     expect(screen.queryByRole('region', { name: /Cordón 1/ })).not.toBeInTheDocument();
+  });
+});
+
+// ── Presets por mensajería, precio de venta ML e impresión directa (etiquetas-presets-mensajeria S1-S8) ──
+
+const LOGISTICAS = [
+  { id: 1, nombre: 'Moto Sur', activa: true },
+  { id: 2, nombre: 'Camioneta', activa: true },
+  { id: 3, nombre: 'Vieja', activa: false },
+];
+const conPrecio = (e, precio) => ({ ...e, precio });
+const CON_PRECIOS = [conPrecio(envio('1', 'chico', 'R1'), '60001.00'), conPrecio(envio('2', 'chico', 'R1'), null)];
+const PRESET_MOTO = {
+  id: 10,
+  vista: 'etiquetas_ml',
+  nombre: 'Moto seguro',
+  compartido: true,
+  editable: false,
+  payload: { columns: { visibility: {}, order: [] }, params: { tipo: 'flex', precio_max: '150000', mensajeria: '1' } },
+};
+const IMPRESO_OK = { data: { zpl: 'ZPL', impresos: ['1', '2'], errores: [], carga_activa: true, flex: null } };
+
+function rutas({ envios = CON_PRECIOS, conflictos = [], asignacion = null } = {}) {
+  api.get.mockImplementation(async (url) => ({ data: url === '/logisticas' ? LOGISTICAS : envios }));
+  api.post.mockImplementation(async (url, body) => {
+    if (url.endsWith('/mensajeria/conflictos')) return { data: { mensajeria: 'Moto Sur', cambiarian: conflictos } };
+    if (url.endsWith('/mensajeria')) {
+      return {
+        data: asignacion ?? { mensajeria: 'Moto Sur', asignadas: body.shipment_ids, conservadas: [], sin_etiqueta: [] },
+      };
+    }
+    return IMPRESO_OK;
+  });
+}
+
+async function abrirR1() {
+  fireEvent.click(await screen.findByRole('button', { name: 'Ver envíos de R1 — Prod R1' }));
+}
+
+async function aplicarPreset(nombre) {
+  fireEvent.click(await screen.findByRole('button', { name: /^Preset:/ }));
+  fireEvent.click(await screen.findByRole('button', { name: `Aplicar ${nombre}` }));
+}
+
+const llamadasA = (sufijo) => api.post.mock.calls.filter(([url]) => url.endsWith(sufijo));
+
+describe('TabEtiquetasML: precio de venta ML', () => {
+  it('shows each shipment its order total, or "sin precio"', async () => {
+    rutas();
+    render(<TabEtiquetasML />);
+    await abrirR1();
+    const lista = screen.getByRole('list');
+    expect(within(lista).getByText('$ 60.001')).toBeInTheDocument();
+    expect(within(lista).getByText('sin precio')).toBeInTheDocument();
+  });
+
+  it('filters by a minimum and a maximum price through the API', async () => {
+    rutas();
+    render(<TabEtiquetasML />);
+    fireEvent.change(await screen.findByLabelText('Precio de venta ML mínimo'), { target: { value: '20000' } });
+    fireEvent.change(screen.getByLabelText('Precio de venta ML máximo'), { target: { value: '150000' } });
+    await waitFor(() =>
+      expect(api.get).toHaveBeenLastCalledWith('/preparacion/etiquetas-ml', {
+        params: { incluir_impresos: false, precio_min: '20000', precio_max: '150000' },
+      }),
+    );
+  });
+});
+
+describe('TabEtiquetasML: presets', () => {
+  it('applies a shared preset: its filters and its mensajería', async () => {
+    rutas();
+    mlPublicationsPresetsAPI.list.mockResolvedValue([PRESET_MOTO]);
+    render(<TabEtiquetasML />);
+    await aplicarPreset('Moto seguro');
+    await waitFor(() =>
+      expect(api.get).toHaveBeenLastCalledWith('/preparacion/etiquetas-ml', {
+        params: { incluir_impresos: false, tipo: 'flex', precio_max: '150000' },
+      }),
+    );
+    expect(screen.getByLabelText('Precio de venta ML máximo')).toHaveValue(150000);
+    expect(screen.getByText('Mensajería al imprimir: Moto Sur')).toBeInTheDocument();
+    expect(mlPublicationsPresetsAPI.list).toHaveBeenCalledWith('etiquetas_ml');
+  });
+
+  it('an operator applies presets but cannot save them', async () => {
+    rutas();
+    mlPublicationsPresetsAPI.list.mockResolvedValue([PRESET_MOTO]);
+    render(<TabEtiquetasML />);
+    fireEvent.click(await screen.findByRole('button', { name: /^Preset:/ }));
+    expect(await screen.findByRole('button', { name: 'Aplicar Moto seguro' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Guardar como nuevo' })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Mensajería del preset')).not.toBeInTheDocument();
+  });
+
+  it('config saves a shared preset with every filter, the price range and one existing mensajería', async () => {
+    permisos.add('envios_flex.config');
+    rutas();
+    mlPublicationsPresetsAPI.create.mockImplementation(async (body) => ({ ...body, id: 20, editable: true }));
+    render(<TabEtiquetasML />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Turbo' }));
+    fireEvent.change(screen.getByLabelText('Precio de venta ML máximo'), { target: { value: '90000' } });
+    const mensajeria = await screen.findByLabelText('Mensajería del preset');
+    // Only the active ones of the existing mensajerías, never free text.
+    expect(within(mensajeria).getAllByRole('option').map((o) => o.textContent)).toEqual([
+      'Sin mensajería',
+      'Moto Sur',
+      'Camioneta',
+    ]);
+    fireEvent.change(mensajeria, { target: { value: '2' } });
+    fireEvent.click(screen.getByRole('button', { name: /^Preset:/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Guardar como nuevo' }));
+    expect(screen.queryByRole('radio', { name: 'Personal' })).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Nombre'), { target: { value: 'Camioneta turbo' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar' }));
+    await waitFor(() =>
+      expect(mlPublicationsPresetsAPI.create).toHaveBeenCalledWith({
+        vista: 'etiquetas_ml',
+        nombre: 'Camioneta turbo',
+        compartido: true,
+        payload: { columns: { visibility: {}, order: [] }, params: { tipo: 'turbo', precio_max: '90000', mensajeria: '2' } },
+      }),
+    );
+  });
+});
+
+describe('TabEtiquetasML: mensajería del preset al imprimir', () => {
+  it('without conflicts prints and then assigns the mensajería', async () => {
+    rutas();
+    mlPublicationsPresetsAPI.list.mockResolvedValue([PRESET_MOTO]);
+    render(<TabEtiquetasML />);
+    await aplicarPreset('Moto seguro');
+    fireEvent.click(await screen.findByRole('button', { name: /Imprimir lote chico/ }));
+    await waitFor(() => expect(llamadasA('/mensajeria')).toHaveLength(1));
+    expect(llamadasA('/mensajeria/conflictos')[0][1]).toEqual({ preset_id: 10, shipment_ids: ['1', '2'] });
+    expect(llamadasA('/mensajeria')[0][1]).toEqual({ preset_id: 10, shipment_ids: ['1', '2'], sobrescribir: false });
+    // The assignment comes after the labels are out.
+    expect(printZpl.mock.invocationCallOrder[0]).toBeLessThan(
+      api.post.mock.invocationCallOrder[api.post.mock.calls.findIndex(([url]) => url.endsWith('/mensajeria'))],
+    );
+    expect(await screen.findByRole('status')).toHaveTextContent('Mensajería Moto Sur: 2 asignadas');
+  });
+
+  it('asks once, with how many would change, before overwriting another mensajería', async () => {
+    rutas({ conflictos: ['1'] });
+    mlPublicationsPresetsAPI.list.mockResolvedValue([PRESET_MOTO]);
+    render(<TabEtiquetasML />);
+    await aplicarPreset('Moto seguro');
+    fireEvent.click(await screen.findByRole('button', { name: /Imprimir lote chico/ }));
+    expect(await screen.findByText(/1 envío ya tiene otra mensajería/)).toBeInTheDocument();
+    expect(llamadasA('/imprimir')).toHaveLength(0);
+    fireEvent.click(screen.getByRole('button', { name: 'Cambiar a Moto Sur' }));
+    await waitFor(() => expect(llamadasA('/mensajeria')).toHaveLength(1));
+    expect(llamadasA('/mensajeria')[0][1].sobrescribir).toBe(true);
+  });
+
+  it('keeping the current mensajería prints and assigns only the rest', async () => {
+    rutas({ conflictos: ['1'], asignacion: { mensajeria: 'Moto Sur', asignadas: ['2'], conservadas: ['1'], sin_etiqueta: [] } });
+    mlPublicationsPresetsAPI.list.mockResolvedValue([PRESET_MOTO]);
+    render(<TabEtiquetasML />);
+    await aplicarPreset('Moto seguro');
+    fireEvent.click(await screen.findByRole('button', { name: /Imprimir lote chico/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Mantener la actual' }));
+    await waitFor(() => expect(llamadasA('/mensajeria')).toHaveLength(1));
+    expect(llamadasA('/mensajeria')[0][1].sobrescribir).toBe(false);
+    expect(await screen.findByRole('status')).toHaveTextContent('1 conservaron la suya');
+  });
+
+  it('without a preset nothing is assigned', async () => {
+    rutas();
+    render(<TabEtiquetasML />);
+    fireEvent.click(await screen.findByRole('button', { name: /Imprimir lote chico/ }));
+    await waitFor(() => expect(printZpl).toHaveBeenCalled());
+    expect(llamadasA('/mensajeria')).toHaveLength(0);
+    expect(llamadasA('/mensajeria/conflictos')).toHaveLength(0);
+  });
+});
+
+describe('TabEtiquetasML: impresión directa (S8)', () => {
+  it('prints straight to the Zebra without waiting for a download', async () => {
+    rutas();
+    render(<TabEtiquetasML />);
+    fireEvent.click(await screen.findByRole('button', { name: /Imprimir lote chico/ }));
+    await waitFor(() => expect(printZpl).toHaveBeenCalledWith('ZPL', 'lote-chico', { reintentable: true }));
+    expect(await screen.findByText('Impresora: ZD420')).toBeInTheDocument();
+  });
+
+  it('when Browser Print asks to allow the site: tells the operator, retries, and assigns only after it prints', async () => {
+    rutas();
+    mlPublicationsPresetsAPI.list.mockResolvedValue([PRESET_MOTO]);
+    printZpl.mockResolvedValueOnce({ method: 'none', success: false, estado: 'permiso' });
+    render(<TabEtiquetasML />);
+    await aplicarPreset('Moto seguro');
+    fireEvent.click(await screen.findByRole('button', { name: /Imprimir lote chico/ }));
+    expect(await screen.findByText(/Aceptá el aviso de Zebra Browser Print/)).toBeInTheDocument();
+    expect(llamadasA('/mensajeria')).toHaveLength(0);
+    fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }));
+    await waitFor(() => expect(printZpl).toHaveBeenCalledTimes(2));
+    expect(printZpl).toHaveBeenLastCalledWith('ZPL', 'lote-chico', { reintentable: true });
+    // The retry resends the same labels: ML is not asked again.
+    expect(llamadasA('/imprimir')).toHaveLength(1);
+    await waitFor(() => expect(llamadasA('/mensajeria')).toHaveLength(1));
+  });
+
+  it('a failed send never loses the print: the download is offered and counts as printed', async () => {
+    rutas();
+    mlPublicationsPresetsAPI.list.mockResolvedValue([PRESET_MOTO]);
+    printZpl.mockResolvedValueOnce({ method: 'none', success: false, estado: 'error_envio' });
+    render(<TabEtiquetasML />);
+    await aplicarPreset('Moto seguro');
+    fireEvent.click(await screen.findByRole('button', { name: /Imprimir lote chico/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Descargar .zpl' }));
+    expect(descargarZpl).toHaveBeenCalledWith('ZPL', 'lote-chico');
+    await waitFor(() => expect(llamadasA('/mensajeria')).toHaveLength(1));
+  });
+
+  it('without Browser Print the file is downloaded and the guide is one click away', async () => {
+    rutas();
+    listarImpresoras.mockResolvedValue({ estado: 'no_disponible', impresoras: [] });
+    printZpl.mockResolvedValueOnce({ method: 'download', success: true, estado: 'no_disponible' });
+    render(<TabEtiquetasML />);
+    fireEvent.click(await screen.findByRole('button', { name: /Imprimir lote chico/ }));
+    expect(await screen.findByRole('status')).toHaveTextContent('Se descargó el archivo .zpl');
+    fireEvent.click(screen.getAllByRole('button', { name: 'Cómo instalar Zebra Browser Print' })[0]);
+    expect(await screen.findByRole('link', { name: /Descargar Zebra Browser Print/ })).toHaveAttribute(
+      'href',
+      expect.stringContaining('zebra.com'),
+    );
+  });
+
+  it('with several printers the chosen one is remembered on this PC', async () => {
+    rutas();
+    listarImpresoras.mockResolvedValue({
+      estado: 'ok',
+      impresoras: [
+        { uid: 'z1', name: 'ZD420' },
+        { uid: 'z2', name: 'GK420' },
+      ],
+    });
+    const { guardarImpresora } = await import('../services/zebraPrint');
+    render(<TabEtiquetasML />);
+    fireEvent.change(await screen.findByLabelText('Impresora'), { target: { value: 'z2' } });
+    expect(guardarImpresora).toHaveBeenCalledWith('z2');
   });
 });
