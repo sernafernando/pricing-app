@@ -35,7 +35,10 @@ TITULO_RESUMEN = "Reporte de Ventas"
 VENDEDOR_TODOS = "Todos"
 
 _COMPROBANTE = re.compile(r"\b(Fc|Nc|Nd)\s+([A-Z])\s+(\d{1,5})-(\d{1,8})\b")
-_IMPORTE = re.compile(r"^-?\d{1,3}(?:,\d{3})*\.\d{2}$")
+# An amount as GBP prints it with the PC's regional format: "18,388.00" or "18.388,00" (es-AR), with or without the
+# thousands separator. The last separator, followed by exactly 2 digits, is the decimal one; the other one may only
+# group thousands, so a mixed or ambiguous text ("18.388.00", "1,234.567,89") is no amount.
+_IMPORTE = re.compile(r"^-?(?:\d{1,3}(?:,\d{3})*|\d+)\.\d{2}$|^-?(?:\d{1,3}(?:\.\d{3})*|\d+),\d{2}$")
 _FECHA = re.compile(r"^\d{2}/\d{2}/\d{4}$")
 _MONEDA = re.compile(r"^[A-Z]{3}$")
 
@@ -208,10 +211,12 @@ def _juntar(partes: list[str]) -> str:
 
 
 def _importe(texto: str) -> Decimal:
+    """An amount in either format (`_IMPORTE`): the thousands separators dropped, the decimal one made a point."""
     if not _IMPORTE.match(texto):
         raise ReporteInvalido(f"Importe ilegible: {texto!r}")
+    entero, decimales = texto[:-3], texto[-2:]
     try:
-        return Decimal(texto.replace(",", ""))
+        return Decimal(f"{entero.replace(',', '').replace('.', '')}.{decimales}")
     except InvalidOperation as exc:
         raise ReporteInvalido(f"Importe ilegible: {texto!r}") from exc
 

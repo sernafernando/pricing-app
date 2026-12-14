@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from typing import Iterator
 
 from fastapi.testclient import TestClient
-from sqlalchemy import Engine, Enum
+from sqlalchemy import Engine, Enum, text
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.schema import CreateTable
 
@@ -18,13 +18,17 @@ from app.models.codigo_postal_cordon import CodigoPostalCordon
 from app.models.colecta import Colecta
 from app.models.etiqueta_colecta import EtiquetaColecta
 from app.models.etiqueta_envio import EtiquetaEnvio
+from app.models.etiqueta_envio_logistica_historial import EtiquetaEnvioLogisticaHistorial
 from app.models.logistica import Logistica
+from app.models.ml_publicaciones_preset import MlPublicacionesPreset
 from app.models.ml_orders_ops import MlOrderItemOps, MlOrdersOps, MlShipmentOps
 from app.models.preparacion_etiquetas_config import PreparacionEtiquetasConfig, PreparacionEtiquetasConfigHistorial
+from app.models.preparacion_impresion_lote import PreparacionImpresionLote
 from app.models.operador import Operador
 from app.models.tb_item import TBItem
 from app.models.transporte import Transporte
 from app.models.usuario import Usuario
+from app.services.etiquetas import logistica_historial_sql
 from tests.conftest import _patch_pg_types_for_sqlite, _restore_pristine_pg_types
 from tests.services.sell._schema import throwaway_schema
 
@@ -45,6 +49,10 @@ TABLES = [
     EtiquetaEnvio.__table__,
     Colecta.__table__,
     EtiquetaColecta.__table__,
+    # The mensajería of the active preset (S6) and the history its assignment leaves.
+    MlPublicacionesPreset.__table__,
+    EtiquetaEnvioLogisticaHistorial.__table__,
+    PreparacionImpresionLote.__table__,
 ]
 USUARIO_ID = 7
 
@@ -58,6 +66,9 @@ def _create_tables(engine: Engine) -> None:
                     if isinstance(column.type, Enum):
                         column.type.create(bind=conn, checkfirst=True)
                 conn.execute(CreateTable(table, include_foreign_key_constraints=[]))
+            # The live history trigger of `etiquetas_envio.logistica_id`: every assignment is audited by it.
+            for sql in logistica_historial_sql.UPGRADE_SQL:
+                conn.execute(text(sql))
     finally:
         _patch_pg_types_for_sqlite()
 
@@ -77,9 +88,9 @@ def pg_session(prefix: str) -> Iterator[Session]:
             _patch_pg_types_for_sqlite()
 
 
-def cliente(db: Session, permisos: set[str]) -> TestClient:
+def cliente(db: Session, permisos: set[str], usuario_id: int = USUARIO_ID) -> TestClient:
     user = Usuario()
-    user.id = USUARIO_ID
+    user.id = usuario_id
     user._permisos_cache = set(permisos)
 
     def _db():

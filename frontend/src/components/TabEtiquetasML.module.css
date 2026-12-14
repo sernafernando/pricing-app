@@ -197,3 +197,70 @@
   font-size: 14px;
   font-weight: 500;
 }
+
+/* The mensajería the active preset assigns at print time. */
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--brand-primary);
+  color: var(--text-primary);
+  font-size: 0.85rem;
+}
+
+/* Precio de venta ML: min and max. */
+.rango {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-secondary);
+}
+
+.inputPrecio {
+  composes: field from '../styles/forms-tesla.css';
+  width: 7.5rem;
+}
+
+.precio {
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+}
+
+.sinPrecio {
+  padding: 1px 6px;
+  border-radius: var(--radius-sm);
+  border: 1px dashed var(--warning);
+  color: var(--text-secondary);
+  font-size: 0.8rem;
+}
+
+/* Zebra Browser Print state of this PC. */
+.impresora {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  color: var(--text-secondary);
+  font-size: 0.9rem;
+}
+
+.link {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--brand-primary);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.textoPendiente {
+  margin: 0 0 8px;
+}
+
+.acciones {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}

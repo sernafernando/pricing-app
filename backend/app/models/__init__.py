@@ -115,6 +115,7 @@ from app.models.rma_claim_ml_message import RmaClaimMLMessage
 from app.models.colecta import Colecta
 from app.models.etiqueta_colecta import EtiquetaColecta
 from app.models.preparacion_etiquetas_config import PreparacionEtiquetasConfig, PreparacionEtiquetasConfigHistorial
+from app.models.preparacion_impresion_lote import PreparacionImpresionLote
 from app.models.weather_history import WeatherHistory
 
 # RRHH — Recursos Humanos
@@ -704,4 +705,5 @@ __all__ = [
     "OdooAvisoEnviado",
     "PreparacionEtiquetasConfig",
     "PreparacionEtiquetasConfigHistorial",
+    "PreparacionImpresionLote",
 ]

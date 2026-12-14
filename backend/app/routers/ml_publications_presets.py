@@ -25,6 +25,7 @@ Access to each view is its screen's: `PERMISOS_PUBLICACIONES_ML` for the Publica
 
 from __future__ import annotations
 
+import re
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Query, Response, status
@@ -36,6 +37,7 @@ from app.api.deps import require_algun_permiso
 from app.core.constants import PERMISOS_PUBLICACIONES_ML
 from app.core.database import get_db
 from app.core.exceptions import ErrorCode, api_error
+from app.models.logistica import Logistica
 from app.models.ml_publicaciones_preset import MlPublicacionesLayout, MlPublicacionesPreset
 from app.models.usuario import Usuario
 from app.schemas.ml_publicaciones_presets import (
@@ -74,6 +76,15 @@ PERMISOS_METRICAS_CLIENTES = ["ventas_fuera.ver_metricas_pdf"]
 # `PresetVista` leaves it out, so the presets endpoints refuse it (422) and no shared-presets permission applies.
 VISTA_WHATSAPP = "whatsapp"
 PERMISOS_WHATSAPP = ["whatsapp.ver"]
+# Preparación → Etiquetas ML: the tab's permission opens its presets; they are shared only and written with the
+# config permission of the labels (etiquetas-presets-mensajeria S1).
+VISTA_ETIQUETAS_ML = "etiquetas_ml"
+PERMISOS_ETIQUETAS_ML = ["preparacion.etiquetas_ml"]
+PERMISO_PRESETS_ETIQUETAS_ML = "envios_flex.config"
+# Views whose presets are shared only: nobody saves a personal one.
+VISTAS_SOLO_COMPARTIDAS = frozenset({VISTA_ETIQUETAS_ML})
+# Etiquetas ML's preset param holding the mensajería (a `logisticas` id) assigned at print time.
+PARAM_MENSAJERIA = "mensajeria"
 
 # The Métricas screens' panels (metricas-auditoria S7: "TODOS los paneles sean ocultables y movibles"): each user's
 # order of the panels, the ones removed (`visibility` false) and the ones folded (`plegados`). Layout only, no presets.
@@ -95,6 +106,7 @@ _PANTALLAS = {
     VISTA_TIENDA: (PERMISOS_TIENDA, PERMISO_PRESETS_COMPARTIDOS_TIENDA),
     VISTA_METRICAS_CLIENTES: (PERMISOS_METRICAS_CLIENTES, PERMISO_PRESETS_COMPARTIDOS_METRICAS),
     VISTA_WHATSAPP: (PERMISOS_WHATSAPP, None),  # no presets: never asked for a shared-presets permission
+    VISTA_ETIQUETAS_ML: (PERMISOS_ETIQUETAS_ML, PERMISO_PRESETS_ETIQUETAS_ML),
     VISTA_PANELES_METRICAS: (PERMISOS_PANELES_METRICAS, None),
     VISTA_PANELES_TIENDA_NUBE: (PERMISOS_PANELES_TIENDA_NUBE, None),
     VISTA_PANELES_VENTAS_FUERA: (PERMISOS_PANELES_VENTAS_FUERA, None),
@@ -117,6 +129,7 @@ screen_user = require_algun_permiso(
         *PERMISOS_PANELES_VENTAS_FUERA,
         *PERMISOS_PANELES_TPLINK,
         PERMISO_AUDITORIA_STOCK,
+        *PERMISOS_ETIQUETAS_ML,
     ]
 )
 
@@ -153,6 +166,25 @@ def _check_compartidos(db: Session, user: Usuario, vista: str) -> None:
         raise _forbidden(["presets de esta vista"])
     if not _tiene(db, user, codigo):
         raise _forbidden([codigo])
+
+
+def _check_mensajeria(db: Session, vista: str, payload: Optional[dict]) -> None:
+    """An Etiquetas ML preset's mensajería must be an active one of `logisticas` (422 otherwise): it is assigned to
+    the printed shipments, so it is checked when it is saved, not first when printing."""
+    if vista != VISTA_ETIQUETAS_ML or payload is None:
+        return
+    valor = (payload.get("params") or {}).get(PARAM_MENSAJERIA)
+    if valor is None:
+        return
+    activa = (
+        isinstance(valor, str)
+        and re.fullmatch(r"[0-9]{1,9}", valor) is not None
+        and db.query(Logistica.id).filter(Logistica.id == int(valor), Logistica.activa.is_(True)).first() is not None
+    )
+    if not activa:
+        raise api_error(
+            status.HTTP_422_UNPROCESSABLE_ENTITY, ErrorCode.VALIDATION_ERROR, "La mensajería no existe o está inactiva"
+        )
 
 
 def _is_visible(preset: MlPublicacionesPreset, user: Usuario) -> bool:
@@ -328,10 +360,13 @@ def create_preset(
 ) -> PresetItem:
     """Create a personal preset of the caller, or a shared one (`compartido`, needs the shared presets' permission)."""
     _check_vista(db, user, body.vista)
+    if body.vista in VISTAS_SOLO_COMPARTIDAS and not body.compartido:
+        raise _forbidden([f"presets personales de {body.vista} (solo compartidos)"])
     if body.compartido:
         _check_compartidos(db, user, body.vista)
     owner_id = None if body.compartido else user.id
     _check_nombre(db, owner_id=owner_id, vista=body.vista, nombre=body.nombre)
+    _check_mensajeria(db, body.vista, body.payload.model_dump())
     preset = MlPublicacionesPreset(
         usuario_id=owner_id,
         vista=body.vista,
@@ -356,6 +391,7 @@ def update_preset(
         _check_nombre(db, owner_id=preset.usuario_id, vista=preset.vista, nombre=body.nombre, exclude_id=preset.id)
         preset.nombre = body.nombre
     if body.payload is not None:
+        _check_mensajeria(db, preset.vista, body.payload.model_dump())
         preset.payload = body.payload.model_dump()
     _commit(db)
     db.refresh(preset)
