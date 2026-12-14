@@ -77,7 +77,9 @@ from app.schemas.ml_publications_view import OpcionesEnvioResponse
 from app.schemas.sell_in_out_producto import SellInOutProducto
 from app.services import oc_pendiente, pm_scope
 from app.services.costo_si import lote
+from app.routers import ml_metricas
 from app.services.ml_daily_metrics import board, kpi_strip
+from app.services.ml_daily_metrics import visibilidad as vis
 from app.services.ml_daily_metrics.sales import NO_PRODUCT
 from app.services import envio_producto_eleccion as envio_producto
 from app.services import envio_real_service
@@ -2072,6 +2074,52 @@ def stock_audit_level(
     return StockAuditLevel(nivel, grupo_marca or None, grupo_categoria or None)
 
 
+def stock_audit_canal(
+    canal: str = Query(
+        stock_audit.CANAL_ML,
+        description=(
+            "whose sales the sales columns show: ml (Mercado Libre, the default), fuera (every sale that is not ML, "
+            "Tienda Nube included: Métricas ML's Por fuera) or todo (both added); the stock never changes"
+        ),
+    ),
+) -> str:
+    """The canal of a stock audit request (422 an unknown one)."""
+    if canal not in stock_audit.CANALES:
+        raise _unprocessable(FilterError("canal", f"unknown value {canal}; known: {', '.join(stock_audit.CANALES)}"))
+    return canal
+
+
+def _forbidden(detail: str) -> Exception:
+    return api_error(status.HTTP_403_FORBIDDEN, ErrorCode.INSUFFICIENT_PERMISSIONS, detail)
+
+
+def _fuera_view(
+    user: Usuario, canal: str, permisos: PermisosService, auth_db: Session
+) -> tuple[bool, bool, Optional[tuple[str, ...]]]:
+    """canal=fuera|todo, as the Métricas board gates it (`ml_metricas`): 403 without every permission of
+    `PERMISOS_CANAL[canal]` (fuera `ventas_fuera.ver_metricas_pdf`, todo that and `ml_metricas.ver`), for
+    `tplink.solo` (por fuera has no TP lock) and without a linked GBP seller when the caller may see only their own
+    (`visibilidad.alcance_vendedor`). Answers (sales, margin, seller scope): the sales are seen; the profit figures need
+    the audit's own `ml_metricas.ver_ganancia` (the current markup columns are ML's) AND the board's profit view of
+    the canal (`_can_see_margin`) with every fuera figure (`_faltan_fuera` empty: the audit has no per-figure
+    blanking, so it shows none rather than one the caller may not see)."""
+    for requisito in ml_metricas.PERMISOS_CANAL[canal]:
+        if not ml_metricas._cumple(permisos, user, requisito):
+            raise _forbidden(f"Se requiere el permiso {requisito[0][0]} para ver las ventas del canal {canal}")
+    if ml_metricas._tp_solo(auth_db, user):
+        raise _forbidden(f"{ml_metricas.TPLINK_SOLO}: las ventas por fuera no están disponibles")
+    try:
+        alcance = vis.alcance_vendedor(auth_db, user, lambda codigo: permisos.tiene_permiso(user, codigo))
+    except vis.SinVendedor as exc:
+        raise _forbidden(str(exc)) from exc
+    margin = (
+        permisos.tiene_permiso(user, PERMISO_GANANCIA)
+        and ml_metricas._can_see_margin(auth_db, user, canal)
+        and not ml_metricas._faltan_fuera(auth_db, user, canal)
+    )
+    return True, margin, alcance
+
+
 def _in_pm_scope(f: PublicationFilter, user: Usuario, auth_db: Session) -> PublicationFilter:
     """The audit of a caller without full view, narrowed to their own (marca, categoria) pairs (metricas-auditoria S3,
     owner: "los pms que tengan auditoría ven como si tuvieran el filtro de pms activo, solo sus cosas"): the pairs of
@@ -2096,17 +2144,23 @@ def _read_stock_audit(
     auth_db: Session,
     level: Optional[StockAuditLevel] = None,
     page: Optional[slice] = None,
+    canal: str = stock_audit.CANAL_ML,
 ) -> _StockAuditRead:
     """The stock audit for `user` (the view and its export share it): the order checked against what the caller may
     see (422 unknown, 403 a sales or margin order without its permission), every row built, narrowed to the drilled
     group and sorted; at the Marca / Categoría level the rows are grouped (`stock_audit.group_rows`) and the groups
     sorted by the same order. With `page` and an order that reads no detail column (`stock_audit.page_first`), the
     rows are sorted and cut first and only the page's rows get their detail (sales, Rotación, markups, Tipo/Estado);
-    the total, the KPIs and the order are always over every row (pubml-lentitud L4)."""
+    the total, the KPIs and the order are always over every row (pubml-lentitud L4). `canal` changes only the sales
+    columns (`stock_audit.add_sales`); fuera and todo are gated as the Métricas board gates them (`_fuera_view`)."""
     level = level or StockAuditLevel(stock_audit.PRODUCTO, None, None)
     permisos = PermisosService(auth_db)
-    can_see_sales = permisos.tiene_permiso(user, PERMISO_METRICAS)
-    can_see_margin = can_see_sales and permisos.tiene_permiso(user, PERMISO_GANANCIA)
+    alcance: Optional[tuple[str, ...]] = None
+    if canal == stock_audit.CANAL_ML:
+        can_see_sales = permisos.tiene_permiso(user, PERMISO_METRICAS)
+        can_see_margin = can_see_sales and permisos.tiene_permiso(user, PERMISO_GANANCIA)
+    else:
+        can_see_sales, can_see_margin, alcance = _fuera_view(user, canal, permisos, auth_db)
     if orden not in stock_audit.ORDERS:
         raise _unprocessable(FilterError("orden", f"unknown value {orden}; known: {', '.join(stock_audit.ORDERS)}"))
     if stock_audit.needs_sales(orden) and not can_see_sales:
@@ -2142,6 +2196,8 @@ def _read_stock_audit(
             sales=can_see_sales,
             margin=can_see_margin,
             today=board.today_business(),
+            canal=canal,
+            alcance=alcance,
         )
     except FilterError as exc:
         raise _unprocessable(exc) from exc
@@ -2251,6 +2307,7 @@ def get_stock_audit(
     limit: int = Query(listing.DEFAULT_LIMIT, ge=1, le=listing.MAX_LIMIT),
     offset: int = Query(0, ge=0),
     level: StockAuditLevel = Depends(stock_audit_level),
+    canal: str = Depends(stock_audit_canal),
     db: Session = Depends(get_view_db),
     auth_db: Session = Depends(get_db),  # the Métricas permissions (see `get_items`)
 ) -> dict[str, Any]:
@@ -2258,7 +2315,7 @@ def get_stock_audit(
     its variants under it, what its ERP and Full stock is worth at cost in USD and ARS (the day's BNA rate), and the
     KPI strip over every row (`stock_audit`). `nivel` groups the rows by brand or category (S1-S2), `grupo_*`
     narrows them to one group (rows, total and KPIs)."""
-    read = _read_stock_audit(user, f, orden, dir, db, auth_db, level, page=slice(offset, offset + limit))
+    read = _read_stock_audit(user, f, orden, dir, db, auth_db, level, page=slice(offset, offset + limit), canal=canal)
     drilled = (
         {"grupo_nombres": stock_audit.drill_names(read.audit, level.grupo_marca, level.grupo_categoria)}
         if level.grupo_marca or level.grupo_categoria
@@ -2302,13 +2359,14 @@ def export_stock_audit(
     orden: str = Query("valor_total", description=f"one of {', '.join(stock_audit.ORDERS)}"),
     dir: str = Query("desc", pattern="^(asc|desc)$"),
     level: StockAuditLevel = Depends(stock_audit_level),
+    canal: str = Depends(stock_audit_canal),
     db: Session = Depends(get_view_db),
     auth_db: Session = Depends(get_db),
 ) -> Response:
     """The Auditoría de stock as an Excel workbook (L7): EVERY row of the view (not the page) in its order, with the
     same filters and permissions, each base product followed by its variants and packs (`export.stock_audit_lines`).
     The audit is built in memory as the view builds it, so the file is one response, not a stream."""
-    read = _read_stock_audit(user, f, orden, dir, db, auth_db, level)
+    read = _read_stock_audit(user, f, orden, dir, db, auth_db, level, canal=canal)
     rows = [_stock_audit_out(read, r, orden, dir) for r in read.ordered]
     if read.nivel != stock_audit.PRODUCTO:
         _attach_group_products(read, rows, orden, dir)

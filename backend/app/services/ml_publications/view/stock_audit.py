@@ -85,6 +85,8 @@ from app.services.ml_publications.view.markup_service import ItemMarkup, aggrega
 from app.services.ml_publications.view.products import product_pairs
 from app.services.ml_publications.view.row_metrics import (
     SummedSales,
+    fuera_metrics_by_product,
+    fuera_summed_sales,
     fulfillment_by_mla,
     metrics_by_mla,
     summed_sales,
@@ -771,6 +773,25 @@ def summed_from_rows(db: Session, members: list[tuple[str, str, Decimal]], sell_
     mlas = sorted({mla for _, mla, _ in members})
     figures = metrics_by_mla(db, mlas, sell_in_out=sell_in_out) if mlas else {}
     splits = fulfillment_by_mla(db, mlas) if mlas else {}
+    return _summed_from(figures, splits, members)
+
+
+def fuera_summed_from_rows(
+    db: Session, members: list[tuple[str, str, Decimal]], sell_in_out: bool, alcance: Optional[tuple[str, ...]]
+) -> SummedSales:
+    """`row_metrics.fuera_summed_sales` from each product's own fuera Board row (`fuera_metrics_by_product`), added
+    one by one with `Sales.add` (no Full split por fuera): the definition the SQL sums answer the same as, and the seam
+    the tests that hand-make fuera rows patch `fuera_summed_sales` with."""
+    items = sorted({item for _, item, _ in members})
+    figures = fuera_metrics_by_product(db, items, sell_in_out=sell_in_out, alcance=alcance) if items else {}
+    return _summed_from(figures, {}, members)
+
+
+def _summed_from(
+    figures: Mapping[str, board.Row],
+    splits: Mapping[str, board.ShippingSplit],
+    members: list[tuple[str, str, Decimal]],
+) -> SummedSales:
     by_key: dict[str, Sales] = {}
     for key, mla, factor in members:
         if (found := figures.get(mla)) is not None:
@@ -804,14 +825,33 @@ def _members(rows: Iterable[Row]) -> list[tuple[Sales, str, Decimal]]:
     return out
 
 
-def _apply_sales(db: Session, members: list[tuple[Sales, str, Decimal]], sell_in_out: bool) -> None:
+def _fuera_members(rows: Iterable[Row]) -> list[tuple[Sales, str, Decimal]]:
+    """`_members` for the fuera Board, keyed by product (a fuera line has no publication): every row's own product,
+    with or without a publication, and each variant's or pack's product on itself and on its base row, in base
+    units."""
+    out: list[tuple[Sales, str, Decimal]] = []
+    for r in rows:
+        out.append((r.sales, str(r.product.item_id), Decimal(1)))
+        for v in r.variants.values():
+            out.append((v.sales, str(v.product.item_id), Decimal(1)))
+            out.append((r.sales, str(v.product.item_id), v.cantidad))
+    return out
+
+
+def _apply_sales(
+    db: Session,
+    members: list[tuple[Sales, str, Decimal]],
+    sell_in_out: bool,
+    read_sums: Optional[Callable[[list[tuple[str, str, Decimal]]], SummedSales]] = None,
+) -> None:
     """Every row's and variant's sales from ONE Board read (module docstring): each one's figures summed in SQL over
-    the Board's own rows (`summed_sales`), then the series and Full split of the publications that have one, in the
-    order `Sales.add` would add them."""
+    the Board's own rows (`summed_sales`, or `read_sums`: the fuera read), then the series and Full split of the
+    publications that have one, in the order `Sales.add` would add them."""
     keys: dict[int, tuple[str, Sales]] = {}
     for sales, _, _ in members:
         keys.setdefault(id(sales), (str(len(keys)), sales))
-    read = summed_sales(db, [(keys[id(sales)][0], mla, factor) for sales, mla, factor in members], sell_in_out)
+    keyed = [(keys[id(sales)][0], mla, factor) for sales, mla, factor in members]
+    read = summed_sales(db, keyed, sell_in_out) if read_sums is None else read_sums(keyed)
     for key, sales in keys.values():
         if (sums := read.sums.get(key)) is not None:
             sales.add_sums(sums)
@@ -824,14 +864,35 @@ def _apply_sales(db: Session, members: list[tuple[Sales, str, Decimal]], sell_in
                 sales.add_series(*series, factor)
 
 
-def add_sales(db: Session, audit: "Audit", sell_in_out: bool, today: date) -> None:
-    """Every row's and variant's sales and Rotación figures with ONE Board read (pubml-lentitud): the rows' own
-    publications and, when the filter left some of their products' publications out, those too, for the whole
-    products the Rotación group reads (`add_rotation`)."""
+CANAL_ML, CANAL_FUERA, CANAL_TODO = "ml", "fuera", "todo"
+CANALES = (CANAL_ML, CANAL_FUERA, CANAL_TODO)
+
+
+def add_sales(
+    db: Session,
+    audit: "Audit",
+    sell_in_out: bool,
+    today: date,
+    canal: str = CANAL_ML,
+    alcance: Optional[tuple[str, ...]] = None,
+) -> None:
+    """Every row's and variant's sales and Rotación figures with ONE Board read per canal (pubml-lentitud): the rows'
+    own publications and, when the filter left some of their products' publications out, those too, for the whole
+    products the Rotación group reads (`add_rotation`). `canal` (owner: "Todo/ML/Por fuera changes ONLY the sales
+    columns"): ML's Board by publication, the Métricas ML "Por fuera" Board by product (`alcance`: the caller's
+    seller scope), or both added on the same rows; the stock is never read here."""
     whole = _whole_products(db, audit)
     seen = {m for r in audit.rows for m in r.publications}
     extra = {m for w in whole.values() for m in w.publications} - seen
-    _apply_sales(db, _members(audit.rows) + (_members(whole.values()) if extra else []), sell_in_out)
+    if canal in (CANAL_ML, CANAL_TODO):
+        _apply_sales(db, _members(audit.rows) + (_members(whole.values()) if extra else []), sell_in_out)
+    if canal in (CANAL_FUERA, CANAL_TODO):
+        _apply_sales(
+            db,
+            _fuera_members(audit.rows) + (_fuera_members(whole.values()) if extra else []),
+            sell_in_out,
+            lambda keyed: fuera_summed_sales(db, keyed, sell_in_out, alcance),
+        )
     if not extra:  # the filter left every publication of these products in: the screen's rows are the whole products
         whole = {r.product.item_id: r for r in audit.rows}
     add_rotation(db, audit, whole, today)
@@ -1075,14 +1136,23 @@ def page_first(orden: str, nivel: str) -> bool:
 
 
 def enrich(
-    db: Session, pricing_db: Session, audit: "Audit", rows: Iterable[Row], *, sales: bool, margin: bool, today: date
+    db: Session,
+    pricing_db: Session,
+    audit: "Audit",
+    rows: Iterable[Row],
+    *,
+    sales: bool,
+    margin: bool,
+    today: date,
+    canal: str = CANAL_ML,
+    alcance: Optional[tuple[str, ...]] = None,
 ) -> None:
-    """The detail columns of `rows` (the page's, or every row): Tipo and Estado, sales and Rotación (`ml_metricas.ver`)
-    and the current markup (`ml_metricas.ver_ganancia`), each with ONE read for all of them."""
+    """The detail columns of `rows` (the page's, or every row): Tipo and Estado, sales and Rotación of `canal`
+    (`add_sales`) and the current markup (`ml_metricas.ver_ganancia`), each with ONE read for all of them."""
     part = Audit(list(rows), audit.rate, audit.active, audit.costos)
     add_summaries(db, part)
     if sales:
-        add_sales(db, part, sell_in_out=margin, today=today)
+        add_sales(db, part, sell_in_out=margin, today=today, canal=canal, alcance=alcance)
     if margin:
         add_markups(db, pricing_db, part)
 
