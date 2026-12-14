@@ -129,6 +129,8 @@ class TipoAccion(str, enum.Enum):
     MAIL_BUZON_CREADO = "mail_buzon_creado"
     MAIL_BUZON_EDITADO = "mail_buzon_editado"
     MAIL_BUZON_ASIGNADO = "mail_buzon_asignado"
+    # A user read a mail (mail-imap E3): entidad_id = the mail_mensajes id, values {"buzon_id": ...}
+    MAIL_LEIDO = "mail_leido"
 
 
 # Actions about another entity, and which one: they record its id in `entidad_tipo`/`entidad_id`, never in `item_id`
@@ -144,6 +146,7 @@ ENTIDAD_WHATSAPP_LINEA = "whatsapp_linea"
 ENTIDAD_USUARIO = "usuario"
 ENTIDAD_TN_PRODUCTO = "tn_producto"  # Tienda Nube's own product id, not ours
 ENTIDAD_MAIL_BUZON = "mail_buzon"
+ENTIDAD_MAIL_MENSAJE = "mail_mensaje"
 ENTIDAD_POR_TIPO = {
     TipoAccion.CLIENTE_CONTACTO_AGREGADO: ENTIDAD_CLIENTE,
     TipoAccion.CLIENTE_CONTACTO_BORRADO: ENTIDAD_CLIENTE,
@@ -172,6 +175,7 @@ ENTIDAD_POR_TIPO = {
     TipoAccion.MAIL_BUZON_CREADO: ENTIDAD_MAIL_BUZON,
     TipoAccion.MAIL_BUZON_EDITADO: ENTIDAD_MAIL_BUZON,
     TipoAccion.MAIL_BUZON_ASIGNADO: ENTIDAD_MAIL_BUZON,
+    TipoAccion.MAIL_LEIDO: ENTIDAD_MAIL_MENSAJE,
 }
 TIPOS_DE_OTRA_ENTIDAD = frozenset(ENTIDAD_POR_TIPO)
 # The actions whose `item_id` is a product (or NULL): the only rows a product's history and the product filters read.

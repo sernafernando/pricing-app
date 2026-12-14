@@ -1,0 +1,164 @@
+"""Mail E3 (handoffs/mail-imap-plan.md §2): what a user with `mail.ver` reads. Only the mailboxes assigned to them or
+to one of their roles (main or additional); any other mailbox does not exist for them (404, never 403, so its
+existence does not leak). Every read is audited. Attachments are fetched from the server on demand, read-only.
+"""
+
+from __future__ import annotations
+
+import ssl
+from typing import Optional
+
+from email_reply_parser import EmailReplyParser
+from imap_tools import AND, MailBox
+from sqlalchemy import or_
+from sqlalchemy.orm import Session
+
+from app.core.secretos import cifrador_mail
+from app.models.auditoria import ENTIDAD_MAIL_MENSAJE, Auditoria, TipoAccion
+from app.models.mail_buzon import MailBuzon, MailBuzonAsignacion
+from app.models.mail_mensaje import MailAdjunto, MailMensaje
+from app.models.usuario import Usuario
+from app.models.usuario_rol_adicional import UsuarioRolAdicional
+
+TIMEOUT_SEGUNDOS = 30
+LARGO_EXTRACTO = 200
+
+
+class AdjuntoNoDisponible(LookupError):
+    """The server no longer has the message where Pricing read it (renumbered folder, deleted mail)."""
+
+
+def buzon_ids(db: Session, usuario: Usuario) -> list[int]:
+    """The active mailboxes assigned to the user or to any of their roles."""
+    roles = [usuario.rol_id] if usuario.rol_id else []
+    roles += [r for (r,) in db.query(UsuarioRolAdicional.rol_id).filter(UsuarioRolAdicional.usuario_id == usuario.id)]
+    condicion = MailBuzonAsignacion.usuario_id == usuario.id
+    if roles:
+        condicion = or_(condicion, MailBuzonAsignacion.rol_id.in_(roles))
+    return sorted(
+        {
+            b
+            for (b,) in db.query(MailBuzonAsignacion.buzon_id)
+            .join(MailBuzon, MailBuzon.id == MailBuzonAsignacion.buzon_id)
+            .filter(condicion, MailBuzon.activo.is_(True))
+        }
+    )
+
+
+def mis_buzones(db: Session, usuario: Usuario) -> list[MailBuzon]:
+    ids = buzon_ids(db, usuario)
+    if not ids:
+        return []
+    return db.query(MailBuzon).filter(MailBuzon.id.in_(ids)).order_by(MailBuzon.direccion).all()
+
+
+def extracto(texto: Optional[str]) -> str:
+    return " ".join((visible(texto) or "").split())[:LARGO_EXTRACTO]
+
+
+def visible(texto: Optional[str]) -> Optional[str]:
+    """The new text of a message, without the quoted reply and the signature separator below it."""
+    if not texto:
+        return texto
+    return EmailReplyParser.parse_reply(texto).strip()
+
+
+def listar(
+    db: Session,
+    usuario: Usuario,
+    *,
+    buzon_id: Optional[int],
+    carpeta: Optional[str],
+    q: Optional[str],
+    offset: int,
+    limit: int,
+) -> Optional[tuple[int, list[MailMensaje]]]:
+    """(total, page) newest first; None when `buzon_id` is not one of the user's mailboxes."""
+    ids = buzon_ids(db, usuario)
+    if buzon_id is not None:
+        if buzon_id not in ids:
+            return None
+        ids = [buzon_id]
+    if not ids:
+        return 0, []
+    consulta = db.query(MailMensaje).filter(MailMensaje.buzon_id.in_(ids))
+    if carpeta == "recibidos":
+        consulta = consulta.filter(MailMensaje.entrante.is_(True))
+    elif carpeta == "enviados":
+        consulta = consulta.filter(MailMensaje.entrante.is_(False))
+    if q:
+        patron = f"%{q.strip()}%"
+        consulta = consulta.filter(
+            or_(MailMensaje.asunto.ilike(patron), MailMensaje.de.ilike(patron), MailMensaje.de_nombre.ilike(patron))
+        )
+    total = consulta.count()
+    pagina = (
+        consulta.order_by(MailMensaje.fecha.desc().nulls_last(), MailMensaje.id.desc())
+        .offset(offset)
+        .limit(limit)
+        .all()
+    )
+    return total, pagina
+
+
+def mensaje_visible(db: Session, usuario: Usuario, mensaje_id: int) -> Optional[MailMensaje]:
+    m = db.get(MailMensaje, mensaje_id)
+    if m is None or m.buzon_id not in buzon_ids(db, usuario):
+        return None
+    return m
+
+
+def hilo(db: Session, m: MailMensaje) -> list[MailMensaje]:
+    if not m.hilo_id:
+        return [m]
+    return (
+        db.query(MailMensaje)
+        .filter(MailMensaje.buzon_id == m.buzon_id, MailMensaje.hilo_id == m.hilo_id)
+        .order_by(MailMensaje.fecha.asc().nulls_first(), MailMensaje.id)
+        .all()
+    )
+
+
+def adjuntos(db: Session, mensaje_id: int) -> list[MailAdjunto]:
+    return db.query(MailAdjunto).filter(MailAdjunto.mensaje_id == mensaje_id).order_by(MailAdjunto.indice).all()
+
+
+def auditar_lectura(db: Session, usuario: Usuario, m: MailMensaje) -> None:
+    db.add(
+        Auditoria(
+            usuario_id=usuario.id,
+            tipo_accion=TipoAccion.MAIL_LEIDO,
+            entidad_tipo=ENTIDAD_MAIL_MENSAJE,
+            entidad_id=m.id,
+            valores_nuevos={"buzon_id": m.buzon_id},
+        )
+    )
+    db.commit()
+
+
+def bajar_adjunto(buzon: MailBuzon, password: str, carpeta: str, uidvalidity: int, uid: int, indice: int) -> bytes:
+    mb = MailBox(buzon.imap_host, buzon.imap_puerto, timeout=TIMEOUT_SEGUNDOS, ssl_context=ssl.create_default_context())
+    mb.login(buzon.usuario, password, initial_folder=None)
+    try:
+        mb.folder.set(carpeta, readonly=True)
+        actual = int(mb.folder.status(carpeta, ["UIDVALIDITY"])["UIDVALIDITY"])
+        if actual != uidvalidity:
+            raise AdjuntoNoDisponible()
+        for m in mb.fetch(AND(uid=str(uid)), mark_seen=False):
+            if int(m.uid) == uid and indice < len(m.attachments):
+                return m.attachments[indice].payload
+        raise AdjuntoNoDisponible()
+    finally:
+        try:
+            mb.logout()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def contenido_adjunto(db: Session, m: MailMensaje, indice: int) -> bytes:
+    """The attachment's bytes, read from the server now. The DB session is released during the server call."""
+    buzon = db.get(MailBuzon, m.buzon_id)
+    password = cifrador_mail().descifrar(buzon.password_cifrada)
+    carpeta, uidvalidity, uid = m.carpeta, m.uidvalidity, m.uid
+    db.commit()
+    return bajar_adjunto(buzon, password, carpeta, uidvalidity, uid, indice)

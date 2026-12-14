@@ -208,4 +208,5 @@ def test_every_other_entity_action_names_its_entity():
         "usuario",
         "tn_producto",
         "mail_buzon",
+        "mail_mensaje",
     }
