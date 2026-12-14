@@ -184,6 +184,8 @@ function OverwriteModal({ preset, onCancel, onConfirm }) {
  * `ml_publicaciones.presets_compartidos` permission. `onApplied` is called after a preset sets the URL.
  * `normalizeParams` keeps the page's preset params of a URL or a saved preset (Publicaciones ML's by default; Métricas
  * ML passes its own).
+ * With `vistaLabels` (`{ vista: label }`) the list holds the presets of several views, each tagged with its view; a
+ * preset of a view other than `currentVista` goes through `onSwitchVista(preset)`, which switches the page to it.
  */
 export default function PresetMenu({
   presets,
@@ -195,6 +197,9 @@ export default function PresetMenu({
   onApplied,
   normalizeParams = normalizePresetParams,
   buttonClassName = 'btn-tesla outline sm',
+  vistaLabels = null,
+  currentVista = null,
+  onSwitchVista = null,
 }) {
   const popoverId = useId();
   const [open, setOpen] = useState(false);
@@ -229,7 +234,19 @@ export default function PresetMenu({
     : !view.matches(null) || !sameParams(normalizeParams, presetParams, defaultParams);
   const payload = () => ({ columns: view.current, params: normalizeParams(presetParams) });
 
-  const apply = (preset) => {
+  const apply = async (preset) => {
+    if (preset && onSwitchVista && preset.vista !== currentVista) {
+      setError(null);
+      try {
+        await onSwitchVista(preset);
+      } catch {
+        setError('No se pudo aplicar el preset.');
+        return;
+      }
+      onApplied?.();
+      setOpen(false);
+      return;
+    }
     view.applyLayout(preset?.payload?.columns ?? null, preset?.id ?? null);
     applyPresetParams(preset ? (preset.payload?.params ?? {}) : defaultParams);
     onApplied?.();
@@ -306,6 +323,9 @@ export default function PresetMenu({
                       {isActive && <Check size={14} />}
                     </span>
                     <span className={styles.name} title={preset.nombre}>{preset.nombre}</span>
+                    {vistaLabels && !preset.builtIn && vistaLabels[preset.vista] && (
+                      <span className={styles.tag}>{vistaLabels[preset.vista]}</span>
+                    )}
                     {preset.compartido && (
                       <span className={styles.tag}>
                         <Users size={11} aria-hidden="true" />
