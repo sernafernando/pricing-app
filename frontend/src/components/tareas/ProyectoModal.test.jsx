@@ -1,6 +1,6 @@
 /**
- * ProyectoModal (Odoo projects from Pricing): create a project choosing who sees it (people, or a Pricing team as a
- * shortcut that adds its current members), and edit its name, members and stages (rename, add, reorder; never delete).
+ * ProyectoModal (Odoo projects from Pricing): create a project choosing who sees it, person by person with the shared
+ * people picker (no team shortcut), and edit its name, members and stages (rename, add, reorder; never delete).
  * The API goes through `/odoo/tareas` (mocked). Invented names.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -16,10 +16,6 @@ const PERSONAS = [
   { usuario_id: 9, nombre: 'Carla Méndez' },
   { usuario_id: 12, nombre: 'Diego Ruiz' },
   { usuario_id: 14, nombre: 'Eva Paz' },
-];
-const EQUIPOS = [
-  { id: 3, nombre: 'Ventas', usuario_ids: [12, 14] },
-  { id: 4, nombre: 'Depósito', usuario_ids: [9] },
 ];
 const DETALLE = {
   id: 7,
@@ -38,8 +34,7 @@ const DETALLE = {
 beforeEach(() => {
   vi.clearAllMocks();
   api.get.mockImplementation((url) => {
-    if (url === '/odoo/personas') return Promise.resolve({ data: PERSONAS });
-    if (url === '/odoo/tareas/equipos') return Promise.resolve({ data: EQUIPOS });
+    if (url === '/odoo/calendario/personas') return Promise.resolve({ data: PERSONAS });
     if (url === '/odoo/tareas/proyectos/7') return Promise.resolve({ data: DETALLE });
     return Promise.reject(new Error(`unexpected GET ${url}`));
   });
@@ -55,29 +50,33 @@ function abrir(props = {}) {
 const dialogo = async (titulo) => (await screen.findByRole('heading', { name: titulo })).closest('.modal-tesla');
 
 describe('ProyectoModal: create', () => {
-  it('creates with the chosen people plus a team’s current members, and answers the new project', async () => {
+  it('creates with the people chosen one by one (narrowing by name), and answers the new project', async () => {
     const user = userEvent.setup();
     const { onGuardado } = abrir();
     const modal = await dialogo('Nuevo proyecto');
     expect(within(modal).getByText('Solo lo ven las personas que elijas (y quien administra proyectos).')).toBeInTheDocument();
     expect(within(modal).getByText('Vos siempre lo ves.')).toBeInTheDocument();
-    expect(within(modal).getByText('Suma a los que hoy están en el equipo.')).toBeInTheDocument();
+    expect(within(modal).queryByLabelText('Sumar equipo')).not.toBeInTheDocument();
     expect(within(modal).getByText('Etapas: Pendiente, En curso y Hecho (las podés editar después).')).toBeInTheDocument();
     const creado = { id: 21, nombre: 'Ventas', miembros: [], etapas: [] };
     api.post.mockResolvedValue({ data: creado });
 
     await user.type(within(modal).getByLabelText('Nombre'), '  Ventas  ');
     await user.click(await within(modal).findByLabelText('Ana Gómez'));
-    await within(modal).findByRole('option', { name: 'Ventas' });
-    await user.selectOptions(within(modal).getByLabelText('Sumar equipo'), '3');
-    expect(within(modal).getByLabelText('Diego Ruiz')).toBeChecked();
-    expect(within(modal).getByLabelText('Eva Paz')).toBeChecked();
-    expect(within(modal).getByLabelText('Carla Méndez')).not.toBeChecked();
+    const personas = within(modal).getByRole('group', { name: 'Personas' });
+    await user.type(within(personas).getByPlaceholderText('Buscar persona...'), 'diego');
+    expect(within(personas).queryByLabelText('Eva Paz')).not.toBeInTheDocument();
+    await user.click(within(personas).getByLabelText('Diego Ruiz'));
+    expect(within(personas).getByRole('button', { name: 'Limpiar (2)' })).toBeInTheDocument();
+    await user.click(within(personas).getByRole('button', { name: 'Limpiar búsqueda' }));
+    expect(within(personas).getByLabelText('Eva Paz')).not.toBeChecked();
+    expect(within(personas).getByLabelText('Ana Gómez')).toBeChecked();
     await user.click(within(modal).getByRole('button', { name: 'Crear' }));
 
     await waitFor(() =>
-      expect(api.post).toHaveBeenCalledWith('/odoo/tareas/proyectos', { nombre: 'Ventas', miembros: [5, 12, 14] }),
+      expect(api.post).toHaveBeenCalledWith('/odoo/tareas/proyectos', { nombre: 'Ventas', miembros: [5, 12] }),
     );
+    expect(api.get).not.toHaveBeenCalledWith('/odoo/tareas/equipos');
     await waitFor(() => expect(onGuardado).toHaveBeenCalledWith(creado));
     expect(within(modal).getByLabelText('Nombre')).toHaveAttribute('maxLength', '120');
   });
@@ -240,8 +239,8 @@ describe('ProyectoModal: edit', () => {
     api.get.mockImplementation((url) => {
       if (url === '/odoo/tareas/proyectos/7')
         return Promise.reject({ response: { status: 404, data: { detail: 'Ese proyecto no existe o no lo podés ver.' } } });
-      if (url === '/odoo/personas') return Promise.resolve({ data: PERSONAS });
-      return Promise.resolve({ data: EQUIPOS });
+      if (url === '/odoo/calendario/personas') return Promise.resolve({ data: PERSONAS });
+      return Promise.reject(new Error(`unexpected GET ${url}`));
     });
     abrir({ proyectoId: 7 });
     const modal = await dialogo('Editar proyecto');
