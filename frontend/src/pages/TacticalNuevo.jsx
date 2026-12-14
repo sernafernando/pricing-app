@@ -30,6 +30,8 @@ import {
   maximoTotal,
   nuevaLinea,
   numeroDe,
+  faltantesDeForm,
+  faltantesDeLinea,
   porFactura,
   problemaDe,
   topesDeLineas,
@@ -166,6 +168,8 @@ export default function TacticalNuevo() {
   const [marcas, setMarcas] = useState([]);
   const [categorias, setCategorias] = useState([]);
   const [error, setError] = useState(null);
+  // After a failed create/save validation, paint incomplete fields until the next successful check.
+  const [marcarFaltantes, setMarcarFaltantes] = useState(false);
   const [enviando, setEnviando] = useState(false);
   const [descartar, setDescartar] = useState(false);
   const { grupos: gruposTiendas, activas: tiendasOficialesActivas, loaded: tiendasCargadas } = useTiendasOficiales();
@@ -271,9 +275,11 @@ export default function TacticalNuevo() {
     const problema = problemaDe(form, lineas);
     if (problema) {
       setError(problema);
+      setMarcarFaltantes(true);
       return;
     }
     setError(null);
+    setMarcarFaltantes(false);
     if (editar) {
       setConfirmar(true);
       return;
@@ -374,6 +380,7 @@ export default function TacticalNuevo() {
             topesLineas={topesDeLineas(lineas, form.moneda)}
             alcancePorTienda={alcancePorTienda}
             porFactura={porFactura(form, lineas)}
+            faltantes={marcarFaltantes ? faltantesDeForm(form, lineas) : []}
           />
 
           <section className={styles.card} aria-labelledby="tactical-lineas">
@@ -412,6 +419,7 @@ export default function TacticalNuevo() {
                     onDuplicar={() => duplicar(index)}
                     onEliminar={() => eliminar(linea.id)}
                     contadores={contadores}
+                    faltantes={marcarFaltantes ? faltantesDeLinea(form, linea) : []}
                   />
                 ))}
                 <div className={styles.tblFoot}>

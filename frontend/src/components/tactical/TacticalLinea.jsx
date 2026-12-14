@@ -42,12 +42,13 @@ const AYUDA_REPARTO = {
   costo: 'Cada producto recibe una parte según su costo.',
 };
 
-function Reparto({ linea, n, cambiar }) {
+function Reparto({ linea, n, cambiar, falta = false }) {
   return (
-    <div className={`${styles.field} ${styles.reparto}`}>
+    <div className={`${styles.field} ${styles.reparto} ${falta ? styles.fieldFalta : ''}`}>
       <select
-        className={styles.select}
+        className={`${styles.select} ${falta ? styles.selectFalta : ''}`}
         aria-label={`Reparto del monto total, línea ${n}`}
+        aria-invalid={falta || undefined}
         value={linea.reparto}
         onChange={(e) => cambiar({ reparto: e.target.value })}
       >
@@ -187,16 +188,17 @@ function ayudaDe(linea) {
     : 'Aplica a todos los productos de la marca.';
 }
 
-function Incluye({ linea, n, marcas, categorias, abierto, onAbrir, onCerrar, cambiar }) {
+function Incluye({ linea, n, marcas, categorias, abierto, onAbrir, onCerrar, cambiar, falta = false }) {
   if (linea.alcance === 'marca' || linea.alcance === 'categoria') {
     const marca = linea.alcance === 'marca';
     const opciones = marca ? marcas : categorias;
     const valor = marca ? linea.marca : linea.categoria;
     return (
-      <div className={styles.field}>
+      <div className={`${styles.field} ${falta ? styles.fieldFalta : ''}`}>
         <select
-          className={styles.select}
+          className={`${styles.select} ${falta ? styles.selectFalta : ''}`}
           aria-label={marca ? 'Marca de la línea' : 'Categoría de la línea'}
+          aria-invalid={falta || undefined}
           value={valor}
           onChange={(e) => cambiar(marca ? { marca: e.target.value, categoria: '' } : { categoria: e.target.value })}
         >
@@ -223,7 +225,7 @@ function Incluye({ linea, n, marcas, categorias, abierto, onAbrir, onCerrar, cam
         : { productos: linea.productos.filter((p) => p.item_id !== clave) },
     );
   return (
-    <div className={styles.chips}>
+    <div className={`${styles.chips} ${falta ? styles.chipsFalta : ''}`}>
       {items.map((item) => {
         const texto = facturas
           ? `${numeroFactura(item)} · ${item.proveedor_nombre || item.proveedor_id} · ${dia(item.fecha)}`
@@ -295,6 +297,7 @@ export default function TacticalLinea({
   onDuplicar,
   onEliminar,
   contadores = 1, // caps per line: one per store or channel when the cap is not shared (`contadoresDelTope`)
+  faltantes = [], // field keys after a failed save: incluye | monto | reparto | tope
 }) {
   const cambiar = (cambios) => onCambiar({ ...linea, ...cambios });
   const max = maximoACobrar(linea, contadores);
@@ -303,6 +306,7 @@ export default function TacticalLinea({
   // No new sell in lump sum over products, a brand or a category (T5 PR A, L25): only a stored one stays one.
   const retirado = totalRetirado(tipo, linea);
   const porCriterio = repartePorCriterio(linea);
+  const falta = (campo) => faltantes.includes(campo);
 
   return (
     <div className={styles.row} role="group" aria-label={`Línea ${n}`}>
@@ -331,20 +335,22 @@ export default function TacticalLinea({
           onAbrir={onAbrir}
           onCerrar={onCerrar}
           cambiar={cambiar}
+          falta={falta('incluye')}
         />
-        {porCriterio && <Reparto linea={linea} n={n} cambiar={cambiar} />}
+        {porCriterio && <Reparto linea={linea} n={n} cambiar={cambiar} falta={falta('reparto')} />}
       </div>
 
       {/* Amounts and caps are text read as typed in Argentina ("3000,5", "1.500"): a number input would read the dot
           as a decimal point. */}
       <div className={styles.monto}>
         <input
-          className={styles.num}
+          className={`${styles.num} ${falta('monto') ? styles.numFalta : ''}`}
           type="text"
           inputMode="decimal"
           autoComplete="off"
           placeholder="—"
           aria-label={`Monto de la línea ${n}`}
+          aria-invalid={falta('monto') || undefined}
           value={linea.monto}
           onChange={(e) => cambiar({ monto: e.target.value })}
         />
@@ -366,12 +372,13 @@ export default function TacticalLinea({
       <div>
         {!porCriterio && (
           <input
-            className={styles.num}
+            className={`${styles.num} ${falta('tope') ? styles.numFalta : ''}`}
             type="text"
             inputMode="numeric"
             autoComplete="off"
             placeholder="—"
             aria-label={`Tope de unidades, línea ${n}`}
+            aria-invalid={falta('tope') || undefined}
             value={linea.topeUnidades}
             onChange={(e) => cambiar({ topeUnidades: e.target.value })}
           />
@@ -381,12 +388,13 @@ export default function TacticalLinea({
       <div>
         {!porCriterio && (
           <input
-            className={styles.num}
+            className={`${styles.num} ${falta('tope') ? styles.numFalta : ''}`}
             type="text"
             inputMode="decimal"
             autoComplete="off"
             placeholder="—"
             aria-label={`Tope de monto en ${moneda}, línea ${n}`}
+            aria-invalid={falta('tope') || undefined}
             value={linea.topeMonto}
             onChange={(e) => cambiar({ topeMonto: e.target.value })}
           />

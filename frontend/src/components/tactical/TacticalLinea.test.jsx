@@ -13,7 +13,7 @@ import { CATALOGO, OPERACIONES } from './tacticalFixtures';
 const onDuplicar = vi.fn();
 const onEliminar = vi.fn();
 
-function Holder({ tipo, moneda = 'USD', tcModo = 'al_cobro', inicial = {} }) {
+function Holder({ tipo, moneda = 'USD', tcModo = 'al_cobro', inicial = {}, faltantes = [] }) {
   const [linea, setLinea] = useState(() => ({ ...nuevaLinea(), ...inicial }));
   const [abierto, setAbierto] = useState(false);
   return (
@@ -31,6 +31,7 @@ function Holder({ tipo, moneda = 'USD', tcModo = 'al_cobro', inicial = {} }) {
       onCambiar={setLinea}
       onDuplicar={onDuplicar}
       onEliminar={onEliminar}
+      faltantes={faltantes}
     />
   );
 }
@@ -255,6 +256,12 @@ describe('TacticalLinea', () => {
     expect(within(fila()).queryByRole('checkbox')).not.toBeInTheDocument();
     expect(within(fila()).getByText('Todas las facturas · FC A 0003-00012346')).toBeInTheDocument();
     expect(within(fila()).getByText('Todas las facturas')).toBeInTheDocument();
+  });
+
+  it('marks incomplete monto and missing invoice after a failed save', () => {
+    const inicial = { alcance: 'factura', modo: 'monto_total', facturas: [], monto: '' };
+    render(<Holder tipo="sell_in" moneda="ARS" inicial={inicial} faltantes={['incluye', 'monto']} />);
+    expect(within(fila()).getByLabelText('Monto de la línea 1')).toHaveAttribute('aria-invalid', 'true');
   });
 
   it('copies and deletes', async () => {
