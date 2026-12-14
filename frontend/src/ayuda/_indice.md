@@ -24,6 +24,7 @@ Este índice lista todas las pantallas de la aplicación, en el mismo orden en q
 | 14c | Mi día | `mi-dia.md` | `/crm/mi-dia` | CRM → Mi día | Cargar tu actividad diaria (crm.cargar_actividad) |
 | 14d | Clientes | `clientes.md` | `/clientes` | CRM → Clientes | Acceso a Clientes |
 | 14e | WhatsApp | `whatsapp.md` | `/whatsapp` | CRM → WhatsApp | Ver chats de WhatsApp (whatsapp.ver) |
+| 14e2 | Mail | `mail.md` | `/mail` | CRM → Mail | Ver mail (mail.ver) |
 | 14f | Actividad del equipo | `actividad-equipo.md` | `/crm/equipo` | CRM → Actividad del equipo | Ver la actividad diaria del equipo (crm.ver_equipo) |
 | 14g | Números para vincular | `numeros-para-vincular.md` | `/whatsapp/numeros` | CRM → Números para vincular | Vincular chats de WhatsApp a clientes (whatsapp.vincular) o configurar números internos (whatsapp.config) |
 | 14g2 | Oportunidades | `oportunidades.md` | `/crm/oportunidades` | CRM → Oportunidades | Cargar y ver tus oportunidades (crm.oportunidades); las de todos: crm.ver_equipo |

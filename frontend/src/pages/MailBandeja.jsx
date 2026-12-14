@@ -1,0 +1,232 @@
+import { useEffect, useState } from 'react';
+import { ArrowLeft, Inbox, Paperclip, Search, Send } from 'lucide-react';
+import api from '../services/api';
+import { sanitizeHtml } from '../utils/sanitizeHtml';
+import styles from './MailBandeja.module.css';
+
+const LIMITE = 50;
+const CARPETAS = [
+  { key: '', label: 'Todos' },
+  { key: 'recibidos', label: 'Recibidos' },
+  { key: 'enviados', label: 'Enviados' },
+];
+// Mail layout tags on top of the shared allowlist; images stay out (remote images track the reader).
+const TAGS_MAIL = ['div', 'span', 'table', 'thead', 'tbody', 'tr', 'td', 'th', 'h1', 'h2', 'h3', 'h4', 'blockquote', 'pre', 'code', 'hr'];
+
+const fecha = (iso) => (iso ? new Date(iso).toLocaleString('es-AR', { dateStyle: 'short', timeStyle: 'short' }) : '');
+const remitente = (m) => (m.entrante ? m.de_nombre || m.de : `Para: ${(m.para || []).join(', ')}`);
+
+// CRM → Mail: the mail of the mailboxes assigned to me (mail.ver), read-only in this stage.
+export default function MailBandeja() {
+  const [buzones, setBuzones] = useState([]);
+  const [filtros, setFiltros] = useState({ buzon_id: '', carpeta: '', q: '' });
+  const [pagina, setPagina] = useState({ total: 0, mensajes: [] });
+  const [offset, setOffset] = useState(0);
+  const [abierto, setAbierto] = useState(null);
+  const [original, setOriginal] = useState(false);
+  const [error, setError] = useState(null);
+
+  useEffect(() => {
+    api
+      .get('/mail/mis-buzones')
+      .then(({ data }) => setBuzones(data || []))
+      .catch(() => setError('No se pudieron cargar tus buzones'));
+  }, []);
+
+  useEffect(() => {
+    const params = { offset, limit: LIMITE };
+    if (filtros.buzon_id) params.buzon_id = Number(filtros.buzon_id);
+    if (filtros.carpeta) params.carpeta = filtros.carpeta;
+    if (filtros.q.trim()) params.q = filtros.q.trim();
+    const orden = ['buzon_id', 'carpeta', 'q', 'offset', 'limit'];
+    const ordenados = Object.fromEntries(orden.filter((k) => k in params).map((k) => [k, params[k]]));
+    const t = setTimeout(() => {
+      api
+        .get('/mail/mensajes', { params: ordenados })
+        .then(({ data }) => setPagina(data))
+        .catch(() => setError('No se pudo cargar el mail'));
+    }, 250);
+    return () => clearTimeout(t);
+  }, [filtros, offset]);
+
+  const filtrar = (cambio) => {
+    setOffset(0);
+    setFiltros((f) => ({ ...f, ...cambio }));
+  };
+
+  const abrir = async (id) => {
+    setOriginal(false);
+    try {
+      const { data } = await api.get(`/mail/mensajes/${id}`);
+      setAbierto(data);
+    } catch {
+      setError('No se pudo abrir el mail');
+    }
+  };
+
+  const bajar = async (adjunto) => {
+    try {
+      const { data } = await api.get(`/mail/mensajes/${abierto.id}/adjuntos/${adjunto.indice}`, { responseType: 'blob' });
+      const url = URL.createObjectURL(data);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = adjunto.nombre || `adjunto-${adjunto.indice}`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch {
+      setError('No se pudo bajar el adjunto');
+    }
+  };
+
+  return (
+    <div className={styles.page}>
+      <header className={styles.encabezado}>
+        <h1 className={styles.titulo}>
+          <Inbox size={20} /> Mail
+        </h1>
+        <div className={styles.controles}>
+          <label className={styles.campo}>
+            <span className={styles.oculto}>Buzón</span>
+            <select
+              aria-label="Buzón"
+              className={styles.select}
+              value={filtros.buzon_id}
+              onChange={(e) => filtrar({ buzon_id: e.target.value })}
+            >
+              <option value="">Todos mis buzones</option>
+              {buzones.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.direccion}
+                </option>
+              ))}
+            </select>
+          </label>
+          <div className={styles.segmentos}>
+            {CARPETAS.map((c) => (
+              <button
+                key={c.key}
+                type="button"
+                className={`${styles.segmento} ${filtros.carpeta === c.key ? styles.segmentoActivo : ''}`}
+                onClick={() => filtrar({ carpeta: c.key })}
+              >
+                {c.label}
+              </button>
+            ))}
+          </div>
+          <label className={styles.buscar}>
+            <Search size={14} />
+            <input
+              aria-label="Buscar"
+              className={styles.input}
+              placeholder="Asunto o remitente"
+              value={filtros.q}
+              onChange={(e) => filtrar({ q: e.target.value })}
+            />
+          </label>
+        </div>
+      </header>
+
+      {error && (
+        <div className={styles.error} role="alert">
+          {error}
+        </div>
+      )}
+
+      <div className={styles.cuerpo}>
+        <ul className={`${styles.lista} ${abierto ? styles.listaConLector : ''}`}>
+          {pagina.mensajes.map((m) => (
+            <li key={m.id}>
+              <button
+                type="button"
+                className={`${styles.fila} ${abierto?.id === m.id ? styles.filaActiva : ''}`}
+                onClick={() => abrir(m.id)}
+              >
+                <span className={styles.filaArriba}>
+                  {m.entrante ? <Inbox size={12} /> : <Send size={12} />}
+                  <span className={styles.remitente}>{remitente(m)}</span>
+                  <span className={styles.fecha}>{fecha(m.fecha)}</span>
+                </span>
+                <span className={styles.asunto}>
+                  {m.asunto || '(sin asunto)'}
+                  {m.tiene_adjuntos && <Paperclip size={12} />}
+                </span>
+                <span className={styles.extracto}>{m.extracto}</span>
+              </button>
+            </li>
+          ))}
+          {pagina.mensajes.length === 0 && <li className={styles.vacio}>No hay mails.</li>}
+          {pagina.total > LIMITE && (
+            <li className={styles.paginas}>
+              <button type="button" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - LIMITE))}>
+                Anteriores
+              </button>
+              <span>
+                {offset + 1}–{Math.min(offset + LIMITE, pagina.total)} de {pagina.total}
+              </span>
+              <button type="button" disabled={offset + LIMITE >= pagina.total} onClick={() => setOffset(offset + LIMITE)}>
+                Siguientes
+              </button>
+            </li>
+          )}
+        </ul>
+
+        {abierto && (
+          <article className={styles.lector}>
+            <button type="button" className={styles.volver} onClick={() => setAbierto(null)}>
+              <ArrowLeft size={14} /> Volver
+            </button>
+            <h2 className={styles.lectorAsunto}>{abierto.asunto || '(sin asunto)'}</h2>
+            <div className={styles.meta}>
+              <div>
+                De: {abierto.de_nombre ? `${abierto.de_nombre} <${abierto.de}>` : abierto.de}
+              </div>
+              <div>Para: {(abierto.para || []).join(', ')}</div>
+              {abierto.cc?.length > 0 && <div>CC: {abierto.cc.join(', ')}</div>}
+              <div>{fecha(abierto.fecha)}</div>
+            </div>
+            {original && abierto.html ? (
+              <div
+                data-testid="mail-html"
+                className={styles.html}
+                // Third-party HTML: DOMPurify allowlist, no scripts, styles or images.
+                dangerouslySetInnerHTML={{ __html: sanitizeHtml(abierto.html, { extraTags: TAGS_MAIL }) }}
+              />
+            ) : (
+              <pre className={styles.texto}>{abierto.texto_visible || abierto.texto || ''}</pre>
+            )}
+            {(abierto.html || abierto.texto !== abierto.texto_visible) && (
+              <button type="button" className={styles.boton} onClick={() => setOriginal(!original)}>
+                {original ? 'Ver solo el texto nuevo' : 'Ver original'}
+              </button>
+            )}
+            {abierto.adjuntos.length > 0 && (
+              <div className={styles.adjuntos}>
+                {abierto.adjuntos.map((a) => (
+                  <button key={a.indice} type="button" className={styles.boton} onClick={() => bajar(a)}>
+                    <Paperclip size={12} /> {a.nombre || `adjunto ${a.indice + 1}`}
+                  </button>
+                ))}
+              </div>
+            )}
+            {abierto.hilo.length > 1 && (
+              <div className={styles.hilo}>
+                <h3>Conversación</h3>
+                {abierto.hilo.map((h) => (
+                  <button
+                    key={h.id}
+                    type="button"
+                    className={`${styles.hiloFila} ${h.id === abierto.id ? styles.filaActiva : ''}`}
+                    onClick={() => abrir(h.id)}
+                  >
+                    {h.entrante ? <Inbox size={12} /> : <Send size={12} />} <span>{h.asunto || '(sin asunto)'}</span>
+                    <span className={styles.fecha}>{fecha(h.fecha)}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </article>
+        )}
+      </div>
+    </div>
+  );
+}
