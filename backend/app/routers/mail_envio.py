@@ -11,7 +11,10 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import AfterValidator, BaseModel, ConfigDict, EmailStr, Field, StringConstraints
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user, require_permiso
+from fastapi.security import HTTPAuthorizationCredentials
+
+from app.api.deps import get_current_user, require_permiso, security
+from app.core.security import decode_token
 from app.core.database import get_db
 from app.core.secretos import SecretoIlegible, SecretosNoConfigurados
 from app.models.mail_buzon import MailBuzon
@@ -52,7 +55,6 @@ class Redaccion(BaseModel):
     asunto: Asunto = ""
     cuerpo: Cuerpo = ""
     en_respuesta_a: Optional[int] = None
-    origen: Literal["ui", "mcp"] = "ui"  # "mcp": the user's AI assistant (shown as IA in Borradores)
 
 
 class Envio(BaseModel):
@@ -67,7 +69,6 @@ class Envio(BaseModel):
     asunto: Asunto = ""
     cuerpo: Cuerpo = ""
     en_respuesta_a: Optional[int] = None
-    origen: Literal["ui", "mcp"] = "ui"
 
 
 class BorradorCambio(BaseModel):
@@ -119,6 +120,13 @@ def _borrador_out(b: MailBorrador) -> BorradorOut:
     )
 
 
+def origen_llamada(credentials: HTTPAuthorizationCredentials = Depends(security)) -> str:
+    """'mcp' when the call comes from the user's AI through the MCP loopback (its token says so), else 'ui'. Set by
+    the server, never taken from the request body."""
+    claims = decode_token(credentials.credentials) or {}
+    return "mcp" if claims.get("via") == "mcp" else "ui"
+
+
 def mi_buzon(db: Session, usuario: Usuario, buzon_id: int) -> MailBuzon:
     if buzon_id not in bandeja.buzon_ids(db, usuario):
         raise HTTPException(status_code=404, detail="Buzón no encontrado")
@@ -166,7 +174,12 @@ def enviar_ahora(
 
 
 @router.post("/enviar", response_model=EnvioOut, dependencies=[Depends(require_permiso(PERMISO_ESCRIBIR))])
-def enviar(pedido: Envio, db: Session = Depends(get_db), usuario: Usuario = Depends(get_current_user)) -> EnvioOut:
+def enviar(
+    pedido: Envio,
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(get_current_user),
+    origen: str = Depends(origen_llamada),
+) -> EnvioOut:
     borrador = None
     if pedido.borrador_id is not None:
         borrador = _mi_borrador(db, usuario, pedido.borrador_id)
@@ -184,7 +197,7 @@ def enviar(pedido: Envio, db: Session = Depends(get_db), usuario: Usuario = Depe
     borrador_id = borrador.id if borrador is not None else None
     cliente_original = original.cliente_cust_id if original is not None else None
     resultado = enviar_ahora(
-        db, usuario, buzon, para=para, cc=cc, asunto=asunto, cuerpo=cuerpo, original=original, origen=pedido.origen
+        db, usuario, buzon, para=para, cc=cc, asunto=asunto, cuerpo=cuerpo, original=original, origen=origen
     )
     if borrador_id is not None:
         db.query(MailBorrador).filter(MailBorrador.id == borrador_id).delete()
@@ -219,7 +232,10 @@ def listar_borradores(db: Session = Depends(get_db), usuario: Usuario = Depends(
     "/borradores", response_model=BorradorOut, status_code=201, dependencies=[Depends(require_permiso(PERMISO_VER))]
 )
 def crear_borrador(
-    pedido: Redaccion, db: Session = Depends(get_db), usuario: Usuario = Depends(get_current_user)
+    pedido: Redaccion,
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(get_current_user),
+    origen: str = Depends(origen_llamada),
 ) -> BorradorOut:
     buzon = mi_buzon(db, usuario, pedido.buzon_id)
     original = original_de(db, usuario, buzon, pedido.en_respuesta_a)
@@ -231,7 +247,7 @@ def crear_borrador(
         cc=[str(c) for c in pedido.cc],
         asunto=pedido.asunto,
         cuerpo=pedido.cuerpo,
-        origen=pedido.origen,
+        origen=origen,
     )
     db.add(b)
     db.commit()

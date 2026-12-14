@@ -1,10 +1,11 @@
 """Mail E7 (handoffs/mail-imap-plan.md §2): the user's MCP drafts and sends from their own mailboxes.
 
-Both tools call the app's endpoints as the connected user (`loopback.send_write`, allowlisted), so the mailbox
-scoping, the 10-recipient cap and the permissions are the screen's: `mail_borrador` needs mail.ver, `mail_enviar`
-mail.escribir (owner: "cuando esté activado el permiso de escribir, eso quedaría habilitado"), not the MCP's pricing
-write scope. Everything is marked origen 'mcp' and audited.
-Reads are lectura entries (`crm_mail_*`).
+Both tools are AI writes (owner 14/12, "cuando esté activado el permiso de escribir"): `write_tools` lists them, so
+the runtime runs them through every write gate: the `pricing.write` scope, `mcp.escribir`, the kill switch /
+"Acciones IA" and the write rate limit (`write_tools._mail`). Then they call the app's endpoints as the user
+(`loopback.send_write`, allowlisted), which add the screen's rules: mail.ver for a draft, mail.escribir to send, only
+the user's mailboxes, 10 recipients per field. The endpoints mark them origen 'mcp' from the loopback token, never
+from the request. Reads are lectura entries (`crm_mail_*`).
 """
 
 from __future__ import annotations
@@ -39,7 +40,7 @@ def _redaccion(args: dict[str, Any]) -> dict[str, Any]:
     }
     if args.get("en_respuesta_a"):
         cuerpo["en_respuesta_a"] = args["en_respuesta_a"]
-    return {**cuerpo, "origen": "mcp"}
+    return cuerpo
 
 
 async def _post(path: str, cuerpo: dict[str, Any], username: str) -> Any:
@@ -64,7 +65,7 @@ async def borrador(tool: Any, args: dict[str, Any], username: str) -> Any:
 
 async def enviar(tool: Any, args: dict[str, Any], username: str) -> Any:
     if args.get("borrador_id"):
-        cuerpo = {"borrador_id": args["borrador_id"], "origen": "mcp"}
+        cuerpo = {"borrador_id": args["borrador_id"]}
     else:
         cuerpo = _redaccion(args)
     return await _post("/api/mail/enviar", cuerpo, username)

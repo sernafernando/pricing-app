@@ -109,17 +109,8 @@ def test_full_flow_reuses_the_existing_login_and_reaches_the_tools(mcp_client, m
 
     r = rpc(mcp_client, conn.headers, "tools/list", rid=2)
     tools = {t["name"]: t for t in r.json()["result"]["tools"]}
-    # The mail tools are there on any connection: sending is gated by mail.escribir at the endpoint (owner 14/12).
-    assert set(tools) == {spec.name for spec in all_specs()} | LECTURA_TOOLS | {"mail_borrador", "mail_enviar"}
-    # The mail tools write (a draft) or send a real mail: never announced as read-only, so the client asks first.
-    assert tools["mail_borrador"]["annotations"]["readOnlyHint"] is False
-    assert tools["mail_borrador"]["annotations"]["destructiveHint"] is False
-    assert tools["mail_enviar"]["annotations"]["readOnlyHint"] is False
-    assert tools["mail_enviar"]["annotations"]["destructiveHint"] is True
-    assert tools["mail_enviar"]["annotations"]["idempotentHint"] is False
-    for nombre, tool in tools.items():
-        if nombre in ("mail_borrador", "mail_enviar"):
-            continue
+    assert set(tools) == {spec.name for spec in all_specs()} | LECTURA_TOOLS
+    for tool in tools.values():
         assert tool["annotations"]["readOnlyHint"] is True
         assert tool["annotations"]["destructiveHint"] is False
 
