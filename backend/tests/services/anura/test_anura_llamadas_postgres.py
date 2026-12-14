@@ -392,6 +392,26 @@ def test_an_unknown_or_missing_account_name_stays_null(pg: Engine) -> None:
 
     assert _atendio(pg) == {31: None, 32: None}
     assert detail["atendio_atribuidas"] == 0
+    # Read once: a call whose extra info names nobody we know is never read again.
+    again = AtendioClient([grupo(31, 10), grupo(32, 20)], {31: extra(31), 32: extra(32)})
+    _sync(pg, again, now=NOW + timedelta(minutes=5))
+    assert again.leidas == []
+
+
+@pytest.mark.postgres
+@pytest.mark.usefixtures("_sin_backfill")
+def test_calls_that_name_nobody_never_hold_back_a_newer_call(pg: Engine, monkeypatch) -> None:
+    monkeypatch.setattr(llamadas, "ATENDIO_POR_CORRIDA", 2)
+    calls = [grupo(71, 1), grupo(72, 2), grupo(73, 3)]
+    infos = {71: extra(71, None), 72: extra(72, None), 73: extra(73)}
+
+    first = AtendioClient(calls, infos)
+    _sync(pg, first)
+    second = AtendioClient(calls, infos)
+    _sync(pg, second, now=NOW + timedelta(minutes=5))
+
+    assert (first.leidas, second.leidas) == ([71, 72], [73])
+    assert _atendio(pg) == {71: None, 72: None, 73: 502}
 
 
 @pytest.mark.postgres

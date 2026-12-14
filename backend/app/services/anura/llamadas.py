@@ -21,7 +21,7 @@ from datetime import UTC, date, datetime, time, timedelta
 from typing import Any, Callable, Iterable, Optional, Protocol
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import or_, select, text, update
+from sqlalchemy import func, or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -170,8 +170,8 @@ def _espera(tiempo_restante: Callable[[], float], tope: float = CDRS_TIMEOUT_SEG
 
 
 def _sin_atender(session_factory: SessionFactory, desde: datetime) -> list[int]:
-    """Anura ids of the answered incoming calls dialed since `desde` whose answering account is not resolved yet,
-    oldest first, at most `ATENDIO_POR_CORRIDA`. Only calls routed through a group or the IVR: a call whose account is
+    """Anura ids of the answered incoming calls dialed since `desde` whose extra info was not read yet (a call read
+    once, naming someone or not, is never read again), oldest first, at most `ATENDIO_POR_CORRIDA`. Only calls routed through a group or the IVR: a call whose account is
     a legajo's own extension already counts for it (and its extra info names nobody else), so it is never read.
     Read and released at once (Anura is never awaited holding it)."""
     de_legajos = select(RRHHEmpleado.anura_cuenta_id).where(RRHHEmpleado.anura_cuenta_id.isnot(None))
@@ -180,7 +180,7 @@ def _sin_atender(session_factory: SessionFactory, desde: datetime) -> list[int]:
             select(AnuraLlamada.anura_id, AnuraLlamada.estado, AnuraLlamada.segundos_facturados)
             .where(
                 AnuraLlamada.direccion == "IN",
-                AnuraLlamada.cuenta_atendio_id.is_(None),
+                AnuraLlamada.atendio_leido_at.is_(None),
                 AnuraLlamada.fecha >= desde,
                 or_(AnuraLlamada.cuenta_id.is_(None), AnuraLlamada.cuenta_id.not_in(de_legajos)),
             )
@@ -200,12 +200,13 @@ def atribuir_atendio(
     """Resolve `cuenta_atendio_id` of the answered incoming calls dialed since `desde` (the window the run just
     read): the call's extra info names the account that answered (`CDRX_DIAL_ACCOUNT_NAME`), resolved to its id with
     the accounts list, read once and only when there is a name to resolve. An unknown name or no name leaves NULL.
-    A failed read skips that call (retried next run); a rate limit, a failed accounts list, a stop request or the end
+    Every call read is stamped (`atendio_leido_at`) and never read again; a failed read skips that call (retried next
+    run); a rate limit, a failed accounts list, a stop request or the end
     of the budget ends the step. Only a refused token propagates (the handler stops polling). Returns how many calls
     were attributed; never fails the calls already stored."""
     pendientes = _sin_atender(session_factory, desde)
     cuentas: Optional[dict[str, int]] = None
-    atribuidas: dict[int, int] = {}
+    leidas: dict[int, Optional[int]] = {}  # read calls -> the answering account, or None when Anura names none we know
     for anura_id in pendientes:
         if should_stop():
             break
@@ -221,6 +222,7 @@ def atribuir_atendio(
                 break
             continue
         if not nombre:
+            leidas[anura_id] = None
             continue
         if cuentas is None:
             espera = _espera(tiempo_restante, EXTRA_INFO_TIMEOUT_SEG)
@@ -232,19 +234,18 @@ def atribuir_atendio(
                 raise
             except AnuraError:
                 break
-        if nombre in cuentas:
-            atribuidas[anura_id] = cuentas[nombre]
-    if not atribuidas:
+        leidas[anura_id] = cuentas.get(nombre)
+    if not leidas:
         return 0
     with session_factory() as db:
-        for anura_id, cuenta in atribuidas.items():
+        for anura_id, cuenta in leidas.items():
             db.execute(
                 update(AnuraLlamada)
-                .where(AnuraLlamada.anura_id == anura_id, AnuraLlamada.cuenta_atendio_id.is_(None))
-                .values(cuenta_atendio_id=cuenta)
+                .where(AnuraLlamada.anura_id == anura_id, AnuraLlamada.atendio_leido_at.is_(None))
+                .values(cuenta_atendio_id=cuenta, atendio_leido_at=func.now())
             )
         db.commit()
-    return len(atribuidas)
+    return sum(cuenta is not None for cuenta in leidas.values())
 
 
 def sincronizar(

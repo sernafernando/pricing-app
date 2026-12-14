@@ -1,5 +1,6 @@
 """Migration `20270133_anura_cuenta_atendio` on a real Postgres: the nullable `anura_llamadas.cuenta_atendio_id` (who
-answered an incoming call routed through a group) and its index, chained after 20270132_crm_conversacion_cierre."""
+answered an incoming call routed through a group) with its index and `atendio_leido_at` (when the sync read it),
+chained after 20270132_crm_conversacion_cierre."""
 
 from __future__ import annotations
 
@@ -73,10 +74,13 @@ def test_upgrade_adds_the_nullable_column_and_index_and_downgrade_drops_them(eng
     (columna,) = [c for c in insp.get_columns("anura_llamadas") if c["name"] == "cuenta_atendio_id"]
     assert columna["nullable"] is True and str(columna["type"]) == "BIGINT"
     assert "ix_anura_llamadas_cuenta_atendio_id" in {i["name"] for i in insp.get_indexes("anura_llamadas")}
-    with engine.connect() as conn:  # existing calls keep their data and start unattributed
-        assert conn.execute(text("SELECT cuenta_id, cuenta_atendio_id FROM anura_llamadas")).one() == (9100, None)
+    (leido,) = [c for c in insp.get_columns("anura_llamadas") if c["name"] == "atendio_leido_at"]
+    assert leido["nullable"] is True and str(leido["type"]) == "TIMESTAMP"
+    with engine.connect() as conn:  # existing calls keep their data and start unattributed and unread
+        consulta = "SELECT cuenta_id, cuenta_atendio_id, atendio_leido_at FROM anura_llamadas"
+        assert conn.execute(text(consulta)).one() == (9100, None, None)
 
     _step(engine, "downgrade")
     insp = inspect(engine)
-    assert "cuenta_atendio_id" not in {c["name"] for c in insp.get_columns("anura_llamadas")}
+    assert not {"cuenta_atendio_id", "atendio_leido_at"} & {c["name"] for c in insp.get_columns("anura_llamadas")}
     assert "ix_anura_llamadas_cuenta_atendio_id" not in {i["name"] for i in insp.get_indexes("anura_llamadas")}
