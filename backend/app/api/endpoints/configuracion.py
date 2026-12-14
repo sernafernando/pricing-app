@@ -84,6 +84,26 @@ def _factores_previos(db: Session, desde: date, hasta: Optional[date]) -> set:
     return factores
 
 
+_OBLIGATORIOS = (
+    "monto_tier1",
+    "monto_tier2",
+    "monto_tier3",
+    "comision_tier1",
+    "comision_tier2",
+    "comision_tier3",
+    "varios_porcentaje",
+    "grupo_comision_default",
+    "markup_adicional_cuotas",
+)
+
+
+def _exigir_valores(data: "PricingConstantsCreate") -> None:
+    """A version from today or an edit sets every value (only a backdate takes them from its date's version)."""
+    faltan = [campo for campo in _OBLIGATORIOS if getattr(data, campo) is None]
+    if faltan:
+        raise HTTPException(status_code=422, detail=f"Faltan valores: {', '.join(faltan)}")
+
+
 def _version_json(v: PricingConstants) -> dict:
     return {
         "id": v.id,
@@ -113,15 +133,17 @@ class PricingConstantsResponse(BaseModel):
 
 
 class PricingConstantsCreate(BaseModel):
-    monto_tier1: float
-    monto_tier2: float
-    monto_tier3: float
-    comision_tier1: float
-    comision_tier2: float
-    comision_tier3: float
-    varios_porcentaje: float
-    grupo_comision_default: int
-    markup_adicional_cuotas: float
+    # Required (`_exigir_valores`) except on a backdated new version, which only changes Costo D (owner): its other
+    # values come from the version in force on its date, so the form sends just the date and the %.
+    monto_tier1: Optional[float] = None
+    monto_tier2: Optional[float] = None
+    monto_tier3: Optional[float] = None
+    comision_tier1: Optional[float] = None
+    comision_tier2: Optional[float] = None
+    comision_tier3: Optional[float] = None
+    varios_porcentaje: Optional[float] = None
+    grupo_comision_default: Optional[int] = None
+    markup_adicional_cuotas: Optional[float] = None
     comision_tienda_nube: float = 1.0
     comision_tienda_nube_tarjeta: float = 3.0
     offset_flex: Optional[float] = None
@@ -237,9 +259,14 @@ def crear_pricing_constants(
     siguiente = posteriores[0] if posteriores else None
     factores_previos = _factores_previos(db, data.fecha_desde, siguiente.fecha_desde if siguiente else None)
 
-    valores = {campo: getattr(data, campo) for campo in _CAMPOS_COPIADOS}
-    if posteriores and cubre is not None:
-        valores = {campo: getattr(cubre, campo) for campo in _CAMPOS_COPIADOS}
+    if posteriores:
+        # A backdate only changes Costo D (owner): every other value is the version in force on its date (before every
+        # version, the first one's), whatever the body says.
+        origen = cubre if cubre is not None else siguiente
+        valores = {campo: getattr(origen, campo) for campo in _CAMPOS_COPIADOS}
+    else:
+        _exigir_valores(data)
+        valores = {campo: getattr(data, campo) for campo in _CAMPOS_COPIADOS}
     costo_d_porcentaje = data.costo_d_porcentaje
     if costo_d_porcentaje is None:
         costo_d_porcentaje = cubre.costo_d_porcentaje if cubre is not None else costo_d.PORCENTAJE_DEFAULT
@@ -298,6 +325,7 @@ def actualizar_pricing_constants(
 
     if not constants:
         raise HTTPException(status_code=404, detail="Constantes no encontradas")
+    _exigir_valores(data)
 
     # Si cambió la fecha_desde, verificar que no colisione con otra versión
     if data.fecha_desde != constants.fecha_desde:
