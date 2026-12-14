@@ -272,3 +272,100 @@ def test_an_unauthorized_answer_drops_the_cached_token_and_reports_the_status_on
         client.cdrs(datetime(2026, 12, 2), datetime(2026, 12, 3))
     assert str(err.value) == "Anura cdrs: HTTP 401"
     assert tokens.dropped == 1
+
+
+# --- accounts and a call's extra info (who answered a call routed through a group) ------------------------------
+
+
+def test_cuentas_maps_each_account_name_to_its_id() -> None:
+    requests: list[httpx.Request] = []
+    rows = [{"id": 501, "name": "GRUPO A"}, {"id": 502, "name": "Agente1"}, {"id": 503, "name": "Agente2"}]
+    client = AnuraClient(
+        "https://api.test/GCAPI/rest", FakeTokens(), transport=_api(requests, httpx.Response(200, json=rows))
+    )
+
+    assert client.cuentas(timeout=4.0) == {"GRUPO A": 501, "Agente1": 502, "Agente2": 503}
+    (request,) = requests
+    assert request.method == "GET"
+    assert request.url.path == "/GCAPI/rest/tenants/config/accounts"
+    assert request.headers["authorization"] == "Bearer access-x"
+    assert set(request.extensions["timeout"].values()) == {4.0}
+
+
+def test_cuentas_leaves_out_a_name_two_accounts_share() -> None:
+    rows = [{"id": 501, "name": "Agente1"}, {"id": 502, "name": "Agente1"}, {"id": 503, "name": "Agente2"}]
+    client = AnuraClient(
+        "https://api.test/GCAPI/rest", FakeTokens(), transport=_api([], httpx.Response(200, json=rows))
+    )
+
+    assert client.cuentas() == {"Agente2": 503}
+
+
+def test_cuentas_with_no_accounts_is_empty() -> None:
+    client = AnuraClient("https://api.test/GCAPI/rest", FakeTokens(), transport=_api([], httpx.Response(204)))
+    assert client.cuentas() == {}
+
+
+def test_extra_info_is_the_extra_info_object_of_the_call() -> None:
+    requests: list[httpx.Request] = []
+    body = {
+        "action": "MULTIDIAL",
+        "cdrId": 9001,
+        "extraInfo": {
+            "CDRX_ACCOUNT_NAME": "GRUPO A",
+            "CDRX_DIAL_TERMINAL_NAME": "100",
+            "CDRX_DIAL_ACCOUNT_NAME": "Agente1",
+        },
+    }
+    client = AnuraClient(
+        "https://api.test/GCAPI/rest", FakeTokens(), transport=_api(requests, httpx.Response(200, json=body))
+    )
+
+    assert client.extra_info(9001, timeout=4.0) == {
+        "CDRX_ACCOUNT_NAME": "GRUPO A",
+        "CDRX_DIAL_TERMINAL_NAME": "100",
+        "CDRX_DIAL_ACCOUNT_NAME": "Agente1",
+    }
+    (request,) = requests
+    assert request.url.path == "/GCAPI/rest/tenants/stats/cdrs/9001/extra-info"
+    assert set(request.extensions["timeout"].values()) == {4.0}
+
+
+@pytest.mark.parametrize("response", [httpx.Response(204), httpx.Response(200, json={"action": "HANGUP"})])
+def test_extra_info_without_an_extra_info_object_is_empty(response: httpx.Response) -> None:
+    client = AnuraClient("https://api.test/GCAPI/rest", FakeTokens(), transport=_api([], response))
+    assert client.extra_info(9001) == {}
+
+
+@pytest.mark.parametrize("call", ["cuentas", "extra_info"])
+def test_a_failed_accounts_or_extra_info_call_reports_the_status_only(call: str) -> None:
+    client = AnuraClient(
+        "https://api.test/GCAPI/rest",
+        FakeTokens(),
+        transport=_api([], httpx.Response(500, json={"echo": "Agente1 1123456789"})),
+    )
+    with pytest.raises(AnuraError) as err:
+        client.cuentas() if call == "cuentas" else client.extra_info(9001)
+
+    assert err.value.status == 500
+    assert "Agente1" not in str(err.value) and "1123456789" not in str(err.value)
+    assert err.value.__cause__ is None
+
+
+@pytest.mark.parametrize("call", ["cuentas", "extra_info"])
+def test_an_unauthorized_accounts_or_extra_info_call_drops_the_cached_token(call: str) -> None:
+    tokens = FakeTokens()
+    client = AnuraClient("https://api.test/GCAPI/rest", tokens, transport=_api([], httpx.Response(403)))
+    with pytest.raises(AnuraError):
+        client.cuentas() if call == "cuentas" else client.extra_info(9001)
+    assert tokens.dropped == 1
+
+
+def test_a_network_error_on_extra_info_is_an_anura_error_with_its_type() -> None:
+    def boom(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("refused", request=request)
+
+    client = AnuraClient("https://api.test/GCAPI/rest", FakeTokens(), transport=httpx.MockTransport(boom))
+    with pytest.raises(AnuraError) as err:
+        client.extra_info(9001)
+    assert str(err.value) == "Anura extra-info: ConnectError"

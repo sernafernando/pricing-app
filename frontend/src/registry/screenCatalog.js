@@ -52,7 +52,7 @@ export const SCREENS = [
   { path: '/calendario', label: 'Calendario', section: 'Organización', permisos: [], scope: 'public' },
   { path: '/tareas', label: 'Tareas', section: 'Organización', permisos: ['odoo.calendario_tareas'], scope: 'permiso' },
   { path: '/whatsapp/estado', label: 'Estado de WhatsApp', section: 'Gestión', permisos: ['whatsapp.config'], scope: 'permiso' },
-  { path: '/crm/mi-dia', label: 'Mi día', section: 'CRM', permisos: ['crm.cargar_actividad'], scope: 'permiso' },
+  { path: '/crm/mi-dia', label: 'Mi día', section: 'CRM', permisos: ['crm.cargar_actividad', 'crm.ver_equipo'], scope: 'permiso' },
   { path: '/crm/equipo', label: 'Actividad del equipo', section: 'CRM', permisos: ['crm.ver_equipo'], scope: 'permiso' },
   { path: '/crm/oportunidades', label: 'Oportunidades', section: 'CRM', permisos: ['crm.oportunidades'], scope: 'permiso' },
   { path: '/crm/pipeline/metricas', label: 'Métricas del pipeline', section: 'CRM', permisos: ['crm.oportunidades'], scope: 'permiso' },
