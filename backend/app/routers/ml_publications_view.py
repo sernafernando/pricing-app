@@ -72,8 +72,6 @@ from app.core.database import get_background_db, get_db
 from app.core.exceptions import ErrorCode, api_error
 from app.models.usuario import Usuario
 
-# The Métricas board's canal gate (`_fuera_view`): the audit gates canal=fuera|todo exactly as the board does.
-from app.routers import ml_metricas
 from app.schemas.costo_ppp import PppPayload
 from app.schemas.costo_si import CostoSiPayload
 from app.schemas.ml_publications_view import OpcionesEnvioResponse
@@ -81,6 +79,7 @@ from app.schemas.sell_in_out_producto import SellInOutProducto
 from app.services import oc_pendiente, pm_scope
 from app.services.costo_si import lote
 from app.services.ml_daily_metrics import board, kpi_strip
+from app.services.ml_daily_metrics import acceso_canal
 from app.services.ml_daily_metrics import visibilidad as vis
 from app.services.ml_daily_metrics.sales import NO_PRODUCT
 from app.services import envio_producto_eleccion as envio_producto
@@ -132,6 +131,7 @@ from app.services.ml_promotions_service import (
 from app.services import ml_pxq_tiers_read_service
 from app.services.ml_pxq_tiers_read_service import fetch_mlas_with_pxq_tiers
 from app.services.permisos_service import PermisosService
+from app.services.tplink_solo import TPLINK_SOLO, es_tplink_solo
 from app.services.promo_filter_resolver import PromoResolverFns, resolve_promo_term, select_promo_resolver
 
 PERMISO_VER = "ml_ops.ver"  # one of the screen's permissions (`PERMISOS_PUBLICACIONES_ML`), not the only one
@@ -2098,26 +2098,26 @@ def _forbidden(detail: str) -> Exception:
 def _fuera_view(
     user: Usuario, canal: str, permisos: PermisosService, auth_db: Session
 ) -> tuple[bool, bool, Optional[tuple[str, ...]]]:
-    """canal=fuera|todo, as the Métricas board gates it (`ml_metricas`): 403 without every permission of
+    """canal=fuera|todo, as the Métricas board gates it (`acceso_canal`): 403 without every permission of
     `PERMISOS_CANAL[canal]` (fuera `ventas_fuera.ver_metricas_pdf`, todo that and `ml_metricas.ver`), for
     `tplink.solo` (por fuera has no TP lock) and without a linked GBP seller when the caller may see only their own
     (`visibilidad.alcance_vendedor`). Answers (sales, margin, seller scope): the sales are seen; the profit figures need
     the audit's own `ml_metricas.ver_ganancia` (the current markup columns are ML's) AND the board's profit view of
-    the canal (`_can_see_margin`) with every fuera figure (`_faltan_fuera` empty: the audit has no per-figure
+    the canal (`acceso_canal.can_see_margin`) with every fuera figure (`acceso_canal.faltan_fuera` empty: the audit has no per-figure
     blanking, so it shows none rather than one the caller may not see)."""
-    for requisito in ml_metricas.PERMISOS_CANAL[canal]:
-        if not ml_metricas._cumple(permisos, user, requisito):
+    for requisito in acceso_canal.PERMISOS_CANAL[canal]:
+        if not acceso_canal.cumple(permisos, user, requisito):
             raise _forbidden(f"Se requiere el permiso {requisito[0][0]} para ver las ventas del canal {canal}")
-    if ml_metricas._tp_solo(auth_db, user):
-        raise _forbidden(f"{ml_metricas.TPLINK_SOLO}: las ventas por fuera no están disponibles")
+    if es_tplink_solo(auth_db, user):
+        raise _forbidden(f"{TPLINK_SOLO}: las ventas por fuera no están disponibles")
     try:
         alcance = vis.alcance_vendedor(auth_db, user, lambda codigo: permisos.tiene_permiso(user, codigo))
     except vis.SinVendedor as exc:
         raise _forbidden(str(exc)) from exc
     margin = (
         permisos.tiene_permiso(user, PERMISO_GANANCIA)
-        and ml_metricas._can_see_margin(auth_db, user, canal)
-        and not ml_metricas._faltan_fuera(auth_db, user, canal)
+        and acceso_canal.can_see_margin(auth_db, user, canal)
+        and not acceso_canal.faltan_fuera(permisos, user, canal)
     )
     return True, margin, alcance
 

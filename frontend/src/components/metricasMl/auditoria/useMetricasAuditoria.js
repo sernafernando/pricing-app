@@ -3,7 +3,14 @@ import { publicacionesMlAPI } from '../../../services/api';
 import { usePermisos } from '../../../contexts/PermisosContext';
 import { appendPage } from '../../../utils/appendPage';
 import { flattenAudit, needsBranch } from './stockAuditRows';
-import { AUDIT_LEVELS, auditFilterParams, buildAuditoriaParams, effectiveAuditSort, nextAuditSort } from './auditParams';
+import {
+  AUDIT_LEVELS,
+  auditFilterParams,
+  auditPermissions,
+  buildAuditoriaParams,
+  effectiveAuditSort,
+  nextAuditSort,
+} from './auditParams';
 
 // The rows of one page of the audit, and of a category's products or a product's publications at a time ("Ver más").
 export const AUDIT_PAGE_SIZE = 50;
@@ -46,9 +53,11 @@ export default function useMetricasAuditoria({
   enabled = true,
 }) {
   const { tienePermiso } = usePermisos();
-  // The sales figures and their sorts are Métricas' numbers (`ml_metricas.ver`); the margin ones need its margin.
-  const canSeeSales = tienePermiso('ml_metricas.ver');
-  const canSeeMargin = tienePermiso('ml_metricas.ver_ganancia');
+  // What the request may sort by follows the channel, as the backend gates it (`auditPermissions`); what the table
+  // shows is the answer's own word once there is one (below).
+  const asked = auditPermissions(canal, tienePermiso);
+  // A publication's shipping split is Métricas ML's (`ml_metricas.ver`), whatever the channel.
+  const mlSales = tienePermiso('ml_metricas.ver');
   const filterOptions = { canal, searchQuery, productFilters, ocultarSinStock };
   const filterKey = JSON.stringify(auditFilterParams(filterOptions));
   const [view, setView] = useState({ filterKey, nivel: AUDIT_LEVELS[0], drill: NO_DRILL, sort: null, page: 1, expanded: [] });
@@ -56,7 +65,7 @@ export default function useMetricasAuditoria({
   const current = view.filterKey === filterKey ? view : { ...view, filterKey, drill: NO_DRILL, page: 1, expanded: [] };
   if (current !== view) setView(current);
 
-  const permissions = { canSeeSales, canSeeMargin };
+  const permissions = asked;
   const sort = effectiveAuditSort(current.sort, permissions);
   const params = enabled
     ? buildAuditoriaParams(filterOptions, {
@@ -118,7 +127,7 @@ export default function useMetricasAuditoria({
             .stockAudit(groupProductsParams(JSON.parse(currentList || '{}'), row.node.grupo, offset), config)
             .then((response) => ({ items: response.data?.rows ?? [], total: response.data?.total ?? 0 }))
         : publicacionesMlAPI
-            .items({ ...publicationsParams(options, row.node, offset), ...(canSeeSales ? { desglose_envio: true } : {}) }, config)
+            .items({ ...publicationsParams(options, row.node, offset), ...(mlSales ? { desglose_envio: true } : {}) }, config)
             .then((response) => ({ items: response.data?.items ?? [], total: response.data?.total ?? 0 }));
     request
       .then(({ items, total }) => {
@@ -134,18 +143,24 @@ export default function useMetricasAuditoria({
   };
 
   const data = state.data;
+  // What the table shows: the answer's own word (the backend's gate of its channel), the permissions until there is one.
+  const canSeeSales = data ? Boolean(data.can_see_sales) : asked.canSeeSales;
+  const canSeeMargin = data ? Boolean(data.can_see_margin) : asked.canSeeMargin;
+  // The branches effect reads the latest `fetchBranch` (a new function each render) without running on every render.
+  const fetchBranchRef = useRef(fetchBranch);
+  useEffect(() => {
+    fetchBranchRef.current = fetchBranch;
+  }, [fetchBranch]);
   const rows = flattenAudit(data?.rows ?? [], expanded, branches);
   const openKey = current.expanded.join('\n');
 
   useEffect(() => {
     for (const row of flattenAudit(data?.rows ?? [], new Set(openKey ? openKey.split('\n') : []), branches)) {
       if (row.expanded && needsBranch(row) && !branches[row.pathKey] && !requested.current.has(row.pathKey)) {
-        fetchBranch(row.pathKey, row, 0);
+        fetchBranchRef.current(row.pathKey, row, 0);
       }
     }
-    // `fetchBranch` is a new function each render (it reads `canSeeSales` and the latest filters): the `requested`
-    // set, not the dependency list, keeps a branch to one request.
-  }, [data, openKey, branches, fetchBranch]);
+  }, [data, openKey, branches]);
 
   const update = (changes) => setView((prev) => ({ ...prev, ...changes }));
 

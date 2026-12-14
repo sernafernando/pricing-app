@@ -69,6 +69,7 @@ vi.mock('../../../contexts/PermisosContext', () => ({
   PermisosProvider: ({ children }) => children,
 }));
 
+const gated = (body) => ({ ...body, can_see_sales: canSeeKpis, can_see_margin: canSeeKpis && canSeeMargin });
 const NO_FILTERS = { marcas: [], categorias: [], subcategorias: [], pms: [] };
 
 // The hook's last answer, for what no control offers (a sort the user may not ask for, as a saved preset could).
@@ -119,7 +120,7 @@ const audit = async ({ nivel = 'producto', ...props } = {}) => {
 const withVentas = (patch) => {
   const body = stockAuditResponse();
   const [first, ...rest] = body.rows;
-  publicacionesMlAPI.stockAudit.mockResolvedValue({ data: { ...body, rows: [{ ...first, ventas: { ...first.ventas, ...patch } }, ...rest] } });
+  publicacionesMlAPI.stockAudit.mockResolvedValue({ data: gated({ ...body, rows: [{ ...first, ventas: { ...first.ventas, ...patch } }, ...rest] }) });
 };
 
 beforeEach(() => {
@@ -132,7 +133,8 @@ beforeEach(() => {
     Promise.resolve({ data: params?.item_ids ? AUDIT_NOTEBOOK_ITEMS : { items: [], total: 0 } }),
   );
   publicacionesMlAPI.stockAudit.mockReset();
-  publicacionesMlAPI.stockAudit.mockResolvedValue({ data: stockAuditResponse() });
+  // The backend's own word on what the caller sees, as `_read_stock_audit` answers it on canal=ml.
+  publicacionesMlAPI.stockAudit.mockImplementation(() => Promise.resolve({ data: gated(stockAuditResponse()) }));
   Object.values(mlPublicationsPresetsAPI).forEach((fn) => fn.mockReset());
   mlPublicationsPresetsAPI.getLayout.mockResolvedValue({ columns: null, preset_activo_id: null });
   mlPublicationsPresetsAPI.saveLayout.mockImplementation((vista, body) => Promise.resolve(body));

@@ -5,6 +5,8 @@
  * own products whatever is asked (S3).
  */
 
+import { figurasOcultas, margenPermitido } from '../../../utils/metricasMlCanal';
+
 // The level the table starts at (auditoria-stock-niveles S1): brands, categories or products, brands first.
 export const AUDIT_LEVELS = ['marca', 'categoria', 'producto'];
 
@@ -100,4 +102,22 @@ export function openAuditPublication(item) {
 /** The empty table's text: it speaks of stock only while "Ocultar sin stock" (S6) leaves the rows without it out. */
 export function auditEmptyMessage(ocultarSinStock) {
   return ocultarSinStock ? 'Ningún producto con stock coincide con los filtros' : 'Ningún producto coincide con los filtros';
+}
+
+/**
+ * What the audit may show on a channel, as the backend gates it (`_fuera_view`, metricas-auditoria S1). ML: the sales
+ * with `ml_metricas.ver`, the margin with `ml_metricas.ver_ganancia` too. Por fuera and Todo: the sales whenever the
+ * channel is open (the backend 403s it otherwise); the margin needs `ml_metricas.ver_ganancia` (the current markup
+ * columns are ML's), the channel's profit view and every Por fuera figure: the audit blanks none one by one.
+ */
+export function auditPermissions(canal, tienePermiso) {
+  const ganancia = tienePermiso('ml_metricas.ver_ganancia');
+  if (canal === 'ml') {
+    const canSeeSales = tienePermiso('ml_metricas.ver');
+    return { canSeeSales, canSeeMargin: canSeeSales && ganancia };
+  }
+  return {
+    canSeeSales: true,
+    canSeeMargin: ganancia && margenPermitido(canal, tienePermiso) && figurasOcultas(canal, tienePermiso).size === 0,
+  };
 }
