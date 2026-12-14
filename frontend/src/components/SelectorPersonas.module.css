@@ -1,0 +1,24 @@
+/* The people picker: the Marcas filter's look (ProductFiltersPanel.module.css) inside a form or popover. */
+.selector {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border-secondary);
+  border-radius: var(--radius-md);
+  background: var(--bg-primary);
+}
+
+.titulo {
+  font-size: var(--font-sm);
+  font-weight: var(--font-semibold);
+  color: var(--text-primary);
+}
+
+.lista {
+  max-height: 220px;
+}
+
+.vacio {
+  padding: var(--spacing-xs) var(--spacing-sm);
+  font-size: var(--font-sm);
+  color: var(--text-secondary);
+}
