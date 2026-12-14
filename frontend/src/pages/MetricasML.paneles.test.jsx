@@ -37,7 +37,7 @@ describe('MetricasML panels', () => {
     const search = within(top).getByPlaceholderText('Buscar título, MLA, SKU/EAN o producto');
     expect(search).toHaveClass(topBarStyles.searchInput);
     expect(within(top).queryByRole('button', { name: /Quitar|Ocultar|Subir|Bajar/ })).not.toBeInTheDocument();
-    expect(panels()).toEqual(['filtros', 'kpis', 'ventas_dia', 'envios', 'tabla']);
+    expect(panels()).toEqual(['filtros', 'kpis', 'ranking_marcas', 'ventas_dia', 'envios', 'tabla']);
   });
 
   it('opens with the order the user saved and the filters panel removed', async () => {

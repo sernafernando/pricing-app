@@ -1246,6 +1246,31 @@ def get_board(
     return response
 
 
+# "Ranking de marcas" (metricas-auditoria S8, owner: "intentemos ver si entran las primeras 5"): the brands one ranking
+# answers. The page shows them all, or four where five do not fit.
+RANKING_MARCAS = 5
+
+
+@router.get("/board/ranking-marcas", response_model=BoardResponse)
+def get_ranking_marcas(
+    f: board.BoardFilter = Depends(board_filter_tp),
+    current_user: Usuario = Depends(require_ver),
+    db: Session = Depends(get_db),
+    tp_solo: TpSolo = None,
+) -> Union[BoardResponse, JSONResponse]:
+    """The period's top brands by `sort` (gross, units, total_gauss, markup, or their c/ SO and sin IVA keys): the
+    board grouped by brand, first page of five, over EXACTLY the board's filters and the viewer's scope (S10). The
+    same permissions and answers as `/board` (a margin sort without the profit view is 403)."""
+    return get_board(
+        replace(f, group_by="group", dimension="marca"),
+        limit=RANKING_MARCAS,
+        offset=0,
+        current_user=current_user,
+        db=db,
+        tp_solo=tp_solo,
+    )
+
+
 # buscar-en-tabla: the most matches one find answers (their positions; `total` still counts every match).
 FIND_MAX_MATCHES = 500
 

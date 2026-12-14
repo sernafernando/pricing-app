@@ -100,6 +100,7 @@ import useIsPhone from '../hooks/useIsPhone';
 import MetricasPhone from '../components/metricasMl/mobile/MetricasPhone';
 import FilterSheet, { SheetFold, SheetSection } from '../components/metricasMl/mobile/FilterSheet';
 import { activeFilterChips, phoneSortOptions } from '../components/metricasMl/mobile/phoneBoard';
+import RankingMarcas from '../components/metricasMl/RankingMarcas';
 import usePanelLayout from '../components/metricasPaneles/usePanelLayout';
 import PanelStack, { PanelesPicker } from '../components/metricasPaneles/PanelStack';
 import MetricasTopBar from '../components/metricasPaneles/MetricasTopBar';
@@ -164,6 +165,7 @@ const PANELES = [
   { id: 'filtros', label: 'Filtros' },
   { id: 'publicidad', label: 'Publicidad restada' },
   { id: 'kpis', label: 'Resumen' },
+  { id: 'ranking_marcas', label: 'Ranking de marcas' },
   { id: 'ventas_dia', label: 'Ventas por día' },
   { id: 'envios', label: 'Envíos' },
   { id: 'ads', label: 'Publicidad' },
@@ -1568,6 +1570,18 @@ export default function MetricasML() {
                 canal={canal}
                 costo={costo}
                 conIva={conIva}
+              />
+            ),
+          },
+          {
+            id: 'ranking_marcas',
+            label: 'Ranking de marcas',
+            node: (
+              <RankingMarcas
+                params={filterParams}
+                canSeeMargin={canSeeMargin && !tpSolo}
+                conSellOut={Boolean(canSeeMargin && shownBoard?.kpis?.sell_in_out)}
+                sinIva={sinIva}
               />
             ),
           },
