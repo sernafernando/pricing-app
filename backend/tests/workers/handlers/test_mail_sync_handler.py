@@ -34,8 +34,8 @@ def test_reports_the_pass_and_passes_the_deadline(monkeypatch, db):
     monkeypatch.setattr(settings, "MAIL_CREDENTIALS_KEYS", "x")
     vistos = {}
 
-    def sincronizar(session_factory, *, conectar, should_stop):
-        vistos["stop"] = should_stop()
+    def sincronizar(session_factory, *, conectar, should_stop, backfill):
+        vistos["stop"], vistos["backfill"] = should_stop(), backfill
         return {"buzones": 1, "nuevos": 3, "errores": 0}
 
     monkeypatch.setattr(servicio, "sincronizar", sincronizar)

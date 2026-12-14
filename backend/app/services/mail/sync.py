@@ -30,6 +30,7 @@ logger = logging.getLogger(__name__)
 SessionFactory = Callable[[], AbstractContextManager[Session]]
 INBOX = "INBOX"
 LOTE_NUEVOS = 50
+LOTE_BACKFILL = 100  # per folder per run at night: ~3.000 per hour, so the history never floods the database
 TIMEOUT_SEGUNDOS = 30
 LARGO_CUERPO = 1_000_000  # characters of text and of HTML kept per message
 LARGO_ERROR = 500
@@ -38,7 +39,7 @@ LARGO_ERROR = 500
 class ConexionImap(Protocol):
     def uidvalidity(self, carpeta: str) -> int: ...
 
-    def uids(self, carpeta: str) -> list[int]: ...
+    def uids(self, carpeta: str, desde: int = 1, hasta: Optional[int] = None) -> list[int]: ...
 
     def traer(self, carpeta: str, uids: list[int]) -> list[tuple[int, Any]]: ...
 
@@ -61,9 +62,12 @@ class _ImapTools:
     def uidvalidity(self, carpeta: str) -> int:
         return int(self._mb.folder.status(carpeta, ["UIDVALIDITY"])["UIDVALIDITY"])
 
-    def uids(self, carpeta: str) -> list[int]:
+    def uids(self, carpeta: str, desde: int = 1, hasta: Optional[int] = None) -> list[int]:
+        """The UIDs between `desde` and `hasta` (open when None). `n:*` also answers the newest UID when n is above
+        it, hence the filter."""
         self._abrir(carpeta)
-        return sorted(int(u) for u in self._mb.uids("ALL"))
+        rango = f"UID {desde}:{hasta if hasta is not None else '*'}"
+        return sorted(u for u in (int(x) for x in self._mb.uids(rango)) if u >= desde and (hasta is None or u <= hasta))
 
     def traer(self, carpeta: str, uids: list[int]) -> list[tuple[int, MailMessage]]:
         self._abrir(carpeta)
@@ -151,20 +155,31 @@ def _estado(db: Session, buzon_id: int, carpeta: str) -> MailSyncEstado:
 
 
 def guardar(db: Session, filas: list[MailMensaje]) -> int:
-    """Store the messages not stored yet (same UID, or same Message-ID in that folder). Returns how many."""
+    """Store the messages not stored yet (same UID, or same Message-ID in that folder), all of one folder and
+    UIDVALIDITY. Returns how many. A message without Message-ID can only be told apart by its UID: after a UIDVALIDITY
+    change it is stored again (rare: servers renumber seldom and almost every mail carries a Message-ID)."""
+    if not filas:
+        return 0
+    base = filas[0]
+    mismos = db.query(MailMensaje).filter(MailMensaje.buzon_id == base.buzon_id, MailMensaje.carpeta == base.carpeta)
+    vistos_uid = {
+        u
+        for (u,) in mismos.filter(
+            MailMensaje.uidvalidity == base.uidvalidity, MailMensaje.uid.in_([f.uid for f in filas])
+        ).with_entities(MailMensaje.uid)
+    }
+    ids = [f.message_id for f in filas if f.message_id]
+    vistos_id = (
+        {m for (m,) in mismos.filter(MailMensaje.message_id.in_(ids)).with_entities(MailMensaje.message_id)}
+        if ids
+        else set()
+    )
     nuevos = 0
     for fila in filas:
-        existe = db.query(MailMensaje.id).filter_by(
-            buzon_id=fila.buzon_id, carpeta=fila.carpeta, uidvalidity=fila.uidvalidity, uid=fila.uid
-        )
-        if fila.message_id:
-            existe = existe.union(
-                db.query(MailMensaje.id).filter_by(
-                    buzon_id=fila.buzon_id, carpeta=fila.carpeta, message_id=fila.message_id
-                )
-            )
-        if existe.first() is not None:
+        if fila.uid in vistos_uid or (fila.message_id and fila.message_id in vistos_id):
             continue
+        if fila.message_id:
+            vistos_id.add(fila.message_id)
         adjuntos = fila.adjuntos_leidos
         db.add(fila)
         db.flush()
@@ -172,6 +187,36 @@ def guardar(db: Session, filas: list[MailMensaje]) -> int:
             a.mensaje_id = fila.id
             db.add(a)
         nuevos += 1
+    return nuevos
+
+
+def _leer(
+    session_factory: SessionFactory, conexion: ConexionImap, buzon_id: int, carpeta: str, uidvalidity: int, uids: list
+) -> int:
+    leidos = conexion.traer(carpeta, uids) if uids else []
+    filas = [mensaje(buzon_id, carpeta, uidvalidity, uid, crudo, carpeta == INBOX) for uid, crudo in leidos]
+    with session_factory() as db:
+        nuevos = guardar(db, filas)
+        db.commit()
+    return nuevos
+
+
+def _backfill(session_factory: SessionFactory, conexion: ConexionImap, buzon_id: int, carpeta: str) -> int:
+    """One night batch of the folder's history: the `LOTE_BACKFILL` UIDs right below the oldest one stored."""
+    with session_factory() as db:
+        estado = _estado(db, buzon_id, carpeta)
+        hasta, uidvalidity, terminado = estado.backfill_hasta_uid, estado.uidvalidity, estado.backfill_terminado
+    if terminado or not hasta or uidvalidity is None:
+        return 0
+    viejos = conexion.uids(carpeta, 1, hasta - 1) if hasta > 1 else []
+    lote = viejos[-LOTE_BACKFILL:][::-1]  # newest of the old first
+    nuevos = _leer(session_factory, conexion, buzon_id, carpeta, uidvalidity, lote)
+    with session_factory() as db:
+        estado = _estado(db, buzon_id, carpeta)
+        if lote:
+            estado.backfill_hasta_uid = min(lote)
+        estado.backfill_terminado = not lote or min(lote) == viejos[0]
+        db.commit()
     return nuevos
 
 
@@ -184,12 +229,10 @@ def _carpeta(session_factory: SessionFactory, conexion: ConexionImap, buzon_id: 
             estado.backfill_hasta_uid, estado.backfill_terminado = None, False
         ultimo = estado.ultimo_uid
         db.commit()
-    todos = conexion.uids(carpeta)
+    todos = conexion.uids(carpeta, (ultimo or 0) + 1)
     pendientes = [u for u in todos if ultimo is None or u > ultimo][-LOTE_NUEVOS:][::-1]  # newest first
-    leidos = conexion.traer(carpeta, pendientes) if pendientes else []
-    filas = [mensaje(buzon_id, carpeta, uidvalidity, uid, crudo, carpeta == INBOX) for uid, crudo in leidos]
+    nuevos = _leer(session_factory, conexion, buzon_id, carpeta, uidvalidity, pendientes)
     with session_factory() as db:
-        nuevos = guardar(db, filas)
         estado = _estado(db, buzon_id, carpeta)
         if pendientes:
             estado.ultimo_uid = max(pendientes)
@@ -215,15 +258,17 @@ def sincronizar(
     *,
     conectar: Callable[[str, int, str, str], ConexionImap] = conectar_imap,
     should_stop: Callable[[], bool] = lambda: False,
+    backfill: bool = False,
 ) -> dict:
-    """One pass over every active mailbox. Never raises for one mailbox: its error is kept on its folder state."""
+    """One pass over every active mailbox; with `backfill` (night) each folder also reads one batch of its history.
+    Never raises for one mailbox: its error is kept on its folder state."""
     with session_factory() as db:
         buzones = [
             (b.id, b.imap_host, b.imap_puerto, b.usuario, b.password_cifrada, b.carpeta_enviados)
             for b in db.query(MailBuzon).filter(MailBuzon.activo.is_(True)).order_by(MailBuzon.id).all()
         ]
     cifrador = cifrador_mail()
-    detalle = {"buzones": 0, "nuevos": 0, "errores": 0}
+    detalle = {"buzones": 0, "nuevos": 0, "historial": 0, "errores": 0}
     for buzon_id, host, puerto, usuario, token, enviados in buzones:
         if should_stop():
             break
@@ -235,6 +280,8 @@ def sincronizar(
             try:
                 for carpeta in [INBOX] + ([enviados] if enviados else []):
                     detalle["nuevos"] += _carpeta(session_factory, conexion, buzon_id, carpeta)
+                    if backfill and not should_stop():
+                        detalle["historial"] += _backfill(session_factory, conexion, buzon_id, carpeta)
             finally:
                 conexion.cerrar()
             detalle["buzones"] += 1

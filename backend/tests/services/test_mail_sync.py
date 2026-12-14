@@ -51,13 +51,15 @@ class ImapFalso:
     def __init__(self, carpetas: dict[str, tuple[int, dict[int, bytes]]]):
         self.carpetas = carpetas
         self.pedidos: list[tuple[str, list[int]]] = []
+        self.rangos: list[tuple[str, int, int | None]] = []
         self.login = None
 
     def uidvalidity(self, carpeta: str) -> int:
         return self.carpetas[carpeta][0]
 
-    def uids(self, carpeta: str) -> list[int]:
-        return sorted(self.carpetas[carpeta][1])
+    def uids(self, carpeta: str, desde: int = 1, hasta: int | None = None) -> list[int]:
+        self.rangos.append((carpeta, desde, hasta))
+        return sorted(u for u in self.carpetas[carpeta][1] if u >= desde and (hasta is None or u <= hasta))
 
     def traer(self, carpeta: str, uids: list[int]) -> list[tuple[int, bytes]]:
         self.pedidos.append((carpeta, list(uids)))
@@ -153,6 +155,7 @@ class TestNuevos:
         assert _correr(db, falso)["nuevos"] == 1
         assert falso.pedidos == [("INBOX", [2])]
         assert db.query(MailMensaje).count() == 2
+        assert falso.rangos[-2] == ("INBOX", 2, None)  # only the UIDs above the newest stored
 
     def test_a_new_uidvalidity_starts_over_without_duplicates(self, db, buzon):
         falso = ImapFalso({"INBOX": (7, {1: crudo(1, "Uno")}), "INBOX.Sent": (9, {})})
@@ -185,3 +188,24 @@ class TestBuzones:
         assert detalle["errores"] == 1
         estado = db.query(MailSyncEstado).filter_by(buzon_id=buzon.id, carpeta="INBOX").one()
         assert "LOGIN failed" in estado.ultimo_error and CLAVE not in estado.ultimo_error
+
+
+class TestBackfill:
+    def test_at_night_the_history_is_read_downwards_in_batches_until_done(self, db, buzon, monkeypatch):
+        monkeypatch.setattr(sync, "LOTE_NUEVOS", 2)
+        monkeypatch.setattr(sync, "LOTE_BACKFILL", 2)
+        falso = ImapFalso({"INBOX": (7, {u: crudo(u, f"M{u}") for u in range(1, 6)}), "INBOX.Sent": (9, {})})
+        _correr(db, falso)
+        falso.pedidos.clear()
+        _correr(db, falso)  # daytime: nothing old is read
+        assert falso.pedidos == []
+        _correr(db, falso, backfill=True)
+        assert falso.pedidos == [("INBOX", [3, 2])]
+        _correr(db, falso, backfill=True)
+        assert falso.pedidos[-1] == ("INBOX", [1])
+        inbox = db.query(MailSyncEstado).filter_by(carpeta="INBOX").one()
+        assert (inbox.backfill_hasta_uid, inbox.backfill_terminado) == (1, True)
+        falso.pedidos.clear()
+        _correr(db, falso, backfill=True)
+        assert falso.pedidos == []
+        assert sorted(m.uid for m in db.query(MailMensaje).all()) == [1, 2, 3, 4, 5]

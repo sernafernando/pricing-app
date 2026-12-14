@@ -2,7 +2,8 @@
 
 No cron: a schedule-only handler on the main worker (`REGISTRY`), in its own thread so a slow mail server never delays
 `order_metrics.drain`. Polling instead of IMAP IDLE: one short login per mailbox per run, so the worker never holds
-one open connection per mailbox (Ferozo limits them). Read-only toward the server. Without `MAIL_CREDENTIALS_KEYS`
+one open connection per mailbox (Ferozo limits them). Read-only toward the server. Between 01:00 and 06:00 each run also reads one batch of each folder's history,
+newest first, until it is all in (`servicio.LOTE_BACKFILL`). Without `MAIL_CREDENTIALS_KEYS`
 nothing runs. Errors are reported by type only, never their text (it may hold an address or a server answer).
 """
 
@@ -15,11 +16,14 @@ from typing import Callable, Optional
 from app.core import database
 from app.core.config import settings
 from app.services.mail import sync as servicio
+from app.workers.scheduling import ARGENTINA_TZ
 from app.workers.context import JobResult, WorkerContext
 
 logger = logging.getLogger(__name__)
 
 HANDLER_NAME = "mail.sync"
+# The night window for the one-time history backfill (Argentina time): low load on the database and the mail server.
+NOCHE_DESDE, NOCHE_HASTA = time(1, 0), time(6, 0)
 
 
 class MailSyncHandler:
@@ -49,6 +53,7 @@ class MailSyncHandler:
                 self._session_factory,
                 conectar=self._conectar,
                 should_stop=lambda: ctx.stop_requested() or self._now() >= ctx.deadline,
+                backfill=NOCHE_DESDE <= self._now().astimezone(ARGENTINA_TZ).time() < NOCHE_HASTA,
             )
         except Exception as exc:  # noqa: BLE001 -- the type only, never the text
             logger.warning("%s: %s", HANDLER_NAME, type(exc).__name__)
