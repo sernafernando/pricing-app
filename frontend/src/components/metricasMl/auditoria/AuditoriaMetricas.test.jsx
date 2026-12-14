@@ -5,7 +5,7 @@ import StockAuditTable from './StockAuditTable';
 import OcultarSinStock from './OcultarSinStock';
 import { flattenAudit } from './stockAuditRows';
 import { AUDIT_COLUMN_OPTIONS } from './auditOptions';
-import { AUDIT_SORTS } from './auditParams';
+import { AUDIT_SORTS, auditEmptyMessage, openAuditPublication } from './auditParams';
 import { AUDIT_NOTEBOOK, stockAuditResponse } from '../../../test/visual/stockAuditFixtures';
 
 describe('Valor stock card (metricas-auditoria S4)', () => {
@@ -79,5 +79,19 @@ describe('Ocultar sin stock (metricas-auditoria S6)', () => {
     expect(chip).toHaveAttribute('aria-checked', 'false');
     chip.click();
     expect(onChange).toHaveBeenCalledWith(true);
+  });
+});
+
+describe('a publication of the audit opens in Publicaciones ML (metricas-auditoria S5)', () => {
+  it('its panel there, in a new tab: Métricas has no publication panel', () => {
+    const open = vi.spyOn(window, 'open').mockImplementation(() => null);
+    openAuditPublication({ item_id: 'MLA1900000001' });
+    expect(open).toHaveBeenCalledWith('/ml-publicaciones?sel=MLA1900000001', '_blank', 'noopener');
+    open.mockRestore();
+  });
+
+  it('with "Ocultar sin stock" off, the empty table does not speak of stock', () => {
+    expect(auditEmptyMessage(false)).toBe('Ningún producto coincide con los filtros');
+    expect(auditEmptyMessage(true)).toBe('Ningún producto con stock coincide con los filtros');
   });
 });

@@ -91,3 +91,13 @@ export function normalizeAuditPresetParams(params) {
     ),
   );
 }
+
+/** A publication of the audit opens in Publicaciones ML, its panel, in a new tab: Métricas has no publication panel. */
+export function openAuditPublication(item) {
+  window.open(`/ml-publicaciones?sel=${encodeURIComponent(item.item_id)}`, '_blank', 'noopener');
+}
+
+/** The empty table's text: it speaks of stock only while "Ocultar sin stock" (S6) leaves the rows without it out. */
+export function auditEmptyMessage(ocultarSinStock) {
+  return ocultarSinStock ? 'Ningún producto con stock coincide con los filtros' : 'Ningún producto coincide con los filtros';
+}

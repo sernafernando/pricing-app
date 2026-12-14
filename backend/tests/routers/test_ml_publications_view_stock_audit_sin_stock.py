@@ -2,7 +2,8 @@
 stock (ERP + Full) is 0; off by default"): the audit lists every base product the filter reaches through its
 publications, with stock or not, plus the stock-only products; `ocultar_sin_stock=true` drops the rows whose ERP + Full
 is 0 -- rows, total, KPIs and the export alike. The values never change: a row without stock is worth nothing. Same
-invented world as `test_ml_publications_view_stock_audit`, plus product 160 published (MLA60) with no stock anywhere.
+invented world as `test_ml_publications_view_stock_audit`, plus product 160 published (MLA60) with no stock anywhere
+and product 170 with no stock and only a paused publication (MLA70).
 """
 
 # ruff: noqa: F811 -- the imported fixtures are used by name
@@ -36,6 +37,8 @@ def fill_with_a_stockless_product(conn) -> None:
     fill(conn)
     product(conn, 160, 40, "USD", 0, 60)
     publication(conn, "MLA60", 160, "UP60")
+    product(conn, 170, 40, "USD", 0, 60)
+    publication(conn, "MLA70", 170, "UP70", status="paused")
 
 
 @pytest.fixture()
@@ -57,11 +60,11 @@ def ids(body: dict) -> list[int]:
 
 def test_off_by_default_a_published_product_without_stock_is_listed(client, auditor) -> None:
     body = audit(client, auditor)
-    assert ids(body) == sorted([*WITH_STOCK, 160])
-    assert body["total"] == 5
+    assert ids(body) == sorted([*WITH_STOCK, 160, 170])
+    assert body["total"] == 6
     row = next(r for r in body["rows"] if r["product_item_id"] == 160)
     assert row["erp"]["unidades"] == 0 and row["full"]["unidades"] == 0
-    assert audit(client, auditor, ocultar_sin_stock="false")["total"] == 5
+    assert audit(client, auditor, ocultar_sin_stock="false")["total"] == 6
 
 
 def test_on_it_hides_the_rows_whose_erp_plus_full_is_zero(client, auditor) -> None:
@@ -75,7 +78,15 @@ def test_the_values_are_the_same_either_way_only_the_product_count_changes(clien
     hidden = audit(client, auditor, ocultar_sin_stock="true")["kpis"]
     for key in ("erp", "full", "total"):
         assert shown[key] == hidden[key]
-    assert shown["productos"] == hidden["productos"] + 1
+    assert shown["productos"] == hidden["productos"] + 2
+
+
+def test_con_stock_sin_publicacion_activa_counts_only_rows_with_stock(client, auditor) -> None:
+    # 170 has no active publication but no stock either: it is no "con stock sin publicación activa"
+    shown = audit(client, auditor)["kpis"]
+    hidden = audit(client, auditor, ocultar_sin_stock="true")["kpis"]
+    assert shown["productos_sin_publicacion_activa"] == hidden["productos_sin_publicacion_activa"]
+    assert shown["valor_sin_publicacion_activa"] == hidden["valor_sin_publicacion_activa"]
 
 
 def test_a_product_with_full_stock_only_is_not_hidden(client, auditor) -> None:
@@ -92,7 +103,7 @@ def test_the_export_follows_it(client, auditor) -> None:
 def test_the_marca_level_counts_follow_it(client, auditor) -> None:
     shown = audit(client, auditor, nivel="marca")["kpis"]["productos"]
     hidden = audit(client, auditor, nivel="marca", ocultar_sin_stock="true")["kpis"]["productos"]
-    assert shown == hidden + 1
+    assert shown == hidden + 2
 
 
 def test_an_invalid_value_is_422(client, auditor) -> None:

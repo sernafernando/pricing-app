@@ -9,7 +9,14 @@ import usePresets from '../../publicacionesMl/presets/usePresets';
 import AuditLevelBar from './AuditLevelBar';
 import StockAuditTable from './StockAuditTable';
 import { auditColumnLayout } from './auditOptions';
-import { AUDIT_LEVELS, AUDIT_SORTS, AUDITORIA_LAYOUT_VISTA, normalizeAuditPresetParams } from './auditParams';
+import {
+  AUDIT_LEVELS,
+  AUDIT_SORTS,
+  AUDITORIA_LAYOUT_VISTA,
+  auditEmptyMessage,
+  normalizeAuditPresetParams,
+  openAuditPublication,
+} from './auditParams';
 import { AUDIT_PAGE_SIZE } from './useMetricasAuditoria';
 import { exportAuditoriaStockExcel } from './exportStockAudit';
 import styles from './StockAudit.module.css';
@@ -105,9 +112,9 @@ export default function AuditoriaTable({ audit, onSelectItem, emptyMessage }) {
         onDrill={(drill) => audit.setDrill(drill)}
         sort={sort}
         onSort={(key) => audit.setSort(key)}
-        onSelectItem={(item) => onSelectItem?.(item)}
+        onSelectItem={(item) => (onSelectItem ?? openAuditPublication)(item)}
         offset={0}
-        emptyMessage={emptyMessage ?? (audit.loading ? 'Cargando…' : 'Ningún producto con stock coincide con los filtros')}
+        emptyMessage={emptyMessage ?? (audit.loading ? 'Cargando…' : auditEmptyMessage(Boolean(audit.exportParams?.ocultar_sin_stock)))}
       />
       <Pagination
         total={audit.total}

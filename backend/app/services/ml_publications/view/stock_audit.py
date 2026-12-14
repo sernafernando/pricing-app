@@ -27,7 +27,9 @@ left out (`productos_sin_costo`). Without the BNA rate the currency it cannot re
 
 The publications are the ones the screen's filter selects (`build_base_select`), linked as the Producto view links
 them (`products.product_pairs`); when the filter asks nothing of the publications, the products with stock and no
-publication at all are rows too (`filters.product_select`, the "Sin MLA" products). Only rows with stock are listed.
+publication at all are rows too (`filters.product_select`, the "Sin MLA" products). The products reached through
+publications are listed with stock or without it; "Ocultar sin stock" (`ocultar_sin_stock`, metricas-auditoria S6)
+leaves only the rows whose ERP + Full is above 0.
 
 Sales (owner, 2026-11-17, L3): each publication's Board row over the last 30 business days (`row_metrics`, what
 `/items` shows for it), summed per row as the Producto view sums them: a variant's units in base units on its base row
@@ -679,7 +681,7 @@ def build(db: Session, f: PublicationFilter, rate: Rate, *, ocultar_sin_stock: b
         stock_only = [
             item for (item,) in db.execute(product_select(replace(f, sin_mla=True), T.p.item_id).where(T.p.stock > 0))
         ]
-    return _assemble(db, pairs, stock_only, rate, ocultar_sin_stock=ocultar_sin_stock)
+    return _assemble(db, pairs, stock_only, rate, sin_stock=not ocultar_sin_stock)
 
 
 def _assemble(
@@ -689,11 +691,11 @@ def _assemble(
     rate: Rate,
     *,
     valued: bool = True,
-    ocultar_sin_stock: bool = False,
+    sin_stock: bool = False,
 ) -> Audit:
     """The base rows of these (MLA, product) pairs and stock-only products, with their stock (S3-S6); `valued`
-    False skips the cost read (the whole products of `_whole_products` give units only); `ocultar_sin_stock` keeps
-    only the rows with ERP + Full above 0."""
+    False skips the cost read (the whole products of `_whole_products` give units only). Only the rows with stock
+    (ERP + Full above 0) unless `sin_stock`, which keeps every row."""
     components = _bom(db)
     linked = {product for _, product in pairs} | set(stock_only)
     combo_ids = [p for p in linked if p in components]
@@ -770,8 +772,13 @@ def _assemble(
             v.full_unidades_base = int(units * v.cantidad)
             r.full.add_part(v.full_unidades_base, usd, ars, sin_costo=v.product.costo_si is None)
 
-    listed = [r for r in rows.values() if not ocultar_sin_stock or r.erp.unidades > 0 or r.full.unidades > 0]
+    listed = [r for r in rows.values() if sin_stock or _has_stock(r)]
     return Audit(listed, rate, _active(db, {m for r in listed for m in r.publications}), costos)
+
+
+def _has_stock(r: Row) -> bool:
+    """ERP + Full above 0: the rows "Ocultar sin stock" keeps (metricas-auditoria S6)."""
+    return r.erp.unidades > 0 or r.full.unidades > 0
 
 
 def summed_from_rows(db: Session, members: list[tuple[str, str, Decimal]], sell_in_out: bool) -> SummedSales:
@@ -975,7 +982,8 @@ def _whole_products(db: Session, audit: "Audit") -> dict[int, Row]:
         return {}
     candidates = bases | {combo for combo, parts in _bom(db).items() if any(item in bases for item, _ in parts)}
     pairs = _pairs(db, PublicationFilter(), candidates)
-    whole = _assemble(db, pairs, sorted(bases), audit.rate, valued=False)
+    # every base the audit lists, a base without stock too (S6)
+    whole = _assemble(db, pairs, sorted(bases), audit.rate, valued=False, sin_stock=True)
     return {w.product.item_id: w for w in whole.rows if w.product.item_id in bases}
 
 
@@ -1436,7 +1444,8 @@ def kpis(audit: Audit, started: Optional[frozenset[str]]) -> dict[str, Any]:
     for r in audit.rows:
         erp = erp.plus(r.erp.known())
         full = full.plus(r.full.known())
-    without_active = [r for r in audit.rows if not (r.publications & audit.active)]
+    # "Con stock sin publicación activa": a row without stock (listed when "Ocultar sin stock" is off) is not one
+    without_active = [r for r in audit.rows if _has_stock(r) and not (r.publications & audit.active)]
     sin_activa_valor = Money()
     for r in without_active:
         sin_activa_valor = sin_activa_valor.plus(r.erp.known()).plus(r.full.known())
