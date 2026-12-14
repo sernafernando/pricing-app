@@ -35,7 +35,19 @@ from pydantic import (
 # Tienda's product table (handoffs/tienda-a-pubml-plan.md) and the Métricas por fuera "Clientes" ranking (its column
 # widths, metricas-fuera-ranking-clientes L3). "whatsapp" (the inbox's sections) keeps only its layout: no presets.
 Vista = Literal[
-    "publicacion", "precios", "producto", "agrupado", "auditoria", "metricas", "tienda", "metricas_clientes", "whatsapp"
+    "publicacion",
+    "precios",
+    "producto",
+    "agrupado",
+    "auditoria",
+    "metricas",
+    "tienda",
+    "metricas_clientes",
+    "whatsapp",
+    "paneles_metricas",
+    "paneles_tienda_nube",
+    "paneles_ventas_fuera",
+    "paneles_tplink",
 ]
 PresetVista = Literal[
     "publicacion", "precios", "producto", "agrupado", "auditoria", "metricas", "tienda", "metricas_clientes"
@@ -78,6 +90,8 @@ class ColumnLayout(BaseModel):
     order: list[Key] = Field(max_length=MAX_COLUMN_ENTRIES)
     widths: Optional[dict[Key, Width]] = Field(default=None, max_length=MAX_COLUMN_ENTRIES)
     opciones: Optional[LayoutOpciones] = None
+    # A panel screen's folded panels (only their title shows): metricas-auditoria S7.
+    plegados: Optional[list[Key]] = Field(default=None, max_length=MAX_COLUMN_ENTRIES)
 
     @field_validator("order")
     @classmethod
@@ -89,7 +103,7 @@ class ColumnLayout(BaseModel):
     @model_serializer(mode="wrap")
     def _without_absent_widths(self, handler: SerializerFunctionWrapHandler) -> dict:
         data = handler(self)
-        for optional in ("widths", "opciones"):
+        for optional in ("widths", "opciones", "plegados"):
             if data.get(optional) is None:
                 data.pop(optional, None)
         return data

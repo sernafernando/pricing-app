@@ -74,6 +74,16 @@ PERMISOS_METRICAS_CLIENTES = ["ventas_fuera.ver_metricas_pdf"]
 VISTA_WHATSAPP = "whatsapp"
 PERMISOS_WHATSAPP = ["whatsapp.ver"]
 
+# The Métricas screens' panels (metricas-auditoria S7: "TODOS los paneles sean ocultables y movibles"): each user's
+# order of the panels, the ones removed (`visibility` false) and the ones folded (`plegados`). Layout only, no presets.
+VISTA_PANELES_METRICAS = "paneles_metricas"
+VISTA_PANELES_TIENDA_NUBE = "paneles_tienda_nube"
+PERMISOS_PANELES_TIENDA_NUBE = ["ventas_tn.ver_dashboard"]
+VISTA_PANELES_VENTAS_FUERA = "paneles_ventas_fuera"
+PERMISOS_PANELES_VENTAS_FUERA = ["ventas_fuera.ver_dashboard"]
+VISTA_PANELES_TPLINK = "paneles_tplink"
+PERMISOS_PANELES_TPLINK = ["dashboard_tplink.ver"]
+
 # Each screen's views: the permissions that open them and the one that writes their shared presets. A view not
 # listed here is a Publicaciones ML one.
 _PANTALLAS = {
@@ -81,12 +91,24 @@ _PANTALLAS = {
     VISTA_TIENDA: (PERMISOS_TIENDA, PERMISO_PRESETS_COMPARTIDOS_TIENDA),
     VISTA_METRICAS_CLIENTES: (PERMISOS_METRICAS_CLIENTES, PERMISO_PRESETS_COMPARTIDOS_METRICAS),
     VISTA_WHATSAPP: (PERMISOS_WHATSAPP, None),  # no presets: never asked for a shared-presets permission
+    VISTA_PANELES_METRICAS: (PERMISOS_METRICAS_ML, None),
+    VISTA_PANELES_TIENDA_NUBE: (PERMISOS_PANELES_TIENDA_NUBE, None),
+    VISTA_PANELES_VENTAS_FUERA: (PERMISOS_PANELES_VENTAS_FUERA, None),
+    VISTA_PANELES_TPLINK: (PERMISOS_PANELES_TPLINK, None),
 }
 _PUBLICACIONES_ML = (PERMISOS_PUBLICACIONES_ML, PERMISO_PRESETS_COMPARTIDOS)
 
 # Every endpoint needs one of the screens; each view then needs its own (`_check_vista`).
 screen_user = require_algun_permiso(
-    [*PERMISOS_PUBLICACIONES_ML, *PERMISOS_METRICAS_ML, *PERMISOS_TIENDA, *PERMISOS_WHATSAPP]
+    [
+        *PERMISOS_PUBLICACIONES_ML,
+        *PERMISOS_METRICAS_ML,
+        *PERMISOS_TIENDA,
+        *PERMISOS_WHATSAPP,
+        *PERMISOS_PANELES_TIENDA_NUBE,
+        *PERMISOS_PANELES_VENTAS_FUERA,
+        *PERMISOS_PANELES_TPLINK,
+    ]
 )
 
 
