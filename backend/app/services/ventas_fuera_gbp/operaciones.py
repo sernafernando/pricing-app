@@ -36,7 +36,7 @@ import logging
 import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from types import SimpleNamespace
 from typing import Any, Optional
@@ -82,6 +82,9 @@ NO_CUADRA_AGREGADO = "no_cuadra_agregado"
 EN_PDF = "en_pdf"  # kept for old logs; no longer set (the PDF operation coexists as a control)
 # Already counted in TN or ML (`canales.contado_en_otro_canal`): not por fuera.
 EN_OTRO_CANAL = "en_otro_canal"
+# Owner, 14/12: "Si una venta se factura dos veces tiene que tener una nc sino son 2 facturas por más que sean iguales."
+# One of two equal invoices whose cancelling NC is outside the por fuera documents (another series or seller).
+ANULADA_POR_NC = "anulada_por_nc"
 # Why a manual fix of a PDF line could not follow the document's GBP line (dry-run and `aplicar` report them).
 SIN_DOC_GBP = "sin documento GBP"
 ITEM_AUSENTE = "el producto no está en el documento GBP"
@@ -317,6 +320,53 @@ def _resolver_productos(db: Session, documentos: list[DocumentoGbp]) -> None:
         ln.costo = None if unitario is None else _centavos(unitario * ln.cantidad)
 
 
+_NC_DEL_CLIENTE = f"""
+SELECT ct.ct_transaction, ct.cust_id, CAST(ct.ct_date AS date) AS dia, ct.ct_total
+FROM tb_commercial_transactions ct
+JOIN tb_document_file tdf ON tdf.comp_id = ct.comp_id AND tdf.bra_id = ct.bra_id AND tdf.df_id = ct.df_id
+WHERE ct.comp_id = 1 AND ct.cust_id = ANY(:clientes) AND ct.ct_date >= :desde AND ct.ct_date < :hasta
+  AND CAST(ct.ct_date AS date) = ANY(:dias)
+  AND tdf.df_desc ~ 'Nc\\s' AND NOT (ct.ct_transaction = ANY(:leidos)) AND {documento_presente("ct")}
+ORDER BY ct.ct_transaction
+"""
+
+
+def _anular_dobles_con_nc_de_otra_serie(db: Session, documentos: list[DocumentoGbp]) -> None:
+    """Owner rule (14/12): equal invoices (same customer, day and amount, as ``_posibles_dobles``) are cancelled by an
+    NC of that customer, day and amount from ANY series or seller. An NC among the por fuera documents already counts
+    (negative); one outside them (another series or seller) is not loaded, so it cancels one invoice instead: the
+    later one (by ct_transaction) leaves the load as ``ANULADA_POR_NC``. Each NC cancels one invoice."""
+    grupos: dict[tuple, list[DocumentoGbp]] = defaultdict(list)
+    for d in documentos:
+        if d.tipo == "Fc" and d.estado == OK and d.cliente_codigo is not None:
+            grupos[(d.cliente_codigo, d.fecha, d.total_lineas, abs(d.importe))].append(d)
+    dobles = {clave: docs for clave, docs in grupos.items() if len(docs) > 1}
+    if not dobles:
+        return
+    notas = db.execute(
+        text(_NC_DEL_CLIENTE),
+        {
+            "clientes": sorted({int(c) for c, _, _, _ in dobles}),
+            "dias": sorted({f for _, f, _, _ in dobles}),
+            "desde": min(f for _, f, _, _ in dobles),
+            "hasta": max(f for _, f, _, _ in dobles) + timedelta(days=1),
+            # An NC counted already (here or in another channel) nets the sale; one read but left out can cancel.
+            "leidos": [d.ct_transaction for d in documentos if d.estado in (OK, EN_OTRO_CANAL)] or [0],
+        },
+    ).all()
+    disponibles: dict[tuple, int] = Counter(
+        (str(n.cust_id), n.dia, abs(_dinero(n.ct_total))) for n in notas if n.ct_total is not None
+    )
+    for (cliente, fecha, _, importe), docs in dobles.items():
+        docs = sorted(docs, key=lambda d: d.ct_transaction)
+        clave_nc = (cliente, fecha, importe)
+        for d in docs[1:]:
+            if disponibles[clave_nc] <= 0:
+                break
+            disponibles[clave_nc] -= 1
+            d.estado = ANULADA_POR_NC  # logged and reported with the other left-out documents
+
+
 def _posibles_dobles(documentos: list[DocumentoGbp]) -> list[tuple[int, int]]:
     """Study §7.4: two invoices of the same customer, day and amount, not offset by a credit note of that customer and
     day for the same amount. A warning only."""
@@ -366,6 +416,7 @@ def planificar(db: Session, desde: date, hasta: date) -> Plan:
         else:
             d.estado = SIN_VENTA
     _resolver_productos(db, [d for d in a_armar if d.estado == OK])
+    _anular_dobles_con_nc_de_otra_serie(db, documentos)
     plan = Plan(documentos)
     plan.posibles_dobles = _posibles_dobles(documentos)
     for d in plan.excluidos:
@@ -620,7 +671,8 @@ def aplicar(db: Session, plan: Plan, desde: date, hasta: date, *, tomar_pdf: boo
     follow their GBP line (`_llevar_overrides`); the ones that cannot are listed in `Resultado.overrides_sin_llevar`.
     A key another GBP operation holds (a GBP document the run does not see) leaves the document out as CLAVE_DUPLICADA
     and both operations as they are. Any document a check leaves out keeps the operation it had (its last good
-    version); one counted in another channel (EN_OTRO_CANAL) loses it.
+    version); one counted in another channel (EN_OTRO_CANAL) or cancelled by an NC of the customer (ANULADA_POR_NC)
+    loses it.
 
     The write runs in a savepoint and is checked (study §8.3, `_descuadrados`) before it stays: when a written document
     does not add up, the savepoint is rolled back, the document is left out as NO_CUADRA_AGREGADO (keeping what it had)
@@ -649,12 +701,12 @@ def _escribir(db: Session, plan: Plan, desde: date, hasta: date, tomar_pdf: bool
     }
     escritas: dict[tuple, list[VentaFueraOperacionLinea]] = {}
     # Fail closed: an operation whose document a check left out (a key clash, it does not add up, also on a retry)
-    # keeps its last good version; only a document gone from the scope, from GBP or counted in another channel loses
-    # it.
+    # keeps its last good version; only a document gone from the scope, from GBP, counted in another channel or
+    # cancelled by an NC of the customer (ANULADA_POR_NC, owner 14/12) loses it.
     vigentes: set[int] = {
         d.ct_transaction
         for d in plan.documentos
-        if d.estado not in (OK, EN_OTRO_CANAL) and d.ct_transaction in guardadas
+        if d.estado not in (OK, EN_OTRO_CANAL, ANULADA_POR_NC) and d.ct_transaction in guardadas
     }
     for doc in plan.ok:
         op = existentes.por_ct.get(doc.ct_transaction)
