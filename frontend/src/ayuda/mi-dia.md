@@ -2,7 +2,7 @@
 
 Área: CRM
 Ruta: CRM → Mi día
-Permiso: Cargar mi actividad diaria (crm.cargar_actividad).
+Permiso: Cargar mi actividad diaria (crm.cargar_actividad) para tu día; Ver la actividad del equipo (crm.ver_equipo) para ver el día de otro vendedor.
 
 ## Para qué sirve
 
@@ -20,3 +20,12 @@ Arriba se ven los números del día: **Llamadas**, **Conversaciones**, **Sin cla
 6. En **Carga manual** anotá lo que el sistema no ve: el **Segmento**, las **Reuniones / visitas**, los **Emails** enviados y las **Observaciones**. Tocar **Guardar**.
 
 Se puede corregir hoy y los 7 días anteriores. Los días más viejos se ven en **Solo lectura**.
+
+## Ver el día de otro vendedor
+
+Con el permiso **Ver la actividad del equipo** (crm.ver_equipo) aparece arriba el selector **Vendedor**. Si sos vendedor abre en tu día; si no, abre en el primer vendedor de la lista.
+
+1. Elegí un vendedor en **Vendedor**: ves su día tal como lo ve él (sus llamadas, sus chats, sus sin responder y sus números).
+2. Mirar no cambia nada: no marca mensajes como leídos ni le mueve los contadores.
+3. Podés clasificar y marcar **Contactado por mail** o **Listo** por él. La marca queda en su día y cuenta para él (en Mi día y en Actividad del equipo); en la auditoría queda que la pusiste vos, para ese vendedor.
+4. La **Carga manual** es solo de tu propio día: en el día de otro vendedor no aparece.

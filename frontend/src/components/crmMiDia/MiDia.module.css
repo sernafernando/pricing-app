@@ -23,6 +23,14 @@
   color: var(--cf-text-primary);
 }
 
+.vendedor {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--cf-text-secondary);
+}
+
 .fechas {
   display: flex;
   align-items: center;

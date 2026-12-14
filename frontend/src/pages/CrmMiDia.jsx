@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import api from '../services/api';
+import { usePermisos } from '../contexts/PermisosContext';
+import { useAuthStore } from '../store/authStore';
 import { motivo } from '../components/whatsappBandeja/formato';
 import CargaManual from '../components/crmMiDia/CargaManual';
 import ItemFila from '../components/crmMiDia/ItemFila';
@@ -9,6 +11,9 @@ import styles from '../components/crmMiDia/MiDia.module.css';
 
 const TECLAS = Object.fromEntries([...CLASES, ...CIERRES].map((c) => [c.tecla, c.tipo]));
 const ESCRIBIENDO = ['INPUT', 'TEXTAREA', 'SELECT'];
+
+/** The request options that read or act on another seller's day (`usuario_id`); none for your own. */
+const deVendedor = (vendedor, yo) => (vendedor !== null && vendedor !== yo ? [{ params: { usuario_id: vendedor } }] : []);
 
 /** One counter of the header. */
 function Dato({ label, valor, alerta }) {
@@ -25,8 +30,17 @@ function Dato({ label, valor, alerta }) {
  * Buenos Aires day (`GET /crm/actividad/{fecha}/items`), classified one by one from the keyboard (↑/↓ to move, 1..5 a
  * class, 0 "no correspondía responder", Supr clears), the unanswered chats first; the day's derived counters and median
  * response time on top (`GET /crm/actividad/{fecha}`), and the manual block. Days past the 7-day window are read-only.
+ * With crm.ver_equipo a seller selector shows another seller's day as they see it (`usuario_id`); reading writes
+ * nothing, and a class or mark set there is theirs. The manual block stays the viewer's own.
  */
 export default function CrmMiDia() {
+  const { tienePermiso } = usePermisos();
+  const yo = useAuthStore((state) => state.user?.id);
+  const equipo = tienePermiso('crm.ver_equipo');
+  const propio = tienePermiso('crm.cargar_actividad');
+  const [vendedores, setVendedores] = useState(null);
+  // Whose day: null is your own; with crm.ver_equipo another seller's user id.
+  const [vendedor, setVendedor] = useState(null);
   const [fecha, setFecha] = useState(() => hoy());
   const [dia, setDia] = useState(null);
   const [lista, setLista] = useState(null);
@@ -42,19 +56,45 @@ export default function CrmMiDia() {
     if (valor && valor <= tope) setFecha(valor);
   };
 
+  // With crm.ver_equipo, the sellers to pick from; the default is your own day when you are one of them, else the first.
+  useEffect(() => {
+    if (!equipo) return undefined;
+    let activa = true;
+    const dia = hoy();
+    api
+      .get('/crm/actividad', { params: { desde: dia, hasta: dia } })
+      .then(({ data }) => {
+        if (!activa) return;
+        const lista = data.vendedores.map(({ usuario_id, nombre }) => ({ usuario_id, nombre }));
+        setVendedores(lista);
+        const soyVendedor = propio && lista.some((v) => v.usuario_id === yo);
+        if (!soyVendedor && lista.length) setVendedor(lista[0].usuario_id);
+      })
+      .catch((e) => activa && setError(motivo(e, 'No se pudo leer la lista de vendedores.')));
+    return () => {
+      activa = false;
+    };
+  }, [equipo, propio, yo]);
+
+  const ajeno = vendedor !== null && vendedor !== yo;
+  // Without a day of your own and no seller picked yet (the list is loading or empty) there is nothing to read.
+  const listo = !equipo || propio || ajeno;
+
   const leerDia = useCallback(
-    () => api.get(`/crm/actividad/${fecha}`).then(({ data }) => vigente.current === fecha && setDia(data)),
-    [fecha],
+    () => api.get(`/crm/actividad/${fecha}`, ...deVendedor(vendedor, yo)).then(({ data }) => vigente.current === fecha && setDia(data)),
+    [fecha, vendedor, yo],
   );
 
   useEffect(() => {
+    if (!listo) return undefined;
     vigente.current = fecha;
     let activa = true;
     setDia(null);
     setLista(null);
     setError(null);
     setActual(0);
-    Promise.all([api.get(`/crm/actividad/${fecha}`), api.get(`/crm/actividad/${fecha}/items`)])
+    const consulta = deVendedor(vendedor, yo);
+    Promise.all([api.get(`/crm/actividad/${fecha}`, ...consulta), api.get(`/crm/actividad/${fecha}/items`, ...consulta)])
       .then(([d, i]) => {
         if (!activa) return;
         setDia(d.data);
@@ -64,7 +104,7 @@ export default function CrmMiDia() {
     return () => {
       activa = false;
     };
-  }, [fecha]);
+  }, [fecha, vendedor, yo, listo]);
 
   const marcar = useCallback(
     async (indice, tipo) => {
@@ -74,7 +114,7 @@ export default function CrmMiDia() {
       setError(null);
       let data;
       try {
-        ({ data } = await api.put(`/crm/actividad/${fecha}/items/${item.origen}/${item.id}`, { tipo }));
+        ({ data } = await api.put(`/crm/actividad/${fecha}/items/${item.origen}/${item.id}`, { tipo }, ...deVendedor(vendedor, yo)));
       } catch (e) {
         if (vigente.current === fecha) setError(motivo(e, 'No se pudo clasificar.'));
         setGuardando(false);
@@ -94,7 +134,7 @@ export default function CrmMiDia() {
       await leerDia().catch(() => vigente.current === fecha && setError('Clasificado, pero no se pudieron actualizar los contadores.'));
       setGuardando(false);
     },
-    [fecha, guardando, leerDia, lista],
+    [fecha, guardando, leerDia, lista, vendedor, yo],
   );
 
   useEffect(() => {
@@ -118,6 +158,22 @@ export default function CrmMiDia() {
     <div className={styles.pagina}>
       <header className={styles.encabezado}>
         <h1>Mi día</h1>
+        {equipo && vendedores && vendedores.length > 0 && (
+          <label className={styles.vendedor}>
+            Vendedor
+            <select
+              className={styles.fecha}
+              value={vendedor ?? yo ?? ''}
+              onChange={(e) => setVendedor(Number(e.target.value) === yo ? null : Number(e.target.value))}
+            >
+              {vendedores.map((v) => (
+                <option key={v.usuario_id} value={v.usuario_id}>
+                  {v.nombre}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         <div className={styles.fechas}>
           <button type="button" className="btn-tesla ghost sm" aria-label="Día anterior" onClick={() => setFecha(correr(fecha, -1))}>
             <ChevronLeft size={16} />
@@ -147,6 +203,7 @@ export default function CrmMiDia() {
           {error}
         </p>
       )}
+      {equipo && vendedores && vendedores.length === 0 && !propio && <p className={styles.vacio}>No hay vendedores para mostrar.</p>}
       {lista && !lista.editable && <p className={styles.aviso}>Solo lectura: se corrige hasta 7 días atrás.</p>}
 
       {lista && (
@@ -176,7 +233,7 @@ export default function CrmMiDia() {
         </>
       )}
 
-      {dia && (
+      {dia && !ajeno && (
         <CargaManual
           key={fecha}
           fecha={fecha}
