@@ -83,6 +83,15 @@ def vincular_pendientes(db: Session, solo: Optional[Iterable[str]] = None) -> in
     )
 
 
+def clientes_de(db: Session, direcciones: Iterable[str]) -> set[int]:
+    """The customers whose ABM has any of these addresses."""
+    dirs = sorted({d.strip().lower() for d in direcciones if d})
+    if not dirs:
+        return set()
+    tabla = _direcciones_clientes()
+    return {i for (i,) in db.execute(select(tabla.c.id).where(tabla.c.dir.in_(dirs)))}
+
+
 def _auditar(db: Session, usuario_id: int, m: MailMensaje, valores: dict) -> None:
     db.add(
         Auditoria(

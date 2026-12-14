@@ -3,7 +3,7 @@ the user's assigned mailboxes. A mailbox or mail that is not the user's answers 
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from typing import Annotated, List, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -17,7 +17,10 @@ from app.models.mail_buzon import MailBuzon
 from app.models.mail_envio import MailBorrador
 from app.models.mail_mensaje import MailMensaje
 from app.models.usuario import Usuario
+from app.services import crm_actividad as actividad
+from app.services import crm_mail_conversaciones as crm_mail
 from app.services.mail import bandeja
+from app.services.mail import vinculos
 from app.services.mail import envio as servicio
 
 PERMISO_VER = "mail.ver"
@@ -83,9 +86,18 @@ class BorradorOut(BaseModel):
     actualizado_at: Optional[datetime]
 
 
+class ChatSinResponder(BaseModel):
+    chat_id: int
+    fecha: date
+    contacto: Optional[str]
+
+
 class EnvioOut(BaseModel):
     message_id: Optional[str]
     copia_en_enviados: bool
+    # The recipient customers' unanswered WhatsApp chats in my days: the app OFFERS to mark them "Contactado por
+    # mail" (owner 14/12: never automatic).
+    whatsapp_sin_responder: List[ChatSinResponder] = Field(default_factory=list)
 
 
 def _borrador_out(b: MailBorrador) -> BorradorOut:
@@ -165,13 +177,28 @@ def enviar(pedido: Envio, db: Session = Depends(get_db), usuario: Usuario = Depe
     buzon = mi_buzon(db, usuario, buzon_id)
     original = original_de(db, usuario, buzon, respuesta)
     borrador_id = borrador.id if borrador is not None else None
+    cliente_original = original.cliente_cust_id if original is not None else None
     resultado = enviar_ahora(
         db, usuario, buzon, para=para, cc=cc, asunto=asunto, cuerpo=cuerpo, original=original, origen="ui"
     )
     if borrador_id is not None:
         db.query(MailBorrador).filter(MailBorrador.id == borrador_id).delete()
         db.commit()
+    resultado.whatsapp_sin_responder = chats_a_ofrecer(db, usuario, para + cc, cliente_original)
     return resultado
+
+
+def chats_a_ofrecer(
+    db: Session, usuario: Usuario, direcciones: list[str], cliente: Optional[int]
+) -> List[ChatSinResponder]:
+    """The unanswered WhatsApp chats of the mailed customers in the user's days still open to corrections."""
+    custs = vinculos.clientes_de(db, direcciones) | ({cliente} if cliente else set())
+    hasta = actividad.hoy()
+    desde = hasta - timedelta(days=actividad.DIAS_CORRECCION)
+    return [
+        ChatSinResponder(chat_id=c.whatsapp_chat_id, fecha=c.fecha, contacto=c.nombre)
+        for c in crm_mail.chats_sin_responder(db, usuario.id, custs, desde, hasta)
+    ]
 
 
 @router.get("/borradores", response_model=List[BorradorOut], dependencies=[Depends(require_permiso(PERMISO_VER))])

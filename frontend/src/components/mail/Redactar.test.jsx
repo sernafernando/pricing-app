@@ -61,6 +61,25 @@ describe('Redactar', () => {
     expect(await screen.findByRole('status')).toHaveTextContent('no se pudo guardar la copia en Enviados');
   });
 
+  it('after sending, offers to mark the customer\'s unanswered WhatsApp as contacted by mail, one click', async () => {
+    api.post.mockResolvedValue({
+      data: {
+        copia_en_enviados: true,
+        whatsapp_sin_responder: [{ chat_id: 77, fecha: '2026-12-14', contacto: 'Cliente SA' }],
+      },
+    });
+    api.put.mockResolvedValue({ data: { tipo: 'contactado_mail' } });
+    render(<Redactar buzones={BUZONES} inicial={RESPUESTA} onCerrar={vi.fn()} onEnviado={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: /Enviar/ }));
+    expect(await screen.findByText(/Este cliente tiene un WhatsApp sin responder/)).toBeInTheDocument();
+    expect(api.put).not.toHaveBeenCalled(); // never automatic
+    fireEvent.click(screen.getByRole('button', { name: /Marcar como Contactado por mail/ }));
+    await waitFor(() =>
+      expect(api.put).toHaveBeenCalledWith('/crm/actividad/2026-12-14/items/whatsapp/77', { tipo: 'contactado_mail' }),
+    );
+    expect(await screen.findByText(/Marcado como Contactado por mail/)).toBeInTheDocument();
+  });
+
   it('shows the API error', async () => {
     api.post.mockRejectedValue({ response: { data: { error: { message: 'El servidor de mail no aceptó el envío: 550' } } } });
     render(<Redactar buzones={BUZONES} inicial={RESPUESTA} onCerrar={vi.fn()} onEnviado={vi.fn()} />);

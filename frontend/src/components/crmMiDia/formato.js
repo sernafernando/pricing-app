@@ -25,6 +25,9 @@ export const CIERRES = [
   { tipo: NO_CORRESPONDIA, tecla: '0', label: 'Listo (no requiere respuesta)' },
 ];
 export const esCierre = (tipo) => CIERRES.some((c) => c.tipo === tipo);
+/** The closes an item takes: both on a chat; only "Listo" on a customer's mail (owner 14/12); none on a call. */
+export const cierresDe = (item) =>
+  item.origen === 'whatsapp' ? CIERRES : item.origen === 'mail' ? CIERRES.filter((c) => c.tipo === NO_CORRESPONDIA) : [];
 
 /** Today's Buenos Aires day as `YYYY-MM-DD` (en-CA formats it that way). */
 export const hoy = (ahora = new Date()) =>

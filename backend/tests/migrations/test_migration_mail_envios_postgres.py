@@ -11,7 +11,7 @@ from typing import Iterator
 import pytest
 from alembic.operations import Operations
 from alembic.runtime.migration import MigrationContext
-from sqlalchemy import Engine, create_engine, text
+from sqlalchemy import Engine, create_engine, exc, text
 
 from tests.conftest import POSTGRES_TEST_URL, _postgres_reachable
 from tests.services.ml_ads.test_account_level_migration import _script_directory
@@ -28,7 +28,21 @@ CREATE TABLE mail_mensajes (id bigserial PRIMARY KEY);
 INSERT INTO usuarios (id) VALUES (1);
 INSERT INTO mail_buzones (id) VALUES (1);
 INSERT INTO mail_mensajes (id) VALUES (1);
+CREATE TABLE crm_clasificaciones (
+    id serial PRIMARY KEY, usuario_id int, fecha date NOT NULL, origen varchar(10) NOT NULL,
+    anura_llamada_id bigint, whatsapp_chat_id bigint, tipo varchar(20) NOT NULL,
+    CONSTRAINT ck_crm_clasificaciones_origen CHECK (
+        (origen = 'llamada' AND anura_llamada_id IS NOT NULL AND whatsapp_chat_id IS NULL) OR
+        (origen = 'whatsapp' AND whatsapp_chat_id IS NOT NULL AND anura_llamada_id IS NULL)),
+    CONSTRAINT ck_crm_clasificaciones_cierre_whatsapp CHECK (
+        tipo NOT IN ('no_correspondia', 'contactado_mail') OR origen = 'whatsapp')
+);
 """
+
+_MAIL_LISTO = (
+    "INSERT INTO crm_clasificaciones (usuario_id, fecha, origen, mail_mensaje_id, tipo) "
+    "VALUES (1, '2026-12-14', 'mail', 1, '{tipo}')"
+)
 
 
 def _step(engine: Engine, step: str) -> None:
@@ -80,7 +94,15 @@ def test_upgrade_and_downgrade(engine) -> None:
         conn.execute(
             text("INSERT INTO mail_envios (usuario_id, buzon_id, para, cc, resultado) VALUES (1, 1, '[]', '[]', 'ok')")
         )
+        conn.execute(text(_MAIL_LISTO.format(tipo="no_correspondia")))
+    for tipo in ("contactado_mail", "cotizacion"):  # a mail item only closes "Listo"
+        with pytest.raises(exc.IntegrityError), engine.begin() as conn:
+            conn.execute(text(_MAIL_LISTO.format(tipo=tipo)))
+    with pytest.raises(exc.IntegrityError), engine.begin() as conn:  # one close per mail item and day
+        conn.execute(text(_MAIL_LISTO.format(tipo="no_correspondia")))
+    with engine.begin() as conn:
         conn.execute(text("DELETE FROM mail_mensajes"))
+        assert conn.execute(text("SELECT count(*) FROM crm_clasificaciones")).scalar() == 0  # cascades
         assert conn.execute(text("SELECT en_respuesta_a FROM mail_borradores")).scalar() is None
         conn.execute(text("DELETE FROM usuarios"))
         assert conn.execute(text("SELECT count(*) FROM mail_borradores")).scalar() == 0
@@ -88,3 +110,7 @@ def test_upgrade_and_downgrade(engine) -> None:
     _step(engine, "downgrade")
     with engine.connect() as conn:
         assert conn.execute(text("SELECT to_regclass('mail_envios')")).scalar() is None
+        columnas = conn.execute(
+            text("SELECT column_name FROM information_schema.columns WHERE table_name = 'crm_clasificaciones'")
+        ).scalars()
+        assert "mail_mensaje_id" not in set(columnas)

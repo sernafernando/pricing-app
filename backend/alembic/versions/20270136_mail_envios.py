@@ -6,7 +6,23 @@ Create Date: 2026-12-14
 
 handoffs/mail-imap-plan.md §3: `mail_borradores` (from the inbox or a user's MCP) and `mail_envios` (who sent what,
 from which mailbox, the result and whether the copy reached the server's Sent folder).
+
+Also `crm_clasificaciones` takes mail items (owner 14/12: a customer's mail in Mi día can be closed "Listo", shared
+like a chat's close): origen 'mail' with `mail_mensaje_id`, one row per mail item and day, and only the close
+`no_correspondia`.
 """
+
+ORIGEN_ANTES = (
+    "(origen = 'llamada' AND anura_llamada_id IS NOT NULL AND whatsapp_chat_id IS NULL) OR "
+    "(origen = 'whatsapp' AND whatsapp_chat_id IS NOT NULL AND anura_llamada_id IS NULL)"
+)
+ORIGEN_AHORA = (
+    "(origen = 'llamada' AND anura_llamada_id IS NOT NULL AND whatsapp_chat_id IS NULL AND mail_mensaje_id IS NULL) OR "
+    "(origen = 'whatsapp' AND whatsapp_chat_id IS NOT NULL AND anura_llamada_id IS NULL AND mail_mensaje_id IS NULL) OR "
+    "(origen = 'mail' AND mail_mensaje_id IS NOT NULL AND anura_llamada_id IS NULL AND whatsapp_chat_id IS NULL)"
+)
+CIERRE_ANTES = "tipo NOT IN ('no_correspondia', 'contactado_mail') OR origen = 'whatsapp'"
+CIERRE_AHORA = "tipo NOT IN ('no_correspondia', 'contactado_mail') OR origen IN ('whatsapp', 'mail')"
 
 from typing import Sequence, Union
 
@@ -58,7 +74,32 @@ def upgrade() -> None:
     op.create_index("ix_mail_envios_usuario_id", "mail_envios", ["usuario_id"])
     op.create_index("ix_mail_envios_buzon_id", "mail_envios", ["buzon_id"])
 
+    op.add_column(
+        "crm_clasificaciones",
+        sa.Column(
+            "mail_mensaje_id", sa.BigInteger(), sa.ForeignKey("mail_mensajes.id", ondelete="CASCADE"), nullable=True
+        ),
+    )
+    op.create_unique_constraint(
+        "uq_crm_clasificaciones_mail_fecha", "crm_clasificaciones", ["mail_mensaje_id", "fecha"]
+    )
+    op.drop_constraint("ck_crm_clasificaciones_origen", "crm_clasificaciones", type_="check")
+    op.create_check_constraint("ck_crm_clasificaciones_origen", "crm_clasificaciones", ORIGEN_AHORA)
+    op.drop_constraint("ck_crm_clasificaciones_cierre_whatsapp", "crm_clasificaciones", type_="check")
+    op.create_check_constraint("ck_crm_clasificaciones_cierre_whatsapp", "crm_clasificaciones", CIERRE_AHORA)
+    op.create_check_constraint(
+        "ck_crm_clasificaciones_mail_listo", "crm_clasificaciones", "origen <> 'mail' OR tipo = 'no_correspondia'"
+    )
+
 
 def downgrade() -> None:
+    op.execute("DELETE FROM crm_clasificaciones WHERE origen = 'mail'")
+    op.drop_constraint("ck_crm_clasificaciones_mail_listo", "crm_clasificaciones", type_="check")
+    op.drop_constraint("ck_crm_clasificaciones_cierre_whatsapp", "crm_clasificaciones", type_="check")
+    op.create_check_constraint("ck_crm_clasificaciones_cierre_whatsapp", "crm_clasificaciones", CIERRE_ANTES)
+    op.drop_constraint("ck_crm_clasificaciones_origen", "crm_clasificaciones", type_="check")
+    op.create_check_constraint("ck_crm_clasificaciones_origen", "crm_clasificaciones", ORIGEN_ANTES)
+    op.drop_constraint("uq_crm_clasificaciones_mail_fecha", "crm_clasificaciones", type_="unique")
+    op.drop_column("crm_clasificaciones", "mail_mensaje_id")
     op.drop_table("mail_envios")
     op.drop_table("mail_borradores")

@@ -135,6 +135,8 @@ class TipoAccion(str, enum.Enum):
     MAIL_VINCULADO = "mail_vinculado"
     # A user sent a mail from Pricing (mail-imap E5): entidad_id = the mailbox id, values {"para", "asunto", "origen"}
     MAIL_ENVIADO = "mail_enviado"
+    # A customer mail of Mi día closed "Listo" or reopened (mail-imap E6): entidad_id = the mail item id
+    MAIL_CIERRE = "mail_cierre"
 
 
 # Actions about another entity, and which one: they record its id in `entidad_tipo`/`entidad_id`, never in `item_id`
@@ -182,6 +184,7 @@ ENTIDAD_POR_TIPO = {
     TipoAccion.MAIL_LEIDO: ENTIDAD_MAIL_MENSAJE,
     TipoAccion.MAIL_VINCULADO: ENTIDAD_MAIL_MENSAJE,
     TipoAccion.MAIL_ENVIADO: ENTIDAD_MAIL_BUZON,
+    TipoAccion.MAIL_CIERRE: ENTIDAD_MAIL_MENSAJE,
 }
 TIPOS_DE_OTRA_ENTIDAD = frozenset(ENTIDAD_POR_TIPO)
 # The actions whose `item_id` is a product (or NULL): the only rows a product's history and the product filters read.

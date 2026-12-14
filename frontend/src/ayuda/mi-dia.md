@@ -23,7 +23,8 @@ Se puede corregir hoy y los 7 días anteriores. Los días más viejos se ven en 
 
 ### Mails de clientes
 
-- Si tenés un buzón de mail asignado solo a vos, cada mail que te escribe un cliente vinculado aparece en tu día como un ítem con ícono de sobre. Queda **Sin responder** apenas llega, igual que un chat, y va arriba.
-- Se da por respondido cuando contestás desde ese buzón en el mismo hilo (desde Pricing o desde Ferozo). **Responder** lo abre en **CRM → Mail**.
-- Un mail no se clasifica: solo se responde. Los buzones compartidos (asignados a un rol o a varias personas) no cuentan para nadie.
-- Un chat de WhatsApp sin responder queda solo como **Contactado por mail** si después le mandaste un mail a ese cliente. No hace falta marcarlo con la tecla 9.
+- Cada mail que un cliente vinculado manda a un buzón que tenés asignado (a vos o a tu rol) aparece en tu día como un ítem con ícono de sobre. Queda **Sin responder** apenas llega, igual que un chat, y va arriba.
+- Si el buzón es compartido, el mail aparece en el día de todos los que lo tienen asignado; cuando uno responde, queda respondido para todos.
+- Se da por respondido cuando se contesta desde ese buzón en el mismo hilo (desde Pricing o desde Ferozo). **Responder** lo abre en **CRM → Mail**.
+- Un mail no se clasifica. Si no necesita respuesta, cerralo con **Listo (no requiere respuesta)** (tecla 0): queda cerrado para todos los del buzón y se puede deshacer.
+- Cuando le mandás un mail desde Pricing a un cliente que tiene un WhatsApp sin responder, al enviar te ofrece marcar ese chat como **Contactado por mail** con un clic. Nunca se marca solo.

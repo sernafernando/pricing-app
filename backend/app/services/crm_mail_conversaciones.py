@@ -2,12 +2,13 @@
 arrives without reply, like WhatsApp).
 
 A mail conversation is one thread (`hilo_id`) of one mailbox on one Buenos Aires day with a received mail from a
-linked customer. It is answered by the first mail the same mailbox sends in that thread after it (any later day). It
-belongs to the mailbox's single assigned user, like a WhatsApp line to its owner: a mailbox assigned to a role or to
-several users is nobody's.
+linked customer. It is answered by the first mail the same mailbox sends in that thread after it (any later day).
+It is in the day of EVERY seller the mailbox is assigned to (owner 14/12), directly or through a role (main or
+additional); since the reply goes out from that same mailbox, one seller's answer clears it for all. Its close
+("Listo", `crm_clasificaciones` origen mail) is shared the same way.
 
-Also: an unanswered WhatsApp chat whose customer got a mail from any company mailbox after the chat's first message
-is "Contactado por mail" by itself (`contactados_por_mail`).
+`chats_sin_responder`: after a seller mails a customer, the unanswered WhatsApp chats of that customer in the
+seller's days, so the app can OFFER to mark them "Contactado por mail" (never automatic, owner 14/12).
 """
 
 from __future__ import annotations
@@ -16,11 +17,14 @@ from collections import defaultdict
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Iterable, Optional
 
-from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.models.mail_buzon import MailBuzon, MailBuzonAsignacion
 from app.models.mail_mensaje import MailMensaje
+from app.models.crm_clasificacion import CIERRES, CrmClasificacion
+from app.models.usuario import Usuario
+from app.models.usuario_rol_adicional import UsuarioRolAdicional
+from app.services import crm_whatsapp_conversaciones as whatsapp
 from app.services.crm_whatsapp_conversaciones import ZONA, Conversacion
 
 ORIGEN = "mail"
@@ -38,24 +42,33 @@ def _limites(desde: date, hasta: date) -> tuple[datetime, datetime]:
     return inicio.astimezone(UTC), fin.astimezone(UTC)
 
 
-def duenios(db: Session, usuario_ids: Iterable[int]) -> dict[int, int]:
-    """{mailbox id: user} of the active mailboxes assigned to exactly one user and no role, among `usuario_ids`."""
+def asignados(db: Session, usuario_ids: Iterable[int]) -> dict[int, set[int]]:
+    """{mailbox id: users among `usuario_ids`} of the active mailboxes: assigned directly or through a role."""
     ids = set(usuario_ids)
     if not ids:
         return {}
-    filas = (
-        db.query(MailBuzonAsignacion.buzon_id, func.count(), func.max(MailBuzonAsignacion.usuario_id))
+    roles: dict[int, set[int]] = defaultdict(set)
+    for u, r in db.query(Usuario.id, Usuario.rol_id).filter(Usuario.id.in_(ids), Usuario.rol_id.isnot(None)):
+        roles[r].add(u)
+    for u, r in db.query(UsuarioRolAdicional.usuario_id, UsuarioRolAdicional.rol_id).filter(
+        UsuarioRolAdicional.usuario_id.in_(ids)
+    ):
+        roles[r].add(u)
+    salida: dict[int, set[int]] = defaultdict(set)
+    for b, u, r in (
+        db.query(MailBuzonAsignacion.buzon_id, MailBuzonAsignacion.usuario_id, MailBuzonAsignacion.rol_id)
         .join(MailBuzon, MailBuzon.id == MailBuzonAsignacion.buzon_id)
         .filter(MailBuzon.activo.is_(True))
-        .group_by(MailBuzonAsignacion.buzon_id)
-        .having(func.count(MailBuzonAsignacion.rol_id) == 0)
-        .all()
-    )
-    return {b: u for b, n, u in filas if n == 1 and u in ids}
+    ):
+        if u in ids:
+            salida[b].add(u)
+        if r is not None:
+            salida[b] |= roles.get(r, set())
+    return {b: us for b, us in salida.items() if us}
 
 
 def conversaciones(db: Session, usuario_ids: list[int], desde: date, hasta: date) -> list[Conversacion]:
-    owners = duenios(db, usuario_ids)
+    owners = asignados(db, usuario_ids)
     if not owners:
         return []
     inicio, fin = _limites(desde, hasta)
@@ -92,9 +105,9 @@ def conversaciones(db: Session, usuario_ids: list[int], desde: date, hasta: date
     for (buzon_id, hilo, dia), m in sorted(primeros.items(), key=lambda kv: (kv[1].fecha, kv[1].id)):
         llegada = _utc(m.fecha)
         respuesta = min((f for f in respuestas.get((buzon_id, hilo), []) if f > llegada), default=None)
-        salida.append(
+        salida.extend(
             Conversacion(
-                usuario_id=owners[buzon_id],
+                usuario_id=usuario_id,
                 fecha=dia,
                 whatsapp_chat_id=None,
                 cust_id=m.cliente_cust_id,
@@ -105,25 +118,28 @@ def conversaciones(db: Session, usuario_ids: list[int], desde: date, hasta: date
                 origen=ORIGEN,
                 mail_id=m.id,
             )
+            for usuario_id in sorted(owners[buzon_id])
         )
     return salida
 
 
-def contactados_por_mail(db: Session, chats: list[Conversacion]) -> set[tuple[int, date]]:
-    """(chat, day) of the unanswered WhatsApp chats whose customer got a mail after the chat's first message."""
-    abiertos = [c for c in chats if not c.tuvo_respuesta and c.cust_id and c.primer_entrante is not None]
-    if not abiertos:
-        return set()
-    desde = min(_utc(c.primer_entrante) for c in abiertos)
-    enviados: dict[int, list[datetime]] = defaultdict(list)
-    for cust, f in db.query(MailMensaje.cliente_cust_id, MailMensaje.fecha).filter(
-        MailMensaje.entrante.is_(False),
-        MailMensaje.cliente_cust_id.in_(sorted({c.cust_id for c in abiertos})),
-        MailMensaje.fecha > desde,
-    ):
-        enviados[cust].append(_utc(f))
-    return {
-        (c.whatsapp_chat_id, c.fecha)
-        for c in abiertos
-        if any(f > _utc(c.primer_entrante) for f in enviados.get(c.cust_id, []))
+def chats_sin_responder(db: Session, usuario_id: int, cust_ids: Iterable[int], desde: date, hasta: date) -> list:
+    """The seller's unanswered, not closed WhatsApp chats of these customers between `desde` and `hasta`."""
+    custs = set(cust_ids)
+    if not custs:
+        return []
+    chats = [
+        c
+        for c in whatsapp.conversaciones(db, [usuario_id], desde, hasta)
+        if c.cust_id in custs and not c.tuvo_respuesta and c.primer_entrante is not None
+    ]
+    if not chats:
+        return []
+    cerrados = {
+        (r.whatsapp_chat_id, r.fecha)
+        for r in db.query(CrmClasificacion.whatsapp_chat_id, CrmClasificacion.fecha).filter(
+            CrmClasificacion.whatsapp_chat_id.in_([c.whatsapp_chat_id for c in chats]),
+            CrmClasificacion.tipo.in_(CIERRES),
+        )
     }
+    return [c for c in chats if (c.whatsapp_chat_id, c.fecha) not in cerrados]

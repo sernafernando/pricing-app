@@ -80,10 +80,9 @@ beforeEach(() => {
 const filas = () => screen.getAllByRole('listitem');
 
 describe('CrmMiDia', () => {
-  it('shows an unanswered customer mail first, with a link to answer it and no classes', async () => {
+  it('shows an unanswered customer mail first, with a link to answer it and only the Listo close (key 0)', async () => {
     items = [
       llamada(),
-      chat({ id: 99, contacto: 'Chat con mail', atendida: false, clasificable: false, respondida: false, tipo: 'contactado_mail', cierre_automatico: true }),
       { origen: 'mail', id: 501, hora: '2026-12-10T13:30:00Z', contacto: 'Cliente Mail', atendida: false, clasificable: false, pendiente: true, tipo: null, requiere_respuesta: true, respondida: false, minutos_respuesta: null },
     ];
     render(<CrmMiDia />);
@@ -92,11 +91,14 @@ describe('CrmMiDia', () => {
     expect(filas()[0]).toBe(fila);
     expect(within(fila).getByText('Sin responder')).toBeInTheDocument();
     expect(within(fila).getByRole('link', { name: /Responder/ })).toHaveAttribute('href', '/mail?mensaje=501');
-    expect(within(fila).queryAllByRole('button')).toHaveLength(0);
-    // A chat contacted by mail by itself (a mail went to the customer afterwards) shows it, with nothing to undo.
-    const chatMail = screen.getByText('Chat con mail').closest('li');
-    expect(within(chatMail).getByText('Contactado por mail')).toBeInTheDocument();
-    expect(within(chatMail).queryAllByRole('button')).toHaveLength(0);
+    expect(within(fila).getAllByRole('button').map((b) => b.textContent)).toEqual(['0 Listo (no requiere respuesta)']);
+    fireEvent.click(fila);
+    fireEvent.keyDown(window, { key: '9' }); // "Contactado por mail" is a chat's, never a mail's
+    fireEvent.keyDown(window, { key: '0' });
+    await waitFor(() =>
+      expect(api.put).toHaveBeenCalledWith('/crm/actividad/2026-12-10/items/mail/501', { tipo: 'no_correspondia' }),
+    );
+    expect(api.put).toHaveBeenCalledTimes(1);
   });
 
 

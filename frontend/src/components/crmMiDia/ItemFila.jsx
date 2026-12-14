@@ -1,5 +1,5 @@
 import { Mail, MessageCircle, PhoneIncoming, PhoneOutgoing, Reply } from 'lucide-react';
-import { CIERRES, CLASES, esCierre, hora, sinResponder } from './formato';
+import { CIERRES, CLASES, cierresDe, esCierre, hora, sinResponder } from './formato';
 import styles from './MiDia.module.css';
 
 const DIRECCION = { IN: 'Entrante', OUT: 'Saliente' };
@@ -23,8 +23,8 @@ function Estado({ item }) {
 export default function ItemFila({ item, actual, editable, guardando, onElegir, onMarcar }) {
   const Icono =
     item.origen === 'mail' ? Mail : item.origen === 'whatsapp' ? MessageCircle : item.direccion === 'OUT' ? PhoneOutgoing : PhoneIncoming;
-  // "Contactado por mail" by itself (the customer got a mail after the chat) is not a mark to undo.
-  const marcable = item.origen === 'whatsapp' && !item.cierre_automatico && (sinResponder(item) || esCierre(item.tipo));
+  const cierres = cierresDe(item);
+  const marcable = cierres.length > 0 && (sinResponder(item) || esCierre(item.tipo));
   const etiqueta = item.origen === 'mail' ? 'Mail' : item.origen === 'whatsapp' ? 'WhatsApp' : `Llamada ${DIRECCION[item.direccion] ?? ''}`;
   const clases = [styles.fila, actual && styles.actual, item.pendiente && styles.pendiente, sinResponder(item) && styles.urgente];
   return (
@@ -53,7 +53,7 @@ export default function ItemFila({ item, actual, editable, guardando, onElegir, 
             </button>
           ))}
         {marcable &&
-          CIERRES.map((c) => (
+          cierres.map((c) => (
             <button
               key={c.tipo}
               type="button"

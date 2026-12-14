@@ -21,6 +21,8 @@ export default function Redactar({ buzones, inicial, onCerrar, onEnviado }) {
   const [borradorId, setBorradorId] = useState(inicial.borrador_id ?? null);
   const [ocupado, setOcupado] = useState(false);
   const [mensaje, setMensaje] = useState(null);
+  // After sending: the customer's unanswered WhatsApp chats, offered to be marked (owner 14/12: never automatic).
+  const [chats, setChats] = useState([]);
   const respuesta = inicial.en_respuesta_a ?? null;
 
   const contenido = () => ({ para: lista(para), cc: lista(cc), asunto, cuerpo });
@@ -68,7 +70,14 @@ export default function Redactar({ buzones, inicial, onCerrar, onEnviado }) {
           ? { tipo: 'ok', texto: 'Enviado' }
           : { tipo: 'ok', texto: 'Enviado, pero no se pudo guardar la copia en Enviados del servidor' },
       );
+      setChats((data.whatsapp_sin_responder || []).map((c) => ({ ...c, marcado: false })));
       onEnviado(data);
+    });
+
+  const marcarContactado = (chat) =>
+    correr(async () => {
+      await api.put(`/crm/actividad/${chat.fecha}/items/whatsapp/${chat.chat_id}`, { tipo: 'contactado_mail' });
+      setChats((lista) => lista.map((c) => (c.chat_id === chat.chat_id && c.fecha === chat.fecha ? { ...c, marcado: true } : c)));
     });
 
   return (
@@ -108,6 +117,25 @@ export default function Redactar({ buzones, inicial, onCerrar, onEnviado }) {
       {mensaje && (
         <div role={mensaje.tipo === 'error' ? 'alert' : 'status'} className={mensaje.tipo === 'error' ? styles.error : styles.secundario}>
           {mensaje.texto}
+        </div>
+      )}
+      {chats.length > 0 && (
+        <div className={styles.vincular}>
+          <span>Este cliente tiene un WhatsApp sin responder. ¿Marcarlo como Contactado por mail?</span>
+          {chats.map((c) => (
+            <div key={`${c.chat_id}-${c.fecha}`} className={styles.acciones}>
+              <span className={styles.secundario}>
+                {c.contacto || 'Chat'} · {c.fecha}
+              </span>
+              {c.marcado ? (
+                <span className={styles.secundario}>Marcado como Contactado por mail</span>
+              ) : (
+                <button type="button" className={styles.boton} disabled={ocupado} onClick={() => marcarContactado(c)}>
+                  Marcar como Contactado por mail
+                </button>
+              )}
+            </div>
+          ))}
         </div>
       )}
       <div className={styles.acciones}>

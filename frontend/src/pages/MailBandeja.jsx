@@ -207,9 +207,10 @@ export default function MailBandeja() {
           buzones={buzones}
           inicial={redactando}
           onCerrar={() => setRedactando(null)}
-          onEnviado={() => {
+          onEnviado={(data) => {
             setBorradores(null);
-            setTimeout(() => setRedactando(null), 1500);
+            // Stay open while it offers to mark the customer's unanswered WhatsApp chats.
+            if (!data.whatsapp_sin_responder?.length) setTimeout(() => setRedactando(null), 1500);
           }}
         />
       )}

@@ -25,6 +25,7 @@ Con el permiso **Enviar mail** (mail.escribir):
 - **Enviar** lo manda por el servidor de la empresa y guarda una copia en Enviados, que también se ve en la web de Ferozo. Si la copia falla, el mail igual sale y te avisa.
 - **Guardar borrador** lo deja en **Borradores** para seguir después. Ahí también aparecen los borradores que armó tu asistente de IA (marcados **IA**): revisalos y enviálos vos.
 - Cada envío queda en la auditoría.
+- Si el cliente al que le escribiste tiene un WhatsApp sin responder, después de enviar te ofrece marcarlo como **Contactado por mail** con un clic (queda en la auditoría). Nunca se marca solo.
 
 ### Vinculación con clientes y proveedores
 

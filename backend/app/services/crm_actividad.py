@@ -28,7 +28,15 @@ from sqlalchemy.orm import Session
 from app.core.constants import BUSINESS_TIMEZONE
 from app.models.anura import AnuraLlamada
 from app.models.crm_actividad import CONTADORES, CrmActividadDiaria
-from app.models.crm_clasificacion import CIERRES, CONTACTADO_MAIL, NO_CORRESPONDIA, TIPOS, WHATSAPP, CrmClasificacion
+from app.models.crm_clasificacion import (
+    CIERRES,
+    CONTACTADO_MAIL,
+    MAIL,
+    NO_CORRESPONDIA,
+    TIPOS,
+    WHATSAPP,
+    CrmClasificacion,
+)
 from app.models.rrhh_empleado import RRHHEmpleado
 from app.models.usuario import Usuario
 from app.services import crm_nuevos_clientes as nuevos
@@ -228,6 +236,19 @@ def estado_chat(conversacion: whatsapp.Conversacion, tipo: str | None) -> Estado
     return EstadoChat(tipo, requiere, respondida, pendiente, conversacion.minutos_respuesta, por_mail)
 
 
+def cierres_de_mail(db: Session, mail_ids: list[int]) -> dict[tuple[int, date], str]:
+    """{(mail item, day): close} of these mail items: shared by every seller of the mailbox."""
+    ids = sorted({i for i in mail_ids if i is not None})
+    if not ids:
+        return {}
+    filas = db.execute(
+        select(CrmClasificacion.mail_mensaje_id, CrmClasificacion.fecha, CrmClasificacion.tipo).where(
+            CrmClasificacion.origen == MAIL, CrmClasificacion.mail_mensaje_id.in_(ids)
+        )
+    )
+    return {(m, f): t for m, f, t in filas}
+
+
 class _Derivados:
     """What a range's days carry besides what was typed, read once for every seller of the range."""
 
@@ -238,8 +259,8 @@ class _Derivados:
         self.nuevos, self.conversiones_clientes = nuevos.conteo(nuevos.primeras_compras(db, desde, hasta))
         chats = whatsapp.conversaciones(db, usuario_ids, desde, hasta)
         clasificados = _chats_clasificados(db, usuario_ids, desde, hasta, sorted({c.whatsapp_chat_id for c in chats}))
-        por_mail = mail.contactados_por_mail(db, chats)  # unanswered chats whose customer got a mail afterwards
         hilos = mail.conversaciones(db, usuario_ids, desde, hasta)
+        cierres_mail = cierres_de_mail(db, [c.mail_id for c in hilos])
         self.conversaciones: Counter[tuple[int, date]] = Counter()
         self.chats_pendientes: Counter[tuple[int, date]] = Counter()
         self.requerian: Counter[tuple[int, date]] = Counter()
@@ -252,10 +273,7 @@ class _Derivados:
         for c in chats:
             clave = (c.usuario_id, c.fecha)
             marca = clasificados.get((c.usuario_id, c.whatsapp_chat_id, c.fecha))
-            marca = marca or clasificados.get((0, c.whatsapp_chat_id, c.fecha))
-            if marca is None and (c.whatsapp_chat_id, c.fecha) in por_mail:
-                marca = CONTACTADO_MAIL
-            estado = estado_chat(c, marca)
+            estado = estado_chat(c, marca or clasificados.get((0, c.whatsapp_chat_id, c.fecha)))
             if estado.tipo in CONTADOR_DE_TIPO:
                 self.clases_chats.setdefault(clave, Counter())[estado.tipo] += 1
             self.conversaciones[clave] += 1
@@ -266,12 +284,14 @@ class _Derivados:
             self.cerradas[clave] += int(estado.tipo == NO_CORRESPONDIA)
             if estado.minutos_respuesta is not None:
                 self.minutos.setdefault(clave, []).append(estado.minutos_respuesta)
-        # A customer's mail thread requires an answer like a chat; it takes no class (never "sin clasificar").
+        # A customer's mail thread requires an answer like a chat; it takes no class (never "sin clasificar"), only
+        # the shared close "Listo" (owner 14/12).
         for c in hilos:
             clave = (c.usuario_id, c.fecha)
-            estado = estado_chat(c, None)
+            estado = estado_chat(c, cierres_mail.get((c.mail_id, c.fecha)))
             self.requerian[clave] += int(estado.requiere_respuesta)
             self.respondidas[clave] += int(estado.respondida)
+            self.cerradas[clave] += int(estado.tipo == NO_CORRESPONDIA)
             if estado.minutos_respuesta is not None:
                 self.minutos.setdefault(clave, []).append(estado.minutos_respuesta)
 
