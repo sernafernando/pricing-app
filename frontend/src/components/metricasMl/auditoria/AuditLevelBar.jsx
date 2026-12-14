@@ -1,6 +1,6 @@
 import { ChevronRight } from 'lucide-react';
 import { SegmentedControl } from '../../kit';
-import { NO_GROUP } from '../groupNodes';
+import { NO_GROUP } from '../../publicacionesMl/groupNodes';
 import styles from './StockAudit.module.css';
 
 /**

@@ -140,6 +140,24 @@ class TestAccess:
         assert client.put(f"{LAYOUTS}/auditoria", headers=cast["admin"], json={"columns": COLUMNS}).status_code == 200
         assert _layout(db, cast["ids"]["admin"], "auditoria").column_layout == COLUMNS
 
+    def test_auditoria_in_metricas_needs_no_publicaciones_ml_permission(self, client, db, cast, grant_permiso):
+        """The Auditoría moved to Métricas ML (metricas-auditoria): its own permission opens its view there."""
+        from app.models.rol import Rol
+
+        rol = Rol(codigo="AUDITA", nombre="Audita", es_sistema=False, orden=98, activo=True)
+        db.add(rol)
+        db.flush()
+        for codigo in ("ml_metricas.ver", AUDITORIA):
+            grant_permiso(rol, codigo)
+        carla = _user(db, rol, "carla")
+        db.commit()
+        h = _headers(carla)
+        assert client.put(f"{LAYOUTS}/auditoria", headers=h, json={"columns": COLUMNS}).status_code == 200
+        assert _layout(db, carla.id, "auditoria").column_layout == COLUMNS
+        assert client.get(PRESETS, headers=h, params={"vista": "auditoria"}).status_code == 200
+        assert _create(client, h, vista="auditoria").status_code == 201
+        assert client.get(f"{LAYOUTS}/publicacion", headers=h).status_code == 403
+
     def test_an_unknown_vista_is_422(self, client, db, cast):
         h = cast["ana"]
         assert client.get(f"{LAYOUTS}/otra", headers=h).status_code == 422
@@ -988,3 +1006,88 @@ class TestMetricasClientes:
         assert client.get(f"{LAYOUTS}/metricas_clientes", headers=cast["ana"]).status_code == 403
         assert client.get(f"{LAYOUTS}/metricas_clientes", headers=cast["nadie"]).status_code == 403
         assert _count(db, MlPublicacionesLayout) == 0
+
+
+# The Métricas screens' panels (metricas-auditoria S7, owner: "TODOS los paneles sean ocultables y movibles"): each
+# user's panel order, the removed ones (`visibility` false) and the folded ones (`plegados`), one view per screen.
+PANELES_COLUMNS = {
+    "visibility": {"filtros": True, "kpis": False, "ventas_dia": True},
+    "order": ["ventas_dia", "filtros", "kpis"],
+    "plegados": ["filtros"],
+}
+PANEL_SCREENS = {
+    "paneles_metricas": "ml_metricas.ver",
+    "paneles_tienda_nube": "ventas_tn.ver_dashboard",
+    "paneles_ventas_fuera": "ventas_fuera.ver_dashboard",
+    "paneles_tplink": "dashboard_tplink.ver",
+}
+
+
+class TestPaneles:
+    @pytest.mark.parametrize("vista", sorted(PANEL_SCREENS))
+    def test_a_screen_user_saves_and_resets_his_own_panels(self, client, db, cast, rol_ventas, grant_permiso, vista):
+        grant_permiso(rol_ventas, PANEL_SCREENS[vista])
+        db.commit()
+        body = {"columns": PANELES_COLUMNS, "preset_activo_id": None}
+        assert client.get(f"{LAYOUTS}/{vista}", headers=cast["ana"]).json() == {
+            "columns": None,
+            "preset_activo_id": None,
+        }
+        assert client.put(f"{LAYOUTS}/{vista}", headers=cast["ana"], json=body).status_code == 200
+        assert client.get(f"{LAYOUTS}/{vista}", headers=cast["ana"]).json() == body
+        assert _layout(db, cast["ids"]["ana"], vista).column_layout == PANELES_COLUMNS
+        reset = {"columns": None, "preset_activo_id": None}
+        assert client.put(f"{LAYOUTS}/{vista}", headers=cast["ana"], json=reset).status_code == 200
+        assert _layout(db, cast["ids"]["ana"], vista).column_layout is None
+
+    @pytest.mark.parametrize("vista", sorted(PANEL_SCREENS))
+    def test_only_its_screen_reaches_it(self, client, db, cast, rol_ventas, grant_permiso, vista):
+        otra = next(permiso for v, permiso in PANEL_SCREENS.items() if PANEL_SCREENS[vista] != permiso)
+        grant_permiso(rol_ventas, otra)
+        db.commit()
+        body = {"columns": PANELES_COLUMNS, "preset_activo_id": None}
+        assert client.put(f"{LAYOUTS}/{vista}", headers=cast["ana"], json=body).status_code == 403
+        assert client.get(f"{LAYOUTS}/{vista}", headers=cast["nadie"]).status_code == 403
+        assert _count(db, MlPublicacionesLayout) == 0
+
+    def test_panel_views_have_no_presets(self, client, db, cast):
+        for vista in PANEL_SCREENS:
+            assert client.get(PRESETS, headers=cast["admin"], params={"vista": vista}).status_code == 422
+        assert _count(db, MlPublicacionesPreset) == 0
+
+    def test_a_column_layout_without_folded_panels_reads_as_before(self, client, db, cast, rol_ventas, grant_permiso):
+        # `plegados` is optional: a layout without it is stored and read without the key.
+        grant_permiso(rol_ventas, "ml_metricas.ver")
+        db.commit()
+        body = {"columns": CLIENTES_COLUMNS, "preset_activo_id": None}
+        assert client.put(f"{LAYOUTS}/metricas", headers=cast["ana"], json=body).status_code == 200
+        assert client.get(f"{LAYOUTS}/metricas", headers=cast["ana"]).json() == body
+
+
+def test_the_old_dashboard_permission_saves_the_metricas_panels(client, db, cast, rol_ventas, grant_permiso):
+    """`/metricas-ml` also opens with `ventas_ml.ver_dashboard`: that user's panels are saved too."""
+    grant_permiso(rol_ventas, "ventas_ml.ver_dashboard")
+    db.commit()
+    body = {"columns": PANELES_COLUMNS, "preset_activo_id": None}
+    assert client.put(f"{LAYOUTS}/paneles_metricas", headers=cast["ana"], json=body).status_code == 200
+    assert client.get(f"{LAYOUTS}/paneles_metricas", headers=cast["ana"]).json() == body
+    assert client.get(f"{LAYOUTS}/paneles_tplink", headers=cast["ana"]).status_code == 403
+
+
+def test_the_stock_audit_permission_alone_saves_the_metricas_panels(client, db, cast, rol_ventas, grant_permiso):
+    """The stock audit moved to Métricas ML's panels (metricas-auditoria S2): its permission alone opens the page with
+    only the audit's panels, and their order and folds are saved too."""
+    grant_permiso(rol_ventas, "ml_publicaciones.ver_auditoria_stock")
+    db.commit()
+    body = {"columns": PANELES_COLUMNS, "preset_activo_id": None}
+    assert client.put(f"{LAYOUTS}/paneles_metricas", headers=cast["ana"], json=body).status_code == 200
+    assert client.get(f"{LAYOUTS}/paneles_metricas", headers=cast["ana"]).json() == body
+    assert client.get(f"{LAYOUTS}/paneles_tienda_nube", headers=cast["ana"]).status_code == 403
+
+
+def test_folded_panels_do_not_repeat(client, db, cast, rol_ventas, grant_permiso):
+    grant_permiso(rol_ventas, "ml_metricas.ver")
+    db.commit()
+    columns = {**PANELES_COLUMNS, "plegados": ["filtros", "filtros"]}
+    body = {"columns": columns, "preset_activo_id": None}
+    assert client.put(f"{LAYOUTS}/paneles_metricas", headers=cast["ana"], json=body).status_code == 422

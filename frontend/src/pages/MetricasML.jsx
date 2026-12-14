@@ -100,6 +100,12 @@ import useIsPhone from '../hooks/useIsPhone';
 import MetricasPhone from '../components/metricasMl/mobile/MetricasPhone';
 import FilterSheet, { SheetFold, SheetSection } from '../components/metricasMl/mobile/FilterSheet';
 import { activeFilterChips, phoneSortOptions } from '../components/metricasMl/mobile/phoneBoard';
+import RankingMarcas from '../components/metricasMl/RankingMarcas';
+import usePanelLayout from '../components/metricasPaneles/usePanelLayout';
+import PanelStack, { PanelesPicker } from '../components/metricasPaneles/PanelStack';
+import { AuditoriaTable, AuditoriaValorStock, OcultarSinStock, useMetricasAuditoria } from '../components/metricasMl/auditoria';
+import MetricasTopBar from '../components/metricasPaneles/MetricasTopBar';
+import topBarStyles from '../components/metricasPaneles/MetricasTopBar.module.css';
 import styles from './MetricasML.module.css';
 
 /**
@@ -155,6 +161,22 @@ const VISTA_OPTIONS = [
   { value: RESUMEN_VENDEDORES, label: 'Por vendedor' },
   { value: RESUMEN_CLIENTES, label: 'Clientes' },
 ];
+// The board's panels, in their default order (metricas-auditoria S7): each user moves, folds or removes them.
+const PANELES = [
+  { id: 'filtros', label: 'Filtros' },
+  { id: 'publicidad', label: 'Publicidad restada' },
+  { id: 'kpis', label: 'Resumen' },
+  { id: 'ranking_marcas', label: 'Ranking de marcas' },
+  { id: 'ventas_dia', label: 'Ventas por día' },
+  { id: 'envios', label: 'Envíos' },
+  { id: 'ads', label: 'Publicidad' },
+  { id: 'tabla', label: 'Tablero' },
+  { id: 'sin_atribuir', label: 'Publicidad sin atribuir' },
+  // The stock audit (metricas-auditoria S2-S6), for `ml_publicaciones.ver_auditoria_stock`.
+  { id: 'auditoria_valor', label: 'Valor stock' },
+  { id: 'auditoria', label: 'Auditoría de stock' },
+];
+const AUDIT_PERMISSION = 'ml_publicaciones.ver_auditoria_stock';
 const VISTA_NOMBRES = { [RESUMEN_VENDEDORES]: 'Resumen por vendedor', [RESUMEN_CLIENTES]: 'Clientes' };
 const GROUP_OPTIONS = [
   { value: 'product', label: 'Producto' },
@@ -304,6 +326,7 @@ export default function MetricasML() {
   // "Solo con ventas en el período": on by default -- a short period shows
   // what sold in it, not the whole catalog (ODD "Período y stock" PS1).
   const [soloConVentas, setSoloConVentas] = useState(fromUrl.soloConVentas);
+  const [ocultarSinStock, setOcultarSinStock] = useState(fromUrl.ocultarSinStock);
   // The ads toggle's position (`off | mla | todo`); a view mode, so "Limpiar filtros" leaves it alone.
   const [publicidad, setPublicidad] = useState('off');
   // "Costos TP" (TP cost on the TP store's operations, Total TP next to Total Gauss): off by default, a view mode
@@ -451,6 +474,7 @@ export default function MetricasML() {
       setAgeing(view.ageing);
       setAgeingExclude(view.ageingExclude);
       setSoloConVentas(view.soloConVentas);
+      setOcultarSinStock(view.ocultarSinStock);
       setSort(view.sort);
       setCanal(view.canal);
       setCosto(view.costo);
@@ -478,6 +502,7 @@ export default function MetricasML() {
       ageing,
       ageingExclude,
       soloConVentas,
+      ocultarSinStock,
       sort,
       canal,
       costo,
@@ -507,6 +532,7 @@ export default function MetricasML() {
     ageing,
     ageingExclude,
     soloConVentas,
+    ocultarSinStock,
     sort,
     canal,
     costo,
@@ -772,6 +798,7 @@ export default function MetricasML() {
     setAgeing([]);
     setAgeingExclude([]);
     setSoloConVentas(true);
+    setOcultarSinStock(false);
     setEmpresas([]);
     setVendedores([]);
     setOffset(0);
@@ -794,6 +821,19 @@ export default function MetricasML() {
     [board?.kpis, margenCompleto, groupBy, tpSolo, ocultas],
   );
   const { isVisible: kpiVisible, pickerTable: kpiPicker } = useHiddenKpis('metricas-ml.kpis-ocultos', kpiOptions);
+  const paneles = usePanelLayout('paneles_metricas', PANELES);
+  // The stock audit's panels: Métricas' search, product filters and channel (S1: only its sales columns change) and
+  // its own "Ocultar sin stock" (S6); the server narrows a PM to their own products (S3).
+  const canAudit = tienePermiso(AUDIT_PERMISSION);
+  // The server builds the whole audit per request: asked only while one of its panels is on show and unfolded.
+  const auditaAlguno = ['auditoria_valor', 'auditoria'].some((id) => paneles.isShown(id) && !paneles.isFolded(id));
+  const auditoria = useMetricasAuditoria({
+    canal,
+    searchQuery,
+    productFilters,
+    ocultarSinStock,
+    enabled: canAudit && auditaAlguno,
+  });
   const kpiVisibleFigura = (id) => kpiVisible(id) && !ocultas.has(id);
   // "Filas finas": the board's Sheets-like density, remembered per browser; only the look changes.
   const { dense, toggleDense } = useRowDensity('metricas-ml.filas-finas');
@@ -975,6 +1015,8 @@ export default function MetricasML() {
       title="Muestra sólo las filas con ventas en el período elegido; sus ventanas 24h a 30D no cambian"
     />
   );
+  // "Ocultar sin stock" (metricas-auditoria S6): the stock audit's filter, beside the board's, only with the audit.
+  const ocultarSinStockControl = canAudit && <OcultarSinStock value={ocultarSinStock} onChange={setOcultarSinStock} />;
   const staleHint = hidesStale && (
     <span className={styles.toggleHint} role="status">
       Ocultando {noun} sin ventas en el período
@@ -1147,6 +1189,18 @@ export default function MetricasML() {
     </>
   );
 
+  // The stock audit's permission alone (it left Publicaciones ML, metricas-auditoria S2): only the audit's panels, on
+  // the ML channel and without the board's filters, which need Métricas' own permissions.
+  if (!puedeVer && canAudit) {
+    return (
+      <div className={styles.container}>
+        <OcultarSinStock value={ocultarSinStock} onChange={setOcultarSinStock} />
+        <AuditoriaValorStock audit={auditoria} />
+        <AuditoriaTable audit={auditoria} />
+      </div>
+    );
+  }
+
   if (!puedeVer) {
     return (
       <div className={styles.container}>
@@ -1190,6 +1244,7 @@ export default function MetricasML() {
         <SheetSection legend="Stock y ventas">
           {stockControl}
           {soloConVentasControl}
+          {ocultarSinStockControl}
           {staleHint}
         </SheetSection>
         <SheetSection legend="Ageing">{ageingControl}</SheetSection>
@@ -1255,218 +1310,130 @@ export default function MetricasML() {
     );
   }
 
-  return (
-    <div className={styles.container}>
-      <header className={styles.header}>
-        <div className={styles.headerLeft}>
-          {/* One page for every channel (vpf-pdf-metricas L26 A): the subtitle names the chosen view. */}
-          <h1>Métricas</h1>
-          <p className={styles.description}>{VISTA_DESCRIPCION[canal] ?? VISTA_DESCRIPCION.ml}</p>
-        </div>
-        <div className={styles.headerActions}>
-          {freshnessText && (
-            <span className={styles.freshness}>
-              <span className={styles.freshnessDot} aria-hidden="true" />
-              {freshnessText}
-            </span>
-          )}
-          {puedeSubirPdf && (
-            <button
-              type="button"
-              className="btn-tesla outline sm"
-              aria-haspopup="dialog"
-              aria-expanded={subirPdfAbierto}
-              onClick={() => setSubirPdfAbierto(true)}
-            >
-              <Upload size={14} />
-              Subir PDF de ventas
-            </button>
-          )}
-          <PresetMenu
-            presets={presets}
-            view={columnLayout}
-            presetParams={presetParams}
-            applyPresetParams={applyPresetParams}
-            normalizeParams={normalizeMetricasPresetParams}
-            canShare={tienePermiso(SHARED_PRESETS_PERMISSION)}
-          />
-          <ColumnPicker table={columnLayout.pickerTable} onReorder={columnLayout.reorder} onReset={columnLayout.reset} />
-          <ColumnPicker table={kpiPicker} label="Indicadores" icon={Gauge} groupLabel="Elegir indicadores visibles" />
-          <button type="button" className={`btn-tesla outline sm ${styles.densityToggle}`} aria-pressed={dense} onClick={toggleDense}>
-            <Rows4 size={14} />
-            Filas finas
-          </button>
-          <button type="button" className="btn-tesla outline sm" onClick={handleExport} disabled={exporting}>
-            <Download size={14} />
-            {exporting ? 'Exportando…' : 'Exportar CSV'}
-          </button>
-          {sheetsEnabled && (
-            <button type="button" className="btn-tesla outline sm" onClick={handleSheetsExport} disabled={exportingSheets}>
-              <FileSpreadsheet size={14} />
-              {exportingSheets ? 'Exportando a Sheets…' : 'Exportar a Sheets'}
-            </button>
-          )}
-        </div>
-      </header>
-
-      {banners}
-
-      <section className={styles.filterCard} aria-label="Filtros">
-        <div className={styles.filterBand}>
-          <DateRangeFilter
-            fechaDesde={range.desde}
-            fechaHasta={range.hasta}
-            filtroActivo={range.filtro}
-            maxDays={MAX_PERIOD_DAYS}
-            maxDaysMessage={PERIOD_LIMIT_MESSAGE}
-            onChange={({ desde, hasta, filtro }) => withReset(setRange)({ desde, hasta, filtro })}
-          />
-          <div className={styles.searchSlot}>
-            <SearchInput
-              value={searchQuery}
-              onChange={withReset(setSearchQuery)}
-              debounce={400}
-              placeholder={esFuera ? 'Buscar producto o SKU/EAN' : 'Buscar título, MLA, SKU/EAN o producto'}
-            />
-          </div>
-          {/* Todo and Por fuera: the selectors take their own row under the period, from the left (mockups 1 and 2). */}
-          <div className={esMl ? styles.segments : `${styles.segments} ${styles.segmentsRow}`}>
-            {canalControl}
-            {costoControl}
-            {ivaControl}
-            <div className={styles.filterGroup}>
-              <span className={styles.filterLabel}>Agrupar por:</span>
-              {groupControl}
-            </div>
-            {groupBy === 'group' && (
-              <div className={styles.filterGroup}>
-                <span className={styles.filterLabel}>Dimensión:</span>
-                {dimensionControl}
-              </div>
-            )}
-            {adsControl}
-            {costosTpControl}
-            <div className={styles.filterGroup}>
-              <span className={styles.filterLabel}>Comparar con:</span>
-              {compareControl}
-            </div>
-          </div>
-        </div>
-
-        <div className={styles.filterBand}>
-          {!esFuera && (
-            <div className={styles.filterGroup}>
-              <span
-                className={styles.filterLabel}
-                title="Operaciones del período en cada tienda (la tienda oficial ACTUAL de la publicación), como en Ventas ML"
-              >
-                {esMl ? 'Tienda:' : 'Tienda ML:'}
-              </span>
-              {storeControl}
-            </div>
-          )}
-          {canal === 'todo' && <span className={styles.divider} aria-hidden="true" />}
-          {fueraFilters}
-        </div>
-
-        <div className={styles.filterBand}>
+  const filtrosPanel = (
+    <section className={styles.filterCard} aria-label="Filtros">
+      <div className={styles.filterBand}>
+        {/* Todo and Por fuera: the selectors take their own row under the period, from the left (mockups 1 and 2). */}
+        <div className={esMl ? styles.segments : `${styles.segments} ${styles.segmentsRow}`}>
+          {canalControl}
+          {costoControl}
+          {ivaControl}
           <div className={styles.filterGroup}>
-            {soloConVentasControl}
-            {staleHint}
+            <span className={styles.filterLabel}>Agrupar por:</span>
+            {groupControl}
           </div>
+          {groupBy === 'group' && (
+            <div className={styles.filterGroup}>
+              <span className={styles.filterLabel}>Dimensión:</span>
+              {dimensionControl}
+            </div>
+          )}
+          {adsControl}
+          {costosTpControl}
           <div className={styles.filterGroup}>
-            <span className={styles.filterLabel} title="Stock del ERP (depósito 1), el mismo que muestra Productos">
-              Stock:
-            </span>
-            {stockControl}
+            <span className={styles.filterLabel}>Comparar con:</span>
+            {compareControl}
           </div>
+        </div>
+      </div>
+
+      <div className={styles.filterBand}>
+        {!esFuera && (
           <div className={styles.filterGroup}>
             <span
               className={styles.filterLabel}
-              title="Días desde la última venta (o desde que empezó la publicación, si nunca vendió)"
+              title="Operaciones del período en cada tienda (la tienda oficial ACTUAL de la publicación), como en Ventas ML"
             >
-              Ageing:
+              {esMl ? 'Tienda:' : 'Tienda ML:'}
             </span>
-            {ageingControl}
-          </div>
-          {/* Por fuera has no publication band: the product filters join this one (approved mockup 2). */}
-          {esFuera && (
-            <div className={styles.filterGroup}>
-              <span className={styles.filterLabel}>Producto:</span>
-              {productControl}
-            </div>
-          )}
-        </div>
-
-        {!esFuera && (
-          <div className={styles.filterBand}>
-            <div className={styles.filterGroup}>
-              <span className={styles.filterLabel}>Producto:</span>
-              {productControl}
-            </div>
-            <span className={styles.divider} aria-hidden="true" />
-            <div className={styles.filterGroup}>
-              <span className={styles.filterLabel} title="Último estado informado por el ERP">
-                {esMl ? 'Publicación:' : 'Publicación (solo ML):'}
-              </span>
-              {pubStatusControl}
-              <span className={styles.subLabel}>Tipo:</span>
-              {pubTypeControl}
-            </div>
+            {storeControl}
           </div>
         )}
+        {canal === 'todo' && <span className={styles.divider} aria-hidden="true" />}
+        {fueraFilters}
+      </div>
 
-        <div className={styles.filterBand}>
-          <div className={styles.filterGroup} role="group" aria-label="Alertas">
-            <span className={styles.filterLabel}>Alertas:</span>
-            {alertChips}
-            {recargoCheque > 0 && (
-              <span className={styles.alertChip} data-tone="warning" role="note">
-                <AlertTriangle size={12} aria-hidden="true" />
-                Recargo cheque fuera de la venta: {formatSignedMoney(recargoCheque)}
-              </span>
-            )}
-            {/* Unknown WITH VAT only: in the default sin IVA view of Por fuera their Venta is known and counted. */}
-            {ventaDesconocida > 0 && !sinIva && (
-              <span className={styles.alertChip} data-tone="neutral" role="note" title="Sin una alícuota de IVA conocida, su venta con IVA no suma al Facturado">
-                <AlertTriangle size={12} aria-hidden="true" />
-                {ventaDesconocida === 1
-                  ? '1 línea por fuera sin venta conocida'
-                  : `${formatUnits(ventaDesconocida)} líneas por fuera sin venta conocida`}
-              </span>
-            )}
+      <div className={styles.filterBand}>
+        <div className={styles.filterGroup}>
+          {soloConVentasControl}
+          {ocultarSinStockControl}
+          {staleHint}
+        </div>
+        <div className={styles.filterGroup}>
+          <span className={styles.filterLabel} title="Stock del ERP (depósito 1), el mismo que muestra Productos">
+            Stock:
+          </span>
+          {stockControl}
+        </div>
+        <div className={styles.filterGroup}>
+          <span
+            className={styles.filterLabel}
+            title="Días desde la última venta (o desde que empezó la publicación, si nunca vendió)"
+          >
+            Ageing:
+          </span>
+          {ageingControl}
+        </div>
+        {/* Por fuera has no publication band: the product filters join this one (approved mockup 2). */}
+        {esFuera && (
+          <div className={styles.filterGroup}>
+            <span className={styles.filterLabel}>Producto:</span>
+            {productControl}
           </div>
-          <div className={styles.spacer} />
-          {esFuera && <span className={styles.fueraNote}>Por fuera no tiene comisión ML ni envío: Total Gauss = venta − costo.</span>}
-          {hasActiveFilters && (
-            <button type="button" className={styles.clearFilters} onClick={clearFilters}>
-              <FilterX size={14} /> Limpiar filtros
-            </button>
+        )}
+      </div>
+
+      {!esFuera && (
+        <div className={styles.filterBand}>
+          <div className={styles.filterGroup}>
+            <span className={styles.filterLabel}>Producto:</span>
+            {productControl}
+          </div>
+          <span className={styles.divider} aria-hidden="true" />
+          <div className={styles.filterGroup}>
+            <span className={styles.filterLabel} title="Último estado informado por el ERP">
+              {esMl ? 'Publicación:' : 'Publicación (solo ML):'}
+            </span>
+            {pubStatusControl}
+            <span className={styles.subLabel}>Tipo:</span>
+            {pubTypeControl}
+          </div>
+        </div>
+      )}
+
+      <div className={styles.filterBand}>
+        <div className={styles.filterGroup} role="group" aria-label="Alertas">
+          <span className={styles.filterLabel}>Alertas:</span>
+          {alertChips}
+          {recargoCheque > 0 && (
+            <span className={styles.alertChip} data-tone="warning" role="note">
+              <AlertTriangle size={12} aria-hidden="true" />
+              Recargo cheque fuera de la venta: {formatSignedMoney(recargoCheque)}
+            </span>
+          )}
+          {/* Unknown WITH VAT only: in the default sin IVA view of Por fuera their Venta is known and counted. */}
+          {ventaDesconocida > 0 && !sinIva && (
+            <span className={styles.alertChip} data-tone="neutral" role="note" title="Sin una alícuota de IVA conocida, su venta con IVA no suma al Facturado">
+              <AlertTriangle size={12} aria-hidden="true" />
+              {ventaDesconocida === 1
+                ? '1 línea por fuera sin venta conocida'
+                : `${formatUnits(ventaDesconocida)} líneas por fuera sin venta conocida`}
+            </span>
           )}
         </div>
-      </section>
+        <div className={styles.spacer} />
+        {esFuera && <span className={styles.fueraNote}>Por fuera no tiene comisión ML ni envío: Total Gauss = venta − costo.</span>}
+        {hasActiveFilters && (
+          <button type="button" className={styles.clearFilters} onClick={clearFilters}>
+            <FilterX size={14} /> Limpiar filtros
+          </button>
+        )}
+      </div>
+    </section>
+  );
 
-      <PublicidadRestada ads={ads} />
-
-      <MetricasKpiStrip
-        kpis={shownBoard?.kpis}
-        canSeeMargin={canSeeMargin}
-        groupBy={groupBy}
-        loading={loading}
-        tpSolo={tpSolo}
-        isVisible={kpiVisibleFigura}
-        canal={canal}
-        costo={costo}
-        conIva={conIva}
-      />
-
-      <VentasPorDiaChart period={board?.period} kpis={shownBoard?.kpis} canal={canal} conIva={conIva} vendedor={vendedores.length === 1 ? vendedores[0] : null} />
-
-      {/* The shipping types are ML's: none por fuera, the ML sales only on Todo. */}
-      {!esFuera && <MetricasEnviosPanel params={filterParams} note={esMl ? null : '· solo ventas ML'} />}
-
-      {adsOn && kpiVisibleFigura('ads') && <AdsKpiBlock ads={ads} />}
-
+  const tablaPanel = (
+    <div className={styles.tablePanel}>
       {vistaControl && <div className={styles.vistaBar}>{vistaControl}</div>}
 
       {vista && <section className={styles.tableCard} aria-label={VISTA_NOMBRES[vista]}>{resumenVendedores}</section>}
@@ -1540,8 +1507,159 @@ export default function MetricasML() {
         </div>
       </section>
       )}
+    </div>
+  );
 
-      {adsOn && <AdsUnattributedPanel unattributed={ads.unattributed} />}
+  return (
+    <div className={styles.container}>
+      <header className={styles.header}>
+        <div className={styles.headerLeft}>
+          {/* One page for every channel (vpf-pdf-metricas L26 A): the subtitle names the chosen view. */}
+          <h1>Métricas</h1>
+          <p className={styles.description}>{VISTA_DESCRIPCION[canal] ?? VISTA_DESCRIPCION.ml}</p>
+        </div>
+        <div className={styles.headerActions}>
+          {freshnessText && (
+            <span className={styles.freshness}>
+              <span className={styles.freshnessDot} aria-hidden="true" />
+              {freshnessText}
+            </span>
+          )}
+          {puedeSubirPdf && (
+            <button
+              type="button"
+              className="btn-tesla outline sm"
+              aria-haspopup="dialog"
+              aria-expanded={subirPdfAbierto}
+              onClick={() => setSubirPdfAbierto(true)}
+            >
+              <Upload size={14} />
+              Subir PDF de ventas
+            </button>
+          )}
+          <PresetMenu
+            presets={presets}
+            view={columnLayout}
+            presetParams={presetParams}
+            applyPresetParams={applyPresetParams}
+            normalizeParams={normalizeMetricasPresetParams}
+            canShare={tienePermiso(SHARED_PRESETS_PERMISSION)}
+          />
+          <ColumnPicker table={columnLayout.pickerTable} onReorder={columnLayout.reorder} onReset={columnLayout.reset} />
+          <ColumnPicker table={kpiPicker} label="Indicadores" icon={Gauge} groupLabel="Elegir indicadores visibles" />
+          <PanelesPicker paneles={paneles} />
+          <button type="button" className={`btn-tesla outline sm ${styles.densityToggle}`} aria-pressed={dense} onClick={toggleDense}>
+            <Rows4 size={14} />
+            Filas finas
+          </button>
+          <button type="button" className="btn-tesla outline sm" onClick={handleExport} disabled={exporting}>
+            <Download size={14} />
+            {exporting ? 'Exportando…' : 'Exportar CSV'}
+          </button>
+          {sheetsEnabled && (
+            <button type="button" className="btn-tesla outline sm" onClick={handleSheetsExport} disabled={exportingSheets}>
+              <FileSpreadsheet size={14} />
+              {exportingSheets ? 'Exportando a Sheets…' : 'Exportar a Sheets'}
+            </button>
+          )}
+        </div>
+      </header>
+
+      {banners}
+
+      <MetricasTopBar
+        dates={
+          <DateRangeFilter
+            fechaDesde={range.desde}
+            fechaHasta={range.hasta}
+            filtroActivo={range.filtro}
+            maxDays={MAX_PERIOD_DAYS}
+            maxDaysMessage={PERIOD_LIMIT_MESSAGE}
+            onChange={({ desde, hasta, filtro }) => withReset(setRange)({ desde, hasta, filtro })}
+          />
+        }
+        search={
+          <SearchInput
+            value={searchQuery}
+            onChange={withReset(setSearchQuery)}
+            debounce={400}
+            inputClassName={topBarStyles.searchInput}
+            placeholder={esFuera ? 'Buscar producto o SKU/EAN' : 'Buscar título, MLA, SKU/EAN o producto'}
+          />
+        }
+      />
+
+      <PanelStack
+        paneles={paneles}
+        items={[
+          { id: 'filtros', label: 'Filtros', node: filtrosPanel },
+          { id: 'publicidad', label: 'Publicidad restada', node: ads?.waterfall ? <PublicidadRestada ads={ads} /> : null },
+          {
+            id: 'kpis',
+            label: 'Resumen',
+            node: (
+              <MetricasKpiStrip
+                kpis={shownBoard?.kpis}
+                canSeeMargin={canSeeMargin}
+                groupBy={groupBy}
+                loading={loading}
+                tpSolo={tpSolo}
+                isVisible={kpiVisibleFigura}
+                canal={canal}
+                costo={costo}
+                conIva={conIva}
+              />
+            ),
+          },
+          {
+            id: 'ranking_marcas',
+            label: 'Ranking de marcas',
+            // A `tplink.solo` user only groups by tienda: no brand ranking for them.
+            node: tpSolo ? null : (
+              <RankingMarcas
+                params={filterParams}
+                canSeeMargin={margenCompleto}
+                ocultas={ocultas}
+                conSellOut={Boolean(canSeeMargin && shownBoard?.kpis?.sell_in_out)}
+                sinIva={sinIva}
+              />
+            ),
+          },
+          {
+            id: 'ventas_dia',
+            label: 'Ventas por día',
+            node:
+              board?.period?.date_from && shownBoard?.kpis?.gross?.series?.length ? (
+                <VentasPorDiaChart
+                  period={board?.period}
+                  kpis={shownBoard?.kpis}
+                  canal={canal}
+                  conIva={conIva}
+                  vendedor={vendedores.length === 1 ? vendedores[0] : null}
+                />
+              ) : null,
+          },
+          // The shipping types are ML's: none por fuera, the ML sales only on Todo.
+          {
+            id: 'envios',
+            label: 'Envíos',
+            node: esFuera ? null : <MetricasEnviosPanel params={filterParams} note={esMl ? null : '· solo ventas ML'} />,
+          },
+          { id: 'ads', label: 'Publicidad', node: adsOn && ads && kpiVisibleFigura('ads') ? <AdsKpiBlock ads={ads} /> : null },
+          { id: 'tabla', label: 'Tablero', node: tablaPanel },
+          {
+            id: 'sin_atribuir',
+            label: 'Publicidad sin atribuir',
+            node: adsOn && ads?.unattributed ? <AdsUnattributedPanel unattributed={ads.unattributed} /> : null,
+          },
+          { id: 'auditoria_valor', label: 'Valor stock', node: canAudit ? <AuditoriaValorStock audit={auditoria} /> : null },
+          {
+            id: 'auditoria',
+            label: 'Auditoría de stock',
+            node: canAudit ? <AuditoriaTable audit={auditoria} /> : null,
+          },
+        ]}
+      />
       {subirPdfAbierto && (
         <SubirPdfModal isOpen onClose={() => setSubirPdfAbierto(false)} onCargado={() => cargar()} />
       )}

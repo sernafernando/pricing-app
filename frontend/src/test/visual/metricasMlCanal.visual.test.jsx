@@ -37,6 +37,15 @@ vi.mock('react-router-dom', async () => {
 });
 
 vi.mock('../../services/api', () => ({
+  // The audit's table imports these from Publicaciones ML's cells; never called here.
+  preciosAPI: {},
+  promocionesAPI: {},
+  offsetsGananciaAPI: {},
+  mlItemOverridesAPI: {},
+  productoBanlistAPI: {},
+  productosPropiosAPI: {},
+  // The stock audit's panels import it; this test denies their permission (MetricasML.auditoria.test.jsx has them).
+  publicacionesMlAPI: { stockAudit: vi.fn(), items: vi.fn() },
   default: {
     get: vi.fn(),
     post: vi.fn(),
@@ -53,7 +62,7 @@ vi.mock('../../services/api', () => ({
 }));
 
 vi.mock('../../contexts/PermisosContext', () => ({
-  usePermisos: () => ({ permisos: [], tienePermiso: () => true, cargandoPermisos: false }),
+  usePermisos: () => ({ permisos: [], tienePermiso: (code) => code !== 'ml_publicaciones.ver_auditoria_stock', cargandoPermisos: false }),
   PermisosProvider: ({ children }) => children,
 }));
 

@@ -1,5 +1,12 @@
 import { describe, it, expect } from 'vitest';
-import { defaultSortFor, defaultView, readMetricasUrl, sortOnGroupChange, writeMetricasUrl } from './metricasMlUrl';
+import {
+  defaultSortFor,
+  defaultView,
+  normalizeMetricasPresetParams,
+  readMetricasUrl,
+  sortOnGroupChange,
+  writeMetricasUrl,
+} from './metricasMlUrl';
 
 const TODAY = new Date(2026, 9, 27);
 const SORT_KEYS = new Set(['gross', 'units_30d', 'title']);
@@ -111,6 +118,29 @@ describe('metricasMlUrl', () => {
       expect(sortOnGroupChange(units, 'product', 'publication')).toEqual(units);
       expect(sortOnGroupChange({ key: 'listing_kind', desc: true }, 'publication', 'product')).toEqual({ key: 'listing_kind', desc: true });
       expect(sortOnGroupChange({ key: 'listing_kind', desc: true }, 'publication', 'group')).toEqual(GROSS);
+    });
+  });
+});
+
+describe('"Ocultar sin stock" in the URL and the presets (metricas-auditoria S6)', () => {
+  const read = (query) => readMetricasUrl(new URLSearchParams(query), { sortKeys: SORT_KEYS, today: TODAY });
+
+  it('is off by default and leaves the URL clean', () => {
+    expect(read('').ocultarSinStock).toBe(false);
+    expect(writeMetricasUrl(defaultView(), new URLSearchParams()).has('sin_stock')).toBe(false);
+  });
+
+  it('on, it travels as sin_stock=ocultar and reads back on', () => {
+    const params = writeMetricasUrl({ ...defaultView(), ocultarSinStock: true }, new URLSearchParams());
+    expect(params.get('sin_stock')).toBe('ocultar');
+    expect(read(params.toString()).ocultarSinStock).toBe(true);
+    expect(read('sin_stock=quizas').ocultarSinStock).toBe(false);
+  });
+
+  it('a preset keeps it like the other filters', () => {
+    expect(normalizeMetricasPresetParams(new URLSearchParams('sin_stock=ocultar&marcas=EPSON'))).toEqual({
+      sin_stock: 'ocultar',
+      marcas: 'EPSON',
     });
   });
 });

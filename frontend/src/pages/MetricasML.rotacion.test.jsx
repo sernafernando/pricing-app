@@ -14,8 +14,9 @@ import { seedTiendasOficiales, resetTiendasOficiales } from '../test/tiendasOfic
 
 // Every permission, unless a test takes one away.
 const permisos = { sin: new Set() };
+// Without the stock audit: its panels have their own tests (MetricasML.auditoria.test.jsx).
 vi.mock('../contexts/PermisosContext', () => ({
-  usePermisos: () => ({ permisos: [], tienePermiso: (p) => !permisos.sin.has(p), cargandoPermisos: false }),
+  usePermisos: () => ({ permisos: [], tienePermiso: (p) => p !== 'ml_publicaciones.ver_auditoria_stock' && !permisos.sin.has(p), cargandoPermisos: false }),
   PermisosProvider: ({ children }) => children,
 }));
 

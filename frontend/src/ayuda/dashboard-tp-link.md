@@ -16,6 +16,8 @@ La barra de filtros permite elegir rango de fechas (filtros rápidos), categorí
 
 En **Detalle de Operaciones** se listan las operaciones con búsqueda y paginación.
 
+Arriba de todo, siempre a la vista, está la barra del rango de fechas y, en **Detalle de Operaciones**, la búsqueda, resaltada en azul. Lo demás va en **paneles** (**Filtros**, **Resumen**, **Métricas**, **Ventas por día**, **Gráficos**, los tops de productos, y los de las otras pestañas): cada uno tiene **↑** y **↓** para subirlo o bajarlo, **Ocultar** para plegarlo y **✕ Quitar** para sacarlo. El botón **Paneles**, junto al título, los lista: el tilde muestra o quita cada uno, arrastrándolos se ordenan y **Restablecer** vuelve a como venían. Cómo los dejás queda guardado para tu usuario, también en otra computadora. Ocultar o quitar un panel no cambia ningún número.
+
 En **Stock** se muestra el stock de TP-Link.
 
 Si no tenés permiso para ver la ganancia, las tarjetas y columnas de ganancia y markup no se muestran.

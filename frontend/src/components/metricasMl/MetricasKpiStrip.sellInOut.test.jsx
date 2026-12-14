@@ -20,12 +20,26 @@ const cardOf = (label) => screen.getAllByText(label, { selector: 'span' })[0].cl
 const strip = (kpis, canSeeMargin = true) => render(<MetricasKpiStrip kpis={kpis} canSeeMargin={canSeeMargin} groupBy="product" />);
 
 describe('MetricasKpiStrip with sell out c/ SO', () => {
-  it('shows Total Gauss and markup c/ SO under the figures without them', () => {
+  // metricas-auditoria S9 (owner: "que el número que se vea sea primero el con sell out y en chico esté el sin sell
+  // out, al revés de ahora"): the big figure adds the sell out, the one without it goes small underneath.
+  it('shows Total Gauss and markup c/ SO big, and the figures without them small underneath', () => {
     strip({ ...OFF, sell_in_out: SELL });
 
-    expect(within(cardOf('Total Gauss')).getByText('$ 14.120.900,10')).toBeInTheDocument();
-    expect(within(cardOf('Total Gauss')).getByTestId('kpi-sell-in-out')).toHaveTextContent('C/ SO: $ 14.150.900,10');
-    expect(within(cardOf('Markup promedio')).getByTestId('kpi-sell-in-out')).toHaveTextContent('C/ SO: 31,4%');
+    const tg = within(cardOf('Total Gauss'));
+    expect(tg.getByText('$ 14.150.900,10')).toHaveAttribute('data-kpi-value');
+    expect(tg.getByTestId('kpi-con-sell-out')).toHaveTextContent('c/ SO');
+    expect(tg.getByTestId('kpi-sin-sell-out')).toHaveTextContent('Sin SO: $ 14.120.900,10');
+    const markup = within(cardOf('Markup promedio'));
+    expect(markup.getByText('31,4%')).toHaveAttribute('data-kpi-value');
+    expect(markup.getByTestId('kpi-sin-sell-out')).toHaveTextContent(/^Sin SO: /);
+  });
+
+  it('without a sell out keeps the figure of always, big and alone', () => {
+    strip({ ...OFF, sell_in_out: EMPTY });
+
+    expect(within(cardOf('Total Gauss')).getByText('$ 14.120.900,10')).toHaveAttribute('data-kpi-value');
+    expect(screen.queryByTestId('kpi-sin-sell-out')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('kpi-con-sell-out')).not.toBeInTheDocument();
   });
 
   it('warns how many sales still have a sell out without its rate', () => {
@@ -40,16 +54,16 @@ describe('MetricasKpiStrip with sell out c/ SO', () => {
     const card = within(cardOf('Total Gauss'));
     const pending = card.getByTitle('12 ventas con sell out en dólares sin tipo de cambio: no se suman');
     const estimated = card.getByTitle('3 ventas con tipo de cambio estimado');
-    const amount = card.getByTestId('kpi-sell-in-out').querySelector('strong');
+    const amount = card.getByText('$ 14.150.900,10');
     expect(pending.parentElement).toBe(estimated.parentElement);
     expect(estimated.parentElement).not.toBe(amount.parentElement);
     expect(estimated.parentElement.className).toMatch(/sellFlags/);
   });
 
-  it('with no flags, the Total Gauss line holds only the amount (no empty flags block)', () => {
+  it('with no flags, the c/ SO mark holds only its tag', () => {
     strip({ ...OFF, sell_in_out: SELL });
 
-    expect(within(cardOf('Total Gauss')).getByTestId('kpi-sell-in-out').querySelector('[class*="sellFlags"]')).toBeNull();
+    expect(within(cardOf('Total Gauss')).getByTestId('kpi-con-sell-out')).toHaveTextContent(/^c\/ SO$/);
   });
 
   it('flags how many sales add a sell out on an estimated rate, like the rows do (audit A5)', () => {
@@ -77,7 +91,7 @@ describe('MetricasKpiStrip with sell out c/ SO', () => {
   it('shows nothing of it when no sale in the period has a sell out', () => {
     strip({ ...OFF, sell_in_out: EMPTY });
 
-    expect(screen.queryByTestId('kpi-sell-in-out')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('kpi-sin-sell-out')).not.toBeInTheDocument();
   });
 
   it('shows the sell out and the cost in their own card, with no sell in nor cost with sell in', () => {
@@ -112,6 +126,6 @@ describe('MetricasKpiStrip with sell out c/ SO', () => {
   it('shows nothing of it without the figures', () => {
     strip({ ...OFF, sell_in_out: null });
 
-    expect(screen.queryByTestId('kpi-sell-in-out')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('kpi-sin-sell-out')).not.toBeInTheDocument();
   });
 });

@@ -1,22 +1,23 @@
 /**
- * The Auditoría de stock view (auditoria-stock S3-S8, S10, L6): its gate, what it asks `/view/stock-audit` and
- * `/view/items` for, and what it draws. Layout is the visual suite's job (`auditoriaStock.visual.test.jsx`).
+ * The Auditoría of Métricas ML (metricas-auditoria S4, S5), ported from Publicaciones ML's "Auditoría de stock" view:
+ * what `useMetricasAuditoria` asks `/view/stock-audit` and `/view/items` for, and what `AuditoriaValorStock` and
+ * `AuditoriaTable` draw. The level, drill and sort are the hook's own state, driven here through the UI ("Ver por",
+ * a drill, a header) instead of the URL. Layout is the visual suite's job.
  */
-import { describe, it, expect, vi, beforeEach, afterAll } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { renderWithRouter } from '../test/renderWithRouter';
-import PublicacionesML from './PublicacionesML';
-import { publicacionesMlAPI } from '../services/api';
-import { exportPublicacionesCsv } from '../utils/publicacionesMlExport';
-import { exportAuditoriaStockExcel } from '../components/publicacionesMl/auditoria/exportStockAudit';
-import { seedTiendasOficiales, resetTiendasOficiales } from '../test/tiendasOficialesFixtures';
-import { FACETS, ITEMS_RESPONSE, KPIS_RESPONSE } from '../test/visual/publicacionesMlFixtures';
-import { AUDIT_NOTEBOOK_ITEMS, AUDIT_ORPHAN, stockAuditLevelResponse, stockAuditResponse } from '../test/visual/stockAuditFixtures';
-import { mlPublicationsPresetsAPI } from '../services/mlPublicationsPresets';
+import { renderWithRouter } from '../../../test/renderWithRouter';
+import { publicacionesMlAPI } from '../../../services/api';
+import { mlPublicationsPresetsAPI } from '../../../services/mlPublicationsPresets';
+import { exportAuditoriaStockExcel } from './exportStockAudit';
+import useMetricasAuditoria from './useMetricasAuditoria';
+import AuditoriaValorStock from './AuditoriaValorStock';
+import AuditoriaTable from './AuditoriaTable';
+import { AUDIT_NOTEBOOK_ITEMS, AUDIT_ORPHAN, stockAuditLevelResponse, stockAuditResponse } from '../../../test/visual/stockAuditFixtures';
 
 // The columns are the user's saved layout of the view (pubml-columnas-presets S2): the server is mocked here.
-vi.mock('../services/mlPublicationsPresets', () => ({
+vi.mock('../../../services/mlPublicationsPresets', () => ({
   mlPublicationsPresetsAPI: {
     getLayout: vi.fn(),
     saveLayout: vi.fn(),
@@ -40,149 +41,27 @@ vi.mock('@dnd-kit/core', async (importOriginal) => {
   };
 });
 
-vi.mock('../services/api', () => ({
+vi.mock('../../../services/api', () => ({
   default: {
     get: vi.fn(() => Promise.resolve({ data: [] })),
     post: vi.fn(() => Promise.resolve({ data: {} })),
-    patch: vi.fn(() => Promise.resolve({ data: {} })),
     interceptors: { request: { use: vi.fn() }, response: { use: vi.fn() } },
   },
-  productosPropiosAPI: { get: vi.fn(() => new Promise(() => {})), save: vi.fn() },
-  // The publication panel opens on Promos (owner, 2026-11-02): its promotions never answer here, these tests are
-  // about the panel's opening and closing.
-  promocionesAPI: {
-    getPromocionesItem: vi.fn(() => new Promise(() => {})),
-    refreshItemPromociones: vi.fn(() => new Promise(() => {})),
-    getCompetenciaCatalogo: vi.fn(() => new Promise(() => {})),
-  },
-  // `/view/facets` (pubml-lentitud T2) answers the facets the current `items` mock carries, without counting as an
-  // `items` call: the counts of the screen are those `/items?facets=true` answered before the split.
-  publicacionesMlAPI: ((api) =>
-    Object.assign(api, {
-      facets: vi.fn((params, config) =>
-        Promise.resolve(api.items.getMockImplementation()?.({ ...params, facets: true }, config)).then((r) => ({ data: r?.data?.facets ?? null })),
-      ),
-    }))({ stockAudit: vi.fn(), items: vi.fn(), products: vi.fn(), variations: vi.fn(), groups: vi.fn(), detail: vi.fn(), enqueue: vi.fn(), kpis: vi.fn(), productIds: vi.fn(), stats: vi.fn(), statusItemIds: vi.fn(), statusItemIdsChecked: vi.fn(), statusBulk: vi.fn(), paintColors: vi.fn() }),
-  productosAPI: {
-    // The product panel's publication tree (Productos' `ProductoMLAsPanel`): the product's publication.
-    getProductoTree: vi.fn(() =>
-      Promise.resolve({
-        data: {
-          item_id: 4101,
-          tree: { level: 0, kind: 'producto', label: 'Router Archer AX55', children: [{ level: 1, kind: 'publicacion', mla: 'MLA1100000001', label: 'Router Archer AX55', children: [] }] },
-        },
-      }),
-    ),
-    marcas: vi.fn(() => Promise.resolve({ data: { marcas: ['TP,LINK', 'EPSON'] } })),
-    categorias: vi.fn(() => Promise.resolve({ data: { categorias: ['REDES'] } })),
-    subcategorias: vi.fn(() => Promise.resolve({ data: { categorias: [] } })),
-    pms: vi.fn(() => Promise.resolve({ data: [{ id: 7, nombre: 'Ana' }] })),
-    // The product panel's last purchases: no purchase, these tests are about the panel's opening and closing.
-    detalle: vi.fn(() => Promise.resolve({ data: { producto: {}, pricing: {}, ultimas_compras: [] } })),
-    listar: vi.fn(() => Promise.resolve({ data: { productos: [], total: 0 } })),
-  },
-  equiposAPI: {
-    listar: vi.fn(() =>
-      Promise.resolve({ data: [{ id: 1, nombre: 'U', es_global: true }, { id: 12, nombre: 'Ventas', es_global: false }] }),
-    ),
-    misPreferencias: vi.fn(),
-  },
-  preciosAPI: {
-    calcularMarkup: vi.fn(() => Promise.resolve({ data: { markup: 10 } })),
-    setRapido: vi.fn(() => Promise.resolve({ data: {} })),
-    setCuota: vi.fn(() => Promise.resolve({ data: {} })),
-    setRebate: vi.fn(() => Promise.resolve({ data: {} })),
-    setWebTransferencia: vi.fn(() => Promise.resolve({ data: {} })),
-    setOutOfCards: vi.fn(() => Promise.resolve({ data: {} })),
-    tipoCambioActual: vi.fn(() => Promise.resolve({ data: { venta: 1000 } })),
-    // The panel's Precios tab (`ProductPrices`) reads the product on its own.
-    obtenerProducto: vi.fn(() => Promise.resolve({ data: { item_id: 4101, codigo: 'ARCHER-AX55', descripcion: 'Router Archer AX55' } })),
-  },
-  // No current offset unless a test says so: Productos' "markup con offsets" stays out of the cells.
-  offsetsGananciaAPI: { vigentes: vi.fn(() => Promise.resolve({ data: [] })), grupoFiltros: vi.fn(() => Promise.resolve({ data: [] })) },
+  publicacionesMlAPI: { stockAudit: vi.fn(), items: vi.fn() },
   registerAuthFailureHandler: vi.fn(),
 }));
 
-// jsdom lays nothing out: a test that needs the end of a long list in view says so (`virtualView.all`), and the
-// virtualizer then shows every row; otherwise it is the real one.
-const virtualView = vi.hoisted(() => ({ all: false }));
-vi.mock('@tanstack/react-virtual', async (importOriginal) => {
-  const actual = await importOriginal();
-  return {
-    ...actual,
-    useVirtualizer: (options) => {
-      const real = actual.useVirtualizer(options);
-      if (!virtualView.all) return real;
-      const items = Array.from({ length: options.count }, (_, index) => ({
-        index,
-        key: options.getItemKey(index),
-        start: index * 56,
-        end: (index + 1) * 56,
-      }));
-      return Object.assign(Object.create(real), {
-        getVirtualItems: () => items,
-        getTotalSize: () => options.count * 56,
-        measureElement: () => {},
-      });
-    },
-  };
-});
+vi.mock('./exportStockAudit', () => ({ exportAuditoriaStockExcel: vi.fn() }));
 
-// Team management has its own tests; here only that the page opens it and reloads its teams after.
-vi.mock('../components/EquiposModal', () => ({
-  default: ({ isOpen, onClose }) =>
-    isOpen ? (
-      <div role="dialog" aria-label="Gestión de equipos">
-        <button type="button" onClick={onClose}>
-          Cerrar equipos
-        </button>
-      </div>
-    ) : null,
-}));
-
-// The color events (`producto_color:changed`, and a publication's own `publicacion_color:changed`) are pushed by
-// each test through the captured listeners.
-const sse = { listener: null, own: null };
-vi.mock('../hooks/useSSEChannel', () => ({
-  useSSEChannel: (channel, callback) => {
-    if (channel === 'producto_color:changed') sse.listener = callback;
-    if (channel === 'publicacion_color:changed') sse.own = callback;
-  },
-}));
-
-vi.mock('../utils/mlSidePanel', async (importOriginal) => ({
-  ...(await importOriginal()),
-  openInMlPanel: vi.fn(),
-}));
-
-vi.mock('../components/publicacionesMl/auditoria/exportStockAudit', () => ({ exportAuditoriaStockExcel: vi.fn() }));
-vi.mock('../utils/publicacionesMlExport', async (importOriginal) => ({
-  ...(await importOriginal()),
-  exportPublicacionesCsv: vi.fn(),
-  exportPublicacionesSheets: vi.fn(),
-}));
-vi.mock('../utils/googleSheetsExport', async (importOriginal) => ({
-  ...(await importOriginal()),
-  loadGoogleIdentity: vi.fn(() => Promise.resolve(true)),
-}));
-
-// Everything is allowed except the margin, which each test grants on purpose.
-let canSeeMargin = false;
+// Everything is allowed; the sales (`ml_metricas.ver`) and the margin (`ml_metricas.ver_ganancia`) per test.
+let canSeeMargin = true;
 let canSeeKpis = true;
-// Productos' prices (S11): `productos.ver` or a price-edit code (`canViewProductPrices`).
-let canSeePrices = true;
-// Writing them (S11c): the Productos and Tienda edit codes (`pricePermissions`).
-let canEditPrices = true;
-let denied = new Set();
-vi.mock('../contexts/PermisosContext', () => ({
+vi.mock('../../../contexts/PermisosContext', () => ({
   usePermisos: () => ({
     permisos: [],
     tienePermiso: (permiso) => {
-      if (denied.has(permiso)) return false;
       if (permiso === 'ml_metricas.ver_ganancia') return canSeeMargin;
       if (permiso === 'ml_metricas.ver') return canSeeKpis;
-      if (/^(productos\.(editar|toggle)|tienda\.editar)/.test(permiso)) return canSeePrices && canEditPrices;
-      if (permiso.startsWith('productos.') || permiso.startsWith('tienda.')) return canSeePrices;
       return true;
     },
     cargandoPermisos: false,
@@ -190,96 +69,93 @@ vi.mock('../contexts/PermisosContext', () => ({
   PermisosProvider: ({ children }) => children,
 }));
 
+const gated = (body) => ({ ...body, can_see_sales: canSeeKpis, can_see_margin: canSeeKpis && canSeeMargin });
+const NO_FILTERS = { marcas: [], categorias: [], subcategorias: [], pms: [] };
 
+// The hook's last answer, for what no control offers (a sort the user may not ask for, as a saved preset could).
+let current = null;
+
+function Harness(props) {
+  const audit = useMetricasAuditoria({
+    canal: 'ml',
+    searchQuery: '',
+    productFilters: NO_FILTERS,
+    ocultarSinStock: false,
+    enabled: true,
+    ...props,
+  });
+  current = audit;
+  return (
+    <>
+      <AuditoriaValorStock audit={audit} />
+      <AuditoriaTable audit={audit} />
+    </>
+  );
+}
+
+const LEVEL_LABELS = { marca: 'Marca', categoria: 'Categoría', producto: 'Producto' };
 const auditCalls = () => publicacionesMlAPI.stockAudit.mock.calls.map(([params]) => params);
 const table = () => screen.getByRole('table', { name: 'Auditoría de stock' });
-// The product-level tests ask `nivel=producto`; the view opens on Marca (auditoria-stock-niveles S1).
-const audit = async (entry = '/ml-publicaciones?vista=auditoria&nivel=producto') => {
-  renderWithRouter(<PublicacionesML />, { initialEntries: [entry] });
+const levels = () => within(screen.getByRole('group', { name: 'Ver por' }));
+const valorStock = () => within(screen.getByRole('region', { name: 'Valor stock' }));
+const headers = () => within(table()).getAllByRole('columnheader').map((th) => th.textContent);
+const rowOf = (name) => within(table()).getByText(name, { selector: 'span' }).closest('tr');
+const cell = (row, key) => row.querySelector(`td[data-column="${key}"]`);
+const savedAudit = () => mlPublicationsPresetsAPI.saveLayout.mock.calls.filter(([vista]) => vista === 'auditoria').at(-1)?.[1];
+
+// The product-level tests pick "Ver por: Producto"; the audit opens on Marca (auditoria-stock-niveles S1).
+const audit = async ({ nivel = 'producto', ...props } = {}) => {
+  renderWithRouter(<Harness {...props} />);
   await waitFor(() => expect(publicacionesMlAPI.stockAudit).toHaveBeenCalled());
   const shell = within(await screen.findByRole('table', { name: 'Auditoría de stock' }));
+  if (nivel !== 'marca') {
+    await userEvent.click(levels().getByRole('button', { name: LEVEL_LABELS[nivel] }));
+    await waitFor(() => expect(auditCalls().at(-1)).toMatchObject({ nivel }));
+  }
   await shell.findByText(/^(Notebook Demo|PC Demo)/, { selector: 'span' }).catch(() => null);
   return shell;
 };
-const headers = () => within(table()).getAllByRole('columnheader').map((th) => th.textContent);
+
+// The first ventas of a row: the brand/notebook's own, patched.
+const withVentas = (patch) => {
+  const body = stockAuditResponse();
+  const [first, ...rest] = body.rows;
+  publicacionesMlAPI.stockAudit.mockResolvedValue({ data: gated({ ...body, rows: [{ ...first, ventas: { ...first.ventas, ...patch } }, ...rest] }) });
+};
 
 beforeEach(() => {
   canSeeMargin = true;
   canSeeKpis = true;
-  canSeePrices = true;
-  canEditPrices = true;
-  denied = new Set();
+  current = null;
   localStorage.clear();
-  seedTiendasOficiales([{ store_id: 57997, nombre: 'Gauss', clave: null, orden: 0, activa: true }]);
   publicacionesMlAPI.items.mockReset();
   publicacionesMlAPI.items.mockImplementation((params) =>
-    Promise.resolve({ data: params?.item_ids ? AUDIT_NOTEBOOK_ITEMS : { ...ITEMS_RESPONSE, facets: FACETS } }),
+    Promise.resolve({ data: params?.item_ids ? AUDIT_NOTEBOOK_ITEMS : { items: [], total: 0 } }),
   );
   publicacionesMlAPI.stockAudit.mockReset();
-  publicacionesMlAPI.stockAudit.mockResolvedValue({ data: stockAuditResponse() });
-  publicacionesMlAPI.kpis.mockReset();
-  publicacionesMlAPI.kpis.mockResolvedValue({ data: KPIS_RESPONSE });
-  publicacionesMlAPI.stats.mockReset();
-  publicacionesMlAPI.stats.mockResolvedValue({ data: { stats: {}, can_see_margin: true } });
-  publicacionesMlAPI.productIds.mockReset();
-  publicacionesMlAPI.productIds.mockResolvedValue({ data: { item_ids: [], count: 0, sin_producto: 0 } });
-  publicacionesMlAPI.groups.mockReset();
-  publicacionesMlAPI.groups.mockResolvedValue({ data: { nodes: [], total: 0 } });
+  // The backend's own word on what the caller sees, as `_read_stock_audit` answers it on canal=ml.
+  publicacionesMlAPI.stockAudit.mockImplementation(() => Promise.resolve({ data: gated(stockAuditResponse()) }));
   Object.values(mlPublicationsPresetsAPI).forEach((fn) => fn.mockReset());
   mlPublicationsPresetsAPI.getLayout.mockResolvedValue({ columns: null, preset_activo_id: null });
   mlPublicationsPresetsAPI.saveLayout.mockImplementation((vista, body) => Promise.resolve(body));
   mlPublicationsPresetsAPI.list.mockResolvedValue([]);
 });
 
-const savedAudit = () => mlPublicationsPresetsAPI.saveLayout.mock.calls.filter(([vista]) => vista === 'auditoria').at(-1)?.[1];
-
-afterAll(resetTiendasOficiales);
-
-describe('S8: the gate', () => {
-  it('offers "Auditoría de stock" last among the views with ml_publicaciones.ver_auditoria_stock', async () => {
-    renderWithRouter(<PublicacionesML />, { initialEntries: ['/ml-publicaciones'] });
-    await screen.findByText('MLA1100000001');
-    const views = within(screen.getByRole('group', { name: 'Vista' })).getAllByRole('button');
-    expect(views.map((b) => b.textContent)).toEqual(['Producto', 'Publicaciones', 'Precios', 'Agrupado', 'Auditoría de stock']);
-    expect(publicacionesMlAPI.stockAudit).not.toHaveBeenCalled();
+describe('S3-S7: the audit', () => {
+  it('asks the audit for the page by Valor total, biggest first, with the page filters', async () => {
+    await audit({ searchQuery: 'notebook', productFilters: { ...NO_FILTERS, marcas: ['DEMO'] } });
+    expect(auditCalls().at(-1)).toEqual({ q: 'notebook', marcas: 'DEMO', nivel: 'producto', orden: 'valor_total', dir: 'desc', limit: 50, offset: 0 });
   });
 
-  it('without it: no option, and a link to the view opens the publication list without asking the audit', async () => {
-    denied = new Set(['ml_publicaciones.ver_auditoria_stock']);
-    renderWithRouter(<PublicacionesML />, { initialEntries: ['/ml-publicaciones?vista=auditoria'] });
-    await screen.findByText('MLA1100000001');
-    expect(screen.queryByRole('button', { name: 'Auditoría de stock' })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Publicaciones', pressed: true })).toBeInTheDocument();
-    expect(screen.queryByRole('table', { name: 'Auditoría de stock' })).not.toBeInTheDocument();
-    expect(publicacionesMlAPI.stockAudit).not.toHaveBeenCalled();
-  });
-
-  it('the other views still render with it', async () => {
-    publicacionesMlAPI.products.mockResolvedValue({ data: { rows: [], total: 0, limit: 50, offset: 0 } });
-    renderWithRouter(<PublicacionesML />, { initialEntries: ['/ml-publicaciones?vista=precios'] });
-    expect(await screen.findByText('MLA1100000001')).toBeInTheDocument();
-    expect(publicacionesMlAPI.stockAudit).not.toHaveBeenCalled();
-  });
-});
-
-describe('S3-S7: the view', () => {
-  it('asks the audit for the page by Valor total, biggest first, with the list filters', async () => {
-    await audit('/ml-publicaciones?vista=auditoria&nivel=producto&q=notebook&promo_aplicada=con');
-    expect(auditCalls().at(-1)).toEqual({ q: 'notebook', promo_aplicada: 'con', nivel: 'producto', orden: 'valor_total', dir: 'desc', limit: 50, offset: 0 });
-  });
-
-  it('draws one row per base product, its rate line and its KPIs, not the publication KPIs', async () => {
+  it('draws one row per base product, the rate line and the one Valor stock card', async () => {
     const t = await audit();
     expect(t.getByText('Notebook Demo 14 i5 8GB 512GB')).toBeInTheDocument();
     expect(t.getByText('Cartucho Demo 01 negro')).toBeInTheDocument();
-    expect(t.getByText('Con stock sin publicación activa')).toBeInTheDocument();
     expect(screen.getByText('$ 1.450,00')).toBeInTheDocument();
     expect(screen.getByText('Valor a costo SI sin IVA')).toBeInTheDocument();
-    const kpis = within(screen.getByRole('region', { name: 'Indicadores de la auditoría de stock' }));
-    expect(kpis.getByText('USD 24.247')).toBeInTheDocument();
-    expect(kpis.getByText('Con promo aplicada')).toBeInTheDocument();
+    expect(valorStock().getByText('USD 24.247')).toBeInTheDocument();
+    expect(valorStock().queryByText('Con stock sin publicación activa')).not.toBeInTheDocument();
     expect(screen.getByText(/de 3 productos/)).toBeInTheDocument();
-    expect(publicacionesMlAPI.kpis).not.toHaveBeenCalled();
   });
 
   it('notes where the base row Full stock comes from: "de variantes", "del pack x2" (never under the sales)', async () => {
@@ -326,12 +202,14 @@ describe('S3-S7: the view', () => {
 
   it('a sales sort without ml_metricas.ver falls back to Valor total (no 403)', async () => {
     canSeeKpis = false;
-    await audit('/ml-publicaciones?vista=auditoria&nivel=producto&orden=unidades_30d');
+    await audit();
+    act(() => current.setSortTo({ key: 'unidades_30d', dir: 'desc' }));
     expect(auditCalls().at(-1)).toMatchObject({ orden: 'valor_total', dir: 'desc' });
+    expect(auditCalls().some((params) => params.orden === 'unidades_30d')).toBe(false);
   });
 });
 
-describe('L6: hideable columns and KPI cards, remembered', () => {
+describe('L6: hideable columns, remembered', () => {
   it('hiding a column in the picker drops it and remembers it, on the server (pubml-columnas-presets S2)', async () => {
     const user = userEvent.setup();
     await audit();
@@ -356,17 +234,6 @@ describe('L6: hideable columns and KPI cards, remembered', () => {
       timeout: 2000,
     });
   });
-
-  it('hiding a KPI card drops it and remembers it', async () => {
-    const user = userEvent.setup();
-    await audit();
-    const kpis = () => within(screen.getByRole('region', { name: 'Indicadores de la auditoría de stock' }));
-    expect(kpis().getByText('Valor stock ERP')).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: /Indicadores/ }));
-    await user.click(screen.getByRole('checkbox', { name: 'Valor stock ERP' }));
-    await waitFor(() => expect(kpis().queryByText('Valor stock ERP')).not.toBeInTheDocument());
-    expect(localStorage.getItem('publicaciones-ml.auditoria.kpis-ocultos')).toContain('valor_erp');
-  });
 });
 
 describe('L9: stock without cost', () => {
@@ -385,59 +252,41 @@ describe('L9: stock without cost', () => {
     const body = stockAuditResponse([noCost]);
     return { ...body, kpis: { ...body.kpis, productos_sin_costo: count } };
   };
-  const kpis = () => within(screen.getByRole('region', { name: 'Indicadores de la auditoría de stock' }));
 
   it('its value cells read "—", never 0', async () => {
     publicacionesMlAPI.stockAudit.mockResolvedValue({ data: withNoCost(1) });
     const t = await audit();
     const row = t.getByText('Mochila Demo sin costo').closest('tr');
-    const cells = (key) => row.querySelector(`td[data-column="${key}"]`).textContent;
-    for (const key of ['valor_erp', 'valor_full', 'valor_total']) expect(cells(key)).toBe('—');
+    for (const key of ['valor_erp', 'valor_full', 'valor_total']) expect(cell(row, key).textContent).toBe('—');
     expect(row.textContent).not.toMatch(/\$ 0\b/);
   });
 
   it.each([
     [1, '1 producto sin costo'],
     [3, '3 productos sin costo'],
-  ])('with %i the value KPIs say "%s"', async (count, note) => {
+  ])('with %i the Valor stock card says "%s"', async (count, note) => {
     publicacionesMlAPI.stockAudit.mockResolvedValue({ data: withNoCost(count) });
     await audit();
-    expect(kpis().getByText(new RegExp(`^${note}`))).toBeInTheDocument();
+    expect(valorStock().getByText(new RegExp(`^${note}`))).toBeInTheDocument();
   });
 
   it('with none there is no note', async () => {
     await audit();
-    expect(kpis().queryByText(/sin costo/)).not.toBeInTheDocument();
+    expect(valorStock().queryByText(/sin costo/)).not.toBeInTheDocument();
   });
 
-  it('a value the BNA rate cannot reach reads "—" in its KPI', async () => {
+  it('a value the BNA rate cannot reach reads "—" in the card', async () => {
     const body = stockAuditResponse();
     publicacionesMlAPI.stockAudit.mockResolvedValue({
       data: { ...body, tipo_cambio: null, kpis: { ...body.kpis, total: { unidades: 184, usd: 24246.9, ars: null } } },
     });
     await audit();
-    const total = kpis().getByText('Valor stock total').closest('div');
+    const total = valorStock().getByText('Valor stock total').closest('div');
     expect(within(total).getByText('—')).toBeInTheDocument();
   });
 });
 
-describe('L8: the promo KPIs without the promotions database', () => {
-  it('read "—", never 0', async () => {
-    const body = stockAuditResponse();
-    publicacionesMlAPI.stockAudit.mockResolvedValue({
-      data: { ...body, kpis: { ...body.kpis, productos_con_promo_aplicada: null, productos_sin_promo_aplicada: null } },
-    });
-    await audit();
-    const card = within(screen.getByRole('region', { name: 'Indicadores de la auditoría de stock' }))
-      .getByText('Productos con stock')
-      .closest('div');
-    expect(within(card).getAllByText('—')).toHaveLength(2);
-  });
-});
-
 describe('promos-fila S2: the Promos aplicadas column', () => {
-  const rowOf = (name) => within(table()).getByText(name, { selector: 'span' }).closest('tr');
-
   it('shows a green tag with the publications with an applied promo and a red one with those without', async () => {
     await audit();
     expect(headers().some((text) => text.includes('Promos'))).toBe(true);
@@ -494,16 +343,16 @@ describe('L7: Exportar a Excel', () => {
   beforeEach(() => {
     exportAuditoriaStockExcel.mockReset();
     exportAuditoriaStockExcel.mockResolvedValue(undefined);
-    exportPublicacionesCsv.mockReset();
   });
 
-  it('downloads every row of the audit with its filters and sort, not the page', async () => {
+  it('downloads every row of the audit with its filters, level and sort, not the page', async () => {
     const user = userEvent.setup();
-    await audit('/ml-publicaciones?vista=auditoria&nivel=producto&q=notebook&orden=unidades_erp&pagina=2');
+    await audit({ searchQuery: 'notebook' });
+    await user.click(within(table()).getAllByRole('button', { name: /^ERP/ })[0]);
+    await waitFor(() => expect(auditCalls().at(-1)).toMatchObject({ orden: 'unidades_erp' }));
     await user.click(screen.getByRole('button', { name: 'Exportar Excel' }));
     await waitFor(() => expect(exportAuditoriaStockExcel).toHaveBeenCalledTimes(1));
     expect(exportAuditoriaStockExcel).toHaveBeenCalledWith({ q: 'notebook', nivel: 'producto', orden: 'unidades_erp', dir: 'desc' });
-    expect(exportPublicacionesCsv).not.toHaveBeenCalled();
   });
 
   it("shows the backend's refusal", async () => {
@@ -513,34 +362,25 @@ describe('L7: Exportar a Excel', () => {
     await user.click(screen.getByRole('button', { name: 'Exportar Excel' }));
     expect(await screen.findByText('La consulta tardó demasiado: acotá los filtros o reintentá.')).toBeInTheDocument();
   });
-
-  it('keeps Acciones masivas and Pausar / activar hidden in this view', async () => {
-    await audit();
-    expect(screen.queryByRole('button', { name: /Acciones masivas/ })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /Pausar \/ activar/ })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /Exportar a Sheets/ })).not.toBeInTheDocument();
-  });
 });
 
-describe('rotacion S2: the Rotación columns', () => {
-  const rowOf = (name) => within(table()).getByText(name, { selector: 'span' }).closest('tr');
-
-  it('groups Última venta, Ageing, Cobertura and Rotación under "Rotación"', async () => {
+describe('rotacion S2: Última venta, Ageing and Cobertura (S5: no Rotación (veces))', () => {
+  it('groups Última venta, Ageing and Cobertura under "Rotación", without "Veces"', async () => {
     await audit();
     const all = headers();
-    for (const name of ['Rotación', 'Última venta', 'Ageing', 'Cobertura', 'Veces']) {
+    for (const name of ['Rotación', 'Última venta', 'Ageing', 'Cobertura']) {
       expect(all.some((text) => text.includes(name))).toBe(true);
     }
+    expect(all.some((text) => text.includes('Veces'))).toBe(false);
   });
 
-  it("shows each product's last sale, its ageing, its days of coverage and its rotation", async () => {
+  it("shows each product's last sale, its ageing and its days of coverage", async () => {
     await audit();
     const notebook = within(rowOf('Notebook Demo 14 i5 8GB 512GB'));
     expect(notebook.getByText(/^16\/11/)).toBeInTheDocument();
     expect(notebook.getByText('2 d')).toBeInTheDocument();
-    // its own numbers: 50 in stock, 24 sold in 30 days, 50 on average -> 62,5 days and 0,48 times
+    // its own numbers: 50 in stock, 24 sold in 30 days -> 62,5 days
     expect(notebook.getByLabelText('Días de cobertura')).toHaveTextContent('63 d');
-    expect(notebook.getByLabelText('Rotación (veces)')).toHaveTextContent('0,48×/30d');
   });
 
   it("every figure of the group says it is the whole product's, without filters (L2)", async () => {
@@ -550,44 +390,20 @@ describe('rotacion S2: the Rotación columns', () => {
     expect(notebook.getByText(/^16\/11/).closest('[title]')).toHaveAttribute('title', expect.stringMatching(whole));
     expect(notebook.getByText('2 d')).toHaveAttribute('title', expect.stringMatching(whole));
     expect(notebook.getByLabelText('Días de cobertura')).toHaveAttribute('title', expect.stringMatching(whole));
-    expect(notebook.getByLabelText('Rotación (veces)')).toHaveAttribute('title', expect.stringMatching(whole));
   });
 
-  it('stock without sales lasts forever: ∞, and no last sale nor ageing', async () => {
+  it('stock without sales lasts forever: ∞', async () => {
     await audit();
-    const pc = within(rowOf(AUDIT_ORPHAN.descripcion));
-    const coverage = pc.getByLabelText('Días de cobertura');
+    const coverage = within(rowOf(AUDIT_ORPHAN.descripcion)).getByLabelText('Días de cobertura');
     expect(coverage).toHaveTextContent('∞');
     expect(coverage).toHaveAttribute('title', '4 en stock y ninguna venta en 30 días: no se agota al ritmo actual, del producto completo, sin filtros');
-    expect(pc.getByLabelText('Rotación (veces)')).toHaveTextContent('0,00×/30d');
   });
 
-  it("the rotation says over how many days its average stock is, and marks the current stock's stand-in", async () => {
-    const body = stockAuditResponse();
-    const [notebook, ...rest] = body.rows;
-    const approximate = { ...notebook, ventas: { ...notebook.ventas, stock_promedio_dias: 0, stock_promedio: 50 } };
-    publicacionesMlAPI.stockAudit.mockResolvedValue({ data: { ...body, rows: [approximate, ...rest] } });
-    await audit();
-    const cartridge = within(rowOf('Cartucho Demo 01 negro')).getByLabelText('Rotación (veces)');
-    expect(cartridge).toHaveAttribute(
-      'title',
-      'Veces que se vendió el stock en 30 días: 43 vendidas ÷ 131,6 de stock promedio (12 días) = 0,33, del producto completo, sin filtros',
-    );
-    const first = within(rowOf('Notebook Demo 14 i5 8GB 512GB')).getByLabelText('Rotación (veces)');
-    expect(first).toHaveTextContent('≈ 0,48×/30d');
-    expect(first).toHaveAttribute(
-      'title',
-      'Veces que se vendió el stock en 30 días: 24 vendidas ÷ 50 de stock actual (aproximado: todavía no hay fotos diarias del stock) = 0,48, del producto completo, sin filtros',
-    );
-  });
-
-  it('a variant shows its own figures', async () => {
+  it('a variant shows its own coverage', async () => {
     const user = userEvent.setup();
     const t = await audit();
     await user.click(t.getByRole('button', { name: 'Abrir Notebook Demo 14 i5 8GB 512GB' }));
-    const variant = within(rowOf('Notebook Demo 14 i5 16GB 512GB'));
-    expect(variant.getByLabelText('Días de cobertura')).toHaveTextContent('45');
-    expect(variant.getByLabelText('Rotación (veces)')).toHaveTextContent('0,67');
+    expect(within(rowOf('Notebook Demo 14 i5 16GB 512GB')).getByLabelText('Días de cobertura')).toHaveTextContent('45');
   });
 
   it('a publication shows its own last sale and ageing', async () => {
@@ -600,7 +416,6 @@ describe('rotacion S2: the Rotación columns', () => {
 
   it.each([
     ['Cobertura', 'cobertura', 'desc'],
-    ['Veces', 'rotacion', 'asc'],
     ['Ageing', 'ageing', 'desc'],
     ['Última venta', 'ultima_venta', 'asc'],
   ])('the %s header sorts the audit by %s, the worst first', async (header, orden, dir) => {
@@ -623,22 +438,17 @@ describe('rotacion S2: the Rotación columns', () => {
     await user.click(screen.getByRole('checkbox', { name: 'Días de cobertura' }));
     await waitFor(() => expect(headers().some((text) => text.includes('Cobertura'))).toBe(false));
     await waitFor(() => expect(savedAudit()?.columns.visibility).toMatchObject({ cobertura: false }), { timeout: 2000 });
-    for (const name of ['Última venta', 'Ageing', 'Rotación (veces)']) {
+    for (const name of ['Última venta', 'Ageing']) {
       expect(screen.getByRole('checkbox', { name })).toBeInTheDocument();
     }
+    expect(screen.queryByRole('checkbox', { name: 'Rotación (veces)' })).not.toBeInTheDocument();
   });
 });
 
-// auditoria-ventas-erp-full L2 (owner: "no comprendo que representa cada uno"): Cobertura and Rotación carry their unit,
-// and the header and every cell explain the formula with the row's own numbers.
-describe('auditoria-ventas-erp-full L2: Cobertura and Rotación explained', () => {
-  const rowOf = (name) => within(table()).getByText(name, { selector: 'span' }).closest('tr');
+// auditoria-ventas-erp-full L2 (owner: "no comprendo que representa cada uno"): Cobertura carries its unit, and the
+// header and every cell explain the formula with the row's own numbers.
+describe('auditoria-ventas-erp-full L2: Cobertura explained', () => {
   const owners = { stock_actual: 1341, vendidas_30d: 43, dias_cobertura: 935.6, rotacion: 0.03, stock_promedio: 1341, stock_promedio_dias: 12 };
-  const withVentas = (patch) => {
-    const body = stockAuditResponse();
-    const [first, ...rest] = body.rows;
-    publicacionesMlAPI.stockAudit.mockResolvedValue({ data: { ...body, rows: [{ ...first, ventas: { ...first.ventas, ...patch } }, ...rest] } });
-  };
 
   it('Cobertura reads "936 d" and its tooltip is the formula with the row\'s numbers', async () => {
     withVentas(owners);
@@ -650,16 +460,6 @@ describe('auditoria-ventas-erp-full L2: Cobertura and Rotación explained', () =
     );
   });
 
-  it('Rotación reads "0,03×/30d" and its tooltip is the formula with the row\'s numbers', async () => {
-    withVentas(owners);
-    await audit();
-    const el = within(rowOf('Notebook Demo 14 i5 8GB 512GB')).getByLabelText('Rotación (veces)');
-    expect(el).toHaveTextContent('0,03×/30d');
-    expect(el.getAttribute('title')).toBe(
-      'Veces que se vendió el stock en 30 días: 43 vendidas ÷ 1.341 de stock promedio (12 días) = 0,03, del producto completo, sin filtros',
-    );
-  });
-
   it('with stock and no sale, Cobertura says why it is ∞ with the row\'s stock', async () => {
     withVentas({ ...owners, vendidas_30d: 0, dias_cobertura: null, cobertura_infinita: true });
     await audit();
@@ -667,39 +467,29 @@ describe('auditoria-ventas-erp-full L2: Cobertura and Rotación explained', () =
     expect(el.getAttribute('title')).toBe('1.341 en stock y ninguna venta en 30 días: no se agota al ritmo actual, del producto completo, sin filtros');
   });
 
-  it('the headers explain what each one is', async () => {
+  it('the Cobertura header explains what it is', async () => {
     await audit();
-    const th = (name) => within(table()).getAllByRole('columnheader').find((h) => h.textContent.includes(name));
-    expect(within(th('Cobertura')).getByTitle(/^Días que alcanza el stock al ritmo de venta de los últimos 30 días: stock ÷ \(vendidas en 30 días ÷ 30\)/)).toBeInTheDocument();
-    expect(within(th('Veces')).getByTitle(/^Veces que se vendió el stock en 30 días: vendidas en 30 días ÷ stock promedio/)).toBeInTheDocument();
+    const th = within(table()).getAllByRole('columnheader').find((h) => h.textContent.includes('Cobertura'));
+    expect(within(th).getByTitle(/^Días que alcanza el stock al ritmo de venta de los últimos 30 días: stock ÷ \(vendidas en 30 días ÷ 30\)/)).toBeInTheDocument();
   });
 
   it('a brand row explains its own sums the same way', async () => {
     publicacionesMlAPI.stockAudit.mockImplementation((params) => Promise.resolve({ data: stockAuditLevelResponse(params) }));
-    const t = await audit('/ml-publicaciones?vista=auditoria');
+    const t = await audit({ nivel: 'marca' });
     await t.findByText('DEMO', { selector: 'span' });
-    const brand = within(rowOf('DEMO'));
-    expect(brand.getByLabelText('Días de cobertura')).toHaveTextContent(/^\d[\d.]* d$/);
-    expect(brand.getByLabelText('Días de cobertura').getAttribute('title')).toMatch(/^Días que alcanza el stock al ritmo de venta de 30 días: [\d.]+ ÷ \([\d.]+ ÷ 30\) = /);
-    expect(brand.getByLabelText('Rotación (veces)').getAttribute('title')).toMatch(/^Veces que se vendió el stock en 30 días: [\d.]+ vendidas ÷ /);
+    const coverage = within(rowOf('DEMO')).getByLabelText('Días de cobertura');
+    expect(coverage).toHaveTextContent(/^\d[\d.]* d$/);
+    expect(coverage.getAttribute('title')).toMatch(/^Días que alcanza el stock al ritmo de venta de 30 días: [\d.]+ ÷ \([\d.]+ ÷ 30\) = /);
   });
 });
 
-// The verifier's probes (rotacion S1/S2/L1): a never-sold product's ageing, "—" for a division by zero, the singular day,
-// the permission gate on the picker, and the sort in the URL.
+// The verifier's probes (rotacion S1/S2/L1): a never-sold product's ageing, "—" for a division by zero, and the
+// permission gate on the picker and the sort.
 describe('rotacion S2: edge cases', () => {
-  const rowOf = (name) => within(table()).getByText(name, { selector: 'span' }).closest('tr');
-  const withVentas = (patch) => {
-    const body = stockAuditResponse();
-    const [first, ...rest] = body.rows;
-    publicacionesMlAPI.stockAudit.mockResolvedValue({ data: { ...body, rows: [{ ...first, ventas: { ...first.ventas, ...patch } }, ...rest] } });
-  };
-
-  it('a never-sold product shows its ageing from the publication date and "—" as last sale', async () => {
+  it('a never-sold product shows its ageing from the publication date', async () => {
     withVentas({ ultima_venta: null, ultima_venta_dias: null, ageing_dias: 70 });
     await audit();
-    const row = within(rowOf('Notebook Demo 14 i5 8GB 512GB'));
-    expect(row.getByText('70 d')).toBeInTheDocument();
+    expect(within(rowOf('Notebook Demo 14 i5 8GB 512GB')).getByText('70 d')).toBeInTheDocument();
   });
 
   it('no stock and no sale: coverage reads "—" (never 0, never ∞)', async () => {
@@ -710,25 +500,11 @@ describe('rotacion S2: edge cases', () => {
     expect(row.textContent).not.toContain('∞');
   });
 
-  it('a null rotation (average stock 0) reads "—", not 0,00', async () => {
-    withVentas({ rotacion: null });
-    await audit();
-    const row = rowOf('Notebook Demo 14 i5 8GB 512GB');
-    expect(within(row).queryByLabelText('Rotación (veces)')).not.toBeInTheDocument();
-  });
-
-  it('a single photographed day says "día" in the singular', async () => {
-    withVentas({ stock_promedio_dias: 1 });
-    await audit();
-    const el = within(rowOf('Notebook Demo 14 i5 8GB 512GB')).getByLabelText('Rotación (veces)');
-    expect(el.getAttribute('title')).toMatch(/stock promedio \(1 día\)/);
-  });
-
-  it('with sales but without margin the four columns are in the picker and the table', async () => {
+  it('with sales but without margin the three columns are in the table', async () => {
     canSeeMargin = false;
     await audit();
     const h = headers().join('|');
-    for (const name of ['Última venta', 'Ageing', 'Cobertura', 'Veces']) expect(h).toContain(name);
+    for (const name of ['Última venta', 'Ageing', 'Cobertura']) expect(h).toContain(name);
   });
 
   it('without ml_metricas.ver the picker does not offer the Rotación columns', async () => {
@@ -736,31 +512,31 @@ describe('rotacion S2: edge cases', () => {
     const user = userEvent.setup();
     await audit();
     await user.click(screen.getByRole('button', { name: /Columnas/ }));
-    for (const name of ['Última venta', 'Ageing', 'Días de cobertura', 'Rotación (veces)']) {
+    for (const name of ['Última venta', 'Ageing', 'Días de cobertura']) {
       expect(screen.queryByRole('checkbox', { name })).not.toBeInTheDocument();
     }
   });
 
-  it('a ?orden=cobertura URL without ml_metricas.ver falls back to the default sort', async () => {
+  it('a cobertura sort without ml_metricas.ver falls back to the default sort', async () => {
     canSeeKpis = false;
-    await audit('/ml-publicaciones?vista=auditoria&nivel=producto&orden=cobertura');
+    await audit();
+    act(() => current.setSortTo({ key: 'cobertura', dir: 'desc' }));
     expect(auditCalls().at(-1).orden).toBe('valor_total');
+    expect(auditCalls().some((params) => params.orden === 'cobertura')).toBe(false);
   });
 
-  it('a ?orden=cobertura URL with ml_metricas.ver is sent as is', async () => {
-    await audit('/ml-publicaciones?vista=auditoria&nivel=producto&orden=cobertura&dir=desc');
-    expect(auditCalls().at(-1)).toMatchObject({ orden: 'cobertura', dir: 'desc' });
+  it('a cobertura sort with ml_metricas.ver is sent as is', async () => {
+    await audit();
+    act(() => current.setSortTo({ key: 'cobertura', dir: 'asc' }));
+    await waitFor(() => expect(auditCalls().at(-1)).toMatchObject({ orden: 'cobertura', dir: 'asc' }));
   });
 });
 
 describe('auditoria-stock-niveles S1: Marca > Categoría levels', () => {
-  const rowOf = (name) => within(table()).getByText(name, { selector: 'span' }).closest('tr');
-  const levels = () => within(screen.getByRole('group', { name: 'Ver por' }));
-  const openAt = (query = '') => audit(`/ml-publicaciones?vista=auditoria${query}`);
-  const urlOf = (keys) => `&abiertos=${encodeURIComponent(JSON.stringify(keys))}`;
   beforeEach(() => {
     publicacionesMlAPI.stockAudit.mockImplementation((params) => Promise.resolve({ data: stockAuditLevelResponse(params) }));
   });
+  const openAt = () => audit({ nivel: 'marca' });
 
   it('opens on the Marca level: the request carries nivel=marca and the brands are the rows', async () => {
     const t = await openAt();
@@ -837,24 +613,13 @@ describe('auditoria-stock-niveles S1: Marca > Categoría levels', () => {
     expect(publicacionesMlAPI.items.mock.calls.at(-1)[0]).toMatchObject({ item_ids: '9101', desglose_envio: true });
   });
 
-  it('the opened rows survive a reload (URL)', async () => {
-    const t = await openAt(urlOf(['g:marca:DEMO', 'g:marca:DEMO|categoria:INSUMOS']));
-    expect(await t.findByText('Cartucho Demo 01 negro')).toBeInTheDocument();
-    expect(t.getByText('NOTEBOOKS', { selector: 'span' })).toBeInTheDocument();
-    expect(auditCalls().some((params) => params.grupo_categoria === 'INSUMOS')).toBe(true);
-  });
-
-  it('the level and the drill survive a reload (URL)', async () => {
-    const t = await openAt('&nivel=producto&grupo_marca=DEMO&grupo_categoria=NOTEBOOKS');
-    expect(auditCalls()[0]).toMatchObject({ nivel: 'producto', grupo_marca: 'DEMO', grupo_categoria: 'NOTEBOOKS' });
-    expect(await t.findByText('Notebook Demo 14 i5 8GB 512GB')).toBeInTheDocument();
-    expect(levels().getByRole('button', { name: 'Producto', pressed: true })).toBeInTheDocument();
-  });
-
   it('a header sorts the brands, and the products a category opens keep that sort', async () => {
     const user = userEvent.setup();
-    const t = await openAt('&orden=unidades_erp&dir=asc');
-    expect(auditCalls()[0]).toMatchObject({ nivel: 'marca', orden: 'unidades_erp', dir: 'asc' });
+    const t = await openAt();
+    await user.click(within(table()).getAllByRole('button', { name: /^ERP/ })[0]);
+    await waitFor(() => expect(auditCalls().at(-1)).toMatchObject({ nivel: 'marca', orden: 'unidades_erp', dir: 'desc' }));
+    await user.click(within(table()).getAllByRole('button', { name: /^ERP/ })[0]);
+    await waitFor(() => expect(auditCalls().at(-1)).toMatchObject({ nivel: 'marca', orden: 'unidades_erp', dir: 'asc' }));
     await user.click(within(table()).getAllByRole('button', { name: /^ERP/ })[1]);
     await waitFor(() => expect(auditCalls().at(-1)).toMatchObject({ nivel: 'marca', orden: 'valor_erp' }));
     await user.click(await t.findByRole('button', { name: 'Abrir DEMO' }));
@@ -871,27 +636,26 @@ describe('auditoria-stock-niveles S1: Marca > Categoría levels', () => {
     expect(within(rowOf('Sin marca')).getByText('1 producto sin costo')).toBeInTheDocument();
     // DEMO is its products' exact sum: notebook 21.000 + cartridge 806,90 + PC 2.440
     expect(within(rowOf('DEMO')).queryByText(/sin costo/)).not.toBeInTheDocument();
-    expect(rowOf('DEMO').querySelector('td[data-column="valor_total"]').textContent).toContain('24.247');
+    expect(cell(rowOf('DEMO'), 'valor_total').textContent).toContain('24.247');
   });
 
   it('the Excel export carries the level and the drill', async () => {
     const user = userEvent.setup();
     exportAuditoriaStockExcel.mockReset();
     exportAuditoriaStockExcel.mockResolvedValue(undefined);
-    await openAt('&nivel=categoria&grupo_marca=DEMO');
+    const t = await openAt();
+    await user.click(await t.findByRole('button', { name: 'Ver categorías de DEMO' }));
+    await waitFor(() => expect(auditCalls().at(-1)).toMatchObject({ nivel: 'categoria', grupo_marca: 'DEMO' }));
     await user.click(screen.getByRole('button', { name: 'Exportar Excel' }));
     await waitFor(() => expect(exportAuditoriaStockExcel).toHaveBeenCalledTimes(1));
     expect(exportAuditoriaStockExcel).toHaveBeenCalledWith({ nivel: 'categoria', grupo_marca: 'DEMO', orden: 'valor_total', dir: 'desc' });
   });
 });
 
-describe('auditoria-stock-niveles S3, S4: "ERP n · Full n" under the sales, coverage and rotation', () => {
-  const rowOf = (name) => within(table()).getByText(name, { selector: 'span' }).closest('tr');
-  const cell = (row, key) => row.querySelector(`td[data-column="${key}"]`);
-
+describe('auditoria-stock-niveles S3, S4: "ERP n · Full n" under the sales and the coverage', () => {
   it('a brand row: its split; a sale without shipping data is a pickup, plain ERP with no warning (L3)', async () => {
     publicacionesMlAPI.stockAudit.mockImplementation((params) => Promise.resolve({ data: stockAuditLevelResponse(params) }));
-    const t = await audit('/ml-publicaciones?vista=auditoria');
+    const t = await audit({ nivel: 'marca' });
     await t.findByText('DEMO', { selector: 'span' });
     const brand = rowOf('DEMO');
     // the sum of its products: notebook ERP 4 · Full 2 + cartridge ERP 6 · Full 3 (2 without shipping data) + PC 0
@@ -943,27 +707,20 @@ describe('auditoria-stock-niveles S3, S4: "ERP n · Full n" under the sales, cov
     expect(within(cell(publication, 'unidades_30d')).queryByTitle(/sin dato de envío/)).not.toBeInTheDocument();
   });
 
-  it('coverage and rotation by origin, ∞ for stock without sales and "—" for none', async () => {
+  it('coverage by origin, ∞ for stock without sales and "—" for none', async () => {
     await audit();
-    const notebook = rowOf('Notebook Demo 14 i5 8GB 512GB');
-    // ERP 30 in stock over 16 ERP sales = 56 days, 16 / 30 = 0,53; Full 20 over 8 Full sales = 75 days, 8 / 20 = 0,40
-    expect(cell(notebook, 'cobertura')).toHaveTextContent('ERP 56 · Full 75');
-    expect(cell(notebook, 'rotacion')).toHaveTextContent('ERP 0,53 · Full 0,40');
+    // ERP 30 in stock over 16 ERP sales = 56 days; Full 20 over 8 Full sales = 75 days
+    expect(cell(rowOf('Notebook Demo 14 i5 8GB 512GB'), 'cobertura')).toHaveTextContent('ERP 56 · Full 75');
     // another product, other numbers: ERP 80 over 29 = 83 days, Full 50 over 14 = 107 days
-    const cartridge = rowOf('Cartucho Demo 01 negro');
-    expect(cell(cartridge, 'cobertura')).toHaveTextContent('ERP 83 · Full 107');
-    const pc = rowOf(AUDIT_ORPHAN.descripcion);
-    expect(cell(pc, 'cobertura')).toHaveTextContent('ERP ∞ · Full —');
-    expect(cell(pc, 'rotacion')).toHaveTextContent('ERP 0,00 · Full —');
+    expect(cell(rowOf('Cartucho Demo 01 negro'), 'cobertura')).toHaveTextContent('ERP 83 · Full 107');
+    expect(cell(rowOf(AUDIT_ORPHAN.descripcion), 'cobertura')).toHaveTextContent('ERP ∞ · Full —');
   });
 
-  it('ERP sales without ERP stock read out of stock: 0 days and an infinite rotation, never "—" (PR #2345 review)', async () => {
+  it('ERP sales without ERP stock read out of stock: 0 days, never "—" (PR #2345 review)', async () => {
     const user = userEvent.setup();
     const t = await audit();
     await user.click(t.getByRole('button', { name: 'Abrir Notebook Demo 14 i5 8GB 512GB' }));
     // the 16GB variant sold 6 by ERP in 30 days and holds no ERP stock of its own; Full 12 over 2 Full sales
-    const variant = rowOf('Notebook Demo 14 i5 16GB 512GB');
-    expect(cell(variant, 'cobertura')).toHaveTextContent('ERP 0 · Full 180');
-    expect(cell(variant, 'rotacion')).toHaveTextContent('ERP ∞ · Full 0,17');
+    expect(cell(rowOf('Notebook Demo 14 i5 16GB 512GB'), 'cobertura')).toHaveTextContent('ERP 0 · Full 180');
   });
 });

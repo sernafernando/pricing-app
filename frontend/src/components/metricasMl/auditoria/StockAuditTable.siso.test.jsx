@@ -7,7 +7,7 @@ import { render, screen, within } from '@testing-library/react';
 import StockAuditTable from './StockAuditTable';
 import { flattenAudit } from './stockAuditRows';
 import { auditColumnOptions } from './auditOptions';
-import { STOCK_AUDIT_SORTS } from '../../../hooks/usePublicacionesMLFilters';
+import { AUDIT_SORTS } from './auditParams';
 import { AUDIT_NOTEBOOK, AUDIT_BRAND_DEMO } from '../../../test/visual/stockAuditFixtures';
 
 const renderAudit = (rows, { canSeeMargin = true, canSeeSales = true, nivel = 'producto' } = {}) =>
@@ -33,7 +33,7 @@ describe('Markup actual c/ SO on Auditoría de stock', () => {
     const { unmount } = renderAudit(flattenAudit([{ ...AUDIT_NOTEBOOK, markup_siso: null }], new Set(), {}));
     const shown = headers();
     expect(shown.indexOf('Actual c/ SO')).toBe(shown.indexOf('Actual') + 1);
-    expect(STOCK_AUDIT_SORTS).toContain('markup_siso');
+    expect(Object.keys(AUDIT_SORTS)).toContain('markup_siso');
     unmount();
     renderAudit(flattenAudit([AUDIT_NOTEBOOK], new Set(), {}), { canSeeMargin: false });
     expect(headers()).not.toContain('Actual c/ SO');

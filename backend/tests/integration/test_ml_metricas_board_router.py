@@ -1496,3 +1496,73 @@ class TestFind:
     def test_without_ver_is_403(self, client, admin_auth_headers, db):
         # No `board_data`: the admin role has no ml_metricas.ver granted here.
         assert client.get(FIND_URL, params={"find": "x"}, headers=admin_auth_headers).status_code == 403
+
+
+RANKING_URL = "/api/ml-metricas/board/ranking-marcas"
+PERIODO = {"date_from": "2026-07-01", "date_to": "2026-09-30", **SOLO_CON_VENTAS}
+
+
+def _ranking(client, headers, **params):
+    resp = client.get(RANKING_URL, params={**PERIODO, **params}, headers=headers)
+    assert resp.status_code == 200, resp.text
+    return [row["title"] for row in resp.json()["rows"]]
+
+
+class TestRankingMarcas:
+    """metricas-auditoria S8 / S10: the top brands by the chosen metric, over the board's own filters."""
+
+    def test_ranks_brands_by_the_chosen_metric(self, client, board_data, admin_auth_headers):
+        # Epson sold 700 in 7 units, Lenovo 500 in 5, TP-Link 300 in 2; DeWalt never sold.
+        assert _ranking(client, admin_auth_headers, sort="gross", sort_dir="desc") == ["Epson", "Lenovo", "TP-Link"]
+        assert _ranking(client, admin_auth_headers, sort="units", sort_dir="desc") == ["Epson", "Lenovo", "TP-Link"]
+        # Total Gauss: Epson 120, Lenovo 50, TP-Link 30.
+        assert _ranking(client, admin_auth_headers, sort="total_gauss", sort_dir="desc") == [
+            "Epson",
+            "Lenovo",
+            "TP-Link",
+        ]
+        # Markup: Lenovo 50/400 = 12.5 %, Epson 120/500 = 24 %, TP-Link 30/200 = 15 %.
+        assert _ranking(client, admin_auth_headers, sort="markup", sort_dir="desc") == ["Epson", "TP-Link", "Lenovo"]
+
+    def test_follows_the_board_filters(self, client, board_data, admin_auth_headers):
+        # The period: only September leaves Lenovo (sold in July) out.
+        septiembre = {"date_from": "2026-09-01", "date_to": "2026-09-30"}
+        assert _ranking(client, admin_auth_headers, sort="gross", sort_dir="desc", **septiembre) == ["Epson", "TP-Link"]
+        # A store, the search and a brand filter narrow it like the board.
+        assert _ranking(client, admin_auth_headers, sort="gross", sort_dir="desc", stores="2645") == ["Lenovo"]
+        assert _ranking(client, admin_auth_headers, sort="gross", sort_dir="desc", q="router") == ["TP-Link"]
+        assert _ranking(client, admin_auth_headers, sort="gross", sort_dir="desc", marcas="Epson,TP-Link") == [
+            "Epson",
+            "TP-Link",
+        ]
+
+    def test_answers_five_brands_at_most(self, client, db, board_data, admin_auth_headers):
+        for item, marca in enumerate(["Marca A", "Marca B", "Marca C", "Marca D"], start=21):
+            _producto(db, item, f"Producto {marca}", marca)
+            db.flush()
+            _pub(db, item, f"MLA{item}", item, 57997)
+            _day(db, item, f"MLA{item}", date(2026, 9, 5), 1, str(10 * item), "1", "5")
+        db.commit()
+        rows = _ranking(client, admin_auth_headers, sort="gross", sort_dir="desc")
+        assert len(rows) == ml_metricas.RANKING_MARCAS == 5
+        assert rows[:3] == ["Epson", "Lenovo", "TP-Link"]
+
+    def test_a_margin_sort_needs_the_profit_view(self, client, db, rol_admin, admin_auth_headers):
+        _grant(db, rol_admin, "ml_metricas.ver")
+        db.commit()
+        resp = client.get(RANKING_URL, params={**PERIODO, "sort": "total_gauss"}, headers=admin_auth_headers)
+        assert resp.status_code == 403
+        assert (
+            client.get(RANKING_URL, params={**PERIODO, "sort": "gross"}, headers=admin_auth_headers).status_code == 200
+        )
+
+    def test_takes_only_the_ranking_sorts(self, client, board_data, admin_auth_headers):
+        resp = client.get(RANKING_URL, params={**PERIODO, "sort": "listing_kind"}, headers=admin_auth_headers)
+        assert resp.status_code == 422
+        assert "listing_kind" in resp.text
+
+    def test_a_tplink_solo_user_gets_no_brand_view(self, client, board_data, admin_auth_headers, monkeypatch):
+        monkeypatch.setattr(ml_metricas, "_tp_solo_of", lambda tp_solo, db, user: True)
+        resp = client.get(RANKING_URL, params={**PERIODO, "sort": "gross"}, headers=admin_auth_headers)
+        assert resp.status_code == 422
+        assert "tienda" in resp.text

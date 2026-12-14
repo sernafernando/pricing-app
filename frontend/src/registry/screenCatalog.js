@@ -91,9 +91,9 @@ export const SCREENS = [
     // One menu entry for ML and the ventas por fuera (vpf-pdf-metricas L26 A).
     label: 'Métricas',
     section: 'Reportes',
-    permisos: ['ml_metricas.ver', 'ventas_ml.ver_dashboard', 'ventas_fuera.ver_metricas_pdf'],
+    permisos: ['ml_metricas.ver', 'ventas_ml.ver_dashboard', 'ventas_fuera.ver_metricas_pdf', 'ml_publicaciones.ver_auditoria_stock'],
     scope: 'data',
-    nota: 'Con ventas_fuera.ver_metricas_pdf solo, abre fijo en Por fuera. ventas_ml.ver_dashboard abre el canal ML.',
+    nota: 'Con ventas_fuera.ver_metricas_pdf solo, abre fijo en Por fuera. ventas_ml.ver_dashboard abre el canal ML. Con ml_publicaciones.ver_auditoria_stock solo, muestra solo los paneles de la auditoría de stock.',
   },
   // The PDF sales per document with their lines and manual fixes (ODD vpf-operaciones S2/S3); fixes need subir_pdf.
   {

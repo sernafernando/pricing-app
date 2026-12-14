@@ -43,6 +43,11 @@
   composes: field from '../styles/forms-tesla.css';
 }
 
+/* The mailbox password: a text input masked here, so no password manager takes this form for a sign-in. */
+.secreto {
+  -webkit-text-security: disc;
+}
+
 .ayuda {
   grid-column: 1 / -1;
   margin: 0;

@@ -13,7 +13,7 @@ import { usePermisos } from '../contexts/PermisosContext';
 import SearchInput from '../components/SearchInput';
 import {
   Star, DollarSign, Store, BarChart3, ClipboardList, TrendingUp, Settings, AlertTriangle,
-  Wallet, Receipt, Building2, User, Tag,
+  Wallet, Receipt, Building2, User, Tag, X, Check,
 } from 'lucide-react';
 import Toast from '../components/Toast';
 import { useToast } from '../hooks/useToast';
@@ -21,6 +21,24 @@ import EditarCampoModal from '../components/EditarCampoModal';
 import { CostoUnitarioCelda, EditarCostoBoton } from '../components/ventasFuera/CostoOperacion';
 import { PERMISO_EDITAR_COSTO } from '../constants/permisosVentas';
 import local from './DashboardVentasFuera.module.css';
+import usePanelLayout from '../components/metricasPaneles/usePanelLayout';
+import PanelStack, { PanelesPicker } from '../components/metricasPaneles/PanelStack';
+import MetricasTopBar from '../components/metricasPaneles/MetricasTopBar';
+import topBarStyles from '../components/metricasPaneles/MetricasTopBar.module.css';
+
+// The screen's panels, in their default order (metricas-auditoria S7); each tab shows its own.
+const PANELES = [
+  { id: 'filtros', label: 'Filtros' },
+  { id: 'admin', label: 'Administración' },
+  { id: 'rentabilidad', label: 'Rentabilidad' },
+  { id: 'operaciones', label: 'Operaciones' },
+  { id: 'kpis', label: 'Resumen' },
+  { id: 'metricas', label: 'Métricas secundarias' },
+  { id: 'graficos', label: 'Sucursales y vendedores' },
+  { id: 'marcas', label: 'Marcas' },
+  { id: 'top_unidades', label: 'Top productos por unidades' },
+  { id: 'top_facturacion', label: 'Top productos por facturación' },
+];
 
 // Helper para obtener fechas por defecto
 const getDefaultFechaDesde = () => {
@@ -418,10 +436,638 @@ export default function DashboardVentasFuera() {
     return parseFloat(stats.ganancia_total || 0);
   };
 
+  const paneles = usePanelLayout('paneles_ventas_fuera', PANELES);
+  const hayFiltros = sucursalesDisponibles.length > 0 || vendedoresDisponibles.length > 0 || tabActivo === 'operaciones';
+  const enDatos = tabActivo === 'resumen' || tabActivo === 'operaciones';
+  const verCargando = enDatos && (loading || (tabActivo === 'operaciones' && pagination.loading && pagination.currentPage === 1));
+  const verOperaciones = tabActivo === 'operaciones' && !verCargando;
+  const verResumen = tabActivo === 'resumen' && !verCargando && Boolean(stats);
+
+  // Built only for the tab that shows them: each reads what its tab loaded.
+  const filtrosPanel = (
+    <div className={local.filtrosPanel}>
+  {sucursalesDisponibles.length > 0 && (
+    <div className={styles.filtroSelect}>
+      <label>SUCURSALES:</label>
+      <div className={styles.multiSelect}>
+        <div className={styles.multiSelectHeader}>
+          <span className={styles.multiSelectLabel}>
+            {sucursalesSeleccionadas.length === 0 
+              ? 'Todas las sucursales' 
+              : `${sucursalesSeleccionadas.length} sucursal${sucursalesSeleccionadas.length > 1 ? 'es' : ''} seleccionada${sucursalesSeleccionadas.length > 1 ? 's' : ''}`}
+          </span>
+        </div>
+        <div className={styles.multiSelectDropdown}>
+          {sucursalesSeleccionadas.length > 0 && (
+            <div className={styles.multiSelectActions}>
+              <button 
+                type="button" 
+                onClick={limpiarSucursales}
+                className={styles.btnMultiSelectAction}
+              >
+                <X size={14} aria-hidden="true" /> Limpiar selección
+              </button>
+            </div>
+          )}
+          <div className={styles.multiSelectOptions}>
+            {sucursalesDisponibles.map(sucursal => (
+              <label key={sucursal} className={styles.multiSelectOption}>
+                <input
+                  type="checkbox"
+                  checked={sucursalesSeleccionadas.includes(sucursal)}
+                  onChange={() => toggleSucursal(sucursal)}
+                />
+                <span>{sucursal}</span>
+              </label>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  )}
+  
+  {/* Filtro de VENDEDORES: selector múltiple (visible en todas las tabs) */}
+  {vendedoresDisponibles.length > 0 && (
+    <div className={styles.filtroSelect}>
+      <label>VENDEDORES:</label>
+      <div className={styles.multiSelect}>
+        <div className={styles.multiSelectHeader}>
+          <span className={styles.multiSelectLabel}>
+            {vendedoresSeleccionados.length === 0 
+              ? 'Todos los vendedores' 
+              : `${vendedoresSeleccionados.length} vendedor${vendedoresSeleccionados.length > 1 ? 'es' : ''} seleccionado${vendedoresSeleccionados.length > 1 ? 's' : ''}`}
+          </span>
+        </div>
+        <div className={styles.multiSelectDropdown}>
+          {vendedoresSeleccionados.length > 0 && (
+            <div className={styles.multiSelectActions}>
+              <button 
+                type="button" 
+                onClick={limpiarVendedores}
+                className={styles.btnMultiSelectAction}
+              >
+                <X size={14} aria-hidden="true" /> Limpiar selección
+              </button>
+            </div>
+          )}
+          <div className={styles.multiSelectOptions}>
+            {vendedoresDisponibles.map(vendedor => (
+              <label key={vendedor} className={styles.multiSelectOption}>
+                <input
+                  type="checkbox"
+                  checked={vendedoresSeleccionados.includes(vendedor)}
+                  onChange={() => toggleVendedor(vendedor)}
+                />
+                <span>{vendedor}</span>
+              </label>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  )}
+  
+  {tabActivo === 'operaciones' && (
+    <>
+      <label className={styles.checkboxLabel}>
+        <input
+          type="checkbox"
+          checked={soloSinCosto}
+          onChange={(e) => setSoloSinCosto(e.target.checked)}
+        />
+        Solo sin costo
+      </label>
+      <label className={styles.checkboxLabel}>
+        <input
+          type="checkbox"
+          checked={soloModificadas}
+          onChange={(e) => setSoloModificadas(e.target.checked)}
+        />
+        Solo modificadas
+      </label>
+    </>
+  )}
+    </div>
+  );
+
+  const tablaOperaciones = () => (
+    <>
+    <PaginationControls
+      mode={pagination.paginationMode}
+      onToggleMode={pagination.togglePaginationMode}
+      currentPage={pagination.currentPage}
+      totalPages={pagination.totalPages}
+      totalItems={pagination.totalItems}
+      hasMore={pagination.hasMore}
+      loading={pagination.loading}
+      onGoToPage={pagination.goToPage}
+      pageSize={pagination.pageSize}
+    />
+    <div 
+      className={styles.tableWrapper}
+      onScroll={pagination.handleScroll}
+      ref={pagination.scrollContainerRef}
+    >
+      <table className={styles.tableOperaciones}>
+        <thead>
+          <tr>
+            <th>Fecha</th>
+            <th>Sucursal</th>
+            <th>Cliente</th>
+            <th>Vendedor</th>
+            <th>Codigo</th>
+            <th>Producto</th>
+            <th>Marca</th>
+            <th>Categoría</th>
+            <th>Subcategoría</th>
+            <th>Cant</th>
+            <th>Precio Unit</th>
+            <th>IVA%</th>
+            <th>Total s/IVA</th>
+            <th>Total c/IVA</th>
+            <th>Costo</th>
+            <th>Markup%</th>
+            <th>Comprobante</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody>
+          {operacionesFiltradas.map((op, idx) => {
+            const sinCosto = puedeVerCosto && (!op.costo_pesos_sin_iva || op.costo_pesos_sin_iva === 0);
+            const override = overrides[op.id_operacion];
+            const filaModificada = override && Object.values(override).some(v => v !== null && v !== undefined && v !== '');
+
+            // Valores efectivos (override o original)
+            const marcaEfectiva = getValorEfectivo(op, 'marca');
+            const categoriaEfectiva = getValorEfectivo(op, 'categoria');
+            const subcategoriaEfectiva = getValorEfectivo(op, 'subcategoria');
+            const clienteEfectivo = getValorEfectivo(op, 'cliente') || op.cliente || '';
+            const codigoEfectivo = getValorEfectivo(op, 'codigo') || op.codigo_item || '';
+            const descripcionEfectiva = getValorEfectivo(op, 'descripcion') || op.descripcion || '';
+
+            // Helper para mostrar asterisco si campo modificado
+            const asterisco = (campo) => override?.[campo] ? <span className={styles.asteriscoModificado}>*</span> : null;
+        
+            // Helper para className de campo editable
+            const getClaseCampoEditable = (campo, sinCosto = false) => {
+              const clases = [styles.inputEditableInline];
+              if (override?.[campo]) clases.push(styles.campoOverride);
+              if (sinCosto) clases.push(styles.campoSinCosto);
+              return clases.join(' ');
+            };
+
+            return (
+              <tr
+                key={op.metrica_id || idx}
+                className={`${sinCosto ? styles.rowSinCosto : ''} ${filaModificada ? styles.rowModificada : ''}`}
+              >
+                <td>{formatearFecha(op.fecha)}</td>
+                <td>{op.sucursal || '-'}</td>
+                <td>
+                  <button
+                    type="button"
+                    className={`${getClaseCampoEditable('cliente')} ${local.celdaBoton}`}
+                    onClick={() => abrirEdicion(op.id_operacion, 'cliente', 'Cliente', clienteEfectivo, false)}
+                    aria-label="Editar cliente"
+                    title="Click para editar"
+                  >
+                    {clienteEfectivo || '-'}{asterisco('cliente')}
+                  </button>
+                </td>
+                <td>{op.vendedor || '-'}</td>
+                <td>
+                  <button
+                    type="button"
+                    className={`${getClaseCampoEditable('codigo')} ${local.celdaBoton}`}
+                    onClick={() => abrirEdicion(op.id_operacion, 'codigo', 'Código', codigoEfectivo, false)}
+                    aria-label="Editar código de producto"
+                    title="Click para editar"
+                  >
+                    {codigoEfectivo || '-'}{asterisco('codigo')}
+                  </button>
+                </td>
+                <td className={styles.descripcion}>
+                  <button
+                    type="button"
+                    className={`${getClaseCampoEditable('descripcion')} ${local.celdaBoton}`}
+                    onClick={() => abrirEdicion(op.id_operacion, 'descripcion', 'Descripción', descripcionEfectiva, false)}
+                    aria-label="Editar descripción de producto"
+                    title="Click para editar"
+                  >
+                    {descripcionEfectiva || '-'}{asterisco('descripcion')}
+                  </button>
+                </td>
+                <td>
+                  <select
+                    value={marcaEfectiva}
+                    onChange={(e) => {
+                      guardarOverride(op.id_operacion, 'marca', e.target.value);
+                      if (e.target.value !== marcaEfectiva) {
+                        guardarOverride(op.id_operacion, 'categoria', '');
+                        guardarOverride(op.id_operacion, 'subcategoria', '');
+                      }
+                    }}
+                    className={`${styles.selectEditable} ${override?.marca ? styles.campoOverride : ''}`}
+                    aria-label="Marca del producto"
+                  >
+                    <option value="">-</option>
+                    {getMarcasDisponibles().map(m => (
+                      <option key={m} value={m}>{m}</option>
+                    ))}
+                    {marcaEfectiva && !getMarcasDisponibles().includes(marcaEfectiva) && (
+                      <option value={marcaEfectiva}>{marcaEfectiva}</option>
+                    )}
+                  </select>
+                  {asterisco('marca')}
+                </td>
+                <td>
+                  <select
+                    value={categoriaEfectiva}
+                    onChange={(e) => {
+                      guardarOverride(op.id_operacion, 'categoria', e.target.value);
+                      if (e.target.value !== categoriaEfectiva) {
+                        guardarOverride(op.id_operacion, 'subcategoria', '');
+                      }
+                    }}
+                    className={`${styles.selectEditable} ${override?.categoria ? styles.campoOverride : ''}`}
+                    disabled={!marcaEfectiva}
+                    aria-label="Categoría del producto"
+                  >
+                    <option value="">-</option>
+                    {getCategoriasParaMarca(marcaEfectiva).map(c => (
+                      <option key={c} value={c}>{c}</option>
+                    ))}
+                    {categoriaEfectiva && !getCategoriasParaMarca(marcaEfectiva).includes(categoriaEfectiva) && (
+                      <option value={categoriaEfectiva}>{categoriaEfectiva}</option>
+                    )}
+                  </select>
+                  {asterisco('categoria')}
+                </td>
+                <td>
+                  <select
+                    value={subcategoriaEfectiva}
+                    onChange={(e) => guardarOverride(op.id_operacion, 'subcategoria', e.target.value)}
+                    className={`${styles.selectEditable} ${override?.subcategoria ? styles.campoOverride : ''}`}
+                    disabled={!categoriaEfectiva}
+                    aria-label="Subcategoría del producto"
+                  >
+                    <option value="">-</option>
+                    {getSubcategoriasParaCategoria(marcaEfectiva, categoriaEfectiva).map(s => (
+                      <option key={s} value={s}>{s}</option>
+                    ))}
+                    {subcategoriaEfectiva && !getSubcategoriasParaCategoria(marcaEfectiva, categoriaEfectiva).includes(subcategoriaEfectiva) && (
+                      <option value={subcategoriaEfectiva}>{subcategoriaEfectiva}</option>
+                    )}
+                  </select>
+                  {asterisco('subcategoria')}
+                </td>
+                <td className={styles.centrado}>
+                  <button
+                    type="button"
+                    className={`${getClaseCampoEditable('cantidad')} ${local.celdaBoton}`}
+                    onClick={() => abrirEdicion(op.id_operacion, 'cantidad', 'Cantidad', getValorEfectivo(op, 'cantidad') || op.cantidad || '', true)}
+                    aria-label="Editar cantidad"
+                    title="Click para editar"
+                  >
+                    {getValorEfectivo(op, 'cantidad') || op.cantidad || '-'}{asterisco('cantidad')}
+                  </button>
+                </td>
+                <td className={styles.monto}>
+                  <button
+                    type="button"
+                    className={`${getClaseCampoEditable('precio_unitario')} ${local.celdaBoton}`}
+                    onClick={() => abrirEdicion(op.id_operacion, 'precio_unitario', 'Precio unitario', getValorEfectivo(op, 'precio_unitario') || op.precio_unitario_sin_iva || '', true)}
+                    aria-label="Editar precio unitario"
+                    title="Click para editar"
+                  >
+                    {formatearMoneda(getValorEfectivo(op, 'precio_unitario') || op.precio_unitario_sin_iva)}{asterisco('precio_unitario')}
+                  </button>
+                </td>
+                <td className={styles.centrado}>{op.iva_porcentaje}%</td>
+                <td className={styles.monto}>{formatearMoneda(op.precio_final_sin_iva)}</td>
+                <td className={styles.monto}>{formatearMoneda(op.precio_final_con_iva)}</td>
+                <td className={styles.monto}>
+                  <CostoUnitarioCelda
+                    puedeEditar={puedeEditarCosto}
+                    className={`${getClaseCampoEditable('costo_unitario', sinCosto)} ${local.celdaBoton}`}
+                    onEditar={() => abrirEdicion(op.id_operacion, 'costo_unitario', 'Costo unitario', getValorEfectivo(op, 'costo_unitario') || op.costo_unitario || '', true)}
+                  >
+                    {!puedeVerCosto ? '***' : (getValorEfectivo(op, 'costo_unitario') || op.costo_unitario) ? formatearMoneda(getValorEfectivo(op, 'costo_unitario') || op.costo_unitario) : 'Sin costo'}{asterisco('costo_unitario')}
+                  </CostoUnitarioCelda>
+                </td>
+                <td className={`${styles.centrado} ${op.markup !== null && parseFloat(op.markup) < 0 ? styles.negativo : ''}`}>
+                  {puedeVerMarkup ? formatearPorcentaje(op.markup) : '***'}
+                </td>
+                <td>{op.tipo_comprobante} {op.numero_comprobante}</td>
+                <td>
+                  <EditarCostoBoton
+                    puedeEditar={puedeEditarCosto}
+                    sinCosto={sinCosto}
+                    className={sinCosto ? styles.alertWarning : styles.btnAccionTabla}
+                    onEditar={() => abrirModalCosto(op)}
+                  />
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+
+      {/* Indicador de carga para scroll infinito */}
+      {pagination.paginationMode === 'infinite' && pagination.loading && pagination.currentPage > 1 && (
+        <div className={styles.loadingMore}>
+          Cargando más resultados...
+        </div>
+      )}
+
+      {/* Mensaje de fin de resultados */}
+      {pagination.paginationMode === 'infinite' && !pagination.hasMore && pagination.data.length > 0 && (
+        <div className={styles.endOfResults}>
+          <Check size={14} aria-hidden="true" /> Todos los resultados cargados
+        </div>
+      )}
+    </div>
+    </>
+  );
+
+  const kpisPanel = () => (
+    <div className={styles.kpisContainer}>
+      <div className={styles.kpiCard}>
+        <div className={styles.kpiIcon}><Wallet size={22} aria-hidden="true" /></div>
+        <div className={styles.kpiContent}>
+          <div className={styles.kpiLabel}>Total Facturado (sin IVA)</div>
+          <div className={styles.kpiValue}>{formatearMoneda(stats.monto_total_sin_iva)}</div>
+          <div className={styles.kpiStats}>
+            <span>{stats.total_ventas} ventas</span>
+            <span className={styles.kpiDivider}>•</span>
+            <span>{Math.round(stats.total_unidades)} unidades</span>
+          </div>
+        </div>
+      </div>
+
+      <div className={`${styles.kpiCard} ${styles.kpiGanancia}`}>
+        <div className={styles.kpiIcon}><TrendingUp size={22} aria-hidden="true" /></div>
+        <div className={styles.kpiContent}>
+          <div className={styles.kpiLabel}>Ganancia Bruta</div>
+          <div className={styles.kpiValue}>{puedeVerGanancia ? formatearMoneda(calcularGanancia()) : '***'}</div>
+          <div className={styles.kpiStats}>
+            <span className={styles.kpiHighlight}>
+              {!puedeVerMarkup ? '***' : stats.markup_promedio !== null ? `${(stats.markup_promedio * 100).toFixed(1)}% markup prom` : 'Sin datos'}
+            </span>
+            <span className={styles.kpiDivider}>•</span>
+            <span>Costo: {puedeVerCosto ? formatearMoneda(stats.costo_total) : '***'}</span>
+          </div>
+        </div>
+      </div>
+
+      <div className={`${styles.kpiCard} ${styles.kpiLimpio}`}>
+        <div className={styles.kpiIcon}><Receipt size={22} aria-hidden="true" /></div>
+        <div className={styles.kpiContent}>
+          <div className={styles.kpiLabel}>Total con IVA</div>
+          <div className={styles.kpiValue}>{formatearMoneda(stats.monto_total_con_iva)}</div>
+          <div className={styles.kpiStats}>
+            <span>IVA: {formatearMoneda(stats.monto_total_con_iva - stats.monto_total_sin_iva)}</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+
+  const metricasPanel = () => (
+    <div className={styles.metricsRow}>
+      <div className={styles.metricMini}>
+        <span className={styles.metricMiniLabel}>Ticket Promedio</span>
+        <span className={styles.metricMiniValue}>
+          {formatearMoneda(stats.monto_total_sin_iva / stats.total_ventas)}
+        </span>
+      </div>
+      <div className={styles.metricMini}>
+        <span className={styles.metricMiniLabel}>Ganancia/Venta</span>
+        <span className={styles.metricMiniValue}>
+          {puedeVerGanancia ? formatearMoneda(calcularGanancia() / stats.total_ventas) : '***'}
+        </span>
+      </div>
+      <div className={styles.metricMini}>
+        <span className={styles.metricMiniLabel}>Unids/Venta</span>
+        <span className={styles.metricMiniValue}>
+          {(stats.total_unidades / stats.total_ventas).toFixed(1)}
+        </span>
+      </div>
+      <div className={styles.metricMini}>
+        <span className={styles.metricMiniLabel}>Costo Promedio</span>
+        <span className={styles.metricMiniValue}>
+          {puedeVerCosto ? formatearMoneda(stats.costo_total / stats.total_unidades) : '***'}
+        </span>
+      </div>
+      <div className={styles.metricMini}>
+        <span className={styles.metricMiniLabel}>Margen Bruto</span>
+        <span className={`${styles.metricMiniValue} ${puedeVerGanancia ? (calcularGanancia() > 0 ? styles.valorPositivo : styles.valorNegativo) : ''}`}>
+          {puedeVerGanancia ? `${((calcularGanancia() / stats.monto_total_sin_iva) * 100).toFixed(1)}%` : '***'}
+        </span>
+      </div>
+    </div>
+  );
+
+  const graficosPanel = () => (
+    <div className={styles.chartsGrid}>
+      {/* Ventas por Sucursal */}
+      <div className={styles.chartCard}>
+        <h3 className={styles.chartTitle}><Building2 size={18} aria-hidden="true" /> Por Sucursal</h3>
+        <div className={styles.rankingList}>
+          {(() => {
+            const sucursales = Object.entries(stats.por_sucursal || {})
+              .map(([nombre, data]) => ({ nombre, ...data }))
+              .sort((a, b) => b.monto - a.monto);
+            const maxVenta = sucursales[0]?.monto || 1;
+
+            return sucursales.slice(0, 8).map((item, idx) => (
+              <div key={idx} className={styles.rankingItem}>
+                <div className={styles.rankingPosition}>{idx + 1}</div>
+                <div className={styles.rankingContent}>
+                  <div className={styles.rankingHeader}>
+                    <span className={styles.rankingName}>{item.nombre}</span>
+                    <span className={styles.rankingAmount}>{formatearMoneda(item.monto)}</span>
+                  </div>
+                  <div className={styles.rankingBarBg}>
+                    <div
+                      className={styles.rankingBar}
+                      style={{ width: `${(item.monto / maxVenta) * 100}%` }}
+                    />
+                  </div>
+                  <div className={styles.rankingMeta}>
+                    <span>{item.ventas} ventas</span>
+                    <span>{Math.round(item.unidades)} unids</span>
+                  </div>
+                </div>
+              </div>
+            ));
+          })()}
+        </div>
+      </div>
+
+      {/* Ventas por Vendedor */}
+      <div className={styles.chartCard}>
+        <h3 className={styles.chartTitle}><User size={18} aria-hidden="true" /> Por Vendedor</h3>
+        <div className={styles.rankingList}>
+          {(() => {
+            const vendedores = Object.entries(stats.por_vendedor || {})
+              .map(([nombre, data]) => ({ nombre, ...data }))
+              .sort((a, b) => b.monto - a.monto);
+            const maxVenta = vendedores[0]?.monto || 1;
+
+            return vendedores.slice(0, 8).map((item, idx) => (
+              <div key={idx} className={styles.rankingItem}>
+                <div className={styles.rankingPosition}>{idx + 1}</div>
+                <div className={styles.rankingContent}>
+                  <div className={styles.rankingHeader}>
+                    <span className={styles.rankingName}>{item.nombre}</span>
+                    <span className={styles.rankingAmount}>{formatearMoneda(item.monto)}</span>
+                  </div>
+                  <div className={styles.rankingBarBg}>
+                    <div
+                      className={`${styles.rankingBar} ${styles.rankingBarCategoria}`}
+                      style={{ width: `${(item.monto / maxVenta) * 100}%` }}
+                    />
+                  </div>
+                  <div className={styles.rankingMeta}>
+                    <span>{item.ventas} ventas</span>
+                    <span>{Math.round(item.unidades)} unids</span>
+                  </div>
+                </div>
+              </div>
+            ));
+          })()}
+        </div>
+      </div>
+    </div>
+  );
+
+  const marcasPanel = () => (
+    <div className={styles.chartsGrid}>
+      {/* Ventas por Marca */}
+      <div className={styles.chartCard}>
+        <h3 className={styles.chartTitle}><Tag size={18} aria-hidden="true" /> Top Marcas</h3>
+        <div className={styles.rankingList}>
+          {(() => {
+            const maxVenta = ventasPorMarca[0]?.monto_sin_iva || 1;
+            return ventasPorMarca.slice(0, 10).map((item, idx) => {
+              const ganancia = parseFloat(item.ganancia || 0);
+              return (
+                <div key={idx} className={styles.rankingItem}>
+                  <div className={styles.rankingPosition}>{idx + 1}</div>
+                  <div className={styles.rankingContent}>
+                    <div className={styles.rankingHeader}>
+                      <span className={styles.rankingName}>{item.marca || 'Sin marca'}</span>
+                      <span className={styles.rankingAmount}>{formatearMoneda(item.monto_sin_iva)}</span>
+                    </div>
+                    <div className={styles.rankingBarBg}>
+                      <div
+                        className={styles.rankingBar}
+                        style={{ width: `${(parseFloat(item.monto_sin_iva) / maxVenta) * 100}%` }}
+                      />
+                    </div>
+                    <div className={styles.rankingMeta}>
+                      <span>Ganancia: {puedeVerGanancia ? formatearMoneda(ganancia) : '***'}</span>
+                      <span className={item.markup_promedio !== null && parseFloat(item.markup_promedio) >= 0.15 ? styles.markupBueno : item.markup_promedio !== null && parseFloat(item.markup_promedio) >= 0 ? styles.markupRegular : styles.markupMalo}>
+                        {!puedeVerMarkup ? '***' : item.markup_promedio !== null ? `${(parseFloat(item.markup_promedio) * 100).toFixed(1)}% mkp` : '-'}
+                      </span>
+                      <span>{item.total_ventas} ops</span>
+                    </div>
+                  </div>
+                </div>
+              );
+            });
+          })()}
+        </div>
+      </div>
+    </div>
+  );
+
+  const topUnidadesPanel = () => (
+    <div className={styles.timelineCard}>
+      <div className={styles.chartHeader}>
+        <h3 className={styles.chartTitle}><Star size={16} /> Top Productos por Unidades</h3>
+        <select className={styles.topLimitSelect} value={topLimit} onChange={(e) => setTopLimit(Number(e.target.value))}>
+          <option value={10}>Top 10</option>
+          <option value={25}>Top 25</option>
+          <option value={50}>Top 50</option>
+        </select>
+      </div>
+      <div className={styles.tableWrapper}>
+        <table className={styles.table}>
+          <thead>
+            <tr>
+              <th>Código</th>
+              <th>Descripción</th>
+              <th>Marca</th>
+              <th>Ventas ($)</th>
+              <th>Unidades</th>
+              <th>Operaciones</th>
+            </tr>
+          </thead>
+          <tbody>
+            {topProductos.slice(0, topLimit).map((item, idx) => (
+              <tr key={idx}>
+                <td>{item.codigo}</td>
+                <td className={styles.descripcion}>{item.descripcion}</td>
+                <td>{item.marca}</td>
+                <td className={styles.monto}>{formatearMoneda(item.monto_total)}</td>
+                <td className={styles.centrado}>{Math.round(item.unidades_vendidas)}</td>
+                <td className={styles.centrado}>{item.cantidad_operaciones}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+
+  const topFacturacionPanel = () => (
+    <div className={styles.timelineCard}>
+      <div className={styles.chartHeader}>
+        <h3 className={styles.chartTitle}><DollarSign size={16} /> Top Productos por Facturación</h3>
+        <select className={styles.topLimitSelect} value={topLimit} onChange={(e) => setTopLimit(Number(e.target.value))}>
+          <option value={10}>Top 10</option>
+          <option value={25}>Top 25</option>
+          <option value={50}>Top 50</option>
+        </select>
+      </div>
+      <div className={styles.tableWrapper}>
+        <table className={styles.table}>
+          <thead>
+            <tr>
+              <th>Código</th>
+              <th>Descripción</th>
+              <th>Marca</th>
+              <th>Ventas ($)</th>
+              <th>Unidades</th>
+              <th>Operaciones</th>
+            </tr>
+          </thead>
+          <tbody>
+            {topProductosFacturacion.slice(0, topLimit).map((item, idx) => (
+              <tr key={idx}>
+                <td>{item.codigo}</td>
+                <td className={styles.descripcion}>{item.descripcion}</td>
+                <td>{item.marca}</td>
+                <td className={styles.monto}>{formatearMoneda(item.monto_total)}</td>
+                <td className={styles.centrado}>{Math.round(item.unidades_vendidas)}</td>
+                <td className={styles.centrado}>{item.cantidad_operaciones}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+
   return (
     <div className={styles.container}>
       <div className={styles.header}>
-        <h1 className={styles.title}><Store size={22} aria-hidden="true" /> Dashboard Ventas por Fuera de ML</h1>
+        <div className={local.titleRow}>
+          <h1 className={styles.title}><Store size={22} aria-hidden="true" /> Dashboard Ventas por Fuera de ML</h1>
+          <PanelesPicker paneles={paneles} />
+        </div>
 
         {/* Contenedor con filtros rápidos + botón reload + filtros adicionales */}
         <div className={styles.filtrosRapidosWrapper}>
@@ -540,108 +1186,6 @@ export default function DashboardVentasFuera() {
             </button>
           )}
 
-          {/* Filtro de SUCURSAL: selector múltiple (visible en todas las tabs) */}
-          {sucursalesDisponibles.length > 0 && (
-            <div className={styles.filtroSelect}>
-              <label>SUCURSALES:</label>
-              <div className={styles.multiSelect}>
-                <div className={styles.multiSelectHeader}>
-                  <span className={styles.multiSelectLabel}>
-                    {sucursalesSeleccionadas.length === 0 
-                      ? 'Todas las sucursales' 
-                      : `${sucursalesSeleccionadas.length} sucursal${sucursalesSeleccionadas.length > 1 ? 'es' : ''} seleccionada${sucursalesSeleccionadas.length > 1 ? 's' : ''}`}
-                  </span>
-                </div>
-                <div className={styles.multiSelectDropdown}>
-                  {sucursalesSeleccionadas.length > 0 && (
-                    <div className={styles.multiSelectActions}>
-                      <button 
-                        type="button" 
-                        onClick={limpiarSucursales}
-                        className={styles.btnMultiSelectAction}
-                      >
-                        ✗ Limpiar selección
-                      </button>
-                    </div>
-                  )}
-                  <div className={styles.multiSelectOptions}>
-                    {sucursalesDisponibles.map(sucursal => (
-                      <label key={sucursal} className={styles.multiSelectOption}>
-                        <input
-                          type="checkbox"
-                          checked={sucursalesSeleccionadas.includes(sucursal)}
-                          onChange={() => toggleSucursal(sucursal)}
-                        />
-                        <span>{sucursal}</span>
-                      </label>
-                    ))}
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* Filtro de VENDEDORES: selector múltiple (visible en todas las tabs) */}
-          {vendedoresDisponibles.length > 0 && (
-            <div className={styles.filtroSelect}>
-              <label>VENDEDORES:</label>
-              <div className={styles.multiSelect}>
-                <div className={styles.multiSelectHeader}>
-                  <span className={styles.multiSelectLabel}>
-                    {vendedoresSeleccionados.length === 0 
-                      ? 'Todos los vendedores' 
-                      : `${vendedoresSeleccionados.length} vendedor${vendedoresSeleccionados.length > 1 ? 'es' : ''} seleccionado${vendedoresSeleccionados.length > 1 ? 's' : ''}`}
-                  </span>
-                </div>
-                <div className={styles.multiSelectDropdown}>
-                  {vendedoresSeleccionados.length > 0 && (
-                    <div className={styles.multiSelectActions}>
-                      <button 
-                        type="button" 
-                        onClick={limpiarVendedores}
-                        className={styles.btnMultiSelectAction}
-                      >
-                        ✗ Limpiar selección
-                      </button>
-                    </div>
-                  )}
-                  <div className={styles.multiSelectOptions}>
-                    {vendedoresDisponibles.map(vendedor => (
-                      <label key={vendedor} className={styles.multiSelectOption}>
-                        <input
-                          type="checkbox"
-                          checked={vendedoresSeleccionados.includes(vendedor)}
-                          onChange={() => toggleVendedor(vendedor)}
-                        />
-                        <span>{vendedor}</span>
-                      </label>
-                    ))}
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {tabActivo === 'operaciones' && (
-            <>
-              <label className={styles.checkboxLabel}>
-                <input
-                  type="checkbox"
-                  checked={soloSinCosto}
-                  onChange={(e) => setSoloSinCosto(e.target.checked)}
-                />
-                Solo sin costo
-              </label>
-              <label className={styles.checkboxLabel}>
-                <input
-                  type="checkbox"
-                  checked={soloModificadas}
-                  onChange={(e) => setSoloModificadas(e.target.checked)}
-                />
-                Solo modificadas
-              </label>
-            </>
-          )}
         </div>
 
         {/* Tabs */}
@@ -688,550 +1232,72 @@ export default function DashboardVentasFuera() {
         </div>
       )}
 
-      {tabActivo === 'admin' && esAdmin ? (
-        <TabAdminVentasFuera />
-      ) : tabActivo === 'rentabilidad' ? (
-        <TabRentabilidadFuera 
-          fechaDesde={fechaDesde} 
-          fechaHasta={fechaHasta}
-          sucursal={sucursalesSeleccionadas.join(',')}
-          vendedor={vendedoresSeleccionados.join(',')}
-          puedeVerGanancia={puedeVerGanancia}
-          puedeVerCosto={puedeVerCosto}
-          puedeVerMarkup={puedeVerMarkup}
-        />
-      ) : (loading || (tabActivo === 'operaciones' && pagination.loading && pagination.currentPage === 1)) ? (
-        <div className={styles.loading}>Cargando...</div>
-      ) : tabActivo === 'operaciones' ? (
-        /* Tab de Detalle de Operaciones */
-        <div className={styles.operacionesContainer}>
-          {/* Controles de paginación */}
-          <PaginationControls
-            mode={pagination.paginationMode}
-            onToggleMode={pagination.togglePaginationMode}
-            currentPage={pagination.currentPage}
-            totalPages={pagination.totalPages}
-            totalItems={pagination.totalItems}
-            hasMore={pagination.hasMore}
-            loading={pagination.loading}
-            onGoToPage={pagination.goToPage}
-            pageSize={pagination.pageSize}
-          />
-
-          <div className={styles.buscadorContainer}>
+      {tabActivo === 'operaciones' && (
+        <MetricasTopBar
+          search={
             <SearchInput
               value={pagination.searchTerm}
               onChange={pagination.setSearchTerm}
               placeholder="Buscar por código, producto, marca o cliente..."
               size="md"
-              className={styles.buscador}
+              inputClassName={topBarStyles.searchInput}
             />
+          }
+          extra={
             <div className={styles.resultadosCount}>
               {operacionesFiltradas.length} operación{operacionesFiltradas.length !== 1 ? 'es' : ''}
               {soloModificadas && ' (solo modificadas)'}
             </div>
-          </div>
-
-          <div 
-            className={styles.tableWrapper}
-            onScroll={pagination.handleScroll}
-            ref={pagination.scrollContainerRef}
-          >
-            <table className={styles.tableOperaciones}>
-              <thead>
-                <tr>
-                  <th>Fecha</th>
-                  <th>Sucursal</th>
-                  <th>Cliente</th>
-                  <th>Vendedor</th>
-                  <th>Codigo</th>
-                  <th>Producto</th>
-                  <th>Marca</th>
-                  <th>Categoría</th>
-                  <th>Subcategoría</th>
-                  <th>Cant</th>
-                  <th>Precio Unit</th>
-                  <th>IVA%</th>
-                  <th>Total s/IVA</th>
-                  <th>Total c/IVA</th>
-                  <th>Costo</th>
-                  <th>Markup%</th>
-                  <th>Comprobante</th>
-                  <th></th>
-                </tr>
-              </thead>
-              <tbody>
-                {operacionesFiltradas.map((op, idx) => {
-                  const sinCosto = puedeVerCosto && (!op.costo_pesos_sin_iva || op.costo_pesos_sin_iva === 0);
-                  const override = overrides[op.id_operacion];
-                  const filaModificada = override && Object.values(override).some(v => v !== null && v !== undefined && v !== '');
-
-                  // Valores efectivos (override o original)
-                  const marcaEfectiva = getValorEfectivo(op, 'marca');
-                  const categoriaEfectiva = getValorEfectivo(op, 'categoria');
-                  const subcategoriaEfectiva = getValorEfectivo(op, 'subcategoria');
-                  const clienteEfectivo = getValorEfectivo(op, 'cliente') || op.cliente || '';
-                  const codigoEfectivo = getValorEfectivo(op, 'codigo') || op.codigo_item || '';
-                  const descripcionEfectiva = getValorEfectivo(op, 'descripcion') || op.descripcion || '';
-
-                  // Helper para mostrar asterisco si campo modificado
-                  const asterisco = (campo) => override?.[campo] ? <span className={styles.asteriscoModificado}>*</span> : null;
-                  
-                  // Helper para className de campo editable
-                  const getClaseCampoEditable = (campo, sinCosto = false) => {
-                    const clases = [styles.inputEditableInline];
-                    if (override?.[campo]) clases.push(styles.campoOverride);
-                    if (sinCosto) clases.push(styles.campoSinCosto);
-                    return clases.join(' ');
-                  };
-
-                  return (
-                    <tr
-                      key={op.metrica_id || idx}
-                      className={`${sinCosto ? styles.rowSinCosto : ''} ${filaModificada ? styles.rowModificada : ''}`}
-                    >
-                      <td>{formatearFecha(op.fecha)}</td>
-                      <td>{op.sucursal || '-'}</td>
-                      <td>
-                        <button
-                          type="button"
-                          className={`${getClaseCampoEditable('cliente')} ${local.celdaBoton}`}
-                          onClick={() => abrirEdicion(op.id_operacion, 'cliente', 'Cliente', clienteEfectivo, false)}
-                          aria-label="Editar cliente"
-                          title="Click para editar"
-                        >
-                          {clienteEfectivo || '-'}{asterisco('cliente')}
-                        </button>
-                      </td>
-                      <td>{op.vendedor || '-'}</td>
-                      <td>
-                        <button
-                          type="button"
-                          className={`${getClaseCampoEditable('codigo')} ${local.celdaBoton}`}
-                          onClick={() => abrirEdicion(op.id_operacion, 'codigo', 'Código', codigoEfectivo, false)}
-                          aria-label="Editar código de producto"
-                          title="Click para editar"
-                        >
-                          {codigoEfectivo || '-'}{asterisco('codigo')}
-                        </button>
-                      </td>
-                      <td className={styles.descripcion}>
-                        <button
-                          type="button"
-                          className={`${getClaseCampoEditable('descripcion')} ${local.celdaBoton}`}
-                          onClick={() => abrirEdicion(op.id_operacion, 'descripcion', 'Descripción', descripcionEfectiva, false)}
-                          aria-label="Editar descripción de producto"
-                          title="Click para editar"
-                        >
-                          {descripcionEfectiva || '-'}{asterisco('descripcion')}
-                        </button>
-                      </td>
-                      <td>
-                        <select
-                          value={marcaEfectiva}
-                          onChange={(e) => {
-                            guardarOverride(op.id_operacion, 'marca', e.target.value);
-                            if (e.target.value !== marcaEfectiva) {
-                              guardarOverride(op.id_operacion, 'categoria', '');
-                              guardarOverride(op.id_operacion, 'subcategoria', '');
-                            }
-                          }}
-                          className={`${styles.selectEditable} ${override?.marca ? styles.campoOverride : ''}`}
-                          aria-label="Marca del producto"
-                        >
-                          <option value="">-</option>
-                          {getMarcasDisponibles().map(m => (
-                            <option key={m} value={m}>{m}</option>
-                          ))}
-                          {marcaEfectiva && !getMarcasDisponibles().includes(marcaEfectiva) && (
-                            <option value={marcaEfectiva}>{marcaEfectiva}</option>
-                          )}
-                        </select>
-                        {asterisco('marca')}
-                      </td>
-                      <td>
-                        <select
-                          value={categoriaEfectiva}
-                          onChange={(e) => {
-                            guardarOverride(op.id_operacion, 'categoria', e.target.value);
-                            if (e.target.value !== categoriaEfectiva) {
-                              guardarOverride(op.id_operacion, 'subcategoria', '');
-                            }
-                          }}
-                          className={`${styles.selectEditable} ${override?.categoria ? styles.campoOverride : ''}`}
-                          disabled={!marcaEfectiva}
-                          aria-label="Categoría del producto"
-                        >
-                          <option value="">-</option>
-                          {getCategoriasParaMarca(marcaEfectiva).map(c => (
-                            <option key={c} value={c}>{c}</option>
-                          ))}
-                          {categoriaEfectiva && !getCategoriasParaMarca(marcaEfectiva).includes(categoriaEfectiva) && (
-                            <option value={categoriaEfectiva}>{categoriaEfectiva}</option>
-                          )}
-                        </select>
-                        {asterisco('categoria')}
-                      </td>
-                      <td>
-                        <select
-                          value={subcategoriaEfectiva}
-                          onChange={(e) => guardarOverride(op.id_operacion, 'subcategoria', e.target.value)}
-                          className={`${styles.selectEditable} ${override?.subcategoria ? styles.campoOverride : ''}`}
-                          disabled={!categoriaEfectiva}
-                          aria-label="Subcategoría del producto"
-                        >
-                          <option value="">-</option>
-                          {getSubcategoriasParaCategoria(marcaEfectiva, categoriaEfectiva).map(s => (
-                            <option key={s} value={s}>{s}</option>
-                          ))}
-                          {subcategoriaEfectiva && !getSubcategoriasParaCategoria(marcaEfectiva, categoriaEfectiva).includes(subcategoriaEfectiva) && (
-                            <option value={subcategoriaEfectiva}>{subcategoriaEfectiva}</option>
-                          )}
-                        </select>
-                        {asterisco('subcategoria')}
-                      </td>
-                      <td className={styles.centrado}>
-                        <button
-                          type="button"
-                          className={`${getClaseCampoEditable('cantidad')} ${local.celdaBoton}`}
-                          onClick={() => abrirEdicion(op.id_operacion, 'cantidad', 'Cantidad', getValorEfectivo(op, 'cantidad') || op.cantidad || '', true)}
-                          aria-label="Editar cantidad"
-                          title="Click para editar"
-                        >
-                          {getValorEfectivo(op, 'cantidad') || op.cantidad || '-'}{asterisco('cantidad')}
-                        </button>
-                      </td>
-                      <td className={styles.monto}>
-                        <button
-                          type="button"
-                          className={`${getClaseCampoEditable('precio_unitario')} ${local.celdaBoton}`}
-                          onClick={() => abrirEdicion(op.id_operacion, 'precio_unitario', 'Precio unitario', getValorEfectivo(op, 'precio_unitario') || op.precio_unitario_sin_iva || '', true)}
-                          aria-label="Editar precio unitario"
-                          title="Click para editar"
-                        >
-                          {formatearMoneda(getValorEfectivo(op, 'precio_unitario') || op.precio_unitario_sin_iva)}{asterisco('precio_unitario')}
-                        </button>
-                      </td>
-                      <td className={styles.centrado}>{op.iva_porcentaje}%</td>
-                      <td className={styles.monto}>{formatearMoneda(op.precio_final_sin_iva)}</td>
-                      <td className={styles.monto}>{formatearMoneda(op.precio_final_con_iva)}</td>
-                      <td className={styles.monto}>
-                        <CostoUnitarioCelda
-                          puedeEditar={puedeEditarCosto}
-                          className={`${getClaseCampoEditable('costo_unitario', sinCosto)} ${local.celdaBoton}`}
-                          onEditar={() => abrirEdicion(op.id_operacion, 'costo_unitario', 'Costo unitario', getValorEfectivo(op, 'costo_unitario') || op.costo_unitario || '', true)}
-                        >
-                          {!puedeVerCosto ? '***' : (getValorEfectivo(op, 'costo_unitario') || op.costo_unitario) ? formatearMoneda(getValorEfectivo(op, 'costo_unitario') || op.costo_unitario) : 'Sin costo'}{asterisco('costo_unitario')}
-                        </CostoUnitarioCelda>
-                      </td>
-                      <td className={`${styles.centrado} ${op.markup !== null && parseFloat(op.markup) < 0 ? styles.negativo : ''}`}>
-                        {puedeVerMarkup ? formatearPorcentaje(op.markup) : '***'}
-                      </td>
-                      <td>{op.tipo_comprobante} {op.numero_comprobante}</td>
-                      <td>
-                        <EditarCostoBoton
-                          puedeEditar={puedeEditarCosto}
-                          sinCosto={sinCosto}
-                          className={sinCosto ? styles.alertWarning : styles.btnAccionTabla}
-                          onEditar={() => abrirModalCosto(op)}
-                        />
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-
-            {/* Indicador de carga para scroll infinito */}
-            {pagination.paginationMode === 'infinite' && pagination.loading && pagination.currentPage > 1 && (
-              <div className={styles.loadingMore}>
-                Cargando más resultados...
-              </div>
-            )}
-
-            {/* Mensaje de fin de resultados */}
-            {pagination.paginationMode === 'infinite' && !pagination.hasMore && pagination.data.length > 0 && (
-              <div className={styles.endOfResults}>
-                ✓ Todos los resultados cargados
-              </div>
-            )}
-          </div>
-        </div>
-      ) : stats ? (
-        /* Tab de Resumen */
-        <>
-          {/* KPIs Principales - 3 cards grandes */}
-          <div className={styles.kpisContainer}>
-            <div className={styles.kpiCard}>
-              <div className={styles.kpiIcon}><Wallet size={22} aria-hidden="true" /></div>
-              <div className={styles.kpiContent}>
-                <div className={styles.kpiLabel}>Total Facturado (sin IVA)</div>
-                <div className={styles.kpiValue}>{formatearMoneda(stats.monto_total_sin_iva)}</div>
-                <div className={styles.kpiStats}>
-                  <span>{stats.total_ventas} ventas</span>
-                  <span className={styles.kpiDivider}>•</span>
-                  <span>{Math.round(stats.total_unidades)} unidades</span>
-                </div>
-              </div>
-            </div>
-
-            <div className={`${styles.kpiCard} ${styles.kpiGanancia}`}>
-              <div className={styles.kpiIcon}><TrendingUp size={22} aria-hidden="true" /></div>
-              <div className={styles.kpiContent}>
-                <div className={styles.kpiLabel}>Ganancia Bruta</div>
-                <div className={styles.kpiValue}>{puedeVerGanancia ? formatearMoneda(calcularGanancia()) : '***'}</div>
-                <div className={styles.kpiStats}>
-                  <span className={styles.kpiHighlight}>
-                    {!puedeVerMarkup ? '***' : stats.markup_promedio !== null ? `${(stats.markup_promedio * 100).toFixed(1)}% markup prom` : 'Sin datos'}
-                  </span>
-                  <span className={styles.kpiDivider}>•</span>
-                  <span>Costo: {puedeVerCosto ? formatearMoneda(stats.costo_total) : '***'}</span>
-                </div>
-              </div>
-            </div>
-
-            <div className={`${styles.kpiCard} ${styles.kpiLimpio}`}>
-              <div className={styles.kpiIcon}><Receipt size={22} aria-hidden="true" /></div>
-              <div className={styles.kpiContent}>
-                <div className={styles.kpiLabel}>Total con IVA</div>
-                <div className={styles.kpiValue}>{formatearMoneda(stats.monto_total_con_iva)}</div>
-                <div className={styles.kpiStats}>
-                  <span>IVA: {formatearMoneda(stats.monto_total_con_iva - stats.monto_total_sin_iva)}</span>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* Métricas secundarias en fila */}
-          <div className={styles.metricsRow}>
-            <div className={styles.metricMini}>
-              <span className={styles.metricMiniLabel}>Ticket Promedio</span>
-              <span className={styles.metricMiniValue}>
-                {formatearMoneda(stats.monto_total_sin_iva / stats.total_ventas)}
-              </span>
-            </div>
-            <div className={styles.metricMini}>
-              <span className={styles.metricMiniLabel}>Ganancia/Venta</span>
-              <span className={styles.metricMiniValue}>
-                {puedeVerGanancia ? formatearMoneda(calcularGanancia() / stats.total_ventas) : '***'}
-              </span>
-            </div>
-            <div className={styles.metricMini}>
-              <span className={styles.metricMiniLabel}>Unids/Venta</span>
-              <span className={styles.metricMiniValue}>
-                {(stats.total_unidades / stats.total_ventas).toFixed(1)}
-              </span>
-            </div>
-            <div className={styles.metricMini}>
-              <span className={styles.metricMiniLabel}>Costo Promedio</span>
-              <span className={styles.metricMiniValue}>
-                {puedeVerCosto ? formatearMoneda(stats.costo_total / stats.total_unidades) : '***'}
-              </span>
-            </div>
-            <div className={styles.metricMini}>
-              <span className={styles.metricMiniLabel}>Margen Bruto</span>
-              <span className={`${styles.metricMiniValue} ${puedeVerGanancia ? (calcularGanancia() > 0 ? styles.valorPositivo : styles.valorNegativo) : ''}`}>
-                {puedeVerGanancia ? `${((calcularGanancia() / stats.monto_total_sin_iva) * 100).toFixed(1)}%` : '***'}
-              </span>
-            </div>
-          </div>
-
-          {/* Gráficos y Tablas */}
-          <div className={styles.chartsGrid}>
-            {/* Ventas por Sucursal */}
-            <div className={styles.chartCard}>
-              <h3 className={styles.chartTitle}><Building2 size={18} aria-hidden="true" /> Por Sucursal</h3>
-              <div className={styles.rankingList}>
-                {(() => {
-                  const sucursales = Object.entries(stats.por_sucursal || {})
-                    .map(([nombre, data]) => ({ nombre, ...data }))
-                    .sort((a, b) => b.monto - a.monto);
-                  const maxVenta = sucursales[0]?.monto || 1;
-
-                  return sucursales.slice(0, 8).map((item, idx) => (
-                    <div key={idx} className={styles.rankingItem}>
-                      <div className={styles.rankingPosition}>{idx + 1}</div>
-                      <div className={styles.rankingContent}>
-                        <div className={styles.rankingHeader}>
-                          <span className={styles.rankingName}>{item.nombre}</span>
-                          <span className={styles.rankingAmount}>{formatearMoneda(item.monto)}</span>
-                        </div>
-                        <div className={styles.rankingBarBg}>
-                          <div
-                            className={styles.rankingBar}
-                            style={{ width: `${(item.monto / maxVenta) * 100}%` }}
-                          />
-                        </div>
-                        <div className={styles.rankingMeta}>
-                          <span>{item.ventas} ventas</span>
-                          <span>{Math.round(item.unidades)} unids</span>
-                        </div>
-                      </div>
-                    </div>
-                  ));
-                })()}
-              </div>
-            </div>
-
-            {/* Ventas por Vendedor */}
-            <div className={styles.chartCard}>
-              <h3 className={styles.chartTitle}><User size={18} aria-hidden="true" /> Por Vendedor</h3>
-              <div className={styles.rankingList}>
-                {(() => {
-                  const vendedores = Object.entries(stats.por_vendedor || {})
-                    .map(([nombre, data]) => ({ nombre, ...data }))
-                    .sort((a, b) => b.monto - a.monto);
-                  const maxVenta = vendedores[0]?.monto || 1;
-
-                  return vendedores.slice(0, 8).map((item, idx) => (
-                    <div key={idx} className={styles.rankingItem}>
-                      <div className={styles.rankingPosition}>{idx + 1}</div>
-                      <div className={styles.rankingContent}>
-                        <div className={styles.rankingHeader}>
-                          <span className={styles.rankingName}>{item.nombre}</span>
-                          <span className={styles.rankingAmount}>{formatearMoneda(item.monto)}</span>
-                        </div>
-                        <div className={styles.rankingBarBg}>
-                          <div
-                            className={`${styles.rankingBar} ${styles.rankingBarCategoria}`}
-                            style={{ width: `${(item.monto / maxVenta) * 100}%` }}
-                          />
-                        </div>
-                        <div className={styles.rankingMeta}>
-                          <span>{item.ventas} ventas</span>
-                          <span>{Math.round(item.unidades)} unids</span>
-                        </div>
-                      </div>
-                    </div>
-                  ));
-                })()}
-              </div>
-            </div>
-          </div>
-
-          {/* Segunda fila: Marcas */}
-          <div className={styles.chartsGrid}>
-            {/* Ventas por Marca */}
-            <div className={styles.chartCard}>
-              <h3 className={styles.chartTitle}><Tag size={18} aria-hidden="true" /> Top Marcas</h3>
-              <div className={styles.rankingList}>
-                {(() => {
-                  const maxVenta = ventasPorMarca[0]?.monto_sin_iva || 1;
-                  return ventasPorMarca.slice(0, 10).map((item, idx) => {
-                    const ganancia = parseFloat(item.ganancia || 0);
-                    return (
-                      <div key={idx} className={styles.rankingItem}>
-                        <div className={styles.rankingPosition}>{idx + 1}</div>
-                        <div className={styles.rankingContent}>
-                          <div className={styles.rankingHeader}>
-                            <span className={styles.rankingName}>{item.marca || 'Sin marca'}</span>
-                            <span className={styles.rankingAmount}>{formatearMoneda(item.monto_sin_iva)}</span>
-                          </div>
-                          <div className={styles.rankingBarBg}>
-                            <div
-                              className={styles.rankingBar}
-                              style={{ width: `${(parseFloat(item.monto_sin_iva) / maxVenta) * 100}%` }}
-                            />
-                          </div>
-                          <div className={styles.rankingMeta}>
-                            <span>Ganancia: {puedeVerGanancia ? formatearMoneda(ganancia) : '***'}</span>
-                            <span className={item.markup_promedio !== null && parseFloat(item.markup_promedio) >= 0.15 ? styles.markupBueno : item.markup_promedio !== null && parseFloat(item.markup_promedio) >= 0 ? styles.markupRegular : styles.markupMalo}>
-                              {!puedeVerMarkup ? '***' : item.markup_promedio !== null ? `${(parseFloat(item.markup_promedio) * 100).toFixed(1)}% mkp` : '-'}
-                            </span>
-                            <span>{item.total_ventas} ops</span>
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  });
-                })()}
-              </div>
-            </div>
-          </div>
-
-          {/* Top Productos por Unidades (ancho completo) */}
-          {topProductos.length > 0 && (
-            <div className={styles.timelineCard}>
-              <div className={styles.chartHeader}>
-                <h3 className={styles.chartTitle}><Star size={16} /> Top Productos por Unidades</h3>
-                <select className={styles.topLimitSelect} value={topLimit} onChange={(e) => setTopLimit(Number(e.target.value))}>
-                  <option value={10}>Top 10</option>
-                  <option value={25}>Top 25</option>
-                  <option value={50}>Top 50</option>
-                </select>
-              </div>
-              <div className={styles.tableWrapper}>
-                <table className={styles.table}>
-                  <thead>
-                    <tr>
-                      <th>Código</th>
-                      <th>Descripción</th>
-                      <th>Marca</th>
-                      <th>Ventas ($)</th>
-                      <th>Unidades</th>
-                      <th>Operaciones</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {topProductos.slice(0, topLimit).map((item, idx) => (
-                      <tr key={idx}>
-                        <td>{item.codigo}</td>
-                        <td className={styles.descripcion}>{item.descripcion}</td>
-                        <td>{item.marca}</td>
-                        <td className={styles.monto}>{formatearMoneda(item.monto_total)}</td>
-                        <td className={styles.centrado}>{Math.round(item.unidades_vendidas)}</td>
-                        <td className={styles.centrado}>{item.cantidad_operaciones}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          )}
-
-          {/* Top Productos por Facturación (ancho completo) */}
-          {topProductosFacturacion.length > 0 && (
-            <div className={styles.timelineCard}>
-              <div className={styles.chartHeader}>
-                <h3 className={styles.chartTitle}><DollarSign size={16} /> Top Productos por Facturación</h3>
-                <select className={styles.topLimitSelect} value={topLimit} onChange={(e) => setTopLimit(Number(e.target.value))}>
-                  <option value={10}>Top 10</option>
-                  <option value={25}>Top 25</option>
-                  <option value={50}>Top 50</option>
-                </select>
-              </div>
-              <div className={styles.tableWrapper}>
-                <table className={styles.table}>
-                  <thead>
-                    <tr>
-                      <th>Código</th>
-                      <th>Descripción</th>
-                      <th>Marca</th>
-                      <th>Ventas ($)</th>
-                      <th>Unidades</th>
-                      <th>Operaciones</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {topProductosFacturacion.slice(0, topLimit).map((item, idx) => (
-                      <tr key={idx}>
-                        <td>{item.codigo}</td>
-                        <td className={styles.descripcion}>{item.descripcion}</td>
-                        <td>{item.marca}</td>
-                        <td className={styles.monto}>{formatearMoneda(item.monto_total)}</td>
-                        <td className={styles.centrado}>{Math.round(item.unidades_vendidas)}</td>
-                        <td className={styles.centrado}>{item.cantidad_operaciones}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          )}
-        </>
-      ) : (
-        <div className={styles.noData}>No hay datos disponibles</div>
+          }
+        />
       )}
+
+      {verCargando && <div className={styles.loading}>Cargando...</div>}
+
+      <PanelStack
+        paneles={paneles}
+        items={[
+          { id: 'filtros', label: 'Filtros', node: hayFiltros ? filtrosPanel : null },
+          { id: 'admin', label: 'Administración', node: tabActivo === 'admin' && esAdmin ? <TabAdminVentasFuera /> : null },
+          {
+            id: 'rentabilidad',
+            label: 'Rentabilidad',
+            node:
+              tabActivo === 'rentabilidad' ? (
+                <TabRentabilidadFuera
+                  fechaDesde={fechaDesde}
+                  fechaHasta={fechaHasta}
+                  sucursal={sucursalesSeleccionadas.join(',')}
+                  vendedor={vendedoresSeleccionados.join(',')}
+                  puedeVerGanancia={puedeVerGanancia}
+                  puedeVerCosto={puedeVerCosto}
+                  puedeVerMarkup={puedeVerMarkup}
+                />
+              ) : null,
+          },
+          {
+            id: 'operaciones',
+            label: 'Operaciones',
+            node: verOperaciones ? <div className={styles.operacionesContainer}>{tablaOperaciones()}</div> : null,
+          },
+          { id: 'kpis', label: 'Resumen', node: verResumen ? kpisPanel() : null },
+          { id: 'metricas', label: 'Métricas secundarias', node: verResumen ? metricasPanel() : null },
+          { id: 'graficos', label: 'Sucursales y vendedores', node: verResumen ? graficosPanel() : null },
+          { id: 'marcas', label: 'Marcas', node: verResumen ? marcasPanel() : null },
+          {
+            id: 'top_unidades',
+            label: 'Top productos por unidades',
+            node: verResumen && topProductos.length > 0 ? topUnidadesPanel() : null,
+          },
+          {
+            id: 'top_facturacion',
+            label: 'Top productos por facturación',
+            node: verResumen && topProductosFacturacion.length > 0 ? topFacturacionPanel() : null,
+          },
+        ]}
+      />
+
+      {tabActivo === 'resumen' && !verCargando && !stats && <div className={styles.noData}>No hay datos disponibles</div>}
 
       <EditarCampoModal
         edicion={edicion}
