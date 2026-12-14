@@ -31,7 +31,7 @@ O = CrmOportunidad  # noqa: E741 -- the module's one table alias, like C/M/P els
 H = CrmOportunidadHistorial
 Cu = TBCustomer
 PERMISO = "crm.oportunidades"  # who has opportunities (the router's gate too)
-# A change of any of these writes a history row (the sheet's stage, probability, amount and next action).
+# A change of any of these writes a history row: every field the seller edits (owner: all changes are history).
 SEGUIDOS = (
     "etapa_id",
     "probabilidad",
@@ -40,6 +40,10 @@ SEGUIDOS = (
     "fecha_proxima_accion",
     "usuario_id",
     "cust_id",
+    "empresa",
+    "segmento",
+    "categoria",
+    "observaciones",
 )
 # The opportunity's columns as the history stores them: its seller is `vendedor_id` there (`usuario_id` is who changed).
 EN_HISTORIAL = {"usuario_id": "vendedor_id"}
@@ -73,6 +77,10 @@ class Cambio:
     fecha_proxima_accion: Optional[date]
     vendedor_id: Optional[int]
     cust_id: Optional[int]
+    empresa: Optional[str]
+    segmento: Optional[str]
+    categoria: Optional[str]
+    observaciones: Optional[str]
     usuario_id: Optional[int]  # who made the change
     creado_at: datetime
 
@@ -281,6 +289,10 @@ def historial(db: Session, oportunidad_id: int) -> List[Cambio]:
             fecha_proxima_accion=h.fecha_proxima_accion,
             vendedor_id=h.vendedor_id,
             cust_id=h.cust_id,
+            empresa=h.empresa,
+            segmento=h.segmento,
+            categoria=h.categoria,
+            observaciones=h.observaciones,
             usuario_id=h.usuario_id,
             creado_at=h.creado_at,
         )

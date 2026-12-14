@@ -3,7 +3,7 @@
 - `crm_etapas`: the admin's stages (name, funnel order, default probability, result abierta/ganada/perdida, active),
   seeded with a suggestion the admin edits (Cotizado 25, Negociación 50, Ganado 100, Perdido 0).
 - `crm_oportunidades`: each seller's opportunities.
-- `crm_oportunidad_historial`: the values after each change of stage, probability, amount or next action.
+- `crm_oportunidad_historial`: the values after each change of any edited field (owner: every change is history).
 
 Permissions: `crm.oportunidades` (VENTAS, ADMIN: your own opportunities) and `crm.configurar_etapas` (ADMIN). Reading
 every seller's reuses `crm.ver_equipo` (0111). New tables only; no existing data changes.
@@ -137,6 +137,10 @@ def upgrade() -> None:
         # The seller and customer after the change, so a reassignment shows.
         sa.Column("vendedor_id", sa.Integer(), sa.ForeignKey("usuarios.id", ondelete="SET NULL"), nullable=True),
         sa.Column("cust_id", sa.Integer(), nullable=True),
+        sa.Column("empresa", sa.String(120), nullable=True),
+        sa.Column("segmento", sa.String(10), nullable=True),
+        sa.Column("categoria", sa.String(60), nullable=True),
+        sa.Column("observaciones", sa.Text(), nullable=True),
         # Who made the change.
         sa.Column("usuario_id", sa.Integer(), sa.ForeignKey("usuarios.id", ondelete="SET NULL"), nullable=True),
         sa.Column("creado_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
