@@ -29,6 +29,8 @@ const SearchInput = forwardRef(function SearchInput(
     disabled = false,
     icon,
     onKeyDown,
+    // Extra attributes for the <input> (e.g. a combobox's role and ARIA); they win over the defaults below.
+    inputProps,
   },
   ref,
 ) {
@@ -137,6 +139,7 @@ const SearchInput = forwardRef(function SearchInput(
         disabled={disabled}
         autoFocus={autoFocus}
         aria-label={placeholder}
+        {...inputProps}
       />
       {showClear && (
         <button
