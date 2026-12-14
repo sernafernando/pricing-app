@@ -358,6 +358,9 @@ class Settings(BaseSettings):
     ANURA_REFRESH_TOKEN: Optional[str] = None
     ANURA_API_URL: str = "https://api.anura.com.ar/GCAPI/rest"
     ANURA_TOKEN_URL: str = "https://sso.anura.com.ar/auth/realms/anura/protocol/openid-connect/token"
+    # The Anura account name of the sales group: its incoming calls with no known answering extension are the
+    # "Grupo Ventas (sin atribuir)" row of CRM → Actividad del equipo (compared case-insensitively).
+    ANURA_GRUPO_VENTAS: str = "VENTAS"
 
     # Mapbox Geocoding API
     MAPBOX_ACCESS_TOKEN: Optional[str] = None
