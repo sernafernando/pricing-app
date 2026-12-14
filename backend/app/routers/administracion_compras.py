@@ -41,8 +41,9 @@ from typing import Any, Optional
 
 from fastapi import APIRouter, BackgroundTasks, Body, Depends, File, Form, HTTPException, Query, UploadFile, status
 from fastapi.responses import FileResponse, Response
-from sqlalchemy import exists, func as sa_func, or_
+from sqlalchemy import BigInteger, bindparam, exists, func as sa_func, or_
 from sqlalchemy import select, text
+from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.api.deps import get_current_user, require_algun_permiso, require_permiso
@@ -576,6 +577,7 @@ def _op_response(
     *,
     puede_eliminar: bool = False,
     pedidos_numeros: Optional[list[str]] = None,
+    pedidos_sin_imputar: bool = False,
 ) -> OrdenPagoResponse:
     """Serializa OrdenPago incluyendo empresa_nombre / proveedor_nombre."""
     emp = getattr(op, "empresa", None)
@@ -587,8 +589,127 @@ def _op_response(
             "proveedor_nombre": prov.nombre if prov is not None else None,
             "puede_eliminar": puede_eliminar,
             "pedidos_numeros": list(pedidos_numeros or []),
+            "pedidos_sin_imputar": bool(pedidos_sin_imputar),
         }
     )
+
+
+def _op_pedidos_info(db: Session, op_id: int) -> pedidos_service.OpPedidosNumeros:
+    """Single-OP lookup for pedidos_numeros (+ sin_imputar flag)."""
+    return pedidos_service.pedidos_numeros_por_op_batch(db, [op_id]).get(
+        op_id,
+        pedidos_service.OpPedidosNumeros(numeros=[], sin_imputar=False),
+    )
+
+
+def _op_response_with_pedidos(db: Session, op: OrdenPago, *, puede_eliminar: bool = False) -> OrdenPagoResponse:
+    """Serialize OP and fill pedidos_numeros from the shared batch helper."""
+    info = _op_pedidos_info(db, op.id)
+    return _op_response(
+        op,
+        puede_eliminar=puede_eliminar,
+        pedidos_numeros=info.numeros,
+        pedidos_sin_imputar=info.sin_imputar,
+    )
+
+
+def _op_ids_matching_q_factura(db: Session, q_factura: str) -> set[int]:
+    """OP ids that reference a factura (items events and/or linked pedidos).
+
+    Latest ``items_registrados`` / ``items_editados`` per OP is filtered in SQL
+    (ILIKE on ``item->>'numero_factura'``, optional match on pedido ids in items).
+    Imputations to pedidos whose factura matches are included as well.
+    """
+    term = (q_factura or "").strip()
+    if not term:
+        return set()
+
+    ped_ids = {
+        int(r[0])
+        for r in db.execute(
+            select(PedidoCompra.id).where(
+                or_(
+                    _ilike_contains(PedidoCompra.numero_factura, term),
+                    exists().where(
+                        PedidoFacturaDocumento.pedido_id == PedidoCompra.id,
+                        _ilike_contains(PedidoFacturaDocumento.numero, term),
+                    ),
+                )
+            )
+        ).all()
+    }
+
+    op_ids: set[int] = set()
+    if ped_ids:
+        op_ids.update(
+            int(r[0])
+            for r in db.query(Imputacion.origen_id)
+            .filter(
+                Imputacion.origen_tipo == "orden_pago",
+                Imputacion.destino_tipo == "pedido_compra",
+                Imputacion.destino_id.in_(ped_ids),
+                Imputacion.es_reversal.is_(False),
+            )
+            .all()
+        )
+
+    escaped = term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    pattern = f"%{escaped}%"
+
+    # DISTINCT ON latest items event per OP + lateral unnest of payload->items.
+    # Factura match always; pedido-id match only when we already resolved ped_ids.
+    if ped_ids:
+        rows = db.execute(
+            text(
+                """
+                WITH latest AS (
+                    SELECT DISTINCT ON (entidad_id)
+                        entidad_id AS op_id,
+                        payload
+                    FROM compras_eventos
+                    WHERE entidad_tipo = 'orden_pago'
+                      AND tipo IN ('items_registrados', 'items_editados')
+                    ORDER BY entidad_id, id DESC
+                )
+                SELECT DISTINCT latest.op_id
+                FROM latest
+                CROSS JOIN LATERAL jsonb_array_elements(
+                    COALESCE(latest.payload->'items', '[]'::jsonb)
+                ) AS item
+                WHERE item->>'numero_factura' ILIKE :pattern ESCAPE '\\'
+                   OR (
+                        item->>'tipo' = 'pedido_compra'
+                        AND NULLIF(item->>'id', '')::bigint = ANY(:ped_ids)
+                   )
+                """
+            ).bindparams(bindparam("ped_ids", type_=ARRAY(BigInteger))),
+            {"pattern": pattern, "ped_ids": sorted(ped_ids)},
+        ).all()
+    else:
+        rows = db.execute(
+            text(
+                """
+                WITH latest AS (
+                    SELECT DISTINCT ON (entidad_id)
+                        entidad_id AS op_id,
+                        payload
+                    FROM compras_eventos
+                    WHERE entidad_tipo = 'orden_pago'
+                      AND tipo IN ('items_registrados', 'items_editados')
+                    ORDER BY entidad_id, id DESC
+                )
+                SELECT DISTINCT latest.op_id
+                FROM latest
+                CROSS JOIN LATERAL jsonb_array_elements(
+                    COALESCE(latest.payload->'items', '[]'::jsonb)
+                ) AS item
+                WHERE item->>'numero_factura' ILIKE :pattern ESCAPE '\\'
+                """
+            ),
+            {"pattern": pattern},
+        ).all()
+    op_ids.update(int(r[0]) for r in rows)
+    return op_ids
 
 
 # ==========================================================================
@@ -1945,6 +2066,7 @@ def listar_ordenes_pago(
     empresa_id: Optional[int] = Query(None, ge=1),
     desde: Optional[date] = Query(None),
     hasta: Optional[date] = Query(None),
+    q_factura: Optional[str] = Query(None, description="Contains filter on factura in OP items / linked pedidos"),
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=200),
     db: Session = Depends(get_db),
@@ -1962,6 +2084,10 @@ def listar_ordenes_pago(
         condiciones.append(OrdenPago.created_at >= datetime.combine(desde, datetime.min.time()))
     if hasta is not None:
         condiciones.append(OrdenPago.created_at <= datetime.combine(hasta, datetime.max.time()))
+    if q_factura and q_factura.strip():
+        matching_op_ids = _op_ids_matching_q_factura(db, q_factura)
+        # Empty set → no rows (do not drop the filter).
+        condiciones.append(OrdenPago.id.in_(matching_op_ids or [-1]))
 
     stmt = select(OrdenPago).options(
         joinedload(OrdenPago.empresa),
@@ -1974,12 +2100,14 @@ def listar_ordenes_pago(
     items, total = _paginate(db, stmt, page=page, page_size=page_size)
     puede_map = compras_papelera_service._calcular_puede_eliminar_ops_batch(db, items)
     numeros_map = pedidos_service.pedidos_numeros_por_op_batch(db, [op.id for op in items])
+    empty_info = pedidos_service.OpPedidosNumeros(numeros=[], sin_imputar=False)
     return OrdenPagoPaginated(
         items=[
             _op_response(
                 op,
                 puede_eliminar=puede_map.get(op.id, False),
-                pedidos_numeros=numeros_map.get(op.id, []),
+                pedidos_numeros=numeros_map.get(op.id, empty_info).numeros,
+                pedidos_sin_imputar=numeros_map.get(op.id, empty_info).sin_imputar,
             )
             for op in items
         ],
@@ -2052,13 +2180,15 @@ def obtener_orden_pago(
     emp = getattr(op, "empresa", None)
     prov = getattr(op, "proveedor", None)
     banco = getattr(op, "banco", None)
+    pedidos_info = _op_pedidos_info(db, op.id)
     detalle = OrdenPagoDetalle.model_validate(op)
     detalle = detalle.model_copy(
         update={
             "empresa_nombre": emp.nombre if emp is not None else None,
             "proveedor_nombre": prov.nombre if prov is not None else None,
             "banco_nombre": banco.banco if banco is not None else None,
-            "pedidos_numeros": pedidos_service.pedidos_numeros_por_op_batch(db, [op.id]).get(op.id, []),
+            "pedidos_numeros": pedidos_info.numeros,
+            "pedidos_sin_imputar": pedidos_info.sin_imputar,
         }
     )
     detalle.imputaciones = _enriquecer_imputaciones(db, list(imputaciones))
@@ -2152,7 +2282,7 @@ def crear_y_pagar_orden_pago(
 
     _commit_or_rollback(db, operacion="crear_y_pagar_orden_pago")
     db.refresh(op)
-    return _op_response(op)
+    return _op_response_with_pedidos(db, op)
 
 
 @router.post(
@@ -2301,7 +2431,7 @@ def crear_orden_pago(
 
     _commit_or_rollback(db, operacion="crear_orden_pago")
     db.refresh(op)
-    return _op_response(op)
+    return _op_response_with_pedidos(db, op)
 
 
 @router.put(
@@ -2361,7 +2491,7 @@ def editar_orden_pago(
 
     _commit_or_rollback(db, operacion="editar_orden_pago")
     db.refresh(op)
-    return _op_response(op)
+    return _op_response_with_pedidos(db, op)
 
 
 @router.post(
@@ -2402,7 +2532,7 @@ def cancelar_orden_pago_pendiente(
 
     _commit_or_rollback(db, operacion="cancelar_orden_pago_pendiente")
     db.refresh(op)
-    return _op_response(op)
+    return _op_response_with_pedidos(db, op)
 
 
 @router.post(
@@ -2536,7 +2666,7 @@ def pagar_orden_pago(
 
     _commit_or_rollback(db, operacion="pagar_orden_pago")
     db.refresh(op)
-    return _op_response(op)
+    return _op_response_with_pedidos(db, op)
 
 
 @router.post(
@@ -2575,7 +2705,7 @@ def anular_orden_pago(
 
     _commit_or_rollback(db, operacion="anular_orden_pago")
     db.refresh(op)
-    return _op_response(op)
+    return _op_response_with_pedidos(db, op)
 
 
 @router.post(
@@ -3776,7 +3906,7 @@ def pago_rapido_cc_proveedor(
 
     _commit_or_rollback(db, operacion="pago_rapido_cc_proveedor")
     db.refresh(op)
-    return _op_response(op)
+    return _op_response_with_pedidos(db, op)
 
 
 # ──────────────────────────────────────────────────────────────────────────
