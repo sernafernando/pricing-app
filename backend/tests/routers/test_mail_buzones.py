@@ -110,6 +110,35 @@ class TestEdicion:
         assert len(audits) == 2
         assert audits[1].valores_nuevos == {"password": "cambiada"}
 
+    @pytest.mark.parametrize(
+        "cambio",
+        [
+            {"imap_host": "imap.otro.example"},
+            {"smtp_host": "smtp.otro.example"},
+            {"smtp_puerto": 587},
+            {"usuario": "x"},
+        ],
+    )
+    def test_moving_the_login_elsewhere_needs_the_password_again(self, client, db, admin_auth_headers, owner, cambio):
+        """Otherwise "Probar" would send the stored password to a host the editor picked."""
+        creado = _alta(client, admin_auth_headers)
+        r = client.put(UNO.format(creado["id"]), json=cambio, headers=admin_auth_headers)
+        assert r.status_code == 422
+        assert "contraseña" in r.text
+        fila = db.get(MailBuzon, creado["id"])
+        assert (fila.imap_host, fila.smtp_host, fila.smtp_puerto, fila.usuario) == (
+            "imap.example.com",
+            "smtp.example.com",
+            465,
+            "ventas@example.com",
+        )
+        ok = client.put(UNO.format(creado["id"]), json={**cambio, "password": "nueva"}, headers=admin_auth_headers)
+        assert ok.status_code == 200, ok.text
+
+    def test_only_tls_ports_are_accepted(self, client, admin_auth_headers, owner):
+        assert client.post(LISTA, json={**ALTA, "imap_puerto": 143}, headers=admin_auth_headers).status_code == 422
+        assert client.post(LISTA, json={**ALTA, "smtp_puerto": 25}, headers=admin_auth_headers).status_code == 422
+
     def test_unknown_mailbox_is_404(self, client, admin_auth_headers, owner):
         assert client.put(UNO.format(999), json={"nombre": "x"}, headers=admin_auth_headers).status_code == 404
 

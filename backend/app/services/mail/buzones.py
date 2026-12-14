@@ -47,6 +47,19 @@ class AsignacionInvalida(ValueError):
     """An assigned user or role does not exist."""
 
 
+class FaltaPassword(ValueError):
+    """The login moves to another host, port or user without the password being typed again."""
+
+
+class AsignacionConcurrente(ValueError):
+    """Two assignment saves of the same mailbox crossed."""
+
+
+# Where the stored password is sent at login: changing any of these needs the password again, so "Probar" can never
+# hand the stored one to a host the editor picked.
+CAMPOS_DE_LOGIN = ("imap_host", "imap_puerto", "smtp_host", "smtp_puerto", "usuario")
+
+
 def normalizar(direccion: str) -> str:
     return direccion.strip().lower()
 
@@ -105,6 +118,10 @@ def editar(db: Session, buzon: MailBuzon, cambios: dict, quien: int) -> MailBuzo
     if "direccion" in cambios:
         cambios["direccion"] = normalizar(cambios["direccion"])
         _verificar_direccion(db, cambios["direccion"], buzon.id)
+    if password is None and any(
+        campo in cambios and cambios[campo] != getattr(buzon, campo) for campo in CAMPOS_DE_LOGIN
+    ):
+        raise FaltaPassword()
     antes, despues = {}, {}
     for campo, valor in cambios.items():
         if getattr(buzon, campo) != valor:
@@ -150,11 +167,16 @@ def asignar(db: Session, buzon: MailBuzon, usuario_ids: list[int], rol_ids: list
         {"usuario_ids": antes_u, "rol_ids": antes_r},
         {"usuario_ids": usuario_ids, "rol_ids": rol_ids},
     )
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise AsignacionConcurrente() from None
 
 
 def probar_imap(host: str, puerto: int, usuario: str, password: str) -> Optional[str]:
     """Log into IMAP and return the Sent folder's name (None when none is found)."""
+    # Implicit TLS only (993): the schema takes no other port.
     conexion = imaplib.IMAP4_SSL(host, puerto, ssl_context=ssl.create_default_context(), timeout=TIMEOUT_SEGUNDOS)
     try:
         conexion.login(usuario, password)

@@ -6,7 +6,7 @@ Without `MAIL_CREDENTIALS_KEYS` nothing is stored (503)."""
 
 from __future__ import annotations
 
-from typing import Annotated, List, Optional
+from typing import Annotated, List, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, SecretStr
@@ -28,7 +28,9 @@ router = APIRouter(
 )
 
 Host = Annotated[str, Field(min_length=1, max_length=255)]
-Puerto = Annotated[int, Field(ge=1, le=65535)]
+# TLS always: IMAP over implicit TLS, SMTP over implicit TLS (465) or STARTTLS (587). No plain-text port.
+PuertoImap = Literal[993]
+PuertoSmtp = Literal[465, 587]
 Password = Annotated[SecretStr, Field(min_length=1, max_length=500)]  # hidden in repr and logs
 SIN_CLAVES = "Falta configurar MAIL_CREDENTIALS_KEYS en el servidor: no se puede guardar la contraseña"
 
@@ -39,9 +41,9 @@ class BuzonAlta(BaseModel):
     direccion: EmailStr
     nombre: Annotated[str, Field(min_length=1, max_length=100)]
     imap_host: Host
-    imap_puerto: Puerto = 993
+    imap_puerto: PuertoImap = 993
     smtp_host: Host
-    smtp_puerto: Puerto = 465
+    smtp_puerto: PuertoSmtp = 465
     usuario: Annotated[str, Field(min_length=1, max_length=255)]
     password: Password
 
@@ -54,9 +56,9 @@ class BuzonEdicion(BaseModel):
     direccion: Optional[EmailStr] = None
     nombre: Optional[Annotated[str, Field(min_length=1, max_length=100)]] = None
     imap_host: Optional[Host] = None
-    imap_puerto: Optional[Puerto] = None
+    imap_puerto: Optional[PuertoImap] = None
     smtp_host: Optional[Host] = None
-    smtp_puerto: Optional[Puerto] = None
+    smtp_puerto: Optional[PuertoSmtp] = None
     usuario: Optional[Annotated[str, Field(min_length=1, max_length=255)]] = None
     password: Optional[Password] = None
     activo: Optional[bool] = None
@@ -153,6 +155,10 @@ def editar(
     buzon = _buzon(db, buzon_id)
     try:
         buzon = servicio.editar(db, buzon, _en_claro(cambios.model_dump(exclude_none=True)), usuario.id)
+    except servicio.FaltaPassword:
+        raise HTTPException(
+            status_code=422, detail="Si cambiás host, puerto o usuario, volvé a cargar la contraseña"
+        ) from None
     except servicio.DireccionDuplicada:
         raise HTTPException(status_code=409, detail="Ya hay un buzón con esa dirección") from None
     except SecretosNoConfigurados:
@@ -172,6 +178,8 @@ def asignar(
         servicio.asignar(db, buzon, datos.usuario_ids, datos.rol_ids, usuario.id)
     except servicio.AsignacionInvalida:
         raise HTTPException(status_code=422, detail="Algún usuario o rol no existe") from None
+    except servicio.AsignacionConcurrente:
+        raise HTTPException(status_code=409, detail="Otro cambio de asignaciones se guardó a la vez: recargá") from None
     return _out(db, buzon)
 
 
