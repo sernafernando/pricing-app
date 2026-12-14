@@ -1,0 +1,172 @@
+"""Mail E3 (handoffs/mail-imap-plan.md §2): `mail.ver` reads only the mailboxes assigned to the user or to one of
+their roles: list, search, read (quoted text trimmed, audited) and attachments fetched on demand. Invented data."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+
+import pytest
+from cryptography.fernet import Fernet
+
+from app.core.config import settings
+from app.core.secretos import cifrador_mail
+from app.models.auditoria import Auditoria, TipoAccion
+from app.models.mail_buzon import MailBuzon, MailBuzonAsignacion
+from app.models.mail_mensaje import MailAdjunto, MailMensaje
+from app.models.usuario_rol_adicional import UsuarioRolAdicional
+from app.services.mail import bandeja as servicio
+
+VER = "mail.ver"
+CLAVE = "clave-inventada"
+
+
+@pytest.fixture(autouse=True)
+def claves(monkeypatch) -> None:
+    monkeypatch.setattr(settings, "MAIL_CREDENTIALS_KEYS", Fernet.generate_key().decode())
+
+
+@pytest.fixture()
+def ver(rol_ventas, grant_permiso) -> None:
+    grant_permiso(rol_ventas, VER)
+
+
+def _buzon(db, direccion: str) -> MailBuzon:
+    b = MailBuzon(
+        direccion=direccion,
+        nombre=direccion.split("@")[0],
+        imap_host="imap.example.com",
+        imap_puerto=993,
+        smtp_host="smtp.example.com",
+        smtp_puerto=465,
+        usuario=direccion,
+        password_cifrada=cifrador_mail().cifrar(CLAVE),
+    )
+    db.add(b)
+    db.flush()
+    return b
+
+
+def _mensaje(db, buzon, uid, asunto, *, entrante=True, texto="Hola", hilo="<h1@example.org>", dia=1) -> MailMensaje:
+    m = MailMensaje(
+        buzon_id=buzon.id,
+        carpeta="INBOX" if entrante else "Sent",
+        uidvalidity=7,
+        uid=uid,
+        message_id=f"<m{uid}@example.org>",
+        hilo_id=hilo,
+        entrante=entrante,
+        de="cliente@example.org" if entrante else buzon.direccion,
+        de_nombre="Cliente Ejemplo",
+        para=[buzon.direccion],
+        cc=[],
+        asunto=asunto,
+        fecha=datetime(2026, 12, dia, 10, 0, tzinfo=UTC),
+        texto=texto,
+        html="<p>Hola</p><script>x()</script>",
+    )
+    db.add(m)
+    db.flush()
+    return m
+
+
+@pytest.fixture()
+def datos(db, active_user, rol_ventas):
+    propio = _buzon(db, "ventas@example.com")
+    por_rol = _buzon(db, "compras@example.com")
+    ajeno = _buzon(db, "gerencia@example.com")
+    db.add(MailBuzonAsignacion(buzon_id=propio.id, usuario_id=active_user.id))
+    db.add(MailBuzonAsignacion(buzon_id=por_rol.id, rol_id=rol_ventas.id))
+    m1 = _mensaje(db, propio, 1, "Consulta de stock", texto="¿Tienen stock?\n\nOn Mon, X wrote:\n> viejo", dia=1)
+    m2 = _mensaje(db, propio, 2, "Re: Consulta de stock", entrante=False, dia=2)
+    m3 = _mensaje(db, por_rol, 3, "Factura proveedor", hilo="<h2@example.org>", dia=3)
+    secreto = _mensaje(db, ajeno, 4, "Sueldos", hilo="<h3@example.org>", dia=4)
+    db.add(MailAdjunto(mensaje_id=m3.id, indice=0, nombre="factura.pdf", tipo="application/pdf", tamano=10))
+    db.commit()
+    return {"propio": propio, "por_rol": por_rol, "ajeno": ajeno, "m1": m1, "m2": m2, "m3": m3, "secreto": secreto}
+
+
+class TestPermisos:
+    def test_without_mail_ver_it_is_403(self, client, auth_headers):
+        assert client.get("/api/mail/mis-buzones", headers=auth_headers).status_code == 403
+        assert client.get("/api/mail/mensajes", headers=auth_headers).status_code == 403
+
+    def test_another_mailbox_is_404_everywhere(self, client, auth_headers, ver, datos):
+        ajeno, secreto = datos["ajeno"], datos["secreto"]
+        assert client.get("/api/mail/mensajes", params={"buzon_id": ajeno.id}, headers=auth_headers).status_code == 404
+        assert client.get(f"/api/mail/mensajes/{secreto.id}", headers=auth_headers).status_code == 404
+        assert client.get(f"/api/mail/mensajes/{secreto.id}/adjuntos/0", headers=auth_headers).status_code == 404
+
+
+class TestLista:
+    def test_my_mailboxes_come_from_me_and_my_roles(self, client, db, auth_headers, ver, datos, active_user, rol_admin):
+        db.add(UsuarioRolAdicional(usuario_id=active_user.id, rol_id=rol_admin.id))
+        db.add(MailBuzonAsignacion(buzon_id=datos["ajeno"].id, rol_id=rol_admin.id))
+        db.commit()
+        r = client.get("/api/mail/mis-buzones", headers=auth_headers)
+        assert [b["direccion"] for b in r.json()] == [
+            "compras@example.com",
+            "gerencia@example.com",
+            "ventas@example.com",
+        ]
+        assert "password" not in str(r.json())
+
+    def test_lists_newest_first_only_my_mailboxes_and_filters(self, client, auth_headers, ver, datos):
+        r = client.get("/api/mail/mensajes", headers=auth_headers).json()
+        assert [m["asunto"] for m in r["mensajes"]] == [
+            "Factura proveedor",
+            "Re: Consulta de stock",
+            "Consulta de stock",
+        ]
+        assert r["total"] == 3
+        recibidos = client.get("/api/mail/mensajes", params={"carpeta": "recibidos"}, headers=auth_headers).json()
+        assert [m["asunto"] for m in recibidos["mensajes"]] == ["Factura proveedor", "Consulta de stock"]
+        busqueda = client.get("/api/mail/mensajes", params={"q": "factura"}, headers=auth_headers).json()
+        assert [m["asunto"] for m in busqueda["mensajes"]] == ["Factura proveedor"]
+        comodin = client.get("/api/mail/mensajes", params={"q": "%"}, headers=auth_headers).json()
+        assert comodin["total"] == 0  # a % is searched literally, not as a wildcard
+        uno = client.get(
+            "/api/mail/mensajes", params={"buzon_id": datos["propio"].id, "limit": 1, "offset": 1}, headers=auth_headers
+        ).json()
+        assert ([m["asunto"] for m in uno["mensajes"]], uno["total"]) == (["Consulta de stock"], 2)
+        assert "html" not in r["mensajes"][0] and "texto" not in r["mensajes"][0]
+
+
+class TestLeer:
+    def test_reads_with_the_quoted_text_trimmed_the_thread_and_an_audit(
+        self, client, db, auth_headers, ver, datos, active_user
+    ):
+        m1 = datos["m1"]
+        r = client.get(f"/api/mail/mensajes/{m1.id}", headers=auth_headers)
+        assert r.status_code == 200, r.text
+        cuerpo = r.json()
+        assert cuerpo["texto_visible"] == "¿Tienen stock?"
+        assert cuerpo["html"] == "<p>Hola</p><script>x()</script>"  # raw: the frontend sanitizes it
+        assert [h["asunto"] for h in cuerpo["hilo"]] == ["Consulta de stock", "Re: Consulta de stock"]
+        (audit,) = db.query(Auditoria).filter(Auditoria.tipo_accion == TipoAccion.MAIL_LEIDO).all()
+        assert (audit.usuario_id, audit.entidad_tipo, audit.entidad_id) == (active_user.id, "mail_mensaje", m1.id)
+
+    def test_an_attachment_is_fetched_from_the_server_on_demand(self, client, auth_headers, ver, datos, monkeypatch):
+        vistos = {}
+
+        def bajar(host, puerto, usuario, password, carpeta, uidvalidity, uid, indice):
+            vistos["pedido"] = (usuario, password, carpeta, uidvalidity, uid, indice)
+            return b"%PDF-1.4"
+
+        monkeypatch.setattr(servicio, "bajar_adjunto", bajar)
+        m3 = datos["m3"]
+        r = client.get(f"/api/mail/mensajes/{m3.id}/adjuntos/0", headers=auth_headers)
+        assert r.status_code == 200
+        assert r.content == b"%PDF-1.4"
+        assert r.headers["content-type"].startswith("application/pdf")  # a known type keeps its type
+        assert 'attachment; filename="factura.pdf"' in r.headers["content-disposition"]
+        assert vistos["pedido"] == ("compras@example.com", CLAVE, "INBOX", 7, 3, 0)
+        assert client.get(f"/api/mail/mensajes/{m3.id}/adjuntos/5", headers=auth_headers).status_code == 404
+
+    def test_an_attachment_name_outside_latin1_still_downloads(self, client, db, auth_headers, ver, datos, monkeypatch):
+        monkeypatch.setattr(servicio, "bajar_adjunto", lambda *a: b"x")
+        m3 = datos["m3"]
+        db.query(MailAdjunto).filter_by(mensaje_id=m3.id).one().nombre = "factura – €.pdf"
+        db.commit()
+        r = client.get(f"/api/mail/mensajes/{m3.id}/adjuntos/0", headers=auth_headers)
+        assert r.status_code == 200
+        assert "filename*=UTF-8''factura%20%E2%80%93%20%E2%82%AC.pdf" in r.headers["content-disposition"]

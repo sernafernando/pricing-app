@@ -18,9 +18,10 @@ from sqlalchemy.orm import Session
 
 from app.models.anura import AnuraLlamada
 from app.models.auditoria import Auditoria, TipoAccion, de_entidad
-from app.models.crm_clasificacion import CIERRES, LLAMADA, WHATSAPP, CrmClasificacion
+from app.models.crm_clasificacion import CIERRES, LLAMADA, MAIL, NO_CORRESPONDIA, WHATSAPP, CrmClasificacion
 from app.models.whatsapp import WhatsappChat
 from app.services import crm_actividad as actividad
+from app.services import crm_mail_conversaciones as mail
 from app.services import crm_whatsapp_conversaciones as whatsapp
 from app.services.anura.llamadas import atendida
 
@@ -41,6 +42,29 @@ def _item_llamada(llamada: AnuraLlamada, clase: CrmClasificacion | None) -> dict
         "clasificable": contestada,
         "pendiente": contestada and clase is None,
         **_clase_de(clase),
+    }
+
+
+def _item_mail(conversacion: whatsapp.Conversacion, clase: CrmClasificacion | None) -> dict[str, Any]:
+    """A customer's mail thread (mail-imap E6): `id` is its first received mail of the day (opens in CRM -> Mail);
+    it takes no class: it is pending until the mailbox answers in the thread or someone closes it "Listo" (shared)."""
+    estado = actividad.estado_chat(conversacion, clase.tipo if clase else None)
+    return {
+        "origen": "mail",
+        "id": conversacion.mail_id,
+        "hora": conversacion.primer_entrante,
+        "contacto": conversacion.nombre,
+        "direccion": None,
+        "atendida": conversacion.tuvo_respuesta,
+        "clasificable": False,
+        "pendiente": estado.pendiente,
+        "requiere_respuesta": estado.requiere_respuesta,
+        "respondida": estado.respondida,
+        "minutos_respuesta": estado.minutos_respuesta,
+        "tipo": estado.tipo,
+        "cust_id": conversacion.cust_id,
+        "marcado_por": clase.clasificado_por if clase and estado.tipo in CIERRES else None,
+        "marcado_at": clase.clasificado_at if clase and estado.tipo in CIERRES else None,
     }
 
 
@@ -106,11 +130,25 @@ def items(db: Session, usuario_id: int, fecha: date) -> dict[str, Any]:
         )
     por_llamada = {c.anura_llamada_id: c for c in clases if c.origen == LLAMADA}
     por_chat = {c.whatsapp_chat_id: c for c in clases if c.origen == WHATSAPP}
+    hilos = mail.conversaciones(db, [usuario_id], fecha, fecha)
+    por_hilo = {
+        c.mail_mensaje_id: c
+        for c in (
+            db.scalars(
+                select(CrmClasificacion).where(
+                    CrmClasificacion.mail_mensaje_id.in_([h.mail_id for h in hilos]), CrmClasificacion.fecha == fecha
+                )
+            )
+            if hilos
+            else []
+        )
+    }
     return {
         "fecha": fecha,
         "editable": actividad.editable(fecha),
         "items": [_item_llamada(x, por_llamada.get(x.id)) for x in llamadas]
-        + [_item_chat(c, por_chat.get(c.whatsapp_chat_id)) for c in chats],
+        + [_item_chat(c, por_chat.get(c.whatsapp_chat_id)) for c in chats]
+        + [_item_mail(c, por_hilo.get(c.mail_id)) for c in hilos],
     }
 
 
@@ -153,6 +191,8 @@ def clasificar(
     actividad.validar_correccion(fecha)
     if origen == LLAMADA and tipo in CIERRES:
         raise actividad.ActividadError(422, "Solo un chat sin responder se cierra")
+    if origen == MAIL:
+        return _cerrar_mail(db, usuario_id, fecha, item_id, tipo, actor=actor)
     if origen == LLAMADA:
         llamada = db.get(AnuraLlamada, item_id)
         cuenta = actividad.cuentas(db, [usuario_id]).get(usuario_id)
@@ -216,6 +256,59 @@ def clasificar(
     clase.clasificado_por, clase.clasificado_at = actor, datetime.now(UTC)
     db.commit()
     return item(clase)
+
+
+def _cerrar_mail(
+    db: Session, usuario_id: int, fecha: date, item_id: int, tipo: str | None, *, actor: int
+) -> dict[str, Any]:
+    """Close (or with None, reopen) an unanswered customer mail of the seller's day as "Listo": a mail takes no class
+    and no "Contactado por mail". The close is the mail item's, shared by every seller of the mailbox. `actor` may be
+    someone viewing that seller's day (crm.ver_equipo): the row is the seller's, the audit names the actor."""
+    if tipo not in (None, NO_CORRESPONDIA):
+        raise actividad.ActividadError(422, "Un mail solo se cierra como Listo (no requiere respuesta)")
+    conversacion = next((c for c in mail.conversaciones(db, [usuario_id], fecha, fecha) if c.mail_id == item_id), None)
+    if conversacion is None:
+        raise _no_esta()
+    if tipo is not None and conversacion.tuvo_respuesta:
+        raise actividad.ActividadError(422, "Solo un mail sin responder se cierra")
+
+    def buscar() -> CrmClasificacion | None:
+        consulta = select(CrmClasificacion).where(
+            CrmClasificacion.mail_mensaje_id == item_id, CrmClasificacion.fecha == fecha
+        )
+        return db.scalars(consulta).one_or_none()
+
+    previa = buscar()
+    antes = previa.tipo if previa is not None else None
+    if tipo is None:
+        if previa is not None:
+            db.delete(previa)
+    else:
+        clase = _guardar(
+            db,
+            buscar,
+            lambda: CrmClasificacion(
+                usuario_id=usuario_id, fecha=fecha, origen=MAIL, tipo=tipo, mail_mensaje_id=item_id
+            ),
+        )
+        clase.cust_id = conversacion.cust_id
+        clase.clasificado_por, clase.clasificado_at = actor, datetime.now(UTC)
+    if antes != tipo:
+        db.add(
+            Auditoria(
+                **de_entidad(TipoAccion.MAIL_CIERRE, item_id),
+                usuario_id=actor,
+                tipo_accion=TipoAccion.MAIL_CIERRE,
+                valores_anteriores={"tipo": antes, "fecha": fecha.isoformat()},
+                valores_nuevos={
+                    "tipo": tipo,
+                    "fecha": fecha.isoformat(),
+                    **({"vendedor_id": usuario_id} if actor != usuario_id else {}),
+                },
+            )
+        )
+    db.commit()
+    return _item_mail(conversacion, buscar())
 
 
 def _auditar(

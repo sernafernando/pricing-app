@@ -64,3 +64,10 @@ def cifrador_odoo() -> Cifrador:
     from app.core.config import settings
 
     return Cifrador(settings.ODOO_CREDENTIALS_KEYS)
+
+
+def cifrador_mail() -> Cifrador:
+    """The cipher of the company mailbox passwords (`MAIL_CREDENTIALS_KEYS`)."""
+    from app.core.config import settings
+
+    return Cifrador(settings.MAIL_CREDENTIALS_KEYS)

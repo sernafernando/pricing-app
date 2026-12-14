@@ -31,7 +31,7 @@ MAXIMO_CONTADOR = 10_000  # a day's count; above it is a typo, and past INTEGER 
 LARGO_OBSERVACIONES = 2000
 Contador = Annotated[int, Field(ge=0, le=MAXIMO_CONTADOR)]
 Marca = Literal[MARCAS]  # type: ignore[valid-type]  # a class, or no_correspondia on an unanswered chat (owner L5)
-Origen = Literal["llamada", "whatsapp"]
+Origen = Literal["llamada", "whatsapp", "mail"]
 
 
 class ActividadCargar(BaseModel):
@@ -237,7 +237,8 @@ def clasificar_item(
 ) -> Item:
     """Classify one of your answered calls or conversations of the day, mark an unanswered chat `no_correspondia`, or
     clear either with `tipo: null`. Someone else's item or another day's is a 404; an unanswered call, a class on an
-    unanswered chat, `no_correspondia` on a call or an answered chat, or a day past the 7-day window is a 422.
+    unanswered chat, `no_correspondia` on a call or an answered chat, or a day past the 7-day window is a 422. A mail
+    item takes only `no_correspondia` ("Listo") while unanswered, or `null` to reopen it.
     With crm.ver_equipo, `usuario_id` acts on another seller's item: the mark is theirs (it counts for them) and the
     audit names you as the one who set it."""
     vendedor = _vendedor(db, user, usuario_id)

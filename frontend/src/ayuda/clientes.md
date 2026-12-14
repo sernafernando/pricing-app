@@ -78,6 +78,10 @@ Arriba de las secciones, con el permiso para ver los chats de WhatsApp, aparece 
 
 El botón **Editar** habilita para modificar **Nombre Comercial**, **Email**, **Teléfono**, **Celular**, **Dirección**, **Ciudad** y **Código Postal**. Mientras editás aparecen **Guardar** y **Cancelar**. Al guardar bien muestra **Cliente actualizado correctamente**; si falla, **Error al actualizar cliente**. Para salir de la ficha usá **Cerrar** o la cruz de arriba.
 
+### Mails
+
+Con el permiso **Ver mail** (mail.ver), la ficha del cliente muestra los mails vinculados a él en tus buzones. Tocá uno para abrirlo en **CRM → Mail**.
+
 ## Preguntas frecuentes
 
 **¿El cambio se guarda apenas escribo?**
