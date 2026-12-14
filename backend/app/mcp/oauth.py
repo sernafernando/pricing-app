@@ -185,7 +185,7 @@ class PendingRequestResponse(BaseModel):
     redirect_host: str  # where the code goes back to (consent-phishing hint)
     redirect_local: bool  # True when that is the user's own computer (loopback)
     escritura_pedida: bool  # the client asked for pricing.write
-    escritura: bool  # the token will carry pricing.write (asked AND the viewing user holds mcp.escribir)
+    escritura: bool  # the token will carry pricing.write (the viewing user holds mcp.escribir, asked or not)
 
 
 class DecisionRequest(BaseModel):

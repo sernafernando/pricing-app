@@ -46,7 +46,7 @@ def _revoke(db, rol, codigo: str) -> None:
 
 @pytest.fixture()
 def old_read_conn(mcp_client, mcp_user, rol_admin, grant_permiso):
-    """A connection made before the user got mcp.escribir (Ale's, 18/11): the user may write now, the token is read."""
+    """A connection made before the user got mcp.escribir: the user may write now, the token is read."""
     conn = connect(mcp_client, mcp_user)
     grant_permiso(rol_admin, "mcp.escribir")
     return conn
