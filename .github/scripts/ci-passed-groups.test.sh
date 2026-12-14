@@ -30,7 +30,7 @@ case "$path" in
   */workflows/*/runs*)
     json='{"workflow_runs":[{"id":101,"head_sha":"P","pull_requests":[{"number":7}],"head_repository":{"full_name":"o/r"}}]}' ;;
   */runs/101/jobs*)
-    json='{"jobs":[{"name":"Backend Lint","conclusion":"success"},{"name":"Backend Tests","conclusion":"success"},{"name":"Backend Tests (Postgres) 1/3","conclusion":"success"},{"name":"Backend Tests (Postgres) 2/3","conclusion":"success"},{"name":"Backend Tests (Postgres) 3/3","conclusion":"success"},{"name":"Backend Tests (Postgres volume) 1/4","conclusion":"success"},{"name":"Backend Tests (Postgres volume) 2/4","conclusion":"success"},{"name":"Backend Tests (Postgres volume) 3/4","conclusion":"success"},{"name":"Backend Tests (Postgres volume) 4/4","conclusion":"success"},{"name":"Frontend Lint","conclusion":"success"},{"name":"Frontend Build","conclusion":"success"},{"name":"Frontend Tests","conclusion":"success"},{"name":"Frontend Visual Tests","conclusion":"success"}]}' ;;
+    json='{"jobs":[{"name":"Backend Lint","conclusion":"success"},{"name":"Backend Tests","conclusion":"success"},{"name":"Backend Tests (Postgres) 1/3","conclusion":"success"},{"name":"Backend Tests (Postgres) 2/3","conclusion":"success"},{"name":"Backend Tests (Postgres) 3/3","conclusion":"success"},{"name":"Backend Tests (Postgres volume) 1/4","conclusion":"success"},{"name":"Backend Tests (Postgres volume) 2/4","conclusion":"success"},{"name":"Backend Tests (Postgres volume) 3/4","conclusion":"success"},{"name":"Backend Tests (Postgres volume) 4/4","conclusion":"success"},{"name":"Lint & Build","conclusion":"success"},{"name":"Frontend Tests 1/3","conclusion":"success"},{"name":"Frontend Tests 2/3","conclusion":"success"},{"name":"Frontend Tests 3/3","conclusion":"success"},{"name":"Frontend Visual Tests","conclusion":"success"}]}' ;;
   */compare/*)
     json="$(jq -n --arg s "$FAKE_STATUS" --arg f "$FAKE_FILES" \
       '{status: $s, files: ($f | split("\n") | map(select(. != "") | {filename: .}))}')" ;;
@@ -56,14 +56,16 @@ check() {
   fi
 }
 
-check "frontend-only fix skips backend" ahead "frontend/src/a.ts" true false
+# The backend never skips through an earlier pass (2026-12-14, #2650): the
+# compare covers the PR's heads only, not the base, so main may have moved.
+check "frontend-only fix still runs backend" ahead "frontend/src/a.ts" false false
 check "backend-only fix skips frontend" ahead "backend/app/a.py" false true
 check "ci.yml change skips neither group" ahead ".github/workflows/ci.yml" false false
 check "root file change skips neither group" ahead "README.md" false false
 check "backend + shared path skips neither group" ahead $'backend/app/a.py\n.github/scripts/x.sh' false false
 check "rename into frontend/ from backend/ counts for both" ahead $'backend/a.py\nfrontend/a.py' false false
 check "force-push or rebase (diverged) skips nothing" diverged "frontend/src/a.ts" false false
-check "same head (identical) skips both" identical "" true true
+check "same head (identical) skips frontend only" identical "" false true
 FAKE_API_FAIL=1 check "API error skips nothing" ahead "frontend/src/a.ts" false false
 
 if [ "$fails" -ne 0 ]; then
