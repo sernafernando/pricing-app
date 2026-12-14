@@ -169,14 +169,14 @@ UI_FILTERS: dict[str, ToolFilters] = {
         has_tienda=True,
     ),
     "pubml_stock_audit": ToolFilters(
-        "Publicaciones ML › Auditoría de stock",
+        "Métricas ML › paneles Valor stock y Auditoría de stock",
         PUBML_COMMON
         + PUBML_SORT
         + (
             ("Ver por (Marca / Categoría / Producto)", "nivel"),
             ("Marca abierta (drill)", "grupo_marca"),
             ("Categoría abierta (drill)", "grupo_categoria"),
-            ("Ventas de (Todo / ML / Por fuera)", "canal"),
+            ("Canal (ML / Por fuera / Todo): solo las columnas de ventas", "canal"),
             ("Ocultar sin stock", "ocultar_sin_stock"),
         ),
         has_tienda=True,

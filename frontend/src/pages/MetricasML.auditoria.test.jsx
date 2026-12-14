@@ -42,11 +42,11 @@ const fakeAudit = () => ({
 });
 
 const AUDIT = 'ml_publicaciones.ver_auditoria_stock';
-const perms = vi.hoisted(() => ({ audit: true }));
+const perms = vi.hoisted(() => ({ audit: true, metricas: true }));
 vi.mock('../contexts/PermisosContext', () => ({
   usePermisos: () => ({
     permisos: [],
-    tienePermiso: (code) => code !== 'ml_publicaciones.ver_auditoria_stock' || perms.audit,
+    tienePermiso: (code) => (code === 'ml_publicaciones.ver_auditoria_stock' ? perms.audit : perms.metricas),
     cargandoPermisos: false,
   }),
   PermisosProvider: ({ children }) => children,
@@ -58,6 +58,7 @@ const lastAudit = () => useMetricasAuditoria.mock.calls.at(-1)[0];
 
 beforeEach(() => {
   perms.audit = true;
+  perms.metricas = true;
   api.get.mockReset();
   api.put.mockReset();
   api.put.mockResolvedValue({ data: {} });
@@ -95,6 +96,16 @@ describe('the stock audit on Métricas ML', () => {
     expect(lastAudit().enabled).toBe(true);
     await userEvent.click(screen.getByRole('button', { name: 'Ocultar Auditoría de stock' }));
     await waitFor(() => expect(lastAudit().enabled).toBe(false));
+  });
+
+  it('with only the audit permission: the audit panels and no board (it was a Publicaciones ML view)', async () => {
+    perms.metricas = false;
+    renderWithRouter(<MetricasML />);
+    expect(await screen.findByRole('switch', { name: 'Ocultar sin stock' })).toBeInTheDocument();
+    expect(screen.queryByText('No tenés permiso para ver Métricas.')).toBeNull();
+    expect(screen.queryByText(PRODUCTO)).toBeNull();
+    expect(lastAudit()).toMatchObject({ canal: 'ml', enabled: true });
+    expect(api.get.mock.calls.some(([url]) => url === '/ml-metricas/board')).toBe(false);
   });
 
   it("the board's channel drives the audit's sales (S1)", async () => {

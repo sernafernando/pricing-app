@@ -140,8 +140,13 @@ def auditor(client, pg, db, rol_admin, admin_auth_headers, started):
     return admin_auth_headers
 
 
+OCULTAR = "ocultar_sin_stock"
+
+
 def audit(client, headers, **params) -> dict:
-    response = client.get(URL, headers=headers, params={"limit": 100, **params})
+    # These probes are about the rows with stock (written before metricas-auditoria S6 listed the products without it
+    # by default): they ask "Ocultar sin stock" on, as the old audit listed (`test_..._sin_stock` probes the default).
+    response = client.get(URL, headers=headers, params={"limit": 100, OCULTAR: "true", **params})
     assert response.status_code == 200, response.text
     return response.json()
 
@@ -364,7 +369,7 @@ class TestProbeExport:
             conn.execute(
                 text('UPDATE productos_erp SET descripcion = \'=HYPERLINK("http://x","y")\' WHERE item_id = 200')
             )
-        response = client.get(EXPORT_URL, headers=auditor)
+        response = client.get(EXPORT_URL, headers=auditor, params={OCULTAR: "true"})
         assert response.status_code == 200, response.text
         assert response.headers["content-type"].startswith(
             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -374,7 +379,7 @@ class TestProbeExport:
         assert cells and all(c.data_type == "s" for c in cells)
 
     def test_every_row_and_variant_whatever_the_page_and_no_sales_without_metricas(self, client, auditor) -> None:
-        ws = sheet(client.get(EXPORT_URL, headers=auditor, params={"limit": 1}).content)
+        ws = sheet(client.get(EXPORT_URL, headers=auditor, params={"limit": 1, OCULTAR: "true"}).content)
         header = [c.value for c in ws[1]]
         assert "Ventas 7D" not in header and "Total Gauss 30D" not in header
         codes = [row[1] for row in ws.iter_rows(min_row=2, values_only=True)]
@@ -384,7 +389,7 @@ class TestProbeExport:
 
     def test_with_metricas_only_sales_without_profit(self, client, auditor, db, rol_admin, board_mlas) -> None:
         grant(db, rol_admin, "ml_metricas.ver")
-        header = [c.value for c in sheet(client.get(EXPORT_URL, headers=auditor).content)[1]]
+        header = [c.value for c in sheet(client.get(EXPORT_URL, headers=auditor, params={OCULTAR: "true"}).content)[1]]
         assert "Ventas 30D" in header
         assert "Total Gauss 30D" not in header and "Markup real 30D" not in header
 

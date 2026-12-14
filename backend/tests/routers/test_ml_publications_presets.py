@@ -1074,6 +1074,17 @@ def test_the_old_dashboard_permission_saves_the_metricas_panels(client, db, cast
     assert client.get(f"{LAYOUTS}/paneles_tplink", headers=cast["ana"]).status_code == 403
 
 
+def test_the_stock_audit_permission_alone_saves_the_metricas_panels(client, db, cast, rol_ventas, grant_permiso):
+    """The stock audit moved to Métricas ML's panels (metricas-auditoria S2): its permission alone opens the page with
+    only the audit's panels, and their order and folds are saved too."""
+    grant_permiso(rol_ventas, "ml_publicaciones.ver_auditoria_stock")
+    db.commit()
+    body = {"columns": PANELES_COLUMNS, "preset_activo_id": None}
+    assert client.put(f"{LAYOUTS}/paneles_metricas", headers=cast["ana"], json=body).status_code == 200
+    assert client.get(f"{LAYOUTS}/paneles_metricas", headers=cast["ana"]).json() == body
+    assert client.get(f"{LAYOUTS}/paneles_tienda_nube", headers=cast["ana"]).status_code == 403
+
+
 def test_folded_panels_do_not_repeat(client, db, cast, rol_ventas, grant_permiso):
     grant_permiso(rol_ventas, "ml_metricas.ver")
     db.commit()
