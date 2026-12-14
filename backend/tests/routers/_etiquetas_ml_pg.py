@@ -14,6 +14,7 @@ from sqlalchemy.schema import CreateTable
 from app.api.deps import get_current_user
 from app.core.database import get_async_db, get_db
 from app.main import app
+from app.models.codigo_postal_cordon import CodigoPostalCordon
 from app.models.colecta import Colecta
 from app.models.etiqueta_colecta import EtiquetaColecta
 from app.models.etiqueta_envio import EtiquetaEnvio
@@ -34,6 +35,8 @@ TABLES = [
     TBItem.__table__,
     PreparacionEtiquetasConfig.__table__,
     PreparacionEtiquetasConfigHistorial.__table__,
+    # The zone of each shipment comes from its zip code, same table Envíos Flex uses.
+    CodigoPostalCordon.__table__,
     # `etiquetas_envio` loads its logística, transporte and operador with the row.
     Logistica.__table__,
     Transporte.__table__,

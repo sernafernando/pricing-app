@@ -48,12 +48,33 @@ describe('Sidebar — menu search', () => {
     await user.type(caja(), 'r');
     const opciones = screen.getAllByRole('option').map((o) => o.textContent);
     expect(opciones.some((t) => t.startsWith('RMA Seguimiento'))).toBe(true);
-    // No permission (Producción, Traza...) or hidden in the personal menu (Reclamos ML): not found.
-    expect(opciones.some((t) => /Producción|Traza|Reclamos ML/.test(t))).toBe(false);
+    expect(opciones.find((t) => t.startsWith('RMA Seguimiento'))).not.toContain('oculto');
+    // No permission (Producción, Traza...): not found.
+    expect(opciones.some((t) => /Producción|Traza/.test(t))).toBe(false);
     expect(screen.getByRole('navigation', { hidden: true })).not.toBeVisible();
 
     await user.clear(caja());
     expect(screen.getByRole('navigation')).toBeVisible();
+  });
+
+  it('an entry hidden in the personal menu is still found, tagged "oculto", and Enter opens it', async () => {
+    const user = userEvent.setup();
+    renderWithRouter(
+      <>
+        <Sidebar />
+        <Ubicacion />
+      </>,
+      { initialEntries: ['/tienda'] },
+    );
+    await waitFor(() => expect(mockApi.get).toHaveBeenCalled());
+    // Hidden in the sidebar as before.
+    expect(screen.queryByRole('link', { name: /Reclamos ML/ })).not.toBeInTheDocument();
+
+    await user.type(caja(), 'reclamos');
+    const opcion = screen.getByRole('option', { name: /Reclamos ML/ });
+    expect(opcion).toHaveTextContent('oculto');
+    await user.keyboard('{Enter}');
+    expect(screen.getByTestId('ubicacion')).toHaveTextContent('/claims');
   });
 
   it('a keyword finds the entry, and Enter opens it', async () => {
@@ -103,17 +124,30 @@ describe('Sidebar — menu search', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
-  describe('shortcut "/"', () => {
-    it('"/" outside a text field goes to the search box, shown in its placeholder', async () => {
+  describe('shortcut "º" (the key left of 1)', () => {
+    it('"º" outside a text field goes to the search box, shown in its placeholder', async () => {
       const user = userEvent.setup();
       renderWithRouter(<Sidebar />, { initialEntries: ['/tienda'] });
-      expect(caja()).toHaveAttribute('placeholder', 'Buscar en el menú ( / )');
-      await user.keyboard('/');
+      expect(caja()).toHaveAttribute('placeholder', 'Buscar en el menú ( º )');
+      await user.keyboard('º');
       expect(caja()).toHaveFocus();
       expect(caja()).toHaveValue('');
     });
 
-    it('"/" typed inside a text field is just a slash', async () => {
+    it('the same key on another layout (code Backquote) works too', () => {
+      renderWithRouter(<Sidebar />, { initialEntries: ['/tienda'] });
+      fireEvent.keyDown(document.body, { key: '`', code: 'Backquote' });
+      expect(caja()).toHaveFocus();
+    });
+
+    it('"/" no longer opens the search', async () => {
+      const user = userEvent.setup();
+      renderWithRouter(<Sidebar />, { initialEntries: ['/tienda'] });
+      await user.keyboard('/');
+      expect(caja()).not.toHaveFocus();
+    });
+
+    it('"º" typed inside a text field is just typed', async () => {
       const user = userEvent.setup();
       renderWithRouter(
         <>
@@ -123,8 +157,8 @@ describe('Sidebar — menu search', () => {
         { initialEntries: ['/tienda'] },
       );
       await user.click(screen.getByRole('textbox', { name: 'otro campo' }));
-      await user.keyboard('/');
-      expect(screen.getByRole('textbox', { name: 'otro campo' })).toHaveValue('/');
+      await user.keyboard('º');
+      expect(screen.getByRole('textbox', { name: 'otro campo' })).toHaveValue('º');
       expect(caja()).not.toHaveFocus();
     });
 
@@ -136,34 +170,34 @@ describe('Sidebar — menu search', () => {
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     });
 
-    it('on a phone, with the menu closed, "/" opens the palette', async () => {
+    it('on a phone, with the menu closed, "º" opens the palette', async () => {
       const original = window.matchMedia;
       window.matchMedia = (query) => ({ matches: query === '(max-width: 768px)', media: query, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} });
       try {
         const user = userEvent.setup();
         renderWithRouter(<Sidebar />, { initialEntries: ['/tienda'] });
-        await user.keyboard('/');
+        await user.keyboard('º');
         expect(screen.getByRole('dialog', { name: 'Buscar en el menú' })).toBeInTheDocument();
       } finally {
         window.matchMedia = original;
       }
     });
 
-    it('while editing the menu "/" does nothing', async () => {
+    it('while editing the menu "º" does nothing', async () => {
       const user = userEvent.setup();
       renderWithRouter(<Sidebar />, { initialEntries: ['/tienda'] });
       await waitFor(() => expect(screen.getByRole('button', { name: 'Editar menú' })).toBeEnabled());
       await user.click(screen.getByRole('button', { name: 'Editar menú' }));
-      await user.keyboard('/');
+      await user.keyboard('º');
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
       expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
     });
 
-    it('with the sidebar collapsed "/" opens the palette', async () => {
+    it('with the sidebar collapsed "º" opens the palette', async () => {
       localStorage.setItem('sidebarPinned', 'false');
       const user = userEvent.setup();
       renderWithRouter(<Sidebar />, { initialEntries: ['/tienda'] });
-      await user.keyboard('/');
+      await user.keyboard('º');
       const paleta = screen.getByRole('dialog', { name: 'Buscar en el menú' });
       expect(within(paleta).getByRole('combobox')).toHaveFocus();
     });

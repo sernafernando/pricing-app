@@ -1,11 +1,16 @@
-"""S6: the `pricing.write` scope. Only a user holding mcp.escribir gets it (downgraded to read at consent otherwise),
-read tokens never see nor call write tools, and read tools keep working with either token."""
+"""S6: the `pricing.write` scope. Granted at consent by permission: a user holding mcp.escribir gets it even when the
+client asked only for pricing.read (ChatGPT does), a user without it never gets it even when asked; tokens issued
+before keep their scope. Read tokens never see nor call write tools, and read tools keep working with either token."""
 
 from __future__ import annotations
+
+import pytest
 
 from app.models.mcp_oauth import McpConnection, McpToolCall
 from app.models.permiso import Permiso, RolPermisoBase
 from tests.mcp.conftest import (
+    CHATGPT_CLIENT_ID,
+    RESOURCE,
     WRITE_SCOPE,
     app_login,
     call_tool,
@@ -39,6 +44,14 @@ def _revoke(db, rol, codigo: str) -> None:
     db.commit()
 
 
+@pytest.fixture()
+def old_read_conn(mcp_client, mcp_user, rol_admin, grant_permiso):
+    """A connection made before the user got mcp.escribir: the user may write now, the token is read."""
+    conn = connect(mcp_client, mcp_user)
+    grant_permiso(rol_admin, "mcp.escribir")
+    return conn
+
+
 def _consent(client, user, scope: str) -> dict:
     _, challenge = pkce_pair()
     req = start_authorize(client, challenge, scope=scope)
@@ -60,11 +73,51 @@ def test_consent_card_says_read_only_when_the_user_lacks_mcp_escribir(mcp_client
     assert body["escritura"] is False
 
 
-def test_consent_card_for_a_read_request_is_unchanged(mcp_client, writer):
+def test_consent_card_for_a_read_request_by_a_writer_says_write(mcp_client, writer):
     body = _consent(mcp_client, writer, "pricing.read")
     assert body["escritura_pedida"] is False
-    assert body["escritura"] is False
+    assert body["escritura"] is True
     assert body["scope"] == "pricing.read"
+
+
+def test_consent_card_for_a_read_request_without_mcp_escribir_says_read_only(mcp_client, mcp_user):
+    body = _consent(mcp_client, mcp_user, "pricing.read")
+    assert body["escritura_pedida"] is False
+    assert body["escritura"] is False
+
+
+def test_a_writer_asking_only_for_read_gets_a_write_token(mcp_client, writer, db):
+    verifier, challenge = pkce_pair()
+    req = start_authorize(mcp_client, challenge, scope="pricing.read")
+    code = redirect_query(decide(mcp_client, req, app_login(mcp_client, writer)).json()["redirect_to"])["code"]
+    r = exchange_code(mcp_client, code, verifier)
+    assert r.status_code == 200, r.text
+    assert r.json()["scope"] == "pricing.read pricing.write"
+    assert db.query(McpConnection).one().scope == "pricing.read pricing.write"
+
+
+def test_a_user_without_mcp_escribir_asking_only_for_read_gets_a_read_token(mcp_client, mcp_user, db):
+    verifier, challenge = pkce_pair()
+    req = start_authorize(mcp_client, challenge, scope="pricing.read")
+    code = redirect_query(decide(mcp_client, req, app_login(mcp_client, mcp_user)).json()["redirect_to"])["code"]
+    r = exchange_code(mcp_client, code, verifier)
+    assert r.json()["scope"] == "pricing.read"
+    assert db.query(McpConnection).one().scope == "pricing.read"
+
+
+def test_an_existing_read_connection_stays_read_after_the_user_gets_mcp_escribir(mcp_client, old_read_conn, db):
+    r = mcp_client.post(
+        "/api/oauth/token",
+        data={
+            "grant_type": "refresh_token",
+            "refresh_token": old_read_conn.refresh,
+            "client_id": CHATGPT_CLIENT_ID,
+            "resource": RESOURCE,
+        },
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["scope"] == "pricing.read"
+    assert db.query(McpConnection).one().scope == "pricing.read"
 
 
 def test_a_user_without_mcp_escribir_gets_a_read_token(mcp_client, mcp_user, db):
@@ -91,9 +144,8 @@ def _tools(client, headers) -> dict[str, dict]:
     return {t["name"]: t for t in r.json()["result"]["tools"]}
 
 
-def test_a_read_token_does_not_list_write_tools(mcp_client, writer):
-    conn = connect(mcp_client, writer)
-    listed = _tools(mcp_client, conn.headers)
+def test_a_read_token_does_not_list_write_tools(mcp_client, old_read_conn):
+    listed = _tools(mcp_client, old_read_conn.headers)
     assert not WRITE_TOOLS & set(listed)
     assert "pubml_items" in listed
     assert listed["pubml_items"]["annotations"]["readOnlyHint"] is True
@@ -116,9 +168,8 @@ def test_a_write_token_lists_write_tools_with_annotations(mcp_client, writer):
     assert "pubml_items" in listed
 
 
-def test_a_read_token_cannot_call_a_write_tool(mcp_client, writer, db, write_enabled):
-    conn = connect(mcp_client, writer)
-    result = call_tool(mcp_client, conn.headers, "publicaciones_estado", {"modo": "plan"})
+def test_a_read_token_cannot_call_a_write_tool(mcp_client, old_read_conn, db, write_enabled):
+    result = call_tool(mcp_client, old_read_conn.headers, "publicaciones_estado", {"modo": "plan"})
     assert result["isError"] is True
     assert "denegada" in tool_text(result)
     assert "solo lectura" in tool_text(result)
@@ -180,11 +231,12 @@ def test_guard_layer_denies_a_read_scope_even_for_a_user_with_mcp_escribir(write
     assert "falta el scope pricing.write" in str(denied.value)
 
 
-def test_runtime_denies_a_read_token_even_without_the_guard_layer(mcp_client, writer, db, write_enabled, monkeypatch):
+def test_runtime_denies_a_read_token_even_without_the_guard_layer(
+    mcp_client, old_read_conn, db, write_enabled, monkeypatch
+):
     from app.mcp.write import guards
 
     monkeypatch.setattr(guards, "check_access", lambda db_, ctx: None)
-    conn = connect(mcp_client, writer)
-    result = call_tool(mcp_client, conn.headers, "publicaciones_estado", {"modo": "plan"})
+    result = call_tool(mcp_client, old_read_conn.headers, "publicaciones_estado", {"modo": "plan"})
     assert result["isError"] is True
     assert "solo lectura" in tool_text(result)

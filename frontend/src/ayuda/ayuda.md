@@ -24,7 +24,8 @@ Arriba del menú hay una caja **Buscar en el menú**. Escribí parte del nombre 
 - **Enter** abre la primera; con las **flechas** elegís otra. También podés hacer clic.
 - **Esc** borra lo que escribiste y vuelve el menú completo.
 - Con el menú cerrado (angosto), la **lupa** abre el buscador en el medio de la pantalla. **Esc** con la caja vacía lo cierra.
-- **Atajo:** la tecla **/** (fuera de un campo de texto) te lleva directo al buscador desde cualquier pantalla. Está indicado en la caja.
+- **Atajo:** la tecla **º**, la que está a la izquierda del 1 (fuera de un campo de texto), te lleva directo al buscador desde cualquier pantalla. Está indicado en la caja.
+- **Pantallas que ocultaste:** si sacaste una pantalla de tu menú personal, el buscador igual la encuentra y la marca como **oculto**. En la barra lateral sigue oculta.
 
 ## Personalizar tu menú
 
