@@ -61,7 +61,7 @@ class EtapaCambio(BaseModel):
     activa: Optional[bool] = None
 
 
-class EtapaOut(BaseModel):
+class CrmEtapaOut(BaseModel):
     id: int
     nombre: str
     orden: int
@@ -161,7 +161,7 @@ class OportunidadDetalleOut(OportunidadOut):
 
 
 class EtapasOut(BaseModel):
-    etapas: List[EtapaOut]
+    etapas: List[CrmEtapaOut]
 
 
 class OportunidadesOut(BaseModel):
@@ -267,30 +267,30 @@ def listar_etapas(
     db: Session = Depends(get_db),
 ) -> EtapasOut:
     """The pipeline's stages in funnel order, inactive ones included (opportunities may still be in them)."""
-    return EtapasOut(etapas=[EtapaOut.model_validate(e) for e in servicio.etapas(db)])
+    return EtapasOut(etapas=[CrmEtapaOut.model_validate(e) for e in servicio.etapas(db)])
 
 
-@router.post("/etapas", response_model=EtapaOut, status_code=201)
+@router.post("/etapas", response_model=CrmEtapaOut, status_code=201)
 def crear_etapa(
     datos: EtapaIn,
     _usuario: Usuario = Depends(require_permiso(PERMISO_ETAPAS)),
     db: Session = Depends(get_db),
-) -> EtapaOut:
+) -> CrmEtapaOut:
     try:
         etapa = servicio.crear_etapa(db, datos.model_dump())
     except servicio.OportunidadError as error:
         raise _rechazo(error) from error
     db.commit()
-    return EtapaOut.model_validate(etapa)
+    return CrmEtapaOut.model_validate(etapa)
 
 
-@router.put("/etapas/{etapa_id}", response_model=EtapaOut)
+@router.put("/etapas/{etapa_id}", response_model=CrmEtapaOut)
 def editar_etapa(
     etapa_id: int,
     datos: EtapaCambio,
     _usuario: Usuario = Depends(require_permiso(PERMISO_ETAPAS)),
     db: Session = Depends(get_db),
-) -> EtapaOut:
+) -> CrmEtapaOut:
     """Edit a stage; there is no delete (deactivate it). A new default probability applies only to the opportunities
     that enter the stage from now on."""
     cambios = datos.model_dump(exclude_unset=True)
@@ -302,7 +302,7 @@ def editar_etapa(
     except servicio.OportunidadError as error:
         raise _rechazo(error) from error
     db.commit()
-    return EtapaOut.model_validate(etapa)
+    return CrmEtapaOut.model_validate(etapa)
 
 
 # --- the form's pickers -----------------------------------------------------------------------------------------
