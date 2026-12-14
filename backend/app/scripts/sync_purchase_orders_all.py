@@ -34,6 +34,7 @@ from decimal import Decimal
 from itertools import groupby
 from sqlalchemy.orm import Session
 from sqlalchemy import and_, text
+from sqlalchemy.exc import OperationalError
 from app.core.database import SessionLocal, get_background_db
 from app.models.purchase_order_header import PurchaseOrderHeader
 from app.models.purchase_order_detail import PurchaseOrderDetail
@@ -337,8 +338,16 @@ async def sync_purchase_order_detail(db: Session, days: int = 7) -> tuple[int, i
         for oc_key, oc_records in groupby(sorted(data, key=_oc_key), key=_oc_key):
             recibidos: dict = {}
             if all(oc_key):
-                bloquear_pedidos_de_oc(db, *oc_key)
-                recibidos = recibido_en_pricing_por_pod(db, [oc_key])
+                try:
+                    bloquear_pedidos_de_oc(db, *oc_key)
+                    recibidos = recibido_en_pricing_por_pod(db, [oc_key])
+                except OperationalError as e:
+                    # A receipt holds the pedido past the lock timeout: skip this OC, the next cycle retries it.
+                    db.rollback()
+                    errores += 1
+                    errores_por_tipo["lock_oc"] = errores_por_tipo.get("lock_oc", 0) + 1
+                    print(f"\n  ⚠️  OC {oc_key} omitida: pedido bloqueado ({str(e)[:200]})")
+                    continue
             for record in oc_records:
                 try:
                     comp_id = record.get("comp_id")

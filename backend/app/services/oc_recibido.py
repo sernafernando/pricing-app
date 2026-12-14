@@ -19,7 +19,7 @@ from __future__ import annotations
 from decimal import Decimal
 from typing import Any, Iterable
 
-from sqlalchemy import func
+from sqlalchemy import func, text
 from sqlalchemy.orm import Session
 
 from app.models.pedido_compra import PedidoCompra
@@ -28,6 +28,8 @@ from app.models.pedido_compra_ingresos import PedidoCompraIngreso
 from app.models.pedido_compra_oc import PedidoCompraOc
 
 PodKey = tuple[int, int, int, int]  # (comp_id, bra_id, poh_id, pod_id)
+# How long a writer waits for a pedido another transaction holds (a receipt in Depósito) before giving up.
+LOCK_TIMEOUT = "30s"
 
 
 def _dec(value: Any) -> Decimal:
@@ -35,7 +37,9 @@ def _dec(value: Any) -> Decimal:
 
 
 def bloquear_pedidos_de_oc(db: Session, comp_id: int, bra_id: int, poh_id: int) -> list[int]:
-    """Lock (SELECT ... FOR UPDATE, in id order) every pedido linked to the OC; held until the caller commits."""
+    """Lock (SELECT ... FOR UPDATE, in id order) every pedido linked to the OC; held until the caller commits.
+
+    Waits at most ``LOCK_TIMEOUT`` (Postgres raises OperationalError past it, the caller rolls back)."""
     triple = (int(comp_id), int(bra_id), int(poh_id))
     vinculados = {
         int(r[0])
@@ -60,6 +64,8 @@ def bloquear_pedidos_de_oc(db: Session, comp_id: int, bra_id: int, poh_id: int) 
     if not vinculados:
         return []
     ids = sorted(vinculados)
+    if db.get_bind().dialect.name == "postgresql":
+        db.execute(text(f"SET LOCAL lock_timeout = '{LOCK_TIMEOUT}'"))
     db.query(PedidoCompra.id).filter(PedidoCompra.id.in_(ids)).order_by(PedidoCompra.id).with_for_update().all()
     return ids
 

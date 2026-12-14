@@ -435,3 +435,43 @@ def test_the_cron_still_writes_gbp_quantities_above_the_floor(db, pedido, active
     db.expire_all()
 
     assert _row(db, 1).pod_qty == Decimal("8")
+
+
+def test_every_oc_is_fetched_from_gbp_before_any_pedido_is_locked(db, pedido, active_user) -> None:
+    """With several OCs, no pedido lock is held while GBP answers (a receipt in Depósito never waits on HTTP)."""
+    db.add(PedidoCompraOc(pedido_id=pedido.id, oc_comp_id=1, oc_bra_id=45, oc_poh_id=501))
+    db.flush()
+    llamadas: list[str] = []
+    header_501 = {**_HEADER, "poh_id": 501}
+
+    def _fetch(params: dict[str, Any]) -> list[dict[str, Any]]:
+        llamadas.append("gbp")
+        if params.get("strScriptLabel") == "scriptPurchaseOrderHeader":
+            return [_HEADER, header_501]
+        return [_gbp(1, item_id=100, qty=5), {**_gbp(1, item_id=100, qty=5), "poh_id": 501}]
+
+    real_lock = oc_mirror_sync_service.bloquear_pedidos_de_oc
+
+    def _lock(*args: Any, **kwargs: Any) -> list[int]:
+        llamadas.append("lock")
+        return real_lock(*args, **kwargs)
+
+    with patch.object(oc_mirror_sync_service, "_fetch_gbp", side_effect=_fetch):
+        with patch.object(oc_mirror_sync_service, "bloquear_pedidos_de_oc", side_effect=_lock):
+            oc_mirror_sync_service.sync_ocs_for_pedido(db, pedido_id=pedido.id, usuario=active_user)
+
+    assert llamadas == ["gbp", "gbp", "gbp", "gbp", "lock", "lock"]
+
+
+def test_a_gbp_price_with_more_decimals_than_stored_is_not_a_change_every_time(db, pedido, active_user) -> None:
+    db.add(_line(1, item_id=100, qty="5", price="10"))
+    db.flush()
+    line = {**_gbp(1, item_id=100, qty=5), "pod_price": "12.3456789"}
+
+    first = _sync(db, pedido, active_user, [line])
+    db.expire_all()
+    second = _sync(db, pedido, active_user, [line])
+
+    assert [c["accion"] for c in first["cambios"]] == ["actualizada"]
+    assert second["cambios"] == []
+    assert db.query(CompraEvento).filter_by(tipo="oc_actualizada_desde_gbp").count() == 1

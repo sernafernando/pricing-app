@@ -230,3 +230,29 @@ def test_the_cron_waits_for_a_receipt_in_progress_and_floors_at_it(pg: Engine) -
     assert not hilo.is_alive()
 
     assert _qty(pg, 1) == Decimal("5")  # 3 + 2 received: the depósito balance stays at 0, never negative
+
+
+def test_the_cron_gives_up_on_an_oc_whose_pedido_stays_locked_and_goes_on(pg: Engine, monkeypatch) -> None:
+    """A receipt transaction left hanging never pins the cron: past the lock timeout it skips that OC, keeps going."""
+    from app.services import oc_recibido
+
+    monkeypatch.setattr(oc_recibido, "LOCK_TIMEOUT", "500ms")
+    pedido_id = _sembrar(pg, {1: "10"})
+    with sessionmaker(bind=pg)() as db:
+        db.add(PurchaseOrderDetail(comp_id=1, bra_id=45, poh_id=777, pod_id=9, item_id=900, pod_qty=Decimal("4")))
+        db.commit()
+    _FakeAsyncClient.rows = [_gbp(1, 6), {**_gbp(9, 2), "poh_id": 777}]
+
+    with sessionmaker(bind=pg)() as colgada:
+        _registrar_ingreso(colgada, pedido_id, 1, "1")  # never commits during the cron
+        with sessionmaker(bind=pg)() as cron_db:
+            with patch.object(sync_purchase_orders_all.httpx, "AsyncClient", _FakeAsyncClient):
+                nuevos, actualizados, errores = asyncio.run(
+                    sync_purchase_orders_all.sync_purchase_order_detail(cron_db, days=7)
+                )
+        colgada.rollback()
+
+    assert errores == 1
+    assert _qty(pg, 1) == Decimal("10")  # skipped: its pedido was locked
+    with sessionmaker(bind=pg)() as db:
+        assert db.query(PurchaseOrderDetail).filter_by(comp_id=1, bra_id=45, poh_id=777, pod_id=9).one().pod_qty == 2

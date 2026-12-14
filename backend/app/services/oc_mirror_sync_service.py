@@ -40,6 +40,7 @@ from app.services.oc_recibido import (
 logger = logging.getLogger(__name__)
 
 EVENTO_OC_ACTUALIZADA = "oc_actualizada_desde_gbp"
+_ESCALA = Decimal("0.000001")
 
 # Minimal columns for link validation + detalle/saldos (pod_qty / confirmed / item / stor).
 _HEADER_PLAIN = {
@@ -169,7 +170,8 @@ def _fmt(value: Any) -> Any:
     if isinstance(value, datetime):
         return value.isoformat()
     try:
-        return format(Decimal(str(value)).normalize(), "f")
+        # Stored as Numeric(18, 6): compare GBP values at that scale, or a longer one differs on every run.
+        return format(Decimal(str(value)).quantize(_ESCALA).normalize(), "f")
     except (InvalidOperation, ValueError):
         return str(value)
 
@@ -253,20 +255,8 @@ def _resolve_stale_pods(
     return removed_ids, with_activity
 
 
-def sync_oc_triple(
-    db: Session,
-    *,
-    oc_comp_id: int,
-    oc_bra_id: int,
-    oc_poh_id: int,
-) -> dict[str, Any]:
-    """Pull one OC from GBP and upsert header + detail for that triple.
-
-    After upserting, deletes local detail rows whose ``pod_id`` is absent from
-    the GBP payload so item replacements (new pod, old pod gone) do not leave
-    stale products in the mirror. The prune is skipped when GBP returns no
-    detail lines, and pruned pod_ids are reported (flagging those with local
-    arribos/ingresos).
+def _fetch_oc(oc_comp_id: int, oc_bra_id: int, oc_poh_id: int) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Read one OC's header and detail lines from GBP (no database access, no lock held).
 
     GBP quirks (verified live):
     - ``scriptPurchaseOrderHeader`` treats ``pohID`` as exclusive lower bound
@@ -300,7 +290,37 @@ def sync_oc_triple(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"OC ({oc_comp_id},{oc_bra_id},{oc_poh_id}) no encontrada en el ERP para sincronizar.",
         )
+    return headers, details
 
+
+def sync_oc_triple(
+    db: Session,
+    *,
+    oc_comp_id: int,
+    oc_bra_id: int,
+    oc_poh_id: int,
+) -> dict[str, Any]:
+    """Pull one OC from GBP and apply it to the mirror (see ``_aplicar_oc``)."""
+    headers, details = _fetch_oc(oc_comp_id, oc_bra_id, oc_poh_id)
+    return _aplicar_oc(
+        db, oc_comp_id=oc_comp_id, oc_bra_id=oc_bra_id, oc_poh_id=oc_poh_id, headers=headers, details=details
+    )
+
+
+def _aplicar_oc(
+    db: Session,
+    *,
+    oc_comp_id: int,
+    oc_bra_id: int,
+    oc_poh_id: int,
+    headers: list[dict[str, Any]],
+    details: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Upsert header + detail of one OC already read from GBP, under the lock of its pedidos.
+
+    Lines GBP no longer returns are removed when nothing was received, kept at the received quantity otherwise
+    (``_resolve_stale_pods``); skipped when GBP returned no detail line with a pod_id.
+    """
     pk = {"comp_id": oc_comp_id, "bra_id": oc_bra_id, "poh_id": oc_poh_id}
     header_counts = {"created": 0, "updated": 0, "error": 0}
     for record in headers:
@@ -434,7 +454,12 @@ def sync_ocs_for_pedido(
             )
         triples = [target]
 
-    results = [sync_oc_triple(db, oc_comp_id=c, oc_bra_id=b, oc_poh_id=p) for c, b, p in triples]
+    # Every OC is read from GBP first: no pedido lock is held while GBP answers.
+    leidas = [((c, b, p), _fetch_oc(c, b, p)) for c, b, p in triples]
+    results = [
+        _aplicar_oc(db, oc_comp_id=c, oc_bra_id=b, oc_poh_id=p, headers=headers, details=details)
+        for (c, b, p), (headers, details) in leidas
+    ]
     for result in results:
         if not result["cambios"]:
             continue
