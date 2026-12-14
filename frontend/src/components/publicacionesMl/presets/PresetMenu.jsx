@@ -186,6 +186,7 @@ function OverwriteModal({ preset, onCancel, onConfirm }) {
  * ML passes its own).
  * With `vistaLabels` (`{ vista: label }`) the list holds the presets of several views, each tagged with its view; a
  * preset of a view other than `currentVista` goes through `onSwitchVista(preset)`, which switches the page to it.
+ * `soloCompartidos` (Etiquetas ML): every preset is shared; without `canShare` the presets are only applied.
  */
 export default function PresetMenu({
   presets,
@@ -200,6 +201,7 @@ export default function PresetMenu({
   vistaLabels = null,
   currentVista = null,
   onSwitchVista = null,
+  soloCompartidos = false,
 }) {
   const popoverId = useId();
   const [open, setOpen] = useState(false);
@@ -265,7 +267,11 @@ export default function PresetMenu({
   };
 
   const saveNew = async ({ nombre, compartido }) => {
-    const preset = await presets.create({ nombre, compartido: canShare && compartido, payload: payload() });
+    const preset = await presets.create({
+      nombre,
+      compartido: soloCompartidos || (canShare && compartido),
+      payload: payload(),
+    });
     view.setPresetId(preset.id);
     setDialog(null);
   };
@@ -377,14 +383,21 @@ export default function PresetMenu({
                 <span className={styles.saveChangesLabel}>Guardar cambios en {active.nombre}</span>
               </button>
             )}
-            <button type="button" className="btn-tesla ghost sm" onClick={() => openDialog({ kind: 'new' })}>
-              Guardar como nuevo
-            </button>
+            {(!soloCompartidos || canShare) && (
+              <button type="button" className="btn-tesla ghost sm" onClick={() => openDialog({ kind: 'new' })}>
+                Guardar como nuevo
+              </button>
+            )}
           </div>
         </div>
       )}
       {dialog?.kind === 'new' && (
-        <NameModal title="Guardar como nuevo preset" canShare={canShare} onCancel={() => setDialog(null)} onSave={saveNew} />
+        <NameModal
+          title={soloCompartidos ? 'Guardar como nuevo preset compartido' : 'Guardar como nuevo preset'}
+          canShare={canShare && !soloCompartidos}
+          onCancel={() => setDialog(null)}
+          onSave={saveNew}
+        />
       )}
       {dialog?.kind === 'rename' && (
         <NameModal

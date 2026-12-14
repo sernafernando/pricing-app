@@ -143,6 +143,20 @@ def _medidas_por_codigo(db: Session, codigos: set[str]) -> dict[str, tuple[Optio
     return medidas
 
 
+def precios_de(lineas: list, envio_de_orden: dict[int, int]) -> dict[int, Optional[Decimal]]:
+    """ML sale price of each shipment: the sum of unit_price x quantity of every product of its orders (a pack has
+    several), never the shipping cost. A shipment with a line without price or quantity has no price (None): a
+    partial sum would understate what the parcel is worth."""
+    precios: dict[int, Optional[Decimal]] = {}
+    for line in lineas:
+        envio = envio_de_orden[line.order_id]
+        if line.unit_price is None or line.quantity is None:
+            precios[envio] = None
+        elif envio not in precios or precios[envio] is not None:
+            precios[envio] = precios.get(envio, Decimal(0)) + Decimal(line.unit_price) * line.quantity
+    return precios
+
+
 def listar(
     db: Session,
     tipo: Optional[str],
@@ -150,8 +164,11 @@ def listar(
     incluir_impresos: bool,
     domicilio: Optional[str] = None,
     zona: Optional[str] = None,
+    precio_min: Optional[Decimal] = None,
+    precio_max: Optional[Decimal] = None,
 ) -> list[dict]:
-    """Printable shipments with their products, units, parcel size, address type and zone, oldest first."""
+    """Printable shipments with their products, units, parcel size, address type, zone and ML sale price, oldest
+    first. The price range leaves out the shipments priced outside it; a shipment without a price stays (S4)."""
     envios = envios_imprimibles(db, incluir_impresos)
     if tipo:
         envios = [e for e in envios if tipo_envio(e) == tipo]
@@ -179,6 +196,7 @@ def listar(
     medidas = _medidas_por_codigo(db, {line.seller_sku for line in lineas if line.seller_sku})
 
     productos_por_envio: dict[int, dict[str, dict]] = {i: {} for i in ids}
+    precios = precios_de(lineas, envio_de_orden)
     for line in lineas:
         codigo = line.seller_sku or line.item_id
         desc, _ = medidas.get(line.seller_sku, (None, None))
@@ -196,6 +214,11 @@ def listar(
             b = bulto([(None, 1)], cortes)
         if tamano and b.tamano != tamano:
             continue
+        precio = precios.get(e.shipment_id)
+        if precio is not None and (
+            (precio_min is not None and precio < precio_min) or (precio_max is not None and precio > precio_max)
+        ):
+            continue
         resultado.append(
             {
                 "shipment_id": str(e.shipment_id),
@@ -211,6 +234,7 @@ def listar(
                 "volumen_cm3": b.volumen_cm3,
                 "peso_kg": b.peso_kg,
                 "lado_max_cm": b.lado_max_cm,
+                "precio": precio,
             }
         )
     return resultado
