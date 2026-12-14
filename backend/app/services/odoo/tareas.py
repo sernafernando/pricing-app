@@ -22,9 +22,17 @@ from typing import Any, Optional, Sequence
 
 from sqlalchemy.orm import Session
 
+from app.models.equipo import Equipo, EquipoMiembro
+from app.models.usuario import Usuario
 from app.schemas.odoo_tareas import (
     TareaEtapaOut,
     PersonaTarea,
+    ProyectoCrear,
+    ProyectoDetalle,
+    ProyectoEditar,
+    ProyectoEquipo,
+    ProyectoEtapas,
+    ProyectoMiembro,
     ProyectoOut,
     ProyectoTarea,
     TableroOut,
@@ -41,7 +49,14 @@ from app.services.odoo.calendario import (
     html_a_texto,
     texto_a_html,
 )
-from app.services.odoo.credenciales import OdooCliente, uids_de, usuarios_de_uids
+from app.services.odoo.credenciales import (
+    OdooCliente,
+    partners_de,
+    personas_invitables,
+    uids_de,
+    usuarios_de_partners,
+    usuarios_de_uids,
+)
 from app.services.odoo.rpc import OdooNoExiste, OdooValidacion
 
 TAREA = "project.task"
@@ -49,6 +64,8 @@ ETAPA = "project.task.type"
 PROYECTO = "project.project"
 ETIQUETA = "project.tags"
 USUARIO = "res.users"
+PARTNER = "res.partner"
+ETAPAS_INICIALES = ("Pendiente", "En curso", "Hecho")
 LIMITE = 500
 CERRADAS = ["1_done", "1_canceled"]
 CAMPOS = [
@@ -339,3 +356,168 @@ def mover_tarea(
     for ids, secuencia in desplazar:
         cliente.call(TAREA, "write", ids, {"sequence": secuencia})
     return _leer(db, cliente, tarea_id, False)
+
+
+# --- project administration (`odoo.proyectos`) ------------------------------------------------------------------
+#
+# A project is created only-for-its-followers (`privacy_visibility = followers`): its members are Odoo followers, and
+# its tasks follow the project's visibility. Followers that are not Pricing users are shown by Odoo's name and never
+# touched; the caller's own partner is never unsubscribed. Projects and stages are never deleted from here.
+
+
+class MiembrosSinCuenta(OdooValidacion):
+    """A chosen member has no live Odoo twin, so he cannot follow the project (answers 422)."""
+
+    def __init__(self) -> None:
+        super().__init__(f"{PROYECTO}.message_subscribe", "Alguno de los miembros no tiene usuario en Odoo.")
+
+
+class EtapaOmitida(OdooValidacion):
+    """A current stage of the project is missing from the new order: Pricing never deletes stages (answers 422)."""
+
+    def __init__(self) -> None:
+        super().__init__(f"{ETAPA}.write", "No se pueden borrar etapas desde Pricing.")
+
+
+class EtapaDeOtroProyecto(OdooValidacion):
+    """A stage id that is not one of the project's stages (answers 422)."""
+
+    def __init__(self) -> None:
+        super().__init__(f"{ETAPA}.write", "La etapa no es de este proyecto.")
+
+
+class EtapaRepetida(OdooValidacion):
+    """The same stage id twice in the new order (answers 422)."""
+
+    def __init__(self) -> None:
+        super().__init__(f"{ETAPA}.write", "Una etapa aparece dos veces.")
+
+
+def equipos(db: Session) -> list[ProyectoEquipo]:
+    """Every Pricing team with its members that have a live Odoo twin (the people a project can show to). The global
+    color layer (`es_global`) is a sentinel, not a group of people: it is left out."""
+    invitables = {usuario_id for usuario_id, _ in personas_invitables(db, excluir_id=0)}
+    miembros: dict[int, list[int]] = {}
+    for equipo_id, usuario_id in db.query(EquipoMiembro.equipo_id, EquipoMiembro.usuario_id).all():
+        if usuario_id in invitables:
+            miembros.setdefault(equipo_id, []).append(usuario_id)
+    return [
+        ProyectoEquipo(id=equipo.id, nombre=equipo.nombre, usuario_ids=sorted(miembros.get(equipo.id, [])))
+        for equipo in db.query(Equipo).filter(Equipo.es_global.is_(False)).order_by(Equipo.nombre, Equipo.id).all()
+    ]
+
+
+def _partners_miembros(db: Session, miembros: Sequence[int]) -> list[int]:
+    """Each member's twin partner, in the order given; refuses members without a live twin."""
+    pedidos = list(dict.fromkeys(miembros))
+    mapa = partners_de(db, pedidos)
+    if any(u not in mapa for u in pedidos):
+        raise MiembrosSinCuenta()
+    return [mapa[u] for u in pedidos]
+
+
+def _etapas(cliente: OdooCliente, proyecto_id: int) -> list[dict]:
+    return (
+        cliente.call(
+            ETAPA, "search_read", [("project_ids", "in", [proyecto_id])], fields=["name", "fold"], order="sequence, id"
+        )
+        or []
+    )
+
+
+def _etapas_out(etapas: Sequence[dict]) -> list[TareaEtapaOut]:
+    return [TareaEtapaOut(id=e["id"], nombre=e.get("name") or "", plegada=bool(e.get("fold"))) for e in etapas]
+
+
+def _proyecto(cliente: OdooCliente, proyecto_id: int, campos: list[str]) -> dict:
+    filas = cliente.call(PROYECTO, "read", [proyecto_id], fields=campos)
+    if not filas:
+        raise OdooNoExiste(f"{PROYECTO}.read", "missing")
+    return filas[0]
+
+
+def detalle_proyecto(db: Session, cliente: OdooCliente, proyecto_id: int) -> ProyectoDetalle:
+    """The project's name, its followers (Pricing users or Odoo names) and its stages in order."""
+    proyecto = _proyecto(cliente, proyecto_id, ["name", "message_partner_ids"])
+    partner_ids = list(proyecto.get("message_partner_ids") or [])
+    usuario_de = usuarios_de_partners(db, partner_ids)
+    nombres_pricing = (
+        dict(db.query(Usuario.id, Usuario.nombre).filter(Usuario.id.in_(list(usuario_de.values()))).all())
+        if usuario_de
+        else {}
+    )
+    ajenos = [p for p in partner_ids if p not in usuario_de]
+    nombres_odoo = (
+        {p["id"]: p.get("name") or "" for p in cliente.call(PARTNER, "read", ajenos, fields=["name"]) or []}
+        if ajenos
+        else {}
+    )
+    miembros = [
+        ProyectoMiembro(usuario_id=usuario_de[p], nombre=nombres_pricing.get(usuario_de[p]) or "")
+        if p in usuario_de
+        else ProyectoMiembro(usuario_id=None, nombre=nombres_odoo.get(p, ""))
+        for p in partner_ids
+    ]
+    return ProyectoDetalle(
+        id=proyecto_id,
+        nombre=proyecto.get("name") or "",
+        miembros=miembros,
+        etapas=_etapas_out(_etapas(cliente, proyecto_id)),
+    )
+
+
+def crear_proyecto(db: Session, cliente: OdooCliente, datos: ProyectoCrear) -> ProyectoDetalle:
+    """Creates a followers-only project with the default stages; its members and the creator follow it."""
+    partners = _partners_miembros(db, datos.miembros)
+    if cliente.partner_id is not None and cliente.partner_id not in partners:
+        partners.append(cliente.partner_id)
+    creado = cliente.call(PROYECTO, "create", {"name": datos.nombre, "privacy_visibility": "followers"})
+    proyecto_id = int(creado[0] if isinstance(creado, list) else creado)
+    for secuencia, nombre in enumerate(ETAPAS_INICIALES, start=1):
+        cliente.call(ETAPA, "create", {"name": nombre, "sequence": secuencia, "project_ids": [(4, proyecto_id)]})
+    if partners:
+        cliente.call(PROYECTO, "message_subscribe", [proyecto_id], partner_ids=partners)
+    return detalle_proyecto(db, cliente, proyecto_id)
+
+
+def editar_proyecto(db: Session, cliente: OdooCliente, proyecto_id: int, datos: ProyectoEditar) -> ProyectoDetalle:
+    """Renames the project and/or replaces its Pricing-user followers with `miembros`."""
+    cambios = datos.model_dump(exclude_unset=True)
+    deseados = _partners_miembros(db, cambios["miembros"]) if "miembros" in cambios else None
+    if "nombre" in cambios:
+        cliente.call(PROYECTO, "write", [proyecto_id], {"name": cambios["nombre"]})
+    if deseados is not None:
+        actuales = list(_proyecto(cliente, proyecto_id, ["message_partner_ids"]).get("message_partner_ids") or [])
+        de_pricing = set(usuarios_de_partners(db, actuales))
+        sumar = [p for p in deseados if p not in actuales]
+        quitar = [p for p in actuales if p in de_pricing and p not in deseados and p != cliente.partner_id]
+        if sumar:
+            cliente.call(PROYECTO, "message_subscribe", [proyecto_id], partner_ids=sumar)
+        if quitar:
+            cliente.call(PROYECTO, "message_unsubscribe", [proyecto_id], partner_ids=quitar)
+    return detalle_proyecto(db, cliente, proyecto_id)
+
+
+def ordenar_etapas(cliente: OdooCliente, proyecto_id: int, datos: ProyectoEtapas) -> list[TareaEtapaOut]:
+    """Renames, adds and reorders the project's stages (sequence = position + 1). Every current stage must be in the
+    list: none is deleted. Everything is checked before the first write."""
+    _proyecto(cliente, proyecto_id, ["name"])  # 404 for a missing project, before creating stages for it
+    actuales = {e["id"]: e.get("name") or "" for e in _etapas(cliente, proyecto_id)}
+    ids = [e.id for e in datos.etapas if e.id is not None]
+    if len(ids) != len(set(ids)):
+        raise EtapaRepetida()
+    if any(i not in actuales for i in ids):
+        raise EtapaDeOtroProyecto()
+    if set(actuales) - set(ids):
+        raise EtapaOmitida()
+    for secuencia, etapa in enumerate(datos.etapas, start=1):
+        if etapa.id is None:
+            cliente.call(
+                ETAPA, "create", {"name": etapa.nombre, "sequence": secuencia, "project_ids": [(4, proyecto_id)]}
+            )
+            continue
+        valores: dict[str, Any] = {"sequence": secuencia}
+        if etapa.nombre != actuales[etapa.id]:
+            valores["name"] = etapa.nombre
+        cliente.call(ETAPA, "write", [etapa.id], valores)
+    return _etapas_out(_etapas(cliente, proyecto_id))

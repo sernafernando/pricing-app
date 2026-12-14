@@ -79,6 +79,10 @@ EXCLUDED_ROUTES: dict[str, str] = {
         "acts in Odoo with the user's own key; the MCP stays out of personal task boards"
     ),
     "/api/odoo/tareas/mias": "acts in Odoo with the user's own key; the MCP stays out of personal task boards",
+    "/api/odoo/tareas/equipos": "acts in Odoo with the user's own key; the MCP stays out of personal task boards",
+    "/api/odoo/tareas/proyectos/{proyecto_id}": (
+        "acts in Odoo with the user's own key; the MCP stays out of personal task boards"
+    ),
     "/api/odoo/tareas/{tarea_id}": "acts in Odoo with the user's own key; the MCP stays out of personal task boards",
     "/api/ventas-fuera-pdf/operaciones/listado": "same PDF operations as the curated ventas_por_fuera tool (curated tool wins)",
     "/api/ventas-fuera-pdf/cargas/{carga_id}/control": "one upload's PDF-vs-GBP control report (uploads screen, incident"
