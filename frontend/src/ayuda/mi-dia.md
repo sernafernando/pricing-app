@@ -20,3 +20,10 @@ Arriba se ven los números del día: **Llamadas**, **Conversaciones**, **Sin cla
 6. En **Carga manual** anotá lo que el sistema no ve: el **Segmento**, las **Reuniones / visitas**, los **Emails** enviados y las **Observaciones**. Tocar **Guardar**.
 
 Se puede corregir hoy y los 7 días anteriores. Los días más viejos se ven en **Solo lectura**.
+
+### Mails de clientes
+
+- Si tenés un buzón de mail asignado solo a vos, cada mail que te escribe un cliente vinculado aparece en tu día como un ítem con ícono de sobre. Queda **Sin responder** apenas llega, igual que un chat, y va arriba.
+- Se da por respondido cuando contestás desde ese buzón en el mismo hilo (desde Pricing o desde Ferozo). **Responder** lo abre en **CRM → Mail**.
+- Un mail no se clasifica: solo se responde. Los buzones compartidos (asignados a un rol o a varias personas) no cuentan para nadie.
+- Un chat de WhatsApp sin responder queda solo como **Contactado por mail** si después le mandaste un mail a ese cliente. No hace falta marcarlo con la tecla 9.

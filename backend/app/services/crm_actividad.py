@@ -32,6 +32,7 @@ from app.models.crm_clasificacion import CIERRES, CONTACTADO_MAIL, NO_CORRESPOND
 from app.models.rrhh_empleado import RRHHEmpleado
 from app.models.usuario import Usuario
 from app.services import crm_nuevos_clientes as nuevos
+from app.services import crm_mail_conversaciones as mail
 from app.services import crm_whatsapp_conversaciones as whatsapp
 from app.services.anura.llamadas import atendida
 
@@ -237,6 +238,8 @@ class _Derivados:
         self.nuevos, self.conversiones_clientes = nuevos.conteo(nuevos.primeras_compras(db, desde, hasta))
         chats = whatsapp.conversaciones(db, usuario_ids, desde, hasta)
         clasificados = _chats_clasificados(db, usuario_ids, desde, hasta, sorted({c.whatsapp_chat_id for c in chats}))
+        por_mail = mail.contactados_por_mail(db, chats)  # unanswered chats whose customer got a mail afterwards
+        hilos = mail.conversaciones(db, usuario_ids, desde, hasta)
         self.conversaciones: Counter[tuple[int, date]] = Counter()
         self.chats_pendientes: Counter[tuple[int, date]] = Counter()
         self.requerian: Counter[tuple[int, date]] = Counter()
@@ -249,7 +252,10 @@ class _Derivados:
         for c in chats:
             clave = (c.usuario_id, c.fecha)
             marca = clasificados.get((c.usuario_id, c.whatsapp_chat_id, c.fecha))
-            estado = estado_chat(c, marca or clasificados.get((0, c.whatsapp_chat_id, c.fecha)))
+            marca = marca or clasificados.get((0, c.whatsapp_chat_id, c.fecha))
+            if marca is None and (c.whatsapp_chat_id, c.fecha) in por_mail:
+                marca = CONTACTADO_MAIL
+            estado = estado_chat(c, marca)
             if estado.tipo in CONTADOR_DE_TIPO:
                 self.clases_chats.setdefault(clave, Counter())[estado.tipo] += 1
             self.conversaciones[clave] += 1
@@ -258,6 +264,14 @@ class _Derivados:
             self.respondidas[clave] += int(estado.respondida)
             self.por_mail[clave] += int(estado.por_mail)
             self.cerradas[clave] += int(estado.tipo == NO_CORRESPONDIA)
+            if estado.minutos_respuesta is not None:
+                self.minutos.setdefault(clave, []).append(estado.minutos_respuesta)
+        # A customer's mail thread requires an answer like a chat; it takes no class (never "sin clasificar").
+        for c in hilos:
+            clave = (c.usuario_id, c.fecha)
+            estado = estado_chat(c, None)
+            self.requerian[clave] += int(estado.requiere_respuesta)
+            self.respondidas[clave] += int(estado.respondida)
             if estado.minutos_respuesta is not None:
                 self.minutos.setdefault(clave, []).append(estado.minutos_respuesta)
 

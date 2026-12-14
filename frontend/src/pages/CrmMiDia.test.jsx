@@ -80,6 +80,26 @@ beforeEach(() => {
 const filas = () => screen.getAllByRole('listitem');
 
 describe('CrmMiDia', () => {
+  it('shows an unanswered customer mail first, with a link to answer it and no classes', async () => {
+    items = [
+      llamada(),
+      chat({ id: 99, contacto: 'Chat con mail', atendida: false, clasificable: false, respondida: false, tipo: 'contactado_mail', cierre_automatico: true }),
+      { origen: 'mail', id: 501, hora: '2026-12-10T13:30:00Z', contacto: 'Cliente Mail', atendida: false, clasificable: false, pendiente: true, tipo: null, requiere_respuesta: true, respondida: false, minutos_respuesta: null },
+    ];
+    render(<CrmMiDia />);
+    const mail = await screen.findByText('Cliente Mail');
+    const fila = mail.closest('li');
+    expect(filas()[0]).toBe(fila);
+    expect(within(fila).getByText('Sin responder')).toBeInTheDocument();
+    expect(within(fila).getByRole('link', { name: /Responder/ })).toHaveAttribute('href', '/mail?mensaje=501');
+    expect(within(fila).queryAllByRole('button')).toHaveLength(0);
+    // A chat contacted by mail by itself (a mail went to the customer afterwards) shows it, with nothing to undo.
+    const chatMail = screen.getByText('Chat con mail').closest('li');
+    expect(within(chatMail).getByText('Contactado por mail')).toBeInTheDocument();
+    expect(within(chatMail).queryAllByRole('button')).toHaveLength(0);
+  });
+
+
   it('shows the day counters with the median response time and the unanswered chats', async () => {
     render(<CrmMiDia />);
     const resumen = await screen.findByRole('region', { name: 'Resumen del día' });

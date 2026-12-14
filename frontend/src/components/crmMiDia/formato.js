@@ -40,9 +40,9 @@ export const correr = (fecha, dias) => {
 export const hora = (iso) =>
   iso ? new Intl.DateTimeFormat('es-AR', { timeZone: BUSINESS_TZ, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(iso)) : '';
 
-/** A chat the customer wrote and nobody answered nor marked: it goes first and waits for a reply or the 0 key. */
+/** A chat or a customer's mail nobody answered nor marked: it goes first and waits for a reply (or, a chat, the 0 key). */
 export const sinResponder = (item) =>
-  item.origen === 'whatsapp' && item.requiere_respuesta && !item.respondida && !esCierre(item.tipo);
+  (item.origen === 'whatsapp' || item.origen === 'mail') && item.requiere_respuesta && !item.respondida && !esCierre(item.tipo);
 
 /** The unanswered chats first; the rest keeps the API order (calls oldest first, then conversations). */
 export const ordenar = (items) => [...items.filter(sinResponder), ...items.filter((i) => !sinResponder(i))];

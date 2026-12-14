@@ -13,7 +13,8 @@ Las columnas son:
 - **Segmento**, **Reuniones / visitas** y **Emails**: lo que el vendedor cargó a mano. Si un día hábil no lo cargó, **Segmento** dice **Sin cargar** y las otras dos muestran **—**.
 - **Llamadas** y **Conversaciones**: las llamadas de Anura de su interno y sus chats de WhatsApp del día. Si su legajo no tiene un interno asignado, **Llamadas** dice **Sin interno**.
 - **Sin clasificar** y **Sin responder**: lo que le falta resolver ese día. Cuando hay alguno se marca con un ícono de alerta.
-- **Respondidas por mail** y **Cerradas sin respuesta**: los chats sin responder que el vendedor cerró con **Contactado por mail** o con **Listo (no requiere respuesta)**. No cuentan como sin responder, pero se ven aparte para que no sea trabajo escondido. Los de mail cuentan como que pedían respuesta, sin tiempo de respuesta.
+- **Respondidas por mail** y **Cerradas sin respuesta**: los chats sin responder que el vendedor cerró con **Contactado por mail** o con **Listo (no requiere respuesta)**. No cuentan como sin responder, pero se ven aparte para que no sea trabajo escondido. Los de mail cuentan como que pedían respuesta, sin tiempo de respuesta. Un chat queda también como respondido por mail solo, cuando después se le mandó un mail al cliente.
+- **Requerían respuesta**, **Respondidas**, **Sin responder** y el tiempo de respuesta incluyen los mails de clientes del buzón propio de cada vendedor (un buzón asignado solo a esa persona).
 - **Mediana de respuesta**: cuánto tardó en contestar el primer mensaje del cliente, en minutos.
 - Una columna por clase: **Contacto efectivo**, **Prospecto nuevo**, **Cotización**, **Seguimiento** e **Incidente**.
 - **Nuevos clientes** y **Conversiones**, cuando están disponibles: los clientes cuya primera compra fue ese día en una factura del vendedor, y cuántos de ellos venían de un prospecto con seguimiento.

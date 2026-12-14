@@ -31,7 +31,7 @@ MAXIMO_CONTADOR = 10_000  # a day's count; above it is a typo, and past INTEGER 
 LARGO_OBSERVACIONES = 2000
 Contador = Annotated[int, Field(ge=0, le=MAXIMO_CONTADOR)]
 Marca = Literal[MARCAS]  # type: ignore[valid-type]  # a class, or no_correspondia on an unanswered chat (owner L5)
-Origen = Literal["llamada", "whatsapp"]
+Origen = Literal["llamada", "whatsapp", "mail"]
 
 
 class ActividadCargar(BaseModel):
@@ -115,6 +115,8 @@ class Item(BaseModel):
     # A closing mark (no_correspondia / contactado_mail): who set it and when; it may come from the WhatsApp inbox.
     marcado_por: Optional[int] = None
     marcado_at: Optional[datetime] = None
+    # "Contactado por mail" by itself: a company mailbox wrote to the customer after the chat (mail-imap E6).
+    cierre_automatico: bool = False
 
 
 class ItemsDia(BaseModel):
@@ -205,7 +207,10 @@ def clasificar_item(
 ) -> Item:
     """Classify one of your answered calls or conversations of the day, mark an unanswered chat `no_correspondia`, or
     clear either with `tipo: null`. Someone else's item or another day's is a 404; an unanswered call, a class on an
-    unanswered chat, `no_correspondia` on a call or an answered chat, or a day past the 7-day window is a 422."""
+    unanswered chat, `no_correspondia` on a call or an answered chat, or a day past the 7-day window is a 422. A mail
+    thread takes no class: it is answered from CRM -> Mail (422)."""
+    if origen == "mail":
+        raise HTTPException(status_code=422, detail="Un mail no se clasifica: se responde desde CRM → Mail")
     try:
         return Item.model_validate(
             clasificaciones.clasificar(db, user.id, fecha, origen, item_id, datos.tipo, datos.cust_id)

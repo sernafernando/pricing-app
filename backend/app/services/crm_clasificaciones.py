@@ -18,9 +18,10 @@ from sqlalchemy.orm import Session
 
 from app.models.anura import AnuraLlamada
 from app.models.auditoria import Auditoria, TipoAccion, de_entidad
-from app.models.crm_clasificacion import CIERRES, LLAMADA, WHATSAPP, CrmClasificacion
+from app.models.crm_clasificacion import CIERRES, CONTACTADO_MAIL, LLAMADA, WHATSAPP, CrmClasificacion
 from app.models.whatsapp import WhatsappChat
 from app.services import crm_actividad as actividad
+from app.services import crm_mail_conversaciones as mail
 from app.services import crm_whatsapp_conversaciones as whatsapp
 from app.services.anura.llamadas import atendida
 
@@ -44,10 +45,37 @@ def _item_llamada(llamada: AnuraLlamada, clase: CrmClasificacion | None) -> dict
     }
 
 
-def _item_chat(conversacion: whatsapp.Conversacion, clase: CrmClasificacion | None) -> dict[str, Any]:
+def _item_mail(conversacion: whatsapp.Conversacion) -> dict[str, Any]:
+    """A customer's mail thread (mail-imap E6): `id` is its first received mail of the day (opens in CRM -> Mail);
+    it takes no class: it is pending until the seller's mailbox answers in the thread."""
+    estado = actividad.estado_chat(conversacion, None)
+    return {
+        "origen": "mail",
+        "id": conversacion.mail_id,
+        "hora": conversacion.primer_entrante,
+        "contacto": conversacion.nombre,
+        "direccion": None,
+        "atendida": conversacion.tuvo_respuesta,
+        "clasificable": False,
+        "pendiente": not estado.respondida,
+        "requiere_respuesta": estado.requiere_respuesta,
+        "respondida": estado.respondida,
+        "minutos_respuesta": estado.minutos_respuesta,
+        "tipo": None,
+        "cust_id": conversacion.cust_id,
+        "marcado_por": None,
+        "marcado_at": None,
+    }
+
+
+def _item_chat(
+    conversacion: whatsapp.Conversacion, clase: CrmClasificacion | None, por_mail: bool = False
+) -> dict[str, Any]:
     """A conversation: `hora` is the customer's first message of the day, `atendida` says whether it got a reply (or
-    only the seller wrote); only then it takes a class. The chat's linked customer is the default."""
-    estado = actividad.estado_chat(conversacion, clase.tipo if clase else None)
+    only the seller wrote); only then it takes a class. The chat's linked customer is the default. `por_mail`: the
+    customer got a mail after it, so with no mark of its own it is "Contactado por mail"."""
+    tipo = clase.tipo if clase else (CONTACTADO_MAIL if por_mail else None)
+    estado = actividad.estado_chat(conversacion, tipo)
     return {
         "origen": WHATSAPP,
         "id": conversacion.whatsapp_chat_id,
@@ -65,6 +93,8 @@ def _item_chat(conversacion: whatsapp.Conversacion, clase: CrmClasificacion | No
         # Who closed it and when (a mark is shared with the WhatsApp inbox: it may be someone else's).
         "marcado_por": clase.clasificado_por if clase and estado.tipo in CIERRES else None,
         "marcado_at": clase.clasificado_at if clase and estado.tipo in CIERRES else None,
+        # "Contactado por mail" by itself: the customer got a mail after the chat (no mark of anyone's).
+        "cierre_automatico": clase is None and estado.por_mail,
     }
 
 
@@ -106,11 +136,13 @@ def items(db: Session, usuario_id: int, fecha: date) -> dict[str, Any]:
         )
     por_llamada = {c.anura_llamada_id: c for c in clases if c.origen == LLAMADA}
     por_chat = {c.whatsapp_chat_id: c for c in clases if c.origen == WHATSAPP}
+    por_mail = mail.contactados_por_mail(db, chats)
     return {
         "fecha": fecha,
         "editable": actividad.editable(fecha),
         "items": [_item_llamada(x, por_llamada.get(x.id)) for x in llamadas]
-        + [_item_chat(c, por_chat.get(c.whatsapp_chat_id)) for c in chats],
+        + [_item_chat(c, por_chat.get(c.whatsapp_chat_id), (c.whatsapp_chat_id, c.fecha) in por_mail) for c in chats]
+        + [_item_mail(c) for c in mail.conversaciones(db, [usuario_id], fecha, fecha)],
     }
 
 
