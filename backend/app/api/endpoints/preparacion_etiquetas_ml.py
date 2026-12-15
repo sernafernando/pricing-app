@@ -14,6 +14,7 @@ import uuid
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from typing import List, Literal, Optional
+from zoneinfo import ZoneInfo
 
 import anyio
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
@@ -23,6 +24,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_current_user
 from app.api.endpoints.etiquetas_colecta import _resolver_colecta, registrar_zpl_colecta
 from app.api.endpoints.etiquetas_upload import registrar_zpl_flex
+from app.core.constants import BUSINESS_TIMEZONE
 from app.core.database import get_db
 from app.core.sse import sse_publish_bg
 from app.models.etiqueta_colecta import EtiquetaColecta
@@ -99,8 +101,22 @@ def listar_etiquetas_ml(
     return servicio.listar(db, tipo, tamano, incluir_impresos, domicilio, zona, precio_min, precio_max)
 
 
+def _hoy() -> date:
+    """The business day in Argentina, whatever the server's clock zone."""
+    return datetime.now(ZoneInfo(BUSINESS_TIMEZONE)).date()
+
+
 class ImprimirRequest(BaseModel):
     shipment_ids: List[str] = Field(..., min_length=1, max_length=500)
+    # "¿Para cuándo?" (etiquetas-fecha-lote S2/S2c): the shipping date the auto-load registers the labels with, exactly
+    # as the manual uploads take it (Envíos Flex's fecha_envio, the colecta of that day). Missing = today, as before.
+    fecha_envio: Optional[date] = None
+
+    @model_validator(mode="after")
+    def _no_en_el_pasado(self):
+        if self.fecha_envio is not None and self.fecha_envio < _hoy():
+            raise ValueError("La fecha de envío no puede ser anterior a hoy")
+        return self
 
 
 class CargaResultado(BaseModel):
@@ -173,10 +189,12 @@ def imprimir_etiquetas_ml(
         return respuesta
 
     nombre = f"impresion-preparacion-{datetime.now():%Y%m%d-%H%M%S}.txt"
+    # Same registration as the manual uploads, with their date: a duplicate (a reprint) keeps the one it has.
+    fecha_envio = body.fecha_envio or date.today()
     nuevos_flex: List[str] = []
     try:
         if impresion.zpl_flex:
-            registro = registrar_zpl_flex(db, "\n".join(impresion.zpl_flex), nombre, date.today())
+            registro = registrar_zpl_flex(db, "\n".join(impresion.zpl_flex), nombre, fecha_envio)
             respuesta.flex = CargaResultado(
                 nuevas=registro.nuevas, duplicadas=registro.duplicadas, errores=registro.errores
             )
@@ -194,7 +212,7 @@ def imprimir_etiquetas_ml(
             # A reprint of labels already in a colecta: nothing to add, and no empty colecta is created for it.
             respuesta.colecta = CargaResultado(duplicadas=len(ids_colecta))
         else:
-            colecta = _resolver_colecta(db, None, None, None)
+            colecta = _resolver_colecta(db, None, fecha_envio, None)
             _, nuevas, duplicadas, errores_colecta, _ = registrar_zpl_colecta(
                 texto_colecta, nombre, db, colecta.fecha, colecta.id, uuid.uuid4()
             )

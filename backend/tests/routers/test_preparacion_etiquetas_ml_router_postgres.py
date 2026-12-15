@@ -1,11 +1,13 @@
 """Preparación → Etiquetas ML: listing, printing, auto-load into Envíos Flex / Colecta, and the size config."""
 
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from unittest.mock import patch
+from zoneinfo import ZoneInfo
 
 import pytest
 
+from app.core.constants import BUSINESS_TIMEZONE
 from app.models.codigo_postal_cordon import CodigoPostalCordon
 from app.models.colecta import Colecta
 from app.models.etiqueta_colecta import EtiquetaColecta
@@ -655,3 +657,86 @@ def test_pisar_otra_mensajeria_pide_el_permiso_de_asignar_logistica(hacer_client
     # The batch is still usable without overwriting: only the shipments without a mensajería get it.
     resp = solo_pestana.post(MENSAJERIA_URL, json={**body, "sobrescribir": False})
     assert resp.json()["asignadas"] == ["102"] and resp.json()["conservadas"] == ["101"]
+
+
+# ── "¿Para cuándo?" (etiquetas-fecha-lote S2/S2c): the automatic load registers like the manual upload, with the
+# modal's date as its fecha_envio, for Flex, Turbo and Colecta; a reprint (duplicate) keeps its date ──
+
+HOY = date.today()
+MANANA = HOY + timedelta(days=1)
+
+
+def _imprimir_para(cliente_http, ids, fecha=None):
+    body = {"shipment_ids": ids}
+    if fecha is not None:
+        body["fecha_envio"] = fecha.isoformat()
+    with patch("app.services.ml_webhook_service.fetch_shipment_labels_zpl", _fetch_ok):
+        return cliente_http.post(f"{URL}/imprimir", json=body)
+
+
+def _fechas_flex(pgdb):
+    pgdb.expire_all()
+    return {e.shipping_id: e.fecha_envio for e in pgdb.query(EtiquetaEnvio)}
+
+
+def _en_colecta(pgdb):
+    pgdb.expire_all()
+    filas = pgdb.query(EtiquetaColecta, Colecta).join(Colecta, EtiquetaColecta.colecta_id == Colecta.id)
+    return {e.shipping_id: (c.fecha, c.numero, e.fecha_carga) for e, c in filas}
+
+
+def test_la_fecha_elegida_carga_flex_turbo_y_colecta_como_la_subida_manual(hacer_cliente, escenario, pgdb):
+    resp = _imprimir_para(hacer_cliente(), ["101", "102", "103"], MANANA)
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["flex"]["nuevas"] == 2 and resp.json()["colecta"]["nuevas"] == 1
+    # 101 Flex and 102 Turbo: the fecha_envio of the manual upload.
+    assert _fechas_flex(pgdb) == {"101": MANANA, "102": MANANA}
+    # 103 Colecta: the colecta of that day, as the manual colecta upload resolves it; none opened for today.
+    assert _en_colecta(pgdb) == {"103": (MANANA, 1, MANANA)}
+    assert [(c.fecha, c.numero) for c in pgdb.query(Colecta)] == [(MANANA, 1)]
+
+
+def test_sin_fecha_es_hoy_como_antes(hacer_cliente, escenario, pgdb):
+    assert _imprimir_para(hacer_cliente(), ["101", "103"]).status_code == 200
+    assert _fechas_flex(pgdb) == {"101": HOY}
+    assert _en_colecta(pgdb) == {"103": (HOY, 1, HOY)}
+
+
+def test_una_reimpresion_conserva_la_fecha_de_su_primera_impresion(hacer_cliente, escenario, pgdb):
+    original = HOY - timedelta(days=2)
+    vieja = Colecta(fecha=original, numero=3, estado=Colecta.ESTADO_PENDIENTE)
+    pgdb.add(vieja)
+    pgdb.flush()
+    pgdb.add(EtiquetaColecta(shipping_id="103", fecha_carga=original, colecta_id=vieja.id))
+    pgdb.add(EtiquetaEnvio(shipping_id="101", fecha_envio=original))
+    pgdb.commit()
+    resp = _imprimir_para(hacer_cliente(), ["101", "102", "103"], MANANA)
+    assert resp.json()["flex"] == {"nuevas": 1, "duplicadas": 1, "errores": 0}
+    assert resp.json()["colecta"] == {"nuevas": 0, "duplicadas": 1, "errores": 0}
+    assert _fechas_flex(pgdb) == {"101": original, "102": MANANA}
+    assert _en_colecta(pgdb) == {"103": (original, 3, original)}
+    # colecta.fecha is never touched; a reprint opens no colecta.
+    assert [(c.fecha, c.numero) for c in pgdb.query(Colecta)] == [(original, 3)]
+
+
+def test_una_colecta_ya_abierta_de_ese_dia_recibe_las_nuevas_y_no_cambia(hacer_cliente, escenario, pgdb):
+    abierta = Colecta(fecha=MANANA, numero=2, estado=Colecta.ESTADO_PENDIENTE)
+    pgdb.add(abierta)
+    pgdb.commit()
+    _imprimir_para(hacer_cliente(), ["103"], MANANA)
+    assert _en_colecta(pgdb) == {"103": (MANANA, 2, MANANA)}
+    assert [(c.fecha, c.numero) for c in pgdb.query(Colecta)] == [(MANANA, 2)]
+
+
+def test_un_dia_pasado_no_imprime_nada(hacer_cliente, escenario, pgdb):
+    llamadas = []
+
+    async def fetch(ids):
+        llamadas.append(ids)
+        return await _fetch_ok(ids)
+
+    ayer = datetime.now(ZoneInfo(BUSINESS_TIMEZONE)).date() - timedelta(days=1)
+    with patch("app.services.ml_webhook_service.fetch_shipment_labels_zpl", fetch):
+        resp = hacer_cliente().post(f"{URL}/imprimir", json={"shipment_ids": ["101"], "fecha_envio": ayer.isoformat()})
+    assert resp.status_code == 422
+    assert llamadas == [] and _fechas_flex(pgdb) == {}

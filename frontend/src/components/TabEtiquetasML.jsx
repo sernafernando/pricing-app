@@ -84,6 +84,17 @@ const MENSAJE_PENDIENTE = {
     'No se pudo enviar a la impresora. Antes de reintentar, revisá si la etiqueta ya salió (la Zebra pudo imprimirla igual). Si no salió, revisá que esté prendida y conectada y tocá Reintentar, o descargá el archivo.',
 };
 
+// A batch print with shipments picked one by one would print more than the operator picked (S1).
+const MOTIVO_LOTE = 'Hay envíos elegidos uno por uno: imprimí la selección o destildalos';
+
+// "¿Para cuándo?" (etiquetas-fecha-lote S2): a local calendar day as the API takes it (YYYY-MM-DD).
+const diaLocal = (offset = 0) => {
+  const d = new Date();
+  d.setDate(d.getDate() + offset);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+const FECHA_INICIAL = { opcion: 'hoy', elegida: '' };
+
 function resumenCarga(r) {
   const partes = [];
   if (r.flex) partes.push(`Envíos Flex: ${r.flex.nuevas} nuevas, ${r.flex.duplicadas} ya estaban`);
@@ -111,6 +122,9 @@ export default function TabEtiquetasML() {
   const [pendientes, setPendientes] = useState([]);
   // "N ya tienen otra mensajería": asked once before printing (S6).
   const [confirmacion, setConfirmacion] = useState(null);
+  // The print waiting for its "¿Para cuándo?" answer, and that answer.
+  const [paraCuando, setParaCuando] = useState(null);
+  const [fecha, setFecha] = useState(FECHA_INICIAL);
   const [zebra, setZebra] = useState({ estado: 'buscando', impresoras: [] });
   const [impresora, setImpresora] = useState(() => impresoraGuardada());
   const [guiaAbierta, setGuiaAbierta] = useState(false);
@@ -225,10 +239,11 @@ export default function TabEtiquetasML() {
   };
 
   // `presetConMensajeria`: the preset active when printing was asked (kept across the confirm).
-  const imprimirYAsignar = async (ids, nombre, sobrescribir, presetConMensajeria) => {
+  const imprimirYAsignar = async (ids, nombre, sobrescribir, presetConMensajeria, fechaEnvio) => {
     setImprimiendo(true);
     try {
-      const { data } = await api.post('/preparacion/etiquetas-ml/imprimir', { shipment_ids: ids });
+      // The chosen day is the date the labels are loaded with, as in the manual uploads (S2c).
+      const { data } = await api.post('/preparacion/etiquetas-ml/imprimir', { shipment_ids: ids, fecha_envio: fechaEnvio });
       const lineas = [`Impresas: ${data.impresos.length} de ${ids.length}`];
       if (data.carga_activa && !data.carga_omitida) {
         const carga = resumenCarga(data);
@@ -256,8 +271,22 @@ export default function TabEtiquetasML() {
     }
   };
 
-  const imprimir = async (ids, nombre) => {
+  // Every print asks "¿Para cuándo?" first, with Hoy preselected (S2).
+  const imprimir = (ids, nombre) => {
     if (ids.length === 0) return;
+    setFecha(FECHA_INICIAL);
+    setParaCuando({ ids, nombre });
+  };
+
+  const fechaDe = ({ opcion, elegida }) => (opcion === 'hoy' ? diaLocal() : opcion === 'manana' ? diaLocal(1) : elegida);
+
+  const confirmarParaCuando = () => {
+    const { ids, nombre } = paraCuando;
+    setParaCuando(null);
+    seguirImprimiendo(ids, nombre, fechaDe(fecha));
+  };
+
+  const seguirImprimiendo = async (ids, nombre, fechaEnvio) => {
     setMensaje(null);
     const presetConMensajeria = mensajeriaActiva ? presetActivo.id : null;
     if (presetConMensajeria) {
@@ -267,7 +296,14 @@ export default function TabEtiquetasML() {
           shipment_ids: ids,
         });
         if (data.cambiarian.length) {
-          setConfirmacion({ ids, nombre, cambiarian: data.cambiarian, mensajeria: data.mensajeria, presetConMensajeria });
+          setConfirmacion({
+            ids,
+            nombre,
+            cambiarian: data.cambiarian,
+            mensajeria: data.mensajeria,
+            presetConMensajeria,
+            fechaEnvio,
+          });
           return;
         }
       } catch (err) {
@@ -275,13 +311,13 @@ export default function TabEtiquetasML() {
         return;
       }
     }
-    await imprimirYAsignar(ids, nombre, false, presetConMensajeria);
+    await imprimirYAsignar(ids, nombre, false, presetConMensajeria, fechaEnvio);
   };
 
   const confirmar = (sobrescribir) => {
-    const { ids, nombre, presetConMensajeria } = confirmacion;
+    const { ids, nombre, presetConMensajeria, fechaEnvio } = confirmacion;
     setConfirmacion(null);
-    imprimirYAsignar(ids, nombre, sobrescribir, presetConMensajeria);
+    imprimirYAsignar(ids, nombre, sobrescribir, presetConMensajeria, fechaEnvio);
   };
 
   const descargarPendiente = (trabajo) => {
@@ -299,6 +335,7 @@ export default function TabEtiquetasML() {
     });
 
   const grupos = agrupar(envios, { zona: agruparZona, domicilio: agruparDomicilio });
+  const hayEleccion = seleccion.size > 0;
   const idsDe = (lista) => lista.map((e) => e.shipment_id);
 
   const productosDe = (t, g) =>
@@ -602,6 +639,61 @@ export default function TabEtiquetasML() {
         </ModalTesla>
       )}
 
+      {paraCuando && (
+        <ModalTesla
+          isOpen
+          onClose={() => setParaCuando(null)}
+          title="¿Para cuándo?"
+          size="sm"
+          closeOnOverlay={false}
+          footer={
+            <div className="btn-group-tesla right">
+              <button type="button" className="btn-tesla ghost sm" onClick={() => setParaCuando(null)}>
+                Cancelar
+              </button>
+              <button
+                type="button"
+                className="btn-tesla outline-subtle-primary sm"
+                onClick={confirmarParaCuando}
+                disabled={!fechaDe(fecha)}
+              >
+                Imprimir
+              </button>
+            </div>
+          }
+        >
+          <fieldset className={styles.paraCuando}>
+            <legend>Fecha de envío de los que se cargan con esta impresión</legend>
+            {[
+              ['hoy', 'Hoy'],
+              ['manana', 'Mañana'],
+              ['elegir', 'Elegir fecha'],
+            ].map(([opcion, label]) => (
+              <label key={opcion} className={styles.check}>
+                <input
+                  type="radio"
+                  name="para-cuando"
+                  value={opcion}
+                  checked={fecha.opcion === opcion}
+                  onChange={() => setFecha((prev) => ({ ...prev, opcion }))}
+                />
+                {label}
+              </label>
+            ))}
+            {fecha.opcion === 'elegir' && (
+              <input
+                type="date"
+                aria-label="Fecha de envío"
+                min={diaLocal()}
+                value={fecha.elegida}
+                onChange={(e) => setFecha((prev) => ({ ...prev, elegida: e.target.value }))}
+              />
+            )}
+            <p className={styles.ayudaFecha}>Una reimpresión conserva la fecha de su primera impresión.</p>
+          </fieldset>
+        </ModalTesla>
+      )}
+
       {guiaAbierta && <ZebraGuiaModal onClose={() => setGuiaAbierta(false)} />}
 
       {!loading && grupos.length === 0 && <p className={styles.vacio}>No hay etiquetas para imprimir.</p>}
@@ -615,7 +707,8 @@ export default function TabEtiquetasML() {
             <button
               className={styles.botonPrimario}
               onClick={() => imprimir(idsDe(t.envios), `lote-${t.key}`)}
-              disabled={imprimiendo}
+              disabled={imprimiendo || hayEleccion}
+              title={hayEleccion ? MOTIVO_LOTE : undefined}
             >
               <Printer size={14} /> Imprimir lote {t.label.toLowerCase()}
             </button>
@@ -632,7 +725,8 @@ export default function TabEtiquetasML() {
                   <button
                     className={styles.boton}
                     onClick={() => imprimir(idsDe(g.envios), `lote-${t.key}-${g.key.replace(/\|/g, '-')}`)}
-                    disabled={imprimiendo}
+                    disabled={imprimiendo || hayEleccion}
+                    title={hayEleccion ? MOTIVO_LOTE : undefined}
                   >
                     <Printer size={14} /> Imprimir lote {g.label.toLowerCase()}
                   </button>
