@@ -15,8 +15,8 @@ import json
 import pkgutil
 import sys
 from datetime import datetime, timezone
-from pathlib import Path
 from decimal import Decimal
+from pathlib import Path
 from typing import Any, Iterator
 
 import pytest
@@ -300,4 +300,6 @@ def test_a_user_without_a_linked_seller_reads_no_ventas_fuera(db, mcp_client, mc
     result = call_tool(
         mcp_client, conn.headers, lectura.CONSULTAR, {"endpoint": "ventas_fuera_ml_operaciones", "argumentos": RANGO}
     )
-    assert result["isError"] is True and "Vendedor" not in tool_text(result)
+    # Refused with the screen's own reason, never with everyone's rows.
+    assert result["isError"] is True
+    assert vis.SIN_VENDEDOR in tool_text(result) and "Vendedor Uno" not in tool_text(result)
