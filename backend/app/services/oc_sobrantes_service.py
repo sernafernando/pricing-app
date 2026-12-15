@@ -7,7 +7,8 @@ sobrantes. Each change locks the OC's pedidos (as receipts and "Actualizar OC" d
 
 The balance never goes negative (owner rule): a sobrante stays between the line's real excess (received minus the
 OC quantity) and everything received. Raising it declares received units as surplus, so they are pending again and a
-``controlado`` pedido goes back to receiving; deleting it is only possible once no excess is left.
+``controlado`` pedido goes back to receiving; putting it back to the real excess closes it again (any edit recalculates
+a controlled pedido's state). Deleting it is only possible once no excess is left.
 """
 
 from __future__ import annotations
@@ -88,9 +89,9 @@ def fijar_sobrante_de_pedido(
     _validar_rango(db, key, cantidad)
     cambio = fijar_sobrante(db, key, item_id=fila.item_id, cantidad=cantidad, usuario_id=usuario.id)
     if cambio is not None:
-        from app.services.oc_mirror_sync_service import reabrir_si_quedo_pendiente
+        from app.services.oc_mirror_sync_service import recalcular_estado_controlado
 
-        estado = reabrir_si_quedo_pendiente(db, pedido)
+        estado = recalcular_estado_controlado(db, pedido)
         db.add(
             CompraEvento(
                 entidad_tipo=CompraEvento.ENTIDAD_TIPO_PEDIDO,

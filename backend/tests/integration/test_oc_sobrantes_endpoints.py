@@ -235,3 +235,21 @@ def test_a_pedido_held_by_deposito_answers_409_and_changes_nothing(
     assert "Reintentá" in r.json()["error"]["message"]
     assert _sobrante(db).cantidad == Decimal("3")
     assert db.query(CompraEvento).filter_by(tipo="sobrante_modificado").count() == 0
+
+
+def test_putting_a_sobrante_back_to_the_real_excess_closes_the_pedido_again(
+    client, auth_headers, db, pedido, con_permiso_sobrantes
+) -> None:
+    sob = _sobrante(db)  # OC 2, received 5: excess 3
+    url = f"{BASE}/pedidos/{pedido.id}/sobrantes/{sob.id}"
+    assert client.patch(url, json={"cantidad": 4}, headers=auth_headers).status_code == 200
+    db.refresh(pedido)
+    assert pedido.estado == "con_faltantes"
+
+    r = client.patch(url, json={"cantidad": 3}, headers=auth_headers)
+
+    assert r.status_code == 200, r.text
+    db.refresh(pedido)
+    assert pedido.estado == "controlado"  # saldo back to 0
+    eventos = db.query(CompraEvento).filter_by(tipo="sobrante_modificado").order_by(CompraEvento.id).all()
+    assert eventos[-1].payload["estado"] == {"antes": "con_faltantes", "despues": "controlado"}

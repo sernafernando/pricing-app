@@ -535,6 +535,38 @@ def _reabrir_si_sumo_unidades(
     return reabrir_si_quedo_pendiente(db, pedido)
 
 
+def recalcular_estado_controlado(db: Session, pedido: PedidoCompra) -> dict[str, str] | None:
+    """After a manual sobrante edit: a controlled pedido (controlado / con_faltantes) takes the state its saldos give
+    (``recalcular_estado``), so a sobrante put back to the real excess closes it again. Leaving con_faltantes retracts
+    its faltantes alert, as a receipt does. Returns the state change for the audit, or None."""
+    if pedido.estado not in ESTADOS_CONTROLADOS:
+        return None
+    from app.services.recepcion_service import (  # recepcion imports the mirror
+        _retractar_faltantes_si_ya_no_admite,
+        computar_saldos,
+        recalcular_estado,
+    )
+
+    db.flush()
+    saldos = [
+        {
+            "pod_id": linea.pod_id,
+            "saldo": linea.saldo_pendiente,
+            "oc_comp_id": linea.oc_comp_id,
+            "oc_bra_id": linea.oc_bra_id,
+            "oc_poh_id": linea.oc_poh_id,
+        }
+        for linea in computar_saldos(db, pedido).lineas
+    ]
+    antes = pedido.estado
+    despues = recalcular_estado(db, pedido, saldos)
+    if despues == antes:
+        return None
+    if despues != "con_faltantes":
+        _retractar_faltantes_si_ya_no_admite(db, pedido)
+    return {"antes": antes, "despues": despues}
+
+
 def reabrir_si_quedo_pendiente(db: Session, pedido: PedidoCompra) -> dict[str, str] | None:
     """Move a ``controlado`` pedido that has units pending again back to receiving (``recalcular_estado``, the same
     rule a receipt uses). Returns the state change for the audit, or None."""
