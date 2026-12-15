@@ -1,6 +1,9 @@
 """`/api/gbp-parser` runs only the GBP scripts it knows (cargador-clientes S5: "Before any GBP write, close the
 `strScriptLabel` passthrough").
 
+Scripts run ONLY through the allow-listed `strScriptLabel` branch: `opName=wsGBPScriptExecute4Dataset` is refused
+(verify #2715 probe). Every value pasted into a SOAP body, in every branch, is escaped as XML text.
+
 Before, any `strScriptLabel` was forwarded to `wsGBPScriptExecute4Dataset`, even one outside `SCRIPT_CONFIG`, and the
 parameters went into the SOAP body unescaped. Now an unknown script is a 400 and GBP is never called; a known one
 gets only its allowed parameters, escaped as XML text. No real GBP call: the SOAP functions are replaced.
@@ -101,3 +104,69 @@ def test_every_script_the_backend_calls_is_allowed() -> None:
         "serialToSheets",
     }
     assert usados <= set(gbp_parser.SCRIPT_CONFIG)
+
+
+_INYECCION = "scriptBrand</strScriptLabel><strScriptLabel>scriptQueNoExiste"
+
+
+@pytest.mark.parametrize(
+    "cuerpo",
+    [
+        # The verify probe: a script run through opName, with a second <strScriptLabel> injected.
+        {"opName": "wsGBPScriptExecute4Dataset", "strScriptLabel": None, "strJSonParameters": _INYECCION},
+        {"opName": "wsGBPScriptExecute4Dataset", "strJSonParameters": _INYECCION},
+        {"opName": "wsGBPScriptExecute4Dataset", "strJSonParameters": "{}"},
+    ],
+)
+def test_a_script_through_opname_is_refused_and_gbp_is_never_called(client, llamadas, cuerpo: dict) -> None:
+    cuerpo = {k: v for k, v in cuerpo.items() if v is not None}
+    respuesta = client.post("/api/gbp-parser", json=cuerpo)
+
+    assert respuesta.status_code == 400
+    assert llamadas == []
+
+
+def test_a_script_through_opname_is_refused_by_get_too(client, llamadas) -> None:
+    respuesta = client.get(
+        "/api/gbp-parser", params={"opName": "wsGBPScriptExecute4Dataset", "strJSonParameters": _INYECCION}
+    )
+
+    assert respuesta.status_code == 400
+    assert llamadas == []
+
+
+def test_an_unknown_operation_is_still_refused(client, llamadas) -> None:
+    respuesta = client.post("/api/gbp-parser", json={"opName": "Customers_setNEWCustomer", "pname": "x"})
+
+    assert respuesta.status_code == 400
+    assert llamadas == []
+
+
+def test_operation_values_are_escaped_as_xml_text(client, llamadas) -> None:
+    """The operations in use (ItemStorage, PriceListItems) keep working; a value can't add SOAP elements."""
+    respuesta = client.post(
+        "/api/gbp-parser",
+        json={"opName": "ItemStorage_funGetXMLData", "intStor_id": "1</intStor_id><intItem_id>2", "intItem_id": 5},
+    )
+
+    assert respuesta.status_code == 200
+    cuerpo = llamadas[0]["body"]
+    assert "<intStor_id>1&lt;/intStor_id&gt;&lt;intItem_id&gt;2</intStor_id>" in cuerpo
+    assert cuerpo.count("<intItem_id>") == 1
+    assert "<intItem_id>5</intItem_id>" in cuerpo
+
+
+def test_a_missing_operation_parameter_still_goes_as_minus_one(client, llamadas) -> None:
+    client.post("/api/gbp-parser", json={"opName": "PriceListItems_funGetXMLData", "pPriceList": 4})
+
+    assert "<pPriceList>4</pPriceList>" in llamadas[0]["body"]
+    assert "<pItem>-1</pItem>" in llamadas[0]["body"]
+
+
+def test_the_export_id_is_escaped_as_xml_text(client, llamadas) -> None:
+    respuesta = client.post("/api/gbp-parser", json={"intExpgr_id": "7</intExpgr_id><x>"})
+
+    assert respuesta.status_code == 200
+    cuerpo = llamadas[0]["body"]
+    assert "<intExpgr_id>7&lt;/intExpgr_id&gt;&lt;x&gt;</intExpgr_id>" in cuerpo
+    assert "<x>" not in cuerpo

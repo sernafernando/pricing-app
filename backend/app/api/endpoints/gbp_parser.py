@@ -141,6 +141,10 @@ SCRIPT_CONFIG = {
     "scriptRMASupplierCreditNotePending": ["rmancID", "rmahID", "rmadID"],
 }
 
+# Operations that run a GBP script. They go ONLY through the allow-listed strScriptLabel branch, never via opName
+# (verify #2715: opName let any script run, bypassing SCRIPT_CONFIG).
+OPERACIONES_DE_SCRIPT = frozenset({"wsGBPScriptExecute4Dataset"})
+
 # Configuración de operaciones
 OPERATION_CONFIG = {
     "ItemStorage_funGetXMLData": {
@@ -400,7 +404,7 @@ async def gbp_parser(request: Request, _user=Depends(get_user_or_localhost)):
         if intExpgr_id:
             conf = OPERATION_CONFIG["wsExportDataById"]
             soap_action = conf["soapAction"]
-            soap_body = conf["template"].format(intExpgr_id=intExpgr_id)
+            soap_body = conf["template"].format(intExpgr_id=xml_escape(str(intExpgr_id)))
 
         elif strScriptLabel:
             allowed_params = SCRIPT_CONFIG.get(strScriptLabel)
@@ -416,15 +420,19 @@ async def gbp_parser(request: Request, _user=Depends(get_user_or_localhost)):
             soap_timeout = SCRIPT_TIMEOUTS.get(strScriptLabel, 300.0)
 
         elif opName:
+            if opName in OPERACIONES_DE_SCRIPT:
+                raise HTTPException(
+                    status_code=400, detail="Operación no permitida: los scripts van por strScriptLabel"
+                )
             conf = OPERATION_CONFIG.get(opName)
             if not conf:
                 raise HTTPException(status_code=400, detail=f"Operación desconocida: {opName}")
 
-            # Construir parámetros
+            # Construir parámetros (XML text: a value can't add SOAP elements of its own)
             params = {}
             for param in conf["params"]:
                 if param in body:
-                    params[param] = body[param]
+                    params[param] = xml_escape(str(body[param]))
                 else:
                     params[param] = -1
 

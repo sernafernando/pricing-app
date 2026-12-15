@@ -211,6 +211,8 @@ def test_the_write_is_off_by_default() -> None:
         {"nombre": "  "},
         {"documento": ""},
         {"documento": "12.345.678"},
+        {"documento": "١٢٣٤٥٦٧٨"},
+        {"documento": "１２３"},
         {"documento_tipo": "PASAPORTE"},
         {"condicion_fiscal_id": 0},
     ],

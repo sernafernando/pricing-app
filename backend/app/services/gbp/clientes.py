@@ -77,7 +77,8 @@ class AltaClienteGbp:
     def validar(self) -> None:
         if not (self.nombre or "").strip():
             raise ValueError("El nombre es obligatorio.")
-        if not self.documento or not self.documento.isdigit():
+        # ASCII digits only: str.isdigit() also takes other scripts' digits (verify #2715).
+        if not self.documento or not re.fullmatch(r"[0-9]+", self.documento):
             raise ValueError("El documento es obligatorio y va solo con números.")
         if self.documento_tipo not in TIPO_DOCUMENTO_GBP:
             raise ValueError(f"Tipo de documento no soportado: {self.documento_tipo}.")
