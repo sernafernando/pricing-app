@@ -139,7 +139,7 @@ describe('TabEtiquetasML', () => {
     fireEvent.click(await screen.findByRole('button', { name: /Imprimir lote chico/ }));
     await confirmarFecha();
     await waitFor(() => expect(printZpl).toHaveBeenCalledWith('^XA^XZ', 'lote-chico', { reintentable: true }));
-    expect(api.post).toHaveBeenCalledWith('/preparacion/etiquetas-ml/imprimir', { shipment_ids: ['1', '2', '3'] });
+    expect(api.post).toHaveBeenCalledWith('/preparacion/etiquetas-ml/imprimir', { shipment_ids: ['1', '2', '3'], fecha_envio: diaLocal() });
     const estado = await screen.findByRole('status');
     expect(estado).toHaveTextContent('Impresas: 3 de 3');
     expect(estado).toHaveTextContent('Envíos Flex: 2 nuevas, 1 ya estaban');
@@ -152,7 +152,7 @@ describe('TabEtiquetasML', () => {
     fireEvent.click(within(grande).getByRole('button', { name: /Imprimir producto/ }));
     await confirmarFecha();
     await waitFor(() =>
-      expect(api.post).toHaveBeenCalledWith('/preparacion/etiquetas-ml/imprimir', { shipment_ids: ['4'] }),
+      expect(api.post).toHaveBeenCalledWith('/preparacion/etiquetas-ml/imprimir', { shipment_ids: ['4'], fecha_envio: diaLocal() }),
     );
 
     fireEvent.click(screen.getByRole('button', { name: 'Ver envíos de R1 — Prod R1' }));
@@ -160,7 +160,7 @@ describe('TabEtiquetasML', () => {
     fireEvent.click(screen.getByRole('button', { name: /Imprimir seleccionadas \(1\)/ }));
     await confirmarFecha();
     await waitFor(() =>
-      expect(api.post).toHaveBeenLastCalledWith('/preparacion/etiquetas-ml/imprimir', { shipment_ids: ['2'] }),
+      expect(api.post).toHaveBeenLastCalledWith('/preparacion/etiquetas-ml/imprimir', { shipment_ids: ['2'], fecha_envio: diaLocal() }),
     );
   });
 
@@ -255,7 +255,7 @@ describe('TabEtiquetasML', () => {
     fireEvent.click(within(cordon1).getByRole('button', { name: /Imprimir lote cordón 1/ }));
     await confirmarFecha();
     await waitFor(() =>
-      expect(api.post).toHaveBeenCalledWith('/preparacion/etiquetas-ml/imprimir', { shipment_ids: ['1', '5'] }),
+      expect(api.post).toHaveBeenCalledWith('/preparacion/etiquetas-ml/imprimir', { shipment_ids: ['1', '5'], fecha_envio: diaLocal() }),
     );
 
     fireEvent.click(screen.getByRole('button', { name: 'Agrupar por tipo' }));
@@ -293,7 +293,6 @@ function rutas({ envios = CON_PRECIOS, conflictos = [], asignacion = null } = {}
   let lotes = 0;
   api.post.mockImplementation(async (url) => {
     if (url.endsWith('/mensajeria/conflictos')) return { data: { mensajeria: 'Moto Sur', cambiarian: conflictos } };
-    if (url.endsWith('/fecha')) return { data: { fecha_envio: diaLocal(), asignadas: ['1'] } };
     if (url.endsWith('/mensajeria')) {
       return {
         data: asignacion ?? {
@@ -603,7 +602,7 @@ describe('TabEtiquetasML: lote vs selección individual (S1)', () => {
   });
 });
 
-describe('TabEtiquetasML: ¿Para cuándo? (S2-S4)', () => {
+describe('TabEtiquetasML: ¿Para cuándo? (S2/S2c)', () => {
   it('every print asks first, with Hoy preselected; cancelling prints nothing', async () => {
     rutas();
     render(<TabEtiquetasML />);
@@ -618,96 +617,43 @@ describe('TabEtiquetasML: ¿Para cuándo? (S2-S4)', () => {
     expect(printZpl).not.toHaveBeenCalled();
   });
 
-  it('after the labels are out, the chosen date goes to the print batch (never a list of ids)', async () => {
+  it('the chosen day goes with the print itself, the date the labels are loaded with', async () => {
     rutas();
-    api.post.mockImplementation(async (url) => {
-      if (url.endsWith('/fecha')) return { data: { fecha_envio: diaLocal(1), asignadas: ['1'] } };
-      return { data: { ...IMPRESO_OK.data, sin_fecha: 1 } };
-    });
     render(<TabEtiquetasML />);
     fireEvent.click(await screen.findByRole('button', { name: /Imprimir lote chico/ }));
     fireEvent.click(await screen.findByRole('radio', { name: 'Mañana' }));
     fireEvent.click(screen.getByRole('button', { name: 'Imprimir' }));
-
-    await waitFor(() => expect(llamadasA('/fecha')).toHaveLength(1));
-    expect(llamadasA('/fecha')[0]).toEqual(['/preparacion/etiquetas-ml/fecha', { lote_id: 'L1', fecha_envio: diaLocal(1) }]);
-    expect(llamadasA('/imprimir')[0][1]).toEqual({ shipment_ids: ['1', '2'] });
-    expect(api.post.mock.invocationCallOrder[api.post.mock.calls.findIndex(([u]) => u.endsWith('/fecha'))]).toBeGreaterThan(
-      printZpl.mock.invocationCallOrder[0],
-    );
-    expect(await screen.findByRole('status')).toHaveTextContent('Fecha de envío: 1 para');
+    await waitFor(() => expect(printZpl).toHaveBeenCalled());
+    expect(llamadasA('/imprimir')).toEqual([
+      ['/preparacion/etiquetas-ml/imprimir', { shipment_ids: ['1', '2'], fecha_envio: diaLocal(1) }],
+    ]);
   });
 
   it('"Elegir fecha" sends the picked day, and none before today can be picked', async () => {
     rutas();
-    api.post.mockImplementation(async (url) => {
-      if (url.endsWith('/fecha')) return { data: { fecha_envio: '2099-01-02', asignadas: ['1', '2'] } };
-      return { data: { ...IMPRESO_OK.data, sin_fecha: 2 } };
-    });
     render(<TabEtiquetasML />);
     fireEvent.click(await screen.findByRole('button', { name: /Imprimir lote chico/ }));
     fireEvent.click(await screen.findByRole('radio', { name: 'Elegir fecha' }));
     const dia = screen.getByLabelText('Fecha de envío');
     expect(dia).toHaveAttribute('min', diaLocal());
+    expect(screen.getByRole('button', { name: 'Imprimir' })).toBeDisabled();
     fireEvent.change(dia, { target: { value: '2099-01-02' } });
     fireEvent.click(screen.getByRole('button', { name: 'Imprimir' }));
-    await waitFor(() => expect(llamadasA('/fecha')).toHaveLength(1));
-    expect(llamadasA('/fecha')[0][1]).toEqual({ lote_id: 'L1', fecha_envio: '2099-01-02' });
+    await waitFor(() => expect(llamadasA('/imprimir')).toHaveLength(1));
+    expect(llamadasA('/imprimir')[0][1]).toEqual({ shipment_ids: ['1', '2'], fecha_envio: '2099-01-02' });
   });
 
-  it('"Elegir fecha" without a day cannot print', async () => {
-    rutas();
-    render(<TabEtiquetasML />);
-    fireEvent.click(await screen.findByRole('button', { name: /Imprimir lote chico/ }));
-    fireEvent.click(await screen.findByRole('radio', { name: 'Elegir fecha' }));
-    expect(screen.getByRole('button', { name: 'Imprimir' })).toBeDisabled();
-  });
-
-  it('a reprint (nothing without a date) asks for no date assignment', async () => {
-    rutas();
-    api.post.mockImplementation(async () => ({ data: { ...IMPRESO_OK.data, sin_fecha: 0 } }));
-    render(<TabEtiquetasML />);
-    fireEvent.click(await screen.findByRole('button', { name: /Imprimir lote chico/ }));
-    await confirmarFecha();
-    await waitFor(() => expect(printZpl).toHaveBeenCalled());
-    await screen.findByRole('status');
-    expect(llamadasA('/fecha')).toHaveLength(0);
-  });
-
-  it('while Browser Print waits for permission no date is assigned; after the retry prints, it is', async () => {
-    rutas();
-    api.post.mockImplementation(async (url) => {
-      if (url.endsWith('/fecha')) return { data: { fecha_envio: diaLocal(), asignadas: ['1'] } };
-      return { data: { ...IMPRESO_OK.data, sin_fecha: 1 } };
-    });
-    printZpl.mockResolvedValueOnce({ method: 'none', estado: 'permiso' });
-    render(<TabEtiquetasML />);
-    fireEvent.click(await screen.findByRole('button', { name: /Imprimir lote chico/ }));
-    await confirmarFecha();
-    await screen.findByRole('alert');
-    expect(llamadasA('/fecha')).toHaveLength(0);
-    fireEvent.click(screen.getByRole('button', { name: /Reintentar/ }));
-    await waitFor(() => expect(llamadasA('/fecha')).toHaveLength(1));
-    expect(llamadasA('/fecha')[0][1]).toEqual({ lote_id: 'L1', fecha_envio: diaLocal() });
-  });
-
-  it('with a preset, the date is assigned before the mensajería consumes the batch', async () => {
-    rutas();
-    api.post.mockImplementation(async (url) => {
-      if (url.endsWith('/mensajeria/conflictos')) return { data: { mensajeria: 'Moto Sur', cambiarian: [] } };
-      if (url.endsWith('/fecha')) return { data: { fecha_envio: diaLocal(), asignadas: ['1'] } };
-      if (url.endsWith('/mensajeria')) {
-        return { data: { mensajeria: 'Moto Sur', asignadas: ['1', '2'], conservadas: [], sin_etiqueta: [] } };
-      }
-      return { data: { ...IMPRESO_OK.data, sin_fecha: 1 } };
-    });
+  it('with a preset, the date chosen before the mensajería confirm is the one printed with', async () => {
+    rutas({ conflictos: ['1'] });
     mlPublicationsPresetsAPI.list.mockResolvedValue([PRESET_MOTO]);
+    permisos.add('envios_flex.asignar_logistica');
     render(<TabEtiquetasML />);
     await aplicarPreset('Moto seguro');
     fireEvent.click(await screen.findByRole('button', { name: /Imprimir lote chico/ }));
-    await confirmarFecha();
-    await waitFor(() => expect(llamadasA('/mensajeria')).toHaveLength(1));
-    const orden = (sufijo) => api.post.mock.invocationCallOrder[api.post.mock.calls.findIndex(([u]) => u.endsWith(sufijo))];
-    expect(orden('/fecha')).toBeLessThan(orden('/mensajeria'));
+    fireEvent.click(await screen.findByRole('radio', { name: 'Mañana' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Imprimir' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Mantener la actual' }));
+    await waitFor(() => expect(llamadasA('/imprimir')).toHaveLength(1));
+    expect(llamadasA('/imprimir')[0][1].fecha_envio).toBe(diaLocal(1));
   });
 });

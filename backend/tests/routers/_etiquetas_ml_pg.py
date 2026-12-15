@@ -14,7 +14,6 @@ from sqlalchemy.schema import CreateTable
 from app.api.deps import get_current_user
 from app.core.database import get_async_db, get_db
 from app.main import app
-from app.models.auditoria import Auditoria
 from app.models.codigo_postal_cordon import CodigoPostalCordon
 from app.models.colecta import Colecta
 from app.models.etiqueta_colecta import EtiquetaColecta
@@ -54,8 +53,6 @@ TABLES = [
     MlPublicacionesPreset.__table__,
     EtiquetaEnvioLogisticaHistorial.__table__,
     PreparacionImpresionLote.__table__,
-    # Where the "¿Para cuándo?" date of a print is audited (etiquetas-fecha-lote S4).
-    Auditoria.__table__,
 ]
 USUARIO_ID = 7
 

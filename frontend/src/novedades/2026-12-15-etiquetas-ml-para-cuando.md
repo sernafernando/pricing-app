@@ -8,5 +8,5 @@
 
 - Entrá a **Operaciones → Preparación → Etiquetas ML** e imprimí como siempre.
 - Aparece **¿Para cuándo?** con **Hoy** marcado. Cambiá a **Mañana** o a **Elegir fecha** si hace falta y tocá **Imprimir**.
-- La fecha se guarda en los envíos que esa impresión cargó en Envíos Flex. Una reimpresión no la cambia: queda la de la primera impresión.
+- Las etiquetas se cargan con esa fecha, como al subirlas a mano: Flex y Turbo en Envíos Flex, y Colecta en la colecta de ese día. Sirve para preparar hoy lo que sale mañana. Una reimpresión no la cambia: queda la de la primera carga.
 - Si tildaste envíos sueltos, **Imprimir lote** queda apagado: usá **Imprimir seleccionadas** o destildalos.

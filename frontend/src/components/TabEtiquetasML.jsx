@@ -93,7 +93,6 @@ const diaLocal = (offset = 0) => {
   d.setDate(d.getDate() + offset);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
-const diaLabel = (iso) => iso.split('-').reverse().join('/');
 const FECHA_INICIAL = { opcion: 'hoy', elegida: '' };
 
 function resumenCarga(r) {
@@ -209,20 +208,6 @@ export default function TabEtiquetasML() {
           : 'Se descargó el archivo .zpl.',
       );
     }
-    // The date goes first: the mensajería assignment uses the batch up. Only the shipments this print loaded have no
-    // date yet; a reprint keeps the one of its first print (S3), so with none of those there is nothing to send.
-    if (trabajo.loteId && trabajo.sinFecha > 0) {
-      try {
-        const { data } = await api.post('/preparacion/etiquetas-ml/fecha', {
-          lote_id: trabajo.loteId,
-          fecha_envio: trabajo.fecha,
-        });
-        lineas.push(`Fecha de envío: ${data.asignadas.length} para el ${diaLabel(data.fecha_envio)}`);
-      } catch (err) {
-        lineas.push(`No se pudo asignar la fecha de envío: ${detalle(err, 'error')}`);
-        tipoMensaje = 'aviso';
-      }
-    }
     // Only the print batch the server recorded travels: it holds exactly what ML printed.
     if (trabajo.presetId && trabajo.loteId) {
       try {
@@ -257,7 +242,8 @@ export default function TabEtiquetasML() {
   const imprimirYAsignar = async (ids, nombre, sobrescribir, presetConMensajeria, fechaEnvio) => {
     setImprimiendo(true);
     try {
-      const { data } = await api.post('/preparacion/etiquetas-ml/imprimir', { shipment_ids: ids });
+      // The chosen day is the date the labels are loaded with, as in the manual uploads (S2c).
+      const { data } = await api.post('/preparacion/etiquetas-ml/imprimir', { shipment_ids: ids, fecha_envio: fechaEnvio });
       const lineas = [`Impresas: ${data.impresos.length} de ${ids.length}`];
       if (data.carga_activa && !data.carga_omitida) {
         const carga = resumenCarga(data);
@@ -273,8 +259,6 @@ export default function TabEtiquetasML() {
         impresos: data.impresos,
         sobrescribir,
         presetId: presetConMensajeria,
-        fecha: fechaEnvio,
-        sinFecha: data.sin_fecha ?? 0,
         lineas,
         tipo: data.errores.length || data.carga_omitida ? 'aviso' : 'ok',
       };
