@@ -93,6 +93,10 @@ EXCLUDED_ROUTES: dict[str, str] = {
     "/api/tickets/sectores/{sector_id}": "no screen reads it (screen parity: the MCP reads what the app shows)",
     "/api/tickets/workflows/{workflow_id}": "no screen reads it (screen parity: the MCP reads what the app shows)",
     "/api/turbo/asignaciones/resumen": "courier names per assignment (staff personal data), same as turbo/motoqueros",
+    "/api/preparacion/etiquetas-ml/impresiones": (
+        "Etiquetas ML print log: which staff member printed what and when (staff activity audit, not business data)"
+    ),
+    "/api/preparacion/etiquetas-ml/impresiones/{impresion_id}": "one entry of the Etiquetas ML print log (staff audit)",
     "/api/tienda-nube-reconcile/reporte": (
         "runs a live GBP SOAP export (report 78, up to 60s) on every call (inventario §3.1 rule 3)"
     ),
