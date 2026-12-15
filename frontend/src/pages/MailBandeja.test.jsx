@@ -257,4 +257,19 @@ describe('MailBandeja', () => {
     expect(await screen.findByText('Consulta de stock')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Recibidos' })).toHaveAttribute('aria-pressed', 'true');
   });
+
+  it('opens on the unread mail when Mis pendientes sends it there', async () => {
+    abrir('/mail?filtro=no_leidos');
+    await waitFor(() =>
+      expect(api.get).toHaveBeenCalledWith('/mail/mensajes', {
+        params: { carpeta: 'recibidos', no_leidos: true, offset: 0, limit: 50 },
+      }),
+    );
+    expect(screen.getByRole('button', { name: 'Sin leer' })).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(screen.getByRole('button', { name: 'Sin leer' })); // off again: every mail of the folder
+    await waitFor(() =>
+      expect(api.get).toHaveBeenLastCalledWith('/mail/mensajes', { params: { carpeta: 'recibidos', offset: 0, limit: 50 } }),
+    );
+  });
 });
+

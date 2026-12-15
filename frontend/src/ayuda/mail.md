@@ -11,9 +11,9 @@ Muestra el mail de los buzones de la empresa que tenés asignados, recibidos y e
 ## Cómo se usa
 
 - La pantalla tiene tres columnas: a la izquierda las carpetas, en el medio la lista y a la derecha el mail abierto.
-- Arriba elegí un **Buzón** (o **Todos mis buzones**). En la columna de la izquierda elegí **Todos**, **Recibidos** o **Enviados**; **Sin vincular** y **Borradores** están debajo.
+- Arriba elegí un **Buzón** (o **Todos mis buzones**). En la columna de la izquierda elegí **Todos**, **Recibidos** o **Enviados**; **Sin leer**, **Sin vincular** y **Borradores** están debajo.
 - **Buscar** filtra por asunto o remitente.
-- Los mails **no leídos** tienen una barra azul a la izquierda, el fondo apenas teñido y el remitente en negrita. **Recibidos** muestra cuántos tenés sin leer.
+- Los mails **no leídos** tienen una barra azul a la izquierda, el fondo apenas teñido y el remitente en negrita. **Recibidos** muestra cuántos tenés sin leer. **Sin leer** muestra solo los recibidos que no abriste; se activa y desactiva tocándolo.
 - Tocá un mail para leerlo a la derecha; queda leído. La **X** de arriba a la derecha lo cierra. Se muestra primero solo el texto nuevo, sin la parte citada de mails anteriores. **Ver original** muestra el mail completo, sin imágenes externas ni código.
 - Los adjuntos se bajan tocando su nombre: se traen del servidor en ese momento.
 - **Conversación** lista los mails del mismo hilo; tocá uno para abrirlo.

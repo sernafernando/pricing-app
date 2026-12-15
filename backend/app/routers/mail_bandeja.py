@@ -167,6 +167,7 @@ def listar(
     vinculo: Optional[Literal["sin_vincular"]] = None,
     cliente_cust_id: Optional[int] = None,
     proveedor_id: Optional[int] = None,
+    no_leidos: bool = False,
     db: Session = Depends(get_db),
     usuario: Usuario = Depends(get_current_user),
 ) -> Pagina:
@@ -182,13 +183,14 @@ def listar(
         vinculo=vinculo,
         cliente_cust_id=cliente_cust_id,
         proveedor_id=proveedor_id,
+        no_leidos=no_leidos,
     )
     if resultado is None:
         raise HTTPException(status_code=404, detail="Buzón no encontrado")
     total, pagina = resultado
     nombres = vinculos.nombres(db, pagina)
-    no_leidos = servicio.no_leidos(db, usuario, buzon_id)
-    return Pagina(total=total, mensajes=[_resumen(m, nombres) for m in pagina], no_leidos=no_leidos)
+    sin_leer = servicio.no_leidos(db, usuario, buzon_id)
+    return Pagina(total=total, mensajes=[_resumen(m, nombres) for m in pagina], no_leidos=sin_leer)
 
 
 @router.get("/mensajes/{mensaje_id}", response_model=MensajeCompleto)

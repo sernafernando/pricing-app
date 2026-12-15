@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { ChevronLeft, ChevronRight, FileText, Inbox, Mails, Paperclip, PenLine, Search, Send, Unlink } from 'lucide-react';
+import { ChevronLeft, ChevronRight, FileText, Inbox, Mail, Mails, Paperclip, PenLine, Search, Send, Unlink } from 'lucide-react';
 import api from '../services/api';
 import Redactar from '../components/mail/Redactar';
 import MailLector from '../components/mail/MailLector';
@@ -40,8 +40,12 @@ export default function MailBandeja() {
   const cierre = useRef(null); // the composer's close after a send
   useEffect(() => () => clearTimeout(cierre.current), []);
   const [buzones, setBuzones] = useState([]);
-  const [filtros, setFiltros] = useState({ buzon_id: '', carpeta: '', q: '', vinculo: '' });
   const [searchParams] = useSearchParams();
+  // `?filtro=no_leidos` (Inicio → Mis pendientes): open on the unread received mail; read once, like `?mensaje=`.
+  const [filtros, setFiltros] = useState(() => {
+    const sinLeer = searchParams.get('filtro') === 'no_leidos';
+    return { buzon_id: '', carpeta: sinLeer ? 'recibidos' : '', q: '', vinculo: '', no_leidos: sinLeer };
+  });
   const pedido = searchParams.get('mensaje');
   const [pagina, setPagina] = useState({ total: 0, mensajes: [] });
   const [offset, setOffset] = useState(0);
@@ -65,7 +69,8 @@ export default function MailBandeja() {
     if (filtros.carpeta) params.carpeta = filtros.carpeta;
     if (filtros.q.trim()) params.q = filtros.q.trim();
     if (filtros.vinculo) params.vinculo = filtros.vinculo;
-    const orden = ['buzon_id', 'carpeta', 'q', 'vinculo', 'offset', 'limit'];
+    if (filtros.no_leidos) params.no_leidos = true;
+    const orden = ['buzon_id', 'carpeta', 'q', 'vinculo', 'no_leidos', 'offset', 'limit'];
     const ordenados = Object.fromEntries(orden.filter((k) => k in params).map((k) => [k, params[k]]));
     const t = setTimeout(() => {
       api
@@ -221,6 +226,7 @@ export default function MailBandeja() {
             carpeta(c.key, c.label, c.Icono, !borradores && filtros.carpeta === c.key, () => filtrar({ carpeta: c.key })),
           )}
           <div className={styles.separador} />
+          {carpeta('no_leidos', 'Sin leer', Mail, Boolean(filtros.no_leidos), () => filtrar({ no_leidos: !filtros.no_leidos }))}
           {carpeta('vinculo', 'Sin vincular', Unlink, Boolean(filtros.vinculo), () =>
             filtrar({ vinculo: filtros.vinculo ? '' : 'sin_vincular' }),
           )}

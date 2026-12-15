@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { CheckSquare, ClipboardList, MessageCircle } from 'lucide-react';
+import { CheckSquare, ClipboardList, Mail, MessageCircle } from 'lucide-react';
 import api from '../services/api';
 import { usePermisos } from '../contexts/PermisosContext';
 import { SCREENS } from '../registry/screenCatalog';
 import styles from './Inicio.module.css';
 
 const ZONA = 'America/Argentina/Buenos_Aires';
+const MAILS_A_MOSTRAR = 5; // the newest unread mail listed under the count
 // YYYY-MM-DD of an instant in Buenos Aires (en-CA formats dates that way).
 const diaLocal = (fecha) => new Intl.DateTimeFormat('en-CA', { timeZone: ZONA }).format(fecha);
 // Saturday or Sunday for a YYYY-MM-DD calendar day (read at UTC noon, so no zone can move it to another day).
@@ -72,10 +73,16 @@ export default function Inicio() {
   const [hoy] = useState(() => diaLocal(new Date()));
   // Actividad diaria is loaded Monday to Friday; on a Buenos Aires weekend there is nothing to nag about.
   const conActividad = hay('/crm/actividad', 'crm.cargar_actividad') && !esFinDeSemana(hoy);
+  const conMail = hay('/mail', 'mail.ver');
 
   const whatsapp = useParte(() => api.get('/whatsapp/chats', { params: { limit: 1 } }), conWhatsapp);
   const tareas = useParte(() => api.get('/odoo/tareas/mias'), conTareas);
   const actividad = useParte(() => api.get(`/crm/actividad/${hoy}`), conActividad);
+  // Owner 15/12: the unread received mail of the mailboxes the user sees (the API applies the Mail inbox's rule).
+  const mail = useParte(
+    () => api.get('/mail/mensajes', { params: { carpeta: 'recibidos', no_leidos: true, limit: MAILS_A_MOSTRAR } }),
+    conMail,
+  );
 
   return (
     <div className={styles.pagina}>
@@ -83,7 +90,7 @@ export default function Inicio() {
         <h1 className={styles.encabezado}>Mis pendientes</h1>
         <p className={styles.nota}>Lo que te espera hoy. Tocá cada número para ir a resolverlo.</p>
       </header>
-      {!conWhatsapp && !conTareas && !conActividad ? (
+      {!conWhatsapp && !conTareas && !conActividad && !conMail ? (
         <p className={styles.nota}>No hay pendientes para mostrarte con tus permisos.</p>
       ) : (
         <div className={styles.partes}>
@@ -99,6 +106,22 @@ export default function Inicio() {
                   cantidad={n}
                   texto={`${n === 1 ? 'chat' : 'chats'} sin responder en las líneas que leés`}
                 />
+              );
+            }}
+          </Parte>
+          <Parte titulo="Mail" icono={Mail} estado={mail}>
+            {({ no_leidos: n, mensajes }) => {
+              if (!n) return <p className={styles.nota}>Ningún mail sin leer</p>;
+              return (
+                <div className={styles.lista}>
+                  <Pendiente to="/mail?filtro=no_leidos" cantidad={n} texto={n === 1 ? 'mail sin leer' : 'mails sin leer'} />
+                  {mensajes.map((m) => (
+                    <Link key={m.id} to={`/mail?mensaje=${m.id}`} className={styles.mail}>
+                      <span className={styles.mailDe}>{m.de_nombre || m.de}</span>
+                      <span className={styles.mailAsunto}>{m.asunto || '(sin asunto)'}</span>
+                    </Link>
+                  ))}
+                </div>
               );
             }}
           </Parte>
