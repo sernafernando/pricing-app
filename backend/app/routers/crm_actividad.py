@@ -71,7 +71,10 @@ class DiaActividad(BaseModel):
     respondidas_mail: int = 0  # closed with "Contactado por mail"
     cerradas_sin_respuesta: int = 0  # closed with "Listo (no requiere respuesta)"
     sin_responder: int = 0
-    mediana_respuesta_min: Optional[float] = None  # median minutes to the first reply; null without answered chats
+    # Medians of minutes to the first reply, WhatsApp and mail apart (crm-mail-tiempo-respuesta S1); null without one.
+    # A mail's time counts only for the seller who sent the reply from Pricing (S2).
+    mediana_respuesta_whatsapp_min: Optional[float] = None
+    mediana_respuesta_mail_min: Optional[float] = None
     # Owner L6: customers whose first purchase is that day on the seller's invoices, and those of them that converted
     # a prospecto still followed up within 90 days.
     nuevos_clientes: int = 0
@@ -92,11 +95,24 @@ class SinAtribuir(BaseModel):
     llamadas: int
 
 
+class RespuestaEquipo(BaseModel):
+    """The whole team's response time on one day (S1): every conversation once; the mail replies sent outside
+    Pricing have no seller and count here as "sin asignar" (S2)."""
+
+    fecha: date
+    mediana_respuesta_whatsapp_min: Optional[float] = None
+    mediana_respuesta_mail_min: Optional[float] = None
+    mail_respondidos_sin_asignar: int = 0
+    mediana_respuesta_mail_sin_asignar_min: Optional[float] = None
+
+
 class ActividadEquipo(BaseModel):
     desde: date
     hasta: date
     # "Grupo Ventas (sin atribuir)": only in the whole team's view, days with at least one such call.
     sin_atribuir: List[SinAtribuir] = []
+    # Only in the whole team's view: the days with a response time.
+    equipo: List[RespuestaEquipo] = []
     vendedores: List[VendedorActividad]
 
 

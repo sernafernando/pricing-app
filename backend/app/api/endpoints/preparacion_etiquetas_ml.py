@@ -1,13 +1,18 @@
 """Preparación → Etiquetas ML: print ML shipping labels grouped by parcel size and product.
 
 - GET  /preparacion/etiquetas-ml           printable Flex/Turbo/Colecta shipments with products, units and size
-- POST /preparacion/etiquetas-ml/imprimir  ZPL of the chosen shipments; when the switch is on, the printed labels are
-                                           registered in Envíos Flex / a colecta lote exactly as an upload would
+- POST /preparacion/etiquetas-ml/imprimir  ZPL of the chosen shipments of ONE shipping type; each shipment is claimed
+                                           before the ML download so it never prints twice by accident (only an
+                                           explicit reprint does), and every print is logged; when the switch is on,
+                                           the printed labels are registered in Envíos Flex / a colecta lote exactly
+                                           as an upload would
+- GET  /preparacion/etiquetas-ml/impresiones[/{id}]  the print log: who printed, when, with which filters, what
 - POST /preparacion/etiquetas-ml/mensajeria[/conflictos]  the mensajería of the active preset, assigned to the printed
                                            shipments once their labels are out (etiquetas-presets-mensajeria S6)
 - GET/PUT /config-operaciones/tamanos-bulto  size cutoffs and the switch (Config Operaciones, audited)
 """
 
+import json
 import logging
 import re
 import uuid
@@ -32,6 +37,7 @@ from app.models.etiqueta_envio import EtiquetaEnvio
 from app.models.logistica import Logistica
 from app.models.ml_publicaciones_preset import MlPublicacionesPreset
 from app.models.preparacion_etiquetas_config import PreparacionEtiquetasConfigHistorial
+from app.models.preparacion_impresion import PreparacionImpresion
 from app.models.preparacion_impresion_lote import PreparacionImpresionLote
 from app.models.usuario import Usuario
 from app.services import ml_webhook_service
@@ -39,6 +45,7 @@ from app.services.etiqueta_enrichment_service import enriquecer_etiquetas_sync
 from app.services.etiquetas.logistica_historial_origen import marcar_origen_logistica
 from app.services.permisos_service import verificar_permiso
 from app.services.preparacion_etiquetas import envios as servicio
+from app.services.preparacion_etiquetas import impresiones as log_impresiones
 from app.services.preparacion_etiquetas.clasificacion import TAMANOS
 
 router = APIRouter()
@@ -69,6 +76,9 @@ class EnvioEtiqueta(BaseModel):
     # Only Flex and Turbo have a zone (cordón of the zip code); Colecta: None.
     zona: Optional[Literal["caba", "cordon_1", "cordon_2", "cordon_3", "interior"]] = None
     impreso: bool
+    # Only when `impreso`: the shipping date its first print registered (Envíos Flex for Flex/Turbo, its colecta's
+    # date for Colecta), the one a reprint keeps; None when it was never loaded.
+    fecha_envio_original: Optional[date] = None
     fecha: Optional[datetime] = None
     productos: List[ProductoEnvio]
     unidades: int
@@ -106,16 +116,34 @@ def _hoy() -> date:
     return datetime.now(ZoneInfo(BUSINESS_TIMEZONE)).date()
 
 
+# The tab filters and preset are stored verbatim in the print log: enough for every filter, never an unbounded blob.
+FILTROS_MAX_BYTES = 4000
+YA_IMPRESA = "Ya impresa: para volver a imprimirla usá Reimprimir"
+
+
 class ImprimirRequest(BaseModel):
     shipment_ids: List[str] = Field(..., min_length=1, max_length=500)
     # "¿Para cuándo?" (etiquetas-fecha-lote S2/S2c): the shipping date the auto-load registers the labels with, exactly
     # as the manual uploads take it (Envíos Flex's fecha_envio, the colecta of that day). Missing = today, as before.
     fecha_envio: Optional[date] = None
+    # One shipping type per print (S4): "Todos" can list but never print; every shipment must be of this type.
+    tipo: Literal["flex", "turbo", "colecta"]
+    modo: Literal["lote", "seleccion", "individual"]
+    # Explicit reprint (S2): prints shipments already printed and is logged as such; without it they are refused.
+    reimpresion: bool = False
+    # The exact tab filters and preset the client printed with (S3), stored as sent.
+    filtros: dict = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def _no_en_el_pasado(self):
         if self.fecha_envio is not None and self.fecha_envio < _hoy():
             raise ValueError("La fecha de envío no puede ser anterior a hoy")
+        return self
+
+    @model_validator(mode="after")
+    def _filtros_acotados(self):
+        if len(json.dumps(self.filtros, default=str).encode()) > FILTROS_MAX_BYTES:
+            raise ValueError("Los filtros de la impresión son demasiado grandes")
         return self
 
 
@@ -135,6 +163,10 @@ class ImprimirResponse(BaseModel):
     colecta: Optional[CargaResultado] = None
     # The print batch of what ML printed: the only thing the mensajería assignment accepts (S6).
     lote_id: Optional[uuid.UUID] = None
+    # The print log entry of this request (S3).
+    impresion_id: Optional[uuid.UUID] = None
+    # Asked shipments refused because they were already printed (S2): print them again only with `reimpresion`.
+    ya_impresos: List[str] = []
 
 
 # How long a print batch can still receive the preset's mensajería: enough to accept Browser Print's popup and retry.
@@ -163,22 +195,93 @@ def imprimir_etiquetas_ml(
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_current_user),
 ):
-    """Sync endpoint (threadpool): the ML calls run through `anyio.from_thread` after the session gave its connection
+    """Print the labels of one shipping type, never a label already printed unless it is an explicit reprint.
+
+    1. Validate: the printable shipments; any of another type than `tipo` is a 422 and nothing is printed nor logged.
+    2. One transaction, committed before ML: the print log row and a claim per shipment (`log_impresiones.reclamar`,
+       guarded by a unique index, so two users or two clicks cannot both print one). Without `reimpresion`, the
+       shipments ML already marked printed or that another print claimed are refused (`ya_impresos`, `errores`).
+    3. Download from ML what was claimed, refreshing this print's claims before every ML call (a live print never
+       looks abandoned) and skipping any claim it lost. If ML raises, its own pending claims are released and the
+       error surfaces.
+    4. One short transaction: what ML returned and this print still owns is `impreso`, the rest of its claims is
+       released, the log keeps what it printed. A label whose claim was lost meanwhile is removed from the ZPL and
+       reported (`ya_impresos`, `errores`): it is never delivered twice, nor loaded nor put in the lote.
+       "impreso" = the label bytes were delivered to the client; the Zebra prints in the browser afterwards, and if it
+       fails the user reprints (confirmed and logged with `reimpresion = true`).
+
+    Sync endpoint (threadpool): the ML calls run through `anyio.from_thread` after the session gave its connection
     back, so a slow ML never holds a pool connection nor blocks the event loop."""
     _exigir(db, current_user, PERMISO_TAB)
     auto_cargar = bool(servicio.cargar_config(db).auto_cargar)
     puede_cargar = verificar_permiso(db, current_user, PERMISO_CARGA)
-    validos, familia, errores = servicio.validar_pedido(db, body.shipment_ids)
+    pedido = servicio.validar_pedido(db, body.shipment_ids)
+    otro_tipo = [f"{sid} ({pedido.tipos[sid]})" for sid in pedido.validos if pedido.tipos[sid] != body.tipo]
+    if otro_tipo:
+        db.rollback()
+        raise HTTPException(
+            status_code=422,
+            detail=f"No se pueden mezclar tipos de envío: {', '.join(otro_tipo)}. Elegí solo {body.tipo}.",
+        )
+
+    log = PreparacionImpresion(
+        id=uuid.uuid4(),
+        usuario_id=current_user.id,
+        modo=body.modo,
+        reimpresion=body.reimpresion,
+        tipo=body.tipo,
+        filtros=body.filtros,
+        fecha_envio=body.fecha_envio,
+        shipment_ids=pedido.pedidos,
+        impresos=[],
+    )
+    db.add(log)
+    db.flush()
+    candidatos = pedido.validos if body.reimpresion else [s for s in pedido.validos if s not in pedido.impresos_ml]
+    reclamados = log_impresiones.reclamar(db, log.id, candidatos, body.reimpresion)
+    ya_impresos = [sid for sid in pedido.validos if sid not in reclamados]
+    impresion_id = log.id
     db.commit()
 
-    impresion = anyio.from_thread.run(
-        servicio.descargar_etiquetas, validos, familia, ml_webhook_service.fetch_shipment_labels_zpl
-    )
+    # Heartbeat before every ML call, in its own short transaction: the download holds no session.
+    engine = db.get_bind()
+
+    def _renovar() -> set[str]:
+        with Session(bind=engine) as corta:
+            vigentes = log_impresiones.renovar(corta, impresion_id)
+            corta.commit()
+        return vigentes
+
+    async def latido() -> set[str]:
+        return await anyio.to_thread.run_sync(_renovar)
+
+    try:
+        impresion = anyio.from_thread.run(
+            servicio.descargar_etiquetas,
+            reclamados,
+            pedido.familia,
+            ml_webhook_service.fetch_shipment_labels_zpl,
+            latido,
+        )
+    except Exception:
+        db.rollback()
+        log_impresiones.liberar(db, impresion_id)
+        db.commit()
+        raise
+    # Only what this print still owns is delivered: a label whose claim it lost is dropped from the ZPL.
+    perdidos = log_impresiones.cerrar(db, log, impresion.impresos)
+    db.commit()
+    impresion.quitar(perdidos, servicio.PERDIDA)
+    rechazados = [{"shipment_id": sid, "error": YA_IMPRESA} for sid in ya_impresos]
+    ya_impresos += [sid for sid in impresion.perdidos if sid not in ya_impresos]
+
     respuesta = ImprimirResponse(
         zpl="\n".join(impresion.partes),
         impresos=impresion.impresos,
-        errores=errores + impresion.errores,
+        errores=pedido.errores + rechazados + impresion.errores,
         carga_activa=auto_cargar,
+        impresion_id=impresion_id,
+        ya_impresos=ya_impresos,
     )
     if impresion.impresos:
         respuesta.lote_id = _registrar_lote(db, current_user.id, impresion.impresos)
@@ -189,8 +292,9 @@ def imprimir_etiquetas_ml(
         return respuesta
 
     nombre = f"impresion-preparacion-{datetime.now():%Y%m%d-%H%M%S}.txt"
-    # Same registration as the manual uploads, with their date: a duplicate (a reprint) keeps the one it has.
-    fecha_envio = body.fecha_envio or date.today()
+    # Same registration as the manual uploads, with their date: a duplicate (a reprint) keeps the one it has. No date:
+    # the business day in Argentina, never the server clock's (at 01:30 UTC it is still the previous day there).
+    fecha_envio = body.fecha_envio or _hoy()
     nuevos_flex: List[str] = []
     try:
         if impresion.zpl_flex:
@@ -225,7 +329,7 @@ def imprimir_etiquetas_ml(
         respuesta.flex = respuesta.colecta = None
         respuesta.carga_omitida = (
             "Se imprimió pero no se pudo cargar en Envíos Flex / Colecta. "
-            "Volvé a imprimir con «incluir ya impresos» para cargarlas."
+            "Volvé a imprimirlas con Reimprimir para cargarlas."
         )
         return respuesta
 
@@ -238,6 +342,67 @@ def imprimir_etiquetas_ml(
     if impresion.zpl_colecta:
         sse_publish_bg("colectas:changed", {"hint": "reload"})
     return respuesta
+
+
+# ── Historial de impresiones (etiquetas-preset-log-duplicada S3) ───────────
+
+
+class UsuarioImpresion(BaseModel):
+    id: int
+    nombre: Optional[str] = None
+
+
+class ImpresionResumen(BaseModel):
+    id: uuid.UUID
+    usuario: UsuarioImpresion
+    created_at: datetime
+    modo: str
+    reimpresion: bool
+    tipo: str
+    filtros: dict
+    fecha_envio: Optional[date] = None
+    # How many labels ML printed, and how many shipments were asked.
+    cantidad: int
+    pedidos: int
+
+
+class EnvioImpreso(BaseModel):
+    shipment_id: str
+    # ML returned its label (the bytes reached the client).
+    impreso: bool
+    reimpresion: bool
+
+
+class ImpresionDetalle(ImpresionResumen):
+    envios: List[EnvioImpreso]
+
+
+@router.get("/preparacion/etiquetas-ml/impresiones", response_model=List[ImpresionResumen])
+def listar_impresiones(
+    usuario_id: Optional[int] = Query(None, description="Solo las impresiones de este usuario"),
+    desde: Optional[date] = Query(None, description="Desde este día (Argentina), inclusive"),
+    hasta: Optional[date] = Query(None, description="Hasta este día (Argentina), inclusive"),
+    limit: int = Query(100, ge=1, le=500),
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+) -> List[dict]:
+    """The print log of the tab, newest first: who printed, when, mode, reprint, type, the exact filters and preset,
+    the date chosen in the modal, and how many labels ML printed out of how many asked. Refused attempts (every
+    shipment already printed) are logged too, with `cantidad` 0."""
+    _exigir(db, current_user, PERMISO_TAB)
+    return log_impresiones.listar(db, usuario_id, desde, hasta, limit)
+
+
+@router.get("/preparacion/etiquetas-ml/impresiones/{impresion_id}", response_model=ImpresionDetalle)
+def detalle_impresion(
+    impresion_id: uuid.UUID, db: Session = Depends(get_db), current_user: Usuario = Depends(get_current_user)
+) -> dict:
+    """One print of the log with each asked shipment and whether ML printed its label; 404 when it does not exist."""
+    _exigir(db, current_user, PERMISO_TAB)
+    detalle = log_impresiones.detalle(db, impresion_id)
+    if detalle is None:
+        raise HTTPException(status_code=404, detail="Impresión no encontrada")
+    return detalle
 
 
 # ── Mensajería del preset al imprimir (etiquetas-presets-mensajeria S6) ─────

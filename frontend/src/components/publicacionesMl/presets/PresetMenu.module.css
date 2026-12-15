@@ -32,16 +32,17 @@
   line-height: 1.5;
 }
 
+/* In document.body, placed from its button by PresetMenu (top/left inline): above the sidebar and the sticky bars. */
 .popover {
-  position: absolute;
-  right: 0;
-  top: calc(100% + var(--space-1, 4px));
-  z-index: 20;
+  position: fixed;
+  z-index: var(--z-popover);
+  /* Its max-width counts padding and border, so it never runs past a phone's edge. */
+  box-sizing: border-box;
   display: flex;
   flex-direction: column;
   gap: var(--space-1, 4px);
   width: 440px;
-  max-width: calc(100vw - 32px);
+  max-width: calc(100vw - 16px);
   padding: var(--space-2, 8px);
   background: var(--bg-primary);
   border: 1px solid var(--border-primary);
