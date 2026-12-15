@@ -85,29 +85,25 @@ def visible(texto: Optional[str]) -> Optional[str]:
     return EmailReplyParser.parse_reply(texto).strip()
 
 
-def listar(
+def _filtrada(
     db: Session,
     usuario: Usuario,
     *,
     buzon_id: Optional[int],
     carpeta: Optional[str],
     q: Optional[str],
-    offset: int,
-    limit: int,
     vinculo: Optional[str] = None,
     cliente_cust_id: Optional[int] = None,
     proveedor_id: Optional[int] = None,
     no_leidos: bool = False,
-) -> Optional[tuple[int, list[MailMensaje]]]:
-    """(total, page) newest first; None when `buzon_id` is not one of the user's mailboxes."""
+):
+    """The user's mail under the list's filters; None when `buzon_id` is not one of the user's mailboxes."""
     ids = buzon_ids(db, usuario)
     if buzon_id is not None:
         if buzon_id not in ids:
             return None
         ids = [buzon_id]
-    if not ids:
-        return 0, []
-    consulta = db.query(MailMensaje).filter(MailMensaje.buzon_id.in_(ids))
+    consulta = db.query(MailMensaje).filter(MailMensaje.buzon_id.in_(ids or [-1]))
     if carpeta == "recibidos":
         consulta = consulta.filter(MailMensaje.entrante.is_(True))
     elif carpeta == "enviados":
@@ -130,15 +126,37 @@ def listar(
                 MailMensaje.de_nombre.ilike(patron, escape="\\"),
             )
         )
+    return consulta
+
+
+NUEVOS_PRIMERO = (MailMensaje.fecha.desc().nulls_last(), MailMensaje.id.desc())
+
+
+def listar(
+    db: Session, usuario: Usuario, *, offset: int, limit: int, **filtros
+) -> Optional[tuple[int, list[MailMensaje]]]:
+    """(total, page) newest first; None when `buzon_id` is not one of the user's mailboxes."""
+    consulta = _filtrada(db, usuario, **filtros)
+    if consulta is None:
+        return None
     total = consulta.count()
     pagina = (
         consulta.options(defer(MailMensaje.html))  # a page shows an excerpt of the text, never the HTML
-        .order_by(MailMensaje.fecha.desc().nulls_last(), MailMensaje.id.desc())
+        .order_by(*NUEVOS_PRIMERO)
         .offset(offset)
         .limit(limit)
         .all()
     )
     return total, pagina
+
+
+def seleccion(db: Session, usuario: Usuario, *, tope: int, **filtros) -> Optional[tuple[int, list[int]]]:
+    """(total, ids newest first, at most `tope`): "select every mail of this filter" for the bulk actions."""
+    consulta = _filtrada(db, usuario, **filtros)
+    if consulta is None:
+        return None
+    ids = [i for (i,) in consulta.with_entities(MailMensaje.id).order_by(*NUEVOS_PRIMERO).limit(tope)]
+    return consulta.count(), ids
 
 
 def no_leidos(db: Session, usuario: Usuario, buzon_id: Optional[int] = None) -> int:
@@ -183,6 +201,13 @@ def marcar_leido(db: Session, m: MailMensaje) -> None:
     always read."""
     if m.entrante and not (m.leido and m.leido_pendiente):
         m.leido, m.leido_pendiente = True, True
+
+
+def marcar_no_leido(db: Session, m: MailMensaje) -> None:
+    """Marked unread in Pricing (bulk action): unread at once, and pending until `mail.sync` clears its \\Seen on the
+    server. Sent mail is always read."""
+    if m.entrante and (m.leido or not m.leido_pendiente):
+        m.leido, m.leido_pendiente = False, True
 
 
 def auditar_lectura(db: Session, usuario: Usuario, m: MailMensaje) -> None:

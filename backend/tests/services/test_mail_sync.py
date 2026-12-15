@@ -57,6 +57,7 @@ class ImapFalso:
         self.vistos_servidor: set[tuple[str, int]] = set()  # (folder, uid) flagged \\Seen on the server
         self.marcados: list[tuple[str, list[int]]] = []
         self.falla_marcar = False
+        self.desmarcados: list[tuple[str, list[int]]] = []
 
     def vistos(self, carpeta: str, uids: list[int]) -> dict[int, bool]:
         return {u: (carpeta, u) in self.vistos_servidor for u in uids if u in self.carpetas[carpeta][1]}
@@ -66,6 +67,10 @@ class ImapFalso:
             raise OSError("STORE failed")
         self.marcados.append((carpeta, list(uids)))
         self.vistos_servidor |= {(carpeta, u) for u in uids}
+
+    def desmarcar_vistos(self, carpeta: str, uids: list[int]) -> None:
+        self.desmarcados.append((carpeta, list(uids)))
+        self.vistos_servidor -= {(carpeta, u) for u in uids}
 
     def uidvalidity(self, carpeta: str) -> int:
         return self.carpetas[carpeta][0]
@@ -442,6 +447,21 @@ class TestLeidos:
         assert (uno.leido, uno.leido_pendiente) == (True, False)
         _correr(db, falso)
         assert falso.marcados == [("INBOX", [1])]  # written once
+
+    def test_mail_marked_unread_in_pricing_is_unflagged_on_the_server_by_the_next_pass(self, db, buzon):
+        """Bulk "Marcar no leído" (mail-acciones-masivas S2a): the same pending path, the other way."""
+        falso = ImapFalso({"INBOX": (7, {1: crudo(1, "Uno")}), "INBOX.Sent": (9, {})})
+        falso.vistos_servidor = {("INBOX", 1)}
+        _correr(db, falso)
+        uno = db.query(MailMensaje).one()
+        assert uno.leido is True
+        bandeja.marcar_no_leido(db, uno)
+        db.commit()
+        _correr(db, falso)
+        assert (falso.desmarcados, falso.marcados) == ([("INBOX", [1])], [])
+        db.expire_all()
+        uno = db.query(MailMensaje).one()
+        assert (uno.leido, uno.leido_pendiente) == (False, False)
 
     def test_a_failed_write_keeps_the_mail_read_and_is_retried(self, db, buzon):
         falso = ImapFalso({"INBOX": (7, {1: crudo(1, "Uno")}), "INBOX.Sent": (9, {})})

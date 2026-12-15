@@ -1,0 +1,88 @@
+"""The IMAP commands behind the bulk actions (handoffs/mail-acciones-masivas-tarea.md S2): MOVE when the server has it,
+else COPY + \\Deleted + UID EXPUNGE of exactly those UIDs; a delete without Trash is \\Deleted + UID EXPUNGE of those
+UIDs. Without UIDPLUS nothing is expunged (a plain EXPUNGE would purge any other \\Deleted mail of the folder). Folder
+names go out in modified UTF-7. The imap-tools client is a fake that records the commands. Invented data."""
+
+from __future__ import annotations
+
+import pytest
+
+from app.services.mail import acciones, sync
+
+
+class Carpetas:
+    def __init__(self, registro):
+        self.registro = registro
+
+    def set(self, nombre, readonly=True):
+        self.registro.append(("SELECT", nombre, readonly))
+
+
+class Cliente:
+    def __init__(self, registro, capacidades):
+        self.registro = registro
+        self.capabilities = capacidades
+
+    def uid(self, comando, *args):
+        self.registro.append((comando, *args))
+        return "OK", [b""]
+
+
+def _conexion(*capacidades):
+    registro: list = []
+    c = object.__new__(sync._ImapTools)
+    c._mb = type("MB", (), {})()
+    c._mb.client = Cliente(registro, tuple(capacidades))
+    c._mb.folder = Carpetas(registro)
+    c._carpeta = None
+    return c, registro
+
+
+def test_move_uses_uid_move_when_the_server_has_it():
+    c, registro = _conexion("IMAP4REV1", "MOVE", "UIDPLUS")
+    c.mover("INBOX", [3, 5], "INBOX.Trash")
+    assert registro == [("SELECT", "INBOX", False), ("MOVE", "3,5", '"INBOX.Trash"')]
+
+
+def test_without_move_it_copies_flags_and_expunges_only_those_uids():
+    c, registro = _conexion("IMAP4REV1", "UIDPLUS")
+    c.mover("INBOX", [3, 5], "Papelera ñ")
+    assert registro == [
+        ("SELECT", "INBOX", False),
+        ("COPY", "3,5", '"Papelera &APE-"'),
+        ("STORE", "3,5", "+FLAGS.SILENT", "(\\Deleted)"),
+        ("EXPUNGE", "3,5"),
+    ]
+
+
+@pytest.mark.parametrize("accion", ["mover", "borrar"])
+def test_without_uidplus_nothing_is_expunged(accion):
+    c, registro = _conexion("IMAP4REV1")
+    with pytest.raises(acciones.SinUidplus):
+        if accion == "mover":
+            c.mover("INBOX", [3], "INBOX.Trash")
+        else:
+            c.borrar("INBOX", [3])
+    assert not [r for r in registro if r[0] in ("COPY", "STORE", "EXPUNGE")]
+
+
+def test_delete_without_trash_flags_and_expunges_only_those_uids():
+    c, registro = _conexion("IMAP4REV1", "UIDPLUS")
+    c.borrar("INBOX.Trash", [8])
+    assert registro == [
+        ("SELECT", "INBOX.Trash", False),
+        ("STORE", "8", "+FLAGS.SILENT", "(\\Deleted)"),
+        ("EXPUNGE", "8"),
+    ]
+
+
+def test_unread_is_written_back_with_minus_flags():
+    c, registro = _conexion("IMAP4REV1")
+    c.desmarcar_vistos("INBOX", [4])
+    assert registro == [("SELECT", "INBOX", False), ("STORE", "4", "-FLAGS.SILENT", "(\\Seen)")]
+
+
+def test_folder_names_go_out_in_modified_utf7_and_quoted():
+    assert sync.nombre_imap("INBOX.Archive") == '"INBOX.Archive"'
+    assert sync.nombre_imap("Entwürfe & co") == '"Entw&APw-rfe &- co"'
+    assert sync.nombre_imap('Raro "x"') == '"Raro \\"x\\""'

@@ -3,6 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import { ChevronLeft, ChevronRight, FileText, Inbox, Mail, Mails, Paperclip, PenLine, Search, Send, Unlink } from 'lucide-react';
 import api from '../services/api';
 import Redactar from '../components/mail/Redactar';
+import AccionesMasivas from '../components/mail/AccionesMasivas';
 import MailLector from '../components/mail/MailLector';
 import CuentaTag from '../components/mail/CuentaTag';
 import { usePermisos } from '../contexts/PermisosContext';
@@ -26,6 +27,17 @@ const fechaCorta = (iso) => {
     : d.toLocaleDateString('es-AR', { day: 'numeric', month: 'short' });
 };
 const remitente = (m) => (m.entrante ? m.de_nombre || m.de : `Para: ${(m.para || []).join(', ')}`);
+
+// The list's filters as API params, in a fixed order; also what "select every mail of this filter" sends.
+const parametros = (filtros) => {
+  const params = {};
+  if (filtros.buzon_id) params.buzon_id = Number(filtros.buzon_id);
+  if (filtros.carpeta) params.carpeta = filtros.carpeta;
+  if (filtros.q.trim()) params.q = filtros.q.trim();
+  if (filtros.vinculo) params.vinculo = filtros.vinculo;
+  if (filtros.no_leidos) params.no_leidos = true;
+  return params;
+};
 
 const asuntoRespuesta = (asunto) => (/^re:/i.test(asunto || '') ? asunto : `Re: ${asunto || ''}`.trim());
 
@@ -64,14 +76,7 @@ export default function MailBandeja() {
   }, []);
 
   useEffect(() => {
-    const params = { offset, limit: LIMITE };
-    if (filtros.buzon_id) params.buzon_id = Number(filtros.buzon_id);
-    if (filtros.carpeta) params.carpeta = filtros.carpeta;
-    if (filtros.q.trim()) params.q = filtros.q.trim();
-    if (filtros.vinculo) params.vinculo = filtros.vinculo;
-    if (filtros.no_leidos) params.no_leidos = true;
-    const orden = ['buzon_id', 'carpeta', 'q', 'vinculo', 'no_leidos', 'offset', 'limit'];
-    const ordenados = Object.fromEntries(orden.filter((k) => k in params).map((k) => [k, params[k]]));
+    const ordenados = { ...parametros(filtros), offset, limit: LIMITE };
     const t = setTimeout(() => {
       api
         .get('/mail/mensajes', { params: ordenados })
@@ -84,7 +89,37 @@ export default function MailBandeja() {
     return () => clearTimeout(t);
   }, [filtros, offset, version]);
 
+  // Bulk actions (mail-acciones-masivas S1): the selected mail ids; a filter change starts over.
+  const [seleccion, setSeleccion] = useState(() => new Set());
+  const puedeVincular = tienePermiso('clientes.editar_contacto');
+  const alternar = (id) =>
+    setSeleccion((s) => {
+      const nueva = new Set(s);
+      if (nueva.has(id)) nueva.delete(id);
+      else nueva.add(id);
+      return nueva;
+    });
+  const idsPagina = pagina.mensajes.map((m) => m.id);
+  const paginaEntera = idsPagina.length > 0 && idsPagina.every((id) => seleccion.has(id));
+  const seleccionarFiltro = async () => {
+    try {
+      const { data } = await api.get('/mail/seleccion', { params: parametros(filtros) });
+      setSeleccion(new Set(data.ids));
+    } catch {
+      setError('No se pudo seleccionar todo el filtro');
+    }
+  };
+  // Moving needs one mailbox: the filtered one, the only one, or the one of every selected mail on this page.
+  const buzonUnico = (() => {
+    if (filtros.buzon_id) return Number(filtros.buzon_id);
+    if (buzones.length === 1) return buzones[0].id;
+    const deSeleccion = pagina.mensajes.filter((m) => seleccion.has(m.id));
+    const distintos = new Set(deSeleccion.map((m) => m.buzon_id));
+    return deSeleccion.length === seleccion.size && distintos.size === 1 ? [...distintos][0] : null;
+  })();
+
   const filtrar = (cambio) => {
+    setSeleccion(new Set());
     setOffset(0);
     setBorradores(null);
     setFiltros((f) => ({ ...f, ...cambio }));
@@ -249,11 +284,59 @@ export default function MailBandeja() {
             {borradores.length === 0 && <li className={styles.vacio}>No tenés borradores</li>}
           </ul>
         ) : (
+          <div className={styles.columnaLista}>
+            {pagina.mensajes.length > 0 && (
+              <div className={styles.seleccionBarra}>
+                <label className={styles.check}>
+                  <input
+                    type="checkbox"
+                    aria-label="Seleccionar todos"
+                    checked={paginaEntera}
+                    onChange={() =>
+                      setSeleccion((s) => {
+                        const nueva = new Set(s);
+                        idsPagina.forEach((id) => (paginaEntera ? nueva.delete(id) : nueva.add(id)));
+                        return nueva;
+                      })
+                    }
+                  />
+                </label>
+                {paginaEntera && pagina.total > idsPagina.length && seleccion.size < pagina.total && (
+                  <button type="button" className={styles.seleccionarFiltro} onClick={seleccionarFiltro}>
+                    Seleccionar los {pagina.total} de este filtro
+                  </button>
+                )}
+              </div>
+            )}
+            {seleccion.size > 0 && (
+              <AccionesMasivas
+                ids={[...seleccion]}
+                buzonUnico={buzonUnico}
+                puedeEscribir={puedeEscribir}
+                puedeVincular={puedeVincular}
+                onHecho={(data) => {
+                  setSeleccion(new Set((data.fallidos || []).map((f) => f.id))); // what failed stays selected
+                  setVersion((v) => v + 1);
+                }}
+                onQuitados={(ids) => {
+                  if (abierto && ids.includes(abierto.id)) setAbierto(null);
+                }}
+                onLimpiar={() => setSeleccion(new Set())}
+              />
+            )}
           <ul className={styles.lista} aria-label="Mails">
             {pagina.mensajes.map((m) => {
               const noLeido = m.leido === false;
               return (
-                <li key={m.id}>
+                <li key={m.id} className={styles.filaSeleccionable}>
+                  <label className={styles.check}>
+                    <input
+                      type="checkbox"
+                      aria-label={`Seleccionar ${m.asunto || '(sin asunto)'}`}
+                      checked={seleccion.has(m.id)}
+                      onChange={() => alternar(m.id)}
+                    />
+                  </label>
                   <button
                     type="button"
                     className={`${styles.fila} ${abierto?.id === m.id ? styles.filaActiva : ''} ${noLeido ? styles.noLeido : ''}`}
@@ -307,6 +390,7 @@ export default function MailBandeja() {
               </li>
             )}
           </ul>
+          </div>
         )}
 
         <section className={styles.panelLector} aria-label="Lector">

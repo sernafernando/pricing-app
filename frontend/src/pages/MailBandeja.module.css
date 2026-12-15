@@ -168,6 +168,67 @@
   overflow-y: auto;
 }
 
+/* Bulk actions (mail-acciones-masivas S1): the list column holds the select-all row, the actions bar and the list. */
+.columnaLista {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  width: 400px;
+  min-height: 0;
+  border-right: 1px solid var(--border-color);
+}
+
+.columnaLista .lista {
+  flex: 1;
+  width: auto;
+  min-height: 0;
+  border-right: 0;
+}
+
+.seleccionBarra {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  min-height: 36px;
+  border-bottom: 1px solid var(--border-color);
+  background: var(--bg-primary);
+}
+
+.seleccionarFiltro {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--brand-primary);
+  font: inherit;
+  font-size: var(--font-xs);
+  cursor: pointer;
+}
+
+.filaSeleccionable {
+  display: flex;
+  align-items: stretch;
+}
+
+.filaSeleccionable .fila {
+  flex: 1;
+  min-width: 0;
+}
+
+.check {
+  display: flex;
+  align-items: flex-start;
+  padding: var(--spacing-md) 0 0 var(--spacing-sm);
+  border-bottom: 1px solid var(--border-color);
+  background: var(--bg-primary);
+  cursor: pointer;
+}
+
+.seleccionBarra .check {
+  align-items: center;
+  padding: 0 0 0 var(--spacing-sm);
+  border-bottom: 0;
+}
+
 .fila {
   position: relative;
   display: flex;
@@ -382,7 +443,8 @@
     margin: 0 var(--spacing-xs);
   }
 
-  .lista {
+  .lista,
+  .columnaLista {
     width: 100%;
     max-height: 50%;
     border-right: 0;
