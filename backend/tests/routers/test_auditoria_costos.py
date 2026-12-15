@@ -195,3 +195,73 @@ def test_a_sale_of_unknown_origin_hides_every_figure_even_with_every_permission(
     row = _row(ENDPOINTS[endpoint](client, auth_headers), fila)
 
     assert row["valores_nuevos"] == {"venta": venta}
+
+
+# --- A PDF line's manual cost (`ventas_fuera_pdf.overrides`, origen "linea_pdf"): what the PDF operations screen
+# hides, the same ventas_fuera.* permissions over its own keys (`visibilidad.CLAVES`: the line's `precio_costo` too).
+
+PDF_VENTA = {"origen": "linea_pdf", "linea_id": 5, "operacion_id": 9}
+PDF_FIGURAS = {"costo_unitario": 1100, "precio_costo": 950}
+
+
+def _venta_pdf(db, admin_user):
+    fila = Auditoria(
+        item_id=ITEM,
+        usuario_id=admin_user.id,
+        tipo_accion=TipoAccion.VENTA_COSTO_EDITADO,
+        valores_anteriores={"venta": PDF_VENTA, "costo_unitario": None, "precio_costo": 950},
+        valores_nuevos={"venta": PDF_VENTA, **PDF_FIGURAS},
+        fecha=FECHA,
+    )
+    db.add(fila)
+    db.flush()
+    return fila
+
+
+@pytest.mark.parametrize("endpoint", ENDPOINTS)
+def test_a_pdf_line_hides_its_manual_and_pdf_cost_without_the_sales_cost_permission(
+    client, auth_headers, rol_ventas, grant_permiso, db, admin_user, endpoint
+):
+    for codigo in (VER_GANANCIA_VENTA, VER_MARKUP_VENTA, VER_GANANCIA_TN, VER_COSTOS):
+        grant_permiso(rol_ventas, codigo)
+    fila = _venta_pdf(db, admin_user)
+
+    row = _row(ENDPOINTS[endpoint](client, auth_headers), fila)
+
+    assert row["valores_anteriores"] == {"venta": PDF_VENTA}
+    assert row["valores_nuevos"] == {"venta": PDF_VENTA}
+
+
+@pytest.mark.parametrize("endpoint", ENDPOINTS)
+def test_a_pdf_line_comes_whole_with_the_sales_cost_permission(
+    client, auth_headers, rol_ventas, grant_permiso, db, admin_user, endpoint
+):
+    grant_permiso(rol_ventas, VER_COSTO_VENTA)
+    fila = _venta_pdf(db, admin_user)
+
+    row = _row(ENDPOINTS[endpoint](client, auth_headers), fila)
+
+    assert row["valores_anteriores"] == {"venta": PDF_VENTA, "costo_unitario": None, "precio_costo": 950}
+    assert row["valores_nuevos"] == {"venta": PDF_VENTA, **PDF_FIGURAS}
+
+
+@pytest.mark.parametrize("endpoint", ENDPOINTS)
+def test_a_sale_of_unknown_origin_hides_the_pdf_cost_keys_too(
+    client, auth_headers, rol_ventas, grant_permiso, db, admin_user, endpoint
+):
+    for codigo in (VER_COSTO_VENTA, VER_GANANCIA_VENTA, VER_MARKUP_VENTA, VER_GANANCIA_TN, VER_COSTOS):
+        grant_permiso(rol_ventas, codigo)
+    venta = {"origen": "otro"}
+    fila = Auditoria(
+        item_id=ITEM,
+        usuario_id=admin_user.id,
+        tipo_accion=TipoAccion.VENTA_COSTO_EDITADO,
+        valores_nuevos={"venta": venta, "precio_costo": 950, "precio_costo_pp": 940, "total_gauss": 10},
+        fecha=FECHA,
+    )
+    db.add(fila)
+    db.flush()
+
+    row = _row(ENDPOINTS[endpoint](client, auth_headers), fila)
+
+    assert row["valores_nuevos"] == {"venta": venta}

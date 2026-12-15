@@ -6,7 +6,9 @@ the web shows". An audit row's values hide the same figures the screen they come
   weighted average (`ppp`). Costo SI and every markup go to every user there, so they stay here too.
 - A sale cost edit (`VENTA_COSTO_EDITADO`, written by `ventas_costo_manual.auditar`): what the screen of that sale
   hides, told by `venta.origen`. Ventas por fuera (`metrica`, `override`): its own permissions and keys
-  (`ml_daily_metrics.visibilidad`: cost, ganancia and markup apart). Tienda Nube (`tn_metrica`, `tn_override`): cost,
+  (`ml_daily_metrics.visibilidad`: cost, ganancia and markup apart, over the dashboard's keys). A PDF operation line
+  (`linea_pdf`, `ventas_fuera_pdf.overrides`): the same permissions over the PDF screen's keys (`visibilidad.CLAVES`,
+  which name the line's `precio_costo` too). Tienda Nube (`tn_metrica`, `tn_override`): cost,
   ganancia and markups only with `ventas_tn.ver_ganancia` (`ventas_tienda_nube.COSTO_TN`). Any other origin: every
   one of those figures, whatever the permissions (fail closed).
 
@@ -29,6 +31,7 @@ CLAVES_PRODUCTO: FrozenSet[str] = frozenset({"costo", "costo_ars", "ppp"})
 TIPOS_VENTA: FrozenSet[str] = frozenset({TipoAccion.VENTA_COSTO_EDITADO.value})
 ORIGENES_FUERA: FrozenSet[str] = frozenset({"metrica", "override"})
 ORIGENES_TN: FrozenSet[str] = frozenset({"tn_metrica", "tn_override"})
+ORIGEN_PDF = "linea_pdf"
 
 
 def _sin(value: Any, claves: FrozenSet[str]) -> Any:
@@ -52,6 +55,7 @@ class Ocultas:
 
     producto: FrozenSet[str]
     venta_fuera: FrozenSet[str]
+    venta_pdf: FrozenSet[str]
     venta_tn: FrozenSet[str]
     venta_desconocida: FrozenSet[str]
 
@@ -63,6 +67,8 @@ class Ocultas:
         origen = _origen(valores)
         if origen in ORIGENES_FUERA:
             return _sin(valores, self.venta_fuera)
+        if origen == ORIGEN_PDF:
+            return _sin(valores, self.venta_pdf)
         if origen in ORIGENES_TN:
             return _sin(valores, self.venta_tn)
         return _sin(valores, self.venta_desconocida)
@@ -78,10 +84,12 @@ def ocultas_para(db: Session, usuario: Usuario) -> Ocultas:
     # Imported here: the Tienda Nube endpoint module is the source of its screen's rule (and imports services).
     from app.api.endpoints.ventas_tienda_nube import COSTO_TN, VER_GANANCIA_TN
 
-    todas_fuera = visibilidad.claves_dashboard(visibilidad.FIGURAS)
+    faltan = visibilidad.faltantes(tiene)
+    todas_fuera = visibilidad.claves_dashboard(visibilidad.FIGURAS) | visibilidad.claves(visibilidad.FIGURAS)
     return Ocultas(
         producto=frozenset() if tiene(VER_COSTOS) else CLAVES_PRODUCTO,
-        venta_fuera=visibilidad.claves_dashboard(visibilidad.faltantes(tiene)),
+        venta_fuera=visibilidad.claves_dashboard(faltan),
+        venta_pdf=visibilidad.claves(faltan),
         venta_tn=frozenset() if tiene(VER_GANANCIA_TN) else COSTO_TN,
         venta_desconocida=todas_fuera | COSTO_TN,
     )
