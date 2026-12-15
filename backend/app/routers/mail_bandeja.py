@@ -291,7 +291,8 @@ def adjunto(
     if m.uidvalidity == UIDVALIDITY_LOCAL:  # a sent copy the server has not numbered yet: nothing to ask it for
         raise HTTPException(
             status_code=409,
-            detail="El mail todavía no llegó a Enviados del servidor: probá de nuevo en un par de minutos",
+            detail="Es la copia que guardó Pricing al enviar: el adjunto se puede bajar cuando el mail aparece en "
+            "Enviados del servidor de mail",
         )
     nombre = meta.nombre or f"adjunto-{indice}"
     # The type the mail declares only when it is a plain document or image; anything else downloads as bytes.

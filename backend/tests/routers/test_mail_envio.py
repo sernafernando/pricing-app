@@ -304,7 +304,7 @@ class TestEnviadosAlToque:
         self, client, db, auth_headers, escribir, buzon, servidor, monkeypatch
     ):
         """GGA on #2720: the local copy has no server UID yet, so its attachments cannot be fetched: it says so
-        (409, retry shortly) instead of asking the server for a negative UID and answering 410."""
+        (409) instead of asking the server for a negative UID and answering 410."""
         from app.models.mail_mensaje import MailAdjunto
         from app.services.mail import bandeja
 
@@ -320,7 +320,7 @@ class TestEnviadosAlToque:
         monkeypatch.setattr(bandeja, "contenido_adjunto", servidor_imap)
         r = client.get(f"/api/mail/mensajes/{fila.id}/adjuntos/0", headers=auth_headers)
         assert r.status_code == 409
-        assert "minutos" in r.json()["error"]["message"]
+        assert "Enviados del servidor" in r.json()["error"]["message"]
 
     def test_a_reply_is_stored_in_its_thread(self, client, db, auth_headers, escribir, buzon, servidor):
         original = _original(db, buzon)
