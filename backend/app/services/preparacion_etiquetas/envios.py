@@ -13,7 +13,7 @@ downloaded, and the next ingestion sync takes it out of the pending list. A `pri
 import json
 import unicodedata
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Optional
 
@@ -23,10 +23,14 @@ from sqlalchemy.orm import Session
 # Colecta's QR regex: "id" may come after carrier_data; it also matches the Flex QRs ("id" first).
 from app.api.endpoints.etiquetas_colecta import QR_JSON_REGEX
 from app.models.codigo_postal_cordon import CodigoPostalCordon
+from app.models.colecta import Colecta
+from app.models.etiqueta_colecta import EtiquetaColecta
+from app.models.etiqueta_envio import EtiquetaEnvio
 from app.models.ml_orders_ops import MlOrderItemOps, MlOrdersOps, MlShipmentOps
 from app.models.preparacion_etiquetas_config import CONFIG_ID, PreparacionEtiquetasConfig
 from app.models.tb_item import TBItem
 from app.services.preparacion_etiquetas.clasificacion import Cortes, MedidasProducto, bulto
+from app.services.preparacion_etiquetas.impresiones import reclamados_de
 
 FLEX = "flex"
 TURBO = "turbo"
@@ -170,6 +174,10 @@ def listar(
     """Printable shipments with their products, units, parcel size, address type, zone and ML sale price, oldest
     first. The price range leaves out the shipments priced outside it; a shipment without a price stays (S4)."""
     envios = envios_imprimibles(db, incluir_impresos)
+    # What this tab printed (or is printing) is not pending anymore, even before ML's sync moves it to `printed`.
+    reclamados = reclamados_de(db, (str(e.shipment_id) for e in envios))
+    if not incluir_impresos:
+        envios = [e for e in envios if str(e.shipment_id) not in reclamados]
     if tipo:
         envios = [e for e in envios if tipo_envio(e) == tipo]
     if domicilio:
@@ -206,6 +214,8 @@ def listar(
         producto["cantidad"] += line.quantity or 0
 
     cortes = cortes_de(cargar_config(db))
+    impreso = {e.shipment_id: e.substatus == IMPRESO or str(e.shipment_id) in reclamados for e in envios}
+    originales = fechas_originales(db, [e for e in envios if impreso[e.shipment_id]])
     resultado = []
     for e in envios:
         productos = list(productos_por_envio[e.shipment_id].values())
@@ -225,7 +235,9 @@ def listar(
                 "tipo": tipo_envio(e),
                 "domicilio": domicilio_de(e),
                 "zona": zonas[e.shipment_id],
-                "impreso": e.substatus == IMPRESO,
+                "impreso": impreso[e.shipment_id],
+                # Printed: the date of its first print, which a reprint keeps (no date modal on a reprint).
+                "fecha_envio_original": originales.get(e.shipment_id),
                 "fecha": e.date_created,
                 "productos": productos,
                 "unidades": sum(p["cantidad"] for p in productos),
@@ -238,6 +250,28 @@ def listar(
             }
         )
     return resultado
+
+
+def fechas_originales(db: Session, envios: list) -> dict[int, date]:
+    """The shipping date the first print registered each shipment with, the one a reprint keeps: Flex and Turbo, the
+    `fecha_envio` of Envíos Flex (`etiquetas_envio`); Colecta, the date of the colecta its label is in. A shipment not
+    loaded anywhere has none."""
+    flex = {str(e.shipment_id): e.shipment_id for e in envios if tipo_envio(e) != COLECTA}
+    colecta = {str(e.shipment_id): e.shipment_id for e in envios if tipo_envio(e) == COLECTA}
+    fechas: dict[int, date] = {}
+    if flex:
+        filas = db.query(EtiquetaEnvio.shipping_id, EtiquetaEnvio.fecha_envio).filter(
+            EtiquetaEnvio.shipping_id.in_(list(flex))
+        )
+        fechas.update({flex[sid]: fecha for sid, fecha in filas if fecha is not None})
+    if colecta:
+        filas = (
+            db.query(EtiquetaColecta.shipping_id, Colecta.fecha)
+            .join(Colecta, EtiquetaColecta.colecta_id == Colecta.id)
+            .filter(EtiquetaColecta.shipping_id.in_(list(colecta)))
+        )
+        fechas.update({colecta[sid]: fecha for sid, fecha in filas})
+    return fechas
 
 
 @dataclass
@@ -271,10 +305,24 @@ def ids_en_zpl(zpl: str) -> set[str]:
     return ids
 
 
-def validar_pedido(db: Session, shipment_ids: list[str]) -> tuple[list[str], dict[str, str], list[dict]]:
-    """The asked shipments that can be printed now, each one's family (Flex/Turbo vs Colecta), and why the rest not."""
+@dataclass
+class Pedido:
+    """The asked shipments (deduplicated, in order), the printable ones, and for each printable one its family
+    (Flex/Turbo vs Colecta for the ML calls), its shipping type and whether ML already marked it printed."""
+
+    pedidos: list[str]
+    validos: list[str]
+    familia: dict[str, str]
+    tipos: dict[str, str]
+    impresos_ml: set[str]
+    errores: list[dict]
+
+
+def validar_pedido(db: Session, shipment_ids: list[str]) -> Pedido:
+    """The asked shipments that can be printed now (pending or already printed at ML), and why the rest not."""
     pedidos = list(dict.fromkeys(str(s) for s in shipment_ids))
-    numericos = [int(s) for s in pedidos if s.isdigit()]
+    # ASCII digits only: str.isdigit() also takes "²", which int() refuses.
+    numericos = [int(s) for s in pedidos if s.isascii() and s.isdigit()]
     imprimibles = {str(e.shipment_id): e for e in envios_imprimibles(db, True, numericos)}
     validos = [sid for sid in pedidos if sid in imprimibles]
     errores = [
@@ -282,8 +330,10 @@ def validar_pedido(db: Session, shipment_ids: list[str]) -> tuple[list[str], dic
         for sid in pedidos
         if sid not in imprimibles
     ]
-    familia = {sid: COLECTA if tipo_envio(imprimibles[sid]) == COLECTA else FLEX for sid in validos}
-    return validos, familia, errores
+    tipos = {sid: tipo_envio(imprimibles[sid]) for sid in validos}
+    familia = {sid: COLECTA if tipo == COLECTA else FLEX for sid, tipo in tipos.items()}
+    impresos_ml = {sid for sid in validos if imprimibles[sid].substatus == IMPRESO}
+    return Pedido(pedidos, validos, familia, tipos, impresos_ml, errores)
 
 
 async def descargar_etiquetas(validos: list[str], familia: dict[str, str], fetch) -> Impresion:
