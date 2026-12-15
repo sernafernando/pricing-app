@@ -40,6 +40,8 @@ from app.models.purchase_order_header import PurchaseOrderHeader
 from app.models.purchase_order_detail import PurchaseOrderDetail
 from app.core.constants import get_system_user_id
 from app.models.compra_evento import CompraEvento
+from app.models.pedido_compra import PedidoCompra
+from app.services.oc_mirror_sync_service import reabrir_si_quedo_pendiente
 from app.services.oc_recibido import bloquear_pedidos_de_oc, fijar_sobrante, fmt, recibido_en_pricing_por_pod, sobrante
 
 # URL del endpoint gbp-parser
@@ -343,6 +345,7 @@ async def sync_purchase_order_detail(db: Session, days: int = 7) -> tuple[int, i
             recibidos: dict = {}
             pedidos_oc: list[int] = []
             cambios_oc: list[dict] = []
+            sumo_unidades = False
             if all(oc_key):
                 try:
                     pedidos_oc = bloquear_pedidos_de_oc(db, *oc_key)
@@ -428,6 +431,7 @@ async def sync_purchase_order_detail(db: Session, days: int = 7) -> tuple[int, i
                     }
 
                     qty_cambio = existente is None or fmt(existente.pod_qty) != fmt(record.get("pod_qty"))
+                    qty_antes = existente.pod_qty if existente is not None else None
 
                     # Savepoint por registro: aísla el registro que no entra en su
                     # columna/tipo (reportado con su PK) sin perder todo el lote.
@@ -454,6 +458,19 @@ async def sync_purchase_order_detail(db: Session, days: int = 7) -> tuple[int, i
                                 ),
                                 usuario_id=None,
                             )
+                    if qty_cambio and existente is not None and fmt(qty_antes) != fmt(record.get("pod_qty")):
+                        if Decimal(str(record.get("pod_qty") or 0)) > Decimal(str(qty_antes or 0)):
+                            cambios_oc.append(
+                                {
+                                    "accion": "cantidad_subida",
+                                    "pod_id": int(pod_id),
+                                    "item_id": int(record["item_id"]) if record.get("item_id") is not None else None,
+                                    "antes": {"pod_qty": fmt(qty_antes)},
+                                    "despues": {"pod_qty": fmt(record.get("pod_qty"))},
+                                }
+                            )
+                    elif existente is None:
+                        sumo_unidades = True  # a line added in GBP is pending too
                     if cambio:
                         cambios_oc.append(cambio)
 
@@ -473,7 +490,17 @@ async def sync_purchase_order_detail(db: Session, days: int = 7) -> tuple[int, i
                         )
                     continue
 
-            if cambios_oc and pedidos_oc:
+            # Owner rule (S12): units GBP added become pending; a controlado pedido goes back to receiving, under the
+            # same lock, exactly as "Actualizar OC" does.
+            estados: dict[int, dict] = {}
+            if pedidos_oc and (sumo_unidades or any(c["accion"] == "cantidad_subida" for c in cambios_oc)):
+                for pedido_id in pedidos_oc:
+                    pedido_oc = db.get(PedidoCompra, pedido_id)
+                    db.refresh(pedido_oc)
+                    estado = reabrir_si_quedo_pendiente(db, pedido_oc)
+                    if estado:
+                        estados[pedido_id] = estado
+            if (cambios_oc or estados) and pedidos_oc:
                 if sistema_id is None:
                     sistema_id = get_system_user_id(db)
                 for pedido_id in pedidos_oc:
@@ -487,6 +514,7 @@ async def sync_purchase_order_detail(db: Session, days: int = 7) -> tuple[int, i
                                 "oc": {"comp_id": oc_key[0], "bra_id": oc_key[1], "poh_id": oc_key[2]},
                                 "origen": "cron",
                                 "cambios": cambios_oc,
+                                **({"estado": estados[pedido_id]} if pedido_id in estados else {}),
                             },
                         )
                     )

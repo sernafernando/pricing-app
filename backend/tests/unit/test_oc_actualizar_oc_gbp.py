@@ -593,6 +593,38 @@ def test_s14_a_refresh_after_the_cron_does_not_mark_the_sobrante_twice(db, pedid
     assert _sobrante(db, 1) == Decimal("1")
 
 
+def test_s14_a_cron_cycle_that_raises_a_quantity_reopens_a_controlled_pedido_and_audits_it(
+    db, pedido, active_user, sistema
+) -> None:
+    pedido.estado = "controlado"
+    db.add(_line(1, item_id=100, qty="5"))
+    db.flush()
+    _ingreso(db, pedido, active_user, pod_id=1, cantidad="5")
+
+    _ciclo_cron(db, [_gbp(1, item_id=100, qty=8)])
+
+    assert _row(db, 1).pod_qty == Decimal("8")
+    db.refresh(pedido)
+    assert pedido.estado == "con_faltantes"  # Depósito receives the 3 extra units normally
+    assert _saldo(db, pedido, 1) == Decimal("3")
+    evento = db.query(CompraEvento).filter_by(tipo="oc_actualizada_desde_gbp").one()
+    assert evento.usuario_id == sistema.id
+    assert evento.payload["estado"] == {"antes": "controlado", "despues": "con_faltantes"}
+    assert [c["accion"] for c in evento.payload["cambios"]] == ["cantidad_subida"]
+
+
+def test_s13_a_gbp_line_without_confirmed_keeps_the_stored_one_for_the_sobrante(db, pedido, active_user) -> None:
+    db.add(_line(1, item_id=100, qty="10", confirmed="2"))
+    db.flush()
+    _ingreso(db, pedido, active_user, pod_id=1, cantidad="3")
+    linea = _gbp(1, item_id=100, qty=4)
+    del linea["pod_confirmedQTY"]
+
+    _sync(db, pedido, active_user, [linea])
+
+    assert _sobrante(db, 1) == Decimal("1")  # 2 confirmed + 3 received over an OC of 4
+
+
 def test_the_cron_still_writes_gbp_quantities_above_received(db, pedido, active_user, sistema) -> None:
     db.add(_line(1, item_id=100, qty="10"))
     db.flush()

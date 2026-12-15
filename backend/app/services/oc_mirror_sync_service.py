@@ -335,6 +335,9 @@ def _aplicar_oc(
         datos = _map_record(record, pk=detail_pk, plain=_DETAIL_PLAIN, dts=_DETAIL_DT, bools=_DETAIL_BOOL)
         key_linea = (int(oc_comp_id), int(oc_bra_id), int(oc_poh_id), pod_id_int)
         existente = db.query(PurchaseOrderDetail).filter_by(**detail_pk).first()
+        if existente is not None and "pod_confirmedQTY" not in record:
+            # GBP did not send it: keep what is stored rather than reading the line as nothing confirmed.
+            datos["pod_confirmedqty"] = existente.pod_confirmedqty
         qty_cambio = existente is None
         if existente is None:
             cambios.append(
