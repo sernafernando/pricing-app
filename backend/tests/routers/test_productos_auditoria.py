@@ -15,10 +15,8 @@ INICIO = datetime(2026, 12, 1, 12, 0, 0)
 
 
 @pytest.fixture()
-def filas(db, admin_user, rol_admin, grant_permiso):
-    """Six rows of product 4509 (oldest first) and one of another product. The caller sees costs: one row carries a
-    markup, which a user without productos.ver_costos gets hidden (test_auditoria_costos.py)."""
-    grant_permiso(rol_admin, "productos.ver_costos")
+def filas(db, admin_user):
+    """Six rows of product 4509 (oldest first) and one of another product."""
     datos = [
         (TipoAccion.MODIFICAR_PRECIO_CLASICA, {"precio": 100}, {"precio": 110}, None),
         (TipoAccion.PXQ_PRECIO_PUBLICADO, None, {"mla": "MLA111", "precio": 120}, None),

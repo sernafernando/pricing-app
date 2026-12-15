@@ -1,5 +1,5 @@
 /**
- * Without productos.ver_costos the server drops a sale's cost values from the audit row
+ * The server drops the audit values the web hides from the user (a sale's cost without its permission)
  * (auditoria-costos-web-bug-tarea.md): the change still shows, with no empty lines block.
  */
 import { it, expect, vi } from 'vitest';

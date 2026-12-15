@@ -1,45 +1,62 @@
-"""Cost masking for the web audit screens (handoffs/auditoria-costos-web-bug-tarea.md).
+"""What the web audit screens hide from a user (handoffs/auditoria-costos-web-bug-tarea.md). Rule: "see exactly what
+the web shows". An audit row's values hide the same figures the screen they come from hides, no more and no less:
 
-An audit row's values can carry a sale's real cost (`VENTA_COSTO_EDITADO`: `costo_unitario`, `costo_total`) and what a
-cost can be worked back from next to a price (markup, margin, profit). Without `productos.ver_costos` those keys are
-dropped at any depth; the row itself (who, when, what kind of change) and its other values stay.
+- A product change: what Productos, Tienda and the product detail blank without `productos.ver_costos`
+  (`productos_shared.sin_costos_no_si`, `productos_detail`): the ERP list cost (`costo`, `costo_ars`) and the
+  weighted average (`ppp`). Costo SI and every markup go to every user there, so they stay here too.
+- A sale cost edit (`VENTA_COSTO_EDITADO`, written by `ventas_costo_manual.auditar`): what Ventas por fuera hides,
+  through its own permissions and keys (`ml_daily_metrics.visibilidad`: cost, ganancia and markup apart).
 
-Same key rules as the MCP's `drop_costs` / `drop_margins` (`app/mcp/tools.py`, #2728): dedupe once both are on main.
+The keys are dropped at any depth; the row itself (who, when, what kind of change, comment) stays.
 """
 
-import re
-from typing import Any
+from dataclasses import dataclass
+from typing import Any, FrozenSet
 
 from sqlalchemy.orm import Session
 
+from app.models.auditoria import TipoAccion
 from app.models.usuario import Usuario
+from app.services.ml_daily_metrics import visibilidad
 from app.services.permisos_service import PermisosService
 
 VER_COSTOS = "productos.ver_costos"
-
-_COST_KEY = re.compile(r"(^|_)costos?(_|$)")
-_MARGIN_KEY = re.compile(r"(^|_)(markups?|margen|margenes|ganancias?)(_|$)")
-
-
-def _hidden(key: Any) -> bool:
-    name = str(key).lower()
-    return bool(_COST_KEY.search(name) or _MARGIN_KEY.search(name))
+# The product fields `sin_costos_no_si` and the product detail blank without VER_COSTOS.
+CLAVES_PRODUCTO: FrozenSet[str] = frozenset({"costo", "costo_ars", "ppp"})
+TIPOS_VENTA: FrozenSet[str] = frozenset({TipoAccion.VENTA_COSTO_EDITADO.value})
 
 
-def sin_costos(value: Any) -> Any:
-    """`value` without its cost, markup, margin and profit keys, at any nesting level (dicts inside lists too)."""
+def _sin(value: Any, claves: FrozenSet[str]) -> Any:
+    if not claves:
+        return value
     if isinstance(value, dict):
-        return {k: sin_costos(v) for k, v in value.items() if not _hidden(k)}
+        return {k: _sin(v, claves) for k, v in value.items() if k not in claves}
     if isinstance(value, list):
-        return [sin_costos(v) for v in value]
+        return [_sin(v, claves) for v in value]
     return value
 
 
-def ve_costos(db: Session, usuario: Usuario) -> bool:
-    """Whether `usuario` may see the cost values of the audit."""
-    return PermisosService(db).tiene_permiso(usuario, VER_COSTOS)
+@dataclass(frozen=True)
+class Ocultas:
+    """The keys one caller may not see: in product changes and in sale cost edits."""
+
+    producto: FrozenSet[str]
+    venta: FrozenSet[str]
+
+    def valores(self, tipo_accion: Any, valores: Any) -> Any:
+        """An audit row's `valores_anteriores` / `valores_nuevos` as this caller may see them."""
+        tipo = getattr(tipo_accion, "value", tipo_accion)
+        return _sin(valores, self.venta if tipo in TIPOS_VENTA else self.producto)
 
 
-def valores_visibles(valores: Any, ver_costos: bool) -> Any:
-    """An audit row's `valores_anteriores` / `valores_nuevos` as this caller may see them."""
-    return valores if ver_costos else sin_costos(valores)
+def ocultas_para(db: Session, usuario: Usuario) -> Ocultas:
+    """What `usuario` may not see in the audit values (one permission read per code, once per request)."""
+    permisos = PermisosService(db)
+
+    def tiene(codigo: str) -> bool:
+        return permisos.tiene_permiso(usuario, codigo)
+
+    return Ocultas(
+        producto=frozenset() if tiene(VER_COSTOS) else CLAVES_PRODUCTO,
+        venta=visibilidad.claves_dashboard(visibilidad.faltantes(tiene)),
+    )
