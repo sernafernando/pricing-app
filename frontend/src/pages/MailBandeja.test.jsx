@@ -5,7 +5,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import MailBandeja from './MailBandeja';
 import api from '../services/api';
@@ -104,12 +104,17 @@ describe('MailBandeja', () => {
     abrir();
     fireEvent.click(await screen.findByText('Consulta de stock'));
     await screen.findByRole('article');
+    // A popover anchored to its button: closed until asked for, and only the kinds the user may link.
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Vincular/ }));
+    expect(screen.getByRole('dialog', { name: 'Vincular cliente@example.org' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Vincular a proveedor' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Vincular a cliente' }));
     fireEvent.change(screen.getByLabelText('Buscar cliente'), { target: { value: 'cliente' } });
     fireEvent.click(await screen.findByRole('button', { name: 'Cliente GBP SA' }));
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/mail/mensajes/11/vincular', { cliente_cust_id: 100 }));
-    expect(await screen.findAllByText('Cliente: Cliente GBP SA')).toHaveLength(2); // the reader and the list row
+    expect(await screen.findAllByRole('img', { name: 'Cliente: Cliente GBP SA' })).toHaveLength(2); // the reader and the list row
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
   it('replies from the reader and lists my drafts', async () => {
@@ -203,10 +208,53 @@ describe('MailBandeja', () => {
     expect(fila).toHaveAttribute('data-leido', 'false');
     expect(fila).toHaveTextContent('No leído');
     expect(filaDe('Ya leído')).toHaveAttribute('data-leido', 'true');
-    expect(screen.getByText('1 sin leer')).toBeInTheDocument();
+    // The count sits on Recibidos, in the folder list.
+    expect(within(screen.getByRole('navigation', { name: 'Carpetas' })).getByLabelText('1 sin leer')).toBeInTheDocument();
     fireEvent.click(fila);
     await screen.findByRole('article');
     await waitFor(() => expect(filaDe('Consulta de stock')).toHaveAttribute('data-leido', 'true'));
-    expect(screen.queryByText('1 sin leer')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('1 sin leer')).not.toBeInTheDocument();
+  });
+
+  it('closes the link popover with Escape, leaving the mail as it was', async () => {
+    abrir();
+    fireEvent.click(await screen.findByText('Consulta de stock'));
+    await screen.findByRole('article');
+    fireEvent.click(screen.getByRole('button', { name: /Vincular/ }));
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.getByRole('article')).toHaveTextContent('¿Tienen stock?');
+    expect(api.post).not.toHaveBeenCalled();
+  });
+
+  it('closes the open mail from the reader and the composer from its own header', async () => {
+    abrir();
+    fireEvent.click(await screen.findByText('Consulta de stock'));
+    await screen.findByRole('article');
+    fireEvent.click(screen.getByRole('button', { name: 'Cerrar mail' }));
+    expect(screen.queryByRole('article')).not.toBeInTheDocument();
+    expect(screen.getByText('Elegí un mail para leerlo')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Nuevo mail/ }));
+    const redactar = screen.getByRole('form', { name: 'Redactar mail' });
+    fireEvent.click(within(redactar).getByRole('button', { name: 'Cerrar' }));
+    expect(screen.queryByRole('form', { name: 'Redactar mail' })).not.toBeInTheDocument();
+  });
+
+  it('shows drafts in place of the list and goes back to the mail with a folder', async () => {
+    api.get.mockImplementation((url) => {
+      if (url === '/mail/borradores') return Promise.resolve({ data: [] });
+      if (url === '/mail/mis-buzones') return Promise.resolve({ data: [] });
+      return Promise.resolve({ data: { total: 1, mensajes: [RESUMEN] } });
+    });
+    abrir();
+    await screen.findByText('Consulta de stock');
+    fireEvent.click(screen.getByRole('button', { name: 'Borradores' }));
+    expect(await screen.findByRole('list', { name: 'Borradores' })).toHaveTextContent('No tenés borradores');
+    expect(screen.queryByText('Consulta de stock')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Borradores' })).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(screen.getByRole('button', { name: 'Recibidos' }));
+    expect(await screen.findByText('Consulta de stock')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Recibidos' })).toHaveAttribute('aria-pressed', 'true');
   });
 });

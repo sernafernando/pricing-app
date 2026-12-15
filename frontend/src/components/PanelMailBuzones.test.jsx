@@ -138,11 +138,27 @@ describe('PanelMailBuzones', () => {
     api.put.mockResolvedValue({ data: { ...BUZON, usuario_ids: [1, 2], rol_ids: [5] } });
     render(<PanelMailBuzones />);
     fireEvent.click(await screen.findByRole('button', { name: 'Asignar ventas@example.com' }));
+    // A side panel that names the mailbox (the old box above the table did not say which one).
+    const panel = screen.getByRole('complementary', { name: 'Quién ve ventas@example.com' });
+    expect(within(panel).getByLabelText('Ana Ejemplo')).toBeChecked();
     fireEvent.click(screen.getByLabelText('Beto Ejemplo'));
     fireEvent.click(screen.getByLabelText('Rol Ventas'));
     fireEvent.click(screen.getByRole('button', { name: /Guardar asignaciones/ }));
     await waitFor(() =>
       expect(api.put).toHaveBeenCalledWith('/mail/buzones/7/asignaciones', { usuario_ids: [1, 2], rol_ids: [5] }),
     );
+    await waitFor(() => expect(screen.queryByRole('complementary')).not.toBeInTheDocument());
+    const fila = screen.getByRole('row', { name: /ventas@example.com/ });
+    expect(within(fila).getByText('Beto Ejemplo')).toBeInTheDocument();
+    expect(within(fila).getByText('Rol Ventas')).toBeInTheDocument();
+  });
+
+  it('keeps the actions cell a table cell, with the buttons in a box inside it', async () => {
+    // Owner 15/12: the table broke because the actions td itself was display:flex.
+    render(<PanelMailBuzones />);
+    const editar = await screen.findByRole('button', { name: 'Editar ventas@example.com' });
+    const celda = editar.closest('td');
+    expect(editar.parentElement).not.toBe(celda);
+    expect(celda.children).toHaveLength(1);
   });
 });
