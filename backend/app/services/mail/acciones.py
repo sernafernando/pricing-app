@@ -18,7 +18,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import Callable, Optional
 
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, defer
 
 from app.core.database import SessionLocal
 from app.core.secretos import cifrador_mail
@@ -27,11 +27,11 @@ from app.models.mail_buzon import MailBuzon
 from app.models.mail_mensaje import MailAdjunto, MailMensaje
 from app.models.usuario import Usuario
 from app.services.mail import bandeja, sync, vinculos
-from app.services.mail.sync import UIDVALIDITY_LOCAL, SinUidplus, _sin_password
+from app.services.mail.sync import UIDVALIDITY_LOCAL, CopiadoSinQuitar, SinUidplus, _sin_password
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["SinUidplus", "papelera", "marcar", "vincular", "borrar", "mover", "carpetas_de"]
+__all__ = ["CopiadoSinQuitar", "SinUidplus", "papelera", "marcar", "vincular", "borrar", "mover", "carpetas_de"]
 
 LOTE = 50  # UIDs per server command
 MAX_SELECCION = 1000  # mails per request, and what "select all of this filter" takes
@@ -84,7 +84,9 @@ def _visibles(db: Session, usuario: Usuario, ids: list[int], resultado: Resultad
     """The selected mail of the user's mailboxes, in the order asked; the rest fails as not found (never 403: a
     mailbox that is not theirs does not exist for them)."""
     propios = set(bandeja.buzon_ids(db, usuario))
-    filas = {m.id: m for m in db.query(MailMensaje).filter(MailMensaje.id.in_(ids))} if ids else {}
+    # Up to MAX_SELECCION rows: never their bodies (up to a million characters each), no action needs them.
+    consulta = db.query(MailMensaje).options(defer(MailMensaje.texto), defer(MailMensaje.html))
+    filas = {m.id: m for m in consulta.filter(MailMensaje.id.in_(ids))} if ids else {}
     visibles = []
     for i in dict.fromkeys(ids):
         m = filas.get(i)
@@ -182,7 +184,7 @@ def _en_lotes(
         try:
             accion([f.uid for f in lote])
             confirmadas = lote
-        except SinUidplus as e:  # the same answer for every mail: no point retrying one by one
+        except (SinUidplus, CopiadoSinQuitar) as e:  # same for every mail, or a retry would copy them again
             for f in lote:
                 resultado.fallo(f.id, str(e))
             continue
@@ -323,13 +325,18 @@ def mover(db: Session, usuario: Usuario, ids: list[int], destino: str) -> Result
     return _en_servidor(db, usuario, ids, borrar_=False, destino=destino)
 
 
-def carpetas_de(buzon: MailBuzon) -> list[dict]:
-    """The mailbox's server folders: the Trash marked, and which ones mail can be moved to."""
-    password = cifrador_mail().descifrar(buzon.password_cifrada)
-    conexion = conectar(buzon.imap_host, buzon.imap_puerto, buzon.usuario, password)
+def carpetas_de(db: Session, buzon: MailBuzon) -> list[dict]:
+    """The mailbox's server folders: the Trash marked, and which ones mail can be moved to. The DB connection goes
+    back to the pool before the server is asked."""
+    host, puerto, login, token, enviados = (
+        buzon.imap_host, buzon.imap_puerto, buzon.usuario, buzon.password_cifrada, buzon.carpeta_enviados,
+    )  # fmt: skip
+    db.commit()
+    password = cifrador_mail().descifrar(token)
+    conexion = conectar(host, puerto, login, password)
     try:
         lista = conexion.carpetas()
     finally:
         conexion.cerrar()
-    tacho, destinos = papelera(lista), _destinos(lista, buzon.carpeta_enviados)
+    tacho, destinos = papelera(lista), _destinos(lista, enviados)
     return [{"nombre": n, "papelera": n == tacho, "destino": n in destinos} for n, _ in lista]

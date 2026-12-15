@@ -22,10 +22,11 @@ class Cliente:
     def __init__(self, registro, capacidades):
         self.registro = registro
         self.capabilities = capacidades
+        self.falla: set[str] = set()  # commands the server answers NO
 
     def uid(self, comando, *args):
         self.registro.append((comando, *args))
-        return "OK", [b""]
+        return ("NO" if comando in self.falla else "OK"), [b""]
 
 
 def _conexion(*capacidades):
@@ -86,3 +87,11 @@ def test_folder_names_go_out_in_modified_utf7_and_quoted():
     assert sync.nombre_imap("INBOX.Archive") == '"INBOX.Archive"'
     assert sync.nombre_imap("Entwürfe & co") == '"Entw&APw-rfe &- co"'
     assert sync.nombre_imap('Raro "x"') == '"Raro \\"x\\""'
+
+
+def test_a_copy_that_could_not_be_removed_from_its_folder_says_so():
+    """Without MOVE: once COPY went through, a failed STORE or EXPUNGE must not be retried as a new COPY."""
+    c, registro = _conexion("IMAP4REV1", "UIDPLUS")
+    c._mb.client.falla = {"EXPUNGE"}
+    with pytest.raises(acciones.CopiadoSinQuitar):
+        c.mover("INBOX", [3], "INBOX.Archive")

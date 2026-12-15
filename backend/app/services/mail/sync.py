@@ -85,6 +85,16 @@ class SinUidplus(RuntimeError):
         super().__init__("El servidor de mail no permite borrar solo estos mails (no tiene UIDPLUS): no se borró nada")
 
 
+class CopiadoSinQuitar(RuntimeError):
+    """Without MOVE: the COPY went through but the mail could not be removed from its folder. Retrying would copy it
+    again, so the batch fails as is and says where the copy is."""
+
+    def __init__(self, destino: str) -> None:
+        super().__init__(
+            f"Se copió a {destino} pero no se pudo quitar de su carpeta: revisalo en la web del servidor de mail"
+        )
+
+
 def _utf7_imap(nombre: str) -> str:
     """RFC 3501 §5.1.3 modified UTF-7: printable ASCII as is (`&` as `&-`), the rest as `&<base64 of UTF-16BE>-`."""
     salida, pendiente = [], []
@@ -217,8 +227,11 @@ class _ImapTools:
             _ok(cliente.uid("MOVE", tanda, nombre_imap(destino)), "MOVE")
             return
         _ok(cliente.uid("COPY", tanda, nombre_imap(destino)), "COPY")
-        _ok(cliente.uid("STORE", tanda, "+FLAGS.SILENT", "(\\Deleted)"), "STORE")
-        _ok(cliente.uid("EXPUNGE", tanda), "EXPUNGE")
+        try:
+            _ok(cliente.uid("STORE", tanda, "+FLAGS.SILENT", "(\\Deleted)"), "STORE")
+            _ok(cliente.uid("EXPUNGE", tanda), "EXPUNGE")
+        except Exception:  # noqa: BLE001 - the copy exists: never retried as a new COPY
+            raise CopiadoSinQuitar(destino) from None
 
     def borrar(self, carpeta: str, uids: list[int]) -> None:
         """Gone for good: \\Deleted + UID EXPUNGE of exactly these UIDs. Never a plain EXPUNGE (needs UIDPLUS)."""

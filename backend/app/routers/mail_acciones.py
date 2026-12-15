@@ -119,7 +119,7 @@ def carpetas(buzon_id: int, db: Session = Depends(get_db), usuario: Usuario = De
         raise HTTPException(status_code=404, detail="Buzón no encontrado")
     buzon = db.get(MailBuzon, buzon_id)
     try:
-        return [CarpetaOut(**c) for c in acciones.carpetas_de(buzon)]
+        return [CarpetaOut(**c) for c in acciones.carpetas_de(db, buzon)]
     except (SecretosNoConfigurados, SecretoIlegible):
         raise HTTPException(status_code=503, detail="No se puede leer la contraseña del buzón") from None
     except Exception:  # noqa: BLE001 - never the server's text (it may hold an address)

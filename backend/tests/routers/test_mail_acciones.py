@@ -247,6 +247,24 @@ class TestBorrar:
         assert [m.uid for m in db.query(MailMensaje)] == [2]
         assert sorted(b.uid for b in db.query(MailBorrado)) == [1, 3]
 
+    def test_a_batch_copied_but_not_removed_is_not_retried_mail_by_mail(
+        self, client, db, auth_headers, escribir, buzon, servidor, avisos, monkeypatch
+    ):
+        """A server without MOVE copied the batch and then failed: retrying each mail would copy it again."""
+        llamadas = []
+
+        def mover(carpeta, uids, destino):
+            llamadas.append(list(uids))
+            raise acciones.CopiadoSinQuitar(destino)
+
+        monkeypatch.setattr(servidor, "mover", mover)
+        filas = [_mail(db, buzon, u) for u in (1, 2)]
+        r = _post(client, auth_headers, "borrar", {"ids": [f.id for f in filas]})
+        assert llamadas == [[1, 2]]
+        assert r.json()["ok"] == [] and len(r.json()["fallidos"]) == 2
+        assert "INBOX.Trash" in r.json()["fallidos"][0]["error"]
+        assert db.query(MailMensaje).count() == 2 and db.query(MailBorrado).count() == 0
+
     def test_big_selections_go_in_batches(
         self, client, db, auth_headers, escribir, buzon, servidor, avisos, monkeypatch
     ):
