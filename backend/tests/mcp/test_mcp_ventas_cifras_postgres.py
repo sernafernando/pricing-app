@@ -13,7 +13,9 @@ from __future__ import annotations
 import importlib
 import json
 import pkgutil
+import sys
 from datetime import datetime, timezone
+from pathlib import Path
 from decimal import Decimal
 from typing import Any, Iterator
 
@@ -48,20 +50,29 @@ FUERA_FIGURAS = frozenset().union(*vis.CLAVES_DASHBOARD.values())
 TN_FIGURAS = ventas_tienda_nube.COSTO_TN
 
 
-def _postgres_puede(tabla) -> bool:
-    # pgvector columns need an extension the test database does not have; nothing here reads those tables.
-    return not any(type(c.type).__name__.lower() == "vector" for c in tabla.columns)
+def _con_pgvector() -> set[str]:
+    """The tables of every mapped class whose module uses pgvector (app.models, app.tickets.models, ...): the test
+    database has no such extension, and nothing here reads them. Found by module source, not by column type: other
+    tests in the same run swap Postgres types for SQLite ones in the shared metadata. Imports every app.models module
+    first, also the legacy ones app.models does not import (the overrides, tb_item_transaction_details): the
+    dashboards' SQL joins them."""
+    for modulo in pkgutil.iter_modules(app.models.__path__):
+        importlib.import_module(f"app.models.{modulo.name}")
+    tablas = set()
+    for mapper in Base.registry.mappers:
+        fuente = Path(sys.modules[mapper.class_.__module__].__file__).read_text(encoding="utf-8")
+        if "pgvector" in fuente:
+            tablas |= {t.name for t in mapper.tables}
+    return tablas
 
 
 @pytest.fixture(scope="module")
 def engine() -> Iterator[Engine]:
     """Overrides the suite's SQLite engine for this module: `db`, `client`, the users, roles, permissions and the MCP
     OAuth tables all live in this Postgres schema."""
-    # Every model module, also the legacy ones app.models does not import (the overrides, tb_item_transaction_details):
-    # the dashboards' SQL joins them.
-    for modulo in pkgutil.iter_modules(app.models.__path__):
-        importlib.import_module(f"app.models.{modulo.name}")
-    tablas = [t for t in Base.metadata.sorted_tables if _postgres_puede(t)]
+    sin = _con_pgvector()
+    assert {"ml_bot_answer_history", "tn_category_embedding", "tickets_triage_ejemplos"} <= sin
+    tablas = [t for t in Base.metadata.sorted_tables if t.name not in sin]
     nombres = {t.name for t in tablas}
     stubs = [
         s
