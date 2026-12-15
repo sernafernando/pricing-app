@@ -429,13 +429,21 @@ def _leidos(session_factory: SessionFactory, conexion: ConexionImap, buzon_id: i
         return 0
     try:
         vistos = conexion.vistos(carpeta, sorted(u for _, u, _ in filas))
+        faltan = {u for _, u, _ in filas if u not in vistos}
+        # Missing from FETCH (FLAGS) proves nothing: gone only when the folder's UID SEARCH (same UIDVALIDITY, same
+        # session) no longer lists it.
+        borrados = faltan - set(conexion.uids(carpeta)) if faltan else set()
     except Exception as e:  # noqa: BLE001 - the read state waits for the next pass; the other folders are read
         logger.warning("mail.sync: buzón %s: no se leyeron los leídos: %s", buzon_id, type(e).__name__)
         return 0
     cambios = {True: [], False: []}
     for fila_id, uid, leido in filas:
-        # A mail the server no longer has (deleted, often spam never opened) stops counting as unread.
-        seen = vistos.get(uid, True)
+        if uid in vistos:
+            seen = vistos[uid]
+        elif uid in borrados:  # deleted on the server (often spam never opened): stops counting as unread
+            seen = True
+        else:
+            continue  # not confirmed gone: the read state stays as it is
         if seen != leido:
             cambios[seen].append(fila_id)
     cambiados = 0

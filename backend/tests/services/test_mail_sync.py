@@ -405,6 +405,17 @@ class TestLeidos:
             (6, 1): True,
         }
 
+    def test_a_uid_missing_only_from_the_flags_answer_keeps_its_read_state(self, db, buzon):
+        """Verify #2718: a FETCH (FLAGS) answer that leaves a UID out does not prove it was deleted. Only a UID the
+        folder's UID SEARCH no longer lists counts as gone."""
+        falso = ImapFalso({"INBOX": (7, {1: crudo(1, "Uno"), 2: crudo(2, "Dos")}), "INBOX.Sent": (9, {})})
+        _correr(db, falso)
+        leer_flags = falso.vistos
+        falso.vistos = lambda carpeta, uids: {u: v for u, v in leer_flags(carpeta, uids).items() if u != 1}
+        _correr(db, falso)
+        db.expire_all()
+        assert {m.uid: m.leido for m in db.query(MailMensaje)} == {1: False, 2: False}
+
     def test_a_failure_in_the_read_state_step_does_not_stop_the_mailbox(self, db, buzon, monkeypatch):
         def falla(*args):
             raise OSError("server gone")
