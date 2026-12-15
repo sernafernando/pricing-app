@@ -27,8 +27,7 @@
 #                       frontend; con menos, el deploy se cancela antes de tocar nada
 #   BUILD_MAX_HEAP_MB   tope del heap de Node para el build (--max-old-space-size)
 #   BUILD_MEM_RESERVE_MB memoria disponible que no va al heap de Node: lo que el build usa
-#                       fuera del heap (esbuild, workers de terser) más margen para el server
-#   BUILD_TERSER_WORKERS workers de terser del build (default 2; vite usaría uno por CPU)
+#                       fuera del heap (esbuild) más margen para el server
 
 # -E propaga el trap ERR a las funciones; sin eso un fallo adentro de una
 # función no dispararía el aviso de deploy fallido.
@@ -65,13 +64,13 @@ HEALTHCHECK_TIMEOUT="${HEALTHCHECK_TIMEOUT:-120}"
 #   - heap = disponible - reserva, tope 4096 (el default de Node 24 es ~4288);
 #   - reserva 3500: ~2,8 GB que el build usa fuera del heap, más margen para el resto del server;
 #   - mínimo 6600 = el heap más chico que anda (3072) + la reserva.
+# Desde el 14/12 el build minifica con esbuild en vez de terser (vite.config.js): sin el pool de
+# workers de terser el pico bajó de ~6,5 a ~4,7 GB y el build de 2m21s a 1m22s (CT109). Los
+# límites de arriba quedan como estaban: sobran, y son la red si el build vuelve a crecer.
 BUILD_MIN_FREE_MB="${BUILD_MIN_FREE_MB:-6600}"
 BUILD_MAX_HEAP_MB="${BUILD_MAX_HEAP_MB:-4096}"
 BUILD_MEM_RESERVE_MB="${BUILD_MEM_RESERVE_MB:-3500}"
 BUILD_MIN_HEAP_MB=3072
-# Cada worker de terser es un thread con su heap propio, y vite pone uno por CPU menos uno: ese
-# pool es el que se come la RAM. Con 2 el resultado es idéntico byte a byte (vite.config.js).
-BUILD_TERSER_WORKERS="${BUILD_TERSER_WORKERS:-2}"
 # Overridable para los tests.
 MEMINFO_FILE="${MEMINFO_FILE:-/proc/meminfo}"
 # Adonde van los drop-ins de deploy/systemd/<unit>.service.d/ (overridable para los tests).
@@ -547,9 +546,8 @@ if [ "$SKIP_BUILD" = false ]; then
 
   CURRENT_STEP="build del frontend"
   log "Building frontend..."
-  log "  en dist.new con heap de Node de ${BUILD_HEAP_MB} MB y ${BUILD_TERSER_WORKERS} workers de terser (dist sigue publicado hasta que termine bien)"
+  log "  en dist.new con heap de Node de ${BUILD_HEAP_MB} MB (dist sigue publicado hasta que termine bien)"
   NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--max-old-space-size=${BUILD_HEAP_MB}" \
-    BUILD_TERSER_WORKERS="$BUILD_TERSER_WORKERS" \
     frontend_pnpm run build --outDir "$DIST_NEW" --emptyOutDir
 
   CURRENT_STEP="publicación del build (dist.new -> dist)"
