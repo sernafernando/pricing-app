@@ -18,7 +18,7 @@ from typing import AsyncGenerator
 
 from app.api.deps import get_current_user_transient
 from app.core.logging import get_logger
-from app.core.sse import SSEConnectionManager
+from app.core.sse import SSEConnectionManager, canal_de_usuario
 from app.models.usuario import Usuario
 
 logger = get_logger(__name__)
@@ -41,7 +41,16 @@ VALID_CHANNELS = {
     "producto_color:changed",
     "publicacion_color:changed",
     "proveedores:sync",
+    "mail:nuevo",  # mail.sync stored mail or a read state changed: the open inboxes reload (no mail data in it)
 }
+
+# Delivered per user: a client asking for one is registered on its own `canal_de_usuario`, and the publisher names
+# each user it is for (mail: the users who see the mailbox, `bandeja.usuarios_del_buzon`).
+CANALES_POR_USUARIO = frozenset({"mail:nuevo"})
+
+
+def canales_del_cliente(canales: list[str], usuario_id: int) -> list[str]:
+    return [canal_de_usuario(c, usuario_id) if c in CANALES_POR_USUARIO else c for c in canales]
 
 
 @router.get("/stream")
@@ -92,7 +101,7 @@ async def sse_stream(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="SSE not available (Redis not connected)",
         )
-    client_id, queue = manager.register(valid)
+    client_id, queue = manager.register(canales_del_cliente(valid, current_user.id))
 
     logger.info(
         "SSE: client %s connected (user=%s, channels=%s, total=%d)",

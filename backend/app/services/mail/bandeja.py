@@ -45,6 +45,28 @@ def buzon_ids(db: Session, usuario: Usuario) -> list[int]:
     )
 
 
+def usuarios_del_buzon(db: Session, buzon_id: int) -> set[int]:
+    """Who sees an active mailbox: the rule of `buzon_ids` read the other way (assigned directly, or by a main or
+    additional role). Only they are told to reload when its mail changes."""
+    if not db.query(MailBuzon.id).filter(MailBuzon.id == buzon_id, MailBuzon.activo.is_(True)).first():
+        return set()
+    asignaciones = db.query(MailBuzonAsignacion.usuario_id, MailBuzonAsignacion.rol_id).filter(
+        MailBuzonAsignacion.buzon_id == buzon_id
+    )
+    usuarios, roles = set(), set()
+    for usuario_id, rol_id in asignaciones:
+        if usuario_id is not None:
+            usuarios.add(usuario_id)
+        if rol_id is not None:
+            roles.add(rol_id)
+    if roles:
+        usuarios |= {u for (u,) in db.query(Usuario.id).filter(Usuario.rol_id.in_(roles))}
+        usuarios |= {
+            u for (u,) in db.query(UsuarioRolAdicional.usuario_id).filter(UsuarioRolAdicional.rol_id.in_(roles))
+        }
+    return usuarios
+
+
 def mis_buzones(db: Session, usuario: Usuario) -> list[MailBuzon]:
     ids = buzon_ids(db, usuario)
     if not ids:
@@ -116,6 +138,20 @@ def listar(
     return total, pagina
 
 
+def no_leidos(db: Session, usuario: Usuario, buzon_id: Optional[int] = None) -> int:
+    """Received mail not read yet in the user's mailboxes (or in `buzon_id`, when it is one of theirs)."""
+    ids = buzon_ids(db, usuario)
+    if buzon_id is not None:
+        ids = [buzon_id] if buzon_id in ids else []
+    if not ids:
+        return 0
+    return (
+        db.query(MailMensaje)
+        .filter(MailMensaje.buzon_id.in_(ids), MailMensaje.entrante.is_(True), MailMensaje.leido.is_(False))
+        .count()
+    )
+
+
 def mensaje_visible(db: Session, usuario: Usuario, mensaje_id: int) -> Optional[MailMensaje]:
     m = db.get(MailMensaje, mensaje_id)
     if m is None or m.buzon_id not in buzon_ids(db, usuario):
@@ -136,6 +172,14 @@ def hilo(db: Session, m: MailMensaje) -> list[MailMensaje]:
 
 def adjuntos(db: Session, mensaje_id: int) -> list[MailAdjunto]:
     return db.query(MailAdjunto).filter(MailAdjunto.mensaje_id == mensaje_id).order_by(MailAdjunto.indice).all()
+
+
+def marcar_leido(db: Session, m: MailMensaje) -> None:
+    """Opened in Pricing: read at once, and pending until `mail.sync` flags it \\Seen on the server (never waits for the
+    server here). Also when it already read as read: it may have been marked unread in webmail meanwhile. Sent mail is
+    always read."""
+    if m.entrante and not (m.leido and m.leido_pendiente):
+        m.leido, m.leido_pendiente = True, True
 
 
 def auditar_lectura(db: Session, usuario: Usuario, m: MailMensaje) -> None:

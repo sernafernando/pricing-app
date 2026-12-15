@@ -3,8 +3,14 @@
 Newest first: a folder's first run reads its newest `LOTE_NUEVOS` messages; what is older is the night backfill's
 (`backfill_hasta_uid`, `backfill`). Every later run reads the UIDs above the newest one stored (`ultimo_uid`), oldest
 of them first and at most `LOTE_NUEVOS`, so a burst bigger than one batch is read over the next runs and nothing in
-between is skipped. Read-only toward the server: nothing is marked as seen, moved or
-deleted.
+between is skipped. Nothing is moved or deleted on the server; the only write is the read state (owner 15/12, both
+ways): each pass first flags \\Seen the INBOX mail opened in Pricing (`leido_pendiente`; a failed write stays pending and
+is retried next pass), then mirrors the server's \\Seen on the newest `LOTE_LEIDOS` INBOX mail, leaving alone the mail
+still pending, so a mail opened during the pass is never marked unread again.
+
+The send stores its own copy of a sent mail (`envio.guardar_en_enviados`) through `guardar`, which takes a per-folder
+lock: whichever of the send and the sync stores the message second finds it by UID or Message-ID. A pass that stores
+new mail or changes a read state tells the open inboxes to reload (SSE `CANAL_SSE`, no mail data in the event).
 
 A new UIDVALIDITY (the server renumbered the folder) starts the folder over; a message already stored under the same
 Message-ID in that folder is not stored again. The password is decrypted per mailbox right before the login and no
@@ -14,23 +20,27 @@ error kept here carries it. Database work happens in short sessions, never durin
 from __future__ import annotations
 
 import logging
+import re
 import ssl
 from contextlib import AbstractContextManager
 from datetime import UTC, datetime
 from typing import Any, Callable, Iterable, Iterator, Optional, Protocol
 
-from imap_tools import AND, MailBox, MailMessage
-from sqlalchemy import func, select
+from imap_tools import AND, MailBox, MailMessage, MailMessageFlags
+from sqlalchemy import func, select, text, update
 from sqlalchemy.orm import Session
 
 from app.core.secretos import cifrador_mail
+from app.core.sse import sse_publish_any_process
 from app.models.mail_buzon import MailBuzon
 from app.models.mail_mensaje import MailAdjunto, MailMensaje, MailSyncEstado
-from app.services.mail import vinculos
+from app.services.mail import bandeja, vinculos
 from app.services.mail.buzones import CARPETAS_ENVIADOS
 
 logger = logging.getLogger(__name__)
 
+CARPETA_SIN_SERVIDOR = "Enviados"  # a sent mail's copy when the mailbox has no known Sent folder yet
+UIDVALIDITY_LOCAL = 0  # a sent mail's own copy before the server numbers it: no real folder has UIDVALIDITY 0
 SessionFactory = Callable[[], AbstractContextManager[Session]]
 INBOX = "INBOX"
 LOTE_NUEVOS = 50
@@ -41,6 +51,12 @@ LARGO_ERROR = 500
 # Messages per IMAP FETCH: a batch of mail with big attachments is never held in the worker's memory all at once.
 TANDA_FETCH = 5
 LARGO_ID = 255  # Message-ID, In-Reply-To and the thread id are indexed: long enough for real ids, short for btree
+LOTE_LEIDOS = 500  # newest INBOX mail whose \Seen is mirrored every pass: one UID FETCH (FLAGS), no bodies
+LOTE_NO_LEIDOS = 5000  # plus every unread one (newest first), so old mail read elsewhere stops counting as unread
+TANDA_FLAGS = 200  # UIDs per FETCH / STORE command line
+CANAL_SSE = "mail:nuevo"
+# pg_advisory_xact_lock(ns, key): the send's copy and the sync storing the same folder never interleave.
+LOCK_NS_CARPETA = 0x6D61696C  # "mail"
 
 
 class ConexionImap(Protocol):
@@ -52,7 +68,29 @@ class ConexionImap(Protocol):
 
     def carpeta_enviados(self) -> Optional[str]: ...
 
+    def vistos(self, carpeta: str, uids: list[int]) -> dict[int, bool]: ...
+
+    def marcar_vistos(self, carpeta: str, uids: list[int]) -> None: ...
+
     def cerrar(self) -> None: ...
+
+
+_UID = re.compile(rb"UID (\d+)")
+_FLAGS = re.compile(rb"FLAGS \(([^)]*)\)")
+
+
+def uids_vistos(datos: Iterable[Any]) -> dict[int, bool]:
+    """{uid: flagged \\Seen} out of a UID FETCH (FLAGS) answer: lines like `b'3 (UID 42 FLAGS (\\Seen))'`, either order."""
+    vistos: dict[int, bool] = {}
+    for linea in datos:
+        if isinstance(linea, tuple):
+            linea = linea[0]
+        if not isinstance(linea, (bytes, bytearray)):
+            continue
+        uid, flags = _UID.search(linea), _FLAGS.search(linea)
+        if uid and flags:
+            vistos[int(uid.group(1))] = b"\\seen" in flags.group(1).lower().split()
+    return vistos
 
 
 class _ImapTools:
@@ -89,6 +127,27 @@ class _ImapTools:
         for m in self._mb.fetch(AND(uid=[str(u) for u in uids]), mark_seen=False, bulk=TANDA_FETCH):
             if int(m.uid) in pedidos:
                 yield int(m.uid), m
+
+    def vistos(self, carpeta: str, uids: list[int]) -> dict[int, bool]:
+        """{uid: flagged \\Seen} for the `uids` still on the server: one UID FETCH (FLAGS) per batch, no body."""
+        self._abrir(carpeta)
+        vistos: dict[int, bool] = {}
+        for i in range(0, len(uids), TANDA_FLAGS):
+            estado, datos = self._mb.client.uid("FETCH", ",".join(str(u) for u in uids[i : i + TANDA_FLAGS]), "(FLAGS)")
+            if estado != "OK":
+                raise RuntimeError(f"FETCH FLAGS {estado}")
+            vistos.update(uids_vistos(datos))
+        return vistos
+
+    def marcar_vistos(self, carpeta: str, uids: list[int]) -> None:
+        """UID STORE +FLAGS.SILENT (\\Seen): the folder is opened read-write only for this, then read-only again."""
+        self._mb.folder.set(carpeta, readonly=False)
+        self._carpeta = None
+        for i in range(0, len(uids), TANDA_FLAGS):
+            tanda = ",".join(str(u) for u in uids[i : i + TANDA_FLAGS])
+            estado, _ = self._mb.client.uid("STORE", tanda, "+FLAGS.SILENT", "(\\Seen)")
+            if estado != "OK":
+                raise RuntimeError(f"STORE {estado}")
 
     def carpeta_enviados(self) -> Optional[str]:
         """The Sent folder: the one flagged special-use \\Sent, else a usual name (`buzones.CARPETAS_ENVIADOS`)."""
@@ -163,6 +222,7 @@ def mensaje(buzon_id: int, carpeta: str, uidvalidity: int, uid: int, crudo: Any,
         texto=(m.text or "")[:LARGO_CUERPO] or None,
         html=(m.html or "")[:LARGO_CUERPO] or None,
         tiene_adjuntos=bool(m.attachments),
+        leido=(not entrante) or MailMessageFlags.SEEN in (m.flags or ()),
     )
     fila.adjuntos_leidos = [
         MailAdjunto(
@@ -182,6 +242,15 @@ def _estado(db: Session, buzon_id: int, carpeta: str) -> MailSyncEstado:
     return estado
 
 
+def bloquear_carpeta(db: Session, buzon_id: int, carpeta: str) -> None:
+    """Until the transaction ends, only this session stores into the folder (Postgres; a no-op elsewhere)."""
+    if db.get_bind().dialect.name == "postgresql":
+        db.execute(
+            text("SELECT pg_advisory_xact_lock(:ns, hashtext(:clave))"),
+            {"ns": LOCK_NS_CARPETA, "clave": f"{buzon_id}:{carpeta}"},
+        )
+
+
 def guardar(db: Session, filas: list[MailMensaje]) -> int:
     """Store the messages not stored yet (same UID, or same Message-ID in that folder), all of one folder and
     UIDVALIDITY. Returns how many. A message without Message-ID can only be told apart by its UID: after a UIDVALIDITY
@@ -189,6 +258,12 @@ def guardar(db: Session, filas: list[MailMensaje]) -> int:
     if not filas:
         return 0
     base = filas[0]
+    bloquear_carpeta(db, base.buzon_id, base.carpeta)
+    # Sent mail: a copy the send kept under CARPETA_SIN_SERVIDOR (no Sent folder known then) is taken over too.
+    carpetas = [base.carpeta]
+    if not base.entrante and base.carpeta != CARPETA_SIN_SERVIDOR:
+        bloquear_carpeta(db, base.buzon_id, CARPETA_SIN_SERVIDOR)
+        carpetas.append(CARPETA_SIN_SERVIDOR)
     mismos = db.query(MailMensaje).filter(MailMensaje.buzon_id == base.buzon_id, MailMensaje.carpeta == base.carpeta)
     vistos_uid = {
         u
@@ -197,13 +272,19 @@ def guardar(db: Session, filas: list[MailMensaje]) -> int:
         ).with_entities(MailMensaje.uid)
     }
     ids = [f.message_id for f in filas if f.message_id]
-    # Already stored under its Message-ID: {message_id: (row id, its uidvalidity)}.
+    # Already stored under its Message-ID: {message_id: (row id, its uidvalidity, its folder)}.
     vistos_id = (
         {
-            m: (i, v)
-            for (i, m, v) in mismos.filter(MailMensaje.message_id.in_(ids)).with_entities(
-                MailMensaje.id, MailMensaje.message_id, MailMensaje.uidvalidity
+            m: (i, v, c)
+            for (i, m, v, c) in db.query(
+                MailMensaje.id, MailMensaje.message_id, MailMensaje.uidvalidity, MailMensaje.carpeta
             )
+            .filter(
+                MailMensaje.buzon_id == base.buzon_id,
+                MailMensaje.carpeta.in_(carpetas),
+                MailMensaje.message_id.in_(ids),
+            )
+            .order_by(MailMensaje.carpeta == base.carpeta)  # last wins: this folder's row over a waiting copy
         }
         if ids
         else {}
@@ -213,14 +294,18 @@ def guardar(db: Session, filas: list[MailMensaje]) -> int:
         if fila.uid in vistos_uid:
             continue
         if fila.message_id and fila.message_id in vistos_id:
-            fila_id, uidvalidity = vistos_id[fila.message_id]
-            if (
-                uidvalidity != fila.uidvalidity
-            ):  # the server renumbered the folder: follow it, so attachments still load
+            fila_id, uidvalidity, carpeta = vistos_id[fila.message_id]
+            # The server renumbered the folder, or this is the send's own copy (`envio.UIDVALIDITY_LOCAL`): follow the
+            # server, so attachments still load. The send's copy never replaces the server's numbers.
+            if fila.uidvalidity != UIDVALIDITY_LOCAL and (uidvalidity != fila.uidvalidity or carpeta != fila.carpeta):
                 db.query(MailMensaje).filter(MailMensaje.id == fila_id).update(
-                    {MailMensaje.uidvalidity: fila.uidvalidity, MailMensaje.uid: fila.uid}
+                    {
+                        MailMensaje.carpeta: fila.carpeta,
+                        MailMensaje.uidvalidity: fila.uidvalidity,
+                        MailMensaje.uid: fila.uid,
+                    }
                 )
-                vistos_id[fila.message_id] = (fila_id, fila.uidvalidity)
+                vistos_id[fila.message_id] = (fila_id, fila.uidvalidity, fila.carpeta)
             continue
         adjuntos = fila.adjuntos_leidos
         try:
@@ -235,7 +320,7 @@ def guardar(db: Session, filas: list[MailMensaje]) -> int:
             logger.warning("mail.sync: buzón %s uid %s no se guardó: %s", fila.buzon_id, fila.uid, type(e).__name__)
             continue
         if fila.message_id:
-            vistos_id[fila.message_id] = (fila.id, fila.uidvalidity)
+            vistos_id[fila.message_id] = (fila.id, fila.uidvalidity, fila.carpeta)
         nuevos += 1
     return nuevos
 
@@ -299,6 +384,95 @@ def _carpeta(session_factory: SessionFactory, conexion: ConexionImap, buzon_id: 
     return nuevos
 
 
+def _leidos(session_factory: SessionFactory, conexion: ConexionImap, buzon_id: int, carpeta: str) -> int:
+    """The read state, both ways. First the mail opened in Pricing is flagged \\Seen on the server (a failure is logged
+    and retried next pass). Then the server's \\Seen is copied for the newest `LOTE_LEIDOS` mail and for every mail
+    still unread here (up to `LOTE_NO_LEIDOS`), never over a mail still pending: one opened while this pass runs stays
+    read. Unread mail the server no longer has (deleted, or under an older UIDVALIDITY) stops counting as unread.
+    `sincronizar` keeps a failure here from stopping the mailbox's other folders. Returns how many changed."""
+    uidvalidity = conexion.uidvalidity(carpeta)
+    de_la_carpeta = (
+        MailMensaje.buzon_id == buzon_id,
+        MailMensaje.carpeta == carpeta,
+        MailMensaje.uidvalidity == uidvalidity,
+    )
+    with session_factory() as db:
+        pendientes = db.query(MailMensaje.id, MailMensaje.uid).filter(*de_la_carpeta, MailMensaje.leido_pendiente).all()
+        db.commit()
+    if pendientes:
+        try:
+            conexion.marcar_vistos(carpeta, sorted(u for _, u in pendientes))
+        except Exception as e:  # noqa: BLE001 - Pricing keeps them read and pending: the next pass writes them again
+            logger.warning(
+                "mail.sync: buzón %s: no se marcaron %d leídos: %s", buzon_id, len(pendientes), type(e).__name__
+            )
+        else:
+            with session_factory() as db:
+                db.execute(
+                    update(MailMensaje)
+                    .where(MailMensaje.id.in_([i for i, _ in pendientes]))
+                    .values(leido_pendiente=False)
+                    .execution_options(synchronize_session=False)
+                )
+                db.commit()
+    with session_factory() as db:
+        base = db.query(MailMensaje.id, MailMensaje.uid, MailMensaje.leido).filter(
+            *de_la_carpeta, MailMensaje.leido_pendiente.is_(False)
+        )
+        nuevos = base.order_by(MailMensaje.uid.desc()).limit(LOTE_LEIDOS).all()
+        no_leidos = (
+            base.filter(MailMensaje.leido.is_(False)).order_by(MailMensaje.uid.desc()).limit(LOTE_NO_LEIDOS).all()
+        )
+        db.commit()
+    filas = list({f.id: f for f in nuevos + no_leidos}.values())
+    if not filas:
+        return 0
+    try:
+        vistos = conexion.vistos(carpeta, sorted(u for _, u, _ in filas))
+        faltan = {u for _, u, _ in filas if u not in vistos}
+        # Missing from FETCH (FLAGS) proves nothing: gone only when the folder's UID SEARCH (same UIDVALIDITY, same
+        # session) no longer lists it.
+        borrados = faltan - set(conexion.uids(carpeta)) if faltan else set()
+    except Exception as e:  # noqa: BLE001 - the read state waits for the next pass; the other folders are read
+        logger.warning("mail.sync: buzón %s: no se leyeron los leídos: %s", buzon_id, type(e).__name__)
+        return 0
+    cambios = {True: [], False: []}
+    for fila_id, uid, leido in filas:
+        if uid in vistos:
+            seen = vistos[uid]
+        elif uid in borrados:  # deleted on the server (often spam never opened): stops counting as unread
+            seen = True
+        else:
+            continue  # not confirmed gone: the read state stays as it is
+        if seen != leido:
+            cambios[seen].append(fila_id)
+    cambiados = 0
+    with session_factory() as db:
+        # Unread mail left under an older UIDVALIDITY cannot be asked about any more: it stops counting as unread.
+        cambiados += db.execute(
+            update(MailMensaje)
+            .where(
+                MailMensaje.buzon_id == buzon_id,
+                MailMensaje.carpeta == carpeta,
+                MailMensaje.uidvalidity != uidvalidity,
+                MailMensaje.leido.is_(False),
+                MailMensaje.leido_pendiente.is_(False),
+            )
+            .values(leido=True)
+            .execution_options(synchronize_session=False)
+        ).rowcount
+        for leido, ids in cambios.items():
+            if ids:
+                cambiados += db.execute(
+                    update(MailMensaje)
+                    .where(MailMensaje.id.in_(ids), MailMensaje.leido_pendiente.is_(False))
+                    .values(leido=leido)
+                    .execution_options(synchronize_session=False)
+                ).rowcount
+        db.commit()
+    return cambiados
+
+
 def _anotar_error(session_factory: SessionFactory, buzon_id: int, carpeta: str, error: str) -> None:
     try:
         with session_factory() as db:
@@ -334,7 +508,8 @@ def sincronizar(
             for b in db.query(MailBuzon).filter(MailBuzon.activo.is_(True)).order_by(MailBuzon.id).all()
         ]
     cifrador = cifrador_mail()
-    detalle = {"buzones": 0, "nuevos": 0, "historial": 0, "errores": 0}
+    detalle = {"buzones": 0, "nuevos": 0, "historial": 0, "errores": 0, "leidos": 0}
+    cambiados: set[int] = set()  # mailboxes with new mail or a changed read state: their users reload
     for buzon_id, host, puerto, usuario, token, enviados in buzones:
         if should_stop():
             break
@@ -349,7 +524,18 @@ def sincronizar(
                     if enviados:
                         _guardar_enviados(session_factory, buzon_id, enviados)
                 for carpeta in [INBOX] + ([enviados] if enviados else []):
-                    detalle["nuevos"] += _carpeta(session_factory, conexion, buzon_id, carpeta)
+                    cambios = _carpeta(session_factory, conexion, buzon_id, carpeta)
+                    detalle["nuevos"] += cambios
+                    if carpeta == INBOX:  # what is sent is read: only received mail has a read state
+                        try:
+                            leidos = _leidos(session_factory, conexion, buzon_id, carpeta)
+                        except Exception as e:  # noqa: BLE001 - the read state waits for the next pass
+                            logger.warning("mail.sync: buzón %s: leídos: %s", buzon_id, type(e).__name__)
+                            leidos = 0
+                        detalle["leidos"] += leidos
+                        cambios += leidos
+                    if cambios:
+                        cambiados.add(buzon_id)
                     if backfill and not should_stop():
                         detalle["historial"] += _backfill(session_factory, conexion, buzon_id, carpeta)
             finally:
@@ -378,4 +564,21 @@ def sincronizar(
                 db.commit()
         except Exception as e:  # noqa: BLE001 - linking is retried next run
             logger.warning("mail.sync: vinculación: %s", type(e).__name__)
+    avisar(session_factory, cambiados)
     return detalle
+
+
+def avisar(session_factory: SessionFactory, buzones: Iterable[int]) -> None:
+    """Tell the users who see these mailboxes (and only them) to reload their open inbox. Best-effort."""
+    buzones = sorted(set(buzones))
+    if not buzones:
+        return
+    try:
+        with session_factory() as db:
+            usuarios = set().union(*(bandeja.usuarios_del_buzon(db, b) for b in buzones))
+            db.commit()
+    except Exception as e:  # noqa: BLE001 - the inbox reloads on the next change or a manual refresh
+        logger.warning("mail.sync: no se pudo avisar a la bandeja: %s", type(e).__name__)
+        return
+    for usuario_id in sorted(usuarios):
+        sse_publish_any_process(CANAL_SSE, {"hint": "reload"}, usuario_id=usuario_id)  # never raises
