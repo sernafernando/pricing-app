@@ -11,11 +11,12 @@ downloaded, and the next ingestion sync takes it out of the pending list. A `pri
 """
 
 import json
+import re
 import unicodedata
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
-from typing import Optional
+from typing import Awaitable, Callable, Optional
 
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
@@ -276,11 +277,54 @@ def fechas_originales(db: Session, envios: list) -> dict[int, date]:
 
 @dataclass
 class Impresion:
-    zpl_flex: list[str] = field(default_factory=list)
-    zpl_colecta: list[str] = field(default_factory=list)
-    partes: list[str] = field(default_factory=list)
+    # What each ML call returned, in order: (family, ZPL). One ZPL holds several labels; `quitar` removes single ones.
+    respuestas: list[tuple[str, str]] = field(default_factory=list)
     impresos: list[str] = field(default_factory=list)
     errores: list[dict] = field(default_factory=list)
+    # Shipments whose claim this print lost while downloading (another print took it over): never delivered.
+    perdidos: list[str] = field(default_factory=list)
+
+    @property
+    def partes(self) -> list[str]:
+        return [zpl for _, zpl in self.respuestas]
+
+    @property
+    def zpl_flex(self) -> list[str]:
+        return [zpl for fam, zpl in self.respuestas if fam != COLECTA]
+
+    @property
+    def zpl_colecta(self) -> list[str]:
+        return [zpl for fam, zpl in self.respuestas if fam == COLECTA]
+
+    def quitar(self, ids: set[str], error: str) -> None:
+        """Drop the labels of `ids` from the ZPL (each `^XA...^XZ` label whose QR names one of them), take them out of
+        `impresos` and report them in `errores` and `perdidos`: their bytes are never delivered."""
+        if not ids:
+            return
+        self.respuestas = [(fam, sin_etiquetas_de(zpl, ids)) for fam, zpl in self.respuestas]
+        self.respuestas = [(fam, zpl) for fam, zpl in self.respuestas if zpl.strip()]
+        quitados = [sid for sid in self.impresos if sid in ids]
+        self.impresos = [sid for sid in self.impresos if sid not in ids]
+        for sid in quitados:
+            if sid not in self.perdidos:
+                self.perdidos.append(sid)
+        self.errores.extend({"shipment_id": sid, "error": error} for sid in quitados)
+
+
+# One label of a ZPL text: everything up to and including its `^XZ` (a label starts at `^XA`, ends at `^XZ`).
+_ETIQUETA = re.compile(r".*?\^XZ", re.DOTALL)
+
+
+def sin_etiquetas_de(zpl: str, ids: set[str]) -> str:
+    """`zpl` without the labels whose ML QR names one of `ids`; every other byte is kept as it came."""
+    partes: list[str] = []
+    fin = 0
+    for etiqueta in _ETIQUETA.finditer(zpl):
+        if not (ids_en_zpl(etiqueta.group()) & ids):
+            partes.append(etiqueta.group())
+        fin = etiqueta.end()
+    partes.append(zpl[fin:])
+    return "".join(partes)
 
 
 def _tramos(ids: list[str], familia: dict[str, str]) -> list[tuple[str, list[str]]]:
@@ -336,24 +380,52 @@ def validar_pedido(db: Session, shipment_ids: list[str]) -> Pedido:
     return Pedido(pedidos, validos, familia, tipos, impresos_ml, errores)
 
 
-async def descargar_etiquetas(validos: list[str], familia: dict[str, str], fetch) -> Impresion:
+PERDIDA = "Otra impresión tomó este envío mientras se descargaba: no se entregó su etiqueta para no duplicarla"
+
+
+async def descargar_etiquetas(
+    validos: list[str],
+    familia: dict[str, str],
+    fetch: Callable[[list[str]], Awaitable[dict]],
+    latido: Optional[Callable[[], Awaitable[set[str]]]] = None,
+) -> Impresion:
     """Downloads the ZPL of `validos` from ML, in that order, without touching the database.
 
     `fetch` is `ml_webhook_service.fetch_shipment_labels_zpl`. A batch ML refuses is retried one shipment at a time,
     so one bad shipment does not block the rest. Within one ML call the labels come in the order ML returns them.
+
+    `latido`, called before EVERY ML call, keeps this print's claims alive (a long print never looks abandoned) and
+    returns the shipments it still owns: one it lost is not downloaded and lands in `perdidos`.
     """
     impresion = Impresion()
+
+    async def propios(ids: list[str]) -> list[str]:
+        if latido is None:
+            return ids
+        vigentes = await latido()
+        for sid in ids:
+            if sid not in vigentes and sid not in impresion.perdidos:
+                impresion.perdidos.append(sid)
+                impresion.errores.append({"shipment_id": sid, "error": PERDIDA})
+        return [sid for sid in ids if sid in vigentes]
+
     for fam, tramo in _tramos(validos, familia):
+        tramo = await propios(tramo)
+        if not tramo:
+            continue
         res = await fetch(tramo)
         intentos = [(tramo, res)]
         if not res["ok"] and len(tramo) > 1:
-            intentos = [([sid], await fetch([sid])) for sid in tramo]
+            intentos = []
+            for sid in tramo:
+                uno = await propios([sid])
+                if uno:
+                    intentos.append((uno, await fetch(uno)))
         for ids, r in intentos:
             if not r["ok"]:
                 impresion.errores.extend({"shipment_id": sid, "error": r.get("error", "Error de ML")} for sid in ids)
                 continue
-            impresion.partes.append(r["zpl"])
-            (impresion.zpl_colecta if fam == COLECTA else impresion.zpl_flex).append(r["zpl"])
+            impresion.respuestas.append((fam, r["zpl"]))
             # Printed means its label came back: ML may answer a batch without some of the asked labels.
             llegaron = ids_en_zpl(r["zpl"])
             impresion.impresos.extend(sid for sid in ids if sid in llegaron)

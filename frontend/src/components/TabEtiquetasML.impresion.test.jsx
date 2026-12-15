@@ -141,7 +141,10 @@ describe('S4: "Todos" is for looking, not for printing', () => {
   });
 
   it('the server refusing a print shows its reason', async () => {
-    api.post.mockRejectedValue({ response: { status: 422, data: { detail: 'Elegí un solo tipo de envío para imprimir' } } });
+    // The app's HTTPException handler answers {error: {code, message}}, not FastAPI's {detail}.
+    api.post.mockRejectedValue({
+      response: { status: 422, data: { error: { code: 'VALIDATION_ERROR', message: 'Elegí un solo tipo de envío para imprimir' } } },
+    });
     render(<TabEtiquetasML />);
     fireEvent.click(await screen.findByRole('button', { name: 'Turbo' }));
     fireEvent.click(await screen.findByRole('button', { name: /Imprimir lote chico/ }));

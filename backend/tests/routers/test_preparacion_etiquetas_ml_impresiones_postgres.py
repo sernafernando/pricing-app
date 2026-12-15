@@ -9,15 +9,20 @@ from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
+import anyio
 import pytest
+from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
 from app.core.constants import BUSINESS_TIMEZONE
+from app.core.database import get_db
+from app.main import app
 from app.models.ml_orders_ops import MlShipmentOps
 from app.models.preparacion_impresion import PreparacionImpresion, PreparacionImpresionEnvio
 from app.models.preparacion_impresion_lote import PreparacionImpresionLote
 from app.models.usuario import Usuario
 from app.services.preparacion_etiquetas import impresiones
+from app.services.preparacion_etiquetas.envios import PERDIDA
 from tests.routers._etiquetas_ml_pg import USUARIO_ID, cliente
 from tests.routers.test_preparacion_etiquetas_ml_router_postgres import (  # noqa: F401 - fixtures
     TODOS,
@@ -37,6 +42,11 @@ IMPRIMIR = f"{URL}/imprimir"
 HISTORIAL = f"{URL}/impresiones"
 YA_IMPRESA = "Ya impresa: para volver a imprimirla usá Reimprimir"
 FETCH = "app.services.ml_webhook_service.fetch_shipment_labels_zpl"
+
+
+# One shipment per ML call: a print of several shipments makes several calls, with a heartbeat before each.
+def _uno_por_llamada():
+    return patch("app.services.preparacion_etiquetas.envios.LOTE_ML", 1)
 
 
 class _ML:
@@ -93,7 +103,10 @@ def test_sin_un_tipo_o_modo_valido_es_422_y_no_imprime(hacer_cliente, escenario,
 def test_tipos_mezclados_es_422_sin_imprimir_ni_registrar(hacer_cliente, escenario, pgdb):
     resp, ml = _imprimir(hacer_cliente(), pedido(["101", "102", "103"]))
     assert resp.status_code == 422
-    detalle = resp.json()["detail"]
+    # The app's HTTPException envelope (app.core.exceptions.http_exception_handler): {"error": {"code", "message"}}.
+    error = resp.json()["error"]
+    assert error["code"] == "VALIDATION_ERROR"
+    detalle = error["message"]
     assert detalle.startswith("No se pueden mezclar tipos de envío:")
     assert "102 (turbo)" in detalle and "103 (colecta)" in detalle and "101" not in detalle
     assert ml.llamadas == [] and _impresiones(pgdb) == [] and _reclamos(pgdb) == []
@@ -273,6 +286,222 @@ def test_dos_reclamos_simultaneos_del_mismo_envio_solo_uno_gana(pgdb):
     assert pgdb.query(PreparacionImpresionEnvio).filter_by(shipment_id="101").count() == 1
 
 
+# ── S2 under load: a slow print keeps its claims, a lost claim is never delivered, no deadlock ──
+
+
+class _MLLento:
+    """Fake ML for concurrent prints. Call number n (1-based, across every print) in `bloquear` signals `llego[n]` and
+    waits for `seguir[n]`; one in `fallan` raises; every call answers after `pausa` seconds. Never blocks the loop."""
+
+    def __init__(self, bloquear=(), fallan=(), pausa=0.0):
+        self.lock = threading.Lock()
+        self.llamadas = []
+        self.llego = {n: threading.Event() for n in bloquear}
+        self.seguir = {n: threading.Event() for n in bloquear}
+        self.fallan = set(fallan)
+        self.pausa = pausa
+
+    async def __call__(self, ids):
+        with self.lock:
+            self.llamadas.append(list(ids))
+            n = len(self.llamadas)
+        if n in self.llego:
+            self.llego[n].set()
+            await anyio.to_thread.run_sync(self.seguir[n].wait, 20)
+        if self.pausa:
+            await anyio.sleep(self.pausa)
+        if n in self.fallan:
+            raise RuntimeError("ML se cayó")
+        return await _fetch_ok(ids)
+
+
+def _clientes_por_conexion(pgdb, cuantos=2):
+    """Clients whose every request opens its own session on the test schema: two requests at once use two
+    connections, as in production (the default test client shares one session)."""
+    cliente(pgdb, TODOS)  # the user and permissions
+    engine = pgdb.get_bind()
+
+    def _db():
+        sesion = Session(bind=engine)
+        try:
+            yield sesion
+        finally:
+            sesion.close()
+
+    app.dependency_overrides[get_db] = _db
+    return [TestClient(app, raise_server_exceptions=False) for _ in range(cuantos)]
+
+
+def _en_hilo(funcion):
+    resultado = {}
+
+    def correr():
+        try:
+            resultado["resp"] = funcion()
+        except BaseException as e:  # noqa: BLE001 - asserted by the test
+            resultado["error"] = e
+
+    hilo = threading.Thread(target=correr)
+    hilo.start()
+    return hilo, resultado
+
+
+def _envejecer(pgdb, ids):
+    """Time passes beyond the stale limit for these claims, as if their print had died."""
+    hace = datetime.now(timezone.utc) - impresiones.RECLAMO_VENCIDO - timedelta(minutes=1)
+    pgdb.query(PreparacionImpresionEnvio).filter(PreparacionImpresionEnvio.shipment_id.in_(ids)).update(
+        {"claimed_at": hace}, synchronize_session=False
+    )
+    pgdb.commit()
+
+
+@pytest.fixture()
+def dos_flex(pgdb, escenario):
+    _envio(pgdb, 111, "self_service", [("CHICO1", 1)])  # a second pending Flex next to 101
+    pgdb.commit()
+
+
+def test_el_latido_mantiene_viva_una_impresion_lenta(dos_flex, pgdb):
+    """A is downloading for longer than the stale limit: its heartbeat before the next ML call refreshes its claims,
+    so B cannot take them over and the labels print once."""
+    a, b = _clientes_por_conexion(pgdb)
+    ml = _MLLento(bloquear=(1, 2))
+    with patch(FETCH, ml), _uno_por_llamada():
+        hilo, de_a = _en_hilo(lambda: a.post(IMPRIMIR, json=pedido(["101", "111"])))
+        assert ml.llego[1].wait(20)
+        _envejecer(pgdb, ["101", "111"])  # A's first ML call outlives the stale limit
+        ml.seguir[1].set()
+        assert ml.llego[2].wait(20)  # A's heartbeat ran before its second ML call
+        de_b = b.post(IMPRIMIR, json=pedido(["111", "101"]))
+        ml.seguir[2].set()
+        hilo.join(30)
+    assert "error" not in de_a
+    assert de_b.status_code == 200, de_b.text
+    assert (de_b.json()["impresos"], de_b.json()["ya_impresos"]) == ([], ["111", "101"])
+    assert ml.llamadas == [["101"], ["111"]]  # B never reached ML
+    cuerpo = de_a["resp"].json()
+    assert cuerpo["impresos"] == ["101", "111"] and cuerpo["ya_impresos"] == []
+    assert '"id":"101"' in cuerpo["zpl"] and '"id":"111"' in cuerpo["zpl"]
+    assert sorted(_reclamos(pgdb)) == [("101", False, "impreso"), ("111", False, "impreso")]
+
+
+def test_una_impresion_que_pierde_el_reclamo_no_entrega_esa_etiqueta(dos_flex, pgdb):
+    """A's claims are taken over while it waits on ML (forced: backdated, then B claims). A already downloaded 101:
+    it drops that label; 111 it does not even download. Only B delivers them."""
+    a, b = _clientes_por_conexion(pgdb)
+    ml = _MLLento(bloquear=(1,))
+    with patch(FETCH, ml), _uno_por_llamada():
+        hilo, de_a = _en_hilo(lambda: a.post(IMPRIMIR, json=pedido(["101", "111"])))
+        assert ml.llego[1].wait(20)  # A is downloading 101
+        _envejecer(pgdb, ["101", "111"])
+        de_b = b.post(IMPRIMIR, json=pedido(["101", "111"]))
+        ml.seguir[1].set()
+        hilo.join(30)
+    assert "error" not in de_a
+    assert de_b.json()["impresos"] == ["101", "111"] and de_b.json()["ya_impresos"] == []
+    cuerpo = de_a["resp"].json()
+    assert de_a["resp"].status_code == 200, de_a["resp"].text
+    assert (cuerpo["zpl"], cuerpo["impresos"], cuerpo["lote_id"], cuerpo["flex"]) == ("", [], None, None)
+    assert sorted(cuerpo["ya_impresos"]) == ["101", "111"]
+    assert sorted((e["shipment_id"], e["error"]) for e in cuerpo["errores"]) == [("101", PERDIDA), ("111", PERDIDA)]
+    # A downloaded 101 once (dropped); B downloaded both; nobody downloaded 111 for A.
+    assert ml.llamadas == [["101"], ["101"], ["111"]]
+    pgdb.expire_all()
+    filas = pgdb.query(PreparacionImpresionEnvio).all()
+    assert {(f.shipment_id, f.estado, str(f.impresion_id)) for f in filas} == {
+        ("101", "impreso", de_b.json()["impresion_id"]),
+        ("111", "impreso", de_b.json()["impresion_id"]),
+    }
+    log_a = pgdb.get(PreparacionImpresion, uuid.UUID(cuerpo["impresion_id"]))
+    assert log_a.impresos == []
+
+
+def test_si_la_que_tomo_el_reclamo_falla_libera_solo_lo_suyo_y_nadie_duplica(dos_flex, pgdb):
+    """B takes over A's claims and its ML call raises: B releases what it owns; A, which lost them, delivers nothing.
+    Both shipments are printable again, once."""
+    a, b = _clientes_por_conexion(pgdb)
+    ml = _MLLento(bloquear=(1,), fallan=(2,))
+    with patch(FETCH, ml), _uno_por_llamada():
+        hilo, de_a = _en_hilo(lambda: a.post(IMPRIMIR, json=pedido(["101", "111"])))
+        assert ml.llego[1].wait(20)
+        _envejecer(pgdb, ["101", "111"])
+        de_b = b.post(IMPRIMIR, json=pedido(["101", "111"]))
+        ml.seguir[1].set()
+        hilo.join(30)
+    assert de_b.status_code == 500
+    assert de_a["resp"].json()["impresos"] == [] and de_a["resp"].json()["zpl"] == ""
+    assert _reclamos(pgdb) == []
+    with patch(FETCH, _ML()):
+        otra = b.post(IMPRIMIR, json=pedido(["101", "111"]))
+    assert otra.json()["impresos"] == ["101", "111"]
+
+
+def test_liberar_nunca_borra_el_reclamo_impreso_de_otra_impresion(hacer_cliente, dos_flex, pgdb):
+    c = hacer_cliente()
+    _imprimir(c, pedido(["101"]))  # A: 101 impreso
+    resp, _ = _imprimir(c, pedido(["101", "111"]), _ML(falla=True))  # B: claims only 111, ML raises
+    assert resp.status_code == 500
+    assert _reclamos(pgdb) == [("101", False, "impreso")]
+    assert _imprimir(c, pedido(["101"]))[0].json()["ya_impresos"] == ["101"]
+
+
+def test_dos_imprimir_simultaneos_del_mismo_envio_solo_uno_entrega(escenario, pgdb):
+    a, b = _clientes_por_conexion(pgdb)
+    barrera = threading.Barrier(2)
+    ml = _MLLento(pausa=0.3)
+
+    def imprimir(c):
+        barrera.wait(20)
+        return c.post(IMPRIMIR, json=pedido(["101"]))
+
+    with patch(FETCH, ml):
+        hilos = [_en_hilo(lambda c=c: imprimir(c)) for c in (a, b)]
+        for hilo, _ in hilos:
+            hilo.join(30)
+    cuerpos = sorted((r["resp"].json() for _, r in hilos), key=lambda x: x["impresos"])
+    assert [r["resp"].status_code for _, r in hilos] == [200, 200]
+    perdedor, ganador = cuerpos
+    assert ganador["impresos"] == ["101"] and '"id":"101"' in ganador["zpl"]
+    assert (perdedor["impresos"], perdedor["ya_impresos"], perdedor["zpl"]) == ([], ["101"], "")
+    assert ml.llamadas == [["101"]]
+
+
+def test_selecciones_superpuestas_en_orden_inverso_no_se_bloquean(pgdb):
+    """Two prints claim the same 200 shipments, one ascending and one descending, at the same time: claims are taken
+    in shipment id order, so they never deadlock (a deadlock is a 500 for one of them)."""
+    engine = pgdb.get_bind()
+    for ronda in range(5):
+        ids = [f"{ronda}{i:03d}" for i in range(200)]
+        barrera = threading.Barrier(2)
+        resultados: dict[str, list[str]] = {}
+        fallas: list[BaseException] = []
+
+        def reclamar(nombre, orden):
+            try:
+                with Session(bind=engine) as s:
+                    barrera.wait(20)
+                    resultados[nombre] = impresiones.reclamar(s, uuid.uuid4(), orden, reimpresion=False)
+                    time.sleep(0.05)
+                    s.commit()
+            except BaseException as e:  # noqa: BLE001 - asserted below
+                fallas.append(e)
+
+        hilos = [
+            threading.Thread(target=reclamar, args=("asc", ids)),
+            threading.Thread(target=reclamar, args=("desc", list(reversed(ids)))),
+        ]
+        for h in hilos:
+            h.start()
+        for h in hilos:
+            h.join(60)
+        assert fallas == [], fallas
+        asc, desc = set(resultados["asc"]), set(resultados["desc"])
+        assert asc | desc == set(ids) and not asc & desc
+        # Each one gets its claims back in the order it asked (the ZPL keeps the user's order).
+        assert resultados["desc"] == [i for i in reversed(ids) if i in desc]
+        assert resultados["asc"] == [i for i in ids if i in asc]
+
+
 def test_la_lista_oculta_lo_recien_impreso_antes_del_sync(hacer_cliente, escenario, pgdb):
     c = hacer_cliente()
     _imprimir(c, pedido(["101"]))
@@ -325,11 +554,14 @@ def test_el_log_guarda_quien_cuando_modo_tipo_filtros_fecha_y_envios(hacer_clien
 
 
 def test_el_historial_filtra_por_usuario_y_fecha_del_mas_nuevo_al_mas_viejo(hacer_cliente, escenario, usuarios, pgdb):
-    ana = hacer_cliente()
-    beto = cliente(pgdb, TODOS, usuario_id=USUARIO_ID + 1)
-    primera = _imprimir(ana, pedido(["101"]))[0].json()["impresion_id"]
-    segunda = _imprimir(beto, pedido(["102"], tipo="turbo", reimpresion=True))[0].json()["impresion_id"]
-    tercera = _imprimir(ana, pedido(["103"], tipo="colecta", modo="individual"))[0].json()["impresion_id"]
+    # The current user is one app-wide override: build each user's client right before its request.
+    def como(usuario_id):
+        return cliente(pgdb, TODOS, usuario_id=usuario_id)
+
+    primera = _imprimir(como(USUARIO_ID), pedido(["101"]))[0].json()["impresion_id"]
+    segunda = _imprimir(como(USUARIO_ID + 1), pedido(["102"], tipo="turbo", reimpresion=True))[0].json()["impresion_id"]
+    tercera = _imprimir(como(USUARIO_ID), pedido(["103"], tipo="colecta", modo="individual"))[0].json()["impresion_id"]
+    ana = como(USUARIO_ID)
     # The first one was yesterday in Argentina.
     hoy = datetime.now(ZoneInfo(BUSINESS_TIMEZONE)).date()
     pgdb.query(PreparacionImpresion).filter(PreparacionImpresion.id == uuid.UUID(primera)).update(

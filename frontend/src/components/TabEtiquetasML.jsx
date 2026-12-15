@@ -70,9 +70,13 @@ function resumenAsignacion(a) {
   return partes.join(', ');
 }
 
-// The API's `detail` only when it is text: a validation error sends a list, which React cannot render.
+// The server's reason: the app's HTTPException handler sends it in `error.message`; FastAPI's own `detail` only when
+// it is text (a request validation error sends a list, which React cannot render).
 const detalle = (err, porDefecto) => {
-  const d = err.response?.data?.detail;
+  const data = err.response?.data;
+  const mensaje = data?.error?.message;
+  if (typeof mensaje === 'string' && mensaje) return mensaje;
+  const d = data?.detail;
   return typeof d === 'string' && d ? d : porDefecto;
 };
 

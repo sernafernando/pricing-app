@@ -201,8 +201,12 @@ def imprimir_etiquetas_ml(
     2. One transaction, committed before ML: the print log row and a claim per shipment (`log_impresiones.reclamar`,
        guarded by a unique index, so two users or two clicks cannot both print one). Without `reimpresion`, the
        shipments ML already marked printed or that another print claimed are refused (`ya_impresos`, `errores`).
-    3. Download from ML what was claimed. If the call raises, the claims are released and the error surfaces.
-    4. One short transaction: what ML returned is `impreso`, the rest is released, the log keeps what ML printed.
+    3. Download from ML what was claimed, refreshing this print's claims before every ML call (a live print never
+       looks abandoned) and skipping any claim it lost. If ML raises, its own pending claims are released and the
+       error surfaces.
+    4. One short transaction: what ML returned and this print still owns is `impreso`, the rest of its claims is
+       released, the log keeps what it printed. A label whose claim was lost meanwhile is removed from the ZPL and
+       reported (`ya_impresos`, `errores`): it is never delivered twice, nor loaded nor put in the lote.
        "impreso" = the label bytes were delivered to the client; the Zebra prints in the browser afterwards, and if it
        fails the user reprints (confirmed and logged with `reimpresion = true`).
 
@@ -236,7 +240,20 @@ def imprimir_etiquetas_ml(
     candidatos = pedido.validos if body.reimpresion else [s for s in pedido.validos if s not in pedido.impresos_ml]
     reclamados = log_impresiones.reclamar(db, log.id, candidatos, body.reimpresion)
     ya_impresos = [sid for sid in pedido.validos if sid not in reclamados]
+    impresion_id = log.id
     db.commit()
+
+    # Heartbeat before every ML call, in its own short transaction: the download holds no session.
+    engine = db.get_bind()
+
+    def _renovar() -> set[str]:
+        with Session(bind=engine) as corta:
+            vigentes = log_impresiones.renovar(corta, impresion_id)
+            corta.commit()
+        return vigentes
+
+    async def latido() -> set[str]:
+        return await anyio.to_thread.run_sync(_renovar)
 
     try:
         impresion = anyio.from_thread.run(
@@ -244,21 +261,26 @@ def imprimir_etiquetas_ml(
             reclamados,
             pedido.familia,
             ml_webhook_service.fetch_shipment_labels_zpl,
+            latido,
         )
     except Exception:
         db.rollback()
-        log_impresiones.liberar(db, log.id)
+        log_impresiones.liberar(db, impresion_id)
         db.commit()
         raise
-    log_impresiones.cerrar(db, log, impresion.impresos)
+    # Only what this print still owns is delivered: a label whose claim it lost is dropped from the ZPL.
+    perdidos = log_impresiones.cerrar(db, log, impresion.impresos)
     db.commit()
+    impresion.quitar(perdidos, servicio.PERDIDA)
+    rechazados = [{"shipment_id": sid, "error": YA_IMPRESA} for sid in ya_impresos]
+    ya_impresos += [sid for sid in impresion.perdidos if sid not in ya_impresos]
 
     respuesta = ImprimirResponse(
         zpl="\n".join(impresion.partes),
         impresos=impresion.impresos,
-        errores=pedido.errores + [{"shipment_id": sid, "error": YA_IMPRESA} for sid in ya_impresos] + impresion.errores,
+        errores=pedido.errores + rechazados + impresion.errores,
         carga_activa=auto_cargar,
-        impresion_id=log.id,
+        impresion_id=impresion_id,
         ya_impresos=ya_impresos,
     )
     if impresion.impresos:

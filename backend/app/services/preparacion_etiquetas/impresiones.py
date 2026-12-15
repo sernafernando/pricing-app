@@ -9,8 +9,10 @@ A claim is `pendiente` while ML is downloading and `impreso` afterwards. "impres
 delivered to the client: the Zebra prints in the browser after the download. If the Zebra fails, the user uses
 Reimprimir, which asks for confirmation and is logged with `reimpresion = true`; the server does nothing more in that
 case. The claims of shipments ML did not return are deleted (they can be printed again), and so are all the pending
-claims of a print whose ML call raised. A `pendiente` claim older than `RECLAMO_VENCIDO` belongs to a request that died
-mid-download: the next print takes it over atomically.
+claims of a print whose ML call raised. A live print refreshes its pending claims before every ML call (`renovar`),
+so a `pendiente` claim older than `RECLAMO_VENCIDO` belongs to a request that died mid-download: the next print takes
+it over atomically. Every step after the claim acts only on the print's own claims: one it lost anyway is detected
+when it closes (`cerrar`), and its label is not delivered.
 
 None of these functions commit: the caller owns the transaction.
 """
@@ -20,7 +22,7 @@ from datetime import date, datetime, time, timedelta
 from typing import Iterable, Optional
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import and_, func, select, text
+from sqlalchemy import and_, delete, func, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -28,7 +30,8 @@ from app.core.constants import BUSINESS_TIMEZONE
 from app.models.preparacion_impresion import IMPRESO, PENDIENTE, PreparacionImpresion, PreparacionImpresionEnvio
 from app.models.usuario import Usuario
 
-# Longer than any normal ML download (a few seconds per batch of 50): a pending claim this old is abandoned.
+# A live print refreshes its pending claims before every ML call (`renovar`), and one ML call takes seconds (15 s at
+# worst for a single retried shipment): a pending claim not refreshed for this long belongs to a dead request.
 RECLAMO_VENCIDO = timedelta(minutes=2)
 
 Envio = PreparacionImpresionEnvio
@@ -40,11 +43,12 @@ def reclamar(db: Session, impresion_id: uuid.UUID, shipment_ids: list[str], reim
     A reprint claims everything (its rows are outside the unique index). A non-reprint gets only the shipments with
     no non-reprint claim yet, or whose claim is a stale `pendiente` (taken over: it moves to this print); a live
     `pendiente` claim or an `impreso` one stays refused. Concurrent claims of the same shipment block on the index
-    until the first transaction ends, so exactly one of them gets it."""
+    until the first transaction ends, so exactly one of them gets it. Rows are inserted sorted by shipment id, so two
+    overlapping selections asked in different orders lock in the same order and never deadlock."""
     pedidos = list(dict.fromkeys(shipment_ids))
     if not pedidos:
         return []
-    filas = [{"impresion_id": impresion_id, "shipment_id": sid, "reimpresion": reimpresion} for sid in pedidos]
+    filas = [{"impresion_id": impresion_id, "shipment_id": sid, "reimpresion": reimpresion} for sid in sorted(pedidos)]
     stmt = insert(Envio).values(filas)
     if not reimpresion:
         stmt = stmt.on_conflict_do_update(
@@ -58,23 +62,49 @@ def reclamar(db: Session, impresion_id: uuid.UUID, shipment_ids: list[str], reim
     return [sid for sid in pedidos if sid in reclamados]
 
 
-def cerrar(db: Session, impresion: PreparacionImpresion, impresos: list[str]) -> None:
-    """After the ML download: the claims of what ML returned become `impreso`, the rest of this print's claims are
-    deleted (printable again), and the log keeps what ML printed."""
-    propias = Envio.impresion_id == impresion.id
+def _pendientes_propios(impresion_id: uuid.UUID, shipment_ids: Optional[list[str]] = None):
+    """The ids of this print's own `pendiente` claims, locked in shipment id order (the order `reclamar` locks in)."""
+    q = select(Envio.id).where(Envio.impresion_id == impresion_id, Envio.estado == PENDIENTE)
+    if shipment_ids is not None:
+        q = q.where(Envio.shipment_id.in_(shipment_ids))
+    return q.order_by(Envio.shipment_id).with_for_update()
+
+
+def renovar(db: Session, impresion_id: uuid.UUID) -> set[str]:
+    """Heartbeat, before every ML call: refresh `claimed_at` of this print's pending claims, so a live print never
+    looks abandoned; returns the shipments it still owns (a claim it lost is not among them)."""
+    stmt = (
+        update(Envio)
+        .where(Envio.id.in_(_pendientes_propios(impresion_id)))
+        .values(claimed_at=func.now())
+        .returning(Envio.shipment_id)
+    )
+    return set(db.execute(stmt).scalars())
+
+
+def cerrar(db: Session, impresion: PreparacionImpresion, impresos: list[str]) -> set[str]:
+    """After the ML download: mark `impreso` only the claims this print still owns (its own, still `pendiente`) among
+    what ML returned, delete the rest of its pending claims (printable again), and keep in the log what it printed.
+
+    Returns the shipments ML returned whose claim this print lost: their labels must NOT be delivered (the print that
+    took them over delivers them)."""
+    propios: set[str] = set()
     if impresos:
-        db.query(Envio).filter(propias, Envio.shipment_id.in_(impresos)).update(
-            {Envio.estado: IMPRESO}, synchronize_session=False
+        stmt = (
+            update(Envio)
+            .where(Envio.id.in_(_pendientes_propios(impresion.id, list(impresos))))
+            .values(estado=IMPRESO)
+            .returning(Envio.shipment_id)
         )
-    db.query(Envio).filter(propias, Envio.estado == PENDIENTE).delete(synchronize_session=False)
-    impresion.impresos = list(impresos)
+        propios = set(db.execute(stmt).scalars())
+    liberar(db, impresion.id)
+    impresion.impresos = [sid for sid in impresos if sid in propios]
+    return {sid for sid in impresos if sid not in propios}
 
 
 def liberar(db: Session, impresion_id: uuid.UUID) -> None:
-    """The ML call raised: release every pending claim of this print."""
-    db.query(Envio).filter(Envio.impresion_id == impresion_id, Envio.estado == PENDIENTE).delete(
-        synchronize_session=False
-    )
+    """Release (delete) this print's own claims that are still `pendiente`: never another print's, never `impreso`."""
+    db.execute(delete(Envio).where(Envio.id.in_(_pendientes_propios(impresion_id))))
 
 
 def reclamados_de(db: Session, shipment_ids: Iterable[str]) -> set[str]:
