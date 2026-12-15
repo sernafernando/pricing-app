@@ -65,7 +65,9 @@ export default defineConfig({
         // pools), and in Vitest 4 its keys are `client`/`ssr` — `web` was
         // renamed. Browser mode is served by a real Vite dev server, so Vite's
         // own `optimizeDeps` is the one that actually pre-bundles here.
-        optimizeDeps: { include: ['axios', 'zustand', 'react/jsx-dev-runtime'] },
+        // react-dom/client and @tanstack/react-query were found mid-run on PR
+        // #2720's CI, reloading the page while tiendaEquipos was importing.
+        optimizeDeps: { include: ['axios', 'zustand', 'react/jsx-dev-runtime', 'react-dom/client', '@tanstack/react-query'] },
         test: {
           name: 'visual',
           include: [VISUAL_TESTS],
