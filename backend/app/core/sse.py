@@ -150,7 +150,7 @@ def sse_publish_any_process(channel: str, data: dict[str, Any] | None = None, *,
     """
     try:
         if _event_loop is not None and not _event_loop.is_closed():
-            if usuario_id is None:
+            if usuario_id is None:  # the broadcast call stays exactly as before for every other channel
                 sse_publish_bg(channel, data)
             else:
                 sse_publish_bg(channel, data, usuario_id=usuario_id)

@@ -388,7 +388,8 @@ def _leidos(session_factory: SessionFactory, conexion: ConexionImap, buzon_id: i
     """The read state, both ways. First the mail opened in Pricing is flagged \\Seen on the server (a failure is logged
     and retried next pass). Then the server's \\Seen is copied for the newest `LOTE_LEIDOS` mail and for every mail
     still unread here (up to `LOTE_NO_LEIDOS`), never over a mail still pending: one opened while this pass runs stays
-    read. A failure here never stops the mailbox's other folders. Returns how many changed."""
+    read. Unread mail the server no longer has (deleted, or under an older UIDVALIDITY) stops counting as unread.
+    `sincronizar` keeps a failure here from stopping the mailbox's other folders. Returns how many changed."""
     uidvalidity = conexion.uidvalidity(carpeta)
     de_la_carpeta = (
         MailMensaje.buzon_id == buzon_id,
@@ -428,15 +429,38 @@ def _leidos(session_factory: SessionFactory, conexion: ConexionImap, buzon_id: i
         return 0
     try:
         vistos = conexion.vistos(carpeta, sorted(u for _, u, _ in filas))
+        faltan = {u for _, u, _ in filas if u not in vistos}
+        # Missing from FETCH (FLAGS) proves nothing: gone only when the folder's UID SEARCH (same UIDVALIDITY, same
+        # session) no longer lists it.
+        borrados = faltan - set(conexion.uids(carpeta)) if faltan else set()
     except Exception as e:  # noqa: BLE001 - the read state waits for the next pass; the other folders are read
         logger.warning("mail.sync: buzón %s: no se leyeron los leídos: %s", buzon_id, type(e).__name__)
         return 0
     cambios = {True: [], False: []}
     for fila_id, uid, leido in filas:
-        if uid in vistos and vistos[uid] != leido:  # a mail gone from the server is left as it was
-            cambios[vistos[uid]].append(fila_id)
+        if uid in vistos:
+            seen = vistos[uid]
+        elif uid in borrados:  # deleted on the server (often spam never opened): stops counting as unread
+            seen = True
+        else:
+            continue  # not confirmed gone: the read state stays as it is
+        if seen != leido:
+            cambios[seen].append(fila_id)
     cambiados = 0
     with session_factory() as db:
+        # Unread mail left under an older UIDVALIDITY cannot be asked about any more: it stops counting as unread.
+        cambiados += db.execute(
+            update(MailMensaje)
+            .where(
+                MailMensaje.buzon_id == buzon_id,
+                MailMensaje.carpeta == carpeta,
+                MailMensaje.uidvalidity != uidvalidity,
+                MailMensaje.leido.is_(False),
+                MailMensaje.leido_pendiente.is_(False),
+            )
+            .values(leido=True)
+            .execution_options(synchronize_session=False)
+        ).rowcount
         for leido, ids in cambios.items():
             if ids:
                 cambiados += db.execute(
@@ -503,7 +527,11 @@ def sincronizar(
                     cambios = _carpeta(session_factory, conexion, buzon_id, carpeta)
                     detalle["nuevos"] += cambios
                     if carpeta == INBOX:  # what is sent is read: only received mail has a read state
-                        leidos = _leidos(session_factory, conexion, buzon_id, carpeta)
+                        try:
+                            leidos = _leidos(session_factory, conexion, buzon_id, carpeta)
+                        except Exception as e:  # noqa: BLE001 - the read state waits for the next pass
+                            logger.warning("mail.sync: buzón %s: leídos: %s", buzon_id, type(e).__name__)
+                            leidos = 0
                         detalle["leidos"] += leidos
                         cambios += leidos
                     if cambios:

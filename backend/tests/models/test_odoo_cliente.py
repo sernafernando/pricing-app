@@ -11,12 +11,15 @@ Every name and document here is invented.
 from __future__ import annotations
 
 import pytest
+from sqlalchemy.exc import IntegrityError
 
 from app.models.configuracion import Configuracion
 from app.models.odoo_cliente import (
+    ALTA_EN_CURSO,
     CLAVE_NUMERACION_PROPIA,
     ODOO_CREADO,
     ODOO_PENDIENTE,
+    AltaClienteEnCurso,
     DocumentoInvalido,
     NumeracionPropiaInactiva,
     OdooCliente,
@@ -152,3 +155,26 @@ def test_marcar_odoo_creado_needs_a_real_partner(partner_id) -> None:
     with pytest.raises(ValueError):
         cliente.marcar_odoo_creado(partner_id)
     assert cliente.odoo_partner_id is None
+
+
+def test_a_create_claim_is_one_row_per_document_starting_en_curso(db) -> None:
+    """S11/S12: the claim's primary key is the normalized document, so a second claim of it cannot be inserted."""
+    db.add(AltaClienteEnCurso(documento="20-12345678-9", datos={"nombre": "Cliente Inventado"}))
+    db.commit()
+    db.expire_all()
+
+    reclamo = db.get(AltaClienteEnCurso, "20123456789")
+    assert (reclamo.estado, reclamo.intentos, reclamo.proximo_intento_el) == (ALTA_EN_CURSO, 0, None)
+    assert reclamo.datos == {"nombre": "Cliente Inventado"}
+
+    db.add(AltaClienteEnCurso(documento="20123456789", datos={}))
+    with pytest.raises(IntegrityError):
+        db.commit()
+    db.rollback()
+
+
+def test_a_create_claim_only_takes_its_two_states(db) -> None:
+    db.add(AltaClienteEnCurso(documento="12345678", estado="listo", datos={}))
+    with pytest.raises(IntegrityError):
+        db.commit()
+    db.rollback()

@@ -47,6 +47,7 @@ from app.api.endpoints import (
     roles,
     pedidos_preparacion,
     clientes,
+    clientes_alta,
     pedidos_export,
     usuarios_erp,
     pedidos_export_v2,
@@ -424,6 +425,8 @@ app.include_router(permisos.router, prefix="/api", tags=["permisos"])
 app.include_router(markups_tienda.router, prefix="/api", tags=["markups-tienda"])
 app.include_router(roles.router, prefix="/api", tags=["roles"])
 app.include_router(pedidos_preparacion.router, prefix="/api", tags=["pedidos-preparacion"])
+# Before `clientes`: its `/clientes/{cust_id}` routes must never see `/clientes/alta/...` (cargador-clientes PR3).
+app.include_router(clientes_alta.router, prefix="/api")
 app.include_router(clientes.router, prefix="/api", tags=["clientes"])
 app.include_router(pedidos_export.router, prefix="/api", tags=["pedidos-export"])
 app.include_router(pedidos_export_v2.router, prefix="/api", tags=["pedidos-export-v2"])

@@ -376,6 +376,58 @@ class TestLeidos:
         assert detalle["errores"] == 0
         assert ("INBOX.Sent", [5]) in falso.pedidos  # the Sent folder was still read
 
+    def test_unread_mail_gone_from_the_server_stops_counting_as_unread(self, db, buzon):
+        """Spam deleted unread in webmail: the server no longer answers its flags, so it must not stay unread forever
+        (nor fill the unread batch every pass). The same for unread mail left under an old UIDVALIDITY."""
+        mensajes = {1: crudo(1, "Spam"), 2: crudo(2, "Consulta")}
+        falso = ImapFalso({"INBOX": (7, mensajes), "INBOX.Sent": (9, {})})
+        _correr(db, falso)
+        del mensajes[1]  # deleted on the server, never opened
+        db.add(
+            MailMensaje(
+                buzon_id=buzon.id,
+                carpeta="INBOX",
+                uidvalidity=6,
+                uid=1,
+                message_id="<viejo@example.org>",
+                entrante=True,
+                para=[],
+                cc=[],
+                leido=False,
+            )
+        )
+        db.commit()
+        _correr(db, falso)
+        db.expire_all()
+        assert {(m.uidvalidity, m.uid): m.leido for m in db.query(MailMensaje)} == {
+            (7, 1): True,
+            (7, 2): False,  # still on the server and unseen: still unread
+            (6, 1): True,
+        }
+
+    def test_a_uid_missing_only_from_the_flags_answer_keeps_its_read_state(self, db, buzon):
+        """Verify #2718: a FETCH (FLAGS) answer that leaves a UID out does not prove it was deleted. Only a UID the
+        folder's UID SEARCH no longer lists counts as gone."""
+        falso = ImapFalso({"INBOX": (7, {1: crudo(1, "Uno"), 2: crudo(2, "Dos")}), "INBOX.Sent": (9, {})})
+        _correr(db, falso)
+        leer_flags = falso.vistos
+        falso.vistos = lambda carpeta, uids: {u: v for u, v in leer_flags(carpeta, uids).items() if u != 1}
+        _correr(db, falso)
+        db.expire_all()
+        assert {m.uid: m.leido for m in db.query(MailMensaje)} == {1: False, 2: False}
+
+    def test_a_failure_in_the_read_state_step_does_not_stop_the_mailbox(self, db, buzon, monkeypatch):
+        def falla(*args):
+            raise OSError("server gone")
+
+        monkeypatch.setattr(sync, "_leidos", falla)
+        falso = ImapFalso(
+            {"INBOX": (7, {1: crudo(1, "Uno")}), "INBOX.Sent": (9, {5: crudo(5, "Re", de="ventas@example.com")})}
+        )
+        detalle = _correr(db, falso)
+        assert detalle["errores"] == 0
+        assert ("INBOX.Sent", [5]) in falso.pedidos
+
     def test_mail_opened_in_pricing_is_flagged_seen_on_the_server_by_the_next_pass(self, db, buzon):
         falso = ImapFalso({"INBOX": (7, {1: crudo(1, "Uno"), 2: crudo(2, "Dos")}), "INBOX.Sent": (9, {})})
         _correr(db, falso)

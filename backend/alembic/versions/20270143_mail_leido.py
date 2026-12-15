@@ -27,8 +27,16 @@ def upgrade() -> None:
         "mail_mensajes", sa.Column("leido_pendiente", sa.Boolean(), nullable=False, server_default=sa.false())
     )
     op.execute("UPDATE mail_mensajes SET leido = true WHERE entrante = false")
+    # `no_leidos` counts on every inbox reload: an index over the unread received mail only, which stays small.
+    op.create_index(
+        "ix_mail_mensajes_no_leidos",
+        "mail_mensajes",
+        ["buzon_id"],
+        postgresql_where=sa.text("entrante AND NOT leido"),
+    )
 
 
 def downgrade() -> None:
+    op.drop_index("ix_mail_mensajes_no_leidos", table_name="mail_mensajes")
     op.drop_column("mail_mensajes", "leido_pendiente")
     op.drop_column("mail_mensajes", "leido")

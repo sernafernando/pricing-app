@@ -300,6 +300,28 @@ class TestEnviadosAlToque:
         assert client.post(ENVIAR, json={**CUERPO, "buzon_id": buzon.id}, headers=auth_headers).status_code == 200
         assert len(_enviados(client, auth_headers)) == 1
 
+    def test_an_attachment_of_a_copy_the_server_has_not_numbered_yet_never_goes_to_the_server(
+        self, client, db, auth_headers, escribir, buzon, servidor, monkeypatch
+    ):
+        """GGA on #2720: the local copy has no server UID yet, so its attachments cannot be fetched: it says so
+        (409) instead of asking the server for a negative UID and answering 410."""
+        from app.models.mail_mensaje import MailAdjunto
+        from app.services.mail import bandeja
+
+        assert client.post(ENVIAR, json={**CUERPO, "buzon_id": buzon.id}, headers=auth_headers).status_code == 200
+        (fila,) = db.query(MailMensaje).all()
+        assert fila.tiene_adjuntos is False  # what Pricing sends today has none
+        db.add(MailAdjunto(mensaje_id=fila.id, indice=0, nombre="lista.pdf", tipo="application/pdf", tamano=10))
+        db.commit()
+
+        def servidor_imap(*args):
+            raise AssertionError("must not ask the server")
+
+        monkeypatch.setattr(bandeja, "contenido_adjunto", servidor_imap)
+        r = client.get(f"/api/mail/mensajes/{fila.id}/adjuntos/0", headers=auth_headers)
+        assert r.status_code == 409
+        assert "Enviados del servidor" in r.json()["error"]["message"]
+
     def test_a_reply_is_stored_in_its_thread(self, client, db, auth_headers, escribir, buzon, servidor):
         original = _original(db, buzon)
         r = client.post(
