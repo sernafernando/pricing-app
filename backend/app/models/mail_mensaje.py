@@ -21,7 +21,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
 )
-from sqlalchemy.sql import func
+from sqlalchemy.sql import func, text
 
 from app.core.database import Base
 
@@ -80,6 +80,7 @@ class MailMensaje(Base):
         UniqueConstraint("buzon_id", "carpeta", "uidvalidity", "uid", name="uq_mail_mensajes_uid"),
         Index("ix_mail_mensajes_buzon_fecha", "buzon_id", "fecha"),
         Index("ix_mail_mensajes_buzon_message_id", "buzon_id", "carpeta", "message_id"),
+        Index("ix_mail_mensajes_no_leidos", "buzon_id", postgresql_where=text("entrante AND NOT leido")),
     )
 
 

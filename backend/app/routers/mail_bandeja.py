@@ -20,6 +20,7 @@ from app.core.secretos import SecretoIlegible, SecretosNoConfigurados
 from app.models.mail_mensaje import MailMensaje
 from app.models.usuario import Usuario
 from app.services.mail import bandeja as servicio
+from app.services.mail.sync import UIDVALIDITY_LOCAL
 from app.models.proveedor import Proveedor
 from app.services import crm_oportunidades
 from app.services.cliente_contacto import texto
@@ -287,6 +288,11 @@ def adjunto(
     meta = next((a for a in servicio.adjuntos(db, m.id) if a.indice == indice), None)
     if meta is None:
         raise HTTPException(status_code=404, detail="Adjunto no encontrado")
+    if m.uidvalidity == UIDVALIDITY_LOCAL:  # a sent copy the server has not numbered yet: nothing to ask it for
+        raise HTTPException(
+            status_code=409,
+            detail="El mail todavía no llegó a Enviados del servidor: probá de nuevo en un par de minutos",
+        )
     nombre = meta.nombre or f"adjunto-{indice}"
     # The type the mail declares only when it is a plain document or image; anything else downloads as bytes.
     tipo = meta.tipo if (meta.tipo or "").lower() in TIPOS_CONOCIDOS else "application/octet-stream"

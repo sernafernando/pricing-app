@@ -22,7 +22,7 @@ _VERSIONS = os.path.join(
 _REVISION = "20270143_mail_leido"
 
 _DDL = """
-CREATE TABLE mail_mensajes (id bigserial PRIMARY KEY, entrante boolean NOT NULL);
+CREATE TABLE mail_mensajes (id bigserial PRIMARY KEY, buzon_id integer, entrante boolean NOT NULL);
 INSERT INTO mail_mensajes (id, entrante) VALUES (1, true), (2, false);
 """
 
@@ -72,6 +72,12 @@ def test_upgrade_and_downgrade(engine) -> None:
         assert [tuple(f) for f in filas] == [(1, False, False), (2, True, False)]
         conn.execute(text("INSERT INTO mail_mensajes (id, entrante) VALUES (3, true)"))
         assert conn.execute(text("SELECT leido FROM mail_mensajes WHERE id = 3")).scalar() is False
+        # `no_leidos` counts on every reload: a partial index over the unread received mail only.
+        indice = conn.execute(
+            text("SELECT indexdef FROM pg_indexes WHERE indexname = 'ix_mail_mensajes_no_leidos'")
+        ).scalar()
+        assert indice is not None and "(buzon_id)" in indice
+        assert "entrante" in indice and "NOT leido" in indice
     _step(engine, "downgrade")
     with engine.connect() as conn:
         columnas = conn.execute(
