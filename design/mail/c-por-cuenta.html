@@ -90,7 +90,7 @@ const side = (sel) => `<div class="side"><div class="sTop"><h1>Mail<span class="
   <div class="chips"><span class="chip on">Todo</span><span class="chip">Sin leer <b>3</b></span><span class="chip">Enviados</span><span class="chip">Borradores <span class="muted num">2</span></span><span class="chip">Sin vincular <b>2</b></span></div></div>
   ${CONVS.map((c, i) => `<div class="conv ${c.unread ? 'unread' : ''} ${i === sel ? 'sel' : ''}"><span class="av">${c.ini}</span>
   <span class="name">${c.k ? `<span class="dot ${c.k}"></span>` : ''}${c.name}</span><span class="when">${c.when}</span>
-  <span class="last">${c.last}</span><span class="n">${c.unread ? (c.n === 2 ? 2 : 1) : c.n}</span></div>`).join('')}</div>`;
+  <span class="last">${c.last}</span><span class="n">${c.unread ? 1 : c.n}</span></div>`).join('')}</div>`;
 const msgs = (reply) => `<div class="msgs">
   <div class="msg collapsed"><i data-i="send" class="sm"></i><span>Vos · Lista de precios diciembre</span><span class="grow"></span><span class="muted num">13 dic</span></div>
   <div class="msg"><div class="mHead"><strong>Laura Gómez</strong><span class="muted">compras@distribuidora-demo.com → ventas@example.com</span><span class="grow"></span><span class="muted num">hoy 12:41</span></div>

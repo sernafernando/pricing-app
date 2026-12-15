@@ -22,7 +22,7 @@
 <section><h2>Antes (hoy en main)</h2>
 <ul>
   <li>Leído y no leído son iguales: todas las filas en el mismo peso y color (S2b).</li>
-  <li>Admin → Mail: la columna de acciones es un <code>&lt;td&gt;</code> con <code>display: flex</code> (PanelMailBuzones.module.css:158), deja de ser celda y los bordes de las filas quedan desfasados: esa es la tabla rota.</li>
+  <li>Admin → Mail: la columna de acciones es un <code>&lt;td&gt;</code> con <code>display: flex</code> (PanelMailBuzones.module.css:158-159), deja de ser celda y los bordes de las filas quedan desfasados: esa es la tabla rota.</li>
   <li>Inputs y botones con estilos por defecto del navegador (buscador, paginado, campos de Redactar), botones de alturas distintas, "Volver" en una vista que ya es dividida.</li>
   <li>Vincular es una caja punteada que empuja todo el mail hacia abajo; el panel de asignar no dice de qué buzón es.</li>
 </ul>
@@ -37,15 +37,15 @@
 
 <section><h2>A · Tres paneles · <a href="a-tres-paneles.html">abrir</a></h2>
 <ul><li>Carpetas con contador, lista y lector lado a lado. No leído: barra azul a la izquierda, fondo teñido, remitente en negrita y hora en azul.</li><li>Vincular: popover anclado al botón del lector. Redactar: ventana anclada abajo a la derecha. Admin: tabla con acciones dentro de un div y panel lateral "Quién ve…".</li></ul>
-<div class="grid">${'{'}{a}{'}'}</div></section>
+<div class="grid"></div></section>
 
 <section><h2>B · Tabla de trabajo · <a href="b-tabla.html">abrir</a></h2>
 <ul><li>Mail como una tabla del sistema, con una columna "Cuenta". No leído: punto azul, fondo teñido y negrita en remitente, asunto y fecha. Pestañas con contador.</li><li>Mensaje en panel lateral; vincular desde la celda; redactar en modal; admin con acciones de texto y "Quién lo ve" como fila desplegable.</li></ul>
-<div class="grid">${'{'}{b}{'}'}</div></section>
+<div class="grid"></div></section>
 
 <section><h2>C · Por cuenta · <a href="c-por-cuenta.html">abrir</a></h2>
 <ul><li>Agrupado por persona o cuenta, como un chat. No leído: fondo teñido, nombre en negrita y número de mails sin leer. Filtros con contador (Sin leer, Sin vincular).</li><li>Conversación de corrido con respuesta en línea; vincular en una franja arriba; admin con tarjetas por buzón.</li></ul>
-<div class="grid">${'{'}{c}{'}'}</div></section>
+<div class="grid"></div></section>
 
 <script>
 const shots = (d) => [1, 2, 3, 4, 5].flatMap((n) => ['light', 'dark'].map((t) => `<figure><img src="${d}/${d}${n}-${t}.png" /><figcaption>${['Bandeja', 'Mensaje', 'Vincular', 'Redactar', 'Admin → Mail'][n - 1]} · ${t === 'light' ? 'claro' : 'oscuro'}</figcaption></figure>`)).join('');
