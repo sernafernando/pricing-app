@@ -34,7 +34,7 @@ Los cumpleaños de todos aparecen como eventos de todo el día, por ejemplo **Cu
 - Para no verlos, destildá **Cumpleaños** arriba, al lado de las vistas. Este navegador recuerda tu elección.
 - Al abrir un cumpleaños se ve solo para mirar: se cambia desde el legajo, no desde el calendario.
 - Si no tenés el permiso de Calendario y tareas de Odoo, ves solo los cumpleaños.
-- La pantalla anterior de Cumpleaños ahora abre este calendario en la vista **Mes**.
+- La lista del mes también está en **Consultas → Cumpleaños**, para todos.
 - El aviso de cumpleaños del día, arriba en la barra, sigue igual.
 
 ## Ver al equipo

@@ -842,6 +842,10 @@ LECTURA.update(
         "rrhh_cumpleanos_hoy": Entrada(
             "/api/rrhh/cumpleanos/hoy", "RRHH", "List today's birthdays (names and day only)", (), solo_login=True
         ),
+        # The Cumpleaños screen (/cumpleanos, back 2026-12-15): login-only like the badge; names, day and month only.
+        "rrhh_cumpleanos": Entrada(
+            "/api/rrhh/cumpleanos", "RRHH", "List a month's birthdays (names, day and month only)", (), solo_login=True
+        ),
         # The endpoint resolves the employee from the authenticated user; it accepts no target ID.
         "rrhh_fichaje_mobile_estado": Entrada(
             "/api/rrhh/fichaje-mobile/estado", "RRHH", "Read your own mobile attendance status", (), solo_login=True
@@ -1138,6 +1142,16 @@ async def run(tool: LecturaTool, arguments: dict[str, Any], username: str, permi
         raise tools.ToolCallError(f"Sin permiso: esta consulta es de una pantalla que pide {pide}", status="denied")
     argumentos = {**dict(entrada.fijos), **(args.get("argumentos") or {})}
     resultado = await tools.run_tool(lector, argumentos, username, PERMISO_VER_COSTOS in permisos)
+    if clave == "rrhh_cumpleanos":
+        # Same rule as the badge: no legajo, birth year, age or area leaves through the MCP. The endpoint returns a
+        # list; a cut answer comes back as {"items": [...], "truncated": True}.
+        filas = resultado.get("items", []) if isinstance(resultado, dict) else resultado
+        minimo = {
+            "empleados": [{campo: fila[campo] for campo in ("nombre", "apellido", "dia", "mes")} for fila in filas]
+        }
+        if isinstance(resultado, dict) and resultado.get("truncated"):
+            minimo["truncated"] = True
+        return minimo
     if clave == "rrhh_cumpleanos_hoy":
         # The backing response contains private fields not shown by the badge. Never return raw rows.
         minimo = {

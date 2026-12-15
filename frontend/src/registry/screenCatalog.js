@@ -25,8 +25,7 @@ const OTRAS = 'Otras';
 // Routes intentionally left out of the catalog (each must still exist in App.jsx).
 // /test-stats-dinamicos: developer test page (TestStatsDinamicos.jsx), no sidebar
 // entry; its permission (admin.sincronizar) shows as an extra of /admin (admin prefix).
-// '/cumpleanos' only redirects to the calendar's month (L-cumple): it is no screen of its own.
-export const EXCLUDED_ROUTES = ['/test-stats-dinamicos', '/cumpleanos'];
+export const EXCLUDED_ROUTES = ['/test-stats-dinamicos'];
 
 export const SCREENS = [
   // ── Productos ─────────────────────────────────────────────
@@ -65,6 +64,7 @@ export const SCREENS = [
   // ── Consultas ─────────────────────────────────────────────
   { path: '/traza', label: 'Traza', section: 'Consultas', permisos: ['traza.ver'], scope: 'permiso' },
   { path: '/seguimiento-envios', label: 'Seguimiento Envíos', section: 'Consultas', permisos: ['seguimiento_envios.ver'], scope: 'permiso' },
+  { path: '/cumpleanos', label: 'Cumpleaños', section: 'Consultas', permisos: [], scope: 'public' },
   { path: '/inicio', label: 'Mis pendientes', section: 'Inicio', permisos: [], scope: 'public' },
 
   // ── Soporte ───────────────────────────────────────────────
