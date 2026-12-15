@@ -51,6 +51,7 @@ LARGO_ERROR = 500
 TANDA_FETCH = 5
 LARGO_ID = 255  # Message-ID, In-Reply-To and the thread id are indexed: long enough for real ids, short for btree
 LOTE_LEIDOS = 500  # newest INBOX mail whose \Seen is mirrored every pass: one UID FETCH (FLAGS), no bodies
+LOTE_NO_LEIDOS = 5000  # plus every unread one (newest first), so old mail read elsewhere stops counting as unread
 TANDA_FLAGS = 200  # UIDs per FETCH / STORE command line
 CANAL_SSE = "mail:nuevo"
 # pg_advisory_xact_lock(ns, key): the send's copy and the sync storing the same folder never interleave.
@@ -369,8 +370,9 @@ def _carpeta(session_factory: SessionFactory, conexion: ConexionImap, buzon_id: 
 
 def _leidos(session_factory: SessionFactory, conexion: ConexionImap, buzon_id: int, carpeta: str) -> int:
     """The read state, both ways. First the mail opened in Pricing is flagged \\Seen on the server (a failure is logged
-    and retried next pass; it never stops the folder). Then the server's \\Seen of the newest `LOTE_LEIDOS` mail is
-    copied, never over a mail still pending: one opened while this pass runs stays read. Returns how many changed."""
+    and retried next pass). Then the server's \\Seen is copied for the newest `LOTE_LEIDOS` mail and for every mail
+    still unread here (up to `LOTE_NO_LEIDOS`), never over a mail still pending: one opened while this pass runs stays
+    read. A failure here never stops the mailbox's other folders. Returns how many changed."""
     uidvalidity = conexion.uidvalidity(carpeta)
     de_la_carpeta = (
         MailMensaje.buzon_id == buzon_id,
@@ -397,17 +399,22 @@ def _leidos(session_factory: SessionFactory, conexion: ConexionImap, buzon_id: i
                 )
                 db.commit()
     with session_factory() as db:
-        filas = (
-            db.query(MailMensaje.id, MailMensaje.uid, MailMensaje.leido)
-            .filter(*de_la_carpeta, MailMensaje.leido_pendiente.is_(False))
-            .order_by(MailMensaje.uid.desc())
-            .limit(LOTE_LEIDOS)
-            .all()
+        base = db.query(MailMensaje.id, MailMensaje.uid, MailMensaje.leido).filter(
+            *de_la_carpeta, MailMensaje.leido_pendiente.is_(False)
+        )
+        nuevos = base.order_by(MailMensaje.uid.desc()).limit(LOTE_LEIDOS).all()
+        no_leidos = (
+            base.filter(MailMensaje.leido.is_(False)).order_by(MailMensaje.uid.desc()).limit(LOTE_NO_LEIDOS).all()
         )
         db.commit()
+    filas = list({f.id: f for f in nuevos + no_leidos}.values())
     if not filas:
         return 0
-    vistos = conexion.vistos(carpeta, sorted(u for _, u, _ in filas))
+    try:
+        vistos = conexion.vistos(carpeta, sorted(u for _, u, _ in filas))
+    except Exception as e:  # noqa: BLE001 - the read state waits for the next pass; the other folders are read
+        logger.warning("mail.sync: buzón %s: no se leyeron los leídos: %s", buzon_id, type(e).__name__)
+        return 0
     cambios = {True: [], False: []}
     for fila_id, uid, leido in filas:
         if uid in vistos and vistos[uid] != leido:  # a mail gone from the server is left as it was

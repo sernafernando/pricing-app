@@ -321,6 +321,30 @@ class TestLeidos:
         assert avisos == ["mail:nuevo"]  # the open inboxes show the change
         assert falso.marcados == []  # nothing opened in Pricing: nothing written to the server
 
+    def test_old_unread_mail_read_elsewhere_stops_counting_as_unread(self, db, buzon, monkeypatch):
+        """Mail stored before the read state existed starts unread; past the newest batch it is still mirrored."""
+        monkeypatch.setattr(sync, "LOTE_LEIDOS", 1)
+        falso = ImapFalso({"INBOX": (7, {u: crudo(u, f"M{u}") for u in (1, 2, 3)}), "INBOX.Sent": (9, {})})
+        _correr(db, falso)
+        assert not any(m.leido for m in db.query(MailMensaje))
+        falso.vistos_servidor = {("INBOX", 1), ("INBOX", 2), ("INBOX", 3)}
+        _correr(db, falso)
+        db.expire_all()
+        assert all(m.leido for m in db.query(MailMensaje))
+
+    def test_a_failure_reading_the_flags_does_not_stop_the_mailbox(self, db, buzon):
+        falso = ImapFalso(
+            {"INBOX": (7, {1: crudo(1, "Uno")}), "INBOX.Sent": (9, {5: crudo(5, "Re", de="ventas@example.com")})}
+        )
+
+        def vistos(carpeta, uids):
+            raise OSError("FETCH FLAGS failed")
+
+        falso.vistos = vistos
+        detalle = _correr(db, falso)
+        assert detalle["errores"] == 0
+        assert ("INBOX.Sent", [5]) in falso.pedidos  # the Sent folder was still read
+
     def test_mail_opened_in_pricing_is_flagged_seen_on_the_server_by_the_next_pass(self, db, buzon):
         falso = ImapFalso({"INBOX": (7, {1: crudo(1, "Uno"), 2: crudo(2, "Dos")}), "INBOX.Sent": (9, {})})
         _correr(db, falso)
