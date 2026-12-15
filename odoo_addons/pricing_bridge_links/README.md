@@ -20,6 +20,18 @@ Added to `project.task` and `calendar.event`:
 
 None of them is copied when a task or event is duplicated.
 
+## Customer number on contacts
+
+Version 18.0.1.3.0 adds `pricing_cust_id` (Integer, indexed, not copied) to `res.partner`, with a unique index over
+the values above 0: one contact per Pricing customer, and any number of contacts without one.
+
+Pricing creates each new customer in GBP first and then as an Odoo contact with the SAME number in `pricing_cust_id`
+and in the native Internal Reference (`ref`), so people see it in Odoo (owner: "el creador de clientes va a crear en
+gbp y en odoo, tendrían que tener el mismo número igual"). Pricing searches by `pricing_cust_id`; `ref` stays a
+normal, editable Odoo field. Nothing in Odoo's behaviour changes.
+
+**Upgrade:** run `-u pricing_bridge_links` before deploying the Pricing backend that creates customers.
+
 ## Who may edit an event made by Pricing
 
 `calendar.event` also gets `pricing_edicion` (Selection, not copied). The Pricing app sets it on the events it creates. It holds the organizer's choice of who may edit the event **inside Pricing**:

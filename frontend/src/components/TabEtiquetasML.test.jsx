@@ -64,6 +64,18 @@ beforeEach(() => {
   mlPublicationsPresetsAPI.list.mockResolvedValue([]);
 });
 
+// Every print first asks "¿Para cuándo?" (etiquetas-fecha-lote S2); "Hoy" is preselected.
+async function confirmarFecha() {
+  fireEvent.click(await screen.findByRole('button', { name: 'Imprimir' }));
+}
+
+// The dates the modal offers, as the API takes them (local calendar day).
+const diaLocal = (offset = 0) => {
+  const d = new Date();
+  d.setDate(d.getDate() + offset);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+
 describe('agrupar', () => {
   it('groups by size, then product, with "varios" last', () => {
     const [chico, grande] = agrupar(ENVIOS);
@@ -125,8 +137,9 @@ describe('TabEtiquetasML', () => {
     });
     render(<TabEtiquetasML />);
     fireEvent.click(await screen.findByRole('button', { name: /Imprimir lote chico/ }));
+    await confirmarFecha();
     await waitFor(() => expect(printZpl).toHaveBeenCalledWith('^XA^XZ', 'lote-chico', { reintentable: true }));
-    expect(api.post).toHaveBeenCalledWith('/preparacion/etiquetas-ml/imprimir', { shipment_ids: ['1', '2', '3'] });
+    expect(api.post).toHaveBeenCalledWith('/preparacion/etiquetas-ml/imprimir', { shipment_ids: ['1', '2', '3'], fecha_envio: diaLocal() });
     const estado = await screen.findByRole('status');
     expect(estado).toHaveTextContent('Impresas: 3 de 3');
     expect(estado).toHaveTextContent('Envíos Flex: 2 nuevas, 1 ya estaban');
@@ -137,15 +150,17 @@ describe('TabEtiquetasML', () => {
     render(<TabEtiquetasML />);
     const grande = await screen.findByRole('region', { name: 'Grande' });
     fireEvent.click(within(grande).getByRole('button', { name: /Imprimir producto/ }));
+    await confirmarFecha();
     await waitFor(() =>
-      expect(api.post).toHaveBeenCalledWith('/preparacion/etiquetas-ml/imprimir', { shipment_ids: ['4'] }),
+      expect(api.post).toHaveBeenCalledWith('/preparacion/etiquetas-ml/imprimir', { shipment_ids: ['4'], fecha_envio: diaLocal() }),
     );
 
     fireEvent.click(screen.getByRole('button', { name: 'Ver envíos de R1 — Prod R1' }));
     fireEvent.click(screen.getByLabelText('Seleccionar envío 2'));
     fireEvent.click(screen.getByRole('button', { name: /Imprimir seleccionadas \(1\)/ }));
+    await confirmarFecha();
     await waitFor(() =>
-      expect(api.post).toHaveBeenLastCalledWith('/preparacion/etiquetas-ml/imprimir', { shipment_ids: ['2'] }),
+      expect(api.post).toHaveBeenLastCalledWith('/preparacion/etiquetas-ml/imprimir', { shipment_ids: ['2'], fecha_envio: diaLocal() }),
     );
   });
 
@@ -161,6 +176,7 @@ describe('TabEtiquetasML', () => {
     });
     render(<TabEtiquetasML />);
     fireEvent.click(await screen.findByRole('button', { name: /Imprimir lote grande/ }));
+    await confirmarFecha();
     const estado = await screen.findByRole('status');
     expect(estado).toHaveTextContent('falta el permiso envios_flex.subir_etiquetas');
     expect(estado).toHaveTextContent('9: El envío no está listo para imprimir');
@@ -237,8 +253,9 @@ describe('TabEtiquetasML', () => {
     expect(porZona).toHaveAttribute('aria-pressed', 'true');
     const cordon1 = await screen.findByRole('region', { name: 'Chico · Cordón 1' });
     fireEvent.click(within(cordon1).getByRole('button', { name: /Imprimir lote cordón 1/ }));
+    await confirmarFecha();
     await waitFor(() =>
-      expect(api.post).toHaveBeenCalledWith('/preparacion/etiquetas-ml/imprimir', { shipment_ids: ['1', '5'] }),
+      expect(api.post).toHaveBeenCalledWith('/preparacion/etiquetas-ml/imprimir', { shipment_ids: ['1', '5'], fecha_envio: diaLocal() }),
     );
 
     fireEvent.click(screen.getByRole('button', { name: 'Agrupar por tipo' }));
@@ -403,6 +420,7 @@ describe('TabEtiquetasML: mensajería del preset al imprimir', () => {
     render(<TabEtiquetasML />);
     await aplicarPreset('Moto seguro');
     fireEvent.click(await screen.findByRole('button', { name: /Imprimir lote chico/ }));
+    await confirmarFecha();
     await waitFor(() => expect(llamadasA('/mensajeria')).toHaveLength(1));
     expect(llamadasA('/mensajeria/conflictos')[0][1]).toEqual({ preset_id: 10, shipment_ids: ['1', '2'] });
     // Only the print batch the server recorded travels: never a list of shipments.
@@ -421,6 +439,7 @@ describe('TabEtiquetasML: mensajería del preset al imprimir', () => {
     render(<TabEtiquetasML />);
     await aplicarPreset('Moto seguro');
     fireEvent.click(await screen.findByRole('button', { name: /Imprimir lote chico/ }));
+    await confirmarFecha();
     expect(await screen.findByText(/1 envío ya tiene otra mensajería/)).toBeInTheDocument();
     expect(llamadasA('/imprimir')).toHaveLength(0);
     fireEvent.click(screen.getByRole('button', { name: 'Cambiar a Moto Sur' }));
@@ -434,6 +453,7 @@ describe('TabEtiquetasML: mensajería del preset al imprimir', () => {
     render(<TabEtiquetasML />);
     await aplicarPreset('Moto seguro');
     fireEvent.click(await screen.findByRole('button', { name: /Imprimir lote chico/ }));
+    await confirmarFecha();
     fireEvent.click(await screen.findByRole('button', { name: 'Mantener la actual' }));
     await waitFor(() => expect(llamadasA('/mensajeria')).toHaveLength(1));
     expect(llamadasA('/mensajeria')[0][1].sobrescribir).toBe(false);
@@ -446,6 +466,7 @@ describe('TabEtiquetasML: mensajería del preset al imprimir', () => {
     render(<TabEtiquetasML />);
     await aplicarPreset('Moto seguro');
     fireEvent.click(await screen.findByRole('button', { name: /Imprimir lote chico/ }));
+    await confirmarFecha();
     expect(await screen.findByText(/1 envío ya tiene otra mensajería/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Cambiar a Moto Sur' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Mantener la actual' }));
@@ -457,6 +478,7 @@ describe('TabEtiquetasML: mensajería del preset al imprimir', () => {
     rutas();
     render(<TabEtiquetasML />);
     fireEvent.click(await screen.findByRole('button', { name: /Imprimir lote chico/ }));
+    await confirmarFecha();
     await waitFor(() => expect(printZpl).toHaveBeenCalled());
     expect(llamadasA('/mensajeria')).toHaveLength(0);
     expect(llamadasA('/mensajeria/conflictos')).toHaveLength(0);
@@ -468,6 +490,7 @@ describe('TabEtiquetasML: impresión directa (S8)', () => {
     rutas();
     render(<TabEtiquetasML />);
     fireEvent.click(await screen.findByRole('button', { name: /Imprimir lote chico/ }));
+    await confirmarFecha();
     await waitFor(() => expect(printZpl).toHaveBeenCalledWith('ZPL', 'lote-chico', { reintentable: true }));
     expect(await screen.findByText('Impresora: ZD420')).toBeInTheDocument();
   });
@@ -479,6 +502,7 @@ describe('TabEtiquetasML: impresión directa (S8)', () => {
     render(<TabEtiquetasML />);
     await aplicarPreset('Moto seguro');
     fireEvent.click(await screen.findByRole('button', { name: /Imprimir lote chico/ }));
+    await confirmarFecha();
     expect(await screen.findByText(/Aceptá el aviso de Zebra Browser Print/)).toBeInTheDocument();
     expect(llamadasA('/mensajeria')).toHaveLength(0);
     fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }));
@@ -496,6 +520,7 @@ describe('TabEtiquetasML: impresión directa (S8)', () => {
     render(<TabEtiquetasML />);
     await aplicarPreset('Moto seguro');
     fireEvent.click(await screen.findByRole('button', { name: /Imprimir lote chico/ }));
+    await confirmarFecha();
     fireEvent.click(await screen.findByRole('button', { name: 'Descargar .zpl' }));
     expect(descargarZpl).toHaveBeenCalledWith('ZPL', 'lote-chico');
     await waitFor(() => expect(llamadasA('/mensajeria')).toHaveLength(1));
@@ -506,9 +531,11 @@ describe('TabEtiquetasML: impresión directa (S8)', () => {
     printZpl.mockResolvedValue({ method: 'none', success: false, estado: 'error_envio' });
     render(<TabEtiquetasML />);
     fireEvent.click(await screen.findByRole('button', { name: /Imprimir lote chico/ }));
+    await confirmarFecha();
     expect(await screen.findAllByRole('button', { name: 'Reintentar' })).toHaveLength(1);
     await abrirR1();
     fireEvent.click(await screen.findByRole('button', { name: 'Imprimir envío 1' }));
+    await confirmarFecha();
     await waitFor(() => expect(screen.getAllByRole('button', { name: 'Reintentar' })).toHaveLength(2));
     // Downloading one leaves the other pending.
     fireEvent.click(screen.getAllByRole('button', { name: 'Descargar .zpl' })[0]);
@@ -522,6 +549,7 @@ describe('TabEtiquetasML: impresión directa (S8)', () => {
     printZpl.mockResolvedValueOnce({ method: 'download', success: true, estado: 'no_disponible' });
     render(<TabEtiquetasML />);
     fireEvent.click(await screen.findByRole('button', { name: /Imprimir lote chico/ }));
+    await confirmarFecha();
     expect(await screen.findByRole('status')).toHaveTextContent('Se descargó el archivo .zpl');
     fireEvent.click(screen.getAllByRole('button', { name: 'Cómo instalar Zebra Browser Print' })[0]);
     expect(await screen.findByRole('link', { name: /Descargar Zebra Browser Print/ })).toHaveAttribute(
@@ -543,5 +571,89 @@ describe('TabEtiquetasML: impresión directa (S8)', () => {
     render(<TabEtiquetasML />);
     fireEvent.change(await screen.findByLabelText('Impresora'), { target: { value: 'z2' } });
     expect(guardarImpresora).toHaveBeenCalledWith('z2');
+  });
+});
+
+// ── Lote vs selección y "¿Para cuándo?" al imprimir (etiquetas-fecha-lote S1-S4) ──
+
+describe('TabEtiquetasML: lote vs selección individual (S1)', () => {
+  it('selecting single shipments disables every batch print, with the reason, until the selection is cleared', async () => {
+    api.get.mockResolvedValue({ data: MEZCLA });
+    render(<TabEtiquetasML />);
+    expect(await screen.findByRole('button', { name: /Imprimir lote chico/ })).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Flex' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Agrupar por zona' }));
+    const cordon1 = await screen.findByRole('region', { name: 'Chico · Cordón 1' });
+    const loteZona = within(cordon1).getByRole('button', { name: /Imprimir lote cordón 1/ });
+    expect(loteZona).toBeEnabled();
+
+    fireEvent.click(within(cordon1).getByRole('button', { name: 'Ver envíos de R1 — Prod R1' }));
+    fireEvent.click(screen.getByLabelText('Seleccionar envío 1'));
+    for (const boton of [screen.getByRole('button', { name: /Imprimir lote chico/ }), loteZona]) {
+      expect(boton).toBeDisabled();
+      expect(boton).toHaveAttribute('title', 'Hay envíos elegidos uno por uno: imprimí la selección o destildalos');
+    }
+    expect(screen.getByRole('button', { name: /Imprimir seleccionadas \(1\)/ })).toBeEnabled();
+
+    fireEvent.click(screen.getByLabelText('Seleccionar envío 1'));
+    expect(screen.getByRole('button', { name: /Imprimir lote chico/ })).toBeEnabled();
+    expect(loteZona).toBeEnabled();
+    expect(screen.getByRole('button', { name: /Imprimir lote chico/ })).not.toHaveAttribute('title');
+  });
+});
+
+describe('TabEtiquetasML: ¿Para cuándo? (S2/S2c)', () => {
+  it('every print asks first, with Hoy preselected; cancelling prints nothing', async () => {
+    rutas();
+    render(<TabEtiquetasML />);
+    fireEvent.click(await screen.findByRole('button', { name: /Imprimir lote chico/ }));
+    expect(await screen.findByText('¿Para cuándo?')).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: 'Hoy' })).toBeChecked();
+    expect(screen.getByRole('radio', { name: 'Mañana' })).not.toBeChecked();
+    expect(screen.getByRole('radio', { name: 'Elegir fecha' })).not.toBeChecked();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancelar' }));
+    expect(screen.queryByText('¿Para cuándo?')).not.toBeInTheDocument();
+    expect(api.post).not.toHaveBeenCalled();
+    expect(printZpl).not.toHaveBeenCalled();
+  });
+
+  it('the chosen day goes with the print itself, the date the labels are loaded with', async () => {
+    rutas();
+    render(<TabEtiquetasML />);
+    fireEvent.click(await screen.findByRole('button', { name: /Imprimir lote chico/ }));
+    fireEvent.click(await screen.findByRole('radio', { name: 'Mañana' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Imprimir' }));
+    await waitFor(() => expect(printZpl).toHaveBeenCalled());
+    expect(llamadasA('/imprimir')).toEqual([
+      ['/preparacion/etiquetas-ml/imprimir', { shipment_ids: ['1', '2'], fecha_envio: diaLocal(1) }],
+    ]);
+  });
+
+  it('"Elegir fecha" sends the picked day, and none before today can be picked', async () => {
+    rutas();
+    render(<TabEtiquetasML />);
+    fireEvent.click(await screen.findByRole('button', { name: /Imprimir lote chico/ }));
+    fireEvent.click(await screen.findByRole('radio', { name: 'Elegir fecha' }));
+    const dia = screen.getByLabelText('Fecha de envío');
+    expect(dia).toHaveAttribute('min', diaLocal());
+    expect(screen.getByRole('button', { name: 'Imprimir' })).toBeDisabled();
+    fireEvent.change(dia, { target: { value: '2099-01-02' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Imprimir' }));
+    await waitFor(() => expect(llamadasA('/imprimir')).toHaveLength(1));
+    expect(llamadasA('/imprimir')[0][1]).toEqual({ shipment_ids: ['1', '2'], fecha_envio: '2099-01-02' });
+  });
+
+  it('with a preset, the date chosen before the mensajería confirm is the one printed with', async () => {
+    rutas({ conflictos: ['1'] });
+    mlPublicationsPresetsAPI.list.mockResolvedValue([PRESET_MOTO]);
+    permisos.add('envios_flex.asignar_logistica');
+    render(<TabEtiquetasML />);
+    await aplicarPreset('Moto seguro');
+    fireEvent.click(await screen.findByRole('button', { name: /Imprimir lote chico/ }));
+    fireEvent.click(await screen.findByRole('radio', { name: 'Mañana' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Imprimir' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Mantener la actual' }));
+    await waitFor(() => expect(llamadasA('/imprimir')).toHaveLength(1));
+    expect(llamadasA('/imprimir')[0][1].fecha_envio).toBe(diaLocal(1));
   });
 });
