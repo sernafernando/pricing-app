@@ -1126,3 +1126,66 @@ def test_notifications_are_the_callers_own_and_drop_costs_without_the_cost_permi
 
     grant_permiso(rol_admin, "productos.ver_costos")
     assert leer()[0]["costo_operacion"] == 900
+
+
+_CIFRA_AUDITORIA = ("costo", "markup", "margen", "ganancia")
+
+
+def _claves(valor) -> set[str]:
+    if isinstance(valor, dict):
+        return set(valor) | {k for v in valor.values() for k in _claves(v)}
+    if isinstance(valor, list):
+        return {k for v in valor for k in _claves(v)}
+    return set()
+
+
+def test_audit_rows_drop_cost_markup_and_margin_at_any_depth_without_the_cost_permission(
+    mcp_client, mcp_user, rol_admin, grant_permiso, db
+):
+    from app.models.auditoria import Auditoria, TipoAccion
+
+    venta = {"origen": "metrica", "metrica_id": 1, "tipo_comprobante": "FB", "numero_comprobante": "0001-1"}
+    db.add(
+        Auditoria(
+            item_id=7201,
+            usuario_id=mcp_user.id,
+            tipo_accion=TipoAccion.VENTA_COSTO_EDITADO,
+            valores_anteriores={"venta": venta, "costo_unitario": "100.00", "costo_total": "200.00"},
+            valores_nuevos={"venta": venta, "costo_unitario": "120.00", "costo_total": "240.00"},
+        )
+    )
+    db.add(
+        Auditoria(
+            item_id=7201,
+            usuario_id=mcp_user.id,
+            tipo_accion=TipoAccion.MODIFICAR_PRECIO_CLASICA,
+            valores_anteriores={"precio": 1000, "markup": 20, "detalle": {"margen_porcentaje": 18}},
+            valores_nuevos={"precio": 1100, "markup": 25, "detalle": {"margen_porcentaje": 22}},
+        )
+    )
+    db.flush()
+    for codigo in ("productos.ver", "productos.ver_auditoria"):
+        grant_permiso(rol_admin, codigo)
+    lecturas = {
+        "producto_auditoria": {"producto_id": 7201},
+        "auditoria_ultimos_cambios": {},
+        "auditoria": {"item_id": 7201},
+    }
+
+    def leer(clave: str):
+        conn = connect(mcp_client, mcp_user)
+        result = call_tool(
+            mcp_client, conn.headers, lectura.CONSULTAR, {"endpoint": clave, "argumentos": lecturas[clave]}
+        )
+        assert result["isError"] is False, (clave, tool_text(result))
+        return json.loads(tool_text(result))
+
+    for clave in lecturas:
+        claves = _claves(leer(clave))
+        assert "precio" in claves and "venta" in claves, (clave, claves)  # the rows are there
+        assert not [k for k in claves if any(c in k for c in _CIFRA_AUDITORIA)], (clave, claves)
+
+    grant_permiso(rol_admin, "productos.ver_costos")
+    for clave in lecturas:
+        claves = _claves(leer(clave))
+        assert {"costo_unitario", "costo_total", "markup", "margen_porcentaje"} <= claves, (clave, claves)
