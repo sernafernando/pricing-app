@@ -25,6 +25,7 @@ from app.api.endpoints.etiquetas_colecta import _resolver_colecta, registrar_zpl
 from app.api.endpoints.etiquetas_upload import registrar_zpl_flex
 from app.core.database import get_db
 from app.core.sse import sse_publish_bg
+from app.models.auditoria import Auditoria, TipoAccion
 from app.models.etiqueta_colecta import EtiquetaColecta
 from app.models.etiqueta_envio import EtiquetaEnvio
 from app.models.logistica import Logistica
@@ -119,6 +120,9 @@ class ImprimirResponse(BaseModel):
     colecta: Optional[CargaResultado] = None
     # The print batch of what ML printed: the only thing the mensajería assignment accepts (S6).
     lote_id: Optional[uuid.UUID] = None
+    # How many shipments this print loaded into Envíos Flex: the only ones the "¿Para cuándo?" date goes to
+    # (etiquetas-fecha-lote S3; a reprint keeps the date of its first print).
+    sin_fecha: int = 0
 
 
 # How long a print batch can still receive the preset's mensajería: enough to accept Browser Print's popup and retry.
@@ -181,6 +185,11 @@ def imprimir_etiquetas_ml(
                 nuevas=registro.nuevas, duplicadas=registro.duplicadas, errores=registro.errores
             )
             nuevos_flex = registro.nuevos_shipping_ids
+            if nuevos_flex and respuesta.lote_id:
+                # Loaded with today's date for now: the chosen one replaces it once the print is confirmed (S4).
+                db.query(PreparacionImpresionLote).filter(PreparacionImpresionLote.id == respuesta.lote_id).update(
+                    {PreparacionImpresionLote.pendientes_fecha: nuevos_flex}, synchronize_session=False
+                )
         texto_colecta = "\n".join(impresion.zpl_colecta)
         ids_colecta = servicio.ids_en_zpl(texto_colecta)
         ya_cargadas = {
@@ -211,6 +220,8 @@ def imprimir_etiquetas_ml(
         )
         return respuesta
 
+    if respuesta.lote_id:
+        respuesta.sin_fecha = len(nuevos_flex)
     # Same follow-ups as the manual uploads: give the connection back before the background enrichment, which
     # FastAPI runs before closing the request's session.
     db.close()
@@ -351,6 +362,73 @@ def asignar_mensajeria(
     return AsignacionResponse(
         mensajeria=logistica.nombre, asignadas=asignadas, conservadas=conservadas, sin_etiqueta=sin_etiqueta
     )
+
+
+# ── "¿Para cuándo?": fecha de envío al imprimir (etiquetas-fecha-lote S2-S4) ──
+#
+# Every print asks for the shipping date (Hoy, Mañana or a picked day). It goes, once the labels are out, to the
+# shipments that print loaded into Envíos Flex and to no other: the print batch remembers them (`pendientes_fecha`),
+# the client sends only the batch id. A reprint loads nothing, so its shipments keep the date of their first print.
+# One assignment per batch (the list empties), which leaves the batch for the mensajería. Same permission as printing.
+
+
+class FechaRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    lote_id: uuid.UUID
+    fecha_envio: date
+
+
+class FechaResponse(BaseModel):
+    fecha_envio: date
+    asignadas: List[str]
+
+
+@router.post("/preparacion/etiquetas-ml/fecha", response_model=FechaResponse)
+def asignar_fecha(
+    body: FechaRequest, db: Session = Depends(get_db), current_user: Usuario = Depends(get_current_user)
+) -> FechaResponse:
+    """Write the chosen shipping date on the shipments one print batch of the caller loaded: 404 for an unknown or
+    another user's batch, 410 for an expired one, 422 for a day before today. Audited once per batch."""
+    _exigir(db, current_user, PERMISO_TAB)
+    if body.fecha_envio < date.today():
+        raise HTTPException(status_code=422, detail="La fecha de envío no puede ser anterior a hoy")
+    lote = (
+        db.query(PreparacionImpresionLote)
+        .filter(PreparacionImpresionLote.id == body.lote_id, PreparacionImpresionLote.usuario_id == current_user.id)
+        .with_for_update()
+        .first()
+    )
+    if lote is None:
+        raise HTTPException(status_code=404, detail="Lote de impresión no encontrado o ya usado")
+    if lote.expira_at <= datetime.now(timezone.utc):
+        raise HTTPException(status_code=410, detail="El lote de impresión venció: la fecha quedó en hoy")
+    etiquetas = _etiquetas(db, sorted(set(lote.pendientes_fecha or [])), bloquear=True)
+    anteriores = {e.shipping_id: e.fecha_envio.isoformat() for e in etiquetas}
+    for etiqueta in etiquetas:
+        etiqueta.fecha_envio = body.fecha_envio
+    asignadas = [e.shipping_id for e in etiquetas]
+    lote.pendientes_fecha = []
+    if asignadas:
+        db.add(
+            Auditoria(
+                usuario_id=current_user.id,
+                tipo_accion=TipoAccion.ETIQUETAS_FECHA_IMPRESION,
+                valores_anteriores=anteriores,
+                valores_nuevos={
+                    "origen": "impresion",
+                    "lote_id": str(lote.id),
+                    "fecha_envio": body.fecha_envio.isoformat(),
+                    "shipment_ids": asignadas,
+                },
+                es_masivo=len(asignadas) > 1,
+                fecha=datetime.now(timezone.utc).replace(tzinfo=None),  # naive UTC, like the column's default
+            )
+        )
+    db.commit()
+    if asignadas:
+        sse_publish_bg("etiquetas:changed", {"hint": "reload"})
+    return FechaResponse(fecha_envio=body.fecha_envio, asignadas=asignadas)
 
 
 # ── Config Operaciones → Tamaños de bulto ──────────────────────────────────

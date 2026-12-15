@@ -92,6 +92,10 @@ class TipoAccion(str, enum.Enum):
     # A manual sale cost (ventas por fuera, Tienda Nube) typed, replaced or removed (`services/ventas_costo_manual`, owner
     # L0212-gbp-14). Same VARCHAR(50) column: a pure Python-enum addition, no DDL.
     VENTA_COSTO_EDITADO = "venta_costo_editado"
+    # The "¿Para cuándo?" date of one Etiquetas ML print, on the shipments it loaded (etiquetas-fecha-lote S4):
+    # `valores_nuevos` holds origen "impresion", the batch, the date and the shipments; `valores_anteriores` each
+    # shipment's previous date. Same VARCHAR(50) column: no DDL.
+    ETIQUETAS_FECHA_IMPRESION = "etiquetas_fecha_impresion"
 
     # Pricing-side customer data (vpf-vendedores-multi PR3): `entidad_id` is the GBP cust_id.
     CLIENTE_CONTACTO_AGREGADO = "cliente_contacto_agregado"
@@ -249,6 +253,7 @@ TIPOS_DE_PRODUCTO = frozenset(
         TipoAccion.GESTION_FULL_CAJA_IMPORT,
         TipoAccion.GESTION_FULL_PLAN_RESET,
         TipoAccion.VENTA_COSTO_EDITADO,
+        TipoAccion.ETIQUETAS_FECHA_IMPRESION,
     }
 )
 
