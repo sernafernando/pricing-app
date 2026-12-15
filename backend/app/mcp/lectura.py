@@ -1404,6 +1404,290 @@ LECTURA.update(
 )
 
 
+# The rest of the app, slice A (owner 2026-12-15, "acceso a todo"): each GET takes the permission of the screen that
+# shows it. A GET no screen calls takes its module's screen; with no screen in the module, the Admin panel's (fail
+# closed). Login-only screens of the web app (the top bar, the Ctrl+P calculator, Mis sub-PMs) stay login-only here.
+_ADMIN = ("admin.ver_panel",)
+_LOGIN: tuple[str, ...] = ()
+# Offsets are edited from the Rentabilidad tabs of ventas por fuera and Tienda Nube (ModalOffset).
+_OFFSET_MODAL = ("ventas_fuera.ver_dashboard", "ventas_tn.ver_dashboard")
+_EMPRESAS = (*_PROVEEDORES, *_CHEQUES, *_CC, *_DEPOSITO, "administracion.ver_caja")
+_AUDITORIA_FILTROS = ("productos.ver", "productos.ver_tienda", "ml_ops.ver")
+_NOTIFICACIONES = ("reportes.ver_notificaciones",)
+
+
+def _resto(
+    path: str,
+    modulo: str,
+    descripcion: str,
+    permiso_ui: tuple[str, ...],
+    requiere: tuple[str, ...] = (),
+    *,
+    strip_costs: bool = False,
+) -> Entrada:
+    return Entrada(
+        path, modulo, descripcion, permiso_ui, strip_costs=strip_costs, requiere=requiere, solo_login=not permiso_ui
+    )
+
+
+LECTURA.update(
+    {
+        # Admin panel (comisiones, subcategorías) and the companies every money screen picks from.
+        "admin_comisiones_grupo": _resto(
+            "/api/admin/comisiones/{grupo_id}", "Admin", "Commission per price list of a group (legacy)", _ADMIN
+        ),
+        "admin_comision": _resto(
+            "/api/admin/comision/{pricelist_id}/{grupo_id}",
+            "Admin",
+            "Commission of one price list and group (legacy)",
+            _ADMIN,
+        ),
+        "admin_subcategorias_grupos": _resto(
+            "/api/admin/subcategorias-grupos", "Admin", "Subcategories and their commission group", _ADMIN
+        ),
+        "admin_grupos_comision": _resto("/api/admin/grupos-comision", "Admin", "Commission groups", _ADMIN),
+        "admin_subcategorias_categorias": _resto(
+            "/api/admin/subcategorias-categorias", "Admin", "Subcategories by category", _ADMIN
+        ),
+        "admin_tipo_cambio_actual": _resto(
+            "/api/admin/tipo-cambio-actual", "Admin", "Current USD exchange rate (buy and sell)", _ADMIN
+        ),
+        "admin_empresas": _resto("/api/admin/empresas", "Administración", "The group's companies", _EMPRESAS),
+        # Alerts: the top bar shows the active ones to everyone; Gestión de alertas manages them.
+        "alertas_activas": _resto("/api/alertas/activas", "Alertas", "Active alerts shown to you", _LOGIN),
+        "alertas_configuracion": _resto(
+            "/api/alertas/configuracion", "Alertas", "Your own alert display settings", _LOGIN
+        ),
+        "alertas_configuracion_global": _resto(
+            "/api/alertas/configuracion/global",
+            "Alertas",
+            "Global alert settings",
+            ("alertas.gestionar",),
+            requiere=("alertas.configurar",),
+        ),
+        "alertas": _resto("/api/alertas", "Alertas", "All alerts (Gestión de alertas)", ("alertas.gestionar",)),
+        "alerta": _resto("/api/alertas/{alerta_id}", "Alertas", "One alert", ("alertas.gestionar",)),
+        # Audit: Últimos cambios, and the product change history of Productos, Tienda and Publicaciones ML.
+        "producto_auditoria": _resto(
+            "/api/productos/{producto_id}/auditoria", "Auditoría", "Change history of one product", _AUDITORIA_FILTROS
+        ),
+        "auditoria_ultimos_cambios": _resto(
+            "/api/auditoria/ultimos-cambios", "Auditoría", "Latest product changes", ("productos.ver_auditoria",)
+        ),
+        "auditoria": _resto("/api/auditoria", "Auditoría", "Audit log", ("productos.ver_auditoria",)),
+        "auditoria_tipos_accion": _resto(
+            "/api/auditoria/tipos-accion", "Auditoría", "Audit action types (filter)", _AUDITORIA_FILTROS
+        ),
+        "auditoria_usuarios": _resto(
+            "/api/auditoria/usuarios", "Auditoría", "Users found in the audit log (filter)", _AUDITORIA_FILTROS
+        ),
+        # Commissions: the Ctrl+P calculator is open to every signed-in user; versions live in the Admin panel.
+        "comisiones_calculadas": _resto(
+            "/api/comisiones/calculadas", "Comisiones", "ML commissions per price list (calculator)", _LOGIN
+        ),
+        "comisiones_grupos": _resto("/api/comisiones/grupos", "Comisiones", "Commission groups", _ADMIN),
+        "comisiones_version": _resto(
+            "/api/comisiones/version/{version_id}", "Comisiones", "One commission version", _ADMIN
+        ),
+        "comisiones_versiones": _resto("/api/comisiones/versiones", "Comisiones", "Commission versions", _ADMIN),
+        "comisiones_vigente": _resto(
+            "/api/comisiones/vigente", "Comisiones", "The commission version in force", _ADMIN
+        ),
+        "tipo_cambio_actual": _resto(
+            "/api/tipo-cambio/actual", "Tipo de cambio", "Current USD exchange rate (calculator)", _LOGIN
+        ),
+        "tipo_cambio_fecha": _resto(
+            "/api/tipo-cambio/fecha/{fecha}",
+            "Tipo de cambio",
+            "USD exchange rate on a date (cost editor of ventas por fuera)",
+            ("ventas_fuera.ver_dashboard", "ventas_fuera.ver_metricas_pdf"),
+        ),
+        # Offsets: ModalOffset (Rentabilidad tabs), the Productos offsets column and the Sell in groups tab.
+        "offset_grupos": _resto("/api/offset-grupos", "Offsets", "Offset groups", (*_OFFSET_MODAL, "sell_in.ver")),
+        "offset_grupos_alcance": _resto(
+            "/api/offset-grupos-alcance",
+            "Offsets",
+            "Offset groups with their scope (Sell in, Grupos tab)",
+            ("sell_in.ver",),
+            requiere=("grupos.ver",),
+        ),
+        "offset_grupo_aprobadas_afectadas": _resto(
+            "/api/offset-grupos/{grupo_id}/aprobadas-afectadas",
+            "Offsets",
+            "Approved tacticals a group change would touch",
+            ("sell_in.ver",),
+            requiere=("grupos.ver", "config.editar_constantes"),
+        ),
+        "offset_grupo_filtros": _resto(
+            "/api/offset-grupos/{grupo_id}/filtros",
+            "Offsets",
+            "Filters of an offset group",
+            (*_OFFSET_MODAL, "productos.ver"),
+        ),
+        "offset_filtros_opciones": _resto(
+            "/api/offset-filtros-opciones", "Offsets", "Options of the offset filters", _OFFSET_MODAL
+        ),
+        "offsets_ganancia": _resto(
+            "/api/offsets-ganancia", "Offsets", "Profit offsets", (*_OFFSET_MODAL, "productos.ver")
+        ),
+        "offset_grupo_consumo": _resto(
+            "/api/offset-grupos/{grupo_id}/consumo", "Offsets", "How much of a group's limit is used", _OFFSET_MODAL
+        ),
+        "offset_grupos_resumen": _resto(
+            "/api/offset-grupos-resumen", "Offsets", "Summary of offset groups and their use", _OFFSET_MODAL
+        ),
+        "offset_individuales_resumen": _resto(
+            "/api/offset-individuales-resumen", "Offsets", "Summary of single-product offsets", _OFFSET_MODAL
+        ),
+        "offset_consumo": _resto(
+            "/api/offsets/{offset_id}/consumo", "Offsets", "How much of an offset's limit is used", _OFFSET_MODAL
+        ),
+        "offsets_con_limites_resumen": _resto(
+            "/api/offsets-con-limites-resumen", "Offsets", "Summary of offsets with limits", _OFFSET_MODAL
+        ),
+        "buscar_productos_catalogo": _resto(
+            "/api/buscar-productos-catalogo",
+            "Offsets",
+            "Search the product catalogue (offset and tactical pickers), within your PM brands",
+            (*_OFFSET_MODAL, "sell_in.ver"),
+        ),
+        # Notifications: the bell is in every page's top bar; the Notificaciones page has the rest. A notification carries the
+        # sale's cost (costo_operacion, costo_actual, costo_envio) that the endpoint does not mask: dropped here without
+        # productos.ver_costos, like every curated tool.
+        "notificaciones_agrupadas": _resto(
+            "/api/notificaciones/agrupadas",
+            "Notificaciones",
+            "Your notifications, grouped (the bell)",
+            _LOGIN,
+            strip_costs=True,
+        ),
+        "notificaciones_stats": _resto(
+            "/api/notificaciones/stats", "Notificaciones", "Counts of your notifications (the bell)", _LOGIN
+        ),
+        "notificaciones": _resto(
+            "/api/notificaciones", "Notificaciones", "Your notifications", _NOTIFICACIONES, strip_costs=True
+        ),
+        "notificaciones_total": _resto(
+            "/api/notificaciones/total", "Notificaciones", "Total of your notifications", _NOTIFICACIONES
+        ),
+        "notificaciones_dashboard": _resto(
+            "/api/notificaciones/dashboard",
+            "Notificaciones",
+            "Notifications dashboard",
+            _NOTIFICACIONES,
+            strip_costs=True,
+        ),
+        "notificaciones_ignoradas": _resto(
+            "/api/notificaciones/ignoradas", "Notificaciones", "Ignored notification rules", _NOTIFICACIONES
+        ),
+        "notificaciones_ignoradas_stats": _resto(
+            "/api/notificaciones/ignoradas/stats", "Notificaciones", "Counts of ignored notifications", _NOTIFICACIONES
+        ),
+        "notificaciones_suscripciones_mias": _resto(
+            "/api/notificaciones/suscripciones/me",
+            "Notificaciones",
+            "Your notification subscriptions",
+            _NOTIFICACIONES,
+        ),
+        "notificaciones_suscripciones_usuario": _resto(
+            "/api/notificaciones/suscripciones/usuarios/{usuario_id}",
+            "Notificaciones",
+            "A user's notification subscriptions (Admin, permissions panel)",
+            _ADMIN,
+            requiere=("notificaciones.gestionar",),
+        ),
+        # Document designer, and the printing of RMA documents.
+        "document_templates_contextos": _resto(
+            "/api/document-templates/contextos", "Documentos", "Document template contexts", ("documentos.disenar",)
+        ),
+        "document_templates_variables": _resto(
+            "/api/document-templates/variables/{contexto}",
+            "Documentos",
+            "Variables a template context offers",
+            ("documentos.disenar",),
+        ),
+        "document_templates": _resto(
+            "/api/document-templates",
+            "Documentos",
+            "Document templates",
+            ("documentos.disenar", "rma.ver"),
+            requiere=("documentos.imprimir",),
+        ),
+        "document_template": _resto(
+            "/api/document-templates/{template_id}",
+            "Documentos",
+            "One document template",
+            ("documentos.disenar", "rma.ver"),
+            requiere=("documentos.imprimir",),
+        ),
+        # Mis sub-PMs has no permission of its own: the endpoints return only the caller's own brands.
+        "marcas_pm_mis_titularidades": _resto(
+            "/api/marcas-pm/mis-titularidades", "Marcas PM", "Brand and category pairs you own", _LOGIN
+        ),
+        "marcas_pm_sub_pms": _resto("/api/marcas-pm/sub-pms", "Marcas PM", "Sub-PMs of your brands", _LOGIN),
+        "marcas_pm_sub_pms_usuario": _resto(
+            "/api/marcas-pm/sub-pms/usuario/{usuario_id}",
+            "Marcas PM",
+            "A user's sub-PM assignments, within your brands",
+            _LOGIN,
+        ),
+        "marcas_pm_sub_pms_scope": _resto(
+            "/api/marcas-pm/sub-pms/scope", "Marcas PM", "Brands you may assign sub-PMs on", _LOGIN
+        ),
+        "marcas_pm_sub_pms_conteos": _resto(
+            "/api/marcas-pm/sub-pms/conteos", "Marcas PM", "Sub-PM counts per user (Admin)", _ADMIN
+        ),
+        # Ventas por fuera: sellers left out of the dashboard.
+        "vendedores_excluidos": _resto(
+            "/api/vendedores-excluidos",
+            "Ventas por fuera",
+            "Sellers left out of the dashboard",
+            ("ventas_fuera.ver_dashboard",),
+        ),
+        "vendedores_excluidos_disponibles": _resto(
+            "/api/vendedores-excluidos/disponibles",
+            "Ventas por fuera",
+            "Sellers that can be left out",
+            ("ventas_fuera.ver_dashboard",),
+        ),
+        "vendedores_excluidos_ids": _resto(
+            "/api/vendedores-excluidos/ids",
+            "Ventas por fuera",
+            "Ids of the sellers left out",
+            ("ventas_fuera.ver_dashboard",),
+        ),
+        "ml_ops_order_metrics_health": _resto(
+            "/api/ml-ops/order-metrics/health",
+            "Ventas ML (operaciones)",
+            "Health of the ML order metrics",
+            ("ml_ops.ver",),
+        ),
+        # No screen in their module: the Admin panel's permission.
+        "commercial_transactions": _resto(
+            "/api/commercial-transactions", "ERP", "ERP commercial transactions (stored copy)", _ADMIN
+        ),
+        "commercial_transactions_stats": _resto(
+            "/api/commercial-transactions/stats", "ERP", "Counts of the stored ERP transactions", _ADMIN
+        ),
+        "usuarios_erp": _resto("/api/usuarios-erp", "ERP", "ERP users (stored copy)", _ADMIN),
+        "usuario_erp": _resto("/api/usuarios-erp/{user_id}", "ERP", "One ERP user (stored copy)", _ADMIN),
+        "ml_catalog_status": _resto(
+            "/api/ml-catalog/catalog-status", "Catálogo ML", "Catalog competition status of publications", _ADMIN
+        ),
+        "ml_catalog_status_mla": _resto(
+            "/api/ml-catalog/catalog-status/{mla_id}", "Catálogo ML", "Catalog competition status of one MLA", _ADMIN
+        ),
+        "sync_ml_listas": _resto("/api/sync-ml/listas", "Sync ML", "Price lists synced to ML", _ADMIN),
+        "tienda_nube_clientes_reporte": _resto(
+            "/api/tienda-nube/ordenes/clientes-reporte",
+            "Tienda Nube",
+            "Counts of Tienda Nube orders by customer data",
+            _ADMIN,
+        ),
+    }
+)
+
+
 def codigos() -> frozenset[str]:
     """Every screen permission the allowlist names, plus the cost one: what a call needs to know about the user."""
     return frozenset(c for e in LECTURA.values() for c in (*e.permiso_ui, *e.requiere)) | {PERMISO_VER_COSTOS}

@@ -24,6 +24,20 @@ from tests.mcp.conftest import call_tool, connect, tool_text
 OPENAPI = app.openapi()
 GETS = {path for path, ops in OPENAPI["paths"].items() if "get" in ops and path.startswith("/api/")}
 RRHH_LOGIN_ONLY = {"rrhh_cumpleanos", "rrhh_cumpleanos_hoy", "rrhh_fichaje_mobile_estado"}
+# Screens of the web app any signed-in user opens: the top bar (alerts, the bell), the Ctrl+P calculator, Mis sub-PMs.
+RESTO_LOGIN_ONLY = {
+    "alertas_activas",
+    "alertas_configuracion",
+    "comisiones_calculadas",
+    "tipo_cambio_actual",
+    "notificaciones_agrupadas",
+    "notificaciones_stats",
+    "marcas_pm_mis_titularidades",
+    "marcas_pm_sub_pms",
+    "marcas_pm_sub_pms_usuario",
+    "marcas_pm_sub_pms_scope",
+}
+LOGIN_ONLY = RRHH_LOGIN_ONLY | RESTO_LOGIN_ONLY
 PROVEEDORES = "/api/administracion/proveedores"
 PROVEEDOR = "/api/administracion/proveedores/{proveedor_id}"
 
@@ -62,7 +76,7 @@ def test_entries_are_real_gets_with_the_permission_of_their_screen():
         assert entrada.path in GETS, f"{clave}: no GET {entrada.path}"
         assert entrada.path not in tools.EXCLUDED_ROUTES and entrada.path not in curadas, clave
         assert not _pendiente(entrada.path), f"{clave}: its module is still in PENDIENTES"
-        assert entrada.solo_login == (clave in RRHH_LOGIN_ONLY), clave
+        assert entrada.solo_login == (clave in LOGIN_ONLY), clave
         assert bool(entrada.permiso_ui) != entrada.solo_login, clave
         assert all(lectura.CODIGO.match(c) for c in entrada.permiso_ui + entrada.requiere), clave
         assert "mcp.conectar" not in entrada.permiso_ui, f"{clave}: every MCP user has mcp.conectar"
@@ -271,7 +285,7 @@ def test_every_real_entry_opens_with_its_screen_permission(clave, mcp_client, mc
 
 def test_every_real_entry_is_denied_without_its_screen_permission(mcp_client, mcp_user):
     conn = connect(mcp_client, mcp_user)  # mcp.conectar only
-    for clave in lectura.LECTURA.keys() - RRHH_LOGIN_ONLY:
+    for clave in lectura.LECTURA.keys() - LOGIN_ONLY:
         result = call_tool(mcp_client, conn.headers, lectura.CONSULTAR, {"endpoint": clave, "argumentos": {}})
         assert result["isError"] is True and "Sin permiso" in tool_text(result), clave
 
@@ -288,9 +302,8 @@ COMPRAS = (
 FUERA = (
     "/api/rma",
     "/api/clientes",
-    "/api/usuarios",
+    "/api/usuarios/",
     "/api/permisos",
-    "/api/auditoria",
     "/api/mcp",
 )
 
@@ -410,10 +423,9 @@ PRODUCTOS = (
 )
 
 
-def test_productos_is_decided_except_audit_and_deferred_neighbours():
+def test_productos_is_decided_and_deferred_neighbours_are_excluded():
     productos = [p for p in GETS if p.startswith(PRODUCTOS)]
-    pendientes = sorted(p for p in productos if _pendiente(p))
-    assert pendientes == ["/api/productos/{producto_id}/auditoria"]
+    assert not [p for p in productos if _pendiente(p)]
     sueltas = {p for p in productos if not _pendiente(p)} - {e.path for e in lectura.LECTURA.values()} - _curadas()
     assert sueltas <= set(tools.EXCLUDED_ROUTES)
 
@@ -987,3 +999,130 @@ def test_sell_in_reader_lists_its_purchases(mcp_client, mcp_user, rol_admin, gra
     assert result["isError"] is False, tool_text(result)
     catalogo = _json(call_tool(mcp_client, conn.headers, lectura.CATALOGO, {}))
     assert "sell_in_compras" in json.dumps(catalogo) and "ventas_ml_stats" not in json.dumps(catalogo)
+
+
+# ---------------------------------------------------------------- The rest of the app, slice A
+
+
+RESTO_A = (
+    "/api/admin/",
+    "/api/alertas",
+    "/api/auditoria",
+    "/api/auth/",
+    "/api/buscar-productos-catalogo",
+    "/api/comisiones/",
+    "/api/commercial-transactions",
+    "/api/document-templates",
+    "/api/gbp-parser",
+    "/api/marcas-pm/",
+    "/api/mcp/",
+    "/api/ml-catalog/",
+    "/api/ml-ops/",
+    "/api/notificaciones",
+    "/api/oauth/",
+    "/api/offset",
+    "/api/permisos/",
+    "/api/productos/{producto_id}/auditoria",
+    "/api/roles",
+    "/api/sounds",
+    "/api/sse/",
+    "/api/sync-ml/",
+    "/api/tienda-nube/ordenes/clientes-reporte",
+    "/api/tipo-cambio/",
+    "/api/usuarios",
+    "/api/vendedores-excluidos",
+    "/api/weather/",
+)
+# Off on purpose (orchestrator 2026-12-15): session, transport, MCP and user administration, and the settings store.
+SIEMPRE_FUERA = (
+    "/api/auth/",
+    "/api/oauth/",
+    "/api/mcp/",
+    "/api/admin/mcp/",
+    "/api/sse/",
+    "/api/sounds",
+    "/api/weather/",
+    "/api/gbp-parser",
+    "/api/permisos/",
+    "/api/roles",
+    "/api/admin/configuracion",
+)
+
+
+def test_slice_a_modules_are_decided():
+    gets = [p for p in GETS if p.startswith(RESTO_A)]
+    assert gets and not [p for p in gets if _pendiente(p)]
+    decididas = _curadas() | set(tools.EXCLUDED_ROUTES) | {e.path for e in lectura.LECTURA.values()}
+    assert sorted(p for p in gets if p not in decididas) == []
+
+
+def test_session_transport_and_user_admin_stay_excluded():
+    # /api/usuarios/pms is the PM picker of the curated promo tools (promos_bulk), not user administration.
+    usuarios = [p for p in GETS if p == "/api/usuarios" or p.startswith("/api/usuarios/")]
+    fuera = [p for p in GETS if p.startswith(SIEMPRE_FUERA)] + [p for p in usuarios if p not in _curadas()]
+    assert fuera and all(p in tools.EXCLUDED_ROUTES for p in fuera), [
+        p for p in fuera if p not in tools.EXCLUDED_ROUTES
+    ]
+    assert not [e.path for e in lectura.LECTURA.values() if e.path in fuera]
+
+
+def test_login_only_entries_are_the_screens_every_user_opens(mcp_client, mcp_user):
+    conn = connect(mcp_client, mcp_user)  # mcp.conectar only
+    for clave in sorted(RESTO_LOGIN_ONLY):
+        result = call_tool(
+            mcp_client, conn.headers, lectura.CONSULTAR, {"endpoint": clave, "argumentos": _sample_arguments(clave)}
+        )
+        assert "Sin permiso" not in tool_text(result), (clave, tool_text(result))
+
+
+def test_a_pm_searches_the_catalogue_only_within_their_brands(mcp_client, mcp_user, rol_ventas, grant_permiso, db):
+    from app.models.marca_pm import MarcaPM
+    from app.models.producto import ProductoERP
+
+    db.add(ProductoERP(item_id=7101, codigo="DEMO-1", descripcion="Router demo", marca="TPLINK", categoria="Redes"))
+    db.add(ProductoERP(item_id=7102, codigo="DEMO-2", descripcion="Parlante demo", marca="GAUSS", categoria="Audio"))
+    db.add(MarcaPM(marca="TPLINK", categoria="Redes", usuario_id=mcp_user.id))
+    # A PM, not an admin: ADMIN sees every brand (pm_scope.FULL_VIEW_CODIGOS).
+    mcp_user.rol_id = rol_ventas.id
+    db.flush()
+    db.expire(mcp_user)
+    for codigo in ("mcp.conectar", "sell_in.ver"):
+        grant_permiso(rol_ventas, codigo)
+    conn = connect(mcp_client, mcp_user)
+
+    result = call_tool(
+        mcp_client,
+        conn.headers,
+        lectura.CONSULTAR,
+        {"endpoint": "buscar_productos_catalogo", "argumentos": {"q": "demo"}},
+    )
+
+    assert result["isError"] is False, tool_text(result)
+    assert [p["codigo"] for p in json.loads(tool_text(result))] == ["DEMO-1"]
+
+
+def test_notifications_are_the_callers_own_and_drop_costs_without_the_cost_permission(
+    mcp_client, mcp_user, active_user, rol_admin, grant_permiso, db
+):
+    from app.models.notificacion import Notificacion
+
+    db.add(Notificacion(user_id=mcp_user.id, tipo="markup_bajo", mensaje="Mine", costo_operacion=900, costo_actual=950))
+    db.add(Notificacion(user_id=active_user.id, tipo="markup_bajo", mensaje="Someone else's", costo_operacion=10))
+    db.flush()
+    grant_permiso(rol_admin, "reportes.ver_notificaciones")
+
+    def leer() -> list[dict]:
+        conn = connect(mcp_client, mcp_user)
+        result = call_tool(
+            mcp_client, conn.headers, lectura.CONSULTAR, {"endpoint": "notificaciones", "argumentos": {}}
+        )
+        assert result["isError"] is False, tool_text(result)
+        cuerpo = json.loads(tool_text(result))
+        return cuerpo["items"] if isinstance(cuerpo, dict) else cuerpo
+
+    filas = leer()
+    assert [f["mensaje"] for f in filas] == ["Mine"]
+    assert not [k for f in filas for k in f if k.startswith("costo")], filas
+
+    grant_permiso(rol_admin, "productos.ver_costos")
+    assert leer()[0]["costo_operacion"] == 900
