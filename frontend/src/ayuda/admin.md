@@ -63,8 +63,8 @@ Acá se cargan los buzones de mail de la empresa (Ferozo) y se elige quién ve c
 - **Nuevo buzón**: completá dirección, nombre, servidor IMAP, servidor SMTP, usuario y contraseña. IMAP usa el puerto 993 (SSL) y SMTP el 465 (SSL) o el 587 (STARTTLS).
 - La contraseña se guarda cifrada y no se vuelve a mostrar nunca. En la tabla solo dice **Contraseña cargada**.
 - **Editar** (lápiz): dejá la contraseña vacía para no cambiarla. Si cambiás el servidor, el puerto o el usuario, tenés que volver a cargar la contraseña.
-- **Probar** (enchufe): entra al buzón por IMAP y SMTP y avisa si anduvo. Si falla, el error queda en la tabla. También busca la carpeta de enviados.
-- **Asignar** (personas): marcá los usuarios y los roles que ven el buzón.
+- **Probar** (enchufe): entra al buzón por IMAP y SMTP y avisa si anduvo. Si falla, el punto del estado se pone rojo y el error queda en la tabla. También busca la carpeta de enviados.
+- **Asignar** (personas): se abre un panel a la derecha, con la dirección del buzón arriba. Marcá los usuarios y los roles que lo ven y tocá **Guardar asignaciones**.
 
 Se necesita el permiso **Administrar buzones de mail** (mail.administrar).
 

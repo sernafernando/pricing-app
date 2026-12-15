@@ -10,9 +10,10 @@ const lista = (texto) =>
     .map((d) => d.trim())
     .filter(Boolean);
 
-// CRM → Mail: write a new mail, a reply (`inicial` prefilled) or one of my drafts (`inicial.borrador_id`).
+// CRM → Mail: write a new mail, a reply (`inicial` prefilled) or one of my drafts (`inicial.borrador_id`). A window
+// with its own header and close: the Mail page docks it bottom-right, and the floating dock that comes next reuses it.
 // Sending needs mail.escribir; the parent shows this only then. Saving a draft only needs mail.ver.
-export default function Redactar({ buzones, inicial, onCerrar, onEnviado, puedeEnviar = true }) {
+export default function Redactar({ buzones, inicial, onCerrar, onEnviado, puedeEnviar = true, titulo = 'Nuevo mail' }) {
   const [buzonId, setBuzonId] = useState(inicial.buzon_id ?? buzones[0]?.id ?? '');
   const [para, setPara] = useState((inicial.para || []).join(', '));
   const [cc, setCc] = useState((inicial.cc || []).join(', '));
@@ -82,9 +83,21 @@ export default function Redactar({ buzones, inicial, onCerrar, onEnviado, puedeE
 
   return (
     <form className={styles.redactar} onSubmit={(e) => e.preventDefault()} aria-label="Redactar mail">
-      <label className={styles.campoRedactar}>
-        <span>Desde</span>
-        <select className={styles.input} value={buzonId} disabled={Boolean(borradorId || respuesta)} onChange={(e) => setBuzonId(e.target.value)}>
+      <div className={styles.redactarCabecera}>
+        <span className={styles.redactarTitulo}>{asunto.trim() || titulo}</span>
+        <button type="button" className={styles.botonIconoFantasma} aria-label="Cerrar" onClick={onCerrar}>
+          <X size={16} />
+        </button>
+      </div>
+      <label className={styles.linea}>
+        <span className={styles.lineaEtiqueta}>Desde</span>
+        <select
+          aria-label="Desde"
+          className={styles.lineaSelect}
+          value={buzonId}
+          disabled={Boolean(borradorId || respuesta)}
+          onChange={(e) => setBuzonId(e.target.value)}
+        >
           {buzones.map((b) => (
             <option key={b.id} value={b.id}>
               {b.direccion}
@@ -92,64 +105,68 @@ export default function Redactar({ buzones, inicial, onCerrar, onEnviado, puedeE
           ))}
         </select>
       </label>
-      <label className={styles.campoRedactar}>
-        <span>Para</span>
-        <input aria-label="Para" className={styles.input} value={para} onChange={(e) => setPara(e.target.value)} />
+      <label className={styles.linea}>
+        <span className={styles.lineaEtiqueta}>Para</span>
+        <input aria-label="Para" className={styles.lineaInput} value={para} onChange={(e) => setPara(e.target.value)} />
       </label>
-      <label className={styles.campoRedactar}>
-        <span>CC</span>
-        <input aria-label="CC" className={styles.input} value={cc} onChange={(e) => setCc(e.target.value)} />
+      <label className={styles.linea}>
+        <span className={styles.lineaEtiqueta}>CC</span>
+        <input aria-label="CC" className={styles.lineaInput} value={cc} onChange={(e) => setCc(e.target.value)} />
       </label>
-      <label className={styles.campoRedactar}>
-        <span>Asunto</span>
-        <input aria-label="Asunto" className={styles.input} value={asunto} onChange={(e) => setAsunto(e.target.value)} />
+      <label className={styles.linea}>
+        <span className={styles.lineaEtiqueta}>Asunto</span>
+        <input aria-label="Asunto" className={styles.lineaInput} value={asunto} onChange={(e) => setAsunto(e.target.value)} />
       </label>
-      <label className={styles.campoRedactar}>
-        <span>Mensaje</span>
+      <div className={styles.cuerpoRedactar}>
         <textarea
           aria-label="Mensaje"
-          className={styles.textarea}
-          rows={10}
+          className={styles.cuerpoTextarea}
           value={cuerpo}
           onChange={(e) => setCuerpo(e.target.value)}
         />
-      </label>
-      {mensaje && (
-        <div role={mensaje.tipo === 'error' ? 'alert' : 'status'} className={mensaje.tipo === 'error' ? styles.error : styles.secundario}>
-          {mensaje.texto}
-        </div>
-      )}
-      {chats.length > 0 && (
-        <div className={styles.vincular}>
-          <span>Este cliente tiene un WhatsApp sin responder. ¿Marcarlo como Contactado por mail?</span>
-          {chats.map((c) => (
-            <div key={`${c.chat_id}-${c.fecha}`} className={styles.acciones}>
-              <span className={styles.secundario}>
-                {c.contacto || 'Chat'} · {c.fecha}
-              </span>
-              {c.marcado ? (
-                <span className={styles.secundario}>Marcado como Contactado por mail</span>
-              ) : (
-                <button type="button" className={styles.boton} disabled={ocupado} onClick={() => marcarContactado(c)}>
-                  Marcar como Contactado por mail
-                </button>
-              )}
+      </div>
+      {(mensaje?.tipo === 'error' || chats.length > 0) && (
+        <div className={styles.avisos}>
+          {mensaje?.tipo === 'error' && (
+            <div role="alert" className={styles.error}>
+              {mensaje.texto}
             </div>
-          ))}
+          )}
+          {chats.length > 0 && (
+            <div className={styles.whatsapp}>
+              <span>Este cliente tiene un WhatsApp sin responder. ¿Marcarlo como Contactado por mail?</span>
+              {chats.map((c) => (
+                <div key={`${c.chat_id}-${c.fecha}`} className={styles.whatsappFila}>
+                  <span className={styles.secundario}>
+                    {c.contacto || 'Chat'} · {c.fecha}
+                  </span>
+                  {c.marcado ? (
+                    <span className={styles.secundario}>Marcado como Contactado por mail</span>
+                  ) : (
+                    <button type="button" className={styles.boton} disabled={ocupado} onClick={() => marcarContactado(c)}>
+                      Marcar como Contactado por mail
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
-      <div className={styles.acciones}>
+      <div className={styles.redactarPie}>
         {puedeEnviar && (
           <button type="button" className={styles.botonPrimario} disabled={ocupado} onClick={enviar}>
             <Send size={14} /> Enviar
           </button>
         )}
-        <button type="button" className={styles.boton} disabled={ocupado} onClick={guardar}>
+        <button type="button" className={styles.botonFantasma} disabled={ocupado} onClick={guardar}>
           <Save size={14} /> Guardar borrador
         </button>
-        <button type="button" className={styles.boton} onClick={onCerrar}>
-          <X size={14} /> Cerrar
-        </button>
+        {mensaje?.tipo === 'ok' && (
+          <span role="status" className={styles.estado}>
+            {mensaje.texto}
+          </span>
+        )}
       </div>
     </form>
   );

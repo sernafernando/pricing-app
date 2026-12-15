@@ -1,30 +1,37 @@
 import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { ArrowLeft, FileText, Inbox, Link2, Paperclip, PenLine, Reply, Search, Send } from 'lucide-react';
+import { ChevronLeft, ChevronRight, FileText, Inbox, Mails, Paperclip, PenLine, Search, Send, Unlink } from 'lucide-react';
 import api from '../services/api';
-import VincularMail from '../components/mail/VincularMail';
 import Redactar from '../components/mail/Redactar';
+import MailLector from '../components/mail/MailLector';
+import CuentaTag from '../components/mail/CuentaTag';
 import { usePermisos } from '../contexts/PermisosContext';
 import { useSSEChannel } from '../hooks/useSSEChannel';
-import { sanitizeHtml } from '../utils/sanitizeHtml';
 import styles from './MailBandeja.module.css';
 
 const LIMITE = 50;
 const CARPETAS = [
-  { key: '', label: 'Todos' },
-  { key: 'recibidos', label: 'Recibidos' },
-  { key: 'enviados', label: 'Enviados' },
+  { key: '', label: 'Todos', Icono: Mails },
+  { key: 'recibidos', label: 'Recibidos', Icono: Inbox },
+  { key: 'enviados', label: 'Enviados', Icono: Send },
 ];
-// Mail layout tags on top of the shared allowlist; images stay out (remote images track the reader).
-const TAGS_MAIL = ['div', 'span', 'table', 'thead', 'tbody', 'tr', 'td', 'th', 'h1', 'h2', 'h3', 'h4', 'blockquote', 'pre', 'code', 'hr'];
 
-const fecha = (iso) => (iso ? new Date(iso).toLocaleString('es-AR', { dateStyle: 'short', timeStyle: 'short' }) : '');
-const etiquetaVinculo = (v) => (v ? `${v.tipo === 'cliente' ? 'Cliente' : 'Proveedor'}: ${v.nombre || `#${v.id}`}` : null);
+// The list shows the hour for today's mail and the day otherwise: the column stays narrow and scannable.
+const fechaCorta = (iso) => {
+  if (!iso) return '';
+  const d = new Date(iso);
+  const hoy = new Date();
+  return d.toDateString() === hoy.toDateString()
+    ? d.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' })
+    : d.toLocaleDateString('es-AR', { day: 'numeric', month: 'short' });
+};
 const remitente = (m) => (m.entrante ? m.de_nombre || m.de : `Para: ${(m.para || []).join(', ')}`);
 
 const asuntoRespuesta = (asunto) => (/^re:/i.test(asunto || '') ? asunto : `Re: ${asunto || ''}`.trim());
 
 // CRM → Mail: the mail of the mailboxes assigned to me (mail.ver); with mail.escribir, write, reply and my drafts.
+// Three panes (owner 15/12, direction A): folders with the unread count, the list, and the open mail; the composer
+// docks bottom-right so the original stays readable.
 export default function MailBandeja() {
   const { tienePermiso } = usePermisos();
   const puedeEscribir = tienePermiso('mail.escribir');
@@ -43,7 +50,6 @@ export default function MailBandeja() {
   const [version, setVersion] = useState(0);
   useSSEChannel('mail:nuevo', () => setVersion((v) => v + 1));
   const [abierto, setAbierto] = useState(null);
-  const [original, setOriginal] = useState(false);
   const [error, setError] = useState(null);
 
   useEffect(() => {
@@ -75,11 +81,11 @@ export default function MailBandeja() {
 
   const filtrar = (cambio) => {
     setOffset(0);
+    setBorradores(null);
     setFiltros((f) => ({ ...f, ...cambio }));
   };
 
   const abrir = async (id) => {
-    setOriginal(false);
     try {
       const { data } = await api.get(`/mail/mensajes/${id}`);
       setAbierto(data);
@@ -101,7 +107,7 @@ export default function MailBandeja() {
 
   useEffect(() => {
     if (pedido) abrir(Number(pedido));
-  }, [pedido]); // eslint-disable-line react-hooks/exhaustive-deps -- open the ficha's mail once per address
+  }, [pedido]); // open the ficha's mail once per address
 
   const verBorradores = async () => {
     if (borradores) {
@@ -138,79 +144,69 @@ export default function MailBandeja() {
     }
   };
 
+  const responder = () =>
+    setRedactando({
+      buzon_id: abierto.buzon_id,
+      para: abierto.contraparte ? [abierto.contraparte] : [],
+      asunto: asuntoRespuesta(abierto.asunto),
+      en_respuesta_a: abierto.id,
+    });
+
+  const carpeta = (key, label, Icono, activo, onClick) => (
+    <button
+      key={label}
+      type="button"
+      aria-label={label}
+      aria-pressed={activo}
+      className={`${styles.carpeta} ${activo ? styles.carpetaActiva : ''}`}
+      onClick={onClick}
+    >
+      <Icono size={16} aria-hidden="true" />
+      <span className={styles.carpetaNombre}>{label}</span>
+      {key === 'recibidos' && pagina.no_leidos > 0 && (
+        <span className={styles.contador} aria-label={`${pagina.no_leidos} sin leer`}>
+          {pagina.no_leidos}
+        </span>
+      )}
+    </button>
+  );
+
   return (
     <div className={styles.page}>
-      <header className={styles.encabezado}>
-        <h1 className={styles.titulo}>
-          <Inbox size={20} /> Mail
-        </h1>
-        <div className={styles.controles}>
-          <label className={styles.campo}>
-            <span className={styles.oculto}>Buzón</span>
-            <select
-              aria-label="Buzón"
-              className={styles.select}
-              value={filtros.buzon_id}
-              onChange={(e) => filtrar({ buzon_id: e.target.value })}
-            >
-              <option value="">Todos mis buzones</option>
-              {buzones.map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.direccion}
-                </option>
-              ))}
-            </select>
-          </label>
-          <div className={styles.segmentos}>
-            {CARPETAS.map((c) => (
-              <button
-                key={c.key}
-                type="button"
-                className={`${styles.segmento} ${filtros.carpeta === c.key ? styles.segmentoActivo : ''}`}
-                onClick={() => filtrar({ carpeta: c.key })}
-              >
-                {c.label}
-              </button>
-            ))}
-          </div>
-          {pagina.no_leidos > 0 && <span className={styles.noLeidos}>{pagina.no_leidos} sin leer</span>}
+      <header className={styles.barra}>
+        <h1 className={styles.titulo}>Mail</h1>
+        <select
+          aria-label="Buzón"
+          className={styles.buzonSelect}
+          value={filtros.buzon_id}
+          onChange={(e) => filtrar({ buzon_id: e.target.value })}
+        >
+          <option value="">Todos mis buzones</option>
+          {buzones.map((b) => (
+            <option key={b.id} value={b.id}>
+              {b.direccion}
+            </option>
+          ))}
+        </select>
+        <label className={styles.buscar}>
+          <Search size={14} aria-hidden="true" />
+          <input
+            aria-label="Buscar"
+            className={styles.buscarInput}
+            placeholder="Buscar asunto o remitente"
+            value={filtros.q}
+            onChange={(e) => filtrar({ q: e.target.value })}
+          />
+        </label>
+        {puedeEscribir && (
           <button
             type="button"
-            className={`${styles.segmento} ${filtros.vinculo ? styles.segmentoActivo : ''}`}
-            aria-pressed={Boolean(filtros.vinculo)}
-            onClick={() => filtrar({ vinculo: filtros.vinculo ? '' : 'sin_vincular' })}
+            className={styles.nuevo}
+            onClick={() => setRedactando({ buzon_id: filtros.buzon_id ? Number(filtros.buzon_id) : undefined })}
           >
-            Sin vincular
+            <PenLine size={14} aria-hidden="true" /> Nuevo mail
           </button>
-          <button
-            type="button"
-            className={`${styles.segmento} ${borradores ? styles.segmentoActivo : ''}`}
-            onClick={verBorradores}
-          >
-            Borradores
-          </button>
-          {puedeEscribir && (
-            <>
-              <button
-                type="button"
-                className={styles.boton}
-                onClick={() => setRedactando({ buzon_id: filtros.buzon_id ? Number(filtros.buzon_id) : undefined })}
-              >
-                <PenLine size={14} /> Nuevo mail
-              </button>
-            </>
-          )}
-          <label className={styles.buscar}>
-            <Search size={14} />
-            <input
-              aria-label="Buscar"
-              className={styles.input}
-              placeholder="Asunto o remitente"
-              value={filtros.q}
-              onChange={(e) => filtrar({ q: e.target.value })}
-            />
-          </label>
-        </div>
+        )}
       </header>
 
       {error && (
@@ -219,166 +215,130 @@ export default function MailBandeja() {
         </div>
       )}
 
-      {redactando && (
-        <Redactar
-          key={JSON.stringify(redactando)}
-          buzones={buzones}
-          inicial={redactando}
-          puedeEnviar={puedeEscribir}
-          onCerrar={() => setRedactando(null)}
-          onEnviado={(data) => {
-            setBorradores(null);
-            setVersion((v) => v + 1); // the sent mail is already in Enviados
-            // Stay open while it offers to mark the customer's unanswered WhatsApp chats.
-            if (!data.whatsapp_sin_responder?.length) cierre.current = setTimeout(() => setRedactando(null), 1500);
-          }}
-        />
-      )}
-
-      {borradores && (
-        <ul className={styles.lista} aria-label="Borradores">
-          {borradores.map((b) => (
-            <li key={b.id}>
-              <button
-                type="button"
-                className={styles.fila}
-                onClick={() => setRedactando({ ...b, borrador_id: b.id })}
-              >
-                <span className={styles.filaArriba}>
-                  <FileText size={12} /> <span className={styles.remitente}>{(b.para || []).join(', ') || '(sin destinatario)'}</span>
-                  {b.origen === 'mcp' && <span className={styles.chip}>IA</span>}
-                </span>
-                <span className={styles.asunto}>{b.asunto || '(sin asunto)'}</span>
-              </button>
-            </li>
-          ))}
-          {borradores.length === 0 && <li className={styles.vacio}>No tenés borradores.</li>}
-        </ul>
-      )}
-
-      <div className={styles.cuerpo}>
-        <ul className={`${styles.lista} ${abierto ? styles.listaConLector : ''}`}>
-          {pagina.mensajes.map((m) => (
-            <li key={m.id}>
-              <button
-                type="button"
-                className={`${styles.fila} ${abierto?.id === m.id ? styles.filaActiva : ''} ${m.leido === false ? styles.noLeido : ''}`}
-                data-leido={m.leido === false ? 'false' : 'true'}
-                onClick={() => abrir(m.id)}
-              >
-                {m.leido === false && <span className={styles.srOnly}>No leído</span>}
-                <span className={styles.filaArriba}>
-                  {m.entrante ? <Inbox size={12} /> : <Send size={12} />}
-                  <span className={styles.remitente}>{remitente(m)}</span>
-                  <span className={styles.fecha}>{fecha(m.fecha)}</span>
-                </span>
-                <span className={styles.asunto}>
-                  {m.asunto || '(sin asunto)'}
-                  {m.tiene_adjuntos && <Paperclip size={12} />}
-                </span>
-                <span className={styles.extracto}>{m.extracto}</span>
-                {m.vinculo && (
-                  <span className={styles.chip}>
-                    <Link2 size={10} /> {etiquetaVinculo(m.vinculo)}
-                  </span>
-                )}
-              </button>
-            </li>
-          ))}
-          {pagina.mensajes.length === 0 && <li className={styles.vacio}>No hay mails.</li>}
-          {pagina.total > LIMITE && (
-            <li className={styles.paginas}>
-              <button type="button" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - LIMITE))}>
-                Anteriores
-              </button>
-              <span>
-                {offset + 1}–{Math.min(offset + LIMITE, pagina.total)} de {pagina.total}
-              </span>
-              <button type="button" disabled={offset + LIMITE >= pagina.total} onClick={() => setOffset(offset + LIMITE)}>
-                Siguientes
-              </button>
-            </li>
+      <div className={styles.columnas}>
+        <nav className={styles.carpetas} aria-label="Carpetas">
+          {CARPETAS.map((c) =>
+            carpeta(c.key, c.label, c.Icono, !borradores && filtros.carpeta === c.key, () => filtrar({ carpeta: c.key })),
           )}
-        </ul>
+          <div className={styles.separador} />
+          {carpeta('vinculo', 'Sin vincular', Unlink, Boolean(filtros.vinculo), () =>
+            filtrar({ vinculo: filtros.vinculo ? '' : 'sin_vincular' }),
+          )}
+          {carpeta('borradores', 'Borradores', FileText, Boolean(borradores), verBorradores)}
+        </nav>
 
-        {abierto && (
-          <article className={styles.lector}>
-            <button type="button" className={styles.volver} onClick={() => setAbierto(null)}>
-              <ArrowLeft size={14} /> Volver
-            </button>
-            <h2 className={styles.lectorAsunto}>{abierto.asunto || '(sin asunto)'}</h2>
-            <div className={styles.meta}>
-              <div>
-                De: {abierto.de_nombre ? `${abierto.de_nombre} <${abierto.de}>` : abierto.de}
-              </div>
-              <div>Para: {(abierto.para || []).join(', ')}</div>
-              {abierto.cc?.length > 0 && <div>CC: {abierto.cc.join(', ')}</div>}
-              <div>{fecha(abierto.fecha)}</div>
-            </div>
-            {puedeEscribir && (
-              <button
-                type="button"
-                className={styles.boton}
-                onClick={() =>
-                  setRedactando({
-                    buzon_id: abierto.buzon_id,
-                    para: abierto.contraparte ? [abierto.contraparte] : [],
-                    asunto: asuntoRespuesta(abierto.asunto),
-                    en_respuesta_a: abierto.id,
-                  })
-                }
-              >
-                <Reply size={14} /> Responder
-              </button>
-            )}
-            {abierto.vinculo ? (
-              <span className={styles.chip}>
-                <Link2 size={12} /> {etiquetaVinculo(abierto.vinculo)}
-              </span>
-            ) : (
-              <VincularMail mensaje={abierto} onVinculado={vinculado} />
-            )}
-            {original && abierto.html ? (
-              <div
-                data-testid="mail-html"
-                className={styles.html}
-                // Third-party HTML: DOMPurify allowlist, no scripts, styles or images.
-                dangerouslySetInnerHTML={{ __html: sanitizeHtml(abierto.html, { extraTags: TAGS_MAIL }) }}
-              />
-            ) : (
-              <pre className={styles.texto}>{abierto.texto_visible || abierto.texto || ''}</pre>
-            )}
-            {(abierto.html || abierto.texto !== abierto.texto_visible) && (
-              <button type="button" className={styles.boton} onClick={() => setOriginal(!original)}>
-                {original ? 'Ver solo el texto nuevo' : 'Ver original'}
-              </button>
-            )}
-            {abierto.adjuntos.length > 0 && (
-              <div className={styles.adjuntos}>
-                {abierto.adjuntos.map((a) => (
-                  <button key={a.indice} type="button" className={styles.boton} onClick={() => bajar(a)}>
-                    <Paperclip size={12} /> {a.nombre || `adjunto ${a.indice + 1}`}
-                  </button>
-                ))}
-              </div>
-            )}
-            {abierto.hilo.length > 1 && (
-              <div className={styles.hilo}>
-                <h3>Conversación</h3>
-                {abierto.hilo.map((h) => (
+        {borradores ? (
+          <ul className={styles.lista} aria-label="Borradores">
+            {borradores.map((b) => (
+              <li key={b.id}>
+                <button type="button" className={styles.fila} onClick={() => setRedactando({ ...b, borrador_id: b.id })}>
+                  <span className={styles.filaArriba}>
+                    <span className={styles.remitente}>{(b.para || []).join(', ') || '(sin destinatario)'}</span>
+                    {b.origen === 'mcp' && <span className={styles.origen}>IA</span>}
+                  </span>
+                  <span className={styles.asunto}>{b.asunto || '(sin asunto)'}</span>
+                </button>
+              </li>
+            ))}
+            {borradores.length === 0 && <li className={styles.vacio}>No tenés borradores</li>}
+          </ul>
+        ) : (
+          <ul className={styles.lista} aria-label="Mails">
+            {pagina.mensajes.map((m) => {
+              const noLeido = m.leido === false;
+              return (
+                <li key={m.id}>
                   <button
-                    key={h.id}
                     type="button"
-                    className={`${styles.hiloFila} ${h.id === abierto.id ? styles.filaActiva : ''}`}
-                    onClick={() => abrir(h.id)}
+                    className={`${styles.fila} ${abierto?.id === m.id ? styles.filaActiva : ''} ${noLeido ? styles.noLeido : ''}`}
+                    data-leido={noLeido ? 'false' : 'true'}
+                    onClick={() => abrir(m.id)}
                   >
-                    {h.entrante ? <Inbox size={12} /> : <Send size={12} />} <span>{h.asunto || '(sin asunto)'}</span>
-                    <span className={styles.fecha}>{fecha(h.fecha)}</span>
+                    {noLeido && <span className={styles.srOnly}>No leído</span>}
+                    <span className={styles.filaArriba}>
+                      <span className={styles.remitente}>{remitente(m)}</span>
+                      <span className={styles.fecha}>{fechaCorta(m.fecha)}</span>
+                    </span>
+                    <span className={styles.asunto}>
+                      {!m.entrante && <Send size={12} aria-label="Enviado" />}
+                      <span className={styles.asuntoTexto}>{m.asunto || '(sin asunto)'}</span>
+                      {m.tiene_adjuntos && <Paperclip size={12} aria-label="Con adjuntos" />}
+                    </span>
+                    <span className={styles.extracto}>{m.extracto}</span>
+                    {m.vinculo && (
+                      <span className={styles.filaCuenta}>
+                        <CuentaTag vinculo={m.vinculo} />
+                      </span>
+                    )}
                   </button>
-                ))}
-              </div>
+                </li>
+              );
+            })}
+            {pagina.mensajes.length === 0 && <li className={styles.vacio}>No hay mails</li>}
+            {pagina.total > LIMITE && (
+              <li className={styles.paginas}>
+                <span className={styles.paginasTexto}>
+                  {offset + 1}–{Math.min(offset + LIMITE, pagina.total)} de {pagina.total}
+                </span>
+                <button
+                  type="button"
+                  className={styles.paginaBoton}
+                  aria-label="Anteriores"
+                  disabled={offset === 0}
+                  onClick={() => setOffset(Math.max(0, offset - LIMITE))}
+                >
+                  <ChevronLeft size={16} />
+                </button>
+                <button
+                  type="button"
+                  className={styles.paginaBoton}
+                  aria-label="Siguientes"
+                  disabled={offset + LIMITE >= pagina.total}
+                  onClick={() => setOffset(offset + LIMITE)}
+                >
+                  <ChevronRight size={16} />
+                </button>
+              </li>
             )}
-          </article>
+          </ul>
+        )}
+
+        <section className={styles.panelLector} aria-label="Lector">
+          {abierto ? (
+            <MailLector
+              mensaje={abierto}
+              puedeResponder={puedeEscribir}
+              onResponder={responder}
+              onCerrar={() => setAbierto(null)}
+              onVinculado={vinculado}
+              onAbrir={abrir}
+              onBajar={bajar}
+            />
+          ) : (
+            <div className={styles.lectorVacio}>
+              <Inbox size={20} aria-hidden="true" />
+              <span>Elegí un mail para leerlo</span>
+            </div>
+          )}
+        </section>
+
+        {redactando && (
+          <div className={styles.dock}>
+            <Redactar
+              key={JSON.stringify(redactando)}
+              buzones={buzones}
+              inicial={redactando}
+              puedeEnviar={puedeEscribir}
+              titulo={redactando.en_respuesta_a ? 'Respuesta' : 'Nuevo mail'}
+              onCerrar={() => setRedactando(null)}
+              onEnviado={(data) => {
+                setBorradores(null);
+                setVersion((v) => v + 1); // the sent mail is already in Enviados
+                // Stay open while it offers to mark the customer's unanswered WhatsApp chats.
+                if (!data.whatsapp_sin_responder?.length) cierre.current = setTimeout(() => setRedactando(null), 1500);
+              }}
+            />
+          </div>
         )}
       </div>
     </div>
