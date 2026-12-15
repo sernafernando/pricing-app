@@ -108,3 +108,90 @@ def test_with_the_sales_cost_permission_a_sale_cost_edit_comes_whole(
 
     assert row["valores_anteriores"] == VENTA_ANTES
     assert row["valores_nuevos"] == VENTA_DESPUES
+
+
+# --- A sale cost edit hides what ITS screen hides: Ventas por fuera or Tienda Nube, by `venta.origen`. ---
+
+VER_GANANCIA_VENTA = "ventas_fuera.ver_ganancia"
+VER_MARKUP_VENTA = "ventas_fuera.ver_markup"
+VER_GANANCIA_TN = "ventas_tn.ver_ganancia"
+FIGURAS = {"costo_unitario": 1100, "costo_total": 2200, "ganancia": 300, "markup_porcentaje": 13.6}
+
+
+def _venta(db, admin_user, origen):
+    venta = {"origen": origen, "it_transaction": 99} if origen else {"it_transaction": 99}
+    fila = Auditoria(
+        item_id=ITEM,
+        usuario_id=admin_user.id,
+        tipo_accion=TipoAccion.VENTA_COSTO_EDITADO,
+        valores_anteriores={"venta": venta, **FIGURAS},
+        valores_nuevos={"venta": venta, **FIGURAS},
+        fecha=FECHA,
+    )
+    db.add(fila)
+    db.flush()
+    return fila, venta
+
+
+@pytest.mark.parametrize("origen", ["tn_metrica", "tn_override"])
+@pytest.mark.parametrize("endpoint", ENDPOINTS)
+def test_a_tienda_nube_sale_hides_cost_ganancia_and_markup_without_its_ganancia_permission(
+    client, auth_headers, rol_ventas, grant_permiso, db, admin_user, origen, endpoint
+):
+    # The Ventas por fuera permissions do not open a Tienda Nube sale: the TN web hides them with ver_ganancia only.
+    for codigo in (VER_COSTO_VENTA, VER_GANANCIA_VENTA, VER_MARKUP_VENTA, VER_COSTOS):
+        grant_permiso(rol_ventas, codigo)
+    fila, venta = _venta(db, admin_user, origen)
+
+    row = _row(ENDPOINTS[endpoint](client, auth_headers), fila)
+
+    assert row["valores_nuevos"] == {"venta": venta}
+
+
+@pytest.mark.parametrize("origen", ["tn_metrica", "tn_override"])
+@pytest.mark.parametrize("endpoint", ENDPOINTS)
+def test_a_tienda_nube_sale_comes_whole_with_its_ganancia_permission(
+    client, auth_headers, rol_ventas, grant_permiso, db, admin_user, origen, endpoint
+):
+    grant_permiso(rol_ventas, VER_GANANCIA_TN)
+    fila, venta = _venta(db, admin_user, origen)
+
+    row = _row(ENDPOINTS[endpoint](client, auth_headers), fila)
+
+    assert row["valores_nuevos"] == {"venta": venta, **FIGURAS}
+
+
+@pytest.mark.parametrize(
+    ("permiso", "visibles"),
+    [
+        (VER_COSTO_VENTA, {"costo_unitario", "costo_total"}),
+        (VER_GANANCIA_VENTA, {"ganancia"}),
+        (VER_MARKUP_VENTA, {"markup_porcentaje"}),
+    ],
+)
+@pytest.mark.parametrize("origen", ["metrica", "override"])
+@pytest.mark.parametrize("endpoint", ENDPOINTS)
+def test_a_ventas_por_fuera_sale_shows_each_figure_by_its_own_permission(
+    client, auth_headers, rol_ventas, grant_permiso, db, admin_user, permiso, visibles, origen, endpoint
+):
+    grant_permiso(rol_ventas, VER_GANANCIA_TN)  # the Tienda Nube permission does not open it
+    grant_permiso(rol_ventas, permiso)
+    fila, venta = _venta(db, admin_user, origen)
+
+    row = _row(ENDPOINTS[endpoint](client, auth_headers), fila)
+
+    assert row["valores_nuevos"] == {"venta": venta, **{k: v for k, v in FIGURAS.items() if k in visibles}}
+
+
+@pytest.mark.parametrize("origen", [None, "otro"])
+@pytest.mark.parametrize("endpoint", ENDPOINTS)
+def test_a_sale_of_unknown_origin_hides_every_figure_even_with_every_permission(
+    client, auth_headers, rol_ventas, grant_permiso, db, admin_user, origen, endpoint
+):
+    for codigo in (VER_COSTO_VENTA, VER_GANANCIA_VENTA, VER_MARKUP_VENTA, VER_GANANCIA_TN, VER_COSTOS):
+        grant_permiso(rol_ventas, codigo)
+    fila, venta = _venta(db, admin_user, origen)
+
+    row = _row(ENDPOINTS[endpoint](client, auth_headers), fila)
+
+    assert row["valores_nuevos"] == {"venta": venta}
