@@ -173,6 +173,9 @@ class OdooCliente(Base):
         UniqueConstraint("odoo_partner_id", name="odoo_clientes_odoo_partner_id_key"),
         CheckConstraint("pricing_cust_id > 0", name="ck_odoo_clientes_pricing_cust_id_positivo"),
         CheckConstraint("gbp_cust_id IS NULL OR gbp_cust_id > 0", name="ck_odoo_clientes_gbp_cust_id_positivo"),
+        CheckConstraint(
+            "odoo_partner_id IS NULL OR odoo_partner_id > 0", name="ck_odoo_clientes_odoo_partner_id_positivo"
+        ),
         # Postgres regex; SQLite (unit tests) has no `~`, and the validator below normalizes anyway.
         CheckConstraint("documento ~ '^[0-9]+$'", name="ck_odoo_clientes_documento_digitos").ddl_if(
             dialect="postgresql"

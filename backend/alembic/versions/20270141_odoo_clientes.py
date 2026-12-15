@@ -5,7 +5,7 @@
   number and it is stored as given. `odoo_clientes_pricing_cust_id_seq` is created here but left unused: the
   cutover, the day GBP is retired, restarts it after the highest known number and turns it on
   (`app.models.odoo_cliente.activar_numeracion_propia`).
-- `gbp_cust_id` / `odoo_partner_id`: unique, nullable, positive.
+- `gbp_cust_id` / `odoo_partner_id`: unique, nullable, positive (CHECKs).
 - `documento`: required, digits only, indexed, NOT unique (GBP has customers that share a document).
 - `odoo_estado` pendiente/creado + attempts, next try and last error: the pending-to-Odoo retry (S7). "creado"
   always has its `odoo_partner_id` (CHECK).
@@ -66,6 +66,9 @@ def upgrade() -> None:
         sa.UniqueConstraint("odoo_partner_id", name="odoo_clientes_odoo_partner_id_key"),
         sa.CheckConstraint("pricing_cust_id > 0", name="ck_odoo_clientes_pricing_cust_id_positivo"),
         sa.CheckConstraint("gbp_cust_id IS NULL OR gbp_cust_id > 0", name="ck_odoo_clientes_gbp_cust_id_positivo"),
+        sa.CheckConstraint(
+            "odoo_partner_id IS NULL OR odoo_partner_id > 0", name="ck_odoo_clientes_odoo_partner_id_positivo"
+        ),
         sa.CheckConstraint("documento ~ '^[0-9]+$'", name="ck_odoo_clientes_documento_digitos"),
         sa.CheckConstraint("documento_tipo IN ('DNI', 'CUIT', 'CUIL')", name="ck_odoo_clientes_documento_tipo"),
         sa.CheckConstraint("origen IN ('alta', 'backfill')", name="ck_odoo_clientes_origen"),

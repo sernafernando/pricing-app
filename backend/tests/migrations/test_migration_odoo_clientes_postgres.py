@@ -204,6 +204,8 @@ def test_only_known_document_kinds_and_origins_and_positive_ids() -> None:
         _refused(eng, _INSERT, _row(origen="gbp"))
         _refused(eng, _INSERT, _row(pid=0, gid=None))
         _refused(eng, _INSERT, _row(pid=5, gid=-4))
+        _refused(eng, _INSERT, _row(pid=6, gid=6, oid=0))
+        _refused(eng, _INSERT, _row(pid=7, gid=7, oid=-3))
         with eng.begin() as conn:
             for n, tipo in enumerate(("DNI", "CUIT", "CUIL"), start=1):
                 conn.execute(text(_INSERT), _row(pid=n, gid=n, tipo=tipo, origen="alta"))
