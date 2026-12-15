@@ -1,6 +1,6 @@
 {
     "name": "Pricing bridge links",
-    "summary": "Links Odoo tasks and calendar events to a Pricing customer and employee file",
+    "summary": "Links Odoo contacts, tasks and calendar events to a Pricing customer and employee file",
     "description": """
 Adds link fields to project tasks and calendar events so the Pricing app can list, per customer or per
 employee file, the tasks and events a person can see in Odoo, and create new ones already linked.
@@ -10,9 +10,12 @@ API only: no views. Odoo's own access rules still decide who sees each task or e
 On events the Pricing app creates it stores the organizer's choice of who may edit them in Pricing
 (pricing_edicion). Pricing enforces it; Odoo's own rules are not changed.
 
+Adds the Pricing customer number to contacts (pricing_cust_id, unique). Pricing creates each new customer with
+the same number there and in the native Internal Reference (ref).
+
 Ships the "Cumpleaños" event tag that the Pricing system user puts on the birthday events it keeps in sync.
 """,
-    "version": "18.0.1.2.0",
+    "version": "18.0.1.3.0",
     "category": "Hidden",
     "license": "LGPL-3",
     "author": "Grupo Gauss",

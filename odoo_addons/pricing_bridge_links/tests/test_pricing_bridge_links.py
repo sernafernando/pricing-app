@@ -5,6 +5,8 @@ from datetime import datetime, timedelta
 
 from odoo.tests import new_test_user, tagged
 from odoo.tests.common import TransactionCase
+from odoo.tools import mute_logger
+from psycopg2 import IntegrityError
 
 LINK_FIELDS = ("pricing_cust_id", "pricing_legajo_id", "pricing_ref")
 
@@ -188,3 +190,40 @@ class TestBirthdayTag(TransactionCase):
         self.assertIn(event, seen.search([("categ_ids", "in", [self.tag.id])]))
         self.assertNotIn(event, seen.search([("categ_ids", "not in", [self.tag.id])]))
         self.assertEqual(seen.browse(event.id).read(["name"])[0]["name"], "Cumpleaños: Demo Persona")
+
+
+@tagged("post_install", "-at_install", "pricing_bridge_links")
+class TestPartnerCustomerNumber(TransactionCase):
+    """Each new Pricing customer is an Odoo contact with the SAME number as in GBP, in pricing_cust_id and in the
+    native Internal Reference (cargador-clientes S7). Only pricing_cust_id is unique."""
+
+    def _partner(self, **values):
+        return self.env["res.partner"].create({"name": "Demo Cliente", **values})
+
+    def test_the_number_is_stored_read_and_searched_next_to_the_internal_reference(self):
+        partner = self._partner(pricing_cust_id=427001, ref="427001")
+        partner.invalidate_recordset()
+        self.assertEqual(
+            partner.read(["pricing_cust_id", "ref"])[0], {"id": partner.id, "pricing_cust_id": 427001, "ref": "427001"}
+        )
+        self.assertEqual(self.env["res.partner"].search([("pricing_cust_id", "=", 427001)]), partner)
+        self.assertEqual(self.env["res.partner"].search([("ref", "=", "427001")]), partner)
+
+    def test_two_contacts_never_share_a_pricing_customer_number(self):
+        self._partner(pricing_cust_id=427002)
+        with mute_logger("odoo.sql_db"), self.assertRaises(IntegrityError), self.cr.savepoint():
+            self._partner(pricing_cust_id=427002)
+
+    def test_many_contacts_have_no_pricing_customer_number(self):
+        self._partner()
+        self._partner()
+        self._partner(pricing_cust_id=0)
+        self._partner(pricing_cust_id=0)
+        self._partner(pricing_cust_id=False)
+
+    def test_the_number_is_indexed_and_not_copied(self):
+        field = self.env["res.partner"]._fields["pricing_cust_id"]
+        self.assertEqual(field.type, "integer")
+        self.assertTrue(field.index)
+        self.assertFalse(field.copy)
+        self.assertEqual(self._partner(pricing_cust_id=427003).copy().pricing_cust_id, 0)
