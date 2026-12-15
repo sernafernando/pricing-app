@@ -62,7 +62,8 @@ const DIA = {
   requerian_respuesta: 2,
   respondidas: 1,
   sin_responder: 1,
-  mediana_respuesta_min: 12.5,
+  mediana_respuesta_whatsapp_min: 12.5,
+  mediana_respuesta_mail_min: null,
 };
 
 let items;
@@ -118,7 +119,9 @@ describe('CrmMiDia', () => {
     const resumen = await screen.findByRole('region', { name: 'Resumen del día' });
     expect(within(resumen).getByText('Sin clasificar').nextSibling).toHaveTextContent('4');
     expect(within(resumen).getByText('Sin responder').nextSibling).toHaveTextContent('1');
-    expect(within(resumen).getByText('Mediana de respuesta').nextSibling).toHaveTextContent('12,5 min');
+    expect(within(resumen).getByText('Respuesta WhatsApp').nextSibling).toHaveTextContent('12,5 min');
+    expect(within(resumen).getByText('Respuesta mail').nextSibling).toHaveTextContent('—');
+    expect(within(resumen).queryByText('Mediana de respuesta')).not.toBeInTheDocument();
     expect(within(resumen).getByText('Contacto efectivo').nextSibling).toHaveTextContent('1');
   });
 

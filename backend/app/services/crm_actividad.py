@@ -6,7 +6,9 @@ seller's day lists (`crm_clasificaciones`): a class whose chat is now familiar o
 is now on another seller's extension, no longer counts for them. `conversaciones` the seller's WhatsApp conversations (one chat on one day) and
 `sin_clasificar` the answered calls and conversations still without a class plus the chats still unanswered (owner L5:
 an unanswered chat stays pending until answered or marked `no_correspondia`). Response time counts only the chats that
-required an answer: `requerian_respuesta`, `respondidas`, `sin_responder` and `mediana_respuesta_min`. `nuevos_clientes`
+required an answer: `requerian_respuesta`, `respondidas`, `sin_responder`, and the medians apart for WhatsApp and mail
+(`mediana_respuesta_whatsapp_min`, `mediana_respuesta_mail_min`, crm-mail-tiempo-respuesta S1; the team's per day in
+`equipo`). `nuevos_clientes`
 and `conversiones` count the customers whose first purchase is that day, for the seller on that invoice
 (`crm_nuevos_clientes`, owner L6). A fixed number of
 queries per listing, whatever the number of sellers: sellers, loaded rows, extensions, calls (with their classes),
@@ -297,7 +299,15 @@ class _Derivados:
         self.respondidas: Counter[tuple[int, date]] = Counter()
         self.por_mail: Counter[tuple[int, date]] = Counter()
         self.cerradas: Counter[tuple[int, date]] = Counter()
-        self.minutos: dict[tuple[int, date], list[int]] = {}
+        # Response time, WhatsApp and mail apart (crm-mail-tiempo-respuesta S1). A mail's time is only for the seller
+        # who sent the reply from Pricing (S2); the team's medians take every conversation once, and the mail replies
+        # sent elsewhere are its "sin asignar".
+        self.usuarios = set(usuario_ids)
+        self.minutos_whatsapp: dict[tuple[int, date], list[int]] = {}
+        self.minutos_mail: dict[tuple[int, date], list[int]] = {}
+        self.equipo_whatsapp: dict[date, list[int]] = {}
+        self.equipo_mail: dict[date, list[int]] = {}
+        self.equipo_mail_sin_asignar: dict[date, list[int]] = {}
         # Every chat with a message that day is an item: answered ones take a class, unanswered ones stay pending
         # until answered or marked `no_correspondia` (owner L5).
         for c in chats:
@@ -313,7 +323,8 @@ class _Derivados:
             self.por_mail[clave] += int(estado.por_mail)
             self.cerradas[clave] += int(estado.tipo == NO_CORRESPONDIA)
             if estado.minutos_respuesta is not None:
-                self.minutos.setdefault(clave, []).append(estado.minutos_respuesta)
+                self.minutos_whatsapp.setdefault(clave, []).append(estado.minutos_respuesta)
+                self.equipo_whatsapp.setdefault(c.fecha, []).append(estado.minutos_respuesta)
         # A customer's mail thread requires an answer like a chat; it takes no class (never "sin clasificar"), only
         # the shared close "Listo" (owner 14/12).
         for c in hilos:
@@ -322,8 +333,16 @@ class _Derivados:
             self.requerian[clave] += int(estado.requiere_respuesta)
             self.respondidas[clave] += int(estado.respondida)
             self.cerradas[clave] += int(estado.tipo == NO_CORRESPONDIA)
-            if estado.minutos_respuesta is not None:
-                self.minutos.setdefault(clave, []).append(estado.minutos_respuesta)
+        cronometradas: set[int] = set()
+        for c in hilos:  # listed once per seller of the mailbox: timed once
+            if c.minutos_respuesta is None or c.mail_id in cronometradas:
+                continue
+            cronometradas.add(c.mail_id)
+            self.equipo_mail.setdefault(c.fecha, []).append(c.minutos_respuesta)
+            if c.respondio_usuario_id is None:
+                self.equipo_mail_sin_asignar.setdefault(c.fecha, []).append(c.minutos_respuesta)
+            elif c.respondio_usuario_id in self.usuarios:
+                self.minutos_mail.setdefault((c.respondio_usuario_id, c.fecha), []).append(c.minutos_respuesta)
 
     def completar(self, usuario_id: int, dia: dict[str, Any]) -> dict[str, Any]:
         """The day with its classified counters and `sin_clasificar`, counted over the items its list shows;
@@ -353,12 +372,31 @@ class _Derivados:
         dia["respondidas_mail"] = self.por_mail[clave]
         dia["cerradas_sin_respuesta"] = self.cerradas[clave]
         dia["sin_responder"] = self.requerian[clave] - self.respondidas[clave] - self.por_mail[clave]
-        minutos = self.minutos.get(clave)
-        dia["mediana_respuesta_min"] = round(median(minutos), 1) if minutos else None
+        dia["mediana_respuesta_whatsapp_min"] = _mediana(self.minutos_whatsapp.get(clave))
+        dia["mediana_respuesta_mail_min"] = _mediana(self.minutos_mail.get(clave))
         # Owner L6: first purchases that day on the seller's invoices, and those that converted a live prospecto.
         dia["nuevos_clientes"] = self.nuevos[clave]
         dia["conversiones"] = self.conversiones_clientes[clave]
         return dia
+
+    def equipo(self) -> list[dict[str, Any]]:
+        """The whole team's response time per day (S1), with the mail replies sent outside Pricing apart (S2): only
+        the days that have one."""
+        dias = sorted({*self.equipo_whatsapp, *self.equipo_mail})
+        return [
+            {
+                "fecha": fecha,
+                "mediana_respuesta_whatsapp_min": _mediana(self.equipo_whatsapp.get(fecha)),
+                "mediana_respuesta_mail_min": _mediana(self.equipo_mail.get(fecha)),
+                "mail_respondidos_sin_asignar": len(self.equipo_mail_sin_asignar.get(fecha, [])),
+                "mediana_respuesta_mail_sin_asignar_min": _mediana(self.equipo_mail_sin_asignar.get(fecha)),
+            }
+            for fecha in dias
+        ]
+
+
+def _mediana(minutos: list[int] | None) -> float | None:
+    return round(median(minutos), 1) if minutos else None
 
 
 def _propio(db: Session, usuario_id: int, dia: dict[str, Any]) -> dict[str, Any]:
@@ -445,6 +483,7 @@ def listar(db: Session, desde: date, hasta: date, usuario_id: int | None) -> dic
         "hasta": hasta,
         # The whole team's view only: one seller's view never shows the group's calls.
         "sin_atribuir": sin_atribuir(db, desde, hasta) if usuario_id is None else [],
+        "equipo": derivados.equipo() if usuario_id is None else [],
         "vendedores": [
             {
                 "usuario_id": v.id,

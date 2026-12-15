@@ -28,7 +28,8 @@ const DIA = vi.hoisted(() => ({
   requerian_respuesta: 3,
   respondidas: 2,
   sin_responder: 1,
-  mediana_respuesta_min: 14.5,
+  mediana_respuesta_whatsapp_min: 14.5,
+  mediana_respuesta_mail_min: 95,
 }));
 const base = { atendida: true, clasificable: true, pendiente: false, tipo: null };
 const ITEMS = vi.hoisted(() => ({ editable: true, items: [] }));
