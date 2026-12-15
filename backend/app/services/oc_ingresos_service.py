@@ -24,6 +24,7 @@ from sqlalchemy.orm import Session
 from app.core.logging import get_logger
 from app.models.pedido_compra import PedidoCompra
 from app.models.pedido_compra_oc import triples_for_pedido
+from app.models.pedido_compra_sobrante import PedidoCompraSobrante
 from app.schemas.oc_ingreso import (
     OCCandidataResponse,
     OrdenCompraDetalleResponse,
@@ -183,6 +184,12 @@ def get_orden_compra_detalle(
         """
     )
     rows = session.execute(stmt, params).all()
+    sobrantes = {
+        (int(f.oc_comp_id), int(f.oc_bra_id), int(f.oc_poh_id), int(f.pod_id)): f
+        for f in session.query(PedidoCompraSobrante).filter(
+            PedidoCompraSobrante.oc_poh_id.in_(sorted({int(p) for _, _, p in triples}))
+        )
+    }
 
     lines: List[OrdenCompraLineaResponse] = []
     for row in rows:
@@ -204,6 +211,7 @@ def get_orden_compra_detalle(
         # (recepcion_service.computar_saldos) keeps the physical saldo instead,
         # because it gates over-receipt and recalcular_estado.
         saldo_pendiente = Decimal("0") if pod_isprocessed else (pod_qty - pod_confirmedqty)
+        sobrante = sobrantes.get((oc_comp_id, oc_bra_id, oc_poh_id, pod_id))
         lines.append(
             OrdenCompraLineaResponse(
                 pod_id=pod_id,
@@ -217,6 +225,8 @@ def get_orden_compra_detalle(
                 saldo_pendiente=saldo_pendiente,
                 pod_price=pod_price,
                 pod_isprocessed=pod_isprocessed,
+                sobrante=Decimal(str(sobrante.cantidad)) if sobrante is not None else Decimal("0"),
+                sobrante_id=int(sobrante.id) if sobrante is not None else None,
                 oc_comp_id=oc_comp_id,
                 oc_bra_id=oc_bra_id,
                 oc_poh_id=oc_poh_id,

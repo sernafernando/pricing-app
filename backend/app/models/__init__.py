@@ -300,6 +300,7 @@ from app.models.purchase_order_detail import PurchaseOrderDetail
 # Compras — Recepción de mercadería por depósito (Slice A)
 from app.models.pedido_compra_ingresos import PedidoCompraIngreso
 from app.models.pedido_compra_arribo_progreso import PedidoCompraArriboProgreso
+from app.models.pedido_compra_sobrante import PedidoCompraSobrante
 from app.models.pedido_compra_linea_facturada import PedidoCompraLineaFacturada
 from app.models.pedido_compra_linea_facturada_ct import PedidoCompraLineaFacturadaCt
 
@@ -548,6 +549,7 @@ __all__ = [
     # Compras — Recepción de mercadería por depósito
     "PedidoCompraIngreso",
     "PedidoCompraArriboProgreso",
+    "PedidoCompraSobrante",
     "PedidoCompraLineaFacturada",
     "PedidoCompraLineaFacturadaCt",
     # Tesorería — Módulo de Cheques
