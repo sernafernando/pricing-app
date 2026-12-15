@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Mail, Pencil, Plug, Plus, Save, Users, X } from 'lucide-react';
+import { Pencil, Plug, Plus, Save, Users, X } from 'lucide-react';
 import api from '../services/api';
 import styles from './PanelMailBuzones.module.css';
 import { errorApi } from './mail/errorApi';
@@ -56,6 +56,7 @@ export default function PanelMailBuzones() {
 
   const nombreUsuario = (id) => usuarios.find((u) => u.id === id)?.nombre ?? `#${id}`;
   const nombreRol = (id) => roles.find((r) => r.id === id)?.nombre ?? `#${id}`;
+  const direccionDe = (id) => buzones.find((b) => b.id === id)?.direccion ?? '';
   const reemplazar = (data) =>
     setBuzones((lista) =>
       lista.some((b) => b.id === data.id) ? lista.map((b) => (b.id === data.id ? data : b)) : [...lista, data],
@@ -139,9 +140,10 @@ export default function PanelMailBuzones() {
   return (
     <div className={styles.container}>
       <div className={styles.encabezado}>
-        <h2 className={styles.titulo}>
-          <Mail size={18} /> Buzones de mail
-        </h2>
+        <div>
+          <h2 className={styles.titulo}>Buzones de mail</h2>
+          <p className={styles.secundario}>Las casillas de la empresa y quién ve cada una</p>
+        </div>
         <button
           type="button"
           className={styles.botonPrimario}
@@ -213,7 +215,7 @@ export default function PanelMailBuzones() {
           {form.id && (
             <p className={styles.ayuda}>Si cambiás servidor, puerto o usuario, volvé a cargar la contraseña.</p>
           )}
-          <div className={styles.acciones}>
+          <div className={styles.accionesForm}>
             <button type="submit" className={styles.botonPrimario} disabled={ocupado}>
               <Save size={14} /> Guardar
             </button>
@@ -222,46 +224,6 @@ export default function PanelMailBuzones() {
             </button>
           </div>
         </form>
-      )}
-
-      {asignando && (
-        <div className={styles.formulario}>
-          <p className={styles.ayuda}>Quién ve este buzón (por usuario o por rol):</p>
-          <div className={styles.opciones}>
-            {usuarios.map((u) => (
-              <label key={`u${u.id}`} className={styles.check}>
-                <input
-                  type="checkbox"
-                  aria-label={u.nombre}
-                  checked={asignando.usuario_ids.includes(u.id)}
-                  onChange={() => setAsignando({ ...asignando, usuario_ids: alternar(asignando.usuario_ids, u.id) })}
-                />
-                {u.nombre}
-              </label>
-            ))}
-          </div>
-          <div className={styles.opciones}>
-            {roles.map((r) => (
-              <label key={`r${r.id}`} className={styles.check}>
-                <input
-                  type="checkbox"
-                  aria-label={`Rol ${r.nombre}`}
-                  checked={asignando.rol_ids.includes(r.id)}
-                  onChange={() => setAsignando({ ...asignando, rol_ids: alternar(asignando.rol_ids, r.id) })}
-                />
-                Rol {r.nombre}
-              </label>
-            ))}
-          </div>
-          <div className={styles.acciones}>
-            <button type="button" className={styles.botonPrimario} disabled={ocupado} onClick={guardarAsignaciones}>
-              <Save size={14} /> Guardar asignaciones
-            </button>
-            <button type="button" className={styles.boton} onClick={() => setAsignando(null)}>
-              <X size={14} /> Cancelar
-            </button>
-          </div>
-        </div>
       )}
 
       <table className={styles.tabla}>
@@ -275,69 +237,132 @@ export default function PanelMailBuzones() {
         </thead>
         <tbody>
           {buzones.map((b) => (
-            <tr key={b.id}>
+            <tr key={b.id} className={asignando?.id === b.id ? styles.filaActiva : undefined}>
               <td>
-                <strong>{b.direccion}</strong>
+                <div className={styles.direccion}>{b.direccion}</div>
                 <div className={styles.secundario}>{b.nombre}</div>
               </td>
               <td>
-                <div>{b.activo ? 'Activo' : 'Inactivo'}</div>
+                <div className={styles.estado}>
+                  <span
+                    className={`${styles.punto} ${b.ultimo_error ? styles.puntoError : b.activo ? styles.puntoOk : ''}`}
+                    aria-hidden="true"
+                  />
+                  {b.activo ? 'Activo' : 'Inactivo'}
+                </div>
                 <div className={styles.secundario}>{b.tiene_password ? 'Contraseña cargada' : 'Sin contraseña'}</div>
                 {b.ultimo_error && <div className={styles.errorTexto}>{b.ultimo_error}</div>}
               </td>
               <td>
-                {b.usuario_ids.map((id) => (
-                  <span key={`u${id}`} className={styles.chip}>
-                    {nombreUsuario(id)}
-                  </span>
-                ))}
-                {b.rol_ids.map((id) => (
-                  <span key={`r${id}`} className={styles.chip}>
-                    Rol {nombreRol(id)}
-                  </span>
-                ))}
+                <div className={styles.personas}>
+                  {b.usuario_ids.map((id) => (
+                    <span key={`u${id}`} className={styles.persona}>
+                      {nombreUsuario(id)}
+                    </span>
+                  ))}
+                  {b.rol_ids.map((id) => (
+                    <span key={`r${id}`} className={`${styles.persona} ${styles.rol}`}>
+                      Rol {nombreRol(id)}
+                    </span>
+                  ))}
+                  {b.usuario_ids.length + b.rol_ids.length === 0 && <span className={styles.secundario}>Nadie</span>}
+                </div>
               </td>
-              <td className={styles.botones}>
-                <button
-                  type="button"
-                  className={styles.boton}
-                  aria-label={`Editar ${b.direccion}`}
-                  onClick={() => editar(b)}
-                >
-                  <Pencil size={14} />
-                </button>
-                <button
-                  type="button"
-                  className={styles.boton}
-                  aria-label={`Probar ${b.direccion}`}
-                  disabled={ocupado}
-                  onClick={() => probar(b)}
-                >
-                  <Plug size={14} />
-                </button>
-                <button
-                  type="button"
-                  className={styles.boton}
-                  aria-label={`Asignar ${b.direccion}`}
-                  onClick={() => {
-                    setForm(null);
-                    setAsignando({ id: b.id, usuario_ids: [...b.usuario_ids], rol_ids: [...b.rol_ids] });
-                  }}
-                >
-                  <Users size={14} />
-                </button>
+              {/* The cell stays a table cell; the flex lives on the inner div (a flex td broke the row borders). */}
+              <td className={styles.acciones}>
+                <div className={styles.botones}>
+                  <button
+                    type="button"
+                    className={styles.botonIcono}
+                    aria-label={`Editar ${b.direccion}`}
+                    title="Editar"
+                    onClick={() => editar(b)}
+                  >
+                    <Pencil size={14} />
+                  </button>
+                  <button
+                    type="button"
+                    className={styles.botonIcono}
+                    aria-label={`Probar ${b.direccion}`}
+                    title="Probar la conexión"
+                    disabled={ocupado}
+                    onClick={() => probar(b)}
+                  >
+                    <Plug size={14} />
+                  </button>
+                  <button
+                    type="button"
+                    className={styles.botonIcono}
+                    aria-label={`Asignar ${b.direccion}`}
+                    title="Quién lo ve"
+                    onClick={() => {
+                      setForm(null);
+                      setAsignando({ id: b.id, usuario_ids: [...b.usuario_ids], rol_ids: [...b.rol_ids] });
+                    }}
+                  >
+                    <Users size={14} />
+                  </button>
+                </div>
               </td>
             </tr>
           ))}
           {buzones.length === 0 && (
             <tr>
               <td colSpan={4} className={styles.secundario}>
-                Todavía no hay buzones cargados.
+                Todavía no hay buzones cargados
               </td>
             </tr>
           )}
         </tbody>
       </table>
+
+      {asignando && (
+        <aside className={styles.panel} aria-label={`Quién ve ${direccionDe(asignando.id)}`}>
+          <header className={styles.panelCabecera}>
+            <div>
+              <h3 className={styles.panelTitulo}>Quién ve {direccionDe(asignando.id)}</h3>
+              <p className={styles.secundario}>Por usuario o por rol</p>
+            </div>
+            <button type="button" className={styles.botonIconoFantasma} aria-label="Cerrar" onClick={() => setAsignando(null)}>
+              <X size={16} />
+            </button>
+          </header>
+          <div className={styles.panelCuerpo}>
+            <p className={styles.grupo}>Usuarios</p>
+            {usuarios.map((u) => (
+              <label key={`u${u.id}`} className={styles.check}>
+                <input
+                  type="checkbox"
+                  aria-label={u.nombre}
+                  checked={asignando.usuario_ids.includes(u.id)}
+                  onChange={() => setAsignando({ ...asignando, usuario_ids: alternar(asignando.usuario_ids, u.id) })}
+                />
+                {u.nombre}
+              </label>
+            ))}
+            <p className={styles.grupo}>Roles</p>
+            {roles.map((r) => (
+              <label key={`r${r.id}`} className={styles.check}>
+                <input
+                  type="checkbox"
+                  aria-label={`Rol ${r.nombre}`}
+                  checked={asignando.rol_ids.includes(r.id)}
+                  onChange={() => setAsignando({ ...asignando, rol_ids: alternar(asignando.rol_ids, r.id) })}
+                />
+                {r.nombre}
+              </label>
+            ))}
+          </div>
+          <footer className={styles.panelPie}>
+            <button type="button" className={styles.botonPrimario} disabled={ocupado} onClick={guardarAsignaciones}>
+              <Save size={14} /> Guardar asignaciones
+            </button>
+            <button type="button" className={styles.botonFantasma} onClick={() => setAsignando(null)}>
+              Cancelar
+            </button>
+          </footer>
+        </aside>
+      )}
     </div>
   );
 }
