@@ -265,3 +265,27 @@
   color: var(--text-secondary);
   font-size: 0.8rem;
 }
+
+/* Unread mail: the weight carries it until the redesign (vpfdiseno, S2). */
+.noLeido .remitente,
+.noLeido .asunto {
+  font-weight: 700;
+}
+
+.noLeidos {
+  font-size: var(--font-sm, 0.85rem);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
