@@ -63,7 +63,7 @@ TABLES = [
 ]
 PK = {"comp_id": 1, "bra_id": 45, "poh_id": 500}
 HEADER = {**PK, "supp_id": 99, "poh_total": 1500, "poh_cd": "2026-03-10T12:00:00"}
-USER = SimpleNamespace(id=1)
+USER = SimpleNamespace(id=1, es_superadmin=True)  # passes the controlled-pedido permission
 
 
 @pytest.fixture(scope="module")
@@ -336,3 +336,30 @@ def test_two_identical_refreshes_with_a_long_gbp_price_change_nothing_and_audit_
     with sessionmaker(bind=pg)() as db:
         assert db.query(CompraEvento).filter_by(tipo="oc_actualizada_desde_gbp").count() == 1
         assert db.query(PurchaseOrderDetail).filter_by(**PK, pod_id=1).one().pod_price == Decimal("10.123457")
+
+
+def test_a_pedido_controlled_while_gbp_answers_needs_the_permission_checked_under_the_lock(pg: Engine) -> None:
+    """The permission is decided on the state read under the pedido lock, not on the one read before talking to GBP."""
+    pedido_id = _sembrar(pg, {1: "5"})  # recibido: refreshable without the permission
+
+    def _fetch(params: dict[str, Any]) -> list[dict[str, Any]]:
+        if params.get("strScriptLabel") == "scriptPurchaseOrderHeader":
+            return [HEADER]
+        with sessionmaker(bind=pg)() as deposito:  # Depósito finishes the control meanwhile
+            deposito.query(PedidoCompra).filter_by(id=pedido_id).update({"estado": "controlado"})
+            deposito.commit()
+        return [_gbp(1, 9)]
+
+    with sessionmaker(bind=pg)() as refresh:
+        with (
+            patch.object(oc_mirror_sync_service, "_fetch_gbp", side_effect=_fetch),
+            patch("app.services.permisos_service.PermisosService.tiene_permiso", return_value=False),
+        ):
+            with pytest.raises(HTTPException) as exc:
+                oc_mirror_sync_service.sync_ocs_for_pedido(refresh, pedido_id=pedido_id, usuario=USER)
+        refresh.rollback()
+
+    assert exc.value.status_code == 403
+    assert _qty(pg, 1) == Decimal("5")
+    with sessionmaker(bind=pg)() as db:
+        assert db.query(CompraEvento).count() == 0

@@ -30,7 +30,6 @@ from app.models.pedido_compra import PedidoCompra
 from app.models.pedido_compra_arribo_progreso import PedidoCompraArriboProgreso
 from app.models.pedido_compra_ingresos import PedidoCompraIngreso
 from app.models.pedido_compra_oc import triples_for_pedido
-from app.services.oc_recibido import sobrantes_por_pod
 from app.models.usuario import Usuario
 from app.schemas.recepcion import (
     ArriboProgresoCreadoResponse,
@@ -53,6 +52,7 @@ from app.schemas.recepcion import (
     SaldoPostIngreso,
     SaldosResponse,
 )
+from app.services.oc_recibido import sobrantes_por_pod
 
 logger = get_logger("services.recepcion_service")
 

@@ -442,13 +442,8 @@ def sync_ocs_for_pedido(
     pedido = db.get(PedidoCompra, pedido_id)
     if pedido is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Pedido no encontrado")
-    if pedido.estado in ESTADOS_CONTROLADOS and not PermisosService(db).tiene_permiso(
-        usuario, PERMISO_ACTUALIZAR_OC_CONTROLADA
-    ):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="El pedido ya fue controlado: actualizar su OC requiere el permiso 'Actualizar OC controlada'.",
-        )
+    # Early answer for the common case; the check that decides runs again under the pedido lock below.
+    _exigir_permiso_si_controlado(db, pedido, usuario)
 
     triples = triples_for_pedido(db, pedido)
     if not triples:
@@ -481,6 +476,9 @@ def sync_ocs_for_pedido(
             status_code=status.HTTP_409_CONFLICT,
             detail="El pedido está siendo recibido en Depósito. Reintentá en unos segundos.",
         ) from exc
+    # Under the lock: the state a receipt may have changed while GBP answered decides the permission and the reopen.
+    db.refresh(pedido)
+    _exigir_permiso_si_controlado(db, pedido, usuario)
     results = [
         _aplicar_oc(db, oc_comp_id=c, oc_bra_id=b, oc_poh_id=p, headers=headers, details=details, usuario_id=usuario.id)
         for (c, b, p), (headers, details) in leidas
@@ -510,11 +508,25 @@ def sync_ocs_for_pedido(
     return results
 
 
+def _exigir_permiso_si_controlado(db: Session, pedido: PedidoCompra, usuario: Usuario) -> None:
+    """403 on a controlled pedido for a user without ``administracion.actualizar_oc_controlada``."""
+    if pedido.estado in ESTADOS_CONTROLADOS and not PermisosService(db).tiene_permiso(
+        usuario, PERMISO_ACTUALIZAR_OC_CONTROLADA
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="El pedido ya fue controlado: actualizar su OC requiere el permiso 'Actualizar OC controlada'.",
+        )
+
+
 def _reabrir_si_sumo_unidades(
     db: Session, pedido: PedidoCompra, results: list[dict[str, Any]]
 ) -> dict[str, str] | None:
     """A ``controlado`` pedido whose OC gained units goes back to receiving, so Depósito receives the extra units
-    through the normal flow. Same transition rule as a receipt (``recalcular_estado``); nothing else is touched."""
+    through the normal flow. Same transition rule as a receipt (``recalcular_estado``); nothing else is touched.
+
+    Only reopens: a ``con_faltantes`` pedido whose lowered lines leave nothing pending is NOT closed here (the owner
+    asked to add units, never to change the control); Depósito closes it as today."""
     if pedido.estado != "controlado":
         return None
     if not any(c["accion"] in ("cantidad_subida", "agregada") for r in results for c in r["cambios"]):
