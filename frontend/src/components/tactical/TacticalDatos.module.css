@@ -96,6 +96,22 @@
   margin: 0;
 }
 
+.ctlFalta,
+.ctlFalta:hover,
+.ctlFalta:focus {
+  border-color: var(--tone-danger-border);
+  background: var(--tone-danger-bg);
+  box-shadow: 0 0 0 3px var(--tone-danger-bg);
+}
+
+.fieldFalta .checks,
+.fieldFalta .chips {
+  padding: 4px;
+  border: 1px solid var(--tone-danger-border);
+  border-radius: var(--radius-md);
+  background: var(--tone-danger-bg);
+}
+
 textarea.ctl {
   height: auto;
   min-height: 64px;
