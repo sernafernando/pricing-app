@@ -176,7 +176,11 @@ def test_a_classified_chat_marked_familiar_leaves_the_counters_and_keeps_its_cla
 
     despues = actividad.leer_dia(db, ANA, DIA)
     assert (despues["conversaciones"], despues["cotizaciones"], despues["sin_clasificar"]) == (0, 0, 0)
-    assert (despues["requerian_respuesta"], despues["respondidas"], despues["mediana_respuesta_min"]) == (0, 0, None)
+    assert (despues["requerian_respuesta"], despues["respondidas"], despues["mediana_respuesta_whatsapp_min"]) == (
+        0,
+        0,
+        None,
+    )
     assert clasificaciones.items(db, ANA, DIA)["items"] == []
     (fila,) = db.query(CrmClasificacion.whatsapp_chat_id, CrmClasificacion.tipo).all()
     assert tuple(fila) == (chat.id, "cotizacion")

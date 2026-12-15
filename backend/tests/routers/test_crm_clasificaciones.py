@@ -424,7 +424,7 @@ class TestSinResponder:
         assert db.query(CrmClasificacion).count() == 0
         dia = client.get(DIA.format("2026-12-08"), headers=auth_headers).json()
         assert (dia["sin_clasificar"], dia["sin_responder"], dia["requerian_respuesta"]) == (1, 1, 1)
-        assert (dia["respondidas"], dia["mediana_respuesta_min"]) == (0, None)
+        assert (dia["respondidas"], dia["mediana_respuesta_whatsapp_min"]) == (0, None)
 
     def test_no_correspondia_takes_it_out_of_pending_and_response_time_until_cleared(
         self, client, db, auth_headers, active_user, cargar, chats
@@ -551,7 +551,7 @@ class TestSinResponder:
         )
         dia = client.get(DIA.format("2026-12-08"), headers=auth_headers).json()
         assert (dia["requerian_respuesta"], dia["respondidas"], dia["sin_clasificar"]) == (1, 1, 1)
-        assert dia["mediana_respuesta_min"] == 10
+        assert dia["mediana_respuesta_whatsapp_min"] == 10
 
     def test_response_time_is_the_median_over_chats_that_required_an_answer(
         self, client, db, auth_headers, active_user, admin_user, cargar, equipo, chats
@@ -573,7 +573,7 @@ class TestSinResponder:
             2,
             1,
         )
-        assert dia["mediana_respuesta_min"] == 22.5
+        assert dia["mediana_respuesta_whatsapp_min"] == 22.5
         assert dia["sin_clasificar"] == 4  # two answered + the seller's own, unclassified, and the unanswered one
 
 

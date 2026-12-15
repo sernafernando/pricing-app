@@ -47,7 +47,8 @@ DERIVADOS = {
     "respondidas_mail": 0,
     "cerradas_sin_respuesta": 0,
     "sin_responder": 0,
-    "mediana_respuesta_min": None,
+    "mediana_respuesta_whatsapp_min": None,
+    "mediana_respuesta_mail_min": None,
     "nuevos_clientes": 0,
     "conversiones": 0,
 }

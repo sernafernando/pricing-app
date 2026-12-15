@@ -50,7 +50,11 @@ class Conversacion:
     primer_entrante: Optional[datetime] = None  # Buenos Aires time
     primera_respuesta: Optional[datetime] = None  # Buenos Aires time
     origen: str = "whatsapp"  # or "mail": a thread of the seller's mailbox (mail-imap E6)
-    mail_id: Optional[int] = None  # a mail thread's first received mail of the day
+    mail_id: Optional[int] = None  # a mail conversation's first received mail (crm-mail-tiempo-respuesta S4)
+    # Mail only: who sent the reply from Pricing (`mail_envios`), None when it went out elsewhere (S2); and whether the
+    # reply was matched without References/In-Reply-To, by subject and address (S3), so it can be audited.
+    respondio_usuario_id: Optional[int] = None
+    respuesta_fallback: bool = False
 
     @property
     def minutos_respuesta(self) -> Optional[int]:
