@@ -752,6 +752,8 @@ function AccordionBodyConOc({ pedido, onRefreshList }) {
   // Controlados: exhibit all ERP lines (incl. saldo 0). Recibido/faltantes keep the hide.
   const isControlado = pedido.estado === 'controlado';
   const lineasVisibles = isControlado ? lineasErp : lineas;
+  // Owner 15/12: units received above a quantity GBP lowered. Shown read-only: Depósito cannot delete them.
+  const lineasConSobrante = lineasErp.filter((l) => Number(l.sobrante || 0) > 0);
 
   // ── Per-line input validation ──
   const hasInputError = (podId) => {
@@ -861,6 +863,16 @@ function AccordionBodyConOc({ pedido, onRefreshList }) {
       {submitSuccess && (
         <div className={styles.inlineSuccess} role="status">
           <CheckCircle2 size={14} /> {submitSuccess}
+        </div>
+      )}
+
+      {lineasConSobrante.length > 0 && (
+        <div className={styles.sobrantesAviso} role="note" aria-label="Sobrantes">
+          <strong>Sobrantes</strong> (unidades recibidas por encima de lo que pide la OC actual):{' '}
+          {lineasConSobrante
+            .map((l) => `${l.item_nombre || `Ítem #${l.item_id}`}: ${formatUnidades(l.sobrante)} u.`)
+            .join(' · ')}
+          . Solo Compras puede corregirlos.
         </div>
       )}
 
@@ -1453,7 +1465,7 @@ function PedidoAccordion({ pedido, onRefreshList, onCopyOutcome, defaultOpen = f
               className={styles.btnSecondary}
               onClick={handleRevertirControl}
               disabled={undoing}
-              title={`Vuelve el pedido a ${arriboVocab(Boolean(pedido.requiere_envio)).estadoCerrado.toLowerCase()} y borra las tandas de control`}
+              title={`Vuelve el pedido a ${arriboVocab(Boolean(pedido.requiere_envio)).estadoCerrado.toLowerCase()} y borra las tandas de control (habilita Actualizar OC)`}
               aria-label={`Revertir control del pedido #${pedido.numero}`}
             >
               {undoing ? <Loader2 size={12} className={styles.spin} /> : <Undo2 size={12} aria-hidden="true" />}
