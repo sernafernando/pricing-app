@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useState } from 'react';
-import { Printer, RefreshCw, ChevronDown, ChevronRight, Truck } from 'lucide-react';
+import { ChevronDown, ChevronRight, History, Printer, RefreshCw, RotateCcw, Truck } from 'lucide-react';
 import api from '../services/api';
 import { descargarZpl, guardarImpresora, impresoraGuardada, listarImpresoras, printZpl } from '../services/zebraPrint';
 import { usePermisos } from '../contexts/PermisosContext';
@@ -8,6 +8,7 @@ import ModalTesla from './ModalTesla';
 import PresetMenu from './publicacionesMl/presets/PresetMenu';
 import usePresets from './publicacionesMl/presets/usePresets';
 import ZebraGuiaModal from './zebra/ZebraGuiaModal';
+import HistorialImpresiones from './etiquetasMl/HistorialImpresiones';
 import styles from './TabEtiquetasML.module.css';
 import {
   DOMICILIOS,
@@ -86,6 +87,33 @@ const MENSAJE_PENDIENTE = {
 
 // A batch print with shipments picked one by one would print more than the operator picked (S1).
 const MOTIVO_LOTE = 'Hay envíos elegidos uno por uno: imprimí la selección o destildalos';
+// "Todos" is for looking, not for printing: every print goes out for one tipo de envío (etiquetas-preset-log S4).
+const MOTIVO_TIPO = 'Elegí Flex, Turbo o Colecta para imprimir';
+// A printed label prints again only through Reimprimir (S2): batches, products and selections leave it out.
+const MOTIVO_IMPRESOS = 'Ya están todas impresas: para volver a imprimir una usá Reimprimir';
+const MOTIVO_YA_IMPRESA = 'Ya impresa: para volver a imprimirla usá Reimprimir';
+
+/** The list request's params, the same ones a print records as its filters (S3). */
+function paramsLista({ tipo, tamano, domicilio, zona, incluirImpresos, precioMin, precioMax }) {
+  const params = { incluir_impresos: incluirImpresos };
+  if (tipo) params.tipo = tipo;
+  if (tamano) params.tamano = tamano;
+  if (domicilio) params.domicilio = domicilio;
+  if (zona) params.zona = zona;
+  // Only a valid amount (>= 0) reaches the API: anything else is the same as no limit.
+  if (esPrecio(precioMin)) params.precio_min = precioMin;
+  if (esPrecio(precioMax)) params.precio_max = precioMax;
+  return params;
+}
+
+// "2026-12-15" -> "15/12/2026"; null (or anything else) -> null.
+const fechaOriginal = (valor) => {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(valor ?? '');
+  return m ? `${m[3]}/${m[2]}/${m[1]}` : null;
+};
+
+const resumenYaImpresas = (n) =>
+  n === 1 ? '1 ya estaba impresa: no se volvió a imprimir' : `${n} ya estaban impresas: no se volvieron a imprimir`;
 
 // "¿Para cuándo?" (etiquetas-fecha-lote S2): a local calendar day as the API takes it (YYYY-MM-DD).
 const diaLocal = (offset = 0) => {
@@ -128,6 +156,9 @@ export default function TabEtiquetasML() {
   const [zebra, setZebra] = useState({ estado: 'buscando', impresoras: [] });
   const [impresora, setImpresora] = useState(() => impresoraGuardada());
   const [guiaAbierta, setGuiaAbierta] = useState(false);
+  // The printed shipment waiting for its "Reimprimir" confirm (S2), and the print history (S3).
+  const [reimpresion, setReimpresion] = useState(null);
+  const [historialAbierto, setHistorialAbierto] = useState(false);
 
   const setFiltro = (key, valor) => setFiltros((prev) => normalizarFiltros({ ...prev, [key]: valor }));
   const { tipo = '', tamano = '', domicilio = '', mensajeria = '' } = filtros;
@@ -175,14 +206,7 @@ export default function TabEtiquetasML() {
   const cargar = useCallback(async () => {
     setLoading(true);
     try {
-      const params = { incluir_impresos: incluirImpresos };
-      if (tipo) params.tipo = tipo;
-      if (tamano) params.tamano = tamano;
-      if (domicilio) params.domicilio = domicilio;
-      if (zona) params.zona = zona;
-      // Only a valid amount (>= 0) reaches the API: anything else is the same as no limit.
-      if (esPrecio(precioMin)) params.precio_min = precioMin;
-      if (esPrecio(precioMax)) params.precio_max = precioMax;
+      const params = paramsLista({ tipo, tamano, domicilio, zona, incluirImpresos, precioMin, precioMax });
       const { data } = await api.get('/preparacion/etiquetas-ml', { params });
       setEnvios(data);
       setSeleccion(new Set());
@@ -239,18 +263,29 @@ export default function TabEtiquetasML() {
   };
 
   // `presetConMensajeria`: the preset active when printing was asked (kept across the confirm).
-  const imprimirYAsignar = async (ids, nombre, sobrescribir, presetConMensajeria, fechaEnvio) => {
+  // `pedido`: what the print records besides its shipments (S3/S4): tipo, modo, reimpresion and the filters.
+  const imprimirYAsignar = async (ids, nombre, sobrescribir, presetConMensajeria, fechaEnvio, pedido) => {
     setImprimiendo(true);
     try {
       // The chosen day is the date the labels are loaded with, as in the manual uploads (S2c).
-      const { data } = await api.post('/preparacion/etiquetas-ml/imprimir', { shipment_ids: ids, fecha_envio: fechaEnvio });
+      // A reprint sends no date: the server keeps the one of its first print.
+      const { data } = await api.post('/preparacion/etiquetas-ml/imprimir', {
+        shipment_ids: ids,
+        ...(fechaEnvio ? { fecha_envio: fechaEnvio } : {}),
+        ...pedido,
+      });
       const lineas = [`Impresas: ${data.impresos.length} de ${ids.length}`];
       if (data.carga_activa && !data.carga_omitida) {
         const carga = resumenCarga(data);
         if (carga) lineas.push(`Cargadas → ${carga}`);
       }
       if (data.carga_omitida) lineas.push(data.carga_omitida);
-      data.errores.forEach((e) => lineas.push(`${e.shipment_id}: ${e.error}`));
+      // Already printed ones are told once, as a count, not one line each (S2).
+      const yaImpresos = data.ya_impresos ?? [];
+      if (yaImpresos.length) lineas.push(resumenYaImpresas(yaImpresos.length));
+      data.errores
+        .filter((e) => !yaImpresos.includes(e.shipment_id))
+        .forEach((e) => lineas.push(`${e.shipment_id}: ${e.error}`));
       const trabajo = {
         clave: data.lote_id ?? `${nombre}-${Date.now()}`,
         loteId: data.lote_id ?? null,
@@ -271,22 +306,42 @@ export default function TabEtiquetasML() {
     }
   };
 
-  // Every print asks "¿Para cuándo?" first, with Hoy preselected (S2).
-  const imprimir = (ids, nombre) => {
-    if (ids.length === 0) return;
+  // Every print asks "¿Para cuándo?" first, with Hoy preselected (S2). It goes out for one tipo (S4) and records its
+  // mode, whether it is a reprint, and the filters and preset on screen (S3).
+  const pedidoDe = (modo, reprint) => {
+    const filtrosImpresion = paramsLista({ tipo, tamano, domicilio, zona, incluirImpresos, precioMin, precioMax });
+    if (presetActivo) {
+      filtrosImpresion.preset_id = presetActivo.id;
+      filtrosImpresion.preset = presetActivo.nombre;
+    }
+    return { tipo, modo, reimpresion: reprint, filtros: filtrosImpresion };
+  };
+
+  const imprimir = (ids, nombre, modo, reprint = false) => {
+    if (ids.length === 0 || !tipo) return;
     setFecha(FECHA_INICIAL);
-    setParaCuando({ ids, nombre });
+    setParaCuando({ ids, nombre, pedido: pedidoDe(modo, reprint) });
+  };
+
+  // A reprint keeps the date of its first print: its confirm says which, and no "¿Para cuándo?" is asked. A label that
+  // was printed but never loaded has no such date: then the operator picks one, as for any print.
+  const confirmarReimpresion = () => {
+    const { shipment_id: id, fecha_envio_original: original } = reimpresion;
+    setReimpresion(null);
+    if (!tipo) return;
+    if (fechaOriginal(original)) seguirImprimiendo([id], `reimpresion-${id}`, null, pedidoDe('individual', true));
+    else imprimir([id], `reimpresion-${id}`, 'individual', true);
   };
 
   const fechaDe = ({ opcion, elegida }) => (opcion === 'hoy' ? diaLocal() : opcion === 'manana' ? diaLocal(1) : elegida);
 
   const confirmarParaCuando = () => {
-    const { ids, nombre } = paraCuando;
+    const { ids, nombre, pedido } = paraCuando;
     setParaCuando(null);
-    seguirImprimiendo(ids, nombre, fechaDe(fecha));
+    seguirImprimiendo(ids, nombre, fechaDe(fecha), pedido);
   };
 
-  const seguirImprimiendo = async (ids, nombre, fechaEnvio) => {
+  const seguirImprimiendo = async (ids, nombre, fechaEnvio, pedido) => {
     setMensaje(null);
     const presetConMensajeria = mensajeriaActiva ? presetActivo.id : null;
     if (presetConMensajeria) {
@@ -303,6 +358,7 @@ export default function TabEtiquetasML() {
             mensajeria: data.mensajeria,
             presetConMensajeria,
             fechaEnvio,
+            pedido,
           });
           return;
         }
@@ -311,13 +367,13 @@ export default function TabEtiquetasML() {
         return;
       }
     }
-    await imprimirYAsignar(ids, nombre, false, presetConMensajeria, fechaEnvio);
+    await imprimirYAsignar(ids, nombre, false, presetConMensajeria, fechaEnvio, pedido);
   };
 
   const confirmar = (sobrescribir) => {
-    const { ids, nombre, presetConMensajeria, fechaEnvio } = confirmacion;
+    const { ids, nombre, presetConMensajeria, fechaEnvio, pedido } = confirmacion;
     setConfirmacion(null);
-    imprimirYAsignar(ids, nombre, sobrescribir, presetConMensajeria, fechaEnvio);
+    imprimirYAsignar(ids, nombre, sobrescribir, presetConMensajeria, fechaEnvio, pedido);
   };
 
   const descargarPendiente = (trabajo) => {
@@ -336,7 +392,15 @@ export default function TabEtiquetasML() {
 
   const grupos = agrupar(envios, { zona: agruparZona, domicilio: agruparDomicilio });
   const hayEleccion = seleccion.size > 0;
-  const idsDe = (lista) => lista.map((e) => e.shipment_id);
+  // What a batch or a product prints: only the ones not printed yet (S2).
+  const idsDe = (lista) => lista.filter((e) => !e.impreso).map((e) => e.shipment_id);
+  const sinTipo = !tipo;
+  const motivoTipo = sinTipo ? MOTIVO_TIPO : undefined;
+  const lote = (lista) => {
+    const ids = idsDe(lista);
+    const motivo = sinTipo ? MOTIVO_TIPO : hayEleccion ? MOTIVO_LOTE : ids.length === 0 ? MOTIVO_IMPRESOS : undefined;
+    return { ids, disabled: imprimiendo || Boolean(motivo), title: motivo };
+  };
 
   const productosDe = (t, g) =>
     g.productos.map((p) => {
@@ -359,8 +423,9 @@ export default function TabEtiquetasML() {
             </span>
             <button
               className={styles.boton}
-              onClick={() => imprimir(idsDe(p.envios), `producto-${p.key}`)}
-              disabled={imprimiendo}
+              onClick={() => imprimir(idsDe(p.envios), `producto-${p.key}`, 'lote')}
+              disabled={imprimiendo || sinTipo || idsDe(p.envios).length === 0}
+              title={motivoTipo ?? (idsDe(p.envios).length === 0 ? MOTIVO_IMPRESOS : undefined)}
             >
               <Printer size={14} /> Imprimir producto
             </button>
@@ -374,6 +439,8 @@ export default function TabEtiquetasML() {
                       type="checkbox"
                       checked={seleccion.has(e.shipment_id)}
                       onChange={() => alternar(setSeleccion, e.shipment_id)}
+                      disabled={e.impreso}
+                      title={e.impreso ? MOTIVO_YA_IMPRESA : undefined}
                       aria-label={`Seleccionar envío ${e.shipment_id}`}
                     />
                     {e.shipment_id}
@@ -390,14 +457,27 @@ export default function TabEtiquetasML() {
                   <span className={styles.detalle}>
                     {e.productos.map((x) => `${x.cantidad} × ${x.codigo}`).join(', ')}
                   </span>
-                  <button
-                    className={styles.boton}
-                    onClick={() => imprimir([e.shipment_id], e.shipment_id)}
-                    disabled={imprimiendo}
-                    aria-label={`Imprimir envío ${e.shipment_id}`}
-                  >
-                    <Printer size={14} />
-                  </button>
+                  {e.impreso ? (
+                    <button
+                      className={styles.boton}
+                      onClick={() => setReimpresion(e)}
+                      disabled={imprimiendo || sinTipo}
+                      title={motivoTipo ?? 'Volver a imprimir esta etiqueta (pide confirmación)'}
+                      aria-label={`Reimprimir envío ${e.shipment_id}`}
+                    >
+                      <RotateCcw size={14} aria-hidden="true" /> Reimprimir
+                    </button>
+                  ) : (
+                    <button
+                      className={styles.boton}
+                      onClick={() => imprimir([e.shipment_id], e.shipment_id, 'individual')}
+                      disabled={imprimiendo || sinTipo}
+                      title={motivoTipo}
+                      aria-label={`Imprimir envío ${e.shipment_id}`}
+                    >
+                      <Printer size={14} />
+                    </button>
+                  )}
                 </li>
               ))}
             </ul>
@@ -526,12 +606,18 @@ export default function TabEtiquetasML() {
         </button>
         <button
           className={styles.botonPrimario}
-          onClick={() => imprimir([...seleccion], 'seleccion')}
-          disabled={imprimiendo || seleccion.size === 0}
+          onClick={() => imprimir([...seleccion], 'seleccion', 'seleccion')}
+          disabled={imprimiendo || sinTipo || seleccion.size === 0}
+          title={motivoTipo}
         >
           <Printer size={14} /> Imprimir seleccionadas ({seleccion.size})
         </button>
+        <button type="button" className={styles.boton} onClick={() => setHistorialAbierto(true)}>
+          <History size={14} aria-hidden="true" /> Historial de impresiones
+        </button>
       </div>
+
+      {sinTipo && envios.length > 0 && <p className={styles.avisoTipo}>{MOTIVO_TIPO}.</p>}
 
       <div className={styles.impresora}>
         {zebra.estado === 'buscando' && <span>Buscando impresora Zebra…</span>}
@@ -689,10 +775,44 @@ export default function TabEtiquetasML() {
                 onChange={(e) => setFecha((prev) => ({ ...prev, elegida: e.target.value }))}
               />
             )}
-            <p className={styles.ayudaFecha}>Una reimpresión conserva la fecha de su primera impresión.</p>
+            {!paraCuando.pedido?.reimpresion && (
+              <p className={styles.ayudaFecha}>Una reimpresión conserva la fecha de su primera impresión.</p>
+            )}
           </fieldset>
         </ModalTesla>
       )}
+
+      {reimpresion && (
+        <ModalTesla
+          isOpen
+          onClose={() => setReimpresion(null)}
+          title="Reimprimir etiqueta"
+          size="sm"
+          closeOnOverlay={false}
+          footer={
+            <div className="btn-group-tesla right">
+              <button type="button" className="btn-tesla ghost sm" onClick={() => setReimpresion(null)}>
+                Cancelar
+              </button>
+              <button type="button" className="btn-tesla outline-subtle-primary sm" onClick={confirmarReimpresion}>
+                Reimprimir
+              </button>
+            </div>
+          }
+        >
+          <p>
+            El envío <strong>{reimpresion.shipment_id}</strong> ya se imprimió. ¿Imprimir su etiqueta de nuevo? Queda en el
+            historial como reimpresión.
+          </p>
+          <p>
+            {fechaOriginal(reimpresion.fecha_envio_original)
+              ? `Se va a reimprimir con la fecha de su primera impresión: ${fechaOriginal(reimpresion.fecha_envio_original)}.`
+              : 'No tiene fecha de una primera impresión: elegí para cuándo.'}
+          </p>
+        </ModalTesla>
+      )}
+
+      {historialAbierto && <HistorialImpresiones onClose={() => setHistorialAbierto(false)} />}
 
       {guiaAbierta && <ZebraGuiaModal onClose={() => setGuiaAbierta(false)} />}
 
@@ -706,9 +826,9 @@ export default function TabEtiquetasML() {
             </h3>
             <button
               className={styles.botonPrimario}
-              onClick={() => imprimir(idsDe(t.envios), `lote-${t.key}`)}
-              disabled={imprimiendo || hayEleccion}
-              title={hayEleccion ? MOTIVO_LOTE : undefined}
+              onClick={() => imprimir(lote(t.envios).ids, `lote-${t.key}`, 'lote')}
+              disabled={lote(t.envios).disabled}
+              title={lote(t.envios).title}
             >
               <Printer size={14} /> Imprimir lote {t.label.toLowerCase()}
             </button>
@@ -724,9 +844,9 @@ export default function TabEtiquetasML() {
                   </h4>
                   <button
                     className={styles.boton}
-                    onClick={() => imprimir(idsDe(g.envios), `lote-${t.key}-${g.key.replace(/\|/g, '-')}`)}
-                    disabled={imprimiendo || hayEleccion}
-                    title={hayEleccion ? MOTIVO_LOTE : undefined}
+                    onClick={() => imprimir(lote(g.envios).ids, `lote-${t.key}-${g.key.replace(/\|/g, '-')}`, 'lote')}
+                    disabled={lote(g.envios).disabled}
+                    title={lote(g.envios).title}
                   >
                     <Printer size={14} /> Imprimir lote {g.label.toLowerCase()}
                   </button>

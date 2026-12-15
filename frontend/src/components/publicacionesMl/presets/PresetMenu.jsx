@@ -1,10 +1,32 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Check, ChevronDown, Pencil, Save, SlidersHorizontal, Trash2, Users } from 'lucide-react';
 import ModalTesla, { ModalFooterButtons } from '../../ModalTesla';
 import { normalizePresetParams } from '../../../hooks/usePublicacionesMLFilters';
 import styles from './PresetMenu.module.css';
 
 const DEFAULT_NAME = 'Predeterminado';
+// Space between the button and the menu, and the least the menu keeps from the window's edges, in px.
+const GAP = 4;
+const EDGE = 8;
+
+/**
+ * Where the open menu goes, in viewport coordinates: under its button, right edges aligned (as it always opened);
+ * shifted sideways to stay inside the window (so it never runs under the left sidebar or off a phone's screen), and
+ * flipped above the button when there is no room below but there is above.
+ */
+function placeMenu(trigger, size, viewport) {
+  const maxLeft = viewport.width - EDGE - size.width;
+  let left = trigger.right - size.width;
+  if (left < EDGE) left = trigger.left;
+  left = Math.max(EDGE, Math.min(left, maxLeft));
+  let top = trigger.bottom + GAP;
+  const above = trigger.top - GAP - size.height;
+  if (top + size.height > viewport.height - EDGE) {
+    top = above >= EDGE ? above : Math.max(EDGE, viewport.height - EDGE - size.height);
+  }
+  return { top, left };
+}
 
 /** Whether two preset params say the same, once `normalize` keeps only the page's preset params. */
 function sameParams(normalize, a, b) {
@@ -207,13 +229,44 @@ export default function PresetMenu({
   const [open, setOpen] = useState(false);
   const [dialog, setDialog] = useState(null);
   const [error, setError] = useState(null);
+  const [position, setPosition] = useState(null);
   const containerRef = useRef(null);
   const triggerRef = useRef(null);
+  const popoverRef = useRef(null);
+
+  // The menu lives in document.body (a portal) so no sidebar, sticky bar or clipping parent can cover it (etiquetas
+  // S1): it is placed from its button, and placed again when the window scrolls or resizes or the menu changes size.
+  useLayoutEffect(() => {
+    if (!open) {
+      setPosition(null);
+      return undefined;
+    }
+    function place() {
+      if (!triggerRef.current || !popoverRef.current) return;
+      const next = placeMenu(
+        triggerRef.current.getBoundingClientRect(),
+        { width: popoverRef.current.offsetWidth, height: popoverRef.current.offsetHeight },
+        { width: document.documentElement.clientWidth, height: window.innerHeight },
+      );
+      setPosition((prev) => (prev && prev.top === next.top && prev.left === next.left ? prev : next));
+    }
+    place();
+    window.addEventListener('resize', place);
+    window.addEventListener('scroll', place, true);
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(place);
+    if (observer && popoverRef.current) observer.observe(popoverRef.current);
+    return () => {
+      window.removeEventListener('resize', place);
+      window.removeEventListener('scroll', place, true);
+      observer?.disconnect();
+    };
+  }, [open]);
 
   useEffect(() => {
     if (!open) return undefined;
     function handleClickOutside(event) {
-      if (containerRef.current && !containerRef.current.contains(event.target)) setOpen(false);
+      const inside = containerRef.current?.contains(event.target) || popoverRef.current?.contains(event.target);
+      if (!inside) setOpen(false);
     }
     function handleKeyDown(event) {
       if (event.key === 'Escape') {
@@ -307,8 +360,16 @@ export default function PresetMenu({
         {modified && <span className={styles.modified}>modificado</span>}
         <ChevronDown size={12} aria-hidden="true" />
       </button>
-      {open && (
-        <div id={popoverId} className={styles.popover} role="dialog" aria-label="Presets">
+      {open && createPortal(
+        <div
+          id={popoverId}
+          ref={popoverRef}
+          className={styles.popover}
+          role="dialog"
+          aria-label="Presets"
+          // Measured hidden first, then shown where it fits.
+          style={position ? { top: position.top, left: position.left } : { top: 0, left: 0, visibility: 'hidden' }}
+        >
           <p className={styles.title}>
             Preset activo: <span className={styles.activeName}>{activeName}</span>
             {modified && <span className={styles.modified}>modificado</span>}
@@ -389,7 +450,8 @@ export default function PresetMenu({
               </button>
             )}
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
       {dialog?.kind === 'new' && (
         <NameModal
