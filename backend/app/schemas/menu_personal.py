@@ -48,6 +48,7 @@ RUTAS_SIDEBAR: frozenset[str] = frozenset(
         "/gestion-full",
         "/traza",
         "/seguimiento-envios",
+        "/cumpleanos",
         "/inicio",
         "/rma",
         "/control-deposito",
@@ -97,11 +98,6 @@ RUTAS_SIDEBAR: frozenset[str] = frozenset(
 )
 
 
-# Entries that left the sidebar: someone may still have one stored as hidden, so a save drops it instead of a 422.
-# '/cumpleanos': the birthdays are events of the calendar now (L-cumple).
-RUTAS_RETIRADAS: frozenset[str] = frozenset({"/cumpleanos"})
-
-
 class MenuPersonal(BaseModel):
     """The caller's hidden sidebar entries and chosen home page (`None` = the first permitted page)."""
 
@@ -113,8 +109,7 @@ class MenuPersonal(BaseModel):
     @field_validator("ocultos")
     @classmethod
     def _del_sidebar_sin_repetidos(cls, ocultos: list[str]) -> list[str]:
-        vigentes = [ruta for ruta in dict.fromkeys(ocultos) if ruta not in RUTAS_RETIRADAS]
-        desconocidas = [ruta for ruta in vigentes if ruta not in RUTAS_SIDEBAR]
+        desconocidas = [ruta for ruta in dict.fromkeys(ocultos) if ruta not in RUTAS_SIDEBAR]
         if desconocidas:
             raise ValueError(f"not sidebar entries: {', '.join(desconocidas)}")
-        return vigentes
+        return list(dict.fromkeys(ocultos))

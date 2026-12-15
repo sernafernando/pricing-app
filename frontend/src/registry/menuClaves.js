@@ -27,6 +27,7 @@ const MENU_CLAVES = {
   '/gestion-full': ['full', 'fulfillment', 'mercadolibre'],
   '/traza': ['número de serie', 'trazabilidad'],
   '/seguimiento-envios': ['envíos', 'tracking', 'despachos'],
+  '/cumpleanos': ['cumple', 'aniversario', 'nacimiento'],
   '/inicio': ['pendientes', 'tareas', 'inicio'],
   '/rma': ['garantías', 'devoluciones', 'reparaciones'],
   '/claims': ['reclamos', 'mediaciones', 'devoluciones'],
