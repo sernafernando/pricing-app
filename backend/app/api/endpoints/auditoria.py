@@ -6,6 +6,7 @@ from app.core.database import get_db
 from app.api.deps import get_current_user
 from app.models.usuario import Usuario
 from app.models.auditoria import ENTIDAD_TN_PRODUCTO, Auditoria, TipoAccion, es_de_producto
+from app.services.auditoria_costos import valores_visibles, ve_costos
 from app.services.whatsapp_accesos import auditoria_oculta
 from pydantic import BaseModel, ConfigDict
 from datetime import datetime
@@ -62,6 +63,8 @@ def obtener_auditoria_producto(
     if limit is not None:
         consulta = consulta.limit(limit)
     auditorias = consulta.all()
+    # A sale's cost and its markup/margin/profit only with productos.ver_costos (auditoria-costos-web-bug-tarea.md).
+    ver_costos = ve_costos(db, current_user)
 
     resultado = []
     for aud in auditorias:
@@ -72,8 +75,8 @@ def obtener_auditoria_producto(
                 "usuario_nombre": aud.usuario.nombre,
                 "usuario_email": aud.usuario.email,
                 "tipo_accion": aud.tipo_accion,
-                "valores_anteriores": aud.valores_anteriores,
-                "valores_nuevos": aud.valores_nuevos,
+                "valores_anteriores": valores_visibles(aud.valores_anteriores, ver_costos),
+                "valores_nuevos": valores_visibles(aud.valores_nuevos, ver_costos),
                 "fecha_cambio": aud.fecha,
                 "comentario": aud.comentario,
                 "es_masivo": bool(aud.es_masivo),
@@ -106,6 +109,7 @@ def obtener_ultimos_cambios(
         .limit(limit)
         .all()
     )
+    ver_costos = ve_costos(db, current_user)
 
     resultado = []
     for aud, producto in auditorias:
@@ -115,8 +119,8 @@ def obtener_ultimos_cambios(
             "usuario_nombre": aud.usuario.nombre,
             "usuario_email": aud.usuario.email,
             "tipo_accion": aud.tipo_accion,
-            "valores_anteriores": aud.valores_anteriores,
-            "valores_nuevos": aud.valores_nuevos,
+            "valores_anteriores": valores_visibles(aud.valores_anteriores, ver_costos),
+            "valores_nuevos": valores_visibles(aud.valores_nuevos, ver_costos),
             "es_masivo": aud.es_masivo,
             "productos_afectados": aud.productos_afectados,
             "comentario": aud.comentario,
@@ -227,6 +231,7 @@ def listar_auditoria_general(
     total = query.count()
     offset = (page - 1) * page_size
     results = query.offset(offset).limit(page_size).all()
+    ver_costos = ve_costos(db, current_user)
 
     registros = [
         AuditoriaGeneralResponse(
@@ -235,8 +240,8 @@ def listar_auditoria_general(
             usuario_id=auditoria.usuario_id,
             usuario_nombre=usuario.nombre,
             tipo_accion=auditoria.tipo_accion,
-            valores_anteriores=auditoria.valores_anteriores,
-            valores_nuevos=auditoria.valores_nuevos,
+            valores_anteriores=valores_visibles(auditoria.valores_anteriores, ver_costos),
+            valores_nuevos=valores_visibles(auditoria.valores_nuevos, ver_costos),
             es_masivo=auditoria.es_masivo,
             productos_afectados=auditoria.productos_afectados,
             comentario=auditoria.comentario,
