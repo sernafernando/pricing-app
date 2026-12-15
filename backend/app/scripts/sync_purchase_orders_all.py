@@ -38,7 +38,9 @@ from sqlalchemy.exc import OperationalError
 from app.core.database import SessionLocal, get_background_db
 from app.models.purchase_order_header import PurchaseOrderHeader
 from app.models.purchase_order_detail import PurchaseOrderDetail
-from app.services.oc_recibido import bloquear_pedidos_de_oc, cantidad_con_piso, recibido_en_pricing_por_pod
+from app.core.constants import get_system_user_id
+from app.models.compra_evento import CompraEvento
+from app.services.oc_recibido import bloquear_pedidos_de_oc, fijar_sobrante, fmt, recibido_en_pricing_por_pod, sobrante
 
 # URL del endpoint gbp-parser
 GBP_PARSER_URL = "http://localhost:8002/api/gbp-parser"
@@ -325,21 +327,25 @@ async def sync_purchase_order_detail(db: Session, days: int = 7) -> tuple[int, i
         errores = 0
         errores_por_tipo: dict[str, int] = {}
 
-        # Owner rule (Compras, 14/12): a quantity lowered in GBP never drops below what was already received, same
-        # floor as "Actualizar OC" (one shared helper), so the depósito balance never goes negative. Per OC: lock its
-        # pedidos (the row receipt entry locks), read what was received, write its lines, commit; a receipt saved
-        # meanwhile either lands before the read or waits for the commit.
+        # Owner rule (Compras, 15/12), same helper as "Actualizar OC": a line takes GBP's quantity; when that drops
+        # below what was already received, the excess becomes SOBRANTE on the line (audited as the system user), so
+        # the depósito balance never goes negative. Only a line whose quantity changed gets its sobrante recomputed.
+        # Per OC: lock its pedidos (the row receipt entry locks), read what was received, write its lines, commit; a
+        # receipt saved meanwhile either lands before the read or waits for the commit.
         def _oc_key(rec: dict) -> tuple[int, int, int]:
             try:
                 return (int(rec.get("comp_id") or 0), int(rec.get("bra_id") or 0), int(rec.get("poh_id") or 0))
             except (TypeError, ValueError):
                 return (0, 0, 0)
 
+        sistema_id: int | None = None
         for oc_key, oc_records in groupby(sorted(data, key=_oc_key), key=_oc_key):
             recibidos: dict = {}
+            pedidos_oc: list[int] = []
+            cambios_oc: list[dict] = []
             if all(oc_key):
                 try:
-                    bloquear_pedidos_de_oc(db, *oc_key)
+                    pedidos_oc = bloquear_pedidos_de_oc(db, *oc_key)
                     recibidos = recibido_en_pricing_por_pod(db, [oc_key])
                 except OperationalError as e:
                     # A receipt holds the pedido past the lock timeout: skip this OC, the next cycle retries it.
@@ -386,11 +392,7 @@ async def sync_purchase_order_detail(db: Session, days: int = 7) -> tuple[int, i
                         "item_id": record.get("item_id"),
                         "curr_id": record.get("curr_id"),
                         "cont_id": record.get("cont_id"),
-                        "pod_qty": cantidad_con_piso(
-                            record.get("pod_qty"),
-                            record.get("pod_confirmedQTY"),
-                            recibidos.get((int(comp_id), int(bra_id), int(poh_id), int(pod_id)), Decimal("0")),
-                        ),
+                        "pod_qty": record.get("pod_qty"),
                         "pod_price": record.get("pod_price"),
                         "tax_id": record.get("tax_id"),
                         "pod_isprocessed": parse_bool(record.get("pod_isProcessed")),
@@ -425,6 +427,8 @@ async def sync_purchase_order_detail(db: Session, days: int = 7) -> tuple[int, i
                         "stor_id": record.get("stor_id"),
                     }
 
+                    qty_cambio = existente is None or fmt(existente.pod_qty) != fmt(record.get("pod_qty"))
+
                     # Savepoint por registro: aísla el registro que no entra en su
                     # columna/tipo (reportado con su PK) sin perder todo el lote.
                     with db.begin_nested():
@@ -440,6 +444,23 @@ async def sync_purchase_order_detail(db: Session, days: int = 7) -> tuple[int, i
                     else:
                         nuevos += 1
 
+                    if qty_cambio:
+                        key_linea = (int(comp_id), int(bra_id), int(poh_id), int(pod_id))
+                        with db.begin_nested():
+                            cambio = fijar_sobrante(
+                                db,
+                                key_linea,
+                                item_id=record.get("item_id"),
+                                cantidad=sobrante(
+                                    record.get("pod_qty"),
+                                    record.get("pod_confirmedQTY"),
+                                    recibidos.get(key_linea, Decimal("0")),
+                                ),
+                                usuario_id=None,
+                            )
+                        if cambio:
+                            cambios_oc.append(cambio)
+
                 except Exception as e:
                     errores += 1
                     error_key = type(e).__name__
@@ -451,6 +472,23 @@ async def sync_purchase_order_detail(db: Session, days: int = 7) -> tuple[int, i
                         )
                     continue
 
+            if cambios_oc and pedidos_oc:
+                if sistema_id is None:
+                    sistema_id = get_system_user_id(db)
+                for pedido_id in pedidos_oc:
+                    db.add(
+                        CompraEvento(
+                            entidad_tipo=CompraEvento.ENTIDAD_TIPO_PEDIDO,
+                            entidad_id=pedido_id,
+                            tipo="oc_actualizada_desde_gbp",
+                            usuario_id=sistema_id,
+                            payload={
+                                "oc": {"comp_id": oc_key[0], "bra_id": oc_key[1], "poh_id": oc_key[2]},
+                                "origen": "cron",
+                                "cambios": cambios_oc,
+                            },
+                        )
+                    )
             try:
                 db.commit()
             except Exception as e:

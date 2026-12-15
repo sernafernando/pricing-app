@@ -23,14 +23,16 @@ from app.models.pedido_compra import PedidoCompra
 from app.models.pedido_compra_arribo_progreso import PedidoCompraArriboProgreso
 from app.models.pedido_compra_ingresos import PedidoCompraIngreso
 from app.models.pedido_compra_oc import PedidoCompraOc
+from app.models.pedido_compra_sobrante import PedidoCompraSobrante
 from app.models.proveedor import OrigenProveedor, Proveedor
 from app.models.purchase_order_detail import PurchaseOrderDetail
-from app.models.usuario import Usuario
+from app.models.usuario import AuthProvider, RolUsuario, Usuario
 from app.schemas.oc_ingreso import SyncOcTripleResult
 from app.scripts import sync_purchase_orders_all
 from app.services import oc_mirror_sync_service
 from app.services.oc_ingresos_service import get_orden_compra_detalle
 from app.services.oc_pendiente import oc_pendiente_por_item
+from app.services.oc_recibido import PERMISO_ACTUALIZAR_OC_CONTROLADA
 from app.services.recepcion_service import computar_saldos
 
 _PK = {"comp_id": 1, "bra_id": 45, "poh_id": 500}
@@ -48,7 +50,7 @@ def pedido(db, active_user: Usuario) -> PedidoCompra:
         proveedor_id=1,
         moneda="ARS",
         monto=Decimal("100.00"),
-        estado="controlado",
+        estado="recibido",
         creado_por_id=active_user.id,
         oc_comp_id=1,
         oc_bra_id=45,
@@ -128,6 +130,19 @@ def _sync(db, pedido: PedidoCompra, user: Usuario, details: list[dict[str, Any]]
     return synced[0]
 
 
+def _puede_actualizar_controladas(grant_permiso, rol_ventas) -> None:
+    grant_permiso(rol_ventas, PERMISO_ACTUALIZAR_OC_CONTROLADA)
+
+
+def _sobrante(db, pod_id: int) -> Decimal | None:
+    fila = db.query(PedidoCompraSobrante).filter_by(oc_comp_id=1, oc_bra_id=45, oc_poh_id=500, pod_id=pod_id).first()
+    return fila.cantidad if fila else None
+
+
+def _saldo(db, pedido: PedidoCompra, pod_id: int) -> Decimal:
+    return {linea.pod_id: linea.saldo_pendiente for linea in computar_saldos(db, pedido).lineas}[pod_id]
+
+
 def _row(db, pod_id: int) -> PurchaseOrderDetail | None:
     return db.query(PurchaseOrderDetail).filter_by(**_PK, pod_id=pod_id).one_or_none()
 
@@ -136,20 +151,200 @@ def _cambios(result: dict[str, Any], accion: str) -> list[dict[str, Any]]:
     return [c for c in result["cambios"] if c["accion"] == accion]
 
 
-@pytest.mark.parametrize("estado", ["controlado", "con_faltantes", "recibido", "pagado"])
-def test_s1_refresh_works_in_every_state_and_leaves_state_and_control_alone(db, pedido, active_user, estado) -> None:
+@pytest.mark.parametrize("estado", ["controlado", "con_faltantes"])
+def test_s10_without_the_permission_a_controlled_pedido_stays_blocked(db, pedido, active_user, estado) -> None:
     pedido.estado = estado
+    db.add(_line(1, item_id=100, qty="5"))
+    db.flush()
+
+    with pytest.raises(HTTPException) as exc:
+        _sync(db, pedido, active_user, [_gbp(1, item_id=100, qty=9)])
+
+    assert exc.value.status_code == 403
+    assert _row(db, 1).pod_qty == Decimal("5")
+    assert db.query(CompraEvento).filter_by(tipo="oc_actualizada_desde_gbp").count() == 0
+
+
+@pytest.mark.parametrize("estado", ["controlado", "con_faltantes"])
+def test_s10_with_the_permission_a_controlled_pedido_is_refreshed(
+    db, pedido, active_user, grant_permiso, rol_ventas, estado
+) -> None:
+    _puede_actualizar_controladas(grant_permiso, rol_ventas)
+    pedido.estado = estado
+    db.add(_line(1, item_id=100, qty="5"))
+    db.flush()
+
+    result = _sync(db, pedido, active_user, [_gbp(1, item_id=100, qty=5, price=12)])
+
+    assert [c["accion"] for c in result["cambios"]] == ["actualizada"]
+    assert _row(db, 1).pod_price == Decimal("12")
+
+
+@pytest.mark.parametrize("estado", ["recibido", "pagado", "en_cuenta_corriente"])
+def test_s10_a_pedido_not_controlled_refreshes_without_the_permission(db, pedido, active_user, estado) -> None:
+    pedido.estado = estado
+    db.add(_line(1, item_id=100, qty="5"))
+    db.flush()
+
+    _sync(db, pedido, active_user, [_gbp(1, item_id=100, qty=5, price=12)])
+
+    db.refresh(pedido)
+    assert pedido.estado == estado
+    assert _row(db, 1).pod_price == Decimal("12")
+
+
+def test_s11_a_line_that_did_not_change_is_not_written(db, pedido, active_user) -> None:
+    from sqlalchemy import event
+
+    db.add(_line(1, item_id=100, qty="5", price="10.123457"))
+    db.add(_line(2, item_id=200, qty="3"))
+    db.flush()
+    escrituras: list[str] = []
+
+    def _anotar(conn, cursor, statement, parameters, context, executemany) -> None:  # noqa: ANN001
+        if statement.lstrip().upper().startswith(("UPDATE TB_PURCHASE_ORDER_DETAIL", "DELETE FROM TB_PURCHASE")):
+            escrituras.append(f"{statement} {parameters}")
+
+    engine = db.get_bind()
+    event.listen(engine, "before_cursor_execute", _anotar)
+    try:
+        linea_1 = {**_gbp(1, item_id=100, qty=5), "pod_price": "10.1234565"}
+        result = _sync(db, pedido, active_user, [linea_1, _gbp(2, item_id=200, qty=4)])
+    finally:
+        event.remove(engine, "before_cursor_execute", _anotar)
+
+    assert [c["pod_id"] for c in result["cambios"]] == [2]
+    assert len(escrituras) == 1 and "pod_qty" in escrituras[0]
+    assert _row(db, 1).pod_price == Decimal("10.123457")
+
+
+def test_s12_an_increase_becomes_pending_and_the_control_is_never_lowered(
+    db, pedido, active_user, grant_permiso, rol_ventas
+) -> None:
+    _puede_actualizar_controladas(grant_permiso, rol_ventas)
+    pedido.estado = "controlado"
     db.add(_line(1, item_id=100, qty="5"))
     db.flush()
     _ingreso(db, pedido, active_user, pod_id=1, cantidad="5")
 
-    result = _sync(db, pedido, active_user, [_gbp(1, item_id=100, qty=5, price=12)])
+    result = _sync(db, pedido, active_user, [_gbp(1, item_id=100, qty=8)])
 
-    assert result["oc_poh_id"] == 500
-    db.refresh(pedido)
-    assert pedido.estado == estado
+    assert _row(db, 1).pod_qty == Decimal("8")
+    assert _saldo(db, pedido, 1) == Decimal("3")
     ingresos = db.query(PedidoCompraIngreso).filter_by(pedido_id=pedido.id).all()
     assert [(i.pod_id, i.cantidad_recibida) for i in ingresos] == [(1, Decimal("5"))]
+    db.refresh(pedido)
+    assert pedido.estado == "con_faltantes"  # receptive again: Depósito receives the 3 extra units normally
+    assert _cambios(result, "cantidad_subida") == [
+        {
+            "accion": "cantidad_subida",
+            "pod_id": 1,
+            "item_id": 100,
+            "antes": {"pod_qty": "5"},
+            "despues": {"pod_qty": "8"},
+        }
+    ]
+    assert _sobrante(db, 1) is None
+
+
+def test_s13_a_decrease_still_at_or_above_received_only_lowers_pending(db, pedido, active_user) -> None:
+    db.add(_line(1, item_id=100, qty="10"))
+    db.flush()
+    _ingreso(db, pedido, active_user, pod_id=1, cantidad="6")
+
+    _sync(db, pedido, active_user, [_gbp(1, item_id=100, qty=6)])
+
+    assert _row(db, 1).pod_qty == Decimal("6")
+    assert _saldo(db, pedido, 1) == Decimal("0")
+    assert _sobrante(db, 1) is None
+
+
+def test_s13_a_decrease_below_received_takes_gbp_and_marks_the_excess_as_sobrante(db, pedido, active_user) -> None:
+    db.add(_line(1, item_id=100, qty="10", confirmed="1"))
+    db.flush()
+    _ingreso(db, pedido, active_user, pod_id=1, cantidad="3")
+
+    result = _sync(db, pedido, active_user, [_gbp(1, item_id=100, qty=2, confirmed=1)])
+
+    assert _row(db, 1).pod_qty == Decimal("2")
+    assert _sobrante(db, 1) == Decimal("2")  # received 1 + 3, OC now 2
+    assert _saldo(db, pedido, 1) == Decimal("0")
+    assert [i.cantidad_recibida for i in db.query(PedidoCompraIngreso).filter_by(pod_id=1)] == [Decimal("3")]
+    assert _cambios(result, "cantidad_bajada") == [
+        {
+            "accion": "cantidad_bajada",
+            "pod_id": 1,
+            "item_id": 100,
+            "antes": {"pod_qty": "10"},
+            "despues": {"pod_qty": "2"},
+        }
+    ]
+    assert _cambios(result, "sobrante") == [
+        {"accion": "sobrante", "pod_id": 1, "item_id": 100, "antes": {"sobrante": "0"}, "despues": {"sobrante": "2"}}
+    ]
+    evento = db.query(CompraEvento).filter_by(tipo="oc_actualizada_desde_gbp").one()
+    assert {c["accion"] for c in evento.payload["cambios"]} == {"cantidad_bajada", "sobrante"}
+
+
+def test_s13_partial_receipts_saved_in_deposito_count_once_for_the_sobrante(db, pedido, active_user) -> None:
+    db.add(_line(1, item_id=100, qty="10"))
+    db.flush()
+    _arribo(db, pedido, active_user, pod_id=1, cantidad="3")  # saved in Depósito first
+    _ingreso(db, pedido, active_user, pod_id=1, cantidad="2")  # the control counted part of the same goods later
+
+    _sync(db, pedido, active_user, [_gbp(1, item_id=100, qty=1)])
+
+    assert _row(db, 1).pod_qty == Decimal("1")
+    assert _sobrante(db, 1) == Decimal("2")
+    assert _saldo(db, pedido, 1) == Decimal("1")  # the arrived unit not yet controlled still gets controlled
+
+
+def test_s13_a_line_deleted_in_gbp_with_receipts_goes_to_0_and_everything_received_is_sobrante(
+    db, pedido, active_user
+) -> None:
+    db.add(_line(1, item_id=100, qty="5"))
+    db.add(_line(2, item_id=200, qty="10", confirmed="1"))
+    db.flush()
+    _ingreso(db, pedido, active_user, pod_id=2, cantidad="2")
+
+    result = _sync(db, pedido, active_user, [_gbp(1, item_id=100, qty=5)])
+
+    kept = _row(db, 2)
+    assert kept.pod_qty == Decimal("0")
+    assert kept.pod_isprocessed is True
+    assert _sobrante(db, 2) == Decimal("3")
+    assert _saldo(db, pedido, 2) == Decimal("0")
+    assert [i.cantidad_recibida for i in db.query(PedidoCompraIngreso).filter_by(pod_id=2)] == [Decimal("2")]
+    assert result["deleted_pod_ids"] == []
+    assert [c["accion"] for c in result["cambios"]] == ["quitada_con_recepcion", "sobrante"]
+
+
+def test_s13_a_line_with_only_partial_receipts_deleted_in_gbp_keeps_them_as_sobrante(db, pedido, active_user) -> None:
+    db.add(_line(1, item_id=100, qty="5"))
+    db.add(_line(2, item_id=200, qty="6"))
+    db.flush()
+    _arribo(db, pedido, active_user, pod_id=2, cantidad="2")
+
+    result = _sync(db, pedido, active_user, [_gbp(1, item_id=100, qty=5)])
+
+    assert _row(db, 2).pod_qty == Decimal("0")
+    assert _sobrante(db, 2) == Decimal("2")
+    assert result["deleted_pod_ids"] == []
+    assert [a.cantidad for a in db.query(PedidoCompraArriboProgreso).filter_by(pod_id=2)] == [Decimal("2")]
+
+
+def test_s13_raising_a_line_back_above_received_clears_its_sobrante(db, pedido, active_user) -> None:
+    db.add(_line(1, item_id=100, qty="10"))
+    db.flush()
+    _ingreso(db, pedido, active_user, pod_id=1, cantidad="4")
+    _sync(db, pedido, active_user, [_gbp(1, item_id=100, qty=1)])
+    assert _sobrante(db, 1) == Decimal("3")
+
+    result = _sync(db, pedido, active_user, [_gbp(1, item_id=100, qty=6)])
+
+    assert _sobrante(db, 1) is None
+    assert _saldo(db, pedido, 1) == Decimal("2")
+    assert _cambios(result, "sobrante")[0]["despues"] == {"sobrante": "0"}
 
 
 def test_s2_a_line_deleted_in_gbp_without_receipts_is_removed(db, pedido, active_user) -> None:
@@ -164,63 +359,6 @@ def test_s2_a_line_deleted_in_gbp_without_receipts_is_removed(db, pedido, active
     assert _cambios(result, "quitada") == [
         {"accion": "quitada", "pod_id": 2, "item_id": 200, "antes": {"pod_qty": "3"}, "despues": {}}
     ]
-
-
-def test_s3_a_line_deleted_in_gbp_with_receipts_keeps_exactly_what_was_received(db, pedido, active_user) -> None:
-    db.add(_line(1, item_id=100, qty="5"))
-    db.add(_line(2, item_id=200, qty="10", confirmed="1"))
-    db.flush()
-    _ingreso(db, pedido, active_user, pod_id=2, cantidad="2")
-
-    result = _sync(db, pedido, active_user, [_gbp(1, item_id=100, qty=5)])
-
-    kept = _row(db, 2)
-    assert kept is not None
-    assert kept.pod_qty == Decimal("3")  # 1 confirmed in GBP + 2 received in Pricing
-    assert kept.pod_isprocessed is True
-    ingresos = db.query(PedidoCompraIngreso).filter_by(pedido_id=pedido.id, pod_id=2).all()
-    assert [i.cantidad_recibida for i in ingresos] == [Decimal("2")]
-    assert _cambios(result, "ajustada_a_recibido") == [
-        {
-            "accion": "ajustada_a_recibido",
-            "pod_id": 2,
-            "item_id": 200,
-            "antes": {"pod_qty": "10"},
-            "despues": {"pod_qty": "3"},
-        }
-    ]
-    assert result["deleted_pod_ids"] == []
-    saldos = {linea.pod_id: linea.saldo_pendiente for linea in computar_saldos(db, pedido).lineas}
-    assert saldos[2] == Decimal("0")
-
-
-def test_s3_a_line_with_only_a_partial_receipt_saved_in_deposito_is_never_deleted(db, pedido, active_user) -> None:
-    pedido.estado = "recibido"
-    db.add(_line(1, item_id=100, qty="5"))
-    db.add(_line(2, item_id=200, qty="6"))
-    db.flush()
-    _arribo(db, pedido, active_user, pod_id=2, cantidad="2")
-
-    result = _sync(db, pedido, active_user, [_gbp(1, item_id=100, qty=5)])
-
-    kept = _row(db, 2)
-    assert kept is not None
-    assert kept.pod_qty == Decimal("2")
-    assert result["deleted_pod_ids"] == []
-    assert [c["accion"] for c in result["cambios"]] == ["ajustada_a_recibido"]
-    arribos = db.query(PedidoCompraArriboProgreso).filter_by(pedido_id=pedido.id, pod_id=2).all()
-    assert [a.cantidad for a in arribos] == [Decimal("2")]
-
-
-def test_s4_the_floor_counts_partial_receipts_without_adding_them_to_the_control(db, pedido, active_user) -> None:
-    db.add(_line(1, item_id=100, qty="10"))
-    db.flush()
-    _arribo(db, pedido, active_user, pod_id=1, cantidad="3")  # saved in Depósito first
-    _ingreso(db, pedido, active_user, pod_id=1, cantidad="2")  # the control counted the same goods later
-
-    _sync(db, pedido, active_user, [_gbp(1, item_id=100, qty=1)])
-
-    assert _row(db, 1).pod_qty == Decimal("3")
 
 
 def test_f_a_gbp_failure_partway_leaves_the_oc_unchanged(db, pedido, active_user) -> None:
@@ -263,27 +401,6 @@ def test_s4_a_lowered_quantity_is_taken(db, pedido, active_user) -> None:
     ]
     saldos = {linea.pod_id: linea.saldo_pendiente for linea in computar_saldos(db, pedido).lineas}
     assert saldos[1] == Decimal("4")
-
-
-def test_s4_a_quantity_lowered_below_received_stops_at_received(db, pedido, active_user) -> None:
-    db.add(_line(1, item_id=100, qty="10", confirmed="1"))
-    db.flush()
-    _ingreso(db, pedido, active_user, pod_id=1, cantidad="3")
-
-    result = _sync(db, pedido, active_user, [_gbp(1, item_id=100, qty=2, confirmed=1)])
-
-    assert _row(db, 1).pod_qty == Decimal("4")
-    assert _cambios(result, "cantidad_bajada") == [
-        {
-            "accion": "cantidad_bajada",
-            "pod_id": 1,
-            "item_id": 100,
-            "antes": {"pod_qty": "10"},
-            "despues": {"pod_qty": "4"},
-        }
-    ]
-    saldos = {linea.pod_id: linea.saldo_pendiente for linea in computar_saldos(db, pedido).lineas}
-    assert saldos[1] == Decimal("0")
 
 
 def test_s5_a_line_added_in_gbp_is_added(db, pedido, active_user) -> None:
@@ -358,7 +475,10 @@ def test_s8_a_refresh_with_no_change_writes_no_event(db, pedido, active_user) ->
     assert db.query(CompraEvento).filter_by(tipo="oc_actualizada_desde_gbp").count() == 0
 
 
-def test_s9_deleted_products_no_longer_show_as_pending_anywhere(db, pedido, active_user) -> None:
+def test_s9_deleted_products_no_longer_show_as_pending_anywhere(
+    db, pedido, active_user, grant_permiso, rol_ventas
+) -> None:
+    _puede_actualizar_controladas(grant_permiso, rol_ventas)
     pedido.estado = "con_faltantes"
     db.add(_line(1, item_id=100, qty="5"))
     db.add(_line(2, item_id=200, qty="4"))  # deleted in GBP, never arrived
@@ -406,36 +526,83 @@ class _FakeAsyncClient:
         return _FakeResponse(self.rows)
 
 
-def test_a_cron_cycle_after_a_gbp_decrease_keeps_the_floor_and_the_balance_never_goes_negative(
-    db, pedido, active_user
+@pytest.fixture
+def sistema(db, rol_ventas) -> Usuario:
+    user = Usuario(
+        username="sistema",
+        email="sistema@example.com",
+        nombre="Sistema",
+        password_hash="x",
+        rol=RolUsuario.VENTAS,
+        rol_id=rol_ventas.id,
+        auth_provider=AuthProvider.LOCAL,
+        activo=True,
+    )
+    db.add(user)
+    db.flush()
+    return user
+
+
+def _ciclo_cron(db, filas: list[dict[str, Any]]) -> None:
+    _FakeAsyncClient.rows = filas
+    with patch.object(sync_purchase_orders_all.httpx, "AsyncClient", _FakeAsyncClient):
+        asyncio.run(sync_purchase_orders_all.sync_purchase_order_detail(db, days=7))
+    db.expire_all()
+
+
+def test_s14_a_cron_cycle_after_a_decrease_below_received_marks_the_sobrante_and_audits_it(
+    db, pedido, active_user, sistema
 ) -> None:
     db.add(_line(1, item_id=100, qty="10"))
     db.flush()
     _ingreso(db, pedido, active_user, pod_id=1, cantidad="3")
-    _sync(db, pedido, active_user, [_gbp(1, item_id=100, qty=2)])
-    assert _row(db, 1).pod_qty == Decimal("3")
 
-    _FakeAsyncClient.rows = [_gbp(1, item_id=100, qty=2)]
-    with patch.object(sync_purchase_orders_all.httpx, "AsyncClient", _FakeAsyncClient):
-        asyncio.run(sync_purchase_orders_all.sync_purchase_order_detail(db, days=7))
-    db.expire_all()
+    _ciclo_cron(db, [_gbp(1, item_id=100, qty=2)])
 
-    assert _row(db, 1).pod_qty == Decimal("3")
-    saldos = {linea.pod_id: linea.saldo_pendiente for linea in computar_saldos(db, pedido).lineas}
-    assert saldos[1] == Decimal("0")
+    assert _row(db, 1).pod_qty == Decimal("2")
+    assert _sobrante(db, 1) == Decimal("1")
+    assert _saldo(db, pedido, 1) == Decimal("0")
+    evento = db.query(CompraEvento).filter_by(tipo="oc_actualizada_desde_gbp").one()
+    assert (evento.entidad_id, evento.usuario_id) == (pedido.id, sistema.id)
+    assert evento.payload["cambios"] == [
+        {"accion": "sobrante", "pod_id": 1, "item_id": 100, "antes": {"sobrante": "0"}, "despues": {"sobrante": "1"}}
+    ]
 
 
-def test_the_cron_still_writes_gbp_quantities_above_the_floor(db, pedido, active_user) -> None:
+def test_s14_a_second_identical_cron_cycle_changes_nothing(db, pedido, active_user, sistema) -> None:
+    db.add(_line(1, item_id=100, qty="10"))
+    db.flush()
+    _ingreso(db, pedido, active_user, pod_id=1, cantidad="3")
+    _ciclo_cron(db, [_gbp(1, item_id=100, qty=2)])
+
+    _ciclo_cron(db, [_gbp(1, item_id=100, qty=2)])
+
+    assert _sobrante(db, 1) == Decimal("1")
+    assert db.query(CompraEvento).filter_by(tipo="oc_actualizada_desde_gbp").count() == 1
+
+
+def test_s14_a_refresh_after_the_cron_does_not_mark_the_sobrante_twice(db, pedido, active_user, sistema) -> None:
+    db.add(_line(1, item_id=100, qty="10"))
+    db.flush()
+    _ingreso(db, pedido, active_user, pod_id=1, cantidad="3")
+    _ciclo_cron(db, [_gbp(1, item_id=100, qty=2)])
+
+    result = _sync(db, pedido, active_user, [_gbp(1, item_id=100, qty=2)])
+
+    assert result["cambios"] == []
+    assert _sobrante(db, 1) == Decimal("1")
+
+
+def test_the_cron_still_writes_gbp_quantities_above_received(db, pedido, active_user, sistema) -> None:
     db.add(_line(1, item_id=100, qty="10"))
     db.flush()
     _ingreso(db, pedido, active_user, pod_id=1, cantidad="3")
 
-    _FakeAsyncClient.rows = [_gbp(1, item_id=100, qty=8)]
-    with patch.object(sync_purchase_orders_all.httpx, "AsyncClient", _FakeAsyncClient):
-        asyncio.run(sync_purchase_orders_all.sync_purchase_order_detail(db, days=7))
-    db.expire_all()
+    _ciclo_cron(db, [_gbp(1, item_id=100, qty=8)])
 
     assert _row(db, 1).pod_qty == Decimal("8")
+    assert _sobrante(db, 1) is None
+    assert db.query(CompraEvento).count() == 0
 
 
 def test_every_oc_is_fetched_from_gbp_before_any_pedido_is_locked(db, pedido, active_user) -> None:

@@ -1,10 +1,15 @@
 """On-demand OC sync into tb_purchase_order_* via gbp-parser (braID+pohID): the "Actualizar OC" button.
 
-Works in every pedido state (controlado included) and never changes the pedido state or its control/receipt rows
-(ingresos and arribos are append-only). Owner rules (Compras, 14/12):
-- a line deleted in GBP without receipts leaves the OC; with receipts it stays with exactly what was received and
-  closed (processed), so nothing is pending on it;
-- a quantity lowered in GBP is taken, but never below what was received (``oc_recibido``, shared with the cron);
+Owner rules (Compras, 14/12 and revision 2 of 15/12):
+- on a controlled pedido (``controlado`` / ``con_faltantes``) it needs ``administracion.actualizar_oc_controlada``;
+  without it the refresh stays blocked (403), as before. Other pedidos refresh with "gestionar órdenes de compra";
+- only lines that changed in GBP are written and audited; an unchanged line keeps its control untouched;
+- a quantity raised in GBP is taken and the extra units become pending: a ``controlado`` pedido goes back to the
+  receiving flow (``recalcular_estado``) so Depósito receives them normally. Receipts and the control are never
+  lowered or undone (ingresos and arribos are append-only);
+- a quantity lowered in GBP is taken; below what was received, the excess becomes SOBRANTE on the line
+  (``oc_recibido``, shared with the cron). A line deleted in GBP without receipts leaves the OC; with receipts it
+  stays at 0, closed (processed), and everything received is sobrante;
 - lines added in GBP are added, the other fetched fields follow GBP;
 - every change is returned as a summary and audited in ``compras_eventos``.
 """
@@ -13,7 +18,7 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime
-from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+from decimal import Decimal
 from typing import Any
 
 import httpx
@@ -32,16 +37,22 @@ from app.models.purchase_order_detail import PurchaseOrderDetail
 from app.models.purchase_order_header import PurchaseOrderHeader
 from app.models.usuario import Usuario
 from app.services.oc_recibido import (
+    PERMISO_ACTUALIZAR_OC_CONTROLADA,
     bloquear_pedidos_de_ocs,
-    cantidad_con_piso,
+    fijar_sobrante,
+    fmt,
     recibido,
     recibido_en_pricing_por_pod,
+    sobrante,
 )
+from app.services.permisos_service import PermisosService
 
 logger = logging.getLogger(__name__)
 
 EVENTO_OC_ACTUALIZADA = "oc_actualizada_desde_gbp"
-_ESCALA = Decimal("0.000001")
+# Pedidos whose control is closed: refreshing their OC needs PERMISO_ACTUALIZAR_OC_CONTROLADA (the old guard).
+ESTADOS_CONTROLADOS = frozenset({"controlado", "con_faltantes"})
+_fmt = fmt
 
 # Minimal columns for link validation + detalle/saldos (pod_qty / confirmed / item / stor).
 _HEADER_PLAIN = {
@@ -164,20 +175,6 @@ def _pod_ids_with_local_activity(db: Session, *, pk: dict[str, Any], pod_ids: li
     return sorted(found)
 
 
-def _fmt(value: Any) -> Any:
-    """JSON-safe, comparable form of a mirror value (numbers without trailing zeros)."""
-    if value is None or isinstance(value, bool):
-        return value
-    if isinstance(value, datetime):
-        return value.isoformat()
-    try:
-        # Stored as Numeric(18, 6), which Postgres rounds half up: compare GBP values the same way, or a longer one
-        # differs on every run.
-        return format(Decimal(str(value)).quantize(_ESCALA, rounding=ROUND_HALF_UP).normalize(), "f")
-    except (InvalidOperation, ValueError):
-        return str(value)
-
-
 def _cambio(accion: str, pod_id: int, item_id: Any, antes: dict[str, Any], despues: dict[str, Any]) -> dict[str, Any]:
     return {
         "accion": accion,
@@ -196,11 +193,10 @@ def _resolve_stale_pods(
     ingresos: dict[tuple[int, int, int, int], Decimal],
     detail_counts: dict[str, int],
     cambios: list[dict[str, Any]],
+    usuario_id: int | None,
 ) -> tuple[list[int], list[int]]:
-    """Lines GBP no longer returns: removed when nothing was received, kept at the received quantity otherwise.
-
-    A kept line is marked processed so no pending view counts it again; its receipts stay linked by pod_id.
-    """
+    """Lines GBP no longer returns: removed when nothing was received; otherwise kept at 0, closed (processed), with
+    everything received as sobrante. Receipts stay linked by pod_id."""
     stale = (
         db.query(PurchaseOrderDetail)
         .filter_by(**pk)
@@ -211,23 +207,27 @@ def _resolve_stale_pods(
     removed: list[PurchaseOrderDetail] = []
     for row in stale:
         key = (pk["comp_id"], pk["bra_id"], pk["poh_id"], int(row.pod_id))
-        recibido_linea = recibido(row.pod_confirmedqty, ingresos.get(key, Decimal("0")))
-        if recibido_linea <= 0:
+        en_pricing = ingresos.get(key, Decimal("0"))
+        if recibido(row.pod_confirmedqty, en_pricing) <= 0:
             removed.append(row)
             continue
         antes_qty = _fmt(row.pod_qty)
-        if antes_qty != _fmt(recibido_linea) or row.pod_isprocessed is not True:
-            row.pod_qty = recibido_linea
-            row.pod_isprocessed = True
-            cambios.append(
-                _cambio(
-                    "ajustada_a_recibido",
-                    row.pod_id,
-                    row.item_id,
-                    {"pod_qty": antes_qty},
-                    {"pod_qty": _fmt(recibido_linea)},
-                )
-            )
+        if antes_qty == "0" and row.pod_isprocessed is True:
+            continue  # already resolved: unchanged, untouched
+        row.pod_qty = Decimal("0")
+        row.pod_isprocessed = True
+        cambios.append(
+            _cambio("quitada_con_recepcion", row.pod_id, row.item_id, {"pod_qty": antes_qty}, {"pod_qty": "0"})
+        )
+        cambio_sobrante = fijar_sobrante(
+            db,
+            key,
+            item_id=row.item_id,
+            cantidad=sobrante(0, row.pod_confirmedqty, en_pricing),
+            usuario_id=usuario_id,
+        )
+        if cambio_sobrante:
+            cambios.append(cambio_sobrante)
     if not removed:
         db.flush()
         return [], []
@@ -305,11 +305,12 @@ def _aplicar_oc(
     oc_poh_id: int,
     headers: list[dict[str, Any]],
     details: list[dict[str, Any]],
+    usuario_id: int | None,
 ) -> dict[str, Any]:
-    """Upsert header + detail of one OC already read from GBP, under the lock of its pedidos.
+    """Upsert header + the CHANGED detail lines of one OC already read from GBP, under the lock of its pedidos.
 
-    Lines GBP no longer returns are removed when nothing was received, kept at the received quantity otherwise
-    (``_resolve_stale_pods``); skipped when GBP returned no detail line with a pod_id.
+    Lines GBP no longer returns are removed when nothing was received, kept at 0 with their receipts as sobrante
+    otherwise (``_resolve_stale_pods``); skipped when GBP returned no detail line with a pod_id.
     """
     pk = {"comp_id": oc_comp_id, "bra_id": oc_bra_id, "poh_id": oc_poh_id}
     header_counts = {"created": 0, "updated": 0, "error": 0}
@@ -332,25 +333,26 @@ def _aplicar_oc(
         seen_pod_ids.add(pod_id_int)
         detail_pk = {**pk, "pod_id": pod_id_int}
         datos = _map_record(record, pk=detail_pk, plain=_DETAIL_PLAIN, dts=_DETAIL_DT, bools=_DETAIL_BOOL)
-        datos["pod_qty"] = cantidad_con_piso(
-            datos.get("pod_qty"),
-            datos.get("pod_confirmedqty"),
-            ingresos.get((int(oc_comp_id), int(oc_bra_id), int(oc_poh_id), pod_id_int), Decimal("0")),
-        )
+        key_linea = (int(oc_comp_id), int(oc_bra_id), int(oc_poh_id), pod_id_int)
         existente = db.query(PurchaseOrderDetail).filter_by(**detail_pk).first()
+        qty_cambio = existente is None
         if existente is None:
             cambios.append(
-                _cambio("agregada", pod_id_int, datos.get("item_id"), {}, {"pod_qty": _fmt(datos["pod_qty"])})
+                _cambio("agregada", pod_id_int, datos.get("item_id"), {}, {"pod_qty": _fmt(datos.get("pod_qty"))})
             )
         else:
             antes = {k: _fmt(getattr(existente, k)) for k in datos if k not in detail_pk}
             despues = {k: _fmt(v) for k, v in datos.items() if k not in detail_pk}
             changed = [k for k in despues if antes[k] != despues[k]]
-            if "pod_qty" in changed and Decimal(despues["pod_qty"] or 0) < Decimal(antes["pod_qty"] or 0):
+            if not changed:
+                continue  # unchanged in GBP: no write, no audit, its control stays as it is
+            if "pod_qty" in changed:
                 changed.remove("pod_qty")
+                qty_cambio = True
+                subio = Decimal(despues["pod_qty"] or 0) > Decimal(antes["pod_qty"] or 0)
                 cambios.append(
                     _cambio(
-                        "cantidad_bajada",
+                        "cantidad_subida" if subio else "cantidad_bajada",
                         pod_id_int,
                         datos.get("item_id"),
                         {"pod_qty": antes["pod_qty"]},
@@ -369,6 +371,18 @@ def _aplicar_oc(
                 )
         key = _upsert(db, model=PurchaseOrderDetail, filters=detail_pk, datos=datos)
         detail_counts[key] = detail_counts.get(key, 0) + 1
+        if qty_cambio:
+            cambio_sobrante = fijar_sobrante(
+                db,
+                key_linea,
+                item_id=datos.get("item_id"),
+                cantidad=sobrante(
+                    datos.get("pod_qty"), datos.get("pod_confirmedqty"), ingresos.get(key_linea, Decimal("0"))
+                ),
+                usuario_id=usuario_id,
+            )
+            if cambio_sobrante:
+                cambios.append(cambio_sobrante)
 
     deleted_pod_ids: list[int] = []
     with_activity: list[int] = []
@@ -386,7 +400,13 @@ def _aplicar_oc(
         )
     else:
         deleted_pod_ids, with_activity = _resolve_stale_pods(
-            db, pk=pk, seen_pod_ids=seen_pod_ids, ingresos=ingresos, detail_counts=detail_counts, cambios=cambios
+            db,
+            pk=pk,
+            seen_pod_ids=seen_pod_ids,
+            ingresos=ingresos,
+            detail_counts=detail_counts,
+            cambios=cambios,
+            usuario_id=usuario_id,
         )
 
     return {
@@ -412,15 +432,23 @@ def sync_ocs_for_pedido(
     oc_bra_id: int | None = None,
     oc_poh_id: int | None = None,
 ) -> list[dict[str, Any]]:
-    """Sync all linked OCs for a pedido, or one triple if provided, in any pedido state.
+    """Sync all linked OCs for a pedido, or one triple if provided.
 
-    The pedido state and its control/receipt rows are never touched (see the module docstring for the line rules).
-    Each OC whose lines changed leaves one ``compras_eventos`` row with who, the OC and every changed line with its
-    before and after values.
+    A controlled pedido needs ``administracion.actualizar_oc_controlada`` (403 otherwise). Its control/receipt rows
+    are never touched; a ``controlado`` pedido whose OC gained units goes back to receiving (see the module docstring
+    for the line rules). Each OC whose lines changed leaves one ``compras_eventos`` row with who, the OC, every changed
+    line with its before and after values, and the pedido state change if any.
     """
     pedido = db.get(PedidoCompra, pedido_id)
     if pedido is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Pedido no encontrado")
+    if pedido.estado in ESTADOS_CONTROLADOS and not PermisosService(db).tiene_permiso(
+        usuario, PERMISO_ACTUALIZAR_OC_CONTROLADA
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="El pedido ya fue controlado: actualizar su OC requiere el permiso 'Actualizar OC controlada'.",
+        )
 
     triples = triples_for_pedido(db, pedido)
     if not triples:
@@ -454,9 +482,10 @@ def sync_ocs_for_pedido(
             detail="El pedido está siendo recibido en Depósito. Reintentá en unos segundos.",
         ) from exc
     results = [
-        _aplicar_oc(db, oc_comp_id=c, oc_bra_id=b, oc_poh_id=p, headers=headers, details=details)
+        _aplicar_oc(db, oc_comp_id=c, oc_bra_id=b, oc_poh_id=p, headers=headers, details=details, usuario_id=usuario.id)
         for (c, b, p), (headers, details) in leidas
     ]
+    estado_cambio = _reabrir_si_sumo_unidades(db, pedido, results)
     for result in results:
         if not result["cambios"]:
             continue
@@ -473,8 +502,36 @@ def sync_ocs_for_pedido(
                         "poh_id": result["oc_poh_id"],
                     },
                     "cambios": result["cambios"],
+                    **({"estado": estado_cambio} if estado_cambio else {}),
                 },
             )
         )
     db.flush()
     return results
+
+
+def _reabrir_si_sumo_unidades(
+    db: Session, pedido: PedidoCompra, results: list[dict[str, Any]]
+) -> dict[str, str] | None:
+    """A ``controlado`` pedido whose OC gained units goes back to receiving, so Depósito receives the extra units
+    through the normal flow. Same transition rule as a receipt (``recalcular_estado``); nothing else is touched."""
+    if pedido.estado != "controlado":
+        return None
+    if not any(c["accion"] in ("cantidad_subida", "agregada") for r in results for c in r["cambios"]):
+        return None
+    from app.services.recepcion_service import computar_saldos, recalcular_estado  # recepcion imports the mirror
+
+    db.flush()
+    saldos = [
+        {
+            "pod_id": linea.pod_id,
+            "saldo": linea.saldo_pendiente,
+            "oc_comp_id": linea.oc_comp_id,
+            "oc_bra_id": linea.oc_bra_id,
+            "oc_poh_id": linea.oc_poh_id,
+        }
+        for linea in computar_saldos(db, pedido).lineas
+    ]
+    antes = pedido.estado
+    despues = recalcular_estado(db, pedido, saldos)
+    return {"antes": antes, "despues": despues} if despues != antes else None

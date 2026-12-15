@@ -1,22 +1,28 @@
-"""What was already received on an OC line, and the quantity floor it sets.
+"""What was already received on an OC line, and the sobrante a lowered quantity leaves (Compras, owner 15/12).
 
-Owner rule (Compras, 14/12): a line whose quantity was lowered in GBP takes the new quantity, but never less than
-what was already received, so the depósito balance (pod_qty - confirmed - ingresos) never goes negative. Received
-= ``pod_confirmedqty`` (receipts made in GBP) + what Pricing received on that OC line: the larger of the control
-ingresos and the partial receipts saved in Depósito ("Guardar esta recepción", arribo progress). Both count the same
-goods (arribo first, control later), so they are not added. Pricing never writes back to GBP, so GBP's confirmed and
-Pricing's receipts never overlap.
+Owner rule: "Se da la posibilidad de sumar las unidades no de bajarlas" / "Si bajan las unidades de la oc te van a
+sobrar 3 unidades por ejemplo hay que marcarlas como sobrantes, pero que depósito no las pueda borrar". A line always
+takes GBP's quantity; when that is below what was already received, the excess is recorded as SOBRANTE on the line
+(``pedido_compra_sobrantes``), so receipts stay linked and the deposit balance (quantity - received + sobrante) never
+goes negative. Receipts and the control are never touched.
+
+Received = ``pod_confirmedqty`` (receipts made in GBP) + what Pricing received on that OC line: the larger of the
+control ingresos and the partial receipts saved in Depósito ("Guardar esta recepción", arribo progress). Both count the
+same goods (arribo first, control later), so they are not added. Pricing never writes back to GBP, so GBP's confirmed
+and Pricing's receipts never overlap.
 
 Both writers lock the OC's pedidos (``bloquear_pedidos_de_oc``, the row receipt entry locks) BEFORE reading what was
 received and keep the lock until they commit, so a receipt saved meanwhile is either read or waits.
 
 ONE helper for both writers of ``tb_purchase_order_detail``: the "Actualizar OC" button
-(``oc_mirror_sync_service``) and the cron ``sync_purchase_orders_all``.
+(``oc_mirror_sync_service``) and the cron ``sync_purchase_orders_all``. Only a line whose quantity changed gets its
+sobrante recomputed, so a sobrante edited by hand stays until GBP changes that line again.
 """
 
 from __future__ import annotations
 
-from decimal import Decimal
+from datetime import datetime
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any, Iterable
 
 from sqlalchemy import func, text
@@ -26,10 +32,14 @@ from app.models.pedido_compra import PedidoCompra
 from app.models.pedido_compra_arribo_progreso import PedidoCompraArriboProgreso
 from app.models.pedido_compra_ingresos import PedidoCompraIngreso
 from app.models.pedido_compra_oc import PedidoCompraOc
+from app.models.pedido_compra_sobrante import PedidoCompraSobrante
 
 PodKey = tuple[int, int, int, int]  # (comp_id, bra_id, poh_id, pod_id)
 # How long a writer waits for a pedido another transaction holds (a receipt in Depósito) before giving up.
 LOCK_TIMEOUT = "30s"
+
+# Refreshing an OC of a controlled pedido, and editing or deleting sobrantes (owner, 15/12).
+PERMISO_ACTUALIZAR_OC_CONTROLADA = "administracion.actualizar_oc_controlada"
 
 
 def _dec(value: Any) -> Decimal:
@@ -110,10 +120,77 @@ def recibido(confirmed: Any, en_pricing: Decimal) -> Decimal:
     return _dec(confirmed) + en_pricing
 
 
-def cantidad_con_piso(gbp_qty: Any, confirmed: Any, en_pricing: Decimal) -> Any:
-    """The quantity to store: GBP's, but never below what was received. ``None`` from GBP stays ``None``."""
-    if gbp_qty is None:
+_ESCALA = Decimal("0.000001")  # Numeric(18, 6), as the mirror and the sobrantes store quantities
+
+
+def fmt(value: Any) -> Any:
+    """JSON-safe, comparable form of a mirror value (numbers without trailing zeros)."""
+    if value is None or isinstance(value, bool):
+        return value
+    if isinstance(value, datetime):
+        return value.isoformat()
+    try:
+        # Stored as Numeric(18, 6), which Postgres rounds half up: compare GBP values the same way, or a longer one
+        # differs on every run.
+        return format(Decimal(str(value)).quantize(_ESCALA, rounding=ROUND_HALF_UP).normalize(), "f")
+    except (InvalidOperation, ValueError):
+        return str(value)
+
+
+def sobrante(qty: Any, confirmed: Any, en_pricing: Decimal) -> Decimal:
+    """Units received above the line's quantity (0 when none); a quantity GBP did not send counts as 0."""
+    exceso = recibido(confirmed, en_pricing) - _dec(qty)
+    return exceso if exceso > 0 else Decimal("0")
+
+
+def fijar_sobrante(
+    db: Session, key: PodKey, *, item_id: Any, cantidad: Decimal, usuario_id: int | None
+) -> dict[str, Any] | None:
+    """Leave the line's sobrante at ``cantidad`` (none when 0). Returns the audit change, or None when unchanged."""
+    comp_id, bra_id, poh_id, pod_id = key
+    fila = (
+        db.query(PedidoCompraSobrante)
+        .filter_by(oc_comp_id=comp_id, oc_bra_id=bra_id, oc_poh_id=poh_id, pod_id=pod_id)
+        .one_or_none()
+    )
+    antes = _dec(fila.cantidad) if fila is not None else Decimal("0")
+    if fmt(antes) == fmt(cantidad):
         return None
-    piso = recibido(confirmed, en_pricing)
-    qty = _dec(gbp_qty)
-    return piso if qty < piso else gbp_qty
+    if cantidad <= 0:
+        db.delete(fila)
+    elif fila is not None:
+        fila.cantidad = cantidad
+        fila.usuario_id = usuario_id
+    else:
+        db.add(
+            PedidoCompraSobrante(
+                oc_comp_id=comp_id,
+                oc_bra_id=bra_id,
+                oc_poh_id=poh_id,
+                pod_id=pod_id,
+                item_id=int(item_id) if item_id is not None else None,
+                cantidad=cantidad,
+                usuario_id=usuario_id,
+            )
+        )
+    db.flush()
+    return {
+        "accion": "sobrante",
+        "pod_id": int(pod_id),
+        "item_id": int(item_id) if item_id is not None else None,
+        "antes": {"sobrante": fmt(antes)},
+        "despues": {"sobrante": fmt(cantidad)},
+    }
+
+
+def sobrantes_por_pod(db: Session, poh_keys: Iterable[tuple[int, int, int]]) -> dict[PodKey, Decimal]:
+    """Sobrante per OC line of the given OCs."""
+    keys = {(int(c), int(b), int(p)) for c, b, p in poh_keys}
+    if not keys:
+        return {}
+    filas = db.query(PedidoCompraSobrante).filter(PedidoCompraSobrante.oc_poh_id.in_(sorted({p for _, _, p in keys})))
+    return {
+        (int(f.oc_comp_id), int(f.oc_bra_id), int(f.oc_poh_id), int(f.pod_id)): _dec(f.cantidad)
+        for f in filas
+        if (int(f.oc_comp_id), int(f.oc_bra_id), int(f.oc_poh_id)) in keys
+    }

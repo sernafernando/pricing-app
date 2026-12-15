@@ -14,6 +14,7 @@ from app.models.pedido_compra_arribo_progreso import PedidoCompraArriboProgreso
 from app.models.pedido_compra_ingresos import PedidoCompraIngreso
 from app.models.pedido_compra_oc import PedidoCompraOc
 from app.models.proveedor import OrigenProveedor, Proveedor
+from app.models.pedido_compra_sobrante import PedidoCompraSobrante
 from app.models.purchase_order_detail import PurchaseOrderDetail
 from app.models.purchase_order_header import PurchaseOrderHeader
 from app.models.usuario import Usuario
@@ -410,7 +411,10 @@ def test_sync_prune_reports_deleted_pods_and_warns_on_local_activity(
         int(r.pod_id): r.pod_qty
         for r in db.query(PurchaseOrderDetail).filter_by(comp_id=1, bra_id=45, poh_id=500).all()
     }
-    assert kept == {10: Decimal("1"), 11: Decimal("2"), 99: Decimal("5")}
+    # S13: a deleted line with receipts stays at 0 and everything received is sobrante.
+    assert kept == {10: Decimal("0"), 11: Decimal("0"), 99: Decimal("5")}
+    sobrantes = {int(f.pod_id): f.cantidad for f in db.query(PedidoCompraSobrante).all()}
+    assert sobrantes == {10: Decimal("1"), 11: Decimal("2")}
 
 
 def test_sync_missing_processed_flag_keeps_stored_value(db, empresa, proveedor, active_user) -> None:

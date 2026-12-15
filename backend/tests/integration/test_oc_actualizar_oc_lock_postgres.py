@@ -29,6 +29,7 @@ from app.models.pedido_compra_arribo_progreso import PedidoCompraArriboProgreso
 from app.models.pedido_compra_ingresos import PedidoCompraIngreso
 from app.models.pedido_compra_oc import PedidoCompraOc
 from app.models.purchase_order_detail import PurchaseOrderDetail
+from app.models.pedido_compra_sobrante import PedidoCompraSobrante
 from app.models.producto import ProductoERP
 from app.models.purchase_order_header import PurchaseOrderHeader
 from app.models.tb_storage import TbStorage
@@ -56,6 +57,7 @@ TABLES = [
     PurchaseOrderHeader.__table__,
     PurchaseOrderDetail.__table__,
     CompraEvento.__table__,
+    PedidoCompraSobrante.__table__,
     TbStorage.__table__,
     ProductoERP.__table__,
 ]
@@ -186,9 +188,10 @@ def test_a_receipt_committed_during_a_refresh_keeps_its_line_and_a_later_one_wai
     hilo.join(timeout=10)
     assert not hilo.is_alive()
 
-    assert _qty(pg, 2) == Decimal("2")
+    assert _qty(pg, 2) == Decimal("0")  # deleted in GBP, kept because it has a receipt
     with sessionmaker(bind=pg)() as db:
         assert db.query(PedidoCompraIngreso).filter_by(pedido_id=pedido_id).count() == 2
+        assert db.query(PedidoCompraSobrante).filter_by(pod_id=2).one().cantidad == Decimal("2")
 
 
 class _FakeResponse:
@@ -218,7 +221,8 @@ class _FakeAsyncClient:
         return _FakeResponse(self.rows)
 
 
-def test_the_cron_waits_for_a_receipt_in_progress_and_floors_at_it(pg: Engine) -> None:
+def test_the_cron_waits_for_a_receipt_in_progress_and_counts_it_in_the_sobrante(pg: Engine, monkeypatch) -> None:
+    monkeypatch.setattr(sync_purchase_orders_all, "get_system_user_id", lambda db: USER.id)
     pedido_id = _sembrar(pg, {1: "10"})
     with sessionmaker(bind=pg)() as db:
         _registrar_ingreso(db, pedido_id, 1, "3")
@@ -241,13 +245,18 @@ def test_the_cron_waits_for_a_receipt_in_progress_and_floors_at_it(pg: Engine) -
     hilo.join(timeout=10)
     assert not hilo.is_alive()
 
-    assert _qty(pg, 1) == Decimal("5")  # 3 + 2 received: the depósito balance stays at 0, never negative
+    assert _qty(pg, 1) == Decimal("1")  # GBP's quantity
+    with sessionmaker(bind=pg)() as db:
+        # 3 + 2 received over an OC of 1: the receipt that waited is counted, the balance stays at 0
+        assert db.query(PedidoCompraSobrante).filter_by(pod_id=1).one().cantidad == Decimal("4")
+        assert db.query(CompraEvento).filter_by(tipo="oc_actualizada_desde_gbp").count() == 1
 
 
 def test_the_cron_gives_up_on_an_oc_whose_pedido_stays_locked_and_goes_on(pg: Engine, monkeypatch) -> None:
     """A receipt transaction left hanging never pins the cron: past the lock timeout it skips that OC, keeps going."""
     from app.services import oc_recibido
 
+    monkeypatch.setattr(sync_purchase_orders_all, "get_system_user_id", lambda db: USER.id)
     monkeypatch.setattr(oc_recibido, "LOCK_TIMEOUT", "500ms")
     pedido_id = _sembrar(pg, {1: "10"})
     with sessionmaker(bind=pg)() as db:
