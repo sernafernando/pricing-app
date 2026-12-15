@@ -13,6 +13,7 @@ import {
   Check,
   AlertCircle,
   Trophy,
+  UserPlus,
 } from 'lucide-react';
 import { useDebounce } from '../hooks/useDebounce';
 import { useQueryFilters } from '../hooks/useQueryFilters';
@@ -21,10 +22,13 @@ import styles from './Clientes.module.css';
 import api from '../services/api';
 import ModalDetalleCliente from '../components/ModalDetalleCliente';
 import SearchInput from '../components/SearchInput';
+import ClienteAltaModal from '../components/clientes/ClienteAltaModal';
 
 // Daniela D1 "Ver ranking" (metricas-fuera-ranking-marcas S2): the por fuera customers ranking, for who can open it.
 const RANKING_URL = '/metricas-ml?canal=fuera&resumen=clientes';
 const PERMISO_RANKING = 'ventas_fuera.ver_metricas_pdf';
+// cargador-clientes S9a: "Nuevo cliente", for who may create customers.
+const PERMISO_CREAR = 'clientes.crear';
 // A customer's ficha (the detail modal's data), for a row click and for a `?cliente=` link alike.
 const obtenerCliente = (custId, compId) =>
   api.get(`/clientes/${custId}?comp_id=${compId}`).then(({ data }) => data);
@@ -90,6 +94,9 @@ export default function Clientes() {
   const [camposDisponibles, setCamposDisponibles] = useState([]);
   const [camposSeleccionados, setCamposSeleccionados] = useState([]);
   const [exportando, setExportando] = useState(false);
+
+  // Alta: the modal's card link (`?cliente=`) opens the new customer's ficha through the effect below.
+  const [mostrarAlta, setMostrarAlta] = useState(false);
 
   const debouncedSearch = useDebounce(searchInput, 500);
 
@@ -323,6 +330,12 @@ export default function Clientes() {
           )}
         </div>
         <div className={styles.headerActions}>
+          {tienePermiso(PERMISO_CREAR) && (
+            <button type="button" className={styles.btnNuevo} onClick={() => setMostrarAlta(true)}>
+              <UserPlus size={14} aria-hidden="true" />
+              Nuevo cliente
+            </button>
+          )}
           {tienePermiso(PERMISO_RANKING) && (
             <Link to={RANKING_URL} className={styles.btnRanking} title="Ranking de clientes de las ventas por fuera">
               <Trophy size={14} aria-hidden="true" />
@@ -727,6 +740,10 @@ export default function Clientes() {
           onClose={() => setMostrarModalDetalle(false)}
           onActualizar={handleActualizarCliente}
         />
+      )}
+
+      {mostrarAlta && (
+        <ClienteAltaModal isOpen onClose={() => setMostrarAlta(false)} onCreated={() => cargarClientes()} />
       )}
     </div>
   );
