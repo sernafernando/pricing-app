@@ -197,7 +197,8 @@ export default function CrmMiDia() {
           <Dato label="Conversaciones" valor={dia.conversaciones} />
           <Dato label="Sin clasificar" valor={dia.sin_clasificar} alerta={dia.sin_clasificar > 0} />
           <Dato label="Sin responder" valor={dia.sin_responder} alerta={dia.sin_responder > 0} />
-          <Dato label="Mediana de respuesta" valor={dia.mediana_respuesta_min == null ? '—' : minutos(dia.mediana_respuesta_min)} />
+          <Dato label="Respuesta WhatsApp" valor={dia.mediana_respuesta_whatsapp_min == null ? '—' : minutos(dia.mediana_respuesta_whatsapp_min)} />
+          <Dato label="Respuesta mail" valor={dia.mediana_respuesta_mail_min == null ? '—' : minutos(dia.mediana_respuesta_mail_min)} />
           {CLASES.map((c) => (
             <Dato key={c.tipo} label={c.label} valor={dia[c.contador]} />
           ))}

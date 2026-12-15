@@ -14,6 +14,9 @@ const CLIENTES = [
 /** The longest range the team listing serves (`MAX_DIAS` in services/crm_actividad.py), both ends included. */
 const MAX_DIAS = 93;
 
+// The team's total row only carries the response times: the counters stay per seller.
+const SIN_TOTAL = ['segmento', 'llamadas', 'conversaciones', 'sin_clasificar', 'sin_responder', 'respondidas_mail', 'cerradas'];
+const mediana = (valor) => (valor == null ? '—' : minutos(valor));
 const manual = (dia, campo) => (dia.estado === 'cargado' ? dia[campo] ?? 0 : '—');
 
 /** A count that needs the seller's attention when above zero: an icon with a label, not only a color. */
@@ -73,6 +76,8 @@ export default function CrmEquipo() {
   );
   // "Grupo Ventas (sin atribuir)": the group's incoming calls nobody is known to have answered, in the whole team's view.
   const grupo = vendedor ? [] : (equipo?.sin_atribuir ?? []);
+  // crm-mail-tiempo-respuesta S1/S2: the whole team's response time per day, only with every seller in view.
+  const total = vendedor ? [] : (equipo?.equipo ?? []);
   const clientes = useMemo(
     () => CLIENTES.filter((c) => equipo?.vendedores.some((v) => v.dias.some((d) => c.campo in d))),
     [equipo],
@@ -117,9 +122,9 @@ export default function CrmEquipo() {
         </p>
       )}
 
-      {equipo && filas.length === 0 && grupo.length === 0 && <p className={styles.vacio}>No hay vendedores con días en este rango.</p>}
+      {equipo && filas.length === 0 && grupo.length === 0 && total.length === 0 && <p className={styles.vacio}>No hay vendedores con días en este rango.</p>}
 
-      {(filas.length > 0 || grupo.length > 0) && (
+      {(filas.length > 0 || grupo.length > 0 || total.length > 0) && (
         <div className={`table-container-tesla ${styles.contenedor}`}>
           <table className={`table-tesla ${styles.tabla}`} aria-label="Actividad del equipo">
             <thead className="table-tesla-head">
@@ -133,7 +138,8 @@ export default function CrmEquipo() {
                 <th scope="col">Sin responder</th>
                 <th scope="col">Respondidas por mail</th>
                 <th scope="col">Cerradas sin respuesta</th>
-                <th scope="col">Mediana de respuesta</th>
+                <th scope="col">Respuesta WhatsApp</th>
+                <th scope="col">Respuesta mail</th>
                 {CLASES.map((c) => (
                   <th scope="col" key={c.tipo}>{c.label}</th>
                 ))}
@@ -158,7 +164,8 @@ export default function CrmEquipo() {
                   <Alerta valor={dia.sin_responder} />
                   <td>{dia.respondidas_mail ?? 0}</td>
                   <td>{dia.cerradas_sin_respuesta ?? 0}</td>
-                  <td>{dia.mediana_respuesta_min == null ? '—' : minutos(dia.mediana_respuesta_min)}</td>
+                  <td>{mediana(dia.mediana_respuesta_whatsapp_min)}</td>
+                  <td>{mediana(dia.mediana_respuesta_mail_min)}</td>
                   {CLASES.map((c) => (
                     <td key={c.tipo}>{dia[c.contador]}</td>
                   ))}
@@ -175,8 +182,26 @@ export default function CrmEquipo() {
                   <td>{diaCorto(dia.fecha)}</td>
                   <td className={styles.apagado}>—</td>
                   <td>{dia.llamadas}</td>
-                  <td className={styles.apagado} colSpan={8 + CLASES.length + clientes.length}>
+                  <td className={styles.apagado} colSpan={9 + CLASES.length + clientes.length}>
                     Entrantes al grupo Ventas sin un interno que las atendió
+                  </td>
+                </tr>
+              ))}
+              {total.map((dia) => (
+                <tr key={`equipo-${dia.fecha}`}>
+                  <td className={styles.fijo}>Equipo (total)</td>
+                  <td>{diaCorto(dia.fecha)}</td>
+                  {SIN_TOTAL.map((columna) => (
+                    <td key={columna} className={styles.apagado}>
+                      —
+                    </td>
+                  ))}
+                  <td>{mediana(dia.mediana_respuesta_whatsapp_min)}</td>
+                  <td>{mediana(dia.mediana_respuesta_mail_min)}</td>
+                  <td className={styles.apagado} colSpan={2 + CLASES.length + clientes.length}>
+                    {dia.mail_respondidos_sin_asignar > 0
+                      ? `Mail sin asignar (respondido fuera de Pricing): ${dia.mail_respondidos_sin_asignar}, mediana ${minutos(dia.mediana_respuesta_mail_sin_asignar_min)}`
+                      : 'Sin mails respondidos fuera de Pricing'}
                   </td>
                 </tr>
               ))}

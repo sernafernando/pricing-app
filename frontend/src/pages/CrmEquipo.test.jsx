@@ -21,7 +21,8 @@ const derivados = {
   requerian_respuesta: 0,
   respondidas: 0,
   sin_responder: 0,
-  mediana_respuesta_min: null,
+  mediana_respuesta_whatsapp_min: null,
+  mediana_respuesta_mail_min: null,
 };
 
 const EQUIPO = {
@@ -48,7 +49,8 @@ const EQUIPO = {
           sin_responder: 2,
           respondidas_mail: 3,
           cerradas_sin_respuesta: 1,
-          mediana_respuesta_min: 12.5,
+          mediana_respuesta_whatsapp_min: 12.5,
+          mediana_respuesta_mail_min: 95,
         },
       ],
     },
@@ -98,7 +100,10 @@ describe('CrmEquipo', () => {
     expect(celda(ana, 'Conversaciones')).toHaveTextContent('4');
     expect(celda(ana, 'Sin clasificar')).toHaveTextContent('1');
     expect(celda(ana, 'Sin responder')).toHaveTextContent('2');
-    expect(celda(ana, 'Mediana de respuesta')).toHaveTextContent('12,5 min');
+    // crm-mail-tiempo-respuesta S1: WhatsApp and mail apart, never one mixed median.
+    expect(screen.queryByRole('columnheader', { name: 'Mediana de respuesta' })).not.toBeInTheDocument();
+    expect(celda(ana, 'Respuesta WhatsApp')).toHaveTextContent('12,5 min');
+    expect(celda(ana, 'Respuesta mail')).toHaveTextContent('95 min');
     expect(celda(ana, 'Contacto efectivo')).toHaveTextContent('3');
     expect(celda(ana, 'Cotización')).toHaveTextContent('2');
     expect(celda(ana, 'Reuniones / visitas')).toHaveTextContent('2');
@@ -110,8 +115,30 @@ describe('CrmEquipo', () => {
     const beto = (await nombre('Vendedor Beto')).closest('tr');
     expect(celda(beto, 'Segmento')).toHaveTextContent('Sin cargar');
     expect(celda(beto, 'Llamadas')).toHaveTextContent('Sin interno');
-    expect(celda(beto, 'Mediana de respuesta')).toHaveTextContent('—');
+    expect(celda(beto, 'Respuesta WhatsApp')).toHaveTextContent('—');
+    expect(celda(beto, 'Respuesta mail')).toHaveTextContent('—');
     expect(celda(beto, 'Reuniones / visitas')).toHaveTextContent('—');
+  });
+
+  it('shows the whole team per day with the mail replied outside Pricing as sin asignar', async () => {
+    respuesta = {
+      ...EQUIPO,
+      equipo: [
+        {
+          fecha: '2026-12-09',
+          mediana_respuesta_whatsapp_min: 12.5,
+          mediana_respuesta_mail_min: 60,
+          mail_respondidos_sin_asignar: 2,
+          mediana_respuesta_mail_sin_asignar_min: 30,
+        },
+      ],
+    };
+    render(<CrmEquipo />);
+    const total = (await nombre('Equipo (total)')).closest('tr');
+    expect(celda(total, 'Día')).toHaveTextContent('mié 09/12');
+    expect(celda(total, 'Respuesta WhatsApp')).toHaveTextContent('12,5 min');
+    expect(celda(total, 'Respuesta mail')).toHaveTextContent('60 min');
+    expect(total).toHaveTextContent('Mail sin asignar (respondido fuera de Pricing): 2, mediana 30 min');
   });
 
   it('shows nuevos clientes and conversiones only when the API sends them', async () => {
