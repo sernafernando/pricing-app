@@ -1,0 +1,59 @@
+"""Editing or deleting a sobrante of an OC line (Compras, owner 15/12, S13).
+
+Owner, verbatim: "hay que marcarlas como sobrantes, pero que depósito no las pueda borrar". Only holders of
+``administracion.actualizar_oc_controlada`` reach these functions (the router requires it); Depósito only sees
+sobrantes. Each change locks the OC's pedidos (as receipts and "Actualizar OC" do) and is audited in
+``compras_eventos`` (tipo ``sobrante_modificado``) with who, the OC line and the before/after quantity.
+"""
+
+from __future__ import annotations
+
+from decimal import Decimal
+
+from fastapi import HTTPException, status
+from sqlalchemy.orm import Session
+
+from app.models.compra_evento import CompraEvento
+from app.models.pedido_compra import PedidoCompra
+from app.models.pedido_compra_oc import triples_for_pedido
+from app.models.pedido_compra_sobrante import PedidoCompraSobrante
+from app.models.usuario import Usuario
+from app.services.oc_recibido import bloquear_pedidos_de_oc, fijar_sobrante
+
+EVENTO_SOBRANTE_MODIFICADO = "sobrante_modificado"
+
+
+def _sobrante_del_pedido(db: Session, pedido_id: int, sobrante_id: int) -> tuple[PedidoCompra, PedidoCompraSobrante]:
+    pedido = db.get(PedidoCompra, pedido_id)
+    sobrante = db.get(PedidoCompraSobrante, sobrante_id)
+    if pedido is None or sobrante is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Sobrante no encontrado")
+    triple = (int(sobrante.oc_comp_id), int(sobrante.oc_bra_id), int(sobrante.oc_poh_id))
+    if triple not in {(int(c), int(b), int(p)) for c, b, p in triples_for_pedido(db, pedido)}:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Sobrante no encontrado en este pedido")
+    return pedido, sobrante
+
+
+def fijar_sobrante_de_pedido(
+    db: Session, *, pedido_id: int, sobrante_id: int, cantidad: Decimal, usuario: Usuario
+) -> PedidoCompraSobrante | None:
+    """Set the sobrante to ``cantidad`` (0 deletes it) and audit the change; returns the row, or None if deleted."""
+    pedido, sobrante = _sobrante_del_pedido(db, pedido_id, sobrante_id)
+    key = (int(sobrante.oc_comp_id), int(sobrante.oc_bra_id), int(sobrante.oc_poh_id), int(sobrante.pod_id))
+    bloquear_pedidos_de_oc(db, *key[:3])
+    cambio = fijar_sobrante(db, key, item_id=sobrante.item_id, cantidad=cantidad, usuario_id=usuario.id)
+    if cambio is not None:
+        db.add(
+            CompraEvento(
+                entidad_tipo=CompraEvento.ENTIDAD_TIPO_PEDIDO,
+                entidad_id=pedido.id,
+                tipo=EVENTO_SOBRANTE_MODIFICADO,
+                usuario_id=usuario.id,
+                payload={
+                    "oc": {"comp_id": key[0], "bra_id": key[1], "poh_id": key[2]},
+                    "cambios": [cambio],
+                },
+            )
+        )
+        db.flush()
+    return db.get(PedidoCompraSobrante, sobrante_id) if cantidad > 0 else None

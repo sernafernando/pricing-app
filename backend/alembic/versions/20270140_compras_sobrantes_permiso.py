@@ -8,7 +8,7 @@ Owner rule (Compras, 15/12), "Actualizar OC" revision 2:
 - ``pedido_compra_sobrantes``: one row per OC line with the units received above what the OC now asks for (GBP
   lowered or deleted a line that already had receipts). Receipts stay linked; the deposit balance never goes negative.
 - Permission ``administracion.actualizar_oc_controlada``: refreshing an OC of a controlled/processed pedido, and
-  editing or deleting sobrantes. Seeded for SUPERADMIN and ADMIN only (SUPERADMIN bypasses permissions anyway).
+  editing or deleting sobrantes. Seeded for ADMIN only (owner); SUPERADMIN passes every permission check anyway.
 
 Downgrade REFUSES while any sobrante row exists: dropping the table would lose which received units are excess.
 """
@@ -70,7 +70,7 @@ def upgrade() -> None:
             """
             INSERT INTO roles_permisos_base (rol_id, permiso_id)
             SELECT r.id, p.id FROM roles r, permisos p
-            WHERE p.codigo = :codigo AND r.codigo IN ('SUPERADMIN', 'ADMIN')
+            WHERE p.codigo = :codigo AND r.codigo = 'ADMIN'
             ON CONFLICT DO NOTHING
             """
         ),
@@ -86,10 +86,11 @@ def downgrade() -> None:
             f"pedido_compra_sobrantes has {filas} row(s): downgrading would drop which received units are excess. "
             "Back the table up (pg_dump -t pedido_compra_sobrantes) and empty it deliberately before downgrading."
         )
-    conn.execute(
-        sa.text("DELETE FROM roles_permisos_base WHERE permiso_id IN (SELECT id FROM permisos WHERE codigo = :codigo)"),
-        {"codigo": _PERMISO["codigo"]},
-    )
+    for tabla in ("roles_permisos_base", "usuarios_permisos_override"):
+        conn.execute(
+            sa.text(f"DELETE FROM {tabla} WHERE permiso_id IN (SELECT id FROM permisos WHERE codigo = :codigo)"),
+            {"codigo": _PERMISO["codigo"]},
+        )
     conn.execute(sa.text("DELETE FROM permisos WHERE codigo = :codigo"), {"codigo": _PERMISO["codigo"]})
     op.drop_index("ix_pedido_compra_sobrantes_usuario_id", table_name="pedido_compra_sobrantes")
     op.drop_table("pedido_compra_sobrantes")

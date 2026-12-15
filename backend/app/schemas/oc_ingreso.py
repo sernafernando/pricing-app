@@ -10,7 +10,7 @@ from __future__ import annotations
 from decimal import Decimal
 from typing import Any, List, Optional
 
-from pydantic import BaseModel, ConfigDict, model_validator
+from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 
 
 # ──────────────────────────────────────────────────────────────────────────
@@ -65,9 +65,39 @@ class OrdenCompraLineaResponse(BaseModel):
     pod_price: Decimal | None = None
     # GBP administrative receipt flag (distinct from pricing-app ingresos).
     pod_isprocessed: bool | None = None
+    # Units received above a quantity GBP later lowered (pedido_compra_sobrantes); 0 when none.
+    sobrante: Decimal = Decimal("0")
+    sobrante_id: int | None = None
     oc_comp_id: int | None = None
     oc_bra_id: int | None = None
     oc_poh_id: int | None = None
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class SobranteUpdateRequest(BaseModel):
+    """PATCH /pedidos/{id}/sobrantes/{sobrante_id}: the new sobrante (whole units, > 0; delete it to clear)."""
+
+    cantidad: Decimal
+
+    @field_validator("cantidad")
+    @classmethod
+    def _positiva_y_entera(cls, v: Decimal) -> Decimal:
+        if v <= 0 or v != v.to_integral_value():
+            raise ValueError("El sobrante es una cantidad entera mayor a 0 (para quitarlo, borralo).")
+        return v
+
+
+class SobranteResponse(BaseModel):
+    """One sobrante of an OC line."""
+
+    id: int
+    oc_comp_id: int
+    oc_bra_id: int
+    oc_poh_id: int
+    pod_id: int
+    item_id: int | None = None
+    cantidad: Decimal
 
     model_config = ConfigDict(from_attributes=True)
 

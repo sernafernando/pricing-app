@@ -122,6 +122,8 @@ from app.schemas.orden_pago import (
 from app.schemas.oc_ingreso import (
     OCCandidataResponse,
     OrdenCompraDetalleResponse,
+    SobranteResponse,
+    SobranteUpdateRequest,
     SyncOcRequest,
     SyncOcResponse,
     SyncOcTripleResult,
@@ -147,6 +149,7 @@ from app.schemas.pedido_compra import (
 )
 from app.schemas.sale_document import SaleDocumentResponse, SaleDocumentsFaltantes
 from app.schemas.wipe_compras import WipeComprasRequest, WipeComprasResponse
+from app.services.oc_recibido import PERMISO_ACTUALIZAR_OC_CONTROLADA
 from app.services import (
     cc_proveedor_service,
     compras_adjuntos_service,
@@ -156,6 +159,7 @@ from app.services import (
     ncs_locales_service,
     oc_ingresos_service,
     oc_mirror_sync_service,
+    oc_sobrantes_service,
     ordenes_pago_service,
     pedidos_service,
     recepcion_service,
@@ -5064,9 +5068,11 @@ def sync_ocs_pedido(
     """Pull linked OC header/detail from gbp-parser into tb_purchase_order_*, in any pedido state.
 
     Body optional: omit to sync every linked OC; pass a triple to sync one.
-    Never changes the pedido state nor its recepciones (append-only): lines deleted in GBP leave the OC unless they
-    have receipts (then they keep what was received), quantities never drop below what was received. Returns the
-    changed lines per OC and audits them in compras_eventos. Requires gestionar_ordenes_compra.
+    Requires gestionar_ordenes_compra; a controlled pedido (controlado / con_faltantes) also needs
+    actualizar_oc_controlada (403 otherwise). Only lines that changed in GBP are written. Recepciones are never touched
+    (append-only): raised quantities become pending (a controlado pedido goes back to receiving); a quantity lowered
+    below what was received, or a deleted line with receipts, leaves the excess as sobrante. Returns the changed lines
+    per OC and audits them in compras_eventos.
     """
     payload = body or SyncOcRequest()
     try:
@@ -5091,6 +5097,48 @@ def sync_ocs_pedido(
 
     _commit_or_rollback(db, operacion="sync_ocs_pedido")
     return SyncOcResponse(synced=[SyncOcTripleResult.model_validate(row) for row in synced])
+
+
+@router.patch(
+    "/pedidos/{pedido_id}/sobrantes/{sobrante_id}",
+    response_model=SobranteResponse,
+    summary="Corregir el sobrante de una línea de OC",
+)
+def editar_sobrante(
+    pedido_id: int,
+    sobrante_id: int,
+    body: SobranteUpdateRequest,
+    db: Session = Depends(get_db),
+    user: Usuario = Depends(require_permiso(PERMISO_ACTUALIZAR_OC_CONTROLADA)),
+) -> SobranteResponse:
+    """Set the sobrante of an OC line (units received above a quantity GBP lowered). Depósito cannot (owner, 15/12):
+    requires actualizar_oc_controlada. Audited in compras_eventos (sobrante_modificado)."""
+    fila = oc_sobrantes_service.fijar_sobrante_de_pedido(
+        db, pedido_id=pedido_id, sobrante_id=sobrante_id, cantidad=body.cantidad, usuario=user
+    )
+    respuesta = SobranteResponse.model_validate(fila)
+    _commit_or_rollback(db, operacion="editar_sobrante")
+    return respuesta
+
+
+@router.delete(
+    "/pedidos/{pedido_id}/sobrantes/{sobrante_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    response_model=None,
+    summary="Quitar el sobrante de una línea de OC",
+)
+def borrar_sobrante(
+    pedido_id: int,
+    sobrante_id: int,
+    db: Session = Depends(get_db),
+    user: Usuario = Depends(require_permiso(PERMISO_ACTUALIZAR_OC_CONTROLADA)),
+) -> None:
+    """Delete the sobrante of an OC line. Depósito cannot (owner, 15/12): requires actualizar_oc_controlada.
+    Audited in compras_eventos (sobrante_modificado)."""
+    oc_sobrantes_service.fijar_sobrante_de_pedido(
+        db, pedido_id=pedido_id, sobrante_id=sobrante_id, cantidad=Decimal("0"), usuario=user
+    )
+    _commit_or_rollback(db, operacion="borrar_sobrante")
 
 
 # ==========================================================================
