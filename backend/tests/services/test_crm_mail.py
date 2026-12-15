@@ -61,7 +61,7 @@ def _mail(db, buzon, uid, cuando, *, entrante=True, hilo="<h1>", cliente=100, de
         entrante=entrante,
         de=de if entrante else buzon.direccion,
         de_nombre="Cliente Ejemplo" if entrante else None,
-        para=[],
+        para=[] if entrante else [de],  # a reply goes to the customer
         cc=[],
         contraparte=de,
         cliente_cust_id=cliente,

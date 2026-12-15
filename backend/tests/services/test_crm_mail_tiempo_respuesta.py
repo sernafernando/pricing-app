@@ -179,6 +179,25 @@ class TestS2SoloQuienRespondio:
 
 
 class TestS3OtroBuzonYSinReferences:
+    def test_an_internal_mail_in_the_thread_is_not_the_reply(self, db, active_user, compartido):
+        """Verify #2719: a forward to a colleague in the thread never ends the wait; only a mail to the customer
+        (To or Cc) does."""
+        ventas, ana = compartido
+        entrante = _entrante(db, ventas, utc(10))
+        _saliente(db, ventas, utc(10, 10), asunto="Fwd: Consulta precio", para=("colega@example.com",))
+        _desde_pricing(db, _saliente(db, ana, utc(10, 40), para=("colega@example.com", CLIENTE)), active_user.id)
+        db.commit()
+        c = _conversaciones(db, [active_user.id])[entrante.id]
+        assert (c.minutos_respuesta, c.respondio_usuario_id) == (40, active_user.id)
+
+    def test_a_reply_with_the_customer_only_in_cc_counts(self, db, active_user, compartido):
+        ventas, _ = compartido
+        entrante = _entrante(db, ventas, utc(10))
+        saliente = _saliente(db, ventas, utc(10, 25), para=("colega@example.com",))
+        saliente.cc = [CLIENTE]
+        db.commit()
+        assert _conversaciones(db, [active_user.id])[entrante.id].minutos_respuesta == 25
+
     def test_a_reply_from_another_company_mailbox_in_the_thread_counts(self, db, active_user, compartido):
         ventas, ana = compartido
         entrante = _entrante(db, ventas, utc(10))

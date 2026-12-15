@@ -98,15 +98,24 @@ def _esperas(eventos: list[tuple[datetime, int, Any, bool]]) -> list[_Espera]:
     `eventos`: (when, id, mail, by fallback)."""
     esperas: list[_Espera] = []
     abierta: Optional[_Espera] = None
+    clientes: set[str] = set()  # the addresses that wrote during the open wait
     for _, _, m, fallback in sorted(eventos, key=lambda e: (e[0], e[1])):
         if m.entrante:
             if abierta is None:
                 abierta = _Espera(m)
                 esperas.append(abierta)
-        elif abierta is not None:
+                clientes = set()
+            if m.de:
+                clientes.add(m.de.lower())
+        elif abierta is not None and clientes & destinatarios(m):
+            # Only a mail to the customer (To or Cc) is the reply: a forward to a colleague in the thread is not.
             abierta.respuesta, abierta.fallback = m, fallback
             abierta = None
     return esperas
+
+
+def destinatarios(m: Any) -> set[str]:
+    return {d.lower() for d in [*(m.para or []), *(m.cc or [])] if d}
 
 
 _COLUMNAS = (
@@ -121,6 +130,7 @@ _COLUMNAS = (
     MailMensaje.de_nombre,
     MailMensaje.asunto,
     MailMensaje.para,
+    MailMensaje.cc,
 )
 
 
@@ -201,7 +211,9 @@ def _con_respuestas_sin_referencias(
 ) -> None:
     """S3: a company mail with neither References nor In-Reply-To (a new mail, not a reply in the thread) answers the
     latest customer mail it matches: same normalized subject, sent to that customer's address, after it and within
-    `VENTANA_SIN_REFERENCIAS`. Added to that mail's thread, marked as a fallback."""
+    `VENTANA_SIN_REFERENCIAS`. Added to that mail's thread, marked as a fallback. Only the mails whose first recipient
+    (`contraparte`, indexed) is one of those customers are read: a new mail with the customer only in Cc is not matched,
+    the fallback stays conservative."""
     entrantes = [
         (hilo, m, asunto_normalizado(m.asunto)) for hilo, evs in eventos.items() for _, _, m, _ in evs if m.entrante
     ]
@@ -211,6 +223,7 @@ def _con_respuestas_sin_referencias(
     candidatos = (
         db.query(*_COLUMNAS)
         .filter(
+            MailMensaje.contraparte.in_(sorted({m.de.lower() for _, m, _ in entrantes})),
             MailMensaje.entrante.is_(False),
             MailMensaje.in_reply_to.is_(None),
             MailMensaje.referencias.is_(None),
@@ -221,12 +234,12 @@ def _con_respuestas_sin_referencias(
     )
     for c in candidatos:
         asunto, enviado = asunto_normalizado(c.asunto), _utc(c.fecha)
-        destinatarios = {d.lower() for d in (c.para or [])}
+        para = destinatarios(c)
         posibles = [
             (_utc(m.fecha), m.id, hilo)
             for hilo, m, asunto_m in entrantes
             if asunto_m == asunto
-            and m.de.lower() in destinatarios
+            and m.de.lower() in para
             and _utc(m.fecha) < enviado <= _utc(m.fecha) + VENTANA_SIN_REFERENCIAS
         ]
         if posibles and c.hilo_id not in eventos:  # never a mail that already sits in one of these threads
