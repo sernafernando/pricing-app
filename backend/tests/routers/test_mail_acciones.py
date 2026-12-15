@@ -330,15 +330,31 @@ class TestMover:
         uno = _mail(db, buzon, 1)
         assert _post(client, auth_headers, "mover", {"ids": [uno.id], "carpeta": "INBOX.spam"}).status_code == 403
 
+    @pytest.mark.parametrize(
+        "carpeta, error",
+        [
+            ("INBOX.Trash", "usá Borrar"),  # Delete is the way to the Trash: it keeps the log
+            ("INBOX.Sent", "Pricing ya muestra"),  # the sync would read a received mail back as sent
+            ("INBOX", "Pricing ya muestra"),
+        ],
+    )
+    def test_trash_and_the_folders_pricing_follows_are_not_destinations(
+        self, client, db, auth_headers, escribir, buzon, servidor, avisos, carpeta, error
+    ):
+        uno = _mail(db, buzon, 1)
+        r = _post(client, auth_headers, "mover", {"ids": [uno.id], "carpeta": carpeta})
+        assert r.json()["ok"] == [] and error in r.json()["fallidos"][0]["error"]
+        assert servidor.movidos == [] and db.query(MailMensaje).count() == 1 and db.query(MailBorrado).count() == 0
+
     def test_the_folders_of_a_mailbox_to_choose_from(self, client, auth_headers, escribir, buzon, servidor):
         r = client.get(f"/api/mail/buzones/{buzon.id}/carpetas", headers=auth_headers)
         assert r.status_code == 200, r.text
         assert r.json() == [
-            {"nombre": "INBOX", "papelera": False},
-            {"nombre": "INBOX.Sent", "papelera": False},
-            {"nombre": "INBOX.Trash", "papelera": True},
-            {"nombre": "INBOX.Archive", "papelera": False},
-            {"nombre": "INBOX.spam", "papelera": False},
+            {"nombre": "INBOX", "papelera": False, "destino": False},
+            {"nombre": "INBOX.Sent", "papelera": False, "destino": False},
+            {"nombre": "INBOX.Trash", "papelera": True, "destino": False},
+            {"nombre": "INBOX.Archive", "papelera": False, "destino": True},
+            {"nombre": "INBOX.spam", "papelera": False, "destino": True},
         ]
 
 

@@ -162,7 +162,7 @@ function Mover({ buzonId, cantidad, ocupado, onMover }) {
   useEffect(() => {
     api
       .get(`/mail/buzones/${buzonId}/carpetas`)
-      .then(({ data }) => setCarpetas(data.filter((c) => !c.papelera))) // deleting goes to the Trash
+      .then(({ data }) => setCarpetas(data.filter((c) => c.destino))) // not the Trash (Delete) nor INBOX / Sent
       .catch((e) => setError(errorApi(e, 'No se pudieron leer las carpetas')));
   }, [buzonId]);
   if (error) return <p className={styles.aviso}>{error}</p>;

@@ -68,6 +68,18 @@ def papelera(carpetas: list[tuple[str, list[str]]]) -> Optional[str]:
     return next((n for n in PAPELERAS if n in nombres), None)
 
 
+def _seguidas(carpetas: list[tuple[str, list[str]]], enviados: Optional[str]) -> set[str]:
+    """The folders `mail.sync` reads (INBOX and the Sent folder): moving there would come back with the wrong direction
+    or under a new UID, so they are no destination."""
+    flagged = {n for n, flags in carpetas if any(f.lower() == "\\sent" for f in flags)}
+    return {sync.INBOX} | flagged | ({enviados} if enviados else set())
+
+
+def _destinos(carpetas: list[tuple[str, list[str]]], enviados: Optional[str]) -> set[str]:
+    """Where mail can be moved: every server folder but the Trash (Delete goes there, logged) and the followed ones."""
+    return {n for n, _ in carpetas} - _seguidas(carpetas, enviados) - {papelera(carpetas)}
+
+
 def _visibles(db: Session, usuario: Usuario, ids: list[int], resultado: Resultado) -> list[MailMensaje]:
     """The selected mail of the user's mailboxes, in the order asked; the rest fails as not found (never 403: a
     mailbox that is not theirs does not exist for them)."""
@@ -207,12 +219,12 @@ def _en_servidor(
     for f in filas:
         por_buzon[f.buzon_id].append(f)
     buzones = {
-        b.id: (b.imap_host, b.imap_puerto, b.usuario, b.password_cifrada, b.direccion)
+        b.id: (b.imap_host, b.imap_puerto, b.usuario, b.password_cifrada, b.direccion, b.carpeta_enviados)
         for b in db.query(MailBuzon).filter(MailBuzon.id.in_(list(por_buzon)))
     }
     db.commit()  # give the connection back to the pool while the servers answer
     for buzon_id, del_buzon in por_buzon.items():
-        host, puerto, login, token, direccion = buzones[buzon_id]
+        host, puerto, login, token, direccion, enviados = buzones[buzon_id]
         password = ""
         try:
             password = cifrador_mail().descifrar(token)
@@ -222,7 +234,19 @@ def _en_servidor(
                 resultado.fallo(f.id, f"No se pudo conectar al servidor de mail: {_sin_password(e, password)}")
             continue
         try:
-            _en_buzon(db, usuario, conexion, direccion, del_buzon, resultado, borrar_, destino, para_siempre, password)
+            _en_buzon(
+                db,
+                usuario,
+                conexion,
+                direccion,
+                enviados,
+                del_buzon,
+                resultado,
+                borrar_,
+                destino,
+                para_siempre,
+                password,
+            )
         finally:
             conexion.cerrar()
     sync.avisar(SessionLocal, set(por_buzon))
@@ -231,7 +255,9 @@ def _en_servidor(
     return resultado
 
 
-def _en_buzon(db, usuario, conexion, direccion, filas, resultado, borrar_, destino, para_siempre, password) -> None:
+def _en_buzon(
+    db, usuario, conexion, direccion, enviados, filas, resultado, borrar_, destino, para_siempre, password
+) -> None:
     try:
         carpetas = conexion.carpetas()
     except Exception as e:  # noqa: BLE001
@@ -240,10 +266,18 @@ def _en_buzon(db, usuario, conexion, direccion, filas, resultado, borrar_, desti
         return
     nombres = {n for n, _ in carpetas}
     tacho = papelera(carpetas) if borrar_ else None
-    if not borrar_ and destino not in nombres:
-        for f in filas:
-            resultado.fallo(f.id, f"El servidor no tiene la carpeta {destino}")
-        return
+    if not borrar_:
+        motivo = None
+        if destino not in nombres:
+            motivo = f"El servidor no tiene la carpeta {destino}"
+        elif destino == papelera(carpetas):
+            motivo = "Para mandarlo a la Papelera usá Borrar: así queda registro de lo borrado"
+        elif destino in _seguidas(carpetas, enviados):
+            motivo = f"Pricing ya muestra {destino}: elegí otra carpeta"
+        if motivo:
+            for f in filas:
+                resultado.fallo(f.id, motivo)
+            return
     por_carpeta: dict[str, list[_Fila]] = defaultdict(list)
     for f in filas:
         por_carpeta[f.carpeta].append(f)
@@ -290,12 +324,12 @@ def mover(db: Session, usuario: Usuario, ids: list[int], destino: str) -> Result
 
 
 def carpetas_de(buzon: MailBuzon) -> list[dict]:
-    """The mailbox's server folders to move to, the Trash marked."""
+    """The mailbox's server folders: the Trash marked, and which ones mail can be moved to."""
     password = cifrador_mail().descifrar(buzon.password_cifrada)
     conexion = conectar(buzon.imap_host, buzon.imap_puerto, buzon.usuario, password)
     try:
         lista = conexion.carpetas()
     finally:
         conexion.cerrar()
-    tacho = papelera(lista)
-    return [{"nombre": n, "papelera": n == tacho} for n, _ in lista]
+    tacho, destinos = papelera(lista), _destinos(lista, buzon.carpeta_enviados)
+    return [{"nombre": n, "papelera": n == tacho, "destino": n in destinos} for n, _ in lista]
