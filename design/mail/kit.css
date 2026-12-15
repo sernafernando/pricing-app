@@ -1,0 +1,85 @@
+/* Shared artboard kit for design/mail. Real project tokens only (theme.css + design-tokens.css); no new colors. */
+@import url('../../frontend/src/styles/design-tokens.css');
+@import url('../../frontend/src/styles/theme.css');
+
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body {
+  font-family: 'Inter', system-ui, -apple-system, sans-serif;
+  font-size: var(--font-sm);
+  color: var(--text-primary);
+  background: var(--bg-secondary);
+  padding: var(--space-8);
+}
+
+/* Board header (presentation only) */
+.boardTitle { font-size: var(--font-lg); font-weight: 500; margin: 0 0 var(--space-1); }
+.boardNote { color: var(--text-secondary); margin: 0 0 var(--space-6); max-width: 880px; line-height: 1.5; }
+.artLabel { color: var(--text-tertiary); font-size: var(--font-xs); margin: var(--space-8) 0 var(--space-2); }
+
+/* One artboard = the app's content area at 1440 next to the 240px sidebar */
+.artboard {
+  width: 1200px;
+  height: 760px;
+  overflow: hidden;
+  position: relative;
+  background: var(--bg-primary);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-xl);
+  display: flex;
+  flex-direction: column;
+}
+
+.ic { width: 16px; height: 16px; flex: none; stroke: currentColor; fill: none; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.ic.sm { width: 14px; height: 14px; }
+
+/* Controls: one height (32), one radius (8) */
+.btn {
+  height: 32px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--border-color);
+  background: var(--bg-primary); color: var(--text-primary); font: inherit; font-weight: 500;
+  display: inline-flex; align-items: center; gap: 8px; cursor: pointer; white-space: nowrap;
+}
+.btn.primary { background: var(--brand-primary); border-color: var(--brand-primary); color: #fff; }
+.btn.ghost { border-color: transparent; background: transparent; color: var(--text-secondary); }
+.btn.icon { width: 32px; padding: 0; justify-content: center; color: var(--text-secondary); }
+.field {
+  height: 32px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--border-color);
+  background: var(--bg-primary); color: var(--text-primary); font: inherit;
+  display: flex; align-items: center; gap: 8px;
+}
+.field.focus { border-color: var(--brand-primary); box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand-primary) 18%, transparent); }
+.field .ph { color: var(--text-tertiary); }
+.muted { color: var(--text-tertiary); }
+.sec { color: var(--text-secondary); }
+.num { font-variant-numeric: tabular-nums; }
+.mono { font-family: var(--font-mono, ui-monospace, monospace); font-size: var(--font-xs); }
+.dot { width: 6px; height: 6px; border-radius: 50%; flex: none; display: inline-block; }
+/* Account kind is a small square in its own hue, never the round brand dot that means unread */
+.dot.cli, .dot.prov { border-radius: 2px; width: 7px; height: 7px; }
+.dot.cli { background: var(--cf-accent-teal); }
+.dot.prov { background: var(--cf-accent-orange); }
+.dot.ok { background: var(--success, #2e9e5b); }
+.dot.err { background: var(--error, #d9433b); }
+.dot.off { background: var(--text-tertiary); }
+
+/* Signature: the account tag. A dot for the kind, the account name, never a pill with an icon soup */
+.tag {
+  display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 8px;
+  border-radius: 6px; background: var(--bg-secondary); color: var(--text-secondary); font-size: var(--font-xs); white-space: nowrap;
+}
+.tag.none { background: transparent; border: 1px dashed var(--border-color); color: var(--text-tertiary); }
+
+.segmented { display: inline-flex; padding: 2px; gap: 2px; border-radius: 8px; background: var(--bg-secondary); }
+.segmented span { height: 28px; padding: 0 10px; display: inline-flex; align-items: center; border-radius: 6px; color: var(--text-secondary); font-weight: 500; }
+.segmented span.on { background: var(--bg-primary); color: var(--text-primary); box-shadow: 0 1px 2px rgba(0,0,0,.08); }
+
+.popover {
+  position: absolute; z-index: 5; background: var(--bg-primary); border: 1px solid var(--border-color);
+  border-radius: 12px; box-shadow: 0 12px 32px rgba(0,0,0,.16); padding: 8px;
+}
+.option { height: 36px; padding: 0 8px; border-radius: 8px; display: flex; align-items: center; gap: 8px; }
+.option.hi { background: var(--bg-secondary); }
+.option .meta { margin-left: auto; color: var(--text-tertiary); font-size: var(--font-xs); }
+.hr { height: 1px; background: var(--border-color); margin: 6px 0; }
+.kbd { font-size: 11px; padding: 0 5px; height: 18px; display: inline-flex; align-items: center; border: 1px solid var(--border-color); border-radius: 4px; color: var(--text-tertiary); }
+.callout { position: absolute; z-index: 6; font-size: var(--font-xs); color: var(--text-secondary); background: var(--bg-secondary); border-radius: 8px; padding: 6px 10px; max-width: 260px; line-height: 1.4; }

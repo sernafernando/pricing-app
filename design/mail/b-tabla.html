@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<title>Mail · Dirección B · Tabla de trabajo</title>
+<link rel="stylesheet" href="kit.css" />
+<script src="data.js"></script>
+<style>
+  .top { flex: none; display: flex; align-items: center; gap: 12px; padding: 16px 24px; }
+  .top h1 { font-size: var(--font-lg); font-weight: 600; margin: 0 12px 0 0; }
+  .grow { flex: 1; }
+  .folders { display: flex; gap: 4px; padding: 0 24px; border-bottom: 1px solid var(--border-color); flex: none; }
+  .folder { height: 40px; padding: 0 12px; display: flex; align-items: center; gap: 8px; color: var(--text-secondary); }
+  .folder.on { color: var(--text-primary); font-weight: 500; box-shadow: inset 0 -2px 0 var(--text-primary); }
+  .badge { min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; display: inline-grid; place-items: center; font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; background: var(--brand-primary); color: #fff; }
+  .badge.quiet { background: var(--bg-tertiary); color: var(--text-secondary); font-weight: 500; }
+  .wrap { flex: 1; position: relative; min-height: 0; padding: 0 24px; }
+  table.mail { width: 100%; border-collapse: collapse; table-layout: fixed; }
+  .mail th { height: 36px; text-align: left; font-weight: 500; font-size: var(--font-xs); color: var(--text-tertiary); border-bottom: 1px solid var(--border-color); padding: 0 8px; }
+  .mail td { height: 48px; padding: 0 8px; border-bottom: 1px solid var(--border-color); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text-secondary); }
+  .mail td.d { width: 28px; padding: 0 0 0 8px; }
+  .mail .s { color: var(--text-secondary); }
+  .mail .x { color: var(--text-tertiary); }
+  .mail td.f { text-align: right; font-variant-numeric: tabular-nums; color: var(--text-tertiary); }
+  /* Unread: dot, surface step, strong sender and subject */
+  .mail tr.unread td { background: color-mix(in srgb, var(--brand-primary) 5%, var(--bg-primary)); }
+  .mail tr.unread .who, .mail tr.unread .s { color: var(--text-primary); font-weight: 600; }
+  .mail tr.unread td.f { color: var(--text-primary); font-weight: 600; }
+  .mail tr.unread .dot { background: var(--brand-primary); width: 8px; height: 8px; }
+  .mail tr.sel td { background: var(--bg-secondary); }
+  .linkBtn { height: 24px; padding: 0 8px; border-radius: 6px; border: 1px dashed var(--border-color); color: var(--text-tertiary); display: inline-flex; align-items: center; gap: 6px; font-size: var(--font-xs); }
+  .linkBtn.open { border-style: solid; border-color: var(--brand-primary); color: var(--text-primary); }
+  .pager { height: 48px; display: flex; align-items: center; justify-content: flex-end; gap: 8px; color: var(--text-tertiary); }
+  .sheet { position: absolute; top: 0; right: 0; bottom: 0; width: 620px; background: var(--bg-primary); border-left: 1px solid var(--border-color); box-shadow: -16px 0 40px rgba(0,0,0,.14); display: flex; flex-direction: column; }
+  .sHead { padding: 16px 24px; border-bottom: 1px solid var(--border-color); }
+  .sTools { display: flex; gap: 8px; align-items: center; margin-bottom: 12px; }
+  .sHead h2 { margin: 0 0 8px; font-size: var(--font-lg); font-weight: 600; line-height: 1.3; }
+  .kv { display: grid; grid-template-columns: 56px 1fr; row-gap: 4px; color: var(--text-secondary); }
+  .kv span:nth-child(odd) { color: var(--text-tertiary); }
+  .sBody { padding: 20px 24px; line-height: 1.6; white-space: pre-line; }
+  .files { padding: 0 24px; display: flex; gap: 8px; }
+  .file { height: 40px; padding: 0 12px; border: 1px solid var(--border-color); border-radius: 8px; display: flex; align-items: center; gap: 8px; }
+  .overlay { position: absolute; inset: 0; background: color-mix(in srgb, var(--bg-primary) 30%, rgba(0,0,0,.45)); display: grid; place-items: center; }
+  .modal { width: 720px; background: var(--bg-primary); border: 1px solid var(--border-color); border-radius: 16px; box-shadow: 0 24px 64px rgba(0,0,0,.24); }
+  .mHead { height: 56px; padding: 0 12px 0 24px; display: flex; align-items: center; border-bottom: 1px solid var(--border-color); font-weight: 600; font-size: var(--font-base); }
+  .mBody { padding: 20px 24px; display: grid; grid-template-columns: 72px 1fr; gap: 12px; align-items: center; }
+  .mBody label { color: var(--text-secondary); }
+  .area { grid-column: 1 / -1; height: 200px; border: 1px solid var(--border-color); border-radius: 8px; padding: 12px; line-height: 1.6; }
+  .mFoot { padding: 16px 24px; border-top: 1px solid var(--border-color); display: flex; gap: 8px; align-items: center; }
+  /* Admin */
+  table.adm { width: 100%; border-collapse: collapse; }
+  .adm th { text-align: left; font-weight: 500; font-size: var(--font-xs); color: var(--text-tertiary); padding: 0 12px 8px; border-bottom: 1px solid var(--border-color); }
+  .adm td { padding: 12px; border-bottom: 1px solid var(--border-color); vertical-align: middle; }
+  .adm td.acts { width: 1%; white-space: nowrap; }
+  .adm td.acts > div { display: flex; gap: 4px; }
+  .adm tr.open td { border-bottom: 0; background: var(--bg-secondary); }
+  .adm tr.detail td { background: var(--bg-secondary); padding: 4px 12px 16px; }
+  .toggle { height: 28px; padding: 0 10px; border-radius: 14px; border: 1px solid var(--border-color); display: inline-flex; align-items: center; gap: 6px; margin: 0 4px 6px 0; background: var(--bg-primary); color: var(--text-secondary); }
+  .toggle.on { border-color: var(--brand-primary); color: var(--text-primary); }
+</style>
+</head>
+<body>
+<h1 class="boardTitle">B · Tabla de trabajo</h1>
+<p class="boardNote">Mail como una tabla más del sistema: densa, con columnas fijas y la cuenta vinculada en su propia columna, así se ve de un vistazo qué falta vincular. El no leído lleva un punto azul, fondo apenas teñido y negrita en remitente, asunto y hora. Cada carpeta tiene su contador. El mensaje se abre en un panel lateral sin perder la tabla. Vincular se hace desde la misma celda con un popover anclado: la fila no cambia de alto y la tabla no se rompe.</p>
+
+<div class="artLabel">1 · Bandeja</div><section class="artboard" id="b1"></section>
+<div class="artLabel">2 · Mensaje</div><section class="artboard" id="b2"></section>
+<div class="artLabel">3 · Vincular</div><section class="artboard" id="b3"></section>
+<div class="artLabel">4 · Redactar</div><section class="artboard" id="b4"></section>
+<div class="artLabel">5 · Admin → Mail</div><section class="artboard" id="b5"></section>
+
+<script>
+const tag = (t) => `<span class="tag"><span class="dot ${t.k}"></span>${t.n}</span>`;
+const head = () => `<div class="top"><h1>Mail</h1>
+  <div class="field" style="width:220px"><span>Todos mis buzones</span><i data-i="down" class="sm" style="margin-left:auto"></i></div>
+  <div class="field" style="width:320px"><i data-i="search" class="sm muted"></i><span class="ph">Buscar asunto o remitente</span></div>
+  <div class="grow"></div><button class="btn primary"><i data-i="pen" class="sm"></i>Nuevo mail</button></div>
+  <div class="folders">${FOLDERS.map((f, i) => `<span class="folder ${i === 0 ? 'on' : ''}">${f.label}${f.unread ? `<span class="badge">${f.unread}</span>` : `<span class="badge quiet">${f.total}</span>`}</span>`).join('')}</div>`;
+const table = (sel, openLink) => `<table class="mail"><colgroup><col style="width:28px"><col style="width:220px"><col><col style="width:210px"><col style="width:76px"></colgroup>
+  <thead><tr><th></th><th>De / Para</th><th>Asunto</th><th>Cuenta</th><th style="text-align:right">Fecha</th></tr></thead><tbody>
+  ${MAILS.map((m) => `<tr class="${m.unread ? 'unread' : ''} ${m.id === sel ? 'sel' : ''}"><td class="d">${m.unread ? '<span class="dot"></span>' : ''}</td>
+  <td><span class="who">${m.in ? m.who : 'Para: ' + m.who}</span></td>
+  <td><span class="s">${m.subj}</span> <span class="x">— ${m.ex}</span></td>
+  <td>${m.tag ? tag(m.tag) : `<span class="linkBtn ${m.id === openLink ? 'open' : ''}"><i data-i="link" class="sm"></i>Vincular</span>`}</td>
+  <td class="f">${m.when}</td></tr>`).join('')}</tbody></table>
+  <div class="pager"><span class="num">1–50 de 128</span><button class="btn icon"><i data-i="back" class="sm"></i></button><button class="btn icon" style="transform:scaleX(-1)"><i data-i="back" class="sm"></i></button></div>`;
+const shell = (inner, sel = 0, openLink = 0) => `${head()}<div class="wrap">${table(sel, openLink)}${inner}</div>`;
+
+document.getElementById('b1').innerHTML = shell('');
+document.getElementById('b2').innerHTML = shell(`<aside class="sheet"><div class="sHead">
+  <div class="sTools"><button class="btn icon ghost"><i data-i="x"></i></button><span class="grow"></span><span class="linkBtn"><i data-i="link" class="sm"></i>Vincular</span><button class="btn"><i data-i="reply" class="sm"></i>Responder</button><button class="btn icon"><i data-i="more"></i></button></div>
+  <h2>Pedido de cotización: 40 routers AX3000</h2>
+  <div class="kv"><span>De</span><span><strong style="font-weight:500;color:var(--text-primary)">Laura Gómez</strong> &lt;compras@distribuidora-demo.com&gt;</span><span>Para</span><span>ventas@example.com</span><span>CC</span><span>administracion@distribuidora-demo.com</span><span>Fecha</span><span class="num">hoy 12:41</span></div></div>
+  <div class="sBody">${BODY}</div>
+  <div class="files"><span class="file"><i data-i="file" class="muted"></i>pedido-AX3000.pdf <span class="muted mono">84 KB</span></span><span class="file"><i data-i="file" class="muted"></i>constancia-cuit.pdf <span class="muted mono">120 KB</span></span></div></aside>`, 1);
+document.getElementById('b3').innerHTML = shell(`<div class="popover" style="top:232px;left:826px;width:340px">
+  <div class="segmented" style="width:100%"><span class="on" style="flex:1;justify-content:center">Cliente</span><span style="flex:1;justify-content:center">Proveedor</span></div>
+  <div class="field focus" style="margin:8px 0"><i data-i="search" class="sm muted"></i>Market</div>
+  <div class="option hi"><span class="dot cli"></span>Marketplace Demo SA<span class="meta mono">#3021</span></div>
+  <div class="option"><span class="dot cli"></span>Market Demo Rosario<span class="meta mono">#3307</span></div>
+  <div class="hr"></div>
+  <div class="muted" style="padding:4px 8px 2px;line-height:1.4;font-size:var(--font-xs)">noreply@marketplace-demo.com se suma a los contactos del cliente que elijas</div></div>
+  <div class="callout" style="top:520px;left:826px">Anclado a la celda: la fila no cambia de alto y las columnas no se mueven</div>`, 0, 4);
+document.getElementById('b4').innerHTML = shell(`<div class="overlay" style="margin:0 -24px"><div class="modal">
+  <div class="mHead">Nuevo mail<button class="btn icon ghost" style="margin-left:auto"><i data-i="x"></i></button></div>
+  <div class="mBody"><label>Desde</label><div class="field"><span>ventas@example.com</span><i data-i="down" class="sm" style="margin-left:auto"></i></div>
+  <label>Para</label><div class="field"><span class="tag"><span class="dot off"></span>sofia@estudio-demo.com</span></div>
+  <label>CC</label><div class="field"></div>
+  <label>Asunto</label><div class="field">Cotización notebooks para oficina</div>
+  <div class="area">Hola Sofía,<br><br>Te paso la cotización por 12 notebooks para el estudio, con entrega en enero.<br><br>Saludos</div></div>
+  <div class="mFoot"><button class="btn primary"><i data-i="send" class="sm"></i>Enviar</button><button class="btn"><i data-i="save" class="sm"></i>Guardar borrador</button><span class="grow"></span><button class="btn ghost">Cancelar</button></div></div></div>`);
+document.getElementById('b5').innerHTML = `<div class="top"><h1>Panel de administración</h1></div>
+  <div class="folders"><span class="folder">Comisiones</span><span class="folder">Constantes</span><span class="folder">Usuarios</span><span class="folder">Roles</span><span class="folder on">Mail</span></div>
+  <div class="wrap" style="padding-top:20px"><div style="display:flex;align-items:center;margin-bottom:12px"><span style="font-weight:600;font-size:var(--font-base)">Buzones</span><span class="grow"></span><button class="btn primary"><i data-i="plus" class="sm"></i>Nuevo buzón</button></div>
+  <table class="adm"><thead><tr><th>Dirección</th><th>Estado</th><th>Lo ven</th><th>Última sincronización</th><th></th></tr></thead><tbody>
+  <tr><td><div style="font-weight:500">ventas@example.com</div><div class="muted">Ventas</div></td><td><span style="display:flex;gap:8px;align-items:center"><span class="dot ok"></span>Activo</span></td><td class="sec">Ana Torres, Bruno Díaz · rol Ventas</td><td class="muted num">hoy 13:10</td><td class="acts"><div><button class="btn">Editar</button><button class="btn">Probar</button><button class="btn">Quién lo ve</button></div></td></tr>
+  <tr class="open"><td><div style="font-weight:500">compras@example.com</div><div class="muted">Compras</div></td><td><span style="display:flex;gap:8px;align-items:center"><span class="dot err"></span>Error de acceso</span><div class="muted mono">LOGIN failed</div></td><td class="sec">Carla Méndez</td><td class="muted num">hace 2 días</td><td class="acts"><div><button class="btn">Editar</button><button class="btn">Probar</button><button class="btn" style="border-color:var(--brand-primary)">Quién lo ve</button></div></td></tr>
+  <tr class="detail"><td colspan="5"><div class="muted" style="font-size:var(--font-xs);margin-bottom:8px">Usuarios</div>
+  <span class="toggle">Ana Torres</span><span class="toggle">Bruno Díaz</span><span class="toggle on"><i data-i="check" class="sm"></i>Carla Méndez</span><span class="toggle">Diego Sosa</span>
+  <div class="muted" style="font-size:var(--font-xs);margin:8px 0">Roles</div><span class="toggle">Ventas</span><span class="toggle">Postventa</span>
+  <div style="display:flex;gap:8px;margin-top:8px"><button class="btn primary">Guardar</button><button class="btn ghost">Cancelar</button></div></td></tr>
+  <tr><td><div style="font-weight:500">postventa@example.com</div><div class="muted">Postventa</div></td><td><span style="display:flex;gap:8px;align-items:center"><span class="dot off"></span>Inactivo · sin contraseña</span></td><td class="sec">rol Postventa</td><td class="muted">nunca</td><td class="acts"><div><button class="btn">Editar</button><button class="btn">Probar</button><button class="btn">Quién lo ve</button></div></td></tr>
+  </tbody></table>
+  <div class="callout" style="position:static;margin-top:16px;max-width:none;display:inline-block">Las acciones viven en un div dentro de la celda: el td sigue siendo celda y los bordes de la fila quedan alineados</div></div>`;
+</script>
+<script src="kit.js"></script>
+</body>
+</html>

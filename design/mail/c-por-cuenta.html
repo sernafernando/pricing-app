@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<title>Mail · Dirección C · Por cuenta</title>
+<link rel="stylesheet" href="kit.css" />
+<script src="data.js"></script>
+<style>
+  .grow { flex: 1; }
+  .cols { flex: 1; display: flex; min-height: 0; }
+  .side { width: 448px; flex: none; border-right: 1px solid var(--border-color); display: flex; flex-direction: column; }
+  .sTop { padding: 16px; display: flex; flex-direction: column; gap: 12px; border-bottom: 1px solid var(--border-color); }
+  .sTop h1 { margin: 0; font-size: var(--font-lg); font-weight: 600; display: flex; align-items: center; gap: 8px; }
+  .chips { display: flex; gap: 4px; }
+  .sTop h1 .btn { font-size: var(--font-sm); }
+  .chip { height: 28px; padding: 0 8px; white-space: nowrap; border-radius: 8px; display: inline-flex; align-items: center; gap: 6px; color: var(--text-secondary); border: 1px solid var(--border-color); }
+  .chip.on { background: var(--text-primary); color: var(--bg-primary); border-color: var(--text-primary); }
+  .chip b { font-weight: 600; font-variant-numeric: tabular-nums; color: var(--brand-primary); }
+  .chip.on b { color: inherit; }
+  .conv { display: grid; grid-template-columns: 36px 1fr auto; column-gap: 12px; row-gap: 2px; padding: 12px 16px; border-bottom: 1px solid var(--border-color); align-items: center; }
+  .av { width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center; background: var(--bg-tertiary); color: var(--text-secondary); font-size: var(--font-xs); font-weight: 600; grid-row: span 2; }
+  .conv .name { color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; align-items: center; gap: 6px; }
+  .conv .when { font-size: var(--font-xs); color: var(--text-tertiary); font-variant-numeric: tabular-nums; }
+  .conv .last { color: var(--text-tertiary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .conv .n { font-size: var(--font-xs); color: var(--text-tertiary); }
+  /* Unread: tinted surface, strong name and subject, count badge */
+  .conv.unread { background: color-mix(in srgb, var(--brand-primary) 6%, var(--bg-primary)); }
+  .conv.unread .name { color: var(--text-primary); font-weight: 600; }
+  .conv.unread .last { color: var(--text-primary); }
+  .conv.unread .n { min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; background: var(--brand-primary); color: #fff; font-weight: 600; display: grid; place-items: center; }
+  .conv.sel { box-shadow: inset 3px 0 0 var(--text-primary); background: var(--bg-secondary); }
+  .main { flex: 1; min-width: 0; display: flex; flex-direction: column; position: relative; }
+  .acct { padding: 16px 24px; border-bottom: 1px solid var(--border-color); display: flex; align-items: center; gap: 12px; }
+  .acct .av { grid-row: auto; width: 44px; height: 44px; border-radius: 12px; font-size: var(--font-sm); }
+  .acct h2 { margin: 0; font-size: var(--font-base); font-weight: 600; }
+  .banner { margin: 16px 24px 0; padding: 12px 16px; border-radius: 12px; background: var(--bg-secondary); display: flex; align-items: center; gap: 12px; position: relative; }
+  .msgs { flex: 1; padding: 16px 24px; display: flex; flex-direction: column; gap: 12px; overflow: hidden; }
+  .msg { border: 1px solid var(--border-color); border-radius: 12px; padding: 12px 16px; }
+  .msg.collapsed { display: flex; align-items: center; gap: 10px; color: var(--text-secondary); }
+  .msg.out { background: var(--bg-secondary); border-color: transparent; }
+  .mHead { display: flex; align-items: baseline; gap: 8px; margin-bottom: 8px; }
+  .mHead strong { font-weight: 600; }
+  .mSubj { font-weight: 500; margin-bottom: 8px; }
+  .mBody { line-height: 1.6; white-space: pre-line; color: var(--text-primary); }
+  .files { display: flex; gap: 8px; margin-top: 12px; }
+  .file { height: 36px; padding: 0 12px; border: 1px solid var(--border-color); border-radius: 8px; display: flex; align-items: center; gap: 8px; }
+  .reply { margin: 0 24px 20px; border: 1px solid var(--border-color); border-radius: 12px; display: flex; align-items: center; gap: 8px; padding: 8px 8px 8px 16px; color: var(--text-tertiary); }
+  .reply.open { flex-direction: column; align-items: stretch; padding: 0; color: var(--text-primary); border-color: var(--brand-primary); }
+  .rLine { height: 40px; padding: 0 16px; display: flex; align-items: center; gap: 12px; border-bottom: 1px solid var(--border-color); }
+  .rLine > span:first-child { width: 48px; color: var(--text-tertiary); }
+  .rText { padding: 12px 16px; line-height: 1.6; min-height: 120px; }
+  .rFoot { padding: 8px; display: flex; gap: 8px; align-items: center; border-top: 1px solid var(--border-color); }
+  /* Admin */
+  .adm { padding: 24px; flex: 1; position: relative; }
+  .cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+  .card { border: 1px solid var(--border-color); border-radius: 14px; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+  .card.err { border-color: color-mix(in srgb, var(--error, #d9433b) 45%, var(--border-color)); }
+  .cardTop { display: flex; align-items: center; gap: 8px; }
+  .people { display: flex; align-items: center; }
+  .people span { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; font-size: 11px; font-weight: 600; background: var(--bg-tertiary); color: var(--text-secondary); border: 2px solid var(--bg-primary); margin-right: -6px; }
+  .cardFoot { display: flex; gap: 8px; border-top: 1px solid var(--border-color); padding-top: 12px; }
+  .check { height: 36px; display: flex; align-items: center; gap: 10px; padding: 0 8px; border-radius: 8px; }
+  .box { width: 16px; height: 16px; border-radius: 4px; border: 1px solid var(--border-color); display: grid; place-items: center; }
+  .box.on { background: var(--brand-primary); border-color: var(--brand-primary); color: #fff; }
+</style>
+</head>
+<body>
+<h1 class="boardTitle">C · Por cuenta</h1>
+<p class="boardNote">El mail se agrupa por la persona o la cuenta del otro lado, como un chat: Pricing ya sabe a qué cliente o proveedor pertenece cada dirección, y eso pasa a ser lo principal. El no leído es una conversación con fondo teñido, nombre en negrita y el número de mails sin leer. Los filtros arriba muestran el total sin leer y cuántos faltan vincular. La conversación se lee de corrido y se responde abajo, sin abrir otra pantalla. Si la dirección no está vinculada, aparece una franja arriba con el buscador ahí mismo.</p>
+
+<div class="artLabel">1 · Bandeja</div><section class="artboard" id="c1"></section>
+<div class="artLabel">2 · Mensaje</div><section class="artboard" id="c2"></section>
+<div class="artLabel">3 · Vincular</div><section class="artboard" id="c3"></section>
+<div class="artLabel">4 · Redactar (respuesta en línea)</div><section class="artboard" id="c4"></section>
+<div class="artLabel">5 · Admin → Mail</div><section class="artboard" id="c5"></section>
+
+<script>
+const CONVS = [
+  { ini: 'DD', name: 'Distribuidora Demo SA', k: 'cli', last: 'Pedido de cotización: 40 routers AX3000', when: '12:41', n: 2, unread: true },
+  { ini: 'LD', name: 'Logística Demo SRL', k: 'prov', last: 'Factura B 0003-00012877 diciembre', when: '11:02', n: 1, unread: true },
+  { ini: 'MR', name: 'Martín Ruiz', k: 'cli', last: 'Vos: Ya generamos el RMA. Podés acercarlo al depósito', when: '10:15', n: 4 },
+  { ini: 'MD', name: 'noreply@marketplace-demo.com', k: null, last: 'Tu reclamo #88213 tiene una novedad', when: 'Ayer', n: 1, unread: true },
+  { ini: 'SP', name: 'sofia@estudio-demo.com', k: null, last: 'Consulta por notebooks para oficina', when: 'Ayer', n: 1 },
+  { ini: 'BD', name: 'pagos@banco-demo.com', k: null, last: 'Transferencia recibida', when: '12 dic', n: 3 },
+  { ini: 'TD', name: 'Tecno Demo SRL', k: 'cli', last: 'Re: Stock de switches 24 bocas', when: '11 dic', n: 6 },
+  { ini: 'MY', name: 'Mayorista Demo SA', k: 'prov', last: 'Nueva lista de precios enero', when: '10 dic', n: 2 },
+];
+const side = (sel) => `<div class="side"><div class="sTop"><h1>Mail<span class="grow"></span><button class="btn primary"><i data-i="pen" class="sm"></i>Nuevo mail</button></h1>
+  <div class="field"><i data-i="search" class="sm muted"></i><span class="ph">Buscar persona, cuenta o asunto</span></div>
+  <div class="chips"><span class="chip on">Todo</span><span class="chip">Sin leer <b>3</b></span><span class="chip">Enviados</span><span class="chip">Borradores <span class="muted num">2</span></span><span class="chip">Sin vincular <b>2</b></span></div></div>
+  ${CONVS.map((c, i) => `<div class="conv ${c.unread ? 'unread' : ''} ${i === sel ? 'sel' : ''}"><span class="av">${c.ini}</span>
+  <span class="name">${c.k ? `<span class="dot ${c.k}"></span>` : ''}${c.name}</span><span class="when">${c.when}</span>
+  <span class="last">${c.last}</span><span class="n">${c.unread ? (c.n === 2 ? 2 : 1) : c.n}</span></div>`).join('')}</div>`;
+const msgs = (reply) => `<div class="msgs">
+  <div class="msg collapsed"><i data-i="send" class="sm"></i><span>Vos · Lista de precios diciembre</span><span class="grow"></span><span class="muted num">13 dic</span></div>
+  <div class="msg"><div class="mHead"><strong>Laura Gómez</strong><span class="muted">compras@distribuidora-demo.com → ventas@example.com</span><span class="grow"></span><span class="muted num">hoy 12:41</span></div>
+  <div class="mSubj">Pedido de cotización: 40 routers AX3000</div><div class="mBody">${BODY}</div>
+  <div class="files"><span class="file"><i data-i="file" class="muted"></i>pedido-AX3000.pdf <span class="muted mono">84 KB</span></span><span class="file"><i data-i="file" class="muted"></i>constancia-cuit.pdf <span class="muted mono">120 KB</span></span></div></div></div>${reply}`;
+const replyClosed = `<div class="reply"><i data-i="reply" class="sm"></i>Responder a Laura Gómez<span class="grow"></span><button class="btn primary"><i data-i="send" class="sm"></i>Enviar</button></div>`;
+const acct = (linked) => linked
+  ? `<div class="acct"><span class="av">DD</span><div><h2>Distribuidora Demo SA</h2><div class="muted"><span class="dot cli"></span> Cliente · 2 direcciones · 8 mails</div></div><span class="grow"></span><button class="btn icon"><i data-i="more"></i></button></div>`
+  : `<div class="acct"><span class="av">MD</span><div><h2>noreply@marketplace-demo.com</h2><div class="muted">Sin vincular · 1 mail</div></div><span class="grow"></span><button class="btn icon"><i data-i="more"></i></button></div>`;
+
+document.getElementById('c1').innerHTML = `<div class="cols">${side(-1)}<div class="main" style="display:grid;place-items:center;color:var(--text-tertiary)"><div style="text-align:center"><i data-i="inbox"></i><div style="margin-top:8px">Elegí una conversación</div><div class="muted" style="margin-top:4px">3 mails sin leer en 3 conversaciones</div></div></div></div>`;
+document.getElementById('c2').innerHTML = `<div class="cols">${side(0)}<div class="main">${acct(true)}${msgs(replyClosed)}</div></div>`;
+document.getElementById('c3').innerHTML = `<div class="cols">${side(3)}<div class="main">${acct(false)}
+  <div class="banner"><i data-i="unlink" class="sec"></i><span>Esta dirección no está vinculada</span><span class="grow"></span>
+  <div class="segmented"><span class="on">Cliente</span><span>Proveedor</span></div>
+  <div class="field focus" style="width:240px"><i data-i="search" class="sm muted"></i>Market</div>
+  <div class="popover" style="top:52px;right:16px;width:300px"><div class="option hi"><span class="dot cli"></span>Marketplace Demo SA<span class="meta mono">#3021</span></div><div class="option"><span class="dot cli"></span>Market Demo Rosario<span class="meta mono">#3307</span></div>
+  <div class="hr"></div><div class="muted" style="padding:4px 8px 2px;line-height:1.4;font-size:var(--font-xs)">La dirección se suma a los contactos del cliente que elijas</div></div></div>
+  <div class="msgs"><div class="msg"><div class="mHead"><strong>Marketplace Demo</strong><span class="grow"></span><span class="muted num">ayer 19:30</span></div><div class="mSubj">Tu reclamo #88213 tiene una novedad</div><div class="mBody">El comprador respondió a tu mensaje. Tenés 48 horas para contestar.</div></div></div></div></div>`;
+document.getElementById('c4').innerHTML = `<div class="cols">${side(0)}<div class="main">${acct(true)}<div class="msgs"><div class="msg"><div class="mHead"><strong>Laura Gómez</strong><span class="muted">compras@distribuidora-demo.com</span><span class="grow"></span><span class="muted num">hoy 12:41</span></div><div class="mSubj">Pedido de cotización: 40 routers AX3000</div><div class="mBody">¿Nos pueden pasar precio y plazo de entrega para 40 unidades del router AX3000? Necesitamos factura A y entrega en Rosario.</div></div></div>
+  <div class="reply open"><div class="rLine"><span>Desde</span>ventas@example.com</div><div class="rLine"><span>Para</span><span class="tag"><span class="dot cli"></span>compras@distribuidora-demo.com</span><span class="grow"></span><span class="muted">CC</span></div>
+  <div class="rLine"><span>Asunto</span>Re: Pedido de cotización: 40 routers AX3000</div>
+  <div class="rText">Hola Laura,<br><br>Te paso precio por 40 unidades del AX3000 con factura A. Entrega en Rosario en 72 h hábiles.</div>
+  <div class="rFoot"><button class="btn primary"><i data-i="send" class="sm"></i>Enviar</button><button class="btn ghost"><i data-i="clip" class="sm"></i>Adjuntar</button><span class="grow"></span><span class="muted">Borrador guardado 13:12</span><button class="btn icon ghost"><i data-i="x"></i></button></div></div></div></div>`;
+document.getElementById('c5').innerHTML = `<div class="adm"><div style="display:flex;align-items:center;margin-bottom:4px"><span style="font-weight:600;font-size:var(--font-lg)">Buzones de mail</span><span class="grow"></span><button class="btn primary"><i data-i="plus" class="sm"></i>Nuevo buzón</button></div>
+  <div class="muted" style="margin-bottom:20px">Administración → Mail · 3 buzones</div>
+  <div class="cards">
+  <div class="card"><div class="cardTop"><span class="dot ok"></span><span class="sec">Activo</span><span class="grow"></span><span class="muted num">sincronizado 13:10</span></div><div><div style="font-weight:600;font-size:var(--font-base)">ventas@example.com</div><div class="muted">Ventas · imap.example.com</div></div>
+  <div style="display:flex;align-items:center;gap:12px"><div class="people"><span>AT</span><span>BD</span></div><span class="sec" style="margin-left:6px">Ana, Bruno y el rol Ventas</span></div>
+  <div class="cardFoot"><button class="btn"><i data-i="pencil" class="sm"></i>Editar</button><button class="btn"><i data-i="plug" class="sm"></i>Probar</button><span class="grow"></span><button class="btn ghost"><i data-i="users" class="sm"></i>Quién lo ve</button></div></div>
+  <div class="card err" style="position:relative"><div class="cardTop"><span class="dot err"></span><span class="sec">Error de acceso</span><span class="grow"></span><span class="muted">hace 2 días</span></div><div><div style="font-weight:600;font-size:var(--font-base)">compras@example.com</div><div class="muted mono">LOGIN failed</div></div>
+  <div style="display:flex;align-items:center;gap:12px"><div class="people"><span>CM</span></div><span class="sec" style="margin-left:6px">Carla Méndez</span></div>
+  <div class="cardFoot"><button class="btn"><i data-i="pencil" class="sm"></i>Editar</button><button class="btn"><i data-i="plug" class="sm"></i>Probar</button><span class="grow"></span><button class="btn ghost" style="color:var(--text-primary);background:var(--bg-secondary)"><i data-i="users" class="sm"></i>Quién lo ve</button></div>
+  <div class="popover" style="top:calc(100% + 8px);right:0;width:300px"><div class="field" style="margin-bottom:6px"><i data-i="search" class="sm muted"></i><span class="ph">Buscar usuario o rol</span></div>
+  <div class="check"><span class="box"></span>Ana Torres</div><div class="check"><span class="box"></span>Bruno Díaz</div><div class="check"><span class="box on"><i data-i="check" class="sm"></i></span>Carla Méndez</div><div class="hr"></div><div class="check"><span class="box"></span>Rol Ventas</div><div class="check"><span class="box"></span>Rol Postventa</div>
+  <div style="display:flex;gap:8px;padding:8px 8px 4px"><button class="btn primary">Guardar</button><button class="btn ghost">Cancelar</button></div></div></div>
+  <div class="card"><div class="cardTop"><span class="dot off"></span><span class="sec">Inactivo</span><span class="grow"></span><span class="muted">nunca</span></div><div><div style="font-weight:600;font-size:var(--font-base)">postventa@example.com</div><div class="muted">Postventa · sin contraseña</div></div>
+  <div style="display:flex;align-items:center;gap:12px"><span class="sec">Rol Postventa</span></div>
+  <div class="cardFoot"><button class="btn"><i data-i="pencil" class="sm"></i>Editar</button><button class="btn"><i data-i="plug" class="sm"></i>Probar</button><span class="grow"></span><button class="btn ghost"><i data-i="users" class="sm"></i>Quién lo ve</button></div></div>
+  </div></div>`;
+</script>
+<script src="kit.js"></script>
+</body>
+</html>

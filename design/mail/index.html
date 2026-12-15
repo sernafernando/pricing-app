@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<title>Mail · Direcciones de diseño</title>
+<link rel="stylesheet" href="kit.css" />
+<style>
+  section { margin-bottom: 40px; }
+  h2 { font-size: var(--font-base); font-weight: 600; margin: 0 0 4px; }
+  .grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px; }
+  figure { margin: 0; }
+  figcaption { color: var(--text-tertiary); font-size: var(--font-xs); margin-top: 6px; }
+  img { width: 100%; border: 1px solid var(--border-color); border-radius: 12px; display: block; }
+  ul { color: var(--text-secondary); line-height: 1.6; margin: 0 0 16px; padding-left: 18px; max-width: 900px; }
+  a { color: var(--brand-primary); }
+</style>
+</head>
+<body>
+<h1 class="boardTitle">Mail · tres direcciones para elegir</h1>
+<p class="boardNote">Capturas BEFORE con datos inventados, y tres direcciones hechas solo con los tokens Tesla (theme.css + design-tokens.css), en claro y oscuro. Las tres comparten la misma regla: el no leído se ve distinto de entrada (negrita, marca de color, fondo y contador por carpeta) y el menú de vincular flota sin mover la tabla. Abrí cada dirección con <code>?theme=dark</code> o <code>?theme=light</code>.</p>
+
+<section><h2>Antes (hoy en main)</h2>
+<ul>
+  <li>Leído y no leído son iguales: todas las filas en el mismo peso y color (S2b).</li>
+  <li>Admin → Mail: la columna de acciones es un <code>&lt;td&gt;</code> con <code>display: flex</code> (PanelMailBuzones.module.css:158), deja de ser celda y los bordes de las filas quedan desfasados: esa es la tabla rota.</li>
+  <li>Inputs y botones con estilos por defecto del navegador (buscador, paginado, campos de Redactar), botones de alturas distintas, "Volver" en una vista que ya es dividida.</li>
+  <li>Vincular es una caja punteada que empuja todo el mail hacia abajo; el panel de asignar no dice de qué buzón es.</li>
+</ul>
+<div class="grid">
+  <figure><img src="antes/01-bandeja-light.png" /><figcaption>Bandeja · claro</figcaption></figure>
+  <figure><img src="antes/01-bandeja-dark.png" /><figcaption>Bandeja · oscuro</figcaption></figure>
+  <figure><img src="antes/03-vincular-light.png" /><figcaption>Mensaje + vincular · claro</figcaption></figure>
+  <figure><img src="antes/04-redactar-dark.png" /><figcaption>Redactar · oscuro</figcaption></figure>
+  <figure><img src="antes/05-admin-buzones-light.png" /><figcaption>Admin → Mail · claro (bordes desfasados en acciones)</figcaption></figure>
+  <figure><img src="antes/07-admin-asignar-dark.png" /><figcaption>Admin → asignar · oscuro</figcaption></figure>
+</div></section>
+
+<section><h2>A · Tres paneles · <a href="a-tres-paneles.html">abrir</a></h2>
+<ul><li>Carpetas con contador, lista y lector lado a lado. No leído: barra azul a la izquierda, fondo teñido, remitente en negrita y hora en azul.</li><li>Vincular: popover anclado al botón del lector. Redactar: ventana anclada abajo a la derecha. Admin: tabla con acciones dentro de un div y panel lateral "Quién ve…".</li></ul>
+<div class="grid">${'{'}{a}{'}'}</div></section>
+
+<section><h2>B · Tabla de trabajo · <a href="b-tabla.html">abrir</a></h2>
+<ul><li>Mail como una tabla del sistema, con una columna "Cuenta". No leído: punto azul, fondo teñido y negrita en remitente, asunto y fecha. Pestañas con contador.</li><li>Mensaje en panel lateral; vincular desde la celda; redactar en modal; admin con acciones de texto y "Quién lo ve" como fila desplegable.</li></ul>
+<div class="grid">${'{'}{b}{'}'}</div></section>
+
+<section><h2>C · Por cuenta · <a href="c-por-cuenta.html">abrir</a></h2>
+<ul><li>Agrupado por persona o cuenta, como un chat. No leído: fondo teñido, nombre en negrita y número de mails sin leer. Filtros con contador (Sin leer, Sin vincular).</li><li>Conversación de corrido con respuesta en línea; vincular en una franja arriba; admin con tarjetas por buzón.</li></ul>
+<div class="grid">${'{'}{c}{'}'}</div></section>
+
+<script>
+const shots = (d) => [1, 2, 3, 4, 5].flatMap((n) => ['light', 'dark'].map((t) => `<figure><img src="${d}/${d}${n}-${t}.png" /><figcaption>${['Bandeja', 'Mensaje', 'Vincular', 'Redactar', 'Admin → Mail'][n - 1]} · ${t === 'light' ? 'claro' : 'oscuro'}</figcaption></figure>`)).join('');
+document.querySelectorAll('.grid').forEach((g, i) => { if (i > 0) g.innerHTML = shots('abc'[i - 1]); });
+</script>
+<script src="kit.js"></script>
+</body>
+</html>

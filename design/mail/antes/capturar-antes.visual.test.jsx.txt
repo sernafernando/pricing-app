@@ -1,0 +1,147 @@
+/**
+ * Throwaway capture for design/mail (S2): BEFORE screenshots of the Mail screens, invented data, light + dark.
+ *   VITE_MAIL_ANTES_SHOTS_DIR=<dir> run_tests.sh frontend src/test/visual/mailAntes.visual.test.jsx
+ */
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render } from 'vitest-browser-react';
+import { page, userEvent } from 'vitest/browser';
+import { MemoryRouter } from 'react-router-dom';
+import { setTheme } from './visualHelpers';
+import api from '../../services/api';
+import MailBandeja from '../../pages/MailBandeja';
+import Admin from '../../pages/Admin';
+import Sidebar from '../../components/Sidebar';
+import layout from '../../components/AppLayout.module.css';
+
+vi.mock('../../contexts/PermisosContext', () => ({
+  usePermisos: () => ({ permisos: [], tienePermiso: () => true, tieneAlgunPermiso: () => true, cargandoPermisos: false }),
+  PermisosProvider: ({ children }) => children,
+}));
+
+vi.mock('../../services/api', async (importOriginal) => ({
+  ...(await importOriginal()),
+  default: { get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), delete: vi.fn() },
+}));
+
+const SHOTS_DIR = import.meta.env.VITE_MAIL_ANTES_SHOTS_DIR;
+const ROOT_ID = 'capturas-root';
+
+const BUZONES = [
+  { id: 1, direccion: 'ventas@example.com', nombre: 'Ventas', activo: true, tiene_password: true, ultimo_error: null, usuario_ids: [1, 2], rol_ids: [1], imap_host: 'imap.example.com', smtp_host: 'smtp.example.com', usuario: 'ventas@example.com', imap_puerto: 993, smtp_puerto: 465, carpeta_enviados: 'Sent' },
+  { id: 2, direccion: 'compras@example.com', nombre: 'Compras', activo: true, tiene_password: true, ultimo_error: 'LOGIN failed', usuario_ids: [3], rol_ids: [], imap_host: 'imap.example.com', smtp_host: 'smtp.example.com', usuario: 'compras@example.com', imap_puerto: 993, smtp_puerto: 465, carpeta_enviados: null },
+  { id: 3, direccion: 'postventa@example.com', nombre: 'Postventa', activo: false, tiene_password: false, ultimo_error: null, usuario_ids: [], rol_ids: [2], imap_host: 'imap.example.com', smtp_host: 'smtp.example.com', usuario: 'postventa@example.com', imap_puerto: 993, smtp_puerto: 465, carpeta_enviados: 'Enviados' },
+];
+
+const msg = (over) => ({
+  id: 1, buzon_id: 1, entrante: true, de: 'compras@distribuidora-demo.com', de_nombre: 'Laura Gómez', para: ['ventas@example.com'],
+  contraparte: 'compras@distribuidora-demo.com', asunto: 'Pedido de cotización: 40 routers AX3000', fecha: '2026-12-15T12:41:00Z',
+  extracto: 'Hola, ¿nos pueden pasar precio y plazo de entrega para 40 unidades del router AX3000? Necesitamos factura A.',
+  tiene_adjuntos: true, vinculo: null, ...over,
+});
+
+const MENSAJES = [
+  msg(),
+  msg({ id: 2, de: 'facturacion@logistica-demo.com', de_nombre: 'Logística Demo', contraparte: 'facturacion@logistica-demo.com', asunto: 'Factura B 0003-00012877 diciembre', extracto: 'Adjuntamos la factura del servicio de retiro de diciembre.', fecha: '2026-12-15T11:02:00Z', vinculo: { tipo: 'proveedor', id: 14, nombre: 'Logística Demo SRL' } }),
+  msg({ id: 3, entrante: false, de: 'ventas@example.com', de_nombre: 'Ventas', para: ['martin.ruiz@cliente-demo.com'], contraparte: 'martin.ruiz@cliente-demo.com', asunto: 'Re: Garantía monitor 27"', extracto: 'Martín, ya generamos el RMA. Podés acercarlo al depósito de lunes a viernes de 9 a 17.', fecha: '2026-12-15T10:15:00Z', tiene_adjuntos: false, vinculo: { tipo: 'cliente', id: 2201, nombre: 'Martín Ruiz' } }),
+  msg({ id: 4, de: 'noreply@marketplace-demo.com', de_nombre: 'Marketplace Demo', contraparte: 'noreply@marketplace-demo.com', asunto: 'Tu reclamo #88213 tiene una novedad', extracto: 'El comprador respondió a tu mensaje. Tenés 48 horas para contestar.', fecha: '2026-12-14T19:30:00Z', tiene_adjuntos: false }),
+  msg({ id: 5, de: 'sofia@estudio-demo.com', de_nombre: 'Sofía Pereyra', contraparte: 'sofia@estudio-demo.com', asunto: 'Consulta por notebooks para oficina', extracto: 'Somos un estudio de 12 personas y queremos renovar equipos en enero. ¿Tienen cuenta corriente?', fecha: '2026-12-14T16:05:00Z', tiene_adjuntos: false }),
+  msg({ id: 6, entrante: false, de: 'ventas@example.com', para: ['compras@distribuidora-demo.com'], contraparte: 'compras@distribuidora-demo.com', asunto: 'Lista de precios diciembre', extracto: 'Te paso la lista actualizada con los precios mayoristas de diciembre.', fecha: '2026-12-13T09:20:00Z', vinculo: { tipo: 'cliente', id: 1180, nombre: 'Distribuidora Demo SA' } }),
+  msg({ id: 7, de: 'pagos@banco-demo.com', de_nombre: 'Banco Demo', contraparte: 'pagos@banco-demo.com', asunto: 'Transferencia recibida', extracto: 'Recibiste una transferencia por $ 1.248.300,00 de Distribuidora Demo SA.', fecha: '2026-12-12T15:47:00Z', tiene_adjuntos: false }),
+];
+
+const ABIERTO = {
+  ...MENSAJES[0], cc: ['administracion@distribuidora-demo.com'],
+  texto: 'Hola,\n\n¿nos pueden pasar precio y plazo de entrega para 40 unidades del router AX3000?\nNecesitamos factura A y entrega en Rosario.\n\nGracias,\nLaura Gómez\nCompras · Distribuidora Demo',
+  texto_visible: 'Hola,\n\n¿nos pueden pasar precio y plazo de entrega para 40 unidades del router AX3000?\nNecesitamos factura A y entrega en Rosario.\n\nGracias,\nLaura Gómez\nCompras · Distribuidora Demo',
+  html: '<p>Hola,</p>', adjuntos: [{ indice: 0, nombre: 'pedido-AX3000.pdf' }, { indice: 1, nombre: 'constancia-cuit.pdf' }],
+  hilo: [{ id: 1, entrante: true, asunto: 'Pedido de cotización: 40 routers AX3000', fecha: '2026-12-15T12:41:00Z' }, { id: 9, entrante: false, asunto: 'Re: Pedido de cotización: 40 routers AX3000', fecha: '2026-12-15T13:05:00Z' }],
+};
+
+const CLIENTES = [
+  { id: 1180, nombre: 'Distribuidora Demo SA' },
+  { id: 1181, nombre: 'Distribuidora Demo Norte SRL' },
+  { id: 1420, nombre: 'Distribuciones Demo del Litoral' },
+];
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  api.get.mockImplementation((url) => {
+    if (url === '/mail/mis-buzones') return Promise.resolve({ data: BUZONES.slice(0, 2) });
+    if (url === '/mail/mensajes') return Promise.resolve({ data: { total: 128, mensajes: MENSAJES } });
+    if (url.startsWith('/mail/mensajes/')) return Promise.resolve({ data: ABIERTO });
+    if (url === '/mail/vincular/clientes') return Promise.resolve({ data: CLIENTES });
+    if (url === '/mail/buzones') return Promise.resolve({ data: BUZONES });
+    if (url === '/usuarios') return Promise.resolve({ data: [{ id: 1, nombre: 'Ana Torres', username: 'ana' }, { id: 2, nombre: 'Bruno Díaz', username: 'bruno' }, { id: 3, nombre: 'Carla Méndez', username: 'carla' }] });
+    if (url === '/roles') return Promise.resolve({ data: [{ id: 1, nombre: 'Ventas' }, { id: 2, nombre: 'Postventa' }] });
+    if (url === '/mail/borradores') return Promise.resolve({ data: [] });
+    return Promise.resolve({ data: url === '/tipo-cambio/actual' ? null : [] });
+  });
+});
+
+const shot = async (name) => {
+  if (!SHOTS_DIR) return;
+  await page.screenshot({ path: `${SHOTS_DIR}/${name}.png`, element: document.getElementById(ROOT_ID) });
+};
+
+const renderEn = (ruta, Pantalla) =>
+  render(
+    <MemoryRouter initialEntries={[ruta]}>
+      <div id={ROOT_ID} className={layout.appLayout} style={{ height: '100vh', overflow: 'hidden' }}>
+        <Sidebar />
+        <div className={layout.mainWrapper} data-sidebar-expanded="true" data-sidebar-hidden="false">
+          <main className={layout.mainContent} style={{ marginTop: 0 }}>
+            <Pantalla />
+          </main>
+        </div>
+      </div>
+    </MemoryRouter>,
+  );
+
+describe.each(['light', 'dark'])('Mail BEFORE (%s)', (theme) => {
+  beforeEach(async () => {
+    await page.viewport(1440, 900);
+    setTheme(theme);
+  });
+
+  it('inbox', async () => {
+    renderEn('/mail', MailBandeja);
+    await expect.element(page.getByText('Pedido de cotización: 40 routers AX3000')).toBeVisible();
+    await shot(`01-bandeja-${theme}`);
+  });
+
+  it('message', async () => {
+    renderEn('/mail', MailBandeja);
+    await userEvent.click(page.getByText('Lista de precios diciembre'));
+    await expect.element(page.getByRole('heading', { name: /AX3000/ })).toBeVisible();
+    await shot(`02-mensaje-${theme}`);
+  });
+
+  it('link menu', async () => {
+    renderEn('/mail', MailBandeja);
+    await userEvent.click(page.getByText('Lista de precios diciembre'));
+    await userEvent.click(page.getByRole('button', { name: 'Vincular a cliente' }));
+    await userEvent.type(page.getByLabelText('Buscar cliente'), 'Distrib');
+    await expect.element(page.getByRole('button', { name: 'Distribuidora Demo Norte SRL' })).toBeVisible();
+    await shot(`03-vincular-${theme}`);
+  });
+
+  it('compose', async () => {
+    renderEn('/mail', MailBandeja);
+    await userEvent.click(page.getByRole('button', { name: /Nuevo mail/ }));
+    await userEvent.type(page.getByLabelText('Para'), 'sofia@estudio-demo.com');
+    await userEvent.type(page.getByLabelText('Asunto'), 'Cotización notebooks para oficina');
+    await userEvent.type(page.getByLabelText('Mensaje'), 'Hola Sofía, te paso la cotización por 12 notebooks.');
+    await shot(`04-redactar-${theme}`);
+  });
+
+  it('admin mail', async () => {
+    renderEn('/admin', Admin);
+    await userEvent.click(page.getByRole('button', { name: /^Mail$/ }));
+    await expect.element(page.getByText('compras@example.com')).toBeVisible();
+    await shot(`05-admin-buzones-${theme}`);
+    await userEvent.click(page.getByRole('button', { name: /Nuevo buzón/ }));
+    await shot(`06-admin-nuevo-buzon-${theme}`);
+    await userEvent.click(page.getByRole('button', { name: 'Asignar compras@example.com' }));
+    await shot(`07-admin-asignar-${theme}`);
+  });
+});
