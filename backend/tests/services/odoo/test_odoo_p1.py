@@ -381,9 +381,13 @@ class TestNingunEndpointLaDevuelve:
     def test_no_api_schema_has_a_key_field(self) -> None:
         from app.main import app
 
+        # Named, reviewed exceptions: fields with "odoo" in the name that can never hold a key.
+        no_son_claves = {"AltaClienteOut.odoo_estado"}  # "creado" | "pendiente" (cargador de clientes)
         sospechosos = []
         for nombre, schema in app.openapi().get("components", {}).get("schemas", {}).items():
             for campo in schema.get("properties", {}):
+                if f"{nombre}.{campo}" in no_son_claves:
+                    continue
                 if "odoo" in nombre.lower() or "odoo" in campo.lower() or campo in {"key_cifrada", "api_key"}:
                     sospechosos.append(f"{nombre}.{campo}")
         assert sospechosos == []

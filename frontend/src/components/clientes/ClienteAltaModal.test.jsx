@@ -1,0 +1,288 @@
+/**
+ * cargador-clientes S2, S3, S9a, S10: the shared "Nuevo cliente" modal. The document comes first and an existing
+ * customer is shown instead of creating a duplicate; name is required; DNI defaults to Consumidor Final; shipping
+ * requires calle, localidad, CP and provincia; the POST body is the S10 contract. Fictional demo data.
+ */
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router-dom';
+import api from '../../services/api';
+import ClienteAltaModal from './ClienteAltaModal';
+
+vi.mock('../../services/api', () => ({ default: { get: vi.fn(), post: vi.fn() } }));
+
+const OPCIONES = {
+  tipos_documento: ['DNI', 'CUIT', 'CUIL'],
+  condiciones_fiscales: [
+    { fc_id: 1, fc_desc: 'Responsable Inscripto' },
+    { fc_id: 2, fc_desc: 'Consumidor Final' },
+    { fc_id: 3, fc_desc: 'Monotributo' },
+  ],
+  provincias: [
+    { state_id: 1, state_desc: 'Buenos Aires' },
+    { state_id: 5, state_desc: 'Córdoba' },
+  ],
+  condicion_fiscal_dni: 2,
+  habilitada: true,
+};
+
+let opciones;
+let existentes;
+
+const errorHttp = (status, data) => Object.assign(new Error(`HTTP ${status}`), { response: { status, data } });
+
+beforeEach(() => {
+  opciones = { ...OPCIONES };
+  existentes = [];
+  api.get.mockReset().mockImplementation((url, config) => {
+    if (url === '/clientes/alta/opciones') return Promise.resolve({ data: opciones });
+    if (url === '/clientes/alta/buscar') {
+      const documento = String(config?.params?.documento ?? '').replace(/\D/g, '');
+      return Promise.resolve({ data: { documento, existentes } });
+    }
+    return Promise.reject(new Error(`unexpected GET ${url}`));
+  });
+  api.post.mockReset().mockResolvedValue({
+    status: 201,
+    data: { cust_id: 90001, nombre: 'Ana Prueba', documento: '30111222', odoo_estado: 'creado' },
+  });
+});
+
+const renderModal = (props = {}) => {
+  const onClose = vi.fn();
+  const onCreated = vi.fn();
+  render(
+    <MemoryRouter>
+      <ClienteAltaModal isOpen onClose={onClose} onCreated={onCreated} {...props} />
+    </MemoryRouter>,
+  );
+  return { onClose, onCreated };
+};
+
+const buscar = async (user, documento = '30.111.222', tipo = 'DNI') => {
+  await user.selectOptions(await screen.findByLabelText('Tipo de documento'), tipo);
+  await user.type(screen.getByLabelText('Número de documento'), documento);
+  await user.click(screen.getByRole('button', { name: 'Buscar' }));
+};
+
+describe('ClienteAltaModal', () => {
+  it('searches the document before showing the rest of the form', async () => {
+    const user = userEvent.setup();
+    renderModal();
+    expect(await screen.findByRole('heading', { name: 'Nuevo cliente' })).toBeInTheDocument();
+    expect(await screen.findByLabelText('Número de documento')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Nombre')).toBeNull();
+
+    await buscar(user);
+
+    expect(api.get).toHaveBeenCalledWith('/clientes/alta/buscar', { params: { documento: '30.111.222' } });
+    expect(await screen.findByLabelText('Nombre')).toBeInTheDocument();
+  });
+
+  it('shows an existing customer with a link to the card and never offers to create a duplicate', async () => {
+    existentes = [{ cust_id: 4512, nombre: 'Ferretería Sur', documento: '30111222' }];
+    const user = userEvent.setup();
+    renderModal();
+    await buscar(user);
+
+    const fila = await screen.findByRole('listitem');
+    expect(within(fila).getByText(/Ferretería Sur/)).toBeInTheDocument();
+    expect(within(fila).getByText(/4512/)).toBeInTheDocument();
+    expect(within(fila).getByRole('link', { name: 'Ver ficha' })).toHaveAttribute('href', '/clientes?cliente=4512');
+    expect(screen.queryByLabelText('Nombre')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Crear cliente' })).toBeNull();
+    // Without onElegido the placement does not offer to pick it.
+    expect(screen.queryByRole('button', { name: 'Usar este cliente' })).toBeNull();
+  });
+
+  it('offers "Usar este cliente" when the placement can pick an existing customer', async () => {
+    existentes = [{ cust_id: 4512, nombre: 'Ferretería Sur', documento: '30111222' }];
+    const onElegido = vi.fn();
+    const user = userEvent.setup();
+    renderModal({ onElegido });
+    await buscar(user);
+
+    await user.click(await screen.findByRole('button', { name: 'Usar este cliente' }));
+    expect(onElegido).toHaveBeenCalledWith(existentes[0]);
+  });
+
+  it('defaults the fiscal condition to Consumidor Final for a DNI', async () => {
+    const user = userEvent.setup();
+    renderModal();
+    await buscar(user);
+    expect(await screen.findByLabelText('Condición fiscal')).toHaveValue('2');
+  });
+
+  it('does not default the fiscal condition for a CUIT', async () => {
+    const user = userEvent.setup();
+    renderModal();
+    await buscar(user, '30-71111111-5', 'CUIT');
+    expect(await screen.findByLabelText('Condición fiscal')).toHaveValue('');
+  });
+
+  it('requires the name', async () => {
+    const user = userEvent.setup();
+    renderModal();
+    await buscar(user);
+    await user.click(await screen.findByRole('button', { name: 'Crear cliente' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('El nombre es obligatorio');
+    expect(api.post).not.toHaveBeenCalled();
+  });
+
+  it('requires calle, localidad, CP and provincia for shipping', async () => {
+    const user = userEvent.setup();
+    renderModal();
+    await buscar(user);
+    await user.type(await screen.findByLabelText('Nombre'), 'Ana Prueba');
+    await user.click(screen.getByLabelText('Para envío'));
+    await user.type(screen.getByLabelText('Calle y número'), 'Av. Siempreviva 742');
+    await user.click(screen.getByRole('button', { name: 'Crear cliente' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Para envío, calle, localidad, CP y provincia son obligatorios');
+    expect(api.post).not.toHaveBeenCalled();
+  });
+
+  it('creates without address when it is not for shipping, with the S10 body', async () => {
+    const user = userEvent.setup();
+    renderModal();
+    await buscar(user);
+    await user.type(await screen.findByLabelText('Nombre'), '  Ana Prueba ');
+    await user.type(screen.getByLabelText('Teléfono'), '11 5555-0000');
+    await user.click(screen.getByRole('button', { name: 'Crear cliente' }));
+
+    expect(api.post).toHaveBeenCalledWith('/clientes/alta', {
+      documento_tipo: 'DNI',
+      documento: '30111222',
+      nombre: 'Ana Prueba',
+      condicion_fiscal_id: 2,
+      para_envio: false,
+      direccion: null,
+      localidad: null,
+      codigo_postal: null,
+      provincia_id: null,
+      telefono: '11 5555-0000',
+      email: null,
+    });
+  });
+
+  it('sends the shipping address when it is for shipping', async () => {
+    const user = userEvent.setup();
+    renderModal();
+    await buscar(user, '20-30111222-7', 'CUIT');
+    await user.type(await screen.findByLabelText('Nombre'), 'Ana Prueba');
+    await user.selectOptions(screen.getByLabelText('Condición fiscal'), '3');
+    await user.type(screen.getByLabelText('Email'), 'ana@example.com');
+    await user.click(screen.getByLabelText('Para envío'));
+    await user.type(screen.getByLabelText('Calle y número'), 'Av. Siempreviva 742');
+    await user.type(screen.getByLabelText('Localidad'), 'Springfield');
+    await user.type(screen.getByLabelText('Código postal'), '1000');
+    await user.selectOptions(screen.getByLabelText('Provincia'), '5');
+    await user.click(screen.getByRole('button', { name: 'Crear cliente' }));
+
+    expect(api.post).toHaveBeenCalledWith('/clientes/alta', {
+      documento_tipo: 'CUIT',
+      documento: '20301112227',
+      nombre: 'Ana Prueba',
+      condicion_fiscal_id: 3,
+      para_envio: true,
+      direccion: 'Av. Siempreviva 742',
+      localidad: 'Springfield',
+      codigo_postal: '1000',
+      provincia_id: 5,
+      telefono: null,
+      email: 'ana@example.com',
+    });
+  });
+
+  it('shows the new number, the card link and calls onCreated on success', async () => {
+    const user = userEvent.setup();
+    const { onCreated } = renderModal();
+    await buscar(user);
+    await user.type(await screen.findByLabelText('Nombre'), 'Ana Prueba');
+    await user.click(screen.getByRole('button', { name: 'Crear cliente' }));
+
+    expect(await screen.findByText(/N° 90001/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Ver ficha' })).toHaveAttribute('href', '/clientes?cliente=90001');
+    expect(screen.queryByText(/Odoo/)).toBeNull();
+    expect(onCreated).toHaveBeenCalledWith(expect.objectContaining({ cust_id: 90001 }));
+  });
+
+  it('notes that Odoo completes automatically when odoo_estado is pendiente', async () => {
+    api.post.mockResolvedValue({
+      status: 201,
+      data: { cust_id: 90002, nombre: 'Ana Prueba', documento: '30111222', odoo_estado: 'pendiente' },
+    });
+    const user = userEvent.setup();
+    renderModal();
+    await buscar(user);
+    await user.type(await screen.findByLabelText('Nombre'), 'Ana Prueba');
+    await user.click(screen.getByRole('button', { name: 'Crear cliente' }));
+
+    expect(await screen.findByText(/N° 90002/)).toBeInTheDocument();
+    expect(screen.getByText(/Odoo se completa automáticamente/)).toBeInTheDocument();
+  });
+
+  it('shows the existing customers when the creation answers 409 documento_existente', async () => {
+    api.post.mockRejectedValue(
+      errorHttp(409, {
+        codigo: 'documento_existente',
+        detail: 'Ya existe un cliente con ese documento',
+        existentes: [{ cust_id: 4512, nombre: 'Ferretería Sur', documento: '30111222' }],
+      }),
+    );
+    const user = userEvent.setup();
+    renderModal();
+    await buscar(user);
+    await user.type(await screen.findByLabelText('Nombre'), 'Ana Prueba');
+    await user.click(screen.getByRole('button', { name: 'Crear cliente' }));
+
+    expect(await screen.findByText('Ya existe un cliente con ese documento')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Ver ficha' })).toHaveAttribute('href', '/clientes?cliente=4512');
+    expect(screen.queryByRole('button', { name: 'Crear cliente' })).toBeNull();
+  });
+
+  it('shows the GBP rejection message on a 502', async () => {
+    api.post.mockRejectedValue(errorHttp(502, { codigo: 'gbp_rechazo', detail: 'GBP rechazó el alta: documento inválido' }));
+    const user = userEvent.setup();
+    renderModal();
+    await buscar(user);
+    await user.type(await screen.findByLabelText('Nombre'), 'Ana Prueba');
+    await user.click(screen.getByRole('button', { name: 'Crear cliente' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('GBP rechazó el alta: documento inválido');
+  });
+
+  it('shows the uncertain-creation message on a 503 gbp_incierto', async () => {
+    const detail = 'No se pudo confirmar el alta en GBP. Esperá unos minutos y buscá el documento antes de reintentar.';
+    api.post.mockRejectedValue(errorHttp(503, { codigo: 'gbp_incierto', detail }));
+    const user = userEvent.setup();
+    renderModal();
+    await buscar(user);
+    await user.type(await screen.findByLabelText('Nombre'), 'Ana Prueba');
+    await user.click(screen.getByRole('button', { name: 'Crear cliente' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(detail);
+  });
+
+  it('disables the creation when it is not enabled yet', async () => {
+    opciones = { ...OPCIONES, habilitada: false };
+    const user = userEvent.setup();
+    renderModal();
+    await buscar(user);
+    await user.type(await screen.findByLabelText('Nombre'), 'Ana Prueba');
+
+    expect(screen.getByText(/todavía no está habilitada/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Crear cliente' })).toBeDisabled();
+  });
+
+  it('prefills the phone and name from the placement', async () => {
+    const user = userEvent.setup();
+    renderModal({ inicial: { telefono: '+54 9 11 5555-0000', nombre: 'Ana' } });
+    await buscar(user);
+
+    expect(await screen.findByLabelText('Nombre')).toHaveValue('Ana');
+    expect(screen.getByLabelText('Teléfono')).toHaveValue('+54 9 11 5555-0000');
+  });
+});
