@@ -842,3 +842,15 @@
   font-size: var(--font-xs);
   color: var(--cf-accent-red);
 }
+
+/* Sobrante of an OC line (owner 15/12): read-only for Depósito, correctable with "Actualizar OC controlada". */
+.sobranteEdicion {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+}
+
+.sobranteInput {
+  composes: input inputSm from '../../styles/forms-tesla.css';
+  width: 72px;
+}

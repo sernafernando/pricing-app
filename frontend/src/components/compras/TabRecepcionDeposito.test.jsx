@@ -1046,6 +1046,31 @@ describe('TabRecepcionDeposito — Phase 3 depósito', () => {
     expect(screen.queryByLabelText(/Cantidad recibida para/i)).not.toBeInTheDocument();
   });
 
+  it('shows the sobrantes read-only, even on lines with nothing pending', async () => {
+    const user = userEvent.setup();
+    const recibido = { ...PEDIDO_CON_OC_PAGADO, id: 31, numero: 'PC-0031', estado: 'recibido' };
+    mockListadoAndSaldos([recibido], {
+      [recibido.id]: {
+        ...SALDOS_ARRIBO,
+        pedido_id: recibido.id,
+        estado: 'recibido',
+        lineas: [
+          { ...SALDOS_ARRIBO.lineas[0], pod_id: 1, item_nombre: 'Memoria con sobrante', saldo_pendiente: '0.000000', sobrante: '3.000000' },
+          { ...SALDOS_ARRIBO.lineas[1], pod_id: 2, item_nombre: 'Pendiente', saldo_pendiente: '10.000000', sobrante: '0' },
+        ],
+      },
+    });
+    render(<TabRecepcionDeposito />);
+    await screen.findByText(`#${recibido.numero}`);
+    await user.click(screen.getByRole('button', { name: /Proveedor Tres/ }));
+
+    const aviso = await screen.findByRole('note', { name: 'Sobrantes' });
+    expect(aviso).toHaveTextContent('Memoria con sobrante: 3 u.');
+    expect(aviso).toHaveTextContent('Solo Compras puede corregirlos');
+    expect(aviso).not.toHaveTextContent('Pendiente');
+    expect(screen.queryByRole('button', { name: /sobrante/i })).not.toBeInTheDocument();
+  });
+
   it('Docs opens pedido adjuntos, not an ERP dump', async () => {
     const user = userEvent.setup();
     api.get.mockImplementation((url) => {

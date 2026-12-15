@@ -52,6 +52,7 @@ from app.schemas.recepcion import (
     SaldoPostIngreso,
     SaldosResponse,
 )
+from app.services.oc_recibido import sobrantes_por_pod
 
 logger = get_logger("services.recepcion_service")
 
@@ -200,7 +201,10 @@ def computar_saldos(session: Session, pedido: PedidoCompra) -> SaldosResponse:
     """Compute per-line balances for a pedido.
 
     Formula per OC line:
-        saldo = pod_qty - COALESCE(pod_confirmedqty, 0) - Σ cantidad_recibida(pricing-app)
+        saldo = pod_qty - COALESCE(pod_confirmedqty, 0) - Σ cantidad_recibida(pricing-app) + sobrante
+
+    ``sobrante`` (``pedido_compra_sobrantes``): units received above a quantity GBP later lowered; adding it back keeps
+    the balance from going negative once "Actualizar OC" or the cron lowered the line below what was received.
 
     If the pedido has no linked OC, returns SaldosResponse with lineas=[].
     Does NOT enforce the receptive-state guard (the endpoint does that before calling).
@@ -264,6 +268,8 @@ def computar_saldos(session: Session, pedido: PedidoCompra) -> SaldosResponse:
         (int(r[0]) if r[0] is not None else None, int(r[1])): Decimal(str(r[2])) for r in ingreso_rows
     }
 
+    sobrantes = sobrantes_por_pod(session, triples)
+
     lineas: list[SaldoLineaResponse] = []
     oc_rows = session.execute(stmt_lineas, lineas_params).all()
     for row in oc_rows:
@@ -285,7 +291,8 @@ def computar_saldos(session: Session, pedido: PedidoCompra) -> SaldosResponse:
         # "Ver detalle" in oc_ingresos_service, which shows the ERP saldo with
         # processed => 0) because this value gates the over-receipt 409 and
         # recalcular_estado; forcing 0 would block ingresos and auto-close.
-        saldo_pendiente = pod_qty - pod_confirmedqty - recibido_pricing
+        sobrante_linea = sobrantes.get((oc_comp_id, oc_bra_id, oc_poh_id, pod_id), Decimal("0"))
+        saldo_pendiente = pod_qty - pod_confirmedqty - recibido_pricing + sobrante_linea
 
         lineas.append(
             SaldoLineaResponse(
@@ -298,6 +305,7 @@ def computar_saldos(session: Session, pedido: PedidoCompra) -> SaldosResponse:
                 pod_qty=pod_qty,
                 cantidad_recibida_total=recibido_pricing,
                 saldo_pendiente=saldo_pendiente,
+                sobrante=sobrante_linea,
                 oc_comp_id=oc_comp_id,
                 oc_bra_id=oc_bra_id,
                 oc_poh_id=oc_poh_id,
@@ -390,7 +398,11 @@ def registrar_ingresos(
     Raises:
         HTTPException 409 — pedido already received / not receptive / no OC / over-receipt.
         HTTPException 422 — pod_id not found in OC (invalid line reference).
+
+    Locks the pedido row first (as arrival/undo and "Actualizar OC" do), so the saldos and the over-receipt check
+    read the OC lines a concurrent refresh committed, never a quantity it is lowering.
     """
+    pedido = _lock_pedido_recepcion(session, pedido)
     _validar_estado_receptivo(pedido)
 
     linked = triples_for_pedido(session, pedido)
