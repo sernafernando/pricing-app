@@ -527,9 +527,15 @@ def _reabrir_si_sumo_unidades(
 
     Only reopens: a ``con_faltantes`` pedido whose lowered lines leave nothing pending is NOT closed here (the owner
     asked to add units, never to change the control); Depósito closes it as today."""
-    if pedido.estado != "controlado":
-        return None
     if not any(c["accion"] in ("cantidad_subida", "agregada") for r in results for c in r["cambios"]):
+        return None
+    return reabrir_si_quedo_pendiente(db, pedido)
+
+
+def reabrir_si_quedo_pendiente(db: Session, pedido: PedidoCompra) -> dict[str, str] | None:
+    """Move a ``controlado`` pedido that has units pending again back to receiving (``recalcular_estado``, the same
+    rule a receipt uses). Returns the state change for the audit, or None."""
+    if pedido.estado != "controlado":
         return None
     from app.services.recepcion_service import computar_saldos, recalcular_estado  # recepcion imports the mirror
 

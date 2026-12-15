@@ -431,6 +431,9 @@ async def sync_purchase_order_detail(db: Session, days: int = 7) -> tuple[int, i
 
                     # Savepoint por registro: aísla el registro que no entra en su
                     # columna/tipo (reportado con su PK) sin perder todo el lote.
+                    # The line and its sobrante in ONE savepoint: a failed sobrante never leaves GBP's new quantity
+                    # stored without it (the next cycle would see no change and never recompute it).
+                    cambio = None
                     with db.begin_nested():
                         if existente:
                             for key, value in datos.items():
@@ -438,15 +441,8 @@ async def sync_purchase_order_detail(db: Session, days: int = 7) -> tuple[int, i
                         else:
                             db.add(PurchaseOrderDetail(**datos))
                         db.flush()
-
-                    if existente:
-                        actualizados += 1
-                    else:
-                        nuevos += 1
-
-                    if qty_cambio:
-                        key_linea = (int(comp_id), int(bra_id), int(poh_id), int(pod_id))
-                        with db.begin_nested():
+                        if qty_cambio:
+                            key_linea = (int(comp_id), int(bra_id), int(poh_id), int(pod_id))
                             cambio = fijar_sobrante(
                                 db,
                                 key_linea,
@@ -458,8 +454,13 @@ async def sync_purchase_order_detail(db: Session, days: int = 7) -> tuple[int, i
                                 ),
                                 usuario_id=None,
                             )
-                        if cambio:
-                            cambios_oc.append(cambio)
+                    if cambio:
+                        cambios_oc.append(cambio)
+
+                    if existente:
+                        actualizados += 1
+                    else:
+                        nuevos += 1
 
                 except Exception as e:
                     errores += 1

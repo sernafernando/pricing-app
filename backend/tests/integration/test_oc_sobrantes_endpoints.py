@@ -102,26 +102,59 @@ def test_deposito_cannot_edit_or_delete_a_sobrante(client, auth_headers, db, ped
     assert _sobrante(db).cantidad == Decimal("3")
 
 
-def test_with_the_permission_a_sobrante_is_edited_and_audited(
+def test_with_the_permission_a_sobrante_is_raised_audited_and_the_extra_goes_back_to_pending(
     client, auth_headers, db, pedido, active_user, con_permiso_sobrantes
 ) -> None:
-    sob = _sobrante(db)
+    sob = _sobrante(db)  # OC 2, received 5: excess 3
 
-    r = client.patch(f"{BASE}/pedidos/{pedido.id}/sobrantes/{sob.id}", json={"cantidad": 1}, headers=auth_headers)
+    r = client.patch(f"{BASE}/pedidos/{pedido.id}/sobrantes/{sob.id}", json={"cantidad": 4}, headers=auth_headers)
 
     assert r.status_code == 200, r.text
-    assert Decimal(str(r.json()["cantidad"])) == Decimal("1")
-    assert _sobrante(db).cantidad == Decimal("1")
+    assert Decimal(str(r.json()["cantidad"])) == Decimal("4")
+    assert _sobrante(db).cantidad == Decimal("4")
+    saldos = client.get(f"{BASE}/pedidos/{pedido.id}/recepcion/saldos", headers=auth_headers).json()
+    assert Decimal(str(saldos["lineas"][0]["saldo_pendiente"])) == Decimal("1")
+    db.refresh(pedido)
+    assert pedido.estado == "con_faltantes"  # receptive again: Depósito receives the unit declared surplus
     evento = db.query(CompraEvento).filter_by(tipo="sobrante_modificado").one()
     assert (evento.entidad_id, evento.usuario_id) == (pedido.id, active_user.id)
     assert evento.payload["cambios"] == [
-        {"accion": "sobrante", "pod_id": 1, "item_id": 100, "antes": {"sobrante": "3"}, "despues": {"sobrante": "1"}}
+        {"accion": "sobrante", "pod_id": 1, "item_id": 100, "antes": {"sobrante": "3"}, "despues": {"sobrante": "4"}}
     ]
+    assert evento.payload["estado"] == {"antes": "controlado", "despues": "con_faltantes"}
 
 
-def test_with_the_permission_a_sobrante_is_deleted_and_audited(
+@pytest.mark.parametrize(
+    ("metodo", "cantidad", "mensaje"),
+    [
+        ("patch", 2, "no puede ser menor a 3"),
+        ("delete", None, "no puede ser menor a 3"),
+        ("patch", 6, "no puede superar"),
+    ],
+)
+def test_a_sobrante_cannot_leave_the_balance_negative_nor_exceed_what_was_received(
+    client, auth_headers, db, pedido, con_permiso_sobrantes, metodo, cantidad, mensaje
+) -> None:
+    sob = _sobrante(db)
+    url = f"{BASE}/pedidos/{pedido.id}/sobrantes/{sob.id}"
+
+    r = (
+        client.patch(url, json={"cantidad": cantidad}, headers=auth_headers)
+        if metodo == "patch"
+        else client.delete(url, headers=auth_headers)
+    )
+
+    assert r.status_code == 422
+    assert mensaje in r.json()["error"]["message"]
+    assert _sobrante(db).cantidad == Decimal("3")
+    assert db.query(CompraEvento).filter_by(tipo="sobrante_modificado").count() == 0
+
+
+def test_with_the_permission_a_sobrante_with_no_excess_left_is_deleted_and_audited(
     client, auth_headers, db, pedido, con_permiso_sobrantes
 ) -> None:
+    db.query(PurchaseOrderDetail).filter_by(pod_id=1).update({"pod_qty": Decimal("8")})  # GBP raised it back
+    db.commit()
     sob = _sobrante(db)
 
     r = client.delete(f"{BASE}/pedidos/{pedido.id}/sobrantes/{sob.id}", headers=auth_headers)
