@@ -1,267 +1,390 @@
+/* CRM → Mail, direction A (owner 15/12): folders | list | reader, full height, quiet chrome on Tesla tokens.
+   Unread carries the color: a brand bar, a tinted row, strong sender and subject, and a count on Recibidos. */
+
 .page {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  padding: 16px;
+  height: calc(100vh - var(--cf-topbar-height) - var(--spacing-lg) * 2);
+  min-height: 560px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-xl);
   background: var(--bg-primary);
   color: var(--text-primary);
+  overflow: hidden;
 }
 
-.encabezado {
+/* ---------- Top bar ---------- */
+.barra {
+  flex: none;
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
+  gap: var(--spacing-md);
+  height: 56px;
+  padding: 0 var(--spacing-lg);
+  border-bottom: 1px solid var(--border-color);
 }
 
 .titulo {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0;
-  font-size: 1.3rem;
+  margin: 0 var(--spacing-sm) 0 0;
+  font-size: var(--font-base);
+  font-weight: var(--font-semibold);
 }
 
-.controles {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
-
-.campo {
-  display: inline-flex;
-}
-
-.oculto {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip: rect(0 0 0 0);
-}
-
-.select,
-.input {
-  composes: field from '../styles/forms-tesla.css';
-  width: auto;
+.buzonSelect {
+  composes: select from '../styles/forms-tesla.css';
+  flex: 0 0 240px;
 }
 
 .buscar {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 0 1 360px;
+  min-width: 200px;
+  color: var(--text-tertiary);
+}
+
+.buscar svg {
+  position: absolute;
+  left: var(--spacing-md);
+  pointer-events: none;
+}
+
+.buscarInput {
+  composes: input from '../styles/forms-tesla.css';
+  text-indent: var(--spacing-lg);
+}
+
+.nuevo {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  color: var(--text-secondary);
-}
-
-.segmentos {
-  display: inline-flex;
-  border: 1px solid var(--border-primary);
-  border-radius: var(--radius-sm);
-  overflow: hidden;
-}
-
-.segmento {
-  padding: 6px 12px;
-  background: var(--bg-primary);
-  color: var(--text-secondary);
-  border: none;
+  gap: var(--spacing-sm);
+  height: 32px;
+  flex: none;
+  margin-left: auto;
+  padding: 0 var(--spacing-md);
+  white-space: nowrap;
+  border: 1px solid var(--brand-primary);
+  border-radius: var(--radius-lg);
+  background: var(--brand-primary);
+  color: var(--text-inverse);
+  font: inherit;
+  font-weight: var(--font-medium);
   cursor: pointer;
 }
 
-.segmentoActivo {
-  background: var(--brand-primary);
-  color: var(--text-inverse);
+.nuevo:focus-visible,
+.carpeta:focus-visible,
+.fila:focus-visible,
+.paginaBoton:focus-visible {
+  outline: 2px solid var(--brand-primary);
+  outline-offset: -2px;
 }
 
 .error {
-  padding: 8px 12px;
-  border: 1px solid var(--error);
-  border-radius: var(--radius-sm);
+  flex: none;
+  padding: var(--spacing-sm) var(--spacing-lg);
+  border-bottom: 1px solid var(--border-color);
+  color: var(--error);
+}
+
+/* ---------- Columns ---------- */
+.columnas {
+  position: relative;
+  flex: 1;
+  display: flex;
+  min-height: 0;
+}
+
+/* ---------- Folders ---------- */
+.carpetas {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 200px;
+  padding: var(--spacing-md) var(--spacing-sm);
+  border-right: 1px solid var(--border-color);
+}
+
+.carpeta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 32px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-lg);
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--duration-150) var(--ease-out);
+}
+
+.carpeta:hover {
+  background: var(--bg-hover);
+}
+
+.carpetaActiva {
   background: var(--bg-secondary);
+  color: var(--text-primary);
+  font-weight: var(--font-medium);
 }
 
-.cuerpo {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 12px;
+.carpetaNombre {
+  flex: 1;
 }
 
-@media (min-width: 900px) {
-  .cuerpo:has(.lector) {
-    grid-template-columns: minmax(280px, 2fr) minmax(0, 3fr);
-  }
+.contador {
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: var(--radius-full);
+  background: var(--brand-primary);
+  color: var(--text-inverse);
+  font-size: var(--font-xs);
+  font-weight: var(--font-semibold);
+  font-variant-numeric: tabular-nums;
+  line-height: 20px;
+  text-align: center;
 }
 
+.separador {
+  height: 1px;
+  margin: var(--spacing-sm) 10px;
+  background: var(--border-color);
+}
+
+/* ---------- List ---------- */
 .lista {
-  list-style: none;
+  flex: none;
+  width: 400px;
   margin: 0;
   padding: 0;
-  border: 1px solid var(--border-primary);
-  border-radius: var(--radius-sm);
-  overflow: hidden;
-}
-
-@media (max-width: 899px) {
-  .listaConLector {
-    display: none;
-  }
+  list-style: none;
+  border-right: 1px solid var(--border-color);
+  overflow-y: auto;
 }
 
 .fila {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 2px;
   width: 100%;
-  padding: 8px 12px;
-  border: none;
-  border-bottom: 1px solid var(--border-secondary);
+  padding: var(--spacing-md) var(--spacing-md) var(--spacing-md) 20px;
+  border: 0;
+  border-bottom: 1px solid var(--border-color);
   background: var(--bg-primary);
-  color: var(--text-primary);
+  color: var(--text-secondary);
+  font: inherit;
   text-align: left;
   cursor: pointer;
+  transition: background-color var(--duration-150) var(--ease-out);
 }
 
-.filaActiva {
-  background: var(--bg-secondary);
+.fila:hover {
+  background: var(--bg-hover);
 }
 
 .filaArriba {
   display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 0.85rem;
+  align-items: baseline;
+  gap: var(--spacing-sm);
+  min-width: 0;
 }
 
 .remitente {
   flex: 1;
+  min-width: 0;
   overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
-  font-weight: 600;
+  text-overflow: ellipsis;
 }
 
 .fecha {
+  flex: none;
   color: var(--text-tertiary);
-  font-size: 0.8rem;
-  white-space: nowrap;
+  font-size: var(--font-xs);
+  font-variant-numeric: tabular-nums;
 }
 
 .asunto {
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
+  min-width: 0;
+}
+
+.asunto svg {
+  flex: none;
+  color: var(--text-tertiary);
+}
+
+.asuntoTexto {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .extracto {
-  color: var(--text-tertiary);
-  font-size: 0.85rem;
   overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--text-tertiary);
+}
+
+.filaCuenta {
+  display: flex;
+  margin-top: 6px;
+}
+
+/* Unread: the brand bar, a tinted surface and strong text, in light and dark (owner 15/12, S2b). */
+.noLeido {
+  background: color-mix(in srgb, var(--brand-primary) 7%, var(--bg-primary));
+}
+
+.noLeido::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 3px;
+  background: var(--brand-primary);
+}
+
+.noLeido .remitente {
+  color: var(--text-primary);
+  font-weight: var(--font-semibold);
+}
+
+.noLeido .asunto {
+  color: var(--text-primary);
+  font-weight: var(--font-medium);
+}
+
+.noLeido .fecha {
+  color: var(--brand-primary);
+  font-weight: var(--font-semibold);
+}
+
+/* The open mail: a surface step with a hairline, never mistaken for unread. */
+.filaActiva,
+.filaActiva:hover {
+  background: var(--bg-secondary);
+  box-shadow: inset 0 0 0 1px var(--border-secondary);
+}
+
+.origen {
+  flex: none;
+  color: var(--text-tertiary);
+  font-size: var(--font-xs);
 }
 
 .vacio {
-  padding: 16px;
+  padding: var(--spacing-xl) var(--spacing-md);
   color: var(--text-tertiary);
+  text-align: center;
 }
 
 .paginas {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 8px 12px;
+  gap: var(--spacing-xs);
+  padding: var(--spacing-sm) var(--spacing-md);
 }
 
-.lector {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 12px 16px;
-  border: 1px solid var(--border-primary);
-  border-radius: var(--radius-sm);
-  min-width: 0;
+.paginasTexto {
+  flex: 1;
+  color: var(--text-tertiary);
+  font-size: var(--font-xs);
+  font-variant-numeric: tabular-nums;
 }
 
-.volver,
-.boton {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  align-self: flex-start;
-  padding: 6px 12px;
-  border: 1px solid var(--border-primary);
-  border-radius: var(--radius-sm);
-  background: var(--bg-secondary);
-  color: var(--text-primary);
-  cursor: pointer;
-}
-
-.lectorAsunto {
-  margin: 0;
-  font-size: 1.1rem;
-}
-
-.meta {
-  color: var(--text-secondary);
-  font-size: 0.85rem;
-  overflow-wrap: anywhere;
-}
-
-.texto {
-  margin: 0;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  font-family: inherit;
-}
-
-.html {
-  overflow-x: auto;
-  overflow-wrap: anywhere;
-}
-
-.adjuntos {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.hilo {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  border-top: 1px solid var(--border-secondary);
-  padding-top: 8px;
-}
-
-.hilo h3 {
-  margin: 0;
-  font-size: 0.95rem;
-}
-
-.hiloFila {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 8px;
-  border: none;
+.paginaBoton {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-lg);
   background: var(--bg-primary);
-  color: var(--text-primary);
-  text-align: left;
+  color: var(--text-secondary);
   cursor: pointer;
 }
 
-.chip {
-  display: inline-flex;
+.paginaBoton:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+/* ---------- Reader ---------- */
+.panelLector {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.lectorVacio {
+  display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 4px;
-  align-self: flex-start;
-  padding: 1px 8px;
-  border: 1px solid var(--border-primary);
-  border-radius: var(--radius-sm);
-  background: var(--bg-secondary);
-  color: var(--text-secondary);
-  font-size: 0.8rem;
+  justify-content: center;
+  gap: var(--spacing-sm);
+  height: 100%;
+  color: var(--text-tertiary);
+}
+
+/* ---------- Composer dock: bottom-right over the reader, the original stays readable ---------- */
+.dock {
+  position: absolute;
+  right: var(--spacing-lg);
+  bottom: 0;
+  z-index: 30;
+  width: min(600px, calc(100% - var(--spacing-lg) * 2));
+  height: min(520px, 100%);
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+/* Narrow screens: list and reader stack, the folders become a row. */
+@media (max-width: 1100px) {
+  .columnas {
+    flex-wrap: wrap;
+    overflow-y: auto;
+  }
+
+  .carpetas {
+    flex-direction: row;
+    width: 100%;
+    overflow-x: auto;
+    border-right: 0;
+    border-bottom: 1px solid var(--border-color);
+  }
+
+  .separador {
+    width: 1px;
+    height: auto;
+    margin: 0 var(--spacing-xs);
+  }
+
+  .lista {
+    width: 100%;
+    max-height: 50%;
+    border-right: 0;
+  }
 }

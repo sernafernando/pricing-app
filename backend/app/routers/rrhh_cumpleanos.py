@@ -1,9 +1,10 @@
 """
 Endpoints de cumpleaños de empleados.
 
+- /rrhh/cumpleanos?mes=3&anio=2026 → empleados activos que cumplen ese mes (pantalla Cumpleaños)
 - /rrhh/cumpleanos/hoy → empleados activos que cumplen hoy (para topbar badge)
 
-The monthly view is the calendar now (L-cumple): `GET /api/odoo/calendario/cumpleanos`.
+The calendar shows the same birthdays as Odoo events (L-cumple): `GET /api/odoo/calendario/cumpleanos`.
 
 Solo incluye empleados activos (estado != 'baja', activo = true)
 con fecha_nacimiento cargada.
@@ -11,7 +12,7 @@ con fecha_nacimiento cargada.
 
 from datetime import date
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import extract
 from sqlalchemy.orm import Session
@@ -70,6 +71,39 @@ def _to_cumpleanos(emp: RRHHEmpleado, anio: int) -> CumpleanosEmpleado:
         mes=fn.month,
         edad=edad,
     )
+
+
+@router.get("/cumpleanos", response_model=list[CumpleanosEmpleado])
+def listar_cumpleanos_mes(
+    mes: int | None = Query(default=None, ge=1, le=12, description="Mes (1-12)"),
+    anio: int | None = Query(default=None, description="Año para calcular edad"),
+    current_user: Usuario = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> list[CumpleanosEmpleado]:
+    """
+    Lista empleados activos que cumplen años en el mes indicado.
+    Si no se pasa mes, usa el mes actual.
+
+    No requiere permiso especial — es info social accesible
+    para cualquier usuario logueado.
+    """
+    hoy = date.today()
+    if mes is None:
+        mes = hoy.month
+    if anio is None:
+        anio = hoy.year
+
+    empleados = (
+        _empleados_activos_con_nacimiento(db)
+        .filter(extract("month", RRHHEmpleado.fecha_nacimiento) == mes)
+        .order_by(
+            extract("day", RRHHEmpleado.fecha_nacimiento),
+            RRHHEmpleado.apellido,
+        )
+        .all()
+    )
+
+    return [_to_cumpleanos(e, anio) for e in empleados]
 
 
 @router.get("/cumpleanos/hoy", response_model=CumpleanosHoyResponse)

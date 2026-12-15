@@ -250,6 +250,7 @@ export default function Sidebar({ mobileOpen = false, onMobileClose }) {
       items: [
         { label: 'Traza', path: '/traza', permiso: 'traza.ver' },
         { label: 'Seguimiento Envíos', path: '/seguimiento-envios', permiso: 'seguimiento_envios.ver' },
+        { label: 'Cumpleaños', path: '/cumpleanos' },
       ],
     },
     {

@@ -61,7 +61,7 @@ def _mail(db, buzon, uid, cuando, *, entrante=True, hilo="<h1>", cliente=100, de
         entrante=entrante,
         de=de if entrante else buzon.direccion,
         de_nombre="Cliente Ejemplo" if entrante else None,
-        para=[],
+        para=[] if entrante else [de],  # a reply goes to the customer
         cc=[],
         contraparte=de,
         cliente_cust_id=cliente,
@@ -109,8 +109,9 @@ class TestContadores:
     def test_linked_mail_threads_count_like_chats(self, db, active_user, mails):
         d = actividad._Derivados(db, [active_user.id], DIA, DIA)
         clave = (active_user.id, DIA)
-        # Mine: one answered (30 min) and one open; the shared mailbox (through my role): one open.
-        assert (d.requerian[clave], d.respondidas[clave], d.minutos[clave]) == (3, 1, [30])
+        # Mine: one answered (30 min) and one open; the shared mailbox (through my role): one open. The reply was not
+        # sent from Pricing: its time is the team's "sin asignar", never this seller's (crm-mail-tiempo-respuesta S2).
+        assert (d.requerian[clave], d.respondidas[clave], d.minutos_mail.get(clave)) == (3, 1, None)
         assert d.conversaciones[clave] == 0  # the WhatsApp counter stays WhatsApp's
         assert d.chats_pendientes[clave] == 0  # a mail is never left "sin clasificar"
 

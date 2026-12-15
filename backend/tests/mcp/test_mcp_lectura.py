@@ -23,7 +23,7 @@ from tests.mcp.conftest import call_tool, connect, tool_text
 
 OPENAPI = app.openapi()
 GETS = {path for path, ops in OPENAPI["paths"].items() if "get" in ops and path.startswith("/api/")}
-RRHH_LOGIN_ONLY = {"rrhh_cumpleanos_hoy", "rrhh_fichaje_mobile_estado"}
+RRHH_LOGIN_ONLY = {"rrhh_cumpleanos", "rrhh_cumpleanos_hoy", "rrhh_fichaje_mobile_estado"}
 PROVEEDORES = "/api/administracion/proveedores"
 PROVEEDOR = "/api/administracion/proveedores/{proveedor_id}"
 
@@ -721,6 +721,7 @@ def test_mcp_per_ticket_entries_share_screen_visibility(
 RV = ("rrhh.ver",)
 RHE = ("rrhh.ver_horas_extras",)
 RRHH_GATES = {
+    "rrhh_cumpleanos": ((), ()),
     "rrhh_cumpleanos_hoy": ((), ()),
     "rrhh_fichaje_mobile_estado": ((), ()),
     "rrhh_empleados": (RV, ()),
@@ -841,6 +842,21 @@ def test_rrhh_birthday_badge_only_returns_names_and_day(mcp_client, mcp_user, rr
     result = call_tool(mcp_client, conn.headers, lectura.CONSULTAR, {"endpoint": "rrhh_cumpleanos_hoy"})
     assert _json(result) == {
         "empleados": [{"nombre": own.nombre, "apellido": own.apellido, "dia": own.fecha_nacimiento.day}]
+    }
+
+
+def test_rrhh_month_birthdays_only_return_names_day_and_month(mcp_client, mcp_user, rrhh_login_employees):
+    # The Cumpleaños screen (back 2026-12-15) is login-only like the badge; no legajo, birth year or age leaves.
+    own, _ = rrhh_login_employees
+    conn = connect(mcp_client, mcp_user)
+    catalog = _json(call_tool(mcp_client, conn.headers, lectura.CATALOGO, {"modulo": "RRHH"}))
+    assert "rrhh_cumpleanos" in {row["endpoint"] for row in catalog["endpoints"]}
+    mes = own.fecha_nacimiento.month
+    result = call_tool(
+        mcp_client, conn.headers, lectura.CONSULTAR, {"endpoint": "rrhh_cumpleanos", "argumentos": {"mes": mes}}
+    )
+    assert _json(result) == {
+        "empleados": [{"nombre": own.nombre, "apellido": own.apellido, "dia": own.fecha_nacimiento.day, "mes": mes}]
     }
 
 

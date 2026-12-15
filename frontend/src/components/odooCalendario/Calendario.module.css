@@ -117,8 +117,16 @@
   overflow: hidden;
 }
 
+/*
+ * Column alignment: the header rows above a scrolling grid (month cells, week/day timed slots) reserve the same
+ * scrollbar gutter that grid does, so their columns sit over its columns whether or not its scrollbar shows. Without
+ * it the scrollbar's width came out of the grid's columns only. The rows never scroll: `overflow: hidden` is only what
+ * lets `scrollbar-gutter` apply to them.
+ */
 .cabeceraDias {
   display: grid;
+  overflow: hidden;
+  scrollbar-gutter: stable;
   border-bottom: 1px solid var(--cf-border-default);
 }
 
@@ -146,6 +154,7 @@
   grid-template-columns: repeat(7, minmax(0, 1fr));
   grid-auto-rows: minmax(96px, 1fr);
   overflow-y: auto;
+  scrollbar-gutter: stable;
 }
 
 .celda {
@@ -252,6 +261,8 @@
 
 .todoElDia {
   display: grid;
+  overflow: hidden;
+  scrollbar-gutter: stable;
   border-bottom: 1px solid var(--cf-border-default);
 }
 
@@ -277,6 +288,7 @@
   min-height: 0;
   display: grid;
   overflow-y: auto;
+  scrollbar-gutter: stable;
 }
 
 .columnaHoras {

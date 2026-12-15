@@ -20,11 +20,10 @@ def test_catalog_equals_the_sidebar_entries() -> None:
     assert set(RUTAS_SIDEBAR) == rutas
 
 
-def test_a_retired_entry_still_stored_as_hidden_is_dropped_on_save() -> None:
-    # L-cumple: the Cumpleaños entry left the sidebar (the birthdays are in the calendar). Someone who had hidden it
-    # must still be able to save the menu; the retired path is dropped instead of a 422.
+def test_the_cumpleanos_entry_is_hideable_again() -> None:
+    # The owner brought the Cumpleaños screen back (2026-12-15): hiding it is a normal save again.
     from app.schemas.menu_personal import MenuPersonal
 
-    assert "/cumpleanos" not in RUTAS_SIDEBAR
+    assert "/cumpleanos" in RUTAS_SIDEBAR
     menu = MenuPersonal(ocultos=["/cumpleanos", "/calendario"], inicio=None)
-    assert menu.ocultos == ["/calendario"]
+    assert menu.ocultos == ["/cumpleanos", "/calendario"]

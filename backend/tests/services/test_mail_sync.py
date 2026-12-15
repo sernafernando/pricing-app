@@ -12,9 +12,9 @@ from cryptography.fernet import Fernet
 
 from app.core.config import settings
 from app.core.secretos import cifrador_mail
-from app.models.mail_buzon import MailBuzon
+from app.models.mail_buzon import MailBuzon, MailBuzonAsignacion
 from app.models.mail_mensaje import MailAdjunto, MailMensaje, MailSyncEstado
-from app.services.mail import sync
+from app.services.mail import bandeja, sync
 
 CLAVE = "clave-inventada"
 
@@ -54,6 +54,18 @@ class ImapFalso:
         self.pedidos: list[tuple[str, list[int]]] = []
         self.rangos: list[tuple[str, int, int | None]] = []
         self.login = None
+        self.vistos_servidor: set[tuple[str, int]] = set()  # (folder, uid) flagged \\Seen on the server
+        self.marcados: list[tuple[str, list[int]]] = []
+        self.falla_marcar = False
+
+    def vistos(self, carpeta: str, uids: list[int]) -> dict[int, bool]:
+        return {u: (carpeta, u) in self.vistos_servidor for u in uids if u in self.carpetas[carpeta][1]}
+
+    def marcar_vistos(self, carpeta: str, uids: list[int]) -> None:
+        if self.falla_marcar:
+            raise OSError("STORE failed")
+        self.marcados.append((carpeta, list(uids)))
+        self.vistos_servidor |= {(carpeta, u) for u in uids}
 
     def uidvalidity(self, carpeta: str) -> int:
         return self.carpetas[carpeta][0]
@@ -264,3 +276,227 @@ class TestVinculacionEnLaSync:
         assert llamadas == [["a@cliente.example"]]
         _correr(db, falso, barrido_completo=True)
         assert llamadas[-1] is None  # the whole unlinked mail, once a night
+
+
+def _avisos(monkeypatch) -> list:
+    avisos = []
+    monkeypatch.setattr(
+        sync, "sse_publish_any_process", lambda canal, data=None, *, usuario_id=None: avisos.append((canal, usuario_id))
+    )
+    return avisos
+
+
+class TestAvisoEnVivo:
+    """Owner 15/12: "no actualiza sola la sección, si no refresheo yo no trae nada". A pass that stores new mail tells
+    the open inboxes to reload. Only the users who see the mailbox (assigned directly or by a role, main or additional:
+    the rule of the list) get the event, and it carries no mail data."""
+
+    def test_a_pass_that_stores_new_mail_tells_the_inbox_to_reload(
+        self, db, buzon, monkeypatch, active_user, admin_user
+    ):
+        db.add(MailBuzonAsignacion(buzon_id=buzon.id, usuario_id=active_user.id))
+        db.commit()
+        avisos = _avisos(monkeypatch)
+        mensajes = {1: crudo(1, "Uno")}
+        falso = ImapFalso({"INBOX": (7, mensajes), "INBOX.Sent": (9, {})})
+        _correr(db, falso)
+        assert avisos == [("mail:nuevo", active_user.id)]  # never to admin_user: the mailbox is not theirs
+        _correr(db, falso)  # nothing new: no event
+        assert len(avisos) == 1
+        mensajes[2] = crudo(2, "Dos")
+        _correr(db, falso)
+        assert len(avisos) == 2
+
+    def test_the_users_of_a_mailbox_are_those_of_the_list(
+        self, db, buzon, active_user, admin_user, rol_ventas, rol_admin
+    ):
+        from app.models.usuario_rol_adicional import UsuarioRolAdicional
+        from app.services.mail import bandeja
+
+        assert bandeja.usuarios_del_buzon(db, buzon.id) == set()
+        db.add(MailBuzonAsignacion(buzon_id=buzon.id, rol_id=rol_ventas.id))
+        db.commit()
+        assert bandeja.usuarios_del_buzon(db, buzon.id) == {active_user.id}  # by their main role
+        db.query(MailBuzonAsignacion).delete()
+        db.add(MailBuzonAsignacion(buzon_id=buzon.id, rol_id=rol_ventas.id))
+        db.add(UsuarioRolAdicional(usuario_id=admin_user.id, rol_id=rol_ventas.id))
+        db.commit()
+        assert bandeja.usuarios_del_buzon(db, buzon.id) == {active_user.id, admin_user.id}  # by an additional role
+        for usuario in (active_user, admin_user):  # the same rule as the list
+            assert buzon.id in bandeja.buzon_ids(db, usuario)
+
+    def test_the_channel_is_one_the_browser_may_listen_to(self):
+        from app.routers.sse import VALID_CHANNELS
+
+        assert sync.CANAL_SSE in VALID_CHANNELS
+
+
+class TestLeidos:
+    """Owner 15/12: he could not tell read mail from unread, and wants it both ways: mail read in webmail or on the
+    phone shows read in Pricing on the next pass, and mail opened in Pricing is flagged \\Seen on the server by the next
+    pass (opening never waits for the server; a failed write is retried)."""
+
+    def test_read_and_unread_follow_the_server(self, db, buzon, monkeypatch, active_user):
+        db.add(MailBuzonAsignacion(buzon_id=buzon.id, usuario_id=active_user.id))
+        db.commit()
+        avisos = _avisos(monkeypatch)
+        falso = ImapFalso({"INBOX": (7, {1: crudo(1, "Uno"), 2: crudo(2, "Dos")}), "INBOX.Sent": (9, {})})
+        falso.vistos_servidor = {("INBOX", 2)}
+        _correr(db, falso)
+        assert {m.uid: m.leido for m in db.query(MailMensaje)} == {1: False, 2: True}
+        avisos.clear()
+        falso.vistos_servidor = {("INBOX", 1)}  # read 1 and marked 2 unread in webmail
+        _correr(db, falso)
+        db.expire_all()
+        assert {m.uid: m.leido for m in db.query(MailMensaje)} == {1: True, 2: False}
+        assert avisos == [("mail:nuevo", active_user.id)]  # the open inboxes show the change
+        assert falso.marcados == []  # nothing opened in Pricing: nothing written to the server
+
+    def test_old_unread_mail_read_elsewhere_stops_counting_as_unread(self, db, buzon, monkeypatch):
+        """Mail stored before the read state existed starts unread; past the newest batch it is still mirrored."""
+        monkeypatch.setattr(sync, "LOTE_LEIDOS", 1)
+        falso = ImapFalso({"INBOX": (7, {u: crudo(u, f"M{u}") for u in (1, 2, 3)}), "INBOX.Sent": (9, {})})
+        _correr(db, falso)
+        assert not any(m.leido for m in db.query(MailMensaje))
+        falso.vistos_servidor = {("INBOX", 1), ("INBOX", 2), ("INBOX", 3)}
+        _correr(db, falso)
+        db.expire_all()
+        assert all(m.leido for m in db.query(MailMensaje))
+
+    def test_a_failure_reading_the_flags_does_not_stop_the_mailbox(self, db, buzon):
+        falso = ImapFalso(
+            {"INBOX": (7, {1: crudo(1, "Uno")}), "INBOX.Sent": (9, {5: crudo(5, "Re", de="ventas@example.com")})}
+        )
+
+        def vistos(carpeta, uids):
+            raise OSError("FETCH FLAGS failed")
+
+        falso.vistos = vistos
+        detalle = _correr(db, falso)
+        assert detalle["errores"] == 0
+        assert ("INBOX.Sent", [5]) in falso.pedidos  # the Sent folder was still read
+
+    def test_unread_mail_gone_from_the_server_stops_counting_as_unread(self, db, buzon):
+        """Spam deleted unread in webmail: the server no longer answers its flags, so it must not stay unread forever
+        (nor fill the unread batch every pass). The same for unread mail left under an old UIDVALIDITY."""
+        mensajes = {1: crudo(1, "Spam"), 2: crudo(2, "Consulta")}
+        falso = ImapFalso({"INBOX": (7, mensajes), "INBOX.Sent": (9, {})})
+        _correr(db, falso)
+        del mensajes[1]  # deleted on the server, never opened
+        db.add(
+            MailMensaje(
+                buzon_id=buzon.id,
+                carpeta="INBOX",
+                uidvalidity=6,
+                uid=1,
+                message_id="<viejo@example.org>",
+                entrante=True,
+                para=[],
+                cc=[],
+                leido=False,
+            )
+        )
+        db.commit()
+        _correr(db, falso)
+        db.expire_all()
+        assert {(m.uidvalidity, m.uid): m.leido for m in db.query(MailMensaje)} == {
+            (7, 1): True,
+            (7, 2): False,  # still on the server and unseen: still unread
+            (6, 1): True,
+        }
+
+    def test_a_uid_missing_only_from_the_flags_answer_keeps_its_read_state(self, db, buzon):
+        """Verify #2718: a FETCH (FLAGS) answer that leaves a UID out does not prove it was deleted. Only a UID the
+        folder's UID SEARCH no longer lists counts as gone."""
+        falso = ImapFalso({"INBOX": (7, {1: crudo(1, "Uno"), 2: crudo(2, "Dos")}), "INBOX.Sent": (9, {})})
+        _correr(db, falso)
+        leer_flags = falso.vistos
+        falso.vistos = lambda carpeta, uids: {u: v for u, v in leer_flags(carpeta, uids).items() if u != 1}
+        _correr(db, falso)
+        db.expire_all()
+        assert {m.uid: m.leido for m in db.query(MailMensaje)} == {1: False, 2: False}
+
+    def test_a_failure_in_the_read_state_step_does_not_stop_the_mailbox(self, db, buzon, monkeypatch):
+        def falla(*args):
+            raise OSError("server gone")
+
+        monkeypatch.setattr(sync, "_leidos", falla)
+        falso = ImapFalso(
+            {"INBOX": (7, {1: crudo(1, "Uno")}), "INBOX.Sent": (9, {5: crudo(5, "Re", de="ventas@example.com")})}
+        )
+        detalle = _correr(db, falso)
+        assert detalle["errores"] == 0
+        assert ("INBOX.Sent", [5]) in falso.pedidos
+
+    def test_mail_opened_in_pricing_is_flagged_seen_on_the_server_by_the_next_pass(self, db, buzon):
+        falso = ImapFalso({"INBOX": (7, {1: crudo(1, "Uno"), 2: crudo(2, "Dos")}), "INBOX.Sent": (9, {})})
+        _correr(db, falso)
+        uno = db.query(MailMensaje).filter_by(uid=1).one()
+        bandeja.marcar_leido(db, uno)
+        db.commit()
+        _correr(db, falso)
+        assert falso.marcados == [("INBOX", [1])]
+        assert ("INBOX", 1) in falso.vistos_servidor
+        db.expire_all()
+        uno = db.query(MailMensaje).filter_by(uid=1).one()
+        assert (uno.leido, uno.leido_pendiente) == (True, False)
+        _correr(db, falso)
+        assert falso.marcados == [("INBOX", [1])]  # written once
+
+    def test_a_failed_write_keeps_the_mail_read_and_is_retried(self, db, buzon):
+        falso = ImapFalso({"INBOX": (7, {1: crudo(1, "Uno")}), "INBOX.Sent": (9, {})})
+        _correr(db, falso)
+        uno = db.query(MailMensaje).one()
+        bandeja.marcar_leido(db, uno)
+        db.commit()
+        falso.falla_marcar = True
+        detalle = _correr(db, falso)
+        db.expire_all()
+        uno = db.query(MailMensaje).one()
+        assert (uno.leido, uno.leido_pendiente) == (True, True)  # the server still says unseen: Pricing keeps it read
+        assert detalle["errores"] == 0  # the folder was still read
+        falso.falla_marcar = False
+        _correr(db, falso)
+        assert falso.marcados == [("INBOX", [1])]
+        db.expire_all()
+        assert db.query(MailMensaje).one().leido_pendiente is False
+
+    def test_a_mail_opened_while_the_pass_reads_the_flags_is_not_marked_unread(self, db, buzon):
+        falso = ImapFalso({"INBOX": (7, {1: crudo(1, "Uno")}), "INBOX.Sent": (9, {})})
+        falso.vistos_servidor = {("INBOX", 1)}
+        _correr(db, falso)
+        assert db.query(MailMensaje).one().leido is True
+        falso.vistos_servidor = set()  # marked unread in webmail
+        leer_flags = falso.vistos
+
+        def vistos(carpeta, uids):
+            respuesta = leer_flags(carpeta, uids)  # the server answers "unseen"...
+            bandeja.marcar_leido(db, db.query(MailMensaje).one())  # ...and the user opens it right then
+            db.commit()
+            return respuesta
+
+        falso.vistos = vistos
+        _correr(db, falso)
+        db.expire_all()
+        uno = db.query(MailMensaje).one()
+        assert (uno.leido, uno.leido_pendiente) == (True, True)
+
+    def test_opening_sent_mail_writes_nothing(self, db, buzon):
+        falso = ImapFalso({"INBOX": (7, {}), "INBOX.Sent": (9, {5: crudo(5, "Re", de="ventas@example.com")})})
+        _correr(db, falso)
+        enviado = db.query(MailMensaje).one()
+        assert enviado.leido is True
+        bandeja.marcar_leido(db, enviado)
+        db.commit()
+        _correr(db, falso)
+        assert falso.marcados == []
+
+
+def test_the_seen_flags_are_read_from_a_real_uid_fetch_answer():
+    datos = [
+        b"1 (UID 42 FLAGS (\\Seen \\Answered))",
+        b"2 (FLAGS (\\Flagged) UID 43)",
+        b"3 (FLAGS (\\Seen) UID 44)",
+        None,
+    ]
+    assert sync.uids_vistos(datos) == {42: True, 43: False, 44: True}
