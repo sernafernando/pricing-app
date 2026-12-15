@@ -661,9 +661,9 @@ spammed.
 - **Check memory first.** `MemAvailable` is checked before the start notice, i.e. before `git pull`, migrations or `dist`:
   - Below `BUILD_MIN_FREE_MB`, the deploy is cancelled. The group is told "No se tocó nada", and the terminal lists the five biggest processes by RSS.
   - It is checked again right before the build, because memory can drop during `pip` or migrations. A failure there stops before the build, with `dist` intact.
-- **Smaller peak.** The build runs with 2 terser workers (`BUILD_TERSER_WORKERS`, read by `vite.config.js`). Vite's default is one per CPU minus one, each a thread with its own heap. Node's heap is set to the free memory minus a reserve.
+- **Smaller peak.** Node's heap is set to the free memory minus a reserve. Since 2026-12-14 the build minifies with esbuild (`vite.config.js`, `src/buildMinify.js` strips `console.*` and `debugger`); before, terser ran as a pool of worker threads, each with its own heap, capped at 2 by `BUILD_TERSER_WORKERS`.
 
-**Measured peaks.** These are summed RSS of the whole process tree, on Node 24.22.1 with the same lockfile.
+**Measured peaks.** These are summed RSS of the whole process tree, on Node 24.22.1 with the same lockfile. The terser rows are history (2026-11-22, xenon).
 
 | Terser workers | Node heap | Peak RSS | Time |
 | --- | --- | --- | --- |
@@ -671,15 +671,14 @@ spammed.
 | 4 | default | ~6.1 GB | 72 s |
 | 2 | 3072 or 4096 MB | ~5.8 GB | 83 s |
 | 2 | 2560 MB or less | build dies: heap out of memory | — |
+| esbuild, no terser (CT109, 2026-12-14; terser x2 there: ~6.5 GB, 2m21s) | 4096 MB | ~4.7 GB | 1m22s |
 
-The output with 2 workers is byte-identical to vite's default.
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `BUILD_MIN_FREE_MB` | `6600` | `MemAvailable` needed to build. Never lower than the reserve plus the smallest working heap (3072 MB): a lower value is raised to that |
 | `BUILD_MAX_HEAP_MB` | `4096` | Cap of Node's `--max-old-space-size` for the build |
 | `BUILD_MEM_RESERVE_MB` | `3500` | Available memory left out of the heap: ~2.8 GB the build uses outside it, plus a margin |
-| `BUILD_TERSER_WORKERS` | `2` | Terser workers; unset when building by hand, so vite keeps its default |
 
 **If the deploy is cancelled for memory:**
 1. Look at the listed processes: old or hung services, stale `vite` or `node` processes.

@@ -1,11 +1,11 @@
 import path from 'node:path'
-import process from 'node:process'
 import { fileURLToPath } from 'node:url'
 import { defineConfig, configDefaults } from 'vitest/config'
 import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
 import { playwright } from '@vitest/browser-playwright'
 import { NAVIGATE_FALLBACK_DENYLIST } from './src/pwaNavigation.js'
+import { dropConsoleInBuild } from './src/buildMinify.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
@@ -96,6 +96,7 @@ export default defineConfig({
     ],
   },
   plugins: [
+    dropConsoleInBuild(),
     react(),
     VitePWA({
       // 'prompt' (not autoUpdate): a new build does NOT silently reload the
@@ -186,16 +187,9 @@ export default defineConfig({
             : 'assets/[name]-[hash].js',
       },
     },
-    minify: 'terser',
-    terserOptions: {
-      // Each terser worker is a thread with its own heap. Vite's default is one per CPU minus one,
-      // and on the deploy server that pool is what exhausts the RAM (OOM kill, exit 137, 2026-11-22).
-      // deploy.sh sizes it to the free memory with BUILD_TERSER_WORKERS; unset keeps vite's default.
-      maxWorkers: Number(process.env.BUILD_TERSER_WORKERS) || undefined,
-      compress: {
-        drop_console: true,
-        drop_debugger: true,
-      }
-    }
+    // esbuild, not the slower minifier this used until 2026-12: on the deploy server that one ran
+    // as a pool of worker threads capped at 2 to avoid an OOM kill (2026-11-22), and it was most of
+    // the build time. console.* and debugger are still stripped, by the `dropConsoleInBuild()` plugin at the top of `plugins`.
+    minify: 'esbuild',
   }
 })
