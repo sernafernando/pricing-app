@@ -6,7 +6,7 @@ export default function CuentaTag({ vinculo }) {
   if (!vinculo) return null;
   const etiqueta = etiquetaVinculo(vinculo);
   return (
-    <span className={styles.tag} aria-label={etiqueta} title={etiqueta}>
+    <span className={styles.tag} role="img" aria-label={etiqueta} title={etiqueta}>
       <span className={vinculo.tipo === 'cliente' ? styles.tipoCliente : styles.tipoProveedor} aria-hidden="true" />
       <span aria-hidden="true">{vinculo.nombre || `#${vinculo.id}`}</span>
     </span>

@@ -113,7 +113,7 @@ describe('MailBandeja', () => {
     fireEvent.change(screen.getByLabelText('Buscar cliente'), { target: { value: 'cliente' } });
     fireEvent.click(await screen.findByRole('button', { name: 'Cliente GBP SA' }));
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/mail/mensajes/11/vincular', { cliente_cust_id: 100 }));
-    expect(await screen.findAllByLabelText('Cliente: Cliente GBP SA')).toHaveLength(2); // the reader and the list row
+    expect(await screen.findAllByRole('img', { name: 'Cliente: Cliente GBP SA' })).toHaveLength(2); // the reader and the list row
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
