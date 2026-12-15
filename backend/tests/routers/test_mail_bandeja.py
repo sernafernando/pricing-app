@@ -191,3 +191,23 @@ class TestLeidos:
         assert client.get(f"/api/mail/mensajes/{m1.id}", headers=auth_headers).json()["leido"] is True
         lista = client.get("/api/mail/mensajes", headers=auth_headers).json()
         assert {m["id"]: m["leido"] for m in lista["mensajes"]}[m1.id] is True
+
+
+class TestSinLeer:
+    """Owner 15/12: "mis pendientes debería traer los mails sin leer que tenés". `no_leidos=true` lists only the
+    received mail not read yet, of the user's mailboxes only (the rule of the list)."""
+
+    def test_only_my_unread_received_mail_newest_first(self, client, db, auth_headers, ver, datos):
+        datos["m3"].leido = True
+        db.commit()
+        r = client.get("/api/mail/mensajes", params={"no_leidos": "true", "limit": 5}, headers=auth_headers)
+        assert r.status_code == 200, r.text
+        cuerpo = r.json()
+        assert [m["id"] for m in cuerpo["mensajes"]] == [datos["m1"].id]  # not the sent m2, not the read m3
+        assert cuerpo["total"] == cuerpo["no_leidos"] == 1
+        # The unread mail of a mailbox that is not mine is neither listed nor counted.
+        assert datos["secreto"].id not in [m["id"] for m in cuerpo["mensajes"]]
+
+    def test_without_the_filter_the_list_is_as_before(self, client, auth_headers, ver, datos):
+        r = client.get("/api/mail/mensajes", headers=auth_headers)
+        assert {m["id"] for m in r.json()["mensajes"]} == {datos["m1"].id, datos["m2"].id, datos["m3"].id}

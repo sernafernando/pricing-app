@@ -157,4 +157,33 @@ describe('Inicio — Mis pendientes', () => {
     expect(await screen.findByText(/No hay pendientes para mostrarte/)).toBeInTheDocument();
     expect(api.get).not.toHaveBeenCalled();
   });
+
+  it('lists my unread mail: a count to the Mail inbox and each mail to itself', async () => {
+    // Owner 15/12: "mis pendientes debería traer los mails sin leer que tenés".
+    perms.granted = ['mail.ver'];
+    respuestas['/mail/mensajes'] = () =>
+      Promise.resolve({
+        data: {
+          total: 7,
+          no_leidos: 7,
+          mensajes: [
+            { id: 31, entrante: true, de: 'cliente@example.org', de_nombre: 'Cliente Ejemplo', asunto: 'Pedido de precios', leido: false },
+            { id: 30, entrante: true, de: 'otro@example.org', de_nombre: null, asunto: null, leido: false },
+          ],
+        },
+      });
+    pagina();
+    const mail = await parte('Mail');
+    expect(api.get).toHaveBeenCalledWith('/mail/mensajes', { params: { carpeta: 'recibidos', no_leidos: true, limit: 5 } });
+    expect(within(mail).getByRole('link', { name: /^7 mails sin leer/ })).toHaveAttribute('href', '/mail?filtro=no_leidos');
+    expect(within(mail).getByRole('link', { name: /Cliente Ejemplo.*Pedido de precios/ })).toHaveAttribute('href', '/mail?mensaje=31');
+    expect(within(mail).getByRole('link', { name: /otro@example.org.*\(sin asunto\)/ })).toHaveAttribute('href', '/mail?mensaje=30');
+  });
+
+  it('with no unread mail the Mail part says so', async () => {
+    perms.granted = ['mail.ver'];
+    respuestas['/mail/mensajes'] = () => Promise.resolve({ data: { total: 0, no_leidos: 0, mensajes: [] } });
+    pagina();
+    expect(within(await parte('Mail')).getByText('Ningún mail sin leer')).toBeInTheDocument();
+  });
 });

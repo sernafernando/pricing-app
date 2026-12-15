@@ -69,6 +69,39 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* One unread mail under the Mail count: sender over subject, each line cut with an ellipsis. */
+.mail {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 6px 8px;
+  border-radius: 6px;
+  text-decoration: none;
+  color: var(--cf-text-primary);
+}
+
+.mail:hover,
+.mail:focus-visible {
+  background: var(--cf-bg-hover);
+}
+
+.mailDe,
+.mailAsunto {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.mailDe {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.mailAsunto {
+  font-size: 13px;
+  color: var(--cf-text-secondary);
+}
+
 .nota {
   margin: 0;
   font-size: 13px;
