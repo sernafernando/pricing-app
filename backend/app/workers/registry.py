@@ -28,6 +28,7 @@ from app.workers.handlers.order_metrics import divergence as _order_metrics_dive
 from app.workers.handlers.order_metrics import drain as _order_metrics_drain
 from app.workers.handlers.order_metrics import reconcile as _order_metrics_reconcile
 from app.workers.handlers.producto_specs_preload import preload as _producto_specs_preload
+from app.workers.handlers.odoo_clientes import handler as _odoo_clientes
 from app.workers.handlers.odoo_cumpleanos import odoo_cumpleanos as _odoo_cumpleanos
 from app.workers.handlers.rrhh_horas_extras import horas_extras as _rrhh_horas_extras
 from app.workers.handlers.sell_drain import drain as _sell_drain
@@ -88,6 +89,7 @@ class JobHandler(Protocol):
 # metricas-fuera-gbp-en-vivo appends `ventas_fuera.gbp_vivo` (every 5 min; por fuera operations live from GBP).
 # odoo P2 appends `odoo_sync_usuario` (notify-driven + every 1 min) and `odoo_reconcile` (daily 03:20).
 # L-cumple appends `odoo.cumpleanos` (notify-driven + daily 03:25; birthday events in Odoo as the system operator).
+# cargador-clientes PR3 appends `odoo.clientes` (notify-driven + every 1 min; Odoo partners of new customers, retried).
 REGISTRY: List[JobHandler] = [
     _order_metrics_drain,
     _order_metrics_reconcile,
@@ -112,6 +114,7 @@ REGISTRY: List[JobHandler] = [
     _odoo_reconcile,
     _odoo_cumpleanos,
     _mail_sync,
+    _odoo_clientes,
 ]
 
 # The ML publications store runs in its OWN process (`pricing-worker-ml.service`,
