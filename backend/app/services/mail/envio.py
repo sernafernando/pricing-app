@@ -33,15 +33,14 @@ from app.models.auditoria import ENTIDAD_MAIL_BUZON, Auditoria, TipoAccion
 from app.models.mail_buzon import MailBuzon
 from app.models.mail_envio import MailBorrador, MailEnvio
 from app.models.mail_mensaje import MailMensaje
-from app.services.mail import sync, vinculos
-from app.services.mail.sync import UIDVALIDITY_LOCAL
+from app.services.mail import bandeja, sync, vinculos
+from app.services.mail.sync import CARPETA_SIN_SERVIDOR, UIDVALIDITY_LOCAL
 
 logger = logging.getLogger(__name__)
 
 MAX_DESTINATARIOS = 10
 TIMEOUT_SEGUNDOS = 30
 LARGO_ERROR = 300
-CARPETA_SIN_SERVIDOR = "Enviados"  # where a sent mail is kept when the mailbox has no known Sent folder
 _APPENDUID = re.compile(rb"APPENDUID (\d+) (\d+)")
 
 
@@ -205,7 +204,13 @@ def enviar(
         )
     )
     db.commit()
-    sse_publish_any_process(sync.CANAL_SSE, {"hint": "reload"})  # best-effort, never raises
+    try:
+        usuarios = sorted(bandeja.usuarios_del_buzon(db, buzon_id))  # only who sees the mailbox
+    except Exception as e:  # noqa: BLE001 - the mail is out; the inbox reloads on the next sync
+        logger.warning("mail: no se pudo avisar a la bandeja del envío %s: %s", registro.id, type(e).__name__)
+        usuarios = []
+    for usuario in usuarios:
+        sse_publish_any_process(sync.CANAL_SSE, {"hint": "reload"}, usuario_id=usuario)  # best-effort, never raises
     return registro
 
 

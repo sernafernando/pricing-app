@@ -34,11 +34,12 @@ from app.core.secretos import cifrador_mail
 from app.core.sse import sse_publish_any_process
 from app.models.mail_buzon import MailBuzon
 from app.models.mail_mensaje import MailAdjunto, MailMensaje, MailSyncEstado
-from app.services.mail import vinculos
+from app.services.mail import bandeja, vinculos
 from app.services.mail.buzones import CARPETAS_ENVIADOS
 
 logger = logging.getLogger(__name__)
 
+CARPETA_SIN_SERVIDOR = "Enviados"  # a sent mail's copy when the mailbox has no known Sent folder yet
 UIDVALIDITY_LOCAL = 0  # a sent mail's own copy before the server numbers it: no real folder has UIDVALIDITY 0
 SessionFactory = Callable[[], AbstractContextManager[Session]]
 INBOX = "INBOX"
@@ -258,6 +259,11 @@ def guardar(db: Session, filas: list[MailMensaje]) -> int:
         return 0
     base = filas[0]
     bloquear_carpeta(db, base.buzon_id, base.carpeta)
+    # Sent mail: a copy the send kept under CARPETA_SIN_SERVIDOR (no Sent folder known then) is taken over too.
+    carpetas = [base.carpeta]
+    if not base.entrante and base.carpeta != CARPETA_SIN_SERVIDOR:
+        bloquear_carpeta(db, base.buzon_id, CARPETA_SIN_SERVIDOR)
+        carpetas.append(CARPETA_SIN_SERVIDOR)
     mismos = db.query(MailMensaje).filter(MailMensaje.buzon_id == base.buzon_id, MailMensaje.carpeta == base.carpeta)
     vistos_uid = {
         u
@@ -266,13 +272,19 @@ def guardar(db: Session, filas: list[MailMensaje]) -> int:
         ).with_entities(MailMensaje.uid)
     }
     ids = [f.message_id for f in filas if f.message_id]
-    # Already stored under its Message-ID: {message_id: (row id, its uidvalidity)}.
+    # Already stored under its Message-ID: {message_id: (row id, its uidvalidity, its folder)}.
     vistos_id = (
         {
-            m: (i, v)
-            for (i, m, v) in mismos.filter(MailMensaje.message_id.in_(ids)).with_entities(
-                MailMensaje.id, MailMensaje.message_id, MailMensaje.uidvalidity
+            m: (i, v, c)
+            for (i, m, v, c) in db.query(
+                MailMensaje.id, MailMensaje.message_id, MailMensaje.uidvalidity, MailMensaje.carpeta
             )
+            .filter(
+                MailMensaje.buzon_id == base.buzon_id,
+                MailMensaje.carpeta.in_(carpetas),
+                MailMensaje.message_id.in_(ids),
+            )
+            .order_by(MailMensaje.carpeta == base.carpeta)  # last wins: this folder's row over a waiting copy
         }
         if ids
         else {}
@@ -282,14 +294,18 @@ def guardar(db: Session, filas: list[MailMensaje]) -> int:
         if fila.uid in vistos_uid:
             continue
         if fila.message_id and fila.message_id in vistos_id:
-            fila_id, uidvalidity = vistos_id[fila.message_id]
+            fila_id, uidvalidity, carpeta = vistos_id[fila.message_id]
             # The server renumbered the folder, or this is the send's own copy (`envio.UIDVALIDITY_LOCAL`): follow the
             # server, so attachments still load. The send's copy never replaces the server's numbers.
-            if uidvalidity != fila.uidvalidity and fila.uidvalidity != UIDVALIDITY_LOCAL:
+            if fila.uidvalidity != UIDVALIDITY_LOCAL and (uidvalidity != fila.uidvalidity or carpeta != fila.carpeta):
                 db.query(MailMensaje).filter(MailMensaje.id == fila_id).update(
-                    {MailMensaje.uidvalidity: fila.uidvalidity, MailMensaje.uid: fila.uid}
+                    {
+                        MailMensaje.carpeta: fila.carpeta,
+                        MailMensaje.uidvalidity: fila.uidvalidity,
+                        MailMensaje.uid: fila.uid,
+                    }
                 )
-                vistos_id[fila.message_id] = (fila_id, fila.uidvalidity)
+                vistos_id[fila.message_id] = (fila_id, fila.uidvalidity, fila.carpeta)
             continue
         adjuntos = fila.adjuntos_leidos
         try:
@@ -304,7 +320,7 @@ def guardar(db: Session, filas: list[MailMensaje]) -> int:
             logger.warning("mail.sync: buzón %s uid %s no se guardó: %s", fila.buzon_id, fila.uid, type(e).__name__)
             continue
         if fila.message_id:
-            vistos_id[fila.message_id] = (fila.id, fila.uidvalidity)
+            vistos_id[fila.message_id] = (fila.id, fila.uidvalidity, fila.carpeta)
         nuevos += 1
     return nuevos
 
@@ -469,6 +485,7 @@ def sincronizar(
         ]
     cifrador = cifrador_mail()
     detalle = {"buzones": 0, "nuevos": 0, "historial": 0, "errores": 0, "leidos": 0}
+    cambiados: set[int] = set()  # mailboxes with new mail or a changed read state: their users reload
     for buzon_id, host, puerto, usuario, token, enviados in buzones:
         if should_stop():
             break
@@ -483,9 +500,14 @@ def sincronizar(
                     if enviados:
                         _guardar_enviados(session_factory, buzon_id, enviados)
                 for carpeta in [INBOX] + ([enviados] if enviados else []):
-                    detalle["nuevos"] += _carpeta(session_factory, conexion, buzon_id, carpeta)
+                    cambios = _carpeta(session_factory, conexion, buzon_id, carpeta)
+                    detalle["nuevos"] += cambios
                     if carpeta == INBOX:  # what is sent is read: only received mail has a read state
-                        detalle["leidos"] += _leidos(session_factory, conexion, buzon_id, carpeta)
+                        leidos = _leidos(session_factory, conexion, buzon_id, carpeta)
+                        detalle["leidos"] += leidos
+                        cambios += leidos
+                    if cambios:
+                        cambiados.add(buzon_id)
                     if backfill and not should_stop():
                         detalle["historial"] += _backfill(session_factory, conexion, buzon_id, carpeta)
             finally:
@@ -514,6 +536,21 @@ def sincronizar(
                 db.commit()
         except Exception as e:  # noqa: BLE001 - linking is retried next run
             logger.warning("mail.sync: vinculación: %s", type(e).__name__)
-    if detalle["nuevos"] or detalle["leidos"]:
-        sse_publish_any_process(CANAL_SSE, {"hint": "reload"})  # best-effort, never raises
+    avisar(session_factory, cambiados)
     return detalle
+
+
+def avisar(session_factory: SessionFactory, buzones: Iterable[int]) -> None:
+    """Tell the users who see these mailboxes (and only them) to reload their open inbox. Best-effort."""
+    buzones = sorted(set(buzones))
+    if not buzones:
+        return
+    try:
+        with session_factory() as db:
+            usuarios = set().union(*(bandeja.usuarios_del_buzon(db, b) for b in buzones))
+            db.commit()
+    except Exception as e:  # noqa: BLE001 - the inbox reloads on the next change or a manual refresh
+        logger.warning("mail.sync: no se pudo avisar a la bandeja: %s", type(e).__name__)
+        return
+    for usuario_id in sorted(usuarios):
+        sse_publish_any_process(CANAL_SSE, {"hint": "reload"}, usuario_id=usuario_id)  # never raises
