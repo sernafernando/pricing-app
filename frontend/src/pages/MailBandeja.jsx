@@ -324,72 +324,72 @@ export default function MailBandeja() {
                 onLimpiar={() => setSeleccion(new Set())}
               />
             )}
-          <ul className={styles.lista} aria-label="Mails">
-            {pagina.mensajes.map((m) => {
-              const noLeido = m.leido === false;
-              return (
-                <li key={m.id} className={styles.filaSeleccionable}>
-                  <label className={styles.check}>
-                    <input
-                      type="checkbox"
-                      aria-label={`Seleccionar ${m.asunto || '(sin asunto)'}`}
-                      checked={seleccion.has(m.id)}
-                      onChange={() => alternar(m.id)}
-                    />
-                  </label>
+            <ul className={styles.lista} aria-label="Mails">
+              {pagina.mensajes.map((m) => {
+                const noLeido = m.leido === false;
+                return (
+                  <li key={m.id} className={styles.filaSeleccionable}>
+                    <label className={styles.check}>
+                      <input
+                        type="checkbox"
+                        aria-label={`Seleccionar ${m.asunto || '(sin asunto)'}`}
+                        checked={seleccion.has(m.id)}
+                        onChange={() => alternar(m.id)}
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      className={`${styles.fila} ${abierto?.id === m.id ? styles.filaActiva : ''} ${noLeido ? styles.noLeido : ''}`}
+                      data-leido={noLeido ? 'false' : 'true'}
+                      onClick={() => abrir(m.id)}
+                    >
+                      {noLeido && <span className={styles.srOnly}>No leído</span>}
+                      <span className={styles.filaArriba}>
+                        <span className={styles.remitente}>{remitente(m)}</span>
+                        <span className={styles.fecha}>{fechaCorta(m.fecha)}</span>
+                      </span>
+                      <span className={styles.asunto}>
+                        {!m.entrante && <Send size={12} aria-label="Enviado" />}
+                        <span className={styles.asuntoTexto}>{m.asunto || '(sin asunto)'}</span>
+                        {m.tiene_adjuntos && <Paperclip size={12} aria-label="Con adjuntos" />}
+                      </span>
+                      <span className={styles.extracto}>{m.extracto}</span>
+                      {m.vinculo && (
+                        <span className={styles.filaCuenta}>
+                          <CuentaTag vinculo={m.vinculo} />
+                        </span>
+                      )}
+                    </button>
+                  </li>
+                );
+              })}
+              {pagina.mensajes.length === 0 && <li className={styles.vacio}>No hay mails</li>}
+              {pagina.total > LIMITE && (
+                <li className={styles.paginas}>
+                  <span className={styles.paginasTexto}>
+                    {offset + 1}–{Math.min(offset + LIMITE, pagina.total)} de {pagina.total}
+                  </span>
                   <button
                     type="button"
-                    className={`${styles.fila} ${abierto?.id === m.id ? styles.filaActiva : ''} ${noLeido ? styles.noLeido : ''}`}
-                    data-leido={noLeido ? 'false' : 'true'}
-                    onClick={() => abrir(m.id)}
+                    className={styles.paginaBoton}
+                    aria-label="Anteriores"
+                    disabled={offset === 0}
+                    onClick={() => setOffset(Math.max(0, offset - LIMITE))}
                   >
-                    {noLeido && <span className={styles.srOnly}>No leído</span>}
-                    <span className={styles.filaArriba}>
-                      <span className={styles.remitente}>{remitente(m)}</span>
-                      <span className={styles.fecha}>{fechaCorta(m.fecha)}</span>
-                    </span>
-                    <span className={styles.asunto}>
-                      {!m.entrante && <Send size={12} aria-label="Enviado" />}
-                      <span className={styles.asuntoTexto}>{m.asunto || '(sin asunto)'}</span>
-                      {m.tiene_adjuntos && <Paperclip size={12} aria-label="Con adjuntos" />}
-                    </span>
-                    <span className={styles.extracto}>{m.extracto}</span>
-                    {m.vinculo && (
-                      <span className={styles.filaCuenta}>
-                        <CuentaTag vinculo={m.vinculo} />
-                      </span>
-                    )}
+                    <ChevronLeft size={16} />
+                  </button>
+                  <button
+                    type="button"
+                    className={styles.paginaBoton}
+                    aria-label="Siguientes"
+                    disabled={offset + LIMITE >= pagina.total}
+                    onClick={() => setOffset(offset + LIMITE)}
+                  >
+                    <ChevronRight size={16} />
                   </button>
                 </li>
-              );
-            })}
-            {pagina.mensajes.length === 0 && <li className={styles.vacio}>No hay mails</li>}
-            {pagina.total > LIMITE && (
-              <li className={styles.paginas}>
-                <span className={styles.paginasTexto}>
-                  {offset + 1}–{Math.min(offset + LIMITE, pagina.total)} de {pagina.total}
-                </span>
-                <button
-                  type="button"
-                  className={styles.paginaBoton}
-                  aria-label="Anteriores"
-                  disabled={offset === 0}
-                  onClick={() => setOffset(Math.max(0, offset - LIMITE))}
-                >
-                  <ChevronLeft size={16} />
-                </button>
-                <button
-                  type="button"
-                  className={styles.paginaBoton}
-                  aria-label="Siguientes"
-                  disabled={offset + LIMITE >= pagina.total}
-                  onClick={() => setOffset(offset + LIMITE)}
-                >
-                  <ChevronRight size={16} />
-                </button>
-              </li>
-            )}
-          </ul>
+              )}
+            </ul>
           </div>
         )}
 
