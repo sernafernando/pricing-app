@@ -7,6 +7,7 @@ from typing import Any
 import httpx
 import re
 import json
+from xml.sax.saxutils import escape as xml_escape
 from app.api.deps import get_user_or_localhost, get_current_user
 from app.core.config import settings
 
@@ -27,7 +28,8 @@ SCRIPT_TIMEOUTS: dict[str, float] = {
     "scriptAgeing": 600.0,  # catálogo completo ~14k filas, tarda ~360s
 }
 
-# Configuración de scripts permitidos
+# The only GBP scripts this endpoint runs, with the parameters each one takes. Any other strScriptLabel is a 400 and
+# never reaches GBP (cargador-clientes S5: closed before Pricing's first GBP write).
 SCRIPT_CONFIG = {
     "scriptDashboard": ["fromDate", "toDate"],
     "scriptVentasFuera2": ["fromDate", "toDate"],
@@ -138,6 +140,10 @@ SCRIPT_CONFIG = {
     "scriptRMADetailAttribHistory": ["rmadhID", "rmahID", "rmadID"],
     "scriptRMASupplierCreditNotePending": ["rmancID", "rmahID", "rmadID"],
 }
+
+# Operations that run a GBP script. They go ONLY through the allow-listed strScriptLabel branch, never via opName
+# (verify #2715: opName let any script run, bypassing SCRIPT_CONFIG).
+OPERACIONES_DE_SCRIPT = frozenset({"wsGBPScriptExecute4Dataset"})
 
 # Configuración de operaciones
 OPERATION_CONFIG = {
@@ -398,12 +404,15 @@ async def gbp_parser(request: Request, _user=Depends(get_user_or_localhost)):
         if intExpgr_id:
             conf = OPERATION_CONFIG["wsExportDataById"]
             soap_action = conf["soapAction"]
-            soap_body = conf["template"].format(intExpgr_id=intExpgr_id)
+            soap_body = conf["template"].format(intExpgr_id=xml_escape(str(intExpgr_id)))
 
         elif strScriptLabel:
-            allowed_params = SCRIPT_CONFIG.get(strScriptLabel, [])
+            allowed_params = SCRIPT_CONFIG.get(strScriptLabel)
+            if allowed_params is None:
+                raise HTTPException(status_code=400, detail="Script no permitido")
             params = {k: body[k] for k in allowed_params if k in body}
-            json_params = json.dumps(params)
+            # XML text: a value can't close the tag and add SOAP elements of its own.
+            json_params = xml_escape(json.dumps(params))
 
             conf = OPERATION_CONFIG["wsGBPScriptExecute4Dataset"]
             soap_action = conf["soapAction"]
@@ -411,15 +420,19 @@ async def gbp_parser(request: Request, _user=Depends(get_user_or_localhost)):
             soap_timeout = SCRIPT_TIMEOUTS.get(strScriptLabel, 300.0)
 
         elif opName:
+            if opName in OPERACIONES_DE_SCRIPT:
+                raise HTTPException(
+                    status_code=400, detail="Operación no permitida: los scripts van por strScriptLabel"
+                )
             conf = OPERATION_CONFIG.get(opName)
             if not conf:
                 raise HTTPException(status_code=400, detail=f"Operación desconocida: {opName}")
 
-            # Construir parámetros
+            # Construir parámetros (XML text: a value can't add SOAP elements of its own)
             params = {}
             for param in conf["params"]:
                 if param in body:
-                    params[param] = body[param]
+                    params[param] = xml_escape(str(body[param]))
                 else:
                     params[param] = -1
 

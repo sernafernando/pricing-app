@@ -34,6 +34,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    JSON,
     SmallInteger,
     String,
     UniqueConstraint,
@@ -57,6 +58,11 @@ ORIGENES = ("alta", "backfill")
 ODOO_PENDIENTE = "pendiente"
 ODOO_CREADO = "creado"
 ESTADOS_ODOO = (ODOO_PENDIENTE, ODOO_CREADO)
+# A create from Pricing that holds its document (S11, S12): en_curso while the request runs; incierto when GBP's
+# answer was lost and the `odoo.clientes` worker has to confirm it with a live GBP read.
+ALTA_EN_CURSO = "en_curso"
+ALTA_INCIERTA = "incierto"
+ESTADOS_ALTA = (ALTA_EN_CURSO, ALTA_INCIERTA)
 
 _NO_DIGITOS = re.compile(r"\D")
 
@@ -232,3 +238,40 @@ class OdooCliente(Base):
             f"<OdooCliente(pricing_cust_id={self.pricing_cust_id}, gbp_cust_id={self.gbp_cust_id}, "
             f"odoo_partner_id={self.odoo_partner_id}, odoo_estado={self.odoo_estado}, origen={self.origen})>"
         )
+
+
+class AltaClienteEnCurso(Base):
+    """The claim of a document by a create in progress (S11, S12): one row per document (primary key), so a second
+    create of the same document stops at the insert, without holding a lock or a connection through the GBP call.
+
+    The row is deleted together with the saved customer, or when GBP refused. When GBP's answer was lost it stays
+    `incierto` with the validated fields in `datos`, and new creates of that document are refused until the
+    `odoo.clientes` worker confirms by a live GBP read whether the customer was made (it then saves it) or not.
+    """
+
+    __tablename__ = "clientes_altas_en_curso"
+
+    documento = Column(String(20), primary_key=True)
+    estado = Column(String(10), nullable=False, server_default=ALTA_EN_CURSO, default=ALTA_EN_CURSO)
+    # The validated create (`services/clientes_alta.AltaValida`), to save the customer once GBP confirms it.
+    datos = Column(JSON, nullable=False)
+    creado_por_usuario_id = Column(Integer, ForeignKey("usuarios.id", ondelete="SET NULL"), nullable=True)
+    creado_el = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    actualizado_el = Column(DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now())
+    intentos = Column(Integer, nullable=False, server_default="0", default=0)
+    # NULL: not retried (several GBP matches wait for a person).
+    proximo_intento_el = Column(DateTime(timezone=True), nullable=True, index=True)
+    ultimo_error = Column(String(300), nullable=True)
+
+    __table_args__ = (
+        CheckConstraint(
+            "estado IN (" + ", ".join(f"'{e}'" for e in ESTADOS_ALTA) + ")", name="ck_clientes_altas_en_curso_estado"
+        ),
+    )
+
+    @validates("documento")
+    def _normaliza_documento(self, _key: str, valor: str | None) -> str:
+        return normalizar_documento(valor)
+
+    def __repr__(self) -> str:
+        return f"<AltaClienteEnCurso(estado={self.estado}, intentos={self.intentos})>"

@@ -416,6 +416,9 @@ class Settings(BaseSettings):
     GBP_PASSWORD: Optional[str] = None
     GBP_COMPANY: Optional[str] = None
     GBP_WEBWS: str = "wsBasicQuery"
+    # Creating customers in GBP (Customers_setNEWCustomer) writes to production: GBP has no sandbox. Off until the owner
+    # runs the supervised first write (cargador-clientes).
+    GBP_ALTA_CLIENTES_HABILITADA: bool = False
 
     # Tienda Nube
     TN_STORE_ID: Optional[str] = None

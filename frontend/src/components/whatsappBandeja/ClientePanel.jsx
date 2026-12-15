@@ -8,6 +8,7 @@ import ClienteContacto from '../metricasMl/ClienteContacto';
 import ClienteLlamadas from '../metricasMl/ClienteLlamadas';
 import CrearEnOdoo from '../odoo/CrearEnOdoo';
 import BuscarCliente from '../whatsappNumeros/BuscarCliente';
+import ClienteAltaModal from '../clientes/ClienteAltaModal';
 import ProductosMencionados from './ProductosMencionados';
 import { ESTADOS, claveDia, cuando, motivo, pesos, telefono, titulo } from './formato';
 import styles from './WhatsappBandeja.module.css';
@@ -188,6 +189,20 @@ export default function ClientePanel({ id, detalle, abierto, onCerrar, onCambio,
       setOcupado(false);
     }
   };
+  // Links the chat to a customer: the one found by the search, or the one created or picked in "Nuevo cliente".
+  const vincular = (cliente) =>
+    accion(
+      () => api.post(`/whatsapp/chats/${chat.chat_id}/vincular`, { cust_id: cliente.cust_id }),
+      `Vinculado a ${cliente.cust_name ?? cliente.nombre ?? cliente.cust_id}`,
+      true,
+    );
+  // cargador-clientes S9a: create the customer from the chat (its phone and name prefilled) and link it.
+  const puedeCrear = tienePermiso('clientes.crear');
+  const [alta, setAlta] = useState(false);
+  const vincularAlta = (cliente) => {
+    setAlta(false);
+    vincular(cliente);
+  };
   const estado = (nuevo, mensaje) => accion(() => api.put(`/whatsapp/chats/${chat.chat_id}/estado`, { estado: nuevo }), mensaje);
 
   // Familiar (owner L10): only the owner of the chat's line marks it; the backend hides it from everyone else.
@@ -316,11 +331,14 @@ export default function ClientePanel({ id, detalle, abierto, onCerrar, onCambio,
             telefono={telefono(chat.telefono)}
             variante="hoja"
             ocupado={ocupado}
-            onElegir={(c) =>
-              accion(() => api.post(`/whatsapp/chats/${chat.chat_id}/vincular`, { cust_id: c.cust_id }), `Vinculado a ${c.cust_name ?? c.cust_id}`, true)
-            }
+            onElegir={vincular}
           />
           <div className={styles.panelAcciones}>
+            {puedeCrear && (
+              <button type="button" className="btn-tesla outline-subtle-primary sm" disabled={ocupado} onClick={() => setAlta(true)}>
+                <UserPlus size={14} aria-hidden="true" /> Nuevo cliente
+              </button>
+            )}
             {chat.estado === 'pendiente' ? (
               <>
                 <button type="button" className="btn-tesla outline-subtle-primary sm" disabled={ocupado} onClick={() => estado('prospecto', 'Marcado como prospecto')}>
@@ -346,6 +364,15 @@ export default function ClientePanel({ id, detalle, abierto, onCerrar, onCambio,
               </button>
             )}
           </div>
+          {alta && (
+            <ClienteAltaModal
+              isOpen
+              onClose={() => setAlta(false)}
+              onCreated={vincularAlta}
+              onElegido={vincularAlta}
+              inicial={{ telefono: telefono(chat.telefono), nombre: chat.nombre ?? '' }}
+            />
+          )}
         </>
       ) : (
         <p className={styles.panelNota}>Sin vincular a un cliente.</p>
