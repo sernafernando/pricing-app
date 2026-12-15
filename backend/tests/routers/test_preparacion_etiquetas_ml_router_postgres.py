@@ -3,9 +3,11 @@
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from unittest.mock import patch
+from zoneinfo import ZoneInfo
 
 import pytest
 
+from app.core.constants import BUSINESS_TIMEZONE
 from app.models.codigo_postal_cordon import CodigoPostalCordon
 from app.models.colecta import Colecta
 from app.models.etiqueta_colecta import EtiquetaColecta
@@ -681,7 +683,8 @@ def _auditorias_fecha(pgdb):
     from app.models.auditoria import Auditoria, TipoAccion
 
     pgdb.expire_all()
-    return pgdb.query(Auditoria).filter(Auditoria.tipo_accion == TipoAccion.ETIQUETAS_FECHA_IMPRESION).all()
+    filas = pgdb.query(Auditoria).filter(Auditoria.tipo_accion == TipoAccion.ETIQUETAS_FECHA_IMPRESION)
+    return filas.order_by(Auditoria.entidad_id).all()
 
 
 HOY = date.today()
@@ -699,15 +702,20 @@ def test_la_fecha_elegida_va_a_lo_que_cargo_la_impresion_y_se_audita(hacer_clien
     assert resp.json() == {"fecha_envio": MANANA.isoformat(), "asignadas": ["101", "102"]}
     assert _fechas(pgdb) == {"101": MANANA, "102": MANANA}
 
-    [audit] = _auditorias_fecha(pgdb)
-    assert audit.usuario_id == USUARIO_ID and audit.fecha is not None
-    assert audit.valores_nuevos == {
-        "origen": "impresion",
-        "lote_id": body["lote_id"],
-        "fecha_envio": MANANA.isoformat(),
-        "shipment_ids": ["101", "102"],
-    }
-    assert audit.valores_anteriores == {"101": HOY.isoformat(), "102": HOY.isoformat()}
+    # One row per shipment, on the shipment (never read as a product's history).
+    filas = _auditorias_fecha(pgdb)
+    assert [(a.entidad_tipo, a.entidad_id, a.item_id, a.usuario_id) for a in filas] == [
+        ("etiqueta_envio", 101, None, USUARIO_ID),
+        ("etiqueta_envio", 102, None, USUARIO_ID),
+    ]
+    for audit in filas:
+        assert audit.fecha is not None
+        assert audit.valores_anteriores == {"fecha_envio": HOY.isoformat()}
+        assert audit.valores_nuevos == {
+            "fecha_envio": MANANA.isoformat(),
+            "origen": "impresion",
+            "lote_id": body["lote_id"],
+        }
 
 
 def test_una_reimpresion_conserva_la_fecha_de_la_impresion_original(hacer_cliente, escenario, pgdb):
@@ -761,7 +769,8 @@ def test_la_fecha_nunca_acepta_una_lista_de_envios_ni_un_dia_pasado(hacer_client
     payload = {"lote_id": body["lote_id"], "fecha_envio": MANANA.isoformat()}
     assert c.post(FECHA_URL, json={**payload, "shipment_ids": ["102"]}).status_code == 422
     assert c.post(FECHA_URL, json={"shipment_ids": ["101"], "fecha_envio": MANANA.isoformat()}).status_code == 422
-    ayer = (HOY - timedelta(days=1)).isoformat()
+    # "Today" is the business day in Argentina, whatever the server's clock zone.
+    ayer = (datetime.now(ZoneInfo(BUSINESS_TIMEZONE)).date() - timedelta(days=1)).isoformat()
     assert c.post(FECHA_URL, json={**payload, "fecha_envio": ayer}).status_code == 422
     assert _fechas(pgdb) == {"101": HOY} and _auditorias_fecha(pgdb) == []
 

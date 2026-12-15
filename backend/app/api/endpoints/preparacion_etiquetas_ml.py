@@ -14,6 +14,7 @@ import uuid
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from typing import List, Literal, Optional
+from zoneinfo import ZoneInfo
 
 import anyio
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
@@ -23,9 +24,10 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_current_user
 from app.api.endpoints.etiquetas_colecta import _resolver_colecta, registrar_zpl_colecta
 from app.api.endpoints.etiquetas_upload import registrar_zpl_flex
+from app.core.constants import BUSINESS_TIMEZONE
 from app.core.database import get_db
 from app.core.sse import sse_publish_bg
-from app.models.auditoria import Auditoria, TipoAccion
+from app.models.auditoria import ENTIDAD_ETIQUETA_ENVIO, Auditoria, TipoAccion
 from app.models.etiqueta_colecta import EtiquetaColecta
 from app.models.etiqueta_envio import EtiquetaEnvio
 from app.models.logistica import Logistica
@@ -389,9 +391,10 @@ def asignar_fecha(
     body: FechaRequest, db: Session = Depends(get_db), current_user: Usuario = Depends(get_current_user)
 ) -> FechaResponse:
     """Write the chosen shipping date on the shipments one print batch of the caller loaded: 404 for an unknown or
-    another user's batch, 410 for an expired one, 422 for a day before today. Audited once per batch."""
+    another user's batch, 410 for an expired one, 422 for a day before today. Audited per shipment."""
     _exigir(db, current_user, PERMISO_TAB)
-    if body.fecha_envio < date.today():
+    # The business day in Argentina, whatever the server's clock zone: "Hoy" in the browser is never in the past.
+    if body.fecha_envio < datetime.now(ZoneInfo(BUSINESS_TIMEZONE)).date():
         raise HTTPException(status_code=422, detail="La fecha de envío no puede ser anterior a hoy")
     lote = (
         db.query(PreparacionImpresionLote)
@@ -404,27 +407,27 @@ def asignar_fecha(
     if lote.expira_at <= datetime.now(timezone.utc):
         raise HTTPException(status_code=410, detail="El lote de impresión venció: la fecha quedó en hoy")
     etiquetas = _etiquetas(db, sorted(set(lote.pendientes_fecha or [])), bloquear=True)
-    anteriores = {e.shipping_id: e.fecha_envio.isoformat() for e in etiquetas}
+    ahora = datetime.now(timezone.utc).replace(tzinfo=None)  # naive UTC, like the audit column's default
     for etiqueta in etiquetas:
-        etiqueta.fecha_envio = body.fecha_envio
-    asignadas = [e.shipping_id for e in etiquetas]
-    lote.pendientes_fecha = []
-    if asignadas:
+        # One audit row per shipment, on the shipment: who, when, from which print, and the date it had.
         db.add(
             Auditoria(
                 usuario_id=current_user.id,
                 tipo_accion=TipoAccion.ETIQUETAS_FECHA_IMPRESION,
-                valores_anteriores=anteriores,
+                entidad_tipo=ENTIDAD_ETIQUETA_ENVIO,
+                entidad_id=int(etiqueta.shipping_id) if ENTERO.fullmatch(etiqueta.shipping_id) else None,
+                valores_anteriores={"fecha_envio": etiqueta.fecha_envio.isoformat()},
                 valores_nuevos={
+                    "fecha_envio": body.fecha_envio.isoformat(),
                     "origen": "impresion",
                     "lote_id": str(lote.id),
-                    "fecha_envio": body.fecha_envio.isoformat(),
-                    "shipment_ids": asignadas,
                 },
-                es_masivo=len(asignadas) > 1,
-                fecha=datetime.now(timezone.utc).replace(tzinfo=None),  # naive UTC, like the column's default
+                fecha=ahora,
             )
         )
+        etiqueta.fecha_envio = body.fecha_envio
+    asignadas = [e.shipping_id for e in etiquetas]
+    lote.pendientes_fecha = []
     db.commit()
     if asignadas:
         sse_publish_bg("etiquetas:changed", {"hint": "reload"})

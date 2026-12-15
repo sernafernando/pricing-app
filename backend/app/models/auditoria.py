@@ -92,9 +92,9 @@ class TipoAccion(str, enum.Enum):
     # A manual sale cost (ventas por fuera, Tienda Nube) typed, replaced or removed (`services/ventas_costo_manual`, owner
     # L0212-gbp-14). Same VARCHAR(50) column: a pure Python-enum addition, no DDL.
     VENTA_COSTO_EDITADO = "venta_costo_editado"
-    # The "¿Para cuándo?" date of one Etiquetas ML print, on the shipments it loaded (etiquetas-fecha-lote S4):
-    # `valores_nuevos` holds origen "impresion", the batch, the date and the shipments; `valores_anteriores` each
-    # shipment's previous date. Same VARCHAR(50) column: no DDL.
+    # The "¿Para cuándo?" date of one Etiquetas ML print, one row per shipment it loaded (etiquetas-fecha-lote S4):
+    # `entidad_id` is the shipping id, `valores_nuevos` the date, origen "impresion" and the print batch,
+    # `valores_anteriores` the shipment's previous date. Same VARCHAR(50) column: no DDL.
     ETIQUETAS_FECHA_IMPRESION = "etiquetas_fecha_impresion"
 
     # Pricing-side customer data (vpf-vendedores-multi PR3): `entidad_id` is the GBP cust_id.
@@ -160,7 +160,9 @@ ENTIDAD_USUARIO = "usuario"
 ENTIDAD_TN_PRODUCTO = "tn_producto"  # Tienda Nube's own product id, not ours
 ENTIDAD_MAIL_BUZON = "mail_buzon"
 ENTIDAD_MAIL_MENSAJE = "mail_mensaje"
+ENTIDAD_ETIQUETA_ENVIO = "etiqueta_envio"  # an Envíos Flex label: `entidad_id` is its ML shipping id
 ENTIDAD_POR_TIPO = {
+    TipoAccion.ETIQUETAS_FECHA_IMPRESION: ENTIDAD_ETIQUETA_ENVIO,
     TipoAccion.CLIENTE_CONTACTO_AGREGADO: ENTIDAD_CLIENTE,
     TipoAccion.CLIENTE_CONTACTO_BORRADO: ENTIDAD_CLIENTE,
     TipoAccion.LLAMADA_ESCUCHADA: ENTIDAD_CLIENTE,
@@ -253,7 +255,6 @@ TIPOS_DE_PRODUCTO = frozenset(
         TipoAccion.GESTION_FULL_CAJA_IMPORT,
         TipoAccion.GESTION_FULL_PLAN_RESET,
         TipoAccion.VENTA_COSTO_EDITADO,
-        TipoAccion.ETIQUETAS_FECHA_IMPRESION,
     }
 )
 
