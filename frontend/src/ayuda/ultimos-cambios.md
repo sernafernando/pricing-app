@@ -12,7 +12,7 @@ Muestra la auditoría de cambios realizados sobre los productos: quién cambió 
 
 Arriba dice **📋 Últimos Cambios** y hay un selector de cantidad (**Últimos 25/50/100/200**).
 
-La tabla muestra Fecha y Hora, Usuario, Producto, Tipo de Cambio, Valores Anteriores, Valores Nuevos y Comentario. Mientras carga dice **Cargando cambios...**; si no hay cambios dice **No hay cambios registrados**.
+La tabla muestra Fecha y Hora, Usuario, Producto, Tipo de Cambio, Valores Anteriores, Valores Nuevos y Comentario. Mientras carga dice **Cargando cambios...**; si no hay cambios dice **No hay cambios registrados**. Sin el permiso para ver costos (**productos.ver_costos**) no aparecen los costos, el markup, el margen ni la ganancia en Valores Anteriores y Valores Nuevos; si un cambio solo tenía esos valores, la celda muestra **-**.
 
 Los tipos de cambio incluyen precio clásica, precio web, activar/desactivar rebate, modificar porcentaje de rebate, marcar/desmarcar out of cards, activar/desactivar web transferencia y modificación masiva. También aparece cuando se despublica un producto en Tienda Nube: en la columna Producto figura el producto nuestro vinculado o, si el producto de Tienda Nube no está vinculado a ninguno nuestro, dice **Producto de Tienda Nube N (sin producto vinculado)**.
 
