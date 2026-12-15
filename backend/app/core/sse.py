@@ -69,7 +69,16 @@ def set_redis(redis_client: Redis, loop: asyncio.AbstractEventLoop | None = None
     _event_loop = loop
 
 
-async def sse_publish(channel: str, data: dict[str, Any] | None = None) -> None:
+def canal_de_usuario(channel: str, usuario_id: int) -> str:
+    """The per-user variant of a channel: only that user's connections are registered on it (`routers.sse`)."""
+    return f"{channel}#u{usuario_id}"
+
+
+def _canal_redis(channel: str, usuario_id: int | None) -> str:
+    return f"sse:{canal_de_usuario(channel, usuario_id) if usuario_id is not None else channel}"
+
+
+async def sse_publish(channel: str, data: dict[str, Any] | None = None, *, usuario_id: int | None = None) -> None:
     """
     Publish an SSE notification event to Redis pub/sub.
 
@@ -80,13 +89,14 @@ async def sse_publish(channel: str, data: dict[str, Any] | None = None) -> None:
     Args:
         channel: Channel name (e.g., "etiquetas:changed", "alertas:updated")
         data: Optional dict payload (e.g., {"hint": "reload"}, {"count": 5})
+        usuario_id: Only that user's connections get it (a per-user channel); the browser still sees `channel`.
     """
     if _redis is None:
         logger.warning("sse_publish called but Redis not initialized (channel=%s)", channel)
         return
 
     event = SSEEvent.create(channel=channel, data=data)
-    redis_channel = f"sse:{channel}"
+    redis_channel = _canal_redis(channel, usuario_id)
 
     try:
         await _redis.publish(redis_channel, event.model_dump_json())
@@ -95,7 +105,7 @@ async def sse_publish(channel: str, data: dict[str, Any] | None = None) -> None:
         # Swallow — SSE is best-effort, never block the mutation
 
 
-def sse_publish_bg(channel: str, data: dict[str, Any] | None = None) -> None:
+def sse_publish_bg(channel: str, data: dict[str, Any] | None = None, *, usuario_id: int | None = None) -> None:
     """
     Synchronous wrapper for sse_publish — for use from sync (def) endpoints.
 
@@ -107,7 +117,7 @@ def sse_publish_bg(channel: str, data: dict[str, Any] | None = None) -> None:
         return
 
     try:
-        asyncio.run_coroutine_threadsafe(sse_publish(channel, data), _event_loop)
+        asyncio.run_coroutine_threadsafe(sse_publish(channel, data, usuario_id=usuario_id), _event_loop)
     except RuntimeError:
         logger.warning("sse_publish_bg: event loop closed (channel=%s)", channel)
 
@@ -128,7 +138,7 @@ def _set_sync_client_for_tests(client: redis.Redis | None) -> None:
     _sync_client = client
 
 
-def sse_publish_any_process(channel: str, data: dict[str, Any] | None = None) -> None:
+def sse_publish_any_process(channel: str, data: dict[str, Any] | None = None, *, usuario_id: int | None = None) -> None:
     """
     Publish from sync code that may run outside the API process.
 
@@ -140,10 +150,13 @@ def sse_publish_any_process(channel: str, data: dict[str, Any] | None = None) ->
     """
     try:
         if _event_loop is not None and not _event_loop.is_closed():
-            sse_publish_bg(channel, data)
+            if usuario_id is None:
+                sse_publish_bg(channel, data)
+            else:
+                sse_publish_bg(channel, data, usuario_id=usuario_id)
             return
         event = SSEEvent.create(channel=channel, data=data)
-        _get_sync_client().publish(f"sse:{channel}", event.model_dump_json())
+        _get_sync_client().publish(_canal_redis(channel, usuario_id), event.model_dump_json())
     except Exception as exc:  # noqa: BLE001 - best-effort signal, never fails the caller
         logger.warning("SSE sync publish failed (channel=%s): %s", channel, exc)
 
@@ -244,6 +257,22 @@ class SSEConnectionManager:
         self._event_id += 1
         return self._event_id
 
+    def _repartir(self, channel: str, raw_data: str) -> None:
+        """Fan out to the clients registered on exactly this channel. A per-user channel (`canal_de_usuario`) reaches
+        only that user's connections; the SSE `event` line names the plain channel the browser listens to."""
+        event_id = self._next_event_id()
+        nombre = channel.split("#", 1)[0]
+        for client_id, conn in list(self._connections.items()):
+            if channel in conn.channels:
+                sse_payload = f"id: {event_id}\nevent: {nombre}\ndata: {raw_data}\n\n"
+                try:
+                    conn.queue.put_nowait(sse_payload)
+                except asyncio.QueueFull:
+                    logger.warning(
+                        "SSE: queue full for client %s, dropping event",
+                        client_id,
+                    )
+
     async def _redis_subscriber(self) -> None:
         """Background task: subscribe to sse:* channels and fan out to clients."""
         pubsub = self._redis.pubsub()
@@ -270,19 +299,7 @@ class SSEConnectionManager:
                 if isinstance(raw_data, bytes):
                     raw_data = raw_data.decode()
 
-                event_id = self._next_event_id()
-
-                # Fan out to all clients subscribed to this channel
-                for client_id, conn in list(self._connections.items()):
-                    if channel in conn.channels:
-                        sse_payload = f"id: {event_id}\nevent: {channel}\ndata: {raw_data}\n\n"
-                        try:
-                            conn.queue.put_nowait(sse_payload)
-                        except asyncio.QueueFull:
-                            logger.warning(
-                                "SSE: queue full for client %s, dropping event",
-                                client_id,
-                            )
+                self._repartir(channel, raw_data)
         except asyncio.CancelledError:
             pass
         except Exception:

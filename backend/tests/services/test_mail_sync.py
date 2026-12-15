@@ -12,7 +12,7 @@ from cryptography.fernet import Fernet
 
 from app.core.config import settings
 from app.core.secretos import cifrador_mail
-from app.models.mail_buzon import MailBuzon
+from app.models.mail_buzon import MailBuzon, MailBuzonAsignacion
 from app.models.mail_mensaje import MailAdjunto, MailMensaje, MailSyncEstado
 from app.services.mail import bandeja, sync
 
@@ -278,22 +278,52 @@ class TestVinculacionEnLaSync:
         assert llamadas[-1] is None  # the whole unlinked mail, once a night
 
 
+def _avisos(monkeypatch) -> list:
+    avisos = []
+    monkeypatch.setattr(
+        sync, "sse_publish_any_process", lambda canal, data=None, *, usuario_id=None: avisos.append((canal, usuario_id))
+    )
+    return avisos
+
+
 class TestAvisoEnVivo:
     """Owner 15/12: "no actualiza sola la sección, si no refresheo yo no trae nada". A pass that stores new mail tells
-    the open inboxes to reload; the event carries no mail data (any signed-in user can listen to the channel)."""
+    the open inboxes to reload. Only the users who see the mailbox (assigned directly or by a role, main or additional:
+    the rule of the list) get the event, and it carries no mail data."""
 
-    def test_a_pass_that_stores_new_mail_tells_the_inbox_to_reload(self, db, buzon, monkeypatch):
-        avisos = []
-        monkeypatch.setattr(sync, "sse_publish_any_process", lambda canal, data=None: avisos.append((canal, data)))
+    def test_a_pass_that_stores_new_mail_tells_the_inbox_to_reload(
+        self, db, buzon, monkeypatch, active_user, admin_user
+    ):
+        db.add(MailBuzonAsignacion(buzon_id=buzon.id, usuario_id=active_user.id))
+        db.commit()
+        avisos = _avisos(monkeypatch)
         mensajes = {1: crudo(1, "Uno")}
         falso = ImapFalso({"INBOX": (7, mensajes), "INBOX.Sent": (9, {})})
         _correr(db, falso)
-        assert avisos == [("mail:nuevo", {"hint": "reload"})]
+        assert avisos == [("mail:nuevo", active_user.id)]  # never to admin_user: the mailbox is not theirs
         _correr(db, falso)  # nothing new: no event
         assert len(avisos) == 1
         mensajes[2] = crudo(2, "Dos")
         _correr(db, falso)
         assert len(avisos) == 2
+
+    def test_the_users_of_a_mailbox_are_those_of_the_list(
+        self, db, buzon, active_user, admin_user, rol_ventas, rol_admin
+    ):
+        from app.models.usuario_rol_adicional import UsuarioRolAdicional
+        from app.services.mail import bandeja
+
+        assert bandeja.usuarios_del_buzon(db, buzon.id) == set()
+        db.add(MailBuzonAsignacion(buzon_id=buzon.id, rol_id=rol_ventas.id))
+        db.commit()
+        assert bandeja.usuarios_del_buzon(db, buzon.id) == {active_user.id}  # by their main role
+        db.query(MailBuzonAsignacion).delete()
+        db.add(MailBuzonAsignacion(buzon_id=buzon.id, rol_id=rol_ventas.id))
+        db.add(UsuarioRolAdicional(usuario_id=admin_user.id, rol_id=rol_ventas.id))
+        db.commit()
+        assert bandeja.usuarios_del_buzon(db, buzon.id) == {active_user.id, admin_user.id}  # by an additional role
+        for usuario in (active_user, admin_user):  # the same rule as the list
+            assert buzon.id in bandeja.buzon_ids(db, usuario)
 
     def test_the_channel_is_one_the_browser_may_listen_to(self):
         from app.routers.sse import VALID_CHANNELS
@@ -306,9 +336,10 @@ class TestLeidos:
     phone shows read in Pricing on the next pass, and mail opened in Pricing is flagged \\Seen on the server by the next
     pass (opening never waits for the server; a failed write is retried)."""
 
-    def test_read_and_unread_follow_the_server(self, db, buzon, monkeypatch):
-        avisos = []
-        monkeypatch.setattr(sync, "sse_publish_any_process", lambda canal, data=None: avisos.append(canal))
+    def test_read_and_unread_follow_the_server(self, db, buzon, monkeypatch, active_user):
+        db.add(MailBuzonAsignacion(buzon_id=buzon.id, usuario_id=active_user.id))
+        db.commit()
+        avisos = _avisos(monkeypatch)
         falso = ImapFalso({"INBOX": (7, {1: crudo(1, "Uno"), 2: crudo(2, "Dos")}), "INBOX.Sent": (9, {})})
         falso.vistos_servidor = {("INBOX", 2)}
         _correr(db, falso)
@@ -318,7 +349,7 @@ class TestLeidos:
         _correr(db, falso)
         db.expire_all()
         assert {m.uid: m.leido for m in db.query(MailMensaje)} == {1: True, 2: False}
-        assert avisos == ["mail:nuevo"]  # the open inboxes show the change
+        assert avisos == [("mail:nuevo", active_user.id)]  # the open inboxes show the change
         assert falso.marcados == []  # nothing opened in Pricing: nothing written to the server
 
     def test_old_unread_mail_read_elsewhere_stops_counting_as_unread(self, db, buzon, monkeypatch):

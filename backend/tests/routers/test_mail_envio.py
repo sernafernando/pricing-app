@@ -309,11 +309,33 @@ class TestEnviadosAlToque:
         hilo = client.get(f"/api/mail/mensajes/{original.id}", headers=auth_headers).json()["hilo"]
         assert [h["entrante"] for h in hilo] == [True, False]
 
-    def test_the_inbox_is_told_to_reload(self, client, auth_headers, escribir, buzon, servidor, monkeypatch):
+    def test_only_the_users_of_the_mailbox_are_told_to_reload(
+        self, client, auth_headers, escribir, buzon, servidor, monkeypatch, active_user, admin_user
+    ):
         avisos = []
-        monkeypatch.setattr(servicio, "sse_publish_any_process", lambda canal, data=None: avisos.append(canal))
+        monkeypatch.setattr(
+            servicio,
+            "sse_publish_any_process",
+            lambda canal, data=None, *, usuario_id=None: avisos.append((canal, usuario_id)),
+        )
         assert client.post(ENVIAR, json={**CUERPO, "buzon_id": buzon.id}, headers=auth_headers).status_code == 200
-        assert avisos == ["mail:nuevo"]
+        assert avisos == [("mail:nuevo", active_user.id)]  # admin_user is not assigned: nothing for them
+
+    def test_without_a_known_sent_folder_the_copy_moves_to_the_one_the_sync_finds(
+        self, client, db, auth_headers, escribir, buzon, servidor
+    ):
+        """No Sent folder known at send time: the copy waits under `CARPETA_SIN_SERVIDOR`. When the sync finds the
+        real Sent folder holding the same Message-ID, it takes the copy over instead of storing it twice."""
+        buzon.carpeta_enviados = None
+        db.commit()
+        assert client.post(ENVIAR, json={**CUERPO, "buzon_id": buzon.id}, headers=auth_headers).status_code == 200
+        (fila,) = db.query(MailMensaje).all()
+        assert (fila.carpeta, fila.uidvalidity) == (sync.CARPETA_SIN_SERVIDOR, sync.UIDVALIDITY_LOCAL)
+        crudo = servidor["smtp"][0][-1]
+        _sincronizar(db, {"INBOX": (7, {}), "INBOX.Sent": (9, {42: crudo})})
+        db.expire_all()
+        assert [(f.carpeta, f.uidvalidity, f.uid) for f in db.query(MailMensaje).all()] == [("INBOX.Sent", 9, 42)]
+        assert len(_enviados(client, auth_headers)) == 1
 
 
 class TestBorradores:
