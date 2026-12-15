@@ -1,8 +1,8 @@
 """`OdooCliente`, the customer record Pricing owns (cargador-clientes S5, orchestrator guards 15/12).
 
 - The document is stored and searched as digits only (guard 4).
-- A customer GBP knows keeps its GBP id as `pricing_cust_id`; Pricing mints its own ids from `RANGO_PROPIO_DESDE`
-  up. A GBP id inside that range fails loudly instead of colliding (guard 2).
+- One continuous numbering (owner): while GBP exists GBP mints the number and Pricing never does; minting a
+  Pricing id before the cutover fails loudly.
 - The document is NOT unique: GBP has duplicates, so the search returns every match (guard 3 is the create flow's job).
 
 Every name and document here is invented.
@@ -12,14 +12,17 @@ from __future__ import annotations
 
 import pytest
 
+from app.models.configuracion import Configuracion
 from app.models.odoo_cliente import (
+    CLAVE_NUMERACION_PROPIA,
     ODOO_CREADO,
     ODOO_PENDIENTE,
-    RANGO_PROPIO_DESDE,
     DocumentoInvalido,
-    IdGbpEnRangoPropio,
+    NumeracionPropiaInactiva,
     OdooCliente,
     normalizar_documento,
+    nuevo_pricing_cust_id,
+    numeracion_propia_activa,
 )
 
 
@@ -37,12 +40,6 @@ def test_normalizar_documento_rejects_a_document_without_digits(crudo) -> None:
         normalizar_documento(crudo)
 
 
-def test_the_own_range_starts_well_above_the_gbp_ids() -> None:
-    """Real max GBP cust_id on 15/12 was 427,773: the own range starts more than 10x above it."""
-    assert RANGO_PROPIO_DESDE == 10_000_000
-    assert RANGO_PROPIO_DESDE >= 10 * 427_773
-
-
 def test_the_document_is_stored_as_digits_only(db) -> None:
     cliente = OdooCliente.desde_gbp(
         427_001, nombre="Cliente Inventado", documento_tipo="CUIT", documento="20-1234-5", origen="backfill"
@@ -55,30 +52,35 @@ def test_the_document_is_stored_as_digits_only(db) -> None:
     assert guardado.documento == "2012345"
 
 
-def test_assigning_a_document_without_digits_fails(db) -> None:
+def test_assigning_a_document_without_digits_fails() -> None:
     with pytest.raises(DocumentoInvalido):
         OdooCliente(nombre="Cliente Inventado", documento_tipo="DNI", documento="sin numero")
 
 
-def test_desde_gbp_keeps_the_gbp_id_as_the_pricing_id(db) -> None:
+def test_desde_gbp_keeps_the_gbp_id_as_the_pricing_id() -> None:
     cliente = OdooCliente.desde_gbp(427_773, nombre="Cliente Inventado", documento_tipo="DNI", documento="12345678")
     assert (cliente.pricing_cust_id, cliente.gbp_cust_id) == (427_773, 427_773)
 
 
-@pytest.mark.parametrize("gbp_id", [RANGO_PROPIO_DESDE, RANGO_PROPIO_DESDE + 1, 2_000_000_000])
-def test_a_gbp_id_inside_the_own_range_fails_loudly(gbp_id: int) -> None:
-    with pytest.raises(IdGbpEnRangoPropio):
-        OdooCliente.desde_gbp(gbp_id, nombre="Cliente Inventado", documento_tipo="DNI", documento="12345678")
-    with pytest.raises(IdGbpEnRangoPropio):
-        OdooCliente(nombre="Cliente Inventado", documento_tipo="DNI", documento="12345678", gbp_cust_id=gbp_id)
+def test_minting_a_pricing_id_while_gbp_is_the_erp_fails_loudly(db) -> None:
+    """While GBP exists, GBP mints the number (S7); Pricing's own numbering stays off until the cutover."""
+    with pytest.raises(NumeracionPropiaInactiva):
+        nuevo_pricing_cust_id(db)
+    assert numeracion_propia_activa(db) is False
 
 
-def test_an_explicit_pricing_id_inside_the_own_range_fails_loudly() -> None:
-    """Only the sequence mints ids in the own range; an explicit id there would be a GBP id colliding with it."""
-    with pytest.raises(IdGbpEnRangoPropio):
-        OdooCliente(
-            pricing_cust_id=RANGO_PROPIO_DESDE + 5, nombre="Cliente Inventado", documento_tipo="DNI", documento="1"
-        )
+def test_a_setting_other_than_activa_keeps_the_own_numbering_off(db) -> None:
+    db.add(Configuracion(clave=CLAVE_NUMERACION_PROPIA, valor="inactiva", tipo="string"))
+    db.flush()
+    assert numeracion_propia_activa(db) is False
+    with pytest.raises(NumeracionPropiaInactiva):
+        nuevo_pricing_cust_id(db)
+
+
+@pytest.mark.parametrize("pricing_id", [0, -1])
+def test_an_explicit_pricing_id_must_be_positive(pricing_id: int) -> None:
+    with pytest.raises(ValueError):
+        OdooCliente(pricing_cust_id=pricing_id, nombre="Cliente Inventado", documento_tipo="DNI", documento="1")
 
 
 @pytest.mark.parametrize("gbp_id", [0, -4])
@@ -144,7 +146,7 @@ def test_marcar_odoo_creado_sets_the_partner_and_the_state_together(db) -> None:
     assert (guardado.odoo_estado, guardado.odoo_partner_id, guardado.odoo_ultimo_error) == (ODOO_CREADO, 55, None)
 
 
-@pytest.mark.parametrize("partner_id", [0, -1, None])
+@pytest.mark.parametrize("partner_id", [0, -1, None, True, "55"])
 def test_marcar_odoo_creado_needs_a_real_partner(partner_id) -> None:
     cliente = OdooCliente.desde_gbp(427_022, nombre="Cliente Inventado", documento_tipo="DNI", documento="1")
     with pytest.raises(ValueError):

@@ -4,12 +4,13 @@ Today customers live in GBP; later they will live in Odoo (owner: "Hoy en día e
 a ser con odoo, cuidado con el diseño"). So the key is Pricing's own `pricing_cust_id`, the same number Odoo stores in
 `pricing_cust_id` on res.partner, tasks and events (module `pricing_bridge_links`):
 
-- A customer GBP knows keeps its GBP `cust_id` as `pricing_cust_id` (`desde_gbp`). Every existing link in Pricing and
-  Odoo already uses that number, so it keeps its meaning.
-- A customer GBP does not have gets an id Pricing mints itself, from `RANGO_PROPIO_DESDE` up (a Postgres identity).
-  The real max GBP id was 427,773 on 15/12; the own range starts more than 10x above it.
-- A GBP id inside the own range would collide with a minted one: it fails loudly (`IdGbpEnRangoPropio`), here and
-  in a database CHECK, and is never stored.
+One continuous numbering (owner, 15/12):
+- While GBP exists, GBP mints the number and Pricing never does. A customer GBP knows keeps its GBP `cust_id` as
+  `pricing_cust_id` (`desde_gbp`); every existing link in Pricing and Odoo already uses that number.
+- The day GBP is retired, the cutover (`activar_numeracion_propia`) turns Pricing's own sequence on, starting right
+  after the highest number already known. Until then `nuevo_pricing_cust_id` fails loudly
+  (`NumeracionPropiaInactiva`), and the column has no default, so nothing mints a number by accident.
+- Every number is unique (primary key); so are the GBP id and the Odoo partner.
 
 Every new customer gets the SAME number in GBP and in Odoo (S7, owner: "el creador de clientes va a crear en gbp y
 en odoo, tendrían que tener el mismo número igual"): GBP first (its cust_id), then the Odoo res.partner with
@@ -31,11 +32,11 @@ from sqlalchemy import (
     Column,
     DateTime,
     ForeignKey,
-    Identity,
     Index,
     Integer,
     SmallInteger,
     String,
+    UniqueConstraint,
     select,
     text,
 )
@@ -44,8 +45,10 @@ from sqlalchemy.sql import func
 
 from app.core.database import Base
 
-# First id Pricing mints itself. Keep in step with the migration 20270141_odoo_clientes.
-RANGO_PROPIO_DESDE = 10_000_000
+# Pricing's own numbering, off until GBP is retired. The sequence name matches the migration 20270141_odoo_clientes.
+SECUENCIA_PROPIA = "odoo_clientes_pricing_cust_id_seq"
+CLAVE_NUMERACION_PROPIA = "clientes.numeracion_propia"
+NUMERACION_PROPIA_ACTIVA = "activa"
 
 TIPOS_DOCUMENTO = ("DNI", "CUIT", "CUIL")
 # alta: created from Pricing; backfill: loaded from GBP (S4).
@@ -62,8 +65,12 @@ class DocumentoInvalido(ValueError):
     """A document with no digits: a customer is never stored or searched without one."""
 
 
-class IdGbpEnRangoPropio(ValueError):
-    """A GBP id inside the range Pricing mints from: storing it would collide with a Pricing-made customer."""
+class NumeracionPropiaInactiva(RuntimeError):
+    """Pricing was asked for a number of its own while GBP is still the ERP: GBP gives the number (S7)."""
+
+
+class NumeracionPropiaYaActiva(RuntimeError):
+    """The cutover already ran: restarting the sequence again could hand out a number twice."""
 
 
 def normalizar_documento(documento: str | None) -> str:
@@ -74,16 +81,57 @@ def normalizar_documento(documento: str | None) -> str:
     return digitos
 
 
-def _id_gbp(valor: int | None, campo: str) -> int | None:
-    if valor is None:
-        return None
-    if valor <= 0:
-        raise ValueError(f"{campo} tiene que ser un id de GBP positivo, no {valor}.")
-    if valor >= RANGO_PROPIO_DESDE:
-        raise IdGbpEnRangoPropio(
-            f"{campo}={valor} cae en el rango de ids propios de Pricing (desde {RANGO_PROPIO_DESDE})."
-        )
+def _id_positivo(valor: int | None, campo: str) -> int | None:
+    # GBP answers -4 when Customers_setNEWCustomer cannot create: an error code, never a customer number.
+    if valor is not None and valor <= 0:
+        raise ValueError(f"{campo} tiene que ser un número positivo, no {valor}.")
     return valor
+
+
+def numeracion_propia_activa(db: Session) -> bool:
+    """True only after the cutover: until then GBP gives every new customer its number."""
+    valor = db.execute(
+        text("SELECT valor FROM configuracion WHERE clave = :clave"), {"clave": CLAVE_NUMERACION_PROPIA}
+    ).scalar()
+    return valor == NUMERACION_PROPIA_ACTIVA
+
+
+def nuevo_pricing_cust_id(db: Session) -> int:
+    """A number Pricing mints itself. Fails loudly while GBP is the ERP."""
+    if not numeracion_propia_activa(db):
+        raise NumeracionPropiaInactiva(
+            "GBP sigue siendo el ERP: el número del cliente lo da GBP, Pricing no numera hasta el corte."
+        )
+    return db.execute(text(f"SELECT nextval('{SECUENCIA_PROPIA}')")).scalar_one()
+
+
+def activar_numeracion_propia(db: Session) -> int:
+    """The cutover, the day GBP is retired: start the own sequence after the highest number known, and turn it on.
+
+    The start is max(pricing_cust_id) + 1, or past the highest GBP customer still in `tb_customer` if that one is
+    higher (a GBP customer outside the initial load keeps its number). Locks the table so no number lands meanwhile.
+    Returns the first number Pricing will mint. The caller commits.
+    """
+    if numeracion_propia_activa(db):
+        raise NumeracionPropiaYaActiva("La numeración propia de clientes ya está activa.")
+    db.execute(text("LOCK TABLE odoo_clientes IN EXCLUSIVE MODE"))
+    maximo = db.execute(text("SELECT COALESCE(max(pricing_cust_id), 0) FROM odoo_clientes")).scalar_one()
+    if db.execute(text("SELECT to_regclass('tb_customer')")).scalar() is not None:
+        maximo = max(maximo, db.execute(text("SELECT COALESCE(max(cust_id), 0) FROM tb_customer")).scalar_one())
+    inicio = int(maximo) + 1
+    db.execute(text(f"ALTER SEQUENCE {SECUENCIA_PROPIA} RESTART WITH {inicio}"))
+    db.execute(
+        text(
+            "INSERT INTO configuracion (clave, valor, descripcion, tipo) VALUES (:clave, :valor, :descripcion, 'string') "
+            "ON CONFLICT (clave) DO UPDATE SET valor = EXCLUDED.valor"
+        ),
+        {
+            "clave": CLAVE_NUMERACION_PROPIA,
+            "valor": NUMERACION_PROPIA_ACTIVA,
+            "descripcion": "Pricing numera los clientes nuevos (GBP retirado). Lo enciende el corte; no editar a mano.",
+        },
+    )
+    return inicio
 
 
 class OdooCliente(Base):
@@ -91,9 +139,10 @@ class OdooCliente(Base):
 
     __tablename__ = "odoo_clientes"
 
-    pricing_cust_id = Column(Integer, Identity(start=RANGO_PROPIO_DESDE), primary_key=True)
-    gbp_cust_id = Column(Integer, nullable=True, unique=True)
-    odoo_partner_id = Column(Integer, nullable=True, unique=True)
+    # No default: the number always comes from GBP, or after the cutover from `nuevo_pricing_cust_id`.
+    pricing_cust_id = Column(Integer, primary_key=True, autoincrement=False)
+    gbp_cust_id = Column(Integer, nullable=True)
+    odoo_partner_id = Column(Integer, nullable=True)
 
     nombre = Column(String(500), nullable=False)
     documento_tipo = Column(String(4), nullable=False)
@@ -120,10 +169,10 @@ class OdooCliente(Base):
     actualizado_el = Column(DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now())
 
     __table_args__ = (
-        CheckConstraint(
-            f"gbp_cust_id IS NULL OR (gbp_cust_id > 0 AND gbp_cust_id < {RANGO_PROPIO_DESDE})",
-            name="ck_odoo_clientes_gbp_fuera_rango_propio",
-        ),
+        UniqueConstraint("gbp_cust_id", name="odoo_clientes_gbp_cust_id_key"),
+        UniqueConstraint("odoo_partner_id", name="odoo_clientes_odoo_partner_id_key"),
+        CheckConstraint("pricing_cust_id > 0", name="ck_odoo_clientes_pricing_cust_id_positivo"),
+        CheckConstraint("gbp_cust_id IS NULL OR gbp_cust_id > 0", name="ck_odoo_clientes_gbp_cust_id_positivo"),
         # Postgres regex; SQLite (unit tests) has no `~`, and the validator below normalizes anyway.
         CheckConstraint("documento ~ '^[0-9]+$'", name="ck_odoo_clientes_documento_digitos").ddl_if(
             dialect="postgresql"
@@ -149,24 +198,21 @@ class OdooCliente(Base):
     def _normaliza_documento(self, _key: str, valor: str | None) -> str:
         return normalizar_documento(valor)
 
-    @validates("gbp_cust_id")
-    def _gbp_fuera_del_rango_propio(self, key: str, valor: int | None) -> int | None:
-        return _id_gbp(valor, key)
-
-    @validates("pricing_cust_id")
-    def _id_explicito_es_de_gbp(self, key: str, valor: int | None) -> int | None:
-        """Only the identity mints ids in the own range: an id given by hand is a GBP one."""
-        return _id_gbp(valor, key)
+    @validates("gbp_cust_id", "pricing_cust_id")
+    def _numero_positivo(self, key: str, valor: int | None) -> int | None:
+        return _id_positivo(valor, key)
 
     @classmethod
     def desde_gbp(cls, gbp_cust_id: int, **campos) -> "OdooCliente":
         """A customer GBP knows: its GBP id is its Pricing id."""
-        _id_gbp(gbp_cust_id, "gbp_cust_id")
+        if gbp_cust_id is None:
+            raise ValueError("gbp_cust_id es obligatorio para un cliente de GBP.")
+        _id_positivo(gbp_cust_id, "gbp_cust_id")
         return cls(pricing_cust_id=gbp_cust_id, gbp_cust_id=gbp_cust_id, **campos)
 
     def marcar_odoo_creado(self, odoo_partner_id: int) -> None:
         """The Odoo partner exists: store it and leave the pending-to-Odoo retry."""
-        if not odoo_partner_id or odoo_partner_id <= 0:
+        if isinstance(odoo_partner_id, bool) or not isinstance(odoo_partner_id, int) or odoo_partner_id <= 0:
             raise ValueError(f"odoo_partner_id tiene que ser un id de Odoo positivo, no {odoo_partner_id}.")
         self.odoo_partner_id = odoo_partner_id
         self.odoo_estado = ODOO_CREADO
