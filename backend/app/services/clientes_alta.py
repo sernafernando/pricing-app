@@ -79,8 +79,10 @@ CONSUMIDOR_FINAL = 2
 MAX_EXISTENTES = 20
 NOMBRE_MAX = 100
 LARGOS_DOCUMENTO = {"DNI": (7, 8), "CUIT": (11,), "CUIL": (11,)}
-# How far before the claim the unknown-outcome check looks in GBP's changed customers (clock skew, GBP's lastUpdate).
-VENTANA_RECONCILIACION = timedelta(minutes=15)
+# How far before the claim the unknown-outcome check looks in GBP's changed customers. GBP filters `lastUpdate` on
+# its own clock and timezone: a full day of margin means a skew between the servers can never hide a customer GBP did
+# create (and so never release its document for a duplicate). The matches are then filtered by document here.
+VENTANA_RECONCILIACION = timedelta(days=1)
 # An `en_curso` claim older than this belongs to a request that died: it may have created the customer, so it is
 # confirmed by the worker, never released blindly.
 CLAIM_VENCIDO = timedelta(minutes=10)

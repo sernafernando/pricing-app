@@ -434,7 +434,7 @@ class TestIncierta:
         script, params = erp.llamadas[0]
         assert script == "scriptCustomer" and set(params) == {"lastUpdate"}
         desde = datetime.strptime(params["lastUpdate"], "%Y-%m-%d %H:%M:%S")
-        assert 14 * 60 <= (datetime.now() - desde).total_seconds() <= 16 * 60
+        assert 24 * 3600 - 60 <= (datetime.now() - desde).total_seconds() <= 24 * 3600 + 60  # a full day of margin
         assert db.get(OdooCliente, NUEVO).odoo_partner_id == 800
         assert db.query(AltaClienteEnCurso).count() == 0
 

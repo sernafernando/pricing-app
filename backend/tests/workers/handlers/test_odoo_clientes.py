@@ -263,8 +263,8 @@ def test_a_lost_create_found_in_gbp_is_saved_and_its_odoo_partner_made(db, monke
     script, params = erp.llamadas[0]
     assert script == "scriptCustomer" and set(params) == {"lastUpdate"}
     desde = datetime.strptime(params["lastUpdate"], "%Y-%m-%d %H:%M:%S")
-    # From the claim's creation (5 minutes ago) minus the 15-minute margin, in GBP's local time.
-    assert 19 * 60 <= (datetime.now() - desde).total_seconds() <= 21 * 60
+    # From the claim's creation (5 minutes ago) minus a full day of margin (clock skew), in local time.
+    assert 24 * 3600 + 4 * 60 <= (datetime.now() - desde).total_seconds() <= 24 * 3600 + 6 * 60
     fila = db.get(OdooCliente, NUEVO)
     assert (fila.origen, fila.creado_por_usuario_id, fila.nombre, fila.documento) == (
         "alta",
@@ -325,6 +325,33 @@ def test_not_found_after_the_absence_period_releases_the_document(db, monkeypatc
     assert resultado.detail["gbp"]["ausentes"] == 1
     assert db.query(AltaClienteEnCurso).count() == 0
     assert db.query(OdooCliente).count() == 0
+
+
+@pytest.mark.parametrize("desfase", [timedelta(hours=-23), timedelta(hours=-3), timedelta(hours=3)])
+def test_a_clock_skew_with_gbp_never_releases_a_customer_gbp_created(db, monkeypatch, desfase) -> None:
+    """Verify #2717: GBP filters `lastUpdate` on ITS clock. With GBP up to a day behind (or ahead), the customer it
+    created must still be found, never released after the absence period (a duplicate on the next create)."""
+    instalar(monkeypatch)
+    _reclamo(db, hace=timedelta(minutes=31))
+    # GBP stamped the customer right after the claim, on its own (skewed) local clock.
+    cambiado_en_gbp = (datetime.now() - timedelta(minutes=30) + desfase).replace(microsecond=0)
+    pedidos: list[str] = []
+
+    async def leer(script_label: str, params: dict | None = None) -> list[dict]:
+        desde = datetime.strptime((params or {})["lastUpdate"], "%Y-%m-%d %H:%M:%S")
+        pedidos.append(params["lastUpdate"])
+        return [_fila_gbp(NUEVO)] if cambiado_en_gbp >= desde else []
+
+    monkeypatch.setattr(ERPWorkerClient, "_fetch", staticmethod(leer))
+
+    with patch(MODULO, _Sesiones(db)):
+        resultado = OdooClientesHandler().run(_ctx())
+
+    assert len(pedidos) == 1
+    assert resultado.detail["gbp"]["confirmadas"] == 1
+    assert resultado.detail["gbp"]["ausentes"] == 0
+    assert db.get(OdooCliente, NUEVO) is not None
+    assert db.query(AltaClienteEnCurso).count() == 0
 
 
 def test_a_read_failure_backs_off_with_the_error_type_only(db, monkeypatch, erp) -> None:
