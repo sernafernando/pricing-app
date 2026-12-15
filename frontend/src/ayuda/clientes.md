@@ -6,9 +6,9 @@ Permiso: Pedile a un administrador acceso a Clientes.
 
 ## Para qué sirve
 
-Sirve para buscar y consultar los clientes de la empresa, ver sus datos completos, editar la información de contacto y la dirección, y exportar el listado a una planilla de Excel.
+Sirve para buscar y consultar los clientes de la empresa, dar de alta clientes nuevos, ver sus datos completos, editar la información de contacto y la dirección, y exportar el listado a una planilla de Excel.
 
-Esta pantalla no oculta botones según permisos: quien tiene acceso ve todas las acciones.
+Algunos botones dependen de permisos: **Nuevo cliente** aparece solo con el permiso para crear clientes (clientes.crear, que tienen vendedores y administración) y **Ver ranking** solo con el de las métricas de ventas por fuera. El resto de las acciones las ve todo el que tiene acceso.
 
 ## Cómo se usa
 
@@ -50,6 +50,21 @@ Abajo está la paginación: a la izquierda ves el rango y el total (por ejemplo,
 ### Crear en Odoo
 
 En el detalle de un cliente, con el permiso de calendario y tareas de Odoo, arriba aparece **Crear en Odoo**. Crea una **tarea** o un **evento** en Odoo ya atado a ese cliente, con el título «Seguir a …» y un enlace en la descripción que vuelve a esta ficha. En una tarea se elige el **Proyecto** (y, si hace falta, **Vence**), y queda asignada a vos. En un evento se eligen **Inicio** y **Fin**, y con **Los invitados pueden editar** (apagado de entrada) los invitados que sumes después en Odoo también pueden cambiarlo.
+
+### Nuevo cliente
+
+Con el permiso para crear clientes, arriba a la derecha aparece **Nuevo cliente**. Abre la ventana **Nuevo cliente**:
+
+1. Primero el documento: elegí el **Tipo de documento** (DNI, CUIT o CUIL), escribí el **Número de documento** (con o sin puntos o guiones) y tocá **Buscar**.
+2. Si ese documento ya tiene cliente, aparece con su número, su nombre y **Ver ficha**: no se puede crear otro con el mismo documento. Para buscar otro documento cambiá el número y tocá **Buscar** de nuevo.
+3. Si no existe, se completa el resto. **Nombre** y **Condición fiscal** son obligatorios; con DNI la condición fiscal viene en **Consumidor Final**. **Teléfono** y **Email** son opcionales. Para buscar otro documento tocá **Cambiar documento**.
+4. Tildá **Para envío** si el cliente es para un envío: ahí **Calle y número**, **Localidad**, **Código postal** y **Provincia** son obligatorios. Si no es para envío, la dirección es opcional.
+5. Tocá **Crear cliente**. Se crea primero en GBP, que da el número de cliente, y después en Odoo con el mismo número. Al terminar se ve el número nuevo y **Ver ficha**, que abre su ficha; el listado se actualiza solo.
+
+- Si GBP rechaza el alta, no se crea nada y se ve el motivo.
+- Si Odoo no respondió, el cliente queda creado igual y se avisa que Odoo se completa automáticamente en unos minutos, con el mismo número.
+- Si no se pudo confirmar el alta en GBP, esperá unos minutos y buscá el documento antes de reintentar.
+- Mientras la creación de clientes no esté habilitada, la ventana lo avisa y **Crear cliente** queda apagado; igual podés buscar un documento.
 
 ### Ver ranking
 
