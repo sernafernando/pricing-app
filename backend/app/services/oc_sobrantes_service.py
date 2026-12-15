@@ -11,6 +11,7 @@ from __future__ import annotations
 from decimal import Decimal
 
 from fastapi import HTTPException, status
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from app.models.compra_evento import CompraEvento
@@ -40,7 +41,16 @@ def fijar_sobrante_de_pedido(
     """Set the sobrante to ``cantidad`` (0 deletes it) and audit the change; returns the row, or None if deleted."""
     pedido, sobrante = _sobrante_del_pedido(db, pedido_id, sobrante_id)
     key = (int(sobrante.oc_comp_id), int(sobrante.oc_bra_id), int(sobrante.oc_poh_id), int(sobrante.pod_id))
-    bloquear_pedidos_de_oc(db, *key[:3])
+    # The row only names the OC to lock; everything that decides the change is read again under the lock.
+    try:
+        bloquear_pedidos_de_oc(db, *key[:3])
+    except OperationalError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="El pedido está siendo recibido en Depósito. Reintentá en unos segundos.",
+        ) from exc
+    pedido, sobrante = _sobrante_del_pedido(db, pedido_id, sobrante_id)
+    db.refresh(sobrante)
     cambio = fijar_sobrante(db, key, item_id=sobrante.item_id, cantidad=cantidad, usuario_id=usuario.id)
     if cambio is not None:
         db.add(

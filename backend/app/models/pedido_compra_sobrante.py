@@ -5,8 +5,8 @@ When GBP lowers a line below what was already received (or deletes a line that h
 GBP's quantity and the excess (received - new quantity) is recorded here, one row per OC line, so the receipts stay
 linked and the deposit balance (quantity - received + sobrante) never goes negative.
 
-Written by "Actualizar OC" and the purchase-order cron (``oc_recibido.cantidad_y_sobrante``). Depósito sees them but
-cannot edit or delete them: only holders of ``compras.actualizar_oc_controlada`` can.
+Written by "Actualizar OC" and the purchase-order cron (``oc_recibido.sobrante`` / ``oc_recibido.fijar_sobrante``). Depósito sees them but
+cannot edit or delete them: only holders of ``administracion.actualizar_oc_controlada`` can.
 """
 
 from sqlalchemy import (

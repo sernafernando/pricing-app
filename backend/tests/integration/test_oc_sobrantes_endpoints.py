@@ -175,3 +175,30 @@ def test_the_oc_detail_and_the_deposito_saldos_show_the_sobrante(
     linea = saldos.json()["lineas"][0]
     assert Decimal(str(linea["sobrante"])) == Decimal("3")
     assert Decimal(str(linea["saldo_pendiente"])) == Decimal("0")
+
+
+@pytest.mark.parametrize("metodo", ["patch", "delete"])
+def test_a_pedido_held_by_deposito_answers_409_and_changes_nothing(
+    client, auth_headers, db, pedido, con_permiso_sobrantes, metodo
+) -> None:
+    from sqlalchemy.exc import OperationalError
+
+    from app.services import oc_sobrantes_service
+
+    sob = _sobrante(db)
+
+    def _bloqueado(*args, **kwargs):  # noqa: ANN002, ANN003, ANN202
+        raise OperationalError("SELECT ... FOR UPDATE", {}, Exception("lock timeout"))
+
+    with patch.object(oc_sobrantes_service, "bloquear_pedidos_de_oc", side_effect=_bloqueado):
+        url = f"{BASE}/pedidos/{pedido.id}/sobrantes/{sob.id}"
+        r = (
+            client.patch(url, json={"cantidad": 1}, headers=auth_headers)
+            if metodo == "patch"
+            else client.delete(url, headers=auth_headers)
+        )
+
+    assert r.status_code == 409
+    assert "Reintentá" in r.json()["error"]["message"]
+    assert _sobrante(db).cantidad == Decimal("3")
+    assert db.query(CompraEvento).filter_by(tipo="sobrante_modificado").count() == 0

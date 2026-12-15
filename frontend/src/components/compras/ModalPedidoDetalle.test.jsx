@@ -557,6 +557,29 @@ describe('ModalPedidoDetalle — sobrantes of the OC lines', () => {
     );
   });
 
+  it('does not let a fractional sobrante be saved', async () => {
+    await renderDetalleWithOc(PEDIDO_OC, DETALLE);
+    await userEvent.click(await screen.findByRole('button', { name: 'Corregir sobrante de Memoria' }));
+    const input = screen.getByRole('spinbutton', { name: 'Sobrante de Memoria' });
+    await userEvent.clear(input);
+    await userEvent.type(input, '1.5');
+    expect(screen.getByRole('button', { name: 'Guardar sobrante' })).toBeDisabled();
+  });
+
+  it('keeps the modal up with a readable message when the backend rejects the sobrante', async () => {
+    api.patch.mockRejectedValueOnce({
+      response: { status: 422, data: { detail: [{ loc: ['body', 'cantidad'], msg: 'Value error' }] } },
+    });
+    await renderDetalleWithOc(PEDIDO_OC, DETALLE);
+    await userEvent.click(await screen.findByRole('button', { name: 'Corregir sobrante de Memoria' }));
+    const input = screen.getByRole('spinbutton', { name: 'Sobrante de Memoria' });
+    await userEvent.clear(input);
+    await userEvent.type(input, '2');
+    await userEvent.click(screen.getByRole('button', { name: 'Guardar sobrante' }));
+    expect(await screen.findByText('No se pudo corregir el sobrante.')).toBeInTheDocument();
+    expect(screen.getByText(`Pedido ${PEDIDO_OC.numero}`)).toBeInTheDocument();
+  });
+
   it('removes a sobrante', async () => {
     api.delete.mockResolvedValueOnce({ data: null });
     await renderDetalleWithOc(PEDIDO_OC, DETALLE);

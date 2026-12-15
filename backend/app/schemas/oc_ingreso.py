@@ -126,8 +126,9 @@ class SyncOcRequest(BaseModel):
 
 
 class SyncOcCambio(BaseModel):
-    """One line change of an "Actualizar OC" run: agregada, quitada, ajustada_a_recibido, cantidad_bajada or
-    actualizada (other fields), with the changed fields before and after."""
+    """One line change of an "Actualizar OC" run: agregada, quitada, quitada_con_recepcion (deleted in GBP with
+    receipts: kept at 0), cantidad_subida, cantidad_bajada, sobrante (the line's excess received units) or actualizada
+    (other fields), with the changed fields before and after."""
 
     accion: str
     pod_id: int

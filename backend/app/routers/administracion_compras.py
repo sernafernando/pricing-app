@@ -5113,10 +5113,20 @@ def editar_sobrante(
 ) -> SobranteResponse:
     """Set the sobrante of an OC line (units received above a quantity GBP lowered). Depósito cannot (owner, 15/12):
     requires actualizar_oc_controlada. Audited in compras_eventos (sobrante_modificado)."""
-    fila = oc_sobrantes_service.fijar_sobrante_de_pedido(
-        db, pedido_id=pedido_id, sobrante_id=sobrante_id, cantidad=body.cantidad, usuario=user
-    )
-    respuesta = SobranteResponse.model_validate(fila)
+    try:
+        fila = oc_sobrantes_service.fijar_sobrante_de_pedido(
+            db, pedido_id=pedido_id, sobrante_id=sobrante_id, cantidad=body.cantidad, usuario=user
+        )
+        respuesta = SobranteResponse.model_validate(fila)
+    except HTTPException:
+        db.rollback()
+        raise
+    except Exception as exc:  # noqa: BLE001
+        db.rollback()
+        logger.exception("editar_sobrante falló: %s", exc)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Error al corregir el sobrante."
+        ) from exc
     _commit_or_rollback(db, operacion="editar_sobrante")
     return respuesta
 
@@ -5135,9 +5145,19 @@ def borrar_sobrante(
 ) -> None:
     """Delete the sobrante of an OC line. Depósito cannot (owner, 15/12): requires actualizar_oc_controlada.
     Audited in compras_eventos (sobrante_modificado)."""
-    oc_sobrantes_service.fijar_sobrante_de_pedido(
-        db, pedido_id=pedido_id, sobrante_id=sobrante_id, cantidad=Decimal("0"), usuario=user
-    )
+    try:
+        oc_sobrantes_service.fijar_sobrante_de_pedido(
+            db, pedido_id=pedido_id, sobrante_id=sobrante_id, cantidad=Decimal("0"), usuario=user
+        )
+    except HTTPException:
+        db.rollback()
+        raise
+    except Exception as exc:  # noqa: BLE001
+        db.rollback()
+        logger.exception("borrar_sobrante falló: %s", exc)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Error al quitar el sobrante."
+        ) from exc
     _commit_or_rollback(db, operacion="borrar_sobrante")
 
 

@@ -623,7 +623,11 @@ export default function ModalPedidoDetalle({ pedidoId, onClose }) {
         setSobranteEditando(null);
         await fetchDetalle();
       } catch (err) {
-        setErrorOC(err.response?.data?.detail || 'No se pudo corregir el sobrante.');
+        // A 422 carries a list of validation errors: only a plain string is shown as is.
+        const mensaje = [err.response?.data?.detail, err.response?.data?.error?.message].find(
+          (m) => typeof m === 'string' && m.length > 0
+        );
+        setErrorOC(mensaje || 'No se pudo corregir el sobrante.');
       } finally {
         setGuardandoSobrante(false);
       }
@@ -1389,7 +1393,11 @@ export default function ModalPedidoDetalle({ pedidoId, onClose }) {
                                         type="button"
                                         className={styles.btnGhost}
                                         aria-label="Guardar sobrante"
-                                        disabled={guardandoSobrante || !(Number(sobranteEditando.valor) > 0)}
+                                        disabled={
+                                          guardandoSobrante ||
+                                          !Number.isInteger(Number(sobranteEditando.valor)) ||
+                                          !(Number(sobranteEditando.valor) > 0)
+                                        }
                                         onClick={() =>
                                           guardarSobrante(line.sobrante_id, Number(sobranteEditando.valor))
                                         }
