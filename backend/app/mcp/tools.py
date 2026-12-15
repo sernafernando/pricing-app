@@ -187,6 +187,8 @@ EXCLUDED_ROUTES: dict[str, str] = {
     "/api/mail/mensajes/{mensaje_id}/adjuntos/{indice}": "Mail: an attachment's raw bytes, a file download",
     "/api/mail/vincular/clientes": "Mail: the picker of the manual link, a write the MCP does not do",
     "/api/mail/vincular/proveedores": "Mail: the picker of the manual link, a write the MCP does not do",
+    "/api/mail/buzones/{buzon_id}/carpetas": "Mail: the server folders to pick for a bulk move, a write the MCP does not do",
+    "/api/mail/seleccion": "Mail: the ids to select for a bulk action in the inbox; crm_mail_* entries already read the mail",
 }
 
 SECRET_ARGUMENTS = frozenset({"confirm_token"})

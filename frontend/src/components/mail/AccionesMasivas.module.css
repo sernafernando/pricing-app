@@ -1,6 +1,7 @@
 /* Mail bulk actions bar: sits on top of the list while mail is selected. Tesla tokens only. */
 .barra {
   position: relative;
+  border-right: 1px solid var(--border-color);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -76,15 +77,13 @@
 }
 
 .select {
+  composes: select selectSm from '../../styles/forms-tesla.css';
   min-width: 220px;
-  height: 28px;
-  padding: 0 var(--spacing-sm);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-lg);
-  background: var(--bg-primary);
-  color: var(--text-primary);
-  font: inherit;
-  font-size: var(--font-xs);
+}
+
+.input {
+  composes: input inputSm from '../../styles/forms-tesla.css';
+  min-width: 220px;
 }
 
 .opcion {

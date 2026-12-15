@@ -175,14 +175,13 @@
   flex-direction: column;
   width: 400px;
   min-height: 0;
-  border-right: 1px solid var(--border-color);
 }
 
+/* The list keeps its own right border, so it still measures the full 400px of the column. */
 .columnaLista .lista {
   flex: 1;
   width: auto;
   min-height: 0;
-  border-right: 0;
 }
 
 .seleccionBarra {
@@ -190,6 +189,7 @@
   align-items: center;
   gap: var(--spacing-sm);
   min-height: 36px;
+  border-right: 1px solid var(--border-color);
   border-bottom: 1px solid var(--border-color);
   background: var(--bg-primary);
 }

@@ -199,7 +199,7 @@ function Vincular({ onElegir }) {
   }, [q]);
   return (
     <div className={styles.panel}>
-      <input aria-label="Buscar cliente" className={styles.select} placeholder="Nombre del cliente" value={q} onChange={(e) => setQ(e.target.value)} />
+      <input aria-label="Buscar cliente" className={styles.input} placeholder="Nombre del cliente" value={q} onChange={(e) => setQ(e.target.value)} />
       {opciones.map((o) => (
         <button key={o.id} type="button" className={styles.opcion} onClick={() => onElegir(o)}>
           {o.nombre || `#${o.id}`}
