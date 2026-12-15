@@ -1,7 +1,8 @@
 """`20270142_clientes_crear_permiso` (cargador-clientes S1): the permission `clientes.crear`, create customers from
 Pricing. Owner: "Vendedores y administración" -> seeded for the VENTAS and ADMIN roles (there is no separate
 administración role); it can be granted or removed per role or per user like any other. The downgrade removes it with
-any later grant. Runs in a throwaway Postgres schema next to bare stand-ins of the permission tables."""
+any later grant. It also creates the new, empty claim table `clientes_altas_en_curso` (S11, S12), dropped by the
+downgrade. Runs in a throwaway Postgres schema next to bare stand-ins of the permission and user tables."""
 
 from __future__ import annotations
 
@@ -10,12 +11,14 @@ from pathlib import Path
 
 import pytest
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 
 from tests.services.ml_ads.test_contributions_migration import run_migration, throwaway_schema
 
 REVISION = "20270142_clientes_crear_permiso"
 _PATH = Path(__file__).resolve().parents[2] / "alembic" / "versions" / f"{REVISION}.py"
 _STUBS = [
+    "CREATE TABLE usuarios (id SERIAL PRIMARY KEY)",
     "CREATE TABLE roles (id SERIAL PRIMARY KEY, codigo VARCHAR(50) UNIQUE)",
     "CREATE TABLE permisos (id SERIAL PRIMARY KEY, codigo VARCHAR(100) UNIQUE, nombre TEXT, descripcion TEXT, "
     "categoria TEXT, orden INTEGER, es_critico BOOLEAN, created_at TIMESTAMPTZ)",
@@ -88,3 +91,43 @@ def test_sellers_and_admins_get_it_and_the_downgrade_removes_every_grant() -> No
         with eng.connect() as conn:
             for table in ("permisos", "roles_permisos_base", "usuarios_permisos_override"):
                 assert conn.execute(text(f"SELECT count(*) FROM {table}")).scalar_one() == 0, table
+
+
+@pytest.mark.postgres
+def test_creates_the_claim_table_and_the_downgrade_drops_it() -> None:
+    with throwaway_schema(_build) as eng:
+        with eng.begin() as conn:
+            columnas = dict(
+                conn.execute(
+                    text(
+                        "SELECT column_name, data_type FROM information_schema.columns "
+                        "WHERE table_schema = current_schema() AND table_name = 'clientes_altas_en_curso'"
+                    )
+                ).all()
+            )
+            assert columnas == {
+                "documento": "character varying",
+                "estado": "character varying",
+                "datos": "json",
+                "creado_por_usuario_id": "integer",
+                "creado_el": "timestamp with time zone",
+                "actualizado_el": "timestamp with time zone",
+                "intentos": "integer",
+                "proximo_intento_el": "timestamp with time zone",
+                "ultimo_error": "character varying",
+            }
+            conn.execute(text("INSERT INTO clientes_altas_en_curso (documento, datos) VALUES ('12345678', '{}')"))
+            fila = conn.execute(text("SELECT estado, intentos FROM clientes_altas_en_curso")).one()
+            assert tuple(fila) == ("en_curso", 0)
+        # Primary key on the document.
+        with pytest.raises(IntegrityError), eng.begin() as conn:
+            conn.execute(text("INSERT INTO clientes_altas_en_curso (documento, datos) VALUES ('12345678', '{}')"))
+        # Only the two states.
+        with pytest.raises(IntegrityError), eng.begin() as conn:
+            conn.execute(
+                text("INSERT INTO clientes_altas_en_curso (documento, estado, datos) VALUES ('1', 'listo', '{}')")
+            )
+        run_migration(eng, "upgrade", _PATH)  # idempotent: the table is not created twice
+        run_migration(eng, "downgrade", _PATH)
+        with eng.connect() as conn:
+            assert conn.execute(text("SELECT to_regclass('clientes_altas_en_curso')")).scalar() is None

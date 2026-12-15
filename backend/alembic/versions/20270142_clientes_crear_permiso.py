@@ -1,4 +1,4 @@
-"""permission clientes.crear: create customers from Pricing (GBP first, then Odoo with the same number)
+"""permission clientes.crear and table clientes_altas_en_curso: create customers from Pricing (GBP first, then Odoo)
 
 Revision ID: 20270142_clientes_crear_permiso
 Revises: 20270141_odoo_clientes
@@ -6,8 +6,11 @@ Create Date: 2026-12-15
 
 Cargador de clientes S1: sellers and administración create customers. Seeded for the VENTAS and ADMIN roles (there is
 no separate administración role); an admin grants or removes it per role or per user like any other permission.
-SUPERADMIN passes every check implicitly. Seed only: no existing data changes. The downgrade removes the permission
-with any grant made later.
+SUPERADMIN passes every check implicitly. The downgrade removes the permission with any grant made later.
+
+It also creates the NEW, empty table `clientes_altas_en_curso` (S11, S12): one row per document while a create is in
+progress, or while GBP's lost answer is being confirmed by the `odoo.clientes` worker. No existing data changes. The
+downgrade drops the table.
 """
 
 from typing import Sequence, Union
@@ -48,14 +51,36 @@ _DELETES = [
 ]
 
 
+TABLA = "clientes_altas_en_curso"
+
+
 def upgrade() -> None:
     conn = op.get_bind()
+    if not sa.inspect(conn).has_table(TABLA):
+        op.create_table(
+            TABLA,
+            sa.Column("documento", sa.String(20), primary_key=True),
+            sa.Column("estado", sa.String(10), nullable=False, server_default="en_curso"),
+            sa.Column("datos", sa.JSON(), nullable=False),
+            sa.Column(
+                "creado_por_usuario_id", sa.Integer(), sa.ForeignKey("usuarios.id", ondelete="SET NULL"), nullable=True
+            ),
+            sa.Column("creado_el", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
+            sa.Column("actualizado_el", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
+            sa.Column("intentos", sa.Integer(), nullable=False, server_default="0"),
+            sa.Column("proximo_intento_el", sa.DateTime(timezone=True), nullable=True),
+            sa.Column("ultimo_error", sa.String(300), nullable=True),
+            sa.CheckConstraint("estado IN ('en_curso', 'incierto')", name="ck_clientes_altas_en_curso_estado"),
+        )
+        op.create_index("ix_clientes_altas_en_curso_proximo_intento_el", TABLA, ["proximo_intento_el"])
     conn.execute(_INSERT_PERMISO, PERMISO)
     for rol in ROLES:
         conn.execute(_INSERT_ROL_PERMISO, {"rol": rol, "codigo": PERMISO["codigo"]})
 
 
 def downgrade() -> None:
+    op.drop_index("ix_clientes_altas_en_curso_proximo_intento_el", table_name=TABLA)
+    op.drop_table(TABLA)
     conn = op.get_bind()
     for statement in _DELETES:
         conn.execute(sa.text(statement), {"codigo": PERMISO["codigo"]})

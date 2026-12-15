@@ -6,13 +6,20 @@ made. Every customer here is invented."""
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
-from typing import Any
+from datetime import UTC, datetime, timedelta
+from typing import Any, Callable, Optional
 
 import pytest
 
 from app.core.config import settings
-from app.models.odoo_cliente import ODOO_CREADO, ODOO_PENDIENTE, OdooCliente
+from app.models.odoo_cliente import (
+    ALTA_EN_CURSO,
+    ALTA_INCIERTA,
+    ODOO_CREADO,
+    ODOO_PENDIENTE,
+    AltaClienteEnCurso,
+    OdooCliente,
+)
 from app.models.tb_customer import TBCustomer
 from app.models.tb_fiscal_class import TBFiscalClass
 from app.models.tb_state import TBState
@@ -57,9 +64,13 @@ class FakeGbp:
     def __init__(self) -> None:
         self.altas: list[Any] = []
         self.resultado: int | Exception = NUEVO
+        # Runs inside the GBP call, to look at the session while GBP is awaited (S12).
+        self.al_llamar: Optional[Callable[[], None]] = None
 
     async def __call__(self, alta) -> int:
         self.altas.append(alta)
+        if self.al_llamar is not None:
+            self.al_llamar()
         if isinstance(self.resultado, Exception):
             raise self.resultado
         return self.resultado
@@ -129,8 +140,23 @@ def _envio(**cambios) -> dict:
 
 
 def _nada_escrito(db) -> None:
+    """No customer, no mirror, and no claim left on the document."""
     assert db.query(OdooCliente).count() == 0
     assert db.query(TBCustomer).filter(TBCustomer.cust_id == NUEVO).first() is None
+    assert db.query(AltaClienteEnCurso).count() == 0
+
+
+def _reclamo(db, estado: str = ALTA_EN_CURSO, hace: timedelta = timedelta(0)) -> AltaClienteEnCurso:
+    """A claim of the document of `_cuerpo()`, as another request (or a crashed one) left it."""
+    momento = datetime.now(UTC) - hace
+    fila = AltaClienteEnCurso(documento="12345678", estado=estado, datos={}, creado_el=momento, actualizado_el=momento)
+    db.add(fila)
+    db.commit()
+    return fila
+
+
+def _utc(valor: datetime) -> datetime:
+    return valor if valor.tzinfo else valor.replace(tzinfo=UTC)
 
 
 # --- permission and routing --------------------------------------------------------------------------------------
@@ -339,6 +365,7 @@ class TestAntesDeGbp:
         }
         assert gbp.altas == [] and odoo.llamadas == []
         assert db.query(OdooCliente).count() == 1
+        assert db.query(AltaClienteEnCurso).count() == 0
 
     def test_409_when_the_document_is_in_tb_customer_and_gbp_is_not_called(
         self, client, db, auth_headers, con_permiso, catalogos, habilitada, gbp, odoo
@@ -353,6 +380,7 @@ class TestAntesDeGbp:
         assert r.json()["existentes"] == [{"cust_id": 31, "nombre": "EN GBP", "documento": "12345678"}]
         assert gbp.altas == [] and odoo.llamadas == []
         assert db.query(OdooCliente).count() == 0
+        assert db.query(AltaClienteEnCurso).count() == 0
 
     def test_503_when_the_gbp_write_is_off_and_gbp_is_not_called(
         self, client, db, auth_headers, con_permiso, catalogos, gbp, odoo, monkeypatch
@@ -408,6 +436,7 @@ class TestIncierta:
         desde = datetime.strptime(params["lastUpdate"], "%Y-%m-%d %H:%M:%S")
         assert 14 * 60 <= (datetime.now() - desde).total_seconds() <= 16 * 60
         assert db.get(OdooCliente, NUEVO).odoo_partner_id == 800
+        assert db.query(AltaClienteEnCurso).count() == 0
 
     @pytest.mark.parametrize(
         "filas",
@@ -418,25 +447,157 @@ class TestIncierta:
                 {"comp_id": 1, "cust_id": NUEVO, "cust_taxNumber": "12345678"},
                 {"comp_id": 1, "cust_id": NUEVO + 1, "cust_taxNumber": "12.345.678"},
             ],
+            # The one match is a number Pricing already holds: another customer, never this one.
+            [{"comp_id": 1, "cust_id": 30, "cust_taxNumber": "12345678"}],
             RuntimeError("gbp-parser caído"),
         ],
-        ids=["none", "no-changes", "several", "failure"],
+        ids=["none", "no-changes", "several", "held", "failure"],
     )
-    def test_503_and_nothing_written_when_the_reconcile_is_not_exactly_one(
-        self, client, db, auth_headers, con_permiso, catalogos, habilitada, gbp, odoo, erp, filas
+    def test_503_and_the_document_stays_claimed_as_incierto_when_the_check_is_not_exactly_one_new(
+        self, client, db, auth_headers, con_permiso, catalogos, habilitada, gbp, odoo, erp, filas, active_user
     ) -> None:
+        """S11: an unconfirmed outcome is persisted, never forgotten: the worker confirms it with a live GBP read."""
+        db.add(OdooCliente.desde_gbp(30, origen="backfill", nombre="Otro", documento_tipo="DNI", documento="1"))
+        db.commit()
         gbp.resultado = GbpAltaIncierta("timeout")
         erp.filas = filas
+        antes = datetime.now(UTC)
 
         r = client.post(URL, json=_cuerpo(), headers=auth_headers)
 
         assert r.status_code == 503, r.text
         assert r.json() == {
             "codigo": "gbp_incierto",
-            "detail": "No se pudo confirmar el alta en GBP. Esperá unos minutos y buscá el documento antes de reintentar.",
+            "detail": "No se pudo confirmar el alta en GBP. Se va a verificar automáticamente: no la repitas. "
+            "Buscá el documento en unos minutos.",
         }
+        assert len(erp.llamadas) == 1
         assert odoo.llamadas == []
-        _nada_escrito(db)
+        assert db.query(OdooCliente).count() == 1  # only the pre-existing one
+        assert db.query(TBCustomer).filter(TBCustomer.cust_id == NUEVO).first() is None
+        reclamo = db.query(AltaClienteEnCurso).one()
+        assert (reclamo.documento, reclamo.estado, reclamo.creado_por_usuario_id) == (
+            "12345678",
+            ALTA_INCIERTA,
+            active_user.id,
+        )
+        assert reclamo.ultimo_error == "GbpAltaIncierta"
+        assert _utc(reclamo.proximo_intento_el) > antes
+        assert reclamo.datos["nombre"] == "Cliente Inventado"
+        assert (reclamo.datos["documento_tipo"], reclamo.datos["documento"]) == ("DNI", "12345678")
+        assert (reclamo.datos["condicion_fiscal_id"], reclamo.datos["condicion_fiscal"]) == (2, "Consumidor Final")
+        assert (reclamo.datos["email"], reclamo.datos["telefono"]) == ("cliente@example.com", "11 0000-0000")
+
+    def test_a_retry_after_an_unconfirmed_outcome_is_refused_without_calling_gbp(
+        self, client, db, auth_headers, con_permiso, catalogos, habilitada, gbp, odoo, erp
+    ) -> None:
+        """S11, the verifier's scenario: the local copy does not show the customer yet, so only the claim stops a
+        second GBP customer."""
+        gbp.resultado = GbpAltaIncierta("timeout")
+        assert client.post(URL, json=_cuerpo(), headers=auth_headers).status_code == 503
+        gbp.resultado = NUEVO
+
+        r = client.post(URL, json=_cuerpo(nombre="Otro Intento"), headers=auth_headers)
+
+        assert r.status_code == 409, r.text
+        assert r.json() == {
+            "codigo": "alta_por_confirmar",
+            "detail": "Se está confirmando en GBP un alta anterior de este documento. Probá de nuevo en unos minutos.",
+        }
+        assert len(gbp.altas) == 1 and len(erp.llamadas) == 1
+        assert odoo.llamadas == []
+        assert db.query(OdooCliente).count() == 0
+        assert db.query(AltaClienteEnCurso).one().estado == ALTA_INCIERTA
+
+
+# --- the per-document claim (S11, S12) ---------------------------------------------------------------------------
+
+
+class TestReclamo:
+    def test_a_create_in_progress_answers_409_alta_en_curso_and_gbp_is_not_called(
+        self, client, db, auth_headers, con_permiso, catalogos, habilitada, gbp, odoo, erp
+    ) -> None:
+        _reclamo(db, hace=timedelta(minutes=2))
+
+        r = client.post(URL, json=_cuerpo(), headers=auth_headers)
+
+        assert r.status_code == 409, r.text
+        assert r.json() == {"codigo": "alta_en_curso", "detail": "Otro usuario está dando de alta este documento"}
+        assert gbp.altas == [] and erp.llamadas == [] and odoo.llamadas == []
+        assert db.query(AltaClienteEnCurso).one().estado == ALTA_EN_CURSO
+        assert db.query(OdooCliente).count() == 0
+
+    def test_a_stale_create_in_progress_becomes_incierto_and_answers_409_alta_por_confirmar(
+        self, client, db, auth_headers, con_permiso, catalogos, habilitada, gbp, odoo, erp
+    ) -> None:
+        """A request that died mid-create may have created the customer in GBP: never assume it did not."""
+        _reclamo(db, hace=timedelta(minutes=11))
+
+        r = client.post(URL, json=_cuerpo(), headers=auth_headers)
+
+        assert r.status_code == 409, r.text
+        assert r.json()["codigo"] == "alta_por_confirmar"
+        assert gbp.altas == [] and erp.llamadas == [] and odoo.llamadas == []
+        db.expire_all()
+        reclamo = db.query(AltaClienteEnCurso).one()
+        assert reclamo.estado == ALTA_INCIERTA
+        assert _utc(reclamo.proximo_intento_el) <= datetime.now(UTC)
+        assert db.query(OdooCliente).count() == 0
+
+    def test_an_incierto_claim_answers_409_alta_por_confirmar(
+        self, client, db, auth_headers, con_permiso, catalogos, habilitada, gbp, odoo, erp
+    ) -> None:
+        _reclamo(db, estado=ALTA_INCIERTA)
+
+        r = client.post(URL, json=_cuerpo(), headers=auth_headers)
+
+        assert r.status_code == 409, r.text
+        assert r.json()["codigo"] == "alta_por_confirmar"
+        assert gbp.altas == [] and erp.llamadas == []
+
+    def test_no_transaction_is_open_while_gbp_is_awaited(
+        self, client, db, auth_headers, con_permiso, catalogos, habilitada, gbp, odoo
+    ) -> None:
+        """S12: the document is held by its committed claim row, not by a lock pinning a pooled connection."""
+        visto: dict[str, Any] = {}
+
+        def mirar() -> None:
+            visto["transaccion"] = db.in_transaction()
+            visto["reclamo"] = db.query(AltaClienteEnCurso.estado).scalar()
+            db.rollback()  # the look itself must not leave a transaction behind
+
+        gbp.al_llamar = mirar
+
+        r = client.post(URL, json=_cuerpo(), headers=auth_headers)
+
+        assert r.status_code == 201, r.text
+        assert visto == {"transaccion": False, "reclamo": ALTA_EN_CURSO}
+        assert db.query(AltaClienteEnCurso).count() == 0
+
+    def test_the_claim_goes_in_the_same_commit_as_the_customer(
+        self, client, db, auth_headers, con_permiso, catalogos, habilitada, gbp, odoo, monkeypatch
+    ) -> None:
+        """When the customer cannot be saved after GBP made it, the claim is not released either: it is left
+        `incierto`, so the worker finds the customer in GBP and saves it."""
+        from sqlalchemy.exc import OperationalError
+
+        from app.core.database import release_connection
+
+        def guardar_falla(sesion) -> None:
+            if gbp.altas:
+                raise OperationalError("COMMIT", {}, Exception("conexión perdida"))
+            release_connection(sesion)
+
+        monkeypatch.setattr(clientes_alta, "release_connection", guardar_falla)
+
+        r = client.post(URL, json=_cuerpo(), headers=auth_headers)
+
+        assert r.status_code == 500, r.text
+        assert r.json()["codigo"] == "registro_local_fallido"
+        assert odoo.llamadas == []
+        assert db.query(OdooCliente).count() == 0
+        assert db.query(TBCustomer).filter(TBCustomer.cust_id == NUEVO).first() is None
+        assert db.query(AltaClienteEnCurso).one().estado == ALTA_INCIERTA
 
 
 # --- the happy path and Odoo -------------------------------------------------------------------------------------
@@ -498,6 +659,8 @@ class TestAlta:
         )
         assert (espejo.cust_email, espejo.cust_cellphone) == ("cliente@example.com", "11 0000-0000")
         assert espejo.cust_cd is not None and espejo.cust_gbpcomunityid is None
+
+        assert db.query(AltaClienteEnCurso).count() == 0
 
         assert odoo.metodos() == ["res.partner.search", "res.partner.create"]
         assert odoo.llamadas[0][3] == [[("pricing_cust_id", "=", NUEVO)]]

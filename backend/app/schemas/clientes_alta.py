@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Optional
+from typing import Literal, Optional
 
 from pydantic import BaseModel
 
@@ -57,4 +57,4 @@ class AltaClienteOut(BaseModel):
     cust_id: int
     nombre: str
     documento: str
-    odoo_estado: str
+    odoo_estado: Literal["creado", "pendiente"]

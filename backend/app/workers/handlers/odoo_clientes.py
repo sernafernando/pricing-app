@@ -1,33 +1,56 @@
-"""`odoo.clientes`: the pending-to-Odoo retry of customers created from Pricing (cargador-clientes S7).
+"""`odoo.clientes`: the pending-to-Odoo retry of customers created from Pricing (cargador-clientes S7), and the
+confirmation of creates whose GBP answer was lost (S11).
 
+First phase, GBP (S11): a create whose GBP outcome is unknown leaves its document claimed as `incierto` in
+`clientes_altas_en_curso` (so is an `en_curso` claim older than `CLAIM_VENCIDO`: its request died). Each due claim is
+taken for this run by a conditional bump of `proximo_intento_el` (committed), then checked by a LIVE GBP read of the
+document (`services/clientes_alta._reconciliar_gbp`) with no transaction open, then settled in a short transaction:
+- exactly one match Pricing does not hold: the customer is saved as the create would have (`agregar_cliente`, origin
+  `alta`, its creator), the claim deleted in the same commit, and its Odoo partner made by the phase below;
+- no match `PLAZO_AUSENCIA` after the claim: GBP did not create it; the claim is deleted and the document is free;
+- no match yet, or the read failed: retried with the Odoo backoff (only the error type is kept);
+- several matches, or one Pricing already holds: kept `incierto` and no longer retried; the
+  `usuarios.gestionar_odoo` holders get ONE bell notice (cust_ids and document type only) to check it by hand.
+
+Second phase, Odoo:
 A customer is created in GBP first; when its Odoo partner could not be made right then, its `odoo_clientes` row stays
 `pendiente`. This handler drains those rows (LISTEN `odoo_clientes`, plus a one-minute safety poll): one transaction
 per row, the row locked (`SKIP LOCKED` on Postgres) through the idempotent partner call
 (`services/odoo/clientes.asegurar_partner`), so a retry links a partner that already exists instead of making a
-second one. GBP is never called here.
+second one. GBP is only read here, never written.
 
 A failure records only the error's type and Odoo operation and backs off like the Odoo user sync (2^attempts minutes,
 at most 6 h). The `MAX_INTENTOS`-th failure warns the `usuarios.gestionar_odoo` holders once (bell) and the row stops.
-Nothing runs while Odoo or the system operator (`ODOO_SISTEMA_UID` / `ODOO_SISTEMA_KEY`) is not configured.
+The Odoo phase does not run while Odoo or the system operator (`ODOO_SISTEMA_UID` / `ODOO_SISTEMA_KEY`) is not
+configured; the GBP phase still does.
 """
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import datetime, time, timedelta, timezone
+from typing import Optional
+
 from app.core.database import get_background_db
 from app.models.notificacion import SeveridadNotificacion
-from app.models.odoo_cliente import ODOO_PENDIENTE, OdooCliente
+from app.models.odoo_cliente import ALTA_INCIERTA, ODOO_PENDIENTE, AltaClienteEnCurso, OdooCliente
+from app.services import clientes_alta as servicio_alta
 from app.services.notificacion_service import crear_notificaciones_para_permisos
 from app.services.odoo import clientes as partner
 from app.services.odoo.credenciales import PERMISO_GESTIONAR
 from app.workers.context import JobResult, WorkerContext
-from app.workers.handlers.odoo_sync import LOTE, MAX_INTENTOS, _descripcion_error
+from app.workers.handlers.odoo_sync import LOTE, MAX_INTENTOS, _descripcion_error, backoff
 
 logger = logging.getLogger(__name__)
 
 HANDLER_NAME = "odoo.clientes"
 TIPO_AVISO = "odoo.cliente_error"
+TIPO_AVISO_ALTA = "clientes.alta_por_revisar"
+# How long a claim taken by one run is hidden from another run while its GBP read is in flight.
+TOMA = timedelta(minutes=5)
+
+CONFIRMADA, AUSENTE, PENDIENTE, A_REVISAR = "confirmadas", "ausentes", "pendientes", "a_revisar"
 
 
 def _postgres(db) -> bool:
@@ -91,8 +114,125 @@ def _cobrar(cust_id: int, exc: Exception) -> None:
             )
 
 
+# --- GBP phase: creates whose GBP answer was lost (S11) ------------------------------------------------------------
+
+
+def _altas_debidas(ahora: datetime) -> list[str]:
+    """Turn the stale `en_curso` claims into `incierto`, and list the documents of the due ones, oldest due first."""
+    with get_background_db() as db:
+        servicio_alta.vencer_reclamos(db, ahora)
+        query = (
+            db.query(AltaClienteEnCurso.documento)
+            .filter(AltaClienteEnCurso.estado == ALTA_INCIERTA, AltaClienteEnCurso.proximo_intento_el <= ahora)
+            .order_by(AltaClienteEnCurso.proximo_intento_el)
+            .limit(LOTE)
+        )
+        return [documento for (documento,) in query.all()]
+
+
+def _tomar_alta(documento: str, ahora: datetime) -> Optional[datetime]:
+    """Take the claim for this run (conditional bump, committed); its creation time, or None when another run took it
+    or it was settled meanwhile."""
+    with get_background_db() as db:
+        tomadas = (
+            db.query(AltaClienteEnCurso)
+            .filter(
+                AltaClienteEnCurso.documento == documento,
+                AltaClienteEnCurso.estado == ALTA_INCIERTA,
+                AltaClienteEnCurso.proximo_intento_el <= ahora,
+            )
+            .update({AltaClienteEnCurso.proximo_intento_el: ahora + TOMA}, synchronize_session=False)
+        )
+        if not tomadas:
+            return None
+        return db.query(AltaClienteEnCurso.creado_el).filter(AltaClienteEnCurso.documento == documento).scalar()
+
+
+def _leer_gbp(documento: str, creado_el: datetime) -> set[int] | Exception:
+    """The live GBP read, with no transaction open; the exception when it failed."""
+    try:
+        return asyncio.run(servicio_alta._reconciliar_gbp(documento, creado_el))
+    except Exception as exc:  # noqa: BLE001 - a failed read is retried later, never stops the queue
+        return exc
+
+
+def _reintentar(reclamo: AltaClienteEnCurso, ahora: datetime, error: Optional[str]) -> str:
+    reclamo.intentos = int(reclamo.intentos or 0) + 1
+    reclamo.proximo_intento_el = ahora + backoff(reclamo.intentos)
+    reclamo.ultimo_error = error
+    return PENDIENTE
+
+
+def _aplicar_alta(documento: str, encontrados: set[int] | Exception, ahora: datetime) -> Optional[str]:
+    """Settle a claim from its GBP read, in one short transaction (module docstring); None when it was settled
+    meanwhile."""
+    with get_background_db() as db:
+        reclamo = db.get(AltaClienteEnCurso, documento)
+        if reclamo is None or reclamo.estado != ALTA_INCIERTA:
+            return None
+        if isinstance(encontrados, Exception):
+            return _reintentar(reclamo, ahora, _descripcion_error(encontrados))
+        nuevos = servicio_alta.nuevos_en_pricing(db, encontrados)
+        if len(encontrados) == 1 and nuevos:
+            cust_id = nuevos.pop()
+            alta = servicio_alta.AltaValida(**reclamo.datos)
+            servicio_alta.agregar_cliente(db, alta, cust_id, reclamo.creado_por_usuario_id, ahora)
+            partner.notificar(db)
+            logger.info(
+                "%s: lost GBP create confirmed as cust_id %s (type %s)", HANDLER_NAME, cust_id, alta.documento_tipo
+            )
+            return CONFIRMADA
+        if not encontrados:
+            if ahora - servicio_alta.como_utc(reclamo.creado_el) >= servicio_alta.PLAZO_AUSENCIA:
+                db.delete(reclamo)
+                logger.info("%s: lost GBP create confirmed absent, document released", HANDLER_NAME)
+                return AUSENTE
+            return _reintentar(reclamo, ahora, None)
+        reclamo.proximo_intento_el = None
+        reclamo.ultimo_error = "RevisionManual"
+        tipo = (reclamo.datos or {}).get("documento_tipo") or "documento"
+        numeros = ", ".join(str(c) for c in sorted(encontrados))
+        crear_notificaciones_para_permisos(
+            db,
+            permisos_requeridos=[PERMISO_GESTIONAR],
+            tipo=TIPO_AVISO_ALTA,
+            mensaje=(
+                f"No se pudo confirmar solo un alta de cliente ({tipo}) cuya respuesta de GBP se perdió: hay que "
+                f"revisarla a mano. Clientes de GBP con ese documento: {numeros}. Hasta resolverla, ese documento "
+                "no se puede volver a dar de alta."
+            ),
+            severidad=SeveridadNotificacion.WARNING,
+        )
+        logger.warning("%s: lost GBP create needs a manual check (%s matches)", HANDLER_NAME, len(encontrados))
+        return A_REVISAR
+
+
+def _confirmar_altas(ctx: WorkerContext) -> dict[str, int]:
+    """The GBP phase; the count per outcome, empty when no claim was due."""
+    conteo = {CONFIRMADA: 0, AUSENTE: 0, PENDIENTE: 0, A_REVISAR: 0}
+    procesadas = 0
+    for documento in _altas_debidas(datetime.now(timezone.utc)):
+        if datetime.now(timezone.utc) >= ctx.deadline or ctx.stop_requested():
+            break
+        creado_el = _tomar_alta(documento, datetime.now(timezone.utc))
+        if creado_el is None:
+            continue
+        encontrados = _leer_gbp(documento, creado_el)
+        try:
+            resultado = _aplicar_alta(documento, encontrados, datetime.now(timezone.utc))
+        except Exception as exc:  # noqa: BLE001 - one claim's failure never stops the queue; retried after TOMA
+            logger.warning("%s: lost GBP create not settled: %s", HANDLER_NAME, _descripcion_error(exc))
+            resultado = PENDIENTE
+        if resultado is not None:
+            conteo[resultado] += 1
+            procesadas += 1
+    if procesadas:
+        logger.info("%s: lost GBP creates %s", HANDLER_NAME, conteo)
+    return conteo if procesadas else {}
+
+
 class OdooClientesHandler:
-    """`JobHandler` that drains the pending-to-Odoo customers."""
+    """`JobHandler` that confirms the lost GBP creates, then drains the pending-to-Odoo customers."""
 
     name = HANDLER_NAME
     channels: tuple[str, ...] = (partner.CANAL,)
@@ -100,8 +240,15 @@ class OdooClientesHandler:
     run_at_local: time | None = None
 
     def run(self, ctx: WorkerContext) -> JobResult:
+        gbp = _confirmar_altas(ctx)
+        detalle = self._drenar_odoo(ctx)
+        if gbp:
+            detalle["gbp"] = gbp
+        return JobResult(success=True, detail=detalle)
+
+    def _drenar_odoo(self, ctx: WorkerContext) -> dict:
         if not partner.configurado():
-            return JobResult(success=True, detail={"skipped": "not configured"})
+            return {"skipped": "not configured"}
         hechos = fallidos = 0
         vistos: set[int] = set()
         while datetime.now(timezone.utc) < ctx.deadline and not ctx.stop_requested():
@@ -121,7 +268,7 @@ class OdooClientesHandler:
                     hechos += 1
         if hechos or fallidos:
             logger.info("%s: created=%s failed=%s", HANDLER_NAME, hechos, fallidos)
-        return JobResult(success=True, detail={"created": hechos, "failed": fallidos})
+        return {"created": hechos, "failed": fallidos}
 
 
 handler = OdooClientesHandler()

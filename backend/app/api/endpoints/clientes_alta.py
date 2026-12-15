@@ -51,9 +51,11 @@ async def crear(
     user: Usuario = Depends(require_permiso(PERMISO)),
     db: Session = Depends(get_async_db),
 ) -> dict:
-    """Create the customer in GBP, then in Odoo with the same number. 400 invalid, 409 existing document or a create
-    of it in progress, 502 GBP refused, 503 GBP write off or outcome unknown. `odoo_estado` is `pendiente` when Odoo
-    failed: the worker retries it."""
+    """Create the customer in GBP, then in Odoo with the same number. 400 invalid; 409 `documento_existente`, a create
+    of it in progress (`alta_en_curso`) or an earlier create of it still being confirmed in GBP
+    (`alta_por_confirmar`); 502 GBP refused; 503 GBP write off, or outcome unknown (`gbp_incierto`: the
+    `odoo.clientes` worker confirms it by a live GBP read, and the document stays blocked meanwhile). `odoo_estado` is
+    `pendiente` when Odoo failed: the worker retries it."""
     try:
         return await servicio.crear(db, datos, user.id)
     except servicio.AltaError as error:
