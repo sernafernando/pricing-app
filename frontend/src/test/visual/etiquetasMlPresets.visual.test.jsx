@@ -92,6 +92,14 @@ describe.each(['light', 'dark'])('Etiquetas ML presets (%s)', (theme) => {
     expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(1440);
 
     await screen.getByRole('button', { name: 'Imprimir envío 40000000001' }).click();
+    // "¿Para cuándo?" before every print (etiquetas-fecha-lote S2), Hoy preselected.
+    await expect.element(screen.getByText('¿Para cuándo?')).toBeVisible();
+    await expect.element(screen.getByRole('radio', { name: 'Hoy' })).toBeChecked();
+    await screen.getByRole('radio', { name: 'Elegir fecha' }).click();
+    await expect.element(screen.getByLabelText('Fecha de envío')).toBeVisible();
+    if (SHOTS_DIR) await page.screenshot({ path: `${SHOTS_DIR}/etiquetas-ml-para-cuando-${theme}.png` });
+    await screen.getByRole('radio', { name: 'Hoy' }).click();
+    await screen.getByRole('button', { name: 'Imprimir', exact: true }).click();
     await expect.element(screen.getByText(/Aceptá el aviso de Zebra Browser Print/)).toBeVisible();
     await expect.element(screen.getByRole('button', { name: 'Reintentar' })).toBeVisible();
     await expect.element(screen.getByRole('button', { name: 'Descargar .zpl' })).toBeVisible();
