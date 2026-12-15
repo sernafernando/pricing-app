@@ -572,7 +572,6 @@ def _leidos(session_factory: SessionFactory, conexion: ConexionImap, buzon_id: i
                 MailMensaje.buzon_id == buzon_id,
                 MailMensaje.carpeta == carpeta,
                 MailMensaje.uidvalidity != uidvalidity,
-                MailMensaje.uidvalidity != UIDVALIDITY_LOCAL,  # moved back to INBOX, waiting for its new UID
                 MailMensaje.leido.is_(False),
                 MailMensaje.leido_pendiente.is_(False),
             )

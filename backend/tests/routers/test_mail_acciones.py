@@ -158,6 +158,40 @@ def avisos(monkeypatch) -> list:
     return hechos
 
 
+def _sincronizar_inbox(db, inbox: dict) -> None:
+    """One real `mail.sync` pass over a fake server whose INBOX (UIDVALIDITY 7) holds `inbox` ({uid: raw})."""
+    from contextlib import nullcontext
+
+    class Imap:
+        def uidvalidity(self, carpeta):
+            return 7
+
+        def uids(self, carpeta, desde=1, hasta=None):
+            return sorted(
+                u for u in (inbox if carpeta == "INBOX" else {}) if u >= desde and (hasta is None or u <= hasta)
+            )
+
+        def traer(self, carpeta, uids):
+            return [(u, inbox[u]) for u in uids if carpeta == "INBOX"]
+
+        def carpeta_enviados(self):
+            return "INBOX.Sent"
+
+        def vistos(self, carpeta, uids):
+            return {}
+
+        def marcar_vistos(self, carpeta, uids):
+            pass
+
+        def desmarcar_vistos(self, carpeta, uids):
+            pass
+
+        def cerrar(self):
+            pass
+
+    acciones.sync.sincronizar(lambda: nullcontext(db), conectar=lambda *a: Imap())
+
+
 def _post(client, auth_headers, accion, cuerpo):
     return client.post(f"{BASE}/{accion}", json=cuerpo, headers=auth_headers)
 
@@ -269,6 +303,7 @@ class TestBorrar:
     def test_the_log_is_written_before_the_server_moves_and_survives_a_db_failure_after(
         self, client, db, auth_headers, escribir, buzon, servidor, avisos, monkeypatch
     ):
+        claves_vigentes = settings.MAIL_CREDENTIALS_KEYS
         """Verify #2727 (b): the log row exists, pending, before the server acts; if the DB fails after the move, it
         stays pending (the next sync pass reconciles it) instead of being lost."""
         uno = _mail(db, buzon, 1)
@@ -288,6 +323,17 @@ class TestBorrar:
         assert r.json()["ok"] == [] and "próximo repaso" in r.json()["fallidos"][0]["error"]
         db.expire_all()
         assert [(b.uid, b.estado) for b in db.query(MailBorrado)] == [(1, "pendiente")]
+        assert db.query(MailMensaje).count() == 1  # the local row is still there: nothing lost
+
+        # The next sync pass, once the request is surely over, finds uid 1 gone from INBOX and settles both.
+        monkeypatch.undo()
+        monkeypatch.setattr(settings, "MAIL_CREDENTIALS_KEYS", claves_vigentes)
+        db.query(MailBorrado).update({MailBorrado.borrado_at: datetime(2026, 12, 1, tzinfo=UTC)})
+        db.commit()
+        _sincronizar_inbox(db, {})
+        db.expire_all()
+        assert [(b.uid, b.estado) for b in db.query(MailBorrado)] == [(1, "confirmado")]
+        assert db.query(MailMensaje).count() == 0
 
     def test_a_confirmed_delete_leaves_the_log_confirmed(
         self, client, db, auth_headers, escribir, buzon, servidor, avisos
@@ -369,55 +415,6 @@ class TestMover:
         assert servidor.movidos == [("INBOX", [1], "INBOX.Archive")]
         assert db.query(MailMensaje).count() == 0 and db.query(MailBorrado).count() == 0
 
-    def test_moving_back_to_inbox_keeps_the_row_until_the_sync_takes_it_over(
-        self, client, db, auth_headers, escribir, buzon, servidor, avisos
-    ):
-        """Verify #2727: out of Spam is a core need. The row stays (its link and read state too) under no server
-        number; the sync finds the mail in INBOX under its new UID and takes the row over by Message-ID."""
-        en_spam = _mail(db, buzon, 4, carpeta="INBOX.spam", leido=True)
-        r = _post(client, auth_headers, "mover", {"ids": [en_spam.id], "carpeta": "INBOX"})
-        assert r.json() == {"ok": [en_spam.id], "fallidos": []}
-        assert servidor.movidos == [("INBOX.spam", [4], "INBOX")]
-        (fila,) = db.query(MailMensaje).all()
-        assert (fila.id, fila.carpeta, fila.uidvalidity) == (en_spam.id, "INBOX", UIDVALIDITY_LOCAL)
-        crudo = (
-            "From: Cliente Ejemplo <cliente@example.org>\r\nTo: ventas@example.com\r\nSubject: Asunto 4\r\n"
-            "Date: Mon, 14 Dec 2026 10:04:00 -0300\r\nMessage-ID: <m4@example.org>\r\n"
-            "Content-Type: text/plain; charset=utf-8\r\n\r\nHola\r\n"
-        ).encode()
-
-        class Imap:
-            def uidvalidity(self, carpeta):
-                return 7
-
-            def uids(self, carpeta, desde=1, hasta=None):
-                return [u for u in ([50] if carpeta == "INBOX" else []) if u >= desde]
-
-            def traer(self, carpeta, uids):
-                return [(50, crudo)] if carpeta == "INBOX" and 50 in uids else []
-
-            def carpeta_enviados(self):
-                return "INBOX.Sent"
-
-            def vistos(self, carpeta, uids):
-                return {50: True} if 50 in uids else {}
-
-            def marcar_vistos(self, carpeta, uids):
-                pass
-
-            def desmarcar_vistos(self, carpeta, uids):
-                pass
-
-            def cerrar(self):
-                pass
-
-        from contextlib import nullcontext
-
-        acciones.sync.sincronizar(lambda: nullcontext(db), conectar=lambda *a: Imap())
-        db.expire_all()
-        (fila,) = db.query(MailMensaje).all()
-        assert (fila.id, fila.carpeta, fila.uidvalidity, fila.uid, fila.leido) == (en_spam.id, "INBOX", 7, 50, True)
-
     def test_a_folder_the_server_does_not_have_is_refused(
         self, client, db, auth_headers, escribir, buzon, servidor, avisos
     ):
@@ -435,7 +432,10 @@ class TestMover:
         [
             ("INBOX.Trash", "usá Borrar"),  # Delete is the way to the Trash: it keeps the log
             ("INBOX.Sent", "Pricing ya muestra"),  # the sync would read a received mail back as sent
-            ("INBOX", "Ya está en INBOX"),  # a mail of INBOX itself: nothing to move
+            (
+                "INBOX",
+                "Pricing ya muestra",
+            ),  # re-verify #2727: Pricing only holds INBOX and Sent, nothing to bring back
         ],
     )
     def test_trash_and_the_folders_pricing_follows_are_not_destinations(
@@ -450,7 +450,7 @@ class TestMover:
         r = client.get(f"/api/mail/buzones/{buzon.id}/carpetas", headers=auth_headers)
         assert r.status_code == 200, r.text
         assert r.json() == [
-            {"nombre": "INBOX", "papelera": False, "destino": True},  # out of Spam (verify #2727)
+            {"nombre": "INBOX", "papelera": False, "destino": False},
             {"nombre": "INBOX.Sent", "papelera": False, "destino": False},
             {"nombre": "INBOX.Trash", "papelera": True, "destino": False},
             {"nombre": "INBOX.Archive", "papelera": False, "destino": True},

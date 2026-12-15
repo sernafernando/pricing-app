@@ -563,23 +563,3 @@ class TestBorradosPendientes:
         db.expire_all()
         assert {b.uid: b.estado for b in db.query(MailBorrado)} == {1: "confirmado", 3: "pendiente"}
         assert sorted(m.uid for m in db.query(MailMensaje)) == [2, 3]
-
-    def test_a_row_moved_back_to_inbox_waiting_for_its_new_uid_is_not_marked_read(self, db, buzon):
-        falso = ImapFalso({"INBOX": (7, {1: crudo(1, "Uno")}), "INBOX.Sent": (9, {})})  # a pass with mail to mirror
-        db.add(
-            MailMensaje(
-                buzon_id=buzon.id,
-                carpeta="INBOX",
-                uidvalidity=sync.UIDVALIDITY_LOCAL,
-                uid=-5,
-                message_id="<m5@example.org>",
-                entrante=True,
-                para=[],
-                cc=[],
-                leido=False,
-            )  # fmt: skip
-        )
-        db.commit()
-        _correr(db, falso)
-        db.expire_all()
-        assert db.query(MailMensaje).filter_by(uid=-5).one().leido is False

@@ -92,10 +92,8 @@ def _seguidas(carpetas: list[tuple[str, list[str]]], enviados: Optional[str]) ->
 
 
 def _destinos(carpetas: list[tuple[str, list[str]]], enviados: Optional[str]) -> set[str]:
-    """Where mail can be moved: every server folder but the Trash (Delete goes there, logged) and the Sent folder.
-    INBOX is one (out of Spam, verify #2727): the sync takes the mail back under its new UID."""
-    nombres = {n for n, _ in carpetas}
-    return (nombres - _seguidas(carpetas, enviados) - {papelera(carpetas)}) | ({sync.INBOX} & nombres)
+    """Where mail can be moved: every server folder but the Trash (Delete goes there, logged) and the followed ones."""
+    return {n for n, _ in carpetas} - _seguidas(carpetas, enviados) - {papelera(carpetas)}
 
 
 def _visibles(db: Session, usuario: Usuario, ids: list[int], resultado: Resultado) -> list[MailMensaje]:
@@ -206,18 +204,6 @@ def _quitar(db: Session, filas: list[_Fila], log_ids: list[int]) -> None:
     db.query(MailAdjunto).filter(MailAdjunto.mensaje_id.in_(ids)).delete(synchronize_session=False)
     db.query(MailMensaje).filter(MailMensaje.id.in_(ids)).delete(synchronize_session=False)
     db.commit()
-
-
-def _reubicar(db: Session, filas: list[_Fila]) -> None:
-    """Moved back to INBOX: the row stays (its link and read state too) under no server number, and `mail.sync`
-    takes it over by Message-ID when it reads the mail under its new UID (as a sent copy, #2718)."""
-    sync.bloquear_carpeta(db, filas[0].buzon_id, sync.INBOX)
-    for f in filas:
-        db.query(MailMensaje).filter(MailMensaje.id == f.id).update(
-            {MailMensaje.carpeta: sync.INBOX, MailMensaje.uidvalidity: UIDVALIDITY_LOCAL, MailMensaje.uid: -f.id},
-            synchronize_session=False,
-        )
-    db.commit()  # its attachments stay: they load again once the sync gives the row its new UID
 
 
 SIN_REINTENTO = (SinUidplus, CopiadoSinQuitar, CarpetaRenumerada)  # the same for every mail, or a retry re-copies
@@ -331,7 +317,7 @@ def _en_buzon(
             motivo = f"El servidor no tiene la carpeta {destino}"
         elif destino == papelera(carpetas):
             motivo = "Para mandarlo a la Papelera usá Borrar: así queda registro de lo borrado"
-        elif destino != sync.INBOX and destino in _seguidas(carpetas, enviados):
+        elif destino in _seguidas(carpetas, enviados):
             motivo = f"Pricing ya muestra {destino}: elegí otra carpeta"
         if motivo:
             for f in filas:
@@ -340,17 +326,12 @@ def _en_buzon(
     # The UIDVALIDITY each mail was read under goes with it: the read-write SELECT checks it (verify #2727).
     grupos: dict[tuple[str, int], list[_Fila]] = defaultdict(list)
     for f in filas:
-        if not borrar_ and f.carpeta == destino:
-            resultado.fallo(f.id, f"Ya está en {destino}")
-        else:
-            grupos[(f.carpeta, f.uidvalidity)].append(f)
+        grupos[(f.carpeta, f.uidvalidity)].append(f)
     for (carpeta, validez), del_grupo in grupos.items():
         log = None
         if not borrar_:
             accion = lambda uids, c=carpeta, v=validez: conexion.mover(c, uids, destino, v)  # noqa: E731
-            confirmar = (lambda hechas, _logs: _reubicar(db, hechas)) if destino == sync.INBOX else (
-                lambda hechas, logs: _quitar(db, hechas, logs)
-            )  # fmt: skip
+            confirmar = lambda hechas, logs: _quitar(db, hechas, logs)  # noqa: E731
         elif tacho is not None and carpeta != tacho:
             accion = lambda uids, c=carpeta, v=validez: conexion.mover(c, uids, tacho, v)  # noqa: E731
             log, confirmar = (
