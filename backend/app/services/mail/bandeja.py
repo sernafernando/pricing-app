@@ -97,6 +97,7 @@ def listar(
     vinculo: Optional[str] = None,
     cliente_cust_id: Optional[int] = None,
     proveedor_id: Optional[int] = None,
+    no_leidos: bool = False,
 ) -> Optional[tuple[int, list[MailMensaje]]]:
     """(total, page) newest first; None when `buzon_id` is not one of the user's mailboxes."""
     ids = buzon_ids(db, usuario)
@@ -111,6 +112,8 @@ def listar(
         consulta = consulta.filter(MailMensaje.entrante.is_(True))
     elif carpeta == "enviados":
         consulta = consulta.filter(MailMensaje.entrante.is_(False))
+    if no_leidos:  # Mis pendientes and the inbox's "Sin leer": received mail not read yet
+        consulta = consulta.filter(MailMensaje.entrante.is_(True), MailMensaje.leido.is_(False))
     if vinculo == "sin_vincular":
         consulta = consulta.filter(MailMensaje.cliente_cust_id.is_(None), MailMensaje.proveedor_id.is_(None))
     if cliente_cust_id is not None:
