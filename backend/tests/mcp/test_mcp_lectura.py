@@ -253,7 +253,7 @@ def test_every_real_entry_opens_with_its_screen_permission(clave, mcp_client, mc
     # would leave the entry unusable for the very people whose screen shows it.
     for codigo in (*lectura.LECTURA[clave].permiso_ui[:1], *lectura.LECTURA[clave].requiere):
         grant_permiso(rol_admin, codigo)
-    if clave == "ventas_fuera_pdf_sin_producto_resumen":
+    if clave == "ventas_fuera_pdf_sin_producto_resumen" or clave.startswith(("ventas_fuera_ml", "rentabilidad_fuera")):
         from app.models.tb_salesman import TBSalesman
 
         # The screen scopes this endpoint to the connected user's linked GBP seller.
@@ -286,9 +286,6 @@ COMPRAS = (
     "/api/administracion/impuestos",
 )
 FUERA = (
-    "/api/sell-in",
-    "/api/sell-out",
-    "/api/tacticals",
     "/api/rma",
     "/api/clientes",
     "/api/usuarios",
@@ -475,19 +472,6 @@ def test_no_entry_makes_a_live_external_call(recorder, mcp_client, mcp_user, rol
 
 
 # ---------------------------------------------------------------- Ventas / Métricas (slice 4)
-
-SOLO_UI = (
-    "/api/ventas-fuera-ml",
-    "/api/ventas-tienda-nube",
-    "/api/rentabilidad-fuera",
-    "/api/rentabilidad-tienda-nube",
-)
-
-
-def test_sales_screens_that_hide_ganancia_only_in_the_ui_stay_pending():
-    # Their endpoints return ganancia to every caller; the UI masks it (ventas_fuera/ventas_tn.ver_ganancia).
-    assert set(SOLO_UI) <= set(lectura.PENDIENTES)
-    assert not [e.path for e in lectura.LECTURA.values() if e.path.startswith(SOLO_UI)]
 
 
 def test_ventas_y_metricas_entries_are_gated_by_their_dashboard():
@@ -899,3 +883,91 @@ def test_whatsapp_chats_are_never_read_by_the_mcp():
     assert whatsapp and not any(_pendiente(p) for p in whatsapp)
     assert whatsapp <= set(tools.EXCLUDED_ROUTES), sorted(whatsapp - set(tools.EXCLUDED_ROUTES))
     assert not [e.path for e in lectura.LECTURA.values() if e.path.startswith("/api/whatsapp")]
+
+
+# ---------------------------------------------------------------- Sell in / sell out (owner: "acceso a todo")
+
+SELL = (
+    "/api/costo-si",
+    "/api/dashboard-ml",
+    "/api/ml-ventas-ops",
+    "/api/rentabilidad-fuera",
+    "/api/rentabilidad-tienda-nube",
+    "/api/sell-in",
+    "/api/sell-out",
+    "/api/tacticals",
+    "/api/ventas-fuera-ml",
+    "/api/ventas-ml",
+    "/api/ventas-tienda-nube",
+)
+SELL_ENTRADAS = sorted(k for k, e in lectura.LECTURA.items() if e.path.startswith(SELL))
+# Files, not data: the screen downloads them; the MCP reads the same rows through the listing entries.
+SELL_EXCLUIDAS = {
+    "/api/ventas-ml/exportar-operaciones",
+    "/api/ml-ventas-ops/sales/export",
+    "/api/tacticals/{tactical_id}/cobranza/adjuntos/{adjunto_id}",
+}
+
+
+def test_sell_in_and_sell_out_are_decided_every_get_an_entry_or_a_file_export():
+    sell = {p for p in GETS if p.startswith(SELL)}
+    assert sell and not [p for p in sell if _pendiente(p)]
+    assert not [p for p in lectura.PENDIENTES if p.startswith(SELL)]
+    leidas = {e.path for e in lectura.LECTURA.values()} | _curadas()
+    assert sell - leidas == SELL_EXCLUIDAS
+    assert SELL_EXCLUIDAS <= set(tools.EXCLUDED_ROUTES)
+
+
+def test_sell_entries_use_the_permission_of_their_screen():
+    por_path = {e.path: e for e in lectura.LECTURA.values()}
+    # /sell-in (App.jsx:152) holds sell in, sell out, tacticals and costo SI: sell_in.ver always.
+    for prefijo in ("/api/sell-in", "/api/sell-out", "/api/tacticals", "/api/costo-si"):
+        for path, e in por_path.items():
+            if path.startswith(prefijo):
+                assert "sell_in.ver" in (*e.permiso_ui, *e.requiere), path
+    assert por_path["/api/sell-out/campanas"].permiso_ui == ("sell_out.ver",)
+    assert por_path["/api/sell-in/compras/prefill"].permiso_ui == ("sell_in.gestionar",)
+    assert por_path["/api/ventas-ml/stats"].permiso_ui == ("ventas_ml.ver_dashboard",)
+    assert por_path["/api/ventas-ml"].requiere == ("ventas_ml.ver_rentabilidad",)
+    assert por_path["/api/ventas-fuera-ml/stats"].permiso_ui == ("ventas_fuera.ver_dashboard",)
+    assert por_path["/api/rentabilidad-fuera"].permiso_ui == ("ventas_fuera.ver_dashboard",)
+    assert por_path["/api/ventas-tienda-nube/stats"].permiso_ui == ("ventas_tn.ver_dashboard",)
+    assert por_path["/api/rentabilidad-tienda-nube"].permiso_ui == ("ventas_tn.ver_dashboard",)
+    assert por_path["/api/ml-ventas-ops/packs/{pack_id}"].permiso_ui == ("ml_ops.ver",)
+    # Costs leave like the curated tools when the endpoint does not mask them by its own permission.
+    for path in (
+        "/api/sell-in/compras/{compra_id}",
+        "/api/costo-si/{item_id}",
+        "/api/ventas-ml",
+        "/api/ml-ventas-ops/packs/{pack_id}",
+    ):
+        assert por_path[path].strip_costs, path
+
+
+@pytest.mark.parametrize("clave", SELL_ENTRADAS)
+def test_each_sell_entry_is_403_without_its_screen_permission(clave, recorder, mcp_client, mcp_user):
+    calls, _ = recorder
+    conn = connect(mcp_client, mcp_user)  # mcp.conectar only
+    result = call_tool(
+        mcp_client, conn.headers, lectura.CONSULTAR, {"endpoint": clave, "argumentos": _sample_arguments(clave)}
+    )
+    assert result["isError"] is True and "Sin permiso" in tool_text(result), clave
+    assert calls == []  # denied before the app is called
+
+
+def test_sell_out_needs_the_sell_in_screen_too(recorder, mcp_client, mcp_user, rol_admin, grant_permiso):
+    calls, _ = recorder
+    grant_permiso(rol_admin, "sell_out.ver")  # the endpoint would answer; the /sell-in screen would not open
+    conn = connect(mcp_client, mcp_user)
+    result = call_tool(mcp_client, conn.headers, lectura.CONSULTAR, {"endpoint": "sell_out_campanas", "argumentos": {}})
+    assert result["isError"] is True and "Sin permiso" in tool_text(result)
+    assert calls == []
+
+
+def test_sell_in_reader_lists_its_purchases(mcp_client, mcp_user, rol_admin, grant_permiso):
+    grant_permiso(rol_admin, "sell_in.ver")
+    conn = connect(mcp_client, mcp_user)
+    result = call_tool(mcp_client, conn.headers, lectura.CONSULTAR, {"endpoint": "sell_in_compras", "argumentos": {}})
+    assert result["isError"] is False, tool_text(result)
+    catalogo = _json(call_tool(mcp_client, conn.headers, lectura.CATALOGO, {}))
+    assert "sell_in_compras" in json.dumps(catalogo) and "ventas_ml_stats" not in json.dumps(catalogo)

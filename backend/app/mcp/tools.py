@@ -38,6 +38,8 @@ PARITY_PREFIXES = ("/api/ml-publications", "/api/ml-metricas", "/api/promociones
 WHATSAPP_PERSONAL = "WhatsApp chats and numbers: personal data, familiar chats only for the line's owner"
 
 EXCLUDED_ROUTES: dict[str, str] = {
+    "/api/ventas-ml/exportar-operaciones": "file export (xlsx); the same rows are read through ventas_ml_detalladas",
+    "/api/ml-ventas-ops/sales/export": "file export (xlsx); the same rows are read through the curated ventas_ml tool",
     "/api/nubimetrics/mercado": (
         "live call to Nubimetrics that spends the company's request budget; reached only through the curated, "
         "capped mercado_* tools (app/mcp/mercado.py, owner L5)"

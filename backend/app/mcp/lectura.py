@@ -522,8 +522,8 @@ LECTURA.update(
 )
 
 
-# Ventas / Métricas (Appendix A). Ventas por fuera ML, Tienda Nube and their rentabilidad tabs stay pending:
-# they mask ganancia only in the UI (see lectura_pendientes).
+# Ventas / Métricas (Appendix A). Ventas por fuera ML, Tienda Nube and their rentabilidad tabs: see "Sell in / sell
+# out" below (their endpoints mask cost/ganancia by permission themselves since 2026-12-04).
 # The TN tab of /items-sin-mla: page gate + tab gate (App.jsx:170, ItemsSinMLA.jsx:2225).
 _TN_TAB = ("admin.ver_items_sin_mla", "admin.ver_tn_reconciliacion")
 LECTURA.update(
@@ -1012,6 +1012,392 @@ LECTURA.update(
 class LecturaTool(tools.BuiltTool):
     # One built tool per entry (its OpenAPI parameters); empty for the catalog tool.
     lectores: dict[str, tools.BuiltTool] = field(default_factory=dict)
+
+
+# The tacticals attachment file: excluded here, the only MCP module allowed to name the tacticals routes
+# (tests/mcp/test_mcp_no_escribe_cargas.py).
+tools.EXCLUDED_ROUTES["/api/tacticals/{tactical_id}/cobranza/adjuntos/{adjunto_id}"] = (
+    "a collection attachment file (binary); its list is read through tactical_cobranza_adjuntos"
+)
+
+# Sell in / sell out (owner 2026-12-15: "dijimos que el mcp tendría que tener acceso a todo"). Each entry carries the
+# permission of its screen; the endpoint still runs as the user with its own checks, seller scope and masking.
+LECTURA.update(
+    {
+        "sell_in_compras": Entrada(
+            "/api/sell-in/compras",
+            "Sell in",
+            "Sell-in purchases (brand bonuses applied to purchases)",
+            ("sell_in.ver",),
+        ),
+        "sell_in_compras_resumen": Entrada(
+            "/api/sell-in/compras/resumen", "Sell in", "Sell-in purchases summary", ("sell_in.ver",)
+        ),
+        "sell_in_compra": Entrada(
+            "/api/sell-in/compras/{compra_id}",
+            "Sell in",
+            "One sell-in purchase with its items and costs",
+            ("sell_in.ver",),
+            strip_costs=True,
+        ),
+        # The load form's lookups: sell_in.gestionar (backend requiere_gestionar) inside /sell-in.
+        "sell_in_compras_prefill": Entrada(
+            "/api/sell-in/compras/prefill",
+            "Sell in",
+            "Prefill of a new sell-in purchase (load form)",
+            ("sell_in.gestionar",),
+            requiere=("sell_in.ver",),
+        ),
+        "sell_in_compras_operaciones": Entrada(
+            "/api/sell-in/compras/operaciones",
+            "Sell in",
+            "ERP purchase operations a sell-in purchase can use",
+            ("sell_in.gestionar",),
+            requiere=("sell_in.ver",),
+        ),
+        "sell_in_compras_operacion_productos": Entrada(
+            "/api/sell-in/compras/operaciones/{pedido_id}/productos",
+            "Sell in",
+            "Products of an ERP purchase operation",
+            ("sell_in.gestionar",),
+            requiere=("sell_in.ver",),
+        ),
+        "sell_in_compras_operacion_facturado": Entrada(
+            "/api/sell-in/compras/operaciones/{pedido_id}/facturado",
+            "Sell in",
+            "Invoiced lines of an ERP purchase operation, with cost",
+            ("sell_in.gestionar",),
+            strip_costs=True,
+            requiere=("sell_in.ver",),
+        ),
+        "sell_in_bonos": Entrada("/api/sell-in/bonos", "Sell in", "Brand sell-in bonuses", ("sell_in.ver",)),
+        "sell_in_bono": Entrada("/api/sell-in/bonos/{bono_id}", "Sell in", "One brand sell-in bonus", ("sell_in.ver",)),
+        "sell_in_bono_alcance": Entrada(
+            "/api/sell-in/bonos/{bono_id}/alcance",
+            "Sell in",
+            "Products a brand sell-in bonus applies to",
+            ("sell_in.ver",),
+        ),
+        # The sell-out tab lives in /sell-in (App.jsx:152): sell_in.ver to open the page, sell_out.* for the endpoint.
+        "sell_out_campanas": Entrada(
+            "/api/sell-out/campanas", "Sell out", "Sell-out campaigns", ("sell_out.ver",), requiere=("sell_in.ver",)
+        ),
+        "sell_out_campana": Entrada(
+            "/api/sell-out/campanas/{campana_id}",
+            "Sell out",
+            "One sell-out campaign",
+            ("sell_out.ver",),
+            requiere=("sell_in.ver",),
+        ),
+        "sell_out_campana_consumos": Entrada(
+            "/api/sell-out/campanas/{campana_id}/consumos",
+            "Sell out",
+            "Sales that consumed a sell-out campaign",
+            ("sell_out.ver",),
+            requiere=("sell_in.ver",),
+        ),
+        "sell_out_campana_renovacion": Entrada(
+            "/api/sell-out/campanas/{campana_id}/renovacion",
+            "Sell out",
+            "Renewal proposal of a sell-out campaign",
+            ("sell_out.gestionar",),
+            requiere=("sell_in.ver",),
+        ),
+        "sell_out_campana_reparto_vista_previa": Entrada(
+            "/api/sell-out/campanas/{campana_id}/reparto/vista-previa",
+            "Sell out",
+            "Preview of a sell-out campaign's allocation",
+            ("sell_out.gestionar", "sell_out.repartir"),
+            requiere=("sell_in.ver",),
+        ),
+        # Backend: <tipo>.ver per tipo (tacticals.py:78); screen: /sell-in (sell_in.ver).
+        "tacticals": Entrada(
+            "/api/tacticals", "Tacticals", "Tacticals (sell in / sell out) the user can read, by type", ("sell_in.ver",)
+        ),
+        "tacticals_cargas_pendientes": Entrada(
+            "/api/tacticals/cargas-pendientes", "Tacticals", "Tactical loads pending approval", ("sell_in.ver",)
+        ),
+        "tactical": Entrada("/api/tacticals/{tactical_id}", "Tacticals", "One tactical", ("sell_in.ver",)),
+        "tactical_cobranza_adjuntos": Entrada(
+            "/api/tacticals/{tactical_id}/cobranza/adjuntos",
+            "Tacticals",
+            "Collection attachments of a tactical (list, not the files)",
+            ("sell_in.gestionar", "sell_out.gestionar"),
+            requiere=("sell_in.ver",),
+        ),
+        "costo_si_sospechosas": Entrada(
+            "/api/costo-si/sospechosas", "Costo SI", "Suspicious sell-in costs", ("sell_in.ver",)
+        ),
+        "costo_si_sospechosas_resumen": Entrada(
+            "/api/costo-si/sospechosas/resumen", "Costo SI", "Suspicious sell-in costs summary", ("sell_in.ver",)
+        ),
+        "costo_si_item": Entrada(
+            "/api/costo-si/{item_id}", "Costo SI", "Sell-in cost of one product", ("sell_in.ver",), strip_costs=True
+        ),
+        # Backend _CON_COSTO (ventas_ml.py:49-50): ver_dashboard + ver_rentabilidad; screen: /dashboard-metricas-ml.
+        "ventas_ml": Entrada(
+            "/api/ventas-ml",
+            "Ventas ML",
+            "ML sales with profitability",
+            ("ventas_ml.ver_dashboard",),
+            strip_costs=True,
+            requiere=("ventas_ml.ver_rentabilidad",),
+        ),
+        "ventas_ml_detalladas": Entrada(
+            "/api/ventas-ml/detalladas",
+            "Ventas ML",
+            "Detailed ML sales with profitability",
+            ("ventas_ml.ver_dashboard",),
+            strip_costs=True,
+            requiere=("ventas_ml.ver_rentabilidad",),
+        ),
+        "ventas_ml_operaciones_con_metricas": Entrada(
+            "/api/ventas-ml/operaciones-con-metricas",
+            "Ventas ML",
+            "ML operations with their metrics",
+            ("ventas_ml.ver_dashboard",),
+            strip_costs=True,
+            requiere=("ventas_ml.ver_rentabilidad",),
+        ),
+        "ventas_ml_stats": Entrada("/api/ventas-ml/stats", "Ventas ML", "ML sales stats", ("ventas_ml.ver_dashboard",)),
+        "ventas_ml_top_productos": Entrada(
+            "/api/ventas-ml/top-productos", "Ventas ML", "Top ML products by sales", ("ventas_ml.ver_dashboard",)
+        ),
+        "ventas_ml_por_marca": Entrada(
+            "/api/ventas-ml/por-marca", "Ventas ML", "ML sales by brand", ("ventas_ml.ver_dashboard",)
+        ),
+        # Backend require_algun_permiso; costs only with ventas_ml.ver_rentabilidad (dashboard_ml.py:215).
+        "dashboard_ml_metricas_generales": Entrada(
+            "/api/dashboard-ml/metricas-generales",
+            "Ventas ML",
+            "ML dashboard general metrics",
+            ("ml_metricas.ver", "ventas_ml.ver_dashboard"),
+            strip_costs=True,
+        ),
+        "dashboard_ml_por_marca": Entrada(
+            "/api/dashboard-ml/por-marca",
+            "Ventas ML",
+            "ML dashboard by brand, with profitability",
+            ("ventas_ml.ver_dashboard",),
+            strip_costs=True,
+            requiere=("ventas_ml.ver_rentabilidad",),
+        ),
+        "dashboard_ml_por_categoria": Entrada(
+            "/api/dashboard-ml/por-categoria",
+            "Ventas ML",
+            "ML dashboard by category, with profitability",
+            ("ventas_ml.ver_dashboard",),
+            strip_costs=True,
+            requiere=("ventas_ml.ver_rentabilidad",),
+        ),
+        "dashboard_ml_por_dia": Entrada(
+            "/api/dashboard-ml/por-dia",
+            "Ventas ML",
+            "ML dashboard by day, with profitability",
+            ("ventas_ml.ver_dashboard",),
+            strip_costs=True,
+            requiere=("ventas_ml.ver_rentabilidad",),
+        ),
+        "dashboard_ml_top_productos": Entrada(
+            "/api/dashboard-ml/top-productos",
+            "Ventas ML",
+            "ML dashboard top products, with profitability",
+            ("ventas_ml.ver_dashboard",),
+            strip_costs=True,
+            requiere=("ventas_ml.ver_rentabilidad",),
+        ),
+        "dashboard_ml_por_logistica": Entrada(
+            "/api/dashboard-ml/por-logistica",
+            "Ventas ML",
+            "ML dashboard by logistics type",
+            ("ventas_ml.ver_dashboard",),
+        ),
+        "dashboard_ml_marcas_disponibles": Entrada(
+            "/api/dashboard-ml/marcas-disponibles",
+            "Ventas ML",
+            "Brands available in the ML dashboard",
+            ("ventas_ml.ver_dashboard",),
+        ),
+        "dashboard_ml_categorias_disponibles": Entrada(
+            "/api/dashboard-ml/categorias-disponibles",
+            "Ventas ML",
+            "Categories available in the ML dashboard",
+            ("ventas_ml.ver_dashboard",),
+        ),
+        "dashboard_ml_mis_marcas": Entrada(
+            "/api/dashboard-ml/mis-marcas",
+            "Ventas ML",
+            "The user's brands in the ML dashboard",
+            ("ventas_ml.ver_dashboard",),
+        ),
+        # Screen /dashboard-ventas-fuera (App.jsx:183); backend scopes rows by seller and blanks cost/ganancia/markup by permission (ventas_fuera_ml.py:203-222).
+        "ventas_fuera_ml": Entrada(
+            "/api/ventas-fuera-ml", "Ventas por fuera", "Sales outside ML", ("ventas_fuera.ver_dashboard",)
+        ),
+        "ventas_fuera_ml_operaciones": Entrada(
+            "/api/ventas-fuera-ml/operaciones",
+            "Ventas por fuera",
+            "Operations outside ML",
+            ("ventas_fuera.ver_dashboard",),
+        ),
+        "ventas_fuera_ml_operaciones_count": Entrada(
+            "/api/ventas-fuera-ml/operaciones/count",
+            "Ventas por fuera",
+            "Count of operations outside ML",
+            ("ventas_fuera.ver_dashboard",),
+        ),
+        "ventas_fuera_ml_stats": Entrada(
+            "/api/ventas-fuera-ml/stats",
+            "Ventas por fuera",
+            "Stats of sales outside ML",
+            ("ventas_fuera.ver_dashboard",),
+        ),
+        "ventas_fuera_ml_por_marca": Entrada(
+            "/api/ventas-fuera-ml/por-marca",
+            "Ventas por fuera",
+            "Sales outside ML by brand",
+            ("ventas_fuera.ver_dashboard",),
+        ),
+        "ventas_fuera_ml_top_productos": Entrada(
+            "/api/ventas-fuera-ml/top-productos",
+            "Ventas por fuera",
+            "Top products outside ML",
+            ("ventas_fuera.ver_dashboard",),
+        ),
+        "ventas_fuera_ml_metrica": Entrada(
+            "/api/ventas-fuera-ml/metricas/{metrica_id}",
+            "Ventas por fuera",
+            "One metric row outside ML",
+            ("ventas_fuera.ver_dashboard",),
+        ),
+        "ventas_fuera_ml_overrides": Entrada(
+            "/api/ventas-fuera-ml/overrides",
+            "Ventas por fuera",
+            "Manual overrides of sales outside ML",
+            ("ventas_fuera.ver_dashboard",),
+        ),
+        "ventas_fuera_ml_jerarquia_productos": Entrada(
+            "/api/ventas-fuera-ml/jerarquia-productos",
+            "Ventas por fuera",
+            "Product hierarchy for the outside-ML filters",
+            ("ventas_fuera.ver_dashboard",),
+        ),
+        # Rentabilidad tab of /dashboard-ventas-fuera, same gate.
+        "rentabilidad_fuera": Entrada(
+            "/api/rentabilidad-fuera",
+            "Ventas por fuera",
+            "Profitability of sales outside ML",
+            ("ventas_fuera.ver_dashboard",),
+        ),
+        "rentabilidad_fuera_buscar_productos": Entrada(
+            "/api/rentabilidad-fuera/buscar-productos",
+            "Ventas por fuera",
+            "Product search for the outside-ML profitability",
+            ("ventas_fuera.ver_dashboard",),
+        ),
+        "rentabilidad_fuera_filtros": Entrada(
+            "/api/rentabilidad-fuera/filtros",
+            "Ventas por fuera",
+            "Filters of the outside-ML profitability",
+            ("ventas_fuera.ver_dashboard",),
+        ),
+        # Screen /dashboard-tienda-nube (App.jsx:185); backend router ventas_tn.ver_dashboard, costs only with ventas_tn.ver_ganancia (@_sin_costo).
+        "ventas_tienda_nube": Entrada(
+            "/api/ventas-tienda-nube", "Tienda Nube", "Tienda Nube sales", ("ventas_tn.ver_dashboard",)
+        ),
+        "ventas_tienda_nube_stats": Entrada(
+            "/api/ventas-tienda-nube/stats", "Tienda Nube", "Tienda Nube sales stats", ("ventas_tn.ver_dashboard",)
+        ),
+        "ventas_tienda_nube_operaciones": Entrada(
+            "/api/ventas-tienda-nube/operaciones", "Tienda Nube", "Tienda Nube operations", ("ventas_tn.ver_dashboard",)
+        ),
+        "ventas_tienda_nube_operaciones_count": Entrada(
+            "/api/ventas-tienda-nube/operaciones/count",
+            "Tienda Nube",
+            "Count of Tienda Nube operations",
+            ("ventas_tn.ver_dashboard",),
+        ),
+        "ventas_tienda_nube_por_marca": Entrada(
+            "/api/ventas-tienda-nube/por-marca",
+            "Tienda Nube",
+            "Tienda Nube sales by brand",
+            ("ventas_tn.ver_dashboard",),
+        ),
+        "ventas_tienda_nube_top_productos": Entrada(
+            "/api/ventas-tienda-nube/top-productos",
+            "Tienda Nube",
+            "Top Tienda Nube products",
+            ("ventas_tn.ver_dashboard",),
+        ),
+        "ventas_tienda_nube_por_categoria": Entrada(
+            "/api/ventas-tienda-nube/por-categoria",
+            "Tienda Nube",
+            "Tienda Nube sales by category",
+            ("ventas_tn.ver_dashboard",),
+        ),
+        "ventas_tienda_nube_por_subcategoria": Entrada(
+            "/api/ventas-tienda-nube/por-subcategoria",
+            "Tienda Nube",
+            "Tienda Nube sales by subcategory",
+            ("ventas_tn.ver_dashboard",),
+        ),
+        "ventas_tienda_nube_metrica": Entrada(
+            "/api/ventas-tienda-nube/metricas/{metrica_id}",
+            "Tienda Nube",
+            "One Tienda Nube metric row",
+            ("ventas_tn.ver_dashboard",),
+        ),
+        "ventas_tienda_nube_metodos_pago": Entrada(
+            "/api/ventas-tienda-nube/metodos-pago",
+            "Tienda Nube",
+            "Tienda Nube sales by payment method",
+            ("ventas_tn.ver_dashboard",),
+        ),
+        "ventas_tienda_nube_jerarquia_productos": Entrada(
+            "/api/ventas-tienda-nube/jerarquia-productos",
+            "Tienda Nube",
+            "Product hierarchy for the Tienda Nube filters",
+            ("ventas_tn.ver_dashboard",),
+        ),
+        "ventas_tienda_nube_overrides": Entrada(
+            "/api/ventas-tienda-nube/overrides",
+            "Tienda Nube",
+            "Manual overrides of Tienda Nube sales",
+            ("ventas_tn.ver_dashboard",),
+        ),
+        # Rentabilidad tab of /dashboard-tienda-nube, same gate.
+        "rentabilidad_tienda_nube": Entrada(
+            "/api/rentabilidad-tienda-nube", "Tienda Nube", "Tienda Nube profitability", ("ventas_tn.ver_dashboard",)
+        ),
+        "rentabilidad_tienda_nube_filtros": Entrada(
+            "/api/rentabilidad-tienda-nube/filtros",
+            "Tienda Nube",
+            "Filters of the Tienda Nube profitability",
+            ("ventas_tn.ver_dashboard",),
+        ),
+        "rentabilidad_tienda_nube_buscar_productos": Entrada(
+            "/api/rentabilidad-tienda-nube/buscar-productos",
+            "Tienda Nube",
+            "Product search for the Tienda Nube profitability",
+            ("ventas_tn.ver_dashboard",),
+        ),
+        # Screen /ml-ventas-listado (App.jsx:217); backend require_permission(ml_ops.ver), local data only. The
+        # listing, its KPIs and one order are the curated ventas_ml / venta_ml tools.
+        "ml_ventas_ops_sales_sync_status": Entrada(
+            "/api/ml-ventas-ops/sales/sync-status",
+            "Ventas ML (operaciones)",
+            "Sync status of the ML sales listing",
+            ("ml_ops.ver",),
+        ),
+        "ml_ventas_ops_pack": Entrada(
+            "/api/ml-ventas-ops/packs/{pack_id}",
+            "Ventas ML (operaciones)",
+            "One ML pack (cart) with its sales",
+            ("ml_ops.ver",),
+            strip_costs=True,
+        ),
+    }
+)
 
 
 def codigos() -> frozenset[str]:
