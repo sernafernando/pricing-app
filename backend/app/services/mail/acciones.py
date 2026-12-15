@@ -27,11 +27,27 @@ from app.models.mail_buzon import MailBuzon
 from app.models.mail_mensaje import MailAdjunto, MailMensaje
 from app.models.usuario import Usuario
 from app.services.mail import bandeja, sync, vinculos
-from app.services.mail.sync import UIDVALIDITY_LOCAL, CopiadoSinQuitar, SinUidplus, _sin_password
+from app.services.mail.sync import (
+    UIDVALIDITY_LOCAL,
+    CarpetaRenumerada,
+    CopiadoSinQuitar,
+    SinUidplus,
+    _sin_password,
+)
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["CopiadoSinQuitar", "SinUidplus", "papelera", "marcar", "vincular", "borrar", "mover", "carpetas_de"]
+__all__ = [
+    "CarpetaRenumerada",
+    "CopiadoSinQuitar",
+    "SinUidplus",
+    "papelera",
+    "marcar",
+    "vincular",
+    "borrar",
+    "mover",
+    "carpetas_de",
+]
 
 LOTE = 50  # UIDs per server command
 MAX_SELECCION = 1000  # mails per request, and what "select all of this filter" takes
@@ -76,8 +92,10 @@ def _seguidas(carpetas: list[tuple[str, list[str]]], enviados: Optional[str]) ->
 
 
 def _destinos(carpetas: list[tuple[str, list[str]]], enviados: Optional[str]) -> set[str]:
-    """Where mail can be moved: every server folder but the Trash (Delete goes there, logged) and the followed ones."""
-    return {n for n, _ in carpetas} - _seguidas(carpetas, enviados) - {papelera(carpetas)}
+    """Where mail can be moved: every server folder but the Trash (Delete goes there, logged) and the Sent folder.
+    INBOX is one (out of Spam, verify #2727): the sync takes the mail back under its new UID."""
+    nombres = {n for n, _ in carpetas}
+    return (nombres - _seguidas(carpetas, enviados) - {papelera(carpetas)}) | ({sync.INBOX} & nombres)
 
 
 def _visibles(db: Session, usuario: Usuario, ids: list[int], resultado: Resultado) -> list[MailMensaje]:
@@ -143,27 +161,46 @@ def _fila(m: MailMensaje) -> _Fila:
                  list(m.cc or []), m.asunto, m.fecha)  # fmt: skip
 
 
-def _quitar(db: Session, usuario_id: int, direccion: str, filas: list[_Fila], destino_log: Optional[str]) -> None:
-    """What the server confirmed: logged (a delete) and removed here, in one commit."""
+def _registrar(db: Session, usuario_id: int, direccion: str, filas: list[_Fila], destino_log: str) -> dict[int, int]:
+    """The deletion log, written "pendiente" BEFORE the server acts (verify #2727): a failure after the server deleted
+    never loses it; the next `mail.sync` pass settles what was left pending. {mail id: log id}."""
+    logs = {
+        f.id: MailBorrado(
+            usuario_id=usuario_id,
+            buzon_id=f.buzon_id,
+            buzon_direccion=direccion,
+            carpeta=f.carpeta,
+            uidvalidity=f.uidvalidity,
+            uid=f.uid,
+            message_id=f.message_id,
+            de=f.de,
+            para=f.para,
+            cc=f.cc,
+            asunto=f.asunto,
+            fecha=f.fecha,
+            destino=destino_log,
+            estado="pendiente",
+        )  # fmt: skip
+        for f in filas
+    }
+    db.add_all(logs.values())
+    db.commit()
+    return {i: log.id for i, log in logs.items()}
+
+
+def _soltar(db: Session, log_ids: list[int]) -> None:
+    """The pending log of mail the server did not delete."""
+    if log_ids:
+        db.query(MailBorrado).filter(MailBorrado.id.in_(log_ids)).delete(synchronize_session=False)
+        db.commit()
+
+
+def _quitar(db: Session, filas: list[_Fila], log_ids: list[int]) -> None:
+    """What the server confirmed: its log confirmed (a delete) and the mail removed here, in one commit."""
     sync.bloquear_carpeta(db, filas[0].buzon_id, filas[0].carpeta)
-    if destino_log is not None:
-        db.add_all(
-            MailBorrado(
-                usuario_id=usuario_id,
-                buzon_id=f.buzon_id,
-                buzon_direccion=direccion,
-                carpeta=f.carpeta,
-                uidvalidity=f.uidvalidity,
-                uid=f.uid,
-                message_id=f.message_id,
-                de=f.de,
-                para=f.para,
-                cc=f.cc,
-                asunto=f.asunto,
-                fecha=f.fecha,
-                destino=destino_log,
-            )  # fmt: skip
-            for f in filas
+    if log_ids:
+        db.query(MailBorrado).filter(MailBorrado.id.in_(log_ids)).update(
+            {MailBorrado.estado: "confirmado"}, synchronize_session=False
         )
     ids = [f.id for f in filas]
     db.query(MailAdjunto).filter(MailAdjunto.mensaje_id.in_(ids)).delete(synchronize_session=False)
@@ -171,23 +208,43 @@ def _quitar(db: Session, usuario_id: int, direccion: str, filas: list[_Fila], de
     db.commit()
 
 
+def _reubicar(db: Session, filas: list[_Fila]) -> None:
+    """Moved back to INBOX: the row stays (its link and read state too) under no server number, and `mail.sync`
+    takes it over by Message-ID when it reads the mail under its new UID (as a sent copy, #2718)."""
+    sync.bloquear_carpeta(db, filas[0].buzon_id, sync.INBOX)
+    for f in filas:
+        db.query(MailMensaje).filter(MailMensaje.id == f.id).update(
+            {MailMensaje.carpeta: sync.INBOX, MailMensaje.uidvalidity: UIDVALIDITY_LOCAL, MailMensaje.uid: -f.id},
+            synchronize_session=False,
+        )
+    db.commit()  # its attachments stay: they load again once the sync gives the row its new UID
+
+
+SIN_REINTENTO = (SinUidplus, CopiadoSinQuitar, CarpetaRenumerada)  # the same for every mail, or a retry re-copies
+
+
 def _en_lotes(
+    db: Session,
     accion: Callable[[list[int]], None],
     filas: list[_Fila],
     resultado: Resultado,
-    al_confirmar: Callable[[list[_Fila]], None],
     password: str,
+    *,
+    log: Optional[tuple[int, str, str]],
+    al_confirmar: Callable[[list[_Fila], list[int]], None],
 ) -> None:
-    """`accion` per batch of UIDs; a failed batch is retried mail by mail, so one bad mail does not fail the others."""
+    """`accion` per batch of UIDs; a failed batch is retried mail by mail, so one bad mail does not fail the others.
+    With `log` = (user, mailbox address, destination) the deletion log goes "pendiente" before each batch."""
     for i in range(0, len(filas), LOTE):
         lote = filas[i : i + LOTE]
+        logs = _registrar(db, log[0], log[1], lote, log[2]) if log else {}
         try:
             accion([f.uid for f in lote])
             confirmadas = lote
-        except (SinUidplus, CopiadoSinQuitar) as e:  # same for every mail, or a retry would copy them again
+        except SIN_REINTENTO as e:
             for f in lote:
                 resultado.fallo(f.id, str(e))
-            continue
+            confirmadas = []
         except Exception:  # noqa: BLE001 - find which mail of the batch the server refuses
             confirmadas = []
             for f in lote:
@@ -196,9 +253,18 @@ def _en_lotes(
                     confirmadas.append(f)
                 except Exception as e:  # noqa: BLE001 - reported for that mail, without the password
                     resultado.fallo(f.id, _sin_password(e, password))
-        if confirmadas:
-            al_confirmar(confirmadas)
+        hechas = {f.id for f in confirmadas}
+        _soltar(db, [logs[f.id] for f in lote if f.id in logs and f.id not in hechas])
+        if not confirmadas:
+            continue
+        try:
+            al_confirmar(confirmadas, [logs[f.id] for f in confirmadas if f.id in logs])
             resultado.ok.extend(f.id for f in confirmadas)
+        except Exception as e:  # noqa: BLE001 - done on the server; the pending log is settled by the next pass
+            db.rollback()
+            logger.warning("mail: acción hecha en el servidor sin registrar en Pricing: %s", type(e).__name__)
+            for f in confirmadas:
+                resultado.fallo(f.id, "Se hizo en el servidor; Pricing lo termina de registrar en el próximo repaso")
 
 
 def _en_servidor(
@@ -214,7 +280,7 @@ def _en_servidor(
     filas = []
     for m in _visibles(db, usuario, ids, resultado):
         if m.uidvalidity == UIDVALIDITY_LOCAL:
-            resultado.fallo(m.id, "Todavía no está en el servidor de mail: probá cuando aparezca en Enviados")
+            resultado.fallo(m.id, "Todavía no está en el servidor de mail: probá en un par de minutos")
         else:
             filas.append(_fila(m))
     por_buzon: dict[int, list[_Fila]] = defaultdict(list)
@@ -237,18 +303,9 @@ def _en_servidor(
             continue
         try:
             _en_buzon(
-                db,
-                usuario,
-                conexion,
-                direccion,
-                enviados,
-                del_buzon,
-                resultado,
-                borrar_,
-                destino,
-                para_siempre,
+                db, usuario, conexion, direccion, enviados, del_buzon, resultado, borrar_, destino, para_siempre,
                 password,
-            )
+            )  # fmt: skip
         finally:
             conexion.cerrar()
     sync.avisar(SessionLocal, set(por_buzon))
@@ -274,47 +331,40 @@ def _en_buzon(
             motivo = f"El servidor no tiene la carpeta {destino}"
         elif destino == papelera(carpetas):
             motivo = "Para mandarlo a la Papelera usá Borrar: así queda registro de lo borrado"
-        elif destino in _seguidas(carpetas, enviados):
+        elif destino != sync.INBOX and destino in _seguidas(carpetas, enviados):
             motivo = f"Pricing ya muestra {destino}: elegí otra carpeta"
         if motivo:
             for f in filas:
                 resultado.fallo(f.id, motivo)
             return
-    por_carpeta: dict[str, list[_Fila]] = defaultdict(list)
+    # The UIDVALIDITY each mail was read under goes with it: the read-write SELECT checks it (verify #2727).
+    grupos: dict[tuple[str, int], list[_Fila]] = defaultdict(list)
     for f in filas:
-        por_carpeta[f.carpeta].append(f)
-    for carpeta, de_la_carpeta in por_carpeta.items():
-        try:
-            validez = conexion.uidvalidity(carpeta)
-        except Exception as e:  # noqa: BLE001
-            for f in de_la_carpeta:
-                resultado.fallo(f.id, f"El servidor de mail no respondió: {_sin_password(e, password)}")
-            continue
-        vigentes = []
-        for f in de_la_carpeta:
-            if f.uidvalidity != validez:
-                resultado.fallo(f.id, "La carpeta cambió en el servidor: esperá la próxima sincronización")
-            else:
-                vigentes.append(f)
-        if not vigentes:
-            continue
+        if not borrar_ and f.carpeta == destino:
+            resultado.fallo(f.id, f"Ya está en {destino}")
+        else:
+            grupos[(f.carpeta, f.uidvalidity)].append(f)
+    for (carpeta, validez), del_grupo in grupos.items():
+        log = None
         if not borrar_:
-            accion, log = (lambda uids, c=carpeta: conexion.mover(c, uids, destino)), None
+            accion = lambda uids, c=carpeta, v=validez: conexion.mover(c, uids, destino, v)  # noqa: E731
+            confirmar = (lambda hechas, _logs: _reubicar(db, hechas)) if destino == sync.INBOX else (
+                lambda hechas, logs: _quitar(db, hechas, logs)
+            )  # fmt: skip
         elif tacho is not None and carpeta != tacho:
-            accion, log = (lambda uids, c=carpeta: conexion.mover(c, uids, tacho)), f"papelera:{tacho}"
+            accion = lambda uids, c=carpeta, v=validez: conexion.mover(c, uids, tacho, v)  # noqa: E731
+            log, confirmar = (
+                (usuario.id, direccion, f"papelera:{tacho}"),
+                (lambda hechas, logs: _quitar(db, hechas, logs)),
+            )
         elif tacho is not None and not para_siempre:  # inside the Trash: gone for good
-            for f in vigentes:
+            for f in del_grupo:
                 resultado.fallo(f.id, "Está en la Papelera: se borra para siempre. Confirmalo para borrarlo")
             continue
         else:  # from the Trash (confirmed), or no Trash at all
-            accion, log = (lambda uids, c=carpeta: conexion.borrar(c, uids)), "expunge"
-        _en_lotes(
-            accion,
-            vigentes,
-            resultado,
-            lambda confirmadas, log=log: _quitar(db, usuario.id, direccion, confirmadas, log),
-            password,
-        )
+            accion = lambda uids, c=carpeta, v=validez: conexion.borrar(c, uids, v)  # noqa: E731
+            log, confirmar = (usuario.id, direccion, "expunge"), (lambda hechas, logs: _quitar(db, hechas, logs))
+        _en_lotes(db, accion, del_grupo, resultado, password, log=log, al_confirmar=confirmar)
 
 
 def borrar(db: Session, usuario: Usuario, ids: list[int], para_siempre: bool = False) -> Resultado:

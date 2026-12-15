@@ -78,6 +78,8 @@ def test_upgrade_and_downgrade(engine) -> None:
             )
         )
         assert conn.execute(text("SELECT borrado_at IS NOT NULL FROM mail_borrados")).scalar() is True
+        # A row is pending while the server acts, confirmed after (a row written without it is a confirmed one).
+        assert conn.execute(text("SELECT estado FROM mail_borrados")).scalar() == "confirmado"
         conn.execute(text("DELETE FROM usuarios"))
         conn.execute(text("DELETE FROM mail_buzones"))
         fila = conn.execute(text("SELECT usuario_id, buzon_id, buzon_direccion FROM mail_borrados")).one()

@@ -520,3 +520,66 @@ def test_the_seen_flags_are_read_from_a_real_uid_fetch_answer():
         None,
     ]
     assert sync.uids_vistos(datos) == {42: True, 43: False, 44: True}
+
+
+class TestBorradosPendientes:
+    """Verify #2727 (b): a deletion logged as pending whose DB step failed after the server acted is settled by the
+    next pass: gone from the server means deleted (log confirmed, row removed); still there means it never happened
+    (log dropped). A pending log of the last minutes is left alone: its request may still be running."""
+
+    def _pendiente(self, db, buzon, uid, minutos):
+        from datetime import UTC, timedelta
+
+        from app.models.mail_borrado import MailBorrado
+
+        db.add(
+            MailBorrado(
+                buzon_id=buzon.id,
+                buzon_direccion=buzon.direccion,
+                carpeta="INBOX",
+                uidvalidity=7,
+                uid=uid,
+                message_id=f"<m{uid}@example.org>",
+                para=[],
+                cc=[],
+                destino="papelera:INBOX.Trash",
+                estado="pendiente",
+                borrado_at=datetime.now(UTC) - timedelta(minutes=minutos),
+            )  # fmt: skip
+        )
+        db.commit()
+
+    def test_settles_old_pending_deletions_by_what_the_server_has(self, db, buzon):
+        from app.models.mail_borrado import MailBorrado
+
+        mensajes = {1: crudo(1, "Uno"), 2: crudo(2, "Dos"), 3: crudo(3, "Tres")}
+        falso = ImapFalso({"INBOX": (7, mensajes), "INBOX.Sent": (9, {})})
+        _correr(db, falso)
+        self._pendiente(db, buzon, 1, minutos=30)  # moved to Trash, then the DB failed
+        self._pendiente(db, buzon, 2, minutos=30)  # the server never moved it
+        self._pendiente(db, buzon, 3, minutos=1)  # its request may still be running
+        del mensajes[1]
+        _correr(db, falso)
+        db.expire_all()
+        assert {b.uid: b.estado for b in db.query(MailBorrado)} == {1: "confirmado", 3: "pendiente"}
+        assert sorted(m.uid for m in db.query(MailMensaje)) == [2, 3]
+
+    def test_a_row_moved_back_to_inbox_waiting_for_its_new_uid_is_not_marked_read(self, db, buzon):
+        falso = ImapFalso({"INBOX": (7, {1: crudo(1, "Uno")}), "INBOX.Sent": (9, {})})  # a pass with mail to mirror
+        db.add(
+            MailMensaje(
+                buzon_id=buzon.id,
+                carpeta="INBOX",
+                uidvalidity=sync.UIDVALIDITY_LOCAL,
+                uid=-5,
+                message_id="<m5@example.org>",
+                entrante=True,
+                para=[],
+                cc=[],
+                leido=False,
+            )  # fmt: skip
+        )
+        db.commit()
+        _correr(db, falso)
+        db.expire_all()
+        assert db.query(MailMensaje).filter_by(uid=-5).one().leido is False

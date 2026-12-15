@@ -6,7 +6,8 @@ Create Date: 2026-12-15
 
 handoffs/mail-acciones-masivas-tarea.md S4 (owner: "si puede escribir puede borrar, pero queda un log con lo
 borrado"): who deleted which mail, when, from which mailbox and folder, with its Message-ID, from, to, subject and
-date, so it can be audited after the server's Trash is emptied. It outlives the user and the mailbox.
+date, so it can be audited after the server's Trash is emptied. It outlives the user and the mailbox. A row is written
+"pendiente" before the server acts and "confirmado" after, so a failure in between never loses the log.
 """
 
 from typing import Sequence, Union
@@ -37,6 +38,7 @@ def upgrade() -> None:
         sa.Column("asunto", sa.String(998), nullable=True),
         sa.Column("fecha", sa.DateTime(timezone=True), nullable=True),
         sa.Column("destino", sa.String(270), nullable=False),
+        sa.Column("estado", sa.String(12), nullable=False, server_default="confirmado"),
         sa.Column("borrado_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
     )
     op.create_index("ix_mail_borrados_usuario_id", "mail_borrados", ["usuario_id"])

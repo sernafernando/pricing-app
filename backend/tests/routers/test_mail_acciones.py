@@ -119,15 +119,16 @@ class ServidorFalso:
     def carpetas(self):
         return self.lista
 
-    def uidvalidity(self, carpeta):
-        return self.validez
-
-    def mover(self, carpeta, uids, destino):
+    def mover(self, carpeta, uids, destino, uidvalidity):
+        if uidvalidity != self.validez:  # what the read-write SELECT answers
+            raise acciones.CarpetaRenumerada()
         if self.falla & set(uids):
             raise OSError("NO [SERVERBUG] move failed")
         self.movidos.append((carpeta, list(uids), destino))
 
-    def borrar(self, carpeta, uids):
+    def borrar(self, carpeta, uids, uidvalidity):
+        if uidvalidity != self.validez:
+            raise acciones.CarpetaRenumerada()
         if not self.uidplus:
             raise acciones.SinUidplus()
         if self.falla & set(uids):
@@ -253,7 +254,7 @@ class TestBorrar:
         """A server without MOVE copied the batch and then failed: retrying each mail would copy it again."""
         llamadas = []
 
-        def mover(carpeta, uids, destino):
+        def mover(carpeta, uids, destino, uidvalidity):
             llamadas.append(list(uids))
             raise acciones.CopiadoSinQuitar(destino)
 
@@ -264,6 +265,36 @@ class TestBorrar:
         assert r.json()["ok"] == [] and len(r.json()["fallidos"]) == 2
         assert "INBOX.Trash" in r.json()["fallidos"][0]["error"]
         assert db.query(MailMensaje).count() == 2 and db.query(MailBorrado).count() == 0
+
+    def test_the_log_is_written_before_the_server_moves_and_survives_a_db_failure_after(
+        self, client, db, auth_headers, escribir, buzon, servidor, avisos, monkeypatch
+    ):
+        """Verify #2727 (b): the log row exists, pending, before the server acts; if the DB fails after the move, it
+        stays pending (the next sync pass reconciles it) instead of being lost."""
+        uno = _mail(db, buzon, 1)
+        visto_antes = []
+
+        def mover(carpeta, uids, destino, uidvalidity):
+            visto_antes.extend((b.uid, b.estado) for b in db.query(MailBorrado))
+            servidor.movidos.append((carpeta, list(uids), destino))
+
+        def falla(*args, **kwargs):
+            raise RuntimeError("database went away")
+
+        monkeypatch.setattr(servidor, "mover", mover)
+        monkeypatch.setattr(acciones, "_quitar", falla)
+        r = _post(client, auth_headers, "borrar", {"ids": [uno.id]})
+        assert visto_antes == [(1, "pendiente")]
+        assert r.json()["ok"] == [] and "próximo repaso" in r.json()["fallidos"][0]["error"]
+        db.expire_all()
+        assert [(b.uid, b.estado) for b in db.query(MailBorrado)] == [(1, "pendiente")]
+
+    def test_a_confirmed_delete_leaves_the_log_confirmed(
+        self, client, db, auth_headers, escribir, buzon, servidor, avisos
+    ):
+        uno = _mail(db, buzon, 1)
+        _post(client, auth_headers, "borrar", {"ids": [uno.id]})
+        assert [b.estado for b in db.query(MailBorrado)] == ["confirmado"]
 
     def test_big_selections_go_in_batches(
         self, client, db, auth_headers, escribir, buzon, servidor, avisos, monkeypatch
@@ -315,7 +346,9 @@ class TestBorrar:
         vieja = _mail(db, buzon, 8, uidvalidity=6)
         r = _post(client, auth_headers, "borrar", {"ids": [local.id, vieja.id]})
         assert r.json()["ok"] == [] and len(r.json()["fallidos"]) == 2
+        assert "renumer" in r.json()["fallidos"][1]["error"] or "cambió" in r.json()["fallidos"][1]["error"]
         assert servidor.movidos == [] and db.query(MailMensaje).count() == 2
+        assert db.query(MailBorrado).count() == 0  # a pending log row of a mail not deleted is dropped
 
     def test_a_mailbox_that_is_not_mine_is_never_touched(
         self, client, db, auth_headers, escribir, buzon, servidor, avisos
@@ -336,6 +369,55 @@ class TestMover:
         assert servidor.movidos == [("INBOX", [1], "INBOX.Archive")]
         assert db.query(MailMensaje).count() == 0 and db.query(MailBorrado).count() == 0
 
+    def test_moving_back_to_inbox_keeps_the_row_until_the_sync_takes_it_over(
+        self, client, db, auth_headers, escribir, buzon, servidor, avisos
+    ):
+        """Verify #2727: out of Spam is a core need. The row stays (its link and read state too) under no server
+        number; the sync finds the mail in INBOX under its new UID and takes the row over by Message-ID."""
+        en_spam = _mail(db, buzon, 4, carpeta="INBOX.spam", leido=True)
+        r = _post(client, auth_headers, "mover", {"ids": [en_spam.id], "carpeta": "INBOX"})
+        assert r.json() == {"ok": [en_spam.id], "fallidos": []}
+        assert servidor.movidos == [("INBOX.spam", [4], "INBOX")]
+        (fila,) = db.query(MailMensaje).all()
+        assert (fila.id, fila.carpeta, fila.uidvalidity) == (en_spam.id, "INBOX", UIDVALIDITY_LOCAL)
+        crudo = (
+            "From: Cliente Ejemplo <cliente@example.org>\r\nTo: ventas@example.com\r\nSubject: Asunto 4\r\n"
+            "Date: Mon, 14 Dec 2026 10:04:00 -0300\r\nMessage-ID: <m4@example.org>\r\n"
+            "Content-Type: text/plain; charset=utf-8\r\n\r\nHola\r\n"
+        ).encode()
+
+        class Imap:
+            def uidvalidity(self, carpeta):
+                return 7
+
+            def uids(self, carpeta, desde=1, hasta=None):
+                return [u for u in ([50] if carpeta == "INBOX" else []) if u >= desde]
+
+            def traer(self, carpeta, uids):
+                return [(50, crudo)] if carpeta == "INBOX" and 50 in uids else []
+
+            def carpeta_enviados(self):
+                return "INBOX.Sent"
+
+            def vistos(self, carpeta, uids):
+                return {50: True} if 50 in uids else {}
+
+            def marcar_vistos(self, carpeta, uids):
+                pass
+
+            def desmarcar_vistos(self, carpeta, uids):
+                pass
+
+            def cerrar(self):
+                pass
+
+        from contextlib import nullcontext
+
+        acciones.sync.sincronizar(lambda: nullcontext(db), conectar=lambda *a: Imap())
+        db.expire_all()
+        (fila,) = db.query(MailMensaje).all()
+        assert (fila.id, fila.carpeta, fila.uidvalidity, fila.uid, fila.leido) == (en_spam.id, "INBOX", 7, 50, True)
+
     def test_a_folder_the_server_does_not_have_is_refused(
         self, client, db, auth_headers, escribir, buzon, servidor, avisos
     ):
@@ -353,7 +435,7 @@ class TestMover:
         [
             ("INBOX.Trash", "usá Borrar"),  # Delete is the way to the Trash: it keeps the log
             ("INBOX.Sent", "Pricing ya muestra"),  # the sync would read a received mail back as sent
-            ("INBOX", "Pricing ya muestra"),
+            ("INBOX", "Ya está en INBOX"),  # a mail of INBOX itself: nothing to move
         ],
     )
     def test_trash_and_the_folders_pricing_follows_are_not_destinations(
@@ -368,7 +450,7 @@ class TestMover:
         r = client.get(f"/api/mail/buzones/{buzon.id}/carpetas", headers=auth_headers)
         assert r.status_code == 200, r.text
         assert r.json() == [
-            {"nombre": "INBOX", "papelera": False, "destino": False},
+            {"nombre": "INBOX", "papelera": False, "destino": True},  # out of Spam (verify #2727)
             {"nombre": "INBOX.Sent", "papelera": False, "destino": False},
             {"nombre": "INBOX.Trash", "papelera": True, "destino": False},
             {"nombre": "INBOX.Archive", "papelera": False, "destino": True},

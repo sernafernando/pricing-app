@@ -25,4 +25,7 @@ class MailBorrado(Base):
     asunto = Column(String(998), nullable=True)
     fecha = Column(DateTime(timezone=True), nullable=True)  # the mail's own date
     destino = Column(String(270), nullable=False)  # "papelera:<folder>" | "expunge" (gone for good)
+    # "pendiente" while the server acts (written before it), "confirmado" once Pricing removed the mail; a pending row
+    # left by a failure after the server acted is settled by the next `mail.sync` pass.
+    estado = Column(String(12), nullable=False, default="confirmado", server_default="confirmado")
     borrado_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now(), index=True)

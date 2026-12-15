@@ -23,6 +23,11 @@ class Cliente:
         self.registro = registro
         self.capabilities = capacidades
         self.falla: set[str] = set()  # commands the server answers NO
+        self.validez = b"7"  # the UIDVALIDITY of the folder's SELECT answer
+
+    def response(self, codigo):
+        assert codigo == "UIDVALIDITY"
+        return codigo, [self.validez]
 
     def uid(self, comando, *args):
         self.registro.append((comando, *args))
@@ -41,13 +46,13 @@ def _conexion(*capacidades):
 
 def test_move_uses_uid_move_when_the_server_has_it():
     c, registro = _conexion("IMAP4REV1", "MOVE", "UIDPLUS")
-    c.mover("INBOX", [3, 5], "INBOX.Trash")
+    c.mover("INBOX", [3, 5], "INBOX.Trash", 7)
     assert registro == [("SELECT", "INBOX", False), ("MOVE", "3,5", '"INBOX.Trash"')]
 
 
 def test_without_move_it_copies_flags_and_expunges_only_those_uids():
     c, registro = _conexion("IMAP4REV1", "UIDPLUS")
-    c.mover("INBOX", [3, 5], "Papelera ñ")
+    c.mover("INBOX", [3, 5], "Papelera ñ", 7)
     assert registro == [
         ("SELECT", "INBOX", False),
         ("COPY", "3,5", '"Papelera &APE-"'),
@@ -61,15 +66,15 @@ def test_without_uidplus_nothing_is_expunged(accion):
     c, registro = _conexion("IMAP4REV1")
     with pytest.raises(acciones.SinUidplus):
         if accion == "mover":
-            c.mover("INBOX", [3], "INBOX.Trash")
+            c.mover("INBOX", [3], "INBOX.Trash", 7)
         else:
-            c.borrar("INBOX", [3])
+            c.borrar("INBOX", [3], 7)
     assert not [r for r in registro if r[0] in ("COPY", "STORE", "EXPUNGE")]
 
 
 def test_delete_without_trash_flags_and_expunges_only_those_uids():
     c, registro = _conexion("IMAP4REV1", "UIDPLUS")
-    c.borrar("INBOX.Trash", [8])
+    c.borrar("INBOX.Trash", [8], 7)
     assert registro == [
         ("SELECT", "INBOX.Trash", False),
         ("STORE", "8", "+FLAGS.SILENT", "(\\Deleted)"),
@@ -94,4 +99,17 @@ def test_a_copy_that_could_not_be_removed_from_its_folder_says_so():
     c, registro = _conexion("IMAP4REV1", "UIDPLUS")
     c._mb.client.falla = {"EXPUNGE"}
     with pytest.raises(acciones.CopiadoSinQuitar):
-        c.mover("INBOX", [3], "INBOX.Archive")
+        c.mover("INBOX", [3], "INBOX.Archive", 7)
+
+
+@pytest.mark.parametrize("accion", ["mover", "borrar"])
+def test_a_folder_renumbered_since_it_was_read_is_never_touched(accion):
+    """Verify #2727 (a): the UIDVALIDITY checked is the one of the read-write SELECT the action runs under."""
+    c, registro = _conexion("IMAP4REV1", "MOVE", "UIDPLUS")
+    c._mb.client.validez = b"8"
+    with pytest.raises(acciones.CarpetaRenumerada):
+        if accion == "mover":
+            c.mover("INBOX", [3], "INBOX.Archive", 7)
+        else:
+            c.borrar("INBOX", [3], 7)
+    assert registro == [("SELECT", "INBOX", False)]
