@@ -87,6 +87,7 @@ class MensajeResumen(BaseModel):
     tiene_adjuntos: bool
     hilo_id: Optional[str]
     extracto: str
+    leido: bool = True
     contraparte: Optional[str] = None
     vinculo: Optional[Vinculo] = None
 
@@ -94,6 +95,7 @@ class MensajeResumen(BaseModel):
 class Pagina(BaseModel):
     total: int
     mensajes: List[MensajeResumen]
+    no_leidos: int = 0  # received mail not read yet, in the mailbox asked for or all of the user's
 
 
 class Adjunto(BaseModel):
@@ -136,6 +138,7 @@ def _resumen(m: MailMensaje, nombres: Nombres = ({}, {})) -> MensajeResumen:
         tiene_adjuntos=m.tiene_adjuntos,
         hilo_id=m.hilo_id,
         extracto=servicio.extracto(m.texto),
+        leido=bool(m.leido) or not m.entrante,
         contraparte=m.contraparte,
         vinculo=_vinculo(m, nombres),
     )
@@ -183,7 +186,8 @@ def listar(
         raise HTTPException(status_code=404, detail="Buzón no encontrado")
     total, pagina = resultado
     nombres = vinculos.nombres(db, pagina)
-    return Pagina(total=total, mensajes=[_resumen(m, nombres) for m in pagina])
+    no_leidos = servicio.no_leidos(db, usuario, buzon_id)
+    return Pagina(total=total, mensajes=[_resumen(m, nombres) for m in pagina], no_leidos=no_leidos)
 
 
 @router.get("/mensajes/{mensaje_id}", response_model=MensajeCompleto)
@@ -191,6 +195,7 @@ def leer(
     mensaje_id: int, db: Session = Depends(get_db), usuario: Usuario = Depends(get_current_user)
 ) -> MensajeCompleto:
     m = _mensaje(db, usuario, mensaje_id)
+    servicio.marcar_leido(db, m)  # never waits for the mail server: mail.sync flags it \Seen there
     respuesta = _completo(db, m)
     servicio.auditar_lectura(db, usuario, m)
     return respuesta

@@ -41,6 +41,7 @@ VALID_CHANNELS = {
     "producto_color:changed",
     "publicacion_color:changed",
     "proveedores:sync",
+    "mail:nuevo",  # mail.sync stored mail or a read state changed: the open inboxes reload (no mail data in it)
 }
 
 

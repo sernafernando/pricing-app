@@ -5,14 +5,23 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import MailBandeja from './MailBandeja';
 import api from '../services/api';
 
 vi.mock('../services/api', () => ({ default: { get: vi.fn(), post: vi.fn() } }));
+const sse = vi.hoisted(() => ({ handlers: {} }));
+vi.mock('../hooks/useSSEChannel', () => ({
+  useSSEChannel: (channel, handler) => {
+    sse.handlers[channel] = handler;
+  },
+}));
 const permisos = new Set(['mail.ver', 'mail.escribir', 'clientes.editar_contacto']);
 vi.mock('../contexts/PermisosContext', () => ({ usePermisos: () => ({ tienePermiso: (p) => permisos.has(p) }) }));
+
+// A list row (the reader repeats the subject).
+const filaDe = (asunto) => screen.getAllByText(asunto).map((e) => e.closest('button[data-leido]')).find(Boolean);
 
 const abrir = (ruta = '/mail') =>
   render(
@@ -33,12 +42,14 @@ const RESUMEN = {
   tiene_adjuntos: true,
   hilo_id: '<h1@example.org>',
   extracto: '¿Tienen stock?',
+  leido: false,
   contraparte: 'cliente@example.org',
   vinculo: null,
 };
 
 const COMPLETO = {
   ...RESUMEN,
+  leido: true,
   cc: [],
   texto: '¿Tienen stock?\n> viejo',
   texto_visible: '¿Tienen stock?',
@@ -133,5 +144,69 @@ describe('MailBandeja', () => {
     expect(original.innerHTML).not.toContain('tracker.example.org');
     expect(screen.getByRole('button', { name: /lista.pdf/ })).toBeInTheDocument();
     expect(screen.getByText('Re: Consulta de stock')).toBeInTheDocument();
+  });
+
+  it('updates by itself when mail arrives, keeping the folder, the open mail and the scroll', async () => {
+    // Owner 15/12: "no actualiza sola la sección, si no refresheo yo no trae nada".
+    abrir();
+    fireEvent.click(await screen.findByText('Consulta de stock'));
+    await screen.findByRole('article');
+    fireEvent.click(screen.getByRole('button', { name: 'Recibidos' }));
+    await waitFor(() =>
+      expect(api.get).toHaveBeenLastCalledWith('/mail/mensajes', { params: { carpeta: 'recibidos', offset: 0, limit: 50 } }),
+    );
+    const lista = filaDe('Consulta de stock').closest('ul');
+    lista.scrollTop = 120;
+    const nuevo = { ...RESUMEN, id: 13, asunto: 'Pedido nuevo', fecha: '2026-12-15T13:00:00Z' };
+    api.get.mockImplementation((url) => {
+      if (url === '/mail/mensajes') return Promise.resolve({ data: { total: 2, mensajes: [nuevo, RESUMEN] } });
+      if (url === '/mail/mensajes/11') return Promise.resolve({ data: COMPLETO });
+      return Promise.resolve({ data: [] });
+    });
+    const aperturas = () => api.get.mock.calls.filter(([url]) => url === '/mail/mensajes/11').length;
+    const abiertasAntes = aperturas();
+    act(() => sse.handlers['mail:nuevo']({ channel: 'mail:nuevo', data: { hint: 'reload' } }));
+    expect(await screen.findByText('Pedido nuevo')).toBeInTheDocument();
+    expect(api.get).toHaveBeenLastCalledWith('/mail/mensajes', { params: { carpeta: 'recibidos', offset: 0, limit: 50 } });
+    expect(screen.getByRole('article')).toHaveTextContent('¿Tienen stock?'); // still open
+    expect(filaDe('Pedido nuevo').closest('ul')).toBe(lista); // the same list: the scroll stays
+    expect(lista.scrollTop).toBe(120);
+    expect(aperturas()).toBe(abiertasAntes); // the open mail is not fetched again
+  });
+
+  it('shows a sent mail in the list right after Enviar', async () => {
+    // Owner 15/12: "acabo de mandar un mail, llegó al destinatario y no lo veo en los enviados".
+    api.post.mockResolvedValue({ data: { message_id: '<x@example.com>', copia_en_enviados: true } });
+    abrir();
+    await screen.findByText('Consulta de stock');
+    const antes = api.get.mock.calls.filter(([url]) => url === '/mail/mensajes').length;
+    fireEvent.click(screen.getByRole('button', { name: /Nuevo mail/ }));
+    fireEvent.change(screen.getByLabelText('Para'), { target: { value: 'cliente@example.org' } });
+    fireEvent.change(screen.getByLabelText('Asunto'), { target: { value: 'Presupuesto' } });
+    fireEvent.click(screen.getByRole('button', { name: /Enviar/ }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/mail/enviar', expect.anything()));
+    await waitFor(() =>
+      expect(api.get.mock.calls.filter(([url]) => url === '/mail/mensajes').length).toBeGreaterThan(antes),
+    );
+  });
+
+  it('tells unread mail apart and marks it read when opened', async () => {
+    api.get.mockImplementation((url) => {
+      if (url === '/mail/mis-buzones') return Promise.resolve({ data: [{ id: 1, direccion: 'ventas@example.com', nombre: 'Ventas' }] });
+      if (url === '/mail/mensajes')
+        return Promise.resolve({ data: { total: 2, no_leidos: 1, mensajes: [RESUMEN, { ...RESUMEN, id: 12, asunto: 'Ya leído', leido: true }] } });
+      if (url === '/mail/mensajes/11') return Promise.resolve({ data: COMPLETO });
+      return Promise.reject(new Error(url));
+    });
+    abrir();
+    const fila = (await screen.findByText('Consulta de stock')).closest('button');
+    expect(fila).toHaveAttribute('data-leido', 'false');
+    expect(fila).toHaveTextContent('No leído');
+    expect(filaDe('Ya leído')).toHaveAttribute('data-leido', 'true');
+    expect(screen.getByText('1 sin leer')).toBeInTheDocument();
+    fireEvent.click(fila);
+    await screen.findByRole('article');
+    await waitFor(() => expect(filaDe('Consulta de stock')).toHaveAttribute('data-leido', 'true'));
+    expect(screen.queryByText('1 sin leer')).not.toBeInTheDocument();
   });
 });

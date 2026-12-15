@@ -67,6 +67,10 @@ class MailMensaje(Base):
     texto = Column(Text, nullable=True)
     html = Column(Text, nullable=True)  # raw: sanitized by the frontend (DOMPurify) before it is shown
     tiene_adjuntos = Column(Boolean, nullable=False, default=False)
+    # Read: the server's \Seen, both ways. Opened in Pricing it is read at once and `leido_pendiente` until the next
+    # `mail.sync` pass flags it \Seen on the server (a failed write stays pending and is retried). Sent mail is read.
+    leido = Column(Boolean, nullable=False, default=False, server_default="false")
+    leido_pendiente = Column(Boolean, nullable=False, default=False, server_default="false")
     cliente_cust_id = Column(Integer, nullable=True, index=True)
     proveedor_id = Column(Integer, ForeignKey("proveedores.id", ondelete="SET NULL"), nullable=True, index=True)
     vinculo_por = Column(String(16), nullable=True)  # direccion | dominio | manual

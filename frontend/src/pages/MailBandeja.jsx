@@ -5,6 +5,7 @@ import api from '../services/api';
 import VincularMail from '../components/mail/VincularMail';
 import Redactar from '../components/mail/Redactar';
 import { usePermisos } from '../contexts/PermisosContext';
+import { useSSEChannel } from '../hooks/useSSEChannel';
 import { sanitizeHtml } from '../utils/sanitizeHtml';
 import styles from './MailBandeja.module.css';
 
@@ -37,6 +38,10 @@ export default function MailBandeja() {
   const pedido = searchParams.get('mensaje');
   const [pagina, setPagina] = useState({ total: 0, mensajes: [] });
   const [offset, setOffset] = useState(0);
+  // Bumped when mail.sync stores mail or a read state changes (SSE), and after a send: the list reloads in place,
+  // keeping the folder, the open mail and the scroll (owner 15/12: "no actualiza sola la sección").
+  const [version, setVersion] = useState(0);
+  useSSEChannel('mail:nuevo', () => setVersion((v) => v + 1));
   const [abierto, setAbierto] = useState(null);
   const [original, setOriginal] = useState(false);
   const [error, setError] = useState(null);
@@ -66,7 +71,7 @@ export default function MailBandeja() {
         .catch(() => setError('No se pudo cargar el mail'));
     }, 250);
     return () => clearTimeout(t);
-  }, [filtros, offset]);
+  }, [filtros, offset, version]);
 
   const filtrar = (cambio) => {
     setOffset(0);
@@ -79,6 +84,16 @@ export default function MailBandeja() {
       const { data } = await api.get(`/mail/mensajes/${id}`);
       setAbierto(data);
       setError(null);
+      // Opening it marks it read (the server gets its \Seen on the next sync): the list shows it without a reload.
+      setPagina((p) => {
+        const fila = p.mensajes.find((m) => m.id === id);
+        if (!fila || fila.leido !== false) return p;
+        return {
+          ...p,
+          no_leidos: Math.max(0, (p.no_leidos || 0) - (fila.entrante ? 1 : 0)),
+          mensajes: p.mensajes.map((m) => (m.id === id ? { ...m, leido: true } : m)),
+        };
+      });
     } catch {
       setError('No se pudo abrir el mail');
     }
@@ -158,6 +173,7 @@ export default function MailBandeja() {
               </button>
             ))}
           </div>
+          {pagina.no_leidos > 0 && <span className={styles.noLeidos}>{pagina.no_leidos} sin leer</span>}
           <button
             type="button"
             className={`${styles.segmento} ${filtros.vinculo ? styles.segmentoActivo : ''}`}
@@ -212,6 +228,7 @@ export default function MailBandeja() {
           onCerrar={() => setRedactando(null)}
           onEnviado={(data) => {
             setBorradores(null);
+            setVersion((v) => v + 1); // the sent mail is already in Enviados
             // Stay open while it offers to mark the customer's unanswered WhatsApp chats.
             if (!data.whatsapp_sin_responder?.length) cierre.current = setTimeout(() => setRedactando(null), 1500);
           }}
@@ -245,9 +262,11 @@ export default function MailBandeja() {
             <li key={m.id}>
               <button
                 type="button"
-                className={`${styles.fila} ${abierto?.id === m.id ? styles.filaActiva : ''}`}
+                className={`${styles.fila} ${abierto?.id === m.id ? styles.filaActiva : ''} ${m.leido === false ? styles.noLeido : ''}`}
+                data-leido={m.leido === false ? 'false' : 'true'}
                 onClick={() => abrir(m.id)}
               >
+                {m.leido === false && <span className={styles.srOnly}>No leído</span>}
                 <span className={styles.filaArriba}>
                   {m.entrante ? <Inbox size={12} /> : <Send size={12} />}
                   <span className={styles.remitente}>{remitente(m)}</span>

@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import email
 from email import policy
+from contextlib import nullcontext
 from datetime import UTC, datetime
 
 import pytest
@@ -18,6 +19,7 @@ from app.models.mail_buzon import MailBuzon, MailBuzonAsignacion
 from app.models.mail_envio import MailBorrador, MailEnvio
 from app.models.mail_mensaje import MailMensaje
 from app.services.mail import envio as servicio
+from app.services.mail import sync
 
 CLAVE = "clave-inventada"
 ENVIAR = "/api/mail/enviar"
@@ -64,6 +66,7 @@ def servidor(monkeypatch):
 
     def append(host, puerto, usuario, password, carpeta, crudo):
         salida["append"].append((carpeta, crudo))
+        return salida.get("appenduid")  # (UIDVALIDITY, UID) when the server answers APPENDUID, else None
 
     monkeypatch.setattr(servicio, "enviar_smtp", smtp)
     monkeypatch.setattr(servicio, "copiar_a_enviados", append)
@@ -198,6 +201,119 @@ class TestEnviar:
         assert r.status_code == 200
         assert r.json()["copia_en_enviados"] is False
         assert len(servidor["smtp"]) == 1
+
+
+def _sincronizar(db, carpetas):
+    """One `mail.sync` pass over a fake server that holds `carpetas` ({folder: (uidvalidity, {uid: raw})})."""
+
+    class Falso:
+        def uidvalidity(self, carpeta):
+            return carpetas[carpeta][0]
+
+        def uids(self, carpeta, desde=1, hasta=None):
+            return sorted(u for u in carpetas[carpeta][1] if u >= desde and (hasta is None or u <= hasta))
+
+        def traer(self, carpeta, uids):
+            return [(u, carpetas[carpeta][1][u]) for u in uids]
+
+        def carpeta_enviados(self):
+            return "INBOX.Sent"
+
+        def vistos(self, carpeta, uids):
+            return {}
+
+        def marcar_vistos(self, carpeta, uids):
+            pass
+
+        def cerrar(self):
+            pass
+
+    return sync.sincronizar(lambda: nullcontext(db), conectar=lambda *a: Falso())
+
+
+def _enviados(client, auth_headers):
+    r = client.get("/api/mail/mensajes", params={"carpeta": "enviados"}, headers=auth_headers)
+    assert r.status_code == 200, r.text
+    return r.json()["mensajes"]
+
+
+class TestEnviadosAlToque:
+    """Owner 15/12: "acabo de mandar un mail, llegó al destinatario y no lo veo en los enviados". A sent mail was only
+    stored when `mail.sync` read it back from the Sent folder (up to 2 minutes later)."""
+
+    def test_a_sent_mail_is_in_enviados_right_away_under_the_uid_the_server_answered(
+        self, client, db, auth_headers, escribir, buzon, servidor
+    ):
+        servidor["appenduid"] = (9, 42)
+        assert client.post(ENVIAR, json={**CUERPO, "buzon_id": buzon.id}, headers=auth_headers).status_code == 200
+        (enviado,) = _enviados(client, auth_headers)
+        assert (enviado["asunto"], enviado["entrante"], enviado["para"]) == (
+            "Re: Consulta",
+            False,
+            ["cliente@cliente.example"],
+        )
+        (fila,) = db.query(MailMensaje).all()
+        assert (fila.carpeta, fila.uidvalidity, fila.uid) == ("INBOX.Sent", 9, 42)
+        assert fila.message_id == db.query(MailEnvio).one().message_id
+        assert fila.texto.strip() == "Sí, hay stock."
+        # The sync reads the same message back from the Sent folder: it is not stored twice.
+        _sincronizar(db, {"INBOX": (7, {}), "INBOX.Sent": (9, {42: servidor["append"][0][1]})})
+        assert db.query(MailMensaje).count() == 1
+        assert len(_enviados(client, auth_headers)) == 1
+
+    def test_without_appenduid_the_copy_is_stored_and_the_sync_takes_it_over_by_message_id(
+        self, client, db, auth_headers, escribir, buzon, servidor
+    ):
+        assert client.post(ENVIAR, json={**CUERPO, "buzon_id": buzon.id}, headers=auth_headers).status_code == 200
+        assert len(_enviados(client, auth_headers)) == 1
+        (fila,) = db.query(MailMensaje).all()
+        assert fila.uidvalidity == servicio.UIDVALIDITY_LOCAL
+        _sincronizar(db, {"INBOX": (7, {}), "INBOX.Sent": (9, {42: servidor["append"][0][1]})})
+        (fila,) = db.query(MailMensaje).all()
+        assert (fila.uidvalidity, fila.uid) == (9, 42)  # now the server's: its attachments load like any mail
+        # A later pass does not undo it nor store it again.
+        _sincronizar(db, {"INBOX": (7, {}), "INBOX.Sent": (9, {42: servidor["append"][0][1]})})
+        assert [(f.uidvalidity, f.uid) for f in db.query(MailMensaje).all()] == [(9, 42)]
+
+    def test_when_the_sync_stores_it_first_the_send_does_not_store_it_again(
+        self, client, db, auth_headers, escribir, buzon, servidor, monkeypatch
+    ):
+        """The sync can read the Sent folder between the APPEND and the send storing its copy."""
+
+        def append(host, puerto, usuario, password, carpeta, crudo):
+            servidor["append"].append((carpeta, crudo))
+            _sincronizar(db, {"INBOX": (7, {}), "INBOX.Sent": (9, {42: crudo})})
+            return None
+
+        monkeypatch.setattr(servicio, "copiar_a_enviados", append)
+        assert client.post(ENVIAR, json={**CUERPO, "buzon_id": buzon.id}, headers=auth_headers).status_code == 200
+        assert [(f.uidvalidity, f.uid) for f in db.query(MailMensaje).all()] == [(9, 42)]
+        assert len(_enviados(client, auth_headers)) == 1
+
+    def test_a_mail_whose_copy_to_sent_failed_still_shows_in_enviados(
+        self, client, auth_headers, escribir, buzon, servidor, monkeypatch
+    ):
+        def append(*args):
+            raise RuntimeError("APPEND failed")
+
+        monkeypatch.setattr(servicio, "copiar_a_enviados", append)
+        assert client.post(ENVIAR, json={**CUERPO, "buzon_id": buzon.id}, headers=auth_headers).status_code == 200
+        assert len(_enviados(client, auth_headers)) == 1
+
+    def test_a_reply_is_stored_in_its_thread(self, client, db, auth_headers, escribir, buzon, servidor):
+        original = _original(db, buzon)
+        r = client.post(
+            ENVIAR, json={**CUERPO, "buzon_id": buzon.id, "en_respuesta_a": original.id}, headers=auth_headers
+        )
+        assert r.status_code == 200, r.text
+        hilo = client.get(f"/api/mail/mensajes/{original.id}", headers=auth_headers).json()["hilo"]
+        assert [h["entrante"] for h in hilo] == [True, False]
+
+    def test_the_inbox_is_told_to_reload(self, client, auth_headers, escribir, buzon, servidor, monkeypatch):
+        avisos = []
+        monkeypatch.setattr(servicio, "sse_publish_any_process", lambda canal, data=None: avisos.append(canal))
+        assert client.post(ENVIAR, json={**CUERPO, "buzon_id": buzon.id}, headers=auth_headers).status_code == 200
+        assert avisos == ["mail:nuevo"]
 
 
 class TestBorradores:

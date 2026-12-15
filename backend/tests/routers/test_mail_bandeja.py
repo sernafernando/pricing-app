@@ -170,3 +170,24 @@ class TestLeer:
         r = client.get(f"/api/mail/mensajes/{m3.id}/adjuntos/0", headers=auth_headers)
         assert r.status_code == 200
         assert "filename*=UTF-8''factura%20%E2%80%93%20%E2%82%AC.pdf" in r.headers["content-disposition"]
+
+
+class TestLeidos:
+    """Owner 15/12: he could not tell read mail from unread. A received mail starts as the server has it (\\Seen) and
+    opening it in Pricing marks it read; what the user sent is always read."""
+
+    def test_the_list_says_which_mail_is_unread_and_how_many(self, client, auth_headers, ver, datos):
+        r = client.get("/api/mail/mensajes", headers=auth_headers)
+        assert r.status_code == 200, r.text
+        cuerpo = r.json()
+        por_asunto = {m["asunto"]: m["leido"] for m in cuerpo["mensajes"]}
+        assert por_asunto["Consulta de stock"] is False
+        assert por_asunto["Re: Consulta de stock"] is True  # sent
+        unread = sum(1 for m in cuerpo["mensajes"] if m["entrante"] and not m["leido"])
+        assert cuerpo["no_leidos"] == unread > 0
+
+    def test_opening_a_mail_marks_it_read_for_the_list(self, client, auth_headers, ver, datos):
+        m1 = datos["m1"]
+        assert client.get(f"/api/mail/mensajes/{m1.id}", headers=auth_headers).json()["leido"] is True
+        lista = client.get("/api/mail/mensajes", headers=auth_headers).json()
+        assert {m["id"]: m["leido"] for m in lista["mensajes"]}[m1.id] is True
