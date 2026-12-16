@@ -14,7 +14,7 @@ from datetime import UTC, datetime, time, timedelta
 
 from app.core.database import get_background_db
 from app.services.tn_vinculaciones.gbp import ErrorLecturaGbp, leer_relaciones_gbp
-from app.services.tn_vinculaciones.importar import importar_desde_gbp
+from app.services.tn_vinculaciones.importar import ImportEnCurso, importar_desde_gbp
 from app.workers.context import JobResult, WorkerContext
 
 logger = logging.getLogger(__name__)
@@ -48,7 +48,12 @@ class TnVinculacionesHandler:
             return JobResult(success=True, detail={"skipped": "stopping"})
 
         with get_background_db() as db:
-            resumen = importar_desde_gbp(db, relaciones)
+            try:
+                resumen = importar_desde_gbp(db, relaciones)
+            except ImportEnCurso:
+                # Another import (a "Releer GBP") is writing the same links right now: nothing to do this hour.
+                db.rollback()
+                return JobResult(success=True, detail={"skipped": "import_en_curso"})
             db.commit()
         logger.info("tienda_nube.vinculaciones: %s", resumen.detalle())
         return JobResult(success=True, detail=resumen.detalle())
