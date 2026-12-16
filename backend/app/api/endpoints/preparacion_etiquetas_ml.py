@@ -80,6 +80,8 @@ class EnvioEtiqueta(BaseModel):
     # date for Colecta), the one a reprint keeps; None when it was never loaded.
     fecha_envio_original: Optional[date] = None
     fecha: Optional[datetime] = None
+    # The Argentine day ML expects it dispatched (today, or earlier when late); None = "sin fecha de despacho".
+    fecha_despacho: Optional[date] = None
     productos: List[ProductoEnvio]
     unidades: int
     grupo: str

@@ -28,8 +28,18 @@ vi.mock('../services/mlPublicationsPresets', () => ({
 const permisos = new Set();
 vi.mock('../contexts/PermisosContext', () => ({ usePermisos: () => ({ tienePermiso: (p) => permisos.has(p) }) }));
 
+// The local calendar day, as the API writes dates (YYYY-MM-DD).
+const dia = (offset = 0) => {
+  const d = new Date();
+  d.setDate(d.getDate() + offset);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+const ddmm = (iso) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}`;
+
 const envio = (shipment_id, tamano, grupo, cantidad = 1, tipo = 'flex', domicilio = 'particular', zona = 'caba') => ({
   shipment_id,
+  // The day ML expects it dispatched: the API lists only today's and late ones.
+  fecha_despacho: dia(),
   tipo,
   domicilio,
   zona: tipo === 'colecta' ? null : zona,
@@ -690,5 +700,59 @@ describe('TabEtiquetasML: ¿Para cuándo? (S2/S2c)', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Mantener la actual' }));
     await waitFor(() => expect(llamadasA('/imprimir')).toHaveLength(1));
     expect(llamadasA('/imprimir')[0][1].fecha_envio).toBe(diaLocal(1));
+  });
+});
+
+describe('TabEtiquetasML: día de despacho', () => {
+  const ENVIOS_DESPACHO = [
+    { ...envio('1', 'chico', 'R1'), fecha_despacho: dia() },
+    { ...envio('2', 'chico', 'R1'), fecha_despacho: dia(-2) },
+    { ...envio('3', 'chico', 'R1'), fecha_despacho: null },
+  ];
+
+  it('shows each shipment its dispatch day, late ones marked, and the ones without one say so', async () => {
+    api.get.mockResolvedValue({ data: ENVIOS_DESPACHO });
+    render(<TabEtiquetasML />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Ver envíos de R1 — Prod R1' }));
+    const fila = (id) => screen.getByLabelText(`Seleccionar envío ${id}`).closest('li');
+    expect(within(fila('1')).getByText(`Despacho ${ddmm(dia())}`)).toBeInTheDocument();
+    expect(within(fila('1')).queryByText(/atrasado/)).not.toBeInTheDocument();
+    expect(within(fila('2')).getByText(`Despacho ${ddmm(dia(-2))} · atrasado`)).toBeInTheDocument();
+    expect(within(fila('3')).getByText('Sin fecha de despacho')).toBeInTheDocument();
+  });
+
+  it('a batch never takes a shipment without a dispatch day; choosing it one by one prints it', async () => {
+    api.get.mockResolvedValue({ data: ENVIOS_DESPACHO });
+    api.post.mockResolvedValue({ data: { zpl: 'z', impresos: ['1', '2'], errores: [], carga_activa: false } });
+    render(<TabEtiquetasML />);
+    await elegirFlex();
+    fireEvent.click(await screen.findByRole('button', { name: /Imprimir lote chico/ }));
+    await confirmarFecha();
+    await waitFor(() =>
+      expect(api.post).toHaveBeenCalledWith(
+        '/preparacion/etiquetas-ml/imprimir',
+        expect.objectContaining({ shipment_ids: ['1', '2'], modo: 'lote' }),
+      ),
+    );
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Ver envíos de R1 — Prod R1' }));
+    fireEvent.click(screen.getByLabelText('Seleccionar envío 3'));
+    fireEvent.click(screen.getByRole('button', { name: /Imprimir seleccionadas \(1\)/ }));
+    await confirmarFecha();
+    await waitFor(() =>
+      expect(api.post).toHaveBeenLastCalledWith(
+        '/preparacion/etiquetas-ml/imprimir',
+        expect.objectContaining({ shipment_ids: ['3'], modo: 'seleccion' }),
+      ),
+    );
+  });
+
+  it('a batch with only shipments without a dispatch day is off, and says why', async () => {
+    api.get.mockResolvedValue({ data: [{ ...envio('3', 'chico', 'R1'), fecha_despacho: null }] });
+    render(<TabEtiquetasML />);
+    await elegirFlex();
+    const boton = await screen.findByRole('button', { name: /Imprimir lote chico/ });
+    expect(boton).toBeDisabled();
+    expect(boton).toHaveAttribute('title', expect.stringMatching(/sin fecha de despacho/i));
   });
 });

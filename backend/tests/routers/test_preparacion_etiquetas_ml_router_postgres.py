@@ -106,8 +106,14 @@ def _producto(pgdb, item_id, codigo, peso_g, volumen, lado=20):
     )
 
 
-def _envio(pgdb, shipment_id, logistic, lineas, substatus="ready_to_print", turbo=False, dias=1, order_id=None):
+def _envio(
+    pgdb, shipment_id, logistic, lineas, substatus="ready_to_print", turbo=False, dias=1, order_id=None, despacho=None
+):
+    """`despacho`: ML's dispatch cutoff (`estimated_delivery_time.pay_before`) as ML writes it; None leaves it out."""
     order_id = order_id or shipment_id * 10
+    opcion = {"shipping_method_id": 515282 if turbo else 73328}
+    if despacho is not None:
+        opcion["estimated_delivery_time"] = {"pay_before": despacho}
     pgdb.add(
         MlShipmentOps(
             shipment_id=shipment_id,
@@ -116,7 +122,7 @@ def _envio(pgdb, shipment_id, logistic, lineas, substatus="ready_to_print", turb
             substatus=substatus,
             logistic_type=logistic,
             date_created=AHORA - timedelta(days=dias),
-            raw_shipment={"shipping_option": {"shipping_method_id": 515282 if turbo else 73328}},
+            raw_shipment={"shipping_option": opcion},
         )
     )
     pgdb.add(MlOrdersOps(order_id=order_id, shipping_id=shipment_id, seller_id=1, ml_last_updated=AHORA))
@@ -849,3 +855,68 @@ def test_sin_fecha_es_el_dia_habil_de_argentina_no_el_del_reloj_del_servidor(hac
     dia_argentino = date(2027, 3, 9)
     assert _fechas_flex(pgdb) == {"101": dia_argentino}
     assert _en_colecta(pgdb) == {"103": (dia_argentino, 1, dia_argentino)}
+
+
+# Only what ML expects dispatched today (or late) is listed: the dispatch day is the Argentine day of ML's dispatch
+# cutoff, `estimated_delivery_time.pay_before` (09:00 the day of the colecta; the same day as `/shipments/{id}/sla`).
+HOY_AR = datetime.now(ZoneInfo(BUSINESS_TIMEZONE)).date()
+
+
+def _cutoff(dia: date, hora: str = "09:00") -> str:
+    return f"{dia.isoformat()}T{hora}:00.000-03:00"
+
+
+@pytest.fixture()
+def con_despacho(pgdb, config):
+    _producto(pgdb, 1, "CHICO1", 400, 1500)
+    _envio(pgdb, 201, "cross_docking", [("CHICO1", 1)], despacho=_cutoff(HOY_AR))
+    _envio(pgdb, 202, "cross_docking", [("CHICO1", 1)], despacho=_cutoff(HOY_AR + timedelta(days=1)))
+    _envio(pgdb, 203, "cross_docking", [("CHICO1", 1)], despacho=_cutoff(HOY_AR + timedelta(days=4)))
+    _envio(pgdb, 204, "cross_docking", [("CHICO1", 1)], despacho=_cutoff(HOY_AR - timedelta(days=1)))  # late
+    _envio(pgdb, 205, "self_service", [("CHICO1", 1)], despacho=_cutoff(HOY_AR, "23:00"))
+    _envio(pgdb, 206, "self_service", [("CHICO1", 1)], despacho=_cutoff(HOY_AR + timedelta(days=1), "13:00"))
+    _envio(pgdb, 207, "self_service", [("CHICO1", 1)])  # no cutoff from ML: listed, "sin fecha de despacho"
+    # Printed at ML for a later day: not offered for reprint today either.
+    _envio(
+        pgdb, 208, "cross_docking", [("CHICO1", 1)], substatus="printed", despacho=_cutoff(HOY_AR + timedelta(days=2))
+    )
+    _envio(pgdb, 209, "cross_docking", [("CHICO1", 1)], substatus="printed", despacho=_cutoff(HOY_AR))
+    pgdb.commit()
+
+
+def test_solo_lista_lo_que_ml_espera_despachado_hoy_o_atrasado(hacer_cliente, con_despacho):
+    c = hacer_cliente()
+    envios = _por_id(c.get(URL))
+    # Today and late are listed; tomorrow and later are not (202, 203, 206).
+    assert set(envios) == {"201", "204", "205", "207"}
+    assert envios["201"]["fecha_despacho"] == HOY_AR.isoformat()
+    assert envios["204"]["fecha_despacho"] == (HOY_AR - timedelta(days=1)).isoformat()
+    assert envios["205"]["fecha_despacho"] == HOY_AR.isoformat()
+    # Missing: listed, with no dispatch date, so the screen shows it as "sin fecha de despacho".
+    assert envios["207"]["fecha_despacho"] is None
+    assert set(_por_id(c.get(URL, params={"tipo": "colecta"}))) == {"201", "204"}
+    assert set(_por_id(c.get(URL, params={"tipo": "flex"}))) == {"205", "207"}
+
+
+def test_reimprimir_tampoco_ofrece_las_de_otro_dia(hacer_cliente, con_despacho):
+    con_impresos = _por_id(hacer_cliente().get(URL, params={"incluir_impresos": True}))
+    assert set(con_impresos) == {"201", "204", "205", "207", "209"}
+
+
+def test_el_dia_de_despacho_es_el_de_argentina_no_el_de_utc(hacer_cliente, pgdb, config):
+    _producto(pgdb, 1, "CHICO1", 400, 1500)
+    # 23:30 today in Argentina is already tomorrow in UTC: it is still today's dispatch.
+    manana_utc = HOY_AR + timedelta(days=1)
+    _envio(pgdb, 301, "self_service", [("CHICO1", 1)], despacho=f"{manana_utc.isoformat()}T02:30:00.000Z")
+    # 01:00 tomorrow in Argentina, written in UTC: tomorrow's.
+    _envio(pgdb, 302, "self_service", [("CHICO1", 1)], despacho=f"{manana_utc.isoformat()}T04:00:00.000Z")
+    pgdb.commit()
+    envios = _por_id(hacer_cliente().get(URL))
+    assert set(envios) == {"301"} and envios["301"]["fecha_despacho"] == HOY_AR.isoformat()
+
+
+def test_un_cutoff_ilegible_es_sin_fecha_de_despacho(hacer_cliente, pgdb, config):
+    _producto(pgdb, 1, "CHICO1", 400, 1500)
+    _envio(pgdb, 401, "cross_docking", [("CHICO1", 1)], despacho="no es una fecha")
+    pgdb.commit()
+    assert _por_id(hacer_cliente().get(URL))["401"]["fecha_despacho"] is None

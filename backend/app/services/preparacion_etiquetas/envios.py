@@ -17,12 +17,14 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Awaitable, Callable, Optional
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 # Colecta's QR regex: "id" may come after carrier_data; it also matches the Flex QRs ("id" first).
 from app.api.endpoints.etiquetas_colecta import QR_JSON_REGEX
+from app.core.constants import BUSINESS_TIMEZONE
 from app.models.codigo_postal_cordon import CodigoPostalCordon
 from app.models.colecta import Colecta
 from app.models.etiqueta_colecta import EtiquetaColecta
@@ -54,6 +56,7 @@ ZONAS = ("caba", "cordon_1", "cordon_2", "cordon_3", INTERIOR)
 CON_ZONA = (FLEX, TURBO)
 # A shipment ready to ship for longer than this is a stale row, not a label to print today.
 VENTANA_DIAS = 30
+ZONA_NEGOCIO = ZoneInfo(BUSINESS_TIMEZONE)
 # ML /shipment_labels accepts up to 50 shipment ids per call.
 LOTE_ML = 50
 
@@ -80,6 +83,24 @@ def tipo_envio(envio: MlShipmentOps) -> str:
         return COLECTA
     opcion = (envio.raw_shipment or {}).get("shipping_option") or {}
     return TURBO if str(opcion.get("shipping_method_id")) == TURBO_SHIPPING_METHOD_ID else FLEX
+
+
+def dia_de_despacho(envio: MlShipmentOps) -> Optional[date]:
+    """The Argentine day ML expects the shipment dispatched: the day of its dispatch cutoff,
+    `shipping_option.estimated_delivery_time.pay_before` (09:00 of the colecta's day for Colecta). ML documents the
+    commitment in `/shipments/{id}/sla` (`expected_date`), which we do not store; on prod the two fall on the same day.
+    None when ML did not send it or it does not parse: the screen shows it as "sin fecha de despacho"."""
+    opcion = (envio.raw_shipment or {}).get("shipping_option") or {}
+    cutoff = (opcion.get("estimated_delivery_time") or {}).get("pay_before")
+    if not isinstance(cutoff, str):
+        return None
+    try:
+        momento = datetime.fromisoformat(cutoff.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if momento.tzinfo is None:
+        return momento.date()
+    return momento.astimezone(ZONA_NEGOCIO).date()
 
 
 def domicilio_de(envio: MlShipmentOps) -> str:
@@ -172,9 +193,19 @@ def listar(
     precio_min: Optional[Decimal] = None,
     precio_max: Optional[Decimal] = None,
 ) -> list[dict]:
-    """Printable shipments with their products, units, parcel size, address type, zone and ML sale price, oldest
-    first. The price range leaves out the shipments priced outside it; a shipment without a price stays (S4)."""
-    envios = envios_imprimibles(db, incluir_impresos)
+    """Printable shipments with their products, units, parcel size, address type, zone, ML sale price and dispatch
+    day, oldest first. The price range leaves out the shipments priced outside it; a shipment without a price stays
+    (S4). Only what ML expects dispatched today or earlier (late) is listed: a label for a later colecta or Flex day
+    is not today's work; one without a dispatch day stays, marked "sin fecha de despacho"."""
+    hoy = datetime.now(ZONA_NEGOCIO).date()
+    despacho = {}
+    envios_del_dia = []
+    for e in envios_imprimibles(db, incluir_impresos):
+        dia = dia_de_despacho(e)
+        if dia is None or dia <= hoy:
+            despacho[e.shipment_id] = dia
+            envios_del_dia.append(e)
+    envios = envios_del_dia
     # What this tab printed (or is printing) is not pending anymore, even before ML's sync moves it to `printed`.
     reclamados = reclamados_de(db, (str(e.shipment_id) for e in envios))
     if not incluir_impresos:
@@ -240,6 +271,7 @@ def listar(
                 # Printed: the date of its first print, which a reprint keeps (no date modal on a reprint).
                 "fecha_envio_original": originales.get(e.shipment_id),
                 "fecha": e.date_created,
+                "fecha_despacho": despacho[e.shipment_id],
                 "productos": productos,
                 "unidades": sum(p["cantidad"] for p in productos),
                 "grupo": productos[0]["codigo"] if len(productos) == 1 else VARIOS,

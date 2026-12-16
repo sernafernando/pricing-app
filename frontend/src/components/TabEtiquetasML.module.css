@@ -228,6 +228,27 @@
   color: var(--text-primary);
 }
 
+.despacho {
+  color: var(--text-secondary);
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.despachoAtrasado {
+  composes: despacho;
+  color: var(--error);
+}
+
+.sinDespacho {
+  padding: 1px 6px;
+  border-radius: var(--radius-sm);
+  border: 1px dashed var(--warning);
+  color: var(--text-secondary);
+  font-size: 0.8rem;
+  white-space: nowrap;
+}
+
 .sinPrecio {
   padding: 1px 6px;
   border-radius: var(--radius-sm);

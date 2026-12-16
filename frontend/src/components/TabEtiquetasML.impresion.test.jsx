@@ -28,8 +28,15 @@ vi.mock('../contexts/PermisosContext', () => ({ usePermisos: () => ({ tienePermi
 
 const MOTIVO_TIPO = 'Elegí Flex, Turbo o Colecta para imprimir';
 
+// Due today: the API lists only what ML expects dispatched by today (a batch skips the ones without that day).
+const hoy = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+
 const envio = (shipment_id, grupo, impreso = false) => ({
   shipment_id,
+  fecha_despacho: hoy(),
   tipo: 'flex',
   domicilio: 'particular',
   zona: 'caba',
