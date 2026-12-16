@@ -6,11 +6,11 @@ Permiso: Pedile a un administrador acceso al panel de administración (admin.ver
 
 ## Para qué sirve
 
-Panel de administración con pestañas: General, Empresas, Comisiones, Subcategorías, Constantes Pricing, Tiendas Oficiales, Marcas sin stock, Usuarios (permisos), Roles y Mail (solo con el permiso para administrar buzones).
+Panel de administración con pestañas: General, Empresas, Comisiones, Subcategorías, Constantes Pricing, Tiendas Oficiales, Marcas sin stock, Usuarios (permisos), Roles, Mail (solo con el permiso para administrar buzones) y Usuarios GBP (solo con el permiso para cargar los usuarios de GBP de los vendedores).
 
 ## Cómo se usa
 
-Arriba están las pestañas **General**, **Empresas**, **Comisiones**, **Subcategorías**, **Constantes Pricing**, **Tiendas Oficiales**, **Marcas sin stock**, **Usuarios** y **Roles**, y **Mail** si tenés el permiso **Administrar buzones de mail** (mail.administrar).
+Arriba están las pestañas **General**, **Empresas**, **Comisiones**, **Subcategorías**, **Constantes Pricing**, **Tiendas Oficiales**, **Marcas sin stock**, **Usuarios**, **Roles**, **Mail** si tenés el permiso **Administrar buzones de mail** (mail.administrar), y **Usuarios GBP** si tenés el permiso **Usuarios de GBP por vendedor** (gbp.ws_vendedores, solo administradores).
 
 En **General** se puede sincronizar todo (tipo de cambio, productos ERP, etc.) y hay limpieza masiva de rebate/web transferencia (con confirmación por palabra). En las demás pestañas se gestionan empresas, comisiones, subcategorías, constantes de pricing, tiendas oficiales, permisos de usuarios y roles.
 
@@ -68,6 +68,18 @@ Acá se cargan los buzones de mail de la empresa (Ferozo) y se elige quién ve c
 
 Se necesita el permiso **Administrar buzones de mail** (mail.administrar).
 
+### Usuarios GBP
+
+GBP le pone a cada cliente nuevo el vendedor del usuario de GBP que lo crea. Por eso **Nuevo cliente** (en **Clientes**) entra a GBP con el usuario del vendedor elegido, y cada vendedor necesita el suyo cargado acá.
+
+- **Nuevo usuario**: elegí el **Vendedor**, escribí el **Usuario de GBP** y la **Contraseña de GBP**. En la lista de vendedores no aparecen los que ya tienen usuario: hay uno por vendedor.
+- La contraseña se guarda cifrada y no se vuelve a mostrar nunca. En la tabla solo dice **Contraseña cargada**.
+- **Editar** (lápiz): la contraseña aparece como **Cargada**; tocá **Cambiar** para escribir una nueva. Si cambiás el usuario, tenés que volver a cargar la contraseña. Destildá **Activo** para que no se puedan crear clientes con ese vendedor.
+- **Probar conexión** (enchufe): entra a GBP con ese usuario, sin cambiar nada, y avisa si anduvo. Si falla, el punto del estado se pone rojo y el error queda en la tabla.
+- Cada alta y cada cambio queda en la auditoría (quién y cuándo), sin la contraseña.
+
+Se necesita el permiso **Usuarios de GBP por vendedor** (gbp.ws_vendedores), que solo tienen los administradores.
+
 ## Filtros y columnas
 
 Varían por pestaña.
@@ -79,6 +91,7 @@ Varían por pestaña.
 - CRUD de empresas, comisiones, subcategorías, constantes, tiendas, usuarios y roles.
 - **Marcas sin stock**: agregar o quitar marcas de la lista de marcas que se muestran aunque no tengan stock.
 - **Mail**: cargar buzones, probar la conexión y asignarlos a usuarios y roles.
+- **Usuarios GBP**: cargar el usuario de GBP de cada vendedor, cambiar su contraseña, activarlo o desactivarlo y probar la conexión.
 
 ## Preguntas frecuentes
 

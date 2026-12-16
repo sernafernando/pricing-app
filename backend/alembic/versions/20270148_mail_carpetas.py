@@ -1,7 +1,7 @@
 """Company mail: every folder of each mailbox.
 
-Revision ID: 20270146_mail_carpetas
-Revises: 20270145_mail_borrados
+Revision ID: 20270148_mail_carpetas
+Revises: 20270147_gbp_ws_vendedores
 Create Date: 2026-12-16
 
 handoffs/mail-todas-las-carpetas-tarea.md (owner: "Sí, todas las carpetas"): the sync reads every folder LIST answers,
@@ -15,8 +15,8 @@ from typing import Sequence, Union
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "20270146_mail_carpetas"
-down_revision: Union[str, None] = "20270145_mail_borrados"
+revision: str = "20270148_mail_carpetas"
+down_revision: Union[str, None] = "20270147_gbp_ws_vendedores"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

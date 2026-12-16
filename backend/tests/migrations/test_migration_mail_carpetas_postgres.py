@@ -1,4 +1,4 @@
-"""Migration `20270146_mail_carpetas` on a real Postgres: every folder's state row gets what LIST says of it (an
+"""Migration `20270148_mail_carpetas` on a real Postgres: every folder's state row gets what LIST says of it (an
 existing row stays on the server) and a mail gets its `huella`; the downgrade takes them out."""
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ from tests.services.ml_ads.test_account_level_migration import _script_directory
 _VERSIONS = os.path.join(
     os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "alembic", "versions"
 )
-_REVISION = "20270146_mail_carpetas"
+_REVISION = "20270148_mail_carpetas"
 
 _DDL = """
 CREATE TABLE mail_sync_estado (id serial PRIMARY KEY, buzon_id integer NOT NULL, carpeta varchar(255) NOT NULL);
@@ -60,7 +60,7 @@ def engine() -> Iterator[Engine]:
 
 def test_one_parent_and_the_single_head() -> None:
     script = _script_directory()
-    assert script.get_revision(_REVISION).down_revision == "20270145_mail_borrados"
+    assert script.get_revision(_REVISION).down_revision == "20270147_gbp_ws_vendedores"
     [head] = script.get_heads()
     assert _REVISION in {r.revision for r in script.walk_revisions(base="base", head=head)}
 
