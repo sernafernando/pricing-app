@@ -82,13 +82,10 @@
   background: var(--cf-bg-hover);
 }
 
-.num,
-.table th.num {
+/* Figures right-aligned; a `th.num` title stays centred (`.table th` outranks `.num`). */
+.num {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
-}
-
-.num {
   text-align: right;
 }
 

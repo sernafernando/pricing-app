@@ -42,7 +42,7 @@ const openingTags = (code, tag) => {
       else if (c === '}') depth -= 1;
       else if (c === '>' && depth === 0 && code[i - 1] !== '=') break;
     }
-    found.push({ text: code.slice(m.index, i + 1), line: code.slice(0, m.index).split('\n').length });
+    found.push({ text: code.slice(m.index, i + 1), start: m.index, end: i + 1, line: code.slice(0, m.index).split('\n').length });
   }
   return found;
 };
@@ -56,7 +56,8 @@ const classNamesIn = (tagText) => {
   return names.filter((n) => /^[A-Za-z_][\w-]*$/.test(n));
 };
 
-// Per stylesheet: the classes its importers put on column-header cells (a `<th>` that is not `scope="row"`),
+// Per stylesheet: the classes its importers put on column-header cells (a `<th>` that is no row or group label:
+// `scope="row"`, `"rowgroup"` and `"colgroup"` label a row or a span, not one column),
 // minus any class they also put on another element (a shared `.num` or `.numeric` that cells wear too). A plain
 // `.css` file is global, so every file counts for it.
 const usage = new Map(); // stylesheet -> { onHeaders, elsewhere }
@@ -79,8 +80,9 @@ for (const file of sources) {
     resolve(join(file, '..'), m[1]),
   );
   const targets = [...sheets, 'global'];
-  const headerTags = headerCellsIn(code).filter(({ text }) => !/scope=['"]row/.test(text));
-  const rowHeaders = headerCellsIn(code).filter(({ text }) => /scope=['"]row/.test(text));
+  const isLabel = ({ text }) => /scope=['"](row|rowgroup|colgroup)['"]/.test(text);
+  const headerTags = headerCellsIn(code).filter((tag) => !isLabel(tag));
+  const rowHeaders = headerCellsIn(code).filter(isLabel);
   const others = [...OTHER_TAGS.flatMap((tag) => openingTags(code, tag)), ...rowHeaders];
   for (const target of targets) {
     const { onHeaders, elsewhere } = usageOf(target);
@@ -88,8 +90,8 @@ for (const file of sources) {
     others.forEach(({ text }) => classNamesIn(text).forEach((n) => elsewhere.add(n)));
     // A class handed out by an expression outside any tag (`cellClass(col)`) may land on any cell.
     for (const m of code.matchAll(/styles\.(\w+)/g)) {
-      const inTag = [...headerTags, ...others].some(({ text }) => text.includes(m[0]));
-      if (!inTag) elsewhere.add(m[1]);
+      const inHeader = headerTags.some(({ start, end }) => m.index >= start && m.index < end);
+      if (!inHeader && !others.some(({ start, end }) => m.index >= start && m.index < end)) elsewhere.add(m[1]);
     }
   }
 }
@@ -145,6 +147,10 @@ describe('table column titles are centred app-wide', () => {
     expect(isHeaderSubject(':global(th)')).toBe(true);
     expect(isHeaderSubject('td')).toBe(false);
     expect(isHeaderSubject('td.numeric', classPattern(['numeric']))).toBe(false);
+    // A class the page also hands to body cells (Ventas ML builds `styles.numeric` for its <td>s) is no header class.
+    expect(headerOnly(join(SRC, 'pages/VentasML.module.css'))).not.toContain('numeric');
+    // A group label spanning the table (`scope="colgroup"`) keeps its own alignment.
+    expect(headerOnly(join(SRC, 'components/roles/MatrizRoles.module.css'))).not.toContain('categoria');
     expect(isHeaderSubject('.thumbnail')).toBe(false);
   });
 

@@ -248,7 +248,7 @@
   text-align: center;
 }
 
-/* Money headers sit over their figures: right-aligned like the cells. */
+/* Money titles are centred like every column title (the figures below stay right-aligned). */
 .table thead th.numeric {
   text-align: center;
 }
@@ -262,7 +262,7 @@
 /* Money columns: right-aligned on ONE edge, tabular digits so the
    thousands line up down the column. */
 .numeric {
-  text-align: center;
+  text-align: right;
   font-variant-numeric: tabular-nums;
 }
 

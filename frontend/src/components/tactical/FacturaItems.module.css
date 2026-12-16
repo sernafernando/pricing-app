@@ -126,14 +126,11 @@
   border-bottom: 0;
 }
 
-.tabla th.num,
+/* Figures right-aligned; a `th.num` title stays centred (`.tabla th` outranks `.num`). */
 .num {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
-}
-
-.num {
   text-align: right;
 }
 
