@@ -104,12 +104,13 @@ def _filtrada(
             return None
         ids = [buzon_id]
     consulta = db.query(MailMensaje).filter(MailMensaje.buzon_id.in_(ids or [-1]))
+    # Received and Sin leer stay the INBOX (mail-todas-las-carpetas S2): spam or archived mail is seen in its folder.
     if carpeta == "recibidos":
-        consulta = consulta.filter(MailMensaje.entrante.is_(True))
+        consulta = consulta.filter(MailMensaje.carpeta == "INBOX")
     elif carpeta == "enviados":
         consulta = consulta.filter(MailMensaje.entrante.is_(False))
     if no_leidos:  # Mis pendientes and the inbox's "Sin leer": received mail not read yet
-        consulta = consulta.filter(MailMensaje.entrante.is_(True), MailMensaje.leido.is_(False))
+        consulta = consulta.filter(MailMensaje.carpeta == "INBOX", MailMensaje.leido.is_(False))
     if vinculo == "sin_vincular":
         consulta = consulta.filter(MailMensaje.cliente_cust_id.is_(None), MailMensaje.proveedor_id.is_(None))
     if cliente_cust_id is not None:
@@ -168,7 +169,12 @@ def no_leidos(db: Session, usuario: Usuario, buzon_id: Optional[int] = None) -> 
         return 0
     return (
         db.query(MailMensaje)
-        .filter(MailMensaje.buzon_id.in_(ids), MailMensaje.entrante.is_(True), MailMensaje.leido.is_(False))
+        .filter(
+            MailMensaje.buzon_id.in_(ids),
+            MailMensaje.entrante.is_(True),
+            MailMensaje.carpeta == "INBOX",
+            MailMensaje.leido.is_(False),
+        )
         .count()
     )
 

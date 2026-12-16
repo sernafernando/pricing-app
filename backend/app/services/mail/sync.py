@@ -1,4 +1,10 @@
-"""Mail E2 (handoffs/mail-imap-plan.md §2): read INBOX and the Sent folder of every active mailbox into Pricing.
+"""Mail E2 (handoffs/mail-imap-plan.md §2): read every folder of every active mailbox into Pricing.
+
+Every folder LIST answers is read (mail-todas-las-carpetas S1), INBOX first, then Sent, then the rest by name; a
+folder flagged \\Noselect has no mail. Each folder keeps its own UIDVALIDITY and progress in `mail_sync_estado`, with
+what LIST says of it (delimiter, flags, still on the server). The Sent folder holds sent mail; every other folder
+holds received mail, with its read state mirrored. The night backfill of a folder other than INBOX and Sent reads only
+the last `MAIL_BACKFILL_DIAS` days (S5).
 
 Newest first: a folder's first run reads its newest `LOTE_NUEVOS` messages; what is older is the night backfill's
 (`backfill_hasta_uid`, `backfill`). Every later run reads the UIDs above the newest one stored (`ultimo_uid`), oldest
@@ -20,17 +26,19 @@ error kept here carries it. Database work happens in short sessions, never durin
 from __future__ import annotations
 
 import base64
+import hashlib
 import logging
 import re
 import ssl
 from contextlib import AbstractContextManager
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any, Callable, Iterable, Iterator, Optional, Protocol
 
 from imap_tools import AND, MailBox, MailMessage, MailMessageFlags
 from sqlalchemy import func, select, text, update
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.core.secretos import cifrador_mail
 from app.core.sse import sse_publish_any_process
 from app.models.mail_buzon import MailBuzon
@@ -69,6 +77,10 @@ class ConexionImap(Protocol):
     def traer(self, carpeta: str, uids: list[int]) -> Iterable[tuple[int, Any]]: ...
 
     def carpeta_enviados(self) -> Optional[str]: ...
+
+    def listar(self) -> list[tuple[str, str, list[str]]]: ...  # LIST: (name, delimiter, flags) per folder
+
+    def primer_uid_desde(self, carpeta: str, dia: date) -> Optional[int]: ...  # oldest UID with mail since `dia`
 
     def vistos(self, carpeta: str, uids: list[int]) -> dict[int, bool]: ...
 
@@ -229,6 +241,15 @@ class _ImapTools:
     def carpetas(self) -> list[tuple[str, list[str]]]:
         return [(c.name, list(c.flags)) for c in self._mb.folder.list()]
 
+    def listar(self) -> list[tuple[str, str, list[str]]]:
+        return [(c.name, c.delim, list(c.flags)) for c in self._mb.folder.list()]
+
+    def primer_uid_desde(self, carpeta: str, dia: date) -> Optional[int]:
+        """UID SEARCH SINCE: the oldest UID of the mail the server received from `dia` on."""
+        self._abrir(carpeta)
+        uids = [int(x) for x in self._mb.uids(AND(date_gte=dia))]
+        return min(uids) if uids else None
+
     def _capacidades(self) -> set[str]:
         return {str(c).upper() for c in self._mb.client.capabilities}
 
@@ -301,6 +322,14 @@ def _hilo(message_id: Optional[str], in_reply_to: Optional[str], referencias: Op
     return in_reply_to or message_id
 
 
+def huella(m: MailMessage) -> str:
+    """What tells a mail without Message-ID apart once it moved under a new UID: its From, To, Cc, Date and Subject
+    headers and its size, the same wherever the server keeps it."""
+    partes = [_cabecera(m, h) or "" for h in ("from", "to", "cc", "date", "subject")]
+    partes.append(str(len(m.obj.as_bytes())))
+    return hashlib.sha256("\x00".join(partes).encode("utf-8", "replace")).hexdigest()
+
+
 def mensaje(buzon_id: int, carpeta: str, uidvalidity: int, uid: int, crudo: Any, entrante: bool) -> MailMensaje:
     """A stored message out of what the server answered (imap-tools' MailMessage, or the raw bytes)."""
     m = MailMessage.from_bytes(crudo) if isinstance(crudo, (bytes, bytearray)) else crudo
@@ -312,6 +341,7 @@ def mensaje(buzon_id: int, carpeta: str, uidvalidity: int, uid: int, crudo: Any,
     de = (m.from_ or "").strip().lower()[:320] or None
     para, cc = _direcciones(m.to), _direcciones(m.cc)
     fila = MailMensaje(
+        huella=huella(m),
         buzon_id=buzon_id,
         carpeta=carpeta,
         uidvalidity=uidvalidity,
@@ -435,26 +465,46 @@ def guardar(db: Session, filas: list[MailMensaje]) -> int:
 
 
 def _leer(
-    session_factory: SessionFactory, conexion: ConexionImap, buzon_id: int, carpeta: str, uidvalidity: int, uids: list
+    session_factory: SessionFactory,
+    conexion: ConexionImap,
+    buzon_id: int,
+    carpeta: str,
+    uidvalidity: int,
+    uids: list,
+    entrante: bool,
 ) -> int:
     leidos = conexion.traer(carpeta, uids) if uids else []
-    filas = [mensaje(buzon_id, carpeta, uidvalidity, uid, crudo, carpeta == INBOX) for uid, crudo in leidos]
+    filas = [mensaje(buzon_id, carpeta, uidvalidity, uid, crudo, entrante) for uid, crudo in leidos]
     with session_factory() as db:
         nuevos = guardar(db, filas)
         db.commit()
     return nuevos
 
 
-def _backfill(session_factory: SessionFactory, conexion: ConexionImap, buzon_id: int, carpeta: str) -> int:
-    """One night batch of the folder's history: the `LOTE_BACKFILL` UIDs right below the oldest one stored."""
+def _backfill(
+    session_factory: SessionFactory,
+    conexion: ConexionImap,
+    buzon_id: int,
+    carpeta: str,
+    entrante: bool,
+    *,
+    ventana: bool,
+) -> int:
+    """One night batch of the folder's history: the `LOTE_BACKFILL` UIDs right below the oldest one stored. With
+    `ventana` (a folder other than INBOX and Sent) only the mail of the last `MAIL_BACKFILL_DIAS` days."""
     with session_factory() as db:
         estado = _estado(db, buzon_id, carpeta)
         hasta, uidvalidity, terminado = estado.backfill_hasta_uid, estado.uidvalidity, estado.backfill_terminado
+        db.commit()
     if terminado or not hasta or uidvalidity is None:
         return 0
-    viejos = conexion.uids(carpeta, 1, hasta - 1) if hasta > 1 else []
+    desde = 1
+    if ventana:
+        dia = datetime.now(UTC).date() - timedelta(days=settings.MAIL_BACKFILL_DIAS)
+        desde = conexion.primer_uid_desde(carpeta, dia) or hasta  # nothing since then: the history is done
+    viejos = conexion.uids(carpeta, desde, hasta - 1) if hasta > desde else []
     lote = viejos[-LOTE_BACKFILL:][::-1]  # newest of the old first
-    nuevos = _leer(session_factory, conexion, buzon_id, carpeta, uidvalidity, lote)
+    nuevos = _leer(session_factory, conexion, buzon_id, carpeta, uidvalidity, lote, entrante)
     with session_factory() as db:
         estado = _estado(db, buzon_id, carpeta)
         if lote:
@@ -464,7 +514,9 @@ def _backfill(session_factory: SessionFactory, conexion: ConexionImap, buzon_id:
     return nuevos
 
 
-def _carpeta(session_factory: SessionFactory, conexion: ConexionImap, buzon_id: int, carpeta: str) -> int:
+def _carpeta(
+    session_factory: SessionFactory, conexion: ConexionImap, buzon_id: int, carpeta: str, entrante: bool
+) -> int:
     uidvalidity = conexion.uidvalidity(carpeta)
     with session_factory() as db:
         estado = _estado(db, buzon_id, carpeta)
@@ -478,7 +530,7 @@ def _carpeta(session_factory: SessionFactory, conexion: ConexionImap, buzon_id: 
         pendientes = todos[-LOTE_NUEVOS:][::-1]  # first run: the newest, newest first; the rest is the backfill's
     else:
         pendientes = [u for u in todos if u > ultimo][:LOTE_NUEVOS]  # oldest first: a burst is never skipped
-    nuevos = _leer(session_factory, conexion, buzon_id, carpeta, uidvalidity, pendientes)
+    nuevos = _leer(session_factory, conexion, buzon_id, carpeta, uidvalidity, pendientes, entrante)
     with session_factory() as db:
         estado = _estado(db, buzon_id, carpeta)
         if pendientes:
@@ -649,6 +701,28 @@ def _anotar_error(session_factory: SessionFactory, buzon_id: int, carpeta: str, 
         logger.warning("mail.sync: no se pudo anotar el error del buzón %s: %s", buzon_id, type(e).__name__)
 
 
+SIN_CORREO = {"\\noselect", "\\nonexistent"}  # LIST flags of a folder that holds no mail
+
+
+def _carpetas(
+    session_factory: SessionFactory, conexion: ConexionImap, buzon_id: int, enviados: Optional[str]
+) -> list[str]:
+    """The folders to read, INBOX first, then Sent, then the rest by name. What LIST says of each one is kept on its
+    state row; a folder no longer listed stays with its mail, hidden (`en_servidor` false)."""
+    lista = [(n, d, f) for n, d, f in conexion.listar() if not {x.lower() for x in f} & SIN_CORREO]
+    with session_factory() as db:
+        for nombre, delimitador, atributos in lista:
+            estado = _estado(db, buzon_id, nombre)
+            estado.delimitador, estado.atributos, estado.en_servidor = delimitador, list(atributos), True
+        listadas = [n for n, _, _ in lista]
+        db.query(MailSyncEstado).filter(
+            MailSyncEstado.buzon_id == buzon_id, MailSyncEstado.carpeta.notin_(listadas)
+        ).update({MailSyncEstado.en_servidor: False}, synchronize_session=False)
+        db.commit()
+    primeras = [INBOX] + ([enviados] if enviados and enviados != INBOX else [])
+    return [c for c in primeras if c in listadas] + sorted(n for n in listadas if n not in primeras)
+
+
 def _guardar_enviados(session_factory: SessionFactory, buzon_id: int, carpeta: str) -> None:
     with session_factory() as db:
         buzon = db.get(MailBuzon, buzon_id)
@@ -689,14 +763,15 @@ def sincronizar(
                     enviados = conexion.carpeta_enviados()
                     if enviados:
                         _guardar_enviados(session_factory, buzon_id, enviados)
-                for carpeta in [INBOX] + ([enviados] if enviados else []):
-                    cambios = _carpeta(session_factory, conexion, buzon_id, carpeta)
+                for carpeta in _carpetas(session_factory, conexion, buzon_id, enviados):
+                    entrante = carpeta != enviados  # the Sent folder holds sent mail; every other, received
+                    cambios = _carpeta(session_factory, conexion, buzon_id, carpeta, entrante)
                     detalle["nuevos"] += cambios
                     try:
                         cambios += _borrados_pendientes(session_factory, conexion, buzon_id, carpeta)
                     except Exception as e:  # noqa: BLE001 - settled on a later pass
                         logger.warning("mail.sync: buzón %s: borrados pendientes: %s", buzon_id, type(e).__name__)
-                    if carpeta == INBOX:  # what is sent is read: only received mail has a read state
+                    if entrante:  # what is sent is read: only received mail has a read state
                         try:
                             leidos = _leidos(session_factory, conexion, buzon_id, carpeta)
                         except Exception as e:  # noqa: BLE001 - the read state waits for the next pass
@@ -707,7 +782,14 @@ def sincronizar(
                     if cambios:
                         cambiados.add(buzon_id)
                     if backfill and not should_stop():
-                        detalle["historial"] += _backfill(session_factory, conexion, buzon_id, carpeta)
+                        detalle["historial"] += _backfill(
+                            session_factory,
+                            conexion,
+                            buzon_id,
+                            carpeta,
+                            entrante,
+                            ventana=carpeta not in (INBOX, enviados),
+                        )
             finally:
                 conexion.cerrar()
             detalle["buzones"] += 1

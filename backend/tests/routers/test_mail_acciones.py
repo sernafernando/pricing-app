@@ -177,6 +177,9 @@ def _sincronizar_inbox(db, inbox: dict) -> None:
         def carpeta_enviados(self):
             return "INBOX.Sent"
 
+        def listar(self):
+            return [("INBOX", ".", []), ("INBOX.Sent", ".", ["\\Sent"])]
+
         def vistos(self, carpeta, uids):
             return {}
 

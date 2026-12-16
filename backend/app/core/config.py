@@ -150,6 +150,9 @@ class Settings(BaseSettings):
     # Company mail (handoffs/mail-imap-plan.md): comma-separated Fernet keys, newest first, that encrypt the stored
     # mailbox passwords (`app.core.secretos.cifrador_mail`); never in the database. Unset: no mailbox can be saved.
     MAIL_CREDENTIALS_KEYS: Optional[str] = None
+    # Days of history the night backfill reads of a folder other than INBOX and Sent (mail-todas-las-carpetas S5);
+    # INBOX and Sent keep their whole history.
+    MAIL_BACKFILL_DIAS: int = 90
     # The provisioning credential (study §2.1): uid and API key of a member of `pricing_bridge.group_key_issuer`.
     # Used ONLY by `app.services.odoo.provision` to create/disable twins and mint/revoke their keys; never logged,
     # never in the database. Unset: the user sync is off (the worker skips).
