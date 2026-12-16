@@ -76,6 +76,7 @@ from app.models.tn_reconcile_excepcion import TnReconcileExcepcion
 from app.models.usuario import Usuario
 from app.services.producto_maestro_medidas_tn import medidas_por_ean
 from app.services.permisos_service import verificar_permiso
+from app.services.precio_tn import porcentaje_tarjeta_tn, precio_tn_item
 from app.services.tn_category_embedding_service import suggest_category, sync_category_embeddings
 from app.services.tn_publish_core import OVERRIDABLE_FIELDS, latest_usd_rate_with_date
 from app.services.tn_publish_service import publish_product, unpublish_product
@@ -329,6 +330,9 @@ class ReconcileRowResponse(BaseModel):
     precio_web_transferencia: Optional[str] = None
     participa_web_transferencia: Optional[bool] = None
     precio_lista_ml: Optional[str] = None
+    # The GBP `Item_ID` those prices were joined on; the publisher asks `GET /precio-tn` for this item's TN price.
+    # `null` when GBP sent no parseable `Item_ID`.
+    item_id: Optional[int] = None
     # PR-3 (tn-publish-core foundation, PC1/PC2/PC3): full publish field set
     # sourced through the strict extract -> resolve conversion layer (see
     # `_publish_fields_for_row`), replacing the earlier discard where the
@@ -649,6 +653,16 @@ class CategoriaSyncResponse(BaseModel):
     reason: Optional[str] = None
 
 
+class PrecioTnResponse(BaseModel):
+    """`GET /precio-tn`: our TN price for one item, from `precio_tn.precio_tn_item` (the pilot's function too).
+    `precio_tn` is a string in cents ("1120.00"), like every price of this module; `null` outside Web Transferencia
+    or without a web price. `porcentaje` is the one used: the request's, else the configured one."""
+
+    item_id: int
+    porcentaje: float
+    precio_tn: Optional[str] = None
+
+
 CATEGORIAS_SEARCH_DEFAULT_LIMIT = 20
 
 # Defect A (tn-categorias-descubribles): the TN category tree is bounded —
@@ -821,6 +835,7 @@ async def get_reconciliation_report(
             ),
             participa_web_transferencia=v.participa_web_transferencia,
             precio_lista_ml=(str(v.precio_lista_ml) if v.precio_lista_ml is not None else None),
+            item_id=_gbp_item_id(v.gbp_row),
             publish_draft=drafts_by_ean.get(v.ean),
             **build_publish_fields(v),
         )
@@ -1166,6 +1181,33 @@ def buscar_categorias(
         CategoriaSearchItem(tn_category_id=row.tn_category_id, category_path=row.category_path_text) for row in rows
     ]
     return CategoriaListResponse(items=items, cap_hit=len(rows) >= effective_limit)
+
+
+@router.get("/precio-tn", response_model=PrecioTnResponse)
+def obtener_precio_tn(
+    item_id: int = Query(..., ge=1, description="Ítem GBP (el `item_id` de la fila del reporte)"),
+    porcentaje: Optional[float] = Query(
+        None,
+        ge=0,
+        le=1000,
+        allow_inf_nan=False,
+        description="Recargo (%) a usar; sin él, el configurado en `porcentaje_tarjeta_tn`",
+    ),
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+):
+    """The TN publisher's price for one item (owner 16/12: rounded to $10 like the web export). The publisher has no
+    price formula of its own: it asks here with the operator's current "Recargo (%)", and the answer comes from
+    `precio_tn.precio_tn_item`, the same function the Vinculaciones TN pilot uses, so the two never diverge.
+
+    Reuses `admin.gestionar_tn_publicacion` — same gate as `/publicar`, which this feeds.
+    """
+    if not verificar_permiso(db, current_user, "admin.gestionar_tn_publicacion"):
+        raise HTTPException(status_code=403, detail="No tienes permiso para gestionar la publicación de Tienda Nube")
+
+    usado = porcentaje if porcentaje is not None else porcentaje_tarjeta_tn(db)
+    precio = precio_tn_item(db, item_id, usado)
+    return PrecioTnResponse(item_id=item_id, porcentaje=usado, precio_tn=str(precio) if precio is not None else None)
 
 
 @router.post("/categorias/sync", response_model=CategoriaSyncResponse)

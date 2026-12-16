@@ -20,14 +20,9 @@ from decimal import Decimal
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from app.models.markup_tienda import TiendaConfig
-from app.models.producto import ProductoPricing
 from app.models.tienda_nube_producto import TiendaNubeProducto
 from app.models.tn_vinculaciones import TnSyncCampo
-from app.services.precio_tn import precio_tn
-
-CLAVE_PORCENTAJE_TARJETA = "porcentaje_tarjeta_tn"
-CENTAVOS = Decimal("0.01")
+from app.services.precio_tn import precio_tn_item
 
 
 def texto(valor: Decimal | int | None) -> str | None:
@@ -36,22 +31,11 @@ def texto(valor: Decimal | int | None) -> str | None:
 
 
 def precio_tn_nuestro(db: Session, item_id: int) -> Decimal | None:
-    """Our TN price for `item_id`: `precio_tn.precio_tn`, the one TN price formula (web transfer price x
-    (1 + `porcentaje_tarjeta_tn`/100), rounded to a multiple of $10 like the web export).
-
-    Only for an item in Web Transferencia with a web price, else `None`. A missing `porcentaje_tarjeta_tn` reads as 0,
-    as `GET /markups-tienda/config/{clave}` answers.
+    """Our TN price for `item_id` with the configured `porcentaje_tarjeta_tn`: `precio_tn.precio_tn_item`, the same
+    function the TN publisher reads through `GET /tienda-nube-reconcile/precio-tn`, so the pilot and the publisher
+    never diverge. Kept in cents ("1120.00"); `None` outside Web Transferencia or without a web price.
     """
-    pricing = (
-        db.query(ProductoPricing.precio_web_transferencia, ProductoPricing.participa_web_transferencia)
-        .filter(ProductoPricing.item_id == item_id)
-        .first()
-    )
-    if pricing is None or pricing.precio_web_transferencia is None or pricing.participa_web_transferencia is not True:
-        return None
-    porcentaje = db.query(TiendaConfig.valor).filter(TiendaConfig.clave == CLAVE_PORCENTAJE_TARJETA).scalar()
-    # Kept in cents like every price we store and send ("1100.00").
-    return Decimal(precio_tn(pricing.precio_web_transferencia, porcentaje)).quantize(CENTAVOS)
+    return precio_tn_item(db, item_id)
 
 
 def _precios_tn(db: Session, tn_variant_id: int) -> tuple[Decimal | None, Decimal | None]:

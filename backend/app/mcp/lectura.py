@@ -611,6 +611,14 @@ LECTURA.update(
             ("admin.gestionar_tn_publicacion",),
             requiere=_TN_TAB,
         ),
+        # backend: body admin.gestionar_tn_publicacion. screen: the same TN tab > publish modal (usePublishPricing.js).
+        "tienda_nube_reconcile_precio_tn": Entrada(
+            "/api/tienda-nube-reconcile/precio-tn",
+            "Ventas y métricas",
+            "Obtener Precio Tn",
+            ("admin.gestionar_tn_publicacion",),
+            requiere=_TN_TAB,
+        ),
         # backend: login only. screen: /perfiles-medidas (admin.gestionar_tn_perfiles, App.jsx:210). The TN publish
         # modal also reads it, but behind the TN tab's two gates; the route gate alone is the simpler stricter choice.
         "tn_measurement_profiles": Entrada(
