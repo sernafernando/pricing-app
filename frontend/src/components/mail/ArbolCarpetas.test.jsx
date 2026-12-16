@@ -52,6 +52,19 @@ describe('ArbolCarpetas', () => {
     expect(screen.getByRole('button', { name: 'INBOX' }).style.getPropertyValue('--nivel')).toBe('0');
   });
 
+  it('two subfolders with the same last name are told apart by their whole name', () => {
+    render(
+      <ArbolCarpetas
+        carpetas={[carpeta(1, 'INBOX.A.2025'), carpeta(1, 'INBOX.B.2025')]}
+        buzones={BUZONES.slice(0, 1)}
+        activa={null}
+        onElegir={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole('button', { name: 'INBOX.A.2025' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'INBOX.B.2025' })).toBeInTheDocument();
+  });
+
   it('with several mailboxes each one heads its folders', () => {
     render(
       <ArbolCarpetas

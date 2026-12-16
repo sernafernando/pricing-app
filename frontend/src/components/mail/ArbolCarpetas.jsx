@@ -25,16 +25,18 @@ export default function ArbolCarpetas({ carpetas, buzones, activa, onElegir }) {
       {porBuzon.map(({ buzonId, carpetas: lista }) => (
         <div key={buzonId}>
           {varios && <p className={styles.buzon}>{buzones.find((b) => b.id === buzonId)?.direccion || `Buzón ${buzonId}`}</p>}
-          {lista.map((c) => {
+          {lista.map((c, _, todas) => {
             const partes = c.delimitador ? c.nombre.split(c.delimitador) : [c.nombre];
             const nombre = partes[partes.length - 1];
+            const hoja = (n) => (c.delimitador ? n.split(c.delimitador).pop() : n);
+            const repetido = todas.filter((o) => hoja(o.nombre) === nombre).length > 1;
             const Icono = icono(c);
             const activo = Boolean(activa) && activa.buzon_id === c.buzon_id && activa.nombre === c.nombre;
             return (
               <button
                 key={c.nombre}
                 type="button"
-                aria-label={nombre}
+                aria-label={repetido ? c.nombre : nombre}
                 aria-pressed={activo}
                 title={c.nombre}
                 className={`${styles.carpeta} ${activo ? styles.activa : ''}`}

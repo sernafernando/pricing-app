@@ -228,6 +228,8 @@ class TestCarpetas:
         for buzon, nombre, atributos in estados:
             db.add(MailSyncEstado(buzon_id=buzon.id, carpeta=nombre, delimitador=".", atributos=atributos))
         db.add(MailSyncEstado(buzon_id=propio.id, carpeta="INBOX.Viejo", delimitador=".", en_servidor=False))
+        tirado = _mensaje(db, propio, 30, "En la papelera", hilo="<p30@example.org>")
+        tirado.carpeta = "INBOX.Trash"  # unread, but the Trash mirrors no read state: it counts none
         for uid, leido in ((10, False), (11, False), (12, True)):
             m = _mensaje(db, propio, uid, f"Oferta {uid}", hilo=f"<s{uid}@example.org>")
             m.carpeta, m.leido = "INBOX.spam", leido
@@ -302,4 +304,4 @@ class TestCarpetas:
         assert ficha["mensajes"] == []
         params = {"buzon_id": datos["propio"].id, "carpeta_servidor": "INBOX.Trash"}
         papelera = client.get("/api/mail/mensajes", params=params, headers=auth_headers).json()["mensajes"]
-        assert [m["asunto"] for m in papelera] == ["Borrado"]
+        assert sorted(m["asunto"] for m in papelera) == ["Borrado", "En la papelera"]

@@ -336,7 +336,7 @@ def _en_lotes(
         def fallo(f: _Fila, e: Exception) -> None:
             if isinstance(e, DEFINITIVOS):
                 rechazadas.append(f)
-            elif incierto is not None:
+            elif incierto is not None and not isinstance(e, CopiadoSinQuitar):  # that one says where to look
                 resultado.fallo(f.id, incierto)
                 return
             resultado.fallo(f.id, _sin_password(e, password))

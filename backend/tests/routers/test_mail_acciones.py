@@ -601,6 +601,20 @@ class TestMover:
         assert (fila.carpeta, fila.uidvalidity) == ("INBOX.Archive", UIDVALIDITY_MOVIENDO)
         assert fila.movido_desde["uid"] == 1
 
+    def test_a_copy_the_server_could_not_remove_says_so_and_points_to_the_webmail(
+        self, client, db, auth_headers, escribir, buzon, servidor, avisos, monkeypatch
+    ):
+        """GGA: not a dropped connection; the original is still in its folder, flagged \\Deleted: the user must look."""
+        uno = _mail(db, buzon, 1)
+
+        def mover(carpeta, uids, destino, uidvalidity):
+            raise acciones.CopiadoSinQuitar(destino)
+
+        monkeypatch.setattr(servidor, "mover", mover)
+        r = _post(client, auth_headers, "mover", {"ids": [uno.id], "carpeta": "INBOX.Archive"})
+        (fallido,) = r.json()["fallidos"]
+        assert "INBOX.Archive" in fallido["error"] and "Se cortó" not in fallido["error"]
+
     def test_the_claim_is_refreshed_before_each_server_call_so_the_sweep_leaves_an_in_flight_move_alone(
         self, client, db, auth_headers, escribir, buzon, servidor, avisos, monkeypatch
     ):

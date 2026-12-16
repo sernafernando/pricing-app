@@ -90,7 +90,7 @@ SPAM = ("spam", "junk", "correo no deseado")  # a folder's last name, when the s
 
 def _apartadas(db: Session, ids: list[int]) -> dict[int, list[str]]:
     """Per mailbox, its Trash and Spam folders (LIST flags \\Trash / \\Junk, else a usual name)."""
-    from app.services.mail.acciones import papelera  # acciones imports this module
+    from app.services.mail.sync import papelera  # sync imports this module
 
     por_buzon: dict[int, list[tuple[str, list[str], Optional[str]]]] = {}
     for e in db.query(MailSyncEstado).filter(MailSyncEstado.buzon_id.in_(ids or [-1])):
@@ -214,7 +214,7 @@ def no_leidos(db: Session, usuario: Usuario, buzon_id: Optional[int] = None) -> 
 def carpetas(db: Session, usuario: Usuario) -> list[dict]:
     """The folder tree of the user's mailboxes (mail-todas-las-carpetas S2): the folders the server still has, INBOX
     first, then Sent, then the rest by name, each with its received mail not read yet."""
-    from app.services.mail.acciones import papelera  # acciones imports this module
+    from app.services.mail.sync import papelera  # sync imports this module
 
     ids = buzon_ids(db, usuario)
     if not ids:
@@ -246,7 +246,7 @@ def carpetas(db: Session, usuario: Usuario) -> list[dict]:
                 "delimitador": e.delimitador,
                 "papelera": e.carpeta == tacho,
                 "enviados": e.carpeta in sent,
-                "no_leidos": sin_leer.get((buzon_id, e.carpeta), 0),
+                "no_leidos": 0 if e.carpeta == tacho else sin_leer.get((buzon_id, e.carpeta), 0),  # no read state
             }
             for e in orden
         ]
