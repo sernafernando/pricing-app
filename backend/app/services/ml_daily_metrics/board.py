@@ -226,17 +226,15 @@ SORTS = (
     "listing_kind",
     # Total TP: only with "Costos TP" on (the only column it exists in), always on for `tplink.solo`.
     "total_tp",
-    # Operations (packs or lone orders, the Operaciones KPI's count) per node: the "group" view only, the
-    # "Ranking de marcas" "Ventas" (owner: "tiene el total de plata de las ventas no la cantidad de ventas").
-    "operations",
     *SELL_SORTS,
     *COUPON_SORTS,
 )
 # The sorts only canal=fuera has (metricas-fuera-iva): the Venta without VAT. Apart from `SORTS`, which every
 # canal takes; the router answers 422 for these on any other canal.
 FUERA_SORTS = ("gross_sin_iva",)
-# The sorts only a node of the "group" view has (its operations): the router answers 422 where the rows are products
-# or publications (the product and publication views, a node's products below the last level).
+# The sorts only a node of the "group" view has, apart from `SORTS`: its operations (packs or lone orders, the
+# Operaciones KPI's count), the "Ranking de marcas" "Ventas" (owner: "tiene el total de plata de las ventas no la
+# cantidad de ventas"). The router takes them only where nodes are ordered and answers 422 everywhere else.
 GROUP_SORTS = ("operations",)
 MARGIN_SORTS = ("total_gauss", "markup", "markup_delta", "ads_cost", "total_tp", *SELL_SORTS, *COUPON_SORTS)
 SERIES_DAYS = 90

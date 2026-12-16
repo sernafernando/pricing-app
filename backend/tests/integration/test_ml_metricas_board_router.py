@@ -1268,8 +1268,6 @@ FLAG_DEPENDENT_SORTS = {
     },
     # Not one row value: the kind rank, then the gross (tests on real Postgres name every kind).
     "listing_kind": ("test_ml_metricas_board_router", "TestPublications"),
-    # The "group" view only (a product row counts no operations): the brand ranking's "Ventas".
-    "operations": ("test_ml_metricas_board_router", "TestRankingMarcas"),
 }
 
 
@@ -1558,6 +1556,22 @@ class TestRankingMarcas:
         )
         assert [(r["title"], r["operations"]) for r in resp.json()["rows"]] == [("Epson", 3), ("TP-Link", 1)]
 
+    def test_operations_is_refused_where_the_rows_are_products(self, client, board_data, admin_auth_headers):
+        # 422, never a 500: only the nodes of the grouped view count operations.
+        for url in (
+            f"{URL}/find",
+            f"{URL}/export",
+            f"{URL}/products/11/publications",
+            f"{URL}/envios",
+            f"{URL}/vendedores",
+            f"{URL}/clientes",
+        ):
+            params = {**PERIODO, "sort": "operations", "group_by": "group", "find": "epson"}
+            resp = client.get(url, params=params, headers=admin_auth_headers)
+            assert resp.status_code == 422, (url, resp.status_code, resp.text[:200])
+        grouped = {**PERIODO, "sort": "operations", "group_by": "group", "dimension": "marca"}
+        assert client.get(URL, params=grouped, headers=admin_auth_headers).status_code == 200
+
     def test_operations_is_a_group_view_sort_only(self, client, board_data, admin_auth_headers):
         for group_by in ("product", "publication"):
             resp = client.get(
@@ -1573,6 +1587,9 @@ class TestRankingMarcas:
             assert all("operations" not in row for row in body["rows"]), params
         ranking = client.get(RANKING_URL, params={**PERIODO, "sort": "gross"}, headers=admin_auth_headers).json()
         assert all("operations" not in row for row in ranking["rows"])
+        # The row's schema keeps every field, `operations` included (optional).
+        props = ml_metricas.BoardRow.model_json_schema(mode="serialization")["properties"]
+        assert {"title", "gross", "units", "operations"} <= set(props)
 
     def test_follows_the_board_filters(self, client, board_data, admin_auth_headers):
         # The period: only September leaves Lenovo (sold in July) out.

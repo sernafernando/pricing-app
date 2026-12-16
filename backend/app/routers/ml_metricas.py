@@ -42,7 +42,7 @@ from typing import Annotated, Any, Callable, Dict, FrozenSet, List, NamedTuple, 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi import Path as FastapiPath
 from fastapi.responses import JSONResponse, StreamingResponse
-from pydantic import BaseModel, SerializerFunctionWrapHandler, model_serializer
+from pydantic import BaseModel, Field
 from sqlalchemy import and_, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -207,7 +207,7 @@ class BoardRow(BaseModel):
     # Operations of a group row in the period (packs or lone orders, the Operaciones KPI's count): only when the
     # page is sorted by them (`sort=operations`, the "Ranking de marcas" "Ventas"); absent otherwise, so every other
     # answer keeps its bytes.
-    operations: Optional[int] = None
+    operations: Optional[int] = Field(default=None, exclude_if=lambda value: value is None)
     # The tree level of a row of the "Agrupado" view (a level kind, or
     # "product" at the leaf) and what it opens into (null at the leaf);
     # null in the other views.
@@ -257,14 +257,6 @@ class BoardRow(BaseModel):
     # period's frozen total. Null without `ml_metricas.ver_ganancia`, on a group row, on "sin producto" and for a
     # product with no cost (never 0).
     costo_si: Optional[CostoSiPayload] = None
-
-    @model_serializer(mode="wrap")
-    def _without_null_operations(self, handler: SerializerFunctionWrapHandler) -> Dict[str, Any]:
-        """`operations` only when the page is sorted by them: every other board answer keeps the bytes it had."""
-        data = handler(self)
-        if data.get("operations") is None:
-            data.pop("operations", None)
-        return data
 
 
 class BoardFacets(BaseModel):
@@ -620,7 +612,13 @@ def _board_search(q: Optional[str]) -> Any:
         ) from exc
 
 
+# The endpoints that order the "group" view's NODES, the only ones a `board.GROUP_SORTS` sort is taken by: the board
+# (its group view), the brand ranking and the nodes below a node (above the last level). Any other answers 422.
+GROUP_SORT_ROUTES = frozenset({"get_board", "get_ranking_marcas", "get_group_nodes"})
+
+
 def board_filter(
+    request: Request,
     date_from: Optional[str] = Query(default=None, description="YYYY-MM-DD, inclusive (default: hace 29 días)"),
     date_to: Optional[str] = Query(default=None, description="YYYY-MM-DD, inclusive (default: hoy)"),
     comparar_con: str = Query(default="periodo_anterior", description=" | ".join(board.COMPARE)),
@@ -668,7 +666,7 @@ def board_filter(
         description="off | mla | todo: nada, sólo la publicidad de las MLA, o además la que ninguna publicación "
         "posee (Display, Brand Ads) en los totales de la vista sin filtros (requiere ml_metricas.ver_ganancia)",
     ),
-    sort: str = Query(default="gross", description=" | ".join(board.SORTS + board.FUERA_SORTS)),
+    sort: str = Query(default="gross", description=" | ".join(board.SORTS + board.FUERA_SORTS + board.GROUP_SORTS)),
     sort_dir: str = Query(default="desc", description="asc | desc"),
     canal: str = Query(
         default="ml",
@@ -699,8 +697,11 @@ def board_filter(
     if sort in board.FUERA_SORTS and canal != "fuera":
         # Only the PDF lines have a Venta without VAT (metricas-fuera-iva).
         raise HTTPException(status_code=422, detail=f"sort={sort} requiere canal=fuera")
-    if sort not in board.SORTS + board.FUERA_SORTS:
+    if sort not in board.SORTS + board.FUERA_SORTS + board.GROUP_SORTS:
         raise HTTPException(status_code=422, detail=f"sort inválido: {sort!r}")
+    if sort in board.GROUP_SORTS and getattr(request.scope.get("route"), "name", None) not in GROUP_SORT_ROUTES:
+        # Only a node of the grouped view counts its operations: never a 500 where the rows are products.
+        raise HTTPException(status_code=422, detail=f"sort={sort} sólo aplica a la vista agrupada")
     if sort_dir not in ("asc", "desc"):
         raise HTTPException(status_code=422, detail=f"sort_dir inválido: {sort_dir!r}")
     if sort == "listing_kind" and group_by == "group":

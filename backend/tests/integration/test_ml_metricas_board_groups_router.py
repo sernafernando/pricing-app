@@ -472,7 +472,7 @@ class TestGroupedViewReview:
         # without one): one minimal TP store row lets it run here like every other sort.
         db.add(MlTiendaOficial(store_id=144, nombre="TP-Link", clave="tplink", orden=3, activa=True))
         db.commit()
-        for sort in board.SORTS:
+        for sort in board.SORTS + board.GROUP_SORTS:
             flags = {"costos_tp": "true"} if sort == "total_tp" else {}
             for direction in ("asc", "desc"):
                 resp = client.get(
