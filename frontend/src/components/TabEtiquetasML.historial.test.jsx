@@ -186,7 +186,10 @@ describe('PDF de las etiquetas Flex comerciales', () => {
       if (url === PDFS) return { data: subidas };
       if (url.startsWith(`${PDFS}/`)) {
         expect(config).toEqual({ responseType: 'blob' });
-        return { data: new Blob(['%PDF-1.6'], { type: 'application/pdf' }) };
+        return {
+          data: new Blob(['%PDF-1.6'], { type: 'application/pdf' }),
+          headers: { 'content-disposition': 'attachment; filename="etiquetas-comerciales-20261215-1340.pdf"' },
+        };
       }
       return { data: [] };
     });
@@ -208,9 +211,16 @@ describe('PDF de las etiquetas Flex comerciales', () => {
     const fallo = within(historial).getByText('PDF falló');
     expect(fallo).toHaveAttribute('title', 'Error del servidor de ML');
 
+    const nombres = [];
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function guardar() {
+      nombres.push(this.download);
+    });
     fireEvent.click(descargar);
     await waitFor(() => expect(api.get).toHaveBeenCalledWith(`${PDFS}/p12/archivo`, { responseType: 'blob' }));
     await waitFor(() => expect(URL.createObjectURL).toHaveBeenCalled());
+    // The name the server gives it: the print's date and time.
+    await waitFor(() => expect(nombres).toEqual(['etiquetas-comerciales-20261215-1340.pdf']));
+    click.mockRestore();
   });
 
   it('a pending PDF says so and a print without comerciales shows a dash', async () => {

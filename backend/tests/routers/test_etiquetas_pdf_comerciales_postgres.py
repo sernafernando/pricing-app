@@ -362,3 +362,38 @@ def test_no_reusa_un_pdf_al_que_le_falta_esa_etiqueta(pdfdb):
     con_la_1 = pdf_comerciales.encolar(pdfdb, ["1"], usuario_id=7)
     assert (sin_la_2.estado, sin_la_2.reusa_id) == ("pendiente", None)
     assert (con_la_1.estado, con_la_1.reusa_id) == ("reusa", original.id)
+
+
+def test_si_cerrar_falla_la_pasada_sigue_y_al_final_la_fila_queda_en_fallo(pdfdb):
+    pdf_comerciales.nuevo(pdfdb, ["1"], usuario_id=7)
+    pdf_comerciales.nuevo(pdfdb, ["2"], usuario_id=7)
+    pdfdb.commit()
+    ahora = datetime.now(timezone.utc)
+    with patch.object(pdf_comerciales, "_cerrar", side_effect=RuntimeError("db caída")):
+        assert _procesar(pdfdb, _MLPdf(), ahora) == 2
+        for _ in range(2, pdf_comerciales.MAX_INTENTOS + 1):
+            ahora += pdf_comerciales.LEASE + timedelta(minutes=1)
+            pdfdb.rollback()
+            _procesar(pdfdb, _MLPdf(), ahora)
+    # The claim after the last attempt closes it: a row that never closes still ends visible as failed.
+    pdfdb.rollback()
+    _procesar(pdfdb, _MLPdf(), ahora + pdf_comerciales.LEASE + timedelta(minutes=1))
+    assert [(p.estado, p.intentos) for p in _pdfs(pdfdb)] == [("fallo", pdf_comerciales.MAX_INTENTOS)] * 2
+
+
+def test_si_el_original_falla_la_reimpresion_pide_el_suyo(hacer_cliente, flex, pdfdb):
+    c = hacer_cliente()
+    _imprimir(c, pedido(["301", "303"]))
+    _imprimir(c, pedido(["301"], reimpresion=True))
+    ahora = datetime.now(timezone.utc)
+    for _ in range(pdf_comerciales.MAX_INTENTOS):
+        _procesar(pdfdb, _MLPdf(falla=True), ahora)
+        ahora += timedelta(hours=2)
+    original, reimpresion = _pdfs(pdfdb)
+    assert original.estado == "fallo"
+    # Freed and due at once: the same pass already tried it, with ML still down.
+    assert (reimpresion.estado, reimpresion.reusa_id, reimpresion.intentos) == ("pendiente", None, 1)
+    ml = _MLPdf()
+    _procesar(pdfdb, ml, ahora)
+    assert ml.llamadas == [["301"]]
+    assert _pdfs(pdfdb)[1].estado == "listo"

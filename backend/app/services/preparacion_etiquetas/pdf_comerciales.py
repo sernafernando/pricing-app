@@ -212,18 +212,38 @@ def _guardar(pdf_id: uuid.UUID, contenido: bytes, ahora: datetime) -> str:
     return relativa
 
 
+def _liberar_reusos(db: Session, pdf_id: uuid.UUID, ahora: datetime) -> None:
+    """A PDF that ended `fallo` frees the batches that reused it: each one fetches its own (they may be a subset ML
+    can still render)."""
+    db.query(EtiquetaPdf).filter(EtiquetaPdf.reusa_id == pdf_id, EtiquetaPdf.estado == REUSA).update(
+        {"estado": PENDIENTE, "reusa_id": None, "intentos": 0, "proximo_intento_at": ahora},
+        synchronize_session=False,
+    )
+
+
+def _fallar(db: Session, pdf: EtiquetaPdf, error: str, ahora: datetime) -> None:
+    pdf.estado, pdf.error = FALLO, error
+    _liberar_reusos(db, pdf.id, ahora)
+
+
 def _reclamar(sesiones: Sesiones, ahora: datetime) -> Optional[tuple[uuid.UUID, list[str], int, datetime]]:
     with sesiones() as db:
-        pdf = (
-            db.query(EtiquetaPdf)
-            .filter(EtiquetaPdf.estado == PENDIENTE, EtiquetaPdf.proximo_intento_at <= ahora)
-            .order_by(EtiquetaPdf.proximo_intento_at, EtiquetaPdf.created_at)
-            .with_for_update(skip_locked=True)
-            .first()
-        )
-        if pdf is None:
-            db.rollback()
-            return None
+        while True:
+            pdf = (
+                db.query(EtiquetaPdf)
+                .filter(EtiquetaPdf.estado == PENDIENTE, EtiquetaPdf.proximo_intento_at <= ahora)
+                .order_by(EtiquetaPdf.proximo_intento_at, EtiquetaPdf.created_at)
+                .with_for_update(skip_locked=True)
+                .first()
+            )
+            if pdf is None:
+                db.rollback()
+                return None
+            if pdf.intentos < MAX_INTENTOS:
+                break
+            # Every attempt was claimed and none could close it (the close itself kept failing): it ends visible.
+            _fallar(db, pdf, pdf.error or "No se pudo guardar el PDF después de varios intentos", ahora)
+            db.commit()
         pdf.intentos += 1
         # From the claim, not from the pass start: a row claimed late in a long pass keeps a full lease.
         pdf.proximo_intento_at = max(ahora, datetime.now(timezone.utc)) + LEASE
@@ -260,7 +280,7 @@ def _cerrar(sesiones: Sesiones, reclamo, descarga: Optional[Descarga], error: Op
         else:
             pdf.error = error or (descarga.error if descarga else None) or "ML no devolvió las etiquetas"
             if ultimo:
-                pdf.estado = FALLO
+                _fallar(db, pdf, pdf.error, ahora)
             else:
                 pdf.proximo_intento_at = ahora + espera(intentos)
         db.commit()
@@ -289,15 +309,29 @@ def procesar(
         except Exception as exc:  # network, proxy: retried like an ML error
             logger.warning("Etiquetas PDF %s: falló la descarga: %s", reclamo[0], exc)
             error = f"{type(exc).__name__}: {exc}"
-        _cerrar(sesiones, reclamo, descarga, error, ahora)
+        try:
+            _cerrar(sesiones, reclamo, descarga, error, ahora)
+        except Exception:  # the row stays leased: claimed again when it runs out, `fallo` after the last attempt
+            logger.exception("Etiquetas PDF %s: no se pudo cerrar el intento", reclamo[0])
         hechos += 1
     return hechos
 
 
-def resumen(db: Session, pdf: EtiquetaPdf) -> dict:
+def _destinos(db: Session, pdfs: Iterable[EtiquetaPdf]) -> dict[uuid.UUID, EtiquetaPdf]:
+    """The PDFs the `reusa` rows among `pdfs` point at, in one query."""
+    ids = {p.reusa_id for p in pdfs if p.estado == REUSA and p.reusa_id is not None}
+    if not ids:
+        return {}
+    return {p.id: p for p in db.query(EtiquetaPdf).filter(EtiquetaPdf.id.in_(ids))}
+
+
+def resumen(db: Session, pdf: EtiquetaPdf, destinos: Optional[dict[uuid.UUID, EtiquetaPdf]] = None) -> dict:
     """What the historial shows of a batch's PDF: its own shipment count, the state and file of the PDF it downloads
-    (itself, or the one it reuses)."""
-    real = efectivo(db, pdf)
+    (itself, or the one it reuses; `destinos` preloads those for a list)."""
+    if destinos is not None and pdf.estado == REUSA and pdf.reusa_id in destinos:
+        real = destinos[pdf.reusa_id]
+    else:
+        real = efectivo(db, pdf)
     return {
         "id": pdf.id,
         "estado": real.estado,
@@ -320,9 +354,10 @@ def subidas(db: Session, desde: Optional[date], hasta: Optional[date], limit: in
     if hasta is not None:
         q = q.filter(EtiquetaPdf.created_at < inicio_del_dia(hasta + timedelta(days=1)))
     filas = q.order_by(EtiquetaPdf.created_at.desc(), EtiquetaPdf.id).limit(limit).all()
+    destinos = _destinos(db, [pdf for pdf, _ in filas])
     return [
         {
-            **resumen(db, pdf),
+            **resumen(db, pdf, destinos),
             "usuario": {"id": pdf.usuario_id, "nombre": nombre} if pdf.usuario_id is not None else None,
             "created_at": pdf.created_at,
             "nombre_archivo": pdf.nombre_archivo,
@@ -337,4 +372,5 @@ def por_impresion(db: Session, impresion_ids: Iterable[uuid.UUID]) -> dict[uuid.
     if not ids:
         return {}
     filas = db.query(EtiquetaPdf).filter(EtiquetaPdf.impresion_id.in_(ids)).all()
-    return {pdf.impresion_id: resumen(db, pdf) for pdf in filas}
+    destinos = _destinos(db, filas)
+    return {pdf.impresion_id: resumen(db, pdf, destinos) for pdf in filas}

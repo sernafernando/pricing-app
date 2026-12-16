@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ArrowLeft, Download, Eye } from 'lucide-react';
 import api from '../../services/api';
+import { filenameFromDisposition } from '../../utils/ventasMlExport';
 import ModalTesla from '../ModalTesla';
 import { TAMANOS, domicilioLabel, zonaLabel } from '../etiquetasMlGrupos';
 import styles from './HistorialImpresiones.module.css';
@@ -53,11 +54,13 @@ function resumenFiltros(filtros = {}) {
 }
 
 async function descargarPdf(pdf) {
-  const { data } = await api.get(`${URL_PDFS}/${pdf.id}/archivo`, { responseType: 'blob' });
+  const { data, headers } = await api.get(`${URL_PDFS}/${pdf.id}/archivo`, { responseType: 'blob' });
+  // The server names it after the print's date and time (`Content-Disposition`, exposed by CORS).
+  const disposicion = headers?.['content-disposition'];
   const url = URL.createObjectURL(data);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `etiquetas-comerciales-${pdf.id}.pdf`;
+  a.download = disposicion ? filenameFromDisposition(disposicion) : `etiquetas-comerciales-${pdf.id}.pdf`;
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
