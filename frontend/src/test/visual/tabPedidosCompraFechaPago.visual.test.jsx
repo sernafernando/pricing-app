@@ -7,6 +7,7 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render } from 'vitest-browser-react';
+import { page } from 'vitest/browser';
 import TabPedidosCompra from '../../components/compras/TabPedidosCompra';
 import api from '../../services/api';
 
@@ -160,6 +161,9 @@ const assertTwoLineClipBudget = (inner) => {
   expect(inner.clientHeight).toBeLessThanOrEqual(maxHeight + 1);
 };
 
+// Screenshots only when set (`VITE_COMPRAS_PEDIDOS_SHOTS_DIR=<dir>`), as the other visual tests do.
+const SHOTS_DIR = import.meta.env.VITE_COMPRAS_PEDIDOS_SHOTS_DIR;
+
 describe('TabPedidosCompra — layout at 1280–1400', () => {
   it('clips Empresa at two generic lines, 2-col Acciones, and zero Proveedor/Mon overlap', async () => {
     const { container } = await render(
@@ -178,6 +182,8 @@ describe('TabPedidosCompra — layout at 1280–1400', () => {
         throw new Error('Long-name row not mounted yet');
       }
     });
+
+    if (SHOTS_DIR) await page.screenshot({ path: `${SHOTS_DIR}/compras-pedidos-light-1360.png` });
 
     const empresaCells = cellsByHeader(container, 'Empresa');
     const proveedorCells = cellsByHeader(container, 'Proveedor');
