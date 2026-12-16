@@ -64,7 +64,8 @@ async function descargarPdf(pdf) {
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  // Released a moment later: revoking right after the click can cut the download in some browsers.
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 /** The state of a batch's comercial PDF: download it when stored, else pending or failed (with ML's reason). */

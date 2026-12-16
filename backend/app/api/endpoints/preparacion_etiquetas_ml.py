@@ -463,7 +463,12 @@ def descargar_pdf(
         raise HTTPException(status_code=404, detail="PDF no encontrado")
     real = pdf_comerciales.efectivo(db, pdf)
     if real.estado != LISTO:
-        detalle = "El PDF todavía se está generando" if real.estado != "fallo" else f"El PDF falló: {real.error}"
+        # The reason itself (ML's or the proxy's text) is in the historial's tooltip, never in this message.
+        detalle = (
+            "El PDF todavía se está generando"
+            if real.estado != "fallo"
+            else "El PDF falló: mirá el motivo en el historial"
+        )
         raise HTTPException(status_code=409, detail=detalle)
     try:
         ruta = pdf_comerciales.ruta_de(real)

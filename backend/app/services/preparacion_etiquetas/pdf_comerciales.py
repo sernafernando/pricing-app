@@ -65,6 +65,10 @@ def comerciales(db: Session, shipment_ids: Iterable[str]) -> list[str]:
     if not ids:
         return []
     filas = db.query(MlShipmentOps).filter(MlShipmentOps.shipment_id.in_([int(s) for s in ids])).all()
+    if len(filas) < len(ids):
+        # Not ingested yet: its address is unknown, so it is not in the PDF; logged so the gap is visible.
+        conocidos = {str(e.shipment_id) for e in filas}
+        logger.info("Etiquetas PDF: sin datos de ML, fuera del PDF: %s", [s for s in ids if s not in conocidos])
     comercial = {str(e.shipment_id) for e in filas if e.logistic_type == FLEX_ML and domicilio_de(e) == COMERCIAL}
     return [s for s in ids if s in comercial]
 
