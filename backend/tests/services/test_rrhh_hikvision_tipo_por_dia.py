@@ -109,3 +109,19 @@ def test_a_sync_without_desde_only_reclassifies_today_not_the_whole_history(db, 
     db.commit()
 
     assert _tipos(db)[:2] == [("08:00:00", "entrada"), ("17:00:00", "entrada")]
+
+
+def test_a_late_punch_for_yesterday_fixes_yesterday_in_todays_run(db, monkeypatch):
+    # Yesterday's 08:00 was stored by yesterday's run; its 17:00 only reaches the device read today (no desde). The
+    # run must reclassify every day that received a new punch, not just today.
+    from datetime import timedelta
+
+    ayer = (datetime.now(ART_TZ) - timedelta(days=1)).strftime("%Y-%m-%d")
+    entrada = {"serialNo": "a1", "employeeNoString": "16", "time": f"{ayer}T08:00:00", "deviceName": "door"}
+    salida = {"serialNo": "a2", "employeeNoString": "16", "time": f"{ayer}T17:00:00", "deviceName": "door"}
+    _client(db, monkeypatch, [entrada]).sync_fichadas(datetime.fromisoformat(f"{ayer}T07:00:00").replace(tzinfo=ART_TZ))
+    db.commit()
+    _client(db, monkeypatch, [salida]).sync_fichadas()
+    db.commit()
+
+    assert _tipos(db) == [("08:00:00", "entrada"), ("17:00:00", "salida")]

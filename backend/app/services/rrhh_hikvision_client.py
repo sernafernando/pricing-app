@@ -17,7 +17,7 @@ Mapeo empleado: employeeNoString → rrhh_empleados.hikvision_employee_no.
 import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from typing import Optional
+from typing import Iterable, Optional
 from uuid import uuid4
 
 # Hikvision DS-K1T804AMF opera en hora local Argentina (UTC-3).
@@ -390,6 +390,7 @@ class HikvisionClient:
         hik_map = {emp.hikvision_employee_no: emp.id for emp in empleados}
 
         nuevas = 0
+        insertadas: list[RRHHFichada] = []
         duplicadas = 0
         sin_empleado = 0
         errores = 0
@@ -479,6 +480,7 @@ class HikvisionClient:
                     event_id=serial_no,
                 )
                 self.db.add(fichada)
+                insertadas.append(fichada)
                 nuevas += 1
 
             except Exception as e:
@@ -493,11 +495,11 @@ class HikvisionClient:
         # Si un sync previo guardó fichadas parciales (ej: solo la entrada de la
         # mañana), la reclasificación necesita correr de nuevo cuando la salida
         # ya existe para alternar correctamente los tipos por día.
-        # Without desde the device was read from today 00:00 ART (fetch_events): reclassify only those days, never the
-        # whole history.
+        # Without desde the device was read from today 00:00 ART (fetch_events): reclassify the days read plus every
+        # day that received a new punch in this run (a late punch for yesterday), never the whole history.
         if desde is None:
             desde = datetime.now(ART_TZ).replace(hour=0, minute=0, second=0, microsecond=0)
-        self._classify_entry_exit(desde, hasta)
+        self._classify_entry_exit(desde, hasta, nuevas=insertadas)
 
         logger.info(
             "Hikvision sync: nuevas=%d, duplicadas=%d, sin_empleado=%d, errores=%d",
@@ -521,7 +523,12 @@ class HikvisionClient:
             "error_lectura": resultado_lectura.error,
         }
 
-    def _classify_entry_exit(self, desde: Optional[datetime] = None, hasta: Optional[datetime] = None) -> None:
+    def _classify_entry_exit(
+        self,
+        desde: Optional[datetime] = None,
+        hasta: Optional[datetime] = None,
+        nuevas: Iterable[RRHHFichada] = (),
+    ) -> None:
         """
         Sets entrada/salida on the Hikvision punches of every work day the sync touched.
 
@@ -532,18 +539,26 @@ class HikvisionClient:
         The WHOLE work day is read, with every source (mobile and manual too): the sync reads from one hour before
         the last stored punch, and alternating only the punches inside that window turned every exit synced in a
         later run into an "entrada" (incident 2026-12-16).
+
+        Days set: the local days of the Hikvision punches in [desde, hasta] (all of them without either), plus the day
+        of every punch in `nuevas` and the day before it (a 00:00-03:00 punch closes that day's open entrada). The
+        week before those days is read as context only.
         """
         query = self.db.query(RRHHFichada).filter(RRHHFichada.origen == "hikvision")
         if desde:
             query = query.filter(RRHHFichada.timestamp >= instante_local(desde))
         if hasta:
             query = query.filter(RRHHFichada.timestamp <= instante_local(hasta))
+        nuevas = list(nuevas)
         tocadas = query.all()
+        vistas = {id(f) for f in tocadas}
+        tocadas += [f for f in nuevas if id(f) not in vistas]
         if not tocadas:
             return
 
-        fechas = [hora_local(f.timestamp).date() for f in tocadas]
-        inicio, fin = ventana_consulta(min(fechas), max(fechas))
+        a_fijar = {hora_local(f.timestamp).date() for f in tocadas}
+        a_fijar |= {hora_local(f.timestamp).date() - timedelta(days=1) for f in nuevas}
+        inicio, fin = ventana_consulta(min(a_fijar), max(a_fijar))
         empleados = {f.empleado_id for f in tocadas if f.empleado_id}
         sin_empleado = {f.hikvision_employee_no for f in tocadas if not f.empleado_id and f.hikvision_employee_no}
         en_ventana = self.db.query(RRHHFichada).filter(RRHHFichada.timestamp >= inicio, RRHHFichada.timestamp < fin)
@@ -556,14 +571,13 @@ class HikvisionClient:
             ).all()
 
         updated = 0
-        # The week before is read as context only: its types are left as stored. A new punch never changes the role
-        # of the day before's punches (it only closes an open entrada), so the first touched day is the first one set.
-        primer_dia = min(fechas)
+        # Only the days set above are rewritten; the context week keeps its stored types (they were set by the run
+        # that brought their punches, and a later punch only reaches back one day, through the 00:00-03:00 rule).
         por_empleado = jornadas_por_empleado(filas, lambda f: f.empleado_id or f"hik-{f.hikvision_employee_no}")
         for dias in por_empleado.values():
             for jornada in dias:
                 for f in jornada.fichadas:
-                    if f.origen != "hikvision" or hora_local(f.timestamp).date() < primer_dia:
+                    if f.origen != "hikvision" or hora_local(f.timestamp).date() not in a_fijar:
                         continue
                     new_tipo = "salida" if jornada.rol(f) == SALIDA else "entrada"
                     if f.tipo != new_tipo:

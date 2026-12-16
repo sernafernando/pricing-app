@@ -107,19 +107,19 @@ def _fila(id_, local, tipo, origen, emp):
 
 DIAS_MAYO = [
     # Paredes 13/05: 6919 typed without the +3h, 6920 retried with it.
-    _fila(6886, "2026-05-13 10:01", "entrada", "hikvision", 15),
+    _fila(6886, "2026-05-13 10:01:18", "entrada", "hikvision", 15),
     _fila(6919, "2026-05-13 13:00", "salida", "manual", 15),
     _fila(6920, "2026-05-13 16:00", "salida", "manual", 15),
     # Proietti 19/05.
     _fila(7077, "2026-05-19 02:00", "entrada", "manual", 28),
     _fila(7078, "2026-05-19 05:00", "entrada", "manual", 28),
     _fila(7108, "2026-05-19 17:00", "salida", "manual", 28),
-    _fila(7070, "2026-05-19 17:08", "entrada", "hikvision", 28),
+    _fila(7070, "2026-05-19 17:08:39", "entrada", "hikvision", 28),
     # Gomez 27/05: 7293 typed without the +3h, 7294 retried with it.
     _fila(7293, "2026-05-27 06:20", "entrada", "manual", 18),
     _fila(7294, "2026-05-27 09:20", "entrada", "manual", 18),
     _fila(7333, "2026-05-27 18:01", "salida", "manual", 18),
-    _fila(7307, "2026-05-27 18:01", "entrada", "hikvision", 18),
+    _fila(7307, "2026-05-27 18:01:50", "entrada", "hikvision", 18),
 ]
 
 
@@ -137,8 +137,9 @@ def test_the_kept_punches_show_the_same_time_and_their_days_keep_todays_hours():
     # Proietti 19/05: 15h00m -> 15h08m, from the 17:08 Hikvision punch becoming the last one, not from 7077/7078.
     for i in (7077, 7078):
         assert (filas[i]["minutos_hoy"], filas[i]["minutos_despues"], filas[i]["por_estas"]) == (900, 908, False)
-    # Paredes 13/05: 2h59m -> 5h59m, because 6919 stops pairing as a salida (now in the middle, not counted).
-    assert (filas[6919]["minutos_hoy"], filas[6919]["minutos_despues"], filas[6919]["por_estas"]) == (179, 359, True)
+    # Paredes 13/05 (real seconds, 10:01:18): 2h58m -> 5h58m, because 6919 stops pairing as a salida (now in the
+    # middle, not counted). The owner keeps the normal rule (2026-12-16).
+    assert (filas[6919]["minutos_hoy"], filas[6919]["minutos_despues"], filas[6919]["por_estas"]) == (178, 358, True)
 
 
 def test_the_review_never_rewrites_a_kept_manual_punch():
