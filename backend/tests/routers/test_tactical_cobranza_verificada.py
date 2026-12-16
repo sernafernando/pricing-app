@@ -143,3 +143,17 @@ def test_editing_an_unverified_payment_audits_no_unverify(client, db, cobrado, v
 
     assert (resp.status_code, resp.json()["cobranza"]["verificado"]) == (200, False)
     assert _auditoria(db) == []
+
+
+def test_undoing_a_verified_payment_audits_the_unverify(client, db, cobrado, verificador, admin_user) -> None:
+    _verificar(client, cobrado, verificador)
+
+    assert client.delete(f"{BASE}/{cobrado}/cobranza", headers=verificador).status_code == 200
+
+    _, fila = _auditoria(db)
+    assert (fila.tipo_accion, fila.comentario, fila.usuario_id) == (
+        TipoAccion.TACTICAL_COBRANZA_DESVERIFICADA,
+        "cobro deshecho",
+        admin_user.id,
+    )
+    assert fila.valores_anteriores["verificado"] is True

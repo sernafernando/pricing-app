@@ -2126,11 +2126,15 @@ def _verificacion(cobranza: TacticalCobranza) -> dict:
     }
 
 
-def verificar(db: Session, tactical_id: int, verificado: bool, usuario_id: int) -> Tactical:
+def verificar(db: Session, tactical_id: int, verificado: bool, usuario_id: int) -> Optional[Tactical]:
     """Check the tactical's payment as verified (who and when) or uncheck it (siso-pago-verificado S1). Each change is
     audited with the previous value; asking for the state it already has changes nothing (the first check keeps its
-    who and when). `CobranzaInexistente` when the tactical has no payment."""
+    who and when). None when the tactical is gone; `CobranzaInexistente` when it has no payment."""
     try:
+        # The tactical first, as `cobrar` locks it: a verify and an edit of the same payment never interleave (S6).
+        tactical = db.query(Tactical).filter(Tactical.id == tactical_id).populate_existing().with_for_update().first()
+        if tactical is None:
+            return None
         cobranza = (
             db.query(TacticalCobranza)
             .filter(TacticalCobranza.tactical_id == tactical_id)
@@ -2150,16 +2154,29 @@ def verificar(db: Session, tactical_id: int, verificado: bool, usuario_id: int) 
     except Exception:
         db.rollback()
         raise
-    tactical = db.get(Tactical, tactical_id)
     db.refresh(tactical)
     return tactical
 
 
-def deshacer_cobro(db: Session, tactical_id: int) -> bool:
+MOTIVO_DESHECHO = "cobro deshecho"
+
+
+def deshacer_cobro(db: Session, tactical_id: int, usuario_id: Optional[int] = None) -> bool:
     """Undo: delete the tactical's collection record, so it reads "Pendiente" again. False when it had none. A USD
     `al_cobro` cost line goes back to the latest BNA (a cost bonus is no longer applied per sale, L24: nothing to
-    queue)."""
+    queue). A verified record leaves its unverify in the audit trail (reason "cobro deshecho", `usuario_id` who undid
+    it), so the verification does not vanish without a trace."""
     try:
+        verificada = (
+            db.query(TacticalCobranza)
+            .filter(TacticalCobranza.tactical_id == tactical_id, TacticalCobranza.verificado_at.isnot(None))
+            .with_for_update()
+            .first()
+        )
+        if verificada is not None and usuario_id is not None:
+            antes = _verificacion(verificada)
+            despues = {**antes, "verificado": False, "verificado_por": None, "verificado_at": None}
+            _audit(db, TipoAccion.TACTICAL_COBRANZA_DESVERIFICADA, usuario_id, despues, MOTIVO_DESHECHO, antes)
         borradas = db.query(TacticalCobranza).filter(TacticalCobranza.tactical_id == tactical_id).delete()
         db.commit()
     except Exception:

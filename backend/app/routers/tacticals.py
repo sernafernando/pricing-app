@@ -316,6 +316,8 @@ def verificar_cobro_tactical(
         tactical = service.verificar(db, tactical_id, data.verificado, user.id)
     except service.TacticalError as exc:
         raise _error(exc) from exc
+    if tactical is None:  # gone between the check and the lock
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"El tactical {tactical_id} no existe")
     return _serializar(db, [tactical])[0]
 
 
@@ -330,7 +332,7 @@ def deshacer_cobro_tactical(
     """Undo the collection: the record is deleted and the tactical reads "Pendiente" again (200 with the tactical).
     Idempotent: a tactical without a record is a 204 with no body. Permission `<tipo>.gestionar`."""
     tactical = _buscar(db, user, tactical_id, "gestionar")
-    if not service.deshacer_cobro(db, tactical_id):
+    if not service.deshacer_cobro(db, tactical_id, user.id):
         return Response(status_code=status.HTTP_204_NO_CONTENT)
     return _serializar(db, [tactical])[0]
 
