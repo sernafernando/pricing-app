@@ -57,10 +57,12 @@ Con el permiso para crear clientes, arriba a la derecha aparece **Nuevo cliente*
 
 1. Primero el documento: elegí el **Tipo de documento** (DNI, CUIT o CUIL), escribí el **Número de documento** (con o sin puntos o guiones) y tocá **Buscar**.
 2. Si ese documento ya tiene cliente, aparece con su número, su nombre y **Ver ficha**: no se puede crear otro con el mismo documento. Para buscar otro documento cambiá el número y tocá **Buscar** de nuevo.
-3. Si no existe, se completa el resto. **Nombre** y **Condición fiscal** son obligatorios; con DNI la condición fiscal viene en **Consumidor Final**. **Teléfono** y **Email** son opcionales. Para buscar otro documento tocá **Cambiar documento**.
+3. Si no existe, se completa el resto. **Nombre**, **Condición fiscal** y **Vendedor** son obligatorios; con DNI la condición fiscal viene en **Consumidor Final**. **Teléfono** y **Email** son opcionales. Para buscar otro documento tocá **Cambiar documento**.
 4. Tildá **Para envío** si el cliente es para un envío: ahí **Calle y número**, **Localidad**, **Código postal** y **Provincia** son obligatorios. Si no es para envío, la dirección es opcional.
 5. Tocá **Crear cliente**. Se crea primero en GBP, que da el número de cliente, y después en Odoo con el mismo número. Al terminar se ve el número nuevo y **Ver ficha**, que abre su ficha; el listado se actualiza solo.
 
+- **Vendedor**: el cliente nuevo queda en GBP con ese vendedor. Si tenés un vendedor asignado y no tenés el permiso para asignar vendedor (clientes.asignar_vendedor), aparece el tuyo y no se puede cambiar. Si no tenés vendedor asignado, o tenés ese permiso, elegís cualquiera de la lista; si tenés uno asignado, viene elegido el tuyo.
+- En la lista solo están los vendedores que tienen su usuario de GBP cargado en **Admin → Usuarios GBP**. Si el tuyo no lo tiene, la ventana lo avisa y **Crear cliente** queda apagado: pedile a un administrador que lo cargue. Nunca se crea con el usuario de otro vendedor.
 - Si GBP rechaza el alta, no se crea nada y se ve el motivo.
 - Si Odoo no respondió, el cliente queda creado igual y se avisa que Odoo se completa automáticamente en unos minutos, con el mismo número.
 - Si no se pudo confirmar el alta en GBP, esperá unos minutos y buscá el documento antes de reintentar.
