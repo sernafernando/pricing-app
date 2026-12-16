@@ -4,6 +4,7 @@ TN price = `precio_web_transferencia` x (1 + `porcentaje_tarjeta_tn`/100), round
 web and clásica exports round ARS prices (`redondear_a_10`, which those exports call too).
 """
 
+from collections.abc import Iterable
 from decimal import Decimal
 
 from sqlalchemy.orm import Session
@@ -35,21 +36,36 @@ def porcentaje_tarjeta_tn(db: Session) -> float:
     return float(valor or 0)
 
 
-def precio_tn_item(db: Session, item_id: int, porcentaje: float | None = None) -> Decimal | None:
-    """Our TN price for `item_id`, kept in cents ("1120.00"): the ONE place both the Vinculaciones TN pilot
-    (`baseline.precio_tn_nuestro`) and the TN publisher (`GET /tienda-nube-reconcile/precio-tn`) get it from, so the
-    two never diverge (owner, 16/12).
+def precios_tn_items(
+    db: Session, item_ids: Iterable[int | None], porcentaje: float | None = None
+) -> dict[int, Decimal | None]:
+    """Our TN price per item, kept in cents ("1120.00"), in at most two queries (the pricing rows, then the configured
+    percentage only when some item has a price): the ONE place both the Vinculaciones TN pilot (`empuje`, `baseline`)
+    and the TN publisher (`GET /tienda-nube-reconcile/precio-tn`) get it from, so the two never diverge (owner, 16/12).
 
-    Only for an item in Web Transferencia with a web price, else `None`. `porcentaje=None` means the configured
-    `porcentaje_tarjeta_tn`; the publisher passes the one the operator edited.
+    Only for an item in Web Transferencia with a web price, else `None` (an unknown item too). `porcentaje=None`
+    means the configured `porcentaje_tarjeta_tn`; the publisher passes the one the operator edited.
     """
-    pricing = (
-        db.query(ProductoPricing.precio_web_transferencia, ProductoPricing.participa_web_transferencia)
-        .filter(ProductoPricing.item_id == item_id)
-        .first()
+    ids = sorted({item_id for item_id in item_ids if item_id is not None})
+    precios: dict[int, Decimal | None] = dict.fromkeys(ids)
+    if not ids:
+        return precios
+    filas = (
+        db.query(ProductoPricing.item_id, ProductoPricing.precio_web_transferencia)
+        .filter(
+            ProductoPricing.item_id.in_(ids),
+            ProductoPricing.participa_web_transferencia.is_(True),
+            ProductoPricing.precio_web_transferencia.isnot(None),
+        )
+        .all()
     )
-    if pricing is None or pricing.precio_web_transferencia is None or pricing.participa_web_transferencia is not True:
-        return None
-    if porcentaje is None:
+    if filas and porcentaje is None:
         porcentaje = porcentaje_tarjeta_tn(db)
-    return Decimal(precio_tn(pricing.precio_web_transferencia, porcentaje)).quantize(CENTAVOS)
+    for item_id, precio_web in filas:
+        precios[item_id] = Decimal(precio_tn(precio_web, porcentaje)).quantize(CENTAVOS)
+    return precios
+
+
+def precio_tn_item(db: Session, item_id: int, porcentaje: float | None = None) -> Decimal | None:
+    """`precios_tn_items` for one item."""
+    return precios_tn_items(db, [item_id], porcentaje)[item_id]

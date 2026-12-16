@@ -16,6 +16,7 @@ import math
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 
 from app.api.deps import require_permiso
 from app.core.config import settings
@@ -40,7 +41,7 @@ from app.schemas.tn_vinculaciones import (
 )
 from app.services.tienda_nube_product_client import TiendaNubeProductClient, TnProductLookupError, TnRateLimited
 from app.services.tn_vinculaciones import consultas, correcciones, empuje, gbp, piloto
-from app.services.tn_vinculaciones.importar import ImportEnCurso, importar_desde_gbp
+from app.services.tn_vinculaciones.importar import ImportEnCurso, ResumenImport, importar_desde_gbp
 
 logger = logging.getLogger(__name__)
 
@@ -119,17 +120,26 @@ def historial(
 async def releer_gbp(user: Usuario = Depends(require_permiso(CORREGIR)), db: Session = Depends(get_async_db)) -> dict:
     """Read GBP's full list of TN links now and import it (the hourly job's work). 502 when GBP fails or is empty."""
     release_connection(db)  # never hold a transaction open while GBP answers
+
+    def _importar_y_confirmar() -> ResumenImport:
+        # The import locks, reads and writes every TN variant: off the event loop, like the reconcile report.
+        try:
+            resumen = importar_desde_gbp(db, relaciones)
+        except ImportEnCurso:
+            # The hourly import (or another "Releer GBP") is writing the same links: this one wrote nothing.
+            db.rollback()
+            raise
+        db.commit()
+        return resumen
+
     try:
         relaciones = await gbp.leer_relaciones_gbp()
-        resumen_import = importar_desde_gbp(db, relaciones)
+        resumen_import = await run_in_threadpool(_importar_y_confirmar)
     except ImportEnCurso as error:
-        # The hourly import (or another "Releer GBP") is writing the same links: this one wrote nothing.
-        db.rollback()
         raise HTTPException(status_code=409, detail=ERROR_IMPORT_EN_CURSO) from error
     except (gbp.ErrorLecturaGbp, ValueError) as error:
         logger.warning("tn-vinculaciones: releer GBP by user %s failed: %s", user.id, type(error).__name__)
         raise HTTPException(status_code=502, detail=ERROR_GBP) from error
-    db.commit()
     por_estado = {estado: resumen_import.por_estado.get(estado, 0) for estado in ESTADOS}
     return {"por_estado": por_estado, "relaciones": resumen_import.relaciones}
 

@@ -93,7 +93,7 @@ function CeldasFila({ fila }) {
  * @param {(fila: object) => import('react').ReactNode} [props.renderAcciones]
  * @param {(grupo: { tnProductId: number, nombre: string, filas: object[] }) => import('react').ReactNode} [props.renderGrupo]
  *   Groups the rows by TN product, with this in the group's header row.
- * @param {{ ids: Set<number>, onToggle: (id: number) => void, onToggleTodas: (ids: number[]) => void }} [props.seleccion]
+ * @param {{ ids: Set<number>, onToggle: (id: number) => void, onToggleTodas: (idsPagina: number[], marcar: boolean) => void }} [props.seleccion] Select-all acts on this page's ids only.
  * @param {import('react').ReactNode} [props.filtros] Extra filter controls next to the search.
  */
 export default function VinculosTabla({
@@ -252,7 +252,7 @@ export default function VinculosTabla({
                         type="checkbox"
                         aria-label="Seleccionar todas las de la página"
                         checked={Boolean(todasMarcadas)}
-                        onChange={() => seleccion.onToggleTodas(todasMarcadas ? [] : idsPagina)}
+                        onChange={() => seleccion.onToggleTodas(idsPagina, !todasMarcadas)}
                       />
                     </th>
                   )}

@@ -523,6 +523,18 @@ class TestFlagPrendido:
         assert all(v == {"id": v["id"], "price": "1100.00"} for p in cliente.llamadas[0] for v in p["variants"])
         assert result.detail["empujados"] == 60 and _pendientes(db) == {}
 
+    def test_a_tn_batch_reads_its_baselines_once_whatever_its_size(self, db, piloto, query_counter) -> None:
+        lecturas = []
+        for variantes in ([12], _muchas(db, 40)):
+            cambios = [empuje.Cambio(v, 1, 10, "precio", "1200.00", Decimal("1100.00")) for v in variantes]
+            with query_counter() as counter:
+                resultado = empuje.empujar(db, cambios, cliente=FakeClient([OK]))
+            assert resultado.empujados == len(variantes)
+            lecturas.append(counter.matching("tn_sync_campos"))
+
+        assert lecturas == [1, 1]
+        assert _campos(db, 1039)["precio"] == ("1100.00", "1100.00", "1100.00", True)
+
     def test_a_429_backs_off_and_then_goes_through(self, db, piloto, monkeypatch) -> None:
         cliente = _con_cliente(monkeypatch, FakeClient([TnRateLimited(3), OK]))
 

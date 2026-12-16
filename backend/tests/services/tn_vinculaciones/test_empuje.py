@@ -11,8 +11,10 @@ from decimal import Decimal
 
 import pytest
 
-from app.models.producto import ProductoERP
+from app.models.markup_tienda import TiendaConfig
+from app.models.producto import ProductoERP, ProductoPricing
 from app.models.tn_vinculaciones import TnPushLog, TnSyncCampo, TnVinculoVariante
+from app.services.precio_tn import precio_tn_item
 from app.services.tn_vinculaciones import empuje
 from app.services.tn_vinculaciones.empuje import Cambio, decidir
 
@@ -145,3 +147,94 @@ class TestSombra:
         db.flush()
 
         assert empuje.registrar_sombra(db, [Cambio(12, 1, 10, "precio", "1200.00", Decimal("1100.00"))]) == 1
+
+    def test_only_the_latest_shadow_of_each_variant_and_field_counts(self, db) -> None:
+        db.add_all(
+            [
+                TnPushLog(tn_variant_id=12, campo="precio", valor_nuevo="1100.00", modo="sombra"),
+                TnPushLog(tn_variant_id=12, campo="precio", valor_nuevo="1150.00", modo="sombra"),
+                TnPushLog(tn_variant_id=12, campo="stock", valor_nuevo="2", modo="sombra"),
+                TnPushLog(tn_variant_id=13, campo="precio", valor_nuevo="1100.00", modo="sombra"),
+                TnPushLog(tn_variant_id=13, campo="precio", valor_nuevo="1100.00", modo="externo"),
+            ]
+        )
+        db.flush()
+
+        nuevas = empuje.registrar_sombra(
+            db,
+            [
+                Cambio(12, 1, 10, "precio", "1200.00", Decimal("1100.00")),  # the latest is 1150.00: written
+                Cambio(12, 1, 10, "stock", "4", 2),  # the latest: skipped
+                Cambio(13, 1, 10, "precio", "1200.00", Decimal("1100")),  # the latest shadow, as a number: skipped
+                Cambio(14, 1, 10, "precio", "1200.00", Decimal("1100.00")),  # none yet: written
+            ],
+        )
+
+        assert nuevas == 2
+        assert _sombras(db)[-2:] == [
+            (12, "precio", "1200.00", "1100.00", "sombra"),
+            (14, "precio", "1200.00", "1100.00", "sombra"),
+        ]
+
+    def test_one_read_of_the_log_whatever_the_number_of_changes(self, db, query_counter) -> None:
+        for cuantos, variante in ((1, 100), (40, 200)):
+            cambios = [Cambio(variante + i, 1, 10, "precio", "1.00", Decimal("2.00")) for i in range(cuantos)]
+            db.add_all(
+                TnPushLog(tn_variant_id=c.tn_variant_id, campo="precio", valor_nuevo="1.50", modo="sombra")
+                for c in cambios
+            )
+            db.flush()
+
+            with query_counter() as counter:
+                assert empuje.registrar_sombra(db, cambios) == cuantos
+
+            assert counter.matching("tn_push_log") == 1
+
+
+def _precio_web(db, item_id: int, precio_web: str | None, *, participa: bool = True, stock: int = 3) -> None:
+    db.add(ProductoERP(item_id=item_id, codigo=f"C{item_id}", descripcion=f"Item {item_id}", stock=stock))
+    db.flush()
+    precio = Decimal(precio_web) if precio_web is not None else None
+    db.add(ProductoPricing(item_id=item_id, participa_web_transferencia=participa, precio_web_transferencia=precio))
+
+
+class TestCalcularCambios:
+    def test_our_price_is_the_shared_tn_price_of_each_item(self, db) -> None:
+        _precio_web(db, 10, "1000")
+        _precio_web(db, 20, "1000", participa=False)
+        db.add(TiendaConfig(clave="porcentaje_tarjeta_tn", valor=10))
+        filas = [_fila(), _fila(tn_variant_id=22, item_id=20)]
+        bases = {12: BASE, 22: _base(precio=("1200.00", "1000.00"), stock=("4", "5"))}
+        db.flush()
+
+        cambios = empuje.calcular_cambios(db, filas, bases=bases, forzar=True)
+
+        # item 20 is outside Web Transferencia: no price of ours, only its stock
+        assert [(c.tn_variant_id, c.campo, c.valor_nuevo) for c in cambios] == [
+            (12, "precio", precio_tn_item(db, 10)),
+            (12, "stock", 3),
+            (22, "stock", 3),
+        ]
+        assert precio_tn_item(db, 10) == Decimal("1100.00")
+
+    def test_a_constant_number_of_queries_for_one_item_and_for_many(self, db, query_counter) -> None:
+        items = list(range(10, 40))
+        for item_id in items:
+            _precio_web(db, item_id, str(1000 + item_id))
+        db.add(TiendaConfig(clave="porcentaje_tarjeta_tn", valor=10))
+        db.flush()
+        cuentas = []
+        for lote in (items[:1], items):
+            filas = [_fila(tn_variant_id=1000 + item_id, item_id=item_id) for item_id in lote]
+            with query_counter() as counter:
+                empuje.calcular_cambios(db, filas)
+            cuentas.append(
+                (
+                    counter.total,
+                    counter.matching("productos_pricing"),
+                    counter.matching("tienda_config"),
+                    counter.matching("tn_sync_campos"),
+                )
+            )
+
+        assert cuentas[0] == cuentas[1] == (4, 1, 1, 1)

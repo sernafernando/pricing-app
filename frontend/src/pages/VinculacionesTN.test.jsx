@@ -349,6 +349,30 @@ describe('VinculacionesTN — Fallan en GBP', () => {
     expect(rechazadas).toHaveTextContent('Variante 222: Tienda Nube no tiene esa variante.');
   });
 
+  it('select-all only adds or removes the current page, keeping rows picked on other pages', async () => {
+    const user = userEvent.setup();
+    const paginas = {
+      1: [fila({ tn_variant_id: 501, estado: 'falla_gbp' }), fila({ tn_variant_id: 502, estado: 'falla_gbp' })],
+      2: [fila({ tn_variant_id: 503, estado: 'falla_gbp' })],
+    };
+    api.listar.mockImplementation(({ page }) =>
+      Promise.resolve({ data: { filas: paginas[page] ?? [], total: 51, page, page_size: 50 } }),
+    );
+    renderPagina('/tienda-nube/vinculaciones?tab=fallan-gbp');
+    await screen.findByRole('checkbox', { name: 'Seleccionar la variante 501' });
+
+    await user.click(screen.getByRole('checkbox', { name: 'Seleccionar todas las de la página' }));
+    expect(screen.getByRole('button', { name: 'Incluir en piloto (2)' })).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Página 2' }));
+    await screen.findByRole('checkbox', { name: 'Seleccionar la variante 503' });
+    await user.click(screen.getByRole('checkbox', { name: 'Seleccionar todas las de la página' }));
+    expect(screen.getByRole('button', { name: 'Incluir en piloto (3)' })).toBeInTheDocument();
+
+    await user.click(screen.getByRole('checkbox', { name: 'Seleccionar todas las de la página' }));
+    expect(screen.getByRole('button', { name: 'Incluir en piloto (2)' })).toBeInTheDocument();
+  });
+
   it('per row: a pilot row offers Sacar del piloto and Empujar ahora, another Incluir en piloto', async () => {
     renderPagina('/tienda-nube/vinculaciones?tab=fallan-gbp');
     await screen.findByText('Lexar 16GB DDR5');

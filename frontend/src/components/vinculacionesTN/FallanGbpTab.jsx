@@ -84,7 +84,16 @@ export default function FallanGbpTab({ version, puedePublicar, onHecho }) {
             else if (next.size < MAX_PILOTO) next.add(id);
             return next;
           }),
-        onToggleTodas: (ids) => setSeleccionadas(new Set(ids.slice(0, MAX_PILOTO))),
+        // Only this page's rows: ticks on other pages stay.
+        onToggleTodas: (idsPagina, marcar) =>
+          setSeleccionadas((prev) => {
+            const next = new Set(prev);
+            for (const id of idsPagina) {
+              if (!marcar) next.delete(id);
+              else if (next.size < MAX_PILOTO) next.add(id);
+            }
+            return next;
+          }),
       }
     : undefined;
 

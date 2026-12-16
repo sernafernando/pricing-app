@@ -6,13 +6,15 @@ Our values come only from Pricing's own tables, the ones the app shows (L11); GB
 
 | TN field            | Our value (Pricing; pushed when it differs from our base) | TN's current value (`valor_tn`)           |
 |---------------------|-----------------------------------------------------------|-------------------------------------------|
-| `price`             | (1) `baseline.precio_tn_nuestro`                          | `tienda_nube_productos.price` (mirror)    |
+| `price`             | (1) `precio_tn.precios_tn_items`                          | `tienda_nube_productos.price` (mirror)    |
 | `promotional_price` | none: Pricing has no web/TN promo, never pushed (L4)      | `tienda_nube_productos.promotional_price` |
 | `stock`             | (2) `stock_pricing`: `max(productos_erp.stock, 0)`        | TN live: `GET /products/{p}/variants/{v}` |
 
-(1) `productos_pricing.precio_web_transferencia` x (1 + `tienda_config.valor` where `clave = 'porcentaje_tarjeta_tn'`
-    / 100), ROUND_HALF_UP to 0.01; only when `productos_pricing.participa_web_transferencia` is true, else none (not
-    pushed). The same formula as the TN publisher (`usePublishPricing.js`).
+(1) `precio_tn.precio_tn`: `productos_pricing.precio_web_transferencia` x (1 + `tienda_config.valor` where
+    `clave = 'porcentaje_tarjeta_tn'` / 100), rounded to a multiple of $10 with Python's `round` (a tie goes to the
+    even ten), kept in cents ("1120.00"); only when `productos_pricing.participa_web_transferencia` is true and there
+    is a web price, else none (not pushed). Read in bulk with `precios_tn_items` (`precio_tn_item` for one item); the
+    TN publisher calls the same function through `GET /tienda-nube-reconcile/precio-tn`.
 (2) `productos_erp.stock` of the item: depot 1, the figure every Pricing screen shows, refreshed by `sync_completo`
     every 10 minutes 06-21. Negative is 0; no `productos_erp` row or a NULL stock is unknown (not pushed).
 The mirror (`tienda_nube_productos`) is synced every 15 minutes; TN's live `stock` null means "infinite".
@@ -58,9 +60,10 @@ from app.models.auditoria import Auditoria, TipoAccion, de_entidad
 from app.models.producto import ProductoERP
 from app.models.tienda_nube_producto import TiendaNubeProducto
 from app.models.tn_vinculaciones import TnPushLog, TnPushPendiente, TnSyncCampo, TnVinculoVariante
+from app.services.precio_tn import precios_tn_items
 from app.services.tienda_nube_product_client import MAX_STOCK_PRICE_VARIANTS, TnProductLookupError, TnRateLimited
 from app.services.tn_publish_core.batch import DEFAULT_BACKOFF_STEPS, MAX_RATE_LIMIT_ATTEMPTS, RETRY_AFTER_CAP_SECONDS
-from app.services.tn_vinculaciones.baseline import precio_tn_nuestro, texto
+from app.services.tn_vinculaciones.baseline import texto
 from app.services.tn_vinculaciones.correcciones import CorreccionError
 
 logger = logging.getLogger(__name__)
@@ -318,37 +321,50 @@ def calcular_cambios(
     bases: Mapping[int, Mapping[str, TnSyncCampo]] | None = None,
 ) -> list[Cambio]:
     """`decidir` for each row, with our current price and stock (Pricing's, see the table above) and its baseline
-    (read in one query unless given)."""
+    (read in one query unless given). A constant number of queries, whatever the number of rows."""
     if bases is None:
         bases = _bases(db, [fila.tn_variant_id for fila in filas])
     stock = stock_pricing(db, [fila.item_id for fila in filas])
-    precios: dict[int, Decimal | None] = {}
+    precios = precios_tn_items(db, [fila.item_id for fila in filas])
     cambios = []
     for fila in filas:
-        if fila.item_id is not None and fila.item_id not in precios:
-            precios[fila.item_id] = precio_tn_nuestro(db, fila.item_id)
         nuestros = {"precio": precios.get(fila.item_id), "stock": stock.get(fila.item_id)}
         cambios += decidir(fila, bases.get(fila.tn_variant_id, {}), nuestros, forzar=forzar)
     return cambios
 
 
+def _ultimas_sombras(db: Session, cambios: Sequence[Cambio]) -> dict[tuple[int, str], str | None]:
+    """The latest shadow `valor_nuevo` of each (variant, field) of the changes, in one query (the highest id per
+    pair, joined back); a pair without a shadow row is left out."""
+    if not cambios:
+        return {}
+    ultimos_ids = (
+        db.query(func.max(TnPushLog.id).label("id"))
+        .filter(
+            TnPushLog.modo == "sombra",
+            TnPushLog.tn_variant_id.in_(sorted({cambio.tn_variant_id for cambio in cambios})),
+            TnPushLog.campo.in_(sorted({cambio.campo for cambio in cambios})),
+        )
+        .group_by(TnPushLog.tn_variant_id, TnPushLog.campo)
+        .subquery()
+    )
+    filas = db.query(TnPushLog.tn_variant_id, TnPushLog.campo, TnPushLog.valor_nuevo).join(
+        ultimos_ids, TnPushLog.id == ultimos_ids.c.id
+    )
+    return {(tn_variant_id, campo): valor for tn_variant_id, campo, valor in filas}
+
+
 def registrar_sombra(db: Session, cambios: Iterable[Cambio]) -> int:
     """One shadow row per change, unless the latest shadow row of that variant and field already has this value.
     Returns the rows written. The caller commits."""
+    cambios = list(cambios)
+    ultimas = _ultimas_sombras(db, cambios)
     nuevas = 0
     for cambio in cambios:
-        ultima = (
-            db.query(TnPushLog.valor_nuevo)
-            .filter(
-                TnPushLog.tn_variant_id == cambio.tn_variant_id,
-                TnPushLog.campo == cambio.campo,
-                TnPushLog.modo == "sombra",
-            )
-            .order_by(TnPushLog.id.desc())
-            .first()
-        )
-        if ultima is not None and _numero(ultima.valor_nuevo) == Decimal(cambio.valor_nuevo):
+        clave = (cambio.tn_variant_id, cambio.campo)
+        if clave in ultimas and _igual(ultimas[clave], cambio.valor_nuevo):
             continue
+        ultimas[clave] = texto(cambio.valor_nuevo)
         db.add(
             TnPushLog(
                 tn_variant_id=cambio.tn_variant_id,
@@ -438,9 +454,12 @@ def _registrar(
     motivo: str | None,
     resultado: ResultadoEmpuje,
 ) -> None:
-    """Real log rows for the batch; on success, the baseline moves to the value sent and each variant is audited."""
+    """Real log rows for the batch; on success, the baseline moves to the value sent and each variant is audited.
+    The batch's baselines are read in one query: the session objects `_bases` loaded, refreshed after the commits
+    before this batch (a baseline dropped meanwhile, by a link change, is created again rather than failing)."""
     ok, status, detalle = resultado_tn
     ahora = datetime.now(UTC)
+    bases = _bases(db, sorted({cambio.tn_variant_id for cambio in lote})) if ok is True else {}
     antes: dict[int, dict[str, str | None]] = {}
     despues: dict[int, dict[str, str | None]] = {}
     for cambio in lote:
@@ -471,10 +490,11 @@ def _registrar(
         )
         if ok is not True:
             continue
-        base = db.get(TnSyncCampo, (cambio.tn_variant_id, cambio.campo))
+        base = bases.get(cambio.tn_variant_id, {}).get(cambio.campo)
         if base is None:
             base = TnSyncCampo(tn_variant_id=cambio.tn_variant_id, campo=cambio.campo, base_el=ahora)
             db.add(base)
+            bases.setdefault(cambio.tn_variant_id, {})[cambio.campo] = base
         base.valor_tn = base.valor_nuestro_base = base.empujado_valor = valor
         base.empujado_el = ahora
         antes.setdefault(cambio.tn_variant_id, {})[cambio.campo] = cambio.valor_tn
