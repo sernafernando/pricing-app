@@ -115,7 +115,9 @@ def importar_desde_gbp(db: Session, relaciones: Sequence[RelacionGbp]) -> Resume
         raise ValueError("GBP no devolvió vínculos de Tienda Nube; no se modificó nada")
     ahora = datetime.now(UTC)
     por_variante = _sin_duplicados(relaciones)
-    filas = {fila.tn_variant_id: fila for fila in db.query(TnVinculoVariante).all()}
+    # Locked like the corrections lock their row, so a correction committed while this runs is read (not lost):
+    # under READ COMMITTED the lock waits for it and returns the corrected row. GBP was read before this transaction.
+    filas = {fila.tn_variant_id: fila for fila in db.query(TnVinculoVariante).with_for_update().all()}
     espejo = _espejo(db)
     variantes = set(por_variante) | set(filas) | {v for v, m in espejo.items() if m.activa}
     claves = {normalizar_codigo(espejo[v].sku) for v in variantes if v in espejo} - {None}

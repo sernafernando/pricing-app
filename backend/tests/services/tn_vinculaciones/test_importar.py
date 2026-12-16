@@ -6,6 +6,7 @@ link gets a "sin vincular" row. Our TN mirror's `item_id` is never written (L4).
 
 from __future__ import annotations
 
+import threading
 from dataclasses import replace
 from decimal import Decimal
 
@@ -192,3 +193,34 @@ def test_the_model_reads_the_rows(catalogo) -> None:
     with Session(catalogo) as db:
         fila = db.get(TnVinculoVariante, 12)
         assert (fila.estado, fila.en_piloto, fila.gbp_disabled) == ("falla_gbp", False, False)
+
+
+def test_a_correction_committed_while_the_import_runs_is_not_overwritten(catalogo) -> None:
+    """The import locks its rows like a correction does, so it waits for an open correction and reads it."""
+    importar(catalogo)
+    correccion = catalogo.connect()
+    tx = correccion.begin()
+    correccion.execute(text("SELECT 1 FROM tn_vinculos_variante WHERE tn_variant_id = 13 FOR UPDATE"))
+    correccion.execute(text("UPDATE tn_vinculos_variante SET origen = 'manual', item_id = 31 WHERE tn_variant_id = 13"))
+
+    errores: list[BaseException] = []
+
+    # Meanwhile GBP moved variant 13 to another item: an import working on a stale row would write that item.
+    otra = [relacion(13, 20, product_id=2) if r.tn_variant_id == 13 else r for r in RELACIONES]
+
+    def correr() -> None:
+        try:
+            importar(catalogo, otra)
+        except BaseException as exc:  # noqa: BLE001 - surfaced by the assertion below
+            errores.append(exc)
+
+    hilo = threading.Thread(target=correr)
+    hilo.start()
+    hilo.join(timeout=1)
+    assert hilo.is_alive(), "the import must wait for the open correction"
+    tx.commit()
+    correccion.close()
+    hilo.join(timeout=20)
+
+    assert not hilo.is_alive() and errores == []
+    assert filas(catalogo)[13][1:3] == (31, "manual")
