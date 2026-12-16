@@ -25,11 +25,11 @@ from app.models.rrhh_cuenta_corriente import RRHHCuentaCorriente
 from app.models.rrhh_empleado import RRHHEmpleado
 from app.models.rrhh_empleado_horario import RRHHEmpleadoHorario
 from app.models.rrhh_fichada import RRHHFichada
-from app.services.rrhh_jornada import Jornada, hora_local, jornadas_por_empleado, ventana_consulta
 from app.models.rrhh_horario import RRHHHorarioConfig, RRHHHorarioExcepcion
 from app.models.rrhh_presentismo import RRHHPresentismoDiario
 from app.models.rrhh_sancion import RRHHSancion, RRHHTipoSancion
 from app.models.rrhh_vacaciones import RRHHVacacionesPeriodo
+from app.services.rrhh_jornada import Jornada, hora_local, jornadas_por_empleado, ventana_consulta
 
 
 class ReportesService:

@@ -251,8 +251,8 @@ def _compute_distance_to_nearest_office(db: Session, lat: float, lon: float) -> 
 def _sugerencia_tipo(db: Session, empleado_id: int, ahora: Optional[datetime] = None) -> str:
     """The type a punch now would have in its work day (app.services.rrhh_jornada): entrada when it would be the
     first punch of the day, salida otherwise (a later one replaces it as the day's last). Between 00:00 and 03:00 a
-    punch after yesterday's open entrada (no salida yet) is that day's salida (night shift, owner 2026-12-16); from 03:00 on a new
-    day starts."""
+    punch after yesterday's open entrada (no salida yet) is that day's salida (night shift, owner 2026-12-16); from
+    03:00 on a new day starts."""
     ahora = (ahora or datetime.now(timezone.utc)).astimezone(timezone.utc)
     hoy = hora_local(ahora).date()
     inicio, _ = ventana_consulta(hoy, hoy)
@@ -325,8 +325,9 @@ def registrar_fichada_mobile(
 ) -> FichadaMobileResponse:
     """Registra una fichada de entrada o salida desde el celular.
 
-    El tipo (entrada/salida) se determina automáticamente según la última
-    fichada del día: si la última fue entrada → salida, y viceversa.
+    El tipo (entrada/salida) se determina automáticamente con la regla de la
+    jornada (_sugerencia_tipo): la primera fichada del día es entrada, las demás
+    salida; entre las 00:00 y las 03:00 cierra la entrada abierta del día anterior.
     Si no hay fichadas hoy → entrada.
 
     GPS es informativo: latitud/longitud/accuracy son opcionales y nunca

@@ -41,7 +41,6 @@ from sqlalchemy.orm import Session
 from app.models.rrhh_empleado import RRHHEmpleado
 from app.models.rrhh_empleado_horario import RRHHEmpleadoHorario
 from app.models.rrhh_fichada import RRHHFichada
-from app.services.rrhh_jornada import instante_local
 from app.models.rrhh_horario import RRHHHorarioConfig, RRHHHorarioExcepcion
 from app.models.rrhh_horas_extras import (
     TIPO_ALERTA_FICHADA_ELIMINADA,
@@ -950,7 +949,7 @@ class HorasExtrasService:
         # 1. Crear fichada manual.
         fichada = RRHHFichada(
             empleado_id=empleado_id,
-            timestamp=instante_local(timestamp),  # typed in local time; stored as the UTC instant
+            timestamp=timestamp,
             tipo=tipo,
             origen="manual",
             registrado_por_id=usuario_id,
