@@ -766,6 +766,124 @@ LECTURA.update(
     }
 )
 
+# Logística, slice B (odd/tasks/mcp-lectura-resto.md T2). The listings with recipients, the files, the live calls and
+# the staff activity are in tools.EXCLUDED_ROUTES. A GET no screen reads takes its module's screen (A1).
+_CP = ("envios_flex.ver_codigos_postales",)
+_FLEX = ("envios_flex.ver",)
+_EXPORT = ("pedidos.ver_pendientes",)
+# Read by a /pedidos-preparacion tab (envios_flex.ver) and by /seguimiento-envios (seguimiento_envios.ver, App.jsx:221);
+# the backend asks envios_flex.ver in both.
+_PREP_O_SEGUIMIENTO = ("ordenes.ver_preparacion", "seguimiento_envios.ver")
+LECTURA.update(
+    {
+        # backend: login only. screen: /pedidos-preparacion > Códigos postales tab (PedidosPreparacion.jsx:145-149).
+        "logistica_codigos_postales": Entrada(
+            "/api/codigos-postales",
+            "Logística",
+            "Postal codes with locality and shipment count",
+            _CP,
+            requiere=_PREPARACION,
+        ),
+        "logistica_codigos_postales_estadisticas": Entrada(
+            "/api/codigos-postales/estadisticas", "Logística", "Postal code totals", _CP, requiere=_PREPARACION
+        ),
+        # backend: body envios_flex.ver. screen: Checkeo colecta tab; no screen reads the totals (A1: same tab).
+        "logistica_etiquetas_colecta_estadisticas": Entrada(
+            "/api/etiquetas-colecta/estadisticas", "Logística", "Colecta label totals", _FLEX, requiere=_PREPARACION
+        ),
+        "logistica_etiquetas_colecta_lotes": Entrada(
+            "/api/etiquetas-colecta/lotes", "Logística", "Colecta label batches", _FLEX, requiere=_PREPARACION
+        ),
+        # backend: body envios_flex.ver. screen: Checkeo colecta tab and Seguimiento de envíos (CheckColectaReadonly).
+        "logistica_etiquetas_colecta_estadisticas_por_dia": Entrada(
+            "/api/etiquetas-colecta/estadisticas-por-dia",
+            "Logística",
+            "Colecta labels per day",
+            _PREP_O_SEGUIMIENTO,
+            requiere=_FLEX,
+        ),
+        "logistica_etiquetas_colecta_items": Entrada(
+            "/api/etiquetas-colecta/{shipping_id}/items",
+            "Logística",
+            "Items of one colecta shipment",
+            _PREP_O_SEGUIMIENTO,
+            requiere=_FLEX,
+        ),
+        # backend: body envios_flex.ver. screen: Envíos Flex tab and Seguimiento de envíos (EnviosVistaFlag).
+        "logistica_etiquetas_envio_check_updates": Entrada(
+            "/api/etiquetas-envio/check-updates",
+            "Logística",
+            "How many Envíos Flex labels and when last updated",
+            _PREP_O_SEGUIMIENTO,
+            requiere=_FLEX,
+        ),
+        # backend: body envios_flex.ver. screen: Envíos Flex tab (calendar, batches, items of a shipment).
+        "logistica_etiquetas_envio_estadisticas_por_dia": Entrada(
+            "/api/etiquetas-envio/estadisticas-por-dia",
+            "Logística",
+            "Envíos Flex labels per day",
+            _FLEX,
+            requiere=_PREPARACION,
+        ),
+        "logistica_etiquetas_envio_lotes": Entrada(
+            "/api/etiquetas-envio/lotes", "Logística", "Envíos Flex label batches", _FLEX, requiere=_PREPARACION
+        ),
+        "logistica_etiquetas_envio_items": Entrada(
+            "/api/etiquetas-envio/{shipping_id}/items",
+            "Logística",
+            "Items of one Envíos Flex shipment",
+            _FLEX,
+            requiere=_PREPARACION,
+        ),
+        # backend: login only. screen: Pedidos pendientes (export) tab; the pedidos-simple filters have no screen (A1).
+        "logistica_pedidos_local_estadisticas": Entrada(
+            "/api/pedidos-local/estadisticas", "Logística", "Local order totals", _EXPORT, requiere=_PREPARACION
+        ),
+        "logistica_pedidos_local_provincias": Entrada(
+            "/api/pedidos-local/provincias-disponibles",
+            "Logística",
+            "Provinces with local orders (filter)",
+            _EXPORT,
+            requiere=_PREPARACION,
+        ),
+        "logistica_pedidos_local_vendedores": Entrada(
+            "/api/pedidos-local/usuarios-disponibles",
+            "Logística",
+            "ERP sellers with local orders (filter)",
+            _EXPORT,
+            requiere=_PREPARACION,
+        ),
+        "logistica_pedidos_simple_estadisticas": Entrada(
+            "/api/pedidos-simple/estadisticas", "Logística", "Pending order totals", _EXPORT, requiere=_PREPARACION
+        ),
+        "logistica_pedidos_simple_provincias": Entrada(
+            "/api/pedidos-simple/provincias-disponibles",
+            "Logística",
+            "Provinces with pending orders (filter)",
+            _EXPORT,
+            requiere=_PREPARACION,
+        ),
+        "logistica_pedidos_simple_vendedores": Entrada(
+            "/api/pedidos-simple/usuarios-disponibles",
+            "Logística",
+            "ERP sellers with pending orders (filter)",
+            _EXPORT,
+            requiere=_PREPARACION,
+        ),
+        # backend: alertas.ver_free_shipping (free_shipping_alerts.py:212-225). screen: /free-shipping-alerts
+        # (App.jsx:219) and the top bar badge.
+        "alertas_free_shipping": Entrada(
+            "/api/free-shipping-alerts", "Alertas", "Free shipping alerts", ("alertas.ver_free_shipping",)
+        ),
+        "alertas_free_shipping_count": Entrada(
+            "/api/free-shipping-alerts/count",
+            "Alertas",
+            "How many free shipping alerts",
+            ("alertas.ver_free_shipping",),
+        ),
+    }
+)
+
 
 # Tickets (owner L-owner-0312-mcp: allowed, gated by the user's own permissions). The backend scopes visibility
 # itself (_visible_tickets_filter, _check_acceso_ticket, internal comments only with tickets.gestionar); every

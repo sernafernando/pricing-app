@@ -541,11 +541,66 @@ CON_DESTINATARIOS = (
 )
 
 
-def test_logistics_listings_with_customer_data_stay_pending():
-    # Recipients, addresses and phones are Clientes data (off pending owner); the Envíos Flex listing also returns
-    # shipping cost that only the UI hides (envios_flex.config).
-    assert set(CON_DESTINATARIOS) <= set(lectura.PENDIENTES)
-    assert not [e.path for e in lectura.LECTURA.values() if e.path.startswith(CON_DESTINATARIOS)]
+CON_DESTINATARIOS_FUERA = (
+    *CON_DESTINATARIOS,
+    "/api/etiquetas-envio/lookup-pedido",
+    "/api/turbo/envios/pendientes",
+    "/api/turbo/envios/todos",
+)
+# Logística slice B: every GET under these prefixes is read with its screen permission or excluded with a reason.
+RESTO_B = (*CON_DESTINATARIOS, "/api/codigos-postales", "/api/free-shipping-alerts")
+
+
+def test_logistics_listings_with_customer_data_stay_excluded():
+    # Recipients, addresses and phones are Clientes data (off until the owner opts in); the Envíos Flex listing also
+    # returns shipping cost that only the UI hides (envios_flex.config).
+    fuera = [p for p in CON_DESTINATARIOS_FUERA if p != "/api/turbo/envios"]
+    assert [p for p in fuera if tools.EXCLUDED_ROUTES.get(p, "").find("Clientes data") < 0] == []
+    assert not [e.path for e in lectura.LECTURA.values() if e.path in fuera]
+
+
+def test_shipping_cost_files_live_calls_and_staff_activity_stay_excluded():
+    assert "envios_flex.config" in tools.EXCLUDED_ROUTES["/api/etiquetas-envio"]
+    assert "envios_flex.config" in tools.EXCLUDED_ROUTES["/api/etiquetas-envio/estadisticas"]
+    for path in (
+        "/api/etiquetas-envio/export",
+        "/api/etiquetas-envio/{shipping_id}/etiqueta",
+        "/api/etiquetas-envio/{shipping_id}/etiqueta-manual",
+        "/api/pedidos-simple/{soh_id}/etiqueta-zpl",
+        "/api/turbo/envios/{shipping_id}/detalle",
+        "/api/etiquetas-envio/operaciones-masivas-logistica",
+        "/api/etiquetas-envio/{shipping_id}/logistica/historial",
+        "/api/etiquetas-envio/pistoleado/stats",
+    ):
+        assert path in tools.EXCLUDED_ROUTES, path
+
+
+def test_slice_b_modules_are_decided():
+    gets = [p for p in GETS if p.startswith(RESTO_B)]
+    assert len(gets) == 35 and not [p for p in gets if _pendiente(p)]
+    decididas = _curadas() | set(tools.EXCLUDED_ROUTES) | {e.path for e in lectura.LECTURA.values()}
+    assert sorted(p for p in gets if p not in decididas) == []
+
+
+def test_seguimiento_de_envios_reads_the_colecta_days_without_the_preparation_screen(
+    mcp_client, mcp_user, rol_admin, grant_permiso
+):
+    # /seguimiento-envios shows the same colecta calendar as the Checkeo colecta tab, behind its own route gate.
+    for codigo in ("seguimiento_envios.ver", "envios_flex.ver"):
+        grant_permiso(rol_admin, codigo)
+    conn = connect(mcp_client, mcp_user)
+
+    result = call_tool(
+        mcp_client,
+        conn.headers,
+        lectura.CONSULTAR,
+        {
+            "endpoint": "logistica_etiquetas_colecta_estadisticas_por_dia",
+            "argumentos": {"fecha_desde": "2026-12-01", "fecha_hasta": "2026-12-15"},
+        },
+    )
+
+    assert result["isError"] is False, tool_text(result)
 
 
 def test_logistics_entries_take_the_screen_permission_not_the_weaker_backend_gate():
@@ -559,6 +614,7 @@ def test_logistics_entries_take_the_screen_permission_not_the_weaker_backend_gat
 
 PREP = ("ordenes.ver_preparacion",)
 TURBO_GATE = ("ordenes.gestionar_turbo_routing",)
+PREP_O_SEGUIMIENTO = ("ordenes.ver_preparacion", "seguimiento_envios.ver")
 # Every Logística entry's gates (permiso_ui any-of, requiere all-of), read from the screens and endpoints (§4.4).
 LOGISTICA_GATES = {
     "logistica_asignaciones_items_sin_mla": (("admin.ver_items_sin_mla",), ()),
@@ -593,6 +649,23 @@ LOGISTICA_GATES = {
     "logistica_turbo_banlist": (TURBO_GATE, ()),
     "logistica_turbo_estadisticas": (TURBO_GATE, ()),
     "logistica_turbo_zonas": (TURBO_GATE, ()),
+    # slice B
+    "logistica_codigos_postales": (("envios_flex.ver_codigos_postales",), PREP),
+    "logistica_codigos_postales_estadisticas": (("envios_flex.ver_codigos_postales",), PREP),
+    "logistica_etiquetas_colecta_estadisticas": (("envios_flex.ver",), PREP),
+    "logistica_etiquetas_colecta_lotes": (("envios_flex.ver",), PREP),
+    "logistica_etiquetas_colecta_estadisticas_por_dia": (PREP_O_SEGUIMIENTO, ("envios_flex.ver",)),
+    "logistica_etiquetas_colecta_items": (PREP_O_SEGUIMIENTO, ("envios_flex.ver",)),
+    "logistica_etiquetas_envio_check_updates": (PREP_O_SEGUIMIENTO, ("envios_flex.ver",)),
+    "logistica_etiquetas_envio_estadisticas_por_dia": (("envios_flex.ver",), PREP),
+    "logistica_etiquetas_envio_lotes": (("envios_flex.ver",), PREP),
+    "logistica_etiquetas_envio_items": (("envios_flex.ver",), PREP),
+    "logistica_pedidos_local_estadisticas": (("pedidos.ver_pendientes",), PREP),
+    "logistica_pedidos_local_provincias": (("pedidos.ver_pendientes",), PREP),
+    "logistica_pedidos_local_vendedores": (("pedidos.ver_pendientes",), PREP),
+    "logistica_pedidos_simple_estadisticas": (("pedidos.ver_pendientes",), PREP),
+    "logistica_pedidos_simple_provincias": (("pedidos.ver_pendientes",), PREP),
+    "logistica_pedidos_simple_vendedores": (("pedidos.ver_pendientes",), PREP),
 }
 
 
