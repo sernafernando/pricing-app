@@ -19,11 +19,12 @@ error kept here carries it. Database work happens in short sessions, never durin
 
 from __future__ import annotations
 
+import base64
 import logging
 import re
 import ssl
 from contextlib import AbstractContextManager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any, Callable, Iterable, Iterator, Optional, Protocol
 
 from imap_tools import AND, MailBox, MailMessage, MailMessageFlags
@@ -55,6 +56,7 @@ LOTE_LEIDOS = 500  # newest INBOX mail whose \Seen is mirrored every pass: one U
 LOTE_NO_LEIDOS = 5000  # plus every unread one (newest first), so old mail read elsewhere stops counting as unread
 TANDA_FLAGS = 200  # UIDs per FETCH / STORE command line
 CANAL_SSE = "mail:nuevo"
+ESPERA_BORRADO = timedelta(minutes=10)  # a pending deletion younger than this may still be in its request
 # pg_advisory_xact_lock(ns, key): the send's copy and the sync storing the same folder never interleave.
 LOCK_NS_CARPETA = 0x6D61696C  # "mail"
 
@@ -72,7 +74,65 @@ class ConexionImap(Protocol):
 
     def marcar_vistos(self, carpeta: str, uids: list[int]) -> None: ...
 
+    def desmarcar_vistos(self, carpeta: str, uids: list[int]) -> None: ...
+
     def cerrar(self) -> None: ...
+
+
+class SinUidplus(RuntimeError):
+    """The server cannot expunge only some UIDs: nothing is expunged (a plain EXPUNGE purges every \\Deleted mail)."""
+
+    def __init__(self) -> None:
+        super().__init__("El servidor de mail no permite borrar solo estos mails (no tiene UIDPLUS): no se borró nada")
+
+
+class CarpetaRenumerada(RuntimeError):
+    """The folder's UIDVALIDITY in the read-write SELECT is not the one the mail was read under: its UIDs may now be
+    other mail, so nothing is touched."""
+
+    def __init__(self) -> None:
+        super().__init__("La carpeta cambió en el servidor: esperá la próxima sincronización")
+
+
+class CopiadoSinQuitar(RuntimeError):
+    """Without MOVE: the COPY went through but the mail could not be removed from its folder. Retrying would copy it
+    again, so the batch fails as is and says where the copy is."""
+
+    def __init__(self, destino: str) -> None:
+        super().__init__(
+            f"Se copió a {destino} pero no se pudo quitar de su carpeta: revisalo en la web del servidor de mail"
+        )
+
+
+def _utf7_imap(nombre: str) -> str:
+    """RFC 3501 §5.1.3 modified UTF-7: printable ASCII as is (`&` as `&-`), the rest as `&<base64 of UTF-16BE>-`."""
+    salida, pendiente = [], []
+
+    def volcar() -> None:
+        if pendiente:
+            crudo = "".join(pendiente).encode("utf-16-be")
+            salida.append("&" + base64.b64encode(crudo).decode().rstrip("=").replace("/", ",") + "-")
+            pendiente.clear()
+
+    for ch in nombre:
+        if 0x20 <= ord(ch) <= 0x7E:
+            volcar()
+            salida.append("&-" if ch == "&" else ch)
+        else:
+            pendiente.append(ch)
+    volcar()
+    return "".join(salida)
+
+
+def nombre_imap(nombre: str) -> str:
+    """A folder name as an IMAP quoted string (imap-tools hands names decoded; raw commands need them encoded)."""
+    return '"' + _utf7_imap(nombre).replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def _ok(respuesta: tuple, comando: str) -> None:
+    estado = respuesta[0]
+    if estado != "OK":
+        raise RuntimeError(f"{comando} {estado}")
 
 
 _UID = re.compile(rb"UID (\d+)")
@@ -139,15 +199,64 @@ class _ImapTools:
             vistos.update(uids_vistos(datos))
         return vistos
 
-    def marcar_vistos(self, carpeta: str, uids: list[int]) -> None:
-        """UID STORE +FLAGS.SILENT (\\Seen): the folder is opened read-write only for this, then read-only again."""
+    def _escribir(self, carpeta: str, uidvalidity: Optional[int] = None):
+        """The folder opened read-write for one command; the next read opens it read-only again. With `uidvalidity`,
+        the SELECT's own answer must carry it (no separate STATUS: nothing can renumber the folder in between)."""
         self._mb.folder.set(carpeta, readonly=False)
         self._carpeta = None
+        cliente = self._mb.client
+        if uidvalidity is not None:
+            _, datos = cliente.response("UIDVALIDITY")
+            valor = datos[0] if datos else None
+            if valor is None or int(valor) != uidvalidity:
+                raise CarpetaRenumerada()
+        return cliente
+
+    def _flags(self, carpeta: str, uids: list[int], cambio: str) -> None:
+        cliente = self._escribir(carpeta)
         for i in range(0, len(uids), TANDA_FLAGS):
             tanda = ",".join(str(u) for u in uids[i : i + TANDA_FLAGS])
-            estado, _ = self._mb.client.uid("STORE", tanda, "+FLAGS.SILENT", "(\\Seen)")
-            if estado != "OK":
-                raise RuntimeError(f"STORE {estado}")
+            _ok(cliente.uid("STORE", tanda, cambio, "(\\Seen)"), "STORE")
+
+    def marcar_vistos(self, carpeta: str, uids: list[int]) -> None:
+        """UID STORE +FLAGS.SILENT (\\Seen)."""
+        self._flags(carpeta, uids, "+FLAGS.SILENT")
+
+    def desmarcar_vistos(self, carpeta: str, uids: list[int]) -> None:
+        """UID STORE -FLAGS.SILENT (\\Seen): marked unread in Pricing."""
+        self._flags(carpeta, uids, "-FLAGS.SILENT")
+
+    def carpetas(self) -> list[tuple[str, list[str]]]:
+        return [(c.name, list(c.flags)) for c in self._mb.folder.list()]
+
+    def _capacidades(self) -> set[str]:
+        return {str(c).upper() for c in self._mb.client.capabilities}
+
+    def mover(self, carpeta: str, uids: list[int], destino: str, uidvalidity: int) -> None:
+        """UID MOVE; without MOVE, UID COPY + \\Deleted + UID EXPUNGE of exactly these UIDs (needs UIDPLUS)."""
+        capacidades = self._capacidades()
+        if "MOVE" not in capacidades and "UIDPLUS" not in capacidades:
+            raise SinUidplus()
+        cliente = self._escribir(carpeta, uidvalidity)
+        tanda = ",".join(str(u) for u in uids)
+        if "MOVE" in capacidades:
+            _ok(cliente.uid("MOVE", tanda, nombre_imap(destino)), "MOVE")
+            return
+        _ok(cliente.uid("COPY", tanda, nombre_imap(destino)), "COPY")
+        try:
+            _ok(cliente.uid("STORE", tanda, "+FLAGS.SILENT", "(\\Deleted)"), "STORE")
+            _ok(cliente.uid("EXPUNGE", tanda), "EXPUNGE")
+        except Exception:  # noqa: BLE001 - the copy exists: never retried as a new COPY
+            raise CopiadoSinQuitar(destino) from None
+
+    def borrar(self, carpeta: str, uids: list[int], uidvalidity: int) -> None:
+        """Gone for good: \\Deleted + UID EXPUNGE of exactly these UIDs. Never a plain EXPUNGE (needs UIDPLUS)."""
+        if "UIDPLUS" not in self._capacidades():
+            raise SinUidplus()
+        cliente = self._escribir(carpeta, uidvalidity)
+        tanda = ",".join(str(u) for u in uids)
+        _ok(cliente.uid("STORE", tanda, "+FLAGS.SILENT", "(\\Deleted)"), "STORE")
+        _ok(cliente.uid("EXPUNGE", tanda), "EXPUNGE")
 
     def carpeta_enviados(self) -> Optional[str]:
         """The Sent folder: the one flagged special-use \\Sent, else a usual name (`buzones.CARPETAS_ENVIADOS`)."""
@@ -385,8 +494,8 @@ def _carpeta(session_factory: SessionFactory, conexion: ConexionImap, buzon_id: 
 
 
 def _leidos(session_factory: SessionFactory, conexion: ConexionImap, buzon_id: int, carpeta: str) -> int:
-    """The read state, both ways. First the mail opened in Pricing is flagged \\Seen on the server (a failure is logged
-    and retried next pass). Then the server's \\Seen is copied for the newest `LOTE_LEIDOS` mail and for every mail
+    """The read state, both ways. First what Pricing changed (opened, or marked read / unread in bulk) is written to the
+    server: \\Seen set or cleared (a failure is logged and retried next pass). Then the server's \\Seen is copied for the newest `LOTE_LEIDOS` mail and for every mail
     still unread here (up to `LOTE_NO_LEIDOS`), never over a mail still pending: one opened while this pass runs stays
     read. Unread mail the server no longer has (deleted, or under an older UIDVALIDITY) stops counting as unread.
     `sincronizar` keeps a failure here from stopping the mailbox's other folders. Returns how many changed."""
@@ -397,24 +506,32 @@ def _leidos(session_factory: SessionFactory, conexion: ConexionImap, buzon_id: i
         MailMensaje.uidvalidity == uidvalidity,
     )
     with session_factory() as db:
-        pendientes = db.query(MailMensaje.id, MailMensaje.uid).filter(*de_la_carpeta, MailMensaje.leido_pendiente).all()
+        pendientes = (
+            db.query(MailMensaje.id, MailMensaje.uid, MailMensaje.leido)
+            .filter(*de_la_carpeta, MailMensaje.leido_pendiente)
+            .all()
+        )
         db.commit()
-    if pendientes:
+    for valor, escribir in ((True, conexion.marcar_vistos), (False, conexion.desmarcar_vistos)):
+        lote = [(i, u) for i, u, leido in pendientes if leido is valor]
+        if not lote:
+            continue
         try:
-            conexion.marcar_vistos(carpeta, sorted(u for _, u in pendientes))
-        except Exception as e:  # noqa: BLE001 - Pricing keeps them read and pending: the next pass writes them again
+            escribir(carpeta, sorted(u for _, u in lote))
+        except Exception as e:  # noqa: BLE001 - Pricing keeps the state and the mail pending: retried next pass
             logger.warning(
-                "mail.sync: buzón %s: no se marcaron %d leídos: %s", buzon_id, len(pendientes), type(e).__name__
+                "mail.sync: buzón %s: no se escribieron %d leídos: %s", buzon_id, len(lote), type(e).__name__
             )
-        else:
-            with session_factory() as db:
-                db.execute(
-                    update(MailMensaje)
-                    .where(MailMensaje.id.in_([i for i, _ in pendientes]))
-                    .values(leido_pendiente=False)
-                    .execution_options(synchronize_session=False)
-                )
-                db.commit()
+            continue
+        with session_factory() as db:
+            # Only if it still holds what was written: a mail flipped meanwhile stays pending for the next pass.
+            db.execute(
+                update(MailMensaje)
+                .where(MailMensaje.id.in_([i for i, _ in lote]), MailMensaje.leido.is_(valor))
+                .values(leido_pendiente=False)
+                .execution_options(synchronize_session=False)
+            )
+            db.commit()
     with session_factory() as db:
         base = db.query(MailMensaje.id, MailMensaje.uid, MailMensaje.leido).filter(
             *de_la_carpeta, MailMensaje.leido_pendiente.is_(False)
@@ -473,6 +590,55 @@ def _leidos(session_factory: SessionFactory, conexion: ConexionImap, buzon_id: i
     return cambiados
 
 
+def _borrados_pendientes(session_factory: SessionFactory, conexion: ConexionImap, buzon_id: int, carpeta: str) -> int:
+    """Deletions logged "pendiente" whose request failed after the server acted (verify #2727): older than
+    `ESPERA_BORRADO`, so a running request is left alone. Gone from the folder (same UIDVALIDITY, UID SEARCH): the log
+    is confirmed and the row removed. Still there: it never happened, the log is dropped. Returns rows removed."""
+    from app.models.mail_borrado import MailBorrado  # the module imports this one
+
+    uidvalidity = conexion.uidvalidity(carpeta)
+    limite = datetime.now(UTC) - ESPERA_BORRADO
+    with session_factory() as db:
+        pendientes = (
+            db.query(MailBorrado.id, MailBorrado.uid)
+            .filter(
+                MailBorrado.buzon_id == buzon_id,
+                MailBorrado.carpeta == carpeta,
+                MailBorrado.uidvalidity == uidvalidity,
+                MailBorrado.estado == "pendiente",
+                MailBorrado.borrado_at < limite,
+            )
+            .all()
+        )
+        db.commit()
+    if not pendientes:
+        return 0
+    presentes = set(conexion.uids(carpeta))
+    borrados = [(i, u) for i, u in pendientes if u not in presentes]
+    nunca = [i for i, u in pendientes if u in presentes]
+    with session_factory() as db:
+        bloquear_carpeta(db, buzon_id, carpeta)
+        if nunca:
+            db.query(MailBorrado).filter(MailBorrado.id.in_(nunca)).delete(synchronize_session=False)
+        quitados = 0
+        if borrados:
+            db.query(MailBorrado).filter(MailBorrado.id.in_([i for i, _ in borrados])).update(
+                {MailBorrado.estado: "confirmado"}, synchronize_session=False
+            )
+            filas = db.query(MailMensaje.id).filter(
+                MailMensaje.buzon_id == buzon_id,
+                MailMensaje.carpeta == carpeta,
+                MailMensaje.uidvalidity == uidvalidity,
+                MailMensaje.uid.in_([u for _, u in borrados]),
+            )
+            ids = [i for (i,) in filas]
+            if ids:
+                db.query(MailAdjunto).filter(MailAdjunto.mensaje_id.in_(ids)).delete(synchronize_session=False)
+                quitados = db.query(MailMensaje).filter(MailMensaje.id.in_(ids)).delete(synchronize_session=False)
+        db.commit()
+    return quitados
+
+
 def _anotar_error(session_factory: SessionFactory, buzon_id: int, carpeta: str, error: str) -> None:
     try:
         with session_factory() as db:
@@ -526,6 +692,10 @@ def sincronizar(
                 for carpeta in [INBOX] + ([enviados] if enviados else []):
                     cambios = _carpeta(session_factory, conexion, buzon_id, carpeta)
                     detalle["nuevos"] += cambios
+                    try:
+                        cambios += _borrados_pendientes(session_factory, conexion, buzon_id, carpeta)
+                    except Exception as e:  # noqa: BLE001 - settled on a later pass
+                        logger.warning("mail.sync: buzón %s: borrados pendientes: %s", buzon_id, type(e).__name__)
                     if carpeta == INBOX:  # what is sent is read: only received mail has a read state
                         try:
                             leidos = _leidos(session_factory, conexion, buzon_id, carpeta)

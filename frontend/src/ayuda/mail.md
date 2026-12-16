@@ -29,6 +29,16 @@ Con el permiso **Enviar mail** (mail.escribir):
 - Cada envío queda en la auditoría.
 - Si el cliente al que le escribiste tiene un WhatsApp sin responder, después de enviar te ofrece marcarlo como **Contactado por mail** con un clic (queda en la auditoría). Nunca se marca solo.
 
+### Acciones sobre varios mails
+
+- Marcá la casilla de cada mail, o la de arriba de la lista para marcar toda la página. Si el filtro tiene más mails que la página, aparece **Seleccionar los N de este filtro** (hasta 1000).
+- Arriba de la lista aparece cuántos tenés seleccionados y qué podés hacer con ellos:
+  - **Marcar leído** y **Marcar no leído**: cambia en Pricing en el momento, y en la web de Ferozo y en el celular en el próximo repaso (dos minutos como mucho).
+  - **Mover** (permiso Enviar mail): elegí una carpeta del servidor, por ejemplo Archivo o Spam. Hace falta que los mails sean de un solo buzón: elegilo arriba si tenés varios. Los mails movidos a otra carpeta dejan de verse en Pricing, que muestra solo Recibidos y Enviados. Ni INBOX ni Enviados son destino, porque Pricing ya los muestra; la Papelera tampoco: para eso está **Borrar**.
+  - **Borrar** (permiso Enviar mail): pide confirmación y manda los mails a la Papelera del servidor. Si el servidor no tiene Papelera, o si el mail ya está en la Papelera, se borra para siempre: te avisa por qué y lo pide confirmar de nuevo. Cada mail borrado queda registrado: quién, cuándo, de qué buzón y carpeta, remitente, destinatarios, asunto y fecha.
+  - **Vincular a cliente** (permiso para editar contactos de clientes): vincula todos los seleccionados al cliente que elijas, igual que vincular de a uno.
+- Si algún mail no se pudo, te lo dice y queda seleccionado; los demás se hacen igual.
+
 ### Vinculación con clientes y proveedores
 
 - Un mail se vincula solo al cliente o proveedor que tiene esa dirección en su ABM (el mail de GBP o los contactos cargados en Pricing). La fila y el mail abierto muestran el nombre con un cuadradito de color: verde agua para clientes, naranja para proveedores.
@@ -42,5 +52,8 @@ Con el permiso **Enviar mail** (mail.escribir):
 **¿Por qué no veo un buzón?**
 Porque no está asignado a vos ni a tus roles. Pedíselo al owner.
 
+**¿Puedo recuperar un mail que borré?**
+Sí, mientras esté en la Papelera del servidor: entrá a la web de Ferozo y movelo de vuelta. Lo que se borra para siempre no se recupera, pero queda en el registro de borrados.
+
 **¿Leer un mail lo marca como leído en Ferozo?**
-Sí. Al abrirlo en Pricing queda leído en el momento, y en la web de Ferozo y en el celular en el próximo repaso (dos minutos como mucho). Al revés también: lo que leés (o marcás como no leído) en Ferozo o en el celular se ve así en Pricing en el próximo repaso. Si el servidor no responde, Pricing lo vuelve a intentar solo. Fuera de eso, Pricing no mueve ni borra nada en el servidor; solo agrega a Enviados los mails que mandás desde acá. Cada lectura queda registrada en la auditoría.
+Sí. Al abrirlo en Pricing queda leído en el momento, y en la web de Ferozo y en el celular en el próximo repaso (dos minutos como mucho). Al revés también: lo que leés (o marcás como no leído) en Ferozo o en el celular se ve así en Pricing en el próximo repaso. Si el servidor no responde, Pricing lo vuelve a intentar solo. Pricing solo mueve o borra mails del servidor cuando lo pedís con **Mover** o **Borrar**, y agrega a Enviados los mails que mandás desde acá. Cada lectura queda registrada en la auditoría.
