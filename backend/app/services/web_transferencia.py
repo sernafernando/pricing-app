@@ -297,6 +297,9 @@ def recalcular_tras_cambio_de_precio(
     ids = sorted({int(i) for i in item_ids if i is not None})
     if not ids:
         return
+    # Sessions here are autoflush=False and the lock below re-reads the rows (`populate_existing`): flush first, or the
+    # caller's just-written price is discarded and the old one is committed.
+    db.flush()
     bloquear_filas(db, ids)
     recalcular_markups_guardados(db, ids)
     try:

@@ -592,10 +592,12 @@ def test_clasica_cuota_edit_moves_the_stored_markup_and_the_web_price(mundo, act
     wt.recalcular_precios_web(mundo, [C], wt.MOTIVO_CLASICA)
     mundo.commit()
     antes = float(_fila(mundo, C).precio_web_transferencia)
+    mundo.autoflush = False  # as prod's SessionLocal: the edited price must survive the recompute's row lock
 
     ep.setear_precio_cuota(C, "clasica", CLASICA * 1.2, lista_tipo="web", db=mundo, current_user=active_user)
 
     fila = _fila(mundo, C)
+    assert float(fila.precio_lista_ml) == CLASICA * 1.2
     assert float(fila.markup_calculado) == pytest.approx(_vivo(mundo, C), abs=0.01)
     assert float(fila.precio_web_transferencia) > antes
     assert _markup_web(mundo, C) == pytest.approx(_vivo(mundo, C) + 12.0, abs=0.02)
