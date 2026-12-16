@@ -344,8 +344,12 @@ class ContextoPricing:
             self._comisiones[clave] = obtener_comision_base(self.db, pricelist_id, grupo_id)
         return self._comisiones[clave]
 
-    def precargar_ofertas(self, item_ids: Iterable[int]) -> None:
-        """Read the publications and today's offers of `item_ids` in two queries, for `oferta_vigente`."""
+    def precargar_ofertas(self, item_ids: Iterable[int], *, lote_nuevo: bool = False) -> None:
+        """Read the publications and today's offers of `item_ids` in two queries, for `oferta_vigente`. `lote_nuevo`
+        drops the previous chunk's offers first, so a pass that reuses one context over the whole catalog (the dollar
+        pass, the sync) holds one chunk's offers at a time."""
+        if lote_nuevo:
+            self._ofertas = {}
         faltan = sorted({i for i in item_ids if i not in self._ofertas})
         if not faltan:
             return
@@ -598,29 +602,21 @@ def calcular_markup_oferta(
             vigente = contexto.oferta_vigente(producto.item_id)
             if vigente is not None:
                 mejor_pub, mejor_oferta = vigente
-
-        # Buscar publicación del producto
-        pubs = (
-            []
-            if contexto is not None
-            else db.query(PublicacionML).filter(PublicacionML.item_id == producto.item_id).all()
-        )
-
-        for pub in pubs:
-            oferta = (
-                db.query(OfertaML)
-                .filter(
-                    OfertaML.mla == pub.mla,
-                    OfertaML.fecha_desde <= hoy,
-                    OfertaML.fecha_hasta >= hoy,
-                    OfertaML.pvp_seller.isnot(None),
+        else:  # one product on its own: its publications, then each one's latest started current offer
+            pubs = db.query(PublicacionML).filter(PublicacionML.item_id == producto.item_id).all()
+            for pub in pubs:
+                oferta = (
+                    db.query(OfertaML)
+                    .filter(
+                        OfertaML.mla == pub.mla,
+                        OfertaML.fecha_desde <= hoy,
+                        OfertaML.fecha_hasta >= hoy,
+                        OfertaML.pvp_seller.isnot(None),
+                    )
+                    .order_by(OfertaML.fecha_desde.desc())
+                    .first()
                 )
-                .order_by(OfertaML.fecha_desde.desc())
-                .first()
-            )
-
-            if oferta:
-                if not mejor_oferta:
+                if oferta and not mejor_oferta:
                     mejor_oferta = oferta
                     mejor_pub = pub
 

@@ -265,7 +265,7 @@ def test_sync_markup_recompute_and_a_worker_chunk_do_not_deadlock(pg: Engine, mo
         lambda db: SimpleNamespace(
             constantes={"comision_tienda_nube": COMISION_TN, "varios": VARIOS},
             grupo=lambda s: 1,
-            precargar_ofertas=lambda ids: None,  # no offer tables here; the offer markup is stubbed below
+            precargar_ofertas=lambda ids, **k: None,  # no offer tables here; the offer markup is stubbed below
         ),
     )
     monkeypatch.setattr(rms, "calcular_markup_rebate", lambda *a, **k: None)
