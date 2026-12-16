@@ -2167,10 +2167,12 @@ def deshacer_cobro(db: Session, tactical_id: int, usuario_id: int) -> bool:
     queue). A verified record leaves its unverify in the audit trail (reason "cobro deshecho", `usuario_id` who undid
     it), so the verification does not vanish without a trace."""
     try:
+        # The tactical first, as `cobrar` and `verificar` lock it: a verify in flight finishes before this reads.
+        db.query(Tactical).filter(Tactical.id == tactical_id).with_for_update().first()
         verificada = (
             db.query(TacticalCobranza)
             .filter(TacticalCobranza.tactical_id == tactical_id, TacticalCobranza.verificado_at.isnot(None))
-            .with_for_update()
+            .populate_existing()
             .first()
         )
         if verificada is not None:

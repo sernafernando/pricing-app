@@ -1,7 +1,7 @@
 """`20270154_tactical_cobranza_verificada`: `tactical_cobranzas` gains `verificado_por` / `verificado_at`
-(NULL: unchecked)
-and the permission `tacticals.verificar_pagos` is seeded for ADMIN only (siso-pago-verificado S1, S2). The downgrade
-drops both with any later grant. Runs in a throwaway Postgres schema next to bare stand-ins of the tables it touches."""
+(NULL: unchecked) and the permission `tacticals.verificar_pagos` is seeded for ADMIN only (siso-pago-verificado S1,
+S2). The downgrade drops both with any later grant.
+Runs in a throwaway Postgres schema next to bare stand-ins of the tables it touches."""
 
 from __future__ import annotations
 
