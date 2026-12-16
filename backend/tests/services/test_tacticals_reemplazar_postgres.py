@@ -147,7 +147,7 @@ class TestBloqueos:
             _reemplazar(db, tactical.id, _tactical("sell_in", [PORCENTAJE]))
         assert _filas(engine, "SELECT estado FROM sell_out_campanas") == [("activa",)]
 
-        service.deshacer_cobro(db, tactical.id)
+        service.deshacer_cobro(db, tactical.id, USUARIO)
         assert _reemplazar(db, tactical.id, _tactical("sell_in", [PORCENTAJE])).tipo == "sell_in"
 
     def test_an_unchanged_past_end_date_stays_and_a_changed_one_cannot_be_before_today(self, db) -> None:
