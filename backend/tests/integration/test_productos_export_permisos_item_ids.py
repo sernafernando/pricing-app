@@ -197,3 +197,20 @@ class TestConjuntoExplicito:
 
         assert resp.status_code == 200, resp.text
         assert _codigos(resp.content) == {"COD1", "COD2", "COD3"}
+
+
+class TestOcultoDeLaVenta:
+    """A product hidden from sale (its GBP category moved to PRODUCCIÓN, #2738) is in no export, Rebate included."""
+
+    @pytest.mark.parametrize("kind,method,path,kwargs", EXPORTS)
+    def test_a_hidden_product_is_left_out(
+        self, client, db, usuario, productos, grant_permiso, rol_ventas, kind, method, path, kwargs
+    ) -> None:
+        grant_permiso(rol_ventas, PERMISOS[kind])
+        db.query(ProductoERP).filter(ProductoERP.item_id == 2).update({ProductoERP.activo: False})
+        db.commit()
+
+        resp = _request(client, usuario, method, path, kwargs)
+
+        assert resp.status_code == 200, resp.text
+        assert _codigos(resp.content) == {"COD1", "COD3"}

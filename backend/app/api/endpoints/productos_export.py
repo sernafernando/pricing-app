@@ -335,6 +335,7 @@ def exportar_rebate(
         db.query(ProductoERP, ProductoPricing)
         .join(ProductoPricing, ProductoERP.item_id == ProductoPricing.item_id)
         .filter(ProductoPricing.participa_rebate == True, ProductoPricing.out_of_cards != True)
+        .filter(en_venta())  # a product moved to PRODUCCIÓN is hidden from sale (#2738)
     )
     query = join_color_layer(query, layer_activo)
     query = solo_item_ids(query, request.item_ids)
