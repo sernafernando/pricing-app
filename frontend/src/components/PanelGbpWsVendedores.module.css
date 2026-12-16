@@ -1,0 +1,111 @@
+/* Admin → Usuarios GBP: the same table, form and buttons as Admin → Mail, so both credential panels read alike. */
+
+.container {
+  composes: container from './PanelMailBuzones.module.css';
+}
+
+.encabezado {
+  composes: encabezado from './PanelMailBuzones.module.css';
+}
+
+.titulo {
+  composes: titulo from './PanelMailBuzones.module.css';
+}
+
+.secundario {
+  composes: secundario from './PanelMailBuzones.module.css';
+}
+
+.boton {
+  composes: boton from './PanelMailBuzones.module.css';
+}
+
+.botonPrimario {
+  composes: botonPrimario from './PanelMailBuzones.module.css';
+}
+
+.botonIcono {
+  composes: botonIcono from './PanelMailBuzones.module.css';
+}
+
+.mensaje {
+  composes: mensaje from './PanelMailBuzones.module.css';
+}
+
+.ok {
+  composes: ok from './PanelMailBuzones.module.css';
+}
+
+.error {
+  composes: error from './PanelMailBuzones.module.css';
+}
+
+.formulario {
+  composes: formulario from './PanelMailBuzones.module.css';
+}
+
+.campo {
+  composes: campo from './PanelMailBuzones.module.css';
+}
+
+.input {
+  composes: input from './PanelMailBuzones.module.css';
+}
+
+.secreto {
+  composes: secreto from './PanelMailBuzones.module.css';
+}
+
+.accionesForm {
+  composes: accionesForm from './PanelMailBuzones.module.css';
+}
+
+.tabla {
+  composes: tabla from './PanelMailBuzones.module.css';
+}
+
+.direccion {
+  composes: direccion from './PanelMailBuzones.module.css';
+}
+
+.estado {
+  composes: estado from './PanelMailBuzones.module.css';
+}
+
+.punto {
+  composes: punto from './PanelMailBuzones.module.css';
+}
+
+.puntoOk {
+  composes: puntoOk from './PanelMailBuzones.module.css';
+}
+
+.puntoError {
+  composes: puntoError from './PanelMailBuzones.module.css';
+}
+
+.errorTexto {
+  composes: errorTexto from './PanelMailBuzones.module.css';
+}
+
+.acciones {
+  composes: acciones from './PanelMailBuzones.module.css';
+}
+
+.botones {
+  composes: botones from './PanelMailBuzones.module.css';
+}
+
+/* The stored password is never shown: only that there is one, and the way to replace it. */
+.passwordCargada {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  min-height: 36px;
+  color: var(--text-primary);
+}
+
+.checkCampo {
+  composes: check from './PanelMailBuzones.module.css';
+  grid-column: 1 / -1;
+}

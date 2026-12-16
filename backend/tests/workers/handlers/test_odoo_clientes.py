@@ -195,6 +195,8 @@ def _datos() -> dict:
         "provincia": None,
         "telefono": "11 0000-0000",
         "email": "cliente@example.com",
+        # The seller whose GBP web-service user made the create (gbp-ws-vendedores S8).
+        "sm_id": 7,
     }
 
 
@@ -204,13 +206,14 @@ def _reclamo(
     hace: timedelta = timedelta(minutes=5),
     vence: timedelta | None = timedelta(minutes=-1),
     usuario_id: int | None = None,
+    datos: dict | None = None,
 ) -> None:
     creado = datetime.now(UTC) - hace
     db.add(
         AltaClienteEnCurso(
             documento=DOCUMENTO,
             estado=estado,
-            datos=_datos(),
+            datos=_datos() if datos is None else datos,
             creado_por_usuario_id=usuario_id,
             creado_el=creado,
             actualizado_el=creado,
@@ -244,8 +247,14 @@ def erp(monkeypatch, db) -> FakeErp:
     return fake
 
 
-def _fila_gbp(cust_id: int, documento: str = DOCUMENTO) -> dict:
-    return {"comp_id": 1, "cust_id": cust_id, "cust_taxNumber": documento, "cust_name": "CLIENTE INVENTADO"}
+def _fila_gbp(cust_id: int, documento: str = DOCUMENTO, sm_id: int | None = 7) -> dict:
+    return {
+        "comp_id": 1,
+        "cust_id": cust_id,
+        "cust_taxNumber": documento,
+        "cust_name": "CLIENTE INVENTADO",
+        "sm_id": sm_id,
+    }
 
 
 def test_a_lost_create_found_in_gbp_is_saved_and_its_odoo_partner_made(db, monkeypatch, erp, active_user) -> None:
@@ -282,6 +291,32 @@ def test_a_lost_create_found_in_gbp_is_saved_and_its_odoo_partner_made(db, monke
         "Calle Falsa 123",
     )
     assert db.query(AltaClienteEnCurso).count() == 0
+
+
+def test_a_claim_saved_before_sellers_is_confirmed_by_document_alone(db, monkeypatch, erp) -> None:
+    """A claim left by a create made before gbp-ws-vendedores has no seller: it keeps the old rule."""
+    instalar(monkeypatch)
+    datos = _datos()
+    del datos["sm_id"]
+    _reclamo(db, datos=datos)
+    erp.filas = [_fila_gbp(NUEVO, sm_id=3)]
+
+    with patch(MODULO, _Sesiones(db)):
+        resultado = OdooClientesHandler().run(_ctx())
+
+    assert resultado.detail["gbp"]["confirmadas"] == 1
+    assert db.get(OdooCliente, NUEVO) is not None
+
+
+def test_a_lost_create_keeps_its_seller_in_the_mirror(db, monkeypatch, erp) -> None:
+    instalar(monkeypatch)
+    _reclamo(db)
+    erp.filas = [_fila_gbp(NUEVO)]
+
+    with patch(MODULO, _Sesiones(db)):
+        OdooClientesHandler().run(_ctx())
+
+    assert db.query(TBCustomer).filter(TBCustomer.cust_id == NUEVO).one().sm_id == 7
 
 
 def test_a_lost_create_is_saved_pending_to_odoo_when_odoo_is_not_configured(db, monkeypatch, erp) -> None:
@@ -374,8 +409,11 @@ def test_a_read_failure_backs_off_with_the_error_type_only(db, monkeypatch, erp)
         [_fila_gbp(NUEVO), _fila_gbp(NUEVO + 1, "12.345.678")],
         # The one match is a number Pricing already holds.
         [_fila_gbp(427_940)],
+        # The one match has another seller: not the customer this seller's WS user created (gbp-ws-vendedores S8).
+        [_fila_gbp(NUEVO, sm_id=8)],
+        [_fila_gbp(NUEVO, sm_id=None)],
     ],
-    ids=["several", "held"],
+    ids=["several", "held", "another-seller", "no-seller"],
 )
 def test_ambiguous_matches_ring_the_bell_once_and_stop(db, monkeypatch, erp, admin_odoo, filas) -> None:
     instalar(monkeypatch)
