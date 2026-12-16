@@ -472,6 +472,8 @@ class Settings(BaseSettings):
     # Tacticals — documents of a collection (cobranza): {TACTICALS_UPLOADS_DIR}/{tactical_id}/{uuid}{ext}
     TACTICALS_UPLOADS_DIR: str = "uploads/tacticals"
     TACTICALS_MAX_FILE_SIZE_MB: int = 10
+    # Etiquetas Flex comercial: the ML PDF of each print batch: {ETIQUETAS_PDF_DIR}/{YYYY-MM}/{pdf_id}.pdf
+    ETIQUETAS_PDF_DIR: str = "uploads/etiquetas_pdf"
     # OC-match (feat-compras-oc-match). Keys stay in Settings — never log them.
     # COMPRAS_OC_MATCH_DIR is a sibling of COMPRAS_UPLOADS_DIR (excel on disk).
     GEMINI_API_KEY: Optional[str] = None

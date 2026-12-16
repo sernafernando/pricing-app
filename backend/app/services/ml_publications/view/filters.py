@@ -1444,6 +1444,9 @@ def _without_mla() -> list[ColumnElement]:
     banned = aliased(ProductoBanlist, name="pb")
     sin_mla_banned = aliased(ItemSinMLABanlist, name="smb")
     return [
+        # Not for sale (inactive, or its GBP category moved to PRODUCCIÓN, #2738): not offered to publish.
+        T.p.activo.isnot(False),
+        T.p.oculto_por_categoria.isnot(True),
         ~exists(select(1).where(link.producto_item_id == T.p.item_id, link.match_status == LINK_LINKED)),
         ~exists(select(1).where(sin_mla_banned.item_id == T.p.item_id)),
         # Two probes, not one OR: each one rides its own unique index.
