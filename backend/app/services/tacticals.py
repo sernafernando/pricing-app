@@ -2048,6 +2048,7 @@ def cobrar(db: Session, tactical_id: int, data: TacticalCobranzaIn, usuario_id: 
         if cobranza is None:
             cobranza = TacticalCobranza(tactical_id=tactical_id)
             db.add(cobranza)
+        antes = {c: getattr(cobranza, c) for c in _COBRANZA_EDITABLE}
         cobranza.fecha_cobro = data.fecha_cobro
         if data.tipo_cambio is not None:
             cobranza.tipo_cambio = data.tipo_cambio
@@ -2055,12 +2056,34 @@ def cobrar(db: Session, tactical_id: int, data: TacticalCobranzaIn, usuario_id: 
         for campo in _COBRANZA_TEXTOS:
             setattr(cobranza, campo, _texto(getattr(data, campo)))
         cobranza.usuario_id = usuario_id
+        if cobranza.verificado_at is not None and antes != {c: getattr(cobranza, c) for c in _COBRANZA_EDITABLE}:
+            _desverificar_por_edicion(db, cobranza, usuario_id)
         db.commit()
     except Exception:
         db.rollback()
         raise
     db.refresh(tactical)
     return tactical
+
+
+_COBRANZA_EDITABLE = ("fecha_cobro", "tipo_cambio", "medio", *_COBRANZA_TEXTOS)
+MOTIVO_EDITADO = "editado"
+
+
+def _desverificar_por_edicion(db: Session, cobranza: TacticalCobranza, usuario_id: int) -> None:
+    """siso-pago-verificado S6 (owner 16/12, "Sí, editar lo desmarca"): a save that changes a verified payment unchecks
+    it in the same transaction, audited as an unverify with the reason "editado" (who saved it); Ale verifies again."""
+    antes = _verificacion(cobranza)
+    cobranza.verificado_por = None
+    cobranza.verificado_at = None
+    _audit(
+        db,
+        TipoAccion.TACTICAL_COBRANZA_DESVERIFICADA,
+        usuario_id,
+        _verificacion(cobranza),
+        motivo=MOTIVO_EDITADO,
+        antes=antes,
+    )
 
 
 class TacticalPendienteDeCobro(TacticalError):

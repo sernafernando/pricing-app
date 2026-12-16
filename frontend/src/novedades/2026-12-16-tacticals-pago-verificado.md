@@ -9,4 +9,5 @@
 - Debajo de cada cobro cargado, en la columna **Cobranza**, está el check **Verificado**. Lo ve quien tiene el permiso **Verificar pagos de tacticals** (viene con el rol ADMIN).
 - Al marcarlo, la celda se pinta de verde. Al pasar el mouse dice quién lo verificó y cuándo, por ejemplo «Verificado por Alejandro el 10/11 12:05».
 - Se puede desmarcar con el mismo permiso. Cada cambio queda en la auditoría.
+- Si se edita un cobro verificado, deja de estar verificado y hay que volver a verificarlo.
 - Los demás usuarios ven el verde y el detalle, pero no el check.

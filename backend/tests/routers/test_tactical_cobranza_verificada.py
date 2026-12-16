@@ -103,3 +103,43 @@ def test_a_tactical_without_a_payment_has_nothing_to_verify(client, tactical_id,
     resp = _verificar(client, tactical_id, verificador)
 
     assert (resp.status_code, _message(resp)) == (404, "El tactical no tiene un cobro cargado")
+
+
+# S6 (owner 16/12, "Sí, editar lo desmarca"): editing a verified payment unchecks it in the same save, audited as an
+# unverify with the reason "editado"; Ale has to verify it again.
+def test_editing_a_verified_payment_unchecks_it_audited_as_editado(client, db, cobrado, verificador, admin_user):
+    _verificar(client, cobrado, verificador)
+
+    resp = client.put(f"{BASE}/{cobrado}/cobranza", json={**COBRO, "fecha_cobro": "2026-11-12"}, headers=verificador)
+
+    assert resp.status_code == 200, resp.text
+    cobranza = resp.json()["cobranza"]
+    assert (cobranza["fecha_cobro"], cobranza["verificado"]) == ("2026-11-12", False)
+    assert (cobranza["verificado_por"], cobranza["verificado_at"], cobranza["verificado_por_nombre"]) == (
+        None,
+        None,
+        None,
+    )
+    _, fila = _auditoria(db)
+    assert (fila.tipo_accion, fila.comentario, fila.usuario_id) == (
+        TipoAccion.TACTICAL_COBRANZA_DESVERIFICADA,
+        "editado",
+        admin_user.id,
+    )
+    assert (fila.valores_anteriores["verificado"], fila.valores_nuevos["verificado"]) == (True, False)
+
+
+def test_saving_a_verified_payment_unchanged_keeps_it_verified(client, db, cobrado, verificador) -> None:
+    _verificar(client, cobrado, verificador)
+
+    resp = client.put(f"{BASE}/{cobrado}/cobranza", json=COBRO, headers=verificador)
+
+    assert resp.json()["cobranza"]["verificado"] is True
+    assert len(_auditoria(db)) == 1
+
+
+def test_editing_an_unverified_payment_audits_no_unverify(client, db, cobrado, verificador) -> None:
+    resp = client.put(f"{BASE}/{cobrado}/cobranza", json={**COBRO, "fecha_cobro": "2026-11-12"}, headers=verificador)
+
+    assert (resp.status_code, resp.json()["cobranza"]["verificado"]) == (200, False)
+    assert _auditoria(db) == []
