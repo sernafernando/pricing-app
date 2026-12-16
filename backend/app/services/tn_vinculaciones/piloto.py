@@ -1,8 +1,9 @@
 """Pilot membership and TN's live values of a variant (tn-vinculaciones S6, S7).
 
 Including a "Fallan en GBP" row reads TN's live price, promo and stock and makes them the baseline, with ours now as
-"our base" (`baseline.fijar_base_en_vivo`): nothing is pushed for merely being different. A variant TN cannot read is
-rejected, never half-enrolled. Excluding keeps the baseline. Each change is audited (`TN_VINCULO_PILOTO`).
+"our base" (`baseline.fijar_base_en_vivo`): nothing is pushed for merely being different. Our values come from
+Pricing only (`empuje`'s table: price `precio_tn_nuestro`, stock `productos_erp.stock`); GBP is not read (L11). A
+variant TN cannot read is rejected, never half-enrolled. Excluding keeps the baseline. Each change is audited (`TN_VINCULO_PILOTO`).
 
 TN is read from the API process here, so not through the worker's module pacer (`tn_api_pacer.pacer` is per process
 and the worker's by design): a bulk inclusion uses its own `TnPacer` with no fixed interval, which only holds back
@@ -34,7 +35,6 @@ SOLO_FALLA_GBP = "Solo se pueden incluir variantes de Fallan en GBP."
 SIN_ITEM = "La variante no tiene ítem vinculado."
 NO_ESTABA = "No estaba en el piloto."
 CAMBIO_AL_LEER = "La variante cambió mientras se leía Tienda Nube."
-ERROR_GBP_STOCK = "No se pudo leer el stock de GBP. Probá de nuevo en un rato."
 INCLUIDA = "Incluida en el piloto"
 EXCLUIDA = "Sacada del piloto"
 
@@ -120,9 +120,8 @@ def _filas(db: Session, ids: Sequence[int], *, bloquear: bool) -> dict[int, TnVi
 def cambiar_piloto(
     db: Session, ids: Sequence[int], *, incluir: bool, motivo: str | None, usuario_id: int
 ) -> dict[str, list]:
-    """Include (only falla_gbp rows, after reading TN live and GBP's stock) or exclude variants. Rows that cannot
-    change are listed as rejected with the reason; the rest change. GBP's report failing is a 502 for the whole
-    request. The caller commits."""
+    """Include (only falla_gbp rows, after reading TN live; our stock is `productos_erp.stock`) or exclude variants.
+    Rows that cannot change are listed as rejected with the reason; the rest change. The caller commits."""
     ids = list(dict.fromkeys(ids))
     texto = (motivo or "").strip() or (INCLUIDA if incluir else EXCLUIDA)
     rechazadas: list[dict] = []
@@ -161,13 +160,11 @@ def cambiar_piloto(
     if not elegibles:
         return {"actualizadas": actualizadas, "rechazadas": rechazadas}
 
-    release_connection(db)  # nothing held while GBP and TN answer
-    stock = empuje.leer_stock_gbp()
-    if stock is None:
-        raise CorreccionError(502, ERROR_GBP_STOCK)
+    release_connection(db)  # nothing held while TN answers
     vivas = leer_variantes_tn([(tn_product_id, tn_variant_id) for tn_variant_id, tn_product_id, _ in elegibles])
 
     filas = _filas(db, [tn_variant_id for tn_variant_id, _, _ in elegibles], bloquear=True)
+    stock = empuje.stock_pricing(db, [item_id for _, _, item_id in elegibles])
     for tn_variant_id, _, item_id in elegibles:
         viva = vivas.get(tn_variant_id, ERROR_TN)
         fila = filas.get(tn_variant_id)

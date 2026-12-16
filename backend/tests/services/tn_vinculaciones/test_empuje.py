@@ -1,7 +1,8 @@
 """The pilot push decision and the shadow log (tn-vinculaciones T3: S6, S7).
 
 A field is pushed only when OUR value moved away from "our base"; TN's value differing alone never pushes (the owner's
-rule: TN's value stays the default). Promo is never pushed (L4) and an unknown stock is never pushed.
+rule: TN's value stays the default). Promo is never pushed (L4) and an unknown stock is never pushed. Our stock is
+`productos_erp.stock` (L11): GBP's report 78 is never read.
 """
 
 from __future__ import annotations
@@ -10,6 +11,7 @@ from decimal import Decimal
 
 import pytest
 
+from app.models.producto import ProductoERP
 from app.models.tn_vinculaciones import TnPushLog, TnSyncCampo, TnVinculoVariante
 from app.services.tn_vinculaciones import empuje
 from app.services.tn_vinculaciones.empuje import Cambio, decidir
@@ -92,18 +94,30 @@ class TestDecidir:
         assert decidir(_fila(estado="duda"), BASE, {"precio": Decimal("1.00")}, forzar=True) == []
 
 
-class TestStockPorItem:
-    def test_report_78_rows_map_item_to_available_stock_unknown_is_left_out(self) -> None:
-        filas = [
-            {"Item_ID": "10", "Stock_Disponible": "9.0000"},
-            {"Item_ID": "11", "Stock_Disponible": ""},
-            {"Item_ID": "12", "Stock_Disponible": None},
-            {"Item_ID": "13", "Stock_Disponible": "-2.0000"},
-            {"Item_ID": None, "Stock_Disponible": "1"},
-            {"Item_ID": "10", "Stock_Disponible": "1"},
-        ]
+class TestStockPricing:
+    def test_productos_erp_stock_negative_is_0_and_a_missing_row_or_null_is_unknown(self, db) -> None:
+        db.add_all(
+            [
+                ProductoERP(item_id=10, codigo="C10", descripcion="Diez", stock=9),
+                ProductoERP(item_id=13, codigo="C13", descripcion="Trece", stock=-2),
+                ProductoERP(item_id=14, codigo="C14", descripcion="Catorce"),
+            ]
+        )
+        db.flush()
+        db.query(ProductoERP).filter(ProductoERP.item_id == 14).update({"stock": None})  # the insert default is 0
+        db.flush()
 
-        assert empuje.stock_por_item(filas) == {10: 9, 13: 0}
+        assert empuje.stock_pricing(db, [10, 13, 14, 99, 10]) == {10: 9, 13: 0, 14: None, 99: None}
+        assert empuje.stock_pricing(db, []) == {}
+
+
+class TestSinReporte78:
+    def test_the_pilot_never_reads_gbp_report_78(self) -> None:
+        from app.services.tn_vinculaciones import piloto
+
+        for modulo in (empuje, piloto):
+            assert not hasattr(modulo, "fetch_gbp_report_78")
+            assert not hasattr(modulo, "leer_stock_gbp")
 
 
 def _sombras(db) -> list[tuple]:

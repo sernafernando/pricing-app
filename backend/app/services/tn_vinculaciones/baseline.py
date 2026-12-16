@@ -7,8 +7,9 @@ pushed (T3). Values are stored as the text of their Decimal, or NULL.
 - `precio`: TN's price from our mirror; ours is `precio_tn_nuestro`.
 - `precio_promocional`: TN's promotional price; no base of ours, Pricing has no promo source (L4).
 - `stock`: only from a live TN read, when a row joins the pilot (`fijar_base_en_vivo`, T3). TN's NULL stock means
-  "infinite"; our NULL means "unknown" (GBP report 78 has no value). A link change drops it: our base belonged to
-  the old item.
+  "infinite"; ours is `productos_erp.stock` (`empuje.stock_pricing`), NULL meaning "unknown". A link change drops
+  it: our base belonged to the old item.
+- `valor_tn` also follows TN when its value changes without us (`empuje.registrar_externos`); our base never does.
 """
 
 from __future__ import annotations

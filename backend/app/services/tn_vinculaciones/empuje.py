@@ -2,8 +2,26 @@
 
 Only pilot rows (`en_piloto`) in "Fallan en GBP" are pushed, and only a field whose value moved on OUR side since its
 baseline (`tn_sync_campos.valor_nuestro_base`): TN's value differing alone never pushes, TN's value stays the default.
-Price is `baseline.precio_tn_nuestro`; stock is GBP report 78's `Stock_Disponible` (unknown = None, never pushed).
-Promo is never pushed: Pricing has no promo source (L4).
+Our values come only from Pricing's own tables, the ones the app shows (L11); GBP's report 78 is never read:
+
+| TN field            | Our value (Pricing; pushed when it differs from our base) | TN's current value (`valor_tn`)           |
+|---------------------|-----------------------------------------------------------|-------------------------------------------|
+| `price`             | (1) `baseline.precio_tn_nuestro`                          | `tienda_nube_productos.price` (mirror)    |
+| `promotional_price` | none: Pricing has no web/TN promo, never pushed (L4)      | `tienda_nube_productos.promotional_price` |
+| `stock`             | (2) `stock_pricing`: `max(productos_erp.stock, 0)`        | TN live: `GET /products/{p}/variants/{v}` |
+
+(1) `productos_pricing.precio_web_transferencia` x (1 + `tienda_config.valor` where `clave = 'porcentaje_tarjeta_tn'`
+    / 100), ROUND_HALF_UP to 0.01; only when `productos_pricing.participa_web_transferencia` is true, else none (not
+    pushed). The same formula as the TN publisher (`usePublishPricing.js`).
+(2) `productos_erp.stock` of the item: depot 1, the figure every Pricing screen shows, refreshed by `sync_completo`
+    every 10 minutes 06-21. Negative is 0; no `productos_erp` row or a NULL stock is unknown (not pushed).
+The mirror (`tienda_nube_productos`) is synced every 15 minutes; TN's live `stock` null means "infinite".
+
+GBP keeps pushing to TN on its own (L11), so each run first compares TN's current values with the baseline's
+`valor_tn`: a value that moved without us (GBP or a hand edit in TN), and is not the value we last pushed, is logged
+once (`tn_push_log.modo='externo'`) and becomes the baseline's `valor_tn`; our base is untouched, so it is never
+fought: only a later change of ours pushes. A TN value that cannot be read is unknown: no detection for it that run.
+The mirror is not compared within `MARGEN_ESPEJO` of the baseline being set or of our last push (it may predate them).
 
 Every change is logged as a shadow row ("would push", `tn_push_log.modo='sombra'`) whether the flag is on or off,
 without repeating the same value run after run. With `TN_PUSH_PILOTO_HABILITADO` the changes go to TN in batches of
@@ -20,19 +38,21 @@ import logging
 import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.core.constants import get_system_user_id
 from app.core.database import release_connection
 from app.models.auditoria import Auditoria, TipoAccion, de_entidad
+from app.models.producto import ProductoERP
+from app.models.tienda_nube_producto import TiendaNubeProducto
 from app.models.tn_vinculaciones import TnPushLog, TnSyncCampo, TnVinculoVariante
-from app.services.tienda_nube_product_client import MAX_STOCK_PRICE_VARIANTS, TnRateLimited
+from app.services.tienda_nube_product_client import MAX_STOCK_PRICE_VARIANTS, TnProductLookupError, TnRateLimited
 from app.services.tn_publish_core.batch import DEFAULT_BACKOFF_STEPS, MAX_RATE_LIMIT_ATTEMPTS, RETRY_AFTER_CAP_SECONDS
-from app.services.tn_reconciliation_service import GBPFetchError, _as_optional_int, fetch_gbp_report_78
 from app.services.tn_vinculaciones.baseline import precio_tn_nuestro, texto
 from app.services.tn_vinculaciones.correcciones import CorreccionError
 
@@ -41,6 +61,9 @@ logger = logging.getLogger(__name__)
 ESTADO_EMPUJABLE = "falla_gbp"
 CAMPOS_EMPUJABLES = ("precio", "stock")  # never `precio_promocional` (L4)
 MAX_DETALLE = 500
+# The mirror syncs every 15 minutes: within this time of a baseline reset or of our push it may still show the
+# value from before them, so it is not compared (a real external change is noticed on a later run).
+MARGEN_ESPEJO = timedelta(minutes=30)
 
 
 @dataclass(frozen=True)
@@ -109,26 +132,151 @@ def decidir(
     return cambios
 
 
-def stock_por_item(filas: Iterable[Mapping[str, Any]]) -> dict[int, int]:
-    """Report 78 rows -> {item: available stock}. Unknown stock is left out (never 0); a negative one (more pending
-    than on hand) is 0, nothing to sell. The first row of an item wins."""
-    stock: dict[int, int] = {}
-    for fila in filas:
-        item_id = _as_optional_int(fila.get("Item_ID"))
-        disponible = _as_optional_int(fila.get("Stock_Disponible"))
-        if item_id is not None and disponible is not None:
-            stock.setdefault(item_id, max(disponible, 0))
+def stock_pricing(db: Session, item_ids: Iterable[int | None]) -> dict[int, int | None]:
+    """Our stock per item, in one query: `productos_erp.stock` (depot 1, what Pricing shows), a negative one as 0
+    (nothing to sell). An item without a `productos_erp` row, or with a NULL stock, is None: unknown, never pushed."""
+    ids = sorted({item_id for item_id in item_ids if item_id is not None})
+    stock: dict[int, int | None] = dict.fromkeys(ids)
+    if ids:
+        for item_id, valor in db.query(ProductoERP.item_id, ProductoERP.stock).filter(ProductoERP.item_id.in_(ids)):
+            stock[item_id] = None if valor is None else max(int(valor), 0)
     return stock
 
 
-def leer_stock_gbp() -> dict[int, int] | None:
-    """Our stock per item from GBP report 78, read once; None when GBP fails (every stock is then unknown)."""
-    try:
-        filas = asyncio.run(fetch_gbp_report_78())
-    except GBPFetchError as exc:
-        logger.warning("tn-vinculaciones push: GBP report 78 failed, stock unknown: %s", exc)
-        return None
-    return stock_por_item(filas)
+def _bases(db: Session, ids: Sequence[int]) -> dict[int, dict[str, TnSyncCampo]]:
+    """The baseline rows of the variants, by variant and field, in one query."""
+    bases: dict[int, dict[str, TnSyncCampo]] = {}
+    for campo in db.query(TnSyncCampo).filter(TnSyncCampo.tn_variant_id.in_(ids)) if ids else []:
+        bases.setdefault(campo.tn_variant_id, {})[campo.campo] = campo
+    return bases
+
+
+def precios_espejo(db: Session, ids: Sequence[int]) -> dict[int, dict[str, Decimal | None]]:
+    """TN's price and promotional price per variant from our mirror (`tienda_nube_productos`), in one query; an
+    active row wins over a duplicate, as `baseline._precios_tn`. A NULL price is unknown (left out); a NULL promo is
+    TN's "no promo"."""
+    espejo: dict[int, dict[str, Decimal | None]] = {}
+    if not ids:
+        return espejo
+    filas = (
+        db.query(TiendaNubeProducto.variant_id, TiendaNubeProducto.price, TiendaNubeProducto.promotional_price)
+        .filter(TiendaNubeProducto.variant_id.in_(ids))
+        .order_by(
+            TiendaNubeProducto.variant_id,
+            func.coalesce(TiendaNubeProducto.activo, False).desc(),
+            TiendaNubeProducto.id.desc(),
+        )
+    )
+    for variant_id, precio, promo in filas:
+        if variant_id in espejo:
+            continue
+        espejo[variant_id] = {"precio_promocional": promo}
+        if precio is not None:
+            espejo[variant_id]["precio"] = precio
+    return espejo
+
+
+def _stock_de(datos: Mapping[str, Any]) -> tuple[bool, int | None]:
+    """(known, stock) of TN's variant: null is TN's "infinite" (known, None); a missing or unreadable one is unknown."""
+    if "stock" not in datos:
+        return False, None
+    if datos["stock"] is None:
+        return True, None
+    numero = _numero(str(datos["stock"]))
+    return (False, None) if numero is None else (True, int(numero))
+
+
+def leer_stock_tn(
+    cliente: Any, pares: Sequence[tuple[int, int]], *, pacer: Any = None, seguir: Callable[[], bool] = lambda: True
+) -> tuple[dict[int, int | None], bool]:
+    """TN's live stock of each (product, variant), paced: ({variant: stock, None = infinite}, TN asked to wait).
+    A failed read, TN's 404 or a stock TN does not give is left out (unknown). A 429 stops the reading, like the
+    pushes; so does `seguir()` turning false."""
+
+    async def _leer() -> tuple[dict[int, int | None], bool]:
+        leidas: dict[int, int | None] = {}
+        for tn_product_id, tn_variant_id in pares:
+            if not seguir():
+                break
+            try:
+                datos = await cliente.get_variant(tn_product_id, tn_variant_id, pacer=pacer)
+            except TnRateLimited:
+                logger.warning("tn-vinculaciones push: TN asked to wait (429) while reading stock, reads stopped")
+                return leidas, True
+            except TnProductLookupError as exc:
+                logger.warning("tn-vinculaciones push: TN stock of %s unknown: %s", tn_variant_id, type(exc).__name__)
+                continue
+            if datos is None:
+                continue
+            conocido, stock = _stock_de(datos)
+            if conocido:
+                leidas[tn_variant_id] = stock
+        return leidas, False
+
+    return asyncio.run(_leer())
+
+
+def _igual(guardado: str | None, valor: Decimal | int | None) -> bool:
+    """A stored text value and a value, compared as numbers (both None is equal)."""
+    if guardado is None or valor is None:
+        return guardado is None and valor is None
+    numero = _numero(guardado)
+    return numero is not None and numero == Decimal(valor)
+
+
+def _utc(momento: datetime | None) -> datetime | None:
+    """A stored time as aware UTC (a naive one is UTC, as the database writes it)."""
+    if momento is None or momento.tzinfo is not None:
+        return momento
+    return momento.replace(tzinfo=UTC)
+
+
+def _espejo_reciente(base: TnSyncCampo, ahora: datetime) -> bool:
+    """Whether the baseline was reset, or we pushed, within `MARGEN_ESPEJO`: the mirror may predate it."""
+    momentos = [momento for momento in (_utc(base.base_el), _utc(base.empujado_el)) if momento is not None]
+    return any(ahora - momento < MARGEN_ESPEJO for momento in momentos)
+
+
+def registrar_externos(
+    db: Session,
+    bases: Mapping[int, Mapping[str, TnSyncCampo]],
+    espejo: Mapping[int, Mapping[str, Decimal | None]],
+    stock_tn: Mapping[int, int | None],
+) -> int:
+    """TN values that changed without us (GBP's own push or a hand edit in TN): one 'externo' row each (TN's
+    previous value -> its value now) and the baseline's `valor_tn` follows it. Our base is never touched, so nothing
+    is pushed for it (L11). TN showing the value we last pushed is ours, not external: `valor_tn` just follows it.
+    Only fields with a baseline and a known TN value now are compared. Returns the rows written; the caller commits."""
+    ahora = datetime.now(UTC)
+    nuevas = 0
+    for tn_variant_id, campos in bases.items():
+        actuales: dict[str, Decimal | int | None] = {
+            campo: valor
+            for campo, valor in espejo.get(tn_variant_id, {}).items()
+            if campo in campos and not _espejo_reciente(campos[campo], ahora)
+        }
+        if tn_variant_id in stock_tn:
+            actuales["stock"] = stock_tn[tn_variant_id]
+        for campo, actual in actuales.items():
+            base = campos.get(campo)
+            if base is None or _igual(base.valor_tn, actual):
+                continue
+            if base.empujado_valor is not None and _igual(base.empujado_valor, actual):
+                base.valor_tn = base.empujado_valor
+                continue
+            db.add(
+                TnPushLog(
+                    tn_variant_id=tn_variant_id,
+                    campo=campo,
+                    valor_tn=base.valor_tn,
+                    valor_nuevo=texto(actual),
+                    modo="externo",
+                )
+            )
+            base.valor_tn = texto(actual)
+            nuevas += 1
+    db.flush()
+    return nuevas
 
 
 def candidatas(db: Session) -> list[TnVinculoVariante]:
@@ -146,22 +294,23 @@ def candidatas(db: Session) -> list[TnVinculoVariante]:
 
 
 def calcular_cambios(
-    db: Session, filas: Sequence[TnVinculoVariante], stock: Mapping[int, int] | None, *, forzar: bool = False
+    db: Session,
+    filas: Sequence[TnVinculoVariante],
+    *,
+    forzar: bool = False,
+    bases: Mapping[int, Mapping[str, TnSyncCampo]] | None = None,
 ) -> list[Cambio]:
-    """`decidir` for each row, with our current price and stock and its baseline (read in one query)."""
-    bases: dict[int, dict[str, TnSyncCampo]] = {}
-    ids = [fila.tn_variant_id for fila in filas]
-    for campo in db.query(TnSyncCampo).filter(TnSyncCampo.tn_variant_id.in_(ids)) if ids else []:
-        bases.setdefault(campo.tn_variant_id, {})[campo.campo] = campo
+    """`decidir` for each row, with our current price and stock (Pricing's, see the table above) and its baseline
+    (read in one query unless given)."""
+    if bases is None:
+        bases = _bases(db, [fila.tn_variant_id for fila in filas])
+    stock = stock_pricing(db, [fila.item_id for fila in filas])
     precios: dict[int, Decimal | None] = {}
     cambios = []
     for fila in filas:
         if fila.item_id is not None and fila.item_id not in precios:
             precios[fila.item_id] = precio_tn_nuestro(db, fila.item_id)
-        nuestros = {
-            "precio": precios.get(fila.item_id),
-            "stock": None if stock is None else stock.get(fila.item_id),
-        }
+        nuestros = {"precio": precios.get(fila.item_id), "stock": stock.get(fila.item_id)}
         cambios += decidir(fila, bases.get(fila.tn_variant_id, {}), nuestros, forzar=forzar)
     return cambios
 
@@ -379,7 +528,8 @@ class Ronda:
     candidatos: int
     cambios: int = 0
     sombra_nuevas: int = 0
-    stock_conocido: bool = False
+    externos: int = 0
+    lectura_limitada: bool = False  # TN answered 429 while reading its stock: nothing was pushed this run
     empuje: ResultadoEmpuje | None = None
 
     def detalle(self) -> dict:
@@ -388,11 +538,13 @@ class Ronda:
             "candidatos": self.candidatos,
             "cambios": self.cambios,
             "sombra_nuevas": self.sombra_nuevas,
+            "externos": self.externos,
             "empujados": self.empuje.empujados if self.empuje else 0,
             "fallidos": self.empuje.fallidos if self.empuje else 0,
-            "stock_conocido": self.stock_conocido,
         }
-        if self.empuje and self.empuje.detenido:
+        if self.lectura_limitada:
+            detalle["detenido"] = "429"
+        elif self.empuje and self.empuje.detenido:
             detalle["detenido"] = self.empuje.detenido
         return detalle
 
@@ -405,25 +557,33 @@ def ronda(
     pacer: Any = None,
     seguir: Callable[[], bool] = lambda: True,
 ) -> Ronda:
-    """One worker run: the changed fields of the pilot rows, their shadow rows (always) and, with the flag on, the
-    push. GBP's report is read once, and only when the pilot has rows."""
+    """One worker run, flag on or off: TN's current values (mirror for price and promo, live for stock, only of the
+    variants with that baseline field) and their external changes ('externo' rows, `registrar_externos`), then the
+    changed fields of ours and their shadow rows; with the flag on, the push. Nothing is read when the pilot is
+    empty. After a 429 while reading, the run pushes nothing (TN asked to wait; the next run goes on)."""
     filas = candidatas(db)
     if not filas:
         return Ronda(habilitado=habilitado, candidatos=0)
-    release_connection(db)  # nothing held while GBP answers
-    stock = leer_stock_gbp()
-    cambios = calcular_cambios(db, filas, stock)
+    bases = _bases(db, [fila.tn_variant_id for fila in filas])
+    espejo = precios_espejo(db, [fila.tn_variant_id for fila in filas])
+    pares = [(fila.tn_product_id, fila.tn_variant_id) for fila in filas if "stock" in bases.get(fila.tn_variant_id, {})]
+    release_connection(db)  # nothing held while TN answers
+    cliente = nuevo_cliente()
+    stock_tn, limitado = leer_stock_tn(cliente, pares, pacer=pacer, seguir=seguir)
+    externos = registrar_externos(db, bases, espejo, stock_tn)
+    cambios = calcular_cambios(db, filas, bases=bases)
     sombra = registrar_sombra(db, cambios)
     db.commit()
     resultado = None
-    if habilitado and cambios and seguir():
-        resultado = empujar(db, cambios, cliente=nuevo_cliente(), pacer=pacer, seguir=seguir)
+    if habilitado and cambios and not limitado and seguir():
+        resultado = empujar(db, cambios, cliente=cliente, pacer=pacer, seguir=seguir)
     return Ronda(
         habilitado=habilitado,
         candidatos=len(filas),
         cambios=len(cambios),
         sombra_nuevas=sombra,
-        stock_conocido=stock is not None,
+        externos=externos,
+        lectura_limitada=limitado,
         empuje=resultado,
     )
 
@@ -438,8 +598,7 @@ def empujar_ahora(db: Session, tn_variant_id: int, *, motivo: str, usuario_id: i
         raise CorreccionError(409, "La variante no está en el piloto.")
     if fila.estado != ESTADO_EMPUJABLE or fila.item_id is None:
         raise CorreccionError(409, "Solo se envían a Tienda Nube las variantes de Fallan en GBP.")
-    release_connection(db)  # nothing held while GBP answers
-    cambios = calcular_cambios(db, [fila], leer_stock_gbp(), forzar=True)
+    cambios = calcular_cambios(db, [fila], forzar=True)
     if not cambios:
         raise CorreccionError(409, "No hay precio ni stock nuestro para enviar.")
     return empujar(db, cambios, cliente=cliente, usuario_id=usuario_id, motivo=motivo, max_intentos_429=0)

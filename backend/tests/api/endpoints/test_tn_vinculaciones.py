@@ -18,8 +18,8 @@ from app.models.markup_tienda import TiendaConfig
 from app.models.producto import ProductoERP, ProductoPricing
 from app.models.tienda_nube_producto import TiendaNubeProducto
 from app.models.tn_vinculaciones import TnPushLog, TnSyncCampo, TnVinculoVariante
+from app.services import tn_reconciliation_service
 from app.services.tienda_nube_product_client import TiendaNubeProductClient, TnProductLookupError, TnRateLimited
-from app.services.tn_vinculaciones import empuje
 from app.services.tn_vinculaciones import gbp as gbp_modulo
 from app.services.tn_vinculaciones.baseline import precio_tn_nuestro
 from app.services.tn_vinculaciones.gbp import ErrorLecturaGbp, RelacionGbp
@@ -31,8 +31,8 @@ CORREGIR = "tn.vinculaciones.corregir"
 MOTIVO = {"motivo": "El EAN es del otro modelo"}
 
 
-def _item(db, item_id: int, codigo: str, descripcion: str) -> None:
-    db.add(ProductoERP(item_id=item_id, codigo=codigo, descripcion=descripcion))
+def _item(db, item_id: int, codigo: str, descripcion: str, stock: int | None = 0) -> None:
+    db.add(ProductoERP(item_id=item_id, codigo=codigo, descripcion=descripcion, stock=stock))
 
 
 def _variante(db, product_id: int, variant_id: int, sku: str, nombre: str, **extra) -> None:
@@ -61,8 +61,8 @@ def _vinculo(db, variant_id: int, product_id: int, estado: str, *, item_id=None,
 
 @pytest.fixture()
 def catalogo(db) -> None:
-    _item(db, 10, "7790001", "Mouse inalámbrico")
-    _item(db, 20, "7790002", "Mouse con cable")
+    _item(db, 10, "7790001", "Mouse inalámbrico", stock=7)
+    _item(db, 20, "7790002", "Mouse con cable", stock=-3)
     _item(db, 30, "7790003", "Toner negro")
     _item(db, 31, "07790003", "Toner negro alternativo")
     _item(db, 50, "NB-I5", "Notebook i5")
@@ -501,15 +501,14 @@ def falla_17(db, catalogo) -> None:
 
 @pytest.fixture()
 def tn_vivo(monkeypatch) -> dict:
-    """Fakes TN's live variant read (by variant id: a dict, None for TN's 404, or an exception) and GBP's report 78
-    stock. Records every read."""
+    """Fakes TN's live variant read (by variant id: a dict, None for TN's 404, or an exception). Records every read.
+    GBP's report 78 raises: the pilot takes our stock from `productos_erp.stock` (L11)."""
     estado = {
         "variantes": {
             12: {"id": 12, "price": "100.00", "promotional_price": None, "stock": None},
             17: {"id": 17, "price": "1300.00", "promotional_price": "1250.00", "stock": 2},
         },
         "lecturas": [],
-        "stock": {10: 7},
     }
 
     async def get_variant(self, product_id, variant_id, *, pacer=None):
@@ -519,9 +518,17 @@ def tn_vivo(monkeypatch) -> dict:
             raise respuesta
         return respuesta
 
+    def reporte_78(*args, **kwargs):
+        raise AssertionError("GBP report 78 must not be read by the pilot")
+
     monkeypatch.setattr(TiendaNubeProductClient, "get_variant", get_variant)
-    monkeypatch.setattr(empuje, "leer_stock_gbp", lambda: estado["stock"])
+    monkeypatch.setattr(tn_reconciliation_service, "fetch_gbp_report_78", reporte_78)
     return estado
+
+
+def _stock(db, item_id: int, stock: int | None) -> None:
+    db.query(ProductoERP).filter(ProductoERP.item_id == item_id).update({"stock": stock})
+    db.flush()
 
 
 def _pilotos(db, variant_id: int) -> list[Auditoria]:
@@ -606,11 +613,11 @@ class TestPiloto:
             "stock": ("2", "7"),
         }
         assert all(valores[2:] == (None, None) for valores in base.values())
-        # TN's NULL stock (infinite) and our unknown stock (item 20 is not in report 78), price unknown too.
+        # TN's NULL stock (infinite); our stock is productos_erp.stock (-3 for item 20, sent as 0), no price of ours.
         assert {campo: valores[:2] for campo, valores in _base(db, 12).items()} == {
             "precio": ("100.00", None),
             "precio_promocional": (None, None),
-            "stock": (None, None),
+            "stock": (None, "0"),
         }
         (auditoria,) = _pilotos(db, 17)
         assert (auditoria.valores_anteriores, auditoria.valores_nuevos) == ({"en_piloto": False}, {"en_piloto": True})
@@ -645,15 +652,22 @@ class TestPiloto:
         assert r.json()["actualizadas"] == ([] if limitado else [12])
         assert _fila(db, 17).en_piloto is False and _base(db, 17) == {} and _pilotos(db, 17) == []
 
-    def test_a_failed_gbp_stock_read_is_a_502_and_writes_nothing(
-        self, client, db, auth_headers, falla_17, puede_publicar, tn_vivo
+    def test_an_item_without_a_productos_erp_row_has_an_unknown_stock_of_ours(
+        self, client, db, auth_headers, catalogo, puede_publicar, tn_vivo
     ) -> None:
-        tn_vivo["stock"] = None
+        _vinculo(db, 18, 1, "falla_gbp", item_id=99, motivo_estado="ultimos_en_cero")
+        db.flush()
+        tn_vivo["variantes"][18] = {"id": 18, "price": "50.00", "promotional_price": None, "stock": 4}
 
-        r = client.post(f"{URL}/piloto", headers=auth_headers, json={"tn_variant_ids": [17], "incluir": True})
+        r = client.post(f"{URL}/piloto", headers=auth_headers, json={"tn_variant_ids": [18], "incluir": True})
 
-        assert r.status_code == 502 and "GBP" in r.text
-        assert _fila(db, 17).en_piloto is False and _base(db, 17) == {} and _pilotos(db, 17) == []
+        assert r.status_code == 200, r.text
+        assert r.json() == {"actualizadas": [18], "rechazadas": []}
+        assert {campo: valores[:2] for campo, valores in _base(db, 18).items()} == {
+            "precio": ("50.00", None),
+            "precio_promocional": (None, None),
+            "stock": ("4", None),
+        }
 
     def test_excluding_keeps_the_baseline_and_audits(
         self, client, db, auth_headers, falla_17, puede_publicar, tn_vivo
@@ -692,10 +706,10 @@ def piloto_17(db, falla_17) -> None:
 
 
 @pytest.fixture()
-def tn_escritura(monkeypatch, tn_vivo) -> dict:
-    """Fakes `patch_stock_price`; `respuesta` is returned (or raised). Report 78 gives item 10 a stock of 5."""
+def tn_escritura(db, monkeypatch, tn_vivo) -> dict:
+    """Fakes `patch_stock_price`; `respuesta` is returned (or raised). Item 10's `productos_erp.stock` is now 5."""
     estado = {"respuesta": OK_TN, "llamadas": []}
-    tn_vivo["stock"] = {10: 5}
+    _stock(db, 10, 5)
 
     async def patch_stock_price(self, items, *, pacer=None):
         estado["llamadas"].append(items)
@@ -765,10 +779,10 @@ class TestEmpujarAhora:
         assert auditoria.usuario_id == active_user.id
 
     def test_unknown_stock_pushes_the_price_only(
-        self, client, auth_headers, piloto_17, puede_publicar, tn_vivo, tn_escritura, monkeypatch
+        self, client, db, auth_headers, piloto_17, puede_publicar, tn_vivo, tn_escritura, monkeypatch
     ) -> None:
         _flag(monkeypatch, True)
-        tn_vivo["stock"] = None
+        _stock(db, 10, None)
 
         r = client.post(f"{URL}/17/empujar-ahora", headers=auth_headers, json=self.MOTIVO)
 
