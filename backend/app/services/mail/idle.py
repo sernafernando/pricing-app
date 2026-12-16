@@ -19,9 +19,8 @@ import ssl
 from typing import Callable, Optional, Protocol
 
 from imap_tools import MailBox
-from imap_tools.errors import MailboxLoginError
 
-from app.services.mail.sync import es_limite
+from app.services.mail.sync import es_limite, es_login_rechazado
 
 logger = logging.getLogger(__name__)
 
@@ -38,12 +37,6 @@ class SinIdle(RuntimeError):
 
     def __init__(self) -> None:
         super().__init__("El servidor de mail no ofrece IDLE")
-
-
-def es_login_rechazado(error: Exception) -> bool:
-    """Wrong password or blocked account: retrying fast would trip the server's brute-force guard."""
-    texto = str(error).lower()
-    return isinstance(error, MailboxLoginError) or "authenticationfailed" in texto or "[auth" in texto
 
 
 class ConexionIdle(Protocol):
@@ -88,6 +81,14 @@ class Vigia:
         self._marcar(motivo)
         self._dormir(REINTENTO_DEGRADADO_SEGUNDOS)
 
+    def marcar_sin_login(self) -> None:
+        """From the supervisor: a sync pass found the password rejected. No quick passes until a login works."""
+        if not self.sin_login:
+            logger.warning(
+                "mail.idle: buzón %s: el servidor rechaza las credenciales; queda el repaso de 2 min", self.buzon_id
+            )
+        self.sin_login, self.degradado = True, False
+
     def ceder_por_limite(self) -> None:
         """From the supervisor: the server refused a sync login for too many connections. This IDLE degrades and
         closes its connection, so the sync passes get the slot (verify #2736 c)."""
@@ -116,6 +117,7 @@ class Vigia:
             self._dormir(REINTENTO_DEGRADADO_SEGUNDOS)
             return
         if isinstance(error, SinIdle):
+            self.sin_login = False  # it said so after a login that worked
             self._degradar("el servidor no lo ofrece")
             return
         if es_limite(error):
@@ -166,7 +168,7 @@ class Vigia:
             return
         # Healthy only once an IDLE wait worked, not when a login did (a server may accept it and break IDLE).
         self._fallos = 0
-        if self.degradado:
+        if self.degradado and not self._forzado:  # a slot asked back meanwhile keeps it degraded
             logger.warning("mail.idle: buzón %s con IDLE de nuevo", self.buzon_id)
             self.degradado = False
         if hay_nuevo:

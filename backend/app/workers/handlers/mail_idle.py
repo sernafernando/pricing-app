@@ -116,6 +116,9 @@ class MailIdleHandler:
             for buzon_id in sync.tomar_limitados():  # a sync login was refused: the IDLE gives its slot back
                 if buzon_id in self._vigias:
                     self._vigias[buzon_id][0].ceder_por_limite()
+            for buzon_id in sync.tomar_sin_login():  # a sync pass found the password rejected: no quick passes
+                if buzon_id in self._vigias:
+                    self._vigias[buzon_id][0].marcar_sin_login()
             for buzon_id in sorted(activos):
                 actual = self._vigias.get(buzon_id)
                 if actual is not None and actual[1].is_alive():

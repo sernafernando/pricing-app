@@ -352,6 +352,7 @@ _candados_guardia = threading.Lock()
 # What servers answer when there are too many connections (Dovecot "[LIMIT]", others' wording).
 LIMITES = ("[limit]", "too many", "maximum number of connections", "connection limit")
 _limitados: set[int] = set()
+_sin_login: set[int] = set()
 
 
 def candado(buzon_id: int) -> threading.Lock:
@@ -369,6 +370,27 @@ def marcar_limite(buzon_id: int) -> None:
     """A sync login refused for too many connections: `mail.idle` degrades that mailbox's IDLE and frees its slot."""
     with _candados_guardia:
         _limitados.add(buzon_id)
+
+
+def es_login_rechazado(error: Exception) -> bool:
+    """Wrong password or blocked account: retrying fast would trip the server's brute-force guard."""
+    from imap_tools.errors import MailboxLoginError
+
+    texto = str(error).lower()
+    return isinstance(error, MailboxLoginError) or "authenticationfailed" in texto or "[auth" in texto
+
+
+def marcar_sin_login(buzon_id: int) -> None:
+    """A sync login rejected (password): `mail.idle` stops that mailbox's 20-second passes (fail2ban)."""
+    with _candados_guardia:
+        _sin_login.add(buzon_id)
+
+
+def tomar_sin_login() -> set[int]:
+    with _candados_guardia:
+        rechazados = set(_sin_login)
+        _sin_login.clear()
+    return rechazados
 
 
 def tomar_limitados() -> set[int]:
@@ -761,6 +783,8 @@ def sincronizar(
                 _anotar_error(session_factory, buzon_id, carpeta, error)
                 if es_limite(e):  # the server refuses one more login: the IDLE gives its own back (`mail.idle`)
                     marcar_limite(buzon_id)
+                if es_login_rechazado(e):  # no quick passes with that password (`mail.idle`)
+                    marcar_sin_login(buzon_id)
     if not should_stop():
         detalle["vinculados"] = _vincular(session_factory, inicio, todo=barrido_completo)
     avisar(session_factory, cambiados)
@@ -826,6 +850,8 @@ def sincronizar_inbox(
         _anotar_error(session_factory, buzon_id, INBOX, _sin_password(e, password))
         if es_limite(e):
             marcar_limite(buzon_id)
+        if es_login_rechazado(e):
+            marcar_sin_login(buzon_id)
         return 0
     finally:
         mio.release()

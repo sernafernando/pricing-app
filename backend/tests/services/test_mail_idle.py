@@ -113,6 +113,29 @@ class TestVigia:
         v.paso()
         assert v.sin_login and not v.degradado
 
+    def test_a_slot_given_back_as_a_wait_ends_keeps_the_mailbox_degraded(self):
+        """GGA: `ceder_por_limite` lands while `esperar` returns normally; the quick pass must not stop for 10 min."""
+        v = None
+
+        class Termina(Conexion):
+            def esperar(self, segundos):
+                v.ceder_por_limite()  # the supervisor, meanwhile
+                return False
+
+        con = Termina([])
+        v = idle.Vigia(7, lambda: con, lambda b: None, dormir=lambda s: None)
+        v.paso()
+        assert v.degradado
+
+    def test_a_server_without_idle_after_a_rejected_password_means_the_login_works_again(self):
+        from imap_tools.errors import MailboxLoginError
+
+        rechazo = MailboxLoginError(("NO", [b"[AUTHENTICATIONFAILED] Authentication failed."]), "OK")
+        v, _, _ = _vigia([rechazo, idle.SinIdle()])
+        v.paso()
+        v.paso()
+        assert v.degradado and not v.sin_login  # SinIdle comes after a login that worked: quick pass again
+
     def test_a_watcher_stopped_while_it_connects_closes_that_connection(self):
         """GGA: the stop lands inside `abrir`; the connection it returns never starts an IDLE."""
         nueva = Conexion([True])
@@ -239,6 +262,12 @@ class TestSupervisor:
         def crear(buzon_id, abrir, al_llegar, detener):
             v = type("V", (), {"degradado": False, "buzon_id": buzon_id, "detener": detener, "cerrado": False})()
             v.cerrar = lambda: setattr(v, "cerrado", True)
+            v.sin_login = False
+
+            def sin_login():
+                v.sin_login, v.degradado = True, False
+
+            v.marcar_sin_login = sin_login
             vigias.append(v)
             return v, threading.Thread(target=detener.wait, daemon=True)  # alive until stopped
 
@@ -299,6 +328,26 @@ class TestSupervisor:
         ctx.deadline = datetime.now(UTC) - timedelta(seconds=1)
         h.run(ctx)
         assert esperas == []
+
+    def test_a_password_rejected_in_the_quick_pass_stops_the_quick_passes(self, db, monkeypatch):
+        """GGA: the quick pass itself finds the wrong password; no other login every 20 s (fail2ban)."""
+        b = _buzon(db)
+        pasadas: list = []
+
+        def rapida(sf, buzon_id, **kw):
+            pasadas.append(buzon_id)
+            sync.marcar_sin_login(buzon_id)  # what sincronizar_inbox does on a rejected login
+            return 0
+
+        monkeypatch.setattr(sync, "sincronizar_inbox", rapida)
+        vigias: list = []
+        h = self._handler(db, vigias)
+        ctx = type("Ctx", (), {"stop_requested": lambda self: False})()
+        h.run(ctx)
+        vigias[0].degradado = True
+        h.run(ctx)
+        h.run(ctx)
+        assert pasadas == [b.id] and vigias[0].sin_login and not vigias[0].degradado
 
     def test_without_mail_keys_nothing_runs(self, db, monkeypatch):
         monkeypatch.setattr(settings, "MAIL_CREDENTIALS_KEYS", None)
@@ -503,3 +552,16 @@ def test_ultimo_uid_is_read_and_advanced_under_the_folder_lock(db, monkeypatch):
     monkeypatch.setattr(sync, "_estado", estado)
     falso = ImapFalso({"INBOX": (7, {1: crudo(1, "Uno")}), "INBOX.Sent": (9, {})})
     assert sync.sincronizar_inbox(lambda: nullcontext(db), b.id, conectar=lambda *a: falso) == 1
+
+
+def test_the_quick_pass_marks_a_rejected_login(db):
+    from imap_tools.errors import MailboxLoginError
+
+    b = _buzon(db)
+    sync.tomar_sin_login()
+
+    def rechazar(*a):
+        raise MailboxLoginError(("NO", [b"[AUTHENTICATIONFAILED] Authentication failed."]), "OK")
+
+    assert sync.sincronizar_inbox(lambda: nullcontext(db), b.id, conectar=rechazar) == 0
+    assert sync.tomar_sin_login() == {b.id}
