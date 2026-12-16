@@ -1446,3 +1446,61 @@ def test_backfill_script_sin_web_passes_web_false(monkeypatch, capsys) -> None:
         monkeypatch.setattr(sys, "argv", argv)
         assert script.main() == 0
         assert llamadas[-1] is esperado
+
+
+def test_shared_recompute_reads_publications_and_offers_once_per_batch(mundo) -> None:
+    """The 10-minute sync runs the shared recompute over every product: the offer markup reads the publications and
+    the current offers once per batch, not once per product, and gives the same figure as the one-product read."""
+    from datetime import timedelta
+
+    from sqlalchemy import event
+
+    from app.models.oferta_ml import OfertaML
+    from app.models.publicacion_ml import PublicacionML
+    from app.services import pricing_calculator as pc
+
+    hoy = date.today()
+    for item_id in (C, S):
+        _pricing(mundo, item_id, precio_lista_ml=CLASICA, markup_oferta=-99.0)
+        mundo.add(PublicacionML(mla=f"MLA{item_id}9", item_id=item_id, pricelist_id=4))
+    mundo.flush()
+    mundo.add(
+        OfertaML(
+            mla=f"MLA{C}9",
+            fecha_desde=hoy - timedelta(days=5),
+            fecha_hasta=hoy + timedelta(days=5),
+            pvp_seller=240_000.0,
+        )
+    )
+    mundo.add(
+        OfertaML(
+            mla=f"MLA{C}9",
+            fecha_desde=hoy - timedelta(days=1),
+            fecha_hasta=hoy + timedelta(days=5),
+            pvp_seller=230_000.0,
+        )
+    )  # the latest started offer wins
+    mundo.add(
+        OfertaML(
+            mla=f"MLA{S}9", fecha_desde=hoy - timedelta(days=9), fecha_hasta=hoy - timedelta(days=1), pvp_seller=1.0
+        )
+    )  # expired: no offer markup
+    mundo.commit()
+    uno_a_uno = {i: pc.calcular_markup_oferta(mundo, mundo.get(ProductoERP, i), TC) for i in (C, S)}
+
+    sentencias: list[str] = []
+
+    def contar(conn, cursor, statement, *args) -> None:
+        sentencias.append(statement)
+
+    event.listen(mundo.get_bind(), "before_cursor_execute", contar)
+    try:
+        rms.recalcular_markups_guardados(mundo, [C, S])
+    finally:
+        event.remove(mundo.get_bind(), "before_cursor_execute", contar)
+
+    assert sum("FROM publicaciones_ml" in s for s in sentencias) == 1
+    assert sum("FROM ofertas_ml" in s for s in sentencias) == 1
+    assert uno_a_uno[C] is not None and uno_a_uno[S] is None
+    assert _fila(mundo, C).markup_oferta == pytest.approx(uno_a_uno[C])
+    assert _fila(mundo, S).markup_oferta is None

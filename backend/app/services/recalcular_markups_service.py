@@ -197,6 +197,7 @@ def recalcular_markups_guardados(
     costos = lote.actuales(db, [p.item_id for p, _ in filas], tipo_cambio=tipo_cambio)
     envios = resolver_costos_envio_batch(db, [p.item_id for p, _ in filas])
     contexto = contexto if contexto is not None else ContextoPricing(db)
+    contexto.precargar_ofertas(pricing.item_id for pricing, _ in filas)  # the offer markup: one read per batch
     constantes = contexto.constantes
 
     def calcular_uno(pricing: ProductoPricing, producto: ProductoERP) -> None:
