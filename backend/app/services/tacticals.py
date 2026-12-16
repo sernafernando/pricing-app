@@ -40,7 +40,7 @@ import logging
 import functools
 from collections import defaultdict
 from dataclasses import dataclass, replace
-from datetime import date
+from datetime import UTC, date, datetime
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, Iterable, Optional
 
@@ -2048,6 +2048,7 @@ def cobrar(db: Session, tactical_id: int, data: TacticalCobranzaIn, usuario_id: 
         if cobranza is None:
             cobranza = TacticalCobranza(tactical_id=tactical_id)
             db.add(cobranza)
+        antes = {c: getattr(cobranza, c) for c in _COBRANZA_EDITABLE}
         cobranza.fecha_cobro = data.fecha_cobro
         if data.tipo_cambio is not None:
             cobranza.tipo_cambio = data.tipo_cambio
@@ -2055,12 +2056,50 @@ def cobrar(db: Session, tactical_id: int, data: TacticalCobranzaIn, usuario_id: 
         for campo in _COBRANZA_TEXTOS:
             setattr(cobranza, campo, _texto(getattr(data, campo)))
         cobranza.usuario_id = usuario_id
+        if cobranza.verificado_at is not None and antes != {c: getattr(cobranza, c) for c in _COBRANZA_EDITABLE}:
+            _desverificar(db, cobranza, usuario_id, MOTIVO_EDITADO)
         db.commit()
     except Exception:
         db.rollback()
         raise
     db.refresh(tactical)
     return tactical
+
+
+_COBRANZA_EDITABLE = ("fecha_cobro", "tipo_cambio", "medio", *_COBRANZA_TEXTOS)
+MOTIVO_EDITADO = "editado"
+MOTIVO_DOCUMENTO = "documento"
+
+
+def _desverificar(db: Session, cobranza: TacticalCobranza, usuario_id: int, motivo: str) -> None:
+    """siso-pago-verificado S6 (owner 16/12, "Sí, editar lo desmarca"): a change to a verified payment unchecks it in
+    the same transaction, audited as an unverify with its reason and who made the change; Ale verifies again."""
+    antes = _verificacion(cobranza)
+    cobranza.verificado_por = None
+    cobranza.verificado_at = None
+    _audit(
+        db,
+        TipoAccion.TACTICAL_COBRANZA_DESVERIFICADA,
+        usuario_id,
+        _verificacion(cobranza),
+        motivo=motivo,
+        antes=antes,
+    )
+
+
+def desverificar_por_documento(db: Session, tactical_id: int, usuario_id: int) -> None:
+    """S6, documents (verifier 16/12): uploading or deleting a payment document changes what Ale verified, so a
+    verified payment is unchecked (reason "documento"). Locks the tactical first, as `cobrar` and `verificar` do;
+    flushes nothing and does not commit: the caller commits it with the document change."""
+    db.query(Tactical).filter(Tactical.id == tactical_id).with_for_update().first()
+    cobranza = (
+        db.query(TacticalCobranza)
+        .filter(TacticalCobranza.tactical_id == tactical_id, TacticalCobranza.verificado_at.isnot(None))
+        .populate_existing()
+        .first()
+    )
+    if cobranza is not None:
+        _desverificar(db, cobranza, usuario_id, MOTIVO_DOCUMENTO)
 
 
 class TacticalPendienteDeCobro(TacticalError):
@@ -2087,11 +2126,75 @@ def _bonos_al_cobro(db: Session, tactical: Tactical) -> list[int]:
     ]
 
 
-def deshacer_cobro(db: Session, tactical_id: int) -> bool:
+class CobranzaInexistente(TacticalError):
+    """The tactical has no payment loaded: there is nothing to verify (a 404)."""
+
+
+SIN_COBRO_A_VERIFICAR = "El tactical no tiene un cobro cargado"
+
+
+def _verificacion(cobranza: TacticalCobranza) -> dict:
+    return {
+        "tactical_id": cobranza.tactical_id,
+        "verificado": cobranza.verificado_at is not None,
+        "verificado_por": cobranza.verificado_por,
+        "verificado_at": cobranza.verificado_at.isoformat() if cobranza.verificado_at else None,
+    }
+
+
+def verificar(db: Session, tactical_id: int, verificado: bool, usuario_id: int) -> Optional[Tactical]:
+    """Check the tactical's payment as verified (who and when) or uncheck it (siso-pago-verificado S1). Each change is
+    audited with the previous value; asking for the state it already has changes nothing (the first check keeps its
+    who and when). None when the tactical is gone; `CobranzaInexistente` when it has no payment."""
+    try:
+        # The tactical first, as `cobrar` locks it: a verify and an edit of the same payment never interleave (S6).
+        tactical = db.query(Tactical).filter(Tactical.id == tactical_id).populate_existing().with_for_update().first()
+        if tactical is None:
+            return None
+        cobranza = (
+            db.query(TacticalCobranza)
+            .filter(TacticalCobranza.tactical_id == tactical_id)
+            .populate_existing()
+            .with_for_update()
+            .first()
+        )
+        if cobranza is None:
+            raise CobranzaInexistente(SIN_COBRO_A_VERIFICAR)
+        if (cobranza.verificado_at is not None) != verificado:
+            antes = _verificacion(cobranza)
+            cobranza.verificado_por = usuario_id if verificado else None
+            cobranza.verificado_at = datetime.now(UTC) if verificado else None
+            tipo = TipoAccion.TACTICAL_COBRANZA_VERIFICADA if verificado else TipoAccion.TACTICAL_COBRANZA_DESVERIFICADA
+            _audit(db, tipo, usuario_id, _verificacion(cobranza), antes=antes)
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    db.refresh(tactical)
+    return tactical
+
+
+MOTIVO_DESHECHO = "cobro deshecho"
+
+
+def deshacer_cobro(db: Session, tactical_id: int, usuario_id: int) -> bool:
     """Undo: delete the tactical's collection record, so it reads "Pendiente" again. False when it had none. A USD
     `al_cobro` cost line goes back to the latest BNA (a cost bonus is no longer applied per sale, L24: nothing to
-    queue)."""
+    queue). A verified record leaves its unverify in the audit trail (reason "cobro deshecho", `usuario_id` who undid
+    it), so the verification does not vanish without a trace."""
     try:
+        # The tactical first, as `cobrar` and `verificar` lock it: a verify in flight finishes before this reads.
+        db.query(Tactical).filter(Tactical.id == tactical_id).with_for_update().first()
+        verificada = (
+            db.query(TacticalCobranza)
+            .filter(TacticalCobranza.tactical_id == tactical_id, TacticalCobranza.verificado_at.isnot(None))
+            .populate_existing()
+            .first()
+        )
+        if verificada is not None:
+            antes = _verificacion(verificada)
+            despues = {**antes, "verificado": False, "verificado_por": None, "verificado_at": None}
+            _audit(db, TipoAccion.TACTICAL_COBRANZA_DESVERIFICADA, usuario_id, despues, MOTIVO_DESHECHO, antes)
         borradas = db.query(TacticalCobranza).filter(TacticalCobranza.tactical_id == tactical_id).delete()
         db.commit()
     except Exception:
@@ -2336,8 +2439,18 @@ def _lineas_pendientes(db: Session, ids: list[int]) -> list[dict]:
 def _cobranza(cobranza: Optional[TacticalCobranza]) -> Optional[dict]:
     if cobranza is None:
         return None
-    columnas = ("fecha_cobro", "medio", *_COBRANZA_TEXTOS, "tipo_cambio", "usuario_id", "created_at", "updated_at")
-    return {c: getattr(cobranza, c) for c in columnas}
+    columnas = (
+        "fecha_cobro",
+        "medio",
+        *_COBRANZA_TEXTOS,
+        "tipo_cambio",
+        "usuario_id",
+        "created_at",
+        "updated_at",
+        "verificado_por",
+        "verificado_at",
+    )
+    return {**{c: getattr(cobranza, c) for c in columnas}, "verificado": cobranza.verificado_at is not None}
 
 
 def _con_facturas_elegidas(db: Session, lineas: list[dict]) -> None:
@@ -2360,12 +2473,16 @@ def _con_facturas_elegidas(db: Session, lineas: list[dict]) -> None:
 
 
 def con_aprobadores(db: Session, salida: list[dict]) -> list[dict]:
-    """`serializar`'s tacticals with the approver's name (`aprobado_por_nombre`, S8: "Aprobado por X el ..."), for the
-    API: one query, only when some was approved."""
-    ids = {t["aprobado_por"] for t in salida} - {None}
+    """`serializar`'s tacticals with the approver's name (`aprobado_por_nombre`, S8: "Aprobado por X el ...") and the
+    payment verifier's (`cobranza.verificado_por_nombre`, siso-pago-verificado S3: "Verificado por X el ..."), for the
+    API: one query, only when some was approved or verified."""
+    cobranzas = [t["cobranza"] for t in salida if t.get("cobranza")]
+    ids = ({t["aprobado_por"] for t in salida} | {c["verificado_por"] for c in cobranzas}) - {None}
     nombres = dict(db.query(Usuario.id, Usuario.nombre).filter(Usuario.id.in_(ids))) if ids else {}
     for t in salida:
         t["aprobado_por_nombre"] = nombres.get(t["aprobado_por"])
+    for c in cobranzas:
+        c["verificado_por_nombre"] = nombres.get(c["verificado_por"])
     return salida
 
 

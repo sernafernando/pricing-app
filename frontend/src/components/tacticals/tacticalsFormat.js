@@ -75,6 +75,22 @@ export function aprobadoDe({ aprobado_por_nombre: nombre, aprobado_at: cuando })
   return `Aprobado por ${nombre} el ${formatDateOnly(cuando, DIA_MES_ANIO)}`;
 }
 
+const DIA_MES_HORA = {
+  day: '2-digit',
+  month: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+  timeZone: 'America/Argentina/Buenos_Aires',
+};
+
+/** The tooltip of a verified payment (siso-pago-verificado S3): "Verificado por X el dd/mm hh:mm"; null unverified. */
+export function verificadoDe(cobranza) {
+  if (!cobranza?.verificado || !cobranza.verificado_at) return null;
+  const cuando = new Date(cobranza.verificado_at).toLocaleString('es-AR', DIA_MES_HORA).replace(', ', ' ');
+  return `Verificado por ${cobranza.verificado_por_nombre || 'alguien'} el ${cuando}`;
+}
+
 /** An invoice of a Compras operation by its ERP number, or by its CT id when the mirror has no number. */
 export const etiquetaFactura = (f) => f.numero || `CT ${f.ct_transaction_id}`;
 
