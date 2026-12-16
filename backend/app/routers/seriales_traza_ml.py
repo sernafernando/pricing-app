@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.database import get_db, get_mlwebhook_engine
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, require_algun_permiso
 from app.models.usuario import Usuario
 from app.routers.seriales_claims import _fetch_claims_by_order_ids
 from app.routers.seriales_shared import (
@@ -34,6 +34,10 @@ from app.models.ml_orders_ops import MlOrdersOps
 from app.services.rma_venta_ml import VentaML, buscar_venta_ml
 
 logger = logging.getLogger(__name__)
+
+# The screens that call it, asked by the backend too (security, same class as #2742): Traza (`traza.ver`) and
+# RMA's serial lookup in ModalRma (`rma.ver`).
+PERMISOS_TRAZA_O_RMA = ["traza.ver", "rma.ver"]
 
 router = APIRouter()
 
@@ -884,7 +888,11 @@ def _agregar_productos_de_venta_ml(seriales: list[TrazaMLSerialItem], venta: Ven
 # =============================================================================
 
 
-@router.get("/traza/ml/{ml_id}", response_model=TrazaMLResponse)
+@router.get(
+    "/traza/ml/{ml_id}",
+    response_model=TrazaMLResponse,
+    dependencies=[Depends(require_algun_permiso(PERMISOS_TRAZA_O_RMA))],
+)
 def traza_ml(
     ml_id: str,
     db: Session = Depends(get_db),

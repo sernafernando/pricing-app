@@ -108,6 +108,10 @@ EXCLUDED_ROUTES: dict[str, str] = {
         "Etiquetas ML print log: which staff member printed what and when (staff activity audit, not business data)"
     ),
     "/api/preparacion/etiquetas-ml/impresiones/{impresion_id}": "one entry of the Etiquetas ML print log (staff audit)",
+    "/api/preparacion/etiquetas-ml/pdfs": (
+        "ZIP uploads of the Etiquetas ML print log: which staff member uploaded what and when (staff activity audit)"
+    ),
+    "/api/preparacion/etiquetas-ml/pdfs/{pdf_id}/archivo": "a binary PDF of shipping labels (a file to print, not data)",
     "/api/tienda-nube-reconcile/reporte": (
         "runs a live GBP SOAP export (report 78, up to 60s) on every call (inventario §3.1 rule 3)"
     ),
@@ -245,6 +249,10 @@ EXCLUDED_ROUTES: dict[str, str] = {
     "/api/etiquetas-envio/operaciones-masivas-logistica": ACTIVIDAD_STAFF,
     "/api/etiquetas-envio/{shipping_id}/logistica/historial": ACTIVIDAD_STAFF,
     "/api/etiquetas-envio/pistoleado/stats": ACTIVIDAD_STAFF + " (scans per operator)",
+    # Slice C: files.
+    "/api/cuentas-corrientes/exportar": "file export (xlsx) of the current accounts; the rows are read through "
+    "cuentas_corrientes_clientes and cuentas_corrientes_proveedores",
+    "/api/administracion-caja/archivos/{archivo_id}": "file download (an attached document), not data",
 }
 
 SECRET_ARGUMENTS = frozenset({"confirm_token"})
