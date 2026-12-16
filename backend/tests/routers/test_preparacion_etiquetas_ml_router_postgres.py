@@ -13,6 +13,7 @@ from app.models.codigo_postal_cordon import CodigoPostalCordon
 from app.models.colecta import Colecta
 from app.models.etiqueta_colecta import EtiquetaColecta
 from app.models.etiqueta_envio import EtiquetaEnvio
+from app.models.etiqueta_pdf import EtiquetaPdf
 from app.models.ml_orders_ops import MlOrderItemOps, MlOrdersOps, MlShipmentOps
 from app.models.preparacion_etiquetas_config import PreparacionEtiquetasConfig, PreparacionEtiquetasConfigHistorial
 from app.models.preparacion_impresion import PreparacionImpresion, PreparacionImpresionEnvio
@@ -49,7 +50,8 @@ def pedido(ids, tipo="flex", modo="seleccion", **extra):
 
 # The print log and its per-shipment claims (S2, S3): built from the ORM without foreign keys, like the rest of the
 # world, but with their indexes: the partial unique index is the duplicate-print guard under test.
-IMPRESION_TABLES = [PreparacionImpresion.__table__, PreparacionImpresionEnvio.__table__]
+# `etiquetas_pdf` too: the historial reads the stored PDF of each print (etiquetas-flex-comercial-pdf).
+IMPRESION_TABLES = [PreparacionImpresion.__table__, PreparacionImpresionEnvio.__table__, EtiquetaPdf.__table__]
 
 
 def _crear_tablas_impresion(engine) -> None:
