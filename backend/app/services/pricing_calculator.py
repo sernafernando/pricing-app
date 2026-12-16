@@ -1,5 +1,6 @@
 import logging
 import math
+from dataclasses import dataclass, field
 from typing import Any, Dict, Optional, Tuple
 from app.models.tipo_cambio import TipoCambio
 from app.models.comision_config import SubcategoriaGrupo, ComisionListaGrupo
@@ -312,6 +313,48 @@ def obtener_comision_base(
     return obtener_comision_versionada(db, grupo_id, pricelist_id, fecha)
 
 
+@dataclass
+class ContextoPricing:
+    """Per-batch memo of the pricing inputs every product of a batch shares: the constants, each subcategoría's group
+    and each (list, group) base commission, loaded once per batch instead of once per product (N+1).
+
+    Build one per batch (a bulk request, one recompute call) and pass it down; it is never invalidated, so it must
+    not outlive the batch."""
+
+    db: Session
+    _constantes: Optional[Dict[str, float]] = field(default=None, init=False, repr=False)
+    _grupos: Dict[Optional[int], int] = field(default_factory=dict, init=False, repr=False)
+    _comisiones: Dict[Tuple[int, int], Optional[float]] = field(default_factory=dict, init=False, repr=False)
+
+    @property
+    def constantes(self) -> Dict[str, float]:
+        if self._constantes is None:
+            self._constantes = obtener_constantes_pricing(self.db)
+        return self._constantes
+
+    def grupo(self, subcategoria_id: Optional[int]) -> int:
+        if subcategoria_id not in self._grupos:
+            self._grupos[subcategoria_id] = obtener_grupo_subcategoria(self.db, subcategoria_id)
+        return self._grupos[subcategoria_id]
+
+    def comision(self, pricelist_id: int, grupo_id: int) -> Optional[float]:
+        clave = (pricelist_id, grupo_id)
+        if clave not in self._comisiones:
+            self._comisiones[clave] = obtener_comision_base(self.db, pricelist_id, grupo_id)
+        return self._comisiones[clave]
+
+
+def _grupo_y_comision(
+    db: Session, subcategoria_id: Optional[int], pricelist_id: int, contexto: Optional[ContextoPricing]
+) -> Tuple[int, Optional[float]]:
+    """(group, base commission) of a product on a list, through the batch memo when there is one."""
+    if contexto is not None:
+        grupo_id = contexto.grupo(subcategoria_id)
+        return grupo_id, contexto.comision(pricelist_id, grupo_id)
+    grupo_id = obtener_grupo_subcategoria(db, subcategoria_id)
+    return grupo_id, obtener_comision_base(db, pricelist_id, grupo_id)
+
+
 def calcular_comision_ml_total(
     precio: float,
     comision_base_pct: float,
@@ -433,6 +476,7 @@ def calcular_markup_rebate(
     *,
     costo_envio: Optional[float] = None,
     costo_ars: Optional[float] = NO_RESUELTO,
+    contexto: Optional[ContextoPricing] = None,
 ) -> Optional[float]:
     """Calcula el markup de rebate para un producto.
 
@@ -441,6 +485,7 @@ def calcular_markup_rebate(
                      instead of calling resolver_costo_envio again, avoiding a
                      redundant cross-DB query.
         costo_ars: Pre-resolved `costo_ars_actual` (costo SI in pesos). None: resolved here.
+        contexto: The batch's memo of constants, groups and commissions (none: read here).
     """
     if not pricing or not pricing.participa_rebate or not pricing.precio_lista_ml:
         return None
@@ -452,11 +497,13 @@ def calcular_markup_rebate(
         porcentaje_rebate_val = float(pricing.porcentaje_rebate if pricing.porcentaje_rebate is not None else 3.8)
         precio_rebate = float(pricing.precio_lista_ml) / (1 - porcentaje_rebate_val / 100)
 
-        grupo_id_rebate = obtener_grupo_subcategoria(db, producto.subcategoria_id)
-        comision_base_rebate = obtener_comision_base(db, 4, grupo_id_rebate)
+        grupo_id_rebate, comision_base_rebate = _grupo_y_comision(db, producto.subcategoria_id, 4, contexto)
+        constantes = contexto.constantes if contexto is not None else None
 
         if comision_base_rebate and precio_rebate > 0:
-            comisiones_rebate = calcular_comision_ml_total(precio_rebate, comision_base_rebate, producto.iva, db=db)
+            comisiones_rebate = calcular_comision_ml_total(
+                precio_rebate, comision_base_rebate, producto.iva, db=db, constantes=constantes
+            )
             _envio = costo_envio if costo_envio is not None else float(producto.envio or 0)
             limpio_rebate = calcular_limpio(
                 precio_rebate,
@@ -464,6 +511,7 @@ def calcular_markup_rebate(
                 _envio,
                 comisiones_rebate["comision_total"],
                 db=db,
+                constantes=constantes,
                 grupo_id=grupo_id_rebate,
             )
             markup_rebate_val = calcular_markup(limpio_rebate, costo_rebate) * 100
@@ -481,6 +529,7 @@ def calcular_markup_oferta(
     *,
     costo_envio: Optional[float] = None,
     costo_ars: Optional[float] = NO_RESUELTO,
+    contexto: Optional[ContextoPricing] = None,
 ) -> Optional[float]:
     """Calcula el markup de oferta vigente para un producto.
 
@@ -488,6 +537,7 @@ def calcular_markup_oferta(
         costo_envio: Pre-resolved shipping cost (with IVA). When provided, used
                      instead of calling resolver_costo_envio again.
         costo_ars: Pre-resolved `costo_ars_actual` (costo SI in pesos). None: resolved here.
+        contexto: The batch's memo of constants, groups and commissions (none: read here).
     """
     costo_oferta = costo_ars if costo_ars is not NO_RESUELTO else costo_ars_actual(db, producto.item_id, tipo_cambio)
     if not costo_oferta:
@@ -527,12 +577,14 @@ def calcular_markup_oferta(
             mejor_oferta_pvp = float(mejor_oferta.pvp_seller) if mejor_oferta.pvp_seller else None
 
             if mejor_oferta_pvp and mejor_oferta_pvp > 0:
-                grupo_id_oferta = obtener_grupo_subcategoria(db, producto.subcategoria_id)
-                comision_base_oferta = obtener_comision_base(db, mejor_pub.pricelist_id, grupo_id_oferta)
+                grupo_id_oferta, comision_base_oferta = _grupo_y_comision(
+                    db, producto.subcategoria_id, mejor_pub.pricelist_id, contexto
+                )
+                constantes = contexto.constantes if contexto is not None else None
 
                 if comision_base_oferta:
                     comisiones_oferta = calcular_comision_ml_total(
-                        mejor_oferta_pvp, comision_base_oferta, producto.iva, db=db
+                        mejor_oferta_pvp, comision_base_oferta, producto.iva, db=db, constantes=constantes
                     )
                     _envio_oferta = costo_envio if costo_envio is not None else float(producto.envio or 0)
                     limpio_oferta = calcular_limpio(
@@ -541,6 +593,7 @@ def calcular_markup_oferta(
                         _envio_oferta,
                         comisiones_oferta["comision_total"],
                         db=db,
+                        constantes=constantes,
                         grupo_id=grupo_id_oferta,
                     )
                     markup_oferta_val = calcular_markup(limpio_oferta, costo_oferta) * 100
@@ -560,8 +613,11 @@ def precio_por_markup_goalseek(
     costo_envio: float,
     db: Optional[Session] = None,
     grupo_id: Optional[int] = None,
+    constantes: Optional[Dict] = None,
 ) -> float:
     """Goal seek: dado un markup objetivo, encuentra el precio necesario
+
+    `constantes`: the pricing constants already read (none: each iteration reads them through `db`).
 
     Funciona con markups positivos y negativos.
 
@@ -588,8 +644,10 @@ def precio_por_markup_goalseek(
     precio = (precio_min + precio_max) / 2
 
     for iteracion in range(50):
-        comisiones = calcular_comision_ml_total(precio, comision_ml, iva, varios, db=db)
-        limpio = calcular_limpio(precio, iva, costo_envio, comisiones["comision_total"], db=db, grupo_id=grupo_id)
+        comisiones = calcular_comision_ml_total(precio, comision_ml, iva, varios, db=db, constantes=constantes)
+        limpio = calcular_limpio(
+            precio, iva, costo_envio, comisiones["comision_total"], db=db, constantes=constantes, grupo_id=grupo_id
+        )
         markup_actual = calcular_markup(limpio, costo)
 
         diferencia = markup_objetivo_decimal - markup_actual
@@ -622,11 +680,13 @@ def calcular_precio_producto(
     tipo_cambio: Optional[float] = None,
     adicional_markup: float = 4.0,
     grupo_id: Optional[int] = None,
+    contexto: Optional[ContextoPricing] = None,
 ) -> Dict:
     """Calcula precio usando comisiones de la base de datos
 
     Args:
         grupo_id: Si se provee, se usa directamente. Sino se obtiene de subcategoria_id.
+        contexto: The batch's memo of constants, groups and commissions (none: read here, once per call).
     """
 
     if costo is None:  # an unknown cost (interfaz §7): no price is computed from it
@@ -634,18 +694,26 @@ def calcular_precio_producto(
     costo_ars = convertir_a_pesos(costo, moneda_costo, tipo_cambio)
 
     # Obtener constantes de pricing de la BD
-    constantes = obtener_constantes_pricing(db)
+    constantes = contexto.constantes if contexto is not None else obtener_constantes_pricing(db)
     varios = constantes["varios"]
 
     # Obtener grupo: primero intentar con grupo_id directo, sino desde subcategoria
     if grupo_id is None:
         if subcategoria_id is not None:
-            grupo_id = obtener_grupo_subcategoria(db, subcategoria_id)
+            grupo_id = (
+                contexto.grupo(subcategoria_id)
+                if contexto is not None
+                else obtener_grupo_subcategoria(db, subcategoria_id)
+            )
         else:
             grupo_id = GRUPO_DEFAULT  # Usar grupo 1 por defecto
 
     # Obtener comisión base
-    comision_base = obtener_comision_base(db, pricelist_id, grupo_id)
+    comision_base = (
+        contexto.comision(pricelist_id, grupo_id)
+        if contexto is not None
+        else obtener_comision_base(db, pricelist_id, grupo_id)
+    )
     if comision_base is None:
         return {
             "error": f"No hay comisión configurada para lista {pricelist_id} y grupo {grupo_id}",
@@ -664,10 +732,13 @@ def calcular_precio_producto(
         costo_envio=envio,
         db=db,
         grupo_id=grupo_id,
+        constantes=constantes,
     )
 
-    comisiones = calcular_comision_ml_total(precio, comision_base, iva, db=db)
-    limpio = calcular_limpio(precio, iva, envio, comisiones["comision_total"], db=db, grupo_id=grupo_id)
+    comisiones = calcular_comision_ml_total(precio, comision_base, iva, db=db, constantes=constantes)
+    limpio = calcular_limpio(
+        precio, iva, envio, comisiones["comision_total"], db=db, constantes=constantes, grupo_id=grupo_id
+    )
     markup_real = calcular_markup(limpio, costo_ars)
 
     return {

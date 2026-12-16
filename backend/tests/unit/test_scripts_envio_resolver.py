@@ -10,8 +10,7 @@ imports). Source-inspection is the established pattern for this type of module
 (see test_produtos_listing_envio.py for precedent).
 
 Assertions:
-  1. resolver_costos_envio_batch is imported in each script.
-  2. envio_real_by_item is used in each script.
+  1. recalcular_markups_pricing delegates to the shared backfill / recompute, which uses the batch resolver.
 """
 
 from __future__ import annotations
@@ -28,21 +27,15 @@ def _load_script_source(dotted_name: str) -> str:
     return inspect.getsource(mod)
 
 
-class TestRecalcularMarkupsPricingScriptUsesResolver:
-    """recalcular_markups_pricing.py must use the batch resolver."""
+def test_recalcular_markups_pricing_delegates_to_the_shared_recompute():
+    """The script no longer computes markups itself: it runs the shared backfill, whose recompute
+    (`recalcular_markups_guardados`) resolves shipping with `resolver_costos_envio_batch`."""
+    import app.scripts.recalcular_markups_pricing as mod
+    import app.services.recalcular_markups_service as rms
+    from app.services.markups_backfill import backfill
 
-    def test_imports_resolver_costos_envio_batch(self):
-        import app.scripts.recalcular_markups_pricing as mod
-
-        assert hasattr(mod, "resolver_costos_envio_batch"), (
-            "resolver_costos_envio_batch must be imported in recalcular_markups_pricing"
-        )
-
-    def test_envio_real_by_item_in_source(self):
-        src = _load_script_source("app.scripts.recalcular_markups_pricing")
-        assert "envio_real_by_item" in src, (
-            "envio_real_by_item not found in recalcular_markups_pricing — batch resolver not used"
-        )
+    assert mod.backfill is backfill
+    assert "resolver_costos_envio_batch" in inspect.getsource(rms.recalcular_markups_guardados)
 
 
 def test_no_script_rewrites_stored_rebate_offer_markups_over_list_cost():

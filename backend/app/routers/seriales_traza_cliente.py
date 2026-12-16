@@ -15,7 +15,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, require_algun_permiso
 from app.models.usuario import Usuario
 from app.routers.seriales_shared import (
     ClienteInfo,
@@ -32,6 +32,9 @@ from app.routers.seriales_shared import (
 )
 
 logger = logging.getLogger(__name__)
+
+# The screen's permission, asked by the backend too (security, same class as #2742): Traza (App.jsx `/traza`).
+PERMISOS_TRAZA = ["traza.ver"]
 
 router = APIRouter()
 
@@ -660,7 +663,11 @@ def _build_transacciones_cliente(
 # =============================================================================
 
 
-@router.get("/traza/cliente/{cust_id}", response_model=TrazaClienteResponse)
+@router.get(
+    "/traza/cliente/{cust_id}",
+    response_model=TrazaClienteResponse,
+    dependencies=[Depends(require_algun_permiso(PERMISOS_TRAZA))],
+)
 def traza_cliente(
     cust_id: int,
     page: int = 1,
@@ -700,7 +707,11 @@ def traza_cliente(
     )
 
 
-@router.get("/traza/cliente-dni/{taxnumber}", response_model=TrazaClienteResponse)
+@router.get(
+    "/traza/cliente-dni/{taxnumber}",
+    response_model=TrazaClienteResponse,
+    dependencies=[Depends(require_algun_permiso(PERMISOS_TRAZA))],
+)
 def traza_cliente_dni(
     taxnumber: str,
     page: int = 1,
@@ -749,7 +760,11 @@ def traza_cliente_dni(
     )
 
 
-@router.get("/traza/cliente-ml/{nickname}", response_model=TrazaClienteResponse)
+@router.get(
+    "/traza/cliente-ml/{nickname}",
+    response_model=TrazaClienteResponse,
+    dependencies=[Depends(require_algun_permiso(PERMISOS_TRAZA))],
+)
 def traza_cliente_ml(
     nickname: str,
     page: int = 1,

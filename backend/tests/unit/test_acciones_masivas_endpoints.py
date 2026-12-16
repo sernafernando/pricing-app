@@ -91,11 +91,11 @@ def test_aplicar_markup_masivo_happy_path_guarda_markup_en_porcentaje():
         ),
         patch("app.services.pricing_calculator.calcular_limpio", return_value=10500.0),
         patch("app.services.pricing_calculator.calcular_markup", return_value=0.05),
-        patch("app.api.endpoints.pricing.calcular_markup_rebate", return_value=None),
-        patch("app.api.endpoints.pricing.calcular_markup_oferta", return_value=None),
+        patch("app.api.endpoints.pricing.limpio_y_markup", return_value=(10500.0, 5.0)) as formula,
         patch("app.api.endpoints.pricing.obtener_tipo_cambio_actual", return_value=None),
         patch("app.services.auditoria_service.registrar_auditoria") as audit,
-        patch("app.api.endpoints.pricing.recalcular_precios_web") as web,
+        # The one shared recompute stores every markup and the web price (mocked: this DB is a MagicMock)
+        patch("app.api.endpoints.pricing.recalcular_tras_cambio_de_precio") as web,
     ):
         result = aplicar_markup_masivo(request, db, user)
 
@@ -105,7 +105,7 @@ def test_aplicar_markup_masivo_happy_path_guarda_markup_en_porcentaje():
     assert result["errores"] == 0
     assert result["resultados"][0]["precio_antes"] == 0.0
     assert result["resultados"][0]["markup_real"] == 5.0
-    assert pricing.markup_calculado == 5.0
+    assert formula.call_args.args[2] == 15000  # the markup of the price actually stored (rounded)
     assert pricing.precio_lista_ml == 15000
     db.commit.assert_called()
     added_types = [type(call.args[0]) for call in db.add.call_args_list]
@@ -163,7 +163,8 @@ def test_si_falla_despues_del_helper_no_queda_auditoria_commiteada():
         ),
         patch("app.services.pricing_calculator.calcular_limpio", return_value=10500.0),
         patch("app.services.pricing_calculator.calcular_markup", return_value=0.05),
-        patch("app.api.endpoints.pricing.calcular_markup_rebate", side_effect=RuntimeError("boom")),
+        patch("app.api.endpoints.pricing.limpio_y_markup", return_value=(10500.0, 5.0)),
+        patch("app.api.endpoints.pricing.recalcular_tras_cambio_de_precio", side_effect=RuntimeError("boom")),
         patch("app.api.endpoints.pricing.obtener_tipo_cambio_actual", return_value=None),
         patch("app.services.auditoria_service.registrar_auditoria") as audit,
     ):

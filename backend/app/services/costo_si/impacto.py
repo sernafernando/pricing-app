@@ -339,7 +339,7 @@ def markups(db: Session, sim: Simulacion, filas: List[dict], items: Iterable[int
     flush = db.flush
     db.flush = lambda *args, **kwargs: None  # the read-only transaction would refuse it anyway
     try:
-        omitidos = recalcular_markups_guardados(db, sorted(ids))
+        omitidos = recalcular_markups_guardados(db, sorted(ids), aislar=False)  # no savepoint: nothing flushes
     finally:
         db.flush = flush
     out = []
