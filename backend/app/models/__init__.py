@@ -351,6 +351,9 @@ from app.models.mail_mensaje import MailAdjunto, MailMensaje, MailSyncEstado
 from app.models.mail_envio import MailBorrador, MailEnvio
 from app.models.mail_borrado import MailBorrado
 
+# Each seller's GBP web-service user (gbp-ws-vendedores); registered for the same reason.
+from app.models.gbp_ws_vendedor import GbpWsVendedor
+
 # Per-variant TN links, baseline and push log (tn-vinculaciones T1); registered for the same reason.
 from app.models.tn_vinculaciones import TnPushLog, TnSyncCampo, TnVinculoVariante
 
@@ -697,6 +700,7 @@ __all__ = [
     "CrmEtapa",
     "CrmOportunidad",
     "CrmOportunidadHistorial",
+    "GbpWsVendedor",
     "MailBuzon",
     "MailBuzonAsignacion",
     "MailAdjunto",

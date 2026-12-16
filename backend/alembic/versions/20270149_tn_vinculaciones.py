@@ -1,7 +1,7 @@
 """tn vinculaciones: per-variant TN links, per-field baseline, push log, and their permissions
 
 Revision ID: 20270149_tn_vinculaciones
-Revises: 20270145_mail_borrados
+Revises: 20270147_gbp_ws_vendedores
 Create Date: 2026-12-16
 
 tn-vinculaciones S8. Three NEW, empty tables; no existing data changes:
@@ -22,7 +22,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "20270149_tn_vinculaciones"
-down_revision: Union[str, None] = "20270145_mail_borrados"
+down_revision: Union[str, None] = "20270147_gbp_ws_vendedores"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

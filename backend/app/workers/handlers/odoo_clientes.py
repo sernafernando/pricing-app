@@ -5,11 +5,12 @@ First phase, GBP (S11): a create whose GBP outcome is unknown leaves its documen
 `clientes_altas_en_curso` (so is an `en_curso` claim older than `CLAIM_VENCIDO`: its request died). Each due claim is
 taken for this run by a conditional bump of `proximo_intento_el` (committed), then checked by a LIVE GBP read of the
 document (`services/clientes_alta._reconciliar_gbp`) with no transaction open, then settled in a short transaction:
-- exactly one match Pricing does not hold: the customer is saved as the create would have (`agregar_cliente`, origin
+- exactly one match Pricing does not hold, with the claimed seller (`clientes_alta.confirmable`, gbp-ws-vendedores
+  S8): the customer is saved as the create would have (`agregar_cliente`, origin
   `alta`, its creator), the claim deleted in the same commit, and its Odoo partner made by the phase below;
 - no match `PLAZO_AUSENCIA` after the claim: GBP did not create it; the claim is deleted and the document is free;
 - no match yet, or the read failed: retried with the Odoo backoff (only the error type is kept);
-- several matches, or one Pricing already holds: kept `incierto` and no longer retried; the
+- several matches, one Pricing already holds, or one with another seller: kept `incierto` and no longer retried; the
   `usuarios.gestionar_odoo` holders get ONE bell notice (cust_ids and document type only) to check it by hand.
 
 Second phase, Odoo:
@@ -148,7 +149,7 @@ def _tomar_alta(documento: str, ahora: datetime) -> Optional[datetime]:
         return db.query(AltaClienteEnCurso.creado_el).filter(AltaClienteEnCurso.documento == documento).scalar()
 
 
-def _leer_gbp(documento: str, creado_el: datetime) -> set[int] | Exception:
+def _leer_gbp(documento: str, creado_el: datetime) -> dict[int, Optional[int]] | Exception:
     """The live GBP read, with no transaction open; the exception when it failed."""
     try:
         return asyncio.run(servicio_alta._reconciliar_gbp(documento, creado_el))
@@ -163,7 +164,7 @@ def _reintentar(reclamo: AltaClienteEnCurso, ahora: datetime, error: Optional[st
     return PENDIENTE
 
 
-def _aplicar_alta(documento: str, encontrados: set[int] | Exception, ahora: datetime) -> Optional[str]:
+def _aplicar_alta(documento: str, encontrados: dict[int, Optional[int]] | Exception, ahora: datetime) -> Optional[str]:
     """Settle a claim from its GBP read, in one short transaction (module docstring); None when it was settled
     meanwhile."""
     with get_background_db() as db:
@@ -172,9 +173,8 @@ def _aplicar_alta(documento: str, encontrados: set[int] | Exception, ahora: date
             return None
         if isinstance(encontrados, Exception):
             return _reintentar(reclamo, ahora, _descripcion_error(encontrados))
-        nuevos = servicio_alta.nuevos_en_pricing(db, encontrados)
-        if len(encontrados) == 1 and nuevos:
-            cust_id = nuevos.pop()
+        cust_id = servicio_alta.confirmable(db, encontrados, (reclamo.datos or {}).get("sm_id"))
+        if cust_id is not None:
             alta = servicio_alta.AltaValida(**reclamo.datos)
             servicio_alta.agregar_cliente(db, alta, cust_id, reclamo.creado_por_usuario_id, ahora)
             partner.notificar(db)
