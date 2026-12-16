@@ -32,7 +32,8 @@ const formatearFechaGMT3 = (fechaString) => new Date(`${fechaString}Z`).toLocale
 });
 
 const formatearValores = (valores) => {
-  if (!valores) return '-';
+  // Empty after the server hid a cost the user may not see: a dash, never a blank cell.
+  if (!valores || Object.keys(valores).length === 0) return '-';
   return Object.entries(valores).map(([key, value]) => (
     <div key={key}>
       <strong>{key}:</strong> {typeof value === 'number' ? value.toFixed(2) : String(value)}
