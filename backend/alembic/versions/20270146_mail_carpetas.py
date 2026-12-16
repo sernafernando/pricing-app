@@ -29,11 +29,13 @@ def upgrade() -> None:
     )
     op.add_column("mail_mensajes", sa.Column("huella", sa.String(64), nullable=True))
     op.add_column("mail_mensajes", sa.Column("movido_desde", sa.JSON(), nullable=True))
+    op.add_column("mail_mensajes", sa.Column("movido_at", sa.DateTime(timezone=True), nullable=True))
     op.create_index("ix_mail_mensajes_buzon_huella", "mail_mensajes", ["buzon_id", "carpeta", "huella"])
 
 
 def downgrade() -> None:
     op.drop_index("ix_mail_mensajes_buzon_huella", table_name="mail_mensajes")
+    op.drop_column("mail_mensajes", "movido_at")
     op.drop_column("mail_mensajes", "movido_desde")
     op.drop_column("mail_mensajes", "huella")
     op.drop_column("mail_sync_estado", "en_servidor")

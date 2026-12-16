@@ -111,7 +111,8 @@ class ServidorFalso:
         self.lista = carpetas
         self.validez = uidvalidity
         self.uidplus = uidplus
-        self.falla: set[int] = set()
+        self.falla: set[int] = set()  # the server answers NO: nothing moved
+        self.caida: set[int] = set()  # the connection drops: nobody knows whether it moved
         self.movidos: list[tuple[str, list[int], str]] = []
         self.borrados: list[tuple[str, list[int]]] = []
         self.login = None
@@ -126,7 +127,9 @@ class ServidorFalso:
         if uidvalidity != self.validez_destino.get(carpeta, self.validez):  # what the read-write SELECT answers
             raise acciones.CarpetaRenumerada()
         if self.falla & set(uids):
-            raise OSError("NO [SERVERBUG] move failed")
+            raise acciones.sync.Rechazado("MOVE NO [SERVERBUG] move failed")
+        if self.caida & set(uids):
+            raise OSError("connection reset by peer")
         self.movidos.append((carpeta, list(uids), destino))
         if not self.copyuid:
             return None
@@ -209,6 +212,12 @@ def _sincronizar_inbox(db, inbox: dict) -> None:
             pass
 
     acciones.sync.sincronizar(lambda: nullcontext(db), conectar=lambda *a: Imap())
+
+
+def _sesion(db):
+    from contextlib import nullcontext
+
+    return nullcontext(db)
 
 
 def _post(client, auth_headers, accion, cuerpo):
@@ -558,6 +567,82 @@ class TestMover:
         db.expire_all()
         fila = db.query(MailMensaje).one()
         assert (fila.id, fila.carpeta, fila.uidvalidity, fila.uid, fila.leido) == (archivado.id, "INBOX", 7, 57, True)
+
+    def test_a_refused_move_never_reverts_a_row_taken_over_meanwhile(
+        self, client, db, auth_headers, escribir, buzon, servidor, avisos, monkeypatch
+    ):
+        """Verify #2732 (b): the revert is a compare-and-set on the waiting row this move owns."""
+        archivado = _mail(db, buzon, 4, carpeta="INBOX.Archive", uidvalidity=5)
+
+        def mover(carpeta, uids, destino, uidvalidity):
+            # Meanwhile the destination's sync took the row over (another request's move of the same mail, say).
+            db.query(MailMensaje).filter_by(id=archivado.id).update(
+                {MailMensaje.carpeta: "INBOX", MailMensaje.uidvalidity: 7, MailMensaje.uid: 57}
+            )
+            db.commit()
+            raise acciones.sync.Rechazado("MOVE NO")
+
+        monkeypatch.setattr(servidor, "mover", mover)
+        r = _post(client, auth_headers, "mover", {"ids": [archivado.id], "carpeta": "INBOX"})
+        assert r.json()["ok"] == []
+        db.expire_all()
+        fila = db.query(MailMensaje).one()
+        assert (fila.carpeta, fila.uidvalidity, fila.uid) == ("INBOX", 7, 57)  # never reset to UID 4 of Archive
+
+    def test_a_move_cut_by_the_connection_is_never_reverted_and_waits_for_the_sweep(
+        self, client, db, auth_headers, escribir, buzon, servidor, avisos
+    ):
+        """Verify #2732 (b): the server may have moved it; going back could point at a UID that no longer exists."""
+        uno = _mail(db, buzon, 1)
+        servidor.caida = {1}
+        r = _post(client, auth_headers, "mover", {"ids": [uno.id], "carpeta": "INBOX.Archive"})
+        assert r.json()["ok"] == [] and "próximo repaso" in r.json()["fallidos"][0]["error"]
+        fila = db.query(MailMensaje).one()
+        assert (fila.carpeta, fila.uidvalidity) == ("INBOX.Archive", UIDVALIDITY_MOVIENDO)
+        assert fila.movido_desde["uid"] == 1
+
+    def test_the_claim_is_refreshed_before_each_server_call_so_the_sweep_leaves_an_in_flight_move_alone(
+        self, client, db, auth_headers, escribir, buzon, servidor, avisos, monkeypatch
+    ):
+        """Verify #2732 (d): a slow request (a batch retried mail by mail) keeps its claim; the sweep only takes moves
+        whose request is over."""
+        from datetime import timedelta
+
+        from app.services.mail import sync
+
+        uno, dos = _mail(db, buzon, 1), _mail(db, buzon, 2)
+        servidor.falla = {1}  # the batch fails, then each mail is retried
+        intactas = []
+
+        class Origen:  # what the sweep asks the server: both UIDs are still in INBOX
+            def uidvalidity(self, carpeta):
+                return 7
+
+            def uids(self, carpeta, desde=1, hasta=None):
+                return [1, 2]
+
+            def buscar_message_id(self, carpeta, message_id):
+                return []
+
+        original = servidor.mover
+
+        def mover(carpeta, uids, destino, uidvalidity):
+            if uids == [1]:  # a slow retry: an hour goes by
+                hace_una_hora = datetime.now(UTC) - timedelta(hours=1)
+                db.query(MailMensaje).update({MailMensaje.movido_at: hace_una_hora})
+                db.commit()
+            if uids == [2]:  # its own claim was just refreshed: the sweep must leave it alone
+                sync._movimientos_trabados(lambda: _sesion(db), Origen(), buzon.id)
+                db.expire_all()
+                intactas.append(db.get(MailMensaje, dos.id).uidvalidity)
+            return original(carpeta, uids, destino, uidvalidity)
+
+        monkeypatch.setattr(servidor, "mover", mover)
+        r = _post(client, auth_headers, "mover", {"ids": [uno.id, dos.id], "carpeta": "INBOX.Archive"})
+        assert r.json()["ok"] == [dos.id]
+        assert intactas == [UIDVALIDITY_MOVIENDO]
+        db.expire_all()
+        assert (db.get(MailMensaje, dos.id).carpeta, db.get(MailMensaje, dos.id).uid) == ("INBOX.Archive", 100)
 
     def test_a_mail_the_server_does_not_move_goes_back_to_its_folder(
         self, client, db, auth_headers, escribir, buzon, servidor, avisos

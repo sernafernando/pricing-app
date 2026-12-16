@@ -3,16 +3,18 @@
 Every folder LIST answers is read (mail-todas-las-carpetas S1), INBOX first, then Sent, then the rest by name; a
 folder flagged \\Noselect has no mail. Each folder keeps its own UIDVALIDITY and progress in `mail_sync_estado`, with
 what LIST says of it (delimiter, flags, still on the server). The Sent folder holds sent mail; every other folder
-holds received mail, with its read state mirrored. The night backfill of a folder other than INBOX and Sent reads only
-the last `MAIL_BACKFILL_DIAS` days (S5).
+holds received mail, with its read state mirrored both ways, except the Trash (deleted mail needs none). The night
+backfill of a folder other than INBOX and Sent reads only the last `MAIL_BACKFILL_DIAS` days (S5). A mail moved in
+Pricing waits in its destination (`UIDVALIDITY_MOVIENDO`) until its new UID is known; `_movimientos_trabados` finishes
+what a request left (verify #2732).
 
 Newest first: a folder's first run reads its newest `LOTE_NUEVOS` messages; what is older is the night backfill's
 (`backfill_hasta_uid`, `backfill`). Every later run reads the UIDs above the newest one stored (`ultimo_uid`), oldest
 of them first and at most `LOTE_NUEVOS`, so a burst bigger than one batch is read over the next runs and nothing in
-between is skipped. Nothing is moved or deleted on the server; the only write is the read state (owner 15/12, both
-ways): each pass first flags \\Seen the INBOX mail opened in Pricing (`leido_pendiente`; a failed write stays pending and
-is retried next pass), then mirrors the server's \\Seen on the newest `LOTE_LEIDOS` INBOX mail, leaving alone the mail
-still pending, so a mail opened during the pass is never marked unread again.
+between is skipped. The sync moves and deletes nothing on the server (the bulk actions do, `acciones`); its only write is
+the read state (owner 15/12, both ways): each pass first flags \\Seen the mail opened in Pricing (`leido_pendiente`; a
+failed write stays pending and is retried next pass), then mirrors the server's \\Seen on the newest `LOTE_LEIDOS` mail
+of the folder, leaving alone the mail still pending, so a mail opened during the pass is never marked unread again.
 
 The send stores its own copy of a sent mail (`envio.guardar_en_enviados`) through `guardar`, which takes a per-folder
 lock: whichever of the send and the sync stores the message second finds it by UID or Message-ID. A pass that stores
@@ -34,7 +36,7 @@ from contextlib import AbstractContextManager
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, Callable, Iterable, Iterator, Optional, Protocol
 
-from imap_tools import AND, MailBox, MailMessage, MailMessageFlags
+from imap_tools import AND, H, MailBox, MailMessage, MailMessageFlags
 from sqlalchemy import func, select, text, update
 from sqlalchemy.orm import Session
 
@@ -84,6 +86,8 @@ class ConexionImap(Protocol):
     def listar(self) -> list[tuple[str, str, list[str]]]: ...  # LIST: (name, delimiter, flags) per folder
 
     def primer_uid_desde(self, carpeta: str, dia: date) -> Optional[int]: ...  # oldest UID with mail since `dia`
+
+    def buscar_message_id(self, carpeta: str, message_id: str) -> list[int]: ...  # UID SEARCH HEADER Message-ID
 
     def vistos(self, carpeta: str, uids: list[int]) -> dict[int, bool]: ...
 
@@ -144,10 +148,14 @@ def nombre_imap(nombre: str) -> str:
     return '"' + _utf7_imap(nombre).replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
+class Rechazado(RuntimeError):
+    """The server answered NO or BAD: it did not do the command (unlike a dropped connection, which may have)."""
+
+
 def _ok(respuesta: tuple, comando: str) -> None:
     estado = respuesta[0]
     if estado != "OK":
-        raise RuntimeError(f"{comando} {estado}")
+        raise Rechazado(f"{comando} {estado}")
 
 
 _UID = re.compile(rb"UID (\d+)")
@@ -270,6 +278,11 @@ class _ImapTools:
 
     def listar(self) -> list[tuple[str, str, list[str]]]:
         return [(c.name, c.delim, list(c.flags)) for c in self._mb.folder.list()]
+
+    def buscar_message_id(self, carpeta: str, message_id: str) -> list[int]:
+        """UID SEARCH HEADER Message-ID: where a moved mail landed, when the regular pass cannot reach it."""
+        self._abrir(carpeta)
+        return sorted(int(x) for x in self._mb.uids(AND(header=H("Message-ID", message_id))))
 
     def primer_uid_desde(self, carpeta: str, dia: date) -> Optional[int]:
         """UID SEARCH SINCE: the oldest UID of the mail the server received from `dia` on."""
@@ -426,6 +439,27 @@ def _estado(db: Session, buzon_id: int, carpeta: str) -> MailSyncEstado:
     return estado
 
 
+PAPELERAS = (
+    "INBOX.Trash",
+    "Trash",
+    "INBOX.Papelera",
+    "Papelera",
+    "INBOX.Deleted Items",
+    "Deleted Items",
+    "INBOX.Deleted Messages",
+    "Deleted Messages",
+)
+
+
+def papelera(carpetas: list[tuple[str, list[str]]]) -> Optional[str]:
+    """The Trash: the folder flagged special-use \\Trash, else a usual name."""
+    for nombre, flags in carpetas:
+        if any(f.lower() == "\\trash" for f in flags):
+            return nombre
+    nombres = {nombre for nombre, _ in carpetas}
+    return next((n for n in PAPELERAS if n in nombres), None)
+
+
 def bloquear_carpeta(db: Session, buzon_id: int, carpeta: str) -> None:
     """Until the transaction ends, only this session stores into the folder (Postgres; a no-op elsewhere)."""
     if db.get_bind().dialect.name == "postgresql":
@@ -435,6 +469,12 @@ def bloquear_carpeta(db: Session, buzon_id: int, carpeta: str) -> None:
         )
 
 
+def bloquear_carpetas(db: Session, buzon_id: int, *carpetas: str) -> None:
+    """The locks of several folders, always in the same order (by name), so two sessions never wait on each other."""
+    for carpeta in sorted(set(carpetas)):
+        bloquear_carpeta(db, buzon_id, carpeta)
+
+
 def guardar(db: Session, filas: list[MailMensaje]) -> int:
     """Store the messages not stored yet (same UID, or same Message-ID in that folder), all of one folder and
     UIDVALIDITY. Returns how many. A message without Message-ID can only be told apart by its UID: after a UIDVALIDITY
@@ -442,12 +482,11 @@ def guardar(db: Session, filas: list[MailMensaje]) -> int:
     if not filas:
         return 0
     base = filas[0]
-    bloquear_carpeta(db, base.buzon_id, base.carpeta)
     # Sent mail: a copy the send kept under CARPETA_SIN_SERVIDOR (no Sent folder known then) is taken over too.
     carpetas = [base.carpeta]
     if not base.entrante and base.carpeta != CARPETA_SIN_SERVIDOR:
-        bloquear_carpeta(db, base.buzon_id, CARPETA_SIN_SERVIDOR)
         carpetas.append(CARPETA_SIN_SERVIDOR)
+    bloquear_carpetas(db, base.buzon_id, *carpetas)
     mismos = db.query(MailMensaje).filter(MailMensaje.buzon_id == base.buzon_id, MailMensaje.carpeta == base.carpeta)
     vistos_uid = {
         u
@@ -495,7 +534,12 @@ def guardar(db: Session, filas: list[MailMensaje]) -> int:
             continue
         if not fila.message_id and fila.huella in esperando:
             db.query(MailMensaje).filter(MailMensaje.id == esperando.pop(fila.huella)).update(
-                {MailMensaje.uidvalidity: fila.uidvalidity, MailMensaje.uid: fila.uid, MailMensaje.movido_desde: None}
+                {
+                    MailMensaje.uidvalidity: fila.uidvalidity,
+                    MailMensaje.uid: fila.uid,
+                    MailMensaje.movido_desde: None,
+                    MailMensaje.movido_at: None,
+                }
             )
             continue
         if fila.message_id and fila.message_id in vistos_id:
@@ -509,6 +553,7 @@ def guardar(db: Session, filas: list[MailMensaje]) -> int:
                         MailMensaje.uidvalidity: fila.uidvalidity,
                         MailMensaje.uid: fila.uid,
                         MailMensaje.movido_desde: None,
+                        MailMensaje.movido_at: None,
                     }
                 )
                 vistos_id[fila.message_id] = (fila_id, fila.uidvalidity, fila.carpeta)
@@ -685,11 +730,13 @@ def _leidos(session_factory: SessionFactory, conexion: ConexionImap, buzon_id: i
     cambiados = 0
     with session_factory() as db:
         # Unread mail left under an older UIDVALIDITY cannot be asked about any more: it stops counting as unread.
+        # Never a row with no server UID yet (a moved one waiting here, a send's copy): verify #2732 (c).
         cambiados += db.execute(
             update(MailMensaje)
             .where(
                 MailMensaje.buzon_id == buzon_id,
                 MailMensaje.carpeta == carpeta,
+                MailMensaje.uidvalidity > 0,
                 MailMensaje.uidvalidity != uidvalidity,
                 MailMensaje.leido.is_(False),
                 MailMensaje.leido_pendiente.is_(False),
@@ -780,73 +827,153 @@ def fusionar(db: Session, fila: MailMensaje, otra: MailMensaje) -> None:
     db.delete(fila)
 
 
-def _movimientos_trabados(session_factory: SessionFactory, conexion: ConexionImap, buzon_id: int) -> int:
-    """Mail waiting in a destination (`UIDVALIDITY_MOVIENDO`) for longer than `ESPERA_MOVIMIENTO`, whose request died
-    before the server moved it: still in its old folder (same UIDVALIDITY, UID SEARCH) it goes back there. Gone from
-    there, the server moved it and the destination's sync takes it over; if none did in `ESPERA_MOVIDO`, the row goes
-    and the sync stores the server's copy (never stuck, never twice). Returns how many changed."""
-    ahora = datetime.now(UTC)
-    limite = ahora - ESPERA_MOVIMIENTO
+def _tomar(db: Session, fila_id: int, reclamo: datetime) -> Optional[MailMensaje]:
+    """The waiting row, only if no request refreshed its claim since the sweep read it (compare-and-set)."""
+    return (
+        db.query(MailMensaje)
+        .filter(
+            MailMensaje.id == fila_id,
+            MailMensaje.uidvalidity == UIDVALIDITY_MOVIENDO,
+            MailMensaje.movido_at == reclamo,
+        )
+        .with_for_update()
+        .one_or_none()
+    )
+
+
+def _volver(session_factory: SessionFactory, buzon_id: int, fila_id: int, reclamo: datetime) -> bool:
+    """A move the server never did: the row goes back to its old folder and UID (still there), received again if it
+    was. If that folder's sync stored the mail again meanwhile, the two rows become one."""
     with session_factory() as db:
-        esperando = [
-            (i, d)
-            for i, d in db.query(MailMensaje.id, MailMensaje.movido_desde).filter(
-                MailMensaje.buzon_id == buzon_id, MailMensaje.uidvalidity == UIDVALIDITY_MOVIENDO
-            )
-            if d and datetime.fromisoformat(d["at"]) < limite
-        ]
-        db.commit()
-    vueltas = 0
-    for carpeta in sorted({d["carpeta"] for _, d in esperando}):
-        de_aca = [(i, d) for i, d in esperando if d["carpeta"] == carpeta]
-        try:
-            validez = conexion.uidvalidity(carpeta)
-            presentes = set(conexion.uids(carpeta)) if any(d["uidvalidity"] == validez for _, d in de_aca) else set()
-        except Exception as e:  # noqa: BLE001 - the old folder is gone or does not answer: nothing goes back there
-            logger.warning("mail.sync: buzón %s: movimientos trabados: %s", buzon_id, type(e).__name__)
-            validez, presentes = None, set()
-        volver = [(i, d) for i, d in de_aca if d["uidvalidity"] == validez and d["uid"] in presentes]
-        sin_dueno = [
-            i for i, d in de_aca if (i, d) not in volver and datetime.fromisoformat(d["at"]) < ahora - ESPERA_MOVIDO
-        ]
-        if sin_dueno:
-            with session_factory() as db:
-                filas = db.query(MailMensaje.id).filter(
-                    MailMensaje.id.in_(sin_dueno), MailMensaje.uidvalidity == UIDVALIDITY_MOVIENDO
-                )
-                ids = [i for (i,) in filas]
-                db.query(MailAdjunto).filter(MailAdjunto.mensaje_id.in_(ids)).delete(synchronize_session=False)
-                db.query(MailMensaje).filter(MailMensaje.id.in_(ids)).delete(synchronize_session=False)
-                db.commit()
-            vueltas += len(ids)
-        if not volver:
-            continue
-        with session_factory() as db:
-            bloquear_carpeta(db, buzon_id, carpeta)
-            for i, d in volver:
-                fila = db.get(MailMensaje, i)
-                if fila is None or fila.uidvalidity != UIDVALIDITY_MOVIENDO:
-                    continue  # taken over meanwhile
-                otra = (
-                    db.query(MailMensaje)
-                    .filter(
-                        MailMensaje.buzon_id == buzon_id,
-                        MailMensaje.carpeta == carpeta,
-                        MailMensaje.uidvalidity == d["uidvalidity"],
-                        MailMensaje.uid == d["uid"],
-                    )
-                    .first()
-                )
-                if otra is not None:  # the old folder's sync stored it again meanwhile
-                    fusionar(db, fila, otra)
-                else:
-                    fila.carpeta, fila.uidvalidity, fila.uid, fila.movido_desde = (
-                        carpeta, d["uidvalidity"], d["uid"], None,
-                    )  # fmt: skip
-                    fila.entrante = d.get("entrante", fila.entrante)  # received again if it was (GGA)
+        vista = db.get(MailMensaje, fila_id)
+        if vista is None or not vista.movido_desde:
             db.commit()
-        vueltas += len(volver)
-    return vueltas
+            return False
+        d, destino = vista.movido_desde, vista.carpeta
+        bloquear_carpetas(db, buzon_id, d["carpeta"], destino)
+        fila = _tomar(db, fila_id, reclamo)
+        if fila is None:
+            db.commit()
+            return False
+        otra = (
+            db.query(MailMensaje)
+            .filter(
+                MailMensaje.buzon_id == buzon_id,
+                MailMensaje.carpeta == d["carpeta"],
+                MailMensaje.uidvalidity == d["uidvalidity"],
+                MailMensaje.uid == d["uid"],
+            )
+            .first()
+        )
+        if otra is not None:
+            fusionar(db, fila, otra)
+        else:
+            fila.carpeta, fila.uidvalidity, fila.uid = d["carpeta"], d["uidvalidity"], d["uid"]
+            fila.entrante = d.get("entrante", fila.entrante)
+            fila.movido_desde, fila.movido_at = None, None
+        db.commit()
+    return True
+
+
+def _alcanzar(
+    session_factory: SessionFactory, conexion: ConexionImap, buzon_id: int, fila_id: int, reclamo: datetime
+) -> bool:
+    """A move the server did, whose mail the destination's regular pass cannot reach (below `ultimo_uid`): found by
+    its Message-ID (UID SEARCH) and fetched, so `guardar` takes the waiting row over; if another row already holds
+    it, the two become one. False when the destination does not have it (yet)."""
+    with session_factory() as db:
+        vista = db.get(MailMensaje, fila_id)
+        destino, message_id, entrante = vista.carpeta, vista.message_id, vista.entrante
+        db.commit()
+    if not message_id:
+        return False
+    uids = conexion.buscar_message_id(destino, message_id)
+    if not uids:
+        return False
+    validez = conexion.uidvalidity(destino)
+    with session_factory() as db:
+        guardados = {
+            u
+            for (u,) in db.query(MailMensaje.uid).filter(
+                MailMensaje.buzon_id == buzon_id,
+                MailMensaje.carpeta == destino,
+                MailMensaje.uidvalidity == validez,
+                MailMensaje.uid.in_(uids),
+            )
+        }
+        db.commit()
+    faltan = [u for u in uids if u not in guardados]
+    if faltan:
+        _leer(session_factory, conexion, buzon_id, destino, validez, faltan, entrante)  # takes the waiting row over
+    with session_factory() as db:
+        bloquear_carpetas(db, buzon_id, destino)
+        fila = _tomar(db, fila_id, reclamo)
+        if fila is not None:  # every copy was already stored under another row
+            otra = (
+                db.query(MailMensaje)
+                .filter(
+                    MailMensaje.buzon_id == buzon_id,
+                    MailMensaje.carpeta == destino,
+                    MailMensaje.uidvalidity == validez,
+                    MailMensaje.uid.in_(uids),
+                )
+                .first()
+            )
+            if otra is not None:
+                fusionar(db, fila, otra)
+        db.commit()
+    return True
+
+
+def _movimientos_trabados(session_factory: SessionFactory, conexion: ConexionImap, buzon_id: int) -> int:
+    """Mail waiting in a destination (`UIDVALIDITY_MOVIENDO`) whose request is over: its claim (`movido_at`, refreshed
+    before each server call) is older than `ESPERA_MOVIMIENTO`. Every step is a compare-and-set on that claim, so an
+    in-flight move is never touched (verify #2732 d).
+    - Its UID still in the old folder (same UIDVALIDITY): the server never moved it, it goes back.
+    - Gone from there: the server moved it; found in the destination by Message-ID it is fetched and taken over.
+    - Neither, after `ESPERA_MOVIDO`: the row goes and the destination's sync stores the server's copy.
+    A row is never reset to a UID the server no longer has. Returns how many changed."""
+    ahora = datetime.now(UTC)
+    with session_factory() as db:
+        esperando = (
+            db.query(MailMensaje.id, MailMensaje.movido_desde, MailMensaje.movido_at)
+            .filter(
+                MailMensaje.buzon_id == buzon_id,
+                MailMensaje.uidvalidity == UIDVALIDITY_MOVIENDO,
+                MailMensaje.movido_at.isnot(None),
+                MailMensaje.movido_at < ahora - ESPERA_MOVIMIENTO,
+            )
+            .all()
+        )
+        db.commit()
+    cambios = 0
+    for fila_id, d, reclamo in esperando:
+        try:
+            d = d or {}
+            en_origen = bool(d) and conexion.uidvalidity(d["carpeta"]) == d["uidvalidity"]
+            en_origen = en_origen and d["uid"] in conexion.uids(d["carpeta"], d["uid"], d["uid"])
+        except Exception as e:  # noqa: BLE001 - the old folder is gone or does not answer: nothing goes back there
+            logger.warning("mail.sync: buzón %s: movimiento trabado: %s", buzon_id, type(e).__name__)
+            en_origen = False
+        try:
+            if en_origen:
+                cambios += _volver(session_factory, buzon_id, fila_id, reclamo)
+                continue
+            if _alcanzar(session_factory, conexion, buzon_id, fila_id, reclamo):
+                cambios += 1
+                continue
+        except Exception as e:  # noqa: BLE001 - retried next pass
+            logger.warning("mail.sync: buzón %s: movimiento trabado: %s", buzon_id, type(e).__name__)
+            continue
+        if (reclamo if reclamo.tzinfo else reclamo.replace(tzinfo=UTC)) < ahora - ESPERA_MOVIDO:  # SQLite: naive
+            with session_factory() as db:
+                fila = _tomar(db, fila_id, reclamo)
+                if fila is not None:
+                    db.query(MailAdjunto).filter(MailAdjunto.mensaje_id == fila.id).delete(synchronize_session=False)
+                    db.delete(fila)
+                    cambios += 1
+                db.commit()
+    return cambios
 
 
 SIN_CORREO = {"\\noselect", "\\nonexistent"}  # LIST flags of a folder that holds no mail
@@ -854,9 +981,9 @@ SIN_CORREO = {"\\noselect", "\\nonexistent"}  # LIST flags of a folder that hold
 
 def _carpetas(
     session_factory: SessionFactory, conexion: ConexionImap, buzon_id: int, enviados: Optional[str]
-) -> list[str]:
-    """The folders to read, INBOX first, then Sent, then the rest by name. What LIST says of each one is kept on its
-    state row; a folder no longer listed stays with its mail, hidden (`en_servidor` false)."""
+) -> tuple[list[str], Optional[str]]:
+    """The folders to read, INBOX first, then Sent, then the rest by name, and the Trash. What LIST says of each one is
+    kept on its state row; a folder no longer listed stays with its mail, hidden (`en_servidor` false)."""
     lista = [(n, d, f) for n, d, f in conexion.listar() if not {x.lower() for x in f} & SIN_CORREO]
     with session_factory() as db:
         for nombre, delimitador, atributos in lista:
@@ -868,7 +995,8 @@ def _carpetas(
         ).update({MailSyncEstado.en_servidor: False}, synchronize_session=False)
         db.commit()
     primeras = [INBOX] + ([enviados] if enviados and enviados != INBOX else [])
-    return [c for c in primeras if c in listadas] + sorted(n for n in listadas if n not in primeras)
+    orden = [c for c in primeras if c in listadas] + sorted(n for n in listadas if n not in primeras)
+    return orden, papelera([(n, f) for n, _, f in lista])
 
 
 def _guardar_enviados(session_factory: SessionFactory, buzon_id: int, carpeta: str) -> None:
@@ -887,6 +1015,7 @@ def _una_carpeta(
     enviados: Optional[str],
     backfill: bool,
     detalle: dict,
+    tacho: Optional[str] = None,
 ) -> int:
     """One folder's pass: its new mail, its pending deletions, its read state and, at night, a batch of its history.
     Returns what changed in it (new mail and read states)."""
@@ -897,7 +1026,7 @@ def _una_carpeta(
         cambios += _borrados_pendientes(session_factory, conexion, buzon_id, carpeta)
     except Exception as e:  # noqa: BLE001 - settled on a later pass
         logger.warning("mail.sync: buzón %s: borrados pendientes: %s", buzon_id, type(e).__name__)
-    if entrante:  # what is sent is read: only received mail has a read state
+    if entrante and carpeta != tacho:  # sent mail is read; deleted mail needs no read state (verify #2732 c)
         try:
             leidos = _leidos(session_factory, conexion, buzon_id, carpeta)
         except Exception as e:  # noqa: BLE001 - the read state waits for the next pass
@@ -944,12 +1073,15 @@ def sincronizar(
                     enviados = conexion.carpeta_enviados()
                     if enviados:
                         _guardar_enviados(session_factory, buzon_id, enviados)
-                for carpeta in _carpetas(session_factory, conexion, buzon_id, enviados):
+                carpetas, tacho = _carpetas(session_factory, conexion, buzon_id, enviados)
+                for carpeta in carpetas:
                     if should_stop():
                         break
                     try:
                         historial = backfill and not should_stop()
-                        if _una_carpeta(session_factory, conexion, buzon_id, carpeta, enviados, historial, detalle):
+                        if _una_carpeta(
+                            session_factory, conexion, buzon_id, carpeta, enviados, historial, detalle, tacho
+                        ):
                             cambiados.add(buzon_id)
                     except Exception as e:  # noqa: BLE001 - one folder failing must not stop the mailbox's others
                         logger.warning("mail.sync: buzón %s carpeta %s: %s", buzon_id, carpeta, type(e).__name__)

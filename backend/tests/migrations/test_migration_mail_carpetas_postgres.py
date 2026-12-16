@@ -93,4 +93,4 @@ def test_upgrade_and_downgrade(engine) -> None:
     _step(engine, "downgrade")
     with engine.connect() as conn:
         assert not {"en_servidor", "delimitador", "atributos"} & _columnas(conn, "mail_sync_estado")
-        assert not {"huella", "movido_desde"} & _columnas(conn, "mail_mensajes")
+        assert not {"huella", "movido_desde", "movido_at"} & _columnas(conn, "mail_mensajes")

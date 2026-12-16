@@ -84,6 +84,7 @@ class MailMensaje(Base):
     # if the server never moved it, the sync sends it back.
     huella = Column(String(64), nullable=True)
     movido_desde = Column(JSON, nullable=True)
+    movido_at = Column(DateTime(timezone=True), nullable=True)  # the moving request's claim, refreshed per server call
     creado_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
 
     __table_args__ = (

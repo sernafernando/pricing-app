@@ -65,6 +65,10 @@ class ImapFalso:
         nombres = list(self.carpetas) + [n for n in self.atributos if n not in self.carpetas]
         return [(n, ".", self.atributos.get(n, [])) for n in nombres]
 
+    def buscar_message_id(self, carpeta: str, message_id: str) -> list[int]:
+        cabecera = f"Message-ID: {message_id}".encode()
+        return sorted(u for u, raw in self.carpetas[carpeta][1].items() if cabecera in raw)
+
     def primer_uid_desde(self, carpeta: str, dia) -> int | None:
         self.ventana = (carpeta, dia)
         uids = sorted(self.carpetas[carpeta][1])
@@ -697,13 +701,8 @@ class TestMovimientosTrabados:
         )  # moved towards Sent, waiting there
         db.add(m)
         db.flush()
-        m.movido_desde = {
-            "carpeta": "INBOX",
-            "uidvalidity": 7,
-            "uid": 1,
-            "entrante": True,
-            "at": (datetime.now(UTC) - timedelta(minutes=minutos)).isoformat(),
-        }
+        m.movido_desde = {"carpeta": "INBOX", "uidvalidity": 7, "uid": 1, "entrante": True}
+        m.movido_at = datetime.now(UTC) - timedelta(minutes=minutos)
         db.commit()
         return m.id
 
@@ -772,3 +771,58 @@ def test_a_folder_that_fails_does_not_stop_the_mailboxs_other_folders(db, buzon)
     assert sorted(m.carpeta for m in db.query(MailMensaje)) == ["INBOX", "INBOX.zz"]
     rota = db.query(MailSyncEstado).filter_by(buzon_id=buzon.id, carpeta="INBOX.Compartida").one()
     assert rota.ultimo_error
+
+
+class TestEsperandoEnElDestino:
+    """Verify #2732 (b), (c): a row waiting in its destination is never marked read meanwhile, and one the regular pass
+    cannot reach (below `ultimo_uid`) is fetched by its Message-ID."""
+
+    def _esperando(self, db, buzon, *, minutos=1, leido=False):
+        from datetime import timedelta
+
+        m = sync.mensaje(buzon.id, "INBOX", sync.UIDVALIDITY_MOVIENDO, -1, crudo(9, "Movido"), True)
+        m.leido = leido
+        m.movido_desde = {"carpeta": "INBOX.Archive", "uidvalidity": 5, "uid": 4, "entrante": True}
+        m.movido_at = datetime.now(UTC) - timedelta(minutes=minutos)
+        db.add(m)
+        db.add(MailSyncEstado(buzon_id=buzon.id, carpeta="INBOX", uidvalidity=7, ultimo_uid=10))
+        db.commit()
+        return m.id
+
+    def test_a_waiting_row_is_not_marked_read_across_passes_bigger_than_one_batch(self, db, buzon, monkeypatch):
+        monkeypatch.setattr(sync, "LOTE_NUEVOS", 1)
+        fila_id = self._esperando(db, buzon)
+        nuevos = {u: crudo(u, f"N{u}") for u in (11, 12, 13)}
+        falso = ImapFalso({"INBOX": (7, nuevos), "INBOX.Sent": (9, {}), "INBOX.Archive": (5, {4: crudo(9, "Movido")})})
+        for _ in range(3):
+            _correr(db, falso)
+        db.expire_all()
+        fila = db.get(MailMensaje, fila_id)
+        assert (fila.uidvalidity, fila.leido) == (sync.UIDVALIDITY_MOVIENDO, False)
+
+    def test_a_moved_mail_below_ultimo_uid_is_fetched_by_its_message_id(self, db, buzon):
+        fila_id = self._esperando(db, buzon, minutos=30, leido=True)
+        # Gone from Archive; in INBOX under UID 5, below the 10 already read: the regular pass never reads it.
+        falso = ImapFalso({"INBOX": (7, {5: crudo(9, "Movido")}), "INBOX.Sent": (9, {}), "INBOX.Archive": (5, {})})
+        _correr(db, falso)
+        db.expire_all()
+        fila = db.get(MailMensaje, fila_id)
+        assert (fila.carpeta, fila.uidvalidity, fila.uid, fila.leido, fila.movido_desde) == ("INBOX", 7, 5, True, None)
+        assert db.query(MailMensaje).count() == 1
+
+    def test_the_trash_read_state_is_not_mirrored_and_spam_s_is(self, db, buzon):
+        falso = ImapFalso(
+            {
+                "INBOX": (7, {}),
+                "INBOX.Sent": (9, {}),
+                "INBOX.Trash": (3, {1: crudo(1, "Tirado")}),
+                "INBOX.spam": (4, {2: crudo(2, "Oferta")}),
+            }
+        )
+        falso.atributos = {"INBOX.Trash": ["\\Trash"]}
+        _correr(db, falso)
+        falso.vistos_servidor = {("INBOX.Trash", 1), ("INBOX.spam", 2)}
+        _correr(db, falso)
+        db.expire_all()
+        leidos = {m.carpeta: m.leido for m in db.query(MailMensaje)}
+        assert leidos == {"INBOX.Trash": False, "INBOX.spam": True}
