@@ -113,8 +113,10 @@ def _filtrada(
         consulta = consulta.filter(MailMensaje.entrante.is_(False))
     if carpeta_servidor is not None:
         consulta = consulta.filter(MailMensaje.carpeta == carpeta_servidor)
-    if no_leidos:  # Mis pendientes and the inbox's "Sin leer": received mail not read yet
-        consulta = consulta.filter(MailMensaje.carpeta == "INBOX", MailMensaje.leido.is_(False))
+    if no_leidos:  # Mis pendientes and the inbox's "Sin leer": received mail not read yet, of INBOX or the open folder
+        consulta = consulta.filter(MailMensaje.entrante.is_(True), MailMensaje.leido.is_(False))
+        if carpeta_servidor is None:
+            consulta = consulta.filter(MailMensaje.carpeta == "INBOX")
     if vinculo == "sin_vincular":
         consulta = consulta.filter(MailMensaje.cliente_cust_id.is_(None), MailMensaje.proveedor_id.is_(None))
     if cliente_cust_id is not None:

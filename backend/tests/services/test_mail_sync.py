@@ -686,17 +686,22 @@ class TestVentanaDeHistorial:
 class TestMovimientosTrabados:
     """GGA: a request that died between "waiting in the destination" and the server's MOVE must not strand the row."""
 
+    creados = 0
+
     def _esperando(self, db, buzon, minutos):
         from datetime import timedelta
 
-        m = sync.mensaje(buzon.id, "INBOX", 7, 1, crudo(1, "Uno"), True)
+        TestMovimientosTrabados.creados += 1
+        m = sync.mensaje(
+            buzon.id, "INBOX.Archive", sync.UIDVALIDITY_MOVIENDO, -1000 - self.creados, crudo(1, "Uno"), False
+        )  # moved towards Sent, waiting there
         db.add(m)
         db.flush()
-        m.carpeta, m.uidvalidity, m.uid = "INBOX.Archive", sync.UIDVALIDITY_MOVIENDO, -m.id
         m.movido_desde = {
             "carpeta": "INBOX",
             "uidvalidity": 7,
             "uid": 1,
+            "entrante": True,
             "at": (datetime.now(UTC) - timedelta(minutes=minutos)).isoformat(),
         }
         db.commit()
@@ -711,6 +716,7 @@ class TestMovimientosTrabados:
         db.expire_all()
         fila = db.get(MailMensaje, fila_id)
         assert (fila.carpeta, fila.uidvalidity, fila.uid, fila.movido_desde) == ("INBOX", 7, 1, None)
+        assert fila.entrante is True  # received again, as before the move (GGA)
         assert db.query(MailMensaje).count() == 1
 
     def test_if_the_old_folder_stored_it_again_the_two_rows_become_one_with_pricings_state(self, db, buzon):
@@ -725,9 +731,34 @@ class TestMovimientosTrabados:
         fila = db.query(MailMensaje).one()
         assert (fila.carpeta, fila.uidvalidity, fila.uid, fila.leido, fila.cliente_cust_id) == ("INBOX", 7, 1, True, 5)
 
-    def test_a_recent_one_or_one_the_server_moved_keeps_waiting(self, db, buzon):
+    def test_a_recent_one_keeps_waiting(self, db, buzon):
         reciente = self._esperando(db, buzon, 1)
         falso = ImapFalso({"INBOX": (7, {1: crudo(1, "Uno")}), "INBOX.Sent": (9, {}), "INBOX.Archive": (5, {})})
         _correr(db, falso)
         db.expire_all()
         assert db.get(MailMensaje, reciente).uidvalidity == sync.UIDVALIDITY_MOVIENDO  # its request may be running
+
+    def test_one_the_server_moved_keeps_waiting_and_after_an_hour_unclaimed_it_goes(self, db, buzon):
+        movido = self._esperando(db, buzon, 30)
+        falso = ImapFalso({"INBOX": (7, {}), "INBOX.Sent": (9, {}), "INBOX.Archive": (5, {})})
+        _correr(db, falso)  # gone from INBOX: the destination's sync will take it over
+        db.expire_all()
+        assert db.get(MailMensaje, movido).uidvalidity == sync.UIDVALIDITY_MOVIENDO
+        viejo = self._esperando(db, buzon, 90)
+        _correr(db, falso)  # an hour and nothing took it: it goes; the sync stores the server's copy
+        db.expire_all()
+        assert db.get(MailMensaje, viejo) is None and db.get(MailMensaje, movido) is not None
+
+    def test_the_message_id_takeover_prefers_the_waiting_row_over_a_copy_already_there(self, db, buzon):
+        en_inbox = sync.mensaje(buzon.id, "INBOX", 7, 1, crudo(1, "Uno"), True)  # the same Message-ID, already here
+        db.add(en_inbox)
+        db.add(MailSyncEstado(buzon_id=buzon.id, carpeta="INBOX", uidvalidity=7, ultimo_uid=1))
+        db.commit()
+        movido = self._esperando(db, buzon, 1)
+        db.query(MailMensaje).filter_by(id=movido).update({MailMensaje.carpeta: "INBOX"})
+        db.commit()
+        falso = ImapFalso({"INBOX": (7, {1: crudo(1, "Uno"), 2: crudo(1, "Uno")}), "INBOX.Sent": (9, {})})
+        _correr(db, falso)
+        db.expire_all()
+        fila = db.get(MailMensaje, movido)
+        assert (fila.uidvalidity, fila.uid) == (7, 2) and db.query(MailMensaje).count() == 2

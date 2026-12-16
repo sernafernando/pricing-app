@@ -65,7 +65,10 @@ LOTE_LEIDOS = 500  # newest INBOX mail whose \Seen is mirrored every pass: one U
 LOTE_NO_LEIDOS = 5000  # plus every unread one (newest first), so old mail read elsewhere stops counting as unread
 TANDA_FLAGS = 200  # UIDs per FETCH / STORE command line
 CANAL_SSE = "mail:nuevo"
-ESPERA_BORRADO = timedelta(minutes=10)  # a pending deletion younger than this may still be in its request
+ESPERA_BORRADO = timedelta(minutes=10)
+ESPERA_MOVIDO = timedelta(
+    hours=1
+)  # a moved mail no sync took over in this long goes; the sync stores the server's  # a pending deletion younger than this may still be in its request
 # pg_advisory_xact_lock(ns, key): the send's copy and the sync storing the same folder never interleave.
 LOCK_NS_CARPETA = 0x6D61696C  # "mail"
 
@@ -466,7 +469,9 @@ def guardar(db: Session, filas: list[MailMensaje]) -> int:
                 MailMensaje.carpeta.in_(carpetas),
                 MailMensaje.message_id.in_(ids),
             )
-            .order_by(MailMensaje.carpeta == base.carpeta)  # last wins: this folder's row over a waiting copy
+            # Last wins: this folder's row over a send's waiting copy, and a row moved here waiting for its UID over a
+            # copy already here, so the moved one is always taken over (GGA).
+            .order_by(MailMensaje.carpeta == base.carpeta, MailMensaje.uidvalidity == UIDVALIDITY_MOVIENDO)
         }
         if ids
         else {}
@@ -779,8 +784,10 @@ def fusionar(db: Session, fila: MailMensaje, otra: MailMensaje) -> None:
 def _movimientos_trabados(session_factory: SessionFactory, conexion: ConexionImap, buzon_id: int) -> int:
     """Mail waiting in a destination (`UIDVALIDITY_MOVIENDO`) for longer than `ESPERA_BORRADO`, whose request died
     before the server moved it: still in its old folder (same UIDVALIDITY, UID SEARCH) it goes back there. Gone from
-    there, the server moved it and the destination's sync takes it over. Returns how many went back."""
-    limite = datetime.now(UTC) - ESPERA_BORRADO
+    there, the server moved it and the destination's sync takes it over; if none did in `ESPERA_MOVIDO`, the row goes
+    and the sync stores the server's copy (never stuck, never twice). Returns how many changed."""
+    ahora = datetime.now(UTC)
+    limite = ahora - ESPERA_BORRADO
     with session_factory() as db:
         esperando = [
             (i, d)
@@ -796,10 +803,23 @@ def _movimientos_trabados(session_factory: SessionFactory, conexion: ConexionIma
         try:
             validez = conexion.uidvalidity(carpeta)
             presentes = set(conexion.uids(carpeta)) if any(d["uidvalidity"] == validez for _, d in de_aca) else set()
-        except Exception as e:  # noqa: BLE001 - the old folder is gone or does not answer: retried next pass
+        except Exception as e:  # noqa: BLE001 - the old folder is gone or does not answer: nothing goes back there
             logger.warning("mail.sync: buzón %s: movimientos trabados: %s", buzon_id, type(e).__name__)
-            continue
+            validez, presentes = None, set()
         volver = [(i, d) for i, d in de_aca if d["uidvalidity"] == validez and d["uid"] in presentes]
+        sin_dueno = [
+            i for i, d in de_aca if (i, d) not in volver and datetime.fromisoformat(d["at"]) < ahora - ESPERA_MOVIDO
+        ]
+        if sin_dueno:
+            with session_factory() as db:
+                filas = db.query(MailMensaje.id).filter(
+                    MailMensaje.id.in_(sin_dueno), MailMensaje.uidvalidity == UIDVALIDITY_MOVIENDO
+                )
+                ids = [i for (i,) in filas]
+                db.query(MailAdjunto).filter(MailAdjunto.mensaje_id.in_(ids)).delete(synchronize_session=False)
+                db.query(MailMensaje).filter(MailMensaje.id.in_(ids)).delete(synchronize_session=False)
+                db.commit()
+            vueltas += len(ids)
         if not volver:
             continue
         with session_factory() as db:
@@ -824,6 +844,7 @@ def _movimientos_trabados(session_factory: SessionFactory, conexion: ConexionIma
                     fila.carpeta, fila.uidvalidity, fila.uid, fila.movido_desde = (
                         carpeta, d["uidvalidity"], d["uid"], None,
                     )  # fmt: skip
+                    fila.entrante = d.get("entrante", fila.entrante)  # received again if it was (GGA)
             db.commit()
         vueltas += len(volver)
     return vueltas

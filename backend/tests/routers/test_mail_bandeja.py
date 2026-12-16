@@ -283,6 +283,8 @@ class TestCarpetas:
         assert r.status_code == 200, r.text
         assert sorted(m["asunto"] for m in r.json()["mensajes"]) == ["Oferta 10", "Oferta 11", "Oferta 12"]
         assert {m["carpeta"] for m in r.json()["mensajes"]} == {"INBOX.spam"}
+        sin_leer = client.get("/api/mail/mensajes", params={**params, "no_leidos": True}, headers=auth_headers)
+        assert sorted(m["asunto"] for m in sin_leer.json()["mensajes"]) == ["Oferta 10", "Oferta 11"]  # GGA
         r = client.get("/api/mail/seleccion", params=params, headers=auth_headers)
         assert r.status_code == 200, r.text
         assert r.json()["total"] == 3

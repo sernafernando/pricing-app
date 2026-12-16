@@ -227,6 +227,7 @@ def _a_esperar(db: Session, filas: list[_Fila], destino: str, entrante: bool) ->
                     "carpeta": f.carpeta,
                     "uidvalidity": f.uidvalidity,
                     "uid": f.uid,
+                    "entrante": f.entrante,
                     "at": ahora,
                 },
             },
