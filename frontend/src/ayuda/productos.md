@@ -10,6 +10,8 @@ Publicaciones ML reemplaza a esta pantalla en el menú y es la que se abre al en
 
 Sirve para consultar y gestionar el catálogo de productos: ver precios, stock, costos, markups, asignar colores, filtrar por marca/categoría/PM, editar precios y cuotas en línea, y lanzar acciones masivas sobre el conjunto filtrado.
 
+Los productos que en GBP pasan a la categoría **PRODUCCIÓN** (o a otra que no es para la venta) dejan de aparecer acá, en los exports, en los filtros y en las estadísticas: no se venden. Si en GBP vuelven a una categoría de venta, reaparecen solos en el próximo sync. Sus publicaciones de ML y Tienda Nube no se tocan.
+
 ## Cómo se usa
 
 Arriba ves las tarjetas de estadísticas (por ejemplo **📦 Total Productos**, **📊 Stock & Precio**, **✨ Altas (7 días)**, **Sin MLA**, **💎 Oferta sin Rebate**, **📉 Markup Negativo**). Tocando una tarjeta o su sub-ítem se aplica el filtro correspondiente.
