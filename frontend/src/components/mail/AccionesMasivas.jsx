@@ -12,7 +12,7 @@ const mails = (n) => `${n} ${n === 1 ? 'mail' : 'mails'}`;
  * sees it; delete and move for who can send (owner: "si puede escribir puede borrar, pero queda un log con lo
  * borrado"); link to one customer with the contact permission. Moving needs the selection to be of one mailbox.
  * `onHecho(resultado)` gets `{ok, fallidos}` so the inbox reloads and keeps only what failed selected;
- * `onQuitados(ids)` gets the mail deleted or moved, gone from Pricing's lists.
+ * `onQuitados(ids)` gets the mail deleted, gone from the list; moved mail stays in Pricing, in its new folder.
  */
 export default function AccionesMasivas({ ids, buzonUnico, puedeEscribir, puedeVincular, onHecho, onQuitados, onLimpiar }) {
   const [ocupado, setOcupado] = useState(false);
@@ -32,7 +32,7 @@ export default function AccionesMasivas({ ids, buzonUnico, puedeEscribir, puedeV
         setAviso(`${fallidos.length} no se pudo: ${errores}`);
       }
       onHecho(data);
-      if (/\/(borrar|mover)$/.test(url) && data.ok?.length) onQuitados?.(data.ok);
+      if (url.endsWith('/borrar') && data.ok?.length) onQuitados?.(data.ok);
       return data;
     } catch (e) {
       setAviso(errorApi(e, 'No se pudo hacer la acción'));
@@ -168,7 +168,7 @@ function Mover({ buzonId, cantidad, ocupado, onMover }) {
   useEffect(() => {
     api
       .get(`/mail/buzones/${buzonId}/carpetas`)
-      .then(({ data }) => setCarpetas(data.filter((c) => c.destino))) // not the Trash (Delete) nor INBOX / Sent
+      .then(({ data }) => setCarpetas(data.filter((c) => c.destino))) // every folder but the Trash: Delete goes there
       .catch((e) => setError(errorApi(e, 'No se pudieron leer las carpetas')));
   }, [buzonId]);
   if (error) return <p className={styles.aviso}>{error}</p>;
