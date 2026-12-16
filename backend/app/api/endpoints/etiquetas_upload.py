@@ -26,6 +26,8 @@ from app.models.usuario import Usuario
 from app.models.etiqueta_envio import EtiquetaEnvio
 from app.models.etiqueta_envio_audit import EtiquetaEnvioAudit
 from app.services.etiqueta_enrichment_service import enriquecer_etiquetas_sync
+from app.services.preparacion_etiquetas import pdf_comerciales
+from app.services.preparacion_etiquetas.envios import ids_en_zpl
 
 from app.api.endpoints.etiquetas_shared import (
     _check_permiso,
@@ -142,6 +144,14 @@ def upload_etiquetas(
     registro = registrar_zpl_flex(db, text_content, nombre_archivo, fecha_envio)
     if registro.total == 0:
         raise HTTPException(400, "No se encontraron etiquetas QR en el archivo")
+    # The ML PDF of the upload's comercial Flex labels: only queued, the worker fetches it.
+    pdf_comerciales.encolar(
+        db,
+        sorted(ids_en_zpl(text_content)),
+        usuario_id=current_user.id,
+        upload_batch_id=registro.batch_id,
+        nombre_archivo=nombre_archivo,
+    )
     total, nuevas, duplicadas, errores = registro.total, registro.nuevas, registro.duplicadas, registro.errores
     detalle_errores, nuevos_shipping_ids, batch_id = (
         registro.detalle_errores,
