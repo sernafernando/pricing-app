@@ -123,7 +123,9 @@ def test_a_failing_tn_enqueue_never_stops_the_stock_sync(mundo) -> None:
     _existente(mundo, cambia, 5)
     mundo.commit()
 
-    with patch.object(erp_sync, "encolar_tn", side_effect=RuntimeError("tn_push_pendiente no existe")):
+    with patch(
+        "app.services.tn_vinculaciones.encolar.encolar_tn", side_effect=RuntimeError("tn_push_pendiente no existe")
+    ):
         stats = _sync(mundo, [cambia], {1: 9})
 
     assert stats["productos_actualizados"] == 1 and stats["errores"] == []

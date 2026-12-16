@@ -1,7 +1,8 @@
 """The TN push outbox (`tn_push_pendiente`): which items' TN values must be evaluated again.
 
 Every change that moves a value we send to Tienda Nube calls `encolar_tn` in its own transaction: the card percentage
-(`porcentaje_tarjeta_tn`), the Web Transferencia switch or price, the stock sync. Each enqueued item gets a NEW token
+(`porcentaje_tarjeta_tn`), the Web Transferencia switch or price, the shared price hook (`web_transferencia.recalcular_tras_cambio_de_precio`), the
+stock sync. Each enqueued item gets a NEW token
 and its retries reset, so the minute drain (`tienda_nube.vinculaciones_push`, `empuje.drenar`) evaluates it at once,
 and a push already running for an older token does not remove the newer request. The nightly review
 (`tienda_nube.vinculaciones_revision`) enqueues every linked item, for what no hook caught.
@@ -9,6 +10,7 @@ and a push already running for an older token does not remove the newer request.
 
 from __future__ import annotations
 
+import logging
 import uuid
 from collections.abc import Iterable
 from datetime import UTC, datetime
@@ -23,6 +25,9 @@ MOTIVO_PORCENTAJE = "porcentaje_tarjeta_tn"
 MOTIVO_WEB_TRANSFERENCIA = "web_transferencia"
 MOTIVO_STOCK = "stock"
 MOTIVO_REVISION = "revision_nocturna"
+MOTIVO_PRECIO = "precio"
+
+logger = logging.getLogger(__name__)
 
 # Rows per INSERT statement: well under Postgres' 65535 bind parameters (5 per row).
 _FILAS_POR_UPSERT = 5000
@@ -71,3 +76,19 @@ def encolar_tn(db: Session, item_ids: Iterable[int | None] | None, motivo: str) 
         )
         db.execute(stmt)
     return len(vinculados)
+
+
+def encolar_tn_sin_frenar(db: Session, item_ids: Iterable[int | None], motivo: str) -> None:
+    """`encolar_tn` for a caller whose own change must never fail because of the outbox (a price write, the stock
+    sync): in a savepoint of the caller's transaction, a failure is logged and rolled back alone; the nightly review
+    catches the items."""
+    ids = [i for i in item_ids if i is not None]
+    if not ids:
+        return
+    try:
+        with db.begin_nested():
+            encolar_tn(db, ids, motivo)
+    except Exception:  # noqa: BLE001 -- secondary work, logged with its traceback
+        logger.exception(
+            "TN push outbox: %d items not enqueued (%s); the nightly review catches them", len(ids), motivo
+        )

@@ -15,23 +15,10 @@ from app.models.tb_brand import TBBrand
 from app.models.tb_category import TBCategory
 from app.models.tb_item import TBItem
 from app.models.tb_subcategory import TBSubCategory
-from app.services.tn_vinculaciones.encolar import MOTIVO_STOCK, encolar_tn
+from app.services.tn_vinculaciones.encolar import MOTIVO_STOCK, encolar_tn_sin_frenar
 from app.utils.text import decode_html_entities
 
 logger = logging.getLogger(__name__)
-
-
-def _encolar_tn_sin_frenar(db: Session, item_ids: list[int]) -> None:
-    """Enqueue the items whose stock changed for the TN push, in the batch's transaction, inside a savepoint: the
-    outbox is secondary, so a failure there is logged and never rolls back the stock (the nightly TN review catches
-    those items)."""
-    if not item_ids:
-        return
-    try:
-        with db.begin_nested():
-            encolar_tn(db, item_ids, MOTIVO_STOCK)
-    except Exception:
-        logger.exception("erp_sync: TN push enqueue failed for %d items; stock kept", len(item_ids))
 
 
 # Timeout legacy para el fetch HTTP del gbp-parser. Conservado por si se
@@ -529,19 +516,7 @@ async def sincronizar_erp(db: Session) -> Dict:
             pricing_dict = {
                 pr.item_id: pr for pr in db.query(ProductoPricing).filter(ProductoPricing.item_id.in_(batch_ids)).all()
             }
-            # The costo SI of the products whose new ERP price gets a markup below: one read per batch, not per product.
-            from app.services.costo_si import lote
-
-            con_precio_nuevo = {
-                iid
-                for producto_data in batch
-                if (iid := convertir_a_entero(producto_data.get("Item_ID")))
-                and (convertir_a_numero(producto_data.get("Precio_Publicado"), None) or 0) > 0
-            }
-            sin_precio = [
-                i for i in con_precio_nuevo if (pr := pricing_dict.get(i)) is None or pr.precio_lista_ml is None
-            ]
-            costos_si_batch = lote.actuales(db, sin_precio) if sin_precio else {}
+            precios_nuevos: list[int] = []  # item_ids that got their first (ERP) price in this batch
             # Items whose `stock` this batch changes: the TN push outbox, with the batch's commit (tn-vinculaciones).
             stock_cambiado = []
 
@@ -615,73 +590,30 @@ async def sincronizar_erp(db: Session) -> Dict:
                     if precio_publicado and precio_publicado > 0:
                         pricing = pricing_dict.get(item_id)
 
-                        # SOLO actualizar si NO existe o NO tiene precio
-                        if not pricing or pricing.precio_lista_ml is None:
-                            from app.services.pricing_calculator import (
-                                obtener_tipo_cambio_actual,
-                                convertir_a_pesos,
-                                moneda_de,
-                                obtener_grupo_subcategoria,
-                                obtener_comision_base,
-                                calcular_comision_ml_total,
-                                calcular_limpio,
-                                calcular_markup,
+                        # Only a product without a pricing row gets the ERP price; its markups come from the one
+                        # shared recompute below (`recalcular_tras_cambio_de_precio`), over the costo SI.
+                        if not pricing:
+                            pricing = ProductoPricing(
+                                item_id=item_id,
+                                precio_lista_ml=precio_publicado,
+                                usuario_id=system_user_id,
+                                motivo_cambio="Sincronización ERP - Inicial",
                             )
-
-                            moneda_costo = producto_data.get("Moneda_Costo")
-                            tipo_cambio = None
-                            if moneda_costo == "USD":
-                                tipo_cambio = obtener_tipo_cambio_actual(db, "USD")
-
-                            # Costo SI when the product has one (S13); otherwise the list cost this sync is
-                            # writing, which is the reader's 'lista' fallback (Q1) before it is flushed.
-                            vigente = costos_si_batch.get(item_id)
-                            if vigente and vigente.fuente == lote.FUENTE_COSTO_SI and vigente.costo_ars is not None:
-                                costo_ars = float(vigente.costo_ars)
-                            elif not costo or costo <= 0 or (moneda_de(moneda_costo) != "ARS" and not tipo_cambio):
-                                # No cost in pesos (a list cost of 0 is the ERP's missing one, or USD without a
-                                # rate): NULL stays NULL, never a made-up markup (interfaz §7).
-                                costo_ars = None
-                                logger.info(
-                                    "erp_sync: item %s new price kept without markup: sin costo en pesos", item_id
-                                )
-                            else:
-                                costo_ars = convertir_a_pesos(costo, moneda_costo, tipo_cambio)
-                            grupo_id = obtener_grupo_subcategoria(db, subcategoria_id)
-                            comision_base = obtener_comision_base(db, 4, grupo_id)
-
-                            markup_calculado = None
-                            if comision_base and costo_ars is not None:
-                                # Usar db=db para obtener constantes actualizadas de pricing_constants
-                                comisiones = calcular_comision_ml_total(precio_publicado, comision_base, iva, db=db)
-                                limpio = calcular_limpio(
-                                    precio_publicado,
-                                    iva,
-                                    envio or 0,
-                                    comisiones["comision_total"],
-                                    db=db,
-                                    grupo_id=grupo_id,
-                                )
-                                markup = calcular_markup(limpio, costo_ars)
-                                markup_calculado = round(markup * 100, 2)
-
-                            if not pricing:
-                                pricing = ProductoPricing(
-                                    item_id=item_id,
-                                    precio_lista_ml=precio_publicado,
-                                    markup_calculado=markup_calculado,
-                                    usuario_id=system_user_id,
-                                    motivo_cambio="Sincronización ERP - Inicial",
-                                )
-                                db.add(pricing)
-                                stats["precios_sincronizados"] += 1
+                            db.add(pricing)
+                            precios_nuevos.append(item_id)
+                            stats["precios_sincronizados"] += 1
 
                 except Exception as e:
                     stats["errores"].append(f"Error en item {item_id}: {str(e)}")
 
             # Commit por lote
             try:
-                _encolar_tn_sin_frenar(db, stock_cambiado)
+                if precios_nuevos:
+                    from app.services.web_transferencia import MOTIVO_CLASICA, recalcular_tras_cambio_de_precio
+
+                    recalcular_tras_cambio_de_precio(db, precios_nuevos, MOTIVO_CLASICA)
+                # In a savepoint: a failing enqueue never rolls back the stock (the nightly TN review catches it).
+                encolar_tn_sin_frenar(db, stock_cambiado, MOTIVO_STOCK)
                 db.commit()
                 print(f"Lote {i // batch_size + 1} procesado ({i + len(batch)}/{len(productos_unicos)})")
             except Exception as e:

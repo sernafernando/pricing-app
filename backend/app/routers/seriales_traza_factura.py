@@ -13,7 +13,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, require_algun_permiso
 from app.models.usuario import Usuario
 from app.routers.seriales_shared import (
     FacturaDetalleItem,
@@ -29,6 +29,9 @@ from app.routers.seriales_shared import (
 )
 
 logger = logging.getLogger(__name__)
+
+# The screen's permission, asked by the backend too (security, same class as #2742): Traza (App.jsx `/traza`).
+PERMISOS_TRAZA = ["traza.ver"]
 
 router = APIRouter()
 
@@ -86,6 +89,7 @@ QUERY_SERIALES_BY_FACTURA = text("""
 @router.get(
     "/traza/factura-detalle/{ct_transaction}",
     response_model=FacturaDetalleResponse,
+    dependencies=[Depends(require_algun_permiso(PERMISOS_TRAZA))],
 )
 def traza_factura_detalle(
     ct_transaction: int,
@@ -122,7 +126,9 @@ def traza_factura_detalle(
     return FacturaDetalleResponse(ct_transaction=ct_transaction, items=items)
 
 
-@router.get("/traza/factura", response_model=TrazaFacturaResponse)
+@router.get(
+    "/traza/factura", response_model=TrazaFacturaResponse, dependencies=[Depends(require_algun_permiso(PERMISOS_TRAZA))]
+)
 def traza_factura(
     tipo: str,
     punto_venta: int,

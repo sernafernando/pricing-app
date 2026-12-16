@@ -16,7 +16,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.core.database import get_background_db, get_db, get_mlwebhook_engine
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, require_algun_permiso
 from app.models.rma_claim_ml import RmaClaimML
 from app.models.rma_claim_ml_message import RmaClaimMLMessage
 from app.models.usuario import Usuario
@@ -32,6 +32,10 @@ from app.routers.seriales_shared import (
 from app.services.adjuntos_firmados import url_adjunto_reclamo
 
 logger = logging.getLogger(__name__)
+
+# The screens that show these messages (ClaimCards), asked by the backend too (security, same class as #2742): RMA
+# and Claims (`rma.ver`), and Traza (`traza.ver`, through TrazaViewer).
+PERMISOS_MENSAJES = ["rma.ver", "traza.ver"]
 
 router = APIRouter()
 
@@ -1045,6 +1049,7 @@ def _fetch_claims_by_order_ids(order_ids: list[str]) -> list[ClaimML]:
 @router.get(
     "/claims/{claim_id}/messages",
     response_model=list[ClaimMessageResponse],
+    dependencies=[Depends(require_algun_permiso(PERMISOS_MENSAJES))],
 )
 def get_claim_messages(
     claim_id: int,

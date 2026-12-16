@@ -10,7 +10,9 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from app.models.tn_vinculaciones import TnPushPendiente, TnVinculoVariante
-from app.services.tn_vinculaciones.encolar import encolar_tn
+from app.services import web_transferencia
+from app.services.tn_vinculaciones import encolar as encolar_modulo
+from app.services.tn_vinculaciones.encolar import MOTIVO_PRECIO, encolar_tn, encolar_tn_sin_frenar
 
 
 def _vinculo(db, variant_id: int, item_id: int | None, estado: str = "ok") -> None:
@@ -100,3 +102,32 @@ def test_it_never_commits(vinculos, monkeypatch: pytest.MonkeyPatch) -> None:
     encolar_tn(vinculos, [10], "stock")
 
     assert list(_filas(vinculos)) == [10]
+
+
+def test_a_failing_enqueue_without_stopping_is_logged_and_keeps_the_callers_writes(vinculos, monkeypatch) -> None:
+    """The outbox is secondary: the change that triggered it (a price, a stock) must still be saved."""
+    vinculos.add(TnVinculoVariante(tn_variant_id=401, tn_product_id=1, item_id=40, origen="gbp", estado="ok"))
+
+    def roto(*_args, **_kwargs):
+        raise RuntimeError("tn_push_pendiente no existe")
+
+    monkeypatch.setattr(encolar_modulo, "encolar_tn", roto)
+
+    encolar_tn_sin_frenar(vinculos, [10], "stock")
+
+    vinculos.flush()
+    assert vinculos.get(TnVinculoVariante, 401) is not None
+    assert _filas(vinculos) == {}
+
+
+@pytest.mark.parametrize("web", [True, False])
+def test_the_shared_price_hook_enqueues_its_linked_items(vinculos, monkeypatch, web) -> None:
+    """recalcular_tras_cambio_de_precio, the one hook every price writer calls (#2737), enqueues its items."""
+    monkeypatch.setattr("app.services.recalcular_markups_service.recalcular_markups_guardados", lambda *_a, **_k: [])
+    monkeypatch.setattr(web_transferencia, "bloquear_filas", lambda *_a, **_k: {})
+    monkeypatch.setattr(web_transferencia, "ContextoPricing", lambda *_a, **_k: object())
+    monkeypatch.setattr(web_transferencia, "recalcular_precios_web", lambda *_a, **_k: None)
+
+    web_transferencia.recalcular_tras_cambio_de_precio(vinculos, [10, 20, 99], "clasica", web=web)
+
+    assert {item: fila.motivo for item, fila in _filas(vinculos).items()} == {10: MOTIVO_PRECIO, 20: MOTIVO_PRECIO}
