@@ -55,6 +55,7 @@ from app.schemas.tacticals import (
     TacticalIn,
     TacticalListOut,
     TacticalOut,
+    TacticalVerificacionIn,
     TipoTactical,
 )
 from app.services import tacticals as service
@@ -95,6 +96,8 @@ def _error(exc: service.TacticalError) -> HTTPException:
         ),
     ):
         return HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
+    if isinstance(exc, service.CobranzaInexistente):
+        return HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
     return HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc))
 
 
@@ -294,6 +297,25 @@ def cobrar_tactical(
         raise _error(exc) from exc
     if tactical is None:  # gone between the check and the lock
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"El tactical {tactical_id} no existe")
+    return _serializar(db, [tactical])[0]
+
+
+@router.put("/{tactical_id}/cobranza/verificacion", response_model=TacticalOut)
+def verificar_cobro_tactical(
+    tactical_id: int,
+    data: TacticalVerificacionIn,
+    user: Usuario = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    """Check (`verificado: true`) or uncheck the tactical's payment as verified (siso-pago-verificado S1): checking
+    stores who and when, unchecking clears them, each change audited. Needs `<tipo>.ver` to see the tactical and
+    `tacticals.verificar_pagos` (ADMIN) to change it; 404 when it has no payment loaded."""
+    _buscar(db, user, tactical_id, "ver")
+    _exigir(db, user, "tacticals", "verificar_pagos")
+    try:
+        tactical = service.verificar(db, tactical_id, data.verificado, user.id)
+    except service.TacticalError as exc:
+        raise _error(exc) from exc
     return _serializar(db, [tactical])[0]
 
 

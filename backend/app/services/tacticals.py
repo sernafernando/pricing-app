@@ -40,7 +40,7 @@ import logging
 import functools
 from collections import defaultdict
 from dataclasses import dataclass, replace
-from datetime import date
+from datetime import UTC, date, datetime
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, Iterable, Optional
 
@@ -2087,6 +2087,51 @@ def _bonos_al_cobro(db: Session, tactical: Tactical) -> list[int]:
     ]
 
 
+class CobranzaInexistente(TacticalError):
+    """The tactical has no payment loaded: there is nothing to verify (a 404)."""
+
+
+SIN_COBRO_A_VERIFICAR = "El tactical no tiene un cobro cargado"
+
+
+def _verificacion(cobranza: TacticalCobranza) -> dict:
+    return {
+        "tactical_id": cobranza.tactical_id,
+        "verificado": cobranza.verificado_at is not None,
+        "verificado_por": cobranza.verificado_por,
+        "verificado_at": cobranza.verificado_at.isoformat() if cobranza.verificado_at else None,
+    }
+
+
+def verificar(db: Session, tactical_id: int, verificado: bool, usuario_id: int) -> Tactical:
+    """Check the tactical's payment as verified (who and when) or uncheck it (siso-pago-verificado S1). Each change is
+    audited with the previous value; asking for the state it already has changes nothing (the first check keeps its
+    who and when). `CobranzaInexistente` when the tactical has no payment."""
+    try:
+        cobranza = (
+            db.query(TacticalCobranza)
+            .filter(TacticalCobranza.tactical_id == tactical_id)
+            .populate_existing()
+            .with_for_update()
+            .first()
+        )
+        if cobranza is None:
+            raise CobranzaInexistente(SIN_COBRO_A_VERIFICAR)
+        if (cobranza.verificado_at is not None) != verificado:
+            antes = _verificacion(cobranza)
+            cobranza.verificado_por = usuario_id if verificado else None
+            cobranza.verificado_at = datetime.now(UTC) if verificado else None
+            tipo = TipoAccion.TACTICAL_COBRANZA_VERIFICADA if verificado else TipoAccion.TACTICAL_COBRANZA_DESVERIFICADA
+            _audit(db, tipo, usuario_id, _verificacion(cobranza), antes=antes)
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    tactical = db.get(Tactical, tactical_id)
+    db.refresh(tactical)
+    return tactical
+
+
 def deshacer_cobro(db: Session, tactical_id: int) -> bool:
     """Undo: delete the tactical's collection record, so it reads "Pendiente" again. False when it had none. A USD
     `al_cobro` cost line goes back to the latest BNA (a cost bonus is no longer applied per sale, L24: nothing to
@@ -2336,8 +2381,18 @@ def _lineas_pendientes(db: Session, ids: list[int]) -> list[dict]:
 def _cobranza(cobranza: Optional[TacticalCobranza]) -> Optional[dict]:
     if cobranza is None:
         return None
-    columnas = ("fecha_cobro", "medio", *_COBRANZA_TEXTOS, "tipo_cambio", "usuario_id", "created_at", "updated_at")
-    return {c: getattr(cobranza, c) for c in columnas}
+    columnas = (
+        "fecha_cobro",
+        "medio",
+        *_COBRANZA_TEXTOS,
+        "tipo_cambio",
+        "usuario_id",
+        "created_at",
+        "updated_at",
+        "verificado_por",
+        "verificado_at",
+    )
+    return {**{c: getattr(cobranza, c) for c in columnas}, "verificado": cobranza.verificado_at is not None}
 
 
 def _con_facturas_elegidas(db: Session, lineas: list[dict]) -> None:
@@ -2360,12 +2415,16 @@ def _con_facturas_elegidas(db: Session, lineas: list[dict]) -> None:
 
 
 def con_aprobadores(db: Session, salida: list[dict]) -> list[dict]:
-    """`serializar`'s tacticals with the approver's name (`aprobado_por_nombre`, S8: "Aprobado por X el ..."), for the
-    API: one query, only when some was approved."""
-    ids = {t["aprobado_por"] for t in salida} - {None}
+    """`serializar`'s tacticals with the approver's name (`aprobado_por_nombre`, S8: "Aprobado por X el ...") and the
+    payment verifier's (`cobranza.verificado_por_nombre`, siso-pago-verificado S3: "Verificado por X el ..."), for the
+    API: one query, only when some was approved or verified."""
+    cobranzas = [t["cobranza"] for t in salida if t.get("cobranza")]
+    ids = ({t["aprobado_por"] for t in salida} | {c["verificado_por"] for c in cobranzas}) - {None}
     nombres = dict(db.query(Usuario.id, Usuario.nombre).filter(Usuario.id.in_(ids))) if ids else {}
     for t in salida:
         t["aprobado_por_nombre"] = nombres.get(t["aprobado_por"])
+    for c in cobranzas:
+        c["verificado_por_nombre"] = nombres.get(c["verificado_por"])
     return salida
 
 

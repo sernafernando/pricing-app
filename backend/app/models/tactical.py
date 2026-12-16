@@ -199,6 +199,10 @@ class TacticalCobranza(Base):
     # (tactical sell in USD S8, owner: "Ponelo donde se carga el cobro"); NULL: still the latest BNA.
     tipo_cambio = Column(Numeric(18, 6), nullable=True)
     usuario_id = Column(Integer, ForeignKey("usuarios.id", ondelete="RESTRICT"), nullable=False)  # last to save it
+    # "Verificado" (siso-pago-verificado S1): who checked the payment and when; both NULL while unchecked. Migration
+    # `20270154_tactical_cobranza_verificada`.
+    verificado_por = Column(Integer, ForeignKey("usuarios.id", ondelete="SET NULL"), nullable=True)
+    verificado_at = Column(DateTime(timezone=True), nullable=True)
     created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
     updated_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now())
 
