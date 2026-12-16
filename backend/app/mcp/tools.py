@@ -37,6 +37,10 @@ PARITY_PREFIXES = ("/api/ml-publications", "/api/ml-metricas", "/api/promociones
 # (handoffs/whatsapp-familiar-plan.md #27): no MCP read, generic or curated.
 WHATSAPP_PERSONAL = "WhatsApp chats and numbers: personal data, familiar chats only for the line's owner"
 
+SESION = "the web session itself (who is signed in and what the web app may show); the MCP has its own"
+MCP_ADMIN = "administration of the MCP itself (connections, write grants); never through an assistant"
+USUARIOS_ADMIN = "user, role and permission administration; never through an assistant"
+CONFIG_KV = "admins' free key/value settings store: nothing keeps credentials out of it"
 EXCLUDED_ROUTES: dict[str, str] = {
     "/api/ventas-ml/exportar-operaciones": "file export (xlsx); the same rows are read through ventas_ml_detalladas",
     "/api/ml-ventas-ops/sales/export": "file export (xlsx); the same rows are read through the curated ventas_ml tool",
@@ -189,6 +193,33 @@ EXCLUDED_ROUTES: dict[str, str] = {
     "/api/mail/vincular/proveedores": "Mail: the picker of the manual link, a write the MCP does not do",
     "/api/mail/buzones/{buzon_id}/carpetas": "Mail: the server folders to pick for a bulk move, a write the MCP does not do",
     "/api/mail/seleccion": "Mail: the ids to select for a bulk action in the inbox; crm_mail_* entries already read the mail",
+    # The rest of the app (owner 2026-12-15, "acceso a todo"): kept off on purpose (session, transport, user admin).
+    "/api/auth/me": SESION,
+    "/api/oauth/requests/{req}": "the OAuth consent request of a connecting client; the MCP's own sign-in",
+    "/api/mcp/connections": MCP_ADMIN,
+    "/api/admin/mcp/acciones": MCP_ADMIN,
+    "/api/admin/mcp/connections": MCP_ADMIN,
+    "/api/admin/mcp/escritura": MCP_ADMIN,
+    "/api/sse/stream": "server-sent event stream of the web app; not a read",
+    "/api/sounds": "the web app's notification sounds (audio files)",
+    "/api/weather/current": "live call to the weather service for the top bar",
+    "/api/gbp-parser": "live GBP parser call (ERP SOAP)",
+    "/api/gbp-parser/health": "live GBP parser health check, no data",
+    "/api/admin/configuracion": CONFIG_KV,
+    "/api/admin/configuracion/{clave}": CONFIG_KV,
+    "/api/permisos/catalogo": USUARIOS_ADMIN,
+    "/api/permisos/mis-permisos": SESION,
+    "/api/permisos/roles/{rol_codigo}/permisos": USUARIOS_ADMIN,
+    "/api/permisos/usuario/{usuario_id}": USUARIOS_ADMIN,
+    "/api/permisos/usuario/{usuario_id}/overrides": USUARIOS_ADMIN,
+    "/api/permisos/verificar/{permiso_codigo}": SESION,
+    "/api/roles": USUARIOS_ADMIN,
+    "/api/roles/{rol_id}": USUARIOS_ADMIN,
+    "/api/roles/{rol_id}/permisos": USUARIOS_ADMIN,
+    "/api/roles/{rol_id}/usuarios": USUARIOS_ADMIN,
+    "/api/usuarios": USUARIOS_ADMIN,
+    "/api/usuarios/vendedores": USUARIOS_ADMIN,
+    "/api/usuarios/{usuario_id}/roles-adicionales": USUARIOS_ADMIN,
 }
 
 SECRET_ARGUMENTS = frozenset({"confirm_token"})
