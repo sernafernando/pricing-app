@@ -6,7 +6,7 @@ It runs that same recompute one product per transaction and reports every value 
 Dry-run (the default) rolls each product back; `aplicar` commits it. A product whose recompute fails (a row held by a
 user edit past `LOCK_TIMEOUT`, bad data) is rolled back alone, logged and reported as failed; the run goes on. A
 second run finds nothing: only drifted values change, unchanged web prices are not rewritten. It writes no price but
-the Web Transferencia one, and keeps a markup it cannot compute (unknown cost, no commission), as the costo SI pass
+the Web Transferencia one (none at all with `web=False`), and keeps a markup it cannot compute (unknown cost, no commission), as the costo SI pass
 does.
 """
 
@@ -78,10 +78,14 @@ def backfill(
     *,
     aplicar: bool = False,
     resultado: Optional[ResultadoBackfill] = None,
+    web: bool = True,
 ) -> ResultadoBackfill:
     """Recompute the candidates' stored % and web price, one transaction per product: COMMITS it when `aplicar`,
     rolls it back otherwise. Fills and returns `resultado` (what differs, before → after, and which products are ok,
-    changed or failed)."""
+    changed or failed).
+
+    `web=False` (`--sin-web`) never moves the Web Transferencia price; its markup (`markup_web_real`) is still
+    recomputed, as a markup of the STORED web price over today's cost, like every other stored markup."""
     resultado = resultado if resultado is not None else ResultadoBackfill()
     contexto = ContextoPricing(db)  # constants, groups and commissions read once for the run
     postgres = db.get_bind().dialect.name == "postgresql"
@@ -90,7 +94,7 @@ def backfill(
             if postgres:
                 db.execute(text(f"SET LOCAL lock_timeout = '{LOCK_TIMEOUT}'"))
             antes = _valores(db, [item_id]).get(item_id, ())
-            recalcular_tras_cambio_de_precio(db, [item_id], MOTIVO_SCRIPT, limpiar=False, contexto=contexto)
+            recalcular_tras_cambio_de_precio(db, [item_id], MOTIVO_SCRIPT, web=web, limpiar=False, contexto=contexto)
             despues = _valores(db, [item_id]).get(item_id, ())
             if aplicar:
                 db.commit()
