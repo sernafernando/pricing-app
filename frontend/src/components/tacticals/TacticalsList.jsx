@@ -104,8 +104,8 @@ export default function TacticalsList({ marcas = [], version = 0, puedeGestionar
   // The last answer with the query it answers: a new query shows the loading message until its own answer arrives.
   const [respuesta, setRespuesta] = useState(null);
   const [error, setError] = useState(false);
-  // siso-pago-verificado S1: the tactical whose payment is being (un)checked, and why the last change failed.
-  const [verificando, setVerificando] = useState(null);
+  // siso-pago-verificado S1: the tacticals whose payment is being (un)checked, and why the last change failed.
+  const [verificando, setVerificando] = useState(() => new Set());
   const [errorVerificar, setErrorVerificar] = useState(null);
   const [abiertos, setAbiertos] = useState(() => new Set());
   const [editando, setEditando] = useState(null);
@@ -171,13 +171,19 @@ export default function TacticalsList({ marcas = [], version = 0, puedeGestionar
   };
 
   const verificar = (id, verificado) => {
-    setVerificando(id);
+    setVerificando((actual) => new Set(actual).add(id));
     setErrorVerificar(null);
     tacticalsAPI
       .verificarCobro(id, verificado)
       .then(() => setGuardados((n) => n + 1))
       .catch((err) => setErrorVerificar(apiErrorMessage(err, 'No se pudo guardar la verificación del pago.')))
-      .finally(() => setVerificando(null));
+      .finally(() =>
+        setVerificando((actual) => {
+          const quedan = new Set(actual);
+          quedan.delete(id);
+          return quedan;
+        }),
+      );
   };
 
   return (
@@ -322,7 +328,7 @@ export default function TacticalsList({ marcas = [], version = 0, puedeGestionar
                       setGuardados((n) => n + 1);
                     },
                     puedeVerificar,
-                    verificando: verificando === tactical.id,
+                    verificando: verificando.has(tactical.id),
                     onVerificar: (verificado) => verificar(tactical.id, verificado),
                   }}
                 />

@@ -62,6 +62,7 @@ def upgrade() -> None:
         ),
     )
     op.add_column("tactical_cobranzas", sa.Column("verificado_at", sa.DateTime(timezone=True), nullable=True))
+    op.create_index("ix_tactical_cobranzas_verificado_por", "tactical_cobranzas", ["verificado_por"])
     conn = op.get_bind()
     conn.execute(_INSERT_PERMISO, PERMISO)
     conn.execute(_INSERT_ROL_PERMISO, {"codigo": PERMISO["codigo"]})
@@ -71,5 +72,6 @@ def downgrade() -> None:
     conn = op.get_bind()
     for statement in _DELETES:
         conn.execute(sa.text(statement), {"codigo": PERMISO["codigo"]})
+    op.drop_index("ix_tactical_cobranzas_verificado_por", table_name="tactical_cobranzas")
     op.drop_column("tactical_cobranzas", "verificado_at")
     op.drop_column("tactical_cobranzas", "verificado_por")

@@ -185,6 +185,7 @@ class TacticalCobranza(Base):
         CheckConstraint(MEDIO, name="ck_tactical_cobranzas_medio"),
         CheckConstraint("tipo_cambio IS NULL OR tipo_cambio > 0", name="ck_tactical_cobranzas_tc_positivo"),
         Index("ix_tactical_cobranzas_usuario_id", "usuario_id"),
+        Index("ix_tactical_cobranzas_verificado_por", "verificado_por"),
     )
 
     id = Column(BigInteger, primary_key=True)
