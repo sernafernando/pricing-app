@@ -32,6 +32,7 @@ from app.workers.handlers.sell_drain import drain as sell_drain
 from app.workers.handlers.sell_in_bono import bono as sell_in_bono
 from app.workers.handlers.sell_out_drain import drain as sell_out_drain
 from app.workers.handlers.odoo_cumpleanos import odoo_cumpleanos
+from app.workers.handlers.mail_idle import idle_handler as mail_idle
 from app.workers.handlers.mail_sync import sync as mail_sync
 from app.workers.handlers.tp_cost_fill import fill as tp_cost_fill
 from app.workers.handlers.ventas_fuera_gbp_vivo import vivo as ventas_fuera_gbp_vivo
@@ -68,6 +69,7 @@ class TestExistingRegistryIsUntouched:
             odoo_cumpleanos,
             mail_sync,
             odoo_clientes.handler,
+            mail_idle,
             etiquetas_pdf_comerciales,
         ]
         assert [h.name for h in registry.REGISTRY] == [
@@ -95,6 +97,7 @@ class TestExistingRegistryIsUntouched:
             "odoo.cumpleanos",
             "mail.sync",
             "odoo.clientes",
+            "mail.idle",
             "etiquetas.pdf_comerciales",
         ]
 

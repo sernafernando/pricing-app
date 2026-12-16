@@ -17,6 +17,7 @@ from typing import List, Optional, Protocol, Tuple
 from app.workers.context import JobResult, WorkerContext
 from app.workers.handlers.anura_llamadas import sync as _anura_llamadas
 from app.workers.handlers.combos_sync import sync as _combos_sync
+from app.workers.handlers.mail_idle import idle_handler as _mail_idle
 from app.workers.handlers.etiquetas_pdf import etiquetas_pdf_comerciales as _etiquetas_pdf_comerciales
 from app.workers.handlers.mail_sync import sync as _mail_sync
 from app.workers.handlers.compras_factura_cargada import (
@@ -117,6 +118,7 @@ REGISTRY: List[JobHandler] = [
     _odoo_cumpleanos,
     _mail_sync,
     _odoo_clientes,
+    _mail_idle,
     _etiquetas_pdf_comerciales,
 ]
 
