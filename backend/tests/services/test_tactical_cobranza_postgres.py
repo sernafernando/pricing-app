@@ -148,9 +148,9 @@ class TestCobrar:
         tactical = service.crear(db, _tactical(), USUARIO)
         service.cobrar(db, tactical.id, _cobro(medio="otro", otro_detalle="Transferencia"), USUARIO)
 
-        assert service.deshacer_cobro(db, tactical.id) is True
+        assert service.deshacer_cobro(db, tactical.id, USUARIO) is True
         assert _leido(db, tactical.id)["cobranza"] is None
-        assert service.deshacer_cobro(db, tactical.id) is False
+        assert service.deshacer_cobro(db, tactical.id, USUARIO) is False
         assert service.cobrar(db, 999999, _cobro(), USUARIO) is None
 
 
