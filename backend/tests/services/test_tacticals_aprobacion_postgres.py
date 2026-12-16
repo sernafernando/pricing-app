@@ -274,7 +274,7 @@ class TestEdicion:
         tactical = self._aprobado(db)
 
         service.cobrar(db, tactical.id, TacticalCobranzaIn(fecha_cobro=date(2026, 12, 1)), USUARIO)
-        assert service.deshacer_cobro(db, tactical.id)
+        assert service.deshacer_cobro(db, tactical.id, USUARIO)
 
         assert _estados(engine, tactical.id)["tactical"] == "activo"
 
