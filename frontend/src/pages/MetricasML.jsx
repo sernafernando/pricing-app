@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Navigate, useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
   Clock,
@@ -816,6 +816,13 @@ export default function MetricasML() {
   const { isVisible: kpiVisible, pickerTable: kpiPicker } = useHiddenKpis('metricas-ml.kpis-ocultos', kpiOptions);
   const paneles = usePanelLayout('paneles_metricas', PANELES);
   const canAudit = tienePermiso(AUDIT_PERMISSION);
+  const ocultarSinStockLink = searchParams.get('sin_stock') === 'ocultar';
+  const auditoriaLink =
+    canAudit && (!puedeVer || ocultarSinStockLink) ? `/auditoria-stock${ocultarSinStockLink ? '?sin_stock=ocultar' : ''}` : null;
+  const navigate = useNavigate();
+  useEffect(() => {
+    if (auditoriaLink) navigate(auditoriaLink, { replace: true });
+  }, [auditoriaLink, navigate]);
   const kpiVisibleFigura = (id) => kpiVisible(id) && !ocultas.has(id);
   // "Filas finas": the board's Sheets-like density, remembered per browser; only the look changes.
   const { dense, toggleDense } = useRowDensity('metricas-ml.filas-finas');
@@ -1169,9 +1176,7 @@ export default function MetricasML() {
     </>
   );
 
-  if (canAudit && (!puedeVer || searchParams.get('sin_stock') === 'ocultar')) {
-    return <Navigate to={searchParams.get('sin_stock') === 'ocultar' ? '/auditoria-stock?sin_stock=ocultar' : '/auditoria-stock'} replace />;
-  }
+  if (auditoriaLink) return null;
 
   if (!puedeVer) {
     return (
