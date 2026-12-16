@@ -458,6 +458,7 @@ class TestMover:
         assert servidor.movidos == [("INBOX", [1], "INBOX.Archive")]
         fila = db.query(MailMensaje).one()
         assert (fila.id, fila.carpeta, fila.uidvalidity, fila.uid) == (uno.id, "INBOX.Archive", 5, 100)
+        assert fila.movido_desde is None
         assert db.query(MailBorrado).count() == 0
 
     def test_a_move_back_to_inbox_keeps_the_read_state_and_the_next_sync_stores_nothing_twice(
@@ -552,6 +553,7 @@ class TestMover:
         (fallido,) = r.json()["fallidos"]
         assert "próximo repaso" in fallido["error"]
         assert visto_antes == [("INBOX", UIDVALIDITY_MOVIENDO)]
+        assert db.query(MailMensaje).one().movido_desde["carpeta"] == "INBOX.Archive"  # where a sweep sends it back
         _sincronizar_inbox(db, {57: _crudo("Asunto 4", "<m4@example.org>")})
         db.expire_all()
         fila = db.query(MailMensaje).one()

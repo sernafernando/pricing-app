@@ -64,7 +64,7 @@ class ResultadoOut(BaseModel):
 class CarpetaOut(BaseModel):
     nombre: str
     papelera: bool
-    destino: bool  # mail can be moved there: not the Trash (use Delete) nor INBOX / Sent (Pricing shows them)
+    destino: bool  # mail can be moved there: every folder but the Trash (use Delete)
 
 
 class SeleccionOut(BaseModel):

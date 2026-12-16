@@ -82,10 +82,15 @@ def test_upgrade_and_downgrade(engine) -> None:
     with engine.begin() as conn:
         fila = conn.execute(text("SELECT en_servidor, delimitador, atributos FROM mail_sync_estado")).one()
         assert tuple(fila) == (True, None, None)  # INBOX, already read, is still on the server
-        conn.execute(text("INSERT INTO mail_mensajes (buzon_id, carpeta, huella) VALUES (1, 'INBOX', repeat('a', 64))"))
+        conn.execute(
+            text(
+                "INSERT INTO mail_mensajes (buzon_id, carpeta, huella, movido_desde)"
+                " VALUES (1, 'INBOX', repeat('a', 64), '{\"carpeta\": \"INBOX.spam\"}')"
+            )
+        )
         indices = conn.execute(text("SELECT indexname FROM pg_indexes WHERE schemaname = current_schema()")).scalars()
         assert "ix_mail_mensajes_buzon_huella" in set(indices)
     _step(engine, "downgrade")
     with engine.connect() as conn:
         assert not {"en_servidor", "delimitador", "atributos"} & _columnas(conn, "mail_sync_estado")
-        assert "huella" not in _columnas(conn, "mail_mensajes")
+        assert not {"huella", "movido_desde"} & _columnas(conn, "mail_mensajes")

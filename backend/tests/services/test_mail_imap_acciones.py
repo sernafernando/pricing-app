@@ -24,8 +24,9 @@ class Cliente:
         self.capabilities = capacidades
         self.falla: set[str] = set()  # commands the server answers NO
         self.validez = b"7"  # the UIDVALIDITY of the folder's SELECT answer
-        self.copyuid_sin_etiqueta: list[bytes] = []  # imaplib keeps "* OK [COPYUID ...]" for response("COPYUID")
-        self.respuesta_copy = b""  # the tagged answer's text, where COPY says COPYUID
+        # Like imaplib: a bracketed [COPYUID ...] code, tagged or untagged, is kept for response("COPYUID"), and
+        # uid() answers only the FETCH data ([None]), never the tagged answer's text.
+        self.copyuid_sin_etiqueta: list[bytes] = []
 
     def response(self, codigo):
         if codigo == "COPYUID":
@@ -36,9 +37,9 @@ class Cliente:
 
     def uid(self, comando, *args):
         self.registro.append((comando, *args))
-        if comando == "MOVE" and comando not in self.falla:
-            self.copyuid_sin_etiqueta = self.al_mover
-        return ("NO" if comando in self.falla else "OK"), [self.respuesta_copy if comando == "COPY" else b""]
+        if comando in ("MOVE", "COPY") and comando not in self.falla:
+            self.copyuid_sin_etiqueta = list(self.al_mover)
+        return ("NO" if comando in self.falla else "OK"), [None]
 
     al_mover: list[bytes] = []
 
@@ -132,8 +133,9 @@ def test_a_move_answers_the_new_uids_the_server_gives_untagged():
 
 
 def test_a_copy_answers_the_new_uids_of_its_tagged_answer_and_none_without_them():
+    """GGA: imaplib's uid() drops the tagged answer's text; its bracketed COPYUID is read with response()."""
     c, _ = _conexion("IMAP4REV1", "UIDPLUS")
-    c._mb.client.respuesta_copy = b"[COPYUID 9 3:4,8 20:22] Copy completed"
+    c._mb.client.al_mover = [b"9 3:4,8 20:22"]
     assert c.mover("INBOX", [3, 4, 8], "INBOX.Archive", 7) == (9, {3: 20, 4: 21, 8: 22})
     c, _ = _conexion("IMAP4REV1", "MOVE")
     assert c.mover("INBOX", [3], "INBOX.Archive", 7) is None

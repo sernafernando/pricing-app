@@ -681,3 +681,53 @@ class TestVentanaDeHistorial:
         assert db.query(MailSyncEstado).filter_by(carpeta="INBOX.spam").one().backfill_terminado is True
         carpeta, dia = falso.ventana
         assert carpeta == "INBOX.spam" and (datetime.now(UTC).date() - dia).days == 90
+
+
+class TestMovimientosTrabados:
+    """GGA: a request that died between "waiting in the destination" and the server's MOVE must not strand the row."""
+
+    def _esperando(self, db, buzon, minutos):
+        from datetime import timedelta
+
+        m = sync.mensaje(buzon.id, "INBOX", 7, 1, crudo(1, "Uno"), True)
+        db.add(m)
+        db.flush()
+        m.carpeta, m.uidvalidity, m.uid = "INBOX.Archive", sync.UIDVALIDITY_MOVIENDO, -m.id
+        m.movido_desde = {
+            "carpeta": "INBOX",
+            "uidvalidity": 7,
+            "uid": 1,
+            "at": (datetime.now(UTC) - timedelta(minutes=minutos)).isoformat(),
+        }
+        db.commit()
+        return m.id
+
+    def test_a_mail_still_in_its_old_folder_goes_back_there(self, db, buzon):
+        fila_id = self._esperando(db, buzon, 30)
+        db.add(MailSyncEstado(buzon_id=buzon.id, carpeta="INBOX", uidvalidity=7, ultimo_uid=1))  # already read
+        db.commit()
+        falso = ImapFalso({"INBOX": (7, {1: crudo(1, "Uno")}), "INBOX.Sent": (9, {}), "INBOX.Archive": (5, {})})
+        _correr(db, falso)
+        db.expire_all()
+        fila = db.get(MailMensaje, fila_id)
+        assert (fila.carpeta, fila.uidvalidity, fila.uid, fila.movido_desde) == ("INBOX", 7, 1, None)
+        assert db.query(MailMensaje).count() == 1
+
+    def test_if_the_old_folder_stored_it_again_the_two_rows_become_one_with_pricings_state(self, db, buzon):
+        fila_id = self._esperando(db, buzon, 30)
+        db.query(MailMensaje).filter_by(id=fila_id).update(
+            {MailMensaje.leido: True, MailMensaje.cliente_cust_id: 5, MailMensaje.vinculo_por: "manual"}
+        )
+        db.commit()
+        falso = ImapFalso({"INBOX": (7, {1: crudo(1, "Uno")}), "INBOX.Sent": (9, {}), "INBOX.Archive": (5, {})})
+        _correr(db, falso)  # INBOX's first run reads UID 1 again before the sweep
+        db.expire_all()
+        fila = db.query(MailMensaje).one()
+        assert (fila.carpeta, fila.uidvalidity, fila.uid, fila.leido, fila.cliente_cust_id) == ("INBOX", 7, 1, True, 5)
+
+    def test_a_recent_one_or_one_the_server_moved_keeps_waiting(self, db, buzon):
+        reciente = self._esperando(db, buzon, 1)
+        falso = ImapFalso({"INBOX": (7, {1: crudo(1, "Uno")}), "INBOX.Sent": (9, {}), "INBOX.Archive": (5, {})})
+        _correr(db, falso)
+        db.expire_all()
+        assert db.get(MailMensaje, reciente).uidvalidity == sync.UIDVALIDITY_MOVIENDO  # its request may be running

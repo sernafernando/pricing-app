@@ -78,9 +78,12 @@ class MailMensaje(Base):
     cliente_cust_id = Column(Integer, nullable=True, index=True)
     proveedor_id = Column(Integer, ForeignKey("proveedores.id", ondelete="SET NULL"), nullable=True, index=True)
     vinculo_por = Column(String(16), nullable=True)  # direccion | dominio | manual
-    # A mail moved without a known new UID waits under UIDVALIDITY 0 until the destination's sync takes it over: by
-    # Message-ID, or without one by this hash of From, To, Cc, Date, Subject and size.
+    # A mail moved in Pricing waits in its destination under `sync.UIDVALIDITY_MOVIENDO` until it has its new UID: the
+    # server's COPYUID, else the destination's sync takes it over by Message-ID, or without one by this hash of From,
+    # To, Cc, Date, Subject and size. `movido_desde` = where it was ({carpeta, uidvalidity, uid, at}) while it waits:
+    # if the server never moved it, the sync sends it back.
     huella = Column(String(64), nullable=True)
+    movido_desde = Column(JSON, nullable=True)
     creado_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
 
     __table_args__ = (

@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import logging
 from collections import defaultdict
+from datetime import UTC, datetime
 from dataclasses import dataclass, field
 from typing import Callable, Optional
 
@@ -213,6 +214,7 @@ def _a_esperar(db: Session, filas: list[_Fila], destino: str, entrante: bool) ->
     """Before the server moves them: the rows wait in the destination, so a failure after the move never leaves them
     pointing at a UID gone from their old folder (the destination's sync takes them over)."""
     sync.bloquear_carpeta(db, filas[0].buzon_id, destino)
+    ahora = datetime.now(UTC).isoformat()
     for f in filas:
         db.query(MailMensaje).filter(MailMensaje.id == f.id).update(
             {
@@ -220,6 +222,13 @@ def _a_esperar(db: Session, filas: list[_Fila], destino: str, entrante: bool) ->
                 MailMensaje.uidvalidity: UIDVALIDITY_MOVIENDO,
                 MailMensaje.uid: -f.id,  # unique among the waiting ones
                 MailMensaje.entrante: entrante,
+                # Where it was: if this request dies before the server moves it, the sync sends it back.
+                MailMensaje.movido_desde: {
+                    "carpeta": f.carpeta,
+                    "uidvalidity": f.uidvalidity,
+                    "uid": f.uid,
+                    "at": ahora,
+                },
             },
             synchronize_session=False,
         )
@@ -235,23 +244,12 @@ def _de_vuelta(db: Session, filas: list[_Fila]) -> None:
                 MailMensaje.uidvalidity: f.uidvalidity,
                 MailMensaje.uid: f.uid,
                 MailMensaje.entrante: f.entrante,
+                MailMensaje.movido_desde: None,
             },
             synchronize_session=False,
         )
     if filas:
         db.commit()
-
-
-def _fusionar(db: Session, fila: MailMensaje, otra: MailMensaje) -> None:
-    """The destination's sync stored the moved mail first: it keeps Pricing's read state and links, and the moved row
-    goes, so the mail is never there twice."""
-    otra.leido, otra.leido_pendiente = fila.leido, fila.leido_pendiente
-    if fila.vinculo_por and (otra.vinculo_por is None or fila.vinculo_por == "manual"):
-        otra.cliente_cust_id, otra.proveedor_id, otra.vinculo_por = (
-            fila.cliente_cust_id, fila.proveedor_id, fila.vinculo_por,
-        )  # fmt: skip
-    db.query(MailAdjunto).filter(MailAdjunto.mensaje_id == fila.id).delete(synchronize_session=False)
-    db.delete(fila)
 
 
 def _reubicar(db: Session, filas: list[_Fila], log_ids: list[int], copias: dict, destino: str) -> None:
@@ -277,10 +275,10 @@ def _reubicar(db: Session, filas: list[_Fila], log_ids: list[int], copias: dict,
             otra = en_destino.filter(
                 MailMensaje.message_id == fila.message_id, MailMensaje.uidvalidity != UIDVALIDITY_MOVIENDO
             ).first()
-        if otra is not None:
-            _fusionar(db, fila, otra)
+        if otra is not None:  # the destination's sync stored it first
+            sync.fusionar(db, fila, otra)
         else:
-            fila.uidvalidity, fila.uid = validez, uid
+            fila.uidvalidity, fila.uid, fila.movido_desde = validez, uid, None
     db.commit()
 
 
