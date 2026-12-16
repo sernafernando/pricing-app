@@ -6,12 +6,13 @@ Permiso: Ver mail (mail.ver); para responder y escribir, Enviar mail (mail.escri
 
 ## Para qué sirve
 
-Muestra el mail de los buzones de la empresa que tenés asignados, recibidos y enviados, sin entrar a la web de Ferozo. La lista se actualiza sola, sin refrescar: los mails nuevos de Recibidos aparecen a los pocos segundos de llegar al servidor (si el servidor no avisa, en unos 20 segundos; las demás carpetas, cada dos minutos como mucho) y conservás la carpeta, el mail abierto y el lugar de la lista. La historia completa se va cargando de noche.
+Muestra el mail de los buzones de la empresa que tenés asignados, con todas sus carpetas (Recibidos, Enviados, Spam, Archivo, Papelera y las que hayas creado), sin entrar a la web de Ferozo. La lista se actualiza sola, sin refrescar: los mails nuevos de Recibidos aparecen a los pocos segundos de llegar al servidor (si el servidor no avisa, en unos 20 segundos; las demás carpetas, cada dos minutos como mucho) y conservás la carpeta, el mail abierto y el lugar de la lista. La historia se va cargando de noche: completa en Recibidos y Enviados, y los últimos 90 días en las demás carpetas.
 
 ## Cómo se usa
 
 - La pantalla tiene tres columnas: a la izquierda las carpetas, en el medio la lista y a la derecha el mail abierto.
 - Arriba elegí un **Buzón** (o **Todos mis buzones**). En la columna de la izquierda elegí **Todos**, **Recibidos** o **Enviados**; **Sin leer**, **Sin vincular** y **Borradores** están debajo.
+- Más abajo están **las carpetas del servidor**, como en la web de Ferozo: INBOX, Enviados, Spam, Papelera y las demás, cada una con cuántos mails sin leer tiene. Las subcarpetas aparecen corridas a la derecha. Si tenés varios buzones, cada uno muestra sus carpetas debajo de su dirección. **Recibidos** y **Sin leer** siguen mostrando solo el INBOX; dentro de una carpeta, **Sin leer** muestra los no leídos de esa carpeta. Lo que está en la Papelera o en Spam se ve solo en su carpeta: no aparece en **Todos**, en **Sin vincular** ni en la ficha del cliente.
 - **Buscar** filtra por asunto o remitente.
 - Los mails **no leídos** tienen una barra azul a la izquierda, el fondo apenas teñido y el remitente en negrita. **Recibidos** muestra cuántos tenés sin leer. **Sin leer** muestra solo los recibidos que no abriste; se activa y desactiva tocándolo.
 - Tocá un mail para leerlo a la derecha; queda leído. La **X** de arriba a la derecha lo cierra. Se muestra primero solo el texto nuevo, sin la parte citada de mails anteriores. **Ver original** muestra el mail completo, sin imágenes externas ni código.
@@ -34,7 +35,7 @@ Con el permiso **Enviar mail** (mail.escribir):
 - Marcá la casilla de cada mail, o la de arriba de la lista para marcar toda la página. Si el filtro tiene más mails que la página, aparece **Seleccionar los N de este filtro** (hasta 1000).
 - Arriba de la lista aparece cuántos tenés seleccionados y qué podés hacer con ellos:
   - **Marcar leído** y **Marcar no leído**: cambia en Pricing en el momento, y en la web de Ferozo y en el celular en el próximo repaso (dos minutos como mucho).
-  - **Mover** (permiso Enviar mail): elegí una carpeta del servidor, por ejemplo Archivo o Spam. Hace falta que los mails sean de un solo buzón: elegilo arriba si tenés varios. Los mails movidos a otra carpeta dejan de verse en Pricing, que muestra solo Recibidos y Enviados. Ni INBOX ni Enviados son destino, porque Pricing ya los muestra; la Papelera tampoco: para eso está **Borrar**.
+  - **Mover** (permiso Enviar mail): elegí cualquier carpeta del servidor, también INBOX para sacar un mail de Spam o de Archivo. Hace falta que los mails sean de un solo buzón: elegilo arriba si tenés varios. El mail pasa a verse en su carpeta nueva, sin perder si estaba leído ni a qué cliente está vinculado. La Papelera no es destino: para eso está **Borrar**. Lo que está en la Papelera no se mueve desde Pricing.
   - **Borrar** (permiso Enviar mail): pide confirmación y manda los mails a la Papelera del servidor. Si el servidor no tiene Papelera, o si el mail ya está en la Papelera, se borra para siempre: te avisa por qué y lo pide confirmar de nuevo. Cada mail borrado queda registrado: quién, cuándo, de qué buzón y carpeta, remitente, destinatarios, asunto y fecha.
   - **Vincular a cliente** (permiso para editar contactos de clientes): vincula todos los seleccionados al cliente que elijas, igual que vincular de a uno.
 - Si algún mail no se pudo, te lo dice y queda seleccionado; los demás se hacen igual.

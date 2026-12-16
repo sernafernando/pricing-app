@@ -10,13 +10,13 @@ from typing import Optional
 
 from email_reply_parser import EmailReplyParser
 from imap_tools import AND, MailBox
-from sqlalchemy import or_
+from sqlalchemy import and_, func, or_
 from sqlalchemy.orm import Session, defer
 
 from app.core.secretos import cifrador_mail
 from app.models.auditoria import ENTIDAD_MAIL_MENSAJE, Auditoria, TipoAccion
 from app.models.mail_buzon import MailBuzon, MailBuzonAsignacion
-from app.models.mail_mensaje import MailAdjunto, MailMensaje
+from app.models.mail_mensaje import MailAdjunto, MailMensaje, MailSyncEstado
 from app.models.usuario import Usuario
 from app.models.usuario_rol_adicional import UsuarioRolAdicional
 
@@ -85,6 +85,29 @@ def visible(texto: Optional[str]) -> Optional[str]:
     return EmailReplyParser.parse_reply(texto).strip()
 
 
+SPAM = ("spam", "junk", "correo no deseado")  # a folder's last name, when the server flags none \\Junk
+
+
+def _apartadas(db: Session, ids: list[int]) -> dict[int, list[str]]:
+    """Per mailbox, its Trash and Spam folders (LIST flags \\Trash / \\Junk, else a usual name)."""
+    from app.services.mail.sync import papelera  # sync imports this module
+
+    por_buzon: dict[int, list[tuple[str, list[str], Optional[str]]]] = {}
+    for e in db.query(MailSyncEstado).filter(MailSyncEstado.buzon_id.in_(ids or [-1])):
+        por_buzon.setdefault(e.buzon_id, []).append((e.carpeta, e.atributos or [], e.delimitador))
+    apartadas: dict[int, list[str]] = {}
+    for buzon_id, carpetas in por_buzon.items():
+        tacho = papelera([(n, f) for n, f, _ in carpetas])
+        nombres = {tacho} - {None}
+        for nombre, flags, delimitador in carpetas:
+            ultimo = nombre.split(delimitador)[-1] if delimitador else nombre
+            if any(f.lower() == "\\junk" for f in flags) or ultimo.lower() in SPAM:
+                nombres.add(nombre)
+        if nombres:
+            apartadas[buzon_id] = sorted(nombres)
+    return apartadas
+
+
 def _filtrada(
     db: Session,
     usuario: Usuario,
@@ -96,20 +119,30 @@ def _filtrada(
     cliente_cust_id: Optional[int] = None,
     proveedor_id: Optional[int] = None,
     no_leidos: bool = False,
+    carpeta_servidor: Optional[str] = None,
 ):
-    """The user's mail under the list's filters; None when `buzon_id` is not one of the user's mailboxes."""
+    """The user's mail under the list's filters; None when `buzon_id` is not one of the user's mailboxes.
+    `carpeta_servidor` is one folder of the server, as the folder tree shows it."""
     ids = buzon_ids(db, usuario)
     if buzon_id is not None:
         if buzon_id not in ids:
             return None
         ids = [buzon_id]
     consulta = db.query(MailMensaje).filter(MailMensaje.buzon_id.in_(ids or [-1]))
+    if carpeta_servidor is None:  # Trash and Spam show only in their own folder, never in Todos nor a ficha
+        for buzon_id_, nombres in _apartadas(db, ids).items():
+            consulta = consulta.filter(~and_(MailMensaje.buzon_id == buzon_id_, MailMensaje.carpeta.in_(nombres)))
+    # Received and Sin leer stay the INBOX (mail-todas-las-carpetas S2): spam or archived mail is seen in its folder.
     if carpeta == "recibidos":
-        consulta = consulta.filter(MailMensaje.entrante.is_(True))
+        consulta = consulta.filter(MailMensaje.carpeta == "INBOX")
     elif carpeta == "enviados":
         consulta = consulta.filter(MailMensaje.entrante.is_(False))
-    if no_leidos:  # Mis pendientes and the inbox's "Sin leer": received mail not read yet
+    if carpeta_servidor is not None:
+        consulta = consulta.filter(MailMensaje.carpeta == carpeta_servidor)
+    if no_leidos:  # Mis pendientes and the inbox's "Sin leer": received mail not read yet, of INBOX or the open folder
         consulta = consulta.filter(MailMensaje.entrante.is_(True), MailMensaje.leido.is_(False))
+        if carpeta_servidor is None:
+            consulta = consulta.filter(MailMensaje.carpeta == "INBOX")
     if vinculo == "sin_vincular":
         consulta = consulta.filter(MailMensaje.cliente_cust_id.is_(None), MailMensaje.proveedor_id.is_(None))
     if cliente_cust_id is not None:
@@ -168,9 +201,56 @@ def no_leidos(db: Session, usuario: Usuario, buzon_id: Optional[int] = None) -> 
         return 0
     return (
         db.query(MailMensaje)
-        .filter(MailMensaje.buzon_id.in_(ids), MailMensaje.entrante.is_(True), MailMensaje.leido.is_(False))
+        .filter(
+            MailMensaje.buzon_id.in_(ids),
+            MailMensaje.entrante.is_(True),
+            MailMensaje.carpeta == "INBOX",
+            MailMensaje.leido.is_(False),
+        )
         .count()
     )
+
+
+def carpetas(db: Session, usuario: Usuario) -> list[dict]:
+    """The folder tree of the user's mailboxes (mail-todas-las-carpetas S2): the folders the server still has, INBOX
+    first, then Sent, then the rest by name, each with its received mail not read yet."""
+    from app.services.mail.sync import papelera  # sync imports this module
+
+    ids = buzon_ids(db, usuario)
+    if not ids:
+        return []
+    estados = (
+        db.query(MailSyncEstado)
+        .filter(MailSyncEstado.buzon_id.in_(ids), MailSyncEstado.en_servidor.is_(True))
+        .order_by(MailSyncEstado.buzon_id, MailSyncEstado.carpeta)
+        .all()
+    )
+    sin_leer = dict(
+        ((b, c), n)
+        for b, c, n in db.query(MailMensaje.buzon_id, MailMensaje.carpeta, func.count(MailMensaje.id))
+        .filter(MailMensaje.buzon_id.in_(ids), MailMensaje.entrante.is_(True), MailMensaje.leido.is_(False))
+        .group_by(MailMensaje.buzon_id, MailMensaje.carpeta)
+    )
+    enviados = dict(db.query(MailBuzon.id, MailBuzon.carpeta_enviados).filter(MailBuzon.id.in_(ids)))
+    resultado = []
+    for buzon_id in sorted({e.buzon_id for e in estados}):
+        del_buzon = [e for e in estados if e.buzon_id == buzon_id]
+        tacho = papelera([(e.carpeta, e.atributos or []) for e in del_buzon])
+        sent = {e.carpeta for e in del_buzon if any(f.lower() == "\\sent" for f in e.atributos or [])}
+        sent |= {enviados.get(buzon_id)} - {None}
+        orden = sorted(del_buzon, key=lambda e: (e.carpeta != "INBOX", e.carpeta not in sent, e.carpeta.lower()))
+        resultado += [
+            {
+                "buzon_id": buzon_id,
+                "nombre": e.carpeta,
+                "delimitador": e.delimitador,
+                "papelera": e.carpeta == tacho,
+                "enviados": e.carpeta in sent,
+                "no_leidos": 0 if e.carpeta == tacho else sin_leer.get((buzon_id, e.carpeta), 0),  # no read state
+            }
+            for e in orden
+        ]
+    return resultado
 
 
 def mensaje_visible(db: Session, usuario: Usuario, mensaje_id: int) -> Optional[MailMensaje]:

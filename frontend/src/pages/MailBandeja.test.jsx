@@ -64,6 +64,13 @@ beforeEach(() => {
     if (url === '/mail/mis-buzones') return Promise.resolve({ data: [{ id: 1, direccion: 'ventas@example.com', nombre: 'Ventas' }] });
     if (url === '/mail/mensajes') return Promise.resolve({ data: { total: 1, mensajes: [RESUMEN] } });
     if (url === '/mail/mensajes/11') return Promise.resolve({ data: COMPLETO });
+    if (url === '/mail/carpetas')
+      return Promise.resolve({
+        data: [
+          { buzon_id: 1, nombre: 'INBOX', delimitador: '.', papelera: false, enviados: false, no_leidos: 0 },
+          { buzon_id: 1, nombre: 'INBOX.spam', delimitador: '.', papelera: false, enviados: false, no_leidos: 2 },
+        ],
+      });
     return Promise.reject(new Error(url));
   });
 });
@@ -85,6 +92,22 @@ describe('MailBandeja', () => {
       expect(api.get).toHaveBeenLastCalledWith('/mail/mensajes', {
         params: { buzon_id: 1, carpeta: 'enviados', q: 'stock', vinculo: 'sin_vincular', offset: 0, limit: 50 },
       }),
+    );
+  });
+
+  it('shows a server folder of the tree with its unread count (mail-todas-las-carpetas S2)', async () => {
+    abrir();
+    const spam = await screen.findByRole('button', { name: 'spam' });
+    expect(within(spam).getByLabelText('2 sin leer')).toBeInTheDocument();
+    fireEvent.click(spam);
+    await waitFor(() =>
+      expect(api.get).toHaveBeenLastCalledWith('/mail/mensajes', {
+        params: { buzon_id: 1, carpeta_servidor: 'INBOX.spam', offset: 0, limit: 50 },
+      }),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Recibidos' }));
+    await waitFor(() =>
+      expect(api.get).toHaveBeenLastCalledWith('/mail/mensajes', { params: { buzon_id: 1, carpeta: 'recibidos', offset: 0, limit: 50 } }),
     );
   });
 
