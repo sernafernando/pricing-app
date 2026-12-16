@@ -226,12 +226,18 @@ SORTS = (
     "listing_kind",
     # Total TP: only with "Costos TP" on (the only column it exists in), always on for `tplink.solo`.
     "total_tp",
+    # Operations (packs or lone orders, the Operaciones KPI's count) per node: the "group" view only, the
+    # "Ranking de marcas" "Ventas" (owner: "tiene el total de plata de las ventas no la cantidad de ventas").
+    "operations",
     *SELL_SORTS,
     *COUPON_SORTS,
 )
 # The sorts only canal=fuera has (metricas-fuera-iva): the Venta without VAT. Apart from `SORTS`, which every
 # canal takes; the router answers 422 for these on any other canal.
 FUERA_SORTS = ("gross_sin_iva",)
+# The sorts only a node of the "group" view has (its operations): the router answers 422 where the rows are products
+# or publications (the product and publication views, a node's products below the last level).
+GROUP_SORTS = ("operations",)
 MARGIN_SORTS = ("total_gauss", "markup", "markup_delta", "ads_cost", "total_tp", *SELL_SORTS, *COUPON_SORTS)
 SERIES_DAYS = 90
 WINDOWS = (("3d", 3), ("7d", 7), ("15d", 15), ("30d", 30))
@@ -650,6 +656,9 @@ class Row:
     publications_count: int = 0
     # Distinct products of a group row (a "group" view row only).
     products_count: int = 0
+    # Operations of a group row in the period (packs or lone orders, each once): only when the page is sorted by
+    # them (`sort=operations`, the "group" view), None otherwise.
+    operations: Optional[int] = None
     # The tree level of a node of the "group" view (one of `groups.LEVEL_KINDS`)
     # and what it opens into (a level, or "product"); None on other rows.
     level: Optional[str] = None
@@ -2429,7 +2438,11 @@ class Board:
             "total_gauss_cupones": rows.c.total_gauss_cupones if self.cupones else None,
             "markup_cupones": rows.c.markup_cupones if self.cupones else None,
             "gross_sin_iva": rows.c.gross_net if self.net else None,
+            "operations": rows.c.get("operations"),
         }
+        if self.f.sort == "operations" and sort_cols["operations"] is None:
+            # The router answers 422 first; never a silent fallback to another order.
+            raise ValueError("sort=operations is a group view sort: only its nodes count operations")
         if self.f.sort == "gross_sin_iva" and not self.net:
             # The router answers 422 first; never a silent fallback to another order.
             raise ValueError("sort=gross_sin_iva needs canal=fuera: only the PDF lines have a Venta without VAT")
@@ -2815,9 +2828,33 @@ class Board:
             func.coalesce(g.c.last_day, g.c.start_day).label("ref_day"),
             *self._sell_sort_columns(g),
         )
+        if self.f.sort == "operations":
+            ops = self._group_operations(gp, key)
+            q = q.add_columns(func.coalesce(ops.c.operations, 0).label("operations")).outerjoin(ops, ops.c.rk == g.c.rk)
         if self.f.solo_con_ventas:
             q = q.where(self._has_activity(g.c))
         return q.subquery("group_rows")
+
+    def _group_operations(self, gp: Any, key: Any) -> Any:
+        """Each node's operations of the period: the packs or lone orders (`group_key`) with a sold line of one of
+        its pairs -- `_operations`' count (the Operaciones KPI), per node. A pack with two pairs of the node counts
+        once; ML and fuera lines alike (`_read_lines`, keyed)."""
+        f = self.f
+        lines = self._held_lines(
+            "board_group_ops_lines",
+            self._read_lines([day_bounds(f.date_from, f.date_to)], keyed=True),
+            ("product", "mla", "day", "group_key"),
+        )
+        return (
+            self._in_mla_set(
+                select(key.label("rk"), func.count(func.distinct(lines.c.group_key)).label("operations"))
+                .select_from(gp)
+                .join(lines, and_(lines.c.product == gp.c.product, lines.c.mla == gp.c.mla)),
+                lines.c.mla,
+            )
+            .group_by(key)
+            .subquery("group_ops")
+        )
 
     def group_counts(self) -> Tuple[int, int]:
         """`(nodes, nodes with units in the period)` of the level below the
@@ -2851,6 +2888,7 @@ class Board:
                     child_level=self.levels[level + 1],
                     **self._sums_of(r, ref_day),
                     products_count=int(r["products"] or 0),
+                    operations=int(r["operations"]) if "operations" in r else None,
                     canal=self._canal_of(r),
                 )
             )
@@ -4009,6 +4047,7 @@ __all__ = [
     "COMPARE",
     "DIMENSIONS",
     "GROUP_BY",
+    "GROUP_SORTS",
     "Kpis",
     "FILTER_FIELDS",
     "MARGIN_SORTS",

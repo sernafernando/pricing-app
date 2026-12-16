@@ -70,7 +70,15 @@ SCENARIOS: List[Tuple[str, Dict[str, Any]]] = [
     ("costos tp", TP),
     ("restar publicidad", ADS),
     ("restar todo", {**ADS, "restar_todo": True}),
-    *[(f"sort {s}", {"sort": s, **(TP if s == "total_tp" else {})}) for s in board.SORTS if s not in board.SELL_SORTS],
+    *[
+        (f"sort {s}", {"sort": s, **(TP if s == "total_tp" else {})})
+        for s in board.SORTS
+        if s not in board.SELL_SORTS + board.GROUP_SORTS
+    ],
+    *[
+        (f"grouped by marca, sort {s}", {"group_by": "group", "dimension": "marca", "sort": s})
+        for s in board.GROUP_SORTS
+    ],
     ("every filter", EVERY_FILTER),
     ("every filter, by publication", {**EVERY_FILTER, "group_by": "publication"}),
     ("every filter, grouped by pm", {**EVERY_FILTER, "group_by": "group", "dimension": "pm"}),

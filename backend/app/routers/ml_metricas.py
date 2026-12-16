@@ -42,7 +42,7 @@ from typing import Annotated, Any, Callable, Dict, FrozenSet, List, NamedTuple, 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi import Path as FastapiPath
 from fastapi.responses import JSONResponse, StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, SerializerFunctionWrapHandler, model_serializer
 from sqlalchemy import and_, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -204,6 +204,10 @@ class BoardRow(BaseModel):
     publications_count: int
     # Distinct products of a group row (the "Agrupado" view); null elsewhere.
     products_count: Optional[int] = None
+    # Operations of a group row in the period (packs or lone orders, the Operaciones KPI's count): only when the
+    # page is sorted by them (`sort=operations`, the "Ranking de marcas" "Ventas"); absent otherwise, so every other
+    # answer keeps its bytes.
+    operations: Optional[int] = None
     # The tree level of a row of the "Agrupado" view (a level kind, or
     # "product" at the leaf) and what it opens into (null at the leaf);
     # null in the other views.
@@ -253,6 +257,14 @@ class BoardRow(BaseModel):
     # period's frozen total. Null without `ml_metricas.ver_ganancia`, on a group row, on "sin producto" and for a
     # product with no cost (never 0).
     costo_si: Optional[CostoSiPayload] = None
+
+    @model_serializer(mode="wrap")
+    def _without_null_operations(self, handler: SerializerFunctionWrapHandler) -> Dict[str, Any]:
+        """`operations` only when the page is sorted by them: every other board answer keeps the bytes it had."""
+        data = handler(self)
+        if data.get("operations") is None:
+            data.pop("operations", None)
+        return data
 
 
 class BoardFacets(BaseModel):
@@ -942,6 +954,7 @@ def _row_out(
         marca=row.marca,
         publications_count=row.publications_count,
         products_count=row.products_count if group_view else None,
+        operations=row.operations if group_view else None,
         level=row.level if group_view else (groups.PRODUCT_LEVEL if leaf else None),
         child_level=row.child_level if group_view else None,
         units=row.units,
@@ -1210,6 +1223,9 @@ def get_board(
     chip count scoped by the other filters. Every number -- money, units, all
     windows, the 24h included -- from the orders themselves
     (`ml_daily_metrics.sales.sale_lines`), the same rules as Ventas ML."""
+    if f.sort in board.GROUP_SORTS and f.group_by != "group":
+        # Only a node counts its operations (the brand ranking's "Ventas"); a product row has no such column.
+        raise HTTPException(status_code=422, detail=f"sort={f.sort} sólo aplica a la vista agrupada")
     tp_solo = _tp_solo_of(tp_solo, db, current_user)
     can_see_margin, scope_pairs = _viewer(db, current_user, tp_solo, f.canal)
     f = _margin_gate(f, can_see_margin)
@@ -1233,8 +1249,18 @@ def get_board(
 # "Ranking de marcas" (metricas-auditoria S8, owner: "intentemos ver si entran las primeras 5"): the brands one ranking
 # answers. The page shows them all, or four where five do not fit.
 RANKING_MARCAS = 5
-# The sorts the ranking offers: sales (with or without VAT), units, ganancia and markup (with or without sell out).
-RANKING_SORTS = ("gross", "gross_sin_iva", "units", "total_gauss", "total_gauss_sell", "markup", "markup_sell")
+# The sorts the ranking offers: Ventas (operations), Monto (with or without VAT), units, ganancia and markup (with or
+# without sell out).
+RANKING_SORTS = (
+    "operations",
+    "gross",
+    "gross_sin_iva",
+    "units",
+    "total_gauss",
+    "total_gauss_sell",
+    "markup",
+    "markup_sell",
+)
 
 
 def _ranking_sin_tp_solo(
@@ -1843,6 +1869,9 @@ def get_group_nodes(
     scope = _parse_path(path, f.dimension)
     levels = groups.levels_of(f.dimension)
     leaf = len(scope) == len(levels) - 1
+    if leaf and f.sort in board.GROUP_SORTS:
+        # Below the last level the rows are products: they count no operations (never a silent other order).
+        raise HTTPException(status_code=422, detail=f"sort={f.sort} sólo aplica a los nodos de la vista agrupada")
     with board.Board(
         db,
         replace(f, group_by="product" if leaf else "group"),
