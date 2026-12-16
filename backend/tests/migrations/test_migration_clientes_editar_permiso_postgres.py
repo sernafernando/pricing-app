@@ -70,11 +70,14 @@ def test_granted_where_clientes_ver_is_granted_and_removed_on_downgrade() -> Non
             ).one()
             assert tuple(fila) == ("Editar datos de clientes", "clientes", False)
             assert [r[0] for r in conn.execute(text(_ROLES), {"codigo": CODIGO})] == ["ADMIN", "GERENTE"]
-            assert [tuple(r) for r in conn.execute(text(_OVERRIDES), {"codigo": CODIGO})] == [("con_override", True)]
+            assert [tuple(r) for r in conn.execute(text(_OVERRIDES), {"codigo": CODIGO})] == [
+                ("con_override", True),
+                ("con_quita", False),
+            ]
         run_migration(eng, "upgrade", _PATH)  # idempotent: a second run adds nothing
         with eng.connect() as conn:
             assert len(list(conn.execute(text(_ROLES), {"codigo": CODIGO}))) == 2
-            assert len(list(conn.execute(text(_OVERRIDES), {"codigo": CODIGO}))) == 1
+            assert len(list(conn.execute(text(_OVERRIDES), {"codigo": CODIGO}))) == 2
         run_migration(eng, "downgrade", _PATH)
         with eng.connect() as conn:
             assert conn.execute(text("SELECT count(*) FROM permisos WHERE codigo = :c"), {"c": CODIGO}).scalar() == 0
@@ -82,3 +85,22 @@ def test_granted_where_clientes_ver_is_granted_and_removed_on_downgrade() -> Non
             assert list(conn.execute(text(_OVERRIDES), {"codigo": CODIGO})) == []
             # clientes.ver itself is untouched.
             assert [r[0] for r in conn.execute(text(_ROLES), {"codigo": "clientes.ver"})] == ["ADMIN", "GERENTE"]
+
+
+@pytest.mark.postgres
+def test_a_user_whose_role_sees_clientes_but_whose_override_takes_it_away_does_not_get_the_edit() -> None:
+    # con_quita has clientes.ver revoked by an override: whatever role they have, clientes.editar is revoked too.
+    with throwaway_schema(_build) as eng:
+        with eng.connect() as conn:
+            revocado = conn.execute(
+                text(
+                    "SELECT o.concedido FROM usuarios_permisos_override o JOIN usuarios u ON u.id = o.usuario_id "
+                    "JOIN permisos p ON p.id = o.permiso_id WHERE u.username = 'con_quita' AND p.codigo = :c"
+                ),
+                {"c": CODIGO},
+            ).scalar_one()
+            assert revocado is False
+            assert "GERENTE" in [r[0] for r in conn.execute(text(_ROLES), {"codigo": CODIGO})]
+        run_migration(eng, "downgrade", _PATH)
+        with eng.connect() as conn:
+            assert conn.execute(text("SELECT count(*) FROM usuarios_permisos_override")).scalar() == 2  # clientes.ver

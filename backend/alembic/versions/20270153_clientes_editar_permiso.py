@@ -1,6 +1,7 @@
 """`clientes.editar`: editing a customer's main data (name, email, phones, address) in the Clientes card. The PATCH
 asked only a login; it now asks this permission. It is granted to every role and every user override that grants
-`clientes.ver` today, so nobody loses the edit they have (#2742). The downgrade removes it with every grant.
+`clientes.ver` today, so nobody loses the edit they have (#2742); a user override that revokes `clientes.ver` also
+revokes `clientes.editar`, so their role does not give it back. The downgrade removes it with every grant and revoke.
 
 Revision ID: 20270153_clientes_editar_permiso
 Revises: 20270147_gbp_ws_vendedores
@@ -55,6 +56,17 @@ _GRANT_OVERRIDES = sa.text("""
     ON CONFLICT (usuario_id, permiso_id) DO NOTHING
 """)
 
+# Every user override that revokes clientes.ver today: their role would grant clientes.editar, so revoke it too.
+_REVOKE_OVERRIDES = sa.text("""
+    INSERT INTO usuarios_permisos_override (usuario_id, permiso_id, concedido, motivo, created_at)
+    SELECT o.usuario_id, nuevo.id, false, 'Como clientes.ver revocado (20270153)', NOW()
+    FROM usuarios_permisos_override o
+    JOIN permisos base ON base.id = o.permiso_id AND base.codigo = :base
+    CROSS JOIN permisos nuevo
+    WHERE nuevo.codigo = :codigo AND NOT o.concedido
+    ON CONFLICT (usuario_id, permiso_id) DO NOTHING
+""")
+
 _DELETE_ROLES = sa.text(
     "DELETE FROM roles_permisos_base WHERE permiso_id IN (SELECT id FROM permisos WHERE codigo = :codigo)"
 )
@@ -69,6 +81,7 @@ def upgrade() -> None:
     conn.execute(_INSERT_PERMISO, {"codigo": CODIGO})
     conn.execute(_GRANT_ROLES, {"codigo": CODIGO, "base": BASE})
     conn.execute(_GRANT_OVERRIDES, {"codigo": CODIGO, "base": BASE})
+    conn.execute(_REVOKE_OVERRIDES, {"codigo": CODIGO, "base": BASE})
 
 
 def downgrade() -> None:
