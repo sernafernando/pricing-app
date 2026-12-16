@@ -903,3 +903,42 @@ def test_quick_pvp_edit_does_not_reprice_the_web(mundo, active_user) -> None:
 
     assert float(_fila(mundo, C).precio_web_transferencia) == 1000.0
     assert _cambios(mundo, C) == []
+
+
+def test_bulk_pvp_failing_mid_product_still_recomputes_the_prices_it_wrote(mundo, active_user, permisos, monkeypatch):
+    """A product whose PVP cuota fails after its PVP Clásica was written keeps that price: its markup follows it."""
+    from app.api.endpoints.productos_shared import CalculoPVPMasivoRequest
+    from app.services import pricing_calculator as pc
+
+    _pricing(mundo, C, precio_lista_ml=CLASICA, markup_pvp=-99.0)
+    mundo.commit()
+    mundo.autoflush = False
+    real = pc.calcular_precio_producto
+
+    def precio(*a, **k):
+        if k.get("pricelist_id") == 18:
+            raise RuntimeError("cuota rota")
+        return real(*a, **k)
+
+    monkeypatch.setattr(pc, "calcular_precio_producto", precio)
+
+    epp.calcular_pvp_masivo(
+        CalculoPVPMasivoRequest(item_ids=[C], markup_pvp_clasica=40.0, adicional_cuotas=5.0),
+        db=mundo,
+        current_user=active_user,
+    )
+
+    assert float(_fila(mundo, C).precio_pvp) > 0
+    assert _congruente(mundo, C)["markup_pvp"] == pytest.approx(40.0, abs=0.5)
+
+
+def test_bulk_clasica_markup_answers_the_stored_price(mundo, active_user) -> None:
+    _pricing(mundo, C, precio_lista_ml=CLASICA)
+
+    r = ep.aplicar_markup_masivo(
+        ep.AplicarMarkupMasivoRequest(markup_objetivo=30.0, recalcular_cuotas=False, item_ids=[C]),
+        db=mundo,
+        current_user=active_user,
+    )
+
+    assert r["resultados"][0]["precio_nuevo"] == float(_fila(mundo, C).precio_lista_ml)

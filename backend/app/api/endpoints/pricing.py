@@ -1360,15 +1360,15 @@ def aplicar_markup_masivo(
 
             # Markup real of the price actually stored (rounded), by the shared formula
             grupo_id = obtener_grupo_subcategoria(db, producto.subcategoria_id)
-            calculo = limpio_y_markup(
+            calculo_markup = limpio_y_markup(
                 db, producto, round(precio_nuevo), request.pricelist_id, grupo_id, costo_ars, costo_envio
             )
 
-            if calculo is None:
+            if calculo_markup is None:
                 res["error"] = f"Sin comisión configurada para lista {request.pricelist_id}"
                 resultados.append(res)
                 continue
-            markup_real = calculo[1]
+            markup_real = calculo_markup[1]
 
             # Persistir / crear registro de pricing
             if not pricing_obj:
@@ -1435,7 +1435,7 @@ def aplicar_markup_masivo(
 
             db.commit()
 
-            res["precio_nuevo"] = precio_nuevo
+            res["precio_nuevo"] = float(round(precio_nuevo))  # the price stored, the one markup_real is of
             res["markup_real"] = markup_real
             res["ok"] = True
 

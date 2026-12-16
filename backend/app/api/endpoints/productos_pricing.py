@@ -674,6 +674,8 @@ def calcular_pvp_masivo(
             if not producto_pricing:
                 producto_pricing = ProductoPricing(item_id=producto_erp.item_id, usuario_id=current_user.id)
                 db.add(producto_pricing)
+            # Before any price is written: a product that fails halfway keeps what it wrote, and its markups follow it
+            escritos.append(producto_erp.item_id)
 
             # Resolve real shipping cost: batch resolver takes priority over ERP envio.
             costo_envio_pvp = envio_real_by_item.get(producto_erp.item_id)
@@ -770,7 +772,6 @@ def calcular_pvp_masivo(
 
             producto_pricing.fecha_modificacion = datetime.now(UTC)
             procesados += 1
-            escritos.append(producto_erp.item_id)
 
         except Exception as e:
             logger.error("Error procesando producto %s: %s", producto_erp.item_id, e, exc_info=True)
@@ -1022,6 +1023,8 @@ def recalcular_cuotas_masivo(
                     else markup_adicional_global
                 )
 
+            escritos.append(producto_erp.item_id)  # before any cuota is written (see calcular_pvp_masivo)
+
             # Calcular cada cuota
             for nombre_precio, (pricelist_id, _markup) in cuotas_config.items():
                 try:
@@ -1049,7 +1052,6 @@ def recalcular_cuotas_masivo(
             producto_pricing.usuario_id = current_user.id
             producto_pricing.fecha_modificacion = datetime.now(UTC)
             procesados += 1
-            escritos.append(producto_erp.item_id)
 
         except Exception as e:
             logger.warning(f"Error recalculando cuotas producto {producto_erp.item_id}: {str(e)}")
