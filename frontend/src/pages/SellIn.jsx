@@ -260,6 +260,7 @@ export default function SellIn() {
               marcas={marcas}
               puedeGestionar={false}
               puedeAprobar={tienePermiso('tacticals.aprobar')}
+              puedeVerificar={tienePermiso('tacticals.verificar_pagos')}
               onSaved={actualizar}
               onVerCompra={verCompra}
               onClose={cerrarPanel}
@@ -271,6 +272,7 @@ export default function SellIn() {
               campanaId={panel.id}
               puedeGestionar={false}
               puedeAprobar={tienePermiso('tacticals.aprobar')}
+              puedeVerificar={tienePermiso('tacticals.verificar_pagos')}
               onSaved={actualizar}
               onClose={cerrarPanel}
             />
@@ -280,6 +282,7 @@ export default function SellIn() {
               compraId={panel.id}
               puedeGestionar={false}
               puedeAprobar={tienePermiso('tacticals.aprobar')}
+              puedeVerificar={tienePermiso('tacticals.verificar_pagos')}
               onChanged={actualizar}
               onVerBono={verBono}
               onClose={cerrarPanel}
@@ -307,6 +310,7 @@ export default function SellIn() {
               tipoInicial={tipoDeEnlace}
               puedeGestionar={(tipoTactical) => tienePermiso(`${tipoTactical}.gestionar`)}
               puedeAprobar={tienePermiso('tacticals.aprobar')}
+              puedeVerificar={tienePermiso('tacticals.verificar_pagos')}
               onRenovar={(t) => navigate(`/sell-in/tactical/nuevo?tipo=${t.tipo}&renovar=${t.id}`)}
               onEditar={(t) => navigate(`/sell-in/tactical/nuevo?tipo=${t.tipo}&editar=${t.id}`)}
               onCambio={actualizar}
