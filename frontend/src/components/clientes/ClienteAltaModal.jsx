@@ -40,6 +40,10 @@ function Existentes({ existentes, onElegido, onIrFicha }) {
  * (`GET /clientes/alta/buscar`) and, if it exists, the customer is shown instead of the form. Then the form
  * (`POST /clientes/alta`, S10). The parent mounts it only while open, so each opening starts fresh.
  *
+ * The seller (gbp-ws-vendedores S1): GBP gives the new customer the seller of the GBP web-service user that creates
+ * it. A creator with a seller of their own and without clientes.asignar_vendedor sees theirs read-only
+ * (`vendedor_editable` false); anyone else picks one of the sellers with a GBP user, by default their own.
+ *
  * - `onCreated(cliente)`: after a successful creation (`{cust_id, nombre, documento, odoo_estado}`).
  * - `onElegido(existente)`: optional; when given, an existing customer can be picked ("Usar este cliente").
  * - `inicial`: optional prefill `{telefono, nombre}` (e.g. from a WhatsApp chat).
@@ -63,6 +67,7 @@ export default function ClienteAltaModal({ isOpen = true, onClose, onCreated, on
     localidad: '',
     codigoPostal: '',
     provincia: '',
+    vendedor: '',
   });
   const [ocupado, setOcupado] = useState(false);
   const [error, setError] = useState(null);
@@ -73,7 +78,11 @@ export default function ClienteAltaModal({ isOpen = true, onClose, onCreated, on
     let vigente = true;
     api
       .get('/clientes/alta/opciones')
-      .then(({ data }) => vigente && setOpciones(data))
+      .then(({ data }) => {
+        if (!vigente) return;
+        setOpciones(data);
+        if (data.vendedor) setForm((prev) => ({ ...prev, vendedor: String(data.vendedor.sm_id) }));
+      })
       .catch((e) => vigente && setErrorOpciones(motivo(e, 'No se pudieron cargar las opciones. Probá de nuevo.')));
     return () => {
       vigente = false;
@@ -114,6 +123,7 @@ export default function ClienteAltaModal({ isOpen = true, onClose, onCreated, on
   const validar = () => {
     if (!form.nombre.trim()) return 'El nombre es obligatorio';
     if (!form.condicion) return 'Elegí la condición fiscal';
+    if (!form.vendedor) return 'Elegí el vendedor';
     if (form.paraEnvio && (!form.direccion.trim() || !form.localidad.trim() || !form.codigoPostal.trim() || !form.provincia)) {
       return ENVIO_INCOMPLETO;
     }
@@ -142,6 +152,7 @@ export default function ClienteAltaModal({ isOpen = true, onClose, onCreated, on
         provincia_id: form.provincia ? Number(form.provincia) : null,
         telefono: textoONull(form.telefono),
         email: textoONull(form.email),
+        sm_id: Number(form.vendedor),
       });
       setCreado(data);
       setPaso('creado');
@@ -162,6 +173,11 @@ export default function ClienteAltaModal({ isOpen = true, onClose, onCreated, on
   };
 
   const habilitada = opciones?.habilitada === true;
+  // A forced own seller without a GBP user cannot create: the backend would answer 409 vendedor_sin_credencial.
+  const vendedorSinUsuario =
+    opciones?.vendedor_editable === false &&
+    !!opciones.vendedor &&
+    !opciones.vendedores.some((v) => v.sm_id === opciones.vendedor.sm_id);
 
   let footer;
   if (paso === 'creado') {
@@ -184,7 +200,7 @@ export default function ClienteAltaModal({ isOpen = true, onClose, onCreated, on
         onConfirm={crear}
         confirmText="Crear cliente"
         confirmLoading={ocupado}
-        confirmDisabled={!habilitada}
+        confirmDisabled={!habilitada || vendedorSinUsuario}
       />
     );
   } else {
@@ -275,6 +291,33 @@ export default function ClienteAltaModal({ isOpen = true, onClose, onCreated, on
                 ))}
               </select>
             </label>
+            {opciones.vendedor_editable ? (
+              <label className={styles.campo}>
+                <span className={styles.required}>Vendedor</span>
+                <select className={styles.select} value={form.vendedor} onChange={campo('vendedor')}>
+                  <option value="">Seleccionar...</option>
+                  {opciones.vendedores.map((v) => (
+                    <option key={v.sm_id} value={v.sm_id}>
+                      {v.nombre || `Vendedor ${v.sm_id}`}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : (
+              <label className={styles.campo}>
+                <span>Vendedor</span>
+                <input className={styles.input} value={opciones.vendedor?.nombre || ''} readOnly />
+              </label>
+            )}
+            {vendedorSinUsuario && (
+              <ModalAlert type="warning">
+                Tu vendedor no tiene usuario de GBP cargado: pedile a un administrador que lo cargue en Admin → Usuarios
+                GBP.
+              </ModalAlert>
+            )}
+            {opciones.vendedor_editable && opciones.vendedores.length === 0 && (
+              <p className={styles.nota}>Ningún vendedor tiene usuario de GBP cargado todavía.</p>
+            )}
             <div className={styles.fila}>
               <label className={styles.campo}>
                 <span>Teléfono</span>

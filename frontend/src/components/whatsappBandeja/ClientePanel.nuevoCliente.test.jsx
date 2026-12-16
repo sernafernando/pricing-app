@@ -41,6 +41,10 @@ const OPCIONES = {
   provincias: [{ state_id: 1, state_desc: 'Buenos Aires' }],
   condicion_fiscal_dni: 2,
   habilitada: true,
+  // The creator's own seller, fixed (gbp-ws-vendedores S1).
+  vendedores: [{ sm_id: 7, nombre: 'Vendedora Prueba' }],
+  vendedor: { sm_id: 7, nombre: 'Vendedora Prueba' },
+  vendedor_editable: false,
 };
 let existentes;
 
