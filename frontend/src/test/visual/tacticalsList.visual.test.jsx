@@ -118,6 +118,42 @@ describe.each([
     if (SHOTS_DIR) await page.screenshot({ path: `${SHOTS_DIR}/tacticals-lista-${theme}-${width}.png` });
   });
 
+  // siso-pago-verificado S3: a verified payment's cell is green in both themes; the Verificado check fits the cell.
+  it('paints a verified payment green and fits the Verificado check under each loaded payment', async () => {
+    const verificada = {
+      ...COBRANZA_FONDO,
+      verificado: true,
+      verificado_por: 2,
+      verificado_por_nombre: 'Alejandro',
+      verificado_at: '2026-11-10T15:05:00Z',
+    };
+    tacticalsAPI.listar.mockResolvedValue({
+      data: pagina([{ ...TACTICALS[0], cobranza: verificada }, ...TACTICALS.slice(1, -1), { ...TACTICALS.at(-1), cobranza: COBRANZA_FONDO }]),
+    });
+    await page.viewport(width, height);
+    setTheme(theme);
+    document.body.style.background = 'var(--cf-bg-app)';
+    const screen = await render(
+      <MemoryRouter initialEntries={['/sell-in?tab=tacticals']}>
+        <Shell>
+          <SellIn />
+        </Shell>
+      </MemoryRouter>,
+    );
+
+    const check = screen.getByRole('checkbox', { name: 'Pago verificado de Tacticals BPS Noviembre Q1FY27' });
+    await expect.element(check).toBeVisible();
+    await expect.element(check).toBeChecked();
+    const celda = check.element().closest('td');
+    expect(celda.getAttribute('title')).toBe('Verificado por Alejandro el 10/11 12:05');
+    const verde = getComputedStyle(celda).backgroundColor;
+    expect(verde).not.toBe('rgba(0, 0, 0, 0)');
+    const otra = screen.getByRole('checkbox', { name: `Pago verificado de ${TACTICALS.at(-1).nombre}` }).element().closest('td');
+    expect(getComputedStyle(otra).backgroundColor).not.toBe(verde);
+    expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
+    if (SHOTS_DIR) await page.screenshot({ path: `${SHOTS_DIR}/tacticals-verificado-${theme}-${width}.png` });
+  });
+
   it("opens a row's actions menu whole, under its button, on the last row too", async () => {
     await page.viewport(width, height);
     setTheme(theme);
