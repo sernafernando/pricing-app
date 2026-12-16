@@ -222,15 +222,18 @@ def recalcular_markups_guardados(
         if _positivo(pricing.precio_lista_ml) is not None:
             markup = _markup_clasica(db, pricing, producto, costo_ars, envio, grupo_id, contexto)
             if markup is None:
-                omitir(item_id, "markup_calculado", SIN_COMISION)
+                # No Clásica commission: rebate and offer are priced on the same ML commissions, so all three keep
+                # their stored figures (a price write clears them, `recalcular_tras_cambio_de_precio(limpiar=True)`).
+                for columna in ("markup_calculado", "markup_rebate", "markup_oferta"):
+                    omitir(item_id, columna, SIN_COMISION)
             else:
                 pricing.markup_calculado = markup
-            pricing.markup_rebate = calcular_markup_rebate(
-                db, producto, pricing, tipo_cambio, costo_envio=envio, costo_ars=costo_ars, contexto=contexto
-            )
-            pricing.markup_oferta = calcular_markup_oferta(
-                db, producto, tipo_cambio, costo_envio=envio, costo_ars=costo_ars, contexto=contexto
-            )
+                pricing.markup_rebate = calcular_markup_rebate(
+                    db, producto, pricing, tipo_cambio, costo_envio=envio, costo_ars=costo_ars, contexto=contexto
+                )
+                pricing.markup_oferta = calcular_markup_oferta(
+                    db, producto, tipo_cambio, costo_envio=envio, costo_ars=costo_ars, contexto=contexto
+                )
 
         precio_web = _positivo(pricing.precio_web_transferencia)
         if precio_web is not None:

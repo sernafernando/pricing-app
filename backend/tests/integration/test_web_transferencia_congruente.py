@@ -1532,3 +1532,19 @@ def test_shared_recompute_reads_publications_and_offers_once_per_batch(mundo) ->
     assert uno_a_uno[C] is not None and uno_a_uno[S] is None
     assert _fila(mundo, C).markup_oferta == pytest.approx(uno_a_uno[C])
     assert _fila(mundo, S).markup_oferta is None
+
+
+def test_sync_without_the_clasica_commission_keeps_the_stored_rebate_and_offer(mundo) -> None:
+    """The 10-minute sync runs over every product: a missing commission keeps every ML markup as stored (Clásica,
+    rebate and offer alike), never wiping them across the catalog."""
+    _con_precios(mundo, C, markup_calculado=11.0, markup_rebate=7.0, markup_oferta=3.0)
+    mundo.query(ComisionBase).delete()
+    mundo.commit()
+
+    rms.recalcular_markups(mundo)
+
+    assert _exactos(mundo, C, "markup_calculado", "markup_rebate", "markup_oferta") == {
+        "markup_calculado": 11.0,
+        "markup_rebate": 7.0,
+        "markup_oferta": 3.0,
+    }
