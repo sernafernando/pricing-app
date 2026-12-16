@@ -14,6 +14,7 @@ from datetime import datetime
 
 from app.models.rrhh_fichada import RRHHFichada
 from app.services.rrhh_hikvision_client import ART_TZ, HikvisionClient
+from app.services.rrhh_jornada import hora_local
 
 
 def _client(db, monkeypatch, eventos: list[dict]) -> HikvisionClient:
@@ -45,7 +46,7 @@ def _tipos(db, employee_no: str = "16") -> list[tuple[str, str]]:
         .order_by(RRHHFichada.timestamp)
         .all()
     )
-    return [(f.timestamp.strftime("%H:%M:%S"), f.tipo) for f in filas]
+    return [(hora_local(f.timestamp).strftime("%H:%M:%S"), f.tipo) for f in filas]
 
 
 def test_an_exit_synced_in_a_later_run_is_a_salida(db, monkeypatch):

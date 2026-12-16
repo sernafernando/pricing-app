@@ -32,7 +32,13 @@ from app.core.config import settings
 from app.core.logging import get_logger
 from app.models.rrhh_empleado import RRHHEmpleado
 from app.models.rrhh_fichada import RRHHFichada
-from app.services.rrhh_jornada import SALIDA, hora_local, jornadas_por_empleado, ventana_consulta
+from app.services.rrhh_jornada import (
+    SALIDA,
+    hora_local,
+    instante_local,
+    jornadas_por_empleado,
+    ventana_consulta,
+)
 
 logger = get_logger(__name__)
 
@@ -466,7 +472,7 @@ class HikvisionClient:
                 fichada = RRHHFichada(
                     empleado_id=empleado_id,  # None si no mapeado
                     hikvision_employee_no=employee_no or None,
-                    timestamp=ts,
+                    timestamp=instante_local(ts),  # every source stores the UTC instant
                     tipo="entrada",  # Placeholder — se reclasifica abajo
                     origen="hikvision",
                     device_serial=event.get("deviceName", "") or None,
@@ -525,9 +531,9 @@ class HikvisionClient:
         """
         query = self.db.query(RRHHFichada).filter(RRHHFichada.origen == "hikvision")
         if desde:
-            query = query.filter(RRHHFichada.timestamp >= desde)
+            query = query.filter(RRHHFichada.timestamp >= instante_local(desde))
         if hasta:
-            query = query.filter(RRHHFichada.timestamp <= hasta)
+            query = query.filter(RRHHFichada.timestamp <= instante_local(hasta))
         tocadas = query.all()
         if not tocadas:
             return

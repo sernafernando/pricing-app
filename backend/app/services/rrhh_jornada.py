@@ -33,8 +33,8 @@ def hora_local(ts: datetime) -> datetime:
 
 
 def instante_local(ts: datetime) -> datetime:
-    """A time a person typed (naive = Buenos Aires wall time) as an aware instant; an aware one is kept."""
-    return ts.replace(tzinfo=TZ) if ts.tzinfo is None else ts
+    """A time a person or the device gives (naive = Buenos Aires wall time) as the UTC instant every source stores."""
+    return (ts.replace(tzinfo=TZ) if ts.tzinfo is None else ts).astimezone(timezone.utc)
 
 
 def ventana_consulta(desde: date, hasta: date) -> tuple[datetime, datetime]:
@@ -42,7 +42,14 @@ def ventana_consulta(desde: date, hasta: date) -> tuple[datetime, datetime]:
     the first hours of `desde`) up to 03:00 after `hasta` (where `hasta`'s night shift may end)."""
     inicio = datetime.combine(desde - timedelta(days=1), time.min, tzinfo=TZ)
     fin = datetime.combine(hasta + timedelta(days=1), CORTE_TURNO_NOCHE, tzinfo=TZ)
-    return inicio, fin
+    return inicio.astimezone(timezone.utc), fin.astimezone(timezone.utc)
+
+
+def dias_locales(desde: date, hasta: date) -> tuple[datetime, datetime]:
+    """[desde 00:00, hasta+1 00:00) in Buenos Aires, as UTC instants: the punches a person means by those dates."""
+    inicio = datetime.combine(desde, time.min, tzinfo=TZ)
+    fin = datetime.combine(hasta + timedelta(days=1), time.min, tzinfo=TZ)
+    return inicio.astimezone(timezone.utc), fin.astimezone(timezone.utc)
 
 
 @dataclass(frozen=True)
