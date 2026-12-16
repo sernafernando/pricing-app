@@ -95,6 +95,7 @@ const MOTIVO_LOTE = 'Hay envíos elegidos uno por uno: imprimí la selección o 
 const MOTIVO_TIPO = 'Elegí Flex, Turbo o Colecta para imprimir';
 // A printed label prints again only through Reimprimir (S2): batches, products and selections leave it out.
 const MOTIVO_IMPRESOS = 'Ya están todas impresas: para volver a imprimir una usá Reimprimir';
+const MOTIVO_SIN_DESPACHO = 'Los que quedan están sin fecha de despacho de ML: elegilos uno por uno para imprimirlos';
 const MOTIVO_YA_IMPRESA = 'Ya impresa: para volver a imprimirla usá Reimprimir';
 
 /** The list request's params, the same ones a print records as its filters (S3). */
@@ -114,6 +115,18 @@ function paramsLista({ tipo, tamano, domicilio, zona, incluirImpresos, precioMin
 const fechaOriginal = (valor) => {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(valor ?? '');
   return m ? `${m[3]}/${m[2]}/${m[1]}` : null;
+};
+
+// Today in Argentina (YYYY-MM-DD), the business day the server lists the dispatches by, whatever the PC's zone.
+const hoyArgentina = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Argentina/Buenos_Aires' });
+const atrasado = (valor) => valor < hoyArgentina();
+
+// The day ML expects the shipment dispatched (only today's and late ones are listed): "Despacho 16/12", late ones
+// marked; none = "Sin fecha de despacho", which no batch takes on its own.
+const despachoLabel = (valor) => {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(valor ?? '');
+  if (!m) return null;
+  return atrasado(valor) ? `Despacho ${m[3]}/${m[2]} · atrasado` : `Despacho ${m[3]}/${m[2]}`;
 };
 
 const resumenYaImpresas = (n) =>
@@ -396,13 +409,16 @@ export default function TabEtiquetasML() {
 
   const grupos = agrupar(envios, { zona: agruparZona, domicilio: agruparDomicilio });
   const hayEleccion = seleccion.size > 0;
-  // What a batch or a product prints: only the ones not printed yet (S2).
-  const idsDe = (lista) => lista.filter((e) => !e.impreso).map((e) => e.shipment_id);
+  // What a batch or a product prints: only the ones not printed yet (S2) that ML expects dispatched by today; one
+  // without a dispatch day is printed only when chosen one by one.
+  const sinImprimir = (lista) => lista.filter((e) => !e.impreso);
+  const idsDe = (lista) => sinImprimir(lista).filter((e) => e.fecha_despacho).map((e) => e.shipment_id);
+  const motivoVacio = (lista) => (sinImprimir(lista).length > 0 ? MOTIVO_SIN_DESPACHO : MOTIVO_IMPRESOS);
   const sinTipo = !tipo;
   const motivoTipo = sinTipo ? MOTIVO_TIPO : undefined;
   const lote = (lista) => {
     const ids = idsDe(lista);
-    const motivo = sinTipo ? MOTIVO_TIPO : hayEleccion ? MOTIVO_LOTE : ids.length === 0 ? MOTIVO_IMPRESOS : undefined;
+    const motivo = sinTipo ? MOTIVO_TIPO : hayEleccion ? MOTIVO_LOTE : ids.length === 0 ? motivoVacio(lista) : undefined;
     return { ids, disabled: imprimiendo || Boolean(motivo), title: motivo };
   };
 
@@ -429,7 +445,7 @@ export default function TabEtiquetasML() {
               className={styles.boton}
               onClick={() => imprimir(idsDe(p.envios), `producto-${p.key}`, 'lote')}
               disabled={imprimiendo || sinTipo || idsDe(p.envios).length === 0}
-              title={motivoTipo ?? (idsDe(p.envios).length === 0 ? MOTIVO_IMPRESOS : undefined)}
+              title={motivoTipo ?? (idsDe(p.envios).length === 0 ? motivoVacio(p.envios) : undefined)}
             >
               <Printer size={14} /> Imprimir producto
             </button>
@@ -453,6 +469,15 @@ export default function TabEtiquetasML() {
                   <span className={styles.tipo}>{domicilioLabel(e.domicilio ?? 'sin_dato')}</span>
                   {e.zona && <span className={styles.tipo}>{zonaLabel(e.zona)}</span>}
                   {e.impreso && <span className={styles.impreso}>Impreso</span>}
+                  {despachoLabel(e.fecha_despacho) ? (
+                    <span
+                      className={atrasado(e.fecha_despacho) ? styles.despachoAtrasado : styles.despacho}
+                    >
+                      {despachoLabel(e.fecha_despacho)}
+                    </span>
+                  ) : (
+                    <span className={styles.sinDespacho}>Sin fecha de despacho</span>
+                  )}
                   {precioLabel(e.precio) ? (
                     <span className={styles.precio}>{precioLabel(e.precio)}</span>
                   ) : (
