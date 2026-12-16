@@ -6,6 +6,9 @@ Ejecutar (primero SIEMPRE en dry-run, que es el default):
     python -m app.scripts.backfill_markups_productos                 # dry-run: lista antes → después, no escribe
     python -m app.scripts.backfill_markups_productos --items 337 912 # solo esos productos
     python -m app.scripts.backfill_markups_productos --aplicar       # escribe (otra corrida no encuentra nada)
+
+Va de a 200 productos; cada lote espera hasta 5 s una fila que esté editando alguien (lock_timeout). Si se corta por
+eso, volver a correrlo: es idempotente y los lotes ya aplicados no aparecen de nuevo.
 """
 
 import sys
