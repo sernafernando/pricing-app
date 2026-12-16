@@ -163,8 +163,9 @@ class Descarga:
     caido: bool = False
 
 
-# Answers that say ML (or the way to it) is unavailable, not that a shipment cannot be printed.
-CAIDO = {"ML_SERVER_ERROR", "AUTH_ERROR", "UNKNOWN_RESPONSE", "HTTP_ERROR", "CONNECTION_ERROR"}
+# Answers of `fetch_shipment_labels_pdf` that say ML is unavailable, not that a shipment cannot be printed (a transport
+# error raises instead, and `procesar` retries it the same way).
+CAIDO = {"ML_SERVER_ERROR", "AUTH_ERROR", "UNKNOWN_RESPONSE"}
 
 
 def descargar(ids: list[str], fetch: Fetch) -> Descarga:

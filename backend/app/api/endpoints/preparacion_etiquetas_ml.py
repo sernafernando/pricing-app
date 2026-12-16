@@ -43,7 +43,7 @@ from app.models.ml_publicaciones_preset import MlPublicacionesPreset
 from app.models.preparacion_etiquetas_config import PreparacionEtiquetasConfigHistorial
 from app.models.preparacion_impresion import PreparacionImpresion
 from app.models.preparacion_impresion_lote import PreparacionImpresionLote
-from app.models.etiqueta_pdf import LISTO, EtiquetaPdf
+from app.models.etiqueta_pdf import FALLO, LISTO, EtiquetaPdf
 from app.models.usuario import Usuario
 from app.services import ml_webhook_service
 from app.services.etiqueta_enrichment_service import enriquecer_etiquetas_sync
@@ -466,7 +466,7 @@ def descargar_pdf(
         # The reason itself (ML's or the proxy's text) is in the historial's tooltip, never in this message.
         detalle = (
             "El PDF todavía se está generando"
-            if real.estado != "fallo"
+            if real.estado != FALLO
             else "El PDF falló: mirá el motivo en el historial"
         )
         raise HTTPException(status_code=409, detail=detalle)
