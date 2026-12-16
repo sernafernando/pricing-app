@@ -12,7 +12,7 @@ from app.core.config import settings
 from app.core.secretos import cifrador_mail
 from app.models.auditoria import Auditoria, TipoAccion
 from app.models.mail_buzon import MailBuzon, MailBuzonAsignacion
-from app.models.mail_mensaje import MailAdjunto, MailMensaje
+from app.models.mail_mensaje import MailAdjunto, MailMensaje, MailSyncEstado
 from app.models.usuario_rol_adicional import UsuarioRolAdicional
 from app.services.mail import bandeja as servicio
 
@@ -211,3 +211,78 @@ class TestSinLeer:
     def test_without_the_filter_the_list_is_as_before(self, client, auth_headers, ver, datos):
         r = client.get("/api/mail/mensajes", headers=auth_headers)
         assert {m["id"] for m in r.json()["mensajes"]} == {datos["m1"].id, datos["m2"].id, datos["m3"].id}
+
+
+class TestCarpetas:
+    """mail-todas-las-carpetas S2: the folder tree of my mailboxes, with each folder's unread count."""
+
+    def _carpetas(self, db, datos):
+        propio, ajeno = datos["propio"], datos["ajeno"]
+        estados = [
+            (propio, "INBOX", []),
+            (propio, "Sent", ["\\Sent"]),
+            (propio, "INBOX.spam", ["\\Junk"]),
+            (propio, "INBOX.Trash", ["\\Trash"]),
+            (ajeno, "INBOX.spam", []),
+        ]
+        for buzon, nombre, atributos in estados:
+            db.add(MailSyncEstado(buzon_id=buzon.id, carpeta=nombre, delimitador=".", atributos=atributos))
+        db.add(MailSyncEstado(buzon_id=propio.id, carpeta="INBOX.Viejo", delimitador=".", en_servidor=False))
+        for uid, leido in ((10, False), (11, False), (12, True)):
+            m = _mensaje(db, propio, uid, f"Oferta {uid}", hilo=f"<s{uid}@example.org>")
+            m.carpeta, m.leido = "INBOX.spam", leido
+        db.commit()
+
+    def test_the_folders_of_my_mailboxes_with_their_unread_counts(self, client, db, auth_headers, ver, datos):
+        self._carpetas(db, datos)
+        r = client.get("/api/mail/carpetas", headers=auth_headers)
+        assert r.status_code == 200, r.text
+        propio = datos["propio"].id
+        assert r.json() == [
+            {
+                "buzon_id": propio,
+                "nombre": "INBOX",
+                "delimitador": ".",
+                "papelera": False,
+                "enviados": False,
+                "no_leidos": 1,
+            },
+            {
+                "buzon_id": propio,
+                "nombre": "Sent",
+                "delimitador": ".",
+                "papelera": False,
+                "enviados": True,
+                "no_leidos": 0,
+            },
+            {
+                "buzon_id": propio,
+                "nombre": "INBOX.spam",
+                "delimitador": ".",
+                "papelera": False,
+                "enviados": False,
+                "no_leidos": 2,
+            },
+            {
+                "buzon_id": propio,
+                "nombre": "INBOX.Trash",
+                "delimitador": ".",
+                "papelera": True,
+                "enviados": False,
+                "no_leidos": 0,
+            },
+        ]  # never a folder gone from the server, nor one of a mailbox not mine
+
+    def test_without_mail_ver_it_is_403(self, client, auth_headers):
+        assert client.get("/api/mail/carpetas", headers=auth_headers).status_code == 403
+
+    def test_the_list_shows_one_server_folder_and_says_each_mails_folder(self, client, db, auth_headers, ver, datos):
+        self._carpetas(db, datos)
+        params = {"buzon_id": datos["propio"].id, "carpeta_servidor": "INBOX.spam"}
+        r = client.get("/api/mail/mensajes", params=params, headers=auth_headers)
+        assert r.status_code == 200, r.text
+        assert sorted(m["asunto"] for m in r.json()["mensajes"]) == ["Oferta 10", "Oferta 11", "Oferta 12"]
+        assert {m["carpeta"] for m in r.json()["mensajes"]} == {"INBOX.spam"}
+        r = client.get("/api/mail/seleccion", params=params, headers=auth_headers)
+        assert r.status_code == 200, r.text
+        assert r.json()["total"] == 3
