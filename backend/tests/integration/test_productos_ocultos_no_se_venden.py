@@ -126,3 +126,30 @@ def test_an_inactive_product_is_not_for_sale_either(client, auth_headers, catalo
     db.commit()
 
     assert _get(client, auth_headers, "productos", page=1, page_size=50)["productos"] == []
+
+
+# --- Purchase pickers (sell-in bonus, sell-out campaigns/reparto, groups) still find them -----------------------------
+
+
+def test_the_purchase_pickers_find_a_hidden_product(client, auth_headers, catalogo):
+    """Sell-in/sell-out pick from the whole catalog: a PRODUCCIÓN product is bought and billed, so it is offered."""
+    body = _get(client, auth_headers, "productos", page=1, page_size=50, incluir_fuera_de_venta="true")
+
+    assert sorted(p["item_id"] for p in body["productos"]) == [VISIBLE, OCULTO]
+
+
+def test_the_purchase_pickers_still_leave_banned_products_out(client, auth_headers, catalogo, db):
+    from app.models.producto_banlist import ProductoBanlist
+
+    db.add(ProductoBanlist(item_id=OCULTO, activo=True))
+    db.commit()
+
+    body = _get(client, auth_headers, "productos", page=1, page_size=50, incluir_fuera_de_venta="true")
+
+    assert [p["item_id"] for p in body["productos"]] == [VISIBLE]
+
+
+def test_the_purchase_category_options_include_the_hidden_category(client, auth_headers, catalogo):
+    body = _get(client, auth_headers, "categorias", incluir_fuera_de_venta="true")
+
+    assert body["categorias"] == ["MEMORIAS RAM", "PRODUCCIÓN"]

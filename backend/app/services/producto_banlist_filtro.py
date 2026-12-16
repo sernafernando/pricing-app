@@ -24,12 +24,15 @@ def en_venta() -> ColumnElement:
     return and_(ProductoERP.activo.isnot(False), ProductoERP.oculto_por_categoria.isnot(True))
 
 
+def sin_banlist() -> ColumnElement:
+    """The criterion on `ProductoERP`: no active banlist row names it, for sale or not. NOT EXISTS, so no row
+    multiplies. The purchase pickers (sell-in bonus, sell-out) use it alone: they pick PRODUCCIÓN products too."""
+    return ~exists().where(ProductoBanlist.item_id == ProductoERP.item_id, ProductoBanlist.activo == True)  # noqa: E712
+
+
 def no_baneado() -> ColumnElement:
-    """The criterion on `ProductoERP`: for sale, and no active banlist row names it. NOT EXISTS, so no row multiplies."""
-    return and_(
-        en_venta(),
-        ~exists().where(ProductoBanlist.item_id == ProductoERP.item_id, ProductoBanlist.activo == True),  # noqa: E712
-    )
+    """The criterion on `ProductoERP`: for sale (`en_venta`), and no active banlist row names it."""
+    return and_(en_venta(), sin_banlist())
 
 
 def excluir_baneados(query):
