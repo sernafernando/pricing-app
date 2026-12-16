@@ -121,6 +121,7 @@ def test_reimport_is_idempotent(catalogo) -> None:
 def test_manual_correction_and_pilot_flag_are_never_overwritten(catalogo) -> None:
     importar(catalogo)
     with catalogo.begin() as conn:
+        conn.execute(text("INSERT INTO usuarios (id, nombre) VALUES (7, 'Revisor')"))
         conn.execute(
             text(
                 "UPDATE tn_vinculos_variante SET origen = 'manual', item_id = 31, motivo = 'EAN repetido', "

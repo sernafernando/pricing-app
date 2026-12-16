@@ -12,8 +12,10 @@ from sqlalchemy.orm import sessionmaker
 
 from app.models.producto import ProductoERP
 from app.models.producto_propio import ProductoPropio
+from app.models.rol import Rol
 from app.models.tienda_nube_producto import TiendaNubeProducto
 from app.models.tn_vinculaciones import TnPushLog, TnSyncCampo, TnVinculoVariante
+from app.models.usuario import Usuario
 from tests.conftest import (
     POSTGRES_TEST_URL,
     _patch_pg_types_for_sqlite,
@@ -22,6 +24,8 @@ from tests.conftest import (
 )
 
 TABLES = [
+    Rol.__table__,  # usuarios.rol_id -> roles; tn_vinculos_variante.updated_by -> usuarios
+    Usuario.__table__,
     ProductoERP.__table__,
     ProductoPropio.__table__,
     TiendaNubeProducto.__table__,
