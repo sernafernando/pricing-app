@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.database import get_db
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, require_algun_permiso
 from app.models.usuario import Usuario
 from app.services.adjuntos_firmados import (
     PROXY_MENSAJE,
@@ -36,6 +36,10 @@ from app.routers.seriales_shared import (
 )
 
 logger = logging.getLogger(__name__)
+
+# The screens that show these messages (ClaimCards), asked by the backend too (security, same class as #2742): RMA
+# and Claims (`rma.ver`), and Traza (`traza.ver`, through TrazaViewer).
+PERMISOS_MENSAJES = ["rma.ver", "traza.ver"]
 
 router = APIRouter()
 
@@ -106,6 +110,7 @@ _EXT_TO_MIME = {
 @router.get(
     "/orders/{order_id}/messages",
     response_model=list[OrderMessageResponse],
+    dependencies=[Depends(require_algun_permiso(PERMISOS_MENSAJES))],
 )
 def get_order_messages(
     order_id: str,
