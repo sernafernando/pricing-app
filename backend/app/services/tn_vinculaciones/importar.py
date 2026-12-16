@@ -8,6 +8,16 @@ inactive (unless it is in the pilot).
 `relaciones` must be GBP's FULL list: a variant missing from it counts as unlinked. An empty list is refused, so a bad
 GBP answer never wipes the links. Set-based: three reads, whatever the catalog size. Never writes
 `tienda_nube_productos.item_id` nor `producto_tn_vinculos` (L3, L4).
+
+Two imports never overlap (the hourly job, a future "Releer GBP"): each takes a transaction-level advisory try-lock
+first, and one that finds it taken raises `ImportEnCurso` without waiting or writing. That also keeps two runs from
+inserting the same new variant.
+
+One transaction on purpose, not batches: the import must be all-or-nothing (a reader or a correction never sees half
+of a GBP read) and it locks every link row so a concurrent correction is kept. It is small: about 1.6k variants on
+prod, three set-based reads plus one short UPDATE/INSERT per changed row, so no single statement comes near the 60 s
+`statement_timeout` (which is per statement). `lock_timeout` bounds the wait for a correction holding a row; past it
+the run rolls back and the next hour retries.
 """
 
 from __future__ import annotations
@@ -17,7 +27,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
-from sqlalchemy import func
+from sqlalchemy import func, text
 from sqlalchemy.orm import Session
 
 from app.models.producto import ProductoERP
@@ -26,6 +36,27 @@ from app.models.tienda_nube_producto import TiendaNubeProducto
 from app.models.tn_vinculaciones import TnVinculoVariante
 from app.services.tn_vinculaciones.estados import Estado, VinculoActual, calcular_estado, normalizar_codigo
 from app.services.tn_vinculaciones.gbp import RelacionGbp
+
+
+# The repo's advisory-lock keys are 84_217_0xx; this one is the TN links import's.
+IMPORT_LOCK_KEY = 84_217_031
+# How long the import waits for a correction holding a link row before giving up for this run.
+LOCK_TIMEOUT = "30s"
+
+
+class ImportEnCurso(Exception):
+    """Another import of GBP's TN links is running; this one wrote nothing."""
+
+
+def _tomar_lock(db: Session) -> None:
+    """Take the import's transaction lock (released at commit or rollback), or raise `ImportEnCurso`.
+
+    No cross-process lock off PostgreSQL (the SQLite unit tests)."""
+    if db.get_bind().dialect.name != "postgresql":
+        return
+    if not db.execute(text("SELECT pg_try_advisory_xact_lock(:key)"), {"key": IMPORT_LOCK_KEY}).scalar():
+        raise ImportEnCurso("Ya hay una importación de vínculos de Tienda Nube en curso")
+    db.execute(text(f"SET LOCAL lock_timeout = '{LOCK_TIMEOUT}'"))
 
 
 @dataclass
@@ -113,6 +144,7 @@ def importar_desde_gbp(db: Session, relaciones: Sequence[RelacionGbp]) -> Resume
     """Upsert every variant's row and recompute its state. The caller commits."""
     if not relaciones:
         raise ValueError("GBP no devolvió vínculos de Tienda Nube; no se modificó nada")
+    _tomar_lock(db)
     ahora = datetime.now(UTC)
     por_variante = _sin_duplicados(relaciones)
     # Locked like the corrections lock their row, so a correction committed while this runs is read (not lost):

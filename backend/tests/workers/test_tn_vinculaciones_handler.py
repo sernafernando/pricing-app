@@ -12,6 +12,7 @@ import pytest
 from sqlalchemy import text
 
 from app.services.tn_vinculaciones.gbp import ErrorLecturaGbp, RelacionGbp
+from app.services.tn_vinculaciones.importar import IMPORT_LOCK_KEY
 from app.workers.context import WorkerContext
 from app.workers.handlers import tn_vinculaciones
 from app.workers.handlers.tn_vinculaciones import handler
@@ -78,6 +79,25 @@ def test_it_imports_gbp_links_and_reports_the_counts(vinc_pg, monkeypatch: pytes
     assert result.detail["por_estado"] == {"falla_gbp": 1, "sin_vincular": 1}
     with vinc_pg.connect() as conn:
         assert conn.execute(text("SELECT count(*) FROM tn_vinculos_variante")).scalar_one() == 2
+
+
+@pytest.mark.postgres
+def test_an_import_already_running_is_skipped_not_failed(vinc_pg, monkeypatch: pytest.MonkeyPatch) -> None:
+    with vinc_pg.begin() as conn:
+        variante(conn, 2, 21, "oculto")
+    monkeypatch.setattr(tn_vinculaciones, "leer_relaciones_gbp", leer_con([relacion()]))
+    otra = vinc_pg.connect()
+    tx = otra.begin()
+    otra.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": IMPORT_LOCK_KEY})
+    try:
+        result = handler.run(ctx())
+    finally:
+        tx.rollback()
+        otra.close()
+
+    assert result.success is True and result.detail == {"skipped": "import_en_curso"}
+    with vinc_pg.connect() as conn:
+        assert conn.execute(text("SELECT count(*) FROM tn_vinculos_variante")).scalar_one() == 0
 
 
 @pytest.mark.postgres

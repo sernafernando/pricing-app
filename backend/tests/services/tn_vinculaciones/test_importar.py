@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 
 from app.models.tn_vinculaciones import TnVinculoVariante
 from app.services.tn_vinculaciones.gbp import RelacionGbp
-from app.services.tn_vinculaciones.importar import importar_desde_gbp
+from app.services.tn_vinculaciones.importar import IMPORT_LOCK_KEY, ImportEnCurso, importar_desde_gbp
 from tests.services.tn_vinculaciones.conftest import item, variante
 
 pytestmark = pytest.mark.postgres
@@ -224,3 +224,37 @@ def test_a_correction_committed_while_the_import_runs_is_not_overwritten(catalog
 
     assert not hilo.is_alive() and errores == []
     assert filas(catalogo)[13][1:3] == (31, "manual")
+
+
+def test_an_import_already_running_makes_a_second_one_skip_without_writing(catalogo) -> None:
+    """Two imports (the hourly job, a future "Releer GBP") never overlap: the second neither waits nor writes."""
+    otra = catalogo.connect()
+    tx = otra.begin()
+    otra.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": IMPORT_LOCK_KEY})
+
+    with pytest.raises(ImportEnCurso):
+        importar(catalogo)
+    assert filas(catalogo) == {}
+
+    tx.rollback()
+    otra.close()
+    assert importar(catalogo).nuevas == 6
+
+
+def test_two_concurrent_imports_insert_each_new_variant_once(catalogo) -> None:
+    resultados: list[object] = []
+
+    def correr() -> None:
+        try:
+            resultados.append(importar(catalogo).nuevas)
+        except ImportEnCurso as exc:
+            resultados.append(exc)
+
+    hilos = [threading.Thread(target=correr) for _ in range(2)]
+    for hilo in hilos:
+        hilo.start()
+    for hilo in hilos:
+        hilo.join(timeout=20)
+
+    assert len(resultados) == 2
+    assert sorted(filas(catalogo)) == [11, 12, 13, 14, 16, 17]
