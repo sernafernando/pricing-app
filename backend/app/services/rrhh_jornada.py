@@ -70,10 +70,6 @@ class Jornada:
         return self.fichadas[-1] if len(self.fichadas) > 1 else None
 
     @property
-    def intermedias(self) -> tuple[Any, ...]:
-        return self.fichadas[1:-1]
-
-    @property
     def minutos(self) -> Optional[int]:
         if self.salida is None:
             return None
