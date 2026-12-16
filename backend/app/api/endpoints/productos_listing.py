@@ -22,7 +22,7 @@ from app.services.envio_real_service import resolver_costos_envio_batch
 from app.services.productos_sell_in_out import MarkupCompanions, parse_contextos_query, resolver_sell_in_out_batch
 from app.services.costo_si import columna as costo_si_columna, lote as costo_si_lote
 from app.services.tienda_web_transf import markup_web_vivo_sql, unir_costos_si
-from app.services.producto_banlist_filtro import en_venta, excluir_baneados
+from app.services.producto_banlist_filtro import en_venta, excluir_baneados, sin_banlist
 from app.services.tienda_nube_filtro import aplicar_filtro_tienda_nube
 from app.services.tienda_filtros import FiltrosTienda, aplicar_filtros_tienda, filtrar_markup_web_vivo
 from app.services.ingresos_stock import condicion_ingreso
@@ -352,6 +352,9 @@ def construir_orden_precios_derivados(
 
 @router.get("/productos", response_model=ProductoListResponse)
 def listar_productos(
+    # Purchase pickers (sell-in bonus, sell-out campaigns/reparto, groups): products not for sale (PRODUCCIÓN, #2738)
+    # are bought and billed too, so they are listed; banned products stay out.
+    incluir_fuera_de_venta: bool = False,
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=10000),
     search: Optional[str] = None,
@@ -428,7 +431,7 @@ def listar_productos(
         query = query.filter(ProductoERP.item_id.in_(only_item_ids))
 
     # EXCLUIR PRODUCTOS BANEADOS (shared with stats, calcular-web-masivo and the exports)
-    query = excluir_baneados(query)
+    query = query.filter(sin_banlist()) if incluir_fuera_de_venta else excluir_baneados(query)
 
     # FILTRADO POR AUDITORÍA
     if audit_usuarios or audit_tipos_accion or audit_fecha_desde or audit_fecha_hasta:

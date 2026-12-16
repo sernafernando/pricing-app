@@ -29,6 +29,7 @@ from app.models.producto import ProductoERP, ProductoPricing
 from app.models.web_transferencia import WebTransferenciaCambio, WebTransferenciaEstado
 from app.services.envio_real_service import resolver_costos_envio_batch
 from app.services.pricing_calculator import (
+    ContextoPricing,
     calcular_precio_web_transferencia,
     obtener_constantes_pricing,
     obtener_grupo_subcategoria,
@@ -53,6 +54,7 @@ MOTIVO_TC = "tipo_cambio"
 MOTIVO_N = "porcentaje_web"
 MOTIVO_MASIVO = "masivo"
 MOTIVO_SCRIPT = "script"
+MOTIVO_PROMO = "promo"
 
 # The worker channel and the state row of the full recompute (`web_transferencia_estado`).
 CANAL = "web_transf_recalc"
@@ -139,11 +141,14 @@ def recalcular_precios_web(
     forzar: bool = False,
     usuario_id: Optional[int] = None,
     lote_id: Optional[str] = None,
+    contexto: Optional[ContextoPricing] = None,
 ) -> Resumen:
     """Recompute the Web Transferencia price of `item_ids` (None = every participating product).
 
     Only products that participate. Without `forzar` (the automatic triggers) only those whose switch
     `web_transf_sigue_clasica` is on; `forzar` (an explicit n edit or the bulk tool) recomputes regardless of it.
+    The constants and groups are read once per call; a caller's batch `contexto` (`recalcular_tras_cambio_de_precio`)
+    also shares them, and the Clásica commission, across its whole batch.
     """
     from app.services.costo_si import lote
     from app.services.recalcular_markups_service import markup_clasica_vivo
@@ -172,9 +177,17 @@ def recalcular_precios_web(
     tipo_cambio = obtener_tipo_cambio_actual(db, "USD")
     costos = lote.actuales(db, [p.item_id for p, _ in filas], tipo_cambio=tipo_cambio)
     envios = resolver_costos_envio_batch(db, [p.item_id for p, _ in filas])
-    constantes = obtener_constantes_pricing(db)
+    constantes = contexto.constantes if contexto is not None else obtener_constantes_pricing(db)
     ajustes = leer_ajustes(db)
     grupos: Dict[Optional[int], int] = {}
+    del_lote = (contexto,) if contexto is not None else ()  # the batch memo, when the caller has one
+
+    def grupo_de(subcategoria_id: Optional[int]) -> int:
+        if contexto is not None:
+            return contexto.grupo(subcategoria_id)
+        if subcategoria_id not in grupos:
+            grupos[subcategoria_id] = obtener_grupo_subcategoria(db, subcategoria_id)
+        return grupos[subcategoria_id]
 
     def omitir(item_id: int, motivo_omision: str) -> None:
         logger.warning("web transferencia: item %s price not recomputed: %s", item_id, motivo_omision)
@@ -196,12 +209,10 @@ def recalcular_precios_web(
 
         markup_clasica: Optional[float] = None
         if pricing.precio_lista_ml is not None and float(pricing.precio_lista_ml) > 0:
-            if producto.subcategoria_id not in grupos:
-                grupos[producto.subcategoria_id] = obtener_grupo_subcategoria(db, producto.subcategoria_id)
             envio = envios.get(item_id)
             envio = float(producto.envio or 0) if envio is None else envio
             markup_clasica = markup_clasica_vivo(
-                db, pricing, producto, costo_ars, envio, grupos[producto.subcategoria_id]
+                db, pricing, producto, costo_ars, envio, grupo_de(producto.subcategoria_id), *del_lote
             )
             if markup_clasica is None:
                 omitir(item_id, SIN_COMISION)
@@ -281,6 +292,63 @@ def recalcular_precios_web(
             len(resumen.omitidos),
         )
     return resumen
+
+
+def recalcular_tras_cambio_de_precio(
+    db: Session,
+    item_ids: Iterable[int],
+    motivo: str,
+    *,
+    usuario_id: Optional[int] = None,
+    web: bool = True,
+    limpiar: bool = True,
+    contexto: Optional[ContextoPricing] = None,
+) -> None:
+    """THE recompute every writer of a product's prices (Clásica, cuotas, PVP) calls after writing them, in its own
+    transaction (owner: "tiene que ser inmediato se actualice un producto"); no writer stores a markup itself.
+
+    1. Every stored % (`markup_calculado`, rebate, oferta, PVP and web) is rewritten over today's costo SI by
+       `recalcular_markups_guardados`, the one formula. A markup that cannot be computed for its NEW price (unknown
+       cost or VAT, no commission, the price was cleared) is set to None, never left as the old price's figure; the
+       web markup of an unknown cost is kept with its unchanged web price (D4).
+    2. The Web Transferencia price follows (`recalcular_precios_web`, automatic: only products whose switch
+       `web_transf_sigue_clasica` is on), in its own savepoint: if it fails it is rolled back alone and queued for the
+       worker, never blocking the price write. `web=False` only for a writer that removes the web price on purpose;
+    `limpiar=False` (the backfill, which writes no price) keeps a markup it cannot compute, as the costo SI pass does.
+
+    Flushes first (sessions are autoflush=False and the row lock re-reads the rows) and locks them in item order
+    (#2420). A caller looping over products passes one `contexto` (`ContextoPricing`) so the constants, groups and
+    commissions are read once for the whole batch. The caller commits."""
+    from app.services.recalcular_markups_service import (
+        MARKUPS_GUARDADOS,
+        SIN_TIPO_CAMBIO,
+        recalcular_markups_guardados,
+    )
+
+    ids = sorted({int(i) for i in item_ids if i is not None})
+    if not ids:
+        return
+    db.flush()
+    filas = bloquear_filas(db, ids)
+    contexto = contexto if contexto is not None else ContextoPricing(db)
+    for item_id, campo, motivo_omision in recalcular_markups_guardados(db, ids, contexto=contexto):
+        fila = filas.get(item_id)
+        if fila is None or not limpiar:
+            continue
+        razon = "sin costo en pesos" if motivo_omision in (SIN_COSTO, SIN_TIPO_CAMBIO) else motivo_omision
+        logger.info("price write: item %s markup %s cleared: %s", item_id, campo, razon)
+        columnas = [m for _, m in MARKUPS_GUARDADOS if m != "markup_web_real"] if campo == "todos" else [campo]
+        for columna in columnas:
+            setattr(fila, columna, None)
+    db.flush()
+    if not web:
+        return
+    try:
+        with db.begin_nested():
+            recalcular_precios_web(db, ids, motivo, usuario_id=usuario_id, contexto=contexto)
+    except Exception:  # noqa: BLE001 -- logged with its traceback and requeued
+        logger.exception("web transferencia: items %s not recomputed after a price write; queued for the worker", ids)
+        invalidar_firma(db)
 
 
 def firma_global(db: Session) -> str:

@@ -1,6 +1,6 @@
 import { useEffect, useId, useState } from 'react';
 import { X } from 'lucide-react';
-import { productosAPI } from '../../services/api';
+import { buscarProductos, categoriasDeCompra } from '../sellOut/sellOutBuscar';
 import { SegmentedControl } from '../kit';
 import SellInBonoModelos from './SellInBonoModelos';
 import SellInBuscador from './SellInBuscador';
@@ -83,20 +83,14 @@ const AYUDA_MONTO = {
   por_unidad: 'Cuenta las unidades facturadas, netas de notas de crédito.',
 };
 
-const buscarProductos = (search) =>
-  productosAPI.listar({ search, page_size: 10 }).then(({ data }) =>
-    (data?.productos ?? []).map((p) => ({ key: p.item_id, label: `${p.codigo} · ${p.descripcion}`, sub: p.marca, producto: p })),
-  );
-
 /** The catalog categories (`GET /categorias`), asked only once a category bonus is being edited; empty on failure. */
 function useCategorias(enabled) {
   const [categorias, setCategorias] = useState([]);
   useEffect(() => {
     if (!enabled) return undefined;
     let active = true;
-    productosAPI
-      .categorias()
-      .then((response) => active && setCategorias(response.data?.categorias ?? []))
+    categoriasDeCompra()
+      .then((lista) => active && setCategorias(lista))
       .catch(() => active && setCategorias([]));
     return () => {
       active = false;
