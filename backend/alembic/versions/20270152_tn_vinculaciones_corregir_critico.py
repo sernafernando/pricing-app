@@ -1,6 +1,6 @@
 """tn vinculaciones: `tn.vinculaciones.corregir` is a critical permission
 
-Revision ID: 20270150_tn_vinculaciones_corregir_critico
+Revision ID: 20270152_tn_vinculaciones_corregir_critico
 Revises: 20270149_tn_vinculaciones
 Create Date: 2026-12-16
 
@@ -14,7 +14,7 @@ from typing import Sequence, Union
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "20270150_tn_vinculaciones_corregir_critico"
+revision: str = "20270152_tn_vinculaciones_corregir_critico"
 down_revision: Union[str, None] = "20270149_tn_vinculaciones"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None

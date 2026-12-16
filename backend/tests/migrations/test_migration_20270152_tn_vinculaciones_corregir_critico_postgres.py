@@ -1,4 +1,4 @@
-"""`20270150_tn_vinculaciones_corregir_critico`: `tn.vinculaciones.corregir` becomes critical (like
+"""`20270152_tn_vinculaciones_corregir_critico`: `tn.vinculaciones.corregir` becomes critical (like
 `admin.gestionar_tn_publicacion`); `tn.vinculaciones.ver` stays non-critical; the downgrade restores the flag.
 Runs in a throwaway Postgres schema on top of `20270149_tn_vinculaciones` and bare stand-ins of its tables."""
 
@@ -12,7 +12,7 @@ from sqlalchemy import text
 from tests.migrations.test_migration_20270149_tn_vinculaciones_postgres import _build as build_20270149
 from tests.services.ml_ads.test_contributions_migration import run_migration, throwaway_schema
 
-REVISION = "20270150_tn_vinculaciones_corregir_critico"
+REVISION = "20270152_tn_vinculaciones_corregir_critico"
 _PATH = Path(__file__).resolve().parents[2] / "alembic" / "versions" / f"{REVISION}.py"
 _CRITICOS = "SELECT codigo, es_critico FROM permisos WHERE codigo LIKE 'tn.vinculaciones.%' ORDER BY codigo"
 _GRANTED = "SELECT COUNT(*) FROM roles_permisos_base"
