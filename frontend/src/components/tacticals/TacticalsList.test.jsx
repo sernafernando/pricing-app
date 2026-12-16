@@ -20,6 +20,7 @@ vi.mock('../../services/tacticalsAPI', () => ({
     aprobarOffset: vi.fn(),
     cobrar: vi.fn(),
     deshacerCobro: vi.fn(),
+    verificarCobro: vi.fn(),
     adjuntos: vi.fn(() => Promise.resolve({ data: [] })),
   },
 }));
@@ -794,5 +795,75 @@ describe('TacticalsList approval inbox (handoffs/tacticals-aprobacion-plan.md S1
     render(<TacticalsList marcas={MARCAS} />);
     await screen.findByRole('region', { name: 'Cobranza de los tacticals' });
     expect(screen.queryByRole('button', { name: /^\d+ pendientes? de aprobación$/ })).not.toBeInTheDocument();
+  });
+});
+
+// siso-pago-verificado S3 (owner 16/12: "ese que verificó se pinte la celda de un color para saber que está ok"): a
+// verified payment's cell is green with "Verificado por X el dd/mm hh:mm"; only `tacticals.verificar_pagos` sees the check.
+describe('TacticalsList pago verificado (siso-pago-verificado S3)', () => {
+  const VERIFICADA = {
+    ...COBRANZA_FONDO,
+    verificado: true,
+    verificado_por: 2,
+    verificado_por_nombre: 'Alejandro',
+    verificado_at: '2026-11-10T15:05:00Z',
+  };
+  const VERIFICADO = { ...REBATE, cobranza: VERIFICADA };
+  const SIN_VERIFICAR = { ...REBATE, cobranza: { ...COBRANZA_FONDO, verificado: false } };
+  const celdaDeCobro = (nombre) => within(filaDe(nombre)).getByText(/^Cobrado /).closest('td');
+
+  it('paints a verified payment green with who and when, also for a user who cannot check it', async () => {
+    tacticalsAPI.listar.mockResolvedValue({ data: pagina([BPS, VERIFICADO], 2) });
+    render(<TacticalsList marcas={MARCAS} />);
+    await screen.findByText('Rebate HP Q1FY27');
+
+    const celda = celdaDeCobro('Rebate HP Q1FY27');
+    expect(celda.className).toMatch(/verificado/);
+    expect(celda).toHaveAttribute('title', 'Verificado por Alejandro el 10/11 12:05');
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+  });
+
+  it('an unverified payment is not green and has no tooltip', async () => {
+    tacticalsAPI.listar.mockResolvedValue({ data: pagina([SIN_VERIFICAR], 1) });
+    render(<TacticalsList marcas={MARCAS} puedeVerificar />);
+    await screen.findByText('Rebate HP Q1FY27');
+
+    const celda = celdaDeCobro('Rebate HP Q1FY27');
+    expect(celda.className).not.toMatch(/verificado/);
+    expect(celda).not.toHaveAttribute('title');
+    expect(within(celda).getByRole('checkbox', { name: 'Pago verificado de Rebate HP Q1FY27' })).not.toBeChecked();
+  });
+
+  it('with the permission, checking a payment saves it and reloads the list; a tactical without a payment has no check', async () => {
+    tacticalsAPI.listar.mockResolvedValue({ data: pagina([BPS, SIN_VERIFICAR], 2) });
+    tacticalsAPI.verificarCobro.mockResolvedValue({ data: VERIFICADO });
+    render(<TacticalsList marcas={MARCAS} puedeVerificar />);
+    await screen.findByText('Rebate HP Q1FY27');
+    expect(within(filaDe('Tacticals BPS Noviembre Q1FY27')).queryByRole('checkbox')).not.toBeInTheDocument();
+    const consultas = tacticalsAPI.listar.mock.calls.length;
+
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Pago verificado de Rebate HP Q1FY27' }));
+
+    expect(tacticalsAPI.verificarCobro).toHaveBeenCalledWith(REBATE.id, true);
+    await waitFor(() => expect(tacticalsAPI.listar.mock.calls.length).toBeGreaterThan(consultas));
+  });
+
+  it('unchecking sends false, and a failure says so and keeps the payment as it was', async () => {
+    tacticalsAPI.listar.mockResolvedValue({ data: pagina([VERIFICADO], 1) });
+    tacticalsAPI.verificarCobro.mockRejectedValue({ response: { data: { detail: 'Falta el permiso tacticals.verificar_pagos' } } });
+    render(<TacticalsList marcas={MARCAS} puedeVerificar />);
+    await screen.findByText('Rebate HP Q1FY27');
+
+    const check = screen.getByRole('checkbox', { name: 'Pago verificado de Rebate HP Q1FY27' });
+    expect(check).toBeChecked();
+    await userEvent.click(check);
+
+    expect(tacticalsAPI.verificarCobro).toHaveBeenCalledWith(REBATE.id, false);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Falta el permiso tacticals.verificar_pagos');
+    expect(celdaDeCobro('Rebate HP Q1FY27').className).toMatch(/verificado/);
+
+    // The error belongs to that attempt: changing a filter clears it.
+    await userEvent.click(within(screen.getByRole('group', { name: 'Cobranza' })).getByRole('button', { name: 'Cobrados' }));
+    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
   });
 });

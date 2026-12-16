@@ -259,6 +259,17 @@ class TacticalCobranzaOut(BaseModel):
     usuario_id: int  # the last user to save it
     created_at: datetime
     updated_at: datetime
+    # siso-pago-verificado S1, S3: checked as verified, by whom and when (the tooltip "Verificado por X el ...").
+    verificado: bool = False
+    verificado_por: Optional[int] = None
+    verificado_por_nombre: Optional[str] = None
+    verificado_at: Optional[datetime] = None
+
+
+class TacticalVerificacionIn(BaseModel):
+    """`PUT /tacticals/{id}/cobranza/verificacion`: check (True) or uncheck (False) the payment as verified."""
+
+    verificado: bool
 
 
 class TacticalCobranzaAdjuntoOut(BaseModel):
