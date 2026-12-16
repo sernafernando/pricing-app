@@ -5,7 +5,7 @@ Revises: 20270147_gbp_ws_vendedores
 Create Date: 2026-12-16
 
 `productos_erp.oculto_por_categoria`: true while the product's GBP category is one the ERP product query excludes
-(1, 67, 72 PRODUCCIÓN). Only the ERP sync sets and clears it; `activo` keeps its own meaning. The sale lists, exports,
+(1, 67, 72 PRODUCCIÓN), with a partial index on the true rows. Only the ERP sync sets and clears it; `activo` keeps its own meaning. The sale lists, exports,
 Tienda, MCP and the ML panel's Sin MLA view skip those products (`producto_banlist_filtro.en_venta`). Every existing
 row starts false: the first sync after deploy flags the ones already in PRODUCCIÓN.
 
@@ -29,7 +29,8 @@ INDICE = "ix_productos_erp_oculto_por_categoria"
 
 def upgrade() -> None:
     op.add_column(TABLA, sa.Column(COLUMNA, sa.Boolean(), nullable=False, server_default=sa.false()))
-    op.create_index(INDICE, TABLA, [COLUMNA])
+    # Partial: only the few hidden rows (PRODUCCIÓN) are indexed.
+    op.create_index(INDICE, TABLA, [COLUMNA], postgresql_where=sa.text(COLUMNA))
 
 
 def downgrade() -> None:

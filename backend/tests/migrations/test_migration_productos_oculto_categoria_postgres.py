@@ -1,4 +1,5 @@
-"""`productos_erp.oculto_por_categoria` (#2738): a new NOT NULL flag that starts false on every existing row, indexed;
+"""`productos_erp.oculto_por_categoria` (#2738): a new NOT NULL flag that starts false on every existing row, with a
+partial index on the true rows;
 the downgrade drops it and keeps the rows. Runs in a throwaway Postgres schema next to a bare `productos_erp`."""
 
 from __future__ import annotations
@@ -35,12 +36,15 @@ def test_adds_the_flag_false_on_every_row_indexed_and_the_downgrade_drops_it() -
         with eng.connect() as conn:
             filas = conn.execute(text("SELECT item_id, activo, oculto_por_categoria FROM productos_erp ORDER BY 1"))
             assert [tuple(r) for r in filas] == [(7, False, False), (3443, True, False)]
-            indices = conn.execute(
-                text(
-                    "SELECT indexname FROM pg_indexes WHERE tablename = 'productos_erp' AND schemaname = current_schema()"
-                )
+            indices = dict(
+                conn.execute(
+                    text(
+                        "SELECT indexname, indexdef FROM pg_indexes "
+                        "WHERE tablename = 'productos_erp' AND schemaname = current_schema()"
+                    )
+                ).all()
             )
-            assert "ix_productos_erp_oculto_por_categoria" in {r[0] for r in indices}
+            assert "WHERE oculto_por_categoria" in indices["ix_productos_erp_oculto_por_categoria"]  # partial
 
         run_migration(eng, "downgrade", _PATH)
         with eng.connect() as conn:
