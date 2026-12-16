@@ -14,7 +14,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Callable, Optional
 
 from app.core import database
@@ -27,6 +27,7 @@ from app.workers.context import JobResult, WorkerContext
 logger = logging.getLogger(__name__)
 
 HANDLER_NAME = "mail.idle"
+ESPERA_PASADA_RAPIDA = 2.0  # seconds a degraded mailbox's quick pass waits for its full pass (which reads the INBOX)
 
 
 def _vigia_en_hilo(buzon_id: int, abrir, al_llegar, detener: threading.Event):
@@ -123,12 +124,17 @@ class MailIdleHandler:
                 vigia, hilo = self._crear_vigia(buzon_id, self._abrir(buzon_id), self._al_llegar, detener)
                 self._vigias[buzon_id] = (vigia, hilo, detener, activos[buzon_id])
                 hilo.start()
-            degradados = [b for b, (v, _, _, _) in self._vigias.items() if getattr(v, "degradado", False)]
+            degradados = [
+                b
+                for b, (v, _, _, _) in self._vigias.items()
+                if getattr(v, "degradado", False) and not getattr(v, "sin_login", False)
+            ]
         nuevos = 0
+        limite = getattr(ctx, "deadline", None)
         for buzon_id in degradados:
-            if ctx.stop_requested():
-                break
-            nuevos += sync.sincronizar_inbox(self._session_factory, buzon_id)
+            if ctx.stop_requested() or (limite is not None and datetime.now(UTC) >= limite):
+                break  # the next run, in 20 s, goes on
+            nuevos += sync.sincronizar_inbox(self._session_factory, buzon_id, espera=ESPERA_PASADA_RAPIDA)
         return JobResult(
             success=True, detail={"vigias": len(self._vigias), "degradados": len(degradados), "nuevos": nuevos}
         )

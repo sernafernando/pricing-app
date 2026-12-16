@@ -102,6 +102,31 @@ class TestVigia:
         assert dormidas == [idle.REINTENTO_DEGRADADO_SEGUNDOS] * 4
         assert len([r for r in caplog.records if "credenciales" in r.getMessage()]) == 1
 
+    def test_a_degraded_mailbox_whose_password_is_then_rejected_leaves_the_quick_pass(self):
+        """GGA: degraded (no IDLE), then the password changes on the server: no login every 20 s with the old one."""
+        from imap_tools.errors import MailboxLoginError
+
+        rechazo = MailboxLoginError(("NO", [b"[AUTHENTICATIONFAILED] Authentication failed."]), "OK")
+        v, _, _ = _vigia([idle.SinIdle(), rechazo])
+        v.paso()
+        assert v.degradado
+        v.paso()
+        assert v.sin_login and not v.degradado
+
+    def test_a_watcher_stopped_while_it_connects_closes_that_connection(self):
+        """GGA: the stop lands inside `abrir`; the connection it returns never starts an IDLE."""
+        nueva = Conexion([True])
+        parado = [False]
+
+        def abrir():
+            parado[0] = True  # the main thread's stop, meanwhile
+            return nueva
+
+        v = idle.Vigia(7, abrir, lambda b: None, dormir=lambda s: None)
+        v._detenido = lambda: parado[0]
+        v.paso()
+        assert nueva.cerrada and nueva.esperas == []
+
     def test_giving_the_slot_back_while_it_connects_closes_the_new_connection(self):
         """GGA: `ceder_por_limite` may land while `abrir` runs; the connection it opens is closed right away."""
         nueva = Conexion([True])
@@ -247,6 +272,33 @@ class TestSupervisor:
         assert pasadas == [degradado.id, degradado.id] and sano.id not in pasadas
         assert resultado.detail["degradados"] == 1
         assert mail_idle.MailIdleHandler.interval.total_seconds() == 20
+
+    def test_the_quick_passes_never_wait_long_for_a_busy_mailbox_nor_pass_the_deadline(self, db, monkeypatch):
+        """GGA: the degraded quick pass waits briefly for the full pass (it reads the INBOX anyway) and stops at the
+        run's deadline, so the supervisor turns every 20 s."""
+        from datetime import UTC, datetime, timedelta
+
+        uno, dos = _buzon(db), _buzon(db, "compras@example.com")
+        esperas: list = []
+        monkeypatch.setattr(
+            sync, "sincronizar_inbox", lambda sf, buzon_id, **kw: esperas.append((buzon_id, kw.get("espera"))) or 0
+        )
+        vigias: list = []
+        h = self._handler(db, vigias)
+        ctx = type(
+            "Ctx", (), {"stop_requested": lambda self: False, "deadline": datetime.now(UTC) + timedelta(hours=1)}
+        )()
+        h.run(ctx)
+        for v in vigias:
+            v.degradado = True
+        h.run(ctx)
+        assert [b for b, _ in esperas] == [uno.id, dos.id] and all(
+            e == mail_idle.ESPERA_PASADA_RAPIDA for _, e in esperas
+        )
+        esperas.clear()
+        ctx.deadline = datetime.now(UTC) - timedelta(seconds=1)
+        h.run(ctx)
+        assert esperas == []
 
     def test_without_mail_keys_nothing_runs(self, db, monkeypatch):
         monkeypatch.setattr(settings, "MAIL_CREDENTIALS_KEYS", None)

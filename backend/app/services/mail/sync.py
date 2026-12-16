@@ -795,6 +795,7 @@ def sincronizar_inbox(
     buzon_id: int,
     *,
     conectar: Callable[[str, int, str, str], ConexionImap] = conectar_imap,
+    espera: float = ESPERA_CANDADO,
 ) -> int:
     """The INBOX only, of one mailbox (owner 16/12: a verification code must show at once): what IMAP IDLE signals,
     or the 20-second quick pass of a mailbox without IDLE (`idle`). New mail only, linked and told to the open
@@ -810,7 +811,7 @@ def sincronizar_inbox(
     host, puerto, usuario, token = datos
     password = ""
     mio = candado(buzon_id)
-    if not mio.acquire(timeout=ESPERA_CANDADO):  # the full pass is that long on it: it reads the INBOX anyway
+    if not mio.acquire(timeout=espera):  # the full pass is on it: it reads the INBOX anyway
         logger.warning("mail.sync: buzón %s INBOX rápido: el repaso completo sigue", buzon_id)
         return 0
     try:

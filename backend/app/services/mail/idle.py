@@ -112,6 +112,7 @@ class Vigia:
                     self.buzon_id,
                 )
             self.sin_login = True
+            self.degradado = False  # never the quick pass with a rejected password, even if it was degraded
             self._dormir(REINTENTO_DEGRADADO_SEGUNDOS)
             return
         if isinstance(error, SinIdle):
@@ -152,6 +153,9 @@ class Vigia:
                 self._fallo(e)
                 return
             self.sin_login = False
+            if self._detenido():  # stopped while it connected: this connection never starts an IDLE
+                self._cerrar()
+                return
             if self._forzado:  # the slot was asked back while this connection opened: give it back now
                 self._fallo(ConnectionAbortedError("slot given back"))
                 return
