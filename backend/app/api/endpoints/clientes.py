@@ -28,7 +28,7 @@ router = APIRouter(prefix="/clientes", tags=["Clientes"])
 
 # The backend asks the permission of the web screen, not only a login (before, only App.jsx gated /clientes).
 PERMISO_VER = "clientes.ver"
-PERMISO_EDITAR = "clientes.editar_contacto"
+PERMISO_EDITAR = "clientes.editar"  # the card's Editar (migration 20270153)
 # Other screens that read a customer: the manual shipment forms of Envíos Flex and Pedidos, and the remito manual.
 _ENVIO_MANUAL = ["envios_flex.subir_etiquetas", "pedidos.crear_envio_flex"]
 PERMISOS_DETALLE = [PERMISO_VER, *_ENVIO_MANUAL, "documentos.imprimir"]

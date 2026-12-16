@@ -4,7 +4,8 @@ Before, only the frontend route gated /clientes (clientes.ver) and /cuentas-corr
 any logged-in user could call the APIs directly. Screens that legitimately call a Clientes endpoint with another
 permission keep access through that permission (any-of): the manual shipment forms of Envíos Flex
 (envios_flex.subir_etiquetas) and Pedidos (pedidos.crear_envio_flex), the remito manual (documentos.imprimir) and the
-Admin GBP WS sellers panel (gbp.ws_vendedores)."""
+Admin GBP WS sellers panel (gbp.ws_vendedores). Editing a customer's main data (the card's Editar) asks clientes.editar,
+seeded wherever clientes.ver was granted (migration 20270153)."""
 
 from __future__ import annotations
 
@@ -39,7 +40,7 @@ ENDPOINTS = [
         "patch",
         "/api/clientes/101",
         {"params": {"comp_id": 1}, "json": {"cust_city": "Rosario"}},
-        ("clientes.editar_contacto",),
+        ("clientes.editar",),
     ),
     ("get", "/api/cuentas-corrientes/sucursales", {}, (CTAS_CTES,)),
     ("get", "/api/cuentas-corrientes/proveedores", {}, (CTAS_CTES,)),
@@ -48,8 +49,17 @@ ENDPOINTS = [
     ("post", "/api/cuentas-corrientes/sync", {"params": {"tipo": "clientes"}}, (CTAS_CTES,)),
 ]
 _IDS = [f"{m} {p}" for m, p, _, _ in ENDPOINTS]
-# Endpoints whose allowed call must not run: the sync calls the ERP live.
-_SIN_LLAMAR = {"/api/cuentas-corrientes/sync"}
+
+
+@pytest.fixture(autouse=True)
+def _sin_erp(monkeypatch):
+    """The sync calls the ERP (gbp-parser) live: an empty export stands in for it."""
+    from app.api.endpoints import cuentas_corrientes
+
+    async def _vacio(export_id: int) -> list[dict]:
+        return []
+
+    monkeypatch.setattr(cuentas_corrientes, "_fetch_from_erp", _vacio)
 
 
 @pytest.fixture()
@@ -73,8 +83,8 @@ def test_a_logged_in_user_without_the_screen_permission_is_denied(
 
 @pytest.mark.parametrize(
     ("method", "path", "kwargs", "permiso"),
-    [(m, p, k, c) for m, p, k, cs in ENDPOINTS if p not in _SIN_LLAMAR for c in cs],
-    ids=[f"{m} {p} {c}" for m, p, _, cs in ENDPOINTS if p not in _SIN_LLAMAR for c in cs],
+    [(m, p, k, c) for m, p, k, cs in ENDPOINTS for c in cs],
+    ids=[f"{m} {p} {c}" for m, p, _, cs in ENDPOINTS for c in cs],
 )
 def test_each_screen_that_calls_the_endpoint_still_opens_it(
     client, auth_headers, active_user, rol_ventas, grant_permiso, cliente, method, path, kwargs, permiso
