@@ -355,6 +355,9 @@ from app.models.mail_borrado import MailBorrado
 # Each seller's GBP web-service user (gbp-ws-vendedores); registered for the same reason.
 from app.models.gbp_ws_vendedor import GbpWsVendedor
 
+# Per-variant TN links, baseline and push log (tn-vinculaciones T1); registered for the same reason.
+from app.models.tn_vinculaciones import TnPushLog, TnSyncCampo, TnVinculoVariante
+
 __all__ = [
     "ProductoERP",
     "ProductoPricing",
@@ -707,6 +710,9 @@ __all__ = [
     "MailBorrador",
     "MailEnvio",
     "MailBorrado",
+    "TnVinculoVariante",
+    "TnSyncCampo",
+    "TnPushLog",
     "CrmActividadDiaria",
     "CrmClasificacion",
     "OdooCredencial",
