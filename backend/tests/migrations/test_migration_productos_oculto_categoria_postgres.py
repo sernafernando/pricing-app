@@ -23,9 +23,9 @@ def _build(eng) -> None:
     run_migration(eng, "upgrade", _PATH)
 
 
-def test_chains_after_gbp_ws_vendedores_and_is_the_single_head() -> None:
+def test_chains_after_tn_vinculaciones_and_is_the_single_head() -> None:
     script = _script_directory()
-    assert script.get_revision(REVISION).down_revision == "20270147_gbp_ws_vendedores"
+    assert script.get_revision(REVISION).down_revision == "20270149_tn_vinculaciones"
     [head] = script.get_heads()
     assert REVISION in {r.revision for r in script.walk_revisions(base="base", head=head)}
 

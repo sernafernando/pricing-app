@@ -1,7 +1,7 @@
 """Hide from sale the products GBP moved to an excluded category (#2738).
 
 Revision ID: 20270151_productos_oculto_categoria
-Revises: 20270147_gbp_ws_vendedores
+Revises: 20270149_tn_vinculaciones
 Create Date: 2026-12-16
 
 `productos_erp.oculto_por_categoria`: true while the product's GBP category is one the ERP product query excludes
@@ -18,7 +18,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "20270151_productos_oculto_categoria"
-down_revision: Union[str, None] = "20270147_gbp_ws_vendedores"
+down_revision: Union[str, None] = "20270149_tn_vinculaciones"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
