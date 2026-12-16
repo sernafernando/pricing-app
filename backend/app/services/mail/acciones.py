@@ -240,9 +240,24 @@ def _latido(db: Session, filas: list[_Fila], destino: str) -> None:
     db.commit()
 
 
+def _siguen(conexion, filas: list[_Fila]) -> list[_Fila]:
+    """Of the mail the server answered NO to, what is surely still in its old folder (UID SEARCH, the same folder
+    the move just SELECTed under its UIDVALIDITY). Gone, or not known: its row waits for the sync's sweep."""
+    quedan = []
+    for f in filas:
+        try:
+            if f.uid in conexion.uids(f.carpeta, f.uid, f.uid):
+                quedan.append(f)
+        except Exception as e:  # noqa: BLE001 - unknown: never reverted, the sweep decides
+            logger.warning("mail: no se pudo comprobar el UID %s: %s", f.uid, type(e).__name__)
+    return quedan
+
+
 def _de_vuelta(db: Session, filas: list[_Fila], destino: str) -> None:
     """What the server surely refused goes back to its folder and UID: only rows this move still owns (compare-and-set),
     so a row taken over meanwhile is never reset to a UID that may no longer exist."""
+    if not filas:
+        return
     sync.bloquear_carpetas(db, filas[0].buzon_id, filas[0].carpeta, destino)
     for f in filas:
         db.query(MailMensaje).filter(*_esperando(f, destino)).update(
@@ -269,6 +284,8 @@ def _reubicar(db: Session, filas: list[_Fila], log_ids: list[int], copias: dict,
         if fila is None:
             continue  # the destination's sync took it over already
         if f.uid not in copias:
+            # Nothing could ever match it (no Message-ID nor huella: mostly mail stored before the huella existed):
+            # waiting, the destination's sync would store the server's copy as a second row. It goes now.
             if not fila.message_id and not fila.huella:
                 db.query(MailAdjunto).filter(MailAdjunto.mensaje_id == fila.id).delete(synchronize_session=False)
                 db.delete(fila)
@@ -307,14 +324,15 @@ def _en_lotes(
     sin_registrar: str,
     antes: Optional[Callable[[list[_Fila]], None]] = None,
     latido: Optional[Callable[[list[_Fila]], None]] = None,
-    deshacer: Optional[Callable[[list[_Fila]], None]] = None,
+    deshacer: Optional[Callable[[list[_Fila], list[_Fila]], None]] = None,
     incierto: Optional[str] = None,
 ) -> None:
     """`accion` per batch of UIDs; a failed batch is retried mail by mail, so one bad mail does not fail the others.
     With `log` = (user, mailbox address, destination) the deletion log goes "pendiente" before each batch; `antes`
     runs before the server acts, `latido` right before each server call (the move's claim, verify #2732 d) and
-    `deshacer` on what the server surely refused (`DEFINITIVOS`): a dropped connection may have done it, so that mail
-    is left as `antes` left it, reported with `incierto`. What `accion` answers (the destination's UIDVALIDITY and
+    `deshacer` on what the server surely refused (`DEFINITIVOS`): (never sent, answered NO) - a NO may follow a partial
+    move, so those are checked on the server first. A dropped connection may have done it: that mail is left as
+    `antes` left it, reported with `incierto`. What `accion` answers (the destination's UIDVALIDITY and
     {old UID: new UID}) reaches `al_confirmar` as {old UID: (uidvalidity, new UID)}."""
     for i in range(0, len(filas), LOTE):
         lote = filas[i : i + LOTE]
@@ -331,11 +349,12 @@ def _en_lotes(
                 validez, nuevos = respuesta
                 copias.update({viejo: (validez, nuevo) for viejo, nuevo in nuevos.items()})
 
-        rechazadas: list[_Fila] = []  # what the server surely did not do
+        rechazadas: list[_Fila] = []  # what the server surely did not do: nothing was sent
+        con_no: list[_Fila] = []  # what it answered NO to: maybe partly done (verify #2732)
 
         def fallo(f: _Fila, e: Exception) -> None:
             if isinstance(e, DEFINITIVOS):
-                rechazadas.append(f)
+                (con_no if isinstance(e, sync.Rechazado) else rechazadas).append(f)
             elif incierto is not None and not isinstance(e, CopiadoSinQuitar):  # that one says where to look
                 resultado.fallo(f.id, incierto)
                 return
@@ -358,8 +377,8 @@ def _en_lotes(
                     fallo(f, e)
         hechas = {f.id for f in confirmadas}
         _soltar(db, [logs[f.id] for f in lote if f.id in logs and f.id not in hechas])
-        if deshacer is not None and rechazadas:
-            deshacer(rechazadas)
+        if deshacer is not None and (rechazadas or con_no):
+            deshacer(rechazadas, con_no)
         if not confirmadas:
             continue
         try:
@@ -463,7 +482,7 @@ def _en_buzon(
             extra = {
                 "antes": lambda lote: _a_esperar(db, lote, destino, entrante),
                 "latido": lambda lote: _latido(db, lote, destino),
-                "deshacer": lambda lote: _de_vuelta(db, lote, destino),
+                "deshacer": lambda seguras, con_no: _de_vuelta(db, seguras + _siguen(conexion, con_no), destino),
                 "incierto": "Se cortó la conexión con el servidor: Pricing confirma en el próximo repaso si se movió",
             }
         elif tacho is not None and carpeta != tacho:

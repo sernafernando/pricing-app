@@ -113,6 +113,7 @@ class ServidorFalso:
         self.uidplus = uidplus
         self.falla: set[int] = set()  # the server answers NO: nothing moved
         self.caida: set[int] = set()  # the connection drops: nobody knows whether it moved
+        self.idos: set[tuple[str, int]] = set()  # (folder, uid) no longer there: a NO after a partial move
         self.movidos: list[tuple[str, list[int], str]] = []
         self.borrados: list[tuple[str, list[int]]] = []
         self.login = None
@@ -145,6 +146,9 @@ class ServidorFalso:
         if self.falla & set(uids):
             raise OSError("NO expunge failed")
         self.borrados.append((carpeta, list(uids)))
+
+    def uids(self, carpeta, desde=1, hasta=None):
+        return [] if (carpeta, desde) in self.idos else [desde]
 
     def cerrar(self):
         pass
@@ -657,6 +661,41 @@ class TestMover:
         assert intactas == [UIDVALIDITY_MOVIENDO]
         db.expire_all()
         assert (db.get(MailMensaje, dos.id).carpeta, db.get(MailMensaje, dos.id).uid) == ("INBOX.Archive", 100)
+
+    def test_a_no_after_a_partial_move_reverts_only_what_is_still_in_the_old_folder(
+        self, client, db, auth_headers, escribir, buzon, servidor, avisos, monkeypatch
+    ):
+        """Re-verify #2732 (1): a NO for a batch the server partly moved; a UID gone from the old folder is never
+        reverted to, its row waits for the sweep."""
+        uno, dos = _mail(db, buzon, 1), _mail(db, buzon, 2)
+
+        def mover(carpeta, uids, destino, uidvalidity):
+            servidor.idos.add(("INBOX", 2))  # UID 2 got moved before the server said NO
+            raise acciones.sync.Rechazado("MOVE NO")
+
+        monkeypatch.setattr(servidor, "mover", mover)
+        r = _post(client, auth_headers, "mover", {"ids": [uno.id, dos.id], "carpeta": "INBOX.Archive"})
+        assert r.json()["ok"] == []
+        db.expire_all()
+        assert (db.get(MailMensaje, uno.id).carpeta, db.get(MailMensaje, uno.id).uid) == ("INBOX", 1)
+        esperando = db.get(MailMensaje, dos.id)
+        assert (esperando.carpeta, esperando.uidvalidity) == ("INBOX.Archive", UIDVALIDITY_MOVIENDO)
+
+    def test_a_row_nothing_can_match_goes_at_once_so_the_mail_never_shows_twice(
+        self, client, db, auth_headers, escribir, buzon, servidor, avisos
+    ):
+        """Re-verify #2732 (2): no COPYUID, no Message-ID and no huella (mail stored before the huella existed): the
+        destination's sync can never take it over and would store the server's copy as a second row, so the row goes
+        now and that copy is the one Pricing shows."""
+        servidor.copyuid = False
+        viejo = _mail(db, buzon, 4, carpeta="INBOX.Archive", uidvalidity=5)
+        db.query(MailMensaje).filter_by(id=viejo.id).update({MailMensaje.message_id: None, MailMensaje.huella: None})
+        db.commit()
+        r = _post(client, auth_headers, "mover", {"ids": [viejo.id], "carpeta": "INBOX"})
+        assert r.json()["ok"] == [viejo.id]
+        assert db.query(MailMensaje).count() == 0
+        _sincronizar_inbox(db, {57: _crudo("Asunto 4", None)})
+        assert [(m.carpeta, m.uid) for m in db.query(MailMensaje)] == [("INBOX", 57)]
 
     def test_a_mail_the_server_does_not_move_goes_back_to_its_folder(
         self, client, db, auth_headers, escribir, buzon, servidor, avisos
