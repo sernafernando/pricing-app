@@ -140,6 +140,9 @@ class TipoAccion(str, enum.Enum):
     MAIL_ENVIADO = "mail_enviado"
     # A customer mail of Mi día closed "Listo" or reopened (mail-imap E6): entidad_id = the mail item id
     MAIL_CIERRE = "mail_cierre"
+    # A seller's GBP web-service user (gbp-ws-vendedores): entidad_id = the gbp_ws_vendedores id; never the password
+    GBP_WS_VENDEDOR_CREADO = "gbp_ws_vendedor_creado"
+    GBP_WS_VENDEDOR_EDITADO = "gbp_ws_vendedor_editado"
 
 
 # Actions about another entity, and which one: they record its id in `entidad_tipo`/`entidad_id`, never in `item_id`
@@ -156,6 +159,7 @@ ENTIDAD_USUARIO = "usuario"
 ENTIDAD_TN_PRODUCTO = "tn_producto"  # Tienda Nube's own product id, not ours
 ENTIDAD_MAIL_BUZON = "mail_buzon"
 ENTIDAD_MAIL_MENSAJE = "mail_mensaje"
+ENTIDAD_GBP_WS_VENDEDOR = "gbp_ws_vendedor"
 ENTIDAD_POR_TIPO = {
     TipoAccion.CLIENTE_CONTACTO_AGREGADO: ENTIDAD_CLIENTE,
     TipoAccion.CLIENTE_CONTACTO_BORRADO: ENTIDAD_CLIENTE,
@@ -189,6 +193,8 @@ ENTIDAD_POR_TIPO = {
     TipoAccion.MAIL_VINCULADO: ENTIDAD_MAIL_MENSAJE,
     TipoAccion.MAIL_ENVIADO: ENTIDAD_MAIL_BUZON,
     TipoAccion.MAIL_CIERRE: ENTIDAD_MAIL_MENSAJE,
+    TipoAccion.GBP_WS_VENDEDOR_CREADO: ENTIDAD_GBP_WS_VENDEDOR,
+    TipoAccion.GBP_WS_VENDEDOR_EDITADO: ENTIDAD_GBP_WS_VENDEDOR,
 }
 TIPOS_DE_OTRA_ENTIDAD = frozenset(ENTIDAD_POR_TIPO)
 # The actions whose `item_id` is a product (or NULL): the only rows a product's history and the product filters read.

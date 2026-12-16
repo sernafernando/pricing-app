@@ -299,9 +299,9 @@ COMPRAS = (
     "/api/administracion/cheques",
     "/api/administracion/impuestos",
 )
+# Clientes left this list when the owner opted in (inventario 7.2, slice C).
 FUERA = (
     "/api/rma",
-    "/api/clientes",
     "/api/usuarios/",
     "/api/permisos",
     "/api/mcp",
@@ -541,11 +541,66 @@ CON_DESTINATARIOS = (
 )
 
 
-def test_logistics_listings_with_customer_data_stay_pending():
-    # Recipients, addresses and phones are Clientes data (off pending owner); the Envíos Flex listing also returns
-    # shipping cost that only the UI hides (envios_flex.config).
-    assert set(CON_DESTINATARIOS) <= set(lectura.PENDIENTES)
-    assert not [e.path for e in lectura.LECTURA.values() if e.path.startswith(CON_DESTINATARIOS)]
+CON_DESTINATARIOS_FUERA = (
+    *CON_DESTINATARIOS,
+    "/api/etiquetas-envio/lookup-pedido",
+    "/api/turbo/envios/pendientes",
+    "/api/turbo/envios/todos",
+)
+# Logística slice B: every GET under these prefixes is read with its screen permission or excluded with a reason.
+RESTO_B = (*CON_DESTINATARIOS, "/api/codigos-postales", "/api/free-shipping-alerts")
+
+
+def test_logistics_listings_with_customer_data_stay_excluded():
+    # Recipients, addresses and phones are Clientes data (off until the owner opts in); the Envíos Flex listing also
+    # returns shipping cost that only the UI hides (envios_flex.config).
+    fuera = [p for p in CON_DESTINATARIOS_FUERA if p != "/api/turbo/envios"]
+    assert [p for p in fuera if tools.EXCLUDED_ROUTES.get(p, "").find("Clientes data") < 0] == []
+    assert not [e.path for e in lectura.LECTURA.values() if e.path in fuera]
+
+
+def test_shipping_cost_files_live_calls_and_staff_activity_stay_excluded():
+    assert "envios_flex.config" in tools.EXCLUDED_ROUTES["/api/etiquetas-envio"]
+    assert "envios_flex.config" in tools.EXCLUDED_ROUTES["/api/etiquetas-envio/estadisticas"]
+    for path in (
+        "/api/etiquetas-envio/export",
+        "/api/etiquetas-envio/{shipping_id}/etiqueta",
+        "/api/etiquetas-envio/{shipping_id}/etiqueta-manual",
+        "/api/pedidos-simple/{soh_id}/etiqueta-zpl",
+        "/api/turbo/envios/{shipping_id}/detalle",
+        "/api/etiquetas-envio/operaciones-masivas-logistica",
+        "/api/etiquetas-envio/{shipping_id}/logistica/historial",
+        "/api/etiquetas-envio/pistoleado/stats",
+    ):
+        assert path in tools.EXCLUDED_ROUTES, path
+
+
+def test_slice_b_modules_are_decided():
+    gets = [p for p in GETS if p.startswith(RESTO_B)]
+    assert len(gets) == 35 and not [p for p in gets if _pendiente(p)]
+    decididas = _curadas() | set(tools.EXCLUDED_ROUTES) | {e.path for e in lectura.LECTURA.values()}
+    assert sorted(p for p in gets if p not in decididas) == []
+
+
+def test_seguimiento_de_envios_reads_the_colecta_days_without_the_preparation_screen(
+    mcp_client, mcp_user, rol_admin, grant_permiso
+):
+    # /seguimiento-envios shows the same colecta calendar as the Checkeo colecta tab, behind its own route gate.
+    for codigo in ("seguimiento_envios.ver", "envios_flex.ver"):
+        grant_permiso(rol_admin, codigo)
+    conn = connect(mcp_client, mcp_user)
+
+    result = call_tool(
+        mcp_client,
+        conn.headers,
+        lectura.CONSULTAR,
+        {
+            "endpoint": "logistica_etiquetas_colecta_estadisticas_por_dia",
+            "argumentos": {"fecha_desde": "2026-12-01", "fecha_hasta": "2026-12-15"},
+        },
+    )
+
+    assert result["isError"] is False, tool_text(result)
 
 
 def test_logistics_entries_take_the_screen_permission_not_the_weaker_backend_gate():
@@ -559,6 +614,7 @@ def test_logistics_entries_take_the_screen_permission_not_the_weaker_backend_gat
 
 PREP = ("ordenes.ver_preparacion",)
 TURBO_GATE = ("ordenes.gestionar_turbo_routing",)
+PREP_O_SEGUIMIENTO = ("ordenes.ver_preparacion", "seguimiento_envios.ver")
 # Every Logística entry's gates (permiso_ui any-of, requiere all-of), read from the screens and endpoints (§4.4).
 LOGISTICA_GATES = {
     "logistica_asignaciones_items_sin_mla": (("admin.ver_items_sin_mla",), ()),
@@ -593,6 +649,23 @@ LOGISTICA_GATES = {
     "logistica_turbo_banlist": (TURBO_GATE, ()),
     "logistica_turbo_estadisticas": (TURBO_GATE, ()),
     "logistica_turbo_zonas": (TURBO_GATE, ()),
+    # slice B
+    "logistica_codigos_postales": (("envios_flex.ver_codigos_postales",), PREP),
+    "logistica_codigos_postales_estadisticas": (("envios_flex.ver_codigos_postales",), PREP),
+    "logistica_etiquetas_colecta_estadisticas": (("envios_flex.ver",), PREP),
+    "logistica_etiquetas_colecta_lotes": (("envios_flex.ver",), PREP),
+    "logistica_etiquetas_colecta_estadisticas_por_dia": (PREP_O_SEGUIMIENTO, ("envios_flex.ver",)),
+    "logistica_etiquetas_colecta_items": (PREP_O_SEGUIMIENTO, ("envios_flex.ver",)),
+    "logistica_etiquetas_envio_check_updates": (PREP_O_SEGUIMIENTO, ("envios_flex.ver",)),
+    "logistica_etiquetas_envio_estadisticas_por_dia": (("envios_flex.ver",), PREP),
+    "logistica_etiquetas_envio_lotes": (("envios_flex.ver",), PREP),
+    "logistica_etiquetas_envio_items": (("envios_flex.ver",), PREP),
+    "logistica_pedidos_local_estadisticas": (("pedidos.ver_pendientes",), PREP),
+    "logistica_pedidos_local_provincias": (("pedidos.ver_pendientes",), PREP),
+    "logistica_pedidos_local_vendedores": (("pedidos.ver_pendientes",), PREP),
+    "logistica_pedidos_simple_estadisticas": (("pedidos.ver_pendientes",), PREP),
+    "logistica_pedidos_simple_provincias": (("pedidos.ver_pendientes",), PREP),
+    "logistica_pedidos_simple_vendedores": (("pedidos.ver_pendientes",), PREP),
 }
 
 
@@ -1188,3 +1261,130 @@ def test_audit_rows_through_mcp_hide_the_same_costs_the_web_hides(mcp_client, mc
     for clave in lecturas:
         claves = _claves(leer(clave))
         assert ocultas <= claves, (clave, claves)
+
+
+# ---------------------------------------------------------------- Clientes, cuentas corrientes, consultas, caja (slice C)
+
+# Every GET under these prefixes is read with its web screen gate or excluded with a reason.
+RESTO_C = (
+    "/api/clientes",
+    "/api/cuentas-corrientes",
+    "/api/consultas",
+    "/api/administracion-caja",
+    "/api/administracion/bancos",
+)
+_CLIENTES = (("clientes.ver",), ())
+_CTAS_CTES = (("reportes.ver_cuentas_corrientes",), ())
+_RANKING = (("consultas.ver_ranking", "consultas.ver_mi_ranking"), ())
+_CAJA = (("administracion.ver_caja",), ())
+# The backend asks only a login for /api/clientes and /api/cuentas-corrientes; the MCP takes the screen's gate.
+SLICE_C_GATES = {
+    "/api/clientes": _CLIENTES,
+    "/api/clientes/{cust_id}": _CLIENTES,
+    "/api/clientes/campos-disponibles": _CLIENTES,
+    "/api/clientes/filtros/provincias": _CLIENTES,
+    "/api/clientes/filtros/condiciones-fiscales": _CLIENTES,
+    "/api/clientes/filtros/sucursales": _CLIENTES,
+    "/api/clientes/filtros/vendedores": _CLIENTES,
+    "/api/clientes/alta/opciones": (("clientes.crear",), ()),
+    "/api/clientes/alta/buscar": (("clientes.crear",), ()),
+    "/api/clientes/asignacion/vendedores": (("clientes.asignar_vendedor",), ()),
+    "/api/cuentas-corrientes/sucursales": _CTAS_CTES,
+    "/api/cuentas-corrientes/proveedores": _CTAS_CTES,
+    "/api/cuentas-corrientes/clientes": _CTAS_CTES,
+    "/api/consultas/ranking": _RANKING,
+    "/api/consultas/ranking/stock-status": _RANKING,
+    "/api/consultas/ranking/resumen": _RANKING,
+    "/api/consultas/ranking/kpis": _RANKING,
+    "/api/consultas/ranking/facets": _RANKING,
+    "/api/administracion-caja/cajas": _CAJA,
+    "/api/administracion-caja/cajas/{caja_id}": _CAJA,
+    "/api/administracion-caja/cajas/{caja_id}/movimientos": _CAJA,
+    "/api/administracion-caja/categorias": _CAJA,
+    "/api/administracion-caja/tipo-documentos": _CAJA,
+    "/api/administracion-caja/movimientos/{mov_id}/documentos": _CAJA,
+    "/api/administracion-caja/tags": _CAJA,
+    "/api/administracion/bancos": _CAJA,
+    "/api/administracion/bancos/{banco_id}": _CAJA,
+    "/api/administracion/bancos/{banco_id}/movimientos": _CAJA,
+}
+SLICE_C_ARCHIVOS = ("/api/cuentas-corrientes/exportar", "/api/administracion-caja/archivos/{archivo_id}")
+
+
+def test_slice_c_modules_are_decided():
+    gets = [p for p in GETS if p.startswith(RESTO_C)]
+    assert sorted(gets) == sorted([*SLICE_C_GATES, *SLICE_C_ARCHIVOS])
+    assert not [p for p in gets if _pendiente(p)]
+
+
+def test_slice_c_entries_take_the_web_screen_gate():
+    reales = {e.path: (e.permiso_ui, e.requiere) for e in lectura.LECTURA.values() if e.path.startswith(RESTO_C)}
+    assert reales == SLICE_C_GATES
+
+
+def test_slice_c_files_stay_excluded():
+    for path in SLICE_C_ARCHIVOS:
+        assert "file" in tools.EXCLUDED_ROUTES.get(path, ""), path
+
+
+def _clave(path: str) -> str:
+    return next(k for k, e in lectura.LECTURA.items() if e.path == path)
+
+
+def test_customer_contact_data_is_read_as_the_clientes_screen_shows_it(
+    mcp_client, mcp_user, rol_admin, grant_permiso, db
+):
+    # Owner (inventario 7.2): customer contact data through the MCP exactly when the web shows it.
+    from app.models.tb_customer import TBCustomer
+
+    db.add(
+        TBCustomer(
+            comp_id=1,
+            cust_id=900001,
+            cust_name="MCP Test Customer",
+            cust_taxnumber="20-00000000-0",
+            cust_address="Calle Falsa 123",
+            cust_email="mcp.customer@example.com",
+            cust_cellphone="000-TEST",
+        )
+    )
+    db.flush()
+    pedido = {"endpoint": _clave("/api/clientes"), "argumentos": {}}
+
+    sin = call_tool(mcp_client, connect(mcp_client, mcp_user).headers, lectura.CONSULTAR, pedido)
+    assert sin["isError"] is True and "Sin permiso" in tool_text(sin)
+
+    grant_permiso(rol_admin, "clientes.ver")
+    con = call_tool(mcp_client, connect(mcp_client, mcp_user).headers, lectura.CONSULTAR, pedido)
+    texto = tool_text(con)
+    assert con["isError"] is False, texto
+    for dato in ("mcp.customer@example.com", "000-TEST", "Calle Falsa 123", "20-00000000-0"):
+        assert dato in texto, dato
+
+
+@pytest.mark.parametrize(("permiso", "propio"), [("consultas.ver_mi_ranking", True), ("consultas.ver_ranking", False)])
+def test_ranking_through_mcp_keeps_the_calling_users_scope(
+    permiso, propio, mcp_client, mcp_user, rol_admin, grant_permiso, monkeypatch
+):
+    # A ver_mi_ranking user sees only their own PM rows on the web; the MCP calls the endpoint as that user.
+    from app.routers import consultas
+
+    vistos: list = []
+    real = consultas._scope_user_id
+
+    def espia(current_user, db):
+        vistos.append(real(current_user, db))
+        return vistos[-1]
+
+    monkeypatch.setattr(consultas, "_scope_user_id", espia)
+    grant_permiso(rol_admin, permiso)
+    conn = connect(mcp_client, mcp_user)
+
+    call_tool(
+        mcp_client,
+        conn.headers,
+        lectura.CONSULTAR,
+        {"endpoint": _clave("/api/consultas/ranking/facets"), "argumentos": {}},
+    )
+
+    assert vistos == [mcp_user.id if propio else None]

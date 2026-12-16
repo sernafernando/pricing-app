@@ -3,7 +3,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import or_, func, and_, select, tuple_
 from app.api.endpoints.productos_shared import validar_ingreso
 from app.services.ingresos_stock import condicion_ingreso
-from app.services.producto_banlist_filtro import excluir_baneados
+from app.services.producto_banlist_filtro import en_venta, excluir_baneados
 from app.services.tienda_nube_filtro import aplicar_filtro_tienda_nube
 from typing import Optional
 from app.core.database import get_db
@@ -67,9 +67,11 @@ def obtener_estadisticas(
 
     layer_activo = resolver_layer_activo(equipo_id, current_user, db)
 
-    # Query base - seleccionar ambos ProductoERP y ProductoPricing
-    query = db.query(ProductoERP, ProductoPricing).outerjoin(
-        ProductoPricing, ProductoERP.item_id == ProductoPricing.item_id
+    # Query base - seleccionar ambos ProductoERP y ProductoPricing; only products for sale (PRODUCCIÓN is hidden, #2738)
+    query = (
+        db.query(ProductoERP, ProductoPricing)
+        .outerjoin(ProductoPricing, ProductoERP.item_id == ProductoPricing.item_id)
+        .filter(en_venta())
     )
     query = join_color_layer(query, layer_activo)
 

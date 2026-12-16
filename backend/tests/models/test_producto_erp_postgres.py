@@ -34,6 +34,7 @@ PRODUCTION_DDL = [
         envio DOUBLE PRECISION,
         stock INTEGER,
         activo BOOLEAN,
+        oculto_por_categoria BOOLEAN NOT NULL DEFAULT false,  -- 20270151_productos_oculto_categoria
         fecha_sync TIMESTAMP WITH TIME ZONE DEFAULT now(),
         updated_at TIMESTAMP WITH TIME ZONE,
         hash_datos VARCHAR(64)

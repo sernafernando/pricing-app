@@ -8,7 +8,7 @@ Permiso: Pedile a un administrador acceso a Clientes.
 
 Sirve para buscar y consultar los clientes de la empresa, dar de alta clientes nuevos, ver sus datos completos, editar la información de contacto y la dirección, y exportar el listado a una planilla de Excel.
 
-Algunos botones dependen de permisos: **Nuevo cliente** aparece solo con el permiso para crear clientes (clientes.crear, que tienen vendedores y administración) y **Ver ranking** solo con el de las métricas de ventas por fuera. El resto de las acciones las ve todo el que tiene acceso.
+Algunos botones dependen de permisos: **Nuevo cliente** aparece solo con el permiso para crear clientes (clientes.crear, que tienen vendedores y administración), **Ver ranking** solo con el de las métricas de ventas por fuera, y **Editar** en el detalle solo con el de editar datos de clientes (clientes.editar). El resto de las acciones las ve todo el que tiene acceso.
 
 ## Cómo se usa
 
@@ -57,10 +57,12 @@ Con el permiso para crear clientes, arriba a la derecha aparece **Nuevo cliente*
 
 1. Primero el documento: elegí el **Tipo de documento** (DNI, CUIT o CUIL), escribí el **Número de documento** (con o sin puntos o guiones) y tocá **Buscar**.
 2. Si ese documento ya tiene cliente, aparece con su número, su nombre y **Ver ficha**: no se puede crear otro con el mismo documento. Para buscar otro documento cambiá el número y tocá **Buscar** de nuevo.
-3. Si no existe, se completa el resto. **Nombre** y **Condición fiscal** son obligatorios; con DNI la condición fiscal viene en **Consumidor Final**. **Teléfono** y **Email** son opcionales. Para buscar otro documento tocá **Cambiar documento**.
+3. Si no existe, se completa el resto. **Nombre**, **Condición fiscal** y **Vendedor** son obligatorios; con DNI la condición fiscal viene en **Consumidor Final**. **Teléfono** y **Email** son opcionales. Para buscar otro documento tocá **Cambiar documento**.
 4. Tildá **Para envío** si el cliente es para un envío: ahí **Calle y número**, **Localidad**, **Código postal** y **Provincia** son obligatorios. Si no es para envío, la dirección es opcional.
 5. Tocá **Crear cliente**. Se crea primero en GBP, que da el número de cliente, y después en Odoo con el mismo número. Al terminar se ve el número nuevo y **Ver ficha**, que abre su ficha; el listado se actualiza solo.
 
+- **Vendedor**: el cliente nuevo queda en GBP con ese vendedor. Si tenés un vendedor asignado y no tenés el permiso para asignar vendedor (clientes.asignar_vendedor), aparece el tuyo y no se puede cambiar. Si no tenés vendedor asignado, o tenés ese permiso, elegís cualquiera de la lista; si tenés uno asignado, viene elegido el tuyo.
+- En la lista solo están los vendedores que tienen su usuario de GBP cargado en **Admin → Usuarios GBP**. Si el tuyo no lo tiene, la ventana lo avisa y **Crear cliente** queda apagado: pedile a un administrador que lo cargue. Nunca se crea con el usuario de otro vendedor.
 - Si GBP rechaza el alta, no se crea nada y se ve el motivo.
 - Si Odoo no respondió, el cliente queda creado igual y se avisa que Odoo se completa automáticamente en unos minutos, con el mismo número.
 - Si no se pudo confirmar el alta en GBP, esperá unos minutos y buscá el documento antes de reintentar.
@@ -91,7 +93,7 @@ Al hacer clic en el nombre se abre la ficha **Cliente #N** con estas secciones:
 
 Arriba de las secciones, con el permiso para ver los chats de WhatsApp, aparece **Chats de WhatsApp** si el cliente tiene algún chat que podés leer: abre en **CRM → WhatsApp** su chat más reciente, con el panel del cliente al lado.
 
-El botón **Editar** habilita para modificar **Nombre Comercial**, **Email**, **Teléfono**, **Celular**, **Dirección**, **Ciudad** y **Código Postal**. Mientras editás aparecen **Guardar** y **Cancelar**. Al guardar bien muestra **Cliente actualizado correctamente**; si falla, **Error al actualizar cliente**. Para salir de la ficha usá **Cerrar** o la cruz de arriba.
+Con el permiso para editar datos de clientes (clientes.editar, que tiene todo el que ya veía Clientes), el botón **Editar** habilita para modificar **Nombre Comercial**, **Email**, **Teléfono**, **Celular**, **Dirección**, **Ciudad** y **Código Postal**. Mientras editás aparecen **Guardar** y **Cancelar**. Al guardar bien muestra **Cliente actualizado correctamente**; si falla, **Error al actualizar cliente**. Para salir de la ficha usá **Cerrar** o la cruz de arriba.
 
 ### Mails
 

@@ -71,3 +71,10 @@ def cifrador_mail() -> Cifrador:
     from app.core.config import settings
 
     return Cifrador(settings.MAIL_CREDENTIALS_KEYS)
+
+
+def cifrador_gbp_ws() -> Cifrador:
+    """The cipher of the sellers' GBP web-service passwords (`GBP_WS_CREDENTIALS_KEYS`)."""
+    from app.core.config import settings
+
+    return Cifrador(settings.GBP_WS_CREDENTIALS_KEYS)
