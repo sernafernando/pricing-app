@@ -11,6 +11,12 @@ from app.models.tb_customer import TBCustomer
 URL = "/api/clientes"
 
 
+@pytest.fixture(autouse=True)
+def _ve_clientes(rol_ventas, grant_permiso):
+    """The list asks the backend for the Clientes screen's permission (clientes.ver)."""
+    grant_permiso(rol_ventas, "clientes.ver")
+
+
 @pytest.fixture()
 def clientes(db):
     db.add_all(
