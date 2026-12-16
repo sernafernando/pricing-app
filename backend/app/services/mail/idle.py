@@ -20,6 +20,8 @@ from typing import Callable, Optional, Protocol
 
 from imap_tools import MailBox
 
+from app.services.mail.sync import es_limite
+
 logger = logging.getLogger(__name__)
 
 RE_IDLE_SEGUNDOS = 25 * 60  # under the ~29-minute limit of RFC 2177
@@ -28,8 +30,6 @@ BACKOFF_MAXIMO = 300
 FALLOS_PARA_DEGRADAR = 3
 REINTENTO_DEGRADADO_SEGUNDOS = 600  # how often a degraded mailbox tries IDLE again
 TIMEOUT_SEGUNDOS = 30
-# What servers answer when there are too many connections (Dovecot "[LIMIT]", others' wording).
-LIMITES = ("[limit]", "too many", "maximum number of connections", "connection limit")
 
 
 class SinIdle(RuntimeError):
@@ -43,11 +43,6 @@ class ConexionIdle(Protocol):
     def esperar(self, segundos: float) -> bool: ...  # True when the server said EXISTS (new mail)
 
     def cerrar(self) -> None: ...
-
-
-def _es_limite(error: Exception) -> bool:
-    texto = str(error).lower()
-    return any(marca in texto for marca in LIMITES)
 
 
 class Vigia:
@@ -71,21 +66,39 @@ class Vigia:
         self._conexion: Optional[ConexionIdle] = None
         self._fallos = 0
         self.degradado = False
+        self._forzado = False  # the sync was refused a login: this IDLE gave its connection back
+        self._detenido: Callable[[], bool] = lambda: False
 
-    def _degradar(self, motivo: str) -> None:
+    def _marcar(self, motivo: str) -> None:
         if not self.degradado:
             logger.warning(
                 "mail.idle: buzón %s sin IDLE (%s): pasada rápida del INBOX cada 20 s", self.buzon_id, motivo
             )
         self.degradado = True
+
+    def _degradar(self, motivo: str) -> None:
+        self._marcar(motivo)
         self._dormir(REINTENTO_DEGRADADO_SEGUNDOS)
+
+    def ceder_por_limite(self) -> None:
+        """From the supervisor: the server refused a sync login for too many connections. This IDLE degrades and
+        closes its connection, so the sync passes get the slot (verify #2736 c)."""
+        self._forzado = True
+        self._marcar("el servidor limita las conexiones")
+        self.cerrar()
 
     def _fallo(self, error: Exception) -> None:
         self._cerrar()
+        if self._detenido():
+            return  # a stop closed it: no retry, no warning
+        if self._forzado:
+            self._forzado = False
+            self._degradar("el servidor limita las conexiones")
+            return
         if isinstance(error, SinIdle):
             self._degradar("el servidor no lo ofrece")
             return
-        if _es_limite(error):
+        if es_limite(error):
             self._degradar("el servidor limita las conexiones")
             return
         self._fallos += 1
@@ -110,6 +123,10 @@ class Vigia:
 
     def paso(self) -> None:
         if self._conexion is None:
+            if self._forzado:  # gave its slot back while it slept: wait before taking one again
+                self._forzado = False
+                self._dormir(REINTENTO_DEGRADADO_SEGUNDOS)
+                return
             try:
                 self._conexion = self._abrir()
             except Exception as e:  # noqa: BLE001 - reported by type, never its text (it may hold an address)
@@ -132,6 +149,7 @@ class Vigia:
                 logger.warning("mail.idle: buzón %s: pasada del INBOX: %s", self.buzon_id, type(e).__name__)
 
     def correr(self, detenido: Callable[[], bool]) -> None:
+        self._detenido = detenido
         try:
             while not detenido():
                 self.paso()

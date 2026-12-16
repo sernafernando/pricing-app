@@ -4,13 +4,16 @@ no IDLE, a connection limit, or failing). See `app.services.mail.idle`.
 
 A schedule-only handler in its own thread of the main worker, next to `mail.sync` (which keeps its 2-minute full pass
 as the fallback). Each watcher runs in a daemon thread it starts; a watcher whose thread died is started again on the
-next run, a mailbox no longer active has its watcher stopped. Without `MAIL_CREDENTIALS_KEYS` nothing runs.
+next run, a mailbox no longer active (or whose login changed) has its watcher stopped and closed, and the worker's
+shutdown stops them all (`on_stop`). Logins per mailbox: IDLE + 1 sync pass at most (`sync.candado`); a sync login
+refused for too many connections makes the IDLE give its slot back. Without `MAIL_CREDENTIALS_KEYS` nothing runs.
 """
 
 from __future__ import annotations
 
 import logging
 import threading
+import time
 from datetime import timedelta
 from typing import Callable, Optional
 
@@ -50,7 +53,8 @@ class MailIdleHandler:
         self._session_factory = session_factory or (lambda: database.get_background_db())
         self._conectar_idle = conectar_idle or idle.conectar_idle
         self._crear_vigia = crear_vigia or _vigia_en_hilo
-        self._vigias: dict[int, tuple[object, threading.Thread, threading.Event]] = {}
+        # Per mailbox: (watcher, its thread, its stop event, the login it started with).
+        self._vigias: dict[int, tuple[object, threading.Thread, threading.Event, tuple]] = {}
 
     def _abrir(self, buzon_id: int) -> Callable[[], idle.ConexionIdle]:
         def abrir() -> idle.ConexionIdle:
@@ -68,26 +72,51 @@ class MailIdleHandler:
     def _al_llegar(self, buzon_id: int) -> int:
         return sync.sincronizar_inbox(self._session_factory, buzon_id)
 
+    def _detener(self, buzon_id: int) -> threading.Thread:
+        vigia, hilo, detener, _ = self._vigias.pop(buzon_id)
+        detener.set()
+        vigia.cerrar()  # cuts its IDLE wait: never two connections for one mailbox
+        return hilo
+
+    def on_stop(self, timeout: float = 10.0) -> None:
+        """Worker shutdown (verify #2736 a): every watcher stopped, its connection closed, its thread joined."""
+        hilos = [self._detener(buzon_id) for buzon_id in list(self._vigias)]
+        fin = time.monotonic() + timeout
+        for hilo in hilos:
+            if hilo.ident is not None:
+                hilo.join(max(0.0, fin - time.monotonic()))
+
     def run(self, ctx: WorkerContext) -> JobResult:
         if not settings.MAIL_CREDENTIALS_KEYS:
             return JobResult(success=True, detail={"skipped": "mail_not_configured"})
         with self._session_factory() as db:
-            activos = [i for (i,) in db.query(MailBuzon.id).filter(MailBuzon.activo.is_(True)).order_by(MailBuzon.id)]
+            # The login of each active mailbox: a change (host, port, user, password) restarts its watcher.
+            activos = {
+                i: (h, p, u, t)
+                for i, h, p, u, t in db.query(
+                    MailBuzon.id,
+                    MailBuzon.imap_host,
+                    MailBuzon.imap_puerto,
+                    MailBuzon.usuario,
+                    MailBuzon.password_cifrada,
+                ).filter(MailBuzon.activo.is_(True))
+            }
             db.commit()
-        for buzon_id in list(self._vigias):
-            if buzon_id not in activos:
-                vigia, _, detener = self._vigias.pop(buzon_id)
-                detener.set()
-                vigia.cerrar()  # cuts its IDLE wait: never two connections if it comes back soon
-        for buzon_id in activos:
+        for buzon_id, (_, _, _, login) in list(self._vigias.items()):
+            if activos.get(buzon_id) != login:
+                self._detener(buzon_id)
+        for buzon_id in sync.tomar_limitados():  # a sync login was refused: the IDLE gives its slot back
+            if buzon_id in self._vigias:
+                self._vigias[buzon_id][0].ceder_por_limite()
+        for buzon_id in sorted(activos):
             actual = self._vigias.get(buzon_id)
             if actual is not None and actual[1].is_alive():
                 continue  # a watcher whose thread died is started again
             detener = threading.Event()
             vigia, hilo = self._crear_vigia(buzon_id, self._abrir(buzon_id), self._al_llegar, detener)
-            self._vigias[buzon_id] = (vigia, hilo, detener)
+            self._vigias[buzon_id] = (vigia, hilo, detener, activos[buzon_id])
             hilo.start()
-        degradados = [b for b, (v, _, _) in self._vigias.items() if getattr(v, "degradado", False)]
+        degradados = [b for b, (v, _, _, _) in self._vigias.items() if getattr(v, "degradado", False)]
         nuevos = 0
         for buzon_id in degradados:
             if ctx.stop_requested():

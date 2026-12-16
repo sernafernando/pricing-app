@@ -274,3 +274,144 @@ class TestConexionImap:
         monkeypatch.setattr(idle, "MailBox", lambda *a, **k: mb)
         with pytest.raises(idle.SinIdle):
             idle.conectar_idle("imap.example.com", 993, "u", "x")
+
+
+class Bloqueante:
+    """An IDLE connection whose wait blocks until it is closed (from another thread), like a real one."""
+
+    def __init__(self):
+        self.cerrada = threading.Event()
+        self.esperando = threading.Event()
+
+    def esperar(self, segundos):
+        self.esperando.set()
+        self.cerrada.wait(10)
+        raise OSError("socket closed")
+
+    def cerrar(self):
+        self.cerrada.set()
+
+
+class TestCicloDeVida:
+    """Verify #2736 (a), (b), (c)."""
+
+    def _handler(self, db, conexiones):
+        def conectar_idle(host, puerto, usuario, password):
+            c = Bloqueante()
+            conexiones.append((host, usuario, c))
+            return c
+
+        return mail_idle.MailIdleHandler(session_factory=lambda: nullcontext(db), conectar_idle=conectar_idle)
+
+    def _ctx(self):
+        return type("Ctx", (), {"stop_requested": lambda self: False})()
+
+    def test_the_worker_stop_closes_every_idle_and_joins_its_thread(self, db):
+        _buzon(db)
+        conexiones: list = []
+        h = self._handler(db, conexiones)
+        h.run(self._ctx())
+        assert _esperar(lambda: conexiones and conexiones[0][2].esperando.is_set())
+        hilos = [entrada[1] for entrada in h._vigias.values()]
+        h.on_stop(timeout=5)
+        assert conexiones[0][2].cerrada.is_set()
+        assert not any(hilo.is_alive() for hilo in hilos) and h._vigias == {}
+
+    def test_a_changed_login_restarts_the_mailboxs_watcher(self, db):
+        b = _buzon(db)
+        conexiones: list = []
+        h = self._handler(db, conexiones)
+        h.run(self._ctx())
+        assert _esperar(lambda: len(conexiones) == 1)
+        b.imap_host = "imap2.example.com"
+        db.commit()
+        h.run(self._ctx())
+        assert _esperar(lambda: len(conexiones) == 2)
+        assert conexiones[0][2].cerrada.is_set() and conexiones[1][0] == "imap2.example.com"
+        h.run(self._ctx())  # nothing changed: no new watcher
+        assert len(conexiones) == 2
+        h.on_stop(timeout=5)
+
+    def test_a_sync_login_refused_for_too_many_connections_degrades_the_idle_and_frees_its_slot(self, db, monkeypatch):
+        b = _buzon(db)
+        conexiones: list = []
+        h = self._handler(db, conexiones)
+        h.run(self._ctx())
+        assert _esperar(lambda: conexiones and conexiones[0][2].esperando.is_set())
+
+        def rechazar(*a):
+            raise RuntimeError("[LIMIT] Too many open connections")
+
+        sync.sincronizar(lambda: nullcontext(db), conectar=rechazar)
+        monkeypatch.setattr(sync, "sincronizar_inbox", lambda *a, **k: 0)
+        resultado = h.run(self._ctx())
+        assert conexiones[0][2].cerrada.is_set()  # the IDLE connection is given back
+        assert resultado.detail["degradados"] == 1 and h._vigias[b.id][0].degradado
+        h.on_stop(timeout=5)
+
+
+def _esperar(condicion, segundos=5.0) -> bool:
+    import time
+
+    fin = time.monotonic() + segundos
+    while time.monotonic() < fin:
+        if condicion():
+            return True
+        time.sleep(0.01)
+    return False
+
+
+class TestUnLoginPorVez:
+    """Verify #2736 (c): per mailbox, the INBOX pass and the 2-minute pass never log in at once (IDLE + 1 at most)."""
+
+    def test_the_inbox_pass_waits_for_the_full_pass_of_that_mailbox(self, db):
+        b = _buzon(db)
+        falso = ImapFalso({"INBOX": (7, {}), "INBOX.Sent": (9, {})})
+        logins = []
+
+        def conectar(*a):
+            logins.append(sync.candado(b.id).locked())
+            return falso
+
+        with sync.candado(b.id):  # the 2-minute pass is on this mailbox
+            hilo = threading.Thread(
+                target=lambda: sync.sincronizar_inbox(lambda: nullcontext(db), b.id, conectar=conectar)
+            )
+            hilo.start()
+            hilo.join(0.3)
+            assert hilo.is_alive() and logins == []  # waiting, not logged in
+        hilo.join(5)
+        assert logins == [True]  # logged in only once it held the mailbox
+
+    def test_the_full_pass_holds_the_mailbox_while_logged_in(self, db):
+        b = _buzon(db)
+        falso = ImapFalso({"INBOX": (7, {}), "INBOX.Sent": (9, {})})
+        dentro = []
+
+        def conectar(*a):
+            dentro.append(sync.candado(b.id).locked())
+            return falso
+
+        sync.sincronizar(lambda: nullcontext(db), conectar=conectar)
+        assert dentro == [True] and not sync.candado(b.id).locked()
+
+
+def test_ultimo_uid_is_read_and_advanced_under_the_folder_lock(db, monkeypatch):
+    """Verify #2736 (d)."""
+    b = _buzon(db)
+    bloqueadas: list = []
+    original_bloquear, original_estado = sync.bloquear_carpeta, sync._estado
+
+    def bloquear(sesion, buzon_id, carpeta):
+        bloqueadas.append((id(sesion), carpeta))
+        return original_bloquear(sesion, buzon_id, carpeta)
+
+    def estado(sesion, buzon_id, carpeta, *, para_actualizar=False):
+        if para_actualizar:
+            assert (id(sesion), carpeta) in bloqueadas, "ultimo_uid written without the folder lock"
+        return original_estado(sesion, buzon_id, carpeta, para_actualizar=para_actualizar)
+
+    monkeypatch.setattr(sync, "bloquear_carpeta", bloquear)
+    monkeypatch.setattr(sync, "_estado", estado)
+    falso = ImapFalso({"INBOX": (7, {1: crudo(1, "Uno")}), "INBOX.Sent": (9, {})})
+    assert sync.sincronizar_inbox(lambda: nullcontext(db), b.id, conectar=lambda *a: falso) == 1

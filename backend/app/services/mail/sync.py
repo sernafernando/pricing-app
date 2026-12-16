@@ -23,6 +23,7 @@ import base64
 import logging
 import re
 import ssl
+import threading
 from contextlib import AbstractContextManager
 from datetime import UTC, datetime, timedelta
 from typing import Any, Callable, Iterable, Iterator, Optional, Protocol
@@ -342,8 +343,45 @@ def mensaje(buzon_id: int, carpeta: str, uidvalidity: int, uid: int, crudo: Any,
     return fila
 
 
-def _estado(db: Session, buzon_id: int, carpeta: str) -> MailSyncEstado:
-    estado = db.query(MailSyncEstado).filter_by(buzon_id=buzon_id, carpeta=carpeta).one_or_none()
+# Logins per mailbox (verify #2736 c): the `mail.idle` watcher keeps one IDLE connection; every sync pass of the
+# worker (the 2-minute one, the IDLE-triggered or 20-second INBOX one) holds `candado(buzon_id)` while logged in, so
+# the worker never has more than IDLE + 1. Bulk actions, attachments and the Sent copy log in from the API, briefly.
+ESPERA_CANDADO = 120  # seconds the INBOX pass waits for the mailbox's full pass to end
+_candados: dict[int, threading.Lock] = {}
+_candados_guardia = threading.Lock()
+# What servers answer when there are too many connections (Dovecot "[LIMIT]", others' wording).
+LIMITES = ("[limit]", "too many", "maximum number of connections", "connection limit")
+_limitados: set[int] = set()
+
+
+def candado(buzon_id: int) -> threading.Lock:
+    """The mailbox's sync lock in this process."""
+    with _candados_guardia:
+        return _candados.setdefault(buzon_id, threading.Lock())
+
+
+def es_limite(error: Exception) -> bool:
+    texto = str(error).lower()
+    return any(marca in texto for marca in LIMITES)
+
+
+def marcar_limite(buzon_id: int) -> None:
+    """A sync login refused for too many connections: `mail.idle` degrades that mailbox's IDLE and frees its slot."""
+    with _candados_guardia:
+        _limitados.add(buzon_id)
+
+
+def tomar_limitados() -> set[int]:
+    with _candados_guardia:
+        limitados = set(_limitados)
+        _limitados.clear()
+    return limitados
+
+
+def _estado(db: Session, buzon_id: int, carpeta: str, *, para_actualizar: bool = False) -> MailSyncEstado:
+    """The folder's state row (created when missing); `para_actualizar` locks it (FOR UPDATE) to advance it."""
+    consulta = db.query(MailSyncEstado).filter_by(buzon_id=buzon_id, carpeta=carpeta)
+    estado = (consulta.with_for_update() if para_actualizar else consulta).one_or_none()
     if estado is None:
         estado = MailSyncEstado(buzon_id=buzon_id, carpeta=carpeta)
         db.add(estado)
@@ -480,7 +518,9 @@ def _carpeta(session_factory: SessionFactory, conexion: ConexionImap, buzon_id: 
         pendientes = [u for u in todos if u > ultimo][:LOTE_NUEVOS]  # oldest first: a burst is never skipped
     nuevos = _leer(session_factory, conexion, buzon_id, carpeta, uidvalidity, pendientes)
     with session_factory() as db:
-        estado = _estado(db, buzon_id, carpeta)
+        # Read and advanced under the folder's lock and the row's: two passes never step it back (verify #2736 d).
+        bloquear_carpeta(db, buzon_id, carpeta)
+        estado = _estado(db, buzon_id, carpeta, para_actualizar=True)
         if pendientes:
             # Never backwards: the IDLE pass and the 2-minute pass may read the same folder at once.
             igual = estado.uidvalidity == uidvalidity and estado.ultimo_uid is not None
@@ -683,41 +723,44 @@ def sincronizar(
             break
         password = ""
         carpeta = INBOX
-        try:
-            password = cifrador.descifrar(token)
-            conexion = conectar(host, puerto, usuario, password)
+        with candado(buzon_id):  # one sync login per mailbox at a time (IDLE + 1 at most, verify #2736)
             try:
-                if not enviados:
-                    enviados = conexion.carpeta_enviados()
-                    if enviados:
-                        _guardar_enviados(session_factory, buzon_id, enviados)
-                for carpeta in [INBOX] + ([enviados] if enviados else []):
-                    cambios = _carpeta(session_factory, conexion, buzon_id, carpeta)
-                    detalle["nuevos"] += cambios
-                    try:
-                        cambios += _borrados_pendientes(session_factory, conexion, buzon_id, carpeta)
-                    except Exception as e:  # noqa: BLE001 - settled on a later pass
-                        logger.warning("mail.sync: buzón %s: borrados pendientes: %s", buzon_id, type(e).__name__)
-                    if carpeta == INBOX:  # what is sent is read: only received mail has a read state
+                password = cifrador.descifrar(token)
+                conexion = conectar(host, puerto, usuario, password)
+                try:
+                    if not enviados:
+                        enviados = conexion.carpeta_enviados()
+                        if enviados:
+                            _guardar_enviados(session_factory, buzon_id, enviados)
+                    for carpeta in [INBOX] + ([enviados] if enviados else []):
+                        cambios = _carpeta(session_factory, conexion, buzon_id, carpeta)
+                        detalle["nuevos"] += cambios
                         try:
-                            leidos = _leidos(session_factory, conexion, buzon_id, carpeta)
-                        except Exception as e:  # noqa: BLE001 - the read state waits for the next pass
-                            logger.warning("mail.sync: buzón %s: leídos: %s", buzon_id, type(e).__name__)
-                            leidos = 0
-                        detalle["leidos"] += leidos
-                        cambios += leidos
-                    if cambios:
-                        cambiados.add(buzon_id)
-                    if backfill and not should_stop():
-                        detalle["historial"] += _backfill(session_factory, conexion, buzon_id, carpeta)
-            finally:
-                conexion.cerrar()
-            detalle["buzones"] += 1
-        except Exception as e:  # noqa: BLE001 - one mailbox failing must not stop the others
-            detalle["errores"] += 1
-            error = _sin_password(e, password)
-            logger.warning("mail.sync: buzón %s carpeta %s: %s", buzon_id, carpeta, type(e).__name__)
-            _anotar_error(session_factory, buzon_id, carpeta, error)
+                            cambios += _borrados_pendientes(session_factory, conexion, buzon_id, carpeta)
+                        except Exception as e:  # noqa: BLE001 - settled on a later pass
+                            logger.warning("mail.sync: buzón %s: borrados pendientes: %s", buzon_id, type(e).__name__)
+                        if carpeta == INBOX:  # what is sent is read: only received mail has a read state
+                            try:
+                                leidos = _leidos(session_factory, conexion, buzon_id, carpeta)
+                            except Exception as e:  # noqa: BLE001 - the read state waits for the next pass
+                                logger.warning("mail.sync: buzón %s: leídos: %s", buzon_id, type(e).__name__)
+                                leidos = 0
+                            detalle["leidos"] += leidos
+                            cambios += leidos
+                        if cambios:
+                            cambiados.add(buzon_id)
+                        if backfill and not should_stop():
+                            detalle["historial"] += _backfill(session_factory, conexion, buzon_id, carpeta)
+                finally:
+                    conexion.cerrar()
+                detalle["buzones"] += 1
+            except Exception as e:  # noqa: BLE001 - one mailbox failing must not stop the others
+                detalle["errores"] += 1
+                error = _sin_password(e, password)
+                logger.warning("mail.sync: buzón %s carpeta %s: %s", buzon_id, carpeta, type(e).__name__)
+                _anotar_error(session_factory, buzon_id, carpeta, error)
+                if es_limite(e):  # the server refuses one more login: the IDLE gives its own back (`mail.idle`)
+                    marcar_limite(buzon_id)
     if not should_stop():
         detalle["vinculados"] = _vincular(session_factory, inicio, todo=barrido_completo)
     avisar(session_factory, cambiados)
@@ -766,6 +809,10 @@ def sincronizar_inbox(
         return 0
     host, puerto, usuario, token = datos
     password = ""
+    mio = candado(buzon_id)
+    if not mio.acquire(timeout=ESPERA_CANDADO):  # the full pass is that long on it: it reads the INBOX anyway
+        logger.warning("mail.sync: buzón %s INBOX rápido: el repaso completo sigue", buzon_id)
+        return 0
     try:
         password = cifrador_mail().descifrar(token)
         conexion = conectar(host, puerto, usuario, password)
@@ -776,7 +823,11 @@ def sincronizar_inbox(
     except Exception as e:  # noqa: BLE001 - the 2-minute pass is still there
         logger.warning("mail.sync: buzón %s INBOX rápido: %s", buzon_id, type(e).__name__)
         _anotar_error(session_factory, buzon_id, INBOX, _sin_password(e, password))
+        if es_limite(e):
+            marcar_limite(buzon_id)
         return 0
+    finally:
+        mio.release()
     if nuevos:
         _vincular(session_factory, inicio)
         avisar(session_factory, [buzon_id])
