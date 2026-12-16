@@ -15,7 +15,7 @@ pushed (T3). Values are stored as the text of their Decimal, or NULL.
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import Decimal
 
 from sqlalchemy import func
 from sqlalchemy.orm import Session
@@ -24,6 +24,7 @@ from app.models.markup_tienda import TiendaConfig
 from app.models.producto import ProductoPricing
 from app.models.tienda_nube_producto import TiendaNubeProducto
 from app.models.tn_vinculaciones import TnSyncCampo
+from app.services.precio_tn import precio_tn
 
 CLAVE_PORCENTAJE_TARJETA = "porcentaje_tarjeta_tn"
 CENTAVOS = Decimal("0.01")
@@ -35,10 +36,11 @@ def texto(valor: Decimal | int | None) -> str | None:
 
 
 def precio_tn_nuestro(db: Session, item_id: int) -> Decimal | None:
-    """Our TN price for `item_id`: the web transfer price x (1 + `porcentaje_tarjeta_tn`/100), half up to cents.
+    """Our TN price for `item_id`: `precio_tn.precio_tn`, the one TN price formula (web transfer price x
+    (1 + `porcentaje_tarjeta_tn`/100), rounded to a multiple of $10 like the web export).
 
-    The same derivation as the TN publisher (`usePublishPricing.js`): only for an item in Web Transferencia with a web
-    price, else `None`. A missing `porcentaje_tarjeta_tn` reads as 0, as `GET /markups-tienda/config/{clave}` answers.
+    Only for an item in Web Transferencia with a web price, else `None`. A missing `porcentaje_tarjeta_tn` reads as 0,
+    as `GET /markups-tienda/config/{clave}` answers.
     """
     pricing = (
         db.query(ProductoPricing.precio_web_transferencia, ProductoPricing.participa_web_transferencia)
@@ -47,9 +49,9 @@ def precio_tn_nuestro(db: Session, item_id: int) -> Decimal | None:
     )
     if pricing is None or pricing.precio_web_transferencia is None or pricing.participa_web_transferencia is not True:
         return None
-    porcentaje = db.query(TiendaConfig.valor).filter(TiendaConfig.clave == CLAVE_PORCENTAJE_TARJETA).scalar() or 0
-    base = Decimal(str(pricing.precio_web_transferencia))
-    return (base * (1 + Decimal(str(porcentaje)) / 100)).quantize(CENTAVOS, rounding=ROUND_HALF_UP)
+    porcentaje = db.query(TiendaConfig.valor).filter(TiendaConfig.clave == CLAVE_PORCENTAJE_TARJETA).scalar()
+    # Kept in cents like every price we store and send ("1100.00").
+    return Decimal(precio_tn(pricing.precio_web_transferencia, porcentaje)).quantize(CENTAVOS)
 
 
 def _precios_tn(db: Session, tn_variant_id: int) -> tuple[Decimal | None, Decimal | None]:

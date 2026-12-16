@@ -472,12 +472,12 @@ class TestPrecioNuestro:
         assert precio_tn_nuestro(db, 20) is None
         assert precio_tn_nuestro(db, 30) is None
 
-    def test_rounds_half_up_to_cents(self, db, catalogo) -> None:
-        # 1000 x 1.123445 = 1123.445: half up gives .45 (half even would give .44).
+    def test_rounds_to_a_multiple_of_ten_like_the_web_export(self, db, catalogo) -> None:
+        # 1000 x 1.123445 = 1123.445 -> 1120 (owner 16/12: the web export's rounding).
         db.query(TiendaConfig).filter(TiendaConfig.clave == "porcentaje_tarjeta_tn").update({"valor": 12.3445})
         db.flush()
 
-        assert precio_tn_nuestro(db, 10) == Decimal("1123.45")
+        assert str(precio_tn_nuestro(db, 10)) == "1120.00"
 
 
 # --- T3: live TN read, pilot membership and "Empujar ahora" (S6, S7) -----------------------------------------------

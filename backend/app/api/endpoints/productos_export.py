@@ -9,6 +9,7 @@ from app.models.usuario import Usuario
 from app.api.deps import get_current_user
 from app.api.endpoints.productos_shared import VER_COSTOS, aplicar_busqueda_productos, validar_ingreso
 from app.services.ingresos_stock import condicion_ingreso
+from app.services.precio_tn import redondear_a_10
 from app.services.costo_si import lote as costo_si_lote
 from app.services.producto_banlist_filtro import excluir_baneados
 from app.services.tienda_filtros import VISTA_TIENDA, FiltrosTienda, filtrar_como_tienda
@@ -1148,8 +1149,7 @@ def exportar_web_transferencia(
             precio_str = f"{precio_final:.2f}"
         elif redondear:
             # Para ARS, redondear a múltiplo de 10
-            precio_final = round(precio_final / 10) * 10
-            precio_str = str(int(precio_final))
+            precio_str = str(redondear_a_10(precio_final))
         else:
             # Redondeo desactivado: exportar el precio exacto
             precio_str = f"{precio_final:.2f}"
@@ -1796,8 +1796,7 @@ def exportar_clasica(
             precio_str = f"{float(precio_exportar):.2f}"
         elif redondear:
             # Para ARS (clásica/cuotas), redondear a múltiplo de 10
-            precio_final = round(precio_exportar / 10) * 10
-            precio_str = str(int(precio_final))
+            precio_str = str(redondear_a_10(precio_exportar))
         else:
             # Redondeo desactivado: exportar el precio exacto
             precio_str = f"{float(precio_exportar):.2f}"
