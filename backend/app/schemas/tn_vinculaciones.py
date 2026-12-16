@@ -80,3 +80,45 @@ class CambiarIn(MotivoIn):
 class ReleerOut(BaseModel):
     por_estado: dict[str, int]
     relaciones: int
+
+
+class TnEnVivoOut(BaseModel):
+    """TN's live values of a variant. TN's `null` stock is "infinite": `stock` None with `stock_ilimitado`."""
+
+    tn_variant_id: int
+    precio: Decimal | None = None
+    precio_promocional: Decimal | None = None
+    stock: int | None = None
+    stock_ilimitado: bool
+
+
+class PilotoIn(BaseModel):
+    tn_variant_ids: list[int] = Field(min_length=1, max_length=200)
+    incluir: bool
+    motivo: str | None = Field(default=None, max_length=500)
+
+
+class Rechazada(BaseModel):
+    tn_variant_id: int
+    motivo: str
+
+
+class PilotoOut(BaseModel):
+    actualizadas: list[int]
+    rechazadas: list[Rechazada]
+
+
+class EmpujarIn(BaseModel):
+    motivo: str = Field(max_length=500)
+
+
+class CampoEmpujado(BaseModel):
+    """One field sent to TN: `ok` None when TN's outcome is unknown (5xx, timeout)."""
+
+    tn_variant_id: int
+    campo: str
+    valor_tn: str | None = None
+    valor_nuevo: str
+    ok: bool | None = None
+    status_code: int | None = None
+    detalle: str | None = None

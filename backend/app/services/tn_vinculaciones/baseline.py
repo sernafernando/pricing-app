@@ -6,7 +6,9 @@ pushed (T3). Values are stored as the text of their Decimal, or NULL.
 
 - `precio`: TN's price from our mirror; ours is `precio_tn_nuestro`.
 - `precio_promocional`: TN's promotional price; no base of ours, Pricing has no promo source (L4).
-- Stock is T3's: its baseline needs a live TN read.
+- `stock`: only from a live TN read, when a row joins the pilot (`fijar_base_en_vivo`, T3). TN's NULL stock means
+  "infinite"; our NULL means "unknown" (GBP report 78 has no value). A link change drops it: our base belonged to
+  the old item.
 """
 
 from __future__ import annotations
@@ -26,7 +28,8 @@ CLAVE_PORCENTAJE_TARJETA = "porcentaje_tarjeta_tn"
 CENTAVOS = Decimal("0.01")
 
 
-def _texto(valor: Decimal | None) -> str | None:
+def texto(valor: Decimal | int | None) -> str | None:
+    """A baseline/log value as stored: the text of the Decimal or int, or NULL."""
     return None if valor is None else str(valor)
 
 
@@ -60,12 +63,47 @@ def _precios_tn(db: Session, tn_variant_id: int) -> tuple[Decimal | None, Decima
 
 
 def fijar_base(db: Session, tn_variant_id: int, item_id: int) -> None:
-    """Reset the variant's price and promo baseline to TN's current values and our current price. The caller commits."""
+    """Reset the variant's price and promo baseline to TN's current values and our current price, and drop its stock
+    baseline (our stock base was the previous item's; joining the pilot again sets it). The caller commits."""
     precio, promo = _precios_tn(db, tn_variant_id)
-    valores = {
-        "precio": (_texto(precio), _texto(precio_tn_nuestro(db, item_id))),
-        "precio_promocional": (_texto(promo), None),
-    }
+    _guardar(
+        db,
+        tn_variant_id,
+        {
+            "precio": (texto(precio), texto(precio_tn_nuestro(db, item_id))),
+            "precio_promocional": (texto(promo), None),
+        },
+    )
+    db.query(TnSyncCampo).filter(TnSyncCampo.tn_variant_id == tn_variant_id, TnSyncCampo.campo == "stock").delete(
+        synchronize_session=False
+    )
+
+
+def fijar_base_en_vivo(
+    db: Session,
+    tn_variant_id: int,
+    item_id: int,
+    *,
+    precio_tn: Decimal | None,
+    promo_tn: Decimal | None,
+    stock_tn: int | None,
+    stock_nuestro: int | None,
+) -> None:
+    """Reset price, promo and stock to TN's live values (read just before) and ours now: a row joins the pilot.
+    Nothing is pushed: only a later change on our side is (S6). The caller commits."""
+    _guardar(
+        db,
+        tn_variant_id,
+        {
+            "precio": (texto(precio_tn), texto(precio_tn_nuestro(db, item_id))),
+            "precio_promocional": (texto(promo_tn), None),
+            "stock": (texto(stock_tn), texto(stock_nuestro)),
+        },
+    )
+
+
+def _guardar(db: Session, tn_variant_id: int, valores: dict[str, tuple[str | None, str | None]]) -> None:
+    """Upsert one baseline row per field: (TN's value, our base), stamped now, with no push recorded."""
     existentes = {
         fila.campo: fila
         for fila in db.query(TnSyncCampo).filter(

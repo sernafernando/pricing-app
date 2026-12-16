@@ -2,40 +2,64 @@
 
 Reads need `tn.vinculaciones.ver`; corrections and "Releer GBP" need `tn.vinculaciones.corregir`. Every correction
 is audited (entity `tn_vinculo`) and resets the variant's baseline in the same transaction. Nothing here writes to
-Tienda Nube, `tienda_nube_productos.item_id` or `producto_tn_vinculos` (L3, L4).
+`tienda_nube_productos.item_id` or `producto_tn_vinculos` (L3, L4).
+
+T3 (S6, S7): TN's live values of a variant (`ver`); the pilot and "Empujar ahora" need `admin.gestionar_tn_publicacion`,
+the existing TN write gate. "Empujar ahora" is the only write to Tienda Nube here, and only with
+`TN_PUSH_PILOTO_HABILITADO`. TN calls from this process are not paced by the worker's pacer (see `piloto`).
 """
 
 from __future__ import annotations
 
 import logging
+import math
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from app.api.deps import require_permiso
+from app.core.config import settings
 from app.core.database import get_async_db, get_db, release_connection
 from app.models.tn_vinculaciones import ESTADOS
 from app.models.usuario import Usuario
 from app.schemas.tn_vinculaciones import (
     CambiarIn,
+    CampoEmpujado,
+    EmpujarIn,
     EstadoVinculo,
     HistorialOut,
     ItemRef,
     MotivoIn,
+    PilotoIn,
+    PilotoOut,
     ReleerOut,
     ResumenOut,
+    TnEnVivoOut,
     VinculoOut,
     VinculosPagina,
 )
-from app.services.tn_vinculaciones import consultas, correcciones, gbp
+from app.services.tienda_nube_product_client import TiendaNubeProductClient, TnProductLookupError, TnRateLimited
+from app.services.tn_vinculaciones import consultas, correcciones, empuje, gbp, piloto
 from app.services.tn_vinculaciones.importar import importar_desde_gbp
 
 logger = logging.getLogger(__name__)
 
 VER = "tn.vinculaciones.ver"
 CORREGIR = "tn.vinculaciones.corregir"
+PUBLICAR = "admin.gestionar_tn_publicacion"
 MAX_PAGE_SIZE = 200
 ERROR_GBP = "No se pudo leer GBP. Probá de nuevo en un rato."
+ERROR_TN = "No se pudo leer Tienda Nube. Probá de nuevo en un rato."
+ESPERAR_TN = "Tienda Nube pidió esperar. Probá de nuevo en un rato."
+ENVIO_APAGADO = "El envío a Tienda Nube está apagado."
+RETRY_AFTER_POR_DEFECTO = 5
+
+
+def _tn_limitado(retry_after: float | None) -> HTTPException:
+    """TN's 429 as a 503 that tells the window when to retry."""
+    segundos = math.ceil(retry_after) if retry_after else RETRY_AFTER_POR_DEFECTO
+    return HTTPException(status_code=503, detail=ESPERAR_TN, headers={"Retry-After": str(segundos)})
+
 
 router = APIRouter(prefix="/tn-vinculaciones", tags=["tn-vinculaciones"])
 
@@ -159,3 +183,61 @@ def marcar_duda(
 ) -> dict:
     """Send an OK row back to Dudas until a correction. 409 when the row is not OK."""
     return _corregir(db, correcciones.marcar_duda, tn_variant_id, datos.motivo, user.id)[0]
+
+
+@router.get("/{tn_variant_id}/tn-en-vivo", response_model=TnEnVivoOut)
+def tn_en_vivo(
+    tn_variant_id: int, _user: Usuario = Depends(require_permiso(VER)), db: Session = Depends(get_db)
+) -> dict:
+    """TN's current price, promotional price and stock of the variant, read live when a row is opened. 502 when TN
+    fails, 503 with Retry-After when TN asks to wait."""
+    try:
+        return piloto.leer_en_vivo(db, tn_variant_id)
+    except correcciones.CorreccionError as error:
+        raise HTTPException(status_code=error.status, detail=error.mensaje) from error
+    except TnRateLimited as error:
+        raise _tn_limitado(error.retry_after) from error
+    except TnProductLookupError as error:
+        logger.warning("tn-vinculaciones: live TN read of %s failed: %s", tn_variant_id, type(error).__name__)
+        raise HTTPException(status_code=502, detail=ERROR_TN) from error
+
+
+@router.post("/piloto", response_model=PilotoOut)
+def cambiar_piloto(
+    datos: PilotoIn, user: Usuario = Depends(require_permiso(PUBLICAR)), db: Session = Depends(get_db)
+) -> dict:
+    """Include "Fallan en GBP" variants in the pilot (TN's live values become their baseline: nothing is pushed for
+    being different) or take them out (the baseline stays). Variants that cannot change are listed with the reason."""
+    try:
+        resultado = piloto.cambiar_piloto(
+            db, datos.tn_variant_ids, incluir=datos.incluir, motivo=datos.motivo, usuario_id=user.id
+        )
+    except correcciones.CorreccionError as error:
+        raise HTTPException(status_code=error.status, detail=error.mensaje) from error
+    db.commit()
+    return resultado
+
+
+@router.post("/{tn_variant_id}/empujar-ahora", response_model=list[CampoEmpujado])
+def empujar_ahora(
+    tn_variant_id: int,
+    datos: EmpujarIn,
+    user: Usuario = Depends(require_permiso(PUBLICAR)),
+    db: Session = Depends(get_db),
+) -> list[dict]:
+    """Send our current price and stock (stock only when known) of one pilot variant to TN now, with a reason.
+    409 while `TN_PUSH_PILOTO_HABILITADO` is off (nothing is written). Each field's TN result comes back; a 429 is a
+    503 with Retry-After (logged)."""
+    if not settings.TN_PUSH_PILOTO_HABILITADO:
+        raise HTTPException(status_code=409, detail=ENVIO_APAGADO)
+    try:
+        motivo = correcciones.motivo_requerido(datos.motivo)
+        resultado = empuje.empujar_ahora(
+            db, tn_variant_id, motivo=motivo, usuario_id=user.id, cliente=TiendaNubeProductClient()
+        )
+    except correcciones.CorreccionError as error:
+        raise HTTPException(status_code=error.status, detail=error.mensaje) from error
+    db.commit()
+    if resultado.detenido == "429":
+        raise _tn_limitado(resultado.retry_after)
+    return resultado.campos

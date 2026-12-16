@@ -1,5 +1,6 @@
 """The "Vinculaciones TN" API (tn-vinculaciones T2: S3 API, S4, S5, S6): the tabs' lists and counts, the audited
-corrections, the per-field baseline they reset, and "Releer GBP". GBP is faked; nothing is ever pushed to TN.
+corrections, the per-field baseline they reset, and "Releer GBP"; and T3 (S6, S7): TN's live read, the pilot and
+"Empujar ahora". GBP and TN are faked: nothing leaves the test.
 
 Catalog: product 1 "Mouse Inalámbrico" (variant 11 ok, 12 GBP failure in the pilot), product 2 "Toner" (13, an
 ambiguous EAN doubt), product 3 "Notebook" (14 and 15 sin vincular, 16 inactive).
@@ -11,11 +12,14 @@ from decimal import Decimal
 
 import pytest
 
+from app.core.config import settings
 from app.models.auditoria import Auditoria, TipoAccion
 from app.models.markup_tienda import TiendaConfig
 from app.models.producto import ProductoERP, ProductoPricing
 from app.models.tienda_nube_producto import TiendaNubeProducto
-from app.models.tn_vinculaciones import TnSyncCampo, TnVinculoVariante
+from app.models.tn_vinculaciones import TnPushLog, TnSyncCampo, TnVinculoVariante
+from app.services.tienda_nube_product_client import TiendaNubeProductClient, TnProductLookupError, TnRateLimited
+from app.services.tn_vinculaciones import empuje
 from app.services.tn_vinculaciones import gbp as gbp_modulo
 from app.services.tn_vinculaciones.baseline import precio_tn_nuestro
 from app.services.tn_vinculaciones.gbp import ErrorLecturaGbp, RelacionGbp
@@ -474,3 +478,367 @@ class TestPrecioNuestro:
         db.flush()
 
         assert precio_tn_nuestro(db, 10) == Decimal("1123.45")
+
+
+# --- T3: live TN read, pilot membership and "Empujar ahora" (S6, S7) -----------------------------------------------
+
+PUBLICAR = "admin.gestionar_tn_publicacion"
+ERROR_TN = "No se pudo leer Tienda Nube. Probá de nuevo en un rato."
+OK_TN = {"ok": True, "status_code": 200, "ambiguous": False, "body": []}
+
+
+@pytest.fixture()
+def puede_publicar(rol_ventas, grant_permiso) -> None:
+    grant_permiso(rol_ventas, PUBLICAR)
+
+
+@pytest.fixture()
+def falla_17(db, catalogo) -> None:
+    """A second "Fallan en GBP" row, item 10 (our price 1100.00), not in the pilot."""
+    _vinculo(db, 17, 1, "falla_gbp", item_id=10, motivo_estado="ultimos_en_cero")
+    db.flush()
+
+
+@pytest.fixture()
+def tn_vivo(monkeypatch) -> dict:
+    """Fakes TN's live variant read (by variant id: a dict, None for TN's 404, or an exception) and GBP's report 78
+    stock. Records every read."""
+    estado = {
+        "variantes": {
+            12: {"id": 12, "price": "100.00", "promotional_price": None, "stock": None},
+            17: {"id": 17, "price": "1300.00", "promotional_price": "1250.00", "stock": 2},
+        },
+        "lecturas": [],
+        "stock": {10: 7},
+    }
+
+    async def get_variant(self, product_id, variant_id, *, pacer=None):
+        estado["lecturas"].append((product_id, variant_id))
+        respuesta = estado["variantes"].get(variant_id)
+        if isinstance(respuesta, Exception):
+            raise respuesta
+        return respuesta
+
+    monkeypatch.setattr(TiendaNubeProductClient, "get_variant", get_variant)
+    monkeypatch.setattr(empuje, "leer_stock_gbp", lambda: estado["stock"])
+    return estado
+
+
+def _pilotos(db, variant_id: int) -> list[Auditoria]:
+    return [a for a in _auditoria(db, variant_id) if a.tipo_accion == TipoAccion.TN_VINCULO_PILOTO]
+
+
+class TestTnEnVivo:
+    def test_needs_ver(self, client, auth_headers, catalogo, tn_vivo) -> None:
+        r = client.get(f"{URL}/12/tn-en-vivo", headers=auth_headers)
+
+        assert r.status_code == 403 and VER in r.text
+        assert tn_vivo["lecturas"] == []
+
+    def test_returns_tns_live_price_promo_and_stock(self, client, auth_headers, falla_17, puede_ver, tn_vivo) -> None:
+        infinito = client.get(f"{URL}/12/tn-en-vivo", headers=auth_headers)
+        con_stock = client.get(f"{URL}/17/tn-en-vivo", headers=auth_headers)
+
+        assert infinito.status_code == 200, infinito.text
+        assert infinito.json() == {
+            "tn_variant_id": 12,
+            "precio": "100.00",
+            "precio_promocional": None,
+            "stock": None,
+            "stock_ilimitado": True,
+        }
+        assert con_stock.json()["stock"] == 2 and con_stock.json()["stock_ilimitado"] is False
+        assert tn_vivo["lecturas"] == [(1, 12), (1, 17)]
+
+    def test_unknown_here_or_at_tn_is_a_404(self, client, auth_headers, catalogo, puede_ver, tn_vivo) -> None:
+        tn_vivo["variantes"][12] = None
+
+        assert client.get(f"{URL}/999/tn-en-vivo", headers=auth_headers).status_code == 404
+        r = client.get(f"{URL}/12/tn-en-vivo", headers=auth_headers)
+        assert r.status_code == 404 and "Tienda Nube no tiene esa variante." in r.text
+
+    def test_a_tn_failure_is_a_502_without_details(self, client, auth_headers, catalogo, puede_ver, tn_vivo) -> None:
+        tn_vivo["variantes"][12] = TnProductLookupError("TN devolvió 503 secreto")
+
+        r = client.get(f"{URL}/12/tn-en-vivo", headers=auth_headers)
+
+        assert r.status_code == 502 and ERROR_TN in r.text and "secreto" not in r.text
+
+    def test_a_429_is_a_503_with_retry_after(self, client, auth_headers, catalogo, puede_ver, tn_vivo) -> None:
+        tn_vivo["variantes"][12] = TnRateLimited(7)
+
+        r = client.get(f"{URL}/12/tn-en-vivo", headers=auth_headers)
+
+        assert r.status_code == 503 and r.headers["Retry-After"] == "7"
+
+
+class TestPiloto:
+    def test_needs_the_tn_publishing_permission(
+        self, client, db, auth_headers, falla_17, puede_ver, puede_corregir, tn_vivo
+    ) -> None:
+        r = client.post(f"{URL}/piloto", headers=auth_headers, json={"tn_variant_ids": [17], "incluir": True})
+
+        assert r.status_code == 403 and PUBLICAR in r.text
+        assert _fila(db, 17).en_piloto is False and tn_vivo["lecturas"] == []
+
+    def test_includes_only_falla_gbp_rows_and_sets_the_full_baseline_from_tn_live(
+        self, client, db, auth_headers, active_user, falla_17, puede_publicar, tn_vivo
+    ) -> None:
+        cuerpo = {"tn_variant_ids": [17, 12, 13, 11, 999, 17], "incluir": True, "motivo": "Piloto de diciembre"}
+
+        r = client.post(f"{URL}/piloto", headers=auth_headers, json=cuerpo)
+
+        assert r.status_code == 200, r.text
+        assert r.json() == {
+            "actualizadas": [17, 12],
+            "rechazadas": [
+                {"tn_variant_id": 13, "motivo": "Solo se pueden incluir variantes de Fallan en GBP."},
+                {"tn_variant_id": 11, "motivo": "Solo se pueden incluir variantes de Fallan en GBP."},
+                {"tn_variant_id": 999, "motivo": "No existe esa variante."},
+            ],
+        }
+        assert sorted(tn_vivo["lecturas"]) == [(1, 12), (1, 17)]
+        assert _fila(db, 17).en_piloto is True and _fila(db, 13).en_piloto is False
+        base = _base(db, 17)
+        assert {campo: valores[:2] for campo, valores in base.items()} == {
+            "precio": ("1300.00", "1100.00"),
+            "precio_promocional": ("1250.00", None),
+            "stock": ("2", "7"),
+        }
+        assert all(valores[2:] == (None, None) for valores in base.values())
+        # TN's NULL stock (infinite) and our unknown stock (item 20 is not in report 78), price unknown too.
+        assert {campo: valores[:2] for campo, valores in _base(db, 12).items()} == {
+            "precio": ("100.00", None),
+            "precio_promocional": (None, None),
+            "stock": (None, None),
+        }
+        (auditoria,) = _pilotos(db, 17)
+        assert (auditoria.valores_anteriores, auditoria.valores_nuevos) == ({"en_piloto": False}, {"en_piloto": True})
+        assert (auditoria.comentario, auditoria.usuario_id, auditoria.item_id) == (
+            "Piloto de diciembre",
+            active_user.id,
+            10,
+        )
+        assert _pilotos(db, 13) == [] and _auditoria(db, 11) == []
+        assert db.query(TnPushLog).count() == 0
+
+    @pytest.mark.parametrize(
+        ("respuesta", "motivo"),
+        [
+            (TnProductLookupError("timeout"), "No se pudo leer Tienda Nube"),
+            (TnRateLimited(3), "No se pudo leer Tienda Nube"),
+            (None, "Tienda Nube no tiene esa variante."),
+        ],
+    )
+    def test_a_variant_tn_cannot_read_is_rejected_and_not_half_enrolled(
+        self, client, db, auth_headers, falla_17, puede_publicar, tn_vivo, respuesta, motivo
+    ) -> None:
+        tn_vivo["variantes"][17] = respuesta
+
+        r = client.post(f"{URL}/piloto", headers=auth_headers, json={"tn_variant_ids": [17, 12], "incluir": True})
+
+        limitado = isinstance(respuesta, TnRateLimited)  # TN asked to wait: the rest is not read either
+        assert r.status_code == 200, r.text
+        assert r.json()["rechazadas"] == [{"tn_variant_id": 17, "motivo": motivo}] + (
+            [{"tn_variant_id": 12, "motivo": "No se pudo leer Tienda Nube"}] if limitado else []
+        )
+        assert r.json()["actualizadas"] == ([] if limitado else [12])
+        assert _fila(db, 17).en_piloto is False and _base(db, 17) == {} and _pilotos(db, 17) == []
+
+    def test_a_failed_gbp_stock_read_is_a_502_and_writes_nothing(
+        self, client, db, auth_headers, falla_17, puede_publicar, tn_vivo
+    ) -> None:
+        tn_vivo["stock"] = None
+
+        r = client.post(f"{URL}/piloto", headers=auth_headers, json={"tn_variant_ids": [17], "incluir": True})
+
+        assert r.status_code == 502 and "GBP" in r.text
+        assert _fila(db, 17).en_piloto is False and _base(db, 17) == {} and _pilotos(db, 17) == []
+
+    def test_excluding_keeps_the_baseline_and_audits(
+        self, client, db, auth_headers, falla_17, puede_publicar, tn_vivo
+    ) -> None:
+        db.add(TnSyncCampo(tn_variant_id=12, campo="precio", valor_tn="1.00", valor_nuestro_base="2.00"))
+        db.flush()
+
+        r = client.post(
+            f"{URL}/piloto", headers=auth_headers, json={"tn_variant_ids": [12, 17], "incluir": False, "motivo": "x"}
+        )
+
+        assert r.status_code == 200, r.text
+        assert r.json() == {
+            "actualizadas": [12],
+            "rechazadas": [{"tn_variant_id": 17, "motivo": "No estaba en el piloto."}],
+        }
+        assert _fila(db, 12).en_piloto is False and set(_base(db, 12)) == {"precio"}
+        (auditoria,) = _pilotos(db, 12)
+        assert (auditoria.valores_anteriores, auditoria.valores_nuevos) == ({"en_piloto": True}, {"en_piloto": False})
+        assert tn_vivo["lecturas"] == []
+
+    @pytest.mark.parametrize("ids", [[], list(range(1, 202))])
+    def test_between_1_and_200_variants(self, client, auth_headers, catalogo, puede_publicar, ids) -> None:
+        r = client.post(f"{URL}/piloto", headers=auth_headers, json={"tn_variant_ids": ids, "incluir": True})
+
+        assert r.status_code == 422
+
+
+@pytest.fixture()
+def piloto_17(db, falla_17) -> None:
+    """Variant 17 in the pilot with its baseline: TN 1300.00 / stock 2, ours 1100.00 / stock 7."""
+    _fila(db, 17).en_piloto = True
+    for campo, tn, nuestro in (("precio", "1300.00", "1100.00"), ("stock", "2", "7")):
+        db.add(TnSyncCampo(tn_variant_id=17, campo=campo, valor_tn=tn, valor_nuestro_base=nuestro))
+    db.flush()
+
+
+@pytest.fixture()
+def tn_escritura(monkeypatch, tn_vivo) -> dict:
+    """Fakes `patch_stock_price`; `respuesta` is returned (or raised). Report 78 gives item 10 a stock of 5."""
+    estado = {"respuesta": OK_TN, "llamadas": []}
+    tn_vivo["stock"] = {10: 5}
+
+    async def patch_stock_price(self, items, *, pacer=None):
+        estado["llamadas"].append(items)
+        if isinstance(estado["respuesta"], Exception):
+            raise estado["respuesta"]
+        return estado["respuesta"]
+
+    monkeypatch.setattr(TiendaNubeProductClient, "patch_stock_price", patch_stock_price)
+    return estado
+
+
+def _flag(monkeypatch, prendido: bool) -> None:
+    monkeypatch.setattr(settings, "TN_PUSH_PILOTO_HABILITADO", prendido)
+
+
+class TestEmpujarAhora:
+    MOTIVO = {"motivo": "Precio nuevo de la lista"}
+
+    def test_needs_the_tn_publishing_permission(
+        self, client, db, auth_headers, piloto_17, puede_ver, puede_corregir, tn_escritura, monkeypatch
+    ) -> None:
+        _flag(monkeypatch, True)
+
+        r = client.post(f"{URL}/17/empujar-ahora", headers=auth_headers, json=self.MOTIVO)
+
+        assert r.status_code == 403 and PUBLICAR in r.text
+        assert tn_escritura["llamadas"] == []
+
+    def test_with_the_flag_off_it_is_a_409_and_writes_nothing(
+        self, client, db, auth_headers, piloto_17, puede_publicar, tn_escritura, monkeypatch
+    ) -> None:
+        _flag(monkeypatch, False)
+
+        r = client.post(f"{URL}/17/empujar-ahora", headers=auth_headers, json=self.MOTIVO)
+
+        assert r.status_code == 409 and "El envío a Tienda Nube está apagado." in r.text
+        assert tn_escritura["llamadas"] == [] and db.query(TnPushLog).count() == 0
+        assert _auditoria(db, 17) == []
+
+    def test_pushes_our_price_and_stock_logs_updates_the_baseline_and_audits(
+        self, client, db, auth_headers, active_user, piloto_17, puede_publicar, tn_escritura, monkeypatch
+    ) -> None:
+        _flag(monkeypatch, True)
+
+        r = client.post(f"{URL}/17/empujar-ahora", headers=auth_headers, json=self.MOTIVO)
+
+        assert r.status_code == 200, r.text
+        assert tn_escritura["llamadas"] == [
+            [{"id": 1, "variants": [{"id": 17, "price": "1100.00", "inventory_levels": [{"stock": 5}]}]}]
+        ]
+        assert [(c["campo"], c["valor_tn"], c["valor_nuevo"], c["ok"], c["status_code"]) for c in r.json()] == [
+            ("precio", "1300.00", "1100.00", True, 200),
+            ("stock", "2", "5", True, 200),
+        ]
+        logs = db.query(TnPushLog).order_by(TnPushLog.id).all()
+        assert [(f.campo, f.modo, f.ok, f.usuario_id) for f in logs] == [
+            ("precio", "real", True, active_user.id),
+            ("stock", "real", True, active_user.id),
+        ]
+        base = _base(db, 17)
+        assert base["precio"][:2] == ("1100.00", "1100.00") and base["precio"][3] == "1100.00"
+        assert base["stock"][:2] == ("5", "5") and base["stock"][2] is not None
+        (auditoria,) = [a for a in _auditoria(db, 17) if a.tipo_accion == TipoAccion.TN_VINCULO_EMPUJADO]
+        assert auditoria.valores_anteriores == {"precio": "1300.00", "stock": "2"}
+        assert auditoria.valores_nuevos == {"precio": "1100.00", "stock": "5"}
+        assert auditoria.comentario == "status 200 · Precio nuevo de la lista"
+        assert auditoria.usuario_id == active_user.id
+
+    def test_unknown_stock_pushes_the_price_only(
+        self, client, auth_headers, piloto_17, puede_publicar, tn_vivo, tn_escritura, monkeypatch
+    ) -> None:
+        _flag(monkeypatch, True)
+        tn_vivo["stock"] = None
+
+        r = client.post(f"{URL}/17/empujar-ahora", headers=auth_headers, json=self.MOTIVO)
+
+        assert r.status_code == 200, r.text
+        assert tn_escritura["llamadas"] == [[{"id": 1, "variants": [{"id": 17, "price": "1100.00"}]}]]
+
+    def test_an_ambiguous_result_keeps_the_baseline(
+        self, client, db, auth_headers, piloto_17, puede_publicar, tn_escritura, monkeypatch
+    ) -> None:
+        _flag(monkeypatch, True)
+        tn_escritura["respuesta"] = {"ok": False, "status_code": 504, "ambiguous": True, "body": None}
+
+        r = client.post(f"{URL}/17/empujar-ahora", headers=auth_headers, json=self.MOTIVO)
+
+        assert r.status_code == 200, r.text
+        assert {c["ok"] for c in r.json()} == {None}
+        assert _base(db, 17)["precio"][:2] == ("1300.00", "1100.00")
+        assert len(tn_escritura["llamadas"]) == 1
+
+    def test_a_429_is_a_503_with_retry_after_and_is_logged(
+        self, client, db, auth_headers, piloto_17, puede_publicar, tn_escritura, monkeypatch
+    ) -> None:
+        _flag(monkeypatch, True)
+        tn_escritura["respuesta"] = TnRateLimited(9)
+
+        r = client.post(f"{URL}/17/empujar-ahora", headers=auth_headers, json=self.MOTIVO)
+
+        assert r.status_code == 503 and r.headers["Retry-After"] == "9"
+        assert len(tn_escritura["llamadas"]) == 1
+        assert {(f.ok, f.status_code) for f in db.query(TnPushLog).all()} == {(False, 429)}
+
+    @pytest.mark.parametrize(
+        ("variante", "preparar", "mensaje"),
+        [
+            (17, lambda db: None, "La variante no está en el piloto."),
+            (13, lambda db: setattr(_fila(db, 13), "en_piloto", True), "Solo se envían a Tienda Nube"),
+        ],
+    )
+    def test_only_pilot_rows_in_fallan_en_gbp(
+        self, client, db, auth_headers, falla_17, puede_publicar, tn_escritura, monkeypatch, variante, preparar, mensaje
+    ) -> None:
+        _flag(monkeypatch, True)
+        preparar(db)
+        db.flush()
+
+        r = client.post(f"{URL}/{variante}/empujar-ahora", headers=auth_headers, json=self.MOTIVO)
+
+        assert r.status_code == 409 and mensaje in r.text
+        assert tn_escritura["llamadas"] == [] and db.query(TnPushLog).count() == 0
+
+    @pytest.mark.parametrize(("cuerpo", "status"), [({}, 422), ({"motivo": "   "}, 400)])
+    def test_the_reason_is_required(
+        self, client, db, auth_headers, piloto_17, puede_publicar, tn_escritura, monkeypatch, cuerpo, status
+    ) -> None:
+        _flag(monkeypatch, True)
+
+        r = client.post(f"{URL}/17/empujar-ahora", headers=auth_headers, json=cuerpo)
+
+        assert r.status_code == status
+        assert tn_escritura["llamadas"] == []
+
+
+class TestBaseDeStockAlCorregir:
+    def test_a_link_change_drops_the_stock_baseline_of_the_old_item(
+        self, client, db, auth_headers, catalogo, puede_corregir
+    ) -> None:
+        db.add(TnSyncCampo(tn_variant_id=12, campo="stock", valor_tn="2", valor_nuestro_base="7"))
+        db.flush()
+
+        r = client.post(f"{URL}/12/cambiar", headers=auth_headers, json={"item_id": 10, **MOTIVO})
+
+        assert r.status_code == 200, r.text
+        assert set(_base(db, 12)) == {"precio", "precio_promocional"}

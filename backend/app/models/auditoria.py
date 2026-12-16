@@ -146,6 +146,11 @@ class TipoAccion(str, enum.Enum):
     TN_VINCULO_CAMBIADO = "tn_vinculo_cambiado"
     TN_VINCULO_NO_VINCULAR = "tn_vinculo_no_vincular"
     TN_VINCULO_DUDA = "tn_vinculo_duda"
+    # The pilot push (tn-vinculaciones S5, S7): a variant joins or leaves the pilot (`en_piloto` before/after, the
+    # reason), and one row per variant whose price/stock reached TN (TN's value before and the value sent per field,
+    # TN's status code in `comentario`). Same entity: TN's variant id.
+    TN_VINCULO_PILOTO = "tn_vinculo_piloto"
+    TN_VINCULO_EMPUJADO = "tn_vinculo_empujado"
 
 
 # Actions about another entity, and which one: they record its id in `entidad_tipo`/`entidad_id`, never in `item_id`
@@ -200,6 +205,8 @@ ENTIDAD_POR_TIPO = {
     TipoAccion.TN_VINCULO_CAMBIADO: ENTIDAD_TN_VINCULO,
     TipoAccion.TN_VINCULO_NO_VINCULAR: ENTIDAD_TN_VINCULO,
     TipoAccion.TN_VINCULO_DUDA: ENTIDAD_TN_VINCULO,
+    TipoAccion.TN_VINCULO_PILOTO: ENTIDAD_TN_VINCULO,
+    TipoAccion.TN_VINCULO_EMPUJADO: ENTIDAD_TN_VINCULO,
 }
 TIPOS_DE_OTRA_ENTIDAD = frozenset(ENTIDAD_POR_TIPO)
 # The actions whose `item_id` is a product (or NULL): the only rows a product's history and the product filters read.
