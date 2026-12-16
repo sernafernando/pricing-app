@@ -53,7 +53,8 @@ def _es_limite(error: Exception) -> bool:
 class Vigia:
     """The IDLE watcher of one mailbox. `paso()` is one turn (connect if needed, wait for the server, react); the
     thread calls it until `detener` is set. `abrir` opens a fresh IDLE connection; `al_llegar(buzon_id)` is the
-    INBOX-only pass; `dormir(segundos)` waits (the stop event's wait, so a stop is noticed at once)."""
+    INBOX-only pass; `dormir(segundos)` waits (the stop event's wait). A stop also calls `cerrar()`, which cuts a wait
+    in progress."""
 
     def __init__(
         self,
@@ -94,6 +95,11 @@ class Vigia:
             return
         self._dormir(min(BACKOFF_INICIAL * 2 ** (self._fallos - 1), BACKOFF_MAXIMO))
 
+    def cerrar(self) -> None:
+        """From another thread too: closing the connection cuts an IDLE wait in progress, so a stop is noticed at
+        once instead of up to `RE_IDLE_SEGUNDOS` later."""
+        self._cerrar()
+
     def _cerrar(self) -> None:
         if self._conexion is not None:
             try:
@@ -109,15 +115,16 @@ class Vigia:
             except Exception as e:  # noqa: BLE001 - reported by type, never its text (it may hold an address)
                 self._fallo(e)
                 return
-            self._fallos = 0
-            if self.degradado:
-                logger.warning("mail.idle: buzón %s con IDLE de nuevo", self.buzon_id)
-                self.degradado = False
         try:
             hay_nuevo = self._conexion.esperar(RE_IDLE_SEGUNDOS)
         except Exception as e:  # noqa: BLE001 - the connection dropped: reconnect
             self._fallo(e)
             return
+        # Healthy only once an IDLE wait worked, not when a login did (a server may accept it and break IDLE).
+        self._fallos = 0
+        if self.degradado:
+            logger.warning("mail.idle: buzón %s con IDLE de nuevo", self.buzon_id)
+            self.degradado = False
         if hay_nuevo:
             try:
                 self._al_llegar(self.buzon_id)
@@ -152,8 +159,9 @@ class _ImapIdle:
         return any(b"EXISTS" in r for r in respuestas if isinstance(r, bytes))
 
     def cerrar(self) -> None:
+        """Closes the socket (no LOGOUT: it may be called while IDLE is running, from another thread)."""
         try:
-            self._mb.logout()
+            self._mb.client.shutdown()
         except Exception:  # noqa: BLE001 - closing a dead session
             pass
 

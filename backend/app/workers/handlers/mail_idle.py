@@ -56,6 +56,9 @@ class MailIdleHandler:
         def abrir() -> idle.ConexionIdle:
             with self._session_factory() as db:  # the mailbox's current login, read on every reconnect
                 b = db.get(MailBuzon, buzon_id)
+                if b is None:  # deleted: the next run stops its watcher
+                    db.commit()
+                    raise LookupError("el buzón ya no existe")
                 host, puerto, usuario, token = b.imap_host, b.imap_puerto, b.usuario, b.password_cifrada
                 db.commit()
             return self._conectar_idle(host, puerto, usuario, cifrador_mail().descifrar(token))
@@ -73,8 +76,9 @@ class MailIdleHandler:
             db.commit()
         for buzon_id in list(self._vigias):
             if buzon_id not in activos:
-                _, _, detener = self._vigias.pop(buzon_id)
+                vigia, _, detener = self._vigias.pop(buzon_id)
                 detener.set()
+                vigia.cerrar()  # cuts its IDLE wait: never two connections if it comes back soon
         for buzon_id in activos:
             actual = self._vigias.get(buzon_id)
             if actual is not None and actual[1].is_alive():

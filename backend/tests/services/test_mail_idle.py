@@ -79,6 +79,22 @@ class TestVigia:
         assert dormidas == [5, 10]  # backoff doubles while it fails
         assert not v.degradado
 
+    def test_a_server_that_logs_in_but_breaks_idle_every_time_degrades_too(self, caplog):
+        """GGA: the failures count until an IDLE wait works, not until a login does; else it logs in every 5 s."""
+        v, dormidas, _ = _vigia([Conexion([OSError("BAD IDLE")]) for _ in range(3)])
+        with caplog.at_level(logging.WARNING, logger="app.services.mail.idle"):
+            for _ in range(3):
+                v.paso()
+        assert v.degradado and dormidas == [5, 10, idle.REINTENTO_DEGRADADO_SEGUNDOS]
+        assert not [r for r in caplog.records if "IDLE de nuevo" in r.getMessage()]
+
+    def test_stopping_closes_a_wait_in_progress(self):
+        con = Conexion([])
+        v, _, _ = _vigia([con])
+        v.paso()
+        v.cerrar()
+        assert con.cerrada
+
     def test_a_failure_of_the_inbox_pass_never_drops_the_idle(self):
         con = Conexion([True, True])
 
@@ -169,7 +185,8 @@ class TestPasadaDelInbox:
 class TestSupervisor:
     def _handler(self, db, vigias):
         def crear(buzon_id, abrir, al_llegar, detener):
-            v = type("V", (), {"degradado": False, "buzon_id": buzon_id, "detener": detener})()
+            v = type("V", (), {"degradado": False, "buzon_id": buzon_id, "detener": detener, "cerrado": False})()
+            v.cerrar = lambda: setattr(v, "cerrado", True)
             vigias.append(v)
             return v, threading.Thread(target=detener.wait, daemon=True)  # alive until stopped
 
@@ -187,7 +204,7 @@ class TestSupervisor:
         db.commit()
         h.run(ctx)
         detenido = next(v for v in vigias if v.buzon_id == otro.id)
-        assert detenido.detener.is_set()
+        assert detenido.detener.is_set() and detenido.cerrado  # its IDLE wait is cut, not left up to 25 min
 
     def test_a_degraded_mailbox_gets_the_quick_inbox_pass_each_run(self, db, monkeypatch):
         sano, degradado = _buzon(db), _buzon(db, "compras@example.com")
