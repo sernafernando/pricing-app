@@ -6,7 +6,7 @@ address; the worker fetches their ML PDF with retries and stores one file per ba
 New table only; the downgrade drops it (the files under ETIQUETAS_PDF_DIR stay on disk).
 
 Revision ID: 20270150_etiquetas_pdf
-Revises: 20270148_mail_carpetas
+Revises: 20270153_clientes_editar_permiso
 """
 
 from typing import Sequence, Union
@@ -16,7 +16,7 @@ from alembic import op
 from sqlalchemy.dialects import postgresql
 
 revision: str = "20270150_etiquetas_pdf"
-down_revision: Union[str, None] = "20270148_mail_carpetas"
+down_revision: Union[str, None] = "20270153_clientes_editar_permiso"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

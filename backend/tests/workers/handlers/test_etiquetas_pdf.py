@@ -79,3 +79,11 @@ def test_an_expired_ml_token_is_ml_down_not_a_refused_label() -> None:
 
     # AUTH_ERROR is in `pdf_comerciales.CAIDO`: the worker waits with backoff instead of asking label by label.
     assert ml_webhook_service.fetch_shipment_labels_pdf(["1"], _client(ml))["code"] == "AUTH_ERROR"
+
+
+def test_ml_rate_limiting_is_ml_down_not_a_refused_label() -> None:
+    def ml(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(429, json={"message": "too many requests", "causes": ["local_rate_limited"]})
+
+    # In `pdf_comerciales.CAIDO`: the worker backs off instead of asking label by label.
+    assert ml_webhook_service.fetch_shipment_labels_pdf(["1"], _client(ml))["code"] == "ML_SERVER_ERROR"

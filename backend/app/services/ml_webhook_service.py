@@ -373,8 +373,12 @@ def fetch_shipment_labels_pdf(shipping_ids: list[str], client: Optional[httpx.Cl
     # ML unavailable, whatever the body says: never mistaken for a label ML refuses.
     if response.status_code in (401, 403):
         return {"ok": False, "error": "Token de ML expirado o sin permisos", "code": "AUTH_ERROR"}
-    if response.status_code >= 500:
-        return {"ok": False, "error": "Error del servidor de ML (reintentá en unos minutos)", "code": "ML_SERVER_ERROR"}
+    if response.status_code >= 500 or response.status_code == 429:
+        return {
+            "ok": False,
+            "error": "ML no responde o está saturado (reintentá en unos minutos)",
+            "code": "ML_SERVER_ERROR",
+        }
     if "application/json" in content_type:
         try:
             data = response.json()
