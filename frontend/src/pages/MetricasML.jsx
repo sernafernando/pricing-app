@@ -175,6 +175,8 @@ const PANELES = [
 // The stock audit is its own screen now (owner 16/12): an old link to it here (its permission alone, or its
 // "Ocultar sin stock") goes there.
 const AUDIT_PERMISSION = 'ml_publicaciones.ver_auditoria_stock';
+// What such a link carries over: the filters the audit screen reads, named the same.
+const AUDIT_LINK_PARAMS = ['q', 'canal', 'marcas', 'categorias', 'subcategorias', 'pms', 'sin_stock'];
 const VISTA_NOMBRES = { [RESUMEN_VENDEDORES]: 'Resumen por vendedor', [RESUMEN_CLIENTES]: 'Clientes' };
 const GROUP_OPTIONS = [
   { value: 'product', label: 'Producto' },
@@ -273,13 +275,13 @@ export default function MetricasML() {
   const tableScrollerRef = useRef(null);
   const [searchParams, setSearchParams] = useSearchParams();
   // An old link to the stock audit (its permission alone, or its "Ocultar sin stock") goes to its own screen, with
-  // the search and channel that screen reads too; the board is never asked for it.
+  // the search, channel and product filters that screen reads too; the board is never asked for it.
   const auditoriaLink = useMemo(() => {
     const audita = tienePermiso(AUDIT_PERMISSION);
     const ocultar = searchParams.get('sin_stock') === 'ocultar';
     if (!audita || (puedeVer && !ocultar)) return null;
     const next = new URLSearchParams();
-    for (const key of ['q', 'canal', 'sin_stock']) if (searchParams.get(key)) next.set(key, searchParams.get(key));
+    for (const key of AUDIT_LINK_PARAMS) if (searchParams.get(key)) next.set(key, searchParams.get(key));
     const query = next.toString();
     return query ? `/auditoria-stock?${query}` : '/auditoria-stock';
   }, [tienePermiso, puedeVer, searchParams]);

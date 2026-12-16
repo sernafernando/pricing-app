@@ -10,7 +10,22 @@ import { MemoryRouter, useLocation } from 'react-router-dom';
 import AuditoriaStock from './AuditoriaStock';
 import useMetricasAuditoria from '../components/metricasMl/auditoria/useMetricasAuditoria';
 import { stockAuditResponse } from '../test/visual/stockAuditFixtures';
+import api from '../services/api';
 
+// Every request through the axios stub, so `api.get` answers by URL: the audit's facet and the catalog's lists.
+vi.mock('../services/api', () => {
+  const get = vi.fn();
+  return {
+    default: { get },
+    publicacionesMlAPI: { stockAuditFacets: (params, config) => get('/ml-publications/view/stock-audit/facets', { params, ...config }) },
+    productosAPI: {
+      marcas: (params) => get('/productos/marcas', { params }),
+      subcategorias: (params) => get('/productos/subcategorias', { params }),
+      categorias: () => get('/productos/categorias'),
+      pms: () => get('/usuarios/pms'),
+    },
+  };
+});
 vi.mock('../components/metricasMl/auditoria/useMetricasAuditoria', () => ({
   AUDIT_PAGE_SIZE: 50,
   default: vi.fn(),
@@ -59,7 +74,17 @@ const renderAt = (entry = '/auditoria-stock') =>
     </MemoryRouter>,
   );
 
+const FACETS_URL = '/ml-publications/view/stock-audit/facets';
+const facetCalls = () => api.get.mock.calls.filter(([url]) => url === FACETS_URL).map(([, config]) => config.params);
+
 beforeEach(() => {
+  api.get.mockReset();
+  // The audit's own option lists (Sony only); the catalog's (categories, PMs) for the rest of the panel.
+  api.get.mockImplementation((url) =>
+    Promise.resolve({
+      data: url === FACETS_URL ? { product: { marcas: ['Sony'], subcategorias: [] } } : url.includes('pms') ? [] : {},
+    }),
+  );
   granted.set = new Set([AUDIT]);
   useMetricasAuditoria.mockReset();
   useMetricasAuditoria.mockImplementation(fakeAudit);
@@ -114,5 +139,29 @@ describe('Auditoría de stock, its own screen', () => {
     renderAt('/auditoria-stock?canal=todo');
     expect(screen.queryByRole('group', { name: 'Canal' })).toBeNull();
     expect(lastAudit().canal).toBe('ml');
+  });
+
+  it('its own Marca / Categoría / Subcategoría / PM filters: a link with them narrows the audit', () => {
+    renderAt('/auditoria-stock?marcas=EPSON&categorias=Impresoras&subcategorias=12&pms=7');
+    expect(lastAudit().productFilters).toEqual({ marcas: ['EPSON'], categorias: ['Impresoras'], subcategorias: [12], pms: [7] });
+    const filtros = within(screen.getByRole('group', { name: 'Filtros de producto' }));
+    for (const name of [/^Marca/, /^Categoría/, /^Subcategoría/, /^PM/]) expect(filtros.getByRole('button', { name })).toBeInTheDocument();
+  });
+
+  it('the Marca list is the audit facet, asked with the other filters; a pick narrows the audit and goes to the URL', async () => {
+    renderAt('/auditoria-stock?q=tv&categorias=Audio');
+    await waitFor(() => expect(facetCalls().at(-1)).toEqual({ q: 'tv', categorias: 'Audio' }));
+    const filtros = within(screen.getByRole('group', { name: 'Filtros de producto' }));
+    await userEvent.click(filtros.getByRole('button', { name: /^Marca/ }));
+    await userEvent.click(await filtros.findByRole('checkbox', { name: 'Sony' }));
+    await waitFor(() => expect(lastAudit().productFilters.marcas).toEqual(['Sony']));
+    expect(screen.getByLabelText('query')).toHaveTextContent('marcas=Sony');
+    await waitFor(() => expect(facetCalls().at(-1)).toEqual({ q: 'tv', marcas: 'Sony', categorias: 'Audio' }));
+  });
+
+  it('without the permission the facet is not asked', () => {
+    granted.set = new Set();
+    renderAt();
+    expect(facetCalls()).toEqual([]);
   });
 });

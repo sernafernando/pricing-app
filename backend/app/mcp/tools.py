@@ -161,6 +161,9 @@ EXCLUDED_ROUTES: dict[str, str] = {
         "row positions for the screen's in-table find (UI navigation); same rows as pubml_products"
     ),
     "/api/ml-publications/view/stock-audit/export": "xlsx file; same rows as pubml_stock_audit",
+    "/api/ml-publications/view/stock-audit/facets": (
+        "SPA filter helper: the Marca / Subcategoría option lists of the audit's product filter"
+    ),
     "/api/ml-metricas/board/export": "xlsx file; same rows as metricas_board",
     "/api/ml-metricas/board/find": "row positions for the screen's in-table find (UI navigation); same rows as metricas_board",
     "/api/ml-metricas/board/clientes/llamadas/{anura_id}/grabacion": (

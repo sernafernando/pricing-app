@@ -87,6 +87,9 @@ def world(client, pg, db, rol_admin, rol_ventas, admin_auth_headers, started):
         "admin": admin_auth_headers,
         "pm": {"Authorization": f"Bearer {create_access_token(data={'sub': pm.username})}"},
         "otro_id": otro.id,
+        "sin_pares": {
+            "Authorization": f"Bearer {create_access_token(data={'sub': _user(db, rol_ventas, 'pm_sin_pares').username})}"
+        },
     }
 
 
@@ -119,3 +122,18 @@ def test_a_pm_cannot_widen_it_with_another_pms_filter(client, world) -> None:
 
 def test_a_full_view_caller_still_sees_every_product(client, world) -> None:
     assert _ids(_audit(client, world["admin"])) == [100, 111, 130, 140]
+
+
+def _facets(client, headers) -> dict:
+    response = client.get(f"{URL}/facets", headers=headers)
+    assert response.status_code == 200, response.text
+    return response.json()["product"]
+
+
+def test_the_filter_offers_a_pm_the_brands_of_his_pairs(client, world) -> None:
+    assert _facets(client, world["pm"])["marcas"] == ["Marca"]
+
+
+def test_the_filter_offers_a_pm_without_pairs_no_brand(client, world) -> None:
+    assert _facets(client, world["sin_pares"])["marcas"] == []
+    assert _facets(client, world["admin"])["marcas"] == ["Marca"]

@@ -2355,6 +2355,32 @@ def get_stock_audit(
     }
 
 
+@router.get("/stock-audit/facets", response_model=dict[str, Any])
+def get_stock_audit_facets(
+    user: Usuario = Depends(require_permiso(PERMISO_AUDITORIA_STOCK)),  # first: who may ask
+    f: PublicationFilter = Depends(filter_query),
+    db: Session = Depends(get_view_db),
+    auth_db: Session = Depends(get_db),  # the PM scope (`_in_pm_scope`)
+) -> dict[str, Any]:
+    """The Marca and Subcategoría lists of the Auditoría de stock's product filter (its own screen, owner 16/12:
+    the filters it had inside Métricas): `listing.product_options` under the audit's filters, as Publicaciones ML
+    offers them; categories and PMs are the catalog's. A caller without full view is offered only the brands of
+    their own pairs, as the audit shows only those (`_in_pm_scope`)."""
+    try:
+        listing.bound(db)
+        f = listing.resolve_pm_pairs(db, f)
+        product = listing.product_options(db, f)
+        scoped = _in_pm_scope(f, user, auth_db)
+        if scoped is not f:
+            own = {marca.upper() for marca, _ in scoped.pm_pairs}
+            product = {**product, "marcas": [m for m in product["marcas"] if m.strip().upper() in own]}
+    except FilterError as exc:
+        raise _unprocessable(exc) from exc
+    finally:
+        db.rollback()  # ends the read-only work (and its SET LOCAL); nothing was written
+    return {"product": product}
+
+
 def _attach_group_products(read: _StockAuditRead, groups: list[dict[str, Any]], orden: str, dir: str) -> None:
     """The export's group rows (S5) with their base rows in the asked order: a category's under it, a brand's under
     each of its categories."""

@@ -75,6 +75,13 @@ describe('the stock audit is no longer part of Métricas ML', () => {
     expect(api.get.mock.calls.some(([url]) => url === '/ml-metricas/board')).toBe(false);
   });
 
+  it('an old audit link carries its Marca / Categoría / Subcategoría / PM filters', async () => {
+    renderAt('/metricas-ml?marcas=EPSON&categorias=Impresoras&subcategorias=12&pms=7&sin_stock=ocultar');
+    expect(
+      await screen.findByText('en /auditoria-stock?marcas=EPSON&categorias=Impresoras&subcategorias=12&pms=7&sin_stock=ocultar'),
+    ).toBeInTheDocument();
+  });
+
   it('without the audit permission that link stays on the board', async () => {
     perms.audit = false;
     renderAt('/metricas-ml?sin_stock=ocultar');

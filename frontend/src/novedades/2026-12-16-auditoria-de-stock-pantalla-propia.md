@@ -7,7 +7,6 @@
 ## Cómo se usa
 
 - Entrá a **Reportes** → **Auditoría de stock** (aparece con el permiso **Ver auditoría de stock**).
-- Arriba: **Buscar**, el **Canal** (solo si podés ver más de un canal de Métricas) y **Ocultar sin stock**.
+- Arriba: **Buscar**, los filtros **Marca**, **Categoría**, **Subcategoría** y **PM** (los mismos de Métricas), el **Canal** (solo si podés ver más de un canal de Métricas) y **Ocultar sin stock**.
 - Abajo: **Valor stock** y la tabla, con **Ver por**, **Columnas**, presets y **Exportar** como antes.
-- Los filtros de marca, categoría y PM de Métricas ya no se aplican a la auditoría: para ver una marca o una categoría usá **Ver por** y hacé clic en la fila.
-- Un link viejo de Métricas con **Ocultar sin stock**, o alguien que solo tiene el permiso de la auditoría, llega directo a la pantalla nueva.
+- Un link viejo de Métricas con **Ocultar sin stock**, o alguien que solo tiene el permiso de la auditoría, llega directo a la pantalla nueva, con la búsqueda, el canal y los filtros de producto del link.
