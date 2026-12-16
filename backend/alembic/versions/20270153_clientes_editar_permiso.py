@@ -4,7 +4,7 @@ asked only a login; it now asks this permission. It is granted to every role and
 revokes `clientes.editar`, so their role does not give it back. The downgrade removes it with every grant and revoke.
 
 Revision ID: 20270153_clientes_editar_permiso
-Revises: 20270147_gbp_ws_vendedores
+Revises: 20270148_mail_carpetas
 """
 
 from typing import Sequence, Union
@@ -13,7 +13,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "20270153_clientes_editar_permiso"
-down_revision: Union[str, None] = "20270147_gbp_ws_vendedores"
+down_revision: Union[str, None] = "20270148_mail_carpetas"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
