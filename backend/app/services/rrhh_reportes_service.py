@@ -14,17 +14,18 @@ Reportes disponibles:
 
 from __future__ import annotations
 
-from datetime import date, timedelta, timezone
+from datetime import date, timedelta
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import cast, func, Date
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.models.rrhh_cuenta_corriente import RRHHCuentaCorriente
 from app.models.rrhh_empleado import RRHHEmpleado
 from app.models.rrhh_empleado_horario import RRHHEmpleadoHorario
 from app.models.rrhh_fichada import RRHHFichada
+from app.services.rrhh_jornada import Jornada, hora_local, jornadas_por_empleado, ventana_consulta
 from app.models.rrhh_horario import RRHHHorarioConfig, RRHHHorarioExcepcion
 from app.models.rrhh_presentismo import RRHHPresentismoDiario
 from app.models.rrhh_sancion import RRHHSancion, RRHHTipoSancion
@@ -393,11 +394,12 @@ class ReportesService:
         else:
             fecha_hasta = date(anio, mes + 1, 1) - timedelta(days=1)
 
-        # Query fichadas with employee mapping
+        # Work days (app.services.rrhh_jornada) need the neighbour days: a night shift may close after midnight.
+        inicio, fin = ventana_consulta(fecha_desde, fecha_hasta)
         query = self.db.query(RRHHFichada).filter(
             RRHHFichada.empleado_id.isnot(None),
-            cast(RRHHFichada.timestamp, Date) >= fecha_desde,
-            cast(RRHHFichada.timestamp, Date) <= fecha_hasta,
+            RRHHFichada.timestamp >= inicio,
+            RRHHFichada.timestamp < fin,
         )
         if empleado_id:
             query = query.filter(RRHHFichada.empleado_id == empleado_id)
@@ -420,35 +422,21 @@ class ReportesService:
             )
             empleados_map = {e.id: {"nombre": f"{e.apellido}, {e.nombre}", "legajo": e.legajo} for e in emps}
 
-        # Group by employee + day
-        from collections import defaultdict
-
-        by_emp_day: dict[int, dict[date, list]] = defaultdict(lambda: defaultdict(list))
-        for f in fichadas:
-            dia = f.timestamp.date() if hasattr(f.timestamp, "date") else f.timestamp
-            by_emp_day[f.empleado_id][dia].append(f)
-
+        # Owner rule: first punch to last punch of each work day, the ones in between do not count; a day with a
+        # single punch has no salida (incomplete, 0 hours).
         items = []
-        for eid, days in by_emp_day.items():
+        for eid, dias_emp in jornadas_por_empleado(fichadas).items():
             emp = empleados_map.get(eid, {})
             total_minutos = 0
             dias_completos = 0
             dias_incompletos = 0
             detalle_dias: list[dict[str, Any]] = []
 
-            for dia, fichadas_dia in sorted(days.items()):
-                # Separate entries and exits
-                entradas = [f for f in fichadas_dia if f.tipo == "entrada"]
-                salidas = [f for f in fichadas_dia if f.tipo == "salida"]
-
-                # Pair them sequentially
-                pares = min(len(entradas), len(salidas))
-                minutos_dia = 0
-                for i in range(pares):
-                    delta = salidas[i].timestamp - entradas[i].timestamp
-                    minutos_dia += max(delta.total_seconds() / 60, 0)
-
-                completo = pares > 0 and len(entradas) == len(salidas)
+            for jornada in dias_emp:
+                if not fecha_desde <= jornada.fecha <= fecha_hasta:
+                    continue
+                minutos_dia = jornada.minutos or 0
+                completo = jornada.salida is not None
                 if completo:
                     dias_completos += 1
                 else:
@@ -457,12 +445,14 @@ class ReportesService:
                 total_minutos += minutos_dia
                 detalle_dias.append(
                     {
-                        "fecha": dia.isoformat(),
-                        "fichadas": len(fichadas_dia),
+                        "fecha": jornada.fecha.isoformat(),
+                        "fichadas": len(jornada.fichadas),
                         "horas": round(minutos_dia / 60, 2),
                         "completo": completo,
                     }
                 )
+            if not detalle_dias:
+                continue
 
             items.append(
                 {
@@ -514,8 +504,6 @@ class ReportesService:
         4. Presente: fichada de entrada ese día → "presente", origen="auto"
         5. Nulo: sin dato
         """
-        from collections import defaultdict
-        from datetime import datetime, time
 
         # ── 1. Empleados activos ──
         emp_query = self.db.query(RRHHEmpleado).filter(
@@ -601,31 +589,24 @@ class ReportesService:
                             dias_set.add(int(d_stripped))
             emp_dias_laborales[eid] = dias_set
 
-        # ── 5. Fichadas del rango (entrada y salida) ──
+        # ── 5. Work days of the range (app.services.rrhh_jornada): first punch = entrada, last = salida whatever
+        # type was stored; a 00:00-03:00 punch closes the previous day's night shift. ──
+        inicio, fin = ventana_consulta(fecha_desde, fecha_hasta)
         fichadas_raw = (
             self.db.query(RRHHFichada)
             .filter(
                 RRHHFichada.empleado_id.in_(emp_ids),
-                RRHHFichada.timestamp >= datetime.combine(fecha_desde, time.min),
-                RRHHFichada.timestamp <= datetime.combine(fecha_hasta, time.max),
-                RRHHFichada.tipo.in_(["entrada", "salida"]),
+                RRHHFichada.timestamp >= inicio,
+                RRHHFichada.timestamp < fin,
             )
-            .order_by(RRHHFichada.timestamp)
             .all()
         )
-
-        # Group fichadas by (empleado_id, fecha_iso)
-        fichadas_by_emp_day: dict[tuple[int, str], list] = defaultdict(list)
-        for f in fichadas_raw:
-            dia = f.timestamp.date() if hasattr(f.timestamp, "date") else f.timestamp
-            fichadas_by_emp_day[(f.empleado_id, dia.isoformat())].append(f)
-
-        # Set of (emp_id, fecha_iso) with at least one entrada
-        fichadas_entrada_set: set[tuple[int, str]] = set()
-        for f in fichadas_raw:
-            if f.tipo == "entrada":
-                dia = f.timestamp.date() if hasattr(f.timestamp, "date") else f.timestamp
-                fichadas_entrada_set.add((f.empleado_id, dia.isoformat()))
+        jornada_por_emp_day: dict[tuple[int, str], Jornada] = {}
+        for eid, dias_emp in jornadas_por_empleado(fichadas_raw).items():
+            for jornada in dias_emp:
+                if fecha_desde <= jornada.fecha <= fecha_hasta:
+                    jornada_por_emp_day[(eid, jornada.fecha.isoformat())] = jornada
+        fichadas_entrada_set = set(jornada_por_emp_day)
 
         # ── 6. Generar lista de fechas ──
         fechas: list[str] = []
@@ -666,21 +647,15 @@ class ReportesService:
                     estado = "presente"
                     origen = "auto"
 
-                # Format fichada string: "HH:MM - HH:MM" (first entry - last exit, in ART timezone)
-                ART_TZ = timezone(timedelta(hours=-3))
+                # Format fichada string: "HH:MM - HH:MM" (first punch - last punch of the work day, local time)
                 fichada_str = ""
-                day_fichadas = fichadas_by_emp_day.get((emp.id, f_iso), [])
-                if day_fichadas:
-                    entradas = [fich for fich in day_fichadas if fich.tipo == "entrada"]
-                    salidas = [fich for fich in day_fichadas if fich.tipo == "salida"]
-                    first_entry = entradas[0].timestamp.astimezone(ART_TZ).strftime("%H:%M") if entradas else ""
-                    last_exit = salidas[-1].timestamp.astimezone(ART_TZ).strftime("%H:%M") if salidas else ""
-                    if first_entry and last_exit:
-                        fichada_str = f"{first_entry} - {last_exit}"
-                    elif first_entry:
+                jornada = jornada_por_emp_day.get((emp.id, f_iso))
+                if jornada is not None:
+                    first_entry = hora_local(jornada.entrada.timestamp).strftime("%H:%M")
+                    if jornada.salida is not None:
+                        fichada_str = f"{first_entry} - {hora_local(jornada.salida.timestamp).strftime('%H:%M')}"
+                    else:
                         fichada_str = first_entry
-                    elif last_exit:
-                        fichada_str = f"- {last_exit}"
 
                 if estado is not None:
                     dias[f_iso] = {
