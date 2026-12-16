@@ -17,6 +17,7 @@ from app.workers.handlers import (
 )
 from app.workers.handlers.combos_sync import sync as combos_sync
 from app.workers.handlers.compras_factura_cargada import factura_cargada_alerts
+from app.workers.handlers.etiquetas_pdf import etiquetas_pdf_comerciales
 from app.workers.handlers.ml_orders_quarantine import quarantine_retry
 from app.workers.handlers.order_metrics import divergence, drain, reconcile
 from app.workers.handlers.producto_specs_preload import preload as producto_specs_preload
@@ -31,6 +32,7 @@ from app.workers.handlers.sell_drain import drain as sell_drain
 from app.workers.handlers.sell_in_bono import bono as sell_in_bono
 from app.workers.handlers.sell_out_drain import drain as sell_out_drain
 from app.workers.handlers.odoo_cumpleanos import odoo_cumpleanos
+from app.workers.handlers.mail_idle import idle_handler as mail_idle
 from app.workers.handlers.mail_sync import sync as mail_sync
 from app.workers.handlers.tp_cost_fill import fill as tp_cost_fill
 from app.workers.handlers.ventas_fuera_gbp_vivo import vivo as ventas_fuera_gbp_vivo
@@ -68,6 +70,8 @@ class TestExistingRegistryIsUntouched:
             odoo_cumpleanos,
             mail_sync,
             odoo_clientes.handler,
+            mail_idle,
+            etiquetas_pdf_comerciales,
             tn_vinculaciones_handler,
         ]
         assert [h.name for h in registry.REGISTRY] == [
@@ -95,6 +99,8 @@ class TestExistingRegistryIsUntouched:
             "odoo.cumpleanos",
             "mail.sync",
             "odoo.clientes",
+            "mail.idle",
+            "etiquetas.pdf_comerciales",
             "tienda_nube.vinculaciones",
         ]
 

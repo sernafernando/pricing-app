@@ -150,6 +150,13 @@ class Settings(BaseSettings):
     # Company mail (handoffs/mail-imap-plan.md): comma-separated Fernet keys, newest first, that encrypt the stored
     # mailbox passwords (`app.core.secretos.cifrador_mail`); never in the database. Unset: no mailbox can be saved.
     MAIL_CREDENTIALS_KEYS: Optional[str] = None
+    # Days of history the night backfill reads of a folder other than INBOX and Sent (mail-todas-las-carpetas S5);
+    # INBOX and Sent keep their whole history.
+    MAIL_BACKFILL_DIAS: int = 90
+    # GBP web-service user of each seller (handoffs/odd/tasks/gbp-ws-vendedores.md): comma-separated Fernet keys,
+    # newest first, that encrypt the stored WS passwords (`app.core.secretos.cifrador_gbp_ws`); never in the database.
+    # Unset: no WS user can be saved, so no customer can be created in GBP (each create needs its seller's user).
+    GBP_WS_CREDENTIALS_KEYS: Optional[str] = None
     # The provisioning credential (study §2.1): uid and API key of a member of `pricing_bridge.group_key_issuer`.
     # Used ONLY by `app.services.odoo.provision` to create/disable twins and mint/revoke their keys; never logged,
     # never in the database. Unset: the user sync is off (the worker skips).
@@ -465,6 +472,8 @@ class Settings(BaseSettings):
     # Tacticals — documents of a collection (cobranza): {TACTICALS_UPLOADS_DIR}/{tactical_id}/{uuid}{ext}
     TACTICALS_UPLOADS_DIR: str = "uploads/tacticals"
     TACTICALS_MAX_FILE_SIZE_MB: int = 10
+    # Etiquetas Flex comercial: the ML PDF of each print batch: {ETIQUETAS_PDF_DIR}/{YYYY-MM}/{pdf_id}.pdf
+    ETIQUETAS_PDF_DIR: str = "uploads/etiquetas_pdf"
     # OC-match (feat-compras-oc-match). Keys stay in Settings — never log them.
     # COMPRAS_OC_MATCH_DIR is a sibling of COMPRAS_UPLOADS_DIR (excel on disk).
     GEMINI_API_KEY: Optional[str] = None

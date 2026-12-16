@@ -115,7 +115,7 @@ def reclamados_de(db: Session, shipment_ids: Iterable[str]) -> set[str]:
     return set(db.execute(select(Envio.shipment_id).where(Envio.shipment_id.in_(ids)).distinct()).scalars())
 
 
-def _inicio_del_dia(dia: date) -> datetime:
+def inicio_del_dia(dia: date) -> datetime:
     return datetime.combine(dia, time.min, tzinfo=ZoneInfo(BUSINESS_TIMEZONE))
 
 
@@ -152,9 +152,9 @@ def listar(
     if usuario_id is not None:
         q = q.filter(PreparacionImpresion.usuario_id == usuario_id)
     if desde is not None:
-        q = q.filter(PreparacionImpresion.created_at >= _inicio_del_dia(desde))
+        q = q.filter(PreparacionImpresion.created_at >= inicio_del_dia(desde))
     if hasta is not None:
-        q = q.filter(PreparacionImpresion.created_at < _inicio_del_dia(hasta + timedelta(days=1)))
+        q = q.filter(PreparacionImpresion.created_at < inicio_del_dia(hasta + timedelta(days=1)))
     filas = q.order_by(PreparacionImpresion.created_at.desc(), PreparacionImpresion.id).limit(limit).all()
     return [_como_dict(impresion, nombre) for impresion, nombre in filas]
 

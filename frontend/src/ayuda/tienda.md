@@ -8,6 +8,8 @@ Permiso: Pedile a un administrador acceso a Tienda.
 
 Sirve para gestionar los productos de la tienda propia: precios gremio, precios web/transferencia, cuotas, markups sugeridos, colores, y configurar los markups de la tienda (pestaña **⚙️ Setup Markups**, solo si tenés permiso).
 
+Los productos que en GBP pasan a la categoría **PRODUCCIÓN** (o a otra que no es para la venta) dejan de aparecer acá, en los exports, en los filtros y en las estadísticas: no se venden. Si en GBP vuelven a una categoría de venta, reaparecen solos en el próximo sync. Sus publicaciones de ML y Tienda Nube no se tocan.
+
 ## Cómo se usa
 
 Arriba hay dos pestañas: **📦 Productos** y, si tenés permiso, **⚙️ Setup Markups**.

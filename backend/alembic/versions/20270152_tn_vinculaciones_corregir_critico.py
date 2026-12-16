@@ -1,7 +1,7 @@
 """tn vinculaciones: `tn.vinculaciones.corregir` is a critical permission
 
 Revision ID: 20270152_tn_vinculaciones_corregir_critico
-Revises: 20270149_tn_vinculaciones
+Revises: 20270151_productos_oculto_categoria
 Create Date: 2026-12-16
 
 A correction changes which GBP item a Tienda Nube variant follows, and the pilot pushes price and stock from that
@@ -15,7 +15,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "20270152_tn_vinculaciones_corregir_critico"
-down_revision: Union[str, None] = "20270149_tn_vinculaciones"
+down_revision: Union[str, None] = "20270151_productos_oculto_categoria"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

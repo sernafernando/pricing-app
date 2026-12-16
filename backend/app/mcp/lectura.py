@@ -766,6 +766,124 @@ LECTURA.update(
     }
 )
 
+# Logística, slice B (odd/tasks/mcp-lectura-resto.md T2). The listings with recipients, the files, the live calls and
+# the staff activity are in tools.EXCLUDED_ROUTES. A GET no screen reads takes its module's screen (A1).
+_CP = ("envios_flex.ver_codigos_postales",)
+_FLEX = ("envios_flex.ver",)
+_EXPORT = ("pedidos.ver_pendientes",)
+# Read by a /pedidos-preparacion tab (envios_flex.ver) and by /seguimiento-envios (seguimiento_envios.ver, App.jsx:221);
+# the backend asks envios_flex.ver in both.
+_PREP_O_SEGUIMIENTO = ("ordenes.ver_preparacion", "seguimiento_envios.ver")
+LECTURA.update(
+    {
+        # backend: login only. screen: /pedidos-preparacion > Códigos postales tab (PedidosPreparacion.jsx:145-149).
+        "logistica_codigos_postales": Entrada(
+            "/api/codigos-postales",
+            "Logística",
+            "Postal codes with locality and shipment count",
+            _CP,
+            requiere=_PREPARACION,
+        ),
+        "logistica_codigos_postales_estadisticas": Entrada(
+            "/api/codigos-postales/estadisticas", "Logística", "Postal code totals", _CP, requiere=_PREPARACION
+        ),
+        # backend: body envios_flex.ver. screen: Checkeo colecta tab; no screen reads the totals (A1: same tab).
+        "logistica_etiquetas_colecta_estadisticas": Entrada(
+            "/api/etiquetas-colecta/estadisticas", "Logística", "Colecta label totals", _FLEX, requiere=_PREPARACION
+        ),
+        "logistica_etiquetas_colecta_lotes": Entrada(
+            "/api/etiquetas-colecta/lotes", "Logística", "Colecta label batches", _FLEX, requiere=_PREPARACION
+        ),
+        # backend: body envios_flex.ver. screen: Checkeo colecta tab and Seguimiento de envíos (CheckColectaReadonly).
+        "logistica_etiquetas_colecta_estadisticas_por_dia": Entrada(
+            "/api/etiquetas-colecta/estadisticas-por-dia",
+            "Logística",
+            "Colecta labels per day",
+            _PREP_O_SEGUIMIENTO,
+            requiere=_FLEX,
+        ),
+        "logistica_etiquetas_colecta_items": Entrada(
+            "/api/etiquetas-colecta/{shipping_id}/items",
+            "Logística",
+            "Items of one colecta shipment",
+            _PREP_O_SEGUIMIENTO,
+            requiere=_FLEX,
+        ),
+        # backend: body envios_flex.ver. screen: Envíos Flex tab and Seguimiento de envíos (EnviosVistaFlag).
+        "logistica_etiquetas_envio_check_updates": Entrada(
+            "/api/etiquetas-envio/check-updates",
+            "Logística",
+            "How many Envíos Flex labels and when last updated",
+            _PREP_O_SEGUIMIENTO,
+            requiere=_FLEX,
+        ),
+        # backend: body envios_flex.ver. screen: Envíos Flex tab (calendar, batches, items of a shipment).
+        "logistica_etiquetas_envio_estadisticas_por_dia": Entrada(
+            "/api/etiquetas-envio/estadisticas-por-dia",
+            "Logística",
+            "Envíos Flex labels per day",
+            _FLEX,
+            requiere=_PREPARACION,
+        ),
+        "logistica_etiquetas_envio_lotes": Entrada(
+            "/api/etiquetas-envio/lotes", "Logística", "Envíos Flex label batches", _FLEX, requiere=_PREPARACION
+        ),
+        "logistica_etiquetas_envio_items": Entrada(
+            "/api/etiquetas-envio/{shipping_id}/items",
+            "Logística",
+            "Items of one Envíos Flex shipment",
+            _FLEX,
+            requiere=_PREPARACION,
+        ),
+        # backend: login only. screen: Pedidos pendientes (export) tab; the pedidos-simple filters have no screen (A1).
+        "logistica_pedidos_local_estadisticas": Entrada(
+            "/api/pedidos-local/estadisticas", "Logística", "Local order totals", _EXPORT, requiere=_PREPARACION
+        ),
+        "logistica_pedidos_local_provincias": Entrada(
+            "/api/pedidos-local/provincias-disponibles",
+            "Logística",
+            "Provinces with local orders (filter)",
+            _EXPORT,
+            requiere=_PREPARACION,
+        ),
+        "logistica_pedidos_local_vendedores": Entrada(
+            "/api/pedidos-local/usuarios-disponibles",
+            "Logística",
+            "ERP sellers with local orders (filter)",
+            _EXPORT,
+            requiere=_PREPARACION,
+        ),
+        "logistica_pedidos_simple_estadisticas": Entrada(
+            "/api/pedidos-simple/estadisticas", "Logística", "Pending order totals", _EXPORT, requiere=_PREPARACION
+        ),
+        "logistica_pedidos_simple_provincias": Entrada(
+            "/api/pedidos-simple/provincias-disponibles",
+            "Logística",
+            "Provinces with pending orders (filter)",
+            _EXPORT,
+            requiere=_PREPARACION,
+        ),
+        "logistica_pedidos_simple_vendedores": Entrada(
+            "/api/pedidos-simple/usuarios-disponibles",
+            "Logística",
+            "ERP sellers with pending orders (filter)",
+            _EXPORT,
+            requiere=_PREPARACION,
+        ),
+        # backend: alertas.ver_free_shipping (free_shipping_alerts.py:212-225). screen: /free-shipping-alerts
+        # (App.jsx:219) and the top bar badge.
+        "alertas_free_shipping": Entrada(
+            "/api/free-shipping-alerts", "Alertas", "Free shipping alerts", ("alertas.ver_free_shipping",)
+        ),
+        "alertas_free_shipping_count": Entrada(
+            "/api/free-shipping-alerts/count",
+            "Alertas",
+            "How many free shipping alerts",
+            ("alertas.ver_free_shipping",),
+        ),
+    }
+)
+
 
 # Tickets (owner L-owner-0312-mcp: allowed, gated by the user's own permissions). The backend scopes visibility
 # itself (_visible_tickets_filter, _check_acceso_ticket, internal comments only with tickets.gestionar); every
@@ -1701,6 +1819,89 @@ LECTURA.update(
             "Counts of Tienda Nube orders by customer data",
             _ADMIN,
         ),
+    }
+)
+
+
+# Slice C. Customer contact data (owner, inventario 7.2: "Sí, igual que en la web"): read exactly when the web shows
+# it, with the screen's gate; the web scopes no Clientes list per seller, so neither does the MCP. The backend asks
+# only a login for /api/clientes and /api/cuentas-corrientes; the MCP takes the screen's gate (App.jsx).
+_CLIENTES = ("clientes.ver",)  # /clientes (App.jsx:190)
+_CTAS_CTES = ("reportes.ver_cuentas_corrientes",)  # /cuentas-corrientes (App.jsx:205)
+# /consultas/ranking (App.jsx:217). The endpoint scopes a ver_mi_ranking user to their own PM rows; the web shows the
+# stock valuation at cost to both, so there is no cost strip (one rule: what the web shows).
+_RANKING = ("consultas.ver_ranking", "consultas.ver_mi_ranking")
+_CAJA = ("administracion.ver_caja",)  # /administracion/caja and /administracion/bancos (App.jsx:237,239)
+_RK = "/api/consultas/ranking"
+_CJ = "/api/administracion-caja"
+_BC = "/api/administracion/bancos"
+LECTURA.update(
+    {
+        "clientes": _resto("/api/clientes", "Clientes", "Customers with contact data, filterable", _CLIENTES),
+        "cliente": _resto("/api/clientes/{cust_id}", "Clientes", "One customer with contact data", _CLIENTES),
+        "clientes_campos": _resto(
+            "/api/clientes/campos-disponibles", "Clientes", "Fields of the customer export", _CLIENTES
+        ),
+        "clientes_provincias": _resto(
+            "/api/clientes/filtros/provincias", "Clientes", "Provinces to filter customers", _CLIENTES
+        ),
+        "clientes_condiciones_fiscales": _resto(
+            "/api/clientes/filtros/condiciones-fiscales", "Clientes", "Tax conditions to filter customers", _CLIENTES
+        ),
+        "clientes_sucursales": _resto(
+            "/api/clientes/filtros/sucursales", "Clientes", "Branches to filter customers", _CLIENTES
+        ),
+        "clientes_vendedores": _resto(
+            "/api/clientes/filtros/vendedores", "Clientes", "Salespeople to filter customers", _CLIENTES
+        ),
+        # backend and screen: the new-customer form behind clientes.crear (ClienteAltaModal).
+        "clientes_alta_opciones": _resto(
+            "/api/clientes/alta/opciones", "Clientes", "Options of the new-customer form", ("clientes.crear",)
+        ),
+        "clientes_alta_buscar": _resto(
+            "/api/clientes/alta/buscar",
+            "Clientes",
+            "Customers with exactly this DNI/CUIT (stored copies, no live call)",
+            ("clientes.crear",),
+        ),
+        "clientes_vendedores_asignables": _resto(
+            "/api/clientes/asignacion/vendedores",
+            "Clientes",
+            "Salespeople a customer can be assigned to",
+            ("clientes.asignar_vendedor",),
+        ),
+        "cuentas_corrientes_sucursales": _resto(
+            "/api/cuentas-corrientes/sucursales", "Cuentas corrientes", "Branches with current accounts", _CTAS_CTES
+        ),
+        "cuentas_corrientes_proveedores": _resto(
+            "/api/cuentas-corrientes/proveedores", "Cuentas corrientes", "Supplier balances", _CTAS_CTES
+        ),
+        "cuentas_corrientes_clientes": _resto(
+            "/api/cuentas-corrientes/clientes", "Cuentas corrientes", "Customer balances", _CTAS_CTES
+        ),
+        "consultas_ranking": _resto(_RK, "Consultas", "Product ranking: sales, stock and its valuation", _RANKING),
+        "consultas_ranking_stock_status": _resto(
+            f"{_RK}/stock-status", "Consultas", "Freshness of the ranking's stock data", _RANKING
+        ),
+        # No screen calls /resumen (A1: the ranking screen's gate).
+        "consultas_ranking_resumen": _resto(
+            f"{_RK}/resumen", "Consultas", "Ranking grouped by brand, category or PM", _RANKING
+        ),
+        "consultas_ranking_kpis": _resto(f"{_RK}/kpis", "Consultas", "Ranking totals (capital, dead stock)", _RANKING),
+        "consultas_ranking_facets": _resto(f"{_RK}/facets", "Consultas", "Ranking filter values", _RANKING),
+        # backend: administracion.ver_caja in each handler; tipo-documentos and documentos have no screen (A1).
+        "caja_cajas": _resto(f"{_CJ}/cajas", "Caja", "Cash boxes", _CAJA),
+        "caja": _resto(f"{_CJ}/cajas/{{caja_id}}", "Caja", "One cash box", _CAJA),
+        "caja_movimientos": _resto(f"{_CJ}/cajas/{{caja_id}}/movimientos", "Caja", "Movements of a cash box", _CAJA),
+        "caja_categorias": _resto(f"{_CJ}/categorias", "Caja", "Cash movement categories", _CAJA),
+        "caja_tipo_documentos": _resto(f"{_CJ}/tipo-documentos", "Caja", "Document types of cash movements", _CAJA),
+        "caja_movimiento_documentos": _resto(
+            f"{_CJ}/movimientos/{{mov_id}}/documentos", "Caja", "Documents attached to a cash movement", _CAJA
+        ),
+        "caja_tags": _resto(f"{_CJ}/tags", "Caja", "Cash movement tags", _CAJA),
+        "bancos": _resto(_BC, "Bancos", "The companies' bank accounts", _CAJA),
+        "banco": _resto(f"{_BC}/{{banco_id}}", "Bancos", "One bank account", _CAJA),
+        "banco_movimientos": _resto(f"{_BC}/{{banco_id}}/movimientos", "Bancos", "Movements of a bank account", _CAJA),
     }
 )
 

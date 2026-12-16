@@ -3,14 +3,18 @@ import hashlib
 import httpx
 import logging
 import time
-from typing import Dict, List
+from typing import Any, Dict, List, Set
 
-from sqlalchemy import text
+from sqlalchemy import and_, text
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.constants import get_system_user_id
 from app.models.producto import ProductoERP, ProductoPricing
+from app.models.tb_brand import TBBrand
+from app.models.tb_category import TBCategory
+from app.models.tb_item import TBItem
+from app.models.tb_subcategory import TBSubCategory
 from app.utils.text import decode_html_entities
 
 logger = logging.getLogger(__name__)
@@ -21,11 +25,16 @@ logger = logging.getLogger(__name__)
 ERP_FETCH_TIMEOUT = 300.0
 
 
+# ERP categories that are not for sale: "Cargar Rubro / Categoria", Servicios, PRODUCCIÓN. The product query skips
+# them, and `sincronizar_visibilidad` flags `oculto_por_categoria` on a product already in `productos_erp` once its GBP
+# category becomes one.
+CATEGORIAS_EXCLUIDAS = (1, 67, 72)
+
 # Query optimizada espejo de la del gbp-parser (scriptItem extendido) ejecutada
 # 100% local sobre las tablas espejo del ERP. Usa LATERAL JOIN en lugar de
 # OUTER APPLY (equivalente PostgreSQL) y devuelve los mismos campos que la
 # query SQL Server original para mantener compatibilidad con el resto del sync.
-PRODUCTOS_LOCAL_SQL = """
+PRODUCTOS_LOCAL_SQL = f"""
 SELECT DISTINCT
     ti.item_id                                              AS "Item_ID",
     tc.cat_desc                                             AS "Categoría",
@@ -110,7 +119,7 @@ LEFT JOIN LATERAL (
 
 WHERE
     (ts.stor_id IS NULL OR ts.stor_id <> 17)
-    AND tc.cat_id NOT IN (1, 67, 72)
+    AND tc.cat_id NOT IN ({", ".join(map(str, CATEGORIAS_EXCLUIDAS))})
     AND (tis.stor_id = 1 OR tis.stor_id IS NULL)
     AND (tbmlip.mlp_listing_type_id = 'gold_special' OR tbmlip.mlp_listing_type_id IS NULL)
 """
@@ -244,6 +253,169 @@ def fetch_stock_local(db: Session) -> Dict[int, int]:
     return stock_dict
 
 
+ABM_FIELDS = ("codigo", "descripcion", "marca", "categoria", "subcategoria_id")
+
+
+def abm_desactualizados(db: Session, emitidos: Set[int]) -> List[Dict[str, Any]]:
+    """ABM fields of the products the ERP query no longer returns, where they differ from `tb_item`.
+
+    `PRODUCTOS_LOCAL_SQL` skips items of the excluded categories (1, 67, 72), not in price list 4, or stored only in
+    depot 17. A GBP ABM that moves a product there (item 3443: code 2611 -> NBD4-16, to PRODUCCIÓN) makes the main
+    loop skip it for good, so its `productos_erp` row kept the old code, description, brand and category. The values
+    here mirror the query's: uppercased decoded description, code without quotes, brand/category names, and the
+    subcategory only when `tb_subcategory` has it. Products with no `tb_item` row are left alone.
+
+    Returns one `{"item_id", "cambios": {field: (stored, erp)}}` per drifted product, ordered by item_id.
+    """
+    filas = (
+        db.query(ProductoERP, TBItem, TBBrand.brand_desc, TBCategory.cat_desc, TBSubCategory.subcat_id)
+        .join(TBItem, TBItem.item_id == ProductoERP.item_id)
+        .outerjoin(TBBrand, and_(TBBrand.comp_id == TBItem.comp_id, TBBrand.brand_id == TBItem.brand_id))
+        .outerjoin(TBCategory, and_(TBCategory.comp_id == TBItem.comp_id, TBCategory.cat_id == TBItem.cat_id))
+        .outerjoin(
+            TBSubCategory,
+            and_(
+                TBSubCategory.comp_id == TBItem.comp_id,
+                TBSubCategory.cat_id == TBItem.cat_id,
+                TBSubCategory.subcat_id == TBItem.subcat_id,
+            ),
+        )
+        .order_by(ProductoERP.item_id, TBItem.comp_id)
+        .all()
+    )
+    resultado: List[Dict[str, Any]] = []
+    vistos: Set[int] = set()
+    for producto, item, marca, categoria, subcat_id in filas:
+        if producto.item_id in emitidos or producto.item_id in vistos:
+            continue
+        vistos.add(producto.item_id)
+        erp = {
+            "codigo": (item.item_code or "").replace('"', ""),
+            "descripcion": decode_html_entities((item.item_desc or "").upper()),
+            "marca": marca,
+            "categoria": categoria,
+            "subcategoria_id": subcat_id,
+        }
+        cambios = {
+            campo: (getattr(producto, campo), valor)
+            for campo, valor in erp.items()
+            if getattr(producto, campo) != valor
+        }
+        if cambios:
+            resultado.append({"item_id": producto.item_id, "cambios": cambios})
+    return resultado
+
+
+def refrescar_abm_fuera_de_query(db: Session, emitidos: Set[int]) -> int:
+    """Write the drift `abm_desactualizados` finds; returns how many products changed. Never touches cost or stock.
+
+    An empty `emitidos` means the mirror query returned nothing (broken mirror), so nothing is refreshed. The caller
+    commits, together with `sincronizar_visibilidad`: both land or neither does.
+    """
+    if not emitidos:
+        return 0
+    desactualizados = abm_desactualizados(db, emitidos)
+    if not desactualizados:
+        return 0
+    productos = {
+        p.item_id: p
+        for p in db.query(ProductoERP).filter(ProductoERP.item_id.in_([d["item_id"] for d in desactualizados]))
+    }
+    for d in desactualizados:
+        for campo, (_, valor) in d["cambios"].items():
+            setattr(productos[d["item_id"]], campo, valor)
+        logger.info("erp_sync: item %s ABM refreshed from tb_item: %s", d["item_id"], sorted(d["cambios"]))
+    return len(desactualizados)
+
+
+def visibilidad_pendiente(db: Session) -> Dict[str, List[int]]:
+    """Read only: products to hide (GBP category now excluded) and to show again (category for sale again).
+
+    The owner's rule (#2738): a product moved to PRODUCCIÓN is not for sale, like the ones the query never brings.
+    Only `oculto_por_categoria` follows the category; `activo` is never read or written here, so a manually inactive
+    row, or a product that left the query for another reason (depot 17, not in list 4), stays as it is. Products with
+    no `tb_item` row are left alone.
+    """
+    excluida = TBItem.cat_id.in_(CATEGORIAS_EXCLUIDAS)
+    filas = (
+        db.query(ProductoERP.item_id, ProductoERP.oculto_por_categoria, excluida)
+        .join(TBItem, TBItem.item_id == ProductoERP.item_id)
+        .order_by(ProductoERP.item_id, TBItem.comp_id)
+        .all()
+    )
+    estado: Dict[int, Any] = {}
+    for item_id, oculto, es_excluida in filas:
+        estado.setdefault(item_id, (bool(oculto), bool(es_excluida)))
+    return {
+        "ocultar": [i for i, (oculto, exc) in estado.items() if exc and not oculto],
+        "mostrar": [i for i, (oculto, exc) in estado.items() if not exc and oculto],
+    }
+
+
+def sincronizar_visibilidad(db: Session) -> Dict[str, List[int]]:
+    """Apply `visibilidad_pendiente` to `oculto_por_categoria`; the caller commits. The product's ML / Tienda Nube
+    publications are not touched: `publicaciones_abiertas` lists them for the owner. Returns the item_ids hidden and
+    shown again."""
+    pendiente = visibilidad_pendiente(db)
+    for clave, valor in (("ocultar", True), ("mostrar", False)):
+        if pendiente[clave]:
+            db.query(ProductoERP).filter(ProductoERP.item_id.in_(pendiente[clave])).update(
+                {ProductoERP.oculto_por_categoria: valor}, synchronize_session=False
+            )
+    for item_id in pendiente["ocultar"]:
+        logger.info("erp_sync: item %s hidden: its ERP category is excluded from sale", item_id)
+    for item_id in pendiente["mostrar"]:
+        logger.info("erp_sync: item %s shown again: its ERP category is for sale", item_id)
+    return {"ocultados": pendiente["ocultar"], "reactivados": pendiente["mostrar"]}
+
+
+def sincronizar_fuera_de_query(db: Session, emitidos: Set[int]) -> Dict[str, Any]:
+    """ABM refresh + category flag for the products the query no longer returns, in ONE transaction: committed
+    together, or rolled back together if either step fails (the exception propagates). Nothing runs when `emitidos`
+    is empty (broken mirror)."""
+    if not emitidos:
+        return {"abm": 0, "ocultados": [], "reactivados": []}
+    try:
+        abm = refrescar_abm_fuera_de_query(db, emitidos)
+        visibilidad = sincronizar_visibilidad(db)
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    return {"abm": abm, **visibilidad}
+
+
+def publicaciones_abiertas(db: Session, item_ids: List[int]) -> Dict[int, List[str]]:
+    """Open ML / Tienda Nube publications of `item_ids`, for the owner to decide on: nothing here changes them.
+
+    ML: the product's mapped MLAs (`publicaciones_ml.activo`). Tienda Nube: variants present in the last sync and
+    published. Returns `{item_id: ["ML MLA…", "TN product/variant", …]}` only for items with at least one.
+    """
+    from app.models.publicacion_ml import PublicacionML
+    from app.models.tienda_nube_producto import TiendaNubeProducto
+
+    resultado: Dict[int, List[str]] = {}
+    if not item_ids:
+        return resultado
+    for item_id, mla in (
+        db.query(PublicacionML.item_id, PublicacionML.mla)
+        .filter(PublicacionML.item_id.in_(item_ids), PublicacionML.activo.is_(True))
+        .order_by(PublicacionML.item_id, PublicacionML.mla)
+    ):
+        resultado.setdefault(item_id, []).append(f"ML {mla}")
+    for item_id, product_id, variant_id in (
+        db.query(TiendaNubeProducto.item_id, TiendaNubeProducto.product_id, TiendaNubeProducto.variant_id)
+        .filter(
+            TiendaNubeProducto.item_id.in_(item_ids),
+            TiendaNubeProducto.activo.is_(True),
+            TiendaNubeProducto.published.is_(True),
+        )
+        .order_by(TiendaNubeProducto.item_id, TiendaNubeProducto.product_id, TiendaNubeProducto.variant_id)
+    ):
+        resultado.setdefault(item_id, []).append(f"TN {product_id}/{variant_id}")
+    return resultado
+
+
 async def sincronizar_erp(db: Session) -> Dict:
     """Sincroniza productos del ERP con la base de datos.
 
@@ -265,6 +437,9 @@ async def sincronizar_erp(db: Session) -> Dict:
         "productos_actualizados": 0,
         "productos_sin_cambios": 0,
         "productos_duplicados": 0,
+        "productos_abm_refrescados": 0,
+        "productos_ocultados": 0,
+        "productos_reactivados": 0,
         "precios_sincronizados": 0,
         "errores": [],
     }
@@ -490,6 +665,16 @@ async def sincronizar_erp(db: Session) -> Dict:
             except Exception as e:
                 db.rollback()
                 stats["errores"].append(f"Error en lote {i // batch_size + 1}: {str(e)}")
+
+        # Products the query no longer returns (moved to an excluded category, ...) still follow the GBP ABM, and the
+        # ones whose GBP category is excluded are hidden from sale (shown again if they leave it). One transaction.
+        try:
+            fuera = sincronizar_fuera_de_query(db, set(items_dict))
+            stats["productos_abm_refrescados"] = fuera["abm"]
+            stats["productos_ocultados"] = len(fuera["ocultados"])
+            stats["productos_reactivados"] = len(fuera["reactivados"])
+        except Exception as e:
+            stats["errores"].append(f"Error sincronizando productos fuera de la query: {str(e)}")
 
         print(f"Sincronización completada: {stats}")
 
