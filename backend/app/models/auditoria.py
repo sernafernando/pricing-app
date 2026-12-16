@@ -140,6 +140,12 @@ class TipoAccion(str, enum.Enum):
     MAIL_ENVIADO = "mail_enviado"
     # A customer mail of Mi día closed "Listo" or reopened (mail-imap E6): entidad_id = the mail item id
     MAIL_CIERRE = "mail_cierre"
+    # A correction of one TN variant's link in "Vinculaciones TN" (tn-vinculaciones S5): entidad_id = TN's variant id,
+    # item_id = the item it is linked to after the correction (NULL when unlinked).
+    TN_VINCULO_CONFIRMADO = "tn_vinculo_confirmado"
+    TN_VINCULO_CAMBIADO = "tn_vinculo_cambiado"
+    TN_VINCULO_NO_VINCULAR = "tn_vinculo_no_vincular"
+    TN_VINCULO_DUDA = "tn_vinculo_duda"
 
 
 # Actions about another entity, and which one: they record its id in `entidad_tipo`/`entidad_id`, never in `item_id`
@@ -154,6 +160,7 @@ ENTIDAD_WHATSAPP_INTERNO = "whatsapp_interno"
 ENTIDAD_WHATSAPP_LINEA = "whatsapp_linea"
 ENTIDAD_USUARIO = "usuario"
 ENTIDAD_TN_PRODUCTO = "tn_producto"  # Tienda Nube's own product id, not ours
+ENTIDAD_TN_VINCULO = "tn_vinculo"  # Tienda Nube's own variant id (tn_vinculos_variante)
 ENTIDAD_MAIL_BUZON = "mail_buzon"
 ENTIDAD_MAIL_MENSAJE = "mail_mensaje"
 ENTIDAD_POR_TIPO = {
@@ -189,6 +196,10 @@ ENTIDAD_POR_TIPO = {
     TipoAccion.MAIL_VINCULADO: ENTIDAD_MAIL_MENSAJE,
     TipoAccion.MAIL_ENVIADO: ENTIDAD_MAIL_BUZON,
     TipoAccion.MAIL_CIERRE: ENTIDAD_MAIL_MENSAJE,
+    TipoAccion.TN_VINCULO_CONFIRMADO: ENTIDAD_TN_VINCULO,
+    TipoAccion.TN_VINCULO_CAMBIADO: ENTIDAD_TN_VINCULO,
+    TipoAccion.TN_VINCULO_NO_VINCULAR: ENTIDAD_TN_VINCULO,
+    TipoAccion.TN_VINCULO_DUDA: ENTIDAD_TN_VINCULO,
 }
 TIPOS_DE_OTRA_ENTIDAD = frozenset(ENTIDAD_POR_TIPO)
 # The actions whose `item_id` is a product (or NULL): the only rows a product's history and the product filters read.

@@ -1305,6 +1305,22 @@ LECTURA.update(
             "Filters of the outside-ML profitability",
             ("ventas_fuera.ver_dashboard",),
         ),
+        # "Vinculaciones TN" window (tn-vinculaciones): the per-variant TN links, read-only here.
+        "tn_vinculaciones_resumen": Entrada(
+            "/api/tn-vinculaciones/resumen", "Tienda Nube", "TN link counts per tab", ("tn.vinculaciones.ver",)
+        ),
+        "tn_vinculaciones": Entrada(
+            "/api/tn-vinculaciones", "Tienda Nube", "TN variant links of one tab", ("tn.vinculaciones.ver",)
+        ),
+        "tn_vinculaciones_historial": Entrada(
+            "/api/tn-vinculaciones/{tn_variant_id}/historial",
+            "Tienda Nube",
+            "Correction history of a TN variant link",
+            ("tn.vinculaciones.ver",),
+        ),
+        "tn_vinculaciones_items": Entrada(
+            "/api/tn-vinculaciones/items", "Tienda Nube", "Item search to link a TN variant", ("tn.vinculaciones.ver",)
+        ),
         # Screen /dashboard-tienda-nube (App.jsx:185); backend router ventas_tn.ver_dashboard, costs only with ventas_tn.ver_ganancia (@_sin_costo).
         "ventas_tienda_nube": Entrada(
             "/api/ventas-tienda-nube", "Tienda Nube", "Tienda Nube sales", ("ventas_tn.ver_dashboard",)

@@ -63,16 +63,19 @@ def _sin_duplicados(relaciones: Iterable[RelacionGbp]) -> dict[int, RelacionGbp]
     return elegidas
 
 
-def _espejo(db: Session) -> dict[int, _Espejo]:
-    """Our TN mirror per variant; an active row wins over an inactive duplicate."""
+def espejo_tn(db: Session, variantes: Iterable[int] | None = None) -> dict[int, _Espejo]:
+    """Our TN mirror per variant (all of them, or only `variantes`); an active row wins over an inactive duplicate."""
     espejo: dict[int, _Espejo] = {}
-    filas = db.query(
+    consulta = db.query(
         TiendaNubeProducto.variant_id,
         TiendaNubeProducto.product_id,
         TiendaNubeProducto.activo,
         TiendaNubeProducto.variant_sku,
         TiendaNubeProducto.item_id,
-    ).all()
+    )
+    if variantes is not None:
+        consulta = consulta.filter(TiendaNubeProducto.variant_id.in_(sorted(set(variantes))))
+    filas = consulta.all()
     for variant_id, product_id, activo, sku, item_id in filas:
         if variant_id in espejo and espejo[variant_id].activa:
             continue
@@ -80,7 +83,7 @@ def _espejo(db: Session) -> dict[int, _Espejo]:
     return espejo
 
 
-def _candidatos_ean(db: Session, claves: set[str]) -> dict[str, tuple[int, ...]]:
+def candidatos_ean(db: Session, claves: set[str]) -> dict[str, tuple[int, ...]]:
     """EAN key -> the items whose own EAN (else ERP code) has that key. Same normalization as `normalizar_codigo`."""
     if not claves:
         return {}
@@ -96,6 +99,45 @@ def _candidatos_ean(db: Session, claves: set[str]) -> dict[str, tuple[int, ...]]
     for item_id, valor in filas:
         candidatos[valor].append(item_id)
     return {valor: tuple(sorted(items)) for valor, items in candidatos.items()}
+
+
+def _actual(fila: TnVinculoVariante) -> VinculoActual:
+    return VinculoActual(fila.origen, fila.item_id, fila.estado, fila.motivo_estado)
+
+
+def relacion_guardada(fila: TnVinculoVariante) -> RelacionGbp | None:
+    """GBP's link as the last import stored it on the row, or `None` when GBP does not link the variant."""
+    if fila.gbp_item_id is None:
+        return None
+    return RelacionGbp(
+        tn_product_id=fila.tn_product_id,
+        tn_variant_id=fila.tn_variant_id,
+        gbp_relation_id=fila.gbp_relation_id,
+        item_id=fila.gbp_item_id,
+        last_price=fila.gbp_last_price,
+        last_promo=fila.gbp_last_promo,
+        last_stock=fila.gbp_last_stock,
+        last_update=fila.gbp_last_update,
+        disabled=bool(fila.gbp_disabled),
+    )
+
+
+def recalcular(db: Session, filas: Sequence[TnVinculoVariante]) -> None:
+    """Recompute these rows' state after a correction, from the stored GBP link and the same mirror/EAN inputs as the
+    import. Set-based: two reads whatever the number of rows. The caller sets `origen`/`item_id`/`estado` first."""
+    espejo = espejo_tn(db, [fila.tn_variant_id for fila in filas])
+    candidatos = candidatos_ean(db, {normalizar_codigo(m.sku) for m in espejo.values()} - {None})
+    for fila in filas:
+        mirror = espejo.get(fila.tn_variant_id)
+        estado = calcular_estado(
+            relacion=relacion_guardada(fila),
+            actual=_actual(fila),
+            activa=bool(mirror and mirror.activa),
+            item_sku=mirror.item_id if mirror else None,
+            candidatos_ean=candidatos.get(normalizar_codigo(mirror.sku), ()) if mirror else (),
+        )
+        if estado is not None:
+            fila.estado, fila.motivo_estado = estado.estado, estado.motivo
 
 
 def _guardar_gbp(fila: TnVinculoVariante, relacion: RelacionGbp | None, ahora: datetime) -> None:
@@ -118,10 +160,10 @@ def importar_desde_gbp(db: Session, relaciones: Sequence[RelacionGbp]) -> Resume
     # Locked like the corrections lock their row, so a correction committed while this runs is read (not lost):
     # under READ COMMITTED the lock waits for it and returns the corrected row. GBP was read before this transaction.
     filas = {fila.tn_variant_id: fila for fila in db.query(TnVinculoVariante).with_for_update().all()}
-    espejo = _espejo(db)
+    espejo = espejo_tn(db)
     variantes = set(por_variante) | set(filas) | {v for v, m in espejo.items() if m.activa}
     claves = {normalizar_codigo(espejo[v].sku) for v in variantes if v in espejo} - {None}
-    candidatos = _candidatos_ean(db, claves)
+    candidatos = candidatos_ean(db, claves)
 
     resumen = ResumenImport(relaciones=len(relaciones))
     conteo: Counter[str] = Counter()
@@ -131,7 +173,7 @@ def importar_desde_gbp(db: Session, relaciones: Sequence[RelacionGbp]) -> Resume
         mirror = espejo.get(variant_id)
         estado = calcular_estado(
             relacion=relacion,
-            actual=VinculoActual(fila.origen, fila.item_id, fila.estado) if fila else None,
+            actual=_actual(fila) if fila else None,
             activa=bool(mirror and mirror.activa),
             item_sku=mirror.item_id if mirror else None,
             candidatos_ean=candidatos.get(normalizar_codigo(mirror.sku), ()) if mirror else (),

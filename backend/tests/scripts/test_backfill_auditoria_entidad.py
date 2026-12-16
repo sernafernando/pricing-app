@@ -207,6 +207,7 @@ def test_every_other_entity_action_names_its_entity():
         "whatsapp_linea",
         "usuario",
         "tn_producto",
+        "tn_vinculo",
         "mail_buzon",
         "mail_mensaje",
     }
