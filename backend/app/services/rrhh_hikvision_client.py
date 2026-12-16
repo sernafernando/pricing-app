@@ -32,6 +32,7 @@ from app.core.config import settings
 from app.core.logging import get_logger
 from app.models.rrhh_empleado import RRHHEmpleado
 from app.models.rrhh_fichada import RRHHFichada
+from app.services.rrhh_jornada import SALIDA, hora_local, jornadas_por_empleado, ventana_consulta
 
 logger = get_logger(__name__)
 
@@ -512,52 +513,49 @@ class HikvisionClient:
 
     def _classify_entry_exit(self, desde: Optional[datetime] = None, hasta: Optional[datetime] = None) -> None:
         """
-        Reclasifica fichadas Hikvision como entrada/salida por empleado por día.
+        Sets entrada/salida on the Hikvision punches of every work day the sync touched.
 
-        Lógica: el dispositivo no distingue entrada de salida (un solo lector).
-        Cada fichada alterna entre entrada y salida cronológicamente:
-        - 1ª fichada del día → entrada (llegó)
-        - 2ª fichada del día → salida  (salió a almorzar / ART / etc.)
-        - 3ª fichada del día → entrada (volvió)
-        - 4ª fichada del día → salida  (se fue)
-        - etc.
+        The device sends no entry/exit (attendanceStatus "undefined"), so the type is inferred with the owner's rule
+        (app.services.rrhh_jornada): the first punch of the work day is the entrada, the last one the salida, the ones
+        in between stay "entrada" and do not count; a 00:00-03:00 punch may close the previous day (night shift).
 
-        Esto preserva los fichajes intermedios (ej: salir al mediodía por ART)
-        y permite calcular horas trabajadas por tramos.
-
-        Solo toca fichadas de origen "hikvision" en el rango de fechas dado.
+        The WHOLE work day is read, with every source (mobile and manual too): the sync reads from one hour before
+        the last stored punch, and alternating only the punches inside that window turned every exit synced in a
+        later run into an "entrada" (incident 2026-12-16).
         """
-        query = self.db.query(RRHHFichada).filter(
-            RRHHFichada.origen == "hikvision",
-        )
+        query = self.db.query(RRHHFichada).filter(RRHHFichada.origen == "hikvision")
         if desde:
             query = query.filter(RRHHFichada.timestamp >= desde)
         if hasta:
             query = query.filter(RRHHFichada.timestamp <= hasta)
-
-        fichadas = query.order_by(RRHHFichada.timestamp.asc()).all()
-
-        if not fichadas:
+        tocadas = query.all()
+        if not tocadas:
             return
 
-        # Agrupar por (empleado_key, fecha) — usamos hikvision_employee_no como key
-        # porque empleado_id puede ser NULL (no mapeado aún).
-        from collections import defaultdict
-
-        groups: dict[tuple[str, str], list[RRHHFichada]] = defaultdict(list)
-        for f in fichadas:
-            key = f.hikvision_employee_no or f"emp-{f.empleado_id}"
-            day = f.timestamp.strftime("%Y-%m-%d") if f.timestamp else "unknown"
-            groups[(key, day)].append(f)
+        fechas = [hora_local(f.timestamp).date() for f in tocadas]
+        inicio, fin = ventana_consulta(min(fechas), max(fechas))
+        empleados = {f.empleado_id for f in tocadas if f.empleado_id}
+        sin_empleado = {f.hikvision_employee_no for f in tocadas if not f.empleado_id and f.hikvision_employee_no}
+        en_ventana = self.db.query(RRHHFichada).filter(RRHHFichada.timestamp >= inicio, RRHHFichada.timestamp < fin)
+        filas = []
+        if empleados:
+            filas += en_ventana.filter(RRHHFichada.empleado_id.in_(empleados)).all()
+        if sin_empleado:
+            filas += en_ventana.filter(
+                RRHHFichada.empleado_id.is_(None), RRHHFichada.hikvision_employee_no.in_(sin_empleado)
+            ).all()
 
         updated = 0
-        for (_key, _day), day_fichadas in groups.items():
-            # Alternar: entrada (0), salida (1), entrada (2), salida (3)...
-            for i, f in enumerate(day_fichadas):
-                new_tipo = "entrada" if i % 2 == 0 else "salida"
-                if f.tipo != new_tipo:
-                    f.tipo = new_tipo
-                    updated += 1
+        por_empleado = jornadas_por_empleado(filas, lambda f: f.empleado_id or f"hik-{f.hikvision_employee_no}")
+        for dias in por_empleado.values():
+            for jornada in dias:
+                for f in jornada.fichadas:
+                    if f.origen != "hikvision":
+                        continue
+                    new_tipo = "salida" if jornada.rol(f) == SALIDA else "entrada"
+                    if f.tipo != new_tipo:
+                        f.tipo = new_tipo
+                        updated += 1
 
         if updated > 0:
             self.db.flush()
