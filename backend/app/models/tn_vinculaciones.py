@@ -7,10 +7,10 @@
 - `TnPushLog`: every push to TN, shadow ("would push") or real (S7).
 
 Separate from `tienda_nube_productos.item_id` and `producto_tn_vinculos`, which this feature never writes (L3, L4).
-`updated_by` / `usuario_id` are `usuarios.id`; the migration adds the foreign key with ON DELETE SET NULL.
+`updated_by` / `usuario_id` are `usuarios.id`; `updated_by` carries the foreign key (ON DELETE SET NULL).
 """
 
-from sqlalchemy import BigInteger, Boolean, Column, DateTime, Index, Integer, Numeric, String, Text, func
+from sqlalchemy import BigInteger, Boolean, Column, DateTime, ForeignKey, Index, Integer, Numeric, String, Text, func
 
 from app.core.database import Base
 
@@ -38,7 +38,7 @@ class TnVinculoVariante(Base):
     gbp_leido_el = Column(DateTime(timezone=True), nullable=True)
     en_piloto = Column(Boolean, nullable=False, server_default="false", default=False)
     motivo = Column(Text, nullable=True)  # human reason of the last correction
-    updated_by = Column(Integer, nullable=True)
+    updated_by = Column(Integer, ForeignKey("usuarios.id", ondelete="SET NULL"), nullable=True)
     updated_at = Column(DateTime(timezone=True), server_default=func.now())
 
 
