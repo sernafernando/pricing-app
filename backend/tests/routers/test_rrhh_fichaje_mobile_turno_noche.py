@@ -48,3 +48,19 @@ def test_the_day_shift_still_gets_salida_after_its_entrada(db, empleado):
     _fichar(db, empleado, "2026-12-16T08:00")
     assert _sugerencia_tipo(db, empleado.id, ahora=_local("2026-12-16T17:00")) == "salida"
     assert _sugerencia_tipo(db, empleado.id, ahora=_local("2026-12-16T07:00")) == "entrada"
+
+
+def test_night_shift_on_consecutive_days_still_suggests_salida_after_midnight(db, empleado):
+    # ML night shift every day: whether yesterday is still open depends on the nights before it, so the context has
+    # to reach back past them (to a day off), not just to yesterday.
+    for texto in (
+        "2026-12-12T15:00",
+        "2026-12-13T01:00",
+        "2026-12-13T15:00",
+        "2026-12-14T01:10",
+        "2026-12-14T15:00",
+        "2026-12-15T01:20",
+        "2026-12-15T15:00",
+    ):
+        _fichar(db, empleado, texto)
+    assert _sugerencia_tipo(db, empleado.id, ahora=_local("2026-12-16T01:30")) == "salida"

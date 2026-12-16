@@ -21,6 +21,9 @@ from app.core.constants import BUSINESS_TIMEZONE
 TZ = ZoneInfo(BUSINESS_TIMEZONE)
 # A punch before this local time may still close the previous day (night shift).
 CORTE_TURNO_NOCHE = time(3, 0)
+# Days read before a range: night shifts chain (a day is open only if its own 00:00-03:00 punch did not close the
+# day before), so the context reaches back a week, past a day off, where the chain starts clean.
+CONTEXTO_DIAS = 7
 
 ENTRADA, SALIDA, INTERMEDIA = "entrada", "salida", "intermedia"
 
@@ -38,9 +41,10 @@ def instante_local(ts: datetime) -> datetime:
 
 
 def ventana_consulta(desde: date, hasta: date) -> tuple[datetime, datetime]:
-    """The instants to read to build the work days from `desde` to `hasta`: the day before (its night shift may own
-    the first hours of `desde`) up to 03:00 after `hasta` (where `hasta`'s night shift may end)."""
-    inicio = datetime.combine(desde - timedelta(days=1), time.min, tzinfo=TZ)
+    """The instants to read to build the work days from `desde` to `hasta`: CONTEXTO_DIAS before (the day before's
+    night shift may own the first hours of `desde`, and whether that day is still open depends on the nights before
+    it) up to 03:00 after `hasta` (where `hasta`'s night shift may end)."""
+    inicio = datetime.combine(desde - timedelta(days=CONTEXTO_DIAS), time.min, tzinfo=TZ)
     fin = datetime.combine(hasta + timedelta(days=1), CORTE_TURNO_NOCHE, tzinfo=TZ)
     return inicio.astimezone(timezone.utc), fin.astimezone(timezone.utc)
 

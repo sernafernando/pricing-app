@@ -87,5 +87,7 @@ def test_days_are_local_not_utc():
 
 def test_the_query_window_reaches_the_neighbour_days():
     inicio, fin = ventana_consulta(date(2026, 12, 14), date(2026, 12, 15))
-    assert inicio == datetime(2026, 12, 13, 0, 0, tzinfo=TZ)  # a 00-03 punch on the 14th may close the 13th
+    # A 00-03 punch on the 14th may close the 13th, and whether the 13th is still open depends on the nights before it:
+    # a week back reaches a day off, where the chain of night shifts starts clean.
+    assert inicio == datetime(2026, 12, 7, 0, 0, tzinfo=TZ)
     assert fin == datetime(2026, 12, 16, 3, 0, tzinfo=TZ)  # the 15th's night shift closes before 03:00 on the 16th

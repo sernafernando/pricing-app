@@ -58,11 +58,11 @@ def _guardar(db, local: str, tipo: str, origen: str = "hikvision") -> RRHHFichad
     return f
 
 
-def test_desde_is_a_local_day_and_the_previous_day_is_loaded_as_context(db):
+def test_desde_is_a_local_day_and_the_week_before_is_loaded_as_context(db):
     # 14/12 15:00 is an open entrada; 15/12 01:30 closes it (night shift). Only 15/12 on is reviewed: the 14/12 row
     # is context, so its wrong stored type is left alone. A UTC-midnight filter would miss 15:00 and keep 01:30 an
     # entrada.
-    _guardar(db, "2026-12-13 09:00", "entrada")
+    _guardar(db, "2026-12-07 09:00", "entrada")  # 8 days before: outside the context week
     contexto = _guardar(db, "2026-12-14 15:00", "salida")
     salida = _guardar(db, "2026-12-15 01:30", "entrada")
     cargadas = cargar_fichadas(db, date(2026, 12, 15))

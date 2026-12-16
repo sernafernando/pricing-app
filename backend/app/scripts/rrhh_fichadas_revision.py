@@ -14,7 +14,7 @@
    nor this script moves a stored instant) and its day's hours today (UTC day, stored types paired) and after the
    fix, flagging a change those punches cause.
 
---desde is a Buenos Aires day: punches from that day on are reviewed; the day before is read as context only, so
+--desde is a Buenos Aires day: punches from that day on are reviewed; the week before is read as context only, so
 the first day's early punches and the 00:00-03:00 rule group as they do on screen.
 
 Usage: python -m app.scripts.rrhh_fichadas_revision [--desde YYYY-MM-DD] [--aplicar]
@@ -33,7 +33,15 @@ from sqlalchemy.orm import Session
 
 from app.core.database import SessionLocal
 from app.models.rrhh_fichada import RRHHFichada
-from app.services.rrhh_jornada import SALIDA, TZ, dias_locales, hora_local, jornadas, jornadas_por_empleado
+from app.services.rrhh_jornada import (
+    CONTEXTO_DIAS,
+    SALIDA,
+    TZ,
+    dias_locales,
+    hora_local,
+    jornadas,
+    jornadas_por_empleado,
+)
 from app.services.sell_out.queue import lock_timeout
 
 logger = logging.getLogger(__name__)
@@ -49,8 +57,9 @@ def _clave(f: Any) -> Any:
 
 
 def cargar_fichadas(db: Session, desde: date) -> list[RRHHFichada]:
-    """Punches from the local day before `desde` on: that day is context for the first reviewed day."""
-    inicio, _ = dias_locales(desde - timedelta(days=1), desde)
+    """Punches from CONTEXTO_DIAS local days before `desde` on: those days are context for the first reviewed day
+    (the day before, and the night shifts that decide whether it is still open)."""
+    inicio, _ = dias_locales(desde - timedelta(days=CONTEXTO_DIAS), desde)
     return db.query(RRHHFichada).filter(RRHHFichada.timestamp >= inicio).all()
 
 

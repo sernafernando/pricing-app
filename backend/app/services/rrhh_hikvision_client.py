@@ -556,11 +556,14 @@ class HikvisionClient:
             ).all()
 
         updated = 0
+        # The week before is read as context only: its types are left as stored. A new punch never changes the role
+        # of the day before's punches (it only closes an open entrada), so the first touched day is the first one set.
+        primer_dia = min(fechas)
         por_empleado = jornadas_por_empleado(filas, lambda f: f.empleado_id or f"hik-{f.hikvision_employee_no}")
         for dias in por_empleado.values():
             for jornada in dias:
                 for f in jornada.fichadas:
-                    if f.origen != "hikvision":
+                    if f.origen != "hikvision" or hora_local(f.timestamp).date() < primer_dia:
                         continue
                     new_tipo = "salida" if jornada.rol(f) == SALIDA else "entrada"
                     if f.tipo != new_tipo:
