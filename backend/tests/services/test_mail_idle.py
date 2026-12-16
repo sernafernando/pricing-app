@@ -88,6 +88,33 @@ class TestVigia:
         assert v.degradado and dormidas == [5, 10, idle.REINTENTO_DEGRADADO_SEGUNDOS]
         assert not [r for r in caplog.records if "IDLE de nuevo" in r.getMessage()]
 
+    def test_a_rejected_password_never_goes_to_the_quick_pass_and_retries_slowly(self, caplog):
+        """GGA: a wrong password every 20 s would trip the server's brute-force guard and ban the worker's IP for
+        every mailbox; it stays on the 2-minute pass and IDLE retries at the degraded pace."""
+        from imap_tools.errors import MailboxLoginError
+
+        rechazo = MailboxLoginError(("NO", [b"[AUTHENTICATIONFAILED] Authentication failed."]), "OK")
+        v, dormidas, _ = _vigia([rechazo] * 4)
+        with caplog.at_level(logging.WARNING, logger="app.services.mail.idle"):
+            for _ in range(4):
+                v.paso()
+        assert not v.degradado and v.sin_login
+        assert dormidas == [idle.REINTENTO_DEGRADADO_SEGUNDOS] * 4
+        assert len([r for r in caplog.records if "credenciales" in r.getMessage()]) == 1
+
+    def test_giving_the_slot_back_while_it_connects_closes_the_new_connection(self):
+        """GGA: `ceder_por_limite` may land while `abrir` runs; the connection it opens is closed right away."""
+        nueva = Conexion([True])
+        v = None
+
+        def abrir():
+            v.ceder_por_limite()  # the supervisor, meanwhile
+            return nueva
+
+        v = idle.Vigia(7, abrir, lambda b: None, dormir=lambda s: None)
+        v.paso()
+        assert nueva.cerrada and nueva.esperas == [] and v.degradado
+
     def test_stopping_closes_a_wait_in_progress(self):
         con = Conexion([])
         v, _, _ = _vigia([con])
@@ -316,6 +343,15 @@ class TestCicloDeVida:
         h.on_stop(timeout=5)
         assert conexiones[0][2].cerrada.is_set()
         assert not any(hilo.is_alive() for hilo in hilos) and h._vigias == {}
+
+    def test_after_the_stop_a_late_run_starts_no_watcher(self, db):
+        """GGA: `on_stop` and a run still going in the handler's own thread never leave a watcher behind."""
+        _buzon(db)
+        conexiones: list = []
+        h = self._handler(db, conexiones)
+        h.on_stop(timeout=1)
+        h.run(self._ctx())
+        assert h._vigias == {} and conexiones == []
 
     def test_a_changed_login_restarts_the_mailboxs_watcher(self, db):
         b = _buzon(db)

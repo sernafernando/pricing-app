@@ -55,6 +55,8 @@ class MailIdleHandler:
         self._crear_vigia = crear_vigia or _vigia_en_hilo
         # Per mailbox: (watcher, its thread, its stop event, the login it started with).
         self._vigias: dict[int, tuple[object, threading.Thread, threading.Event, tuple]] = {}
+        self._guardia = threading.Lock()  # `run` (its own thread) and `on_stop` (the main one) touch `_vigias`
+        self._parado = False
 
     def _abrir(self, buzon_id: int) -> Callable[[], idle.ConexionIdle]:
         def abrir() -> idle.ConexionIdle:
@@ -80,7 +82,9 @@ class MailIdleHandler:
 
     def on_stop(self, timeout: float = 10.0) -> None:
         """Worker shutdown (verify #2736 a): every watcher stopped, its connection closed, its thread joined."""
-        hilos = [self._detener(buzon_id) for buzon_id in list(self._vigias)]
+        with self._guardia:
+            self._parado = True  # a run still going starts no watcher after this
+            hilos = [self._detener(buzon_id) for buzon_id in list(self._vigias)]
         fin = time.monotonic() + timeout
         for hilo in hilos:
             if hilo.ident is not None:
@@ -102,21 +106,24 @@ class MailIdleHandler:
                 ).filter(MailBuzon.activo.is_(True))
             }
             db.commit()
-        for buzon_id, (_, _, _, login) in list(self._vigias.items()):
-            if activos.get(buzon_id) != login:
-                self._detener(buzon_id)
-        for buzon_id in sync.tomar_limitados():  # a sync login was refused: the IDLE gives its slot back
-            if buzon_id in self._vigias:
-                self._vigias[buzon_id][0].ceder_por_limite()
-        for buzon_id in sorted(activos):
-            actual = self._vigias.get(buzon_id)
-            if actual is not None and actual[1].is_alive():
-                continue  # a watcher whose thread died is started again
-            detener = threading.Event()
-            vigia, hilo = self._crear_vigia(buzon_id, self._abrir(buzon_id), self._al_llegar, detener)
-            self._vigias[buzon_id] = (vigia, hilo, detener, activos[buzon_id])
-            hilo.start()
-        degradados = [b for b, (v, _, _, _) in self._vigias.items() if getattr(v, "degradado", False)]
+        with self._guardia:
+            if self._parado or ctx.stop_requested():
+                return JobResult(success=True, detail={"skipped": "stopping"})
+            for buzon_id, (_, _, _, login) in list(self._vigias.items()):
+                if activos.get(buzon_id) != login:
+                    self._detener(buzon_id)
+            for buzon_id in sync.tomar_limitados():  # a sync login was refused: the IDLE gives its slot back
+                if buzon_id in self._vigias:
+                    self._vigias[buzon_id][0].ceder_por_limite()
+            for buzon_id in sorted(activos):
+                actual = self._vigias.get(buzon_id)
+                if actual is not None and actual[1].is_alive():
+                    continue  # a watcher whose thread died is started again
+                detener = threading.Event()
+                vigia, hilo = self._crear_vigia(buzon_id, self._abrir(buzon_id), self._al_llegar, detener)
+                self._vigias[buzon_id] = (vigia, hilo, detener, activos[buzon_id])
+                hilo.start()
+            degradados = [b for b, (v, _, _, _) in self._vigias.items() if getattr(v, "degradado", False)]
         nuevos = 0
         for buzon_id in degradados:
             if ctx.stop_requested():

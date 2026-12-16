@@ -19,6 +19,7 @@ import ssl
 from typing import Callable, Optional, Protocol
 
 from imap_tools import MailBox
+from imap_tools.errors import MailboxLoginError
 
 from app.services.mail.sync import es_limite
 
@@ -37,6 +38,12 @@ class SinIdle(RuntimeError):
 
     def __init__(self) -> None:
         super().__init__("El servidor de mail no ofrece IDLE")
+
+
+def es_login_rechazado(error: Exception) -> bool:
+    """Wrong password or blocked account: retrying fast would trip the server's brute-force guard."""
+    texto = str(error).lower()
+    return isinstance(error, MailboxLoginError) or "authenticationfailed" in texto or "[auth" in texto
 
 
 class ConexionIdle(Protocol):
@@ -67,6 +74,7 @@ class Vigia:
         self._fallos = 0
         self.degradado = False
         self._forzado = False  # the sync was refused a login: this IDLE gave its connection back
+        self.sin_login = False  # the server rejects the login: no quick pass, IDLE retried slowly
         self._detenido: Callable[[], bool] = lambda: False
 
     def _marcar(self, motivo: str) -> None:
@@ -94,6 +102,17 @@ class Vigia:
         if self._forzado:
             self._forzado = False
             self._degradar("el servidor limita las conexiones")
+            return
+        if es_login_rechazado(error):
+            # Never the 20 s pass: a wrong password that often could ban the worker's IP for every mailbox. The
+            # 2-minute pass keeps trying (and reports it on the mailbox); IDLE retries at the degraded pace.
+            if not self.sin_login:
+                logger.warning(
+                    "mail.idle: buzón %s: el servidor rechaza las credenciales; queda el repaso de 2 min",
+                    self.buzon_id,
+                )
+            self.sin_login = True
+            self._dormir(REINTENTO_DEGRADADO_SEGUNDOS)
             return
         if isinstance(error, SinIdle):
             self._degradar("el servidor no lo ofrece")
@@ -131,6 +150,10 @@ class Vigia:
                 self._conexion = self._abrir()
             except Exception as e:  # noqa: BLE001 - reported by type, never its text (it may hold an address)
                 self._fallo(e)
+                return
+            self.sin_login = False
+            if self._forzado:  # the slot was asked back while this connection opened: give it back now
+                self._fallo(ConnectionAbortedError("slot given back"))
                 return
         try:
             hay_nuevo = self._conexion.esperar(RE_IDLE_SEGUNDOS)
