@@ -36,6 +36,7 @@ from app.workers.handlers.sell_in_bono import bono as _sell_in_bono
 from app.workers.handlers.sell_out_drain import drain as _sell_out_drain
 from app.workers.handlers.tienda_nube_orders import orders as _tienda_nube_orders
 from app.workers.handlers.tienda_nube_sync import sync as _tienda_nube_sync
+from app.workers.handlers.tn_vinculaciones import handler as _tn_vinculaciones
 from app.workers.handlers.tp_cost_fill import fill as _tp_cost_fill
 from app.workers.handlers.ventas_fuera_gbp_vivo import vivo as _ventas_fuera_gbp_vivo
 from app.workers.handlers.web_transferencia_recalc import web_transferencia_recalc as _web_transferencia_recalc
@@ -90,6 +91,7 @@ class JobHandler(Protocol):
 # odoo P2 appends `odoo_sync_usuario` (notify-driven + every 1 min) and `odoo_reconcile` (daily 03:20).
 # L-cumple appends `odoo.cumpleanos` (notify-driven + daily 03:25; birthday events in Odoo as the system operator).
 # cargador-clientes PR3 appends `odoo.clientes` (notify-driven + every 1 min; Odoo partners of new customers, retried).
+# tn-vinculaciones T1 appends `tienda_nube.vinculaciones` (every hour; GBP's TN links into tn_vinculos_variante).
 REGISTRY: List[JobHandler] = [
     _order_metrics_drain,
     _order_metrics_reconcile,
@@ -115,6 +117,7 @@ REGISTRY: List[JobHandler] = [
     _odoo_cumpleanos,
     _mail_sync,
     _odoo_clientes,
+    _tn_vinculaciones,
 ]
 
 # The ML publications store runs in its OWN process (`pricing-worker-ml.service`,

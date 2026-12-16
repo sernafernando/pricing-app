@@ -1,0 +1,160 @@
+"""Import GBP's TN links into `tn_vinculos_variante` (tn-vinculaciones S1, S2).
+
+One row per TN variant GBP links, plus a `sin_vincular` row per active TN variant nobody links. Every row's state is
+recomputed (`estados.calcular_estado`). A manual row keeps its `origen`, `item_id`, `motivo` and `updated_by`; no row
+ever loses `en_piloto`. An imported row GBP no longer links goes back to `sin_vincular`, or away when its variant is
+inactive (unless it is in the pilot).
+
+`relaciones` must be GBP's FULL list: a variant missing from it counts as unlinked. An empty list is refused, so a bad
+GBP answer never wipes the links. Set-based: three reads, whatever the catalog size. Never writes
+`tienda_nube_productos.item_id` nor `producto_tn_vinculos` (L3, L4).
+"""
+
+from __future__ import annotations
+
+from collections import Counter, defaultdict
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+
+from sqlalchemy import func
+from sqlalchemy.orm import Session
+
+from app.models.producto import ProductoERP
+from app.models.producto_propio import ProductoPropio
+from app.models.tienda_nube_producto import TiendaNubeProducto
+from app.models.tn_vinculaciones import TnVinculoVariante
+from app.services.tn_vinculaciones.estados import Estado, VinculoActual, calcular_estado, normalizar_codigo
+from app.services.tn_vinculaciones.gbp import RelacionGbp
+
+
+@dataclass
+class ResumenImport:
+    relaciones: int = 0
+    nuevas: int = 0
+    eliminadas: int = 0
+    por_estado: dict[str, int] = field(default_factory=dict)
+
+    def detalle(self) -> dict:
+        return {
+            "relaciones": self.relaciones,
+            "nuevas": self.nuevas,
+            "eliminadas": self.eliminadas,
+            "por_estado": self.por_estado,
+        }
+
+
+@dataclass(frozen=True)
+class _Espejo:
+    product_id: int
+    activa: bool
+    sku: str | None
+    item_id: int | None
+
+
+def _sin_duplicados(relaciones: Iterable[RelacionGbp]) -> dict[int, RelacionGbp]:
+    """One link per variant: an enabled GBP row wins over a disabled one, then the newest GBP row."""
+    elegidas: dict[int, RelacionGbp] = {}
+    for relacion in relaciones:
+        previa = elegidas.get(relacion.tn_variant_id)
+        clave = (not relacion.disabled, relacion.gbp_relation_id or 0)
+        if previa is None or clave > (not previa.disabled, previa.gbp_relation_id or 0):
+            elegidas[relacion.tn_variant_id] = relacion
+    return elegidas
+
+
+def _espejo(db: Session) -> dict[int, _Espejo]:
+    """Our TN mirror per variant; an active row wins over an inactive duplicate."""
+    espejo: dict[int, _Espejo] = {}
+    filas = db.query(
+        TiendaNubeProducto.variant_id,
+        TiendaNubeProducto.product_id,
+        TiendaNubeProducto.activo,
+        TiendaNubeProducto.variant_sku,
+        TiendaNubeProducto.item_id,
+    ).all()
+    for variant_id, product_id, activo, sku, item_id in filas:
+        if variant_id in espejo and espejo[variant_id].activa:
+            continue
+        espejo[variant_id] = _Espejo(product_id, bool(activo), sku, item_id)
+    return espejo
+
+
+def _candidatos_ean(db: Session, claves: set[str]) -> dict[str, tuple[int, ...]]:
+    """EAN key -> the items whose own EAN (else ERP code) has that key. Same normalization as `normalizar_codigo`."""
+    if not claves:
+        return {}
+    codigo = func.coalesce(func.nullif(func.trim(ProductoPropio.ean), ""), ProductoERP.codigo)
+    clave = func.ltrim(func.upper(func.trim(codigo)), "0")
+    filas = (
+        db.query(ProductoERP.item_id, clave)
+        .outerjoin(ProductoPropio, ProductoPropio.item_id == ProductoERP.item_id)
+        .filter(clave.in_(sorted(claves)))
+        .all()
+    )
+    candidatos: dict[str, list[int]] = defaultdict(list)
+    for item_id, valor in filas:
+        candidatos[valor].append(item_id)
+    return {valor: tuple(sorted(items)) for valor, items in candidatos.items()}
+
+
+def _guardar_gbp(fila: TnVinculoVariante, relacion: RelacionGbp | None, ahora: datetime) -> None:
+    fila.gbp_item_id = relacion.item_id if relacion else None
+    fila.gbp_relation_id = relacion.gbp_relation_id if relacion else None
+    fila.gbp_last_price = relacion.last_price if relacion else None
+    fila.gbp_last_promo = relacion.last_promo if relacion else None
+    fila.gbp_last_stock = relacion.last_stock if relacion else None
+    fila.gbp_last_update = relacion.last_update if relacion else None
+    fila.gbp_disabled = relacion.disabled if relacion else False
+    fila.gbp_leido_el = ahora
+
+
+def importar_desde_gbp(db: Session, relaciones: Sequence[RelacionGbp]) -> ResumenImport:
+    """Upsert every variant's row and recompute its state. The caller commits."""
+    if not relaciones:
+        raise ValueError("GBP no devolvió vínculos de Tienda Nube; no se modificó nada")
+    ahora = datetime.now(UTC)
+    por_variante = _sin_duplicados(relaciones)
+    filas = {fila.tn_variant_id: fila for fila in db.query(TnVinculoVariante).all()}
+    espejo = _espejo(db)
+    variantes = set(por_variante) | set(filas) | {v for v, m in espejo.items() if m.activa}
+    claves = {normalizar_codigo(espejo[v].sku) for v in variantes if v in espejo} - {None}
+    candidatos = _candidatos_ean(db, claves)
+
+    resumen = ResumenImport(relaciones=len(relaciones))
+    conteo: Counter[str] = Counter()
+    for variant_id in sorted(variantes):
+        relacion = por_variante.get(variant_id)
+        fila = filas.get(variant_id)
+        mirror = espejo.get(variant_id)
+        estado = calcular_estado(
+            relacion=relacion,
+            actual=VinculoActual(fila.origen, fila.item_id, fila.estado) if fila else None,
+            activa=bool(mirror and mirror.activa),
+            item_sku=mirror.item_id if mirror else None,
+            candidatos_ean=candidatos.get(normalizar_codigo(mirror.sku), ()) if mirror else (),
+        )
+        if estado is None:
+            if fila is None:
+                continue
+            if not fila.en_piloto:
+                db.delete(fila)
+                resumen.eliminadas += 1
+                continue
+            estado = Estado("sin_vincular", None)
+        if fila is None:
+            fila = TnVinculoVariante(tn_variant_id=variant_id, origen="gbp", en_piloto=False)
+            db.add(fila)
+            resumen.nuevas += 1
+        if fila.origen != "manual":
+            fila.item_id = relacion.item_id if relacion else None
+        if relacion is not None:
+            fila.tn_product_id = relacion.tn_product_id
+        elif mirror is not None:
+            fila.tn_product_id = mirror.product_id
+        _guardar_gbp(fila, relacion, ahora)
+        fila.estado, fila.motivo_estado = estado.estado, estado.motivo
+        conteo[estado.estado] += 1
+    db.flush()
+    resumen.por_estado = dict(conteo)
+    return resumen
