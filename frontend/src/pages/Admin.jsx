@@ -12,6 +12,7 @@ import PanelEmpresas from '../components/PanelEmpresas';
 import PanelPermisos from '../components/PanelPermisos';
 import PanelRoles from '../components/PanelRoles';
 import PanelMailBuzones from '../components/PanelMailBuzones';
+import PanelGbpWsVendedores from '../components/PanelGbpWsVendedores';
 import PanelSubcategorias from '../components/PanelSubcategorias';
 import PanelTiendasOficiales from '../components/PanelTiendasOficiales';
 import PanelMarcasVisibles from '../components/PanelMarcasVisibles';
@@ -31,6 +32,7 @@ registrarPagina({
     { tabKey: 'permisos', label: 'Usuarios' },
     { tabKey: 'roles', label: 'Roles' },
     { tabKey: 'mail', label: 'Mail' }, // shown only with mail.administrar
+    { tabKey: 'gbp-ws', label: 'Usuarios GBP' }, // shown only with gbp.ws_vendedores
   ],
 });
 
@@ -39,6 +41,7 @@ export default function Admin() {
   // The bulk cleanup endpoints require admin.limpieza_masiva, not just panel access.
   const puedeLimpiezaMasiva = tienePermiso('admin.limpieza_masiva');
   const puedeMail = tienePermiso('mail.administrar');
+  const puedeGbpWs = tienePermiso('gbp.ws_vendedores');
   const { toast, showToast, hideToast } = useToast(4000);
   const [tabActiva, setTabActiva] = useState('general');
   const [sincronizando, setSincronizando] = useState(false);
@@ -260,6 +263,14 @@ export default function Admin() {
             Mail
           </button>
         )}
+        {puedeGbpWs && (
+          <button
+            className={`${styles.tab} ${tabActiva === 'gbp-ws' ? styles.tabActive : ''}`}
+            onClick={() => setTabActiva('gbp-ws')}
+          >
+            Usuarios GBP
+          </button>
+        )}
       </div>
 
       {tabActiva === 'general' && (
@@ -424,6 +435,8 @@ export default function Admin() {
       )}
 
       {tabActiva === 'mail' && puedeMail && <PanelMailBuzones />}
+
+      {tabActiva === 'gbp-ws' && puedeGbpWs && <PanelGbpWsVendedores />}
 
       {/* Modal de confirmación de limpieza */}
       {mostrarModalLimpieza && (

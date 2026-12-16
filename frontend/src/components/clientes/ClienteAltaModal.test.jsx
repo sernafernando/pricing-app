@@ -2,6 +2,9 @@
  * cargador-clientes S2, S3, S9a, S10: the shared "Nuevo cliente" modal. The document comes first and an existing
  * customer is shown instead of creating a duplicate; name is required; DNI defaults to Consumidor Final; shipping
  * requires calle, localidad, CP and provincia; the POST body is the S10 contract. Fictional demo data.
+ *
+ * The seller (gbp-ws-vendedores S1): a creator with a seller of their own and without clientes.asignar_vendedor sees
+ * theirs read-only; anyone else picks one of the sellers with a GBP web-service user, by default their own.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, within } from '@testing-library/react';
@@ -25,6 +28,12 @@ const OPCIONES = {
   ],
   condicion_fiscal_dni: 2,
   habilitada: true,
+  vendedores: [
+    { sm_id: 10, nombre: 'Ana Otra' },
+    { sm_id: 7, nombre: 'Vendedora Prueba' },
+  ],
+  vendedor: { sm_id: 7, nombre: 'Vendedora Prueba' },
+  vendedor_editable: false,
 };
 
 let opciones;
@@ -164,6 +173,7 @@ describe('ClienteAltaModal', () => {
       provincia_id: null,
       telefono: '11 5555-0000',
       email: null,
+      sm_id: 7,
     });
   });
 
@@ -193,6 +203,7 @@ describe('ClienteAltaModal', () => {
       provincia_id: 5,
       telefono: null,
       email: 'ana@example.com',
+      sm_id: 7,
     });
   });
 
@@ -284,5 +295,79 @@ describe('ClienteAltaModal', () => {
 
     expect(await screen.findByLabelText('Nombre')).toHaveValue('Ana');
     expect(screen.getByLabelText('Teléfono')).toHaveValue('+54 9 11 5555-0000');
+  });
+});
+
+describe('ClienteAltaModal seller (gbp-ws-vendedores)', () => {
+  const alFormulario = async (user) => {
+    renderModal();
+    await buscar(user);
+    await user.type(await screen.findByLabelText('Nombre'), 'Ana Prueba');
+  };
+
+  it('shows a forced own seller read-only and sends it', async () => {
+    const user = userEvent.setup();
+    await alFormulario(user);
+
+    const vendedor = screen.getByLabelText('Vendedor');
+    expect(vendedor).toHaveValue('Vendedora Prueba');
+    expect(vendedor).toHaveAttribute('readonly');
+    await user.click(screen.getByRole('button', { name: 'Crear cliente' }));
+
+    expect(api.post).toHaveBeenCalledWith('/clientes/alta', expect.objectContaining({ sm_id: 7 }));
+  });
+
+  it('lets a creator who may assign pick any seller, defaulting to their own', async () => {
+    opciones = { ...OPCIONES, vendedor_editable: true };
+    const user = userEvent.setup();
+    await alFormulario(user);
+
+    const vendedor = screen.getByLabelText('Vendedor');
+    expect(vendedor).toHaveValue('7');
+    expect(within(vendedor).getAllByRole('option').map((o) => o.textContent)).toEqual([
+      'Seleccionar...',
+      'Ana Otra',
+      'Vendedora Prueba',
+    ]);
+    await user.selectOptions(vendedor, '10');
+    await user.click(screen.getByRole('button', { name: 'Crear cliente' }));
+
+    expect(api.post).toHaveBeenCalledWith('/clientes/alta', expect.objectContaining({ sm_id: 10 }));
+  });
+
+  it('requires a seller when the creator has none', async () => {
+    opciones = { ...OPCIONES, vendedor: null, vendedor_editable: true };
+    const user = userEvent.setup();
+    await alFormulario(user);
+
+    expect(screen.getByLabelText('Vendedor')).toHaveValue('');
+    await user.click(screen.getByRole('button', { name: 'Crear cliente' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Elegí el vendedor');
+    expect(api.post).not.toHaveBeenCalled();
+  });
+
+  it('warns and blocks when a forced own seller has no GBP user', async () => {
+    opciones = { ...OPCIONES, vendedor: { sm_id: 9, nombre: 'Vendedor Sin Usuario' } };
+    const user = userEvent.setup();
+    await alFormulario(user);
+
+    expect(screen.getByText(/Tu vendedor no tiene usuario de GBP cargado/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Crear cliente' })).toBeDisabled();
+  });
+
+  it('shows the 409 vendedor_sin_credencial message', async () => {
+    api.post.mockRejectedValue(
+      errorHttp(409, {
+        codigo: 'vendedor_sin_credencial',
+        detail: 'El vendedor elegido no tiene usuario de GBP cargado: un administrador lo tiene que cargar en Admin → Usuarios GBP. No se creó nada.',
+      }),
+    );
+    const user = userEvent.setup();
+    await alFormulario(user);
+    await user.click(screen.getByRole('button', { name: 'Crear cliente' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('El vendedor elegido no tiene usuario de GBP cargado');
+    expect(screen.getByLabelText('Nombre')).toBeInTheDocument();
   });
 });
