@@ -64,6 +64,7 @@ MAX_LAST_RESULT_KEY_CHARS = 30
 HEARTBEAT_DEATH_EXIT_CODE = 70
 # On stop, how long the loop waits for the own threads to finish their run (below systemd's 90 s stop timeout).
 OWN_THREAD_JOIN_SECONDS = 60.0
+STOP_HOOK_SECONDS = 10.0  # each handler's `on_stop` joins what it started within this
 
 
 class WorkerRuntime:
@@ -351,6 +352,18 @@ class WorkerRuntime:
                 logger.exception("own thread of %s: run bookkeeping failed", handler.name)
             self._stop_event.wait(pause)
 
+    def stop_handlers(self) -> None:
+        """Shutdown: each handler's optional `on_stop(timeout)` (threads or connections of its own, e.g. the mail
+        IDLE watchers). One failing never keeps the others from stopping."""
+        for handler in self.registry:
+            on_stop = getattr(handler, "on_stop", None)
+            if on_stop is None:
+                continue
+            try:
+                on_stop(timeout=STOP_HOOK_SECONDS)
+            except Exception:  # noqa: BLE001 -- best-effort at shutdown
+                logger.exception("stop hook of %s failed", handler.name)
+
     def join_own_threads(self, timeout: Optional[float] = None) -> None:
         for thread in self._own_threads:
             thread.join(timeout)
@@ -449,6 +462,7 @@ class WorkerRuntime:
                     pass
             # A stopping handler sees `ctx.stop_requested()` and ends its run between units of work.
             self._stop_event.set()
+            self.stop_handlers()
             self.join_own_threads(timeout=OWN_THREAD_JOIN_SECONDS)
             if self.heartbeat is not None:
                 self.heartbeat.stop()

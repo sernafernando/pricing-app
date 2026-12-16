@@ -219,6 +219,9 @@ def _sincronizar(db, carpetas):
         def carpeta_enviados(self):
             return "INBOX.Sent"
 
+        def listar(self):
+            return [(n, ".", []) for n in carpetas]
+
         def vistos(self, carpeta, uids):
             return {}
 

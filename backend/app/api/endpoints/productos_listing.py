@@ -22,7 +22,7 @@ from app.services.envio_real_service import resolver_costos_envio_batch
 from app.services.productos_sell_in_out import MarkupCompanions, parse_contextos_query, resolver_sell_in_out_batch
 from app.services.costo_si import columna as costo_si_columna, lote as costo_si_lote
 from app.services.tienda_web_transf import markup_web_vivo_sql, unir_costos_si
-from app.services.producto_banlist_filtro import excluir_baneados
+from app.services.producto_banlist_filtro import en_venta, excluir_baneados
 from app.services.tienda_nube_filtro import aplicar_filtro_tienda_nube
 from app.services.tienda_filtros import FiltrosTienda, aplicar_filtros_tienda, filtrar_markup_web_vivo
 from app.services.ingresos_stock import condicion_ingreso
@@ -1652,8 +1652,12 @@ def listar_productos_con_precios_listas(
 
     ver_costos = PermisosService(db).tiene_permiso(current_user, VER_COSTOS)
 
-    # Query base
-    query = db.query(ProductoERP).outerjoin(ProductoPricing, ProductoERP.item_id == ProductoPricing.item_id)
+    # Query base: only products for sale (a product moved to PRODUCCIÓN is hidden, #2738)
+    query = (
+        db.query(ProductoERP)
+        .outerjoin(ProductoPricing, ProductoERP.item_id == ProductoPricing.item_id)
+        .filter(en_venta())
+    )
 
     # Filtros
     if search:

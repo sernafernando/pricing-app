@@ -4,6 +4,7 @@ import { ChevronLeft, ChevronRight, FileText, Inbox, Mail, Mails, Paperclip, Pen
 import api from '../services/api';
 import Redactar from '../components/mail/Redactar';
 import AccionesMasivas from '../components/mail/AccionesMasivas';
+import ArbolCarpetas from '../components/mail/ArbolCarpetas';
 import MailLector from '../components/mail/MailLector';
 import CuentaTag from '../components/mail/CuentaTag';
 import { usePermisos } from '../contexts/PermisosContext';
@@ -33,6 +34,7 @@ const parametros = (filtros) => {
   const params = {};
   if (filtros.buzon_id) params.buzon_id = Number(filtros.buzon_id);
   if (filtros.carpeta) params.carpeta = filtros.carpeta;
+  if (filtros.carpeta_servidor) params.carpeta_servidor = filtros.carpeta_servidor;
   if (filtros.q.trim()) params.q = filtros.q.trim();
   if (filtros.vinculo) params.vinculo = filtros.vinculo;
   if (filtros.no_leidos) params.no_leidos = true;
@@ -56,7 +58,7 @@ export default function MailBandeja() {
   // `?filtro=no_leidos` (Inicio → Mis pendientes): open on the unread received mail; read once, like `?mensaje=`.
   const [filtros, setFiltros] = useState(() => {
     const sinLeer = searchParams.get('filtro') === 'no_leidos';
-    return { buzon_id: '', carpeta: sinLeer ? 'recibidos' : '', q: '', vinculo: '', no_leidos: sinLeer };
+    return { buzon_id: '', carpeta: sinLeer ? 'recibidos' : '', carpeta_servidor: '', q: '', vinculo: '', no_leidos: sinLeer };
   });
   const pedido = searchParams.get('mensaje');
   const [pagina, setPagina] = useState({ total: 0, mensajes: [] });
@@ -74,6 +76,15 @@ export default function MailBandeja() {
       .then(({ data }) => setBuzones(data || []))
       .catch(() => setError('No se pudieron cargar tus buzones'));
   }, []);
+
+  // Every folder of my mailboxes with its unread count (mail-todas-las-carpetas S2); reloads with the list.
+  const [carpetasServidor, setCarpetasServidor] = useState([]);
+  useEffect(() => {
+    api
+      .get('/mail/carpetas')
+      .then(({ data }) => setCarpetasServidor(data || []))
+      .catch(() => setCarpetasServidor([])); // the fixed views keep working without the tree
+  }, [version]);
 
   useEffect(() => {
     const ordenados = { ...parametros(filtros), offset, limit: LIMITE };
@@ -219,7 +230,7 @@ export default function MailBandeja() {
           aria-label="Buzón"
           className={styles.buzonSelect}
           value={filtros.buzon_id}
-          onChange={(e) => filtrar({ buzon_id: e.target.value })}
+          onChange={(e) => filtrar({ buzon_id: e.target.value, carpeta_servidor: '' })}
         >
           <option value="">Todos mis buzones</option>
           {buzones.map((b) => (
@@ -258,7 +269,13 @@ export default function MailBandeja() {
       <div className={styles.columnas}>
         <nav className={styles.carpetas} aria-label="Carpetas">
           {CARPETAS.map((c) =>
-            carpeta(c.key, c.label, c.Icono, !borradores && filtros.carpeta === c.key, () => filtrar({ carpeta: c.key })),
+            carpeta(
+              c.key,
+              c.label,
+              c.Icono,
+              !borradores && !filtros.carpeta_servidor && filtros.carpeta === c.key,
+              () => filtrar({ carpeta: c.key, carpeta_servidor: '' }),
+            ),
           )}
           <div className={styles.separador} />
           {carpeta('no_leidos', 'Sin leer', Mail, Boolean(filtros.no_leidos), () => filtrar({ no_leidos: !filtros.no_leidos }))}
@@ -266,6 +283,19 @@ export default function MailBandeja() {
             filtrar({ vinculo: filtros.vinculo ? '' : 'sin_vincular' }),
           )}
           {carpeta('borradores', 'Borradores', FileText, Boolean(borradores), verBorradores)}
+          {carpetasServidor.length > 0 && (
+            <>
+              <div className={styles.separador} />
+              <ArbolCarpetas
+                carpetas={carpetasServidor}
+                buzones={buzones}
+                activa={!borradores && filtros.carpeta_servidor ? { buzon_id: Number(filtros.buzon_id), nombre: filtros.carpeta_servidor } : null}
+                onElegir={(c) =>
+                  filtrar({ buzon_id: String(c.buzon_id), carpeta: '', carpeta_servidor: c.nombre, no_leidos: false, vinculo: '' })
+                }
+              />
+            </>
+          )}
         </nav>
 
         {borradores ? (

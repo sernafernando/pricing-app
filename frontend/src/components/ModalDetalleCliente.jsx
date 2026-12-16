@@ -87,6 +87,8 @@ export default function ModalDetalleCliente({ cliente, onClose, onActualizar }) 
   // with `whatsapp.ver`, and no link when he has none or it cannot be asked.
   const { tienePermiso } = usePermisos();
   const verChats = tienePermiso('whatsapp.ver');
+  // The PATCH asks clientes.editar on the backend.
+  const puedeEditar = tienePermiso('clientes.editar');
   const custId = cliente?.cust_id;
   const [chat, setChat] = useState(null); // `{ custId, chatId }`: an answer for another customer is not his
   const chatId = verChats && chat?.custId === custId ? chat.chatId : null;
@@ -161,7 +163,7 @@ export default function ModalDetalleCliente({ cliente, onClose, onActualizar }) 
           <div className={styles.section}>
             <div className={styles.sectionHeader}>
               <h3><ClipboardList size={16} /> Datos Principales</h3>
-              {!editando ? (
+              {!puedeEditar ? null : !editando ? (
                 <button
                   className={styles.btnEdit}
                   onClick={() => setEditando(true)}

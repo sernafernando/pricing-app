@@ -102,6 +102,7 @@ from app.routers import (
     crm_oportunidades,
     crm_actividad,
     mail_buzones,
+    gbp_ws_vendedores,
     mail_bandeja,
     mail_acciones,
     mail_envio,
@@ -475,6 +476,7 @@ app.include_router(cliente_contacto.router, prefix="/api")
 app.include_router(crm_oportunidades.router, prefix="/api")
 app.include_router(crm_actividad.router, prefix="/api")
 app.include_router(mail_buzones.router, prefix="/api")
+app.include_router(gbp_ws_vendedores.router, prefix="/api")
 app.include_router(mail_bandeja.router, prefix="/api")
 app.include_router(mail_envio.router, prefix="/api")
 app.include_router(mail_acciones.router, prefix="/api")

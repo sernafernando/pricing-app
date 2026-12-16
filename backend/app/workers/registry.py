@@ -17,6 +17,8 @@ from typing import List, Optional, Protocol, Tuple
 from app.workers.context import JobResult, WorkerContext
 from app.workers.handlers.anura_llamadas import sync as _anura_llamadas
 from app.workers.handlers.combos_sync import sync as _combos_sync
+from app.workers.handlers.mail_idle import idle_handler as _mail_idle
+from app.workers.handlers.etiquetas_pdf import etiquetas_pdf_comerciales as _etiquetas_pdf_comerciales
 from app.workers.handlers.mail_sync import sync as _mail_sync
 from app.workers.handlers.compras_factura_cargada import (
     factura_cargada_alerts as _compras_factura_cargada_alerts,
@@ -93,6 +95,7 @@ class JobHandler(Protocol):
 # odoo P2 appends `odoo_sync_usuario` (notify-driven + every 1 min) and `odoo_reconcile` (daily 03:20).
 # L-cumple appends `odoo.cumpleanos` (notify-driven + daily 03:25; birthday events in Odoo as the system operator).
 # cargador-clientes PR3 appends `odoo.clientes` (notify-driven + every 1 min; Odoo partners of new customers, retried).
+# etiquetas-flex-comercial-pdf appends `etiquetas.pdf_comerciales` (every 1 min; ML PDF of comercial Flex labels).
 # tn-vinculaciones T1 appends `tienda_nube.vinculaciones` (every hour; GBP's TN links into tn_vinculos_variante).
 # tn-vinculaciones T3 appends `tienda_nube.vinculaciones_push` (every 1 min since the push outbox: drains
 # tn_push_pendiente; pilot price/stock: shadow log, pushes only with TN_PUSH_PILOTO_HABILITADO) and
@@ -122,6 +125,8 @@ REGISTRY: List[JobHandler] = [
     _odoo_cumpleanos,
     _mail_sync,
     _odoo_clientes,
+    _mail_idle,
+    _etiquetas_pdf_comerciales,
     _tn_vinculaciones,
     _tn_vinculaciones_push,
     _tn_vinculaciones_revision,

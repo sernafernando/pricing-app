@@ -11,7 +11,7 @@ from app.api.endpoints.productos_shared import VER_COSTOS, aplicar_busqueda_prod
 from app.services.ingresos_stock import condicion_ingreso
 from app.services.precio_tn import redondear_a_10
 from app.services.costo_si import lote as costo_si_lote
-from app.services.producto_banlist_filtro import excluir_baneados
+from app.services.producto_banlist_filtro import en_venta, excluir_baneados
 from app.services.tienda_filtros import VISTA_TIENDA, FiltrosTienda, filtrar_como_tienda
 from app.services.tienda_nube_filtro import aplicar_filtro_tienda_nube
 from fastapi.responses import Response
@@ -336,6 +336,7 @@ def exportar_rebate(
         db.query(ProductoERP, ProductoPricing)
         .join(ProductoPricing, ProductoERP.item_id == ProductoPricing.item_id)
         .filter(ProductoPricing.participa_rebate == True, ProductoPricing.out_of_cards != True)
+        .filter(en_venta())  # a product moved to PRODUCCIÓN is hidden from sale (#2738)
     )
     query = join_color_layer(query, layer_activo)
     query = solo_item_ids(query, request.item_ids)
@@ -2337,9 +2338,11 @@ def exportar_lista_gremio(
 
         layer_activo = resolver_layer_activo(equipo_id, current_user, db)
 
-        # Query base
-        query = db.query(ProductoERP, ProductoPricing).outerjoin(
-            ProductoPricing, ProductoERP.item_id == ProductoPricing.item_id
+        # Query base: only products for sale (a product moved to PRODUCCIÓN is hidden, #2738)
+        query = (
+            db.query(ProductoERP, ProductoPricing)
+            .outerjoin(ProductoPricing, ProductoERP.item_id == ProductoPricing.item_id)
+            .filter(en_venta())
         )
         query = join_color_layer(query, layer_activo)
 
@@ -2543,9 +2546,11 @@ def exportar_lista_sugerido(
 
         layer_activo = resolver_layer_activo(equipo_id, current_user, db)
 
-        # Query base
-        query = db.query(ProductoERP, ProductoPricing).outerjoin(
-            ProductoPricing, ProductoERP.item_id == ProductoPricing.item_id
+        # Query base: only products for sale (a product moved to PRODUCCIÓN is hidden, #2738)
+        query = (
+            db.query(ProductoERP, ProductoPricing)
+            .outerjoin(ProductoPricing, ProductoERP.item_id == ProductoPricing.item_id)
+            .filter(en_venta())
         )
         query = join_color_layer(query, layer_activo)
 
@@ -2746,6 +2751,7 @@ def exportar_lista_web_transferencia(
             db.query(ProductoERP, ProductoPricing)
             .join(ProductoPricing, ProductoERP.item_id == ProductoPricing.item_id)
             .filter(
+                en_venta(),
                 ProductoPricing.participa_web_transferencia == True,
                 ProductoPricing.precio_web_transferencia.isnot(None),
             )

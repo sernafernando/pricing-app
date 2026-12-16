@@ -11,6 +11,10 @@ The call has three outcomes, and the caller must treat them differently so a cus
   customer, so this is never retried here. The caller checks GBP (by document) before trying again.
 An expired token is retried once, because GBP did not run the call.
 
+GBP has no seller parameter: the new customer takes the seller of the "cliente base" of the web-service user that
+creates it. So every create logs in as the chosen seller's own WS user (gbp-ws-vendedores), never as the general user
+the reads use. A failed login is a refusal: no create call was sent.
+
 Off unless `GBP_ALTA_CLIENTES_HABILITADA` is on (`GbpEscrituraDeshabilitada`).
 
 The 14 parameters and their order come from the live WSDL (tried live on 2026-07-27), not from the GBP .doc. GBP
@@ -28,6 +32,7 @@ from xml.sax.saxutils import escape as xml_escape
 import httpx
 
 from app.api.endpoints import gbp_parser
+from app.services.gbp.credencial import CredencialGbp
 from app.core.config import settings
 
 logger = logging.getLogger(__name__)
@@ -112,25 +117,39 @@ def _cuerpo(alta: AltaClienteGbp) -> str:
     return f'<Customers_setNEWCustomer xmlns="http://microsoft.com/webservices/">{campos}</Customers_setNEWCustomer>'
 
 
-async def _llamar(cuerpo: str, token: str) -> str:
+async def _login(credencial: CredencialGbp) -> str:
+    """A fresh token of the seller's WS user. Nothing was sent to create yet, so any failure is a refusal."""
     try:
-        return await gbp_parser.call_soap_service(cuerpo, SOAP_ACTION, token, timeout=TIMEOUT_SEGUNDOS)
+        return await gbp_parser.authenticate_user(credencial)
+    except (gbp_parser.GbpLoginFallido, httpx.HTTPError) as error:
+        raise GbpAltaRechazada(
+            f"No se pudo entrar a GBP con el usuario de GBP del vendedor ({type(error).__name__}). "
+            "El cliente no se creó."
+        ) from error
+
+
+async def _llamar(cuerpo: str, token: str, credencial: CredencialGbp) -> str:
+    try:
+        return await gbp_parser.call_soap_service(
+            cuerpo, SOAP_ACTION, token, timeout=TIMEOUT_SEGUNDOS, credencial=credencial
+        )
     except httpx.HTTPError as error:
         raise GbpAltaIncierta(f"GBP no respondió al alta del cliente ({type(error).__name__}).") from error
 
 
-async def crear_cliente_gbp(alta: AltaClienteGbp) -> int:
-    """Create the customer in GBP and return its cust_id. See the module docstring for the outcomes."""
+async def crear_cliente_gbp(alta: AltaClienteGbp, credencial: CredencialGbp) -> int:
+    """Create the customer in GBP as the seller's WS user `credencial` and return its cust_id. See the module
+    docstring for the outcomes."""
     if not settings.GBP_ALTA_CLIENTES_HABILITADA:
         raise GbpEscrituraDeshabilitada("El alta de clientes en GBP está apagada.")
     alta.validar()
     cuerpo = _cuerpo(alta)
 
-    token = gbp_parser._token_cache.get("token") or await gbp_parser.authenticate_user()
-    respuesta = await _llamar(cuerpo, token)
+    token = gbp_parser.token_de(credencial) or await _login(credencial)
+    respuesta = await _llamar(cuerpo, token, credencial)
     if "TOKEN Expired" in respuesta:
-        token = await gbp_parser.authenticate_user()
-        respuesta = await _llamar(cuerpo, token)
+        token = await _login(credencial)
+        respuesta = await _llamar(cuerpo, token, credencial)
         if "TOKEN Expired" in respuesta:
             raise GbpAltaRechazada("GBP rechazó el token dos veces; el cliente no se creó.")
 

@@ -117,6 +117,7 @@ from app.models.etiqueta_colecta import EtiquetaColecta
 from app.models.preparacion_etiquetas_config import PreparacionEtiquetasConfig, PreparacionEtiquetasConfigHistorial
 from app.models.preparacion_impresion_lote import PreparacionImpresionLote
 from app.models.preparacion_impresion import PreparacionImpresion, PreparacionImpresionEnvio
+from app.models.etiqueta_pdf import EtiquetaPdf
 from app.models.weather_history import WeatherHistory
 
 # RRHH — Recursos Humanos
@@ -350,6 +351,9 @@ from app.models.mail_buzon import MailBuzon, MailBuzonAsignacion
 from app.models.mail_mensaje import MailAdjunto, MailMensaje, MailSyncEstado
 from app.models.mail_envio import MailBorrador, MailEnvio
 from app.models.mail_borrado import MailBorrado
+
+# Each seller's GBP web-service user (gbp-ws-vendedores); registered for the same reason.
+from app.models.gbp_ws_vendedor import GbpWsVendedor
 
 # Per-variant TN links, baseline and push log (tn-vinculaciones T1); registered for the same reason.
 from app.models.tn_vinculaciones import TnPushLog, TnPushPendiente, TnSyncCampo, TnVinculoVariante
@@ -697,6 +701,7 @@ __all__ = [
     "CrmEtapa",
     "CrmOportunidad",
     "CrmOportunidadHistorial",
+    "GbpWsVendedor",
     "MailBuzon",
     "MailBuzonAsignacion",
     "MailAdjunto",
@@ -722,4 +727,5 @@ __all__ = [
     "PreparacionImpresionLote",
     "PreparacionImpresion",
     "PreparacionImpresionEnvio",
+    "EtiquetaPdf",
 ]

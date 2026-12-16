@@ -41,6 +41,11 @@ SESION = "the web session itself (who is signed in and what the web app may show
 MCP_ADMIN = "administration of the MCP itself (connections, write grants); never through an assistant"
 USUARIOS_ADMIN = "user, role and permission administration; never through an assistant"
 CONFIG_KV = "admins' free key/value settings store: nothing keeps credentials out of it"
+CLIENTES_PII = (
+    "shipment recipients' names, addresses or phones (Clientes data): off until the owner opts in (inventario 7.2)"
+)
+ACTIVIDAD_STAFF = "which staff member did what and when (staff activity audit, not business data)"
+ARCHIVO_ZPL = "label file (ZPL) for the printer, not data"
 EXCLUDED_ROUTES: dict[str, str] = {
     "/api/ventas-ml/exportar-operaciones": "file export (xlsx); the same rows are read through ventas_ml_detalladas",
     "/api/ml-ventas-ops/sales/export": "file export (xlsx); the same rows are read through the curated ventas_ml tool",
@@ -103,6 +108,10 @@ EXCLUDED_ROUTES: dict[str, str] = {
         "Etiquetas ML print log: which staff member printed what and when (staff activity audit, not business data)"
     ),
     "/api/preparacion/etiquetas-ml/impresiones/{impresion_id}": "one entry of the Etiquetas ML print log (staff audit)",
+    "/api/preparacion/etiquetas-ml/pdfs": (
+        "ZIP uploads of the Etiquetas ML print log: which staff member uploaded what and when (staff activity audit)"
+    ),
+    "/api/preparacion/etiquetas-ml/pdfs/{pdf_id}/archivo": "a binary PDF of shipping labels (a file to print, not data)",
     "/api/tienda-nube-reconcile/reporte": (
         "runs a live GBP SOAP export (report 78, up to 60s) on every call (inventario §3.1 rule 3)"
     ),
@@ -191,10 +200,12 @@ EXCLUDED_ROUTES: dict[str, str] = {
     "/api/whatsapp/chats/{chat_id}/organizacion": WHATSAPP_PERSONAL,
     # Company mail (mail-imap E7): reads go through lectura's crm_mail_* entries; these are not for an assistant.
     "/api/mail/buzones": "Mail: the owner's mailbox ABM (servers, users, assignments); never through an assistant",
+    "/api/gbp/ws-vendedores": "GBP: each seller's web-service login (admin only); never through an assistant",
     "/api/mail/mensajes/{mensaje_id}/adjuntos/{indice}": "Mail: an attachment's raw bytes, a file download",
     "/api/mail/vincular/clientes": "Mail: the picker of the manual link, a write the MCP does not do",
     "/api/mail/vincular/proveedores": "Mail: the picker of the manual link, a write the MCP does not do",
     "/api/mail/buzones/{buzon_id}/carpetas": "Mail: the server folders to pick for a bulk move, a write the MCP does not do",
+    "/api/mail/carpetas": "Mail: the inbox's folder tree with unread counts; crm_mail_* entries already read the mail",
     "/api/mail/seleccion": "Mail: the ids to select for a bulk action in the inbox; crm_mail_* entries already read the mail",
     # The rest of the app (owner 2026-12-15, "acceso a todo"): kept off on purpose (session, transport, user admin).
     "/api/auth/me": SESION,
@@ -223,6 +234,28 @@ EXCLUDED_ROUTES: dict[str, str] = {
     "/api/usuarios": USUARIOS_ADMIN,
     "/api/usuarios/vendedores": USUARIOS_ADMIN,
     "/api/usuarios/{usuario_id}/roles-adicionales": USUARIOS_ADMIN,
+    # Logística (slice B): the listings with recipients stay out until the owner opts in to Clientes data.
+    "/api/etiquetas-colecta": CLIENTES_PII,
+    "/api/etiquetas-envio": CLIENTES_PII + "; also shipping cost that only the UI hides (envios_flex.config)",
+    "/api/etiquetas-envio/lookup-pedido": CLIENTES_PII,
+    "/api/pedidos-simple": CLIENTES_PII,
+    "/api/turbo/asignaciones/hoy": CLIENTES_PII,
+    "/api/turbo/envios/pendientes": CLIENTES_PII,
+    "/api/turbo/envios/todos": CLIENTES_PII,
+    "/api/pedidos-local": CLIENTES_PII + "; also a live Tienda Nube call for orders missing locally",
+    "/api/etiquetas-envio/estadisticas": "no screen reads it, and it carries shipping cost only the UI hides (envios_flex.config)",
+    "/api/etiquetas-envio/export": "file export (xlsx) of the Envíos Flex listing",
+    "/api/etiquetas-envio/{shipping_id}/etiqueta": "live MercadoLibre call for the shipment label (ZPL)",
+    "/api/etiquetas-envio/{shipping_id}/etiqueta-manual": ARCHIVO_ZPL,
+    "/api/pedidos-simple/{soh_id}/etiqueta-zpl": ARCHIVO_ZPL,
+    "/api/turbo/envios/{shipping_id}/detalle": "live MercadoLibre call that also writes the shipment status",
+    "/api/etiquetas-envio/operaciones-masivas-logistica": ACTIVIDAD_STAFF,
+    "/api/etiquetas-envio/{shipping_id}/logistica/historial": ACTIVIDAD_STAFF,
+    "/api/etiquetas-envio/pistoleado/stats": ACTIVIDAD_STAFF + " (scans per operator)",
+    # Slice C: files.
+    "/api/cuentas-corrientes/exportar": "file export (xlsx) of the current accounts; the rows are read through "
+    "cuentas_corrientes_clientes and cuentas_corrientes_proveedores",
+    "/api/administracion-caja/archivos/{archivo_id}": "file download (an attached document), not data",
 }
 
 SECRET_ARGUMENTS = frozenset({"confirm_token"})

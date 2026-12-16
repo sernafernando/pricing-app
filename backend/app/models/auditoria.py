@@ -140,6 +140,9 @@ class TipoAccion(str, enum.Enum):
     MAIL_ENVIADO = "mail_enviado"
     # A customer mail of Mi día closed "Listo" or reopened (mail-imap E6): entidad_id = the mail item id
     MAIL_CIERRE = "mail_cierre"
+    # A seller's GBP web-service user (gbp-ws-vendedores): entidad_id = the gbp_ws_vendedores id; never the password
+    GBP_WS_VENDEDOR_CREADO = "gbp_ws_vendedor_creado"
+    GBP_WS_VENDEDOR_EDITADO = "gbp_ws_vendedor_editado"
     # A correction of one TN variant's link in "Vinculaciones TN" (tn-vinculaciones S5): entidad_id = TN's variant id,
     # item_id = the item it is linked to after the correction (NULL when unlinked).
     TN_VINCULO_CONFIRMADO = "tn_vinculo_confirmado"
@@ -168,6 +171,7 @@ ENTIDAD_TN_PRODUCTO = "tn_producto"  # Tienda Nube's own product id, not ours
 ENTIDAD_TN_VINCULO = "tn_vinculo"  # Tienda Nube's own variant id (tn_vinculos_variante)
 ENTIDAD_MAIL_BUZON = "mail_buzon"
 ENTIDAD_MAIL_MENSAJE = "mail_mensaje"
+ENTIDAD_GBP_WS_VENDEDOR = "gbp_ws_vendedor"
 ENTIDAD_POR_TIPO = {
     TipoAccion.CLIENTE_CONTACTO_AGREGADO: ENTIDAD_CLIENTE,
     TipoAccion.CLIENTE_CONTACTO_BORRADO: ENTIDAD_CLIENTE,
@@ -201,6 +205,8 @@ ENTIDAD_POR_TIPO = {
     TipoAccion.MAIL_VINCULADO: ENTIDAD_MAIL_MENSAJE,
     TipoAccion.MAIL_ENVIADO: ENTIDAD_MAIL_BUZON,
     TipoAccion.MAIL_CIERRE: ENTIDAD_MAIL_MENSAJE,
+    TipoAccion.GBP_WS_VENDEDOR_CREADO: ENTIDAD_GBP_WS_VENDEDOR,
+    TipoAccion.GBP_WS_VENDEDOR_EDITADO: ENTIDAD_GBP_WS_VENDEDOR,
     TipoAccion.TN_VINCULO_CONFIRMADO: ENTIDAD_TN_VINCULO,
     TipoAccion.TN_VINCULO_CAMBIADO: ENTIDAD_TN_VINCULO,
     TipoAccion.TN_VINCULO_NO_VINCULAR: ENTIDAD_TN_VINCULO,

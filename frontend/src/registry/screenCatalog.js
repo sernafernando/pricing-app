@@ -255,6 +255,7 @@ export const PERMISOS_ADICIONALES = {
     // Prefixes no access permission uses.
     tienda: ['/tienda'],
     config: ['/admin'], // Admin tabs Comisiones / Constantes Pricing.
+    gbp: ['/admin'], // gbp.ws_vendedores opens the Admin → Usuarios GBP tab.
     envios_flex: ['/pedidos-preparacion'], // TabEnviosFlex, TabCheckeoColecta.
     pedidos: ['/pedidos-preparacion'],
     promos: ['/productos', '/ml-publicaciones'], // promociones panels + PublicationPanel.

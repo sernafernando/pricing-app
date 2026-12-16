@@ -19,7 +19,7 @@ beforeEach(() => {
     if (url === '/mail/buzones/1/carpetas')
       return Promise.resolve({
         data: [
-          { nombre: 'INBOX', papelera: false, destino: false },
+          { nombre: 'INBOX', papelera: false, destino: true },
           { nombre: 'INBOX.Archive', papelera: false, destino: true },
           { nombre: 'INBOX.Trash', papelera: true, destino: false },
         ],
@@ -92,19 +92,22 @@ describe('AccionesMasivas', () => {
     expect(screen.getByRole('button', { name: 'Marcar leído' })).toBeInTheDocument();
   });
 
-  it('moves to a folder of the one mailbox selected', async () => {
-    barra();
+  it('moves to a folder of the one mailbox selected, and the moved mail stays in Pricing', async () => {
+    const onQuitados = vi.fn();
+    barra({ onQuitados });
     fireEvent.click(screen.getByRole('button', { name: 'Mover' }));
     const destino = await screen.findByLabelText('Carpeta de destino');
-    // Only real destinations: not the Trash (Delete goes there) nor the folders Pricing already shows.
+    // Every folder but the Trash (Delete goes there): INBOX too (mail-todas-las-carpetas S3).
     expect(screen.getByRole('option', { name: 'INBOX.Archive' })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'INBOX' })).toBeInTheDocument();
     expect(screen.queryByRole('option', { name: 'INBOX.Trash' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('option', { name: 'INBOX' })).not.toBeInTheDocument();
     fireEvent.change(destino, { target: { value: 'INBOX.Archive' } });
     fireEvent.click(screen.getByRole('button', { name: 'Mover 3 mails' }));
     await waitFor(() =>
       expect(api.post).toHaveBeenCalledWith('/mail/acciones/mover', { ids: [11, 12, 13], carpeta: 'INBOX.Archive' }),
     );
+    await waitFor(() => expect(onHecho).toHaveBeenCalled());
+    expect(onQuitados).not.toHaveBeenCalled(); // it shows in its new folder: the open mail is not closed
   });
 
   it('moving needs one mailbox', () => {

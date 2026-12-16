@@ -6,7 +6,10 @@
                                            explicit reprint does), and every print is logged; when the switch is on,
                                            the printed labels are registered in Envíos Flex / a colecta lote exactly
                                            as an upload would
-- GET  /preparacion/etiquetas-ml/impresiones[/{id}]  the print log: who printed, when, with which filters, what
+- GET  /preparacion/etiquetas-ml/impresiones[/{id}]  the print log: who printed, when, with which filters, what,
+                                           and the state of the stored PDF of its comercial Flex labels
+- GET  /preparacion/etiquetas-ml/pdfs[/{id}/archivo]  the comercial PDFs of the ZIPs uploaded to Envíos Flex, and the
+                                           download of any stored PDF (etiquetas-flex-comercial-pdf)
 - POST /preparacion/etiquetas-ml/mensajeria[/conflictos]  the mensajería of the active preset, assigned to the printed
                                            shipments once their labels are out (etiquetas-presets-mensajeria S6)
 - GET/PUT /config-operaciones/tamanos-bulto  size cutoffs and the switch (Config Operaciones, audited)
@@ -23,6 +26,7 @@ from zoneinfo import ZoneInfo
 
 import anyio
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy.orm import Session
 
@@ -39,6 +43,7 @@ from app.models.ml_publicaciones_preset import MlPublicacionesPreset
 from app.models.preparacion_etiquetas_config import PreparacionEtiquetasConfigHistorial
 from app.models.preparacion_impresion import PreparacionImpresion
 from app.models.preparacion_impresion_lote import PreparacionImpresionLote
+from app.models.etiqueta_pdf import FALLO, LISTO, EtiquetaPdf
 from app.models.usuario import Usuario
 from app.services import ml_webhook_service
 from app.services.etiqueta_enrichment_service import enriquecer_etiquetas_sync
@@ -46,6 +51,7 @@ from app.services.etiquetas.logistica_historial_origen import marcar_origen_logi
 from app.services.permisos_service import verificar_permiso
 from app.services.preparacion_etiquetas import envios as servicio
 from app.services.preparacion_etiquetas import impresiones as log_impresiones
+from app.services.preparacion_etiquetas import pdf_comerciales
 from app.services.preparacion_etiquetas.clasificacion import TAMANOS
 
 router = APIRouter()
@@ -272,6 +278,8 @@ def imprimir_etiquetas_ml(
         raise
     # Only what this print still owns is delivered: a label whose claim it lost is dropped from the ZPL.
     perdidos = log_impresiones.cerrar(db, log, impresion.impresos)
+    # The ML PDF of its comercial Flex labels: only queued here, the worker fetches it (never blocks the print).
+    pdf_comerciales.encolar(db, log.impresos, usuario_id=current_user.id, impresion_id=impresion_id)
     db.commit()
     impresion.quitar(perdidos, servicio.PERDIDA)
     rechazados = [{"shipment_id": sid, "error": YA_IMPRESA} for sid in ya_impresos]
@@ -354,6 +362,16 @@ class UsuarioImpresion(BaseModel):
     nombre: Optional[str] = None
 
 
+class PdfComercial(BaseModel):
+    id: uuid.UUID
+    # pendiente (the worker is fetching or retrying it) | listo | fallo
+    estado: str
+    # The batch's comercial shipments; `faltantes` those ML did not render after every retry.
+    cantidad: int
+    faltantes: List[str] = []
+    error: Optional[str] = None
+
+
 class ImpresionResumen(BaseModel):
     id: uuid.UUID
     usuario: UsuarioImpresion
@@ -366,6 +384,14 @@ class ImpresionResumen(BaseModel):
     # How many labels ML printed, and how many shipments were asked.
     cantidad: int
     pedidos: int
+    # The stored ML PDF of its comercial Flex labels; None when it printed none.
+    pdf: Optional[PdfComercial] = None
+
+
+class PdfSubida(PdfComercial):
+    usuario: Optional[UsuarioImpresion] = None
+    created_at: datetime
+    nombre_archivo: Optional[str] = None
 
 
 class EnvioImpreso(BaseModel):
@@ -392,7 +418,11 @@ def listar_impresiones(
     the date chosen in the modal, and how many labels ML printed out of how many asked. Refused attempts (every
     shipment already printed) are logged too, with `cantidad` 0."""
     _exigir(db, current_user, PERMISO_TAB)
-    return log_impresiones.listar(db, usuario_id, desde, hasta, limit)
+    filas = log_impresiones.listar(db, usuario_id, desde, hasta, limit)
+    pdfs = pdf_comerciales.por_impresion(db, [f["id"] for f in filas])
+    for fila in filas:
+        fila["pdf"] = pdfs.get(fila["id"])
+    return filas
 
 
 @router.get("/preparacion/etiquetas-ml/impresiones/{impresion_id}", response_model=ImpresionDetalle)
@@ -404,7 +434,50 @@ def detalle_impresion(
     detalle = log_impresiones.detalle(db, impresion_id)
     if detalle is None:
         raise HTTPException(status_code=404, detail="Impresión no encontrada")
+    detalle["pdf"] = pdf_comerciales.por_impresion(db, [impresion_id]).get(impresion_id)
     return detalle
+
+
+@router.get("/preparacion/etiquetas-ml/pdfs", response_model=List[PdfSubida])
+def listar_pdfs_subidas(
+    desde: Optional[date] = Query(None, description="Desde este día (Argentina), inclusive"),
+    hasta: Optional[date] = Query(None, description="Hasta este día (Argentina), inclusive"),
+    limit: int = Query(100, ge=1, le=500),
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+) -> List[dict]:
+    """The comercial PDFs of the ZIPs uploaded to Envíos Flex (they are not in the print log), newest first."""
+    _exigir(db, current_user, PERMISO_TAB)
+    return pdf_comerciales.subidas(db, desde, hasta, limit)
+
+
+@router.get("/preparacion/etiquetas-ml/pdfs/{pdf_id}/archivo")
+def descargar_pdf(
+    pdf_id: uuid.UUID, db: Session = Depends(get_db), current_user: Usuario = Depends(get_current_user)
+) -> FileResponse:
+    """The stored PDF of a batch's comercial Flex labels (a reprint's is the one it reuses). 404 when it does not
+    exist, 409 while the worker has not stored it (pending or failed)."""
+    _exigir(db, current_user, PERMISO_TAB)
+    pdf = db.get(EtiquetaPdf, pdf_id)
+    if pdf is None:
+        raise HTTPException(status_code=404, detail="PDF no encontrado")
+    real = pdf_comerciales.efectivo(db, pdf)
+    if real.estado != LISTO:
+        # The reason itself (ML's or the proxy's text) is in the historial's tooltip, never in this message.
+        detalle = (
+            "El PDF todavía se está generando"
+            if real.estado != FALLO
+            else "El PDF falló: mirá el motivo en el historial"
+        )
+        raise HTTPException(status_code=409, detail=detalle)
+    try:
+        ruta = pdf_comerciales.ruta_de(real)
+    except pdf_comerciales.PdfInvalido:
+        raise HTTPException(status_code=404, detail="PDF no encontrado")
+    if not ruta.is_file():
+        raise HTTPException(status_code=404, detail="El archivo del PDF no está en el servidor")
+    momento = real.created_at.astimezone(ZoneInfo(BUSINESS_TIMEZONE))
+    return FileResponse(ruta, media_type="application/pdf", filename=f"etiquetas-comerciales-{momento:%Y%m%d-%H%M}.pdf")
 
 
 # ── Mensajería del preset al imprimir (etiquetas-presets-mensajeria S6) ─────
