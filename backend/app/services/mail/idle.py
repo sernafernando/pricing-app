@@ -1,0 +1,162 @@
+"""Mail IDLE (owner 16/12: "Tarda en actualizar la bandeja, yo necesitaba un mail de código de verificación y no me lo
+mostraba"): new mail shows in seconds instead of waiting for the 2-minute `mail.sync` pass.
+
+Each active mailbox keeps one IMAP IDLE (RFC 2177) on its INBOX, in a thread of its own (`Vigia`, started by the
+`mail.idle` handler). When the server says EXISTS, an INBOX-only pass (`sync.sincronizar_inbox`) stores the new mail
+and tells the open inboxes to reload. IDLE is re-issued every `RE_IDLE_SEGUNDOS` (servers drop it after ~30 minutes);
+a dropped connection reconnects with backoff.
+
+It degrades safely: a server without IDLE, one that limits the connections, or `FALLOS_PARA_DEGRADAR` failures in a
+row mark the mailbox `degradado`, logged once; the handler then gives it a quick INBOX pass every 20 seconds. The
+watcher keeps trying IDLE slowly (`REINTENTO_DEGRADADO_SEGUNDOS`) and logs once when it works again. The 2-minute full
+pass never changes. Nothing is written to the server: the folder is opened read-only.
+"""
+
+from __future__ import annotations
+
+import logging
+import ssl
+from typing import Callable, Optional, Protocol
+
+from imap_tools import MailBox
+
+logger = logging.getLogger(__name__)
+
+RE_IDLE_SEGUNDOS = 25 * 60  # under the ~29-minute limit of RFC 2177
+BACKOFF_INICIAL = 5
+BACKOFF_MAXIMO = 300
+FALLOS_PARA_DEGRADAR = 3
+REINTENTO_DEGRADADO_SEGUNDOS = 600  # how often a degraded mailbox tries IDLE again
+TIMEOUT_SEGUNDOS = 30
+# What servers answer when there are too many connections (Dovecot "[LIMIT]", others' wording).
+LIMITES = ("[limit]", "too many", "maximum number of connections", "connection limit")
+
+
+class SinIdle(RuntimeError):
+    """The server does not offer IDLE."""
+
+    def __init__(self) -> None:
+        super().__init__("El servidor de mail no ofrece IDLE")
+
+
+class ConexionIdle(Protocol):
+    def esperar(self, segundos: float) -> bool: ...  # True when the server said EXISTS (new mail)
+
+    def cerrar(self) -> None: ...
+
+
+def _es_limite(error: Exception) -> bool:
+    texto = str(error).lower()
+    return any(marca in texto for marca in LIMITES)
+
+
+class Vigia:
+    """The IDLE watcher of one mailbox. `paso()` is one turn (connect if needed, wait for the server, react); the
+    thread calls it until `detener` is set. `abrir` opens a fresh IDLE connection; `al_llegar(buzon_id)` is the
+    INBOX-only pass; `dormir(segundos)` waits (the stop event's wait, so a stop is noticed at once)."""
+
+    def __init__(
+        self,
+        buzon_id: int,
+        abrir: Callable[[], ConexionIdle],
+        al_llegar: Callable[[int], object],
+        *,
+        dormir: Callable[[float], object],
+    ) -> None:
+        self.buzon_id = buzon_id
+        self._abrir = abrir
+        self._al_llegar = al_llegar
+        self._dormir = dormir
+        self._conexion: Optional[ConexionIdle] = None
+        self._fallos = 0
+        self.degradado = False
+
+    def _degradar(self, motivo: str) -> None:
+        if not self.degradado:
+            logger.warning(
+                "mail.idle: buzón %s sin IDLE (%s): pasada rápida del INBOX cada 20 s", self.buzon_id, motivo
+            )
+        self.degradado = True
+        self._dormir(REINTENTO_DEGRADADO_SEGUNDOS)
+
+    def _fallo(self, error: Exception) -> None:
+        self._cerrar()
+        if isinstance(error, SinIdle):
+            self._degradar("el servidor no lo ofrece")
+            return
+        if _es_limite(error):
+            self._degradar("el servidor limita las conexiones")
+            return
+        self._fallos += 1
+        logger.info("mail.idle: buzón %s: %s, reintento", self.buzon_id, type(error).__name__)
+        if self._fallos >= FALLOS_PARA_DEGRADAR:
+            self._degradar(f"{self._fallos} fallos seguidos")
+            return
+        self._dormir(min(BACKOFF_INICIAL * 2 ** (self._fallos - 1), BACKOFF_MAXIMO))
+
+    def _cerrar(self) -> None:
+        if self._conexion is not None:
+            try:
+                self._conexion.cerrar()
+            except Exception:  # noqa: BLE001 - a dead connection
+                pass
+            self._conexion = None
+
+    def paso(self) -> None:
+        if self._conexion is None:
+            try:
+                self._conexion = self._abrir()
+            except Exception as e:  # noqa: BLE001 - reported by type, never its text (it may hold an address)
+                self._fallo(e)
+                return
+            self._fallos = 0
+            if self.degradado:
+                logger.warning("mail.idle: buzón %s con IDLE de nuevo", self.buzon_id)
+                self.degradado = False
+        try:
+            hay_nuevo = self._conexion.esperar(RE_IDLE_SEGUNDOS)
+        except Exception as e:  # noqa: BLE001 - the connection dropped: reconnect
+            self._fallo(e)
+            return
+        if hay_nuevo:
+            try:
+                self._al_llegar(self.buzon_id)
+            except Exception as e:  # noqa: BLE001 - the 2-minute pass reads it anyway; IDLE goes on
+                logger.warning("mail.idle: buzón %s: pasada del INBOX: %s", self.buzon_id, type(e).__name__)
+
+    def correr(self, detenido: Callable[[], bool]) -> None:
+        try:
+            while not detenido():
+                self.paso()
+        finally:
+            self._cerrar()
+
+
+class _ImapIdle:
+    """`ConexionIdle` over imap-tools: implicit TLS, INBOX opened read-only, IDLE checked in CAPABILITY."""
+
+    def __init__(self, host: str, puerto: int, usuario: str, password: str) -> None:
+        self._mb = MailBox(host, puerto, timeout=TIMEOUT_SEGUNDOS, ssl_context=ssl.create_default_context())
+        try:
+            self._mb.login(usuario, password, initial_folder=None)
+            if "IDLE" not in {str(c).upper() for c in self._mb.client.capabilities}:
+                raise SinIdle()
+            self._mb.folder.set("INBOX", readonly=True)
+        except Exception:
+            self.cerrar()
+            raise
+
+    def esperar(self, segundos: float) -> bool:
+        """IDLE until the server answers or `segundos` pass (then DONE: the next call re-issues IDLE)."""
+        respuestas = self._mb.idle.wait(timeout=segundos)
+        return any(b"EXISTS" in r for r in respuestas if isinstance(r, bytes))
+
+    def cerrar(self) -> None:
+        try:
+            self._mb.logout()
+        except Exception:  # noqa: BLE001 - closing a dead session
+            pass
+
+
+def conectar_idle(host: str, puerto: int, usuario: str, password: str) -> ConexionIdle:
+    return _ImapIdle(host, puerto, usuario, password)

@@ -1,0 +1,259 @@
+"""Mail IDLE (owner 16/12: "Tarda en actualizar la bandeja, yo necesitaba un mail de código de verificación y no me lo
+mostraba"): each active mailbox keeps one IMAP IDLE on its INBOX; new mail (EXISTS) triggers an INBOX-only pass at
+once, so a verification code shows in seconds instead of up to two minutes. IDLE is re-issued every 25 minutes
+(RFC 2177) and reconnected with backoff. If the server has no IDLE, limits connections, or keeps failing, the mailbox
+falls back to a quick INBOX pass every 20 seconds, logged once; the 2-minute full pass stays. IMAP is a fake.
+Invented data."""
+
+from __future__ import annotations
+
+import logging
+import threading
+from contextlib import nullcontext
+
+import pytest
+from cryptography.fernet import Fernet
+
+from app.core.config import settings
+from app.core.secretos import cifrador_mail
+from app.models.mail_buzon import MailBuzon
+from app.models.mail_mensaje import MailMensaje, MailSyncEstado
+from app.services.mail import idle, sync
+from app.workers.handlers import mail_idle
+from tests.services.test_mail_sync import ImapFalso, crudo
+
+
+class Conexion:
+    """One IDLE connection: `respuestas` are what each wait sees (True = EXISTS, False = the timeout, an exception =
+    the connection drops)."""
+
+    def __init__(self, respuestas):
+        self.respuestas = list(respuestas)
+        self.esperas: list[float] = []
+        self.cerrada = False
+
+    def esperar(self, segundos):
+        self.esperas.append(segundos)
+        r = self.respuestas.pop(0) if self.respuestas else False
+        if isinstance(r, Exception):
+            raise r
+        return r
+
+    def cerrar(self):
+        self.cerrada = True
+
+
+def _vigia(aperturas, *, llegadas=None):
+    """A watcher whose `abrir` answers `aperturas` in turn (a Conexion, or an exception); sleeps are recorded."""
+    dormidas: list[float] = []
+    llegadas = llegadas if llegadas is not None else []
+    cola = list(aperturas)
+
+    def abrir():
+        r = cola.pop(0)
+        if isinstance(r, Exception):
+            raise r
+        return r
+
+    v = idle.Vigia(7, abrir, llegadas.append, dormir=dormidas.append)
+    return v, dormidas, llegadas
+
+
+class TestVigia:
+    def test_new_mail_triggers_the_inbox_pass_at_once_and_idle_goes_on(self):
+        con = Conexion([True, False, True])
+        v, dormidas, llegadas = _vigia([con])
+        for _ in range(3):
+            v.paso()
+        assert llegadas == [7, 7]
+        assert con.esperas == [idle.RE_IDLE_SEGUNDOS] * 3 and idle.RE_IDLE_SEGUNDOS == 25 * 60  # re-IDLE per RFC 2177
+        assert dormidas == [] and not v.degradado
+
+    def test_a_dropped_connection_reconnects_with_backoff(self):
+        caida = Conexion([OSError("socket closed")])
+        nueva = Conexion([True])
+        v, dormidas, llegadas = _vigia([caida, OSError("refused"), nueva])
+        for _ in range(4):
+            v.paso()
+        assert caida.cerrada and llegadas == [7]
+        assert dormidas == [5, 10]  # backoff doubles while it fails
+        assert not v.degradado
+
+    def test_a_failure_of_the_inbox_pass_never_drops_the_idle(self):
+        con = Conexion([True, True])
+
+        def al_llegar(buzon_id):
+            raise RuntimeError("database went away")
+
+        v = idle.Vigia(7, lambda: con, al_llegar, dormir=lambda s: None)
+        v.paso()
+        v.paso()
+        assert con.esperas == [idle.RE_IDLE_SEGUNDOS] * 2 and not con.cerrada
+
+    @pytest.mark.parametrize(
+        "error",
+        [idle.SinIdle(), RuntimeError("[LIMIT] Too many open connections"), OSError("Maximum number of connections")],
+    )
+    def test_no_idle_or_a_connection_limit_degrades_at_once_logged_once(self, error, caplog):
+        v, dormidas, _ = _vigia([error, error, error])
+        with caplog.at_level(logging.WARNING, logger="app.services.mail.idle"):
+            for _ in range(3):
+                v.paso()
+        assert v.degradado
+        assert len([r for r in caplog.records if "pasada rápida" in r.getMessage()]) == 1
+        assert dormidas == [idle.REINTENTO_DEGRADADO_SEGUNDOS] * 3  # it keeps trying IDLE, slowly
+
+    def test_three_failures_in_a_row_degrade_and_a_working_idle_recovers_logged_once(self, caplog):
+        con = Conexion([False])
+        v, _, _ = _vigia([OSError("x"), OSError("x"), OSError("x"), con])
+        with caplog.at_level(logging.WARNING, logger="app.services.mail.idle"):
+            for _ in range(3):
+                v.paso()
+            assert v.degradado
+            v.paso()
+        assert not v.degradado
+        mensajes = [r.getMessage() for r in caplog.records]
+        assert len([m for m in mensajes if "pasada rápida" in m]) == 1
+        assert len([m for m in mensajes if "IDLE de nuevo" in m]) == 1
+
+
+CLAVE = "clave-inventada"
+
+
+@pytest.fixture(autouse=True)
+def claves(monkeypatch):
+    monkeypatch.setattr(settings, "MAIL_CREDENTIALS_KEYS", Fernet.generate_key().decode())
+
+
+def _buzon(db, direccion="ventas@example.com", activo=True) -> MailBuzon:
+    b = MailBuzon(
+        direccion=direccion,
+        nombre=direccion.split("@")[0],
+        imap_host="imap.example.com",
+        imap_puerto=993,
+        smtp_host="smtp.example.com",
+        smtp_puerto=465,
+        usuario=direccion,
+        password_cifrada=cifrador_mail().cifrar(CLAVE),
+        carpeta_enviados="INBOX.Sent",
+        activo=activo,
+    )
+    db.add(b)
+    db.commit()
+    return b
+
+
+class TestPasadaDelInbox:
+    def test_reads_only_the_inbox_of_that_mailbox_and_tells_the_inbox_to_reload(self, db, monkeypatch):
+        b = _buzon(db)
+        avisos = []
+        monkeypatch.setattr(sync, "avisar", lambda session_factory, buzones: avisos.append(sorted(buzones)))
+        falso = ImapFalso({"INBOX": (7, {1: crudo(1, "Código")}), "INBOX.Sent": (9, {2: crudo(2, "Re")})})
+        nuevos = sync.sincronizar_inbox(lambda: nullcontext(db), b.id, conectar=lambda *a: falso)
+        assert nuevos == 1 and falso.pedidos == [("INBOX", [1])]
+        assert [m.asunto for m in db.query(MailMensaje)] == ["Código"]
+        assert avisos == [[b.id]]
+
+    def test_the_newest_uid_read_never_goes_back_when_two_passes_overlap(self, db):
+        b = _buzon(db)
+        falso = ImapFalso({"INBOX": (7, {1: crudo(1, "Uno"), 2: crudo(2, "Dos")}), "INBOX.Sent": (9, {})})
+        sync.sincronizar_inbox(lambda: nullcontext(db), b.id, conectar=lambda *a: falso)
+        db.query(MailSyncEstado).filter_by(carpeta="INBOX").update({MailSyncEstado.ultimo_uid: 9})  # the other pass
+        db.commit()
+        falso.carpetas["INBOX"][1][10] = crudo(10, "Diez")
+        sync.sincronizar_inbox(lambda: nullcontext(db), b.id, conectar=lambda *a: falso)
+        db.expire_all()
+        assert db.query(MailSyncEstado).filter_by(carpeta="INBOX").one().ultimo_uid == 10
+
+
+class TestSupervisor:
+    def _handler(self, db, vigias):
+        def crear(buzon_id, abrir, al_llegar, detener):
+            v = type("V", (), {"degradado": False, "buzon_id": buzon_id, "detener": detener})()
+            vigias.append(v)
+            return v, threading.Thread(target=detener.wait, daemon=True)  # alive until stopped
+
+        return mail_idle.MailIdleHandler(session_factory=lambda: nullcontext(db), crear_vigia=crear)
+
+    def test_one_watcher_per_active_mailbox_started_once_and_stopped_when_inactive(self, db):
+        activo, otro = _buzon(db), _buzon(db, "compras@example.com")
+        vigias: list = []
+        h = self._handler(db, vigias)
+        ctx = type("Ctx", (), {"stop_requested": lambda self: False})()
+        h.run(ctx)
+        h.run(ctx)
+        assert sorted(v.buzon_id for v in vigias) == sorted([activo.id, otro.id])
+        otro.activo = False
+        db.commit()
+        h.run(ctx)
+        detenido = next(v for v in vigias if v.buzon_id == otro.id)
+        assert detenido.detener.is_set()
+
+    def test_a_degraded_mailbox_gets_the_quick_inbox_pass_each_run(self, db, monkeypatch):
+        sano, degradado = _buzon(db), _buzon(db, "compras@example.com")
+        pasadas: list = []
+        monkeypatch.setattr(sync, "sincronizar_inbox", lambda sf, buzon_id, **kw: pasadas.append(buzon_id) or 0)
+        vigias: list = []
+        h = self._handler(db, vigias)
+        ctx = type("Ctx", (), {"stop_requested": lambda self: False})()
+        h.run(ctx)
+        next(v for v in vigias if v.buzon_id == degradado.id).degradado = True
+        resultado = h.run(ctx)
+        h.run(ctx)
+        assert pasadas == [degradado.id, degradado.id] and sano.id not in pasadas
+        assert resultado.detail["degradados"] == 1
+        assert mail_idle.MailIdleHandler.interval.total_seconds() == 20
+
+    def test_without_mail_keys_nothing_runs(self, db, monkeypatch):
+        monkeypatch.setattr(settings, "MAIL_CREDENTIALS_KEYS", None)
+        vigias: list = []
+        r = self._handler(db, vigias).run(type("Ctx", (), {"stop_requested": lambda self: False})())
+        assert vigias == [] and r.detail == {"skipped": "mail_not_configured"}
+
+
+class TestConexionImap:
+    """The imap-tools side: IDLE comes from CAPABILITY, EXISTS from what IDLE answered."""
+
+    def _conexion(self, capacidades, respuestas=()):
+        abiertas = []
+
+        class Cliente:
+            capabilities = capacidades
+
+        class Carpetas:
+            def set(self, nombre, readonly=True):
+                abiertas.append((nombre, readonly))
+
+        class Idle:
+            def wait(self, timeout):
+                self.timeout = timeout
+                return list(respuestas)
+
+        class MB:
+            client, folder, idle = Cliente(), Carpetas(), Idle()
+
+            def login(self, usuario, password, initial_folder=None):
+                pass
+
+            def logout(self):
+                pass
+
+        return MB(), abiertas
+
+    def test_opens_the_inbox_read_only_and_sees_new_mail_in_exists(self, monkeypatch):
+        mb, abiertas = self._conexion(("IMAP4REV1", "IDLE"), [b"* 4 EXISTS", b"* 1 RECENT"])
+        monkeypatch.setattr(idle, "MailBox", lambda *a, **k: mb)
+        con = idle.conectar_idle("imap.example.com", 993, "ventas@example.com", "x")
+        assert abiertas == [("INBOX", True)]
+        assert con.esperar(1500) is True and mb.idle.timeout == 1500
+
+    def test_a_flag_change_is_no_new_mail(self, monkeypatch):
+        mb, _ = self._conexion(("IMAP4REV1", "IDLE"), [b"* 3 FETCH (FLAGS (\\Seen))"])
+        monkeypatch.setattr(idle, "MailBox", lambda *a, **k: mb)
+        assert idle.conectar_idle("imap.example.com", 993, "u", "x").esperar(10) is False
+
+    def test_a_server_without_idle_says_so(self, monkeypatch):
+        mb, _ = self._conexion(("IMAP4REV1",))
+        monkeypatch.setattr(idle, "MailBox", lambda *a, **k: mb)
+        with pytest.raises(idle.SinIdle):
+            idle.conectar_idle("imap.example.com", 993, "u", "x")

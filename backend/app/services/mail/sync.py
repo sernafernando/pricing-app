@@ -482,7 +482,9 @@ def _carpeta(session_factory: SessionFactory, conexion: ConexionImap, buzon_id: 
     with session_factory() as db:
         estado = _estado(db, buzon_id, carpeta)
         if pendientes:
-            estado.ultimo_uid = max(pendientes)
+            # Never backwards: the IDLE pass and the 2-minute pass may read the same folder at once.
+            igual = estado.uidvalidity == uidvalidity and estado.ultimo_uid is not None
+            estado.ultimo_uid = max(max(pendientes), estado.ultimo_uid) if igual else max(pendientes)
             if ultimo is None:
                 estado.backfill_hasta_uid = min(pendientes)
                 estado.backfill_terminado = min(pendientes) == (todos[0] if todos else None)
@@ -717,25 +719,68 @@ def sincronizar(
             logger.warning("mail.sync: buzón %s carpeta %s: %s", buzon_id, carpeta, type(e).__name__)
             _anotar_error(session_factory, buzon_id, carpeta, error)
     if not should_stop():
-        try:
-            with session_factory() as db:
-                if barrido_completo:
-                    detalle["vinculados"] = vinculos.vincular_pendientes(db)
-                else:
-                    nuevas = sorted(
-                        {
-                            c
-                            for (c,) in db.query(MailMensaje.contraparte).filter(
-                                MailMensaje.id > inicio, MailMensaje.contraparte.isnot(None)
-                            )
-                        }
-                    )
-                    detalle["vinculados"] = vinculos.vincular_pendientes(db, solo=nuevas) if nuevas else 0
-                db.commit()
-        except Exception as e:  # noqa: BLE001 - linking is retried next run
-            logger.warning("mail.sync: vinculación: %s", type(e).__name__)
+        detalle["vinculados"] = _vincular(session_factory, inicio, todo=barrido_completo)
     avisar(session_factory, cambiados)
     return detalle
+
+
+def _vincular(session_factory: SessionFactory, inicio: int, *, todo: bool = False) -> int:
+    """Link to customers and suppliers the mail stored after `inicio` (every pending one with `todo`). Best-effort."""
+    try:
+        with session_factory() as db:
+            if todo:
+                vinculados = vinculos.vincular_pendientes(db)
+            else:
+                nuevas = sorted(
+                    {
+                        c
+                        for (c,) in db.query(MailMensaje.contraparte).filter(
+                            MailMensaje.id > inicio, MailMensaje.contraparte.isnot(None)
+                        )
+                    }
+                )
+                vinculados = vinculos.vincular_pendientes(db, solo=nuevas) if nuevas else 0
+            db.commit()
+        return vinculados
+    except Exception as e:  # noqa: BLE001 - linking is retried next run
+        logger.warning("mail.sync: vinculación: %s", type(e).__name__)
+        return 0
+
+
+def sincronizar_inbox(
+    session_factory: SessionFactory,
+    buzon_id: int,
+    *,
+    conectar: Callable[[str, int, str, str], ConexionImap] = conectar_imap,
+) -> int:
+    """The INBOX only, of one mailbox (owner 16/12: a verification code must show at once): what IMAP IDLE signals,
+    or the 20-second quick pass of a mailbox without IDLE (`idle`). New mail only, linked and told to the open
+    inboxes; the read state and the other folders stay the 2-minute pass's. Never raises: an error is kept on the
+    INBOX state. Returns how many were stored."""
+    with session_factory() as db:
+        inicio = db.scalar(select(func.max(MailMensaje.id))) or 0
+        b = db.get(MailBuzon, buzon_id)
+        datos = (b.imap_host, b.imap_puerto, b.usuario, b.password_cifrada) if b is not None and b.activo else None
+        db.commit()
+    if datos is None:
+        return 0
+    host, puerto, usuario, token = datos
+    password = ""
+    try:
+        password = cifrador_mail().descifrar(token)
+        conexion = conectar(host, puerto, usuario, password)
+        try:
+            nuevos = _carpeta(session_factory, conexion, buzon_id, INBOX)
+        finally:
+            conexion.cerrar()
+    except Exception as e:  # noqa: BLE001 - the 2-minute pass is still there
+        logger.warning("mail.sync: buzón %s INBOX rápido: %s", buzon_id, type(e).__name__)
+        _anotar_error(session_factory, buzon_id, INBOX, _sin_password(e, password))
+        return 0
+    if nuevos:
+        _vincular(session_factory, inicio)
+        avisar(session_factory, [buzon_id])
+    return nuevos
 
 
 def avisar(session_factory: SessionFactory, buzones: Iterable[int]) -> None:
