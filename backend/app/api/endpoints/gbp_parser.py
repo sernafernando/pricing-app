@@ -121,6 +121,8 @@ SCRIPT_CONFIG = {
     ],
     "scriptItemStorage": ["storID", "itemID", "itemIDfrom", "itemIDto", "compID", "updateFromDate", "updateToDate"],
     "scriptTiendaNubeOrders": ["fromDate", "toDate", "tnoID", "tnoIDfrom", "tnoIDto"],
+    # GBP's TN links per variant (tbTiendaNube_ItemsRelations), JSON format; read-only (tn-vinculaciones S1).
+    "scriptTiendaNubeItems": ["itemID"],
     "scriptEnvios": ["fromDate", "toDate"],
     "scriptSaleOrderTimes": ["fromDate", "toDate", "sohID", "braID", "sotID"],
     "scriptMLUsersData": ["fromDate", "toDate", "mlUserID", "nickname", "idFrom", "idTo"],
