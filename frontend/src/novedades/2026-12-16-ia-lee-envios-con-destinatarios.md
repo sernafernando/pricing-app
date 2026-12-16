@@ -2,7 +2,7 @@
 
 Área: IA
 
-**Resumen ejecutivo:** la aplicación de IA conectada a Pricing ahora también puede leer los listados de envíos y pedidos con sus destinatarios: las etiquetas de Envíos Flex y de colecta, los pedidos pendientes, la búsqueda de un pedido para un envío manual y los envíos y asignaciones de Turbo. Lee con tus mismos permisos: ves por la IA lo mismo que en cada pestaña. El costo de envío solo aparece si tenés el permiso de configuración de Envíos Flex, como en la pantalla. Es solo lectura.
+**Resumen ejecutivo:** la aplicación de IA conectada a Pricing ahora también puede leer los listados de envíos y pedidos con sus destinatarios: las etiquetas de Envíos Flex y de colecta, los pedidos pendientes, la búsqueda de un pedido para un envío manual y los envíos y asignaciones de Turbo, sin los nombres de los motoqueros. Lee con tus mismos permisos: ves por la IA lo mismo que en cada pestaña. El costo de envío solo aparece si tenés el permiso de configuración de Envíos Flex, como en la pantalla. Es solo lectura.
 
 ## Cómo se usa
 

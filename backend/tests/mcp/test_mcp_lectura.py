@@ -541,7 +541,7 @@ CON_DESTINATARIOS = (
 )
 
 
-CON_DESTINATARIOS_FUERA = (
+CON_DESTINATARIOS_TODAS = (
     *CON_DESTINATARIOS,
     "/api/etiquetas-envio/lookup-pedido",
     "/api/turbo/envios/pendientes",
@@ -554,7 +554,7 @@ RESTO_B = (*CON_DESTINATARIOS, "/api/codigos-postales", "/api/free-shipping-aler
 def test_logistics_listings_with_recipients_are_read_with_their_web_gates():
     # Owner opt-in (inventario 7.2, "Sí, igual que en la web"): the recipient listings come back (slice C2). Only
     # pedidos-local stays out, for its live Tienda Nube call.
-    con_destinatarios = [p for p in CON_DESTINATARIOS_FUERA if p not in ("/api/turbo/envios", "/api/pedidos-local")]
+    con_destinatarios = [p for p in CON_DESTINATARIOS_TODAS if p not in ("/api/turbo/envios", "/api/pedidos-local")]
     leidas = {e.path for e in lectura.LECTURA.values()}
     assert [p for p in con_destinatarios if p not in leidas] == []
     assert not [p for p in con_destinatarios if p in tools.EXCLUDED_ROUTES]
@@ -1428,3 +1428,48 @@ def test_the_cost_permission_of_other_entries_is_still_productos_ver_costos():
     otras = {e.permiso_costos for k, e in lectura.LECTURA.items() if k != "logistica_etiquetas_envio"}
     assert otras == {lectura.PERMISO_VER_COSTOS}
     assert "envios_flex.config" in lectura.codigos()
+
+
+@pytest.mark.parametrize(
+    ("clave", "respuesta", "del_personal"),
+    [
+        (
+            "logistica_turbo_asignaciones_hoy",
+            [
+                {
+                    "motoquero_id": 7,
+                    "nombre": "Courier Name",
+                    "activo": True,
+                    "envios": [{"destinatario": "Destinatario"}],
+                }
+            ],
+            ("nombre", "activo"),
+        ),
+        (
+            "logistica_turbo_envios_pendientes",
+            [{"mlshippingid": "1", "mlreceiver_name": "Destinatario", "motoquero_nombre": "Courier Name"}],
+            ("motoquero_nombre",),
+        ),
+        (
+            "logistica_turbo_envios_todos",
+            {"envios": [{"mlshippingid": "1", "destinatario": "Destinatario", "asignado_a": "Courier Name"}]},
+            ("asignado_a",),
+        ),
+    ],
+)
+def test_turbo_listings_show_recipients_but_not_courier_names(
+    clave, respuesta, del_personal, mcp_client, mcp_user, rol_admin, grant_permiso, monkeypatch
+):
+    # The owner opted in to customer data, not staff data: courier names stay out (as /turbo/motoqueros and
+    # /turbo/asignaciones/resumen, excluded as staff personal data).
+    async def _get(path, params, username):
+        return respuesta
+
+    monkeypatch.setattr(tools, "_get", _get)
+    grant_permiso(rol_admin, "ordenes.gestionar_turbo_routing")
+    conn = connect(mcp_client, mcp_user)
+
+    texto = tool_text(call_tool(mcp_client, conn.headers, lectura.CONSULTAR, {"endpoint": clave, "argumentos": {}}))
+
+    assert "Destinatario" in texto and "Courier Name" not in texto
+    assert lectura.LECTURA[clave].drop_keys == del_personal

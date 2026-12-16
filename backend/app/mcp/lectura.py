@@ -57,6 +57,8 @@ class Entrada:
     solo_login: bool = False
     # The permission that shows this screen's costs (strip_costs drops them without it): the web's own gate.
     permiso_costos: str = PERMISO_VER_COSTOS
+    # Keys never sent to the assistant, at any depth (e.g. staff names inside a customer listing).
+    drop_keys: tuple[str, ...] = ()
 
     def abre(self, permisos: frozenset[str]) -> bool:
         tiene_acceso = self.solo_login if not self.permiso_ui else bool(set(self.permiso_ui) & permisos)
@@ -622,8 +624,8 @@ LECTURA.update(
 )
 
 
-# Logística (Appendix A). Labels, shipping listings with recipients and local orders stay pending (Clientes);
-# the Envíos Flex listing also returns shipping cost masked only in the UI (envios_flex.config).
+# Logística (Appendix A). The listings with recipients are read since slice C2 (below, owner opt-in 7.2); the Envíos
+# Flex listing's shipping cost is masked only in the UI (envios_flex.config), so its entry strips it on that permission.
 # Each entry: "backend:" is the endpoint's own gate (§4.4, read in the code), "screen:" the route/tab gate in the UI.
 # Tabs inside the /pedidos-preparacion route (App.jsx:173, ordenes.ver_preparacion) require that code too.
 _PREPARACION = ("ordenes.ver_preparacion",)
@@ -768,8 +770,8 @@ LECTURA.update(
     }
 )
 
-# Logística, slice B (odd/tasks/mcp-lectura-resto.md T2). The listings with recipients, the files, the live calls and
-# the staff activity are in tools.EXCLUDED_ROUTES. A GET no screen reads takes its module's screen (A1).
+# Logística, slice B (odd/tasks/mcp-lectura-resto.md T2) and C2 (T3b, the listings with recipients). The files, the
+# live calls and the staff activity are in tools.EXCLUDED_ROUTES. A GET no screen reads takes its module's screen (A1).
 _CP = ("envios_flex.ver_codigos_postales",)
 _FLEX = ("envios_flex.ver",)
 _EXPORT = ("pedidos.ver_pendientes",)
@@ -910,21 +912,29 @@ LECTURA.update(
         "logistica_pedidos_simple": Entrada(
             "/api/pedidos-simple", "Logística", "Pending orders with their recipients", _EXPORT, requiere=_PREPARACION
         ),
-        # backend and screen: ordenes.gestionar_turbo_routing (/turbo-routing); /todos has no screen (A1).
+        # backend and screen: ordenes.gestionar_turbo_routing (/turbo-routing); /todos has no screen (A1). The opt-in
+        # is for customer data, not staff: courier names are dropped, as /turbo/motoqueros and
+        # /turbo/asignaciones/resumen stay excluded (staff personal data).
         "logistica_turbo_asignaciones_hoy": Entrada(
             "/api/turbo/asignaciones/hoy",
             "Logística",
-            "Today's Turbo assignments with their recipients",
+            "Today's Turbo assignments with their recipients, per courier",
             ("ordenes.gestionar_turbo_routing",),
+            drop_keys=("nombre", "activo"),
         ),
         "logistica_turbo_envios_pendientes": Entrada(
             "/api/turbo/envios/pendientes",
             "Logística",
             "Turbo shipments pending assignment",
             ("ordenes.gestionar_turbo_routing",),
+            drop_keys=("motoquero_nombre",),
         ),
         "logistica_turbo_envios_todos": Entrada(
-            "/api/turbo/envios/todos", "Logística", "Every Turbo shipment", ("ordenes.gestionar_turbo_routing",)
+            "/api/turbo/envios/todos",
+            "Logística",
+            "Every Turbo shipment",
+            ("ordenes.gestionar_turbo_routing",),
+            drop_keys=("asignado_a",),
         ),
         "alertas_free_shipping_count": Entrada(
             "/api/free-shipping-alerts/count",
@@ -1991,7 +2001,7 @@ def build(openapi: dict[str, Any]) -> dict[str, LecturaTool]:
         clave: _con_fijos(
             tools.build_tool(
                 openapi,
-                tools.ToolSpec(clave, e.path, clave, e.descripcion, strip_costs=e.strip_costs),
+                tools.ToolSpec(clave, e.path, clave, e.descripcion, strip_costs=e.strip_costs, drop_keys=e.drop_keys),
             ),
             e.fijos,
         )
