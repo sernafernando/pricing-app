@@ -351,6 +351,9 @@ from app.models.mail_mensaje import MailAdjunto, MailMensaje, MailSyncEstado
 from app.models.mail_envio import MailBorrador, MailEnvio
 from app.models.mail_borrado import MailBorrado
 
+# Each seller's GBP web-service user (gbp-ws-vendedores); registered for the same reason.
+from app.models.gbp_ws_vendedor import GbpWsVendedor
+
 __all__ = [
     "ProductoERP",
     "ProductoPricing",
@@ -694,6 +697,7 @@ __all__ = [
     "CrmEtapa",
     "CrmOportunidad",
     "CrmOportunidadHistorial",
+    "GbpWsVendedor",
     "MailBuzon",
     "MailBuzonAsignacion",
     "MailAdjunto",
