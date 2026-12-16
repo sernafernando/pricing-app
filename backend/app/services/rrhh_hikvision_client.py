@@ -493,6 +493,10 @@ class HikvisionClient:
         # Si un sync previo guardó fichadas parciales (ej: solo la entrada de la
         # mañana), la reclasificación necesita correr de nuevo cuando la salida
         # ya existe para alternar correctamente los tipos por día.
+        # Without desde the device was read from today 00:00 ART (fetch_events): reclassify only those days, never the
+        # whole history.
+        if desde is None:
+            desde = datetime.now(ART_TZ).replace(hour=0, minute=0, second=0, microsecond=0)
         self._classify_entry_exit(desde, hasta)
 
         logger.info(

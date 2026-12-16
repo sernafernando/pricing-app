@@ -10,8 +10,9 @@
    3h early before and after. Lists them all (id, employee, typed, stored, shown, after the fix) for RRHH to point
    out the wrong ones. Never rewritten here.
 3. Punches the owner keeps as they are (MANTENER, 2026-12-16: "dejalas como están, o sea que digan la misma hora que
-   dicen hoy, no las cambies"): checks that each one shows the same time after the fix as today, and compares the
-   hours of its day today (UTC day, stored types paired) and after the fix, flagging a change those punches cause.
+   dicen hoy, no las cambies"): lists the time each one shows today and after the fix (the same: neither the deploy
+   nor this script moves a stored instant) and its day's hours today (UTC day, stored types paired) and after the
+   fix, flagging a change those punches cause.
 
 --desde is a Buenos Aires day: punches from that day on are reviewed; the day before is read as context only, so
 the first day's early punches and the 00:00-03:00 rule group as they do on screen.
@@ -213,10 +214,6 @@ def main() -> None:
                 _hm(r["minutos_despues"]),
                 "YES" if r["por_estas"] else "no",
             )
-        movidas = [r["id"] for r in filas if r["hora_hoy"] != r["hora_despues"]]
-        if movidas:
-            raise SystemExit(f"Kept punches would show another time after the fix: {movidas}. Nothing written.")
-
         resultado = {"changed": 0, "failed": 0}
         if args.aplicar:
             resultado = aplicar(db, cambios)

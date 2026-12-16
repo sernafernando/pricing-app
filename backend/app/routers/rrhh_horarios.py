@@ -659,7 +659,7 @@ def actualizar_motivo_fichada(
         empleado_id=fichada.empleado_id,
         empleado_nombre=f"{emp.apellido}, {emp.nombre}" if emp else "",
         empleado_legajo=emp.legajo if emp else "",
-        timestamp=fichada.timestamp,
+        timestamp=hora_local(fichada.timestamp),
         tipo=fichada.tipo,
         origen=fichada.origen,
         device_serial=fichada.device_serial,

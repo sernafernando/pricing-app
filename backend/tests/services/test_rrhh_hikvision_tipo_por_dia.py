@@ -84,3 +84,28 @@ def test_the_first_punch_of_the_next_day_is_an_entrada(db, monkeypatch):
     db.commit()
 
     assert [t for _, t in _tipos(db)] == ["entrada", "salida", "entrada"]
+
+
+def test_a_sync_without_desde_only_reclassifies_today_not_the_whole_history(db, monkeypatch):
+    # The manual sync passes no desde: the device is read from today 00:00 (ART), and only today's work days may be
+    # reclassified. Old days are left as stored (a whole-history rewrite on every sync).
+    from datetime import timezone
+
+    viejo = datetime(2026, 12, 10, 8, 0, tzinfo=ART_TZ)
+    for hora in (8, 17):
+        db.add(
+            RRHHFichada(
+                hikvision_employee_no="16",
+                timestamp=viejo.replace(hour=hora).astimezone(timezone.utc),
+                tipo="entrada",
+                origen="hikvision",
+                event_id=f"old-{hora}",
+            )
+        )
+    db.commit()
+    hoy = datetime.now(ART_TZ).strftime("%Y-%m-%d")
+    evento = {"serialNo": "9", "employeeNoString": "16", "time": f"{hoy}T09:00:00", "deviceName": "door"}
+    _client(db, monkeypatch, [evento]).sync_fichadas()
+    db.commit()
+
+    assert _tipos(db)[:2] == [("08:00:00", "entrada"), ("17:00:00", "entrada")]
