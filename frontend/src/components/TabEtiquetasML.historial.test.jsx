@@ -246,4 +246,27 @@ describe('PDF de las etiquetas Flex comerciales', () => {
     fireEvent.click(await within(historial).findByRole('button', { name: 'Descargar PDF de comerciales de la impresión 12' }));
     expect(await within(historial).findByRole('alert')).toHaveTextContent('No se pudo descargar el PDF');
   });
+
+  it('the download error goes away when a download works or the dates change', async () => {
+    conPdf({ 12: { id: 'p12', estado: 'listo', cantidad: 2, faltantes: [], error: null } });
+    const base = api.get.getMockImplementation();
+    let falla = true;
+    api.get.mockImplementation(async (url, config) => {
+      if (url === `${PDFS}/p12/archivo` && falla) throw { response: { status: 409 } };
+      return base(url, config);
+    });
+    const historial = await abrirHistorial();
+    const boton = await within(historial).findByRole('button', { name: 'Descargar PDF de comerciales de la impresión 12' });
+    fireEvent.click(boton);
+    expect(await within(historial).findByRole('alert')).toHaveTextContent('No se pudo descargar el PDF');
+    falla = false;
+    fireEvent.click(boton);
+    await waitFor(() => expect(within(historial).queryByRole('alert')).not.toBeInTheDocument());
+
+    falla = true;
+    fireEvent.click(boton);
+    expect(await within(historial).findByRole('alert')).toBeInTheDocument();
+    fireEvent.change(within(historial).getByLabelText('Desde'), { target: { value: '2026-12-01' } });
+    await waitFor(() => expect(within(historial).queryByRole('alert')).not.toBeInTheDocument());
+  });
 });

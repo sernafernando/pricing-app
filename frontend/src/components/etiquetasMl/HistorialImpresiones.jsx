@@ -66,6 +66,7 @@ async function descargarPdf(pdf) {
 
 /** The state of a batch's comercial PDF: download it when stored, else pending or failed (with ML's reason). */
 function PdfComerciales({ pdf, descripcion, onError }) {
+  // `onError(null)` clears the previous download error: a download that works never leaves a stale alert.
   const [bajando, setBajando] = useState(false);
   if (!pdf) return <span className={styles.sinPdf}>—</span>;
   if (pdf.estado === 'pendiente') return <span className={styles.pdfPendiente}>PDF pendiente</span>;
@@ -78,6 +79,7 @@ function PdfComerciales({ pdf, descripcion, onError }) {
   }
   const bajar = async () => {
     setBajando(true);
+    onError(null);
     try {
       await descargarPdf(pdf);
     } catch {
@@ -244,6 +246,7 @@ export default function HistorialImpresiones({ onClose }) {
     const params = { limit: LIMITE };
     if (desde) params.desde = desde;
     if (hasta) params.hasta = hasta;
+    setErrorPdf(null);
     api
       .get(URL_PDFS, { params })
       .then(({ data }) => {

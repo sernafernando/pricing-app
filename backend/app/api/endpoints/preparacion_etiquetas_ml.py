@@ -448,25 +448,7 @@ def listar_pdfs_subidas(
 ) -> List[dict]:
     """The comercial PDFs of the ZIPs uploaded to Envíos Flex (they are not in the print log), newest first."""
     _exigir(db, current_user, PERMISO_TAB)
-    q = (
-        db.query(EtiquetaPdf, Usuario.nombre)
-        .outerjoin(Usuario, Usuario.id == EtiquetaPdf.usuario_id)
-        .filter(EtiquetaPdf.upload_batch_id.isnot(None))
-    )
-    if desde is not None:
-        q = q.filter(EtiquetaPdf.created_at >= log_impresiones._inicio_del_dia(desde))
-    if hasta is not None:
-        q = q.filter(EtiquetaPdf.created_at < log_impresiones._inicio_del_dia(hasta + timedelta(days=1)))
-    filas = q.order_by(EtiquetaPdf.created_at.desc(), EtiquetaPdf.id).limit(limit).all()
-    return [
-        {
-            **pdf_comerciales.resumen(db, pdf),
-            "usuario": {"id": pdf.usuario_id, "nombre": nombre} if pdf.usuario_id is not None else None,
-            "created_at": pdf.created_at,
-            "nombre_archivo": pdf.nombre_archivo,
-        }
-        for pdf, nombre in filas
-    ]
+    return pdf_comerciales.subidas(db, desde, hasta, limit)
 
 
 @router.get("/preparacion/etiquetas-ml/pdfs/{pdf_id}/archivo")

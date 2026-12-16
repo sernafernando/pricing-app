@@ -31,7 +31,10 @@ class EtiquetasPdfComercialesHandler:
     def run(self, ctx: WorkerContext) -> JobResult:
         try:
             hechos = pdf_comerciales.procesar(
-                get_background_db, ml_webhook_service.fetch_shipment_labels_pdf, datetime.now(UTC)
+                get_background_db,
+                ml_webhook_service.fetch_shipment_labels_pdf,
+                datetime.now(UTC),
+                deadline=ctx.deadline,
             )
         except Exception as exc:
             logger.warning("%s: pass failed: %s", HANDLER_NAME, exc)

@@ -21,19 +21,21 @@ import os
 import uuid
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable, Iterable, Optional
 
 from pypdf import PdfReader, PdfWriter
 from sqlalchemy import cast
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import JSONB, array
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.models.etiqueta_pdf import FALLO, LISTO, PENDIENTE, REUSA, EtiquetaPdf
 from app.models.ml_orders_ops import MlShipmentOps
+from app.models.usuario import Usuario
 from app.services.preparacion_etiquetas.envios import COMERCIAL, domicilio_de
+from app.services.preparacion_etiquetas.impresiones import inicio_del_dia
 
 logger = logging.getLogger(__name__)
 
@@ -68,12 +70,14 @@ def comerciales(db: Session, shipment_ids: Iterable[str]) -> list[str]:
 
 
 def _que_los_contiene(db: Session, ids: list[str]) -> Optional[EtiquetaPdf]:
-    """The newest PDF stored or on its way that holds every one of `ids`."""
+    """The newest PDF stored or on its way that holds every one of `ids`, none of them among the labels ML did not
+    return."""
     return (
         db.query(EtiquetaPdf)
         .filter(
             EtiquetaPdf.estado.in_((PENDIENTE, LISTO)),
             EtiquetaPdf.shipment_ids.op("@>")(cast(ids, JSONB)),
+            ~EtiquetaPdf.faltantes.has_any(array(ids)),
         )
         .order_by(EtiquetaPdf.created_at.desc())
         .first()
@@ -151,11 +155,17 @@ class Descarga:
     partes: list[bytes]
     faltantes: list[str]
     error: Optional[str]
+    # ML or the proxy is down (not a refused shipment): nothing is kept, the backoff waits for it.
+    caido: bool = False
+
+
+# Answers that say ML (or the way to it) is unavailable, not that a shipment cannot be printed.
+CAIDO = {"ML_SERVER_ERROR", "AUTH_ERROR", "UNKNOWN_RESPONSE", "HTTP_ERROR", "CONNECTION_ERROR"}
 
 
 def descargar(ids: list[str], fetch: Fetch) -> Descarga:
-    """The label PDFs of `ids`, `LOTE_ML` per ML call; a refused call is retried one shipment at a time (ML fails the
-    whole call when any one of them cannot be printed)."""
+    """The label PDFs of `ids`, `LOTE_ML` per ML call. A call ML refuses is retried one shipment at a time (ML fails the
+    whole call when any one of them cannot be printed); when ML is down it stops right there."""
     partes: list[bytes] = []
     faltantes: list[str] = []
     error: Optional[str] = None
@@ -166,6 +176,8 @@ def descargar(ids: list[str], fetch: Fetch) -> Descarga:
             partes.append(respuesta["pdf"])
             continue
         error = respuesta.get("error")
+        if respuesta.get("code") in CAIDO:
+            return Descarga([], list(ids), error, caido=True)
         if len(lote) == 1:
             faltantes += lote
             continue
@@ -175,6 +187,8 @@ def descargar(ids: list[str], fetch: Fetch) -> Descarga:
                 partes.append(uno["pdf"])
             else:
                 error = uno.get("error")
+                if uno.get("code") in CAIDO:
+                    return Descarga([], list(ids), error, caido=True)
                 faltantes.append(sid)
     return Descarga(partes, faltantes, error)
 
@@ -211,7 +225,8 @@ def _reclamar(sesiones: Sesiones, ahora: datetime) -> Optional[tuple[uuid.UUID, 
             db.rollback()
             return None
         pdf.intentos += 1
-        pdf.proximo_intento_at = ahora + LEASE
+        # From the claim, not from the pass start: a row claimed late in a long pass keeps a full lease.
+        pdf.proximo_intento_at = max(ahora, datetime.now(timezone.utc)) + LEASE
         reclamo = (pdf.id, list(pdf.shipment_ids), pdf.intentos, pdf.proximo_intento_at)
         db.commit()
         return reclamo
@@ -222,7 +237,13 @@ def _cerrar(sesiones: Sesiones, reclamo, descarga: Optional[Descarga], error: Op
     ultimo = intentos >= MAX_INTENTOS
     completo = descarga is not None and descarga.partes and not descarga.faltantes
     guardar = descarga is not None and descarga.partes and (completo or ultimo)
-    relativa = _guardar(pdf_id, unir(descarga.partes), ahora) if guardar else None
+    relativa = None
+    if guardar:
+        try:
+            relativa = _guardar(pdf_id, unir(descarga.partes), ahora)
+        except Exception as exc:  # a broken PDF from ML, a full disk: retried, then `fallo`
+            logger.warning("Etiquetas PDF %s: no se pudo guardar: %s", pdf_id, exc)
+            error = f"No se pudo armar el PDF: {type(exc).__name__}: {exc}"
     with sesiones() as db:
         pdf = (
             db.query(EtiquetaPdf)
@@ -245,11 +266,19 @@ def _cerrar(sesiones: Sesiones, reclamo, descarga: Optional[Descarga], error: Op
         db.commit()
 
 
-def procesar(sesiones: Sesiones, fetch: Fetch, ahora: datetime, limite: int = POR_PASADA) -> int:
-    """Fetch and store the due PDFs, at most `limite`; returns how many rows it handled. Holds no session while ML
-    answers."""
+def procesar(
+    sesiones: Sesiones,
+    fetch: Fetch,
+    ahora: datetime,
+    limite: int = POR_PASADA,
+    deadline: Optional[datetime] = None,
+) -> int:
+    """Fetch and store the due PDFs, at most `limite` and never starting one past `deadline` (the worker's: this pass
+    must not delay the other jobs); returns how many rows it handled. Holds no session while ML answers."""
     hechos = 0
     while hechos < limite:
+        if deadline is not None and datetime.now(timezone.utc) >= deadline:
+            break
         reclamo = _reclamar(sesiones, ahora)
         if reclamo is None:
             break
@@ -276,6 +305,30 @@ def resumen(db: Session, pdf: EtiquetaPdf) -> dict:
         "faltantes": list(real.faltantes or []),
         "error": real.error if real.estado != LISTO else None,
     }
+
+
+def subidas(db: Session, desde: Optional[date], hasta: Optional[date], limit: int) -> list[dict]:
+    """The comercial PDFs of the ZIPs uploaded to Envíos Flex (they are not in the print log), newest first; `desde` /
+    `hasta` are business days in Argentina, both included."""
+    q = (
+        db.query(EtiquetaPdf, Usuario.nombre)
+        .outerjoin(Usuario, Usuario.id == EtiquetaPdf.usuario_id)
+        .filter(EtiquetaPdf.upload_batch_id.isnot(None))
+    )
+    if desde is not None:
+        q = q.filter(EtiquetaPdf.created_at >= inicio_del_dia(desde))
+    if hasta is not None:
+        q = q.filter(EtiquetaPdf.created_at < inicio_del_dia(hasta + timedelta(days=1)))
+    filas = q.order_by(EtiquetaPdf.created_at.desc(), EtiquetaPdf.id).limit(limit).all()
+    return [
+        {
+            **resumen(db, pdf),
+            "usuario": {"id": pdf.usuario_id, "nombre": nombre} if pdf.usuario_id is not None else None,
+            "created_at": pdf.created_at,
+            "nombre_archivo": pdf.nombre_archivo,
+        }
+        for pdf, nombre in filas
+    ]
 
 
 def por_impresion(db: Session, impresion_ids: Iterable[uuid.UUID]) -> dict[uuid.UUID, dict]:

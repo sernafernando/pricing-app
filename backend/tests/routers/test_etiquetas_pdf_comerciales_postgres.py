@@ -306,3 +306,59 @@ def test_sin_el_permiso_del_historial_no_se_ve_ni_se_descarga(hacer_cliente, fle
     assert sin.get(f"{PDFS}/{pdf.id}/archivo").status_code == 403
     assert sin.get(PDFS).status_code == 403
     assert hacer_cliente().get(f"{PDFS}/{uuid.uuid4()}/archivo").status_code == 404
+
+
+def test_con_ml_caido_no_pide_envio_por_envio(pdfdb):
+    pdf_comerciales.nuevo(pdfdb, ["1", "2", "3"], usuario_id=7)
+    pdfdb.commit()
+    ml = _MLPdf(falla=True)
+    _procesar(pdfdb, ml)
+    # A server error is not a refused shipment: the call is not retried one by one, the backoff waits for ML.
+    assert ml.llamadas == [["1", "2", "3"]]
+    [pdf] = _pdfs(pdfdb)
+    assert (pdf.estado, pdf.intentos) == ("pendiente", 1)
+
+
+def test_un_pdf_corrupto_de_ml_reintenta_y_termina_en_fallo(pdfdb):
+    pdf_comerciales.nuevo(pdfdb, ["1"], usuario_id=7)
+    pdf_comerciales.nuevo(pdfdb, ["2"], usuario_id=7)
+    pdfdb.commit()
+
+    def corrupto(ids):
+        return {"ok": True, "pdf": b"%PDF-1.6 truncado"}
+
+    ahora = datetime.now(timezone.utc)
+    # The pass goes on to the next row: one broken PDF never stops it.
+    assert _procesar(pdfdb, corrupto, ahora) == 2
+    for pdf in _pdfs(pdfdb):
+        assert (pdf.estado, pdf.intentos, pdf.path_archivo) == ("pendiente", 1, None)
+        assert pdf.error
+    for _ in range(2, pdf_comerciales.MAX_INTENTOS + 1):
+        ahora += timedelta(hours=2)
+        _procesar(pdfdb, corrupto, ahora)
+    assert [p.estado for p in _pdfs(pdfdb)] == ["fallo", "fallo"]
+
+
+def test_la_pasada_corta_cuando_vence_el_deadline(pdfdb):
+    pdf_comerciales.nuevo(pdfdb, ["1"], usuario_id=7)
+    pdf_comerciales.nuevo(pdfdb, ["2"], usuario_id=7)
+    pdfdb.commit()
+    ahora = datetime.now(timezone.utc)
+    ml = _MLPdf()
+    vencido = ahora - timedelta(seconds=1)
+    assert pdf_comerciales.procesar(lambda: _sesiones(pdfdb), ml, ahora, deadline=vencido) == 0
+    assert ml.llamadas == [] and [p.estado for p in _pdfs(pdfdb)] == ["pendiente", "pendiente"]
+    assert pdf_comerciales.procesar(lambda: _sesiones(pdfdb), ml, ahora, deadline=ahora + timedelta(minutes=1)) == 2
+
+
+def test_no_reusa_un_pdf_al_que_le_falta_esa_etiqueta(pdfdb):
+    original = pdf_comerciales.nuevo(pdfdb, ["1", "2"], usuario_id=7)
+    original.estado, original.faltantes = "listo", ["2"]
+    pdfdb.flush()
+    _comercial(pdfdb, 1)
+    _comercial(pdfdb, 2)
+    pdfdb.commit()
+    sin_la_2 = pdf_comerciales.encolar(pdfdb, ["2"], usuario_id=7)
+    con_la_1 = pdf_comerciales.encolar(pdfdb, ["1"], usuario_id=7)
+    assert (sin_la_2.estado, sin_la_2.reusa_id) == ("pendiente", None)
+    assert (con_la_1.estado, con_la_1.reusa_id) == ("reusa", original.id)

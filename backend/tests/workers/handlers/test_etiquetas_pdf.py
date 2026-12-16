@@ -29,6 +29,8 @@ def test_run_passes_the_background_sessions_and_the_ml_pdf_fetch() -> None:
     assert (result.success, result.detail) == (True, {"handled": 3})
     sesiones, fetch, _ = procesar.call_args.args
     assert fetch is ml_webhook_service.fetch_shipment_labels_pdf
+    # The pass stops at the worker's deadline: it never delays the other jobs of the main worker.
+    assert procesar.call_args.kwargs == {"deadline": CTX.deadline}
     assert sesiones.__name__ == "get_background_db"
 
 
