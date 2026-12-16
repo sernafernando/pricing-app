@@ -2161,7 +2161,7 @@ def verificar(db: Session, tactical_id: int, verificado: bool, usuario_id: int) 
 MOTIVO_DESHECHO = "cobro deshecho"
 
 
-def deshacer_cobro(db: Session, tactical_id: int, usuario_id: Optional[int] = None) -> bool:
+def deshacer_cobro(db: Session, tactical_id: int, usuario_id: int) -> bool:
     """Undo: delete the tactical's collection record, so it reads "Pendiente" again. False when it had none. A USD
     `al_cobro` cost line goes back to the latest BNA (a cost bonus is no longer applied per sale, L24: nothing to
     queue). A verified record leaves its unverify in the audit trail (reason "cobro deshecho", `usuario_id` who undid
@@ -2173,7 +2173,7 @@ def deshacer_cobro(db: Session, tactical_id: int, usuario_id: Optional[int] = No
             .with_for_update()
             .first()
         )
-        if verificada is not None and usuario_id is not None:
+        if verificada is not None:
             antes = _verificacion(verificada)
             despues = {**antes, "verificado": False, "verificado_por": None, "verificado_at": None}
             _audit(db, TipoAccion.TACTICAL_COBRANZA_DESVERIFICADA, usuario_id, despues, MOTIVO_DESHECHO, antes)

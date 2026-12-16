@@ -1,4 +1,5 @@
-"""`20270154_tactical_cobranza_verificada`: `tactical_cobranzas` gains `verificado_por` / `verificado_at` (NULL: unchecked)
+"""`20270154_tactical_cobranza_verificada`: `tactical_cobranzas` gains `verificado_por` / `verificado_at`
+(NULL: unchecked)
 and the permission `tacticals.verificar_pagos` is seeded for ADMIN only (siso-pago-verificado S1, S2). The downgrade
 drops both with any later grant. Runs in a throwaway Postgres schema next to bare stand-ins of the tables it touches."""
 
@@ -70,7 +71,10 @@ def test_the_permission_is_admin_only_and_the_downgrade_removes_every_grant() ->
                 None,
                 None,
             )
-            indices = "SELECT indexname FROM pg_indexes WHERE tablename = 'tactical_cobranzas' AND schemaname = current_schema()"
+            indices = (
+                "SELECT indexname FROM pg_indexes "
+                "WHERE tablename = 'tactical_cobranzas' AND schemaname = current_schema()"
+            )
             assert "ix_tactical_cobranzas_verificado_por" in set(conn.execute(text(indices)).scalars())
             conn.execute(text("UPDATE tactical_cobranzas SET verificado_por = 1, verificado_at = NOW()"))
             conn.execute(text("DELETE FROM usuarios"))
@@ -87,7 +91,8 @@ def test_the_permission_is_admin_only_and_the_downgrade_removes_every_grant() ->
                 assert conn.execute(text(f"SELECT count(*) FROM {table}")).scalar_one() == 0, table
             columnas = conn.execute(
                 text(
-                    "SELECT column_name FROM information_schema.columns WHERE table_name = 'tactical_cobranzas' AND table_schema = current_schema()"
+                    "SELECT column_name FROM information_schema.columns "
+                    "WHERE table_name = 'tactical_cobranzas' AND table_schema = current_schema()"
                 )
             ).scalars()
             assert sorted(c for c in columnas if c.startswith("verificado")) == []
