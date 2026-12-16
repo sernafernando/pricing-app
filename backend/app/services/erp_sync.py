@@ -3,14 +3,18 @@ import hashlib
 import httpx
 import logging
 import time
-from typing import Dict, List
+from typing import Any, Dict, List, Set
 
-from sqlalchemy import text
+from sqlalchemy import and_, text
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.constants import get_system_user_id
 from app.models.producto import ProductoERP, ProductoPricing
+from app.models.tb_brand import TBBrand
+from app.models.tb_category import TBCategory
+from app.models.tb_item import TBItem
+from app.models.tb_subcategory import TBSubCategory
 from app.utils.text import decode_html_entities
 
 logger = logging.getLogger(__name__)
@@ -244,6 +248,81 @@ def fetch_stock_local(db: Session) -> Dict[int, int]:
     return stock_dict
 
 
+ABM_FIELDS = ("codigo", "descripcion", "marca", "categoria", "subcategoria_id")
+
+
+def abm_desactualizados(db: Session, emitidos: Set[int]) -> List[Dict[str, Any]]:
+    """ABM fields of the products the ERP query no longer returns, where they differ from `tb_item`.
+
+    `PRODUCTOS_LOCAL_SQL` skips items of the excluded categories (1, 67, 72), not in price list 4, or stored only in
+    depot 17. A GBP ABM that moves a product there (item 3443: code 2611 -> NBD4-16, to PRODUCCIÓN) makes the main
+    loop skip it for good, so its `productos_erp` row kept the old code, description, brand and category. The values
+    here mirror the query's: uppercased decoded description, code without quotes, brand/category names, and the
+    subcategory only when `tb_subcategory` has it. Products with no `tb_item` row are left alone.
+
+    Returns one `{"item_id", "cambios": {field: (stored, erp)}}` per drifted product, ordered by item_id.
+    """
+    filas = (
+        db.query(ProductoERP, TBItem, TBBrand.brand_desc, TBCategory.cat_desc, TBSubCategory.subcat_id)
+        .join(TBItem, TBItem.item_id == ProductoERP.item_id)
+        .outerjoin(TBBrand, and_(TBBrand.comp_id == TBItem.comp_id, TBBrand.brand_id == TBItem.brand_id))
+        .outerjoin(TBCategory, and_(TBCategory.comp_id == TBItem.comp_id, TBCategory.cat_id == TBItem.cat_id))
+        .outerjoin(
+            TBSubCategory,
+            and_(
+                TBSubCategory.comp_id == TBItem.comp_id,
+                TBSubCategory.cat_id == TBItem.cat_id,
+                TBSubCategory.subcat_id == TBItem.subcat_id,
+            ),
+        )
+        .order_by(ProductoERP.item_id, TBItem.comp_id)
+        .all()
+    )
+    resultado: List[Dict[str, Any]] = []
+    vistos: Set[int] = set()
+    for producto, item, marca, categoria, subcat_id in filas:
+        if producto.item_id in emitidos or producto.item_id in vistos:
+            continue
+        vistos.add(producto.item_id)
+        erp = {
+            "codigo": (item.item_code or "").replace('"', ""),
+            "descripcion": decode_html_entities((item.item_desc or "").upper()),
+            "marca": marca,
+            "categoria": categoria,
+            "subcategoria_id": subcat_id,
+        }
+        cambios = {
+            campo: (getattr(producto, campo), valor)
+            for campo, valor in erp.items()
+            if getattr(producto, campo) != valor
+        }
+        if cambios:
+            resultado.append({"item_id": producto.item_id, "cambios": cambios})
+    return resultado
+
+
+def refrescar_abm_fuera_de_query(db: Session, emitidos: Set[int]) -> int:
+    """Write the drift `abm_desactualizados` finds; returns how many products changed. Never touches cost or stock.
+
+    An empty `emitidos` means the mirror query returned nothing (broken mirror), so nothing is refreshed.
+    """
+    if not emitidos:
+        return 0
+    desactualizados = abm_desactualizados(db, emitidos)
+    if not desactualizados:
+        return 0
+    productos = {
+        p.item_id: p
+        for p in db.query(ProductoERP).filter(ProductoERP.item_id.in_([d["item_id"] for d in desactualizados]))
+    }
+    for d in desactualizados:
+        for campo, (_, valor) in d["cambios"].items():
+            setattr(productos[d["item_id"]], campo, valor)
+        logger.info("erp_sync: item %s ABM refreshed from tb_item: %s", d["item_id"], sorted(d["cambios"]))
+    db.commit()
+    return len(desactualizados)
+
+
 async def sincronizar_erp(db: Session) -> Dict:
     """Sincroniza productos del ERP con la base de datos.
 
@@ -265,6 +344,7 @@ async def sincronizar_erp(db: Session) -> Dict:
         "productos_actualizados": 0,
         "productos_sin_cambios": 0,
         "productos_duplicados": 0,
+        "productos_abm_refrescados": 0,
         "precios_sincronizados": 0,
         "errores": [],
     }
@@ -490,6 +570,13 @@ async def sincronizar_erp(db: Session) -> Dict:
             except Exception as e:
                 db.rollback()
                 stats["errores"].append(f"Error en lote {i // batch_size + 1}: {str(e)}")
+
+        # Products the query no longer returns (moved to an excluded category, ...) still follow the GBP ABM.
+        try:
+            stats["productos_abm_refrescados"] = refrescar_abm_fuera_de_query(db, set(items_dict))
+        except Exception as e:
+            db.rollback()
+            stats["errores"].append(f"Error refrescando ABM fuera de la query: {str(e)}")
 
         print(f"Sincronización completada: {stats}")
 

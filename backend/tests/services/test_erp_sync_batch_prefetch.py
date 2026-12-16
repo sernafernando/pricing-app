@@ -97,7 +97,8 @@ class TestBatchPrefetchQueryCount:
             stats = _run_sync(db, productos, stock_dict, sistema_user)
 
         assert stats["errores"] == []
-        assert counter.matching("productos_erp") == 1
+        # One prefetch per batch, plus the single ABM read for products the query no longer returns.
+        assert counter.matching("productos_erp") == 1 + 1
         assert counter.matching("productos_pricing") == 1
 
     def test_multi_batch_flat_query_count(self, db, query_counter, sistema_user):
@@ -110,7 +111,7 @@ class TestBatchPrefetchQueryCount:
 
         assert stats["errores"] == []
         num_batches = 2
-        assert counter.matching("productos_erp") == num_batches
+        assert counter.matching("productos_erp") == num_batches + 1
         assert counter.matching("productos_pricing") == num_batches
 
 
@@ -221,6 +222,7 @@ class TestBatchPrefetchStatsSnapshot:
             # 5004 (sin_cambios) + 5005 (con_precio, hash+stock unchanged too).
             "productos_sin_cambios": 2,
             "productos_duplicados": 0,
+            "productos_abm_refrescados": 0,
             "precios_sincronizados": 1,
             "errores": [],
         }
