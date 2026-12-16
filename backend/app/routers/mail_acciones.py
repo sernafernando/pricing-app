@@ -64,7 +64,7 @@ class ResultadoOut(BaseModel):
 class CarpetaOut(BaseModel):
     nombre: str
     papelera: bool
-    destino: bool  # mail can be moved there: not the Trash (use Delete) nor INBOX / Sent (Pricing shows them)
+    destino: bool  # mail can be moved there: every folder but the Trash (use Delete)
 
 
 class SeleccionOut(BaseModel):
@@ -133,13 +133,14 @@ def seleccion(
     q: Optional[str] = Query(None, max_length=200),
     vinculo: Optional[Literal["sin_vincular"]] = None,
     no_leidos: bool = False,
+    carpeta_servidor: Optional[str] = Query(None, max_length=255),
     db: Session = Depends(get_db),
     usuario: Usuario = Depends(get_current_user),
 ) -> SeleccionOut:
     """Every mail of the inbox's current filter (up to `MAX_SELECCION`), for "select all of this folder"."""
     r = bandeja.seleccion(
         db, usuario, tope=acciones.MAX_SELECCION, buzon_id=buzon_id, carpeta=carpeta, q=q, vinculo=vinculo,
-        no_leidos=no_leidos,
+        no_leidos=no_leidos, carpeta_servidor=carpeta_servidor,
     )  # fmt: skip
     if r is None:
         raise HTTPException(status_code=404, detail="Buzón no encontrado")

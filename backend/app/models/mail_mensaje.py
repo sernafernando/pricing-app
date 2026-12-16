@@ -1,9 +1,10 @@
 """The mail Pricing read from each mailbox (handoffs/mail-imap-plan.md §3), filled by the `mail.sync` worker job.
 
-One `mail_mensajes` row per message of INBOX or the Sent folder, keyed by the server's (folder, UIDVALIDITY, UID); a
+One `mail_mensajes` row per message of every folder of the mailbox (LIST), keyed by the server's (folder, UIDVALIDITY, UID); a
 message already stored under its Message-ID is never stored twice in the same folder. Attachments keep only their
-metadata: the bytes stay on the server and are fetched on demand. `mail_sync_estado` is each folder's progress: the
-newest UID read and, for the night backfill, the oldest one.
+metadata: the bytes stay on the server and are fetched on demand. `mail_sync_estado` is each folder's progress (the
+newest UID read and, for the night backfill, the oldest one) and what LIST says of it: its hierarchy delimiter, its
+flags (\\Trash, \\Junk, \\Sent...) and whether the server still has it.
 
 `cliente_cust_id` / `proveedor_id` / `vinculo_por` are filled by the linking stage (E4).
 """
@@ -38,6 +39,9 @@ class MailSyncEstado(Base):
     backfill_terminado = Column(Boolean, nullable=False, default=False, server_default="false")
     ultimo_sync = Column(DateTime(timezone=True), nullable=True)
     ultimo_error = Column(String(500), nullable=True)
+    delimitador = Column(String(8), nullable=True)  # LIST's hierarchy delimiter: the folder tree
+    atributos = Column(JSON, nullable=True)  # LIST's flags of the folder
+    en_servidor = Column(Boolean, nullable=False, default=True, server_default="true")  # gone from LIST: hidden
 
     __table_args__ = (UniqueConstraint("buzon_id", "carpeta", name="uq_mail_sync_estado_carpeta"),)
 
@@ -55,7 +59,7 @@ class MailMensaje(Base):
     referencias = Column(Text, nullable=True)
     # The thread: the first Message-ID of References, else In-Reply-To, else its own Message-ID.
     hilo_id = Column(String(255), nullable=True, index=True)
-    entrante = Column(Boolean, nullable=False)  # INBOX = received, Sent folder = sent
+    entrante = Column(Boolean, nullable=False)  # the Sent folder = sent, every other folder = received
     de = Column(String(320), nullable=True, index=True)  # lower-cased address
     de_nombre = Column(String(255), nullable=True)
     para = Column(JSON, nullable=False, default=list)  # lower-cased addresses
@@ -74,12 +78,20 @@ class MailMensaje(Base):
     cliente_cust_id = Column(Integer, nullable=True, index=True)
     proveedor_id = Column(Integer, ForeignKey("proveedores.id", ondelete="SET NULL"), nullable=True, index=True)
     vinculo_por = Column(String(16), nullable=True)  # direccion | dominio | manual
+    # A mail moved in Pricing waits in its destination under `sync.UIDVALIDITY_MOVIENDO` until it has its new UID: the
+    # server's COPYUID, else the destination's sync takes it over by Message-ID, or without one by this hash of From,
+    # To, Cc, Date, Subject and size. `movido_desde` = where it was ({carpeta, uidvalidity, uid, at}) while it waits:
+    # if the server never moved it, the sync sends it back.
+    huella = Column(String(64), nullable=True)
+    movido_desde = Column(JSON, nullable=True)
+    movido_at = Column(DateTime(timezone=True), nullable=True)  # the moving request's claim, refreshed per server call
     creado_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
 
     __table_args__ = (
         UniqueConstraint("buzon_id", "carpeta", "uidvalidity", "uid", name="uq_mail_mensajes_uid"),
         Index("ix_mail_mensajes_buzon_fecha", "buzon_id", "fecha"),
         Index("ix_mail_mensajes_buzon_message_id", "buzon_id", "carpeta", "message_id"),
+        Index("ix_mail_mensajes_buzon_huella", "buzon_id", "carpeta", "huella"),
         Index("ix_mail_mensajes_no_leidos", "buzon_id", postgresql_where=text("entrante AND NOT leido")),
     )
 
