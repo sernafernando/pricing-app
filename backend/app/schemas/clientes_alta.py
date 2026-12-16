@@ -17,12 +17,21 @@ class ProvinciaOut(BaseModel):
     state_desc: Optional[str] = None
 
 
+class VendedorOut(BaseModel):
+    sm_id: int
+    nombre: Optional[str] = None
+
+
 class OpcionesAltaOut(BaseModel):
     tipos_documento: list[str]
     condiciones_fiscales: list[CondicionFiscalOut]
     provincias: list[ProvinciaOut]
     condicion_fiscal_dni: int
     habilitada: bool
+    # gbp-ws-vendedores S1: the sellers with an active GBP WS user, the creator's default and whether they may change it.
+    vendedores: list[VendedorOut]
+    vendedor: Optional[VendedorOut] = None
+    vendedor_editable: bool
 
 
 class ClienteExistenteOut(BaseModel):
@@ -51,6 +60,8 @@ class AltaClienteIn(BaseModel):
     provincia_id: Optional[int] = None
     telefono: Optional[str] = None
     email: Optional[str] = None
+    # The seller (`tb_salesman.sm_id`); left out, the creator's own (gbp-ws-vendedores S1).
+    sm_id: Optional[int] = None
 
 
 class AltaClienteOut(BaseModel):
