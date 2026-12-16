@@ -260,7 +260,6 @@ export default function SellIn() {
               marcas={marcas}
               puedeGestionar={false}
               puedeAprobar={tienePermiso('tacticals.aprobar')}
-              puedeVerificar={tienePermiso('tacticals.verificar_pagos')}
               onSaved={actualizar}
               onVerCompra={verCompra}
               onClose={cerrarPanel}
@@ -272,7 +271,6 @@ export default function SellIn() {
               campanaId={panel.id}
               puedeGestionar={false}
               puedeAprobar={tienePermiso('tacticals.aprobar')}
-              puedeVerificar={tienePermiso('tacticals.verificar_pagos')}
               onSaved={actualizar}
               onClose={cerrarPanel}
             />
@@ -282,7 +280,6 @@ export default function SellIn() {
               compraId={panel.id}
               puedeGestionar={false}
               puedeAprobar={tienePermiso('tacticals.aprobar')}
-              puedeVerificar={tienePermiso('tacticals.verificar_pagos')}
               onChanged={actualizar}
               onVerBono={verBono}
               onClose={cerrarPanel}

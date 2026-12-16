@@ -861,5 +861,9 @@ describe('TacticalsList pago verificado (siso-pago-verificado S3)', () => {
     expect(tacticalsAPI.verificarCobro).toHaveBeenCalledWith(REBATE.id, false);
     expect(await screen.findByRole('alert')).toHaveTextContent('Falta el permiso tacticals.verificar_pagos');
     expect(celdaDeCobro('Rebate HP Q1FY27').className).toMatch(/verificado/);
+
+    // The error belongs to that attempt: changing a filter clears it.
+    await userEvent.click(within(screen.getByRole('group', { name: 'Cobranza' })).getByRole('button', { name: 'Cobrados' }));
+    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
   });
 });

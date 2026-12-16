@@ -143,6 +143,7 @@ export default function TacticalsList({ marcas = [], version = 0, puedeGestionar
   const filtrar = (cambio) => {
     const nuevos = { ...filtros, ...cambio };
     setFiltros(nuevos);
+    setErrorVerificar(null);
     if (claveDe(nuevos, offset) === clave) return;
     setOffset(0);
     setAbiertos(new Set());

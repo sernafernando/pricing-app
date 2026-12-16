@@ -201,7 +201,11 @@ class TacticalCobranza(Base):
     usuario_id = Column(Integer, ForeignKey("usuarios.id", ondelete="RESTRICT"), nullable=False)  # last to save it
     # "Verificado" (siso-pago-verificado S1): who checked the payment and when; both NULL while unchecked. Migration
     # `20270154_tactical_cobranza_verificada`.
-    verificado_por = Column(Integer, ForeignKey("usuarios.id", ondelete="SET NULL"), nullable=True)
+    verificado_por = Column(
+        Integer,
+        ForeignKey("usuarios.id", ondelete="SET NULL", name="fk_tactical_cobranzas_verificado_por"),
+        nullable=True,
+    )
     verificado_at = Column(DateTime(timezone=True), nullable=True)
     created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
     updated_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now())
