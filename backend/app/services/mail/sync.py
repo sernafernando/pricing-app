@@ -50,6 +50,7 @@ logger = logging.getLogger(__name__)
 
 CARPETA_SIN_SERVIDOR = "Enviados"  # a sent mail's copy when the mailbox has no known Sent folder yet
 UIDVALIDITY_LOCAL = 0  # a sent mail's own copy before the server numbers it: no real folder has UIDVALIDITY 0
+UIDVALIDITY_MOVIENDO = -1  # a mail moved in Pricing, waiting in its destination for its new UID: no real folder has it
 SessionFactory = Callable[[], AbstractContextManager[Session]]
 INBOX = "INBOX"
 LOTE_NUEVOS = 50
@@ -148,6 +149,30 @@ def _ok(respuesta: tuple, comando: str) -> None:
 
 
 _UID = re.compile(rb"UID (\d+)")
+_COPYUID = re.compile(rb"COPYUID (\d+) ([\d:,]+) ([\d:,]+)")
+
+
+def _conjunto(texto: bytes) -> list[int]:
+    """An IMAP UID set ("4,7:9") in its order."""
+    uids: list[int] = []
+    for parte in texto.split(b","):
+        desde, _, hasta = parte.partition(b":")
+        a, b = int(desde), int(hasta or desde)
+        uids.extend(range(a, b + 1) if a <= b else range(a, b - 1, -1))
+    return uids
+
+
+def copyuid(datos: Iterable[Any]) -> Optional[tuple[int, dict[int, int]]]:
+    """UIDPLUS COPYUID out of a server answer: (the destination's UIDVALIDITY, {old UID: new UID}), or None."""
+    for dato in datos or []:
+        encontrado = _COPYUID.search(dato if isinstance(dato, bytes) else str(dato).encode())
+        if encontrado:
+            viejos, nuevos = _conjunto(encontrado.group(2)), _conjunto(encontrado.group(3))
+            if len(viejos) == len(nuevos):
+                return int(encontrado.group(1)), dict(zip(viejos, nuevos))
+    return None
+
+
 _FLAGS = re.compile(rb"FLAGS \(([^)]*)\)")
 
 
@@ -253,22 +278,31 @@ class _ImapTools:
     def _capacidades(self) -> set[str]:
         return {str(c).upper() for c in self._mb.client.capabilities}
 
-    def mover(self, carpeta: str, uids: list[int], destino: str, uidvalidity: int) -> None:
-        """UID MOVE; without MOVE, UID COPY + \\Deleted + UID EXPUNGE of exactly these UIDs (needs UIDPLUS)."""
+    def mover(
+        self, carpeta: str, uids: list[int], destino: str, uidvalidity: int
+    ) -> Optional[tuple[int, dict[int, int]]]:
+        """UID MOVE; without MOVE, UID COPY + \\Deleted + UID EXPUNGE of exactly these UIDs (needs UIDPLUS). Answers
+        UIDPLUS COPYUID (the destination's UIDVALIDITY and each mail's new UID), None when the server does not say."""
         capacidades = self._capacidades()
         if "MOVE" not in capacidades and "UIDPLUS" not in capacidades:
             raise SinUidplus()
         cliente = self._escribir(carpeta, uidvalidity)
+        cliente.response("COPYUID")  # drop an older answer's code
         tanda = ",".join(str(u) for u in uids)
         if "MOVE" in capacidades:
-            _ok(cliente.uid("MOVE", tanda, nombre_imap(destino)), "MOVE")
-            return
-        _ok(cliente.uid("COPY", tanda, nombre_imap(destino)), "COPY")
+            respuesta = cliente.uid("MOVE", tanda, nombre_imap(destino))
+            _ok(respuesta, "MOVE")
+            _, codigos = cliente.response("COPYUID")  # MOVE says it untagged (RFC 6851), some servers tagged
+            sin_etiqueta = [b"COPYUID " + c for c in codigos or [] if isinstance(c, bytes)]
+            return copyuid(sin_etiqueta + list(respuesta[1] or []))
+        respuesta = cliente.uid("COPY", tanda, nombre_imap(destino))
+        _ok(respuesta, "COPY")
         try:
             _ok(cliente.uid("STORE", tanda, "+FLAGS.SILENT", "(\\Deleted)"), "STORE")
             _ok(cliente.uid("EXPUNGE", tanda), "EXPUNGE")
         except Exception:  # noqa: BLE001 - the copy exists: never retried as a new COPY
             raise CopiadoSinQuitar(destino) from None
+        return copyuid(respuesta[1])  # COPY says it in its tagged answer
 
     def borrar(self, carpeta: str, uids: list[int], uidvalidity: int) -> None:
         """Gone for good: \\Deleted + UID EXPUNGE of exactly these UIDs. Never a plain EXPUNGE (needs UIDPLUS)."""
@@ -428,9 +462,28 @@ def guardar(db: Session, filas: list[MailMensaje]) -> int:
         if ids
         else {}
     )
+    # Moved in Pricing without a known new UID and without Message-ID: waiting here, told apart by `huella`.
+    huellas = [f.huella for f in filas if not f.message_id and f.huella]
+    esperando = (
+        {
+            h: i
+            for (i, h) in mismos.filter(
+                MailMensaje.uidvalidity == UIDVALIDITY_MOVIENDO,
+                MailMensaje.message_id.is_(None),
+                MailMensaje.huella.in_(huellas),
+            ).with_entities(MailMensaje.id, MailMensaje.huella)
+        }
+        if huellas
+        else {}
+    )
     nuevos = 0
     for fila in filas:
         if fila.uid in vistos_uid:
+            continue
+        if not fila.message_id and fila.huella in esperando:
+            db.query(MailMensaje).filter(MailMensaje.id == esperando.pop(fila.huella)).update(
+                {MailMensaje.uidvalidity: fila.uidvalidity, MailMensaje.uid: fila.uid}
+            )
             continue
         if fila.message_id and fila.message_id in vistos_id:
             fila_id, uidvalidity, carpeta = vistos_id[fila.message_id]
