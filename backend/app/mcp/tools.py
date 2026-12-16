@@ -245,6 +245,10 @@ EXCLUDED_ROUTES: dict[str, str] = {
     "/api/etiquetas-envio/operaciones-masivas-logistica": ACTIVIDAD_STAFF,
     "/api/etiquetas-envio/{shipping_id}/logistica/historial": ACTIVIDAD_STAFF,
     "/api/etiquetas-envio/pistoleado/stats": ACTIVIDAD_STAFF + " (scans per operator)",
+    # Slice C: files.
+    "/api/cuentas-corrientes/exportar": "file export (xlsx) of the current accounts; the rows are read through "
+    "cuentas_corrientes_clientes and cuentas_corrientes_proveedores",
+    "/api/administracion-caja/archivos/{archivo_id}": "file download (an attached document), not data",
 }
 
 SECRET_ARGUMENTS = frozenset({"confirm_token"})

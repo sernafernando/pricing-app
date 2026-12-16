@@ -5,12 +5,7 @@ permission), to `tools.EXCLUDED_ROUTES` (with a reason) or to a curated tool, th
 under a prefix not listed here (a new module) must be decided before CI passes (tests/mcp/test_mcp_lectura.py)."""
 
 PENDIENTES: tuple[str, ...] = (
-    "/api/administracion-caja",
-    "/api/administracion/bancos",
     "/api/claims-dashboard",
-    "/api/clientes",
-    "/api/consultas",
-    "/api/cuentas-corrientes",
     "/api/ml-ads",
     "/api/ml-bot",
     "/api/rma-control-deposito",
