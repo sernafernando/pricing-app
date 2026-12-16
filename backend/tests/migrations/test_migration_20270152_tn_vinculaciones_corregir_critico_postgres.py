@@ -27,7 +27,7 @@ def _module():
 
 def test_chains_onto_the_tables_migration() -> None:
     module = _module()
-    assert (module.revision, module.down_revision) == (REVISION, "20270149_tn_vinculaciones")
+    assert (module.revision, module.down_revision) == (REVISION, "20270151_productos_oculto_categoria")
 
 
 def test_upgrade_makes_only_corregir_critical_and_downgrade_restores_it() -> None:
