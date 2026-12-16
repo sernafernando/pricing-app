@@ -69,6 +69,12 @@ describe('the stock audit is no longer part of Métricas ML', () => {
     expect(await screen.findByText('en /auditoria-stock?sin_stock=ocultar')).toBeInTheDocument();
   });
 
+  it('an old audit link keeps its search and channel, and the board is not asked', async () => {
+    renderAt('/metricas-ml?q=epson&canal=todo&sin_stock=ocultar');
+    expect(await screen.findByText('en /auditoria-stock?q=epson&canal=todo&sin_stock=ocultar')).toBeInTheDocument();
+    expect(api.get.mock.calls.some(([url]) => url === '/ml-metricas/board')).toBe(false);
+  });
+
   it('without the audit permission that link stays on the board', async () => {
     perms.audit = false;
     renderAt('/metricas-ml?sin_stock=ocultar');

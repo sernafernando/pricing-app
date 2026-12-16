@@ -4,6 +4,7 @@ import SearchInput from '../components/SearchInput';
 import SegmentedControl from '../components/metricasMl/SegmentedControl';
 import { AuditoriaTable, AuditoriaValorStock, OcultarSinStock, useMetricasAuditoria } from '../components/metricasMl/auditoria';
 import { usePermisos } from '../contexts/PermisosContext';
+import { isTpSolo } from '../components/ventasMl/tpMode';
 import { CANAL_OPTIONS, CANALES, DEFAULT_CANAL, canalInicial, canalesPermitidos } from '../utils/metricasMlCanal';
 import styles from './AuditoriaStock.module.css';
 
@@ -17,10 +18,10 @@ const SIN_FILTROS = {};
  * `/metricas-ml` link to the audit lands here (MetricasML.jsx).
  */
 export default function AuditoriaStock() {
-  const { tienePermiso } = usePermisos();
+  const { permisos, tienePermiso } = usePermisos();
   const [searchParams, setSearchParams] = useSearchParams();
   // The channel drives the audit's sales columns; a viewer without Métricas' channels keeps ML, as before.
-  const canales = canalesPermitidos(tienePermiso);
+  const canales = canalesPermitidos(tienePermiso, { tpSolo: isTpSolo(permisos) });
   const pedido = searchParams.get('canal');
   const canal = canales.length ? canalInicial(CANALES.includes(pedido) ? pedido : DEFAULT_CANAL, canales) : DEFAULT_CANAL;
   const searchQuery = searchParams.get('q') ?? '';

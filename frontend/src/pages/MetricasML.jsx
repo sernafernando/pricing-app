@@ -272,6 +272,21 @@ export default function MetricasML() {
   // Bounded table scroller (sticky headers + "Todos" virtualization), same role as TableShell's scroller.
   const tableScrollerRef = useRef(null);
   const [searchParams, setSearchParams] = useSearchParams();
+  // An old link to the stock audit (its permission alone, or its "Ocultar sin stock") goes to its own screen, with
+  // the search and channel that screen reads too; the board is never asked for it.
+  const auditoriaLink = useMemo(() => {
+    const audita = tienePermiso(AUDIT_PERMISSION);
+    const ocultar = searchParams.get('sin_stock') === 'ocultar';
+    if (!audita || (puedeVer && !ocultar)) return null;
+    const next = new URLSearchParams();
+    for (const key of ['q', 'canal', 'sin_stock']) if (searchParams.get(key)) next.set(key, searchParams.get(key));
+    const query = next.toString();
+    return query ? `/auditoria-stock?${query}` : '/auditoria-stock';
+  }, [tienePermiso, puedeVer, searchParams]);
+  const navigate = useNavigate();
+  useEffect(() => {
+    if (auditoriaLink) navigate(auditoriaLink, { replace: true });
+  }, [auditoriaLink, navigate]);
   // The view a link describes (period, grouping, filters, sort; `defaultView` where it says nothing): the URL then
   // follows the state, so a reload keeps the view and a filtered view can be shared (U1).
   const [fromUrl] = useState(() => readMetricasUrl(searchParams, { sortKeys: linkSortKeys(puedeVerGanancia), canales }));
@@ -450,6 +465,8 @@ export default function MetricasML() {
   // The URL follows the view (replacing the entry: the filters are no navigation history), and a link to this page
   // followed while it is open (same route, another query) sets the view instead of being written over.
   useEffect(() => {
+    // Leaving for the stock audit: writing this page's URL now would navigate back over it.
+    if (auditoriaLink) return;
     const current = searchParams.toString();
     if (current !== writtenQueryRef.current) {
       writtenQueryRef.current = current;
@@ -537,6 +554,7 @@ export default function MetricasML() {
     searchParams,
     setSearchParams,
     puedeVerGanancia,
+    auditoriaLink,
   ]);
 
   // The sort follows the grouping while it is the default one: by publication, the listing type (Clásica first).
@@ -590,7 +608,7 @@ export default function MetricasML() {
   const requestSortKey = ivaSortKey(sortKey, sinIva);
 
   const cargar = useCallback(async () => {
-    if (!puedeVer) return;
+    if (!puedeVer || auditoriaLink) return;
     const requestId = ++latestRequestRef.current;
     setLoading(true);
     setErrorKind(null);
@@ -631,7 +649,7 @@ export default function MetricasML() {
     } finally {
       if (requestId === latestRequestRef.current) setLoading(false);
     }
-  }, [puedeVer, filterParams, requestSortKey, sort.desc, pageSize, allRows, isPhone, offset, rejectTp]);
+  }, [puedeVer, auditoriaLink, filterParams, requestSortKey, sort.desc, pageSize, allRows, isPhone, offset, rejectTp]);
 
   // The next part of "Todos": the same params from the next offset, its rows appended (once each, by key). The KPIs,
   // the chips and the total stay the first part's, and so do the open rows. A part of a board that is no longer the
@@ -815,14 +833,6 @@ export default function MetricasML() {
   );
   const { isVisible: kpiVisible, pickerTable: kpiPicker } = useHiddenKpis('metricas-ml.kpis-ocultos', kpiOptions);
   const paneles = usePanelLayout('paneles_metricas', PANELES);
-  const canAudit = tienePermiso(AUDIT_PERMISSION);
-  const ocultarSinStockLink = searchParams.get('sin_stock') === 'ocultar';
-  const auditoriaLink =
-    canAudit && (!puedeVer || ocultarSinStockLink) ? `/auditoria-stock${ocultarSinStockLink ? '?sin_stock=ocultar' : ''}` : null;
-  const navigate = useNavigate();
-  useEffect(() => {
-    if (auditoriaLink) navigate(auditoriaLink, { replace: true });
-  }, [auditoriaLink, navigate]);
   const kpiVisibleFigura = (id) => kpiVisible(id) && !ocultas.has(id);
   // "Filas finas": the board's Sheets-like density, remembered per browser; only the look changes.
   const { dense, toggleDense } = useRowDensity('metricas-ml.filas-finas');
