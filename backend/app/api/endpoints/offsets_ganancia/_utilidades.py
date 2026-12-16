@@ -8,7 +8,8 @@ from app.core.database import get_db
 from app.models.cur_exch_history import CurExchHistory
 from app.models.producto import ProductoERP
 from app.models.usuario import Usuario
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, require_algun_permiso
+from app.api.endpoints.offsets_ganancia._permisos import PERMISOS_BUSCAR_CATALOGO, PERMISOS_LECTURA
 from app.api.endpoints.rentabilidad_schemas import ProductoBusqueda
 from app.services.permisos_service import PermisosService
 from app.services.pm_scope import aplicar_filtro_marcas_pm
@@ -28,7 +29,7 @@ COSTO_ERP = (
 )
 
 
-@router.get("/tipo-cambio-hoy")
+@router.get("/tipo-cambio-hoy", dependencies=[Depends(require_algun_permiso(PERMISOS_LECTURA))])
 def obtener_tipo_cambio(db: Session = Depends(get_db), current_user: Usuario = Depends(get_current_user)):
     """Obtiene el tipo de cambio USD/ARS más reciente (primero tipo_cambio, fallback CurExchHistory)"""
     from app.models.tipo_cambio import TipoCambio
@@ -88,7 +89,11 @@ def buscar_productos_erp(
     ]
 
 
-@router.get("/buscar-productos-catalogo", response_model=List[ProductoBusqueda])
+@router.get(
+    "/buscar-productos-catalogo",
+    response_model=List[ProductoBusqueda],
+    dependencies=[Depends(require_algun_permiso(PERMISOS_BUSCAR_CATALOGO))],
+)
 def buscar_productos_catalogo(
     q: str = Query(..., min_length=2, description="Buscar por código (EAN) o descripción"),
     pm_ids: Optional[str] = Query(None, description="IDs de PMs separados por coma (solo full-view)"),

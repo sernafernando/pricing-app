@@ -17,6 +17,14 @@ Both endpoints require only authentication (no extra permission), per
 
 from __future__ import annotations
 
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def _permiso(rol_ventas, grant_permiso):
+    """The resumen reads ask for a screen that calls them (#2742 sweep): Gestionar Offsets in Ventas fuera."""
+    grant_permiso(rol_ventas, "ventas_fuera.ver_dashboard")
+
 
 # ---------------------------------------------------------------------------
 # /api/offset-grupos-resumen  (_consumo_grupos.py::obtener_resumen_grupos)
