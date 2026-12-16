@@ -9,41 +9,71 @@
   color: var(--cf-text-secondary);
 }
 
+/* The top bar (owner 16/12): stat blocks on the left, the filters on the right, both sitting on the same bottom
+   line, padded off the card's edges. */
 .barra {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: flex-end;
   justify-content: space-between;
-  gap: var(--space-3, 12px);
+  gap: var(--space-3) var(--space-6);
+  padding: var(--space-4) var(--space-4) 0;
 }
 
 .acciones {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-3, 12px);
+  gap: var(--space-2);
 }
 
+/* "Mis clientes" is a button-height chip like Marca and Columnas, its checkbox inside. */
 .mios {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1, 4px);
-  font-size: var(--font-sm, 13px);
-  color: var(--cf-text-primary);
-  cursor: pointer;
+  composes: filterButton from '../shared/ProductFiltersPanel.module.css';
 }
 
 .totales {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
-  gap: var(--space-2, 8px) var(--space-4, 16px);
-  color: var(--cf-text-primary);
+  gap: var(--space-3) var(--space-8);
+  margin: 0;
 }
 
-.secondary {
+.stat {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+/* As Métricas' KPI cards label theirs. */
+.statLabel {
+  font-size: var(--font-xs);
+  font-weight: var(--font-semibold);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
   color: var(--cf-text-tertiary);
-  font-size: var(--font-xs, 12px);
+}
+
+.statValue {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: var(--font-xl);
+  font-weight: var(--font-bold);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+  color: var(--cf-text-primary);
+  white-space: nowrap;
+}
+
+/* What the figures leave out (chosen brands, final-consumer receipts): one muted line under the bar. */
+.notas {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-4);
+  margin: 0;
+  padding: 0 var(--space-4);
+  font-size: var(--font-xs);
+  color: var(--cf-text-tertiary);
 }
 
 /* A quiet note under the totals (the WhatsApp chats could not be loaded): its own line, the bar keeps its layout. */
@@ -149,7 +179,8 @@
 
 .puesto {
   flex: none;
-  min-width: 2ch;
+  /* Wide enough for a 3-digit position (owner 16/12: 103 customers), so every name starts on the same line. */
+  min-width: 3ch;
   color: var(--cf-text-tertiary);
   font-size: var(--font-xs, 12px);
   font-variant-numeric: tabular-nums;
