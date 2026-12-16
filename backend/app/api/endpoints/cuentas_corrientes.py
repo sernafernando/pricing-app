@@ -22,13 +22,16 @@ import httpx
 from app.core.database import get_db, get_async_db
 from app.core.exceptions import api_error, ErrorCode
 from app.core.logging import get_logger
-from app.api.deps import get_current_user
+from app.api.deps import require_permiso
 from app.models.usuario import Usuario
 from app.models.cuenta_corriente_proveedor import CuentaCorrienteProveedor
 from app.models.cuenta_corriente_cliente import CuentaCorrienteCliente
 from app.models.tb_branch import TBBranch
 
 router = APIRouter()
+
+# The /cuentas-corrientes screen's permission (App.jsx); before, the backend asked only a login.
+PERMISO_VER = "reportes.ver_cuentas_corrientes"
 logger = get_logger(__name__)
 
 # URL interna del gbp-parser (mismo servidor)
@@ -164,7 +167,7 @@ def _query_filtered(
 @router.get("/cuentas-corrientes/sucursales")
 def listar_sucursales_cc(
     db: Session = Depends(get_db),
-    _user: Usuario = Depends(get_current_user),
+    _user: Usuario = Depends(require_permiso(PERMISO_VER)),
 ) -> list[dict]:
     """Retorna las sucursales activas para el filtro de cuentas corrientes."""
     sucursales = (
@@ -185,7 +188,7 @@ def listar_sucursales_cc(
 async def sincronizar_cuentas_corrientes(
     tipo: str = Query(..., description="'proveedores' o 'clientes'"),
     db: Session = Depends(get_async_db),
-    _user: Usuario = Depends(get_current_user),
+    _user: Usuario = Depends(require_permiso(PERMISO_VER)),
 ) -> dict:
     """
     Llama al ERP vía gbp-parser y hace truncate-and-reload en la tabla local.
@@ -251,7 +254,7 @@ async def sincronizar_cuentas_corrientes(
 @router.get("/cuentas-corrientes/proveedores")
 def listar_cuentas_corrientes_proveedores(
     db: Session = Depends(get_db),
-    _user: Usuario = Depends(get_current_user),
+    _user: Usuario = Depends(require_permiso(PERMISO_VER)),
     buscar: Optional[str] = Query(None, description="Buscar por nombre de proveedor"),
     sucursal: Optional[int] = Query(None, description="Filtrar por bra_id de sucursal"),
 ) -> dict:
@@ -268,7 +271,7 @@ def listar_cuentas_corrientes_proveedores(
 @router.get("/cuentas-corrientes/clientes")
 def listar_cuentas_corrientes_clientes(
     db: Session = Depends(get_db),
-    _user: Usuario = Depends(get_current_user),
+    _user: Usuario = Depends(require_permiso(PERMISO_VER)),
     buscar: Optional[str] = Query(None, description="Buscar por nombre de cliente"),
     sucursal: Optional[int] = Query(None, description="Filtrar por bra_id de sucursal"),
 ) -> dict:
@@ -291,7 +294,7 @@ def listar_cuentas_corrientes_clientes(
 def exportar_cuentas_corrientes(
     tipo: str = Query(..., description="'proveedores' o 'clientes'"),
     db: Session = Depends(get_db),
-    _user: Usuario = Depends(get_current_user),
+    _user: Usuario = Depends(require_permiso(PERMISO_VER)),
     buscar: Optional[str] = Query(None, description="Buscar por nombre"),
     sucursal: Optional[int] = Query(None, description="Filtrar por bra_id"),
 ) -> StreamingResponse:

@@ -8,7 +8,7 @@ Permiso: Pedile a un administrador acceso a Clientes.
 
 Sirve para buscar y consultar los clientes de la empresa, dar de alta clientes nuevos, ver sus datos completos, editar la información de contacto y la dirección, y exportar el listado a una planilla de Excel.
 
-Algunos botones dependen de permisos: **Nuevo cliente** aparece solo con el permiso para crear clientes (clientes.crear, que tienen vendedores y administración) y **Ver ranking** solo con el de las métricas de ventas por fuera. El resto de las acciones las ve todo el que tiene acceso.
+Algunos botones dependen de permisos: **Nuevo cliente** aparece solo con el permiso para crear clientes (clientes.crear, que tienen vendedores y administración), **Ver ranking** solo con el de las métricas de ventas por fuera, y **Editar** en el detalle solo con el de editar datos de clientes (clientes.editar). El resto de las acciones las ve todo el que tiene acceso.
 
 ## Cómo se usa
 
@@ -93,7 +93,7 @@ Al hacer clic en el nombre se abre la ficha **Cliente #N** con estas secciones:
 
 Arriba de las secciones, con el permiso para ver los chats de WhatsApp, aparece **Chats de WhatsApp** si el cliente tiene algún chat que podés leer: abre en **CRM → WhatsApp** su chat más reciente, con el panel del cliente al lado.
 
-El botón **Editar** habilita para modificar **Nombre Comercial**, **Email**, **Teléfono**, **Celular**, **Dirección**, **Ciudad** y **Código Postal**. Mientras editás aparecen **Guardar** y **Cancelar**. Al guardar bien muestra **Cliente actualizado correctamente**; si falla, **Error al actualizar cliente**. Para salir de la ficha usá **Cerrar** o la cruz de arriba.
+Con el permiso para editar datos de clientes (clientes.editar, que tiene todo el que ya veía Clientes), el botón **Editar** habilita para modificar **Nombre Comercial**, **Email**, **Teléfono**, **Celular**, **Dirección**, **Ciudad** y **Código Postal**. Mientras editás aparecen **Guardar** y **Cancelar**. Al guardar bien muestra **Cliente actualizado correctamente**; si falla, **Error al actualizar cliente**. Para salir de la ficha usá **Cerrar** o la cruz de arriba.
 
 ### Mails
 

@@ -48,3 +48,18 @@ describe('ModalDetalleCliente WhatsApp link', () => {
     expect(screen.queryByRole('link', { name: /Chats de WhatsApp/ })).not.toBeInTheDocument();
   });
 });
+
+describe('ModalDetalleCliente Editar', () => {
+  // Editing the main data (PATCH /clientes/{id}) asks clientes.editar on the backend: the button follows it.
+  it('shows Editar with clientes.editar', () => {
+    perms.granted = ['clientes.editar'];
+    ficha();
+    expect(screen.getByRole('button', { name: /Editar/ })).toBeInTheDocument();
+  });
+
+  it('hides Editar without clientes.editar', () => {
+    perms.granted = [];
+    ficha();
+    expect(screen.queryByRole('button', { name: /Editar/ })).not.toBeInTheDocument();
+  });
+});
