@@ -22,6 +22,7 @@ from app.models.usuario import Usuario
 from app.services.costo_si.lote import FUENTE_COSTO_SI
 from app.services.permisos_service import PermisosService
 from app.services.pricing_calculator import (
+    ContextoPricing,
     calcular_precio_producto,
     calcular_comision_ml_total,
     calcular_limpio,
@@ -74,11 +75,12 @@ def _costo_expuesto(db: Session, user: Usuario, costo_ars: Optional[float], fuen
     return None
 
 
-def obtener_markup_adicional_cuotas(db: Session) -> float:
-    """Obtiene el valor de markup adicional para cuotas desde pricing_constants"""
+def obtener_markup_adicional_cuotas(db: Session, constantes: Optional[dict] = None) -> float:
+    """Obtiene el valor de markup adicional para cuotas desde pricing_constants (`constantes`: already read)."""
     from app.services.pricing_calculator import obtener_constantes_pricing
 
-    constantes = obtener_constantes_pricing(db)
+    if constantes is None:
+        constantes = obtener_constantes_pricing(db)
     return constantes.get("markup_adicional_cuotas", 4.0)
 
 
@@ -1286,13 +1288,12 @@ def aplicar_markup_masivo(
     Porta la lógica del script de consola aplicar-markup-visible.js.
     """
     from app.services.permisos_service import verificar_permiso
-    from app.services.pricing_calculator import (
-        obtener_grupo_subcategoria,
-    )
 
     if not verificar_permiso(db, current_user, "productos.aplicar_markup_masivo"):
         raise HTTPException(status_code=403, detail="No tienes permiso para aplicar markup masivo")
 
+    # Constants, groups and commissions are read once for the whole request, not per product (N+1)
+    contexto = ContextoPricing(db)
     tipo_cambio_usd = obtener_tipo_cambio_actual(db, "USD")
     costos_masivo = costos_ars_actuales(db, request.item_ids, tipo_cambio_usd)  # one query for the whole set
     resultados = []
@@ -1349,6 +1350,7 @@ def aplicar_markup_masivo(
                 markup_objetivo=request.markup_objetivo,
                 tipo_cambio=tipo_cambio,
                 adicional_markup=0,  # Sin adicional → markup real == objetivo
+                contexto=contexto,
             )
 
             if "error" in calculo:
@@ -1359,9 +1361,16 @@ def aplicar_markup_masivo(
             precio_nuevo = float(calculo["precio"])
 
             # Markup real of the price actually stored (rounded), by the shared formula
-            grupo_id = obtener_grupo_subcategoria(db, producto.subcategoria_id)
+            grupo_id = contexto.grupo(producto.subcategoria_id)
             calculo_markup = limpio_y_markup(
-                db, producto, round(precio_nuevo), request.pricelist_id, grupo_id, costo_ars, costo_envio
+                db,
+                producto,
+                round(precio_nuevo),
+                request.pricelist_id,
+                grupo_id,
+                costo_ars,
+                costo_envio,
+                contexto=contexto,
             )
 
             if calculo_markup is None:
@@ -1396,7 +1405,7 @@ def aplicar_markup_masivo(
                 if pricing_obj.markup_adicional_cuotas_custom is not None:
                     adicional = float(pricing_obj.markup_adicional_cuotas_custom)
                 else:
-                    adicional = obtener_markup_adicional_cuotas(db)
+                    adicional = obtener_markup_adicional_cuotas(db, contexto.constantes)
 
                 cuotas_config = {
                     "precio_3_cuotas": 17,
@@ -1417,6 +1426,7 @@ def aplicar_markup_masivo(
                             markup_objetivo=request.markup_objetivo,
                             tipo_cambio=tipo_cambio,
                             adicional_markup=adicional,
+                            contexto=contexto,
                         )
                         if "error" not in cal_cuota:
                             precio_cuota = round(cal_cuota["precio"], 2)
@@ -1431,7 +1441,9 @@ def aplicar_markup_masivo(
                         )
 
             # Every stored % and the Web Transferencia price follow the new prices (web-transf-congruente L1)
-            recalcular_tras_cambio_de_precio(db, [item_id], MOTIVO_CLASICA, usuario_id=current_user.id)
+            recalcular_tras_cambio_de_precio(
+                db, [item_id], MOTIVO_CLASICA, usuario_id=current_user.id, contexto=contexto
+            )
 
             db.commit()
 

@@ -846,7 +846,7 @@ def test_backfill_dry_run_lists_before_after_and_writes_nothing_then_applies_onc
     _pricing(mundo, SIN_COSTO_ID, precio_lista_ml=CLASICA, markup_calculado=7.0)
     mundo.commit()
 
-    simulado = mb.backfill(mundo)
+    simulado = mb.backfill(mundo).diferencias
 
     por_columna = {(d.item_id, d.columna): d for d in simulado}
     assert por_columna[(C, "markup_calculado")].antes == -6.44
@@ -856,13 +856,13 @@ def test_backfill_dry_run_lists_before_after_and_writes_nothing_then_applies_onc
     assert float(_fila(mundo, C).markup_calculado) == -6.44  # dry-run: nothing written
     assert float(_fila(mundo, C).precio_web_transferencia) == 40090.0
 
-    aplicado = mb.backfill(mundo, aplicar=True)
+    aplicado = mb.backfill(mundo, aplicar=True).diferencias
 
     assert aplicado == simulado
     assert float(_fila(mundo, C).markup_calculado) == pytest.approx(_vivo(mundo, C), abs=0.01)
     assert _markup_web(mundo, C) == pytest.approx(_vivo(mundo, C) + 12.0, abs=0.02)
     assert float(_fila(mundo, SIN_COSTO_ID).markup_calculado) == 7.0
-    assert mb.backfill(mundo) == []  # idempotent: a second run finds nothing
+    assert mb.backfill(mundo).diferencias == []  # idempotent: a second run finds nothing
 
 
 def test_one_product_whose_markups_fail_does_not_sink_the_others(mundo, active_user, permisos, monkeypatch) -> None:
@@ -942,3 +942,373 @@ def test_bulk_clasica_markup_answers_the_stored_price(mundo, active_user) -> Non
     )
 
     assert r["resultados"][0]["precio_nuevo"] == float(_fila(mundo, C).precio_lista_ml)
+
+
+def test_backfill_runs_one_transaction_per_product_and_reports_the_failed_one(mundo, monkeypatch) -> None:
+    """Review (1): a product whose recompute raises (a lock timeout, bad data) is rolled back alone, logged and
+    reported as failed; the run goes on and commits the others."""
+    from app.services import markups_backfill as mb
+
+    _pricing(mundo, C, precio_lista_ml=CLASICA, markup_calculado=-6.44)
+    _pricing(mundo, S, precio_web_transferencia=1.0)  # no Clásica: its web price follows cost + n
+    mundo.commit()
+    real = mb.recalcular_tras_cambio_de_precio
+
+    def recompute(db, ids, *a, **k):
+        if C in ids:
+            raise RuntimeError("canceling statement due to lock timeout")
+        return real(db, ids, *a, **k)
+
+    monkeypatch.setattr(mb, "recalcular_tras_cambio_de_precio", recompute)
+
+    resultado = mb.backfill(mundo, aplicar=True)
+
+    assert resultado.fallidos == [C]
+    assert resultado.ok == [S] and resultado.cambiados == [S]
+    assert {d.item_id for d in resultado.diferencias} == {S}
+    assert float(_fila(mundo, C).markup_calculado) == -6.44  # rolled back alone
+    assert float(_fila(mundo, S).precio_web_transferencia) != 1.0  # committed
+    monkeypatch.setattr(mb, "recalcular_tras_cambio_de_precio", real)
+    segundo = mb.backfill(mundo, [S])
+    assert (segundo.ok, segundo.cambiados, segundo.fallidos, segundo.diferencias) == ([S], [], [], [])
+
+
+def test_backfill_script_prints_the_summary_even_when_the_run_breaks(monkeypatch, capsys) -> None:
+    import sys
+    from types import SimpleNamespace
+
+    from app.scripts import backfill_markups_productos as script
+
+    def corre(db, items, *, aplicar, resultado):
+        resultado.ok.extend([C, S])
+        resultado.cambiados.append(S)
+        resultado.fallidos.append(SIN_COSTO_ID)
+        raise RuntimeError("se cortó la conexión")
+
+    monkeypatch.setattr(script, "backfill", corre)
+    monkeypatch.setattr(script, "SessionLocal", lambda: SimpleNamespace(close=lambda: None))
+    monkeypatch.setattr(sys, "argv", ["backfill_markups_productos"])
+
+    with pytest.raises(RuntimeError):
+        script.main()
+
+    salida = capsys.readouterr().out
+    assert "ok 2, cambiados 1, fallidos 1" in salida
+    assert f"cambiados: {S}" in salida and f"fallidos: {SIN_COSTO_ID}" in salida
+
+
+# --- review (2): the bulk paths load the shared pricing inputs once per batch, not per product ----------------------
+
+TRES = (9311, 9312, 9313)
+SUBCATEGORIA = 77
+
+
+def _tres_de_una_subcategoria(db) -> list:
+    for item_id in TRES:
+        db.add(
+            ProductoERP(
+                item_id=item_id,
+                codigo=f"C{item_id}",
+                descripcion="Producto",
+                costo=100,
+                moneda_costo="USD",
+                iva=21.0,
+                envio=0.0,
+                activo=True,
+                subcategoria_id=SUBCATEGORIA,
+            )
+        )
+        _pricing(db, item_id, precio_lista_ml=CLASICA, precio_pvp=CLASICA, participa_rebate=True)
+    return list(TRES)
+
+
+def _contar(monkeypatch, nombre: str) -> list:
+    """Record every call of `pricing_calculator.<nombre>`, wherever the app imported it by name."""
+    import sys
+
+    from app.services import pricing_calculator as pc
+
+    real = getattr(pc, nombre)
+    llamadas: list = []
+
+    def contador(db, *args, **kwargs):
+        llamadas.append(args + tuple(kwargs.values()))
+        return real(db, *args, **kwargs)
+
+    for modulo in list(sys.modules.values()):
+        if getattr(modulo, "__name__", "").startswith("app.") and getattr(modulo, nombre, None) is real:
+            monkeypatch.setattr(modulo, nombre, contador)
+    return llamadas
+
+
+def _una_vez_cada_una(llamadas: list) -> bool:
+    return len(llamadas) == len(set(llamadas))
+
+
+def test_stored_markups_recompute_loads_constants_group_and_commission_once_per_batch(mundo, monkeypatch) -> None:
+    ids = _tres_de_una_subcategoria(mundo)
+    constantes = _contar(monkeypatch, "obtener_constantes_pricing")
+    grupos = _contar(monkeypatch, "obtener_grupo_subcategoria")
+    comisiones = _contar(monkeypatch, "obtener_comision_base")
+
+    rms.recalcular_markups_guardados(mundo, ids)
+
+    assert len(constantes) == 1, constantes
+    assert grupos == [(SUBCATEGORIA,)], grupos
+    assert _una_vez_cada_una(comisiones) and (4, 1) in comisiones and (12, 1) in comisiones, comisiones
+    for item_id in ids:  # same figures as before the cache
+        assert float(_fila(mundo, item_id).markup_calculado) == _formula_vieja(mundo, CLASICA, 4)
+
+
+def test_bulk_clasica_markup_loads_constants_group_and_commission_once_per_request(
+    mundo, active_user, monkeypatch
+) -> None:
+    ids = _tres_de_una_subcategoria(mundo)
+    mundo.commit()
+    mundo.autoflush = False
+    constantes = _contar(monkeypatch, "obtener_constantes_pricing")
+    grupos = _contar(monkeypatch, "obtener_grupo_subcategoria")
+    comisiones = _contar(monkeypatch, "obtener_comision_base")
+
+    r = ep.aplicar_markup_masivo(
+        ep.AplicarMarkupMasivoRequest(markup_objetivo=30.0, recalcular_cuotas=True, item_ids=ids),
+        db=mundo,
+        current_user=active_user,
+    )
+
+    assert r["ok"] == 3
+    assert len(constantes) == 1, constantes
+    assert grupos == [(SUBCATEGORIA,)], grupos
+    assert _una_vez_cada_una(comisiones) and (4, 1) in comisiones and (17, 1) in comisiones, comisiones
+
+
+# --- review (3): the rebate toggle goes through the one shared recompute ---------------------------------------------
+
+
+def test_rebate_toggle_stores_the_shared_recompute_figures(mundo, active_user) -> None:
+    from app.api.endpoints.productos_shared import RebateUpdate
+
+    _pricing(mundo, C, precio_lista_ml=CLASICA, **_RANCIOS)
+    mundo.commit()
+    mundo.autoflush = False
+
+    epp.actualizar_rebate(
+        C, RebateUpdate(participa_rebate=True, porcentaje_rebate=5.0), db=mundo, current_user=active_user
+    )
+
+    markups = _congruente(mundo, C)
+    vieja = _formula_vieja(mundo, CLASICA / (1 - 5.0 / 100), 4)
+    assert (markups["markup_rebate"], markups["markup_calculado"]) == (77.25, 68.39), (markups, vieja)
+    assert markups["markup_rebate"] == vieja
+
+    epp.actualizar_rebate(
+        C, RebateUpdate(participa_rebate=True, porcentaje_rebate=8.0), db=mundo, current_user=active_user
+    )
+
+    markups = _congruente(mundo, C)
+    vieja = _formula_vieja(mundo, CLASICA / (1 - 8.0 / 100), 4)
+    assert markups["markup_rebate"] == 83.03 == vieja, (markups, vieja)
+
+    epp.actualizar_rebate(
+        C, RebateUpdate(participa_rebate=False, porcentaje_rebate=8.0), db=mundo, current_user=active_user
+    )
+
+    assert _congruente(mundo, C)["markup_rebate"] is None
+
+
+# --- review (5): every writer stores the exact figures the formula before the shared recompute gave ----------------
+# Fixed inputs: USD 100 at TC 1000 (costo SI 100 000), IVA 21, Clásica commission 12 %, shipping 0, n = 12.
+# `_formula_vieja` is the inline computation the writers ran at base 7af63d4fa (e.g. `setear_precio`): commission →
+# limpio → markup over cost, as a % rounded to 2 decimals. Each test asserts stored == old formula == literal.
+
+NUEVO = CLASICA * 1.2  # 300 000
+
+
+def _formula_vieja(db, precio: float, pricelist_id: int, costo_ars: float = 100 * TC) -> float:
+    from app.services.pricing_calculator import (
+        calcular_comision_ml_total,
+        calcular_limpio,
+        markup_sobre_costo,
+        obtener_comision_base,
+        pct,
+    )
+
+    comision_base = obtener_comision_base(db, pricelist_id, 1)
+    comisiones = calcular_comision_ml_total(precio, comision_base, 21.0, db=db)
+    limpio = calcular_limpio(precio, 21.0, 0.0, comisiones["comision_total"], db=db, grupo_id=1)
+    return pct(markup_sobre_costo(limpio, costo_ars))
+
+
+def _exactos(db, item_id: int, *columnas: str) -> dict:
+    fila = _fila(db, item_id)
+    return {c: (None if getattr(fila, c) is None else round(float(getattr(fila, c)), 2)) for c in columnas}
+
+
+_WEB = ("precio_web_transferencia", "markup_web_real")
+
+
+def test_exact_precios_set(mundo, active_user) -> None:
+    _pricing(mundo, C, precio_lista_ml=CLASICA, **_RANCIOS)
+    mundo.autoflush = False
+
+    ep.setear_precio(ep.SetPrecioRequest(item_id=C, precio_lista_ml=NUEVO), db=mundo, current_user=active_user)
+
+    obtenido = _exactos(mundo, C, "markup_calculado", *_WEB)
+    vieja = _formula_vieja(mundo, NUEVO, 4)
+    assert obtenido == {"markup_calculado": 102.07, "precio_web_transferencia": 280660.0, "markup_web_real": 114.07}, (
+        obtenido,
+        vieja,
+    )
+    assert obtenido["markup_calculado"] == vieja
+
+
+@pytest.mark.parametrize(
+    ("lista_tipo", "columna", "pricelist_id", "esperado"),
+    [("web", "markup_calculado", 4, 102.07), ("pvp", "markup_pvp", 12, 102.07)],
+)
+def test_exact_quick_edit(mundo, active_user, lista_tipo, columna, pricelist_id, esperado) -> None:
+    _pricing(mundo, C, precio_lista_ml=CLASICA, precio_pvp=CLASICA, **_RANCIOS)
+    mundo.autoflush = False
+
+    ep.setear_precio_rapido(
+        C, precio=NUEVO, recalcular_cuotas=False, lista_tipo=lista_tipo, db=mundo, current_user=active_user
+    )
+
+    obtenido = _exactos(mundo, C, columna)[columna]
+    vieja = _formula_vieja(mundo, NUEVO, pricelist_id)
+    assert obtenido == esperado == vieja, (obtenido, vieja)
+
+
+@pytest.mark.parametrize(
+    ("tipo_cuota", "lista_tipo", "columna", "pricelist_id", "esperado"),
+    [("clasica", "web", "markup_calculado", 4, 102.07), ("3", "pvp", "markup_pvp_3_cuotas", 18, 102.07)],
+)
+def test_exact_cuota_edit(mundo, active_user, permisos, tipo_cuota, lista_tipo, columna, pricelist_id, esperado):
+    _pricing(mundo, C, precio_lista_ml=CLASICA, precio_pvp=CLASICA, precio_pvp_3_cuotas=CLASICA, **_RANCIOS)
+    mundo.autoflush = False
+
+    ep.setear_precio_cuota(C, tipo_cuota, NUEVO, lista_tipo=lista_tipo, db=mundo, current_user=active_user)
+
+    obtenido = _exactos(mundo, C, columna)[columna]
+    vieja = _formula_vieja(mundo, NUEVO, pricelist_id)
+    assert obtenido == esperado == vieja, (obtenido, vieja)
+
+
+def test_exact_cuotas_recompute(mundo, active_user) -> None:
+    _pricing(mundo, C, precio_pvp=CLASICA, markup_pvp_3_cuotas=-99.0)
+    mundo.autoflush = False
+
+    ep.recalcular_cuotas_desde_clasica(C, lista_tipo="pvp", db=mundo, current_user=active_user)
+
+    obtenido = _exactos(mundo, C, "precio_pvp_3_cuotas", "markup_pvp_3_cuotas", "precio_pvp_12_cuotas")
+    vieja = _formula_vieja(mundo, obtenido["precio_pvp_3_cuotas"], 18)
+    assert obtenido == {
+        "precio_pvp_3_cuotas": 256006.0,
+        "markup_pvp_3_cuotas": 72.43,
+        "precio_pvp_12_cuotas": 256006.0,
+    }, (
+        obtenido,
+        vieja,
+    )
+    assert obtenido["markup_pvp_3_cuotas"] == vieja
+
+
+def test_exact_bulk_clasica_markup(mundo, active_user) -> None:
+    _pricing(mundo, C, precio_lista_ml=CLASICA, **_RANCIOS)
+    mundo.autoflush = False
+
+    ep.aplicar_markup_masivo(
+        ep.AplicarMarkupMasivoRequest(markup_objetivo=30.0, recalcular_cuotas=False, item_ids=[C]),
+        db=mundo,
+        current_user=active_user,
+    )
+
+    obtenido = _exactos(mundo, C, "precio_lista_ml", "markup_calculado", *_WEB)
+    vieja = _formula_vieja(mundo, obtenido["precio_lista_ml"], 4)
+    esperado = {
+        "precio_lista_ml": 192944.0,
+        "markup_calculado": 29.96,
+        "precio_web_transferencia": 186120.0,
+        "markup_web_real": 41.96,
+    }
+    assert obtenido == esperado, (obtenido, vieja)
+    assert obtenido["markup_calculado"] == vieja
+
+
+def test_exact_bulk_pvp(mundo, active_user, permisos) -> None:
+    from app.api.endpoints.productos_shared import CalculoPVPMasivoRequest
+
+    _pricing(mundo, C, precio_lista_ml=CLASICA, markup_pvp=-99.0, markup_pvp_12_cuotas=-99.0)
+    mundo.commit()
+    mundo.autoflush = False
+
+    epp.calcular_pvp_masivo(
+        CalculoPVPMasivoRequest(item_ids=[C], markup_pvp_clasica=40.0, adicional_cuotas=5.0),
+        db=mundo,
+        current_user=active_user,
+    )
+
+    obtenido = _exactos(mundo, C, "precio_pvp", "markup_pvp", "precio_pvp_12_cuotas", "markup_pvp_12_cuotas")
+    vieja = (
+        _formula_vieja(mundo, obtenido["precio_pvp"], 12),
+        _formula_vieja(mundo, obtenido["precio_pvp_12_cuotas"], 21),
+    )
+    esperado = {
+        "precio_pvp": 207886.0,
+        "markup_pvp": 40.02,
+        "precio_pvp_12_cuotas": 215137.0,
+        "markup_pvp_12_cuotas": 44.91,
+    }
+    assert obtenido == esperado, (obtenido, vieja)
+    assert (obtenido["markup_pvp"], obtenido["markup_pvp_12_cuotas"]) == vieja
+
+
+def test_exact_bulk_cuotas_recompute(mundo, active_user, permisos) -> None:
+    from app.api.endpoints.productos_shared import RecalcularCuotasMasivoRequest
+
+    _pricing(mundo, C, precio_pvp=CLASICA, markup_pvp_3_cuotas=-99.0)
+    mundo.commit()
+    mundo.autoflush = False
+
+    epp.recalcular_cuotas_masivo(
+        RecalcularCuotasMasivoRequest(item_ids=[C], lista_tipo="pvp"), db=mundo, current_user=active_user
+    )
+
+    obtenido = _exactos(mundo, C, "precio_pvp_3_cuotas", "markup_pvp_3_cuotas")
+    vieja = _formula_vieja(mundo, obtenido["precio_pvp_3_cuotas"], 18)
+    assert obtenido == {"precio_pvp_3_cuotas": 256006.0, "markup_pvp_3_cuotas": 72.43}, (obtenido, vieja)
+    assert obtenido["markup_pvp_3_cuotas"] == vieja
+
+
+def test_exact_promo(mundo, monkeypatch) -> None:
+    _pricing(mundo, C, precio_lista_ml=CLASICA, markup_calculado=-99.0)
+    mundo.commit()
+
+    _promo_en_clasica(mundo, monkeypatch, C, NUEVO)
+
+    obtenido = _exactos(mundo, C, "precio_lista_ml", "markup_calculado", *_WEB)
+    vieja = _formula_vieja(mundo, NUEVO, 4)
+    esperado = {
+        "precio_lista_ml": NUEVO,
+        "markup_calculado": 102.07,
+        "precio_web_transferencia": 280660.0,
+        "markup_web_real": 114.07,
+    }
+    assert obtenido == esperado, (obtenido, vieja)
+    assert obtenido["markup_calculado"] == vieja
+
+
+def test_exact_erp_initial_price(mundo) -> None:
+    from app.core.constants import SYSTEM_USERNAME
+    from app.models.usuario import Usuario
+    from tests.services.test_erp_sync_batch_prefetch import _producto, _run_sync
+
+    mundo.add(Usuario(username=SYSTEM_USERNAME, nombre="Sistema"))
+    mundo.commit()
+    fila = _producto(S, codigo=f"C{S}", iva=21, precio_publicado=CLASICA, moneda_costo="USD", coslis_price=100)
+    _run_sync(mundo, [fila], {}, mundo.query(Usuario).filter_by(username=SYSTEM_USERNAME).one())
+
+    obtenido = _exactos(mundo, S, "precio_lista_ml", "markup_calculado")
+    vieja = _formula_vieja(mundo, CLASICA, 4)
+    assert obtenido == {"precio_lista_ml": CLASICA, "markup_calculado": 68.39}, (obtenido, vieja)
+    assert obtenido["markup_calculado"] == vieja

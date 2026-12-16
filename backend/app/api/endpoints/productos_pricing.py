@@ -22,6 +22,7 @@ from app.services.recalcular_markups_service import limpio_y_markup
 from app.services.web_transferencia import (
     MOTIVO_MASIVO,
     MOTIVO_N,
+    MOTIVO_CLASICA,
     SIN_COSTO,
     bloquear_filas,
     recalcular_precios_web,
@@ -111,18 +112,6 @@ def _filtros_publicacion(query, db: Session, filtros: Optional[dict]):
     return _apply_nuevos_7_dias_filter(query, filtros.get("nuevos_ultimos_7_dias"))
 
 
-def _recalcular_markup_rebate(db: Session, item_id: int, pricing: ProductoPricing):
-    """markup_rebate for `pricing` as it stands now (None when not applicable)."""
-    from app.services.envio_real_service import resolver_costo_envio
-    from app.services.pricing_calculator import calcular_markup_rebate, obtener_tipo_cambio_actual
-
-    producto = db.query(ProductoERP).filter(ProductoERP.item_id == item_id).first()
-    if not producto:
-        return None
-    tipo_cambio = obtener_tipo_cambio_actual(db, "USD") if producto.moneda_costo == "USD" else None
-    return calcular_markup_rebate(db, producto, pricing, tipo_cambio, costo_envio=resolver_costo_envio(db, producto))
-
-
 @router.patch("/productos/{item_id}/rebate")
 def actualizar_rebate(
     item_id: int, datos: RebateUpdate, db: Session = Depends(get_db), current_user=Depends(get_current_user)
@@ -158,9 +147,9 @@ def actualizar_rebate(
         pricing.porcentaje_rebate = datos.porcentaje_rebate
         pricing.fecha_modificacion = datetime.now(UTC)
 
-    # markup_rebate depends on participa_rebate/porcentaje_rebate and list
-    # filters read the stored column: recompute it in this same transaction.
-    pricing.markup_rebate = _recalcular_markup_rebate(db, item_id, pricing)
+    # markup_rebate depends on participa_rebate/porcentaje_rebate and list filters read the stored column: the one
+    # shared recompute rewrites it (with every other stored %) in this same transaction.
+    recalcular_tras_cambio_de_precio(db, [item_id], MOTIVO_CLASICA, usuario_id=current_user.id)
 
     db.commit()
     db.refresh(pricing)

@@ -7,8 +7,11 @@ Ejecutar (primero SIEMPRE en dry-run, que es el default):
     python -m app.scripts.backfill_markups_productos --items 337 912 # solo esos productos
     python -m app.scripts.backfill_markups_productos --aplicar       # escribe (otra corrida no encuentra nada)
 
-Va de a 200 productos; cada lote espera hasta 5 s una fila que esté editando alguien (lock_timeout). Si se corta por
-eso, volver a correrlo: es idempotente y los lotes ya aplicados no aparecen de nuevo.
+Una transacción por producto: con --aplicar cada uno se confirma solo; en dry-run cada uno se deshace. Un producto
+cuya fila está editando alguien espera a lo sumo 2 s (lock_timeout) y falla solo: se registra en el log y la corrida
+sigue con los demás. Al final SIEMPRE imprime el resumen (ok / cambiados / fallidos con sus item_id), aunque la
+corrida se corte. Para los fallidos, volver a correrlo (con --items): es idempotente y lo ya aplicado no aparece de
+nuevo.
 """
 
 import sys
@@ -25,7 +28,25 @@ import argparse
 from collections import Counter
 
 from app.core.database import SessionLocal
-from app.services.markups_backfill import backfill
+from app.services.markups_backfill import ResultadoBackfill, backfill
+
+
+def _ids(ids: list[int]) -> str:
+    return " ".join(str(i) for i in ids) or "-"
+
+
+def imprimir_resumen(resultado: ResultadoBackfill, aplicar: bool) -> None:
+    """The before → after table and the ok / changed / failed summary with their item ids."""
+    print("item_id\tcolumna\tantes\tdespues")
+    for d in resultado.diferencias:
+        print(f"{d.item_id}\t{d.columna}\t{d.antes}\t{d.despues}")
+    print(f"\nPor columna: {dict(Counter(d.columna for d in resultado.diferencias))}")
+    print(
+        f"{'APLICADO' if aplicar else '[DRY-RUN] nada escrito'}: ok {len(resultado.ok)}, "
+        f"cambiados {len(resultado.cambiados)}, fallidos {len(resultado.fallidos)}"
+    )
+    print(f"  cambiados: {_ids(resultado.cambiados)}")
+    print(f"  fallidos: {_ids(resultado.fallidos)}")
 
 
 def main() -> int:
@@ -34,21 +55,14 @@ def main() -> int:
     parser.add_argument("--items", type=int, nargs="+", help="Solo estos item_id")
     args = parser.parse_args()
 
+    resultado = ResultadoBackfill()
     db = SessionLocal()
     try:
-        diferencias = backfill(db, args.items, aplicar=args.aplicar)
+        backfill(db, args.items, aplicar=args.aplicar, resultado=resultado)
     finally:
         db.close()
-
-    print("item_id\tcolumna\tantes\tdespues")
-    for d in diferencias:
-        print(f"{d.item_id}\t{d.columna}\t{d.antes}\t{d.despues}")
-    productos = {d.item_id for d in diferencias}
-    print(
-        f"\n{'APLICADO' if args.aplicar else '[DRY-RUN] nada escrito'}: {len(productos)} productos, {len(diferencias)} valores"
-    )
-    print(f"Por columna: {dict(Counter(d.columna for d in diferencias))}")
-    return 0
+        imprimir_resumen(resultado, args.aplicar)  # even when the run was cut: what it did so far
+    return 1 if resultado.fallidos else 0
 
 
 if __name__ == "__main__":

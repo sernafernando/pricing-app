@@ -14,6 +14,7 @@ from app.models.producto import ProductoERP, ProductoPricing
 from app.services.envio_real_service import resolver_costos_envio_batch
 from app.services.pricing_calculator import (
     VARIOS_DEFAULT,
+    ContextoPricing,
     calcular_comision_ml_total,
     calcular_limpio,
     calcular_markup,
@@ -113,29 +114,51 @@ def limpio_y_markup(
     costo_ars: Optional[float],
     costo_envio: float,
     constantes: Optional[Dict] = None,
+    contexto: Optional[ContextoPricing] = None,
 ) -> Optional[Tuple[float, Optional[float]]]:
     """THE markup formula of a list price: (limpio, markup %) of `precio` on `pricelist_id` over `costo_ars`.
 
     None without a commission for that list; the markup is None when the cost is unknown (never a made-up 0). Every
     stored markup (`recalcular_markups_guardados`) and every figure an endpoint answers from a price comes from here.
+    A batch passes its `contexto` so the commission and the constants are read once per batch, not per call.
     """
-    comision_base = obtener_comision_base(db, pricelist_id, grupo_id)
+    if contexto is not None:
+        comision_base = contexto.comision(pricelist_id, grupo_id)
+        constantes = constantes if constantes is not None else contexto.constantes
+    else:
+        comision_base = obtener_comision_base(db, pricelist_id, grupo_id)
     if not comision_base:
         return None
+    if constantes is None:
+        constantes = obtener_constantes_pricing(db)  # once for both steps below
     comisiones = calcular_comision_ml_total(
         float(precio), comision_base, producto.iva, VARIOS_DEFAULT, db=db, constantes=constantes
     )
     limpio = calcular_limpio(
-        float(precio), producto.iva, costo_envio, comisiones["comision_total"], db=db, grupo_id=grupo_id
+        float(precio),
+        producto.iva,
+        costo_envio,
+        comisiones["comision_total"],
+        db=db,
+        constantes=constantes,
+        grupo_id=grupo_id,
     )
     return limpio, (None if costo_ars is None else pct(calcular_markup(limpio, costo_ars)))
 
 
 def _markup_clasica(
-    db: Session, pricing: ProductoPricing, producto: ProductoERP, costo_ars: float, costo_envio: float, grupo_id: int
+    db: Session,
+    pricing: ProductoPricing,
+    producto: ProductoERP,
+    costo_ars: float,
+    costo_envio: float,
+    grupo_id: int,
+    contexto: Optional[ContextoPricing] = None,
 ) -> Optional[float]:
     """`markup_calculado` (%) of the stored ML Clásica price over `costo_ars`; None without a list 4 commission."""
-    calculo = limpio_y_markup(db, producto, pricing.precio_lista_ml, 4, grupo_id, costo_ars, costo_envio)
+    calculo = limpio_y_markup(
+        db, producto, pricing.precio_lista_ml, 4, grupo_id, costo_ars, costo_envio, contexto=contexto
+    )
     return None if calculo is None else calculo[1]
 
 
@@ -143,7 +166,7 @@ def _markup_clasica(
 markup_clasica_vivo = _markup_clasica
 
 
-# Stored PVP markups: (price column, pricelist, markup column), as `scripts/recalcular_markups_pricing.py`.
+# Stored PVP markups: (price column, pricelist, markup column).
 _PVP = (
     ("precio_pvp", 12, "markup_pvp"),
     ("precio_pvp_3_cuotas", 18, "markup_pvp_3_cuotas"),
@@ -174,13 +197,16 @@ def _positivo(valor) -> Optional[float]:
     return float(valor) if valor is not None and float(valor) > 0 else None
 
 
-def recalcular_markups_guardados(db: Session, item_ids: Iterable[int], *, aislar: bool = True) -> List[Omitido]:
+def recalcular_markups_guardados(
+    db: Session, item_ids: Iterable[int], *, aislar: bool = True, contexto: Optional[ContextoPricing] = None
+) -> List[Omitido]:
     """Rewrite the stored markups of `item_ids` over their current costo SI (owner L15: a costo SI change moves every
     figure computed from it; D4: from the STORED prices, which are never written). Returns what could not be
     recomputed; each one is also logged as a warning with the product, the markup and the reason, never skipped
     silently. Each product runs in its own savepoint (`aislar`): one that raises is rolled back alone and reported as
     "error_calculo". `aislar=False` only for the read-only impact simulation (`costo_si.impacto`), which cannot
-    flush a savepoint; there an error raises."""
+    flush a savepoint; there an error raises. The constants, each subcategoría's group and each (list, group)
+    commission are read once per call (`contexto`, or the caller's batch one), never per product."""
     from app.services.costo_si import lote
 
     ids = sorted({int(i) for i in item_ids if i is not None})
@@ -203,7 +229,8 @@ def recalcular_markups_guardados(db: Session, item_ids: Iterable[int], *, aislar
     tipo_cambio = obtener_tipo_cambio_actual(db, "USD")
     costos = lote.actuales(db, [p.item_id for p, _ in filas], tipo_cambio=tipo_cambio)
     envios = resolver_costos_envio_batch(db, [p.item_id for p, _ in filas])
-    constantes = obtener_constantes_pricing(db)
+    contexto = contexto if contexto is not None else ContextoPricing(db)
+    constantes = contexto.constantes
 
     def calcular_uno(pricing: ProductoPricing, producto: ProductoERP) -> None:
         item_id = pricing.item_id
@@ -218,23 +245,23 @@ def recalcular_markups_guardados(db: Session, item_ids: Iterable[int], *, aislar
         costo_ars = float(costo.costo_ars)
         envio = envios.get(item_id)
         envio = float(producto.envio or 0) if envio is None else envio
-        grupo_id = obtener_grupo_subcategoria(db, producto.subcategoria_id)
+        grupo_id = contexto.grupo(producto.subcategoria_id)
 
         for precio_col, markup_col in MARKUPS_GUARDADOS:
             if _positivo(getattr(pricing, precio_col)) is None and getattr(pricing, markup_col) is not None:
                 omitir(item_id, markup_col, SIN_PRECIO)  # a markup left without its price: nothing to recompute
 
         if _positivo(pricing.precio_lista_ml) is not None:
-            markup = _markup_clasica(db, pricing, producto, costo_ars, envio, grupo_id)
+            markup = _markup_clasica(db, pricing, producto, costo_ars, envio, grupo_id, contexto)
             if markup is None:
                 omitir(item_id, "markup_calculado", SIN_COMISION)
             else:
                 pricing.markup_calculado = markup
             pricing.markup_rebate = calcular_markup_rebate(
-                db, producto, pricing, tipo_cambio, costo_envio=envio, costo_ars=costo_ars
+                db, producto, pricing, tipo_cambio, costo_envio=envio, costo_ars=costo_ars, contexto=contexto
             )
             pricing.markup_oferta = calcular_markup_oferta(
-                db, producto, tipo_cambio, costo_envio=envio, costo_ars=costo_ars
+                db, producto, tipo_cambio, costo_envio=envio, costo_ars=costo_ars, contexto=contexto
             )
 
         precio_web = _positivo(pricing.precio_web_transferencia)
@@ -248,7 +275,9 @@ def recalcular_markups_guardados(db: Session, item_ids: Iterable[int], *, aislar
             precio = _positivo(getattr(pricing, precio_col))
             if precio is None:
                 continue
-            calculo = limpio_y_markup(db, producto, precio, pricelist_id, grupo_id, costo_ars, envio, constantes)
+            calculo = limpio_y_markup(
+                db, producto, precio, pricelist_id, grupo_id, costo_ars, envio, constantes, contexto=contexto
+            )
             if calculo is None:
                 omitir(item_id, markup_col, SIN_COMISION)
                 continue

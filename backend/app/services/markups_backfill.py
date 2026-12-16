@@ -2,27 +2,33 @@
 producto"): products whose stored markups or Web Transferencia price no longer match the one shared recompute
 (`web_transferencia.recalcular_tras_cambio_de_precio`), e.g. after a promo wrote a price without recomputing them.
 
-It runs that same recompute in chunks and reports every value that changes (before → after). Dry-run (the default)
-rolls each chunk back; `aplicar` commits it. A second run finds nothing: only drifted values change, unchanged web
-prices are not rewritten. It writes no price but the Web Transferencia one, and keeps a markup it cannot compute
-(unknown cost, no commission), as the costo SI pass does.
+It runs that same recompute one product per transaction and reports every value that changes (before → after).
+Dry-run (the default) rolls each product back; `aplicar` commits it. A product whose recompute fails (a row held by a
+user edit past `LOCK_TIMEOUT`, bad data) is rolled back alone, logged and reported as failed; the run goes on. A
+second run finds nothing: only drifted values change, unchanged web prices are not rewritten. It writes no price but
+the Web Transferencia one, and keeps a markup it cannot compute (unknown cost, no commission), as the costo SI pass
+does.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import logging
+from dataclasses import dataclass, field
 from typing import Dict, Iterable, List, Optional, Tuple
 
 from sqlalchemy import or_, text
 from sqlalchemy.orm import Session
 
 from app.models.producto import ProductoPricing
+from app.services.pricing_calculator import ContextoPricing
 from app.services.recalcular_markups_service import MARKUPS_GUARDADOS
 from app.services.web_transferencia import MOTIVO_SCRIPT, recalcular_tras_cambio_de_precio
 
+logger = logging.getLogger(__name__)
+
 COLUMNAS = tuple(markup for _, markup in MARKUPS_GUARDADOS) + ("precio_web_transferencia",)
 PRECIOS = tuple(dict.fromkeys(precio for precio, _ in MARKUPS_GUARDADOS))
-TAMANO_LOTE = 200
+LOCK_TIMEOUT = "2s"  # a row a user is editing fails that product fast instead of blocking the app behind it
 TOLERANCIA = 0.005  # stored values have 2 decimals: anything smaller is the same figure
 
 
@@ -32,6 +38,17 @@ class Diferencia:
     columna: str
     antes: Optional[float]
     despues: Optional[float]
+
+
+@dataclass
+class ResultadoBackfill:
+    """What a run did, filled as it goes (so a caller still has it when the run is cut): `ok` recomputed without
+    error, `cambiados` the ok ones with a value that differs, `fallidos` rolled back on an error."""
+
+    ok: List[int] = field(default_factory=list)
+    cambiados: List[int] = field(default_factory=list)
+    fallidos: List[int] = field(default_factory=list)
+    diferencias: List[Diferencia] = field(default_factory=list)
 
 
 def _valores(db: Session, ids: List[int]) -> Dict[int, Tuple[Optional[float], ...]]:
@@ -56,26 +73,37 @@ def candidatos(db: Session, item_ids: Optional[Iterable[int]] = None) -> List[in
 
 
 def backfill(
-    db: Session, item_ids: Optional[Iterable[int]] = None, *, aplicar: bool = False, tamano_lote: int = TAMANO_LOTE
-) -> List[Diferencia]:
-    """Recompute the candidates' stored % and web price; returns what differs (before → after). COMMITS each chunk
-    when `aplicar`, rolls it back otherwise."""
-    diferencias: List[Diferencia] = []
-    ids = candidatos(db, item_ids)
-    for inicio in range(0, len(ids), tamano_lote):
-        parte = ids[inicio : inicio + tamano_lote]
-        if db.get_bind().dialect.name == "postgresql":
-            # A row held by a user edit fails this chunk instead of stalling it (rerun: it is idempotent).
-            db.execute(text("SET LOCAL lock_timeout = '5s'"))
-        antes = _valores(db, parte)
-        recalcular_tras_cambio_de_precio(db, parte, MOTIVO_SCRIPT, limpiar=False)
-        despues = _valores(db, parte)
-        for item_id in parte:
-            for columna, a, d in zip(COLUMNAS, antes.get(item_id, ()), despues.get(item_id, ())):
-                if _distinto(a, d):
-                    diferencias.append(Diferencia(item_id, columna, a, d))
-        if aplicar:
-            db.commit()
-        else:
+    db: Session,
+    item_ids: Optional[Iterable[int]] = None,
+    *,
+    aplicar: bool = False,
+    resultado: Optional[ResultadoBackfill] = None,
+) -> ResultadoBackfill:
+    """Recompute the candidates' stored % and web price, one transaction per product: COMMITS it when `aplicar`,
+    rolls it back otherwise. Fills and returns `resultado` (what differs, before → after, and which products are ok,
+    changed or failed)."""
+    resultado = resultado if resultado is not None else ResultadoBackfill()
+    contexto = ContextoPricing(db)  # constants, groups and commissions read once for the run
+    postgres = db.get_bind().dialect.name == "postgresql"
+    for item_id in candidatos(db, item_ids):
+        try:
+            if postgres:
+                db.execute(text(f"SET LOCAL lock_timeout = '{LOCK_TIMEOUT}'"))
+            antes = _valores(db, [item_id]).get(item_id, ())
+            recalcular_tras_cambio_de_precio(db, [item_id], MOTIVO_SCRIPT, limpiar=False, contexto=contexto)
+            despues = _valores(db, [item_id]).get(item_id, ())
+            if aplicar:
+                db.commit()
+            else:
+                db.rollback()
+        except Exception:  # noqa: BLE001 -- one product's failure is rolled back alone, logged and reported
             db.rollback()
-    return diferencias
+            logger.exception("markups backfill: item %s failed and was rolled back; the run continues", item_id)
+            resultado.fallidos.append(item_id)
+            continue
+        cambios = [Diferencia(item_id, c, a, d) for c, a, d in zip(COLUMNAS, antes, despues) if _distinto(a, d)]
+        resultado.ok.append(item_id)
+        if cambios:
+            resultado.cambiados.append(item_id)
+            resultado.diferencias.extend(cambios)
+    return resultado
