@@ -64,7 +64,7 @@ def _columnas(conn, tabla: str) -> dict[str, str]:
 def test_chains_after_main_head() -> None:
     """down_revision is main's head when the PR is opened (S8); the parent adjusts it then."""
     module = _module()
-    assert (module.revision, module.down_revision) == (REVISION, "20270147_gbp_ws_vendedores")
+    assert (module.revision, module.down_revision) == (REVISION, "20270150_etiquetas_pdf")
 
 
 def test_the_chain_keeps_a_single_head() -> None:
