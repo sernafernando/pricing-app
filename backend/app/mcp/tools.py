@@ -223,8 +223,6 @@ EXCLUDED_ROUTES: dict[str, str] = {
 SECRET_ARGUMENTS = frozenset({"confirm_token"})
 
 _COST_KEY = re.compile(r"(^|_)costos?(_|$)")
-# What a cost can be worked back from next to a price: markup, margin and profit (strip_margins).
-_MARGIN_KEY = re.compile(r"(^|_)(markups?|margen|margenes|ganancias?)(_|$)")
 
 
 @dataclass(frozen=True)
@@ -234,8 +232,6 @@ class ToolSpec:
     title: str
     description: str
     strip_costs: bool = False
-    # With strip_costs: also markup, margin and profit, without productos.ver_costos (e.g. audit rows of a cost edit).
-    strip_margins: bool = False
     # Extra endpoints merged into the answer: {result key: path}; each gets the arguments it accepts.
     companions: dict[str, str] = field(default_factory=dict)
     main_key: str | None = None
@@ -836,14 +832,6 @@ def drop_costs(value: Any) -> Any:
     return value
 
 
-def drop_margins(value: Any) -> Any:
-    if isinstance(value, dict):
-        return {k: drop_margins(v) for k, v in value.items() if not _MARGIN_KEY.search(str(k).lower())}
-    if isinstance(value, list):
-        return [drop_margins(v) for v in value]
-    return value
-
-
 def drop_keys(value: Any, keys: tuple[str, ...]) -> Any:
     if isinstance(value, dict):
         return {k: drop_keys(v, keys) for k, v in value.items() if k not in keys}
@@ -908,8 +896,6 @@ async def run_tool(tool: BuiltTool, arguments: dict[str, Any], username: str, ca
         result = merged
     if tool.spec.strip_costs and not can_see_costs:
         result = drop_costs(result)
-        if tool.spec.strip_margins:
-            result = drop_margins(result)
     if tool.spec.drop_keys:
         result = drop_keys(result, tool.spec.drop_keys)
     return fit(result)

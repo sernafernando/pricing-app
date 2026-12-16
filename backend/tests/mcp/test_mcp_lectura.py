@@ -1128,9 +1128,6 @@ def test_notifications_are_the_callers_own_and_drop_costs_without_the_cost_permi
     assert leer()[0]["costo_operacion"] == 900
 
 
-_CIFRA_AUDITORIA = ("costo", "markup", "margen", "ganancia")
-
-
 def _claves(valor) -> set[str]:
     if isinstance(valor, dict):
         return set(valor) | {k for v in valor.values() for k in _claves(v)}
@@ -1139,9 +1136,8 @@ def _claves(valor) -> set[str]:
     return set()
 
 
-def test_audit_rows_drop_cost_markup_and_margin_at_any_depth_without_the_cost_permission(
-    mcp_client, mcp_user, rol_admin, grant_permiso, db
-):
+def test_audit_rows_through_mcp_hide_the_same_costs_the_web_hides(mcp_client, mcp_user, rol_admin, grant_permiso, db):
+    # One rule for the web and the AI: the endpoints mask the rows (services.auditoria_costos), the reader adds none.
     from app.models.auditoria import Auditoria, TipoAccion
 
     venta = {"origen": "metrica", "metrica_id": 1, "tipo_comprobante": "FB", "numero_comprobante": "0001-1"}
@@ -1159,8 +1155,8 @@ def test_audit_rows_drop_cost_markup_and_margin_at_any_depth_without_the_cost_pe
             item_id=7201,
             usuario_id=mcp_user.id,
             tipo_accion=TipoAccion.MODIFICAR_PRECIO_CLASICA,
-            valores_anteriores={"precio": 1000, "markup": 20, "detalle": {"margen_porcentaje": 18}},
-            valores_nuevos={"precio": 1100, "markup": 25, "detalle": {"margen_porcentaje": 22}},
+            valores_anteriores={"precio": 1000, "costo": 10.5, "costo_si": 8.1, "markup": 20, "detalle": {"ppp": 9.8}},
+            valores_nuevos={"precio": 1100, "costo_ars": 12000, "costo_si": 8.2, "markup": 25, "detalle": {"ppp": 9.9}},
         )
     )
     db.flush()
@@ -1171,6 +1167,7 @@ def test_audit_rows_drop_cost_markup_and_margin_at_any_depth_without_the_cost_pe
         "auditoria_ultimos_cambios": {},
         "auditoria": {"item_id": 7201},
     }
+    ocultas = {"costo", "costo_ars", "ppp", "costo_unitario", "costo_total"}
 
     def leer(clave: str):
         conn = connect(mcp_client, mcp_user)
@@ -1182,10 +1179,12 @@ def test_audit_rows_drop_cost_markup_and_margin_at_any_depth_without_the_cost_pe
 
     for clave in lecturas:
         claves = _claves(leer(clave))
-        assert "precio" in claves and "venta" in claves, (clave, claves)  # the rows are there
-        assert not [k for k in claves if any(c in k for c in _CIFRA_AUDITORIA)], (clave, claves)
+        # The rows are there, with what the web shows every user (costo SI, markup), and no cost it hides.
+        assert {"precio", "venta", "costo_si", "markup"} <= claves, (clave, claves)
+        assert not claves & ocultas, (clave, claves)
 
     grant_permiso(rol_admin, "productos.ver_costos")
+    grant_permiso(rol_admin, "ventas_fuera.ver_costo")
     for clave in lecturas:
         claves = _claves(leer(clave))
-        assert {"costo_unitario", "costo_total", "markup", "margen_porcentaje"} <= claves, (clave, claves)
+        assert ocultas <= claves, (clave, claves)

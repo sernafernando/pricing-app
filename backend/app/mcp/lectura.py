@@ -48,8 +48,6 @@ class Entrada:
     # The permission(s) that open this endpoint's screen or tab in the app: any of them.
     permiso_ui: tuple[str, ...]
     strip_costs: bool = False
-    # With strip_costs: also markup, margin and profit (tools.ToolSpec.strip_margins).
-    strip_margins: bool = False
     # Also needed, ALL of them: for a screen behind two gates (a panel inside a page, a tab inside a route).
     requiere: tuple[str, ...] = ()
     # Query values always sent and not changeable (e.g. lite=true so the endpoint makes no live external call).
@@ -1426,15 +1424,13 @@ def _resto(
     requiere: tuple[str, ...] = (),
     *,
     strip_costs: bool = False,
-    strip_margins: bool = False,
 ) -> Entrada:
     return Entrada(
         path,
         modulo,
         descripcion,
         permiso_ui,
-        strip_costs=strip_costs or strip_margins,
-        strip_margins=strip_margins,
+        strip_costs=strip_costs,
         requiere=requiere,
         solo_login=not permiso_ui,
     )
@@ -1480,26 +1476,22 @@ LECTURA.update(
         ),
         "alertas": _resto("/api/alertas", "Alertas", "All alerts (Gestión de alertas)", ("alertas.gestionar",)),
         "alerta": _resto("/api/alertas/{alerta_id}", "Alertas", "One alert", ("alertas.gestionar",)),
-        # Audit: Últimos cambios, and the product change history of Productos, Tienda and Publicaciones ML. Its rows
-        # keep the values before and after (e.g. a manual sale cost edit), which the endpoints do not mask: cost,
-        # markup, margin and profit are dropped at any depth without productos.ver_costos.
+        # Audit: Últimos cambios, and the product change history of Productos, Tienda and Publicaciones ML. The
+        # endpoints themselves mask the values before and after (services.auditoria_costos: what the web shows), so
+        # the reader adds no strip of its own: one rule for the web and the AI.
         "producto_auditoria": _resto(
             "/api/productos/{producto_id}/auditoria",
             "Auditoría",
             "Change history of one product",
             _AUDITORIA_FILTROS,
-            strip_margins=True,
         ),
         "auditoria_ultimos_cambios": _resto(
             "/api/auditoria/ultimos-cambios",
             "Auditoría",
             "Latest product changes",
             ("productos.ver_auditoria",),
-            strip_margins=True,
         ),
-        "auditoria": _resto(
-            "/api/auditoria", "Auditoría", "Audit log", ("productos.ver_auditoria",), strip_margins=True
-        ),
+        "auditoria": _resto("/api/auditoria", "Auditoría", "Audit log", ("productos.ver_auditoria",)),
         "auditoria_tipos_accion": _resto(
             "/api/auditoria/tipos-accion", "Auditoría", "Audit action types (filter)", _AUDITORIA_FILTROS
         ),
@@ -1747,9 +1739,7 @@ def build(openapi: dict[str, Any]) -> dict[str, LecturaTool]:
         clave: _con_fijos(
             tools.build_tool(
                 openapi,
-                tools.ToolSpec(
-                    clave, e.path, clave, e.descripcion, strip_costs=e.strip_costs, strip_margins=e.strip_margins
-                ),
+                tools.ToolSpec(clave, e.path, clave, e.descripcion, strip_costs=e.strip_costs),
             ),
             e.fijos,
         )
