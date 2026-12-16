@@ -57,6 +57,7 @@ class ImapFalso:
         self.vistos_servidor: set[tuple[str, int]] = set()  # (folder, uid) flagged \\Seen on the server
         self.marcados: list[tuple[str, list[int]]] = []
         self.falla_marcar = False
+        self.desmarcados: list[tuple[str, list[int]]] = []
 
     def vistos(self, carpeta: str, uids: list[int]) -> dict[int, bool]:
         return {u: (carpeta, u) in self.vistos_servidor for u in uids if u in self.carpetas[carpeta][1]}
@@ -66,6 +67,10 @@ class ImapFalso:
             raise OSError("STORE failed")
         self.marcados.append((carpeta, list(uids)))
         self.vistos_servidor |= {(carpeta, u) for u in uids}
+
+    def desmarcar_vistos(self, carpeta: str, uids: list[int]) -> None:
+        self.desmarcados.append((carpeta, list(uids)))
+        self.vistos_servidor -= {(carpeta, u) for u in uids}
 
     def uidvalidity(self, carpeta: str) -> int:
         return self.carpetas[carpeta][0]
@@ -443,6 +448,21 @@ class TestLeidos:
         _correr(db, falso)
         assert falso.marcados == [("INBOX", [1])]  # written once
 
+    def test_mail_marked_unread_in_pricing_is_unflagged_on_the_server_by_the_next_pass(self, db, buzon):
+        """Bulk "Marcar no leído" (mail-acciones-masivas S2a): the same pending path, the other way."""
+        falso = ImapFalso({"INBOX": (7, {1: crudo(1, "Uno")}), "INBOX.Sent": (9, {})})
+        falso.vistos_servidor = {("INBOX", 1)}
+        _correr(db, falso)
+        uno = db.query(MailMensaje).one()
+        assert uno.leido is True
+        bandeja.marcar_no_leido(db, uno)
+        db.commit()
+        _correr(db, falso)
+        assert (falso.desmarcados, falso.marcados) == ([("INBOX", [1])], [])
+        db.expire_all()
+        uno = db.query(MailMensaje).one()
+        assert (uno.leido, uno.leido_pendiente) == (False, False)
+
     def test_a_failed_write_keeps_the_mail_read_and_is_retried(self, db, buzon):
         falso = ImapFalso({"INBOX": (7, {1: crudo(1, "Uno")}), "INBOX.Sent": (9, {})})
         _correr(db, falso)
@@ -500,3 +520,46 @@ def test_the_seen_flags_are_read_from_a_real_uid_fetch_answer():
         None,
     ]
     assert sync.uids_vistos(datos) == {42: True, 43: False, 44: True}
+
+
+class TestBorradosPendientes:
+    """Verify #2727 (b): a deletion logged as pending whose DB step failed after the server acted is settled by the
+    next pass: gone from the server means deleted (log confirmed, row removed); still there means it never happened
+    (log dropped). A pending log of the last minutes is left alone: its request may still be running."""
+
+    def _pendiente(self, db, buzon, uid, minutos):
+        from datetime import UTC, timedelta
+
+        from app.models.mail_borrado import MailBorrado
+
+        db.add(
+            MailBorrado(
+                buzon_id=buzon.id,
+                buzon_direccion=buzon.direccion,
+                carpeta="INBOX",
+                uidvalidity=7,
+                uid=uid,
+                message_id=f"<m{uid}@example.org>",
+                para=[],
+                cc=[],
+                destino="papelera:INBOX.Trash",
+                estado="pendiente",
+                borrado_at=datetime.now(UTC) - timedelta(minutes=minutos),
+            )  # fmt: skip
+        )
+        db.commit()
+
+    def test_settles_old_pending_deletions_by_what_the_server_has(self, db, buzon):
+        from app.models.mail_borrado import MailBorrado
+
+        mensajes = {1: crudo(1, "Uno"), 2: crudo(2, "Dos"), 3: crudo(3, "Tres")}
+        falso = ImapFalso({"INBOX": (7, mensajes), "INBOX.Sent": (9, {})})
+        _correr(db, falso)
+        self._pendiente(db, buzon, 1, minutos=30)  # moved to Trash, then the DB failed
+        self._pendiente(db, buzon, 2, minutos=30)  # the server never moved it
+        self._pendiente(db, buzon, 3, minutos=1)  # its request may still be running
+        del mensajes[1]
+        _correr(db, falso)
+        db.expire_all()
+        assert {b.uid: b.estado for b in db.query(MailBorrado)} == {1: "confirmado", 3: "pendiente"}
+        assert sorted(m.uid for m in db.query(MailMensaje)) == [2, 3]

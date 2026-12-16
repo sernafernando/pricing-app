@@ -349,6 +349,7 @@ from app.models.crm_oportunidades import CrmEtapa, CrmOportunidad, CrmOportunida
 from app.models.mail_buzon import MailBuzon, MailBuzonAsignacion
 from app.models.mail_mensaje import MailAdjunto, MailMensaje, MailSyncEstado
 from app.models.mail_envio import MailBorrador, MailEnvio
+from app.models.mail_borrado import MailBorrado
 
 __all__ = [
     "ProductoERP",
@@ -700,6 +701,7 @@ __all__ = [
     "MailSyncEstado",
     "MailBorrador",
     "MailEnvio",
+    "MailBorrado",
     "CrmActividadDiaria",
     "CrmClasificacion",
     "OdooCredencial",

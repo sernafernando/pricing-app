@@ -271,5 +271,25 @@ describe('MailBandeja', () => {
       expect(api.get).toHaveBeenLastCalledWith('/mail/mensajes', { params: { carpeta: 'recibidos', offset: 0, limit: 50 } }),
     );
   });
-});
 
+  it('selects mail with a checkbox, the whole page, or every mail of the filter', async () => {
+    api.get.mockImplementation((url) => {
+      if (url === '/mail/mis-buzones') return Promise.resolve({ data: [{ id: 1, direccion: 'ventas@example.com', nombre: 'Ventas' }] });
+      if (url === '/mail/mensajes')
+        return Promise.resolve({ data: { total: 120, no_leidos: 1, mensajes: [RESUMEN, { ...RESUMEN, id: 12, asunto: 'Otro' }] } });
+      if (url === '/mail/seleccion') return Promise.resolve({ data: { ids: Array.from({ length: 120 }, (_, i) => i + 1), total: 120 } });
+      return Promise.reject(new Error(url));
+    });
+    abrir();
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Seleccionar Consulta de stock' }));
+    expect(screen.getByText('1 seleccionado')).toBeInTheDocument();
+    expect(screen.queryByRole('article')).not.toBeInTheDocument(); // the checkbox does not open the mail
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Seleccionar todos' }));
+    expect(screen.getByText('2 seleccionados')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Seleccionar los 120 de este filtro' }));
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith('/mail/seleccion', { params: {} }));
+    expect(await screen.findByText('120 seleccionados')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancelar selección' }));
+    expect(screen.queryByText(/seleccionad/)).not.toBeInTheDocument();
+  });
+});
