@@ -1,7 +1,7 @@
 """tactical payments: "Verificado" (who and when) and the permission tacticals.verificar_pagos
 
 Revision ID: 20270154_tactical_cobranza_verificada
-Revises: 20270151_productos_oculto_categoria
+Revises: 20270152_tn_vinculaciones_corregir_critico
 Create Date: 2026-12-16
 
 Owner 16/12 (siso-pago-verificado): "un check para cuando se agregue un pago Ale pueda poner que está ok y ese que
@@ -18,7 +18,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "20270154_tactical_cobranza_verificada"
-down_revision: Union[str, None] = "20270151_productos_oculto_categoria"
+down_revision: Union[str, None] = "20270152_tn_vinculaciones_corregir_critico"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

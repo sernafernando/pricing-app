@@ -41,11 +41,11 @@ def _build(eng) -> None:
     run_migration(eng, "upgrade", _PATH)
 
 
-def test_chains_after_the_productos_oculto_revision() -> None:
+def test_chains_after_main_head() -> None:
     spec = importlib.util.spec_from_file_location(_PATH.stem, _PATH)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    assert (module.revision, module.down_revision) == (REVISION, "20270151_productos_oculto_categoria")
+    assert (module.revision, module.down_revision) == (REVISION, "20270152_tn_vinculaciones_corregir_critico")
 
 
 def test_the_chain_keeps_a_single_head() -> None:
