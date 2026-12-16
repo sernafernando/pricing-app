@@ -2057,7 +2057,7 @@ def cobrar(db: Session, tactical_id: int, data: TacticalCobranzaIn, usuario_id: 
             setattr(cobranza, campo, _texto(getattr(data, campo)))
         cobranza.usuario_id = usuario_id
         if cobranza.verificado_at is not None and antes != {c: getattr(cobranza, c) for c in _COBRANZA_EDITABLE}:
-            _desverificar_por_edicion(db, cobranza, usuario_id)
+            _desverificar(db, cobranza, usuario_id, MOTIVO_EDITADO)
         db.commit()
     except Exception:
         db.rollback()
@@ -2068,11 +2068,12 @@ def cobrar(db: Session, tactical_id: int, data: TacticalCobranzaIn, usuario_id: 
 
 _COBRANZA_EDITABLE = ("fecha_cobro", "tipo_cambio", "medio", *_COBRANZA_TEXTOS)
 MOTIVO_EDITADO = "editado"
+MOTIVO_DOCUMENTO = "documento"
 
 
-def _desverificar_por_edicion(db: Session, cobranza: TacticalCobranza, usuario_id: int) -> None:
-    """siso-pago-verificado S6 (owner 16/12, "Sí, editar lo desmarca"): a save that changes a verified payment unchecks
-    it in the same transaction, audited as an unverify with the reason "editado" (who saved it); Ale verifies again."""
+def _desverificar(db: Session, cobranza: TacticalCobranza, usuario_id: int, motivo: str) -> None:
+    """siso-pago-verificado S6 (owner 16/12, "Sí, editar lo desmarca"): a change to a verified payment unchecks it in
+    the same transaction, audited as an unverify with its reason and who made the change; Ale verifies again."""
     antes = _verificacion(cobranza)
     cobranza.verificado_por = None
     cobranza.verificado_at = None
@@ -2081,9 +2082,24 @@ def _desverificar_por_edicion(db: Session, cobranza: TacticalCobranza, usuario_i
         TipoAccion.TACTICAL_COBRANZA_DESVERIFICADA,
         usuario_id,
         _verificacion(cobranza),
-        motivo=MOTIVO_EDITADO,
+        motivo=motivo,
         antes=antes,
     )
+
+
+def desverificar_por_documento(db: Session, tactical_id: int, usuario_id: int) -> None:
+    """S6, documents (verifier 16/12): uploading or deleting a payment document changes what Ale verified, so a
+    verified payment is unchecked (reason "documento"). Locks the tactical first, as `cobrar` and `verificar` do;
+    flushes nothing and does not commit: the caller commits it with the document change."""
+    db.query(Tactical).filter(Tactical.id == tactical_id).with_for_update().first()
+    cobranza = (
+        db.query(TacticalCobranza)
+        .filter(TacticalCobranza.tactical_id == tactical_id, TacticalCobranza.verificado_at.isnot(None))
+        .populate_existing()
+        .first()
+    )
+    if cobranza is not None:
+        _desverificar(db, cobranza, usuario_id, MOTIVO_DOCUMENTO)
 
 
 class TacticalPendienteDeCobro(TacticalError):

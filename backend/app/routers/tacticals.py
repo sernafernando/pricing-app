@@ -357,13 +357,15 @@ def subir_adjuntos_cobranza(
 ) -> list:
     """Upload documents to the tactical's collection (the credit note or any proof, every medio, L46): images or PDFs
     told by their content, up to `TACTICALS_MAX_FILE_SIZE_MB` each and 10 at a time. All or nothing: one refused file
-    is a 422 naming it and none is stored. Permission `<tipo>.gestionar`, as saving the collection."""
+    is a 422 naming it and none is stored. Permission `<tipo>.gestionar`, as saving the collection. A verified payment is
+    unchecked with it (S6, reason "documento")."""
     _buscar(db, user, tactical_id, "gestionar")
     try:
         creados, escritos = adjuntos.subir(db, tactical_id, archivos, user.id)
     except adjuntos.AdjuntoInvalido as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
     try:
+        service.desverificar_por_documento(db, tactical_id, user.id)  # only once the files are accepted
         db.commit()
     except Exception:
         db.rollback()
@@ -421,9 +423,11 @@ def eliminar_adjunto_cobranza(
     tactical_id: int, adjunto_id: int, user: Usuario = Depends(get_current_user), db: Session = Depends(get_db)
 ) -> Response:
     """Delete one document (its row, then its file once committed); another tactical's is a 404. Permission
-    `<tipo>.gestionar`."""
+    `<tipo>.gestionar`. A verified payment is unchecked with it (S6, reason "documento")."""
     _buscar(db, user, tactical_id, "gestionar")
-    ruta = adjuntos.eliminar(db, _adjunto(db, tactical_id, adjunto_id))
+    adjunto = _adjunto(db, tactical_id, adjunto_id)
+    service.desverificar_por_documento(db, tactical_id, user.id)
+    ruta = adjuntos.eliminar(db, adjunto)
     db.commit()
     if ruta is not None:
         adjuntos.borrar_archivos([ruta])

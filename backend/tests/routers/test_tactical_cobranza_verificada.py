@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import pytest
 
+from app.core.config import settings
 from app.models.auditoria import Auditoria, TipoAccion
 from tests.routers._pg_app import engine  # noqa: F401 - the fixture, by name
 from tests.routers.test_tactical_cobranza import COBRO, lector, productos, tactical_id  # noqa: F401 - fixtures
@@ -157,3 +158,71 @@ def test_undoing_a_verified_payment_audits_the_unverify(client, db, cobrado, ver
         admin_user.id,
     )
     assert fila.valores_anteriores["verificado"] is True
+
+
+# S6, documents (verifier 16/12): a document change alters what Ale verified, so uploading or deleting one unchecks
+# the payment in the same transaction, audited with the reason "documento".
+PDF = b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n"
+
+
+@pytest.fixture()
+def carpeta(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "TACTICALS_UPLOADS_DIR", str(tmp_path / "tacticals"))
+
+
+def _subir(client, tactical_id: int, headers: dict):
+    archivos = [("archivos", ("NC 0001-123.pdf", PDF, "application/pdf"))]
+    return client.post(f"{BASE}/{tactical_id}/cobranza/adjuntos", files=archivos, headers=headers)
+
+
+def _verificado(client, tactical_id: int, headers: dict) -> bool:
+    return client.get(f"{BASE}/{tactical_id}", headers=headers).json()["cobranza"]["verificado"]
+
+
+def _desmarcado_por_documento(db, usuario_id: int) -> None:
+    fila = _auditoria(db)[-1]
+    assert (fila.tipo_accion, fila.comentario, fila.usuario_id) == (
+        TipoAccion.TACTICAL_COBRANZA_DESVERIFICADA,
+        "documento",
+        usuario_id,
+    )
+    assert (fila.valores_anteriores["verificado"], fila.valores_nuevos["verificado"]) == (True, False)
+
+
+def test_uploading_a_document_unchecks_a_verified_payment(
+    client, db, cobrado, verificador, admin_user, carpeta
+) -> None:
+    _verificar(client, cobrado, verificador)
+
+    assert _subir(client, cobrado, verificador).status_code == 201
+
+    assert _verificado(client, cobrado, verificador) is False
+    _desmarcado_por_documento(db, admin_user.id)
+
+
+def test_deleting_a_document_unchecks_a_verified_payment(client, db, cobrado, verificador, admin_user, carpeta) -> None:
+    adjunto_id = _subir(client, cobrado, verificador).json()[0]["id"]
+    _verificar(client, cobrado, verificador)
+
+    resp = client.delete(f"{BASE}/{cobrado}/cobranza/adjuntos/{adjunto_id}", headers=verificador)
+
+    assert resp.status_code == 204
+    assert _verificado(client, cobrado, verificador) is False
+    _desmarcado_por_documento(db, admin_user.id)
+
+
+def test_a_document_on_an_unverified_payment_audits_no_unverify(client, db, cobrado, verificador, carpeta) -> None:
+    assert _subir(client, cobrado, verificador).status_code == 201
+
+    assert _auditoria(db) == []
+
+
+def test_a_refused_document_keeps_the_payment_verified(client, db, cobrado, verificador, carpeta) -> None:
+    _verificar(client, cobrado, verificador)
+    archivos = [("archivos", ("nota.txt", b"hola", "text/plain"))]
+
+    resp = client.post(f"{BASE}/{cobrado}/cobranza/adjuntos", files=archivos, headers=verificador)
+
+    assert resp.status_code == 422
+    assert _verificado(client, cobrado, verificador) is True
+    assert len(_auditoria(db)) == 1
