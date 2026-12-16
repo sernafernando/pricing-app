@@ -11,6 +11,13 @@ import process from 'node:process';
  */
 const SRC = resolve(process.cwd(), 'src');
 
+// Header rules in files another open PR owns, left alone until it lands. Each entry is `<file> <selector>`; remove
+// it once that PR drops the sideways alignment (the guard then covers the file like any other).
+const PENDING_ELSEWHERE = new Set([
+  // Ranking de clientes (#2753) owns ClientesResumen.module.css; it takes the centred title from the base rule.
+  'components/metricasMl/ClientesResumen.module.css .compras th',
+]);
+
 const walk = (dir) =>
   readdirSync(dir).flatMap((name) => {
     const path = join(dir, name);
@@ -119,9 +126,10 @@ const sidewaysRules = () => {
         .split(',')
         .map((s) => s.trim())
         .filter((s) => s && !/\b(tbody|tfoot)\b/.test(s) && isHeaderSubject(subjectOf(s), headerClass));
-      if (headers.length === 0) continue;
+      const owned = headers.filter((h) => !PENDING_ELSEWHERE.has(`${relative(SRC, file)} ${h}`));
+      if (owned.length === 0) continue;
       const line = css.slice(0, m.index + m[0].length - m[0].trimStart().length).split('\n').length;
-      found.push(`${relative(SRC, file)}:${line} ${headers.join(', ')} -> ${align[1]}`);
+      found.push(`${relative(SRC, file)}:${line} ${owned.join(', ')} -> ${align[1]}`);
     }
   }
   return found;

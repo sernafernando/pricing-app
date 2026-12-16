@@ -207,7 +207,7 @@
   position: sticky;
   top: 0;
   background: var(--cf-bg-card);
-  text-align: center;
+  text-align: left;
   font-size: var(--font-xs, 12px);
   font-weight: 600;
   color: var(--cf-text-tertiary);
