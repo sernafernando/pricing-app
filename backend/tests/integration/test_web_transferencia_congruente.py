@@ -1382,7 +1382,34 @@ def test_dollar_change_recomputes_the_stored_markups_of_usd_products(mundo) -> N
     assert _congruente(mundo, C)["markup_rebate"] is not None
 
 
-def test_dollar_pass_leaves_ars_products_and_an_unchanged_signature_alone(mundo) -> None:
+def test_dollar_pass_follows_the_cost_the_markups_use_not_the_erp_currency(mundo, monkeypatch) -> None:
+    """The markups use the cost `lote` resolves (a costo SI row or a combo's components can be in USD while the ERP
+    list cost is in ARS): the pass takes every priced product, so such a cost follows the dollar too."""
+    from types import SimpleNamespace
+
+    from app.services.costo_si import lote
+
+    mundo.query(ProductoERP).filter_by(item_id=S).update({"moneda_costo": "ARS"})
+    _con_precios(mundo, S, participa_web_transferencia=False)
+    mundo.commit()
+    real = lote.actuales
+
+    def actuales(db, ids, tipo_cambio=None):
+        costos = real(db, ids, tipo_cambio=tipo_cambio)
+        if S in costos and tipo_cambio:  # costo SI in USD 100 for an ERP list cost in ARS
+            costos[S] = SimpleNamespace(costo=100.0, moneda="USD", costo_ars=100.0 * tipo_cambio)
+        return costos
+
+    monkeypatch.setattr(lote, "actuales", actuales)
+    _sube_el_dolar(mundo)
+
+    wt.recalcular_si_cambio_global(mundo)
+
+    obtenido = _exactos(mundo, S, *_STALE)
+    assert obtenido == pytest.approx(_esperado(mundo, 100 * TC_NUEVO), abs=0.01), obtenido
+
+
+def test_dollar_pass_keeps_ars_figures_and_skips_an_unchanged_signature(mundo) -> None:
     _producto_ars(mundo)
     _con_precios(mundo, ARS, participa_web_transferencia=False)
     _con_precios(mundo, C)
@@ -1391,7 +1418,8 @@ def test_dollar_pass_leaves_ars_products_and_an_unchanged_signature_alone(mundo)
 
     wt.recalcular_si_cambio_global(mundo)
 
-    assert _exactos(mundo, ARS, *_STALE) == _STALE  # an ARS cost does not move with the dollar
+    obtenido = _exactos(mundo, ARS, *_STALE)  # an ARS cost does not move with the dollar: its live figures
+    assert obtenido == pytest.approx(_esperado(mundo, 100_000), abs=0.01), obtenido
     _fila(mundo, C).markup_rebate = -99.0
     mundo.commit()
     assert wt.recalcular_si_cambio_global(mundo) is None  # same inputs: nothing runs

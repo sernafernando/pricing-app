@@ -395,7 +395,8 @@ TAMANO_LOTE = 200
 
 def recalcular_si_cambio_global(db: Session, tamano_lote: int = TAMANO_LOTE) -> Optional[Resumen]:
     """The worker's pass: recompute every following product when the shared inputs changed since the last full
-    recompute, then every stored markup of the USD products (`_recalcular_markups_usd`); None when nothing changed. COMMITS: one transaction per chunk of `tamano_lote` products, so rows are
+    recompute, then every stored markup of the priced products (`_recalcular_markups_guardados`); None when nothing
+    changed. COMMITS: one transaction per chunk of `tamano_lote` products, so rows are
     locked a chunk at a time (a user edit waits a moment, never the whole pass); the signature is saved only after the
     last chunk, so a failed pass keeps the chunks done and the next pass retries (unchanged prices are not rewritten).
     If an input changes again mid-pass, the stored signature is the one read at the start and the next pass redoes it."""
@@ -420,7 +421,7 @@ def recalcular_si_cambio_global(db: Session, tamano_lote: int = TAMANO_LOTE) -> 
         total.cambiados.extend(parte.cambiados)
         total.sin_cambio += parte.sin_cambio
         total.omitidos.extend(parte.omitidos)
-    _recalcular_markups_usd(db, tamano_lote)
+    _recalcular_markups_guardados(db, tamano_lote)
     guardar_firma(db, firma)
     db.commit()
     return total
@@ -432,12 +433,16 @@ def _limitar_espera(db: Session) -> None:
         db.execute(text("SET LOCAL lock_timeout = '30s'"))
 
 
-def _recalcular_markups_usd(db: Session, tamano_lote: int) -> None:
+def _recalcular_markups_guardados(db: Session, tamano_lote: int) -> None:
     """The dollar pass's second half (owner: "si se recalculaba el dólar se tienen que recalcular las métricas"):
-    every stored markup of a product whose cost is in USD follows today's dollar, as the Productos screen computes
-    them live. Same chunks, lock order, lock timeout and commit per chunk as the web prices; one `ContextoPricing`
-    for the whole pass. Writes no price (`recalcular_markups_guardados`) and never clears a markup it cannot compute
-    (unknown cost or no commission keeps the stored figure)."""
+    every stored markup follows today's dollar, as the Productos screen computes them live.
+
+    It takes every priced product, not only those whose ERP currency reads "USD": the cost is the one `lote`
+    resolves (costo SI currency, combo components, a currency spelled "usd "), so any of them can move with the
+    dollar; the recompute is idempotent, so the others keep their figures. Same chunks, lock order, lock timeout and
+    commit per chunk as the web prices; one `ContextoPricing` for the whole pass. Writes no price
+    (`recalcular_markups_guardados`) and never clears a markup it cannot compute (unknown cost or no commission
+    keeps the stored figure)."""
     from app.services.recalcular_markups_service import MARKUPS_GUARDADOS, recalcular_markups_guardados
 
     precios = dict.fromkeys(precio for precio, _ in MARKUPS_GUARDADOS)
@@ -445,10 +450,7 @@ def _recalcular_markups_usd(db: Session, tamano_lote: int) -> None:
         item_id
         for (item_id,) in db.query(ProductoPricing.item_id)
         .join(ProductoERP, ProductoERP.item_id == ProductoPricing.item_id)
-        .filter(
-            ProductoERP.moneda_costo == "USD",
-            or_(*[getattr(ProductoPricing, precio).isnot(None) for precio in precios]),
-        )
+        .filter(or_(*[getattr(ProductoPricing, precio).isnot(None) for precio in precios]))
         .order_by(ProductoPricing.item_id)
         .all()
     ]
@@ -463,7 +465,7 @@ def _recalcular_markups_usd(db: Session, tamano_lote: int) -> None:
         omitidos += len({item_id for item_id, _, _ in recalcular_markups_guardados(db, parte, contexto=contexto)})
         db.commit()
     logger.info(
-        "web transferencia: dollar pass recomputed the stored markups of %s USD products (%s with skipped markups)",
+        "web transferencia: dollar pass recomputed the stored markups of %s products (%s with skipped markups)",
         len(ids),
         omitidos,
     )

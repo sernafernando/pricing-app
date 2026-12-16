@@ -6,8 +6,8 @@ It runs that same recompute one product per transaction and reports every value 
 Dry-run (the default) rolls each product back; `aplicar` commits it. A product whose recompute fails (a row held by a
 user edit past `LOCK_TIMEOUT`, bad data) is rolled back alone, logged and reported as failed; the run goes on. A
 second run finds nothing: only drifted values change, unchanged web prices are not rewritten. It writes no price but
-the Web Transferencia one (none at all with `web=False`), and keeps a markup it cannot compute (unknown cost, no commission), as the costo SI pass
-does.
+the Web Transferencia one (none at all with `web=False`), and keeps a markup it cannot compute (unknown cost, no
+commission), as the costo SI pass does.
 """
 
 from __future__ import annotations

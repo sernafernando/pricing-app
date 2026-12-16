@@ -58,6 +58,9 @@ def _entradas(pg: Engine, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
         wt, "obtener_constantes_pricing", lambda db: {"comision_tienda_nube": COMISION_TN, "varios": VARIOS}
     )
     monkeypatch.setattr(wt, "obtener_grupo_subcategoria", lambda db, sub: 1)
+    # The worker pass's markup half has its own tests (test_web_transferencia_congruente.py); this schema has no
+    # rate or commission tables, so the web-price chunks are what these tests exercise.
+    monkeypatch.setattr(wt, "_recalcular_markups_guardados", lambda db, tamano_lote: None)
     monkeypatch.setattr(
         lote, "actuales", lambda db, ids, tipo_cambio=None: {i: SimpleNamespace(costo_ars=COSTO) for i in ids}
     )
