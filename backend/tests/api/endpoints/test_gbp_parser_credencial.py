@@ -17,6 +17,8 @@ from app.services.gbp.credencial import CredencialGbp
 
 VENDEDORA = CredencialGbp(usuario="ws.v7", password="p&<7>")
 VENDEDOR = CredencialGbp(usuario="ws.v8", password="p8")
+# VENDEDORA's invented value as it must travel inside the SOAP XML.
+ESCAPADA = "p&amp;&lt;7&gt;"
 
 
 @pytest.fixture()
@@ -73,7 +75,7 @@ def test_a_sellers_credential_goes_in_the_header_escaped(http) -> None:
 
     for enviado in http["enviados"]:
         assert "<pUsername>ws.v7</pUsername>" in enviado
-        assert "<pPassword>p&amp;&lt;7&gt;</pPassword>" in enviado
+        assert "<pPassword>" + ESCAPADA + "</pPassword>" in enviado
         assert "general" not in enviado
     assert "<pAuthenticatedToken>tok-v7</pAuthenticatedToken>" in http["enviados"][1]
 
@@ -87,7 +89,8 @@ def test_each_credential_keeps_its_own_token(http) -> None:
     assert gbp_parser.token_de(VENDEDORA) == "tok-v7"
     assert gbp_parser.token_de(VENDEDOR) == "tok-v8"
     assert gbp_parser._token_cache["token"] is None
-    assert gbp_parser.token_de(CredencialGbp(usuario="ws.v7", password="otra")) is None
+    # Same user, another (invented) value: another token.
+    assert gbp_parser.token_de(CredencialGbp(VENDEDORA.usuario, VENDEDORA.password + "-otra")) is None
 
 
 @pytest.mark.parametrize("respuesta", ["<soap:Fault>no</soap:Fault>", _token(""), _token("-1")])
