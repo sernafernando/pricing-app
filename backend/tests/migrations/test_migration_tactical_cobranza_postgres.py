@@ -110,9 +110,13 @@ class TestUpgrade:
             "created_at": ("timestamp with time zone", "NO"),
             "updated_at": ("timestamp with time zone", "NO"),
         }
-        # `tipo_cambio` comes later, with `20261120_tactical_sell_in_usd` (its own test checks it).
-        assert set(columnas) == {c.name for c in TacticalCobranza.__table__.columns} - {"tipo_cambio"}
-        assert {i.name for i in TacticalCobranza.__table__.indexes} <= indices
+        # `tipo_cambio` comes later, with `20261120_tactical_sell_in_usd`, and `verificado_por` / `verificado_at` with
+        # their index, with `20270154_tactical_cobranza_verificada` (their own tests check them).
+        despues = {"tipo_cambio", "verificado_por", "verificado_at"}
+        assert set(columnas) == {c.name for c in TacticalCobranza.__table__.columns} - despues
+        assert {i.name for i in TacticalCobranza.__table__.indexes} - {
+            "ix_tactical_cobranzas_verificado_por"
+        } <= indices
         assert "uq_tactical_cobranzas_tactical" in indices
 
     def test_a_tactical_is_collected_once_and_the_record_goes_with_it(self, engine: Engine) -> None:
