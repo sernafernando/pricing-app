@@ -43,7 +43,7 @@ class EtiquetaPdf(Base):
     intentos = Column(Integer, nullable=False, server_default=text("0"), default=0)
     proximo_intento_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
     error = Column(Text, nullable=True)
-    faltantes = Column(JSONB, nullable=False, server_default=text("'[]'::jsonb"), default=list)
+    faltantes = Column(JSONB, nullable=False, server_default=text("'[]'"), default=list)
     path_archivo = Column(String(500), nullable=True)  # relative to ETIQUETAS_PDF_DIR
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
