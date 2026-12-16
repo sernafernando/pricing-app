@@ -16,7 +16,7 @@ const mails = (n) => `${n} ${n === 1 ? 'mail' : 'mails'}`;
  */
 export default function AccionesMasivas({ ids, buzonUnico, puedeEscribir, puedeVincular, onHecho, onQuitados, onLimpiar }) {
   const [ocupado, setOcupado] = useState(false);
-  const [confirmar, setConfirmar] = useState(null); // null | 'borrar' | {paraSiempre: ids}
+  const [confirmar, setConfirmar] = useState(null); // null | 'borrar' | {paraSiempre: ids, motivos}
   const [moviendo, setMoviendo] = useState(false);
   const [vinculando, setVinculando] = useState(false);
   const [aviso, setAviso] = useState(null);
@@ -45,8 +45,13 @@ export default function AccionesMasivas({ ids, buzonUnico, puedeEscribir, puedeV
   const borrar = async () => {
     setConfirmar(null);
     const data = await correr('/mail/acciones/borrar', { ids });
-    const enPapelera = (data?.fallidos || []).filter((f) => PARA_SIEMPRE.test(f.error)).map((f) => f.id);
-    if (enPapelera.length) setConfirmar({ paraSiempre: enPapelera });
+    // In the Trash, or a mailbox with no Trash: gone for good, so the server asks a second confirmation, saying why.
+    const definitivos = (data?.fallidos || []).filter((f) => PARA_SIEMPRE.test(f.error));
+    if (definitivos.length)
+      setConfirmar({
+        paraSiempre: definitivos.map((f) => f.id),
+        motivos: [...new Set(definitivos.map((f) => f.error.split(':')[0]))].join(' · '),
+      });
   };
 
   const borrarParaSiempre = (aBorrar) => {
@@ -129,8 +134,9 @@ export default function AccionesMasivas({ ids, buzonUnico, puedeEscribir, puedeV
       {confirmar?.paraSiempre && (
         <div className={styles.dialogo} role="alertdialog" aria-label="Confirmar borrado para siempre">
           <p>
-            {mails(confirmar.paraSiempre.length)} ya {confirmar.paraSiempre.length === 1 ? 'está' : 'están'} en la Papelera:
-            se borra para siempre del servidor. Queda registro de lo borrado.
+            {confirmar.motivos}: {mails(confirmar.paraSiempre.length)} se{' '}
+            {confirmar.paraSiempre.length === 1 ? 'borra' : 'borran'} para siempre del servidor. Queda registro de lo
+            borrado.
           </p>
           <div className={styles.dialogoBotones}>
             <button type="button" className={styles.boton} onClick={() => setConfirmar(null)}>
@@ -197,10 +203,11 @@ function Vincular({ onElegir }) {
     }, 250);
     return () => clearTimeout(t);
   }, [q]);
+  const visibles = q.trim().length < 2 ? [] : opciones; // a shorter search shows no stale results
   return (
     <div className={styles.panel}>
       <input aria-label="Buscar cliente" className={styles.input} placeholder="Nombre del cliente" value={q} onChange={(e) => setQ(e.target.value)} />
-      {opciones.map((o) => (
+      {visibles.map((o) => (
         <button key={o.id} type="button" className={styles.opcion} onClick={() => onElegir(o)}>
           {o.nombre || `#${o.id}`}
         </button>

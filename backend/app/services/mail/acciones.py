@@ -2,8 +2,8 @@
 customer, on the mail selected in the inbox.
 
 - Read / unread changes Pricing at once and the server on the next `mail.sync` pass (the #2718 pending path).
-- Delete MOVEs to the server's Trash (found like the Sent folder). Without a Trash, and from inside the Trash (only with
-  `para_siempre`), the mail goes for good: \\Deleted plus a UID EXPUNGE of exactly those UIDs, refused without UIDPLUS.
+- Delete MOVEs to the server's Trash (found like the Sent folder). Without a Trash, or from inside it, only with
+  `para_siempre` (a second confirmation), the mail goes for good: \\Deleted plus a UID EXPUNGE of exactly those UIDs, refused without UIDPLUS.
   Trash is never purged. Every deleted mail is logged in `mail_borrados`.
 - Move MOVEs to another folder of the mailbox. The mail leaves Pricing's lists, which only follow INBOX and Sent.
 
@@ -182,8 +182,10 @@ def _registrar(db: Session, usuario_id: int, direccion: str, filas: list[_Fila],
         for f in filas
     }
     db.add_all(logs.values())
-    db.commit()
-    return {i: log.id for i, log in logs.items()}
+    db.flush()
+    ids = {i: log.id for i, log in logs.items()}  # read before the commit: after it, a refresh reopens a transaction
+    db.commit()  # that would hold a pool connection while the IMAP server answers (GGA #2727)
+    return ids
 
 
 def _soltar(db: Session, log_ids: list[int]) -> None:
@@ -218,6 +220,7 @@ def _en_lotes(
     *,
     log: Optional[tuple[int, str, str]],
     al_confirmar: Callable[[list[_Fila], list[int]], None],
+    sin_registrar: str,
 ) -> None:
     """`accion` per batch of UIDs; a failed batch is retried mail by mail, so one bad mail does not fail the others.
     With `log` = (user, mailbox address, destination) the deletion log goes "pendiente" before each batch."""
@@ -250,7 +253,7 @@ def _en_lotes(
             db.rollback()
             logger.warning("mail: acción hecha en el servidor sin registrar en Pricing: %s", type(e).__name__)
             for f in confirmadas:
-                resultado.fallo(f.id, "Se hizo en el servidor; Pricing lo termina de registrar en el próximo repaso")
+                resultado.fallo(f.id, sin_registrar)
 
 
 def _en_servidor(
@@ -328,8 +331,10 @@ def _en_buzon(
     for f in filas:
         grupos[(f.carpeta, f.uidvalidity)].append(f)
     for (carpeta, validez), del_grupo in grupos.items():
-        log = None
+        log, sin_registrar = None, "Se hizo en el servidor; Pricing lo termina de registrar en el próximo repaso"
         if not borrar_:
+            # A move logs nothing, so no sync pass settles it: no next pass is promised (GGA #2727).
+            sin_registrar = "Se movió en el servidor, pero Pricing no lo pudo sacar de esta lista: avisá a sistemas"
             accion = lambda uids, c=carpeta, v=validez: conexion.mover(c, uids, destino, v)  # noqa: E731
             confirmar = lambda hechas, logs: _quitar(db, hechas, logs)  # noqa: E731
         elif tacho is not None and carpeta != tacho:
@@ -338,14 +343,17 @@ def _en_buzon(
                 (usuario.id, direccion, f"papelera:{tacho}"),
                 (lambda hechas, logs: _quitar(db, hechas, logs)),
             )
-        elif tacho is not None and not para_siempre:  # inside the Trash: gone for good
+        elif not para_siempre:  # inside the Trash, or no Trash at all: gone for good, so confirmed twice
+            motivo = "Está en la Papelera" if tacho is not None else "El servidor no tiene Papelera"
             for f in del_grupo:
-                resultado.fallo(f.id, "Está en la Papelera: se borra para siempre. Confirmalo para borrarlo")
+                resultado.fallo(f.id, f"{motivo}: se borra para siempre. Confirmalo para borrarlo")
             continue
         else:  # from the Trash (confirmed), or no Trash at all
             accion = lambda uids, c=carpeta, v=validez: conexion.borrar(c, uids, v)  # noqa: E731
             log, confirmar = (usuario.id, direccion, "expunge"), (lambda hechas, logs: _quitar(db, hechas, logs))
-        _en_lotes(db, accion, del_grupo, resultado, password, log=log, al_confirmar=confirmar)
+        _en_lotes(
+            db, accion, del_grupo, resultado, password, log=log, al_confirmar=confirmar, sin_registrar=sin_registrar
+        )
 
 
 def borrar(db: Session, usuario: Usuario, ids: list[int], para_siempre: bool = False) -> Resultado:

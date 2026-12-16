@@ -335,6 +335,23 @@ class TestBorrar:
         assert [(b.uid, b.estado) for b in db.query(MailBorrado)] == [(1, "confirmado")]
         assert db.query(MailMensaje).count() == 0
 
+    def test_the_db_session_is_released_while_the_server_answers(
+        self, client, db, auth_headers, escribir, buzon, servidor, avisos, monkeypatch
+    ):
+        """GGA #2727: reading the pending log's ids after the commit must not reopen a transaction that holds a pool
+        connection while IMAP answers."""
+        uno = _mail(db, buzon, 1)
+        abierta = []
+
+        def mover(carpeta, uids, destino, uidvalidity):
+            abierta.append(db.in_transaction())
+            servidor.movidos.append((carpeta, list(uids), destino))
+
+        monkeypatch.setattr(servidor, "mover", mover)
+        r = _post(client, auth_headers, "borrar", {"ids": [uno.id]})
+        assert r.json()["ok"] == [uno.id]
+        assert abierta == [False]
+
     def test_a_confirmed_delete_leaves_the_log_confirmed(
         self, client, db, auth_headers, escribir, buzon, servidor, avisos
     ):
@@ -350,12 +367,18 @@ class TestBorrar:
         _post(client, auth_headers, "borrar", {"ids": [f.id for f in filas]})
         assert servidor.movidos == [("INBOX", [1, 2], "INBOX.Trash"), ("INBOX", [3], "INBOX.Trash")]
 
-    def test_without_a_trash_it_expunges_exactly_those_uids(
+    def test_without_a_trash_it_expunges_exactly_those_uids_only_once_confirmed_for_good(
         self, client, db, auth_headers, escribir, buzon, servidor, avisos
     ):
+        """GGA #2727: with no Trash the delete is irreversible, so it takes the same second confirmation."""
         servidor.lista = [("INBOX", []), ("INBOX.Sent", ["\\Sent"])]
         uno = _mail(db, buzon, 1)
         r = _post(client, auth_headers, "borrar", {"ids": [uno.id]})
+        assert r.json()["ok"] == []
+        (fallido,) = r.json()["fallidos"]
+        assert "no tiene Papelera" in fallido["error"] and "para siempre" in fallido["error"]
+        assert servidor.borrados == [] and db.query(MailBorrado).count() == 0
+        r = _post(client, auth_headers, "borrar", {"ids": [uno.id], "para_siempre": True})
         assert r.json()["ok"] == [uno.id]
         assert servidor.borrados == [("INBOX", [1])] and servidor.movidos == []
         assert db.query(MailBorrado).one().destino == "expunge"
@@ -366,7 +389,7 @@ class TestBorrar:
         servidor.lista = [("INBOX", [])]
         servidor.uidplus = False
         uno = _mail(db, buzon, 1)
-        r = _post(client, auth_headers, "borrar", {"ids": [uno.id]})
+        r = _post(client, auth_headers, "borrar", {"ids": [uno.id], "para_siempre": True})
         assert r.json()["ok"] == []
         (fallido,) = r.json()["fallidos"]
         assert "UIDPLUS" in fallido["error"]
@@ -414,6 +437,22 @@ class TestMover:
         assert r.json() == {"ok": [uno.id], "fallidos": []}
         assert servidor.movidos == [("INBOX", [1], "INBOX.Archive")]
         assert db.query(MailMensaje).count() == 0 and db.query(MailBorrado).count() == 0
+
+    def test_a_move_pricing_could_not_register_says_so_without_promising_a_next_pass(
+        self, client, db, auth_headers, escribir, buzon, servidor, avisos, monkeypatch
+    ):
+        """GGA #2727: a move writes no pending log, so no sync pass settles it; the message must not promise one."""
+        uno = _mail(db, buzon, 1)
+
+        def falla(*args, **kwargs):
+            raise RuntimeError("database went away")
+
+        monkeypatch.setattr(acciones, "_quitar", falla)
+        r = _post(client, auth_headers, "mover", {"ids": [uno.id], "carpeta": "INBOX.Archive"})
+        (fallido,) = r.json()["fallidos"]
+        assert "próximo repaso" not in fallido["error"]
+        assert fallido["error"].startswith("Se movió en el servidor")
+        assert servidor.movidos == [("INBOX", [1], "INBOX.Archive")]
 
     def test_a_folder_the_server_does_not_have_is_refused(
         self, client, db, auth_headers, escribir, buzon, servidor, avisos

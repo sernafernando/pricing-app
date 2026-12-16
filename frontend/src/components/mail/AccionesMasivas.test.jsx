@@ -66,10 +66,22 @@ describe('AccionesMasivas', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Borrar' }));
     fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Borrar 1 mail' }));
     const otra = await screen.findByRole('alertdialog');
-    expect(otra).toHaveTextContent('se borra para siempre');
+    expect(otra).toHaveTextContent('Está en la Papelera: 1 mail se borra para siempre');
     api.post.mockResolvedValueOnce({ data: { ok: [11], fallidos: [] } });
     fireEvent.click(within(otra).getByRole('button', { name: 'Borrar para siempre' }));
     await waitFor(() => expect(api.post).toHaveBeenLastCalledWith('/mail/acciones/borrar', { ids: [11], para_siempre: true }));
+  });
+
+  it('a mailbox without a Trash also asks the second confirmation, saying why', async () => {
+    api.post.mockResolvedValueOnce({
+      data: { ok: [], fallidos: [{ id: 11, error: 'El servidor no tiene Papelera: se borra para siempre. Confirmalo para borrarlo' }] },
+    });
+    barra({ ids: [11] });
+    fireEvent.click(screen.getByRole('button', { name: 'Borrar' }));
+    fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Borrar 1 mail' }));
+    const otra = await screen.findByRole('alertdialog', { name: 'Confirmar borrado para siempre' });
+    expect(otra).toHaveTextContent('El servidor no tiene Papelera');
+    expect(otra).not.toHaveTextContent('ya está en la Papelera');
   });
 
   it('without permission to write there is no delete nor move', () => {
@@ -108,5 +120,14 @@ describe('AccionesMasivas', () => {
     await waitFor(() =>
       expect(api.post).toHaveBeenCalledWith('/mail/acciones/vincular', { ids: [11, 12, 13], cliente_cust_id: 100 }),
     );
+  });
+
+  it('clearing the customer search clears the old results', async () => {
+    barra();
+    fireEvent.click(screen.getByRole('button', { name: 'Vincular a cliente' }));
+    fireEvent.change(screen.getByLabelText('Buscar cliente'), { target: { value: 'clie' } });
+    await screen.findByRole('button', { name: 'Cliente Ejemplo SA' });
+    fireEvent.change(screen.getByLabelText('Buscar cliente'), { target: { value: 'c' } });
+    expect(screen.queryByRole('button', { name: 'Cliente Ejemplo SA' })).toBeNull();
   });
 });

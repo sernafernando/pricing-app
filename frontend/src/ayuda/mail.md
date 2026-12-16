@@ -35,7 +35,7 @@ Con el permiso **Enviar mail** (mail.escribir):
 - Arriba de la lista aparece cuántos tenés seleccionados y qué podés hacer con ellos:
   - **Marcar leído** y **Marcar no leído**: cambia en Pricing en el momento, y en la web de Ferozo y en el celular en el próximo repaso (dos minutos como mucho).
   - **Mover** (permiso Enviar mail): elegí una carpeta del servidor, por ejemplo Archivo o Spam. Hace falta que los mails sean de un solo buzón: elegilo arriba si tenés varios. Los mails movidos a otra carpeta dejan de verse en Pricing, que muestra solo Recibidos y Enviados. Ni INBOX ni Enviados son destino, porque Pricing ya los muestra; la Papelera tampoco: para eso está **Borrar**.
-  - **Borrar** (permiso Enviar mail): pide confirmación y manda los mails a la Papelera del servidor. Si el servidor no tiene Papelera, se borran del todo. Si un mail ya está en la Papelera, se borra para siempre y lo pide confirmar de nuevo. Cada mail borrado queda registrado: quién, cuándo, de qué buzón y carpeta, remitente, destinatarios, asunto y fecha.
+  - **Borrar** (permiso Enviar mail): pide confirmación y manda los mails a la Papelera del servidor. Si el servidor no tiene Papelera, o si el mail ya está en la Papelera, se borra para siempre: te avisa por qué y lo pide confirmar de nuevo. Cada mail borrado queda registrado: quién, cuándo, de qué buzón y carpeta, remitente, destinatarios, asunto y fecha.
   - **Vincular a cliente** (permiso para editar contactos de clientes): vincula todos los seleccionados al cliente que elijas, igual que vincular de a uno.
 - Si algún mail no se pudo, te lo dice y queda seleccionado; los demás se hacen igual.
 
