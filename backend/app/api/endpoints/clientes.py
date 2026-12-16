@@ -14,7 +14,7 @@ from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 
 from app.core.database import get_db
-from app.api.deps import get_current_user
+from app.api.deps import require_algun_permiso, require_permiso
 from app.models.usuario import Usuario
 from app.models.tb_customer import TBCustomer
 from app.models.tb_state import TBState
@@ -25,6 +25,16 @@ from app.services.clientes_busqueda import condicion_busqueda
 
 
 router = APIRouter(prefix="/clientes", tags=["Clientes"])
+
+# The backend asks the permission of the web screen, not only a login (before, only App.jsx gated /clientes).
+PERMISO_VER = "clientes.ver"
+PERMISO_EDITAR = "clientes.editar"  # the card's Editar (migration 20270153)
+# Other screens that read a customer: the manual shipment forms of Envíos Flex and Pedidos, and the remito manual.
+_ENVIO_MANUAL = ["envios_flex.subir_etiquetas", "pedidos.crear_envio_flex"]
+PERMISOS_DETALLE = [PERMISO_VER, *_ENVIO_MANUAL, "documentos.imprimir"]
+PERMISOS_SUCURSALES = [PERMISO_VER, *_ENVIO_MANUAL]
+# The Admin panel of GBP WS sellers picks from the same list.
+PERMISOS_VENDEDORES = [PERMISO_VER, "gbp.ws_vendedores"]
 
 
 # Schemas
@@ -127,7 +137,7 @@ CAMPOS_DISPONIBLES = {
 
 
 @router.get("/campos-disponibles")
-def obtener_campos_disponibles(current_user: Usuario = Depends(get_current_user)):
+def obtener_campos_disponibles(current_user: Usuario = Depends(require_permiso(PERMISO_VER))):
     """
     Retorna la lista de campos disponibles para exportación
     """
@@ -156,7 +166,7 @@ def listar_clientes(
     cust_id_hasta: Optional[int] = Query(None, description="ID de cliente hasta (rango)"),
     cust_ids: Optional[str] = Query(None, description="IDs de clientes separados por coma (ej: 123,456,789)"),
     db: Session = Depends(get_db),
-    current_user: Usuario = Depends(get_current_user),
+    current_user: Usuario = Depends(require_permiso(PERMISO_VER)),
 ):
     """
     Lista clientes con filtros y paginación
@@ -308,7 +318,7 @@ def obtener_cliente(
     cust_id: int,
     comp_id: int = Query(1, description="ID de compañía"),
     db: Session = Depends(get_db),
-    current_user: Usuario = Depends(get_current_user),
+    current_user: Usuario = Depends(require_algun_permiso(PERMISOS_DETALLE)),
 ):
     """
     Obtiene un cliente específico por ID
@@ -391,7 +401,7 @@ def obtener_cliente(
 def exportar_clientes(
     export_request: ExportClientesRequest,
     db: Session = Depends(get_db),
-    current_user: Usuario = Depends(get_current_user),
+    current_user: Usuario = Depends(require_permiso(PERMISO_VER)),
 ):
     """
     Exporta clientes a CSV con campos seleccionados y filtros aplicados
@@ -596,7 +606,7 @@ def exportar_clientes(
 
 
 @router.get("/filtros/provincias")
-def obtener_provincias(db: Session = Depends(get_db), current_user: Usuario = Depends(get_current_user)):
+def obtener_provincias(db: Session = Depends(get_db), current_user: Usuario = Depends(require_permiso(PERMISO_VER))):
     """
     Retorna lista de provincias para el filtro
     """
@@ -613,7 +623,9 @@ def obtener_provincias(db: Session = Depends(get_db), current_user: Usuario = De
 
 
 @router.get("/filtros/condiciones-fiscales")
-def obtener_condiciones_fiscales(db: Session = Depends(get_db), current_user: Usuario = Depends(get_current_user)):
+def obtener_condiciones_fiscales(
+    db: Session = Depends(get_db), current_user: Usuario = Depends(require_permiso(PERMISO_VER))
+):
     """
     Retorna lista de condiciones fiscales que tienen clientes asignados
     """
@@ -630,7 +642,9 @@ def obtener_condiciones_fiscales(db: Session = Depends(get_db), current_user: Us
 
 
 @router.get("/filtros/sucursales")
-def obtener_sucursales(db: Session = Depends(get_db), current_user: Usuario = Depends(get_current_user)):
+def obtener_sucursales(
+    db: Session = Depends(get_db), current_user: Usuario = Depends(require_algun_permiso(PERMISOS_SUCURSALES))
+):
     """
     Retorna lista de sucursales para el filtro
     """
@@ -645,7 +659,9 @@ def obtener_sucursales(db: Session = Depends(get_db), current_user: Usuario = De
 
 
 @router.get("/filtros/vendedores")
-def obtener_vendedores(db: Session = Depends(get_db), current_user: Usuario = Depends(get_current_user)):
+def obtener_vendedores(
+    db: Session = Depends(get_db), current_user: Usuario = Depends(require_algun_permiso(PERMISOS_VENDEDORES))
+):
     """
     Retorna lista de vendedores para el filtro
     """
@@ -665,7 +681,7 @@ def actualizar_cliente(
     datos: ClienteUpdateRequest,
     comp_id: int = Query(1, description="ID de compañía"),
     db: Session = Depends(get_db),
-    current_user: Usuario = Depends(get_current_user),
+    current_user: Usuario = Depends(require_permiso(PERMISO_EDITAR)),
 ):
     """
     Actualiza campos editables de un cliente

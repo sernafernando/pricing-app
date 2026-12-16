@@ -216,7 +216,10 @@ class TestPermiso:
         assert r.status_code == 403, r.text
         assert gbp.altas == []
 
-    def test_existing_customer_card_route_still_answers(self, client, db, auth_headers) -> None:
+    def test_existing_customer_card_route_still_answers(
+        self, client, db, auth_headers, rol_ventas, grant_permiso
+    ) -> None:
+        grant_permiso(rol_ventas, "clientes.ver")  # the card asks the Clientes screen's permission
         db.add(TBCustomer(comp_id=1, cust_id=555, cust_name="CLIENTE EXISTENTE"))
         db.flush()
 
