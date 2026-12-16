@@ -166,3 +166,84 @@ describe('S3: Historial de impresiones', () => {
     expect(await within(historial).findByRole('alert')).toHaveTextContent('No se pudo cargar el historial');
   });
 });
+
+describe('PDF de las etiquetas Flex comerciales', () => {
+  const PDFS = '/preparacion/etiquetas-ml/pdfs';
+  const SUBIDA = {
+    id: 'zip-1',
+    estado: 'listo',
+    cantidad: 3,
+    faltantes: ['40000000009'],
+    error: null,
+    usuario: { id: 5, nombre: 'Caro Demo' },
+    created_at: '2026-12-15T15:12:00',
+    nombre_archivo: 'Etiqueta MercadoEnvios-202612151512.zip',
+  };
+
+  function conPdf(pdfs, subidas = []) {
+    api.get.mockImplementation(async (url, config) => {
+      if (url === LISTA) return { data: IMPRESIONES.map((i) => ({ ...i, pdf: pdfs[i.id] ?? null })) };
+      if (url === PDFS) return { data: subidas };
+      if (url.startsWith(`${PDFS}/`)) {
+        expect(config).toEqual({ responseType: 'blob' });
+        return { data: new Blob(['%PDF-1.6'], { type: 'application/pdf' }) };
+      }
+      return { data: [] };
+    });
+  }
+
+  beforeEach(() => {
+    globalThis.URL.createObjectURL = vi.fn(() => 'blob:pdf');
+    globalThis.URL.revokeObjectURL = vi.fn();
+  });
+
+  it('shows each print\'s comercial PDF: download when stored, pending or failed otherwise, nothing without comerciales', async () => {
+    conPdf({
+      12: { id: 'p12', estado: 'listo', cantidad: 2, faltantes: [], error: null },
+      11: { id: 'p11', estado: 'fallo', cantidad: 1, faltantes: [], error: 'Error del servidor de ML' },
+    });
+    const historial = await abrirHistorial();
+    const descargar = await within(historial).findByRole('button', { name: 'Descargar PDF de comerciales de la impresión 12' });
+    expect(descargar).toHaveTextContent('PDF (2)');
+    const fallo = within(historial).getByText('PDF falló');
+    expect(fallo).toHaveAttribute('title', 'Error del servidor de ML');
+
+    fireEvent.click(descargar);
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith(`${PDFS}/p12/archivo`, { responseType: 'blob' }));
+    await waitFor(() => expect(URL.createObjectURL).toHaveBeenCalled());
+  });
+
+  it('a pending PDF says so and a print without comerciales shows a dash', async () => {
+    conPdf({ 12: { id: 'p12', estado: 'pendiente', cantidad: 2, faltantes: [], error: null } });
+    const historial = await abrirHistorial();
+    const filas = await within(historial).findAllByRole('row');
+    expect(filas[1]).toHaveTextContent('PDF pendiente');
+    expect(within(filas[2]).getByText('—')).toBeInTheDocument();
+  });
+
+  it('lists the ZIPs uploaded to Envíos Flex with their PDF and the labels ML did not return', async () => {
+    conPdf({}, [SUBIDA]);
+    const historial = await abrirHistorial();
+    await waitFor(() =>
+      expect(api.get).toHaveBeenCalledWith(PDFS, { params: { desde: diaLocal(-6), hasta: diaLocal(), limit: 200 } }),
+    );
+    const zips = await within(historial).findByRole('table', { name: 'ZIP subidos' });
+    const [, fila] = within(zips).getAllByRole('row');
+    expect(fila).toHaveTextContent('Caro Demo');
+    expect(fila).toHaveTextContent('Etiqueta MercadoEnvios-202612151512.zip');
+    expect(within(fila).getByRole('button', { name: /Descargar PDF de comerciales del ZIP/ })).toHaveTextContent('PDF (3)');
+    expect(within(fila).getByText('Faltan 1')).toHaveAttribute('title', 'ML no devolvió: 40000000009');
+  });
+
+  it('a failed download says so', async () => {
+    conPdf({ 12: { id: 'p12', estado: 'listo', cantidad: 2, faltantes: [], error: null } });
+    const base = api.get.getMockImplementation();
+    api.get.mockImplementation(async (url, config) => {
+      if (url === `${PDFS}/p12/archivo`) throw { response: { status: 409 } };
+      return base(url, config);
+    });
+    const historial = await abrirHistorial();
+    fireEvent.click(await within(historial).findByRole('button', { name: 'Descargar PDF de comerciales de la impresión 12' }));
+    expect(await within(historial).findByRole('alert')).toHaveTextContent('No se pudo descargar el PDF');
+  });
+});

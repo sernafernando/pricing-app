@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ArrowLeft, Eye } from 'lucide-react';
+import { ArrowLeft, Download, Eye } from 'lucide-react';
 import api from '../../services/api';
 import ModalTesla from '../ModalTesla';
 import { TAMANOS, domicilioLabel, zonaLabel } from '../etiquetasMlGrupos';
@@ -7,8 +7,10 @@ import styles from './HistorialImpresiones.module.css';
 
 // "Historial de impresiones" of Preparación → Etiquetas ML (etiquetas-preset-log-duplicada S3): who printed, when, in
 // which mode and tipo, whether it was a reprint, with which filters and preset, and how many labels; one opens to its
-// labels. Filtered by user and by date (the last 7 days at first).
+// labels. Filtered by user and by date (the last 7 days at first). Each print and each ZIP uploaded to Envíos Flex
+// keeps the ML PDF of its Flex comercial labels (etiquetas-flex-comercial-pdf): the worker fetches it after the print.
 const URL_HISTORIAL = '/preparacion/etiquetas-ml/impresiones';
+const URL_PDFS = '/preparacion/etiquetas-ml/pdfs';
 const LIMITE = 200;
 const MODOS = { lote: 'Lote', seleccion: 'Selección', individual: 'Individual' };
 const TIPOS = { flex: 'Flex', turbo: 'Turbo', colecta: 'Colecta' };
@@ -48,6 +50,95 @@ function resumenFiltros(filtros = {}) {
   if (filtros.precio_max) partes.push(`Precio máx. $ ${formatoPrecio.format(Number(filtros.precio_max))}`);
   if (esVerdadero(filtros.incluir_impresos)) partes.push('Incluye ya impresos');
   return partes.length ? partes.join(' · ') : 'Sin filtros';
+}
+
+async function descargarPdf(pdf) {
+  const { data } = await api.get(`${URL_PDFS}/${pdf.id}/archivo`, { responseType: 'blob' });
+  const url = URL.createObjectURL(data);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `etiquetas-comerciales-${pdf.id}.pdf`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+/** The state of a batch's comercial PDF: download it when stored, else pending or failed (with ML's reason). */
+function PdfComerciales({ pdf, descripcion, onError }) {
+  const [bajando, setBajando] = useState(false);
+  if (!pdf) return <span className={styles.sinPdf}>—</span>;
+  if (pdf.estado === 'pendiente') return <span className={styles.pdfPendiente}>PDF pendiente</span>;
+  if (pdf.estado === 'fallo') {
+    return (
+      <span className={styles.pdfFallo} title={pdf.error ?? undefined}>
+        PDF falló
+      </span>
+    );
+  }
+  const bajar = async () => {
+    setBajando(true);
+    try {
+      await descargarPdf(pdf);
+    } catch {
+      onError('No se pudo descargar el PDF');
+    } finally {
+      setBajando(false);
+    }
+  };
+  const faltan = pdf.faltantes?.length ?? 0;
+  return (
+    <span className={styles.pdf}>
+      <button
+        type="button"
+        className={styles.boton}
+        onClick={bajar}
+        disabled={bajando}
+        aria-label={`Descargar PDF de comerciales ${descripcion}`}
+      >
+        <Download size={14} aria-hidden="true" /> PDF ({pdf.cantidad})
+      </button>
+      {faltan > 0 && (
+        <span className={styles.pdfFallo} title={`ML no devolvió: ${pdf.faltantes.join(', ')}`}>
+          Faltan {faltan}
+        </span>
+      )}
+    </span>
+  );
+}
+
+/** The comercial PDFs of the ZIPs uploaded to Envíos Flex in the dates: they are not prints of this tab. */
+function SubidasZip({ subidas, onError }) {
+  if (!subidas.length) return null;
+  return (
+    <section className={styles.subidas} aria-label="PDF de comerciales de los ZIP subidos">
+      <h3 className={styles.subtitulo}>ZIP subidos en Envíos Flex</h3>
+      <div className={styles.scroll}>
+        <table className={styles.tabla} aria-label="ZIP subidos">
+          <thead>
+            <tr>
+              <th scope="col">Fecha y hora</th>
+              <th scope="col">Usuario</th>
+              <th scope="col">Archivo</th>
+              <th scope="col">PDF comerciales</th>
+            </tr>
+          </thead>
+          <tbody>
+            {subidas.map((s) => (
+              <tr key={s.id}>
+                <td className={styles.nowrap}>{fechaHora(s.created_at)}</td>
+                <td>{s.usuario?.nombre ?? 'Sin usuario'}</td>
+                <td>{s.nombre_archivo ?? '—'}</td>
+                <td>
+                  <PdfComerciales pdf={s} descripcion={`del ZIP ${s.nombre_archivo ?? s.id}`} onError={onError} />
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
 }
 
 /** The users seen so far, by name: picking one keeps the others on offer. */
@@ -118,6 +209,8 @@ export default function HistorialImpresiones({ onClose }) {
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState(null);
   const [detalle, setDetalle] = useState(null);
+  const [subidas, setSubidas] = useState([]);
+  const [errorPdf, setErrorPdf] = useState(null);
 
   useEffect(() => {
     let vigente = true;
@@ -145,6 +238,24 @@ export default function HistorialImpresiones({ onClose }) {
       vigente = false;
     };
   }, [desde, hasta, usuarioId]);
+
+  useEffect(() => {
+    let vigente = true;
+    const params = { limit: LIMITE };
+    if (desde) params.desde = desde;
+    if (hasta) params.hasta = hasta;
+    api
+      .get(URL_PDFS, { params })
+      .then(({ data }) => {
+        if (vigente) setSubidas(Array.isArray(data) ? data : []);
+      })
+      .catch(() => {
+        if (vigente) setSubidas([]);
+      });
+    return () => {
+      vigente = false;
+    };
+  }, [desde, hasta]);
 
   const abrir = async (id) => {
     setDetalle({ id, cargando: true });
@@ -195,9 +306,9 @@ export default function HistorialImpresiones({ onClose }) {
               />
             </label>
           </div>
-          {error && (
+          {(error || errorPdf) && (
             <p className={styles.error} role="alert">
-              {error}
+              {error || errorPdf}
             </p>
           )}
           {!error && !cargando && impresiones.length === 0 && (
@@ -217,6 +328,7 @@ export default function HistorialImpresiones({ onClose }) {
                     <th scope="col" className={styles.numero}>
                       Etiquetas
                     </th>
+                    <th scope="col">PDF comerciales</th>
                     <th scope="col">
                       <span className={styles.oculto}>Acciones</span>
                     </th>
@@ -235,6 +347,9 @@ export default function HistorialImpresiones({ onClose }) {
                       <td className={styles.filtrosCelda}>{resumenFiltros(i.filtros)}</td>
                       <td className={styles.numero}>{i.cantidad}</td>
                       <td>
+                        <PdfComerciales pdf={i.pdf} descripcion={`de la impresión ${i.id}`} onError={setErrorPdf} />
+                      </td>
+                      <td>
                         <button
                           type="button"
                           className={styles.boton}
@@ -250,6 +365,7 @@ export default function HistorialImpresiones({ onClose }) {
               </table>
             </div>
           )}
+          <SubidasZip subidas={subidas} onError={setErrorPdf} />
           {impresiones.length >= LIMITE && (
             <p className={styles.vacio}>Se muestran las últimas {LIMITE}: acotá las fechas o el usuario para ver otras.</p>
           )}
