@@ -288,3 +288,18 @@ class TestCarpetas:
         r = client.get("/api/mail/seleccion", params=params, headers=auth_headers)
         assert r.status_code == 200, r.text
         assert r.json()["total"] == 3
+
+    def test_trash_and_spam_show_only_in_their_own_folder(self, client, db, auth_headers, ver, datos):
+        """GGA: deleted or spam mail must not come back in Todos, Sin vincular or a customer's ficha."""
+        self._carpetas(db, datos)
+        tirado = _mensaje(db, datos["propio"], 20, "Borrado", hilo="<t20@example.org>")
+        tirado.carpeta, tirado.cliente_cust_id = "INBOX.Trash", 5
+        db.query(MailMensaje).filter_by(carpeta="INBOX.spam").update({MailMensaje.cliente_cust_id: 5})
+        db.commit()
+        todos = client.get("/api/mail/mensajes", headers=auth_headers).json()["mensajes"]
+        assert not {m["carpeta"] for m in todos} & {"INBOX.Trash", "INBOX.spam"}
+        ficha = client.get("/api/mail/mensajes", params={"cliente_cust_id": 5}, headers=auth_headers).json()
+        assert ficha["mensajes"] == []
+        params = {"buzon_id": datos["propio"].id, "carpeta_servidor": "INBOX.Trash"}
+        papelera = client.get("/api/mail/mensajes", params=params, headers=auth_headers).json()["mensajes"]
+        assert [m["asunto"] for m in papelera] == ["Borrado"]

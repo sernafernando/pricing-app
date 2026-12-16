@@ -65,10 +65,9 @@ LOTE_LEIDOS = 500  # newest INBOX mail whose \Seen is mirrored every pass: one U
 LOTE_NO_LEIDOS = 5000  # plus every unread one (newest first), so old mail read elsewhere stops counting as unread
 TANDA_FLAGS = 200  # UIDs per FETCH / STORE command line
 CANAL_SSE = "mail:nuevo"
-ESPERA_BORRADO = timedelta(minutes=10)
-ESPERA_MOVIDO = timedelta(
-    hours=1
-)  # a moved mail no sync took over in this long goes; the sync stores the server's  # a pending deletion younger than this may still be in its request
+ESPERA_BORRADO = timedelta(minutes=10)  # a pending deletion younger than this may still be in its request
+ESPERA_MOVIMIENTO = timedelta(minutes=10)  # a mail waiting in its destination this long: its request is over
+ESPERA_MOVIDO = timedelta(hours=1)  # unclaimed this long, a moved row goes: the sync stores the server's copy
 # pg_advisory_xact_lock(ns, key): the send's copy and the sync storing the same folder never interleave.
 LOCK_NS_CARPETA = 0x6D61696C  # "mail"
 
@@ -782,12 +781,12 @@ def fusionar(db: Session, fila: MailMensaje, otra: MailMensaje) -> None:
 
 
 def _movimientos_trabados(session_factory: SessionFactory, conexion: ConexionImap, buzon_id: int) -> int:
-    """Mail waiting in a destination (`UIDVALIDITY_MOVIENDO`) for longer than `ESPERA_BORRADO`, whose request died
+    """Mail waiting in a destination (`UIDVALIDITY_MOVIENDO`) for longer than `ESPERA_MOVIMIENTO`, whose request died
     before the server moved it: still in its old folder (same UIDVALIDITY, UID SEARCH) it goes back there. Gone from
     there, the server moved it and the destination's sync takes it over; if none did in `ESPERA_MOVIDO`, the row goes
     and the sync stores the server's copy (never stuck, never twice). Returns how many changed."""
     ahora = datetime.now(UTC)
-    limite = ahora - ESPERA_BORRADO
+    limite = ahora - ESPERA_MOVIMIENTO
     with session_factory() as db:
         esperando = [
             (i, d)
@@ -880,6 +879,39 @@ def _guardar_enviados(session_factory: SessionFactory, buzon_id: int, carpeta: s
             db.commit()
 
 
+def _una_carpeta(
+    session_factory: SessionFactory,
+    conexion: ConexionImap,
+    buzon_id: int,
+    carpeta: str,
+    enviados: Optional[str],
+    backfill: bool,
+    detalle: dict,
+) -> int:
+    """One folder's pass: its new mail, its pending deletions, its read state and, at night, a batch of its history.
+    Returns what changed in it (new mail and read states)."""
+    entrante = carpeta != enviados  # the Sent folder holds sent mail; every other, received
+    cambios = _carpeta(session_factory, conexion, buzon_id, carpeta, entrante)
+    detalle["nuevos"] += cambios
+    try:
+        cambios += _borrados_pendientes(session_factory, conexion, buzon_id, carpeta)
+    except Exception as e:  # noqa: BLE001 - settled on a later pass
+        logger.warning("mail.sync: buzón %s: borrados pendientes: %s", buzon_id, type(e).__name__)
+    if entrante:  # what is sent is read: only received mail has a read state
+        try:
+            leidos = _leidos(session_factory, conexion, buzon_id, carpeta)
+        except Exception as e:  # noqa: BLE001 - the read state waits for the next pass
+            logger.warning("mail.sync: buzón %s: leídos: %s", buzon_id, type(e).__name__)
+            leidos = 0
+        detalle["leidos"] += leidos
+        cambios += leidos
+    if backfill:
+        detalle["historial"] += _backfill(
+            session_factory, conexion, buzon_id, carpeta, entrante, ventana=carpeta not in (INBOX, enviados)
+        )
+    return cambios
+
+
 def sincronizar(
     session_factory: SessionFactory,
     *,
@@ -913,32 +945,15 @@ def sincronizar(
                     if enviados:
                         _guardar_enviados(session_factory, buzon_id, enviados)
                 for carpeta in _carpetas(session_factory, conexion, buzon_id, enviados):
-                    entrante = carpeta != enviados  # the Sent folder holds sent mail; every other, received
-                    cambios = _carpeta(session_factory, conexion, buzon_id, carpeta, entrante)
-                    detalle["nuevos"] += cambios
+                    if should_stop():
+                        break
                     try:
-                        cambios += _borrados_pendientes(session_factory, conexion, buzon_id, carpeta)
-                    except Exception as e:  # noqa: BLE001 - settled on a later pass
-                        logger.warning("mail.sync: buzón %s: borrados pendientes: %s", buzon_id, type(e).__name__)
-                    if entrante:  # what is sent is read: only received mail has a read state
-                        try:
-                            leidos = _leidos(session_factory, conexion, buzon_id, carpeta)
-                        except Exception as e:  # noqa: BLE001 - the read state waits for the next pass
-                            logger.warning("mail.sync: buzón %s: leídos: %s", buzon_id, type(e).__name__)
-                            leidos = 0
-                        detalle["leidos"] += leidos
-                        cambios += leidos
-                    if cambios:
-                        cambiados.add(buzon_id)
-                    if backfill and not should_stop():
-                        detalle["historial"] += _backfill(
-                            session_factory,
-                            conexion,
-                            buzon_id,
-                            carpeta,
-                            entrante,
-                            ventana=carpeta not in (INBOX, enviados),
-                        )
+                        historial = backfill and not should_stop()
+                        if _una_carpeta(session_factory, conexion, buzon_id, carpeta, enviados, historial, detalle):
+                            cambiados.add(buzon_id)
+                    except Exception as e:  # noqa: BLE001 - one folder failing must not stop the mailbox's others
+                        logger.warning("mail.sync: buzón %s carpeta %s: %s", buzon_id, carpeta, type(e).__name__)
+                        _anotar_error(session_factory, buzon_id, carpeta, _sin_password(e, password))
                 try:
                     if _movimientos_trabados(session_factory, conexion, buzon_id):
                         cambiados.add(buzon_id)

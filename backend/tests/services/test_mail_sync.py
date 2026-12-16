@@ -762,3 +762,13 @@ class TestMovimientosTrabados:
         db.expire_all()
         fila = db.get(MailMensaje, movido)
         assert (fila.uidvalidity, fila.uid) == (7, 2) and db.query(MailMensaje).count() == 2
+
+
+def test_a_folder_that_fails_does_not_stop_the_mailboxs_other_folders(db, buzon):
+    """GGA: every LIST folder is read now; one that does not answer keeps its error and the rest go on."""
+    falso = ImapFalso({"INBOX": (7, {1: crudo(1, "Uno")}), "INBOX.Sent": (9, {}), "INBOX.zz": (3, {5: crudo(5, "Z")})})
+    falso.atributos = {"INBOX.Compartida": []}  # listed, but the server refuses it
+    _correr(db, falso)
+    assert sorted(m.carpeta for m in db.query(MailMensaje)) == ["INBOX", "INBOX.zz"]
+    rota = db.query(MailSyncEstado).filter_by(buzon_id=buzon.id, carpeta="INBOX.Compartida").one()
+    assert rota.ultimo_error

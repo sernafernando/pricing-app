@@ -10,7 +10,7 @@ from typing import Optional
 
 from email_reply_parser import EmailReplyParser
 from imap_tools import AND, MailBox
-from sqlalchemy import func, or_
+from sqlalchemy import and_, func, or_
 from sqlalchemy.orm import Session, defer
 
 from app.core.secretos import cifrador_mail
@@ -85,6 +85,29 @@ def visible(texto: Optional[str]) -> Optional[str]:
     return EmailReplyParser.parse_reply(texto).strip()
 
 
+SPAM = ("spam", "junk", "correo no deseado")  # a folder's last name, when the server flags none \\Junk
+
+
+def _apartadas(db: Session, ids: list[int]) -> dict[int, list[str]]:
+    """Per mailbox, its Trash and Spam folders (LIST flags \\Trash / \\Junk, else a usual name)."""
+    from app.services.mail.acciones import papelera  # acciones imports this module
+
+    por_buzon: dict[int, list[tuple[str, list[str], Optional[str]]]] = {}
+    for e in db.query(MailSyncEstado).filter(MailSyncEstado.buzon_id.in_(ids or [-1])):
+        por_buzon.setdefault(e.buzon_id, []).append((e.carpeta, e.atributos or [], e.delimitador))
+    apartadas: dict[int, list[str]] = {}
+    for buzon_id, carpetas in por_buzon.items():
+        tacho = papelera([(n, f) for n, f, _ in carpetas])
+        nombres = {tacho} - {None}
+        for nombre, flags, delimitador in carpetas:
+            ultimo = nombre.split(delimitador)[-1] if delimitador else nombre
+            if any(f.lower() == "\\junk" for f in flags) or ultimo.lower() in SPAM:
+                nombres.add(nombre)
+        if nombres:
+            apartadas[buzon_id] = sorted(nombres)
+    return apartadas
+
+
 def _filtrada(
     db: Session,
     usuario: Usuario,
@@ -106,6 +129,9 @@ def _filtrada(
             return None
         ids = [buzon_id]
     consulta = db.query(MailMensaje).filter(MailMensaje.buzon_id.in_(ids or [-1]))
+    if carpeta_servidor is None:  # Trash and Spam show only in their own folder, never in Todos nor a ficha
+        for buzon_id_, nombres in _apartadas(db, ids).items():
+            consulta = consulta.filter(~and_(MailMensaje.buzon_id == buzon_id_, MailMensaje.carpeta.in_(nombres)))
     # Received and Sin leer stay the INBOX (mail-todas-las-carpetas S2): spam or archived mail is seen in its folder.
     if carpeta == "recibidos":
         consulta = consulta.filter(MailMensaje.carpeta == "INBOX")
