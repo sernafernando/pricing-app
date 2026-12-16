@@ -55,6 +55,13 @@ def _ml_header(db, mlo_id: int, **extra) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _permisos(rol_admin, grant_permiso) -> None:
+    """The backend now asks for the screens' permissions (security, same class as #2742): Traza and RMA."""
+    grant_permiso(rol_admin, "traza.ver")
+    grant_permiso(rol_admin, "rma.ver")
+
+
+@pytest.fixture(autouse=True)
 def _sin_red() -> Iterator[None]:
     with (
         patch("app.routers.seriales_traza._fetch_claims_by_order_ids", return_value=[]),

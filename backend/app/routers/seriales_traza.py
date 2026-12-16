@@ -11,7 +11,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, require_algun_permiso
 from app.models.usuario import Usuario
 from app.routers.seriales_claims import _fetch_claims_by_order_ids
 from app.routers.seriales_shared import (
@@ -22,6 +22,10 @@ from app.routers.seriales_shared import (
 )
 
 logger = logging.getLogger(__name__)
+
+# The screens that call it, asked by the backend too (security, same class as #2742): Traza (`traza.ver`) and
+# RMA's serial lookup in ModalRma (`rma.ver`).
+PERMISOS_TRAZA_O_RMA = ["traza.ver", "rma.ver"]
 
 router = APIRouter()
 
@@ -170,7 +174,11 @@ QUERY_PEDIDOS_VIA_CUSTID_SOHH = text("""
 # =============================================================================
 
 
-@router.get("/traza/{serial}", response_model=TrazaSerialResponse)
+@router.get(
+    "/traza/{serial}",
+    response_model=TrazaSerialResponse,
+    dependencies=[Depends(require_algun_permiso(PERMISOS_TRAZA_O_RMA))],
+)
 def traza_serial(
     serial: str,
     db: Session = Depends(get_db),

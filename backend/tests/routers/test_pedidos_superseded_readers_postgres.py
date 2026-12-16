@@ -268,7 +268,8 @@ def test_manual_label_counts_only_live_lines(client, admin_auth_headers, orders,
 # ── seriales: traza por cliente ────────────────────────────────────────────
 
 
-def test_traza_cliente_lists_only_live_order_lines(client, admin_auth_headers, orders):
+def test_traza_cliente_lists_only_live_order_lines(client, admin_auth_headers, orders, rol_admin, grant_permiso):
+    grant_permiso(rol_admin, "traza.ver")  # the backend asks for Traza's permission too (same class as #2742)
     resp = client.get(f"/api/seriales/traza/cliente/{CUST}", headers=admin_auth_headers)
 
     assert resp.status_code == 200, resp.text
