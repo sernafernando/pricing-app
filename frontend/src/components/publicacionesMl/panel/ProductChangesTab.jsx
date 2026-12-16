@@ -102,6 +102,8 @@ export const PAGE_SIZE = 50;
 const kindLabel = (kind) => KIND_LABELS[kind] ?? kind;
 
 function Entry({ entry }) {
+  // No values left (the server hid a cost the user may not see): no empty lines block.
+  const changes = lines(entry.valores_anteriores, entry.valores_nuevos);
   return (
     <li>
       <article className={styles.entry}>
@@ -116,14 +118,16 @@ function Entry({ entry }) {
           {entry.es_masivo &&
             ` · Masivo${entry.productos_afectados ? ` (${NUMBER.format(entry.productos_afectados)} productos)` : ''}`}
         </span>
-        <div className={styles.lines}>
-          {lines(entry.valores_anteriores, entry.valores_nuevos).map((line) => (
-            <div key={line.key} className={styles.line} data-line="">
-              <span className={styles.lineLabel}>{fieldLabel(line.key)}</span>
-              <Change before={line.before} after={line.after} />
-            </div>
-          ))}
-        </div>
+        {changes.length > 0 && (
+          <div className={styles.lines}>
+            {changes.map((line) => (
+              <div key={line.key} className={styles.line} data-line="">
+                <span className={styles.lineLabel}>{fieldLabel(line.key)}</span>
+                <Change before={line.before} after={line.after} />
+              </div>
+            ))}
+          </div>
+        )}
         {entry.comentario && <p className={styles.note}>{entry.comentario}</p>}
       </article>
     </li>
