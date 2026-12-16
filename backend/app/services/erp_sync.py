@@ -25,11 +25,15 @@ logger = logging.getLogger(__name__)
 ERP_FETCH_TIMEOUT = 300.0
 
 
+# ERP categories that are not for sale: "Cargar Rubro / Categoria", Servicios, PRODUCCIÓN. The product query skips
+# them, and `sincronizar_visibilidad` hides a product already in `productos_erp` once its GBP category becomes one.
+CATEGORIAS_EXCLUIDAS = (1, 67, 72)
+
 # Query optimizada espejo de la del gbp-parser (scriptItem extendido) ejecutada
 # 100% local sobre las tablas espejo del ERP. Usa LATERAL JOIN en lugar de
 # OUTER APPLY (equivalente PostgreSQL) y devuelve los mismos campos que la
 # query SQL Server original para mantener compatibilidad con el resto del sync.
-PRODUCTOS_LOCAL_SQL = """
+PRODUCTOS_LOCAL_SQL = f"""
 SELECT DISTINCT
     ti.item_id                                              AS "Item_ID",
     tc.cat_desc                                             AS "Categoría",
@@ -114,7 +118,7 @@ LEFT JOIN LATERAL (
 
 WHERE
     (ts.stor_id IS NULL OR ts.stor_id <> 17)
-    AND tc.cat_id NOT IN (1, 67, 72)
+    AND tc.cat_id NOT IN ({", ".join(map(str, CATEGORIAS_EXCLUIDAS))})
     AND (tis.stor_id = 1 OR tis.stor_id IS NULL)
     AND (tbmlip.mlp_listing_type_id = 'gold_special' OR tbmlip.mlp_listing_type_id IS NULL)
 """
@@ -323,6 +327,76 @@ def refrescar_abm_fuera_de_query(db: Session, emitidos: Set[int]) -> int:
     return len(desactualizados)
 
 
+def visibilidad_pendiente(db: Session) -> Dict[str, List[int]]:
+    """Read only: products to hide (GBP category now excluded) and to show again (category for sale again).
+
+    The owner's rule (#2738): a product moved to PRODUCCIÓN is not for sale, exactly like the ones the query never
+    brings. `activo` is what the sale lists filter on (`producto_banlist_filtro.en_venta`). Products with no `tb_item`
+    row are left alone.
+    """
+    excluida = TBItem.cat_id.in_(CATEGORIAS_EXCLUIDAS)
+    filas = (
+        db.query(ProductoERP.item_id, ProductoERP.activo, excluida)
+        .join(TBItem, TBItem.item_id == ProductoERP.item_id)
+        .order_by(ProductoERP.item_id, TBItem.comp_id)
+        .all()
+    )
+    estado: Dict[int, Any] = {}
+    for item_id, activo, es_excluida in filas:
+        estado.setdefault(item_id, (activo, bool(es_excluida)))
+    return {
+        "ocultar": [i for i, (activo, exc) in estado.items() if exc and activo is not False],
+        "mostrar": [i for i, (activo, exc) in estado.items() if not exc and activo is False],
+    }
+
+
+def sincronizar_visibilidad(db: Session) -> Dict[str, List[int]]:
+    """Apply `visibilidad_pendiente`; the caller commits. The product's ML / Tienda Nube publications are not
+    touched: `publicaciones_abiertas` lists them for the owner. Returns the item_ids hidden and shown again."""
+    pendiente = visibilidad_pendiente(db)
+    for clave, valor in (("ocultar", False), ("mostrar", True)):
+        if pendiente[clave]:
+            db.query(ProductoERP).filter(ProductoERP.item_id.in_(pendiente[clave])).update(
+                {ProductoERP.activo: valor}, synchronize_session=False
+            )
+    for item_id in pendiente["ocultar"]:
+        logger.info("erp_sync: item %s hidden: its ERP category is excluded from sale", item_id)
+    for item_id in pendiente["mostrar"]:
+        logger.info("erp_sync: item %s shown again: its ERP category is for sale", item_id)
+    return {"ocultados": pendiente["ocultar"], "reactivados": pendiente["mostrar"]}
+
+
+def publicaciones_abiertas(db: Session, item_ids: List[int]) -> Dict[int, List[str]]:
+    """Open ML / Tienda Nube publications of `item_ids`, for the owner to decide on: nothing here changes them.
+
+    ML: the product's mapped MLAs (`publicaciones_ml.activo`). Tienda Nube: variants present in the last sync and
+    published. Returns `{item_id: ["ML MLA…", "TN product/variant", …]}` only for items with at least one.
+    """
+    from app.models.publicacion_ml import PublicacionML
+    from app.models.tienda_nube_producto import TiendaNubeProducto
+
+    resultado: Dict[int, List[str]] = {}
+    if not item_ids:
+        return resultado
+    for item_id, mla in (
+        db.query(PublicacionML.item_id, PublicacionML.mla)
+        .filter(PublicacionML.item_id.in_(item_ids), PublicacionML.activo.is_(True))
+        .order_by(PublicacionML.item_id, PublicacionML.mla)
+    ):
+        resultado.setdefault(item_id, []).append(f"ML {mla}")
+    for item_id, product_id, variant_id in (
+        db.query(TiendaNubeProducto.item_id, TiendaNubeProducto.product_id, TiendaNubeProducto.variant_id)
+        .filter(
+            TiendaNubeProducto.item_id.in_(item_ids),
+            TiendaNubeProducto.activo.is_(True),
+            TiendaNubeProducto.published.is_(True),
+        )
+        .order_by(TiendaNubeProducto.item_id, TiendaNubeProducto.product_id, TiendaNubeProducto.variant_id)
+    ):
+        resultado.setdefault(item_id, []).append(f"TN {product_id}/{variant_id}")
+    return resultado
+
+
 async def sincronizar_erp(db: Session) -> Dict:
     """Sincroniza productos del ERP con la base de datos.
 
@@ -345,6 +419,8 @@ async def sincronizar_erp(db: Session) -> Dict:
         "productos_sin_cambios": 0,
         "productos_duplicados": 0,
         "productos_abm_refrescados": 0,
+        "productos_ocultados": 0,
+        "productos_reactivados": 0,
         "precios_sincronizados": 0,
         "errores": [],
     }
@@ -577,6 +653,17 @@ async def sincronizar_erp(db: Session) -> Dict:
         except Exception as e:
             db.rollback()
             stats["errores"].append(f"Error refrescando ABM fuera de la query: {str(e)}")
+
+        # A product whose GBP category became one the query excludes is hidden from sale, and shown again if it leaves.
+        if items_dict:
+            try:
+                visibilidad = sincronizar_visibilidad(db)
+                db.commit()
+                stats["productos_ocultados"] = len(visibilidad["ocultados"])
+                stats["productos_reactivados"] = len(visibilidad["reactivados"])
+            except Exception as e:
+                db.rollback()
+                stats["errores"].append(f"Error ocultando productos de categorías excluidas: {str(e)}")
 
         print(f"Sincronización completada: {stats}")
 

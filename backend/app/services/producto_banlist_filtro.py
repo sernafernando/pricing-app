@@ -2,21 +2,32 @@
 that must select the same products: the stats cards, `calcular-web-masivo` and the exports. A bulk run must not
 rewrite or export products the list hides.
 
+A product is also out when it is hidden from sale: `productos_erp.activo` is False because its GBP category moved to
+one the ERP sync excludes (PRODUCCIÓN, #2738). NULL counts as for sale (rows inserted without the ORM default).
+
 A product is banned when an `activo` `productos_banlist` row names its `item_id`. Banlist rows by EAN cannot match
 here: `productos_erp` has no EAN column (the list's former `ProductoERP.ean` branch raised AttributeError as soon as
 such a row existed).
 """
 
-from sqlalchemy import exists
+from sqlalchemy import and_, exists
 from sqlalchemy.sql.elements import ColumnElement
 
 from app.models.producto import ProductoERP
 from app.models.producto_banlist import ProductoBanlist
 
 
+def en_venta() -> ColumnElement:
+    """The criterion on `ProductoERP`: not hidden from sale (`activo` is not False)."""
+    return ProductoERP.activo.isnot(False)
+
+
 def no_baneado() -> ColumnElement:
-    """The criterion on `ProductoERP`: no active banlist row names this product. NOT EXISTS, so no row multiplies."""
-    return ~exists().where(ProductoBanlist.item_id == ProductoERP.item_id, ProductoBanlist.activo == True)  # noqa: E712
+    """The criterion on `ProductoERP`: for sale, and no active banlist row names it. NOT EXISTS, so no row multiplies."""
+    return and_(
+        en_venta(),
+        ~exists().where(ProductoBanlist.item_id == ProductoERP.item_id, ProductoBanlist.activo == True),  # noqa: E712
+    )
 
 
 def excluir_baneados(query):

@@ -86,6 +86,12 @@ class TestTheRows:
         )
         assert page.without_figures == {"72", "73", "77"}  # no publication: no Métricas figure
 
+    def test_a_product_hidden_from_sale_is_left_out(self, db) -> None:
+        """Its GBP category moved to PRODUCCIÓN (#2738): not for sale, so not offered to publish either."""
+        db.execute(text("UPDATE productos_erp SET activo = false WHERE item_id = 73"))
+
+        assert keys(products.list_products(db, sin_mla(), "titulo", False, 50, 0)) == [72, 77]
+
     def test_a_product_linked_only_on_a_variation_has_an_mla(self, db) -> None:
         assert 71 not in keys(products.list_products(db, sin_mla(), "titulo", False, 50, 0))
 

@@ -106,7 +106,7 @@ def test_sync_refreshes_abm_of_product_the_query_no_longer_returns(db, sistema_u
     assert producto.categoria == "PRODUCCIÓN"
     assert producto.subcategoria_id == 3971
     # Only the ABM fields: cost, stock and the hash keep what the main sync wrote.
-    assert (producto.costo, producto.stock, producto.hash_datos, producto.activo) == (50.0, 3, "h", True)
+    assert (producto.costo, producto.stock, producto.hash_datos) == (50.0, 3, "h")
 
 
 def test_second_sync_finds_nothing_to_refresh(db, sistema_user, movido_a_produccion):
@@ -161,13 +161,17 @@ def test_script_dry_run_prints_and_writes_nothing(db, movido_a_produccion, capsy
     from app.scripts.resync_abm_productos_erp import run
 
     with patch("app.scripts.resync_abm_productos_erp.fetch_productos_local", return_value=[_emitido(100)]):
-        assert [d["item_id"] for d in run(db, apply=False)] == [3443]
+        resultado = run(db, apply=False)
+    assert [d["item_id"] for d in resultado["abm"]] == [3443]
+    assert (resultado["ocultar"], resultado["mostrar"]) == ([3443], [])
 
     salida = capsys.readouterr().out
     assert "item 3443: codigo: '2611' -> 'NBD4-16'" in salida
     assert "1 productos con ABM desactualizado" in salida
+    assert "ocultar item 3443: publicaciones abiertas: ninguna" in salida
+    assert "1 productos a ocultar (0 con publicaciones abiertas)" in salida
     db.expire_all()
-    assert db.get(ProductoERP, 3443).codigo == "2611"
+    assert (db.get(ProductoERP, 3443).codigo, db.get(ProductoERP, 3443).activo) == ("2611", True)
 
 
 def test_script_apply_writes_the_drift(db, movido_a_produccion, capsys):
@@ -176,6 +180,92 @@ def test_script_apply_writes_the_drift(db, movido_a_produccion, capsys):
     with patch("app.scripts.resync_abm_productos_erp.fetch_productos_local", return_value=[_emitido(100)]):
         run(db, apply=True)
 
-    assert "1 productos actualizados" in capsys.readouterr().out
+    assert "1 productos actualizados, 1 ocultados, 0 mostrados de nuevo" in capsys.readouterr().out
     db.expire_all()
-    assert db.get(ProductoERP, 3443).codigo == "NBD4-16"
+    assert (db.get(ProductoERP, 3443).codigo, db.get(ProductoERP, 3443).activo) == ("NBD4-16", False)
+
+
+def test_script_dry_run_lists_the_open_publications_of_a_product_to_hide(db, movido_a_produccion, capsys):
+    from app.models.publicacion_ml import PublicacionML
+    from app.scripts.resync_abm_productos_erp import run
+
+    db.add(PublicacionML(item_id=3443, mla="MLA111", activo=True))
+    db.commit()
+    with patch("app.scripts.resync_abm_productos_erp.fetch_productos_local", return_value=[_emitido(100)]):
+        run(db, apply=False)
+
+    salida = capsys.readouterr().out
+    assert "ocultar item 3443: publicaciones abiertas: ML MLA111" in salida
+    assert "1 productos a ocultar (1 con publicaciones abiertas)" in salida
+
+
+# --- Products moved to an excluded category are hidden from sale (owner, #2738) -------------------------------------
+
+
+def test_sync_hides_a_product_moved_to_an_excluded_category(db, sistema_user, movido_a_produccion):
+    stats = _run_sync(db, [_emitido(100)])
+
+    assert stats["productos_ocultados"] == 1
+    assert stats["productos_reactivados"] == 0
+    db.expire_all()
+    assert db.get(ProductoERP, 3443).activo is False
+
+
+def test_sync_shows_again_a_product_moved_back_out_of_the_excluded_category(db, sistema_user, movido_a_produccion):
+    _run_sync(db, [_emitido(100)])
+    db.add(TBCategory(comp_id=1, cat_id=10, cat_desc="MEMORIAS RAM"))
+    db.query(TBItem).filter(TBItem.item_id == 3443).update({"cat_id": 10})
+    db.commit()
+
+    stats = _run_sync(db, [_emitido(100), _emitido(3443)])
+
+    assert stats["productos_reactivados"] == 1
+    db.expire_all()
+    assert db.get(ProductoERP, 3443).activo is True
+
+
+def test_sync_leaves_visible_a_product_outside_the_excluded_categories(db, sistema_user):
+    db.add_all(
+        [
+            TBItem(comp_id=1, item_id=100, item_code="OTRO", item_desc="Otro", cat_id=10),
+            ProductoERP(item_id=100, codigo="OTRO", descripcion="OTRO", hash_datos="h"),
+        ]
+    )
+    db.commit()
+
+    stats = _run_sync(db, [_emitido(100)])
+
+    assert (stats["productos_ocultados"], stats["productos_reactivados"]) == (0, 0)
+    db.expire_all()
+    assert db.get(ProductoERP, 100).activo is True
+
+
+def test_empty_query_result_hides_nothing(db, sistema_user, movido_a_produccion):
+    assert _run_sync(db, [])["productos_ocultados"] == 0
+    db.expire_all()
+    assert db.get(ProductoERP, 3443).activo is True
+
+
+def test_query_excludes_the_same_categories_the_sync_hides():
+    assert f"tc.cat_id NOT IN ({', '.join(map(str, erp_sync.CATEGORIAS_EXCLUIDAS))})" in erp_sync.PRODUCTOS_LOCAL_SQL
+    assert erp_sync.CATEGORIAS_EXCLUIDAS == (1, 67, 72)
+
+
+def test_open_publications_of_hidden_products_are_listed_not_touched(db, movido_a_produccion):
+    from app.models.publicacion_ml import PublicacionML
+    from app.models.tienda_nube_producto import TiendaNubeProducto
+
+    db.add_all(
+        [
+            PublicacionML(item_id=3443, mla="MLA111", activo=True),
+            TiendaNubeProducto(product_id=9, variant_id=91, item_id=3443, activo=True, published=True),
+        ]
+    )
+    db.commit()
+
+    publicaciones = erp_sync.publicaciones_abiertas(db, [3443])
+
+    assert publicaciones == {3443: ["ML MLA111", "TN 9/91"]}
+    db.expire_all()
+    assert db.query(PublicacionML).filter_by(mla="MLA111").one().activo is True
+    assert db.query(TiendaNubeProducto).filter_by(variant_id=91).one().published is True
