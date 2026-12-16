@@ -98,6 +98,8 @@ def test_each_entry_takes_exactly_its_endpoint_parameters():
             for p in tools.operation(OPENAPI, entrada.path).get("parameters", [])
             if p["in"] in ("path", "query")
         }
+        if entrada.slice_rows is not None:
+            params |= {"limit", "offset"}  # the MCP pages these itself; never sent to the endpoint
         assert set(built.lectores[clave].input_schema["properties"]) == params, clave
 
 
@@ -1473,3 +1475,83 @@ def test_turbo_listings_show_recipients_but_not_courier_names(
 
     assert "Destinatario" in texto and "Courier Name" not in texto
     assert lectura.LECTURA[clave].drop_keys == del_personal
+
+
+def test_the_envios_flex_listing_drops_staff_names(mcp_client, mcp_user, rol_admin, grant_permiso, monkeypatch):
+    # Who scanned, flagged, returned or created a shipment is staff data, not in the customer-data opt-in.
+    personal = ("pistoleado_operador_nombre", "flag_envio_usuario_nombre", "retornado_usuario_nombre")
+    personal += ("creado_por_usuario_nombre",)
+
+    async def _get(path, params, username):
+        return [{"shipping_id": 1, "mlreceiver_name": "Destinatario", **dict.fromkeys(personal, "Staff Name")}]
+
+    monkeypatch.setattr(tools, "_get", _get)
+    for codigo in ("ordenes.ver_preparacion", "envios_flex.ver"):
+        grant_permiso(rol_admin, codigo)
+    pedido = {"endpoint": "logistica_etiquetas_envio", "argumentos": {}}
+
+    texto = tool_text(call_tool(mcp_client, connect(mcp_client, mcp_user).headers, lectura.CONSULTAR, pedido))
+
+    assert "Destinatario" in texto and "Staff Name" not in texto
+    assert set(personal) <= set(lectura.LECTURA["logistica_etiquetas_envio"].drop_keys)
+
+
+def _colecta(n):
+    return [{"shipping_id": i, "mlreceiver_name": f"Destinatario {i}"} for i in range(n)]
+
+
+def _asignaciones(por_motoquero):
+    return {
+        "fecha": "2026-12-16",
+        "total_asignaciones": sum(por_motoquero),
+        "motoqueros": [
+            {"motoquero_id": m, "total_envios": n, "envios": [{"mlshippingid": f"{m}-{i}"} for i in range(n)]}
+            for m, n in enumerate(por_motoquero)
+        ],
+    }
+
+
+@pytest.mark.parametrize(
+    ("clave", "permisos", "respuesta"),
+    [
+        ("logistica_etiquetas_colecta", ("ordenes.ver_preparacion", "envios_flex.ver"), _colecta(120)),
+        ("logistica_turbo_asignaciones_hoy", ("ordenes.gestionar_turbo_routing",), _asignaciones([30, 60, 30])),
+    ],
+)
+def test_unpaged_recipient_listings_are_sliced_by_the_mcp(
+    clave, permisos, respuesta, mcp_client, mcp_user, rol_admin, grant_permiso, monkeypatch
+):
+    # These endpoints have no limit/page_size, so the MCP pages the answer itself: 50 rows at most, offset paging,
+    # with total and has_more so the assistant knows there is more.
+    async def _get(path, params, username):
+        assert "limit" not in params and "offset" not in params  # never forwarded to the endpoint
+        return respuesta
+
+    monkeypatch.setattr(tools, "_get", _get)
+    for codigo in permisos:
+        grant_permiso(rol_admin, codigo)
+    headers = connect(mcp_client, mcp_user).headers
+
+    def leer(argumentos):
+        texto = tool_text(
+            call_tool(mcp_client, headers, lectura.CONSULTAR, {"endpoint": clave, "argumentos": argumentos})
+        )
+        return json.loads(texto)
+
+    def filas(r):
+        if "items" in r:
+            return r["items"]
+        return [e for m in r["motoqueros"] for e in m["envios"]]
+
+    primera = leer({"limit": 50})
+    assert len(filas(primera)) == 50 and primera["total"] == 120 and primera["has_more"] is True
+    ultima = leer({"limit": 50, "offset": 100})
+    assert len(filas(ultima)) == 20 and ultima["has_more"] is False
+    assert len(filas(leer({}))) == tools.DEFAULT_PAGE
+    assert "limit" in tool_text(
+        call_tool(mcp_client, headers, lectura.CONSULTAR, {"endpoint": clave, "argumentos": {"limit": 51}})
+    )
+    if clave == "logistica_turbo_asignaciones_hoy":
+        # The window crosses couriers: 30 of the first, 20 of the second; empty groups are left out.
+        assert [len(m["envios"]) for m in primera["motoqueros"]] == [30, 20]
+        assert [len(m["envios"]) for m in ultima["motoqueros"]] == [20]

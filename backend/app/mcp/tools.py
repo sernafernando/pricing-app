@@ -269,6 +269,9 @@ class ToolSpec:
     omit: tuple[str, ...] = ()
     # Response keys dropped at any depth before the answer reaches the client (e.g. a WhatsApp chat id).
     drop_keys: tuple[str, ...] = ()
+    # For an endpoint with no limit/page_size: the MCP pages the answer itself (limit <= MAX_PAGE, offset). The
+    # value names the rows: "" a top-level list, "group.rows" the rows nested in a list of groups.
+    slice_rows: str | None = None
 
 
 CATALOG: tuple[ToolSpec, ...] = (
@@ -723,6 +726,11 @@ def build_tool(openapi: dict[str, Any], spec: ToolSpec) -> BuiltTool:
             if param.get("required") and not (spec.default_period and name in spec.default_period):
                 required.append(name)
     paging = "offset" if "limit" in query_params else "page" if "page_size" in query_params else None
+    if spec.slice_rows is not None and paging is None:
+        # Not query params: they never reach the endpoint, run_tool slices the answer with them.
+        properties["limit"] = _cap({"type": "integer", "minimum": 1, "description": "Rows per page."})
+        properties["offset"] = {"type": "integer", "minimum": 0, "description": "Rows to skip."}
+        paging = "offset"
     companion_params = {
         key: tuple(p["name"] for p in _parameters(openapi, path) if p.get("in") == "query")
         for key, path in spec.companions.items()
@@ -923,7 +931,34 @@ async def run_tool(tool: BuiltTool, arguments: dict[str, Any], username: str, ca
         result = drop_costs(result)
     if tool.spec.drop_keys:
         result = drop_keys(result, tool.spec.drop_keys)
+    if tool.spec.slice_rows is not None and "limit" not in tool.query_params:
+        result = slice_rows(result, tool.spec.slice_rows, args["offset"], args["limit"])
     return fit(result)
+
+
+def slice_rows(value: Any, rows: str, offset: int, limit: int) -> Any:
+    """One page of an answer the endpoint does not page, with total and has_more. Nested rows ("group.rows") are
+    counted across groups in order; a group with no row in the page is left out."""
+    if not rows:
+        filas = value if isinstance(value, list) else []
+        return {
+            "items": filas[offset : offset + limit],
+            "total": len(filas),
+            "offset": offset,
+            "has_more": offset + limit < len(filas),
+        }
+    grupos_key, filas_key = rows.split(".")
+    if not isinstance(value, dict) or not isinstance(value.get(grupos_key), list):
+        return value
+    grupos, inicio, total = [], 0, 0
+    for grupo in value[grupos_key]:
+        filas = (grupo.get(filas_key) or []) if isinstance(grupo, dict) else []
+        desde, hasta = max(offset - inicio, 0), max(min(offset + limit - inicio, len(filas)), 0)
+        if desde < hasta:
+            grupos.append({**grupo, filas_key: filas[desde:hasta]})
+        inicio += len(filas)
+        total += len(filas)
+    return {**value, grupos_key: grupos, "total": total, "offset": offset, "has_more": offset + limit < total}
 
 
 def summarize_arguments(arguments: dict[str, Any]) -> dict[str, Any]:
