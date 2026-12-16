@@ -602,3 +602,21 @@ def test_clasica_cuota_edit_moves_the_stored_markup_and_the_web_price(mundo, act
     assert float(fila.precio_web_transferencia) > antes
     assert _markup_web(mundo, C) == pytest.approx(_vivo(mundo, C) + 12.0, abs=0.02)
     assert _cambios(mundo, C)[-1].usuario_id == active_user.id
+
+
+def test_clearing_clasica_with_a_cuota_edit_reprices_the_web_over_cost_plus_n(mundo, active_user, monkeypatch) -> None:
+    """Clearing the Clásica price (`set-cuota`, precio 0) leaves a product without Clásica: the web price targets n
+    alone over its cost (L2 Q7) right away, not the markup of the price that was just removed."""
+    monkeypatch.setattr("app.services.permisos_service.PermisosService.tiene_algun_permiso", lambda *a, **k: True)
+    _pricing(mundo, C, precio_lista_ml=CLASICA)
+    wt.recalcular_precios_web(mundo, [C], wt.MOTIVO_CLASICA)
+    mundo.commit()
+    mundo.autoflush = False
+
+    ep.setear_precio_cuota(C, "clasica", 0, lista_tipo="web", db=mundo, current_user=active_user)
+
+    fila = _fila(mundo, C)
+    assert fila.precio_lista_ml is None
+    assert (fila.markup_calculado, fila.markup_rebate, fila.markup_oferta) == (None, None, None)
+    assert _markup_web(mundo, C) == pytest.approx(12.0, abs=0.02)
+    assert float(fila.markup_web_real) == pytest.approx(_markup_web(mundo, C), abs=0.02)

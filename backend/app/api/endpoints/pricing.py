@@ -1247,9 +1247,15 @@ def setear_precio_cuota(
         pricing = db.query(ProductoPricing).filter(ProductoPricing.item_id == item_id).first()
         if pricing:
             setattr(pricing, campo_precio, None)
-            setattr(pricing, campo_markup, None)
+            if hasattr(pricing, campo_markup):  # "markup" (web clasica) is not a column: markup_calculado is
+                setattr(pricing, campo_markup, None)
+            if campo_precio == "precio_lista_ml":  # as the quick edit's clear: no Clásica, no Clásica-based markups
+                pricing.markup_calculado = None
+                pricing.markup_rebate = None
+                pricing.markup_oferta = None
             pricing.usuario_id = current_user.id
             pricing.fecha_modificacion = datetime.now(UTC)
+            recalcular_tras_cambio_de_precio(db, [item_id], MOTIVO_CLASICA, usuario_id=current_user.id)
             db.commit()
             db.refresh(pricing)
 
