@@ -65,7 +65,7 @@
   font-size: 11px;
   font-weight: var(--font-semibold);
   letter-spacing: 0.04em;
-  text-align: left;
+  text-align: center;
   text-transform: uppercase;
   white-space: nowrap;
   color: var(--cf-text-secondary);
@@ -84,9 +84,12 @@
 
 .num,
 .table th.num {
-  text-align: right;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+
+.num {
+  text-align: right;
 }
 
 .apilado {

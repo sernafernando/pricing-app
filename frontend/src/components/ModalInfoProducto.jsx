@@ -565,9 +565,9 @@ const ModalInfoProducto = ({ isOpen, onClose, itemId }) => {
                         <tr style={{ borderBottom: '2px solid var(--border-primary)', textAlign: 'left' }}>
                           <th style={{ padding: '12px' }}>Fecha</th>
                           <th style={{ padding: '12px' }}>Proveedor</th>
-                          <th style={{ padding: '12px', textAlign: 'right' }}>Cantidad</th>
-                          <th style={{ padding: '12px', textAlign: 'right' }}>Precio Unit.</th>
-                          <th style={{ padding: '12px', textAlign: 'right' }}>Total</th>
+                          <th style={{ padding: '12px' }}>Cantidad</th>
+                          <th style={{ padding: '12px' }}>Precio Unit.</th>
+                          <th style={{ padding: '12px' }}>Total</th>
                         </tr>
                       </thead>
                       <tbody>
