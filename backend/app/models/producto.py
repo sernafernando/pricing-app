@@ -1,6 +1,6 @@
 from sqlalchemy import Column, Integer, String, Float, Boolean, DateTime, Enum as SQLEnum, Numeric, ForeignKey
 from sqlalchemy.orm import relationship
-from sqlalchemy.sql import func
+from sqlalchemy.sql import false, func
 from app.core.database import Base
 import enum
 
@@ -28,6 +28,9 @@ class ProductoERP(Base):
 
     stock = Column(Integer, default=0)
     activo = Column(Boolean, default=True)
+    # True while the GBP category is one the ERP query excludes (PRODUCCIÓN, #2738): not for sale. Only the ERP sync
+    # writes it (`erp_sync.sincronizar_visibilidad`); `activo` keeps its own meaning.
+    oculto_por_categoria = Column(Boolean, nullable=False, default=False, server_default=false(), index=True)
 
     fecha_sync = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), onupdate=func.now())

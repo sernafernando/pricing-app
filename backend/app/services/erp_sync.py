@@ -26,7 +26,8 @@ ERP_FETCH_TIMEOUT = 300.0
 
 
 # ERP categories that are not for sale: "Cargar Rubro / Categoria", Servicios, PRODUCCIÓN. The product query skips
-# them, and `sincronizar_visibilidad` hides a product already in `productos_erp` once its GBP category becomes one.
+# them, and `sincronizar_visibilidad` flags `oculto_por_categoria` on a product already in `productos_erp` once its GBP
+# category becomes one.
 CATEGORIAS_EXCLUIDAS = (1, 67, 72)
 
 # Query optimizada espejo de la del gbp-parser (scriptItem extendido) ejecutada
@@ -308,7 +309,8 @@ def abm_desactualizados(db: Session, emitidos: Set[int]) -> List[Dict[str, Any]]
 def refrescar_abm_fuera_de_query(db: Session, emitidos: Set[int]) -> int:
     """Write the drift `abm_desactualizados` finds; returns how many products changed. Never touches cost or stock.
 
-    An empty `emitidos` means the mirror query returned nothing (broken mirror), so nothing is refreshed.
+    An empty `emitidos` means the mirror query returned nothing (broken mirror), so nothing is refreshed. The caller
+    commits, together with `sincronizar_visibilidad`: both land or neither does.
     """
     if not emitidos:
         return 0
@@ -323,47 +325,64 @@ def refrescar_abm_fuera_de_query(db: Session, emitidos: Set[int]) -> int:
         for campo, (_, valor) in d["cambios"].items():
             setattr(productos[d["item_id"]], campo, valor)
         logger.info("erp_sync: item %s ABM refreshed from tb_item: %s", d["item_id"], sorted(d["cambios"]))
-    db.commit()
     return len(desactualizados)
 
 
 def visibilidad_pendiente(db: Session) -> Dict[str, List[int]]:
     """Read only: products to hide (GBP category now excluded) and to show again (category for sale again).
 
-    The owner's rule (#2738): a product moved to PRODUCCIÓN is not for sale, exactly like the ones the query never
-    brings. `activo` is what the sale lists filter on (`producto_banlist_filtro.en_venta`). Products with no `tb_item`
-    row are left alone.
+    The owner's rule (#2738): a product moved to PRODUCCIÓN is not for sale, like the ones the query never brings.
+    Only `oculto_por_categoria` follows the category; `activo` is never read or written here, so a manually inactive
+    row, or a product that left the query for another reason (depot 17, not in list 4), stays as it is. Products with
+    no `tb_item` row are left alone.
     """
     excluida = TBItem.cat_id.in_(CATEGORIAS_EXCLUIDAS)
     filas = (
-        db.query(ProductoERP.item_id, ProductoERP.activo, excluida)
+        db.query(ProductoERP.item_id, ProductoERP.oculto_por_categoria, excluida)
         .join(TBItem, TBItem.item_id == ProductoERP.item_id)
         .order_by(ProductoERP.item_id, TBItem.comp_id)
         .all()
     )
     estado: Dict[int, Any] = {}
-    for item_id, activo, es_excluida in filas:
-        estado.setdefault(item_id, (activo, bool(es_excluida)))
+    for item_id, oculto, es_excluida in filas:
+        estado.setdefault(item_id, (bool(oculto), bool(es_excluida)))
     return {
-        "ocultar": [i for i, (activo, exc) in estado.items() if exc and activo is not False],
-        "mostrar": [i for i, (activo, exc) in estado.items() if not exc and activo is False],
+        "ocultar": [i for i, (oculto, exc) in estado.items() if exc and not oculto],
+        "mostrar": [i for i, (oculto, exc) in estado.items() if not exc and oculto],
     }
 
 
 def sincronizar_visibilidad(db: Session) -> Dict[str, List[int]]:
-    """Apply `visibilidad_pendiente`; the caller commits. The product's ML / Tienda Nube publications are not
-    touched: `publicaciones_abiertas` lists them for the owner. Returns the item_ids hidden and shown again."""
+    """Apply `visibilidad_pendiente` to `oculto_por_categoria`; the caller commits. The product's ML / Tienda Nube
+    publications are not touched: `publicaciones_abiertas` lists them for the owner. Returns the item_ids hidden and
+    shown again."""
     pendiente = visibilidad_pendiente(db)
-    for clave, valor in (("ocultar", False), ("mostrar", True)):
+    for clave, valor in (("ocultar", True), ("mostrar", False)):
         if pendiente[clave]:
             db.query(ProductoERP).filter(ProductoERP.item_id.in_(pendiente[clave])).update(
-                {ProductoERP.activo: valor}, synchronize_session=False
+                {ProductoERP.oculto_por_categoria: valor}, synchronize_session=False
             )
     for item_id in pendiente["ocultar"]:
         logger.info("erp_sync: item %s hidden: its ERP category is excluded from sale", item_id)
     for item_id in pendiente["mostrar"]:
         logger.info("erp_sync: item %s shown again: its ERP category is for sale", item_id)
     return {"ocultados": pendiente["ocultar"], "reactivados": pendiente["mostrar"]}
+
+
+def sincronizar_fuera_de_query(db: Session, emitidos: Set[int]) -> Dict[str, Any]:
+    """ABM refresh + category flag for the products the query no longer returns, in ONE transaction: committed
+    together, or rolled back together if either step fails (the exception propagates). Nothing runs when `emitidos`
+    is empty (broken mirror)."""
+    if not emitidos:
+        return {"abm": 0, "ocultados": [], "reactivados": []}
+    try:
+        abm = refrescar_abm_fuera_de_query(db, emitidos)
+        visibilidad = sincronizar_visibilidad(db)
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    return {"abm": abm, **visibilidad}
 
 
 def publicaciones_abiertas(db: Session, item_ids: List[int]) -> Dict[int, List[str]]:
@@ -647,23 +666,15 @@ async def sincronizar_erp(db: Session) -> Dict:
                 db.rollback()
                 stats["errores"].append(f"Error en lote {i // batch_size + 1}: {str(e)}")
 
-        # Products the query no longer returns (moved to an excluded category, ...) still follow the GBP ABM.
+        # Products the query no longer returns (moved to an excluded category, ...) still follow the GBP ABM, and the
+        # ones whose GBP category is excluded are hidden from sale (shown again if they leave it). One transaction.
         try:
-            stats["productos_abm_refrescados"] = refrescar_abm_fuera_de_query(db, set(items_dict))
+            fuera = sincronizar_fuera_de_query(db, set(items_dict))
+            stats["productos_abm_refrescados"] = fuera["abm"]
+            stats["productos_ocultados"] = len(fuera["ocultados"])
+            stats["productos_reactivados"] = len(fuera["reactivados"])
         except Exception as e:
-            db.rollback()
-            stats["errores"].append(f"Error refrescando ABM fuera de la query: {str(e)}")
-
-        # A product whose GBP category became one the query excludes is hidden from sale, and shown again if it leaves.
-        if items_dict:
-            try:
-                visibilidad = sincronizar_visibilidad(db)
-                db.commit()
-                stats["productos_ocultados"] = len(visibilidad["ocultados"])
-                stats["productos_reactivados"] = len(visibilidad["reactivados"])
-            except Exception as e:
-                db.rollback()
-                stats["errores"].append(f"Error ocultando productos de categorías excluidas: {str(e)}")
+            stats["errores"].append(f"Error sincronizando productos fuera de la query: {str(e)}")
 
         print(f"Sincronización completada: {stats}")
 

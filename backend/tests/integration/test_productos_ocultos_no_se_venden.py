@@ -1,4 +1,4 @@
-"""A product hidden from sale (`productos_erp.activo = False`: its GBP category moved to PRODUCCIÓN, #2738) is not
+"""A product hidden from sale (`productos_erp.oculto_por_categoria`: its GBP category moved to PRODUCCIÓN, #2738) is not
 offered anywhere a product is put up for sale: the Productos and Tienda lists, the price lists, the list exports, the
 filter options and the stats. Owner: "deberían ocultarse si pasaron a producción, porque la idea es que no los vendan".
 
@@ -31,9 +31,9 @@ VISIBLE, OCULTO = 20, 21
 @pytest.fixture()
 def catalogo(db):
     _guard_incompatible_raw_sql(db)
-    for item_id, codigo, marca, categoria, activo in (
-        (VISIBLE, "VIS20", "MARCA VISIBLE", "MEMORIAS RAM", True),
-        (OCULTO, "OCU21", "MARCA OCULTA", "PRODUCCIÓN", False),
+    for item_id, codigo, marca, categoria, oculto in (
+        (VISIBLE, "VIS20", "MARCA VISIBLE", "MEMORIAS RAM", False),
+        (OCULTO, "OCU21", "MARCA OCULTA", "PRODUCCIÓN", True),
     ):
         db.add(
             ProductoERP(
@@ -42,7 +42,7 @@ def catalogo(db):
                 descripcion=f"Memoria {codigo}",
                 marca=marca,
                 categoria=categoria,
-                activo=activo,
+                oculto_por_categoria=oculto,
                 stock=5,
                 costo=100.0,
                 moneda_costo="ARS",
@@ -118,3 +118,11 @@ def test_the_list_exports_leave_it_out(client, auth_headers, catalogo, grant_per
     }
     assert "VIS20" in celdas
     assert "OCU21" not in celdas
+
+
+def test_an_inactive_product_is_not_for_sale_either(client, auth_headers, catalogo, db):
+    """`en_venta` is `activo` and not `oculto_por_categoria`: an inactive row is left out of the sale lists too."""
+    db.query(ProductoERP).filter(ProductoERP.item_id == VISIBLE).update({ProductoERP.activo: False})
+    db.commit()
+
+    assert _get(client, auth_headers, "productos", page=1, page_size=50)["productos"] == []

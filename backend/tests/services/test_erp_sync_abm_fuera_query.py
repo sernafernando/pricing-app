@@ -171,7 +171,7 @@ def test_script_dry_run_prints_and_writes_nothing(db, movido_a_produccion, capsy
     assert "ocultar item 3443: publicaciones abiertas: ninguna" in salida
     assert "1 productos a ocultar (0 con publicaciones abiertas)" in salida
     db.expire_all()
-    assert (db.get(ProductoERP, 3443).codigo, db.get(ProductoERP, 3443).activo) == ("2611", True)
+    assert (db.get(ProductoERP, 3443).codigo, db.get(ProductoERP, 3443).oculto_por_categoria) == ("2611", False)
 
 
 def test_script_apply_writes_the_drift(db, movido_a_produccion, capsys):
@@ -182,7 +182,7 @@ def test_script_apply_writes_the_drift(db, movido_a_produccion, capsys):
 
     assert "1 productos actualizados, 1 ocultados, 0 mostrados de nuevo" in capsys.readouterr().out
     db.expire_all()
-    assert (db.get(ProductoERP, 3443).codigo, db.get(ProductoERP, 3443).activo) == ("NBD4-16", False)
+    assert (db.get(ProductoERP, 3443).codigo, db.get(ProductoERP, 3443).oculto_por_categoria) == ("NBD4-16", True)
 
 
 def test_script_dry_run_lists_the_open_publications_of_a_product_to_hide(db, movido_a_produccion, capsys):
@@ -208,7 +208,8 @@ def test_sync_hides_a_product_moved_to_an_excluded_category(db, sistema_user, mo
     assert stats["productos_ocultados"] == 1
     assert stats["productos_reactivados"] == 0
     db.expire_all()
-    assert db.get(ProductoERP, 3443).activo is False
+    producto = db.get(ProductoERP, 3443)
+    assert (producto.oculto_por_categoria, producto.activo) == (True, True)  # activo is never touched
 
 
 def test_sync_shows_again_a_product_moved_back_out_of_the_excluded_category(db, sistema_user, movido_a_produccion):
@@ -221,7 +222,7 @@ def test_sync_shows_again_a_product_moved_back_out_of_the_excluded_category(db, 
 
     assert stats["productos_reactivados"] == 1
     db.expire_all()
-    assert db.get(ProductoERP, 3443).activo is True
+    assert db.get(ProductoERP, 3443).oculto_por_categoria is False
 
 
 def test_sync_leaves_visible_a_product_outside_the_excluded_categories(db, sistema_user):
@@ -237,13 +238,13 @@ def test_sync_leaves_visible_a_product_outside_the_excluded_categories(db, siste
 
     assert (stats["productos_ocultados"], stats["productos_reactivados"]) == (0, 0)
     db.expire_all()
-    assert db.get(ProductoERP, 100).activo is True
+    assert db.get(ProductoERP, 100).oculto_por_categoria is False
 
 
 def test_empty_query_result_hides_nothing(db, sistema_user, movido_a_produccion):
     assert _run_sync(db, [])["productos_ocultados"] == 0
     db.expire_all()
-    assert db.get(ProductoERP, 3443).activo is True
+    assert db.get(ProductoERP, 3443).oculto_por_categoria is False
 
 
 def test_query_excludes_the_same_categories_the_sync_hides():
@@ -269,3 +270,50 @@ def test_open_publications_of_hidden_products_are_listed_not_touched(db, movido_
     db.expire_all()
     assert db.query(PublicacionML).filter_by(mla="MLA111").one().activo is True
     assert db.query(TiendaNubeProducto).filter_by(variant_id=91).one().published is True
+
+
+def test_a_manually_inactive_product_keeps_activo_false(db, sistema_user):
+    """`activo` is not the sync's: a row someone made inactive stays inactive, in a category for sale or not."""
+    db.add_all(
+        [
+            TBItem(comp_id=1, item_id=100, item_code="OTRO", item_desc="Otro", cat_id=10),
+            ProductoERP(item_id=100, codigo="OTRO", descripcion="OTRO", activo=False, hash_datos="h"),
+        ]
+    )
+    db.commit()
+
+    _run_sync(db, [_emitido(100)])
+
+    db.expire_all()
+    producto = db.get(ProductoERP, 100)
+    assert (producto.activo, producto.oculto_por_categoria) == (False, False)
+
+
+def test_a_product_out_of_the_query_for_another_reason_is_untouched(db, sistema_user):
+    """Out of the query for depot 17 or price list 4, but in a category for sale: not hidden, activo unchanged."""
+    db.add_all(
+        [
+            TBItem(comp_id=1, item_id=600, item_code="DEP17", item_desc="Solo deposito 17", cat_id=10),
+            ProductoERP(item_id=600, codigo="DEP17", descripcion="SOLO DEPOSITO 17", hash_datos="h"),
+        ]
+    )
+    db.commit()
+
+    stats = _run_sync(db, [_emitido(100)])
+
+    assert (stats["productos_ocultados"], stats["productos_abm_refrescados"]) == (0, 0)
+    db.expire_all()
+    producto = db.get(ProductoERP, 600)
+    assert (producto.activo, producto.oculto_por_categoria) == (True, False)
+
+
+def test_the_abm_refresh_rolls_back_when_the_flag_step_fails(db, sistema_user, movido_a_produccion):
+    """One transaction: if hiding fails, the ABM refresh of the same run is not committed either."""
+    with patch.object(erp_sync, "sincronizar_visibilidad", side_effect=RuntimeError("boom")):
+        stats = _run_sync(db, [_emitido(100)])
+
+    assert any("boom" in e for e in stats["errores"])
+    assert stats["productos_abm_refrescados"] == 0
+    db.expire_all()
+    producto = db.get(ProductoERP, 3443)
+    assert (producto.codigo, producto.oculto_por_categoria) == ("2611", False)

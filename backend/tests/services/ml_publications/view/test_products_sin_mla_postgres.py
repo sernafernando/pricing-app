@@ -88,7 +88,7 @@ class TestTheRows:
 
     def test_a_product_hidden_from_sale_is_left_out(self, db) -> None:
         """Its GBP category moved to PRODUCCIÓN (#2738): not for sale, so not offered to publish either."""
-        db.execute(text("UPDATE productos_erp SET activo = false WHERE item_id = 73"))
+        db.execute(text("UPDATE productos_erp SET oculto_por_categoria = true WHERE item_id = 73"))
 
         assert keys(products.list_products(db, sin_mla(), "titulo", False, 50, 0)) == [72, 77]
 

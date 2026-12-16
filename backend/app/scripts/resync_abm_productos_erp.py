@@ -3,12 +3,12 @@ List (and optionally fix) what the ERP sync does for products the ERP query no l
 excluded PRODUCCIÓN category, #2738):
 
 - ABM fields that drifted from `tb_item` (code, description, brand, category, subcategory);
-- products to hide from sale (`activo=False`) because their GBP category is excluded, with their open ML / Tienda
+- products to hide from sale (`oculto_por_categoria`) because their GBP category is excluded, with their open ML / Tienda
   Nube publications, which are never touched: the owner decides on them;
 - products to show again because their category is for sale again.
 
     python -m app.scripts.resync_abm_productos_erp            # dry-run: prints all of it, writes nothing
-    python -m app.scripts.resync_abm_productos_erp --apply    # writes the ABM fields and `activo`
+    python -m app.scripts.resync_abm_productos_erp --apply    # writes the ABM fields and the flag, one transaction
 
 The regular ERP sync (`sincronizar_erp`) applies the same on every run; this script is for checking first.
 """
@@ -23,8 +23,7 @@ from app.services.erp_sync import (
     abm_desactualizados,
     fetch_productos_local,
     publicaciones_abiertas,
-    refrescar_abm_fuera_de_query,
-    sincronizar_visibilidad,
+    sincronizar_fuera_de_query,
     visibilidad_pendiente,
 )
 
@@ -56,12 +55,10 @@ def run(db: Session, apply: bool) -> Dict[str, Any]:
     print(f"{len(pendiente['mostrar'])} productos a mostrar de nuevo")
 
     if apply:
-        actualizados = refrescar_abm_fuera_de_query(db, emitidos)
-        visibilidad = sincronizar_visibilidad(db)
-        db.commit()
+        hecho = sincronizar_fuera_de_query(db, emitidos)  # one transaction, one commit
         print(
-            f"{actualizados} productos actualizados, {len(visibilidad['ocultados'])} ocultados, "
-            f"{len(visibilidad['reactivados'])} mostrados de nuevo"
+            f"{hecho['abm']} productos actualizados, {len(hecho['ocultados'])} ocultados, "
+            f"{len(hecho['reactivados'])} mostrados de nuevo"
         )
     else:
         db.rollback()

@@ -207,7 +207,7 @@ class TestOcultoDeLaVenta:
         self, client, db, usuario, productos, grant_permiso, rol_ventas, kind, method, path, kwargs
     ) -> None:
         grant_permiso(rol_ventas, PERMISOS[kind])
-        db.query(ProductoERP).filter(ProductoERP.item_id == 2).update({ProductoERP.activo: False})
+        db.query(ProductoERP).filter(ProductoERP.item_id == 2).update({ProductoERP.oculto_por_categoria: True})
         db.commit()
 
         resp = _request(client, usuario, method, path, kwargs)
