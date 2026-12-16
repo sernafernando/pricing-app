@@ -55,6 +55,8 @@ class Entrada:
 
     # Explicit exception for screens gated only by the authenticated MCP session.
     solo_login: bool = False
+    # The permission that shows this screen's costs (strip_costs drops them without it): the web's own gate.
+    permiso_costos: str = PERMISO_VER_COSTOS
 
     def abre(self, permisos: frozenset[str]) -> bool:
         tiene_acceso = self.solo_login if not self.permiso_ui else bool(set(self.permiso_ui) & permisos)
@@ -874,6 +876,55 @@ LECTURA.update(
         # (App.jsx:219) and the top bar badge.
         "alertas_free_shipping": Entrada(
             "/api/free-shipping-alerts", "Alertas", "Free shipping alerts", ("alertas.ver_free_shipping",)
+        ),
+        # Slice C2, the listings with recipients (owner opt-in, inventario 7.2: "Sí, igual que en la web").
+        # backend: body envios_flex.ver. screen: Checkeo colecta / Envíos Flex tabs and Seguimiento de envíos.
+        "logistica_etiquetas_colecta": Entrada(
+            "/api/etiquetas-colecta",
+            "Logística",
+            "Colecta labels with their recipients",
+            _PREP_O_SEGUIMIENTO,
+            requiere=_FLEX,
+        ),
+        # The web shows the shipping cost (costo_envio, costo_override) only with envios_flex.config
+        # (TabEnviosFlex.jsx:118); the backend sends it to every envios_flex.ver holder.
+        "logistica_etiquetas_envio": Entrada(
+            "/api/etiquetas-envio",
+            "Logística",
+            "Envíos Flex shipments with their recipients",
+            _PREP_O_SEGUIMIENTO,
+            requiere=_FLEX,
+            strip_costs=True,
+            permiso_costos="envios_flex.config",
+        ),
+        # backend: envios_flex.subir_etiquetas or pedidos.crear_envio_flex (etiquetas_manual.py:68). screen: the
+        # manual shipment forms of the Envíos Flex and Pedidos tabs.
+        "logistica_etiquetas_envio_lookup_pedido": Entrada(
+            "/api/etiquetas-envio/lookup-pedido",
+            "Logística",
+            "An order's customer and address, to ship it",
+            ("envios_flex.subir_etiquetas", "pedidos.crear_envio_flex"),
+            requiere=_PREPARACION,
+        ),
+        # backend: login only. screen: the pending orders tab (pedidos.ver_pendientes).
+        "logistica_pedidos_simple": Entrada(
+            "/api/pedidos-simple", "Logística", "Pending orders with their recipients", _EXPORT, requiere=_PREPARACION
+        ),
+        # backend and screen: ordenes.gestionar_turbo_routing (/turbo-routing); /todos has no screen (A1).
+        "logistica_turbo_asignaciones_hoy": Entrada(
+            "/api/turbo/asignaciones/hoy",
+            "Logística",
+            "Today's Turbo assignments with their recipients",
+            ("ordenes.gestionar_turbo_routing",),
+        ),
+        "logistica_turbo_envios_pendientes": Entrada(
+            "/api/turbo/envios/pendientes",
+            "Logística",
+            "Turbo shipments pending assignment",
+            ("ordenes.gestionar_turbo_routing",),
+        ),
+        "logistica_turbo_envios_todos": Entrada(
+            "/api/turbo/envios/todos", "Logística", "Every Turbo shipment", ("ordenes.gestionar_turbo_routing",)
         ),
         "alertas_free_shipping_count": Entrada(
             "/api/free-shipping-alerts/count",
@@ -1908,7 +1959,7 @@ LECTURA.update(
 
 def codigos() -> frozenset[str]:
     """Every screen permission the allowlist names, plus the cost one: what a call needs to know about the user."""
-    return frozenset(c for e in LECTURA.values() for c in (*e.permiso_ui, *e.requiere)) | {PERMISO_VER_COSTOS}
+    return frozenset(c for e in LECTURA.values() for c in (*e.permiso_ui, *e.requiere, e.permiso_costos))
 
 
 def _tool(
@@ -2032,7 +2083,7 @@ async def run(tool: LecturaTool, arguments: dict[str, Any], username: str, permi
         pide = " o ".join(entrada.permiso_ui) + "".join(f" y {c}" for c in entrada.requiere)
         raise tools.ToolCallError(f"Sin permiso: esta consulta es de una pantalla que pide {pide}", status="denied")
     argumentos = {**dict(entrada.fijos), **(args.get("argumentos") or {})}
-    resultado = await tools.run_tool(lector, argumentos, username, PERMISO_VER_COSTOS in permisos)
+    resultado = await tools.run_tool(lector, argumentos, username, entrada.permiso_costos in permisos)
     if clave == "rrhh_cumpleanos":
         # Same rule as the badge: no legajo, birth year, age or area leaves through the MCP. The endpoint returns a
         # list; a cut answer comes back as {"items": [...], "truncated": True}.

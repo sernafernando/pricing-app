@@ -551,16 +551,18 @@ CON_DESTINATARIOS_FUERA = (
 RESTO_B = (*CON_DESTINATARIOS, "/api/codigos-postales", "/api/free-shipping-alerts")
 
 
-def test_logistics_listings_with_customer_data_stay_excluded():
-    # Recipients, addresses and phones are Clientes data (off until the owner opts in); the Envíos Flex listing also
-    # returns shipping cost that only the UI hides (envios_flex.config).
-    fuera = [p for p in CON_DESTINATARIOS_FUERA if p != "/api/turbo/envios"]
-    assert [p for p in fuera if tools.EXCLUDED_ROUTES.get(p, "").find("Clientes data") < 0] == []
-    assert not [e.path for e in lectura.LECTURA.values() if e.path in fuera]
+def test_logistics_listings_with_recipients_are_read_with_their_web_gates():
+    # Owner opt-in (inventario 7.2, "Sí, igual que en la web"): the recipient listings come back (slice C2). Only
+    # pedidos-local stays out, for its live Tienda Nube call.
+    con_destinatarios = [p for p in CON_DESTINATARIOS_FUERA if p not in ("/api/turbo/envios", "/api/pedidos-local")]
+    leidas = {e.path for e in lectura.LECTURA.values()}
+    assert [p for p in con_destinatarios if p not in leidas] == []
+    assert not [p for p in con_destinatarios if p in tools.EXCLUDED_ROUTES]
+    assert "Tienda Nube" in tools.EXCLUDED_ROUTES["/api/pedidos-local"]
+    assert "Clientes" not in tools.EXCLUDED_ROUTES["/api/pedidos-local"]
 
 
 def test_shipping_cost_files_live_calls_and_staff_activity_stay_excluded():
-    assert "envios_flex.config" in tools.EXCLUDED_ROUTES["/api/etiquetas-envio"]
     assert "envios_flex.config" in tools.EXCLUDED_ROUTES["/api/etiquetas-envio/estadisticas"]
     for path in (
         "/api/etiquetas-envio/export",
@@ -666,6 +668,14 @@ LOGISTICA_GATES = {
     "logistica_pedidos_simple_estadisticas": (("pedidos.ver_pendientes",), PREP),
     "logistica_pedidos_simple_provincias": (("pedidos.ver_pendientes",), PREP),
     "logistica_pedidos_simple_vendedores": (("pedidos.ver_pendientes",), PREP),
+    # Slice C2: the listings with recipients (owner opt-in, inventario 7.2).
+    "logistica_etiquetas_colecta": (PREP_O_SEGUIMIENTO, ("envios_flex.ver",)),
+    "logistica_etiquetas_envio": (PREP_O_SEGUIMIENTO, ("envios_flex.ver",)),
+    "logistica_etiquetas_envio_lookup_pedido": (("envios_flex.subir_etiquetas", "pedidos.crear_envio_flex"), PREP),
+    "logistica_pedidos_simple": (("pedidos.ver_pendientes",), PREP),
+    "logistica_turbo_asignaciones_hoy": (TURBO_GATE, ()),
+    "logistica_turbo_envios_pendientes": (TURBO_GATE, ()),
+    "logistica_turbo_envios_todos": (TURBO_GATE, ()),
 }
 
 
@@ -1388,3 +1398,33 @@ def test_ranking_through_mcp_keeps_the_calling_users_scope(
     )
 
     assert vistos == [mcp_user.id if propio else None]
+
+
+# ---------------------------------------------------------------- Logística recipients (slice C2)
+
+
+def test_the_envios_flex_listing_hides_shipping_cost_like_the_web(
+    mcp_client, mcp_user, rol_admin, grant_permiso, monkeypatch
+):
+    # The web hides costo_envio/costo_override behind envios_flex.config (TabEnviosFlex.jsx:118); the backend sends
+    # them to every envios_flex.ver holder, so the MCP drops them on that same permission, not productos.ver_costos.
+    async def _get(path, params, username):
+        return [{"shipping_id": 1, "mlreceiver_name": "Destinatario", "costo_envio": 4500.0, "costo_override": None}]
+
+    monkeypatch.setattr(tools, "_get", _get)
+    for codigo in ("ordenes.ver_preparacion", "envios_flex.ver", "productos.ver_costos"):
+        grant_permiso(rol_admin, codigo)
+    pedido = {"endpoint": "logistica_etiquetas_envio", "argumentos": {}}
+
+    sin = tool_text(call_tool(mcp_client, connect(mcp_client, mcp_user).headers, lectura.CONSULTAR, pedido))
+    assert "Destinatario" in sin and "costo_envio" not in sin and "costo_override" not in sin
+
+    grant_permiso(rol_admin, "envios_flex.config")
+    con = tool_text(call_tool(mcp_client, connect(mcp_client, mcp_user).headers, lectura.CONSULTAR, pedido))
+    assert "costo_envio" in con and "4500" in con
+
+
+def test_the_cost_permission_of_other_entries_is_still_productos_ver_costos():
+    otras = {e.permiso_costos for k, e in lectura.LECTURA.items() if k != "logistica_etiquetas_envio"}
+    assert otras == {lectura.PERMISO_VER_COSTOS}
+    assert "envios_flex.config" in lectura.codigos()

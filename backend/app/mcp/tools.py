@@ -41,9 +41,6 @@ SESION = "the web session itself (who is signed in and what the web app may show
 MCP_ADMIN = "administration of the MCP itself (connections, write grants); never through an assistant"
 USUARIOS_ADMIN = "user, role and permission administration; never through an assistant"
 CONFIG_KV = "admins' free key/value settings store: nothing keeps credentials out of it"
-CLIENTES_PII = (
-    "shipment recipients' names, addresses or phones (Clientes data): off until the owner opts in (inventario 7.2)"
-)
 ACTIVIDAD_STAFF = "which staff member did what and when (staff activity audit, not business data)"
 ARCHIVO_ZPL = "label file (ZPL) for the printer, not data"
 EXCLUDED_ROUTES: dict[str, str] = {
@@ -231,15 +228,8 @@ EXCLUDED_ROUTES: dict[str, str] = {
     "/api/usuarios": USUARIOS_ADMIN,
     "/api/usuarios/vendedores": USUARIOS_ADMIN,
     "/api/usuarios/{usuario_id}/roles-adicionales": USUARIOS_ADMIN,
-    # Logística (slice B): the listings with recipients stay out until the owner opts in to Clientes data.
-    "/api/etiquetas-colecta": CLIENTES_PII,
-    "/api/etiquetas-envio": CLIENTES_PII + "; also shipping cost that only the UI hides (envios_flex.config)",
-    "/api/etiquetas-envio/lookup-pedido": CLIENTES_PII,
-    "/api/pedidos-simple": CLIENTES_PII,
-    "/api/turbo/asignaciones/hoy": CLIENTES_PII,
-    "/api/turbo/envios/pendientes": CLIENTES_PII,
-    "/api/turbo/envios/todos": CLIENTES_PII,
-    "/api/pedidos-local": CLIENTES_PII + "; also a live Tienda Nube call for orders missing locally",
+    # Logística: the listings with recipients are read (slice C2, owner opt-in); this one calls Tienda Nube live.
+    "/api/pedidos-local": "live Tienda Nube call for orders missing locally",
     "/api/etiquetas-envio/estadisticas": "no screen reads it, and it carries shipping cost only the UI hides (envios_flex.config)",
     "/api/etiquetas-envio/export": "file export (xlsx) of the Envíos Flex listing",
     "/api/etiquetas-envio/{shipping_id}/etiqueta": "live MercadoLibre call for the shipment label (ZPL)",
