@@ -530,3 +530,73 @@ def test_worker_recomputes_once_per_change_of_the_shared_inputs(mundo, monkeypat
 
     assert primero.success and primero.detail["recalculado"] is True and primero.detail["cambiados"] == 1
     assert segundo.success and segundo.detail == {"recalculado": False}
+
+
+# --- every stored % follows a price write at once (owner: "tiene que ser inmediato se actualice un producto") -------
+
+
+def _promo_en_clasica(db, monkeypatch, item_id: int, precio: float, pricelist_id: int = 4) -> None:
+    """An applied ML promo on the product's publication, written by the promo worker (`drain_promo_refresh`)."""
+    from app.core.config import settings
+    from app.models.publicacion_ml import PublicacionML
+    from app.services import promo_price_propagation as ppp
+
+    db.add(PublicacionML(mla=f"MLA{item_id}{pricelist_id}", item_id=item_id, pricelist_id=pricelist_id))
+    db.flush()
+    monkeypatch.setattr(settings, "PROMOS_WRITE_ENABLED", True)
+    monkeypatch.setattr(ppp, "resolver_costo_envio", lambda db, producto, **k: 0.0)
+    monkeypatch.setattr(
+        ppp,
+        "fetch_item_promotions",
+        lambda mla, active_only=True: [{"promotion_id": "P-1", "status": "started", "price": precio}],
+    )
+    ppp.recompute_item(db, item_id)
+    db.commit()
+
+
+def test_promo_on_clasica_moves_the_stored_markup_and_the_web_price_at_once(mundo, monkeypatch) -> None:
+    """Prod 2026-12-16, item 337: a promo raised Clásica, the web price kept the old -6 % Clásica until someone saved
+    the web modal, and the Clásica % waited for the next `sync_completo`."""
+    _pricing(mundo, C, precio_lista_ml=CLASICA)
+    rms.recalcular_markups_guardados(mundo, [C])
+    wt.recalcular_precios_web(mundo, [C], wt.MOTIVO_CLASICA)
+    mundo.commit()
+    antes = float(_fila(mundo, C).precio_web_transferencia)
+
+    _promo_en_clasica(mundo, monkeypatch, C, CLASICA * 1.2)
+
+    fila = _fila(mundo, C)
+    assert float(fila.precio_lista_ml) == CLASICA * 1.2
+    assert float(fila.markup_calculado) == pytest.approx(_vivo(mundo, C), abs=0.01)
+    assert float(fila.precio_web_transferencia) > antes
+    assert _markup_web(mundo, C) == pytest.approx(_vivo(mundo, C) + 12.0, abs=0.02)
+    assert float(fila.markup_web_real) == pytest.approx(_markup_web(mundo, C), abs=0.02)
+    assert _cambios(mundo, C)[-1].motivo == wt.MOTIVO_PROMO
+
+
+def test_promo_on_pvp_moves_the_stored_pvp_markup(mundo, monkeypatch) -> None:
+    _pricing(mundo, C, precio_pvp=CLASICA, markup_pvp=-99.0)
+    mundo.commit()
+
+    _promo_en_clasica(mundo, monkeypatch, C, CLASICA * 1.2, pricelist_id=12)
+
+    fila = _fila(mundo, C)
+    assert float(fila.precio_pvp) == CLASICA * 1.2
+    assert float(fila.markup_pvp) > 0
+
+
+def test_clasica_cuota_edit_moves_the_stored_markup_and_the_web_price(mundo, active_user, monkeypatch) -> None:
+    """`/precios/set-cuota` with `clasica` writes the Clásica price: its % and the web price follow in the same call."""
+    monkeypatch.setattr("app.services.permisos_service.PermisosService.tiene_algun_permiso", lambda *a, **k: True)
+    _pricing(mundo, C, precio_lista_ml=CLASICA, markup_calculado=-99.0)
+    wt.recalcular_precios_web(mundo, [C], wt.MOTIVO_CLASICA)
+    mundo.commit()
+    antes = float(_fila(mundo, C).precio_web_transferencia)
+
+    ep.setear_precio_cuota(C, "clasica", CLASICA * 1.2, lista_tipo="web", db=mundo, current_user=active_user)
+
+    fila = _fila(mundo, C)
+    assert float(fila.markup_calculado) == pytest.approx(_vivo(mundo, C), abs=0.01)
+    assert float(fila.precio_web_transferencia) > antes
+    assert _markup_web(mundo, C) == pytest.approx(_vivo(mundo, C) + 12.0, abs=0.02)
+    assert _cambios(mundo, C)[-1].usuario_id == active_user.id

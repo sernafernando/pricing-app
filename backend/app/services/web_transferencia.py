@@ -53,6 +53,7 @@ MOTIVO_TC = "tipo_cambio"
 MOTIVO_N = "porcentaje_web"
 MOTIVO_MASIVO = "masivo"
 MOTIVO_SCRIPT = "script"
+MOTIVO_PROMO = "promo"
 
 # The worker channel and the state row of the full recompute (`web_transferencia_estado`).
 CANAL = "web_transf_recalc"
@@ -281,6 +282,29 @@ def recalcular_precios_web(
             len(resumen.omitidos),
         )
     return resumen
+
+
+def recalcular_tras_cambio_de_precio(
+    db: Session, item_ids: Iterable[int], motivo: str, *, usuario_id: Optional[int] = None
+) -> None:
+    """After a writer changed a product's stored prices: rewrite every stored % (`markup_calculado`, rebate, oferta,
+    PVP and web) over today's costo SI, then the Web Transferencia price, in the caller's transaction (owner: "tiene
+    que ser inmediato se actualice un producto"). Locks the rows in item order first (#2420). The web recompute runs
+    in its own savepoint: if it fails it is rolled back alone and queued for the worker, never blocking the price
+    write. Flushes; the caller commits."""
+    from app.services.recalcular_markups_service import recalcular_markups_guardados
+
+    ids = sorted({int(i) for i in item_ids if i is not None})
+    if not ids:
+        return
+    bloquear_filas(db, ids)
+    recalcular_markups_guardados(db, ids)
+    try:
+        with db.begin_nested():
+            recalcular_precios_web(db, ids, motivo, usuario_id=usuario_id)
+    except Exception:  # noqa: BLE001 -- logged with its traceback and requeued
+        logger.exception("web transferencia: items %s not recomputed after a price write; queued for the worker", ids)
+        invalidar_firma(db)
 
 
 def firma_global(db: Session) -> str:

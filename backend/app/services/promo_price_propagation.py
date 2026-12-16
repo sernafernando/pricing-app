@@ -280,4 +280,11 @@ def recompute_item(db: Session, item_id: int, *, now: Optional[datetime] = None)
             )
         )
 
+    if any(c.status == "written" for c in result.columns):
+        # Every stored % and the Web Transferencia price follow the new price in this same transaction, never at the
+        # next `sync_completo` or when someone saves the web modal (prod 2026-12-16, item 337).
+        from app.services.web_transferencia import MOTIVO_PROMO, recalcular_tras_cambio_de_precio
+
+        recalcular_tras_cambio_de_precio(db, [item_id], MOTIVO_PROMO)
+
     return result

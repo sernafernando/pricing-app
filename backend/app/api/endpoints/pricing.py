@@ -9,7 +9,7 @@ from app.api.deps import get_current_user, require_algun_permiso
 from app.core.database import get_db
 from app.services.envio_real_service import resolver_costo_envio
 from app.services.precio_variantes_envio import calcular_variantes_envio
-from app.services.web_transferencia import MOTIVO_CLASICA, recalcular_precios_web
+from app.services.web_transferencia import MOTIVO_CLASICA, recalcular_precios_web, recalcular_tras_cambio_de_precio
 from app.schemas.pricing_variantes_envio import VariantesEnvioResponse
 
 logger = logging.getLogger(__name__)
@@ -1329,6 +1329,9 @@ def setear_precio_cuota(
 
     # Tag origen='manual' for the single column this endpoint just wrote
     upsert_origen_manual(db, item_id, [campo_precio])
+
+    # Every stored % (Clásica, PVP, rebate, oferta, web) and the Web Transferencia price follow this price now.
+    recalcular_tras_cambio_de_precio(db, [item_id], MOTIVO_CLASICA, usuario_id=current_user.id)
 
     db.commit()
     db.refresh(pricing)

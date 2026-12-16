@@ -434,6 +434,9 @@ class TestRecomputeItemMarkupRecompute:
                 "app.services.promo_price_propagation.calcular_markup_oferta",
                 return_value=17.0,
             ) as mock_oferta,
+            # The shared recompute after the write (`recalcular_tras_cambio_de_precio`) rewrites them too.
+            patch("app.services.recalcular_markups_service.calcular_markup_rebate", return_value=42.0),
+            patch("app.services.recalcular_markups_service.calcular_markup_oferta", return_value=17.0),
         ):
             recompute_item(db, 2001)
         db.commit()
@@ -473,6 +476,9 @@ class TestRecomputeItemMarkupRecompute:
                 "app.services.promo_price_propagation.calcular_markup_oferta",
                 return_value=8.0,
             ),
+            # The shared recompute after the write (`recalcular_tras_cambio_de_precio`) rewrites them too.
+            patch("app.services.recalcular_markups_service.calcular_markup_rebate", return_value=10.0),
+            patch("app.services.recalcular_markups_service.calcular_markup_oferta", return_value=8.0),
         ):
             recompute_item(db, 2001)
         db.commit()
