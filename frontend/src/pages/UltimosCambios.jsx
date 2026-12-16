@@ -46,7 +46,8 @@ export default function UltimosCambios() {
   };
 
   const formatearValores = (valores) => {
-    if (!valores) return '-';
+    // Empty after the server hid a cost the user may not see: a dash, never a blank cell.
+    if (!valores || Object.keys(valores).length === 0) return '-';
     return Object.entries(valores).map(([key, value]) => {
       const displayValue = typeof value === 'number' ? value.toFixed(2) : String(value);
       return `${key}: ${displayValue}`;
