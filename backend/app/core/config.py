@@ -150,6 +150,9 @@ class Settings(BaseSettings):
     # Company mail (handoffs/mail-imap-plan.md): comma-separated Fernet keys, newest first, that encrypt the stored
     # mailbox passwords (`app.core.secretos.cifrador_mail`); never in the database. Unset: no mailbox can be saved.
     MAIL_CREDENTIALS_KEYS: Optional[str] = None
+    # Days of history the night backfill reads of a folder other than INBOX and Sent (mail-todas-las-carpetas S5);
+    # INBOX and Sent keep their whole history.
+    MAIL_BACKFILL_DIAS: int = 90
     # GBP web-service user of each seller (handoffs/odd/tasks/gbp-ws-vendedores.md): comma-separated Fernet keys,
     # newest first, that encrypt the stored WS passwords (`app.core.secretos.cifrador_gbp_ws`); never in the database.
     # Unset: no WS user can be saved, so no customer can be created in GBP (each create needs its seller's user).
