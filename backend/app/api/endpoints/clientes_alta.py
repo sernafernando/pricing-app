@@ -23,12 +23,12 @@ router = APIRouter(prefix="/clientes/alta", tags=["clientes-alta"])
 
 @router.get("/opciones", response_model=OpcionesAltaOut)
 def opciones(
-    _user: Usuario = Depends(require_permiso(PERMISO)),
+    user: Usuario = Depends(require_permiso(PERMISO)),
     db: Session = Depends(get_db),
 ) -> dict:
-    """Document types, fiscal classes, Argentine provinces, the DNI default fiscal class and whether creating in GBP
-    is on."""
-    return servicio.opciones(db)
+    """Document types, fiscal classes, Argentine provinces, the DNI default fiscal class, whether creating in GBP is
+    on, and this creator's seller choice (the sellers with a GBP WS user, the default, whether it can change)."""
+    return servicio.opciones(db, user)
 
 
 @router.get("/buscar", response_model=BuscarDocumentoOut)
@@ -51,12 +51,14 @@ async def crear(
     user: Usuario = Depends(require_permiso(PERMISO)),
     db: Session = Depends(get_async_db),
 ) -> dict:
-    """Create the customer in GBP, then in Odoo with the same number. 400 invalid; 409 `documento_existente`, a create
+    """Create the customer in GBP as the seller's GBP WS user, then in Odoo with the same number. 400 invalid or no
+    seller; 403 `vendedor_no_permitido` (another seller without `clientes.asignar_vendedor`); 409
+    `vendedor_sin_credencial` (no active GBP WS user for the seller, nothing claimed); 409 `documento_existente`, a create
     of it in progress (`alta_en_curso`) or an earlier create of it still being confirmed in GBP
     (`alta_por_confirmar`); 502 GBP refused; 503 GBP write off, or outcome unknown (`gbp_incierto`: the
     `odoo.clientes` worker confirms it by a live GBP read, and the document stays blocked meanwhile). `odoo_estado` is
     `pendiente` when Odoo failed: the worker retries it."""
     try:
-        return await servicio.crear(db, datos, user.id)
+        return await servicio.crear(db, datos, user)
     except servicio.AltaError as error:
         raise HTTPException(status_code=error.status, detail=error.cuerpo()) from error
