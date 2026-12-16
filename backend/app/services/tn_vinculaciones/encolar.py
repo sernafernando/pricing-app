@@ -1,0 +1,73 @@
+"""The TN push outbox (`tn_push_pendiente`): which items' TN values must be evaluated again.
+
+Every change that moves a value we send to Tienda Nube calls `encolar_tn` in its own transaction: the card percentage
+(`porcentaje_tarjeta_tn`), the Web Transferencia switch or price, the stock sync. Each enqueued item gets a NEW token
+and its retries reset, so the minute drain (`tienda_nube.vinculaciones_push`, `empuje.drenar`) evaluates it at once,
+and a push already running for an older token does not remove the newer request. The nightly review
+(`tienda_nube.vinculaciones_revision`) enqueues every linked item, for what no hook caught.
+"""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import Iterable
+from datetime import UTC, datetime
+
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+from sqlalchemy.orm import Session
+
+from app.models.tn_vinculaciones import TnPushPendiente, TnVinculoVariante
+
+MOTIVO_PORCENTAJE = "porcentaje_tarjeta_tn"
+MOTIVO_WEB_TRANSFERENCIA = "web_transferencia"
+MOTIVO_STOCK = "stock"
+MOTIVO_REVISION = "revision_nocturna"
+
+# Rows per INSERT statement: well under Postgres' 65535 bind parameters (5 per row).
+_FILAS_POR_UPSERT = 5000
+
+
+def encolar_tn(db: Session, item_ids: Iterable[int | None] | None, motivo: str) -> int:
+    """Enqueue the items that have a TN link (a `tn_vinculos_variante` row with that `item_id`) for the push drain,
+    each with a NEW token, `intentos` 0 and due now; items without a link are ignored. `item_ids` None means every
+    linked item (the nightly review, a change of the card percentage). An empty list is a no-op without a query.
+
+    One read of the linked ids and one upsert (Postgres or SQLite). Runs in the caller's transaction: never commits.
+    Returns the number of items enqueued."""
+    query = db.query(TnVinculoVariante.item_id).filter(TnVinculoVariante.item_id.isnot(None))
+    if item_ids is not None:
+        ids = sorted({int(item_id) for item_id in item_ids if item_id is not None})
+        if not ids:
+            return 0
+        query = query.filter(TnVinculoVariante.item_id.in_(ids))
+    vinculados = sorted({int(item_id) for (item_id,) in query.distinct()})
+    if not vinculados:
+        return 0
+    ahora = datetime.now(UTC)
+    insert = pg_insert if db.get_bind().dialect.name == "postgresql" else sqlite_insert
+    for inicio in range(0, len(vinculados), _FILAS_POR_UPSERT):
+        filas = [
+            {
+                "item_id": item_id,
+                "token": str(uuid.uuid4()),
+                "motivo": motivo,
+                "encolado_at": ahora,
+                "proximo_intento_at": ahora,
+            }
+            for item_id in vinculados[inicio : inicio + _FILAS_POR_UPSERT]
+        ]
+        stmt = insert(TnPushPendiente).values(filas)
+        stmt = stmt.on_conflict_do_update(
+            index_elements=[TnPushPendiente.item_id],
+            set_={
+                "token": stmt.excluded.token,
+                "motivo": stmt.excluded.motivo,
+                "encolado_at": stmt.excluded.encolado_at,
+                "proximo_intento_at": stmt.excluded.proximo_intento_at,
+                "intentos": 0,
+                "ultimo_error": None,
+            },
+        )
+        db.execute(stmt)
+    return len(vinculados)

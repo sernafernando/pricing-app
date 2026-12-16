@@ -1,12 +1,15 @@
-"""`tienda_nube.vinculaciones_push` (tn-vinculaciones S6, S7): every 15 minutes, the "Fallan en GBP" pilot rows whose
-price or stock changed on our side since their baseline (`app.services.tn_vinculaciones.empuje`).
+"""`tienda_nube.vinculaciones_push` (tn-vinculaciones S6, S7 and the TN push outbox): every minute, the DUE rows of
+`tn_push_pendiente` (`app.services.tn_vinculaciones.empuje.drenar`).
 
-Schedule-only. Our values come from Pricing's tables only (GBP's report 78 is never read, L11). Each run reads TN's
-live stock of the pilot rows (paced by this process's `tn_api_pacer`; a 429 stops the reads and the run pushes
-nothing) and logs TN changes made without us as 'externo', following them instead of fighting them. Shadow rows
-("would push") are written whether `TN_PUSH_PILOTO_HABILITADO` is on or off; real pushes only with the flag on, paced,
-with 429 backoff. Between reads and batches the run stops when the worker is stopping or `ctx.deadline` is near.
-Nothing is read when the pilot has no rows.
+Schedule-only. Only the items enqueued by a change of theirs (`encolar.encolar_tn`: the card percentage, the Web
+Transferencia switch or price, the stock sync) or by the nightly review (`tienda_nube.vinculaciones_revision`) are
+evaluated, 50 items per batch; nothing that was not enqueued is read or pushed. Our values come from Pricing's tables
+only (GBP's report 78 is never read, L11). For the pilot rows of those items, each run reads TN's live stock (paced by
+this process's `tn_api_pacer`; a 429 stops the reads and the batch pushes nothing) and logs TN changes made without
+us as 'externo', following them instead of fighting them. Shadow rows ("would push") are written whether
+`TN_PUSH_PILOTO_HABILITADO` is on or off; real pushes only with the flag on, paced, with 429 backoff. A done row is
+deleted unless re-enqueued meanwhile; a failed one is retried after 1, 2, 4, 8 ... 60 minutes. Between reads and
+batches the run stops when the worker is stopping or `ctx.deadline` is near.
 """
 
 from __future__ import annotations
@@ -36,9 +39,10 @@ class TnVinculacionesPushHandler:
 
     name = "tienda_nube.vinculaciones_push"
     channels: tuple[str, ...] = ()
-    interval: timedelta | None = timedelta(minutes=15)
+    interval: timedelta | None = timedelta(minutes=1)
     run_at_local: time | None = None
-    # Like `tienda_nube.sync`: ~92 paced live stock reads (0.5 s apart, ~46 s) plus two batches of 50 fit with room.
+    # Like `tienda_nube.sync`: the nightly review's ~92 paced live stock reads (0.5 s apart, ~46 s) plus the pushes
+    # fit with room; an ordinary minute evaluates a handful of items.
     deadline_seconds = 240
 
     def run(self, ctx: WorkerContext) -> JobResult:
@@ -51,15 +55,16 @@ class TnVinculacionesPushHandler:
             return not ctx.stop_requested() and _quedan(ctx) >= MIN_SEGUNDOS
 
         with get_background_db() as db:
-            ronda = empuje.ronda(
+            drenaje = empuje.drenar(
                 db,
                 habilitado=settings.TN_PUSH_PILOTO_HABILITADO,
                 nuevo_cliente=TiendaNubeProductClient,
                 pacer=pacer,
                 seguir=seguir,
             )
-        detalle = ronda.detalle()
-        logger.info("tienda_nube.vinculaciones_push: %s", detalle)
+        detalle = drenaje.detalle()
+        if drenaje.items:
+            logger.info("tienda_nube.vinculaciones_push: %s", detalle)
         return JobResult(success=True, detail=detalle)
 
 

@@ -37,6 +37,7 @@ from app.workers.handlers.ventas_fuera_gbp_vivo import vivo as ventas_fuera_gbp_
 from app.workers.handlers import odoo_clientes, odoo_sync
 from app.workers.handlers.tn_vinculaciones import handler as tn_vinculaciones_handler
 from app.workers.handlers.tn_vinculaciones_push import handler as tn_vinculaciones_push_handler
+from app.workers.handlers.tn_vinculaciones_revision import handler as tn_vinculaciones_revision_handler
 from app.workers.handlers.web_transferencia_recalc import web_transferencia_recalc
 from app.workers.handlers.whatsapp_media_prefetch import prefetch as whatsapp_media_prefetch
 from app.workers.handlers.whatsapp_reconcile import reconcile as whatsapp_reconcile
@@ -71,6 +72,7 @@ class TestExistingRegistryIsUntouched:
             odoo_clientes.handler,
             tn_vinculaciones_handler,
             tn_vinculaciones_push_handler,
+            tn_vinculaciones_revision_handler,
         ]
         assert [h.name for h in registry.REGISTRY] == [
             "order_metrics.drain",
@@ -99,6 +101,7 @@ class TestExistingRegistryIsUntouched:
             "odoo.clientes",
             "tienda_nube.vinculaciones",
             "tienda_nube.vinculaciones_push",
+            "tienda_nube.vinculaciones_revision",
         ]
 
     def test_no_ml_publications_handler_leaks_into_the_default_registry(self) -> None:

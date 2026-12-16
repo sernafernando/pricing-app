@@ -29,6 +29,13 @@ at most 50 variants (`PATCH /products/stock-price`): each field gets a real row;
 value sent and is audited (`TN_VINCULO_EMPUJADO`); a rejection or an ambiguous result (5xx, timeout) keeps the
 baseline and is not retried in the same run. A 429 backs off like `tn_publish_core.batch` and, once exhausted, ends
 the run. The worker (`tienda_nube.vinculaciones_push`) and "Empujar ahora" share `empujar`.
+
+The worker evaluates only items in the push outbox (`tn_push_pendiente`, `encolar.encolar_tn`): every change that
+moves one of our values enqueues its items with a new token, and every night all linked items are enqueued
+(`tienda_nube.vinculaciones_revision`). `drenar` takes the due rows 50 items at a time (`SKIP LOCKED`, leased), runs
+the above for the pilot rows of those items only, then deletes each done row if its token is unchanged (a newer
+enqueue keeps it), stamps `token_empujado` on the item's variants, and backs off a failed one (1, 2, 4, 8 ... 60
+minutes). There is no scan of the whole pilot: TN changes made without us are noticed when the item is enqueued.
 """
 
 from __future__ import annotations
@@ -42,7 +49,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
-from sqlalchemy import func
+from sqlalchemy import and_, case, func, or_
 from sqlalchemy.orm import Session
 
 from app.core.constants import get_system_user_id
@@ -50,7 +57,7 @@ from app.core.database import release_connection
 from app.models.auditoria import Auditoria, TipoAccion, de_entidad
 from app.models.producto import ProductoERP
 from app.models.tienda_nube_producto import TiendaNubeProducto
-from app.models.tn_vinculaciones import TnPushLog, TnSyncCampo, TnVinculoVariante
+from app.models.tn_vinculaciones import TnPushLog, TnPushPendiente, TnSyncCampo, TnVinculoVariante
 from app.services.tienda_nube_product_client import MAX_STOCK_PRICE_VARIANTS, TnProductLookupError, TnRateLimited
 from app.services.tn_publish_core.batch import DEFAULT_BACKOFF_STEPS, MAX_RATE_LIMIT_ATTEMPTS, RETRY_AFTER_CAP_SECONDS
 from app.services.tn_vinculaciones.baseline import precio_tn_nuestro, texto
@@ -64,6 +71,14 @@ MAX_DETALLE = 500
 # The mirror syncs every 15 minutes: within this time of a baseline reset or of our push it may still show the
 # value from before them, so it is not compared (a real external change is noticed on a later run).
 MARGEN_ESPEJO = timedelta(minutes=30)
+# The outbox drain: items per batch (each batch's TN pushes still go 50 variants at a time), batches per run.
+LOTE_ITEMS = 50
+MAX_LOTES = 10
+# A claimed row is not due for this long, so no other drain takes it while TN answers; a crashed run's rows come
+# back after it. Longer than the job's deadline.
+ARRIENDO = timedelta(minutes=10)
+ESPERA_MAXIMA = timedelta(minutes=60)
+MAX_ERROR = 300
 
 
 @dataclass(frozen=True)
@@ -279,14 +294,16 @@ def registrar_externos(
     return nuevas
 
 
-def candidatas(db: Session) -> list[TnVinculoVariante]:
-    """The rows the push considers: in the pilot, in falla_gbp, with an item."""
+def candidatas(db: Session, item_ids: Sequence[int]) -> list[TnVinculoVariante]:
+    """The rows of these items the push considers: in the pilot, in falla_gbp. Never a scan of the whole pilot."""
+    if not item_ids:
+        return []
     return (
         db.query(TnVinculoVariante)
         .filter(
             TnVinculoVariante.en_piloto.is_(True),
             TnVinculoVariante.estado == ESTADO_EMPUJABLE,
-            TnVinculoVariante.item_id.isnot(None),
+            TnVinculoVariante.item_id.in_(list(item_ids)),
         )
         .order_by(TnVinculoVariante.tn_variant_id)
         .all()
@@ -522,70 +539,262 @@ def empujar(
     return resultado
 
 
+@dataclass(frozen=True)
+class Pendiente:
+    """One claimed outbox row: the item, the token read and the failures so far."""
+
+    item_id: int
+    token: str
+    intentos: int
+
+
 @dataclass
 class Ronda:
+    """The evaluation of one batch of items."""
+
     habilitado: bool
     candidatos: int
+    cambios: list[Cambio] = field(default_factory=list)
+    sombra_nuevas: int = 0
+    externos: int = 0
+    lectura_limitada: bool = False  # TN answered 429 while reading its stock: nothing was pushed
+    empuje: ResultadoEmpuje | None = None
+
+
+@dataclass
+class Drenaje:
+    """One drain run (`tienda_nube.vinculaciones_push`): its batches added up."""
+
+    habilitado: bool
+    lotes: int = 0
+    items: int = 0
+    hechos: int = 0  # rows deleted (or kept for a newer token): their values were evaluated, and pushed if due
+    reintentos: int = 0  # rows kept with a backoff: a TN rejection, an unknown result or a 429
+    liberados: int = 0  # rows due again now, untouched: the run stopped before pushing them
+    candidatos: int = 0
     cambios: int = 0
     sombra_nuevas: int = 0
     externos: int = 0
-    lectura_limitada: bool = False  # TN answered 429 while reading its stock: nothing was pushed this run
-    empuje: ResultadoEmpuje | None = None
+    empujados: int = 0
+    fallidos: int = 0
+    detenido: str | None = None  # "429" or "deadline"
+
+    def sumar(self, ronda: Ronda, hechos: int, reintentos: int, liberados: int, items: int) -> None:
+        self.lotes += 1
+        self.items += items
+        self.hechos += hechos
+        self.reintentos += reintentos
+        self.liberados += liberados
+        self.candidatos += ronda.candidatos
+        self.cambios += len(ronda.cambios)
+        self.sombra_nuevas += ronda.sombra_nuevas
+        self.externos += ronda.externos
+        if ronda.empuje is not None:
+            self.empujados += ronda.empuje.empujados
+            self.fallidos += ronda.empuje.fallidos
+        if ronda.lectura_limitada:
+            self.detenido = "429"
+        elif ronda.empuje is not None and ronda.empuje.detenido:
+            self.detenido = ronda.empuje.detenido
 
     def detalle(self) -> dict:
         detalle = {
             "habilitado": self.habilitado,
+            "lotes": self.lotes,
+            "items": self.items,
+            "hechos": self.hechos,
+            "reintentos": self.reintentos,
+            "liberados": self.liberados,
             "candidatos": self.candidatos,
             "cambios": self.cambios,
             "sombra_nuevas": self.sombra_nuevas,
             "externos": self.externos,
-            "empujados": self.empuje.empujados if self.empuje else 0,
-            "fallidos": self.empuje.fallidos if self.empuje else 0,
+            "empujados": self.empujados,
+            "fallidos": self.fallidos,
         }
-        if self.lectura_limitada:
-            detalle["detenido"] = "429"
-        elif self.empuje and self.empuje.detenido:
-            detalle["detenido"] = self.empuje.detenido
+        if self.detenido:
+            detalle["detenido"] = self.detenido
         return detalle
 
 
-def ronda(
+def espera_reintento(intentos: int) -> timedelta:
+    """The backoff after the `intentos`-th failure in a row: 1, 2, 4, 8 ... minutes, at most `ESPERA_MAXIMA`."""
+    return min(timedelta(minutes=2 ** min(max(intentos - 1, 0), 10)), ESPERA_MAXIMA)
+
+
+def reclamar(db: Session, limite: int) -> list[Pendiente]:
+    """Take up to `limite` due outbox rows (oldest due first), skipping rows another drain holds (`SKIP LOCKED` on
+    Postgres), and lease them for `ARRIENDO` so no other drain takes them while TN answers (a crashed run's rows come
+    back after it). Commits, so no lock is held while TN answers."""
+    ahora = datetime.now(UTC)
+    query = (
+        db.query(TnPushPendiente.item_id, TnPushPendiente.token, TnPushPendiente.intentos)
+        .filter(TnPushPendiente.proximo_intento_at <= ahora)
+        .order_by(TnPushPendiente.proximo_intento_at, TnPushPendiente.item_id)
+        .limit(limite)
+    )
+    if db.get_bind().dialect.name == "postgresql":
+        query = query.with_for_update(skip_locked=True)
+    pendientes = [Pendiente(int(item_id), token, int(intentos or 0)) for item_id, token, intentos in query.all()]
+    if pendientes:
+        db.query(TnPushPendiente).filter(TnPushPendiente.item_id.in_([p.item_id for p in pendientes])).update(
+            {TnPushPendiente.proximo_intento_at: ahora + ARRIENDO}, synchronize_session=False
+        )
+    db.commit()
+    return pendientes
+
+
+def evaluar(
     db: Session,
+    item_ids: Sequence[int],
     *,
     habilitado: bool,
-    nuevo_cliente: Callable[[], Any],
+    cliente: Callable[[], Any],
     pacer: Any = None,
     seguir: Callable[[], bool] = lambda: True,
 ) -> Ronda:
-    """One worker run, flag on or off: TN's current values (mirror for price and promo, live for stock, only of the
-    variants with that baseline field) and their external changes ('externo' rows, `registrar_externos`), then the
-    changed fields of ours and their shadow rows; with the flag on, the push. Nothing is read when the pilot is
-    empty. After a 429 while reading, the run pushes nothing (TN asked to wait; the next run goes on)."""
-    filas = candidatas(db)
+    """The pilot rows of these items only, flag on or off: TN's current values (mirror for price and promo, live for
+    stock, only of the variants with that baseline field) and their external changes ('externo' rows,
+    `registrar_externos`), then the changed fields of ours and their shadow rows; with the flag on, the push. TN is
+    asked nothing (and `cliente()` is not called) when there is nothing to read or push. After a 429 while reading,
+    nothing is pushed (TN asked to wait)."""
+    filas = candidatas(db, item_ids)
     if not filas:
         return Ronda(habilitado=habilitado, candidatos=0)
     bases = _bases(db, [fila.tn_variant_id for fila in filas])
     espejo = precios_espejo(db, [fila.tn_variant_id for fila in filas])
     pares = [(fila.tn_product_id, fila.tn_variant_id) for fila in filas if "stock" in bases.get(fila.tn_variant_id, {})]
     release_connection(db)  # nothing held while TN answers
-    cliente = nuevo_cliente()
-    stock_tn, limitado = leer_stock_tn(cliente, pares, pacer=pacer, seguir=seguir)
+    stock_tn, limitado = leer_stock_tn(cliente(), pares, pacer=pacer, seguir=seguir) if pares else ({}, False)
     externos = registrar_externos(db, bases, espejo, stock_tn)
     cambios = calcular_cambios(db, filas, bases=bases)
     sombra = registrar_sombra(db, cambios)
     db.commit()
     resultado = None
     if habilitado and cambios and not limitado and seguir():
-        resultado = empujar(db, cambios, cliente=cliente, pacer=pacer, seguir=seguir)
+        resultado = empujar(db, cambios, cliente=cliente(), pacer=pacer, seguir=seguir)
     return Ronda(
         habilitado=habilitado,
         candidatos=len(filas),
-        cambios=len(cambios),
+        cambios=cambios,
         sombra_nuevas=sombra,
         externos=externos,
         lectura_limitada=limitado,
         empuje=resultado,
     )
+
+
+def _desenlace(
+    pendientes: Sequence[Pendiente], ronda: Ronda
+) -> tuple[list[Pendiente], list[tuple[Pendiente, str]], list[Pendiente]]:
+    """(done, failed with their reason, released) items of an evaluated batch. Done: nothing of it to push, the flag
+    off (the shadow log is the work), or every field of it pushed. Failed: a field TN rejected or answered unknown,
+    a 429 that stopped the run before its push, or a 429 while reading TN's stock. Released: the run stopped
+    (deadline or stopping) before its push."""
+    if ronda.lectura_limitada:
+        error = "Tienda Nube pidió esperar (429) al leer el stock"
+        return [], [(p, error) for p in pendientes], []
+    por_item: dict[int, list[Cambio]] = {}
+    for cambio in ronda.cambios:
+        por_item.setdefault(cambio.item_id, []).append(cambio)
+    enviados = (
+        {(campo["tn_variant_id"], campo["campo"]): campo for campo in ronda.empuje.campos} if ronda.empuje else {}
+    )
+    detenido_429 = ronda.empuje is not None and ronda.empuje.detenido == "429"
+    hechos: list[Pendiente] = []
+    fallidos: list[tuple[Pendiente, str]] = []
+    liberados: list[Pendiente] = []
+    for pendiente in pendientes:
+        propios = por_item.get(pendiente.item_id, [])
+        if not ronda.habilitado or not propios:
+            hechos.append(pendiente)
+            continue
+        resultados = [enviados.get((cambio.tn_variant_id, cambio.campo)) for cambio in propios]
+        malos = [r for r in resultados if r is not None and r["ok"] is not True]
+        if malos:
+            fallidos.append((pendiente, f"status {malos[0]['status_code']}: {malos[0]['detalle']}"))
+        elif all(r is not None for r in resultados):
+            hechos.append(pendiente)
+        elif detenido_429:
+            fallidos.append((pendiente, "Tienda Nube pidió esperar (429): no se envió"))
+        else:
+            liberados.append(pendiente)
+    return hechos, fallidos, liberados
+
+
+def _mismo_token(pendiente: Pendiente) -> Any:
+    return and_(TnPushPendiente.item_id == pendiente.item_id, TnPushPendiente.token == pendiente.token)
+
+
+def cerrar(
+    db: Session,
+    hechos: Sequence[Pendiente],
+    fallidos: Sequence[tuple[Pendiente, str]],
+    liberados: Sequence[Pendiente],
+) -> None:
+    """Settle a batch and commit. A done row is deleted only if its token is still the one read (compare-and-delete:
+    a newer enqueue keeps it due), and the read token goes to its item's variants as `token_empujado`. A failed row
+    gets `intentos + 1`, `espera_reintento` and the reason; a released row is due again now, its retries untouched.
+    A row whose token changed meanwhile is left as the new enqueue set it."""
+    ahora = datetime.now(UTC)
+    if hechos:
+        tokens = {p.item_id: p.token for p in hechos}
+        db.query(TnVinculoVariante).filter(TnVinculoVariante.item_id.in_(list(tokens))).update(
+            {TnVinculoVariante.token_empujado: case(tokens, value=TnVinculoVariante.item_id)},
+            synchronize_session=False,
+        )
+        db.query(TnPushPendiente).filter(or_(*(_mismo_token(p) for p in hechos))).delete(synchronize_session=False)
+    for pendiente, error in fallidos:
+        db.query(TnPushPendiente).filter(_mismo_token(pendiente)).update(
+            {
+                TnPushPendiente.intentos: pendiente.intentos + 1,
+                TnPushPendiente.proximo_intento_at: ahora + espera_reintento(pendiente.intentos + 1),
+                TnPushPendiente.ultimo_error: error[:MAX_ERROR],
+            },
+            synchronize_session=False,
+        )
+    if liberados:
+        db.query(TnPushPendiente).filter(or_(*(_mismo_token(p) for p in liberados))).update(
+            {TnPushPendiente.proximo_intento_at: ahora}, synchronize_session=False
+        )
+    db.commit()
+
+
+def drenar(
+    db: Session,
+    *,
+    habilitado: bool,
+    nuevo_cliente: Callable[[], Any],
+    pacer: Any = None,
+    seguir: Callable[[], bool] = lambda: True,
+) -> Drenaje:
+    """One drain run: due outbox rows, `LOTE_ITEMS` items per batch, at most `MAX_LOTES` batches; each batch is
+    claimed (`reclamar`), evaluated for those items only (`evaluar`) and settled (`cerrar`). Only enqueued items are
+    ever read or pushed. Stops when nothing is due, when `seguir()` turns false, or after a batch TN stopped with a
+    429. A re-run with nothing due does nothing. The TN client is built once, on first use."""
+    drenaje = Drenaje(habilitado=habilitado)
+    clientes: list[Any] = []
+
+    def cliente() -> Any:
+        if not clientes:
+            clientes.append(nuevo_cliente())
+        return clientes[0]
+
+    for _ in range(MAX_LOTES):
+        if not seguir():
+            break
+        pendientes = reclamar(db, LOTE_ITEMS)
+        if not pendientes:
+            break
+        ronda = evaluar(
+            db, [p.item_id for p in pendientes], habilitado=habilitado, cliente=cliente, pacer=pacer, seguir=seguir
+        )
+        hechos, fallidos, liberados = _desenlace(pendientes, ronda)
+        cerrar(db, hechos, fallidos, liberados)
+        drenaje.sumar(ronda, len(hechos), len(fallidos), len(liberados), len(pendientes))
+        if drenaje.detenido or len(pendientes) < LOTE_ITEMS:
+            break
+    return drenaje
 
 
 def empujar_ahora(db: Session, tn_variant_id: int, *, motivo: str, usuario_id: int, cliente: Any) -> ResultadoEmpuje:

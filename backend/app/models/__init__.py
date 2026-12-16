@@ -352,7 +352,7 @@ from app.models.mail_envio import MailBorrador, MailEnvio
 from app.models.mail_borrado import MailBorrado
 
 # Per-variant TN links, baseline and push log (tn-vinculaciones T1); registered for the same reason.
-from app.models.tn_vinculaciones import TnPushLog, TnSyncCampo, TnVinculoVariante
+from app.models.tn_vinculaciones import TnPushLog, TnPushPendiente, TnSyncCampo, TnVinculoVariante
 
 __all__ = [
     "ProductoERP",
@@ -708,6 +708,7 @@ __all__ = [
     "TnVinculoVariante",
     "TnSyncCampo",
     "TnPushLog",
+    "TnPushPendiente",
     "CrmActividadDiaria",
     "CrmClasificacion",
     "OdooCredencial",

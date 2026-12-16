@@ -19,6 +19,8 @@ from app.models.producto import ProductoERP, ProductoPricing
 from app.services.marcas_visibles import brand_visibility
 from app.services import web_transferencia
 from app.services.permisos_service import verificar_permiso
+from app.services.tn_vinculaciones.encolar import MOTIVO_PORCENTAJE as MOTIVO_PORCENTAJE_TN
+from app.services.tn_vinculaciones.encolar import encolar_tn
 from app.services.pricing_calculator import (
     costo_ars_actual,
     obtener_constantes_pricing,
@@ -801,6 +803,7 @@ def actualizar_config_valor(
         _validar_ajuste_web(clave, data.valor)
 
     config = db.query(TiendaConfig).filter(TiendaConfig.clave == clave).first()
+    valor_anterior = config.valor if config else None
     if config:
         config.valor = data.valor
         config.updated_by_id = current_user.id
@@ -813,6 +816,10 @@ def actualizar_config_valor(
         # `web_transf.recalc`, woken on commit).
         db.flush()
         web_transferencia.notificar(db)
+
+    if clave == MOTIVO_PORCENTAJE_TN and valor_anterior != data.valor:
+        # The TN price of every linked item moves with it: the TN push outbox, in this same transaction.
+        encolar_tn(db, None, MOTIVO_PORCENTAJE_TN)
 
     db.commit()
     db.refresh(config)

@@ -19,6 +19,8 @@ from app.services.producto_banlist_filtro import excluir_baneados
 from app.services.tienda_filtros import VISTA_TIENDA, FiltrosTienda, filtrar_como_tienda
 from app.services.tienda_nube_filtro import aplicar_filtro_tienda_nube
 from app.services.web_transferencia import MOTIVO_MASIVO, MOTIVO_N, SIN_COSTO, bloquear_filas, recalcular_precios_web
+from app.services.tn_vinculaciones.encolar import MOTIVO_WEB_TRANSFERENCIA, encolar_tn
+from decimal import Decimal
 import logging
 
 from app.api.endpoints.productos_shared import (  # noqa: F401
@@ -43,6 +45,15 @@ from app.api.endpoints.productos_shared import (  # noqa: F401
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
+
+
+def _web_tn(pricing: Optional[ProductoPricing]) -> tuple[bool, Optional[Decimal]]:
+    """What of a product the TN price reads (`precio_tn`): its Web Transferencia switch and price. When a handler
+    moves either, the product goes to the TN push outbox in the same transaction (tn-vinculaciones)."""
+    if pricing is None:
+        return False, None
+    precio = pricing.precio_web_transferencia
+    return bool(pricing.participa_web_transferencia), None if precio is None else Decimal(str(precio))
 
 
 @router.patch("/productos/{producto_id}/precio")
@@ -216,6 +227,7 @@ def actualizar_web_transferencia(
             raise HTTPException(status_code=400, detail=SIN_COSTO_ERROR)
 
     pricing = db.query(ProductoPricing).filter(ProductoPricing.item_id == item_id).first()
+    web_antes = _web_tn(pricing)
 
     # Guardar valores anteriores
     valores_anteriores = {
@@ -262,6 +274,9 @@ def actualizar_web_transferencia(
     else:
         pricing.precio_web_transferencia = None
         pricing.markup_web_real = None
+
+    if _web_tn(pricing) != web_antes:
+        encolar_tn(db, [item_id], MOTIVO_WEB_TRANSFERENCIA)
 
     db.commit()
     db.refresh(pricing)
@@ -471,6 +486,8 @@ def calcular_web_masivo(
     a_calcular = []
     # Item-ordered row locks before n changes anywhere, as the recompute takes them (no deadlock with the worker).
     bloqueadas = bloquear_filas(db, [p.item_id for p, _ in productos])
+    web_antes = {item_id: _web_tn(fila) for item_id, fila in bloqueadas.items()}
+    filas_calculadas = {}
 
     for producto_erp, _ in productos:
         producto_pricing = bloqueadas.get(producto_erp.item_id)
@@ -494,9 +511,15 @@ def calcular_web_masivo(
         producto_pricing.porcentaje_markup_web = porcentaje_adicional
         producto_pricing.fecha_modificacion = datetime.now(UTC)
         a_calcular.append(producto_erp.item_id)
+        filas_calculadas[producto_erp.item_id] = producto_pricing
 
     resumen = recalcular_precios_web(db, a_calcular, MOTIVO_MASIVO, forzar=True, usuario_id=current_user.id)
     procesados = len(a_calcular)  # as before: every product with a cost the run set n on
+    encolar_tn(
+        db,
+        [i for i, fila in filas_calculadas.items() if _web_tn(fila) != web_antes.get(i, _web_tn(None))],
+        MOTIVO_WEB_TRANSFERENCIA,
+    )
 
     db.commit()
 
@@ -1145,6 +1168,12 @@ def limpiar_web_transferencia(db: Session = Depends(get_db), current_user: Usuar
     from app.models.auditoria import TipoAccion
 
     count = db.query(ProductoPricing).filter(ProductoPricing.participa_web_transferencia == True).count()
+    con_web = [
+        item_id
+        for (item_id,) in db.query(ProductoPricing.item_id).filter(
+            (ProductoPricing.participa_web_transferencia == True) | ProductoPricing.precio_web_transferencia.isnot(None)
+        )
+    ]
 
     db.query(ProductoPricing).update(
         {
@@ -1153,6 +1182,7 @@ def limpiar_web_transferencia(db: Session = Depends(get_db), current_user: Usuar
             ProductoPricing.markup_web_real: None,
         }
     )
+    encolar_tn(db, con_web, MOTIVO_WEB_TRANSFERENCIA)
     db.commit()
 
     # Registrar auditoría

@@ -11,9 +11,24 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.constants import get_system_user_id
 from app.models.producto import ProductoERP, ProductoPricing
+from app.services.tn_vinculaciones.encolar import MOTIVO_STOCK, encolar_tn
 from app.utils.text import decode_html_entities
 
 logger = logging.getLogger(__name__)
+
+
+def _encolar_tn_sin_frenar(db: Session, item_ids: list[int]) -> None:
+    """Enqueue the items whose stock changed for the TN push, in the batch's transaction, inside a savepoint: the
+    outbox is secondary, so a failure there is logged and never rolls back the stock (the nightly TN review catches
+    those items)."""
+    if not item_ids:
+        return
+    try:
+        with db.begin_nested():
+            encolar_tn(db, item_ids, MOTIVO_STOCK)
+    except Exception:
+        logger.exception("erp_sync: TN push enqueue failed for %d items; stock kept", len(item_ids))
+
 
 # Timeout legacy para el fetch HTTP del gbp-parser. Conservado por si se
 # necesita el fetch remoto como fallback, pero el flujo principal ahora usa
@@ -352,6 +367,8 @@ async def sincronizar_erp(db: Session) -> Dict:
                 i for i in con_precio_nuevo if (pr := pricing_dict.get(i)) is None or pr.precio_lista_ml is None
             ]
             costos_si_batch = lote.actuales(db, sin_precio) if sin_precio else {}
+            # Items whose `stock` this batch changes: the TN push outbox, with the batch's commit (tn-vinculaciones).
+            stock_cambiado = []
 
             for producto_data in batch:
                 try:
@@ -394,6 +411,7 @@ async def sincronizar_erp(db: Session) -> Dict:
                         )
                         db.add(nuevo_producto)
                         stats["productos_nuevos"] += 1
+                        stock_cambiado.append(item_id)
 
                     elif producto_existente.hash_datos != hash_nuevo:
                         producto_existente.codigo = codigo
@@ -404,6 +422,8 @@ async def sincronizar_erp(db: Session) -> Dict:
                         producto_existente.moneda_costo = producto_data.get("Moneda_Costo")
                         producto_existente.costo = costo
                         producto_existente.iva = iva
+                        if producto_existente.stock != stock:
+                            stock_cambiado.append(item_id)
                         producto_existente.stock = stock
                         producto_existente.envio = envio
                         producto_existente.hash_datos = hash_nuevo
@@ -412,6 +432,7 @@ async def sincronizar_erp(db: Session) -> Dict:
                         if producto_existente.stock != stock:
                             producto_existente.stock = stock
                             stats["productos_actualizados"] += 1
+                            stock_cambiado.append(item_id)
                         else:
                             stats["productos_sin_cambios"] += 1
 
@@ -485,6 +506,7 @@ async def sincronizar_erp(db: Session) -> Dict:
 
             # Commit por lote
             try:
+                _encolar_tn_sin_frenar(db, stock_cambiado)
                 db.commit()
                 print(f"Lote {i // batch_size + 1} procesado ({i + len(batch)}/{len(productos_unicos)})")
             except Exception as e:

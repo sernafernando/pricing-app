@@ -1,12 +1,16 @@
-"""`tienda_nube.vinculaciones_push` (tn-vinculaciones T3: S6, S7): every 15 minutes, the pilot rows of "Fallan en
-GBP" whose price or stock changed on our side. Shadow rows always; real pushes only with `TN_PUSH_PILOTO_HABILITADO`.
-Our values come from Pricing only (L11): GBP's report 78 is never read (it raises here). TN changes made without us
-(GBP or by hand) are logged as 'externo' and followed, never fought. TN is faked: nothing leaves the test.
+"""`tienda_nube.vinculaciones_push` (tn-vinculaciones S6, S7 and the TN push outbox): every minute, the DUE rows of
+`tn_push_pendiente` (enqueued by `encolar.encolar_tn` when something that moves a TN value changes), 50 items per
+batch. Only the variants of those items are evaluated: shadow rows always, real pushes only of pilot rows and only
+with `TN_PUSH_PILOTO_HABILITADO`. A done item's row is deleted only if its token is still the one read (a newer
+enqueue keeps it) and its variants get `token_empujado`; a failure keeps it with `intentos + 1` and a 1, 2, 4, 8 ...
+60-minute backoff. Nothing that was not enqueued is read or pushed. Our values come from Pricing only (L11): GBP's
+report 78 is never read (it raises here). TN changes made without us (GBP or by hand) are logged as 'externo' and
+followed, never fought. TN is faked: nothing leaves the test.
 
-Catalog: variant 12 (item 10) and 22 (item 20) are pilot rows in falla_gbp; 13 is a pilot row in Dudas and 14 a
-falla_gbp row outside the pilot (never pushed). Our price for item 10 is 1100.00 (base 1000.00) and its stock
-(`productos_erp.stock`) 3 (base 5), so variant 12 has two changes; variant 22 has none. TN live shows the baseline's
-stock (12: 4, 22: 1); the TN mirror has no rows unless a test adds them.
+Catalog: variant 12 (item 10) and 22 (item 20) are pilot rows in falla_gbp; 13 (item 10) is a pilot row in Dudas and
+14 (item 10) a falla_gbp row outside the pilot (never pushed). Our price for item 10 is 1100.00 (base 1000.00) and its
+stock (`productos_erp.stock`) 3 (base 5), so variant 12 has two changes; variant 22 has none. TN live shows the
+baseline's stock (12: 4, 22: 1); the TN mirror has no rows unless a test adds them.
 """
 
 from __future__ import annotations
@@ -24,11 +28,12 @@ from app.models.auditoria import Auditoria, TipoAccion
 from app.models.markup_tienda import TiendaConfig
 from app.models.producto import ProductoERP, ProductoPricing
 from app.models.tienda_nube_producto import TiendaNubeProducto
-from app.models.tn_vinculaciones import TnPushLog, TnSyncCampo, TnVinculoVariante
+from app.models.tn_vinculaciones import TnPushLog, TnPushPendiente, TnSyncCampo, TnVinculoVariante
 from app.models.usuario import AuthProvider, RolUsuario, Usuario
 from app.services import tn_reconciliation_service
 from app.services.tienda_nube_product_client import TnProductLookupError, TnRateLimited
 from app.services.tn_vinculaciones import empuje
+from app.services.tn_vinculaciones.encolar import encolar_tn
 from app.workers.context import WorkerContext
 from app.workers.handlers import tn_vinculaciones_push
 from app.workers.handlers.tn_vinculaciones_push import handler
@@ -146,6 +151,13 @@ def _con_cliente(monkeypatch: pytest.MonkeyPatch, cliente: FakeClient) -> FakeCl
     return cliente
 
 
+def _correr(db, items=(10, 20), **kwargs):
+    """Enqueue the items (as a change of theirs would) and run the drain once."""
+    encolar_tn(db, list(items), "prueba")
+    db.flush()
+    return handler.run(ctx(**kwargs))
+
+
 HACE_UNA_HORA = datetime.now(UTC) - timedelta(hours=1)
 
 
@@ -208,10 +220,24 @@ def _empujes(db) -> list[Auditoria]:
     )
 
 
-def test_it_is_registered_every_15_minutes_and_schedule_only() -> None:
+def _utc(momento: datetime) -> datetime:
+    return momento if momento.tzinfo else momento.replace(tzinfo=UTC)
+
+
+def _pendientes(db) -> dict[int, TnPushPendiente]:
+    db.expire_all()
+    return {fila.item_id: fila for fila in db.query(TnPushPendiente).all()}
+
+
+def _tokens_empujados(db) -> dict[int, str | None]:
+    db.expire_all()
+    return dict(db.query(TnVinculoVariante.tn_variant_id, TnVinculoVariante.token_empujado).all())
+
+
+def test_it_is_registered_every_minute_and_schedule_only() -> None:
     assert handler in REGISTRY
     assert handler.name == "tienda_nube.vinculaciones_push"
-    assert handler.interval == timedelta(minutes=15)
+    assert handler.interval == timedelta(minutes=1)
     assert handler.channels == ()
     assert handler.run_at_local is None
     assert handler.deadline_seconds == 240
@@ -221,15 +247,153 @@ def test_the_flag_is_off_by_default() -> None:
     assert type(settings).model_fields["TN_PUSH_PILOTO_HABILITADO"].default is False
 
 
+@pytest.mark.parametrize(("intentos", "minutos"), [(1, 1), (2, 2), (3, 4), (4, 8), (6, 32), (7, 60), (50, 60)])
+def test_the_backoff_doubles_from_one_minute_up_to_an_hour(intentos: int, minutos: int) -> None:
+    assert empuje.espera_reintento(intentos) == timedelta(minutes=minutos)
+
+
+class TestCola:
+    """Only what was enqueued, and due, is evaluated; done rows go, failures stay with a backoff."""
+
+    def test_nothing_enqueued_reads_and_pushes_nothing(self, db, piloto, monkeypatch) -> None:
+        cliente = _con_cliente(monkeypatch, piloto["cliente"])
+
+        result = handler.run(ctx())
+
+        assert result.success is True and result.detail["items"] == 0
+        assert cliente.lecturas == [] and cliente.llamadas == []
+        assert _log(db, "sombra") == [] and _log(db, "externo") == []
+
+    def test_items_that_were_not_enqueued_are_never_read_or_pushed(self, db, piloto, monkeypatch) -> None:
+        cliente = _con_cliente(monkeypatch, piloto["cliente"])
+
+        result = _correr(db, items=(20,))
+
+        assert cliente.lecturas == [(2, 22)]
+        assert cliente.llamadas == []  # variant 12 (item 10) changed, but item 10 was not enqueued
+        assert _log(db, "sombra") == []
+        assert result.detail["candidatos"] == 1
+
+    def test_only_due_rows_are_processed(self, db, piloto, monkeypatch) -> None:
+        cliente = _con_cliente(monkeypatch, piloto["cliente"])
+        encolar_tn(db, [10, 20], "prueba")
+        luego = datetime.now(UTC) + timedelta(minutes=5)
+        db.query(TnPushPendiente).filter(TnPushPendiente.item_id == 10).update({"proximo_intento_at": luego})
+        db.flush()
+
+        result = handler.run(ctx())
+
+        assert cliente.lecturas == [(2, 22)] and cliente.llamadas == []
+        assert list(_pendientes(db)) == [10]
+        assert result.detail["items"] == 1 and result.detail["hechos"] == 1
+
+    def test_a_done_item_is_deleted_and_its_variants_get_the_token(self, db, piloto, monkeypatch) -> None:
+        _con_cliente(monkeypatch, piloto["cliente"])
+        encolar_tn(db, [10, 20], "prueba")
+        db.flush()
+        tokens = {item_id: fila.token for item_id, fila in _pendientes(db).items()}
+
+        result = handler.run(ctx())
+
+        assert _pendientes(db) == {}
+        assert _tokens_empujados(db) == {12: tokens[10], 13: tokens[10], 14: tokens[10], 22: tokens[20]}
+        assert (result.detail["hechos"], result.detail["reintentos"]) == (2, 0)
+
+    def test_a_token_bumped_during_the_push_keeps_the_row(self, db, piloto, monkeypatch) -> None:
+        cliente = _con_cliente(monkeypatch, FakeClient([OK], al_llamar=lambda: encolar_tn(db, [10], "stock")))
+        encolar_tn(db, [10], "prueba")
+        db.flush()
+        leido = _pendientes(db)[10].token
+
+        handler.run(ctx())
+
+        assert len(cliente.llamadas) == 1
+        fila = _pendientes(db)[10]
+        assert fila.token != leido and fila.motivo == "stock" and fila.intentos == 0
+        assert _utc(fila.proximo_intento_at) <= datetime.now(UTC)
+        assert _tokens_empujados(db)[12] == leido  # what was pushed is the read token's values
+
+    def test_a_rejected_push_backs_off_and_counts_the_attempt(self, db, piloto, monkeypatch) -> None:
+        rechazo = {"ok": False, "status_code": 422, "ambiguous": False, "body": {"error": "x"}}
+        _con_cliente(monkeypatch, FakeClient([rechazo]))
+        encolar_tn(db, [10], "prueba")
+        db.flush()
+        antes = datetime.now(UTC)
+
+        result = handler.run(ctx())
+
+        fila = _pendientes(db)[10]
+        assert fila.intentos == 1
+        assert "422" in fila.ultimo_error
+        assert antes + timedelta(seconds=55) <= _utc(fila.proximo_intento_at) <= antes + timedelta(minutes=1, seconds=5)
+        assert _tokens_empujados(db)[12] is None
+        assert (result.detail["hechos"], result.detail["reintentos"]) == (0, 1)
+
+        db.query(TnPushPendiente).update({"proximo_intento_at": antes - timedelta(seconds=1)})
+        db.flush()
+        handler.run(ctx())
+
+        fila = _pendientes(db)[10]
+        assert fila.intentos == 2
+        assert _utc(fila.proximo_intento_at) >= antes + timedelta(minutes=1, seconds=55)
+
+    def test_items_are_taken_50_at_a_time_and_a_run_is_bounded(self, db, piloto, monkeypatch) -> None:
+        for item_id in range(100, 160):  # 60 linked items outside the pilot: evaluated, nothing to read or push
+            _vinculo(db, 10_000 + item_id, 9, item_id, estado="ok", en_piloto=False)
+        db.flush()
+        encolar_tn(db, list(range(100, 160)), "prueba")
+        db.flush()
+        monkeypatch.setattr(empuje, "MAX_LOTES", 1)
+
+        primera = handler.run(ctx())
+
+        assert (primera.detail["lotes"], primera.detail["items"], primera.detail["hechos"]) == (1, 50, 50)
+        assert len(_pendientes(db)) == 10
+        assert piloto["cliente"].lecturas == []
+
+        segunda = handler.run(ctx())
+
+        assert (segunda.detail["items"], segunda.detail["hechos"]) == (10, 10)
+        assert _pendientes(db) == {}
+
+    def test_a_re_run_with_nothing_due_does_nothing(self, db, piloto, monkeypatch) -> None:
+        cliente = _con_cliente(monkeypatch, piloto["cliente"])
+        _correr(db)
+        llamadas, lecturas, sombras = len(cliente.llamadas), len(cliente.lecturas), len(_log(db, "sombra"))
+
+        result = handler.run(ctx())
+
+        assert result.detail["items"] == 0
+        assert (len(cliente.llamadas), len(cliente.lecturas), len(_log(db, "sombra"))) == (llamadas, lecturas, sombras)
+
+    def test_a_stop_between_tn_batches_releases_the_item_unchanged(self, db, piloto, monkeypatch) -> None:
+        _muchas(db, 60)
+        parar = {"ya": False}
+        _con_cliente(monkeypatch, FakeClient([OK], al_llamar=lambda: parar.update(ya=True)))
+
+        result = _correr(db, items=(10,), parar=lambda: parar["ya"])
+
+        assert result.detail["empujados"] == 50 and result.detail["detenido"] == "deadline"
+        fila = _pendientes(db)[10]
+        assert fila.intentos == 0 and fila.ultimo_error is None
+        assert _utc(fila.proximo_intento_at) <= datetime.now(UTC)
+        assert result.detail["liberados"] == 1
+
+
 class TestFlagApagado:
     def test_writes_shadow_rows_only_and_never_writes_to_tn(self, db, piloto) -> None:
         antes = _campos(db, 12)
 
-        result = handler.run(ctx())
+        result = _correr(db)
 
         assert result.success is True
         assert result.detail == {
             "habilitado": False,
+            "lotes": 1,
+            "items": 2,
+            "hechos": 2,
+            "reintentos": 0,
+            "liberados": 0,
             "candidatos": 2,
             "cambios": 2,
             "sombra_nuevas": 2,
@@ -245,15 +409,16 @@ class TestFlagApagado:
         assert _campos(db, 12) == antes
         assert piloto["cliente"].llamadas == []
         assert piloto["cliente"].lecturas == [(1, 12), (2, 22)]  # TN's live stock, to notice changes made without us
+        assert _pendientes(db) == {}
 
     def test_the_same_values_do_not_spam_and_a_new_change_logs_again(self, db, piloto) -> None:
-        handler.run(ctx())
-        segunda = handler.run(ctx())
+        _correr(db)
+        segunda = _correr(db)
         db.query(ProductoPricing).filter(ProductoPricing.item_id == 10).update(
             {"precio_web_transferencia": Decimal("1100")}
         )
         db.flush()
-        tercera = handler.run(ctx())
+        tercera = _correr(db)
 
         assert segunda.detail["sombra_nuevas"] == 0
         assert tercera.detail["sombra_nuevas"] == 1
@@ -263,7 +428,7 @@ class TestFlagApagado:
         db.query(ProductoERP).filter(ProductoERP.item_id == 10).update({"stock": None})
         db.flush()
 
-        handler.run(ctx())
+        _correr(db)
 
         assert [fila[:2] for fila in _log(db, "sombra")] == [(12, "precio")]
 
@@ -271,25 +436,27 @@ class TestFlagApagado:
         db.query(ProductoERP).filter(ProductoERP.item_id == 10).update({"stock": -4})
         db.flush()
 
-        handler.run(ctx())
+        _correr(db)
 
         assert [fila[:4] for fila in _log(db, "sombra")][-1] == (12, "stock", "4", "0")
 
-    def test_without_pilot_rows_tn_is_not_read(self, db, piloto) -> None:
+    def test_items_without_pilot_rows_are_done_without_reading_tn(self, db, piloto) -> None:
         db.query(TnVinculoVariante).update({"en_piloto": False})
         db.flush()
 
-        result = handler.run(ctx())
+        result = _correr(db)
 
         assert result.detail["candidatos"] == 0 and piloto["cliente"].lecturas == []
+        assert result.detail["hechos"] == 2 and _pendientes(db) == {}
 
 
 class TestFlagPrendido:
-    def test_pushes_the_changed_fields_logs_updates_the_baseline_and_audits(self, db, piloto, monkeypatch) -> None:
+    def test_pushes_only_the_pilot_rows_logs_updates_the_baseline_and_audits(self, db, piloto, monkeypatch) -> None:
         cliente = _con_cliente(monkeypatch, FakeClient([OK]))
 
-        result = handler.run(ctx())
+        result = _correr(db)
 
+        # item 10 also has variant 13 (Dudas) and 14 (outside the pilot) with the same change: never pushed
         assert cliente.llamadas == [
             [{"id": 1, "variants": [{"id": 12, "price": "1100.00", "inventory_levels": [{"stock": 3}]}]}]
         ]
@@ -304,14 +471,17 @@ class TestFlagPrendido:
         assert campos["precio"] == ("1100.00", "1100.00", "1100.00", True)
         assert campos["stock"] == ("3", "3", "3", True)
         assert campos["precio_promocional"] == ("900.00", None, None, False)
+        assert _campos(db, 13)["precio"] == ("1200.00", "1000.00", None, False)
+        assert _campos(db, 14)["precio"] == ("1200.00", "1000.00", None, False)
         (auditoria,) = _empujes(db)
         assert (auditoria.entidad_tipo, auditoria.entidad_id, auditoria.item_id) == ("tn_vinculo", 12, 10)
         assert auditoria.valores_anteriores == {"precio": "1200.00", "stock": "4"}
         assert auditoria.valores_nuevos == {"precio": "1100.00", "stock": "3"}
         assert auditoria.comentario == "status 200"
         assert auditoria.usuario.username == "sistema"
+        assert _pendientes(db) == {}
 
-        siguiente = handler.run(ctx())
+        siguiente = _correr(db)
 
         assert siguiente.detail["cambios"] == 0 and len(cliente.llamadas) == 1
 
@@ -323,13 +493,13 @@ class TestFlagPrendido:
             ({"ok": False, "status_code": 422, "ambiguous": False, "body": {"error": "x"}}, False),
         ],
     )
-    def test_a_failed_or_ambiguous_push_keeps_the_baseline_and_is_not_retried(
+    def test_a_failed_or_ambiguous_push_keeps_the_baseline_and_the_row(
         self, db, piloto, monkeypatch, respuesta, ok
     ) -> None:
         cliente = _con_cliente(monkeypatch, FakeClient([respuesta]))
         antes = _campos(db, 12)
 
-        result = handler.run(ctx())
+        result = _correr(db)
 
         assert len(cliente.llamadas) == 1
         assert [(f[1], f[4], f[5]) for f in _log(db, "real")] == [
@@ -339,57 +509,55 @@ class TestFlagPrendido:
         assert _campos(db, 12) == antes
         assert _empujes(db) == []
         assert (result.detail["empujados"], result.detail["fallidos"]) == (0, 2)
+        assert list(_pendientes(db)) == [10] and _pendientes(db)[10].intentos == 1
 
     def test_more_than_50_variants_go_in_batches_of_50(self, db, piloto, monkeypatch) -> None:
         ids = _muchas(db, 60)
         cliente = _con_cliente(monkeypatch, FakeClient([OK]))
 
-        result = handler.run(ctx())
+        result = _correr(db, items=(10,))
 
         enviadas = [[v["id"] for p in llamada for v in p["variants"]] for llamada in cliente.llamadas]
         assert [len(v) for v in enviadas] == [50, 10]
         assert sorted(enviadas[0] + enviadas[1]) == ids
         assert all(v == {"id": v["id"], "price": "1100.00"} for p in cliente.llamadas[0] for v in p["variants"])
-        assert result.detail["empujados"] == 60
+        assert result.detail["empujados"] == 60 and _pendientes(db) == {}
 
     def test_a_429_backs_off_and_then_goes_through(self, db, piloto, monkeypatch) -> None:
         cliente = _con_cliente(monkeypatch, FakeClient([TnRateLimited(3), OK]))
 
-        result = handler.run(ctx())
+        result = _correr(db)
 
         assert len(cliente.llamadas) == 2 and piloto["esperas"] == [3]
-        assert result.detail["empujados"] == 2
+        assert result.detail["empujados"] == 2 and _pendientes(db) == {}
 
-    def test_exhausted_429_retries_stop_the_run_cleanly(self, db, piloto, monkeypatch) -> None:
+    def test_exhausted_429_retries_stop_the_run_cleanly_and_the_rows_stay(self, db, piloto, monkeypatch) -> None:
         _muchas(db, 60)
         cliente = _con_cliente(monkeypatch, FakeClient([TnRateLimited(None)]))
+        monkeypatch.setattr(empuje, "LOTE_ITEMS", 1)  # item 10 alone first: item 20 is not taken after the 429
 
-        result = handler.run(ctx())
+        result = _correr(db)
 
-        assert len(cliente.llamadas) == 5  # the first batch only: 1 try + 4 retries, as tn_publish_core.batch
+        assert len(cliente.llamadas) == 5  # the first TN batch only: 1 try + 4 retries, as tn_publish_core.batch
         assert piloto["esperas"] == [1.0, 2.0, 4.0, 8.0]
         assert result.success is True and result.detail["detenido"] == "429"
         reales = _log(db, "real")
         assert len(reales) == 50 and {(f[4], f[5]) for f in reales} == {(False, 429)}
         assert _empujes(db) == []
-
-    def test_the_deadline_or_a_stop_ends_the_run_between_batches(self, db, piloto, monkeypatch) -> None:
-        _muchas(db, 60)
-        parar = {"ya": False}
-        cliente = _con_cliente(monkeypatch, FakeClient([OK], al_llamar=lambda: parar.update(ya=True)))
-
-        result = handler.run(ctx(parar=lambda: parar["ya"]))
-
-        assert len(cliente.llamadas) == 1
-        assert result.detail["empujados"] == 50 and result.detail["detenido"] == "deadline"
+        pendientes = _pendientes(db)
+        assert sorted(pendientes) == [10, 20]
+        assert pendientes[10].intentos == 1 and "429" in pendientes[10].ultimo_error
+        assert pendientes[20].intentos == 0 and pendientes[20].ultimo_error is None
+        assert (2, 22) not in cliente.lecturas  # item 20 was never evaluated
 
     def test_near_the_deadline_nothing_starts(self, db, piloto, monkeypatch) -> None:
         cliente = _con_cliente(monkeypatch, FakeClient([OK]))
 
-        result = handler.run(ctx(1))
+        result = _correr(db, segundos=1)
 
         assert result.detail == {"skipped": "deadline"} and cliente.llamadas == []
         assert _log(db, "sombra") == []
+        assert sorted(_pendientes(db)) == [10, 20]
 
 
 class TestCambiosExternos:
@@ -401,8 +569,8 @@ class TestCambiosExternos:
         _espejo(db, 12, 1, "1300.00", "900.00")
         cliente = _con_cliente(monkeypatch, piloto["cliente"])
 
-        primera = handler.run(ctx())
-        segunda = handler.run(ctx())
+        primera = _correr(db)
+        segunda = _correr(db)
 
         assert _log(db, "externo") == [(12, "precio", "1200.00", "1300.00", None, None)]
         assert (primera.detail["externos"], segunda.detail["externos"]) == (1, 0)
@@ -413,7 +581,7 @@ class TestCambiosExternos:
             {"precio_web_transferencia": Decimal("1100")}
         )
         db.flush()
-        tercera = handler.run(ctx())
+        tercera = _correr(db)
 
         assert cliente.llamadas == [[{"id": 1, "variants": [{"id": 12, "price": "1210.00"}]}]]
         assert _log(db, "real") == [(12, "precio", "1300.00", "1210.00", True, 200)]
@@ -423,7 +591,7 @@ class TestCambiosExternos:
         _sin_cambios_nuestros(db)
         _espejo(db, 12, 1, "1200.00", "850.00")
 
-        result = handler.run(ctx())
+        result = _correr(db)
 
         assert _log(db, "externo") == [(12, "precio_promocional", "900.00", "850.00", None, None)]
         assert _campos(db, 12)["precio_promocional"] == ("850.00", None, None, False)
@@ -438,8 +606,8 @@ class TestCambiosExternos:
         cliente = _con_cliente(monkeypatch, piloto["cliente"])
         cliente.variantes[12] = {"id": 12, "stock": stock_tn}
 
-        handler.run(ctx())
-        handler.run(ctx())
+        _correr(db)
+        _correr(db)
 
         assert _log(db, "externo") == [(12, "stock", "4", texto_tn, None, None)]
         assert _campos(db, 12)["stock"] == (texto_tn, "3", None, False)
@@ -447,7 +615,7 @@ class TestCambiosExternos:
 
         db.query(ProductoERP).filter(ProductoERP.item_id == 10).update({"stock": 2})
         db.flush()
-        handler.run(ctx())
+        _correr(db)
 
         assert cliente.llamadas == [[{"id": 1, "variants": [{"id": 12, "inventory_levels": [{"stock": 2}]}]}]]
         assert _log(db, "real") == [(12, "stock", texto_tn, "2", True, 200)]
@@ -457,10 +625,10 @@ class TestCambiosExternos:
         db.query(TnSyncCampo).filter(TnSyncCampo.tn_variant_id == 12).update({"base_el": HACE_UNA_HORA})
         db.flush()
         _con_cliente(monkeypatch, piloto["cliente"])
-        handler.run(ctx())  # pushes 1100.00 and stock 3; TN live now shows 3
+        _correr(db)  # pushes 1100.00 and stock 3; TN live now shows 3
         _espejo(db, 12, 1, "1200.00", "900.00")  # the mirror has not synced since our push
 
-        siguiente = handler.run(ctx())
+        siguiente = _correr(db)
 
         assert siguiente.detail["externos"] == 0 and _log(db, "externo") == []
         assert _campos(db, 12)["precio"][:2] == ("1100.00", "1100.00")
@@ -473,7 +641,7 @@ class TestCambiosExternos:
         db.flush()
         piloto["cliente"].variantes[12] = {"id": 12, "stock": 3}
 
-        handler.run(ctx())
+        _correr(db)
 
         assert _log(db, "externo") == []
         assert _campos(db, 12)["stock"][0] == "3"
@@ -484,7 +652,7 @@ class TestCambiosExternos:
         db.flush()
         _espejo(db, 12, 1, "1300.00", "900.00")  # may predate the live read the baseline was set from
 
-        handler.run(ctx())
+        _correr(db)
 
         assert _log(db, "externo") == []
 
@@ -496,19 +664,25 @@ class TestCambiosExternos:
         piloto["cliente"].variantes[12] = respuesta
         piloto["cliente"].variantes[22] = {"id": 22, "stock": 7}
 
-        result = handler.run(ctx())
+        result = _correr(db)
 
         assert result.success is True
         assert _log(db, "externo") == [(22, "stock", "1", "7", None, None)]
         assert _campos(db, 12)["stock"][:2] == ("4", "3")
+        assert _pendientes(db) == {}
 
-    def test_a_429_on_the_reads_stops_them_and_the_run_pushes_nothing(self, db, piloto, monkeypatch) -> None:
+    def test_a_429_on_the_reads_stops_them_the_run_pushes_nothing_and_the_rows_stay(
+        self, db, piloto, monkeypatch
+    ) -> None:
         cliente = _con_cliente(monkeypatch, piloto["cliente"])
         cliente.variantes[12] = TnRateLimited(3)
 
-        result = handler.run(ctx())
+        result = _correr(db)
 
         assert cliente.lecturas == [(1, 12)]  # 22 is not read after TN asked to wait
         assert result.success is True and result.detail["detenido"] == "429"
         assert cliente.llamadas == [] and _log(db, "real") == []
         assert len(_log(db, "sombra")) == 2 and _log(db, "externo") == []
+        pendientes = _pendientes(db)
+        assert sorted(pendientes) == [10, 20]
+        assert all(fila.intentos == 1 and "429" in fila.ultimo_error for fila in pendientes.values())

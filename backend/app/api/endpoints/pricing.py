@@ -10,6 +10,7 @@ from app.core.database import get_db
 from app.services.envio_real_service import resolver_costo_envio
 from app.services.precio_variantes_envio import calcular_variantes_envio
 from app.services.web_transferencia import MOTIVO_CLASICA, recalcular_precios_web
+from app.services.tn_vinculaciones.encolar import MOTIVO_WEB_TRANSFERENCIA, encolar_tn
 from app.schemas.pricing_variantes_envio import VariantesEnvioResponse
 
 logger = logging.getLogger(__name__)
@@ -709,6 +710,9 @@ def setear_precio_rapido(
                 mensaje = "Precios PVP borrados"
             else:
                 # Borrar solo precios Web
+                if pricing.precio_web_transferencia is not None:
+                    # The TN price reads it: the TN push outbox, in this same transaction (tn-vinculaciones).
+                    encolar_tn(db, [item_id], MOTIVO_WEB_TRANSFERENCIA)
                 pricing.precio_lista_ml = None
                 pricing.markup_calculado = None
                 pricing.precio_3_cuotas = None
