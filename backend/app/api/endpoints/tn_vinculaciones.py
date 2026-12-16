@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import logging
 import math
+from collections.abc import Callable
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
@@ -66,7 +68,7 @@ def _tn_limitado(retry_after: float | None) -> HTTPException:
 router = APIRouter(prefix="/tn-vinculaciones", tags=["tn-vinculaciones"])
 
 
-def _corregir(db: Session, accion, *args) -> list[dict]:
+def _corregir(db: Session, accion: Callable[..., Any], *args: Any) -> list[dict]:
     """Run one correction and commit it; return its rows as the window shows them (read before the commit, so no
     reload per row). A refused correction changed nothing: the session's close discards it."""
     try:

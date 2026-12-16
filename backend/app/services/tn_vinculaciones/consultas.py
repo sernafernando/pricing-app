@@ -6,7 +6,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from sqlalchemy import exists, func, or_
+from sqlalchemy import ColumnElement, exists, func, or_
 from sqlalchemy.orm import Session
 
 from app.models.auditoria import ENTIDAD_TN_VINCULO, Auditoria
@@ -49,7 +49,7 @@ def _patron(texto: str) -> str:
     return f"%{escapado}%"
 
 
-def _filtro_texto(q: str):
+def _filtro_texto(q: str) -> ColumnElement[bool]:
     """TN product name or SKU, the chosen or GBP's item code, or the TN variant/product id."""
     patron = _patron(q)
     v = TnVinculoVariante
