@@ -20,7 +20,7 @@ from app.core.secretos import SecretoIlegible, SecretosNoConfigurados
 from app.models.mail_mensaje import MailMensaje
 from app.models.usuario import Usuario
 from app.services.mail import bandeja as servicio
-from app.services.mail.sync import UIDVALIDITY_LOCAL
+from app.services.mail.sync import UIDVALIDITY_LOCAL, UIDVALIDITY_MOVIENDO
 from app.models.proveedor import Proveedor
 from app.services import crm_oportunidades
 from app.services.cliente_contacto import texto
@@ -91,6 +91,16 @@ class MensajeResumen(BaseModel):
     leido: bool = True
     contraparte: Optional[str] = None
     vinculo: Optional[Vinculo] = None
+    carpeta: Optional[str] = None  # the server folder it is in
+
+
+class Carpeta(BaseModel):
+    buzon_id: int
+    nombre: str
+    delimitador: Optional[str]
+    papelera: bool
+    enviados: bool
+    no_leidos: int
 
 
 class Pagina(BaseModel):
@@ -142,6 +152,7 @@ def _resumen(m: MailMensaje, nombres: Nombres = ({}, {})) -> MensajeResumen:
         leido=bool(m.leido) or not m.entrante,
         contraparte=m.contraparte,
         vinculo=_vinculo(m, nombres),
+        carpeta=m.carpeta,
     )
 
 
@@ -157,6 +168,12 @@ def mis_buzones(db: Session = Depends(get_db), usuario: Usuario = Depends(get_cu
     return [BuzonPropio(id=b.id, direccion=b.direccion, nombre=b.nombre) for b in servicio.mis_buzones(db, usuario)]
 
 
+@router.get("/carpetas", response_model=List[Carpeta])
+def carpetas(db: Session = Depends(get_db), usuario: Usuario = Depends(get_current_user)) -> List[Carpeta]:
+    """The folder tree of my mailboxes (every folder the server has), with each one's unread mail."""
+    return [Carpeta(**c) for c in servicio.carpetas(db, usuario)]
+
+
 @router.get("/mensajes", response_model=Pagina)
 def listar(
     buzon_id: Optional[int] = None,
@@ -168,6 +185,7 @@ def listar(
     cliente_cust_id: Optional[int] = None,
     proveedor_id: Optional[int] = None,
     no_leidos: bool = False,
+    carpeta_servidor: Optional[str] = Query(None, max_length=255),
     db: Session = Depends(get_db),
     usuario: Usuario = Depends(get_current_user),
 ) -> Pagina:
@@ -184,6 +202,7 @@ def listar(
         cliente_cust_id=cliente_cust_id,
         proveedor_id=proveedor_id,
         no_leidos=no_leidos,
+        carpeta_servidor=carpeta_servidor,
     )
     if resultado is None:
         raise HTTPException(status_code=404, detail="Buzón no encontrado")
@@ -290,6 +309,11 @@ def adjunto(
     meta = next((a for a in servicio.adjuntos(db, m.id) if a.indice == indice), None)
     if meta is None:
         raise HTTPException(status_code=404, detail="Adjunto no encontrado")
+    if m.uidvalidity == UIDVALIDITY_MOVIENDO:  # moved in Pricing, its new UID not known yet
+        raise HTTPException(
+            status_code=409,
+            detail="El mail se está moviendo de carpeta: el adjunto se puede bajar en un par de minutos",
+        )
     if m.uidvalidity == UIDVALIDITY_LOCAL:  # a sent copy the server has not numbered yet: nothing to ask it for
         raise HTTPException(
             status_code=409,

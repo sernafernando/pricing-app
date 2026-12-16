@@ -24,14 +24,24 @@ class Cliente:
         self.capabilities = capacidades
         self.falla: set[str] = set()  # commands the server answers NO
         self.validez = b"7"  # the UIDVALIDITY of the folder's SELECT answer
+        # Like imaplib: a bracketed [COPYUID ...] code, tagged or untagged, is kept for response("COPYUID"), and
+        # uid() answers only the FETCH data ([None]), never the tagged answer's text.
+        self.copyuid_sin_etiqueta: list[bytes] = []
 
     def response(self, codigo):
+        if codigo == "COPYUID":
+            codigos, self.copyuid_sin_etiqueta = self.copyuid_sin_etiqueta, []
+            return codigo, codigos or [None]
         assert codigo == "UIDVALIDITY"
         return codigo, [self.validez]
 
     def uid(self, comando, *args):
         self.registro.append((comando, *args))
-        return ("NO" if comando in self.falla else "OK"), [b""]
+        if comando in ("MOVE", "COPY") and comando not in self.falla:
+            self.copyuid_sin_etiqueta = list(self.al_mover)
+        return ("NO" if comando in self.falla else "OK"), [None]
+
+    al_mover: list[bytes] = []
 
 
 def _conexion(*capacidades):
@@ -113,3 +123,19 @@ def test_a_folder_renumbered_since_it_was_read_is_never_touched(accion):
         else:
             c.borrar("INBOX", [3], 7)
     assert registro == [("SELECT", "INBOX", False)]
+
+
+def test_a_move_answers_the_new_uids_the_server_gives_untagged():
+    """mail-todas-las-carpetas S3: UIDPLUS COPYUID (RFC 4315/6851) is how the moved row learns its new UID."""
+    c, _ = _conexion("IMAP4REV1", "MOVE", "UIDPLUS")
+    c._mb.client.al_mover = [b"38505 3,5 100:101"]
+    assert c.mover("INBOX", [3, 5], "INBOX.Archive", 7) == (38505, {3: 100, 5: 101})
+
+
+def test_a_copy_answers_the_new_uids_of_its_tagged_answer_and_none_without_them():
+    """GGA: imaplib's uid() drops the tagged answer's text; its bracketed COPYUID is read with response()."""
+    c, _ = _conexion("IMAP4REV1", "UIDPLUS")
+    c._mb.client.al_mover = [b"9 3:4,8 20:22"]
+    assert c.mover("INBOX", [3, 4, 8], "INBOX.Archive", 7) == (9, {3: 20, 4: 21, 8: 22})
+    c, _ = _conexion("IMAP4REV1", "MOVE")
+    assert c.mover("INBOX", [3], "INBOX.Archive", 7) is None
