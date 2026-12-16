@@ -459,6 +459,7 @@ class TestStockAuditFacets:
         assert audit(client, auditor, marcas="Marca")["total"] == 4
 
 
+@pytest.mark.postgres
 class TestStockAuditSales:
     def test_with_ganancia_the_board_reads_sell_in_out_once_for_every_row(
         self, client, auditor, db, rol_admin, board_calls

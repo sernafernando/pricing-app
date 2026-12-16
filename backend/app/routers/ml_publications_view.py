@@ -2364,18 +2364,19 @@ def get_stock_audit_facets(
 ) -> dict[str, Any]:
     """The Marca and Subcategoría lists of the Auditoría de stock's product filter (its own screen, owner 16/12:
     the filters it had inside Métricas): `listing.product_options` under the audit's filters, as Publicaciones ML
-    offers them; categories and PMs are the catalog's. A caller without full view is offered only the brands of
-    their own pairs, as the audit shows only those (`_in_pm_scope`)."""
+    offers them; categories and PMs are the catalog's. A caller without full view is offered only what their own
+    pairs hold, as the audit shows only those (`_in_pm_scope`)."""
     try:
         listing.bound(db)
         f = listing.resolve_pm_pairs(db, f)
-        product = listing.product_options(db, f)
         scoped = _in_pm_scope(f, user, auth_db)
-        if scoped is not f:
-            own = {marca.upper() for marca, _ in scoped.pm_pairs}
-            product = {**product, "marcas": [m for m in product["marcas"] if m.strip().upper() in own]}
+        product = listing.product_options(db, f, scope=None if scoped is f else scoped)
     except FilterError as exc:
         raise _unprocessable(exc) from exc
+    except DBAPIError as exc:
+        if (slow := _database_error(exc)) is not None:
+            raise slow from exc
+        raise
     finally:
         db.rollback()  # ends the read-only work (and its SET LOCAL); nothing was written
     return {"product": product}
