@@ -6,7 +6,7 @@ Permiso: Ver mail (mail.ver); para responder y escribir, Enviar mail (mail.escri
 
 ## Para qué sirve
 
-Muestra el mail de los buzones de la empresa que tenés asignados, recibidos y enviados, sin entrar a la web de Ferozo. La lista se actualiza sola, sin refrescar: los mails nuevos aparecen apenas llegan a Pricing (cada dos minutos como mucho) y conservás la carpeta, el mail abierto y el lugar de la lista. La historia completa se va cargando de noche.
+Muestra el mail de los buzones de la empresa que tenés asignados, recibidos y enviados, sin entrar a la web de Ferozo. La lista se actualiza sola, sin refrescar: los mails nuevos de Recibidos aparecen a los pocos segundos de llegar al servidor (si el servidor no avisa, en unos 20 segundos; las demás carpetas, cada dos minutos como mucho) y conservás la carpeta, el mail abierto y el lugar de la lista. La historia completa se va cargando de noche.
 
 ## Cómo se usa
 
