@@ -25,6 +25,7 @@ from app.services.pricing_calculator import (
     obtener_constantes_pricing,
     obtener_grupo_subcategoria,
     obtener_tipo_cambio_actual,
+    pct,
 )
 
 logger = logging.getLogger(__name__)
@@ -103,18 +104,39 @@ def recalcular_markups(db: Session, tamano_lote: int = TAMANO_LOTE) -> Dict:
     return {"status": "success", "actualizados": actualizados, "errores": errores}
 
 
+def limpio_y_markup(
+    db: Session,
+    producto: ProductoERP,
+    precio: float,
+    pricelist_id: int,
+    grupo_id: int,
+    costo_ars: Optional[float],
+    costo_envio: float,
+    constantes: Optional[Dict] = None,
+) -> Optional[Tuple[float, Optional[float]]]:
+    """THE markup formula of a list price: (limpio, markup %) of `precio` on `pricelist_id` over `costo_ars`.
+
+    None without a commission for that list; the markup is None when the cost is unknown (never a made-up 0). Every
+    stored markup (`recalcular_markups_guardados`) and every figure an endpoint answers from a price comes from here.
+    """
+    comision_base = obtener_comision_base(db, pricelist_id, grupo_id)
+    if not comision_base:
+        return None
+    comisiones = calcular_comision_ml_total(
+        float(precio), comision_base, producto.iva, VARIOS_DEFAULT, db=db, constantes=constantes
+    )
+    limpio = calcular_limpio(
+        float(precio), producto.iva, costo_envio, comisiones["comision_total"], db=db, grupo_id=grupo_id
+    )
+    return limpio, (None if costo_ars is None else pct(calcular_markup(limpio, costo_ars)))
+
+
 def _markup_clasica(
     db: Session, pricing: ProductoPricing, producto: ProductoERP, costo_ars: float, costo_envio: float, grupo_id: int
 ) -> Optional[float]:
     """`markup_calculado` (%) of the stored ML Clásica price over `costo_ars`; None without a list 4 commission."""
-    comision_base = obtener_comision_base(db, 4, grupo_id)
-    if not comision_base:
-        return None
-    comisiones = calcular_comision_ml_total(pricing.precio_lista_ml, comision_base, producto.iva, VARIOS_DEFAULT, db=db)
-    limpio = calcular_limpio(
-        pricing.precio_lista_ml, producto.iva, costo_envio, comisiones["comision_total"], db=db, grupo_id=grupo_id
-    )
-    return round(calcular_markup(limpio, costo_ars) * 100, 2)
+    calculo = limpio_y_markup(db, producto, pricing.precio_lista_ml, 4, grupo_id, costo_ars, costo_envio)
+    return None if calculo is None else calculo[1]
 
 
 # Public name: the Web Transferencia recompute targets this same live Clásica markup (`app.services.web_transferencia`).
@@ -223,14 +245,10 @@ def recalcular_markups_guardados(db: Session, item_ids: Iterable[int]) -> List[O
             precio = _positivo(getattr(pricing, precio_col))
             if precio is None:
                 continue
-            comision_base = obtener_comision_base(db, pricelist_id, grupo_id)
-            if not comision_base:
+            calculo = limpio_y_markup(db, producto, precio, pricelist_id, grupo_id, costo_ars, envio, constantes)
+            if calculo is None:
                 omitir(item_id, markup_col, SIN_COMISION)
                 continue
-            comisiones = calcular_comision_ml_total(precio, comision_base, producto.iva, db=db, constantes=constantes)
-            limpio = calcular_limpio(
-                precio, producto.iva, envio, comisiones["comision_total"], db=db, grupo_id=grupo_id
-            )
-            setattr(pricing, markup_col, round(calcular_markup(limpio, costo_ars) * 100, 2))
+            setattr(pricing, markup_col, calculo[1])
     db.flush()
     return omitidos

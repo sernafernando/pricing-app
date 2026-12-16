@@ -544,7 +544,6 @@ def _promo_en_clasica(db, monkeypatch, item_id: int, precio: float, pricelist_id
     db.add(PublicacionML(mla=f"MLA{item_id}{pricelist_id}", item_id=item_id, pricelist_id=pricelist_id))
     db.flush()
     monkeypatch.setattr(settings, "PROMOS_WRITE_ENABLED", True)
-    monkeypatch.setattr(ppp, "resolver_costo_envio", lambda db, producto, **k: 0.0)
     monkeypatch.setattr(
         ppp,
         "fetch_item_promotions",
@@ -620,3 +619,243 @@ def test_clearing_clasica_with_a_cuota_edit_reprices_the_web_over_cost_plus_n(mu
     assert (fila.markup_calculado, fila.markup_rebate, fila.markup_oferta) == (None, None, None)
     assert _markup_web(mundo, C) == pytest.approx(12.0, abs=0.02)
     assert float(fila.markup_web_real) == pytest.approx(_markup_web(mundo, C), abs=0.02)
+
+
+# --- ONE rule: every price writer leaves every stored % equal to the one shared recompute's ------------------------
+
+_MARKUPS = tuple(m for _, m in rms.MARKUPS_GUARDADOS)
+_RANCIOS = dict.fromkeys(("markup_calculado", "markup_rebate", "markup_oferta", "markup_pvp"), -99.0)
+
+
+def _markups(db, item_id: int) -> dict:
+    fila = _fila(db, item_id)
+    return {m: (None if getattr(fila, m) is None else round(float(getattr(fila, m)), 2)) for m in _MARKUPS}
+
+
+def _congruente(db, item_id: int) -> dict:
+    """The stored markups equal what the one shared recompute computes now (none left from an older price)."""
+    antes = _markups(db, item_id)
+    rms.recalcular_markups_guardados(db, [item_id])
+    db.flush()
+    assert _markups(db, item_id) == antes
+    db.rollback()
+    return antes
+
+
+@pytest.fixture()
+def permisos(monkeypatch):
+    monkeypatch.setattr("app.services.permisos_service.PermisosService.tiene_algun_permiso", lambda *a, **k: True)
+    monkeypatch.setattr(epp, "resolver_costos_envio_batch", lambda db, ids, **k: {})
+
+
+def test_precios_set_stores_every_markup_through_the_shared_recompute(mundo, active_user) -> None:
+    _pricing(mundo, C, precio_lista_ml=CLASICA, **_RANCIOS)
+    mundo.autoflush = False
+
+    r = ep.setear_precio(
+        ep.SetPrecioRequest(item_id=C, precio_lista_ml=CLASICA * 1.2), db=mundo, current_user=active_user
+    )
+
+    markups = _congruente(mundo, C)
+    assert markups["markup_calculado"] == pytest.approx(_vivo(mundo, C), abs=0.01) == r["markup"]
+    assert markups["markup_rebate"] != -99.0 and markups["markup_oferta"] != -99.0
+
+
+@pytest.mark.parametrize("lista_tipo", ["web", "pvp"])
+def test_quick_edit_stores_every_markup_through_the_shared_recompute(mundo, active_user, lista_tipo) -> None:
+    _pricing(mundo, C, precio_lista_ml=CLASICA, precio_pvp=CLASICA, **_RANCIOS)
+    mundo.autoflush = False
+
+    r = ep.setear_precio_rapido(
+        C, precio=CLASICA * 1.2, recalcular_cuotas=True, lista_tipo=lista_tipo, db=mundo, current_user=active_user
+    )
+
+    markups = _congruente(mundo, C)
+    columna = "markup_pvp" if lista_tipo == "pvp" else "markup_calculado"
+    assert markups[columna] == r[columna if lista_tipo == "pvp" else "markup"]
+    assert -99.0 not in markups.values()
+
+
+def test_quick_edit_clear_drops_the_cleared_prices_markups_and_keeps_the_web_price_cleared(mundo, active_user) -> None:
+    _pricing(
+        mundo,
+        C,
+        precio_lista_ml=CLASICA,
+        precio_pvp=CLASICA,
+        precio_web_transferencia=1000.0,
+        markup_web_real=5.0,
+        **_RANCIOS,
+    )
+    mundo.autoflush = False
+
+    ep.setear_precio_rapido(C, precio=0, lista_tipo="web", db=mundo, current_user=active_user)
+
+    fila = _fila(mundo, C)
+    assert fila.precio_web_transferencia is None  # the Web list clear removes it on purpose: not repriced
+    assert (fila.markup_calculado, fila.markup_rebate, fila.markup_oferta, fila.markup_web_real) == (None,) * 4
+    assert float(fila.precio_pvp) == CLASICA  # the PVP list price was not touched; its markup is re-derived from it
+    assert _congruente(mundo, C)["markup_pvp"] not in (None, -99.0)
+
+
+def test_bulk_clasica_markup_stores_the_markup_of_the_stored_price(mundo, active_user) -> None:
+    _pricing(mundo, C, precio_lista_ml=CLASICA, **_RANCIOS)
+    mundo.autoflush = False
+
+    r = ep.aplicar_markup_masivo(
+        ep.AplicarMarkupMasivoRequest(markup_objetivo=30.0, recalcular_cuotas=True, item_ids=[C]),
+        db=mundo,
+        current_user=active_user,
+    )
+
+    markups = _congruente(mundo, C)
+    assert markups["markup_calculado"] == r["resultados"][0]["markup_real"]
+    assert markups["markup_rebate"] != -99.0
+
+
+def test_cuotas_recompute_stores_the_pvp_cuota_markups(mundo, active_user) -> None:
+    _pricing(mundo, C, precio_pvp=CLASICA, markup_pvp_3_cuotas=-99.0)
+    mundo.autoflush = False
+
+    r = ep.recalcular_cuotas_desde_clasica(C, lista_tipo="pvp", db=mundo, current_user=active_user)
+
+    markups = _congruente(mundo, C)
+    assert markups["markup_pvp_3_cuotas"] == r["markup_pvp_3_cuotas"] != -99.0
+
+
+def test_bulk_cuotas_recompute_stores_the_pvp_cuota_markups(mundo, active_user, permisos) -> None:
+    from app.api.endpoints.productos_shared import RecalcularCuotasMasivoRequest
+
+    _pricing(mundo, C, precio_pvp=CLASICA, markup_pvp_3_cuotas=-99.0)
+    mundo.commit()
+    mundo.autoflush = False
+
+    epp.recalcular_cuotas_masivo(
+        RecalcularCuotasMasivoRequest(item_ids=[C], lista_tipo="pvp"), db=mundo, current_user=active_user
+    )
+
+    markups = _congruente(mundo, C)
+    assert float(_fila(mundo, C).precio_pvp_3_cuotas) > 0
+    assert markups["markup_pvp_3_cuotas"] not in (None, -99.0)
+
+
+def test_bulk_pvp_stores_every_pvp_markup_through_the_shared_recompute(mundo, active_user, permisos) -> None:
+    from app.api.endpoints.productos_shared import CalculoPVPMasivoRequest
+
+    _pricing(mundo, C, precio_lista_ml=CLASICA, markup_pvp=-99.0, markup_pvp_12_cuotas=-99.0)
+    mundo.commit()
+    mundo.autoflush = False
+
+    epp.calcular_pvp_masivo(
+        CalculoPVPMasivoRequest(item_ids=[C], markup_pvp_clasica=40.0, adicional_cuotas=5.0),
+        db=mundo,
+        current_user=active_user,
+    )
+
+    markups = _congruente(mundo, C)
+    assert markups["markup_pvp"] == pytest.approx(40.0, abs=0.5)
+    assert markups["markup_pvp_12_cuotas"] not in (None, -99.0)
+
+
+@pytest.mark.parametrize(("tipo_cuota", "columna"), [("clasica", "markup_pvp"), ("3", "markup_pvp_3_cuotas")])
+def test_pvp_cuota_edit_stores_its_markup(mundo, active_user, permisos, tipo_cuota, columna) -> None:
+    _pricing(mundo, C, precio_pvp=CLASICA, precio_pvp_3_cuotas=CLASICA, markup_pvp=-99.0, markup_pvp_3_cuotas=-99.0)
+    mundo.autoflush = False
+
+    r = ep.setear_precio_cuota(C, tipo_cuota, CLASICA * 1.3, lista_tipo="pvp", db=mundo, current_user=active_user)
+
+    markups = _congruente(mundo, C)
+    assert markups[columna] == r[columna] != -99.0
+
+
+def test_erp_initial_price_gets_its_markups_from_the_shared_recompute(mundo) -> None:
+    from app.core.constants import SYSTEM_USERNAME
+    from app.models.usuario import Usuario
+    from tests.services.test_erp_sync_batch_prefetch import _producto, _run_sync
+
+    mundo.add(Usuario(username=SYSTEM_USERNAME, nombre="Sistema"))
+    mundo.commit()
+    fila = _producto(S, codigo=f"C{S}", iva=21, precio_publicado=CLASICA, moneda_costo="USD", coslis_price=100)
+    _run_sync(mundo, [fila], {}, mundo.query(Usuario).filter_by(username=SYSTEM_USERNAME).one())
+
+    markups = _congruente(mundo, S)
+    assert markups["markup_calculado"] == pytest.approx(_vivo(mundo, S), abs=0.01)
+
+
+def test_promo_at_the_same_price_writes_nothing(mundo, monkeypatch) -> None:
+    """(b) A promo price equal to the stored one is not a write: no recompute, no web change, no new origin date."""
+    _pricing(mundo, C, precio_lista_ml=CLASICA, markup_calculado=-99.0)
+    mundo.commit()
+    antes = _fila(mundo, C).fecha_modificacion
+
+    from app.core.config import settings
+    from app.models.publicacion_ml import PublicacionML
+    from app.services import promo_price_propagation as ppp
+
+    mundo.add(PublicacionML(mla=f"MLA{C}", item_id=C, pricelist_id=4))
+    mundo.flush()
+    monkeypatch.setattr(settings, "PROMOS_WRITE_ENABLED", True)
+    monkeypatch.setattr(ppp, "fetch_item_promotions", lambda mla, active_only=True: [_promo(CLASICA)])
+    resultado = ppp.recompute_item(mundo, C)
+    mundo.commit()
+
+    assert [c.status for c in resultado.columns] == ["skipped_unchanged"]
+    fila = _fila(mundo, C)
+    assert (float(fila.markup_calculado), fila.fecha_modificacion) == (-99.0, antes)
+    assert _cambios(mundo, C) == []
+
+
+def _promo(precio: float) -> dict:
+    return {"promotion_id": "P-1", "status": "started", "price": precio}
+
+
+def test_a_failing_web_recompute_keeps_the_price_and_markups_and_queues_the_worker(
+    mundo, active_user, permisos, monkeypatch
+) -> None:
+    """The web recompute runs in its own savepoint: its failure is rolled back alone and queued, never the write."""
+    _pricing(mundo, C, precio_lista_ml=CLASICA, markup_calculado=-99.0)
+    mundo.commit()
+    mundo.autoflush = False
+    encolado = []
+
+    def falla(*a, **k):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(wt, "recalcular_precios_web", falla)
+    monkeypatch.setattr(wt, "invalidar_firma", lambda db: encolado.append(True))
+
+    ep.setear_precio_cuota(C, "clasica", CLASICA * 1.2, lista_tipo="web", db=mundo, current_user=active_user)
+
+    fila = _fila(mundo, C)
+    assert float(fila.precio_lista_ml) == CLASICA * 1.2
+    assert float(fila.markup_calculado) == pytest.approx(_vivo(mundo, C), abs=0.01)
+    assert encolado == [True]
+
+
+# --- (c) backfill: one-shot, idempotent, dry-run first ------------------------------------------------------------
+
+
+def test_backfill_dry_run_lists_before_after_and_writes_nothing_then_applies_once(mundo) -> None:
+    """A product a promo left drifted (stale Clásica % and web price) and one without cost (kept, never cleared)."""
+    from app.services import markups_backfill as mb
+
+    _pricing(mundo, C, precio_lista_ml=CLASICA, markup_calculado=-6.44, precio_web_transferencia=40090.0)
+    _pricing(mundo, SIN_COSTO_ID, precio_lista_ml=CLASICA, markup_calculado=7.0)
+    mundo.commit()
+
+    simulado = mb.backfill(mundo)
+
+    por_columna = {(d.item_id, d.columna): d for d in simulado}
+    assert por_columna[(C, "markup_calculado")].antes == -6.44
+    assert por_columna[(C, "markup_calculado")].despues == pytest.approx(_vivo(mundo, C), abs=0.01)
+    assert por_columna[(C, "precio_web_transferencia")].antes == 40090.0
+    assert all(d.item_id != SIN_COSTO_ID for d in simulado)
+    assert float(_fila(mundo, C).markup_calculado) == -6.44  # dry-run: nothing written
+    assert float(_fila(mundo, C).precio_web_transferencia) == 40090.0
+
+    aplicado = mb.backfill(mundo, aplicar=True)
+
+    assert aplicado == simulado
+    assert float(_fila(mundo, C).markup_calculado) == pytest.approx(_vivo(mundo, C), abs=0.01)
+    assert _markup_web(mundo, C) == pytest.approx(_vivo(mundo, C) + 12.0, abs=0.02)
+    assert float(_fila(mundo, SIN_COSTO_ID).markup_calculado) == 7.0
+    assert mb.backfill(mundo) == []  # idempotent: a second run finds nothing

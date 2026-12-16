@@ -14,11 +14,19 @@ from app.api.endpoints.productos_export import (
     _apply_nuevos_7_dias_filter,
 )
 from app.services.envio_real_service import resolver_costos_envio_batch
-from app.services.pricing_calculator import SIN_COSTO_ERROR, markup_sobre_costo, pct
+from app.services.pricing_calculator import SIN_COSTO_ERROR
 from app.services.producto_banlist_filtro import excluir_baneados
 from app.services.tienda_filtros import VISTA_TIENDA, FiltrosTienda, filtrar_como_tienda
 from app.services.tienda_nube_filtro import aplicar_filtro_tienda_nube
-from app.services.web_transferencia import MOTIVO_MASIVO, MOTIVO_N, SIN_COSTO, bloquear_filas, recalcular_precios_web
+from app.services.recalcular_markups_service import limpio_y_markup
+from app.services.web_transferencia import (
+    MOTIVO_MASIVO,
+    MOTIVO_N,
+    SIN_COSTO,
+    bloquear_filas,
+    recalcular_precios_web,
+    recalcular_tras_cambio_de_precio,
+)
 import logging
 
 from app.api.endpoints.productos_shared import (  # noqa: F401
@@ -643,6 +651,7 @@ def calcular_pvp_masivo(
     costos = costos_ars_actuales(db, pvp_masivo_item_ids, obtener_tipo_cambio_actual(db, "USD"))
 
     procesados = 0
+    escritos: list[int] = []  # item_ids whose prices this run wrote
     tipo_cambio_cache = {}
 
     for producto_erp, producto_pricing in productos:
@@ -687,7 +696,6 @@ def calcular_pvp_masivo(
 
             if "error" not in resultado_clasica:
                 producto_pricing.precio_pvp = resultado_clasica["precio"]
-                producto_pricing.markup_pvp = resultado_clasica["markup_real"]
 
             # Calcular PVP CUOTAS (usa markup de clásica + adicional separado)
             # Igual que en /precios/set-rapido
@@ -708,7 +716,6 @@ def calcular_pvp_masivo(
 
             if "error" not in resultado_3:
                 producto_pricing.precio_pvp_3_cuotas = resultado_3["precio"]
-                producto_pricing.markup_pvp_3_cuotas = resultado_3["markup_real"]
 
             # 6 cuotas (pricelist_id=19)
             resultado_6 = calcular_precio_producto(
@@ -726,7 +733,6 @@ def calcular_pvp_masivo(
 
             if "error" not in resultado_6:
                 producto_pricing.precio_pvp_6_cuotas = resultado_6["precio"]
-                producto_pricing.markup_pvp_6_cuotas = resultado_6["markup_real"]
 
             # 9 cuotas (pricelist_id=20)
             resultado_9 = calcular_precio_producto(
@@ -744,7 +750,6 @@ def calcular_pvp_masivo(
 
             if "error" not in resultado_9:
                 producto_pricing.precio_pvp_9_cuotas = resultado_9["precio"]
-                producto_pricing.markup_pvp_9_cuotas = resultado_9["markup_real"]
 
             # 12 cuotas (pricelist_id=21)
             resultado_12 = calcular_precio_producto(
@@ -762,15 +767,17 @@ def calcular_pvp_masivo(
 
             if "error" not in resultado_12:
                 producto_pricing.precio_pvp_12_cuotas = resultado_12["precio"]
-                producto_pricing.markup_pvp_12_cuotas = resultado_12["markup_real"]
 
             producto_pricing.fecha_modificacion = datetime.now(UTC)
             procesados += 1
+            escritos.append(producto_erp.item_id)
 
         except Exception as e:
             logger.error("Error procesando producto %s: %s", producto_erp.item_id, e, exc_info=True)
             continue
 
+    # The stored PVP markups follow the new PVP prices through the one shared recompute; PVP does not move the web price
+    recalcular_tras_cambio_de_precio(db, escritos, MOTIVO_MASIVO, usuario_id=current_user.id, web=False)
     db.commit()
 
     # Registrar auditoría masiva
@@ -819,9 +826,6 @@ def recalcular_cuotas_masivo(
         obtener_tipo_cambio_actual,
         costos_ars_actuales,
         obtener_grupo_subcategoria,
-        obtener_comision_base,
-        calcular_comision_ml_total,
-        calcular_limpio,
     )
     from app.api.endpoints.pricing import obtener_markup_adicional_cuotas
 
@@ -944,6 +948,7 @@ def recalcular_cuotas_masivo(
     # Cache de tipo de cambio
     tipo_cambio_cache = {}
     procesados = 0
+    escritos: list[int] = []  # item_ids whose prices this run wrote
     errores = 0
 
     # Configuración de pricelists según lista_tipo
@@ -995,21 +1000,13 @@ def recalcular_cuotas_masivo(
             if costo_envio_cuotas is None:
                 costo_envio_cuotas = float(producto_erp.envio or 0)
 
-            # Calcular markup del precio base existente
-            comision_base = obtener_comision_base(db, pricelist_clasica, grupo_id)
-            if not comision_base:
-                continue
-
-            comisiones = calcular_comision_ml_total(precio_base, comision_base, producto_erp.iva, db=db)
-            limpio = calcular_limpio(
-                precio_base,
-                producto_erp.iva,
-                costo_envio_cuotas,
-                comisiones["comision_total"],
-                db=db,
-                grupo_id=grupo_id,
+            # Markup of the existing base price (the shared formula), the target the cuotas are priced from
+            calculo = limpio_y_markup(
+                db, producto_erp, precio_base, pricelist_clasica, grupo_id, costo_ars, costo_envio_cuotas
             )
-            markup_porcentaje = pct(markup_sobre_costo(limpio, costo_ars))
+            if calculo is None:
+                continue
+            markup_porcentaje = calculo[1]
 
             # Markup adicional: custom del producto > global
             if lista_tipo == "pvp":
@@ -1026,7 +1023,7 @@ def recalcular_cuotas_masivo(
                 )
 
             # Calcular cada cuota
-            for nombre_precio, (pricelist_id, nombre_markup) in cuotas_config.items():
+            for nombre_precio, (pricelist_id, _markup) in cuotas_config.items():
                 try:
                     resultado = calcular_precio_producto(
                         db=db,
@@ -1044,44 +1041,24 @@ def recalcular_cuotas_masivo(
                     if "error" not in resultado:
                         precio_cuota = round(resultado["precio"], 2)
                         setattr(producto_pricing, nombre_precio, precio_cuota if precio_cuota > 0 else None)
-
-                        # Calcular markup de esta cuota
-                        if precio_cuota > 0:
-                            comision_base_cuota = obtener_comision_base(db, pricelist_id, grupo_id)
-                            if comision_base_cuota:
-                                comisiones_cuota = calcular_comision_ml_total(
-                                    float(precio_cuota), comision_base_cuota, producto_erp.iva, db=db
-                                )
-                                limpio_cuota = calcular_limpio(
-                                    float(precio_cuota),
-                                    producto_erp.iva,
-                                    costo_envio_cuotas,
-                                    comisiones_cuota["comision_total"],
-                                    db=db,
-                                    grupo_id=grupo_id,
-                                )
-                                markup_cuota = pct(markup_sobre_costo(limpio_cuota, costo_ars))
-                                setattr(producto_pricing, nombre_markup, markup_cuota)
-                            else:
-                                setattr(producto_pricing, nombre_markup, None)
-                        else:
-                            setattr(producto_pricing, nombre_markup, None)
                     else:
                         setattr(producto_pricing, nombre_precio, None)
-                        setattr(producto_pricing, nombre_markup, None)
-                except Exception:
+                except Exception:  # noqa: BLE001 -- one cuota that cannot be priced is cleared, the others go on
                     setattr(producto_pricing, nombre_precio, None)
-                    setattr(producto_pricing, nombre_markup, None)
 
             producto_pricing.usuario_id = current_user.id
             producto_pricing.fecha_modificacion = datetime.now(UTC)
             procesados += 1
+            escritos.append(producto_erp.item_id)
 
         except Exception as e:
             logger.warning(f"Error recalculando cuotas producto {producto_erp.item_id}: {str(e)}")
             errores += 1
             continue
 
+    # The stored cuota markups (PVP) follow the new cuota prices through the one shared recompute; cuotas do not move
+    # the web price
+    recalcular_tras_cambio_de_precio(db, escritos, MOTIVO_MASIVO, usuario_id=current_user.id, web=False)
     db.commit()
 
     # Registrar auditoría masiva

@@ -285,23 +285,47 @@ def recalcular_precios_web(
 
 
 def recalcular_tras_cambio_de_precio(
-    db: Session, item_ids: Iterable[int], motivo: str, *, usuario_id: Optional[int] = None
+    db: Session,
+    item_ids: Iterable[int],
+    motivo: str,
+    *,
+    usuario_id: Optional[int] = None,
+    web: bool = True,
+    limpiar: bool = True,
 ) -> None:
-    """After a writer changed a product's stored prices: rewrite every stored % (`markup_calculado`, rebate, oferta,
-    PVP and web) over today's costo SI, then the Web Transferencia price, in the caller's transaction (owner: "tiene
-    que ser inmediato se actualice un producto"). Locks the rows in item order first (#2420). The web recompute runs
-    in its own savepoint: if it fails it is rolled back alone and queued for the worker, never blocking the price
-    write. Flushes; the caller commits."""
-    from app.services.recalcular_markups_service import recalcular_markups_guardados
+    """THE recompute every writer of a product's prices (Clásica, cuotas, PVP) calls after writing them, in its own
+    transaction (owner: "tiene que ser inmediato se actualice un producto"); no writer stores a markup itself.
+
+    1. Every stored % (`markup_calculado`, rebate, oferta, PVP and web) is rewritten over today's costo SI by
+       `recalcular_markups_guardados`, the one formula. A markup that cannot be computed for its NEW price (unknown
+       cost or VAT, no commission, the price was cleared) is set to None, never left as the old price's figure; the
+       web markup of an unknown cost is kept with its unchanged web price (D4).
+    2. The Web Transferencia price follows (`recalcular_precios_web`, automatic: only products whose switch
+       `web_transf_sigue_clasica` is on), in its own savepoint: if it fails it is rolled back alone and queued for the
+       worker, never blocking the price write. `web=False` only for a writer that removes the web price on purpose;
+    `limpiar=False` (the backfill, which writes no price) keeps a markup it cannot compute, as the costo SI pass does.
+
+    Flushes first (sessions are autoflush=False and the row lock re-reads the rows) and locks them in item order
+    (#2420). The caller commits."""
+    from app.services.recalcular_markups_service import SIN_TIPO_CAMBIO, MARKUPS_GUARDADOS, recalcular_markups_guardados
 
     ids = sorted({int(i) for i in item_ids if i is not None})
     if not ids:
         return
-    # Sessions here are autoflush=False and the lock below re-reads the rows (`populate_existing`): flush first, or the
-    # caller's just-written price is discarded and the old one is committed.
     db.flush()
-    bloquear_filas(db, ids)
-    recalcular_markups_guardados(db, ids)
+    filas = bloquear_filas(db, ids)
+    for item_id, campo, motivo_omision in recalcular_markups_guardados(db, ids):
+        fila = filas.get(item_id)
+        if fila is None or not limpiar:
+            continue
+        razon = "sin costo en pesos" if motivo_omision in (SIN_COSTO, SIN_TIPO_CAMBIO) else motivo_omision
+        logger.info("price write: item %s markup %s cleared: %s", item_id, campo, razon)
+        columnas = [m for _, m in MARKUPS_GUARDADOS if m != "markup_web_real"] if campo == "todos" else [campo]
+        for columna in columnas:
+            setattr(fila, columna, None)
+    db.flush()
+    if not web:
+        return
     try:
         with db.begin_nested():
             recalcular_precios_web(db, ids, motivo, usuario_id=usuario_id)

@@ -9,7 +9,8 @@ from app.api.deps import get_current_user, require_algun_permiso
 from app.core.database import get_db
 from app.services.envio_real_service import resolver_costo_envio
 from app.services.precio_variantes_envio import calcular_variantes_envio
-from app.services.web_transferencia import MOTIVO_CLASICA, recalcular_precios_web, recalcular_tras_cambio_de_precio
+from app.services.recalcular_markups_service import limpio_y_markup
+from app.services.web_transferencia import MOTIVO_CLASICA, recalcular_tras_cambio_de_precio
 from app.schemas.pricing_variantes_envio import VariantesEnvioResponse
 
 logger = logging.getLogger(__name__)
@@ -24,8 +25,6 @@ from app.services.pricing_calculator import (
     calcular_precio_producto,
     calcular_comision_ml_total,
     calcular_limpio,
-    calcular_markup_rebate,
-    calcular_markup_oferta,
     costo_ars_actual,
     costo_ars_y_fuente,
     costos_ars_actuales,
@@ -376,22 +375,11 @@ def setear_precio(request: SetPrecioRequest, db: Session = Depends(get_db), curr
 
     costo_ars = costo_ars_actual(db, producto.item_id, tipo_cambio)
     grupo_id = obtener_grupo_subcategoria(db, producto.subcategoria_id)
-    comision_base = obtener_comision_base(db, 4, grupo_id)
     costo_envio = resolver_costo_envio(db, producto)
 
-    markup_calculado = None
-    if comision_base:
-        comisiones = calcular_comision_ml_total(request.precio_lista_ml, comision_base, producto.iva, db=db)
-        limpio = calcular_limpio(
-            request.precio_lista_ml,
-            producto.iva,
-            costo_envio,
-            comisiones["comision_total"],
-            db=db,
-            grupo_id=grupo_id,
-        )
-        markup = markup_sobre_costo(limpio, costo_ars)
-        markup_calculado = pct(markup)
+    # The Clásica markup the omitted cuotas are priced from (the stored one is written by the shared recompute below)
+    calculo = limpio_y_markup(db, producto, request.precio_lista_ml, 4, grupo_id, costo_ars, costo_envio)
+    markup_calculado = calculo[1] if calculo else None
 
     # Si no se proporcionaron precios de cuotas, calcularlos automáticamente
     precios_cuotas_calculados = {
@@ -479,7 +467,6 @@ def setear_precio(request: SetPrecioRequest, db: Session = Depends(get_db), curr
         db.add(historial)
 
         pricing.precio_lista_ml = request.precio_lista_ml
-        pricing.markup_calculado = markup_calculado
         pricing.usuario_id = current_user.id
         pricing.motivo_cambio = request.motivo
         pricing.fecha_modificacion = datetime.now(UTC)
@@ -489,19 +476,10 @@ def setear_precio(request: SetPrecioRequest, db: Session = Depends(get_db), curr
         for campo, valor in precios_cuotas_calculados.items():
             if campo not in cuotas_conservadas:
                 setattr(pricing, campo, valor)
-
-        # Calcular y actualizar markup_rebate y markup_oferta
-        pricing.markup_rebate = calcular_markup_rebate(
-            db, producto, pricing, tipo_cambio, costo_envio=costo_envio, costo_ars=costo_ars
-        )
-        pricing.markup_oferta = calcular_markup_oferta(
-            db, producto, tipo_cambio, costo_envio=costo_envio, costo_ars=costo_ars
-        )
     else:
         pricing = ProductoPricing(
             item_id=request.item_id,
             precio_lista_ml=request.precio_lista_ml,
-            markup_calculado=markup_calculado,
             usuario_id=current_user.id,
             motivo_cambio=request.motivo,
             participa_rebate=request.participa_rebate,
@@ -512,23 +490,14 @@ def setear_precio(request: SetPrecioRequest, db: Session = Depends(get_db), curr
             precio_12_cuotas=precios_cuotas_calculados["precio_12_cuotas"],
         )
         db.add(pricing)
-        db.flush()  # Para obtener el ID antes de calcular markups
-
-        # Calcular y actualizar markup_rebate y markup_oferta
-        pricing.markup_rebate = calcular_markup_rebate(
-            db, producto, pricing, tipo_cambio, costo_envio=costo_envio, costo_ars=costo_ars
-        )
-        pricing.markup_oferta = calcular_markup_oferta(
-            db, producto, tipo_cambio, costo_envio=costo_envio, costo_ars=costo_ars
-        )
 
     # Tag origen='manual' for every column this endpoint just wrote (clásica + auto-calculated cuotas)
     columnas_escritas = ["precio_lista_ml"] + [
         campo for campo, valor in precios_cuotas_calculados.items() if valor is not None
     ]
     upsert_origen_manual(db, request.item_id, columnas_escritas)
-    # A new Clásica price moves the Web Transferencia price with it (web-transf-congruente L1)
-    recalcular_precios_web(db, [request.item_id], MOTIVO_CLASICA, usuario_id=current_user.id)
+    # Every stored % and the Web Transferencia price follow the new prices (web-transf-congruente L1)
+    recalcular_tras_cambio_de_precio(db, [request.item_id], MOTIVO_CLASICA, usuario_id=current_user.id)
 
     db.commit()
     db.refresh(pricing)
@@ -536,7 +505,7 @@ def setear_precio(request: SetPrecioRequest, db: Session = Depends(get_db), curr
     return {
         "item_id": request.item_id,
         "precio_lista_ml": request.precio_lista_ml,
-        "markup": markup_calculado,
+        "markup": pricing.markup_calculado,
         "actualizado": pricing.fecha_modificacion,
     }
 
@@ -701,7 +670,6 @@ def setear_precio_rapido(
             if lista_tipo == "pvp":
                 # Borrar solo precios PVP
                 pricing.precio_pvp = None
-                pricing.markup_pvp = None
                 pricing.precio_pvp_3_cuotas = None
                 pricing.precio_pvp_6_cuotas = None
                 pricing.precio_pvp_9_cuotas = None
@@ -710,19 +678,18 @@ def setear_precio_rapido(
             else:
                 # Borrar solo precios Web
                 pricing.precio_lista_ml = None
-                pricing.markup_calculado = None
                 pricing.precio_3_cuotas = None
                 pricing.precio_6_cuotas = None
                 pricing.precio_9_cuotas = None
                 pricing.precio_12_cuotas = None
                 pricing.precio_web_transferencia = None
-                pricing.markup_web_real = None
-                pricing.markup_rebate = None
-                pricing.markup_oferta = None
                 mensaje = "Precios Web borrados"
 
             pricing.usuario_id = current_user.id
             pricing.fecha_modificacion = datetime.now(UTC)
+            # The cleared prices' markups go with them (the shared recompute); the web price is NOT repriced: clearing
+            # the Web list removes it on purpose, and the PVP list does not move it.
+            recalcular_tras_cambio_de_precio(db, [item_id], MOTIVO_CLASICA, usuario_id=current_user.id, web=False)
 
             db.commit()
 
@@ -740,9 +707,6 @@ def setear_precio_rapido(
     # Calcular markup del precio ingresado
     from app.services.pricing_calculator import (
         obtener_grupo_subcategoria,
-        obtener_comision_base,
-        calcular_comision_ml_total,
-        calcular_limpio,
     )
 
     costo_ars, fuente = costo_ars_y_fuente(db, producto.item_id, tipo_cambio)
@@ -750,16 +714,14 @@ def setear_precio_rapido(
 
     # Seleccionar pricelist según lista_tipo
     pricelist_clasica = 12 if lista_tipo == "pvp" else 4
-    comision_base = obtener_comision_base(db, pricelist_clasica, grupo_id)
-
-    if not comision_base:
-        raise HTTPException(400, "No hay comisión configurada")
-
     costo_envio = resolver_costo_envio(db, producto)
 
-    comisiones = calcular_comision_ml_total(precio, comision_base, producto.iva, db=db)
-    limpio = calcular_limpio(precio, producto.iva, costo_envio, comisiones["comision_total"], db=db, grupo_id=grupo_id)
-    markup = markup_sobre_costo(limpio, costo_ars)
+    # The markup the cuotas are priced from and the response shows; the stored one is written by the shared recompute
+    calculo = limpio_y_markup(db, producto, precio, pricelist_clasica, grupo_id, costo_ars, costo_envio)
+    if calculo is None:
+        raise HTTPException(400, "No hay comisión configurada")
+    limpio, markup_pct = calculo
+    markup = None if markup_pct is None else markup_pct / 100
 
     # Calcular precios de cuotas si recalcular_cuotas es True
     # Nombres de campos según lista_tipo
@@ -858,10 +820,8 @@ def setear_precio_rapido(
         # Actualizar precio según lista_tipo
         if lista_tipo == "pvp":
             pricing.precio_pvp = precio
-            pricing.markup_pvp = pct(markup)
         else:
             pricing.precio_lista_ml = precio
-            pricing.markup_calculado = pct(markup)
 
         pricing.usuario_id = current_user.id
         pricing.fecha_modificacion = datetime.now(UTC)
@@ -878,22 +838,12 @@ def setear_precio_rapido(
                 pricing.precio_6_cuotas = precios_cuotas["precio_6_cuotas"]
                 pricing.precio_9_cuotas = precios_cuotas["precio_9_cuotas"]
                 pricing.precio_12_cuotas = precios_cuotas["precio_12_cuotas"]
-
-        # Calcular y actualizar markup_rebate y markup_oferta (solo para web)
-        if lista_tipo == "web":
-            pricing.markup_rebate = calcular_markup_rebate(
-                db, producto, pricing, tipo_cambio, costo_envio=costo_envio, costo_ars=costo_ars
-            )
-            pricing.markup_oferta = calcular_markup_oferta(
-                db, producto, tipo_cambio, costo_envio=costo_envio, costo_ars=costo_ars
-            )
     else:
         # Crear nuevo registro según lista_tipo
         if lista_tipo == "pvp":
             pricing = ProductoPricing(
                 item_id=item_id,
                 precio_pvp=precio,
-                markup_pvp=pct(markup),
                 usuario_id=current_user.id,
                 motivo_cambio="Edición rápida PVP",
                 precio_pvp_3_cuotas=precios_cuotas["precio_pvp_3_cuotas"] if recalcular_cuotas else None,
@@ -915,22 +865,9 @@ def setear_precio_rapido(
         db.add(pricing)
         db.flush()
 
-        # Calcular y actualizar markup_rebate y markup_oferta (solo para web)
-        if lista_tipo == "web":
-            pricing.markup_rebate = calcular_markup_rebate(
-                db, producto, pricing, tipo_cambio, costo_envio=costo_envio, costo_ars=costo_ars
-            )
-            pricing.markup_oferta = calcular_markup_oferta(
-                db, producto, tipo_cambio, costo_envio=costo_envio, costo_ars=costo_ars
-            )
-
-    # Recalcular web transferencia si está activo (solo para web)
-    # NO hacer refresh aquí porque sobrescribe los valores asignados antes del commit
-
-    if lista_tipo == "web":
-        # A new Clásica price moves the Web Transferencia price with it (web-transf-congruente L1): live Clásica
-        # markup + n, only when the product's switch is on; an unknown cost keeps the stored web price (D4).
-        recalcular_precios_web(db, [item_id], MOTIVO_CLASICA, usuario_id=current_user.id)
+    # Every stored % (Clásica or PVP and their cuotas, rebate, oferta, web) and the Web Transferencia price follow the
+    # new prices: live Clásica markup + n, only when the product's switch is on (web-transf-congruente L1).
+    recalcular_tras_cambio_de_precio(db, [item_id], MOTIVO_CLASICA, usuario_id=current_user.id)
 
     # Tag origen='manual' for the classic column just written + any cascaded cuotas
     campo_clasica = "precio_pvp" if lista_tipo == "pvp" else "precio_lista_ml"
@@ -1002,23 +939,11 @@ def setear_precio_rapido(
         for precio_cuota, pricelist_id, nombre_markup in cuotas_pricelists:
             if precio_cuota and float(precio_cuota) > 0:
                 try:
-                    costo_cuota = costo_ars  # the same product's cost, resolved once above
-                    grupo_id_cuota = obtener_grupo_subcategoria(db, producto.subcategoria_id)
-                    comision_base_cuota = obtener_comision_base(db, pricelist_id, grupo_id_cuota)
-
-                    if comision_base_cuota:
-                        comisiones_cuota = calcular_comision_ml_total(
-                            float(precio_cuota), comision_base_cuota, producto.iva, db=db
-                        )
-                        limpio_cuota = calcular_limpio(
-                            float(precio_cuota),
-                            producto.iva,
-                            costo_envio,
-                            comisiones_cuota["comision_total"],
-                            db=db,
-                            grupo_id=grupo_id_cuota,
-                        )
-                        response[nombre_markup] = pct(markup_sobre_costo(limpio_cuota, costo_cuota))
+                    calculo_cuota = limpio_y_markup(
+                        db, producto, precio_cuota, pricelist_id, grupo_id, costo_ars, costo_envio
+                    )
+                    if calculo_cuota is not None:
+                        response[nombre_markup] = calculo_cuota[1]
                 except Exception as e:
                     logger.warning("Error calculando markup cuota %s para item %s: %s", nombre_markup, item_id, e)
                     response[nombre_markup] = None
@@ -1070,20 +995,13 @@ def recalcular_cuotas_desde_clasica(
         raise HTTPException(400, SIN_COSTO_ERROR)
     grupo_id = obtener_grupo_subcategoria(db, producto.subcategoria_id)
 
-    # Calcular markup del precio base
+    # Calcular markup del precio base (the shared formula; stored markups are written by the shared recompute)
     pricelist_clasica = 12 if lista_tipo == "pvp" else 4
-    comision_base = obtener_comision_base(db, pricelist_clasica, grupo_id)
-    if not comision_base:
-        raise HTTPException(400, "No hay comisión configurada")
-
     costo_envio = resolver_costo_envio(db, producto)
-
-    comisiones = calcular_comision_ml_total(precio_base, comision_base, producto.iva, db=db)
-    limpio = calcular_limpio(
-        precio_base, producto.iva, costo_envio, comisiones["comision_total"], db=db, grupo_id=grupo_id
-    )
-    markup = markup_sobre_costo(limpio, costo_ars)
-    markup_porcentaje = pct(markup)
+    calculo = limpio_y_markup(db, producto, precio_base, pricelist_clasica, grupo_id, costo_ars, costo_envio)
+    if calculo is None:
+        raise HTTPException(400, "No hay comisión configurada")
+    markup_porcentaje = calculo[1]
 
     # Configuración de cuotas según lista_tipo
     if lista_tipo == "pvp":
@@ -1156,29 +1074,19 @@ def recalcular_cuotas_desde_clasica(
     for precio_cuota, pricelist_id, nombre_markup in cuotas_pricelists_save:
         if precio_cuota and float(precio_cuota) > 0:
             try:
-                comision_base_cuota = obtener_comision_base(db, pricelist_id, grupo_id)
-                if comision_base_cuota:
-                    comisiones_cuota = calcular_comision_ml_total(
-                        float(precio_cuota), comision_base_cuota, producto.iva, db=db
-                    )
-                    limpio_cuota = calcular_limpio(
-                        float(precio_cuota),
-                        producto.iva,
-                        costo_envio,
-                        comisiones_cuota["comision_total"],
-                        db=db,
-                        grupo_id=grupo_id,
-                    )
-                    markup_redondeado = pct(markup_sobre_costo(limpio_cuota, costo_ars))
-                    setattr(pricing, nombre_markup, markup_redondeado)
-                    markups_cuotas[nombre_markup] = markup_redondeado
+                calculo_cuota = limpio_y_markup(
+                    db, producto, precio_cuota, pricelist_id, grupo_id, costo_ars, costo_envio
+                )
+                if calculo_cuota is not None:
+                    markups_cuotas[nombre_markup] = calculo_cuota[1]
             except Exception as e:
                 logger.warning("Error calculando markup cuota %s para item %s: %s", nombre_markup, item_id, e)
-                setattr(pricing, nombre_markup, None)
                 markups_cuotas[nombre_markup] = None
 
     pricing.usuario_id = current_user.id
     pricing.fecha_modificacion = datetime.now(UTC)
+    # The stored cuota markups (PVP) follow the new cuota prices through the one shared recompute
+    recalcular_tras_cambio_de_precio(db, [item_id], MOTIVO_CLASICA, usuario_id=current_user.id)
 
     db.commit()
 
@@ -1246,13 +1154,7 @@ def setear_precio_cuota(
     if precio == 0:
         pricing = db.query(ProductoPricing).filter(ProductoPricing.item_id == item_id).first()
         if pricing:
-            setattr(pricing, campo_precio, None)
-            if hasattr(pricing, campo_markup):  # "markup" (web clasica) is not a column: markup_calculado is
-                setattr(pricing, campo_markup, None)
-            if campo_precio == "precio_lista_ml":  # as the quick edit's clear: no Clásica, no Clásica-based markups
-                pricing.markup_calculado = None
-                pricing.markup_rebate = None
-                pricing.markup_oferta = None
+            setattr(pricing, campo_precio, None)  # its markups (and the Clásica-based ones) go with it, below
             pricing.usuario_id = current_user.id
             pricing.fecha_modificacion = datetime.now(UTC)
             recalcular_tras_cambio_de_precio(db, [item_id], MOTIVO_CLASICA, usuario_id=current_user.id)
@@ -1288,17 +1190,13 @@ def setear_precio_cuota(
     # Calcular markup del precio ingresado
     costo_ars, fuente = costo_ars_y_fuente(db, producto.item_id, tipo_cambio)
     grupo_id = obtener_grupo_subcategoria(db, producto.subcategoria_id)
-    comision_base = obtener_comision_base(db, pricelist_id, grupo_id)
-
-    if not comision_base:
-        raise HTTPException(400, "No hay comisión configurada")
-
     costo_envio = resolver_costo_envio(db, producto)
 
-    comisiones = calcular_comision_ml_total(precio, comision_base, producto.iva, db=db)
-    limpio = calcular_limpio(precio, producto.iva, costo_envio, comisiones["comision_total"], db=db, grupo_id=grupo_id)
-    markup = markup_sobre_costo(limpio, costo_ars)
-    markup_porcentaje = pct(markup)
+    # The markup the response shows (the shared formula); the stored markups are written by the shared recompute below
+    calculo = limpio_y_markup(db, producto, precio, pricelist_id, grupo_id, costo_ars, costo_envio)
+    if calculo is None:
+        raise HTTPException(400, "No hay comisión configurada")
+    limpio, markup_porcentaje = calculo
 
     # Guardar en la base de datos
     pricing = db.query(ProductoPricing).filter(ProductoPricing.item_id == item_id).first()
@@ -1308,14 +1206,6 @@ def setear_precio_cuota(
         setattr(pricing, campo_precio, precio)
         pricing.usuario_id = current_user.id
         pricing.fecha_modificacion = datetime.now(UTC)
-
-        # Calcular y actualizar markup_rebate y markup_oferta
-        pricing.markup_rebate = calcular_markup_rebate(
-            db, producto, pricing, tipo_cambio, costo_envio=costo_envio, costo_ars=costo_ars
-        )
-        pricing.markup_oferta = calcular_markup_oferta(
-            db, producto, tipo_cambio, costo_envio=costo_envio, costo_ars=costo_ars
-        )
     else:
         # Crear nuevo registro
         pricing = ProductoPricing(
@@ -1324,14 +1214,6 @@ def setear_precio_cuota(
         setattr(pricing, campo_precio, precio)
         db.add(pricing)
         db.flush()
-
-        # Calcular y actualizar markup_rebate y markup_oferta
-        pricing.markup_rebate = calcular_markup_rebate(
-            db, producto, pricing, tipo_cambio, costo_envio=costo_envio, costo_ars=costo_ars
-        )
-        pricing.markup_oferta = calcular_markup_oferta(
-            db, producto, tipo_cambio, costo_envio=costo_envio, costo_ars=costo_ars
-        )
 
     # Tag origen='manual' for the single column this endpoint just wrote
     upsert_origen_manual(db, item_id, [campo_precio])
@@ -1405,9 +1287,6 @@ def aplicar_markup_masivo(
     from app.services.permisos_service import verificar_permiso
     from app.services.pricing_calculator import (
         obtener_grupo_subcategoria,
-        obtener_comision_base,
-        calcular_comision_ml_total,
-        calcular_limpio,
     )
 
     if not verificar_permiso(db, current_user, "productos.aplicar_markup_masivo"):
@@ -1478,25 +1357,17 @@ def aplicar_markup_masivo(
 
             precio_nuevo = float(calculo["precio"])
 
-            # Calcular markup real a partir del precio resultante
+            # Markup real of the price actually stored (rounded), by the shared formula
             grupo_id = obtener_grupo_subcategoria(db, producto.subcategoria_id)
-            comision_base = obtener_comision_base(db, request.pricelist_id, grupo_id)
+            calculo = limpio_y_markup(
+                db, producto, round(precio_nuevo), request.pricelist_id, grupo_id, costo_ars, costo_envio
+            )
 
-            if not comision_base:
+            if calculo is None:
                 res["error"] = f"Sin comisión configurada para lista {request.pricelist_id}"
                 resultados.append(res)
                 continue
-
-            comisiones = calcular_comision_ml_total(precio_nuevo, comision_base, producto.iva, db=db)
-            limpio = calcular_limpio(
-                precio_nuevo,
-                producto.iva,
-                costo_envio,
-                comisiones["comision_total"],
-                db=db,
-                grupo_id=grupo_id,
-            )
-            markup_real = markup_sobre_costo(limpio, costo_ars)
+            markup_real = calculo[1]
 
             # Persistir / crear registro de pricing
             if not pricing_obj:
@@ -1516,8 +1387,6 @@ def aplicar_markup_masivo(
             )
 
             pricing_obj.precio_lista_ml = round(precio_nuevo)
-            # Igual que set-rapido: markup_calculado se guarda en % (ej: 4.96), no decimal
-            pricing_obj.markup_calculado = pct(markup_real)
             pricing_obj.usuario_id = current_user.id
             pricing_obj.fecha_modificacion = datetime.now(UTC)
 
@@ -1560,20 +1429,13 @@ def aplicar_markup_masivo(
                             exc_cuota,
                         )
 
-            # Recalcular markups derivados
-            pricing_obj.markup_rebate = calcular_markup_rebate(
-                db, producto, pricing_obj, tipo_cambio, costo_envio=costo_envio, costo_ars=costo_ars
-            )
-            pricing_obj.markup_oferta = calcular_markup_oferta(
-                db, producto, tipo_cambio, costo_envio=costo_envio, costo_ars=costo_ars
-            )
-            # A new Clásica price moves the Web Transferencia price with it (web-transf-congruente L1)
-            recalcular_precios_web(db, [item_id], MOTIVO_CLASICA, usuario_id=current_user.id)
+            # Every stored % and the Web Transferencia price follow the new prices (web-transf-congruente L1)
+            recalcular_tras_cambio_de_precio(db, [item_id], MOTIVO_CLASICA, usuario_id=current_user.id)
 
             db.commit()
 
             res["precio_nuevo"] = precio_nuevo
-            res["markup_real"] = pct(markup_real)
+            res["markup_real"] = markup_real
             res["ok"] = True
 
         except Exception as exc:
