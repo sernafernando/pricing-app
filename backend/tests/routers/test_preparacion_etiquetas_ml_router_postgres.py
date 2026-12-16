@@ -859,7 +859,9 @@ def test_sin_fecha_es_el_dia_habil_de_argentina_no_el_del_reloj_del_servidor(hac
 
 # Only what ML expects dispatched today (or late) is listed: the dispatch day is the Argentine day of ML's dispatch
 # cutoff, `estimated_delivery_time.pay_before` (09:00 the day of the colecta; the same day as `/shipments/{id}/sla`).
-HOY_AR = datetime.now(ZoneInfo(BUSINESS_TIMEZONE)).date()
+def _hoy_ar() -> date:
+    """Read per test, not at import: a suite running across midnight in Argentina must not see two different days."""
+    return datetime.now(ZoneInfo(BUSINESS_TIMEZONE)).date()
 
 
 def _cutoff(dia: date, hora: str = "09:00") -> str:
@@ -868,6 +870,7 @@ def _cutoff(dia: date, hora: str = "09:00") -> str:
 
 @pytest.fixture()
 def con_despacho(pgdb, config):
+    HOY_AR = _hoy_ar()
     _producto(pgdb, 1, "CHICO1", 400, 1500)
     _envio(pgdb, 201, "cross_docking", [("CHICO1", 1)], despacho=_cutoff(HOY_AR))
     _envio(pgdb, 202, "cross_docking", [("CHICO1", 1)], despacho=_cutoff(HOY_AR + timedelta(days=1)))
@@ -885,6 +888,7 @@ def con_despacho(pgdb, config):
 
 
 def test_solo_lista_lo_que_ml_espera_despachado_hoy_o_atrasado(hacer_cliente, con_despacho):
+    HOY_AR = _hoy_ar()
     c = hacer_cliente()
     envios = _por_id(c.get(URL))
     # Today and late are listed; tomorrow and later are not (202, 203, 206).
@@ -904,6 +908,7 @@ def test_reimprimir_tampoco_ofrece_las_de_otro_dia(hacer_cliente, con_despacho):
 
 
 def test_el_dia_de_despacho_es_el_de_argentina_no_el_de_utc(hacer_cliente, pgdb, config):
+    HOY_AR = _hoy_ar()
     _producto(pgdb, 1, "CHICO1", 400, 1500)
     # 23:30 today in Argentina is already tomorrow in UTC: it is still today's dispatch.
     manana_utc = HOY_AR + timedelta(days=1)

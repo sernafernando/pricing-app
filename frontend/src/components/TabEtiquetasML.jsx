@@ -117,12 +117,16 @@ const fechaOriginal = (valor) => {
   return m ? `${m[3]}/${m[2]}/${m[1]}` : null;
 };
 
+// Today in Argentina (YYYY-MM-DD), the business day the server lists the dispatches by, whatever the PC's zone.
+const hoyArgentina = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Argentina/Buenos_Aires' });
+const atrasado = (valor) => valor < hoyArgentina();
+
 // The day ML expects the shipment dispatched (only today's and late ones are listed): "Despacho 16/12", late ones
 // marked; none = "Sin fecha de despacho", which no batch takes on its own.
 const despachoLabel = (valor) => {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(valor ?? '');
   if (!m) return null;
-  return valor < diaLocal() ? `Despacho ${m[3]}/${m[2]} · atrasado` : `Despacho ${m[3]}/${m[2]}`;
+  return atrasado(valor) ? `Despacho ${m[3]}/${m[2]} · atrasado` : `Despacho ${m[3]}/${m[2]}`;
 };
 
 const resumenYaImpresas = (n) =>
@@ -467,7 +471,7 @@ export default function TabEtiquetasML() {
                   {e.impreso && <span className={styles.impreso}>Impreso</span>}
                   {despachoLabel(e.fecha_despacho) ? (
                     <span
-                      className={e.fecha_despacho < diaLocal() ? styles.despachoAtrasado : styles.despacho}
+                      className={atrasado(e.fecha_despacho) ? styles.despachoAtrasado : styles.despacho}
                     >
                       {despachoLabel(e.fecha_despacho)}
                     </span>
