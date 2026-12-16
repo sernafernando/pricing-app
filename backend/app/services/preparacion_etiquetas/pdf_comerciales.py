@@ -1,0 +1,287 @@
+"""The ML PDF of the Flex comercial labels of each print batch (handoffs/etiquetas-flex-comercial-pdf-tarea.md).
+
+- `encolar`: called right after a print batch (an Etiquetas ML print or a ZIP uploaded to Envíos Flex) with the
+  shipments it printed. Keeps the Flex ones with a business address (`comerciales`) and queues ONE `EtiquetaPdf` for
+  them; when they are all inside a PDF already stored or queued (a reprint, or a ZIP of labels printed from Etiquetas
+  ML), the new row only points at it (`reusa`). It never fetches anything: the print does not wait for ML.
+- `procesar`: the worker's pass. Claims each due row (a lease, so a crashed pass retries later), fetches its labels
+  from ML 50 per call (one by one when ML refuses a call), merges them into one file and stores it. A failure retries
+  with exponential backoff; after `MAX_INTENTOS` the row is `fallo`, or `listo` with the labels ML did render and the
+  rest in `faltantes`.
+
+Storage follows the app's attachments (`tacticals_adjuntos`): a folder setting, the path relative to it in the row,
+`ruta_de` refusing a path outside the folder. No attachment of the app has a retention sweep, and neither has this.
+"""
+
+from __future__ import annotations
+
+import io
+import logging
+import os
+import uuid
+from contextlib import AbstractContextManager
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Callable, Iterable, Optional
+
+from pypdf import PdfReader, PdfWriter
+from sqlalchemy import cast
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import Session
+
+from app.core.config import settings
+from app.models.etiqueta_pdf import FALLO, LISTO, PENDIENTE, REUSA, EtiquetaPdf
+from app.models.ml_orders_ops import MlShipmentOps
+from app.services.preparacion_etiquetas.envios import COMERCIAL, domicilio_de
+
+logger = logging.getLogger(__name__)
+
+FLEX_ML = "self_service"
+# ML /shipment_labels takes up to 50 shipment ids per call.
+LOTE_ML = 50
+MAX_INTENTOS = 5
+ESPERA_BASE_SEGUNDOS = 60
+ESPERA_MAXIMA_SEGUNDOS = 3600
+# A claimed row is due again after this long: a pass that died mid-fetch is retried.
+LEASE = timedelta(minutes=10)
+# Rows one worker pass handles at most.
+POR_PASADA = 20
+
+# fetch(shipment_ids) -> {"ok": True, "pdf": bytes} | {"ok": False, "error": str, "code": str}
+Fetch = Callable[[list[str]], dict]
+Sesiones = Callable[[], AbstractContextManager[Session]]
+
+
+class PdfInvalido(ValueError):
+    """A stored path that would leave the folder."""
+
+
+def comerciales(db: Session, shipment_ids: Iterable[str]) -> list[str]:
+    """The Flex (self_service) shipments among `shipment_ids` with a business address, in their order."""
+    ids = list(dict.fromkeys(str(s) for s in shipment_ids if str(s).isdigit()))
+    if not ids:
+        return []
+    filas = db.query(MlShipmentOps).filter(MlShipmentOps.shipment_id.in_([int(s) for s in ids])).all()
+    comercial = {str(e.shipment_id) for e in filas if e.logistic_type == FLEX_ML and domicilio_de(e) == COMERCIAL}
+    return [s for s in ids if s in comercial]
+
+
+def _que_los_contiene(db: Session, ids: list[str]) -> Optional[EtiquetaPdf]:
+    """The newest PDF stored or on its way that holds every one of `ids`."""
+    return (
+        db.query(EtiquetaPdf)
+        .filter(
+            EtiquetaPdf.estado.in_((PENDIENTE, LISTO)),
+            EtiquetaPdf.shipment_ids.op("@>")(cast(ids, JSONB)),
+        )
+        .order_by(EtiquetaPdf.created_at.desc())
+        .first()
+    )
+
+
+def nuevo(db: Session, shipment_ids: list[str], **campos) -> EtiquetaPdf:
+    """A PDF to fetch for these (already comercial) shipments, due now."""
+    pdf = EtiquetaPdf(id=uuid.uuid4(), shipment_ids=list(shipment_ids), estado=PENDIENTE, intentos=0, **campos)
+    db.add(pdf)
+    db.flush()
+    return pdf
+
+
+def encolar(
+    db: Session,
+    shipment_ids: Iterable[str],
+    *,
+    usuario_id: Optional[int],
+    impresion_id: Optional[uuid.UUID] = None,
+    upload_batch_id: Optional[uuid.UUID] = None,
+    nombre_archivo: Optional[str] = None,
+) -> Optional[EtiquetaPdf]:
+    """Queue the PDF of a print batch's comercial shipments; None when it printed none. Never raises: inside a
+    savepoint, a failure is logged and the print goes on without its PDF. Does not commit."""
+    try:
+        with db.begin_nested():
+            ids = comerciales(db, shipment_ids)
+            if not ids:
+                return None
+            campos = dict(
+                usuario_id=usuario_id,
+                impresion_id=impresion_id,
+                upload_batch_id=upload_batch_id,
+                nombre_archivo=nombre_archivo,
+            )
+            existente = _que_los_contiene(db, ids)
+            if existente is not None:
+                pdf = EtiquetaPdf(id=uuid.uuid4(), shipment_ids=ids, estado=REUSA, reusa_id=existente.id, **campos)
+                db.add(pdf)
+                db.flush()
+                return pdf
+            return nuevo(db, ids, **campos)
+    except Exception:
+        logger.exception("Etiquetas PDF: no se pudo encolar el PDF de %s", impresion_id or upload_batch_id)
+        return None
+
+
+def _raiz() -> Path:
+    return Path(settings.ETIQUETAS_PDF_DIR).resolve()
+
+
+def ruta_de(pdf: EtiquetaPdf) -> Path:
+    """The stored file's absolute path; `PdfInvalido` when the stored path would leave the folder."""
+    raiz = _raiz()
+    ruta = (raiz / (pdf.path_archivo or "")).resolve()
+    if not pdf.path_archivo or not ruta.is_relative_to(raiz):
+        raise PdfInvalido(f"El PDF {pdf.id} tiene una ruta inválida")
+    return ruta
+
+
+def efectivo(db: Session, pdf: EtiquetaPdf) -> EtiquetaPdf:
+    """The PDF to show and download: the one a `reusa` row points at, else itself."""
+    if pdf.estado == REUSA and pdf.reusa_id is not None:
+        return db.get(EtiquetaPdf, pdf.reusa_id) or pdf
+    return pdf
+
+
+def espera(intentos: int) -> timedelta:
+    return timedelta(seconds=min(ESPERA_BASE_SEGUNDOS * 2 ** max(intentos - 1, 0), ESPERA_MAXIMA_SEGUNDOS))
+
+
+@dataclass
+class Descarga:
+    partes: list[bytes]
+    faltantes: list[str]
+    error: Optional[str]
+
+
+def descargar(ids: list[str], fetch: Fetch) -> Descarga:
+    """The label PDFs of `ids`, `LOTE_ML` per ML call; a refused call is retried one shipment at a time (ML fails the
+    whole call when any one of them cannot be printed)."""
+    partes: list[bytes] = []
+    faltantes: list[str] = []
+    error: Optional[str] = None
+    for i in range(0, len(ids), LOTE_ML):
+        lote = ids[i : i + LOTE_ML]
+        respuesta = fetch(lote)
+        if respuesta.get("ok"):
+            partes.append(respuesta["pdf"])
+            continue
+        error = respuesta.get("error")
+        if len(lote) == 1:
+            faltantes += lote
+            continue
+        for sid in lote:
+            uno = fetch([sid])
+            if uno.get("ok"):
+                partes.append(uno["pdf"])
+            else:
+                error = uno.get("error")
+                faltantes.append(sid)
+    return Descarga(partes, faltantes, error)
+
+
+def unir(partes: list[bytes]) -> bytes:
+    writer = PdfWriter()
+    for parte in partes:
+        writer.append(PdfReader(io.BytesIO(parte)))
+    salida = io.BytesIO()
+    writer.write(salida)
+    return salida.getvalue()
+
+
+def _guardar(pdf_id: uuid.UUID, contenido: bytes, ahora: datetime) -> str:
+    relativa = f"{ahora:%Y-%m}/{pdf_id}.pdf"
+    ruta = _raiz() / relativa
+    ruta.parent.mkdir(parents=True, exist_ok=True)
+    temporal = ruta.with_suffix(".part")
+    temporal.write_bytes(contenido)
+    os.replace(temporal, ruta)
+    return relativa
+
+
+def _reclamar(sesiones: Sesiones, ahora: datetime) -> Optional[tuple[uuid.UUID, list[str], int, datetime]]:
+    with sesiones() as db:
+        pdf = (
+            db.query(EtiquetaPdf)
+            .filter(EtiquetaPdf.estado == PENDIENTE, EtiquetaPdf.proximo_intento_at <= ahora)
+            .order_by(EtiquetaPdf.proximo_intento_at, EtiquetaPdf.created_at)
+            .with_for_update(skip_locked=True)
+            .first()
+        )
+        if pdf is None:
+            db.rollback()
+            return None
+        pdf.intentos += 1
+        pdf.proximo_intento_at = ahora + LEASE
+        reclamo = (pdf.id, list(pdf.shipment_ids), pdf.intentos, pdf.proximo_intento_at)
+        db.commit()
+        return reclamo
+
+
+def _cerrar(sesiones: Sesiones, reclamo, descarga: Optional[Descarga], error: Optional[str], ahora: datetime) -> None:
+    pdf_id, _, intentos, lease = reclamo
+    ultimo = intentos >= MAX_INTENTOS
+    completo = descarga is not None and descarga.partes and not descarga.faltantes
+    guardar = descarga is not None and descarga.partes and (completo or ultimo)
+    relativa = _guardar(pdf_id, unir(descarga.partes), ahora) if guardar else None
+    with sesiones() as db:
+        pdf = (
+            db.query(EtiquetaPdf)
+            .filter(EtiquetaPdf.id == pdf_id, EtiquetaPdf.proximo_intento_at == lease)
+            .with_for_update()
+            .one_or_none()
+        )
+        if pdf is None:  # the lease ran out and another pass took it
+            db.rollback()
+            return
+        if relativa:
+            pdf.estado, pdf.path_archivo, pdf.faltantes = LISTO, relativa, list(descarga.faltantes)
+            pdf.error = None
+        else:
+            pdf.error = error or (descarga.error if descarga else None) or "ML no devolvió las etiquetas"
+            if ultimo:
+                pdf.estado = FALLO
+            else:
+                pdf.proximo_intento_at = ahora + espera(intentos)
+        db.commit()
+
+
+def procesar(sesiones: Sesiones, fetch: Fetch, ahora: datetime, limite: int = POR_PASADA) -> int:
+    """Fetch and store the due PDFs, at most `limite`; returns how many rows it handled. Holds no session while ML
+    answers."""
+    hechos = 0
+    while hechos < limite:
+        reclamo = _reclamar(sesiones, ahora)
+        if reclamo is None:
+            break
+        descarga: Optional[Descarga] = None
+        error: Optional[str] = None
+        try:
+            descarga = descargar(reclamo[1], fetch)
+        except Exception as exc:  # network, proxy: retried like an ML error
+            logger.warning("Etiquetas PDF %s: falló la descarga: %s", reclamo[0], exc)
+            error = f"{type(exc).__name__}: {exc}"
+        _cerrar(sesiones, reclamo, descarga, error, ahora)
+        hechos += 1
+    return hechos
+
+
+def resumen(db: Session, pdf: EtiquetaPdf) -> dict:
+    """What the historial shows of a batch's PDF: its own shipment count, the state and file of the PDF it downloads
+    (itself, or the one it reuses)."""
+    real = efectivo(db, pdf)
+    return {
+        "id": pdf.id,
+        "estado": real.estado,
+        "cantidad": len(pdf.shipment_ids or []),
+        "faltantes": list(real.faltantes or []),
+        "error": real.error if real.estado != LISTO else None,
+    }
+
+
+def por_impresion(db: Session, impresion_ids: Iterable[uuid.UUID]) -> dict[uuid.UUID, dict]:
+    """The PDF summary of each print that has one."""
+    ids = list(impresion_ids)
+    if not ids:
+        return {}
+    filas = db.query(EtiquetaPdf).filter(EtiquetaPdf.impresion_id.in_(ids)).all()
+    return {pdf.impresion_id: resumen(db, pdf) for pdf in filas}

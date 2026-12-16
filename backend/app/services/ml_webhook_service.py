@@ -351,6 +351,38 @@ async def fetch_shipment_labels_zpl(shipping_ids: list[str]) -> Dict[str, Any]:
         return {"ok": False, "error": str(e), "code": "UNEXPECTED_ERROR"}
 
 
+def fetch_shipment_labels_pdf(shipping_ids: list[str], client: Optional[httpx.Client] = None) -> Dict[str, Any]:
+    """The ML label PDF of several shipments in one call (`response_type=pdf`, up to 50 ids), for the worker that
+    stores the Flex comercial labels (`preparacion_etiquetas/pdf_comerciales.py`). Sync: the worker has no event loop.
+
+    {"ok": True, "pdf": bytes} or {"ok": False, "error", "code"}; ML fails the whole call when any shipment cannot be
+    printed, like the ZPL call. A transport error raises: the worker retries it with backoff."""
+    if not shipping_ids:
+        return {"ok": False, "error": "shipping_id vacío", "code": "EMPTY_ID"}
+    resource = f"/shipment_labels?shipment_ids={','.join(str(s) for s in shipping_ids)}&response_type=pdf"
+    propio = client is None
+    client = client or httpx.Client(timeout=30.0)
+    try:
+        response = client.get(ML_WEBHOOK_RENDER_URL, params={"resource": resource, "format": "json"})
+    finally:
+        if propio:
+            client.close()
+    content_type = response.headers.get("content-type", "")
+    if response.status_code == 200 and response.content.startswith(b"%PDF"):
+        return {"ok": True, "pdf": response.content}
+    if "application/json" in content_type:
+        try:
+            data = response.json()
+        except ValueError:
+            data = {}
+        causes = data.get("causes") or []
+        code = causes[0] if causes and isinstance(causes[0], str) else "ML_ERROR"
+        return {"ok": False, "error": data.get("message") or f"Error de ML (HTTP {response.status_code})", "code": code}
+    if response.status_code >= 500:
+        return {"ok": False, "error": "Error del servidor de ML (reintentá en unos minutos)", "code": "ML_SERVER_ERROR"}
+    return {"ok": False, "error": f"ML no devolvió el PDF (HTTP {response.status_code})", "code": "UNKNOWN_RESPONSE"}
+
+
 def extraer_tipo_geocoding(data: Dict[str, Any]) -> str:
     """
     Extrae el tipo de geocoding usado por ML.
