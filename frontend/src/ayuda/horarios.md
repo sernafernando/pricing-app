@@ -19,7 +19,7 @@ Cada día de trabajo se arma con todas las fichadas del empleado (reloj, celular
 - La **primera** fichada del día es la **entrada** y la **última** es la **salida**. Las del medio se ven en la lista como **intermedia, no computa**: no hay fichada de almuerzo, así que no cuentan.
 - Con una sola fichada en el día, queda como entrada y falta la salida.
 - **Hs Día** es el tiempo entre la primera y la última fichada.
-- **Turno noche:** una fichada entre las 00:00 y las 03:00, si el día anterior tiene entrada, es la salida de ese día. Desde las 03:00 empieza un día nuevo.
+- **Turno noche:** una fichada entre las 00:00 y las 03:00, si el día anterior tiene una entrada abierta (todavía sin salida), es la salida de ese día. Si el día anterior ya tiene salida, o desde las 03:00, empieza un día nuevo.
 
 La fichada manual se carga con la hora real (hora de Argentina), sin sumar horas.
 
@@ -49,4 +49,4 @@ Indica si la entrada del día fue a tiempo, dentro de la tolerancia o tarde.
 Porque no es ni la primera ni la última del día. Queda guardada, pero las horas se cuentan de la primera a la última.
 
 **Salgo después de las 12 de la noche, ¿cómo ficho?**
-Fichá normalmente: hasta las 03:00 la fichada cuenta como salida del día en que entraste.
+Fichá normalmente: hasta las 03:00 la fichada cuenta como salida del día en que entraste, si ese día todavía no tiene salida.

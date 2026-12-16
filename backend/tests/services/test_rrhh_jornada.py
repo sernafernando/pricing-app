@@ -60,6 +60,19 @@ def test_a_punch_from_0300_on_is_a_new_day_entrada():
     assert nuevo.fecha == date(2026, 12, 16) and nuevo.rol(nuevo.fichadas[0]) == "entrada"
 
 
+def test_after_midnight_with_the_previous_day_already_closed_is_a_new_day_entrada():
+    # Only an OPEN entrada (no salida yet) takes the 00:00-03:00 punch; a closed day leaves it to a new day.
+    previo, nuevo = jornadas([F(1, _ts(15, "08:00")), F(2, _ts(15, "17:00")), F(3, _ts(16, "01:30"))])
+    assert previo.fecha == date(2026, 12, 15) and previo.minutos == 9 * 60
+    assert nuevo.fecha == date(2026, 12, 16) and nuevo.rol(nuevo.fichadas[0]) == "entrada" and nuevo.salida is None
+
+
+def test_exactly_0300_after_an_open_entrada_is_a_new_day_entrada():
+    previo, nuevo = jornadas([F(1, _ts(15, "15:00")), F(2, _ts(16, "03:00"))])
+    assert previo.salida is None
+    assert nuevo.fecha == date(2026, 12, 16) and nuevo.rol(nuevo.fichadas[0]) == "entrada"
+
+
 def test_an_early_punch_with_no_previous_day_starts_its_own_day():
     (j,) = jornadas([F(1, _ts(16, "01:00")), F(2, _ts(16, "09:00"))])
     assert j.fecha == date(2026, 12, 16) and j.minutos == 8 * 60

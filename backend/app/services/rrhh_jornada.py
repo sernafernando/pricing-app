@@ -3,8 +3,8 @@
 - First punch = entrada, last punch = salida; the ones in between stay stored and visible but do not count ("no
   tenemos sistema de fichada en horario de almuerzo"). A single punch is an entrada with the salida missing.
   Hours = last - first. The stored `tipo` does not decide the role: the order does, for every source.
-- Night shift: a punch between 00:00 and 03:00 local, when the employee has punches on the previous day, is that
-  day's salida (its last punch). From 03:00 on, a punch starts a new day.
+- Night shift: a punch between 00:00 and 03:00 local, when the previous day has an open entrada (a single punch, no
+  salida yet), is that day's salida. If the previous day already closed, or from 03:00 on, a punch starts a new day.
 
 Days are Buenos Aires days, never UTC ones.
 """
@@ -89,8 +89,9 @@ def jornadas(fichadas: Iterable[Any]) -> list[Jornada]:
     for f in sorted(fichadas, key=lambda x: hora_local(x.timestamp)):
         local = hora_local(f.timestamp)
         fecha = local.date()
-        if dias and local.time() < CORTE_TURNO_NOCHE and dias[-1][0] == fecha - timedelta(days=1):
-            dias[-1][1].append(f)  # night shift: closes the previous day
+        abierto = dias and dias[-1][0] == fecha - timedelta(days=1) and len(dias[-1][1]) == 1
+        if abierto and local.time() < CORTE_TURNO_NOCHE:
+            dias[-1][1].append(f)  # night shift: closes the previous day's open entrada
         elif dias and dias[-1][0] == fecha:
             dias[-1][1].append(f)
         else:
