@@ -174,7 +174,8 @@ def _write_column(db: Session, item_id: int, campo_precio: str, precio: float) -
     """Set-cuota single-column write pattern: setattr the ONE price column, no cuota cascade.
 
     Returns "written" only when the stored value actually changed; a price equal to the stored one (to the cent) is
-    "skipped_unchanged" and nothing is touched. The markups are NOT computed here: `recompute_item` hands every
+    "skipped_unchanged": no price, date or markup is touched (the caller still records the promo as the column's
+    origin). The markups are NOT computed here: `recompute_item` hands every
     written product to the one shared recompute (`recalcular_tras_cambio_de_precio`).
 
     Never manufactures a half-populated `ProductoPricing` row (review fix-pass, WARNING): if no row exists for the item,
@@ -238,6 +239,12 @@ def recompute_item(db: Session, item_id: int, *, now: Optional[datetime] = None)
             continue
 
         estado = _write_column(db, item_id, column_key, best["price"])
+        if estado == SIN_CAMBIO:
+            # Nothing is written, but the promo still owns the column it prices (as when it wrote it): an old
+            # 'manual' origin must not keep a later manual edit from being told apart from the promo.
+            upsert_origen_promo(
+                db, item_id, column_key, promo_id=best["promo_id"], mla=best["mla"], fecha=activation_time
+            )
         if estado != ESCRITO:
             result.columns.append(ColumnOutcome(column_key=column_key, status=estado))
             continue

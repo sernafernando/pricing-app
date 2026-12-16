@@ -799,6 +799,10 @@ def test_promo_at_the_same_price_writes_nothing(mundo, monkeypatch) -> None:
     mundo.commit()
 
     assert [c.status for c in resultado.columns] == ["skipped_unchanged"]
+    from app.models.producto_precio_origen import ProductoPrecioOrigen
+
+    origen = mundo.query(ProductoPrecioOrigen).filter_by(item_id=C, column_key="precio_lista_ml").one()
+    assert (origen.origen, origen.promo_id) == ("promo", "P-1")  # the promo still owns the column it prices
     fila = _fila(mundo, C)
     assert (float(fila.markup_calculado), fila.fecha_modificacion) == (-99.0, antes)
     assert _cambios(mundo, C) == []
@@ -859,3 +863,43 @@ def test_backfill_dry_run_lists_before_after_and_writes_nothing_then_applies_onc
     assert _markup_web(mundo, C) == pytest.approx(_vivo(mundo, C) + 12.0, abs=0.02)
     assert float(_fila(mundo, SIN_COSTO_ID).markup_calculado) == 7.0
     assert mb.backfill(mundo) == []  # idempotent: a second run finds nothing
+
+
+def test_one_product_whose_markups_fail_does_not_sink_the_others(mundo, active_user, permisos, monkeypatch) -> None:
+    """Per-product savepoint in the shared recompute: a bulk run keeps the other products and the failing one's price."""
+    from app.api.endpoints.productos_shared import CalculoPVPMasivoRequest
+
+    _pricing(mundo, C, precio_lista_ml=CLASICA, markup_pvp=-99.0)
+    _pricing(mundo, S, precio_lista_ml=CLASICA, markup_pvp=-99.0)
+    mundo.commit()
+    mundo.autoflush = False
+    real = rms.calcular_markup_rebate
+
+    def rebate(db, producto, *a, **k):
+        if producto.item_id == C:
+            raise ValueError("dato raro")
+        return real(db, producto, *a, **k)
+
+    monkeypatch.setattr(rms, "calcular_markup_rebate", rebate)
+
+    epp.calcular_pvp_masivo(
+        CalculoPVPMasivoRequest(item_ids=[C, S], markup_pvp_clasica=40.0, adicional_cuotas=5.0),
+        db=mundo,
+        current_user=active_user,
+    )
+
+    assert float(_fila(mundo, S).markup_pvp) == pytest.approx(40.0, abs=0.5)
+    assert float(_fila(mundo, C).precio_pvp) > 0  # its price is kept; its markups are not left as the old figures
+    assert _fila(mundo, C).markup_pvp is None
+
+
+def test_quick_pvp_edit_does_not_reprice_the_web(mundo, active_user) -> None:
+    _pricing(mundo, C, precio_lista_ml=CLASICA, precio_pvp=CLASICA, precio_web_transferencia=1000.0)
+    mundo.autoflush = False
+
+    ep.setear_precio_rapido(
+        C, precio=CLASICA * 1.2, recalcular_cuotas=False, lista_tipo="pvp", db=mundo, current_user=active_user
+    )
+
+    assert float(_fila(mundo, C).precio_web_transferencia) == 1000.0
+    assert _cambios(mundo, C) == []

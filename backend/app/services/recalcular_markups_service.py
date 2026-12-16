@@ -165,6 +165,7 @@ SIN_TIPO_CAMBIO = "sin_tipo_cambio"
 SIN_COMISION = "sin_comision"
 SIN_PRECIO = "sin_precio"
 SIN_IVA = "sin_iva"
+ERROR_CALCULO = "error_calculo"
 
 Omitido = Tuple[int, str, str]  # (item_id, markup column or "todos", reason)
 
@@ -173,11 +174,13 @@ def _positivo(valor) -> Optional[float]:
     return float(valor) if valor is not None and float(valor) > 0 else None
 
 
-def recalcular_markups_guardados(db: Session, item_ids: Iterable[int]) -> List[Omitido]:
+def recalcular_markups_guardados(db: Session, item_ids: Iterable[int], *, aislar: bool = True) -> List[Omitido]:
     """Rewrite the stored markups of `item_ids` over their current costo SI (owner L15: a costo SI change moves every
     figure computed from it; D4: from the STORED prices, which are never written). Returns what could not be
     recomputed; each one is also logged as a warning with the product, the markup and the reason, never skipped
-    silently. Only a database error raises."""
+    silently. Each product runs in its own savepoint (`aislar`): one that raises is rolled back alone and reported as
+    "error_calculo". `aislar=False` only for the read-only impact simulation (`costo_si.impacto`), which cannot
+    flush a savepoint; there an error raises."""
     from app.services.costo_si import lote
 
     ids = sorted({int(i) for i in item_ids if i is not None})
@@ -202,16 +205,16 @@ def recalcular_markups_guardados(db: Session, item_ids: Iterable[int]) -> List[O
     envios = resolver_costos_envio_batch(db, [p.item_id for p, _ in filas])
     constantes = obtener_constantes_pricing(db)
 
-    for pricing, producto in filas:
+    def calcular_uno(pricing: ProductoPricing, producto: ProductoERP) -> None:
         item_id = pricing.item_id
         costo = costos.get(item_id)
         if costo is None or not costo.costo_ars:
             sin_tasa = costo is not None and costo.costo is not None and costo.moneda == "USD"
             omitir(item_id, "todos", SIN_TIPO_CAMBIO if sin_tasa else SIN_COSTO)
-            continue
+            return
         if producto.iva is None:
             omitir(item_id, "todos", SIN_IVA)  # every net price divides by the VAT: nothing to recompute with
-            continue
+            return
         costo_ars = float(costo.costo_ars)
         envio = envios.get(item_id)
         envio = float(producto.envio or 0) if envio is None else envio
@@ -250,5 +253,18 @@ def recalcular_markups_guardados(db: Session, item_ids: Iterable[int]) -> List[O
                 omitir(item_id, markup_col, SIN_COMISION)
                 continue
             setattr(pricing, markup_col, calculo[1])
+
+    for pricing, producto in filas:
+        if not aislar:
+            calcular_uno(pricing, producto)
+            continue
+        try:
+            # One savepoint per product: a product whose figures raise (bad data) is rolled back alone and reported;
+            # the others are still recomputed, and the caller's price write is never lost to it.
+            with db.begin_nested():
+                calcular_uno(pricing, producto)
+        except Exception:  # noqa: BLE001 -- isolated, logged with its traceback and reported
+            logger.exception("pricing: item %s markups not recomputed: unexpected error", pricing.item_id)
+            omitidos.append((pricing.item_id, "todos", ERROR_CALCULO))
     db.flush()
     return omitidos

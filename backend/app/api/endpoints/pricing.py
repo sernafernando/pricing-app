@@ -865,9 +865,10 @@ def setear_precio_rapido(
         db.add(pricing)
         db.flush()
 
-    # Every stored % (Clásica or PVP and their cuotas, rebate, oferta, web) and the Web Transferencia price follow the
-    # new prices: live Clásica markup + n, only when the product's switch is on (web-transf-congruente L1).
-    recalcular_tras_cambio_de_precio(db, [item_id], MOTIVO_CLASICA, usuario_id=current_user.id)
+    # Every stored % (Clásica or PVP and their cuotas, rebate, oferta, web) follows the new prices; a Clásica price
+    # also moves the Web Transferencia price (live Clásica markup + n, only when the product's switch is on,
+    # web-transf-congruente L1). A PVP price does not move it.
+    recalcular_tras_cambio_de_precio(db, [item_id], MOTIVO_CLASICA, usuario_id=current_user.id, web=lista_tipo == "web")
 
     # Tag origen='manual' for the classic column just written + any cascaded cuotas
     campo_clasica = "precio_pvp" if lista_tipo == "pvp" else "precio_lista_ml"
