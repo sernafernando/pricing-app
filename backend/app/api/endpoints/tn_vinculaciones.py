@@ -40,7 +40,7 @@ from app.schemas.tn_vinculaciones import (
 )
 from app.services.tienda_nube_product_client import TiendaNubeProductClient, TnProductLookupError, TnRateLimited
 from app.services.tn_vinculaciones import consultas, correcciones, empuje, gbp, piloto
-from app.services.tn_vinculaciones.importar import importar_desde_gbp
+from app.services.tn_vinculaciones.importar import ImportEnCurso, importar_desde_gbp
 
 logger = logging.getLogger(__name__)
 
@@ -49,6 +49,7 @@ CORREGIR = "tn.vinculaciones.corregir"
 PUBLICAR = "admin.gestionar_tn_publicacion"
 MAX_PAGE_SIZE = 200
 ERROR_GBP = "No se pudo leer GBP. Probá de nuevo en un rato."
+ERROR_IMPORT_EN_CURSO = "Ya se están releyendo los vínculos de GBP. Probá de nuevo en un rato."
 ERROR_TN = "No se pudo leer Tienda Nube. Probá de nuevo en un rato."
 ESPERAR_TN = "Tienda Nube pidió esperar. Probá de nuevo en un rato."
 ENVIO_APAGADO = "El envío a Tienda Nube está apagado."
@@ -121,6 +122,10 @@ async def releer_gbp(user: Usuario = Depends(require_permiso(CORREGIR)), db: Ses
     try:
         relaciones = await gbp.leer_relaciones_gbp()
         resumen_import = importar_desde_gbp(db, relaciones)
+    except ImportEnCurso as error:
+        # The hourly import (or another "Releer GBP") is writing the same links: this one wrote nothing.
+        db.rollback()
+        raise HTTPException(status_code=409, detail=ERROR_IMPORT_EN_CURSO) from error
     except (gbp.ErrorLecturaGbp, ValueError) as error:
         logger.warning("tn-vinculaciones: releer GBP by user %s failed: %s", user.id, type(error).__name__)
         raise HTTPException(status_code=502, detail=ERROR_GBP) from error

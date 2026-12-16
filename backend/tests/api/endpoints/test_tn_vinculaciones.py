@@ -13,6 +13,7 @@ from decimal import Decimal
 import pytest
 
 from app.core.config import settings
+from app.api.endpoints import tn_vinculaciones as tn_vinculaciones_endpoint
 from app.models.auditoria import Auditoria, TipoAccion
 from app.models.markup_tienda import TiendaConfig
 from app.models.producto import ProductoERP, ProductoPricing
@@ -23,7 +24,7 @@ from app.services.tienda_nube_product_client import TiendaNubeProductClient, TnP
 from app.services.tn_vinculaciones import gbp as gbp_modulo
 from app.services.tn_vinculaciones.baseline import precio_tn_nuestro
 from app.services.tn_vinculaciones.gbp import ErrorLecturaGbp, RelacionGbp
-from app.services.tn_vinculaciones.importar import importar_desde_gbp
+from app.services.tn_vinculaciones.importar import ImportEnCurso, importar_desde_gbp
 
 URL = "/api/tn-vinculaciones"
 VER = "tn.vinculaciones.ver"
@@ -460,6 +461,24 @@ class TestReleerGbp:
         assert r.status_code == 502
         assert "No se pudo leer GBP. Probá de nuevo en un rato." in r.text
         assert "secreto" not in r.text and "scriptTiendaNubeItems" not in r.text
+        assert _fila(db, 11).gbp_leido_el is None
+
+    def test_an_import_already_running_is_a_409_and_writes_nothing(
+        self, client, db, auth_headers, catalogo, puede_corregir, monkeypatch
+    ) -> None:
+        async def falso(item_id=None):
+            return _relaciones()
+
+        def en_curso(*_args, **_kwargs):
+            raise ImportEnCurso("Ya hay una importación de vínculos de Tienda Nube en curso")
+
+        monkeypatch.setattr(gbp_modulo, "leer_relaciones_gbp", falso)
+        monkeypatch.setattr(tn_vinculaciones_endpoint, "importar_desde_gbp", en_curso)
+
+        r = client.post(f"{URL}/releer-gbp", headers=auth_headers, json={})
+
+        assert r.status_code == 409
+        assert "Ya se están releyendo los vínculos de GBP. Probá de nuevo en un rato." in r.text
         assert _fila(db, 11).gbp_leido_el is None
 
 

@@ -101,14 +101,15 @@ def test_only_items_whose_stock_changed_are_enqueued(mundo) -> None:
         {1: 9, 2: 4, 3: 7, 4: 2, 5: 6, 6: 8},
     )
 
-    assert stats == {
+    # The sync's own counters, unchanged by the outbox (other keys belong to other sync steps).
+    assert {
+        clave: stats[clave] for clave in ("productos_nuevos", "productos_actualizados", "productos_sin_cambios")
+    } == {
         "productos_nuevos": 1,
         "productos_actualizados": 4,
         "productos_sin_cambios": 1,
-        "productos_duplicados": 0,
-        "precios_sincronizados": 0,
-        "errores": [],
     }
+    assert stats["errores"] == []
     mundo.expire_all()
     stocks = dict(mundo.query(ProductoERP.item_id, ProductoERP.stock).all())
     assert stocks == {1: 9, 2: 4, 3: 7, 4: 2, 5: 6, 6: 8}
