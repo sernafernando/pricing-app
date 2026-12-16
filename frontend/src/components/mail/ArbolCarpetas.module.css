@@ -1,0 +1,35 @@
+/* The folder tree: the same rows as the inbox's fixed views, indented by depth (--nivel). */
+.arbol {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.buzon {
+  margin: var(--spacing-sm) 10px 2px;
+  overflow: hidden;
+  color: var(--text-secondary);
+  font-size: var(--font-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.carpeta {
+  composes: carpeta from '../../pages/MailBandeja.module.css';
+  padding-left: calc(10px + var(--nivel, 0) * 12px);
+}
+
+.activa {
+  composes: carpetaActiva from '../../pages/MailBandeja.module.css';
+}
+
+.nombre {
+  composes: carpetaNombre from '../../pages/MailBandeja.module.css';
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.contador {
+  composes: contador from '../../pages/MailBandeja.module.css';
+}
