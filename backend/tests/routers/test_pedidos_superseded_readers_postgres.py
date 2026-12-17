@@ -28,6 +28,13 @@ from tests.routers._pg_app import engine  # noqa: F401 - the fixture, by name
 
 pytestmark = pytest.mark.postgres
 
+
+@pytest.fixture(autouse=True)
+def _permiso_pendientes(rol_admin, grant_permiso):
+    """The /pedidos-simple and /pedidos-local routes ask for the Export tab's permission (same class as #2742)."""
+    grant_permiso(rol_admin, "pedidos.ver_pendientes")
+
+
 COMP, BRA = 1, 7
 RESAVED, CLEAN, STALE, EDITING, NO_TOTAL, ZERO_TOTAL, OLD_EDIT = 880001, 880002, 880003, 880004, 880005, 880006, 880007
 CUST = 77001
