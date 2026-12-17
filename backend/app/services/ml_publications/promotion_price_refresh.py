@@ -28,6 +28,8 @@ logger = logging.getLogger(__name__)
 TRIGGER_KINDS = frozenset({"change", "restored"})
 PRICE_RESOURCES = ("prices", "sale_price")
 # ML takes a moment to carry a promo change into the item's prices; reading them right away could store the old one.
+# One refresh per change: if ML is slower than this, the next promotions or price notification re-reads them, and the
+# panel's header does not depend on it (it shows the started promo itself).
 SETTLE = timedelta(seconds=60)
 
 

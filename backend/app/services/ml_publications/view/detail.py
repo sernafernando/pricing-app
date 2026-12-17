@@ -258,7 +258,8 @@ def _last_event_columns(item_id: str) -> list[Any]:
 
 
 def _started_promotions() -> Any:
-    """The item's seller promotions when one is started (the rows the markup's price reads), in the same statement."""
+    """The item's seller promotions when one is started (the rows the markup's price reads), in the same statement.
+    One row at most: `ml_item_seller_promotions.item_id` is its primary key."""
     promotions = MlItemSellerPromotions
     return (
         select(promotions.raw)
@@ -526,6 +527,8 @@ def get_detail(db: Session, item_id: str, *, events: bool, markup: Optional[Mark
         row, variations_count=row.variations_count, store_label=row.store_label, last_event=last_event, events=events
     )
     # The header's price is the one the markup prices (`markup._pick_price`): the started promo ML applies first.
+    # Only the panel's header: the list's Precio column stays ML's stored sale price (it sorts and filters on it in
+    # SQL); a promo change re-reads that row (`promotion_price_refresh`), so the two only differ for that short while.
     out_row["price"] = listing.with_active_promo(out_row["price"], promo_activa(row.started_promotions))
     links = list(db.connection().execute(_links_select(item_id, margin)).all())
     item_level = next((r for r in links if r.variation_id == LINK_ITEM_LEVEL), None)

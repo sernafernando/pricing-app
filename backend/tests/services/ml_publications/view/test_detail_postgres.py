@@ -755,6 +755,9 @@ class TestHeaderPriceFollowsTheActivePromo:
         assert price["regular_amount"] == 74909 and price["campaign"] == "C-MLA1981870"
         assert price["promotion_type"] == "SELLER_CAMPAIGN"
         assert body["markup_breakdown"]["price"] == 57000 and body["markup_breakdown"]["price_source"] == "promo"
+        # Only the price moves to the promo: the list fields stay the publication's, as in its list row.
+        listed = client.get(BASE, headers=analyst, params={"q": "MLA40"}).json()["items"][0]["price"]
+        assert (price["pricelist_id"], price["lista_nombre"]) == (listed["pricelist_id"], listed["lista_nombre"])
 
     def test_without_margin_the_header_shows_the_started_promo_too(self, client, rows, pg, reader, pricing) -> None:
         seed_rows(pg, lambda conn: campaign_item(conn, promotions=[PROMO_DICIEMBRE]))
