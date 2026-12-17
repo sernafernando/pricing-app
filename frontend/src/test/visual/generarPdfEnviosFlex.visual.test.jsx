@@ -14,7 +14,14 @@ vi.mock('../../services/api', () => ({
   default: {
     get: vi.fn(),
     post: vi.fn(async () => ({
-      data: { generados: 37, ya_tenian: 12, fallidos: 1, pdf_id: 'p1', error: 'No se puede imprimir' },
+      data: {
+        generados: 37,
+        ya_tenian: 12,
+        fallidos: 1,
+        pdf_id: 'p1',
+        error: 'No se puede imprimir',
+        anteriores: [{ id: 'p0', created_at: '2026-12-17T11:42:00-03:00', cantidad: 12 }],
+      },
     })),
     interceptors: { request: { use: vi.fn() }, response: { use: vi.fn() } },
   },

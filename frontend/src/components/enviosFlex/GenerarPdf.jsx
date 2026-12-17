@@ -15,6 +15,15 @@ const DOMICILIOS = [
   { valor: 'sin_dato', label: 'Sin dato' },
 ];
 
+const formatoHora = new Intl.DateTimeFormat('es-AR', {
+  day: '2-digit',
+  month: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+  timeZone: 'America/Argentina/Buenos_Aires',
+});
+
 const mensajeDe = (err, porDefecto) => {
   const data = err?.response?.data;
   return data?.error?.message || (typeof data?.detail === 'string' ? data.detail : null) || porDefecto;
@@ -71,10 +80,10 @@ export default function GenerarPdf({ logisticas, fechaDesde, fechaHasta }) {
     }
   };
 
-  const bajar = async () => {
+  const bajar = async (pdfId) => {
     setError(null);
     try {
-      await descargar(resultado.pdf_id);
+      await descargar(pdfId);
     } catch (err) {
       setError(mensajeDe(err, 'No se pudo descargar el PDF'));
     }
@@ -157,12 +166,32 @@ export default function GenerarPdf({ logisticas, fechaDesde, fechaHasta }) {
               </dl>
               {resultado.error && <p className={styles.detalle}>Mercado Libre: {resultado.error}</p>}
               {resultado.pdf_id ? (
-                <button type="button" className="btn-tesla outline-subtle-primary sm" onClick={bajar}>
+                <button
+                  type="button"
+                  className="btn-tesla outline-subtle-primary sm"
+                  onClick={() => bajar(resultado.pdf_id)}
+                >
                   <Download size={16} aria-hidden="true" />
                   Descargar PDF
                 </button>
               ) : (
                 <p className={styles.detalle}>No hay etiquetas nuevas para poner en un PDF.</p>
+              )}
+              {resultado.anteriores?.length > 0 && (
+                <div className={styles.anteriores}>
+                  <p className={styles.detalle}>Las que ya tenían PDF están en:</p>
+                  {resultado.anteriores.map((a) => (
+                    <button
+                      key={a.id}
+                      type="button"
+                      className="btn-tesla outline-subtle-primary sm"
+                      onClick={() => bajar(a.id)}
+                    >
+                      <Download size={16} aria-hidden="true" />
+                      PDF del {formatoHora.format(new Date(a.created_at))} ({a.cantidad})
+                    </button>
+                  ))}
+                </div>
               )}
             </div>
           )}

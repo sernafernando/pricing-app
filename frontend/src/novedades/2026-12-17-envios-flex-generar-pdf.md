@@ -10,4 +10,4 @@
 2. Hacé clic en **Generar PDF**.
 3. Elegí la **Mensajería** (por ejemplo la que las reparte) y el **Domicilio**: **Comercial** viene marcado.
 4. Hacé clic en **Generar**. Abajo dice cuántas etiquetas quedaron **Generadas**, cuántas **Ya tenían PDF** (no se piden de nuevo) y cuántas **Fallaron** (ML no las devolvió; la próxima vez se vuelven a pedir).
-5. **Descargar PDF** baja el archivo.
+5. **Descargar PDF** baja el archivo. Las que ya tenían PDF muestran abajo el botón **PDF del** (fecha y hora) para bajar ese PDF de nuevo.

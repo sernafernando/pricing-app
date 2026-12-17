@@ -8,7 +8,7 @@ Both under `envios_flex.ver`, the permission of the Envíos Flex screen.
 
 import uuid
 from datetime import date, datetime, timezone
-from typing import Literal, Optional
+from typing import List, Literal, Optional
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -47,6 +47,13 @@ class GenerarPdfRequest(BaseModel):
         return self
 
 
+class PdfAnterior(BaseModel):
+    id: uuid.UUID
+    created_at: datetime
+    # How many of the skipped labels it holds.
+    cantidad: int
+
+
 class GenerarPdfResponse(BaseModel):
     # Labels in the new PDF; already inside a stored PDF (not asked again); ML did not return.
     generados: int
@@ -55,6 +62,8 @@ class GenerarPdfResponse(BaseModel):
     # None when no PDF was stored (nothing to ask, or ML returned nothing).
     pdf_id: Optional[uuid.UUID] = None
     error: Optional[str] = None
+    # The stored PDFs holding the skipped labels, newest first: they can still be downloaded.
+    anteriores: List[PdfAnterior] = []
 
 
 @router.post("/etiquetas-envio/pdf", response_model=GenerarPdfResponse)

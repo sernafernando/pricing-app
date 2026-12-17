@@ -4,6 +4,7 @@ mensajería and the address type, and gets ONE ML PDF with the Flex labels of th
 Nothing is generated at print or at ZIP upload anymore."""
 
 import io
+import uuid
 from datetime import date, datetime, timedelta, timezone
 from unittest.mock import patch
 
@@ -124,11 +125,28 @@ def test_el_domicilio_elegido_decide(hacer_cliente, envios):
 
 def test_las_que_ya_estan_en_un_pdf_se_saltean(hacer_cliente, envios):
     c = hacer_cliente(VER)
-    _generar(c, _MLPdf())
+    primero = _generar(c, _MLPdf()).json()["pdf_id"]
     ml = _MLPdf()
     datos = _generar(c, ml).json()
     assert (datos["generados"], datos["ya_tenian"], datos["fallidos"], datos["pdf_id"]) == (0, 2, 0, None)
     assert ml.llamadas == []
+    # The earlier PDF is offered again: closing the menu without downloading never loses it.
+    assert [(a["id"], a["cantidad"]) for a in datos["anteriores"]] == [(primero, 2)]
+    assert _paginas(c, primero) == 2
+
+
+def test_los_pdf_automaticos_viejos_no_cuentan(hacer_cliente, envios, pdfdb):
+    # A row of the removed per-print / per-ZIP PDF holding 401: history, it does not make 401 "already in a PDF".
+    pdfdb.add(
+        EtiquetaPdf(
+            upload_batch_id=uuid.uuid4(), shipment_ids=["401"], estado="listo", path_archivo="x.pdf", faltantes=[]
+        )
+    )
+    pdfdb.commit()
+    ml = _MLPdf()
+    datos = _generar(hacer_cliente(VER), ml).json()
+    assert (datos["generados"], datos["ya_tenian"], datos["anteriores"]) == (2, 0, [])
+    assert ml.llamadas == [["401", "402"]]
 
 
 def test_la_que_ml_rechaza_cuenta_como_fallida(hacer_cliente, envios):

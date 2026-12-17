@@ -1,15 +1,12 @@
-"""The stored ML PDF of the Flex comercial labels of one print batch (handoffs/etiquetas-flex-comercial-pdf-tarea.md).
+"""A stored ML PDF of Flex labels.
 
-One row per print batch that printed Flex shipments with a business address: an Etiquetas ML print
-(`impresion_id`) or a ZIP uploaded to Envíos Flex (`upload_batch_id`). `shipment_ids` are its comercial shipments
-only. The worker fetches their label PDF from ML (`response_type=pdf`, 50 per call), merges it into one file under
-`ETIQUETAS_PDF_DIR` and sets `estado`:
+Today every row comes from Envíos Flex → "Generar PDF" (`services/preparacion_etiquetas/pdf_comerciales.generar`): the
+labels of one mensajería and one address type, `listo` with its file (`path_archivo`, relative to
+`ETIQUETAS_PDF_DIR`) and `faltantes`, the labels ML did not return; `impresion_id` and `upload_batch_id` are NULL.
 
-- `pendiente`: waiting for the worker, or retrying after a failure (`intentos`, `proximo_intento_at`, `error`);
-- `listo`: the file is stored (`path_archivo`); `faltantes` are the shipments ML no longer rendered;
-- `fallo`: every attempt failed, `error` says why;
-- `reusa`: every comercial shipment of this batch is already in the PDF `reusa_id` (a reprint, or a ZIP of labels
-  printed from Etiquetas ML): nothing is fetched again, the download is that PDF.
+Rows with an `impresion_id` or an `upload_batch_id` are the automatic per-print / per-ZIP PDF of #2741 (removed 17/12,
+code on the branch `archive/etiquetas-pdf-zip`): history only. Their `pendiente` / `fallo` / `reusa` states and retry
+columns are not processed anymore; nothing reads those rows.
 """
 
 import uuid

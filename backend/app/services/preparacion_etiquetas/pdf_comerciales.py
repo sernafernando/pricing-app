@@ -16,7 +16,7 @@ import io
 import logging
 import os
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime
 from pathlib import Path
 from typing import Callable, Optional
@@ -52,6 +52,8 @@ class Resultado:
     fallidos: int
     pdf_id: Optional[uuid.UUID] = None
     error: Optional[str] = None
+    # The stored PDFs holding the skipped labels, so they can still be downloaded.
+    anteriores: list[dict] = field(default_factory=list)
 
 
 def elegidos(db: Session, logistica_id: int, domicilio: str, desde: date, hasta: date) -> list[str]:
@@ -77,17 +79,41 @@ def elegidos(db: Session, logistica_id: int, domicilio: str, desde: date, hasta:
     )
 
 
-def ya_guardados(db: Session, ids: list[str]) -> set[str]:
-    """The ones among `ids` already inside a stored PDF (not among the labels ML did not render there)."""
+def ya_guardados(db: Session, ids: list[str]) -> dict[str, EtiquetaPdf]:
+    """The ones among `ids` already inside a PDF made by "Generar PDF" (not among the labels ML did not render there),
+    each with the newest PDF that holds it. The rows of the old automatic PDF (per print or ZIP, before 17/12) carry an
+    `impresion_id` or an `upload_batch_id`: they are history and never count."""
     if not ids:
-        return set()
+        return {}
     filas = (
-        db.query(EtiquetaPdf).filter(EtiquetaPdf.estado == LISTO, EtiquetaPdf.shipment_ids.has_any(array(ids))).all()
+        db.query(EtiquetaPdf)
+        .filter(
+            EtiquetaPdf.estado == LISTO,
+            EtiquetaPdf.impresion_id.is_(None),
+            EtiquetaPdf.upload_batch_id.is_(None),
+            EtiquetaPdf.shipment_ids.has_any(array(ids)),
+        )
+        .order_by(EtiquetaPdf.created_at)
+        .all()
     )
-    dentro: set[str] = set()
-    for pdf in filas:
-        dentro |= set(pdf.shipment_ids or []) - set(pdf.faltantes or [])
-    return dentro & set(ids)
+    buscados = set(ids)
+    dentro: dict[str, EtiquetaPdf] = {}
+    for pdf in filas:  # oldest first: the newest PDF of a label wins
+        for sid in set(pdf.shipment_ids or []) - set(pdf.faltantes or []):
+            if sid in buscados:
+                dentro[sid] = pdf
+    return dentro
+
+
+def anteriores(dentro: dict[str, EtiquetaPdf]) -> list[dict]:
+    """The stored PDFs that hold the skipped labels, newest first, with how many of them each one holds."""
+    cuenta: dict[uuid.UUID, int] = {}
+    por_id: dict[uuid.UUID, EtiquetaPdf] = {}
+    for pdf in dentro.values():
+        cuenta[pdf.id] = cuenta.get(pdf.id, 0) + 1
+        por_id[pdf.id] = pdf
+    orden = sorted(por_id.values(), key=lambda p: p.created_at, reverse=True)
+    return [{"id": p.id, "created_at": p.created_at, "cantidad": cuenta[p.id]} for p in orden]
 
 
 def _raiz() -> Path:
@@ -182,20 +208,27 @@ def generar(
     ids = elegidos(db, logistica_id, domicilio, desde, hasta)
     dentro = ya_guardados(db, ids)
     pedir = [s for s in ids if s not in dentro]
+    previos = anteriores(dentro)
     if not pedir:
-        return Resultado(0, len(dentro), 0)
+        return Resultado(0, len(dentro), 0, anteriores=previos)
     # Only reads so far: the connection goes back to the pool while ML answers (the pool-exhaustion incidents).
     db.rollback()
     try:
         descarga = descargar(pedir, fetch)
     except Exception as exc:  # network, proxy
         logger.warning("Etiquetas PDF: falló la descarga: %s", exc)
-        return Resultado(0, len(dentro), len(pedir), error="No se pudo pedir las etiquetas a Mercado Libre")
+        return Resultado(
+            0, len(dentro), len(pedir), error="No se pudo pedir las etiquetas a Mercado Libre", anteriores=previos
+        )
     if not descarga.partes:
-        return Resultado(0, len(dentro), len(pedir), error=descarga.error or "ML no devolvió las etiquetas")
-    if set(pedir) <= ya_guardados(db, pedir):
+        return Resultado(
+            0, len(dentro), len(pedir), error=descarga.error or "ML no devolvió las etiquetas", anteriores=previos
+        )
+    otro_clic = ya_guardados(db, pedir)
+    if set(pedir) <= set(otro_clic):
         # Another click stored them while ML answered: no second PDF with the same labels.
-        return Resultado(0, len(dentro) + len(pedir), 0)
+        dentro.update(otro_clic)
+        return Resultado(0, len(dentro), 0, anteriores=anteriores(dentro))
     pdf_id = uuid.uuid4()
     relativa = _guardar(pdf_id, unir(descarga.partes), ahora)
     db.add(
@@ -217,4 +250,6 @@ def generar(
         (_raiz() / relativa).unlink(missing_ok=True)  # no row points at it
         raise
     fallidos = len(descarga.faltantes)
-    return Resultado(len(pedir) - fallidos, len(dentro), fallidos, pdf_id, descarga.error if fallidos else None)
+    return Resultado(
+        len(pedir) - fallidos, len(dentro), fallidos, pdf_id, descarga.error if fallidos else None, previos
+    )

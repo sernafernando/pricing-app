@@ -51,14 +51,30 @@ describe('GenerarPdf', () => {
     expect(within(resultado).getByRole('button', { name: /Descargar PDF/ })).toBeInTheDocument();
   });
 
-  it('without new labels there is nothing to download', async () => {
-    api.post.mockResolvedValue({ data: { generados: 0, ya_tenian: 3, fallidos: 0, pdf_id: null, error: null } });
+  it('without new labels the earlier PDFs can still be downloaded', async () => {
+    api.post.mockResolvedValue({
+      data: {
+        generados: 0,
+        ya_tenian: 3,
+        fallidos: 0,
+        pdf_id: null,
+        error: null,
+        anteriores: [{ id: 'p0', created_at: '2026-12-17T14:05:00-03:00', cantidad: 3 }],
+      },
+    });
+    api.get.mockResolvedValue({ data: new Blob(['%PDF']), headers: {} });
+    globalThis.URL.createObjectURL = vi.fn(() => 'blob:pdf');
+    globalThis.URL.revokeObjectURL = vi.fn();
     const modal = abrir();
     fireEvent.change(within(modal).getByLabelText('Mensajería'), { target: { value: '2' } });
     fireEvent.click(within(modal).getByRole('button', { name: 'Generar' }));
     const resultado = await within(modal).findByRole('status');
     expect(resultado).toHaveTextContent('No hay etiquetas nuevas para poner en un PDF.');
     expect(within(resultado).queryByRole('button', { name: /Descargar PDF/ })).not.toBeInTheDocument();
+    fireEvent.click(within(resultado).getByRole('button', { name: /PDF del 17\/12.*\(3\)/ }));
+    await waitFor(() =>
+      expect(api.get).toHaveBeenCalledWith('/etiquetas-envio/pdf/p0/archivo', { responseType: 'blob' }),
+    );
   });
 
   it('a failed request shows the server message', async () => {
