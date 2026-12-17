@@ -210,6 +210,10 @@ def _row_json(row: Any) -> Dict[str, Any]:
     # `gross_net` (metricas-fuera-iva) is set only with canal=fuera: additive, not pinned here while None.
     if data.get("gross_net") is None:
         data.pop("gross_net", None)
+    # `operations` (ranking-marcas-ventas) is set only with sort=operations on the grouped view: additive, not
+    # pinned here while None.
+    if data.get("operations") is None:
+        data.pop("operations", None)
     data["flags"] = sorted(data.get("flags") or ())
     return data
 

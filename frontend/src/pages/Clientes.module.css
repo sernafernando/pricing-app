@@ -229,7 +229,7 @@
 
 .table th {
   padding: var(--spacing-sm) var(--spacing-md);
-  text-align: left;
+  text-align: center;
   font-weight: var(--font-semibold);
   color: var(--cf-text-primary);
   white-space: nowrap;

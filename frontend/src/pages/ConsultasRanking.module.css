@@ -563,11 +563,11 @@
   border-bottom: 1px solid var(--border-color);
   white-space: nowrap;
   background: var(--bg-secondary);
-  text-align: left;
+  text-align: center;
 }
 
 .thRight {
-  text-align: right;
+  text-align: center;
 }
 
 .thSortable {

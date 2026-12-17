@@ -447,7 +447,7 @@
 
 .table th {
   padding: 12px 14px;
-  text-align: left;
+  text-align: center;
   font-weight: 600;
   font-size: 11px;
   color: var(--text-secondary);
@@ -891,7 +891,7 @@
 }
 
 .thCosto {
-  text-align: right;
+  text-align: center;
   padding-right: 18px !important;
 }
 
@@ -2258,7 +2258,7 @@
   padding: 8px 6px;
   border-bottom: 2px solid var(--cf-border-default);
   white-space: nowrap;
-  text-align: left;
+  text-align: center;
 }
 
 .exportManualesTable td {

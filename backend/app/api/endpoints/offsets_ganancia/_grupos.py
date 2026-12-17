@@ -11,7 +11,8 @@ from app.models.offset_grupo_consumo import OffsetGrupoConsumo, OffsetGrupoResum
 from app.models.offset_grupo_filtro import OffsetGrupoFiltro
 from app.models.sell_out import FK_SELL_OUT_CAMPANA_GRUPOS_GRUPO_ID, SellOutCampana, SellOutCampanaGrupo
 from app.models.usuario import Usuario
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, require_algun_permiso
+from app.api.endpoints.offsets_ganancia._permisos import PERMISOS_LECTURA
 from app.services.permisos_service import verificar_permiso
 from app.services.sell_out.alcance import productos_con_cambio, productos_por_grupo
 
@@ -119,7 +120,11 @@ def _motivo(offsets_count: int, estados: List[tuple], con_consumo: bool) -> Opti
     return None
 
 
-@router.get("/offset-grupos", response_model=List[OffsetGrupoResponse])
+@router.get(
+    "/offset-grupos",
+    response_model=List[OffsetGrupoResponse],
+    dependencies=[Depends(require_algun_permiso(PERMISOS_LECTURA))],
+)
 def listar_grupos(db: Session = Depends(get_db), current_user: Usuario = Depends(get_current_user)):
     """Lista los grupos de offsets con sus filtros; los ocultos (los de cada línea de un tactical) no."""
     grupos = db.query(OffsetGrupo).filter(OffsetGrupo.oculto.is_(False)).order_by(OffsetGrupo.nombre).all()

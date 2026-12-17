@@ -7,7 +7,8 @@ from app.models.offset_ganancia import OffsetGanancia
 from app.models.offset_grupo import OffsetGrupo
 from app.models.offset_grupo_consumo import OffsetGrupoConsumo
 from app.models.usuario import Usuario
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, require_algun_permiso
+from app.api.endpoints.offsets_ganancia._permisos import PERMISOS_LECTURA
 from app.services.permisos_service import verificar_permiso
 from app.services.offset_resumen_service import (
     fetch_offsets_limite_por_grupo,
@@ -17,7 +18,7 @@ from app.services.offset_resumen_service import (
 router = APIRouter()
 
 
-@router.get("/offset-grupos/{grupo_id}/consumo")
+@router.get("/offset-grupos/{grupo_id}/consumo", dependencies=[Depends(require_algun_permiso(PERMISOS_LECTURA))])
 def obtener_consumo_grupo(
     grupo_id: int, db: Session = Depends(get_db), current_user: Usuario = Depends(get_current_user)
 ):
@@ -57,7 +58,7 @@ def obtener_consumo_grupo(
     }
 
 
-@router.get("/offset-grupos-resumen")
+@router.get("/offset-grupos-resumen", dependencies=[Depends(require_algun_permiso(PERMISOS_LECTURA))])
 def obtener_resumen_grupos(db: Session = Depends(get_db), current_user: Usuario = Depends(get_current_user)):
     """Obtiene el resumen de consumo de todos los grupos con límites"""
     # Obtener grupos que tienen offsets con límites

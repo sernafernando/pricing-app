@@ -42,7 +42,7 @@ from typing import Annotated, Any, Callable, Dict, FrozenSet, List, NamedTuple, 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi import Path as FastapiPath
 from fastapi.responses import JSONResponse, StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import and_, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -204,6 +204,10 @@ class BoardRow(BaseModel):
     publications_count: int
     # Distinct products of a group row (the "Agrupado" view); null elsewhere.
     products_count: Optional[int] = None
+    # Operations of a group row in the period (packs or lone orders, the Operaciones KPI's count): only when the
+    # page is sorted by them (`sort=operations`, the "Ranking de marcas" "Ventas"); absent otherwise, so every other
+    # answer keeps its bytes.
+    operations: Optional[int] = Field(default=None, exclude_if=lambda value: value is None)
     # The tree level of a row of the "Agrupado" view (a level kind, or
     # "product" at the leaf) and what it opens into (null at the leaf);
     # null in the other views.
@@ -608,7 +612,13 @@ def _board_search(q: Optional[str]) -> Any:
         ) from exc
 
 
+# The endpoints that order the "group" view's NODES, the only ones a `board.GROUP_SORTS` sort is taken by: the board
+# (its group view), the brand ranking and the nodes below a node (above the last level). Any other answers 422.
+GROUP_SORT_ROUTES = frozenset({"get_board", "get_ranking_marcas", "get_group_nodes"})
+
+
 def board_filter(
+    request: Request,
     date_from: Optional[str] = Query(default=None, description="YYYY-MM-DD, inclusive (default: hace 29 días)"),
     date_to: Optional[str] = Query(default=None, description="YYYY-MM-DD, inclusive (default: hoy)"),
     comparar_con: str = Query(default="periodo_anterior", description=" | ".join(board.COMPARE)),
@@ -656,7 +666,7 @@ def board_filter(
         description="off | mla | todo: nada, sólo la publicidad de las MLA, o además la que ninguna publicación "
         "posee (Display, Brand Ads) en los totales de la vista sin filtros (requiere ml_metricas.ver_ganancia)",
     ),
-    sort: str = Query(default="gross", description=" | ".join(board.SORTS + board.FUERA_SORTS)),
+    sort: str = Query(default="gross", description=" | ".join(board.SORTS + board.FUERA_SORTS + board.GROUP_SORTS)),
     sort_dir: str = Query(default="desc", description="asc | desc"),
     canal: str = Query(
         default="ml",
@@ -687,8 +697,11 @@ def board_filter(
     if sort in board.FUERA_SORTS and canal != "fuera":
         # Only the PDF lines have a Venta without VAT (metricas-fuera-iva).
         raise HTTPException(status_code=422, detail=f"sort={sort} requiere canal=fuera")
-    if sort not in board.SORTS + board.FUERA_SORTS:
+    if sort not in board.SORTS + board.FUERA_SORTS + board.GROUP_SORTS:
         raise HTTPException(status_code=422, detail=f"sort inválido: {sort!r}")
+    if sort in board.GROUP_SORTS and getattr(request.scope.get("route"), "name", None) not in GROUP_SORT_ROUTES:
+        # Only a node of the grouped view counts its operations: never a 500 where the rows are products.
+        raise HTTPException(status_code=422, detail=f"sort={sort} sólo aplica a la vista agrupada")
     if sort_dir not in ("asc", "desc"):
         raise HTTPException(status_code=422, detail=f"sort_dir inválido: {sort_dir!r}")
     if sort == "listing_kind" and group_by == "group":
@@ -942,6 +955,7 @@ def _row_out(
         marca=row.marca,
         publications_count=row.publications_count,
         products_count=row.products_count if group_view else None,
+        operations=row.operations if group_view else None,
         level=row.level if group_view else (groups.PRODUCT_LEVEL if leaf else None),
         child_level=row.child_level if group_view else None,
         units=row.units,
@@ -1210,6 +1224,9 @@ def get_board(
     chip count scoped by the other filters. Every number -- money, units, all
     windows, the 24h included -- from the orders themselves
     (`ml_daily_metrics.sales.sale_lines`), the same rules as Ventas ML."""
+    if f.sort in board.GROUP_SORTS and f.group_by != "group":
+        # Only a node counts its operations (the brand ranking's "Ventas"); a product row has no such column.
+        raise HTTPException(status_code=422, detail=f"sort={f.sort} sólo aplica a la vista agrupada")
     tp_solo = _tp_solo_of(tp_solo, db, current_user)
     can_see_margin, scope_pairs = _viewer(db, current_user, tp_solo, f.canal)
     f = _margin_gate(f, can_see_margin)
@@ -1233,8 +1250,18 @@ def get_board(
 # "Ranking de marcas" (metricas-auditoria S8, owner: "intentemos ver si entran las primeras 5"): the brands one ranking
 # answers. The page shows them all, or four where five do not fit.
 RANKING_MARCAS = 5
-# The sorts the ranking offers: sales (with or without VAT), units, ganancia and markup (with or without sell out).
-RANKING_SORTS = ("gross", "gross_sin_iva", "units", "total_gauss", "total_gauss_sell", "markup", "markup_sell")
+# The sorts the ranking offers: Ventas (operations), Monto (with or without VAT), units, ganancia and markup (with or
+# without sell out).
+RANKING_SORTS = (
+    "operations",
+    "gross",
+    "gross_sin_iva",
+    "units",
+    "total_gauss",
+    "total_gauss_sell",
+    "markup",
+    "markup_sell",
+)
 
 
 def _ranking_sin_tp_solo(
@@ -1843,6 +1870,9 @@ def get_group_nodes(
     scope = _parse_path(path, f.dimension)
     levels = groups.levels_of(f.dimension)
     leaf = len(scope) == len(levels) - 1
+    if leaf and f.sort in board.GROUP_SORTS:
+        # Below the last level the rows are products: they count no operations (never a silent other order).
+        raise HTTPException(status_code=422, detail=f"sort={f.sort} sólo aplica a los nodos de la vista agrupada")
     with board.Board(
         db,
         replace(f, group_by="product" if leaf else "group"),

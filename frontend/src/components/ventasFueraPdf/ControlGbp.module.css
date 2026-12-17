@@ -35,6 +35,9 @@
 .tabla td {
   padding: 4px 6px;
   border-bottom: 1px solid var(--cf-border-default);
+}
+
+.tabla td {
   text-align: left;
 }
 
