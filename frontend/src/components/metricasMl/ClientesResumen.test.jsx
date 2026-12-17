@@ -54,7 +54,7 @@ const cliente = (codigo, nombre, extra) => ({
   email: null,
   telefonos: [],
   emails: [],
-  vendedor_cliente: { sm_id: null, nombre: null, fuente: null, gbp_sm_id: 10, gbp_nombre: 'Vendedor ML', asignable: true },
+  vendedor_cliente: { sm_id: null, nombre: null, fuente: null, gbp_sm_id: 10, gbp_nombre: 'Vendedor ML', asignable: false },
   lista_precios: null,
   ...extra,
 });
@@ -297,7 +297,7 @@ describe('ClientesResumen', () => {
       data: {
         telefonos: [{ id: 9, valor: '11 2345-6789', fuente: 'manual' }],
         emails: [],
-        vendedor: { sm_id: null, nombre: null, fuente: null, gbp_sm_id: 10, gbp_nombre: 'Vendedor ML', asignable: true },
+        vendedor: { sm_id: null, nombre: null, fuente: null, gbp_sm_id: 10, gbp_nombre: 'Vendedor ML', asignable: false },
       },
     });
     render(<ClientesResumen params={PARAMS} costo="costo_d" />, { wrapper: MemoryRouter });
