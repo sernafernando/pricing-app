@@ -17,7 +17,7 @@ from pathlib import Path
 from fastapi.responses import Response
 
 from app.core.database import get_db, get_async_db
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, require_permiso
 from app.models.usuario import Usuario
 from app.models.sale_order_header import SaleOrderHeader, presente_en_gbp
 from app.models.sale_order_detail import SaleOrderDetail, de_pedido_presente
@@ -28,6 +28,10 @@ from app.models.tienda_nube_order import TiendaNubeOrder
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
+
+# The Export tab of /pedidos-preparacion, the only screen that calls these routes and the /pedidos-local ones
+# (security, same class as #2742). The writes have no permission of their own: they take the tab's.
+PERMISO_PEDIDOS_PENDIENTES = "pedidos.ver_pendientes"
 
 
 # Schemas
@@ -126,7 +130,11 @@ class EstadisticasPedidos(BaseModel):
     ultima_sync: Optional[datetime]
 
 
-@router.get("/pedidos-simple", response_model=List[PedidoDetallado])
+@router.get(
+    "/pedidos-simple",
+    response_model=List[PedidoDetallado],
+    dependencies=[Depends(require_permiso(PERMISO_PEDIDOS_PENDIENTES))],
+)
 def obtener_pedidos(
     current_user: Usuario = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -339,7 +347,11 @@ def obtener_pedidos(
     return result
 
 
-@router.get("/pedidos-simple/estadisticas", response_model=EstadisticasPedidos)
+@router.get(
+    "/pedidos-simple/estadisticas",
+    response_model=EstadisticasPedidos,
+    dependencies=[Depends(require_permiso(PERMISO_PEDIDOS_PENDIENTES))],
+)
 def obtener_estadisticas(db: Session = Depends(get_db), current_user: Usuario = Depends(get_current_user)):
     """Estadísticas de pedidos desde tb_sale_order_header"""
 
@@ -403,7 +415,7 @@ def obtener_estadisticas(db: Session = Depends(get_db), current_user: Usuario = 
     )
 
 
-@router.get("/pedidos-simple/usuarios-disponibles")
+@router.get("/pedidos-simple/usuarios-disponibles", dependencies=[Depends(require_permiso(PERMISO_PEDIDOS_PENDIENTES))])
 def obtener_usuarios_disponibles(db: Session = Depends(get_db), current_user: Usuario = Depends(get_current_user)):
     """
     Obtiene la lista de usuarios (canales) que tienen pedidos activos.
@@ -429,7 +441,9 @@ def obtener_usuarios_disponibles(db: Session = Depends(get_db), current_user: Us
     return [{"user_id": u.user_id, "user_name": u.user_name or f"User {u.user_id}"} for u in usuarios]
 
 
-@router.get("/pedidos-simple/provincias-disponibles")
+@router.get(
+    "/pedidos-simple/provincias-disponibles", dependencies=[Depends(require_permiso(PERMISO_PEDIDOS_PENDIENTES))]
+)
 def obtener_provincias_disponibles(db: Session = Depends(get_db), current_user: Usuario = Depends(get_current_user)):
     """
     Obtiene la lista de provincias únicas en pedidos activos.
@@ -459,7 +473,9 @@ def obtener_provincias_disponibles(db: Session = Depends(get_db), current_user: 
     return [p[0] for p in provincias if p[0]]
 
 
-@router.put("/pedidos-simple/{soh_id}/bultos-domicilio")
+@router.put(
+    "/pedidos-simple/{soh_id}/bultos-domicilio", dependencies=[Depends(require_permiso(PERMISO_PEDIDOS_PENDIENTES))]
+)
 def actualizar_bultos_domicilio(
     soh_id: int,
     num_bultos: int = Query(1, ge=1),
@@ -505,7 +521,9 @@ class ShippingOverride(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
-@router.put("/pedidos-simple/{soh_id}/override-shipping")
+@router.put(
+    "/pedidos-simple/{soh_id}/override-shipping", dependencies=[Depends(require_permiso(PERMISO_PEDIDOS_PENDIENTES))]
+)
 def actualizar_direccion_envio(
     soh_id: int,
     override_data: ShippingOverride,
@@ -546,7 +564,9 @@ def actualizar_direccion_envio(
     }
 
 
-@router.delete("/pedidos-simple/{soh_id}/override-shipping")
+@router.delete(
+    "/pedidos-simple/{soh_id}/override-shipping", dependencies=[Depends(require_permiso(PERMISO_PEDIDOS_PENDIENTES))]
+)
 def eliminar_override_direccion(
     soh_id: int, db: Session = Depends(get_db), current_user: Usuario = Depends(get_current_user)
 ):
@@ -576,7 +596,7 @@ def eliminar_override_direccion(
     return {"mensaje": "Override eliminado, usando datos originales", "soh_id": soh_id}
 
 
-@router.post("/pedidos-simple/sincronizar")
+@router.post("/pedidos-simple/sincronizar", dependencies=[Depends(require_permiso(PERMISO_PEDIDOS_PENDIENTES))])
 async def sincronizar_pedidos(db: Session = Depends(get_async_db), current_user: Usuario = Depends(get_current_user)):
     """
     Sincroniza pedidos desde el Export 87 del ERP.
@@ -610,7 +630,9 @@ async def sincronizar_pedidos(db: Session = Depends(get_async_db), current_user:
         raise HTTPException(500, f"Error inesperado: {str(e)}")
 
 
-@router.get("/pedidos-simple/{soh_id}/etiqueta-zpl")
+@router.get(
+    "/pedidos-simple/{soh_id}/etiqueta-zpl", dependencies=[Depends(require_permiso(PERMISO_PEDIDOS_PENDIENTES))]
+)
 def generar_etiqueta_zpl(
     soh_id: int,
     num_bultos: int = Query(1, ge=1),
