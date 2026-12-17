@@ -27,9 +27,15 @@ import pytest
 from sqlalchemy import JSON
 
 from app.core.config import settings
-from app.models.ml_orders_ops import MlOpsDivergence, MlOpsSyncCursor, MlOrdersOps, MlOrdersOpsCuarentena
+from app.models.ml_orders_ops import (
+    MlOpsDivergence,
+    MlOpsSyncCursor,
+    MlOrdersOps,
+    MlOrdersOpsCuarentena,
+    MlShipmentOps,
+)
 from app.services.ml_orders_ingestion import activity_receiver_service as service
-from app.services.ml_orders_ingestion import ingestion_service, sweep_service
+from app.services.ml_orders_ingestion import ingestion_service, shipment_refresh, sweep_service
 from app.services.ml_webhook_client import ActivityCursorRejected, ml_webhook_client
 
 
@@ -75,6 +81,7 @@ def _background_db(db, monkeypatch):
     # test module.
     monkeypatch.setattr(service, "get_background_db", _fake_ctx(db))
     monkeypatch.setattr(sweep_service, "get_background_db", _fake_ctx(db))
+    monkeypatch.setattr(shipment_refresh, "get_background_db", _fake_ctx(db))
 
 
 @pytest.fixture(autouse=True)
@@ -1211,6 +1218,68 @@ class TestShipmentEventsAreNotOrders:
 
         assert [c.args[0] for c in get_order.call_args_list] == [ORDER_ID]
         assert self._debts(db) == []
+
+    def test_a_shipment_event_rereads_the_shipment_itself_even_if_its_order_does_not_answer(self, db, monkeypatch):
+        """17/12 incident: ML moves a shipment (label printed from ML, pack split) without its order, so re-reading
+        only the order left our row `ready_to_print` for good."""
+        self._known_order(db)
+        an_hour_ago = datetime.now(timezone.utc) - timedelta(hours=1)
+        db.add(
+            MlShipmentOps(
+                shipment_id=SHIPMENT_ID,
+                order_id=ORDER_ID,
+                status="ready_to_ship",
+                substatus="ready_to_print",
+                logistic_type="self_service",
+                last_updated=an_hour_ago,
+            )
+        )
+        db.commit()
+        printed = {
+            "id": SHIPMENT_ID,
+            "order_id": ORDER_ID,
+            "status": "ready_to_ship",
+            "substatus": "printed",
+            "logistic_type": "self_service",
+            "last_updated": datetime.now(timezone.utc).isoformat(),
+        }
+        get_shipment = AsyncMock(return_value=printed)
+        monkeypatch.setattr(ml_webhook_client, "get_shipment", get_shipment)
+
+        result, _ = self._drain(monkeypatch, [_shipment_event(SHIPMENT_ID), _flex_event(SHIPMENT_ID)], lambda oid: None)
+
+        db.expire_all()
+        row = db.get(MlShipmentOps, SHIPMENT_ID)
+        assert (row.status, row.substatus) == ("ready_to_ship", "printed")
+        assert result.shipments_refreshed == 1
+        assert [c.args[0] for c in get_shipment.call_args_list] == [SHIPMENT_ID]
+
+    def test_a_failing_shipment_reread_never_holds_the_drain_back(self, db, monkeypatch):
+        self._known_order(db)
+
+        intentos = []
+
+        def _boom(ids, timeout):
+            intentos.append((ids, timeout))
+            raise RuntimeError("proxy down")
+
+        monkeypatch.setattr(service, "_held_shipments_to_refresh", lambda events, seen: [SHIPMENT_ID])
+        monkeypatch.setattr(shipment_refresh, "refresh_shipments", _boom)
+
+        result, _ = self._drain(monkeypatch, [_shipment_event(SHIPMENT_ID)], lambda oid: None)
+
+        # The re-read really ran (with the pass's remaining time) and really failed: the drain still advanced.
+        assert len(intentos) == 1 and intentos[0][0] == [SHIPMENT_ID] and intentos[0][1] > 0
+        assert result.pages_advanced == 1 and result.shipments_refreshed == 0
+
+    def test_a_shipment_event_for_a_shipment_we_do_not_hold_reads_nothing_from_ml(self, db, monkeypatch):
+        get_shipment = AsyncMock(return_value=None)
+        monkeypatch.setattr(ml_webhook_client, "get_shipment", get_shipment)
+
+        result, _ = self._drain(monkeypatch, [_shipment_event(SHIPMENT_ID)], lambda oid: None)
+
+        get_shipment.assert_not_called()
+        assert result.shipments_refreshed == 0
 
     def test_a_shipment_and_an_order_event_for_the_same_order_fetch_it_once(self, db, monkeypatch):
         self._known_order(db)
