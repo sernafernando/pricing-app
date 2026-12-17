@@ -42,7 +42,7 @@ _FALTANTES_SQL = text("""
     SELECT DISTINCT it.ct_transaction FROM tb_item_transactions it
     WHERE it.it_cd >= :desde AND it.ct_transaction IS NOT NULL
       AND NOT EXISTS (SELECT 1 FROM tb_commercial_transactions ct WHERE ct.ct_transaction = it.ct_transaction)
-    ORDER BY it.ct_transaction
+    ORDER BY it.ct_transaction DESC
 """)
 
 
@@ -55,10 +55,13 @@ class Resultado:
     faltantes: List[int] = field(default_factory=list)
     registros: Dict[int, Dict[str, Any]] = field(default_factory=dict)  # GBP's header of each one it returned
     sin_respuesta: List[int] = field(default_factory=list)  # GBP returns nothing for them (deleted there)
+    errores: List[int] = field(default_factory=list)  # the request for them failed (timeout, GBP error): next run
 
 
 def faltantes(db: Session, desde: Optional[date] = None, hoy: Optional[date] = None) -> List[int]:
-    """The documents with lines loaded on or after `desde` (default: the last `DIAS_LINEAS` days) and no header."""
+    """The documents with lines loaded on or after `desde` (default: the last `DIAS_LINEAS` days) and no header, newest
+    first: one GBP never answers for stays missing, and the per-run cap must never let such old ones crowd out new
+    invoices."""
     hoy = hoy or datetime.now(ZONA).date()
     desde = desde or hoy - timedelta(days=DIAS_LINEAS)
     return [int(ct) for (ct,) in db.execute(_FALTANTES_SQL, {"desde": datetime.combine(desde, datetime.min.time())})]
@@ -78,10 +81,16 @@ async def _pedir_a_gbp(ct: int) -> List[Dict[str, Any]]:
 
 
 async def leer(cts: Sequence[int]) -> Resultado:
-    """GBP's header of each document in `cts`, keeping only the record whose id is the one asked."""
+    """GBP's header of each document in `cts`, keeping only the record whose id is the one asked. A failed request is
+    recorded and the others go on; an answer that ignored the filter stops everything (`FiltroIgnorado`)."""
     resultado = Resultado(faltantes=list(cts))
     for ct in cts:
-        filas = await _pedir_a_gbp(ct)
+        try:
+            filas = await _pedir_a_gbp(ct)
+        except httpx.HTTPError as exc:
+            logger.warning("ct_cabeceras_faltantes: GBP request for document %s failed: %s", ct, exc)
+            resultado.errores.append(ct)
+            continue
         if len(filas) > MAX_FILAS_POR_PEDIDO:
             raise FiltroIgnorado(f"GBP returned {len(filas)} headers for document {ct}")
         propio = next((f for f in filas if parse_int(f.get("ct_transaction")) == ct), None)
@@ -118,17 +127,22 @@ async def sincronizar(db: Session, desde: Optional[date] = None, hoy: Optional[d
     cts = faltantes(db, desde, hoy)[:MAX_POR_CORRIDA]
     db.commit()
     if not cts:
-        return {"faltantes": 0, "insertadas": 0, "sin_respuesta": []}
+        return {"faltantes": 0, "insertadas": 0, "sin_respuesta": [], "errores": []}
     leido = await leer(cts)
     insertadas = guardar(db, leido.registros)
     db.commit()
     if leido.sin_respuesta:
         logger.warning("ct_cabeceras_faltantes: GBP returns no header for %s", leido.sin_respuesta)
     logger.info("ct_cabeceras_faltantes: %s missing, %s inserted: %s", len(cts), len(insertadas), insertadas)
-    return {"faltantes": len(cts), "insertadas": len(insertadas), "sin_respuesta": leido.sin_respuesta}
+    return {
+        "faltantes": len(cts),
+        "insertadas": len(insertadas),
+        "sin_respuesta": leido.sin_respuesta,
+        "errores": leido.errores,
+    }
 
 
 async def sync_cabeceras_faltantes(db: Session) -> tuple:
     """`sync_all_incremental`'s step, in its (inserted, updated, errors) shape."""
     resultado = await sincronizar(db)
-    return resultado["insertadas"], 0, len(resultado["sin_respuesta"])
+    return resultado["insertadas"], 0, len(resultado["errores"])

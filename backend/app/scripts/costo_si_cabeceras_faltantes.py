@@ -133,6 +133,9 @@ def main(argv: Optional[List[str]] = None) -> int:
         for ct in cts:
             n, items = lineas.get(ct, (0, []))
             r = leido.registros.get(ct)
+            if ct in leido.errores:
+                print(f"  {ct}: the GBP request failed ({n} lines); re-run later")
+                continue
             if r is None:
                 print(f"  {ct}: GBP returns no header ({n} lines)")
                 continue

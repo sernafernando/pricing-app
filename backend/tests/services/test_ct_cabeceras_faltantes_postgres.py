@@ -12,6 +12,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Iterator
 
+import httpx
 import pytest
 from sqlalchemy import Engine
 from sqlalchemy.orm import sessionmaker
@@ -130,7 +131,7 @@ def test_lines_with_their_header_or_older_than_the_window_are_not_listed(engine:
 
     with sessionmaker(bind=engine)() as db:
         assert faltantes.faltantes(db, hoy=HOY) == [ct]
-        assert faltantes.faltantes(db, desde=date(2026, 1, 1), hoy=HOY) == sorted([vieja, ct])
+        assert faltantes.faltantes(db, desde=date(2026, 1, 1), hoy=HOY) == sorted([vieja, ct], reverse=True)
 
 
 def test_the_sync_brings_the_header_and_the_costo_si_takes_the_purchase_without_a_reset(
@@ -252,3 +253,43 @@ def test_the_backfill_applied_inserts_the_header_and_queues_its_products(
     assert "APPLIED: 1 headers inserted" in capsys.readouterr().out
     assert w.rows(engine, "SELECT count(*) FROM tb_commercial_transactions WHERE ct_transaction = :ct", ct=ct) == [(1,)]
     assert [fila[0] for fila in w.encolados(engine)] == [ITEM]
+
+
+def _otra_sin_cabecera(engine: Engine) -> int:
+    """A second old-dated invoice of the same product, loaded later, whose header is missing too."""
+    ct = w.factura(engine, ITEM, date(2026, 11, 8), datetime(2026, 12, 16), 10, "21", previo=300)
+    w.run(engine, "DELETE FROM tb_commercial_transactions WHERE ct_transaction = :ct", ct=ct)
+    return ct
+
+
+def test_the_newest_documents_are_asked_first_so_stuck_old_ones_never_crowd_them_out(
+    engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A document GBP never answers for stays missing; with the per-run cap the newest ones must still be asked."""
+    vieja = _factura_sin_cabecera(engine)
+    nueva = _otra_sin_cabecera(engine)
+    monkeypatch.setattr(faltantes, "MAX_POR_CORRIDA", 1)
+
+    resultado = _sincronizar(engine, lambda pedido: [_registro(pedido)], monkeypatch)
+
+    assert (resultado["pedidos"], resultado["insertadas"]) == ([nueva], 1)
+    assert vieja < nueva
+
+
+def test_a_gbp_error_on_one_document_is_reported_and_the_others_still_land(
+    engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    falla = _factura_sin_cabecera(engine)
+    bien = _otra_sin_cabecera(engine)
+
+    def respuesta(pedido: int) -> list:
+        if pedido == falla:
+            raise httpx.ConnectTimeout("GBP timed out")
+        return [_registro(pedido)]
+
+    resultado = _sincronizar(engine, respuesta, monkeypatch)
+
+    assert (resultado["insertadas"], resultado["errores"]) == (1, [falla])
+    assert w.rows(
+        engine, "SELECT ct_transaction FROM tb_commercial_transactions WHERE ct_transaction >= :ct", ct=falla
+    ) == [(bien,)]
