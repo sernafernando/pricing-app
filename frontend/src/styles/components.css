@@ -349,7 +349,7 @@
 
 .table th {
   padding: var(--spacing-md);
-  text-align: left;
+  text-align: center;
   font-weight: var(--font-semibold);
   color: var(--text-primary);
   border-bottom: var(--border-2) solid var(--border-secondary);

@@ -398,7 +398,7 @@ export default function RRHHCuentaCorriente() {
                   <tr>
                     <th>Legajo</th>
                     <th>Empleado</th>
-                    <th style={{ textAlign: 'right' }}>Saldo</th>
+                    <th>Saldo</th>
                     <th>Última actualización</th>
                   </tr>
                 </thead>
@@ -468,8 +468,8 @@ export default function RRHHCuentaCorriente() {
                       <th>Fecha</th>
                       <th>Tipo</th>
                       <th>Concepto</th>
-                      <th style={{ textAlign: 'right' }}>Monto</th>
-                      <th style={{ textAlign: 'right' }}>Saldo</th>
+                      <th>Monto</th>
+                      <th>Saldo</th>
                       <th>Cuota</th>
                       <th>Registrado por</th>
                     </tr>

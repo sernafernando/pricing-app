@@ -60,9 +60,12 @@
 .tabla th,
 .tabla td {
   padding: 10px 12px;
-  text-align: left;
   white-space: nowrap;
   border-bottom: 1px solid var(--cf-border-subtle);
+}
+
+.tabla td {
+  text-align: left;
 }
 
 .tabla thead th {

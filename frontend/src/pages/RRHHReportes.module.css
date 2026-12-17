@@ -161,8 +161,11 @@
 .table th,
 .table td {
   padding: var(--spacing-sm) var(--spacing-md);
-  text-align: left;
   border-bottom: 1px solid var(--cf-border-default);
+}
+
+.table td {
+  text-align: left;
 }
 
 .table th {
@@ -289,8 +292,11 @@
 .miniTable th,
 .miniTable td {
   padding: 4px 8px;
-  text-align: left;
   border-bottom: 1px solid var(--cf-border-default);
+}
+
+.miniTable td {
+  text-align: left;
 }
 
 .miniTable th {

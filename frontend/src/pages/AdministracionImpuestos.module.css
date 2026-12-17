@@ -137,7 +137,7 @@
 }
 
 .table th {
-  text-align: left;
+  text-align: center;
   padding: var(--spacing-sm) var(--spacing-md);
   background: var(--cf-bg-hover);
   color: var(--cf-text-secondary);

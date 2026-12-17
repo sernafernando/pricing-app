@@ -118,7 +118,7 @@
   color: var(--text-tertiary);
   font-size: var(--font-xs);
   font-weight: var(--font-medium);
-  text-align: left;
+  text-align: center;
 }
 
 .tabla td {

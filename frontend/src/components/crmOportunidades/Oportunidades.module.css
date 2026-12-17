@@ -78,8 +78,11 @@
 .totales th,
 .totales td {
   padding: 4px 12px 4px 0;
-  text-align: left;
   font-variant-numeric: tabular-nums;
+}
+
+.totales td {
+  text-align: left;
 }
 
 .totales thead th {
@@ -345,8 +348,11 @@
 .etapas th,
 .etapas td {
   padding: 4px 10px 4px 0;
-  text-align: left;
   vertical-align: middle;
+}
+
+.etapas td {
+  text-align: left;
 }
 
 .etapas thead th {

@@ -61,7 +61,7 @@
 .tabla th {
   padding: 0 0 var(--space-1);
   font-weight: 500;
-  text-align: left;
+  text-align: center;
   color: var(--cf-text-tertiary);
   border-bottom: 1px solid var(--cf-border-default);
 }
