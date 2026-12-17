@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
   Clock,
@@ -103,7 +103,6 @@ import { activeFilterChips, phoneSortOptions } from '../components/metricasMl/mo
 import RankingMarcas from '../components/metricasMl/RankingMarcas';
 import usePanelLayout from '../components/metricasPaneles/usePanelLayout';
 import PanelStack, { PanelesPicker } from '../components/metricasPaneles/PanelStack';
-import { AuditoriaTable, AuditoriaValorStock, OcultarSinStock, useMetricasAuditoria } from '../components/metricasMl/auditoria';
 import MetricasTopBar from '../components/metricasPaneles/MetricasTopBar';
 import topBarStyles from '../components/metricasPaneles/MetricasTopBar.module.css';
 import styles from './MetricasML.module.css';
@@ -172,11 +171,14 @@ const PANELES = [
   { id: 'ads', label: 'Publicidad' },
   { id: 'tabla', label: 'Tablero' },
   { id: 'sin_atribuir', label: 'Publicidad sin atribuir' },
-  // The stock audit (metricas-auditoria S2-S6), for `ml_publicaciones.ver_auditoria_stock`.
-  { id: 'auditoria_valor', label: 'Valor stock' },
-  { id: 'auditoria', label: 'Auditoría de stock' },
 ];
+// The stock audit is its own screen now (owner 16/12): an old link to it here goes there, only for users with the
+// audit's permission -- its permission alone, or a link that is the audit's own ("Ocultar sin stock" or a panel).
+// Without that permission the board ignores those params, as /auditoria-stock would only send them home.
 const AUDIT_PERMISSION = 'ml_publicaciones.ver_auditoria_stock';
+const AUDIT_TABS = ['auditoria', 'auditoria_valor'];
+// What such a link carries over: the filters the audit screen reads, named the same.
+const AUDIT_LINK_PARAMS = ['q', 'canal', 'marcas', 'categorias', 'subcategorias', 'pms', 'sin_stock'];
 const VISTA_NOMBRES = { [RESUMEN_VENDEDORES]: 'Resumen por vendedor', [RESUMEN_CLIENTES]: 'Clientes' };
 const GROUP_OPTIONS = [
   { value: 'product', label: 'Producto' },
@@ -274,6 +276,22 @@ export default function MetricasML() {
   // Bounded table scroller (sticky headers + "Todos" virtualization), same role as TableShell's scroller.
   const tableScrollerRef = useRef(null);
   const [searchParams, setSearchParams] = useSearchParams();
+  // For a user with the audit's permission, an old link to the stock audit (any `sin_stock` or an audit `tab`), or
+  // no Métricas permission, goes to its own screen, with the search, channel and product filters that screen reads
+  // too; the board is never asked for it.
+  const auditoriaLink = useMemo(() => {
+    if (!tienePermiso(AUDIT_PERMISSION)) return null;
+    const auditLink = searchParams.has('sin_stock') || AUDIT_TABS.includes(searchParams.get('tab'));
+    if (!auditLink && puedeVer) return null;
+    const next = new URLSearchParams();
+    for (const key of AUDIT_LINK_PARAMS) if (searchParams.get(key)) next.set(key, searchParams.get(key));
+    const query = next.toString();
+    return query ? `/auditoria-stock?${query}` : '/auditoria-stock';
+  }, [tienePermiso, puedeVer, searchParams]);
+  const navigate = useNavigate();
+  useEffect(() => {
+    if (auditoriaLink) navigate(auditoriaLink, { replace: true });
+  }, [auditoriaLink, navigate]);
   // The view a link describes (period, grouping, filters, sort; `defaultView` where it says nothing): the URL then
   // follows the state, so a reload keeps the view and a filtered view can be shared (U1).
   const [fromUrl] = useState(() => readMetricasUrl(searchParams, { sortKeys: linkSortKeys(puedeVerGanancia), canales }));
@@ -326,7 +344,6 @@ export default function MetricasML() {
   // "Solo con ventas en el período": on by default -- a short period shows
   // what sold in it, not the whole catalog (ODD "Período y stock" PS1).
   const [soloConVentas, setSoloConVentas] = useState(fromUrl.soloConVentas);
-  const [ocultarSinStock, setOcultarSinStock] = useState(fromUrl.ocultarSinStock);
   // The ads toggle's position (`off | mla | todo`); a view mode, so "Limpiar filtros" leaves it alone.
   const [publicidad, setPublicidad] = useState('off');
   // "Costos TP" (TP cost on the TP store's operations, Total TP next to Total Gauss): off by default, a view mode
@@ -453,6 +470,8 @@ export default function MetricasML() {
   // The URL follows the view (replacing the entry: the filters are no navigation history), and a link to this page
   // followed while it is open (same route, another query) sets the view instead of being written over.
   useEffect(() => {
+    // Leaving for the stock audit: writing this page's URL now would navigate back over it.
+    if (auditoriaLink) return;
     const current = searchParams.toString();
     if (current !== writtenQueryRef.current) {
       writtenQueryRef.current = current;
@@ -474,7 +493,6 @@ export default function MetricasML() {
       setAgeing(view.ageing);
       setAgeingExclude(view.ageingExclude);
       setSoloConVentas(view.soloConVentas);
-      setOcultarSinStock(view.ocultarSinStock);
       setSort(view.sort);
       setCanal(view.canal);
       setCosto(view.costo);
@@ -502,7 +520,6 @@ export default function MetricasML() {
       ageing,
       ageingExclude,
       soloConVentas,
-      ocultarSinStock,
       sort,
       canal,
       costo,
@@ -532,7 +549,6 @@ export default function MetricasML() {
     ageing,
     ageingExclude,
     soloConVentas,
-    ocultarSinStock,
     sort,
     canal,
     costo,
@@ -543,6 +559,7 @@ export default function MetricasML() {
     searchParams,
     setSearchParams,
     puedeVerGanancia,
+    auditoriaLink,
   ]);
 
   // The sort follows the grouping while it is the default one: by publication, the listing type (Clásica first).
@@ -596,7 +613,7 @@ export default function MetricasML() {
   const requestSortKey = ivaSortKey(sortKey, sinIva);
 
   const cargar = useCallback(async () => {
-    if (!puedeVer) return;
+    if (!puedeVer || auditoriaLink) return;
     const requestId = ++latestRequestRef.current;
     setLoading(true);
     setErrorKind(null);
@@ -637,7 +654,7 @@ export default function MetricasML() {
     } finally {
       if (requestId === latestRequestRef.current) setLoading(false);
     }
-  }, [puedeVer, filterParams, requestSortKey, sort.desc, pageSize, allRows, isPhone, offset, rejectTp]);
+  }, [puedeVer, auditoriaLink, filterParams, requestSortKey, sort.desc, pageSize, allRows, isPhone, offset, rejectTp]);
 
   // The next part of "Todos": the same params from the next offset, its rows appended (once each, by key). The KPIs,
   // the chips and the total stay the first part's, and so do the open rows. A part of a board that is no longer the
@@ -798,7 +815,6 @@ export default function MetricasML() {
     setAgeing([]);
     setAgeingExclude([]);
     setSoloConVentas(true);
-    setOcultarSinStock(false);
     setEmpresas([]);
     setVendedores([]);
     setOffset(0);
@@ -822,18 +838,6 @@ export default function MetricasML() {
   );
   const { isVisible: kpiVisible, pickerTable: kpiPicker } = useHiddenKpis('metricas-ml.kpis-ocultos', kpiOptions);
   const paneles = usePanelLayout('paneles_metricas', PANELES);
-  // The stock audit's panels: Métricas' search, product filters and channel (S1: only its sales columns change) and
-  // its own "Ocultar sin stock" (S6); the server narrows a PM to their own products (S3).
-  const canAudit = tienePermiso(AUDIT_PERMISSION);
-  // The server builds the whole audit per request: asked only while one of its panels is on show and unfolded.
-  const auditaAlguno = ['auditoria_valor', 'auditoria'].some((id) => paneles.isShown(id) && !paneles.isFolded(id));
-  const auditoria = useMetricasAuditoria({
-    canal,
-    searchQuery,
-    productFilters,
-    ocultarSinStock,
-    enabled: canAudit && auditaAlguno,
-  });
   const kpiVisibleFigura = (id) => kpiVisible(id) && !ocultas.has(id);
   // "Filas finas": the board's Sheets-like density, remembered per browser; only the look changes.
   const { dense, toggleDense } = useRowDensity('metricas-ml.filas-finas');
@@ -1015,8 +1019,6 @@ export default function MetricasML() {
       title="Muestra sólo las filas con ventas en el período elegido; sus ventanas 24h a 30D no cambian"
     />
   );
-  // "Ocultar sin stock" (metricas-auditoria S6): the stock audit's filter, beside the board's, only with the audit.
-  const ocultarSinStockControl = canAudit && <OcultarSinStock value={ocultarSinStock} onChange={setOcultarSinStock} />;
   const staleHint = hidesStale && (
     <span className={styles.toggleHint} role="status">
       Ocultando {noun} sin ventas en el período
@@ -1189,17 +1191,7 @@ export default function MetricasML() {
     </>
   );
 
-  // The stock audit's permission alone (it left Publicaciones ML, metricas-auditoria S2): only the audit's panels, on
-  // the ML channel and without the board's filters, which need Métricas' own permissions.
-  if (!puedeVer && canAudit) {
-    return (
-      <div className={styles.container}>
-        <OcultarSinStock value={ocultarSinStock} onChange={setOcultarSinStock} />
-        <AuditoriaValorStock audit={auditoria} />
-        <AuditoriaTable audit={auditoria} />
-      </div>
-    );
-  }
+  if (auditoriaLink) return null;
 
   if (!puedeVer) {
     return (
@@ -1244,7 +1236,6 @@ export default function MetricasML() {
         <SheetSection legend="Stock y ventas">
           {stockControl}
           {soloConVentasControl}
-          {ocultarSinStockControl}
           {staleHint}
         </SheetSection>
         <SheetSection legend="Ageing">{ageingControl}</SheetSection>
@@ -1356,7 +1347,6 @@ export default function MetricasML() {
       <div className={styles.filterBand}>
         <div className={styles.filterGroup}>
           {soloConVentasControl}
-          {ocultarSinStockControl}
           {staleHint}
         </div>
         <div className={styles.filterGroup}>
@@ -1651,12 +1641,6 @@ export default function MetricasML() {
             id: 'sin_atribuir',
             label: 'Publicidad sin atribuir',
             node: adsOn && ads?.unattributed ? <AdsUnattributedPanel unattributed={ads.unattributed} /> : null,
-          },
-          { id: 'auditoria_valor', label: 'Valor stock', node: canAudit ? <AuditoriaValorStock audit={auditoria} /> : null },
-          {
-            id: 'auditoria',
-            label: 'Auditoría de stock',
-            node: canAudit ? <AuditoriaTable audit={auditoria} /> : null,
           },
         ]}
       />

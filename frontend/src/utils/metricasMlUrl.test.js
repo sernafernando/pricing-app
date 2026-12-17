@@ -122,25 +122,10 @@ describe('metricasMlUrl', () => {
   });
 });
 
-describe('"Ocultar sin stock" in the URL and the presets (metricas-auditoria S6)', () => {
-  const read = (query) => readMetricasUrl(new URLSearchParams(query), { sortKeys: SORT_KEYS, today: TODAY });
-
-  it('is off by default and leaves the URL clean', () => {
-    expect(read('').ocultarSinStock).toBe(false);
-    expect(writeMetricasUrl(defaultView(), new URLSearchParams()).has('sin_stock')).toBe(false);
-  });
-
-  it('on, it travels as sin_stock=ocultar and reads back on', () => {
-    const params = writeMetricasUrl({ ...defaultView(), ocultarSinStock: true }, new URLSearchParams());
-    expect(params.get('sin_stock')).toBe('ocultar');
-    expect(read(params.toString()).ocultarSinStock).toBe(true);
-    expect(read('sin_stock=quizas').ocultarSinStock).toBe(false);
-  });
-
-  it('a preset keeps it like the other filters', () => {
-    expect(normalizeMetricasPresetParams(new URLSearchParams('sin_stock=ocultar&marcas=EPSON'))).toEqual({
-      sin_stock: 'ocultar',
-      marcas: 'EPSON',
-    });
+describe('"Ocultar sin stock" left the board with the stock audit (own screen, owner 16/12)', () => {
+  it('is no board param: the view has no such filter and a preset drops it', () => {
+    const view = readMetricasUrl(new URLSearchParams('sin_stock=ocultar'), { sortKeys: SORT_KEYS, today: TODAY });
+    expect(view).not.toHaveProperty('ocultarSinStock');
+    expect(normalizeMetricasPresetParams(new URLSearchParams('sin_stock=ocultar&marcas=EPSON'))).toEqual({ marcas: 'EPSON' });
   });
 });

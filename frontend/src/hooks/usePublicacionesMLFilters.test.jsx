@@ -842,10 +842,10 @@ describe('the stock audit left Publicaciones ML (metricas-auditoria S2)', () => 
     expect(filtersOf('/?vista=auditoria').vista).toBe('publicacion');
   });
 
-  it('an old vista=auditoria link goes to Métricas ML keeping its search and product filters', () => {
+  it('an old vista=auditoria link goes to Auditoría de stock keeping its search and product filters', () => {
     const params = new URLSearchParams('vista=auditoria&q=router&marcas=TP-LINK&categorias=Redes&subcategorias=12&pms=3&nivel=categoria&estado=active');
-    expect(auditoriaRedirect(params)).toBe('/metricas-ml?q=router&marcas=TP-LINK&categorias=Redes&subcategorias=12&pms=3');
-    expect(auditoriaRedirect(new URLSearchParams('vista=auditoria'))).toBe('/metricas-ml');
+    expect(auditoriaRedirect(params)).toBe('/auditoria-stock?q=router&marcas=TP-LINK&categorias=Redes&subcategorias=12&pms=3');
+    expect(auditoriaRedirect(new URLSearchParams('vista=auditoria'))).toBe('/auditoria-stock');
     expect(auditoriaRedirect(new URLSearchParams('vista=producto&q=router'))).toBeNull();
   });
 

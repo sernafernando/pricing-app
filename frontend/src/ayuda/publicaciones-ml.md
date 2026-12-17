@@ -56,8 +56,8 @@ Markup con sell out (las columnas **c/ SO**): en el grupo **Markup**, al lado de
 
 - **Actual** con una promo aplicada: el markup se calcula sobre lo que deja la promo que Mercado Libre aplica hoy (la **Activa ahora** de la pestaña **Promos**): su precio más lo que aporta Mercado Libre cuando la cofinancia (SMART, precio negociado, precio competitivo). Sin promo aplicada, sobre el precio de venta. En el detalle del markup, el precio dice **Promo activa (con lo que aporta Mercado Libre)**. Lo mismo vale para **Actual c/ SO**.
 - **Actual c/ SO** (con permiso para ver la ganancia): el markup al precio de hoy con el sell out que tiene hoy cada unidad sumado a la ganancia, sobre el costo SI; el mismo que muestra el encabezado del panel (**c/ SO**). Como **Actual**, es el rango de sus variaciones y ordena por la peor. Una unidad sin sell out muestra su markup actual (el tooltip lo aclara), aunque tenga sell in. Si falta el tipo de cambio o la base de la campaña dice **Pendiente**, como en **Precios**. En **Agrupado** es el rango de sus publicaciones.
-- **Real 30D c/ SO** (con permiso para ver las métricas y la ganancia): el markup real de las ventas de 30 días con el sell out que les tocó sumado a la ganancia, el mismo de **Real 30D** en la **Auditoría de stock** de Métricas ML; el sell in de esas ventas no se suma. Donde no hubo sell out, muestra el **Real 30D**. Está en **Publicaciones**, **Precios** y **Producto**; en **Agrupado**, como **Real 30D**, solo en las publicaciones.
-- Las dos van también en **Exportar** de **Publicaciones** y **Producto**, donde las columnas se llaman **Markup actual c/ SO** y **Markup real 30D c/ SO**; **Actual c/ SO** va en el Excel de la **Auditoría de stock** de Métricas ML (columnas **Markup actual c/ SO mín** y **Markup actual c/ SO máx**).
+- **Real 30D c/ SO** (con permiso para ver las métricas y la ganancia): el markup real de las ventas de 30 días con el sell out que les tocó sumado a la ganancia, el mismo de **Real 30D** en la **Auditoría de stock**; el sell in de esas ventas no se suma. Donde no hubo sell out, muestra el **Real 30D**. Está en **Publicaciones**, **Precios** y **Producto**; en **Agrupado**, como **Real 30D**, solo en las publicaciones.
+- Las dos van también en **Exportar** de **Publicaciones** y **Producto**, donde las columnas se llaman **Markup actual c/ SO** y **Markup real 30D c/ SO**; **Actual c/ SO** va en el Excel de la **Auditoría de stock** (columnas **Markup actual c/ SO mín** y **Markup actual c/ SO máx**).
 
 ### Ordenar columnas y guardar la vista
 
@@ -111,7 +111,7 @@ Promo aplicada: el renglón **Promo aplicada** (en todas las vistas) tiene **Tod
 
 ## Auditoría de stock
 
-La **Auditoría de stock** ya no está en Publicaciones ML: se mudó a **Métricas ML**, donde son dos paneles (**Valor stock** y **Auditoría de stock**) con el mismo permiso (**Ver auditoría de stock**). Un link viejo a la vista abre **Publicaciones**.
+La **Auditoría de stock** ya no está en Publicaciones ML: tiene su propia pantalla, **Reportes** → **Auditoría de stock**, con el mismo permiso (**Ver auditoría de stock**). Un link viejo a la vista abre **Auditoría de stock** con la búsqueda y los filtros de Marca, Categoría, Subcategoría y PM del link, si tenés ese permiso; si no, abre **Publicaciones**.
 
 ## Hay mejores ofertas
 

@@ -22,6 +22,7 @@ Spec coverage:
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, patch
 
@@ -30,22 +31,38 @@ from app.models.ml_publication_link import MlPublicationLink
 from app.scripts import sync_publication_links as sweep
 
 
-def _fake_ctx(db):
+def _fake_ctx(db, open_sessions=None):
     class _Ctx:
         def __enter__(self):
+            if open_sessions is not None:
+                open_sessions.append(1)
             return db
 
         def __exit__(self, *a):
+            if open_sessions is not None:
+                open_sessions.pop()
             return False
 
     return _Ctx()
+
+
+def _lock(blocked, taken=None):
+    """Stand-in for `advisory_lock.single_flight` (its Postgres behaviour: tests/core/test_advisory_lock_postgres.py)."""
+
+    @contextmanager
+    def single_flight(key, *, postgres=True):
+        if taken is not None:
+            taken.append(key)
+        yield blocked
+
+    return single_flight
 
 
 class TestCronSweep:
     def test_empty_due_set_no_http_call(self, db) -> None:
         with (
             patch.object(sweep, "get_background_db", side_effect=lambda: _fake_ctx(db)),
-            patch.object(sweep, "_try_acquire_sweep_lock", return_value=True),
+            patch.object(sweep.advisory_lock, "single_flight", _lock(None)),
             patch.object(sweep.ml_webhook_client, "get_items_full_batch", new_callable=AsyncMock) as mock_batch,
         ):
             sweep.run_sweep()
@@ -55,18 +72,19 @@ class TestCronSweep:
     def test_lock_not_acquired_exits_without_processing(self, db) -> None:
         """An overlapping sweep already holds the advisory lock -> this pass
         exits immediately, doing no HTTP fetch and no read of due rows."""
+        taken: list = []
         now = datetime.now(timezone.utc)
         db.add(MlPublicationLink(mla="MLA_DUE", item_id=1, fetched_at=now - timedelta(days=5)))
         db.commit()
 
         with (
             patch.object(sweep, "get_background_db", side_effect=lambda: _fake_ctx(db)),
-            patch.object(sweep, "_try_acquire_sweep_lock", return_value=False) as mock_lock,
+            patch.object(sweep.advisory_lock, "single_flight", _lock("locked", taken)),
             patch.object(sweep.ml_webhook_client, "get_items_full_batch", new_callable=AsyncMock) as mock_batch,
         ):
             sweep.run_sweep()
 
-        mock_lock.assert_called_once()
+        assert taken == [sweep._SWEEP_LOCK_KEY]
         mock_batch.assert_not_called()
 
     def test_selects_oldest_fetched_at_first_bounded(self, db) -> None:
@@ -77,7 +95,7 @@ class TestCronSweep:
 
         with (
             patch.object(sweep, "get_background_db", side_effect=lambda: _fake_ctx(db)),
-            patch.object(sweep, "_try_acquire_sweep_lock", return_value=True),
+            patch.object(sweep.advisory_lock, "single_flight", _lock(None)),
             patch.object(
                 sweep.ml_webhook_client,
                 "get_items_full_batch",
@@ -106,7 +124,7 @@ class TestCronSweep:
 
         with (
             patch.object(sweep, "get_background_db", side_effect=lambda: _fake_ctx(db)),
-            patch.object(sweep, "_try_acquire_sweep_lock", return_value=True),
+            patch.object(sweep.advisory_lock, "single_flight", _lock(None)),
             patch.object(
                 sweep.ml_webhook_client,
                 "get_items_full_batch",
@@ -121,3 +139,49 @@ class TestCronSweep:
             sweep.run_sweep()
 
         assert mock_persist.call_count == 2
+
+    def test_no_session_is_open_during_the_http_fetch(self, db) -> None:
+        """The due rows are read in a short session closed before the ML call: no connection (and no transaction)
+        is held across the HTTP round-trip, the lock included (it lives on its own direct connection)."""
+        now = datetime.now(timezone.utc)
+        db.add(MlPublicationLink(mla="MLA_DUE", item_id=1, fetched_at=now - timedelta(days=5)))
+        db.commit()
+        open_sessions: list = []
+        seen: list = []
+
+        async def fetch(mlas):
+            seen.append(len(open_sessions))
+            return {}
+
+        with (
+            patch.object(sweep, "get_background_db", side_effect=lambda: _fake_ctx(db, open_sessions)),
+            patch.object(sweep.advisory_lock, "single_flight", _lock(None)),
+            patch.object(sweep.ml_webhook_client, "get_items_full_batch", new=fetch),
+        ):
+            sweep.run_sweep()
+
+        assert seen == [0]
+
+    def test_the_sweep_takes_its_key_through_the_direct_single_flight_lock(self, db) -> None:
+        taken: list = []
+        with (
+            patch.object(sweep, "get_background_db", side_effect=lambda: _fake_ctx(db)),
+            patch.object(sweep.advisory_lock, "single_flight", _lock(None, taken)),
+            patch.object(sweep.ml_webhook_client, "get_items_full_batch", new_callable=AsyncMock),
+        ):
+            sweep.run_sweep()
+
+        assert taken == [sweep._SWEEP_LOCK_KEY]
+
+    def test_without_a_direct_url_nothing_is_swept(self, db) -> None:
+        now = datetime.now(timezone.utc)
+        db.add(MlPublicationLink(mla="MLA_DUE", item_id=1, fetched_at=now - timedelta(days=5)))
+        db.commit()
+        with (
+            patch.object(sweep, "get_background_db", side_effect=lambda: _fake_ctx(db)),
+            patch.object(sweep.advisory_lock, "single_flight", _lock("no_direct_url")),
+            patch.object(sweep.ml_webhook_client, "get_items_full_batch", new_callable=AsyncMock) as mock_batch,
+        ):
+            sweep.run_sweep()
+
+        mock_batch.assert_not_called()

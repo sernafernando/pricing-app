@@ -57,6 +57,7 @@ RUTAS_SIDEBAR: frozenset[str] = frozenset(
         "/ml-preguntas",
         "/consultas/ranking",
         "/metricas-ml",
+        "/auditoria-stock",
         "/ml-ads-aportes",
         "/ml-ventas-listado",
         "/dashboard-tplink",

@@ -60,6 +60,7 @@ export default function SmartRedirect() {
     { path: '/dashboard-ventas-fuera', permiso: 'ventas_fuera.ver_dashboard' },
     { path: '/dashboard-tienda-nube', permiso: 'ventas_tn.ver_dashboard' },
     { path: '/ultimos-cambios', permiso: 'productos.ver_auditoria' },
+    { path: '/auditoria-stock', permiso: 'ml_publicaciones.ver_auditoria_stock' },
     { path: '/calculos', permiso: 'reportes.ver_calculadora' },
     { path: '/notificaciones', permiso: 'reportes.ver_notificaciones' },
     { path: '/admin', permiso: 'admin.ver_panel' },
