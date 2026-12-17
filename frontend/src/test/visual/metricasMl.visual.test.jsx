@@ -88,14 +88,15 @@ const routeGet = (url) => {
 
 // Demo brands for the "Ranking de marcas" panel (metricas-auditoria S8), shaped like the board's brand rows.
 const RANKING_MARCAS = [
-  ['Epson', 1840, 48210300.5, 6120400.2, 14.6, 6402100.2, 15.3],
-  ['Lenovo', 615, 39120800, 4210300.8, 12.1, null, null],
-  ['HP', 902, 21450600.75, 2980100.1, 16.1, 3050200.4, 16.5],
-  ['TP-Link', 2310, 18730200, 2410500.3, 14.8, null, null],
-  ['Kingston', 1205, 9870400.4, 1320600, 15.4, null, null],
-].map(([title, units, gross, tg, markup, tgSo, markupSo]) => ({
+  ['Epson', 1650, 1840, 48210300.5, 6120400.2, 14.6, 6402100.2, 15.3],
+  ['TP-Link', 1980, 2310, 18730200, 2410500.3, 14.8, null, null],
+  ['Kingston', 1100, 1205, 9870400.4, 1320600, 15.4, null, null],
+  ['HP', 840, 902, 21450600.75, 2980100.1, 16.1, 3050200.4, 16.5],
+  ['Lenovo', 590, 615, 39120800, 4210300.8, 12.1, null, null],
+].map(([title, operations, units, gross, tg, markup, tgSo, markupSo]) => ({
   key: title.toLowerCase(),
   title,
+  operations,
   units,
   gross,
   gross_sin_iva: gross / 1.21,
