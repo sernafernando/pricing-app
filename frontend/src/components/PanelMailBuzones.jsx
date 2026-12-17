@@ -3,6 +3,7 @@ import { Pencil, Plug, Plus, Save, Users, X } from 'lucide-react';
 import api from '../services/api';
 import styles from './PanelMailBuzones.module.css';
 import { errorApi } from './mail/errorApi';
+import { buscarDominio, llenarDesdeDominio } from './mail/dominios';
 
 const VACIO = {
   direccion: '',
@@ -36,7 +37,8 @@ export default function PanelMailBuzones() {
   const [buzones, setBuzones] = useState([]);
   const [usuarios, setUsuarios] = useState([]);
   const [roles, setRoles] = useState([]);
-  const [form, setForm] = useState(null); // { id?: number, valores }
+  const [form, setForm] = useState(null); // { id?, valores, dominioId?, usuarioAuto? }
+  const [dominios, setDominios] = useState([]); // loaded on each "Nuevo buzón": a domain just created is there
   const [asignando, setAsignando] = useState(null); // { id, usuario_ids, rol_ids }
   const [mensaje, setMensaje] = useState(null);
   const [ocupado, setOcupado] = useState(false);
@@ -135,7 +137,35 @@ export default function PanelMailBuzones() {
   };
 
   const valor = (k) => form.valores[k];
-  const cambiar = (k, v) => setForm({ ...form, valores: { ...form.valores, [k]: v } });
+  const cambiar = (k, v) =>
+    setForm((f) => {
+      const valores = { ...f.valores, [k]: v };
+      if (f.id) return { ...f, valores }; // an existing mailbox is edited field by field, never refilled
+      if (k === 'usuario') return { ...f, valores, usuarioAuto: false }; // typed by hand: it stays
+      if (k !== 'direccion') return { ...f, valores };
+      // A new mailbox: an address of a loaded domain fills that domain's servers once (when the domain changes),
+      // and with "address = user" the user follows the address until it is typed by hand.
+      const dominio = buscarDominio(dominios, v);
+      const otro = dominio && dominio.id !== f.dominioId;
+      const llenos = otro ? llenarDesdeDominio(valores, dominio) : valores;
+      const usuarioSigue = f.usuarioAuto && dominio?.usuario_es_direccion;
+      return {
+        ...f,
+        dominioId: dominio?.id ?? '',
+        valores: usuarioSigue ? { ...llenos, usuario: v } : llenos,
+      };
+    });
+
+  const elegirDominio = (id) =>
+    setForm((f) => {
+      const dominio = dominios.find((d) => d.id === Number(id));
+      if (!dominio) return { ...f, dominioId: '' };
+      const local = f.valores.direccion.split('@')[0];
+      const direccion = local ? `${local}@${dominio.dominio}` : f.valores.direccion;
+      const valores = { ...llenarDesdeDominio(f.valores, dominio), direccion };
+      if (f.usuarioAuto && dominio.usuario_es_direccion && local) valores.usuario = direccion;
+      return { ...f, dominioId: dominio.id, valores };
+    });
 
   return (
     <div className={styles.container}>
@@ -149,7 +179,11 @@ export default function PanelMailBuzones() {
           className={styles.botonPrimario}
           onClick={() => {
             setAsignando(null);
-            setForm({ valores: { ...VACIO } });
+            setForm({ valores: { ...VACIO }, dominioId: '', usuarioAuto: true });
+            api
+              .get('/mail/dominios')
+              .then(({ data }) => setDominios(Array.isArray(data) ? data : []))
+              .catch(() => setDominios([])); // without domains the form is typed by hand, as before
           }}
         >
           <Plus size={14} /> Nuevo buzón
@@ -164,6 +198,23 @@ export default function PanelMailBuzones() {
 
       {form && (
         <form className={styles.formulario} onSubmit={guardar} autoComplete="off">
+          {!form.id && dominios.length > 0 && (
+            <label className={styles.campo}>
+              <span>Dominio</span>
+              <select
+                className={styles.input}
+                value={form.dominioId ?? ''}
+                onChange={(e) => elegirDominio(e.target.value)}
+              >
+                <option value="">Otro (lo escribo yo)</option>
+                {dominios.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.dominio}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           {CAMPOS.map(({ key, label, type }) => (
             <label key={key} className={styles.campo}>
               <span>{label}</span>
