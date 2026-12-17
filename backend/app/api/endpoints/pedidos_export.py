@@ -13,7 +13,8 @@ import httpx
 import logging
 
 from app.core.database import get_db, get_async_db
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, require_permiso
+from app.api.endpoints._permisos_preparacion import PERMISO_PEDIDOS_EXPORT
 from app.models.sale_order_header import SaleOrderHeader, presente_en_gbp
 from app.models.sale_order_detail import SaleOrderDetail, de_pedido_presente
 from app.models.export_87_snapshot import Export87Snapshot
@@ -101,7 +102,11 @@ class EstadisticasExportResponse(BaseModel):
     ultima_actualizacion: Optional[datetime]
 
 
-@router.get("/pedidos-export/por-export/{export_id}", response_model=List[PedidoExportResponse])
+@router.get(
+    "/pedidos-export/por-export/{export_id}",
+    dependencies=[Depends(require_permiso(PERMISO_PEDIDOS_EXPORT))],
+    response_model=List[PedidoExportResponse],
+)
 def obtener_pedidos_por_export(
     export_id: int,
     db: Session = Depends(get_db),
@@ -196,7 +201,11 @@ def obtener_pedidos_por_export(
     return result
 
 
-@router.get("/pedidos-export/estadisticas/{export_id}", response_model=EstadisticasExportResponse)
+@router.get(
+    "/pedidos-export/estadisticas/{export_id}",
+    dependencies=[Depends(require_permiso(PERMISO_PEDIDOS_EXPORT))],
+    response_model=EstadisticasExportResponse,
+)
 def obtener_estadisticas_export(
     export_id: int, db: Session = Depends(get_db), current_user: dict = Depends(get_current_user)
 ):
@@ -267,7 +276,9 @@ def obtener_estadisticas_export(
     )
 
 
-@router.post("/pedidos-export/asignar-codigo-envio/{soh_id}")
+@router.post(
+    "/pedidos-export/asignar-codigo-envio/{soh_id}", dependencies=[Depends(require_permiso(PERMISO_PEDIDOS_EXPORT))]
+)
 def asignar_codigo_envio(
     soh_id: int, codigo: str, db: Session = Depends(get_db), current_user: dict = Depends(get_current_user)
 ):
@@ -296,7 +307,11 @@ def asignar_codigo_envio(
     return {"mensaje": "Código asignado correctamente", "soh_id": soh_id, "codigo": codigo}
 
 
-@router.get("/pedidos-export/todos", response_model=List[PedidoExportResponse])
+@router.get(
+    "/pedidos-export/todos",
+    dependencies=[Depends(require_permiso(PERMISO_PEDIDOS_EXPORT))],
+    response_model=List[PedidoExportResponse],
+)
 def obtener_todos_pedidos_export(
     db: Session = Depends(get_db),
     current_user: dict = Depends(get_current_user),
@@ -368,7 +383,7 @@ def obtener_todos_pedidos_export(
     return result
 
 
-@router.post("/pedidos-export/sincronizar-export-80")
+@router.post("/pedidos-export/sincronizar-export-80", dependencies=[Depends(require_permiso(PERMISO_PEDIDOS_EXPORT))])
 async def sincronizar_export_80(
     db: Session = Depends(get_async_db),
     force_full: bool = Query(False, description="Forzar sincronización completa (puede tardar varios minutos)"),
@@ -830,7 +845,11 @@ async def procesar_pedidos_export_80_async(data: List[Dict[str, Any]], db: Sessi
         raise  # Re-raise para que el endpoint capture el error
 
 
-@router.get("/pedidos-export/{soh_id}/items", response_model=List[PedidoExportItem])
+@router.get(
+    "/pedidos-export/{soh_id}/items",
+    dependencies=[Depends(require_permiso(PERMISO_PEDIDOS_EXPORT))],
+    response_model=List[PedidoExportItem],
+)
 def obtener_items_pedido(soh_id: int, db: Session = Depends(get_db), current_user: dict = Depends(get_current_user)):
     """Obtiene los items/productos de un pedido específico"""
 
@@ -855,7 +874,9 @@ def obtener_items_pedido(soh_id: int, db: Session = Depends(get_db), current_use
     return result
 
 
-@router.get("/pedidos-export/estadisticas-sincronizacion")
+@router.get(
+    "/pedidos-export/estadisticas-sincronizacion", dependencies=[Depends(require_permiso(PERMISO_PEDIDOS_EXPORT))]
+)
 def estadisticas_sincronizacion(db: Session = Depends(get_db), current_user: dict = Depends(get_current_user)):
     """Obtiene estadísticas de la última sincronización del export 80"""
 

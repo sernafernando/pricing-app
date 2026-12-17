@@ -8,6 +8,7 @@ ambiguous EAN doubt), product 3 "Notebook" (14 and 15 sin vincular, 16 inactive)
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from decimal import Decimal
 
 import pytest
@@ -18,10 +19,12 @@ from app.models.auditoria import Auditoria, TipoAccion
 from app.models.markup_tienda import TiendaConfig
 from app.models.producto import ProductoERP, ProductoPricing
 from app.models.tienda_nube_producto import TiendaNubeProducto
-from app.models.tn_vinculaciones import TnPushLog, TnSyncCampo, TnVinculoVariante
+from app.models.tn_vinculaciones import TnPushLog, TnPushPendiente, TnSyncCampo, TnVinculoVariante
 from app.services import tn_reconciliation_service
 from app.services.tienda_nube_product_client import TiendaNubeProductClient, TnProductLookupError, TnRateLimited
+from app.services.tn_vinculaciones import empuje
 from app.services.tn_vinculaciones import gbp as gbp_modulo
+from app.services.tn_vinculaciones.encolar import PUSH_ERROR, PUSH_PENDIENTE
 from app.services.tn_vinculaciones.baseline import precio_tn_nuestro
 from app.services.tn_vinculaciones.gbp import ErrorLecturaGbp, RelacionGbp
 from app.services.tn_vinculaciones.importar import ImportEnCurso, importar_desde_gbp
@@ -859,6 +862,163 @@ class TestEmpujarAhora:
         _flag(monkeypatch, True)
 
         r = client.post(f"{URL}/17/empujar-ahora", headers=auth_headers, json=cuerpo)
+
+        assert r.status_code == status
+        assert tn_escritura["llamadas"] == []
+
+
+class TestEmpujarVarios:
+    """L-bulk: "Empujar ahora" for the ticked rows or every pilot row, one reason and one confirmation for the batch,
+    the single push's gates, never while a drain runs, and a summary of sent and failed variants with the reasons."""
+
+    URL_MASIVO = f"{URL}/empujar"
+    MOTIVO = {"motivo": "Precios nuevos de la lista"}
+
+    def test_needs_the_tn_publishing_permission(
+        self, client, db, auth_headers, piloto_17, puede_ver, puede_corregir, tn_escritura, monkeypatch
+    ) -> None:
+        _flag(monkeypatch, True)
+
+        r = client.post(self.URL_MASIVO, headers=auth_headers, json={"todos": True, **self.MOTIVO})
+
+        assert r.status_code == 403 and PUBLICAR in r.text
+        assert tn_escritura["llamadas"] == []
+
+    def test_with_the_flag_off_it_is_a_409_and_writes_nothing(
+        self, client, db, auth_headers, piloto_17, puede_publicar, tn_escritura, monkeypatch
+    ) -> None:
+        _flag(monkeypatch, False)
+
+        r = client.post(self.URL_MASIVO, headers=auth_headers, json={"todos": True, **self.MOTIVO})
+
+        assert r.status_code == 409 and "El envío a Tienda Nube está apagado." in r.text
+        assert tn_escritura["llamadas"] == [] and db.query(TnPushLog).count() == 0
+
+    def test_ticked_rows_go_in_one_request_and_the_others_are_listed_with_the_reason(
+        self, client, db, auth_headers, active_user, piloto_17, puede_publicar, tn_escritura, monkeypatch
+    ) -> None:
+        _flag(monkeypatch, True)
+
+        r = client.post(
+            self.URL_MASIVO, headers=auth_headers, json={"tn_variant_ids": [17, 12, 13, 999], **self.MOTIVO}
+        )
+
+        assert r.status_code == 200, r.text
+        assert r.json() == {
+            "enviadas": [17, 12],
+            "fallidas": [
+                {"tn_variant_id": 13, "motivo": "La variante no está en el piloto."},
+                {"tn_variant_id": 999, "motivo": "No existe esa variante."},
+            ],
+        }
+        assert tn_escritura["llamadas"] == [
+            [
+                {
+                    "id": 1,
+                    "variants": [
+                        {"id": 17, "price": "1100.00", "inventory_levels": [{"stock": 5}]},
+                        {"id": 12, "inventory_levels": [{"stock": 0}]},
+                    ],
+                }
+            ]
+        ]
+        empujes = [
+            a
+            for variante in (12, 17)
+            for a in _auditoria(db, variante)
+            if a.tipo_accion == TipoAccion.TN_VINCULO_EMPUJADO
+        ]
+        assert [(a.entidad_id, a.comentario, a.usuario_id) for a in empujes] == [
+            (12, "status 200 · Precios nuevos de la lista", active_user.id),
+            (17, "status 200 · Precios nuevos de la lista", active_user.id),
+        ]
+
+    def test_todos_pushes_every_pilot_row_in_fallan_en_gbp(
+        self, client, db, auth_headers, piloto_17, puede_publicar, tn_escritura, monkeypatch
+    ) -> None:
+        _flag(monkeypatch, True)
+        _fila(db, 13).en_piloto = True  # in the pilot but not in Fallan en GBP: never pushed
+        db.flush()
+
+        r = client.post(self.URL_MASIVO, headers=auth_headers, json={"todos": True, **self.MOTIVO})
+
+        assert r.status_code == 200, r.text
+        assert r.json() == {"enviadas": [12, 17], "fallidas": []}
+        assert [v["id"] for v in tn_escritura["llamadas"][0][0]["variants"]] == [12, 17]
+
+    def test_a_rejection_is_listed_with_tns_reason(
+        self, client, db, auth_headers, piloto_17, puede_publicar, tn_escritura, monkeypatch
+    ) -> None:
+        _flag(monkeypatch, True)
+        tn_escritura["respuesta"] = {"ok": False, "status_code": 422, "ambiguous": False, "body": {"price": "inválido"}}
+
+        r = client.post(self.URL_MASIVO, headers=auth_headers, json={"tn_variant_ids": [17], **self.MOTIVO})
+
+        assert r.status_code == 200, r.text
+        assert r.json()["enviadas"] == []
+        ((fallida),) = r.json()["fallidas"]
+        assert fallida["tn_variant_id"] == 17 and fallida["motivo"].startswith("precio: status 422")
+
+    def test_a_429_lists_the_variants_as_not_sent(
+        self, client, db, auth_headers, piloto_17, puede_publicar, tn_escritura, monkeypatch
+    ) -> None:
+        _flag(monkeypatch, True)
+        tn_escritura["respuesta"] = TnRateLimited(9)
+
+        r = client.post(self.URL_MASIVO, headers=auth_headers, json={"tn_variant_ids": [17], **self.MOTIVO})
+
+        assert r.status_code == 200, r.text
+        assert r.json()["enviadas"] == []
+        assert "429" in r.json()["fallidas"][0]["motivo"]
+        assert len(tn_escritura["llamadas"]) == 1
+
+    def test_while_a_drain_runs_nothing_is_sent(
+        self, client, db, auth_headers, piloto_17, puede_publicar, tn_escritura, monkeypatch
+    ) -> None:
+        _flag(monkeypatch, True)
+
+        @contextmanager
+        def ocupado(_db):
+            yield "drenaje_en_curso"
+
+        monkeypatch.setattr(empuje, "_un_drenaje", ocupado)
+
+        r = client.post(self.URL_MASIVO, headers=auth_headers, json={"todos": True, **self.MOTIVO})
+
+        assert r.status_code == 409 and "Hay un envío automático en curso, probá en un minuto." in r.text
+        assert tn_escritura["llamadas"] == [] and db.query(TnPushLog).count() == 0
+
+    def test_a_given_up_item_goes_back_to_the_queue(
+        self, client, db, auth_headers, piloto_17, puede_publicar, tn_escritura, monkeypatch
+    ) -> None:
+        _flag(monkeypatch, True)
+        db.add(TnPushPendiente(item_id=10, token="viejo", motivo="stock", intentos=10, estado=PUSH_ERROR))
+        db.flush()
+
+        r = client.post(self.URL_MASIVO, headers=auth_headers, json={"tn_variant_ids": [17], **self.MOTIVO})
+
+        assert r.status_code == 200, r.text
+        db.expire_all()
+        fila = db.get(TnPushPendiente, 10)
+        assert (fila.estado, fila.intentos, fila.token != "viejo") == (PUSH_PENDIENTE, 0, True)
+
+    @pytest.mark.parametrize(
+        ("cuerpo", "status"),
+        [
+            ({"motivo": "x"}, 422),  # neither rows nor todos
+            ({"tn_variant_ids": [17], "todos": True, "motivo": "x"}, 422),  # both
+            ({"tn_variant_ids": [], "motivo": "x"}, 422),
+            ({"tn_variant_ids": list(range(1, 202)), "motivo": "x"}, 422),
+            ({"todos": True}, 422),
+            ({"todos": True, "motivo": "   "}, 400),
+        ],
+    )
+    def test_rows_or_todos_and_one_reason_are_required(
+        self, client, db, auth_headers, piloto_17, puede_publicar, tn_escritura, monkeypatch, cuerpo, status
+    ) -> None:
+        _flag(monkeypatch, True)
+
+        r = client.post(self.URL_MASIVO, headers=auth_headers, json=cuerpo)
 
         assert r.status_code == status
         assert tn_escritura["llamadas"] == []

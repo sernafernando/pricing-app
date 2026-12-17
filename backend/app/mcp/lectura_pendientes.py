@@ -4,12 +4,4 @@ Each prefix is one mount of the app. Its slice moves every GET under it to `lect
 permission), to `tools.EXCLUDED_ROUTES` (with a reason) or to a curated tool, then removes the prefix here. A GET
 under a prefix not listed here (a new module) must be decided before CI passes (tests/mcp/test_mcp_lectura.py)."""
 
-PENDIENTES: tuple[str, ...] = (
-    "/api/claims-dashboard",
-    "/api/ml-ads",
-    "/api/ml-bot",
-    "/api/rma-control-deposito",
-    "/api/rma-proveedores",
-    "/api/rma-seguimiento",
-    "/api/seriales",
-)
+PENDIENTES: tuple[str, ...] = ()

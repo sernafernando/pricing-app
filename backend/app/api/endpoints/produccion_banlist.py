@@ -11,7 +11,8 @@ from datetime import datetime
 from app.core.database import get_db
 from app.models.produccion_banlist import ProduccionBanlist, ProduccionPrearmado
 from app.models.producto import ProductoERP
-from app.api.deps import get_current_user, get_current_admin
+from app.api.deps import get_current_admin, get_current_user, require_algun_permiso, require_permiso
+from app.api.endpoints._permisos_preparacion import PERMISOS_PREPARACION_LECTURA, PERMISO_PREARMADO
 
 router = APIRouter()
 
@@ -51,7 +52,11 @@ class PrearmadoRequest(BaseModel):
 # ========================================================================
 
 
-@router.get("/produccion-banlist", response_model=List[BanlistItemResponse])
+@router.get(
+    "/produccion-banlist",
+    dependencies=[Depends(require_algun_permiso(PERMISOS_PREPARACION_LECTURA))],
+    response_model=List[BanlistItemResponse],
+)
 def obtener_banlist(db: Session = Depends(get_db), current_user: dict = Depends(get_current_user)):
     """Obtiene todos los items en el banlist de producción"""
     items = db.query(ProduccionBanlist).order_by(ProduccionBanlist.fecha_creacion.desc()).all()
@@ -103,14 +108,22 @@ def quitar_de_banlist(item_id: int, db: Session = Depends(get_db), current_user=
 # ========================================================================
 
 
-@router.get("/produccion-prearmado", response_model=List[PrearmadoItemResponse])
+@router.get(
+    "/produccion-prearmado",
+    dependencies=[Depends(require_algun_permiso(PERMISOS_PREPARACION_LECTURA))],
+    response_model=List[PrearmadoItemResponse],
+)
 def obtener_prearmados(db: Session = Depends(get_db), current_user: dict = Depends(get_current_user)):
     """Obtiene todos los items marcados como pre-armados"""
     items = db.query(ProduccionPrearmado).order_by(ProduccionPrearmado.fecha_creacion.desc()).all()
     return items
 
 
-@router.post("/produccion-prearmado/{item_id}", response_model=PrearmadoItemResponse)
+@router.post(
+    "/produccion-prearmado/{item_id}",
+    dependencies=[Depends(require_permiso(PERMISO_PREARMADO))],
+    response_model=PrearmadoItemResponse,
+)
 def marcar_prearmado(
     item_id: int, request: PrearmadoRequest, db: Session = Depends(get_db), current_user=Depends(get_current_user)
 ):
@@ -141,7 +154,7 @@ def marcar_prearmado(
     return prearmado_item
 
 
-@router.delete("/produccion-prearmado/{item_id}")
+@router.delete("/produccion-prearmado/{item_id}", dependencies=[Depends(require_permiso(PERMISO_PREARMADO))])
 def desmarcar_prearmado(item_id: int, db: Session = Depends(get_db), current_user=Depends(get_current_user)):
     """Desmarca un item como pre-armado"""
 
@@ -155,7 +168,7 @@ def desmarcar_prearmado(item_id: int, db: Session = Depends(get_db), current_use
     return {"message": "Marca de pre-armado removida", "item_id": item_id}
 
 
-@router.post("/produccion-prearmado/limpiar-desaparecidos")
+@router.post("/produccion-prearmado/limpiar-desaparecidos", dependencies=[Depends(require_permiso(PERMISO_PREARMADO))])
 def limpiar_prearmados_desaparecidos(db: Session = Depends(get_db), current_user=Depends(get_current_user)):
     """
     Limpia marcas de pre-armado de productos que ya no existen en el ERP.

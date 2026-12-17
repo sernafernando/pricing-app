@@ -14,9 +14,11 @@ import logging
 
 from app.core.database import get_db, get_async_db
 from app.models.pedido_export import PedidoExport
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, require_permiso
+from app.api.endpoints._permisos_preparacion import PERMISO_PEDIDOS_EXPORT
 
-router = APIRouter(dependencies=[Depends(get_current_user)])
+# No screen calls these (security sweep, #2742): they take the Export tab's permission.
+router = APIRouter(dependencies=[Depends(get_current_user), Depends(require_permiso(PERMISO_PEDIDOS_EXPORT))])
 logger = logging.getLogger(__name__)
 
 

@@ -17,7 +17,8 @@ from app.models.pedido_preparacion_cache import PedidoPreparacionCache
 from app.models.tb_item_association import TbItemAssociation
 from app.models.producto import ProductoERP
 from app.models.produccion_banlist import ProduccionBanlist, ProduccionPrearmado
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, require_algun_permiso
+from app.api.endpoints._permisos_preparacion import PERMISOS_PREPARACION_LECTURA, PERMISOS_PREPARACION_SYNC
 
 router = APIRouter()
 
@@ -87,7 +88,11 @@ class ComponenteProductoResponse(BaseModel):
 PRODUCCION_PATRONES = ["Notebook%", "NB%", "NB %", "PC ARMADA%", "AIO%", "AIO %"]
 
 
-@router.get("/pedidos-preparacion/resumen", response_model=List[ResumenProductoResponse])
+@router.get(
+    "/pedidos-preparacion/resumen",
+    dependencies=[Depends(require_algun_permiso(PERMISOS_PREPARACION_LECTURA))],
+    response_model=List[ResumenProductoResponse],
+)
 def obtener_resumen(
     db: Session = Depends(get_db),
     current_user: dict = Depends(get_current_user),
@@ -155,7 +160,11 @@ def obtener_resumen(
     ]
 
 
-@router.get("/pedidos-preparacion/estadisticas", response_model=EstadisticasResponse)
+@router.get(
+    "/pedidos-preparacion/estadisticas",
+    dependencies=[Depends(require_algun_permiso(PERMISOS_PREPARACION_LECTURA))],
+    response_model=EstadisticasResponse,
+)
 def obtener_estadisticas(db: Session = Depends(get_db), current_user: dict = Depends(get_current_user)):
     """
     Obtiene estadísticas de pedidos en preparación.
@@ -202,7 +211,9 @@ def obtener_estadisticas(db: Session = Depends(get_db), current_user: dict = Dep
     )
 
 
-@router.get("/pedidos-preparacion/tipos-envio")
+@router.get(
+    "/pedidos-preparacion/tipos-envio", dependencies=[Depends(require_algun_permiso(PERMISOS_PREPARACION_LECTURA))]
+)
 def obtener_tipos_envio(db: Session = Depends(get_db), current_user: dict = Depends(get_current_user)):
     """
     Obtiene los tipos de envío disponibles.
@@ -212,7 +223,11 @@ def obtener_tipos_envio(db: Session = Depends(get_db), current_user: dict = Depe
     return [t.ml_logistic_type for t in tipos if t.ml_logistic_type]
 
 
-@router.post("/pedidos-preparacion/sync", response_model=SyncResponse)
+@router.post(
+    "/pedidos-preparacion/sync",
+    dependencies=[Depends(require_algun_permiso(PERMISOS_PREPARACION_SYNC))],
+    response_model=SyncResponse,
+)
 async def sincronizar_pedidos(
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_async_db),
@@ -237,7 +252,11 @@ async def sincronizar_pedidos(
         return SyncResponse(status="error", message=str(e), count=0, timestamp=datetime.now(UTC).isoformat())
 
 
-@router.get("/pedidos-preparacion/componentes/{item_id}", response_model=List[ComponenteProductoResponse])
+@router.get(
+    "/pedidos-preparacion/componentes/{item_id}",
+    dependencies=[Depends(require_algun_permiso(PERMISOS_PREPARACION_LECTURA))],
+    response_model=List[ComponenteProductoResponse],
+)
 def obtener_componentes(item_id: int, db: Session = Depends(get_db), current_user: dict = Depends(get_current_user)):
     """
     Obtiene los componentes de un producto de producción desde tb_item_association.

@@ -13,3 +13,13 @@ PERMISOS_LECTURA = [
 
 # The catalog search: Gestionar Offsets and the Sell in / Sell out / tactical pickers (all inside /sell-in).
 PERMISOS_BUSCAR_CATALOGO = ["ventas_fuera.ver_dashboard", "ventas_tn.ver_dashboard", "sell_in.ver"]
+
+# The ERP product search (`/buscar-productos-erp`): Ventas fuera's Editar costo (dashboard and listado), Asignar
+# producto (listado), Tienda's Setup Markups, Envíos Flex's Remito manual and Publicaciones ML's Vincular producto.
+PERMISOS_BUSCAR_PRODUCTOS_ERP = [
+    "ventas_fuera.ver_dashboard",
+    "ventas_fuera.ver_metricas_pdf",
+    "productos.gestionar_markups_tienda",
+    "documentos.imprimir",
+    "ml_publicaciones.vincular",
+]
