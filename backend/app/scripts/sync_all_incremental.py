@@ -30,6 +30,7 @@ from app.core.database import SessionLocal
 from app.scripts.sync_erp_master_tables_incremental import main_async as sync_erp_master_tables
 from app.scripts.sync_commercial_transactions_incremental import sync_transacciones_incrementales
 from app.scripts.sync_item_transactions_incremental import sync_item_transactions_incremental
+from app.services.ct_cabeceras_faltantes import sync_cabeceras_faltantes
 from app.scripts.sync_item_transaction_details_incremental import sync_details_incremental
 from app.scripts.sync_ml_orders_incremental import sync_ml_orders_incremental
 from app.scripts.sync_ml_orders_detail_incremental import sync_ml_orders_detail_incremental
@@ -85,6 +86,15 @@ async def ejecutar_todas_sincronizaciones():
             "nombre": "Item Transactions",
             "emoji": "📦",
             "funcion": sync_item_transactions_incremental,
+            "args_batch": False,
+        },
+        {
+            # Headers of documents whose lines arrived without them (an invoice dated weeks back but loaded now):
+            # the header syncs read by document date and never see it. Before the list cost history, so GBP's list
+            # rewrite at its load is recognised as automatic and the purchase enters the costo SI.
+            "nombre": "Cabeceras faltantes (comprobantes con líneas y sin cabecera)",
+            "emoji": "🧾",
+            "funcion": sync_cabeceras_faltantes,
             "args_batch": False,
         },
         {"nombre": "Item Transaction Details", "emoji": "📋", "funcion": sync_details_incremental, "args_batch": False},
