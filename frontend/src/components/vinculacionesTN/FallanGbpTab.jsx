@@ -17,6 +17,10 @@ const RESULTADO_CAMPO = (campo) => {
   return `${campo.campo} sin confirmar`;
 };
 
+/** "3 enviadas, 1 falló" for the bulk push summary. */
+const textoResumen = ({ enviadas, fallidas }) =>
+  `${enviadas.length} ${enviadas.length === 1 ? 'enviada' : 'enviadas'}, ${fallidas.length} ${fallidas.length === 1 ? 'falló' : 'fallaron'}`;
+
 const COLUMNAS = [
   {
     id: 'piloto',
@@ -49,12 +53,14 @@ const COLUMNAS = [
 /**
  * Fallan en GBP: GBP links them but has price, promo and stock in 0. They are the pilot: with
  * `admin.gestionar_tn_publicacion`, rows go in or out of the pilot (per row or the selected ones, up to 200) and a
- * pilot row can be pushed now (confirmation and reason). Refused variants are listed with their reason.
+ * pilot row can be pushed now (confirmation and reason), or the ticked rows / every pilot row at once with one reason
+ * for the batch and a summary of what was sent and what failed. Refused variants are listed with their reason.
  */
 export default function FallanGbpTab({ version, puedePublicar, onHecho }) {
   const [accion, setAccion] = useState(null);
   const [seleccionadas, setSeleccionadas] = useState(() => new Set());
   const [rechazadas, setRechazadas] = useState([]);
+  const [resumenEnvio, setResumenEnvio] = useState(null);
 
   const piloto = (ids, incluir) =>
     setAccion({
@@ -84,6 +90,22 @@ export default function FallanGbpTab({ version, puedePublicar, onHecho }) {
         const { data } = await api.empujarAhora(fila.tn_variant_id, motivo);
         if (!data?.length) return 'No había nada para enviar.';
         return `Enviado a Tienda Nube: ${data.map(RESULTADO_CAMPO).join(' · ')}`;
+      },
+    });
+
+  const empujarVarios = (ids) =>
+    setAccion({
+      titulo: 'Empujar ahora a Tienda Nube',
+      subtitulo: ids ? `${ids.length} ${ids.length === 1 ? 'variante seleccionada' : 'variantes seleccionadas'}` : 'Todas las variantes del piloto',
+      texto:
+        'Se envían ahora nuestro precio y stock de cada variante a Tienda Nube, con un solo motivo para todas. Es un envío real y queda auditado. Las que no estén en el piloto se saltean.',
+      boton: 'Empujar',
+      peligro: true,
+      ejecutar: async ({ motivo }) => {
+        const { data } = await api.empujarVarios(ids ? { tnVariantIds: ids, motivo } : { todos: true, motivo });
+        setResumenEnvio(data);
+        setSeleccionadas(new Set());
+        return textoResumen(data);
       },
     });
 
@@ -142,6 +164,30 @@ export default function FallanGbpTab({ version, puedePublicar, onHecho }) {
         Pricing solo empuja precio y stock de las variantes en el piloto, y solo cuando cambian de nuestro lado,
         partiendo de lo que hoy tiene Tienda Nube. Con el envío apagado, solo registra lo que empujaría.
       </p>
+      {puedePublicar && (
+        <div className={styles.botones} role="group" aria-label="Acciones del piloto">
+          <button type="button" className="btn-tesla outline sm" onClick={() => empujarVarios(null)}>
+            <Send size={14} aria-hidden="true" /> Empujar todos los del piloto
+          </button>
+        </div>
+      )}
+      {resumenEnvio && (
+        <div className={styles.rechazadas} role="status" aria-label="Resultado del envío a Tienda Nube">
+          <p className={styles.rechazadasTitulo}>{textoResumen(resumenEnvio)}</p>
+          {resumenEnvio.fallidas.length > 0 && (
+            <ul>
+              {resumenEnvio.fallidas.map((f) => (
+                <li key={f.tn_variant_id}>
+                  Variante {f.tn_variant_id}: {f.motivo}
+                </li>
+              ))}
+            </ul>
+          )}
+          <button type="button" className="btn-tesla ghost sm" onClick={() => setResumenEnvio(null)}>
+            Cerrar
+          </button>
+        </div>
+      )}
       {puedePublicar && ids.length > 0 && (
         <div className={styles.barraSeleccion} aria-label="Acciones con las seleccionadas" role="group">
           <span>
@@ -152,6 +198,9 @@ export default function FallanGbpTab({ version, puedePublicar, onHecho }) {
           </button>
           <button type="button" className="btn-tesla outline sm" onClick={() => piloto(ids, false)}>
             Sacar del piloto ({ids.length})
+          </button>
+          <button type="button" className="btn-tesla outline sm" onClick={() => empujarVarios(ids)}>
+            <Send size={14} aria-hidden="true" /> Empujar ahora ({ids.length})
           </button>
         </div>
       )}
