@@ -77,11 +77,11 @@
   color: var(--cf-text-secondary);
   padding: 12px 16px;
   border-bottom: 1px solid var(--cf-border-subtle);
-  text-align: left;
+  text-align: center;
 }
 
 .thNum {
-  text-align: right;
+  text-align: center;
 }
 
 .table td {

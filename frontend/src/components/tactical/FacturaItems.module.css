@@ -109,7 +109,7 @@
   font-size: 11px;
   font-weight: 600;
   color: var(--cf-text-tertiary);
-  text-align: left;
+  text-align: center;
   border-bottom: 1px solid var(--cf-border-default);
 }
 
@@ -126,12 +126,12 @@
   border-bottom: 0;
 }
 
-.tabla th.num,
+/* Figures right-aligned; a `th.num` title stays centred (`.tabla th` outranks `.num`). */
 .num {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
-  text-align: right;
   white-space: nowrap;
+  text-align: right;
 }
 
 .codigo {

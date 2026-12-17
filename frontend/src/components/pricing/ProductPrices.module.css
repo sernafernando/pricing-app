@@ -180,7 +180,7 @@
 .table thead th {
   padding: var(--spacing-xs);
   border-bottom: 1px solid var(--cf-border-default);
-  text-align: right;
+  text-align: center;
   font-size: var(--font-xs);
   font-weight: var(--font-medium);
   white-space: nowrap;
@@ -189,7 +189,7 @@
 
 .table thead th:first-child {
   padding-left: var(--spacing-sm);
-  text-align: left;
+  text-align: center;
 }
 
 .row + .row {

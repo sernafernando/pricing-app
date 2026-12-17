@@ -299,8 +299,11 @@
 .cuerpo :global(td) {
   padding: var(--space-2) var(--space-3);
   border: 1px solid var(--border-primary);
-  text-align: left;
   vertical-align: top;
+}
+
+.cuerpo :global(td) {
+  text-align: left;
 }
 
 .cuerpo :global(th) {

@@ -40,6 +40,9 @@
   padding: 6px 8px;
   border-bottom: 1px solid var(--ventas-divider);
   color: var(--cf-text-primary);
+}
+
+.table td {
   text-align: left;
 }
 

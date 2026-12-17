@@ -162,7 +162,7 @@
 }
 
 .table th {
-  text-align: left;
+  text-align: center;
   padding: var(--spacing-sm) var(--spacing-md);
   font-size: var(--font-xs);
   font-weight: 600;
@@ -651,7 +651,7 @@
 }
 
 .bloquesTable th {
-  text-align: left;
+  text-align: center;
   padding: var(--spacing-xs) var(--spacing-md);
   font-size: var(--font-xs);
   font-weight: 600;

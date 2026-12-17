@@ -224,8 +224,11 @@
 .tabla td {
   padding: var(--space-2) var(--space-3);
   border-bottom: 1px solid var(--cf-border-default);
-  text-align: left;
   color: var(--cf-text-primary);
+}
+
+.tabla td {
+  text-align: left;
 }
 
 .tabla th {
