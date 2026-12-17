@@ -55,7 +55,7 @@ ERROR_GBP = "No se pudo leer GBP. Probá de nuevo en un rato."
 ERROR_IMPORT_EN_CURSO = "Ya se están releyendo los vínculos de GBP. Probá de nuevo en un rato."
 ERROR_TN = "No se pudo leer Tienda Nube. Probá de nuevo en un rato."
 ESPERAR_TN = "Tienda Nube pidió esperar. Probá de nuevo en un rato."
-ENVIO_APAGADO = "El envío a Tienda Nube está apagado."
+ENVIO_APAGADO = empuje.ENVIO_APAGADO
 RETRY_AFTER_POR_DEFECTO = 5
 
 

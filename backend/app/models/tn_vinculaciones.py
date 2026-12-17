@@ -86,3 +86,6 @@ class TnPushPendiente(Base):
     intentos = Column(Integer, nullable=False, server_default="0", default=0)
     proximo_intento_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now(), index=True)
     ultimo_error = Column(Text, nullable=True)
+    # 'pendiente' (the drain takes it when due) or 'error' (`empuje.MAX_INTENTOS` failures in a row: shown in the
+    # window, never taken nor reset by an enqueue; only "Empujar ahora" re-opens it)
+    estado = Column(String(16), nullable=False, server_default="pendiente", default="pendiente")

@@ -33,7 +33,15 @@ from app.models.usuario import AuthProvider, RolUsuario, Usuario
 from app.services import tn_reconciliation_service
 from app.services.tienda_nube_product_client import TnProductLookupError, TnRateLimited
 from app.services.tn_vinculaciones import empuje
-from app.services.tn_vinculaciones.encolar import encolar_tn
+from app.services.tn_vinculaciones import consultas
+from app.services.tn_vinculaciones.correcciones import CorreccionError
+from app.services.tn_vinculaciones.encolar import (
+    MOTIVO_REVISION,
+    MOTIVO_STOCK,
+    PUSH_ERROR,
+    PUSH_PENDIENTE,
+    encolar_tn,
+)
 from app.workers.context import WorkerContext
 from app.workers.handlers import tn_vinculaciones_push
 from app.workers.handlers.tn_vinculaciones_push import handler
@@ -698,3 +706,119 @@ class TestCambiosExternos:
         pendientes = _pendientes(db)
         assert sorted(pendientes) == [10, 20]
         assert all(fila.intentos == 1 and "429" in fila.ultimo_error for fila in pendientes.values())
+
+
+RECHAZO = {"ok": False, "status_code": 422, "ambiguous": False, "body": {"error": "x"}}
+
+
+def _a_un_intento_del_tope(db) -> None:
+    encolar_tn(db, [10], "prueba")
+    db.query(TnPushPendiente).update({"intentos": empuje.MAX_INTENTOS - 1})
+    db.flush()
+
+
+class TestTopeDeReintentos:
+    """Verify #2751 (c): after `MAX_INTENTOS` failures in a row the row is 'error', shown in the window, and only a
+    person re-opens it."""
+
+    def test_the_tenth_failure_marks_the_row_error_and_the_drain_stops_taking_it(self, db, piloto, monkeypatch) -> None:
+        cliente = _con_cliente(monkeypatch, FakeClient([RECHAZO]))
+        _a_un_intento_del_tope(db)
+
+        result = handler.run(ctx())
+
+        fila = _pendientes(db)[10]
+        assert empuje.MAX_INTENTOS == 10
+        assert (fila.estado, fila.intentos) == (PUSH_ERROR, 10)
+        assert "422" in fila.ultimo_error
+        assert result.detail["errores"] == 1
+        enviados = len(cliente.llamadas)
+
+        db.query(TnPushPendiente).update({"proximo_intento_at": datetime.now(UTC) - timedelta(hours=1)})
+        db.flush()
+        result = handler.run(ctx())
+
+        assert len(cliente.llamadas) == enviados
+        assert result.detail["items"] == 0
+        assert _pendientes(db)[10].estado == PUSH_ERROR
+
+    def test_a_failure_before_the_cap_still_backs_off(self, db, piloto, monkeypatch) -> None:
+        _con_cliente(monkeypatch, FakeClient([RECHAZO]))
+        encolar_tn(db, [10], "prueba")
+        db.query(TnPushPendiente).update({"intentos": empuje.MAX_INTENTOS - 2})
+        db.flush()
+
+        handler.run(ctx())
+
+        fila = _pendientes(db)[10]
+        assert (fila.estado, fila.intentos) == (PUSH_PENDIENTE, empuje.MAX_INTENTOS - 1)
+
+    @pytest.mark.parametrize("motivo", [MOTIVO_REVISION, MOTIVO_STOCK])
+    def test_no_enqueue_resets_a_capped_row(self, db, piloto, monkeypatch, motivo) -> None:
+        _con_cliente(monkeypatch, FakeClient([RECHAZO]))
+        _a_un_intento_del_tope(db)
+        handler.run(ctx())
+        antes = _pendientes(db)[10]
+        token, error = antes.token, antes.ultimo_error
+
+        encolar_tn(db, None if motivo == MOTIVO_REVISION else [10], motivo)
+        db.flush()
+
+        fila = _pendientes(db)[10]
+        assert (fila.estado, fila.intentos, fila.token, fila.ultimo_error) == (PUSH_ERROR, 10, token, error)
+
+    def test_the_window_shows_the_capped_error_on_the_items_variants(self, db, piloto, monkeypatch) -> None:
+        _con_cliente(monkeypatch, FakeClient([RECHAZO]))
+        _a_un_intento_del_tope(db)
+        handler.run(ctx())
+
+        filas = {f["tn_variant_id"]: f for f in consultas.describir(db, db.query(TnVinculoVariante).all())}
+
+        assert filas[12]["envio_error"]["intentos"] == 10
+        assert "422" in filas[12]["envio_error"]["error"]
+        assert filas[22]["envio_error"] is None
+
+    def test_a_pending_row_is_not_an_error_in_the_window(self, db, piloto) -> None:
+        encolar_tn(db, [10], "prueba")
+        db.flush()
+
+        assert all(f["envio_error"] is None for f in consultas.describir(db, db.query(TnVinculoVariante).all()))
+
+    def test_empujar_ahora_re_opens_the_capped_row(self, db, piloto, monkeypatch) -> None:
+        _con_cliente(monkeypatch, FakeClient([RECHAZO]))
+        _a_un_intento_del_tope(db)
+        handler.run(ctx())
+        token = _pendientes(db)[10].token
+        sistema = db.query(Usuario).filter_by(username="sistema").one()
+
+        empuje.empujar_ahora(db, 12, motivo="reintento manual", usuario_id=sistema.id, cliente=FakeClient([OK]))
+        db.flush()
+
+        fila = _pendientes(db)[10]
+        assert (fila.estado, fila.intentos, fila.ultimo_error) == (PUSH_PENDIENTE, 0, None)
+        assert fila.token != token
+
+
+class TestEmpujarAhoraFlag:
+    """Verify #2751 (b): the service itself refuses while the flag is off, whoever calls it."""
+
+    def test_with_the_flag_off_nothing_is_sent_or_written(self, db, piloto) -> None:
+        cliente = FakeClient([OK])
+        sistema = db.query(Usuario).filter_by(username="sistema").one()
+
+        with pytest.raises(CorreccionError) as error:
+            empuje.empujar_ahora(db, 12, motivo="prueba", usuario_id=sistema.id, cliente=cliente)
+
+        assert error.value.status == 409
+        assert error.value.mensaje == "El envío a Tienda Nube está apagado."
+        assert cliente.llamadas == []
+        assert _log(db, "real") == []
+
+    def test_with_the_flag_on_it_pushes(self, db, piloto, monkeypatch) -> None:
+        monkeypatch.setattr(settings, "TN_PUSH_PILOTO_HABILITADO", True)
+        cliente = FakeClient([OK])
+        sistema = db.query(Usuario).filter_by(username="sistema").one()
+
+        empuje.empujar_ahora(db, 12, motivo="prueba", usuario_id=sistema.id, cliente=cliente)
+
+        assert len(cliente.llamadas) == 1

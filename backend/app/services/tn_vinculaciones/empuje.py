@@ -45,15 +45,17 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from contextlib import contextmanager
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
-from sqlalchemy import and_, case, func, or_
+from sqlalchemy import and_, case, func, or_, text
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.core.constants import get_system_user_id
 from app.core.database import release_connection
 from app.models.auditoria import Auditoria, TipoAccion, de_entidad
@@ -65,6 +67,7 @@ from app.services.tienda_nube_product_client import MAX_STOCK_PRICE_VARIANTS, Tn
 from app.services.tn_publish_core.batch import DEFAULT_BACKOFF_STEPS, MAX_RATE_LIMIT_ATTEMPTS, RETRY_AFTER_CAP_SECONDS
 from app.services.tn_vinculaciones.baseline import texto
 from app.services.tn_vinculaciones.correcciones import CorreccionError
+from app.services.tn_vinculaciones.encolar import PUSH_ERROR, PUSH_PENDIENTE, encolar_tn
 
 logger = logging.getLogger(__name__)
 
@@ -82,6 +85,12 @@ MAX_LOTES = 10
 ARRIENDO = timedelta(minutes=10)
 ESPERA_MAXIMA = timedelta(minutes=60)
 MAX_ERROR = 300
+# Failures in a row before a row is given up as 'error' (shown in the window; only "Empujar ahora" re-opens it).
+MAX_INTENTOS = 10
+# Only one drain at a time (`drenar`): an item re-enqueued while one drain pushes it is never pushed by another.
+DRENAJE_LOCK_KEY = 84_217_032
+ENVIO_APAGADO = "El envío a Tienda Nube está apagado."
+MOTIVO_EMPUJAR_AHORA = "empujar_ahora"
 
 
 @dataclass(frozen=True)
@@ -590,6 +599,7 @@ class Drenaje:
     items: int = 0
     hechos: int = 0  # rows deleted (or kept for a newer token): their values were evaluated, and pushed if due
     reintentos: int = 0  # rows kept with a backoff: a TN rejection, an unknown result or a 429
+    errores: int = 0  # rows given up as 'error' on their `MAX_INTENTOS`-th failure
     liberados: int = 0  # rows due again now, untouched: the run stopped before pushing them
     candidatos: int = 0
     cambios: int = 0
@@ -632,6 +642,8 @@ class Drenaje:
             "empujados": self.empujados,
             "fallidos": self.fallidos,
         }
+        if self.errores:
+            detalle["errores"] = self.errores
         if self.detenido:
             detalle["detenido"] = self.detenido
         return detalle
@@ -649,7 +661,7 @@ def reclamar(db: Session, limite: int) -> list[Pendiente]:
     ahora = datetime.now(UTC)
     query = (
         db.query(TnPushPendiente.item_id, TnPushPendiente.token, TnPushPendiente.intentos)
-        .filter(TnPushPendiente.proximo_intento_at <= ahora)
+        .filter(TnPushPendiente.estado == PUSH_PENDIENTE, TnPushPendiente.proximo_intento_at <= ahora)
         .order_by(TnPushPendiente.proximo_intento_at, TnPushPendiente.item_id)
         .limit(limite)
     )
@@ -754,7 +766,8 @@ def cerrar(
 ) -> None:
     """Settle a batch and commit. A done row is deleted only if its token is still the one read (compare-and-delete:
     a newer enqueue keeps it due), and the read token goes to its item's variants as `token_empujado`. A failed row
-    gets `intentos + 1`, `espera_reintento` and the reason; a released row is due again now, its retries untouched.
+    gets `intentos + 1`, `espera_reintento` and the reason, and on its `MAX_INTENTOS`-th failure becomes 'error'
+    (never taken again until a person re-opens it); a released row is due again now, its retries untouched.
     A row whose token changed meanwhile is left as the new enqueue set it."""
     ahora = datetime.now(UTC)
     if hechos:
@@ -765,19 +778,46 @@ def cerrar(
         )
         db.query(TnPushPendiente).filter(or_(*(_mismo_token(p) for p in hechos))).delete(synchronize_session=False)
     for pendiente, error in fallidos:
+        intentos = pendiente.intentos + 1
         db.query(TnPushPendiente).filter(_mismo_token(pendiente)).update(
             {
-                TnPushPendiente.intentos: pendiente.intentos + 1,
-                TnPushPendiente.proximo_intento_at: ahora + espera_reintento(pendiente.intentos + 1),
+                TnPushPendiente.intentos: intentos,
+                TnPushPendiente.proximo_intento_at: ahora + espera_reintento(intentos),
                 TnPushPendiente.ultimo_error: error[:MAX_ERROR],
+                TnPushPendiente.estado: PUSH_ERROR if intentos >= MAX_INTENTOS else PUSH_PENDIENTE,
             },
             synchronize_session=False,
         )
+        if intentos >= MAX_INTENTOS:
+            logger.warning("TN push: item %s given up after %d failures: %s", pendiente.item_id, intentos, error)
     if liberados:
         db.query(TnPushPendiente).filter(or_(*(_mismo_token(p) for p in liberados))).update(
             {TnPushPendiente.proximo_intento_at: ahora}, synchronize_session=False
         )
     db.commit()
+
+
+@contextmanager
+def _un_drenaje(db: Session) -> Iterator[bool]:
+    """Whether this drain may run: a session-level `pg_try_advisory_lock(DRENAJE_LOCK_KEY)` on a connection of its own,
+    held for the whole drain and released at its end (or with the connection, if it dies). Not a transaction lock:
+    the drain commits after every phase, and a connection idle in a transaction for minutes would be killed
+    (`idle_in_transaction_session_timeout`); this one holds no transaction. Other dialects (tests) always run."""
+    if db.get_bind().dialect.name != "postgresql":
+        yield True
+        return
+    conn = db.get_bind().engine.connect()
+    try:
+        tomado = bool(conn.execute(text("SELECT pg_try_advisory_lock(:k)"), {"k": DRENAJE_LOCK_KEY}).scalar())
+        conn.commit()
+        try:
+            yield tomado
+        finally:
+            if tomado:
+                conn.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": DRENAJE_LOCK_KEY})
+                conn.commit()
+    finally:
+        conn.close()
 
 
 def drenar(
@@ -791,7 +831,22 @@ def drenar(
     """One drain run: due outbox rows, `LOTE_ITEMS` items per batch, at most `MAX_LOTES` batches; each batch is
     claimed (`reclamar`), evaluated for those items only (`evaluar`) and settled (`cerrar`). Only enqueued items are
     ever read or pushed. Stops when nothing is due, when `seguir()` turns false, or after a batch TN stopped with a
-    429. A re-run with nothing due does nothing. The TN client is built once, on first use."""
+    429. A re-run with nothing due does nothing. The TN client is built once, on first use. Only one drain runs at a
+    time (`_un_drenaje`): while another holds it, this one touches nothing and reports `detenido='drenaje_en_curso'`."""
+    with _un_drenaje(db) as tomado:
+        if not tomado:
+            return Drenaje(habilitado=habilitado, detenido="drenaje_en_curso")
+        return _drenar(db, habilitado=habilitado, nuevo_cliente=nuevo_cliente, pacer=pacer, seguir=seguir)
+
+
+def _drenar(
+    db: Session,
+    *,
+    habilitado: bool,
+    nuevo_cliente: Callable[[], Any],
+    pacer: Any,
+    seguir: Callable[[], bool],
+) -> Drenaje:
     drenaje = Drenaje(habilitado=habilitado)
     clientes: list[Any] = []
 
@@ -812,6 +867,7 @@ def drenar(
         hechos, fallidos, liberados = _desenlace(pendientes, ronda)
         cerrar(db, hechos, fallidos, liberados)
         drenaje.sumar(ronda, len(hechos), len(fallidos), len(liberados), len(pendientes))
+        drenaje.errores += sum(1 for p, _ in fallidos if p.intentos + 1 >= MAX_INTENTOS)
         if drenaje.detenido or len(pendientes) < LOTE_ITEMS:
             break
     return drenaje
@@ -819,7 +875,11 @@ def drenar(
 
 def empujar_ahora(db: Session, tn_variant_id: int, *, motivo: str, usuario_id: int, cliente: Any) -> ResultadoEmpuje:
     """ "Empujar ahora": push our current price and stock (stock only when known) of one pilot row in falla_gbp,
-    changed or not, through `empujar`. A 429 is not waited on: the user sees it at once."""
+    changed or not, through `empujar`. A 429 is not waited on: the user sees it at once. Refused (409, nothing sent
+    or written) while `TN_PUSH_PILOTO_HABILITADO` is off, whoever calls it. A person pushing it re-opens its item's
+    outbox row if it was given up ('error'), so the drain evaluates every variant of the item again."""
+    if not settings.TN_PUSH_PILOTO_HABILITADO:
+        raise CorreccionError(409, ENVIO_APAGADO)
     fila = db.get(TnVinculoVariante, tn_variant_id)
     if fila is None:
         raise CorreccionError(404, "No existe esa variante.")
@@ -830,4 +890,7 @@ def empujar_ahora(db: Session, tn_variant_id: int, *, motivo: str, usuario_id: i
     cambios = calcular_cambios(db, [fila], forzar=True)
     if not cambios:
         raise CorreccionError(409, "No hay precio ni stock nuestro para enviar.")
-    return empujar(db, cambios, cliente=cliente, usuario_id=usuario_id, motivo=motivo, max_intentos_429=0)
+    resultado = empujar(db, cambios, cliente=cliente, usuario_id=usuario_id, motivo=motivo, max_intentos_429=0)
+    if db.query(TnPushPendiente.item_id).filter_by(item_id=fila.item_id, estado=PUSH_ERROR).first():
+        encolar_tn(db, [fila.item_id], MOTIVO_EMPUJAR_AHORA, reabrir_errores=True)
+    return resultado

@@ -37,6 +37,7 @@ def upgrade() -> None:
             sa.Column("intentos", sa.Integer(), nullable=False, server_default="0"),
             sa.Column("proximo_intento_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
             sa.Column("ultimo_error", sa.Text(), nullable=True),
+            sa.Column("estado", sa.String(16), nullable=False, server_default="pendiente"),
         )
         op.create_index("ix_tn_push_pendiente_proximo_intento_at", "tn_push_pendiente", ["proximo_intento_at"])
     columnas = {columna["name"] for columna in inspector.get_columns("tn_vinculos_variante")}

@@ -12,8 +12,9 @@ from sqlalchemy.orm import Session
 from app.models.auditoria import ENTIDAD_TN_VINCULO, Auditoria
 from app.models.producto import ProductoERP
 from app.models.tienda_nube_producto import TiendaNubeProducto
-from app.models.tn_vinculaciones import ESTADOS, TnVinculoVariante
+from app.models.tn_vinculaciones import ESTADOS, TnPushPendiente, TnVinculoVariante
 from app.models.usuario import Usuario
+from app.services.tn_vinculaciones.encolar import PUSH_ERROR
 from app.services.tn_vinculaciones.estados import normalizar_codigo
 from app.services.tn_vinculaciones.importar import candidatos_ean
 
@@ -110,6 +111,16 @@ def _espejo(db: Session, variantes: list[int]) -> dict[int, _Tn]:
     return {f.variant_id: _Tn(*tuple(f)[1:]) for f in filas}
 
 
+def _errores_de_envio(db: Session, item_ids: set[int]) -> dict[int, dict]:
+    """The items whose TN push was given up ('error' outbox rows): their failures and last error."""
+    if not item_ids:
+        return {}
+    filas = db.query(TnPushPendiente.item_id, TnPushPendiente.intentos, TnPushPendiente.ultimo_error).filter(
+        TnPushPendiente.item_id.in_(sorted(item_ids)), TnPushPendiente.estado == PUSH_ERROR
+    )
+    return {item_id: {"intentos": intentos, "error": error} for item_id, intentos, error in filas}
+
+
 def describir(db: Session, filas: Sequence[TnVinculoVariante]) -> list[dict]:
     """The rows as the window shows them: TN's data, every source's item (code and description) and who changed it."""
     espejo = _espejo(db, [f.tn_variant_id for f in filas])
@@ -128,6 +139,8 @@ def describir(db: Session, filas: Sequence[TnVinculoVariante]) -> list[dict]:
     usuarios = (
         dict(db.query(Usuario.id, Usuario.nombre).filter(Usuario.id.in_(usuarios_ids)).all()) if usuarios_ids else {}
     )
+
+    errores = _errores_de_envio(db, {f.item_id for f in filas if f.item_id is not None})
 
     def ref(item_id: int | None) -> dict | None:
         return None if item_id is None else items.get(item_id, {"item_id": item_id})
@@ -153,6 +166,7 @@ def describir(db: Session, filas: Sequence[TnVinculoVariante]) -> list[dict]:
                 "sku_item": ref(tn.item_id) if tn else None,
                 "candidatos_ean": [ref(i) for i in ean_de.get(f.tn_variant_id, ())],
                 "en_piloto": bool(f.en_piloto),
+                "envio_error": errores.get(f.item_id),
                 "gbp_last_price": f.gbp_last_price,
                 "gbp_last_promo": f.gbp_last_promo,
                 "gbp_last_stock": f.gbp_last_stock,

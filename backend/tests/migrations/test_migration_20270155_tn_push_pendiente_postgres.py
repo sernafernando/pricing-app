@@ -74,6 +74,7 @@ def test_creates_the_outbox_and_the_pushed_token() -> None:
                 "intentos": ("integer", "NO"),
                 "proximo_intento_at": ("timestamp with time zone", "NO"),
                 "ultimo_error": ("text", "YES"),
+                "estado": ("character varying", "NO"),
             }
             assert _columnas(conn, "tn_vinculos_variante")["token_empujado"] == ("character varying", "YES")
             conn.execute(

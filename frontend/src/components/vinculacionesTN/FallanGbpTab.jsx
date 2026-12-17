@@ -18,7 +18,20 @@ const RESULTADO_CAMPO = (campo) => {
 };
 
 const COLUMNAS = [
-  { id: 'piloto', titulo: 'Piloto', render: (fila) => (fila.en_piloto ? 'Sí' : 'No') },
+  {
+    id: 'piloto',
+    titulo: 'Piloto',
+    render: (fila) => (
+      <span className={styles.apilado}>
+        <span>{fila.en_piloto ? 'Sí' : 'No'}</span>
+        {fila.envio_error && (
+          <span className={styles.errorTexto} title={fila.envio_error.error ?? undefined}>
+            Envío con error tras {fila.envio_error.intentos} intentos
+          </span>
+        )}
+      </span>
+    ),
+  },
   {
     id: 'gbp',
     titulo: 'Últimos de GBP',

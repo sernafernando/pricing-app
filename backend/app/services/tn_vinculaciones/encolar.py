@@ -27,16 +27,24 @@ MOTIVO_STOCK = "stock"
 MOTIVO_REVISION = "revision_nocturna"
 MOTIVO_PRECIO = "precio"
 
+# `tn_push_pendiente.estado`: due for the drain, or given up after `empuje.MAX_INTENTOS` failures in a row.
+PUSH_PENDIENTE = "pendiente"
+PUSH_ERROR = "error"
+
 logger = logging.getLogger(__name__)
 
 # Rows per INSERT statement: well under Postgres' 65535 bind parameters (5 per row).
 _FILAS_POR_UPSERT = 5000
 
 
-def encolar_tn(db: Session, item_ids: Iterable[int | None] | None, motivo: str) -> int:
+def encolar_tn(
+    db: Session, item_ids: Iterable[int | None] | None, motivo: str, *, reabrir_errores: bool = False
+) -> int:
     """Enqueue the items that have a TN link (a `tn_vinculos_variante` row with that `item_id`) for the push drain,
     each with a NEW token, `intentos` 0 and due now; items without a link are ignored. `item_ids` None means every
     linked item (the nightly review, a change of the card percentage). An empty list is a no-op without a query.
+    A row in 'error' (`PUSH_ERROR`, capped retries) is left exactly as it is, so neither a hook nor the nightly review
+    resets it silently; only `reabrir_errores` (a person's "Empujar ahora") makes it pending again.
 
     One read of the linked ids and one upsert (Postgres or SQLite). Runs in the caller's transaction: never commits.
     Returns the number of items enqueued."""
@@ -72,7 +80,9 @@ def encolar_tn(db: Session, item_ids: Iterable[int | None] | None, motivo: str) 
                 "proximo_intento_at": stmt.excluded.proximo_intento_at,
                 "intentos": 0,
                 "ultimo_error": None,
+                "estado": PUSH_PENDIENTE,
             },
+            where=None if reabrir_errores else TnPushPendiente.estado != PUSH_ERROR,
         )
         db.execute(stmt)
     return len(vinculados)

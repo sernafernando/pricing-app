@@ -23,6 +23,13 @@ class ResumenOut(BaseModel):
     gbp_leido_el: datetime | None = None
 
 
+class EnvioError(BaseModel):
+    """The TN push of this variant's item was given up after its capped retries."""
+
+    intentos: int
+    error: str | None = None
+
+
 class VinculoOut(BaseModel):
     """One TN variant: TN's data from our mirror, the chosen item and every source's item."""
 
@@ -42,6 +49,7 @@ class VinculoOut(BaseModel):
     sku_item: ItemRef | None = None
     candidatos_ean: list[ItemRef] = Field(default_factory=list)
     en_piloto: bool
+    envio_error: EnvioError | None = None
     gbp_last_price: Decimal | None = None
     gbp_last_promo: Decimal | None = None
     gbp_last_stock: Decimal | None = None

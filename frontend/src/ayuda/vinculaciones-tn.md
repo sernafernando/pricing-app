@@ -34,6 +34,7 @@ Con el permiso de publicación en Tienda Nube:
 
 - **Incluir en piloto** / **Sacar del piloto**, por fila o tildando varias filas (hasta 200) y usando los botones de arriba. Al incluir, los valores de hoy de Tienda Nube quedan como punto de partida. Si alguna variante no se pudo cambiar, aparece la lista con el motivo de cada una.
 - **Empujar ahora** (solo en variantes del piloto): envía en el momento nuestro precio y stock a Tienda Nube, después de confirmarlo con un motivo. Si el envío a Tienda Nube está apagado, dice «El envío a Tienda Nube está apagado.» y no se envía nada.
+- Si el envío automático de un producto falla 10 veces seguidas, deja de reintentarse y la columna **Piloto** muestra «Envío con error tras 10 intentos». Al pasar el mouse por encima se ve el último error. Ni los cambios de precio o stock ni la revisión de las 03:00 lo vuelven a intentar solos: después de corregir la causa, usá **Empujar ahora** en esa variante y el producto vuelve a la cola.
 
 Pricing solo empuja precio y stock de las variantes en el piloto, y solo cuando cambian de nuestro lado. Mientras el envío está apagado (como viene de entrada), solo registra lo que empujaría.
 

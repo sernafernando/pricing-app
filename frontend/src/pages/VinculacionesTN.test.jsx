@@ -373,6 +373,25 @@ describe('VinculacionesTN — Fallan en GBP', () => {
     expect(screen.getByRole('button', { name: 'Incluir en piloto (2)' })).toBeInTheDocument();
   });
 
+  it('shows a given-up TN push in the Piloto column, with its last error', async () => {
+    filasPorEstado.falla_gbp = [
+      fila({
+        tn_variant_id: 333,
+        estado: 'falla_gbp',
+        en_piloto: true,
+        producto_nombre: 'Lexar 16GB DDR5',
+        envio_error: { intentos: 10, error: 'status 422: price inválido' },
+      }),
+      fila({ tn_variant_id: 222, estado: 'falla_gbp', en_piloto: true, producto_nombre: 'Glc-Plug RJ45 x50' }),
+    ];
+    renderPagina('/tienda-nube/vinculaciones?tab=fallan-gbp');
+    await screen.findByText('Lexar 16GB DDR5');
+
+    const aviso = screen.getByText('Envío con error tras 10 intentos');
+    expect(aviso).toHaveAttribute('title', 'status 422: price inválido');
+    expect(screen.getAllByText(/Envío con error/)).toHaveLength(1);
+  });
+
   it('per row: a pilot row offers Sacar del piloto and Empujar ahora, another Incluir en piloto', async () => {
     renderPagina('/tienda-nube/vinculaciones?tab=fallan-gbp');
     await screen.findByText('Lexar 16GB DDR5');
