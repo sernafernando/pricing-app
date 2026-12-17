@@ -324,10 +324,14 @@ function withoutSort({ orden, dir, ...params }) {
   return params;
 }
 
-/** The route: an old Auditoría link (`?vista=auditoria`) goes to Auditoría de stock with its filters. */
+/**
+ * The route: an old Auditoría link (`?vista=auditoria`) goes to Auditoría de stock with its filters, for users with
+ * its permission; anyone else stays here, on the default view (that screen would only send them home).
+ */
 export default function PublicacionesML() {
   const [searchParams] = useSearchParams();
-  const auditoria = auditoriaRedirect(searchParams);
+  const { tienePermiso } = usePermisos();
+  const auditoria = tienePermiso('ml_publicaciones.ver_auditoria_stock') ? auditoriaRedirect(searchParams) : null;
   return auditoria ? <Navigate to={auditoria} replace /> : <PublicacionesMLScreen />;
 }
 

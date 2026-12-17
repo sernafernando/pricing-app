@@ -19,4 +19,4 @@ Un PM ve solo los productos de sus marcas y categorías.
 
 La búsqueda, los filtros de producto, el canal y **Ocultar sin stock** quedan en la dirección de la página: al recargar o al compartir el link se ve lo mismo.
 
-> Antes la auditoría eran dos paneles dentro de **Métricas**. Un link viejo a la auditoría (el de **Publicaciones ML**, o uno de **Métricas** con **Ocultar sin stock**) abre esta pantalla aunque tengas también el permiso de Métricas, igual que la entrada de alguien que solo tiene el permiso de la auditoría.
+> Antes la auditoría eran dos paneles dentro de **Métricas**. Un link viejo a la auditoría (el de **Publicaciones ML**, o uno de **Métricas** con **Ocultar sin stock**) abre esta pantalla si tenés el permiso de la auditoría, aunque tengas también el de Métricas, igual que la entrada de alguien que solo tiene el permiso de la auditoría. Sin ese permiso, el link abre **Publicaciones ML** o **Métricas** como siempre.

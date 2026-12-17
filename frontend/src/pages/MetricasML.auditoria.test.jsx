@@ -95,11 +95,16 @@ describe('the stock audit is no longer part of Métricas ML', () => {
     expect(await screen.findByText('en /auditoria-stock?marcas=EPSON&pms=7')).toBeInTheDocument();
   });
 
-  it('without the audit permission an old audit link still goes there (the audit says it is not allowed)', async () => {
-    perms.audit = false;
-    renderAt('/metricas-ml?sin_stock=ocultar');
-    expect(await screen.findByText('en /auditoria-stock?sin_stock=ocultar')).toBeInTheDocument();
-  });
+  it.each(['sin_stock=ocultar', 'tab=auditoria', 'tab=auditoria_valor'])(
+    'without the audit permission an old %s link stays on the board, which asks for its rows',
+    async (param) => {
+      perms.audit = false;
+      renderAt(`/metricas-ml?${param}`);
+      expect(await screen.findByText(PRODUCTO)).toBeInTheDocument();
+      expect(screen.queryByText(/^en \/auditoria-stock/)).toBeNull();
+      expect(api.get.mock.calls.some(([url]) => url === '/ml-metricas/board')).toBe(true);
+    },
+  );
 
   it('with BOTH permissions, a plain Métricas link stays on the board', async () => {
     renderAt('/metricas-ml?marcas=EPSON');

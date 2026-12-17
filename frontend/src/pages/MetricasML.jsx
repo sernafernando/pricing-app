@@ -172,8 +172,9 @@ const PANELES = [
   { id: 'tabla', label: 'Tablero' },
   { id: 'sin_atribuir', label: 'Publicidad sin atribuir' },
 ];
-// The stock audit is its own screen now (owner 16/12): an old link to it here goes there -- for the audit's
-// permission alone, or for anyone when the link is the audit's own (its "Ocultar sin stock" or one of its panels).
+// The stock audit is its own screen now (owner 16/12): an old link to it here goes there, only for users with the
+// audit's permission -- its permission alone, or a link that is the audit's own ("Ocultar sin stock" or a panel).
+// Without that permission the board ignores those params, as /auditoria-stock would only send them home.
 const AUDIT_PERMISSION = 'ml_publicaciones.ver_auditoria_stock';
 const AUDIT_TABS = ['auditoria', 'auditoria_valor'];
 // What such a link carries over: the filters the audit screen reads, named the same.
@@ -275,13 +276,13 @@ export default function MetricasML() {
   // Bounded table scroller (sticky headers + "Todos" virtualization), same role as TableShell's scroller.
   const tableScrollerRef = useRef(null);
   const [searchParams, setSearchParams] = useSearchParams();
-  // An old link to the stock audit (any `sin_stock` or an audit `tab`, for every user; or the audit's permission
-  // without Métricas') goes to its own screen, with the search, channel and product filters that screen reads too;
-  // the board is never asked for it.
+  // For a user with the audit's permission, an old link to the stock audit (any `sin_stock` or an audit `tab`), or
+  // no Métricas permission, goes to its own screen, with the search, channel and product filters that screen reads
+  // too; the board is never asked for it.
   const auditoriaLink = useMemo(() => {
+    if (!tienePermiso(AUDIT_PERMISSION)) return null;
     const auditLink = searchParams.has('sin_stock') || AUDIT_TABS.includes(searchParams.get('tab'));
-    const soloAudita = tienePermiso(AUDIT_PERMISSION) && !puedeVer;
-    if (!auditLink && !soloAudita) return null;
+    if (!auditLink && puedeVer) return null;
     const next = new URLSearchParams();
     for (const key of AUDIT_LINK_PARAMS) if (searchParams.get(key)) next.set(key, searchParams.get(key));
     const query = next.toString();

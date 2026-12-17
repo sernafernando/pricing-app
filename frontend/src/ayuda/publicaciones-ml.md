@@ -111,7 +111,7 @@ Promo aplicada: el renglón **Promo aplicada** (en todas las vistas) tiene **Tod
 
 ## Auditoría de stock
 
-La **Auditoría de stock** ya no está en Publicaciones ML: tiene su propia pantalla, **Reportes** → **Auditoría de stock**, con el mismo permiso (**Ver auditoría de stock**). Un link viejo a la vista abre **Auditoría de stock** con la búsqueda y los filtros de Marca, Categoría, Subcategoría y PM del link.
+La **Auditoría de stock** ya no está en Publicaciones ML: tiene su propia pantalla, **Reportes** → **Auditoría de stock**, con el mismo permiso (**Ver auditoría de stock**). Un link viejo a la vista abre **Auditoría de stock** con la búsqueda y los filtros de Marca, Categoría, Subcategoría y PM del link, si tenés ese permiso; si no, abre **Publicaciones**.
 
 ## Hay mejores ofertas
 
