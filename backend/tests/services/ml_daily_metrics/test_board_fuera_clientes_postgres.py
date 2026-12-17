@@ -216,7 +216,7 @@ class TestClientes:
         b = rows["200"]  # not in the mirror
         assert b["cuit"] is None and b["condicion_iva"] is None and b["telefono"] is None and b["lista_precios"] is None
 
-    def test_effective_contacts_and_vendedor_gbp_first_then_ours(self, client, db):
+    def test_effective_contacts_and_vendedor_gbp_first_then_ours(self, conn, client, db, monkeypatch):
         """PR3: GBP's values win and come first; ours that differ are listed after them (one equal to GBP's is not
         repeated); without a GBP value ours is the one shown. The vendedor assigned in Pricing over GBP's generic one,
         both sent."""
@@ -248,8 +248,11 @@ class TestClientes:
             "fuente": "pricing",
             "gbp_sm_id": 10,
             "gbp_nombre": "Vendedor ML",
-            "asignable": True,
+            # Neither `clientes.asignar_vendedor` nor this customer's seller: shown, not changeable.
+            "asignable": False,
         }
+        con_permiso = _client(conn, monkeypatch, PERMISOS | {"clientes.asignar_vendedor"})
+        assert _by_code(_get(con_permiso, CLIENTES, **SEPTIEMBRE))["100"]["vendedor_cliente"]["asignable"] is True
         b = rows["200"]  # not in the mirror: nothing to show or edit
         assert b["telefonos"] == [] and b["emails"] == [] and b["vendedor_cliente"] is None
 
@@ -390,7 +393,7 @@ class TestClientes:
 
     def test_mis_clientes_are_those_whose_effective_vendedor_is_the_user_s(self, conn, db, monkeypatch, client):
         """usuario-vendedor S3: `mios` keeps the customers whose effective vendedor (GBP's person, else the one
-        assigned in Pricing) is the logged user's linked vendedor; a user with none linked has no customers."""
+        assigned in Pricing, which wins) is the logged user's linked vendedor; a user with none linked has no customers."""
         _seed(db)
         db.execute(
             text(
@@ -410,8 +413,11 @@ class TestClientes:
         assert set(_by_code(_get(como(5), CLIENTES, mios="true", **SEPTIEMBRE))) == {"100"}
         assert _get(como(6), CLIENTES, mios="true", **SEPTIEMBRE)["rows"] == []
         assert _get(como(None), CLIENTES, mios="true", **SEPTIEMBRE)["rows"] == []
-        # A GBP person as the customer's vendedor counts too.
+        # Owner 17/12: the one assigned in Pricing wins over GBP's person too; without it, GBP's person counts.
         db.execute(text("UPDATE tb_customer SET sm_id = 6 WHERE cust_id = 100"))
+        assert set(_by_code(_get(como(5), CLIENTES, mios="true", **SEPTIEMBRE))) == {"100"}
+        assert _get(como(6), CLIENTES, mios="true", **SEPTIEMBRE)["rows"] == []
+        db.execute(text("DELETE FROM cliente_vendedor WHERE cust_id = 100"))
         assert set(_by_code(_get(como(6), CLIENTES, mios="true", **SEPTIEMBRE))) == {"100"}
         # Without `mios` every customer is there, whoever asks.
         assert set(_by_code(_get(como(None), CLIENTES, **SEPTIEMBRE))) == {"100", "200"}

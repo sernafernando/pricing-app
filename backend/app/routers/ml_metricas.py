@@ -1601,7 +1601,7 @@ def get_board_clientes(
     with board.Board(db, f, scope_pairs=None) as b:
         rows, desde, cf = b.fuera_por_cliente()
     fichas = _ficha_clientes(db, [r.codigo for r in rows])
-    datos = cliente_contacto.datos_clientes(db, fichas)
+    datos = cliente_contacto.datos_clientes(db, fichas, current_user)
     today = board.today_business()
 
     def cust_id(codigo: Optional[str]) -> Optional[int]:

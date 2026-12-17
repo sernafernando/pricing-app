@@ -347,27 +347,13 @@ describe('ClienteAltaModal seller (gbp-ws-vendedores)', () => {
     expect(api.post).not.toHaveBeenCalled();
   });
 
-  it('warns and blocks when a forced own seller has no GBP user', async () => {
-    opciones = { ...OPCIONES, vendedor: { sm_id: 9, nombre: 'Vendedor Sin Usuario' } };
+  it('a forced own seller that is not in the list can still create (GBP gets "Pricing", the seller stays in Pricing)', async () => {
+    opciones = { ...OPCIONES, vendedor: { sm_id: 9, nombre: 'Vendedor Fuera De La Lista' } };
     const user = userEvent.setup();
     await alFormulario(user);
 
-    expect(screen.getByText(/Tu vendedor no tiene usuario de GBP cargado/)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Crear cliente' })).toBeDisabled();
-  });
-
-  it('shows the 409 vendedor_sin_credencial message', async () => {
-    api.post.mockRejectedValue(
-      errorHttp(409, {
-        codigo: 'vendedor_sin_credencial',
-        detail: 'El vendedor elegido no tiene usuario de GBP cargado: un administrador lo tiene que cargar en Admin → Usuarios GBP. No se creó nada.',
-      }),
-    );
-    const user = userEvent.setup();
-    await alFormulario(user);
-    await user.click(screen.getByRole('button', { name: 'Crear cliente' }));
-
-    expect(await screen.findByRole('alert')).toHaveTextContent('El vendedor elegido no tiene usuario de GBP cargado');
-    expect(screen.getByLabelText('Nombre')).toBeInTheDocument();
+    expect(screen.getByLabelText('Vendedor')).toHaveValue('Vendedor Fuera De La Lista');
+    expect(screen.queryByText(/usuario de GBP/)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Crear cliente' })).toBeEnabled();
   });
 });

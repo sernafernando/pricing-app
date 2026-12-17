@@ -51,9 +51,9 @@ async def crear(
     user: Usuario = Depends(require_permiso(PERMISO)),
     db: Session = Depends(get_async_db),
 ) -> dict:
-    """Create the customer in GBP as the seller's GBP WS user, then in Odoo with the same number. 400 invalid or no
-    seller; 403 `vendedor_no_permitido` (another seller without `clientes.asignar_vendedor`); 409
-    `vendedor_sin_credencial` (no active GBP WS user for the seller, nothing claimed); 409 `documento_existente`, a create
+    """Create the customer in GBP as the general WS user (GBP gives it the seller "Pricing"; its real seller is kept
+    in Pricing), then in Odoo with the same number. 400 invalid, no seller or a disabled or unknown one; 403
+    `vendedor_no_permitido` (another seller without `clientes.asignar_vendedor`); 409 `documento_existente`, a create
     of it in progress (`alta_en_curso`) or an earlier create of it still being confirmed in GBP
     (`alta_por_confirmar`); 502 GBP refused; 503 GBP write off, or outcome unknown (`gbp_incierto`: the
     `odoo.clientes` worker confirms it by a live GBP read, and the document stays blocked meanwhile). `odoo_estado` is

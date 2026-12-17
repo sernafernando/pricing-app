@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import asyncio
 import re
-import secrets
 
 import httpx
 import pytest
@@ -23,7 +22,6 @@ import pytest
 from app.api.endpoints import gbp_parser
 from app.core.config import settings
 from app.services.gbp import clientes as gbp_clientes
-from app.services.gbp.credencial import CredencialGbp
 from app.services.gbp.clientes import (
     AltaClienteGbp,
     GbpAltaIncierta,
@@ -32,8 +30,6 @@ from app.services.gbp.clientes import (
     crear_cliente_gbp,
 )
 
-# The WS user of the chosen seller (gbp-ws-vendedores): GBP gives the new customer that user's seller.
-CRED = CredencialGbp("ws-vendedor-7", secrets.token_urlsafe(12))
 _RESULT = "<Customers_setNEWCustomerResult>{}</Customers_setNEWCustomerResult>"
 
 
@@ -80,9 +76,8 @@ def gbp(monkeypatch):
 
     monkeypatch.setattr(gbp_parser, "authenticate_user", _auth)
     monkeypatch.setattr(gbp_parser, "call_soap_service", _soap)
-    # The general user's cached token must never be used for a create: it belongs to another GBP user.
-    monkeypatch.setitem(gbp_parser._token_cache, "token", "token-general")
-    monkeypatch.setattr(gbp_parser, "_tokens_ws", {})
+    # No cached token of the general user: each test logs in, unless it sets one.
+    monkeypatch.setitem(gbp_parser._token_cache, "token", None)
     monkeypatch.setattr(settings, "GBP_ALTA_CLIENTES_HABILITADA", True)
     return estado
 
@@ -90,7 +85,7 @@ def gbp(monkeypatch):
 def test_a_positive_result_is_the_new_cust_id(gbp) -> None:
     gbp["respuestas"] = [_RESULT.format(427774)]
 
-    assert asyncio.run(crear_cliente_gbp(_alta(), CRED)) == 427_774
+    assert asyncio.run(crear_cliente_gbp(_alta())) == 427_774
     assert len(gbp["llamadas"]) == 1
     assert gbp["llamadas"][0]["action"] == "http://microsoft.com/webservices/Customers_setNEWCustomer"
 
@@ -98,7 +93,7 @@ def test_a_positive_result_is_the_new_cust_id(gbp) -> None:
 def test_the_fourteen_parameters_go_in_the_wsdl_order(gbp) -> None:
     gbp["respuestas"] = [_RESULT.format(427774)]
 
-    asyncio.run(crear_cliente_gbp(_alta(), CRED))
+    asyncio.run(crear_cliente_gbp(_alta()))
 
     assert _campos(gbp["llamadas"][0]["body"]) == [
         ("pname", "Cliente Inventado"),
@@ -122,7 +117,7 @@ def test_the_fourteen_parameters_go_in_the_wsdl_order(gbp) -> None:
 def test_the_document_kind_maps_to_the_gbp_code(gbp, tipo: str, codigo: str) -> None:
     gbp["respuestas"] = [_RESULT.format(427774)]
 
-    asyncio.run(crear_cliente_gbp(_alta(documento_tipo=tipo, documento="20123456789"), CRED))
+    asyncio.run(crear_cliente_gbp(_alta(documento_tipo=tipo, documento="20123456789")))
 
     assert dict(_campos(gbp["llamadas"][0]["body"]))["ptaxnumbertype"] == codigo
 
@@ -133,8 +128,7 @@ def test_optional_fields_left_out_go_empty(gbp) -> None:
 
     asyncio.run(
         crear_cliente_gbp(
-            _alta(provincia_id=None, direccion=None, localidad=None, codigo_postal=None, email=None, telefono=None),
-            CRED,
+            _alta(provincia_id=None, direccion=None, localidad=None, codigo_postal=None, email=None, telefono=None)
         )
     )
 
@@ -145,7 +139,7 @@ def test_optional_fields_left_out_go_empty(gbp) -> None:
 def test_values_are_escaped_as_xml_text(gbp) -> None:
     gbp["respuestas"] = [_RESULT.format(427774)]
 
-    asyncio.run(crear_cliente_gbp(_alta(nombre="A & B </pname><pcountry>1", direccion="<b>"), CRED))
+    asyncio.run(crear_cliente_gbp(_alta(nombre="A & B </pname><pcountry>1", direccion="<b>")))
 
     cuerpo = gbp["llamadas"][0]["body"]
     assert "<pname>A &amp; B &lt;/pname&gt;&lt;pcountry&gt;1</pname>" in cuerpo
@@ -158,7 +152,7 @@ def test_a_result_of_zero_or_less_is_a_refusal(gbp, resultado: str) -> None:
     gbp["respuestas"] = [_RESULT.format(resultado)]
 
     with pytest.raises(GbpAltaRechazada) as error:
-        asyncio.run(crear_cliente_gbp(_alta(), CRED))
+        asyncio.run(crear_cliente_gbp(_alta()))
 
     assert error.value.codigo == int(resultado)
     assert len(gbp["llamadas"]) == 1
@@ -179,7 +173,7 @@ def test_an_unknown_outcome_is_uncertain_and_never_retried(gbp, falla) -> None:
     gbp["respuestas"] = [falla, _RESULT.format(427774)]
 
     with pytest.raises(GbpAltaIncierta):
-        asyncio.run(crear_cliente_gbp(_alta(), CRED))
+        asyncio.run(crear_cliente_gbp(_alta()))
 
     assert len(gbp["llamadas"]) == 1
 
@@ -187,7 +181,7 @@ def test_an_unknown_outcome_is_uncertain_and_never_retried(gbp, falla) -> None:
 def test_an_expired_token_is_renewed_and_the_call_made_once_more(gbp) -> None:
     gbp["respuestas"] = ["<faultstring>TOKEN Expired</faultstring>", _RESULT.format(427775)]
 
-    assert asyncio.run(crear_cliente_gbp(_alta(), CRED)) == 427_775
+    assert asyncio.run(crear_cliente_gbp(_alta())) == 427_775
     assert [llamada["token"] for llamada in gbp["llamadas"]] == ["token-1", "token-2"]
 
 
@@ -195,7 +189,7 @@ def test_a_second_expired_token_is_a_refusal_not_a_loop(gbp) -> None:
     gbp["respuestas"] = ["<faultstring>TOKEN Expired</faultstring>"] * 2
 
     with pytest.raises(GbpAltaRechazada):
-        asyncio.run(crear_cliente_gbp(_alta(), CRED))
+        asyncio.run(crear_cliente_gbp(_alta()))
 
     assert len(gbp["llamadas"]) == 2
 
@@ -204,7 +198,7 @@ def test_the_write_is_off_unless_enabled(gbp, monkeypatch) -> None:
     monkeypatch.setattr(settings, "GBP_ALTA_CLIENTES_HABILITADA", False)
 
     with pytest.raises(GbpEscrituraDeshabilitada):
-        asyncio.run(crear_cliente_gbp(_alta(), CRED))
+        asyncio.run(crear_cliente_gbp(_alta()))
 
     assert gbp["llamadas"] == [] and gbp["autenticaciones"] == 0
 
@@ -230,7 +224,7 @@ def test_the_write_is_off_by_default() -> None:
 def test_an_invalid_customer_never_reaches_gbp(gbp, cambios: dict) -> None:
     """S3: never without a document. The caller normalizes it to digits; the adapter refuses anything else."""
     with pytest.raises(ValueError):
-        asyncio.run(crear_cliente_gbp(_alta(**cambios), CRED))
+        asyncio.run(crear_cliente_gbp(_alta(**cambios)))
 
     assert gbp["llamadas"] == []
 
@@ -239,7 +233,7 @@ def test_the_log_carries_no_personal_data(gbp, caplog) -> None:
     gbp["respuestas"] = [_RESULT.format(427774)]
 
     with caplog.at_level("INFO", logger=gbp_clientes.logger.name):
-        asyncio.run(crear_cliente_gbp(_alta(), CRED))
+        asyncio.run(crear_cliente_gbp(_alta()))
 
     texto = caplog.text
     assert "427774" in texto
@@ -247,35 +241,36 @@ def test_the_log_carries_no_personal_data(gbp, caplog) -> None:
         assert dato not in texto
 
 
-# --- the seller's WS user (gbp-ws-vendedores S1, S7) -----------------------------------------------------------------
+# --- the general WS user (owner 17/12) ------------------------------------------------------------------------------
 
 
-def test_the_login_and_the_call_use_the_sellers_ws_user_never_the_general_token(gbp) -> None:
+def test_the_login_and_the_call_use_the_general_ws_user_never_a_sellers(gbp) -> None:
+    """The webhook's cliente base gives every new customer the seller "Pricing"; the real one is kept in Pricing."""
     gbp["respuestas"] = [_RESULT.format(427774)]
 
-    assert asyncio.run(crear_cliente_gbp(_alta(), CRED)) == 427_774
+    assert asyncio.run(crear_cliente_gbp(_alta())) == 427_774
 
-    assert gbp["credenciales_login"] == [CRED]
+    assert gbp["credenciales_login"] == [None]
     assert gbp["llamadas"][0]["token"] == "token-1"
-    assert gbp["llamadas"][0]["credencial"] == CRED
+    assert gbp["llamadas"][0]["credencial"] is None
 
 
-def test_the_sellers_cached_token_is_reused(gbp, monkeypatch) -> None:
-    monkeypatch.setattr(gbp_parser, "token_de", lambda credencial: "token-vendedor" if credencial == CRED else None)
+def test_the_general_users_cached_token_is_reused(gbp, monkeypatch) -> None:
+    monkeypatch.setitem(gbp_parser._token_cache, "token", "token-general")
     gbp["respuestas"] = [_RESULT.format(427774)]
 
-    asyncio.run(crear_cliente_gbp(_alta(), CRED))
+    asyncio.run(crear_cliente_gbp(_alta()))
 
     assert gbp["autenticaciones"] == 0
-    assert gbp["llamadas"][0]["token"] == "token-vendedor"
+    assert gbp["llamadas"][0]["token"] == "token-general"
 
 
-def test_an_expired_token_is_renewed_with_the_same_ws_user(gbp) -> None:
+def test_an_expired_token_is_renewed_with_the_general_user(gbp) -> None:
     gbp["respuestas"] = ["TOKEN Expired", _RESULT.format(427775)]
 
-    asyncio.run(crear_cliente_gbp(_alta(), CRED))
+    asyncio.run(crear_cliente_gbp(_alta()))
 
-    assert gbp["credenciales_login"] == [CRED, CRED]
+    assert gbp["credenciales_login"] == [None, None]
 
 
 @pytest.mark.parametrize(
@@ -287,7 +282,7 @@ def test_a_failed_login_is_a_refusal_and_nothing_is_sent(gbp, falla) -> None:
     """No create call was made, so nothing was created: safe to report as a refusal."""
     gbp["login"] = falla
 
-    with pytest.raises(GbpAltaRechazada, match="usuario de GBP del vendedor"):
-        asyncio.run(crear_cliente_gbp(_alta(), CRED))
+    with pytest.raises(GbpAltaRechazada, match="No se pudo entrar a GBP"):
+        asyncio.run(crear_cliente_gbp(_alta()))
 
     assert gbp["llamadas"] == []

@@ -21,6 +21,7 @@ import CrearEnOdoo from './odoo/CrearEnOdoo';
 import api from '../services/api';
 import { usePermisos } from '../contexts/PermisosContext';
 import { pedirChats } from './metricasMl/clientesChats';
+import { VendedorDelCliente } from './metricasMl/ClienteContacto';
 
 export default function ModalDetalleCliente({ cliente, onClose, onActualizar }) {
   const [editando, setEditando] = useState(false);
@@ -102,6 +103,11 @@ export default function ModalDetalleCliente({ cliente, onClose, onActualizar }) 
       vigente = false;
     };
   }, [verChats, custId]);
+
+  // The seller in Pricing over GBP's (owner 17/12); a change answered here belongs to this customer only.
+  const [cambio, setCambio] = useState(null);
+  const setVendedorCambiado = (nuevo) => setCambio({ custId, vendedor: nuevo });
+  const vendedor = cambio?.custId === custId ? cambio.vendedor : cliente?.vendedor_cliente;
 
   const updateField = (field, value) => {
     setDatosEdit(prev => ({ ...prev, [field]: value }));
@@ -352,10 +358,16 @@ export default function ModalDetalleCliente({ cliente, onClose, onActualizar }) 
                 <span className={styles.value}>{cliente.bra_desc || '-'}</span>
               </div>
 
-              <div className={styles.field}>
-                <label>Vendedor</label>
-                <span className={styles.value}>{cliente.sm_name || '-'}</span>
-              </div>
+              {vendedor ? (
+                <div className={styles.field}>
+                  <VendedorDelCliente custId={cliente.cust_id} vendedor={vendedor} onChange={setVendedorCambiado} />
+                </div>
+              ) : (
+                <div className={styles.field}>
+                  <label>Vendedor</label>
+                  <span className={styles.value}>{cliente.sm_name || '-'}</span>
+                </div>
+              )}
             </div>
           </div>
 

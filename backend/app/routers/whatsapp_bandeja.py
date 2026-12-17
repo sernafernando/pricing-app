@@ -132,7 +132,9 @@ def ver_chat(
         actual, otros = servicio.chat(db, chat_id, _lector(db, usuario))
     except ContactoError as error:
         raise _rechazo(error) from error
-    datos = cliente_contacto.datos_clientes(db, [actual.cust_id]).get(actual.cust_id) if actual.cust_id else None
+    datos = (
+        cliente_contacto.datos_clientes(db, [actual.cust_id], usuario).get(actual.cust_id) if actual.cust_id else None
+    )
     phone = db.get(WhatsappPhone, actual.phone_id)
     responde = verificar_permiso(db, usuario, RESPONDER)
     linea = envios.motivo_sin_escritura(db, phone, usuario.sm_id)

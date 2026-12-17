@@ -34,7 +34,7 @@ Con el permiso **Responder chats de WhatsApp** (whatsapp.responder) se contesta 
 
 - **Estado**: Vinculado, Por vincular, Prospecto, Descartado, Interno o **Volvió a escribir** (un descartado que escribió de nuevo).
 - **Tiempo en rojo**: cuánto hace que el cliente espera respuesta.
-- **Vendedor**: el del cliente en GBP; si GBP tiene uno genérico, el asignado en Pricing; si el chat no tiene cliente, el dueño de la línea; si no, **Sin asignar**.
+- **Vendedor**: el asignado en Pricing al cliente; si no tiene, el del cliente en GBP cuando es una persona; si el chat no tiene cliente, el dueño de la línea; si no, **Sin asignar**.
 
 En la conversación, los mensajes citados muestran el texto original; los editados dicen **editado** y los borrados **Mensaje eliminado**. Los archivos se traen de WhatsApp al abrirlos:
 

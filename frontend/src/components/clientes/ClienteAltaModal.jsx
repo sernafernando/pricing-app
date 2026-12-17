@@ -173,11 +173,6 @@ export default function ClienteAltaModal({ isOpen = true, onClose, onCreated, on
   };
 
   const habilitada = opciones?.habilitada === true;
-  // A forced own seller without a GBP user cannot create: the backend would answer 409 vendedor_sin_credencial.
-  const vendedorSinUsuario =
-    opciones?.vendedor_editable === false &&
-    !!opciones.vendedor &&
-    !opciones.vendedores.some((v) => v.sm_id === opciones.vendedor.sm_id);
 
   let footer;
   if (paso === 'creado') {
@@ -200,7 +195,7 @@ export default function ClienteAltaModal({ isOpen = true, onClose, onCreated, on
         onConfirm={crear}
         confirmText="Crear cliente"
         confirmLoading={ocupado}
-        confirmDisabled={!habilitada || vendedorSinUsuario}
+        confirmDisabled={!habilitada}
       />
     );
   } else {
@@ -308,15 +303,6 @@ export default function ClienteAltaModal({ isOpen = true, onClose, onCreated, on
                 <span>Vendedor</span>
                 <input className={styles.input} value={opciones.vendedor?.nombre || ''} readOnly />
               </label>
-            )}
-            {vendedorSinUsuario && (
-              <ModalAlert type="warning">
-                Tu vendedor no tiene usuario de GBP cargado: pedile a un administrador que lo cargue en Admin → Usuarios
-                GBP.
-              </ModalAlert>
-            )}
-            {opciones.vendedor_editable && opciones.vendedores.length === 0 && (
-              <p className={styles.nota}>Ningún vendedor tiene usuario de GBP cargado todavía.</p>
             )}
             <div className={styles.fila}>
               <label className={styles.campo}>
