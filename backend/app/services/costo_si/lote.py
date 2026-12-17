@@ -11,7 +11,8 @@ One rule, written once as SQL (`sql_en_fecha`, `actual`) and run by the Python r
   else USD), else the current one.
 - A combo (S11, L4.9, L7.1; a PC too, L22) = its components x quantity, each resolved the same way on the same date;
   costo SI only when every component is; unknown when any component is (logged). A PC (cat 47) is a combo here (L22:
-  "las pcs son la suma de sus componentes el costo"); one without a bill of materials keeps its list cost. A component
+  "las pcs son la suma de sus componentes el costo"); one without a bill of materials is read like any product, its own
+  costo SI or else its list cost (L-TAPO-2). A component
   with no `productos_erp` row (the ERP sync skips categories such as 72 PRODUCCIÓN; the bill of materials does not)
   takes GBP's current list 1 cost (`tb_item_cost_list`, first company) where `productos_erp.costo` would be (#2373).
 - A GBP Servicios item (`tb_item.cat_id` `CATEGORIA_SERVICIOS`: Tienda Nube discounts and shipping, prod 2953, 2954,

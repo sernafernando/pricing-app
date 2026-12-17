@@ -1466,8 +1466,8 @@ def test_l62_a_manual_list_change_resets_a_product_with_a_sell_in_too(engine: En
 
 def test_l62_gbps_own_list_rewrite_at_an_invoice_load_is_not_a_reset(engine: Engine) -> None:
     """GBP rewrites list 1 when it loads a purchase invoice, at the same instant and as the same user (measured on
-    prod: 205 rows within 1 s, all the invoice's user). That row is the invoice, already in the average: no reset.
-    The same row by another user, or minutes later, is a manual change."""
+    prod: 205 rows within 1 s, all the invoice's user; L-TAPO-2: within the same minute). That row is the invoice,
+    already in the average: no reset. The same row by another user, or minutes later, is a manual change."""
     _sin_sell_in(engine)
     w.factura(
         engine,
@@ -1493,7 +1493,7 @@ def test_l62_gbps_own_list_rewrite_at_an_invoice_load_is_not_a_reset(engine: Eng
     w.run(
         engine,
         "UPDATE tb_item_cost_list_history SET user_id_lastupdate = 50040, iclh_cd = :cd WHERE iclh_price = 28",
-        cd=datetime(2026, 11, 8, 10, 0, 5),
+        cd=datetime(2026, 11, 8, 10, 2, 0),
     )
     _recalcular(engine, SIN_SELL_IN)
     assert [(p[0], p[5]) for p in w.pasos(engine, SIN_SELL_IN)][-1] == ("lista", D("28.00000"))
@@ -1883,13 +1883,12 @@ def test_l58_a_suspicious_pre_start_invoice_price_never_becomes_the_start_and_is
 PC_L22, PC_L22_SIN_BOM = 5106, 5107
 
 
-def test_l22_the_engine_never_computes_a_pc_history_with_or_without_components(engine: Engine) -> None:
-    """With a bill of materials or without one, no sell in and a list cost on 11-01: no history of its own (L21's
-    start would freeze it at the 11-01 list), and the components keep theirs."""
+def test_l22_the_engine_never_computes_a_history_for_a_pc_with_a_bill_of_materials(engine: Engine) -> None:
+    """With a bill of materials, no sell in and a list cost on 11-01: no history of its own (L21's start would freeze
+    it at the 11-01 list), its cost is its parts' sum at read time, and the components keep theirs."""
     _sin_sell_in(engine)
-    for pc in (PC_L22, PC_L22_SIN_BOM):
-        w.producto(engine, pc, cat_id=47)
-        w.costo_lista(engine, pc, datetime(2026, 10, 15, 9, 0), "360")
+    w.producto(engine, PC_L22, cat_id=47)
+    w.costo_lista(engine, PC_L22, datetime(2026, 10, 15, 9, 0), "360")
     w.run(
         engine,
         "INSERT INTO combo_componentes (combo_item_id, componente_item_id, cantidad) VALUES (:c, :p, 2)",
@@ -1897,14 +1896,33 @@ def test_l22_the_engine_never_computes_a_pc_history_with_or_without_components(e
         p=SIN_SELL_IN,
     )
 
-    for item in (SIN_SELL_IN, PC_L22, PC_L22_SIN_BOM):
+    for item in (SIN_SELL_IN, PC_L22):
         _recalcular(engine, item)
 
-    assert w.pasos(engine, PC_L22) == [] and w.pasos(engine, PC_L22_SIN_BOM) == []
+    assert w.pasos(engine, PC_L22) == []
     assert w.pasos(engine, SIN_SELL_IN)[-1][5] == D("24.00000")
     with sessionmaker(bind=engine)() as db:
-        assert fuentes.inicio_de(db, PC_L22) is None and fuentes.inicio_de(db, PC_L22_SIN_BOM) is None
+        assert fuentes.inicio_de(db, PC_L22) is None
         assert lectura_costo(db, PC_L22) == (D("48.00000"), "USD")  # 2 x 24, at read time
+
+
+def test_l22_a_pc_without_a_bill_of_materials_takes_its_own_purchases_like_any_product(engine: Engine) -> None:
+    """L-TAPO-2 (owner: "una AIO HP no es un combo, es una PC All in One producida por HP"): a PC (cat 47) with no
+    bill of materials is a product like any other, so its own invoices make its costo SI. Shaped like 4878 AIO HP and
+    its purchases 978988 / 980479; invented data."""
+    w.producto(engine, PC_L22_SIN_BOM, cat_id=47)
+    w.costo_lista(engine, PC_L22_SIN_BOM, datetime(2026, 10, 15, 9, 0), "1010")
+    w.factura(engine, PC_L22_SIN_BOM, date(2026, 11, 5), datetime(2026, 11, 5, 10), 4, "950", previo=0)
+    w.factura(engine, PC_L22_SIN_BOM, date(2026, 11, 10), datetime(2026, 11, 10, 10), 4, "970", previo=4)
+    w.run(engine, "DELETE FROM costo_si_dirty")
+
+    _recalcular(engine, PC_L22_SIN_BOM)
+
+    pasos = w.pasos(engine, PC_L22_SIN_BOM)
+    assert [p[0] for p in pasos] == ["inicio", "compra", "compra"]
+    with sessionmaker(bind=engine)() as db:
+        assert fuentes.inicio_de(db, PC_L22_SIN_BOM) is not None
+    assert pasos[-1][5] < D("1010")
 
 
 def lectura_costo(db, item_id: int):
@@ -1929,3 +1947,131 @@ def test_l22_a_component_change_re_costs_the_pcs_that_contain_it(engine: Engine)
 
     with sessionmaker(bind=engine)() as db:
         assert lote.combos_con(db, [SIN_SELL_IN]) == {SIN_SELL_IN: [PC_L22]}
+
+
+# --- L-TAPO-2: GBP's list rewrite in the same minute as an invoice of the product is part of the purchase --------
+
+
+@pytest.mark.parametrize("antes", [timedelta(seconds=1, microseconds=90_000), timedelta(seconds=59)])
+def test_l23_a_list_rewrite_in_the_same_minute_as_the_invoice_load_is_not_a_reset(
+    engine: Engine, antes: timedelta
+) -> None:
+    """Owner: "Un cambio de lista pegado a una factura no es manual". Jukebox 981618 on 16/12: GBP rewrote list 1 at
+    16:05:09, the invoice's `ct_cd` is 16:05:10.090, same user; the 1 s window read it as manual and reset 2063 to its
+    list 58.26 (purchase average 44.47). Invented data with that shape."""
+    _sin_sell_in(engine)
+    cargada = datetime(2026, 11, 8, 10, 0, 10, 90_000)
+    w.factura(
+        engine,
+        SIN_SELL_IN,
+        date(2026, 11, 6),
+        datetime(2026, 11, 8, 10),
+        100,
+        "20",
+        previo=300,
+        cargada=cargada,
+        usuario=50040,
+    )
+    w.costo_lista(engine, SIN_SELL_IN, cargada - antes, "26", usuario=50040)
+    w.run(engine, "DELETE FROM costo_si_dirty")
+
+    _recalcular(engine, SIN_SELL_IN)
+
+    pasos = w.pasos(engine, SIN_SELL_IN)
+    assert [p[0] for p in pasos] == ["inicio", "compra", "compra"]
+    assert pasos[-1][5] != D("26.00000")
+
+
+def test_l23_a_manual_burst_with_no_invoice_of_the_product_still_resets(engine: Engine) -> None:
+    """The bulk list edits of 13/10, 19/10, 26/10 and 14/12 (user 50001, many rows a second, no invoice of the product
+    loaded that minute) stay manual, even with another product's invoice loaded in the same minute."""
+    _sin_sell_in(engine)
+    w.producto(engine, OTRA_MARCA, marca="OTRA")
+    w.factura(
+        engine,
+        OTRA_MARCA,
+        date(2026, 11, 12),
+        datetime(2026, 11, 12, 10),
+        5,
+        "9",
+        previo=0,
+        cargada=datetime(2026, 11, 12, 10, 0, 30),
+        usuario=50001,
+    )
+    rafaga = datetime(2026, 11, 12, 10, 0, 20)
+    w.costo_lista(engine, SIN_SELL_IN, rafaga, "31", usuario=50001)
+    w.costo_lista(engine, OTRA_MARCA, rafaga, "12", usuario=50001)
+    w.run(engine, "DELETE FROM costo_si_dirty")
+
+    _recalcular(engine, SIN_SELL_IN)
+
+    assert [(p[0], p[1], p[5]) for p in w.pasos(engine, SIN_SELL_IN)][-1] == (
+        "lista",
+        date(2026, 11, 12),
+        D("31.00000"),
+    )
+
+
+def _historia_vieja_l23(engine: Engine) -> None:
+    """SIN_SELL_IN's stored history as the 1 s window left it: GBP's rewrite 1.09 s before the invoice load reset it to
+    the list 26 (stored while the row still read as manual, here by computing it with the row 2 minutes away)."""
+    _sin_sell_in(engine)
+    cargada = datetime(2026, 11, 8, 10, 0, 10, 90_000)
+    w.factura(
+        engine,
+        SIN_SELL_IN,
+        date(2026, 11, 6),
+        datetime(2026, 11, 8, 10),
+        100,
+        "20",
+        previo=300,
+        cargada=cargada,
+        usuario=50040,
+    )
+    w.costo_lista(engine, SIN_SELL_IN, cargada + timedelta(minutes=2), "26", usuario=50040)
+    _recalcular(engine, SIN_SELL_IN)
+    w.run(
+        engine,
+        "UPDATE tb_item_cost_list_history SET iclh_cd = :cd WHERE iclh_price = 26",
+        cd=cargada - timedelta(seconds=1, microseconds=90_000),
+    )
+    w.run(engine, "DELETE FROM costo_si_dirty")
+
+
+def _script_l_tapo_2(engine: Engine, monkeypatch: pytest.MonkeyPatch, *args: str) -> None:
+    from app.scripts import costo_si_l_tapo_2 as script
+
+    monkeypatch.setattr(script, "SessionLocal", sessionmaker(bind=engine, autoflush=False))
+    assert script.main(["--desde", "2026-10-01", *args]) == 0
+
+
+def test_l_tapo_2_dry_run_lists_both_rules_products_with_before_and_after_and_keeps_nothing(
+    engine: Engine, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    _historia_vieja_l23(engine)
+    w.producto(engine, PC_L22_SIN_BOM, cat_id=47)
+    w.costo_lista(engine, PC_L22_SIN_BOM, datetime(2026, 10, 15, 9, 0), "1010")
+    w.factura(engine, PC_L22_SIN_BOM, date(2026, 11, 5), datetime(2026, 11, 5, 10), 4, "950", previo=0)
+    w.run(engine, "DELETE FROM costo_si_dirty")
+    guardados = w.pasos(engine, SIN_SELL_IN)
+
+    _script_l_tapo_2(engine, monkeypatch)
+
+    salida = capsys.readouterr().out
+    fila = next(linea for linea in salida.splitlines() if linea.startswith(f"  {SIN_SELL_IN} | "))
+    assert D(fila.split(" | ")[4]) == D("26.00000") and D(fila.split(" | ")[5]) < D("26")
+    assert any(linea.startswith(f"  {PC_L22_SIN_BOM} | ") for linea in salida.splitlines())
+    assert "DRY-RUN" in salida
+    assert w.pasos(engine, SIN_SELL_IN) == guardados and w.pasos(engine, PC_L22_SIN_BOM) == []
+    assert w.rows(engine, "SELECT count(*) FROM costo_si_dirty") == [(0,)]
+
+
+def test_l_tapo_2_applied_queues_the_products_for_the_drain(
+    engine: Engine, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    _historia_vieja_l23(engine)
+
+    _script_l_tapo_2(engine, monkeypatch, "--aplicar")
+
+    assert "APPLIED: 1 products queued" in capsys.readouterr().out
+    assert w.rows(engine, "SELECT item_id, desde FROM costo_si_dirty") == [(SIN_SELL_IN, None)]

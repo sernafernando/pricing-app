@@ -1836,3 +1836,20 @@ For a longer window, or to see the effect first:
   drain recomputes the queued products. Every transaction sets its own `lock_timeout` / `statement_timeout` (`SET
   LOCAL`, PgBouncer transaction mode).
 - **Check:** a second dry-run lists 0 documents.
+
+## 15) Costo SI L-TAPO-2: list rewrites at an invoice load, and PCs without a bill of materials
+
+Two rule changes (17/12):
+- **L23:** a list 1 row that GBP writes in the same minute as the load (`ct_cd`) of a purchase invoice carrying that
+  product is part of the purchase, so it does not reset the average (`fuentes.SEGUNDOS_REESCRITURA = 60`). Before, the
+  window was 1 s.
+- **L22:** a PC (cat 47) without a bill of materials gets a costo SI from its own purchases, like any other product.
+  A PC with a bill of materials still costs the sum of its parts.
+
+To re-cost the products these changes move, run on `apps` from `/srv/apps/pricing-app/backend`:
+- **Dry-run:** `venv/bin/python -m app.scripts.costo_si_l_tapo_2 --desde 2026-10-01`. It recomputes each product in
+  batches of 50 inside a savepoint that is rolled back, and prints every product whose costo SI changes, before and
+  after, grouped by rule.
+- **Apply:** add `--aplicar`. It prints the same report, then queues the products for the costo SI drain in committed
+  batches of 50. The drain recomputes them and re-costs their sales. Every transaction sets its own limits with
+  `SET LOCAL`.
