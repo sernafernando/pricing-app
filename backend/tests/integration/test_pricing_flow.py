@@ -54,7 +54,8 @@ class TestPricingAuthGuard:
 class TestPricingNotFound:
     """Pricing operations on non-existent products return 404."""
 
-    def test_calcular_por_markup_returns_404_for_missing_product(self, client, auth_headers):
+    def test_calcular_por_markup_returns_404_for_missing_product(self, client, auth_headers, rol_ventas, grant_permiso):
+        grant_permiso(rol_ventas, "productos.ver")  # the calculators ask for a screen that calls them (#2742 sweep)
         response = client.post(
             "/api/precios/calcular-por-markup",
             json={

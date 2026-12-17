@@ -96,7 +96,8 @@ class TestPricingErrorContract:
         assert response.status_code in (401, 403)
         assert_error_shape(response)
 
-    def test_pricing_not_found_shape(self, client, auth_headers):
+    def test_pricing_not_found_shape(self, client, auth_headers, rol_ventas, grant_permiso):
+        grant_permiso(rol_ventas, "productos.ver")  # the calculators ask for a screen that calls them (#2742 sweep)
         response = client.post(
             "/api/precios/calcular-por-markup",
             json={"item_id": 999999, "pricelist_id": 4, "markup_objetivo": 30.0},

@@ -19,6 +19,16 @@ from app.models.producto import ProductoERP, ProductoPricing
 from app.services.costo_si import lote
 from tests.costo_si_lista import actuales_lista, costo_si_lista  # noqa: F401  (fixture)
 
+
+@pytest.fixture(autouse=True)
+def _pantallas_de_productos(rol_ventas, rol_admin, grant_permiso):
+    """Audit, price calculators and stats ask for the permission of a screen that calls them (#2742 sweep):
+    Productos, /ultimos-cambios, /test-stats-dinamicos. The test roles get them; cost visibility is unchanged."""
+    for rol in (rol_ventas, rol_admin):
+        for codigo in ("productos.ver", "productos.ver_auditoria", "admin.sincronizar"):
+            grant_permiso(rol, codigo)
+
+
 pytestmark = [*globals().get("pytestmark", []), pytest.mark.usefixtures("costo_si_lista")]
 
 ITEM = 9831

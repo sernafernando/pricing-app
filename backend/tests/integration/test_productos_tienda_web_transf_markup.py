@@ -30,6 +30,16 @@ import app.models.tb_supplier  # noqa: F401
 import app.models.precio_gremio_override  # noqa: F401
 from tests.costo_si_lista import costo_si_lista  # noqa: F401 (the costo SI reader's SQLite stand-in)
 
+
+@pytest.fixture(autouse=True)
+def _pantallas_de_productos(rol_ventas, rol_admin, grant_permiso):
+    """Audit, price calculators and stats ask for the permission of a screen that calls them (#2742 sweep):
+    Productos, /ultimos-cambios, /test-stats-dinamicos. The test roles get them; cost visibility is unchanged."""
+    for rol in (rol_ventas, rol_admin):
+        for codigo in ("productos.ver", "productos.ver_auditoria", "admin.sincronizar"):
+            grant_permiso(rol, codigo)
+
+
 pytestmark = pytest.mark.usefixtures("costo_si_lista")
 
 USD_ITEM = 9811

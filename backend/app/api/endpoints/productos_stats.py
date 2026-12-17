@@ -9,7 +9,8 @@ from typing import Optional
 from app.core.database import get_db
 from app.models.producto import ProductoERP, ProductoPricing
 from app.models.usuario import Usuario
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, require_algun_permiso, require_permiso
+from app.api.endpoints._permisos_productos import PERMISOS_STATS_DINAMICOS, PERMISO_STATS
 import logging
 
 from app.api.endpoints.productos_shared import (  # noqa: F401
@@ -26,7 +27,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
-@router.get("/stats")
+@router.get("/stats", dependencies=[Depends(require_permiso(PERMISO_STATS))])
 def obtener_estadisticas(
     # Filtros de búsqueda
     search: Optional[str] = None,
@@ -370,7 +371,7 @@ def obtener_estadisticas(
     }
 
 
-@router.get("/stats-dinamicos")
+@router.get("/stats-dinamicos", dependencies=[Depends(require_algun_permiso(PERMISOS_STATS_DINAMICOS))])
 def obtener_stats_dinamicos(
     search: Optional[str] = None,
     categoria: Optional[str] = None,
