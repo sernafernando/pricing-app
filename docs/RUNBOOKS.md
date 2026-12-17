@@ -1813,3 +1813,21 @@ with cost and markup NULL ("sin costo") and ganancia = monto (Tienda Nube: monto
   puts the backed-up cost, ganancia and markup of those rows back (one call per backup table).
 - **Check:** a second dry-run finds 0 rows per table.
 
+
+## 14) GBP documents whose lines arrived without their header (costo SI)
+
+The header syncs read GBP by document date (`sync_commercial_transactions_guid --days 7`, the incremental from the
+1st of the month); the lines come by id. An invoice dated weeks back but loaded today gets its lines and not its
+header, so its purchase is out of the costo SI and GBP's list 1 rewrite at its load reads as a manual change (a reset).
+`sync_all_incremental` now runs "Cabeceras faltantes" right after the lines (`app.services.ct_cabeceras_faltantes`):
+it asks GBP for every document with lines in the last 120 days and no header, by `ctTransaction`, and inserts the
+header; the header trigger queues its products for the costo SI drain.
+
+For a longer window, or to see the effect first:
+
+- **Dry-run (default, nothing kept):** `python -m app.scripts.costo_si_cabeceras_faltantes --desde 2026-10-01`. It
+  prints the documents with lines and no header and the header GBP returns for each, the ct_transaction gaps since
+  then (with and without lines), the list 1 bursts with no header and which fetched header explains each, and every
+  product whose current costo SI changes, before and after (recomputed inside a transaction it rolls back).
+- **Apply:** add `--aplicar`: inserts the headers and commits; the drain recomputes the queued products.
+- **Check:** a second dry-run lists 0 documents.

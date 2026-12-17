@@ -104,6 +104,72 @@ def parse_uuid(value: Any) -> UUID | None:
         return None
 
 
+def datos_cabecera(record: dict[str, Any], ct_transaction: int, ct_guid: UUID) -> dict[str, Any]:
+    """The `tb_commercial_transactions` columns of one GBP `scriptCommercial` record: the one mapping of this sync and of
+    `ct_cabeceras_faltantes` (headers whose lines arrived without them)."""
+    return {
+        "comp_id": parse_int(record.get("comp_id")),
+        "bra_id": parse_int(record.get("bra_id")),
+        "ct_transaction": ct_transaction,
+        "ct_pointOfSale": parse_int(record.get("ct_pointOfSale")),
+        "ct_kindOf": record.get("ct_kindOf"),
+        "ct_docNumber": record.get("ct_docNumber"),
+        # Fechas
+        "ct_date": parse_datetime(record.get("ct_date")),
+        "ct_taxDate": parse_datetime(record.get("ct_taxDate")),
+        "ct_payDate": parse_datetime(record.get("ct_payDate")),
+        "ct_deliveryDate": parse_datetime(record.get("ct_deliveryDate")),
+        "ct_processingDate": parse_datetime(record.get("ct_processingDate")),
+        "ct_lastPayDate": parse_datetime(record.get("ct_lastPayDate")),
+        "ct_cd": parse_datetime(record.get("ct_cd")),
+        # Relaciones
+        "supp_id": parse_int(record.get("supp_id")),
+        "cust_id": parse_int(record.get("cust_id")),
+        "cust_id_related": parse_int(record.get("cust_id_related")),
+        "cust_id_guarantor": parse_int(record.get("cust_id_guarantor")),
+        "custf_id": parse_int(record.get("custf_id")),
+        "ba_id": parse_int(record.get("ba_id")),
+        "cb_id": parse_int(record.get("cb_id")),
+        "user_id": parse_int(record.get("user_id")),
+        # Montos
+        "ct_subtotal": parse_decimal(record.get("ct_subtotal")),
+        "ct_total": parse_decimal(record.get("ct_total")),
+        "ct_discount": parse_decimal(record.get("ct_discount")),
+        "ct_adjust": parse_decimal(record.get("ct_adjust")),
+        "ct_taxes": parse_decimal(record.get("ct_taxes")),
+        "ct_ATotal": parse_decimal(record.get("ct_ATotal")),
+        "ct_ABalance": parse_decimal(record.get("ct_ABalance")),
+        "ct_AAdjust": parse_decimal(record.get("ct_AAdjust")),
+        "ct_inCash": parse_decimal(record.get("ct_inCash")),
+        "ct_optionalValue": parse_decimal(record.get("ct_optionalValue")),
+        "ct_documentTotal": parse_decimal(record.get("ct_documentTotal")),
+        # Monedas
+        "curr_id_transaction": parse_int(record.get("curr_id_transaction")),
+        "ct_ACurrency": parse_int(record.get("ct_ACurrency")),
+        "ct_ACurrencyExchange": parse_decimal(record.get("ct_ACurrencyExchange")),
+        "ct_CompanyCurrency": parse_int(record.get("ct_CompanyCurrency")),
+        "ct_Branch2CompanyCurrencyExchange": parse_decimal(record.get("ct_Branch2CompanyCurrencyExchange")),
+        # Estados
+        "ct_Pending": parse_bool(record.get("ct_Pending")),
+        "ct_isCancelled": parse_bool(record.get("ct_isCancelled")),
+        "ct_isSelected": parse_bool(record.get("ct_isSelected")),
+        "ct_isMigrated": parse_bool(record.get("ct_isMigrated")),
+        # GUID
+        "ct_guid": ct_guid,
+        # Otros campos importantes
+        "ct_note": record.get("ct_note"),
+        "hacc_transaction": parse_int(record.get("hacc_transaction")),
+        "sm_id": parse_int(record.get("sm_id")),
+        "country_id": parse_int(record.get("country_id")),
+        "state_id": parse_int(record.get("state_id")),
+        # FIX: Agregar df_id y sd_id que estaban faltando
+        "df_id": parse_int(record.get("df_id")),
+        "sd_id": parse_int(record.get("sd_id")),
+        "dl_id": parse_int(record.get("dl_id")),
+        "st_id": parse_int(record.get("st_id")),
+    }
+
+
 def _notificar_admin_catalogo_vacio(db: Session, *, mensaje: str) -> None:
     """Crea 1 Notificacion para cada usuario autorizado a gestionar compras
     cuando el catálogo `tb_sale_document` está vacío y abortamos el hook de
@@ -441,67 +507,7 @@ async def sync_commercial_transactions_guid(
                 existente = existing_map.get(str(ct_guid))
 
                 # 6. Preparar datos
-                datos = {
-                    "comp_id": parse_int(record.get("comp_id")),
-                    "bra_id": parse_int(record.get("bra_id")),
-                    "ct_transaction": ct_transaction,
-                    "ct_pointOfSale": parse_int(record.get("ct_pointOfSale")),
-                    "ct_kindOf": record.get("ct_kindOf"),
-                    "ct_docNumber": record.get("ct_docNumber"),
-                    # Fechas
-                    "ct_date": parse_datetime(record.get("ct_date")),
-                    "ct_taxDate": parse_datetime(record.get("ct_taxDate")),
-                    "ct_payDate": parse_datetime(record.get("ct_payDate")),
-                    "ct_deliveryDate": parse_datetime(record.get("ct_deliveryDate")),
-                    "ct_processingDate": parse_datetime(record.get("ct_processingDate")),
-                    "ct_lastPayDate": parse_datetime(record.get("ct_lastPayDate")),
-                    "ct_cd": parse_datetime(record.get("ct_cd")),
-                    # Relaciones
-                    "supp_id": parse_int(record.get("supp_id")),
-                    "cust_id": parse_int(record.get("cust_id")),
-                    "cust_id_related": parse_int(record.get("cust_id_related")),
-                    "cust_id_guarantor": parse_int(record.get("cust_id_guarantor")),
-                    "custf_id": parse_int(record.get("custf_id")),
-                    "ba_id": parse_int(record.get("ba_id")),
-                    "cb_id": parse_int(record.get("cb_id")),
-                    "user_id": parse_int(record.get("user_id")),
-                    # Montos
-                    "ct_subtotal": parse_decimal(record.get("ct_subtotal")),
-                    "ct_total": parse_decimal(record.get("ct_total")),
-                    "ct_discount": parse_decimal(record.get("ct_discount")),
-                    "ct_adjust": parse_decimal(record.get("ct_adjust")),
-                    "ct_taxes": parse_decimal(record.get("ct_taxes")),
-                    "ct_ATotal": parse_decimal(record.get("ct_ATotal")),
-                    "ct_ABalance": parse_decimal(record.get("ct_ABalance")),
-                    "ct_AAdjust": parse_decimal(record.get("ct_AAdjust")),
-                    "ct_inCash": parse_decimal(record.get("ct_inCash")),
-                    "ct_optionalValue": parse_decimal(record.get("ct_optionalValue")),
-                    "ct_documentTotal": parse_decimal(record.get("ct_documentTotal")),
-                    # Monedas
-                    "curr_id_transaction": parse_int(record.get("curr_id_transaction")),
-                    "ct_ACurrency": parse_int(record.get("ct_ACurrency")),
-                    "ct_ACurrencyExchange": parse_decimal(record.get("ct_ACurrencyExchange")),
-                    "ct_CompanyCurrency": parse_int(record.get("ct_CompanyCurrency")),
-                    "ct_Branch2CompanyCurrencyExchange": parse_decimal(record.get("ct_Branch2CompanyCurrencyExchange")),
-                    # Estados
-                    "ct_Pending": parse_bool(record.get("ct_Pending")),
-                    "ct_isCancelled": parse_bool(record.get("ct_isCancelled")),
-                    "ct_isSelected": parse_bool(record.get("ct_isSelected")),
-                    "ct_isMigrated": parse_bool(record.get("ct_isMigrated")),
-                    # GUID
-                    "ct_guid": ct_guid,
-                    # Otros campos importantes
-                    "ct_note": record.get("ct_note"),
-                    "hacc_transaction": parse_int(record.get("hacc_transaction")),
-                    "sm_id": parse_int(record.get("sm_id")),
-                    "country_id": parse_int(record.get("country_id")),
-                    "state_id": parse_int(record.get("state_id")),
-                    # FIX: Agregar df_id y sd_id que estaban faltando
-                    "df_id": parse_int(record.get("df_id")),
-                    "sd_id": parse_int(record.get("sd_id")),
-                    "dl_id": parse_int(record.get("dl_id")),
-                    "st_id": parse_int(record.get("st_id")),
-                }
+                datos = datos_cabecera(record, ct_transaction, ct_guid)
 
                 if existente:
                     # 7. UPDATE - Actualizar todos los campos

@@ -1,0 +1,254 @@
+"""Purchase documents whose lines reached the mirror without their header (`ct_cabeceras_faltantes`).
+
+GBP's header syncs read by document date (`sync_commercial_transactions_guid --days 7`, the incremental from the 1st
+of the month), so an invoice dated weeks back but loaded today never gets its `tb_commercial_transactions` row, while
+its lines arrive by id. Without the header the purchase is out of the costo SI average and GBP's own list rewrite at
+its load looks manual (L23 reset). Shaped like item 1249 on 16/12 (handoffs inbox 17/12); invented data."""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import date, datetime
+from decimal import Decimal
+from typing import Iterator
+
+import pytest
+from sqlalchemy import Engine
+from sqlalchemy.orm import sessionmaker
+
+from app.services import ct_cabeceras_faltantes as faltantes
+from app.services.costo_si import recompute
+from tests.services.costo_si import _world as w
+
+pytestmark = pytest.mark.postgres
+
+D = Decimal
+ITEM = 5301
+CARGADA = datetime(2026, 12, 16, 16, 5, 10, 90_000)
+HOY = date(2026, 12, 17)
+
+
+@pytest.fixture(scope="module")
+def engine() -> Iterator[Engine]:
+    with w.world("ct_cab") as engine:
+        yield engine
+
+
+@pytest.fixture(autouse=True)
+def _clean(engine: Engine) -> Iterator[None]:
+    w.run(
+        engine,
+        "INSERT INTO tb_sale_document (sd_id, sd_desc, sd_ispurchase, sd_plusorminus) VALUES (101, 'Factura', true, 1)",
+    )
+    yield
+    w.clean(engine)
+
+
+def _registro(ct: int, **cambios: object) -> dict:
+    """The header as GBP's `scriptCommercial` returns it."""
+    base = {
+        "comp_id": 1,
+        "bra_id": 1,
+        "ct_transaction": ct,
+        "ct_pointOfSale": 47,
+        "ct_kindOf": "A",
+        "ct_docNumber": "00000761",
+        "ct_date": "2026-11-06T00:00:00",
+        "ct_cd": CARGADA.isoformat(),
+        "supp_id": 18,
+        "user_id": 50040,
+        "sd_id": 101,
+        "ct_guid": f"00000000-0000-0000-0000-{ct:012d}",
+    }
+    base.update(cambios)
+    return base
+
+
+def _factura_sin_cabecera(engine: Engine) -> int:
+    """List 25 at the start; an invoice dated 11-06, 100 at 20, loaded on 12-16 16:05:10 with GBP's list rewrite at
+    that instant, whose header never reached the mirror."""
+    w.producto(engine, ITEM)
+    w.costo_lista(engine, ITEM, datetime(2026, 10, 21, 9, 0), "25")
+    w.factura(engine, ITEM, date(2026, 10, 20), datetime(2026, 10, 20, 10), 50, "30", previo=150)
+    ct = w.factura(
+        engine,
+        ITEM,
+        date(2026, 11, 6),
+        datetime(2026, 12, 16),
+        100,
+        "20",
+        previo=200,
+        cargada=CARGADA,
+        usuario=50040,
+    )
+    w.costo_lista(engine, ITEM, CARGADA, "20", usuario=50040)
+    w.run(engine, "DELETE FROM tb_commercial_transactions WHERE ct_transaction = :ct", ct=ct)
+    w.run(engine, "DELETE FROM costo_si_dirty")
+    return ct
+
+
+def _recalcular(engine: Engine) -> None:
+    with sessionmaker(bind=engine, autoflush=False)() as db:
+        recompute.recalcular(db, ITEM, motivo="test")
+        db.commit()
+
+
+def _sincronizar(engine: Engine, respuesta: object, monkeypatch: pytest.MonkeyPatch) -> dict:
+    pedidos: list[int] = []
+
+    async def pedir(ct: int) -> list:
+        pedidos.append(ct)
+        return respuesta(ct) if callable(respuesta) else respuesta
+
+    monkeypatch.setattr(faltantes, "_pedir_a_gbp", pedir)
+    with sessionmaker(bind=engine, autoflush=False)() as db:
+        resultado = asyncio.run(faltantes.sincronizar(db, hoy=HOY))
+    resultado["pedidos"] = pedidos
+    return resultado
+
+
+def test_without_its_header_the_invoice_is_out_of_the_average_and_its_list_rewrite_resets(engine: Engine) -> None:
+    """The bug as found on 1249: the purchase is missing and GBP's rewrite at its load counts as a manual reset."""
+    _factura_sin_cabecera(engine)
+
+    _recalcular(engine)
+
+    assert [(p[0], p[5]) for p in w.pasos(engine, ITEM)] == [("inicio", D("25.00000")), ("lista", D("20.00000"))]
+
+
+def test_a_document_with_lines_and_no_header_is_listed(engine: Engine) -> None:
+    ct = _factura_sin_cabecera(engine)
+
+    with sessionmaker(bind=engine)() as db:
+        assert faltantes.faltantes(db, hoy=HOY) == [ct]
+
+
+def test_lines_with_their_header_or_older_than_the_window_are_not_listed(engine: Engine) -> None:
+    ct = _factura_sin_cabecera(engine)
+    vieja = w.factura(engine, ITEM, date(2026, 3, 1), datetime(2026, 3, 2), 5, "25", previo=0)
+    w.run(engine, "DELETE FROM tb_commercial_transactions WHERE ct_transaction = :ct", ct=vieja)
+
+    with sessionmaker(bind=engine)() as db:
+        assert faltantes.faltantes(db, hoy=HOY) == [ct]
+        assert faltantes.faltantes(db, desde=date(2026, 1, 1), hoy=HOY) == sorted([vieja, ct])
+
+
+def test_the_sync_brings_the_header_and_the_costo_si_takes_the_purchase_without_a_reset(
+    engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With the header back: GBP's list rewrite at its load is automatic again (no reset) and the purchase enters the
+    average; the header's insert queues the product (`costo_si_erp_ct`)."""
+    ct = _factura_sin_cabecera(engine)
+
+    resultado = _sincronizar(engine, lambda pedido: [_registro(pedido)], monkeypatch)
+
+    assert (resultado["faltantes"], resultado["insertadas"], resultado["pedidos"]) == (1, 1, [ct])
+    cabecera = w.rows(
+        engine,
+        "SELECT ct_date, ct_cd, user_id, supp_id, ct_docnumber, ct_guid::text FROM tb_commercial_transactions "
+        "WHERE ct_transaction = :ct",
+        ct=ct,
+    )
+    assert cabecera == [
+        (
+            datetime(2026, 11, 6),
+            CARGADA,
+            50040,
+            18,
+            "00000761",
+            f"00000000-0000-0000-0000-{ct:012d}",
+        )
+    ]
+    assert [fila[0] for fila in w.encolados(engine)] == [ITEM]
+
+    _recalcular(engine)
+
+    pasos = w.pasos(engine, ITEM)
+    assert [(p[0], p[1], p[2]) for p in pasos] == [
+        ("inicio", date(2026, 11, 1), 200),
+        ("compra", date(2026, 11, 6), 100),
+    ]
+    assert D("20") < pasos[-1][5] < D("25")
+
+
+def test_only_the_asked_document_is_kept_when_gbp_answers_with_others(
+    engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ct = _factura_sin_cabecera(engine)
+
+    resultado = _sincronizar(engine, lambda pedido: [_registro(pedido + 1), _registro(pedido)], monkeypatch)
+
+    assert resultado["insertadas"] == 1
+    assert w.rows(
+        engine, "SELECT ct_transaction FROM tb_commercial_transactions WHERE ct_transaction >= :ct", ct=ct
+    ) == [(ct,)]
+
+
+def test_a_gbp_answer_that_ignored_the_document_filter_writes_nothing(
+    engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A whole window back means GBP did not filter by `ctTransaction`: stop rather than trust it."""
+    ct = _factura_sin_cabecera(engine)
+    ventana = [_registro(ct + n) for n in range(1, faltantes.MAX_FILAS_POR_PEDIDO + 2)]
+
+    with pytest.raises(faltantes.FiltroIgnorado):
+        _sincronizar(engine, ventana, monkeypatch)
+
+    assert w.rows(engine, "SELECT count(*) FROM tb_commercial_transactions WHERE ct_transaction >= :ct", ct=ct) == [
+        (0,)
+    ]
+
+
+def test_a_document_gbp_no_longer_returns_is_reported_and_not_invented(
+    engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ct = _factura_sin_cabecera(engine)
+
+    resultado = _sincronizar(engine, [], monkeypatch)
+
+    assert (resultado["insertadas"], resultado["sin_respuesta"]) == (0, [ct])
+    assert w.rows(engine, "SELECT count(*) FROM tb_commercial_transactions WHERE ct_transaction = :ct", ct=ct) == [(0,)]
+
+
+def _script(engine: Engine, monkeypatch: pytest.MonkeyPatch, *args: str) -> None:
+    from app.scripts import costo_si_cabeceras_faltantes as script
+
+    async def pedir(ct: int) -> list:
+        return [_registro(ct)]
+
+    monkeypatch.setattr(faltantes, "_pedir_a_gbp", pedir)
+    monkeypatch.setattr(script, "SessionLocal", sessionmaker(bind=engine, autoflush=False))
+    assert script.main(["--desde", "2026-12-01", *args]) == 0
+
+
+def test_the_backfill_dry_run_prints_the_header_and_the_cost_before_and_after_and_keeps_nothing(
+    engine: Engine, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    ct = _factura_sin_cabecera(engine)
+    _recalcular(engine)
+    pasos = w.pasos(engine, ITEM)
+
+    _script(engine, monkeypatch)
+
+    salida = capsys.readouterr().out
+    assert (
+        f"  {ct}: doc A 47-00000761 supp 18 dated 2026-11-06T00:00:00 loaded {CARGADA.isoformat()} by 50040" in salida
+    )
+    fila = next(linea for linea in salida.splitlines() if linea.startswith(f"  {ITEM} | "))
+    antes, despues = (D(x) for x in fila.split(" | ")[4:6])
+    assert antes == D("20.00000") and D("20") < despues < D("25")
+    assert "current costo SI changes for 1" in salida and "DRY-RUN" in salida
+    assert w.rows(engine, "SELECT count(*) FROM tb_commercial_transactions WHERE ct_transaction = :ct", ct=ct) == [(0,)]
+    assert w.pasos(engine, ITEM) == pasos
+
+
+def test_the_backfill_applied_inserts_the_header_and_queues_its_products(
+    engine: Engine, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    ct = _factura_sin_cabecera(engine)
+
+    _script(engine, monkeypatch, "--aplicar")
+
+    assert "APPLIED: 1 headers inserted" in capsys.readouterr().out
+    assert w.rows(engine, "SELECT count(*) FROM tb_commercial_transactions WHERE ct_transaction = :ct", ct=ct) == [(1,)]
+    assert [fila[0] for fila in w.encolados(engine)] == [ITEM]
