@@ -34,8 +34,10 @@
   (`sell_in.bonos._fuera_del_tope`). The other products of such a capped line are requeued by the service that loads
   or removes the override (`overrides.encolar_lineas`).
 - Combos (S11, L7.1) have no stock, purchases or sell ins of their own: the engine never computes one (`es_combo`);
-  their cost is their components' at read time. A PC (cat 47) too, with or without a bill of materials (L22:
-  "las pcs son la suma de sus componentes el costo", `sin_historia`).
+  their cost is their components' at read time. A PC (cat 47) with a bill of materials too (L22: "las pcs son la suma
+  de sus componentes el costo"); the base product's own costo SI is the one its part takes. A PC WITHOUT a bill of
+  materials is a product like any other and its own invoices make its costo SI (L-TAPO-2, owner: "una AIO HP no es un
+  combo, es una PC All in One producida por HP ... ahí debería sumar las partes, el sell in aplica a la aio base").
 """
 
 from __future__ import annotations
@@ -54,7 +56,6 @@ from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import Session
 from sqlalchemy.types import BigInteger
 
-from app.services.combos.pcs import pcs_entre
 from app.services.pricing_calculator import moneda_de
 from app.services.costo_si import full_ml
 from app.services.costo_si import overrides_vigentes, sospechas
@@ -109,9 +110,9 @@ def es_combo(db: Session, item_id: int) -> bool:
 
 
 def sin_historia(db: Session, item_id: int) -> bool:
-    """No history of its own: a combo, or a PC even without a bill of materials (L22: a PC's cost is never its own
-    average, never frozen at L21's start)."""
-    return es_combo(db, item_id) or bool(pcs_entre(db, [item_id]))
+    """No history of its own: a combo, a PC with a bill of materials included (L22). A PC without one has its own
+    (L-TAPO-2)."""
+    return es_combo(db, item_id)
 
 
 # ---------------------------------------------------------------------------------------------------------- start
@@ -217,10 +218,11 @@ _LISTA_VIGENTE_SQL = text("""
 # in its order, up to the end of `hoy`; naive local time like GBP's timestamps. The start itself keeps S2 (the row in
 # force at its 00:00, `_COSTO_LISTA_SQL`).
 # Not manual: GBP's own rewrite when it loads a purchase document of the item (`supp_id` set), written within
-# `SEGUNDOS_REESCRITURA` of that document's load (`ct_cd`) by the same user (measured on prod: 205 rows within 1 s, all
-# the invoice's user, none between 1 s and 3 min). Any such document counts, an invoice annulled later included (the
+# `SEGUNDOS_REESCRITURA` of that document's load (`ct_cd`) by the same user. L-TAPO-2 (owner: "Un cambio de lista
+# pegado a una factura no es manual"): the same minute, either side; Jukebox 981618's 45 rows were written 1.09 s before
+# its `ct_cd` and a 1 s window reset them. Any such document counts, an invoice annulled later included (the
 # row was still GBP's), and a NULL user on either side matches by time alone (nothing proves another person).
-SEGUNDOS_REESCRITURA = 1
+SEGUNDOS_REESCRITURA = 60
 _CAMBIOS_LISTA_SQL = text(f"""
     SELECT h.iclh_cd, h.iclh_price FROM tb_item_cost_list_history h
     WHERE h.item_id = :i AND h.coslis_id = 1 AND COALESCE(h.curr_id, 1) = :curr AND h.iclh_cd >= :t0
@@ -1000,7 +1002,7 @@ def disponible(db: Session, item_id: int, dia: date) -> int:
 
 def inicio_de(db: Session, item_id: int) -> Optional[date]:
     """The product's start: its first sell-in date, `INICIO_SIN_SELL_IN` when no sell in reaches it (L21), None for
-    a combo or a PC (S11, L22)."""
+    a combo or a PC with a bill of materials (S11, L22)."""
     if sin_historia(db, item_id):
         return None
     return primera_fecha_sell_in(db, item_id, bonos_de(db, item_id)) or INICIO_SIN_SELL_IN
@@ -1079,7 +1081,7 @@ class Entrada:
 
 
 def entrada(db: Session, item_id: int, hoy: Optional[date] = None) -> Optional[Entrada]:
-    """The engine's input for `item_id`, None for a combo or a PC (S11, L22). The start is the first sell in's date (S2), or
+    """The engine's input for `item_id`, None for a combo or a PC with a bill of materials (S11, L22). The start is the first sell in's date (S2), or
     `INICIO_SIN_SELL_IN` for a product no sell in reaches (L21): no bonus then, so no invoice carries a discount. Every
     later manual list-cost change resets it, sell in or not (L23, L62)."""
     if sin_historia(db, item_id):
