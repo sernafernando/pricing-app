@@ -1524,6 +1524,73 @@ class TestRankingMarcas:
         # Markup: Lenovo 50/400 = 12.5 %, Epson 120/500 = 24 %, TP-Link 30/200 = 15 %.
         assert _ranking(client, admin_auth_headers, sort="markup", sort_dir="desc") == ["Epson", "TP-Link", "Lenovo"]
 
+    def test_ventas_ranks_by_operations_not_money(self, client, db, board_data, admin_auth_headers):
+        """Owner: "el ranking de marcas en 'ventas' tiene el total de plata de las ventas no la cantidad de ventas".
+        Ventas = operations (packs or lone orders, the Operaciones KPI's definition): a pack of two Epson
+        publications counts once."""
+        seed_sale(
+            db,
+            next(_ORDER_IDS),
+            datetime(2026, 9, 12, 15, tzinfo=timezone.utc),
+            [Line(11, "MLA1", 1, Decimal("100")), Line(11, "MLA2", 1, Decimal("100"))],
+            tg="20",
+            costo="150",
+        )
+        db.commit()
+        resp = client.get(
+            RANKING_URL, params={**PERIODO, "sort": "operations", "sort_dir": "desc"}, headers=admin_auth_headers
+        )
+        assert resp.status_code == 200, resp.text
+        rows = resp.json()["rows"]
+        # Epson 4 orders + the pack = 5; TP-Link 2; Lenovo 1 (its 500 of money ranked it second by gross).
+        assert [(r["title"], r["operations"]) for r in rows] == [("Epson", 5), ("TP-Link", 2), ("Lenovo", 1)]
+        # The money ranking is unchanged and still answered.
+        assert _ranking(client, admin_auth_headers, sort="gross", sort_dir="desc") == ["Epson", "Lenovo", "TP-Link"]
+
+    def test_operations_follow_the_board_filters(self, client, board_data, admin_auth_headers):
+        septiembre = {"date_from": "2026-09-01", "date_to": "2026-09-30"}
+        resp = client.get(
+            RANKING_URL,
+            params={**PERIODO, **septiembre, "sort": "operations", "sort_dir": "desc"},
+            headers=admin_auth_headers,
+        )
+        assert [(r["title"], r["operations"]) for r in resp.json()["rows"]] == [("Epson", 3), ("TP-Link", 1)]
+
+    def test_operations_is_refused_where_the_rows_are_products(self, client, board_data, admin_auth_headers):
+        # 422, never a 500: only the nodes of the grouped view count operations.
+        for url in (
+            f"{URL}/find",
+            f"{URL}/export",
+            f"{URL}/products/11/publications",
+            f"{URL}/envios",
+            f"{URL}/vendedores",
+            f"{URL}/clientes",
+        ):
+            params = {**PERIODO, "sort": "operations", "group_by": "group", "find": "epson"}
+            resp = client.get(url, params=params, headers=admin_auth_headers)
+            assert resp.status_code == 422, (url, resp.status_code, resp.text[:200])
+        grouped = {**PERIODO, "sort": "operations", "group_by": "group", "dimension": "marca"}
+        assert client.get(URL, params=grouped, headers=admin_auth_headers).status_code == 200
+
+    def test_operations_is_a_group_view_sort_only(self, client, board_data, admin_auth_headers):
+        for group_by in ("product", "publication"):
+            resp = client.get(
+                URL, params={**PERIODO, "sort": "operations", "group_by": group_by}, headers=admin_auth_headers
+            )
+            assert resp.status_code == 422, group_by
+            assert "operations" in resp.text
+
+    def test_other_board_answers_carry_no_operations(self, client, board_data, admin_auth_headers):
+        # Only a page sorted by them counts them: every other answer keeps its bytes (no `operations: null`).
+        for params in ({}, {"group_by": "group", "dimension": "marca"}):
+            body = _get(client, admin_auth_headers, **PERIODO, **params)
+            assert all("operations" not in row for row in body["rows"]), params
+        ranking = client.get(RANKING_URL, params={**PERIODO, "sort": "gross"}, headers=admin_auth_headers).json()
+        assert all("operations" not in row for row in ranking["rows"])
+        # The row's schema keeps every field, `operations` included (optional).
+        props = ml_metricas.BoardRow.model_json_schema(mode="serialization")["properties"]
+        assert {"title", "gross", "units", "operations"} <= set(props)
+
     def test_follows_the_board_filters(self, client, board_data, admin_auth_headers):
         # The period: only September leaves Lenovo (sold in July) out.
         septiembre = {"date_from": "2026-09-01", "date_to": "2026-09-30"}
