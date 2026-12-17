@@ -1,0 +1,63 @@
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-md);
+}
+
+.campo {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xs);
+  font-size: var(--font-sm);
+  color: var(--text-secondary);
+}
+
+.select {
+  composes: select selectSm from '../../styles/forms-tesla.css';
+}
+
+.nota {
+  margin: 0;
+  font-size: var(--font-xs);
+  color: var(--text-tertiary);
+}
+
+.error {
+  margin: 0;
+  font-size: var(--font-sm);
+  color: var(--error-text);
+}
+
+.resultado {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--spacing-sm);
+  padding-top: var(--spacing-md);
+  border-top: 1px solid var(--border-color);
+}
+
+.cifras {
+  display: flex;
+  gap: var(--spacing-xl);
+  margin: 0;
+}
+
+.etiqueta {
+  font-size: var(--font-xs);
+  color: var(--text-secondary);
+}
+
+.valor {
+  margin: 0;
+  font-size: var(--font-lg);
+  font-weight: 500;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.detalle {
+  margin: 0;
+  font-size: var(--font-sm);
+  color: var(--text-secondary);
+}

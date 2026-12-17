@@ -584,7 +584,8 @@ def test_shipping_cost_files_live_calls_and_staff_activity_stay_excluded():
 
 def test_slice_b_modules_are_decided():
     gets = [p for p in GETS if p.startswith(RESTO_B)]
-    assert len(gets) == 35 and not [p for p in gets if _pendiente(p)]
+    # 36: + the "Generar PDF" download of Envíos Flex (excluded: a binary file).
+    assert len(gets) == 36 and not [p for p in gets if _pendiente(p)]
     decididas = _curadas() | set(tools.EXCLUDED_ROUTES) | {e.path for e in lectura.LECTURA.values()}
     assert sorted(p for p in gets if p not in decididas) == []
 

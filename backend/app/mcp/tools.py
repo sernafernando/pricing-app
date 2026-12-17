@@ -105,10 +105,7 @@ EXCLUDED_ROUTES: dict[str, str] = {
         "Etiquetas ML print log: which staff member printed what and when (staff activity audit, not business data)"
     ),
     "/api/preparacion/etiquetas-ml/impresiones/{impresion_id}": "one entry of the Etiquetas ML print log (staff audit)",
-    "/api/preparacion/etiquetas-ml/pdfs": (
-        "ZIP uploads of the Etiquetas ML print log: which staff member uploaded what and when (staff activity audit)"
-    ),
-    "/api/preparacion/etiquetas-ml/pdfs/{pdf_id}/archivo": "a binary PDF of shipping labels (a file to print, not data)",
+    "/api/etiquetas-envio/pdf/{pdf_id}/archivo": "a binary PDF of shipping labels (a file to print, not data)",
     "/api/tienda-nube-reconcile/reporte": (
         "runs a live GBP SOAP export (report 78, up to 60s) on every call (inventario §3.1 rule 3)"
     ),
