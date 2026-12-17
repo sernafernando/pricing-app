@@ -91,3 +91,14 @@ def test_not_postgres_always_runs_and_takes_no_lock(monkeypatch) -> None:
     monkeypatch.setattr(advisory_lock, "create_engine", lambda *a, **k: pytest.fail("no engine off Postgres"))
     with advisory_lock.single_flight(KEY, postgres=False) as blocked:
         assert blocked is None
+
+
+def test_a_lost_lock_connection_does_not_turn_a_finished_run_into_an_error(pg) -> None:
+    """The direct connection dies mid-run (server restart, network): its session ended, so the lock is already gone.
+    The failed unlock must not replace the caller's outcome."""
+    with advisory_lock.single_flight(KEY) as blocked:
+        assert blocked is None
+        (holder,) = _holders(pg)
+        with pg.connect() as conn:
+            assert conn.execute(text("SELECT pg_terminate_backend(:p)"), {"p": holder.pid}).scalar()
+    assert _holders(pg) == []

@@ -18,6 +18,7 @@ from contextlib import contextmanager
 from typing import Iterator, Optional
 
 from sqlalchemy import create_engine, text
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.pool import NullPool
 
 from app.core.config import settings
@@ -49,7 +50,12 @@ def single_flight(key: int, *, postgres: bool = True) -> Iterator[Optional[str]]
                 yield None if taken else LOCKED
             finally:
                 if taken:
-                    conn.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": key})
-                    conn.commit()
+                    try:
+                        conn.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": key})
+                        conn.commit()
+                    except SQLAlchemyError as exc:
+                        # The connection is gone (its server session ended, and the lock with it) or about to be
+                        # closed below, which frees it: never let this replace the caller's outcome.
+                        logger.warning("advisory lock %s: unlock failed, freed by closing its connection: %s", key, exc)
     finally:
         engine.dispose()
