@@ -1989,7 +1989,7 @@ _RMA_STAFF = ("creado_por_nombre", "usuario_nombre", "borrar_revisado_por_nombre
 # the router's own gate. The ads money (cost_api, cost_net) is ad spend, which that tab shows: no cost strip.
 _ADS = ("ml_metricas.ver",)
 _ADS_TAB = ("ml_metricas.ver_ganancia",)
-_ADS_STAFF = ("loaded_by", "edited_by", "user")
+_ADS_STAFF = ("loaded_by", "edited_by")  # contributions (and campaigns, which embed them)
 _BOT = ("ml_bot.ver",)  # /ml-preguntas (App.jsx:212); each tab adds its gate (MLQuestions.jsx:371-378)
 _TRAZA = ("traza.ver",)  # /traza (App.jsx:218)
 _CD = ("rma.control_deposito",)  # /control-deposito (App.jsx:210)
@@ -2012,8 +2012,10 @@ def _d(
     return Entrada(path, modulo, descripcion, permiso_ui, requiere=requiere, drop_keys=drop_keys, slice_rows=slice_rows)
 
 
-def _ads(path: str, descripcion: str, slice_rows: str | None = None) -> Entrada:
-    return _d(f"{_MA}{path}", "ML Ads", descripcion, _ADS, _ADS_TAB, drop_keys=_ADS_STAFF, slice_rows=slice_rows)
+def _ads(
+    path: str, descripcion: str, slice_rows: str | None = None, drop_keys: tuple[str, ...] = _ADS_STAFF
+) -> Entrada:
+    return _d(f"{_MA}{path}", "ML Ads", descripcion, _ADS, _ADS_TAB, drop_keys=drop_keys, slice_rows=slice_rows)
 
 
 def _rma(path: str, descripcion: str, requiere: tuple[str, ...] = (), slice_rows: str | None = None) -> Entrada:
@@ -2079,7 +2081,10 @@ LECTURA.update(
         "ml_ads_campaigns": _ads("/campaigns", "Ads campaigns with their brand contributions", slice_rows="campaigns"),
         "ml_ads_contributions": _ads("/contributions", "Brand contributions to ads", slice_rows="contributions"),
         "ml_ads_contribution_history": _ads(
-            "/contributions/{contribution_id}/history", "Change history of one contribution", slice_rows="events"
+            "/contributions/{contribution_id}/history",
+            "Change history of one contribution",
+            slice_rows="events",
+            drop_keys=("user",),  # who made each change: only here is "user" a staff name
         ),
         "ml_ads_contribution_preview": _ads("/contributions/preview", "What a contribution would cover (no write)"),
         # ML bot (/ml-preguntas). The bot staff appear as user ids only; buyers as the web shows them.
