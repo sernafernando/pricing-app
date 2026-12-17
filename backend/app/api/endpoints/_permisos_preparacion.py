@@ -1,6 +1,8 @@
 """Who may call the Preparación / Envíos routers: the permissions of the screens that call each route (security, same
 class as #2742). The caller map is in `tests/routers/test_preparacion_permisos.py`."""
 
+from app.api.endpoints.pedidos_export_simple import PERMISO_PEDIDOS_PENDIENTES
+
 # /pedidos-preparacion (`ordenes.ver_preparacion`) loads the summary, the shipping types, the totals and the banlist on
 # mount, whatever tab the user may see; the Preparación tab (`produccion.ver_preparacion`) and /produccion
 # (`produccion.ver_combos`) read them too, the components on click.
@@ -32,4 +34,4 @@ PERMISOS_TRANSPORTES_LECTURA = [
 PERMISOS_LOGISTICAS_ESCRITURA = ["envios_flex.gestionar_logisticas", "envios_flex.config"]
 # `/pedidos-export/*` and `/pedidos-export-v2/*`: no screen calls them (MCP excludes them). They are the Export orders,
 # so they take the Export tab's permission.
-PERMISO_PEDIDOS_EXPORT = "pedidos.ver_pendientes"
+PERMISO_PEDIDOS_EXPORT = PERMISO_PEDIDOS_PENDIENTES
