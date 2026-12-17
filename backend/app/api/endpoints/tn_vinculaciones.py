@@ -29,6 +29,8 @@ from app.schemas.tn_vinculaciones import (
     CambiarIn,
     CampoEmpujado,
     EmpujarIn,
+    EmpujarVariosIn,
+    EmpujarVariosOut,
     EstadoVinculo,
     HistorialOut,
     ItemRef,
@@ -233,6 +235,33 @@ def cambiar_piloto(
         raise HTTPException(status_code=error.status, detail=error.mensaje) from error
     db.commit()
     return resultado
+
+
+@router.post("/empujar", response_model=EmpujarVariosOut)
+def empujar_varios(
+    datos: EmpujarVariosIn,
+    user: Usuario = Depends(require_permiso(PUBLICAR)),
+    db: Session = Depends(get_db),
+) -> dict:
+    """The bulk "Empujar ahora" (L-bulk): the ticked variants or every pilot row, one reason for all. 409 while
+    `TN_PUSH_PILOTO_HABILITADO` is off or a drain is running (nothing is sent). Returns the variants sent and the
+    others with the reason (a 429 is listed, not waited on)."""
+    try:
+        motivo = correcciones.motivo_requerido(datos.motivo)
+        resultado = empuje.empujar_varios(
+            db,
+            None if datos.todos else datos.tn_variant_ids,
+            motivo=motivo,
+            usuario_id=user.id,
+            cliente=TiendaNubeProductClient(),
+        )
+    except correcciones.CorreccionError as error:
+        raise HTTPException(status_code=error.status, detail=error.mensaje) from error
+    db.commit()
+    return {
+        "enviadas": resultado.enviadas,
+        "fallidas": [{"tn_variant_id": i, "motivo": m} for i, m in resultado.fallidas],
+    }
 
 
 @router.post("/{tn_variant_id}/empujar-ahora", response_model=list[CampoEmpujado])

@@ -25,6 +25,7 @@ vi.mock('../services/vinculacionesTNAPI', () => ({
     tnEnVivo: vi.fn(),
     piloto: vi.fn(),
     empujarAhora: vi.fn(),
+    empujarVarios: vi.fn(),
   },
 }));
 
@@ -400,6 +401,67 @@ describe('VinculacionesTN — Fallan en GBP', () => {
     expect(screen.queryByRole('button', { name: 'Empujar ahora la variante 222' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Sacar del piloto la variante 333' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Empujar ahora la variante 333' })).toBeInTheDocument();
+  });
+
+  it('bulk push of the ticked rows: one reason and one confirmation, then a summary with the failures', async () => {
+    const user = userEvent.setup();
+    api.empujarVarios.mockResolvedValue({
+      data: {
+        enviadas: [333],
+        fallidas: [{ tn_variant_id: 222, motivo: 'La variante no está en el piloto.' }],
+      },
+    });
+    renderPagina('/tienda-nube/vinculaciones?tab=fallan-gbp');
+    await screen.findByText('Glc-Plug RJ45 x50');
+
+    await user.click(screen.getByRole('checkbox', { name: 'Seleccionar la variante 222' }));
+    await user.click(screen.getByRole('checkbox', { name: 'Seleccionar la variante 333' }));
+    await user.click(screen.getByRole('button', { name: 'Empujar ahora (2)' }));
+    expect(screen.getByText('2 variantes seleccionadas')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Empujar' }));
+    expect(api.empujarVarios).not.toHaveBeenCalled();
+
+    await user.type(screen.getByLabelText('Motivo'), 'Lista nueva');
+    await user.click(screen.getByRole('button', { name: 'Empujar' }));
+
+    expect(api.empujarVarios).toHaveBeenCalledTimes(1);
+    expect(api.empujarVarios).toHaveBeenCalledWith({ tnVariantIds: [222, 333], motivo: 'Lista nueva' });
+    const resumen = await screen.findByRole('status', { name: 'Resultado del envío a Tienda Nube' });
+    expect(resumen).toHaveTextContent('1 enviada, 1 falló');
+    expect(resumen).toHaveTextContent('Variante 222: La variante no está en el piloto.');
+    expect(screen.queryByRole('button', { name: /Empujar ahora \(/ })).not.toBeInTheDocument();
+  });
+
+  it('Empujar todos los del piloto sends todos with one reason and reports them all sent', async () => {
+    const user = userEvent.setup();
+    api.empujarVarios.mockResolvedValue({ data: { enviadas: [333, 444, 555], fallidas: [] } });
+    renderPagina('/tienda-nube/vinculaciones?tab=fallan-gbp');
+    await screen.findByText('Glc-Plug RJ45 x50');
+
+    await user.click(screen.getByRole('button', { name: 'Empujar todos los del piloto' }));
+    expect(screen.getByText('Todas las variantes del piloto')).toBeInTheDocument();
+    await user.type(screen.getByLabelText('Motivo'), 'Lista nueva');
+    await user.click(screen.getByRole('button', { name: 'Empujar' }));
+
+    expect(api.empujarVarios).toHaveBeenCalledWith({ todos: true, motivo: 'Lista nueva' });
+    const resumen = await screen.findByRole('status', { name: 'Resultado del envío a Tienda Nube' });
+    expect(resumen).toHaveTextContent('3 enviadas, 0 fallaron');
+  });
+
+  it('the bulk push shows the API refusal (a drain running) and sends nothing else', async () => {
+    const user = userEvent.setup();
+    api.empujarVarios.mockRejectedValue({
+      response: { status: 409, data: { detail: 'Hay un envío automático en curso, probá en un minuto.' } },
+    });
+    renderPagina('/tienda-nube/vinculaciones?tab=fallan-gbp');
+    await screen.findByText('Glc-Plug RJ45 x50');
+
+    await user.click(screen.getByRole('button', { name: 'Empujar todos los del piloto' }));
+    await user.type(screen.getByLabelText('Motivo'), 'Lista nueva');
+    await user.click(screen.getByRole('button', { name: 'Empujar' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/^Hay un envío automático en curso, probá en un minuto\.$/);
+    expect(screen.queryByRole('status', { name: 'Resultado del envío a Tienda Nube' })).not.toBeInTheDocument();
   });
 
   it("Empujar ahora asks a reason and shows the switch-off 409 as the API says it", async () => {

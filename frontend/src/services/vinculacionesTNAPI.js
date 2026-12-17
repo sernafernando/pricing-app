@@ -36,4 +36,11 @@ export const vinculacionesTNAPI = {
     api.post(`${BASE}/piloto`, { tn_variant_ids: tnVariantIds, incluir, motivo: motivoDe(motivo) }),
   // One pilot variant's price and stock to TN now; 409 while the push switch is off.
   empujarAhora: (tnVariantId, motivo) => api.post(`${BASE}/${tnVariantId}/empujar-ahora`, { motivo: motivoDe(motivo) }),
+  // Bulk push: the ticked variants (up to 200) or `todos` (every pilot row), one reason;
+  // `{ enviadas: [id], fallidas: [{ tn_variant_id, motivo }] }`. 409 while the switch is off or a drain runs.
+  empujarVarios: ({ tnVariantIds, todos, motivo }) =>
+    api.post(`${BASE}/empujar`, {
+      ...(todos ? { todos: true } : { tn_variant_ids: tnVariantIds }),
+      motivo: motivoDe(motivo),
+    }),
 };

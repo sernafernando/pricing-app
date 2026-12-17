@@ -6,7 +6,7 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 EstadoVinculo = Literal["ok", "duda", "falla_gbp", "sin_vincular", "no_vincular"]
 
@@ -118,6 +118,25 @@ class PilotoOut(BaseModel):
 
 class EmpujarIn(BaseModel):
     motivo: str = Field(max_length=500)
+
+
+class EmpujarVariosIn(BaseModel):
+    """The bulk "Empujar ahora": the ticked variants (1 to 200) or `todos` (every pilot row), one reason for all."""
+
+    tn_variant_ids: list[int] | None = Field(default=None, min_length=1, max_length=200)
+    todos: bool = False
+    motivo: str = Field(max_length=500)
+
+    @model_validator(mode="after")
+    def _filas_o_todos(self) -> "EmpujarVariosIn":
+        if (self.tn_variant_ids is not None) == self.todos:
+            raise ValueError("Elegí las variantes o todas las del piloto.")
+        return self
+
+
+class EmpujarVariosOut(BaseModel):
+    enviadas: list[int]
+    fallidas: list[Rechazada]
 
 
 class CampoEmpujado(BaseModel):
