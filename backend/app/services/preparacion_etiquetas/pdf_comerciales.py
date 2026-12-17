@@ -184,6 +184,8 @@ def generar(
     pedir = [s for s in ids if s not in dentro]
     if not pedir:
         return Resultado(0, len(dentro), 0)
+    # Only reads so far: the connection goes back to the pool while ML answers (the pool-exhaustion incidents).
+    db.rollback()
     try:
         descarga = descargar(pedir, fetch)
     except Exception as exc:  # network, proxy
@@ -191,6 +193,9 @@ def generar(
         return Resultado(0, len(dentro), len(pedir), error="No se pudo pedir las etiquetas a Mercado Libre")
     if not descarga.partes:
         return Resultado(0, len(dentro), len(pedir), error=descarga.error or "ML no devolvió las etiquetas")
+    if set(pedir) <= ya_guardados(db, pedir):
+        # Another click stored them while ML answered: no second PDF with the same labels.
+        return Resultado(0, len(dentro) + len(pedir), 0)
     pdf_id = uuid.uuid4()
     relativa = _guardar(pdf_id, unir(descarga.partes), ahora)
     db.add(
@@ -205,6 +210,11 @@ def generar(
             error=descarga.error if descarga.faltantes else None,
         )
     )
-    db.commit()
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+        (_raiz() / relativa).unlink(missing_ok=True)  # no row points at it
+        raise
     fallidos = len(descarga.faltantes)
     return Resultado(len(pedir) - fallidos, len(dentro), fallidos, pdf_id, descarga.error if fallidos else None)

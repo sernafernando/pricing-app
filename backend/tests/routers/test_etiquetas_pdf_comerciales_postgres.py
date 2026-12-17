@@ -4,7 +4,7 @@ mensajería and the address type, and gets ONE ML PDF with the Flex labels of th
 Nothing is generated at print or at ZIP upload anymore."""
 
 import io
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from unittest.mock import patch
 
 import pytest
@@ -186,3 +186,47 @@ def test_subir_un_zip_ya_no_genera_pdf(hacer_cliente, pdfdb, config):
         resp = hacer_cliente().post("/api/etiquetas-envio/upload", files=archivo)
     assert resp.status_code == 200, resp.text
     assert pdfdb.query(EtiquetaPdf).count() == 0
+
+
+def test_si_otro_clic_las_guardo_mientras_ml_respondia_no_hace_un_segundo_pdf(hacer_cliente, envios, pdfdb):
+    c = hacer_cliente(VER)
+
+    def ml_y_otro_clic(ids):
+        # While ML answers this click, another one stores the same labels.
+        with patch(FETCH_PDF, _MLPdf()):
+            assert (
+                hacer_cliente(VER)
+                .post(
+                    GENERAR,
+                    json={
+                        "logistica_id": 1,
+                        "domicilio": "comercial",
+                        "fecha_desde": str(HOY),
+                        "fecha_hasta": str(HOY),
+                    },
+                )
+                .json()["generados"]
+                == 2
+            )
+        return {"ok": True, "pdf": _pdf(len(ids))}
+
+    datos = _generar(c, ml_y_otro_clic).json()
+    assert (datos["generados"], datos["ya_tenian"], datos["pdf_id"]) == (0, 2, None)
+    pdfdb.expire_all()
+    assert pdfdb.query(EtiquetaPdf).count() == 1
+
+
+def test_si_falla_el_commit_no_queda_el_archivo(hacer_cliente, envios, pdfdb, tmp_path):
+    with patch.object(pdfdb, "commit", side_effect=RuntimeError("db caída")):
+        with pytest.raises(RuntimeError):
+            pdf_comerciales.generar(
+                pdfdb,
+                _MLPdf(),
+                logistica_id=1,
+                domicilio="comercial",
+                desde=HOY,
+                hasta=HOY,
+                usuario_id=7,
+                ahora=datetime.now(timezone.utc),
+            )
+    assert [p for p in tmp_path.rglob("*.pdf")] == []
