@@ -1,8 +1,10 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Save, Send, X } from 'lucide-react';
 import api from '../../services/api';
+import EditorFirma from './EditorFirma';
 import { errorApi } from './errorApi';
 import styles from './Mail.module.css';
+import estilosFirma from './Firma.module.css';
 
 const lista = (texto) =>
   texto
@@ -25,8 +27,53 @@ export default function Redactar({ buzones, inicial, onCerrar, onEnviado, puedeE
   // After sending: the customer's unanswered WhatsApp chats, offered to be marked (owner 14/12: never automatic).
   const [chats, setChats] = useState([]);
   const respuesta = inicial.en_respuesta_a ?? null;
+  // The signature (handoffs/mail-firmas-tarea.md): the mailbox's options, which one is chosen and its text, editable
+  // here before sending. `firma` stays undefined until the options arrive: until then the mail goes as before.
+  const [opciones, setOpciones] = useState(null);
+  const [elegida, setElegida] = useState('propia');
+  const [firma, setFirma] = useState(undefined);
+  const [versionFirma, setVersionFirma] = useState(0); // remounts the signature editor when its text is replaced
+  // A draft reopens with the signature it was saved with (null: none), only the first time its options load.
+  const firmaDelBorrador = useRef(Object.prototype.hasOwnProperty.call(inicial, 'firma'));
 
-  const contenido = () => ({ para: lista(para), cc: lista(cc), asunto, cuerpo });
+  useEffect(() => {
+    if (!buzonId) return undefined;
+    let vigente = true;
+    api
+      .get('/mail/firmas/opciones', { params: { buzon_id: Number(buzonId) } })
+      .then(({ data }) => {
+        if (!vigente || !data?.propia) return; // no options: the mail goes without a signature, as before
+        setOpciones(data);
+        if (firmaDelBorrador.current) {
+          firmaDelBorrador.current = false;
+          setElegida(inicial.firma ? 'propia' : 'ninguna');
+          setFirma(inicial.firma ?? null);
+        } else {
+          setElegida(data.predeterminada);
+          setFirma(data[data.predeterminada] ?? null);
+        }
+        setVersionFirma((v) => v + 1);
+      })
+      .catch(() => {}); // without options the mail goes without a signature, as before
+    return () => {
+      vigente = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- reload only when the mailbox changes
+  }, [buzonId]);
+
+  const elegirFirma = (valor) => {
+    setElegida(valor);
+    setFirma(valor === 'ninguna' ? null : opciones[valor]);
+    setVersionFirma((v) => v + 1);
+  };
+
+  const contenido = () => ({
+    para: lista(para),
+    cc: lista(cc),
+    asunto,
+    cuerpo,
+    ...(firma !== undefined ? { firma } : {}),
+  });
 
   const correr = async (accion) => {
     setOcupado(true);
@@ -117,13 +164,40 @@ export default function Redactar({ buzones, inicial, onCerrar, onEnviado, puedeE
         <span className={styles.lineaEtiqueta}>Asunto</span>
         <input aria-label="Asunto" className={styles.lineaInput} value={asunto} onChange={(e) => setAsunto(e.target.value)} />
       </label>
-      <div className={styles.cuerpoRedactar}>
-        <textarea
-          aria-label="Mensaje"
-          className={styles.cuerpoTextarea}
-          value={cuerpo}
-          onChange={(e) => setCuerpo(e.target.value)}
-        />
+      {/* The message and its signature scroll together, so the footer's Enviar always stays in view. */}
+      <div className={estilosFirma.desplazable}>
+        <div className={styles.cuerpoRedactar}>
+          <textarea
+            aria-label="Mensaje"
+            className={styles.cuerpoTextarea}
+            value={cuerpo}
+            onChange={(e) => setCuerpo(e.target.value)}
+          />
+        </div>
+        {opciones && firma !== undefined && (
+          <div className={estilosFirma.redactar}>
+            <label className={estilosFirma.redactarLinea}>
+              <span className={estilosFirma.redactarEtiqueta}>Firma</span>
+              <select
+                aria-label="Firma"
+                className={estilosFirma.redactarSelect}
+                value={elegida}
+                onChange={(e) => elegirFirma(e.target.value)}
+              >
+                <option value="propia">Mi firma</option>
+                {opciones.general && opciones.buzon && <option value="buzon">Firma de la casilla</option>}
+                <option value="ninguna">Sin firma</option>
+              </select>
+            </label>
+            {firma && (
+              <EditorFirma
+                key={versionFirma}
+                valor={firma}
+                onTexto={(texto) => setFirma((f) => ({ ...f, contenido: texto }))}
+              />
+            )}
+          </div>
+        )}
       </div>
       {(mensaje?.tipo === 'error' || chats.length > 0) && (
         <div className={styles.avisos}>

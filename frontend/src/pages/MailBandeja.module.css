@@ -73,6 +73,34 @@
   cursor: pointer;
 }
 
+.miFirma {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  height: 32px;
+  flex: none;
+  margin-left: auto;
+  padding: 0 var(--spacing-md);
+  white-space: nowrap;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-lg);
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font: inherit;
+  font-weight: var(--font-medium);
+  cursor: pointer;
+}
+
+.miFirma:hover {
+  background: var(--bg-hover);
+}
+
+/* Next to "Mi firma", "Nuevo mail" no longer pushes itself right: they sit together. */
+.miFirma + .nuevo {
+  margin-left: 0;
+}
+
+.miFirma:focus-visible,
 .nuevo:focus-visible,
 .carpeta:focus-visible,
 .fila:focus-visible,

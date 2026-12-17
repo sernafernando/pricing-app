@@ -1,0 +1,246 @@
+/* Mail signatures: the editor (logo | divider | text, as the mail shows it), its form, and the composer's block.
+   Same quiet chrome as the rest of Mail: one control height (32), Tesla tokens. */
+
+.boton {
+  composes: boton from './Mail.module.css';
+}
+
+.botonPrimario {
+  composes: botonPrimario from './Mail.module.css';
+}
+
+.botonFantasma {
+  composes: botonFantasma from './Mail.module.css';
+}
+
+.input {
+  composes: input from '../../styles/forms-tesla.css';
+}
+
+.select {
+  composes: select from '../../styles/forms-tesla.css';
+}
+
+/* ---------- Editor ---------- */
+.editor {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-lg);
+  background: var(--bg-primary);
+  overflow: hidden;
+}
+
+.herramientas {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-xs);
+  padding: var(--spacing-xs) var(--spacing-sm);
+  border-bottom: 1px solid var(--border-color);
+  background: var(--bg-secondary);
+}
+
+.herramienta {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.herramienta:hover {
+  background: var(--bg-hover);
+}
+
+.herramienta:focus-visible,
+.colorInput:focus-visible {
+  outline: 2px solid var(--brand-primary);
+  outline-offset: 1px;
+}
+
+.herramientaActiva {
+  border-color: var(--border-color);
+  background: var(--bg-primary);
+  color: var(--text-primary);
+}
+
+.color {
+  display: inline-flex;
+  align-items: center;
+}
+
+.colorInput {
+  width: 28px;
+  height: 28px;
+  padding: 2px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  background: var(--bg-primary);
+  cursor: pointer;
+}
+
+.oculto {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.linkCaja {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  margin-left: var(--spacing-sm);
+}
+
+.linkInput {
+  composes: input from '../../styles/forms-tesla.css';
+  width: 220px;
+  height: 28px;
+}
+
+.linkBoton {
+  composes: boton from './Mail.module.css';
+  height: 28px;
+}
+
+/* The signature as the mail shows it: logo, a 2px grey divider and the text (app/services/mail/firmas.py). */
+.lienzo {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-md);
+  padding: var(--spacing-md);
+  font-family: Arial, Helvetica, sans-serif;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-primary);
+}
+
+.logo {
+  flex: none;
+  display: block;
+  width: 90px;
+  height: auto;
+}
+
+.divisor {
+  flex: none;
+  align-self: stretch;
+  width: 2px;
+  background: var(--border-color);
+}
+
+.texto {
+  flex: 1;
+  min-width: 0;
+}
+
+.texto :global(.ProseMirror) {
+  min-height: 72px;
+  outline: none;
+}
+
+.texto :global(.ProseMirror p) {
+  margin: 0;
+}
+
+.texto :global(.ProseMirror a) {
+  color: var(--brand-primary);
+  text-decoration: none;
+}
+
+/* ---------- Form ---------- */
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-md);
+}
+
+.campos {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--spacing-md);
+}
+
+.campo {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--spacing-xs);
+  min-width: 180px;
+}
+
+.etiqueta {
+  color: var(--text-secondary);
+  font-size: var(--font-xs);
+}
+
+.pie {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-md);
+}
+
+.estado {
+  color: var(--text-tertiary);
+  font-size: var(--font-xs);
+}
+
+.error {
+  color: var(--error);
+  font-size: var(--font-sm);
+}
+
+.cargando {
+  padding: var(--spacing-lg);
+  color: var(--text-tertiary);
+  text-align: center;
+}
+
+/* ---------- Composer block ---------- */
+/* The message and the signature scroll together inside the docked composer; the header and the footer stay put. */
+.desplazable {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.desplazable > :first-child {
+  flex: 1 0 auto;
+}
+
+.redactar {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-sm);
+  padding: 0 var(--spacing-md) var(--spacing-md);
+}
+
+.redactarLinea {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-md);
+  color: var(--text-tertiary);
+}
+
+.redactarEtiqueta {
+  flex: none;
+  width: 56px;
+}
+
+.redactarSelect {
+  composes: select from '../../styles/forms-tesla.css';
+  width: auto;
+  min-width: 180px;
+}

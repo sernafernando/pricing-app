@@ -12,6 +12,7 @@ import PanelEmpresas from '../components/PanelEmpresas';
 import PanelPermisos from '../components/PanelPermisos';
 import PanelRoles from '../components/PanelRoles';
 import PanelMailBuzones from '../components/PanelMailBuzones';
+import PanelMailFirmas from '../components/PanelMailFirmas';
 import PanelGbpWsVendedores from '../components/PanelGbpWsVendedores';
 import PanelSubcategorias from '../components/PanelSubcategorias';
 import PanelTiendasOficiales from '../components/PanelTiendasOficiales';
@@ -434,7 +435,12 @@ export default function Admin() {
         <PanelRoles />
       )}
 
-      {tabActiva === 'mail' && puedeMail && <PanelMailBuzones />}
+      {tabActiva === 'mail' && puedeMail && (
+        <>
+          <PanelMailBuzones />
+          <PanelMailFirmas />
+        </>
+      )}
 
       {tabActiva === 'gbp-ws' && puedeGbpWs && <PanelGbpWsVendedores />}
 

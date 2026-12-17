@@ -1,0 +1,5 @@
+/* Admin → Mail → Firmas: the mailbox panel's table and controls, set apart from the mailboxes above it. */
+.container {
+  composes: container from './PanelMailBuzones.module.css';
+  margin-top: var(--spacing-xl);
+}
