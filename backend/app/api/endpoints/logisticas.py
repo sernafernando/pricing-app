@@ -15,7 +15,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, require_algun_permiso
+from app.api.endpoints._permisos_preparacion import PERMISOS_LOGISTICAS_ESCRITURA, PERMISOS_LOGISTICAS_LECTURA
 from app.api.endpoints.sounds import generate_logistica_sound
 from app.core.database import get_db
 from app.models.logistica import Logistica
@@ -75,6 +76,7 @@ class LogisticaUpdate(BaseModel):
 
 @router.get(
     "/logisticas",
+    dependencies=[Depends(require_algun_permiso(PERMISOS_LOGISTICAS_LECTURA))],
     response_model=List[LogisticaResponse],
     summary="Listar logísticas",
 )
@@ -98,6 +100,7 @@ def listar_logisticas(
 
 @router.post(
     "/logisticas",
+    dependencies=[Depends(require_algun_permiso(PERMISOS_LOGISTICAS_ESCRITURA))],
     response_model=LogisticaResponse,
     status_code=201,
     summary="Crear logística",
@@ -131,6 +134,7 @@ def crear_logistica(
 
 @router.put(
     "/logisticas/{logistica_id}",
+    dependencies=[Depends(require_algun_permiso(PERMISOS_LOGISTICAS_ESCRITURA))],
     response_model=LogisticaResponse,
     summary="Actualizar logística",
 )
@@ -178,6 +182,7 @@ def actualizar_logistica(
 
 @router.delete(
     "/logisticas/{logistica_id}",
+    dependencies=[Depends(require_algun_permiso(PERMISOS_LOGISTICAS_ESCRITURA))],
     response_model=LogisticaResponse,
     summary="Desactivar logística (soft delete)",
 )

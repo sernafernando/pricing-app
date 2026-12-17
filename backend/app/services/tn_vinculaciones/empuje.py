@@ -92,6 +92,11 @@ MAX_INTENTOS = 10
 DRENAJE_LOCK_KEY = 84_217_032
 ENVIO_APAGADO = "El envío a Tienda Nube está apagado."
 MOTIVO_EMPUJAR_AHORA = "empujar_ahora"
+# The bulk "Empujar ahora" (L-bulk): at most this many variants per action, never while a drain runs.
+MAX_MASIVO = 200
+EN_CURSO = "Hay un envío automático en curso, probá en un minuto."
+SIN_CONEXION_DIRECTA = "No se puede enviar ahora: falta la conexión directa a la base de datos."
+SIN_VALORES = "No hay precio ni stock nuestro para enviar."
 
 
 @dataclass(frozen=True)
@@ -892,16 +897,126 @@ def empujar_ahora(db: Session, tn_variant_id: int, *, motivo: str, usuario_id: i
     if not settings.TN_PUSH_PILOTO_HABILITADO:
         raise CorreccionError(409, ENVIO_APAGADO)
     fila = db.get(TnVinculoVariante, tn_variant_id)
-    if fila is None:
-        raise CorreccionError(404, "No existe esa variante.")
-    if not fila.en_piloto:
-        raise CorreccionError(409, "La variante no está en el piloto.")
-    if fila.estado != ESTADO_EMPUJABLE or fila.item_id is None:
-        raise CorreccionError(409, "Solo se envían a Tienda Nube las variantes de Fallan en GBP.")
+    rechazo = _no_empujable(fila)
+    if rechazo:
+        raise CorreccionError(*rechazo)
     cambios = calcular_cambios(db, [fila], forzar=True)
     if not cambios:
-        raise CorreccionError(409, "No hay precio ni stock nuestro para enviar.")
+        raise CorreccionError(409, SIN_VALORES)
     resultado = empujar(db, cambios, cliente=cliente, usuario_id=usuario_id, motivo=motivo, max_intentos_429=0)
-    if db.query(TnPushPendiente.item_id).filter_by(item_id=fila.item_id, estado=PUSH_ERROR).first():
-        encolar_tn(db, [fila.item_id], MOTIVO_EMPUJAR_AHORA, reabrir_errores=True)
+    _reabrir_errores(db, [fila.item_id])
+    return resultado
+
+
+def _no_empujable(fila: TnVinculoVariante | None) -> tuple[int, str] | None:
+    """Why a variant cannot be pushed by hand (status, message), or None: only pilot rows in Fallan en GBP."""
+    if fila is None:
+        return 404, "No existe esa variante."
+    if not fila.en_piloto:
+        return 409, "La variante no está en el piloto."
+    if fila.estado != ESTADO_EMPUJABLE or fila.item_id is None:
+        return 409, "Solo se envían a Tienda Nube las variantes de Fallan en GBP."
+    return None
+
+
+def _reabrir_errores(db: Session, item_ids: Sequence[int]) -> None:
+    """A person pushing these items re-opens their given-up outbox rows ('error'), so the drain evaluates every
+    variant of each item again."""
+    caidos = [
+        item_id
+        for (item_id,) in db.query(TnPushPendiente.item_id).filter(
+            TnPushPendiente.item_id.in_(sorted(set(item_ids))), TnPushPendiente.estado == PUSH_ERROR
+        )
+    ]
+    if caidos:
+        encolar_tn(db, caidos, MOTIVO_EMPUJAR_AHORA, reabrir_errores=True)
+
+
+@dataclass
+class ResultadoMasivo:
+    """The bulk push: the variants every field of which TN took, and the others with the reason."""
+
+    enviadas: list[int] = field(default_factory=list)
+    fallidas: list[tuple[int, str]] = field(default_factory=list)
+
+
+def _motivo_fallo(campo: dict) -> str:
+    detalle = f": {campo['detalle']}" if campo.get("detalle") else ""
+    if campo["ok"] is None:
+        return f"{campo['campo']}: Tienda Nube no confirmó el resultado (status {campo['status_code']}){detalle}"
+    return f"{campo['campo']}: status {campo['status_code']}{detalle}"
+
+
+def empujar_varios(
+    db: Session, tn_variant_ids: Sequence[int] | None, *, motivo: str, usuario_id: int, cliente: Any
+) -> ResultadoMasivo:
+    """The bulk "Empujar ahora" (L-bulk): our current price and stock of the given variants (None: every pilot row in
+    Fallan en GBP, at most `MAX_MASIVO`), changed or not, in TN batches, one reason for all. The single push's rules:
+    the flag, pilot rows in Fallan en GBP only (the others are listed with the reason), never the promo, a given-up
+    item back to the queue. It holds the drain's lock (`_un_drenaje`) while it pushes, so a drain and a bulk push
+    never run at the same time; when one is running it refuses (409) without sending anything. A 429 is not waited
+    on: the variants not sent are listed with it."""
+    if not settings.TN_PUSH_PILOTO_HABILITADO:
+        raise CorreccionError(409, ENVIO_APAGADO)
+    with _un_drenaje(db) as impedimento:
+        if impedimento == "drenaje_en_curso":
+            raise CorreccionError(409, EN_CURSO)
+        if impedimento:
+            raise CorreccionError(503, SIN_CONEXION_DIRECTA)
+        return _empujar_varios(db, tn_variant_ids, motivo=motivo, usuario_id=usuario_id, cliente=cliente)
+
+
+def _empujar_varios(
+    db: Session, tn_variant_ids: Sequence[int] | None, *, motivo: str, usuario_id: int, cliente: Any
+) -> ResultadoMasivo:
+    resultado = ResultadoMasivo()
+    if tn_variant_ids is None:
+        filas = (
+            db.query(TnVinculoVariante)
+            .filter(
+                TnVinculoVariante.en_piloto.is_(True),
+                TnVinculoVariante.estado == ESTADO_EMPUJABLE,
+                TnVinculoVariante.item_id.isnot(None),
+            )
+            .order_by(TnVinculoVariante.tn_variant_id)
+            .all()
+        )
+        if len(filas) > MAX_MASIVO:
+            raise CorreccionError(
+                422,
+                f"Hay {len(filas)} variantes en el piloto: se envían hasta {MAX_MASIVO} por vez. Tildá las que quieras enviar.",
+            )
+    else:
+        ids = list(dict.fromkeys(tn_variant_ids))
+        por_id = {
+            f.tn_variant_id: f for f in db.query(TnVinculoVariante).filter(TnVinculoVariante.tn_variant_id.in_(ids))
+        }
+        filas = []
+        for tn_variant_id in ids:
+            rechazo = _no_empujable(por_id.get(tn_variant_id))
+            if rechazo:
+                resultado.fallidas.append((tn_variant_id, rechazo[1]))
+            else:
+                filas.append(por_id[tn_variant_id])
+    cambios = calcular_cambios(db, filas, forzar=True)
+    con_valores = {cambio.tn_variant_id for cambio in cambios}
+    envio = empujar(db, cambios, cliente=cliente, usuario_id=usuario_id, motivo=motivo, max_intentos_429=0)
+    por_variante: dict[int, list[dict]] = {}
+    for campo in envio.campos:
+        por_variante.setdefault(campo["tn_variant_id"], []).append(campo)
+    for fila in filas:
+        if fila.tn_variant_id not in con_valores:
+            resultado.fallidas.append((fila.tn_variant_id, SIN_VALORES))
+            continue
+        campos = por_variante.get(fila.tn_variant_id)
+        if not campos:
+            no_enviado = "Tienda Nube pidió esperar (429): no se envió" if envio.detenido == "429" else "No se envió."
+            resultado.fallidas.append((fila.tn_variant_id, no_enviado))
+            continue
+        malos = [campo for campo in campos if campo["ok"] is not True]
+        if malos:
+            resultado.fallidas.append((fila.tn_variant_id, _motivo_fallo(malos[0])))
+        else:
+            resultado.enviadas.append(fila.tn_variant_id)
+    _reabrir_errores(db, [fila.item_id for fila in filas])
     return resultado

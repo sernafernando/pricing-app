@@ -146,3 +146,19 @@ def test_the_lock_uses_the_direct_url_with_no_pool_never_the_pgbouncer_engine(vi
     _drenar(vinc_pg)
 
     assert creados == [(POSTGRES_TEST_URL, NullPool)]
+
+
+def test_a_bulk_push_refuses_while_a_drain_holds_the_lock(vinc_pg, monkeypatch) -> None:
+    """L-bulk: the bulk "Empujar ahora" takes the drain's lock, so it never pushes at the same time as a drain."""
+    from app.services.tn_vinculaciones.correcciones import CorreccionError
+
+    monkeypatch.setattr(settings, "TN_PUSH_PILOTO_HABILITADO", True)
+    with vinc_pg.connect() as otro:
+        assert otro.execute(text("SELECT pg_try_advisory_lock(:k)"), {"k": empuje.DRENAJE_LOCK_KEY}).scalar()
+        try:
+            with Session(vinc_pg) as db, pytest.raises(CorreccionError) as error:
+                empuje.empujar_varios(db, None, motivo="prueba", usuario_id=1, cliente=None)
+        finally:
+            otro.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": empuje.DRENAJE_LOCK_KEY})
+
+    assert (error.value.status, error.value.mensaje) == (409, empuje.EN_CURSO)

@@ -9,7 +9,11 @@ from app.models.cur_exch_history import CurExchHistory
 from app.models.producto import ProductoERP
 from app.models.usuario import Usuario
 from app.api.deps import get_current_user, require_algun_permiso
-from app.api.endpoints.offsets_ganancia._permisos import PERMISOS_BUSCAR_CATALOGO, PERMISOS_LECTURA
+from app.api.endpoints.offsets_ganancia._permisos import (
+    PERMISOS_BUSCAR_CATALOGO,
+    PERMISOS_BUSCAR_PRODUCTOS_ERP,
+    PERMISOS_LECTURA,
+)
 from app.api.endpoints.rentabilidad_schemas import ProductoBusqueda
 from app.services.permisos_service import PermisosService
 from app.services.pm_scope import aplicar_filtro_marcas_pm
@@ -51,7 +55,7 @@ def obtener_tipo_cambio(db: Session = Depends(get_db), current_user: Usuario = D
     return {"tipo_cambio": 1000.0, "fecha": None}  # Default fallback
 
 
-@router.get("/buscar-productos-erp")
+@router.get("/buscar-productos-erp", dependencies=[Depends(require_algun_permiso(PERMISOS_BUSCAR_PRODUCTOS_ERP))])
 def buscar_productos_erp(
     q: str = Query(..., min_length=2, description="Buscar por código o descripción"),
     db: Session = Depends(get_db),

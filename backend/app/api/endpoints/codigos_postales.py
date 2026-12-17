@@ -15,7 +15,8 @@ from pydantic import BaseModel, ConfigDict, Field
 from io import BytesIO
 
 from app.core.database import get_db
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, require_permiso
+from app.api.endpoints._permisos_preparacion import PERMISO_CODIGOS_POSTALES
 from app.models.usuario import Usuario
 from app.models.mercadolibre_order_shipping import MercadoLibreOrderShipping
 from app.models.codigo_postal_cordon import CodigoPostalCordon
@@ -72,6 +73,7 @@ class EstadisticasCordonResponse(BaseModel):
 
 @router.get(
     "/codigos-postales",
+    dependencies=[Depends(require_permiso(PERMISO_CODIGOS_POSTALES))],
     response_model=List[CodigoPostalResponse],
     summary="Listar CPs de envíos self_service con cordón",
 )
@@ -158,6 +160,7 @@ def listar_codigos_postales(
 
 @router.put(
     "/codigos-postales/{codigo_postal}/cordon",
+    dependencies=[Depends(require_permiso(PERMISO_CODIGOS_POSTALES))],
     response_model=CodigoPostalResponse,
     summary="Asignar o cambiar el cordón de un CP",
 )
@@ -221,6 +224,7 @@ def actualizar_cordon(
 
 @router.post(
     "/codigos-postales/import-xlsx",
+    dependencies=[Depends(require_permiso(PERMISO_CODIGOS_POSTALES))],
     response_model=ImportResultResponse,
     summary="Importar mapeo CP → Cordón desde XLSX",
 )
@@ -356,6 +360,7 @@ def importar_xlsx(
 
 @router.get(
     "/codigos-postales/estadisticas",
+    dependencies=[Depends(require_permiso(PERMISO_CODIGOS_POSTALES))],
     response_model=EstadisticasCordonResponse,
     summary="Estadísticas de distribución de cordones",
 )
