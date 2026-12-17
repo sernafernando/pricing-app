@@ -28,6 +28,7 @@ import anyio
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user
@@ -195,8 +196,13 @@ def _leer_en_ml(db: Session, shipment_ids: List[str]) -> dict[str, dict]:
     db.commit()
     en_ml = anyio.from_thread.run(shipment_refresh.fetch_shipments, ids, LECTURA_ML_SEGUNDOS)
     if en_ml:
-        shipment_refresh.store_shipments(db, en_ml)
-        db.commit()
+        # Storing only heals the list; deciding what to print needs only ML's answer, so a failed write never fails it.
+        try:
+            shipment_refresh.store_shipments(db, en_ml)
+            db.commit()
+        except SQLAlchemyError:
+            db.rollback()
+            logger.warning("Etiquetas ML: no se pudo guardar el estado de ML de %s", list(en_ml), exc_info=True)
     return {str(sid): envio for sid, envio in en_ml.items()}
 
 
