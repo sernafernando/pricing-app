@@ -182,7 +182,7 @@
 }
 
 .tabla th {
-  text-align: left;
+  text-align: center;
   padding: 6px 10px;
   border-bottom: 1px solid var(--border-primary);
   color: var(--text-secondary);

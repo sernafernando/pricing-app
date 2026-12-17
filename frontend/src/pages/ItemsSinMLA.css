@@ -251,7 +251,7 @@
 
 .items-table th {
   padding: 12px;
-  text-align: left;
+  text-align: center;
   font-weight: 600;
   color: var(--text-primary);
   border-bottom: 2px solid var(--border-primary);

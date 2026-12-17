@@ -875,7 +875,7 @@
 }
 
 .dupTable th {
-  text-align: left;
+  text-align: center;
   padding: var(--spacing-xs) var(--spacing-sm);
   font-size: var(--font-xs);
   text-transform: uppercase;
@@ -895,7 +895,7 @@
 }
 
 .thRight {
-  text-align: right;
+  text-align: center;
 }
 
 .tdRight {

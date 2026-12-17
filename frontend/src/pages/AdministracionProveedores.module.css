@@ -506,7 +506,7 @@
 }
 
 .miniTable th {
-  text-align: left;
+  text-align: center;
   padding: 6px 8px;
   background: var(--cf-bg-hover);
   color: var(--cf-text-secondary);

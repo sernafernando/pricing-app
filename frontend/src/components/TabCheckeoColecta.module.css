@@ -400,7 +400,7 @@
   text-transform: uppercase;
   letter-spacing: 0.04em;
   padding: 10px 14px;
-  text-align: left;
+  text-align: center;
   border-bottom: 2px solid var(--border-primary);
 }
 

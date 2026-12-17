@@ -252,9 +252,12 @@
 .version-detail-table th,
 .version-detail-table td {
   padding: 8px 12px;
-  text-align: right;
   color: var(--text-primary);
   font-size: 14px;
+}
+
+.version-detail-table td {
+  text-align: right;
 }
 
 .version-detail-table th {
@@ -264,7 +267,6 @@
   font-size: 13px;
 }
 
-.version-detail-table th:first-child,
 .version-detail-table td:first-child {
   text-align: left;
 }
