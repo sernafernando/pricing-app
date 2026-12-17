@@ -49,7 +49,7 @@ def _columnas(conn, tabla: str) -> dict[str, tuple[str, str]]:
 
 def test_chains_after_the_branch_head() -> None:
     module = _module()
-    assert (module.revision, module.down_revision) == (REVISION, "20270152_tn_vinculaciones_corregir_critico")
+    assert (module.revision, module.down_revision) == (REVISION, "20270154_tactical_cobranza_verificada")
 
 
 def test_the_chain_keeps_a_single_head() -> None:

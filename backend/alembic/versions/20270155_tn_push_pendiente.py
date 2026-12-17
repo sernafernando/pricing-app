@@ -1,7 +1,7 @@
 """tn vinculaciones: the TN push outbox (one row per item to evaluate again) and the token last evaluated per variant
 
 Revision ID: 20270155_tn_push_pendiente
-Revises: 20270152_tn_vinculaciones_corregir_critico
+Revises: 20270154_tactical_cobranza_verificada
 Create Date: 2026-12-16
 
 Replaces the pilot push's full scan every 15 minutes: every change that moves a TN value (the card percentage, the
@@ -19,7 +19,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "20270155_tn_push_pendiente"
-down_revision: Union[str, None] = "20270152_tn_vinculaciones_corregir_critico"
+down_revision: Union[str, None] = "20270154_tactical_cobranza_verificada"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
