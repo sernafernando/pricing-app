@@ -65,6 +65,10 @@ class TipoAccion(str, enum.Enum):
     # VARCHAR(50) column: no DDL.
     TACTICAL_APROBADO = "tactical_aprobado"
     TACTICAL_A_PENDIENTE = "tactical_a_pendiente"
+    # siso-pago-verificado S1: a tactical's payment checked or unchecked as verified (`item_id` NULL; the tactical and
+    # the verification before/after travel in the values). Same VARCHAR(50) column: no DDL.
+    TACTICAL_COBRANZA_VERIFICADA = "tactical_cobranza_verificada"
+    TACTICAL_COBRANZA_DESVERIFICADA = "tactical_cobranza_desverificada"
     # ML Ads brand aportes (ml-ads-aportes-robust S5): one row per load, edit or delete (`item_id` NULL; the aporte,
     # its id included, travels in the values: before/after). Same VARCHAR(50) column: no DDL.
     ML_ADS_APORTE_CREADO = "ml_ads_aporte_creado"
@@ -254,6 +258,8 @@ TIPOS_DE_PRODUCTO = frozenset(
         TipoAccion.TACTICAL_EDITADO,
         TipoAccion.TACTICAL_APROBADO,
         TipoAccion.TACTICAL_A_PENDIENTE,
+        TipoAccion.TACTICAL_COBRANZA_VERIFICADA,
+        TipoAccion.TACTICAL_COBRANZA_DESVERIFICADA,
         TipoAccion.ML_ADS_APORTE_CREADO,
         TipoAccion.ML_ADS_APORTE_EDITADO,
         TipoAccion.ML_ADS_APORTE_BORRADO,

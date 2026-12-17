@@ -20,11 +20,9 @@ from app.services.pricing_calculator import (
     calcular_markup,
     calcular_markup_oferta,
     calcular_markup_rebate,
-    costos_ars_actuales,
     limpio_web_transferencia,
     obtener_comision_base,
     obtener_constantes_pricing,
-    obtener_grupo_subcategoria,
     obtener_tipo_cambio_actual,
     pct,
 )
@@ -37,14 +35,17 @@ TAMANO_LOTE = 200
 
 def recalcular_markups(db: Session, tamano_lote: int = TAMANO_LOTE) -> Dict:
     """
-    Recalcula markups de todos los productos que tienen precio_lista_ml.
+    Recalcula todos los markups guardados de los productos que tienen precio_lista_ml (sync_completo, /sync).
 
-    In item-ordered chunks of `tamano_lote`, each locked first (`web_transferencia.bloquear_filas`) and committed, as
-    the Web Transferencia worker does: one transaction over every row, flushed in PK order, could deadlock with a
-    worker chunk (#2420). Idempotent, so a chunk that fails is redone by the next run.
+    Every stored markup (Clásica, rebate, oferta, web, PVP and its cuotas) is rewritten by the one shared recompute,
+    `recalcular_markups_guardados`, over today's costo SI; no price is written and a markup it cannot compute (unknown
+    cost, no commission) keeps its stored figure. In item-ordered chunks of `tamano_lote`, each locked first
+    (`web_transferencia.bloquear_filas`) and committed, as the Web Transferencia worker does: one transaction over
+    every row, flushed in PK order, could deadlock with a worker chunk (#2420). One `ContextoPricing` for the run.
+    Idempotent, so a chunk that fails is redone by the next run.
 
     Returns:
-        Dict con status, actualizados, errores
+        Dict con status, actualizados (productos recalculados), errores (productos que fallaron)
     """
     from app.services.web_transferencia import bloquear_filas
 
@@ -58,49 +59,15 @@ def recalcular_markups(db: Session, tamano_lote: int = TAMANO_LOTE) -> Dict:
         .order_by(ProductoPricing.item_id)
         .all()
     ]
-    tipo_cambio = obtener_tipo_cambio_actual(db, "USD")
+    contexto = ContextoPricing(db)
 
     for inicio in range(0, len(ids), tamano_lote):
-        pricings = list(bloquear_filas(db, ids[inicio : inicio + tamano_lote]).values())
-        # Pre-fetch real shipping costs for the chunk in one batch query.
-        # Items absent from the dict fall back to ProductoERP.envio (ERP value).
-        chunk_ids = [p.item_id for p in pricings]
-        envio_real_by_item: Dict[int, float] = resolver_costos_envio_batch(db, chunk_ids)
-        costos = costos_ars_actuales(db, chunk_ids, tipo_cambio)  # costo SI (S13)
-
-        for pricing in pricings:
-            try:
-                producto = db.query(ProductoERP).filter(ProductoERP.item_id == pricing.item_id).first()
-
-                if not producto:
-                    continue
-
-                costo_ars = costos.get(pricing.item_id)
-                if not costo_ars:  # unknown cost: never a made-up 0 % markup
-                    logger.warning(
-                        "costo_si pricing: item %s markup %s not recomputed: %s",
-                        pricing.item_id,
-                        "markup_calculado",
-                        SIN_COSTO,
-                    )
-                    continue
-                grupo_id = obtener_grupo_subcategoria(db, producto.subcategoria_id)
-                # Use real shipping cost when available; fall back to ERP envio otherwise.
-                costo_envio = envio_real_by_item.get(pricing.item_id)
-                if costo_envio is None:
-                    costo_envio = float(producto.envio or 0)
-
-                markup = _markup_clasica(db, pricing, producto, costo_ars, costo_envio, grupo_id)
-                if markup is None:
-                    continue
-
-                pricing.markup_calculado = markup
-                actualizados += 1
-
-            except Exception:
-                errores += 1
-                continue
-
+        chunk_ids = list(bloquear_filas(db, ids[inicio : inicio + tamano_lote]))
+        omitidos = recalcular_markups_guardados(db, chunk_ids, contexto=contexto)
+        fallidos = {item_id for item_id, _, motivo in omitidos if motivo == ERROR_CALCULO}
+        sin_calcular = {item_id for item_id, campo, _ in omitidos if campo == "todos"}
+        errores += len(fallidos)
+        actualizados += len(set(chunk_ids) - sin_calcular)
         db.commit()
     return {"status": "success", "actualizados": actualizados, "errores": errores}
 
@@ -230,6 +197,7 @@ def recalcular_markups_guardados(
     costos = lote.actuales(db, [p.item_id for p, _ in filas], tipo_cambio=tipo_cambio)
     envios = resolver_costos_envio_batch(db, [p.item_id for p, _ in filas])
     contexto = contexto if contexto is not None else ContextoPricing(db)
+    contexto.precargar_ofertas((p.item_id for p, _ in filas), lote_nuevo=True)  # offer markup: 1 read/batch
     constantes = contexto.constantes
 
     def calcular_uno(pricing: ProductoPricing, producto: ProductoERP) -> None:
@@ -254,15 +222,18 @@ def recalcular_markups_guardados(
         if _positivo(pricing.precio_lista_ml) is not None:
             markup = _markup_clasica(db, pricing, producto, costo_ars, envio, grupo_id, contexto)
             if markup is None:
-                omitir(item_id, "markup_calculado", SIN_COMISION)
+                # No Clásica commission: rebate and offer are priced on the same ML commissions, so all three keep
+                # their stored figures (a price write clears them, `recalcular_tras_cambio_de_precio(limpiar=True)`).
+                for columna in ("markup_calculado", "markup_rebate", "markup_oferta"):
+                    omitir(item_id, columna, SIN_COMISION)
             else:
                 pricing.markup_calculado = markup
-            pricing.markup_rebate = calcular_markup_rebate(
-                db, producto, pricing, tipo_cambio, costo_envio=envio, costo_ars=costo_ars, contexto=contexto
-            )
-            pricing.markup_oferta = calcular_markup_oferta(
-                db, producto, tipo_cambio, costo_envio=envio, costo_ars=costo_ars, contexto=contexto
-            )
+                pricing.markup_rebate = calcular_markup_rebate(
+                    db, producto, pricing, tipo_cambio, costo_envio=envio, costo_ars=costo_ars, contexto=contexto
+                )
+                pricing.markup_oferta = calcular_markup_oferta(
+                    db, producto, tipo_cambio, costo_envio=envio, costo_ars=costo_ars, contexto=contexto
+                )
 
         precio_web = _positivo(pricing.precio_web_transferencia)
         if precio_web is not None:

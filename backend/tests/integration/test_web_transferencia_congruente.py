@@ -998,7 +998,7 @@ def test_backfill_script_prints_the_summary_even_when_the_run_breaks(monkeypatch
 
     from app.scripts import backfill_markups_productos as script
 
-    def corre(db, items, *, aplicar, resultado):
+    def corre(db, items, *, aplicar, resultado, web=True):
         resultado.ok.extend([C, S])
         resultado.cambiados.append(S)
         resultado.fallidos.append(SIN_COSTO_ID)
@@ -1331,3 +1331,239 @@ def test_exact_erp_initial_price(mundo) -> None:
     vieja = _formula_vieja(mundo, CLASICA, 4)
     assert obtenido == {"precio_lista_ml": CLASICA, "markup_calculado": 68.39}, (obtenido, vieja)
     assert obtenido["markup_calculado"] == vieja
+
+
+# --- stored markups follow the dollar (owner: "si se recalculaba el dólar se tienen que recalcular las métricas") ----
+# The Productos screen computes the rebate and PVP markups live over today's costo SI; the stored ones (which
+# Publicaciones ML sorts and filters by) must follow every dollar change, not only a price write.
+
+ARS = 9304
+TC_NUEVO = 1100.0
+_PRECIOS_GUARDADOS = ("precio_lista_ml", "precio_pvp", "precio_pvp_3_cuotas")
+_STALE = {"markup_rebate": -99.0, "markup_pvp": -99.0, "markup_pvp_3_cuotas": -99.0}
+
+
+def _con_precios(db, item_id: int, **valores) -> None:
+    _pricing(
+        db,
+        item_id,
+        precio_lista_ml=CLASICA,
+        precio_pvp=CLASICA,
+        precio_pvp_3_cuotas=CLASICA,
+        participa_rebate=True,
+        **{**_STALE, **valores},
+    )
+
+
+def _producto_ars(db) -> None:
+    db.add(
+        ProductoERP(
+            item_id=ARS,
+            codigo=f"C{ARS}",
+            descripcion="Producto",
+            costo=100_000,
+            moneda_costo="ARS",
+            iva=21.0,
+            envio=0.0,
+            activo=True,
+        )
+    )
+    db.flush()
+
+
+def _sube_el_dolar(db, venta: float = TC_NUEVO) -> None:
+    db.query(TipoCambio).filter_by(moneda="USD").update({"venta": venta})
+    db.commit()
+
+
+def _esperado(db, costo_ars: float) -> dict:
+    """The live figures of a product with Clásica = PVP = PVP 3 cuotas = CLASICA over `costo_ars` (rebate 3.8 %)."""
+    rebate = _formula_vieja(db, CLASICA / (1 - 3.8 / 100), 4, costo_ars)
+    return {
+        "markup_rebate": rebate,
+        "markup_pvp": _formula_vieja(db, CLASICA, 12, costo_ars),
+        "markup_pvp_3_cuotas": _formula_vieja(db, CLASICA, 18, costo_ars),
+    }
+
+
+def test_dollar_change_recomputes_the_stored_markups_of_usd_products(mundo) -> None:
+    _con_precios(mundo, C)
+    mundo.commit()
+    _sube_el_dolar(mundo)
+
+    assert wt.recalcular_si_cambio_global(mundo) is not None
+
+    obtenido = _exactos(mundo, C, *_STALE)
+    esperado = _esperado(mundo, 100 * TC_NUEVO)
+    assert obtenido == pytest.approx(esperado, abs=0.01), (obtenido, esperado)
+    assert obtenido["markup_rebate"] != _esperado(mundo, 100 * TC)["markup_rebate"]  # today's dollar, not the old one
+    assert _exactos(mundo, C, *_PRECIOS_GUARDADOS) == dict.fromkeys(_PRECIOS_GUARDADOS, CLASICA)  # no price written
+    assert _congruente(mundo, C)["markup_rebate"] is not None
+
+
+def test_dollar_pass_follows_the_cost_the_markups_use_not_the_erp_currency(mundo, monkeypatch) -> None:
+    """The markups use the cost `lote` resolves (a costo SI row or a combo's components can be in USD while the ERP
+    list cost is in ARS): the pass takes every priced product, so such a cost follows the dollar too."""
+    from types import SimpleNamespace
+
+    from app.services.costo_si import lote
+
+    mundo.query(ProductoERP).filter_by(item_id=S).update({"moneda_costo": "ARS"})
+    _con_precios(mundo, S, participa_web_transferencia=False)
+    mundo.commit()
+    real = lote.actuales
+
+    def actuales(db, ids, tipo_cambio=None):
+        costos = real(db, ids, tipo_cambio=tipo_cambio)
+        if S in costos and tipo_cambio:  # costo SI in USD 100 for an ERP list cost in ARS
+            costos[S] = SimpleNamespace(costo=100.0, moneda="USD", costo_ars=100.0 * tipo_cambio)
+        return costos
+
+    monkeypatch.setattr(lote, "actuales", actuales)
+    _sube_el_dolar(mundo)
+
+    wt.recalcular_si_cambio_global(mundo)
+
+    obtenido = _exactos(mundo, S, *_STALE)
+    assert obtenido == pytest.approx(_esperado(mundo, 100 * TC_NUEVO), abs=0.01), obtenido
+
+
+def test_dollar_pass_keeps_ars_figures_and_skips_an_unchanged_signature(mundo) -> None:
+    _producto_ars(mundo)
+    _con_precios(mundo, ARS, participa_web_transferencia=False)
+    _con_precios(mundo, C)
+    mundo.commit()
+    _sube_el_dolar(mundo)
+
+    wt.recalcular_si_cambio_global(mundo)
+
+    obtenido = _exactos(mundo, ARS, *_STALE)  # an ARS cost does not move with the dollar: its live figures
+    assert obtenido == pytest.approx(_esperado(mundo, 100_000), abs=0.01), obtenido
+    _fila(mundo, C).markup_rebate = -99.0
+    mundo.commit()
+    assert wt.recalcular_si_cambio_global(mundo) is None  # same inputs: nothing runs
+    assert _exactos(mundo, C, "markup_rebate") == {"markup_rebate": -99.0}
+
+
+def test_sync_markup_recompute_also_refreshes_stale_rebate_and_pvp_markups(mundo) -> None:
+    """sync_completo (every 10 min) and /sync/recalcular-markups rewrite every stored markup, not only Clásica's."""
+    _con_precios(mundo, C, markup_calculado=-99.0)
+    mundo.commit()
+
+    resultado = rms.recalcular_markups(mundo)
+
+    assert resultado == {"status": "success", "actualizados": 1, "errores": 0}
+    obtenido = _exactos(mundo, C, *_STALE)
+    assert obtenido == pytest.approx(_esperado(mundo, 100 * TC), abs=0.01), obtenido
+    assert _exactos(mundo, C, "markup_calculado") == {"markup_calculado": _formula_vieja(mundo, CLASICA, 4)}
+    assert _exactos(mundo, C, *_PRECIOS_GUARDADOS) == dict.fromkeys(_PRECIOS_GUARDADOS, CLASICA)
+
+
+def test_backfill_without_web_fixes_the_markups_and_keeps_the_web_price(mundo) -> None:
+    """--sin-web: the web price is never moved; its markup is recomputed over the stored web price and today's cost."""
+    from app.services import markups_backfill as mb
+
+    _con_precios(mundo, C, precio_web_transferencia=40090.0, markup_web_real=-99.0)
+    mundo.commit()
+
+    resultado = mb.backfill(mundo, aplicar=True, web=False)
+
+    assert resultado.fallidos == [] and resultado.cambiados == [C]
+    fila = _fila(mundo, C)
+    assert float(fila.precio_web_transferencia) == 40090.0
+    assert _cambios(mundo, C) == []
+    assert float(fila.markup_web_real) == pytest.approx(_markup_web(mundo, C), abs=0.01)
+    assert _exactos(mundo, C, *_STALE) == pytest.approx(_esperado(mundo, 100 * TC), abs=0.01)
+
+
+def test_backfill_script_sin_web_passes_web_false(monkeypatch, capsys) -> None:
+    import sys
+    from types import SimpleNamespace
+
+    from app.scripts import backfill_markups_productos as script
+
+    llamadas: list = []
+
+    def corre(db, items, *, aplicar, resultado, web=True):
+        llamadas.append(web)
+
+    monkeypatch.setattr(script, "backfill", corre)
+    monkeypatch.setattr(script, "SessionLocal", lambda: SimpleNamespace(close=lambda: None))
+    for argv, esperado in ((["x", "--sin-web"], False), (["x"], True)):
+        monkeypatch.setattr(sys, "argv", argv)
+        assert script.main() == 0
+        assert llamadas[-1] is esperado
+
+
+def test_shared_recompute_reads_publications_and_offers_once_per_batch(mundo) -> None:
+    """The 10-minute sync runs the shared recompute over every product: the offer markup reads the publications and
+    the current offers once per batch, not once per product, and gives the same figure as the one-product read."""
+    from datetime import timedelta
+
+    from sqlalchemy import event
+
+    from app.models.oferta_ml import OfertaML
+    from app.models.publicacion_ml import PublicacionML
+    from app.services import pricing_calculator as pc
+
+    hoy = date.today()
+    for item_id in (C, S):
+        _pricing(mundo, item_id, precio_lista_ml=CLASICA, markup_oferta=-99.0)
+        mundo.add(PublicacionML(mla=f"MLA{item_id}9", item_id=item_id, pricelist_id=4))
+    mundo.flush()
+    mundo.add(
+        OfertaML(
+            mla=f"MLA{C}9",
+            fecha_desde=hoy - timedelta(days=5),
+            fecha_hasta=hoy + timedelta(days=5),
+            pvp_seller=240_000.0,
+        )
+    )
+    mundo.add(
+        OfertaML(
+            mla=f"MLA{C}9",
+            fecha_desde=hoy - timedelta(days=1),
+            fecha_hasta=hoy + timedelta(days=5),
+            pvp_seller=230_000.0,
+        )
+    )  # the latest started offer wins
+    mundo.add(
+        OfertaML(
+            mla=f"MLA{S}9", fecha_desde=hoy - timedelta(days=9), fecha_hasta=hoy - timedelta(days=1), pvp_seller=1.0
+        )
+    )  # expired: no offer markup
+    mundo.commit()
+    uno_a_uno = {i: pc.calcular_markup_oferta(mundo, mundo.get(ProductoERP, i), TC) for i in (C, S)}
+
+    sentencias: list[str] = []
+
+    def contar(conn, cursor, statement, *args) -> None:
+        sentencias.append(statement)
+
+    event.listen(mundo.get_bind(), "before_cursor_execute", contar)
+    try:
+        rms.recalcular_markups_guardados(mundo, [C, S])
+    finally:
+        event.remove(mundo.get_bind(), "before_cursor_execute", contar)
+
+    assert sum("FROM publicaciones_ml" in s for s in sentencias) == 1
+    assert sum("FROM ofertas_ml" in s for s in sentencias) == 1
+    assert uno_a_uno[C] is not None and uno_a_uno[S] is None
+    assert _fila(mundo, C).markup_oferta == pytest.approx(uno_a_uno[C])
+    assert _fila(mundo, S).markup_oferta is None
+
+
+def test_sync_without_the_clasica_commission_keeps_the_stored_rebate_and_offer(mundo) -> None:
+    """The 10-minute sync runs over every product: a missing commission keeps every ML markup as stored (Clásica,
+    rebate and offer alike), never wiping them across the catalog."""
+    _con_precios(mundo, C, markup_calculado=11.0, markup_rebate=7.0, markup_oferta=3.0)
+    mundo.query(ComisionBase).delete()
+    mundo.commit()
+
+    rms.recalcular_markups(mundo)
+
+    assert _exactos(mundo, C, "markup_calculado", "markup_rebate", "markup_oferta") == {
+        "markup_calculado": 11.0,
+        "markup_rebate": 7.0,
+        "markup_oferta": 3.0,
+    }

@@ -175,3 +175,78 @@ describe('Ranking de clientes por marca (visual, 1440 light)', () => {
     await shot('03-clientes-ver-ranking-1440-light');
   });
 });
+
+// "<column>: header <l>-<r> vs cell <l>-<r>" for every column whose header box is off its cells' box by over 1 px.
+// Headers follow the app-wide rule (shared table styles); here only the boxes must coincide.
+const desalineadas = () => {
+  const out = [];
+  for (const th of document.querySelectorAll('[data-clientes] thead th[data-column]')) {
+    const h = th.getBoundingClientRect();
+    for (const td of document.querySelectorAll(`[data-clientes] tbody td[data-column="${th.dataset.column}"]`)) {
+      const c = td.getBoundingClientRect();
+      if (Math.abs(h.left - c.left) > 1 || Math.abs(h.right - c.right) > 1) {
+        out.push(`${th.dataset.column}: header ${Math.round(h.left)}-${Math.round(h.right)} vs cell ${Math.round(c.left)}-${Math.round(c.right)}`);
+        break;
+      }
+    }
+  }
+  // The customers' names start on one line whatever their position's digits (1, 10, 103).
+  const nombres = new Set([...document.querySelectorAll('[data-clientes] tbody td[data-column="nombre"]')]
+      .map((td) => Math.round(td.querySelector('[title]').getBoundingClientRect().left)));
+  if (nombres.size > 1) out.push(`names start at ${[...nombres].join(', ')}`);
+  return out;
+};
+
+describe('Ranking de clientes layout (visual, 1440 light and dark)', () => {
+  it.each(['light', 'dark'])('the ranking in %s theme', async (theme) => {
+    setTheme(theme);
+    // 104 customers, some with long names, so 1-, 2- and 3-digit positions share the screen once sorted by name.
+    const largos = Array.from({ length: 97 }, (_, i) => ({
+      ...cliente(i % 3 ? `CLIENTE DE PRUEBA ${i + 8}` : `COOPERATIVA DE TRABAJO Y CONSUMO REGIONAL LIMITADA ${i + 8}`, 6),
+      cliente: `c:${2000 + i}`,
+      codigo: String(2000 + i),
+      ventas_sin_iva: 100000 - i * 900,
+    }));
+    const muchos = { ...CLIENTES, rows: [...CLIENTES.rows, ...largos] };
+    api.get.mockImplementation((url) => Promise.resolve({ data: url === '/ml-metricas/board/clientes' ? muchos : respuesta(url) }));
+    const screen = await renderAt('/metricas-ml?canal=fuera&resumen=clientes', <MetricasML />);
+    await expect.element(screen.getByRole('cell', { name: /FERRETERIA EL TALLER SRL/ })).toBeVisible();
+    await screen.getByRole('table', { name: 'Clientes' }).getByRole('button', { name: 'Cliente' }).click();
+    // Layout only (owner 16/12 "se ve mal / desordenado"): no header cut, the default columns fit the card, the
+    // Marca and Columnas buttons equally tall and the totals off the card's edge.
+    for (const th of document.querySelectorAll('[data-clientes] thead th')) {
+      const label = th.querySelector('span') ?? th;
+      expect(label.scrollWidth, th.textContent).toBeLessThanOrEqual(label.clientWidth + 1);
+    }
+    const scroller = document.querySelector('[data-clientes] [data-table-shell-scroller]');
+    expect(scroller.scrollWidth).toBeLessThanOrEqual(scroller.clientWidth + 1);
+    const vistaEl = document.querySelector('[data-clientes]');
+    const marca = vistaEl.querySelector('[data-filter="marcas"]').getBoundingClientRect();
+    const columnas = [...vistaEl.querySelectorAll('button')].find((b) => b.textContent.includes('Columnas')).getBoundingClientRect();
+    const mios = screen.getByText('Mis clientes').element().getBoundingClientRect();
+    expect([marca.height, mios.height, columnas.height]).toEqual([columnas.height, columnas.height, columnas.height]);
+    expect(Math.abs(marca.bottom - columnas.bottom)).toBeLessThanOrEqual(1);
+    const vista = document.querySelector('[data-clientes]').getBoundingClientRect();
+    const totales = screen.getByRole('region', { name: 'Totales de clientes' }).element().getBoundingClientRect();
+    expect(totales.left - vista.left).toBeGreaterThanOrEqual(8);
+    // Owner 16/12 "las columnas no coinciden bien con la línea de arriba": each header spans exactly its cells.
+    expect(desalineadas()).toEqual([]);
+    await alRanking();
+    document.querySelector('[data-clientes]').closest('main').scrollBy(0, -48); // the card's top edge in view
+    await shot(`ranking-clientes-1440-${theme}`);
+    // More columns from the picker: the table scrolls sideways and headers still span their cells.
+    const vistaBotones = [...document.querySelectorAll('[data-clientes] button')];
+    vistaBotones.find((b) => b.textContent.includes('Columnas')).click();
+    for (const name of ['CUIT', 'Condición IVA', 'Localidad', 'Primera compra']) {
+      await screen.getByRole('checkbox', { name, exact: true }).click();
+    }
+    const ancho = document.querySelector('[data-clientes] [data-table-shell-scroller]');
+    expect(ancho.scrollWidth).toBeGreaterThan(ancho.clientWidth);
+    ancho.scrollLeft = ancho.scrollWidth;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(desalineadas()).toEqual([]);
+    vistaBotones.find((b) => b.textContent.includes('Columnas')).click(); // the picker closed for the screenshot
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    await shot(`ranking-clientes-columnas-scroll-1440-${theme}`);
+  });
+});

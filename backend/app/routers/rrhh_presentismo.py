@@ -10,7 +10,7 @@ Endpoints:
 
 import os
 import uuid
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from typing import Optional
 
@@ -32,6 +32,7 @@ from app.models.rrhh_motivo_ausencia import RRHHMotivoAusencia
 from app.models.rrhh_presentismo import EstadoPresentismo, RRHHPresentismoDiario
 from app.models.usuario import Usuario
 from app.services.permisos_service import PermisosService
+from app.services.rrhh_jornada import hora_local, jornadas_por_empleado, ventana_consulta
 
 router = APIRouter(prefix="/rrhh", tags=["rrhh-presentismo"])
 
@@ -341,58 +342,30 @@ def get_presentismo_grilla(
         if h:
             emp_horario_info[asig.empleado_id] = (h.hora_entrada, h.tolerancia_minutos)
 
-    # ── 5. Fichadas del rango (entrada + salida para detectar "presente" y mostrar horarios) ──
-    from sqlalchemy import func as sa_func
-
-    # Primera entrada por (empleado, fecha)
-    fichadas_entradas = (
-        db.query(
-            RRHHFichada.empleado_id,
-            sa_func.date(RRHHFichada.timestamp).label("fecha"),
-            sa_func.min(RRHHFichada.timestamp).label("primera_entrada"),
-        )
+    # ── 5. Work days of the range (app.services.rrhh_jornada): first punch = entrada, last = salida, whatever type
+    # was stored; a 00:00-03:00 punch closes the previous day's night shift. Dates are Buenos Aires days. ──
+    inicio, fin = ventana_consulta(fecha_desde, fecha_hasta)
+    fichadas_rango = (
+        db.query(RRHHFichada)
         .filter(
             RRHHFichada.empleado_id.in_(emp_ids),
-            RRHHFichada.timestamp >= datetime.combine(fecha_desde, time.min),
-            RRHHFichada.timestamp <= datetime.combine(fecha_hasta, time.max),
-            RRHHFichada.tipo == "entrada",
+            RRHHFichada.timestamp >= inicio,
+            RRHHFichada.timestamp < fin,
         )
-        .group_by(RRHHFichada.empleado_id, sa_func.date(RRHHFichada.timestamp))
         .all()
     )
-
-    # Última salida por (empleado, fecha)
-    fichadas_salidas = (
-        db.query(
-            RRHHFichada.empleado_id,
-            sa_func.date(RRHHFichada.timestamp).label("fecha"),
-            sa_func.max(RRHHFichada.timestamp).label("ultima_salida"),
-        )
-        .filter(
-            RRHHFichada.empleado_id.in_(emp_ids),
-            RRHHFichada.timestamp >= datetime.combine(fecha_desde, time.min),
-            RRHHFichada.timestamp <= datetime.combine(fecha_hasta, time.max),
-            RRHHFichada.tipo == "salida",
-        )
-        .group_by(RRHHFichada.empleado_id, sa_func.date(RRHHFichada.timestamp))
-        .all()
-    )
-
-    # Mapas: (empleado_id, fecha_iso) → timestamp
-    def _to_key(row_emp_id, row_fecha):
-        return (row_emp_id, row_fecha if isinstance(row_fecha, str) else row_fecha.isoformat())
-
     fichadas_entrada_map: dict[tuple[int, str], datetime] = {}
-    fichadas_set: set[tuple[int, str]] = set()
-    for row in fichadas_entradas:
-        key = _to_key(row.empleado_id, row.fecha)
-        fichadas_set.add(key)
-        fichadas_entrada_map[key] = row.primera_entrada
-
     fichadas_salida_map: dict[tuple[int, str], datetime] = {}
-    for row in fichadas_salidas:
-        key = _to_key(row.empleado_id, row.fecha)
-        fichadas_salida_map[key] = row.ultima_salida
+    fichadas_set: set[tuple[int, str]] = set()
+    for emp_id, dias_emp in jornadas_por_empleado(fichadas_rango).items():
+        for jornada in dias_emp:
+            if not fecha_desde <= jornada.fecha <= fecha_hasta:
+                continue
+            key = (emp_id, jornada.fecha.isoformat())
+            fichadas_set.add(key)
+            fichadas_entrada_map[key] = jornada.entrada.timestamp
+            if jornada.salida is not None:
+                fichadas_salida_map[key] = jornada.salida.timestamp
 
     # ── 6. Generar lista de fechas ──
     fechas: list[str] = []
@@ -410,7 +383,6 @@ def get_presentismo_grilla(
         current += timedelta(days=1)
 
     # Helper: formatear fichada como "HH:MM - HH:MM" (en hora Argentina)
-    ART_TZ = timezone(timedelta(hours=-3))
 
     def _format_fichada(emp_id: int, fecha_iso: str) -> Optional[str]:
         key = (emp_id, fecha_iso)
@@ -420,11 +392,11 @@ def get_presentismo_grilla(
             return None
         parts = []
         if entrada:
-            parts.append(entrada.astimezone(ART_TZ).strftime("%H:%M"))
+            parts.append(hora_local(entrada).strftime("%H:%M"))
         else:
             parts.append("--:--")
         if salida:
-            parts.append(salida.astimezone(ART_TZ).strftime("%H:%M"))
+            parts.append(hora_local(salida).strftime("%H:%M"))
         else:
             parts.append("--:--")
         return " - ".join(parts)
@@ -438,7 +410,7 @@ def get_presentismo_grilla(
         if not primera:
             return None, None
         hora_entrada, tolerancia = info
-        entrada_local = primera.astimezone(ART_TZ)
+        entrada_local = hora_local(primera)
         hora_real = entrada_local.time()
         scheduled = datetime.combine(entrada_local.date(), hora_entrada)
         actual = datetime.combine(entrada_local.date(), hora_real)

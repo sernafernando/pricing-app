@@ -55,6 +55,12 @@ class Entrada:
 
     # Explicit exception for screens gated only by the authenticated MCP session.
     solo_login: bool = False
+    # The permission that shows this screen's costs (strip_costs drops them without it): the web's own gate.
+    permiso_costos: str = PERMISO_VER_COSTOS
+    # Keys never sent to the assistant, at any depth (e.g. staff names inside a customer listing).
+    drop_keys: tuple[str, ...] = ()
+    # The endpoint has no limit/page_size: the MCP pages it (tools.ToolSpec.slice_rows).
+    slice_rows: str | None = None
 
     def abre(self, permisos: frozenset[str]) -> bool:
         tiene_acceso = self.solo_login if not self.permiso_ui else bool(set(self.permiso_ui) & permisos)
@@ -628,8 +634,8 @@ LECTURA.update(
 )
 
 
-# Logística (Appendix A). Labels, shipping listings with recipients and local orders stay pending (Clientes);
-# the Envíos Flex listing also returns shipping cost masked only in the UI (envios_flex.config).
+# Logística (Appendix A). The listings with recipients are read since slice C2 (below, owner opt-in 7.2); the Envíos
+# Flex listing's shipping cost is masked only in the UI (envios_flex.config), so its entry strips it on that permission.
 # Each entry: "backend:" is the endpoint's own gate (§4.4, read in the code), "screen:" the route/tab gate in the UI.
 # Tabs inside the /pedidos-preparacion route (App.jsx:173, ordenes.ver_preparacion) require that code too.
 _PREPARACION = ("ordenes.ver_preparacion",)
@@ -774,8 +780,8 @@ LECTURA.update(
     }
 )
 
-# Logística, slice B (odd/tasks/mcp-lectura-resto.md T2). The listings with recipients, the files, the live calls and
-# the staff activity are in tools.EXCLUDED_ROUTES. A GET no screen reads takes its module's screen (A1).
+# Logística, slice B (odd/tasks/mcp-lectura-resto.md T2) and C2 (T3b, the listings with recipients). The files, the
+# live calls and the staff activity are in tools.EXCLUDED_ROUTES. A GET no screen reads takes its module's screen (A1).
 _CP = ("envios_flex.ver_codigos_postales",)
 _FLEX = ("envios_flex.ver",)
 _EXPORT = ("pedidos.ver_pendientes",)
@@ -882,6 +888,72 @@ LECTURA.update(
         # (App.jsx:219) and the top bar badge.
         "alertas_free_shipping": Entrada(
             "/api/free-shipping-alerts", "Alertas", "Free shipping alerts", ("alertas.ver_free_shipping",)
+        ),
+        # Slice C2, the listings with recipients (owner opt-in, inventario 7.2: "Sí, igual que en la web").
+        # backend: body envios_flex.ver. screen: Checkeo colecta / Envíos Flex tabs and Seguimiento de envíos.
+        "logistica_etiquetas_colecta": Entrada(
+            "/api/etiquetas-colecta",
+            "Logística",
+            "Colecta labels with their recipients",
+            _PREP_O_SEGUIMIENTO,
+            requiere=_FLEX,
+            slice_rows="",  # no limit/page_size on the endpoint
+        ),
+        # The web shows the shipping cost (costo_envio, costo_override) only with envios_flex.config
+        # (TabEnviosFlex.jsx:118); the backend sends it to every envios_flex.ver holder.
+        "logistica_etiquetas_envio": Entrada(
+            "/api/etiquetas-envio",
+            "Logística",
+            "Envíos Flex shipments with their recipients",
+            _PREP_O_SEGUIMIENTO,
+            requiere=_FLEX,
+            strip_costs=True,
+            permiso_costos="envios_flex.config",
+            # Who scanned, flagged, returned or created it is staff data, not in the opt-in.
+            drop_keys=(
+                "pistoleado_operador_nombre",
+                "flag_envio_usuario_nombre",
+                "retornado_usuario_nombre",
+                "creado_por_usuario_nombre",
+            ),
+        ),
+        # backend: envios_flex.subir_etiquetas or pedidos.crear_envio_flex (etiquetas_manual.py:68). screen: the
+        # manual shipment forms of the Envíos Flex and Pedidos tabs.
+        "logistica_etiquetas_envio_lookup_pedido": Entrada(
+            "/api/etiquetas-envio/lookup-pedido",
+            "Logística",
+            "An order's customer and address, to ship it",
+            ("envios_flex.subir_etiquetas", "pedidos.crear_envio_flex"),
+            requiere=_PREPARACION,
+        ),
+        # backend: login only. screen: the pending orders tab (pedidos.ver_pendientes).
+        "logistica_pedidos_simple": Entrada(
+            "/api/pedidos-simple", "Logística", "Pending orders with their recipients", _EXPORT, requiere=_PREPARACION
+        ),
+        # backend and screen: ordenes.gestionar_turbo_routing (/turbo-routing); /todos has no screen (A1). The opt-in
+        # is for customer data, not staff: courier names are dropped, as /turbo/motoqueros and
+        # /turbo/asignaciones/resumen stay excluded (staff personal data).
+        "logistica_turbo_asignaciones_hoy": Entrada(
+            "/api/turbo/asignaciones/hoy",
+            "Logística",
+            "Today's Turbo assignments with their recipients, per courier",
+            ("ordenes.gestionar_turbo_routing",),
+            drop_keys=("nombre", "activo"),
+            slice_rows="motoqueros.envios",  # no limit on the endpoint; pages the shipments
+        ),
+        "logistica_turbo_envios_pendientes": Entrada(
+            "/api/turbo/envios/pendientes",
+            "Logística",
+            "Turbo shipments pending assignment",
+            ("ordenes.gestionar_turbo_routing",),
+            drop_keys=("motoquero_nombre",),
+        ),
+        "logistica_turbo_envios_todos": Entrada(
+            "/api/turbo/envios/todos",
+            "Logística",
+            "Every Turbo shipment",
+            ("ordenes.gestionar_turbo_routing",),
+            drop_keys=("asignado_a",),
         ),
         "alertas_free_shipping_count": Entrada(
             "/api/free-shipping-alerts/count",
@@ -1932,7 +2004,7 @@ LECTURA.update(
 
 def codigos() -> frozenset[str]:
     """Every screen permission the allowlist names, plus the cost one: what a call needs to know about the user."""
-    return frozenset(c for e in LECTURA.values() for c in (*e.permiso_ui, *e.requiere)) | {PERMISO_VER_COSTOS}
+    return frozenset(c for e in LECTURA.values() for c in (*e.permiso_ui, *e.requiere, e.permiso_costos))
 
 
 def _tool(
@@ -1964,7 +2036,15 @@ def build(openapi: dict[str, Any]) -> dict[str, LecturaTool]:
         clave: _con_fijos(
             tools.build_tool(
                 openapi,
-                tools.ToolSpec(clave, e.path, clave, e.descripcion, strip_costs=e.strip_costs),
+                tools.ToolSpec(
+                    clave,
+                    e.path,
+                    clave,
+                    e.descripcion,
+                    strip_costs=e.strip_costs,
+                    drop_keys=e.drop_keys,
+                    slice_rows=e.slice_rows,
+                ),
             ),
             e.fijos,
         )
@@ -2056,7 +2136,7 @@ async def run(tool: LecturaTool, arguments: dict[str, Any], username: str, permi
         pide = " o ".join(entrada.permiso_ui) + "".join(f" y {c}" for c in entrada.requiere)
         raise tools.ToolCallError(f"Sin permiso: esta consulta es de una pantalla que pide {pide}", status="denied")
     argumentos = {**dict(entrada.fijos), **(args.get("argumentos") or {})}
-    resultado = await tools.run_tool(lector, argumentos, username, PERMISO_VER_COSTOS in permisos)
+    resultado = await tools.run_tool(lector, argumentos, username, entrada.permiso_costos in permisos)
     if clave == "rrhh_cumpleanos":
         # Same rule as the badge: no legajo, birth year, age or area leaves through the MCP. The endpoint returns a
         # list; a cut answer comes back as {"items": [...], "truncated": True}.

@@ -6,6 +6,10 @@ Ejecutar (primero SIEMPRE en dry-run, que es el default):
     python -m app.scripts.backfill_markups_productos                 # dry-run: lista antes → después, no escribe
     python -m app.scripts.backfill_markups_productos --items 337 912 # solo esos productos
     python -m app.scripts.backfill_markups_productos --aplicar       # escribe (otra corrida no encuentra nada)
+    python -m app.scripts.backfill_markups_productos --sin-web       # no toca el precio Web Transferencia
+
+Con --sin-web el precio Web Transferencia nunca cambia; su markup sí se recalcula sobre ese precio guardado y el costo
+de hoy, como todos los demás markups guardados.
 
 Una transacción por producto: con --aplicar cada uno se confirma solo; en dry-run cada uno se deshace. Un producto
 cuya fila está editando alguien espera a lo sumo 2 s (lock_timeout) y falla solo: se registra en el log y la corrida
@@ -53,12 +57,13 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--aplicar", action="store_true", help="Escribe los cambios (sin esto: dry-run)")
     parser.add_argument("--items", type=int, nargs="+", help="Solo estos item_id")
+    parser.add_argument("--sin-web", action="store_true", help="No recalcula el precio Web Transferencia")
     args = parser.parse_args()
 
     resultado = ResultadoBackfill()
     db = SessionLocal()
     try:
-        backfill(db, args.items, aplicar=args.aplicar, resultado=resultado)
+        backfill(db, args.items, aplicar=args.aplicar, resultado=resultado, web=not args.sin_web)
     finally:
         db.close()
         imprimir_resumen(resultado, args.aplicar)  # even when the run was cut: what it did so far
