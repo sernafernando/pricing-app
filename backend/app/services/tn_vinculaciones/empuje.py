@@ -52,8 +52,9 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
-from sqlalchemy import and_, case, func, or_, text
+from sqlalchemy import and_, case, create_engine, func, or_, text
 from sqlalchemy.orm import Session
+from sqlalchemy.pool import NullPool
 
 from app.core.config import settings
 from app.core.constants import get_system_user_id
@@ -607,7 +608,7 @@ class Drenaje:
     externos: int = 0
     empujados: int = 0
     fallidos: int = 0
-    detenido: str | None = None  # "429" or "deadline"
+    detenido: str | None = None  # "429", "deadline", "drenaje_en_curso" or "sin_conexion_directa"
 
     def sumar(self, ronda: Ronda, hechos: int, reintentos: int, liberados: int, items: int) -> None:
         self.lotes += 1
@@ -798,26 +799,35 @@ def cerrar(
 
 
 @contextmanager
-def _un_drenaje(db: Session) -> Iterator[bool]:
-    """Whether this drain may run: a session-level `pg_try_advisory_lock(DRENAJE_LOCK_KEY)` on a connection of its own,
-    held for the whole drain and released at its end (or with the connection, if it dies). Not a transaction lock:
-    the drain commits after every phase, and a connection idle in a transaction for minutes would be killed
-    (`idle_in_transaction_session_timeout`); this one holds no transaction. Other dialects (tests) always run."""
+def _un_drenaje(db: Session) -> Iterator[str | None]:
+    """None when this drain may run, else why not. The lock is a session-level `pg_try_advisory_lock(DRENAJE_LOCK_KEY)`
+    on a connection of its own to `DATABASE_URL_DIRECT` (no pool), held for the whole drain with no transaction open,
+    unlocked and closed in `finally`. Never on the app engine: it goes through PgBouncer in transaction mode, where a
+    session lock stays on whatever server connection ran it (it leaks after a commit, and the unlock can land on
+    another one). A transaction lock does not fit either: the drain commits after every phase, and a connection idle
+    in a transaction is killed after 120 s. Closing a no-pool connection ends its server session, so a failure, even
+    of the unlock, never leaves the lock held. Without `DATABASE_URL_DIRECT` nothing is drained (no exclusion is
+    possible); other dialects (SQLite tests) always run."""
     if db.get_bind().dialect.name != "postgresql":
-        yield True
+        yield None
         return
-    conn = db.get_bind().engine.connect()
+    if not settings.DATABASE_URL_DIRECT:
+        logger.error("TN push drain: DATABASE_URL_DIRECT is not set, nothing drained (no safe single-drain lock)")
+        yield "sin_conexion_directa"
+        return
+    motor = create_engine(settings.DATABASE_URL_DIRECT, poolclass=NullPool)
     try:
-        tomado = bool(conn.execute(text("SELECT pg_try_advisory_lock(:k)"), {"k": DRENAJE_LOCK_KEY}).scalar())
-        conn.commit()
-        try:
-            yield tomado
-        finally:
-            if tomado:
-                conn.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": DRENAJE_LOCK_KEY})
-                conn.commit()
+        with motor.connect() as conn:
+            tomado = bool(conn.execute(text("SELECT pg_try_advisory_lock(:k)"), {"k": DRENAJE_LOCK_KEY}).scalar())
+            conn.commit()  # no transaction stays open while the drain runs
+            try:
+                yield None if tomado else "drenaje_en_curso"
+            finally:
+                if tomado:
+                    conn.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": DRENAJE_LOCK_KEY})
+                    conn.commit()
     finally:
-        conn.close()
+        motor.dispose()
 
 
 def drenar(
@@ -832,10 +842,11 @@ def drenar(
     claimed (`reclamar`), evaluated for those items only (`evaluar`) and settled (`cerrar`). Only enqueued items are
     ever read or pushed. Stops when nothing is due, when `seguir()` turns false, or after a batch TN stopped with a
     429. A re-run with nothing due does nothing. The TN client is built once, on first use. Only one drain runs at a
-    time (`_un_drenaje`): while another holds it, this one touches nothing and reports `detenido='drenaje_en_curso'`."""
-    with _un_drenaje(db) as tomado:
-        if not tomado:
-            return Drenaje(habilitado=habilitado, detenido="drenaje_en_curso")
+    time (`_un_drenaje`): while another holds it, or without a direct connection to hold it on, this one touches
+    nothing and reports why in `detenido` ('drenaje_en_curso', 'sin_conexion_directa')."""
+    with _un_drenaje(db) as impedimento:
+        if impedimento:
+            return Drenaje(habilitado=habilitado, detenido=impedimento)
         return _drenar(db, habilitado=habilitado, nuevo_cliente=nuevo_cliente, pacer=pacer, seguir=seguir)
 
 
