@@ -1978,6 +1978,149 @@ LECTURA.update(
 )
 
 
+# Slice D: RMA, claims, seriales, ml-ads and ml-bot (owner 2026-12-16: "exactly what the web shows the same user, same
+# gates, page_size <=50"). Each entry takes the gate of the screen that calls it (App.jsx) plus the tab's own gate;
+# a GET no screen reads takes its module's screen (A1). Staff names are dropped as in C2 (owner: "default: drop");
+# customer data stays as the web shows it. Lists the endpoint does not page are paged by the MCP (slice_rows).
+_RMA = ("rma.ver",)  # /rma (App.jsx:209), /claims (App.jsx:211)
+_RMA_GESTIONAR = ("rma.gestionar",)  # Envíos proveedor/cliente tabs and the suppliers panel (Rma.jsx:234,243)
+_RMA_STAFF = ("creado_por_nombre", "usuario_nombre", "borrar_revisado_por_nombre")
+# /ml-ads-aportes is gated ml_metricas.ver (App.jsx:175) and every tab ml_metricas.ver_ganancia (AportesAdsML.jsx:128),
+# the router's own gate. The ads money (cost_api, cost_net) is ad spend, which that tab shows: no cost strip.
+_ADS = ("ml_metricas.ver",)
+_ADS_TAB = ("ml_metricas.ver_ganancia",)
+_ADS_STAFF = ("loaded_by", "edited_by", "user")
+_BOT = ("ml_bot.ver",)  # /ml-preguntas (App.jsx:212); each tab adds its gate (MLQuestions.jsx:371-378)
+_TRAZA = ("traza.ver",)  # /traza (App.jsx:218)
+_CD = ("rma.control_deposito",)  # /control-deposito (App.jsx:210)
+_RS = "/api/rma-seguimiento"
+_MA = "/api/ml-ads"
+_MB = "/api/ml-bot"
+_TZ = "/api/seriales/traza"
+
+
+def _d(
+    path: str,
+    modulo: str,
+    descripcion: str,
+    permiso_ui: tuple[str, ...],
+    requiere: tuple[str, ...] = (),
+    *,
+    drop_keys: tuple[str, ...] = (),
+    slice_rows: str | None = None,
+) -> Entrada:
+    return Entrada(path, modulo, descripcion, permiso_ui, requiere=requiere, drop_keys=drop_keys, slice_rows=slice_rows)
+
+
+def _ads(path: str, descripcion: str, slice_rows: str | None = None) -> Entrada:
+    return _d(f"{_MA}{path}", "ML Ads", descripcion, _ADS, _ADS_TAB, drop_keys=_ADS_STAFF, slice_rows=slice_rows)
+
+
+def _rma(path: str, descripcion: str, requiere: tuple[str, ...] = (), slice_rows: str | None = None) -> Entrada:
+    return _d(f"{_RS}{path}", "RMA", descripcion, _RMA, requiere, drop_keys=_RMA_STAFF, slice_rows=slice_rows)
+
+
+LECTURA.update(
+    {
+        # Claims (/claims). One claim's detail calls MercadoLibre live: excluded (tools.EXCLUDED_ROUTES).
+        "claims": _d("/api/claims-dashboard", "Claims", "MercadoLibre claims with their RMA case, filterable", _RMA),
+        "claims_stats": _d("/api/claims-dashboard/stats", "Claims", "Claim counters by stage, type and category", _RMA),
+        # RMA (/rma). The case list and detail show the customer's name and DNI; the web shows the RMA costs to
+        # rma.ver (productos/buscar docstring: "RMA tiene que ver los costos"), so there is no cost strip.
+        "rma_casos": _rma("", "RMA cases with customer, state and items, filterable"),
+        "rma_caso": _rma("/{caso_id}", "One RMA case with its items"),
+        "rma_caso_historial": _rma("/{caso_id}/historial", "State history of one RMA case"),
+        "rma_opciones": _rma("/opciones", "RMA dropdown options (states, reasons)"),
+        "rma_opciones_categorias": _rma(
+            "/opciones/categorias", "Categories of the RMA options", requiere=("rma.admin_opciones",)
+        ),
+        "rma_depositos": _rma("/depositos", "Warehouses an RMA item can be in"),
+        "rma_productos_buscar": _rma("/productos/buscar", "Products for an RMA item, with cost (as the RMA form)"),
+        "rma_para_borrar": _rma("/para-borrar", "Operations with RMA cases to delete", slice_rows="items"),
+        "rma_stats_resumen": _rma("/stats/resumen", "RMA counters"),
+        "rma_stats_detallado": _rma("/stats/detallado", "RMA metrics by supplier, brand and reason"),
+        "rma_stats_drill_down": _rma(
+            "/stats/drill-down", "Units behind one RMA metric, with their timeline", slice_rows="equipos"
+        ),
+        "rma_envios_proveedor_pendientes": _rma(
+            "/envios-proveedor/pendientes", "Items to ship to suppliers, by supplier", _RMA_GESTIONAR, slice_rows=""
+        ),
+        "rma_envios_cliente_pendientes": _rma(
+            "/envios-cliente/pendientes",
+            "Items to ship back to customers, with the customer's contact data",
+            _RMA_GESTIONAR,
+            slice_rows="",
+        ),
+        # The ModalRma supplier picker reads this list too (ProveedorAutocomplete.jsx:52, rma.ver).
+        "rma_proveedores": _d("/api/rma-proveedores", "RMA", "RMA suppliers with their contact data", _RMA),
+        "rma_proveedor": _d("/api/rma-proveedores/{proveedor_id}", "RMA", "One RMA supplier", _RMA),
+        # Control depósito: the scanners are user ids, no names.
+        "rma_control_deposito": _d("/api/rma-control-deposito/", "RMA", "Control depósito items, filterable", _CD),
+        "rma_control_deposito_stats": _d("/api/rma-control-deposito/stats", "RMA", "Control depósito counters", _CD),
+        # Traza (/traza). By serial and by ML order call MercadoLibre live: excluded (tools.EXCLUDED_ROUTES).
+        "traza_cliente": _d(f"{_TZ}/cliente/{{cust_id}}", "Traza", "A customer's sales, orders and RMAs", _TRAZA),
+        "traza_cliente_dni": _d(
+            f"{_TZ}/cliente-dni/{{taxnumber}}", "Traza", "A customer's sales, orders and RMAs, by DNI/CUIT", _TRAZA
+        ),
+        "traza_cliente_ml": _d(
+            f"{_TZ}/cliente-ml/{{nickname}}", "Traza", "A customer's sales, orders and RMAs, by ML nickname", _TRAZA
+        ),
+        "traza_factura": _d(f"{_TZ}/factura", "Traza", "Serials and RMAs of one invoice", _TRAZA),
+        "traza_factura_detalle": _d(
+            f"{_TZ}/factura-detalle/{{ct_transaction}}", "Traza", "Lines of one invoice", _TRAZA
+        ),
+        # ML Ads (/ml-ads-aportes). by-mla, by-product, account-level and cupones/campanias have no screen (A1).
+        "ml_ads_by_mla": _ads("/by-mla", "Ads spend and sales per publication", slice_rows="items"),
+        "ml_ads_by_product": _ads("/by-product", "Ads spend and sales per product", slice_rows="products"),
+        "ml_ads_account_level": _ads("/account-level", "Account-level ads spend (display, brand)"),
+        "ml_ads_display": _ads("/display", "Display ads campaigns with their daily spend", slice_rows="campaigns"),
+        "ml_ads_cupones": _ads("/cupones", "Coupon campaigns grouped", slice_rows="grupos"),
+        "ml_ads_cupones_campanias": _ads("/cupones/campanias", "Coupon campaigns", slice_rows="campaigns"),
+        "ml_ads_campaigns": _ads("/campaigns", "Ads campaigns with their brand contributions", slice_rows="campaigns"),
+        "ml_ads_contributions": _ads("/contributions", "Brand contributions to ads", slice_rows="contributions"),
+        "ml_ads_contribution_history": _ads(
+            "/contributions/{contribution_id}/history", "Change history of one contribution", slice_rows="events"
+        ),
+        "ml_ads_contribution_preview": _ads("/contributions/preview", "What a contribution would cover (no write)"),
+        # ML bot (/ml-preguntas). The bot staff appear as user ids only; buyers as the web shows them.
+        "ml_bot_preguntas": _d(f"{_MB}/questions", "ML preguntas", "Buyer questions and the bot's answers", _BOT),
+        "ml_bot_fallback_counts": _d(
+            f"{_MB}/questions/fallback-reason-counts", "ML preguntas", "Why questions fell back to a human", _BOT
+        ),
+        "ml_bot_buyer_history": _d(
+            f"{_MB}/questions/{{question_id}}/buyer-history", "ML preguntas", "The buyer's other questions", _BOT
+        ),
+        "ml_bot_status": _d(f"{_MB}/status", "ML preguntas", "Bot status", _BOT),
+        "ml_bot_mensajes": _d(f"{_MB}/messages", "ML preguntas", "Post-sale messages", _BOT, ("ml_bot.messages.ver",)),
+        "ml_bot_mensajes_contexto": _d(
+            f"{_MB}/messages/order-context",
+            "ML preguntas",
+            "Orders behind message packs",
+            _BOT,
+            ("ml_bot.messages.ver",),
+        ),
+        "ml_bot_ejemplos": _d(
+            f"{_MB}/examples",
+            "ML preguntas",
+            "Example answers the bot learns from",
+            _BOT,
+            ("ml_bot.config",),
+            slice_rows="examples",
+        ),
+        "ml_bot_pendientes": _d(
+            f"{_MB}/admin-pending", "ML preguntas", "Billing data requests pending", _BOT, ("ml_bot.admin_pending.ver",)
+        ),
+        "ml_bot_pendiente": _d(
+            f"{_MB}/admin-pending/{{request_id}}",
+            "ML preguntas",
+            "One billing data request",
+            _BOT,
+            ("ml_bot.admin_pending.ver",),
+        ),
+    }
+)
+
+
 def codigos() -> frozenset[str]:
     """Every screen permission the allowlist names, plus the cost one: what a call needs to know about the user."""
     return frozenset(c for e in LECTURA.values() for c in (*e.permiso_ui, *e.requiere, e.permiso_costos))

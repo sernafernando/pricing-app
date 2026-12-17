@@ -302,8 +302,7 @@ COMPRAS = (
     "/api/administracion/impuestos",
 )
 # Clientes left this list when the owner opted in (inventario 7.2, slice C).
-FUERA = (
-    "/api/rma",
+FUERA = (  # RMA was here until slice D decided it (owner 2026-12-16)
     "/api/usuarios/",
     "/api/permisos",
     "/api/mcp",
@@ -1555,3 +1554,192 @@ def test_unpaged_recipient_listings_are_sliced_by_the_mcp(
         # The window crosses couriers: 30 of the first, 20 of the second; empty groups are left out.
         assert [len(m["envios"]) for m in primera["motoqueros"]] == [30, 20]
         assert [len(m["envios"]) for m in ultima["motoqueros"]] == [20]
+
+
+# ---------------------------------------------------------------- slice D: RMA, claims, seriales, ml-ads, ml-bot
+
+RESTO_D = (
+    "/api/claims-dashboard",
+    "/api/ml-ads",
+    "/api/ml-bot",
+    "/api/rma-control-deposito",
+    "/api/rma-proveedores",
+    "/api/rma-seguimiento",
+    "/api/seriales",
+)
+_RMA = (("rma.ver",), ())
+_RMA_ENVIOS = (("rma.ver",), ("rma.gestionar",))  # tabs behind puedeGestionar inside /rma (Rma.jsx:234,243)
+_ADS = (("ml_metricas.ver",), ("ml_metricas.ver_ganancia",))  # route ml_metricas.ver, every tab ver_ganancia
+_BOT = (("ml_bot.ver",), ())
+_BOT_MENSAJES = (("ml_bot.ver",), ("ml_bot.messages.ver",))
+_BOT_PENDIENTES = (("ml_bot.ver",), ("ml_bot.admin_pending.ver",))
+_TRAZA = (("traza.ver",), ())
+_RS = "/api/rma-seguimiento"
+SLICE_D_GATES = {
+    "/api/claims-dashboard": _RMA,
+    "/api/claims-dashboard/stats": _RMA,
+    "/api/ml-ads/by-mla": _ADS,
+    "/api/ml-ads/by-product": _ADS,
+    "/api/ml-ads/account-level": _ADS,
+    "/api/ml-ads/display": _ADS,
+    "/api/ml-ads/cupones": _ADS,
+    "/api/ml-ads/cupones/campanias": _ADS,
+    "/api/ml-ads/campaigns": _ADS,
+    "/api/ml-ads/contributions": _ADS,
+    "/api/ml-ads/contributions/{contribution_id}/history": _ADS,
+    "/api/ml-ads/contributions/preview": _ADS,
+    "/api/ml-bot/questions/fallback-reason-counts": _BOT,
+    "/api/ml-bot/questions": _BOT,
+    "/api/ml-bot/questions/{question_id}/buyer-history": _BOT,
+    "/api/ml-bot/status": _BOT,
+    "/api/ml-bot/messages": _BOT_MENSAJES,
+    "/api/ml-bot/messages/order-context": _BOT_MENSAJES,
+    "/api/ml-bot/examples": (("ml_bot.ver",), ("ml_bot.config",)),
+    "/api/ml-bot/admin-pending": _BOT_PENDIENTES,
+    "/api/ml-bot/admin-pending/{request_id}": _BOT_PENDIENTES,
+    "/api/rma-control-deposito/": (("rma.control_deposito",), ()),
+    "/api/rma-control-deposito/stats": (("rma.control_deposito",), ()),
+    "/api/rma-proveedores": _RMA,
+    "/api/rma-proveedores/{proveedor_id}": _RMA,
+    f"{_RS}/opciones": _RMA,
+    f"{_RS}/opciones/categorias": (("rma.ver",), ("rma.admin_opciones",)),
+    f"{_RS}/depositos": _RMA,
+    f"{_RS}/productos/buscar": _RMA,
+    _RS: _RMA,
+    f"{_RS}/para-borrar": _RMA,
+    f"{_RS}/{{caso_id}}": _RMA,
+    f"{_RS}/{{caso_id}}/historial": _RMA,
+    f"{_RS}/stats/resumen": _RMA,
+    f"{_RS}/stats/detallado": _RMA,
+    f"{_RS}/stats/drill-down": _RMA,
+    f"{_RS}/envios-proveedor/pendientes": _RMA_ENVIOS,
+    f"{_RS}/envios-cliente/pendientes": _RMA_ENVIOS,
+    "/api/seriales/traza/cliente/{cust_id}": _TRAZA,
+    "/api/seriales/traza/cliente-dni/{taxnumber}": _TRAZA,
+    "/api/seriales/traza/cliente-ml/{nickname}": _TRAZA,
+    "/api/seriales/traza/factura": _TRAZA,
+    "/api/seriales/traza/factura-detalle/{ct_transaction}": _TRAZA,
+}
+# Live calls that also write in a GET, binary proxies and the bot's free key/value settings.
+SLICE_D_EXCLUIDAS = {
+    "/api/claims-dashboard/{claim_id}": "live",
+    "/api/seriales/traza/{serial}": "live",
+    "/api/seriales/traza/ml/{ml_id}": "live",
+    "/api/seriales/claims/{claim_id}/messages": "live",
+    "/api/seriales/orders/{order_id}/messages": "live",
+    "/api/seriales/ml-attachment": "file",
+    "/api/seriales/ml-claim-attachment": "file",
+    "/api/ml-bot/config": "key/value",
+}
+
+
+def test_slice_d_modules_are_decided():
+    gets = [p for p in GETS if p.startswith(RESTO_D)]
+    assert sorted(gets) == sorted([*SLICE_D_GATES, *SLICE_D_EXCLUIDAS])
+    assert lectura.PENDIENTES == ()
+
+
+def test_slice_d_entries_take_the_web_screen_gate():
+    reales = {e.path: (e.permiso_ui, e.requiere) for e in lectura.LECTURA.values() if e.path.startswith(RESTO_D)}
+    assert reales == SLICE_D_GATES
+
+
+def test_slice_d_live_calls_files_and_settings_stay_excluded():
+    for path, motivo in SLICE_D_EXCLUIDAS.items():
+        assert motivo in tools.EXCLUDED_ROUTES.get(path, ""), path
+
+
+@pytest.mark.parametrize(
+    ("path", "permisos", "respuesta", "staff"),
+    [
+        (
+            _RS,
+            ("rma.ver",),
+            {"items": [{"id": 1, "cliente_nombre": "Cliente Final", "creado_por_nombre": "Staff Name"}]},
+            "creado_por_nombre",
+        ),
+        (
+            f"{_RS}/{{caso_id}}/historial",
+            ("rma.ver",),
+            [{"estado": "recibido", "usuario_nombre": "Staff Name", "cliente_nombre": "Cliente Final"}],
+            "usuario_nombre",
+        ),
+        (
+            f"{_RS}/para-borrar",
+            ("rma.ver",),
+            {"items": [{"cliente_nombre": "Cliente Final", "borrar_revisado_por_nombre": "Staff Name"}]},
+            "borrar_revisado_por_nombre",
+        ),
+        (
+            f"{_RS}/stats/drill-down",
+            ("rma.ver",),
+            {"equipos": [{"cliente_nombre": "Cliente Final", "timeline": [{"usuario_nombre": "Staff Name"}]}]},
+            "usuario_nombre",
+        ),
+        (
+            "/api/ml-ads/contributions",
+            ("ml_metricas.ver", "ml_metricas.ver_ganancia"),
+            {"contributions": [{"id": 1, "brand": "Cliente Final", "loaded_by": "Staff Name", "edited_by": "X"}]},
+            "loaded_by",
+        ),
+        (
+            "/api/ml-ads/contributions/{contribution_id}/history",
+            ("ml_metricas.ver", "ml_metricas.ver_ganancia"),
+            {"events": [{"action": "Cliente Final", "user": "Staff Name"}]},
+            "user",
+        ),
+    ],
+)
+def test_slice_d_drops_staff_names_and_keeps_what_the_web_shows(
+    path, permisos, respuesta, staff, mcp_client, mcp_user, rol_admin, grant_permiso, monkeypatch
+):
+    # Owner (slice D): staff names are dropped by default, as in C2; customer data stays as the web shows it.
+    async def _get(p, params, username):
+        return respuesta
+
+    monkeypatch.setattr(tools, "_get", _get)
+    for codigo in permisos:
+        grant_permiso(rol_admin, codigo)
+    clave = _clave(path)
+    argumentos = {k: 1 for k in ("caso_id", "contribution_id") if f"{{{k}}}" in path}
+    if path == "/api/ml-ads/contributions":
+        argumentos |= {"date_from": "2026-12-01", "date_to": "2026-12-15"}
+    if path.endswith("/drill-down"):
+        argumentos |= {"dimension": "proveedor", "valor": "1"}
+    pedido = {"endpoint": clave, "argumentos": argumentos}
+
+    texto = tool_text(call_tool(mcp_client, connect(mcp_client, mcp_user).headers, lectura.CONSULTAR, pedido))
+
+    assert "Cliente Final" in texto and "Staff Name" not in texto
+    assert staff in lectura.LECTURA[clave].drop_keys
+
+
+def test_unpaged_slice_d_lists_inside_a_dict_are_sliced_by_the_mcp(
+    mcp_client, mcp_user, rol_admin, grant_permiso, monkeypatch
+):
+    # /ml-ads/campaigns has no limit/page_size and answers {"campaigns": [...], ...}: 50 rows at most per call.
+    async def _get(path, params, username):
+        assert "limit" not in params and "offset" not in params
+        return {"date_from": "2026-12-01", "campaigns": [{"campaign_id": i} for i in range(120)]}
+
+    monkeypatch.setattr(tools, "_get", _get)
+    for codigo in ("ml_metricas.ver", "ml_metricas.ver_ganancia"):
+        grant_permiso(rol_admin, codigo)
+    headers = connect(mcp_client, mcp_user).headers
+    fechas = {"date_from": "2026-12-01", "date_to": "2026-12-15"}
+
+    def leer(extra):
+        pedido = {"endpoint": _clave("/api/ml-ads/campaigns"), "argumentos": {**fechas, **extra}}
+        return json.loads(tool_text(call_tool(mcp_client, headers, lectura.CONSULTAR, pedido)))
+
+    primera = leer({"limit": 50})
+    assert len(primera["campaigns"]) == 50 and primera["total"] == 120 and primera["has_more"] is True
+    assert primera["date_from"] == "2026-12-01"
+    ultima = leer({"limit": 50, "offset": 100})
+    assert len(ultima["campaigns"]) == 20 and ultima["has_more"] is False
+
+
+def test_slice_rows_pages_a_list_under_one_key():
+    pagina = tools.slice_rows({"x": 1, "rows": list(range(7))}, "rows", 5, 5)
+    assert pagina == {"x": 1, "rows": [5, 6], "total": 7, "offset": 5, "has_more": False}
+    assert tools.slice_rows({"otra": []}, "rows", 0, 5) == {"otra": []}
