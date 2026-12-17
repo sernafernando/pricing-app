@@ -21,7 +21,7 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Dict, Iterable, List, Optional, Tuple
 
-from sqlalchemy import text
+from sqlalchemy import or_, text
 from sqlalchemy.orm import Session
 
 from app.models.markup_tienda import TiendaConfig
@@ -395,7 +395,8 @@ TAMANO_LOTE = 200
 
 def recalcular_si_cambio_global(db: Session, tamano_lote: int = TAMANO_LOTE) -> Optional[Resumen]:
     """The worker's pass: recompute every following product when the shared inputs changed since the last full
-    recompute; None when nothing changed. COMMITS: one transaction per chunk of `tamano_lote` products, so rows are
+    recompute, then every stored markup of the priced products (`_recalcular_markups_guardados`); None when nothing
+    changed. COMMITS: one transaction per chunk of `tamano_lote` products, so rows are
     locked a chunk at a time (a user edit waits a moment, never the whole pass); the signature is saved only after the
     last chunk, so a failed pass keeps the chunks done and the next pass retries (unchanged prices are not rewritten).
     If an input changes again mid-pass, the stored signature is the one read at the start and the next pass redoes it."""
@@ -414,17 +415,60 @@ def recalcular_si_cambio_global(db: Session, tamano_lote: int = TAMANO_LOTE) -> 
     ]
     total = Resumen(lote_id=str(uuid.uuid4()))
     for inicio in range(0, len(ids), tamano_lote):
-        if db.get_bind().dialect.name == "postgresql":
-            # A row held by a long request fails this chunk (retried next pass) instead of stalling the worker.
-            db.execute(text("SET LOCAL lock_timeout = '30s'"))
+        _limitar_espera(db)
         parte = recalcular_precios_web(db, ids[inicio : inicio + tamano_lote], MOTIVO_TC, lote_id=total.lote_id)
         db.commit()
         total.cambiados.extend(parte.cambiados)
         total.sin_cambio += parte.sin_cambio
         total.omitidos.extend(parte.omitidos)
+    _recalcular_markups_guardados(db, tamano_lote)
     guardar_firma(db, firma)
     db.commit()
     return total
+
+
+def _limitar_espera(db: Session) -> None:
+    """A row held by a long request fails this chunk (retried next pass) instead of stalling the worker."""
+    if db.get_bind().dialect.name == "postgresql":
+        db.execute(text("SET LOCAL lock_timeout = '30s'"))
+
+
+def _recalcular_markups_guardados(db: Session, tamano_lote: int) -> None:
+    """The dollar pass's second half (owner: "si se recalculaba el dólar se tienen que recalcular las métricas"):
+    every stored markup follows today's dollar, as the Productos screen computes them live.
+
+    It takes every priced product, not only those whose ERP currency reads "USD": the cost is the one `lote`
+    resolves (costo SI currency, combo components, a currency spelled "usd "), so any of them can move with the
+    dollar; the recompute is idempotent, so the others keep their figures. Same chunks, lock order, lock timeout and
+    commit per chunk as the web prices; one `ContextoPricing` for the whole pass. Writes no price
+    (`recalcular_markups_guardados`) and never clears a markup it cannot compute (unknown cost or no commission
+    keeps the stored figure)."""
+    from app.services.recalcular_markups_service import MARKUPS_GUARDADOS, recalcular_markups_guardados
+
+    precios = dict.fromkeys(precio for precio, _ in MARKUPS_GUARDADOS)
+    ids = [
+        item_id
+        for (item_id,) in db.query(ProductoPricing.item_id)
+        .join(ProductoERP, ProductoERP.item_id == ProductoPricing.item_id)
+        .filter(or_(*[getattr(ProductoPricing, precio).isnot(None) for precio in precios]))
+        .order_by(ProductoPricing.item_id)
+        .all()
+    ]
+    if not ids:
+        return
+    contexto = ContextoPricing(db)
+    omitidos = 0
+    for inicio in range(0, len(ids), tamano_lote):
+        _limitar_espera(db)
+        parte = ids[inicio : inicio + tamano_lote]
+        bloquear_filas(db, parte)
+        omitidos += len({item_id for item_id, _, _ in recalcular_markups_guardados(db, parte, contexto=contexto)})
+        db.commit()
+    logger.info(
+        "web transferencia: dollar pass recomputed the stored markups of %s products (%s with skipped markups)",
+        len(ids),
+        omitidos,
+    )
 
 
 def notificar(db: Session) -> None:
