@@ -208,6 +208,17 @@ def _fallback_rows(db: Session, product_ids: Sequence[int]) -> list[Any]:
     )
 
 
+def started_promotions_where() -> tuple[Any, ...]:
+    """The seller-promotions rows whose active promo counts: ML's answer stored and live, with a started entry. The
+    markup's price (`_promo_revenues`) and the detail's shown price (`detail._item_select`) read the same rows."""
+    promotions = MlItemSellerPromotions
+    return (
+        promotions.gone_at.is_(None),
+        promotions.http_status.between(200, 299),
+        promotions.started_count > 0,
+    )
+
+
 def _promo_revenues(db: Session, ids: Sequence[str]) -> dict[str, float]:
     """The active promo's revenue (`ingreso_promo_activa`) of the given publications that have one, from the store's
     own seller promotions (ML's answer, `ml_item_seller_promotions`); a gone or failed fetch has none. One statement.
@@ -220,10 +231,7 @@ def _promo_revenues(db: Session, ids: Sequence[str]) -> dict[str, float]:
     rows = _rows(
         db,
         select(promotions.item_id, promotions.raw).where(
-            promotions.item_id.in_(ids_param(ids)),
-            promotions.gone_at.is_(None),
-            promotions.http_status.between(200, 299),
-            promotions.started_count > 0,
+            promotions.item_id.in_(ids_param(ids)), *started_promotions_where()
         ),
     )
     revenues = {item_id: ingreso_promo_activa(raw) for item_id, raw in rows}

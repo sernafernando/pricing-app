@@ -579,6 +579,22 @@ def _price(row: Any) -> dict[str, Any]:
     }
 
 
+def with_active_promo(price: dict[str, Any], activa: Any) -> dict[str, Any]:
+    """`price` (`_price`'s block) with the started promo ML applies, when there is one: its offer price, what the buyer
+    pays, from the same promo the markup prices (`markup._pick_price`, promo first), so the two never disagree when
+    ML's stored sale price is older than the promo's last change. Without one, `price` unchanged."""
+    if activa is None:
+        return price
+    return {
+        **price,
+        "amount": activa.precio,
+        "source": "promo_activa",
+        "regular_amount": activa.original_price,
+        "promotion_type": activa.promotion_type,
+        "campaign": activa.promotion_id,
+    }
+
+
 def _seller_sku(row: Any) -> Optional[str]:
     """The publication's SKU: the automatic link's own key (`links.sku_key`), so the row shows what the rule reads."""
     return sku_key(row.sku_attribute, row.sku_custom_field)[0]
