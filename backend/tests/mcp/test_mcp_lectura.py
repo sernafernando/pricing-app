@@ -513,6 +513,10 @@ TN_GATES = {
         ("admin.gestionar_tn_publicacion",),
         ("admin.ver_items_sin_mla", "admin.ver_tn_reconciliacion"),
     ),
+    "tienda_nube_reconcile_precio_tn": (
+        ("admin.gestionar_tn_publicacion",),
+        ("admin.ver_items_sin_mla", "admin.ver_tn_reconciliacion"),
+    ),
     "tn_measurement_profiles": (("admin.gestionar_tn_perfiles",), ()),
 }
 

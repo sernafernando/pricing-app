@@ -763,3 +763,149 @@ class TestAddProductImageAlwaysReportsCreatedImageId:
             outcome = asyncio.run(client.add_product_image(123, src="https://example.com/a.jpg"))
         assert outcome["created_image_id"] is None
         assert outcome["ambiguous"] is True
+
+
+class TestGetVariant:
+    """`get_variant` (tn-vinculaciones T3): TN's live price, promo and stock of one variant. Same read contract as
+    `get_product_by_sku`: 404 -> None, anything that cannot confirm -> `TnProductLookupError`, 429 -> `TnRateLimited`.
+    A `null` stock (TN's "infinite") stays `None`, never 0."""
+
+    URL = "https://api.tiendanube.com/v1/123/products/7/variants/70"
+
+    def _run(self, response=None, *, side_effect=None, pacer=None):
+        client = TiendaNubeProductClient(store_id="123", access_token="tok")
+        mock_client = AsyncMock()
+        if side_effect is not None:
+            mock_client.get.side_effect = side_effect
+        else:
+            mock_client.get.return_value = response
+        with patch("httpx.AsyncClient") as MockAsyncClient:
+            MockAsyncClient.return_value.__aenter__.return_value = mock_client
+            result = asyncio.run(client.get_variant(7, 70, pacer=pacer))
+        return result, mock_client
+
+    def test_200_returns_the_variant_with_a_null_stock_kept_apart_from_zero(self):
+        body = {"id": 70, "price": "1200.00", "promotional_price": None, "stock": None}
+        pacer = MagicMock()
+        response = _fake_response(200, body)
+
+        result, mock_client = self._run(response, pacer=pacer)
+
+        assert result == body and result["stock"] is None
+        assert mock_client.get.call_args.args[0] == self.URL
+        assert mock_client.get.call_args.kwargs["headers"]["Authentication"] == "bearer tok"
+        pacer.wait.assert_called_once_with()
+        pacer.observe.assert_called_once_with(response)
+
+    def test_404_returns_none(self):
+        result, _ = self._run(_fake_response(404))
+        assert result is None
+
+    @pytest.mark.parametrize("status", [500, 503, 401])
+    def test_5xx_or_an_unexpected_status_raises_lookup_error(self, status):
+        with pytest.raises(TnProductLookupError):
+            self._run(_fake_response(status))
+
+    def test_a_transport_error_raises_lookup_error(self):
+        with pytest.raises(TnProductLookupError):
+            self._run(side_effect=httpx.ConnectError("boom"))
+
+    def test_a_non_object_body_raises_lookup_error(self):
+        with pytest.raises(TnProductLookupError):
+            self._run(_fake_response(200, [1, 2]))
+
+    def test_429_raises_rate_limited_with_retry_after(self):
+        response = _fake_response(429)
+        response.headers = {"Retry-After": "4"}
+        with pytest.raises(TnRateLimited) as exc_info:
+            self._run(response)
+        assert exc_info.value.retry_after == 4.0
+
+    def test_without_credentials_raises_lookup_error_and_sends_nothing(self):
+        client = TiendaNubeProductClient(store_id=None, access_token=None)
+        with patch("httpx.AsyncClient") as MockAsyncClient:
+            with pytest.raises(TnProductLookupError):
+                asyncio.run(client.get_variant(7, 70))
+        MockAsyncClient.assert_not_called()
+
+
+class TestPatchStockPrice:
+    """`patch_stock_price` (tn-vinculaciones T3): `PATCH /products/stock-price`, at most 50 variants per call, with the
+    write contract `{ok, status_code, ambiguous, body}`; 429 raises `TnRateLimited`."""
+
+    ITEMS = [
+        {"id": 7, "variants": [{"id": 70, "price": "1100.00", "inventory_levels": [{"stock": 3}]}]},
+        {"id": 8, "variants": [{"id": 80, "price": "99.90"}]},
+    ]
+
+    def _run(self, items, response=None, *, side_effect=None, pacer=None):
+        client = TiendaNubeProductClient(store_id="123", access_token="tok")
+        mock_client = AsyncMock()
+        if side_effect is not None:
+            mock_client.patch.side_effect = side_effect
+        else:
+            mock_client.patch.return_value = response
+        with patch("httpx.AsyncClient") as MockAsyncClient:
+            MockAsyncClient.return_value.__aenter__.return_value = mock_client
+            outcome = asyncio.run(client.patch_stock_price(items, pacer=pacer))
+        return outcome, mock_client
+
+    def test_2xx_is_ok_and_sends_the_items_as_given(self):
+        pacer = MagicMock()
+        response = _fake_response(200, [{"id": 7}])
+
+        outcome, mock_client = self._run(self.ITEMS, response, pacer=pacer)
+
+        assert outcome == {"ok": True, "status_code": 200, "ambiguous": False, "body": [{"id": 7}]}
+        assert mock_client.patch.call_args.args[0] == "https://api.tiendanube.com/v1/123/products/stock-price"
+        assert mock_client.patch.call_args.kwargs["json"] == self.ITEMS
+        pacer.wait.assert_called_once_with()
+        pacer.observe.assert_called_once_with(response)
+
+    def test_4xx_is_a_definitive_rejection(self):
+        outcome, _ = self._run(self.ITEMS, _fake_response(422, {"error": "bad"}))
+        assert (outcome["ok"], outcome["ambiguous"], outcome["status_code"]) == (False, False, 422)
+
+    def test_5xx_is_ambiguous(self):
+        outcome, _ = self._run(self.ITEMS, _fake_response(502))
+        assert (outcome["ok"], outcome["ambiguous"], outcome["status_code"]) == (False, True, 502)
+
+    def test_a_transport_error_is_ambiguous_never_raises(self):
+        outcome, _ = self._run(self.ITEMS, side_effect=httpx.ReadTimeout("slow"))
+        assert outcome == {"ok": False, "status_code": None, "ambiguous": True, "body": None}
+
+    def test_429_raises_rate_limited(self):
+        response = _fake_response(429)
+        response.headers = {"Retry-After": "2"}
+        with pytest.raises(TnRateLimited) as exc_info:
+            self._run(self.ITEMS, response)
+        assert exc_info.value.retry_after == 2.0
+
+    def test_exactly_50_variants_go_in_one_call(self):
+        items = [{"id": 1, "variants": [{"id": v, "price": "1.00"} for v in range(50)]}]
+        outcome, mock_client = self._run(items, _fake_response(200, []))
+        assert outcome["ok"] is True and mock_client.patch.call_count == 1
+
+    @pytest.mark.parametrize(
+        "items",
+        [
+            [],
+            [
+                {"id": 1, "variants": [{"id": v, "price": "1.00"} for v in range(30)]},
+                {"id": 2, "variants": [{"id": v, "price": "1.00"} for v in range(21)]},
+            ],
+        ],
+    )
+    def test_more_than_50_variants_or_none_fail_before_the_network(self, items):
+        client = TiendaNubeProductClient(store_id="123", access_token="tok")
+        with patch("httpx.AsyncClient") as MockAsyncClient:
+            with pytest.raises(ValueError):
+                asyncio.run(client.patch_stock_price(items))
+        MockAsyncClient.assert_not_called()
+
+    def test_without_credentials_is_ambiguous_and_sends_nothing(self):
+        client = TiendaNubeProductClient(store_id=None, access_token=None)
+        with patch("httpx.AsyncClient") as MockAsyncClient:
+            outcome = asyncio.run(client.patch_stock_price(self.ITEMS))
+        assert outcome == {"ok": False, "status_code": None, "ambiguous": True, "body": None}
+        MockAsyncClient.assert_not_called()

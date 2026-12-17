@@ -13,7 +13,8 @@ from datetime import UTC, datetime, timedelta
 import json
 
 from app.core.database import get_db, get_async_db
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, require_permiso
+from app.api.endpoints.pedidos_export_simple import PERMISO_PEDIDOS_PENDIENTES
 from app.models.usuario import Usuario
 from app.models.sale_order_header import SaleOrderHeader, presente_en_gbp
 from app.models.sale_order_detail import SaleOrderDetail
@@ -39,7 +40,11 @@ SSOT_STATUS_CLOSED = 40  # Estado "cerrado" en tb_sale_order_times
 EXCLUDED_ITEM_IDS = [2953, 2954]  # Items internos excluidos de conteo
 
 
-@router.get("/pedidos-local", response_model=List[PedidoDetallado])
+@router.get(
+    "/pedidos-local",
+    response_model=List[PedidoDetallado],
+    dependencies=[Depends(require_permiso(PERMISO_PEDIDOS_PENDIENTES))],
+)
 async def obtener_pedidos_local(
     db: Session = Depends(get_async_db),
     current_user: Usuario = Depends(get_current_user),
@@ -465,7 +470,7 @@ async def obtener_pedidos_local(
     return pedidos
 
 
-@router.get("/pedidos-local/usuarios-disponibles")
+@router.get("/pedidos-local/usuarios-disponibles", dependencies=[Depends(require_permiso(PERMISO_PEDIDOS_PENDIENTES))])
 def obtener_usuarios_disponibles_local(
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_current_user),
@@ -503,7 +508,9 @@ def obtener_usuarios_disponibles_local(
     return [{"user_id": u.user_id, "user_name": u.user_name or f"User {u.user_id}"} for u in usuarios]
 
 
-@router.get("/pedidos-local/provincias-disponibles")
+@router.get(
+    "/pedidos-local/provincias-disponibles", dependencies=[Depends(require_permiso(PERMISO_PEDIDOS_PENDIENTES))]
+)
 def obtener_provincias_disponibles_local(
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_current_user),
@@ -561,7 +568,7 @@ class EnvioFlexInfo(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
-@router.post("/pedidos-local/envios-flex")
+@router.post("/pedidos-local/envios-flex", dependencies=[Depends(require_permiso(PERMISO_PEDIDOS_PENDIENTES))])
 def obtener_envios_flex_por_pedidos(
     soh_ids: List[int] = Body(..., embed=True),
     db: Session = Depends(get_db),
@@ -629,7 +636,7 @@ def obtener_envios_flex_por_pedidos(
     return envios_map
 
 
-@router.get("/pedidos-local/estadisticas")
+@router.get("/pedidos-local/estadisticas", dependencies=[Depends(require_permiso(PERMISO_PEDIDOS_PENDIENTES))])
 def obtener_estadisticas_local(
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_current_user),
@@ -730,7 +737,7 @@ def obtener_estadisticas_local(
     }
 
 
-@router.post("/pedidos-local/sincronizar")
+@router.post("/pedidos-local/sincronizar", dependencies=[Depends(require_permiso(PERMISO_PEDIDOS_PENDIENTES))])
 async def sincronizar_pedidos_local(
     db: Session = Depends(get_async_db), current_user: Usuario = Depends(get_current_user)
 ):

@@ -24,6 +24,7 @@ from app.models.comision_versionada import ComisionBase, ComisionVersion
 from app.models.markup_tienda import TiendaConfig
 from app.models.producto import ProductoERP, ProductoPricing
 from app.models.tipo_cambio import TipoCambio
+from app.models.tn_vinculaciones import TnPushPendiente, TnVinculoVariante
 from app.models.web_transferencia import WebTransferenciaCambio
 from app.services import recalcular_markups_service as rms
 from app.services import tipo_cambio_service
@@ -252,6 +253,24 @@ def test_dollar_change_recomputes_every_following_product_once(mundo) -> None:
     assert float(_fila(mundo, C).precio_web_transferencia) != antes[C]
     assert _cambios(mundo, S)[-1].motivo == wt.MOTIVO_TC
     assert wt.recalcular_si_cambio_global(mundo) is None
+
+
+def test_a_dollar_change_enqueues_the_linked_items_whose_web_price_moved_for_the_tn_push(mundo) -> None:
+    """The daily dollar recompute does not go through the shared price hook: the web price writer itself enqueues
+    the items it changed (tn-vinculaciones outbox), so their TN price does not wait for the nightly review."""
+    _pricing(mundo, C, precio_lista_ml=CLASICA)
+    _pricing(mundo, S)
+    mundo.add(TnVinculoVariante(tn_variant_id=9001, tn_product_id=1, item_id=S, origen="gbp", estado="ok"))
+    wt.recalcular_si_cambio_global(mundo)
+    mundo.query(TnPushPendiente).delete()
+    mundo.flush()
+
+    mundo.query(TipoCambio).filter_by(moneda="USD").update({"venta": 1100.0})
+    mundo.flush()
+    wt.recalcular_si_cambio_global(mundo)
+
+    mundo.expire_all()
+    assert {f.item_id: f.motivo for f in mundo.query(TnPushPendiente).all()} == {S: "precio"}
 
 
 def test_saving_the_rounding_recomputes_on_the_next_pass(mundo) -> None:
