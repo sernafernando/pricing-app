@@ -31,6 +31,7 @@ export const SCREENS = [
   // ── Productos ─────────────────────────────────────────────
   { path: '/productos', label: 'Productos', section: 'Productos', permisos: ['productos.ver'], scope: 'permiso' },
   { path: '/tienda', label: 'Tienda', section: 'Productos', permisos: ['productos.ver_tienda'], scope: 'permiso' },
+  { path: '/tienda-nube/vinculaciones', label: 'Vinculaciones TN', section: 'Productos', permisos: ['tn.vinculaciones.ver'], scope: 'permiso' },
   { path: '/precios-listas', label: 'Precios por Lista', section: 'Productos', permisos: ['productos.ver'], scope: 'permiso' },
   { path: '/mla-banlist', label: 'Banlist MLAs', section: 'Productos', permisos: ['admin.gestionar_mla_banlist'], scope: 'permiso' },
   { path: '/items-sin-mla', label: 'Items sin MLA', section: 'Productos', permisos: ['admin.ver_items_sin_mla'], scope: 'permiso' },
@@ -293,6 +294,8 @@ export const PERMISOS_ADICIONALES = {
       'admin.gestionar_tn_reconcile_banlist',
       'admin.gestionar_tn_reconcile_excepciones',
     ],
+    // Vinculaciones TN: the pilot and "Empujar ahora" (tn.vinculaciones.corregir follows its prefix to this screen).
+    '/tienda-nube/vinculaciones': ['admin.gestionar_tn_publicacion'],
     '/pedidos-preparacion': ['produccion.ver_preparacion', 'seguimiento_envios.flag', 'documentos.imprimir'],
     '/seguimiento-envios': ['seguimiento_envios.flag'],
     '/rma': ['rma.gestionar', 'documentos.imprimir'],
