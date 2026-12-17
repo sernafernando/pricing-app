@@ -88,4 +88,10 @@ describe('FirmaForm', () => {
       expect(api.put).toHaveBeenCalledWith('/mail/firmas/mia', expect.objectContaining({ logo_url: null })),
     );
   });
+  it('a failed "Rellenar con los datos" says so, not that the signature was not saved', async () => {
+    api.post.mockRejectedValue(new Error('network'));
+    render(<FirmaForm url="/mail/firmas/mia" datos={{ nombre: 'Ana', email: 'ana@example.com' }} onGuardada={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('button', { name: /Rellenar con los datos/ }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('No se pudo armar la firma con los datos');
+  });
 });

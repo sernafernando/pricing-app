@@ -41,13 +41,13 @@ export default function FirmaForm({ url, datos, onGuardada }) {
     };
   }, [url]);
 
-  const correr = async (accion) => {
+  const correr = async (accion, siFalla) => {
     setOcupado(true);
     setMensaje(null);
     try {
       await accion();
     } catch (err) {
-      setMensaje({ tipo: 'error', texto: errorApi(err, 'No se pudo guardar la firma') });
+      setMensaje({ tipo: 'error', texto: errorApi(err, siFalla) });
     } finally {
       setOcupado(false);
     }
@@ -63,7 +63,7 @@ export default function FirmaForm({ url, datos, onGuardada }) {
       });
       setFirma({ logo_url: data.logo_url, contenido: data.contenido });
       setVersion((v) => v + 1);
-    });
+    }, 'No se pudo armar la firma con los datos');
 
   const guardar = () => {
     const logo = (firma.logo_url || '').trim();
@@ -80,7 +80,7 @@ export default function FirmaForm({ url, datos, onGuardada }) {
       });
       setMensaje({ tipo: 'ok', texto: 'Firma guardada' });
       onGuardada?.();
-    });
+    }, 'No se pudo guardar la firma');
   };
 
   if (!firma) {
