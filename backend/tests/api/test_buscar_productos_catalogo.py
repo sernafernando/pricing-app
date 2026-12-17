@@ -7,10 +7,18 @@ admin_user is full-view, so the PM-scope filter is a no-op here; the PM-scoping
 itself is covered as a unit test in tests/services/test_pm_scope.py.
 """
 
+import pytest
+
 from app.models.producto import ProductoERP
 
 
-def test_finds_active_product_without_any_sales(client, db, admin_auth_headers):
+@pytest.fixture()
+def con_permiso(rol_admin, grant_permiso):
+    """The catalog search asks for a screen that calls it (#2742 sweep): Sell in."""
+    grant_permiso(rol_admin, "sell_in.ver")
+
+
+def test_finds_active_product_without_any_sales(client, db, admin_auth_headers, con_permiso):
     db.add(
         ProductoERP(
             item_id=970001,
@@ -29,7 +37,7 @@ def test_finds_active_product_without_any_sales(client, db, admin_auth_headers):
     assert 970001 in [p["item_id"] for p in resp.json()]
 
 
-def test_excludes_inactive_products(client, db, admin_auth_headers):
+def test_excludes_inactive_products(client, db, admin_auth_headers, con_permiso):
     db.add(
         ProductoERP(
             item_id=970002,
@@ -48,7 +56,7 @@ def test_excludes_inactive_products(client, db, admin_auth_headers):
     assert 970002 not in [p["item_id"] for p in resp.json()]
 
 
-def test_matches_by_descripcion_too(client, db, admin_auth_headers):
+def test_matches_by_descripcion_too(client, db, admin_auth_headers, con_permiso):
     db.add(
         ProductoERP(
             item_id=970003,
