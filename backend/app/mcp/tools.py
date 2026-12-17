@@ -113,11 +113,35 @@ EXCLUDED_ROUTES: dict[str, str] = {
         "runs a live GBP SOAP export (report 78, up to 60s) on every call (inventario §3.1 rule 3)"
     ),
     "/api/pxq/{item_id}/live": "live call to the ml-webhook proxy on every request (inventario §3.1 rule 3)",
+    "/api/tn-vinculaciones/{tn_variant_id}/tn-en-vivo": (
+        "live Tienda Nube call that spends the store's API budget; not for assistants"
+    ),
     "/api/extension/ml-sidepanel/descargar": "zip file of the Chrome extension, not data",
     "/api/productos/tienda/find": "row positions for the screen's in-table find (UI navigation); same rows as the Tienda list",
     "/api/extension/ml-sidepanel/version": "extension update check (manifest version), not data",
     "/api/asignaciones/mis-asignaciones": "no screen reads it (screen parity: the MCP reads what the app shows)",
     "/api/gestion-full/envios/{inbound_id}/export/ops": "file export",
+    # Slice D (RMA, claims, seriales, ml-ads, ml-bot). These GETs call MercadoLibre through the ml-webhook proxy and
+    # write the answer back (rma_claims_ml, RmaClaimMLMessage) inside the GET: live calls stay out (inventario §3.1
+    # rule 3), like /api/pxq/{item_id}/live.
+    "/api/claims-dashboard/{claim_id}": (
+        "live call to the ml-webhook proxy that also writes rma_claims_ml when the claim is not cached (§3.1 rule 3)"
+    ),
+    "/api/seriales/traza/{serial}": (
+        "live call to the ml-webhook proxy for the claims, which also writes rma_claims_ml (§3.1 rule 3)"
+    ),
+    "/api/seriales/traza/ml/{ml_id}": (
+        "live call to the ml-webhook proxy and the GBP parser, which also writes rma_claims_ml (§3.1 rule 3)"
+    ),
+    "/api/seriales/claims/{claim_id}/messages": (
+        "live call to the ml-webhook proxy when the cache is empty, which also writes the messages (§3.1 rule 3)"
+    ),
+    "/api/seriales/orders/{order_id}/messages": "live call to MercadoLibre through the ml-webhook proxy (§3.1 rule 3)",
+    "/api/seriales/ml-attachment": "image file proxied live from MercadoLibre (signed link), not data",
+    "/api/seriales/ml-claim-attachment": "claim attachment file proxied live from MercadoLibre (signed link), not data",
+    "/api/ml-bot/config": (
+        "the bot's free key/value settings store (prompt, rosters): nothing keeps credentials or staff data out of it"
+    ),
     "/api/gestion-full/package/export/ml": "file export",
     "/api/gestion-full/package/export/ops": "file export",
     "/api/pedidos-export/estadisticas-sincronizacion": "no screen reads it (screen parity: the MCP reads what the app shows)",
@@ -158,6 +182,9 @@ EXCLUDED_ROUTES: dict[str, str] = {
         "row positions for the screen's in-table find (UI navigation); same rows as pubml_products"
     ),
     "/api/ml-publications/view/stock-audit/export": "xlsx file; same rows as pubml_stock_audit",
+    "/api/ml-publications/view/stock-audit/facets": (
+        "SPA filter helper: the Marca / Subcategoría option lists of the audit's product filter"
+    ),
     "/api/ml-metricas/board/export": "xlsx file; same rows as metricas_board",
     "/api/ml-metricas/board/find": "row positions for the screen's in-table find (UI navigation); same rows as metricas_board",
     "/api/ml-metricas/board/clientes/llamadas/{anura_id}/grabacion": (
@@ -311,7 +338,7 @@ CATALOG: tuple[ToolSpec, ...] = (
         "pubml_stock_audit",
         "/api/ml-publications/view/stock-audit",
         "Auditoría de stock",
-        "Métricas ML, paneles Valor stock y Auditoría de stock: stock ERP and Full valued in USD and ARS, rows and "
+        "Reportes › Auditoría de stock (Valor stock and the audit table): stock ERP and Full valued in USD and ARS, rows and "
         "KPIs; rows per brand, category or product (`nivel`, drill with `grupo_marca` / `grupo_categoria`), sales, "
         "coverage and rotation split into ERP and Full. `canal` (ml, fuera, todo) changes only the sales columns; "
         "`ocultar_sin_stock` drops the rows whose ERP + Full stock is 0.",
@@ -938,8 +965,9 @@ async def run_tool(tool: BuiltTool, arguments: dict[str, Any], username: str, ca
 
 
 def slice_rows(value: Any, rows: str, offset: int, limit: int) -> Any:
-    """One page of an answer the endpoint does not page, with total and has_more. Nested rows ("group.rows") are
-    counted across groups in order; a group with no row in the page is left out."""
+    """One page of an answer the endpoint does not page, with total and has_more. Rows are the top-level list (""),
+    the list under one key ("rows", the rest of the answer kept) or nested in groups ("group.rows", counted across
+    groups in order; a group with no row in the page is left out)."""
     if not rows:
         filas = value if isinstance(value, list) else []
         return {
@@ -948,6 +976,12 @@ def slice_rows(value: Any, rows: str, offset: int, limit: int) -> Any:
             "offset": offset,
             "has_more": offset + limit < len(filas),
         }
+    if "." not in rows:
+        if not isinstance(value, dict) or not isinstance(value.get(rows), list):
+            return value
+        filas = value[rows]
+        pagina = filas[offset : offset + limit]
+        return {**value, rows: pagina, "total": len(filas), "offset": offset, "has_more": offset + limit < len(filas)}
     grupos_key, filas_key = rows.split(".")
     if not isinstance(value, dict) or not isinstance(value.get(grupos_key), list):
         return value

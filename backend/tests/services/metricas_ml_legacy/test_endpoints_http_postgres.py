@@ -112,10 +112,11 @@ def test_a_seller_with_every_brand_gets_403(engine: Engine, path, params, con_se
 
 
 def test_buscar_productos_erp_without_a_cost_permission_hides_the_cost(engine: Engine) -> None:
-    """The search stays open (Publicaciones ML and Operaciones por fuera only look products up); its cost does not."""
+    """A screen that only looks products up (Publicaciones ML's Vincular producto) finds them; their cost stays hidden.
+    The search itself asks for one of its screens (`PERMISOS_BUSCAR_PRODUCTOS_ERP`, #2742 sweep)."""
     w.producto(engine, A, costo="30")
 
-    resp = _client(engine, {"productos.ver"}).get("/api/buscar-productos-erp", params={"q": f"C{A}"})
+    resp = _client(engine, {"ml_publicaciones.vincular"}).get("/api/buscar-productos-erp", params={"q": f"C{A}"})
 
     assert resp.status_code == 200, resp.text
     assert [(p["item_id"], p["costo_unitario"], p["moneda_costo"]) for p in resp.json()] == [(A, None, None)]
@@ -127,7 +128,10 @@ def test_buscar_productos_erp_keeps_the_cost_for_the_screens_that_read_it(engine
     manual remito of Envíos Flex (its unit price) read it."""
     w.producto(engine, A, costo="30")
 
-    resp = _client(engine, {codigo}).get("/api/buscar-productos-erp", params={"q": f"C{A}"})
+    # Plus a screen that calls the search (#2742 sweep); `ventas_fuera.ver_dashboard` shows no cost by itself.
+    resp = _client(engine, {codigo, "ventas_fuera.ver_dashboard"}).get(
+        "/api/buscar-productos-erp", params={"q": f"C{A}"}
+    )
 
     assert [(p["costo_unitario"], p["moneda_costo"]) for p in resp.json()] == [(30.0, "USD")]
 

@@ -1,0 +1,52 @@
+# Vinculaciones TN
+
+Área: Productos
+Ruta: Productos → Vinculaciones TN (`/tienda-nube/vinculaciones`)
+Permiso: Pedile a un administrador acceso a las vinculaciones de Tienda Nube (tn.vinculaciones.ver). Corregir vínculos y releer GBP pide además tn.vinculaciones.corregir; el piloto y **Empujar ahora** piden el permiso de publicación en Tienda Nube (admin.gestionar_tn_publicacion).
+
+## Para qué sirve
+
+Muestra qué ítem corresponde a cada variante de Tienda Nube y lo compara con el vínculo que tiene GBP, con el EAN y con nuestro vínculo por SKU. Cada fila es una variante: producto y variante de Tienda Nube, SKU, si está publicada, el precio y la promo de Tienda Nube, el ítem elegido (con su origen: **GBP**, **SKU**, **EAN** o **Manual**), el ítem de GBP, el de nuestro SKU y los candidatos por EAN. Pricing lee los vínculos de GBP cada hora; GBP no se modifica desde acá: Pricing guarda sus propios vínculos.
+
+## Cómo se usa
+
+Arriba se ve cuándo se leyó GBP por última vez y cuántas variantes hay en el piloto. **Releer GBP** (con permiso para corregir) vuelve a leer GBP en el momento y muestra cuántas variantes quedaron en cada solapa. Una corrección hecha a mano nunca se pisa al releer.
+
+Hay cuatro solapas, cada una con su cantidad. Todas tienen el buscador (producto, SKU, código del ítem o id de variante), la paginación y, en cada fila, **Historial**: los cambios de esa variante con quién los hizo y el motivo.
+
+Toda corrección pide un **Motivo** (salvo **Confirmar GBP**, donde es opcional) y queda auditada. Al vincular o cambiar el ítem, los valores de hoy de Tienda Nube quedan como punto de partida: no se envía nada en ese momento. Lo que tiene Tienda Nube sigue siendo lo que vale; después solo se envía lo que cambia de nuestro lado.
+
+### Dudas
+
+Variantes donde el vínculo de GBP no cierra con el EAN o el SKU, o es ambiguo; la columna **Estado** dice por qué (por ejemplo «El EAN coincide con más de un ítem»). Con permiso para corregir:
+
+- **Confirmar GBP**: deja el ítem de GBP y la variante pasa a **Vinculados OK**.
+- **Cambiar a…**: elegís otro ítem entre los sugeridos por EAN y SKU o buscándolo por código o descripción.
+- **No vincular**: la variante queda sin ítem y Pricing no le envía nada.
+
+Si GBP vincula otro ítem que el que corregiste a mano, la fila vuelve a Dudas con el aviso «Corregí también el vínculo en GBP: mientras el módulo de Tienda Nube de GBP esté prendido, sigue usando el suyo.». Mientras ese módulo siga prendido, hay que corregir el vínculo también en GBP.
+
+### Fallan en GBP
+
+Variantes que GBP tiene vinculadas pero con precio, promo y stock en 0: GBP no les actualiza nada. Son el piloto. Además de los datos de siempre se ven **Piloto** (sí o no), **Últimos de GBP** y **Ver en Tienda Nube**, que lee en el momento el precio, la promo y el stock de Tienda Nube (si Tienda Nube no responde, lo dice ahí mismo).
+
+Con el permiso de publicación en Tienda Nube:
+
+- **Incluir en piloto** / **Sacar del piloto**, por fila o tildando varias filas (hasta 200) y usando los botones de arriba. Al incluir, los valores de hoy de Tienda Nube quedan como punto de partida. Si alguna variante no se pudo cambiar, aparece la lista con el motivo de cada una.
+- **Empujar ahora** (solo en variantes del piloto): envía en el momento nuestro precio y stock a Tienda Nube, después de confirmarlo con un motivo. Si el envío a Tienda Nube está apagado, dice «El envío a Tienda Nube está apagado.» y no se envía nada.
+- **Empujar varias a la vez**: tildá las filas y tocá **Empujar ahora (N)**, o usá **Empujar todos los del piloto** (hasta 200 por vez). Se pide un solo motivo y una sola confirmación para todo el lote. Al terminar aparece un resumen, por ejemplo «3 enviadas, 1 falló», con el motivo de cada una que falló. Las tildadas que no están en el piloto se saltean y se listan. Si en ese momento está corriendo el envío automático, dice «Hay un envío automático en curso, probá en un minuto.» y no manda nada.
+- Si el envío automático de un producto falla 10 veces seguidas, deja de reintentarse y la columna **Piloto** muestra «Envío con error tras 10 intentos». Al pasar el mouse por encima se ve el último error. Ni los cambios de precio o stock ni la revisión de las 03:00 lo vuelven a intentar solos: después de corregir la causa, usá **Empujar ahora** en esa variante y el producto vuelve a la cola.
+
+Pricing solo empuja precio y stock de las variantes en el piloto, y solo cuando cambian de nuestro lado. Mientras el envío está apagado (como viene de entrada), solo registra lo que empujaría.
+
+### Sin vincular
+
+Variantes activas de Tienda Nube que GBP no tiene vinculadas, agrupadas por producto. Con permiso para corregir:
+
+- **Vincular a…**: elegís el ítem de esa variante.
+- **Vincular todas al mismo ítem** (en la fila del producto): vincula todas las variantes activas del producto al mismo ítem, por ejemplo las configuraciones de una notebook.
+- **No vincular**.
+
+### Vinculados OK
+
+Las variantes cuyo vínculo cierra, con su origen. Es de solo lectura, salvo **Marcar duda** (con permiso para corregir), que manda la variante a **Dudas** hasta que alguien la corrija. Con **Mostrar** → **Marcadas No vincular** se ven las variantes que alguien marcó para no vincular.

@@ -47,6 +47,8 @@ const ROW = {
   precio_web_transferencia: '1000.00',
   participa_web_transferencia: true,
   precio_lista_ml: '900.00',
+  // The GBP item the publisher asks `GET /precio-tn` about.
+  item_id: 555,
   marca: 'MarcaX',
   barcode: '7791234567890',
   cost: '50.00',
@@ -86,6 +88,10 @@ function setupApiMocks({
   categoriasCapHit = false,
   porcentajeTarjetaTn = 25,
   measurementProfiles = [],
+  // Stands in for the backend's `GET /tienda-nube-reconcile/precio-tn`. The
+  // default answers base 1000 x (1 + porcentaje/100) rounded to $10, so 25
+  // keeps the money assertions below at 1250.00 and 10 at 1100.00.
+  precioTn = ({ porcentaje }) => Promise.resolve((Math.round((1000 * (1 + porcentaje / 100)) / 10) * 10).toFixed(2)),
 } = {}) {
   api.post.mockImplementation((url) => {
     if (url === '/tienda-nube-reconcile/categoria-sugerida') {
@@ -96,7 +102,11 @@ function setupApiMocks({
     }
     return Promise.resolve({ data: {} });
   });
-  api.get.mockImplementation((url) => {
+  api.get.mockImplementation((url, config) => {
+    if (url === '/tienda-nube-reconcile/precio-tn') {
+      const { item_id, porcentaje } = config.params;
+      return precioTn({ item_id, porcentaje }).then((precio) => ({ data: { item_id, porcentaje, precio_tn: precio } }));
+    }
     if (url === '/tienda-nube-reconcile/categorias') {
       // Defect A: the endpoint returns an envelope now, `{items, cap_hit}`,
       // not a bare array.
@@ -443,6 +453,50 @@ describe('Precio de publicación', () => {
     expect(await screen.findByText(/1\.250,00/)).toBeInTheDocument();
   });
 
+  it("shows and publishes the backend's TN price (rounded to $10), never a price of its own", async () => {
+    // 1000 x 1.123445 = 1123.445: the backend answers 1120.00, the old
+    // frontend formula gave 1123.45.
+    const user = userEvent.setup();
+    const precioTn = vi.fn(() => Promise.resolve('1120.00'));
+    setupApiMocks({ porcentajeTarjetaTn: 12.3445, precioTn });
+    await renderModal();
+
+    expect(await screen.findByText(/1\.120,00/)).toBeInTheDocument();
+    expect(screen.queryByText(/1\.123,45/)).not.toBeInTheDocument();
+    // The request params are pinned: the row's item and the configured percentage.
+    expect(api.get).toHaveBeenCalledWith('/tienda-nube-reconcile/precio-tn', {
+      params: { item_id: 555, porcentaje: 12.3445 },
+    });
+
+    await waitForModalAutofocus();
+    await user.click(screen.getByRole('button', { name: /^publicar$/i }));
+    await user.click(screen.getByRole('button', { name: /^confirmar$/i }));
+
+    await waitFor(() => {
+      expect(api.post).toHaveBeenCalledWith('/tienda-nube-reconcile/publicar', expect.any(Object));
+    });
+    const call = api.post.mock.calls.find(([url]) => url === '/tienda-nube-reconcile/publicar');
+    expect(call[1].product_data.price).toBe('1120.00');
+    expect(call[1].offset_percent).toBe(12.3445);
+  });
+
+  it('blocks publishing and says so when the TN price cannot be calculated', async () => {
+    setupApiMocks({ precioTn: () => Promise.reject(new Error('boom')) });
+    await renderModal();
+
+    expect(await screen.findByText('No se pudo calcular el precio de Tienda Nube')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^publicar$/i })).toBeDisabled();
+    expect(screen.queryByText(/El precio de publicación debe ser mayor a cero/)).not.toBeInTheDocument();
+  });
+
+  it('blocks publishing when a web-price row has no item to price', async () => {
+    await renderModal({ row: { ...ROW, item_id: null } });
+
+    expect(await screen.findByText('No se pudo calcular el precio de Tienda Nube')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^publicar$/i })).toBeDisabled();
+    expect(api.get).not.toHaveBeenCalledWith('/tienda-nube-reconcile/precio-tn', expect.anything());
+  });
+
   it('blocks publishing until the configured offset has loaded (never publishes a guessed default)', async () => {
     await renderModal();
 
@@ -482,6 +536,9 @@ describe('Precio de publicación', () => {
     await user.type(offsetInput, '10');
 
     await waitFor(() => expect(screen.getByText(/1\.100,00/)).toBeInTheDocument());
+    // The edited percentage is asked to the backend again; the last ask is the one shown.
+    const preciosPedidos = api.get.mock.calls.filter(([url]) => url === '/tienda-nube-reconcile/precio-tn');
+    expect(preciosPedidos.at(-1)[1]).toEqual({ params: { item_id: 555, porcentaje: 10 } });
 
     await user.click(screen.getByRole('button', { name: /^publicar$/i }));
     await user.click(screen.getByRole('button', { name: /^confirmar$/i }));

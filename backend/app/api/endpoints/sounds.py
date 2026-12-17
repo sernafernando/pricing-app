@@ -18,7 +18,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user
+from app.api.deps import get_current_admin, get_current_user
 from app.core.database import get_db
 from app.models.logistica import Logistica
 from app.models.usuario import Usuario
@@ -175,6 +175,7 @@ def _generate_mp3(
 
 @router.get(
     "/sounds",
+    dependencies=[Depends(get_current_admin)],
     response_model=list[SoundFile],
     summary="Listar archivos de sonido disponibles",
 )
@@ -204,6 +205,7 @@ def list_sounds(
 
 @router.post(
     "/sounds/generate",
+    dependencies=[Depends(get_current_admin)],
     response_model=GenerateResponse,
     summary="Generar un sonido TTS",
 )
@@ -237,6 +239,7 @@ def generate_sound(
 
 @router.post(
     "/sounds/generate-range",
+    dependencies=[Depends(get_current_admin)],
     response_model=GenerateResponse,
     summary="Generar rango de sonidos numéricos",
 )
@@ -283,6 +286,7 @@ def generate_range(
 
 @router.delete(
     "/sounds/{filename}",
+    dependencies=[Depends(get_current_admin)],
     response_model=dict,
     summary="Eliminar un archivo de sonido",
 )
@@ -337,6 +341,7 @@ class GenerateLogisticasResponse(BaseModel):
 
 @router.post(
     "/sounds/generate-logisticas",
+    dependencies=[Depends(get_current_admin)],
     response_model=GenerateLogisticasResponse,
     summary="Generar audios TTS para todas las logísticas activas",
 )

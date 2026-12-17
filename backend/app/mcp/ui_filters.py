@@ -169,7 +169,7 @@ UI_FILTERS: dict[str, ToolFilters] = {
         has_tienda=True,
     ),
     "pubml_stock_audit": ToolFilters(
-        "Métricas ML › paneles Valor stock y Auditoría de stock",
+        "Reportes › Auditoría de stock",
         PUBML_COMMON
         + PUBML_SORT
         + (

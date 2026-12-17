@@ -31,6 +31,9 @@ export default function VariantFieldsSection({
   promotionalPrice,
   onPromotionalPriceChange,
 }) {
+  // With a web base and a percentage set, the backend prices the item: no price yet means it is still loading, and a
+  // failure arrives as `offsetError` — neither is the operator's "must be greater than zero" mistake.
+  const priceFromBackend = hasWebPrice && offsetPercent !== null && offsetPercent !== '';
   return (
     <div className={shellStyles.card} data-testid="tn-publish-field-price">
       <h3 className={shellStyles.cardTitle}>Precio y stock</h3>
@@ -121,7 +124,7 @@ export default function VariantFieldsSection({
 
       {/* Mientras se carga el recargo el precio todavía no existe: mostrar
           "debe ser mayor a cero" ahí sería ruido, no un error del operador. */}
-      {!finalPriceIsValid && !loadingOffset && (
+      {!finalPriceIsValid && !loadingOffset && !priceFromBackend && (
         <p className={styles.fieldError}>El precio de publicación debe ser mayor a cero.</p>
       )}
     </div>

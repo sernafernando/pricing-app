@@ -15,7 +15,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, require_algun_permiso
+from app.api.endpoints._permisos_preparacion import PERMISOS_LOGISTICAS_ESCRITURA, PERMISOS_TRANSPORTES_LECTURA
 from app.core.database import get_db
 from app.models.transporte import Transporte
 from app.models.usuario import Usuario
@@ -106,6 +107,7 @@ class TransporteUpdate(BaseModel):
 
 @router.get(
     "/transportes",
+    dependencies=[Depends(require_algun_permiso(PERMISOS_TRANSPORTES_LECTURA))],
     response_model=List[TransporteResponse],
     summary="Listar transportes",
 )
@@ -129,6 +131,7 @@ def listar_transportes(
 
 @router.post(
     "/transportes",
+    dependencies=[Depends(require_algun_permiso(PERMISOS_LOGISTICAS_ESCRITURA))],
     response_model=TransporteResponse,
     status_code=201,
     summary="Crear transporte",
@@ -163,6 +166,7 @@ def crear_transporte(
 
 @router.put(
     "/transportes/{transporte_id}",
+    dependencies=[Depends(require_algun_permiso(PERMISOS_LOGISTICAS_ESCRITURA))],
     response_model=TransporteResponse,
     summary="Actualizar transporte",
 )
@@ -218,6 +222,7 @@ def actualizar_transporte(
 
 @router.delete(
     "/transportes/{transporte_id}",
+    dependencies=[Depends(require_algun_permiso(PERMISOS_LOGISTICAS_ESCRITURA))],
     response_model=TransporteResponse,
     summary="Desactivar transporte (soft delete)",
 )

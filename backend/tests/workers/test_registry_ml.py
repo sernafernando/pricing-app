@@ -19,6 +19,7 @@ from app.workers.handlers.combos_sync import sync as combos_sync
 from app.workers.handlers.compras_factura_cargada import factura_cargada_alerts
 from app.workers.handlers.etiquetas_pdf import etiquetas_pdf_comerciales
 from app.workers.handlers.ml_orders_quarantine import quarantine_retry
+from app.workers.handlers.ml_shipments_refresh import refresh_open as ml_shipments_refresh_open
 from app.workers.handlers.order_metrics import divergence, drain, reconcile
 from app.workers.handlers.producto_specs_preload import preload as producto_specs_preload
 from app.workers.handlers.tienda_nube_orders import orders as tienda_nube_orders
@@ -38,6 +39,8 @@ from app.workers.handlers.tp_cost_fill import fill as tp_cost_fill
 from app.workers.handlers.ventas_fuera_gbp_vivo import vivo as ventas_fuera_gbp_vivo
 from app.workers.handlers import odoo_clientes, odoo_sync
 from app.workers.handlers.tn_vinculaciones import handler as tn_vinculaciones_handler
+from app.workers.handlers.tn_vinculaciones_push import handler as tn_vinculaciones_push_handler
+from app.workers.handlers.tn_vinculaciones_revision import handler as tn_vinculaciones_revision_handler
 from app.workers.handlers.web_transferencia_recalc import web_transferencia_recalc
 from app.workers.handlers.whatsapp_media_prefetch import prefetch as whatsapp_media_prefetch
 from app.workers.handlers.whatsapp_reconcile import reconcile as whatsapp_reconcile
@@ -73,6 +76,9 @@ class TestExistingRegistryIsUntouched:
             mail_idle,
             etiquetas_pdf_comerciales,
             tn_vinculaciones_handler,
+            tn_vinculaciones_push_handler,
+            tn_vinculaciones_revision_handler,
+            ml_shipments_refresh_open,
         ]
         assert [h.name for h in registry.REGISTRY] == [
             "order_metrics.drain",
@@ -102,6 +108,9 @@ class TestExistingRegistryIsUntouched:
             "mail.idle",
             "etiquetas.pdf_comerciales",
             "tienda_nube.vinculaciones",
+            "tienda_nube.vinculaciones_push",
+            "tienda_nube.vinculaciones_revision",
+            "ml_shipments.refresh_open",
         ]
 
     def test_no_ml_publications_handler_leaks_into_the_default_registry(self) -> None:

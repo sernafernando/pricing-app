@@ -7,6 +7,7 @@ Este índice lista todas las pantallas de la aplicación, en el mismo orden en q
 | 0 | Mis pendientes | `mis-pendientes.md` | `/inicio` | Inicio → Mis pendientes | Sin permiso especial; cada parte pide el permiso de su pantalla |
 | 1 | Productos | `productos.md` | `/productos` | Fuera del menú (solo por dirección) | Acceso a Productos |
 | 2 | Tienda | `tienda.md` | `/tienda` | Productos → Tienda | Acceso a Tienda |
+| 2b | Vinculaciones TN | `vinculaciones-tn.md` | `/tienda-nube/vinculaciones` | Productos → Vinculaciones TN | Ver las vinculaciones de Tienda Nube (tn.vinculaciones.ver); corregir: tn.vinculaciones.corregir; piloto y Empujar ahora: admin.gestionar_tn_publicacion |
 | 3 | Precios por Lista | `precios-por-lista.md` | `/precios-listas` | Productos → Precios por Lista | Acceso a Productos |
 | 4 | Banlist MLAs | `banlist-mlas.md` | `/mla-banlist` | Productos → Banlist MLAs | Permiso de administración para gestionar la banlist |
 | 5 | Items sin MLA | `items-sin-mla.md` | `/items-sin-mla` | Productos → Items sin MLA | Permiso de administración para ver los ítems sin MLA |
@@ -41,7 +42,8 @@ Este índice lista todas las pantallas de la aplicación, en el mismo orden en q
 | 20 | Reclamos ML | `reclamos-ml.md` | `/claims` | Soporte → Reclamos ML | Acceso a RMA |
 | 21 | Bot de Preguntas ML | `bot-de-preguntas-ml.md` | `/ml-preguntas` | Soporte → Bot de Preguntas ML | Acceso al bot de preguntas |
 | 22 | Ranking productos | `ranking-productos.md` | `/consultas/ranking` | Reportes → Ranking productos | Acceso al ranking completo o al ranking propio |
-| 23 | Métricas ML | `metricas-ml.md` | `/metricas-ml` (`/dashboard-metricas-ml` abre el canal ML) | Reportes → Métricas | Acceso a Métricas ML (o al tablero anterior de ventas ML) o a las métricas de ventas por fuera |
+| 23 | Métricas ML | `metricas-ml.md` | `/metricas-ml` (`/dashboard-metricas-ml` abre el canal ML) | Reportes → Métricas | Acceso a Métricas ML (o al tablero anterior de ventas ML) o a las métricas de ventas por fuera; con solo Ver auditoría de stock lleva a Auditoría de stock |
+| 23b | Auditoría de stock | `auditoria-de-stock.md` | `/auditoria-stock` (un link viejo de Métricas a la auditoría abre acá) | Reportes → Auditoría de stock | Ver auditoría de stock |
 | 25 | ML Ads | `ml-ads.md` | `/ml-ads-aportes` | Reportes → ML Ads | Acceso a Métricas ML y, además, permiso para ver ganancias |
 | 26 | Ventas ML | `ventas-ml.md` | `/ml-ventas-listado` | Reportes → Ventas ML | Acceso a Ventas ML |
 | 28 | Dashboard TP-Link | `dashboard-tp-link.md` | `/dashboard-tplink` | Reportes → Dashboard TP-Link | Acceso al tablero de TP-Link |

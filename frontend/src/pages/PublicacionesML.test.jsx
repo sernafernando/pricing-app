@@ -1781,7 +1781,27 @@ describe('the Producto view', () => {
     expect(views.map((button) => button.textContent)).toEqual(['Producto', 'Publicaciones', 'Precios', 'Agrupado']);
   });
 
-  it('sends an old vista=auditoria link to Métricas ML with its filters (metricas-auditoria S2)', async () => {
+  it('without the audit permission an old vista=auditoria link stays on Publicaciones ML', async () => {
+    denied = new Set(['ml_publicaciones.ver_auditoria_stock']);
+    function Landed() {
+      const { pathname, search } = useLocation();
+      return <p>{`landed ${pathname}${search}`}</p>;
+    }
+    const before = publicacionesMlAPI.items.mock.calls.length;
+    render(
+      <MemoryRouter initialEntries={['/publicaciones-ml?vista=auditoria&q=l3250']}>
+        <Routes>
+          <Route path="/publicaciones-ml" element={<PublicacionesML />} />
+          <Route path="/auditoria-stock" element={<Landed />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    await waitFor(() => expect(publicacionesMlAPI.items.mock.calls.length).toBeGreaterThan(before));
+    expect(screen.queryByText(/^landed/)).toBeNull();
+  });
+
+  it('sends an old vista=auditoria link to Auditoría de stock with its filters, even with Métricas ML too', async () => {
+    denied = new Set(); // both the audit's and Métricas ML's permissions
     function Landed() {
       const { pathname, search } = useLocation();
       return <p>{`landed ${pathname}${search}`}</p>;
@@ -1792,10 +1812,11 @@ describe('the Producto view', () => {
         <Routes>
           <Route path="/publicaciones-ml" element={<PublicacionesML />} />
           <Route path="/metricas-ml" element={<Landed />} />
+          <Route path="/auditoria-stock" element={<Landed />} />
         </Routes>
       </MemoryRouter>,
     );
-    expect(await screen.findByText('landed /metricas-ml?q=l3250&marcas=EPSON%2CHP&pms=7')).toBeInTheDocument();
+    expect(await screen.findByText('landed /auditoria-stock?q=l3250&marcas=EPSON%2CHP&pms=7')).toBeInTheDocument();
     expect(publicacionesMlAPI.items.mock.calls).toHaveLength(before); // the old screen never asked
   });
 

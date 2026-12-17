@@ -1089,7 +1089,7 @@ def _selected_names(keys: tuple[str, ...]) -> tuple[str, ...]:
     return tuple("" if key == NO_GROUP else decode_key(key) for key in keys)
 
 
-def product_options(db: Session, f: PublicationFilter) -> dict[str, list]:
+def product_options(db: Session, f: PublicationFilter, scope: Optional[PublicationFilter] = None) -> dict[str, list]:
     """The Marca and Subcategoría lists of the product filter (`pubml-filtros` S2), like Productos': the values the
     publications under every OTHER active filter have on their linked products, each list ignoring only its own
     selection, a selected value always offered (the shared cascade, `product_facets.facet_values`). Brands come as
@@ -1102,6 +1102,10 @@ def product_options(db: Session, f: PublicationFilter) -> dict[str, list]:
     never the names (`subcategorias_grupos`, `usuarios`), so the cascade runs on bare rows."""
     f = resolve_pm_pairs(db, f)
     open_f = replace(f, marcas=(), categorias=(), subcategorias=(), no_subcategoria=False, pms=(), pm_pairs=None)
+    # A caller limited to some (marca, categoria) pairs (the stock audit's PM scope, `scope.pm_pairs` resolved):
+    # the lists come only from those pairs' products, whatever the selection.
+    if scope is not None:
+        open_f = replace(open_f, pms=scope.pms, pm_pairs=scope.pm_pairs)
     pl, pp = product_links("pl_options"), T.pl_p
     pm_owned = catalog_conditions(replace(open_f, pms=f.pms, pm_pairs=f.pm_pairs, pm_group=None), pp)
     query = (

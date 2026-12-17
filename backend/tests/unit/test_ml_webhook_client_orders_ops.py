@@ -27,7 +27,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from app.services.ml_webhook_client import MLWebhookClient, OrderFetch
+from app.services.ml_webhook_client import MLRateLimited, MLWebhookClient, OrderFetch
 
 
 def _patch_client(monkeypatch: pytest.MonkeyPatch, transport: httpx.MockTransport) -> None:
@@ -213,6 +213,17 @@ class TestGetShipment:
         client = MLWebhookClient()
 
         assert asyncio.run(client.get_shipment(123)) is None
+
+    def test_429_is_none_unless_the_caller_asks_to_see_it(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        def handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(429, json={"message": "too many requests"})
+
+        _patch_client(monkeypatch, httpx.MockTransport(handler))
+        client = MLWebhookClient()
+
+        assert asyncio.run(client.get_shipment(123)) is None
+        with pytest.raises(MLRateLimited):
+            asyncio.run(client.get_shipment(123, raise_on_429=True))
 
     def test_non_numeric_id_raises_before_any_http_call(self, monkeypatch: pytest.MonkeyPatch) -> None:
         calls: list[str] = []

@@ -145,15 +145,15 @@ export function sinMlaUpdates(filters) {
   return { ...cleared, stock: filters.stock.filter((value) => PRODUCT_STOCK_VALUES.includes(value)), [MLA_KEY]: SIN_MLA };
 }
 
-// `producto` = one row per product, opening into its publications (`/view/products`). The stock audit moved to
-// Métricas ML (metricas-auditoria S2): an old `vista=auditoria` link goes there (`auditoriaRedirect`).
+// `producto` = one row per product, opening into its publications (`/view/products`). The stock audit is its own
+// screen (owner 16/12): an old `vista=auditoria` link goes there (`auditoriaRedirect`).
 const VISTAS = ['publicacion', 'precios', 'producto', 'agrupado'];
-// The old audit link's filters Métricas ML reads under the same names (its search and product filters).
+// The old audit link's filters Auditoría de stock reads under the same names (its search and product filters).
 const AUDITORIA_KEPT_KEYS = ['q', 'marcas', 'categorias', 'subcategorias', 'pms'];
 
 /**
- * Where an old `/publicaciones-ml?vista=auditoria` link goes now: Métricas ML, whose Auditoría panel reads the same
- * search and product filters, kept from the link. `null` for any other view.
+ * Where an old `/publicaciones-ml?vista=auditoria` link goes now: Auditoría de stock, which reads the same search and
+ * product filters, kept from the link. `null` for any other view.
  */
 export function auditoriaRedirect(params) {
   if (params.get('vista') !== 'auditoria') return null;
@@ -163,7 +163,7 @@ export function auditoriaRedirect(params) {
     if (value) next.set(key, value);
   }
   const query = next.toString();
-  return query ? `/metricas-ml?${query}` : '/metricas-ml';
+  return query ? `/auditoria-stock?${query}` : '/auditoria-stock';
 }
 // The dimensions `GET /ml-publications/view/groups` takes, the default first; the picker offers exactly these.
 // They are Métricas ML's five, in its order (`DIMENSION_OPTIONS`).
