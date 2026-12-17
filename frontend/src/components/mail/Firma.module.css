@@ -76,12 +76,10 @@
 }
 
 .colorInput {
-  width: 28px;
+  composes: input inputSm from '../../styles/forms-tesla.css';
+  width: 32px;
   height: 28px;
-  padding: 2px;
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-md);
-  background: var(--bg-primary);
+  min-height: 28px;
   cursor: pointer;
 }
 
@@ -102,7 +100,7 @@
 }
 
 .linkInput {
-  composes: input from '../../styles/forms-tesla.css';
+  composes: input inputSm from '../../styles/forms-tesla.css';
   width: 220px;
   height: 28px;
 }
