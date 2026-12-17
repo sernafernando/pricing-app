@@ -61,8 +61,7 @@ Con el permiso para crear clientes, arriba a la derecha aparece **Nuevo cliente*
 4. Tildá **Para envío** si el cliente es para un envío: ahí **Calle y número**, **Localidad**, **Código postal** y **Provincia** son obligatorios. Si no es para envío, la dirección es opcional.
 5. Tocá **Crear cliente**. Se crea primero en GBP, que da el número de cliente, y después en Odoo con el mismo número. Al terminar se ve el número nuevo y **Ver ficha**, que abre su ficha; el listado se actualiza solo.
 
-- **Vendedor**: el cliente nuevo queda en GBP con ese vendedor. Si tenés un vendedor asignado y no tenés el permiso para asignar vendedor (clientes.asignar_vendedor), aparece el tuyo y no se puede cambiar. Si no tenés vendedor asignado, o tenés ese permiso, elegís cualquiera de la lista; si tenés uno asignado, viene elegido el tuyo.
-- En la lista solo están los vendedores que tienen su usuario de GBP cargado en **Admin → Usuarios GBP**. Si el tuyo no lo tiene, la ventana lo avisa y **Crear cliente** queda apagado: pedile a un administrador que lo cargue. Nunca se crea con el usuario de otro vendedor.
+- **Vendedor**: es el vendedor real del cliente y queda guardado en Pricing. En GBP el cliente nuevo queda con el vendedor «Pricing»; el vendedor correcto va en el pedido. Si tenés un vendedor asignado y no tenés el permiso para asignar vendedor (clientes.asignar_vendedor), aparece el tuyo y no se puede cambiar. Si no tenés vendedor asignado, o tenés ese permiso, elegís cualquiera de la lista; si tenés uno asignado, viene elegido el tuyo.
 - Si GBP rechaza el alta, no se crea nada y se ve el motivo.
 - Si Odoo no respondió, el cliente queda creado igual y se avisa que Odoo se completa automáticamente en unos minutos, con el mismo número.
 - Si no se pudo confirmar el alta en GBP, esperá unos minutos y buscá el documento antes de reintentar.
@@ -87,7 +86,7 @@ Al hacer clic en el nombre se abre la ficha **Cliente #N** con estas secciones:
 - **Datos Principales**: ID Cliente, Nombre Comercial, Razón Social, CUIT/DNI, Email y Estado.
 - **Contacto**: Teléfono y Celular.
 - **Dirección**: Dirección, Ciudad, Código Postal y Provincia.
-- **Información Fiscal y Comercial**: Condición Fiscal, Sucursal y Vendedor.
+- **Información Fiscal y Comercial**: Condición Fiscal, Sucursal y **Vendedor del cliente**: el asignado en Pricing (si tiene uno) junto al de GBP. Los clientes creados desde Pricing figuran en GBP con el vendedor «Pricing»: acá se ve el real. Con el permiso **Asignar o cambiar el vendedor de clientes** se cambia el de cualquier cliente; el vendedor del cliente también puede pasárselo a otro. Cada cambio queda auditado y nunca se escribe en GBP.
 - **MercadoLibre**: ID ML y Usuario ML, solo si el cliente tiene cuenta vinculada.
 - **Auditoría**: Fecha de Alta y Última Actualización.
 

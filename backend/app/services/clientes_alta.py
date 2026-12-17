@@ -6,11 +6,12 @@ already exists in `odoo_clientes` or in GBP's `tb_customer` is never created aga
 The create (S7, owner: "el creador de clientes va a crear en gbp y en odoo, tendrían que tener el mismo número
 igual"):
 1. Validation (S2: name and document required; address only for shipping; phone and email optional), then the
-   seller (gbp-ws-vendedores S1, S7). GBP has no seller parameter: the new customer takes the seller of the cliente
-   base of the web-service user that creates it, so the create logs in as the chosen seller's own WS user. A creator
-   with a seller of their own (`usuarios.sm_id`) and without `clientes.asignar_vendedor` always gets theirs; anyone
-   else picks one, by default their own. A seller with no active WS user answers 409 `vendedor_sin_credencial` before
-   anything is claimed: never another seller's user, never the general one.
+   seller. GBP has no seller parameter: the new customer takes the seller of the cliente base of the web-service user
+   that creates it, and the create logs in as the general WS user, whose cliente base gives "Pricing" (owner 17/12:
+   "cuando pasemos el pedido ponemos el vendedor correcto"). The REAL seller is kept in Pricing (`cliente_vendedor`,
+   owner: "hay que guardar igual el vendedor en pricing correspondiente a ese client"), for the order to use. A
+   creator with a seller of their own (`usuarios.sm_id`) and without `clientes.asignar_vendedor` always gets theirs;
+   anyone else picks an enabled person, by default their own.
 2. The document is claimed: a `clientes_altas_en_curso` row, inserted and committed in a short transaction (S12: no
    lock, transaction or connection is held through the GBP call). A fresh claim of the same document answers 409
    `alta_en_curso`; an `incierto` one, or an `en_curso` one older than `CLAIM_VENCIDO` (a request that died, which
@@ -20,13 +21,14 @@ igual"):
 4. GBP first: it gives the number. Refused -> 502, the claim released, nothing written. Unknown outcome
    (`GbpAltaIncierta`) -> one LIVE check of GBP's recently changed customers by document (`_reconciliar_gbp`, the
    same `scriptCustomer` + `lastUpdate` read the customer sync uses, never the local copy): exactly one match that
-   Pricing does not hold yet, with the claimed seller (`confirmable`), is taken as the new customer; otherwise the claim stays `incierto` and the answer is 503
+   Pricing does not hold yet (`confirmable`), is taken as the new customer; otherwise the claim stays `incierto` and the answer is 503
    `gbp_incierto` (S11). New creates of that document are then refused until the `odoo.clientes` worker confirms it
    by the same live read: it saves the customer, or releases the document once GBP shows nothing for
    `PLAZO_AUSENCIA`. Never a blind retry, which could create the customer twice in GBP.
-5. The `odoo_clientes` row (origin `alta`) and a minimal `tb_customer` mirror, committed together with the claim's
-   deletion (`agregar_cliente`, shared with the worker), so the card, the WhatsApp link and the search see the
-   customer at once; the customer sync later overwrites the mirror with GBP's own data.
+5. The `odoo_clientes` row (origin `alta`), the customer's real seller (`cliente_vendedor`) and a minimal
+   `tb_customer` mirror, committed together with the claim's deletion (`agregar_cliente`, shared with the worker), so
+   the card, the WhatsApp link and the search see the customer at once; the customer sync later overwrites the mirror
+   with GBP's own data (its seller "Pricing" included; the card shows Pricing's).
 6. The Odoo partner with the same number, as the system operator. If that fails, the row stays `pendiente` and the
    `odoo.clientes` worker retries it; GBP is never called again for it.
 
@@ -48,7 +50,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app.core.config import settings
 from app.core.database import release_connection
-from app.core.secretos import SecretoIlegible, SecretosNoConfigurados
+from app.models.cliente_contacto import ClienteVendedor
 from app.models.odoo_cliente import (
     ALTA_EN_CURSO,
     ALTA_INCIERTA,
@@ -65,6 +67,7 @@ from app.models.tb_fiscal_class import TBFiscalClass
 from app.models.tb_state import TBState
 from app.models.usuario import Usuario
 from app.schemas.clientes_alta import AltaClienteIn
+from app.services import cliente_contacto
 from app.services.erp_worker_client import ERPWorkerClient
 from app.services.gbp.clientes import (
     PAIS_ARGENTINA,
@@ -75,8 +78,6 @@ from app.services.gbp.clientes import (
     GbpEscrituraDeshabilitada,
     crear_cliente_gbp,
 )
-from app.services.gbp import ws_vendedores
-from app.services.gbp.credencial import CredencialGbp
 from app.services.odoo import clientes as partner
 from app.services.permisos_service import PermisosService
 from app.workers.handlers.odoo_sync import _descripcion_error, backoff
@@ -109,15 +110,6 @@ MENSAJE_INCIERTO = (
 MENSAJE_EN_CURSO = "Otro usuario está dando de alta este documento"
 MENSAJE_POR_CONFIRMAR = "Se está confirmando en GBP un alta anterior de este documento. Probá de nuevo en unos minutos."
 PERMISO_ASIGNAR_VENDEDOR = "clientes.asignar_vendedor"
-MENSAJE_SIN_CREDENCIAL = (
-    "El vendedor elegido no tiene usuario de GBP cargado: un administrador lo tiene que cargar en "
-    "Admin → Usuarios GBP. No se creó nada."
-)
-MENSAJE_CREDENCIAL_ILEGIBLE = (
-    "La contraseña de GBP del vendedor no se puede leer: un administrador la tiene que volver a cargar en "
-    "Admin → Usuarios GBP. No se creó nada."
-)
-MENSAJE_SIN_CLAVES = "Falta configurar GBP_WS_CREDENTIALS_KEYS en el servidor: no se puede crear el cliente."
 
 
 class AltaError(Exception):
@@ -154,7 +146,7 @@ class AltaValida:
     provincia: Optional[str]
     telefono: Optional[str]
     email: Optional[str]
-    # The seller whose GBP WS user makes the create. Defaulted: a claim saved before sellers has none.
+    # The customer's real seller, kept in Pricing. Defaulted: a claim saved before sellers has none.
     sm_id: Optional[int] = None
 
 
@@ -166,20 +158,15 @@ def _puede_asignar(db: Session, usuario: Usuario) -> bool:
 
 
 def _vendedores(db: Session, usuario: Usuario) -> dict[str, Any]:
-    """The seller part of the form (gbp-ws-vendedores S1): the sellers with an active WS user by name, the creator's
-    default, and whether they may change it. A forced own seller is shown even without a WS user: the create then
-    answers 409."""
-    configurados = ws_vendedores.vendedores_configurados(db)
+    """The seller part of the form: every enabled person by name (the choices of the card's seller), the creator's
+    default, and whether they may change it. A forced own seller is shown even when it is not a choice."""
+    asignables = cliente_contacto.vendedores_asignables(db)
     propio = usuario.sm_id
     editable = propio is None or _puede_asignar(db, usuario)
-    nombres = ws_vendedores.nombres_vendedores(db, sorted(configurados | ({propio} if propio is not None else set())))
-    vendedores = sorted(
-        ({"sm_id": sm_id, "nombre": nombres.get(sm_id)} for sm_id in configurados),
-        key=lambda v: ((v["nombre"] or "").casefold(), v["sm_id"]),
-    )
+    vendedores = [{"sm_id": sm_id, "nombre": nombre} for sm_id, nombre in asignables]
     vendedor = None
-    if propio is not None and (not editable or propio in configurados):
-        vendedor = {"sm_id": propio, "nombre": nombres.get(propio)}
+    if propio is not None and (not editable or propio in dict(asignables)):
+        vendedor = {"sm_id": propio, "nombre": cliente_contacto.nombres_vendedores(db, [propio]).get(propio)}
     return {"vendedores": vendedores, "vendedor": vendedor, "vendedor_editable": editable}
 
 
@@ -307,9 +294,9 @@ def validar(db: Session, datos: AltaClienteIn) -> AltaValida:
 
 
 def elegir_vendedor(db: Session, usuario: Usuario, pedido: Optional[int]) -> int:
-    """The seller of this create (gbp-ws-vendedores S1). A creator with a seller of their own and without
-    `clientes.asignar_vendedor` always gets theirs (403 for another); anyone else picks one, by default their own
-    (400 without one)."""
+    """The customer's real seller, kept in Pricing. A creator with a seller of their own and without
+    `clientes.asignar_vendedor` always gets theirs (403 for another); anyone else picks an enabled person, by default
+    their own (400 without one, or for a disabled or unknown one)."""
     propio = usuario.sm_id
     if propio is not None and not _puede_asignar(db, usuario):
         if pedido is not None and pedido != propio:
@@ -318,21 +305,9 @@ def elegir_vendedor(db: Session, usuario: Usuario, pedido: Optional[int]) -> int
     elegido = pedido if pedido is not None else propio
     if elegido is None:
         raise _invalido("Elegí el vendedor.")
+    if not cliente_contacto.es_asignable(db, elegido):
+        raise _invalido("Vendedor inexistente o deshabilitado")
     return elegido
-
-
-def credencial_del_vendedor(db: Session, sm_id: int) -> CredencialGbp:
-    """The seller's active GBP WS user (gbp-ws-vendedores S7): 409 `vendedor_sin_credencial` without one or when its
-    password cannot be read, 503 without the encryption keys. Never another seller's user, never the general one."""
-    try:
-        return ws_vendedores.credencial_de_vendedor(db, sm_id)
-    except ws_vendedores.VendedorSinCredencial as error:
-        raise AltaError(409, "vendedor_sin_credencial", MENSAJE_SIN_CREDENCIAL) from error
-    except SecretoIlegible as error:
-        logger.error("clientes.alta: the GBP WS password of sm_id %s cannot be read", sm_id)
-        raise AltaError(409, "vendedor_sin_credencial", MENSAJE_CREDENCIAL_ILEGIBLE) from error
-    except SecretosNoConfigurados as error:
-        raise AltaError(503, "credenciales_sin_configurar", MENSAJE_SIN_CLAVES) from error
 
 
 # --- create ------------------------------------------------------------------------------------------------------
@@ -454,21 +429,19 @@ async def _reconciliar_gbp(documento: str, reclamado_el: datetime) -> dict[int, 
     return encontrados
 
 
-def confirmable(db: Session, encontrados: dict[int, Optional[int]], sm_id: Optional[int]) -> Optional[int]:
+def confirmable(db: Session, encontrados: dict[int, Optional[int]]) -> Optional[int]:
     """The customer an unknown GBP outcome created, or None when the read cannot tell: exactly one match, whose number
-    Pricing does not hold yet (a held number is another customer), and with the seller whose WS user made the create
-    (gbp-ws-vendedores S8; a claim saved before sellers has none and is matched by document alone)."""
+    Pricing does not hold yet (a held number is another customer). GBP's seller tells nothing: every create gets the
+    general WS user's "Pricing"."""
     if len(encontrados) != 1:
         return None
-    ((cust_id, vendedor),) = encontrados.items()
+    (cust_id,) = encontrados
     if db.get(OdooCliente, cust_id) is not None:
-        return None
-    if sm_id is not None and vendedor != sm_id:
         return None
     return cust_id
 
 
-async def _crear_en_gbp(db: Session, alta: AltaValida, reclamado_el: datetime, credencial: CredencialGbp) -> int:
+async def _crear_en_gbp(db: Session, alta: AltaValida, reclamado_el: datetime) -> int:
     try:
         return await crear_cliente_gbp(
             AltaClienteGbp(
@@ -482,8 +455,7 @@ async def _crear_en_gbp(db: Session, alta: AltaValida, reclamado_el: datetime, c
                 codigo_postal=alta.codigo_postal,
                 email=alta.email,
                 telefono=alta.telefono,
-            ),
-            credencial,
+            )
         )
     except GbpEscrituraDeshabilitada as error:
         _soltar(db, alta.documento)
@@ -498,7 +470,7 @@ async def _crear_en_gbp(db: Session, alta: AltaValida, reclamado_el: datetime, c
         except Exception as lectura:  # noqa: BLE001 - any failure means "not confirmed"
             logger.warning("clientes.alta: GBP check after an unknown outcome failed (%s)", type(lectura).__name__)
             encontrados = None
-        cust_id = confirmable(db, encontrados, alta.sm_id) if encontrados is not None else None
+        cust_id = confirmable(db, encontrados) if encontrados is not None else None
         if cust_id is None:
             logger.warning(
                 "clientes.alta: unknown GBP outcome not confirmed (type %s, %s matches): left for the worker",
@@ -520,8 +492,9 @@ def _deshabilitada() -> AltaError:
 def agregar_cliente(
     db: Session, alta: AltaValida, cust_id: int, usuario_id: Optional[int], odoo_proximo_intento_el: datetime
 ) -> OdooCliente:
-    """Add the Pricing row, the `tb_customer` mirror (unless the sync already brought it) and the claim's deletion to
-    the session, to be committed together. Shared by the create and the `odoo.clientes` worker. Does not commit."""
+    """Add the Pricing row, the customer's real seller (`cliente_vendedor`, when the claim has one), the `tb_customer`
+    mirror (unless the sync already brought it) and the claim's deletion to the session, to be committed together.
+    Shared by the create and the `odoo.clientes` worker. Does not commit."""
     fila = OdooCliente.desde_gbp(
         cust_id,
         origen="alta",
@@ -539,6 +512,8 @@ def agregar_cliente(
         odoo_proximo_intento_el=odoo_proximo_intento_el,
     )
     db.add(fila)
+    if alta.sm_id is not None and db.get(ClienteVendedor, cust_id) is None:
+        db.add(ClienteVendedor(cust_id=cust_id, sm_id=alta.sm_id, asignado_por=usuario_id))
     if db.get(TBCustomer, (COMP_ID, cust_id)) is None:
         db.add(
             TBCustomer(
@@ -553,7 +528,8 @@ def agregar_cliente(
                 cust_zip=alta.codigo_postal,
                 state_id=alta.provincia_id,
                 country_id=PAIS_ARGENTINA,
-                sm_id=alta.sm_id,
+                # GBP's seller ("Pricing") comes with the sync; the real one is `cliente_vendedor`.
+                sm_id=None,
                 cust_email=alta.email,
                 cust_cellphone=alta.telefono,
                 cust_inactive=False,
@@ -627,9 +603,7 @@ async def crear(db: Session, datos: AltaClienteIn, usuario: Usuario) -> dict[str
     """The whole create (module docstring). Raises `AltaError` for every answer but 201."""
     usuario_id = usuario.id
     alta = validar(db, datos)
-    sm_id = elegir_vendedor(db, usuario, datos.sm_id)
-    credencial = credencial_del_vendedor(db, sm_id)
-    alta = replace(alta, sm_id=sm_id)
+    alta = replace(alta, sm_id=elegir_vendedor(db, usuario, datos.sm_id))
     reclamado_el = reclamar(db, alta, usuario_id)
     try:
         existentes = buscar(db, alta.documento)
@@ -644,7 +618,7 @@ async def crear(db: Session, datos: AltaClienteIn, usuario: Usuario) -> dict[str
         _soltar(db, alta.documento)
         raise
 
-    cust_id = await _crear_en_gbp(db, alta, reclamado_el, credencial)
+    cust_id = await _crear_en_gbp(db, alta, reclamado_el)
     fila = _guardar(db, alta, cust_id, usuario_id)
     odoo_estado = await _crear_en_odoo(db, fila)
     logger.info("clientes.alta: created cust_id %s (type %s), Odoo %s", cust_id, alta.documento_tipo, odoo_estado)

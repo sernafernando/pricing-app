@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 import pytest
 
+from app.models.cliente_contacto import ClienteVendedor
 from app.models.notificacion import Notificacion
 from app.models.odoo_cliente import (
     ALTA_EN_CURSO,
@@ -308,15 +309,20 @@ def test_a_claim_saved_before_sellers_is_confirmed_by_document_alone(db, monkeyp
     assert db.get(OdooCliente, NUEVO) is not None
 
 
-def test_a_lost_create_keeps_its_seller_in_the_mirror(db, monkeypatch, erp) -> None:
+def test_a_lost_create_keeps_its_real_seller_in_pricing(db, monkeypatch, erp, active_user) -> None:
+    """Owner 17/12: GBP gives the customer the webhook base's "Pricing" seller (99 here); the claimed seller (7) is
+    kept in Pricing, assigned by whoever made the create."""
     instalar(monkeypatch)
-    _reclamo(db)
-    erp.filas = [_fila_gbp(NUEVO)]
+    _reclamo(db, usuario_id=active_user.id)
+    erp.filas = [_fila_gbp(NUEVO, sm_id=99)]
 
     with patch(MODULO, _Sesiones(db)):
-        OdooClientesHandler().run(_ctx())
+        resultado = OdooClientesHandler().run(_ctx())
 
-    assert db.query(TBCustomer).filter(TBCustomer.cust_id == NUEVO).one().sm_id == 7
+    assert resultado.detail["gbp"]["confirmadas"] == 1
+    vendedor = db.get(ClienteVendedor, NUEVO)
+    assert (vendedor.sm_id, vendedor.asignado_por) == (7, active_user.id)
+    assert db.query(TBCustomer).filter(TBCustomer.cust_id == NUEVO).one().sm_id is None
 
 
 def test_a_lost_create_is_saved_pending_to_odoo_when_odoo_is_not_configured(db, monkeypatch, erp) -> None:
@@ -409,11 +415,8 @@ def test_a_read_failure_backs_off_with_the_error_type_only(db, monkeypatch, erp)
         [_fila_gbp(NUEVO), _fila_gbp(NUEVO + 1, "12.345.678")],
         # The one match is a number Pricing already holds.
         [_fila_gbp(427_940)],
-        # The one match has another seller: not the customer this seller's WS user created (gbp-ws-vendedores S8).
-        [_fila_gbp(NUEVO, sm_id=8)],
-        [_fila_gbp(NUEVO, sm_id=None)],
     ],
-    ids=["several", "held", "another-seller", "no-seller"],
+    ids=["several", "held"],
 )
 def test_ambiguous_matches_ring_the_bell_once_and_stop(db, monkeypatch, erp, admin_odoo, filas) -> None:
     instalar(monkeypatch)

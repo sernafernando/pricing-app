@@ -1,7 +1,8 @@
 /**
  * A customer's contact data and vendedor in the Clientes detail (vpf-vendedores-multi PR3): GBP's values first, ours
  * (manual / WhatsApp) after them, each with its source; adding and removing ours needs `clientes.editar_contacto`;
- * assigning the vendedor needs `clientes.asignar_vendedor` and only when GBP's is generic or empty. Nothing is written
+ * the vendedor in Pricing (over GBP's, owner 17/12) is changed when the backend says this user may (`asignable`:
+ * `clientes.asignar_vendedor`, or their own customer); only the permission may remove it. Nothing is written
  * to GBP: every change goes to Pricing's own endpoints and the view takes their answer.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -43,11 +44,12 @@ const lista = (name) => within(screen.getByRole('list', { name })).getAllByRole(
 
 describe('ClienteContacto', () => {
   it('lists every phone and email with its source, GBP first; read-only without the permissions', () => {
-    render(<ClienteContacto row={ROW} onChange={vi.fn()} />);
+    // Without the permissions, and not their customer: the backend answers asignable false.
+    render(<ClienteContacto row={{ ...ROW, vendedor_cliente: { ...generico, asignable: false } }} onChange={vi.fn()} />);
     expect(lista('Teléfonos')).toEqual(['0000-0000GBP', '11 2345-6789WhatsApp']);
     expect(lista('Emails')).toEqual(['cliente.a@example.comGBP']);
     expect(screen.getByText('Vendedora Uno')).toBeInTheDocument();
-    expect(screen.getByText('Asignado en Pricing · en GBP: Vendedor ML (genérico)')).toBeInTheDocument();
+    expect(screen.getByText('Asignado en Pricing · en GBP: Vendedor ML')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Agregar/ })).toBeNull();
     expect(screen.queryByRole('button', { name: /Quitar/ })).toBeNull();
     expect(screen.queryByRole('combobox', { name: 'Vendedor del cliente' })).toBeNull();
@@ -127,7 +129,18 @@ describe('ClienteContacto', () => {
     ]);
   });
 
-  it("a real GBP vendedor is shown as GBP's and is not assignable here", () => {
+  it("the customer's own seller hands it to another without the permission, and cannot remove it", async () => {
+    const propio = { ...generico, fuente: 'gbp', gbp_sm_id: 5, gbp_nombre: 'Vendedora Uno', asignable: true };
+    api.put.mockResolvedValue({ data: { telefonos: [], emails: [], vendedor: { ...propio, sm_id: 6, asignable: false } } });
+    render(<ClienteContacto row={{ ...ROW, vendedor_cliente: propio }} onChange={vi.fn()} />);
+    const select = await screen.findByRole('combobox', { name: 'Vendedor del cliente' });
+    await within(select).findByRole('option', { name: 'Vendedor Dos' });
+    expect(within(select).getAllByRole('option').map((o) => o.textContent)).toEqual(['Vendedor Dos', 'Vendedora Uno']);
+    await userEvent.selectOptions(select, '6');
+    expect(api.put).toHaveBeenCalledWith('/clientes/100/vendedor', { sm_id: 6 });
+  });
+
+  it("a vendedor the backend says this user may not change is shown, with no selector", () => {
     perms.granted = ['clientes.asignar_vendedor'];
     const row = { ...ROW, vendedor_cliente: { sm_id: 5, nombre: 'Vendedora Uno', fuente: 'gbp', gbp_sm_id: 5, gbp_nombre: 'Vendedora Uno', asignable: false } };
     const { unmount } = render(<ClienteContacto row={row} onChange={vi.fn()} />);

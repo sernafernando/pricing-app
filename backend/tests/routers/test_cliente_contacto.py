@@ -1,12 +1,14 @@
 """vpf-vendedores-multi PR3 (owner L7, WAHA L10/L14): a customer's contact data and vendedor kept in Pricing, never
 in GBP. `POST/DELETE /api/clientes/{cust_id}/contactos` (`clientes.editar_contacto`) and
-`PUT /api/clientes/{cust_id}/vendedor` (`clientes.asignar_vendedor`, only when GBP's vendedor is generic or empty).
+`PUT /api/clientes/{cust_id}/vendedor` (`clientes.asignar_vendedor`, or the customer's current seller handing it
+over; it overrides GBP's vendedor, owner 17/12).
 GBP's values win and come first; ours differing are listed after them. Every change is audited. Invented data."""
 
 from __future__ import annotations
 
 import pytest
 
+from app.core.config import settings
 from app.models.auditoria import Auditoria, TipoAccion
 from app.models.cliente_contacto import ClienteContacto, ClienteVendedor
 from app.models.tb_customer import TBCustomer
@@ -231,22 +233,59 @@ class TestVendedor:
         ultimo = _auditorias(db, TipoAccion.CLIENTE_VENDEDOR_ASIGNADO)[-1]
         assert (ultimo.valores_anteriores, ultimo.valores_nuevos) == ({"sm_id": 5, "vendedor": "Vendedora Uno"}, None)
 
-    def test_a_stale_assignment_can_be_removed_once_gbp_has_a_person(self, client, db, auth_headers, mundo, asignar):
-        """Assigned over a generic one, then GBP got a real vendedor: GBP's wins, and ours can still be cleared."""
-        db.add(ClienteVendedor(cust_id=PERSONA, sm_id=6))
-        db.flush()
-        assert client.put(VEND.format(PERSONA), json={"sm_id": 5}, headers=auth_headers).status_code == 409
+    def test_the_permission_overrides_a_real_gbp_vendedor_and_removing_goes_back_to_it(
+        self, client, db, auth_headers, mundo, asignar
+    ):
+        """Owner 17/12: "Que los usuarios que ya existe se puede sobreescribir el vendedor, por lo menos con un permiso
+        especial" (customers of sellers who left). Pricing's wins over GBP's person; removing it shows GBP's again."""
+        r = client.put(VEND.format(PERSONA), json={"sm_id": 6}, headers=auth_headers)
+        assert r.status_code == 200, r.text
+        assert r.json()["vendedor"] == {
+            "sm_id": 6,
+            "nombre": "Vendedor Dos",
+            "fuente": "pricing",
+            "gbp_sm_id": 5,
+            "gbp_nombre": "Vendedora Uno",
+            "asignable": True,
+        }
+        assert db.get(TBCustomer, (1, PERSONA)).sm_id == 5  # GBP is never written
         r = client.put(VEND.format(PERSONA), json={"sm_id": None}, headers=auth_headers)
         assert r.status_code == 200
-        assert r.json()["vendedor"]["fuente"] == "gbp"
+        assert (r.json()["vendedor"]["sm_id"], r.json()["vendedor"]["fuente"]) == (5, "gbp")
         assert db.get(ClienteVendedor, PERSONA) is None
-        assert len(_auditorias(db, TipoAccion.CLIENTE_VENDEDOR_ASIGNADO)) == 1
+        cambios = _auditorias(db, TipoAccion.CLIENTE_VENDEDOR_ASIGNADO)
+        assert [(a.valores_anteriores, a.valores_nuevos) for a in cambios] == [
+            (None, {"sm_id": 6, "vendedor": "Vendedor Dos"}),
+            ({"sm_id": 6, "vendedor": "Vendedor Dos"}, None),
+        ]
 
-    def test_a_real_gbp_vendedor_is_not_overridden(self, client, db, auth_headers, mundo, asignar):
+    def test_the_customers_seller_hands_it_to_another_without_the_permission(
+        self, client, db, auth_headers, mundo, editar, active_user
+    ):
+        """Owner 17/12: "También el vendedor que lo tiene". Then it is no longer theirs to change."""
+        active_user.sm_id = 5
+        db.flush()
         r = client.put(VEND.format(PERSONA), json={"sm_id": 6}, headers=auth_headers)
-        assert r.status_code == 409
-        assert db.get(ClienteVendedor, PERSONA) is None
+        assert r.status_code == 200, r.text
+        assert (r.json()["vendedor"]["sm_id"], r.json()["vendedor"]["asignable"]) == (6, False)
+        assert db.get(ClienteVendedor, PERSONA).asignado_por == active_user.id
+        (cambio,) = _auditorias(db, TipoAccion.CLIENTE_VENDEDOR_ASIGNADO)
+        assert cambio.valores_nuevos == {"sm_id": 6, "vendedor": "Vendedor Dos"}
+        assert client.put(VEND.format(PERSONA), json={"sm_id": 5}, headers=auth_headers).status_code == 403
+        assert db.get(ClienteVendedor, PERSONA).sm_id == 6
+
+    def test_the_seller_cannot_remove_it_only_hand_it_over(self, client, db, auth_headers, mundo, editar, active_user):
+        active_user.sm_id = 5
+        db.flush()
+        assert client.put(VEND.format(PERSONA), json={"sm_id": None}, headers=auth_headers).status_code == 403
         assert _auditorias(db, TipoAccion.CLIENTE_VENDEDOR_ASIGNADO) == []
+
+    def test_a_seller_lists_the_choices_to_hand_a_customer_over(self, client, db, auth_headers, mundo, active_user):
+        active_user.sm_id = 5
+        db.flush()
+        r = client.get("/api/clientes/asignacion/vendedores", headers=auth_headers)
+        assert r.status_code == 200
+        assert {v["sm_id"] for v in r.json()} == {5, 6, 9}
 
     @pytest.mark.parametrize("sm_id", [22, 7, 8, 999])
     def test_only_an_enabled_person(self, client, auth_headers, mundo, asignar, sm_id):
@@ -306,7 +345,58 @@ class TestVendedor:
         assert r.status_code == 200
         assert _auditorias(db, TipoAccion.CLIENTE_VENDEDOR_ASIGNADO) == []
 
-    def test_needs_its_permission(self, client, db, auth_headers, mundo, editar):
-        assert client.get("/api/clientes/asignacion/vendedores", headers=auth_headers).status_code == 403
+    def test_the_customer_card_shows_pricings_seller_and_who_may_change_it(
+        self, client, db, auth_headers, mundo, rol_ventas, grant_permiso, active_user
+    ):
+        """The card (`GET /api/clientes/{id}`, what "Ver ficha" opens) shows the seller in Pricing next to GBP's."""
+        grant_permiso(rol_ventas, "clientes.ver")
+        db.add(ClienteVendedor(cust_id=PERSONA, sm_id=6))
+        db.flush()
+
+        r = client.get(f"/api/clientes/{PERSONA}", headers=auth_headers)
+        assert r.status_code == 200, r.text
+        assert r.json()["vendedor_cliente"] == {
+            "sm_id": 6,
+            "nombre": "Vendedor Dos",
+            "fuente": "pricing",
+            "gbp_sm_id": 5,
+            "gbp_nombre": "Vendedora Uno",
+            "asignable": False,
+        }
+        assert r.json()["sm_name"] == "Vendedora Uno"  # GBP's, unchanged
+        active_user.sm_id = 6
+        db.flush()
+        assert client.get(f"/api/clientes/{PERSONA}", headers=auth_headers).json()["vendedor_cliente"]["asignable"]
+
+    def test_gbps_pricing_seller_is_a_placeholder(self, client, db, auth_headers, mundo, asignar, monkeypatch):
+        """GBP's "Pricing" seller (every customer created from Pricing gets it) is never a real seller or a choice."""
+        monkeypatch.setattr(settings, "GBP_VENDEDOR_PRICING_SM_ID", 99)
+        db.add_all(
+            [
+                TBSalesman(comp_id=1, sm_id=99, sm_name="Pricing"),
+                TBCustomer(comp_id=1, cust_id=500, cust_name="CLIENTE NUEVO", sm_id=99),
+            ]
+        )
+        db.flush()
+        r = client.put(VEND.format(500), json={"sm_id": 99}, headers=auth_headers)
+        assert r.status_code == 422
+        r = client.put(VEND.format(500), json={"sm_id": None}, headers=auth_headers)
+        assert r.json()["vendedor"] == {
+            "sm_id": None,
+            "nombre": None,
+            "fuente": None,
+            "gbp_sm_id": 99,
+            "gbp_nombre": "Pricing",
+            "asignable": True,
+        }
+        opciones = client.get("/api/clientes/asignacion/vendedores", headers=auth_headers).json()
+        assert 99 not in {v["sm_id"] for v in opciones}
+
+    def test_needs_its_permission_unless_it_is_the_customers_seller(
+        self, client, db, auth_headers, mundo, editar, active_user
+    ):
         assert client.put(VEND.format(GENERICO), json={"sm_id": 5}, headers=auth_headers).status_code == 403
-        assert db.get(ClienteVendedor, GENERICO) is None
+        active_user.sm_id = 6  # a seller, but not this customer's
+        db.flush()
+        assert client.put(VEND.format(PERSONA), json={"sm_id": 6}, headers=auth_headers).status_code == 403
+        assert db.get(ClienteVendedor, GENERICO) is None and db.get(ClienteVendedor, PERSONA) is None

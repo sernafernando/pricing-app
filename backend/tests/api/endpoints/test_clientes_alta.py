@@ -4,21 +4,18 @@
 GBP first (it gives the number), then the Odoo partner with the same number. GBP and Odoo are faked; no real call is
 made. Every customer here is invented.
 
-The seller (gbp-ws-vendedores S1, S7): GBP gives the new customer the seller of the WS user that creates it, so the
-create logs in as the chosen seller's own WS user. A creator with a seller of their own and without
-`clientes.asignar_vendedor` always gets theirs; anyone else picks one. A seller with no active WS user is refused
-before anything is claimed or sent: never another seller's user, never the general one."""
+The seller (owner 17/12): the create logs into GBP as the general WS user, whose cliente base gives every new
+customer the seller "Pricing"; the customer's REAL seller is kept in Pricing (`cliente_vendedor`), for the order to
+use later. A creator with a seller of their own and without `clientes.asignar_vendedor` always gets theirs; anyone
+else picks an enabled person."""
 
 from __future__ import annotations
 
-import secrets
 from datetime import UTC, datetime, timedelta
 from typing import Any, Callable, Optional
 
 import pytest
-from cryptography.fernet import Fernet
 
-from app.core import secretos
 from app.core.config import settings
 from app.models.odoo_cliente import (
     ALTA_EN_CURSO,
@@ -28,27 +25,22 @@ from app.models.odoo_cliente import (
     AltaClienteEnCurso,
     OdooCliente,
 )
-from app.models.gbp_ws_vendedor import GbpWsVendedor
+from app.models.cliente_contacto import ClienteVendedor
 from app.models.tb_customer import TBCustomer
 from app.models.tb_salesman import TBSalesman
 from app.models.tb_fiscal_class import TBFiscalClass
 from app.models.tb_state import TBState
-from app.services import clientes_alta
+from app.services import cliente_contacto, clientes_alta
 from app.services.erp_worker_client import ERPWorkerClient
 from app.services.gbp.clientes import GbpAltaIncierta, GbpAltaRechazada
-from app.services.gbp.credencial import CredencialGbp
 from tests.services.odoo.test_odoo_clientes_partner import FakeOdoo, instalar
 
 URL = "/api/clientes/alta"
 PERMISO = "clientes.crear"
 PERMISO_VENDEDOR = "clientes.asignar_vendedor"
 NUEVO = 427_901
-# Sellers: 7 and 10 have an active GBP WS user, 8 an inactive one, 9 none.
-VENDEDORA, OTRO, INACTIVO, SIN_USUARIO = 7, 10, 8, 9
-# Invented WS passwords, made per run: never a literal in the repository.
-CLAVE_7, CLAVE_8, CLAVE_10 = (secrets.token_urlsafe(12) for _ in range(3))
-CREDENCIAL_7 = CredencialGbp("ws.vendedor7", CLAVE_7)
-CREDENCIAL_10 = CredencialGbp("ws.vendedor10", CLAVE_10)
+# Sellers: 7, 12 and 9 are enabled people, 8 is disabled. 99 plays GBP's "Pricing" seller of the webhook's base.
+VENDEDORA, OTRO, DESHABILITADO, TERCERO, PRICING_GBP = 7, 12, 8, 9, 99
 
 
 @pytest.fixture()
@@ -74,20 +66,13 @@ def catalogos(db) -> None:
 
 
 @pytest.fixture(autouse=True)
-def vendedores(db, monkeypatch) -> None:
-    monkeypatch.setattr(settings, "GBP_WS_CREDENTIALS_KEYS", Fernet.generate_key().decode())
-    cifrador = secretos.cifrador_gbp_ws()
+def vendedores(db) -> None:
     db.add_all(
         [
             TBSalesman(comp_id=1, sm_id=VENDEDORA, sm_name="Vendedora Inventada"),
-            TBSalesman(comp_id=1, sm_id=INACTIVO, sm_name="Vendedor Inactivo"),
-            TBSalesman(comp_id=1, sm_id=SIN_USUARIO, sm_name="Vendedor Sin Usuario"),
+            TBSalesman(comp_id=1, sm_id=DESHABILITADO, sm_name="Vendedor Baja", sm_disabled=True),
+            TBSalesman(comp_id=1, sm_id=TERCERO, sm_name="Vendedor Tercero"),
             TBSalesman(comp_id=1, sm_id=OTRO, sm_name="Ana Otra"),
-            GbpWsVendedor(sm_id=VENDEDORA, usuario="ws.vendedor7", password_cifrada=cifrador.cifrar(CLAVE_7)),
-            GbpWsVendedor(sm_id=OTRO, usuario="ws.vendedor10", password_cifrada=cifrador.cifrar(CLAVE_10)),
-            GbpWsVendedor(
-                sm_id=INACTIVO, usuario="ws.vendedor8", password_cifrada=cifrador.cifrar(CLAVE_8), activo=False
-            ),
         ]
     )
     db.flush()
@@ -101,14 +86,13 @@ def habilitada(monkeypatch) -> None:
 class FakeGbp:
     def __init__(self) -> None:
         self.altas: list[Any] = []
-        self.credenciales: list[CredencialGbp] = []
         self.resultado: int | Exception = NUEVO
         # Runs inside the GBP call, to look at the session while GBP is awaited (S12).
         self.al_llamar: Optional[Callable[[], None]] = None
 
-    async def __call__(self, alta, credencial: CredencialGbp) -> int:
+    # Only the customer: the create logs in as the general WS user, never a seller's (owner 17/12).
+    async def __call__(self, alta) -> int:
         self.altas.append(alta)
-        self.credenciales.append(credencial)
         if self.al_llamar is not None:
             self.al_llamar()
         if isinstance(self.resultado, Exception):
@@ -261,9 +245,10 @@ class TestOpciones:
             ],
             "condicion_fiscal_dni": 2,
             "habilitada": False,
-            # Only sellers with an active GBP WS user, by name; this creator has no seller and picks one.
+            # Every enabled person, by name; this creator has no seller and picks one.
             "vendedores": [
                 {"sm_id": OTRO, "nombre": "Ana Otra"},
+                {"sm_id": TERCERO, "nombre": "Vendedor Tercero"},
                 {"sm_id": VENDEDORA, "nombre": "Vendedora Inventada"},
             ],
             "vendedor": None,
@@ -472,7 +457,8 @@ class TestIncierta:
                 "cust_id": NUEVO,
                 "cust_taxNumber": "12345678",
                 "cust_name": "CLIENTE INVENTADO",
-                "sm_id": VENDEDORA,
+                # GBP gives it the webhook base's "Pricing" seller, not the real one.
+                "sm_id": PRICING_GBP,
             },
             {"comp_id": 1, "cust_id": 5, "cust_taxNumber": "20-99999999-9", "cust_name": "OTRO", "sm_id": 3},
         ]
@@ -506,11 +492,9 @@ class TestIncierta:
             ],
             # The one match is a number Pricing already holds: another customer, never this one.
             [{"comp_id": 1, "cust_id": 30, "cust_taxNumber": "12345678", "sm_id": VENDEDORA}],
-            # The one match has another seller: not what this seller's WS user created (gbp-ws-vendedores S8).
-            [{"comp_id": 1, "cust_id": NUEVO, "cust_taxNumber": "12345678", "sm_id": OTRO}],
             RuntimeError("gbp-parser caído"),
         ],
-        ids=["none", "no-changes", "several", "held", "another-seller", "failure"],
+        ids=["none", "no-changes", "several", "held", "failure"],
     )
     def test_503_and_the_document_stays_claimed_as_incierto_when_the_check_is_not_exactly_one_new(
         self, client, db, auth_headers, con_permiso, catalogos, habilitada, gbp, odoo, erp, filas, active_user
@@ -718,8 +702,10 @@ class TestAlta:
         )
         assert (espejo.cust_email, espejo.cust_cellphone) == ("cliente@example.com", "11 0000-0000")
         assert espejo.cust_cd is not None and espejo.cust_gbpcomunityid is None
-        assert espejo.sm_id == VENDEDORA
-        assert gbp.credenciales == [CREDENCIAL_7]
+        # GBP gives it "Pricing": the mirror waits for the sync; the real seller is Pricing's own.
+        assert espejo.sm_id is None
+        vendedor = db.get(ClienteVendedor, NUEVO)
+        assert (vendedor.sm_id, vendedor.asignado_por) == (VENDEDORA, active_user.id)
 
         assert db.query(AltaClienteEnCurso).count() == 0
 
@@ -833,17 +819,6 @@ class TestVendedor:
 
         assert (cuerpo["vendedor"], cuerpo["vendedor_editable"]) == ({"sm_id": OTRO, "nombre": "Ana Otra"}, True)
 
-    def test_opciones_shows_an_own_seller_even_without_a_ws_user(
-        self, client, db, auth_headers, con_permiso, catalogos, active_user
-    ) -> None:
-        """The form shows whose the create is; the create itself is then refused (409)."""
-        _con_vendedor(db, active_user, SIN_USUARIO)
-
-        cuerpo = client.get(f"{URL}/opciones", headers=auth_headers).json()
-
-        assert cuerpo["vendedor"] == {"sm_id": SIN_USUARIO, "nombre": "Vendedor Sin Usuario"}
-        assert SIN_USUARIO not in [v["sm_id"] for v in cuerpo["vendedores"]]
-
     def test_a_creator_with_a_seller_gets_theirs_without_sending_it(
         self, client, db, auth_headers, con_permiso, catalogos, habilitada, gbp, odoo, erp, active_user
     ) -> None:
@@ -852,8 +827,23 @@ class TestVendedor:
         r = client.post(URL, json=_cuerpo(sm_id=None), headers=auth_headers)
 
         assert r.status_code == 201, r.text
-        assert gbp.credenciales == [CREDENCIAL_10]
-        assert db.query(TBCustomer).filter(TBCustomer.cust_id == NUEVO).one().sm_id == OTRO
+        assert len(gbp.altas) == 1
+        assert db.get(ClienteVendedor, NUEVO).sm_id == OTRO
+
+    def test_the_card_shows_the_real_seller_once_gbp_has_pricing(
+        self, client, db, auth_headers, con_permiso, catalogos, habilitada, gbp, odoo, erp, active_user
+    ) -> None:
+        """After the sync brings GBP's "Pricing" seller, the customer's seller is still the real one (Pricing's)."""
+        _con_vendedor(db, active_user, OTRO)
+        client.post(URL, json=_cuerpo(sm_id=None), headers=auth_headers)
+        db.add(TBSalesman(comp_id=1, sm_id=PRICING_GBP, sm_name="Pricing"))
+        db.query(TBCustomer).filter(TBCustomer.cust_id == NUEVO).update({TBCustomer.sm_id: PRICING_GBP})
+        db.commit()
+
+        vendedor = cliente_contacto.datos_clientes(db, [NUEVO])[NUEVO].vendedor
+
+        assert (vendedor.sm_id, vendedor.nombre, vendedor.fuente) == (OTRO, "Ana Otra", "pricing")
+        assert (vendedor.gbp_sm_id, vendedor.gbp_nombre) == (PRICING_GBP, "Pricing")
 
     def test_a_creator_with_a_seller_and_no_asignar_cannot_pick_another(
         self, client, db, auth_headers, con_permiso, catalogos, habilitada, gbp, odoo, erp, active_user
@@ -890,15 +880,16 @@ class TestVendedor:
         r = client.post(URL, json=_cuerpo(sm_id=VENDEDORA), headers=auth_headers)
 
         assert r.status_code == 201, r.text
-        assert gbp.credenciales == [CREDENCIAL_7]
+        assert db.get(ClienteVendedor, NUEVO).sm_id == VENDEDORA
 
-    def test_without_a_seller_of_their_own_any_configured_seller_can_be_picked(
+    def test_without_a_seller_of_their_own_any_enabled_seller_can_be_picked(
         self, client, db, auth_headers, con_permiso, catalogos, habilitada, gbp, odoo, erp
     ) -> None:
-        r = client.post(URL, json=_cuerpo(sm_id=OTRO), headers=auth_headers)
+        """No WS user per seller any more: a seller who never had one is fine."""
+        r = client.post(URL, json=_cuerpo(sm_id=TERCERO), headers=auth_headers)
 
         assert r.status_code == 201, r.text
-        assert gbp.credenciales == [CREDENCIAL_10]
+        assert db.get(ClienteVendedor, NUEVO).sm_id == TERCERO
 
     def test_without_a_seller_of_their_own_one_must_be_picked(
         self, client, db, auth_headers, con_permiso, catalogos, habilitada, gbp, odoo, erp
@@ -909,61 +900,14 @@ class TestVendedor:
         assert r.json() == {"codigo": "datos_invalidos", "detail": "Elegí el vendedor."}
         _sin_nada(db, gbp, erp)
 
-    @pytest.mark.parametrize("sm_id", [INACTIVO, SIN_USUARIO, 999], ids=["inactive", "none", "unknown"])
-    def test_a_seller_without_an_active_ws_user_is_409_before_anything_is_claimed(
+    @pytest.mark.parametrize("sm_id", [DESHABILITADO, 999], ids=["disabled", "unknown"])
+    def test_a_disabled_or_unknown_seller_is_400_before_anything_is_claimed(
         self, client, db, auth_headers, con_permiso, catalogos, habilitada, gbp, odoo, erp, sm_id
     ) -> None:
         r = client.post(URL, json=_cuerpo(sm_id=sm_id), headers=auth_headers)
 
-        assert r.status_code == 409, r.text
-        assert r.json() == {
-            "codigo": "vendedor_sin_credencial",
-            "detail": "El vendedor elegido no tiene usuario de GBP cargado: un administrador lo tiene que cargar en "
-            "Admin → Usuarios GBP. No se creó nada.",
-        }
-        _sin_nada(db, gbp, erp)
-
-    def test_a_forced_own_seller_without_a_ws_user_is_409_never_another_user(
-        self, client, db, auth_headers, con_permiso, catalogos, habilitada, gbp, odoo, erp, active_user
-    ) -> None:
-        _con_vendedor(db, active_user, SIN_USUARIO)
-
-        r = client.post(URL, json=_cuerpo(sm_id=None), headers=auth_headers)
-
-        assert r.status_code == 409, r.text
-        assert r.json()["codigo"] == "vendedor_sin_credencial"
-        _sin_nada(db, gbp, erp)
-
-    def test_an_unreadable_stored_password_is_409_and_asks_to_load_it_again(
-        self, client, db, auth_headers, con_permiso, catalogos, habilitada, gbp, odoo, erp
-    ) -> None:
-        db.query(GbpWsVendedor).filter(GbpWsVendedor.sm_id == VENDEDORA).update(
-            {GbpWsVendedor.password_cifrada: b"no-es-un-token"}
-        )
-        db.commit()
-
-        r = client.post(URL, json=_cuerpo(), headers=auth_headers)
-
-        assert r.status_code == 409, r.text
-        assert r.json() == {
-            "codigo": "vendedor_sin_credencial",
-            "detail": "La contraseña de GBP del vendedor no se puede leer: un administrador la tiene que volver a "
-            "cargar en Admin → Usuarios GBP. No se creó nada.",
-        }
-        _sin_nada(db, gbp, erp)
-
-    def test_without_the_encryption_keys_is_503(
-        self, client, db, auth_headers, con_permiso, catalogos, habilitada, gbp, odoo, erp, monkeypatch
-    ) -> None:
-        monkeypatch.setattr(settings, "GBP_WS_CREDENTIALS_KEYS", None)
-
-        r = client.post(URL, json=_cuerpo(), headers=auth_headers)
-
-        assert r.status_code == 503, r.text
-        assert r.json() == {
-            "codigo": "credenciales_sin_configurar",
-            "detail": "Falta configurar GBP_WS_CREDENTIALS_KEYS en el servidor: no se puede crear el cliente.",
-        }
+        assert r.status_code == 400, r.text
+        assert r.json() == {"codigo": "datos_invalidos", "detail": "Vendedor inexistente o deshabilitado"}
         _sin_nada(db, gbp, erp)
 
     def test_the_claim_keeps_the_seller_for_the_worker(
@@ -976,11 +920,3 @@ class TestVendedor:
 
         assert r.status_code == 503, r.text
         assert db.query(AltaClienteEnCurso).one().datos["sm_id"] == OTRO
-
-    def test_the_password_is_never_logged(
-        self, client, db, auth_headers, con_permiso, catalogos, habilitada, gbp, odoo, erp, caplog
-    ) -> None:
-        with caplog.at_level("DEBUG"):
-            client.post(URL, json=_cuerpo(), headers=auth_headers)
-
-        assert CLAVE_7 not in caplog.text

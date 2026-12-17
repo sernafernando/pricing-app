@@ -34,6 +34,7 @@ from app.schemas.whatsapp_vinculos import (
 from app.services import whatsapp_internos
 from app.services import whatsapp_vinculos as servicio
 from app.services.permisos_service import verificar_permiso
+from app.services import cliente_contacto
 from app.services.cliente_contacto import ContactoError
 
 router = APIRouter(prefix="/whatsapp", tags=["whatsapp"])
@@ -115,6 +116,7 @@ def vincular(
     customer, or another owner's familiar chat."""
     try:
         cliente = servicio.vincular(db, chat_id, datos.cust_id, user.id)
+        cliente_contacto.para_usuario(db, [cliente], user)
     except servicio.ChatFamiliar as error:
         # `{codigo, detail}` at the root (W1's shape): a dict without `code` passes the global handler as is.
         raise HTTPException(status_code=409, detail={"codigo": error.codigo, "detail": str(error)}) from error

@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict
 from typing import List, Optional
 from datetime import UTC, datetime, date
 import io
+from dataclasses import asdict
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 
@@ -21,6 +22,8 @@ from app.models.tb_state import TBState
 from app.models.tb_fiscal_class import TBFiscalClass
 from app.models.tb_branch import TBBranch
 from app.models.tb_salesman import TBSalesman
+from app.schemas.cliente_contacto import VendedorClienteOut
+from app.services import cliente_contacto
 from app.services.clientes_busqueda import condicion_busqueda
 
 
@@ -69,6 +72,8 @@ class ClienteResponse(BaseModel):
     tnt_id: Optional[int] = None
     country_id: Optional[int] = None
     prli_id: Optional[int] = None
+    # The card only (one customer): the seller in Pricing over GBP's, and whether this user may change it.
+    vendedor_cliente: Optional[VendedorClienteOut] = None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -313,6 +318,11 @@ def listar_clientes(
     return ClienteListResponse(total=total, page=page, page_size=page_size, total_pages=total_pages, clientes=clientes)
 
 
+def _vendedor_cliente(db: Session, cust_id: int, usuario: Usuario) -> Optional[VendedorClienteOut]:
+    datos = cliente_contacto.datos_clientes(db, [cust_id], usuario).get(cust_id)
+    return VendedorClienteOut(**asdict(datos.vendedor)) if datos and datos.vendedor else None
+
+
 @router.get("/{cust_id}", response_model=ClienteResponse)
 def obtener_cliente(
     cust_id: int,
@@ -394,6 +404,7 @@ def obtener_cliente(
         tnt_id=result.tnt_id,
         country_id=result.country_id,
         prli_id=result.prli_id,
+        vendedor_cliente=_vendedor_cliente(db, result.cust_id, current_user) if comp_id == 1 else None,
     )
 
 
@@ -761,4 +772,5 @@ def actualizar_cliente(
         bra_desc=result.bra_desc,
         sm_id=result.sm_id,
         sm_name=result.sm_name,
+        vendedor_cliente=_vendedor_cliente(db, result.cust_id, current_user) if comp_id == 1 else None,
     )

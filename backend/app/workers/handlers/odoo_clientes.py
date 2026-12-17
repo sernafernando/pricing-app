@@ -5,12 +5,12 @@ First phase, GBP (S11): a create whose GBP outcome is unknown leaves its documen
 `clientes_altas_en_curso` (so is an `en_curso` claim older than `CLAIM_VENCIDO`: its request died). Each due claim is
 taken for this run by a conditional bump of `proximo_intento_el` (committed), then checked by a LIVE GBP read of the
 document (`services/clientes_alta._reconciliar_gbp`) with no transaction open, then settled in a short transaction:
-- exactly one match Pricing does not hold, with the claimed seller (`clientes_alta.confirmable`, gbp-ws-vendedores
-  S8): the customer is saved as the create would have (`agregar_cliente`, origin
-  `alta`, its creator), the claim deleted in the same commit, and its Odoo partner made by the phase below;
+- exactly one match Pricing does not hold (`clientes_alta.confirmable`): the customer is saved as the create would
+  have (`agregar_cliente`, origin `alta`, its creator, its real seller), the claim deleted in the same commit, and
+  its Odoo partner made by the phase below;
 - no match `PLAZO_AUSENCIA` after the claim: GBP did not create it; the claim is deleted and the document is free;
 - no match yet, or the read failed: retried with the Odoo backoff (only the error type is kept);
-- several matches, one Pricing already holds, or one with another seller: kept `incierto` and no longer retried; the
+- several matches, or one Pricing already holds: kept `incierto` and no longer retried; the
   `usuarios.gestionar_odoo` holders get ONE bell notice (cust_ids and document type only) to check it by hand.
 
 Second phase, Odoo:
@@ -173,7 +173,7 @@ def _aplicar_alta(documento: str, encontrados: dict[int, Optional[int]] | Except
             return None
         if isinstance(encontrados, Exception):
             return _reintentar(reclamo, ahora, _descripcion_error(encontrados))
-        cust_id = servicio_alta.confirmable(db, encontrados, (reclamo.datos or {}).get("sm_id"))
+        cust_id = servicio_alta.confirmable(db, encontrados)
         if cust_id is not None:
             alta = servicio_alta.AltaValida(**reclamo.datos)
             servicio_alta.agregar_cliente(db, alta, cust_id, reclamo.creado_por_usuario_id, ahora)

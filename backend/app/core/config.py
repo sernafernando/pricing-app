@@ -429,6 +429,9 @@ class Settings(BaseSettings):
     # Creating customers in GBP (Customers_setNEWCustomer) writes to production: GBP has no sandbox. Off until the owner
     # runs the supervised first write (cargador-clientes).
     GBP_ALTA_CLIENTES_HABILITADA: bool = False
+    # GBP's "Pricing" seller: the cliente base of the general WS user gives it to every customer created from Pricing
+    # (owner 17/12). A placeholder like Vendedor ML: never a customer's real seller, never a choice.
+    GBP_VENDEDOR_PRICING_SM_ID: Optional[int] = None
 
     # Tienda Nube
     TN_STORE_ID: Optional[str] = None

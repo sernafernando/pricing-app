@@ -4,12 +4,13 @@
  * (`POST /whatsapp/chats/de-clientes`). Invented customer.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import api from '../services/api';
 import ModalDetalleCliente from './ModalDetalleCliente';
 
-vi.mock('../services/api', () => ({ default: { get: vi.fn(), post: vi.fn(), patch: vi.fn() } }));
+vi.mock('../services/api', () => ({ default: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), put: vi.fn() } }));
 const perms = vi.hoisted(() => ({ granted: [] }));
 vi.mock('../contexts/PermisosContext', () => ({
   usePermisos: () => ({ tienePermiso: (code) => perms.granted.includes(code) }),
@@ -61,5 +62,26 @@ describe('ModalDetalleCliente Editar', () => {
     perms.granted = [];
     ficha();
     expect(screen.queryByRole('button', { name: /Editar/ })).not.toBeInTheDocument();
+  });
+
+  it("shows the customer's seller in Pricing over GBP's, and its own seller hands it over", async () => {
+    perms.granted = [];
+    const vendedor = { sm_id: 6, nombre: 'Vendedor Dos', fuente: 'pricing', gbp_sm_id: 99, gbp_nombre: 'Pricing', asignable: true };
+    api.get.mockResolvedValue({ data: [{ sm_id: 6, nombre: 'Vendedor Dos' }, { sm_id: 5, nombre: 'Vendedora Uno' }] });
+    api.put.mockResolvedValue({ data: { telefonos: [], emails: [], vendedor: { ...vendedor, sm_id: 5, nombre: 'Vendedora Uno', asignable: false } } });
+    render(
+      <ModalDetalleCliente cliente={{ ...CLIENTE, sm_name: 'Pricing', vendedor_cliente: vendedor }} onClose={vi.fn()} onActualizar={vi.fn()} />,
+      { wrapper: MemoryRouter },
+    );
+
+    expect(screen.getByText('Asignado en Pricing · en GBP: Pricing')).toBeInTheDocument();
+    const select = await screen.findByRole('combobox', { name: 'Vendedor del cliente' });
+    await within(select).findByRole('option', { name: 'Vendedora Uno' });
+    await userEvent.selectOptions(select, '5');
+
+    expect(api.put).toHaveBeenCalledWith('/clientes/48213/vendedor', { sm_id: 5 });
+    // The answer is shown and, no longer theirs, it cannot be changed again.
+    await waitFor(() => expect(screen.queryByRole('combobox', { name: 'Vendedor del cliente' })).toBeNull());
+    expect(screen.getByText('Vendedora Uno')).toBeInTheDocument();
   });
 });
