@@ -10,7 +10,7 @@ document (`services/clientes_alta._reconciliar_gbp`) with no transaction open, t
   its Odoo partner made by the phase below;
 - no match `PLAZO_AUSENCIA` after the claim: GBP did not create it; the claim is deleted and the document is free;
 - no match yet, or the read failed: retried with the Odoo backoff (only the error type is kept);
-- several matches, one Pricing already holds, or one with another seller: kept `incierto` and no longer retried; the
+- several matches, or one Pricing already holds: kept `incierto` and no longer retried; the
   `usuarios.gestionar_odoo` holders get ONE bell notice (cust_ids and document type only) to check it by hand.
 
 Second phase, Odoo:

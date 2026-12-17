@@ -25,6 +25,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.exc import StaleDataError
 
+from app.core.config import settings
 from app.models.auditoria import Auditoria, TipoAccion, de_entidad
 from app.models.cliente_contacto import ClienteContacto, ClienteVendedor
 from app.models.tb_customer import TBCustomer
@@ -37,6 +38,15 @@ COMP_ID = 1
 # GBP's placeholder vendedores (owner L14: "Vendedor ML", "Vendedor Web", "VENDEDOR TN"): a customer with one of
 # them (or none) can be assigned a vendedor in Pricing. Not `vendedores_excluidos`: that list holds people too.
 VENDEDORES_GENERICOS = frozenset({10, 14, 22})
+
+
+def genericos() -> frozenset[int]:
+    """GBP's placeholder vendedores: the fixed ones plus GBP's "Pricing" seller when configured
+    (`GBP_VENDEDOR_PRICING_SM_ID`, the general WS user's cliente base gives it to every customer created from Pricing)."""
+    pricing = settings.GBP_VENDEDOR_PRICING_SM_ID
+    return VENDEDORES_GENERICOS | {pricing} if pricing else VENDEDORES_GENERICOS
+
+
 PERMISO_VENDEDOR = "clientes.asignar_vendedor"
 TIPOS = ("telefono", "email")
 FUENTES = ("manual", "whatsapp", "mail")
@@ -184,7 +194,7 @@ def _vendedor(gbp_sm_id: Optional[int], asignado: Optional[int], nombres: Dict[i
     gbp_sm_id = gbp_sm_id or None
     if asignado:
         sm_id, fuente = asignado, "pricing"
-    elif gbp_sm_id is not None and gbp_sm_id not in VENDEDORES_GENERICOS:
+    elif gbp_sm_id is not None and gbp_sm_id not in genericos():
         sm_id, fuente = gbp_sm_id, "gbp"
     else:
         sm_id, fuente = None, None
@@ -204,7 +214,7 @@ def _asignable():
     return (
         TBSalesman.comp_id == COMP_ID,
         TBSalesman.sm_disabled.isnot(True),
-        TBSalesman.sm_id.notin_(VENDEDORES_GENERICOS),
+        TBSalesman.sm_id.notin_(genericos()),
     )
 
 
@@ -334,7 +344,7 @@ def asignar_vendedor(db: Session, cust_id: int, sm_id: Optional[int], usuario: U
                 status=403,
             )
     if sm_id is not None:
-        if sm_id in VENDEDORES_GENERICOS:
+        if sm_id in genericos():
             raise ContactoError("Elegí un vendedor, no uno genérico")
         if not es_asignable(db, sm_id):
             raise ContactoError("Vendedor inexistente o deshabilitado")

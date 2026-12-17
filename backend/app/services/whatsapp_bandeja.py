@@ -32,7 +32,7 @@ from app.models.tb_customer import TBCustomer
 from app.models.whatsapp import WhatsappChat, WhatsappDerivacion, WhatsappMessage, WhatsappPhone
 from app.models.whatsapp_carpetas import WhatsappCarpeta, WhatsappChatCarpeta, WhatsappChatEtiqueta, WhatsappEtiqueta
 from app.services import cliente_contacto
-from app.services.cliente_contacto import COMP_ID, VENDEDORES_GENERICOS, ContactoError
+from app.services.cliente_contacto import COMP_ID, ContactoError, genericos
 from app.services.clientes_busqueda import condicion_busqueda
 from app.services.whatsapp_accesos import Lector, linea_visible, visible
 from app.services.whatsapp_vinculos import busqueda_chat, columnas_estado
@@ -137,14 +137,15 @@ class Linea:
 
 
 def _vendedor_sql():
-    """(sm_id, fuente) of the chat's effective vendedor, in SQL so `mios` filters and counts in the database."""
+    """(sm_id, fuente) of the chat's effective vendedor, in SQL so `mios` filters and counts in the database: the
+    customer's in Pricing, else GBP's person (`cliente_contacto._vendedor`), else the line's owner."""
     gbp = func.nullif(Cu.sm_id, 0)
-    generico = or_(gbp.is_(None), gbp.in_(VENDEDORES_GENERICOS))
-    del_cliente = case((generico, Cv.sm_id), else_=gbp)
+    generico = or_(gbp.is_(None), gbp.in_(genericos()))
+    del_cliente = func.coalesce(Cv.sm_id, case((generico, None), else_=gbp))
     tiene = and_(C.cust_id.isnot(None), del_cliente.isnot(None))
     sm_id = case((tiene, del_cliente), else_=P.sm_id)
     fuente = case(
-        (and_(tiene, generico), "pricing"),
+        (and_(tiene, Cv.sm_id.isnot(None)), "pricing"),
         (tiene, "gbp"),
         (P.sm_id.isnot(None), "telefono"),
         else_=None,

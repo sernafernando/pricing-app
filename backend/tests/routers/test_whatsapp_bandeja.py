@@ -151,6 +151,19 @@ def test_each_chat_carries_its_customer_vendedor_and_last_message(client, auth_h
     assert pricing["sin_responder_desde"] is None and de_beto["sin_responder_desde"] is None
 
 
+def test_pricings_vendedor_wins_over_gbps_person_in_the_list_and_mios(
+    client, db, auth_headers, bandeja, ver, active_user
+):
+    """Owner 17/12: the seller assigned in Pricing overrides GBP's person (customers of sellers who left)."""
+    db.add(ClienteVendedor(cust_id=100, sm_id=BETO))  # GBP says Ana
+    db.flush()
+    items = {i["chat_id"]: i for i in client.get(CHATS, headers=auth_headers).json()["items"]}
+    assert items[bandeja["gbp"].id]["vendedor"] == {"sm_id": BETO, "nombre": "BETO VENTAS", "fuente": "pricing"}
+    active_user.sm_id = BETO
+    r = client.get(CHATS, params={"filtro": "mios"}, headers=auth_headers)
+    assert bandeja["gbp"].id in _ids(r)
+
+
 @pytest.mark.parametrize(
     "filtro, esperados",
     [

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import pytest
 
+from app.core.config import settings
 from app.models.auditoria import Auditoria, TipoAccion
 from app.models.cliente_contacto import ClienteContacto, ClienteVendedor
 from app.models.tb_customer import TBCustomer
@@ -366,6 +367,30 @@ class TestVendedor:
         active_user.sm_id = 6
         db.flush()
         assert client.get(f"/api/clientes/{PERSONA}", headers=auth_headers).json()["vendedor_cliente"]["asignable"]
+
+    def test_gbps_pricing_seller_is_a_placeholder(self, client, db, auth_headers, mundo, asignar, monkeypatch):
+        """GBP's "Pricing" seller (every customer created from Pricing gets it) is never a real seller or a choice."""
+        monkeypatch.setattr(settings, "GBP_VENDEDOR_PRICING_SM_ID", 99)
+        db.add_all(
+            [
+                TBSalesman(comp_id=1, sm_id=99, sm_name="Pricing"),
+                TBCustomer(comp_id=1, cust_id=500, cust_name="CLIENTE NUEVO", sm_id=99),
+            ]
+        )
+        db.flush()
+        r = client.put(VEND.format(500), json={"sm_id": 99}, headers=auth_headers)
+        assert r.status_code == 422
+        r = client.put(VEND.format(500), json={"sm_id": None}, headers=auth_headers)
+        assert r.json()["vendedor"] == {
+            "sm_id": None,
+            "nombre": None,
+            "fuente": None,
+            "gbp_sm_id": 99,
+            "gbp_nombre": "Pricing",
+            "asignable": True,
+        }
+        opciones = client.get("/api/clientes/asignacion/vendedores", headers=auth_headers).json()
+        assert 99 not in {v["sm_id"] for v in opciones}
 
     def test_needs_its_permission_unless_it_is_the_customers_seller(
         self, client, db, auth_headers, mundo, editar, active_user

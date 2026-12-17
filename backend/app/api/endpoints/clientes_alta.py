@@ -27,7 +27,7 @@ def opciones(
     db: Session = Depends(get_db),
 ) -> dict:
     """Document types, fiscal classes, Argentine provinces, the DNI default fiscal class, whether creating in GBP is
-    on, and this creator's seller choice (the sellers with a GBP WS user, the default, whether it can change)."""
+    on, and this creator's seller choice (every enabled person, the default, whether it can change)."""
     return servicio.opciones(db, user)
 
 
