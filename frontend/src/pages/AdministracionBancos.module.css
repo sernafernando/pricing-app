@@ -422,7 +422,7 @@
 
 .movTable th {
   padding: var(--spacing-sm) var(--spacing-md);
-  text-align: left;
+  text-align: center;
   font-weight: 500;
   color: var(--cf-text-secondary);
   border-bottom: 1px solid var(--cf-border-default);

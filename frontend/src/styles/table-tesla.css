@@ -64,6 +64,14 @@
    TABLA BASE
    ============================================ */
 
+/* Every column title is centred, app-wide: cells keep their own alignment (figures right, text left), and a title
+   pushed to one side sits far from data aligned to the other. Screens must not override this on header cells
+   (guarded by styles/__tests__/tableHeadersCentered.test.js). */
+th,
+[role='columnheader'] {
+  text-align: center;
+}
+
 .table-tesla {
   width: 100%;
   border-collapse: separate;
@@ -90,7 +98,7 @@
 
 .table-tesla-head th {
   padding: var(--spacing-md) var(--spacing-md);
-  text-align: left;
+  text-align: center;
   
   /* Tipografía mejorada */
   font-size: var(--font-xs);

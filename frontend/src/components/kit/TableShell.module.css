@@ -36,7 +36,7 @@
   top: 0;
   z-index: 2;
   padding: var(--space-3);
-  text-align: left;
+  text-align: center;
   font-size: var(--font-xs);
   font-weight: var(--font-semibold);
   letter-spacing: 0.06em;
@@ -95,7 +95,6 @@
   border-left: 1px solid var(--ventas-divider);
 }
 
-.headCell[data-align='right'],
 .cell[data-align='right'] {
   text-align: right;
 }

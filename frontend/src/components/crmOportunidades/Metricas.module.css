@@ -71,12 +71,14 @@
 .tabla th,
 .tabla td {
   padding: 8px 12px;
-  text-align: right;
   white-space: nowrap;
   border-bottom: 1px solid var(--cf-border-default);
 }
 
-.tabla th:nth-child(-n + 2),
+.tabla td {
+  text-align: right;
+}
+
 .tabla td:nth-child(-n + 2) {
   text-align: left;
 }
