@@ -5,10 +5,19 @@ from datetime import UTC, datetime
 from fastapi import APIRouter, Depends, BackgroundTasks
 from fastapi.responses import StreamingResponse
 from app.core.database import get_background_db
+from app.core.exceptions import ErrorCode, api_error
+from app.services.permisos_service import PermisosService
 from app.services.sync_precios_ml import sincronizar_precios_ml, PRICELISTS
-from app.api.deps import get_current_user, get_current_user_transient
+from app.api.deps import get_admin_or_localhost, get_current_user_transient, require_permiso
 
 router = APIRouter()
+
+# The backend asks for a permission too (security, same class as #2742), not only the frontend route:
+# - the full sync is the button of Items sin MLA -> Comparacion de listas (that tab's permission);
+# - the price lists are read only by the assistant (MCP), under the admin panel's permission;
+# - the price sync has no screen: the gate of its sibling sync POSTs (`sync.py`), an admin or a localhost script.
+PERMISO_SYNC_FULL = "admin.ver_comparacion_listas_ml"
+PERMISO_LISTAS = "admin.ver_panel"
 
 
 class QueueWriter:
@@ -37,7 +46,7 @@ class QueueWriter:
 def sincronizar_precios(
     background_tasks: BackgroundTasks,
     pricelist_id: int = None,
-    current_user=Depends(get_current_user),
+    current_user=Depends(get_admin_or_localhost),
 ):
     """
     Sincroniza precios de MercadoLibre.
@@ -55,7 +64,7 @@ def sincronizar_precios(
 
 
 @router.get("/sync-ml/listas")
-def listar_listas(current_user=Depends(get_current_user)):
+def listar_listas(current_user=Depends(require_permiso(PERMISO_LISTAS))):
     """Lista las pricelists disponibles"""
     return {"listas": PRICELISTS}
 
@@ -68,7 +77,12 @@ async def sincronizar_publicaciones_full(
     Ejecuta sync_ml_items_publicados_full (GBP) + sync_ml_publications_incremental (API ML).
     Usa asyncio.Queue + QueueWriter para capturar print() en tiempo real
     y streamear el progreso al frontend línea por línea.
+    The permission is checked with a short session of its own: nothing is held across the stream.
     """
+    with get_background_db() as db:
+        permitido = PermisosService(db).tiene_permiso(current_user, PERMISO_SYNC_FULL)
+    if not permitido:
+        raise api_error(403, ErrorCode.INSUFFICIENT_PERMISSIONS, f"Permiso requerido: {PERMISO_SYNC_FULL}")
     from app.scripts.sync_ml_items_publicados_full import sync_items_publicados_full
     from app.scripts.sync_ml_publications_incremental import sync_ml_publications_incremental
 

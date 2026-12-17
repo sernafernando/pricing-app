@@ -8,21 +8,12 @@ import {
   ChevronDown, ChevronUp, MapPin,
 } from 'lucide-react';
 import styles from './RRHHHorarios.module.css';
+import { formatFichadaDate, formatFichadaTime, rolDeFichada } from './rrhhFichadas';
 
-const formatFichadaDate = (ts) => {
-  if (!ts) return '-';
-  const d = new Date(ts);
-  return d.toLocaleDateString('es-AR', {
-    day: '2-digit', month: '2-digit', year: 'numeric',
-  });
-};
-
-const formatFichadaTime = (ts) => {
-  if (!ts) return '-';
-  const d = new Date(ts);
-  return d.toLocaleTimeString('es-AR', {
-    hour: '2-digit', minute: '2-digit', hour12: false,
-  });
+const ROL_BADGE = {
+  entrada: styles.badgeEntrada,
+  salida: styles.badgeSalida,
+  intermedia: styles.badgeIntermedia,
 };
 
 const formatDate = (dateStr) => {
@@ -778,9 +769,9 @@ export default function RRHHHorarios() {
                       <td className={styles.cellFecha}>{formatFichadaDate(f.timestamp)}</td>
                       <td>
                         <div className={styles.fichadaCell}>
-                          <span className={f.tipo === 'entrada' ? styles.badgeEntrada : styles.badgeSalida}>
-                            {f.tipo === 'entrada' ? <LogIn size={12} /> : <LogOut size={12} />}
-                            {' '}{f.tipo}
+                          <span className={ROL_BADGE[rolDeFichada(f).rol] || styles.badgeEntrada}>
+                            {rolDeFichada(f).rol === 'salida' ? <LogOut size={12} /> : <LogIn size={12} />}
+                            {' '}{rolDeFichada(f).label}
                           </span>
                           <span
                             className={styles[PUNTUALIDAD_STYLE[f.puntualidad]] || styles.fichadaHora}

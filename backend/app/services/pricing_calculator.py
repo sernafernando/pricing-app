@@ -1,7 +1,7 @@
 import logging
 import math
 from dataclasses import dataclass, field
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, Iterable, Optional, Tuple
 from app.models.tipo_cambio import TipoCambio
 from app.models.comision_config import SubcategoriaGrupo, ComisionListaGrupo
 from app.models.comision_versionada import ComisionVersion, ComisionBase, ComisionAdicionalCuota
@@ -325,6 +325,7 @@ class ContextoPricing:
     _constantes: Optional[Dict[str, float]] = field(default=None, init=False, repr=False)
     _grupos: Dict[Optional[int], int] = field(default_factory=dict, init=False, repr=False)
     _comisiones: Dict[Tuple[int, int], Optional[float]] = field(default_factory=dict, init=False, repr=False)
+    _ofertas: Dict[int, Optional[Tuple[Any, Any]]] = field(default_factory=dict, init=False, repr=False)
 
     @property
     def constantes(self) -> Dict[str, float]:
@@ -342,6 +343,51 @@ class ContextoPricing:
         if clave not in self._comisiones:
             self._comisiones[clave] = obtener_comision_base(self.db, pricelist_id, grupo_id)
         return self._comisiones[clave]
+
+    def precargar_ofertas(self, item_ids: Iterable[int], *, lote_nuevo: bool = False) -> None:
+        """Read the publications and today's offers of `item_ids` in two queries, for `oferta_vigente`. `lote_nuevo`
+        drops the previous chunk's offers first, so a pass that reuses one context over the whole catalog (the dollar
+        pass, the sync) holds one chunk's offers at a time."""
+        if lote_nuevo:
+            self._ofertas = {}
+        faltan = sorted({i for i in item_ids if i not in self._ofertas})
+        if not faltan:
+            return
+        from app.models.oferta_ml import OfertaML
+        from app.models.publicacion_ml import PublicacionML
+
+        hoy = date.today()
+        pubs = (
+            self.db.query(PublicacionML)
+            .filter(PublicacionML.item_id.in_(faltan))
+            .order_by(PublicacionML.item_id, PublicacionML.id)
+            .all()
+        )
+        mejor_por_mla: Dict[str, Any] = {}
+        if pubs:
+            ofertas = (
+                self.db.query(OfertaML)
+                .filter(
+                    OfertaML.mla.in_({p.mla for p in pubs}),
+                    OfertaML.fecha_desde <= hoy,
+                    OfertaML.fecha_hasta >= hoy,
+                    OfertaML.pvp_seller.isnot(None),
+                )
+                .order_by(OfertaML.mla, OfertaML.fecha_desde.desc(), OfertaML.id.desc())
+                .all()
+            )
+            for oferta in ofertas:
+                mejor_por_mla.setdefault(oferta.mla, oferta)  # the latest started one per publication
+        for item_id in faltan:
+            self._ofertas[item_id] = None
+        for pub in pubs:
+            if self._ofertas[pub.item_id] is None and pub.mla in mejor_por_mla:
+                self._ofertas[pub.item_id] = (pub, mejor_por_mla[pub.mla])  # the first publication with an offer
+
+    def oferta_vigente(self, item_id: int) -> Optional[Tuple[Any, Any]]:
+        """(publication, offer) of the product's current ML offer, or None; read here when not preloaded."""
+        self.precargar_ofertas([item_id])
+        return self._ofertas[item_id]
 
 
 def _grupo_y_comision(
@@ -549,27 +595,28 @@ def calcular_markup_oferta(
 
         hoy = date.today()
 
-        # Buscar publicación del producto
-        pubs = db.query(PublicacionML).filter(PublicacionML.item_id == producto.item_id).all()
-
         mejor_oferta = None
         mejor_pub = None
 
-        for pub in pubs:
-            oferta = (
-                db.query(OfertaML)
-                .filter(
-                    OfertaML.mla == pub.mla,
-                    OfertaML.fecha_desde <= hoy,
-                    OfertaML.fecha_hasta >= hoy,
-                    OfertaML.pvp_seller.isnot(None),
+        if contexto is not None:  # the batch read them once (`ContextoPricing.precargar_ofertas`)
+            vigente = contexto.oferta_vigente(producto.item_id)
+            if vigente is not None:
+                mejor_pub, mejor_oferta = vigente
+        else:  # one product on its own: its publications, then each one's latest started current offer
+            pubs = db.query(PublicacionML).filter(PublicacionML.item_id == producto.item_id).all()
+            for pub in pubs:
+                oferta = (
+                    db.query(OfertaML)
+                    .filter(
+                        OfertaML.mla == pub.mla,
+                        OfertaML.fecha_desde <= hoy,
+                        OfertaML.fecha_hasta >= hoy,
+                        OfertaML.pvp_seller.isnot(None),
+                    )
+                    .order_by(OfertaML.fecha_desde.desc())
+                    .first()
                 )
-                .order_by(OfertaML.fecha_desde.desc())
-                .first()
-            )
-
-            if oferta:
-                if not mejor_oferta:
+                if oferta and not mejor_oferta:
                     mejor_oferta = oferta
                     mejor_pub = pub
 

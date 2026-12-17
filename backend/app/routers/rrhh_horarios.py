@@ -30,6 +30,16 @@ from app.models.rrhh_horario import RRHHHorarioConfig, RRHHHorarioExcepcion
 from app.models.usuario import Usuario
 from app.services.permisos_service import PermisosService
 from app.services.rrhh_hikvision_client import HikvisionClient
+from app.services.rrhh_jornada import (
+    ENTRADA,
+    INTERMEDIA,
+    Jornada,
+    dias_locales,
+    hora_local,
+    instante_local,
+    jornadas_por_empleado,
+    ventana_consulta,
+)
 
 router = APIRouter(prefix="/rrhh", tags=["rrhh-horarios"])
 
@@ -55,6 +65,11 @@ class FichadaResponse(BaseModel):
     registrado_por_nombre: str = ""
     motivo_manual: Optional[str] = None
     horas_dia: Optional[float] = None
+    # The punch's role in its work day (first entrada, last salida, the ones in between do not count) and the local
+    # date of that work day (a night-shift salida after midnight belongs to the previous day).
+    rol: Optional[str] = None
+    computa: Optional[bool] = None
+    jornada: Optional[date] = None
     minutos_tarde: Optional[int] = None
     puntualidad: Optional[str] = None  # "a_tiempo" | "tolerancia" | "tarde" | None
     # Mobile geo fields (informative, NULL for non-mobile fichadas)
@@ -393,10 +408,11 @@ def listar_fichadas(
 
     if empleado_id:
         base_query = base_query.filter(RRHHFichada.empleado_id == empleado_id)
+    # Dates are Buenos Aires days, not UTC ones.
     if fecha_desde:
-        base_query = base_query.filter(RRHHFichada.timestamp >= datetime.combine(fecha_desde, time.min))
+        base_query = base_query.filter(RRHHFichada.timestamp >= dias_locales(fecha_desde, fecha_desde)[0])
     if fecha_hasta:
-        base_query = base_query.filter(RRHHFichada.timestamp <= datetime.combine(fecha_hasta, time(23, 59, 59)))
+        base_query = base_query.filter(RRHHFichada.timestamp < dias_locales(fecha_hasta, fecha_hasta)[1])
     if tipo:
         _validate_tipo_fichada(tipo)
         base_query = base_query.filter(RRHHFichada.tipo == tipo)
@@ -423,84 +439,45 @@ def listar_fichadas(
         .all()
     )
 
-    # ── Calculate horas_dia per employee+day ──
-    emp_day_pairs: set[tuple[int, date]] = set()
-    for f in fichadas:
-        if f.empleado_id and hasattr(f.timestamp, "date"):
-            emp_day_pairs.add((f.empleado_id, f.timestamp.date()))
-
-    horas_dia_map: dict[tuple[int, date], float] = {}
-    if emp_day_pairs:
-        for emp_id, dia in emp_day_pairs:
-            dia_fichadas = (
-                db.query(RRHHFichada)
-                .filter(
-                    RRHHFichada.empleado_id == emp_id,
-                    RRHHFichada.timestamp >= datetime.combine(dia, time.min),
-                    RRHHFichada.timestamp <= datetime.combine(dia, time(23, 59, 59)),
-                )
-                .order_by(RRHHFichada.timestamp.asc())
-                .all()
-            )
-            entradas = [ff for ff in dia_fichadas if ff.tipo == "entrada"]
-            salidas = [ff for ff in dia_fichadas if ff.tipo == "salida"]
-            pares = min(len(entradas), len(salidas))
-            minutos = 0.0
-            for i in range(pares):
-                delta = salidas[i].timestamp - entradas[i].timestamp
-                minutos += max(delta.total_seconds() / 60, 0)
-            horas_dia_map[(emp_id, dia)] = round(minutos / 60, 2)
-
-    # ── Tardiness: build horario map + first-entry map ──
+    # ── Work days (owner rule, app.services.rrhh_jornada): role, hours and first entrada of each punch's day ──
     page_emp_ids = list({f.empleado_id for f in fichadas if f.empleado_id})
-    horario_map = _build_horario_map(db, page_emp_ids)
-
-    # First entry per (employee, day) — to mark only the first entry, not salidas
-    from sqlalchemy import func as sa_func
-
-    primera_entrada_map: dict[tuple[int, str], datetime] = {}
-    if page_emp_ids and emp_day_pairs:
-        first_entries = (
-            db.query(
-                RRHHFichada.empleado_id,
-                sa_func.date(RRHHFichada.timestamp).label("fecha"),
-                sa_func.min(RRHHFichada.timestamp).label("primera"),
-            )
+    jornada_de: dict[int, Jornada] = {}
+    if page_emp_ids:
+        fechas = [hora_local(f.timestamp).date() for f in fichadas if f.empleado_id]
+        inicio, fin = ventana_consulta(min(fechas), max(fechas))
+        vecinas = (
+            db.query(RRHHFichada)
             .filter(
                 RRHHFichada.empleado_id.in_(page_emp_ids),
-                RRHHFichada.tipo == "entrada",
-                RRHHFichada.timestamp >= datetime.combine(min(d for _, d in emp_day_pairs), time.min),
-                RRHHFichada.timestamp <= datetime.combine(max(d for _, d in emp_day_pairs), time(23, 59, 59)),
+                RRHHFichada.timestamp >= inicio,
+                RRHHFichada.timestamp < fin,
             )
-            .group_by(RRHHFichada.empleado_id, sa_func.date(RRHHFichada.timestamp))
             .all()
         )
-        for row in first_entries:
-            fecha_iso = row.fecha if isinstance(row.fecha, str) else row.fecha.isoformat()
-            primera_entrada_map[(row.empleado_id, fecha_iso)] = row.primera
+        for dias in jornadas_por_empleado(vecinas).values():
+            for jornada in dias:
+                for ff in jornada.fichadas:
+                    jornada_de[ff.id] = jornada
+
+    horario_map = _build_horario_map(db, page_emp_ids)
 
     items = []
     for f in fichadas:
         emp = f.empleado
-        horas = None
+        horas = rol = computa = dia_jornada = None
         minutos_tarde = None
         puntualidad = None
-        if f.empleado_id and hasattr(f.timestamp, "date"):
-            horas = horas_dia_map.get((f.empleado_id, f.timestamp.date()))
-            # Tardiness: only for "entrada" fichadas that are the first of the day
-            if f.tipo == "entrada":
-                horario_info = horario_map.get(f.empleado_id)
-                if horario_info:
-                    fecha_iso = f.timestamp.date().isoformat()
-                    primera = primera_entrada_map.get((f.empleado_id, fecha_iso))
-                    if primera and abs((f.timestamp - primera).total_seconds()) < 60:
-                        h_entrada, h_tolerancia, h_dias = horario_info
-                        minutos_tarde, puntualidad = _calc_puntualidad(
-                            f.timestamp,
-                            h_entrada,
-                            h_tolerancia,
-                            h_dias,
-                        )
+        jornada = jornada_de.get(f.id)
+        if jornada is not None:
+            rol = jornada.rol(next(ff for ff in jornada.fichadas if ff.id == f.id))
+            computa = rol != INTERMEDIA
+            dia_jornada = jornada.fecha
+            horas = round(jornada.minutos / 60, 2) if jornada.minutos is not None else None
+            # Tardiness: only the work day's entrada (its first punch)
+            horario_info = horario_map.get(f.empleado_id)
+            if rol == ENTRADA and horario_info:
+                h_entrada, h_tolerancia, h_dias = horario_info
+                minutos_tarde, puntualidad = _calc_puntualidad(f.timestamp, h_entrada, h_tolerancia, h_dias)
         items.append(
             FichadaResponse(
                 id=f.id,
@@ -508,7 +485,7 @@ def listar_fichadas(
                 empleado_nombre=f"{emp.apellido}, {emp.nombre}" if emp else "",
                 empleado_legajo=emp.legajo if emp else "",
                 hikvision_employee_no=f.hikvision_employee_no,
-                timestamp=f.timestamp,
+                timestamp=hora_local(f.timestamp),
                 tipo=f.tipo,
                 origen=f.origen,
                 device_serial=f.device_serial,
@@ -516,6 +493,9 @@ def listar_fichadas(
                 registrado_por_nombre=(f.registrado_por.nombre if f.registrado_por else ""),
                 motivo_manual=f.motivo_manual,
                 horas_dia=horas,
+                rol=rol,
+                computa=computa,
+                jornada=dia_jornada,
                 minutos_tarde=minutos_tarde,
                 puntualidad=puntualidad,
                 latitud=float(f.latitud) if f.latitud is not None else None,
@@ -547,7 +527,8 @@ def registrar_fichada_manual(
 
     fichada = RRHHFichada(
         empleado_id=data.empleado_id,
-        timestamp=data.timestamp,
+        # The form sends the local time the person typed; stored as the UTC instant, like every source.
+        timestamp=instante_local(data.timestamp),
         tipo=data.tipo,
         origen=OrigenFichada.MANUAL.value,
         registrado_por_id=current_user.id,
@@ -562,7 +543,7 @@ def registrar_fichada_manual(
         empleado_id=fichada.empleado_id,
         empleado_nombre=f"{empleado.apellido}, {empleado.nombre}",
         empleado_legajo=empleado.legajo or "",
-        timestamp=fichada.timestamp,
+        timestamp=hora_local(fichada.timestamp),
         tipo=fichada.tipo,
         origen=fichada.origen,
         device_serial=fichada.device_serial,
@@ -678,7 +659,7 @@ def actualizar_motivo_fichada(
         empleado_id=fichada.empleado_id,
         empleado_nombre=f"{emp.apellido}, {emp.nombre}" if emp else "",
         empleado_legajo=emp.legajo if emp else "",
-        timestamp=fichada.timestamp,
+        timestamp=hora_local(fichada.timestamp),
         tipo=fichada.tipo,
         origen=fichada.origen,
         device_serial=fichada.device_serial,
