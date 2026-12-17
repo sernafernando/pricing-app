@@ -427,6 +427,7 @@ class TestRecomputeItemMarkupRecompute:
                 return_value=[_active_promo("PROMO-A", 700.0)],
             ),
             # The one shared recompute after the write (`recalcular_tras_cambio_de_precio`) stores them
+            patch("app.services.recalcular_markups_service._markup_clasica", return_value=5.0),  # a Clásica commission
             patch("app.services.recalcular_markups_service.calcular_markup_rebate", return_value=42.0) as mock_rebate,
             patch("app.services.recalcular_markups_service.calcular_markup_oferta", return_value=17.0) as mock_oferta,
         ):
@@ -461,6 +462,7 @@ class TestRecomputeItemMarkupRecompute:
                 return_value=[_active_promo("PROMO-A", 700.0)],
             ),
             # The one shared recompute after the write (`recalcular_tras_cambio_de_precio`) stores them
+            patch("app.services.recalcular_markups_service._markup_clasica", return_value=5.0),  # a Clásica commission
             patch("app.services.recalcular_markups_service.calcular_markup_rebate", return_value=10.0),
             patch("app.services.recalcular_markups_service.calcular_markup_oferta", return_value=8.0),
         ):

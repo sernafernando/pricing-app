@@ -169,13 +169,14 @@ function columnas({ costo, conIva, desde, conFicha }) {
       key: 'nombre',
       header: 'Cliente',
       sortable: true,
-      width: 200,
+      width: 207,
       // One line: a long name is cut, the whole of it in the tooltip.
       render: (row) => <ClienteCelda row={row} conFicha={conFicha} />,
     },
     { key: 'vendedores', header: 'Vendedor', sortable: true, width: 135, render: (row) => <Vendedores row={row} /> },
     numero('unidades', 'Unidades', (row) => formatUnits(row.unidades)),
-    numero('venta', `Venta ${ivaTexto(conIva)}`, (row) => money(row[ventaKey(conIva)]), (row) => row[ventaKey(conIva)]),
+    // Its header ("Venta sin IVA" and the sort arrow) is wider than its figures: its least width keeps it whole.
+    { ...numero('venta', `Venta ${ivaTexto(conIva)}`, (row) => money(row[ventaKey(conIva)]), (row) => row[ventaKey(conIva)]), width: 132 },
     numero('participacion', '% del total', (row) => formatPct(row.participacion)),
     numero('compras', 'Compras', (row) => INT_FORMAT.format(row.compras)),
     numero('ticket', 'Ticket prom.', (row) => money(ticket(row, conIva)), (row) => ticket(row, conIva)),
@@ -539,17 +540,22 @@ export default function ClientesResumen({ params, costo, conIva = false, ocultas
   return (
     <div className={styles.vista} data-clientes>
       <div className={styles.barra}>
-        <section className={styles.totales} aria-label="Totales de clientes">
-          <strong>{`${INT_FORMAT.format(data.rows.length)} clientes`}</strong>
-          <span>
-            {`Venta ${ivaTexto(conIva)}: `}
-            <strong>{money(venta)}</strong>
-          </span>
-          <span>{`${formatUnits(unidades)} unidades`}</span>
-          {marcasElegidas.length > 0 && (
-            <span className={styles.secondary}>{`Solo compras de ${marcasElegidas.join(', ')}`}</span>
-          )}
-          {cf > 0 && <span className={styles.secondary}>{`Además ${INT_FORMAT.format(cf)} comprobantes a consumidor final (no son clientes)`}</span>}
+        {/* Stat blocks like Métricas' KPI cards (owner 16/12): a small muted label over its figure. */}
+        <section aria-label="Totales de clientes">
+          <dl className={styles.totales}>
+            <div className={styles.stat}>
+              <dt className={styles.statLabel}>Clientes</dt>
+              <dd className={styles.statValue}>{INT_FORMAT.format(data.rows.length)}</dd>
+            </div>
+            <div className={styles.stat}>
+              <dt className={styles.statLabel}>{`Venta ${ivaTexto(conIva)}`}</dt>
+              <dd className={styles.statValue}>{money(venta)}</dd>
+            </div>
+            <div className={styles.stat}>
+              <dt className={styles.statLabel}>Unidades</dt>
+              <dd className={styles.statValue}>{formatUnits(unidades)}</dd>
+            </div>
+          </dl>
         </section>
         <div className={styles.acciones}>
           {filtroMarcas && (
@@ -561,7 +567,6 @@ export default function ClientesResumen({ params, costo, conIva = false, ocultas
                 hideCategorias
                 hideSubcategorias
                 hidePm
-                compact
               />
             </div>
           )}
@@ -572,6 +577,12 @@ export default function ClientesResumen({ params, costo, conIva = false, ocultas
           <Selector columns={resto} visibles={visibles} onToggle={toggle} />
         </div>
       </div>
+      {(marcasElegidas.length > 0 || cf > 0) && (
+        <p className={styles.notas}>
+          {marcasElegidas.length > 0 && <span>{`Solo compras de ${marcasElegidas.join(', ')}`}</span>}
+          {cf > 0 && <span>{`Además ${INT_FORMAT.format(cf)} comprobantes a consumidor final (no son clientes)`}</span>}
+        </p>
+      )}
       {chatsError && (
         <p role="status" className={styles.aviso}>
           No se pudieron cargar los chats de WhatsApp: los clientes se ven sin su ícono.

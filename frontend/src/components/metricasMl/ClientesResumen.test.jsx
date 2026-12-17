@@ -168,10 +168,11 @@ describe('ClientesResumen', () => {
     expect(within(b).getByTitle('Atrasado: suele comprar cada 2 días')).toHaveTextContent('27 d');
 
     const totales = screen.getByRole('region', { name: 'Totales de clientes' });
-    expect(within(totales).getByText('2 clientes')).toBeInTheDocument();
-    expect(within(totales).getByText('$ 4.000,00')).toBeInTheDocument();
-    expect(within(totales).getByText(/Venta sin IVA/)).toBeInTheDocument();
-    expect(within(totales).getByText(/3 comprobantes a consumidor final/)).toBeInTheDocument();
+    // Stat blocks (owner 16/12): each figure under its label.
+    const stat = (label) => within(totales).getByText(label).closest('div');
+    expect(stat('Clientes')).toHaveTextContent('Clientes2');
+    expect(stat('Venta sin IVA')).toHaveTextContent('Venta sin IVA$ 4.000,00');
+    expect(screen.getByText(/3 comprobantes a consumidor final/)).toBeInTheDocument();
   });
 
   // Owner 09/12: "si quiero achicar la última columna no me deja por que la tabla está clavada al borde".

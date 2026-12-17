@@ -10,13 +10,13 @@ every screen that calls it (any-of), so no current user loses access:
   the Claims dashboard (`rma.ver`) shows `ClaimCards` too.
 
 The ML attachment proxies stay without login: they only serve URLs signed by these (now gated) messages endpoints.
+The allowed side asserts a real 200 on Postgres (`test_seriales_permisos_postgres.py`, verify of #2743).
 Invented data; ML is never called.
 """
 
 from __future__ import annotations
 
 import pytest
-from fastapi.testclient import TestClient
 
 import app.routers.seriales_messages as seriales_messages
 
@@ -57,12 +57,3 @@ def sin_ml(monkeypatch):
 def test_a_logged_in_user_without_the_screen_permission_gets_403(client, auth_headers, url):
     r = client.get(url, headers=auth_headers)
     assert r.status_code == 403, (url, r.status_code, r.text[:200])
-
-
-@pytest.mark.parametrize("url, permiso", [(u, p) for u, permisos in ENDPOINTS for p in permisos])
-def test_each_screen_that_calls_it_keeps_access(client, auth_headers, rol_ventas, grant_permiso, url, permiso):
-    grant_permiso(rol_ventas, permiso)
-    # Some handlers run Postgres-only SQL: on SQLite they may fail after the gate, which is not what is checked here.
-    sin_excepciones = TestClient(client.app, raise_server_exceptions=False)
-    r = sin_excepciones.get(url, headers=auth_headers)
-    assert r.status_code != 403, (url, permiso, r.text[:200])

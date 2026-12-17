@@ -2,7 +2,7 @@
 
 Real Postgres sessions: A checks and inserts a range while holding the campaign lock; B loading an overlapping
 range of the same campaign waits for A's commit and is then rejected (the API's 422 on `date_from`). A different
-campaign does not wait. An edit of a contribution another session is deleting waits for that delete and finds nothing
+campaign does not wait: its load finishes while A still holds the lock (events, not wall-clock thresholds). An edit of a contribution another session is deleting waits for that delete and finds nothing
 (the API's 404), instead of failing on commit.
 """
 
@@ -22,7 +22,8 @@ from app.models.producto import ProductoERP
 from app.services.ml_ads import contributions
 
 ADV, CAMP, OTHER = 714700, 351001, 351002
-HOLD = 0.6  # seconds A keeps the lock
+HOLD = 0.6  # seconds A keeps the lock when nobody releases it
+LONG_HOLD = 30  # upper bound for a hold the test releases itself
 
 
 def _data(campaign_id: int, start: int, end: int) -> contributions.ContributionData:
@@ -47,32 +48,36 @@ def sessions(pg_ads_write_engine):
         conn.execute(text("DELETE FROM auditoria"))
 
 
-def _hold_lock(make, locked: threading.Event) -> None:
+def _hold_lock(make, locked: threading.Event, release: threading.Event, releasing: threading.Event, hold: float):
     with make() as db:
         data = _data(CAMP, 1, 31)
         contributions._check(db, data)
         db.add(MlAdsCampaignContribution(**vars(data), created_by_id=1, updated_by_id=1))
         db.flush()
         locked.set()
-        time.sleep(HOLD)
+        release.wait(hold)
+        releasing.set()  # set before the commit: nothing waiting on the lock can resume before this
         db.commit()
 
 
-def _load_while_locked(make, data: contributions.ContributionData):
-    locked = threading.Event()
-    holder = threading.Thread(target=_hold_lock, args=(make, locked))
+def _load_while_locked(make, data: contributions.ContributionData, hold: float):
+    """Run B's load while A holds the campaign lock; return B's error and whether A had started releasing."""
+    locked, release, releasing = threading.Event(), threading.Event(), threading.Event()
+    holder = threading.Thread(target=_hold_lock, args=(make, locked, release, releasing, hold))
     holder.start()
     assert locked.wait(5)
-    started = time.monotonic()
     try:
-        with make() as db:
-            contributions.create(db, data, 2)
-        outcome = None
-    except contributions.ContributionError as exc:
-        outcome = exc
-    elapsed = time.monotonic() - started
-    holder.join()
-    return outcome, elapsed
+        try:
+            with make() as db:
+                contributions.create(db, data, 2)
+            outcome = None
+        except contributions.ContributionError as exc:
+            outcome = exc
+        released_before_b_finished = releasing.is_set()
+    finally:
+        release.set()
+        holder.join()
+    return outcome, released_before_b_finished
 
 
 def _count(make, campaign_id: int) -> int:
@@ -82,16 +87,16 @@ def _count(make, campaign_id: int) -> int:
 
 @pytest.mark.postgres
 def test_an_overlapping_load_waits_for_the_lock_and_is_rejected(sessions) -> None:
-    error, elapsed = _load_while_locked(sessions, _data(CAMP, 15, 20))
-    assert elapsed >= HOLD * 0.8
+    error, waited_for_a = _load_while_locked(sessions, _data(CAMP, 15, 20), HOLD)
+    assert waited_for_a
     assert error is not None and error.field == "date_from"
     assert _count(sessions, CAMP) == 1
 
 
 @pytest.mark.postgres
 def test_another_campaign_does_not_wait(sessions) -> None:
-    error, elapsed = _load_while_locked(sessions, _data(OTHER, 15, 20))
-    assert error is None and elapsed < HOLD * 0.5
+    error, waited_for_a = _load_while_locked(sessions, _data(OTHER, 15, 20), LONG_HOLD)
+    assert error is None and not waited_for_a
     assert (_count(sessions, CAMP), _count(sessions, OTHER)) == (1, 1)
 
 
