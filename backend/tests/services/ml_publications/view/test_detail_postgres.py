@@ -706,3 +706,92 @@ class TestExtraFields:
     def test_anything_else_is_all_none(self, raw) -> None:
         extra = detail.extra_fields(raw)
         assert set(extra) == set(detail.EXTRA_FIELDS) and all(value is None for value in extra.values())
+
+
+# ── The header Precio and the markup read the same price (owner 2026-12-17, MLA1211214965): a campaign moved from
+# 47999 to 57000 two minutes after ML's sale_price was stored at 47999. The header showed the stale 47999 while the
+# markup was computed on the promo's 57000. With a started promo both now come from it (`_pick_price`'s order).
+
+PROMO_DICIEMBRE = {
+    "id": "C-MLA1981870",
+    "type": "SELLER_CAMPAIGN",
+    "status": "started",
+    "price": 57000,
+    "original_price": 74909,
+    "start_date": "2026-12-01T00:00:00",
+    "finish_date": "2026-12-31T23:59:59",
+    "name": "PREMIUM DICIEMBRE",
+}
+
+
+def campaign_item(conn, *, promotions=None, sale_amount=47999.0) -> None:
+    """MLA40, like MLA1211214965: a Clásica linked to product 70 at item level, ML's stored sale price from before
+    the campaign's last change, and (optionally) its seller promotions as ML returned them."""
+    seed.add_item(conn, "MLA40", listing_type_id="gold_special", price=74909, status="active")
+    if sale_amount is not None:
+        seed.add_sale_price(
+            conn, "MLA40", sale_amount, regular_amount=74909, promotion_type="custom", campaign_id="C-MLA1981870"
+        )
+    seed.add_link(conn, "MLA40", 70)
+    if promotions is not None:
+        started = sum(1 for p in promotions if p.get("status") == "started")
+        conn.execute(
+            text(
+                "INSERT INTO ml_item_seller_promotions (item_id, raw, started_count, http_status) "
+                "VALUES ('MLA40', CAST(:raw AS jsonb), :started, 200)"
+            ),
+            {"raw": json.dumps(promotions), "started": started},
+        )
+
+
+class TestHeaderPriceFollowsTheActivePromo:
+    def test_the_header_shows_the_started_promo_and_the_markup_is_computed_on_it(
+        self, client, rows, pg, analyst, pricing
+    ) -> None:
+        seed_rows(pg, lambda conn: campaign_item(conn, promotions=[PROMO_DICIEMBRE]))
+        body = body_of(client, analyst, "MLA40")
+        price = body["row"]["price"]
+        assert price["amount"] == 57000 and price["source"] == "promo_activa"
+        assert price["regular_amount"] == 74909 and price["campaign"] == "C-MLA1981870"
+        assert price["promotion_type"] == "SELLER_CAMPAIGN"
+        assert body["markup_breakdown"]["price"] == 57000 and body["markup_breakdown"]["price_source"] == "promo"
+
+    def test_without_margin_the_header_shows_the_started_promo_too(self, client, rows, pg, reader, pricing) -> None:
+        seed_rows(pg, lambda conn: campaign_item(conn, promotions=[PROMO_DICIEMBRE]))
+        assert body_of(client, reader, "MLA40")["row"]["price"]["amount"] == 57000
+
+    def test_among_started_promos_the_header_shows_the_one_ml_applies_the_lowest(
+        self, client, rows, pg, analyst, pricing
+    ) -> None:
+        cheaper = {**PROMO_DICIEMBRE, "id": "P-OTRA", "type": "DEAL", "price": 55000}
+        seed_rows(pg, lambda conn: campaign_item(conn, promotions=[PROMO_DICIEMBRE, cheaper]))
+        body = body_of(client, analyst, "MLA40")
+        assert body["row"]["price"]["amount"] == 55000 and body["row"]["price"]["campaign"] == "P-OTRA"
+        assert body["markup_breakdown"]["price"] == 55000
+
+    def test_a_candidate_promo_leaves_the_sale_price_as_before(self, client, rows, pg, analyst, pricing) -> None:
+        candidate = {**PROMO_DICIEMBRE, "status": "candidate"}
+        seed_rows(pg, lambda conn: campaign_item(conn, promotions=[candidate]))
+        body = body_of(client, analyst, "MLA40")
+        assert body["row"]["price"] == {
+            "amount": 47999.0,
+            "source": "sale_price",
+            "regular_amount": 74909.0,
+            "promotion_type": "custom",
+            "campaign": "C-MLA1981870",
+            "pricelist_id": body["row"]["price"]["pricelist_id"],
+            "lista_nombre": body["row"]["price"]["lista_nombre"],
+        }
+        assert body["markup_breakdown"]["price"] == 47999 and body["markup_breakdown"]["price_source"] == "sale_price"
+
+    def test_no_promo_and_no_sale_price_is_the_list_price_as_before(self, client, rows, pg, analyst, pricing) -> None:
+        seed_rows(pg, lambda conn: campaign_item(conn, promotions=None, sale_amount=None))
+        body = body_of(client, analyst, "MLA40")
+        price = body["row"]["price"]
+        assert (price["amount"], price["source"], price["regular_amount"], price["campaign"]) == (
+            74909.0,
+            "item_price",
+            None,
+            None,
+        )
+        assert body["markup_breakdown"]["price"] == 74909 and body["markup_breakdown"]["price_source"] == "item_price"

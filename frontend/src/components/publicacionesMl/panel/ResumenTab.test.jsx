@@ -171,6 +171,12 @@ describe('the data of the publication', () => {
     expect(valueOf(DATOS, 'Regular')).toHaveTextContent('112.000,00');
   });
 
+  it('labels the price of the started promo ML applies as the active promo', () => {
+    renderTab(makeDetail({ row: makeItem({ ...ITEMS[0], price: { ...ITEMS[0].price, amount: 57000, source: 'promo_activa' } }) }));
+    expect(valueOf(DATOS, 'Origen')).toHaveTextContent('Promo activa');
+    expect(valueOf(DATOS, 'Origen')).not.toHaveTextContent('aporta');
+  });
+
   it('labels the price that comes from Productos as such', () => {
     renderTab(makeDetail({ row: ITEMS[1] }));
     expect(valueOf(DATOS, 'Origen')).toHaveTextContent('Precio de Productos');

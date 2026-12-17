@@ -513,19 +513,47 @@ def _started_de_raw(mla: Optional[str], raw_promotions: Any) -> List[Dict[str, A
     return started
 
 
-def ingreso_promo_activa(raw_promotions: Any) -> Optional[float]:
-    """What the publication earns today from the promo ML applies ("Activa ahora"): its offer price plus ML's
-    co-funding, the revenue ``nuestro_markup`` prices. Among the started entries ML applies the lowest price
-    (``_started_activas_por_precio``); a tie keeps the best revenue, as ``markups_baseline_vigente`` keeps the best
-    markup. None without a started entry that has an offer price. No statement."""
-    best: Optional[float] = None
+@dataclass(frozen=True)
+class PromoActiva:
+    """The started promo ML applies to an item ("Activa ahora"): what the buyer pays (`precio`, its offer price) and
+    what the publication earns (`ingreso`, offer price plus ML's co-funding)."""
+
+    precio: float
+    ingreso: float
+    promotion_id: Optional[str]
+    promotion_type: Optional[str]
+    original_price: Optional[float]
+
+
+def promo_activa(raw_promotions: Any) -> Optional[PromoActiva]:
+    """The promo ML applies today, from a seller-promotions list (``ml_item_seller_promotions.raw``): among the
+    started entries ML applies the lowest price (``_started_activas_por_precio``); a tie keeps the best revenue, as
+    ``markups_baseline_vigente`` keeps the best markup. None without a started entry that has an offer price. The one
+    rule behind both the publication's markup price (``ingreso_promo_activa``) and its shown price, so they never
+    disagree. No statement."""
+    best: Optional[PromoActiva] = None
     for promo in _started_activas_por_precio(_started_de_raw(None, raw_promotions)):
         offer = precio_de_oferta(promo)
         if offer is None:
             continue
         revenue = offer + _co_funding_amount(promo)
-        best = revenue if best is None else max(best, revenue)
+        if best is None or revenue > best.ingreso:
+            original = promo.get("original_price")
+            best = PromoActiva(
+                precio=float(offer),
+                ingreso=float(revenue),
+                promotion_id=promo.get("promotion_id"),
+                promotion_type=promo.get("promotion_type"),
+                original_price=float(original) if isinstance(original, (int, float)) and original > 0 else None,
+            )
     return best
+
+
+def ingreso_promo_activa(raw_promotions: Any) -> Optional[float]:
+    """What the publication earns today from the promo ML applies ("Activa ahora"): its offer price plus ML's
+    co-funding, the revenue ``nuestro_markup`` prices (``promo_activa``). None without one. No statement."""
+    activa = promo_activa(raw_promotions)
+    return None if activa is None else activa.ingreso
 
 
 def markups_baseline_vigente(
