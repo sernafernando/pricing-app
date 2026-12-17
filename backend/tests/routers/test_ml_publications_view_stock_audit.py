@@ -438,6 +438,28 @@ def plain(ventas: dict) -> dict:
 
 
 @pytest.mark.postgres
+class TestStockAuditFacets:
+    """The product filter's option lists of the audit's own screen (owner 16/12): `GET /stock-audit/facets`."""
+
+    FACETS = f"{URL}/facets"
+
+    def test_without_the_permission_it_is_a_403(self, client, pg, db, rol_admin, admin_auth_headers) -> None:
+        grant(db, rol_admin, "ml_ops.ver", "productos.ver")
+        assert client.get(self.FACETS, headers=admin_auth_headers).status_code == 403
+
+    def test_it_offers_the_brands_and_subcategories_of_the_audited_products(self, client, auditor) -> None:
+        response = client.get(self.FACETS, headers=auditor)
+        assert response.status_code == 200, response.text
+        product = response.json()["product"]
+        assert product["marcas"] == ["Marca"]
+        assert product["subcategorias"] == []  # no seeded product carries a subcategory id
+
+    def test_the_brand_filter_narrows_the_audit(self, client, auditor) -> None:
+        assert audit(client, auditor, marcas="Otra")["total"] == 0
+        assert audit(client, auditor, marcas="Marca")["total"] == 4
+
+
+@pytest.mark.postgres
 class TestStockAuditSales:
     def test_with_ganancia_the_board_reads_sell_in_out_once_for_every_row(
         self, client, auditor, db, rol_admin, board_calls

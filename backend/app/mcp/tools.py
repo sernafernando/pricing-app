@@ -161,6 +161,9 @@ EXCLUDED_ROUTES: dict[str, str] = {
         "row positions for the screen's in-table find (UI navigation); same rows as pubml_products"
     ),
     "/api/ml-publications/view/stock-audit/export": "xlsx file; same rows as pubml_stock_audit",
+    "/api/ml-publications/view/stock-audit/facets": (
+        "SPA filter helper: the Marca / Subcategoría option lists of the audit's product filter"
+    ),
     "/api/ml-metricas/board/export": "xlsx file; same rows as metricas_board",
     "/api/ml-metricas/board/find": "row positions for the screen's in-table find (UI navigation); same rows as metricas_board",
     "/api/ml-metricas/board/clientes/llamadas/{anura_id}/grabacion": (
@@ -314,7 +317,7 @@ CATALOG: tuple[ToolSpec, ...] = (
         "pubml_stock_audit",
         "/api/ml-publications/view/stock-audit",
         "Auditoría de stock",
-        "Métricas ML, paneles Valor stock y Auditoría de stock: stock ERP and Full valued in USD and ARS, rows and "
+        "Reportes › Auditoría de stock (Valor stock and the audit table): stock ERP and Full valued in USD and ARS, rows and "
         "KPIs; rows per brand, category or product (`nivel`, drill with `grupo_marca` / `grupo_categoria`), sales, "
         "coverage and rotation split into ERP and Full. `canal` (ml, fuera, todo) changes only the sales columns; "
         "`ocultar_sin_stock` drops the rows whose ERP + Full stock is 0.",
