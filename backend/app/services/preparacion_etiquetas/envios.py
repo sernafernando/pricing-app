@@ -394,21 +394,45 @@ class Pedido:
     errores: list[dict]
 
 
-def validar_pedido(db: Session, shipment_ids: list[str]) -> Pedido:
-    """The asked shipments that can be printed now (pending or already printed at ML), and why the rest not."""
+def impresa_en_ml(envio_ml: dict) -> bool:
+    """ML's own answer: the label was printed at ML (from ML itself or by any download), whatever our copy says."""
+    return envio_ml.get("substatus") == IMPRESO or bool(envio_ml.get("date_first_printed"))
+
+
+SIN_CONFIRMAR = "No se pudo confirmar con ML si ya está impresa; reintentá"
+
+
+def validar_pedido(
+    db: Session, shipment_ids: list[str], en_ml: Optional[dict[str, dict]] = None, exigir_ml: bool = False
+) -> Pedido:
+    """The asked shipments that can be printed now (pending or already printed at ML), and why the rest not.
+
+    `en_ml` is what ML answers right now for the asked shipments (GET /shipments, read before deciding): it wins over
+    our stored copy, which can be stale (16/12: labels printed from ML still `ready_to_print` here). A shipment ML no
+    longer has ready to ship (cancelled, pack split) is not printable; one ML printed is `impresos_ml`. With
+    `exigir_ml` (every print but an explicit reprint) a shipment ML did not answer (error, 429, out of time) is not
+    printed (`SIN_CONFIRMAR`): our copy alone could print it twice. Without it, our copy decides."""
+    en_ml = en_ml or {}
     pedidos = list(dict.fromkeys(str(s) for s in shipment_ids))
     # ASCII digits only: str.isdigit() also takes "²", which int() refuses.
     numericos = [int(s) for s in pedidos if s.isascii() and s.isdigit()]
     imprimibles = {str(e.shipment_id): e for e in envios_imprimibles(db, True, numericos)}
-    validos = [sid for sid in pedidos if sid in imprimibles]
+    imprimibles = {
+        sid: e for sid, e in imprimibles.items() if en_ml.get(sid, {}).get("status", "ready_to_ship") == "ready_to_ship"
+    }
+    sin_confirmar = {sid for sid in imprimibles if sid not in en_ml} if exigir_ml else set()
+    validos = [sid for sid in pedidos if sid in imprimibles and sid not in sin_confirmar]
     errores = [
-        {"shipment_id": sid, "error": "El envío no está listo para imprimir"}
+        {
+            "shipment_id": sid,
+            "error": SIN_CONFIRMAR if sid in sin_confirmar else "El envío no está listo para imprimir",
+        }
         for sid in pedidos
-        if sid not in imprimibles
+        if sid not in validos
     ]
     tipos = {sid: tipo_envio(imprimibles[sid]) for sid in validos}
     familia = {sid: COLECTA if tipo == COLECTA else FLEX for sid, tipo in tipos.items()}
-    impresos_ml = {sid for sid in validos if imprimibles[sid].substatus == IMPRESO}
+    impresos_ml = {sid for sid in validos if imprimibles[sid].substatus == IMPRESO or impresa_en_ml(en_ml.get(sid, {}))}
     return Pedido(pedidos, validos, familia, tipos, impresos_ml, errores)
 
 
