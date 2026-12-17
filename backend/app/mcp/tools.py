@@ -226,6 +226,7 @@ EXCLUDED_ROUTES: dict[str, str] = {
     "/api/mail/vincular/clientes": "Mail: the picker of the manual link, a write the MCP does not do",
     "/api/mail/vincular/proveedores": "Mail: the picker of the manual link, a write the MCP does not do",
     "/api/mail/buzones/{buzon_id}/carpetas": "Mail: the server folders to pick for a bulk move, a write the MCP does not do",
+    "/api/mail/dominios": "Mail: the owner's ABM of each domain's servers; never through an assistant",
     "/api/mail/firmas": "Mail: the admin list of everyone's signatures (mail.administrar); never through an assistant",
     "/api/mail/firmas/mia": "Mail: my signature, edited on its own screen; the MCP neither edits nor sends with signatures",
     "/api/mail/firmas/opciones": "Mail: the composer's signature choices for a mailbox; the MCP does not use signatures",

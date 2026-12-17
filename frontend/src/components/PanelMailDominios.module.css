@@ -1,0 +1,27 @@
+/* Admin → Mail → Dominios: the mailbox panel's table and side panel (direction A); only the form rows of the side
+   panel and the delete button are its own. */
+.container {
+  composes: container from './PanelMailBuzones.module.css';
+  margin-bottom: var(--spacing-xl);
+}
+
+.campo {
+  composes: campo from './PanelMailBuzones.module.css';
+  margin-bottom: var(--spacing-md);
+}
+
+.zonaBorrar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-sm);
+  margin-top: var(--spacing-lg);
+  padding-top: var(--spacing-md);
+  border-top: 1px solid var(--border-color);
+}
+
+.borrar {
+  composes: botonFantasma from './PanelMailBuzones.module.css';
+  margin-left: auto;
+  color: var(--error);
+}

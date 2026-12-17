@@ -3,6 +3,7 @@ import { Pencil, Plug, Plus, Save, Users, X } from 'lucide-react';
 import api from '../services/api';
 import styles from './PanelMailBuzones.module.css';
 import { errorApi } from './mail/errorApi';
+import { CAMPOS_SERVIDOR, buscarDominio, llenarDesdeDominio } from './mail/dominios';
 
 const VACIO = {
   direccion: '',
@@ -36,7 +37,8 @@ export default function PanelMailBuzones() {
   const [buzones, setBuzones] = useState([]);
   const [usuarios, setUsuarios] = useState([]);
   const [roles, setRoles] = useState([]);
-  const [form, setForm] = useState(null); // { id?: number, valores }
+  const [form, setForm] = useState(null); // { id?, valores, dominioId?, usuarioAuto? }
+  const [dominios, setDominios] = useState([]); // loaded on each "Nuevo buzón": a domain just created is there
   const [asignando, setAsignando] = useState(null); // { id, usuario_ids, rol_ids }
   const [mensaje, setMensaje] = useState(null);
   const [ocupado, setOcupado] = useState(false);
@@ -135,7 +137,39 @@ export default function PanelMailBuzones() {
   };
 
   const valor = (k) => form.valores[k];
-  const cambiar = (k, v) => setForm({ ...form, valores: { ...form.valores, [k]: v } });
+  // A new mailbox is filled from its domain. `aMano` are the server fields typed by hand: a domain never overwrites
+  // them. `usuarioCopiado` says the user holds a copy of the address, so it follows the address while the domain
+  // says "address = user" and is cleared when it does not (an unknown domain may log in with another user). A user
+  // typed by hand (`usuarioAuto` false) is never touched.
+  const cambiar = (k, v) =>
+    setForm((f) => {
+      const valores = { ...f.valores, [k]: v };
+      if (f.id) return { ...f, valores }; // an existing mailbox is edited field by field, never refilled
+      if (k === 'usuario') return { ...f, valores, usuarioAuto: false, usuarioCopiado: false };
+      if (CAMPOS_SERVIDOR.includes(k)) return { ...f, valores, aMano: [...new Set([...(f.aMano ?? []), k])] };
+      if (k !== 'direccion') return { ...f, valores };
+      const dominio = buscarDominio(dominios, v);
+      const otro = dominio && dominio.id !== f.dominioId;
+      const llenos = otro ? llenarDesdeDominio(valores, dominio, f.aMano) : valores;
+      const sigue = f.usuarioAuto && Boolean(dominio?.usuario_es_direccion);
+      let usuario = llenos.usuario;
+      if (sigue) usuario = v;
+      else if (f.usuarioCopiado) usuario = '';
+      return { ...f, dominioId: dominio?.id ?? '', valores: { ...llenos, usuario }, usuarioCopiado: sigue };
+    });
+
+  const elegirDominio = (id) =>
+    setForm((f) => {
+      const dominio = dominios.find((d) => d.id === Number(id));
+      if (!dominio) return { ...f, dominioId: '' };
+      const local = f.valores.direccion.split('@')[0];
+      const direccion = local ? `${local}@${dominio.dominio}` : f.valores.direccion;
+      const valores = { ...llenarDesdeDominio(f.valores, dominio, f.aMano), direccion };
+      const sigue = f.usuarioAuto && dominio.usuario_es_direccion && Boolean(local);
+      if (sigue) valores.usuario = direccion;
+      else if (f.usuarioCopiado) valores.usuario = '';
+      return { ...f, dominioId: dominio.id, valores, usuarioCopiado: sigue };
+    });
 
   return (
     <div className={styles.container}>
@@ -149,7 +183,11 @@ export default function PanelMailBuzones() {
           className={styles.botonPrimario}
           onClick={() => {
             setAsignando(null);
-            setForm({ valores: { ...VACIO } });
+            setForm({ valores: { ...VACIO }, dominioId: '', usuarioAuto: true, usuarioCopiado: false, aMano: [] });
+            api
+              .get('/mail/dominios')
+              .then(({ data }) => setDominios(Array.isArray(data) ? data : []))
+              .catch(() => setDominios([])); // without domains the form is typed by hand, as before
           }}
         >
           <Plus size={14} /> Nuevo buzón
@@ -164,6 +202,23 @@ export default function PanelMailBuzones() {
 
       {form && (
         <form className={styles.formulario} onSubmit={guardar} autoComplete="off">
+          {!form.id && dominios.length > 0 && (
+            <label className={styles.campo}>
+              <span>Dominio</span>
+              <select
+                className={styles.input}
+                value={form.dominioId ?? ''}
+                onChange={(e) => elegirDominio(e.target.value)}
+              >
+                <option value="">Otro (lo escribo yo)</option>
+                {dominios.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.dominio}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           {CAMPOS.map(({ key, label, type }) => (
             <label key={key} className={styles.campo}>
               <span>{label}</span>

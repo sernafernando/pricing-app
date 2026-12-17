@@ -40,6 +40,13 @@ Con el permiso **Enviar mail** (mail.escribir):
 - El mail sale con la firma como se ve en la pantalla: logo, una línea gris y el texto. Quien lo recibe ve también una versión en texto plano.
 - Las firmas de los demás y las de las casillas generales las edita quien administra el mail, en **Admin → Mail**, debajo de los buzones: **Firmas de las personas** y **Firmas de las casillas** (permiso Administrar mail). Ahí se ve cuáles guardó cada uno (**Guardada**) y cuáles usan todavía la que viene armada (**Plantilla**). El lápiz de cada fila abre la firma en un panel a la derecha, igual que **Quién ve** en los buzones.
 
+### Dominios y alta de buzones
+
+- En **Admin → Mail**, arriba de los buzones, está **Dominios** (permiso Administrar mail). Cada dominio (por ejemplo empresa.com.ar) guarda una sola vez el **Servidor IMAP** y el **Servidor SMTP**, con su seguridad: IMAP **SSL/TLS · puerto 993**; SMTP **SSL/TLS · puerto 465** o **STARTTLS · puerto 587**. Tildá **La dirección y el usuario son iguales** si las casillas de ese dominio entran con su propia dirección.
+- **Nuevo dominio** y el lápiz de cada fila abren el dominio en un panel a la derecha. Al borrar un dominio te pide confirmar.
+- En **Nuevo buzón**, elegí el **Dominio** o escribí la dirección: lo que va después de la @ busca el dominio y completa servidores y puertos. Con el tilde, el **Usuario** se llena con la dirección mientras la escribís. Todo se puede cambiar antes de guardar: lo que escribiste a mano (un servidor o el usuario) no lo pisa el dominio aunque cambies la dirección. Si la dirección pasa a un dominio que no está cargado, el usuario que se había copiado de la dirección se borra para que lo escribas.
+- Cambiar o borrar un dominio no toca los buzones ya cargados: completa solo los nuevos.
+
 ### Acciones sobre varios mails
 
 - Marcá la casilla de cada mail, o la de arriba de la lista para marcar toda la página. Si el filtro tiene más mails que la página, aparece **Seleccionar los N de este filtro** (hasta 1000).
@@ -65,6 +72,9 @@ Por seguridad, la firma solo guarda negrita, cursiva, subrayado, links y colores
 
 **¿Cuándo una casilla es general?**
 Cuando su dirección no es el mail de ningún usuario de Pricing, como ventas@ o compras@. Si es el mail de alguien, es su casilla personal.
+
+**¿Si cambio el servidor de un dominio, se cambian sus buzones?**
+No. El dominio completa los buzones nuevos; los que ya están cargados siguen con sus datos. Para cambiar uno, editalo desde su fila en **Buzones de mail**.
 
 **¿Por qué no veo un buzón?**
 Porque no está asignado a vos ni a tus roles. Pedíselo al owner.

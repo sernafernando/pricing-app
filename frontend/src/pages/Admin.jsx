@@ -12,6 +12,7 @@ import PanelEmpresas from '../components/PanelEmpresas';
 import PanelPermisos from '../components/PanelPermisos';
 import PanelRoles from '../components/PanelRoles';
 import PanelMailBuzones from '../components/PanelMailBuzones';
+import PanelMailDominios from '../components/PanelMailDominios';
 import PanelMailFirmas from '../components/PanelMailFirmas';
 import PanelGbpWsVendedores from '../components/PanelGbpWsVendedores';
 import PanelSubcategorias from '../components/PanelSubcategorias';
@@ -437,6 +438,7 @@ export default function Admin() {
 
       {tabActiva === 'mail' && puedeMail && (
         <>
+          <PanelMailDominios />
           <PanelMailBuzones />
           <PanelMailFirmas />
         </>

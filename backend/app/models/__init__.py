@@ -351,6 +351,7 @@ from app.models.mail_buzon import MailBuzon, MailBuzonAsignacion
 from app.models.mail_mensaje import MailAdjunto, MailMensaje, MailSyncEstado
 from app.models.mail_envio import MailBorrador, MailEnvio
 from app.models.mail_borrado import MailBorrado
+from app.models.mail_dominio import MailDominio
 from app.models.mail_firma import MailFirma
 
 # Each seller's GBP web-service user (gbp-ws-vendedores); registered for the same reason.
@@ -711,6 +712,7 @@ __all__ = [
     "MailBorrador",
     "MailEnvio",
     "MailBorrado",
+    "MailDominio",
     "MailFirma",
     "TnVinculoVariante",
     "TnSyncCampo",

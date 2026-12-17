@@ -103,6 +103,100 @@ describe('PanelMailBuzones', () => {
     );
   });
 
+  describe('domains (handoffs/mail-dominios-servidor-tarea.md)', () => {
+    const DOMINIO = {
+      id: 3,
+      dominio: 'example.com',
+      imap_host: 'imap.dominio.com',
+      imap_puerto: 993,
+      smtp_host: 'smtp.dominio.com',
+      smtp_puerto: 587,
+      usuario_es_direccion: true,
+      buzones: 1,
+    };
+    const conDominios = (dominios) =>
+      api.get.mockImplementation((url) =>
+        Promise.resolve({
+          data: { '/mail/buzones': [BUZON], '/usuarios': USUARIOS, '/roles': ROLES, '/mail/dominios': dominios }[url],
+        }),
+      );
+
+    it('typing an address of a loaded domain fills its servers, and the user follows the address', async () => {
+      conDominios([DOMINIO]);
+      render(<PanelMailBuzones />);
+      fireEvent.click(await screen.findByRole('button', { name: /Nuevo buzón/ }));
+      await waitFor(() => expect(api.get).toHaveBeenCalledWith('/mail/dominios'));
+      fireEvent.change(campo('Dirección'), { target: { value: 'compras@Example.com' } });
+      expect(campo('Servidor IMAP')).toHaveValue('imap.dominio.com');
+      expect(campo('Servidor SMTP')).toHaveValue('smtp.dominio.com');
+      expect(campo('Puerto SMTP')).toHaveValue('587');
+      expect(campo('Usuario')).toHaveValue('compras@Example.com');
+      expect(campo('Dominio')).toHaveValue('3');
+      fireEvent.change(campo('Dirección'), { target: { value: 'compras2@Example.com' } });
+      expect(campo('Usuario')).toHaveValue('compras2@Example.com');
+    });
+
+    it('a user typed by hand stays, and every filled field can still be changed', async () => {
+      conDominios([DOMINIO]);
+      render(<PanelMailBuzones />);
+      fireEvent.click(await screen.findByRole('button', { name: /Nuevo buzón/ }));
+      await waitFor(() => expect(api.get).toHaveBeenCalledWith('/mail/dominios'));
+      fireEvent.change(campo('Usuario'), { target: { value: 'login-propio' } });
+      fireEvent.change(campo('Dirección'), { target: { value: 'compras@example.com' } });
+      expect(campo('Usuario')).toHaveValue('login-propio');
+      fireEvent.change(campo('Servidor SMTP'), { target: { value: 'otro.smtp.com' } });
+      expect(campo('Servidor SMTP')).toHaveValue('otro.smtp.com');
+    });
+
+    it('picking the domain fills its servers and completes the address', async () => {
+      conDominios([{ ...DOMINIO, usuario_es_direccion: false }]);
+      render(<PanelMailBuzones />);
+      fireEvent.click(await screen.findByRole('button', { name: /Nuevo buzón/ }));
+      fireEvent.change(campo('Dirección'), { target: { value: 'compras' } });
+      fireEvent.change(await screen.findByRole('combobox', { name: 'Dominio' }), { target: { value: '3' } });
+      expect(campo('Dirección')).toHaveValue('compras@example.com');
+      expect(campo('Servidor IMAP')).toHaveValue('imap.dominio.com');
+      expect(campo('Usuario')).toHaveValue(''); // the domain's mailboxes log in with another user
+    });
+
+    it('a server typed by hand survives the address leaving its domain and coming back', async () => {
+      conDominios([DOMINIO]);
+      render(<PanelMailBuzones />);
+      fireEvent.click(await screen.findByRole('button', { name: /Nuevo buzón/ }));
+      await waitFor(() => expect(api.get).toHaveBeenCalledWith('/mail/dominios'));
+      fireEvent.change(campo('Dirección'), { target: { value: 'compras@example.com' } });
+      fireEvent.change(campo('Servidor SMTP'), { target: { value: 'smtp.propio.com' } });
+      fireEvent.change(campo('Dirección'), { target: { value: 'compras@otro.com' } });
+      fireEvent.change(campo('Dirección'), { target: { value: 'compras@example.com' } });
+      expect(campo('Servidor SMTP')).toHaveValue('smtp.propio.com');
+      expect(campo('Servidor IMAP')).toHaveValue('imap.dominio.com'); // the untouched one is still the domain's
+    });
+
+    it('a user copied from the address is cleared when the address moves to an unknown domain', async () => {
+      conDominios([DOMINIO]);
+      render(<PanelMailBuzones />);
+      fireEvent.click(await screen.findByRole('button', { name: /Nuevo buzón/ }));
+      await waitFor(() => expect(api.get).toHaveBeenCalledWith('/mail/dominios'));
+      fireEvent.change(campo('Dirección'), { target: { value: 'compras@example.com' } });
+      expect(campo('Usuario')).toHaveValue('compras@example.com');
+      fireEvent.change(campo('Dirección'), { target: { value: 'compras@otro.com' } });
+      expect(campo('Usuario')).toHaveValue('');
+      fireEvent.change(campo('Dirección'), { target: { value: 'ventas@example.com' } });
+      expect(campo('Usuario')).toHaveValue('ventas@example.com'); // back on the domain, it follows again
+    });
+
+    it('an address of no loaded domain leaves the fields as typed', async () => {
+      conDominios([DOMINIO]);
+      render(<PanelMailBuzones />);
+      fireEvent.click(await screen.findByRole('button', { name: /Nuevo buzón/ }));
+      await waitFor(() => expect(api.get).toHaveBeenCalledWith('/mail/dominios'));
+      fireEvent.change(campo('Servidor IMAP'), { target: { value: 'imap.propio.com' } });
+      fireEvent.change(campo('Dirección'), { target: { value: 'ana@otro.com' } });
+      expect(campo('Servidor IMAP')).toHaveValue('imap.propio.com');
+      expect(campo('Dominio')).toHaveValue('');
+    });
+  });
+
   it('edits without sending a password when it is left blank', async () => {
     api.put.mockResolvedValue({ data: { ...BUZON, nombre: 'Ventas web' } });
     render(<PanelMailBuzones />);
