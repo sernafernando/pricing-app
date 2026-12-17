@@ -191,10 +191,10 @@ def _leer_en_ml(db: Session, shipment_ids: List[str]) -> dict[str, dict]:
     `ml_shipments_ops` too so the list heals. Our stored copy is refreshed only when ML notifies or the periodic pass
     re-reads it, and a label printed from ML in between was printed again (16/12). The session gives its connection
     back before ML answers (nothing is written yet). Bounded by `LECTURA_ML_SEGUNDOS`: what ML did not answer by then is
-    decided by our stored copy."""
+    missing, and is not printed (`servicio.SIN_CONFIRMAR`) unless it is an explicit reprint."""
     ids = [int(s) for s in dict.fromkeys(str(x) for x in shipment_ids) if s.isascii() and s.isdigit()]
     db.commit()
-    en_ml = anyio.from_thread.run(shipment_refresh.fetch_shipments, ids, LECTURA_ML_SEGUNDOS)
+    en_ml = anyio.from_thread.run(shipment_refresh.fetch_shipments, ids, LECTURA_ML_SEGUNDOS).payloads
     if en_ml:
         # Storing only heals the list; deciding what to print needs only ML's answer, so a failed write never fails it.
         try:
@@ -248,7 +248,9 @@ def imprimir_etiquetas_ml(
     _exigir(db, current_user, PERMISO_TAB)
     auto_cargar = bool(servicio.cargar_config(db).auto_cargar)
     puede_cargar = verificar_permiso(db, current_user, PERMISO_CARGA)
-    pedido = servicio.validar_pedido(db, body.shipment_ids, _leer_en_ml(db, body.shipment_ids))
+    # Only ML's own answer clears a label to print; an explicit reprint does not need it.
+    en_ml = _leer_en_ml(db, body.shipment_ids)
+    pedido = servicio.validar_pedido(db, body.shipment_ids, en_ml, exigir_ml=not body.reimpresion)
     otro_tipo = [f"{sid} ({pedido.tipos[sid]})" for sid in pedido.validos if pedido.tipos[sid] != body.tipo]
     if otro_tipo:
         db.rollback()

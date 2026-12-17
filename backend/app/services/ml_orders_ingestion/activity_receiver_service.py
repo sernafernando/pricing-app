@@ -769,7 +769,8 @@ def drain_activity() -> ActivityDrainResult:
                 if page_shipments and not _pass_deadline_reached(pass_started_at):
                     refreshed_this_pass.update(page_shipments)
                     restante = (pass_started_at + PASS_TIME_BUDGET - datetime.now(timezone.utc)).total_seconds()
-                    result.shipments_refreshed += len(shipment_refresh.refresh_shipments(page_shipments, restante))
+                    lectura = shipment_refresh.refresh_shipments(page_shipments, restante)
+                    result.shipments_refreshed += len(lectura.payloads)
             except Exception:
                 logger.warning(
                     "activity_receiver: direct shipment re-read failed; left to the periodic pass", exc_info=True

@@ -18,6 +18,7 @@ import asyncio
 import inspect
 import logging
 from datetime import datetime, timedelta, timezone
+from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, Optional
 
 from sqlalchemy import func
@@ -27,32 +28,59 @@ from app.core.config import settings
 from app.core.database import get_background_db
 from app.models.ml_orders_ops import MlShipmentOps
 from app.services.ml_orders_ingestion.ingestion_service import UpsertOutcome, upsert_shipment
-from app.services.ml_webhook_client import ml_webhook_client
+from app.services.ml_webhook_client import MLRateLimited, ml_webhook_client
 
 logger = logging.getLogger(__name__)
 
-# What the periodic pass re-reads: a shipment still waiting to leave (pending or printed label).
+# What the periodic pass re-reads: a shipment we still handle, not shipped yet (pending or printed label, waiting for
+# pickup), of the types we print (Flex/Turbo and Colecta; Full is ML's), created in the last `OPEN_DAYS` days.
 OPEN_STATUS = "ready_to_ship"
+OPEN_LOGISTICS = ("self_service", "cross_docking")
+OPEN_DAYS = 7
 # A row read from ML this recently is not read again by the periodic pass.
-REFRESH_AFTER = timedelta(minutes=5)
-# Shipments re-read per periodic pass, oldest read first; the next pass takes the rest.
-MAX_PER_PASS = 300
+REFRESH_AFTER = timedelta(minutes=10)
+# Shipments re-read per periodic pass (every 2 minutes), oldest read first; the next pass takes the rest. Load: about
+# 6 GETs per open shipment per hour (one every 10 minutes), never more than 50 x 30 = 1500 GETs per hour.
+MAX_PER_PASS = 50
+# After a 429, the periodic pass makes no ML call for this long.
+RATE_LIMIT_BACKOFF = timedelta(minutes=10)
 # ML calls in flight at once.
 CONCURRENCY = 8
 
+# Until when the periodic pass waits after a 429 (per worker process).
+_backoff_until: Optional[datetime] = None
 
-async def fetch_shipments(shipment_ids: Iterable[int], timeout: Optional[float] = None) -> Dict[int, Dict[str, Any]]:
+
+@dataclass
+class Lectura:
+    """What ML answered (`payloads`; a shipment it did not answer is missing) and whether it answered 429, after which
+    no further call of this read was made."""
+
+    payloads: Dict[int, Dict[str, Any]] = field(default_factory=dict)
+    rate_limited: bool = False
+
+
+async def fetch_shipments(shipment_ids: Iterable[int], timeout: Optional[float] = None) -> Lectura:
     """The live ML payload of each shipment, at most `CONCURRENCY` calls at a time and, with `timeout`, no longer than
-    that in all. A shipment ML does not answer (timeout, 404, proxy error, out of time) is left out: the caller keeps
-    what it already had."""
+    that in all. A shipment ML does not answer (timeout, 404, proxy error, out of time) is missing from `payloads`; the
+    caller decides what that means. On a 429 no further call is made."""
     semaphore = asyncio.Semaphore(CONCURRENCY)
+    lectura = Lectura()
 
     async def one(shipment_id: int) -> tuple[int, Any]:
         async with semaphore:
+            if lectura.rate_limited:
+                return shipment_id, None
             try:
-                payload = ml_webhook_client.get_shipment(shipment_id)
+                payload = ml_webhook_client.get_shipment(shipment_id, raise_on_429=True)
                 if inspect.isawaitable(payload):
                     payload = await payload
+            except MLRateLimited:
+                logger.warning(
+                    "shipment_refresh: ML answered 429 for shipment %s; no more calls in this read", shipment_id
+                )
+                lectura.rate_limited = True
+                return shipment_id, None
             except Exception:
                 logger.warning("shipment_refresh: GET shipment %s failed", shipment_id, exc_info=True)
                 return shipment_id, None
@@ -60,14 +88,15 @@ async def fetch_shipments(shipment_ids: Iterable[int], timeout: Optional[float] 
 
     tasks = [asyncio.ensure_future(one(sid)) for sid in dict.fromkeys(int(s) for s in shipment_ids)]
     if not tasks:
-        return {}
+        return lectura
     done, pending = await asyncio.wait(tasks, timeout=timeout)
     for task in pending:
         task.cancel()
     if pending:
         logger.warning("shipment_refresh: %s shipments not answered in %ss", len(pending), timeout)
     pairs = [task.result() for task in done]
-    return {sid: payload for sid, payload in pairs if isinstance(payload, dict)}
+    lectura.payloads = {sid: payload for sid, payload in pairs if isinstance(payload, dict)}
+    return lectura
 
 
 def store_shipments(db: Session, payloads: Dict[int, Dict[str, Any]]) -> int:
@@ -88,29 +117,29 @@ def store_shipments(db: Session, payloads: Dict[int, Dict[str, Any]]) -> int:
     return changed
 
 
-def refresh_shipments(shipment_ids: Iterable[int], timeout: Optional[float] = None) -> Dict[int, Dict[str, Any]]:
+def refresh_shipments(shipment_ids: Iterable[int], timeout: Optional[float] = None) -> Lectura:
     """Reads the shipments from ML (no longer than `timeout` seconds in all), then stores them in one short session
-    (HTTP before write: no connection is held while ML answers). Returns the payloads ML gave. For sync callers
-    outside an event loop."""
+    (HTTP before write: no connection is held while ML answers). For sync callers outside an event loop."""
     ids = list(shipment_ids)
     if not ids:
-        return {}
-    payloads = asyncio.run(fetch_shipments(ids, timeout))
-    if payloads:
+        return Lectura()
+    lectura = asyncio.run(fetch_shipments(ids, timeout))
+    if lectura.payloads:
         with get_background_db() as db:
-            store_shipments(db, payloads)
+            store_shipments(db, lectura.payloads)
             db.commit()
-    return payloads
+    return lectura
 
 
 def open_shipments_due(db: Session, now: datetime, limit: int = MAX_PER_PASS) -> List[int]:
-    """The open shipments (`ready_to_ship`, any substatus) inside the ingestion window not read in `REFRESH_AFTER`,
-    oldest read first."""
+    """The open shipments we handle (`OPEN_STATUS`, `OPEN_LOGISTICS`, last `OPEN_DAYS` days) not read in
+    `REFRESH_AFTER`, oldest read first."""
     rows = (
         db.query(MlShipmentOps.shipment_id)
         .filter(
             MlShipmentOps.status == OPEN_STATUS,
-            MlShipmentOps.date_created >= now - timedelta(days=settings.ML_ORDERS_OPS_WINDOW_DAYS),
+            MlShipmentOps.logistic_type.in_(OPEN_LOGISTICS),
+            MlShipmentOps.date_created >= now - timedelta(days=OPEN_DAYS),
             MlShipmentOps.last_synced_at < now - REFRESH_AFTER,
         )
         .order_by(MlShipmentOps.last_synced_at, MlShipmentOps.shipment_id)
@@ -122,11 +151,19 @@ def open_shipments_due(db: Session, now: datetime, limit: int = MAX_PER_PASS) ->
 
 def refresh_open_shipments(limit: int = MAX_PER_PASS, deadline: Optional[datetime] = None) -> Dict[str, int]:
     """One periodic pass: re-reads the open shipments that are due, stopping at `deadline` (what ML did not answer by
-    then waits for the next pass). A no-op while `ML_ORDERS_OPS_ENABLED` is off."""
-    timeout = None if deadline is None else (deadline - datetime.now(timezone.utc)).total_seconds()
+    then waits for the next pass). After a 429 it stops and makes no ML call for `RATE_LIMIT_BACKOFF`. A no-op while
+    `ML_ORDERS_OPS_ENABLED` is off."""
+    global _backoff_until
+    now = datetime.now(timezone.utc)
+    timeout = None if deadline is None else (deadline - now).total_seconds()
+    vacio = {"due": 0, "read": 0, "rate_limited": 0}
     if not settings.ML_ORDERS_OPS_ENABLED or (timeout is not None and timeout <= 0):
-        return {"due": 0, "read": 0}
+        return vacio
+    if _backoff_until is not None and now < _backoff_until:
+        return {**vacio, "backoff": 1}
     with get_background_db() as db:
-        due = open_shipments_due(db, datetime.now(timezone.utc), limit)
-    payloads = refresh_shipments(due, timeout)
-    return {"due": len(due), "read": len(payloads)}
+        due = open_shipments_due(db, now, limit)
+    lectura = refresh_shipments(due, timeout)
+    if lectura.rate_limited:
+        _backoff_until = datetime.now(timezone.utc) + RATE_LIMIT_BACKOFF
+    return {"due": len(due), "read": len(lectura.payloads), "rate_limited": int(lectura.rate_limited)}

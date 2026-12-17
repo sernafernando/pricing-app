@@ -1257,7 +1257,10 @@ class TestShipmentEventsAreNotOrders:
     def test_a_failing_shipment_reread_never_holds_the_drain_back(self, db, monkeypatch):
         self._known_order(db)
 
-        def _boom(_ids):
+        intentos = []
+
+        def _boom(ids, timeout):
+            intentos.append((ids, timeout))
             raise RuntimeError("proxy down")
 
         monkeypatch.setattr(service, "_held_shipments_to_refresh", lambda events, seen: [SHIPMENT_ID])
@@ -1265,6 +1268,8 @@ class TestShipmentEventsAreNotOrders:
 
         result, _ = self._drain(monkeypatch, [_shipment_event(SHIPMENT_ID)], lambda oid: None)
 
+        # The re-read really ran (with the pass's remaining time) and really failed: the drain still advanced.
+        assert len(intentos) == 1 and intentos[0][0] == [SHIPMENT_ID] and intentos[0][1] > 0
         assert result.pages_advanced == 1 and result.shipments_refreshed == 0
 
     def test_a_shipment_event_for_a_shipment_we_do_not_hold_reads_nothing_from_ml(self, db, monkeypatch):

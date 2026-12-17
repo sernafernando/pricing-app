@@ -172,12 +172,16 @@ def test_impresa_en_ml_se_rechaza_salvo_reimpresion(hacer_cliente, escenario, pg
 YA_IMPRESA_ML = "Ya impresa desde ML: para volver a imprimirla usá Reimprimir"
 
 
-def _en_ml(**por_id):
-    """ML's live answer to GET /shipments/{id} (only these ids answer; the rest as if ML did not)."""
+NO_CONTESTA = None
 
-    async def get_shipment(shipment_id):
-        envio = por_id.get(str(shipment_id))
-        if envio is None:
+
+def _en_ml(**por_id):
+    """ML's live answer to GET /shipments/{id}: these ids with this state (`NO_CONTESTA`: ML does not answer), the
+    rest as pending."""
+
+    async def get_shipment(shipment_id, **_):
+        envio = por_id.get(str(shipment_id), {"substatus": "ready_to_print"})
+        if envio is NO_CONTESTA:
             return None
         return {
             "id": int(shipment_id),
@@ -221,6 +225,39 @@ def test_la_que_imprimimos_nosotros_sigue_diciendo_ya_impresa_aunque_ml_la_marqu
     with _en_ml(**{"101": IMPRESA_EN_ML}):
         resp, ml = _imprimir(c, pedido(["101"]))
     assert resp.json()["errores"] == [{"shipment_id": "101", "error": YA_IMPRESA}] and ml.llamadas == []
+
+
+SIN_CONFIRMAR = "No se pudo confirmar con ML si ya está impresa; reintentá"
+
+
+def test_si_ml_no_contesta_no_se_imprime_y_se_puede_reintentar_o_reimprimir(hacer_cliente, escenario, pgdb):
+    c = hacer_cliente()
+    with _en_ml(**{"103": NO_CONTESTA}):
+        resp, ml = _imprimir(c, pedido(["103", "104"], tipo="colecta"))
+    body = resp.json()
+    assert resp.status_code == 200, resp.text
+    assert body["impresos"] == ["104"] and ml.llamadas == [["104"]]
+    assert body["errores"] == [{"shipment_id": "103", "error": SIN_CONFIRMAR}]
+    assert _reclamos(pgdb) == [("104", False, "impreso")]
+
+    # Retrying once ML answers prints it; an explicit reprint does not need ML's answer.
+    resp, ml = _imprimir(c, pedido(["103"], tipo="colecta"))
+    assert resp.json()["impresos"] == ["103"]
+    with _en_ml(**{"104": NO_CONTESTA}):
+        resp, ml = _imprimir(c, pedido(["104"], tipo="colecta", modo="individual", reimpresion=True))
+    assert resp.json()["impresos"] == ["104"] and ml.llamadas == [["104"]]
+
+
+def test_si_ml_tarda_mas_que_el_tope_no_imprime_nada_de_eso(hacer_cliente, escenario, pgdb):
+    async def lento(shipment_id, **_):
+        await anyio.sleep(5)
+        return {"id": int(shipment_id), "status": "ready_to_ship", "substatus": "ready_to_print"}
+
+    with patch(GET_SHIPMENT, lento), patch("app.api.endpoints.preparacion_etiquetas_ml.LECTURA_ML_SEGUNDOS", 0.3):
+        resp, ml = _imprimir(hacer_cliente(), pedido(["103", "104"], tipo="colecta"))
+    body = resp.json()
+    assert (body["impresos"], body["zpl"], ml.llamadas, _reclamos(pgdb)) == ([], "", [], [])
+    assert body["errores"] == [{"shipment_id": s, "error": SIN_CONFIRMAR} for s in ("103", "104")]
 
 
 def test_ml_ya_no_la_tiene_para_enviar_y_no_se_imprime(hacer_cliente, escenario, pgdb):
