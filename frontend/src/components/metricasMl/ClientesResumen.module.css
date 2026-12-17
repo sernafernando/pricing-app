@@ -238,7 +238,6 @@
   position: sticky;
   top: 0;
   background: var(--cf-bg-card);
-  text-align: left;
   font-size: var(--font-xs, 12px);
   font-weight: 600;
   color: var(--cf-text-tertiary);
@@ -255,7 +254,9 @@
   border-top: 1px solid var(--ventas-divider);
 }
 
-.compras .num {
+/* Figures right-aligned in the cells only: `.compras .num` would outrank `.compras th` and push the Unidades /
+   Importe titles right, off the centred titles of every other column. */
+.compras td.num {
   text-align: right;
   white-space: nowrap;
 }

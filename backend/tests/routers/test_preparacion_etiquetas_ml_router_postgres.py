@@ -709,8 +709,16 @@ def test_pisar_otra_mensajeria_pide_el_permiso_de_asignar_logistica(hacer_client
 # ── "¿Para cuándo?" (etiquetas-fecha-lote S2/S2c): the automatic load registers like the manual upload, with the
 # modal's date as its fecha_envio, for Flex, Turbo and Colecta; a reprint (duplicate) keeps its date ──
 
-HOY = date.today()
+# The business day is Argentina's (the endpoint's `_hoy`), not the runner's: a UTC clock is already on tomorrow from
+# 21:00 ART. `dia_fijo` pins the endpoint to this same day, so a suite crossing midnight cannot see two days either.
+HOY = datetime.now(ZoneInfo(BUSINESS_TIMEZONE)).date()
 MANANA = HOY + timedelta(days=1)
+
+
+@pytest.fixture()
+def dia_fijo():
+    with patch("app.api.endpoints.preparacion_etiquetas_ml._hoy", lambda: HOY):
+        yield HOY
 
 
 def _imprimir_para(cliente_http, ids, fecha=None, tipo="flex", **extra):
@@ -732,7 +740,7 @@ def _en_colecta(pgdb):
     return {e.shipping_id: (c.fecha, c.numero, e.fecha_carga) for e, c in filas}
 
 
-def test_la_fecha_elegida_carga_flex_turbo_y_colecta_como_la_subida_manual(hacer_cliente, escenario, pgdb):
+def test_la_fecha_elegida_carga_flex_turbo_y_colecta_como_la_subida_manual(hacer_cliente, escenario, pgdb, dia_fijo):
     c = hacer_cliente()
     flex = _imprimir_para(c, ["101"], MANANA)
     turbo = _imprimir_para(c, ["102"], MANANA, tipo="turbo")
@@ -747,7 +755,7 @@ def test_la_fecha_elegida_carga_flex_turbo_y_colecta_como_la_subida_manual(hacer
     assert [(c.fecha, c.numero) for c in pgdb.query(Colecta)] == [(MANANA, 1)]
 
 
-def test_sin_fecha_es_hoy_como_antes(hacer_cliente, escenario, pgdb):
+def test_sin_fecha_es_hoy_como_antes(hacer_cliente, escenario, pgdb, dia_fijo):
     c = hacer_cliente()
     assert _imprimir_para(c, ["101"]).status_code == 200
     assert _imprimir_para(c, ["103"], tipo="colecta").status_code == 200
@@ -755,7 +763,7 @@ def test_sin_fecha_es_hoy_como_antes(hacer_cliente, escenario, pgdb):
     assert _en_colecta(pgdb) == {"103": (HOY, 1, HOY)}
 
 
-def test_una_reimpresion_conserva_la_fecha_de_su_primera_impresion(hacer_cliente, escenario, pgdb):
+def test_una_reimpresion_conserva_la_fecha_de_su_primera_impresion(hacer_cliente, escenario, pgdb, dia_fijo):
     original = HOY - timedelta(days=2)
     vieja = Colecta(fecha=original, numero=3, estado=Colecta.ESTADO_PENDIENTE)
     pgdb.add(vieja)
@@ -778,7 +786,7 @@ def test_una_reimpresion_conserva_la_fecha_de_su_primera_impresion(hacer_cliente
     assert [(c.fecha, c.numero) for c in pgdb.query(Colecta)] == [(original, 3)]
 
 
-def test_una_colecta_ya_abierta_de_ese_dia_recibe_las_nuevas_y_no_cambia(hacer_cliente, escenario, pgdb):
+def test_una_colecta_ya_abierta_de_ese_dia_recibe_las_nuevas_y_no_cambia(hacer_cliente, escenario, pgdb, dia_fijo):
     abierta = Colecta(fecha=MANANA, numero=2, estado=Colecta.ESTADO_PENDIENTE)
     pgdb.add(abierta)
     pgdb.commit()
@@ -787,21 +795,21 @@ def test_una_colecta_ya_abierta_de_ese_dia_recibe_las_nuevas_y_no_cambia(hacer_c
     assert [(c.fecha, c.numero) for c in pgdb.query(Colecta)] == [(MANANA, 2)]
 
 
-def test_un_dia_pasado_no_imprime_nada(hacer_cliente, escenario, pgdb):
+def test_un_dia_pasado_no_imprime_nada(hacer_cliente, escenario, pgdb, dia_fijo):
     llamadas = []
 
     async def fetch(ids):
         llamadas.append(ids)
         return await _fetch_ok(ids)
 
-    ayer = datetime.now(ZoneInfo(BUSINESS_TIMEZONE)).date() - timedelta(days=1)
+    ayer = HOY - timedelta(days=1)
     with patch("app.services.ml_webhook_service.fetch_shipment_labels_zpl", fetch):
         resp = hacer_cliente().post(f"{URL}/imprimir", json=pedido(["101"], fecha_envio=ayer.isoformat()))
     assert resp.status_code == 422
     assert llamadas == [] and _fechas_flex(pgdb) == {}
 
 
-def test_lo_impreso_trae_la_fecha_de_su_primera_impresion(hacer_cliente, escenario, pgdb):
+def test_lo_impreso_trae_la_fecha_de_su_primera_impresion(hacer_cliente, escenario, pgdb, dia_fijo):
     c = hacer_cliente()
     _imprimir_para(c, ["101"], MANANA)
     _imprimir_para(c, ["103"], MANANA, tipo="colecta")
@@ -814,7 +822,7 @@ def test_lo_impreso_trae_la_fecha_de_su_primera_impresion(hacer_cliente, escenar
     assert envios["105"]["impreso"] is True and envios["105"]["fecha_envio_original"] is None
 
 
-def test_una_reimpresion_sin_fecha_conserva_la_original_y_no_usa_hoy(hacer_cliente, escenario, pgdb):
+def test_una_reimpresion_sin_fecha_conserva_la_original_y_no_usa_hoy(hacer_cliente, escenario, pgdb, dia_fijo):
     c = hacer_cliente()
     _imprimir_para(c, ["101"], MANANA)
     _imprimir_para(c, ["102"], MANANA, tipo="turbo")

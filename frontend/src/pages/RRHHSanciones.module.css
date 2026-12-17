@@ -110,8 +110,11 @@
 .table th,
 .table td {
   padding: var(--spacing-sm) var(--spacing-md);
-  text-align: left;
   border-bottom: 1px solid var(--cf-border-default);
+}
+
+.table td {
+  text-align: left;
 }
 
 .table th {

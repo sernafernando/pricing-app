@@ -210,7 +210,7 @@
   background: var(--cf-bg-hover);
   color: var(--cf-text-secondary);
   font-weight: 600;
-  text-align: left;
+  text-align: center;
   padding: var(--spacing-xs) var(--spacing-sm);
   border-bottom: 1px solid var(--cf-border-default);
   font-size: var(--font-xs);
@@ -233,7 +233,7 @@
 }
 
 .thRight {
-  text-align: right;
+  text-align: center;
 }
 
 .tdSecondary {
