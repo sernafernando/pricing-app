@@ -13,10 +13,8 @@ const SRC = resolve(process.cwd(), 'src');
 
 // Header rules in files another open PR owns, left alone until it lands. Each entry is `<file> <selector>`; remove
 // it once that PR drops the sideways alignment (the guard then covers the file like any other).
-const PENDING_ELSEWHERE = new Set([
-  // Ranking de clientes (#2753) owns ClientesResumen.module.css; it takes the centred title from the base rule.
-  'components/metricasMl/ClientesResumen.module.css .compras th',
-]);
+// Empty: Ranking de clientes (#2753) has landed and its .compras titles are centred here.
+const PENDING_ELSEWHERE = new Set([]);
 
 const walk = (dir) =>
   readdirSync(dir).flatMap((name) => {
