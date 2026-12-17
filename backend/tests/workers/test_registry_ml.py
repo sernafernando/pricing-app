@@ -17,7 +17,6 @@ from app.workers.handlers import (
 )
 from app.workers.handlers.combos_sync import sync as combos_sync
 from app.workers.handlers.compras_factura_cargada import factura_cargada_alerts
-from app.workers.handlers.etiquetas_pdf import etiquetas_pdf_comerciales
 from app.workers.handlers.ml_orders_quarantine import quarantine_retry
 from app.workers.handlers.ml_shipments_refresh import refresh_open as ml_shipments_refresh_open
 from app.workers.handlers.order_metrics import divergence, drain, reconcile
@@ -74,7 +73,6 @@ class TestExistingRegistryIsUntouched:
             mail_sync,
             odoo_clientes.handler,
             mail_idle,
-            etiquetas_pdf_comerciales,
             tn_vinculaciones_handler,
             tn_vinculaciones_push_handler,
             tn_vinculaciones_revision_handler,
@@ -106,7 +104,6 @@ class TestExistingRegistryIsUntouched:
             "mail.sync",
             "odoo.clientes",
             "mail.idle",
-            "etiquetas.pdf_comerciales",
             "tienda_nube.vinculaciones",
             "tienda_nube.vinculaciones_push",
             "tienda_nube.vinculaciones_revision",

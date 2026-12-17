@@ -28,6 +28,7 @@ import { useCoalescedReload } from '../hooks/useCoalescedReload';
 import { useSSE } from '../contexts/SSEContext';
 import Toast from './Toast';
 import SearchInput from './SearchInput';
+import GenerarPdf from './enviosFlex/GenerarPdf';
 import styles from './TabEnviosFlex.module.css';
 
 const CORDONES = ['CABA', 'Cordón 1', 'Cordón 2', 'Cordón 3'];
@@ -2352,6 +2353,8 @@ export default function TabEnviosFlex({ operador = null }) {
               Remito Manual
             </button>
           )}
+
+          <GenerarPdf logisticas={logisticas} fechaDesde={fechaDesde} fechaHasta={fechaHasta} />
 
           {puedeExportar && (
             <button

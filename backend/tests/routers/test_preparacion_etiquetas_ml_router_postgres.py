@@ -50,7 +50,7 @@ def pedido(ids, tipo="flex", modo="seleccion", **extra):
 
 # The print log and its per-shipment claims (S2, S3): built from the ORM without foreign keys, like the rest of the
 # world, but with their indexes: the partial unique index is the duplicate-print guard under test.
-# `etiquetas_pdf` too: the historial reads the stored PDF of each print (etiquetas-flex-comercial-pdf).
+# `etiquetas_pdf` too: the "Generar PDF" tests of Envíos Flex (test_etiquetas_pdf_comerciales_postgres) store there.
 IMPRESION_TABLES = [PreparacionImpresion.__table__, PreparacionImpresionEnvio.__table__, EtiquetaPdf.__table__]
 
 
