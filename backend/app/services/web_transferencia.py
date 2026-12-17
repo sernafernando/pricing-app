@@ -282,6 +282,11 @@ def recalcular_precios_web(
             resumen.omitidos.append((item_id, ERROR_CALCULO))
 
     db.flush()
+    # The TN price reads the web price: the items it moved go to the TN push outbox in this transaction, never
+    # blocking the write. This is the one writer of the web price, so every path (the dollar change included) is covered.
+    from app.services.tn_vinculaciones.encolar import MOTIVO_PRECIO, encolar_tn_sin_frenar
+
+    encolar_tn_sin_frenar(db, resumen.cambiados, MOTIVO_PRECIO)
     if resumen.cambiados or resumen.omitidos:
         logger.info(
             "web transferencia %s (%s): %s changed, %s unchanged, %s skipped",
@@ -341,6 +346,10 @@ def recalcular_tras_cambio_de_precio(
         for columna in columnas:
             setattr(fila, columna, None)
     db.flush()
+    # The TN price reads these prices: the TN push outbox, in this transaction, never blocking the write.
+    from app.services.tn_vinculaciones.encolar import MOTIVO_PRECIO, encolar_tn_sin_frenar
+
+    encolar_tn_sin_frenar(db, ids, MOTIVO_PRECIO)
     if not web:
         return
     try:

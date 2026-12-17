@@ -1,6 +1,8 @@
 """The state of one TN variant's link (tn-vinculaciones S2). Pure: no database, no GBP.
 
 Precedence:
+Before all: a doubt marked by hand (`marcado_a_mano`, "Marcar duda") stays until a correction, unless GBP dropped
+   an imported row's link (then (b) applies).
 a) A manual row (`origen='manual'`) keeps its item. `no_vincular` stays. GBP linking another item is a doubt
    (`gbp_distinto_de_manual`, both values kept). Otherwise it is a human decision: no EAN/SKU doubt checks.
 b) No GBP link and no manual row: `sin_vincular` for an active TN variant, no row for an inactive one.
@@ -21,6 +23,9 @@ from dataclasses import dataclass
 from app.services.tn_vinculaciones.gbp import RelacionGbp
 
 
+MARCADO_A_MANO = "marcado_a_mano"
+
+
 @dataclass(frozen=True)
 class Estado:
     estado: str
@@ -34,6 +39,7 @@ class VinculoActual:
     origen: str
     item_id: int | None
     estado: str
+    motivo_estado: str | None = None
 
 
 def normalizar_codigo(valor: str | None) -> str | None:
@@ -74,6 +80,9 @@ def calcular_estado(
     whose EAN key equals the variant's SKU key.
     """
     manual = actual is not None and actual.origen == "manual"
+    marcado = actual is not None and actual.estado == "duda" and actual.motivo_estado == MARCADO_A_MANO
+    if marcado and (manual or relacion is not None):
+        return Estado("duda", MARCADO_A_MANO)
     if manual:
         if actual.estado == "no_vincular":
             return Estado("no_vincular", None)

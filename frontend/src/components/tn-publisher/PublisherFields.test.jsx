@@ -25,6 +25,7 @@ const BASE_ROW = {
   precio_web_transferencia: '1000.00',
   participa_web_transferencia: true,
   precio_lista_ml: '900.00',
+  item_id: 555,
   marca: 'MarcaX',
   barcode: '7791234567890',
   cost: '50.00',
@@ -65,6 +66,8 @@ function setupApiMocks({ measurementProfiles = [], porcentajeTarjetaTn = 25 } = 
     return Promise.resolve({ data: {} });
   });
   api.get.mockImplementation((url) => {
+    // The backend's TN price for base 1000 and 25%: the publisher computes no price of its own.
+    if (url === '/tienda-nube-reconcile/precio-tn') return Promise.resolve({ data: { precio_tn: '1250.00' } });
     if (url === '/tn-measurement-profiles') return Promise.resolve({ data: measurementProfiles });
     if (url === '/markups-tienda/config/porcentaje_tarjeta_tn') {
       return Promise.resolve({ data: { clave: 'porcentaje_tarjeta_tn', valor: porcentajeTarjetaTn } });
@@ -101,7 +104,10 @@ async function renderModal(row = BASE_ROW, opts = {}) {
   await waitFor(() => {
     expect(api.get).toHaveBeenCalledWith('/markups-tienda/config/porcentaje_tarjeta_tn');
     expect(api.get).toHaveBeenCalledWith('/tn-measurement-profiles');
+    expect(api.get).toHaveBeenCalledWith('/tienda-nube-reconcile/precio-tn', expect.any(Object));
   });
+  // The TN price (asked once the offset loaded) must land before typing too.
+  await screen.findAllByText(/1\.250,00/);
   await waitFor(() => {
     expect(screen.getByLabelText('Peso (kg)')).toBeInTheDocument();
   });

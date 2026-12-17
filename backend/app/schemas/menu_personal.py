@@ -21,6 +21,7 @@ RUTAS_SIDEBAR: frozenset[str] = frozenset(
         "/ml-publicaciones",
         "/abm-productos",
         "/tienda",
+        "/tienda-nube/vinculaciones",
         "/precios-listas",
         "/mla-banlist",
         "/items-sin-mla",

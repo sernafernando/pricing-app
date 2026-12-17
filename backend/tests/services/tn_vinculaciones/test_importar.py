@@ -149,6 +149,21 @@ def test_manual_correction_and_pilot_flag_are_never_overwritten(catalogo) -> Non
         assert conn.execute(text("SELECT en_piloto FROM tn_vinculos_variante WHERE tn_variant_id = 12")).scalar()
 
 
+def test_a_doubt_marked_by_hand_survives_the_import(catalogo) -> None:
+    importar(catalogo)
+    with catalogo.begin() as conn:
+        conn.execute(
+            text(
+                "UPDATE tn_vinculos_variante SET estado = 'duda', motivo_estado = 'marcado_a_mano' "
+                "WHERE tn_variant_id = 11"
+            )
+        )
+
+    importar(catalogo)
+
+    assert filas(catalogo)[11] == (1, 10, "gbp", "duda", "marcado_a_mano", 10)
+
+
 def test_a_link_gbp_drops_goes_back_to_sin_vincular_or_away(catalogo) -> None:
     importar(catalogo)
     with catalogo.begin() as conn:
