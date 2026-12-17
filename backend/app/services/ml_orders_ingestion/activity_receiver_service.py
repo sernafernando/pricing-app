@@ -761,12 +761,17 @@ def drain_activity() -> ActivityDrainResult:
             result.orders_out_of_window = batch_result.orders_out_of_window
             result.orders_write_error = batch_result.orders_write_error
 
-            # The shipment events re-read the shipment itself too, once per pass. Best effort: a shipment ML does not
-            # answer now is re-read by `ml_shipments.refresh_open`, so it never holds the cursor back.
-            page_shipments = _held_shipments_to_refresh(events, refreshed_this_pass)
-            if page_shipments and not _pass_deadline_reached(pass_started_at):
-                refreshed_this_pass.update(page_shipments)
-                result.shipments_refreshed += len(shipment_refresh.refresh_shipments(page_shipments))
+            # The shipment events re-read the shipment itself too, once per pass. Best effort: any failure is logged
+            # and the shipment is re-read by `ml_shipments.refresh_open`, so it never holds the cursor back.
+            try:
+                page_shipments = _held_shipments_to_refresh(events, refreshed_this_pass)
+                if page_shipments and not _pass_deadline_reached(pass_started_at):
+                    refreshed_this_pass.update(page_shipments)
+                    result.shipments_refreshed += len(shipment_refresh.refresh_shipments(page_shipments))
+            except Exception:
+                logger.warning(
+                    "activity_receiver: direct shipment re-read failed; left to the periodic pass", exc_info=True
+                )
 
             if page_not_attempted:
                 # The budget (or the deadline) was spent before every new

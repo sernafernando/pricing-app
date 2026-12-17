@@ -18,7 +18,7 @@ import asyncio
 import inspect
 import logging
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, Iterable, List
+from typing import Any, Dict, Iterable, List, Optional
 
 from sqlalchemy import func
 from sqlalchemy.orm import Session
@@ -41,9 +41,10 @@ MAX_PER_PASS = 300
 CONCURRENCY = 8
 
 
-async def fetch_shipments(shipment_ids: Iterable[int]) -> Dict[int, Dict[str, Any]]:
-    """The live ML payload of each shipment, at most `CONCURRENCY` calls at a time. A shipment ML does not answer
-    (timeout, 404, proxy error) is left out: the caller keeps what it already had."""
+async def fetch_shipments(shipment_ids: Iterable[int], timeout: Optional[float] = None) -> Dict[int, Dict[str, Any]]:
+    """The live ML payload of each shipment, at most `CONCURRENCY` calls at a time and, with `timeout`, no longer than
+    that in all. A shipment ML does not answer (timeout, 404, proxy error, out of time) is left out: the caller keeps
+    what it already had."""
     semaphore = asyncio.Semaphore(CONCURRENCY)
 
     async def one(shipment_id: int) -> tuple[int, Any]:
@@ -57,13 +58,23 @@ async def fetch_shipments(shipment_ids: Iterable[int]) -> Dict[int, Dict[str, An
                 return shipment_id, None
         return shipment_id, payload
 
-    pairs = await asyncio.gather(*(one(sid) for sid in dict.fromkeys(int(s) for s in shipment_ids)))
+    tasks = [asyncio.ensure_future(one(sid)) for sid in dict.fromkeys(int(s) for s in shipment_ids)]
+    if not tasks:
+        return {}
+    done, pending = await asyncio.wait(tasks, timeout=timeout)
+    for task in pending:
+        task.cancel()
+    if pending:
+        logger.warning("shipment_refresh: %s shipments not answered in %ss", len(pending), timeout)
+    pairs = [task.result() for task in done]
     return {sid: payload for sid, payload in pairs if isinstance(payload, dict)}
 
 
 def store_shipments(db: Session, payloads: Dict[int, Dict[str, Any]]) -> int:
     """Upserts each payload (the newer `last_updated` wins, as in the sweep). One ML did not change since our copy is
     only marked as read now, so the periodic pass moves on to the next ones. Returns how many rows changed."""
+    if not settings.ML_ORDERS_OPS_ENABLED:
+        return 0
     changed = 0
     for shipment_id, payload in payloads.items():
         outcome = upsert_shipment(db, payload)

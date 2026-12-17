@@ -212,6 +212,17 @@ def test_impresa_desde_ml_con_nuestra_copia_vieja_no_se_vuelve_a_imprimir(hacer_
         assert resp.json()["impresos"] == ["103"] and ml.llamadas == [["103"]]
 
 
+def test_la_que_imprimimos_nosotros_sigue_diciendo_ya_impresa_aunque_ml_la_marque_impresa(
+    hacer_cliente, escenario, pgdb
+):
+    c = hacer_cliente()
+    _imprimir(c, pedido(["101"]))
+    # Our download made ML mark it printed: retrying without Reimprimir is refused as ours, not "desde ML".
+    with _en_ml(**{"101": IMPRESA_EN_ML}):
+        resp, ml = _imprimir(c, pedido(["101"]))
+    assert resp.json()["errores"] == [{"shipment_id": "101", "error": YA_IMPRESA}] and ml.llamadas == []
+
+
 def test_ml_ya_no_la_tiene_para_enviar_y_no_se_imprime(hacer_cliente, escenario, pgdb):
     # 17/12: a pack split cancels the original shipment at ML; our copy still says ready_to_ship.
     with _en_ml(**{"103": {"status": "cancelled", "substatus": "pack_splitted"}}):

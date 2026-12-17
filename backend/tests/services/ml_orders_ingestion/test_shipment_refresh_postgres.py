@@ -3,6 +3,7 @@
 17/12: shipment 48860602733 stayed 'Listo para enviar' after ML cancelled it (pack_splitted) without touching its
 order, and on 16/12 labels printed from ML stayed pending here. ML is a stand-in answering GET /shipments only."""
 
+import asyncio
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, patch
@@ -131,6 +132,16 @@ def test_si_ml_no_contesta_la_copia_queda_como_estaba(pgdb):
     with ml:
         assert refresh_open.run(None).detail == {"due": 1, "read": 0}
     assert _estado(pgdb, 801) == ("ready_to_ship", "ready_to_print")
+
+
+def test_lo_que_ml_no_contesta_a_tiempo_queda_afuera():
+    async def get_shipment(shipment_id):
+        if int(shipment_id) == 2:
+            await asyncio.sleep(5)
+        return {"id": int(shipment_id)}
+
+    with patch(GET_SHIPMENT, get_shipment):
+        assert set(asyncio.run(shipment_refresh.fetch_shipments([1, 2], timeout=0.5))) == {1}
 
 
 def test_con_la_ingesta_apagada_no_llama_a_ml(pgdb, monkeypatch):

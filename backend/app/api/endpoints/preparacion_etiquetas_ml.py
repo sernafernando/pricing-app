@@ -129,6 +129,8 @@ def _hoy() -> date:
 FILTROS_MAX_BYTES = 4000
 YA_IMPRESA = "Ya impresa: para volver a imprimirla usá Reimprimir"
 YA_IMPRESA_ML = "Ya impresa desde ML: para volver a imprimirla usá Reimprimir"
+# Longest the print waits for ML's live state of the asked shipments before deciding.
+LECTURA_ML_SEGUNDOS = 20.0
 
 
 class ImprimirRequest(BaseModel):
@@ -187,10 +189,11 @@ def _leer_en_ml(db: Session, shipment_ids: List[str]) -> dict[str, dict]:
     """What ML says right now about each asked shipment (GET /shipments, read only, a few at a time), stored in
     `ml_shipments_ops` too so the list heals. Our stored copy is refreshed only when ML notifies or the periodic pass
     re-reads it, and a label printed from ML in between was printed again (16/12). The session gives its connection
-    back before ML answers (nothing is written yet)."""
+    back before ML answers (nothing is written yet). Bounded by `LECTURA_ML_SEGUNDOS`: what ML did not answer by then is
+    decided by our stored copy."""
     ids = [int(s) for s in dict.fromkeys(str(x) for x in shipment_ids) if s.isascii() and s.isdigit()]
     db.commit()
-    en_ml = anyio.from_thread.run(shipment_refresh.fetch_shipments, ids)
+    en_ml = anyio.from_thread.run(shipment_refresh.fetch_shipments, ids, LECTURA_ML_SEGUNDOS)
     if en_ml:
         shipment_refresh.store_shipments(db, en_ml)
         db.commit()
@@ -298,8 +301,11 @@ def imprimir_etiquetas_ml(
     pdf_comerciales.encolar(db, log.impresos, usuario_id=current_user.id, impresion_id=impresion_id)
     db.commit()
     impresion.quitar(perdidos, servicio.PERDIDA)
+    # ML marks printed every downloaded label, ours too: "desde ML" only for one no print of ours ever claimed.
+    de_pricing = log_impresiones.reclamados_de(db, ya_impresos)
+    desde_ml = {sid for sid in pedido.impresos_ml if sid not in de_pricing}
     rechazados = [
-        {"shipment_id": sid, "error": YA_IMPRESA_ML if sid in pedido.impresos_ml else YA_IMPRESA} for sid in ya_impresos
+        {"shipment_id": sid, "error": YA_IMPRESA_ML if sid in desde_ml else YA_IMPRESA} for sid in ya_impresos
     ]
     ya_impresos += [sid for sid in impresion.perdidos if sid not in ya_impresos]
 

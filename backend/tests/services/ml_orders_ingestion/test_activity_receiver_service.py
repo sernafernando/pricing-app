@@ -1254,6 +1254,19 @@ class TestShipmentEventsAreNotOrders:
         assert result.shipments_refreshed == 1
         assert [c.args[0] for c in get_shipment.call_args_list] == [SHIPMENT_ID]
 
+    def test_a_failing_shipment_reread_never_holds_the_drain_back(self, db, monkeypatch):
+        self._known_order(db)
+
+        def _boom(_ids):
+            raise RuntimeError("proxy down")
+
+        monkeypatch.setattr(service, "_held_shipments_to_refresh", lambda events, seen: [SHIPMENT_ID])
+        monkeypatch.setattr(shipment_refresh, "refresh_shipments", _boom)
+
+        result, _ = self._drain(monkeypatch, [_shipment_event(SHIPMENT_ID)], lambda oid: None)
+
+        assert result.pages_advanced == 1 and result.shipments_refreshed == 0
+
     def test_a_shipment_event_for_a_shipment_we_do_not_hold_reads_nothing_from_ml(self, db, monkeypatch):
         get_shipment = AsyncMock(return_value=None)
         monkeypatch.setattr(ml_webhook_client, "get_shipment", get_shipment)
