@@ -60,6 +60,13 @@ def _registro(ct: int, **cambios: object) -> dict:
         "user_id": 50040,
         "sd_id": 101,
         "ct_guid": f"00000000-0000-0000-0000-{ct:012d}",
+        # Columns only the 5-minute header sync writes: the sale order, fiscal and web-shop links.
+        "ct_soh_id": 7001,
+        "ct_soh_bra_id": 3,
+        "ct_documentNumber": "A-0047-00000761",
+        "ct_FEIdNumber": "75123456789012",
+        "ct_CAI": "CAI-761",
+        "ws_internalID": "WS-761",
     }
     base.update(cambios)
     return base
@@ -84,7 +91,22 @@ def _factura_sin_cabecera(engine: Engine) -> int:
     )
     w.costo_lista(engine, ITEM, CARGADA, "20", usuario=50040)
     w.run(engine, "DELETE FROM tb_commercial_transactions WHERE ct_transaction = :ct", ct=ct)
+    _posterior(engine)
     w.run(engine, "DELETE FROM costo_si_dirty")
+    return ct
+
+
+def _posterior(engine: Engine) -> int:
+    """A later document already in the mirror (a sale, no lines): the 5-minute sync's mark is past the gap, as on prod
+    (981619 after 981618)."""
+    ct = next(w._ids)
+    w.run(
+        engine,
+        "INSERT INTO tb_commercial_transactions (ct_transaction, bra_id, sd_id, ct_date, ct_cd) "
+        "VALUES (:ct, 1, 999, :d, :d)",
+        ct=ct,
+        d=datetime(2026, 12, 16, 16, 10),
+    )
     return ct
 
 
@@ -128,6 +150,7 @@ def test_lines_with_their_header_or_older_than_the_window_are_not_listed(engine:
     ct = _factura_sin_cabecera(engine)
     vieja = w.factura(engine, ITEM, date(2026, 3, 1), datetime(2026, 3, 2), 5, "25", previo=0)
     w.run(engine, "DELETE FROM tb_commercial_transactions WHERE ct_transaction = :ct", ct=vieja)
+    _posterior(engine)
 
     with sessionmaker(bind=engine)() as db:
         assert faltantes.faltantes(db, hoy=HOY) == [ct]
@@ -181,7 +204,9 @@ def test_only_the_asked_document_is_kept_when_gbp_answers_with_others(
 
     assert resultado["insertadas"] == 1
     assert w.rows(
-        engine, "SELECT ct_transaction FROM tb_commercial_transactions WHERE ct_transaction >= :ct", ct=ct
+        engine,
+        "SELECT ct_transaction FROM tb_commercial_transactions WHERE ct_transaction >= :ct AND sd_id = 101",
+        ct=ct,
     ) == [(ct,)]
 
 
@@ -195,9 +220,9 @@ def test_a_gbp_answer_that_ignored_the_document_filter_writes_nothing(
     with pytest.raises(faltantes.FiltroIgnorado):
         _sincronizar(engine, ventana, monkeypatch)
 
-    assert w.rows(engine, "SELECT count(*) FROM tb_commercial_transactions WHERE ct_transaction >= :ct", ct=ct) == [
-        (0,)
-    ]
+    assert w.rows(
+        engine, "SELECT count(*) FROM tb_commercial_transactions WHERE ct_transaction >= :ct AND sd_id = 101", ct=ct
+    ) == [(0,)]
 
 
 def test_a_document_gbp_no_longer_returns_is_reported_and_not_invented(
@@ -243,14 +268,19 @@ def test_the_backfill_dry_run_prints_the_header_and_the_cost_before_and_after_an
     assert w.pasos(engine, ITEM) == pasos
 
 
-def test_the_backfill_applied_inserts_the_header_and_queues_its_products(
+def test_the_backfill_applied_prints_the_cost_before_and_after_inserts_the_header_and_queues_its_products(
     engine: Engine, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     ct = _factura_sin_cabecera(engine)
 
+    _recalcular(engine)
+
     _script(engine, monkeypatch, "--aplicar")
 
-    assert "APPLIED: 1 headers inserted" in capsys.readouterr().out
+    salida = capsys.readouterr().out
+    assert "APPLIED: 1 headers inserted" in salida
+    fila = next(linea for linea in salida.splitlines() if linea.startswith(f"  {ITEM} | "))
+    assert D(fila.split(" | ")[4]) == D("20.00000") and D("20") < D(fila.split(" | ")[5]) < D("25")
     assert w.rows(engine, "SELECT count(*) FROM tb_commercial_transactions WHERE ct_transaction = :ct", ct=ct) == [(1,)]
     assert [fila[0] for fila in w.encolados(engine)] == [ITEM]
 
@@ -259,6 +289,7 @@ def _otra_sin_cabecera(engine: Engine) -> int:
     """A second old-dated invoice of the same product, loaded later, whose header is missing too."""
     ct = w.factura(engine, ITEM, date(2026, 11, 8), datetime(2026, 12, 16), 10, "21", previo=300)
     w.run(engine, "DELETE FROM tb_commercial_transactions WHERE ct_transaction = :ct", ct=ct)
+    _posterior(engine)
     return ct
 
 
@@ -291,7 +322,9 @@ def test_a_gbp_error_on_one_document_is_reported_and_the_others_still_land(
 
     assert (resultado["insertadas"], resultado["errores"]) == (1, [falla])
     assert w.rows(
-        engine, "SELECT ct_transaction FROM tb_commercial_transactions WHERE ct_transaction >= :ct", ct=falla
+        engine,
+        "SELECT ct_transaction FROM tb_commercial_transactions WHERE ct_transaction >= :ct AND sd_id = 101",
+        ct=falla,
     ) == [(bien,)]
 
 
@@ -310,3 +343,86 @@ def test_a_gbp_down_stops_the_run_after_a_few_failed_requests_in_a_row(
 
     assert len(resultado["pedidos"]) == faltantes.MAX_ERRORES_SEGUIDOS
     assert (resultado["insertadas"], resultado["errores"]) == (0, resultado["pedidos"])
+
+
+def test_the_header_gets_every_column_the_5_minute_sync_writes(engine: Engine, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Verify #2769 blocker 1: nothing fills a header's sale order, fiscal or web-shop columns later, so the step writes
+    the same row as `sync_commercial_transactions_incremental` (a sale caught here keeps its `ct_soh_id`)."""
+    ct = _factura_sin_cabecera(engine)
+
+    _sincronizar(engine, lambda pedido: [_registro(pedido)], monkeypatch)
+
+    assert w.rows(
+        engine,
+        "SELECT ct_soh_id, ct_soh_bra_id, ct_documentnumber, ct_feidnumber, ct_cai, ws_internalid, ct_pointofsale "
+        "FROM tb_commercial_transactions WHERE ct_transaction = :ct",
+        ct=ct,
+    ) == [(7001, 3, "A-0047-00000761", "75123456789012", "CAI-761", "WS-761", 47)]
+
+
+def test_a_document_above_the_sync_mark_is_left_to_the_5_minute_sync(
+    engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify #2769 blocker 2: the 5-minute sync takes only ids above its `max(ct_transaction)`. Inserting a header
+    above it would move that mark past the documents without lines in between (receipts, payments), never synced."""
+    hueco = _factura_sin_cabecera(engine)
+    marca = w.rows(engine, "SELECT max(ct_transaction) FROM tb_commercial_transactions")[0][0]
+    arriba = w.factura(engine, ITEM, date(2026, 11, 9), datetime(2026, 12, 17), 5, "21", previo=300)
+    w.run(engine, "DELETE FROM tb_commercial_transactions WHERE ct_transaction = :ct", ct=arriba)
+
+    resultado = _sincronizar(engine, lambda pedido: [_registro(pedido)], monkeypatch)
+
+    assert resultado["pedidos"] == [hueco]
+    assert w.rows(engine, "SELECT max(ct_transaction) FROM tb_commercial_transactions") == [(marca,)]
+
+
+def test_after_the_step_the_5_minute_sync_still_brings_the_documents_in_the_gap(
+    engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Blocker 2 end to end: a receipt (no lines) loaded between the mark and a document with lines is still fetched
+    by `sync_transacciones_incrementales` after the step ran."""
+    from unittest.mock import AsyncMock, MagicMock
+
+    from app.scripts import sync_commercial_transactions_incremental as incremental
+
+    _factura_sin_cabecera(engine)
+    marca = w.rows(engine, "SELECT max(ct_transaction) FROM tb_commercial_transactions")[0][0]
+    recibo = next(w._ids)
+    arriba = w.factura(engine, ITEM, date(2026, 11, 9), datetime(2026, 12, 17), 5, "21", previo=300)
+    w.run(engine, "DELETE FROM tb_commercial_transactions WHERE ct_transaction = :ct", ct=arriba)
+    _sincronizar(engine, lambda pedido: [_registro(pedido)], monkeypatch)
+
+    async def get(*args: object, **kwargs: object) -> MagicMock:
+        respuesta = MagicMock()
+        respuesta.raise_for_status = MagicMock()
+        respuesta.json = MagicMock(return_value=[_registro(recibo, sd_id=999), _registro(arriba)])
+        return respuesta
+
+    cliente = MagicMock()
+    cliente.get = AsyncMock(side_effect=get)
+    contexto = MagicMock()
+    contexto.__aenter__ = AsyncMock(return_value=cliente)
+    contexto.__aexit__ = AsyncMock(return_value=False)
+    monkeypatch.setattr(incremental.httpx, "AsyncClient", MagicMock(return_value=contexto))
+    with sessionmaker(bind=engine, autoflush=False)() as db:
+        asyncio.run(incremental.sync_transacciones_incrementales(db))
+
+    assert marca < recibo < arriba
+    assert w.rows(
+        engine,
+        "SELECT ct_transaction FROM tb_commercial_transactions WHERE ct_transaction > :m ORDER BY 1",
+        m=marca,
+    ) == [(recibo,), (arriba,)]
+
+
+def test_the_step_stops_asking_gbp_once_its_time_budget_is_spent(
+    engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Advisory: a slow GBP never overruns the 5-minute interval; what is left waits for the next run."""
+    _factura_sin_cabecera(engine)
+    _otra_sin_cabecera(engine)
+    monkeypatch.setattr(faltantes, "MAX_SEGUNDOS_GBP", 0)
+
+    resultado = _sincronizar(engine, lambda pedido: [_registro(pedido)], monkeypatch)
+
+    assert len(resultado["pedidos"]) == 1

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import logging
 import sys
 from datetime import date
 from decimal import Decimal
@@ -24,10 +25,14 @@ from sqlalchemy.orm import Session
 
 from app.core.database import SessionLocal
 from app.services import ct_cabeceras_faltantes as cabeceras
-from app.scripts.sync_commercial_transactions_guid import parse_datetime, parse_int
+from app.services.ct_cabecera_gbp import parse_fecha
 from app.services.costo_si import lote, recompute
 
 DESDE = date(2026, 10, 1)
+# Headers inserted and committed per transaction under --aplicar.
+LOTE = 20
+
+log = logging.getLogger("costo_si_cabeceras_faltantes")
 
 _LINEAS_SQL = text("""
     SELECT it.ct_transaction, count(*), array_agg(DISTINCT it.item_id ORDER BY it.item_id)
@@ -62,19 +67,37 @@ def _cifra(valor: Optional[Decimal]) -> str:
     return "-" if valor is None else f"{valor:.5f}"
 
 
+def _limites(db: Session) -> None:
+    """Per transaction (`SET LOCAL`): through PgBouncer in transaction mode a session-level SET would stay on the pooled
+    server connection for whoever gets it next."""
+    db.execute(text("SET LOCAL statement_timeout = '60s'"))
+    db.execute(text("SET LOCAL lock_timeout = '2s'"))
+
+
+def _usuario(valor: object) -> Optional[int]:
+    try:
+        return int(valor)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return None
+
+
 def _reportar_huecos(db: Session, desde: date) -> None:
     huecos = db.execute(_HUECOS_SQL, {"desde": desde}).fetchall()
     con = [ct for ct, lineas in huecos if lineas]
-    print(
-        f"\nct_transaction gaps since {desde}: {len(huecos)} ({len(con)} with lines, {len(huecos) - len(con)} without)"
+    log.info(
+        "ct_transaction gaps since %s: %s (%s with lines, %s without)",
+        desde,
+        len(huecos),
+        len(con),
+        len(huecos) - len(con),
     )
     if con:
-        print(f"  with lines: {con}")
+        log.info("  with lines: %s", con)
 
 
 def _reportar_rafagas(db: Session, desde: date, registros: Dict[int, dict]) -> None:
-    cargas = [(parse_datetime(r.get("ct_cd")), parse_int(r.get("user_id")), ct) for ct, r in registros.items()]
-    print(f"\nList 1 bursts (>= 5 rows in a second) with no header in the mirror since {desde}:")
+    cargas = [(parse_fecha(r.get("ct_cd")), _usuario(r.get("user_id")), ct) for ct, r in registros.items()]
+    log.info("List 1 bursts (>= 5 rows in a second) with no header in the mirror since %s:", desde)
     for segundo, usuario, filas in db.execute(_RAFAGAS_SQL, {"desde": desde}):
         explica = [
             ct
@@ -84,7 +107,7 @@ def _reportar_rafagas(db: Session, desde: date, registros: Dict[int, dict]) -> N
             and (u is None or usuario is None or u == usuario)
         ]
         motivo = f"GBP rewrite at the load of {explica}" if explica else "no missing header explains it"
-        print(f"  {segundo} user {usuario}: {filas} rows -> {motivo}")
+        log.info("  %s user %s: %s rows -> %s", segundo, usuario, filas, motivo)
 
 
 def _recalcular(db: Session, items: Sequence[int]) -> List[str]:
@@ -92,7 +115,7 @@ def _recalcular(db: Session, items: Sequence[int]) -> List[str]:
     for item in items:
         try:
             with db.begin_nested():
-                recompute.recalcular(db, item, motivo="cabeceras faltantes (dry-run)")
+                recompute.recalcular(db, item, motivo="cabeceras faltantes (simulation)")
         except Exception as exc:  # noqa: BLE001 - one product's failure is reported, the others still count
             errores.append(f"{item}: {exc}")
     return errores
@@ -107,12 +130,50 @@ def _reportar_costos(db: Session, items: Sequence[int], antes: Dict[int, lote.Co
         ca, cd = (a.costo if a else None), (d.costo if d else None)
         if ca != cd:
             cambian.append((item, ca, cd, (d or a).moneda if (d or a) else None))
-    print(f"\nProducts on those documents: {len(items)}; current costo SI changes for {len(cambian)}:")
-    print("  item_id | code | description | currency | before | after | change %")
+    log.info("Products on those documents: %s; current costo SI changes for %s:", len(items), len(cambian))
+    log.info("  item_id | code | description | currency | before | after | change %%")
     for item, ca, cd, moneda in cambian:
         codigo, descripcion = nombres.get(item, ("", ""))
         pct = f"{(cd - ca) / ca * 100:+.2f}" if ca and cd else "-"
-        print(f"  {item} | {codigo} | {descripcion} | {moneda} | {_cifra(ca)} | {_cifra(cd)} | {pct}")
+        log.info("  %s | %s | %s | %s | %s | %s | %s", item, codigo, descripcion, moneda, _cifra(ca), _cifra(cd), pct)
+
+
+def _simular(db: Session, registros: Dict[int, dict], items: Sequence[int], antes: Dict[int, lote.Costo]) -> None:
+    """The costo SI after the headers land, recomputed inside a savepoint that is rolled back: the dry-run's answer and
+    what --aplicar will lead to once the drain recomputes the queued products."""
+    simulacion = db.begin_nested()
+    try:
+        cabeceras.guardar(db, registros)
+        errores = _recalcular(db, items)
+        _reportar_costos(db, items, antes)
+        if errores:
+            log.warning("Recompute failed for %s products: %s", len(errores), errores)
+    finally:
+        simulacion.rollback()
+
+
+def _aplicar(db: Session, registros: Dict[int, dict]) -> int:
+    """Inserts the headers, one committed transaction per `LOTE`; the header trigger queues their products."""
+    cts = sorted(registros)
+    total = 0
+    for n in range(0, len(cts), LOTE):
+        _limites(db)
+        insertadas = cabeceras.guardar(db, {ct: registros[ct] for ct in cts[n : n + LOTE]})
+        db.commit()
+        total += len(insertadas)
+        log.info("  committed %s headers: %s", len(insertadas), insertadas)
+    return total
+
+
+def _salida() -> None:
+    """The report on stdout, whatever the root logger does (cron logs, pytest capture)."""
+    for viejo in list(log.handlers):  # a previous run's handler may hold a stdout that is gone
+        log.removeHandler(viejo)
+    handler = logging.StreamHandler(sys.stdout)
+    handler.setFormatter(logging.Formatter("%(message)s"))
+    log.addHandler(handler)
+    log.setLevel(logging.INFO)
+    log.propagate = False
 
 
 def main(argv: Optional[List[str]] = None) -> int:
@@ -120,45 +181,50 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--desde", type=date.fromisoformat, default=DESDE, help=f"lines loaded since (default {DESDE})")
     parser.add_argument("--aplicar", action="store_true", help="insert the headers and commit (default: dry-run)")
     args = parser.parse_args(argv)
+    _salida()
 
     db = SessionLocal()
     try:
-        db.execute(text("SET statement_timeout = '60s'"))
-        db.execute(text("SET lock_timeout = '2s'"))
+        _limites(db)
         cts = cabeceras.faltantes(db, desde=args.desde)
         db.commit()  # nothing held during the GBP calls
-        print(f"Documents with lines since {args.desde} and no header: {len(cts)}")
-        leido = asyncio.run(cabeceras.leer(cts))
+        log.info("Documents with lines since %s and no header: %s", args.desde, len(cts))
+        leido = asyncio.run(cabeceras.leer(cts, con_tope=False))
+        _limites(db)
         lineas = {ct: (n, items) for ct, n, items in db.execute(_LINEAS_SQL, {"cts": cts})} if cts else {}
         for ct in cts:
             n, items = lineas.get(ct, (0, []))
             r = leido.registros.get(ct)
             if ct in leido.errores:
-                print(f"  {ct}: the GBP request failed ({n} lines); re-run later")
-                continue
-            if r is None:
-                print(f"  {ct}: GBP returns no header ({n} lines)")
-                continue
-            print(
-                f"  {ct}: doc {r.get('ct_kindOf')} {r.get('ct_pointOfSale')}-{r.get('ct_docNumber')} supp {r.get('supp_id')}"
-                f" dated {r.get('ct_date')} loaded {r.get('ct_cd')} by {r.get('user_id')}, {n} lines, {len(items)} items"
-            )
+                log.warning("  %s: the GBP request failed (%s lines); re-run later", ct, n)
+            elif r is None:
+                log.info("  %s: GBP returns no header (%s lines)", ct, n)
+            else:
+                log.info(
+                    "  %s: doc %s %s-%s supp %s dated %s loaded %s by %s, %s lines, %s items",
+                    ct,
+                    r.get("ct_kindOf"),
+                    r.get("ct_pointOfSale"),
+                    r.get("ct_docNumber"),
+                    r.get("supp_id"),
+                    r.get("ct_date"),
+                    r.get("ct_cd"),
+                    r.get("user_id"),
+                    n,
+                    len(items),
+                )
         _reportar_huecos(db, args.desde)
         _reportar_rafagas(db, args.desde, leido.registros)
 
         items = sorted({i for ct in leido.registros for i in lineas.get(ct, (0, []))[1]})
         antes = lote.actuales(db, items)
-        insertadas = cabeceras.guardar(db, leido.registros)
-        if args.aplicar:
-            db.commit()
-            print(f"\nAPPLIED: {len(insertadas)} headers inserted; their products are queued for the costo SI drain.")
-            return 0
-        errores = _recalcular(db, items)
-        _reportar_costos(db, items, antes)
-        if errores:
-            print(f"\nRecompute failed for {len(errores)} products: {errores}")
-        print("\nDRY-RUN: nothing was kept (rolled back). Re-run with --aplicar to insert the headers.")
+        _simular(db, leido.registros, items, antes)
         db.rollback()
+        if not args.aplicar:
+            log.info("DRY-RUN: nothing was kept (rolled back). Re-run with --aplicar to insert the headers.")
+            return 0
+        total = _aplicar(db, leido.registros)
+        log.info("APPLIED: %s headers inserted; their products are queued for the costo SI drain.", total)
         return 0
     finally:
         db.rollback()

@@ -18,6 +18,8 @@ from datetime import date, datetime, timedelta
 from typing import Any, Dict, Final, List, Optional, Sequence
 from zoneinfo import ZoneInfo
 
+import time
+
 import httpx
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -25,7 +27,7 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.logging import get_logger
 from app.models.commercial_transaction import CommercialTransaction
-from app.scripts.sync_commercial_transactions_guid import datos_cabecera, parse_int, parse_uuid
+from app.services.ct_cabecera_gbp import cabecera_desde_gbp
 
 logger = get_logger(__name__)
 
@@ -39,11 +41,14 @@ MAX_POR_CORRIDA: Final[int] = 50
 TIMEOUT_S: Final[float] = 15.0
 # This many failed requests in a row (GBP down or slow) end the run: the rest waits for the next one.
 MAX_ERRORES_SEGUIDOS: Final[int] = 3
+# GBP time a run may spend (the step runs inside the 5-minute sync); what is left waits for the next one.
+MAX_SEGUNDOS_GBP: Final[float] = 60.0
 
 _FALTANTES_SQL = text("""
     SELECT DISTINCT it.ct_transaction FROM tb_item_transactions it
     WHERE it.it_cd >= :desde AND it.ct_transaction IS NOT NULL
       AND NOT EXISTS (SELECT 1 FROM tb_commercial_transactions ct WHERE ct.ct_transaction = it.ct_transaction)
+      AND it.ct_transaction < (SELECT max(ct_transaction) FROM tb_commercial_transactions)
     ORDER BY it.ct_transaction DESC
 """)
 
@@ -63,7 +68,8 @@ class Resultado:
 def faltantes(db: Session, desde: Optional[date] = None, hoy: Optional[date] = None) -> List[int]:
     """The documents with lines loaded on or after `desde` (default: the last `DIAS_LINEAS` days) and no header, newest
     first: one GBP never answers for stays missing, and the per-run cap must never let such old ones crowd out new
-    invoices."""
+    invoices. Only ids below the mirror's `max(ct_transaction)`: the 5-minute sync takes every id above it, and a header
+    inserted above would move that mark past the documents without lines in between (receipts, payments)."""
     hoy = hoy or datetime.now(ZONA).date()
     desde = desde or hoy - timedelta(days=DIAS_LINEAS)
     return [int(ct) for (ct,) in db.execute(_FALTANTES_SQL, {"desde": datetime.combine(desde, datetime.min.time())})]
@@ -82,14 +88,26 @@ async def _pedir_a_gbp(ct: int) -> List[Dict[str, Any]]:
     return data
 
 
-async def leer(cts: Sequence[int]) -> Resultado:
+def _id(valor: Any) -> Optional[int]:
+    try:
+        return int(valor)
+    except (TypeError, ValueError):
+        return None
+
+
+async def leer(cts: Sequence[int], con_tope: bool = True) -> Resultado:
     """GBP's header of each document in `cts`, keeping only the record whose id is the one asked. A failed request is
-    recorded and the others go on, up to `MAX_ERRORES_SEGUIDOS` in a row; an answer that ignored the filter stops everything (`FiltroIgnorado`)."""
+    recorded and the others go on, up to `MAX_ERRORES_SEGUIDOS` in a row; an answer that ignored the filter stops
+    everything (`FiltroIgnorado`). `con_tope` (the 5-minute step): stop asking once `MAX_SEGUNDOS_GBP` are spent."""
     resultado = Resultado(faltantes=list(cts))
     seguidos = 0
-    for ct in cts:
+    inicio = time.monotonic()
+    for n, ct in enumerate(cts):
         if seguidos >= MAX_ERRORES_SEGUIDOS:
             logger.warning("ct_cabeceras_faltantes: %s failed requests in a row, the rest waits", seguidos)
+            break
+        if con_tope and n and time.monotonic() - inicio >= MAX_SEGUNDOS_GBP:
+            logger.warning("ct_cabeceras_faltantes: GBP time budget spent after %s documents, the rest waits", n)
             break
         try:
             filas = await _pedir_a_gbp(ct)
@@ -101,7 +119,7 @@ async def leer(cts: Sequence[int]) -> Resultado:
         seguidos = 0
         if len(filas) > MAX_FILAS_POR_PEDIDO:
             raise FiltroIgnorado(f"GBP returned {len(filas)} headers for document {ct}")
-        propio = next((f for f in filas if parse_int(f.get("ct_transaction")) == ct), None)
+        propio = next((f for f in filas if _id(f.get("ct_transaction")) == ct), None)
         if propio is None:
             resultado.sin_respuesta.append(ct)
         else:
@@ -121,10 +139,9 @@ def guardar(db: Session, registros: Dict[int, Dict[str, Any]]) -> List[int]:
     }
     insertadas = []
     for ct, registro in registros.items():
-        guid = parse_uuid(registro.get("ct_guid"))
-        if ct in ya or guid is None:
+        if ct in ya:
             continue
-        db.add(CommercialTransaction(**datos_cabecera(registro, ct, guid)))
+        db.add(cabecera_desde_gbp(registro))
         insertadas.append(ct)
     db.flush()
     return insertadas
