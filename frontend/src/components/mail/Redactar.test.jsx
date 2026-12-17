@@ -158,10 +158,40 @@ describe('Redactar', () => {
         />,
       );
       expect(await screen.findByLabelText('Texto de la firma')).toHaveTextContent('Editada');
+      const firma = screen.getByLabelText('Firma');
+      expect(firma).toHaveValue('borrador');
+      expect([...firma.options].map((o) => o.textContent)).toEqual([
+        'Firma del borrador',
+        'Mi firma',
+        'Firma de la casilla',
+        'Sin firma',
+      ]);
       fireEvent.click(screen.getByRole('button', { name: /Guardar borrador/ }));
       await waitFor(() =>
         expect(api.put).toHaveBeenCalledWith('/mail/borradores/3', expect.objectContaining({ firma: guardada })),
       );
+    });
+
+    it('a draft saved with the mailbox\'s signature reopens on it, and mine is one choice away', async () => {
+      api.get.mockResolvedValue(opciones());
+      render(
+        <Redactar
+          buzones={BUZONES}
+          inicial={{ buzon_id: 1, borrador_id: 3, para: ['a@example.org'], firma: DE_CASILLA }}
+          onCerrar={vi.fn()}
+          onEnviado={vi.fn()}
+        />,
+      );
+      const firma = await screen.findByLabelText('Firma');
+      expect(firma).toHaveValue('buzon');
+      fireEvent.change(firma, { target: { value: 'propia' } });
+      api.put.mockResolvedValue({ data: { id: 3 } });
+      fireEvent.click(screen.getByRole('button', { name: /Enviar/ }));
+      // A draft is sent by its id after saving it: the chosen signature travels in that save.
+      await waitFor(() =>
+        expect(api.put).toHaveBeenCalledWith('/mail/borradores/3', expect.objectContaining({ firma: PROPIA })),
+      );
+      await waitFor(() => expect(api.post).toHaveBeenCalledWith('/mail/enviar', { borrador_id: 3 }));
     });
 
     it('a draft saved without a signature stays without one', async () => {

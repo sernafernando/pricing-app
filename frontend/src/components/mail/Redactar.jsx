@@ -6,6 +6,9 @@ import { errorApi } from './errorApi';
 import styles from './Mail.module.css';
 import estilosFirma from './Firma.module.css';
 
+// Same logo and text: how a reopened draft finds which of the offered signatures it was saved with.
+const mismaFirma = (a, b) => Boolean(a && b) && (a.logo_url || null) === (b.logo_url || null) && a.contenido === b.contenido;
+
 const lista = (texto) =>
   texto
     .split(/[,;\s]+/)
@@ -33,6 +36,8 @@ export default function Redactar({ buzones, inicial, onCerrar, onEnviado, puedeE
   const [elegida, setElegida] = useState('propia');
   const [firma, setFirma] = useState(undefined);
   const [versionFirma, setVersionFirma] = useState(0); // remounts the signature editor when its text is replaced
+  // A draft's signature that is neither mine nor the mailbox's as they are now (edited before saving): one more choice.
+  const [firmaBorrador, setFirmaBorrador] = useState(null);
   // A draft reopens with the signature it was saved with (null: none), only the first time its options load.
   const firmaDelBorrador = useRef(Object.prototype.hasOwnProperty.call(inicial, 'firma'));
 
@@ -46,8 +51,13 @@ export default function Redactar({ buzones, inicial, onCerrar, onEnviado, puedeE
         setOpciones(data);
         if (firmaDelBorrador.current) {
           firmaDelBorrador.current = false;
-          setElegida(inicial.firma ? 'propia' : 'ninguna');
-          setFirma(inicial.firma ?? null);
+          const guardada = inicial.firma ?? null;
+          const elegidaGuardada = !guardada
+            ? 'ninguna'
+            : ['buzon', 'propia'].find((clave) => mismaFirma(data[clave], guardada)) ?? 'borrador';
+          if (elegidaGuardada === 'borrador') setFirmaBorrador(guardada);
+          setElegida(elegidaGuardada);
+          setFirma(guardada);
         } else {
           setElegida(data.predeterminada);
           setFirma(data[data.predeterminada] ?? null);
@@ -63,7 +73,8 @@ export default function Redactar({ buzones, inicial, onCerrar, onEnviado, puedeE
 
   const elegirFirma = (valor) => {
     setElegida(valor);
-    setFirma(valor === 'ninguna' ? null : opciones[valor]);
+    if (valor === 'ninguna') setFirma(null);
+    else setFirma(valor === 'borrador' ? firmaBorrador : opciones[valor]);
     setVersionFirma((v) => v + 1);
   };
 
@@ -184,7 +195,8 @@ export default function Redactar({ buzones, inicial, onCerrar, onEnviado, puedeE
                 value={elegida}
                 onChange={(e) => elegirFirma(e.target.value)}
               >
-                <option value="propia">Mi firma</option>
+                {firmaBorrador && <option value="borrador">Firma del borrador</option>}
+              <option value="propia">Mi firma</option>
                 {opciones.general && opciones.buzon && <option value="buzon">Firma de la casilla</option>}
                 <option value="ninguna">Sin firma</option>
               </select>

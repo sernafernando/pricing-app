@@ -172,6 +172,25 @@ class TestAdmin:
         (buzon,) = r.json()["buzones"]
         assert (buzon["buzon_id"], buzon["general"], buzon["firma"]) == (general.id, True, None)
 
+    def test_the_list_asks_the_users_mails_once_whatever_the_mailboxes(
+        self, client, db, admin_auth_headers, administrar, active_user, general, personal
+    ) -> None:
+        from sqlalchemy import event
+
+        consultas = []
+        escuchar = lambda *a: consultas.append(a[2])  # noqa: E731 - statement
+        event.listen(db.get_bind(), "before_cursor_execute", escuchar)
+        try:
+            r = client.get(ADMIN, headers=admin_auth_headers)
+        finally:
+            event.remove(db.get_bind(), "before_cursor_execute", escuchar)
+        assert r.status_code == 200, r.text
+        assert {b["direccion"]: b["general"] for b in r.json()["buzones"]} == {
+            "ventas@example.com": True,
+            active_user.email: False,
+        }
+        assert sum("FROM usuarios" in c and "lower" in c.lower() for c in consultas) <= 1
+
     def test_the_admin_changes_a_users_and_a_mailboxs(
         self, client, db, admin_auth_headers, administrar, active_user, general
     ) -> None:

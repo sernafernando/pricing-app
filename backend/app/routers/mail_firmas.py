@@ -190,6 +190,7 @@ def listar(db: Session = Depends(get_db)) -> Listado:
     por_buzon = {f.buzon_id: f for f in guardadas if f.buzon_id is not None}
     usuarios = db.query(Usuario).filter(Usuario.activo.is_(True)).order_by(Usuario.nombre, Usuario.id).all()
     buzones = db.query(MailBuzon).order_by(MailBuzon.direccion).all()
+    correos = firmas.correos_de_usuarios(db)
     return Listado(
         usuarios=[
             UsuarioFirma(
@@ -205,7 +206,7 @@ def listar(db: Session = Depends(get_db)) -> Listado:
                 buzon_id=b.id,
                 direccion=b.direccion,
                 nombre=b.nombre,
-                general=firmas.es_general(db, b),
+                general=firmas.general_para(b.direccion, correos),
                 firma=_guardada(por_buzon[b.id]) if b.id in por_buzon else None,
             )
             for b in buzones

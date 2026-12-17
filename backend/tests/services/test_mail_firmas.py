@@ -110,3 +110,25 @@ class TestPlantilla:
         contenido = firmas.plantilla(nombre="Ana", cargo="", email="", telefono="+54 11 0000-0000")
         assert '<a href="tel:+541100000000">+54 11 0000-0000</a>' in contenido
         assert "mailto:" not in contenido
+
+
+class TestGuardar:
+    def test_a_row_created_meanwhile_is_updated_not_duplicated(self, db, active_user, monkeypatch) -> None:
+        """Two first saves at once: the second finds the row the first inserted and updates it (no 500)."""
+        from app.models.mail_firma import MailFirma
+
+        db.add(MailFirma(usuario_id=active_user.id, contenido="<p>Primera</p>"))
+        db.flush()
+        monkeypatch.setattr(firmas, "de_usuario", lambda _db, _id, _real=firmas.de_usuario: None)
+        firma = firmas.guardar(
+            db, usuario_id=active_user.id, logo_url=None, contenido="<p>Segunda</p>", cargo=None, telefono=None, por=1
+        )
+        assert [f.contenido for f in db.query(MailFirma).all()] == ["<p>Segunda</p>"]
+        assert firma.contenido == "<p>Segunda</p>"
+
+
+class TestGeneral:
+    def test_general_is_an_address_that_is_no_users_mail(self) -> None:
+        correos = {"ana@example.com"}
+        assert firmas.general_para("ventas@example.com", correos) is True
+        assert firmas.general_para("ANA@example.com", correos) is False

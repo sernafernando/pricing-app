@@ -14,6 +14,7 @@ from typing import Optional
 
 import nh3
 from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -138,10 +139,21 @@ def de_buzon(db: Session, buzon_id: int) -> Optional[MailFirma]:
     return db.query(MailFirma).filter(MailFirma.buzon_id == buzon_id).one_or_none()
 
 
-def es_general(db: Session, buzon: MailBuzon) -> bool:
+def correos_de_usuarios(db: Session) -> set[str]:
+    """Every user's mail, lower-cased: what tells a personal mailbox from a general one (`general_para`)."""
+    return {e.lower() for (e,) in db.query(Usuario.email).filter(Usuario.email.isnot(None)).all()}
+
+
+def general_para(direccion: str, correos: set[str]) -> bool:
     """A general mailbox (ventas@, compras@) is one whose address is no user's mail; a personal one is someone's."""
+    return (direccion or "").lower() not in correos
+
+
+def es_general(db: Session, buzon: MailBuzon) -> bool:
+    """`general_para` for one mailbox, asking only for the user whose mail it could be."""
     direccion = (buzon.direccion or "").lower()
-    return not db.query(Usuario.id).filter(func.lower(Usuario.email) == direccion).first()
+    coincide = db.query(Usuario.email).filter(func.lower(Usuario.email) == direccion).first()
+    return general_para(direccion, {coincide[0].lower()} if coincide else set())
 
 
 def plantilla_de_usuario(usuario: Usuario) -> dict:
@@ -168,10 +180,30 @@ def guardar(
     """Create or replace the signature of one user or one mailbox, sanitized. The caller commits."""
     firma = de_usuario(db, usuario_id) if usuario_id is not None else de_buzon(db, buzon_id)
     if firma is None:
-        firma = MailFirma(usuario_id=usuario_id, buzon_id=buzon_id)
-        db.add(firma)
+        try:
+            with db.begin_nested():
+                firma = MailFirma(usuario_id=usuario_id, buzon_id=buzon_id)
+                _llenar(firma, logo_url, contenido, cargo, telefono, por)
+                db.add(firma)
+                db.flush()
+            return firma
+        except IntegrityError:
+            # Another save created it meanwhile (two first saves at once): update that one.
+            duenio = MailFirma.usuario_id == usuario_id if usuario_id is not None else MailFirma.buzon_id == buzon_id
+            firma = db.query(MailFirma).filter(duenio).one()
+    _llenar(firma, logo_url, contenido, cargo, telefono, por)
+    db.flush()
+    return firma
+
+
+def _llenar(
+    firma: MailFirma,
+    logo_url: Optional[str],
+    contenido: str,
+    cargo: Optional[str],
+    telefono: Optional[str],
+    por: int,
+) -> None:
     firma.logo_url = logo_valido(logo_url)
     firma.contenido = limpiar(contenido)
     firma.cargo, firma.telefono, firma.actualizado_por = cargo or None, telefono or None, por
-    db.flush()
-    return firma
