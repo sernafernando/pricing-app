@@ -26,6 +26,7 @@ from app.services import crm_mail_conversaciones as crm_mail
 from app.services.mail import bandeja
 from app.services.mail import vinculos
 from app.services.mail import envio as servicio
+from app.services.mail import firmas
 
 logger = logging.getLogger(__name__)
 
@@ -46,6 +47,22 @@ Destinatarios = Annotated[List[EmailStr], Field(max_length=servicio.MAX_DESTINAT
 Cuerpo = Annotated[str, StringConstraints(max_length=200_000)]
 
 
+class FirmaMail(BaseModel):
+    """The signature a mail goes out with: the logo (https only) and the text cell, sanitized by the server
+    (handoffs/mail-firmas-tarea.md). None or absent: no signature."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    logo_url: Annotated[Optional[str], AfterValidator(firmas.logo_valido)] = None
+    contenido: Annotated[str, StringConstraints(max_length=firmas.MAX_CONTENIDO)] = ""
+
+
+def _firma_limpia(firma: Optional[FirmaMail]) -> Optional[dict]:
+    if firma is None:
+        return None
+    return {"logo_url": firma.logo_url, "contenido": firmas.limpiar(firma.contenido)}
+
+
 class Redaccion(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -55,6 +72,7 @@ class Redaccion(BaseModel):
     asunto: Asunto = ""
     cuerpo: Cuerpo = ""
     en_respuesta_a: Optional[int] = None
+    firma: Optional[FirmaMail] = None
 
 
 class Envio(BaseModel):
@@ -69,15 +87,19 @@ class Envio(BaseModel):
     asunto: Asunto = ""
     cuerpo: Cuerpo = ""
     en_respuesta_a: Optional[int] = None
+    firma: Optional[FirmaMail] = None
 
 
 class BorradorCambio(BaseModel):
+    """Only the fields sent change; `firma: null` removes the draft's signature."""
+
     model_config = ConfigDict(extra="forbid")
 
     para: Optional[Destinatarios] = None
     cc: Optional[Destinatarios] = None
     asunto: Optional[Asunto] = None
     cuerpo: Optional[Cuerpo] = None
+    firma: Optional[FirmaMail] = None
 
 
 class BorradorOut(BaseModel):
@@ -88,6 +110,7 @@ class BorradorOut(BaseModel):
     cc: List[str]
     asunto: Optional[str]
     cuerpo: Optional[str]
+    firma: Optional[dict]
     origen: Literal["ui", "mcp"]
     actualizado_at: Optional[datetime]
 
@@ -115,6 +138,7 @@ def _borrador_out(b: MailBorrador) -> BorradorOut:
         cc=b.cc or [],
         asunto=b.asunto,
         cuerpo=b.cuerpo,
+        firma=b.firma,
         origen=b.origen,
         actualizado_at=b.actualizado_at,
     )
@@ -160,11 +184,21 @@ def enviar_ahora(
     cuerpo: str,
     original: Optional[MailMensaje],
     origen: str,
+    firma: Optional[dict] = None,
 ) -> EnvioOut:
     """Shared by the inbox and the MCP: HTTP errors without the password."""
     try:
         registro = servicio.enviar(
-            db, usuario.id, buzon, para=para, cc=cc, asunto=asunto, cuerpo=cuerpo, original=original, origen=origen
+            db,
+            usuario.id,
+            buzon,
+            para=para,
+            cc=cc,
+            asunto=asunto,
+            cuerpo=cuerpo,
+            original=original,
+            origen=origen,
+            firma=firma,
         )
     except servicio.EnvioError as e:
         raise HTTPException(status_code=502, detail=f"El servidor de mail no aceptó el envío: {e}") from None
@@ -185,6 +219,7 @@ def enviar(
         borrador = _mi_borrador(db, usuario, pedido.borrador_id)
         buzon_id, para, cc = borrador.buzon_id, list(borrador.para or []), list(borrador.cc or [])
         asunto, cuerpo, respuesta = borrador.asunto or "", borrador.cuerpo or "", borrador.en_respuesta_a
+        firma = borrador.firma
         if not para:
             raise HTTPException(status_code=422, detail="El borrador no tiene destinatario")
     else:
@@ -192,12 +227,22 @@ def enviar(
             raise HTTPException(status_code=422, detail="Faltan el buzón o el destinatario")
         buzon_id, para, cc = pedido.buzon_id, [str(p) for p in pedido.para], [str(c) for c in pedido.cc]
         asunto, cuerpo, respuesta = pedido.asunto, pedido.cuerpo, pedido.en_respuesta_a
+        firma = _firma_limpia(pedido.firma)
     buzon = mi_buzon(db, usuario, buzon_id)
     original = original_de(db, usuario, buzon, respuesta)
     borrador_id = borrador.id if borrador is not None else None
     cliente_original = original.cliente_cust_id if original is not None else None
     resultado = enviar_ahora(
-        db, usuario, buzon, para=para, cc=cc, asunto=asunto, cuerpo=cuerpo, original=original, origen=origen
+        db,
+        usuario,
+        buzon,
+        para=para,
+        cc=cc,
+        asunto=asunto,
+        cuerpo=cuerpo,
+        original=original,
+        origen=origen,
+        firma=firma,
     )
     if borrador_id is not None:
         db.query(MailBorrador).filter(MailBorrador.id == borrador_id).delete()
@@ -247,6 +292,7 @@ def crear_borrador(
         cc=[str(c) for c in pedido.cc],
         asunto=pedido.asunto,
         cuerpo=pedido.cuerpo,
+        firma=_firma_limpia(pedido.firma),
         origen=origen,
     )
     db.add(b)
@@ -265,8 +311,10 @@ def editar_borrador(
     usuario: Usuario = Depends(get_current_user),
 ) -> BorradorOut:
     b = _mi_borrador(db, usuario, borrador_id)
-    for campo, valor in cambio.model_dump(exclude_none=True).items():
+    for campo, valor in cambio.model_dump(exclude_none=True, exclude={"firma"}).items():
         setattr(b, campo, [str(v) for v in valor] if campo in ("para", "cc") else valor)
+    if "firma" in cambio.model_fields_set:
+        b.firma = _firma_limpia(cambio.firma)
     db.commit()
     db.refresh(b)
     return _borrador_out(b)

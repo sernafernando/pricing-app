@@ -153,6 +153,9 @@ class Settings(BaseSettings):
     # Days of history the night backfill reads of a folder other than INBOX and Sent (mail-todas-las-carpetas S5);
     # INBOX and Sent keep their whole history.
     MAIL_BACKFILL_DIAS: int = 90
+    # Mail signatures (handoffs/mail-firmas-tarea.md): the logo and the website the template prefills (S7, S9).
+    MAIL_FIRMA_LOGO_URL: str = "https://descargas.gaussonline.com.ar/logo-gauss-180.png"
+    MAIL_FIRMA_WEB: str = "https://www.gaussonline.com.ar"
     # GBP web-service user of each seller (handoffs/odd/tasks/gbp-ws-vendedores.md): comma-separated Fernet keys,
     # newest first, that encrypt the stored WS passwords (`app.core.secretos.cifrador_gbp_ws`); never in the database.
     # Unset: no WS user can be saved, so no customer can be created in GBP (each create needs its seller's user).

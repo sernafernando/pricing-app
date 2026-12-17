@@ -20,6 +20,8 @@ class MailBorrador(Base):
     cc = Column(JSON, nullable=False, default=list)
     asunto = Column(String(998), nullable=True)
     cuerpo = Column(Text, nullable=True)
+    # The signature the mail goes out with, `{logo_url, contenido}` (already sanitized), or None for none.
+    firma = Column(JSON, nullable=True)
     origen = Column(String(8), nullable=False, default="ui")  # ui | mcp
     creado_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
     actualizado_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now())

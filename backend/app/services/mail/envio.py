@@ -33,7 +33,7 @@ from app.models.auditoria import ENTIDAD_MAIL_BUZON, Auditoria, TipoAccion
 from app.models.mail_buzon import MailBuzon
 from app.models.mail_envio import MailBorrador, MailEnvio
 from app.models.mail_mensaje import MailMensaje
-from app.services.mail import bandeja, sync, vinculos
+from app.services.mail import bandeja, firmas, sync, vinculos
 from app.services.mail.sync import CARPETA_SIN_SERVIDOR, UIDVALIDITY_LOCAL
 
 logger = logging.getLogger(__name__)
@@ -109,7 +109,10 @@ def armar(
     asunto: str,
     cuerpo: str,
     original: Optional[MailMensaje],
+    firma: Optional[dict] = None,
 ) -> EmailMessage:
+    """The mail as it goes out. Without a signature, plain text as always; with one, text + HTML alternatives: the
+    typed text and the signature (`firmas.cuerpo_texto` / `firmas.cuerpo_html`)."""
     m = EmailMessage()
     usuario, _, dominio = buzon.direccion.partition("@")
     m["From"] = Address(display_name=buzon.nombre, username=usuario, domain=dominio)
@@ -123,7 +126,13 @@ def armar(
         m["In-Reply-To"] = original.message_id
         # The thread is the first References id, else In-Reply-To (`sync._hilo`): keep it first.
         m["References"] = " ".join(filter(None, [original.referencias or original.in_reply_to, original.message_id]))
-    m.set_content(cuerpo or "")
+    if not firma:
+        m.set_content(cuerpo or "")
+        return m
+    m.set_content(firmas.cuerpo_texto(cuerpo, firma["contenido"]))
+    m.add_alternative(
+        firmas.cuerpo_html(cuerpo, firmas.componer(firma.get("logo_url"), firma["contenido"])), subtype="html"
+    )
     return m
 
 
@@ -148,10 +157,11 @@ def enviar(
     cuerpo: str,
     original: Optional[MailMensaje] = None,
     origen: str = "ui",
+    firma: Optional[dict] = None,
 ) -> MailEnvio:
     """Send now. Raises EnvioError (recorded) when the SMTP server fails."""
     password = cifrador_mail().descifrar(buzon.password_cifrada)
-    mensaje = armar(buzon, para, cc, asunto, cuerpo, original)
+    mensaje = armar(buzon, para, cc, asunto, cuerpo, original, firma)
     crudo = mensaje.as_bytes()
     smtp = (buzon.smtp_host, buzon.smtp_puerto, buzon.usuario)
     imap = (buzon.imap_host, buzon.imap_puerto, buzon.usuario)
