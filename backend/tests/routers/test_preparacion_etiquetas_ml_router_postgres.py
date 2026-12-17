@@ -63,9 +63,21 @@ def _crear_tablas_impresion(engine) -> None:
                 conn.execute(CreateIndex(index))
 
 
+# The live ML read imprimir does before deciding (GET /shipments). By default ML answers every shipment as pending
+# (ready_to_print), so our stored copy decides what is printed at ML, as before; a test patches it for another answer.
+GET_SHIPMENT = "app.services.ml_orders_ingestion.shipment_refresh.ml_webhook_client.get_shipment"
+
+
+async def ml_pendiente(shipment_id, **_):
+    return {"id": int(shipment_id), "status": "ready_to_ship", "substatus": "ready_to_print"}
+
+
 @pytest.fixture()
 def pgdb():
-    with patch("app.api.endpoints.preparacion_etiquetas_ml.enriquecer_etiquetas_sync"):
+    with (
+        patch("app.api.endpoints.preparacion_etiquetas_ml.enriquecer_etiquetas_sync"),
+        patch(GET_SHIPMENT, ml_pendiente),
+    ):
         with pg_session("prep_etq_ml") as session:
             _crear_tablas_impresion(session.get_bind())
             yield session

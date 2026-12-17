@@ -28,6 +28,7 @@ import anyio
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user
@@ -48,6 +49,7 @@ from app.models.usuario import Usuario
 from app.services import ml_webhook_service
 from app.services.etiqueta_enrichment_service import enriquecer_etiquetas_sync
 from app.services.etiquetas.logistica_historial_origen import marcar_origen_logistica
+from app.services.ml_orders_ingestion import shipment_refresh
 from app.services.permisos_service import verificar_permiso
 from app.services.preparacion_etiquetas import envios as servicio
 from app.services.preparacion_etiquetas import impresiones as log_impresiones
@@ -127,6 +129,9 @@ def _hoy() -> date:
 # The tab filters and preset are stored verbatim in the print log: enough for every filter, never an unbounded blob.
 FILTROS_MAX_BYTES = 4000
 YA_IMPRESA = "Ya impresa: para volver a imprimirla usá Reimprimir"
+YA_IMPRESA_ML = "Ya impresa desde ML: para volver a imprimirla usá Reimprimir"
+# Longest the print waits for ML's live state of the asked shipments before deciding.
+LECTURA_ML_SEGUNDOS = 20.0
 
 
 class ImprimirRequest(BaseModel):
@@ -181,6 +186,26 @@ class ImprimirResponse(BaseModel):
 LOTE_VIGENCIA = timedelta(minutes=15)
 
 
+def _leer_en_ml(db: Session, shipment_ids: List[str]) -> dict[str, dict]:
+    """What ML says right now about each asked shipment (GET /shipments, read only, a few at a time), stored in
+    `ml_shipments_ops` too so the list heals. Our stored copy is refreshed only when ML notifies or the periodic pass
+    re-reads it, and a label printed from ML in between was printed again (16/12). The session gives its connection
+    back before ML answers (nothing is written yet). Bounded by `LECTURA_ML_SEGUNDOS`: what ML did not answer by then is
+    missing, and is not printed (`servicio.SIN_CONFIRMAR`) unless it is an explicit reprint."""
+    ids = [int(s) for s in dict.fromkeys(str(x) for x in shipment_ids) if s.isascii() and s.isdigit()]
+    db.commit()
+    en_ml = anyio.from_thread.run(shipment_refresh.fetch_shipments, ids, LECTURA_ML_SEGUNDOS).payloads
+    if en_ml:
+        # Storing only heals the list; deciding what to print needs only ML's answer, so a failed write never fails it.
+        try:
+            shipment_refresh.store_shipments(db, en_ml)
+            db.commit()
+        except SQLAlchemyError:
+            db.rollback()
+            logger.warning("Etiquetas ML: no se pudo guardar el estado de ML de %s", list(en_ml), exc_info=True)
+    return {str(sid): envio for sid, envio in en_ml.items()}
+
+
 def _registrar_lote(db: Session, usuario_id: int, impresos: List[str]) -> uuid.UUID:
     """Record the print batch (and delete the expired ones, so the table never grows); committed right away, before
     the auto-load, which may roll back."""
@@ -223,7 +248,9 @@ def imprimir_etiquetas_ml(
     _exigir(db, current_user, PERMISO_TAB)
     auto_cargar = bool(servicio.cargar_config(db).auto_cargar)
     puede_cargar = verificar_permiso(db, current_user, PERMISO_CARGA)
-    pedido = servicio.validar_pedido(db, body.shipment_ids)
+    # Only ML's own answer clears a label to print; an explicit reprint does not need it.
+    en_ml = _leer_en_ml(db, body.shipment_ids)
+    pedido = servicio.validar_pedido(db, body.shipment_ids, en_ml, exigir_ml=not body.reimpresion)
     otro_tipo = [f"{sid} ({pedido.tipos[sid]})" for sid in pedido.validos if pedido.tipos[sid] != body.tipo]
     if otro_tipo:
         db.rollback()
@@ -282,7 +309,12 @@ def imprimir_etiquetas_ml(
     pdf_comerciales.encolar(db, log.impresos, usuario_id=current_user.id, impresion_id=impresion_id)
     db.commit()
     impresion.quitar(perdidos, servicio.PERDIDA)
-    rechazados = [{"shipment_id": sid, "error": YA_IMPRESA} for sid in ya_impresos]
+    # ML marks printed every downloaded label, ours too: "desde ML" only for one no print of ours ever claimed.
+    de_pricing = log_impresiones.reclamados_de(db, ya_impresos)
+    desde_ml = {sid for sid in pedido.impresos_ml if sid not in de_pricing}
+    rechazados = [
+        {"shipment_id": sid, "error": YA_IMPRESA_ML if sid in desde_ml else YA_IMPRESA} for sid in ya_impresos
+    ]
     ya_impresos += [sid for sid in impresion.perdidos if sid not in ya_impresos]
 
     respuesta = ImprimirResponse(

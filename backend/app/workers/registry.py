@@ -24,6 +24,7 @@ from app.workers.handlers.compras_factura_cargada import (
     factura_cargada_alerts as _compras_factura_cargada_alerts,
 )
 from app.workers.handlers.ml_orders_quarantine import quarantine_retry as _ml_orders_quarantine_retry
+from app.workers.handlers.ml_shipments_refresh import refresh_open as _ml_shipments_refresh_open
 from app.workers.handlers.odoo_sync import reconcile as _odoo_reconcile
 from app.workers.handlers.odoo_sync import sync_usuario as _odoo_sync_usuario
 from app.workers.handlers.order_metrics import divergence as _order_metrics_divergence
@@ -100,6 +101,7 @@ class JobHandler(Protocol):
 # tn-vinculaciones T3 appends `tienda_nube.vinculaciones_push` (every 1 min since the push outbox: drains
 # tn_push_pendiente; pilot price/stock: shadow log, pushes only with TN_PUSH_PILOTO_HABILITADO) and
 # `tienda_nube.vinculaciones_revision` (daily 03:00; enqueues every linked item for that drain).
+# etiquetas-ml-impresas appends `ml_shipments.refresh_open` (every 2 min: re-reads open ML shipments from ML).
 REGISTRY: List[JobHandler] = [
     _order_metrics_drain,
     _order_metrics_reconcile,
@@ -130,6 +132,7 @@ REGISTRY: List[JobHandler] = [
     _tn_vinculaciones,
     _tn_vinculaciones_push,
     _tn_vinculaciones_revision,
+    _ml_shipments_refresh_open,
 ]
 
 # The ML publications store runs in its OWN process (`pricing-worker-ml.service`,
