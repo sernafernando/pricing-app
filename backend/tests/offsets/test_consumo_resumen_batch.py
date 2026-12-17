@@ -10,9 +10,8 @@ Covers:
 - Spec Requirement 3: deterministic tie-break for `offset_con_limite` /
   `offset_limite` (lowest-id wins).
 
-Both endpoints require only authentication (no extra permission), per
-`app/api/endpoints/offsets_ganancia/_consumo_grupos.py` and
-`_consumo_individual.py`.
+The resumen reads require any permission of a screen that calls them (`_permisos.PERMISOS_LECTURA`, #2742 sweep);
+the user here holds `ventas_fuera.ver_dashboard` (the `_permiso` fixture).
 """
 
 from __future__ import annotations
