@@ -472,7 +472,7 @@ class TestGroupedViewReview:
         # without one): one minimal TP store row lets it run here like every other sort.
         db.add(MlTiendaOficial(store_id=144, nombre="TP-Link", clave="tplink", orden=3, activa=True))
         db.commit()
-        for sort in board.SORTS:
+        for sort in board.SORTS + board.GROUP_SORTS:
             flags = {"costos_tp": "true"} if sort == "total_tp" else {}
             for direction in ("asc", "desc"):
                 resp = client.get(
@@ -490,6 +490,15 @@ class TestGroupedViewReview:
                     continue
                 assert resp.status_code == 200, (sort, direction, resp.text)
                 for path in (["EPSON"], ["EPSON", "CAT", "1"]):
+                    if sort in board.GROUP_SORTS and path == ["EPSON", "CAT", "1"]:
+                        # Below the last level the rows are products: no operations to order by.
+                        refused = client.get(
+                            NODES,
+                            params={"path": _path(*path), "sort": sort, "sort_dir": direction, **GROUP},
+                            headers=admin_auth_headers,
+                        )
+                        assert refused.status_code == 422, (sort, direction, refused.text)
+                        continue
                     below = client.get(
                         NODES,
                         params={"path": _path(*path), "sort": sort, "sort_dir": direction, **GROUP, **flags},

@@ -9,10 +9,13 @@ import styles from './RankingMarcas.module.css';
 export const RANKING_SIZE = 5;
 export const RANKING_URL = '/ml-metricas/board/ranking-marcas';
 
-/** The selector's metrics (owner: "unidades, monto, ganancia y markup ... que venga en default por ventas"). Ganancia
- * and markup need the profit view; with sell out they rank and show the figure c/ SO (metricas-auditoria S9). */
+/** The selector's metrics (owner: "unidades, monto, ganancia y markup ... que venga en default por ventas"). Ventas is
+ * the number of sales (operations: packs or lone orders, the Operaciones KPI's count; owner: "tiene el total de plata
+ * de las ventas no la cantidad de ventas"), Monto the money. Ganancia and markup need the profit view; with sell out
+ * they rank and show the figure c/ SO (metricas-auditoria S9). */
 const METRICAS = [
-  { value: 'gross', label: 'Ventas' },
+  { value: 'operations', label: 'Ventas' },
+  { value: 'gross', label: 'Monto' },
   { value: 'units', label: 'Unidades' },
   { value: 'total_gauss', label: 'Ganancia', margin: true },
   { value: 'markup', label: 'Markup', margin: true },
@@ -26,11 +29,11 @@ const METRICAS = [
 const NINGUNA = new Set();
 
 export default function RankingMarcas({ params, canSeeMargin = false, ocultas = NINGUNA, conSellOut = false, sinIva = false }) {
-  const [metric, setMetric] = useState('gross');
+  const [metric, setMetric] = useState('operations');
   const [state, setState] = useState({ rows: [], loading: true, error: false });
   // Ganancia and markup need the whole profit view, and a fuera figure the user cannot see is not offered either.
   const options = METRICAS.filter((m) => (canSeeMargin || !m.margin) && !ocultas.has(m.value));
-  const shown = options.some((m) => m.value === metric) ? metric : 'gross';
+  const shown = options.some((m) => m.value === metric) ? metric : 'operations';
   const sort = rankingSort(shown, { conSellOut, sinIva });
   const key = JSON.stringify(params);
 
