@@ -275,7 +275,9 @@ export default function Sidebar({ mobileOpen = false, onMobileClose }) {
         { label: 'Ranking productos', path: '/consultas/ranking', permiso: 'consultas.ver_ranking,consultas.ver_mi_ranking', multiple: true },
         // ODD vpf-pdf-metricas L26 (A): ML and the ventas por fuera are views of ONE board, so one entry; the page
         // offers the channels each viewer may use (a PDF-only one gets Por fuera). /dashboard-metricas-ml redirects here.
-        { label: 'Métricas', path: '/metricas-ml', permiso: 'ml_metricas.ver,ventas_ml.ver_dashboard,ventas_fuera.ver_metricas_pdf,ml_publicaciones.ver_auditoria_stock', multiple: true },
+        { label: 'Métricas', path: '/metricas-ml', permiso: 'ml_metricas.ver,ventas_ml.ver_dashboard,ventas_fuera.ver_metricas_pdf', multiple: true },
+        // Its own entry, out of Métricas (owner 16/12); an old /metricas-ml link to the audit lands here.
+        { label: 'Auditoría de stock', path: '/auditoria-stock', permiso: 'ml_publicaciones.ver_auditoria_stock' },
         // The route opens with ml_metricas.ver (screen catalog), but the menu lists it only for ver_ganancia: without it
         // the page shows nothing but a notice.
         { label: 'ML Ads', path: '/ml-ads-aportes', permiso: 'ml_metricas.ver_ganancia', badge: 'Nuevo' },

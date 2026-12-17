@@ -70,6 +70,7 @@ const ClaimsDashboard = lazy(() => import('./pages/ClaimsDashboard'));
 const MLQuestions = lazy(() => import('./pages/MLQuestions'));
 const VentasML = lazy(() => import('./pages/VentasML'));
 const MetricasML = lazy(() => import('./pages/MetricasML'));
+const AuditoriaStock = lazy(() => import('./pages/AuditoriaStock'));
 const MlAds = lazy(() => import('./pages/MlAds'));
 const ApiDocs = lazy(() => import('./pages/ApiDocs'));
 const AccionesIa = lazy(() => import('./pages/AccionesIa'));
@@ -171,8 +172,10 @@ const protectedRoutes = [
   { path: '/dashboard-metricas-ml', component: DashboardMetricasMlRedirect, permiso: 'ventas_ml.ver_dashboard' },
   // ODD vpf-metricas-canal-fe (S5): ML metrics or the PDF ventas por fuera; the page gates each canal.
   // vpf-pdf-metricas L26 A: ventas_ml.ver_dashboard too, the old ML dashboard's (its URL redirects to canal=ml).
-  // The stock audit's permission alone opens it with only the audit's panels (metricas-auditoria S2).
+  // The stock audit's permission alone still opens it: an old link to the audit there goes to /auditoria-stock.
   { path: '/metricas-ml', component: MetricasML, permisos: ['ml_metricas.ver', 'ventas_ml.ver_dashboard', 'ventas_fuera.ver_metricas_pdf', 'ml_publicaciones.ver_auditoria_stock'] },
+  // The stock audit's own screen (owner 16/12: its own sidebar entry, out of Métricas), same permission as before.
+  { path: '/auditoria-stock', component: AuditoriaStock, permiso: 'ml_publicaciones.ver_auditoria_stock' },
   { path: '/metricas-ml/cargas', component: CargasPdf, permisos: ['ventas_fuera.subir_pdf', 'ventas_fuera.ver_metricas_pdf'] },
   { path: '/gestion-full', component: GestionFull, permiso: 'gestion_full.ver' },
   { path: '/ml-ads-aportes', component: MlAds, permiso: 'ml_metricas.ver' },

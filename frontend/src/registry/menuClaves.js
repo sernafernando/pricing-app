@@ -34,6 +34,7 @@ const MENU_CLAVES = {
   '/ml-preguntas': ['preguntas', 'respuestas automáticas', 'bot'],
   '/consultas/ranking': ['más vendidos', 'top'],
   '/metricas-ml': ['ventas', 'ganancia', 'rentabilidad', 'markup', 'dashboard'],
+  '/auditoria-stock': ['stock', 'valor', 'inventario', 'rotación', 'cobertura'],
   '/ml-ads-aportes': ['publicidad', 'ads', 'aportes de marca'],
   '/ml-ventas-listado': ['órdenes', 'ventas mercadolibre'],
   '/ventas-fuera-listado': ['ventas por fuera', 'mostrador', 'gbp'],
