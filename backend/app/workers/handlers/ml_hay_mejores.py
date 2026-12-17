@@ -13,8 +13,9 @@ new rules can change (flagged, or with a discarded fingerprint), once, in id ord
 `recompute_hay_mejores_ofertas` script after a rules change.
 
 Runs in its own thread of the ML worker (`own_thread`): a catch-up of up to `deadline_seconds` never delays the
-other handlers of the drain pass. Single-flight: a run takes the session advisory lock `RUN_LOCK_KEY` on a connection
-of its own for its whole length and skips the tick when another process (or a manual run) holds it.
+other handlers of the drain pass. Single-flight: a run takes the session advisory lock `RUN_LOCK_KEY` for its whole
+length (`advisory_lock.single_flight`: its own direct connection, never PgBouncer, no transaction open, so a run over
+120 s is not killed by idle_in_transaction_session_timeout) and skips the tick when another process holds it.
 
 State (merged into `worker_job_state.detail`, every other key kept):
     {rules_version, checked_until, window_until, cursor, catchup_started_at}
@@ -35,7 +36,7 @@ from typing import Any, Callable, Dict, List, Optional
 from sqlalchemy import or_, text
 from sqlalchemy.orm import Session
 
-from app.core import database
+from app.core import advisory_lock, database
 from app.models.ml_publications import MlItemSellerPromotions
 from app.models.worker_job_state import WorkerJobState
 from app.services import ml_hay_mejores_pendientes as pendientes
@@ -52,7 +53,7 @@ HANDLER_NAME = pendientes.HANDLER_NAME  # "ml_promotions.hay_mejores_boundaries"
 # 1 = applicable-now rule (writable type, started, not finished, SELLER_CAMPAIGN Premium of the month).
 RULES_VERSION = 1
 BATCH = 100
-# Session advisory lock: one run at a time across processes (next free key of the 84_217_xxx family).
+# Session advisory lock (`advisory_lock.single_flight`): one run at a time across processes (84_217_xxx family).
 RUN_LOCK_KEY = 84_217_006
 
 
@@ -128,20 +129,6 @@ def _recompute(db: Session, item_ids: List[str], now: datetime) -> int:
     return changed
 
 
-def _try_lock(db: Session) -> bool:
-    """Take the run's session advisory lock; the session keeps its connection (open transaction) until `_unlock`.
-    Not Postgres (SQLite unit tests): no other process to exclude."""
-    if db.get_bind().dialect.name != "postgresql":
-        return True
-    return bool(db.execute(text("SELECT pg_try_advisory_lock(:key)"), {"key": RUN_LOCK_KEY}).scalar())
-
-
-def _unlock(db: Session) -> None:
-    """Release it on the SAME connection before the session hands that connection back to the pool."""
-    if db.get_bind().dialect.name == "postgresql":
-        db.execute(text("SELECT pg_advisory_unlock(:key)"), {"key": RUN_LOCK_KEY})
-
-
 class HayMejoresBoundariesHandler:
     """`JobHandler`: date-crossing candidates plus a periodic pass over currently flagged rows."""
 
@@ -167,14 +154,15 @@ class HayMejoresBoundariesHandler:
 
     def run(self, ctx: WorkerContext) -> JobResult:
         try:
-            with self._session() as lock_db:
-                if not _try_lock(lock_db):
+            with self._session() as db:
+                postgres = db.get_bind().dialect.name == "postgresql"
+            with advisory_lock.single_flight(RUN_LOCK_KEY, postgres=postgres) as blocked:
+                if blocked == advisory_lock.LOCKED:
                     logger.info("%s: another run holds the lock, tick skipped", HANDLER_NAME)
                     return JobResult(success=True, detail={"skipped": "locked"})
-                try:
-                    return self._run(ctx)
-                finally:
-                    _unlock(lock_db)
+                if blocked is not None:
+                    return JobResult(success=False, detail={"skipped": blocked}, error=blocked)
+                return self._run(ctx)
         except Exception as exc:  # noqa: BLE001 - a failed run is reported, the next tick retries it
             logger.warning("%s: run failed: %s", HANDLER_NAME, exc)
             return JobResult(success=False, error=f"{type(exc).__name__}: {exc}")
