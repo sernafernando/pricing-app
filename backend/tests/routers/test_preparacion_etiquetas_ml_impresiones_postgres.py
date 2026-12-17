@@ -14,6 +14,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.core.constants import BUSINESS_TIMEZONE
 from app.core.database import get_db
 from app.main import app
@@ -25,6 +26,7 @@ from app.services.preparacion_etiquetas import impresiones
 from app.services.preparacion_etiquetas.envios import PERDIDA
 from tests.routers._etiquetas_ml_pg import USUARIO_ID, cliente
 from tests.routers.test_preparacion_etiquetas_ml_router_postgres import (  # noqa: F401 - fixtures
+    GET_SHIPMENT,
     TODOS,
     URL,
     _envio,
@@ -163,6 +165,76 @@ def test_impresa_en_ml_se_rechaza_salvo_reimpresion(hacer_cliente, escenario, pg
         assert resp.json()["impresos"] == ["105"] and resp.json()["ya_impresos"] == [] and ml.llamadas == [["105"]]
     assert _reclamos(pgdb) == [("105", True, "impreso"), ("105", True, "impreso")]
     assert [i.reimpresion for i in _impresiones(pgdb)] == [False, True, True]
+
+
+# ── 16/12: printed from ML while our stored copy still said ready_to_print ──
+
+YA_IMPRESA_ML = "Ya impresa desde ML: para volver a imprimirla usá Reimprimir"
+
+
+def _en_ml(**por_id):
+    """ML's live answer to GET /shipments/{id} (only these ids answer; the rest as if ML did not)."""
+
+    async def get_shipment(shipment_id):
+        envio = por_id.get(str(shipment_id))
+        if envio is None:
+            return None
+        return {
+            "id": int(shipment_id),
+            "order_id": int(shipment_id) * 10,
+            "status": "ready_to_ship",
+            "logistic_type": "self_service",
+            "date_created": (datetime.now(timezone.utc) - timedelta(days=1)).isoformat(),
+            "last_updated": datetime.now(timezone.utc).isoformat(),
+            "shipping_option": {"shipping_method_id": 73328},
+            **envio,
+        }
+
+    return patch(GET_SHIPMENT, get_shipment)
+
+
+IMPRESA_EN_ML = {"substatus": "printed", "date_first_printed": "2026-12-16T07:09:20.567-04:00"}
+
+
+def test_impresa_desde_ml_con_nuestra_copia_vieja_no_se_vuelve_a_imprimir(hacer_cliente, escenario, pgdb):
+    c = hacer_cliente()
+    with _en_ml(**{"103": IMPRESA_EN_ML}):
+        resp, ml = _imprimir(c, pedido(["103", "104"], tipo="colecta"))
+        body = resp.json()
+        assert resp.status_code == 200, resp.text
+        assert body["impresos"] == ["104"] and ml.llamadas == [["104"]]
+        assert body["ya_impresos"] == ["103"]
+        assert body["errores"] == [{"shipment_id": "103", "error": YA_IMPRESA_ML}]
+        assert _reclamos(pgdb) == [("104", False, "impreso")]
+
+        # Reprinting stays an explicit option.
+        resp, ml = _imprimir(c, pedido(["103"], tipo="colecta", modo="individual", reimpresion=True))
+        assert resp.json()["impresos"] == ["103"] and ml.llamadas == [["103"]]
+
+
+def test_ml_ya_no_la_tiene_para_enviar_y_no_se_imprime(hacer_cliente, escenario, pgdb):
+    # 17/12: a pack split cancels the original shipment at ML; our copy still says ready_to_ship.
+    with _en_ml(**{"103": {"status": "cancelled", "substatus": "pack_splitted"}}):
+        resp, ml = _imprimir(hacer_cliente(), pedido(["103"], tipo="colecta"))
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["impresos"] == [] and ml.llamadas == []
+    assert resp.json()["errores"] == [{"shipment_id": "103", "error": "El envío no está listo para imprimir"}]
+
+
+def test_lo_que_ml_contesta_al_imprimir_queda_guardado_y_sale_de_pendientes(hacer_cliente, escenario, pgdb):
+    c = hacer_cliente()
+    with (
+        patch.object(settings, "ML_ORDERS_OPS_ENABLED", True),
+        _en_ml(**{"101": IMPRESA_EN_ML, "103": {"status": "cancelled", "substatus": "pack_splitted"}}),
+    ):
+        _imprimir(c, pedido(["101"]))
+        _imprimir(c, pedido(["103"], tipo="colecta"))
+    pgdb.expire_all()
+    filas = pgdb.query(MlShipmentOps).filter(MlShipmentOps.shipment_id.in_([101, 103]))
+    estados = {e.shipment_id: (e.status, e.substatus) for e in filas}
+    assert estados == {101: ("ready_to_ship", "printed"), 103: ("cancelled", "pack_splitted")}
+    pendientes = [e["shipment_id"] for e in c.get(URL).json()]
+    assert "101" not in pendientes and "103" not in pendientes
 
 
 def test_reimprimir_lo_que_imprimimos_no_libera_el_reclamo_original(hacer_cliente, escenario, pgdb):

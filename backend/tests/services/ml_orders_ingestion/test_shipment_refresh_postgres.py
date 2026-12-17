@@ -1,0 +1,151 @@
+"""`ml_shipments.refresh_open`: open ML shipments are re-read from ML directly, not only when their order moves.
+
+17/12: shipment 48860602733 stayed 'Listo para enviar' after ML cancelled it (pack_splitted) without touching its
+order, and on 16/12 labels printed from ML stayed pending here. ML is a stand-in answering GET /shipments only."""
+
+from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
+from unittest.mock import AsyncMock, patch
+
+import pytest
+from sqlalchemy import update
+
+from app.core.config import settings
+from app.models.ml_orders_ops import MlShipmentOps
+from app.services.ml_orders_ingestion import shipment_refresh
+from app.workers.handlers.ml_shipments_refresh import refresh_open
+from app.workers.registry import REGISTRY
+from tests.routers._etiquetas_ml_pg import pg_session
+
+pytestmark = pytest.mark.postgres
+
+AHORA = datetime.now(timezone.utc)
+LEIDO_HACE_RATO = AHORA - timedelta(minutes=30)
+GET_SHIPMENT = "app.services.ml_orders_ingestion.shipment_refresh.ml_webhook_client.get_shipment"
+
+
+@pytest.fixture()
+def pgdb(monkeypatch):
+    monkeypatch.setattr(settings, "ML_ORDERS_OPS_ENABLED", True)
+    with pg_session("shp_refresh") as session:
+
+        @contextmanager
+        def _background_db():
+            yield session
+
+        monkeypatch.setattr(shipment_refresh, "get_background_db", _background_db)
+        yield session
+
+
+def _envio(db, shipment_id, status="ready_to_ship", substatus="ready_to_print", leido=LEIDO_HACE_RATO, dias=1):
+    db.add(
+        MlShipmentOps(
+            shipment_id=shipment_id,
+            order_id=shipment_id * 10,
+            status=status,
+            substatus=substatus,
+            logistic_type="cross_docking",
+            date_created=AHORA - timedelta(days=dias),
+            last_updated=AHORA - timedelta(hours=1),
+        )
+    )
+    db.flush()
+    db.execute(update(MlShipmentOps).where(MlShipmentOps.shipment_id == shipment_id).values(last_synced_at=leido))
+    db.commit()
+
+
+def _ml(**por_id):
+    """GET /shipments/{id}: the given ids answer with that state, newer than our copy; the rest do not answer."""
+    llamadas = []
+
+    async def get_shipment(shipment_id):
+        llamadas.append(int(shipment_id))
+        estado = por_id.get(str(shipment_id))
+        if estado is None:
+            return None
+        return {
+            "id": int(shipment_id),
+            "order_id": int(shipment_id) * 10,
+            "logistic_type": "cross_docking",
+            "date_created": (AHORA - timedelta(days=1)).isoformat(),
+            "last_updated": AHORA.isoformat(),
+            **estado,
+        }
+
+    return llamadas, patch(GET_SHIPMENT, get_shipment)
+
+
+def _estado(db, shipment_id):
+    db.expire_all()
+    fila = db.get(MlShipmentOps, shipment_id)
+    return fila.status, fila.substatus
+
+
+def test_un_paquete_dividido_queda_cancelado_aunque_su_orden_no_cambie(pgdb):
+    _envio(pgdb, 48860602733, substatus="ready_for_pickup")
+    _, ml = _ml(**{"48860602733": {"status": "cancelled", "substatus": "pack_splitted"}})
+    with ml:
+        refresh_open.run(None)
+    assert _estado(pgdb, 48860602733) == ("cancelled", "pack_splitted")
+
+
+def test_una_etiqueta_impresa_desde_ml_deja_de_estar_pendiente(pgdb):
+    _envio(pgdb, 501)
+    _, ml = _ml(**{"501": {"status": "ready_to_ship", "substatus": "printed"}})
+    with ml:
+        resultado = refresh_open.run(None)
+    assert resultado.success and resultado.detail == {"due": 1, "read": 1}
+    assert _estado(pgdb, 501) == ("ready_to_ship", "printed")
+
+
+def test_solo_relee_los_abiertos_no_leidos_hace_poco_y_dentro_de_la_ventana(pgdb):
+    _envio(pgdb, 601)  # due
+    _envio(pgdb, 602, leido=AHORA - timedelta(minutes=1))  # read a minute ago
+    _envio(pgdb, 603, status="delivered", substatus=None)  # closed
+    _envio(pgdb, 604, dias=settings.ML_ORDERS_OPS_WINDOW_DAYS + 5)  # outside the ingestion window
+    llamadas, ml = _ml()
+    with ml:
+        refresh_open.run(None)
+    assert llamadas == [601]
+
+
+def test_uno_que_ml_no_cambio_se_marca_leido_y_la_proxima_pasada_sigue_con_otros(pgdb):
+    _envio(pgdb, 701)
+    _envio(pgdb, 702, leido=LEIDO_HACE_RATO + timedelta(minutes=1))
+    # Same `last_updated` as our copy: the upsert skips it as stale, the row is still marked as read now.
+    sin_cambios = {
+        "status": "ready_to_ship",
+        "substatus": "ready_to_print",
+        "last_updated": (AHORA - timedelta(hours=1)).isoformat(),
+    }
+    llamadas, ml = _ml(**{"701": sin_cambios, "702": sin_cambios})
+    with ml:
+        shipment_refresh.refresh_open_shipments(limit=1)
+        shipment_refresh.refresh_open_shipments(limit=1)
+    assert llamadas == [701, 702]
+
+
+def test_si_ml_no_contesta_la_copia_queda_como_estaba(pgdb):
+    _envio(pgdb, 801)
+    _, ml = _ml()
+    with ml:
+        assert refresh_open.run(None).detail == {"due": 1, "read": 0}
+    assert _estado(pgdb, 801) == ("ready_to_ship", "ready_to_print")
+
+
+def test_con_la_ingesta_apagada_no_llama_a_ml(pgdb, monkeypatch):
+    monkeypatch.setattr(settings, "ML_ORDERS_OPS_ENABLED", False)
+    _envio(pgdb, 901)
+    get_shipment = AsyncMock(return_value=None)
+    with patch(GET_SHIPMENT, get_shipment):
+        refresh_open.run(None)
+    get_shipment.assert_not_called()
+
+
+def test_el_job_corre_cada_dos_minutos_en_el_worker():
+    assert refresh_open in REGISTRY
+    assert (refresh_open.name, refresh_open.interval, refresh_open.channels) == (
+        "ml_shipments.refresh_open",
+        timedelta(minutes=2),
+        (),
+    )

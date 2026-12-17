@@ -394,12 +394,26 @@ class Pedido:
     errores: list[dict]
 
 
-def validar_pedido(db: Session, shipment_ids: list[str]) -> Pedido:
-    """The asked shipments that can be printed now (pending or already printed at ML), and why the rest not."""
+def impresa_en_ml(envio_ml: dict) -> bool:
+    """ML's own answer: the label was printed at ML (from ML itself or by any download), whatever our copy says."""
+    return envio_ml.get("substatus") == IMPRESO or bool(envio_ml.get("date_first_printed"))
+
+
+def validar_pedido(db: Session, shipment_ids: list[str], en_ml: Optional[dict[str, dict]] = None) -> Pedido:
+    """The asked shipments that can be printed now (pending or already printed at ML), and why the rest not.
+
+    `en_ml` is what ML answers right now for the asked shipments (GET /shipments, read before deciding): it wins over
+    our stored copy, which can be stale (16/12: labels printed from ML still `ready_to_print` here). A shipment ML no
+    longer has ready to ship (cancelled, pack split) is not printable; one ML printed is `impresos_ml`. A shipment ML
+    did not answer is decided by our copy, as before."""
+    en_ml = en_ml or {}
     pedidos = list(dict.fromkeys(str(s) for s in shipment_ids))
     # ASCII digits only: str.isdigit() also takes "²", which int() refuses.
     numericos = [int(s) for s in pedidos if s.isascii() and s.isdigit()]
     imprimibles = {str(e.shipment_id): e for e in envios_imprimibles(db, True, numericos)}
+    imprimibles = {
+        sid: e for sid, e in imprimibles.items() if en_ml.get(sid, {}).get("status", "ready_to_ship") == "ready_to_ship"
+    }
     validos = [sid for sid in pedidos if sid in imprimibles]
     errores = [
         {"shipment_id": sid, "error": "El envío no está listo para imprimir"}
@@ -408,7 +422,7 @@ def validar_pedido(db: Session, shipment_ids: list[str]) -> Pedido:
     ]
     tipos = {sid: tipo_envio(imprimibles[sid]) for sid in validos}
     familia = {sid: COLECTA if tipo == COLECTA else FLEX for sid, tipo in tipos.items()}
-    impresos_ml = {sid for sid in validos if imprimibles[sid].substatus == IMPRESO}
+    impresos_ml = {sid for sid in validos if imprimibles[sid].substatus == IMPRESO or impresa_en_ml(en_ml.get(sid, {}))}
     return Pedido(pedidos, validos, familia, tipos, impresos_ml, errores)
 
 

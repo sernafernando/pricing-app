@@ -2,7 +2,7 @@
 
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -63,9 +63,17 @@ def _crear_tablas_impresion(engine) -> None:
                 conn.execute(CreateIndex(index))
 
 
+# The live ML read imprimir does before deciding (GET /shipments). By default ML does not answer, so our stored copy
+# decides, as before; a test patches it to give ML's own answer.
+GET_SHIPMENT = "app.services.ml_orders_ingestion.shipment_refresh.ml_webhook_client.get_shipment"
+
+
 @pytest.fixture()
 def pgdb():
-    with patch("app.api.endpoints.preparacion_etiquetas_ml.enriquecer_etiquetas_sync"):
+    with (
+        patch("app.api.endpoints.preparacion_etiquetas_ml.enriquecer_etiquetas_sync"),
+        patch(GET_SHIPMENT, AsyncMock(return_value=None)),
+    ):
         with pg_session("prep_etq_ml") as session:
             _crear_tablas_impresion(session.get_bind())
             yield session

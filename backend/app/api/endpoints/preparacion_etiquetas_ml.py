@@ -48,6 +48,7 @@ from app.models.usuario import Usuario
 from app.services import ml_webhook_service
 from app.services.etiqueta_enrichment_service import enriquecer_etiquetas_sync
 from app.services.etiquetas.logistica_historial_origen import marcar_origen_logistica
+from app.services.ml_orders_ingestion import shipment_refresh
 from app.services.permisos_service import verificar_permiso
 from app.services.preparacion_etiquetas import envios as servicio
 from app.services.preparacion_etiquetas import impresiones as log_impresiones
@@ -127,6 +128,7 @@ def _hoy() -> date:
 # The tab filters and preset are stored verbatim in the print log: enough for every filter, never an unbounded blob.
 FILTROS_MAX_BYTES = 4000
 YA_IMPRESA = "Ya impresa: para volver a imprimirla usá Reimprimir"
+YA_IMPRESA_ML = "Ya impresa desde ML: para volver a imprimirla usá Reimprimir"
 
 
 class ImprimirRequest(BaseModel):
@@ -181,6 +183,20 @@ class ImprimirResponse(BaseModel):
 LOTE_VIGENCIA = timedelta(minutes=15)
 
 
+def _leer_en_ml(db: Session, shipment_ids: List[str]) -> dict[str, dict]:
+    """What ML says right now about each asked shipment (GET /shipments, read only, a few at a time), stored in
+    `ml_shipments_ops` too so the list heals. Our stored copy is refreshed only when ML notifies or the periodic pass
+    re-reads it, and a label printed from ML in between was printed again (16/12). The session gives its connection
+    back before ML answers (nothing is written yet)."""
+    ids = [int(s) for s in dict.fromkeys(str(x) for x in shipment_ids) if s.isascii() and s.isdigit()]
+    db.commit()
+    en_ml = anyio.from_thread.run(shipment_refresh.fetch_shipments, ids)
+    if en_ml:
+        shipment_refresh.store_shipments(db, en_ml)
+        db.commit()
+    return {str(sid): envio for sid, envio in en_ml.items()}
+
+
 def _registrar_lote(db: Session, usuario_id: int, impresos: List[str]) -> uuid.UUID:
     """Record the print batch (and delete the expired ones, so the table never grows); committed right away, before
     the auto-load, which may roll back."""
@@ -223,7 +239,7 @@ def imprimir_etiquetas_ml(
     _exigir(db, current_user, PERMISO_TAB)
     auto_cargar = bool(servicio.cargar_config(db).auto_cargar)
     puede_cargar = verificar_permiso(db, current_user, PERMISO_CARGA)
-    pedido = servicio.validar_pedido(db, body.shipment_ids)
+    pedido = servicio.validar_pedido(db, body.shipment_ids, _leer_en_ml(db, body.shipment_ids))
     otro_tipo = [f"{sid} ({pedido.tipos[sid]})" for sid in pedido.validos if pedido.tipos[sid] != body.tipo]
     if otro_tipo:
         db.rollback()
@@ -282,7 +298,9 @@ def imprimir_etiquetas_ml(
     pdf_comerciales.encolar(db, log.impresos, usuario_id=current_user.id, impresion_id=impresion_id)
     db.commit()
     impresion.quitar(perdidos, servicio.PERDIDA)
-    rechazados = [{"shipment_id": sid, "error": YA_IMPRESA} for sid in ya_impresos]
+    rechazados = [
+        {"shipment_id": sid, "error": YA_IMPRESA_ML if sid in pedido.impresos_ml else YA_IMPRESA} for sid in ya_impresos
+    ]
     ya_impresos += [sid for sid in impresion.perdidos if sid not in ya_impresos]
 
     respuesta = ImprimirResponse(

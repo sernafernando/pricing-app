@@ -1,0 +1,118 @@
+"""Re-reads ML shipments directly, never only through their order.
+
+`ml_shipments_ops` used to be refreshed only when an ORDER was re-read: the sweep (orders by `date_last_updated`)
+or the activity drain (a shipment event translated to its order). ML moves a shipment without touching its order:
+a label printed from ML (`printed`), a pack split (`cancelled`/`pack_splitted`), and its shipment notification can
+come late or never. Those rows stayed `ready_to_print`/`ready_to_ship` for good (16/12: 36 labels printed from ML and
+printed again from Pricing; 17/12: shipment 48860602733 'Listo para enviar' after ML cancelled it).
+
+Three callers re-read the shipment itself: the activity drain for every shipment event, the periodic pass over the
+open shipments (`ml_shipments.refresh_open`), and Preparación's print, right before deciding what to print.
+
+Read only: GET /shipments/{id} through the ml-webhook proxy. Never the labels endpoint (downloading a label prints it).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import inspect
+import logging
+from datetime import datetime, timedelta, timezone
+from typing import Any, Dict, Iterable, List
+
+from sqlalchemy import func
+from sqlalchemy.orm import Session
+
+from app.core.config import settings
+from app.core.database import get_background_db
+from app.models.ml_orders_ops import MlShipmentOps
+from app.services.ml_orders_ingestion.ingestion_service import UpsertOutcome, upsert_shipment
+from app.services.ml_webhook_client import ml_webhook_client
+
+logger = logging.getLogger(__name__)
+
+# What the periodic pass re-reads: a shipment still waiting to leave (pending or printed label).
+OPEN_STATUS = "ready_to_ship"
+# A row read from ML this recently is not read again by the periodic pass.
+REFRESH_AFTER = timedelta(minutes=5)
+# Shipments re-read per periodic pass, oldest read first; the next pass takes the rest.
+MAX_PER_PASS = 300
+# ML calls in flight at once.
+CONCURRENCY = 8
+
+
+async def fetch_shipments(shipment_ids: Iterable[int]) -> Dict[int, Dict[str, Any]]:
+    """The live ML payload of each shipment, at most `CONCURRENCY` calls at a time. A shipment ML does not answer
+    (timeout, 404, proxy error) is left out: the caller keeps what it already had."""
+    semaphore = asyncio.Semaphore(CONCURRENCY)
+
+    async def one(shipment_id: int) -> tuple[int, Any]:
+        async with semaphore:
+            try:
+                payload = ml_webhook_client.get_shipment(shipment_id)
+                if inspect.isawaitable(payload):
+                    payload = await payload
+            except Exception:
+                logger.warning("shipment_refresh: GET shipment %s failed", shipment_id, exc_info=True)
+                return shipment_id, None
+        return shipment_id, payload
+
+    pairs = await asyncio.gather(*(one(sid) for sid in dict.fromkeys(int(s) for s in shipment_ids)))
+    return {sid: payload for sid, payload in pairs if isinstance(payload, dict)}
+
+
+def store_shipments(db: Session, payloads: Dict[int, Dict[str, Any]]) -> int:
+    """Upserts each payload (the newer `last_updated` wins, as in the sweep). One ML did not change since our copy is
+    only marked as read now, so the periodic pass moves on to the next ones. Returns how many rows changed."""
+    changed = 0
+    for shipment_id, payload in payloads.items():
+        outcome = upsert_shipment(db, payload)
+        if outcome == UpsertOutcome.OK:
+            changed += 1
+        elif outcome == UpsertOutcome.SKIPPED_STALE:
+            db.query(MlShipmentOps).filter(MlShipmentOps.shipment_id == shipment_id).update(
+                {MlShipmentOps.last_synced_at: func.now()}, synchronize_session=False
+            )
+    db.flush()
+    return changed
+
+
+def refresh_shipments(shipment_ids: Iterable[int]) -> Dict[int, Dict[str, Any]]:
+    """Reads the shipments from ML, then stores them in one short session (HTTP before write: no connection is held
+    while ML answers). Returns the payloads ML gave. For sync callers outside an event loop."""
+    ids = list(shipment_ids)
+    if not ids:
+        return {}
+    payloads = asyncio.run(fetch_shipments(ids))
+    if payloads:
+        with get_background_db() as db:
+            store_shipments(db, payloads)
+            db.commit()
+    return payloads
+
+
+def open_shipments_due(db: Session, now: datetime, limit: int = MAX_PER_PASS) -> List[int]:
+    """The open shipments (`ready_to_ship`, any substatus) inside the ingestion window not read in `REFRESH_AFTER`,
+    oldest read first."""
+    rows = (
+        db.query(MlShipmentOps.shipment_id)
+        .filter(
+            MlShipmentOps.status == OPEN_STATUS,
+            MlShipmentOps.date_created >= now - timedelta(days=settings.ML_ORDERS_OPS_WINDOW_DAYS),
+            MlShipmentOps.last_synced_at < now - REFRESH_AFTER,
+        )
+        .order_by(MlShipmentOps.last_synced_at, MlShipmentOps.shipment_id)
+        .limit(limit)
+        .all()
+    )
+    return [shipment_id for (shipment_id,) in rows]
+
+
+def refresh_open_shipments(limit: int = MAX_PER_PASS) -> Dict[str, int]:
+    """One periodic pass: re-reads the open shipments that are due. A no-op while `ML_ORDERS_OPS_ENABLED` is off."""
+    if not settings.ML_ORDERS_OPS_ENABLED:
+        return {"due": 0, "read": 0}
+    with get_background_db() as db:
+        due = open_shipments_due(db, datetime.now(timezone.utc), limit)
+    payloads = refresh_shipments(due)
+    return {"due": len(due), "read": len(payloads)}
