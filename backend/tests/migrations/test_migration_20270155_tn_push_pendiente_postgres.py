@@ -59,7 +59,9 @@ def test_the_chain_keeps_a_single_head() -> None:
     raiz = _PATH.parents[2]
     config = Config(str(raiz / "alembic.ini"))
     config.set_main_option("script_location", str(raiz / "alembic"))
-    assert ScriptDirectory.from_config(config).get_heads() == [REVISION]
+    scripts = ScriptDirectory.from_config(config)
+    [head] = scripts.get_heads()
+    assert REVISION in {r.revision for r in scripts.walk_revisions(base="base", head=head)}
 
 
 @pytest.mark.postgres

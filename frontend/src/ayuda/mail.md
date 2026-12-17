@@ -30,6 +30,16 @@ Con el permiso **Enviar mail** (mail.escribir):
 - Cada envío queda en la auditoría.
 - Si el cliente al que le escribiste tiene un WhatsApp sin responder, después de enviar te ofrece marcarlo como **Contactado por mail** con un clic (queda en la auditoría). Nunca se marca solo.
 
+### Firmas
+
+- **Mi firma**, arriba a la derecha, abre tu firma. La primera vez viene armada con tus datos: logo, nombre, mail y la web. Completá **Cargo** y, si querés, **Teléfono (opcional)**, y tocá **Rellenar con los datos** para que se armen en la firma.
+- El texto se edita ahí mismo: **negrita**, *cursiva*, subrayado, links (el botón de la cadena; escribí la dirección y tocá **Aplicar**) y color (el cuadradito de color pinta el texto marcado). **Logo (https)** es la imagen de la izquierda: tiene que ser una dirección que empiece con https. Dejalo vacío para una firma sin logo. **Guardar firma** la guarda.
+- La firma va sola al final de cada **Nuevo mail** y de cada **Responder**. Debajo del mensaje está **Firma**: ahí la podés cambiar o elegir **Sin firma**, y su texto se puede editar solo para ese mail.
+- Desde una casilla general (ventas@, compras@...) elegís entre **Mi firma** y **Firma de la casilla**, si la casilla tiene una. Desde tu casilla personal va la tuya.
+- Un borrador guarda la firma que tenía y vuelve a abrirse con ella.
+- El mail sale con la firma como se ve en la pantalla: logo, una línea gris y el texto. Quien lo recibe ve también una versión en texto plano.
+- Las firmas de los demás y las de las casillas generales las edita quien administra el mail, en **Admin → Mail**, debajo de los buzones: **Firmas de las personas** y **Firmas de las casillas** (permiso Administrar mail). Ahí se ve cuáles guardó cada uno (**Guardada**) y cuáles usan todavía la que viene armada (**Plantilla**). El lápiz de cada fila abre la firma en un panel a la derecha, igual que **Quién ve** en los buzones.
+
 ### Acciones sobre varios mails
 
 - Marcá la casilla de cada mail, o la de arriba de la lista para marcar toda la página. Si el filtro tiene más mails que la página, aparece **Seleccionar los N de este filtro** (hasta 1000).
@@ -49,6 +59,12 @@ Con el permiso **Enviar mail** (mail.escribir):
 - Los mails vinculados aparecen en la ficha del cliente, del proveedor y en las oportunidades del cliente.
 
 ## Preguntas frecuentes
+
+**¿Por qué mi firma no tiene el formato que le puse?**
+Por seguridad, la firma solo guarda negrita, cursiva, subrayado, links y colores. Lo demás (imágenes dentro del texto, código, otros estilos) se saca al guardar y al enviar. El logo se carga aparte, en **Logo (https)**.
+
+**¿Cuándo una casilla es general?**
+Cuando su dirección no es el mail de ningún usuario de Pricing, como ventas@ o compras@. Si es el mail de alguien, es su casilla personal.
 
 **¿Por qué no veo un buzón?**
 Porque no está asignado a vos ni a tus roles. Pedíselo al owner.

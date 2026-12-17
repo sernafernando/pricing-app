@@ -1,12 +1,28 @@
 import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { ChevronLeft, ChevronRight, FileText, Inbox, Mail, Mails, Paperclip, PenLine, Search, Send, Unlink } from 'lucide-react';
+import {
+  ChevronLeft,
+  ChevronRight,
+  FileSignature,
+  FileText,
+  Inbox,
+  Mail,
+  Mails,
+  Paperclip,
+  PenLine,
+  Search,
+  Send,
+  Unlink,
+} from 'lucide-react';
 import api from '../services/api';
 import Redactar from '../components/mail/Redactar';
 import AccionesMasivas from '../components/mail/AccionesMasivas';
 import ArbolCarpetas from '../components/mail/ArbolCarpetas';
 import MailLector from '../components/mail/MailLector';
 import CuentaTag from '../components/mail/CuentaTag';
+import FirmaForm from '../components/mail/FirmaForm';
+import ModalTesla from '../components/ModalTesla';
+import { useAuthStore } from '../store/authStore';
 import { usePermisos } from '../contexts/PermisosContext';
 import { useSSEChannel } from '../hooks/useSSEChannel';
 import styles from './MailBandeja.module.css';
@@ -50,6 +66,8 @@ export default function MailBandeja() {
   const { tienePermiso } = usePermisos();
   const puedeEscribir = tienePermiso('mail.escribir');
   const [redactando, setRedactando] = useState(null); // the composer's initial values
+  const [editandoFirma, setEditandoFirma] = useState(false); // "Mi firma": every mail user edits their own
+  const yo = useAuthStore((state) => state.user);
   const [borradores, setBorradores] = useState(null); // my drafts, when that list is open
   const cierre = useRef(null); // the composer's close after a send
   useEffect(() => () => clearTimeout(cierre.current), []);
@@ -249,6 +267,9 @@ export default function MailBandeja() {
             onChange={(e) => filtrar({ q: e.target.value })}
           />
         </label>
+        <button type="button" className={styles.miFirma} onClick={() => setEditandoFirma(true)}>
+          <FileSignature size={14} aria-hidden="true" /> Mi firma
+        </button>
         {puedeEscribir && (
           <button
             type="button"
@@ -461,6 +482,18 @@ export default function MailBandeja() {
           </div>
         )}
       </div>
+      <ModalTesla
+        isOpen={editandoFirma}
+        onClose={() => setEditandoFirma(false)}
+        title="Mi firma"
+        subtitle="Va en los mails nuevos y en las respuestas; antes de enviar la podés cambiar o quitar"
+        size="lg"
+        closeOnOverlay={false}
+      >
+        {editandoFirma && (
+          <FirmaForm url="/mail/firmas/mia" datos={{ nombre: yo?.nombre || '', email: yo?.email || '' }} />
+        )}
+      </ModalTesla>
     </div>
   );
 }
