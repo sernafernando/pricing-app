@@ -3,7 +3,7 @@ import { Pencil, Plug, Plus, Save, Users, X } from 'lucide-react';
 import api from '../services/api';
 import styles from './PanelMailBuzones.module.css';
 import { errorApi } from './mail/errorApi';
-import { buscarDominio, llenarDesdeDominio } from './mail/dominios';
+import { CAMPOS_SERVIDOR, buscarDominio, llenarDesdeDominio } from './mail/dominios';
 
 const VACIO = {
   direccion: '',
@@ -137,23 +137,25 @@ export default function PanelMailBuzones() {
   };
 
   const valor = (k) => form.valores[k];
+  // A new mailbox is filled from its domain. `aMano` are the server fields typed by hand: a domain never overwrites
+  // them. `usuarioCopiado` says the user holds a copy of the address, so it follows the address while the domain
+  // says "address = user" and is cleared when it does not (an unknown domain may log in with another user). A user
+  // typed by hand (`usuarioAuto` false) is never touched.
   const cambiar = (k, v) =>
     setForm((f) => {
       const valores = { ...f.valores, [k]: v };
       if (f.id) return { ...f, valores }; // an existing mailbox is edited field by field, never refilled
-      if (k === 'usuario') return { ...f, valores, usuarioAuto: false }; // typed by hand: it stays
+      if (k === 'usuario') return { ...f, valores, usuarioAuto: false, usuarioCopiado: false };
+      if (CAMPOS_SERVIDOR.includes(k)) return { ...f, valores, aMano: [...new Set([...(f.aMano ?? []), k])] };
       if (k !== 'direccion') return { ...f, valores };
-      // A new mailbox: an address of a loaded domain fills that domain's servers once (when the domain changes),
-      // and with "address = user" the user follows the address until it is typed by hand.
       const dominio = buscarDominio(dominios, v);
       const otro = dominio && dominio.id !== f.dominioId;
-      const llenos = otro ? llenarDesdeDominio(valores, dominio) : valores;
-      const usuarioSigue = f.usuarioAuto && dominio?.usuario_es_direccion;
-      return {
-        ...f,
-        dominioId: dominio?.id ?? '',
-        valores: usuarioSigue ? { ...llenos, usuario: v } : llenos,
-      };
+      const llenos = otro ? llenarDesdeDominio(valores, dominio, f.aMano) : valores;
+      const sigue = f.usuarioAuto && Boolean(dominio?.usuario_es_direccion);
+      let usuario = llenos.usuario;
+      if (sigue) usuario = v;
+      else if (f.usuarioCopiado) usuario = '';
+      return { ...f, dominioId: dominio?.id ?? '', valores: { ...llenos, usuario }, usuarioCopiado: sigue };
     });
 
   const elegirDominio = (id) =>
@@ -162,9 +164,11 @@ export default function PanelMailBuzones() {
       if (!dominio) return { ...f, dominioId: '' };
       const local = f.valores.direccion.split('@')[0];
       const direccion = local ? `${local}@${dominio.dominio}` : f.valores.direccion;
-      const valores = { ...llenarDesdeDominio(f.valores, dominio), direccion };
-      if (f.usuarioAuto && dominio.usuario_es_direccion && local) valores.usuario = direccion;
-      return { ...f, dominioId: dominio.id, valores };
+      const valores = { ...llenarDesdeDominio(f.valores, dominio, f.aMano), direccion };
+      const sigue = f.usuarioAuto && dominio.usuario_es_direccion && Boolean(local);
+      if (sigue) valores.usuario = direccion;
+      else if (f.usuarioCopiado) valores.usuario = '';
+      return { ...f, dominioId: dominio.id, valores, usuarioCopiado: sigue };
     });
 
   return (
@@ -179,7 +183,7 @@ export default function PanelMailBuzones() {
           className={styles.botonPrimario}
           onClick={() => {
             setAsignando(null);
-            setForm({ valores: { ...VACIO }, dominioId: '', usuarioAuto: true });
+            setForm({ valores: { ...VACIO }, dominioId: '', usuarioAuto: true, usuarioCopiado: false, aMano: [] });
             api
               .get('/mail/dominios')
               .then(({ data }) => setDominios(Array.isArray(data) ? data : []))

@@ -16,11 +16,10 @@ export const buscarDominio = (dominios, direccion) => {
   return (dominio && dominios.find((d) => d.dominio === dominio)) || null;
 };
 
-// The domain's servers over the form values; with "address = user" the user is the address.
-export const llenarDesdeDominio = (valores, dominio) => ({
+export const CAMPOS_SERVIDOR = ['imap_host', 'imap_puerto', 'smtp_host', 'smtp_puerto'];
+
+// The domain's servers over the form values, except the ones typed by hand (`aMano`): those are the user's.
+export const llenarDesdeDominio = (valores, dominio, aMano = []) => ({
   ...valores,
-  imap_host: dominio.imap_host,
-  imap_puerto: dominio.imap_puerto,
-  smtp_host: dominio.smtp_host,
-  smtp_puerto: dominio.smtp_puerto,
+  ...Object.fromEntries(CAMPOS_SERVIDOR.filter((k) => !aMano.includes(k)).map((k) => [k, dominio[k]])),
 });

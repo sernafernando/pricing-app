@@ -44,7 +44,7 @@ Con el permiso **Enviar mail** (mail.escribir):
 
 - En **Admin → Mail**, arriba de los buzones, está **Dominios** (permiso Administrar mail). Cada dominio (por ejemplo empresa.com.ar) guarda una sola vez el **Servidor IMAP** y el **Servidor SMTP**, con su seguridad: IMAP **SSL/TLS · puerto 993**; SMTP **SSL/TLS · puerto 465** o **STARTTLS · puerto 587**. Tildá **La dirección y el usuario son iguales** si las casillas de ese dominio entran con su propia dirección.
 - **Nuevo dominio** y el lápiz de cada fila abren el dominio en un panel a la derecha. Al borrar un dominio te pide confirmar.
-- En **Nuevo buzón**, elegí el **Dominio** o escribí la dirección: lo que va después de la @ busca el dominio y completa servidores y puertos. Con el tilde, el **Usuario** se llena con la dirección mientras la escribís. Todo se puede cambiar antes de guardar, y si escribís el usuario a mano queda el tuyo.
+- En **Nuevo buzón**, elegí el **Dominio** o escribí la dirección: lo que va después de la @ busca el dominio y completa servidores y puertos. Con el tilde, el **Usuario** se llena con la dirección mientras la escribís. Todo se puede cambiar antes de guardar: lo que escribiste a mano (un servidor o el usuario) no lo pisa el dominio aunque cambies la dirección. Si la dirección pasa a un dominio que no está cargado, el usuario que se había copiado de la dirección se borra para que lo escribas.
 - Cambiar o borrar un dominio no toca los buzones ya cargados: completa solo los nuevos.
 
 ### Acciones sobre varios mails

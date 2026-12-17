@@ -159,6 +159,32 @@ describe('PanelMailBuzones', () => {
       expect(campo('Usuario')).toHaveValue(''); // the domain's mailboxes log in with another user
     });
 
+    it('a server typed by hand survives the address leaving its domain and coming back', async () => {
+      conDominios([DOMINIO]);
+      render(<PanelMailBuzones />);
+      fireEvent.click(await screen.findByRole('button', { name: /Nuevo buzón/ }));
+      await waitFor(() => expect(api.get).toHaveBeenCalledWith('/mail/dominios'));
+      fireEvent.change(campo('Dirección'), { target: { value: 'compras@example.com' } });
+      fireEvent.change(campo('Servidor SMTP'), { target: { value: 'smtp.propio.com' } });
+      fireEvent.change(campo('Dirección'), { target: { value: 'compras@otro.com' } });
+      fireEvent.change(campo('Dirección'), { target: { value: 'compras@example.com' } });
+      expect(campo('Servidor SMTP')).toHaveValue('smtp.propio.com');
+      expect(campo('Servidor IMAP')).toHaveValue('imap.dominio.com'); // the untouched one is still the domain's
+    });
+
+    it('a user copied from the address is cleared when the address moves to an unknown domain', async () => {
+      conDominios([DOMINIO]);
+      render(<PanelMailBuzones />);
+      fireEvent.click(await screen.findByRole('button', { name: /Nuevo buzón/ }));
+      await waitFor(() => expect(api.get).toHaveBeenCalledWith('/mail/dominios'));
+      fireEvent.change(campo('Dirección'), { target: { value: 'compras@example.com' } });
+      expect(campo('Usuario')).toHaveValue('compras@example.com');
+      fireEvent.change(campo('Dirección'), { target: { value: 'compras@otro.com' } });
+      expect(campo('Usuario')).toHaveValue('');
+      fireEvent.change(campo('Dirección'), { target: { value: 'ventas@example.com' } });
+      expect(campo('Usuario')).toHaveValue('ventas@example.com'); // back on the domain, it follows again
+    });
+
     it('an address of no loaded domain leaves the fields as typed', async () => {
       conDominios([DOMINIO]);
       render(<PanelMailBuzones />);
