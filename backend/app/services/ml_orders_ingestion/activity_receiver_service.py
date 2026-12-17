@@ -97,7 +97,8 @@ from sqlalchemy import func, literal, null, select
 
 from app.core.config import settings
 from app.core.database import get_background_db
-from app.models.ml_orders_ops import MlOpsDivergence, MlOrdersOps, MlOrdersOpsCuarentena
+from app.models.ml_orders_ops import MlOpsDivergence, MlOrdersOps, MlOrdersOpsCuarentena, MlShipmentOps
+from app.services.ml_orders_ingestion import shipment_refresh
 from app.services.ml_orders_ingestion.ingestion_service import (
     TRANSIENT_TAG,
     QuarantineRetryResult,
@@ -114,6 +115,7 @@ from app.services.ml_orders_ingestion.sweep_service import (
     MAX_WINDOW_FETCHES_PER_PASS,
     STALE_LOCK_TIMEOUT,
     SweepResult,
+    PASS_TIME_BUDGET,
     _pass_deadline_reached,
     ensure_cursor_row,
     load_cursor,
@@ -218,6 +220,8 @@ class ActivityDrainResult:
     # `orders_quarantine_recovered`/`orders_quarantine_still_failed` come
     # from the automatic retry run once at the top of this pass.
     orders_write_error: int = 0
+    # Shipments re-read straight from ML for their own shipment events (see `_held_shipments_to_refresh`).
+    shipments_refreshed: int = 0
     orders_quarantine_recovered: int = 0
     orders_quarantine_still_failed: int = 0
     budget_exhausted: bool = False
@@ -253,6 +257,24 @@ def _order_ids_for_shipments(db, shipment_ids: List[int]) -> List[int]:
         return []
     rows = db.query(MlOrdersOps.order_id).filter(MlOrdersOps.shipping_id.in_(shipment_ids)).all()
     return [row[0] for row in rows]
+
+
+def _held_shipments_to_refresh(events: List[Dict[str, Any]], refreshed_this_pass: set) -> List[int]:
+    """The shipments of this page's shipment events that we hold, not re-read yet in this pass. Their event also
+    re-reads the order, but ML moves a shipment without its order (a label printed from ML, a pack split that cancels
+    it): re-reading only the order left `ml_shipments_ops` stale (17/12 incident). A shipment we do not hold is left to
+    its order, as before."""
+    ids: Dict[int, None] = {}
+    for event in events:
+        kind, resource_id = _classify_event(event)
+        if kind == "shipment" and resource_id not in refreshed_this_pass:
+            ids.setdefault(resource_id, None)
+    if not ids:
+        return []
+    with get_background_db() as db:
+        rows = db.query(MlShipmentOps.shipment_id).filter(MlShipmentOps.shipment_id.in_(list(ids))).all()
+    held = {shipment_id for (shipment_id,) in rows}
+    return [shipment_id for shipment_id in ids if shipment_id in held]
 
 
 def _collect_new_order_ids(events: List[Dict[str, Any]], seen_this_pass: Dict[int, bool]) -> tuple[List[int], int]:
@@ -597,6 +619,7 @@ def drain_activity() -> ActivityDrainResult:
     # of this pass.
     batch_result = SweepResult(ran=True)
     seen_this_pass: Dict[int, bool] = {}
+    refreshed_this_pass: set = set()
 
     try:
         # Automatic quarantine retry (2026-09-14 incident): re-attempt every
@@ -738,6 +761,20 @@ def drain_activity() -> ActivityDrainResult:
             result.orders_mapping_error = batch_result.orders_mapping_error
             result.orders_out_of_window = batch_result.orders_out_of_window
             result.orders_write_error = batch_result.orders_write_error
+
+            # The shipment events re-read the shipment itself too, once per pass. Best effort: any failure is logged
+            # and the shipment is re-read by `ml_shipments.refresh_open`, so it never holds the cursor back.
+            try:
+                page_shipments = _held_shipments_to_refresh(events, refreshed_this_pass)
+                if page_shipments and not _pass_deadline_reached(pass_started_at):
+                    refreshed_this_pass.update(page_shipments)
+                    restante = (pass_started_at + PASS_TIME_BUDGET - datetime.now(timezone.utc)).total_seconds()
+                    lectura = shipment_refresh.refresh_shipments(page_shipments, restante)
+                    result.shipments_refreshed += len(lectura.payloads)
+            except Exception:
+                logger.warning(
+                    "activity_receiver: direct shipment re-read failed; left to the periodic pass", exc_info=True
+                )
 
             if page_not_attempted:
                 # The budget (or the deadline) was spent before every new
