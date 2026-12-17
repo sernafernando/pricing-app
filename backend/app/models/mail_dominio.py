@@ -3,16 +3,17 @@
 It is a template, not a link: a mailbox keeps its own copy of the servers, so editing or deleting a domain never
 touches the mailboxes already loaded. Security is the port's (IMAP 993 SSL; SMTP 465 SSL or 587 STARTTLS)."""
 
-from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Integer, String, func, text
+from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Integer, String, UniqueConstraint, func, text
 
 from app.core.database import Base
 
 
 class MailDominio(Base):
     __tablename__ = "mail_dominios"
+    __table_args__ = (UniqueConstraint("dominio", name="uq_mail_dominios_dominio"),)
 
     id = Column(Integer, primary_key=True)
-    dominio = Column(String(255), nullable=False, unique=True)  # lower-cased, no "@"
+    dominio = Column(String(255), nullable=False)  # lower-cased, no "@"; unique (uq_mail_dominios_dominio)
     imap_host = Column(String(255), nullable=False)
     imap_puerto = Column(Integer, nullable=False)
     smtp_host = Column(String(255), nullable=False)

@@ -71,7 +71,8 @@ def engine() -> Iterator[Engine]:
 def test_one_parent_and_the_single_head() -> None:
     script = _script_directory()
     assert script.get_revision(_REVISION).down_revision == "20270156_mail_firmas"
-    assert script.get_heads() == [_REVISION]
+    [head] = script.get_heads()
+    assert _REVISION in {r.revision for r in script.walk_revisions(base="base", head=head)}
 
 
 @pytest.mark.postgres
