@@ -7,6 +7,7 @@ Este índice lista todas las pantallas de la aplicación, en el mismo orden en q
 | 0 | Mis pendientes | `mis-pendientes.md` | `/inicio` | Inicio → Mis pendientes | Sin permiso especial; cada parte pide el permiso de su pantalla |
 | 1 | Productos | `productos.md` | `/productos` | Fuera del menú (solo por dirección) | Acceso a Productos |
 | 2 | Tienda | `tienda.md` | `/tienda` | Productos → Tienda | Acceso a Tienda |
+| 2b | Vinculaciones TN | `vinculaciones-tn.md` | `/tienda-nube/vinculaciones` | Productos → Vinculaciones TN | Ver las vinculaciones de Tienda Nube (tn.vinculaciones.ver); corregir: tn.vinculaciones.corregir; piloto y Empujar ahora: admin.gestionar_tn_publicacion |
 | 3 | Precios por Lista | `precios-por-lista.md` | `/precios-listas` | Productos → Precios por Lista | Acceso a Productos |
 | 4 | Banlist MLAs | `banlist-mlas.md` | `/mla-banlist` | Productos → Banlist MLAs | Permiso de administración para gestionar la banlist |
 | 5 | Items sin MLA | `items-sin-mla.md` | `/items-sin-mla` | Productos → Items sin MLA | Permiso de administración para ver los ítems sin MLA |

@@ -21,6 +21,7 @@ const BASE_ROW = {
   precio_web_transferencia: '1000.00',
   participa_web_transferencia: true,
   precio_lista_ml: '900.00',
+  item_id: 555,
   marca: 'MarcaX',
   barcode: '7791234567890',
   cost: '50.00',
@@ -53,6 +54,8 @@ function setupApiMocks() {
     return Promise.resolve({ data: {} });
   });
   api.get.mockImplementation((url) => {
+    // The backend's TN price for base 1000 and 25%: the publisher computes no price of its own.
+    if (url === '/tienda-nube-reconcile/precio-tn') return Promise.resolve({ data: { precio_tn: '1250.00' } });
     if (url === '/tn-measurement-profiles') return Promise.resolve({ data: [] });
     if (url === '/markups-tienda/config/porcentaje_tarjeta_tn') {
       return Promise.resolve({ data: { clave: 'porcentaje_tarjeta_tn', valor: 25 } });

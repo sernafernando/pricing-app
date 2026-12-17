@@ -1,0 +1,55 @@
+/* Vinculaciones TN — page layout: the same header and underlined tabs as Sell in / Sell out. Design tokens only. */
+
+.container {
+  composes: container from './SellIn.module.css';
+}
+
+.header {
+  composes: header from './SellIn.module.css';
+}
+
+.headerLeft {
+  composes: headerLeft from './SellIn.module.css';
+}
+
+.description {
+  composes: description from './SellIn.module.css';
+}
+
+.headerActions {
+  composes: headerActions from './SellIn.module.css';
+}
+
+.errorBar {
+  composes: errorBar from './SellIn.module.css';
+}
+
+.tabs {
+  composes: tabs from './SellIn.module.css';
+}
+
+.tab {
+  composes: tab from './SellIn.module.css';
+}
+
+.tabActive {
+  composes: tabActive from './SellIn.module.css';
+}
+
+.tabCount {
+  composes: tabCount from './SellIn.module.css';
+}
+
+.srOnly {
+  composes: srOnly from './SellIn.module.css';
+}
+
+/* When GBP was last read and how many rows are in the pilot, under the title. */
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  margin: 0;
+  font-size: 12px;
+  color: var(--cf-text-tertiary);
+}

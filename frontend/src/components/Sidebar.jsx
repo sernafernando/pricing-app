@@ -190,6 +190,7 @@ export default function Sidebar({ mobileOpen = false, onMobileClose }) {
         { label: 'Publicaciones ML', path: '/ml-publicaciones', permiso: 'productos.ver,ml_ops.ver', multiple: true, badge: 'Nuevo' },
         { label: 'ABM de productos', path: '/abm-productos', permiso: 'productos.ver', badge: 'Nuevo' },
         { label: 'Tienda', path: '/tienda', permiso: 'productos.ver_tienda' },
+        { label: 'Vinculaciones TN', path: '/tienda-nube/vinculaciones', permiso: 'tn.vinculaciones.ver', badge: 'Nuevo' },
         { label: 'Precios por Lista', path: '/precios-listas', permiso: 'productos.ver' },
         { label: 'Banlist MLAs', path: '/mla-banlist', permiso: 'admin.gestionar_mla_banlist' },
         { label: 'Items sin MLA', path: '/items-sin-mla', permiso: 'admin.ver_items_sin_mla' },

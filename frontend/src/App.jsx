@@ -40,6 +40,7 @@ const VendedoresExcluidos = lazy(() => import('./pages/VendedoresExcluidos'));
 const DashboardVentasFuera = lazy(() => import('./pages/DashboardVentasFuera'));
 const VentasFueraOperaciones = lazy(() => import('./pages/VentasFueraOperaciones'));
 const DashboardTiendaNube = lazy(() => import('./pages/DashboardTiendaNube'));
+const VinculacionesTN = lazy(() => import('./pages/VinculacionesTN'));
 const Calculos = lazy(() => import('./pages/Calculos'));
 const TestStatsDinamicos = lazy(() => import('./pages/TestStatsDinamicos'));
 const Notificaciones = lazy(() => import('./pages/Notificaciones'));
@@ -145,6 +146,8 @@ function lazyElement(Component) {
 const protectedRoutes = [
   { path: '/productos', component: Productos, permiso: 'productos.ver' },
   { path: '/tienda', component: Tienda, permiso: 'productos.ver_tienda' },
+  // tn-vinculaciones S3/S4: TN variant ↔ item links per state; corrections and the pilot check their own permission.
+  { path: '/tienda-nube/vinculaciones', component: VinculacionesTN, permiso: 'tn.vinculaciones.ver' },
   { path: '/precios-listas', component: PreciosListas, permiso: 'productos.ver' },
   { path: '/sell-in', component: SellIn, permiso: 'sell_in.ver' },
   { path: '/sell-in/tactical/nuevo', component: TacticalNuevo, permiso: 'sell_in.ver' },

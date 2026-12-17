@@ -20,7 +20,7 @@ En **Comparación Listas** se comparan las publicaciones entre listas y se puede
 
 En **Anomalías** se muestran las anomalías vinculadas (publicaciones vinculadas cross-item o irresolubles).
 
-En **Tienda Nube** se concilian los productos con Tienda Nube.
+En **Tienda Nube** se concilian los productos con Tienda Nube. Al publicar un producto en Tienda Nube, el precio lo calcula Pricing: el precio Web Transferencia más el % de tarjeta de Tienda Nube, redondeado a múltiplos de $10 igual que la exportación web. Es el mismo precio que se envía a Tienda Nube después. Si se cambia el %, el precio se recalcula. Si no se puede calcular, aparece "No se pudo calcular el precio de Tienda Nube" y no se puede publicar hasta que vuelva a calcularse.
 
 En **Comparación Listas**, el botón **Sincronizar ML** lanza una sincronización completa de publicaciones (con log en pantalla).
 

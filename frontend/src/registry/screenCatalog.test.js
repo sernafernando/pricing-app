@@ -264,6 +264,7 @@ describe('sidebar sections (owner 2026-11-05: Reportes is only for reports)', ()
   it.each([
     ['/ml-publicaciones', 'Productos'],
     ['/ml-repair-control', 'Productos'],
+    ['/tienda-nube/vinculaciones', 'Productos'],
     ['/gestion-full', 'Operaciones'],
     ['/novedades', 'Ayuda'],
     ['/ayuda', 'Ayuda'],
@@ -364,6 +365,9 @@ describe('extra permissions map (PERMISOS_ADICIONALES)', () => {
     // The PxQ tiers show in Publicaciones ML's product panel too (ProductPxq).
     expect(donde('pxq.ver')).toEqual(['/productos', '/ml-publicaciones']);
     expect(donde('deposito.despachar_retiro')).toEqual(['/administracion/compras']);
+    // Vinculaciones TN (tn-vinculaciones S4): corrections follow the tn prefix; the pilot gate acts there too.
+    expect(donde('tn.vinculaciones.corregir')).toEqual(['/tienda-nube/vinculaciones']);
+    expect(donde('admin.gestionar_tn_publicacion')).toEqual(['/tienda-nube/vinculaciones', '/items-sin-mla']);
   });
 
   it('pins the "Otros permisos" set for a realistic payload: one code per mapped prefix plus the known leftovers', () => {
