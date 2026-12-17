@@ -1743,3 +1743,25 @@ def test_slice_rows_pages_a_list_under_one_key():
     pagina = tools.slice_rows({"x": 1, "rows": list(range(7))}, "rows", 5, 5)
     assert pagina == {"x": 1, "rows": [5, 6], "total": 7, "offset": 5, "has_more": False}
     assert tools.slice_rows({"otra": []}, "rows", 0, 5) == {"otra": []}
+
+
+def test_the_rma_case_history_is_sliced_by_the_mcp(mcp_client, mcp_user, rol_admin, grant_permiso, monkeypatch):
+    # /rma-seguimiento/{caso_id}/historial answers a bare list with no limit: the MCP pages it, 50 rows at most.
+    async def _get(path, params, username):
+        assert "limit" not in params and "offset" not in params
+        return [{"estado": f"e{i}", "usuario_nombre": "Staff Name"} for i in range(70)]
+
+    monkeypatch.setattr(tools, "_get", _get)
+    grant_permiso(rol_admin, "rma.ver")
+    headers = connect(mcp_client, mcp_user).headers
+
+    def leer(extra):
+        pedido = {"endpoint": "rma_caso_historial", "argumentos": {"caso_id": 1, **extra}}
+        return tool_text(call_tool(mcp_client, headers, lectura.CONSULTAR, pedido))
+
+    primera = json.loads(leer({"limit": 50}))
+    assert len(primera["items"]) == 50 and primera["total"] == 70 and primera["has_more"] is True
+    ultima = json.loads(leer({"limit": 50, "offset": 50}))
+    assert len(ultima["items"]) == 20 and ultima["has_more"] is False
+    assert "Staff Name" not in leer({})
+    assert "limit" in leer({"limit": 51})

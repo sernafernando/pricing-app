@@ -2031,7 +2031,11 @@ LECTURA.update(
         # rma.ver (productos/buscar docstring: "RMA tiene que ver los costos"), so there is no cost strip.
         "rma_casos": _rma("", "RMA cases with customer, state and items, filterable"),
         "rma_caso": _rma("/{caso_id}", "One RMA case with its items"),
-        "rma_caso_historial": _rma("/{caso_id}/historial", "State history of one RMA case"),
+        "rma_caso_historial": _rma(
+            "/{caso_id}/historial",
+            "State history of one RMA case",
+            slice_rows="",  # a bare list, no limit
+        ),
         "rma_opciones": _rma("/opciones", "RMA dropdown options (states, reasons)"),
         "rma_opciones_categorias": _rma(
             "/opciones/categorias", "Categories of the RMA options", requiere=("rma.admin_opciones",)
