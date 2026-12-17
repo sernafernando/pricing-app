@@ -293,3 +293,20 @@ def test_a_gbp_error_on_one_document_is_reported_and_the_others_still_land(
     assert w.rows(
         engine, "SELECT ct_transaction FROM tb_commercial_transactions WHERE ct_transaction >= :ct", ct=falla
     ) == [(bien,)]
+
+
+def test_a_gbp_down_stops_the_run_after_a_few_failed_requests_in_a_row(
+    engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Inside the 5-minute sync: with GBP down, a few timeouts in a row end the step instead of one per document."""
+    _factura_sin_cabecera(engine)
+    for _ in range(faltantes.MAX_ERRORES_SEGUIDOS + 2):
+        _otra_sin_cabecera(engine)
+
+    def respuesta(pedido: int) -> list:
+        raise httpx.ConnectTimeout("GBP timed out")
+
+    resultado = _sincronizar(engine, respuesta, monkeypatch)
+
+    assert len(resultado["pedidos"]) == faltantes.MAX_ERRORES_SEGUIDOS
+    assert (resultado["insertadas"], resultado["errores"]) == (0, resultado["pedidos"])

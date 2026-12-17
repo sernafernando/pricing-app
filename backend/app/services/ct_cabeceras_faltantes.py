@@ -35,8 +35,10 @@ DIAS_LINEAS: Final[int] = 120
 # One document asked by id answers one header. More rows than this means GBP ignored `ctTransaction` and sent a window.
 MAX_FILAS_POR_PEDIDO: Final[int] = 50
 # Documents asked per run, so a sudden pile of gaps never turns the 5-minute sync into a long one.
-MAX_POR_CORRIDA: Final[int] = 200
-TIMEOUT_S: Final[float] = 30.0
+MAX_POR_CORRIDA: Final[int] = 50
+TIMEOUT_S: Final[float] = 15.0
+# This many failed requests in a row (GBP down or slow) end the run: the rest waits for the next one.
+MAX_ERRORES_SEGUIDOS: Final[int] = 3
 
 _FALTANTES_SQL = text("""
     SELECT DISTINCT it.ct_transaction FROM tb_item_transactions it
@@ -82,15 +84,21 @@ async def _pedir_a_gbp(ct: int) -> List[Dict[str, Any]]:
 
 async def leer(cts: Sequence[int]) -> Resultado:
     """GBP's header of each document in `cts`, keeping only the record whose id is the one asked. A failed request is
-    recorded and the others go on; an answer that ignored the filter stops everything (`FiltroIgnorado`)."""
+    recorded and the others go on, up to `MAX_ERRORES_SEGUIDOS` in a row; an answer that ignored the filter stops everything (`FiltroIgnorado`)."""
     resultado = Resultado(faltantes=list(cts))
+    seguidos = 0
     for ct in cts:
+        if seguidos >= MAX_ERRORES_SEGUIDOS:
+            logger.warning("ct_cabeceras_faltantes: %s failed requests in a row, the rest waits", seguidos)
+            break
         try:
             filas = await _pedir_a_gbp(ct)
         except httpx.HTTPError as exc:
             logger.warning("ct_cabeceras_faltantes: GBP request for document %s failed: %s", ct, exc)
             resultado.errores.append(ct)
+            seguidos += 1
             continue
+        seguidos = 0
         if len(filas) > MAX_FILAS_POR_PEDIDO:
             raise FiltroIgnorado(f"GBP returned {len(filas)} headers for document {ct}")
         propio = next((f for f in filas if parse_int(f.get("ct_transaction")) == ct), None)
