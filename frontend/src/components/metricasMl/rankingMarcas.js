@@ -13,6 +13,7 @@ export function rankingSort(metric, { conSellOut = false, sinIva = false } = {})
 export function rankingFigure(row, metric, { conSellOut = false, sinIva = false } = {}) {
   const sell = conSellOut ? row.sell_in_out : null;
   if (metric === 'gross') return [formatMoney(sinIva ? (row.gross_sin_iva ?? row.gross) : row.gross), null];
+  if (metric === 'operations') return [formatUnits(row.operations), null];
   if (metric === 'units') return [formatUnits(row.units), null];
   if (metric === 'total_gauss') {
     if (sell?.total_gauss != null) return [formatMoney(sell.total_gauss), `Sin SO: ${formatMoney(row.total_gauss)}`];
