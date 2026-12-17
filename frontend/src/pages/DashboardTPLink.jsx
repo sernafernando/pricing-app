@@ -649,7 +649,7 @@ export default function DashboardTPLink() {
             <tr>
               <th>Código</th>
               <th>Descripción</th>
-              <th>Ventas</th>
+              <th>Monto</th>
               {puedeVerGananciaProductos && <th>Ganancia</th>}
               {puedeVerGananciaProductos && <th>Markup</th>}
               <th>Unids</th>
@@ -688,7 +688,7 @@ export default function DashboardTPLink() {
             <tr>
               <th>Código</th>
               <th>Descripción</th>
-              <th>Ventas</th>
+              <th>Monto</th>
               {puedeVerGananciaProductos && <th>Ganancia</th>}
               {puedeVerGananciaProductos && <th>Markup</th>}
               <th>Unids</th>

@@ -12,8 +12,8 @@ import { rankingSort } from './rankingMarcas';
 vi.mock('../../services/api', () => ({ default: { get: vi.fn() } }));
 
 const ROWS = [
-  { key: 'epson', title: 'Epson', units: 7, gross: 700, total_gauss: 120, markup_pct: 24, sell_in_out: { total_gauss: 150, markup_pct: 30 } },
-  { key: 'lenovo', title: 'Lenovo', units: 5, gross: 500, total_gauss: 50, markup_pct: 12.5, sell_in_out: null },
+  { key: 'epson', title: 'Epson', operations: 5, units: 7, gross: 700, total_gauss: 120, markup_pct: 24, sell_in_out: { total_gauss: 150, markup_pct: 30 } },
+  { key: 'lenovo', title: 'Lenovo', operations: 1, units: 5, gross: 500, total_gauss: 50, markup_pct: 12.5, sell_in_out: null },
   { key: 'tplink', title: 'TP-Link', units: 2, gross: 300, total_gauss: 30, markup_pct: 15, sell_in_out: null },
   { key: 'dewalt', title: 'DeWalt', units: 1, gross: 100, total_gauss: 10, markup_pct: 10, sell_in_out: null },
   { key: 'hp', title: 'HP', units: 1, gross: 90, total_gauss: 9, markup_pct: 11, sell_in_out: null },
@@ -28,15 +28,28 @@ beforeEach(() => {
 const lastQuery = () => api.get.mock.calls.at(-1)[1].params;
 
 describe('RankingMarcas', () => {
-  it('ranks by sales by default, over the board filters, and lists five brands in order', async () => {
+  it('ranks by sales (operations) by default, over the board filters, and lists five brands in order', async () => {
     render(<RankingMarcas params={FILTROS} canSeeMargin />);
     const items = await screen.findAllByRole('listitem');
     expect(items.map((li) => within(li).getByTitle(/./).textContent)).toEqual(['Epson', 'Lenovo', 'TP-Link', 'DeWalt', 'HP']);
     expect(api.get).toHaveBeenCalledWith(RANKING_URL, expect.anything());
     const { group_by, dimension, ...rest } = FILTROS;
     void group_by, dimension;
-    expect(lastQuery()).toEqual({ ...rest, sort: 'gross', sort_dir: 'desc' });
+    expect(lastQuery()).toEqual({ ...rest, sort: 'operations', sort_dir: 'desc' });
     expect(screen.getByRole('button', { name: 'Ventas' })).toHaveAttribute('aria-pressed', 'true');
+    // Owner: "el ranking de marcas en 'ventas' tiene el total de plata de las ventas no la cantidad de ventas".
+    expect(within(items[0]).getByText('5')).toBeInTheDocument();
+    expect(within(items[0]).queryByText(/\$/)).not.toBeInTheDocument();
+  });
+
+  it('keeps the money as Monto, with or without VAT', async () => {
+    const { rerender } = render(<RankingMarcas params={FILTROS} canSeeMargin />);
+    await screen.findAllByRole('listitem');
+    await userEvent.click(screen.getByRole('button', { name: 'Monto' }));
+    await waitFor(() => expect(lastQuery().sort).toBe('gross'));
+    expect(within(screen.getAllByRole('listitem')[0]).getByText('$ 700', { exact: false })).toHaveAttribute('data-money');
+    rerender(<RankingMarcas params={FILTROS} canSeeMargin sinIva />);
+    await waitFor(() => expect(lastQuery().sort).toBe('gross_sin_iva'));
   });
 
   it('asks again with the chosen metric and follows a filter change', async () => {
@@ -60,9 +73,10 @@ describe('RankingMarcas', () => {
     expect(within(epson).getByText(/Sin SO: \$ 120/)).toBeInTheDocument();
   });
 
-  it('without the profit view offers only sales and units', async () => {
+  it('without the profit view offers only sales, money and units', async () => {
     render(<RankingMarcas params={FILTROS} />);
     await screen.findAllByRole('listitem');
+    expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual(['Ventas', 'Monto', 'Unidades']);
     expect(screen.queryByRole('button', { name: 'Ganancia' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Markup' })).not.toBeInTheDocument();
   });
@@ -81,6 +95,7 @@ describe('RankingMarcas', () => {
   });
 
   it('maps every metric to its sort', () => {
+    expect(rankingSort('operations', { conSellOut: true, sinIva: true })).toBe('operations');
     expect(rankingSort('gross', { sinIva: true })).toBe('gross_sin_iva');
     expect(rankingSort('markup', { conSellOut: true })).toBe('markup_sell');
     expect(rankingSort('units', { conSellOut: true })).toBe('units');
