@@ -82,6 +82,9 @@ beforeEach(() => {
     if (url === '/mail/firmas/buzones/1')
       return Promise.resolve({ data: { ...DE_CASILLA, cargo: null, telefono: null, html: '', guardada: true } });
     if (url === '/mail/buzones') return Promise.resolve({ data: BUZONES });
+    if (url === '/usuarios')
+      return Promise.resolve({ data: LISTADO.usuarios.map((u) => ({ id: u.usuario_id, nombre: u.nombre })) });
+    if (url === '/roles') return Promise.resolve({ data: [{ id: 1, nombre: 'Ventas' }] });
     return Promise.resolve({ data: url === '/tipo-cambio/actual' ? null : [] });
   });
 });
@@ -145,7 +148,7 @@ describe.each(['light', 'dark'])('Mail signatures (%s)', (theme) => {
     await shot(`despues-03-redactar-firma-casilla-${theme}`);
   });
 
-  it('admin: everyone\'s and the mailboxes\' signatures, centered headers, rows that line up', async () => {
+  it('admin (direction A): everyone\'s and the mailboxes\' signatures, centered headers, rows that line up, edit in the side panel', async () => {
     renderEn('/admin', <Admin />);
     await userEvent.click(page.getByRole('button', { name: /^Mail$/ }));
     const usuarios = page.getByRole('table', { name: 'Firmas por persona' });
@@ -160,7 +163,14 @@ describe.each(['light', 'dark'])('Mail signatures (%s)', (theme) => {
     usuarios.element().scrollIntoView();
     await shot(`despues-04-admin-firmas-${theme}`);
     await userEvent.click(page.getByRole('button', { name: 'Editar firma de ventas@example.com' }));
-    await expect.element(page.getByRole('button', { name: 'Guardar firma' })).toBeVisible();
+    // Direction A: the edit opens in the side panel on the right, like "Quién ve", never a centered modal.
+    const panel = page.getByRole('complementary', { name: 'Firma de ventas@example.com' });
+    await expect.element(panel.getByRole('button', { name: 'Guardar firma' })).toBeVisible();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    const caja = panel.element().getBoundingClientRect();
+    expect(Math.round(caja.right)).toBe(window.innerWidth);
+    expect(caja.left).toBeGreaterThan(window.innerWidth / 2);
+    expect(Math.round(caja.width)).toBe(560); // room for the signature as the mail shows it
     await shot(`despues-05-admin-editar-casilla-${theme}`, document.body);
   });
 });

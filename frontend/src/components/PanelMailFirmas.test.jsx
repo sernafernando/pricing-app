@@ -4,6 +4,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import PanelMailFirmas from './PanelMailFirmas';
 import api from '../services/api';
+import estilos from './PanelMailBuzones.module.css';
 
 vi.mock('../services/api', () => ({ default: { get: vi.fn(), post: vi.fn(), put: vi.fn() } }));
 
@@ -44,10 +45,23 @@ describe('PanelMailFirmas', () => {
     const fila = (await screen.findByText('Ana Pérez')).closest('tr');
     fireEvent.click(within(fila).getByRole('button', { name: 'Editar firma de Ana Pérez' }));
     await waitFor(() => expect(api.get).toHaveBeenCalledWith('/mail/firmas/usuarios/5'));
-    fireEvent.click(await screen.findByRole('button', { name: 'Guardar firma' }));
+    // Direction A (handoffs/mail-estetica-y-enviados-tarea.md L-pick): edits open in the side panel, not a modal.
+    const panel = await screen.findByRole('complementary', { name: 'Firma de Ana Pérez' });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(fila).toHaveClass(estilos.filaActiva);
+    fireEvent.click(await within(panel).findByRole('button', { name: 'Guardar firma' }));
     await waitFor(() =>
       expect(api.put).toHaveBeenCalledWith('/mail/firmas/usuarios/5', expect.objectContaining({ contenido: '<p>Ana</p>' })),
     );
+    fireEvent.click(within(panel).getByRole('button', { name: 'Cerrar' }));
+    expect(screen.queryByRole('complementary', { name: 'Firma de Ana Pérez' })).not.toBeInTheDocument();
+  });
+
+  it('heads each group like the mailboxes above: a title and a count line', async () => {
+    render(<PanelMailFirmas />);
+    await screen.findByRole('table', { name: 'Firmas por persona' });
+    expect(screen.getByText('2 personas · 1 con firma guardada')).toBeInTheDocument();
+    expect(screen.getByText('1 casilla · 1 general')).toBeInTheDocument();
   });
 
   it('edits a mailbox\'s signature through the admin URL', async () => {

@@ -1,5 +1,21 @@
-/* Admin → Mail → Firmas: the mailbox panel's table and controls, set apart from the mailboxes above it. */
+/* Admin → Mail → Firmas: the mailbox panel's table, states and side panel (direction A), set apart from the
+   mailboxes above it. */
 .container {
   composes: container from './PanelMailBuzones.module.css';
   margin-top: var(--spacing-xl);
+}
+
+/* The second group (mailboxes) sits one group gap below the people table. */
+.grupo {
+  margin-top: var(--spacing-xl);
+}
+
+/* The signature editor needs more room than the "who sees it" checklist. */
+.panelAncho {
+  composes: panel from './PanelMailBuzones.module.css';
+}
+
+/* Doubled class: wins over the composed panel's 380px whatever order the two modules load in. */
+.panelAncho.panelAncho {
+  width: min(560px, 100vw);
 }

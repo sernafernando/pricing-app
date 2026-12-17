@@ -38,7 +38,7 @@ Con el permiso **Enviar mail** (mail.escribir):
 - Desde una casilla general (ventas@, compras@...) elegís entre **Mi firma** y **Firma de la casilla**, si la casilla tiene una. Desde tu casilla personal va la tuya.
 - Un borrador guarda la firma que tenía y vuelve a abrirse con ella.
 - El mail sale con la firma como se ve en la pantalla: logo, una línea gris y el texto. Quien lo recibe ve también una versión en texto plano.
-- Las firmas de los demás y las de las casillas generales las edita quien administra el mail, en **Admin → Mail → Firmas de mail** (permiso Administrar mail). Ahí se ve cuáles guardó cada uno (**Guardada**) y cuáles usan todavía la que viene armada (**Plantilla**).
+- Las firmas de los demás y las de las casillas generales las edita quien administra el mail, en **Admin → Mail**, debajo de los buzones: **Firmas de las personas** y **Firmas de las casillas** (permiso Administrar mail). Ahí se ve cuáles guardó cada uno (**Guardada**) y cuáles usan todavía la que viene armada (**Plantilla**). El lápiz de cada fila abre la firma en un panel a la derecha, igual que **Quién ve** en los buzones.
 
 ### Acciones sobre varios mails
 
