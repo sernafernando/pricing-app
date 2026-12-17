@@ -1,7 +1,7 @@
 /**
  * The stock audit left Métricas ML for its own screen (owner 16/12: "Ítem propio en el menú lateral"): the board has
- * no audit panel nor "Ocultar sin stock", and an old link to the audit here (its permission alone, or
- * sin_stock=ocultar) lands on /auditoria-stock. The screen itself is AuditoriaStock.test.jsx.
+ * no audit panel nor "Ocultar sin stock", and an old link to the audit here (its permission alone, any
+ * sin_stock or an audit tab) lands on /auditoria-stock. The screen itself is AuditoriaStock.test.jsx.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen } from '@testing-library/react';
@@ -82,9 +82,27 @@ describe('the stock audit is no longer part of Métricas ML', () => {
     ).toBeInTheDocument();
   });
 
-  it('without the audit permission that link stays on the board', async () => {
+  it('with BOTH permissions, any old sin_stock link goes to the audit with its filters, and the board is not asked', async () => {
+    renderAt('/metricas-ml?q=epson&marcas=EPSON&categorias=Impresoras&subcategorias=12&pms=7&sin_stock=mostrar');
+    expect(
+      await screen.findByText('en /auditoria-stock?q=epson&marcas=EPSON&categorias=Impresoras&subcategorias=12&pms=7&sin_stock=mostrar'),
+    ).toBeInTheDocument();
+    expect(api.get.mock.calls.some(([url]) => url === '/ml-metricas/board')).toBe(false);
+  });
+
+  it.each(['auditoria', 'auditoria_valor'])('with BOTH permissions, an old tab=%s link goes to the audit', async (tab) => {
+    renderAt(`/metricas-ml?tab=${tab}&marcas=EPSON&pms=7`);
+    expect(await screen.findByText('en /auditoria-stock?marcas=EPSON&pms=7')).toBeInTheDocument();
+  });
+
+  it('without the audit permission an old audit link still goes there (the audit says it is not allowed)', async () => {
     perms.audit = false;
     renderAt('/metricas-ml?sin_stock=ocultar');
+    expect(await screen.findByText('en /auditoria-stock?sin_stock=ocultar')).toBeInTheDocument();
+  });
+
+  it('with BOTH permissions, a plain Métricas link stays on the board', async () => {
+    renderAt('/metricas-ml?marcas=EPSON');
     expect(await screen.findByText(PRODUCTO)).toBeInTheDocument();
   });
 

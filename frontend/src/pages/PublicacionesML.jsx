@@ -324,7 +324,7 @@ function withoutSort({ orden, dir, ...params }) {
   return params;
 }
 
-/** The route: an old Auditoría link (`?vista=auditoria`) goes to Métricas ML with its filters (metricas-auditoria S2). */
+/** The route: an old Auditoría link (`?vista=auditoria`) goes to Auditoría de stock with its filters. */
 export default function PublicacionesML() {
   const [searchParams] = useSearchParams();
   const auditoria = auditoriaRedirect(searchParams);

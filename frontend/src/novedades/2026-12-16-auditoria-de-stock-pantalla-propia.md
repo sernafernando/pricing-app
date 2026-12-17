@@ -9,4 +9,4 @@
 - Entrá a **Reportes** → **Auditoría de stock** (aparece con el permiso **Ver auditoría de stock**).
 - Arriba: **Buscar**, los filtros **Marca**, **Categoría**, **Subcategoría** y **PM** (los mismos de Métricas), el **Canal** (solo si podés ver más de un canal de Métricas) y **Ocultar sin stock**.
 - Abajo: **Valor stock** y la tabla, con **Ver por**, **Columnas**, presets y **Exportar** como antes.
-- Un link viejo de Métricas con **Ocultar sin stock**, o alguien que solo tiene el permiso de la auditoría, llega directo a la pantalla nueva, con la búsqueda, el canal y los filtros de producto del link.
+- Un link viejo a la auditoría (el de **Publicaciones ML** o uno de **Métricas** con **Ocultar sin stock**), o alguien que solo tiene el permiso de la auditoría, llega directo a la pantalla nueva, con la búsqueda, el canal y los filtros de producto del link. Vale también si tenés los dos permisos.
