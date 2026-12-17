@@ -94,7 +94,15 @@ export const SCREENS = [
     section: 'Reportes',
     permisos: ['ml_metricas.ver', 'ventas_ml.ver_dashboard', 'ventas_fuera.ver_metricas_pdf', 'ml_publicaciones.ver_auditoria_stock'],
     scope: 'data',
-    nota: 'Con ventas_fuera.ver_metricas_pdf solo, abre fijo en Por fuera. ventas_ml.ver_dashboard abre el canal ML. Con ml_publicaciones.ver_auditoria_stock solo, muestra solo los paneles de la auditoría de stock.',
+    nota: 'Con ventas_fuera.ver_metricas_pdf solo, abre fijo en Por fuera. ventas_ml.ver_dashboard abre el canal ML. Con ml_publicaciones.ver_auditoria_stock solo, lleva a Auditoría de stock.',
+  },
+  // The stock audit's own screen (owner 16/12), out of Métricas: same `/view/stock-audit` and permission as before.
+  {
+    path: '/auditoria-stock',
+    label: 'Auditoría de stock',
+    section: 'Reportes',
+    permisos: ['ml_publicaciones.ver_auditoria_stock'],
+    scope: 'data',
   },
   // The PDF sales per document with their lines and manual fixes (ODD vpf-operaciones S2/S3); fixes need subir_pdf.
   {
@@ -238,6 +246,9 @@ export const PERMISOS_ADICIONALES = {
     rma: ['/rma'],
     ml_ops: ['/ml-publicaciones'],
     ml_metricas: ['/metricas-ml'],
+    // ver_auditoria_stock opens Auditoría de stock (and still Métricas, which sends it there); the rest (pausar,
+    // vincular, editar_*, presets_compartidos) act on Publicaciones ML.
+    ml_publicaciones: ['/ml-publicaciones'],
     // Opens the board (canal=ml) and the old dashboard's URL, which redirects there (vpf-pdf-metricas L26 A).
     ventas_ml: ['/metricas-ml'],
     // Opens Métricas (canal fuera), Operaciones por Fuera, Cargas de PDF and Vendedores excluidos; ver_ganancia acts on the board.

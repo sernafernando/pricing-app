@@ -39,6 +39,18 @@ async function openReportes(codigos, entry = '/') {
 const tokens = (link) => new Set(link.className.split(/\s+/).filter(Boolean));
 
 describe('Sidebar — one Métricas entry', () => {
+  it('the stock audit permission alone: its own "Auditoría de stock" entry and no "Métricas" (owner 16/12)', async () => {
+    await openReportes(['ml_publicaciones.ver_auditoria_stock']);
+    expect(screen.getByRole('link', { name: 'Auditoría de stock' })).toHaveAttribute('href', '/auditoria-stock');
+    expect(screen.queryByRole('link', { name: 'Métricas' })).toBeNull();
+  });
+
+  it('Métricas and the stock audit: two entries', async () => {
+    await openReportes(['ml_metricas.ver', 'ml_publicaciones.ver_auditoria_stock']);
+    expect(screen.getByRole('link', { name: 'Métricas' })).toHaveAttribute('href', '/metricas-ml');
+    expect(screen.getByRole('link', { name: 'Auditoría de stock' })).toHaveAttribute('href', '/auditoria-stock');
+  });
+
   it('links "Métricas" to /metricas-ml with ml_metricas.ver alone', async () => {
     await openReportes(['ml_metricas.ver', 'ventas_tn.ver_dashboard']);
     expect(screen.getByRole('link', { name: 'Métricas' })).toHaveAttribute('href', '/metricas-ml');

@@ -57,8 +57,6 @@ const OWN_PARAMS = [
   'q',
   'tienda',
   'solo_ventas',
-  // The stock audit's "Ocultar sin stock" (metricas-auditoria S6): a filter like the others, kept by the presets.
-  'sin_stock',
   'orden',
   'dir',
   'canal',
@@ -120,7 +118,6 @@ export function defaultView(today = businessToday()) {
     storeFilter: '',
     ...Object.fromEntries(Object.keys(LISTS).map((key) => [key, []])),
     soloConVentas: true,
-    ocultarSinStock: false,
     sort: { key: 'gross', desc: true },
     canal: DEFAULT_CANAL,
     costo: DEFAULT_COSTO,
@@ -174,7 +171,6 @@ export function readMetricasUrl(params, { sortKeys, today = businessToday(), can
   if (params.get('q')) view.searchQuery = params.get('q');
   if (params.get('tienda')) view.storeFilter = params.get('tienda');
   if (params.get('solo_ventas') === '0') view.soloConVentas = false;
-  if (params.get('sin_stock') === 'ocultar') view.ocultarSinStock = true;
 
   for (const [key, ids] of Object.entries(PRODUCT_LISTS)) {
     const values = csv(params, key);
@@ -218,7 +214,6 @@ export function writeMetricasUrl(view, current = new URLSearchParams()) {
     if (view[key].length) params.set(param, view[key].join(','));
   }
   if (!view.soloConVentas) params.set('solo_ventas', '0');
-  if (view.ocultarSinStock) params.set('sin_stock', 'ocultar');
   if (view.canal && view.canal !== DEFAULT_CANAL) params.set('canal', view.canal);
   if (view.costo && view.costo !== DEFAULT_COSTO) params.set('costo', view.costo);
   if (view.empresas?.length) params.set('empresas', view.empresas.join(','));
