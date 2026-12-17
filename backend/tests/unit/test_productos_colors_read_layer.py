@@ -417,7 +417,8 @@ class TestMembership403OtherEndpoints:
         resp_default = client.get("/api/subcategorias", headers=auth_headers_for(user))
         assert resp_default.status_code == 200
 
-    def test_stats_endpoint_rejects_non_member(self, client, db, rol_ventas) -> None:
+    def test_stats_endpoint_rejects_non_member(self, client, db, rol_ventas, grant_permiso) -> None:
+        grant_permiso(rol_ventas, "admin.sincronizar")  # /test-stats-dinamicos' permission (#2742 sweep)
         _global_equipo(db)
         equipo = _make_equipo(db, "Equipo Stats Aislado")
         user = _make_usuario(db, "sta1", rol_ventas.id)

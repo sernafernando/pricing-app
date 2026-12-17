@@ -7,7 +7,8 @@ from datetime import date, timedelta
 from app.core.database import get_db
 from app.models.comision_versionada import ComisionVersion, ComisionBase, ComisionAdicionalCuota
 from app.models.comision_config import GrupoComision
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, require_permiso
+from app.api.endpoints._permisos_productos import PERMISO_ADMIN_PANEL
 from app.models.usuario import Usuario
 
 router = APIRouter()
@@ -62,7 +63,11 @@ class ComisionCalculadaResponse(BaseModel):
     lista_12_cuotas: float
 
 
-@router.get("/comisiones/versiones", response_model=List[ComisionVersionResponse])
+@router.get(
+    "/comisiones/versiones",
+    dependencies=[Depends(require_permiso(PERMISO_ADMIN_PANEL))],
+    response_model=List[ComisionVersionResponse],
+)
 def listar_versiones_comisiones(db: Session = Depends(get_db), current_user: Usuario = Depends(get_current_user)):
     """Lista todas las versiones de comisiones ordenadas por fecha"""
     versiones = db.query(ComisionVersion).order_by(ComisionVersion.fecha_desde.desc()).all()
@@ -93,7 +98,11 @@ def listar_versiones_comisiones(db: Session = Depends(get_db), current_user: Usu
     return resultado
 
 
-@router.get("/comisiones/version/{version_id}", response_model=ComisionVersionResponse)
+@router.get(
+    "/comisiones/version/{version_id}",
+    dependencies=[Depends(require_permiso(PERMISO_ADMIN_PANEL))],
+    response_model=ComisionVersionResponse,
+)
 def obtener_version_comision(
     version_id: int, db: Session = Depends(get_db), current_user: Usuario = Depends(get_current_user)
 ):
@@ -123,7 +132,11 @@ def obtener_version_comision(
     )
 
 
-@router.get("/comisiones/vigente", response_model=ComisionVersionResponse)
+@router.get(
+    "/comisiones/vigente",
+    dependencies=[Depends(require_permiso(PERMISO_ADMIN_PANEL))],
+    response_model=ComisionVersionResponse,
+)
 def obtener_comisiones_vigentes(
     fecha: Optional[date] = None, db: Session = Depends(get_db), current_user: Usuario = Depends(get_current_user)
 ):
@@ -211,7 +224,10 @@ def obtener_comisiones_calculadas(
     return resultado
 
 
-@router.post("/comisiones/nueva-version", response_model=ComisionVersionResponse)
+@router.post(
+    "/comisiones/nueva-version",
+    response_model=ComisionVersionResponse,
+)
 def crear_nueva_version_comisiones(
     data: ComisionVersionCreate, db: Session = Depends(get_db), current_user: Usuario = Depends(get_current_user)
 ):
@@ -442,7 +458,7 @@ def eliminar_version_comisiones(
     }
 
 
-@router.get("/comisiones/grupos")
+@router.get("/comisiones/grupos", dependencies=[Depends(require_permiso(PERMISO_ADMIN_PANEL))])
 def listar_grupos(db: Session = Depends(get_db), current_user: Usuario = Depends(get_current_user)):
     """Lista todos los grupos de comisiones disponibles"""
     grupos = db.query(GrupoComision).filter(GrupoComision.activo == True).all()

@@ -3,7 +3,8 @@ from sqlalchemy import and_, or_
 from sqlalchemy.orm import Session, joinedload
 from typing import List, Optional
 from app.core.database import get_db
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, require_algun_permiso, require_permiso
+from app.api.endpoints._permisos_productos import PERMISOS_AUDITORIA_PRODUCTO, PERMISO_AUDITORIA
 from app.models.usuario import Usuario
 from app.models.auditoria import ENTIDAD_TN_PRODUCTO, Auditoria, TipoAccion, es_de_producto
 from app.services.auditoria_costos import ocultas_para
@@ -30,7 +31,11 @@ class AuditoriaResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
-@router.get("/productos/{producto_id}/auditoria", response_model=List[AuditoriaResponse])
+@router.get(
+    "/productos/{producto_id}/auditoria",
+    dependencies=[Depends(require_algun_permiso(PERMISOS_AUDITORIA_PRODUCTO))],
+    response_model=List[AuditoriaResponse],
+)
 def obtener_auditoria_producto(
     producto_id: int,
     limit: Optional[int] = Query(None, ge=1, le=500, description="Rows per page (the panel tab); none: every row"),
@@ -87,7 +92,9 @@ def obtener_auditoria_producto(
     return resultado
 
 
-@router.get("/auditoria/ultimos-cambios", response_model=List[dict])
+@router.get(
+    "/auditoria/ultimos-cambios", dependencies=[Depends(require_permiso(PERMISO_AUDITORIA))], response_model=List[dict]
+)
 def obtener_ultimos_cambios(
     limit: int = 50, db: Session = Depends(get_db), current_user: Usuario = Depends(get_current_user)
 ):
@@ -175,7 +182,9 @@ class AuditoriaListResponse(BaseModel):
     registros: List[AuditoriaGeneralResponse]
 
 
-@router.get("/auditoria", response_model=AuditoriaListResponse)
+@router.get(
+    "/auditoria", dependencies=[Depends(require_permiso(PERMISO_AUDITORIA))], response_model=AuditoriaListResponse
+)
 def listar_auditoria_general(
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=500),
@@ -255,13 +264,13 @@ def listar_auditoria_general(
     return AuditoriaListResponse(total=total, page=page, page_size=page_size, registros=registros)
 
 
-@router.get("/auditoria/tipos-accion")
+@router.get("/auditoria/tipos-accion", dependencies=[Depends(require_algun_permiso(PERMISOS_AUDITORIA_PRODUCTO))])
 def listar_tipos_accion(db: Session = Depends(get_db), current_user: Usuario = Depends(get_current_user)):
     """Lista todos los tipos de acción disponibles"""
     return {"tipos": [tipo.value for tipo in TipoAccion]}
 
 
-@router.get("/auditoria/usuarios")
+@router.get("/auditoria/usuarios", dependencies=[Depends(require_algun_permiso(PERMISOS_AUDITORIA_PRODUCTO))])
 def listar_usuarios_auditoria(db: Session = Depends(get_db), current_user: Usuario = Depends(get_current_user)):
     """Lista usuarios que han realizado modificaciones"""
     usuarios = db.query(Usuario).join(Auditoria, Usuario.id == Auditoria.usuario_id).distinct().all()

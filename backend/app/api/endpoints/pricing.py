@@ -59,6 +59,12 @@ PERMISOS_EDITAR_TIENDA = [
 ]
 PERMISOS_EDITAR_PRODUCTOS_O_TIENDA = list(dict.fromkeys(PERMISOS_EDITAR_PRODUCTOS + PERMISOS_EDITAR_TIENDA))
 
+# The price calculators (pricing modal, inline markup, Publicaciones ML's prices panel): Productos, Tienda and
+# Publicaciones ML, plus whoever edits prices (the MCP write tools ask the markup through it).
+PERMISOS_PRECIOS_CALCULO = list(
+    dict.fromkeys(["productos.ver", "productos.ver_tienda", "ml_ops.ver"] + PERMISOS_EDITAR_PRODUCTOS_O_TIENDA)
+)
+
 # The ERP list cost (and a cost in pesos that falls back to it) is shown only with this permission; costo SI and the
 # markups over it are for everyone (owner 09/12: "los vendedores deben ver el costo SI", #2519).
 VER_COSTOS = "productos.ver_costos"
@@ -146,7 +152,7 @@ class CalcularPorPrecioRequest(BaseModel):
     precio_manual: float
 
 
-@router.post("/precios/calcular-por-markup")
+@router.post("/precios/calcular-por-markup", dependencies=[Depends(require_algun_permiso(PERMISOS_PRECIOS_CALCULO))])
 def calcular_por_markup(
     request: CalcularPorMarkupRequest, db: Session = Depends(get_db), current_user: Usuario = Depends(get_current_user)
 ):
@@ -191,7 +197,7 @@ def calcular_por_markup(
     }
 
 
-@router.get("/precios/calcular-markup")
+@router.get("/precios/calcular-markup", dependencies=[Depends(require_algun_permiso(PERMISOS_PRECIOS_CALCULO))])
 def calcular_markup_get(
     precio: float,
     item_id: Optional[int] = None,
@@ -250,7 +256,11 @@ def calcular_markup_get(
     }
 
 
-@router.get("/precios/variantes-envio", response_model=VariantesEnvioResponse)
+@router.get(
+    "/precios/variantes-envio",
+    dependencies=[Depends(require_algun_permiso(PERMISOS_PRECIOS_CALCULO))],
+    response_model=VariantesEnvioResponse,
+)
 def variantes_envio(
     item_id: int,
     precio: float = Query(..., gt=0),
@@ -288,7 +298,7 @@ def variantes_envio(
     }
 
 
-@router.post("/precios/calcular-por-precio")
+@router.post("/precios/calcular-por-precio", dependencies=[Depends(require_algun_permiso(PERMISOS_PRECIOS_CALCULO))])
 def calcular_por_precio(
     request: CalcularPorPrecioRequest, db: Session = Depends(get_db), current_user: Usuario = Depends(get_current_user)
 ):
@@ -513,7 +523,7 @@ def setear_precio(request: SetPrecioRequest, db: Session = Depends(get_db), curr
     }
 
 
-@router.get("/precios/historial/{item_id}")
+@router.get("/precios/historial/{item_id}", dependencies=[Depends(require_algun_permiso(PERMISOS_PRECIOS_CALCULO))])
 def obtener_historial(item_id: int, db: Session = Depends(get_db), current_user: Usuario = Depends(get_current_user)):
     """Obtiene el histórico de cambios de precio"""
 
@@ -556,7 +566,7 @@ class CalcularPreciosCompletosRequest(BaseModel):
     pricelist_12_cuotas: int = 23  # Lista ML PREMIUM 12C
 
 
-@router.post("/precios/calcular-completo")
+@router.post("/precios/calcular-completo", dependencies=[Depends(require_algun_permiso(PERMISOS_PRECIOS_CALCULO))])
 def calcular_precios_completos(
     request: CalcularPreciosCompletosRequest,
     db: Session = Depends(get_db),
