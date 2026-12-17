@@ -430,6 +430,8 @@ class Settings(BaseSettings):
     # Tienda Nube
     TN_STORE_ID: Optional[str] = None
     TN_ACCESS_TOKEN: Optional[str] = None
+    # Real price/stock pushes of the "Fallan en GBP" pilot (tn-vinculaciones S7); off = shadow log only.
+    TN_PUSH_PILOTO_HABILITADO: bool = False
     # Base URL for the TN admin product-edit link (handle-based subdomain, not
     # the numeric store id). The reconcile UI appends `/{product_id}`. Set it
     # per environment in .env (like TN_STORE_ID/TN_ACCESS_TOKEN above) —

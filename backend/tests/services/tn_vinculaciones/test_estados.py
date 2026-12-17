@@ -87,6 +87,23 @@ class TestManualCorrection:
         assert estado(actual=actual, relacion=None, candidatos_ean=()) == Estado("ok", None)
 
 
+class TestMarcadoAMano:
+    """ "Marcar duda" (S3, Vinculados OK): the doubt stays through every import until a correction."""
+
+    @pytest.mark.parametrize("origen", ["gbp", "manual"])
+    def test_a_row_marked_by_hand_stays_a_doubt_while_gbp_agrees(self, origen: str) -> None:
+        actual = VinculoActual(origen=origen, item_id=10, estado="duda", motivo_estado="marcado_a_mano")
+        assert estado(actual=actual, item_sku=10) == Estado("duda", "marcado_a_mano")
+
+    def test_a_gbp_row_marked_by_hand_that_gbp_dropped_is_sin_vincular(self) -> None:
+        actual = VinculoActual(origen="gbp", item_id=10, estado="duda", motivo_estado="marcado_a_mano")
+        assert estado(actual=actual, relacion=None) == Estado("sin_vincular", None)
+
+    def test_another_doubt_reason_is_recomputed(self) -> None:
+        actual = VinculoActual(origen="gbp", item_id=10, estado="duda", motivo_estado="ean_ambiguo")
+        assert estado(actual=actual, item_sku=10) == Estado("ok", None)
+
+
 class TestSinVincular:
     def test_active_variant_without_any_link_is_sin_vincular(self) -> None:
         assert estado(relacion=None) == Estado("sin_vincular", None)

@@ -39,6 +39,8 @@ from app.workers.handlers.sell_out_drain import drain as _sell_out_drain
 from app.workers.handlers.tienda_nube_orders import orders as _tienda_nube_orders
 from app.workers.handlers.tienda_nube_sync import sync as _tienda_nube_sync
 from app.workers.handlers.tn_vinculaciones import handler as _tn_vinculaciones
+from app.workers.handlers.tn_vinculaciones_push import handler as _tn_vinculaciones_push
+from app.workers.handlers.tn_vinculaciones_revision import handler as _tn_vinculaciones_revision
 from app.workers.handlers.tp_cost_fill import fill as _tp_cost_fill
 from app.workers.handlers.ventas_fuera_gbp_vivo import vivo as _ventas_fuera_gbp_vivo
 from app.workers.handlers.web_transferencia_recalc import web_transferencia_recalc as _web_transferencia_recalc
@@ -95,6 +97,9 @@ class JobHandler(Protocol):
 # cargador-clientes PR3 appends `odoo.clientes` (notify-driven + every 1 min; Odoo partners of new customers, retried).
 # etiquetas-flex-comercial-pdf appends `etiquetas.pdf_comerciales` (every 1 min; ML PDF of comercial Flex labels).
 # tn-vinculaciones T1 appends `tienda_nube.vinculaciones` (every hour; GBP's TN links into tn_vinculos_variante).
+# tn-vinculaciones T3 appends `tienda_nube.vinculaciones_push` (every 1 min since the push outbox: drains
+# tn_push_pendiente; pilot price/stock: shadow log, pushes only with TN_PUSH_PILOTO_HABILITADO) and
+# `tienda_nube.vinculaciones_revision` (daily 03:00; enqueues every linked item for that drain).
 REGISTRY: List[JobHandler] = [
     _order_metrics_drain,
     _order_metrics_reconcile,
@@ -123,6 +128,8 @@ REGISTRY: List[JobHandler] = [
     _mail_idle,
     _etiquetas_pdf_comerciales,
     _tn_vinculaciones,
+    _tn_vinculaciones_push,
+    _tn_vinculaciones_revision,
 ]
 
 # The ML publications store runs in its OWN process (`pricing-worker-ml.service`,

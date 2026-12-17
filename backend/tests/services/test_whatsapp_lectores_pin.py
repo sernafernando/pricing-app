@@ -58,6 +58,7 @@ AUDITORIA_PERMITIDOS = {
     "services/ml_publications/view/filters.py": "product filter: es_de_producto only",
     "services/ml_publications/view/origin.py": "PxQ price and ML link actions only",
     "services/tienda_filtros.py": "product filters: `es_de_producto` only",
+    "services/tn_vinculaciones/consultas.py": "a TN variant link history: entidad_tipo `tn_vinculo` rows only",
     "services/whatsapp_vinculos.py": "a chat's last link row, read for a chat already through `oculto_familiar`",
 }
 # Readers in open PRs, allowed before they land: remove from here once on main (they then sit in PERMITIDOS).

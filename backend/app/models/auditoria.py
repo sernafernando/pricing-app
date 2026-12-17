@@ -147,6 +147,17 @@ class TipoAccion(str, enum.Enum):
     # A seller's GBP web-service user (gbp-ws-vendedores): entidad_id = the gbp_ws_vendedores id; never the password
     GBP_WS_VENDEDOR_CREADO = "gbp_ws_vendedor_creado"
     GBP_WS_VENDEDOR_EDITADO = "gbp_ws_vendedor_editado"
+    # A correction of one TN variant's link in "Vinculaciones TN" (tn-vinculaciones S5): entidad_id = TN's variant id,
+    # item_id = the item it is linked to after the correction (NULL when unlinked).
+    TN_VINCULO_CONFIRMADO = "tn_vinculo_confirmado"
+    TN_VINCULO_CAMBIADO = "tn_vinculo_cambiado"
+    TN_VINCULO_NO_VINCULAR = "tn_vinculo_no_vincular"
+    TN_VINCULO_DUDA = "tn_vinculo_duda"
+    # The pilot push (tn-vinculaciones S5, S7): a variant joins or leaves the pilot (`en_piloto` before/after, the
+    # reason), and one row per variant whose price/stock reached TN (TN's value before and the value sent per field,
+    # TN's status code in `comentario`). Same entity: TN's variant id.
+    TN_VINCULO_PILOTO = "tn_vinculo_piloto"
+    TN_VINCULO_EMPUJADO = "tn_vinculo_empujado"
 
 
 # Actions about another entity, and which one: they record its id in `entidad_tipo`/`entidad_id`, never in `item_id`
@@ -161,6 +172,7 @@ ENTIDAD_WHATSAPP_INTERNO = "whatsapp_interno"
 ENTIDAD_WHATSAPP_LINEA = "whatsapp_linea"
 ENTIDAD_USUARIO = "usuario"
 ENTIDAD_TN_PRODUCTO = "tn_producto"  # Tienda Nube's own product id, not ours
+ENTIDAD_TN_VINCULO = "tn_vinculo"  # Tienda Nube's own variant id (tn_vinculos_variante)
 ENTIDAD_MAIL_BUZON = "mail_buzon"
 ENTIDAD_MAIL_MENSAJE = "mail_mensaje"
 ENTIDAD_GBP_WS_VENDEDOR = "gbp_ws_vendedor"
@@ -199,6 +211,12 @@ ENTIDAD_POR_TIPO = {
     TipoAccion.MAIL_CIERRE: ENTIDAD_MAIL_MENSAJE,
     TipoAccion.GBP_WS_VENDEDOR_CREADO: ENTIDAD_GBP_WS_VENDEDOR,
     TipoAccion.GBP_WS_VENDEDOR_EDITADO: ENTIDAD_GBP_WS_VENDEDOR,
+    TipoAccion.TN_VINCULO_CONFIRMADO: ENTIDAD_TN_VINCULO,
+    TipoAccion.TN_VINCULO_CAMBIADO: ENTIDAD_TN_VINCULO,
+    TipoAccion.TN_VINCULO_NO_VINCULAR: ENTIDAD_TN_VINCULO,
+    TipoAccion.TN_VINCULO_DUDA: ENTIDAD_TN_VINCULO,
+    TipoAccion.TN_VINCULO_PILOTO: ENTIDAD_TN_VINCULO,
+    TipoAccion.TN_VINCULO_EMPUJADO: ENTIDAD_TN_VINCULO,
 }
 TIPOS_DE_OTRA_ENTIDAD = frozenset(ENTIDAD_POR_TIPO)
 # The actions whose `item_id` is a product (or NULL): the only rows a product's history and the product filters read.

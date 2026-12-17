@@ -20,6 +20,10 @@ backend mounts no StaticFiles — verified live against the real store on
 2026-08-26 before the code was written. The `src` mode is unchanged and
 still the one `tn_publish_service` uses.
 
+`tn-vinculaciones` T3 adds a live variant read (`get_variant`) and the bulk
+price/stock write (`patch_stock_price`) for the pilot push; both accept the
+worker's `TnPacer`.
+
 Credentials come from `TN_STORE_ID`/`TN_ACCESS_TOKEN` (see `app/core/config.py`
 settings and the existing `tienda_nube_order_client.py` convention). The auth
 header is TN's own non-standard scheme: `Authentication: bearer <token>`
@@ -55,6 +59,8 @@ CATEGORIES_PAGE_SIZE = 200
 # ignores `page` and keeps returning full pages forever. Reaching it is an
 # error (see `fetch_categories`), never a silent truncation.
 CATEGORIES_MAX_PAGES = 50
+# TN's own limit for `PATCH /products/stock-price`: variants per request, across all products of the body.
+MAX_STOCK_PRICE_VARIANTS = 50
 
 
 class TnRateLimited(Exception):
@@ -393,6 +399,77 @@ class TiendaNubeProductClient:
         # only documents 404 as "not found"; treat anything else
         # unexpected as an inability to confirm rather than guessing.
         raise TnProductLookupError(f"TN devolvió {response.status_code} inesperado consultando sku={sku}")
+
+    async def get_variant(self, product_id: int, variant_id: int, *, pacer: Optional[Any] = None) -> Optional[Dict]:
+        """`GET /v1/{store_id}/products/{id}/variants/{variant_id}` — one variant's LIVE price, promotional price and
+        stock (tn-vinculaciones T3). A `null` stock is TN's "infinite" and is returned as is, never as 0.
+
+        Same read contract as `get_product_by_sku`: `None` only when TN confirms the variant does not exist (404);
+        `TnProductLookupError` when it cannot be read (no credentials, transport error, 5xx, any other status or a
+        body that is not an object); `TnRateLimited` on a 429. `pacer` (a `TnPacer`, worker side) is waited on before
+        the request and fed the response after it.
+        """
+        if not self.base_url:
+            raise TnProductLookupError(
+                f"TiendaNubeProductClient sin credenciales — no se puede leer variant={variant_id}"
+            )
+
+        if pacer is not None:
+            pacer.wait()
+        try:
+            async with httpx.AsyncClient(timeout=15.0) as client:
+                response = await client.get(
+                    f"{self.base_url}/products/{product_id}/variants/{variant_id}", headers=self.headers
+                )
+        except Exception as e:
+            raise TnProductLookupError(f"Error de transporte leyendo variant={variant_id}: {e}") from e
+        if pacer is not None:
+            pacer.observe(response)
+
+        self._raise_if_rate_limited(response)
+        if response.status_code == 404:
+            return None
+        if not 200 <= response.status_code < 300:
+            raise TnProductLookupError(f"TN devolvió {response.status_code} leyendo variant={variant_id}")
+        try:
+            body = response.json()
+        except Exception as e:
+            raise TnProductLookupError(f"Respuesta ilegible leyendo variant={variant_id}: {e}") from e
+        if not isinstance(body, dict):
+            raise TnProductLookupError(f"Forma inesperada leyendo variant={variant_id}: {type(body).__name__}")
+        return body
+
+    async def patch_stock_price(self, items: List[Dict[str, Any]], *, pacer: Optional[Any] = None) -> Dict:
+        """`PATCH /v1/{store_id}/products/stock-price` — price and/or stock of up to
+        `MAX_STOCK_PRICE_VARIANTS` variants in one call (tn-vinculaciones T3 pilot push).
+
+        `items` is TN's body as is: `[{"id": product_id, "variants": [{"id": variant_id, "price": "...",
+        "inventory_levels": [{"stock": n}]}]}]`, each variant carrying only the fields being pushed. An empty body
+        or more than 50 variants is a caller mistake and fails HERE, before a request is spent.
+
+        Returns the write contract `{ok, status_code, ambiguous, body}` (timeout/5xx ambiguous, never retried here);
+        a 429 raises `TnRateLimited`. `pacer` as in `get_variant`.
+        """
+        variantes = sum(len(item.get("variants") or []) for item in items)
+        if not 1 <= variantes <= MAX_STOCK_PRICE_VARIANTS:
+            raise ValueError(f"patch_stock_price takes 1 to {MAX_STOCK_PRICE_VARIANTS} variants, got {variantes}")
+
+        if not self.base_url:
+            logger.warning("TiendaNubeProductClient sin credenciales — patch_stock_price omitido")
+            return {"ok": False, "status_code": None, "ambiguous": True, "body": None}
+
+        if pacer is not None:
+            pacer.wait()
+        try:
+            async with httpx.AsyncClient(timeout=15.0) as client:
+                response = await client.patch(f"{self.base_url}/products/stock-price", headers=self.headers, json=items)
+        except Exception as e:
+            logger.error("Error (ambiguo) actualizando precio/stock de %s variantes: %s", variantes, e)
+            return {"ok": False, "status_code": None, "ambiguous": True, "body": None}
+        if pacer is not None:
+            pacer.observe(response)
+
+        return self._classify_write_response(response)
 
     async def fetch_categories(self) -> Optional[List[Dict[str, Any]]]:
         """`GET /v1/{store_id}/categories` — the WHOLE flat TN category list,
