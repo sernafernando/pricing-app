@@ -76,7 +76,6 @@ class _PatchedPricingDeps:
             patch("app.api.endpoints.pricing.obtener_comision_base", return_value=15.0),
             # The markup formula lives in the shared recompute module (`limpio_y_markup`)
             patch("app.services.recalcular_markups_service.obtener_comision_base", return_value=15.0),
-            patch("app.services.recalcular_markups_service.obtener_grupo_subcategoria", return_value=1),
             patch("app.api.endpoints.pricing.resolver_costo_envio", return_value=0.0),
             patch("app.api.endpoints.pricing.calcular_precio_producto", return_value={"precio": 500.0}),
         ]

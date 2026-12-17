@@ -77,7 +77,7 @@
   background: var(--bg-secondary);
   color: var(--text-secondary);
   font-weight: 600;
-  text-align: left;
+  text-align: center;
   white-space: nowrap;
 }
 

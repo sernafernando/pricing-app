@@ -41,7 +41,7 @@
   font-size: var(--font-xs);
   font-weight: var(--font-semibold);
   letter-spacing: 0.04em;
-  text-align: left;
+  text-align: center;
   text-transform: uppercase;
   white-space: nowrap;
   color: var(--cf-text-secondary);

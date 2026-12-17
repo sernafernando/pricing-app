@@ -346,7 +346,7 @@
 
 .table th {
   padding: 10px;
-  text-align: left;
+  text-align: center;
   font-weight: 600;
   color: var(--text-secondary);
   text-transform: uppercase;
@@ -497,7 +497,7 @@
 
 .tableOperaciones th {
   padding: 12px 8px;
-  text-align: left;
+  text-align: center;
   font-weight: 600;
   color: var(--text-secondary);
   text-transform: uppercase;

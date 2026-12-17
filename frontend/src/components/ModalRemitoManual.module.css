@@ -234,7 +234,7 @@
 }
 
 .itemsTable th {
-  text-align: left;
+  text-align: center;
   padding: var(--spacing-xs) var(--spacing-sm);
   font-size: var(--font-xs);
   color: var(--cf-text-tertiary);

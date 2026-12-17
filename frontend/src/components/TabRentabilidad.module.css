@@ -506,8 +506,11 @@
 .offsetsTable th,
 .offsetsTable td {
   padding: 0.6rem 0.5rem;
-  text-align: left;
   border-bottom: 1px solid var(--border-color);
+}
+
+.offsetsTable td {
+  text-align: left;
 }
 
 .offsetsTable th {
@@ -950,8 +953,11 @@
 .tabla th,
 .tabla td {
   padding: 0.75rem;
-  text-align: left;
   border-bottom: 1px solid var(--border-color);
+}
+
+.tabla td {
+  text-align: left;
 }
 
 .tabla th {

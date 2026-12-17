@@ -50,6 +50,8 @@ export const tacticalsAPI = {
   aprobar: (id) => api.post(`${TACTICALS}/${id}/aprobar`),
   cobrar: (id, body) => api.put(`${TACTICALS}/${id}/cobranza`, body),
   deshacerCobro: (id) => api.delete(`${TACTICALS}/${id}/cobranza`),
+  // Check / uncheck the payment as verified (siso-pago-verificado S1); needs `tacticals.verificar_pagos`.
+  verificarCobro: (id, verificado) => api.put(`${TACTICALS}/${id}/cobranza/verificacion`, { verificado }),
   adjuntos: (id) => api.get(`${TACTICALS}/${id}/cobranza/adjuntos`),
   subirAdjuntos: (id, files) => {
     const form = new FormData();

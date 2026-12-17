@@ -12,6 +12,7 @@ import {
   usadoDeLinea,
   vacio,
   valorDeLinea,
+  verificadoDe,
   vigenciaDe,
 } from './tacticalsFormat';
 import TacticalAcciones from './TacticalAcciones';
@@ -141,6 +142,8 @@ function Lineas({ tactical, onVerLinea }) {
  * row (`cobranza.abierta`, `cobranza.onAlternar`; `cobranza.onGuardado` after a save or an undo). A tactical waiting
  * for approval is approved before it is collected (tacticals approval S16): the button stays, disabled, with the
  * tooltip «Se aprueba antes de cobrar» (`aria-disabled`, not `disabled`, so the tooltip still shows on hover).
+ * A verified payment (siso-pago-verificado S3) paints the cell green with «Verificado por X el dd/mm hh:mm» for
+ * everyone; with `cobranza.puedeVerificar` a loaded payment also has the Verificado check (`cobranza.onVerificar`).
  */
 /** Every brand of the tactical (S3); a tactical read before S3 has only `marca`. */
 const marcasDe = (tactical) =>
@@ -150,6 +153,7 @@ export const SIN_APROBAR_COBRO = 'Se aprueba antes de cobrar';
 
 export default function TacticalFila({ tactical, abierto, onAlternar, acciones = [], onVerLinea, cobranza = {} }) {
   const cobro = estadoDeCobranza(tactical);
+  const verificado = verificadoDe(tactical.cobranza);
   const accionCobro = tactical.cobranza ? 'Editar cobro' : 'Cargar cobro';
   const sinAprobar = tactical.estado === 'pendiente';
   const tipo = TIPO_PILL[tactical.tipo] ?? { texto: tactical.tipo, tono: 'neutral' };
@@ -207,7 +211,7 @@ export default function TacticalFila({ tactical, abierto, onAlternar, acciones =
             {aprobado && <span className={styles.aprobado}>{aprobado}</span>}
           </div>
         </td>
-        <td>
+        <td className={verificado ? styles.verificado : undefined} title={verificado ?? undefined}>
           <div className={styles.cobranza}>
             <StatusPill tone={cobro.tono} variant="soft">
               {cobro.texto}
@@ -226,6 +230,18 @@ export default function TacticalFila({ tactical, abierto, onAlternar, acciones =
                 <Wallet size={14} aria-hidden="true" />
                 {accionCobro}
               </button>
+            )}
+            {cobranza.puedeVerificar && tactical.cobranza && (
+              <label className={styles.verificar}>
+                <input
+                  type="checkbox"
+                  checked={Boolean(tactical.cobranza.verificado)}
+                  disabled={cobranza.verificando}
+                  aria-label={`Pago verificado de ${tactical.nombre}`}
+                  onChange={(e) => cobranza.onVerificar(e.target.checked)}
+                />
+                Verificado
+              </label>
             )}
           </div>
         </td>

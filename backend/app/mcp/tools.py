@@ -41,9 +41,6 @@ SESION = "the web session itself (who is signed in and what the web app may show
 MCP_ADMIN = "administration of the MCP itself (connections, write grants); never through an assistant"
 USUARIOS_ADMIN = "user, role and permission administration; never through an assistant"
 CONFIG_KV = "admins' free key/value settings store: nothing keeps credentials out of it"
-CLIENTES_PII = (
-    "shipment recipients' names, addresses or phones (Clientes data): off until the owner opts in (inventario 7.2)"
-)
 ACTIVIDAD_STAFF = "which staff member did what and when (staff activity audit, not business data)"
 ARCHIVO_ZPL = "label file (ZPL) for the printer, not data"
 EXCLUDED_ROUTES: dict[str, str] = {
@@ -234,15 +231,8 @@ EXCLUDED_ROUTES: dict[str, str] = {
     "/api/usuarios": USUARIOS_ADMIN,
     "/api/usuarios/vendedores": USUARIOS_ADMIN,
     "/api/usuarios/{usuario_id}/roles-adicionales": USUARIOS_ADMIN,
-    # Logística (slice B): the listings with recipients stay out until the owner opts in to Clientes data.
-    "/api/etiquetas-colecta": CLIENTES_PII,
-    "/api/etiquetas-envio": CLIENTES_PII + "; also shipping cost that only the UI hides (envios_flex.config)",
-    "/api/etiquetas-envio/lookup-pedido": CLIENTES_PII,
-    "/api/pedidos-simple": CLIENTES_PII,
-    "/api/turbo/asignaciones/hoy": CLIENTES_PII,
-    "/api/turbo/envios/pendientes": CLIENTES_PII,
-    "/api/turbo/envios/todos": CLIENTES_PII,
-    "/api/pedidos-local": CLIENTES_PII + "; also a live Tienda Nube call for orders missing locally",
+    # Logística: the listings with recipients are read (slice C2, owner opt-in); this one calls Tienda Nube live.
+    "/api/pedidos-local": "live Tienda Nube call for orders missing locally",
     "/api/etiquetas-envio/estadisticas": "no screen reads it, and it carries shipping cost only the UI hides (envios_flex.config)",
     "/api/etiquetas-envio/export": "file export (xlsx) of the Envíos Flex listing",
     "/api/etiquetas-envio/{shipping_id}/etiqueta": "live MercadoLibre call for the shipment label (ZPL)",
@@ -282,6 +272,9 @@ class ToolSpec:
     omit: tuple[str, ...] = ()
     # Response keys dropped at any depth before the answer reaches the client (e.g. a WhatsApp chat id).
     drop_keys: tuple[str, ...] = ()
+    # For an endpoint with no limit/page_size: the MCP pages the answer itself (limit <= MAX_PAGE, offset). The
+    # value names the rows: "" a top-level list, "group.rows" the rows nested in a list of groups.
+    slice_rows: str | None = None
 
 
 CATALOG: tuple[ToolSpec, ...] = (
@@ -736,6 +729,11 @@ def build_tool(openapi: dict[str, Any], spec: ToolSpec) -> BuiltTool:
             if param.get("required") and not (spec.default_period and name in spec.default_period):
                 required.append(name)
     paging = "offset" if "limit" in query_params else "page" if "page_size" in query_params else None
+    if spec.slice_rows is not None and paging is None:
+        # Not query params: they never reach the endpoint, run_tool slices the answer with them.
+        properties["limit"] = _cap({"type": "integer", "minimum": 1, "description": "Rows per page."})
+        properties["offset"] = {"type": "integer", "minimum": 0, "description": "Rows to skip."}
+        paging = "offset"
     companion_params = {
         key: tuple(p["name"] for p in _parameters(openapi, path) if p.get("in") == "query")
         for key, path in spec.companions.items()
@@ -936,7 +934,34 @@ async def run_tool(tool: BuiltTool, arguments: dict[str, Any], username: str, ca
         result = drop_costs(result)
     if tool.spec.drop_keys:
         result = drop_keys(result, tool.spec.drop_keys)
+    if tool.spec.slice_rows is not None and "limit" not in tool.query_params:
+        result = slice_rows(result, tool.spec.slice_rows, args["offset"], args["limit"])
     return fit(result)
+
+
+def slice_rows(value: Any, rows: str, offset: int, limit: int) -> Any:
+    """One page of an answer the endpoint does not page, with total and has_more. Nested rows ("group.rows") are
+    counted across groups in order; a group with no row in the page is left out."""
+    if not rows:
+        filas = value if isinstance(value, list) else []
+        return {
+            "items": filas[offset : offset + limit],
+            "total": len(filas),
+            "offset": offset,
+            "has_more": offset + limit < len(filas),
+        }
+    grupos_key, filas_key = rows.split(".")
+    if not isinstance(value, dict) or not isinstance(value.get(grupos_key), list):
+        return value
+    grupos, inicio, total = [], 0, 0
+    for grupo in value[grupos_key]:
+        filas = (grupo.get(filas_key) or []) if isinstance(grupo, dict) else []
+        desde, hasta = max(offset - inicio, 0), max(min(offset + limit - inicio, len(filas)), 0)
+        if desde < hasta:
+            grupos.append({**grupo, filas_key: filas[desde:hasta]})
+        inicio += len(filas)
+        total += len(filas)
+    return {**value, grupos_key: grupos, "total": total, "offset": offset, "has_more": offset + limit < total}
 
 
 def summarize_arguments(arguments: dict[str, Any]) -> dict[str, Any]:
