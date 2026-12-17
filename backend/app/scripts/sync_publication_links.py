@@ -9,16 +9,14 @@ products nobody has viewed recently.
 DB-safety (mirrors `drain_promo_refresh.py` — this repo had a real
 DB-pool-exhaustion incident from holding a session across an external
 HTTP round-trip):
-  0. A session-level `pg_try_advisory_lock` is acquired FIRST; if another
-     sweep already holds it, this pass exits immediately (the cron runs
-     every 4h but a slow pass — proxy down, per-batch pauses — can still
-     be alive when the next fires, and two passes racing the same rows
-     could leave `ml_item_relations` transiently empty via overlapping
-     delete-then-insert). The lock connection (`lock_db`) is held for the
-     whole pass but stays IDLE during the HTTP fetch — it runs no query
-     across the round-trip, so the pool-exhaustion shape is still avoided.
-  1. The due rows are read (oldest `fetched_at` first, capped at
-     MAX_ROWS_PER_PASS) via the lock session.
+  0. The single-flight lock (`advisory_lock.single_flight`, key `_SWEEP_LOCK_KEY`) is taken FIRST; if another
+     sweep already holds it, this pass exits immediately (the cron runs every 4h but a slow pass, proxy down or
+     per-batch pauses, can still be alive when the next fires, and two passes racing the same rows could leave
+     `ml_item_relations` transiently empty via overlapping delete-then-insert). It lives on its own direct
+     connection (never PgBouncer, where a session lock leaks into a pooled server connection), with no
+     transaction open, and is unlocked in `finally`. Without `DATABASE_URL_DIRECT` nothing is swept.
+  1. The due rows are read (oldest `fetched_at` first, capped at MAX_ROWS_PER_PASS) in a short session that is
+     closed before the HTTP fetch.
   2. The HTTP fetch (`get_items_full_batch`, one batched call for the
      whole due set) happens with no read/write query in flight.
   3. Each row is then persisted in its OWN short-lived session
@@ -47,8 +45,7 @@ load_dotenv(dotenv_path=env_path)
 
 from datetime import datetime, timezone  # noqa: E402
 
-from sqlalchemy import text  # noqa: E402
-
+from app.core import advisory_lock  # noqa: E402
 from app.core.database import get_background_db  # noqa: E402
 from app.models.ml_publication_link import MlPublicationLink  # noqa: E402
 from app.services.ml_publication_link_service import replace_relations, upsert_link  # noqa: E402
@@ -65,13 +62,6 @@ MAX_ROWS_PER_PASS = 200
 # Constant advisory-lock key so only one sweep pass runs at a time. Distinct
 # from drain_promo_refresh's key (84_217_001) so the two crons never contend.
 _SWEEP_LOCK_KEY = 84_217_002
-
-
-def _try_acquire_sweep_lock(db) -> bool:
-    """Session-level Postgres advisory lock so overlapping sweep passes cannot
-    both process the same due rows. Released automatically when the session
-    closes (end of the `with get_background_db()` block in `run_sweep`)."""
-    return bool(db.execute(text("SELECT pg_try_advisory_lock(:key)"), {"key": _SWEEP_LOCK_KEY}).scalar())
 
 
 def _due_rows(db) -> List[MlPublicationLink]:
@@ -99,21 +89,24 @@ def run_sweep() -> None:
     """Orchestrates one cron sweep pass. See module docstring for the
     full DB-safety contract (short-lived sessions, HTTP outside any
     session, per-row isolation)."""
-    with get_background_db() as lock_db:
-        if not _try_acquire_sweep_lock(lock_db):
-            logger.info("sync_publication_links: another sweep already holds the lock — exiting")
+    with get_background_db() as db:
+        postgres = db.get_bind().dialect.name == "postgresql"
+    with advisory_lock.single_flight(_SWEEP_LOCK_KEY, postgres=postgres) as blocked:
+        if blocked is not None:
+            logger.info("sync_publication_links: not sweeping (%s)", blocked)
             return
 
-        rows = _due_rows(lock_db)
-        if len(rows) == MAX_ROWS_PER_PASS:
-            logger.warning(
-                "sync_publication_links: stale backlog hit the %s-row cap this pass "
-                "(oldest-fetched_at-first; the rest refresh next pass)",
-                MAX_ROWS_PER_PASS,
-            )
-        # mla -> item_id, captured while the session is open — the HTTP
-        # fetch below runs no query on lock_db (it only holds the lock).
-        item_id_by_mla = {row.mla: row.item_id for row in rows}
+        # The due rows are read in a short session, closed before the ML call: nothing is held across the HTTP
+        # round-trip (the lock lives on its own direct connection, with no transaction open).
+        with get_background_db() as db:
+            rows = _due_rows(db)
+            if len(rows) == MAX_ROWS_PER_PASS:
+                logger.warning(
+                    "sync_publication_links: stale backlog hit the %s-row cap this pass "
+                    "(oldest-fetched_at-first; the rest refresh next pass)",
+                    MAX_ROWS_PER_PASS,
+                )
+            item_id_by_mla = {row.mla: row.item_id for row in rows}
 
         mlas = list(item_id_by_mla.keys())
         if not mlas:
