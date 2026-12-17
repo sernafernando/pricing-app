@@ -42,7 +42,7 @@
   border-bottom: none;
   box-shadow: inset 0 -1px 0 var(--ventas-divider);
   white-space: nowrap;
-  text-align: left;
+  text-align: center;
 }
 
 .table thead .groupRow th {

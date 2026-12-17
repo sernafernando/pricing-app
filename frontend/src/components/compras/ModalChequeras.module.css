@@ -133,7 +133,7 @@
 }
 
 .table th {
-  text-align: left;
+  text-align: center;
   padding: var(--spacing-sm) var(--spacing-md);
   background: var(--cf-bg-app);
   color: var(--cf-text-secondary);
@@ -155,7 +155,6 @@
   border-bottom: none;
 }
 
-.thRight,
 .tdRight {
   text-align: right;
 }

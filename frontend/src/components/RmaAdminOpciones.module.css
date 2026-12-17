@@ -63,7 +63,7 @@
 }
 
 .opcionesTable th {
-  text-align: left;
+  text-align: center;
   padding: 10px 12px;
   font-size: var(--font-xs);
   font-weight: 600;
