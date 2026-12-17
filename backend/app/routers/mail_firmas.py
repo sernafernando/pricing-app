@@ -88,9 +88,17 @@ def _guardada(f: MailFirma) -> FirmaOut:
     return _out(datos, guardada=True)
 
 
-def _de_usuario(db: Session, usuario: Usuario) -> FirmaOut:
+def _datos_de_usuario(db: Session, usuario: Usuario) -> tuple[dict, bool]:
+    """A user's signature fields, and whether they saved it (else the template with their data, S9)."""
     f = firmas.de_usuario(db, usuario.id)
-    return _guardada(f) if f is not None else _out(firmas.plantilla_de_usuario(usuario), guardada=False)
+    if f is None:
+        return firmas.plantilla_de_usuario(usuario), False
+    return {"logo_url": f.logo_url, "contenido": f.contenido, "cargo": f.cargo, "telefono": f.telefono}, True
+
+
+def _de_usuario(db: Session, usuario: Usuario) -> FirmaOut:
+    datos, guardada = _datos_de_usuario(db, usuario)
+    return _out(datos, guardada=guardada)
 
 
 def _de_buzon(db: Session, buzon: MailBuzon) -> FirmaOut:
@@ -148,12 +156,12 @@ def opciones(buzon_id: int, db: Session = Depends(get_db), usuario: Usuario = De
     """The signatures the composer offers for one of my mailboxes (S3). Mine always (prefilled until I save it); the
     mailbox's only when it is general and an admin saved one."""
     buzon = mi_buzon(db, usuario, buzon_id)
-    mia = _de_usuario(db, usuario)
+    mia, _ = _datos_de_usuario(db, usuario)
     general = firmas.es_general(db, buzon)
     propia_del_buzon = firmas.de_buzon(db, buzon.id) if general else None
     return Opciones(
         general=general,
-        propia=FirmaMail(logo_url=mia.logo_url, contenido=mia.contenido),
+        propia=FirmaMail(logo_url=mia["logo_url"], contenido=mia["contenido"]),
         buzon=(
             FirmaMail(logo_url=propia_del_buzon.logo_url, contenido=propia_del_buzon.contenido)
             if propia_del_buzon is not None

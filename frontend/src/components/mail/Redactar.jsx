@@ -196,7 +196,7 @@ export default function Redactar({ buzones, inicial, onCerrar, onEnviado, puedeE
                 onChange={(e) => elegirFirma(e.target.value)}
               >
                 {firmaBorrador && <option value="borrador">Firma del borrador</option>}
-              <option value="propia">Mi firma</option>
+                <option value="propia">Mi firma</option>
                 {opciones.general && opciones.buzon && <option value="buzon">Firma de la casilla</option>}
                 <option value="ninguna">Sin firma</option>
               </select>

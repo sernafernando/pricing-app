@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Pencil } from 'lucide-react';
 import api from '../services/api';
 import ModalTesla from './ModalTesla';
@@ -16,16 +16,14 @@ export default function PanelMailFirmas() {
   const [error, setError] = useState(null);
   const [editando, setEditando] = useState(null); // { url, titulo, datos }
 
-  const cargar = useCallback(() => {
+  const [version, setVersion] = useState(0); // a saved signature reloads the list
+
+  useEffect(() => {
     api
       .get('/mail/firmas')
       .then(({ data }) => setListado({ usuarios: data?.usuarios ?? [], buzones: data?.buzones ?? [] }))
       .catch((err) => setError(errorApi(err, 'No se pudieron cargar las firmas')));
-  }, []);
-
-  useEffect(() => {
-    cargar();
-  }, [cargar]);
+  }, [version]);
 
   const editar = (url, titulo, datos) => setEditando({ url, titulo, datos });
 
@@ -130,7 +128,7 @@ export default function PanelMailFirmas() {
         size="lg"
         closeOnOverlay={false}
       >
-        {editando && <FirmaForm key={editando.url} url={editando.url} datos={editando.datos} onGuardada={cargar} />}
+        {editando && <FirmaForm key={editando.url} url={editando.url} datos={editando.datos} onGuardada={() => setVersion((v) => v + 1)} />}
       </ModalTesla>
     </div>
   );
