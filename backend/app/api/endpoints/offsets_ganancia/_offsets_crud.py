@@ -9,7 +9,8 @@ from app.models.offset_ganancia import OffsetGanancia
 from app.models.offset_grupo import OffsetGrupo
 from app.models.sell_out import SellOutCampana
 from app.models.usuario import Usuario
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, require_algun_permiso
+from app.api.endpoints.offsets_ganancia._permisos import PERMISOS_LECTURA
 from app.routers.sell_in_compras import aprobar_o_409, requiere_aprobar
 from app.services.permisos_service import verificar_permiso
 from app.services.sell_in import aprobacion
@@ -122,7 +123,11 @@ def _campanas_por_offset(db: Session, offset_ids: List[int]) -> dict:
     return dict(rows)
 
 
-@router.get("/offsets-ganancia", response_model=List[OffsetGananciaResponse])
+@router.get(
+    "/offsets-ganancia",
+    response_model=List[OffsetGananciaResponse],
+    dependencies=[Depends(require_algun_permiso(PERMISOS_LECTURA))],
+)
 def listar_offsets(
     marca: Optional[str] = None,
     categoria: Optional[str] = None,
