@@ -115,6 +115,7 @@ from app.services.ml_orders_ingestion.sweep_service import (
     MAX_WINDOW_FETCHES_PER_PASS,
     STALE_LOCK_TIMEOUT,
     SweepResult,
+    PASS_TIME_BUDGET,
     _pass_deadline_reached,
     ensure_cursor_row,
     load_cursor,
@@ -767,7 +768,8 @@ def drain_activity() -> ActivityDrainResult:
                 page_shipments = _held_shipments_to_refresh(events, refreshed_this_pass)
                 if page_shipments and not _pass_deadline_reached(pass_started_at):
                     refreshed_this_pass.update(page_shipments)
-                    result.shipments_refreshed += len(shipment_refresh.refresh_shipments(page_shipments))
+                    restante = (pass_started_at + PASS_TIME_BUDGET - datetime.now(timezone.utc)).total_seconds()
+                    result.shipments_refreshed += len(shipment_refresh.refresh_shipments(page_shipments, restante))
             except Exception:
                 logger.warning(
                     "activity_receiver: direct shipment re-read failed; left to the periodic pass", exc_info=True

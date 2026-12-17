@@ -88,13 +88,14 @@ def store_shipments(db: Session, payloads: Dict[int, Dict[str, Any]]) -> int:
     return changed
 
 
-def refresh_shipments(shipment_ids: Iterable[int]) -> Dict[int, Dict[str, Any]]:
-    """Reads the shipments from ML, then stores them in one short session (HTTP before write: no connection is held
-    while ML answers). Returns the payloads ML gave. For sync callers outside an event loop."""
+def refresh_shipments(shipment_ids: Iterable[int], timeout: Optional[float] = None) -> Dict[int, Dict[str, Any]]:
+    """Reads the shipments from ML (no longer than `timeout` seconds in all), then stores them in one short session
+    (HTTP before write: no connection is held while ML answers). Returns the payloads ML gave. For sync callers
+    outside an event loop."""
     ids = list(shipment_ids)
     if not ids:
         return {}
-    payloads = asyncio.run(fetch_shipments(ids))
+    payloads = asyncio.run(fetch_shipments(ids, timeout))
     if payloads:
         with get_background_db() as db:
             store_shipments(db, payloads)
@@ -119,11 +120,13 @@ def open_shipments_due(db: Session, now: datetime, limit: int = MAX_PER_PASS) ->
     return [shipment_id for (shipment_id,) in rows]
 
 
-def refresh_open_shipments(limit: int = MAX_PER_PASS) -> Dict[str, int]:
-    """One periodic pass: re-reads the open shipments that are due. A no-op while `ML_ORDERS_OPS_ENABLED` is off."""
-    if not settings.ML_ORDERS_OPS_ENABLED:
+def refresh_open_shipments(limit: int = MAX_PER_PASS, deadline: Optional[datetime] = None) -> Dict[str, int]:
+    """One periodic pass: re-reads the open shipments that are due, stopping at `deadline` (what ML did not answer by
+    then waits for the next pass). A no-op while `ML_ORDERS_OPS_ENABLED` is off."""
+    timeout = None if deadline is None else (deadline - datetime.now(timezone.utc)).total_seconds()
+    if not settings.ML_ORDERS_OPS_ENABLED or (timeout is not None and timeout <= 0):
         return {"due": 0, "read": 0}
     with get_background_db() as db:
         due = open_shipments_due(db, datetime.now(timezone.utc), limit)
-    payloads = refresh_shipments(due)
+    payloads = refresh_shipments(due, timeout)
     return {"due": len(due), "read": len(payloads)}

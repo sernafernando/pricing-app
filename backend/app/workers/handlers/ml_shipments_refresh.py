@@ -27,7 +27,7 @@ class RefreshOpenShipmentsHandler:
     run_at_local: Optional[time] = None
 
     def run(self, ctx: WorkerContext) -> JobResult:
-        return JobResult(success=True, detail=shipment_refresh.refresh_open_shipments())
+        return JobResult(success=True, detail=shipment_refresh.refresh_open_shipments(deadline=ctx.deadline))
 
 
 refresh_open = RefreshOpenShipmentsHandler()

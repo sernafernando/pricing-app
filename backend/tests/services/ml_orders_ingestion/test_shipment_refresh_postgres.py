@@ -6,6 +6,7 @@ order, and on 16/12 labels printed from ML stayed pending here. ML is a stand-in
 import asyncio
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -76,6 +77,10 @@ def _ml(**por_id):
     return llamadas, patch(GET_SHIPMENT, get_shipment)
 
 
+def _ctx(minutos=5):
+    return SimpleNamespace(deadline=datetime.now(timezone.utc) + timedelta(minutes=minutos))
+
+
 def _estado(db, shipment_id):
     db.expire_all()
     fila = db.get(MlShipmentOps, shipment_id)
@@ -86,7 +91,7 @@ def test_un_paquete_dividido_queda_cancelado_aunque_su_orden_no_cambie(pgdb):
     _envio(pgdb, 48860602733, substatus="ready_for_pickup")
     _, ml = _ml(**{"48860602733": {"status": "cancelled", "substatus": "pack_splitted"}})
     with ml:
-        refresh_open.run(None)
+        refresh_open.run(_ctx())
     assert _estado(pgdb, 48860602733) == ("cancelled", "pack_splitted")
 
 
@@ -94,7 +99,7 @@ def test_una_etiqueta_impresa_desde_ml_deja_de_estar_pendiente(pgdb):
     _envio(pgdb, 501)
     _, ml = _ml(**{"501": {"status": "ready_to_ship", "substatus": "printed"}})
     with ml:
-        resultado = refresh_open.run(None)
+        resultado = refresh_open.run(_ctx())
     assert resultado.success and resultado.detail == {"due": 1, "read": 1}
     assert _estado(pgdb, 501) == ("ready_to_ship", "printed")
 
@@ -106,7 +111,7 @@ def test_solo_relee_los_abiertos_no_leidos_hace_poco_y_dentro_de_la_ventana(pgdb
     _envio(pgdb, 604, dias=settings.ML_ORDERS_OPS_WINDOW_DAYS + 5)  # outside the ingestion window
     llamadas, ml = _ml()
     with ml:
-        refresh_open.run(None)
+        refresh_open.run(_ctx())
     assert llamadas == [601]
 
 
@@ -130,7 +135,7 @@ def test_si_ml_no_contesta_la_copia_queda_como_estaba(pgdb):
     _envio(pgdb, 801)
     _, ml = _ml()
     with ml:
-        assert refresh_open.run(None).detail == {"due": 1, "read": 0}
+        assert refresh_open.run(_ctx()).detail == {"due": 1, "read": 0}
     assert _estado(pgdb, 801) == ("ready_to_ship", "ready_to_print")
 
 
@@ -144,12 +149,20 @@ def test_lo_que_ml_no_contesta_a_tiempo_queda_afuera():
         assert set(asyncio.run(shipment_refresh.fetch_shipments([1, 2], timeout=0.5))) == {1}
 
 
+def test_sin_tiempo_en_el_worker_no_empieza(pgdb):
+    _envio(pgdb, 951)
+    llamadas, ml = _ml()
+    with ml:
+        assert refresh_open.run(_ctx(minutos=-1)).detail == {"due": 0, "read": 0}
+    assert llamadas == []
+
+
 def test_con_la_ingesta_apagada_no_llama_a_ml(pgdb, monkeypatch):
     monkeypatch.setattr(settings, "ML_ORDERS_OPS_ENABLED", False)
     _envio(pgdb, 901)
     get_shipment = AsyncMock(return_value=None)
     with patch(GET_SHIPMENT, get_shipment):
-        refresh_open.run(None)
+        refresh_open.run(_ctx())
     get_shipment.assert_not_called()
 
 
