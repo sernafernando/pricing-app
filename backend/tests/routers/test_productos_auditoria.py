@@ -12,9 +12,10 @@ from app.models.auditoria import Auditoria, TipoAccion
 
 
 @pytest.fixture(autouse=True)
-def _pantallas_de_productos(rol_ventas, rol_admin, grant_permiso):
+def pantallas_de_productos(rol_ventas, rol_admin, grant_permiso):
     """Audit, price calculators and stats ask for the permission of a screen that calls them (#2742 sweep):
-    Productos, /ultimos-cambios, /test-stats-dinamicos. The test roles get them; cost visibility is unchanged."""
+    Productos, /ultimos-cambios, /test-stats-dinamicos. The test roles get them; cost visibility is unchanged. No
+    leading underscore: `test_productos_auditoria_postgres.py` reuses this module with `import *`."""
     for rol in (rol_ventas, rol_admin):
         for codigo in ("productos.ver", "productos.ver_auditoria", "admin.sincronizar"):
             grant_permiso(rol, codigo)
