@@ -5,7 +5,7 @@ import { errorApi } from './errorApi';
 import styles from './BulkMailboxLoad.module.css';
 
 // Why a row is not created (handoffs/mail-buzones-carga-masiva-tarea.md, S3).
-export const REASONS = {
+const REASONS = {
   invalid_email: 'Mail inválido',
   address_exists: 'Ya existe',
   repeated_in_list: 'Repetido en la lista',
