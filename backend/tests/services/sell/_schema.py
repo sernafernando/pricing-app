@@ -12,8 +12,6 @@ import pytest
 from sqlalchemy import Engine, Table, create_engine, text
 
 from app.models.combo_componente import ComboComponenteHistorial
-from app.models.commercial_transaction import CommercialTransaction
-from app.models.item_transaction import ItemTransaction
 from app.models.costo_si import CostoSiOverride
 from app.models.sell_in import SellInBonoGrupo
 from app.models.venta_fuera_pdf import (
@@ -61,6 +59,14 @@ PRICING_CONSTANTS_TEMP = (
 )
 
 
+_CREDIT_NOTE_STAND_INS = (
+    "CREATE TABLE IF NOT EXISTS tb_commercial_transactions (ct_transaction BIGINT PRIMARY KEY, ct_date TIMESTAMP)",
+    "CREATE TABLE IF NOT EXISTS tb_item_transactions (it_transaction BIGINT PRIMARY KEY, ct_transaction BIGINT, "
+    "item_id INTEGER, it_qty NUMERIC, it_price NUMERIC, curr_id INTEGER)",
+    "CREATE TABLE IF NOT EXISTS v_facturas_compra_vigentes (ct_transaction BIGINT PRIMARY KEY, clasificacion TEXT)",
+)
+
+
 @contextmanager
 def throwaway_schema(
     prefix: str,
@@ -91,11 +97,10 @@ def throwaway_schema(
     if "combo_componentes" in unicas:
         unicas.setdefault(ComboComponenteHistorial.__table__.name, ComboComponenteHistorial.__table__)
     # The bonus list reads a cost bonus's supplier credit notes (sell in amount owed S1): a world with cost bonuses
-    # gets the (empty) ERP transactions; the `v_facturas_compra_vigentes` view gets an empty stand-in below.
+    # gets empty SQL stand-ins for the ERP transactions and the invoices view, after its own tables (a world that
+    # lists the real models keeps them). Never the ORM tables here: restoring their Postgres types would leak into
+    # the SQLite tests that share those Column objects.
     bonos = "sell_in_bonos_marca" in unicas
-    if bonos:
-        unicas.setdefault(CommercialTransaction.__table__.name, CommercialTransaction.__table__)
-        unicas.setdefault(ItemTransaction.__table__.name, ItemTransaction.__table__)
     tables = list(unicas.values())
     # An invoice bonus's item rows name their group (sell in factura items: composite FK to `sell_in_bono_grupos`), so
     # a world with the items gets the (empty) groups table right before them.
@@ -118,13 +123,6 @@ def throwaway_schema(
             ):
                 # Its `usuario_id` / `anulado_por` reference `usuarios`; most worlds stub it in `statements` already.
                 conn.execute(text("CREATE TABLE IF NOT EXISTS usuarios (id INTEGER PRIMARY KEY)"))
-            if bonos:
-                conn.execute(
-                    text(
-                        "CREATE TABLE IF NOT EXISTS v_facturas_compra_vigentes "
-                        "(ct_transaction BIGINT PRIMARY KEY, clasificacion TEXT)"
-                    )
-                )
         # One transaction per batch of tables: a world built from every model (hundreds of tables, each with its
         # indexes and sequences) in one transaction holds a lock per object and exhausts the shared lock table
         # ("out of shared memory") next to the other xdist workers.
@@ -134,6 +132,10 @@ def throwaway_schema(
                     # checkfirst: worlds built from another world's list may name a table twice (`tipo_cambio`, read
                     # by every costo SI reader since sell-in-costo-si T3 PR 5); it is created once
                     table.create(bind=conn, checkfirst=True)
+        if bonos:
+            with engine.begin() as conn:
+                for statement in _CREDIT_NOTE_STAND_INS:
+                    conn.execute(text(statement))
         if any(table.name == "combo_componentes" for table in tables):
             with engine.begin() as conn:
                 conn.execute(text(SEMILLA_COMBOS))
