@@ -71,7 +71,7 @@ from app.schemas.sell_in_bonos import (
 from app.services.combos.componentes import componentes_de
 from app.services.combos.pcs import sin_pcs
 from app.services.costo_si import generado
-from app.services.sell_in import aprobacion, bono_queue
+from app.services.sell_in import amount_owed, aprobacion, bono_queue
 from app.services.sell_in.bonos_alcance import alcanza_marcas, del_alcance
 from app.services.sell_in.compras import contiene
 from app.services.sell_out import criterio as criterio_reparto
@@ -960,7 +960,8 @@ def listar_bonos(
 def serializar(db: Session, bonos: list[SellInBonoMarca]) -> list[dict]:
     """Bonuses with their models (code and description), operation number and what they generated (active
     purchases, units, amount per currency; a cost bonus's from what costo SI took off its invoices,
-    `costo_si.generado`): at most 6 queries per page."""
+    `costo_si.generado`) and a cost bonus's purchased total and amount owed (`sell_in.amount_owed`): at most 8
+    queries per page."""
     if not bonos:
         return []
     ids = [b.id for b in bonos]
@@ -997,6 +998,7 @@ def serializar(db: Session, bonos: list[SellInBonoMarca]) -> list[dict]:
     for bono_id, (cantidad, por_moneda) in generado.de_bonos(db, costo).items():
         unidades[bono_id] = cantidad
         montos[bono_id] = {m: v.quantize(Decimal("0.01")) for m, v in por_moneda.items()}
+    debidos = amount_owed.for_bonuses(db, list(costo))
     modelos = _modelos(db, ids)
     repartos = _repartos_de(db, [b.id for b in bonos if b.tipo == MONTO_TOTAL])
     listas = _listas(db, [b.id for b in bonos if b.alcance == "factura"])
@@ -1063,6 +1065,8 @@ def serializar(db: Session, bonos: list[SellInBonoMarca]) -> list[dict]:
                 "monto_generado": monto_generado,
                 "moneda_generado": moneda_generado,
                 "montos_generados": [{"moneda": m, "monto": v} for m, v in sorted(por_moneda.items())],
+                # A cost bonus's purchased total and amount owed (owner 18/12, `sell_in.amount_owed`).
+                "amount_owed": debidos.get(bono.id),
                 # A money cap is in the bonus's own currency: only what was generated in it counts against it.
                 **_restante(bono, unidades.get(bono.id, 0), en_su_moneda),
             }

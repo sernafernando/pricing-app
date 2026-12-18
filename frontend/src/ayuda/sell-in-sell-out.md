@@ -131,6 +131,17 @@ Al abrir una compra de sell in, su panel muestra el monto y, debajo, sus líneas
 
 Lo que generó un bono (su panel y la columna **Avance** de su tactical) se muestra en cada moneda en que lo generó, unido con «y» si son dos, por ejemplo `USD 11.648,08 y ARS 1.200,00`.
 
+### Bonos de marca: monto a cobrar
+
+El panel de un bono sobre el costo de la venta muestra, debajo de «N u en facturas · X descontados del costo SI», la tabla **Monto a cobrar del bono**: cuánto compraste en el período y cuánto le corresponde cobrar a la marca. Las columnas son **Moneda**, **Unidades**, **Total comprado** y **Monto a cobrar** (total comprado por el % del bono).
+
+- **Facturas del período**: solo las facturas de compra cuya fecha cae dentro del rango del bono y a las que el bono aplica.
+- **Notas de crédito**: las notas de crédito del proveedor del mismo período se restan, por eso salen en negativo (por ejemplo `−USD 720,00`).
+- **A cobrar**: facturas menos notas de crédito. Es lo que corresponde que paguen.
+- **Stock en depósito al inicio (informativo, no se cobra)**: aparte, con una línea que lo separa, el stock que el producto tenía el primer día del bono, con su total y el monto que daría. No se suma a **A cobrar**: no todo ese stock aplica.
+- Cada parte tiene una fila por moneda del producto (por ejemplo **USD**) y una fila **En pesos** con todo pasado a pesos, cada factura a su propio tipo de cambio. Las monedas nunca se suman entre sí. Una parte sin datos muestra «—».
+- Los bonos de compras (los que generan compras) no muestran esta tabla.
+
 ### Campañas de sell out: tipos
 
 Al crear o editar una campaña se elige el **Tipo**:
