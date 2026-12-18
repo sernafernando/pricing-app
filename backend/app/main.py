@@ -35,6 +35,7 @@ from app.api.endpoints import (
     tn_vinculaciones,
     tn_measurement_profiles,
     gbp_parser,
+    ml_publicar_abm,
     notificaciones,
     notificacion_suscripciones,
     offsets_ganancia,
@@ -419,6 +420,7 @@ app.include_router(tienda_nube_reconcile.router, prefix="/api", tags=["tienda-nu
 app.include_router(tn_vinculaciones.router, prefix="/api")
 app.include_router(tn_measurement_profiles.router, prefix="/api", tags=["tn-measurement-profiles"])
 app.include_router(gbp_parser.router, prefix="/api", tags=["gbp-parser"])
+app.include_router(ml_publicar_abm.router, prefix="/api", tags=["ML-Publicar integrations"])
 app.include_router(notificacion_suscripciones.router, prefix="/api", tags=["notificaciones"])
 app.include_router(notificaciones.router, prefix="/api", tags=["notificaciones"])
 app.include_router(offsets_ganancia.router, prefix="/api", tags=["offsets-ganancia"])
