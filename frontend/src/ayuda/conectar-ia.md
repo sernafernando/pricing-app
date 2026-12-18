@@ -119,6 +119,7 @@ Solo con el permiso **mcp.escribir** (por ahora, solo administradores) y con la 
 - Aplicar o quitar promociones de Mercado Libre, de a una o "todas las que mejoran x%" (x en puntos de markup: pasar de 12% a 17% es mejorar 5).
 - Pausar o activar publicaciones.
 - Cambiar precios de lista, de a uno o en forma masiva, precios en cuotas y precios mayoristas. No cambia el precio de la publicación en Mercado Libre directamente: se mueve con las promociones o con el precio de lista, como cuando lo hacés vos.
+- En **Tienda**, cambiar el markup **Sugerido** de un producto (con el permiso de gestionar markups de Tienda) y el **%** de **Web Transf.** de un producto que ya participa (con el permiso de Web Transferencia), igual que al editarlos en la pantalla. La IA no activa ni desactiva Web Transferencia y deja como estaban **preservar %** y **sigue Clásica**. El ±10% y los límites se miden sobre el precio Sugerido o el precio Web Transf. que resulta. Estos cambios no se pueden deshacer desde **Acciones IA**: si hace falta volver atrás, editalos en Tienda (la acción guarda el valor anterior).
 
 Siempre con estas reglas:
 
@@ -156,7 +157,7 @@ Si a un usuario se le quita el permiso **mcp.conectar** o se lo desactiva, todas
 Solo si tenés el permiso **mcp.escribir** (por ahora, administradores), la escritura de la IA está encendida y confirmás el plan. Sin ese permiso, todo es de solo lectura.
 
 **¿Cómo deshago algo que hizo la IA?**
-En **Gestión → Acciones IA**, con **Deshacer** en la fila. Una promo que Mercado Libre ya no ofrece no se puede volver a aplicar.
+En **Gestión → Acciones IA**, con **Deshacer** en la fila. Una promo que Mercado Libre ya no ofrece no se puede volver a aplicar. Los cambios de Sugerido y Web Transf. de Tienda no tienen **Deshacer**: se vuelven atrás editándolos en Tienda.
 
 **¿Ve más de lo que veo yo?**
 No. Usa tus mismos permisos, así que ve exactamente lo que ves vos en la aplicación.
