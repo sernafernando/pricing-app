@@ -19,7 +19,14 @@ from app.models.tb_brand import TBBrand
 from app.models.tb_item import TBItem
 from app.models.tb_item_taxes import TBItemTaxes
 from app.models.tb_tax_name import TBTaxName
-from app.services.tb_item_row import IMAGE_FIELDS, upsert_tb_item
+from app.services.tb_item_row import (
+    DATE_FIELDS,
+    DIMENSION_FIELDS,
+    IMAGE_FIELDS,
+    INT_FIELDS,
+    TEXT_FIELDS,
+    upsert_tb_item,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -29,6 +36,11 @@ PVP_PRICELIST_IDS: tuple[int, ...] = (12, 18, 19, 20, 21)
 ALL_PRICELIST_IDS: tuple[int, ...] = WEB_PRICELIST_IDS + PVP_PRICELIST_IDS
 
 GBP_TIMEOUT_SECONDS = 60.0
+GBP_TOTAL_BUDGET_SECONDS = 90.0
+GBP_PARALLELISM = 4
+
+# Typed scriptItem keys safe to expose externally (no costs / internal-only fields).
+RAW_WHITELIST: frozenset[str] = frozenset((*INT_FIELDS, *TEXT_FIELDS, *DIMENSION_FIELDS, *DATE_FIELDS))
 
 
 class AbmNotFoundError(Exception):
@@ -53,7 +65,7 @@ class AbmRefreshResult:
     dimensions: dict[str, Optional[float]]
     images: dict[str, Optional[str]]
     prices_final_pesos: dict[str, Optional[float]]
-    cotizacion_dolar_by_list: dict[str, Optional[float]]
+    usd_rate_by_list: dict[str, Optional[float]]
     tax_percentage: Optional[float]
     stock: Optional[int]
     raw: dict[str, Any]
@@ -76,6 +88,10 @@ def _to_int(value: Any) -> Optional[int]:
         return int(value)
     except (TypeError, ValueError):
         return None
+
+
+def _whitelist_raw(row: dict[str, Any]) -> dict[str, Any]:
+    return {key: row[key] for key in RAW_WHITELIST if key in row}
 
 
 async def _gbp_get(client: httpx.AsyncClient, params: dict[str, Any]) -> Any:
@@ -107,46 +123,58 @@ async def _fetch_script_item(
 
 
 async def _fetch_price_final_pesos(
-    client: httpx.AsyncClient, pricelist_id: int, item_id: int
+    client: httpx.AsyncClient,
+    semaphore: asyncio.Semaphore,
+    pricelist_id: int,
+    item_id: int,
 ) -> tuple[int, Optional[float], Optional[float]]:
-    """SOAP PriceListItems_funGetXMLData with pItem=item_id (spike: never used in prod before; was always -1)."""
-    data = await _gbp_get(
-        client,
-        {
-            "opName": "PriceListItems_funGetXMLData",
-            "pPriceList": pricelist_id,
-            "pItem": item_id,
-        },
-    )
+    """SOAP PriceListItems_funGetXMLData with pItem=item_id; keep only matching item_id row."""
+    async with semaphore:
+        data = await _gbp_get(
+            client,
+            {
+                "opName": "PriceListItems_funGetXMLData",
+                "pPriceList": pricelist_id,
+                "pItem": item_id,
+            },
+        )
     if not isinstance(data, list) or not data:
         return pricelist_id, None, None
-    row = data[0] if isinstance(data[0], dict) else {}
-    return (
-        pricelist_id,
-        _to_float(row.get("prli_price_Final_Pesos")),
-        _to_float(row.get("Cotizacion_Dolar")),
-    )
+    for candidate in data:
+        if not isinstance(candidate, dict):
+            continue
+        if _to_int(candidate.get("item_id")) != item_id:
+            continue
+        return (
+            pricelist_id,
+            _to_float(candidate.get("prli_price_Final_Pesos")),
+            _to_float(candidate.get("Cotizacion_Dolar")),
+        )
+    # GBP ignored pItem or returned a different item — treat as missing, never trust data[0].
+    return pricelist_id, None, None
 
 
-async def _fetch_stock(client: httpx.AsyncClient, item_id: int) -> Optional[int]:
-    data = await _gbp_get(
-        client,
-        {"opName": "ItemStorage_funGetXMLData", "intStor_id": 1, "intItem_id": item_id},
-    )
+async def _fetch_stock(client: httpx.AsyncClient, semaphore: asyncio.Semaphore, item_id: int) -> Optional[int]:
+    async with semaphore:
+        data = await _gbp_get(
+            client,
+            {"opName": "ItemStorage_funGetXMLData", "intStor_id": 1, "intItem_id": item_id},
+        )
     if not isinstance(data, list) or not data:
         return None
     for row in data:
         if not isinstance(row, dict):
             continue
-        rid = _to_int(row.get("item_id"))
-        if rid == item_id:
+        if _to_int(row.get("item_id")) == item_id:
             return _to_int(row.get("Stock"))
-    first = data[0] if isinstance(data[0], dict) else {}
-    return _to_int(first.get("Stock"))
+    return None
 
 
-async def _fetch_item_taxes(client: httpx.AsyncClient, item_id: int) -> list[dict[str, Any]]:
-    data = await _gbp_get(client, {"strScriptLabel": "scriptItemTaxes", "itemID": item_id})
+async def _fetch_item_taxes(
+    client: httpx.AsyncClient, semaphore: asyncio.Semaphore, item_id: int
+) -> list[dict[str, Any]]:
+    async with semaphore:
+        data = await _gbp_get(client, {"strScriptLabel": "scriptItemTaxes", "itemID": item_id})
     if not isinstance(data, list):
         return []
     return [row for row in data if isinstance(row, dict)]
@@ -159,19 +187,53 @@ def _brand_desc(db: Session, brand_id: Optional[int]) -> Optional[str]:
     return brand.brand_desc if brand else None
 
 
-def _tax_percentage_local(db: Session, item_id: int) -> Optional[float]:
-    row = (
-        db.query(TBTaxName.tax_percentage)
+def _tax_percentage_local(db: Session, item_id: int, comp_id: Optional[int]) -> Optional[float]:
+    query = (
+        db.query(TBTaxName.tax_desc, TBTaxName.tax_percentage)
         .join(
             TBItemTaxes,
             (TBItemTaxes.comp_id == TBTaxName.comp_id) & (TBItemTaxes.tax_id == TBTaxName.tax_id),
         )
         .filter(TBItemTaxes.item_id == item_id)
-        .first()
     )
-    if not row or row[0] is None:
-        return None
-    return float(row[0]) if isinstance(row[0], (int, float, Decimal)) else _to_float(row[0])
+    if comp_id is not None:
+        query = query.filter(TBItemTaxes.comp_id == comp_id, TBTaxName.comp_id == comp_id)
+    rows = query.all()
+    return _pick_iva_percentage(rows)
+
+
+def _pick_iva_percentage(rows: list[Any]) -> Optional[float]:
+    """Prefer a tax whose description mentions IVA; otherwise first percentage."""
+    fallback: Optional[float] = None
+    for row in rows:
+        desc = (row[0] or "") if not isinstance(row, dict) else (row.get("tax_desc") or "")
+        pct_raw = row[1] if not isinstance(row, dict) else row.get("tax_percentage")
+        pct = float(pct_raw) if isinstance(pct_raw, (int, float, Decimal)) else _to_float(pct_raw)
+        if pct is None:
+            continue
+        if fallback is None:
+            fallback = pct
+        if "iva" in str(desc).lower():
+            return pct
+    return fallback
+
+
+def _tax_percentage_from_gbp_rows(
+    db: Session, tax_rows: list[dict[str, Any]], comp_id: Optional[int]
+) -> Optional[float]:
+    candidates: list[tuple[str, Optional[float]]] = []
+    for tax_row in tax_rows:
+        tax_id = _to_int(tax_row.get("tax_id"))
+        if tax_id is None:
+            continue
+        query = db.query(TBTaxName).filter(TBTaxName.tax_id == tax_id)
+        if comp_id is not None:
+            query = query.filter(TBTaxName.comp_id == comp_id)
+        name = query.first()
+        if name is None or name.tax_percentage is None:
+            continue
+        candidates.append((name.tax_desc or "", float(name.tax_percentage)))
+    return _pick_iva_percentage(candidates)
 
 
 def _dimensions_from_item(item: TBItem) -> dict[str, Optional[float]]:
@@ -192,6 +254,10 @@ def _images_from_item(item: TBItem) -> dict[str, Optional[str]]:
     return out
 
 
+def _is_timeout_exc(exc: BaseException) -> bool:
+    return isinstance(exc, GbpUpstreamError) and exc.timeout
+
+
 async def refresh_abm_from_gbp(
     db: Session,
     *,
@@ -200,9 +266,14 @@ async def refresh_abm_from_gbp(
     include_stock: bool = False,
     include_tax: bool = False,
 ) -> AbmRefreshResult:
-    """Pull scriptItem + price lists for one ABM; upsert tb_item; never write precios_ml."""
+    """Pull scriptItem + price lists for one ABM; upsert tb_item; never write precios_ml.
+
+    GBP I/O runs before any DB write so the connection is not held across SOAP awaits.
+    """
     if item_id is None and not item_code:
         raise ValueError("item_code or item_id is required")
+
+    semaphore = asyncio.Semaphore(GBP_PARALLELISM)
 
     async with httpx.AsyncClient(timeout=GBP_TIMEOUT_SECONDS) as client:
         row = await _fetch_script_item(client, item_id=item_id, item_code=item_code)
@@ -211,65 +282,75 @@ async def refresh_abm_from_gbp(
             raise AbmNotFoundError()
         if item_id is not None and resolved_id != item_id:
             raise AbmNotFoundError()
+
         code = str(row.get("item_code") or "")
-        if item_id is not None and item_code and code and code != item_code:
-            raise ValueError("item_id and item_code mismatch")
+        if item_code and (not code or code != item_code):
+            if item_id is not None:
+                raise ValueError("item_id and item_code mismatch")
+            raise AbmNotFoundError()
 
-        upsert_tb_item(db, row)
-        db.flush()
+        async def _run_parallel() -> tuple[list[Any], Optional[int], list[dict[str, Any]], list[str]]:
+            soft_errors: list[str] = []
+            price_tasks = [_fetch_price_final_pesos(client, semaphore, pl, resolved_id) for pl in ALL_PRICELIST_IDS]
+            extras: list[Any] = []
+            if include_stock:
+                extras.append(_fetch_stock(client, semaphore, resolved_id))
+            if include_tax:
+                extras.append(_fetch_item_taxes(client, semaphore, resolved_id))
 
-        price_tasks = [_fetch_price_final_pesos(client, pl, resolved_id) for pl in ALL_PRICELIST_IDS]
-        stock_task = _fetch_stock(client, resolved_id) if include_stock else None
-        tax_task = _fetch_item_taxes(client, resolved_id) if include_tax else None
+            gathered = await asyncio.gather(*price_tasks, *extras, return_exceptions=True)
+            price_results = list(gathered[: len(ALL_PRICELIST_IDS)])
+            extra_results = list(gathered[len(ALL_PRICELIST_IDS) :])
 
-        gather_targets: list[Any] = [asyncio.gather(*price_tasks, return_exceptions=True)]
-        if stock_task is not None:
-            gather_targets.append(stock_task)
-        if tax_task is not None:
-            gather_targets.append(tax_task)
+            stock: Optional[int] = None
+            tax_rows: list[dict[str, Any]] = []
+            extra_i = 0
+            if include_stock:
+                stock_res = extra_results[extra_i]
+                extra_i += 1
+                if isinstance(stock_res, BaseException):
+                    soft_errors.append(f"stock:{stock_res}")
+                    logger.warning("stock fetch failed for item_id=%s: %s", resolved_id, stock_res)
+                else:
+                    stock = stock_res
+            if include_tax:
+                tax_res = extra_results[extra_i]
+                if isinstance(tax_res, BaseException):
+                    soft_errors.append(f"tax:{tax_res}")
+                    logger.warning("tax fetch failed for item_id=%s: %s", resolved_id, tax_res)
+                else:
+                    tax_rows = tax_res
 
-        gathered = await asyncio.gather(*gather_targets, return_exceptions=True)
-        price_results = gathered[0]
-        if isinstance(price_results, BaseException):
-            if isinstance(price_results, GbpUpstreamError):
-                raise price_results
-            raise GbpUpstreamError(str(price_results)) from price_results
+            return price_results, stock, tax_rows, soft_errors
 
-        stock: Optional[int] = None
-        tax_rows: list[dict[str, Any]] = []
-        extra_i = 1
-        if include_stock:
-            stock_res = gathered[extra_i]
-            extra_i += 1
-            if isinstance(stock_res, GbpUpstreamError):
-                raise stock_res
-            if isinstance(stock_res, BaseException):
-                raise GbpUpstreamError(str(stock_res)) from stock_res
-            stock = stock_res
-        if include_tax:
-            tax_res = gathered[extra_i]
-            if isinstance(tax_res, GbpUpstreamError):
-                raise tax_res
-            if isinstance(tax_res, BaseException):
-                raise GbpUpstreamError(str(tax_res)) from tax_res
-            tax_rows = tax_res
+        try:
+            price_results, stock, tax_rows, soft_errors = await asyncio.wait_for(
+                _run_parallel(),
+                timeout=GBP_TOTAL_BUDGET_SECONDS,
+            )
+        except asyncio.TimeoutError as exc:
+            raise GbpUpstreamError("GBP upstream timeout", timeout=True) from exc
 
     prices: dict[str, Optional[float]] = {}
-    cotizaciones: dict[str, Optional[float]] = {}
+    usd_rates: dict[str, Optional[float]] = {}
     lists_ok: list[int] = []
     lists_missing: list[int] = []
     lists_error: list[int] = []
+    any_timeout = False
+    hard_failures = 0
 
     for result in price_results:
         if isinstance(result, BaseException):
-            # One list failed: mark unknown which — treat as upstream if all fail below.
+            hard_failures += 1
+            if _is_timeout_exc(result):
+                any_timeout = True
             logger.warning("price list fetch failed: %s", result)
             continue
         pl_id, precio, cotiz = result
         key = str(pl_id)
         prices[key] = precio
         if cotiz is not None:
-            cotizaciones[key] = cotiz
+            usd_rates[key] = cotiz
         if precio is None:
             lists_missing.append(pl_id)
         else:
@@ -282,25 +363,46 @@ async def refresh_abm_from_gbp(
             lists_missing.append(pl_id)
             lists_error.append(pl_id)
 
-    item = db.query(TBItem).filter(TBItem.item_id == resolved_id).order_by(TBItem.comp_id).first()
+    if hard_failures == len(ALL_PRICELIST_IDS):
+        raise GbpUpstreamError(
+            "GBP upstream timeout" if any_timeout else "GBP upstream error",
+            timeout=any_timeout,
+        )
+
+    # Short DB window: upsert + local enrichment only (no GBP awaits).
+    upsert_tb_item(db, row)
+    db.flush()
+
+    comp_id = _to_int(row.get("comp_id"))
+    item_query = db.query(TBItem).filter(TBItem.item_id == resolved_id)
+    if comp_id is not None:
+        item_query = item_query.filter(TBItem.comp_id == comp_id)
+    else:
+        item_query = item_query.order_by(TBItem.comp_id)
+    item = item_query.first()
     if item is None:
+        db.rollback()
         raise AbmNotFoundError()
 
     tax_percentage: Optional[float] = None
     if include_tax:
-        # Prefer freshly pulled tax ids joined to local percentages; fall back to local mirror only.
-        for tax_row in tax_rows:
-            tax_id = _to_int(tax_row.get("tax_id"))
-            if tax_id is None:
-                continue
-            name = db.query(TBTaxName).filter(TBTaxName.tax_id == tax_id).first()
-            if name and name.tax_percentage is not None:
-                tax_percentage = float(name.tax_percentage)
-                break
+        tax_percentage = _tax_percentage_from_gbp_rows(db, tax_rows, item.comp_id)
         if tax_percentage is None:
-            tax_percentage = _tax_percentage_local(db, resolved_id)
+            tax_percentage = _tax_percentage_local(db, resolved_id, item.comp_id)
 
     db.commit()
+
+    meta: dict[str, Any] = {
+        "gbp_item_refreshed": True,
+        "lists_ok": lists_ok,
+        "lists_missing": lists_missing,
+        "lists_error": lists_error,
+        "source": "live_gbp",
+        "include_stock": include_stock,
+        "include_tax": include_tax,
+    }
+    if soft_errors:
+        meta["soft_errors"] = soft_errors
 
     return AbmRefreshResult(
         item_id=resolved_id,
@@ -311,17 +413,9 @@ async def refresh_abm_from_gbp(
         dimensions=_dimensions_from_item(item),
         images=_images_from_item(item),
         prices_final_pesos=prices,
-        cotizacion_dolar_by_list=cotizaciones,
+        usd_rate_by_list=usd_rates,
         tax_percentage=tax_percentage,
         stock=stock,
-        raw=dict(item.raw or row),
-        meta={
-            "gbp_item_refreshed": True,
-            "lists_ok": lists_ok,
-            "lists_missing": lists_missing,
-            "lists_error": lists_error,
-            "source": "live_gbp",
-            "include_stock": include_stock,
-            "include_tax": include_tax,
-        },
+        raw=_whitelist_raw(dict(item.raw or row)),
+        meta=meta,
     )
