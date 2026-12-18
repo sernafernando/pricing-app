@@ -77,6 +77,35 @@ class SellInBonoMontoOut(BaseModel):
     monto: Decimal
 
 
+class AmountOwedRowOut(BaseModel):
+    """Units, purchased total and amount owed of one part of a cost bonus, in one currency (`sell_in.amount_owed`)."""
+
+    units: int
+    purchased: Decimal
+    owed: Decimal
+
+
+class AmountOwedCurrencyOut(AmountOwedRowOut):
+    currency: Moneda
+
+
+class AmountOwedPartOut(BaseModel):
+    """One row per product currency (never added across currencies) and the ARS total, each document at its rate."""
+
+    by_currency: list[AmountOwedCurrencyOut]
+    ars: AmountOwedRowOut
+
+
+class AmountOwedOut(BaseModel):
+    """What the supplier owes for a cost bonus (owner 18/12): the period's invoices less its credit notes (`net`), and
+    the stock on hand on its first day, apart and never owed."""
+
+    invoices: AmountOwedPartOut
+    credit_notes: AmountOwedPartOut
+    net: AmountOwedPartOut
+    stock_on_hand: AmountOwedPartOut
+
+
 # A model's own value fits its `sell_in_bono_items` column: (field, label, max digits, decimal places).
 _VALORES_MODELO = (("monto_unit", "El monto por unidad", 18, 2), ("porcentaje", "El porcentaje", 7, 4))
 
@@ -263,6 +292,8 @@ class SellInBonoOut(BaseModel):
     incluye_iva: bool
     acumulable: bool
     offset_origen_id: Optional[int]
+    # A 'costo_venta' bonus's purchased total and amount owed (owner 18/12); None on any other bonus.
+    amount_owed: Optional[AmountOwedOut] = None
 
     # No return annotation on purpose: a `-> dict` would publish this model's OpenAPI response schema as a bare
     # object; without one, pydantic keeps the model's own fields.
@@ -278,6 +309,9 @@ class SellInBonoOut(BaseModel):
         if not self.grupos and not self.items:
             salida.pop("grupos", None)
             salida.pop("items", None)
+        # Only a cost bonus carries what its supplier owes (owner 18/12): any other bonus reads as before.
+        if self.amount_owed is None:
+            salida.pop("amount_owed", None)
         return salida
 
 

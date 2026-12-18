@@ -5,6 +5,7 @@ import { formatDateOnly } from '../../utils/dateUtils';
 import { StatusPill } from '../kit';
 import AprobacionCarga from './AprobacionCarga';
 import SellInBonoAlcance from './SellInBonoAlcance';
+import SellInBonoAmountOwed from './SellInBonoAmountOwed';
 import SellInBonoForm from './SellInBonoForm';
 import {
   BONO_VACIO,
@@ -249,6 +250,7 @@ export default function SellInBonoPanel({ bonoId = null, marcas, puedeGestionar,
                 <strong>{`${formatEntero(bono.unidades)} u en facturas · ${generadoDe(bono)} descontados del costo SI`}</strong>
               </p>
             )}
+            {bono && costo && <SellInBonoAmountOwed amountOwed={bono.amount_owed} />}
             {bono && !costo && (
               <p className={styles.hint}>
                 <strong>{`${formatEntero(bono.compras_activas)} compras · ${formatEntero(bono.unidades)} u · ${generadoDe(bono)} aplicados`}</strong>

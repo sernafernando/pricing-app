@@ -1,0 +1,86 @@
+/* Sell in "monto a cobrar" of a cost bonus: dense table, the net emphasized, the stock apart. Tokens only. */
+
+.scroller {
+  overflow-x: auto;
+  background: var(--cf-bg-card);
+  border: var(--border-1) solid var(--cf-border-default);
+  border-radius: var(--radius-md);
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--font-sm);
+  color: var(--cf-text-primary);
+}
+
+.table thead th {
+  padding: var(--space-2) var(--space-3);
+  font-size: var(--font-xs);
+  font-weight: var(--font-semibold);
+  letter-spacing: 0.04em;
+  text-align: center;
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: var(--cf-text-secondary);
+  background: var(--cf-bg-hover);
+}
+
+.table td,
+.concept {
+  padding: var(--space-2) var(--space-3);
+  vertical-align: middle;
+  border-top: var(--border-1) solid var(--cf-border-default);
+}
+
+.concept {
+  font-weight: var(--font-semibold);
+  text-align: left;
+  color: var(--cf-text-primary);
+}
+
+.currency {
+  color: var(--cf-text-secondary);
+  white-space: nowrap;
+}
+
+.num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.net td,
+.net .concept {
+  font-weight: var(--font-semibold);
+  background: var(--cf-bg-hover);
+}
+
+.informative {
+  color: var(--cf-text-secondary);
+}
+
+.informative td,
+.informative .concept {
+  border-top: var(--border-2) solid var(--cf-border-default);
+  font-style: italic;
+  font-weight: var(--font-normal);
+  color: var(--cf-text-secondary);
+}
+
+.informative tr + tr td {
+  border-top: var(--border-1) solid var(--cf-border-default);
+}
+
+/* The concept column's header, for screen readers only. */
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
