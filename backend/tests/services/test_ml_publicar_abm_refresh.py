@@ -303,4 +303,4 @@ def test_stock_error_soft_fails_with_prices(db):
 
     assert result.prices_final_pesos["4"] == 10.0
     assert result.stock is None
-    assert any(err.startswith("stock:") for err in result.meta.get("soft_errors", []))
+    assert "stock_unavailable" in result.meta.get("soft_errors", [])

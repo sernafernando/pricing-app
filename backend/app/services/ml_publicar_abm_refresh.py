@@ -275,21 +275,28 @@ async def refresh_abm_from_gbp(
 
     semaphore = asyncio.Semaphore(GBP_PARALLELISM)
 
-    async with httpx.AsyncClient(timeout=GBP_TIMEOUT_SECONDS) as client:
-        row = await _fetch_script_item(client, item_id=item_id, item_code=item_code)
-        resolved_id = _to_int(row.get("item_id"))
-        if resolved_id is None:
-            raise AbmNotFoundError()
-        if item_id is not None and resolved_id != item_id:
-            raise AbmNotFoundError()
+    async def _fetch_all_gbp() -> tuple[
+        dict[str, Any],
+        int,
+        list[Any],
+        Optional[int],
+        list[dict[str, Any]],
+        list[str],
+    ]:
+        async with httpx.AsyncClient(timeout=GBP_TIMEOUT_SECONDS) as client:
+            row = await _fetch_script_item(client, item_id=item_id, item_code=item_code)
+            resolved_id = _to_int(row.get("item_id"))
+            if resolved_id is None:
+                raise AbmNotFoundError()
+            if item_id is not None and resolved_id != item_id:
+                raise AbmNotFoundError()
 
-        code = str(row.get("item_code") or "")
-        if item_code and (not code or code != item_code):
-            if item_id is not None:
-                raise ValueError("item_id and item_code mismatch")
-            raise AbmNotFoundError()
+            code = str(row.get("item_code") or "")
+            if item_code and (not code or code != item_code):
+                if item_id is not None:
+                    raise ValueError("item_id and item_code mismatch")
+                raise AbmNotFoundError()
 
-        async def _run_parallel() -> tuple[list[Any], Optional[int], list[dict[str, Any]], list[str]]:
             soft_errors: list[str] = []
             price_tasks = [_fetch_price_final_pesos(client, semaphore, pl, resolved_id) for pl in ALL_PRICELIST_IDS]
             extras: list[Any] = []
@@ -309,27 +316,27 @@ async def refresh_abm_from_gbp(
                 stock_res = extra_results[extra_i]
                 extra_i += 1
                 if isinstance(stock_res, BaseException):
-                    soft_errors.append(f"stock:{stock_res}")
+                    soft_errors.append("stock_unavailable")
                     logger.warning("stock fetch failed for item_id=%s: %s", resolved_id, stock_res)
                 else:
                     stock = stock_res
             if include_tax:
                 tax_res = extra_results[extra_i]
                 if isinstance(tax_res, BaseException):
-                    soft_errors.append(f"tax:{tax_res}")
+                    soft_errors.append("tax_unavailable")
                     logger.warning("tax fetch failed for item_id=%s: %s", resolved_id, tax_res)
                 else:
                     tax_rows = tax_res
 
-            return price_results, stock, tax_rows, soft_errors
+            return row, resolved_id, price_results, stock, tax_rows, soft_errors
 
-        try:
-            price_results, stock, tax_rows, soft_errors = await asyncio.wait_for(
-                _run_parallel(),
-                timeout=GBP_TOTAL_BUDGET_SECONDS,
-            )
-        except asyncio.TimeoutError as exc:
-            raise GbpUpstreamError("GBP upstream timeout", timeout=True) from exc
+    try:
+        row, resolved_id, price_results, stock, tax_rows, soft_errors = await asyncio.wait_for(
+            _fetch_all_gbp(),
+            timeout=GBP_TOTAL_BUDGET_SECONDS,
+        )
+    except asyncio.TimeoutError as exc:
+        raise GbpUpstreamError("GBP upstream timeout", timeout=True) from exc
 
     prices: dict[str, Optional[float]] = {}
     usd_rates: dict[str, Optional[float]] = {}
