@@ -1,11 +1,13 @@
-"""ML-Publicar integration: on-demand ABM refresh (scriptItem + 10 live price lists)."""
+"""ML-Publicar integration: ABM refresh (GBP) + padrón mirror (`tb_item`)."""
 
 from __future__ import annotations
 
 import logging
+from dataclasses import asdict
+from datetime import datetime
 from typing import Any, Optional
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy.orm import Session
 
@@ -19,6 +21,11 @@ from app.services.ml_publicar_abm_refresh import (
     GbpUpstreamError,
     refresh_abm_from_gbp,
 )
+from app.services.ml_publicar_padron import (
+    DEFAULT_PAGE_SIZE,
+    MAX_PAGE_SIZE,
+    list_padron_page,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -26,9 +33,13 @@ router = APIRouter(prefix="/integraciones/ml-publicar", tags=["ML-Publicar integ
 
 # Gate for the Coolify service user (JWT via POST /api/auth/login). Seeded for ADMIN; assign via override.
 PERMISO_ABM_REFRESH = "integrations.ml_publicar_abm_refresh"
+# Same permiso gates padrón mirror reads (no SOAP); one Coolify grant covers both.
+PERMISO_PADRON = PERMISO_ABM_REFRESH
 
 # Protect GBP: ~10–12 SOAP calls per request; Publicar retries must not stampede.
 ABM_REFRESH_RATE_LIMIT = "30/minute"
+# Mirror-only reads; higher than ABM refresh (no GBP).
+PADRON_RATE_LIMIT = "60/minute"
 
 
 class AbmRefreshRequest(BaseModel):
@@ -158,4 +169,71 @@ async def refresh_abm(
         stock=result.stock,
         raw=result.raw,
         meta=AbmRefreshMeta(**meta),
+    )
+
+
+class PadronItemResponse(BaseModel):
+    item_id: int
+    item_code: str
+    item_desc: Optional[str] = None
+    item_disabled: bool
+    item_not4sale: bool
+    stock: Optional[float] = None
+    item_LastUpdate: Optional[str] = None
+    item_lastUpdate_byProcess: Optional[str] = None
+    updated_at: Optional[str] = Field(
+        None,
+        description="Watermark: coalesce(item_lastUpdate_byProcess, item_LastUpdate)",
+    )
+    raw: dict[str, Any] = Field(default_factory=dict)
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class PadronPageResponse(BaseModel):
+    items: list[PadronItemResponse]
+    page: int
+    page_size: int
+    total: int
+    has_more: bool
+
+    model_config = ConfigDict(extra="forbid")
+
+
+@router.get("/padron", response_model=PadronPageResponse)
+@limiter.limit(PADRON_RATE_LIMIT)
+async def get_padron(
+    request: Request,
+    updated_since: Optional[datetime] = Query(
+        None,
+        description="ISO datetime; return rows with watermark strictly after this value",
+    ),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(DEFAULT_PAGE_SIZE, ge=1, le=MAX_PAGE_SIZE),
+    db: Session = Depends(get_async_db),
+    current_user: Usuario = Depends(require_permiso(PERMISO_PADRON)),
+) -> PadronPageResponse:
+    """Paginated `tb_item` mirror for ML-Publicar padrón sync.
+
+    Does **not** call SOAP `Item_funGetXMLData`. Flags/stock come from `raw` when
+    present; there is no `tb_item_storage` join (Publicar may keep stock null here).
+    """
+    _ = current_user
+    _ = request
+    try:
+        result = list_padron_page(
+            db,
+            updated_since=updated_since,
+            page=page,
+            page_size=page_size,
+        )
+    except ValueError as exc:
+        raise api_error(422, ErrorCode.VALIDATION_ERROR, str(exc)) from exc
+
+    return PadronPageResponse(
+        items=[PadronItemResponse(**asdict(item)) for item in result.items],
+        page=result.page,
+        page_size=result.page_size,
+        total=result.total,
+        has_more=result.has_more,
     )
