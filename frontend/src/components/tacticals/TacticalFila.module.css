@@ -157,6 +157,7 @@
 
 .subTabla th {
   padding: 7px 12px;
+  text-align: center;
   font-size: var(--font-xs);
   background: var(--cf-bg-hover);
 }
@@ -293,4 +294,17 @@
 .verificar input {
   accent-color: var(--tone-success-fg);
   cursor: pointer;
+}
+
+/* A % cost bonus's "A cobrar" cell: the owed amount first, its pesos and the purchased total under it. */
+.aCobrar {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--space-1);
+}
+
+.aCobrar small {
+  color: var(--cf-text-secondary);
+  font-size: var(--font-xs);
 }

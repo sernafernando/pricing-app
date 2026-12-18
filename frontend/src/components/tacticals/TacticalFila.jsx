@@ -10,6 +10,7 @@ import {
   formatMontoTactical,
   formatUnidades,
   usadoDeLinea,
+  aCobrarDeLinea,
   vacio,
   valorDeLinea,
   verificadoDe,
@@ -31,6 +32,32 @@ function Barra({ avance, etiqueta }) {
     <div className={`${styles.bar} ${styles[avance.tono] ?? ''}`} role="img" aria-label={`${PORCENTAJE.format(avance.porcentaje)}% ${etiqueta}`}>
       <span style={{ width: `${avance.porcentaje}%` }} />
     </div>
+  );
+}
+
+/**
+ * A line's Usado cell. A % cost bonus shows what its supplier owes (owner 18/12, "A cobrar": the period's invoices
+ * less credit notes, in its currency and in pesos) and the purchased total; costo SI's discount stays in the bonus
+ * panel. Any other line, what it used.
+ */
+function UsadoOACobrar({ linea }) {
+  const aCobrar = aCobrarDeLinea(linea);
+  if (!aCobrar) {
+    return (
+      <>
+        {linea.monto_estimado && '≈ '}
+        {usadoDeLinea(linea)}
+      </>
+    );
+  }
+  return (
+    <span className={styles.aCobrar}>
+      <span>
+        A cobrar <strong>{aCobrar.owed}</strong>
+      </span>
+      {aCobrar.ars && <small>{`≈ ${aCobrar.ars} en pesos`}</small>}
+      {aCobrar.purchased && <small>{`Comprado ${aCobrar.purchased}`}</small>}
+    </span>
   );
 }
 
@@ -94,8 +121,7 @@ function Lineas({ tactical, onVerLinea }) {
                 <td className={styles.num}>{vacio(linea.unidades_usadas) ? GUION : formatUnidades(linea.unidades_usadas)}</td>
                 <td className={styles.num}>{vacio(linea.tope_monto) ? GUION : formatMontoTactical(linea.tope_monto, linea.moneda)}</td>
                 <td className={styles.num} title={linea.monto_estimado ? 'Estimado: tipo de cambio a definir' : undefined}>
-                  {linea.monto_estimado && '≈ '}
-                  {usadoDeLinea(linea)}
+                  <UsadoOACobrar linea={linea} />
                 </td>
                 <td>
                   {avance ? (
@@ -160,6 +186,8 @@ export default function TacticalFila({ tactical, abierto, onAlternar, acciones =
   const estado = estadoDe(tactical);
   const aprobado = aprobadoDe(tactical);
   const { unidades, monto } = avanceDeTactical(tactical.lineas);
+  // A % cost bonus's amount is what its supplier owes (owner 18/12): said so, not read as costo SI's discount.
+  const aCobrar = tactical.lineas.some((l) => l.amount_owed);
   const Chevron = abierto ? ChevronDown : ChevronRight;
   return (
     <tbody>
@@ -200,7 +228,7 @@ export default function TacticalFila({ tactical, abierto, onAlternar, acciones =
             ) : (
               GUION
             )}
-            <span className={styles.monto}>{monto}</span>
+            <span className={styles.monto}>{aCobrar && monto ? `A cobrar ${monto}` : monto}</span>
           </div>
         </td>
         <td>

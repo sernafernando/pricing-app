@@ -133,7 +133,7 @@ Lo que generó un bono (su panel y la columna **Avance** de su tactical) se mues
 
 ### Bonos de marca: monto a cobrar
 
-El panel de un bono sobre el costo de la venta muestra, debajo de «N u en facturas · X descontados del costo SI», la tabla **Monto a cobrar del bono**: cuánto compraste en el período y cuánto le corresponde cobrar a la marca. Las columnas son **Moneda**, **Unidades**, **Total comprado** y **Monto a cobrar** (total comprado por el % del bono).
+El panel de un bono sobre el costo de la venta empieza con la sección **Monto a cobrar**, arriba de la definición, con la tabla **Monto a cobrar del bono**: cuánto compraste en el período y cuánto le corresponde cobrar a la marca. Las columnas son **Moneda**, **Unidades**, **Total comprado** y **Monto a cobrar** (total comprado por el % del bono).
 
 - **Facturas del período**: solo las facturas de compra cuya fecha cae dentro del rango del bono y a las que el bono aplica.
 - **Notas de crédito**: las notas de crédito del proveedor del mismo período se restan, por eso salen en negativo (por ejemplo `−USD 720,00`).
@@ -141,6 +141,10 @@ El panel de un bono sobre el costo de la venta muestra, debajo de «N u en factu
 - **Stock en depósito al inicio (informativo, no se cobra)**: aparte, con una línea que lo separa, el stock que el producto tenía el primer día del bono, con su total y el monto que daría. No se suma a **A cobrar**: no todo ese stock aplica.
 - Cada parte tiene una fila por moneda del producto (por ejemplo **USD**) y una fila **En pesos** con todo pasado a pesos, cada factura a su propio tipo de cambio. Las monedas nunca se suman entre sí. Una parte sin datos muestra «—».
 - Los bonos de compras (los que generan compras) no muestran esta tabla.
+- Debajo de la tabla, **Efecto en el costo SI (no es lo que nos deben)** dice cuánto bajó el bono el costo de las ventas, separado en lo que vino de las facturas del período y lo que vino del stock al inicio. Una moneda sin monto no aparece (no se ve «$ 0,00»).
+- La descripción del bono dice que se aplica a las facturas de compra de la marca (o categoría, o modelos) con fecha dentro del período, que el proveedor paga el porcentaje del total comprado neto de notas de crédito, y que el stock en depósito al inicio se muestra aparte y no se cobra.
+- En la lista de **Tacticals**, la fila de un tactical con un bono de % sobre el costo dice **A cobrar** con el neto de arriba (no lo descontado del costo SI), y su línea muestra además el equivalente en pesos y lo comprado. Los indicadores de pendiente y cobrado suman ese mismo neto, por moneda.
+- El panel lateral se puede achicar o agrandar arrastrando su borde, como en Publicaciones ML; el ancho queda guardado en el navegador.
 
 ### Campañas de sell out: tipos
 
