@@ -410,7 +410,9 @@ class Settings(BaseSettings):
         ' {"client_id": "pricing-mcp-cursor", "name": "Cursor",'
         ' "redirect_uris": ["http://localhost/callback", "https://www.cursor.com/agents/mcp/oauth/callback"]},'
         ' {"client_id": "pricing-mcp-gemini-cli", "name": "Gemini CLI",'
-        ' "redirect_uris": ["http://localhost/oauth/callback"]}]'
+        ' "redirect_uris": ["http://localhost/oauth/callback"]},'
+        ' {"client_id": "https://antigravity.google/oauth/client-metadata.json", "name": "Antigravity",'
+        ' "redirect_uris": ["https://antigravity.google/oauth-callback"]}]'
     )
     MCP_ACCESS_TOKEN_MINUTES: int = 60
     MCP_REFRESH_TOKEN_DAYS: int = 30
