@@ -63,6 +63,19 @@ class ComisionCalculadaResponse(BaseModel):
     lista_12_cuotas: float
 
 
+def _validar_grupos(db: Session, comisiones_base: List[ComisionBaseCreate]) -> None:
+    """A version holds the classic % of every commission group, once each: no fixed count (groups can be created)."""
+    pedidos = [cb.grupo_id for cb in comisiones_base]
+    if len(pedidos) != len(set(pedidos)):
+        raise HTTPException(400, "Un grupo aparece más de una vez")
+    existentes = {gid for (gid,) in db.query(GrupoComision.id).all()}
+    faltan, sobran = sorted(existentes - set(pedidos)), sorted(set(pedidos) - existentes)
+    if faltan:
+        raise HTTPException(400, f"Falta la comisión de los grupos {', '.join(map(str, faltan))}")
+    if sobran:
+        raise HTTPException(400, f"No existen los grupos {', '.join(map(str, sobran))}")
+
+
 @router.get(
     "/comisiones/versiones",
     dependencies=[Depends(require_permiso(PERMISO_ADMIN_PANEL))],
@@ -241,9 +254,7 @@ def crear_nueva_version_comisiones(
     if current_user.rol_codigo not in ["ADMIN", "SUPERADMIN"]:
         raise HTTPException(403, "No tienes permisos para crear versiones de comisiones")
 
-    # Validar que haya 13 grupos
-    if len(data.comisiones_base) != 13:
-        raise HTTPException(400, "Deben especificarse comisiones base para los 13 grupos")
+    _validar_grupos(db, data.comisiones_base)
 
     # Validar que haya 4 adicionales (3, 6, 9, 12 cuotas)
     if len(data.adicionales_cuota) != 4:
@@ -335,8 +346,7 @@ def actualizar_version_comisiones(
         raise HTTPException(400, "Solo se puede editar la versión activa actual")
 
     # Validar datos
-    if len(data.comisiones_base) != 13:
-        raise HTTPException(400, "Deben especificarse comisiones base para los 13 grupos")
+    _validar_grupos(db, data.comisiones_base)
 
     if len(data.adicionales_cuota) != 4:
         raise HTTPException(400, "Deben especificarse 4 adicionales (3, 6, 9, 12 cuotas)")

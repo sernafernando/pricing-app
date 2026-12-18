@@ -2,6 +2,8 @@ import sys
 
 sys.path.append("/var/www/html/pricing-app/backend")
 
+from sqlalchemy import text
+
 from app.core.database import SessionLocal
 from app.models.comision_config import GrupoComision, SubcategoriaGrupo, ComisionListaGrupo
 
@@ -18,6 +20,14 @@ def cargar_datos():
         print("Creando grupos...")
         for i in range(1, 9):
             db.add(GrupoComision(id=i, nombre=f"Grupo {i}"))
+        db.flush()
+        # The ids above are explicit: move the sequence past them, or the next group created from the app reuses one.
+        db.execute(
+            text(
+                "SELECT setval(pg_get_serial_sequence('grupos_comision', 'id'), "
+                "(SELECT COALESCE(MAX(id), 0) FROM grupos_comision) + 1, false)"
+            )
+        )
 
         print("Asignando subcategorías a grupos...")
         subcat_to_group = {
