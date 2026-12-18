@@ -20,7 +20,7 @@ from sqlalchemy import text
 
 from app.models.costo_si import CostoSiFacturaTc, CostoSiPaso
 from app.models.producto import ProductoERP, TipoMoneda
-from app.models.sell_in import SellInBonoMarca
+from app.models.sell_in import SellInBonoItem, SellInBonoMarca
 from app.models.usuario import Usuario
 from tests.routers._pg_app import engine  # noqa: F401 - the fixture, by name
 from tests.services._aprobacion import aprobar_siempre  # noqa: F401 - the fixture, by name
@@ -218,8 +218,6 @@ def test_s1_a_models_bonus_subtracts_only_its_own_models_credit_notes(
 ) -> None:
     """A bonus loaded by models reaches its items only, at the model's own %: a credit note of another product of the
     same brand does not subtract."""
-    from app.models.sell_in import SellInBonoItem
-
     bono = _bono(db, admin_user)
     bono.alcance, bono.marca = "modelos", None
     db.add(SellInBonoItem(bono_id=bono.id, item_id=ROUTER, porcentaje=Decimal("5")))
@@ -232,3 +230,24 @@ def test_s1_a_models_bonus_subtracts_only_its_own_models_credit_notes(
     assert owed["credit_notes"]["by_currency"] == [
         {"currency": "USD", "units": 2, "purchased": "200.00", "owed": "10.00"}
     ]
+
+
+def test_s1_a_capped_bonus_subtracts_a_credit_note_at_the_rate_its_invoices_really_got(
+    client, db, productos, sell_in, admin_user
+) -> None:
+    """GGA advisory: a capped bonus that ran out inside an invoice got less than its full % there (costo SI cut it);
+    a return of those units subtracts at that same effective rate, never more than they added. 100 u x USD 200 at an
+    effective 1.8 % (cap half used) = USD 360; a return of 10 u at USD 200 subtracts USD 36, not USD 72."""
+    bono = _bono(db, admin_user)
+    bono.tope_unidades = 50
+    db.flush()
+    _paso(db, bono.id, ROUTER, "compra", "2026-10-15", 100, "200", "USD", ct=900001, tc="1500")
+    db.query(CostoSiPaso).filter(CostoSiPaso.ct_transaction == 900001).update(
+        {"sell_ins": [{"origen": "bono", "ref": bono.id, "porcentaje": "1.8000"}]}, synchronize_session=False
+    )
+    _nota_de_credito(db, 900030, ROUTER, "2026-10-20", 10, "200", curr_id=2, tc="1500")
+
+    owed = _fila(client, sell_in, bono.id)
+
+    assert _moneda(owed["invoices"], "USD")["owed"] == "360.00"
+    assert _moneda(owed["credit_notes"], "USD")["owed"] == "36.00"

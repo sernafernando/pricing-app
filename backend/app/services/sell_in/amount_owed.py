@@ -10,7 +10,9 @@ no todo aplica"; credit notes "Sí, se restan"; currency "Las dos". Handoff: sel
   units x net unit cost; owed = that x the step's % (already cut by the bonus's caps).
 - `credit_notes` (S1): the supplier credit notes (`v_facturas_compra_vigentes` 'NC') of the bonus's scope dated in
   its range, at their net price and the bonus's (or the model's) %, each in the product's currency at its own rate
-  (`fuentes.sql_tc_factura`). A per-unit bonus subtracts its amount per unit. Costo SI never reads them.
+  (`fuentes.sql_tc_factura`). A per-unit bonus subtracts its amount per unit. A capped bonus subtracts at the % its
+  invoices of that product really got (costo SI cut it where the cap ran out; 0 with none), never more than the units
+  added. Costo SI never reads them.
 - `net` = invoices - credit notes: what the supplier owes.
 - `stock_on_hand` (S2): the stock the bonus found on its first day (steps `inicio` / `sell_in`, owner L41), apart,
   never added to `net`.
@@ -62,7 +64,8 @@ _CREDIT_NOTES_SQL = text(f"""
         SELECT b.id AS bono_id, p.item_id, COALESCE(p.moneda_costo, 'ARS') AS currency,
                COALESCE(bi.porcentaje, b.porcentaje) AS pct, COALESCE(bi.monto_unit, b.monto_unit) AS unit,
                b.moneda AS bono_currency, b.fecha_desde, b.fecha_hasta,
-               CASE WHEN b.incluye_iva THEN 1 + COALESCE(p.iva, 0) / 100 ELSE 1 END AS vat
+               CASE WHEN b.incluye_iva THEN 1 + COALESCE(p.iva, 0) / 100 ELSE 1 END AS vat,
+               (b.tope_unidades IS NOT NULL OR b.tope_monto IS NOT NULL) AS capped
         FROM sell_in_bonos_marca b
         JOIN productos_erp p
           ON (b.alcance = 'marca' AND p.marca = b.marca AND (b.categoria IS NULL OR p.categoria = b.categoria))
@@ -73,19 +76,35 @@ _CREDIT_NOTES_SQL = text(f"""
         -- A models bonus reaches its own items only: joined straight, never crossed with the whole catalogue.
         SELECT b.id, p.item_id, COALESCE(p.moneda_costo, 'ARS'), COALESCE(bi.porcentaje, b.porcentaje),
                COALESCE(bi.monto_unit, b.monto_unit), b.moneda, b.fecha_desde, b.fecha_hasta,
-               CASE WHEN b.incluye_iva THEN 1 + COALESCE(p.iva, 0) / 100 ELSE 1 END
+               CASE WHEN b.incluye_iva THEN 1 + COALESCE(p.iva, 0) / 100 ELSE 1 END,
+               (b.tope_unidades IS NOT NULL OR b.tope_monto IS NOT NULL)
         FROM sell_in_bonos_marca b
         JOIN sell_in_bono_items bi ON bi.bono_id = b.id
         JOIN productos_erp p ON p.item_id = bi.item_id
         WHERE b.id IN :ids AND b.alcance = 'modelos'
     ),
+    -- The % a capped bonus really got on each product's invoices (costo SI cut it where the cap ran out): a return
+    -- subtracts at that rate, never more than its units added; none when no invoice of the product got it.
+    effective AS (
+        SELECT (s.value->>'ref')::int AS bono_id, p.item_id,
+               sum(p.cantidad * p.costo_neto_usd * (s.value->>'porcentaje')::numeric)
+                 / NULLIF(sum(p.cantidad * p.costo_neto_usd), 0) AS pct
+        FROM costo_si_pasos p
+        CROSS JOIN LATERAL jsonb_array_elements(p.sell_ins) s
+        WHERE p.tipo = 'compra' AND s.value->>'origen' = 'bono' AND (s.value->>'ref')::int IN :ids
+        GROUP BY 1, 2
+    ),
     lines AS (
-        SELECT sc.bono_id, sc.currency, sc.pct, sc.unit, sc.bono_currency, sc.vat,
+        SELECT sc.bono_id, sc.currency,
+               CASE WHEN sc.capped THEN COALESCE(e.pct, 0) ELSE sc.pct END AS pct,
+               CASE WHEN sc.capped THEN NULL ELSE sc.unit END AS unit,
+               sc.bono_currency, CASE WHEN sc.capped THEN 1 ELSE sc.vat END AS vat,
                abs(it.it_qty) AS units,
                abs(it.it_qty) * it.it_price * CASE WHEN COALESCE(it.curr_id, 1) = 1 THEN 1
                    ELSE {sql_tc_factura("ct.ct_transaction", "ct.ct_date::date")} END AS ars,
                {sql_tc_factura("ct.ct_transaction", "ct.ct_date::date")} AS rate
         FROM scope sc
+        LEFT JOIN effective e ON e.bono_id = sc.bono_id AND e.item_id = sc.item_id
         JOIN tb_item_transactions it ON it.item_id = sc.item_id
         JOIN tb_commercial_transactions ct ON ct.ct_transaction = it.ct_transaction
         JOIN v_facturas_compra_vigentes v ON v.ct_transaction = ct.ct_transaction AND v.clasificacion = 'NC'
