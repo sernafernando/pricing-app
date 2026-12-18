@@ -764,8 +764,16 @@ def drain_activity() -> ActivityDrainResult:
 
             # The shipment events re-read the shipment itself too, once per pass. Best effort: any failure is logged
             # and the shipment is re-read by `ml_shipments.refresh_open`, so it never holds the cursor back.
+            # First, every notified shipment we hold is marked as notified now, in its own committed write: until a
+            # later read stores it, a label print asks ML live instead of trusting our row. A failure here is not
+            # swallowed: the page is not advanced, so no notification is lost.
+            notified = _held_shipments_to_refresh(events, set())
+            if notified:
+                with get_background_db() as db:
+                    shipment_refresh.mark_notified(db, notified)
+                    db.commit()
             try:
-                page_shipments = _held_shipments_to_refresh(events, refreshed_this_pass)
+                page_shipments = [sid for sid in notified if sid not in refreshed_this_pass]
                 if page_shipments and not _pass_deadline_reached(pass_started_at):
                     refreshed_this_pass.update(page_shipments)
                     restante = (pass_started_at + PASS_TIME_BUDGET - datetime.now(timezone.utc)).total_seconds()

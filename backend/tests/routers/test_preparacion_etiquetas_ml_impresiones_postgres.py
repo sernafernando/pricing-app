@@ -18,11 +18,12 @@ from app.core.config import settings
 from app.core.constants import BUSINESS_TIMEZONE
 from app.core.database import get_db
 from app.main import app
-from app.models.ml_orders_ops import MlShipmentOps
+from app.models.ml_orders_ops import MlOpsSyncCursor, MlShipmentOps
 from app.models.preparacion_impresion import PreparacionImpresion, PreparacionImpresionEnvio
 from app.models.preparacion_impresion_lote import PreparacionImpresionLote
 from app.models.usuario import Usuario
 from app.services.preparacion_etiquetas import impresiones
+from app.services.ml_webhook_client import MLRateLimited
 from app.services.preparacion_etiquetas.envios import PERDIDA
 from tests.routers._etiquetas_ml_pg import USUARIO_ID, cliente
 from tests.routers.test_preparacion_etiquetas_ml_router_postgres import (  # noqa: F401 - fixtures
@@ -258,6 +259,138 @@ def test_si_ml_tarda_mas_que_el_tope_no_imprime_nada_de_eso(hacer_cliente, escen
     body = resp.json()
     assert (body["impresos"], body["zpl"], ml.llamadas, _reclamos(pgdb)) == ([], "", [], [])
     assert body["errores"] == [{"shipment_id": s, "error": SIN_CONFIRMAR} for s in ("103", "104")]
+
+
+# ── 18/12, owner: "que reintente solo, no que reintente el usuario y que imprima el lote completo" ──
+
+SATURADO = {"ok": False, "error": "ML está saturado (demasiados pedidos)", "code": "ML_RATE_LIMITED"}
+
+
+class _MLSaturado(_ML):
+    """ML labels endpoint answering 429 for the first `veces` calls, then every label."""
+
+    def __init__(self, veces):
+        super().__init__()
+        self.veces = veces
+
+    async def __call__(self, ids):
+        self.llamadas.append(list(ids))
+        if len(self.llamadas) <= self.veces:
+            return SATURADO
+        return await _fetch_ok(list(ids))
+
+
+def test_ml_saturado_se_reintenta_solo_y_sale_el_lote_completo_de_una(hacer_cliente, escenario, pgdb):
+    resp, ml = _imprimir(hacer_cliente(), pedido(["103", "104", "108"], tipo="colecta"), _MLSaturado(veces=2))
+    body = resp.json()
+    assert resp.status_code == 200, resp.text
+    # The same whole batch asked again by itself, never split label by label, and delivered as one ZPL.
+    assert ml.llamadas == [["103", "104", "108"]] * 3
+    assert body["impresos"] == ["103", "104", "108"] and body["errores"] == [] and body["reintentar"] == []
+    assert all(f'"id":"{s}"' in body["zpl"] for s in ("103", "104", "108"))
+
+
+def test_si_ml_sigue_saturado_avisa_cuales_y_un_reintento_las_imprime(hacer_cliente, escenario, pgdb):
+    c = hacer_cliente()
+    resp, ml = _imprimir(c, pedido(["103", "104"], tipo="colecta"), _MLSaturado(veces=99))
+    body = resp.json()
+    assert len(ml.llamadas) == 4  # first try + 3 automatic retries, the batch whole
+    assert (body["impresos"], body["zpl"], body["reintentar"]) == ([], "", ["103", "104"])
+    assert body["errores"] == [{"shipment_id": s, "error": SATURADO["error"]} for s in ("103", "104")]
+    # Their claims were released: the one "reintentar las que fallaron" prints them.
+    resp, ml = _imprimir(c, pedido(["103", "104"], tipo="colecta"))
+    assert resp.json()["impresos"] == ["103", "104"] and ml.llamadas == [["103", "104"]]
+
+
+def test_un_lote_que_ml_rechaza_por_un_envio_se_sigue_separando_de_a_uno(hacer_cliente, escenario, pgdb):
+    """Not transient: ML refuses the whole call because of one shipment. That case still goes one by one."""
+
+    class _Rechaza104(_ML):
+        async def __call__(self, ids):
+            self.llamadas.append(list(ids))
+            if "104" in ids:
+                return {"ok": False, "error": "No se puede imprimir", "code": "NOT_PRINTABLE_STATUS"}
+            return await _fetch_ok(list(ids))
+
+    resp, ml = _imprimir(hacer_cliente(), pedido(["103", "104"], tipo="colecta"), _Rechaza104())
+    assert ml.llamadas == [["103", "104"], ["103"], ["104"]]
+    assert resp.json()["impresos"] == ["103"] and resp.json()["reintentar"] == []
+
+
+def test_la_consulta_a_ml_reintenta_sola_un_429_antes_de_decidir(hacer_cliente, escenario, pgdb):
+    llamadas = []
+
+    async def get_shipment(shipment_id, raise_on_429=False):
+        llamadas.append(int(shipment_id))
+        if llamadas.count(int(shipment_id)) <= 2:
+            raise MLRateLimited("429")
+        return {"id": int(shipment_id), "status": "ready_to_ship", "substatus": "ready_to_print"}
+
+    with patch(GET_SHIPMENT, get_shipment):
+        resp, ml = _imprimir(hacer_cliente(), pedido(["103", "104"], tipo="colecta"))
+    assert resp.json()["impresos"] == ["103", "104"] and resp.json()["errores"] == []
+    assert sorted(llamadas) == [103, 103, 103, 104, 104, 104]
+
+
+def test_lo_que_nuestra_copia_ya_tiene_impreso_no_se_consulta_a_ml(hacer_cliente, escenario, pgdb):
+    llamadas = []
+
+    async def get_shipment(shipment_id, **_):
+        llamadas.append(int(shipment_id))
+        return {"id": int(shipment_id), "status": "ready_to_ship", "substatus": "ready_to_print"}
+
+    with patch(GET_SHIPMENT, get_shipment):
+        resp, _ = _imprimir(hacer_cliente(), pedido(["101", "105"]))
+    assert llamadas == [101]  # 105 is stored printed: refused without asking ML
+    assert resp.json()["ya_impresos"] == ["105"] and resp.json()["impresos"] == ["101"]
+
+
+# ── 18/12, owner: "pero no estamos consultando el estado de cada envío que entra por webhook ya?" ──
+
+
+def _drain(pgdb, hace=timedelta(seconds=30), state="idle"):
+    pgdb.merge(MlOpsSyncCursor(name="ml_activity", last_success_at=datetime.now(timezone.utc) - hace, state=state))
+    pgdb.commit()
+
+
+def _get_contado():
+    llamadas = []
+
+    async def get_shipment(shipment_id, **_):
+        llamadas.append(int(shipment_id))
+        return {"id": int(shipment_id), "status": "ready_to_ship", "substatus": "ready_to_print"}
+
+    return llamadas, get_shipment
+
+
+def test_con_el_drain_al_dia_se_confia_en_la_fila_y_no_se_consulta_a_ml(hacer_cliente, escenario, pgdb):
+    _drain(pgdb)
+    llamadas, get_shipment = _get_contado()
+    with patch(GET_SHIPMENT, get_shipment):
+        resp, _ = _imprimir(hacer_cliente(), pedido(["103", "104"], tipo="colecta"))
+    assert llamadas == []
+    assert resp.json()["impresos"] == ["103", "104"]
+
+
+def test_un_envio_notificado_despues_de_su_lectura_se_consulta_a_ml(hacer_cliente, escenario, pgdb):
+    _drain(pgdb)
+    fila = pgdb.get(MlShipmentOps, 104)
+    fila.notified_at = fila.last_synced_at + timedelta(seconds=1)
+    pgdb.commit()
+    llamadas, get_shipment = _get_contado()
+    with patch(GET_SHIPMENT, get_shipment):
+        resp, _ = _imprimir(hacer_cliente(), pedido(["103", "104"], tipo="colecta"))
+    assert llamadas == [104]
+    assert resp.json()["impresos"] == ["103", "104"]
+
+
+@pytest.mark.parametrize("hace, state", [(timedelta(hours=1), "idle"), (timedelta(seconds=30), "error")])
+def test_con_el_drain_atrasado_o_en_error_se_consulta_todo_a_ml(hacer_cliente, escenario, pgdb, hace, state):
+    _drain(pgdb, hace, state)
+    llamadas, get_shipment = _get_contado()
+    with patch(GET_SHIPMENT, get_shipment):
+        _imprimir(hacer_cliente(), pedido(["103", "104"], tipo="colecta"))
+    assert sorted(llamadas) == [103, 104]
 
 
 def test_ml_ya_no_la_tiene_para_enviar_y_no_se_imprime(hacer_cliente, escenario, pgdb):

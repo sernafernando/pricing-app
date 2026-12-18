@@ -21,7 +21,7 @@ from app.models.etiqueta_envio import EtiquetaEnvio
 from app.models.etiqueta_envio_logistica_historial import EtiquetaEnvioLogisticaHistorial
 from app.models.logistica import Logistica
 from app.models.ml_publicaciones_preset import MlPublicacionesPreset
-from app.models.ml_orders_ops import MlOrderItemOps, MlOrdersOps, MlShipmentOps
+from app.models.ml_orders_ops import MlOpsSyncCursor, MlOrderItemOps, MlOrdersOps, MlShipmentOps
 from app.models.preparacion_etiquetas_config import PreparacionEtiquetasConfig, PreparacionEtiquetasConfigHistorial
 from app.models.preparacion_impresion_lote import PreparacionImpresionLote
 from app.models.operador import Operador
@@ -53,6 +53,8 @@ TABLES = [
     MlPublicacionesPreset.__table__,
     EtiquetaEnvioLogisticaHistorial.__table__,
     PreparacionImpresionLote.__table__,
+    # The activity drain's cursor: a print trusts our shipment rows only while it is up to date.
+    MlOpsSyncCursor.__table__,
 ]
 USUARIO_ID = 7
 

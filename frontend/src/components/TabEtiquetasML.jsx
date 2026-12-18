@@ -161,6 +161,9 @@ export default function TabEtiquetasML() {
   const [seleccion, setSeleccion] = useState(new Set());
   const [abiertos, setAbiertos] = useState(new Set());
   const [mensaje, setMensaje] = useState(null);
+  // The shipments of the last print that failed only because ML was saturated or down, after the server's own
+  // automatic retries, with what that print was asked with: ONE "Reintentar las que fallaron" prints exactly these.
+  const [reintento, setReintento] = useState(null);
   // A print waiting for the operator: Browser Print's permission popup, or a failed send (retry or download).
   // Prints whose labels are not out yet (Browser Print asked for permission or the send failed): each keeps its own
   // retry and download, so starting another print never drops one.
@@ -283,6 +286,7 @@ export default function TabEtiquetasML() {
   // `pedido`: what the print records besides its shipments (S3/S4): tipo, modo, reimpresion and the filters.
   const imprimirYAsignar = async (ids, nombre, sobrescribir, presetConMensajeria, fechaEnvio, pedido) => {
     setImprimiendo(true);
+    setReintento(null);
     try {
       // The chosen day is the date the labels are loaded with, as in the manual uploads (S2c).
       // A reprint sends no date: the server keeps the one of its first print.
@@ -303,6 +307,10 @@ export default function TabEtiquetasML() {
       data.errores
         .filter((e) => !yaImpresos.includes(e.shipment_id))
         .forEach((e) => lineas.push(`${e.shipment_id}: ${e.error}`));
+      const fallidas = data.reintentar ?? [];
+      if (fallidas.length) {
+        setReintento({ ids: fallidas, nombre, sobrescribir, presetConMensajeria, fechaEnvio, pedido });
+      }
       const trabajo = {
         clave: data.lote_id ?? `${nombre}-${Date.now()}`,
         loteId: data.lote_id ?? null,
@@ -709,6 +717,27 @@ export default function TabEtiquetasML() {
       {mensaje && (
         <div className={`${styles.mensaje} ${styles[mensaje.tipo]}`} role="status">
           {mensaje.texto}
+          {reintento && (
+            <div className={styles.acciones}>
+              <button
+                type="button"
+                className={styles.botonPrimario}
+                disabled={imprimiendo}
+                onClick={() =>
+                  imprimirYAsignar(
+                    reintento.ids,
+                    reintento.nombre,
+                    reintento.sobrescribir,
+                    reintento.presetConMensajeria,
+                    reintento.fechaEnvio,
+                    reintento.pedido,
+                  )
+                }
+              >
+                <Printer size={14} /> Reintentar las que fallaron ({reintento.ids.length})
+              </button>
+            </div>
+          )}
         </div>
       )}
 
