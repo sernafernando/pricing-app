@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any, Optional
 
-from fastapi import APIRouter, Depends
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from fastapi import APIRouter, Depends, Request
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy.orm import Session
 
 from app.api.deps import require_permiso
 from app.core.database import get_async_db
 from app.core.exceptions import ErrorCode, api_error
+from app.core.rate_limit import limiter
 from app.models.usuario import Usuario
 from app.services.ml_publicar_abm_refresh import (
     AbmNotFoundError,
@@ -18,26 +20,49 @@ from app.services.ml_publicar_abm_refresh import (
     refresh_abm_from_gbp,
 )
 
+logger = logging.getLogger(__name__)
+
 router = APIRouter(prefix="/integraciones/ml-publicar", tags=["ML-Publicar integrations"])
 
 # Gate for the Coolify service user (JWT via POST /api/auth/login). Seeded for ADMIN; assign via override.
 PERMISO_ABM_REFRESH = "integrations.ml_publicar_abm_refresh"
 
+# Protect GBP: ~10–12 SOAP calls per request; Publicar retries must not stampede.
+ABM_REFRESH_RATE_LIMIT = "30/minute"
+
 
 class AbmRefreshRequest(BaseModel):
-    item_code: Optional[str] = Field(None, description="ABM / item_code (preferred)")
-    item_id: Optional[int] = Field(None, description="GBP item_id when already known")
+    item_code: Optional[str] = Field(
+        None,
+        max_length=64,
+        description="ABM / item_code (preferred)",
+    )
+    item_id: Optional[int] = Field(
+        None,
+        gt=0,
+        description="GBP item_id when already known",
+    )
     include_stock: bool = False
     include_tax: bool = False
 
     model_config = ConfigDict(extra="forbid")
 
+    @field_validator("item_code")
+    @classmethod
+    def item_code_printable(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        stripped = value.strip()
+        if not stripped:
+            return None
+        if any(ord(ch) < 32 for ch in stripped):
+            raise ValueError("item_code contains control characters")
+        return stripped
+
     @model_validator(mode="after")
     def require_key(self) -> AbmRefreshRequest:
-        if self.item_id is None and not (self.item_code and self.item_code.strip()):
+        if self.item_id is None and not self.item_code:
             raise ValueError("item_code or item_id is required")
-        if self.item_code is not None:
-            self.item_code = self.item_code.strip() or None
         return self
 
 
@@ -59,6 +84,7 @@ class AbmRefreshMeta(BaseModel):
     source: str
     include_stock: bool
     include_tax: bool
+    soft_errors: list[str] = Field(default_factory=list)
 
     model_config = ConfigDict(extra="forbid")
 
@@ -72,7 +98,7 @@ class AbmRefreshResponse(BaseModel):
     dimensions: AbmDimensions
     images: dict[str, Optional[str]]
     prices_final_pesos: dict[str, Optional[float]]
-    cotizacion_dolar_by_list: dict[str, Optional[float]]
+    usd_rate_by_list: dict[str, Optional[float]]
     tax_percentage: Optional[float] = None
     stock: Optional[int] = None
     raw: dict[str, Any]
@@ -82,7 +108,9 @@ class AbmRefreshResponse(BaseModel):
 
 
 @router.post("/abm/refresh", response_model=AbmRefreshResponse)
+@limiter.limit(ABM_REFRESH_RATE_LIMIT)
 async def refresh_abm(
+    request: Request,
     body: AbmRefreshRequest,
     db: Session = Depends(get_async_db),
     current_user: Usuario = Depends(require_permiso(PERMISO_ABM_REFRESH)),
@@ -92,6 +120,7 @@ async def refresh_abm(
     Does not write PVP rows into `precios_ml` (UI override). Upserts `tb_item` only.
     """
     _ = current_user
+    _ = request
     try:
         result = await refresh_abm_from_gbp(
             db,
@@ -107,9 +136,13 @@ async def refresh_abm(
             raise api_error(409, ErrorCode.CONFLICT, "item_id and item_code mismatch") from exc
         raise api_error(422, ErrorCode.VALIDATION_ERROR, str(exc)) from exc
     except GbpUpstreamError as exc:
+        logger.warning("ABM refresh GBP upstream failure: %s", exc)
         if exc.timeout:
-            raise api_error(504, "GBP_UPSTREAM_TIMEOUT", str(exc)) from exc
-        raise api_error(502, "GBP_UPSTREAM_ERROR", str(exc)) from exc
+            raise api_error(504, "GBP_UPSTREAM_TIMEOUT", "GBP upstream timeout") from exc
+        raise api_error(502, "GBP_UPSTREAM_ERROR", "GBP upstream error") from exc
+
+    meta = dict(result.meta)
+    meta.setdefault("soft_errors", [])
 
     return AbmRefreshResponse(
         item_id=result.item_id,
@@ -120,9 +153,9 @@ async def refresh_abm(
         dimensions=AbmDimensions(**result.dimensions),
         images=result.images,
         prices_final_pesos=result.prices_final_pesos,
-        cotizacion_dolar_by_list=result.cotizacion_dolar_by_list,
+        usd_rate_by_list=result.usd_rate_by_list,
         tax_percentage=result.tax_percentage,
         stock=result.stock,
         raw=result.raw,
-        meta=AbmRefreshMeta(**result.meta),
+        meta=AbmRefreshMeta(**meta),
     )
