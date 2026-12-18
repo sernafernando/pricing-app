@@ -184,32 +184,32 @@ export default function PanelMailBuzones() {
           <p className={styles.secundario}>Las casillas de la empresa y quién ve cada una</p>
         </div>
         <div className={styles.botones}>
-        <button
-          type="button"
-          className={styles.boton}
-          onClick={() => {
-            setForm(null);
-            setAsignando(null);
-            setBulk(true);
-          }}
-        >
-          <ListPlus size={14} /> Cargar varios
-        </button>
-        <button
-          type="button"
-          className={styles.botonPrimario}
-          onClick={() => {
-            setBulk(false);
-            setAsignando(null);
-            setForm({ valores: { ...VACIO }, dominioId: '', usuarioAuto: true, usuarioCopiado: false, aMano: [] });
-            api
-              .get('/mail/dominios')
-              .then(({ data }) => setDominios(Array.isArray(data) ? data : []))
-              .catch(() => setDominios([])); // without domains the form is typed by hand, as before
-          }}
-        >
-          <Plus size={14} /> Nuevo buzón
-        </button>
+          <button
+            type="button"
+            className={styles.boton}
+            onClick={() => {
+              setForm(null);
+              setAsignando(null);
+              setBulk(true);
+            }}
+          >
+            <ListPlus size={14} /> Cargar varios
+          </button>
+          <button
+            type="button"
+            className={styles.botonPrimario}
+            onClick={() => {
+              setBulk(false);
+              setAsignando(null);
+              setForm({ valores: { ...VACIO }, dominioId: '', usuarioAuto: true, usuarioCopiado: false, aMano: [] });
+              api
+                .get('/mail/dominios')
+                .then(({ data }) => setDominios(Array.isArray(data) ? data : []))
+                .catch(() => setDominios([])); // without domains the form is typed by hand, as before
+            }}
+          >
+            <Plus size={14} /> Nuevo buzón
+          </button>
         </div>
       </div>
 
