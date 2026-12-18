@@ -64,6 +64,8 @@ SIN_COSTO = "sin_costo"
 SIN_IVA = "sin_iva"
 SIN_PORCENTAJE = "sin_porcentaje"
 SIN_COMISION = "sin_comision_clasica"
+# `precio_web_previsto` of an item without a `productos_pricing` row (never reached by the recompute, which joins it).
+SIN_PRODUCTO = "sin_producto"
 # The solver did not reach the target or gave a price <= 0 (e.g. a Clásica markup far below -100 %): never written.
 SIN_PRECIO_VALIDO = "sin_precio_valido"
 # The computation of that one product raised: rolled back alone, logged with its traceback.
@@ -76,6 +78,16 @@ class AjustesWeb:
 
     redondeo: int = REDONDEO_DEFAULT
     piso: Optional[float] = None
+
+
+@dataclass(frozen=True)
+class PrecioWeb:
+    """One computed Web Transferencia price (`_precio_web`): the price, its real markup (%) and the inputs it used."""
+
+    precio: float
+    markup_real: float
+    markup_clasica: Optional[float]
+    costo_ars: float
 
 
 @dataclass
@@ -115,6 +127,92 @@ def _num(valor) -> Optional[float]:
     return float(valor) if valor is not None else None
 
 
+def _precio_web(
+    db: Session,
+    pricing: ProductoPricing,
+    producto: ProductoERP,
+    porcentaje_web: float,
+    costo,
+    envio: Optional[float],
+    constantes: dict,
+    ajustes: AjustesWeb,
+    grupo_de,
+    del_lote: tuple = (),
+) -> "PrecioWeb | str":
+    """THE Web Transferencia price of one product for n = `porcentaje_web`, read-only: the live Clásica markup + n
+    (Setup Markups floor and rounding) over today's costo SI. A reason (SIN_COSTO, SIN_IVA, SIN_COMISION,
+    SIN_PRECIO_VALIDO) when it cannot be computed. `recalcular_precios_web` writes it; `precio_web_previsto` previews it."""
+    from app.services.recalcular_markups_service import markup_clasica_vivo
+
+    item_id = pricing.item_id
+    if costo is None or not costo.costo_ars or float(costo.costo_ars) <= 0:
+        return SIN_COSTO
+    if producto.iva is None:
+        return SIN_IVA
+    costo_ars = float(costo.costo_ars)
+
+    markup_clasica: Optional[float] = None
+    if pricing.precio_lista_ml is not None and float(pricing.precio_lista_ml) > 0:
+        envio = float(producto.envio or 0) if envio is None else envio
+        markup_clasica = markup_clasica_vivo(
+            db, pricing, producto, costo_ars, envio, grupo_de(producto.subcategoria_id), *del_lote
+        )
+        if markup_clasica is None:
+            return SIN_COMISION
+
+    objetivo = markup_objetivo(markup_clasica, porcentaje_web, ajustes.piso)
+    resultado = calcular_precio_web_transferencia(
+        costo_ars=costo_ars,
+        iva=producto.iva,
+        markup_objetivo=objetivo / 100,
+        comision_web=constantes["comision_tienda_nube"],
+        iibb=constantes["varios"],
+        redondeo=ajustes.redondeo,
+        piso=ajustes.piso / 100 if ajustes.piso is not None else None,
+    )
+    precio_nuevo = round(float(resultado["precio"]), 2)
+    if not resultado["convergio"] or precio_nuevo <= 0:
+        logger.warning(
+            "web transferencia: item %s target %.2f%% gives no valid price (%s, converged=%s)",
+            item_id,
+            objetivo,
+            precio_nuevo,
+            resultado["convergio"],
+        )
+        return SIN_PRECIO_VALIDO
+    return PrecioWeb(precio_nuevo, resultado["markup_real"], markup_clasica, costo_ars)
+
+
+def precio_web_previsto(db: Session, item_id: int, porcentaje_web: float) -> "PrecioWeb | str":
+    """The price `recalcular_precios_web` would write for `item_id` with n = `porcentaje_web` (what the Tienda screen's
+    Web Transf. save computes), without locking or writing anything. A reason string when it cannot be computed."""
+    from app.services.costo_si import lote
+
+    fila = (
+        db.query(ProductoPricing, ProductoERP)
+        .join(ProductoERP, ProductoERP.item_id == ProductoPricing.item_id)
+        .filter(ProductoPricing.item_id == item_id)
+        .first()
+    )
+    if fila is None:
+        return SIN_PRODUCTO
+    pricing, producto = fila
+    tipo_cambio = obtener_tipo_cambio_actual(db, "USD")
+    costos = lote.actuales(db, [item_id], tipo_cambio=tipo_cambio)
+    envios = resolver_costos_envio_batch(db, [item_id])
+    return _precio_web(
+        db,
+        pricing,
+        producto,
+        float(porcentaje_web),
+        costos.get(item_id),
+        envios.get(item_id),
+        obtener_constantes_pricing(db),
+        leer_ajustes(db),
+        lambda subcategoria_id: obtener_grupo_subcategoria(db, subcategoria_id),
+    )
+
+
 def bloquear_filas(db: Session, item_ids: Iterable[int]) -> Dict[int, ProductoPricing]:
     """Lock the `productos_pricing` rows of `item_ids` in item order (the order every recompute locks in) and re-read
     them. A caller that changes several rows before recomputing takes these locks FIRST, so it never holds a row a
@@ -151,7 +249,6 @@ def recalcular_precios_web(
     also shares them, and the Clásica commission, across its whole batch.
     """
     from app.services.costo_si import lote
-    from app.services.recalcular_markups_service import markup_clasica_vivo
 
     resumen = Resumen(lote_id=lote_id or str(uuid.uuid4()))
     db.flush()  # sessions here are autoflush=False: the caller's just-written Clásica price / n must be visible
@@ -198,51 +295,26 @@ def recalcular_precios_web(
         if pricing.porcentaje_markup_web is None:
             omitir(item_id, SIN_PORCENTAJE)
             return
-        costo = costos.get(item_id)
-        if costo is None or not costo.costo_ars or float(costo.costo_ars) <= 0:
-            omitir(item_id, SIN_COSTO)
-            return
-        if producto.iva is None:
-            omitir(item_id, SIN_IVA)
-            return
-        costo_ars = float(costo.costo_ars)
-
-        markup_clasica: Optional[float] = None
-        if pricing.precio_lista_ml is not None and float(pricing.precio_lista_ml) > 0:
-            envio = envios.get(item_id)
-            envio = float(producto.envio or 0) if envio is None else envio
-            markup_clasica = markup_clasica_vivo(
-                db, pricing, producto, costo_ars, envio, grupo_de(producto.subcategoria_id), *del_lote
-            )
-            if markup_clasica is None:
-                omitir(item_id, SIN_COMISION)
-                return
-
         porcentaje_web = float(pricing.porcentaje_markup_web)
-        objetivo = markup_objetivo(markup_clasica, porcentaje_web, ajustes.piso)
-        resultado = calcular_precio_web_transferencia(
-            costo_ars=costo_ars,
-            iva=producto.iva,
-            markup_objetivo=objetivo / 100,
-            comision_web=constantes["comision_tienda_nube"],
-            iibb=constantes["varios"],
-            redondeo=ajustes.redondeo,
-            piso=ajustes.piso / 100 if ajustes.piso is not None else None,
+        calculo = _precio_web(
+            db,
+            pricing,
+            producto,
+            porcentaje_web,
+            costos.get(item_id),
+            envios.get(item_id),
+            constantes,
+            ajustes,
+            grupo_de,
+            del_lote,
         )
-        precio_nuevo = round(float(resultado["precio"]), 2)
-        if not resultado["convergio"] or precio_nuevo <= 0:
-            logger.warning(
-                "web transferencia: item %s target %.2f%% gives no valid price (%s, converged=%s)",
-                item_id,
-                objetivo,
-                precio_nuevo,
-                resultado["convergio"],
-            )
-            omitir(item_id, SIN_PRECIO_VALIDO)
+        if isinstance(calculo, str):
+            omitir(item_id, calculo)
             return
+        precio_nuevo = calculo.precio
         precio_anterior = _num(pricing.precio_web_transferencia)
         markup_anterior = _num(pricing.markup_web_real)
-        pricing.markup_web_real = resultado["markup_real"]
+        pricing.markup_web_real = calculo.markup_real
         if precio_anterior is not None and round(precio_anterior, 2) == precio_nuevo:
             resumen.sin_cambio += 1
             return
@@ -256,12 +328,12 @@ def recalcular_precios_web(
                 precio_anterior=precio_anterior,
                 precio_nuevo=precio_nuevo,
                 markup_web_anterior=markup_anterior,
-                markup_web_nuevo=resultado["markup_real"],
-                markup_clasica=markup_clasica,
+                markup_web_nuevo=calculo.markup_real,
+                markup_clasica=calculo.markup_clasica,
                 porcentaje_markup_web=porcentaje_web,
                 piso=ajustes.piso,
                 redondeo=ajustes.redondeo,
-                costo_ars=round(costo_ars, 2),
+                costo_ars=round(calculo.costo_ars, 2),
                 tipo_cambio=tipo_cambio,
                 usuario_id=usuario_id,
             )

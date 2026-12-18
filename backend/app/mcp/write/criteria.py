@@ -4,7 +4,7 @@ There is ONE place the rules live: `ml_hay_mejores_criterios` (edited in the Pro
 through `ml_hay_mejores_criterios_service.get_criterios`. This module only maps a write target to that band:
 
 - promo apply/remove and mayorista target one MLA: its band when C1 is on, else no band.
-- list price, cuota and bulk-markup changes target a product: the narrowest band across the product's ACTIVE
+- list price, cuota, bulk-markup and Tienda (Sugerido, Web Transferencia) changes target a product: the narrowest band across the product's ACTIVE
   publications with C1 on (the change reaches all of them), else no band. An empty intersection blocks every price.
 - pause/activate carry no markup: no band.
 
@@ -34,7 +34,9 @@ Band = Union[tuple[float, float], None, Literal["unavailable"]]
 CRITERIA_VERSION: str | None = "ml_hay_mejores_criterios.c1"
 
 _MLA_ACTIONS = frozenset({"promo_aplicar", "promo_quitar", "precio_mayorista"})
-_PRODUCT_ACTIONS = frozenset({"precio_lista", "precio_cuota", "precio_markup_masivo"})
+_PRODUCT_ACTIONS = frozenset(
+    {"precio_lista", "precio_cuota", "precio_markup_masivo", "tienda_sugerido", "tienda_web_transferencia"}
+)
 
 
 def _c1_band(view: CriteriosView) -> tuple[float, float] | None:
