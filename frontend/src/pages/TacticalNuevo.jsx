@@ -319,7 +319,7 @@ export default function TacticalNuevo() {
     const antes = cuerpoDe(inicial.form, inicial.lineas, gruposTiendas, ALCANCE_POR_TIENDA && inicial.form.tipo === 'sell_out').body;
     const cambios = cambiosSeguros(antes, body);
     if (!cambios) {
-      setError('El tactical está cobrado: para cambiar sus montos o líneas, primero deshacé el cobro.');
+      setError('El tactical está cobrado: solo se guardan el nombre, la nota, la fecha hasta y los topes. Para cambiar el resto, primero deshacé el cobro.');
       return;
     }
     setEnviando(true);

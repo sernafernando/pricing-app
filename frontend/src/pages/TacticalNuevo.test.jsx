@@ -661,10 +661,58 @@ describe('Editar (SISO S8)', () => {
       await user.click(guardar());
 
       expect(await screen.findByRole('alert')).toHaveTextContent(
-        'El tactical está cobrado: para cambiar sus montos o líneas, primero deshacé el cobro.',
+        'El tactical está cobrado: solo se guardan el nombre, la nota, la fecha hasta y los topes. Para cambiar el resto, primero deshacé el cobro.',
       );
       expect(api.patch).not.toHaveBeenCalled();
       expect(api.put).not.toHaveBeenCalled();
+    });
+
+    it('a start date change is not sent either', async () => {
+      const user = userEvent.setup();
+      conDetalle(COBRADO);
+      renderAt('/sell-in/tactical/nuevo?tipo=sell_out&editar=1');
+      await screen.findByDisplayValue('Tacticals BPS Noviembre Q1FY27');
+
+      const desde = screen.getByLabelText('Desde');
+      await user.clear(desde);
+      await user.type(desde, '2026-11-05');
+      await user.click(guardar());
+
+      expect(await screen.findByRole('alert')).toHaveTextContent('Para cambiar el resto, primero deshacé el cobro.');
+      expect(api.patch).not.toHaveBeenCalled();
+    });
+
+    it('nothing changed: no request, back to the list', async () => {
+      const user = userEvent.setup();
+      conDetalle(COBRADO);
+      renderAt('/sell-in/tactical/nuevo?tipo=sell_out&editar=1');
+      await screen.findByDisplayValue('Tacticals BPS Noviembre Q1FY27');
+
+      await user.click(guardar());
+
+      expect(await screen.findByText('Listado de sell in?tab=tacticals')).toBeInTheDocument();
+      expect(api.patch).not.toHaveBeenCalled();
+      expect(api.put).not.toHaveBeenCalled();
+    });
+
+    it("keeps editing with the server's refusal on screen (a cap below what was used)", async () => {
+      const user = userEvent.setup();
+      conDetalle(COBRADO);
+      api.patch.mockRejectedValue({
+        response: { status: 400, data: { error: { message: 'Línea 2: el tope de unidades no puede ser menor a lo usado (132)' } } },
+      });
+      renderAt('/sell-in/tactical/nuevo?tipo=sell_out&editar=1');
+      await screen.findByDisplayValue('Tacticals BPS Noviembre Q1FY27');
+
+      const tope = screen.getByLabelText('Tope de unidades, línea 2');
+      await user.clear(tope);
+      await user.type(tope, '100');
+      await user.click(guardar());
+
+      expect(await screen.findByRole('alert')).toHaveTextContent('Línea 2: el tope de unidades no puede ser menor a lo usado (132)');
+      expect(api.patch).toHaveBeenCalledWith('/tacticals/1', { lineas: [{ linea: 2, tope_unidades: 100 }] });
+      expect(guardar()).toBeEnabled();
+      expect(screen.getByDisplayValue('100')).toBeInTheDocument();
     });
   });
 
