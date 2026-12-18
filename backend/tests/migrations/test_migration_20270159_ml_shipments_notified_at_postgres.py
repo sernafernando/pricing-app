@@ -30,7 +30,9 @@ def test_the_chain_keeps_a_single_head() -> None:
     config = Config(str(raiz / "alembic.ini"))
     config.set_main_option("script_location", str(raiz / "alembic"))
     scripts = ScriptDirectory.from_config(config)
-    assert scripts.get_heads() == [REVISION]
+    # Not `get_heads() == [this]`: a later revision must not break this test.
+    [head] = scripts.get_heads()
+    assert REVISION in {r.revision for r in scripts.walk_revisions(base="base", head=head)}
     assert scripts.get_revision(REVISION).down_revision == "20270158_clientes_vendedor_pricing"
 
 

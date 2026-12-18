@@ -103,3 +103,11 @@ Porque ninguno de sus productos tiene stock. Agregala en **Admin → Marcas sin 
 
 **¿Qué es la limpieza masiva?**
 Borra todos los rebates o web transferencias (con confirmación por palabra).
+
+## Grupos de comisión
+
+En **Subcategorías**, **Nuevo Grupo** pide el nombre y la **comisión %** (clásica, lista 4). Esa comisión se carga en todas las versiones de comisiones, también en las anteriores, así las ventas pasadas de las subcategorías que muevas al grupo nuevo siguen calculándose bien. Si el nombre ya existe, avisa y no crea nada.
+
+Para cambiar el nombre de un grupo, tocá el lápiz al lado del nombre, escribí el nuevo y confirmá. No puede quedar vacío ni repetir el de otro grupo.
+
+En **Gestión de Comisiones**, **Nueva Versión** y la edición de la versión actual muestran todos los grupos, también los nuevos. Un grupo que todavía no tiene comisión aparece vacío, y la versión no se guarda hasta que lo completes. Si un grupo no tiene comisión en las versiones anteriores, arriba aparece **Grupos sin comisión en versiones anteriores**: cargá su % y tocá **Completar versiones anteriores**. Las versiones que ya tenían su comisión no cambian.

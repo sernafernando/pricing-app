@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo } from 'react';
-import { Search, Plus, Check, X, Layers, Tag, EyeOff, Eye } from 'lucide-react';
+import { Search, Plus, Check, X, Layers, Tag, EyeOff, Eye, Pencil } from 'lucide-react';
 import api from '../services/api';
 import styles from './PanelSubcategorias.module.css';
 
@@ -25,6 +25,10 @@ export default function PanelSubcategorias() {
   const [mostrarNuevoGrupo, setMostrarNuevoGrupo] = useState(false);
   const [nuevoGrupoNombre, setNuevoGrupoNombre] = useState('');
   const [nuevoGrupoDesc, setNuevoGrupoDesc] = useState('');
+  // The classic % (lista 4) of the new group: written into every commission version.
+  const [nuevoGrupoComision, setNuevoGrupoComision] = useState('');
+  // The group whose name is being edited inline: { id, nombre }.
+  const [grupoEditando, setGrupoEditando] = useState(null);
   const [guardandoGrupo, setGuardandoGrupo] = useState(false);
 
   useEffect(() => {
@@ -231,20 +235,52 @@ export default function PanelSubcategorias() {
     }
   };
 
+  // Rename a group (owner 18/12: "un editor de nombre de grupo que hoy no tiene")
+  const renombrarGrupo = async () => {
+    const nombre = grupoEditando?.nombre.trim();
+    if (!nombre) {
+      setMensaje({ tipo: 'error', texto: 'El nombre del grupo no puede estar vacío' });
+      return;
+    }
+    setGuardandoGrupo(true);
+    try {
+      await api.patch(`/admin/grupos-comision/${grupoEditando.id}`, { nombre });
+      setMensaje({ tipo: 'exito', texto: `Grupo renombrado a "${nombre}"` });
+      setGrupoEditando(null);
+      const gruposRes = await api.get('/admin/grupos-comision');
+      setGrupos(gruposRes.data);
+    } catch (error) {
+      console.error('Error renombrando grupo:', error);
+      setMensaje({
+        tipo: 'error',
+        texto: error.response?.data?.detail || 'Error al renombrar el grupo',
+      });
+    } finally {
+      setGuardandoGrupo(false);
+    }
+  };
+
   // Crear grupo
   const crearGrupo = async () => {
     if (!nuevoGrupoNombre.trim()) return;
+    const comision = parseFloat(nuevoGrupoComision);
+    if (Number.isNaN(comision) || comision < 0 || comision > 100) {
+      setMensaje({ tipo: 'error', texto: 'Ingresá la comisión del grupo (entre 0 y 100 %)' });
+      return;
+    }
 
     setGuardandoGrupo(true);
     try {
       await api.post('/admin/grupos-comision', {
         nombre: nuevoGrupoNombre.trim(),
         descripcion: nuevoGrupoDesc.trim() || null,
+        commission_rate: comision,
       });
 
       setMensaje({ tipo: 'exito', texto: `Grupo "${nuevoGrupoNombre}" creado` });
       setNuevoGrupoNombre('');
       setNuevoGrupoDesc('');
+      setNuevoGrupoComision('');
       setMostrarNuevoGrupo(false);
 
       const gruposRes = await api.get('/admin/grupos-comision');
@@ -312,7 +348,48 @@ export default function PanelSubcategorias() {
               className={`${styles.grupoCard} ${!g.activo ? styles.grupoCardInactivo : ''}`}
             >
               <div className={styles.grupoCardHeader}>
-                <span className={styles.grupoCardNombre}>G{g.id} - {g.nombre}</span>
+                {grupoEditando?.id === g.id ? (
+                  <span className={styles.grupoCardNombre}>
+                    <input
+                      type="text"
+                      aria-label={`Nombre del grupo ${g.id}`}
+                      value={grupoEditando.nombre}
+                      onChange={(e) => setGrupoEditando({ id: g.id, nombre: e.target.value })}
+                      className={styles.nuevoGrupoInput}
+                      autoFocus
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') renombrarGrupo();
+                        if (e.key === 'Escape') setGrupoEditando(null);
+                      }}
+                    />
+                    <button
+                      className="btn-tesla outline-subtle-success xs"
+                      aria-label="Guardar nombre"
+                      onClick={renombrarGrupo}
+                      disabled={guardandoGrupo || !grupoEditando.nombre.trim()}
+                    >
+                      <Check size={14} />
+                    </button>
+                    <button
+                      className="btn-tesla outline-subtle-danger xs"
+                      aria-label="Cancelar"
+                      onClick={() => setGrupoEditando(null)}
+                    >
+                      <X size={14} />
+                    </button>
+                  </span>
+                ) : (
+                  <span className={styles.grupoCardNombre}>
+                    G{g.id} - {g.nombre}{' '}
+                    <button
+                      className="btn-tesla outline-subtle-primary xs"
+                      aria-label={`Renombrar ${g.nombre}`}
+                      onClick={() => setGrupoEditando({ id: g.id, nombre: g.nombre })}
+                    >
+                      <Pencil size={12} />
+                    </button>
+                  </span>
+                )}
                 <span className={styles.grupoCardCount}>
                   {g.cantidad_subcategorias} subcats
                 </span>
@@ -351,10 +428,25 @@ export default function PanelSubcategorias() {
                   if (e.key === 'Escape') setMostrarNuevoGrupo(false);
                 }}
               />
+              <input
+                type="number"
+                step="0.01"
+                min="0"
+                max="100"
+                placeholder="Comisión %"
+                aria-label="Comisión del grupo (%)"
+                value={nuevoGrupoComision}
+                onChange={(e) => setNuevoGrupoComision(e.target.value)}
+                className={styles.nuevoGrupoInput}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') crearGrupo();
+                  if (e.key === 'Escape') setMostrarNuevoGrupo(false);
+                }}
+              />
               <button
                 className="btn-tesla outline-subtle-success xs"
                 onClick={crearGrupo}
-                disabled={guardandoGrupo || !nuevoGrupoNombre.trim()}
+                disabled={guardandoGrupo || !nuevoGrupoNombre.trim() || nuevoGrupoComision === ''}
               >
                 <Check size={14} />
               </button>
@@ -364,6 +456,7 @@ export default function PanelSubcategorias() {
                   setMostrarNuevoGrupo(false);
                   setNuevoGrupoNombre('');
                   setNuevoGrupoDesc('');
+                  setNuevoGrupoComision('');
                 }}
               >
                 <X size={14} />
