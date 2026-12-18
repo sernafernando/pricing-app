@@ -85,7 +85,7 @@ Nota técnica: `X-Internal-Token` localhost sigue sin servir para Coolify→Pric
 
 **Spike `pItem=<id>`:** el servicio envía `pItem=item_id` y **solo acepta filas cuyo `item_id` coincide** (si GBP ignora el filtro, la lista queda en `lists_missing`, nunca se toma `data[0]` ajeno). Live spike en VPS sigue recomendado antes de tráfico real (`GBP_PARSER_URL` default `:8002`). Fallback no cableado: `scriptPriceListItems` (sin `Final_Pesos`).
 
-Timeout sugerido endpoint: 60–90s total; prices en paralelo con semáforo (4) para no saturar GBP.
+Timeout sugerido endpoint: **90s total** para todo el bloque GBP (`scriptItem` + listas + flags); precios en paralelo con semáforo (4) para no saturar GBP.
 
 ### Campos ABM: qué sale de dónde
 
