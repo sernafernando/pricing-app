@@ -18,6 +18,8 @@ export default function PanelComisiones() {
   const [grupos, setGrupos] = useState([]);
   // The % typed for a group that some past version still lacks (grupo_id -> value).
   const [porcentajesFaltantes, setPorcentajesFaltantes] = useState({});
+  // Inline notice of the group actions (no browser dialogs): { tipo: 'ok' | 'error', texto }.
+  const [aviso, setAviso] = useState(null);
 
   // Estado para nueva versión
   const [nuevaVersion, setNuevaVersion] = useState({
@@ -79,18 +81,18 @@ export default function PanelComisiones() {
   const completarHistorial = async (grupo) => {
     const valor = parseFloat(porcentajesFaltantes[grupo.id]);
     if (Number.isNaN(valor)) {
-      alert(`Ingresá la comisión de ${grupo.nombre}`);
+      setAviso({ tipo: 'error', texto: `Ingresá la comisión de ${grupo.nombre}` });
       return;
     }
     setCargando(true);
     try {
       const { data } = await api.post(`/admin/grupos-comision/${grupo.id}/commission-rate`, { commission_rate: valor });
-      alert(`✅ ${grupo.nombre}: ${valor}% cargado en ${data.versions_filled.length} versiones`);
+      setAviso({ tipo: 'ok', texto: `${grupo.nombre}: ${valor}% cargado en ${data.versions_filled.length} versiones` });
       setPorcentajesFaltantes(prev => ({ ...prev, [grupo.id]: '' }));
       cargarDatos();
     } catch (error) {
       console.error('Error al completar comisiones del grupo:', error);
-      alert('❌ Error: ' + (error.response?.data?.detail || error.message));
+      setAviso({ tipo: 'error', texto: error.response?.data?.detail || error.message });
     } finally {
       setCargando(false);
     }
@@ -209,9 +211,10 @@ export default function PanelComisiones() {
 
     const sinComision = nuevaVersion.comisiones_base.filter(cb => cb.comision_base === null);
     if (sinComision.length) {
-      alert(`Falta la comisión de: ${sinComision.map(cb => nombreGrupo(cb.grupo_id)).join(', ')}`);
+      setAviso({ tipo: 'error', texto: `Falta la comisión de: ${sinComision.map(cb => nombreGrupo(cb.grupo_id)).join(', ')}` });
       return;
     }
+    setAviso(null);
 
     const esEdicion = versionSeleccionada && versionSeleccionada.activo;
 
@@ -265,6 +268,10 @@ export default function PanelComisiones() {
           ➕ Nueva Versión
         </button>
       </div>
+
+      {aviso && !mostrarFormNuevaVersion && (
+        <div className={`aviso-grupos ${aviso.tipo}`} role="status">{aviso.texto}</div>
+      )}
 
       {gruposSinHistorial.length > 0 && (
         <div className="version-actual">
@@ -434,6 +441,10 @@ export default function PanelComisiones() {
                 </table>
               </div>
             </div>
+
+            {aviso && (
+              <div className={`aviso-grupos ${aviso.tipo}`} role="status">{aviso.texto}</div>
+            )}
 
             <div className="modal-footer">
               <button onClick={() => setMostrarFormNuevaVersion(false)} className="btn-secondary">

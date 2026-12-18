@@ -45,7 +45,7 @@ describe('a group without any % yet', () => {
     expect(input).toHaveValue(null);
 
     fireEvent.click(screen.getByRole('button', { name: /Guardar Nueva Versión/ }));
-    expect(window.alert).toHaveBeenCalledWith('Falta la comisión de: Computación');
+    expect(await screen.findByRole('status')).toHaveTextContent('Falta la comisión de: Computación');
     expect(api.post).not.toHaveBeenCalled();
 
     fireEvent.change(input, { target: { value: '13' } });

@@ -402,3 +402,17 @@
   color: var(--text-secondary);
   font-style: italic;
 }
+
+/* Inline notice of the commission group actions */
+.aviso-grupos {
+  margin: 12px 0;
+  padding: 8px 12px;
+  border-radius: 6px;
+  font-size: 14px;
+  color: var(--text-primary);
+  background: var(--bg-secondary);
+}
+
+.aviso-grupos.error {
+  color: var(--color-red);
+}
