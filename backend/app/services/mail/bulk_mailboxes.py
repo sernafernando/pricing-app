@@ -16,17 +16,21 @@ from __future__ import annotations
 
 import csv
 import io
+import logging
 import unicodedata
 from dataclasses import dataclass
 from typing import Literal, Optional
 
 from email_validator import EmailNotValidError, validate_email
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.core.secretos import cifrador_mail
 from app.models.mail_buzon import MailBuzon
 from app.models.mail_dominio import MailDominio
 from app.services.mail import buzones
+
+logger = logging.getLogger(__name__)
 
 MAX_ROWS = 500
 MAX_NAME = 100
@@ -38,6 +42,7 @@ Reason = Literal[
     "missing_password",
     "unknown_domain",
     "name_too_long",
+    "save_failed",
 ]
 Status = Literal["ready", "created", "skipped"]
 
@@ -161,7 +166,7 @@ def check(db: Session, text: str) -> list[Row]:
 def create(db: Session, text: str, who: int) -> list[Row]:
     """S4: the rows `check` lets through are created, each on its own (a failing row never undoes another), unassigned
     (S5). Raises `SecretosNoConfigurados` before anything is stored when the encryption keys are missing."""
-    cifrador_mail()
+    cifrador_mail()  # fails fast with no key configured: nothing is checked or stored
     domains = _domains(db)
     rows = parse(text)
     _flag(db, rows, domains)
@@ -183,6 +188,11 @@ def create(db: Session, text: str, who: int) -> list[Row]:
             buzones.crear(db, datos, who)
         except buzones.DireccionDuplicada:  # saved by someone else since the check
             row.status, row.reason = "skipped", "address_exists"
+            continue
+        except SQLAlchemyError as e:  # this row only: the ones before it are committed, the ones after still run
+            db.rollback()
+            logger.warning("bulk mailbox load: row %s not saved (%s)", row.line, type(e).__name__)
+            row.status, row.reason = "skipped", "save_failed"
             continue
         row.status = "created"
     return rows

@@ -187,3 +187,44 @@ class TestPreview:
     def test_more_than_500_rows_is_422(self, client, admin_auth_headers, owner):
         text = _sheet(*[f"u{i}\tu{i}@example.com\t\tc{i}" for i in range(501)])
         assert client.post(PREVIEW, json={"text": text}, headers=admin_auth_headers).status_code == 422
+
+
+class TestEachRowOnItsOwn:
+    def test_s4_a_row_the_database_refuses_is_reported_and_the_others_are_still_created(
+        self, client, db, admin_auth_headers, owner, domain, monkeypatch
+    ):
+        """Review R3: a row that fails to save for any other reason is reported, never a 500 that hides which rows
+        were already created."""
+        from sqlalchemy.exc import OperationalError
+
+        from app.services.mail import buzones
+
+        real = buzones.crear
+
+        def flaky(db, datos, quien):
+            if datos["direccion"] == "falla@example.com":
+                raise OperationalError("INSERT", {}, Exception("boom"))
+            return real(db, datos, quien)
+
+        monkeypatch.setattr(buzones, "crear", flaky)
+        text = _sheet(
+            "uno\tuno@example.com\t\tclave-uno",
+            "falla\tfalla@example.com\t\tclave-falla",
+            "dos\tdos@example.com\t\tclave-dos",
+        )
+
+        r = client.post(CREATE, json={"text": text}, headers=admin_auth_headers)
+
+        assert r.status_code == 200, r.text
+        assert [(x["address"], x["status"], x["reason"]) for x in r.json()["rows"]] == [
+            ("uno@example.com", "created", None),
+            ("falla@example.com", "skipped", "save_failed"),
+            ("dos@example.com", "created", None),
+        ]
+        assert "clave-falla" not in r.text and "boom" not in r.text
+        assert sorted(b.direccion for b in db.query(MailBuzon).all()) == ["dos@example.com", "uno@example.com"]
+
+    def test_s3_a_cuenta_longer_than_100_characters_is_skipped(self, client, db, admin_auth_headers, owner, domain):
+        text = _sheet(f"{'x' * 101}\tlargo@example.com\t\tclave")
+        r = client.post(PREVIEW, json={"text": text}, headers=admin_auth_headers)
+        assert [(x["status"], x["reason"]) for x in r.json()["rows"]] == [("skipped", "name_too_long")]

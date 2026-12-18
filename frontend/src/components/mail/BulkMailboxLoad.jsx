@@ -12,6 +12,7 @@ export const REASONS = {
   missing_password: 'Falta la contraseña',
   unknown_domain: 'Dominio no configurado en Mail Dominios',
   name_too_long: 'Cuenta demasiado larga',
+  save_failed: 'No se pudo guardar: probá de nuevo',
 };
 
 const STATUS = { ready: 'Se crea', created: 'Creado', skipped: 'No creado' };
@@ -116,7 +117,10 @@ export default function BulkMailboxLoad({ onClose, onCreated }) {
           className={styles.archivo}
           aria-label="Subir CSV"
           tabIndex={-1}
-          onChange={(e) => upload(e.target.files?.[0])}
+          onChange={(e) => {
+            upload(e.target.files?.[0]);
+            e.target.value = ''; // the same file picked again (after fixing it) is read again
+          }}
         />
         <button type="button" className={styles.boton} onClick={review} disabled={busy || !text.trim()}>
           Revisar
