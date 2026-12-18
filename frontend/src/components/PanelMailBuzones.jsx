@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
-import { Pencil, Plug, Plus, Save, Users, X } from 'lucide-react';
+import { ListPlus, Pencil, Plug, Plus, Save, Users, X } from 'lucide-react';
 import api from '../services/api';
 import styles from './PanelMailBuzones.module.css';
 import { errorApi } from './mail/errorApi';
+import BulkMailboxLoad from './mail/BulkMailboxLoad';
 import { CAMPOS_SERVIDOR, buscarDominio, llenarDesdeDominio } from './mail/dominios';
 
 const VACIO = {
@@ -42,12 +43,16 @@ export default function PanelMailBuzones() {
   const [asignando, setAsignando] = useState(null); // { id, usuario_ids, rol_ids }
   const [mensaje, setMensaje] = useState(null);
   const [ocupado, setOcupado] = useState(false);
+  const [bulk, setBulk] = useState(false); // "Cargar varios" (mail bulk mailbox load)
 
-  useEffect(() => {
+  const recargar = () =>
     api
       .get('/mail/buzones')
       .then(({ data }) => setBuzones(data || []))
       .catch((err) => setMensaje({ tipo: 'error', texto: errorDe(err, 'No se pudieron cargar los buzones') }));
+
+  useEffect(() => {
+    recargar();
     // The pickers need the user and role lists, which have their own permissions: without them the mailboxes still
     // show (assignments as #id) and there is nobody to pick.
     Promise.allSettled([api.get('/usuarios'), api.get('/roles')]).then(([u, r]) => {
@@ -178,10 +183,23 @@ export default function PanelMailBuzones() {
           <h2 className={styles.titulo}>Buzones de mail</h2>
           <p className={styles.secundario}>Las casillas de la empresa y quién ve cada una</p>
         </div>
+        <div className={styles.botones}>
+        <button
+          type="button"
+          className={styles.boton}
+          onClick={() => {
+            setForm(null);
+            setAsignando(null);
+            setBulk(true);
+          }}
+        >
+          <ListPlus size={14} /> Cargar varios
+        </button>
         <button
           type="button"
           className={styles.botonPrimario}
           onClick={() => {
+            setBulk(false);
             setAsignando(null);
             setForm({ valores: { ...VACIO }, dominioId: '', usuarioAuto: true, usuarioCopiado: false, aMano: [] });
             api
@@ -192,7 +210,10 @@ export default function PanelMailBuzones() {
         >
           <Plus size={14} /> Nuevo buzón
         </button>
+        </div>
       </div>
+
+      {bulk && <BulkMailboxLoad onClose={() => setBulk(false)} onCreated={recargar} />}
 
       {mensaje && (
         <div className={`${styles.mensaje} ${styles[mensaje.tipo]}`} role={mensaje.tipo === 'error' ? 'alert' : 'status'}>
