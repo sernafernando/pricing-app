@@ -67,9 +67,17 @@ _CREDIT_NOTES_SQL = text(f"""
         JOIN productos_erp p
           ON (b.alcance = 'marca' AND p.marca = b.marca AND (b.categoria IS NULL OR p.categoria = b.categoria))
           OR (b.alcance = 'categoria' AND p.categoria = b.categoria)
-          OR b.alcance = 'modelos'
         LEFT JOIN sell_in_bono_items bi ON bi.bono_id = b.id AND bi.item_id = p.item_id
-        WHERE b.id IN :ids AND (b.alcance <> 'modelos' OR bi.id IS NOT NULL)
+        WHERE b.id IN :ids AND b.alcance IN ('marca', 'categoria')
+        UNION ALL
+        -- A models bonus reaches its own items only: joined straight, never crossed with the whole catalogue.
+        SELECT b.id, p.item_id, COALESCE(p.moneda_costo, 'ARS'), COALESCE(bi.porcentaje, b.porcentaje),
+               COALESCE(bi.monto_unit, b.monto_unit), b.moneda, b.fecha_desde, b.fecha_hasta,
+               CASE WHEN b.incluye_iva THEN 1 + COALESCE(p.iva, 0) / 100 ELSE 1 END
+        FROM sell_in_bonos_marca b
+        JOIN sell_in_bono_items bi ON bi.bono_id = b.id
+        JOIN productos_erp p ON p.item_id = bi.item_id
+        WHERE b.id IN :ids AND b.alcance = 'modelos'
     ),
     lines AS (
         SELECT sc.bono_id, sc.currency, sc.pct, sc.unit, sc.bono_currency, sc.vat,

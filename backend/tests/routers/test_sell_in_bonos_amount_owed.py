@@ -211,3 +211,24 @@ def test_a_bonus_with_nothing_yet_reports_empty_parts(client, db, productos, sel
 
     assert owed["invoices"]["by_currency"] == [] and owed["stock_on_hand"]["by_currency"] == []
     assert owed["net"]["ars"] == {"units": 0, "purchased": "0.00", "owed": "0.00"}
+
+
+def test_s1_a_models_bonus_subtracts_only_its_own_models_credit_notes(
+    client, db, productos, sell_in, admin_user
+) -> None:
+    """A bonus loaded by models reaches its items only, at the model's own %: a credit note of another product of the
+    same brand does not subtract."""
+    from app.models.sell_in import SellInBonoItem
+
+    bono = _bono(db, admin_user)
+    bono.alcance, bono.marca = "modelos", None
+    db.add(SellInBonoItem(bono_id=bono.id, item_id=ROUTER, porcentaje=Decimal("5")))
+    db.flush()
+    _nota_de_credito(db, 900020, ROUTER, "2026-10-20", 2, "100", curr_id=2, tc="1500")
+    _nota_de_credito(db, 900021, CABLE, "2026-10-20", 3, "1000", curr_id=1, tc="1500")
+
+    owed = _fila(client, sell_in, bono.id)
+
+    assert owed["credit_notes"]["by_currency"] == [
+        {"currency": "USD", "units": 2, "purchased": "200.00", "owed": "10.00"}
+    ]

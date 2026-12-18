@@ -1,4 +1,3 @@
-import { Fragment } from 'react';
 import { formatEntero, formatMonto } from './sellInFormat';
 import styles from './SellInBonoAmountOwed.module.css';
 
@@ -15,7 +14,7 @@ function money(value, currency, negative) {
 function partRows(part, negative) {
   const rows = (part?.by_currency ?? []).map((row) => ({ key: row.currency, label: row.currency, currency: row.currency, row }));
   if (part?.ars && (rows.length > 0 || part.ars.units > 0)) {
-    rows.push({ key: 'ARS', label: 'En pesos', currency: 'ARS', row: part.ars });
+    rows.push({ key: 'total-ars', label: 'En pesos', currency: 'ARS', row: part.ars });
   }
   return rows.map((r) => ({ ...r, negative }));
 }
@@ -41,8 +40,7 @@ function PartBody({ title, part, negative = false, emphasis = false, informative
   return (
     <tbody className={className}>
       {rows.map((r, index) => (
-        <Fragment key={r.key}>
-          <tr>
+        <tr key={r.key}>
             {index === 0 && (
               <th scope="rowgroup" rowSpan={rows.length} className={styles.concept}>
                 {title}
@@ -52,8 +50,7 @@ function PartBody({ title, part, negative = false, emphasis = false, informative
             <td className={styles.num}>{formatEntero(r.row.units)}</td>
             <td className={styles.num}>{money(r.row.purchased, r.currency, r.negative)}</td>
             <td className={styles.num}>{money(r.row.owed, r.currency, r.negative)}</td>
-          </tr>
-        </Fragment>
+        </tr>
       ))}
     </tbody>
   );
@@ -71,7 +68,9 @@ export default function SellInBonoAmountOwed({ amountOwed }) {
       <table className={styles.table} aria-label="Monto a cobrar del bono">
         <thead>
           <tr>
-            <th />
+            <th>
+              <span className={styles.srOnly}>Concepto</span>
+            </th>
             <th>Moneda</th>
             <th>Unidades</th>
             <th>Total comprado</th>

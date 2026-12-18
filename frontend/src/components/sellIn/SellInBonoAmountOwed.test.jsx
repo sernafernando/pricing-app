@@ -2,7 +2,7 @@
  * Sell in "monto a cobrar" (owner 18/12, S1-S3): purchased total and amount owed of a cost bonus, credit notes
  * subtracting, the stock on hand apart and informative, USD and ARS side by side and never summed.
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { render, screen, within } from '@testing-library/react';
 import SellInBonoAmountOwed from './SellInBonoAmountOwed';
 
@@ -73,11 +73,32 @@ describe('SellInBonoAmountOwed', () => {
     expect(screen.queryByText(/USD 30\.192,28 \+/)).not.toBeInTheDocument();
   });
 
-  it('centers the column headers with the repo table conventions', () => {
+  it('labels every column header, the concept one for screen readers', () => {
     render(<SellInBonoAmountOwed amountOwed={AMOUNT_OWED} />);
-    for (const name of ['Unidades', 'Total comprado', 'Monto a cobrar']) {
+    for (const name of ['Concepto', 'Moneda', 'Unidades', 'Total comprado', 'Monto a cobrar']) {
       expect(screen.getByRole('columnheader', { name })).toBeInTheDocument();
     }
+  });
+
+  it('keeps an ARS product row apart from the ARS total, each its own row (no duplicate keys)', () => {
+    const mixed = {
+      ...AMOUNT_OWED,
+      invoices: {
+        by_currency: [
+          { currency: 'ARS', units: 10, purchased: '10000.00', owed: '360.00' },
+          { currency: 'USD', units: 150, purchased: '25000.00', owed: '900.00' },
+        ],
+        ars: { units: 160, purchased: '38010000.00', owed: '1368360.00' },
+      },
+    };
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    render(<SellInBonoAmountOwed amountOwed={mixed} />);
+    const invoices = within(row('Facturas del período').closest('tbody'));
+    expect(invoices.getByText('$ 10.000,00')).toBeInTheDocument();
+    expect(invoices.getByText('$ 38.010.000,00')).toBeInTheDocument();
+    expect(invoices.getAllByRole('row')).toHaveLength(3);
+    expect(error.mock.calls.flat().join(' ')).not.toMatch(/same key/);
+    error.mockRestore();
   });
 
   it('shows a dash for a part with nothing', () => {
