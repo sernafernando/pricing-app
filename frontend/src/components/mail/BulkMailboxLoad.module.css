@@ -1,0 +1,148 @@
+/* Admin → Mail → "Cargar varios" (mail bulk mailbox load): paste or upload, review, create. Same card, table and
+   controls as the mailbox form above it. */
+
+.carga {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-md);
+  padding: var(--spacing-lg);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-xl);
+  background: var(--bg-primary);
+}
+
+.cabecera {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--spacing-sm);
+}
+
+.titulo {
+  margin: 0;
+  font-size: var(--font-sm);
+  font-weight: var(--font-semibold);
+  color: var(--text-primary);
+}
+
+.secundario {
+  margin: var(--spacing-xs) 0 0;
+  color: var(--text-tertiary);
+  font-size: var(--font-xs);
+}
+
+.campo {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xs);
+  color: var(--text-secondary);
+  font-size: var(--font-xs);
+  font-weight: var(--font-medium);
+}
+
+.textarea {
+  composes: textarea from '../../styles/forms-tesla.css';
+  font-family: var(--font-mono);
+  white-space: pre;
+}
+
+.acciones {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-sm);
+}
+
+.boton {
+  composes: boton from './Mail.module.css';
+}
+
+.botonPrimario {
+  composes: botonPrimario from './Mail.module.css';
+}
+
+.botonIcono {
+  composes: botonIconoFantasma from './Mail.module.css';
+}
+
+/* The file input is opened by the "Subir CSV" button: labelled for screen readers, out of sight. */
+.archivo {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+}
+
+.mensaje {
+  padding: var(--spacing-sm) var(--spacing-md);
+  border-radius: var(--radius-lg);
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+}
+
+.error {
+  box-shadow: inset 3px 0 0 var(--error);
+}
+
+.ok {
+  box-shadow: inset 3px 0 0 var(--success);
+}
+
+.tabla {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.tabla th {
+  height: 32px;
+  padding: 0 var(--spacing-md);
+  border-bottom: 1px solid var(--border-color);
+  color: var(--text-tertiary);
+  font-size: var(--font-xs);
+  font-weight: var(--font-medium);
+  text-align: center;
+}
+
+.tabla td {
+  padding: var(--spacing-sm) var(--spacing-md);
+  border-bottom: 1px solid var(--border-color);
+  color: var(--text-primary);
+  font-size: var(--font-sm);
+  text-align: left;
+  vertical-align: middle;
+}
+
+.numero {
+  width: 1%;
+  color: var(--text-tertiary);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.direccion {
+  font-weight: var(--font-medium);
+}
+
+.saltada td {
+  color: var(--text-secondary);
+}
+
+.estado {
+  display: inline-block;
+  margin-right: var(--spacing-sm);
+  font-weight: var(--font-medium);
+}
+
+.ready,
+.created {
+  color: var(--success);
+}
+
+.skipped {
+  color: var(--error);
+}
+
+.motivo {
+  color: var(--text-secondary);
+}
