@@ -60,23 +60,29 @@ const AYUDA = {
   factura: 'Se aplica a todos los productos de esa operación cuando su fecha de factura del proveedor cae en el rango.',
 };
 
-// A cost bonus applies to the sales of its scope by sale date: there is no purchase or invoice to wait for.
+// A cost bonus is a sell in (owner 18/12, "Si esto es lo de Sell in está mal hecho"): it applies to its scope's
+// purchase invoices dated in the period; what the supplier pays and the stock on hand are told by AYUDA_MONTO.costo.
 const AYUDA_COSTO = {
-  marca: 'Se aplica sola a cada venta de la marca cuya fecha de venta cae en el rango, sobre el costo de esa venta, sin vincular compras ni facturas.',
-  categoria: 'Se aplica sola a cada venta de productos de la categoría cuya fecha de venta cae en el rango, sobre el costo de esa venta, sin vincular compras ni facturas.',
+  marca: 'Se aplica a las facturas de compra de la marca con fecha dentro del período.',
+  categoria: 'Se aplica a las facturas de compra de productos de la categoría con fecha dentro del período.',
   modelos:
-    'Se aplica sola a cada venta de alguno de los modelos cuya fecha de venta cae en el rango, sobre el costo de esa venta, sin vincular compras ni facturas; cada modelo usa su valor propio o, si no tiene, el del bono.',
+    'Se aplica a las facturas de compra de alguno de los modelos con fecha dentro del período; cada modelo usa su valor propio o, si no tiene, el del bono.',
 };
 
-// A total takes no model value, so its models line says nothing about one.
+// A total is split over the sales of its scope by sale date: there is no purchase or invoice to wait for. It takes
+// no model value, so its models line says nothing about one.
 const AYUDA_TOTAL = {
-  ...AYUDA_COSTO,
+  marca: 'Se aplica sola a cada venta de la marca cuya fecha de venta cae en el rango, sobre el costo de esa venta, sin vincular compras ni facturas.',
+  categoria: 'Se aplica sola a cada venta de productos de la categoría cuya fecha de venta cae en el rango, sobre el costo de esa venta, sin vincular compras ni facturas.',
   modelos:
     'Se aplica sola a cada venta de alguno de los modelos cuya fecha de venta cae en el rango, sobre el costo de esa venta, sin vincular compras ni facturas.',
 };
 
 const AYUDA_MONTO = {
-  costo: 'Paga el porcentaje del costo sin IVA registrado en cada venta; una venta sin costo conocido queda pendiente.',
+  costo:
+    'El proveedor paga el porcentaje del total comprado, neto de notas de crédito. El stock en depósito al inicio se muestra aparte y no se cobra.',
+  costo_unidad:
+    'El proveedor paga el monto por unidad de las unidades compradas, netas de notas de crédito. El stock en depósito al inicio se muestra aparte y no se cobra.',
   monto_total: 'Reparte el monto total entre los productos del bono; no lleva topes: el total es su tope.',
   porcentaje:
     'Paga el porcentaje de lo facturado de cada producto, neto de notas de crédito; si se facturó en la otra moneda, se convierte al tipo de cambio de la operación.',
@@ -128,7 +134,7 @@ function Base({ valores, editable, onChange }) {
         <span>{BASES.find((b) => b.value === valores.base)?.label}</span>
       )}
       {esBonoCosto(valores) && (
-        <p className={styles.hint}>Para operaciones viejas que no tienen la factura cargada: baja el costo de las ventas sin vincular compras ni facturas.</p>
+        <p className={styles.hint}>Para operaciones viejas que no tienen la factura cargada: se calcula sobre las facturas de compra del período, y su descuento baja el costo SI de las ventas.</p>
       )}
     </div>
   );
@@ -382,7 +388,15 @@ export default function SellInBonoForm({ valores, onChange, marcas, disabled = f
       </label>
       <p className={styles.hint}>
         {total ? AYUDA_TOTAL[valores.alcance] : costo ? AYUDA_COSTO[valores.alcance] : AYUDA[valores.alcance]}{' '}
-        {total ? AYUDA_MONTO.monto_total : costo ? AYUDA_MONTO.costo : porcentaje ? AYUDA_MONTO.porcentaje : AYUDA_MONTO.por_unidad}
+        {total
+          ? AYUDA_MONTO.monto_total
+          : costo
+            ? porcentaje
+              ? AYUDA_MONTO.costo
+              : AYUDA_MONTO.costo_unidad
+            : porcentaje
+              ? AYUDA_MONTO.porcentaje
+              : AYUDA_MONTO.por_unidad}
       </p>
       {!total && (valores.topeUnidades !== '' || valores.topeMonto !== '') && (
         <p className={styles.hint}>

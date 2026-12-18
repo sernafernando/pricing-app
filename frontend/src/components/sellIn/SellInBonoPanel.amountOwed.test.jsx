@@ -62,12 +62,34 @@ const renderPanel = () =>
   render(<SellInBonoPanel bonoId={98} marcas={['TP-LINK']} puedeGestionar onSaved={vi.fn()} onClose={vi.fn()} onVerCompra={vi.fn()} />);
 
 describe('SellInBonoPanel — monto a cobrar', () => {
-  it('shows the table next to the existing summary line for a cost bonus', async () => {
+  it('puts the amount owed first, and labels costo SI\'s discount as its effect, period and stock apart', async () => {
+    // Owner 18/12: "47.486 u en facturas · $ 0,00 y USD 57.791,82 descontados del costo SI ... está mal hecho".
+    sellInBonosAPI.detalle.mockResolvedValue({
+      data: { ...COST_BONO, montos_generados: [{ moneda: 'ARS', monto: '0.00' }, { moneda: 'USD', monto: '57791.82' }], amount_owed: AMOUNT_OWED },
+    });
+    renderPanel();
+    const seccion = await screen.findByRole('region', { name: 'Monto a cobrar' });
+    const definicion = screen.getByRole('heading', { name: /Definición/ });
+    // The headline comes before the definition.
+    expect(seccion.compareDocumentPosition(definicion) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByText('Facturas del período')).toBeInTheDocument();
+    expect(screen.getByText('A cobrar')).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        'Efecto en el costo SI (no es lo que nos deben): USD 30.912,28 de facturas del período · USD 26.879,54 del stock al inicio',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/u en facturas/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/\$ 0,00/)).not.toBeInTheDocument();
+  });
+
+  it('describes a cost bonus as a sell in over the period\'s purchase invoices, not over sales', async () => {
     sellInBonosAPI.detalle.mockResolvedValue({ data: { ...COST_BONO, amount_owed: AMOUNT_OWED } });
     renderPanel();
-    expect(await screen.findByText('Facturas del período')).toBeInTheDocument();
-    expect(screen.getByText('A cobrar')).toBeInTheDocument();
-    expect(screen.getByText(/11\.954 u en facturas/)).toBeInTheDocument();
+    expect(await screen.findByText(/Se aplica a las facturas de compra de la marca con fecha dentro del período\./)).toBeInTheDocument();
+    expect(screen.getByText(/El proveedor paga el porcentaje del total comprado, neto de notas de crédito\./)).toBeInTheDocument();
+    expect(screen.getByText(/El stock en depósito al inicio se muestra aparte y no se cobra\./)).toBeInTheDocument();
+    expect(screen.queryByText(/sin vincular compras ni facturas/)).not.toBeInTheDocument();
   });
 
   it('shows nothing for a bonus without amount_owed (purchases kind)', async () => {

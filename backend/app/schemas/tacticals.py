@@ -14,6 +14,7 @@ from typing import Annotated, Literal, Optional
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.schemas.sell_in_bonos import (
+    AmountOwedOut,
     GRUPOS_MAX,
     SellInBonoGrupoIn,
     SellInBonoGrupoOut,
@@ -200,6 +201,9 @@ class TacticalLineaOut(BaseModel):
     # What it used per currency, ARS first: one entry, `monto_usado` in `moneda`, except a cost bonus's % with no
     # money cap over products costed in USD and in ARS, one per currency, never converted (sell in incident S1).
     montos_usados: list[TacticalMontoUsadoOut] = Field(default_factory=list)
+    # An active cost bonus's purchased total and what its supplier owes (owner 18/12, `sell_in.amount_owed`): the
+    # list shows this as what they owe us, not `montos_usados` (what costo SI took off, stock on hand included).
+    amount_owed: Optional[AmountOwedOut] = None
     # A USD cost line of an `al_cobro` tactical without its collection rate yet whose USD comes from today's BNA (a %
     # line, or a per-unit amount cut to the unit cost): `monto_usado` is an estimate (tactical sell in USD S10).
     monto_estimado: bool = False

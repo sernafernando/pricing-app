@@ -10,25 +10,27 @@
 .table {
   width: 100%;
   border-collapse: collapse;
-  font-size: var(--font-sm);
+  /* Dense: it fits the side panel at its default width (owner 18/12: "el cuadro se ve cortado"). */
+  font-size: var(--font-xs);
   color: var(--cf-text-primary);
 }
 
 .table thead th {
-  padding: var(--space-2) var(--space-3);
+  padding: var(--space-2) var(--space-1);
   font-size: var(--font-xs);
   font-weight: var(--font-semibold);
   letter-spacing: 0.04em;
   text-align: center;
   text-transform: uppercase;
-  white-space: nowrap;
+  /* Headers wrap so the table fits the side panel at its default width (owner 18/12: "el cuadro se ve cortado"). */
+  white-space: normal;
   color: var(--cf-text-secondary);
   background: var(--cf-bg-hover);
 }
 
 .table td,
 .concept {
-  padding: var(--space-2) var(--space-3);
+  padding: var(--space-2) var(--space-1);
   vertical-align: middle;
   border-top: var(--border-1) solid var(--cf-border-default);
 }
@@ -83,4 +85,13 @@
   clip: rect(0, 0, 0, 0);
   white-space: nowrap;
   border: 0;
+}
+
+/* The outer cells keep their usual inset; the inner ones are tight so the table fits the panel. */
+.table tr > :first-child {
+  padding-left: var(--space-3);
+}
+
+.table tr > :last-child {
+  padding-right: var(--space-3);
 }
