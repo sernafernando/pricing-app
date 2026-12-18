@@ -50,6 +50,13 @@ _BE_PATTERNS = [
     re.compile(r"""PermisoRequerido\(\s*['"](""" + PERMISO_CODE_RE + r""")['"]"""),
     # @requiere_permiso("x.y")
     re.compile(r"""@requiere_permiso\(\s*['"](""" + PERMISO_CODE_RE + r""")['"]"""),
+    # require_permiso("x.y")
+    re.compile(r"""require_permiso\(\s*['"](""" + PERMISO_CODE_RE + r""")['"]"""),
+    # PERMISO_* = "x.y" (constants passed to require_permiso)
+    re.compile(
+        r"""^[A-Z0-9_]*PERMISO[A-Z0-9_]*\s*=\s*['"](""" + PERMISO_CODE_RE + r""")['"]""",
+        re.MULTILINE,
+    ),
 ]
 
 # Migraciones — formatos de definición de permisos que conviven en alembic/versions/:
