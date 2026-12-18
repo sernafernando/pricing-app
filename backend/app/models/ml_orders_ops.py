@@ -259,6 +259,9 @@ class MlShipmentOps(Base):
     raw_shipment = Column(JSONB, nullable=True)
 
     last_synced_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    # When ML last notified a change of this shipment (its `shipments` webhook, set by the activity drain). A row read
+    # before it (`last_synced_at < notified_at`) is not trusted to print a label: ML is asked live first.
+    notified_at = Column(DateTime(timezone=True), nullable=True)
 
     # ml-ventas-desglose-costos corte 1: shipment-level cost split. No
     # writer yet -- populated by a later cut.

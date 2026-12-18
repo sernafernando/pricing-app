@@ -97,7 +97,7 @@ def _estado(db, shipment_id):
 
 
 def test_un_paquete_dividido_queda_cancelado_aunque_su_orden_no_cambie(pgdb):
-    _envio(pgdb, 48860602733, substatus="ready_for_pickup")
+    _envio(pgdb, 48860602733, substatus="ready_for_pickup", leido=AHORA - shipment_refresh.REFRESH_PRINTED_AFTER * 2)
     _, ml = _ml(**{"48860602733": {"status": "cancelled", "substatus": "pack_splitted"}})
     with ml:
         refresh_open.run(_ctx())
@@ -123,6 +123,18 @@ def test_solo_relee_los_abiertos_no_leidos_hace_poco_y_dentro_de_la_ventana(pgdb
     with ml:
         refresh_open.run(_ctx())
     assert llamadas == [601]
+
+
+def test_un_pendiente_se_relee_a_los_10_minutos_y_uno_ya_impreso_recien_a_la_hora(pgdb):
+    """18/12: every change ML notifies is re-read by the drain; this pass covers only the notification that never came,
+    so a printed label (or one waiting for pickup) is re-read far less often than a pending one."""
+    _envio(pgdb, 801)  # pending, read 30 minutes ago: due
+    _envio(pgdb, 802, substatus="printed")  # printed, read 30 minutes ago: not yet
+    _envio(pgdb, 803, substatus="ready_for_pickup", leido=AHORA - timedelta(minutes=61))  # printed, an hour: due
+    llamadas, ml = _ml()
+    with ml:
+        refresh_open.run(_ctx())
+    assert sorted(llamadas) == [801, 803]
 
 
 def test_uno_que_ml_no_cambio_se_marca_leido_y_la_proxima_pasada_sigue_con_otros(pgdb):

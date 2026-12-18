@@ -1,9 +1,9 @@
-"""`ml_shipments.refresh_open`: every 2 minutes, re-reads from ML the open shipments (`ready_to_ship`) not read in the
-last 5 minutes and stores them (`shipment_refresh.refresh_open_shipments`).
+"""`ml_shipments.refresh_open`: every 2 minutes, re-reads from ML the open shipments due (a label still pending not
+read in 10 minutes, the rest in 60) and stores them (`shipment_refresh.refresh_open_shipments`).
 
-ML moves a shipment without touching its order (a label printed from ML, a pack split that cancels it) and its
-notification can be late or missing, so a row nobody re-reads stays 'Listo para enviar' / pending label for good.
-Read only (GET /shipments/{id}), bounded per pass, short sessions.
+The activity drain re-reads every shipment ML notifies within seconds; this covers a notification that never came (a
+label printed from ML still pending here). Read only (GET /shipments/{id}), bounded per pass, short sessions, and a
+429 pauses it (`shipment_refresh.RATE_LIMIT_BACKOFF`).
 """
 
 from __future__ import annotations

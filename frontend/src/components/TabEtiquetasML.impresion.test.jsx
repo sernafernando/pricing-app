@@ -265,3 +265,56 @@ describe('S2: a printed label prints again only through Reimprimir', () => {
     expect(estado).not.toHaveTextContent(`3: ${yaImpresa}`);
   });
 });
+
+describe('ML saturated: the server retries by itself, the user gets ONE retry for the leftovers', () => {
+  it('prints the rest, says which failed and why, and one button retries exactly those', async () => {
+    const saturado = 'ML está saturado (demasiados pedidos)';
+    api.post.mockResolvedValueOnce({
+      data: {
+        zpl: 'ZPL',
+        impresos: ['1'],
+        ya_impresos: [],
+        errores: [{ shipment_id: '3', error: saturado }],
+        reintentar: ['3'],
+        carga_activa: false,
+        impresion_id: 3,
+      },
+    });
+    render(<TabEtiquetasML />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Flex' }));
+    fireEvent.click(await screen.findByRole('button', { name: /Imprimir lote chico/ }));
+    const primero = await imprimirConHoy();
+    expect(printZpl).toHaveBeenCalledTimes(1);
+    const estado = await screen.findByRole('status');
+    expect(estado).toHaveTextContent(`3: ${saturado}`);
+
+    fireEvent.click(within(estado).getByRole('button', { name: 'Reintentar las que fallaron (1)' }));
+    await waitFor(() => expect(llamadasImprimir()).toHaveLength(2));
+    expect(llamadasImprimir()[1][1]).toEqual({ ...primero, shipment_ids: ['3'] });
+    // The retry printed everything: no button is left.
+    await waitFor(() => expect(screen.queryByRole('button', { name: /Reintentar las que fallaron/ })).toBeNull());
+  });
+});
+
+describe('the retry button belongs to the print notice', () => {
+  it('goes away when reloading the list fails afterwards', async () => {
+    api.post.mockResolvedValueOnce({
+      data: {
+        zpl: 'ZPL',
+        impresos: ['1'],
+        ya_impresos: [],
+        errores: [{ shipment_id: '3', error: 'ML está saturado (demasiados pedidos)' }],
+        reintentar: ['3'],
+        carga_activa: false,
+        impresion_id: 4,
+      },
+    });
+    render(<TabEtiquetasML />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Flex' }));
+    fireEvent.click(await screen.findByRole('button', { name: /Imprimir lote chico/ }));
+    api.get.mockRejectedValue(new Error('caída'));
+    await imprimirConHoy();
+    expect(await screen.findByRole('status')).toHaveTextContent('No se pudo cargar la lista');
+    expect(screen.queryByRole('button', { name: /Reintentar las que fallaron/ })).toBeNull();
+  });
+});

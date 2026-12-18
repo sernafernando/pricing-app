@@ -10,6 +10,7 @@ Printing downloads the labels from ML; ML itself moves a `ready_to_print` shipme
 downloaded, and the next ingestion sync takes it out of the pending list. A `printed` label can be downloaded again.
 """
 
+import asyncio
 import json
 import re
 import unicodedata
@@ -315,6 +316,8 @@ class Impresion:
     errores: list[dict] = field(default_factory=list)
     # Shipments whose claim this print lost while downloading (another print took it over): never delivered.
     perdidos: list[str] = field(default_factory=list)
+    # Shipments that failed only because ML was down or saturated, after the automatic retries: worth one more try.
+    reintentables: list[str] = field(default_factory=list)
 
     @property
     def partes(self) -> list[str]:
@@ -420,7 +423,10 @@ def validar_pedido(
     imprimibles = {
         sid: e for sid, e in imprimibles.items() if en_ml.get(sid, {}).get("status", "ready_to_ship") == "ready_to_ship"
     }
-    sin_confirmar = {sid for sid in imprimibles if sid not in en_ml} if exigir_ml else set()
+    # Only a label our copy still has pending can be printed twice by trusting it; one stored printed is refused anyway.
+    sin_confirmar = (
+        {sid for sid, e in imprimibles.items() if sid not in en_ml and e.substatus == PENDIENTE} if exigir_ml else set()
+    )
     validos = [sid for sid in pedidos if sid in imprimibles and sid not in sin_confirmar]
     errores = [
         {
@@ -438,6 +444,11 @@ def validar_pedido(
 
 PERDIDA = "Otra impresión tomó este envío mientras se descargaba: no se entregó su etiqueta para no duplicarla"
 
+# ML answers that mean "not now" (saturated, down, unreachable), never "this label cannot be printed": the same call is
+# asked again after each wait of `ESPERAS_ML` (seconds), and only then given up as a failure worth retrying later.
+TRANSITORIOS = {"ML_RATE_LIMITED", "ML_SERVER_ERROR", "CONNECTION_ERROR", "HTTP_ERROR"}
+ESPERAS_ML = (2.0, 4.0, 8.0)
+
 
 async def descargar_etiquetas(
     validos: list[str],
@@ -452,6 +463,10 @@ async def descargar_etiquetas(
 
     `latido`, called before EVERY ML call, keeps this print's claims alive (a long print never looks abandoned) and
     returns the shipments it still owns: one it lost is not downloaded and lands in `perdidos`.
+
+    A call ML answers with a `TRANSITORIOS` error is asked again by itself after each wait of `ESPERAS_ML`, so the user
+    never retries label by label. Only a batch ML refuses for good (a shipment it cannot print) is split one by one.
+    What still failed for a transient reason lands in `reintentables`.
     """
     impresion = Impresion()
 
@@ -465,21 +480,38 @@ async def descargar_etiquetas(
                 impresion.errores.append({"shipment_id": sid, "error": PERDIDA})
         return [sid for sid in ids if sid in vigentes]
 
+    async def pedir(ids: list[str]) -> tuple[list[str], dict]:
+        """One ML call for `ids`, asked again after each wait while ML answers a transient error."""
+        res = await fetch(ids)
+        for espera in ESPERAS_ML:
+            if res["ok"] or res.get("code") not in TRANSITORIOS:
+                break
+            await asyncio.sleep(espera)
+            ids = await propios(ids)
+            if not ids:
+                break
+            res = await fetch(ids)
+        return ids, res
+
     for fam, tramo in _tramos(validos, familia):
         tramo = await propios(tramo)
         if not tramo:
             continue
-        res = await fetch(tramo)
+        tramo, res = await pedir(tramo)
         intentos = [(tramo, res)]
-        if not res["ok"] and len(tramo) > 1:
+        if not res["ok"] and len(tramo) > 1 and res.get("code") not in TRANSITORIOS:
             intentos = []
             for sid in tramo:
                 uno = await propios([sid])
                 if uno:
-                    intentos.append((uno, await fetch(uno)))
+                    intentos.append(await pedir(uno))
         for ids, r in intentos:
+            if not ids:
+                continue
             if not r["ok"]:
                 impresion.errores.extend({"shipment_id": sid, "error": r.get("error", "Error de ML")} for sid in ids)
+                if r.get("code") in TRANSITORIOS:
+                    impresion.reintentables.extend(ids)
                 continue
             impresion.respuestas.append((fam, r["zpl"]))
             # Printed means its label came back: ML may answer a batch without some of the asked labels.

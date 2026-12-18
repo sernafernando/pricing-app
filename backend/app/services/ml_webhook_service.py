@@ -331,6 +331,8 @@ async def fetch_shipment_labels_zpl(shipping_ids: list[str]) -> Dict[str, Any]:
                     "error": "Error del servidor de ML (reintentá en unos minutos)",
                     "code": "ML_SERVER_ERROR",
                 }
+            if status_code == 429:
+                return {"ok": False, "error": "ML está saturado (demasiados pedidos)", "code": "ML_RATE_LIMITED"}
             if status_code >= 400:
                 return {"ok": False, "error": f"Error de ML (HTTP {status_code})", "code": "ML_CLIENT_ERROR"}
 

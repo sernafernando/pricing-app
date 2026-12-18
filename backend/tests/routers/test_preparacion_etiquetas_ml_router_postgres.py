@@ -77,6 +77,9 @@ def pgdb():
     with (
         patch("app.api.endpoints.preparacion_etiquetas_ml.enriquecer_etiquetas_sync"),
         patch(GET_SHIPMENT, ml_pendiente),
+        # The automatic retries wait nothing in tests (their count and order are what is tested).
+        patch("app.services.preparacion_etiquetas.envios.ESPERAS_ML", (0.0, 0.0, 0.0), create=True),
+        patch("app.api.endpoints.preparacion_etiquetas_ml.ESPERAS_LECTURA_ML", (0.0, 0.0, 0.0, 0.0), create=True),
     ):
         with pg_session("prep_etq_ml") as session:
             _crear_tablas_impresion(session.get_bind())

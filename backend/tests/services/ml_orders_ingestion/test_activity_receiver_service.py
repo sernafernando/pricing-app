@@ -1251,6 +1251,8 @@ class TestShipmentEventsAreNotOrders:
         db.expire_all()
         row = db.get(MlShipmentOps, SHIPMENT_ID)
         assert (row.status, row.substatus) == ("ready_to_ship", "printed")
+        # Marked notified before the re-read (a print asks ML live until a later read stores it).
+        assert row.notified_at is not None
         assert result.shipments_refreshed == 1
         assert [c.args[0] for c in get_shipment.call_args_list] == [SHIPMENT_ID]
 

@@ -125,7 +125,9 @@ FILTROS_MAX_BYTES = 4000
 YA_IMPRESA = "Ya impresa: para volver a imprimirla usá Reimprimir"
 YA_IMPRESA_ML = "Ya impresa desde ML: para volver a imprimirla usá Reimprimir"
 # Longest the print waits for ML's live state of the asked shipments before deciding.
-LECTURA_ML_SEGUNDOS = 20.0
+LECTURA_ML_SEGUNDOS = 45.0
+# A shipment ML did not answer (or answered 429) is asked again after each of these waits, within LECTURA_ML_SEGUNDOS.
+ESPERAS_LECTURA_ML = (1.0, 2.0, 4.0, 8.0)
 
 
 class ImprimirRequest(BaseModel):
@@ -174,6 +176,9 @@ class ImprimirResponse(BaseModel):
     impresion_id: Optional[uuid.UUID] = None
     # Asked shipments refused because they were already printed (S2): print them again only with `reimpresion`.
     ya_impresos: List[str] = []
+    # Shipments that failed only because ML was saturated or down, after the automatic retries: the client offers ONE
+    # "reintentar las que fallaron" for exactly these (their claims were released).
+    reintentar: List[str] = []
 
 
 # How long a print batch can still receive the preset's mensajería: enough to accept Browser Print's popup and retry.
@@ -181,14 +186,30 @@ LOTE_VIGENCIA = timedelta(minutes=15)
 
 
 def _leer_en_ml(db: Session, shipment_ids: List[str]) -> dict[str, dict]:
-    """What ML says right now about each asked shipment (GET /shipments, read only, a few at a time), stored in
-    `ml_shipments_ops` too so the list heals. Our stored copy is refreshed only when ML notifies or the periodic pass
-    re-reads it, and a label printed from ML in between was printed again (16/12). The session gives its connection
-    back before ML answers (nothing is written yet). Bounded by `LECTURA_ML_SEGUNDOS`: what ML did not answer by then is
-    missing, and is not printed (`servicio.SIN_CONFIRMAR`) unless it is an explicit reprint."""
+    """ML's state of each asked shipment our copy still has pending, as the print decides on it.
+
+    Every `shipments` webhook makes the activity drain re-read that shipment from ML within seconds (18/12: 3-5 s,
+    none behind). So our row is trusted when it was read after ML's last notification about it
+    (`last_synced_at >= notified_at`) and the drain is healthy (`shipment_refresh.drain_al_dia`). Only the rest is asked
+    live (GET /shipments, read only, a few at a time, retried after each of `ESPERAS_LECTURA_ML` while ML does not
+    answer or answers 429, within `LECTURA_ML_SEGUNDOS`) and stored, so the list heals: what ML still did not answer is
+    missing, and is not printed (`servicio.SIN_CONFIRMAR`) unless it is an explicit reprint. A shipment our copy has
+    printed or not ready is refused anyway and never asked. The session gives its connection back before ML answers."""
     ids = [int(s) for s in dict.fromkeys(str(x) for x in shipment_ids) if s.isascii() and s.isdigit()]
+    pendientes = servicio.envios_imprimibles(db, False, ids)
+    al_dia = shipment_refresh.drain_al_dia(db, datetime.now(timezone.utc))
+    confiables = {
+        str(e.shipment_id): {"status": e.status, "substatus": e.substatus}
+        for e in pendientes
+        if al_dia and (e.notified_at is None or e.last_synced_at >= e.notified_at)
+    }
+    ids = [e.shipment_id for e in pendientes if str(e.shipment_id) not in confiables]
     db.commit()
-    en_ml = anyio.from_thread.run(shipment_refresh.fetch_shipments, ids, LECTURA_ML_SEGUNDOS).payloads
+    if not ids:
+        return confiables
+    en_ml = anyio.from_thread.run(
+        shipment_refresh.fetch_shipments, ids, LECTURA_ML_SEGUNDOS, ESPERAS_LECTURA_ML
+    ).payloads
     if en_ml:
         # Storing only heals the list; deciding what to print needs only ML's answer, so a failed write never fails it.
         try:
@@ -197,7 +218,7 @@ def _leer_en_ml(db: Session, shipment_ids: List[str]) -> dict[str, dict]:
         except SQLAlchemyError:
             db.rollback()
             logger.warning("Etiquetas ML: no se pudo guardar el estado de ML de %s", list(en_ml), exc_info=True)
-    return {str(sid): envio for sid, envio in en_ml.items()}
+    return {**confiables, **{str(sid): envio for sid, envio in en_ml.items()}}
 
 
 def _registrar_lote(db: Session, usuario_id: int, impresos: List[str]) -> uuid.UUID:
@@ -316,6 +337,8 @@ def imprimir_etiquetas_ml(
         carga_activa=auto_cargar,
         impresion_id=impresion_id,
         ya_impresos=ya_impresos,
+        reintentar=[e["shipment_id"] for e in pedido.errores if e["error"] == servicio.SIN_CONFIRMAR]
+        + [sid for sid in impresion.reintentables if sid not in impresion.impresos],
     )
     if impresion.impresos:
         respuesta.lote_id = _registrar_lote(db, current_user.id, impresion.impresos)
