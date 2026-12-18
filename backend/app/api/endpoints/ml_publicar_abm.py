@@ -35,12 +35,12 @@ class AbmRefreshRequest(BaseModel):
     item_code: Optional[str] = Field(
         None,
         max_length=64,
-        description="ABM / item_code (preferred)",
+        description="ABM / item_code (secondary; used to resolve item_id from mirror)",
     )
     item_id: Optional[int] = Field(
         None,
         gt=0,
-        description="GBP item_id when already known",
+        description="GBP item_id (main key; prefer this when Publicar has gbp_item_id)",
     )
     include_stock: bool = False
     include_tax: bool = False

@@ -25,14 +25,16 @@ There is **no** dedicated M2M header (Chicho veto). Do not use `X-Internal-Token
 
 ```json
 {
+  "item_id": 12345,
   "item_code": "7790000000000",
-  "item_id": null,
   "include_stock": true,
   "include_tax": false
 }
 ```
 
-- Prefer `item_code` (ABM). `item_id` optional when Publicar already has `gbp_item_id`.
+- **`item_id` is the main key** (Publicar `gbp_item_id`). Always send it when known.
+- `item_code` is secondary (validation / cold load). If only `item_code` arrives, Pricing resolves `item_id` from `tb_item` **before** calling GBP, then queries SOAP by `itemID`.
+- `item_code` matching is **case-insensitive** (mirror + GBP row scan).
 - `include_stock` / `include_tax` default **false**. Validar/Reconsultar: send `include_stock: true`.
 
 ## Response (GbpLookup adapter hints)
