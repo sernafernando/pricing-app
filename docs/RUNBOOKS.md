@@ -1639,10 +1639,10 @@ Sequences are kept (new ids continue after the old ones).
 `sell_in_bonos_marca.offset_origen_id` keeps the id of an offset that no
 longer exists; it has no FK, so this is expected.
 
-## 9) MCP server (ChatGPT, Claude, Cursor, Gemini CLI)
+## 9) MCP server (ChatGPT, Claude, Cursor, Gemini CLI, Antigravity)
 
 ### Overview
-`/api/mcp` lets an AI client (ChatGPT, Claude web/desktop, Claude Code, Cursor, Gemini CLI) query pricing **read-only (writes: see "AI writes" below), as the logged-in user, with that user's permissions** (role, extra roles and overrides; every tool runs the app's own endpoint in process). The client gets OAuth tokens through `/api/oauth/*`, which wraps the normal login screen: the user signs in as usual and approves on `/mcp/autorizar`. Approving needs the `mcp.conectar` permission (seeded to ADMIN). Tokens are opaque, stored hashed, short-lived (access 60 min, refresh 30 days, rotating). Every tool call is logged in `mcp_tool_calls` (user, tool, argument summary, status, size, duration); rows older than `MCP_TOOL_LOG_RETENTION_DAYS` (180) are pruned on token exchanges. Rate limit per user: `MCP_RATE_LIMIT` (60/minute). The OAuth endpoints are limited per IP: `/api/oauth/authorize`, `/token` and `/revoke` 30/minute, the consent decision 20/minute; `/authorize` also drops requests expired over a day ago.
+`/api/mcp` lets an AI client (ChatGPT, Claude web/desktop, Claude Code, Cursor, Gemini CLI, Antigravity) query pricing **read-only (writes: see "AI writes" below), as the logged-in user, with that user's permissions** (role, extra roles and overrides; every tool runs the app's own endpoint in process). The client gets OAuth tokens through `/api/oauth/*`, which wraps the normal login screen: the user signs in as usual and approves on `/mcp/autorizar`. Approving needs the `mcp.conectar` permission (seeded to ADMIN). Tokens are opaque, stored hashed, short-lived (access 60 min, refresh 30 days, rotating). Every tool call is logged in `mcp_tool_calls` (user, tool, argument summary, status, size, duration); rows older than `MCP_TOOL_LOG_RETENTION_DAYS` (180) are pruned on token exchanges. Rate limit per user: `MCP_RATE_LIMIT` (60/minute). The OAuth endpoints are limited per IP: `/api/oauth/authorize`, `/token` and `/revoke` 30/minute, the consent decision 20/minute; `/authorize` also drops requests expired over a day ago.
 
 ### Enabling it (deploy step)
 1. Set `MCP_PUBLIC_BASE_URL=https://<pricing domain>` in the backend environment (no trailing slash). Unset = every MCP/OAuth endpoint answers 404.
@@ -1695,6 +1695,7 @@ longer exists; it has no FK, so this is expected.
 | Claude Code | `https://claude.ai/oauth/claude-code-client-metadata` | `http://localhost/callback`, `http://127.0.0.1/callback` (any port) | CIMD |
 | Cursor | `pricing-mcp-cursor` | `http://localhost/callback` (any port; desktop uses 8787), `https://www.cursor.com/agents/mcp/oauth/callback` | pre-registered public id, user sets `auth.CLIENT_ID` in `mcp.json` |
 | Gemini CLI | `pricing-mcp-gemini-cli` | `http://localhost/oauth/callback` (any port) | pre-registered public id, user sets `oauth.clientId` in `settings.json` |
+| Antigravity | `https://antigravity.google/oauth/client-metadata.json` | `https://antigravity.google/oauth-callback` | CIMD |
 
 Not supported: the Gemini app (gemini.google.com: redirect/PKCE undocumented by Google) and Gemini Enterprise (needs a confidential client with secret). Cursor's legacy `cursor://` redirect is not accepted (private-use schemes are refused).
 
