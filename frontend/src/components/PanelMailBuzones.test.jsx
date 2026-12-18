@@ -256,3 +256,31 @@ describe('PanelMailBuzones', () => {
     expect(celda.children).toHaveLength(1);
   });
 });
+
+describe('PanelMailBuzones — Cargar varios (mail bulk mailbox load)', () => {
+  it('opens the bulk load and reloads the list once its mailboxes are created', async () => {
+    api.post.mockImplementation((url) =>
+      Promise.resolve({
+        data:
+          url === '/mail/buzones/bulk/preview'
+            ? { ready: 1, rows: [{ line: 2, address: 'nuevo@example.com', name: 'nuevo', status: 'ready', reason: null }] }
+            : { created: 1, rows: [{ line: 2, address: 'nuevo@example.com', name: 'nuevo', status: 'created', reason: null }] },
+      }),
+    );
+    render(<PanelMailBuzones />);
+    await screen.findByText('ventas@example.com');
+    const listas = api.get.mock.calls.filter(([url]) => url === '/mail/buzones').length;
+
+    fireEvent.click(screen.getByRole('button', { name: /Cargar varios/ }));
+    fireEvent.change(screen.getByLabelText(/Pegá las filas/), {
+      target: { value: 'Cuenta\tMail\tPW\nnuevo\tnuevo@example.com\tclave\n' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Revisar' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Crear 1 buzón' }));
+
+    await screen.findByText('Creado');
+    await waitFor(() =>
+      expect(api.get.mock.calls.filter(([url]) => url === '/mail/buzones').length).toBe(listas + 1),
+    );
+  });
+});

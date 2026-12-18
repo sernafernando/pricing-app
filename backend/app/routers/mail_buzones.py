@@ -18,6 +18,7 @@ from app.core.secretos import SecretoIlegible, SecretosNoConfigurados
 from app.models.mail_buzon import MailBuzon
 from app.models.usuario import Usuario
 from app.services.mail import buzones as servicio
+from app.services.mail import bulk_mailboxes
 
 PERMISO_ADMINISTRAR = "mail.administrar"
 
@@ -146,6 +147,62 @@ def crear(datos: BuzonAlta, db: Session = Depends(get_db), usuario: Usuario = De
     except SecretosNoConfigurados:
         raise HTTPException(status_code=503, detail=SIN_CLAVES) from None
     return _out(db, buzon)
+
+
+class BulkIn(BaseModel):
+    """Rows pasted from the owner's Sheet (tab-separated) or a CSV's text, header first (S1)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    text: str = Field(min_length=1, max_length=500_000)
+
+
+class BulkRowOut(BaseModel):
+    """One row's outcome. Never the password."""
+
+    line: int
+    address: str
+    name: str
+    status: bulk_mailboxes.Status
+    reason: Optional[bulk_mailboxes.Reason]
+
+
+class BulkPreviewOut(BaseModel):
+    rows: List[BulkRowOut]
+    ready: int
+
+
+class BulkCreateOut(BaseModel):
+    rows: List[BulkRowOut]
+    created: int
+
+
+@router.post("/bulk/preview", response_model=BulkPreviewOut)
+def bulk_preview(datos: BulkIn, db: Session = Depends(get_db)) -> BulkPreviewOut:
+    """S1-S3: reads the rows by header and flags the ones that cannot be created (invalid email, existing address,
+    repeated in the list, missing password, domain not in Mail Dominios). Stores nothing."""
+    try:
+        rows = bulk_mailboxes.check(db, datos.text)
+    except bulk_mailboxes.InvalidSheet as e:
+        raise HTTPException(status_code=422, detail=str(e)) from None
+    return BulkPreviewOut(rows=[BulkRowOut(**r.public()) for r in rows], ready=sum(r.status == "ready" for r in rows))
+
+
+@router.post("/bulk", response_model=BulkCreateOut)
+def bulk_create(
+    datos: BulkIn, db: Session = Depends(get_db), usuario: Usuario = Depends(get_current_user)
+) -> BulkCreateOut:
+    """S2, S4, S5: creates every row the preview lets through, each on its own and unassigned, with the servers of
+    its domain and the password encrypted; reports each row created or skipped with its reason. No login test."""
+    try:
+        rows = bulk_mailboxes.create(db, datos.text, usuario.id)
+    except bulk_mailboxes.InvalidSheet as e:
+        raise HTTPException(status_code=422, detail=str(e)) from None
+    except SecretosNoConfigurados:
+        raise HTTPException(status_code=503, detail=SIN_CLAVES) from None
+    return BulkCreateOut(
+        rows=[BulkRowOut(**r.public()) for r in rows], created=sum(r.status == "created" for r in rows)
+    )
 
 
 @router.put("/{buzon_id}", response_model=BuzonOut)

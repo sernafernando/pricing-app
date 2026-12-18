@@ -62,6 +62,7 @@ Acá se cargan los buzones de mail de la empresa (Ferozo) y se elige quién ve c
 
 - **Nuevo buzón**: completá dirección, nombre, servidor IMAP, servidor SMTP, usuario y contraseña. IMAP usa el puerto 993 (SSL) y SMTP el 465 (SSL) o el 587 (STARTTLS).
 - La contraseña se guarda cifrada y no se vuelve a mostrar nunca. En la tabla solo dice **Contraseña cargada**.
+- **Cargar varios**: pegá las filas copiadas de la planilla, con el encabezado (columnas **Cuenta**, **Mail** y **PW**, en cualquier orden; las demás columnas se ignoran), o subí un CSV. Tocá **Revisar**: cada fila dice si se crea o por qué no (mail inválido, ya existe, repetido en la lista, falta la contraseña o el dominio no está en **Dominios**). Después tocá **Crear**: se crean las que estaban bien, cada una con los servidores de su dominio, la dirección como usuario y la contraseña cifrada, sin asignar a nadie. Si una fila falla, las demás se crean igual. Hasta 500 filas por vez. No prueba la conexión: usá **Probar** en cada buzón.
 - **Editar** (lápiz): dejá la contraseña vacía para no cambiarla. Si cambiás el servidor, el puerto o el usuario, tenés que volver a cargar la contraseña.
 - **Probar** (enchufe): entra al buzón por IMAP y SMTP y avisa si anduvo. Si falla, el punto del estado se pone rojo y el error queda en la tabla. También busca la carpeta de enviados.
 - **Asignar** (personas): se abre un panel a la derecha, con la dirección del buzón arriba. Marcá los usuarios y los roles que lo ven y tocá **Guardar asignaciones**.
