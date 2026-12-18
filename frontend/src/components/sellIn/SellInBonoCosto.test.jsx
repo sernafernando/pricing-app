@@ -166,7 +166,7 @@ describe('SellInBonoPanel — a stored cost bonus', () => {
   // T5 PR B, L26: costo SI applies it to the invoices of its period; what it generated is read off them.
   it('shows what costo SI took off its invoices and explains its scope instead of empty purchase groups', async () => {
     renderPanel();
-    expect(await screen.findByText('250 u en facturas · $ 125.000,00 descontados del costo SI')).toBeInTheDocument();
+    expect(await screen.findByText('Efecto en el costo SI: $ 125.000,00 descontados (250 u)')).toBeInTheDocument();
     expect(screen.queryByText(/vendidas|aplicados en ventas/)).not.toBeInTheDocument();
     expect(screen.queryByText(/compras ·/)).not.toBeInTheDocument();
     expect(

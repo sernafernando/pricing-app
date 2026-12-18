@@ -337,6 +337,16 @@ describe('SellIn page — Tacticals tab', () => {
     expect(within(panel).queryByRole('button', { name: 'Guardar cambios' })).not.toBeInTheDocument();
   });
 
+  it('the side panel can be resized like Publicaciones ML (owner 18/12, "se tiene que resizear")', async () => {
+    const user = userEvent.setup();
+    renderWithRouter(<SellIn />, { initialEntries: ['/sell-in'] });
+    await user.click(await screen.findByRole('button', { name: 'Ver las líneas de Rebate TP-Link noviembre' }));
+    await user.click(screen.getByRole('button', { name: 'Ver ventas de la línea 1' }));
+
+    await screen.findByRole('complementary', { name: 'Bono de marca' });
+    expect(screen.getByRole('separator', { name: 'Ancho del panel' })).toBeInTheDocument();
+  });
+
   it('Ver ventas on a line of an unknown origin opens nothing', async () => {
     const user = userEvent.setup();
     const RARO = { ...TACTICAL, lineas: [{ ...TACTICAL.lineas[0], origen: 'otro' }] };

@@ -32,4 +32,18 @@ describe.each(['light', 'dark'])('Sell in monto a cobrar (%s)', (theme) => {
     await expect.element(screen.getByText(/Stock en depósito al inicio/)).toBeVisible();
     if (SHOTS_DIR) await page.screenshot({ path: `${SHOTS_DIR}/sell-in-monto-a-cobrar-${theme}.png` });
   });
+
+  it('fits the Sell In side panel at its default width without cutting the table', async () => {
+    // Owner 18/12: "el cuadro se ve cortado". The panel's default `lg` width is 560px; its body pads both sides.
+    setTheme(theme);
+    await page.viewport(1440, 900);
+    const screen = await render(
+      <div style={{ width: 520, background: 'var(--cf-bg-page)' }}>
+        <SellInBonoAmountOwed amountOwed={AMOUNT_OWED} />
+      </div>,
+    );
+    const table = screen.getByRole('table').element();
+    const scroller = table.parentElement;
+    expect(scroller.scrollWidth).toBeLessThanOrEqual(scroller.clientWidth);
+  });
 });

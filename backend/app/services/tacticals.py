@@ -45,7 +45,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, Iterable, Optional
 
 from pydantic import BaseModel, ValidationError
-from sqlalchemy import Select, Subquery, and_, case, exists, func, literal, or_, select, union_all
+from sqlalchemy import Integer, Select, Subquery, and_, case, cast, exists, func, literal, or_, select, union_all
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Query, Session, selectinload
 
@@ -87,7 +87,7 @@ from app.schemas.tacticals import (
     TacticalTiendaIn,
 )
 from app.services.costo_si import generado
-from app.services.sell_in import aprobacion, bono_queue, bonos, bonos_crud, compras, facturas_elegidas
+from app.services.sell_in import aprobacion, amount_owed, bono_queue, bonos, bonos_crud, compras, facturas_elegidas
 from app.services.sell_in.compras import contiene
 from app.services.sell_in.bonos import items_sin_cargar, items_sin_porcentaje
 from app.services.sell_out import alcance as sell_out_alcance, campanas, tienda_scope
@@ -1778,6 +1778,9 @@ def _usado_por_linea(ids: Select) -> Subquery:
     total is its cap; a cost bonus keeps it in ARS, converted at the tactical's fixed rate); NULL without one. A pending
     child applies nothing, so it is left out (tacticals approval S12)."""
     cero = literal(0)
+    # `bono_costo_id`: the cost bonus a row is of (NULL on any other child), so the KPIs can show what its supplier
+    # owes instead of what costo SI took off (owner 18/12).
+    sin_bono = cast(None, Integer)
 
     def tope_de(modelo):
         return func.coalesce(modelo.tope_monto, case((modelo.tipo == "monto_total", modelo.monto_total)))
@@ -1792,6 +1795,7 @@ def _usado_por_linea(ids: Select) -> Subquery:
             func.round(func.coalesce(func.sum(SellOutConsumo.monto), cero), 2).label("monto"),
             tope(SellOutCampana),
             cero.label("estimado"),
+            sin_bono.label("bono_costo_id"),
         )
         .select_from(SellOutCampana)
         .outerjoin(SellOutConsumo, SellOutConsumo.campana_id == SellOutCampana.id)
@@ -1812,6 +1816,9 @@ def _usado_por_linea(ids: Select) -> Subquery:
             func.round(func.coalesce(por_bono.c.monto, cero), 2),
             case((moneda_bono == SellInBonoMarca.moneda, tope_de(SellInBonoMarca))),
             cero,
+            # Only a % bonus reads what its supplier owes (`amount_owed`, per product currency); a per-unit amount
+            # keeps counting in its own currency, as its cap does.
+            case((SellInBonoMarca.tipo == "porcentaje", SellInBonoMarca.id)),
         )
         .select_from(SellInBonoMarca)
         .outerjoin(por_bono, por_bono.c.bono_id == SellInBonoMarca.id)
@@ -1839,6 +1846,7 @@ def _usado_por_linea(ids: Select) -> Subquery:
             func.round(func.coalesce(asignado.c.monto, cero), 2),
             case((moneda_compras == SellInBonoMarca.moneda, tope_de(SellInBonoMarca))),
             cero,
+            sin_bono,
         )
         .select_from(SellInBonoMarca)
         .outerjoin(asignado, asignado.c.bono_id == SellInBonoMarca.id)
@@ -1853,12 +1861,45 @@ def _usado_por_linea(ids: Select) -> Subquery:
             func.round(func.coalesce(por_compra.c.monto, cero), 2),
             SellInCompra.monto_total,  # an invoice total: in the purchase's own currency, its own cap
             cero,
+            sin_bono,
         )
         .select_from(SellInCompra)
         .outerjoin(por_compra, por_compra.c.compra_id == SellInCompra.id)
         .where(SellInCompra.tactical_id.in_(ids), SellInCompra.estado != aprobacion.PENDIENTE)
     )
     return union_all(campanas_, bonos_costo_, bonos_compras, compras_).subquery()
+
+
+def _sumar_lo_que_deben(db: Session, base: Subquery, lineas: Subquery, montos: dict[bool, dict[str, dict]]) -> None:
+    """Adds each active cost bonus's net owed (`sell_in.amount_owed`, per product currency) to the KPI of its tactical
+    (pendiente or cobrado), in that currency only: never converted, never added across currencies."""
+    filas = (
+        db.query(base.c.cobrado, lineas.c.bono_costo_id)
+        .join(lineas, lineas.c.tactical_id == base.c.id)
+        .filter(lineas.c.bono_costo_id.isnot(None))
+        .distinct()
+        .all()
+    )
+    activos = {
+        bono_id
+        for (bono_id,) in db.query(SellInBonoMarca.id).filter(
+            SellInBonoMarca.id.in_([b for _, b in filas]), SellInBonoMarca.estado == aprobacion.ACTIVA
+        )
+    }
+    debidos = amount_owed.for_bonuses(db, sorted(activos))
+    for c, bono_id in filas:
+        for fila in debidos.get(bono_id, {}).get("net", {}).get("by_currency", []):
+            entrada = montos[bool(c)].setdefault(
+                fila["currency"],
+                {
+                    "moneda": fila["currency"],
+                    "monto": Decimal(0),
+                    "tope": None,
+                    "tope_parcial": False,
+                    "estimado": False,
+                },
+            )
+            entrada["monto"] = _cents(entrada["monto"] + fila["owed"])
 
 
 def kpis(db: Session, filtros: Filtros, hoy: Optional[date] = None) -> dict:
@@ -1883,19 +1924,26 @@ def kpis(db: Session, filtros: Filtros, hoy: Optional[date] = None) -> dict:
     # A costo SI step with no cost is left out of the sums below (§7): logged with its item and date.
     generado.avisar_sin_costo(db, select(base.c.id))
     montos: dict[bool, dict[str, dict]] = defaultdict(dict)
-    for c, moneda, monto, tope, con_tope_, lineas_, estimado in (
+    # A cost bonus counts what its supplier owes (owner 18/12, `sell_in.amount_owed`: the period's invoices less its
+    # credit notes), not what costo SI took off (stock on hand included): its rows add nothing here, its net is added
+    # below. Its caps still count, as the list's Avance column shows them.
+    de_otros = case((lineas.c.bono_costo_id.is_(None), lineas.c.monto), else_=0)
+    for c, moneda, monto, tope, con_tope_, lineas_, estimado, de_bonos_costo in (
         db.query(
             base.c.cobrado,
             lineas.c.moneda,
-            func.sum(lineas.c.monto),
+            func.sum(de_otros),
             func.sum(lineas.c.tope),
             func.count(lineas.c.tope),
             func.count(),
             func.max(lineas.c.estimado),
+            func.count(lineas.c.bono_costo_id),
         )
         .join(lineas, lineas.c.tactical_id == base.c.id)
         .group_by(base.c.cobrado, lineas.c.moneda)
     ):
+        if de_bonos_costo == lineas_ and tope is None:
+            continue  # only cost bonuses in this currency, with no cap: their net decides whether it shows
         montos[bool(c)][moneda] = {
             "moneda": moneda,
             "monto": _cents(monto),
@@ -1905,6 +1953,7 @@ def kpis(db: Session, filtros: Filtros, hoy: Optional[date] = None) -> dict:
             # Kept for the client: always False since costo SI values each invoice at its own rate (T5 PR B, L26).
             "estimado": bool(estimado),
         }
+    _sumar_lo_que_deben(db, base, lineas, montos)
     con_tope = (
         select(lineas.c.tactical_id, func.count(lineas.c.tope).label("topes")).group_by(lineas.c.tactical_id).subquery()
     )
@@ -2346,6 +2395,7 @@ def _lineas_bonos(db: Session, ids: list[int]) -> list[dict]:
                 "unidades_usadas": fila["unidades"],
                 "monto_usado": usado,
                 "montos_usados": montos,
+                "amount_owed": fila["amount_owed"] if bono.tipo == "porcentaje" else None,
                 "esperando_factura": bono.alcance == "factura" and bono.pedido_id in sin_factura,
                 "grupos": fila["grupos"],
                 "items": fila["items"],
