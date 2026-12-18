@@ -246,6 +246,10 @@ EXCLUDED_ROUTES: dict[str, str] = {
     "/api/weather/current": "live call to the weather service for the top bar",
     "/api/gbp-parser": "live GBP parser call (ERP SOAP)",
     "/api/gbp-parser/health": "live GBP parser health check, no data",
+    "/api/integraciones/ml-publicar/padron": (
+        "ML-Publicar Coolify service sync of the tb_item mirror; no UI screen "
+        "(screen parity: the MCP reads what the app shows)"
+    ),
     "/api/admin/configuracion": CONFIG_KV,
     "/api/admin/configuracion/{clave}": CONFIG_KV,
     # clasica-auto-delete: the rule's settings screens (admin menu, per-product modal) and its deletion log with
