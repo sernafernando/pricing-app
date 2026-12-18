@@ -91,6 +91,24 @@ def test_validation_item_id_must_be_positive(client, admin_auth_headers, abm_per
     assert r.status_code == 422
 
 
+def test_validation_item_code_max_length(client, admin_auth_headers, abm_permiso):
+    r = client.post(
+        "/api/integraciones/ml-publicar/abm/refresh",
+        headers=admin_auth_headers,
+        json={"item_code": "A" * 65},
+    )
+    assert r.status_code == 422
+
+
+def test_validation_item_code_control_chars(client, admin_auth_headers, abm_permiso):
+    r = client.post(
+        "/api/integraciones/ml-publicar/abm/refresh",
+        headers=admin_auth_headers,
+        json={"item_code": "ABM\x00BAD"},
+    )
+    assert r.status_code == 422
+
+
 def test_200_partial_without_list_4_and_no_precios_ml_pvp(client, admin_auth_headers, abm_permiso, db):
     prices = {str(pl): (100.0 if pl != 4 else None) for pl in ALL_PRICELIST_IDS}
     result = AbmRefreshResult(
