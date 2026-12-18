@@ -8,6 +8,7 @@ Web Transferencia on with n = 12% (preservar on, follow-Clásica off, no Clásic
 
 from __future__ import annotations
 
+from decimal import Decimal
 from typing import Any
 
 import pytest
@@ -15,8 +16,11 @@ import pytest
 from app.mcp import loopback
 from app.models.markup_tienda import MarkupTiendaProducto
 from app.models.mcp_write import McpWriteAction, McpWritePlan
+from app.models.ml_hay_mejores_criterios import MlHayMejoresCriterios
 from app.models.permiso import Permiso, RolPermisoBase
 from app.models.producto import ProductoERP, ProductoPricing
+from app.models.publicacion_ml import PublicacionML
+from app.models.tn_vinculaciones import TnPushPendiente, TnVinculoVariante
 from app.models.web_transferencia import WebTransferenciaCambio
 from app.services import web_transferencia as wt
 from tests.costo_si_lista import costo_si_lista  # noqa: F401 (the costo SI reader's SQLite stand-in)
@@ -233,6 +237,69 @@ def test_web_plan_then_apply_keeps_the_flags(mcp_client, conn, db):
     action = db.query(McpWriteAction).one()
     assert (action.accion, action.tool, action.resultado) == ("tienda_web_transferencia", WEB, "ok")
     assert action.despues["precio"] == after["precio_web"] and action.despues["porcentaje_markup"] == 14.0
+
+
+@pytest.mark.parametrize(("markup", "direction"), [(26, 1), (0, -1)])
+def test_web_price_change_over_ten_percent_is_blocked(mcp_client, conn, db, markup: int, direction: int) -> None:
+    before = stored(db)
+    planned = plan(mcp_client, conn, WEB, markup)
+    [row] = planned["filas"]
+    price_change = (row["despues"]["precio"] / before["precio_web"] - 1) * 100
+    assert price_change * direction > 10
+    assert row["cambios_pct"] == [pytest.approx(price_change, abs=0.001)]
+    assert row["estado"] == "bloqueada"
+    assert row["detalle"] == f"tope_10: cambio de {price_change:+.2f}% supera el tope fijo de ±10% por cambio"
+    assert planned["plan_id"] is None and planned["confirm_token"] is None
+    assert stored(db) == before
+    assert db.query(McpWritePlan).count() == db.query(McpWriteAction).count() == 0
+
+
+def test_web_uses_the_active_publications_c1_product_band(mcp_client, conn, db) -> None:
+    db.add(PublicacionML(mla="MLA9401", item_id=ITEM, pricelist_id=4, activo=True))
+    db.add(
+        MlHayMejoresCriterios(
+            item_id="MLA9401", c1_activo=True, c1_markup_min=Decimal("15"), c1_markup_max=Decimal("20")
+        )
+    )
+    db.commit()
+    before = stored(db)
+
+    blocked = plan(mcp_client, conn, WEB, 14)
+    [row] = blocked["filas"]
+    assert abs(row["cambios_pct"][0]) < 10  # the C1 band, not the price cap, blocks this edit
+    assert row["markup_previsto"] == pytest.approx(14.0, abs=0.1)
+    assert row["estado"] == "bloqueada"
+    assert row["detalle"] == f"fuera_de_banda: markup previsto {row['markup_previsto']:.2f}% fuera de la banda 15%..20%"
+    assert blocked["plan_id"] is None and blocked["confirm_token"] is None
+    assert stored(db) == before
+    assert db.query(McpWritePlan).count() == db.query(McpWriteAction).count() == 0
+
+    allowed = plan(mcp_client, conn, WEB, 16)
+    [row] = allowed["filas"]
+    assert row["estado"] == "lista" and row["detalle"] is None
+    assert 15 <= row["markup_previsto"] <= 20
+    assert allowed["plan_id"] and allowed["confirm_token"]
+    assert stored(db) == before
+    assert db.query(McpWritePlan).count() == 1 and db.query(McpWriteAction).count() == 0
+
+
+def test_web_plan_does_not_enqueue_tienda_nube_but_apply_does(mcp_client, conn, db) -> None:
+    db.add(TnVinculoVariante(tn_variant_id=94001, tn_product_id=940, item_id=ITEM, origen="gbp", estado="ok"))
+    db.commit()  # link after seeding the baseline price, so there is no earlier queue event
+    before = stored(db)
+    assert db.query(TnPushPendiente).count() == 0
+
+    planned = plan(mcp_client, conn, WEB, 14)
+    [row] = planned["filas"]
+    assert row["estado"] == "lista" and row["despues"]["precio"] != before["precio_web"]
+    assert stored(db) == before
+    assert db.query(TnPushPendiente).count() == 0
+
+    response, result = apply(mcp_client, conn, WEB, planned)
+    assert response["isError"] is False and result["resultados"][0]["resultado"] == "ok"
+    assert stored(db)["precio_web"] == row["despues"]["precio"]
+    [pending] = db.query(TnPushPendiente).all()
+    assert (pending.item_id, pending.motivo, pending.intentos) == (ITEM, "web_transferencia", 0)
 
 
 def test_web_of_a_product_that_does_not_participate_is_blocked(mcp_client, conn, db):
