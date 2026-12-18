@@ -12,6 +12,7 @@ from decimal import Decimal
 from typing import Any, Optional
 
 import httpx
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -105,21 +106,79 @@ async def _gbp_get(client: httpx.AsyncClient, params: dict[str, Any]) -> Any:
         raise GbpUpstreamError(f"GBP upstream error: {exc}") from exc
 
 
+def _codes_equal(left: Optional[str], right: Optional[str]) -> bool:
+    """Case-insensitive item_code compare (ASCII/Unicode fold)."""
+    if left is None or right is None:
+        return False
+    a = str(left).strip()
+    b = str(right).strip()
+    if not a or not b:
+        return False
+    return a.casefold() == b.casefold()
+
+
+def _resolve_item_id_from_mirror(
+    db: Session, *, item_id: Optional[int], item_code: Optional[str]
+) -> tuple[Optional[int], Optional[str]]:
+    """Resolve GBP item_id from local tb_item before any SOAP call.
+
+    Publicar's main key is item_id; item_code is secondary. Prefer an explicit
+    item_id, otherwise case-insensitive item_code match in the mirror.
+    """
+    if item_id is not None:
+        if item_code:
+            mirrored = db.query(TBItem).filter(TBItem.item_id == item_id).order_by(TBItem.comp_id).first()
+            if mirrored is not None and mirrored.item_code and not _codes_equal(mirrored.item_code, item_code):
+                raise ValueError("item_id and item_code mismatch")
+        return item_id, item_code
+
+    if not item_code:
+        return None, None
+
+    mirrored = (
+        db.query(TBItem)
+        .filter(func.lower(TBItem.item_code) == item_code.strip().casefold())
+        .order_by(TBItem.comp_id)
+        .first()
+    )
+    if mirrored is None:
+        return None, item_code
+    return mirrored.item_id, item_code
+
+
 async def _fetch_script_item(
     client: httpx.AsyncClient, *, item_id: Optional[int], item_code: Optional[str]
 ) -> dict[str, Any]:
+    """Pull scriptItem. Prefer itemID (stable); scan rows when looking up by code."""
     params: dict[str, Any] = {"strScriptLabel": "scriptItem"}
+    # item_id is the primary key for Publicar/GBP; do not mix itemCode when id is known
+    # (GBP may ignore filters and return a sibling pack/base row as data[0]).
     if item_id is not None:
         params["itemID"] = item_id
-    if item_code:
+    elif item_code:
         params["itemCode"] = item_code
+    else:
+        raise AbmNotFoundError()
+
     data = await _gbp_get(client, params)
     if not isinstance(data, list) or not data:
         raise AbmNotFoundError()
-    row = data[0]
-    if not isinstance(row, dict):
+
+    rows = [row for row in data if isinstance(row, dict)]
+    if not rows:
         raise AbmNotFoundError()
-    return row
+
+    if item_id is not None:
+        for row in rows:
+            if _to_int(row.get("item_id")) == item_id:
+                return row
+        raise AbmNotFoundError()
+
+    assert item_code
+    for row in rows:
+        if _codes_equal(str(row.get("item_code") or ""), item_code):
+            return row
+    raise AbmNotFoundError()
 
 
 async def _fetch_price_final_pesos(
@@ -273,6 +332,9 @@ async def refresh_abm_from_gbp(
     if item_id is None and not item_code:
         raise ValueError("item_code or item_id is required")
 
+    # Resolve item_id from Pricing mirror before any GBP call (Publicar main key).
+    resolved_id, requested_code = _resolve_item_id_from_mirror(db, item_id=item_id, item_code=item_code)
+
     semaphore = asyncio.Semaphore(GBP_PARALLELISM)
 
     async def _fetch_all_gbp() -> tuple[
@@ -284,26 +346,29 @@ async def refresh_abm_from_gbp(
         list[str],
     ]:
         async with httpx.AsyncClient(timeout=GBP_TIMEOUT_SECONDS) as client:
-            row = await _fetch_script_item(client, item_id=item_id, item_code=item_code)
-            resolved_id = _to_int(row.get("item_id"))
-            if resolved_id is None:
+            # Prefer mirror-resolved item_id; fall back to code-only for cold ABMs.
+            row = await _fetch_script_item(
+                client, item_id=resolved_id, item_code=None if resolved_id is not None else requested_code
+            )
+            live_id = _to_int(row.get("item_id"))
+            if live_id is None:
                 raise AbmNotFoundError()
-            if item_id is not None and resolved_id != item_id:
+            if resolved_id is not None and live_id != resolved_id:
                 raise AbmNotFoundError()
 
             code = str(row.get("item_code") or "")
-            if item_code and (not code or code != item_code):
-                if item_id is not None:
+            if requested_code and not _codes_equal(code, requested_code):
+                if item_id is not None or resolved_id is not None:
                     raise ValueError("item_id and item_code mismatch")
                 raise AbmNotFoundError()
 
             soft_errors: list[str] = []
-            price_tasks = [_fetch_price_final_pesos(client, semaphore, pl, resolved_id) for pl in ALL_PRICELIST_IDS]
+            price_tasks = [_fetch_price_final_pesos(client, semaphore, pl, live_id) for pl in ALL_PRICELIST_IDS]
             extras: list[Any] = []
             if include_stock:
-                extras.append(_fetch_stock(client, semaphore, resolved_id))
+                extras.append(_fetch_stock(client, semaphore, live_id))
             if include_tax:
-                extras.append(_fetch_item_taxes(client, semaphore, resolved_id))
+                extras.append(_fetch_item_taxes(client, semaphore, live_id))
 
             gathered = await asyncio.gather(*price_tasks, *extras, return_exceptions=True)
             price_results = list(gathered[: len(ALL_PRICELIST_IDS)])
@@ -317,18 +382,18 @@ async def refresh_abm_from_gbp(
                 extra_i += 1
                 if isinstance(stock_res, BaseException):
                     soft_errors.append("stock_unavailable")
-                    logger.warning("stock fetch failed for item_id=%s: %s", resolved_id, stock_res)
+                    logger.warning("stock fetch failed for item_id=%s: %s", live_id, stock_res)
                 else:
                     stock = stock_res
             if include_tax:
                 tax_res = extra_results[extra_i]
                 if isinstance(tax_res, BaseException):
                     soft_errors.append("tax_unavailable")
-                    logger.warning("tax fetch failed for item_id=%s: %s", resolved_id, tax_res)
+                    logger.warning("tax fetch failed for item_id=%s: %s", live_id, tax_res)
                 else:
                     tax_rows = tax_res
 
-            return row, resolved_id, price_results, stock, tax_rows, soft_errors
+            return row, live_id, price_results, stock, tax_rows, soft_errors
 
     try:
         row, resolved_id, price_results, stock, tax_rows, soft_errors = await asyncio.wait_for(

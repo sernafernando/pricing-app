@@ -171,6 +171,127 @@ def test_item_id_and_code_mismatch_raises_value_error(db):
     assert db.query(TBItem).count() == 0
 
 
+def test_mirror_resolves_item_code_to_item_id_before_gbp(db):
+    """When tb_item already has the ABM, GBP is called by itemID only (not itemCode)."""
+    db.add(TBBrand(comp_id=1, brand_id=7, bra_id=7, brand_desc="ACME"))
+    db.add(TBItem(comp_id=1, item_id=2467, item_code="721450766192X3", item_desc="Pack"))
+    db.commit()
+    seen_script: list[dict] = []
+
+    async def fake_get(client, params):
+        if params.get("strScriptLabel") == "scriptItem":
+            seen_script.append(dict(params))
+            # GBP would return the base sibling first if filtered by fuzzy code — we must
+            # not send itemCode when mirror already resolved the id.
+            return [
+                _script_row(item_id=561, item_code="721450766192"),
+                _script_row(item_id=2467, item_code="721450766192X3"),
+            ]
+        if params.get("opName") == "PriceListItems_funGetXMLData":
+            return [
+                {
+                    "item_id": 2467,
+                    "prli_price_Final_Pesos": 10,
+                    "Cotizacion_Dolar": 1,
+                }
+            ]
+        raise AssertionError(params)
+
+    with patch.object(svc, "_gbp_get", new=fake_get):
+        result = _run(db, item_code="721450766192X3")
+
+    assert len(seen_script) == 1
+    assert seen_script[0].get("itemID") == 2467
+    assert "itemCode" not in seen_script[0]
+    assert result.item_id == 2467
+    assert result.item_code == "721450766192X3"
+
+
+def test_mirror_item_code_match_is_case_insensitive(db):
+    db.add(TBBrand(comp_id=1, brand_id=7, bra_id=7, brand_desc="ACME"))
+    db.add(TBItem(comp_id=1, item_id=2467, item_code="Abm-Pack-X3", item_desc="Pack"))
+    db.commit()
+    seen_script: list[dict] = []
+
+    async def fake_get(client, params):
+        if params.get("strScriptLabel") == "scriptItem":
+            seen_script.append(dict(params))
+            return [_script_row(item_id=2467, item_code="Abm-Pack-X3")]
+        if params.get("opName") == "PriceListItems_funGetXMLData":
+            return [
+                {
+                    "item_id": 2467,
+                    "prli_price_Final_Pesos": 10,
+                    "Cotizacion_Dolar": 1,
+                }
+            ]
+        raise AssertionError(params)
+
+    with patch.object(svc, "_gbp_get", new=fake_get):
+        result = _run(db, item_code="abm-pack-x3")
+
+    assert seen_script[0].get("itemID") == 2467
+    assert result.item_id == 2467
+    assert result.item_code == "Abm-Pack-X3"
+
+
+def test_script_item_code_scan_is_case_insensitive(db):
+    """Cold ABM (no mirror): still pick the matching row ignoring case."""
+    db.add(TBBrand(comp_id=1, brand_id=7, bra_id=7, brand_desc="ACME"))
+    db.commit()
+
+    async def fake_get(client, params):
+        if params.get("strScriptLabel") == "scriptItem":
+            assert "itemCode" in params
+            return [
+                _script_row(item_id=1, item_code="OTHER"),
+                _script_row(item_id=1001, item_code="abm-1001"),
+            ]
+        if params.get("opName") == "PriceListItems_funGetXMLData":
+            return [
+                {
+                    "item_id": 1001,
+                    "prli_price_Final_Pesos": 10,
+                    "Cotizacion_Dolar": 1,
+                }
+            ]
+        raise AssertionError(params)
+
+    with patch.object(svc, "_gbp_get", new=fake_get):
+        result = _run(db, item_code="ABM-1001")
+
+    assert result.item_id == 1001
+    assert result.item_code == "abm-1001"
+
+
+def test_script_item_by_id_ignores_sibling_rows(db):
+    db.add(TBBrand(comp_id=1, brand_id=7, bra_id=7, brand_desc="ACME"))
+    db.commit()
+
+    async def fake_get(client, params):
+        if params.get("strScriptLabel") == "scriptItem":
+            assert params.get("itemID") == 2467
+            return [
+                _script_row(item_id=561, item_code="721450766192"),
+                _script_row(item_id=2467, item_code="721450766192X3"),
+            ]
+        if params.get("opName") == "PriceListItems_funGetXMLData":
+            return [
+                {
+                    "item_id": 2467,
+                    "prli_price_Final_Pesos": 10,
+                    "Cotizacion_Dolar": 1,
+                }
+            ]
+        raise AssertionError(params)
+
+    with patch.object(svc, "_gbp_get", new=fake_get):
+        result = _run(db, item_id=2467)
+
+    assert result.item_id == 2467
+    assert result.item_code == "721450766192X3"
+
+
 def test_flags_off_skip_stock_and_tax(db):
     db.add(TBBrand(comp_id=1, brand_id=7, bra_id=7, brand_desc="ACME"))
     db.commit()
