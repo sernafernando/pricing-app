@@ -231,6 +231,8 @@ export default function TabEtiquetasML() {
       setEnvios(data);
       setSeleccion(new Set());
     } catch (err) {
+      // An error of something else replaces the print's notice: its retry button goes with it.
+      setReintento(null);
       setMensaje({ tipo: 'error', texto: detalle(err, 'No se pudo cargar la lista') });
     } finally {
       setLoading(false);
@@ -388,6 +390,8 @@ export default function TabEtiquetasML() {
           return;
         }
       } catch (err) {
+        // An error of something else replaces the print's notice: its retry button goes with it.
+        setReintento(null);
         setMensaje({ tipo: 'error', texto: detalle(err, 'No se pudo revisar la mensajería del preset') });
         return;
       }

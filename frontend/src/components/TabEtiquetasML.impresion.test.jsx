@@ -295,3 +295,26 @@ describe('ML saturated: the server retries by itself, the user gets ONE retry fo
     await waitFor(() => expect(screen.queryByRole('button', { name: /Reintentar las que fallaron/ })).toBeNull());
   });
 });
+
+describe('the retry button belongs to the print notice', () => {
+  it('goes away when reloading the list fails afterwards', async () => {
+    api.post.mockResolvedValueOnce({
+      data: {
+        zpl: 'ZPL',
+        impresos: ['1'],
+        ya_impresos: [],
+        errores: [{ shipment_id: '3', error: 'ML está saturado (demasiados pedidos)' }],
+        reintentar: ['3'],
+        carga_activa: false,
+        impresion_id: 4,
+      },
+    });
+    render(<TabEtiquetasML />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Flex' }));
+    fireEvent.click(await screen.findByRole('button', { name: /Imprimir lote chico/ }));
+    api.get.mockRejectedValue(new Error('caída'));
+    await imprimirConHoy();
+    expect(await screen.findByRole('status')).toHaveTextContent('No se pudo cargar la lista');
+    expect(screen.queryByRole('button', { name: /Reintentar las que fallaron/ })).toBeNull();
+  });
+});
