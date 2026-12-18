@@ -43,7 +43,9 @@ There is **no** dedicated M2M header (Chicho veto). Do not use `X-Internal-Token
 | `brand_desc` | Marca / `item_brand` |
 | `images` / raw `item_WebSite_url4Image*` | `image1…10` |
 | `prices_final_pesos` | `prices` (keys `"4"`,`"17"`,…`"12"`,…) |
+| `usd_rate_by_list` | FX per list (optional; was draft `cotizacion_dolar_by_list`) |
 | `dimensions` | weight / wide / large / higth |
+| `raw` | whitelisted typed scriptItem keys only (no costs) |
 
 ## Errors
 
@@ -60,5 +62,6 @@ There is **no** dedicated M2M header (Chicho veto). Do not use `X-Internal-Token
 ## Ops notes
 
 - Upserts `tb_item` only. **Does not** write PVP into `precios_ml`.
-- Live SOAP uses `pItem=<item_id>` (not full-list `-1`). **Live spike on VPS** still recommended before prod traffic (`GBP_PARSER` was unreachable from the study worktree).
+- Live SOAP uses `pItem=<item_id>` and **keeps only rows matching that `item_id`** (never trusts `data[0]` from another item). Live spike on VPS still recommended (`GBP_PARSER_URL` default `:8002`).
+- Rate limit: `30/minute` per client IP on this endpoint.
 - Migration: `alembic upgrade head` → `20270161_ml_publicar_abm`.

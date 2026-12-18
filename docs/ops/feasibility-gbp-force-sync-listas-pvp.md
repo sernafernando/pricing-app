@@ -48,7 +48,7 @@ Objetivo: **un** HTTP Publicar→Pricing que internamente refresque GBP y devuel
 
 | Propuesta | Motivo |
 |-----------|--------|
-| `POST /api/integraciones/ml-publicar/abm/refresh` | Side-effect (pull GBP + upsert `tb_item`) → **POST**, no GET cacheable. Prefijo `integraciones/` deja claro M2M. |
+| `POST /api/integraciones/ml-publicar/abm/refresh` | Side-effect (pull GBP + upsert `tb_item`) → **POST**, no GET cacheable. Prefijo `integraciones/` agrupa el canal Publicar→Pricing. |
 
 Alternativa aceptable: `POST /api/gbp/abm/refresh`. Evitar extender `POST /erp-sync/items` (admin JWT only, sin precios, shape distinto — `erp_sync.py:34`, `:201-226`).
 
@@ -83,9 +83,9 @@ Nota técnica: `X-Internal-Token` localhost sigue sin servir para Coolify→Pric
 6) response JSON (nada de PVP a precios_ml)
 ```
 
-**Spike obligatorio antes de cerrar implementación:** confirmar que GBP con `pItem=<item_id>` (≠ `-1`) devuelve las mismas keys `prli_price_Final_Pesos` / `item_id`. Hoy prod solo usa `pItem=-1` (`sync_precios_ml.py:28-29`). Fallback si falla: `scriptPriceListItems` + `itemID` + `priceListID` (precio crudo + `curr_id`, **sin** Final_Pesos) — peor para Publicar; documentar.
+**Spike `pItem=<id>`:** el servicio envía `pItem=item_id` y **solo acepta filas cuyo `item_id` coincide** (si GBP ignora el filtro, la lista queda en `lists_missing`, nunca se toma `data[0]` ajeno). Live spike en VPS sigue recomendado antes de tráfico real (`GBP_PARSER_URL` default `:8002`). Fallback no cableado: `scriptPriceListItems` (sin `Final_Pesos`).
 
-Timeout sugerido endpoint: 60–90s; prices en paralelo (`asyncio.gather`) para no serializar 10 SOAP.
+Timeout sugerido endpoint: 60–90s total; prices en paralelo con semáforo (4) para no saturar GBP.
 
 ### Campos ABM: qué sale de dónde
 
@@ -137,7 +137,7 @@ Timeout sugerido endpoint: 60–90s; prices en paralelo (`asyncio.gather`) para 
     "20": null,
     "21": null
   },
-  "cotizacion_dolar_by_list": { "4": 1000.0 },
+  "usd_rate_by_list": { "4": 1000.0 },
   "tax_percentage": 21.0,
   "stock": null,
   "raw": { },
@@ -158,7 +158,7 @@ Timeout sugerido endpoint: 60–90s; prices en paralelo (`asyncio.gather`) para 
 | Caso | Código | Body (idea) |
 |------|--------|-------------|
 | Sin `item_code` ni `item_id` | 422 | validation |
-| Token servicio inválido / ausente | 401 | |
+| JWT ausente o inválido | 401 | |
 | ABM inexistente en GBP (`scriptItem` vacío) | 404 | `{"code":"abm_not_found","item_code":"…"}` |
 | Timeout / 5xx gbp-parser / SOAP | 502 o 504 | `{"code":"gbp_upstream_timeout"}` / `gbp_upstream_error` |
 | Ítem sin lista **4** todavía | **200 parcial** (**Chicho**) | `prices_final_pesos["4"]=null` + `meta.lists_missing` incluye 4 |
@@ -170,7 +170,7 @@ Timeout sugerido endpoint: 60–90s; prices en paralelo (`asyncio.gather`) para 
 2. **Auth** — sin token M2M nuevo; usuario de servicio + permisos (auth de usuarios existente).
 3. **Sin lista 4** — 200 parcial (`null` + `meta.lists_missing`).
 4. **Stock e IVA** — solo con **flags**; por defecto **no**.
-5. **Spike** `pItem=<id>`: código implementado con `pItem=item_id`; **live GBP no alcanzable** desde el worktree de estudio (`GBP_PARSER_URL` → localhost:8000 connection refused). Validar en VPS/prod antes de tráfico real. Fallback no cableado: `scriptPriceListItems` (sin `Final_Pesos`).
+5. **Spike** `pItem=<id>`: código con `pItem=item_id` + **filtro por `item_id` en respuesta** (resguardo si GBP ignora `pItem`). Live spike en VPS/prod recomendado antes de tráfico (`GBP_PARSER_URL` default `http://localhost:8002`). Fallback no cableado: `scriptPriceListItems` (sin `Final_Pesos`).
 6. **Nombres nuevos en inglés** (path/campos/código).
 7. **Implementación:** `POST /api/integraciones/ml-publicar/abm/refresh` + permiso `integrations.ml_publicar_abm_refresh` + handoff [`handoff-ml-publicar-abm-refresh.md`](./handoff-ml-publicar-abm-refresh.md).
 
