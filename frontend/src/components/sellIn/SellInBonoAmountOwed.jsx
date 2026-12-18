@@ -41,15 +41,15 @@ function PartBody({ title, part, negative = false, emphasis = false, informative
     <tbody className={className}>
       {rows.map((r, index) => (
         <tr key={r.key}>
-            {index === 0 && (
-              <th scope="rowgroup" rowSpan={rows.length} className={styles.concept}>
-                {title}
-              </th>
-            )}
-            <td className={styles.currency} title={r.currency === 'ARS' ? 'Cada factura a su propio tipo de cambio' : undefined}>{r.label}</td>
-            <td className={styles.num}>{formatEntero(r.row.units)}</td>
-            <td className={styles.num}>{money(r.row.purchased, r.currency, r.negative)}</td>
-            <td className={styles.num}>{money(r.row.owed, r.currency, r.negative)}</td>
+          {index === 0 && (
+            <th scope="rowgroup" rowSpan={rows.length} className={styles.concept}>
+              {title}
+            </th>
+          )}
+          <td className={styles.currency} title={r.key === 'total-ars' ? 'Cada factura a su propio tipo de cambio' : undefined}>{r.label}</td>
+          <td className={styles.num}>{formatEntero(r.row.units)}</td>
+          <td className={styles.num}>{money(r.row.purchased, r.currency, r.negative)}</td>
+          <td className={styles.num}>{money(r.row.owed, r.currency, r.negative)}</td>
         </tr>
       ))}
     </tbody>

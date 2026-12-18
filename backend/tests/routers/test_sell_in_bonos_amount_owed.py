@@ -251,3 +251,20 @@ def test_s1_a_capped_bonus_subtracts_a_credit_note_at_the_rate_its_invoices_real
 
     assert _moneda(owed["invoices"], "USD")["owed"] == "360.00"
     assert _moneda(owed["credit_notes"], "USD")["owed"] == "36.00"
+
+
+def test_a_voided_bonus_owes_nothing_and_carries_no_amount(client, db, productos, sell_in, admin_user) -> None:
+    """GGA: costo SI applies active bonuses only, so a voided one has no invoices left; its period's credit notes must
+    not turn into a negative amount owed."""
+    bono = _bono(db, admin_user)
+    bono.estado = "anulada"
+    db.flush()
+    _nota_de_credito(db, 900040, ROUTER, "2026-10-20", 10, "200", curr_id=2, tc="1500")
+
+    [fila] = [
+        f
+        for f in client.get(BONOS, headers=sell_in, params={"estado": "anulada"}).json()["items"]
+        if f["id"] == bono.id
+    ]
+
+    assert "amount_owed" not in fila

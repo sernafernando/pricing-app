@@ -998,7 +998,9 @@ def serializar(db: Session, bonos: list[SellInBonoMarca]) -> list[dict]:
     for bono_id, (cantidad, por_moneda) in generado.de_bonos(db, costo).items():
         unidades[bono_id] = cantidad
         montos[bono_id] = {m: v.quantize(Decimal("0.01")) for m, v in por_moneda.items()}
-    debidos = amount_owed.for_bonuses(db, list(costo))
+    # Only an active one: costo SI applies active bonuses only, and a voided one owes nothing (no credit-note-only
+    # negative amount).
+    debidos = amount_owed.for_bonuses(db, [i for i, b in costo.items() if b.estado == "activa"])
     modelos = _modelos(db, ids)
     repartos = _repartos_de(db, [b.id for b in bonos if b.tipo == MONTO_TOTAL])
     listas = _listas(db, [b.id for b in bonos if b.alcance == "factura"])

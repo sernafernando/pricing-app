@@ -1,6 +1,6 @@
 # Sell in: el panel del bono muestra cuánto compraste y cuánto cobrar
 
-Área: Productos
+Área: Sell in / Sell out
 
 **Resumen ejecutivo:** el panel de un bono de marca sobre el costo de la venta ahora muestra el total comprado en el período y el monto que le corresponde cobrar a la marca. Por ejemplo, si se compraron USD 100 y el bono es del 3 %, muestra USD 3. Las notas de crédito del proveedor se restan y el stock que había en depósito al inicio se ve aparte, sin sumarse a lo que se cobra.
 
