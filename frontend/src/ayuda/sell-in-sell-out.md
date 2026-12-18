@@ -253,7 +253,7 @@ Tacticals: tipo, marca, moneda, contiene (tipo de línea), estado, cobranza, vig
 - **Nuevo grupo**: crea un grupo (según permiso).
 - **Crear tactical**: crea el tactical con todas sus líneas; **Cancelar** lo descarta después de confirmar.
 - **Aprobar** (acciones de una fila pendiente de Tacticals, en el panel de un bono, compra o campaña cargados sueltos, o en la fila de un offset de ganancia en **Cargas sueltas pendientes de aprobación**): después de confirmar, empieza a aplicar (permiso tacticals.aprobar).
-- **Editar** (acciones de una fila de Tacticals): abre **Editar tactical** con todo cargado; **Guardar cambios** lo vuelve a cargar con los datos nuevos, después de confirmar. En un tactical cobrado cambia solo nombre, nota, fecha hasta y topes.
+- **Editar** (acciones de una fila de Tacticals): abre **Editar tactical** con todo cargado; **Guardar cambios** lo vuelve a cargar con los datos nuevos, después de confirmar. En un tactical cobrado también abre **Editar tactical** con todos los campos, con un aviso arriba: se guardan el nombre, la nota, la fecha hasta y los topes (sin confirmación, no se recalcula nada); para cambiar montos o líneas, primero deshacé el cobro.
 - **Renovar** (acciones de una fila de Tacticals): abre **Nuevo tactical** cargado con ese tactical, con fechas nuevas por elegir, sus tiendas y su modo de tope.
 - **Anular** (acciones de una fila de Tacticals): anula el tactical con todas sus líneas, después de confirmar.
 - **Cargar cobro** / **Editar cobro** (columna Cobranza de una fila de Tacticals): abre el cuadro **Cobranza**; **Guardar** lo marca cobrado y **Deshacer cobro** lo vuelve a pendiente (según permiso).

@@ -9,7 +9,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render } from 'vitest-browser-react';
 import { page } from 'vitest/browser';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { setTheme } from './visualHelpers';
 import SellIn from '../../pages/SellIn';
 import { sellInAPI, sellInBonosAPI } from '../../services/sellInAPI';
@@ -179,30 +179,31 @@ describe.each([
     if (SHOTS_DIR) await page.screenshot({ path: `${SHOTS_DIR}/tacticals-acciones-${theme}-${width}.png` });
   });
 
-  it('opens the Editar dialog whole inside the window, with every line', async () => {
-    // The dialog is the collected tactical's edit (SISO S8, D1); one not collected opens the full Editar tactical.
+  it('Editar on a collected tactical goes to the full Editar tactical screen, never the reduced dialog', async () => {
+    // Owner 18/12: Editar always brings every field; the collected screen itself is tacticalEditarCobrado.visual.
     tacticalsAPI.listar.mockResolvedValue({ data: pagina([{ ...TACTICALS[0], cobranza: COBRANZA_FONDO }, ...TACTICALS.slice(1)]) });
     await page.viewport(width, height);
     setTheme(theme);
     document.body.style.background = 'var(--cf-bg-app)';
+    const Destino = () => {
+      const { pathname, search } = useLocation();
+      return <p>{`Abrió ${pathname}${search}`}</p>;
+    };
     const screen = await render(
       <MemoryRouter initialEntries={['/sell-in?tab=tacticals']}>
         <Shell>
-          <SellIn />
+          <Routes>
+            <Route path="/sell-in" element={<SellIn />} />
+            <Route path="/sell-in/tactical/nuevo" element={<Destino />} />
+          </Routes>
         </Shell>
       </MemoryRouter>,
     );
 
     await screen.getByRole('button', { name: `Acciones de ${TACTICAL_BPS.nombre}` }).click();
     await screen.getByRole('menuitem', { name: 'Editar' }).click();
-    const dialogo = screen.getByRole('dialog', { name: `Editar ${TACTICAL_BPS.nombre}` });
-    await expect.element(dialogo).toBeVisible();
-    await expect.element(screen.getByLabelText('Tope de monto de la línea 2')).toBeVisible();
-    const caja = document.querySelector('[role="dialog"]').getBoundingClientRect();
-    expect(caja.top).toBeGreaterThanOrEqual(0);
-    expect(caja.bottom).toBeLessThanOrEqual(height + 0.5);
-    expect(caja.right).toBeLessThanOrEqual(width + 0.5);
-    if (SHOTS_DIR) await page.screenshot({ path: `${SHOTS_DIR}/tacticals-editar-${theme}-${width}.png` });
+    await expect.element(screen.getByText(`Abrió /sell-in/tactical/nuevo?tipo=sell_out&editar=${TACTICAL_BPS.id}`)).toBeVisible();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
   });
 
   it('shows Nuevo tactical on the tab and opens the Anular dialog whole', async () => {

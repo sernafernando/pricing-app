@@ -276,7 +276,7 @@ describe('TacticalsList Editar opens the full edit (SISO S8)', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
-  it('opens only the safe fields dialog on a collected tactical', async () => {
+  it('opens the full edit also on a collected tactical (owner 18/12: never the reduced dialog)', async () => {
     const COBRADO = { ...BPS, cobranza: COBRANZA_FONDO };
     tacticalsAPI.listar.mockResolvedValue({ data: pagina([COBRADO, REBATE], 2) });
     const onEditar = vi.fn();
@@ -284,8 +284,8 @@ describe('TacticalsList Editar opens the full edit (SISO S8)', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Acciones de Tacticals BPS Noviembre Q1FY27' }));
     await userEvent.click(screen.getByRole('menuitem', { name: 'Editar' }));
 
-    expect(onEditar).not.toHaveBeenCalled();
-    expect(screen.getByRole('dialog', { name: 'Editar Tacticals BPS Noviembre Q1FY27' })).toBeInTheDocument();
+    expect(onEditar).toHaveBeenCalledWith(COBRADO);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 });
 

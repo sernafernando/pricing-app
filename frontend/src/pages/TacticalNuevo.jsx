@@ -8,7 +8,9 @@
  * creates a NEW tactical and leaves the old one as it is.
  * `?editar=<id>` (Editar, SISO S8) opens it prefilled from that tactical with its dates and invoices (`edicionDe`):
  * after a confirmation that names what is recomputed (`impactoDe`), saving replaces that same tactical
- * (`PUT /tacticals/{id}`), as if it were loaded again from scratch.
+ * (`PUT /tacticals/{id}`), as if it were loaded again from scratch. A collected tactical opens the same full form
+ * (owner 18/12): it saves only the name, the note, the end date and the caps (`PATCH`), and asks to undo the
+ * collection first for any other change.
  */
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
@@ -19,6 +21,7 @@ import { apiErrorMessage } from '../utils/apiErrorMessage';
 import TacticalDatos from '../components/tactical/TacticalDatos';
 import TacticalConfirmarEdicion from '../components/tactical/TacticalConfirmarEdicion';
 import AvisoAprobacion from '../components/tacticals/AvisoAprobacion';
+import { cambiosSeguros } from '../components/tacticals/tacticalEditar';
 import TacticalDescartar from '../components/tactical/TacticalDescartar';
 import TacticalLinea from '../components/tactical/TacticalLinea';
 import {
@@ -192,6 +195,7 @@ export default function TacticalNuevo() {
   const [cargando, setCargando] = useState(Boolean(desde));
   const [aRenovar, setARenovar] = useState(null);
   const [original, setOriginal] = useState(null); // the tactical being edited, for the confirmation
+  const [inicial, setInicial] = useState(null); // its form as loaded: a collected one sends only what changed safely
   const [confirmar, setConfirmar] = useState(false);
   // The tactical is read once; its stores map to the picker's groups once those arrive too.
   useEffect(() => {
@@ -212,9 +216,13 @@ export default function TacticalNuevo() {
   useEffect(() => {
     if (!aRenovar || !tiendasCargadas) return;
     const cargado = (editar ? edicionDe : renovacionDe)(aRenovar, gruposTiendas);
+    const lineasCargadas = cargado.lineas.length ? cargado.lineas : [nuevaLinea(cargado.form.marcas[0])];
     setForm(cargado.form);
-    setLineas(cargado.lineas.length ? cargado.lineas : [nuevaLinea(cargado.form.marcas[0])]);
-    if (editar) setOriginal(aRenovar);
+    setLineas(lineasCargadas);
+    if (editar) {
+      setOriginal(aRenovar);
+      setInicial({ form: cargado.form, lineas: lineasCargadas });
+    }
     setARenovar(null);
     setCargando(false);
   }, [aRenovar, tiendasCargadas, gruposTiendas, editar]);
@@ -280,6 +288,10 @@ export default function TacticalNuevo() {
     }
     setError(null);
     setMarcarFaltantes(false);
+    if (editar && original?.cobranza) {
+      guardarCobrado();
+      return;
+    }
     if (editar) {
       setConfirmar(true);
       return;
@@ -296,6 +308,27 @@ export default function TacticalNuevo() {
       navigate(tipo.volver, { state: { aviso: `${aviso} Queda pendiente de aprobación.` } });
     } catch (err) {
       setError(conLineaDeLaPantalla(apiErrorMessage(err, 'No se pudo crear el tactical.'), origen));
+      setEnviando(false);
+    }
+  };
+
+  // A collected tactical keeps its money until the collection is undone (S8, D1; owner 18/12 the full form anyway):
+  // the safe fields go with PATCH, no confirmation (nothing is recomputed); any other change is refused here.
+  const guardarCobrado = async () => {
+    const { body, origen } = cuerpoDe(form, lineas, gruposTiendas, alcancePorTienda);
+    const antes = cuerpoDe(inicial.form, inicial.lineas, gruposTiendas, ALCANCE_POR_TIENDA && inicial.form.tipo === 'sell_out').body;
+    const cambios = cambiosSeguros(antes, body);
+    if (!cambios) {
+      setError('El tactical está cobrado: solo se guardan el nombre, la nota, la fecha hasta y los topes. Para cambiar el resto, primero deshacé el cobro.');
+      return;
+    }
+    setEnviando(true);
+    try {
+      if (Object.keys(cambios).length) await tacticalsAPI.editar(editar, cambios);
+      const aviso = `Tactical actualizado: ${body.nombre} · ${lineas.length} ${plural(lineas.length, 'línea', 'líneas')}.`;
+      navigate(tipo.volver, { state: { aviso } });
+    } catch (err) {
+      setError(conLineaDeLaPantalla(apiErrorMessage(err, 'No se pudieron guardar los cambios.'), origen));
       setEnviando(false);
     }
   };
@@ -354,7 +387,7 @@ export default function TacticalNuevo() {
         </div>
       </header>
 
-      {(!editar || original) && <AvisoAprobacion editando={Boolean(editar)} estado={original?.estado} />}
+      {(!editar || original) && <AvisoAprobacion editando={Boolean(editar)} estado={original?.estado} cobrado={Boolean(original?.cobranza)} />}
 
       {error && (
         <div className={styles.error} role="alert">

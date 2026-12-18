@@ -95,3 +95,34 @@ export function cuerpoDeEdicion(tactical, valores) {
   if (lineas.length) cuerpo.lineas = lineas;
   return cuerpo;
 }
+
+/**
+ * A collected tactical edited in the full form (owner 18/12): its money stays until the collection is undone, so only
+ * the safe fields go, as the PATCH body. `antes` and `despues` are the full form's PUT bodies (`cuerpoDe`) as loaded
+ * and as saved; their lines are the tactical's lines in order (line N is `lineas[N - 1]`). Null when anything else
+ * changed (values, lines, scope, dates other than the end date).
+ */
+export function cambiosSeguros(antes, despues) {
+  const sin = (objeto, claves) => Object.fromEntries(Object.entries(objeto).filter(([clave]) => !claves.includes(clave)));
+  const seguros = (cuerpo) => ({
+    resto: sin(cuerpo, ['nombre', 'nota', 'fecha_hasta', 'lineas']),
+    lineas: cuerpo.lineas.map((linea) => sin(linea, ['tope_unidades', 'tope_monto'])),
+  });
+  const a = seguros(antes);
+  const d = seguros(despues);
+  if (JSON.stringify(a) !== JSON.stringify(d)) return null;
+  const cuerpo = {};
+  if (despues.nombre !== antes.nombre) cuerpo.nombre = despues.nombre;
+  if (despues.nota !== antes.nota) cuerpo.nota = despues.nota;
+  if (despues.fecha_hasta !== antes.fecha_hasta) cuerpo.fecha_hasta = despues.fecha_hasta;
+  const lineas = [];
+  despues.lineas.forEach((linea, index) => {
+    const previa = antes.lineas[index];
+    const cambio = { linea: index + 1 };
+    if (linea.tope_unidades !== previa.tope_unidades) cambio.tope_unidades = linea.tope_unidades;
+    if (linea.tope_monto !== previa.tope_monto) cambio.tope_monto = linea.tope_monto;
+    if (Object.keys(cambio).length > 1) lineas.push(cambio);
+  });
+  if (lineas.length) cuerpo.lineas = lineas;
+  return cuerpo;
+}

@@ -4,7 +4,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import { TACTICAL_BPS, TACTICAL_REBATE } from './tacticalsFixtures';
-import { cuerpoDeEdicion, problemaDeEdicion, valoresDeEdicion } from './tacticalEditar';
+import { cambiosSeguros, cuerpoDeEdicion, problemaDeEdicion, valoresDeEdicion } from './tacticalEditar';
 
 describe('valoresDeEdicion', () => {
   it("one row per line with its caps and the most any of its children already used", () => {
@@ -112,5 +112,42 @@ describe('an invoice tactical (factura sin fecha S4)', () => {
     expect(problemaDeEdicion(valores, true)).toBeNull();
     expect(problemaDeEdicion(valores)).toBe('Elegí la fecha hasta.');
     expect(cuerpoDeEdicion(tactical, { ...valoresDeEdicion(tactical), nombre: 'Otro' })).toEqual({ nombre: 'Otro' });
+  });
+});
+
+describe('cambiosSeguros (a collected tactical in the full form, owner 18/12)', () => {
+  const cuerpo = (cambios = {}, lineas = [{}, {}]) => ({
+    tipo: 'sell_out',
+    nombre: 'BPS',
+    nota: null,
+    fecha_desde: '2026-11-01',
+    fecha_hasta: '2026-11-30',
+    moneda: 'USD',
+    lineas: lineas.map((l, i) => ({ alcance: 'marca', marca: 'HP', valor: 10 + i, tope_unidades: 100, tope_monto: null, ...l })),
+    ...cambios,
+  });
+
+  it('sends only the safe fields that changed, each line by its number', () => {
+    const despues = cuerpo({ nombre: 'BPS Nov', nota: 'ok', fecha_hasta: '2026-12-15' }, [{}, { tope_unidades: null, tope_monto: 500 }]);
+    expect(cambiosSeguros(cuerpo(), despues)).toEqual({
+      nombre: 'BPS Nov',
+      nota: 'ok',
+      fecha_hasta: '2026-12-15',
+      lineas: [{ linea: 2, tope_unidades: null, tope_monto: 500 }],
+    });
+  });
+
+  it('nothing changed is an empty body', () => {
+    expect(cambiosSeguros(cuerpo(), cuerpo())).toEqual({});
+  });
+
+  it.each([
+    ['a value', cuerpo({}, [{}, { valor: 99 }])],
+    ['a start date', cuerpo({ fecha_desde: '2026-11-02' })],
+    ['the currency', cuerpo({ moneda: 'ARS' })],
+    ['a line more', cuerpo({}, [{}, {}, {}])],
+    ['a line less', cuerpo({}, [{}])],
+  ])('any other change (%s) is null', (_, despues) => {
+    expect(cambiosSeguros(cuerpo(), despues)).toBeNull();
   });
 });
