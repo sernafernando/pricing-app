@@ -82,8 +82,8 @@ function KpisCobranza({ kpis, pendientesAprobacion, onVerPendientes }) {
  * tactical with its overall progress; expanding a row shows its lines with their caps and usage. A new `version`
  * (the page's "Actualizar") asks the list again. A row of a kind the user manages (`puedeGestionar(tipo)`) has an
  * actions menu (tacticals F1): Aprobar, on a pending tactical for a user with `tacticals.aprobar` (`puedeAprobar`,
- * even without the kind's gestionar; tacticals approval S8), asks for confirmation and approves it; Editar, on a tactical that is not voided, hands it to `onEditar` (the full edit, S8);
- * a collected one (or without `onEditar`) opens the Editar dialog instead (only name, note, end date and caps) and
+ * even without the kind's gestionar; tacticals approval S8), asks for confirmation and approves it; Editar, on a tactical that is not voided, hands it to `onEditar` (the full edit, S8),
+ * also a collected one (owner 18/12); without `onEditar` it opens the Editar dialog instead (only name, note, end date and caps) and
  * asks the list again after saving; Renovar hands the tactical to `onRenovar`; Anular, on a tactical that is not voided, asks for
  * confirmation, voids it and its children, asks the list again and tells `onCambio` (the page's tab count). An
  * expanded line's "Ver ventas" hands that line to `onVerLinea` (the page opens its record). `tipoInicial` (`todos`,
@@ -162,8 +162,8 @@ export default function TacticalsList({ marcas = [], version = 0, puedeGestionar
     const aprobar = puedeAprobar && tactical.estado === 'pendiente' ? [{ label: 'Aprobar', onSelect: () => setAprobando(tactical) }] : [];
     if (!puedeGestionar(tactical.tipo)) return aprobar;
     const acciones = [...aprobar];
-    // A collected tactical changes no money until its collection is undone (S8, D1): only the safe fields' dialog.
-    const editar = () => (onEditar && !tactical.cobranza ? onEditar(tactical) : setEditando(tactical));
+    // Editar is always the full form (owner 18/12), a collected tactical too: that form keeps its money as it is.
+    const editar = () => (onEditar ? onEditar(tactical) : setEditando(tactical));
     if (tactical.estado !== 'anulado') acciones.push({ label: 'Editar', onSelect: editar });
     if (onRenovar) acciones.push({ label: 'Renovar', onSelect: () => onRenovar(tactical) });
     if (tactical.estado !== 'anulado') acciones.push({ label: 'Anular', onSelect: () => setAnulando(tactical) });
