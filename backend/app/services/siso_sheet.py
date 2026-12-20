@@ -456,7 +456,6 @@ def _pendientes(tab: dict, campanas: list[dict]) -> None:
             ["Total pendiente"]
             + [Formula(f"=SUM({_columna(i)}{primera}:{_columna(i)}{ultima})") for i in range(1, len(meses) + 2)]
         )
-    tab["fin_tablas"] = len(filas)
 
 
 def _columna(i: int) -> str:
