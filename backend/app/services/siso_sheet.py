@@ -260,10 +260,25 @@ def _orden(c: dict) -> tuple:
     return c["hasta"], c["nombre"].casefold(), c["id"]
 
 
+def titulo_hoja(marca: str) -> str:
+    """A brand's tab title (Google caps it; 90 leaves room)."""
+    return marca[:90]
+
+
+def ref_hoja(titulo: str) -> str:
+    """A tab name as a formula reference: quoted, its apostrophes doubled ('L''OREAL')."""
+    return "'" + titulo_hoja(titulo).replace("'", "''") + "'"
+
+
+def columnas(tab: dict) -> int:
+    """The columns a tab is created with: Ale's 11, or more when a row is wider (the unpaid tables, by month)."""
+    return max([11] + [len(f) for f in tab["filas"]])
+
+
 def _estado_pago(id_campana: int) -> str:
     """Reads "Pagada" from the Resumen by campaign ID, as Ale's tabs do (es_MX separator ',')."""
     return Formula(
-        f"=IFNA(SWITCH(INDEX('{RESUMEN}'!H:H,MATCH({id_campana},'{RESUMEN}'!K:K,0)),"
+        f"=IFNA(SWITCH(INDEX({ref_hoja(RESUMEN)}!H:H,MATCH({id_campana},{ref_hoja(RESUMEN)}!K:K,0)),"
         '"Sí","Pagado","No","Pendiente",""),"")'
     )
 
@@ -333,7 +348,7 @@ def _resumen(titulo: str, campanas: list[dict], marcas: dict, corte: datetime, c
     if not con_activa:
         del encabezado[8]
     ancho = len(encabezado)
-    actualizado = corte.strftime("%d/%m/%Y, %H:%M") if con_activa else Formula(f"='{RESUMEN}'!D1")
+    actualizado = corte.strftime("%d/%m/%Y, %H:%M") if con_activa else Formula(f"={ref_hoja(RESUMEN)}!D1")
     filas: list[list] = [[titulo, "", ACTUALIZACION, actualizado], ["Total visible"], encabezado, []]
     bandas: list[int] = []
     links: list[tuple[int, str, int, str]] = []
@@ -364,8 +379,8 @@ def _resumen(titulo: str, campanas: list[dict], marcas: dict, corte: datetime, c
                     c["nombre"],
                     ", ".join(c["marcas"]),
                     c["tipo"],
-                    Formula(f"='{marca}'!E{total}"),
-                    Formula(f"='{marca}'!F{total}"),
+                    Formula(f"={ref_hoja(marca)}!E{total}"),
+                    Formula(f"={ref_hoja(marca)}!F{total}"),
                     "Sí" if c["pagado"] else "No",
                 ]
                 + activa
@@ -477,6 +492,8 @@ def _celda(v: Any) -> Any:
     swap d/m. Formulas use the es_MX separator (,)."""
     if isinstance(v, date):
         return f"=DATE({v.year},{v.month},{v.day})"
+    if isinstance(v, Decimal):
+        return float(v)
     if isinstance(v, Formula):
         return str(v)
     if isinstance(v, str) and v:
@@ -610,11 +627,11 @@ def formatos(libro: dict, hoja: dict[str, int]) -> list[dict]:
     # "resumen rodo": Ale's dark tab, white text at 14.
     g, n, ancho = hoja[RODO], len(rodo["filas"]), rodo["ancho"]
     req += _grilla(g, 3, [210, 195, 700, 260, 190, 195, 195, 105, 250, 140], {1: 37, 3: 33})
-    req.append(_estilo(g, 1, max(n, 1), max(ancho, 8), "#000000", "#ffffff", False, 14))
+    req.append(_estilo(g, 1, max(n, 1), columnas(rodo), "#000000", "#ffffff", False, 14))
     req += [_estilo(g, f, f, ancho, bold=True) for f in [1, 2, 3, *rodo["bandas"]]]
     req.append(_numero_formato(g, 5, rodo["nota"], 0, 2, "DATE", "dd/mm/yyyy"))
     req.append(_numero_formato(g, 2, rodo["nota"], 5, 7, "NUMBER", "#,##0.00"))
-    req.append(_numero_formato(g, rodo["tablas"][0], n, 1, 26, "NUMBER", "#,##0.00"))
+    req.append(_numero_formato(g, rodo["tablas"][0], n, 1, columnas(rodo), "NUMBER", "#,##0.00"))
     req.append(_filtro(g, rodo["ultima_dato"], ancho))
 
     for marca, m in libro["marcas"].items():
@@ -674,11 +691,11 @@ def escribir(sh: Any, libro: dict, rnd: Optional[random.Random] = None) -> None:
                     "addSheet": {
                         "properties": {
                             "sheetId": gid,
-                            "title": titulo[:90],
+                            "title": titulo_hoja(titulo),
                             "index": i,
                             "gridProperties": {
                                 "rowCount": max(len(tab["filas"]) + 5, 50),
-                                "columnCount": max([11] + [len(f) for f in tab["filas"]]),
+                                "columnCount": columnas(tab),
                             },
                         }
                     }
@@ -694,7 +711,7 @@ def escribir(sh: Any, libro: dict, rnd: Optional[random.Random] = None) -> None:
     sh.values_batch_update(
         {
             "valueInputOption": "USER_ENTERED",
-            "data": [{"range": f"'{titulo[:90]}'!A1", "values": _literal(tab["filas"])} for titulo, tab in titulos],
+            "data": [{"range": f"{ref_hoja(titulo)}!A1", "values": _literal(tab["filas"])} for titulo, tab in titulos],
         }
     )
     req = formatos(libro, hoja)

@@ -360,3 +360,28 @@ def test_text_from_pricing_that_starts_with_equals_is_written_as_text() -> None:
     cabecera = asus[libro["marcas"]["ASUS"]["fila_de"][91] - 1]
     assert S._celda(cabecera[1]) == '\'=IMPORTXML("http://x","//a")'
     assert S._celda(cabecera[10]).startswith("=IFNA(")  # the code's own formula stays a formula
+
+
+def test_no_format_request_reaches_past_its_tab_grid(libro) -> None:
+    hoja = {S.RESUMEN: 1, S.RODO: 2, "ASUS": 30, "GAUSS": 40, "TP-LINK": 50}
+    columnas = {
+        hoja[S.RESUMEN]: S.columnas(libro["resumen"]),
+        hoja[S.RODO]: S.columnas(libro["rodo"]),
+        **{hoja[m]: S.columnas(t) for m, t in libro["marcas"].items()},
+    }
+    for req in S.formatos(libro, hoja):
+        rango = next(iter(req.values())).get("range", {})
+        if "endColumnIndex" in rango and rango.get("dimension") is None:
+            assert rango["endColumnIndex"] <= columnas[rango["sheetId"]], req
+
+
+def test_a_brand_with_an_apostrophe_is_quoted_in_formulas() -> None:
+    oreal = _campana(92, "Promo", "L'OREAL", date(2026, 12, 31), ASUS["lineas"])
+    libro = S.armar([oreal], CORTE)
+    total = libro["marcas"]["L'OREAL"]["total_de"][92]
+    fila = next(f for f in libro["resumen"]["filas"] if len(f) == 11 and f[10] == 92)
+    assert fila[5:7] == [f"='L''OREAL'!E{total}", f"='L''OREAL'!F{total}"]
+
+
+def test_decimal_values_are_sent_as_numbers() -> None:
+    assert S._celda(Decimal("62")) == 62.0 and isinstance(S._celda(Decimal("62")), float)
