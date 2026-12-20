@@ -171,6 +171,33 @@ class TestLeer:
         assert r.status_code == 200
         assert "filename*=UTF-8''factura%20%E2%80%93%20%E2%82%AC.pdf" in r.headers["content-disposition"]
 
+    @pytest.mark.parametrize(
+        ("tipo", "archivo", "servido"),
+        [
+            ("image/png", "adjunto-2.png", "image/png"),  # an inline image with only a Content-ID
+            ("message/rfc822", "adjunto-2.eml", "application/octet-stream"),  # a forwarded mail
+            ("application/x-inventado", "adjunto-2", "application/octet-stream"),  # no known extension
+            (None, "adjunto-2", "application/octet-stream"),
+        ],
+    )
+    def test_an_unnamed_attachment_downloads_with_an_extension_from_its_type(
+        self, client, db, auth_headers, ver, datos, monkeypatch, tipo, archivo, servido
+    ):
+        """mail-attachments-formatting S1: a part without a filename (inline image, forwarded mail) downloaded as
+        `adjunto-1` with no extension, which the OS cannot open. Its number is the one the reader shows."""
+        monkeypatch.setattr(servicio, "bajar_adjunto", lambda *a: b"\x89PNG-bytes")
+        m3 = datos["m3"]
+        db.add(MailAdjunto(mensaje_id=m3.id, indice=1, nombre=None, tipo=tipo, tamano=10))
+        db.commit()
+        r = client.get(f"/api/mail/mensajes/{m3.id}/adjuntos/1", headers=auth_headers)
+        assert r.status_code == 200, r.text
+        assert r.content == b"\x89PNG-bytes"
+        assert r.headers["content-type"].startswith(servido)
+        assert r.headers["x-content-type-options"] == "nosniff"
+        assert r.headers["content-disposition"] == f"attachment; filename=\"{archivo}\"; filename*=UTF-8''{archivo}"
+        leido = client.get(f"/api/mail/mensajes/{m3.id}", headers=auth_headers).json()
+        assert leido["adjuntos"][1] == {"indice": 1, "nombre": None, "tipo": tipo, "tamano": 10}  # metadata as received
+
 
 class TestLeidos:
     """Owner 15/12: he could not tell read mail from unread. A received mail starts as the server has it (\\Seen) and

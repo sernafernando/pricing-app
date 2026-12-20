@@ -19,6 +19,7 @@ import Redactar from '../components/mail/Redactar';
 import AccionesMasivas from '../components/mail/AccionesMasivas';
 import ArbolCarpetas from '../components/mail/ArbolCarpetas';
 import MailLector from '../components/mail/MailLector';
+import { downloadAttachment } from '../components/mail/downloadAttachment';
 import CuentaTag from '../components/mail/CuentaTag';
 import FirmaForm from '../components/mail/FirmaForm';
 import ModalTesla from '../components/ModalTesla';
@@ -201,15 +202,9 @@ export default function MailBandeja() {
 
   const bajar = async (adjunto) => {
     try {
-      const { data } = await api.get(`/mail/mensajes/${abierto.id}/adjuntos/${adjunto.indice}`, { responseType: 'blob' });
-      const url = URL.createObjectURL(data);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = adjunto.nombre || `adjunto-${adjunto.indice}`;
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(url), 1000); // some browsers start the download after click returns
-    } catch {
-      setError('No se pudo bajar el adjunto');
+      await downloadAttachment(abierto.id, adjunto, 'No se pudo bajar el adjunto');
+    } catch (err) {
+      setError(err.message);
     }
   };
 
