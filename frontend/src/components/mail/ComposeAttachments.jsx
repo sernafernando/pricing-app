@@ -6,7 +6,9 @@ import propios from './ComposeAttachments.module.css';
 // The server's limits (backend/app/services/mail/attachments.py): checked here too so a selection that does not fit
 // is refused whole and said, never sent without some of its files.
 export const MAX_ARCHIVOS = 10;
-export const MAX_BYTES = 10 * 1024 * 1024;
+const BYTES_PER_MIB = 1024 * 1024;
+export const MAX_BYTES = 10 * BYTES_PER_MIB;
+const MAX_SIZE_LABEL = `${MAX_BYTES / BYTES_PER_MIB} MB`;
 
 const tamano = (bytes) =>
   bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1).replace('.', ',')} MB`;
@@ -23,7 +25,7 @@ export default function ComposeAttachments({ archivos, onCambiar, deshabilitado 
     if (archivos.length + nuevos.length > MAX_ARCHIVOS) {
       setError(`Podés adjuntar hasta ${MAX_ARCHIVOS} archivos por mail`);
     } else if (total + nuevos.reduce((suma, a) => suma + a.size, 0) > MAX_BYTES) {
-      setError('Los adjuntos superan los 10 MB en total');
+      setError(`Los adjuntos superan los ${MAX_SIZE_LABEL} en total`);
     } else {
       setError(null);
       onCambiar([...archivos, ...nuevos]);
@@ -51,7 +53,7 @@ export default function ComposeAttachments({ archivos, onCambiar, deshabilitado 
         </label>
         <span className={styles.secundario}>
           {archivos.length > 0 && `${archivos.length} de ${MAX_ARCHIVOS} · ${tamano(total)} · `}
-          Hasta {MAX_ARCHIVOS} archivos y 10 MB en total
+          Hasta {MAX_ARCHIVOS} archivos y {MAX_SIZE_LABEL} en total
         </span>
       </div>
       {error && (
