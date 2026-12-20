@@ -104,10 +104,12 @@ export function CostoSiListaCell({ p }) {
 export function promoClasicaDe(p) {
   if (!p.mejor_oferta_precio) return null;
   const markup = p.mejor_oferta_markup !== null && p.mejor_oferta_markup !== undefined ? p.mejor_oferta_markup * 100 : null;
+  const resumen = `${pesos(p.mejor_oferta_precio)}${markup !== null ? ` · ${markup.toFixed(2)}%` : ''}`;
   return {
     precio: pesos(p.mejor_oferta_precio),
     markup,
-    texto: `Promo ${pesos(p.mejor_oferta_precio)}${markup !== null ? ` · ${markup.toFixed(2)}%` : ''}`,
+    resumen,
+    texto: `Promo ${resumen}`,
     detalle: offerDetails(p).filter((linea) => !linea.startsWith('Rebate')),
   };
 }
@@ -123,7 +125,7 @@ export function ClasicaCell({ p, ctx }) {
         sellOut={soResumenDe(p, 'clasica')}
         detalle={[
           sinMarkup && 'Sin costo en pesos: no se calcula el markup',
-          promo && `Promo: ${promo.texto.slice('Promo '.length)}`,
+          promo && `Promo: ${promo.resumen}`,
           ...(promo?.detalle ?? []),
         ]}
       >
