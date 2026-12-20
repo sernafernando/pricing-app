@@ -1806,7 +1806,7 @@ export default function Tienda() {
                   <th onClick={(e) => handleOrdenar('marca', e)}>
                     Marca {getIconoOrden('marca')} {getNumeroOrden('marca') && <span>{getNumeroOrden('marca')}</span>}
                   </th>
-                  <th onClick={(e) => handleOrdenar('stock', e)}>
+                  <th className="tienda-stock-cell" onClick={(e) => handleOrdenar('stock', e)}>
                     Stock {getIconoOrden('stock')} {getNumeroOrden('stock') && <span>{getNumeroOrden('stock')}</span>}
                   </th>
                   {puedeVerCostos ? (
@@ -1887,7 +1887,7 @@ export default function Tienda() {
                       <DescripcionCell p={p} />
                     </td>
                     <td>{p.marca}</td>
-                    <td><StockConOc stock={p.stock} ocPendiente={p.oc_pendiente} /></td>
+                    <td className="tienda-stock-cell"><StockConOc stock={p.stock} ocPendiente={p.oc_pendiente} /></td>
                     <td>
                       <CostoListaCell p={p} />
                     </td>

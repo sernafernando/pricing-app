@@ -9,10 +9,10 @@ import CostoSiCell from '../CostoSiCell';
 import SellInOutLine from '../SellInOutLine';
 import { sellOutResumen } from '../sellInOutResumen';
 import { tiendaSellInOutDe } from '../../utils/tiendaSellInOut';
-import { Ban, CreditCard } from 'lucide-react';
 import { formatCostoLista, getMarkupColor } from './tiendaCellUtils';
 import { CeldaFina } from './CeldaFina';
 import { usePermisos } from '../../contexts/PermisosContext';
+import { offerDetails } from '../pricing/offerDetails';
 
 const pesos = (monto) => `$${monto.toLocaleString('es-AR')}`;
 const soResumenDe = (p, key) => sellOutResumen(tiendaSellInOutDe(p.sell_in_out, key), key);
@@ -95,33 +95,36 @@ export function CostoSiListaCell({ p }) {
   );
 }
 
-/** The Rebate summary of Precio Clásica as tooltip lines ("Filas finas"). */
-function rebateDetalle(p) {
-  if (!p.participa_rebate || !p.precio_rebate) return [];
-  const markup = p.markup_rebate !== null && p.markup_rebate !== undefined ? ` · ${p.markup_rebate.toFixed(2)}%` : '';
-  return [
-    `Rebate: $${p.precio_rebate.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}${markup}`,
-    p.out_of_cards ? 'Out of Cards' : 'En cards',
-  ];
+/**
+ * The best ML promo of the row (`mejor_oferta_*`, the same fields as Productos' Mejor Oferta), shown in Precio Clásica
+ * in place of the Rebate block (owner 17/12: "Agregar las promos y sacar rebate a la columna clásica de tienda").
+ * Null without a promo. Its markup comes as a fraction, like in Productos. The promo's own "Rebate $" detail is left
+ * out so the column carries no rebate figure at all.
+ */
+export function promoClasicaDe(p) {
+  if (!p.mejor_oferta_precio) return null;
+  const markup = p.mejor_oferta_markup !== null && p.mejor_oferta_markup !== undefined ? p.mejor_oferta_markup * 100 : null;
+  return {
+    precio: pesos(p.mejor_oferta_precio),
+    markup,
+    texto: `Promo ${pesos(p.mejor_oferta_precio)}${markup !== null ? ` · ${markup.toFixed(2)}%` : ''}`,
+    detalle: offerDetails(p).filter((linea) => !linea.startsWith('Rebate')),
+  };
 }
 
-/** Precio Clásica (read only): price, markup, c/ SO and the Rebate summary. */
+/** Precio Clásica (read only): price, markup, c/ SO and the best promo. */
 export function ClasicaCell({ p, ctx }) {
+  const promo = promoClasicaDe(p);
   if (ctx?.densa) {
     const sinMarkup = (p.markup === null || p.markup === undefined) && p.precio_lista_ml;
-    const clasicaSo = soResumenDe(p, 'clasica');
-    const rebateSo = p.participa_rebate && p.precio_rebate ? soResumenDe(p, 'rebate') : null;
-    const sellOuts = [
-      clasicaSo,
-      rebateSo && { ...rebateSo, texto: `Reb ${rebateSo.texto}` },
-    ].filter(Boolean);
     return (
       <CeldaFina
         markup={p.markup}
-        sellOut={sellOuts}
+        sellOut={soResumenDe(p, 'clasica')}
         detalle={[
           sinMarkup && 'Sin costo en pesos: no se calcula el markup',
-          ...rebateDetalle(p),
+          promo && `Promo: ${promo.texto.slice('Promo '.length)}`,
+          ...(promo?.detalle ?? []),
         ]}
       >
         {p.precio_lista_ml ? pesos(p.precio_lista_ml) : 'Sin precio'}
@@ -148,23 +151,19 @@ export function ClasicaCell({ p, ctx }) {
             —
           </div>
         ) : null}
-        {/* Resumen de la columna Rebate (solo lectura) */}
-        {p.participa_rebate && p.precio_rebate ? (
-          <div className="clasica-rebate-resumen">
-            <span className="clasica-rebate-label">Rebate</span>
-            <div className="rebate-price">
-              ${p.precio_rebate.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-            </div>
-            {p.markup_rebate !== null && p.markup_rebate !== undefined && (
-              <div className="markup-display" style={{ color: getMarkupColor(p.markup_rebate) }}>
-                {p.markup_rebate.toFixed(2)}%
+        {/* The best ML promo (read only) */}
+        {promo ? (
+          <div className="clasica-promo-resumen">
+            <span className="clasica-promo-label">Promo</span>
+            <div className="clasica-promo-precio">{promo.precio}</div>
+            {promo.markup !== null && (
+              <div className="markup-display" style={{ color: getMarkupColor(promo.markup) }}>
+                {promo.markup.toFixed(2)}%
               </div>
             )}
-            <SellInOutLine sellInOut={tiendaSellInOutDe(p.sell_in_out, 'rebate')} markupKey="rebate" />
-            <div className={`clasica-out-of-cards ${p.out_of_cards ? 'is-out' : 'is-in'}`}>
-              {p.out_of_cards ? <Ban size={12} aria-hidden="true" /> : <CreditCard size={12} aria-hidden="true" />}
-              <span>{p.out_of_cards ? 'Out of Cards' : 'En cards'}</span>
-            </div>
+            {promo.detalle.map((linea) => (
+              <div key={linea} className="clasica-promo-detalle">{linea}</div>
+            ))}
           </div>
         ) : null}
       </div>

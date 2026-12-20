@@ -1073,14 +1073,14 @@
   margin: 0;
 }
 
-/* Resumen de la columna Rebate dentro de la celda Clásica (solo lectura) */
-.clasica-rebate-resumen {
+/* The best ML promo inside the Clásica cell (read only), in place of the Rebate block (owner 17/12) */
+.clasica-promo-resumen {
   margin-top: 6px;
   padding-top: 4px;
   border-top: 1px dashed var(--border-secondary);
 }
 
-.clasica-rebate-label {
+.clasica-promo-label {
   display: block;
   font-size: 9px;
   font-weight: 600;
@@ -1090,22 +1090,20 @@
   opacity: 0.7;
 }
 
-.clasica-out-of-cards {
-  display: flex;
-  align-items: center;
-  gap: 3px;
-  margin-top: 2px;
-  font-size: 10px;
+.clasica-promo-precio {
   font-weight: 600;
+  color: var(--text-primary);
 }
 
-.clasica-out-of-cards.is-out {
-  color: var(--error);
-}
-
-.clasica-out-of-cards.is-in {
+.clasica-promo-detalle {
+  font-size: 10px;
   color: var(--text-secondary);
-  opacity: 0.7;
+}
+
+/* Stock centered in its column (owner 17/12: "Centrar el stock en la columna") */
+.table-tesla th.tienda-stock-cell,
+.table-tesla td.tienda-stock-cell {
+  text-align: center;
 }
 
 .out-of-cards-checkbox {

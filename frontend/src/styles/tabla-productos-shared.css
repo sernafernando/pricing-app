@@ -118,7 +118,9 @@
 .row-colored .mejor-oferta-precio,
 .row-colored .mejor-oferta-detalle,
 .row-colored .mejor-oferta-rebate,
-.row-colored .mejor-oferta-info {
+.row-colored .mejor-oferta-info,
+.row-colored .clasica-promo-precio,
+.row-colored .clasica-promo-detalle {
   color: inherit !important;
   opacity: 0.75;
 }

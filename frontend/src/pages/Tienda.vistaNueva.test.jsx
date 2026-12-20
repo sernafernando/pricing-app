@@ -243,7 +243,8 @@ describe('Tienda new table', () => {
 
     expect(celda('precio_clasica')).toHaveTextContent('c/ SO: 12,00 %');
     expect(celda('precio_clasica')).toHaveTextContent('vendidas 64 / tope 70');
-    expect(within(celda('precio_clasica')).getByText('c/ SO: 6,00 %').closest('.clasica-rebate-resumen')).not.toBeNull();
+    // Owner 17/12: no Rebate in Precio Clásica, so no Rebate c/ SO either.
+    expect(celda('precio_clasica')).not.toHaveTextContent('c/ SO: 6,00 %');
     expect(celda('precio_sugerido')).toHaveTextContent('c/ SO: 50,00 %');
     expect(celda('precio_gremio')).toHaveTextContent('c/ SO: 38,89 %');
     expect(celda('web_transf')).toHaveTextContent('c/ SO: 26,50 %');

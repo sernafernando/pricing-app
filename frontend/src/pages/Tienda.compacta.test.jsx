@@ -1,6 +1,6 @@
 /**
  * "Filas finas" in Tienda's new view (tienda-a-pubml S8 + L7): compact rows showing each price, its markup and its
- * "c/ SO" value visibly when the product has sell out; c/IVA, the Rebate block, Out of Cards / En cards, "(+x%)" and
+ * "c/ SO" value visibly when the product has sell out; c/IVA, the Clásica promo, "(+x%)" and
  * campaign caps go into its tooltip. Inline edits still open and save.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -114,30 +114,24 @@ async function mostrarCuota3() {
 }
 
 describe('Tienda "Filas finas": compact rows with visible c/ SO', () => {
-  it('Precio Clásica shows price, markup, Clásica c/ SO and Rebate c/ SO visibly; Rebate price, cards badge and caps go to its tooltip', async () => {
+  it('Precio Clásica shows price, markup and Clásica c/ SO visibly; caps go to its tooltip; no Rebate (owner 17/12)', async () => {
     await renderTienda();
 
     expect(celda('precio_clasica')).toHaveTextContent('$90.000');
     expect(celda('precio_clasica')).toHaveTextContent('10.00%');
     expect(celda('precio_clasica')).toHaveTextContent('c/ SO: 12,00 %');
-    expect(celda('precio_clasica')).toHaveTextContent('Reb c/ SO: 6,00 %');
+    expect(celda('precio_clasica')).not.toHaveTextContent('Reb c/ SO');
     expect(celda('precio_clasica')).not.toHaveTextContent('Rebate');
     expect(celda('precio_clasica')).not.toHaveTextContent('En cards');
-    expect(celda('precio_clasica').querySelector('.clasica-rebate-resumen')).toBeNull();
 
     expect(tooltip('precio_clasica').split('\n')).toEqual([
-      'Rebate: $85.000,00 · 4.00%',
-      'En cards',
       'c/ SO: 12,00 %',
-      'vendidas 64 / tope 70',
-      'Reb c/ SO: 6,00 %',
       'vendidas 64 / tope 70',
     ]);
     const soEls = [...celda('precio_clasica').querySelectorAll('.tienda-celda-fina__so')];
-    expect(soEls.map((el) => el.textContent)).toEqual(['c/ SO: 12,00 %', 'Reb c/ SO: 6,00 %']);
+    expect(soEls.map((el) => el.textContent)).toEqual(['c/ SO: 12,00 %']);
     expect(soEls[0].getAttribute('title')).toContain('Campañas: #243');
     expect(soEls[0].getAttribute('title')).toContain('vendidas 64 / tope 70');
-    expect(soEls[1].getAttribute('title')).toContain('Campañas: #243');
   });
 
   it('Sugerido, Gremio, Web Transf. and Cuotas show c/ SO visibly while keeping c/IVA and "(+x%)" in the tooltip', async () => {
@@ -262,8 +256,9 @@ describe('Tienda "Filas finas": compact rows with visible c/ SO', () => {
     await renderTienda();
 
     expect(celda('precio_clasica')).toHaveTextContent('c/ SO: 12,00 %');
-    expect(celda('precio_clasica').querySelector('.clasica-rebate-resumen')).not.toBeNull();
-    expect(celda('precio_clasica')).toHaveTextContent('En cards');
+    // Owner 17/12: the Rebate block left Precio Clásica (the promo block stacks there instead, when there is one).
+    expect(celda('precio_clasica')).not.toHaveTextContent('Rebate');
+    expect(celda('precio_clasica')).not.toHaveTextContent('En cards');
     expect(celda('precio_sugerido')).toHaveTextContent('c/IVA');
     expect(celda('web_transf')).toHaveTextContent('(+6%)');
   });

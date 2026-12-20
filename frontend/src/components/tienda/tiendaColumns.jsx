@@ -102,7 +102,7 @@ export function buildTiendaColumns(ctx) {
     codigo,
     { key: 'descripcion', header: 'Descripción', group: 'Producto', width: 300, minWidth: 200, fill: true, sortable: true, render: (p) => <DescripcionCell p={p} ctx={ctx} /> },
     { key: 'marca', header: 'Marca', group: 'Producto', width: 100, sortable: true, render: (p) => p.marca },
-    { key: 'stock', header: 'Stock', group: 'Producto', width: 130, align: 'right', sortable: true, render: (p) => <StockConOc stock={p.stock} ocPendiente={p.oc_pendiente} /> },
+    { key: 'stock', header: 'Stock', group: 'Producto', width: 130, align: 'center', sortable: true, render: (p) => <StockConOc stock={p.stock} ocPendiente={p.oc_pendiente} /> },
     // The list cost is not costo SI: without `productos.ver_costos` the endpoint ignores sorting by it.
     { ...price('costo', 'Costo', 'Costos', (p) => <CostoListaCell p={p} />, 110), sortable: puedeVerCostos !== false },
     price('costo_si', 'Costo SI', 'Costos', (p) => <CostoSiListaCell p={p} />, 120),
