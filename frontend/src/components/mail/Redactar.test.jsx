@@ -1,7 +1,7 @@
 /** CRM → Mail composer: a reply comes prefilled; send goes to /mail/enviar; a draft is saved and then sent by its id. */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import Redactar from './Redactar';
 import api from '../../services/api';
 
@@ -20,6 +20,17 @@ const DE_CASILLA = { logo_url: null, contenido: '<p>Ventas</p>' };
 const opciones = (cambios = {}) => ({
   data: { general: true, propia: PROPIA, buzon: DE_CASILLA, predeterminada: 'propia', ...cambios },
 });
+// Types into the message editor (TipTap) at the end, as plain text.
+const escribir = (texto) => {
+  const editor = screen.getByLabelText('Mensaje').editor;
+  act(() => editor.chain().focus('end').insertContent(texto).run());
+  return editor;
+};
+const enNegrita = () => {
+  const editor = screen.getByLabelText('Mensaje').editor;
+  act(() => editor.commands.selectAll());
+  fireEvent.click(screen.getByRole('button', { name: 'Negrita' }));
+};
 const enviarCon = async () => {
   fireEvent.click(screen.getByRole('button', { name: /Enviar/ }));
   await waitFor(() => expect(api.post).toHaveBeenCalledWith('/mail/enviar', expect.any(Object)));
@@ -32,8 +43,9 @@ describe('Redactar', () => {
     const onEnviado = vi.fn();
     render(<Redactar buzones={BUZONES} inicial={RESPUESTA} onCerrar={vi.fn()} onEnviado={onEnviado} />);
     expect(screen.getByLabelText('Para')).toHaveValue('cliente@example.org');
-    fireEvent.change(screen.getByLabelText('Mensaje'), { target: { value: 'Sí, hay stock.' } });
+    escribir('Sí, hay stock.');
     fireEvent.click(screen.getByRole('button', { name: /Enviar/ }));
+    // Without formatting the send is the same plain-text JSON as always: no `cuerpo_html`.
     await waitFor(() =>
       expect(api.post).toHaveBeenCalledWith('/mail/enviar', {
         buzon_id: 1,
@@ -105,6 +117,77 @@ describe('Redactar', () => {
     render(<Redactar buzones={BUZONES} inicial={RESPUESTA} onCerrar={vi.fn()} onEnviado={vi.fn()} />);
     fireEvent.click(screen.getByRole('button', { name: /Enviar/ }));
     expect(await screen.findByRole('alert')).toHaveTextContent('no aceptó el envío: 550');
+  });
+
+  describe('formatting', () => {
+    beforeEach(() => api.post.mockResolvedValue({ data: { copia_en_enviados: true } }));
+
+    it('a formatted reply sends the HTML and its plain text, and says the draft keeps only text', async () => {
+      render(<Redactar buzones={BUZONES} inicial={RESPUESTA} onCerrar={vi.fn()} onEnviado={vi.fn()} />);
+      expect(screen.getByRole('toolbar', { name: 'Formato del mensaje' })).toBeInTheDocument();
+      expect(screen.queryByText(/El formato no se guarda en el borrador/)).not.toBeInTheDocument();
+      escribir('Sí, hay stock.');
+      enNegrita();
+      expect(screen.getByText(/El formato no se guarda en el borrador/)).toBeInTheDocument();
+      const datos = await enviarCon();
+      expect(datos).toEqual({
+        buzon_id: 1,
+        para: ['cliente@example.org'],
+        cc: [],
+        asunto: 'Re: Consulta',
+        cuerpo: 'Sí, hay stock.',
+        cuerpo_html: '<p><strong>Sí, hay stock.</strong></p>',
+        en_respuesta_a: 11,
+      });
+    });
+
+    it('saving a formatted draft stores only the plain text', async () => {
+      api.post.mockResolvedValue({ data: { id: 3 } });
+      render(<Redactar buzones={BUZONES} inicial={{ buzon_id: 1, para: ['a@example.org'] }} onCerrar={vi.fn()} onEnviado={vi.fn()} />);
+      escribir('Hola');
+      enNegrita();
+      fireEvent.click(screen.getByRole('button', { name: /Guardar borrador/ }));
+      await waitFor(() =>
+        expect(api.post).toHaveBeenCalledWith('/mail/borradores', {
+          buzon_id: 1,
+          para: ['a@example.org'],
+          cc: [],
+          asunto: '',
+          cuerpo: 'Hola',
+        }),
+      );
+    });
+
+    it('a reopened draft opens with its text and, formatted, is saved as text then sent with its HTML', async () => {
+      api.put.mockResolvedValue({ data: { id: 3 } });
+      render(
+        <Redactar
+          buzones={BUZONES}
+          inicial={{ buzon_id: 1, borrador_id: 3, para: ['a@example.org'], cuerpo: 'Hola\n\nchau' }}
+          onCerrar={vi.fn()}
+          onEnviado={vi.fn()}
+        />,
+      );
+      expect(screen.getByLabelText('Mensaje').querySelectorAll('p')).toHaveLength(3);
+      enNegrita();
+      const datos = await enviarCon();
+      expect(datos).toEqual({ borrador_id: 3, cuerpo_html: '<p><strong>Hola</strong></p><p></p><p><strong>chau</strong></p>' });
+      expect(api.put).toHaveBeenCalledWith('/mail/borradores/3', expect.objectContaining({ cuerpo: 'Hola\n\nchau' }));
+      expect(api.put.mock.calls[0][1]).not.toHaveProperty('cuerpo_html');
+    });
+
+    it('a formatted mail with files sends the HTML inside `datos`', async () => {
+      render(<Redactar buzones={BUZONES} inicial={RESPUESTA} onCerrar={vi.fn()} onEnviado={vi.fn()} />);
+      escribir('Lista');
+      enNegrita();
+      fireEvent.change(screen.getByLabelText('Adjuntar archivos'), {
+        target: { files: [new File(['x'], 'lista.pdf', { type: 'application/pdf' })] },
+      });
+      fireEvent.click(screen.getByRole('button', { name: /Enviar/ }));
+      await waitFor(() => expect(api.post).toHaveBeenCalledWith('/mail/enviar-con-adjuntos', expect.any(FormData)));
+      const fd = api.post.mock.calls.find(([url]) => url === '/mail/enviar-con-adjuntos')[1];
+      expect(JSON.parse(fd.get('datos'))).toMatchObject({ cuerpo: 'Lista', cuerpo_html: '<p><strong>Lista</strong></p>' });
+    });
   });
 
   describe('attachments', () => {

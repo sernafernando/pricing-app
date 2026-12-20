@@ -586,3 +586,142 @@ class TestAdjuntos:
         assert client.post(ENVIAR, json={**CUERPO, "buzon_id": buzon.id}, headers=auth_headers).status_code == 200
         mensaje = email.message_from_bytes(servidor["smtp"][0][-1], policy=policy.default)
         assert (mensaje.get_content_type(), mensaje.get_content().strip()) == ("text/plain", "Sí, hay stock.")
+
+
+TEXTO_FORMATO = "Hola\n\n- uno\n- dos\n1. primero\nVer precios (https://example.org/precios)"
+HTML_FORMATO = (
+    "<p>Hola</p><p></p><ul><li><p><strong>uno</strong></p></li><li><p><em>dos</em></p></li></ul>"
+    '<ol><li><p>primero</p></li></ol><p><a href="https://example.org/precios">Ver precios</a></p>'
+)
+FORMATEADO = {**CUERPO, "cuerpo": TEXTO_FORMATO, "cuerpo_html": HTML_FORMATO}
+
+
+def _partes(crudo: bytes) -> tuple:
+    """(content type tree, plain part, html part or None) of a sent mail."""
+    mensaje = email.message_from_bytes(crudo, policy=policy.default)
+    arbol = [p.get_content_type() for p in mensaje.walk()]
+    texto, html = mensaje.get_body(("plain",)), mensaje.get_body(("html",))
+    assert texto is not None
+    return arbol, texto.get_content(), html.get_content() if html is not None else None
+
+
+class TestFormato:
+    """S3: a formatted compose/reply body goes out as HTML with a plain-text alternative. The HTML is sanitized by the
+    server on a strict allowlist; the typed plain text stays the text part (and what drafts keep)."""
+
+    def test_a_formatted_mail_goes_as_text_then_html(self, client, db, auth_headers, escribir, buzon, servidor):
+        r = client.post(ENVIAR, json={**FORMATEADO, "buzon_id": buzon.id}, headers=auth_headers)
+        assert r.status_code == 200, r.text
+        crudo = servidor["smtp"][0][-1]
+        arbol, texto, html = _partes(crudo)
+        assert arbol == ["multipart/alternative", "text/plain", "text/html"]
+        assert texto.rstrip("\n") == TEXTO_FORMATO
+        for marca in ("<strong>uno</strong>", "<em>dos</em>", "<ul", "<ol", "<li>", ">Ver precios</a>"):
+            assert marca in html
+        assert 'href="https://example.org/precios"' in html
+        assert '<p style="margin:0;"><br></p>' in html  # an empty line keeps its height
+        assert servidor["append"] == [("INBOX.Sent", crudo)]
+        assert db.query(MailMensaje).one().texto.rstrip("\n") == TEXTO_FORMATO
+
+    def test_a_signed_formatted_reply_carries_both_variants(self, client, db, auth_headers, escribir, buzon, servidor):
+        original = _original(db, buzon)
+        firma = {"logo_url": None, "contenido": "<p>Ana</p>"}
+        datos = {**FORMATEADO, "buzon_id": buzon.id, "en_respuesta_a": original.id, "firma": firma}
+        assert client.post(ENVIAR, json=datos, headers=auth_headers).status_code == 200
+        mensaje = email.message_from_bytes(servidor["smtp"][0][-1], policy=policy.default)
+        assert mensaje["In-Reply-To"] == "<orig@cliente.example>"
+        arbol, texto, html = _partes(servidor["smtp"][0][-1])
+        assert arbol == ["multipart/alternative", "text/plain", "text/html"]
+        assert texto == f"{TEXTO_FORMATO}\n\n-- \nAna\n"
+        assert html.index("<strong>uno</strong>") < html.index("Ana") and "&lt;strong&gt;" not in html
+
+    @pytest.mark.parametrize("firma", [None, {"logo_url": None, "contenido": "<p>Ana</p>"}])
+    def test_a_formatted_mail_with_files_is_mixed_alternative_then_attachments(
+        self, client, auth_headers, escribir, buzon, servidor, firma
+    ):
+        datos = {**FORMATEADO, "buzon_id": buzon.id, **({"firma": firma} if firma else {})}
+        r = _con_adjuntos(client, auth_headers, datos, [("lista.pdf", PDF, "application/pdf")])
+        assert r.status_code == 200, r.text
+        crudo = servidor["smtp"][0][-1]
+        arbol, texto, html = _partes(crudo)
+        assert arbol == ["multipart/mixed", "multipart/alternative", "text/plain", "text/html", "application/pdf"]
+        assert texto.startswith(TEXTO_FORMATO) and "<strong>uno</strong>" in html
+        assert _adjuntos(crudo) == [("lista.pdf", "application/pdf", PDF)]
+
+    def test_a_reopened_draft_is_sent_formatted_and_keeps_only_text_stored(
+        self, client, db, auth_headers, escribir, buzon, servidor
+    ):
+        r = client.post(
+            "/api/mail/borradores", json={**CUERPO, "buzon_id": buzon.id, "cuerpo": TEXTO_FORMATO}, headers=auth_headers
+        )
+        borrador_id = r.json()["id"]
+        assert client.get("/api/mail/borradores", headers=auth_headers).json()[0]["cuerpo"] == TEXTO_FORMATO
+        r = client.post(ENVIAR, json={"borrador_id": borrador_id, "cuerpo_html": HTML_FORMATO}, headers=auth_headers)
+        assert r.status_code == 200, r.text
+        arbol, texto, html = _partes(servidor["smtp"][0][-1])
+        assert arbol == ["multipart/alternative", "text/plain", "text/html"]
+        assert texto.rstrip("\n") == TEXTO_FORMATO and "<strong>uno</strong>" in html
+        assert db.get(MailBorrador, borrador_id) is None
+
+    def test_a_draft_does_not_take_html(self, client, db, auth_headers, escribir, buzon, servidor):
+        """PRESERVE: drafts keep plain text; the formatted body only travels with the send."""
+        r = client.post("/api/mail/borradores", json={**FORMATEADO, "buzon_id": buzon.id}, headers=auth_headers)
+        assert r.status_code == 422
+        assert db.query(MailBorrador).count() == 0
+
+    def test_another_users_draft_is_still_404_with_html(
+        self, client, db, auth_headers, escribir, buzon, servidor, admin_user
+    ):
+        ajeno = MailBorrador(usuario_id=admin_user.id, buzon_id=buzon.id, para=["x@example.org"], cc=[], origen="ui")
+        db.add(ajeno)
+        db.commit()
+        r = client.post(ENVIAR, json={"borrador_id": ajeno.id, "cuerpo_html": HTML_FORMATO}, headers=auth_headers)
+        assert r.status_code == 404
+        _sin_efectos(db, servidor)
+
+    @pytest.mark.parametrize(
+        ("inseguro", "ausente"),
+        [
+            ('<p onclick="marcador()">Hola</p>', ["onclick", "marcador"]),
+            ("<p>Hola</p><script>marcador_script()</script>", ["<script", "marcador_script"]),
+            ("<style>p{color:red}</style><p>Hola</p>", ["<style", "color:red"]),
+            ('<p>Hola</p><img src="https://example.org/pixel.png" alt="x">', ["<img", "pixel.png"]),
+            ('<p style="background:url(https://example.org/x.png)">Hola</p>', ["background", "x.png"]),
+            ('<p><a href="javascript:void(0)">Hola</a></p>', ["javascript:"]),
+            ('<p><a href="data:text/html,marcador">Hola</a></p>', ["data:", "marcador"]),
+            ('<p><a href="/relativo">Hola</a></p>', ["/relativo"]),
+            ('<iframe src="https://example.org/marco"></iframe><p>Hola</p>', ["<iframe", "marco"]),
+            ('<p class="x" id="y">Hola</p><!-- nota -->', ['class="x"', 'id="y"', "nota"]),
+        ],
+    )
+    def test_unsafe_markup_never_goes_out(self, client, auth_headers, escribir, buzon, servidor, inseguro, ausente):
+        datos = {**CUERPO, "buzon_id": buzon.id, "cuerpo_html": inseguro}
+        assert client.post(ENVIAR, json=datos, headers=auth_headers).status_code == 200
+        arbol, texto, html = _partes(servidor["smtp"][0][-1])
+        assert arbol == ["multipart/alternative", "text/plain", "text/html"]
+        assert "Hola" in html and texto.strip() == "Sí, hay stock."
+        for resto in ausente:
+            assert resto not in html
+
+    @pytest.mark.parametrize(
+        "vacio", ["", "<p></p>", "<script>marcador()</script>", '<img src="https://example.org/p.png">']
+    )
+    def test_html_without_text_after_cleaning_goes_as_plain_text(
+        self, client, auth_headers, escribir, buzon, servidor, vacio
+    ):
+        datos = {**CUERPO, "buzon_id": buzon.id, "cuerpo_html": vacio}
+        assert client.post(ENVIAR, json=datos, headers=auth_headers).status_code == 200
+        mensaje = email.message_from_bytes(servidor["smtp"][0][-1], policy=policy.default)
+        assert (mensaje.get_content_type(), mensaje.get_content().strip()) == ("text/plain", "Sí, hay stock.")
+
+    def test_a_signed_mail_without_html_keeps_the_escaped_text(self, client, auth_headers, escribir, buzon, servidor):
+        """PRESERVE: a signed unformatted mail still shows the typed text escaped, as before."""
+        datos = {
+            **CUERPO,
+            "cuerpo": "a <b> c",
+            "buzon_id": buzon.id,
+            "firma": {"logo_url": None, "contenido": "<p>Ana</p>"},
+        }
+        assert client.post(ENVIAR, json=datos, headers=auth_headers).status_code == 200
+        _, texto, html = _partes(servidor["smtp"][0][-1])
+        assert "a &lt;b&gt; c" in html and texto.startswith("a <b> c")

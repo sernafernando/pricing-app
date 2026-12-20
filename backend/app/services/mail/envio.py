@@ -33,7 +33,7 @@ from app.models.auditoria import ENTIDAD_MAIL_BUZON, Auditoria, TipoAccion
 from app.models.mail_buzon import MailBuzon
 from app.models.mail_envio import MailBorrador, MailEnvio
 from app.models.mail_mensaje import MailMensaje
-from app.services.mail import bandeja, firmas, sync, vinculos
+from app.services.mail import bandeja, compose_body, firmas, sync, vinculos
 from app.services.mail.attachments import Adjunto
 from app.services.mail.sync import CARPETA_SIN_SERVIDOR, UIDVALIDITY_LOCAL
 
@@ -112,10 +112,14 @@ def armar(
     original: Optional[MailMensaje],
     firma: Optional[dict] = None,
     adjuntos: Sequence[Adjunto] = (),
+    cuerpo_html: Optional[str] = None,
 ) -> EmailMessage:
-    """The mail as it goes out. Without a signature, plain text as always; with one, text + HTML alternatives: the
-    typed text and the signature (`firmas.cuerpo_texto` / `firmas.cuerpo_html`). Attached files (already vetted by
-    `attachments.leer`) make it multipart/mixed; their names travel only inside Content-Disposition."""
+    """The mail as it goes out. Without a signature or formatting, plain text as always; with either, text + HTML
+    alternatives: the typed text (and the signature, `firmas.cuerpo_texto`), then the formatted body sanitized by
+    `compose_body.render_email_html` or the escaped text (`firmas.cuerpo_html`), with the signature below. Attached files
+    (already vetted by `attachments.leer`) make it multipart/mixed; their names travel only inside
+    Content-Disposition."""
+    formatted_body = compose_body.render_email_html(cuerpo_html) if cuerpo_html else None
     m = EmailMessage()
     usuario, _, dominio = buzon.direccion.partition("@")
     m["From"] = Address(display_name=buzon.nombre, username=usuario, domain=dominio)
@@ -131,11 +135,13 @@ def armar(
         m["References"] = " ".join(filter(None, [original.referencias or original.in_reply_to, original.message_id]))
     if not firma:
         m.set_content(cuerpo or "")
+        if formatted_body:
+            m.add_alternative(formatted_body, subtype="html")
     else:
         m.set_content(firmas.cuerpo_texto(cuerpo, firma["contenido"]))
-        m.add_alternative(
-            firmas.cuerpo_html(cuerpo, firmas.componer(firma.get("logo_url"), firma["contenido"])), subtype="html"
-        )
+        firma_html = firmas.componer(firma.get("logo_url"), firma["contenido"])
+        html = f"{formatted_body}<br>{firma_html}" if formatted_body else firmas.cuerpo_html(cuerpo, firma_html)
+        m.add_alternative(html, subtype="html")
     for adjunto in adjuntos:
         tipo, _, subtipo = adjunto.tipo.partition("/")
         m.add_attachment(adjunto.datos, maintype=tipo, subtype=subtipo, filename=adjunto.nombre)
@@ -165,10 +171,11 @@ def enviar(
     origen: str = "ui",
     firma: Optional[dict] = None,
     adjuntos: Sequence[Adjunto] = (),
+    cuerpo_html: Optional[str] = None,
 ) -> MailEnvio:
     """Send now. Raises EnvioError (recorded) when the SMTP server fails. SMTP and Sent get the same bytes."""
     password = cifrador_mail().descifrar(buzon.password_cifrada)
-    mensaje = armar(buzon, para, cc, asunto, cuerpo, original, firma, adjuntos)
+    mensaje = armar(buzon, para, cc, asunto, cuerpo, original, firma, adjuntos, cuerpo_html)
     crudo = mensaje.as_bytes()
     smtp = (buzon.smtp_host, buzon.smtp_puerto, buzon.usuario)
     imap = (buzon.imap_host, buzon.imap_puerto, buzon.usuario)

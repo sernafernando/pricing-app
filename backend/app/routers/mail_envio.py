@@ -80,7 +80,9 @@ class Redaccion(BaseModel):
 
 
 class Envio(BaseModel):
-    """A new mail, or `borrador_id` alone to send one of my drafts."""
+    """A new mail, or `borrador_id` to send one of my drafts. `cuerpo_html` (S3) is the formatted body of either: the
+    server sanitizes it and sends it as the HTML part, with `cuerpo` (or the draft's text) as the plain-text part.
+    Drafts keep only the plain text."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -92,6 +94,7 @@ class Envio(BaseModel):
     cuerpo: Cuerpo = ""
     en_respuesta_a: Optional[int] = None
     firma: Optional[FirmaMail] = None
+    cuerpo_html: Optional[Cuerpo] = None
 
 
 class BorradorCambio(BaseModel):
@@ -190,6 +193,7 @@ def enviar_ahora(
     origen: str,
     firma: Optional[dict] = None,
     adjuntos: Sequence[attachments.Adjunto] = (),
+    cuerpo_html: Optional[str] = None,
 ) -> EnvioOut:
     """Shared by the inbox and the MCP: HTTP errors without the password."""
     try:
@@ -205,6 +209,7 @@ def enviar_ahora(
             origen=origen,
             firma=firma,
             adjuntos=adjuntos,
+            cuerpo_html=cuerpo_html,
         )
     except servicio.EnvioError as e:
         raise HTTPException(status_code=502, detail=f"El servidor de mail no aceptó el envío: {e}") from None
@@ -303,6 +308,7 @@ def _enviar(
         origen=origen,
         firma=firma,
         adjuntos=adjuntos,
+        cuerpo_html=pedido.cuerpo_html,
     )
     if borrador_id is not None:
         db.query(MailBorrador).filter(MailBorrador.id == borrador_id).delete()

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Save, Send, X } from 'lucide-react';
 import api from '../../services/api';
 import ComposeAttachments from './ComposeAttachments';
+import ComposeEditor from './ComposeEditor';
 import EditorFirma from './EditorFirma';
 import { errorApi } from './errorApi';
 import styles from './Mail.module.css';
@@ -25,6 +26,9 @@ export default function Redactar({ buzones, inicial, onCerrar, onEnviado, puedeE
   const [cc, setCc] = useState((inicial.cc || []).join(', '));
   const [asunto, setAsunto] = useState(inicial.asunto || '');
   const [cuerpo, setCuerpo] = useState(inicial.cuerpo || '');
+  // S3: the formatted body (HTML), only while the message has formatting. It travels with the send; a draft keeps
+  // only the plain text `cuerpo`.
+  const [bodyHtml, setBodyHtml] = useState(null);
   const [borradorId, setBorradorId] = useState(inicial.borrador_id ?? null);
   const [ocupado, setOcupado] = useState(false);
   const [mensaje, setMensaje] = useState(null);
@@ -88,6 +92,7 @@ export default function Redactar({ buzones, inicial, onCerrar, onEnviado, puedeE
     cuerpo,
     ...(firma !== undefined ? { firma } : {}),
   });
+  const formatPayload = bodyHtml ? { cuerpo_html: bodyHtml } : {};
 
   const correr = async (accion) => {
     setOcupado(true);
@@ -128,11 +133,12 @@ export default function Redactar({ buzones, inicial, onCerrar, onEnviado, puedeE
       let data;
       if (borradorId) {
         await api.put(`/mail/borradores/${borradorId}`, contenido());
-        ({ data } = await mandar({ borrador_id: borradorId }));
+        ({ data } = await mandar({ borrador_id: borradorId, ...formatPayload }));
       } else {
         ({ data } = await mandar({
           buzon_id: Number(buzonId),
           ...contenido(),
+          ...formatPayload,
           en_respuesta_a: respuesta,
         }));
       }
@@ -191,11 +197,12 @@ export default function Redactar({ buzones, inicial, onCerrar, onEnviado, puedeE
       {/* The message and its signature scroll together, so the footer's Enviar always stays in view. */}
       <div className={estilosFirma.desplazable}>
         <div className={styles.cuerpoRedactar}>
-          <textarea
-            aria-label="Mensaje"
-            className={styles.cuerpoTextarea}
-            value={cuerpo}
-            onChange={(e) => setCuerpo(e.target.value)}
+          <ComposeEditor
+            initialText={inicial.cuerpo || ''}
+            onChange={({ text, html }) => {
+              setCuerpo(text);
+              setBodyHtml(html);
+            }}
           />
         </div>
         {opciones && firma !== undefined && (
@@ -225,11 +232,18 @@ export default function Redactar({ buzones, inicial, onCerrar, onEnviado, puedeE
         )}
       </div>
       <ComposeAttachments archivos={archivos} onCambiar={setArchivos} deshabilitado={ocupado} />
-      {archivos.length > 0 && (
+      {(archivos.length > 0 || bodyHtml) && (
         <div className={styles.avisos}>
-          <span className={styles.secundario}>
-            Los adjuntos no se guardan en el borrador: enviá el mail o quitalos para guardarlo.
-          </span>
+          {archivos.length > 0 && (
+            <span className={styles.secundario}>
+              Los adjuntos no se guardan en el borrador: enviá el mail o quitalos para guardarlo.
+            </span>
+          )}
+          {bodyHtml && (
+            <span className={styles.secundario}>
+              El formato no se guarda en el borrador: se guarda solo el texto. Al enviar, el mail sale con formato.
+            </span>
+          )}
         </div>
       )}
       {(mensaje?.tipo === 'error' || chats.length > 0) && (
