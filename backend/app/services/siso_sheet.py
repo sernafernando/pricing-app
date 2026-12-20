@@ -98,6 +98,11 @@ COL_PAGO_MARCA = 10  # 0-based "Estado de pago" in the brand tabs
 VERDE_VERIFICADO = "#e6f9ed"
 
 
+class Formula(str):
+    """A formula this module builds. Only these are sent as formulas: any other text (a tactical's name, an ERP SKU
+    or description) is written literally, even when it starts with '='."""
+
+
 # --- reading Pricing ---------------------------------------------------------------------------------------------
 
 
@@ -257,7 +262,7 @@ def _orden(c: dict) -> tuple:
 
 def _estado_pago(id_campana: int) -> str:
     """Reads "Pagada" from the Resumen by campaign ID, as Ale's tabs do (es_MX separator ',')."""
-    return (
+    return Formula(
         f"=IFNA(SWITCH(INDEX('{RESUMEN}'!H:H,MATCH({id_campana},'{RESUMEN}'!K:K,0)),"
         '"Sí","Pagado","No","Pendiente",""),"")'
     )
@@ -299,7 +304,14 @@ def _tab_marca(marca: str, campanas: list[dict]) -> dict:
         total_de[c["id"]] = len(filas) + 1
         tipos[len(filas) + 1] = "total"
         filas.append(
-            ["Total campaña", c["nombre"], "", "", f"=SUM(E{primera}:E{ultima})", f"=SUM(F{primera}:F{ultima})"]
+            [
+                "Total campaña",
+                c["nombre"],
+                "",
+                "",
+                Formula(f"=SUM(E{primera}:E{ultima})"),
+                Formula(f"=SUM(F{primera}:F{ultima})"),
+            ]
             + [""] * 4
             + [pago]
         )
@@ -321,7 +333,7 @@ def _resumen(titulo: str, campanas: list[dict], marcas: dict, corte: datetime, c
     if not con_activa:
         del encabezado[8]
     ancho = len(encabezado)
-    actualizado = corte.strftime("%d/%m/%Y, %H:%M") if con_activa else f"='{RESUMEN}'!D1"
+    actualizado = corte.strftime("%d/%m/%Y, %H:%M") if con_activa else Formula(f"='{RESUMEN}'!D1")
     filas: list[list] = [[titulo, "", ACTUALIZACION, actualizado], ["Total visible"], encabezado, []]
     bandas: list[int] = []
     links: list[tuple[int, str, int, str]] = []
@@ -352,8 +364,8 @@ def _resumen(titulo: str, campanas: list[dict], marcas: dict, corte: datetime, c
                     c["nombre"],
                     ", ".join(c["marcas"]),
                     c["tipo"],
-                    f"='{marca}'!E{total}",
-                    f"='{marca}'!F{total}",
+                    Formula(f"='{marca}'!E{total}"),
+                    Formula(f"='{marca}'!F{total}"),
                     "Sí" if c["pagado"] else "No",
                 ]
                 + activa
@@ -368,8 +380,8 @@ def _resumen(titulo: str, campanas: list[dict], marcas: dict, corte: datetime, c
                 "",
                 "",
                 "",
-                f"=SUBTOTAL(109,F{primera}:F{ultima})",
-                f"=SUBTOTAL(109,G{primera}:G{ultima})",
+                Formula(f"=SUBTOTAL(109,F{primera}:F{ultima})"),
+                Formula(f"=SUBTOTAL(109,G{primera}:G{ultima})"),
             ]
         )
     filas.append([])
@@ -377,7 +389,15 @@ def _resumen(titulo: str, campanas: list[dict], marcas: dict, corte: datetime, c
     filas.append([NOTA_RESUMEN.format(corte=corte)])
     nota = len(filas)
     # SUBTOTAL ignores the nested SUBTOTAL rows: the sum of the visible campaigns only (follows the filter).
-    filas[1] = ["Total visible", "", "", "", "", f"=SUBTOTAL(109,F4:F{nota})", f"=SUBTOTAL(109,G4:G{nota})"]
+    filas[1] = [
+        "Total visible",
+        "",
+        "",
+        "",
+        "",
+        Formula(f"=SUBTOTAL(109,F4:F{nota})"),
+        Formula(f"=SUBTOTAL(109,G4:G{nota})"),
+    ]
     return {
         "filas": filas,
         "ancho": ancho,
@@ -407,17 +427,19 @@ def _pendientes(tab: dict, campanas: list[dict]) -> None:
             celdas = [marca]
             for a, m in meses:
                 sig = (a + 1, 1) if m == 12 else (a, m + 1)
-                celdas.append(
-                    f'=SUMIFS(${col}$4:${col}${fin},$D$4:$D${fin},A{fila},$H$4:$H${fin},"No",'
-                    f'$B$4:$B${fin},">="&DATE({a},{m},1),$B$4:$B${fin},"<"&DATE({sig[0]},{sig[1]},1))'
+                rango = f"${col}$4:${col}${fin},$D$4:$D${fin}"
+                resto = (
+                    f'$H$4:$H${fin},"No",$B$4:$B${fin},">="&DATE({a},{m},1),$B$4:$B${fin},"<"&DATE({sig[0]},{sig[1]},1)'
                 )
+                # Column D lists every brand ("ASUS, TP-LINK"); a campaign counts for its first one, like its tab.
+                celdas.append(Formula(f'=SUMIFS({rango},A{fila},{resto})+SUMIFS({rango},A{fila}&", *",{resto})'))
             ultima_col = _columna(len(meses))
-            celdas.append(f"=SUM(B{fila}:{ultima_col}{fila})")
+            celdas.append(Formula(f"=SUM(B{fila}:{ultima_col}{fila})"))
             filas.append(celdas)
         ultima = len(filas)
         filas.append(
             ["Total pendiente"]
-            + [f"=SUM({_columna(i)}{primera}:{_columna(i)}{ultima})" for i in range(1, len(meses) + 2)]
+            + [Formula(f"=SUM({_columna(i)}{primera}:{_columna(i)}{ultima})") for i in range(1, len(meses) + 2)]
         )
     tab["fin_tablas"] = len(filas)
 
@@ -450,11 +472,14 @@ def armar(campanas: list[dict], corte: datetime) -> dict:
 
 
 def _celda(v: Any) -> Any:
-    """USER_ENTERED keeps formulas and numbers; every other string is literal (a SKU keeps its leading zeros, a month
-    label stays text); a date becomes DATE() so the locale cannot swap d/m. Formulas use the es_MX separator (,)."""
+    """USER_ENTERED keeps this module's formulas and numbers; every other string is literal, a leading '=' included
+    (a SKU keeps its leading zeros, a tactical named "=..." is not run); a date becomes DATE() so the locale cannot
+    swap d/m. Formulas use the es_MX separator (,)."""
     if isinstance(v, date):
         return f"=DATE({v.year},{v.month},{v.day})"
-    if isinstance(v, str) and v and not v.startswith("="):
+    if isinstance(v, Formula):
+        return str(v)
+    if isinstance(v, str) and v:
         return "'" + v
     return "" if v is None else v
 
@@ -617,7 +642,7 @@ def formatos(libro: dict, hoja: dict[str, int]) -> list[dict]:
 
 def _enlazar(tab: dict, hoja: dict[str, int]) -> None:
     for fila, marca, destino, nombre in tab["links"]:
-        tab["filas"][fila - 1][2] = (
+        tab["filas"][fila - 1][2] = Formula(
             f'=HYPERLINK("#gid={hoja[marca]}&range=A{destino}","{nombre.replace(chr(34), chr(39))}")'
         )
 

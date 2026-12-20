@@ -220,10 +220,9 @@ def test_resumen_rodo_drops_activa_and_gauss_and_adds_the_unpaid_tables(libro) -
     asus = rodo["filas"][usd + 1]
     fin = rodo["nota"]
     assert asus[0] == "ASUS"
-    assert asus[2] == (
-        f'=SUMIFS($G$4:$G${fin},$D$4:$D${fin},A{usd + 2},$H$4:$H${fin},"No",'
-        f'$B$4:$B${fin},">="&DATE(2026,12,1),$B$4:$B${fin},"<"&DATE(2027,1,1))'
-    )
+    rango, n = f"$G$4:$G${fin},$D$4:$D${fin}", usd + 2
+    resto = f'$H$4:$H${fin},"No",$B$4:$B${fin},">="&DATE(2026,12,1),$B$4:$B${fin},"<"&DATE(2027,1,1)'
+    assert asus[2] == f'=SUMIFS({rango},A{n},{resto})+SUMIFS({rango},A{n}&", *",{resto})'
     assert asus[3] == f"=SUM(B{usd + 2}:C{usd + 2})"
     assert [f[0] for f in rodo["filas"][usd + 1 : usd + 4]] == ["ASUS", "TP-LINK", "Total pendiente"]
     assert rodo["filas"][usd + 3][1:] == [
@@ -339,3 +338,25 @@ def test_consumos_por_producto_sums_each_sku_of_a_campaign(db, admin_user) -> No
             {"item_id": 7002, "codigo": "SKU-B", "descripcion": "Producto B", "unidades": 5, "monto": Decimal("25.00")},
         ]
     }
+
+
+def test_a_campaign_of_several_brands_counts_as_unpaid_for_its_first_brand() -> None:
+    varias = _campana(90, "COMBO", "ASUS", date(2026, 12, 31), ASUS["lineas"], marcas=["ASUS", "TP-LINK"])
+    rodo = S.armar([varias], CORTE)["rodo"]
+    fila = next(f for f in rodo["filas"][: rodo["nota"]] if len(f) == 10 and f[9] == 90)
+    assert fila[3] == "ASUS, TP-LINK"
+    usd = rodo["tablas"][1]
+    asus = rodo["filas"][usd + 1]
+    fin, n = rodo["nota"], usd + 2
+    rango = f"$G$4:$G${fin},$D$4:$D${fin}"
+    resto = f'$H$4:$H${fin},"No",$B$4:$B${fin},">="&DATE(2026,12,1),$B$4:$B${fin},"<"&DATE(2027,1,1)'
+    assert asus[1] == f'=SUMIFS({rango},A{n},{resto})+SUMIFS({rango},A{n}&", *",{resto})'
+
+
+def test_text_from_pricing_that_starts_with_equals_is_written_as_text() -> None:
+    malo = _campana(91, '=IMPORTXML("http://x","//a")', "ASUS", date(2026, 12, 31), ASUS["lineas"])
+    libro = S.armar([malo], CORTE)
+    asus = libro["marcas"]["ASUS"]["filas"]
+    cabecera = asus[libro["marcas"]["ASUS"]["fila_de"][91] - 1]
+    assert S._celda(cabecera[1]) == '\'=IMPORTXML("http://x","//a")'
+    assert S._celda(cabecera[10]).startswith("=IFNA(")  # the code's own formula stays a formula
