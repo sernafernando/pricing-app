@@ -5,6 +5,7 @@ recipients per field (no mass mail). Drafts live in Pricing. Every send is recor
 from __future__ import annotations
 
 import email
+import json
 from email import policy
 from contextlib import nullcontext
 from datetime import UTC, datetime
@@ -18,6 +19,7 @@ from app.models.auditoria import Auditoria, TipoAccion
 from app.models.mail_buzon import MailBuzon, MailBuzonAsignacion
 from app.models.mail_envio import MailBorrador, MailEnvio
 from app.models.mail_mensaje import MailMensaje
+from app.services.mail import attachments
 from app.services.mail import envio as servicio
 from app.services.mail import sync
 
@@ -390,3 +392,197 @@ class TestBorradores:
         grant_permiso(rol_ventas, "mail.ver")
         r = client.post("/api/mail/borradores", json={**CUERPO, "buzon_id": buzon.id}, headers=auth_headers)
         assert r.status_code == 201
+
+
+CON_ADJUNTOS = "/api/mail/enviar-con-adjuntos"
+PDF = b"%PDF-1.4 lista de precios"
+MIB = 1024 * 1024
+
+
+def _con_adjuntos(client, auth_headers, datos, archivos):
+    """POST multipart: `datos` is the same JSON /mail/enviar takes; `archivos` [(name, bytes, client type)]."""
+    return client.post(
+        CON_ADJUNTOS,
+        data={"datos": json.dumps(datos)},
+        files=[("archivos", archivo) for archivo in archivos],
+        headers=auth_headers,
+    )
+
+
+def _adjuntos(crudo: bytes) -> list[tuple]:
+    mensaje = email.message_from_bytes(crudo, policy=policy.default)
+    return [(p.get_filename(), p.get_content_type(), p.get_payload(decode=True)) for p in mensaje.iter_attachments()]
+
+
+def _sin_efectos(db, servidor) -> None:
+    assert servidor["smtp"] == [] and servidor["append"] == []
+    assert db.query(MailEnvio).count() == 0 and db.query(MailMensaje).count() == 0
+    assert db.query(Auditoria).filter(Auditoria.tipo_accion == TipoAccion.MAIL_ENVIADO).count() == 0
+
+
+class TestAdjuntos:
+    """S2: files attached when composing or replying go out as MIME attachments, in the same bytes SMTP sends and Sent
+    keeps. At most 10 files and 10 MiB in total, checked before anything is sent."""
+
+    def test_a_new_mail_goes_out_with_its_files_as_attachments(
+        self, client, db, auth_headers, escribir, buzon, servidor, active_user
+    ):
+        r = _con_adjuntos(
+            client,
+            auth_headers,
+            {**CUERPO, "buzon_id": buzon.id},
+            [("lista.pdf", PDF, "application/pdf"), ("datos.bin", b"\x00\x01", "text/html")],
+        )
+        assert r.status_code == 200, r.text
+        assert r.json()["copia_en_enviados"] is True
+        ((*_, destinatarios, crudo),) = servidor["smtp"]
+        assert destinatarios == ["cliente@cliente.example"]
+        mensaje = email.message_from_bytes(crudo, policy=policy.default)
+        assert mensaje.get_content_type() == "multipart/mixed"
+        texto = mensaje.get_body(("plain",))
+        assert texto is not None and texto.get_content().strip() == "Sí, hay stock."
+        # The type comes from the vetted name, never from what the browser said.
+        assert _adjuntos(crudo) == [
+            ("lista.pdf", "application/pdf", PDF),
+            ("datos.bin", "application/octet-stream", b"\x00\x01"),
+        ]
+        assert servidor["append"] == [("INBOX.Sent", crudo)]
+        (fila,) = db.query(MailMensaje).all()
+        assert fila.tiene_adjuntos is True
+        (envio,) = db.query(MailEnvio).all()
+        assert (envio.resultado, envio.message_id) == ("ok", mensaje["Message-ID"])
+        (audit,) = db.query(Auditoria).filter(Auditoria.tipo_accion == TipoAccion.MAIL_ENVIADO).all()
+        assert audit.usuario_id == active_user.id
+
+    def test_a_reply_with_files_keeps_its_thread_and_signature(
+        self, client, db, auth_headers, escribir, buzon, servidor
+    ):
+        original = _original(db, buzon)
+        firma = {"logo_url": None, "contenido": "<p>Ana</p>"}
+        r = _con_adjuntos(
+            client,
+            auth_headers,
+            {**CUERPO, "buzon_id": buzon.id, "en_respuesta_a": original.id, "firma": firma},
+            [("foto.JPG", b"jpeg", "image/jpeg")],
+        )
+        assert r.status_code == 200, r.text
+        crudo = servidor["smtp"][0][-1]
+        mensaje = email.message_from_bytes(crudo, policy=policy.default)
+        assert mensaje["In-Reply-To"] == "<orig@cliente.example>"
+        assert mensaje["References"] == "<raiz@cliente.example> <orig@cliente.example>"
+        texto = mensaje.get_body(("plain",))
+        assert mensaje.get_body(("html",)) is not None and texto is not None and "Ana" in texto.get_content()
+        assert _adjuntos(crudo) == [("foto.JPG", "image/jpeg", b"jpeg")]
+        assert servidor["append"] == [("INBOX.Sent", crudo)]
+        hilo = client.get(f"/api/mail/mensajes/{original.id}", headers=auth_headers).json()["hilo"]
+        assert [h["entrante"] for h in hilo] == [True, False]
+
+    def test_a_reopened_draft_is_sent_with_files_and_removed(self, client, db, auth_headers, escribir, buzon, servidor):
+        borrador = client.post("/api/mail/borradores", json={**CUERPO, "buzon_id": buzon.id}, headers=auth_headers)
+        borrador_id = borrador.json()["id"]
+        r = _con_adjuntos(client, auth_headers, {"borrador_id": borrador_id}, [("lista.pdf", PDF, "application/pdf")])
+        assert r.status_code == 200, r.text
+        assert _adjuntos(servidor["smtp"][0][-1]) == [("lista.pdf", "application/pdf", PDF)]
+        assert db.get(MailBorrador, borrador_id) is None
+
+    @pytest.mark.parametrize(
+        ("nombre", "esperado"),
+        [
+            ("../../etc/lista.pdf", "lista.pdf"),
+            ("C:\\Users\\ana\\lista.pdf", "lista.pdf"),
+            ("x" * 300 + ".pdf", "x" * 146 + ".pdf"),
+        ],
+    )
+    def test_a_file_name_loses_its_path_and_control_characters_and_never_adds_recipients(
+        self, client, auth_headers, escribir, buzon, servidor, nombre, esperado
+    ):
+        r = _con_adjuntos(client, auth_headers, {**CUERPO, "buzon_id": buzon.id}, [(nombre, PDF, "application/pdf")])
+        assert r.status_code == 200, r.text
+        ((*_, destinatarios, crudo),) = servidor["smtp"]
+        assert destinatarios == ["cliente@cliente.example"]
+        mensaje = email.message_from_bytes(crudo, policy=policy.default)
+        assert mensaje["Bcc"] is None and mensaje["To"] == "cliente@cliente.example"
+        assert _adjuntos(crudo) == [(esperado, "application/pdf", PDF)]
+
+    def test_a_raw_line_break_in_a_name_is_removed(self):
+        """httpx escapes control characters on the wire; another client may not."""
+        assert attachments.nombre_seguro("lista\x07\x1b\t.pdf") == "lista.pdf"
+        assert attachments.nombre_seguro("a\r\nBcc: todos@example.org.pdf") == "aBcc: todos@example.org.pdf"
+        assert attachments.nombre_seguro("../\r\n") == attachments.NOMBRE_POR_DEFECTO
+
+    def test_more_than_ten_files_is_413_and_nothing_is_sent(
+        self, client, db, auth_headers, escribir, buzon, servidor, monkeypatch
+    ):
+        monkeypatch.setattr(servicio, "cifrador_mail", lambda: pytest.fail("must not read the mailbox password"))
+        r = _con_adjuntos(
+            client,
+            auth_headers,
+            {**CUERPO, "buzon_id": buzon.id},
+            [(f"a{i}.pdf", PDF, "application/pdf") for i in range(11)],
+        )
+        assert r.status_code == 413
+        assert r.json()["error"]["message"] == "Podés adjuntar hasta 10 archivos por mail"
+        _sin_efectos(db, servidor)
+
+    def test_more_than_ten_mib_in_total_is_413_and_nothing_is_sent(
+        self, client, db, auth_headers, escribir, buzon, servidor, monkeypatch
+    ):
+        monkeypatch.setattr(servicio, "cifrador_mail", lambda: pytest.fail("must not read the mailbox password"))
+        archivos = [("a.pdf", b"a" * (5 * MIB), "application/pdf"), ("b.pdf", b"b" * (5 * MIB + 1), "application/pdf")]
+        r = _con_adjuntos(client, auth_headers, {**CUERPO, "buzon_id": buzon.id}, archivos)
+        assert r.status_code == 413
+        assert r.json()["error"]["message"] == "Los adjuntos superan los 10 MB en total"
+        _sin_efectos(db, servidor)
+
+    def test_exactly_ten_files_and_ten_mib_go_out(self, client, auth_headers, escribir, buzon, servidor):
+        archivos = [(f"a{i}.pdf", b"a" * MIB, "application/pdf") for i in range(10)]
+        r = _con_adjuntos(client, auth_headers, {**CUERPO, "buzon_id": buzon.id}, archivos)
+        assert r.status_code == 200, r.text
+        assert len(_adjuntos(servidor["smtp"][0][-1])) == 10
+
+    def test_without_mail_escribir_it_is_403_and_nothing_is_sent(
+        self, client, db, auth_headers, rol_ventas, grant_permiso, buzon, servidor
+    ):
+        grant_permiso(rol_ventas, "mail.ver")
+        r = _con_adjuntos(client, auth_headers, {**CUERPO, "buzon_id": buzon.id}, [("a.pdf", PDF, "application/pdf")])
+        assert r.status_code == 403
+        _sin_efectos(db, servidor)
+
+    def test_without_a_session_it_is_refused(self, client, db, buzon, servidor):
+        r = client.post(
+            CON_ADJUNTOS,
+            data={"datos": json.dumps({**CUERPO, "buzon_id": buzon.id})},
+            files=[("archivos", ("a.pdf", PDF))],
+        )
+        assert r.status_code in (401, 403)
+        _sin_efectos(db, servidor)
+
+    def test_a_mailbox_that_is_not_mine_is_404_and_nothing_is_sent(
+        self, client, db, auth_headers, escribir, buzon, servidor
+    ):
+        db.query(MailBuzonAsignacion).delete()
+        db.commit()
+        r = _con_adjuntos(client, auth_headers, {**CUERPO, "buzon_id": buzon.id}, [("a.pdf", PDF, "application/pdf")])
+        assert r.status_code == 404
+        _sin_efectos(db, servidor)
+
+    @pytest.mark.parametrize(
+        "datos",
+        [
+            {**CUERPO, "para": ["no-es-un-mail"]},
+            {**CUERPO, "asunto": "Hola\r\nBcc: todos@example.org"},
+            {**CUERPO, "bcc": ["todos@example.org"]},
+        ],
+    )
+    def test_the_mail_data_is_validated_like_a_send_without_files(
+        self, client, db, auth_headers, escribir, buzon, servidor, datos
+    ):
+        r = _con_adjuntos(client, auth_headers, {**datos, "buzon_id": buzon.id}, [("a.pdf", PDF, "application/pdf")])
+        assert r.status_code == 422
+        _sin_efectos(db, servidor)
+
+    def test_a_send_without_files_keeps_its_plain_text_body(self, client, auth_headers, escribir, buzon, servidor):
+        """PRESERVE: /mail/enviar (the inbox without files and the MCP) still sends one plain text part."""
+        assert client.post(ENVIAR, json={**CUERPO, "buzon_id": buzon.id}, headers=auth_headers).status_code == 200
+        mensaje = email.message_from_bytes(servidor["smtp"][0][-1], policy=policy.default)
+        assert (mensaje.get_content_type(), mensaje.get_content().strip()) == ("text/plain", "Sí, hay stock.")

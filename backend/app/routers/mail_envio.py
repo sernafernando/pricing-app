@@ -5,11 +5,15 @@ from __future__ import annotations
 
 import logging
 from datetime import date, datetime, timedelta
-from typing import Annotated, List, Literal, Optional
+from typing import Annotated, List, Literal, Optional, Sequence
 
-from fastapi import APIRouter, Depends, HTTPException
-from pydantic import AfterValidator, BaseModel, ConfigDict, EmailStr, Field, StringConstraints
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
+from pydantic import AfterValidator, BaseModel, ConfigDict, EmailStr, Field, StringConstraints, ValidationError
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
+from starlette.datastructures import UploadFile
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from fastapi.security import HTTPAuthorizationCredentials
 
@@ -23,7 +27,7 @@ from app.models.mail_mensaje import MailMensaje
 from app.models.usuario import Usuario
 from app.services import crm_actividad as actividad
 from app.services import crm_mail_conversaciones as crm_mail
-from app.services.mail import bandeja
+from app.services.mail import attachments, bandeja
 from app.services.mail import vinculos
 from app.services.mail import envio as servicio
 from app.services.mail import firmas
@@ -185,6 +189,7 @@ def enviar_ahora(
     original: Optional[MailMensaje],
     origen: str,
     firma: Optional[dict] = None,
+    adjuntos: Sequence[attachments.Adjunto] = (),
 ) -> EnvioOut:
     """Shared by the inbox and the MCP: HTTP errors without the password."""
     try:
@@ -199,6 +204,7 @@ def enviar_ahora(
             original=original,
             origen=origen,
             firma=firma,
+            adjuntos=adjuntos,
         )
     except servicio.EnvioError as e:
         raise HTTPException(status_code=502, detail=f"El servidor de mail no aceptó el envío: {e}") from None
@@ -214,6 +220,59 @@ def enviar(
     usuario: Usuario = Depends(get_current_user),
     origen: str = Depends(origen_llamada),
 ) -> EnvioOut:
+    return _enviar(db, usuario, origen, pedido)
+
+
+# The JSON `datos` and multipart framing ride on top of the files (the body text is up to 200k characters).
+_MAX_PEDIDO = attachments.MAX_BYTES + 2 * 1024 * 1024
+
+
+@router.post("/enviar-con-adjuntos", response_model=EnvioOut, dependencies=[Depends(require_permiso(PERMISO_ESCRIBIR))])
+async def enviar_con_adjuntos(
+    request: Request,
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(get_current_user),
+    origen: str = Depends(origen_llamada),
+) -> EnvioOut:
+    """S2: the same send as /enviar with files attached: multipart `datos` (the /enviar JSON) and repeated
+    `archivos`. The body is read only after auth and permission pass, and the limits are checked before the mailbox
+    password is read or anything is sent. Not open to the MCP loopback."""
+    largo = request.headers.get("content-length", "")
+    if largo.isdigit() and int(largo) > _MAX_PEDIDO:
+        raise HTTPException(status_code=413, detail=attachments.ERROR_TAMANO)
+    try:
+        formulario = await request.form(
+            max_files=attachments.MAX_ARCHIVOS, max_fields=1, max_part_size=_MAX_PEDIDO - attachments.MAX_BYTES
+        )
+    except StarletteHTTPException as e:  # Starlette's English multipart limit errors, said in Spanish
+        if "Too many files" in str(e.detail):
+            raise HTTPException(status_code=413, detail=attachments.ERROR_CANTIDAD) from None
+        raise HTTPException(status_code=400, detail="No se pudo leer el mail con adjuntos") from None
+    try:
+        datos = formulario.get("datos")
+        partes = formulario.getlist("archivos")
+        archivos = [a for a in partes if isinstance(a, UploadFile)]
+        if not isinstance(datos, str) or len(archivos) != len(partes):
+            raise HTTPException(status_code=422, detail="Faltan los datos del mail o los archivos no son válidos")
+        try:
+            pedido = Envio.model_validate_json(datos)
+        except ValidationError as e:
+            raise RequestValidationError(
+                e.errors(include_url=False, include_context=False, include_input=False)
+            ) from None
+        try:
+            adjuntos = await attachments.leer(archivos)
+        except attachments.AdjuntoInvalido as e:
+            raise HTTPException(status_code=e.estado, detail=str(e)) from None
+    finally:
+        await formulario.close()  # the spooled uploads go away whatever happens
+    return await run_in_threadpool(_enviar, db, usuario, origen, pedido, adjuntos)
+
+
+def _enviar(
+    db: Session, usuario: Usuario, origen: str, pedido: Envio, adjuntos: Sequence[attachments.Adjunto] = ()
+) -> EnvioOut:
+    """One send for both routes: my draft or a new mail, from my mailbox, then the draft goes and the WhatsApp offer."""
     borrador = None
     if pedido.borrador_id is not None:
         borrador = _mi_borrador(db, usuario, pedido.borrador_id)
@@ -243,6 +302,7 @@ def enviar(
         original=original,
         origen=origen,
         firma=firma,
+        adjuntos=adjuntos,
     )
     if borrador_id is not None:
         db.query(MailBorrador).filter(MailBorrador.id == borrador_id).delete()

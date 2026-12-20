@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Save, Send, X } from 'lucide-react';
 import api from '../../services/api';
+import ComposeAttachments from './ComposeAttachments';
 import EditorFirma from './EditorFirma';
 import { errorApi } from './errorApi';
 import styles from './Mail.module.css';
@@ -27,6 +28,8 @@ export default function Redactar({ buzones, inicial, onCerrar, onEnviado, puedeE
   const [borradorId, setBorradorId] = useState(inicial.borrador_id ?? null);
   const [ocupado, setOcupado] = useState(false);
   const [mensaje, setMensaje] = useState(null);
+  // Files only travel with the send (multipart); a draft does not keep them, so saving one waits until they are gone.
+  const [archivos, setArchivos] = useState([]);
   // After sending: the customer's unanswered WhatsApp chats, offered to be marked (owner 14/12: never automatic).
   const [chats, setChats] = useState([]);
   const respuesta = inicial.en_respuesta_a ?? null;
@@ -111,19 +114,29 @@ export default function Redactar({ buzones, inicial, onCerrar, onEnviado, puedeE
       setMensaje({ tipo: 'ok', texto: 'Borrador guardado' });
     });
 
+  // Without files, JSON to /mail/enviar as always; with them, the same data as `datos` plus each file.
+  const mandar = (datos) => {
+    if (archivos.length === 0) return api.post('/mail/enviar', datos);
+    const formulario = new FormData();
+    formulario.append('datos', JSON.stringify(datos));
+    archivos.forEach((archivo) => formulario.append('archivos', archivo));
+    return api.post('/mail/enviar-con-adjuntos', formulario);
+  };
+
   const enviar = () =>
     correr(async () => {
       let data;
       if (borradorId) {
         await api.put(`/mail/borradores/${borradorId}`, contenido());
-        ({ data } = await api.post('/mail/enviar', { borrador_id: borradorId }));
+        ({ data } = await mandar({ borrador_id: borradorId }));
       } else {
-        ({ data } = await api.post('/mail/enviar', {
+        ({ data } = await mandar({
           buzon_id: Number(buzonId),
           ...contenido(),
           en_respuesta_a: respuesta,
         }));
       }
+      setArchivos([]);
       setMensaje(
         data.copia_en_enviados
           ? { tipo: 'ok', texto: 'Enviado' }
@@ -211,6 +224,14 @@ export default function Redactar({ buzones, inicial, onCerrar, onEnviado, puedeE
           </div>
         )}
       </div>
+      <ComposeAttachments archivos={archivos} onCambiar={setArchivos} deshabilitado={ocupado} />
+      {archivos.length > 0 && (
+        <div className={styles.avisos}>
+          <span className={styles.secundario}>
+            Los adjuntos no se guardan en el borrador: enviá el mail o quitalos para guardarlo.
+          </span>
+        </div>
+      )}
       {(mensaje?.tipo === 'error' || chats.length > 0) && (
         <div className={styles.avisos}>
           {mensaje?.tipo === 'error' && (
@@ -245,7 +266,12 @@ export default function Redactar({ buzones, inicial, onCerrar, onEnviado, puedeE
             <Send size={14} /> Enviar
           </button>
         )}
-        <button type="button" className={styles.botonFantasma} disabled={ocupado} onClick={guardar}>
+        <button
+          type="button"
+          className={styles.botonFantasma}
+          disabled={ocupado || archivos.length > 0}
+          onClick={guardar}
+        >
           <Save size={14} /> Guardar borrador
         </button>
         {mensaje?.tipo === 'ok' && (

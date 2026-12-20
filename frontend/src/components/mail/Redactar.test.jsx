@@ -107,6 +107,95 @@ describe('Redactar', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('no aceptó el envío: 550');
   });
 
+  describe('attachments', () => {
+    const archivo = (nombre, tamano = 4) => {
+      const f = new File(['x'.repeat(Math.min(tamano, 16))], nombre, { type: 'application/pdf' });
+      Object.defineProperty(f, 'size', { value: tamano });
+      return f;
+    };
+    const adjuntar = (...archivos) => fireEvent.change(screen.getByLabelText('Adjuntar archivos'), { target: { files: archivos } });
+    const envioConAdjuntos = async () => {
+      await waitFor(() => expect(api.post).toHaveBeenCalledWith('/mail/enviar-con-adjuntos', expect.any(FormData)));
+      const fd = api.post.mock.calls.find(([url]) => url === '/mail/enviar-con-adjuntos')[1];
+      return { datos: JSON.parse(fd.get('datos')), nombres: fd.getAll('archivos').map((f) => f.name) };
+    };
+
+    it('a reply with files goes as multipart, the same data plus the files', async () => {
+      api.post.mockResolvedValue({ data: { copia_en_enviados: true } });
+      const onEnviado = vi.fn();
+      render(<Redactar buzones={BUZONES} inicial={RESPUESTA} onCerrar={vi.fn()} onEnviado={onEnviado} />);
+      expect(screen.getByText(/Hasta 10 archivos y 10 MB en total/)).toBeInTheDocument();
+      adjuntar(archivo('lista.pdf'), archivo('foto.jpg'));
+      expect(screen.getByText('lista.pdf')).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: /Enviar/ }));
+      expect(await envioConAdjuntos()).toEqual({
+        datos: { buzon_id: 1, para: ['cliente@example.org'], cc: [], asunto: 'Re: Consulta', cuerpo: '', en_respuesta_a: 11 },
+        nombres: ['lista.pdf', 'foto.jpg'],
+      });
+      expect(api.post).not.toHaveBeenCalledWith('/mail/enviar', expect.anything());
+      await waitFor(() => expect(onEnviado).toHaveBeenCalled());
+    });
+
+    it('a removed file is not sent', async () => {
+      api.post.mockResolvedValue({ data: { copia_en_enviados: true } });
+      render(<Redactar buzones={BUZONES} inicial={RESPUESTA} onCerrar={vi.fn()} onEnviado={vi.fn()} />);
+      adjuntar(archivo('lista.pdf'), archivo('foto.jpg'));
+      fireEvent.click(screen.getByRole('button', { name: 'Quitar lista.pdf' }));
+      expect(screen.queryByText('lista.pdf')).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: /Enviar/ }));
+      expect((await envioConAdjuntos()).nombres).toEqual(['foto.jpg']);
+    });
+
+    it('a selection past 10 files is refused whole, said, and nothing changes', () => {
+      render(<Redactar buzones={BUZONES} inicial={RESPUESTA} onCerrar={vi.fn()} onEnviado={vi.fn()} />);
+      adjuntar(archivo('primero.pdf'));
+      adjuntar(...Array.from({ length: 10 }, (_, i) => archivo(`a${i}.pdf`)));
+      expect(screen.getByRole('alert')).toHaveTextContent('Podés adjuntar hasta 10 archivos por mail');
+      expect(screen.getByText('primero.pdf')).toBeInTheDocument();
+      expect(screen.queryByText('a0.pdf')).not.toBeInTheDocument();
+    });
+
+    it('a selection past 10 MB in total is refused whole, said, and nothing changes', () => {
+      render(<Redactar buzones={BUZONES} inicial={RESPUESTA} onCerrar={vi.fn()} onEnviado={vi.fn()} />);
+      adjuntar(archivo('a.pdf', 6 * 1024 * 1024));
+      adjuntar(archivo('b.pdf', 4 * 1024 * 1024 + 1));
+      expect(screen.getByRole('alert')).toHaveTextContent('Los adjuntos superan los 10 MB en total');
+      expect(screen.queryByText('b.pdf')).not.toBeInTheDocument();
+      adjuntar(archivo('c.pdf', 4 * 1024 * 1024));
+      expect(screen.getByText('c.pdf')).toBeInTheDocument();
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    });
+
+    it('with files the draft cannot be saved and it says why', () => {
+      render(<Redactar buzones={BUZONES} inicial={{ buzon_id: 1 }} onCerrar={vi.fn()} onEnviado={vi.fn()} />);
+      expect(screen.getByRole('button', { name: /Guardar borrador/ })).toBeEnabled();
+      adjuntar(archivo('lista.pdf'));
+      expect(screen.getByRole('button', { name: /Guardar borrador/ })).toBeDisabled();
+      expect(screen.getByText(/Los adjuntos no se guardan en el borrador/)).toBeInTheDocument();
+    });
+
+    it('a reopened draft is saved and then sent by its id with the files', async () => {
+      api.post.mockResolvedValue({ data: { copia_en_enviados: true } });
+      api.put.mockResolvedValue({ data: { id: 3 } });
+      render(
+        <Redactar buzones={BUZONES} inicial={{ buzon_id: 1, borrador_id: 3, para: ['a@example.org'] }} onCerrar={vi.fn()} onEnviado={vi.fn()} />,
+      );
+      adjuntar(archivo('lista.pdf'));
+      fireEvent.click(screen.getByRole('button', { name: /Enviar/ }));
+      expect(await envioConAdjuntos()).toEqual({ datos: { borrador_id: 3 }, nombres: ['lista.pdf'] });
+      expect(api.put).toHaveBeenCalledWith('/mail/borradores/3', expect.objectContaining({ para: ['a@example.org'] }));
+    });
+
+    it('while sending, the files cannot change', async () => {
+      api.post.mockReturnValue(new Promise(() => {}));
+      render(<Redactar buzones={BUZONES} inicial={RESPUESTA} onCerrar={vi.fn()} onEnviado={vi.fn()} />);
+      adjuntar(archivo('lista.pdf'));
+      fireEvent.click(screen.getByRole('button', { name: /Enviar/ }));
+      await waitFor(() => expect(screen.getByLabelText('Adjuntar archivos')).toBeDisabled());
+      expect(screen.getByRole('button', { name: 'Quitar lista.pdf' })).toBeDisabled();
+    });
+  });
+
   describe('signature', () => {
     beforeEach(() => api.post.mockResolvedValue({ data: { copia_en_enviados: true } }));
 
