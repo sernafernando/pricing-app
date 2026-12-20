@@ -148,7 +148,10 @@ describe.each(['light', 'dark'])('Mail, direction A (%s)', (theme) => {
     renderEn('/mail', <MailBandeja />);
     await userEvent.click(page.getByText('Pedido de cotización: 40 routers AX3000', { exact: true }));
     await userEvent.click(page.getByRole('button', { name: 'Responder' }));
-    await userEvent.type(page.getByLabelText('Mensaje'), 'Hola Laura, te paso precio por 40 unidades del AX3000 con factura A.');
+    const message = page.getByRole('textbox', { name: 'Mensaje', exact: true });
+    const reply = 'Hola Laura, te paso precio por 40 unidades del AX3000 con factura A.';
+    await userEvent.type(message, reply);
+    await expect.element(message).toHaveTextContent(reply);
     const dock = page.getByRole('form', { name: 'Redactar mail' }).element().getBoundingClientRect();
     expect(dock.right).toBeLessThanOrEqual(1440);
     expect(dock.bottom).toBeLessThanOrEqual(900);
