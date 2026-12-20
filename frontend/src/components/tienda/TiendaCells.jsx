@@ -9,10 +9,9 @@ import CostoSiCell from '../CostoSiCell';
 import SellInOutLine from '../SellInOutLine';
 import { sellOutResumen } from '../sellInOutResumen';
 import { tiendaSellInOutDe } from '../../utils/tiendaSellInOut';
-import { formatCostoLista, getMarkupColor } from './tiendaCellUtils';
+import { formatCostoLista, getMarkupColor, promoClasicaDe } from './tiendaCellUtils';
 import { CeldaFina } from './CeldaFina';
 import { usePermisos } from '../../contexts/PermisosContext';
-import { offerDetails } from '../pricing/offerDetails';
 
 const pesos = (monto) => `$${monto.toLocaleString('es-AR')}`;
 const soResumenDe = (p, key) => sellOutResumen(tiendaSellInOutDe(p.sell_in_out, key), key);
@@ -93,25 +92,6 @@ export function CostoSiListaCell({ p }) {
       <CostoSiCell costoSi={p.costo_si} format={formatCostoLista} />
     </>
   );
-}
-
-/**
- * The best ML promo of the row (`mejor_oferta_*`, the same fields as Productos' Mejor Oferta), shown in Precio Clásica
- * in place of the Rebate block (owner 17/12: "Agregar las promos y sacar rebate a la columna clásica de tienda").
- * Null without a promo. Its markup comes as a fraction, like in Productos. The promo's own "Rebate $" detail is left
- * out so the column carries no rebate figure at all.
- */
-export function promoClasicaDe(p) {
-  if (!p.mejor_oferta_precio) return null;
-  const markup = p.mejor_oferta_markup !== null && p.mejor_oferta_markup !== undefined ? p.mejor_oferta_markup * 100 : null;
-  const resumen = `${pesos(p.mejor_oferta_precio)}${markup !== null ? ` · ${markup.toFixed(2)}%` : ''}`;
-  return {
-    precio: pesos(p.mejor_oferta_precio),
-    markup,
-    resumen,
-    texto: `Promo ${resumen}`,
-    detalle: offerDetails(p).filter((linea) => !linea.startsWith('Rebate')),
-  };
 }
 
 /** Precio Clásica (read only): price, markup, c/ SO and the best promo. */

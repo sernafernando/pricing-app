@@ -7,10 +7,9 @@
 import { Pencil } from 'lucide-react';
 import { formatMoney } from '../../utils/formatMoney';
 import { tiendaSellInOutDe } from '../../utils/tiendaSellInOut';
-import { getMarkupColor, sellOutTexto, tonoDeFila } from './tiendaCellUtils';
+import { getMarkupColor, promoClasicaDe, sellOutTexto, tonoDeFila } from './tiendaCellUtils';
 import styles from './TiendaTarjetas.module.css';
 import StockOcChip from '../StockOcChip';
-import { promoClasicaDe } from './TiendaCells';
 import { enDolares, monto } from '../../utils/tiendaMoneda';
 
 /** A price as the card shows it: the main value, its markup (`decimales` digits), its c/ SO, the manual mark and (Clásica) its promo. */
