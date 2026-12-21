@@ -106,6 +106,14 @@ describe('odooCalendario/invitacion: pasted text', () => {
     expect(leerInvitacion('Offsite\nDecember 28 – 30', HOY).borrador).toMatchObject({ todoElDia: true, dia: '2026-12-28', diaHasta: '2026-12-30' });
   });
 
+  it('a title that holds a date stays the title', () => {
+    expect(leerInvitacion('Cierre 8 de enero\nViernes, 8 de enero · 10:00 – 11:00', HOY).borrador).toMatchObject({
+      nombre: 'Cierre 8 de enero',
+      dia: '2027-01-08',
+      desde: '10:00',
+    });
+  });
+
   it('text without a date or a title is refused naming what is missing', () => {
     expect(leerInvitacion('Hola, ¿nos juntamos la semana que viene?', HOY)).toEqual({
       ok: false,

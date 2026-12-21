@@ -220,14 +220,17 @@ export function leerInvitacion(texto, hoy) {
     .map((l) => l.trim())
     .filter(Boolean);
   if (lineas.length === 0) return falla('No se pudo leer la invitación: está vacía.');
+  // The first line is the title even when it holds a date ("Cierre 8 de enero"): the date is searched after it.
   let indice = -1;
   let fecha = null;
-  for (let i = 0; i < lineas.length && indice < 0; i += 1) {
+  for (let i = 1; i < lineas.length && indice < 0; i += 1) {
     fecha = leerLineaFecha(lineas[i], hoy);
     if (fecha) indice = i;
   }
+  if (indice < 0 && leerLineaFecha(lineas[0], hoy)) {
+    return falla('No se pudo leer la invitación: falta el título (la primera línea, antes de la fecha).');
+  }
   if (indice < 0) return falla('No se pudo leer la invitación: falta la fecha (por ejemplo «Lunes, 21 de diciembre · 15:00 – 16:00»).');
-  if (indice === 0) return falla('No se pudo leer la invitación: falta el título (la primera línea, antes de la fecha).');
 
   let zona = BUENOS_AIRES;
   const resto = [];
