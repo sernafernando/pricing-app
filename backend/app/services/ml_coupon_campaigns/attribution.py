@@ -2,13 +2,17 @@
 that decides it: the Cupones tab, its manual picks and the metrics all read this.
 
 ML never links a sale to its `C-MLA…` campaign (`/orders/{id}/discounts` carries a per-sale coupon id), so:
-- only seller-funded lines (`amount_seller > 0`) are attributed: ML-funded coupons are not ours;
-- a campaign is a candidate when it was live at the sale (`start <= sold_at <= finish`, an open bound counts as live)
-  and either its percentage matches the line (within `TOLERANCE_PP` points of `amount_total / base`) or the line is
-  exactly its cap (`max_discount`);
+- only seller-funded lines (`amount_seller > 0`: the report gives each line its share of the payment's `coupon_fee`
+  charge) are attributed: ML-funded coupons are not ours;
+- a campaign is a candidate when it was live at the sale (`start <= sold_at <= finish`, an open bound counts as live),
+  belongs to the order's store (a campaign or an order with no known store matches any), the order's cart reaches its
+  minimum purchase (`min_purchase_amount`, as ML applies it), and either its percentage matches the line
+  (`amount_total / base` between `SHARE_FLOOR` of it and `TOLERANCE_PP` points above) or the order's whole coupon is
+  exactly its cap (`max_discount`) and its percentage of the cart reaches that cap;
 - one candidate: automatic (`auto`); more than one: waits for a manual pick among them (`ambiguous`); none: "Sin
   asignar" (`none`);
-- a manual pick (the newest one of the line) wins (`manual`); a pick of no campaign puts the line back to `none`.
+- a manual pick (the newest one of the line, else of its order: one coupon per sale) wins (`manual`); a pick of no
+  campaign puts the line back to `none`.
 """
 
 from __future__ import annotations
@@ -23,6 +27,9 @@ MANUAL = "manual"
 AMBIGUOUS = "ambiguous"
 NONE = "none"
 TOLERANCE_PP = Decimal("0.1")
+# A coupon is never above its percentage but can be somewhat under it: ML applies it to a smaller base than the sale's
+# price (prod, October 2026: Gauss's 5 % coupons are 4,6-4,9 % of the price, about 5 % / 1,04).
+SHARE_FLOOR = Decimal("0.9")
 
 LineKey = tuple[int, int, int]  # (order_id, detail_index, item_index)
 
@@ -34,6 +41,8 @@ class CampaignRule:
     finish: Optional[datetime]
     percentage: Optional[Decimal]
     max_discount: Optional[Decimal]
+    min_purchase: Optional[Decimal] = None
+    tienda: Optional[str] = None  # the store the campaign runs in (`ml_tiendas_oficiales.nombre`); None: unknown
 
 
 @dataclass(frozen=True)
@@ -46,6 +55,9 @@ class CouponLine:
     amount_total: Decimal
     base: Optional[Decimal]  # what the percentage applies to: the item's price × quantity (or the order's total)
     item_id: Optional[str] = None
+    cart: Optional[Decimal] = None  # the order's items total: what ML checks the minimum purchase against
+    tienda: Optional[str] = None  # the order's store (`ml_tiendas_oficiales.nombre`); None: unknown
+    order_coupon: Optional[Decimal] = None  # the order's whole seller-funded coupon (one coupon per sale)
 
     @property
     def key(self) -> LineKey:
@@ -64,16 +76,25 @@ def _live(rule: CampaignRule, when: datetime) -> bool:
 
 
 def _matches(rule: CampaignRule, line: CouponLine) -> bool:
-    if rule.max_discount is not None and line.amount_total == rule.max_discount:
-        return True
+    if rule.tienda is not None and line.tienda is not None and rule.tienda != line.tienda:
+        return False
+    if rule.min_purchase is not None and line.cart is not None and line.cart < rule.min_purchase:
+        return False
+    coupon = line.order_coupon if line.order_coupon is not None else line.amount_total
+    whole = line.cart if line.cart is not None else line.base
+    if rule.max_discount is not None and coupon == rule.max_discount:
+        # The cap, but only of a campaign whose percentage of the cart reaches it.
+        if rule.percentage is None or not whole or whole * rule.percentage / 100 >= rule.max_discount:
+            return True
     if rule.percentage is None or not line.base:
         return False
     share = line.amount_total * 100 / line.base
-    return abs(share - rule.percentage) <= TOLERANCE_PP
+    return rule.percentage * SHARE_FLOOR - TOLERANCE_PP <= share <= rule.percentage + TOLERANCE_PP
 
 
 def candidates(line: CouponLine, campaigns: Iterable[CampaignRule]) -> tuple[int, ...]:
-    """The campaigns live at the sale whose percentage or cap matches the line, by campaign id."""
+    """The campaigns live at the sale, of the order's store and reached by its cart, whose percentage or cap matches the
+    line, by campaign id."""
     return tuple(sorted(r.campaign_id for r in campaigns if _live(r, line.sold_at) and _matches(r, line)))
 
 
@@ -84,13 +105,17 @@ def attribute(
 ) -> dict[LineKey, Attribution]:
     """Each seller-funded line's attribution; ML-funded lines are left out."""
     rules = list(campaigns)
+    # One coupon per sale: a line with no pick of its own takes the newest pick of its order (a line built from the
+    # payment's `coupon_fee` alone gets another key once ML gives the order's discounts). `picks` is ordered oldest to
+    # newest (`report.current_picks`), so the last one of each order wins.
+    by_order: dict[int, Optional[int]] = {key[0]: picked for key, picked in picks.items()}
     out: dict[LineKey, Attribution] = {}
     for line in lines:
         if not line.amount_seller or line.amount_seller <= 0:
             continue
         found = candidates(line, rules)
-        if line.key in picks:
-            picked = picks[line.key]
+        if line.key in picks or line.order_id in by_order:
+            picked = picks[line.key] if line.key in picks else by_order[line.order_id]
             out[line.key] = Attribution(MANUAL if picked is not None else NONE, picked, found)
         elif len(found) == 1:
             out[line.key] = Attribution(AUTO, found[0], found)
