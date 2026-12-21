@@ -22,6 +22,8 @@ TIER1 = 1095
 TIER2 = 2190
 TIER3 = 2628
 VARIOS_DEFAULT = 6.5
+# Costo D % default (`app.services.costo_d.PORCENTAJE_DEFAULT`), for when no constants row is in force.
+COSTO_D_DEFAULT = 6.5
 GRUPO_DEFAULT = 1  # Grupo por defecto si la subcategoría no está asignada
 
 
@@ -49,6 +51,7 @@ def obtener_constantes_pricing(db: Session) -> Dict[str, float]:
             "tier2": float(constants.comision_tier2),
             "tier3": float(constants.comision_tier3),
             "varios": float(constants.varios_porcentaje),
+            "costo_d": float(constants.costo_d_porcentaje),
             "grupo_default": constants.grupo_comision_default,
             "markup_adicional_cuotas": float(constants.markup_adicional_cuotas),
             "comision_tienda_nube": float(constants.comision_tienda_nube),
@@ -63,6 +66,7 @@ def obtener_constantes_pricing(db: Session) -> Dict[str, float]:
         "tier2": TIER2,
         "tier3": TIER3,
         "varios": VARIOS_DEFAULT,
+        "costo_d": COSTO_D_DEFAULT,
         "grupo_default": GRUPO_DEFAULT,
         "markup_adicional_cuotas": 4.0,
         "comision_tienda_nube": 1.0,
@@ -399,6 +403,13 @@ def _grupo_y_comision(
         return grupo_id, contexto.comision(pricelist_id, grupo_id)
     grupo_id = obtener_grupo_subcategoria(db, subcategoria_id)
     return grupo_id, obtener_comision_base(db, pricelist_id, grupo_id)
+
+
+def porcentaje_tienda(constantes: Dict[str, Any]) -> float:
+    """The % every Tienda price applies where it applied varios: the Costo D % in force (owner 21/12: "todos los
+    precios de tienda [...] tienen que usar la constante de costo D"; "mantener las fórmulas"). Gremio / Sugerido:
+    cost x (1 + %) x (1 + markup %); Web Transf.: the IIBB on the price without VAT. ML prices keep `varios`."""
+    return float(constantes.get("costo_d", COSTO_D_DEFAULT))
 
 
 def calcular_comision_ml_total(

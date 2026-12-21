@@ -2306,13 +2306,15 @@ def exportar_lista_gremio(
     from app.services.pricing_calculator import (
         costos_ars_actuales,
         obtener_constantes_pricing,
+        porcentaje_tienda,
         obtener_tipo_cambio_actual,
     )
 
     try:
         # Obtener constantes y tipo de cambio
         constantes = obtener_constantes_pricing(db)
-        varios_porcentaje = constantes.get("varios", 7)
+        # Tienda prices apply the Costo D % where they applied varios (owner 21/12).
+        varios_porcentaje = porcentaje_tienda(constantes)
         tipo_cambio = obtener_tipo_cambio_actual(db, "USD")
 
         # Ajustar tipo de cambio con offset
@@ -2504,7 +2506,7 @@ def exportar_lista_sugerido(
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_current_user),
 ):
-    """Exporta Lista Precio Sugerido a Excel. Fórmula: costo * (1+varios%) * (1 + (markup_clasica + markup_sugerido)%)."""
+    """Exporta Lista Precio Sugerido a Excel. Fórmula: costo * (1+costo D%) * (1 + (markup_clasica + markup_sugerido)%)."""
     _requerir_permiso_exportar(db, current_user, "lista_sugerido")
     from openpyxl import Workbook
     from openpyxl.styles import Font, Alignment, PatternFill
@@ -2515,13 +2517,15 @@ def exportar_lista_sugerido(
     from app.services.pricing_calculator import (
         costos_ars_actuales,
         obtener_constantes_pricing,
+        porcentaje_tienda,
         obtener_tipo_cambio_actual,
     )
 
     try:
         # Obtener constantes y tipo de cambio
         constantes = obtener_constantes_pricing(db)
-        varios_porcentaje = constantes.get("varios", 7)
+        # Tienda prices apply the Costo D % where they applied varios (owner 21/12).
+        varios_porcentaje = porcentaje_tienda(constantes)
         tipo_cambio = obtener_tipo_cambio_actual(db, "USD")
 
         # Ajustar tipo de cambio con offset

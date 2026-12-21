@@ -77,7 +77,7 @@ def _tienda(client: TestClient, **params) -> list[dict]:  # noqa: F811
 
 
 def test_gremio_and_sugerido_are_priced_over_costo_si(client, mundo, pg) -> None:  # noqa: F811
-    factor = 1 + obtener_constantes_pricing(pg).get("varios", 6.5) / 100
+    factor = 1 + obtener_constantes_pricing(pg)["costo_d"] / 100
     filas = {p["item_id"]: p for p in _tienda(client)}
 
     for item, costo in COSTO_SI_ARS.items():
@@ -168,7 +168,7 @@ def test_the_deploy_estimate_measures_these_very_prices(client, mundo, pg) -> No
     ML price, so only the extra Sugerido % moves: varios x Sugerido% x (list - costo SI)."""
     from app.scripts.costo_si_tienda_estimacion import estimar
 
-    factor = 1 + obtener_constantes_pricing(pg).get("varios", 6.5) / 100
+    factor = 1 + obtener_constantes_pricing(pg)["costo_d"] / 100
     listado = {p["item_id"]: p for p in _tienda(client)}
     lista = {G1: 100_000.0, G2: 90_000.0, G3: 60_000.0}
     filas = {f.item_id: f for f in estimar(pg)}
@@ -205,7 +205,7 @@ def test_the_web_transf_markup_sort_filter_and_card_read_the_live_markup(client,
         )
     pg.flush()
     k = obtener_constantes_pricing(pg)
-    limpio = limpio_web_transferencia(110_000.0, 21.0, k["comision_tienda_nube"], k.get("varios", 6.5))
+    limpio = limpio_web_transferencia(110_000.0, 21.0, k["comision_tienda_nube"], k["costo_d"])
 
     asc = _tienda(client, orden_campos="web_transf", orden_direcciones="asc")
     assert [p["item_id"] for p in asc] == [G2, G3, G1]

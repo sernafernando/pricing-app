@@ -58,7 +58,7 @@ def _sin_precio(data: dict) -> None:
 
 
 def _con_precio(db, data: dict, costo_ars: float) -> None:
-    varios = obtener_constantes_pricing(db).get("varios", 6.5)
+    varios = obtener_constantes_pricing(db)["costo_d"]
     sin_iva, con_iva, total = computar_precio_sugerido(costo_ars, 21.0, 30.0, 5.0, varios)
     assert data["precio_sugerido_sin_iva"] == pytest.approx(sin_iva)
     assert data["precio_sugerido_con_iva"] == pytest.approx(con_iva)

@@ -42,7 +42,7 @@ function GremioFina({ p, ctx }) {
 /** Precio Gremio (ARS/USD): override mark, markup, c/ SO, and the edit by price or, with Ctrl+click, by markup. */
 export function GremioCell({ p, ctx }) {
   const {
-    puedeEditarPrecioGremioManual, editandoPrecioGremio, setEditandoPrecioGremio, modoEdicionGremio, precioGremioTemp, setPrecioGremioTemp, guardarPrecioGremio, eliminarPrecioGremioManual, calcularPrecioDesdeMarkup, variosPorcentaje, iniciarEdicionPrecioGremio, vistaModoPrecioGremioUSD, dolarVenta, densa,
+    puedeEditarPrecioGremioManual, editandoPrecioGremio, setEditandoPrecioGremio, modoEdicionGremio, precioGremioTemp, setPrecioGremioTemp, guardarPrecioGremio, eliminarPrecioGremioManual, calcularPrecioDesdeMarkup, costoDPorcentaje, iniciarEdicionPrecioGremio, vistaModoPrecioGremioUSD, dolarVenta, densa,
   } = ctx;
   if (densa && !(editandoPrecioGremio === p.item_id && puedeEditarPrecioGremioManual)) return <GremioFina p={p} ctx={ctx} />;
   return (
@@ -169,7 +169,7 @@ export function GremioCell({ p, ctx }) {
                 <div className={calcularPrecioDesdeMarkup(p, precioGremioTemp.markup) ? 'success-badge' : 'warning-badge'}>
                   {calcularPrecioDesdeMarkup(p, precioGremioTemp.markup)
                     ? `Preview: $${calcularPrecioDesdeMarkup(p, precioGremioTemp.markup).sin_iva.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} s/IVA`
-                    : variosPorcentaje == null
+                    : costoDPorcentaje == null
                       ? 'Sin constantes de pricing: no se calcula'
                       : 'Sin costo SI en pesos: no se calcula'}
                 </div>
