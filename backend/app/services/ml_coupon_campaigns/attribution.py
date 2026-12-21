@@ -98,7 +98,8 @@ def attribute(
     """Each seller-funded line's attribution; ML-funded lines are left out."""
     rules = list(campaigns)
     # One coupon per sale: a line with no pick of its own takes the newest pick of its order (a line built from the
-    # payment's `coupon_fee` alone gets another key once ML gives the order's discounts).
+    # payment's `coupon_fee` alone gets another key once ML gives the order's discounts). `picks` is ordered oldest to
+    # newest (`report.current_picks`), so the last one of each order wins.
     by_order: dict[int, Optional[int]] = {key[0]: picked for key, picked in picks.items()}
     out: dict[LineKey, Attribution] = {}
     for line in lines:

@@ -103,14 +103,29 @@ Debajo, **Agrupar por** cambia la tabla: **Cupón** (la campaña MeLi del cupón
 
 ### Campañas de cupón: lo que dice ML contra nuestras ventas
 
-ML no dice en cada venta qué campaña de cupón (`C-MLA…`) usó. Por eso el sistema guarda cada hora las campañas de cupón del vendedor tal como las informa ML (presupuesto, restante y cupones usados) y asigna cada cupón **que pagamos nosotros** a la campaña que estaba vigente y cuyo porcentaje o tope coincide. Si coinciden varias, alguien elige a mano entre ellas; si no coincide ninguna, queda en **Sin asignar** (también se puede asignar a mano). Los cupones que paga ML no entran.
+ML no dice en cada venta qué campaña de cupón (`C-MLA…`) usó. Por eso el sistema guarda cada hora las campañas de cupón del vendedor tal como las informa ML (presupuesto, restante y cupones usados) y asigna cada cupón **que pagamos nosotros** a una campaña:
 
-Cómo se cuentan las ventas, igual que en el resto de la pestaña:
+- Un cupón lo pagamos nosotros cuando ML nos cobra el cargo **coupon_fee** en el pago de la venta. Ese cargo es lo que cuenta como gasto, aunque ML no haya informado la línea de descuento de la venta. Los cupones que paga ML no entran.
+- La campaña tiene que estar **vigente** en la venta, ser de la **misma tienda** que la venta, y la compra tiene que llegar a su **monto mínimo**. Además, su porcentaje tiene que coincidir con el descuento, o el descuento tiene que ser justo su **tope**.
+- Si coinciden varias, alguien elige a mano entre ellas; si no coincide ninguna, queda en **Sin asignar** (también se puede asignar a mano). Lo que se elige vale para **toda la venta**, porque ML aplica un solo cupón por venta.
 
-- Solo cuentan las órdenes con un pago aprobado, en mediación o devuelto, fechadas por la **acreditación** del pago. Una orden **cancelada** no cuenta.
-- Una orden **devuelta entera** no suma en **Según nuestras ventas**: aparece aparte como **devuelta**, para poder cruzarla con ML (ML puede seguir contando ese cupón como usado).
-- Una **devolución parcial** deja la orden y cuenta el cupón **neto** de la parte devuelta.
+Cada campaña muestra las mismas columnas que la pantalla de cupones de ML:
+
+- **Ventas brutas**: el total de las ventas con el cupón.
+- **Unidades vendidas**: las unidades de esas ventas.
+- **Cantidad de ventas**: cuántas ventas usaron el cupón.
+- **Presupuesto consumido**: la suma del cargo **coupon_fee**.
+- **Retorno de inversión**: Ventas brutas dividido Presupuesto consumido.
+
+Cómo se cuentan las ventas:
+
+- Solo cuentan las órdenes con un pago aprobado, en mediación o devuelto, fechadas por la **acreditación** del pago.
+- Una orden **cancelada** o **devuelta entera** no suma: aparece aparte como **devuelta**, para poder cruzarla con ML (ML puede seguir contando ese cupón como usado).
+- Una **devolución parcial** deja la orden y cuenta el cupón y el total **netos** de la parte devuelta.
 - Las cifras de ML son de **toda la vida de la campaña**. Nuestras ventas también se cuentan sobre toda la campaña, para que la **Diferencia** compare lo mismo; si el rango elegido corta la campaña, se avisa.
+- **Corte de ML**: la última vez que se leyeron las campañas de ML. Una diferencia chica contra la pantalla de ML puede ser porque las dos se miraron en momentos distintos.
+- Las campañas **terminadas de octubre y noviembre de 2026** se cargaron a mano, copiadas de la pantalla de ML, porque ML solo informa las campañas vigentes. No tienen cifras de ML: solo las de nuestras ventas.
+- Quien solo tiene acceso a la tienda TP-Link ve solo las campañas y las ventas de esa tienda.
 
 ## Preguntas frecuentes
 

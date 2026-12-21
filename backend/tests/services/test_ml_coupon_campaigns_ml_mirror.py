@@ -286,3 +286,26 @@ def test_the_tp_link_view_leaves_out_orders_of_unknown_store(db) -> None:
 
     assert rows(db)[1996251].our_orders == 2
     assert rows(db, "TP-Link")[1996251].our_orders == 1
+
+
+def test_a_line_without_its_own_pick_takes_the_newest_pick_of_its_order(db) -> None:
+    """Picks on line A, then B, then A again: a third line with no pick takes A's (the newest), not B's."""
+    from app.models.ml_coupon_campaign import MlCouponAssignment
+    from app.services.ml_coupon_campaigns.attribution import attribute
+
+    stores(db)
+    campaign(db, 1996291, "12", "45000", "24000")
+    campaign(db, 1996242, "12", "164889", "24000")
+    sale(db, 2, [("MLA2", 1, "100000"), ("MLA3", 1, "100000"), ("MLA4", 1, "100000")], "24000")
+    for item_index, campaign_id in ((0, 1996291), (1, 1996242), (0, 1996291)):
+        db.add(
+            MlCouponAssignment(
+                order_id=2, detail_index=-1, item_index=item_index, campaign_id=campaign_id, assigned_by_id=7
+            )
+        )
+    db.commit()
+
+    lines, _ = report._lines(db, None, None)
+    rules = [report._rule(c) for c in db.query(MlCouponCampaign)]
+    got = attribute(lines, rules, report.current_picks(db, {2}))
+    assert got[(2, -1, 2)].campaign_id == 1996291

@@ -372,7 +372,7 @@ def _order_figures(db: Session, order_ids: set[int]) -> dict[int, Order]:
 
 
 def current_picks(db: Session, order_ids: set[int]) -> dict[LineKey, Optional[int]]:
-    """The newest manual pick of each line of these orders."""
+    """The newest manual pick of each line of these orders, ordered oldest to newest."""
     picks: dict[LineKey, Optional[int]] = {}
     if not order_ids:
         return picks
@@ -380,9 +380,9 @@ def current_picks(db: Session, order_ids: set[int]) -> dict[LineKey, Optional[in
         db.query(MlCouponAssignment).filter(MlCouponAssignment.order_id.in_(order_ids)).order_by(MlCouponAssignment.id)
     )
     for a in rows:
-        picks[(int(a.order_id), int(a.detail_index), int(a.item_index))] = (
-            int(a.campaign_id) if a.campaign_id is not None else None
-        )
+        key = (int(a.order_id), int(a.detail_index), int(a.item_index))
+        picks.pop(key, None)  # re-inserted: the dict's order stays the picks' order, newest last (`attribute` reads it)
+        picks[key] = int(a.campaign_id) if a.campaign_id is not None else None
     return picks
 
 
@@ -521,7 +521,10 @@ def campaigns_report(db: Session, desde: date, hasta: date, tienda: Optional[str
         ours = len(orders.get(number, set()))
         amount = amounts.get(number, Decimal("0"))
         covered = aportes.get(number, Decimal("0"))
-        gross = sum((figures[o].gross for o in orders.get(number, set()) if o in figures), Decimal("0"))
+        # Net of a partial refund, like `our_amount`, so the ROI compares like with like.
+        gross = sum(
+            (figures[o].gross * sales[o].net_share for o in orders.get(number, set()) if o in figures), Decimal("0")
+        ).quantize(CENT)
         got.campaigns.append(
             CampaignRow(
                 campaign_id=number,
