@@ -433,3 +433,33 @@ class TestCompareWithStored:
         assert result["condicion_iva"] is None
         assert result["condicion_iva_arca"] == "Responsable Inscripto"
         assert result["condicion_iva_mismatch"] is False
+
+
+class TestReviewFixes:
+    """menu's review of #2793."""
+
+    @pytest.mark.parametrize("estado", ["BD", "BAJA DEFINITIVA", "BAJA PROVISORIA", "NO APORTANTE"])
+    def test_monotributo_category_does_not_count_when_impuesto_20_is_not_active(self, estado: str) -> None:
+        persona = _persona_from_a5(_a5_body(_monotributo(_impuesto(20, estado), categoria=True)))
+
+        condicion, motivo = AfipService.derivar_condicion_iva(persona)
+
+        assert condicion is None
+        assert motivo
+
+    def test_monotributo_category_without_impuesto_20_still_counts(self) -> None:
+        persona = _persona_from_a5(_a5_body(_monotributo(categoria=True)))
+        assert AfipService.extraer_condicion_iva(persona) == "Monotributista"
+
+    @pytest.mark.parametrize("stored", ["Responsable No Inscripto", "IVA Responsable No Inscripto"])
+    def test_responsable_no_inscripto_is_not_responsable_inscripto(self, stored: str) -> None:
+        from app.services.afip_service import _canonical_condicion_iva
+
+        assert _canonical_condicion_iva(stored) != "Responsable Inscripto"
+
+        result = AfipService.comparar_condicion_iva(
+            stored, _persona_from_a5(_a5_body(_regimen_general(_impuesto(30, "AC"))))
+        )
+        assert result["condicion_iva"] == stored
+        assert result["condicion_iva_arca"] == "Responsable Inscripto"
+        assert result["condicion_iva_mismatch"] is True

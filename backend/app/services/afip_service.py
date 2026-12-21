@@ -60,6 +60,8 @@ CONDICION_EXENTO = "IVA Exento"
 CONDICION_MONOTRIBUTISTA = "Monotributista"
 CONDICION_NO_ALCANZADO = "IVA No Alcanzado"
 CONDICION_CONSUMIDOR_FINAL = "Consumidor Final"
+# Legacy stored value (category abolished): never equal to anything ARCA derives.
+CONDICION_RESPONSABLE_NO_INSCRIPTO = "Responsable No Inscripto"
 
 WSID_A13 = "ws_sr_padron_a13"
 WSID_CONSTANCIA = "ws_sr_constancia_inscripcion"
@@ -605,7 +607,9 @@ def _merge_personas(base: dict[str, Any], constancia: dict[str, Any]) -> dict[st
     return merged
 
 
+# Order matters: "no inscripto" must be matched before "inscripto".
 _STORED_IVA_KEYWORDS: tuple[tuple[str, str], ...] = (
+    ("no inscripto", CONDICION_RESPONSABLE_NO_INSCRIPTO),
     ("monotribut", CONDICION_MONOTRIBUTISTA),
     ("no alcanzado", CONDICION_NO_ALCANZADO),
     ("exento", CONDICION_EXENTO),
@@ -915,8 +919,13 @@ class AfipService:
             return CONDICION_RESPONSABLE_INSCRIPTO, None
         if _estado(IMPUESTO_IVA) in exentos or _estado(IMPUESTO_IVA_EXENTO) in activos:
             return CONDICION_EXENTO, None
-        categoria_monotributo = any(c.get("idImpuesto") == IMPUESTO_MONOTRIBUTO for c in persona.get("categoria") or [])
-        if _estado(IMPUESTO_MONOTRIBUTO) in activos or categoria_monotributo:
+        # A monotributo category counts only when there is no impuesto 20 to
+        # say otherwise: a 20 in BAJA*/NO APORTANTE overrides the category.
+        estado_monotributo = _estado(IMPUESTO_MONOTRIBUTO)
+        categoria_monotributo = estado_monotributo is None and any(
+            c.get("idImpuesto") == IMPUESTO_MONOTRIBUTO for c in persona.get("categoria") or []
+        )
+        if estado_monotributo in activos or categoria_monotributo:
             return CONDICION_MONOTRIBUTISTA, None
         if _estado(IMPUESTO_IVA_NO_ALCANZADO) in activos:
             return CONDICION_NO_ALCANZADO, None
