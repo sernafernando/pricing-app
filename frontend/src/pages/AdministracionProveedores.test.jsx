@@ -511,3 +511,71 @@ describe('AdministracionProveedores — condición IVA guardada vs ARCA', () => 
     ).toBeInTheDocument();
   });
 });
+
+describe('AdministracionProveedores — Consultar AFIP', () => {
+  const PROVEEDOR = { id: 8, nombre: 'Proveedor ARCA', cuit: '30712345671', origen: 'erp', activo: true };
+
+  const montar = async () => {
+    api.get.mockImplementation((url) => {
+      if (url.startsWith('/administracion/proveedores?')) {
+        return Promise.resolve({ data: { proveedores: [PROVEEDOR], total: 1 } });
+      }
+      if (url === `/administracion/proveedores/${PROVEEDOR.id}`) {
+        return Promise.resolve({
+          data: { ...PROVEEDOR, direcciones: [], bancos: [], contactos: [], datos_fiscales: null },
+        });
+      }
+      return Promise.resolve({ data: {} });
+    });
+    render(<AdministracionProveedores />);
+    fireEvent.click(await screen.findByText('Proveedor ARCA'));
+    return screen.findByRole('button', { name: /Consultar AFIP/ });
+  };
+
+  it('repeated clicks while the request is pending send a single POST', async () => {
+    let resolver;
+    api.post.mockReset();
+    api.post.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolver = resolve;
+        }),
+    );
+    const boton = await montar();
+
+    // Three clicks in the same tick: no re-render (and no `disabled`) in between.
+    act(() => {
+      boton.click();
+      boton.click();
+      boton.click();
+    });
+
+    const llamadasAfip = () => api.post.mock.calls.filter(([url]) => url.endsWith('/consultar-afip'));
+    expect(llamadasAfip()).toHaveLength(1);
+    expect(screen.getByRole('button', { name: /Consultando/ })).toBeDisabled();
+
+    await act(async () => {
+      resolver({ data: { success: true } });
+    });
+    expect(llamadasAfip()).toHaveLength(1);
+  });
+
+  it('an AFIP failure shows the real message from the 424 body', async () => {
+    api.post.mockReset();
+    api.post.mockRejectedValue({
+      response: {
+        status: 424,
+        data: {
+          message: 'No se pudo firmar el TRA para WSAA',
+          afip_detail: 'Certificado o clave privada inválidos (ValueError)',
+        },
+      },
+    });
+    const boton = await montar();
+
+    fireEvent.click(boton);
+
+    expect(await screen.findByText(/No se pudo firmar el TRA para WSAA/)).toBeInTheDocument();
+    expect(screen.queryByText('Error consultando AFIP')).not.toBeInTheDocument();
+  });
+});

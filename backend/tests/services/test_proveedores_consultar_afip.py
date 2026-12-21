@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 from app.models.proveedor import OrigenProveedor, Proveedor
 from app.models.proveedor_datos_fiscales import ProveedorDatosFiscales
-from app.services.afip_service import AfipService
+from app.services.afip_service import AfipService, AfipServiceError
 from app.services.proveedores_service import ProveedoresService
 
 CUIT = "30712345671"
@@ -117,3 +117,29 @@ def test_consultar_afip_endpoint_returns_both_conditions_and_mismatch(client, au
     assert detalle.json()["condicion_iva"] == "Responsable Monotributo"
     assert detalle.json()["condicion_iva_arca"] == "Responsable Inscripto"
     assert detalle.json()["condicion_iva_mismatch"] is True
+
+
+def test_consultar_afip_endpoint_afip_failure_is_424_with_real_message(client, auth_headers, db) -> None:
+    """An AFIP/WSAA failure must not answer 502: Cloudflare replaces any origin
+    502 with its own page and the user never sees the real cause. 424 (Failed
+    Dependency) passes through, and the body carries the message at its root
+    (the global handler keeps dict details as the body)."""
+    prov = _proveedor(db, None)
+
+    async def _failing_get_persona(self: AfipService, cuit: str) -> tuple[dict, str]:
+        raise AfipServiceError(
+            "No se pudo firmar el TRA para WSAA",
+            detail="Certificado o clave privada inválidos (ValueError)",
+        )
+
+    with (
+        patch("app.services.permisos_service.PermisosService.tiene_permiso", return_value=True),
+        patch.object(AfipService, "__init__", lambda self: None),
+        patch.object(AfipService, "get_persona", _failing_get_persona),
+    ):
+        r = client.post(f"/api/administracion/proveedores/{prov.id}/consultar-afip", headers=auth_headers)
+
+    assert r.status_code == 424
+    body = r.json()
+    assert body["message"] == "No se pudo firmar el TRA para WSAA"
+    assert body["afip_detail"] == "Certificado o clave privada inválidos (ValueError)"
