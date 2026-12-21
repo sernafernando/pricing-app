@@ -72,7 +72,17 @@ def test_delta_by_byprocess_and_flags(client, admin_auth_headers, padron_permiso
     items = r.json()["items"]
     assert [i["item_id"] for i in items] == [2]
     assert items[0]["item_disabled"] is True
+    assert items[0]["active"] is False
     assert items[0]["item_lastUpdate_byProcess"] == "2026-06-01T00:00:00"
+
+
+def test_active_is_the_sum_of_both_flags(client, admin_auth_headers, padron_permiso, db):
+    _item(db, 1, datetime(2026, 1, 1))
+    _item(db, 2, datetime(2026, 1, 2), item_disabled="1")
+    _item(db, 3, datetime(2026, 1, 3), item_not4Sale="1")
+    by_id = {i["item_id"]: i for i in client.get(URL, headers=admin_auth_headers).json()["items"]}
+    assert {k: v["active"] for k, v in by_id.items()} == {1: True, 2: False, 3: False}
+    assert by_id[2]["item_disabled"] is True and by_id[3]["item_not4sale"] is True  # flags stay
 
 
 def test_cursor_second_page_has_more_and_order(client, admin_auth_headers, padron_permiso, db):

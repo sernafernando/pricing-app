@@ -179,6 +179,7 @@ class PadronItemResponse(BaseModel):
     item_desc: Optional[str] = None
     item_disabled: bool
     item_not4sale: bool
+    active: bool = Field(..., description="not item_disabled and not item_not4sale (pending contract review)")
     stock: Optional[float] = Field(None, description="Only when include_stock=true and the mirror carries it")
     item_lastUpdate_byProcess: Optional[str] = Field(
         None,
