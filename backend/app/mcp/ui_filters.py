@@ -302,6 +302,8 @@ UI_FILTERS: dict[str, ToolFilters] = {
             ("Provisorio", "include_provisional"),
             ("Canceladas", "include_cancelled"),
             ("Solo con alertas", "only_alerts"),
+            # sin-costo-filtro: TP-Link role only (the endpoint answers 422 to anyone else).
+            ("Sin costo", "sin_costo"),
         ),
         {
             "sort": "declared by the endpoint, the screen has no sort control (exposed anyway)",
