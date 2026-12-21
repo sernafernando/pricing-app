@@ -13,6 +13,7 @@ from tests.services.test_ml_coupon_campaigns_report import seed
 BASE = "/api/ml-ads/cupones"
 ML_ADS = "ml_ads.ver"
 GANANCIA = "ml_metricas.ver_ganancia"
+ML_ADS = "ml_ads.ver"  # the ML Ads module permission, checked before ver_ganancia
 GESTIONAR = "ml_metricas.gestionar_aportes_ads"
 RANGE = {"desde": "2026-12-01", "hasta": "2026-12-31"}
 
@@ -106,7 +107,7 @@ def test_a_tp_link_only_user_sees_only_tp_link_campaigns(client, db, rol_admin, 
     campaign(db, 9001, "5", "20000", "8000", tienda="Gauss")
     sale(db, 1, [("MLA1", 1, "100000")], "15000")
     sale(db, 2, [("MLA9", 1, "160000")], "8000", store=GAUSS_STORE)
-    grant(db, rol_admin, GANANCIA, "tplink.solo")
+    grant(db, rol_admin, ML_ADS, GANANCIA, "tplink.solo")
     db.commit()
 
     body = client.get(f"{BASE}/campanias", headers=admin_auth_headers, params=RANGE).json()
@@ -122,7 +123,7 @@ def test_everyone_else_sees_every_stores_campaigns(client, db, rol_admin, admin_
     stores(db)
     campaign(db, 1996251, "15", "1", "30000")
     campaign(db, 9001, "5", "20000", "8000", tienda="Gauss")
-    grant(db, rol_admin, GANANCIA)
+    grant(db, rol_admin, ML_ADS, GANANCIA)
     db.commit()
 
     body = client.get(f"{BASE}/campanias", headers=admin_auth_headers, params=RANGE).json()
@@ -139,7 +140,7 @@ def test_a_line_built_from_the_coupon_fee_alone_can_be_picked(client, db, rol_ad
     campaign(db, 1996291, "12", "45000", "24000")
     campaign(db, 1996242, "12", "164889", "24000")
     sale(db, 2, [("MLA2", 1, "200000")], "24000")  # no line: both campaigns match
-    grant(db, rol_admin, GANANCIA, GESTIONAR)
+    grant(db, rol_admin, ML_ADS, GANANCIA, GESTIONAR)
     db.commit()
 
     pending = client.get(f"{BASE}/campanias", headers=admin_auth_headers, params=RANGE).json()["pending"]
@@ -157,7 +158,7 @@ def test_a_tp_link_only_user_is_refused_when_the_store_has_no_name(
 
     stores(db)
     campaign(db, 9001, "5", "20000", "8000", tienda="Gauss")
-    grant(db, rol_admin, GANANCIA, "tplink.solo")
+    grant(db, rol_admin, ML_ADS, GANANCIA, "tplink.solo")
     db.commit()
     monkeypatch.setattr(report, "store_names", lambda _db: {})
 
@@ -172,7 +173,7 @@ def test_a_tp_link_only_user_cannot_pick_another_stores_line(client, db, rol_adm
     campaign(db, 9001, "5", "20000", "8000", tienda="Gauss")
     sale(db, 2, [("MLA9", 1, "100000")], "7000", store=GAUSS_STORE)  # Gauss, no campaign matches
     sale(db, 3, [("MLA1", 1, "100000")], "7000")  # TP-Link, no campaign matches
-    grant(db, rol_admin, GANANCIA, GESTIONAR, "tplink.solo")
+    grant(db, rol_admin, ML_ADS, GANANCIA, GESTIONAR, "tplink.solo")
     db.commit()
 
     gauss = {"order_id": 2, "detail_index": -1, "item_index": 0, "campaign_id": 1996251}
@@ -189,7 +190,7 @@ def test_a_tp_link_only_user_gets_only_tp_link_coupon_lines(client, db, rol_admi
     stores(db)
     sale(db, 1, [("MLA1", 1, "100000")], "15000", line=("15000", "15000"))
     sale(db, 2, [("MLA9", 2, "160000")], "8000", line=("8000", "8000"), store=GAUSS_STORE)
-    grant(db, rol_admin, GANANCIA, "tplink.solo")
+    grant(db, rol_admin, ML_ADS, GANANCIA, "tplink.solo")
     db.commit()
 
     body = client.get(BASE, headers=admin_auth_headers, params=RANGE).json()
@@ -203,7 +204,7 @@ def test_everyone_else_gets_every_stores_coupon_lines(client, db, rol_admin, adm
     stores(db)
     sale(db, 1, [("MLA1", 1, "100000")], "15000", line=("15000", "15000"))
     sale(db, 2, [("MLA9", 2, "160000")], "8000", line=("8000", "8000"), store=GAUSS_STORE)
-    grant(db, rol_admin, GANANCIA)
+    grant(db, rol_admin, ML_ADS, GANANCIA)
     db.commit()
 
     body = client.get(BASE, headers=admin_auth_headers, params=RANGE).json()
@@ -220,7 +221,7 @@ def test_a_tp_link_only_pick_never_takes_a_campaign_with_no_store(client, db, ro
     campaign(db, 1996291, "12", "45000", "24000")
     campaign(db, 7001, "12", "45000", "24000", tienda=None)
     sale(db, 2, [("MLA2", 1, "200000")], "24000")  # both campaigns match
-    grant(db, rol_admin, GANANCIA, GESTIONAR, "tplink.solo")
+    grant(db, rol_admin, ML_ADS, GANANCIA, GESTIONAR, "tplink.solo")
     db.commit()
 
     no_store = {"order_id": 2, "detail_index": -1, "item_index": 0, "campaign_id": 7001}
