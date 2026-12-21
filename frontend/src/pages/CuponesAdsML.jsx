@@ -1,6 +1,7 @@
 /**
  * CuponesAdsML — the Cupones tab of ML Ads: spend on seller coupon lines applied in sales
- * (`GET /ml-ads/cupones`), grouped by cupón / tienda / MLA / campaña. Report only; does not change Métricas.
+ * (`GET /ml-ads/cupones`), grouped by cupón / tienda / MLA / campaña, and below it the coupon campaigns as ML's
+ * coupon screen shows them (`CuponesCampanias`). Report only; does not change Métricas.
  *
  * Range and Actualizar go to the page header (`headerSlot`), like Display. CSV is built client-side from the
  * report already on screen.
@@ -17,6 +18,7 @@ import { daysOf, isoDay } from '../utils/displayAds';
 import shell from './AportesAdsML.module.css';
 import display from './DisplayAdsML.module.css';
 import styles from './CuponesAdsML.module.css';
+import CuponesCampanias from './CuponesCampanias';
 
 const AGRUPAR = [
   { value: 'cupon', label: 'Cupón' },
@@ -261,6 +263,8 @@ export default function CuponesAdsML({ headerSlot = null }) {
           )}
         </table>
       </div>
+
+      {rangoValido && <CuponesCampanias desde={range.from} hasta={range.to} />}
     </div>
   );
 }
