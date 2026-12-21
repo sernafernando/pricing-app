@@ -117,6 +117,25 @@ describe('useTableFind (buscar-en-tabla)', () => {
     input.remove();
   });
 
+  it.each(['modal-overlay-tesla', 'modal-overlay', 'shortcuts-modal-overlay'])(
+    'with a dialog open (.%s) Ctrl+F stays the browser\'s: the find never opens behind it',
+    (overlayClass) => {
+      const { result } = setup(vi.fn());
+      const overlay = document.createElement('div');
+      overlay.className = overlayClass;
+      document.body.appendChild(overlay);
+
+      const event = new KeyboardEvent('keydown', { key: 'f', ctrlKey: true, cancelable: true });
+      act(() => {
+        window.dispatchEvent(event);
+      });
+
+      expect(event.defaultPrevented).toBe(false);
+      expect(result.current.open).toBe(false);
+      overlay.remove();
+    },
+  );
+
   it('disabled, Ctrl+F stays the browser\'s', () => {
     const { result } = renderHook(() => useTableFind({ fetchMatches: vi.fn(), resetKey: 'q', enabled: false }));
     const event = new KeyboardEvent('keydown', { key: 'f', ctrlKey: true, cancelable: true });

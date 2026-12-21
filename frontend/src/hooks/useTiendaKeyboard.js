@@ -286,10 +286,14 @@ export function useTiendaKeyboard({
         return;
       }
 
-      // Ctrl+F: Focus en búsqueda
-      if (e.ctrlKey && e.key === 'f') {
+      // Ctrl+F: the table find takes it where it is shown (useTableFind). Elsewhere it goes to the page's search box;
+      // without one it is left to the browser, never swallowed.
+      if (e.ctrlKey && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'f') {
+        if (ui.ctrlFAbreBuscarEnTabla) return;
+        const buscador = ui.buscadorRef?.current;
+        if (!buscador) return;
         e.preventDefault();
-        document.querySelector('.search-bar input')?.focus();
+        buscador.focus();
         return;
       }
 
@@ -583,6 +587,7 @@ export function useTiendaKeyboard({
       ui.setVistaModoPrecioGremioUSD, ui.setMostrarExportModal, ui.setMostrarCalcularWebModal,
       ui.panelAbierto, ui.abrirPanel, ui.cerrarPanel, ui.moverPanel,
       ui.auditoriaVisible, ui.setAuditoriaVisible,
+      ui.ctrlFAbreBuscarEnTabla, ui.buscadorRef,
       // Permisos
       permissions.puedeEditar, permissions.puedeMarcarColor,
       permissions.puedeEditarWebTransf, permissions.puedeCalcularWebMasivo,
