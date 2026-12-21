@@ -187,12 +187,12 @@ describe('the Período drives the audit (S5)', () => {
   });
 
   it('names the period figures by the period and adds the period units column', async () => {
-    await renderAudit('/auditoria-stock?periodo=7d&nivel=producto');
+    await renderAudit('/auditoria-stock?periodo=3m&nivel=producto');
     await screen.findByRole('table', { name: 'Auditoría de stock' });
     const headers = within(screen.getByRole('table', { name: 'Auditoría de stock' }))
       .getAllByRole('columnheader')
       .map((th) => th.textContent.trim());
-    expect(headers).toEqual(expect.arrayContaining(['Ventas 7D', 'Facturado 7D', 'Total Gauss 7D']));
+    expect(headers).toEqual(expect.arrayContaining(['Ventas 3M', 'Facturado 3M', 'Total Gauss 3M']));
     expect(headers).not.toContain('Facturado 30D');
   });
 });

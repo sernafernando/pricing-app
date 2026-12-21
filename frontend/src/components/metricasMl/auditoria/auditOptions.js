@@ -44,8 +44,12 @@ export const AUDIT_COLUMN_OPTIONS = [
 /** The units column of the page's period ("Ventas 7D", "Ventas mes"): Métricas' own word for the period. */
 export const periodUnitsLabel = (periodLabel) => `Ventas ${periodLabel}`;
 
-/** Whether the period's units get their own column: not for the 30D period, whose units are "Ventas 30D" itself. */
-export const hasPeriodUnits = (periodLabel) => Boolean(periodLabel) && periodLabel !== '30D';
+// The periods whose units already have a column: the 7D and 30D windows end on the period's last day, so for those
+// periods the period's units are "Ventas 7D" / "Ventas 30D" themselves.
+const WINDOW_PERIODS = new Set(['7D', '30D']);
+
+/** Whether the period's units get their own column: not for a period that is one of the 7D / 30D windows. */
+export const hasPeriodUnits = (periodLabel) => Boolean(periodLabel) && !WINDOW_PERIODS.has(periodLabel);
 
 // The sales figures the period drives (S8): their "30D" says the period instead, as the Board's columns do.
 const PERIOD_FIGURES = new Set(['markup_30d', 'facturado_30d', 'total_gauss_30d']);

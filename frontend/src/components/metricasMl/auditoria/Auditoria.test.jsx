@@ -209,11 +209,11 @@ describe('S3-S7: the audit', () => {
           : { items: [], total: 0 },
       }),
     );
-    const t = await audit({ periodLabel: '7D' });
+    const t = await audit({ periodLabel: '3M' });
     await user.click(t.getByRole('button', { name: 'Abrir Notebook Demo 14 i5 8GB 512GB' }));
     const publication = (await t.findByText('MLA1900000001')).closest('tr');
     expect(within(publication).getAllByText('77').length).toBeGreaterThan(0);
-    await user.click(within(table()).getByRole('button', { name: /^Ventas 7D/ }));
+    await user.click(within(table()).getByRole('button', { name: /^Ventas 3M/ }));
     await waitFor(() => expect(auditCalls().at(-1)).toMatchObject({ orden: 'unidades_periodo', dir: 'desc' }));
   });
 
