@@ -1,17 +1,16 @@
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { Download } from 'lucide-react';
 import { usePermisos } from '../../../contexts/PermisosContext';
-import { layoutView, useLayoutStore } from '../../../hooks/useColumnLayout';
+import { useLayoutStore } from '../../../hooks/useColumnLayout';
 import ColumnPicker from '../../ventasMl/ColumnPicker';
 import Pagination from '../../ventasMl/Pagination';
 import PresetMenu from '../../publicacionesMl/presets/PresetMenu';
 import usePresets from '../../publicacionesMl/presets/usePresets';
 import AuditLevelBar from './AuditLevelBar';
 import StockAuditTable from './StockAuditTable';
-import { auditColumnLayout } from './auditOptions';
+import useAuditColumns from './useAuditColumns';
 import {
   AUDIT_LEVELS,
-  AUDIT_SORTS,
   AUDITORIA_LAYOUT_VISTA,
   auditEmptyMessage,
   normalizeAuditPresetParams,
@@ -28,29 +27,9 @@ import styles from './StockAudit.module.css';
  * layout (the same one Publicaciones ML's audit used, so each user's columns carry over; it needs the audit
  * permission). A preset keeps the columns, the level and the sort. `audit` is `useMetricasAuditoria`'s.
  */
-// Every audit column may hide: none starts hidden.
-const NO_HIDDEN_COLUMNS = {};
 const SHARED_PRESETS_PERMISSION = 'ml_publicaciones.presets_compartidos';
 // What a row of the audit is at each level (auditoria-stock-niveles S1), for the pager's "de N …".
 const LEVEL_UNITS = { marca: 'marcas', categoria: 'categorías', producto: 'productos' };
-
-/**
- * The audit's column layout over a layout store of its view (`useLayoutStore('auditoria')`, the page's): the columns
- * the viewer may see (`periodLabel` names the period's figures), the saved layout over them, and what a preset keeps
- * besides the columns (the level and the sort). The page's header pickers and `AuditoriaTable` both read it.
- */
-export function useAuditColumns({ audit, layoutStore, periodLabel = null }) {
-  const { canSeeSales, canSeeMargin } = audit;
-  const meta = useMemo(() => auditColumnLayout({ canSeeSales, canSeeMargin, periodLabel }), [canSeeSales, canSeeMargin, periodLabel]);
-  const columnLayout = useMemo(() => layoutView(layoutStore, meta, NO_HIDDEN_COLUMNS), [layoutStore, meta]);
-  const presetParams = { nivel: audit.nivel, orden: audit.sort.key, dir: audit.sort.dir };
-  const applyPresetParams = (params) => {
-    const saved = normalizeAuditPresetParams(params);
-    audit.setNivel(saved.nivel ?? AUDIT_LEVELS[0]);
-    if (saved.orden) audit.setSortTo({ key: saved.orden, dir: saved.dir || AUDIT_SORTS[saved.orden] });
-  };
-  return { columnLayout, presetParams, applyPresetParams };
-}
 
 /** The presets menu and the columns picker of the audit's layout: the page's header when the audit is a view of
  * Métricas, the table's own bar when it stands alone. */

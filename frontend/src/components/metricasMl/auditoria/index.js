@@ -8,7 +8,8 @@
  */
 export { default as useMetricasAuditoria } from './useMetricasAuditoria';
 export { default as AuditoriaValorStock } from './AuditoriaValorStock';
-export { default as AuditoriaTable, AuditColumnTools, useAuditColumns } from './AuditoriaTable';
+export { default as AuditoriaTable, AuditColumnTools } from './AuditoriaTable';
+export { default as useAuditColumns } from './useAuditColumns';
 export { default as OcultarSinStock } from './OcultarSinStock';
 export { default as AuditProductFilters } from './AuditProductFilters';
 export { default as useAuditFacets } from './useAuditFacets';

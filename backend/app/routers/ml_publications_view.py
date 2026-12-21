@@ -1016,7 +1016,7 @@ class StockAuditKpisOut(BaseModel):
     productos_sin_promo_aplicada: Optional[int] = None
 
 
-class StockAuditPeriodoOut(BaseModel):
+class StockAuditPeriodOut(BaseModel):
     """The period the sales columns were read over (the request's, else the last 30 days up to today)."""
 
     date_from: date
@@ -1036,7 +1036,7 @@ class StockAuditResponse(BaseModel):
     can_see_margin: bool  # ml_metricas.ver_ganancia: its Total Gauss and markups
     tipo_cambio: Optional[float] = None  # the BNA USD selling rate the ARS / USD values use
     tipo_cambio_fecha: Optional[date] = None
-    periodo: Optional[StockAuditPeriodoOut] = None
+    periodo: Optional[StockAuditPeriodOut] = None
     kpis: StockAuditKpisOut
 
 
