@@ -239,3 +239,50 @@ def test_seeded_finished_campaigns_do_not_move_the_ml_sync_time(db) -> None:
     db.commit()
 
     assert report.campaigns_report(db, *RANGE).synced_at == SYNC
+
+
+def test_a_pick_holds_for_the_whole_order_when_its_lines_change(db) -> None:
+    """One coupon per sale: a pick made on a line built from the fee alone still holds once ML gives the order's
+    discounts (its line gets another key)."""
+    from app.models.ml_coupon_campaign import MlCouponAssignment
+
+    stores(db)
+    campaign(db, 1996291, "12", "45000", "24000")
+    campaign(db, 1996242, "12", "164889", "24000")
+    sale(db, 2, [("MLA2", 1, "200000")], "24000", line=("24000", "24000"))
+    db.add(MlCouponAssignment(order_id=2, detail_index=-1, item_index=0, campaign_id=1996291, assigned_by_id=7))
+
+    got = rows(db)
+    assert (got[1996291].our_orders, got[1996242].our_orders) == (1, 0)
+
+
+def test_the_fee_goes_only_to_the_seller_funded_lines_of_a_mixed_order(db) -> None:
+    stores(db)
+    campaign(db, 1996251, "15", "1", "30000")
+    sale(db, 1, [("MLA1", 1, "100000"), ("MLA2", 1, "50000")], "15000", line=("15000", "15000"))
+    db.add(
+        MlOrderDiscountLine(
+            order_id=1,
+            detail_index=1,
+            item_index=0,
+            type="coupon",
+            item_id="MLA2",
+            quantity=1,
+            amount_seller=Decimal("0"),
+            amount_total=Decimal("5000"),
+        )
+    )
+    db.commit()
+
+    lines, _ = report._lines(db, None, None)
+    assert [(x.item_id, x.amount_seller) for x in lines] == [("MLA1", Decimal("15000"))]
+
+
+def test_the_tp_link_view_leaves_out_orders_of_unknown_store(db) -> None:
+    stores(db)
+    campaign(db, 1996251, "15", "1", "30000")
+    sale(db, 1, [("MLA1", 1, "100000")], "15000")
+    sale(db, 2, [("MLA7", 1, "100000")], "15000", store=999)  # a store not in ml_tiendas_oficiales
+
+    assert rows(db)[1996251].our_orders == 2
+    assert rows(db, "TP-Link")[1996251].our_orders == 1

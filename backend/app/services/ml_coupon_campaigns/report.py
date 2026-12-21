@@ -315,6 +315,9 @@ def _lines(
             order_id=order_id, sold_at=sales[order_id].sold_at, cart=cart, tienda=stores.get(order_id), order_coupon=fee
         )
         found = discounts.get(order_id)
+        if found and any((line.amount_seller or 0) > 0 for line in found):
+            # A mixed order: the fee is the seller's coupon, never ML's own line.
+            found = [line for line in found if (line.amount_seller or 0) > 0]
         if found:
             shares = _split(fee, [line.amount_total or Decimal("0") for line in found])
             for line, share in zip(found, shares):
@@ -471,7 +474,9 @@ def campaigns_report(db: Session, desde: date, hasta: date, tienda: Optional[str
     for key, a in attributed.items():
         line = by_key[key]
         sale = sales[line.order_id]
-        in_range = start <= line.sold_at < end and (tienda is None or line.tienda == tienda)
+        if tienda is not None and line.tienda != tienda:
+            continue  # the store's own view counts only its orders (never one of unknown store)
+        in_range = start <= line.sold_at < end
         if sale.refunded:
             if in_range:
                 devueltas.add(line.order_id)
@@ -557,18 +562,21 @@ class PickRefused(ValueError):
     """The campaign is not one the line may take."""
 
 
-def pick(db: Session, key: LineKey, campaign_id: Optional[int], user_id: int) -> Attribution:
+def pick(
+    db: Session, key: LineKey, campaign_id: Optional[int], user_id: int, tienda: Optional[str] = None
+) -> Attribution:
     """Records a manual pick of a line's campaign (owner S8): a line waiting for a pick takes one of its candidates; a
-    line with no candidate takes any stored campaign; `None` puts it back to "Sin asignar". One new row per pick."""
+    line with no candidate takes any stored campaign; `None` puts it back to "Sin asignar". One new row per pick.
+    `tienda` (a TP-Link-only user): only that store's lines, and only its campaigns for a line with no candidate."""
     order_id = key[0]
     rules = [_rule(c) for c in db.query(MlCouponCampaign).all()]
     found, _ = _lines(db, None, None, {order_id})
     line = next((x for x in found if x.key == key), None)
-    if line is None:
+    if line is None or (tienda is not None and line.tienda != tienda):
         raise LineNotFound(key)
     current = attribute([line], rules, {})[key]
     if campaign_id is not None:
-        allowed = current.candidates or tuple(r.campaign_id for r in rules)
+        allowed = current.candidates or tuple(r.campaign_id for r in rules if tienda is None or r.tienda == tienda)
         if campaign_id not in allowed:
             raise PickRefused(campaign_id)
     db.add(

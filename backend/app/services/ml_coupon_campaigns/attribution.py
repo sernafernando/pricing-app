@@ -10,7 +10,8 @@ ML never links a sale to its `C-MLA…` campaign (`/orders/{id}/discounts` carri
   `TOLERANCE_PP` points of `amount_total / base`) or the line (or its order's whole coupon) is exactly its cap (`max_discount`);
 - one candidate: automatic (`auto`); more than one: waits for a manual pick among them (`ambiguous`); none: "Sin
   asignar" (`none`);
-- a manual pick (the newest one of the line) wins (`manual`); a pick of no campaign puts the line back to `none`.
+- a manual pick (the newest one of the line, else of its order: one coupon per sale) wins (`manual`); a pick of no
+  campaign puts the line back to `none`.
 """
 
 from __future__ import annotations
@@ -96,13 +97,16 @@ def attribute(
 ) -> dict[LineKey, Attribution]:
     """Each seller-funded line's attribution; ML-funded lines are left out."""
     rules = list(campaigns)
+    # One coupon per sale: a line with no pick of its own takes the newest pick of its order (a line built from the
+    # payment's `coupon_fee` alone gets another key once ML gives the order's discounts).
+    by_order: dict[int, Optional[int]] = {key[0]: picked for key, picked in picks.items()}
     out: dict[LineKey, Attribution] = {}
     for line in lines:
         if not line.amount_seller or line.amount_seller <= 0:
             continue
         found = candidates(line, rules)
-        if line.key in picks:
-            picked = picks[line.key]
+        if line.key in picks or line.order_id in by_order:
+            picked = picks[line.key] if line.key in picks else by_order[line.order_id]
             out[line.key] = Attribution(MANUAL if picked is not None else NONE, picked, found)
         elif len(found) == 1:
             out[line.key] = Attribution(AUTO, found[0], found)

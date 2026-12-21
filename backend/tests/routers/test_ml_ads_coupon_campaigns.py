@@ -161,3 +161,21 @@ def test_a_tp_link_only_user_is_refused_when_the_store_has_no_name(
     monkeypatch.setattr(report, "store_names", lambda _db: {})
 
     assert client.get(f"{BASE}/campanias", headers=admin_auth_headers, params=RANGE).status_code == 503
+
+
+def test_a_tp_link_only_user_cannot_pick_another_stores_line(client, db, rol_admin, admin_auth_headers) -> None:
+    from tests.services.test_ml_coupon_campaigns_ml_mirror import GAUSS_STORE, campaign, sale, stores
+
+    stores(db)
+    campaign(db, 1996251, "15", "1", "30000")
+    campaign(db, 9001, "5", "20000", "8000", tienda="Gauss")
+    sale(db, 2, [("MLA9", 1, "100000")], "7000", store=GAUSS_STORE)  # Gauss, no campaign matches
+    sale(db, 3, [("MLA1", 1, "100000")], "7000")  # TP-Link, no campaign matches
+    grant(db, rol_admin, GANANCIA, GESTIONAR, "tplink.solo")
+    db.commit()
+
+    gauss = {"order_id": 2, "detail_index": -1, "item_index": 0, "campaign_id": 1996251}
+    assert client.post(f"{BASE}/asignaciones", headers=admin_auth_headers, json=gauss).status_code == 404
+    other_store = {"order_id": 3, "detail_index": -1, "item_index": 0, "campaign_id": 9001}
+    assert client.post(f"{BASE}/asignaciones", headers=admin_auth_headers, json=other_store).status_code == 422
+    assert _picks(db) == []

@@ -618,7 +618,11 @@ def pick_coupon_campaign(
     Each pick is a new row with who and when (the audit trail)."""
     try:
         got = coupon_report.pick(
-            db, (body.order_id, body.detail_index, body.item_index), body.campaign_id, int(user.id)
+            db,
+            (body.order_id, body.detail_index, body.item_index),
+            body.campaign_id,
+            int(user.id),
+            _locked_tienda(db, user),
         )
     except coupon_report.LineNotFound:
         raise api_error(
