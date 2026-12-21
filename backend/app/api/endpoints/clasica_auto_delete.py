@@ -4,7 +4,7 @@ Rule and actions: `app.services.clasica_auto_delete` (odd/tasks/clasica-auto-del
 price permission; the global rule is saved by admins only, like the pricing constants.
 """
 
-from datetime import datetime
+from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Literal, Optional
 
@@ -27,6 +27,7 @@ from app.services.clasica_auto_delete import (
     resolve_rule,
     blocker_for,
     latest_deletion_ids,
+    restore_triggers,
     restore_deletion,
 )
 
@@ -84,6 +85,8 @@ class DeletionResponse(BaseModel):
     restored_at: Optional[datetime] = None
     restored_by_name: Optional[str] = None
     can_restore: bool
+    # Why Restaurar is disabled (None when it can be restored)
+    restore_blocked_reason: Optional[str] = None
 
 
 class DeletionPage(BaseModel):
@@ -126,9 +129,14 @@ def _deletion_responses(db: Session, deletions: list[ClasicaPriceDeletion]) -> l
     nombres = dict(db.query(Usuario.id, Usuario.nombre).filter(Usuario.id.in_(user_ids)).all()) if user_ids else {}
     pricings = {p.item_id: p for p in db.query(ProductoPricing).filter(ProductoPricing.item_id.in_(item_ids))}
     latest = latest_deletion_ids(db, item_ids)
+    pending = [d.item_id for d in deletions if d.restored_at is None]
+    triggers = restore_triggers(db, pending, datetime.now(UTC))
     responses = []
     for deletion in deletions:
         producto = productos.get(deletion.item_id)
+        blocker = blocker_for(
+            deletion, latest.get(deletion.item_id), pricings.get(deletion.item_id), triggers.get(deletion.item_id)
+        )
         responses.append(
             DeletionResponse(
                 id=deletion.id,
@@ -147,7 +155,8 @@ def _deletion_responses(db: Session, deletions: list[ClasicaPriceDeletion]) -> l
                 deleted_by_name=nombres.get(deletion.deleted_by),
                 restored_at=deletion.restored_at,
                 restored_by_name=nombres.get(deletion.restored_by),
-                can_restore=blocker_for(deletion, latest.get(deletion.item_id), pricings.get(deletion.item_id)) is None,
+                can_restore=blocker is None,
+                restore_blocked_reason=blocker,
             )
         )
     return responses

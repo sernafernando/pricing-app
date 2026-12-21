@@ -3,7 +3,7 @@
 - `ClasicaAutoDeleteSettings`: the global rule (one row, id=1), edited from the admin menu.
 - `ClasicaAutoDeleteOverride`: per-product values; a NULL column means "use the global value".
 - `ClasicaPriceDeletion`: one row per deleted Clásica price (automatic or manual), with the prices it removed so the
-  deletion can be restored, and the markup kept by the configured action.
+  deletion can be restored, the markup kept by the configured action and the Clásica price set from it.
 """
 
 from sqlalchemy import (
@@ -95,6 +95,8 @@ class ClasicaPriceDeletion(Base):
     kept_markup = Column(Numeric(10, 2), nullable=True)
     kept_markup_source = Column(String(10), nullable=True)  # average | safety
     average_sales_count = Column(Integer, nullable=True)  # how many operations the average used (0-10)
+    # The Clásica price the action set from the kept markup (NULL: the price was only deleted).
+    new_price = Column(Float, nullable=True)
 
     restored_at = Column(DateTime(timezone=True), nullable=True)
     restored_by = Column(Integer, ForeignKey("usuarios.id"), nullable=True)

@@ -6,9 +6,10 @@ Create Date: 2026-12-21
 
 - `clasica_auto_delete_settings`: one row (id=1) with the global rule, seeded with the proposed defaults.
 - `clasica_auto_delete_overrides`: per-product values, NULL = use the global one.
-- `clasica_price_deletions`: one row per deleted Clásica price, with the removed prices (to restore them) and the
-  markup the action keeps.
-New tables only: no existing row is touched. The downgrade drops the three tables (the deletion log goes with them).
+- `clasica_price_deletions`: one row per deleted Clásica price, with the removed prices (to restore them), the
+  markup the action keeps and the Clásica price set from it.
+- `productos_pricing.clasica_origin_deletion_id` (nullable): the deletion that set the current Clásica price (badge).
+No existing row is changed: the new column reads NULL. The downgrade drops the column and the three tables.
 """
 
 from typing import Sequence, Union
@@ -87,13 +88,26 @@ def upgrade() -> None:
         sa.Column("kept_markup", sa.Numeric(10, 2), nullable=True),
         sa.Column("kept_markup_source", sa.String(10), nullable=True),
         sa.Column("average_sales_count", sa.Integer(), nullable=True),
+        sa.Column("new_price", sa.Float(), nullable=True),
         sa.Column("restored_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("restored_by", sa.Integer(), sa.ForeignKey("usuarios.id"), nullable=True),
     )
     op.create_index("ix_clasica_price_deletions_item_deleted", "clasica_price_deletions", ["item_id", "deleted_at"])
+    # Nullable, no default: no table rewrite; every existing row reads NULL (a normal price, no badge).
+    op.add_column(
+        "productos_pricing",
+        sa.Column(
+            "clasica_origin_deletion_id",
+            sa.Integer(),
+            sa.ForeignKey("clasica_price_deletions.id", name="fk_productos_pricing_clasica_origin_deletion"),
+            nullable=True,
+        ),
+    )
 
 
 def downgrade() -> None:
+    op.drop_constraint("fk_productos_pricing_clasica_origin_deletion", "productos_pricing", type_="foreignkey")
+    op.drop_column("productos_pricing", "clasica_origin_deletion_id")
     op.drop_index("ix_clasica_price_deletions_item_deleted", table_name="clasica_price_deletions")
     op.drop_table("clasica_price_deletions")
     op.drop_table("clasica_auto_delete_overrides")

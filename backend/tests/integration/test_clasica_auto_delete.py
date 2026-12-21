@@ -1,8 +1,9 @@
 """Automatic Clásica price deletion (odd/tasks/clasica-auto-delete.md, S1-S4).
 
 The rule: N days without stock OR every non-closed ML publication paused for N1 days; global values with per-product
-overrides; the action keeps no markup, the average of the last 10 ML operations, or the safety markup; every deletion
-(automatic or the manual set-rapido precio=0) keeps a copy that Restaurar puts back.
+overrides; the action only deletes, or sets the price again at the average markup of the last 10 ML operations or at the
+safety markup, with an origin badge (S7); every deletion (automatic or the manual set-rapido precio=0) keeps a copy
+that Restaurar puts back once the product is OK again (owner, 21/12).
 """
 
 from __future__ import annotations
@@ -25,6 +26,8 @@ from app.models.producto import HistorialPrecio, ProductoERP, ProductoPricing, T
 from app.models.stock_diario import StockDiario
 from app.services import clasica_auto_delete as service
 from tests.costo_si_lista import costo_si_lista  # noqa: F401  (fixture)
+from tests.integration.test_pricing_manual_origen import _PatchedPricingDeps
+from tests.integration.test_productos_ppp import _guard_incompatible_raw_sql
 
 pytestmark = [*globals().get("pytestmark", []), pytest.mark.usefixtures("costo_si_lista")]
 
@@ -117,6 +120,26 @@ def _publication(db, item_id: int, mla: str, status: str, *, since: datetime | N
             )
         )
     db.flush()
+
+
+def _back_ok(db, item_id: int) -> None:
+    """The product has stock again (Restaurar is only allowed once it meets neither condition)."""
+    db.get(ProductoERP, item_id).stock = 4
+    db.flush()
+
+
+@pytest.fixture()
+def reprice(monkeypatch) -> list[float]:
+    """The Clásica price at a markup is `clasica_reprice` (tested below); here 1000 * (1 + markup%)."""
+    seen: list[float] = []
+
+    def fake(db, producto, pricing, markup_pct, costo_ars, contexto):
+        seen.append(markup_pct)
+        price = round(1000 * (1 + markup_pct / 100))
+        return {"precio_lista_ml": float(price), "precio_3_cuotas": float(price + 100)}
+
+    monkeypatch.setattr(service, "prices_at_markup", fake)
+    return seen
 
 
 def _deletions(db, item_id: int) -> list[ClasicaPriceDeletion]:
@@ -339,6 +362,7 @@ class TestRestore:
         _product(db, OTHER)
         _photos(db, 3)
         service.run_auto_delete(db, TODAY, NOW)
+        _back_ok(db, 1)
         return pricing, _deletions(db, 1)[0]
 
     def test_restore_puts_the_prices_back(self, db, rule, admin_user):
@@ -455,6 +479,7 @@ class TestEndpoints:
         _photos(db, 3)
         service.run_auto_delete(db, TODAY, NOW)
         [deletion] = _deletions(db, 1)
+        _back_ok(db, 1)
         listed = client.get("/api/clasica-auto-delete/deletions", headers=auth_headers).json()
         assert [(d["id"], d["reasons"], d["can_restore"]) for d in listed["items"]] == [
             (deletion.id, ["no_stock"], True)
@@ -473,6 +498,7 @@ class TestEndpoints:
         _photos(db, 3)
         service.run_auto_delete(db, TODAY, NOW)
         [deletion] = _deletions(db, 1)
+        _back_ok(db, 1)
 
         response = client.post(f"/api/clasica-auto-delete/deletions/{deletion.id}/restore", headers=auth_headers)
 
@@ -485,23 +511,26 @@ class TestEndpoints:
 class TestVerifierFindings:
     """Independent verification advisories fixed in this PR (A1-A4)."""
 
-    def test_a_restored_price_is_not_deleted_again_until_the_rule_holds_after_the_restore(self, db, rule, admin_user):
+    def test_counters_are_continuous_days_with_no_restore_exclusion(self, db, rule, admin_user):
+        """Owner 21/12: no counter reset after Restaurar; the N days are the last N photographed days, as always."""
         pricing = _product(db, 1)
         _product(db, OTHER)
-        _photos(db, 6)
+        _photos(db, 6, with_stock={1: [0]})
         service.run_auto_delete(db, TODAY - timedelta(days=3), NOW - timedelta(days=3))
         [deletion] = _deletions(db, 1)
-        service.restore_deletion(db, deletion, admin_user.id)
-        deletion.restored_at = NOW - timedelta(days=3)
+        _back_ok(db, 1)
+        service.restore_deletion(db, deletion, admin_user.id, NOW - timedelta(days=1))
+        deletion.restored_at = NOW - timedelta(days=1)
+        db.get(ProductoERP, 1).stock = 0
         db.flush()
 
-        # The next morning the product still has no stock: the 3-day count restarted at the restore.
-        service.run_auto_delete(db, TODAY - timedelta(days=2), NOW - timedelta(days=2))
+        # Today it had stock again (photo offset 0): no deletion.
+        service.run_auto_delete(db, TODAY, NOW)
         db.refresh(pricing)
         assert pricing.precio_lista_ml == 1500.0
 
-        # Three full days without stock after the restore: deleted again.
-        service.run_auto_delete(db, TODAY, NOW)
+        # Without any restore exclusion: the next run over 3 days without stock deletes it right away.
+        service.run_auto_delete(db, TODAY - timedelta(days=1), NOW - timedelta(days=1))
         db.refresh(pricing)
         assert pricing.precio_lista_ml is None
         assert len(_deletions(db, 1)) == 2
@@ -526,6 +555,7 @@ class TestVerifierFindings:
         _photos(db, 3)
         service.run_auto_delete(db, TODAY, NOW)
         [deletion] = _deletions(db, 1)
+        _back_ok(db, 1)
         pricing.precio_6_cuotas = Decimal("2100.00")
         db.flush()
 
@@ -544,6 +574,7 @@ class TestVerifierFindings:
         service.run_auto_delete(db, TODAY, NOW)
         db.refresh(pricing)
         assert all(getattr(pricing, c) is None for c in service._PRICE_COLUMNS)
+        _back_ok(db, 1)
         service.restore_deletion(db, _deletions(db, 1)[0], admin_user.id)
 
         db.refresh(pricing)
@@ -572,3 +603,193 @@ class TestVerifierFindings:
         result = service.run_auto_delete(db, TODAY, NOW, deadline=datetime.now(UTC) + timedelta(minutes=5))
         assert (result["deleted"], result["stopped_at_deadline"]) == (2, False)
         assert [c["item_ids"] for c in _recompute_calls] == [[1, 2]]
+
+
+@pytest.mark.usefixtures("_clasica_permission")
+class TestOwnerRestoreRule:
+    """Owner 21/12: "si lo restauran es porque volvió a estar ok" -> Restaurar only when NEITHER condition holds."""
+
+    def test_without_stock_restore_is_disabled_with_the_reason(self, db, rule, admin_user):
+        pricing = _product(db, 1)
+        _product(db, OTHER)
+        _photos(db, 3)
+        service.run_auto_delete(db, TODAY, NOW)
+        [deletion] = _deletions(db, 1)
+
+        with pytest.raises(service.RestoreConflict, match="Sin stock"):
+            service.restore_deletion(db, deletion, admin_user.id, NOW)
+        db.refresh(pricing)
+        assert pricing.precio_lista_ml is None and deletion.restored_at is None
+
+    def test_full_stock_in_todays_photo_counts_as_stock(self, db, rule, admin_user):
+        pricing = _product(db, 1)
+        _product(db, OTHER)
+        _photos(db, 4, with_stock={1: [0]})
+        service.run_auto_delete(db, TODAY - timedelta(days=1), NOW - timedelta(days=1))
+        [deletion] = _deletions(db, 1)
+
+        service.restore_deletion(db, deletion, admin_user.id, NOW)
+
+        db.refresh(pricing)
+        assert pricing.precio_lista_ml == 1500.0
+
+    def test_all_publications_paused_n1_days_disables_restore_even_with_stock(self, db, rule, admin_user):
+        _product(db, 1)
+        _product(db, OTHER)
+        _photos(db, 3, with_stock={1: [0, 1, 2]})
+        _publication(db, 1, "MLA1", "paused", since=NOW - timedelta(days=9), first_seen=NOW - timedelta(days=60))
+        service.run_auto_delete(db, TODAY, NOW)
+        [deletion] = _deletions(db, 1)
+        _back_ok(db, 1)
+
+        with pytest.raises(service.RestoreConflict, match="pausadas"):
+            service.restore_deletion(db, deletion, admin_user.id, NOW)
+
+    def test_the_list_shows_why_restore_is_disabled(self, client, auth_headers, db, rule):
+        _product(db, 1)
+        _product(db, OTHER)
+        _photos(db, 3)
+        service.run_auto_delete(db, TODAY, NOW)
+        db.commit()
+
+        [item] = client.get("/api/clasica-auto-delete/deletions", headers=auth_headers).json()["items"]
+
+        assert item["can_restore"] is False
+        assert item["restore_blocked_reason"].startswith("Sin stock")
+
+
+@pytest.fixture()
+def _listing_permission(db, rol_ventas, grant_permiso) -> None:
+    grant_permiso(rol_ventas, "productos.ver")
+    grant_permiso(rol_ventas, "productos.ver_info_pricing")
+    db.commit()
+
+
+@pytest.mark.usefixtures("_clasica_permission", "_listing_permission")
+class TestKeptMarkupSetsThePrice:
+    """Owner addition 21/12 (S3/S7): the kept markup sets the Clásica price, with an origin badge."""
+
+    def test_safety_markup_sets_the_price_and_records_its_origin(self, db, rule, reprice, _recompute_calls):
+        rule.action = "safety_markup"
+        pricing = _product(db, 1)
+        _product(db, OTHER)
+        _photos(db, 3)
+
+        result = service.run_auto_delete(db, TODAY, NOW)
+
+        db.refresh(pricing)
+        [deletion] = _deletions(db, 1)
+        assert reprice == [20.0]
+        assert (pricing.precio_lista_ml, pricing.precio_3_cuotas) == (1200.0, Decimal("1300.00"))
+        assert pricing.precio_6_cuotas is None  # a cuota the markup could not price stays empty
+        assert (deletion.precio_lista_ml, deletion.new_price) == (1500.0, 1200.0)
+        assert pricing.clasica_origin_deletion_id == deletion.id
+        assert (result["deleted"], result["repriced"]) == (1, 1)
+        assert _recompute_calls == [
+            {"item_ids": [1], "motivo": _recompute_calls[0]["motivo"], "usuario_id": None, "web": True}
+        ]
+        motivos = [
+            h.motivo for h in db.query(HistorialPrecio).filter(HistorialPrecio.producto_pricing_id == pricing.id)
+        ]
+        assert motivos[-1] == "Precio Clásica por markup de seguridad (borrado automático)"
+
+        origin = service.clasica_origins(db, [pricing])[1]
+        assert (origin["kind"], origin["markup"], origin["price"], origin["reasons"]) == (
+            "safety",
+            20.0,
+            1200.0,
+            ["no_stock"],
+        )
+
+    def test_average_markup_sets_the_price_with_the_average(self, db, rule, reprice):
+        rule.action = "average_markup"
+        pricing = _product(db, 1)
+        _product(db, OTHER)
+        _photos(db, 3)
+        _sale(db, 1, 1, "10.00")
+        _sale(db, 1, 2, "30.00")
+        db.flush()
+
+        service.run_auto_delete(db, TODAY, NOW)
+
+        db.refresh(pricing)
+        assert reprice == [20.0]
+        assert pricing.precio_lista_ml == 1200.0
+        assert service.clasica_origins(db, [pricing])[1]["kind"] == "average"
+
+    def test_average_without_operations_only_deletes(self, db, rule, reprice):
+        rule.action = "average_markup"
+        pricing = _product(db, 1)
+        _product(db, OTHER)
+        _photos(db, 3)
+
+        service.run_auto_delete(db, TODAY, NOW)
+
+        db.refresh(pricing)
+        assert reprice == []
+        assert pricing.precio_lista_ml is None and pricing.clasica_origin_deletion_id is None
+
+    def test_a_price_set_by_the_rule_is_not_deleted_again_the_next_day(self, db, rule, reprice):
+        rule.action = "safety_markup"
+        pricing = _product(db, 1)
+        _product(db, OTHER)
+        _photos(db, 3)
+        service.run_auto_delete(db, TODAY, NOW)
+
+        service.run_auto_delete(db, TODAY, NOW)
+
+        db.refresh(pricing)
+        assert len(_deletions(db, 1)) == 1
+        assert pricing.precio_lista_ml == 1200.0
+
+    def test_any_later_price_write_drops_the_badge(self, db, rule, reprice):
+        rule.action = "safety_markup"
+        pricing = _product(db, 1)
+        _product(db, OTHER)
+        _photos(db, 3)
+        service.run_auto_delete(db, TODAY, NOW)
+
+        pricing.precio_lista_ml = 1250.0  # a write by any path that does not clear the column
+        db.flush()
+
+        assert service.clasica_origins(db, [pricing]) == {}
+
+    def test_a_manual_set_rapido_price_clears_the_origin(self, client, auth_headers, db, rule, reprice):
+        rule.action = "safety_markup"
+        pricing = _product(db, 1)
+        _product(db, OTHER)
+        _photos(db, 3)
+        service.run_auto_delete(db, TODAY, NOW)
+        db.commit()
+        _guard_incompatible_raw_sql(db)
+        listed = client.get("/api/productos?page=1&page_size=10", headers=auth_headers).json()
+        row = next(p for p in listed["productos"] if p["item_id"] == 1)
+        assert (row["clasica_origin"]["kind"], row["clasica_origin"]["markup"]) == ("safety", 20.0)
+        assert next(p for p in listed["productos"] if p["item_id"] == OTHER)["clasica_origin"] is None
+        detalle = client.get("/api/productos/1/detalle", headers=auth_headers)
+        assert detalle.status_code == 200, detalle.text
+        assert detalle.json()["pricing"]["clasica_origin"]["kind"] == "safety"
+
+        with _PatchedPricingDeps():
+            response = client.post(
+                "/api/precios/set-rapido",
+                params={"item_id": 1, "precio": 1300, "lista_tipo": "web"},
+                headers=auth_headers,
+            )
+
+        assert response.status_code == 200, response.text
+        db.refresh(pricing)
+        assert pricing.clasica_origin_deletion_id is None
+
+    def test_restore_may_replace_the_rules_own_price(self, db, rule, reprice, admin_user):
+        rule.action = "safety_markup"
+        pricing = _product(db, 1)
+        _product(db, OTHER)
+        _photos(db, 3)
+        service.run_auto_delete(db, TODAY, NOW)
+        _back_ok(db, 1)
+
+        service.restore_deletion(db, _deletions(db, 1)[0], admin_user.id, NOW)
+
+        db.refresh(pricing)
+        assert (pricing.precio_lista_ml, pricing.clasica_origin_deletion_id) == (1500.0, None)

@@ -54,6 +54,17 @@ def validar_ingreso(ingreso: Optional[str]) -> Optional[str]:
 __all__ = ["PppPayload"]  # re-exported for backward compatibility; canonical home is app.schemas.costo_ppp
 
 
+class ClasicaOrigin(BaseModel):
+    """Where the current Clásica price came from when the automatic deletion set it (clasica-auto-delete S7)."""
+
+    kind: str  # average (badge A) | safety (badge B)
+    markup: Optional[float] = None
+    price: float
+    since: datetime
+    reasons: list[str] = []
+    average_sales_count: Optional[int] = None
+
+
 class ProductoResponse(BaseModel):
     item_id: int
     codigo: str
@@ -70,6 +81,8 @@ class ProductoResponse(BaseModel):
     # D3d: units still pending on open purchase orders ("va a ingresar"); None when nothing is pending
     oc_pendiente: Optional[float] = None
     precio_lista_ml: Optional[float]
+    # Set when the Clásica price was set by the automatic deletion from a kept markup (badge A/B); None = normal
+    clasica_origin: Optional[ClasicaOrigin] = None
     markup: Optional[float]
     usuario_modifico: Optional[str]
     fecha_modificacion: Optional[datetime]
@@ -181,6 +194,8 @@ class ProductoTiendaResponse(BaseModel):
     # D3d: units still pending on open purchase orders ("va a ingresar"); None when nothing is pending
     oc_pendiente: Optional[float] = None
     precio_lista_ml: Optional[float]
+    # Set when the Clásica price was set by the automatic deletion from a kept markup (badge A/B); None = normal
+    clasica_origin: Optional[ClasicaOrigin] = None
     markup: Optional[float]
     usuario_modifico: Optional[str]
     fecha_modificacion: Optional[datetime]

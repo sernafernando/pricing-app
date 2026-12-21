@@ -1,5 +1,5 @@
 """`20270162_clasica_auto_delete`: three new tables (global rule seeded with the proposed defaults, per-product values,
-deletion log); no existing row is touched. The downgrade drops them. Runs in a throwaway Postgres schema next to bare
+deletion log) and the nullable origin column on productos_pricing; no existing row changes. The downgrade drops them. Runs in a throwaway Postgres schema next to bare
 stand-ins of the referenced tables."""
 
 from __future__ import annotations
@@ -21,6 +21,8 @@ def _build(eng) -> None:
         conn.execute(text("CREATE TABLE usuarios (id INTEGER PRIMARY KEY)"))
         conn.execute(text("CREATE TABLE productos_erp (item_id INTEGER PRIMARY KEY)"))
         conn.execute(text("INSERT INTO productos_erp VALUES (1)"))
+        conn.execute(text("CREATE TABLE productos_pricing (id INTEGER PRIMARY KEY, item_id INTEGER)"))
+        conn.execute(text("INSERT INTO productos_pricing VALUES (10, 1)"))
     run_migration(eng, "upgrade", _PATH)
 
 
@@ -54,6 +56,8 @@ def test_creates_the_tables_with_the_default_rule_and_the_downgrade_drops_them()
             ).one()
             assert tuple(row) == (1, 30, 30, "delete", 20)
             assert conn.execute(text("SELECT item_id FROM productos_erp")).scalar() == 1
+            # The existing price row reads NULL: a normal price, no origin badge.
+            assert conn.execute(text("SELECT clasica_origin_deletion_id FROM productos_pricing")).one() == (None,)
         with eng.begin() as conn, pytest.raises(Exception, match="ck_clasica_auto_delete_settings_singleton"):
             conn.execute(
                 text(
@@ -65,3 +69,10 @@ def test_creates_the_tables_with_the_default_rule_and_the_downgrade_drops_them()
         with eng.connect() as conn:
             assert not set(_TABLES) & _tables(conn)
             assert conn.execute(text("SELECT item_id FROM productos_erp")).scalar() == 1
+            columns = conn.execute(
+                text(
+                    "SELECT column_name FROM information_schema.columns "
+                    "WHERE table_schema = current_schema() AND table_name = 'productos_pricing'"
+                )
+            ).scalars()
+            assert set(columns) == {"id", "item_id"}

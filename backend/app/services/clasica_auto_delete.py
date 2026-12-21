@@ -2,9 +2,9 @@
 
 The rule (S2): a product with a Clásica price loses it when it has been without stock for N days OR every one of its ML
 publications has been paused for N1 days (even with stock). N and N1 are global (admin menu) and can be overridden per
-product. The action (S3), also global or per product: only delete the price, or delete it and keep the average markup of
-the product's last 10 ML operations, or delete it and keep a safety markup. The kept markup is stored in the deletion
-row; nothing reprices the product.
+product. The action (S3), also global or per product: only delete the price, or delete it and set it again at the
+average markup of the product's last 10 ML operations, or at a safety markup. A price set that way records its origin
+(`productos_pricing.clasica_origin_deletion_id`), shown as a badge while the price is unchanged (S7).
 
 `delete_clasica_prices` is THE deletion: the daily job and the manual `set-rapido` (precio=0, web) both call it, so both
 write the same snapshot (`clasica_price_deletions`) that `restore_deletion` puts back.
@@ -46,9 +46,11 @@ from app.models.mercadolibre_item_publicado import MercadoLibreItemPublicado
 from app.models.ml_publication_link import MlPublicationLink
 from app.models.ml_publications import MlItem, MlItemEvent
 from app.models.ml_venta_metrica import MLVentaMetrica
-from app.models.producto import HistorialPrecio, ProductoPricing
+from app.models.producto import HistorialPrecio, ProductoERP, ProductoPricing
 from app.models.stock_diario import StockDiario
+from app.services.clasica_reprice import prices_at_markup
 from app.services.ml_publications.events import STATUS_EVENT_BY_VALUE, STATUS_EVENT_OTHER
+from app.services.pricing_calculator import ContextoPricing, costos_ars_actuales, obtener_tipo_cambio_actual
 from app.services.tn_vinculaciones.encolar import MOTIVO_WEB_TRANSFERENCIA, encolar_tn
 from app.services.web_transferencia import MOTIVO_CLASICA, recalcular_tras_cambio_de_precio
 
@@ -63,6 +65,11 @@ DEFAULT_SAFETY_MARKUP = Decimal("20")
 LAST_OPERATIONS = 10
 MOTIVO_AUTO = "Borrado automático Clásica"
 MOTIVO_RESTORE = "Restaurar precio Clásica borrado"
+MOTIVO_BY_SOURCE = {
+    KEPT_MARKUP_AVERAGE: "Precio Clásica por markup promedio (borrado automático)",
+    KEPT_MARKUP_SAFETY: "Precio Clásica por markup de seguridad (borrado automático)",
+}
+_PRICE_TOLERANCE = 0.005
 _CHUNK = 500
 _STATUS_EVENTS = tuple(STATUS_EVENT_BY_VALUE.values()) + (STATUS_EVENT_OTHER,)
 _PRICE_COLUMNS = (
@@ -299,6 +306,7 @@ def delete_clasica_prices(
         encolar_tn(db, [pricing.item_id], MOTIVO_WEB_TRANSFERENCIA)
     for column in _PRICE_COLUMNS:
         setattr(pricing, column, None)
+    pricing.clasica_origin_deletion_id = None
     if user_id is not None:
         pricing.usuario_id = user_id
     pricing.fecha_modificacion = datetime.now(UTC)
@@ -318,59 +326,99 @@ def _kept_markup(
     return None, None, None
 
 
-def _last_restores(db: Session, item_ids: Sequence[int]) -> dict[int, datetime]:
-    """When each product's Clásica price was last restored (only products restored at least once)."""
-    result: dict[int, datetime] = {}
-    for chunk in _chunks(list(item_ids)):
-        rows = (
-            db.query(ClasicaPriceDeletion.item_id, func.max(ClasicaPriceDeletion.restored_at))
-            .filter(ClasicaPriceDeletion.item_id.in_(chunk), ClasicaPriceDeletion.restored_at.isnot(None))
-            .group_by(ClasicaPriceDeletion.item_id)
-        )
-        result.update({item_id: _aware(restored) for item_id, restored in rows})
+def origin_is_active(pricing: ProductoPricing, deletion: Optional[ClasicaPriceDeletion]) -> bool:
+    """The current Clásica price is still the one the rule set from the kept markup (no write changed it since)."""
+    return (
+        deletion is not None
+        and pricing.clasica_origin_deletion_id == deletion.id
+        and deletion.new_price is not None
+        and pricing.precio_lista_ml is not None
+        and abs(float(pricing.precio_lista_ml) - float(deletion.new_price)) < _PRICE_TOLERANCE
+    )
+
+
+def clasica_origins(db: Session, pricings: Iterable[Optional[ProductoPricing]]) -> dict[int, dict]:
+    """For the products whose Clásica price was set by the rule from a kept markup, and is still that price: the badge
+    data (kind average|safety, markup, price, since, reasons). One query per chunk; normal prices are absent."""
+    by_deletion = {p.clasica_origin_deletion_id: p for p in pricings if p is not None and p.clasica_origin_deletion_id}
+    result: dict[int, dict] = {}
+    for chunk in _chunks(sorted(by_deletion)):
+        for deletion in db.query(ClasicaPriceDeletion).filter(ClasicaPriceDeletion.id.in_(chunk)):
+            pricing = by_deletion[deletion.id]
+            if not origin_is_active(pricing, deletion):
+                continue
+            result[pricing.item_id] = {
+                "kind": deletion.kept_markup_source,
+                "markup": float(deletion.kept_markup) if deletion.kept_markup is not None else None,
+                "price": float(deletion.new_price),
+                "since": deletion.deleted_at,
+                "reasons": list(deletion.reasons or []),
+                "average_sales_count": deletion.average_sales_count,
+            }
     return result
 
 
-def _counts_after_restore(
-    item_id: int, rule: EffectiveRule, restored: Optional[datetime], today: date, now: datetime
-) -> tuple[bool, bool]:
-    """A restore starts both counts again: each condition must have held entirely after it, or the price someone
-    restored by hand would be deleted again the next morning. Returns (no-stock window clear, paused window clear)."""
-    if restored is None:
-        return True, True
-    window_start = today - timedelta(days=rule.stock_days - 1)
-    return restored.date() < window_start, restored <= now - timedelta(days=rule.paused_days)
+def _set_price_from_markup(
+    db: Session,
+    pricing: ProductoPricing,
+    deletion: ClasicaPriceDeletion,
+    contexto: ContextoPricing,
+    costos: dict[int, Optional[float]],
+) -> bool:
+    """Set the Clásica price (and cuotas) at the deletion's kept markup and mark the origin. False when no price could
+    be computed (the product stays without a Clásica price)."""
+    producto = db.get(ProductoERP, pricing.item_id)
+    if producto is None or deletion.kept_markup is None:
+        return False
+    prices = prices_at_markup(db, producto, pricing, float(deletion.kept_markup), costos.get(pricing.item_id), contexto)
+    if prices is None:
+        return False
+    for column, value in prices.items():
+        setattr(pricing, column, value)
+    deletion.new_price = prices["precio_lista_ml"]
+    pricing.clasica_origin_deletion_id = deletion.id
+    db.add(
+        HistorialPrecio(
+            producto_pricing_id=pricing.id,
+            precio_anterior=None,
+            precio_nuevo=prices["precio_lista_ml"],
+            usuario_id=None,
+            motivo=MOTIVO_BY_SOURCE.get(deletion.kept_markup_source, MOTIVO_AUTO),
+        )
+    )
+    return True
 
 
 def run_auto_delete(db: Session, today: date, now: datetime, deadline: Optional[datetime] = None) -> dict:
     """The daily pass: every product with a Clásica price that meets the rule loses it. Commits per chunk of 200 and
     stops between chunks once `deadline` passed (the rest waits for the next run)."""
-    item_ids = [
-        r[0]
-        for r in db.query(ProductoPricing.item_id)
+    priced = (
+        db.query(ProductoPricing)
         .filter(ProductoPricing.precio_lista_ml.isnot(None), ProductoPricing.item_id.isnot(None))
         .order_by(ProductoPricing.item_id)
-    ]
+        .all()
+    )
+    # A price the rule itself set from a kept markup is not deleted again (it would be re-set the same way every day).
+    set_by_rule = set(clasica_origins(db, priced))
+    item_ids = [p.item_id for p in priced if p.item_id not in set_by_rule]
     rules = effective_rules(db, item_ids)
     no_stock = items_without_stock(db, rules, today)
     paused = items_all_paused(db, rules, now)
-    restores = _last_restores(db, sorted(no_stock | paused))
-    for item_id, restored in restores.items():
-        stock_clear, paused_clear = _counts_after_restore(item_id, rules[item_id], restored, today, now)
-        if not stock_clear:
-            no_stock.discard(item_id)
-        if not paused_clear:
-            paused.discard(item_id)
     to_delete = sorted(no_stock | paused)
 
     deleted = 0
+    repriced = 0
     stopped_at_deadline = False
+    contexto = ContextoPricing(db) if to_delete else None
     for chunk in _chunks(to_delete, 200):
         if deadline is not None and datetime.now(UTC) >= deadline:
             stopped_at_deadline = True
             break
         done: list[int] = []
+        set_again: list[int] = []
         averages = average_markups_last_operations(db, [i for i in chunk if rules[i].action == ACTION_AVERAGE_MARKUP])
+        needs_price = [i for i in chunk if rules[i].action != ACTION_DELETE]
+        costos = costos_ars_actuales(db, needs_price, obtener_tipo_cambio_actual(db, "USD")) if needs_price else {}
         for pricing in (
             db.query(ProductoPricing).filter(ProductoPricing.item_id.in_(chunk)).order_by(ProductoPricing.item_id)
         ):
@@ -386,7 +434,7 @@ def run_auto_delete(db: Session, today: date, now: datetime, deadline: Optional[
                 )
                 if hit
             ]
-            delete_clasica_prices(
+            deletion = delete_clasica_prices(
                 db,
                 pricing,
                 source=SOURCE_AUTO,
@@ -399,18 +447,27 @@ def run_auto_delete(db: Session, today: date, now: datetime, deadline: Optional[
                 average_sales_count=count,
                 recompute=False,
             )
-            done.append(pricing.item_id)
+            if kept is not None and _set_price_from_markup(db, pricing, deletion, contexto, costos):
+                set_again.append(pricing.item_id)
+            else:
+                done.append(pricing.item_id)
         if done:
             # One shared recompute for the chunk: the removed prices' markups go with them, the web price is not
             # repriced (same as the manual deletion).
             recalcular_tras_cambio_de_precio(db, done, MOTIVO_CLASICA, usuario_id=None, web=False)
+        if set_again:
+            # A Clásica price set from the kept markup: its markups and the Web Transferencia that follows it are
+            # recomputed like any new Clásica price (set-rapido).
+            recalcular_tras_cambio_de_precio(db, set_again, MOTIVO_CLASICA, usuario_id=None, web=True)
         db.commit()
-        deleted += len(done)
+        deleted += len(done) + len(set_again)
+        repriced += len(set_again)
     return {
         "candidates": len(item_ids),
         "no_stock": len(no_stock),
         "paused": len(paused),
         "deleted": deleted,
+        "repriced": repriced,
         "stopped_at_deadline": stopped_at_deadline,
     }
 
@@ -425,25 +482,74 @@ def latest_deletion(db: Session, item_id: int) -> Optional[ClasicaPriceDeletion]
 
 
 def blocker_for(
-    deletion: ClasicaPriceDeletion, latest_id: Optional[int], pricing: Optional[ProductoPricing]
+    deletion: ClasicaPriceDeletion,
+    latest_id: Optional[int],
+    pricing: Optional[ProductoPricing],
+    trigger: Optional[str] = None,
 ) -> Optional[str]:
-    """Why the deletion cannot be restored, or None when it can, from the product's latest deletion id and pricing."""
+    """Why the deletion cannot be restored, or None when it can, from the product's latest deletion id, pricing and
+    the rule condition it meets today (`restore_triggers`)."""
     if deletion.restored_at is not None:
         return "Este borrado ya fue restaurado."
+    if trigger is not None:
+        return trigger
     if latest_id is not None and latest_id != deletion.id:
         return "Hay un borrado más reciente de este producto: restaurá ese."
     if pricing is None:
         return "El producto no tiene registro de precios."
-    if any(getattr(pricing, column) is not None for column in _PRICE_COLUMNS):
+    own_price = (
+        pricing.clasica_origin_deletion_id == deletion.id
+        and deletion.new_price is not None
+        and (
+            pricing.precio_lista_ml is not None
+            and abs(float(pricing.precio_lista_ml) - float(deletion.new_price)) < _PRICE_TOLERANCE
+        )
+    )
+    if not own_price and any(getattr(pricing, column) is not None for column in _PRICE_COLUMNS):
         return "El producto ya tiene precios nuevos (Clásica, cuotas o Web Transferencia); no se pisan."
     return None
 
 
-def restore_blocker(db: Session, deletion: ClasicaPriceDeletion) -> Optional[str]:
-    """`blocker_for` with the product's latest deletion and pricing read from the database."""
+def restore_triggers(db: Session, item_ids: Sequence[int], now: datetime) -> dict[int, str]:
+    """Restaurar only makes sense once the product is OK again (owner, 21/12): it has stock now AND its publications
+    are not all paused for N1 days. For each product that still meets a condition, the reason Restaurar is disabled.
+    Stock now = ERP stock + today's ML Full photo."""
+    ids = sorted(set(item_ids))
+    if not ids:
+        return {}
+    rules = effective_rules(db, ids)
+    today_photo = db.query(func.max(StockDiario.fecha)).scalar()
+    with_stock: set[int] = set()
+    for chunk in _chunks(ids):
+        with_stock.update(
+            r[0] for r in db.query(ProductoERP.item_id).filter(ProductoERP.item_id.in_(chunk), ProductoERP.stock > 0)
+        )
+        if today_photo is not None:
+            with_stock.update(
+                r[0]
+                for r in db.query(StockDiario.item_id).filter(
+                    StockDiario.item_id.in_(chunk), StockDiario.fecha == today_photo, StockDiario.stock_full > 0
+                )
+            )
+    paused = items_all_paused(db, rules, now)
+    reasons: dict[int, str] = {}
+    for item_id in ids:
+        if item_id not in with_stock:
+            reasons[item_id] = "Sin stock: se puede restaurar cuando el producto vuelva a tener stock."
+        elif item_id in paused:
+            reasons[item_id] = (
+                f"Todas sus publicaciones llevan {rules[item_id].paused_days} días o más pausadas: se puede "
+                "restaurar cuando alguna vuelva a estar activa."
+            )
+    return reasons
+
+
+def restore_blocker(db: Session, deletion: ClasicaPriceDeletion, now: Optional[datetime] = None) -> Optional[str]:
+    """`blocker_for` with the product's latest deletion, pricing and today's conditions read from the database."""
     latest = latest_deletion(db, deletion.item_id)
     pricing = db.query(ProductoPricing).filter(ProductoPricing.item_id == deletion.item_id).first()
-    return blocker_for(deletion, latest.id if latest else None, pricing)
+    trigger = restore_triggers(db, [deletion.item_id], now or datetime.now(UTC)).get(deletion.item_id)
+    return blocker_for(deletion, latest.id if latest else None, pricing, trigger)
 
 
 def latest_deletion_ids(db: Session, item_ids: Sequence[int]) -> dict[int, int]:
@@ -460,20 +566,24 @@ def latest_deletion_ids(db: Session, item_ids: Sequence[int]) -> dict[int, int]:
     return result
 
 
-def restore_deletion(db: Session, deletion: ClasicaPriceDeletion, user_id: int) -> ClasicaPriceDeletion:
+def restore_deletion(
+    db: Session, deletion: ClasicaPriceDeletion, user_id: int, now: Optional[datetime] = None
+) -> ClasicaPriceDeletion:
     """Put the deleted prices back as they were, recompute the markups and re-queue TN. No commit."""
-    blocker = restore_blocker(db, deletion)
+    blocker = restore_blocker(db, deletion, now)
     if blocker is not None:
         raise RestoreConflict(blocker)
     pricing = db.query(ProductoPricing).filter(ProductoPricing.item_id == deletion.item_id).one()
+    current_price = pricing.precio_lista_ml  # the price the rule set from the kept markup, or None
     for column in _PRICE_COLUMNS:
         setattr(pricing, column, getattr(deletion, column))
+    pricing.clasica_origin_deletion_id = None
     pricing.usuario_id = user_id
     pricing.fecha_modificacion = datetime.now(UTC)
     db.add(
         HistorialPrecio(
             producto_pricing_id=pricing.id,
-            precio_anterior=None,
+            precio_anterior=current_price,
             precio_nuevo=deletion.precio_lista_ml,
             usuario_id=user_id,
             motivo=MOTIVO_RESTORE,
