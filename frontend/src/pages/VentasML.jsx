@@ -768,7 +768,7 @@ export default function VentasML() {
               <AlertsFilterChip
                 label="Sin costo"
                 active={sinCostoPedido}
-                count={kpi?.tp_incompleto_count}
+                count={kpi ? kpi.tp_incompleto_count : null}
                 onChange={toggleSinCosto}
               />
             </div>

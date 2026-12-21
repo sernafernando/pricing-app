@@ -25,3 +25,14 @@ describe('AlertsFilterChip', () => {
     expect(screen.getByRole('button')).toHaveTextContent('· 0');
   });
 });
+
+describe('AlertsFilterChip as "Sin costo" (sin-costo-filtro)', () => {
+  it('takes its own label, and shows no number while the count is not known yet', () => {
+    const { rerender } = render(<AlertsFilterChip label="Sin costo" active={false} count={null} onChange={() => {}} />);
+    const chip = screen.getByRole('button', { name: /^Sin costo/ });
+    expect(chip.textContent).not.toMatch(/\d/);
+
+    rerender(<AlertsFilterChip label="Sin costo" active={false} count={7} onChange={() => {}} />);
+    expect(screen.getByRole('button', { name: 'Sin costo · 7' })).toBeInTheDocument();
+  });
+});
