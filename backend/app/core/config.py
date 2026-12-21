@@ -505,7 +505,11 @@ class Settings(BaseSettings):
     HIKVISION_USERNAME: Optional[str] = None
     HIKVISION_PASSWORD: Optional[str] = None
 
-    # AFIP SDK (afipsdk.com — Padrón A4, Constancia de Inscripción)
+    # AFIP/ARCA direct (WSAA + SOAP): Padrón A13 for base data and the
+    # Constancia de Inscripción (ws_sr_constancia_inscripcion, getPersona_v2,
+    # https://aws.arca.gob.ar/sr-padron/webservices/personaServiceA5) for the
+    # IVA condition. The cert must be authorized in ARCA for both services;
+    # A4 is no longer queried.
     AFIP_CUIT: Optional[str] = None
     # AFIP_ACCESS_TOKEN / AFIP_SDK_BASE_URL fueron eliminados al pasar a la
     # integración directa con ARCA (WSAA + padrón SOAP in-process). Pueden
