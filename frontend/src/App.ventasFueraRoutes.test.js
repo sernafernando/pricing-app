@@ -41,7 +41,7 @@ describe('Ventas por fuera routes', () => {
   });
 
   it('keeps the other Reportes routes as they were', () => {
-    expect(appSource).toMatch(/\{ path: '\/ml-ads-aportes', component: MlAds, permiso: 'ml_metricas\.ver' \}/);
+    expect(appSource).toMatch(/\{ path: '\/ml-ads-aportes', component: MlAds, permiso: 'ml_ads\.ver' \}/);
     expect(appSource).toMatch(/\{ path: '\/dashboard-tienda-nube', component: DashboardTiendaNube, permiso: 'ventas_tn\.ver_dashboard' \}/);
   });
 });
