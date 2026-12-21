@@ -1,4 +1,4 @@
-"""`20270163_ml_coupon_campaigns_tienda` (cupones-ml-espejo S4, S5): a nullable `ml_coupon_campaigns.tienda`, the four
+"""`20270164_ml_coupon_campaigns_tienda` (cupones-ml-espejo S4, S5): a nullable `ml_coupon_campaigns.tienda`, the four
 live December 2026 campaigns marked TP-Link's, and the ten finished October/November campaigns of the owner's ML
 screen seeded with their store, dates, %, minimum and cap. A database without the stores or the synced campaigns
 (a test or dev one) gets the column only. Runs in a throwaway Postgres schema next to bare stand-ins of the tables."""
@@ -13,7 +13,7 @@ from sqlalchemy import text
 
 from tests.services.ml_ads.test_contributions_migration import run_migration, throwaway_schema
 
-REVISION = "20270163_ml_coupon_campaigns_tienda"
+REVISION = "20270164_ml_coupon_campaigns_tienda"
 _PATH = Path(__file__).resolve().parents[2] / "alembic" / "versions" / f"{REVISION}.py"
 
 
@@ -64,7 +64,7 @@ def test_chains_after_the_main_head() -> None:
     spec = importlib.util.spec_from_file_location(_PATH.stem, _PATH)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    assert (module.revision, module.down_revision) == (REVISION, "20270162_clasica_auto_delete")
+    assert (module.revision, module.down_revision) == (REVISION, "20270163_permisos_propios_modulos")
 
 
 @pytest.mark.postgres

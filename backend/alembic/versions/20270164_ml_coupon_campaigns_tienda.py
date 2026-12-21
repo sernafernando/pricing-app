@@ -1,7 +1,7 @@
 """Seller coupon campaigns: their store, and the finished October/November 2026 campaigns.
 
-Revision ID: 20270163_ml_coupon_campaigns_tienda
-Revises: 20270162_clasica_auto_delete
+Revision ID: 20270164_ml_coupon_campaigns_tienda
+Revises: 20270163_permisos_propios_modulos
 Create Date: 2026-12-21
 
 - `ml_coupon_campaigns.tienda` (nullable): the store the campaign runs in (`ml_tiendas_oficiales.nombre`). ML's campaign
@@ -23,8 +23,8 @@ from typing import Sequence, Union
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "20270163_ml_coupon_campaigns_tienda"
-down_revision: Union[str, None] = "20270162_clasica_auto_delete"
+revision: str = "20270164_ml_coupon_campaigns_tienda"
+down_revision: Union[str, None] = "20270163_permisos_propios_modulos"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
