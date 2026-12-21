@@ -297,7 +297,7 @@ class TestPausedCondition:
         assert pricing.precio_lista_ml is None
 
 
-def _sale(db, item_id: int, n: int, markup: str, *, cancelled: bool = False) -> None:
+def _sale(db, item_id: int, n: int, markup: str, *, cancelled: bool = False, tipo_lista: str = "gold_special") -> None:
     db.add(
         MLVentaMetrica(
             id_operacion=item_id * 1000 + n,
@@ -307,6 +307,7 @@ def _sale(db, item_id: int, n: int, markup: str, *, cancelled: bool = False) -> 
             monto_total=Decimal("1000"),
             markup_porcentaje=Decimal(markup),
             is_cancelled=cancelled,
+            tipo_lista=tipo_lista,
         )
     )
 
@@ -331,16 +332,44 @@ class TestActions:
         assert deletion.kept_markup_source == "average"
         assert deletion.average_sales_count == 10
 
-    def test_average_markup_without_operations_keeps_none(self, db, rule):
+    def test_average_markup_uses_only_clasica_operations(self, db, rule):
+        """Owner 21/12: "debería ser sobre el de clásica" -> Premium (gold_pro) sales are left out."""
         rule.action = "average_markup"
         _product(db, 1)
         _product(db, OTHER)
         _photos(db, 3)
+        _sale(db, 1, 1, "10.00")
+        _sale(db, 1, 2, "30.00")
+        for n in range(3, 15):
+            _sale(db, 1, n, "90.00", tipo_lista="gold_pro")  # newer, but Premium
+        db.flush()
 
         service.run_auto_delete(db, TODAY, NOW)
 
         [deletion] = _deletions(db, 1)
-        assert (deletion.kept_markup, deletion.average_sales_count) == (None, 0)
+        assert (deletion.kept_markup, deletion.kept_markup_source, deletion.average_sales_count) == (
+            Decimal("20.00"),
+            "average",
+            2,
+        )
+
+    def test_average_markup_without_clasica_operations_falls_back_to_the_safety_markup(self, db, rule):
+        rule.action = "average_markup"
+        _product(db, 1)
+        _product(db, OTHER)
+        _photos(db, 3)
+        _sale(db, 1, 1, "55.00", tipo_lista="gold_pro")
+        db.flush()
+
+        service.run_auto_delete(db, TODAY, NOW)
+
+        [deletion] = _deletions(db, 1)
+        assert deletion.action == "average_markup"
+        assert (deletion.kept_markup, deletion.kept_markup_source, deletion.average_sales_count) == (
+            Decimal("20.00"),
+            "safety",
+            0,
+        )
 
     def test_safety_markup_keeps_the_product_value_over_the_global_one(self, db, rule):
         rule.action = "safety_markup"
@@ -796,7 +825,7 @@ class TestKeptMarkupSetsThePrice:
         assert pricing.precio_lista_ml == 1200.0
         assert service.clasica_origins(db, [pricing])[1]["kind"] == "average"
 
-    def test_average_without_operations_only_deletes(self, db, rule, reprice):
+    def test_average_without_clasica_operations_sets_the_price_at_the_safety_markup(self, db, rule, reprice):
         rule.action = "average_markup"
         pricing = _product(db, 1)
         _product(db, OTHER)
@@ -805,8 +834,10 @@ class TestKeptMarkupSetsThePrice:
         service.run_auto_delete(db, TODAY, NOW)
 
         db.refresh(pricing)
-        assert reprice == []
-        assert pricing.precio_lista_ml is None and pricing.clasica_origin_deletion_id is None
+        assert reprice == [20.0]
+        assert pricing.precio_lista_ml == 1200.0
+        origin = service.clasica_origins(db, [pricing])[1]
+        assert (origin["kind"], origin["average_fallback"]) == ("safety", True)
 
     def test_a_price_set_by_the_rule_is_not_deleted_again_the_next_day(self, db, rule, reprice):
         rule.action = "safety_markup"

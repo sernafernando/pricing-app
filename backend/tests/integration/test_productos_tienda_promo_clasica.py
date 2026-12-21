@@ -1,7 +1,7 @@
 """
-`GET /api/productos/tienda` carries, per product, the promotions active on its Clásica publication
-(`promos_clasica_activas`, the Publicaciones ML panel's "Activa ahora" rows), which Precio Clásica shows in place of
-the best offer across listings (owner 21/12). Without one the field is empty, never another listing's promotion.
+`GET /api/productos/tienda` carries, per product, the promotion that set its Clásica price (`promos_clasica_activas`,
+with the Publicaciones ML panel's detail), which Precio Clásica shows in place of the best offer across listings
+(owner 21/12). Without one the field is empty, never another listing's promotion.
 """
 
 # ruff: noqa: F811 -- the fixtures are imported from the Tienda order tests and used by name
@@ -12,6 +12,9 @@ from decimal import Decimal
 from unittest.mock import patch
 
 from app.models.producto import ProductoERP, ProductoPricing
+from app.models.producto_precio_origen import ProductoPrecioOrigen
+from app.models.publicacion_ml import PublicacionML
+from app.services import tienda_promo_clasica
 from tests.integration.test_productos_tienda_orden import (  # noqa: F401  (fixtures)
     _guard_incompatible_raw_sql,
     costo_si_lista,
@@ -89,3 +92,64 @@ def test_prices_are_numbers_like_the_panels_never_text(client, auth_headers, db)
     [promo] = next(p for p in response.json()["productos"] if p["item_id"] == 9203)["promos_clasica_activas"]
     assert promo["price"] == 90000.0 and isinstance(promo["price"], float)
     assert promo["original_price"] == 90000.0 and isinstance(promo["original_price"], float)
+
+
+def test_only_the_promo_that_set_the_clasica_price_reaches_the_row(client, auth_headers, db):
+    """Prod 21/12 (RE200): Precio Clásica $45.105 showed "PREMIUM DICIEMBRE" $53.000 over $71.031. The row carries the
+    promotion `producto_precio_origen` names for `precio_lista_ml`, only at the Clásica price; a manual Clásica price
+    shows nothing even when the Clásica and Premium listings run a SELLER_CAMPAIGN."""
+    _guard_incompatible_raw_sql(db)
+    _producto(db, 9204)  # origin = promo P-CLASICA on its Clásica listing
+    _producto(db, 9205)  # origin = manual
+    for item_id in (9204, 9205):
+        db.query(ProductoPricing).filter_by(item_id=item_id).update({"precio_lista_ml": 45105.0})
+        db.add(PublicacionML(mla=f"MLA{item_id}1", item_id=item_id, pricelist_id=4, activo=True))
+        db.add(PublicacionML(mla=f"MLA{item_id}2", item_id=item_id, pricelist_id=17, activo=True))
+    db.add(
+        ProductoPrecioOrigen(
+            item_id=9204, column_key="precio_lista_ml", origen="promo", promo_id="P-CLASICA", mla="MLA92041"
+        )
+    )
+    db.add(ProductoPrecioOrigen(item_id=9205, column_key="precio_lista_ml", origen="manual"))
+    db.flush()
+
+    def _row(mla, promotion_id, price, original):
+        return {
+            **PROMO,
+            "mla": mla,
+            "promotion_id": promotion_id,
+            "promotion_type": "SELLER_CAMPAIGN",
+            "price": price,
+            "original_price": original,
+            "name": promotion_id,
+        }
+
+    mirror = {
+        "MLA92041": [
+            _row("MLA92041", "C-PREMIUM-DIC", 53000.0, 71031.0),
+            _row("MLA92041", "P-CLASICA", 45105.0, 47180.0),
+        ],
+        "MLA92042": [_row("MLA92042", "C-PREMIUM-DIC", 53000.0, 71031.0)],
+        "MLA92051": [_row("MLA92051", "C-PREMIUM-DIC", 53000.0, 71031.0)],
+    }
+    leidas = []
+
+    def _fetch(mlas):
+        leidas.append(list(mlas))
+        return {mla: [dict(row) for row in mirror.get(mla, [])] for mla in mlas if mla in mirror}
+
+    with (
+        patch.object(tienda_promo_clasica, "fetch_display_promotions_for_mlas", side_effect=_fetch),
+        patch.object(tienda_promo_clasica, "resolver_contextos_promos", return_value={}),
+        patch.object(tienda_promo_clasica, "stores_por_mla", return_value={}),
+        patch.object(tienda_promo_clasica, "resolver_sell_in_out_para_mlas", return_value=None),
+        patch.object(tienda_promo_clasica, "enriquecer_markup_por_promo", return_value=None),
+    ):
+        response = client.get(ENDPOINT, headers=auth_headers)
+
+    assert response.status_code == 200, response.text
+    filas = {p["item_id"]: p for p in response.json()["productos"]}
+    [promo] = filas[9204]["promos_clasica_activas"]
+    assert (promo["promotion_id"], promo["price"], promo["original_price"]) == ("P-CLASICA", 45105.0, 47180.0)
+    assert filas[9205]["promos_clasica_activas"] == []
+    assert leidas == [["MLA92041"]]
