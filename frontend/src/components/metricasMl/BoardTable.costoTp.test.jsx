@@ -72,6 +72,12 @@ describe('Métricas for a tplink.solo user: the TP cost as "Costo"', () => {
     expect(document.querySelector('thead').textContent).not.toMatch(/TP/);
   });
 
+  it('is a numeric column, aligned like Total next to it', () => {
+    renderSolo([row({ costo_tp: 50 })]);
+
+    expect(cells('costo_tp')[0].className).toMatch(/numeric/);
+  });
+
   it('is not a column for any other user, Costos TP on or off', () => {
     for (const options of [{}, { tpOn: true }, { canSeeMargin: false }]) {
       const ids = buildBoardColumns({ canSeeMargin: true, periodLabel: 'mes', groupBy: 'product', ...options }).map((c) => c.id);

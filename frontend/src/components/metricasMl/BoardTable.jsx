@@ -577,6 +577,7 @@ const NUMERIC = new Set([
   'gross',
   'total_gauss',
   'costo_canal',
+  'costo_tp',
   'total_tp',
   'ads_cost',
   'costo',
