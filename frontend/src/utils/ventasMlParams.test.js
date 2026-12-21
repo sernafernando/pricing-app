@@ -94,3 +94,11 @@ describe('buildVentasMLFilterParams', () => {
     expect(buildVentasMLFilterParams({ ...BASE_FILTERS, storeFilter: 'sin_tienda' }).stores).toBe('sin_tienda');
   });
 });
+
+describe('sin-costo-filtro: "Sin costo"', () => {
+  it('sends sin_costo only when on (the backend refuses it for anyone but a TP-only user)', () => {
+    expect(buildVentasMLFilterParams({})).not.toHaveProperty('sin_costo');
+    expect(buildVentasMLFilterParams({ sinCosto: false })).not.toHaveProperty('sin_costo');
+    expect(buildVentasMLFilterParams({ sinCosto: true }).sin_costo).toBe(true);
+  });
+});

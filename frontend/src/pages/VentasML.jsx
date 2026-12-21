@@ -252,8 +252,17 @@ export default function VentasML() {
     dateRange,
     dateRangeIsDefault,
     setDateRange,
+    sinCosto,
+    setSinCosto,
     clearUrlFilters,
   } = useVentasMLFilters();
+  // "Sin costo" (sin-costo-filtro): the operations the "N incompletos" KPI counts. Only a TP-only user's Ventas ML
+  // reads TP costs, so only there does the filter exist (the backend refuses it otherwise).
+  const sinCostoPedido = tpSolo && sinCosto;
+  const toggleSinCosto = useCallback(() => {
+    setSinCosto(!sinCosto);
+    setOffset(0);
+  }, [setSinCosto, sinCosto]);
   // The range lives in the URL (see `useVentasMLFilters`): with none there it
   // is the current month, so opening the screen does not pull every sale.
   const { desde: fechaDesde, hasta: fechaHasta, filtro: dateRangeFiltro } = dateRange;
@@ -325,6 +334,7 @@ export default function VentasML() {
           includeProvisional,
           includeCancelled,
           onlyAlerts,
+          sinCosto: sinCostoPedido,
           storeFilter,
         }),
       );
@@ -346,6 +356,7 @@ export default function VentasML() {
     includeProvisional,
     includeCancelled,
     onlyAlerts,
+    sinCostoPedido,
     storeFilter,
   ]);
 
@@ -442,7 +453,8 @@ export default function VentasML() {
       !includeMixed ||
       !includeProvisional ||
       !includeCancelled ||
-      onlyAlerts
+      onlyAlerts ||
+      sinCostoPedido
   );
 
   // "Todas" is neither `total` (scoped by BOTH axes, so it under-counts
@@ -479,6 +491,7 @@ export default function VentasML() {
           includeProvisional,
           includeCancelled,
           onlyAlerts,
+          sinCosto: sinCostoPedido,
           storeFilter,
         }),
       };
@@ -519,6 +532,7 @@ export default function VentasML() {
     includeProvisional,
     includeCancelled,
     onlyAlerts,
+    sinCostoPedido,
     storeFilter,
     offset,
     pageSize,
@@ -549,6 +563,7 @@ export default function VentasML() {
         includeProvisional,
         includeCancelled,
         onlyAlerts,
+        sinCosto: sinCostoPedido,
         storeFilter,
       });
       const { data } = await api.get('/ml-ventas-ops/sales/kpis', { params });
@@ -581,6 +596,7 @@ export default function VentasML() {
     includeProvisional,
     includeCancelled,
     onlyAlerts,
+    sinCostoPedido,
     storeFilter,
   ]);
 
@@ -747,6 +763,16 @@ export default function VentasML() {
               onChange={handleOnlyAlertsChange}
             />
           </div>
+          {tpSolo && (
+            <div className={styles.alertsSlot}>
+              <AlertsFilterChip
+                label="Sin costo"
+                active={sinCostoPedido}
+                count={kpi?.tp_incompleto_count}
+                onChange={toggleSinCosto}
+              />
+            </div>
+          )}
         </div>
 
         <div className={styles.filterBand}>
@@ -827,7 +853,13 @@ export default function VentasML() {
       </section>
 
       {tpSolo ? (
-        <KpiStripTP kpi={kpi} loading={kpiLoading} error={kpiError} />
+        <KpiStripTP
+          kpi={kpi}
+          loading={kpiLoading}
+          error={kpiError}
+          onSinCosto={toggleSinCosto}
+          sinCostoActive={sinCostoPedido}
+        />
       ) : (
         <KpiStrip kpi={kpi} loading={kpiLoading} error={kpiError} />
       )}

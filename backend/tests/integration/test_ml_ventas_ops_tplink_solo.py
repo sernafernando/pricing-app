@@ -63,9 +63,16 @@ def _bg_sessions(db, monkeypatch):
 
 
 def _sale(
-    db, order_id: int, mla: str, *, pack_id: int | None = None, tp: dict | None = None, metrics: bool = True
+    db,
+    order_id: int,
+    mla: str,
+    *,
+    pack_id: int | None = None,
+    tp: dict | None = None,
+    metrics: bool = True,
+    date_created: datetime = SEP_1,
 ) -> None:
-    _seed_order(db, order_id, pack_id=pack_id, date_created=SEP_1)
+    _seed_order(db, order_id, pack_id=pack_id, date_created=date_created)
     db.add(MlOrderItemOps(order_id=order_id, item_id=mla, quantity=1, unit_price=100, title=f"Item {mla}"))
     if not metrics:
         db.flush()
@@ -479,3 +486,51 @@ class TestMoreForbiddenAndFailClosed:
         db.commit()
 
         assert client.get(path, headers=admin_auth_headers).status_code == 503
+
+
+# sin-costo-filtro: "N incompletos" opens the listing on exactly the operations it counts (`sin_costo=true`).
+SIN_COSTO = {**SALES_PARAMS, "sin_costo": "true"}
+SALES, KPIS, EXPORT = "/api/ml-ventas-ops/sales", "/api/ml-ventas-ops/sales/kpis", "/api/ml-ventas-ops/sales/export"
+
+
+def _incomplete_ids(body) -> list[int]:
+    return sorted(o["order_id"] for g in body["sales"] for o in g["orders"] if o["tp_incompleto"])
+
+
+class TestSinCostoFilter:
+    def test_it_keeps_only_the_operations_the_kpi_counts(self, client, admin_auth_headers, tp_solo, estados):
+        count = client.get(KPIS, params=SALES_PARAMS, headers=admin_auth_headers).json()["tp_incompleto_count"]
+        body = client.get(SALES, params=SIN_COSTO, headers=admin_auth_headers).json()
+
+        # 98003 and 98015 alone, and pack 98800 for its 98014 (its 98013 comes along: a pack is shown whole).
+        assert sorted(_order_ids(body)) == [98003, 98013, 98014, 98015]
+        # count == rows: the unsettled ones (98010 recalculating, 98011 failed, 98012 pending) are not "sin costo".
+        assert _incomplete_ids(body) == [98003, 98014, 98015]
+        assert len(_incomplete_ids(body)) == count == 3
+        filtered = client.get(KPIS, params=SIN_COSTO, headers=admin_auth_headers).json()
+        assert filtered["tp_incompleto_count"] == count
+        assert filtered["groups_count"] == body["total"] == 3
+
+    def test_it_follows_the_date_range(self, db, client, admin_auth_headers, tp_solo):
+        _sale(db, 98020, "MLA2", tp={"tp_incompleto": True}, date_created=datetime(2026, 9, 15, tzinfo=timezone.utc))
+        db.commit()
+        late = {**SIN_COSTO, "date_from": "2026-09-10", "date_to": "2026-09-30"}
+
+        assert _order_ids(client.get(SALES, params=late, headers=admin_auth_headers).json()) == [98020]
+        assert client.get(KPIS, params=late, headers=admin_auth_headers).json()["tp_incompleto_count"] == 1
+        whole = {**SIN_COSTO, "date_from": "2026-09-01", "date_to": "2026-09-30"}
+        assert sorted(_order_ids(client.get(SALES, params=whole, headers=admin_auth_headers).json())) == [98003, 98020]
+
+    def test_the_export_follows_it(self, client, admin_auth_headers, tp_solo):
+        resp = client.get(EXPORT, params=SIN_COSTO, headers=admin_auth_headers)
+
+        assert resp.status_code == 200, resp.text
+        assert [row["orden"] for row in _csv_rows(resp)] == ["98003"]
+
+    @pytest.mark.parametrize("path", [SALES, KPIS, EXPORT])
+    def test_it_needs_the_tp_costs(self, client, admin_auth_headers, catalogo, path):
+        """Only a TP-only user's Ventas ML reads TP costs: elsewhere there is no "sin costo" to filter on."""
+        resp = client.get(path, params=SIN_COSTO, headers=admin_auth_headers)
+
+        assert resp.status_code == 422
+        assert "sin_costo" in resp.text

@@ -1,5 +1,5 @@
-import { describe, it, expect } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { describe, it, expect, vi } from 'vitest';
+import { fireEvent, render, screen } from '@testing-library/react';
 import KpiStripTP from './KpiStripTP';
 
 const KPI_TP = {
@@ -48,5 +48,24 @@ describe('KpiStripTP', () => {
     expect(screen.getByText('Cargando métricas…')).toBeInTheDocument();
     rerender(<KpiStripTP kpi={null} loading={false} error="disabled" />);
     expect(screen.getByText('Las métricas de ventas están desactivadas.')).toBeInTheDocument();
+  });
+});
+
+describe('KpiStripTP "N incompletos" (sin-costo-filtro)', () => {
+  it('is a toggle that filters the listing on those operations when the page offers it', () => {
+    const onSinCosto = vi.fn();
+    const { rerender } = render(<KpiStripTP kpi={KPI_TP} loading={false} error={null} onSinCosto={onSinCosto} />);
+    const toggle = screen.getByRole('button', { name: '2 incompletos' });
+    expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(toggle);
+    expect(onSinCosto).toHaveBeenCalledTimes(1);
+
+    rerender(<KpiStripTP kpi={KPI_TP} loading={false} error={null} onSinCosto={onSinCosto} sinCostoActive />);
+    expect(screen.getByRole('button', { name: '2 incompletos' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('stays plain text without the filter or with nothing incomplete', () => {
+    render(<KpiStripTP kpi={{ ...KPI_TP, tp_incompleto_count: 0 }} loading={false} error={null} onSinCosto={() => {}} />);
+    expect(screen.queryByRole('button', { name: /incompletos/ })).not.toBeInTheDocument();
   });
 });

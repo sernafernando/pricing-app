@@ -6,9 +6,9 @@ import styles from './AlertsFilterChip.module.css';
  * accessible name reads "Solo con alertas · N" -- the " · " is visually
  * hidden. `count` is the backend's `facets.alerts_total` (groups with an
  * alert in the scope every other filter leaves standing) -- never derived
- * here.
+ * here. `label` names another scope toggle of the same shape ("Sin costo", sin-costo-filtro).
  */
-export default function AlertsFilterChip({ active, count, onChange }) {
+export default function AlertsFilterChip({ active, count, onChange, label = 'Solo con alertas' }) {
   return (
     <button
       type="button"
@@ -16,7 +16,7 @@ export default function AlertsFilterChip({ active, count, onChange }) {
       aria-pressed={active}
       onClick={() => onChange(!active)}
     >
-      <span className={styles.label}>Solo con alertas</span> <span className={styles.srOnly}>·</span>{' '}
+      <span className={styles.label}>{label}</span> <span className={styles.srOnly}>·</span>{' '}
       <span className={styles.count}>{count ?? 0}</span>
       <span className={styles.track} aria-hidden="true">
         <span className={styles.thumb} />

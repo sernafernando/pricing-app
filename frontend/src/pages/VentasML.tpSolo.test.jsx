@@ -5,7 +5,8 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach, afterAll } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation } from 'react-router-dom';
+import userEvent from '@testing-library/user-event';
 import { renderWithRouter } from '../test/renderWithRouter';
 import VentasML from './VentasML';
 import { COLUMN_VISIBILITY_STORAGE_KEY } from './ventasMlTableHelpers';
@@ -180,5 +181,49 @@ describe('Ventas ML in TP mode', () => {
     );
     await waitFor(() => expect(within(table).getByRole('columnheader', { name: /Total TP/ })).toBeInTheDocument());
     expect(within(table).queryByRole('columnheader', { name: 'Comprador' })).not.toBeInTheDocument();
+  });
+});
+
+function LocationProbe() {
+  return <output data-testid="location">{useLocation().search}</output>;
+}
+const callsTo = (url) => api.get.mock.calls.filter(([called]) => called === url).map(([, config]) => config?.params ?? {});
+
+describe('Ventas ML "Sin costo" filter (sin-costo-filtro)', () => {
+  it('the KPI count and the bar chip filter the listing and the KPIs, live in the URL and clear again', async () => {
+    await renderWithRouter(
+      <>
+        <VentasML />
+        <LocationProbe />
+      </>,
+    );
+    const count = await screen.findByRole('button', { name: '1 incompletos' });
+    await userEvent.click(count);
+
+    await waitFor(() => expect(callsTo('/ml-ventas-ops/sales').at(-1).sin_costo).toBe(true));
+    await waitFor(() => expect(callsTo('/ml-ventas-ops/sales/kpis').at(-1).sin_costo).toBe(true));
+    expect(screen.getByTestId('location')).toHaveTextContent('sin_costo=1');
+    const chip = screen.getByRole('button', { name: /^Sin costo/ });
+    expect(chip).toHaveAttribute('aria-pressed', 'true');
+    expect(chip.textContent).not.toMatch(/TP/);
+
+    await userEvent.click(chip);
+    await waitFor(() => expect(callsTo('/ml-ventas-ops/sales').at(-1)).not.toHaveProperty('sin_costo'));
+    expect(screen.getByTestId('location')).not.toHaveTextContent('sin_costo');
+    expect(screen.getByRole('button', { name: '1 incompletos' })).toHaveAttribute('aria-pressed', 'false');
+  });
+
+  it('a shared link opens filtered', async () => {
+    await renderWithRouter(<VentasML />, { initialEntries: ['/ventas-ml?sin_costo=1'] });
+    await waitFor(() => expect(callsTo('/ml-ventas-ops/sales').at(-1).sin_costo).toBe(true));
+    expect(await screen.findByRole('button', { name: /^Sin costo/ })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('does not exist for a user who does not read TP costs, even from a link', async () => {
+    mockPermisos.current = ['ml_ops.ver'];
+    await renderWithRouter(<VentasML />, { initialEntries: ['/ventas-ml?sin_costo=1'] });
+    await waitFor(() => expect(callsTo('/ml-ventas-ops/sales').length).toBeGreaterThan(0));
+    expect(callsTo('/ml-ventas-ops/sales').every((params) => !('sin_costo' in params))).toBe(true);
+    expect(screen.queryByRole('button', { name: /^Sin costo/ })).not.toBeInTheDocument();
   });
 });

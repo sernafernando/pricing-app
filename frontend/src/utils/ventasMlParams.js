@@ -26,6 +26,9 @@ export function buildVentasMLFilterParams({
   // caller that predates the switch never hides cancelled sales by accident.
   includeCancelled = true,
   onlyAlerts = false,
+  // sin-costo-filtro: only the operations without a TP cost (a TP-only user's "N incompletos"). Sent only when on:
+  // the backend refuses it for anyone else.
+  sinCosto = false,
   // ODD `metricas-ml-tablero` T1: the store filter: a CSV of official-store ids (a grouped store sends every id of its clave) or `sin_tienda`
   // or '' for every store.
   storeFilter = '',
@@ -55,5 +58,6 @@ export function buildVentasMLFilterParams({
   // Not a toggle but a scope filter: same shared builder so the table, the
   // facets and the KPI strip can never disagree about it.
   params.only_alerts = Boolean(onlyAlerts);
+  if (sinCosto) params.sin_costo = true;
   return params;
 }

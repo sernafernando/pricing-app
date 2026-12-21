@@ -81,6 +81,8 @@ export function useVentasMLFilters() {
   const desdeParam = searchParams.get('desde');
   const hastaParam = searchParams.get('hasta');
   const rangoParam = searchParams.get('rango');
+  // sin-costo-filtro: "Sin costo" (`sin_costo=1`), in the URL like the search so a shared link keeps it.
+  const sinCosto = searchParams.get('sin_costo') === '1';
   const [defaultRange] = useState(() => currentMonthRange());
 
   const dateRange = useMemo(() => {
@@ -213,6 +215,21 @@ export function useVentasMLFilters() {
     [setSearchParams],
   );
 
+  const setSinCosto = useCallback(
+    (on) => {
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          if (on) next.set('sin_costo', '1');
+          else next.delete('sin_costo');
+          return next;
+        },
+        { replace: false },
+      );
+    },
+    [setSearchParams],
+  );
+
   const setProductFilters = useCallback(
     (next) => {
       setSearchParams(
@@ -263,7 +280,7 @@ export function useVentasMLFilters() {
     setSearchParams(
       (prev) => {
         const next = new URLSearchParams(prev);
-        ['q', 'marcas', 'categorias', 'subcategorias', 'pms', 'desde', 'hasta', 'rango'].forEach((key) =>
+        ['q', 'marcas', 'categorias', 'subcategorias', 'pms', 'desde', 'hasta', 'rango', 'sin_costo'].forEach((key) =>
           next.delete(key),
         );
         return next;
@@ -286,6 +303,8 @@ export function useVentasMLFilters() {
     dateRange,
     dateRangeIsDefault,
     setDateRange,
+    sinCosto,
+    setSinCosto,
     clearUrlFilters,
   };
 }

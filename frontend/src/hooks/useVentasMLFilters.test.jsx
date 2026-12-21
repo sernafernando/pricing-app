@@ -105,3 +105,19 @@ describe('setSearchQuery', () => {
     expect(result.current.searchQuery).toBe('buscando');
   });
 });
+
+describe('sinCosto (sin-costo-filtro)', () => {
+  it('round-trips through the `sin_costo` URL param, and "Limpiar filtros" clears it', () => {
+    const { result } = renderHook(() => useVentasMLFilters(), {
+      wrapper: (props) => wrapper({ ...props, initialEntries: ['/?sin_costo=1'] }),
+    });
+    expect(result.current.sinCosto).toBe(true);
+
+    act(() => result.current.setSinCosto(false));
+    expect(result.current.sinCosto).toBe(false);
+    act(() => result.current.setSinCosto(true));
+    expect(result.current.sinCosto).toBe(true);
+    act(() => result.current.clearUrlFilters());
+    expect(result.current.sinCosto).toBe(false);
+  });
+});

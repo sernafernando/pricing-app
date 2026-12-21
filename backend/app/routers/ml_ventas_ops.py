@@ -1376,6 +1376,10 @@ def listar_ventas(
     include_provisional: bool = Query(default=True, description='Incluir "Provisorio" (KPI R9)'),
     include_cancelled: bool = Query(default=True, description='Incluir "Canceladas" (ODD ventas-ml-ui-pendiente T8)'),
     only_alerts: bool = Query(default=False, description="Solo con alertas (ODD ventas-ml-ui-pendiente T5)"),
+    sin_costo: bool = Query(
+        default=False,
+        description="Solo las operaciones sin costo (las que cuenta 'N incompletos'; requiere tplink.solo)",
+    ),
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
     current_user: Usuario = Depends(require_permission("ml_ops.ver")),
@@ -1448,6 +1452,7 @@ def listar_ventas(
         limit=limit,
         offset=offset,
         tp_solo=tp_solo,
+        sin_costo=sin_costo,
     )
     if tp_solo:
         return _tp_json(response)
@@ -1501,6 +1506,7 @@ def _sales_page(
     group_keys: Optional[List[str]] = None,
     keys_only: bool = False,
     tp_solo: bool = False,
+    sin_costo: bool = False,
 ) -> "SaleListResponse | SaleListResponseTP | List[str]":
     """The single scope/query path behind `GET /sales` AND the CSV export, so
     the export can never diverge from the listing. `with_facets=False` skips
@@ -1584,6 +1590,7 @@ def _sales_page(
         include_provisional=include_provisional,
         include_cancelled=include_cancelled,
         only_alerts=only_alerts,
+        sin_costo_tp_stores=_sin_costo_stores(db, sin_costo, tp_solo),
     )
     scope = build_scope(db, sales_filter)
     op_status_expr = scope.op_status_expr
@@ -2145,6 +2152,10 @@ def exportar_ventas(
     include_provisional: bool = Query(default=True),
     include_cancelled: bool = Query(default=True),
     only_alerts: bool = Query(default=False),
+    sin_costo: bool = Query(
+        default=False,
+        description="Solo las operaciones sin costo (las que cuenta 'N incompletos'; requiere tplink.solo)",
+    ),
     current_user: Usuario = Depends(require_permission("ml_ops.ver")),
     db: Session = Depends(get_db),
 ) -> StreamingResponse:
@@ -2182,6 +2193,7 @@ def exportar_ventas(
         offset=0,
         with_facets=False,
         tp_solo=tp_solo,
+        sin_costo=sin_costo,
     )
 
     def page_of(page_db: Session, page_keys: List[str], total: int) -> "tuple[SaleListResponse, str]":
@@ -2468,6 +2480,18 @@ def _tp_locked_stores(db: Session, requested: Tuple[str, ...]) -> Tuple[str, ...
         )
 
 
+def _sin_costo_stores(db: Session, sin_costo: bool, tp_solo: bool) -> Tuple[int, ...]:
+    """sin-costo-filtro: the TP store ids `SalesFilter.sin_costo_tp_stores` filters on, () when off. Only a TP-only
+    user's Ventas ML reads TP costs, so only there is there a "sin costo" to filter on: 422 elsewhere."""
+    if not sin_costo:
+        return ()
+    if not tp_solo:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="sin_costo requiere el costo TP (tplink.solo)"
+        )
+    return tuple(int(store) for store in _tp_locked_stores(db, ()))
+
+
 def _tp_order_condition(db: Session) -> Any:
     try:
         return tplink_solo.tp_order_condition(db)
@@ -2681,6 +2705,10 @@ def sales_kpis(
     include_provisional: bool = Query(default=True, description='"Provisorio" (KPI R9, R11)'),
     include_cancelled: bool = Query(default=True, description='"Canceladas" (ODD ventas-ml-ui-pendiente T8)'),
     only_alerts: bool = Query(default=False, description="Solo con alertas (ODD ventas-ml-ui-pendiente T5)"),
+    sin_costo: bool = Query(
+        default=False,
+        description="Solo las operaciones sin costo (las que cuenta 'N incompletos'; requiere tplink.solo)",
+    ),
     current_user: Usuario = Depends(require_permission("ml_ops.ver")),
     db: Session = Depends(get_db),
 ) -> SalesKpiResponse:
@@ -2748,6 +2776,7 @@ def sales_kpis(
         include_provisional=include_provisional,
         include_cancelled=include_cancelled,
         only_alerts=only_alerts,
+        sin_costo_tp_stores=_sin_costo_stores(db, sin_costo, tp_solo),
     )
     scope = build_scope(db, sales_filter)
     # A TP-only user's figures cover only TP members (a mixed pack's others drop out).

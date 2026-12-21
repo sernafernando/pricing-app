@@ -142,3 +142,29 @@
   border: 1px solid var(--tone-warning-border);
   border-radius: var(--radius-md);
 }
+
+/* An inline count inside a card's sub line that filters the listing (sin-costo-filtro: "N incompletos"). */
+.subToggle {
+  padding: 0;
+  border: none;
+  background: none;
+  font: inherit;
+  color: inherit;
+  text-decoration: underline dotted;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.subToggle:hover,
+.subToggle[aria-pressed='true'] {
+  text-decoration-style: solid;
+}
+
+.subToggle[aria-pressed='true'] {
+  font-weight: var(--font-semibold);
+}
+
+.subToggle:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 1px;
+}

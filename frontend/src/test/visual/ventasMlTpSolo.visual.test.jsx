@@ -5,7 +5,7 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render } from 'vitest-browser-react';
-import { page } from 'vitest/browser';
+import { page, userEvent } from 'vitest/browser';
 import { setTheme } from './visualHelpers';
 import VentasML from '../../pages/VentasML';
 import api from '../../services/api';
@@ -139,10 +139,10 @@ const Shell = ({ children }) => (
   </div>
 );
 
-const renderPage = async ({ width, height, params = '' }) => {
+const renderPage = async ({ width, height, params = '', theme = 'light' }) => {
   router.params = params;
   await page.viewport(width, height);
-  setTheme('light');
+  setTheme(theme);
   document.body.style.background = 'var(--cf-bg-app)';
   const screen = await render(
     <Shell>
@@ -193,6 +193,21 @@ describe('Ventas ML in TP mode (visual)', () => {
       );
       expect(incompleto).toBeTruthy();
       expect(document.body.textContent).not.toMatch(/gauss/i);
+      screen.unmount();
+    });
+  }
+
+  for (const theme of ['light', 'dark']) {
+    it(`sin-costo-filtro 1366x768 ${theme}: the "Sin costo" chip and the "N incompletos" toggle fit the bar`, async () => {
+      const screen = await renderPage({ width: 1366, height: 768, theme });
+      const count = screen.getByRole('button', { name: '7 incompletos' });
+      await expect.element(count).toBeVisible();
+      await userEvent.click(count);
+      await expect.element(screen.getByRole('button', { name: /^Sin costo/ })).toHaveAttribute('aria-pressed', 'true');
+      await expect.element(count).toHaveAttribute('aria-pressed', 'true');
+      expect(router.params).toContain('sin_costo=1');
+      expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(1366);
+      if (SHOTS_DIR) await page.screenshot({ path: `${SHOTS_DIR}/tp-sin-costo-1366-${theme}.png` });
       screen.unmount();
     });
   }

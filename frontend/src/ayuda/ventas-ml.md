@@ -17,6 +17,7 @@ Afiná con los filtros:
 - **Operación** (el dinero) y **Mercadería** (el producto): son dos ejes independientes. Una venta cancelada puede tener la mercadería todavía en el depósito, o ya devuelta.
 - **Producto**: marca, categoría, subcategoría y PM. Las opciones se ajustan entre sí. Como en Productos: al abrir uno, el cursor queda en la búsqueda (✕ la borra); en **Subcategoría**, tildar una categoría marca todas sus subcategorías a la vista (a medias muestra cuántas, por ejemplo 1/2), buscar el nombre de una categoría muestra todas sus subcategorías, cada subcategoría muestra su grupo de comisión (G1, G2…) y cada PM su email.
 - **Solo con alertas**: deja únicamente las ventas que tienen algo para revisar.
+- **Sin costo** (usuarios de la tienda TP-Link): deja únicamente las ventas sin costo, las mismas que cuenta **N incompletos** en las tarjetas. También se prende con un clic en ese número; otro clic, o **Limpiar filtros**, lo saca. Queda en el link.
 - **Incluir**: tildes para mostrar u ocultar ventas A revisar, En disputa, Mixta, Provisorio y Canceladas. Cuando ocultás una categoría, te dice cuántas está escondiendo.
 
 Mirá las tarjetas de totales: cantidad de ventas, facturado bruto, neto de ML, Total Gauss, markup promedio y las ventas que todavía no tienen Total Gauss utilizable. Las ventas sin cobro efectivo se cuentan aparte.

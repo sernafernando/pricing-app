@@ -90,6 +90,9 @@ class SalesFilter:
     # filter like the product facets: applied by `build_scope` through
     # `_store_exists`, to the listing, the facets and the KPI alike.
     stores: Tuple[str, ...] = field(default_factory=tuple)
+    # sin-costo-filtro: "Sin costo" for a TP-only user. The TP store ids (resolved by the router; empty = off): keep
+    # the groups with a member the "N incompletos" KPI counts (`_sin_costo_exists`). A scope filter like `stores`.
+    sin_costo_tp_stores: Tuple[int, ...] = field(default_factory=tuple)
 
 
 # The `stores` sentinel for "the MLA has no official store": no publication
@@ -360,6 +363,47 @@ def _store_exists(db: Session, f: SalesFilter, group_key: Any) -> Optional[Any]:
     return (
         db.query(MlOrderItemOps.id)
         .join(order_alias, order_alias.order_id == MlOrderItemOps.order_id)
+        .filter(*conditions)
+        .exists()
+    )
+
+
+def _sin_costo_exists(db: Session, f: SalesFilter, group_key: Any) -> Optional[Any]:
+    """sin-costo-filtro: one correlated `EXISTS` over the orders of the SAME GROUP as the outer row, true when one
+    is what the TP KPI counts as incomplete (`ml_ventas_ops._tp_kpis`): an order with an item published in a TP
+    store (`tplink_solo.tp_order_condition`), settled metrics (a stored row and no dirty-queue row: recalculating,
+    failed and pending ones are skipped there) and an unknown TP (`_tp_known` false: flagged, or a Total TP without
+    a TP cost). If either rule changes, this must change with it: the router test compares count and rows.
+
+    Returns `None` when the filter is off."""
+    if not f.sin_costo_tp_stores:
+        return None
+    order_alias = aliased(MlOrdersOps)
+    alias_group_key = case(
+        (order_alias.pack_id.isnot(None), literal("p:") + cast(order_alias.pack_id, String)),
+        else_=literal("o:") + cast(order_alias.order_id, String),
+    )
+    tp_item = (
+        db.query(MlOrderItemOps.id)
+        .join(MercadoLibreItemPublicado, MercadoLibreItemPublicado.mlp_publicationID == MlOrderItemOps.item_id)
+        .filter(
+            MlOrderItemOps.order_id == order_alias.order_id,
+            MercadoLibreItemPublicado.mlp_official_store_id.in_(f.sin_costo_tp_stores),
+        )
+        .exists()
+    )
+    dirty = db.query(MlOrderMetricsDirty.order_id).filter(MlOrderMetricsDirty.order_id == order_alias.order_id)
+    tp_unknown = or_(
+        MlOrderMetrics.tp_incompleto.is_(None),
+        MlOrderMetrics.tp_incompleto.is_(True),
+        and_(MlOrderMetrics.total_tp.isnot(None), MlOrderMetrics.costo_tp.is_(None)),
+    )
+    conditions = [alias_group_key == group_key, tp_item, ~dirty.exists(), tp_unknown]
+    if settings.ML_USER_ID:
+        conditions.append(order_alias.seller_id == int(settings.ML_USER_ID))
+    return (
+        db.query(MlOrderMetrics.order_id)
+        .join(order_alias, order_alias.order_id == MlOrderMetrics.order_id)
         .filter(*conditions)
         .exists()
     )
@@ -727,6 +771,11 @@ def build_scope(db: Session, f: SalesFilter) -> SalesScope:
     if store_exists is not None:
         listing_query = listing_query.filter(store_exists)
         facet_base = facet_base.filter(store_exists)
+    sin_costo_exists = _sin_costo_exists(db, f, group_key)
+    if sin_costo_exists is not None:
+        listing_query = listing_query.filter(sin_costo_exists)
+        facet_base = facet_base.filter(sin_costo_exists)
+        store_facet_base = store_facet_base.filter(sin_costo_exists)
 
     # Kept apart so the alert COUNTER can ignore the alert filter itself.
     listing_before_alerts = listing_query

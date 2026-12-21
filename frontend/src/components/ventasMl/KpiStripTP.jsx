@@ -11,7 +11,7 @@ import styles from '../kit/KpiStrip.module.css';
  * states are the shared strip's own.
  */
 
-export default function KpiStripTP({ kpi, loading, error }) {
+export default function KpiStripTP({ kpi, loading, error, onSinCosto = null, sinCostoActive = false }) {
   if (loading || error || !kpi) return <KpiStrip kpi={kpi} loading={loading} error={error} />;
 
   const otherCurrencies = formatOtherCurrencies(kpi.gross_billed_other);
@@ -85,9 +85,17 @@ export default function KpiStripTP({ kpi, loading, error }) {
           </div>
           <div className={styles.sub}>sin Total TP usable</div>
           <div className={styles.sub}>
-            {`${formatInt(kpi.tp_incompleto_count)} incompletos · ${formatInt(kpi.recalculating_count)} recalculando · ${formatInt(
-              kpi.pending_count,
-            )} pendientes · ${formatInt(kpi.failed_count)} fallidos`}
+            {/* sin-costo-filtro: the incomplete count filters the listing on those operations ("Sin costo"). */}
+            {onSinCosto && kpi.tp_incompleto_count > 0 ? (
+              <button type="button" className={styles.subToggle} aria-pressed={sinCostoActive} onClick={onSinCosto}>
+                {`${formatInt(kpi.tp_incompleto_count)} incompletos`}
+              </button>
+            ) : (
+              `${formatInt(kpi.tp_incompleto_count)} incompletos`
+            )}
+            {` · ${formatInt(kpi.recalculating_count)} recalculando · ${formatInt(kpi.pending_count)} pendientes · ${formatInt(
+              kpi.failed_count,
+            )} fallidos`}
           </div>
           <div className={styles.sub}>{`además, ${formatInt(kpi.neto_unknown_count)} sin neto`}</div>
         </div>
