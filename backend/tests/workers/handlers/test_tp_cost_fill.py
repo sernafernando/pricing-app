@@ -22,6 +22,8 @@ from app.models.item_cost_list import ItemCostList
 from app.models.item_cost_list_history import ItemCostListHistory
 from app.models.ml_order_item_costo import MlOrderItemCosto
 from app.models.ml_orders_ops import MlOrdersOps
+from app.models.ml_tienda_oficial import MlTiendaOficial
+from app.models.mercadolibre_item_publicado import MercadoLibreItemPublicado
 from app.models.combo_componente import ComboComponente
 from app.models.tipo_cambio import TipoCambio
 from app.services.combos.componentes import CombosNoSincronizados
@@ -39,6 +41,9 @@ _TABLES = [
     ItemCostListHistory.__table__,
     ComboComponente.__table__,
     TipoCambio.__table__,
+    # The GBP list fallback's TP-store lookup (`tp_cost_resolver.mlas_en_tienda_tp`).
+    MlTiendaOficial.__table__,
+    MercadoLibreItemPublicado.__table__,
 ]
 _ids = itertools.count(1)
 _COMBO_AJENO = 99_000
@@ -279,6 +284,27 @@ class TestHandler:
         assert _tp(pg_tp_engine, 3) == (None, None)
         assert _queued(pg_tp_engine) == []
         assert result.detail["items"] == 1
+        assert result.detail["written"] == 1
+
+    def test_a_list8_price_loaded_later_replaces_the_gbp_list_fallback(self, pg_tp_engine: Engine) -> None:
+        """'lista_gbp' is the one TP cost the worker rewrites: list 8 wins."""
+        with _session(pg_tp_engine) as s:
+            _venta(
+                s,
+                5,
+                500,
+                costo_tp_origen=Decimal("90"),
+                costo_tp_moneda="ARS",
+                costo_tp_unitario_ars=Decimal("90"),
+                costo_tp_fuente=resolver.FUENTE_TP_LISTA_GBP,
+                costo_tp_at=datetime(2026, 10, 1, tzinfo=timezone.utc),
+            )
+            _hist(s, 500, 80, date(2026, 9, 1))
+            s.commit()
+
+        result = handler.run(_ctx())
+
+        assert _tp(pg_tp_engine, 5) == (Decimal("80.0000"), resolver.FUENTE_TP_HISTORIA)
         assert result.detail["written"] == 1
 
     def test_a_later_first_price_fills_with_the_approximate_fuente(self, pg_tp_engine: Engine) -> None:

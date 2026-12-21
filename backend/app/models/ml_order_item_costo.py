@@ -63,8 +63,10 @@ class MlOrderItemCosto(Base):
         # 20260922_ix_producto_item_id.
         Index("ix_ml_order_item_costos_producto_item_id", "producto_item_id"),
         # TP cost (cost list 8). A NULL `costo_tp_unitario_ars` is the
-        # "Total TP incomplete" flag; the backfill and the late-load worker
-        # find those rows per product through this partial index -- see
+        # "Total TP incomplete" flag. The backfill and the late-load worker
+        # also re-read 'lista_gbp' rows (`tp_cost_resolver.pendiente_tp`), so
+        # they reach them through `ix_..._producto_item_id`, not this partial
+        # index -- see
         # migration 20261025_tp_cost_columns.
         Index(
             "ix_ml_order_item_costos_tp_pendiente",
@@ -131,7 +133,10 @@ class MlOrderItemCosto(Base):
     # cost. Written by `congelar()` from the CURRENT list-8 price
     # (`fuente` 'lista8_ingesta' / 'lista8_ingesta_combo'); P2's backfill
     # and late-load worker fill NULL rows once ('lista8_historia' /
-    # 'lista8_carga_posterior') and never rewrite a set one.
+    # 'lista8_carga_posterior') and never rewrite a set one -- except
+    # 'lista_gbp': a TP-store sale never on list 8 takes the GBP list-1 cost
+    # at its own `tipo_cambio`, replaced by list 8 if it shows up later
+    # (`tp_cost_resolver`).
     costo_tp_origen = Column(Numeric(14, 4), nullable=True)
     costo_tp_moneda = Column(String(3), nullable=True)
     costo_tp_tipo_cambio = Column(Numeric(14, 4), nullable=True)
