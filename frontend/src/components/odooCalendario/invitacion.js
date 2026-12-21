@@ -10,6 +10,9 @@ import { diferenciaDias, horaTexto, partesLocales, sumarDias } from './fechas';
 
 const BUENOS_AIRES = 'America/Argentina/Buenos_Aires';
 const MAX_NOMBRE = 200;
+// The API's limits (EventoCalendarioCrear): longer text would be refused on save.
+const MAX_UBICACION = 500;
+const MAX_DESCRIPCION = 20000;
 const MESES = {
   enero: 1, febrero: 2, marzo: 3, abril: 4, mayo: 5, junio: 6, julio: 7, agosto: 8, septiembre: 9, setiembre: 9,
   octubre: 10, noviembre: 11, diciembre: 12, january: 1, february: 2, march: 3, april: 4, may: 5, june: 6, july: 7,
@@ -240,8 +243,8 @@ export function leerInvitacion(texto, hoy) {
   }
   const campos = {
     nombre: lineas[0].slice(0, MAX_NOMBRE),
-    ubicacion: lineas.join('\n').match(MEET)?.[0] ?? '',
-    descripcion: resto.join('\n'),
+    ubicacion: (lineas.join('\n').match(MEET)?.[0] ?? '').slice(0, MAX_UBICACION),
+    descripcion: resto.join('\n').slice(0, MAX_DESCRIPCION),
   };
   if (fecha.todoElDia) return borradorTodoElDia(fecha.dia, fecha.diaHasta, campos);
   const inicioMs = instante(fecha.dia, fecha.inicio, zona);
@@ -339,7 +342,11 @@ export function leerIcs(texto) {
     .trim();
   const lugar = desescapar(props.LOCATION?.valor ?? '').trim();
   const meet = props['X-GOOGLE-CONFERENCE']?.valor.trim().match(MEET)?.[0] ?? `${descripcion}\n${lugar}`.match(MEET)?.[0] ?? '';
-  const campos = { nombre: nombre.slice(0, MAX_NOMBRE), ubicacion: lugar || meet, descripcion };
+  const campos = {
+    nombre: nombre.slice(0, MAX_NOMBRE),
+    ubicacion: (lugar || meet).slice(0, MAX_UBICACION),
+    descripcion: descripcion.slice(0, MAX_DESCRIPCION),
+  };
 
   const inicio = momento(props.DTSTART);
   if (inicio.error) return falla(`No se pudo leer el archivo: ${inicio.error}.`);

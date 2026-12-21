@@ -185,6 +185,12 @@ describe('odooCalendario/invitacion: .ics files', () => {
     expect(leerIcs(madrid).borrador).toMatchObject({ dia: '2026-12-21', desde: '19:00', hasta: '21:00', dias: 0 });
   });
 
+  it('cuts title, location and description to what the API accepts', () => {
+    const largo = ics('BEGIN:VEVENT', 'DTSTART:20261222T130000Z', `SUMMARY:${'t'.repeat(300)}`, `LOCATION:${'l'.repeat(600)}`, `DESCRIPTION:${'d'.repeat(20100)}`, 'END:VEVENT');
+    const { borrador } = leerIcs(largo);
+    expect([borrador.nombre.length, borrador.ubicacion.length, borrador.descripcion.length]).toEqual([200, 500, 20000]);
+  });
+
   it('a calendar without an event or a start is refused', () => {
     expect(leerIcs(ics())).toEqual({ ok: false, error: 'No se pudo leer el archivo: no tiene ningún evento (VEVENT).' });
     expect(leerIcs(ics('BEGIN:VEVENT', 'SUMMARY:Sin fecha', 'END:VEVENT'))).toEqual({
