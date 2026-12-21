@@ -97,7 +97,9 @@ class ProductoPricing(Base):
     web_transf_sigue_clasica = Column(Boolean, nullable=False, default=True, server_default="true")
     # The automatic Clásica deletion that set the current Clásica price from a kept markup (clasica-auto-delete S3/S7):
     # its badge shows while `precio_lista_ml` still equals that deletion's `new_price`; a manual price edit clears it.
-    clasica_origin_deletion_id = Column(Integer, ForeignKey("clasica_price_deletions.id"), nullable=True)
+    # The FK to clasica_price_deletions lives in the migration only: declaring it here would make every bare
+    # `ProductoPricing.__table__.create()` (many Postgres test fixtures) require that table too.
+    clasica_origin_deletion_id = Column(Integer, nullable=True)
 
     # Tienda Nube
     precio_tiendanube = Column(Numeric(15, 2))
