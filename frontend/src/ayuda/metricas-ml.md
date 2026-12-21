@@ -169,6 +169,9 @@ Piden el permiso ml_metricas.ver_ganancia.
 **¿Qué hace "Costos TP"?**
 En las operaciones de la tienda TP-Link usa el costo TP: el **Total Gauss**, el **markup** y el **markup c/ SO** de esas operaciones se calculan con el costo TP. Las demás tiendas no cambian. El **Total TP** se sigue mostrando aparte.
 
+**¿Y si el producto no tiene costo TP?**
+En una venta de la tienda TP-Link cuyo producto no está en la lista de TP-Link, el costo TP es el costo de lista de GBP vigente el día de la venta, tal cual está cargado (sin costo SI ni ningún ajuste), pasado a pesos con el tipo de cambio de esa misma venta. Si después se carga en la lista de TP-Link, ese costo lo reemplaza. Sin ninguno de los dos, la venta sigue como **Total TP incompleto**.
+
 **¿Cómo veo las ventas que no tienen costo?**
 Hacé clic en **N sin costo** de la tarjeta del total: el tablero queda filtrado (mismas fechas y demás filtros) en las filas con ventas sin costo, y se prende la alerta **Sin costo** del panel Filtros. La suma de esas filas da el mismo número de la tarjeta. Para sacarlo, otro clic en el número, en la alerta o **Limpiar filtros**. Queda en el link, así que se puede compartir.
 
