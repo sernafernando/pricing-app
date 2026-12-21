@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import ClasicaAutoDeleteProductModal from '../components/clasicaAutoDelete/ClasicaAutoDeleteProductModal';
 import PricingModalTesla from '../components/PricingModalTesla';
 import api from '../services/api';
 import { useAuthStore } from '../store/authStore';
@@ -72,6 +73,7 @@ export default function Productos() {
   // Modal de configuración individual
   const [mostrarModalConfig, setMostrarModalConfig] = useState(false);
   const [productoConfig, setProductoConfig] = useState(null);
+  const [productoBorradoClasica, setProductoBorradoClasica] = useState(null);
   const [configTemp, setConfigTemp] = useState({
     recalcular_cuotas_auto: null,
     markup_adicional_cuotas_custom: null,
@@ -2528,6 +2530,16 @@ export default function Productos() {
                         >
                           <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M14 2H6c-1.1 0-1.99.9-1.99 2L4 20c0 1.1.89 2 1.99 2H18c1.1 0 2-.9 2-2V8l-6-6zm2 16H8v-2h8v2zm0-4H8v-2h8v2zm-3-5V3.5L18.5 9H13z"/></svg>
                         </button>
+                        {puedeEditarPrecioClasica && (
+                          <button
+                            onClick={() => setProductoBorradoClasica(p)}
+                            className="btn-tesla outline-subtle-primary icon-only sm"
+                            title="Borrado automático Clásica"
+                            aria-label="Borrado automático Clásica"
+                          >
+                            <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>
+                          </button>
+                        )}
                         {puedeEditar && (
                           <button
                             onClick={() => abrirModalConfig(p)}
@@ -3018,6 +3030,14 @@ export default function Productos() {
             Cancelar
           </button>
         </div>
+      )}
+
+      {productoBorradoClasica && (
+        <ClasicaAutoDeleteProductModal
+          itemId={productoBorradoClasica.item_id}
+          descripcion={productoBorradoClasica.descripcion}
+          onClose={() => setProductoBorradoClasica(null)}
+        />
       )}
 
       {/* Modal de configuración individual */}

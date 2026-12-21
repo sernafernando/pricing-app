@@ -6,11 +6,11 @@ Permiso: Pedile a un administrador acceso al panel de administración (admin.ver
 
 ## Para qué sirve
 
-Panel de administración con pestañas: General, Empresas, Comisiones, Subcategorías, Constantes Pricing, Tiendas Oficiales, Marcas sin stock, Usuarios (permisos), Roles, Mail (solo con el permiso para administrar buzones) y Usuarios GBP (solo con el permiso para cargar los usuarios de GBP de los vendedores).
+Panel de administración con pestañas: General, Empresas, Comisiones, Subcategorías, Constantes Pricing, Tiendas Oficiales, Marcas sin stock, Borrado Clásica, Usuarios (permisos), Roles, Mail (solo con el permiso para administrar buzones) y Usuarios GBP (solo con el permiso para cargar los usuarios de GBP de los vendedores).
 
 ## Cómo se usa
 
-Arriba están las pestañas **General**, **Empresas**, **Comisiones**, **Subcategorías**, **Constantes Pricing**, **Tiendas Oficiales**, **Marcas sin stock**, **Usuarios**, **Roles**, **Mail** si tenés el permiso **Administrar buzones de mail** (mail.administrar), y **Usuarios GBP** si tenés el permiso **Usuarios de GBP por vendedor** (gbp.ws_vendedores, solo administradores).
+Arriba están las pestañas **General**, **Empresas**, **Comisiones**, **Subcategorías**, **Constantes Pricing**, **Tiendas Oficiales**, **Marcas sin stock**, **Borrado Clásica**, **Usuarios**, **Roles**, **Mail** si tenés el permiso **Administrar buzones de mail** (mail.administrar), y **Usuarios GBP** si tenés el permiso **Usuarios de GBP por vendedor** (gbp.ws_vendedores, solo administradores).
 
 En **General** se puede sincronizar todo (tipo de cambio, productos ERP, etc.) y hay limpieza masiva de rebate/web transferencia (con confirmación por palabra). En las demás pestañas se gestionan empresas, comisiones, subcategorías, constantes de pricing, tiendas oficiales, permisos de usuarios y roles.
 
@@ -55,6 +55,25 @@ En **Métricas ML**, **Métricas** y **Ventas ML** una marca sin stock también 
 Una marca oculta por falta de stock puede seguir teniendo un PM asignado: **Gestión PMs** no la muestra y no la deja editar hasta que la agregues a esta lista o vuelva a tener stock. En **Markups Tienda** una marca sin stock que ya tiene un markup configurado se sigue mostrando.
 
 Se necesita el permiso **Administrar marcas sin stock visibles** (admin.marcas_visibles).
+
+### Borrado Clásica
+
+Todos los días a las 06:30, después de la foto de stock de las 06:00, el sistema borra solo el precio Clásica (con sus cuotas y el de Web Transferencia) de cada producto que cumpla **una** de estas condiciones:
+
+- lleva **N días sin stock** (ERP + Full), o
+- todas sus publicaciones de Mercado Libre (sin contar las cerradas) llevan **N1 días pausadas**, aunque tenga stock.
+
+En esta pestaña se definen los valores globales: **Días sin stock (N)**, **Días con todas las publicaciones pausadas (N1)** y qué hace el borrado:
+
+- **Solo borrar el precio**.
+- **Borrar y guardar el promedio de markup de las últimas 10 operaciones**: el promedio simple del markup de las últimas 10 ventas de Mercado Libre no canceladas del producto (si no tuvo ventas, no guarda markup).
+- **Borrar y guardar un markup de seguridad**: guarda el **Markup de seguridad (%)** que se define acá.
+
+El markup queda guardado en el borrado, como referencia para volver a poner el precio; no se calcula un precio nuevo solo. Cada producto puede tener sus propios valores (botón **Borrado automático Clásica** en Productos); un campo vacío usa el valor global. Los valores globales solo los guarda un administrador.
+
+Si un día de la ventana no tiene foto de stock (por ejemplo, porque falló el proceso), ese producto no se borra por stock ese día. Las publicaciones cuentan como pausadas desde su último cambio de estado registrado.
+
+Abajo está **Precios Clásica borrados**: cada borrado (automático o el manual de poner 0 en Clásica) con su motivo, el precio y el markup que tenía y el markup guardado. **Restaurar** vuelve a poner los precios como estaban. No se puede restaurar si el producto ya tiene un precio Clásica nuevo o si hay un borrado más reciente del mismo producto.
 
 ### Mail
 

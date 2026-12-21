@@ -1,0 +1,100 @@
+/** Per-product override of the automatic Clásica price deletion (clasica-auto-delete S1-S3). */
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import ClasicaAutoDeleteProductModal from './ClasicaAutoDeleteProductModal';
+import { clasicaAutoDeleteAPI } from '../../services/api';
+
+vi.mock('../../services/api', () => ({
+  default: {},
+  clasicaAutoDeleteAPI: { getProduct: vi.fn(), getSettings: vi.fn(), saveProduct: vi.fn(), restore: vi.fn() },
+}));
+
+const DELETION = {
+  id: 9,
+  item_id: 55,
+  codigo: 'COD-9',
+  descripcion: 'Producto inventado',
+  deleted_at: '2026-12-01T10:00:00Z',
+  source: 'auto',
+  action: 'safety_markup',
+  reasons: ['paused'],
+  previous_price: 2000,
+  previous_markup: 30,
+  kept_markup: 5,
+  kept_markup_source: 'safety',
+  average_sales_count: null,
+  deleted_by_name: null,
+  restored_at: null,
+  restored_by_name: null,
+  can_restore: true,
+};
+
+const STATE = {
+  item_id: 55,
+  override: { stock_days: 10, paused_days: null, action: null, safety_markup: null },
+  effective: { stock_days: 10, paused_days: 45, action: 'delete', safety_markup: 8 },
+  last_deletion: DELETION,
+};
+
+
+const renderModal = (props = {}) =>
+  render(<ClasicaAutoDeleteProductModal itemId={55} descripcion="Producto inventado" onClose={vi.fn()} {...props} />);
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  clasicaAutoDeleteAPI.getProduct.mockResolvedValue({ data: STATE });
+  clasicaAutoDeleteAPI.getSettings.mockResolvedValue({
+    data: { stock_days: 30, paused_days: 45, action: 'delete', safety_markup: 8 },
+  });
+  clasicaAutoDeleteAPI.saveProduct.mockImplementation((id, body) => Promise.resolve({ data: { ...STATE, override: body } }));
+  vi.spyOn(window, 'confirm').mockReturnValue(true);
+});
+
+describe('ClasicaAutoDeleteProductModal', () => {
+  it('shows the override and the effective value as placeholder of an empty field', async () => {
+    renderModal();
+    expect(await screen.findByLabelText('Días sin stock (N)')).toHaveValue(10);
+    const paused = screen.getByLabelText('Días con todas las publicaciones pausadas (N1)');
+    expect(paused).toHaveValue(null);
+    expect(paused).toHaveAttribute('placeholder', 'Global: 45');
+  });
+
+  it('sends null for an empty field (use global) and the typed value otherwise', async () => {
+    renderModal();
+    await screen.findByLabelText('Días sin stock (N)');
+    fireEvent.change(screen.getByLabelText('Días sin stock (N)'), { target: { value: '' } });
+    fireEvent.change(screen.getByLabelText('Días con todas las publicaciones pausadas (N1)'), { target: { value: '12' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar' }));
+    await waitFor(() =>
+      expect(clasicaAutoDeleteAPI.saveProduct).toHaveBeenCalledWith(55, {
+        stock_days: null,
+        paused_days: 12,
+        action: null,
+        safety_markup: null,
+      }),
+    );
+  });
+
+  it('enables the safety markup only when the action is safety_markup', async () => {
+    renderModal();
+    const markup = await screen.findByLabelText('Markup de seguridad (%)');
+    expect(markup).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('Acción'), { target: { value: 'safety_markup' } });
+    expect(markup).toBeEnabled();
+  });
+
+  it('shows the last deletion and restores it', async () => {
+    clasicaAutoDeleteAPI.restore.mockResolvedValue({ data: { ...DELETION, can_restore: false } });
+    renderModal();
+    expect(await screen.findByText(/Publicaciones pausadas/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Restaurar' }));
+    await waitFor(() => expect(clasicaAutoDeleteAPI.restore).toHaveBeenCalledWith(9));
+  });
+
+  it('shows the 409 detail when the restore conflicts', async () => {
+    clasicaAutoDeleteAPI.restore.mockRejectedValue({ response: { status: 409, data: { detail: 'Ya tiene precio' } } });
+    renderModal();
+    fireEvent.click(await screen.findByRole('button', { name: 'Restaurar' }));
+    expect(await screen.findByText('Ya tiene precio')).toBeInTheDocument();
+  });
+});
