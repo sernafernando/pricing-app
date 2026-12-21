@@ -1325,11 +1325,13 @@ SLICE_C_GATES = {
     "/api/administracion/bancos/{banco_id}/movimientos": _CAJA,
 }
 SLICE_C_ARCHIVOS = ("/api/cuentas-corrientes/exportar", "/api/administracion-caja/archivos/{archivo_id}")
+# Live calls to an outside service stay out (§3.1 rule 3): the ARCA A13 prefill of a new DNI customer.
+SLICE_C_VIVOS = ("/api/clientes/alta/padron",)
 
 
 def test_slice_c_modules_are_decided():
     gets = [p for p in GETS if p.startswith(RESTO_C)]
-    assert sorted(gets) == sorted([*SLICE_C_GATES, *SLICE_C_ARCHIVOS])
+    assert sorted(gets) == sorted([*SLICE_C_GATES, *SLICE_C_ARCHIVOS, *SLICE_C_VIVOS])
     assert not [p for p in gets if _pendiente(p)]
 
 
@@ -1341,6 +1343,11 @@ def test_slice_c_entries_take_the_web_screen_gate():
 def test_slice_c_files_stay_excluded():
     for path in SLICE_C_ARCHIVOS:
         assert "file" in tools.EXCLUDED_ROUTES.get(path, ""), path
+
+
+def test_slice_c_live_calls_stay_excluded():
+    for path in SLICE_C_VIVOS:
+        assert "live call" in tools.EXCLUDED_ROUTES.get(path, ""), path
 
 
 def _clave(path: str) -> str:

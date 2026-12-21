@@ -12,8 +12,9 @@ else picks an enabled person."""
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Iterator, Optional
 
+import httpx
 import pytest
 
 from app.core.config import settings
@@ -30,7 +31,7 @@ from app.models.tb_customer import TBCustomer
 from app.models.tb_salesman import TBSalesman
 from app.models.tb_fiscal_class import TBFiscalClass
 from app.models.tb_state import TBState
-from app.services import cliente_contacto, clientes_alta
+from app.services import afip_service, cliente_contacto, clientes_alta
 from app.services.erp_worker_client import ERPWorkerClient
 from app.services.gbp.clientes import GbpAltaIncierta, GbpAltaRechazada
 from tests.services.odoo.test_odoo_clientes_partner import FakeOdoo, instalar
@@ -190,7 +191,12 @@ def _utc(valor: datetime) -> datetime:
 class TestPermiso:
     @pytest.mark.parametrize(
         "metodo,ruta",
-        [("get", f"{URL}/opciones"), ("get", f"{URL}/buscar?documento=123"), ("post", URL)],
+        [
+            ("get", f"{URL}/opciones"),
+            ("get", f"{URL}/buscar?documento=123"),
+            ("get", f"{URL}/padron?documento=12345678"),
+            ("post", URL),
+        ],
     )
     def test_every_route_needs_clientes_crear(self, client, auth_headers, metodo, ruta, gbp) -> None:
         kwargs = {"json": _cuerpo()} if metodo == "post" else {}
@@ -920,3 +926,252 @@ class TestVendedor:
 
         assert r.status_code == 503, r.text
         assert db.query(AltaClienteEnCurso).one().datos["sm_id"] == OTRO
+
+
+# --- a DNI is Consumidor Final; ARCA A13 prefill only (cargador-dni-consumidor-final) ---------------------------
+#
+# Owner 21/12: "si se pone un DNI no te cargue como monotributista sino com cons. final" and "si consultás A13 pero
+# no A5 en DNI?". ARCA is faked at the HTTP level: every request is recorded, none leaves the test.
+
+A13_NS = "http://a13.soap.ws.server.puc.sr/"
+CUIT_1, CUIT_2 = "20123456786", "27123456780"
+
+
+def _soap(inner: str) -> str:
+    return (
+        '<?xml version="1.0"?><soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">'
+        f"<soap:Body>{inner}</soap:Body></soap:Envelope>"
+    )
+
+
+def _lista(*cuits: str) -> str:
+    ids = "".join(f"<idPersona>{c}</idPersona>" for c in cuits)
+    return _soap(
+        f'<ns:getIdPersonaListByDocumentoResponse xmlns:ns="{A13_NS}"><idPersonaListReturn>'
+        f"<metadata><servidor>x</servidor></metadata>{ids}</idPersonaListReturn>"
+        "</ns:getIdPersonaListByDocumentoResponse>"
+    )
+
+
+def _persona(apellido: str, nombre: str, provincia: str) -> str:
+    return _soap(
+        f'<ns:getPersonaResponse xmlns:ns="{A13_NS}"><personaReturn><persona>'
+        f"<apellido>{apellido}</apellido><nombre>{nombre}</nombre><estadoClave>ACTIVO</estadoClave>"
+        "<tipoPersona>FISICA</tipoPersona>"
+        "<domicilio><tipoDomicilio>FISCAL</tipoDomicilio><direccion>CALLE INVENTADA 742</direccion>"
+        f"<localidad>VILLA INVENTADA</localidad><codPostal>1406</codPostal><descripcionProvincia>{provincia}"
+        "</descripcionProvincia><idProvincia>0</idProvincia></domicilio>"
+        "</persona></personaReturn></ns:getPersonaResponse>"
+    )
+
+
+def _fault(texto: str) -> str:
+    return _soap(f"<soap:Fault><faultcode>soap:Server</faultcode><faultstring>{texto}</faultstring></soap:Fault>")
+
+
+class FakeArca:
+    """ARCA over HTTP: WSAA is skipped (a cached TA), every padrón request is recorded and answered from `respuestas`
+    by SOAP operation and, for getPersona, by CUIT."""
+
+    def __init__(self) -> None:
+        self.pedidos: list[tuple[str, str]] = []
+        self.lista: str | Exception = _lista(CUIT_1)
+        self.personas: dict[str, tuple[int, str]] = {
+            CUIT_1: (200, _persona("PEREZ", "JUAN CARLOS", "CIUDAD AUTONOMA BUENOS AIRES")),
+            CUIT_2: (200, _persona("PEREZ", "JUANA", "CORDOBA")),
+        }
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        cuerpo = request.content.decode()
+        self.pedidos.append((str(request.url), cuerpo))
+        if "getIdPersonaListByDocumento" in cuerpo:
+            if isinstance(self.lista, Exception):
+                raise self.lista
+            return httpx.Response(200, text=self.lista)
+        for cuit, (status, texto) in self.personas.items():
+            if f"<idPersona>{cuit}</idPersona>" in cuerpo:
+                return httpx.Response(status, text=texto)
+        return httpx.Response(500, text=_fault("La Clave (CUIT/CUIL) consultada es inexistente"))
+
+    @property
+    def operaciones(self) -> list[str]:
+        return ["lista" if "getIdPersonaListByDocumento" in c else "persona" for _, c in self.pedidos]
+
+
+@pytest.fixture()
+def arca(monkeypatch) -> Iterator[FakeArca]:
+    fake = FakeArca()
+    monkeypatch.setattr(settings, "AFIP_CUIT", "30712345671")
+    monkeypatch.setattr(settings, "AFIP_ENVIRONMENT", "prod")
+    monkeypatch.setattr(settings, "AFIP_CERT", "cert-inventado")
+    monkeypatch.setattr(settings, "AFIP_KEY", "clave-inventada")
+    monkeypatch.setattr(afip_service, "_http_client", lambda: httpx.AsyncClient(transport=httpx.MockTransport(fake)))
+    afip_service._ta_cache.clear()
+    lejos = datetime.now(UTC).timestamp() + 3600
+    for wsid in ("ws_sr_padron_a13", "ws_sr_padron_a4", "ws_sr_constancia_inscripcion"):
+        afip_service._ta_cache[wsid] = {"token": "TK", "sign": "SG", "expires_at": lejos}
+    yield fake
+    afip_service._ta_cache.clear()
+
+
+@pytest.fixture()
+def provincias_ar(db) -> None:
+    db.add_all(
+        [
+            TBState(country_id=54, state_id=54019, state_desc="Ciudad Autónoma de Buenos Aires"),
+            TBState(country_id=54, state_id=54001, state_desc="Córdoba"),
+        ]
+    )
+    db.flush()
+
+
+def _solo_a13(arca: FakeArca) -> None:
+    """Every ARCA request went to Padrón A13: never the Constancia (A5) nor A4."""
+    assert arca.pedidos
+    assert all(url.endswith("/personaServiceA13") for url, _ in arca.pedidos), [u for u, _ in arca.pedidos]
+    assert not any("getPersona_v2" in c for _, c in arca.pedidos)
+
+
+class TestPadronDni:
+    def test_dni_searches_a13_by_document_then_get_persona_and_never_a5(
+        self, client, auth_headers, con_permiso, arca, provincias_ar
+    ) -> None:
+        r = client.get(f"{URL}/padron", params={"documento": "12.345.678"}, headers=auth_headers)
+
+        assert r.status_code == 200, r.text
+        assert r.json() == {
+            "documento": "12345678",
+            "personas": [
+                {
+                    "cuit": CUIT_1,
+                    "nombre": "PEREZ JUAN CARLOS",
+                    "direccion": "CALLE INVENTADA 742",
+                    "localidad": "VILLA INVENTADA",
+                    "codigo_postal": "1406",
+                    "provincia_id": 54019,
+                }
+            ],
+            "motivo": None,
+        }
+        # No fiscal condition comes back: a DNI customer stays Consumidor Final.
+        assert "condicion_fiscal_id" not in r.text
+        assert arca.operaciones == ["lista", "persona"]
+        _solo_a13(arca)
+        busqueda = arca.pedidos[0][1]
+        assert "<documento>12345678</documento>" in busqueda
+        assert "<cuitRepresentada>30712345671</cuitRepresentada>" in busqueda
+        assert "<token>TK</token>" in busqueda and "<sign>SG</sign>" in busqueda
+        assert f"<idPersona>{CUIT_1}</idPersona>" in arca.pedidos[1][1]
+
+    def test_several_cuits_come_back_for_the_user_to_choose(
+        self, client, auth_headers, con_permiso, arca, provincias_ar
+    ) -> None:
+        arca.lista = _lista(CUIT_1, CUIT_2)
+
+        r = client.get(f"{URL}/padron", params={"documento": "12345678"}, headers=auth_headers)
+
+        assert r.status_code == 200, r.text
+        personas = r.json()["personas"]
+        assert [(p["cuit"], p["nombre"], p["provincia_id"]) for p in personas] == [
+            (CUIT_1, "PEREZ JUAN CARLOS", 54019),
+            (CUIT_2, "PEREZ JUANA", 54001),
+        ]
+        assert arca.operaciones == ["lista", "persona", "persona"]
+        _solo_a13(arca)
+
+    def test_nobody_with_that_dni_answers_no_personas_and_a_reason(self, client, auth_headers, con_permiso, arca):
+        arca.lista = _fault("No existe persona con ese documento")
+
+        r = client.get(f"{URL}/padron", params={"documento": "12345678"}, headers=auth_headers)
+
+        assert r.status_code == 200, r.text
+        assert r.json() == {
+            "documento": "12345678",
+            "personas": [],
+            "motivo": "ARCA no tiene datos para ese DNI. Cargalos a mano.",
+        }
+        assert arca.operaciones == ["lista"]
+
+    def test_a13_failing_answers_no_personas_so_the_data_is_loaded_by_hand(
+        self, client, auth_headers, con_permiso, arca
+    ) -> None:
+        arca.lista = httpx.ConnectError("caído")
+
+        r = client.get(f"{URL}/padron", params={"documento": "12345678"}, headers=auth_headers)
+
+        assert r.status_code == 200, r.text
+        assert r.json() == {
+            "documento": "12345678",
+            "personas": [],
+            "motivo": "No se pudo consultar ARCA. Cargá los datos a mano.",
+        }
+
+    def test_get_persona_failing_after_the_search_answers_the_error_reason(
+        self, client, auth_headers, con_permiso, arca
+    ) -> None:
+        arca.personas[CUIT_1] = (500, _fault("Error interno"))
+
+        r = client.get(f"{URL}/padron", params={"documento": "12345678"}, headers=auth_headers)
+
+        assert r.status_code == 200, r.text
+        assert r.json()["personas"] == []
+        assert r.json()["motivo"] == "No se pudo consultar ARCA. Cargá los datos a mano."
+        _solo_a13(arca)
+
+    def test_arca_not_configured_answers_the_error_reason_without_calling(
+        self, client, auth_headers, con_permiso, arca, monkeypatch
+    ) -> None:
+        monkeypatch.setattr(settings, "AFIP_CERT", "")
+
+        r = client.get(f"{URL}/padron", params={"documento": "12345678"}, headers=auth_headers)
+
+        assert r.status_code == 200, r.text
+        assert r.json()["personas"] == [] and r.json()["motivo"] == "No se pudo consultar ARCA. Cargá los datos a mano."
+        assert arca.pedidos == []
+
+    @pytest.mark.parametrize("documento", ["20-12345678-6", "123456", "sin números"])
+    def test_only_a_dni_is_looked_up(self, client, auth_headers, con_permiso, arca, documento) -> None:
+        r = client.get(f"{URL}/padron", params={"documento": documento}, headers=auth_headers)
+
+        assert r.status_code == 400, r.text
+        assert r.json()["codigo"] == "documento_invalido"
+        assert arca.pedidos == []
+
+
+class TestAltaDniConsumidorFinal:
+    def test_options_default_a_dni_to_consumidor_final(self, client, auth_headers, con_permiso, catalogos) -> None:
+        r = client.get(f"{URL}/opciones", headers=auth_headers)
+
+        assert r.json()["condicion_fiscal_dni"] == 2
+
+    def test_a_dni_create_sends_consumidor_final_and_dni_to_gbp_and_never_calls_arca(
+        self, client, db, auth_headers, con_permiso, catalogos, habilitada, gbp, odoo, erp, arca
+    ) -> None:
+        r = client.post(URL, json=_cuerpo(), headers=auth_headers)
+
+        assert r.status_code == 201, r.text
+        alta = gbp.altas[0]
+        assert (alta.documento_tipo, alta.documento, alta.condicion_fiscal_id) == ("DNI", "12345678", 2)
+        assert arca.pedidos == []
+        assert db.query(OdooCliente).one().condicion_fiscal == "Consumidor Final"
+
+    def test_a_manual_condition_on_a_dni_is_kept(
+        self, client, auth_headers, con_permiso, catalogos, habilitada, gbp, odoo, erp, arca
+    ) -> None:
+        r = client.post(URL, json=_cuerpo(condicion_fiscal_id=3), headers=auth_headers)
+
+        assert r.status_code == 201, r.text
+        assert gbp.altas[0].condicion_fiscal_id == 3
+        assert arca.pedidos == []
+
+    def test_consumidor_final_is_accepted_for_a_cuit_too(
+        self, client, auth_headers, con_permiso, catalogos, habilitada, gbp, odoo, erp, arca
+    ) -> None:
+        r = client.post(
+            URL,
+            json=_cuerpo(documento_tipo="CUIT", documento="20-12345678-6", condicion_fiscal_id=2),
+            headers=auth_headers,
+        )
+
+        assert r.status_code == 201, r.text
+        assert (gbp.altas[0].documento_tipo, gbp.altas[0].condicion_fiscal_id) == ("CUIT", 2)

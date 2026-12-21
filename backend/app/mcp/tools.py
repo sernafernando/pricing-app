@@ -124,6 +124,9 @@ EXCLUDED_ROUTES: dict[str, str] = {
     "/api/claims-dashboard/{claim_id}": (
         "live call to the ml-webhook proxy that also writes rma_claims_ml when the claim is not cached (§3.1 rule 3)"
     ),
+    "/api/clientes/alta/padron": (
+        "live call to ARCA's Padrón A13 (WSAA login + SOAP) to prefill a new customer's identity (§3.1 rule 3)"
+    ),
     "/api/seriales/traza/{serial}": (
         "live call to the ml-webhook proxy for the claims, which also writes rma_claims_ml (§3.1 rule 3)"
     ),
