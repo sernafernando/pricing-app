@@ -8,6 +8,7 @@ the best offer across listings (owner 21/12). Without one the field is empty, ne
 
 from __future__ import annotations
 
+from decimal import Decimal
 from unittest.mock import patch
 
 from app.models.producto import ProductoERP, ProductoPricing
@@ -69,6 +70,22 @@ def test_each_row_carries_its_clasica_active_promotions(client, auth_headers, db
 
     assert response.status_code == 200, response.text
     filas = {p["item_id"]: p for p in response.json()["productos"]}
-    assert filas[9201]["promos_clasica_activas"] == [PROMO]
+    [promo] = filas[9201]["promos_clasica_activas"]
+    assert {key: promo[key] for key in PROMO} == PROMO
     assert filas[9202]["promos_clasica_activas"] == []
     assert lectura.call_count == 1
+
+
+def test_prices_are_numbers_like_the_panels_never_text(client, auth_headers, db):
+    """The mirror's NUMERIC columns come as Decimal: the row carries them as numbers, as the panel's schema does."""
+    _guard_incompatible_raw_sql(db)
+    _producto(db, 9203)
+    crudo = {**PROMO, "price": Decimal("90000.00"), "original_price": Decimal("90000.00"), "updated_at": None}
+
+    with patch("app.api.endpoints.productos_listing.promos_clasica_activas_por_item", return_value={9203: [crudo]}):
+        response = client.get(ENDPOINT, headers=auth_headers)
+
+    assert response.status_code == 200, response.text
+    [promo] = next(p for p in response.json()["productos"] if p["item_id"] == 9203)["promos_clasica_activas"]
+    assert promo["price"] == 90000.0 and isinstance(promo["price"], float)
+    assert promo["original_price"] == 90000.0 and isinstance(promo["original_price"], float)

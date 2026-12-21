@@ -11,7 +11,7 @@ publication (`pricelist_id == 4`), enriched like the panel (`nuestro_markup`, `m
 from __future__ import annotations
 
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from app.services import tienda_promo_clasica as modulo
 from app.services.tienda_promo_clasica import promos_clasica_activas_por_item
@@ -38,12 +38,22 @@ def _promo(mla, promotion_id, status, price, **extra):
     }
 
 
-def _enriquecer(db, mla, promociones, *, sell_in_out=False, batch=None):
+CONTEXTOS = {}
+
+
+def _enriquecer(db, mla, promociones, *, sell_in_out=False, batch=None, context=None):
     assert sell_in_out is True, "the panel's markup includes the sell in / sell out figure"
+    assert context is CONTEXTOS[mla], "the header unit comes from the one batch read, never per publication"
     for promo in promociones:
         promo["nuestro_markup"] = 12.5
         promo["markup_sell_in_out"] = 15.0
     return promociones
+
+
+def _contextos(db, mlas):
+    CONTEXTOS.clear()
+    CONTEXTOS.update({mla: object() for mla in mlas})
+    return dict(CONTEXTOS)
 
 
 def _run(pubs_by_item, promos_by_mla):
@@ -51,8 +61,9 @@ def _run(pubs_by_item, promos_by_mla):
         patch.object(modulo, "fetch_display_promotions_for_mlas", return_value=promos_by_mla) as fetch,
         patch.object(modulo, "enriquecer_markup_por_promo", side_effect=_enriquecer),
         patch.object(modulo, "resolver_sell_in_out_para_mlas", return_value=None),
+        patch.object(modulo, "resolver_contextos_promos", side_effect=_contextos),
     ):
-        result = promos_clasica_activas_por_item(object(), pubs_by_item)
+        result = promos_clasica_activas_por_item(MagicMock(), pubs_by_item)
     return result, fetch
 
 
@@ -71,6 +82,39 @@ def test_the_clasica_publications_active_promo_with_the_panels_detail():
     assert promo["original_price"] == 100000.0
     assert promo["nuestro_markup"] == 12.5
     assert promo["markup_sell_in_out"] == 15.0
+
+
+def test_one_context_read_for_the_page_and_only_the_payload_the_cell_shows():
+    pubs = {
+        1: [_pub("MLA1", 1, 4, 1)],
+        2: [_pub("MLA2", 2, 4, 2)],
+    }
+    payload = {"seller_percentage": 6, "meli_percentage": 4, "boosted_offer": False, "otro": "x" * 100}
+    promos = {
+        "MLA1": [_promo("MLA1", "A", "started", 1.0, payload=dict(payload))],
+        "MLA2": [_promo("MLA2", "B", "started", 2.0, payload=dict(payload))],
+    }
+    with (
+        patch.object(modulo, "fetch_display_promotions_for_mlas", return_value=promos),
+        patch.object(modulo, "enriquecer_markup_por_promo", side_effect=_enriquecer),
+        patch.object(modulo, "resolver_sell_in_out_para_mlas", return_value=None),
+        patch.object(modulo, "resolver_contextos_promos", side_effect=_contextos) as contextos,
+    ):
+        result = promos_clasica_activas_por_item(MagicMock(), pubs)
+
+    contextos.assert_called_once()
+    assert sorted(contextos.call_args.args[1]) == ["MLA1", "MLA2"]
+    assert result[1][0]["payload"] == {"seller_percentage": 6, "meli_percentage": 4}
+
+
+def test_a_failed_markup_shows_nothing_and_never_fails_the_listing():
+    pubs = {1: [_pub(MLA_CLASICA, 1, 4, 1)]}
+    promos = {MLA_CLASICA: [_promo(MLA_CLASICA, "P-ACT", "started", 90000.0)]}
+    with (
+        patch.object(modulo, "fetch_display_promotions_for_mlas", return_value=promos),
+        patch.object(modulo, "resolver_contextos_promos", side_effect=RuntimeError("store down")),
+    ):
+        assert promos_clasica_activas_por_item(MagicMock(), pubs) == {}
 
 
 def test_only_the_active_one_programmed_and_candidates_never():
@@ -124,4 +168,4 @@ def test_the_active_clasica_publication_wins_then_the_lowest_id():
 def test_the_mirror_down_shows_nothing_and_never_fails_the_listing():
     pubs = {1: [_pub(MLA_CLASICA, 1, 4, 1)]}
     with patch.object(modulo, "fetch_display_promotions_for_mlas", side_effect=RuntimeError("no mlwebhook")):
-        assert promos_clasica_activas_por_item(object(), pubs) == {}
+        assert promos_clasica_activas_por_item(MagicMock(), pubs) == {}

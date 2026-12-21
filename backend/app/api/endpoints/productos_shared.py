@@ -166,6 +166,28 @@ class RebateUpdate(BaseModel):
     porcentaje_rebate: float = Field(ge=0, le=100)
 
 
+class PromoClasicaActiva(BaseModel):
+    """A promotion active on the Clásica publication, as the Publicaciones ML panel's "Activa ahora" row reads it
+    (the panel's `ItemPromotion` fields the row shows): prices and markups are numbers, like the panel's."""
+
+    mla: str
+    promotion_id: str
+    promotion_type: Optional[str] = None
+    status: Optional[str] = None
+    application_status: Optional[str] = None
+    name: Optional[str] = None
+    original_price: Optional[float] = None
+    price: Optional[float] = None
+    min_discounted_price: Optional[float] = None
+    max_discounted_price: Optional[float] = None
+    suggested_discounted_price: Optional[float] = None
+    start_date: Optional[str] = None
+    finish_date: Optional[str] = None
+    payload: Dict[str, Any] = {}
+    nuestro_markup: Optional[float] = None
+    markup_sell_in_out: Optional[float] = None
+
+
 class ProductoTiendaResponse(BaseModel):
     item_id: int
     codigo: str
@@ -213,7 +235,7 @@ class ProductoTiendaResponse(BaseModel):
     mejor_oferta_fecha_hasta: Optional[date] = None
     # The promotions active on the Clásica publication, as the Publicaciones ML panel's "Activa ahora" rows
     # (`tienda_promo_clasica`); empty without one. Precio Clásica shows these, never the best offer above.
-    promos_clasica_activas: List[Dict[str, Any]] = []
+    promos_clasica_activas: List[PromoClasicaActiva] = []
     out_of_cards: Optional[bool] = False
     color_marcado: Optional[str] = None
     color_marcado_tienda: Optional[str] = None

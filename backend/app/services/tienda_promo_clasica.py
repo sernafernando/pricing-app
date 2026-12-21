@@ -14,10 +14,17 @@ from typing import Any, Dict, Iterable, List, Mapping, Optional
 from sqlalchemy.orm import Session
 
 from app.core.logging import get_logger
-from app.services.ml_promotions_pricing import enriquecer_markup_por_promo, resolver_sell_in_out_para_mlas
+from app.services.ml_promotions_pricing import (
+    enriquecer_markup_por_promo,
+    resolver_contextos_promos,
+    resolver_sell_in_out_para_mlas,
+)
 from app.services.ml_promotions_service import derivar_application_status, fetch_display_promotions_for_mlas
 
 logger = get_logger(__name__)
+
+# The payload keys the cell shows (the co-funded cost split); the rest of ML's object stays out of the listing.
+_PAYLOAD_SHOWN = ("seller_percentage", "meli_percentage")
 
 # The Clásica price list (`publicaciones_ml.pricelist_id`), the list Tienda's `precio_lista_ml` prices.
 PRICELIST_CLASICA = 4
@@ -36,8 +43,9 @@ def promos_clasica_activas_por_item(
 ) -> Dict[int, List[Dict[str, Any]]]:
     """Per product, the promotions active now on its Clásica publication, as the panel shows them.
 
-    A product without a Clásica publication or without an active promotion on it is absent. Fail-open: when the
-    promotions mirror cannot be read the listing shows no promotion rather than failing.
+    A product without a Clásica publication or without an active promotion on it is absent. The header units are
+    resolved in one store read for the page (`resolver_contextos_promos`), never publication by publication. Fail-open:
+    when the mirror or the markups cannot be read the listing shows no promotion rather than failing.
     """
     mla_by_item = {item_id: mla for item_id, pubs in pubs_by_item.items() if (mla := mla_clasica(pubs))}
     if not mla_by_item:
@@ -56,7 +64,17 @@ def promos_clasica_activas_por_item(
     if not activas_by_mla:
         return {}
 
-    batch = resolver_sell_in_out_para_mlas(db, activas_by_mla.keys())
-    for mla, promos in activas_by_mla.items():
-        enriquecer_markup_por_promo(db, mla, promos, sell_in_out=True, batch=batch)
+    try:
+        with db.begin_nested():  # a failed markup read leaves the listing's session usable
+            contextos = resolver_contextos_promos(db, activas_by_mla.keys())
+            batch = resolver_sell_in_out_para_mlas(db, activas_by_mla.keys())
+            for mla, promos in activas_by_mla.items():
+                enriquecer_markup_por_promo(db, mla, promos, sell_in_out=True, batch=batch, context=contextos.get(mla))
+    except Exception:
+        logger.warning("Tienda: the Clásica promotions' markups could not be read", exc_info=True)
+        return {}
+    for promos in activas_by_mla.values():
+        for promo in promos:
+            payload = promo.get("payload") or {}
+            promo["payload"] = {key: payload[key] for key in _PAYLOAD_SHOWN if key in payload}
     return {item_id: activas_by_mla[mla] for item_id, mla in mla_by_item.items() if mla in activas_by_mla}

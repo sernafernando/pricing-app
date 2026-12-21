@@ -350,3 +350,41 @@ class TestPricingContextOncePerRun:
             _rank(world, ["MLA3"])
 
         assert counts["comisiones_versiones"] == 2
+
+
+class TestContextsForManyMlas:
+    """Tienda's Precio Clásica prices the active promotions of a whole page of Clásica publications: their header
+    units are resolved in ONE store read (`resolver_contextos_promos`), with the same markups as one by one."""
+
+    def test_same_markups_as_resolving_each_mla(self, world) -> None:
+        mlas = ["MLA1", "MLA2", "MLA3"]
+        db = world
+        db.info.pop(_PRICING_CONTEXT_KEY, None)
+        contextos = pricing.resolver_contextos_promos(db, mlas)
+
+        assert sorted(contextos) == mlas
+        for mla in mlas:
+            uno = [dict(p) for p in PROMOS]
+            pricing.enriquecer_markup_por_promo(db, mla, uno, context=contextos[mla])
+            assert [p["nuestro_markup"] for p in uno] == PINNED_MARKUPS
+
+    def test_the_store_is_read_once_for_many_mlas(self, world, monkeypatch) -> None:
+        reads = []
+        real = markup_service.fetch_inputs
+
+        def _counted(db, item_ids=None, f=None):
+            reads.append(list(item_ids))
+            return real(db, item_ids=item_ids, f=f)
+
+        monkeypatch.setattr(markup_service, "fetch_inputs", _counted)
+        pricing.resolver_contextos_promos(world, [f"MLA{i}" for i in range(1, 11)])
+
+        assert len(reads) == 1
+        assert sorted(reads[0]) == sorted(f"MLA{i}" for i in range(1, 11))
+
+    def test_a_failed_read_gives_no_context_and_never_raises(self, world, monkeypatch) -> None:
+        def _boom(db, item_ids=None, f=None):
+            raise RuntimeError("store down")
+
+        monkeypatch.setattr(markup_service, "fetch_inputs", _boom)
+        assert pricing.resolver_contextos_promos(world, ["MLA1"]) == {"MLA1": None}

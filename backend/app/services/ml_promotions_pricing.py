@@ -34,7 +34,7 @@ from app.core.logging import get_logger
 from app.services.ml_publications.view.markup import UnitInputs, UnitMarkup, costo_en_pesos, unit_markup
 from app.services.ml_publications.view.markup_inputs import fetch_inputs
 from app.services.ml_publications.view import markup_service
-from app.services.ml_publications.view.markup_service import detail_unit
+from app.services.ml_publications.view.markup_service import detail_unit, detail_units
 from app.services.pricing_context import PricingContext
 from app.services.productos_sell_in_out import SellInOutBatch, resolver_sell_in_out_batch
 
@@ -267,6 +267,30 @@ def resolver_contexto_promos(db: Session, mla: str) -> Optional[_PricingContext]
     """`mla`'s header unit, for a caller that prices it several times (hay_mejores: the status quo and every
     candidate) and passes it as `context=` to `markups_baseline_vigente` / `enriquecer_markup_por_promo`."""
     return _resolve_pricing_context(db, mla)
+
+
+def resolver_contextos_promos(db: Session, mlas: Iterable[str]) -> Dict[str, Optional[_PricingContext]]:
+    """`resolver_contexto_promos` for many MLAs in ONE store read (`detail_units`), for a caller pricing the promos of
+    a page of publications (Tienda's Precio Clásica). Each MLA maps to its header unit, None when it has none or when
+    the read fails (never raises), like `_resolve_pricing_context`."""
+    unicos = sorted({m for m in mlas if m})
+    if not unicos:
+        return {}
+    try:
+        with db.begin_nested():  # a failed read leaves the request session usable
+            found = detail_units(db, db, unicos, ctx=pricing_context_de_sesion(db))
+    except Exception as e:
+        logger.warning("Error resolving pricing contexts for %d mlas: %s", len(unicos), e)
+        return {mla: None for mla in unicos}
+    contextos: Dict[str, Optional[_PricingContext]] = {}
+    for mla in unicos:
+        unit = found.get(mla)
+        contextos[mla] = (
+            None
+            if unit is None or unit.unit is None
+            else _PricingContext(unit.ctx, unit.unit, unit.envio, unit.envio_propio)
+        )
+    return contextos
 
 
 def _contexto(db: Session, mla: str, context: Any) -> Optional[_PricingContext]:
