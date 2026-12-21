@@ -353,3 +353,31 @@ class TestTheTpCostIsShownAsCosto:
             _get(client, admin_auth_headers, group_by="group", dimension="tienda", costos_tp="true"),
         ):
             assert "costo_tp" not in _all_keys(body)
+
+
+class TestTheCsvCarriesTheCostoToo:
+    # Owner 21/12 (via orchestrator): the export carries "Costo" for tplink.solo exactly like the screen.
+    @pytest.mark.parametrize("params", [{}, {"group_by": "group", "dimension": "tienda"}, {"group_by": "publication"}])
+    def test_the_tp_only_csv_has_costo_before_total(self, client, admin_auth_headers, tp_solo, params) -> None:
+        header = _csv(client, admin_auth_headers, **params)[0]
+
+        assert header.index("Costo") == header.index("Total") - 1
+        assert not [name for name in header if "TP" in name]
+
+    def test_its_values_are_the_tp_cost_and_empty_when_unknown(self, client, admin_auth_headers, tp_solo) -> None:
+        lines = _csv(client, admin_auth_headers)
+        header = lines[0]
+        by_name = {line[0]: line for line in lines[1:]}
+
+        assert by_name["Router AX55"][header.index("Costo")] == "50,00"
+        # No TP cost: an empty cell, never 0.
+        assert by_name["Switch"][header.index("Costo")] == ""
+
+    def test_no_other_users_csv_gains_a_column(self, client, admin_auth_headers, db, rol_admin, tienda) -> None:
+        _grant(db, rol_admin, "ml_metricas.ver", "ml_metricas.ver_ganancia")
+        db.commit()
+
+        header = _csv(client, admin_auth_headers, costos_tp="true")[0]
+
+        assert "Costo" not in header and "Costo TP" not in header
+        assert header[header.index("Total TP") - 1] == "Total Gauss"

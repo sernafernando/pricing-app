@@ -143,7 +143,7 @@ SELL_CSV_HEADER = (
 COUPON_CSV_HEADER = ("Ganancia con cupones", "Markup con cupones %")
 TP_SOLO_DENY_KEYS = frozenset({"total_gauss", "sell_in_out", "cupones", "costo_si"})
 # The TP-Link user never reads "TP": the TP columns of its file carry neutral names.
-TP_SOLO_CSV_RENAMES = {"Total TP": "Total", "TP incompletas": "Incompletas"}
+TP_SOLO_CSV_RENAMES = {"Costo TP": "Costo", "Total TP": "Total", "TP incompletas": "Incompletas"}
 TP_SOLO_DENY_CSV = frozenset({"Total Gauss", *SELL_CSV_HEADER, *COUPON_CSV_HEADER})
 
 logger = logging.getLogger(__name__)
@@ -1988,6 +1988,7 @@ def _csv_line(
     tp: bool = False,
     sell: bool = False,
     gross_of: Callable[[board.Row], object] = lambda row: row.gross,
+    costo_tp: bool = False,
 ) -> list:
     """One CSV line: the layout's own columns, then the ones every layout
     shares, in the same order (units and windows, money, margin when allowed,
@@ -1996,7 +1997,8 @@ def _csv_line(
     already has it subtracted -- the board's column order and figures. `tp`
     ("Costos TP"): Total TP and the incomplete count after them (Total TP is
     net of the same ads). `sell`: the sell out figures after the
-    markups (`SELL_CSV_HEADER`). `gross_of`: which Facturado the file writes (`_csv_facturado`)."""
+    markups (`SELL_CSV_HEADER`). `gross_of`: which Facturado the file writes (`_csv_facturado`). `costo_tp`
+    (`tplink.solo`): the row's TP cost before Total TP, as on screen (`_costo_tp`, empty when unknown)."""
     line = layout.head_of(row) + [
         row.units,
         row.units_24h,
@@ -2010,6 +2012,7 @@ def _csv_line(
         line += [
             _csv_money(round_money(row.tg)),
             *([_csv_money(round_money(row.ads_cost))] if with_ads else []),
+            *([_csv_money(_costo_tp(row))] if tp and costo_tp else []),
             *([_csv_money(round_money(row.total_tp)), row.tp_incompletos] if tp else []),
             _csv_money(round_pp(row.markup)),
             _csv_money(round_pp(row.markup_prev)),
@@ -2150,7 +2153,14 @@ def export_board(
         writer = csv.writer(buffer, delimiter=";")
         for row in rows:
             line = _csv_line(
-                row, can_see_margin, layout, with_ads, tp=f.costos_tp, sell=f.sell_in_out, gross_of=gross_of
+                row,
+                can_see_margin,
+                layout,
+                with_ads,
+                tp=f.costos_tp,
+                sell=f.sell_in_out,
+                gross_of=gross_of,
+                costo_tp=tp_solo,
             )
             writer.writerow([line[i] for i in kept])
         return buffer.getvalue()
@@ -2165,6 +2175,8 @@ def export_board(
         header += [
             "Total Gauss",
             *([ADS_CSV_HEADER] if with_ads else []),
+            # `tplink.solo`: its TP cost, named "Costo" in its file (TP_SOLO_CSV_RENAMES), like the screen's column.
+            *(["Costo TP"] if f.costos_tp and tp_solo else []),
             *(["Total TP", "TP incompletas"] if f.costos_tp else []),
             "Markup %",
             "Markup anterior %",
