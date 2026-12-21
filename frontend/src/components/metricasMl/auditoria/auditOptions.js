@@ -55,8 +55,9 @@ export const auditColumnOptions = ({ canSeeSales, canSeeMargin, periodLabel = nu
   AUDIT_COLUMN_OPTIONS.flatMap((option) => {
     if ((option.sales && !canSeeSales) || (option.margin && !canSeeMargin)) return [];
     const named = periodLabel && PERIOD_FIGURES.has(option.id) ? { ...option, label: option.label.replace('30D', periodLabel) } : option;
-    // The period's units lead the Ventas group, as the Board's units column does.
-    return periodLabel && option.id === 'unidades_7d'
+    // The period's units lead the Ventas group, as the Board's units column does; the 30D period's units are
+    // "Ventas 30D" itself, so no second column repeats them.
+    return periodLabel && periodLabel !== '30D' && option.id === 'unidades_7d'
       ? [{ id: 'unidades_periodo', label: periodUnitsLabel(periodLabel), group: VENTAS, sales: true }, named]
       : [named];
   });

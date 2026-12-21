@@ -10,7 +10,6 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import MetricasML from './MetricasML';
-import appSource from '../App.jsx?raw';
 import api from '../services/api';
 import { stockAuditResponse } from '../test/visual/stockAuditFixtures';
 import { BOARD_RESPONSE } from '../test/visual/metricasMlFixtures';

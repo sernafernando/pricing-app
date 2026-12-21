@@ -337,7 +337,8 @@ def stock_audit_lines(
 
     With `periodo` (the request's date_from / date_to, when it is not the last 30 days): the figures over the period
     (Facturado, Total Gauss, Markup real) say the period in their header instead of 30D, and a "Ventas <period>" column
-    with its units follows "Ventas 30D"; the 7D / 30D windows end on its last day. Without it, the sheet is unchanged."""
+    with its units follows "Ventas 30D"; the 7D / 30D windows end on its last day. Without it, the sheet is
+    unchanged."""
     costos = costo_si or {}
     label = None if periodo is None else f"{periodo[0].isoformat()} a {periodo[1].isoformat()}"
     in_period = "30D" if label is None else label

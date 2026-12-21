@@ -854,8 +854,9 @@ class StockAuditSalesOut(BaseModel):
     """A row's sales over the request's period (`date_from`..`date_to`, default the last 30 business days), its
     publications' Board rows summed (a variant's units in base units on its base row). The `_30d` names are kept:
     `facturado_30d`, Total Gauss and the markups are over the period; `unidades_7d` / `unidades_30d` are the windows
-    ending on `date_to`; `unidades_periodo` the units over the period. Rotación figures always stand at today. Total Gauss and the markups (the Board's ratio of the sums; the `_sell_` ones with sell
-    in / sell out applied, null where neither applies) are present only with `ml_metricas.ver_ganancia`."""
+    ending on `date_to`; `unidades_periodo` the units over the period. Rotación figures always stand at today. Total
+    Gauss and the markups (the Board's ratio of the sums; the `_sell_` ones with sell in / sell out applied, null
+    where neither applies) are present only with `ml_metricas.ver_ganancia`."""
 
     unidades_7d: int
     unidades_30d: int
@@ -1643,8 +1644,10 @@ def items_ask(
 
 @dataclass(frozen=True)
 class SalesPeriod:
-    """The sales period of a stock audit or publications request: `applied` is always the one the Board reads (the request's, else the last
-    30 days up to today); `asked` is None when it is that default, so the service reads exactly what it always did."""
+    """The sales period of a stock audit or publications request.
+
+    `applied` is always the one the Board reads (the request's, else the last 30 days up to today); `asked` is None
+    when it is that default, so the service reads exactly what it always did."""
 
     applied: tuple[date, date]
     asked: Optional[tuple[date, date]]
