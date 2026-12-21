@@ -29,6 +29,7 @@ from typing import Iterable, Optional, Sequence
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.services.ml_daily_metrics.board import BUSINESS_TZ
 from app.models.clasica_auto_delete import (
     ACTION_AVERAGE_MARKUP,
     ACTION_DELETE,
@@ -513,24 +514,24 @@ def blocker_for(
 def restore_triggers(db: Session, item_ids: Sequence[int], now: datetime) -> dict[int, str]:
     """Restaurar only makes sense once the product is OK again (owner, 21/12): it has stock now AND its publications
     are not all paused for N1 days. For each product that still meets a condition, the reason Restaurar is disabled.
-    Stock now = ERP stock + today's ML Full photo."""
+    Stock now = ERP stock or ML Full stock in today's photo (business day of `now`)."""
     ids = sorted(set(item_ids))
     if not ids:
         return {}
     rules = effective_rules(db, ids)
-    today_photo = db.query(func.max(StockDiario.fecha)).scalar()
+    # Only today's Full photo counts: an older one (a failed snapshot) is not "stock now".
+    today_photo = now.astimezone(BUSINESS_TZ).date()
     with_stock: set[int] = set()
     for chunk in _chunks(ids):
         with_stock.update(
             r[0] for r in db.query(ProductoERP.item_id).filter(ProductoERP.item_id.in_(chunk), ProductoERP.stock > 0)
         )
-        if today_photo is not None:
-            with_stock.update(
-                r[0]
-                for r in db.query(StockDiario.item_id).filter(
-                    StockDiario.item_id.in_(chunk), StockDiario.fecha == today_photo, StockDiario.stock_full > 0
-                )
+        with_stock.update(
+            r[0]
+            for r in db.query(StockDiario.item_id).filter(
+                StockDiario.item_id.in_(chunk), StockDiario.fecha == today_photo, StockDiario.stock_full > 0
             )
+        )
     paused = items_all_paused(db, rules, now)
     reasons: dict[int, str] = {}
     for item_id in ids:

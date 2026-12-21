@@ -633,6 +633,16 @@ class TestOwnerRestoreRule:
         db.refresh(pricing)
         assert pricing.precio_lista_ml == 1500.0
 
+    def test_an_old_full_photo_is_not_stock_now(self, db, rule, admin_user):
+        _product(db, 1)
+        _product(db, OTHER)
+        _photos(db, 5, with_stock={1: [4]})  # Full stock 4 days ago only; today's photo has none
+        service.run_auto_delete(db, TODAY, NOW)
+        [deletion] = _deletions(db, 1)
+
+        with pytest.raises(service.RestoreConflict, match="Sin stock"):
+            service.restore_deletion(db, deletion, admin_user.id, NOW)
+
     def test_all_publications_paused_n1_days_disables_restore_even_with_stock(self, db, rule, admin_user):
         _product(db, 1)
         _product(db, OTHER)
