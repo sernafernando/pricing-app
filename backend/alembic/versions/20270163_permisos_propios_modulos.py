@@ -43,7 +43,7 @@ PERMISOS = [
         "rrhh",
         1,
     ),
-    (ML_ADS, "Ver ML Ads", "Abrir ML Ads (además pide Ver ganancia de Métricas ML)", "ventas_ml", 66),
+    ("ml_ads.ver", "Ver ML Ads", "Abrir ML Ads (además pide Ver ganancia de Métricas ML)", "ventas_ml", 66),
     ("novedades.ver", "Ver novedades", "Abrir Novedades", "configuracion", 90),
     ("ayuda.ver", "Ver la ayuda", "Abrir la Ayuda", "configuracion", 91),
     (
