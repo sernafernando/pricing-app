@@ -32,7 +32,9 @@ down_revision: Union[str, None] = "20270162_clasica_auto_delete"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
-# The role the owner wants these modules hidden from (roles.codigo).
+# The role the owner wants these modules hidden from (roles.codigo). Its real code is not in the repo (the role was
+# made by hand), so the exception also goes by user: every user with `tplink.solo` (the TP-only lock, granted per
+# user or by role) gets a per-user denial of the seven modules, whatever role they sit in (`_DENEGAR_USUARIOS_TP`).
 TPLINK_ROLES = ("TPLINK",)
 ML_ADS = "ml_ads.ver"
 GANANCIA = "ml_metricas.ver_ganancia"
@@ -109,6 +111,31 @@ _QUITAR_DASHBOARD_ML_TPLINK = sa.text("""
       AND rol_id IN (SELECT id FROM roles WHERE codigo IN :tplink)
 """).bindparams(sa.bindparam("tplink", expanding=True))
 
+_DENEGAR_USUARIOS_TP = sa.text("""
+    INSERT INTO usuarios_permisos_override (usuario_id, permiso_id, concedido, motivo, created_at)
+    SELECT u.id, nuevo.id, false, 'Acceso solo TP-Link: sin este módulo (pedido del dueño, 21/12)', NOW()
+    FROM usuarios u
+    CROSS JOIN permisos nuevo
+    WHERE nuevo.codigo IN :modulos
+      AND (
+        EXISTS (
+            SELECT 1 FROM usuarios_permisos_override o JOIN permisos s ON s.id = o.permiso_id
+            WHERE o.usuario_id = u.id AND s.codigo = 'tplink.solo' AND o.concedido
+        )
+        OR (
+            EXISTS (
+                SELECT 1 FROM roles_permisos_base rp JOIN permisos s ON s.id = rp.permiso_id
+                WHERE rp.rol_id = u.rol_id AND s.codigo = 'tplink.solo'
+            )
+            AND NOT EXISTS (
+                SELECT 1 FROM usuarios_permisos_override o JOIN permisos s ON s.id = o.permiso_id
+                WHERE o.usuario_id = u.id AND s.codigo = 'tplink.solo' AND NOT o.concedido
+            )
+        )
+      )
+    ON CONFLICT (usuario_id, permiso_id) DO UPDATE SET concedido = false, motivo = EXCLUDED.motivo
+""").bindparams(sa.bindparam("modulos", expanding=True))
+
 _DELETES = [
     "DELETE FROM roles_permisos_base WHERE permiso_id IN (SELECT id FROM permisos WHERE codigo = :codigo)",
     "DELETE FROM usuarios_permisos_override WHERE permiso_id IN (SELECT id FROM permisos WHERE codigo = :codigo)",
@@ -129,6 +156,7 @@ def upgrade() -> None:
     conn.execute(_GRANT_ROL_TPLINK, {"tplink": list(TPLINK_ROLES)})
     conn.execute(_QUITAR_DASHBOARD_ML_TPLINK, {"tplink": list(TPLINK_ROLES)})
     conn.execute(_GRANT_USUARIOS_CON_GANANCIA, {"codigo": ML_ADS, "ganancia": GANANCIA, "tplink": list(TPLINK_ROLES)})
+    conn.execute(_DENEGAR_USUARIOS_TP, {"modulos": [codigo for codigo, *_ in PERMISOS]})
 
 
 def downgrade() -> None:
