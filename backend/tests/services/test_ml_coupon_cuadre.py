@@ -142,6 +142,12 @@ def test_each_stores_campaign_rows_plus_explicit_rows_add_up_to_its_row_of_the_t
         assert summed == (section.total.amount, section.total.orders, section.total.units)
         assert tab[section.tienda] == summed
     assert set(tab) == {s.tienda for s in got.sections}
+    whole = cupones.cupones_report(db, DESDE, HASTA, "tienda")
+    assert (whole.amount_seller, whole.ventas, whole.unidades) == (
+        sum((s.total.amount for s in got.sections), Decimal("0")),
+        sum(s.total.orders for s in got.sections),
+        sum(s.total.units for s in got.sections),
+    )
 
 
 def test_the_tp_link_section_lists_each_bucket_apart(db) -> None:

@@ -17,9 +17,9 @@ writes are the brand contributions the team loads and the manual pick of a coupo
   and `net` (`cost - contribution`).
 - `GET /ml-ads/cupones`: the Cupones tab — coupon discount lines (`type=coupon`) whose Buenos Aires
   accreditation day falls in `[desde, hasta]`, grouped by `agrupar` (`cupon` = `meli_campaign`|
-  `tienda` = current official store of the MLA|`mla`|`campania`), summing `amount_seller`,
-  `amount_total`, distinct sales and units once per `(order_id, item_index)`. Report only; does not change
-  Métricas.
+  `tienda` = the store of the sale's campaign, else of its order|`mla`|`campania`), summing the seller-funded part
+  (the payment's `coupon_fee`, as the campaigns table counts it), `amount_total`, distinct sales and units once per
+  `(order_id, item_index)` (by store: the order's units). Report only; does not change Métricas.
 - `GET /ml-ads/cupones/campanias`: each stored seller coupon campaign live in `[desde, hasta]` (ml-coupon-campaigns
   S1): ML's used coupons and consumed budget next to the seller-funded lines attributed to it, the difference, and the
   range's lines waiting for a manual pick or with no campaign. Sales count as in `GET /ml-ads/cupones` (relevant

@@ -466,6 +466,7 @@ class CouponSale:
     amount: Decimal
     units: int
     gross: Decimal
+    order_tienda: Optional[str] = None  # the order's own store: what a single store's view (TP-Link role) filters on
 
 
 @dataclass(frozen=True)
@@ -544,11 +545,20 @@ def range_sales(db: Session, desde: date, hasta: date) -> RangeSales:
         tienda = (stores_of.get(campaign_id) if campaign_id is not None else None) or order_lines[0].tienda
         order = figures.get(order_id, Order(gross=Decimal("0"), units=0))
         gross = order.gross if sale.refunded else (order.gross * sale.net_share).quantize(CENT)
-        out.append(CouponSale(order_id, tienda, kind, campaign_id, amount, order.units, gross))
+        out.append(CouponSale(order_id, tienda, kind, campaign_id, amount, order.units, gross, order_lines[0].tienda))
     for order_id in ml_funded:
         order = figures.get(order_id, Order(gross=Decimal("0"), units=0))
         out.append(
-            CouponSale(order_id, ml_stores.get(order_id), PAGADO_ML, None, Decimal("0"), order.units, order.gross)
+            CouponSale(
+                order_id,
+                ml_stores.get(order_id),
+                PAGADO_ML,
+                None,
+                Decimal("0"),
+                order.units,
+                order.gross,
+                ml_stores.get(order_id),
+            )
         )
     out.sort(key=lambda s: s.order_id)
     return RangeSales(sales=out, lines=lines, attributed=attributed, line_amounts=line_amounts, ml_funded=ml_funded)
@@ -612,7 +622,8 @@ def campaigns_report(db: Session, desde: date, hasta: date, tienda: Optional[str
     got = CampaignsReport(desde=desde, hasta=hasta, synced_at=max(synced) if synced else None)
 
     ranged = range_sales(db, desde, hasta)
-    own = [s for s in ranged.sales if tienda is None or s.tienda == tienda]
+    # A single store's view keeps filtering on the order's own store, as it always did (never one of unknown store).
+    own = [s for s in ranged.sales if tienda is None or s.order_tienda == tienda]
     waiting = {s.order_id for s in own if s.kind in (POR_ELEGIR, SIN_ASIGNAR)}
     by_key = {line.key: line for line in ranged.lines}
     for key, a in ranged.attributed.items():

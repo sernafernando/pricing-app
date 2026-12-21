@@ -184,7 +184,7 @@ export default function CuponesCampanias({ desde, hasta }) {
                 </td>
               </tr>
             )}
-            {!loading && report && campaigns.length === 0 && (
+            {!loading && report && campaigns.length === 0 && sections.length === 0 && (
               <tr>
                 <td colSpan={COLUMNS} className={shell.muted}>
                   No hay campañas de cupón en el rango.
@@ -195,7 +195,6 @@ export default function CuponesCampanias({ desde, hasta }) {
           </tbody>
         </table>
       </div>
-
     </section>
   );
 }

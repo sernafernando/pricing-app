@@ -161,6 +161,8 @@ def cupones_report(
     report_items: dict[tuple[int, int], int] = {}
     for row in rows:
         report_items.setdefault((row.order_id, row.item_index), row.quantity)
+    # By store every sale counts its order's units, so the card is the sum of the rows (and of the campaigns table).
+    unidades = sum(g.unidades for g in grupos) if agrupar == "tienda" else sum(report_items.values())
     return CuponesReport(
         desde=desde,
         hasta=hasta,
@@ -168,7 +170,7 @@ def cupones_report(
         amount_seller=sum((row.amount_seller for row in rows), Decimal("0")),
         amount_total=sum((row.amount_total for row in rows), Decimal("0")),
         ventas=len({row.order_id for row in rows}),
-        unidades=sum(report_items.values()),
+        unidades=unidades,
         grupos=grupos,
     )
 
