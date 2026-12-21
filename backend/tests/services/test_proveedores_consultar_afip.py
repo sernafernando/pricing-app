@@ -15,8 +15,8 @@ from app.services.proveedores_service import ProveedoresService
 
 CUIT = "30712345671"
 
-# Constancia (A5) mapped personas. "Only datosGenerales" (no regimes, no
-# errors) is NOT Consumidor Final: a verified monotributista came back like that.
+# Constancia (A5) mapped personas. "Only datosGenerales" (active clave, no
+# regimes, no errors) is Consumidor Final by owner decision (21/12).
 _PERSONA_SOLO_GENERALES: dict[str, Any] = {
     "estadoClave": "ACTIVO",
     "razonSocial": "ACME SOCIEDAD ANONIMA",
@@ -75,15 +75,23 @@ def test_empty_condition_is_filled_from_arca(db) -> None:
     assert datos.condicion_iva == "Responsable Inscripto"
 
 
-def test_empty_condition_is_not_filled_from_datos_generales_only(db) -> None:
+def test_empty_condition_is_filled_with_consumidor_final(db) -> None:
     prov = _proveedor(db, None)
 
     datos = _consultar(db, prov.id, _PERSONA_SOLO_GENERALES)
 
-    assert datos.condicion_iva is None
-    assert AfipService.comparar_condicion_iva(datos.condicion_iva, datos.padron_a4_raw)["condicion_iva_motivo"] == (
-        "ARCA no informa IVA ni monotributo"
-    )
+    assert datos.condicion_iva == "Consumidor Final (ARCA: sin impuestos activos)"
+
+
+def test_stored_monotributo_is_not_overwritten_by_consumidor_final(db) -> None:
+    prov = _proveedor(db, "Responsable Monotributo")
+
+    datos = _consultar(db, prov.id, _PERSONA_SOLO_GENERALES)
+
+    assert datos.condicion_iva == "Responsable Monotributo"
+    comparacion = AfipService.comparar_condicion_iva(datos.condicion_iva, datos.padron_a4_raw)
+    assert comparacion["condicion_iva_arca"] == "Consumidor Final (ARCA: sin impuestos activos)"
+    assert comparacion["condicion_iva_mismatch"] is True
 
 
 def test_consultar_afip_endpoint_returns_both_conditions_and_mismatch(client, auth_headers, db) -> None:

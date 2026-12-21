@@ -359,7 +359,7 @@ class TestGetPersonaFlow:
         assert wsid == A13
         assert AfipService.extraer_condicion_iva(persona) is None
 
-    def test_datos_generales_only_end_to_end_is_unknown(self, wired_service) -> None:
+    def test_datos_generales_only_end_to_end_is_consumidor_final(self, wired_service) -> None:
         calls: list[httpx.Request] = []
         service = wired_service(
             _handler(calls, httpx.Response(200, text=_A13_BODY), httpx.Response(200, text=_a5_body()))
@@ -369,7 +369,7 @@ class TestGetPersonaFlow:
 
         assert wsid == CONSTANCIA
         datos = AfipService.build_datos_fiscales_from_persona(persona, CUIT, wsid)
-        assert datos["condicion_iva"] is None
+        assert datos["condicion_iva"] == "Consumidor Final (ARCA: sin impuestos activos)"
         assert datos["wsid_consultado"] == CONSTANCIA
 
     def test_a13_failure_uses_constancia_alone(self, wired_service) -> None:
@@ -464,24 +464,50 @@ class TestReviewFixes:
         assert result["condicion_iva_mismatch"] is True
 
 
-class TestDatosGeneralesOnlyIsUnknown:
-    """HOLD on #2793: the owner verified on ARCA that cust 429544 IS
-    monotributista, yet getPersona_v2 returned only datosGenerales, the same
-    shape as a real Consumidor Final. That shape can never yield
-    Consumidor Final."""
+class TestConsumidorFinalSinImpuestos:
+    """Owner decision (21/12, 5 cases checked against official ARCA
+    constancias): active clave and NEITHER datosRegimenGeneral NOR
+    datosMonotributo and no error block = "Consumidor Final (ARCA: sin impuestos activos)".
+    Errors, faults, no answer and an inactive clave stay unknown."""
 
-    def test_shape_is_unknown_with_reason(self) -> None:
+    def test_shape_is_consumidor_final(self) -> None:
         persona = _persona_from_a5(_a5_body())
 
-        assert AfipService.derivar_condicion_iva(persona) == (None, "ARCA no informa IVA ni monotributo")
+        assert AfipService.derivar_condicion_iva(persona) == ("Consumidor Final (ARCA: sin impuestos activos)", None)
 
-    def test_stored_monotributo_is_kept_and_reason_reported(self) -> None:
+    @pytest.mark.parametrize("estado_clave", ["INACTIVO", "LIMITADO"])
+    def test_inactive_clave_stays_unknown(self, estado_clave: str) -> None:
+        persona = _persona_from_a5(_a5_body(estado_clave=estado_clave))
+
+        condicion, motivo = AfipService.derivar_condicion_iva(persona)
+
+        assert condicion is None
+        assert estado_clave in (motivo or "")
+
+    def test_missing_estado_clave_stays_unknown(self) -> None:
+        persona = _persona_from_a5(_a5_body())
+        persona.pop("estadoClave")
+
+        assert AfipService.derivar_condicion_iva(persona)[0] is None
+
+    @pytest.mark.parametrize("error_block", [_ERROR_CONSTANCIA, _ERROR_REGIMEN_GENERAL, _ERROR_MONOTRIBUTO])
+    def test_error_block_without_regimes_stays_unknown(self, error_block: str) -> None:
+        persona = _persona_from_a5(_a5_body(error_block))
+
+        assert AfipService.derivar_condicion_iva(persona)[0] is None
+
+    def test_stored_monotributo_is_kept_and_flagged(self) -> None:
         # 429544 shape: stored Monotributo, A5 answers datosGenerales only.
         result = AfipService.comparar_condicion_iva("Responsable Monotributo", _persona_from_a5(_a5_body()))
 
         assert result == {
             "condicion_iva": "Responsable Monotributo",
-            "condicion_iva_arca": None,
-            "condicion_iva_motivo": "ARCA no informa IVA ni monotributo",
-            "condicion_iva_mismatch": False,
+            "condicion_iva_arca": "Consumidor Final (ARCA: sin impuestos activos)",
+            "condicion_iva_motivo": None,
+            "condicion_iva_mismatch": True,
         }
+
+    def test_stored_consumidor_final_matches(self) -> None:
+        result = AfipService.comparar_condicion_iva("Consumidor Final", _persona_from_a5(_a5_body()))
+
+        assert result["condicion_iva_mismatch"] is False

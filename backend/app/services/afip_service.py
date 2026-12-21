@@ -59,9 +59,10 @@ CONDICION_RESPONSABLE_INSCRIPTO = "Responsable Inscripto"
 CONDICION_EXENTO = "IVA Exento"
 CONDICION_MONOTRIBUTISTA = "Monotributista"
 CONDICION_NO_ALCANZADO = "IVA No Alcanzado"
-# Only used to read stored labels: ARCA's answer never derives it (see
-# `derivar_condicion_iva`).
 CONDICION_CONSUMIDOR_FINAL = "Consumidor Final"
+# What ARCA's answer derives for an active clave with no regimes: the source
+# is spelled out because it is an inference from missing taxes.
+CONDICION_CONSUMIDOR_FINAL_ARCA = "Consumidor Final (ARCA: sin impuestos activos)"
 # Legacy stored value (category abolished): never equal to anything ARCA derives.
 CONDICION_RESPONSABLE_NO_INSCRIPTO = "Responsable No Inscripto"
 
@@ -552,8 +553,8 @@ def _constancia_to_persona(constancia: dict[str, Any]) -> dict[str, Any]:
     (A4 shape: flat identity fields, `impuesto[]` with `estado`, `actividad[]`,
     `regimen[]`, `categoria[]`, `domicilio[]`).
 
-    `constancia` keeps which blocks ARCA sent and its errors, so the
-    "no regimes at all" shape can be reported as unknown with its reason. `impuesto` is
+    `constancia` keeps which blocks ARCA sent and its errors, because the
+    Consumidor Final rule depends on the ABSENCE of both regimes. `impuesto` is
     present only when ARCA reported no error block, or when it still sent
     taxes, so "no impuestos" never stands for "unknown".
     """
@@ -890,10 +891,12 @@ class AfipService:
         - IVA (30) EXENTO/EX, o IVA Exento (32) activo → IVA Exento
         - Monotributo (20) activo o categoría de monotributo → Monotributista
         - IVA No Alcanzado (34) activo → IVA No Alcanzado
-        - Cualquier otro caso → (None, motivo). Nunca se deriva Consumidor
-          Final: una constancia con solo `datosGenerales` (sin régimen general
-          ni monotributo) tiene la misma forma para un consumidor final y para
-          un monotributista verificado (cust 429544), así que es desconocida.
+        - Constancia con clave ACTIVA, sin `datosRegimenGeneral`, sin
+          `datosMonotributo` y sin bloques de error → "Consumidor Final (ARCA:
+          sin impuestos activos)" (decisión del owner, 21/12, verificada contra
+          constancias oficiales de ARCA).
+        - Cualquier otro caso → (None, motivo): errores, fault, sin respuesta
+          o clave no activa nunca dan Consumidor Final.
         """
         if persona.get("constanciaError"):
             return None, f"No se pudo consultar la Constancia de Inscripción ({persona['constanciaError']})"
@@ -934,7 +937,9 @@ class AfipService:
             return CONDICION_NO_ALCANZADO, None
 
         if constancia and not constancia.get("regimenGeneral") and not constancia.get("monotributo"):
-            return None, "ARCA no informa IVA ni monotributo"
+            if estado_clave == "ACTIVO":
+                return CONDICION_CONSUMIDOR_FINAL_ARCA, None
+            return None, "La constancia no informa el estado de la clave fiscal"
 
         return None, "ARCA no informa IVA ni monotributo activos"
 
@@ -955,11 +960,12 @@ class AfipService:
         """
         arca, motivo = AfipService.derivar_condicion_iva(persona) if persona else (None, None)
         stored_canonical = _canonical_condicion_iva(stored)
+        arca_canonical = _canonical_condicion_iva(arca)
         return {
             "condicion_iva": stored,
             "condicion_iva_arca": arca,
             "condicion_iva_motivo": motivo,
-            "condicion_iva_mismatch": bool(stored_canonical and arca and stored_canonical != arca),
+            "condicion_iva_mismatch": bool(stored_canonical and arca_canonical and stored_canonical != arca_canonical),
         }
 
     @staticmethod
