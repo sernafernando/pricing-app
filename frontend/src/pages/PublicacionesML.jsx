@@ -979,8 +979,11 @@ function PublicacionesMLScreen() {
   const [bulkRequest, setBulkRequest] = useState(null);
   const filterCardRef = useRef(null);
   const openFilter = (name) => filterCardRef.current?.querySelector(`[data-filter="${name}"]`)?.click();
+  // buscar-en-tabla is shown (not on a phone nor in Agrupado): Ctrl+F opens it, else it goes to the search.
+  const findOn = !isPhone && !agrupado;
   const { navigating } = usePublicacionesMLKeyboard({
     searchRef,
+    ctrlFOwnedByFind: findOn,
     onBulkAction: (key) => setBulkRequest({ key, at: performance.now() }),
     onOpenFilter: openFilter,
     onPaintRow: paintRow,
@@ -1005,7 +1008,6 @@ function PublicacionesMLScreen() {
 
   // buscar-en-tabla: find a text in the WHOLE list (every page, every part of "Todos"), asked with the list's own
   // filters and sort; the page goes to the match and the table marks its row. Publicación and Producto views only.
-  const findOn = !isPhone && !agrupado;
   const findQuery = useMemo(() => {
     const build = producto ? buildProductsParams : buildItemsParams;
     const { limit, offset: ignored, ...params } = build(rowFilters, pageSize, { canSeeMargin, canSeeSales });
@@ -1016,8 +1018,7 @@ function PublicacionesMLScreen() {
     fetchMatches: (text) =>
       (producto ? publicacionesMlAPI.productsFind : publicacionesMlAPI.itemsFind)({ ...findQuery, find: text }).then(({ data }) => data),
     resetKey: JSON.stringify({ producto, findQuery }),
-    // Ctrl+F already goes to this page's search (its keyboard shortcuts): the find opens from its button only.
-    enabled: false,
+    enabled: findOn,
   });
   const loadedProducts = producto ? productRows.rows.filter((row) => row.type === 'node' && row.depth === 0).length : 0;
   useFindNavigation({
