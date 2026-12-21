@@ -46,6 +46,7 @@ from app.models.ml_order_item_costo import MlOrderItemCosto
 from app.models.ml_orders_ops import MlOrderItemOps, MlOrdersOps
 from app.models.varios_venta_pct import VariosVentaPct
 from app.services.ml_ventas_desglose.breakdown_service import resolve_flex_cost_by_order_ids
+from app.services.ml_ventas_desglose.devoluciones import unidades_conservadas, unidades_devueltas_by_order
 
 _CENT = Decimal("0.01")
 
@@ -75,7 +76,12 @@ class CostoMercaderiaDeduccion:
     """The frozen cost of the goods sold (design D4/D7). Sums
     `costo_unitario_ars * quantity` over every live item of the order;
     `None` if any item lacks a frozen snapshot OR the order has no items at
-    all -- never a partial sum."""
+    all -- never a partial sum.
+
+    gauss-devoluciones: `quantity` is the units the customer KEPT (owner,
+    2026-12-21: "las que se quedó el cliente"), from the same refund reading
+    the IVA split makes (`devoluciones`). `None` when a refund came back but
+    whose units it was cannot be told."""
 
     code = "costo_mercaderia"
     concepto = "Costo de mercadería"
@@ -98,9 +104,14 @@ class CostoMercaderiaDeduccion:
         costo_by_key: Dict[Tuple[int, str, Optional[int]], MlOrderItemCosto] = {
             (c.order_id, c.item_id, c.variation_id): c for c in costos
         }
+        devueltas_by_order = unidades_devueltas_by_order(db, order_ids)
 
         for order_id in order_ids:
             order_items = items_by_order.get(order_id, [])
+            devueltas = devueltas_by_order.get(order_id, {})
+            if devueltas is None:
+                result[order_id] = None
+                continue
             if not order_items:
                 # No items at all -- nothing to cost, and reporting a
                 # known $0 here would be a lie: it reads as "this order
@@ -116,7 +127,8 @@ class CostoMercaderiaDeduccion:
                 if costo is None or item.quantity is None:
                     resolved_all = False
                     break
-                total += (costo.costo_unitario_ars * item.quantity).quantize(_CENT, rounding=ROUND_HALF_UP)
+                conservadas = unidades_conservadas(item.quantity, devueltas, (item.item_id, item.variation_id))
+                total += (costo.costo_unitario_ars * conservadas).quantize(_CENT, rounding=ROUND_HALF_UP)
             result[order_id] = total if resolved_all else None
 
         return result
@@ -152,6 +164,11 @@ class CostoItemDetalle:
     title: Optional[str]
     quantity: Optional[int]
     conocido: bool
+    # gauss-devoluciones: units of this line that came back (the same reading
+    # the cost uses), so the panel shows the units the customer KEPT. 0 when
+    # nothing came back; `None` when a refund came back but whose units it
+    # was cannot be told (the goods cost is unknown then too).
+    devueltas: Optional[int] = 0
     moneda: Optional[str] = None
     costo_origen: Optional[Decimal] = None
     tipo_cambio: Optional[Decimal] = None
@@ -164,7 +181,8 @@ class CostoItemDetalle:
 def resolve_costo_mercaderia_detalle(db: Session, order_ids: Sequence[int]) -> Dict[int, List[CostoItemDetalle]]:
     """Bulk, per-item breakdown of what `CostoMercaderiaDeduccion` sums --
     one query for every member order's items, one for every frozen cost
-    row, TOTAL, never one query per item (same discipline as
+    row, one for the payments (refunded units, `devoluciones`; two more
+    only when some order has a refund), TOTAL, never one query per item (same discipline as
     `CostoMercaderiaDeduccion.resolve_bulk` and `_productos_por_item`
     in `costeo_service.py`).
 
@@ -195,8 +213,15 @@ def resolve_costo_mercaderia_detalle(db: Session, order_ids: Sequence[int]) -> D
     costo_by_key: Dict[Tuple[int, str, Optional[int]], MlOrderItemCosto] = {
         (c.order_id, c.item_id, c.variation_id): c for c in costos
     }
+    devueltas_by_order = unidades_devueltas_by_order(db, order_ids)
 
     for item in items:
+        devueltas_orden = devueltas_by_order.get(item.order_id, {})
+        devueltas = (
+            None
+            if devueltas_orden is None
+            else min(devueltas_orden.get((item.item_id, item.variation_id), 0), item.quantity or 0)
+        )
         costo = costo_by_key.get((item.order_id, item.item_id, item.variation_id))
         if costo is None:
             detalle = CostoItemDetalle(
@@ -205,6 +230,7 @@ def resolve_costo_mercaderia_detalle(db: Session, order_ids: Sequence[int]) -> D
                 title=item.title,
                 quantity=item.quantity,
                 conocido=False,
+                devueltas=devueltas,
             )
         else:
             detalle = CostoItemDetalle(
@@ -213,6 +239,7 @@ def resolve_costo_mercaderia_detalle(db: Session, order_ids: Sequence[int]) -> D
                 title=item.title,
                 quantity=item.quantity,
                 conocido=True,
+                devueltas=devueltas,
                 moneda=costo.moneda,
                 # `costo_origen` and `costo_unitario_ars` are `nullable=False`
                 # on `MlOrderItemCosto` (checked in the model, not assumed),

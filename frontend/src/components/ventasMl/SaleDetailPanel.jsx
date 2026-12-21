@@ -84,8 +84,10 @@ const INCOMPLETE_REASON_LABELS = {
 // verbatim — the backend names WHY the split failed, never a bare "no
 // reconcilia" that reads like an arithmetic bug in this panel.
 const RAZON_LABELS = {
-  venta_con_devolucion:
-    'Esta venta tuvo una devolución: no se sabe qué ítems volvieron, así que el IVA no se puede desglosar por alícuota.',
+  // gauss-devoluciones: an identified refund enters the split as a
+  // "Devolución" line; only an unidentifiable refunded product blocks it.
+  devolucion_producto_no_identificado:
+    'Venta con devolución: no se pudo identificar el producto devuelto, así que el IVA no se puede desglosar por alícuota.',
   item_sin_cantidad: 'Falta la cantidad de un ítem de esta venta.',
   // The historical case (PR3 froze costs only for new ingestions): most
   // sales made before it carry no frozen cost at all, and that must read
@@ -94,6 +96,25 @@ const RAZON_LABELS = {
   costo_sin_item: 'Hay un costo congelado sin ítem asociado en esta venta.',
   sin_pagos_sincronizados: 'Todavía no se sincronizaron los pagos de esta venta.',
 };
+
+// gauss-devoluciones: the cost counts the units the customer KEPT
+// (`quantity - devueltas`, the same reading the backend's cost uses).
+// `null` when a refund came back but whose units it was is unknown.
+// `devueltas` missing (older payloads) reads as nothing came back.
+function unidadesCosteadas(item) {
+  if (item.quantity == null) return null;
+  if (item.devueltas === null) return null;
+  return Math.max(0, item.quantity - (item.devueltas || 0));
+}
+
+function costoItemCantidad(item) {
+  if (item.quantity == null) return '';
+  if (item.devueltas === null) return ` (x${item.quantity} · no se sabe cuántas devolvió)`;
+  if (item.devueltas > 0) {
+    return ` (x${unidadesCosteadas(item)} de ${item.quantity} · devolvió ${item.devueltas})`;
+  }
+  return item.quantity > 1 ? ` (x${item.quantity})` : '';
+}
 
 // ml-ventas-modo-logistico PR5's deduction codes (`deducciones.py`), in the
 // same chain order the backend already applies them.
@@ -620,7 +641,7 @@ export default function SaleDetailPanel({
                       <li key={`${index}-${item.item_id}-${item.variation_id ?? ''}`} className={styles.costoItemLine}>
                         <span className={styles.itemLineTitle}>
                           {item.title || item.item_id}
-                          {item.quantity && item.quantity > 1 ? ` (x${item.quantity})` : ''}
+                          {costoItemCantidad(item)}
                           {item.fuente && (
                             <span className={styles.itemLineFuente}>
                               {' '}
@@ -644,8 +665,11 @@ export default function SaleDetailPanel({
                                     item.tipo_cambio_fecha ? ` (${formatCostoFecha(item.tipo_cambio_fecha)})` : ''
                                   } = ${formatMoney(item.costo_unitario_ars)}`
                                 : formatMoney(item.costo_unitario_ars)}
-                              {item.quantity > 1
-                                ? ` c/u × ${item.quantity} = ${formatMoney(Number(item.costo_unitario_ars) * item.quantity)}`
+                              {unidadesCosteadas(item) !== null &&
+                              (unidadesCosteadas(item) !== 1 || item.devueltas > 0)
+                                ? ` c/u × ${unidadesCosteadas(item)} = ${formatMoney(
+                                    Number(item.costo_unitario_ars) * unidadesCosteadas(item),
+                                  )}`
                                 : ''}
                             </>
                           )}

@@ -34,7 +34,6 @@ from app.services.ml_ventas_desglose.iva import (
     RAZON_COSTO_SIN_ITEM,
     RAZON_ITEM_SIN_CANTIDAD,
     RAZON_ITEM_SIN_COSTO_CONGELADO,
-    RAZON_VENTA_CON_DEVOLUCION,
     descomponer_neto,
 )
 
@@ -792,10 +791,11 @@ class TestWhatCannotBeSplitSaysSo:
     outside -- both leave `neto_sin_iva` empty. Naming the reason is what
     stops the reader hunting for an arithmetic bug that is not there."""
 
-    def test_a_refunded_sale_names_the_reason(self, db) -> None:
-        """Nothing we store says WHICH items came back, so the per-rate
-        split of the goods is not determinable -- regardless of whether the
-        totals happen to line up."""
+    def test_a_refunded_single_item_sale_no_longer_blocks_the_split(self, db) -> None:
+        """gauss-devoluciones (owner, 2026-12-21): with one item the refunded
+        product is known, so the refund enters at its rate and the split is
+        trusted. The unidentifiable multi-rate case lives in
+        `test_iva_devoluciones.py`."""
         order_id = 903
         _item_with_frozen_cost(db, order_id, "MLA1", Decimal("1000.00"), Decimal("21"))
         _payment(
@@ -809,8 +809,9 @@ class TestWhatCannotBeSplitSaysSo:
 
         result = descomponer_neto(db, [order_id])[order_id]
 
-        assert RAZON_VENTA_CON_DEVOLUCION in result.razones
-        assert result.neto_sin_iva is None
+        assert result.razones == []
+        assert result.reconcilia is True
+        assert result.neto_sin_iva == Decimal("495.87")  # (1000 - 400) / 1.21
 
     def test_an_item_without_quantity_names_the_reason(self, db) -> None:
         order_id = 904

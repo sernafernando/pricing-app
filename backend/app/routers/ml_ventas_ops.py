@@ -606,6 +606,10 @@ class ItemCostoLineSummary(BaseModel):
     title: Optional[str] = None
     quantity: Optional[int] = None
     conocido: bool
+    # gauss-devoluciones: units of `quantity` that came back; the cost counts
+    # `quantity - devueltas` (the units the customer kept). `None` = a refund
+    # whose units cannot be told.
+    devueltas: Optional[int] = 0
     moneda: Optional[str] = None
     costo_origen: Optional[float] = None
     tipo_cambio: Optional[float] = None
@@ -625,6 +629,7 @@ class ItemCostoLineSummary(BaseModel):
             title=detalle.title,
             quantity=detalle.quantity,
             conocido=detalle.conocido,
+            devueltas=detalle.devueltas,
             moneda=detalle.moneda,
             costo_origen=float(detalle.costo_origen) if detalle.costo_origen is not None else None,
             tipo_cambio=float(detalle.tipo_cambio) if detalle.tipo_cambio is not None else None,
