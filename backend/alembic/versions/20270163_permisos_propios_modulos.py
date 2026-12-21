@@ -14,7 +14,11 @@ Seeds `cumpleanos.ver`, `calendario.ver`, `pendientes.ver`, `ml_ads.ver`, `noved
 - ML Ads, whose menu entry and endpoints asked for `ml_metricas.ver_ganancia`: to every role that has it, except the
   TP-Link role, plus a per-user grant to every user outside the TP-Link role whose `ml_metricas.ver_ganancia` came from a
   per-user grant.
-SUPERADMIN has them all implicitly. Data only, additive and re-runnable; the downgrade drops the seven permissions
+SUPERADMIN has them all implicitly.
+
+Owner 21/12: "al sacarle dashboard tp no entra a métricas el usuario de tp" + "pero dashboard ml le muestra una ventana
+vieja": the TP-Link role opens Métricas with its own `ml_metricas.ver` (granted here) and never with the old Dashboard
+ML's `ventas_ml.ver_dashboard` (removed from that role here; the downgrade does not give it back). Data only, additive and re-runnable; the downgrade drops the seven permissions
 with every grant. Merge before the code that requires them (feat/tplink-permisos-modulos).
 """
 
@@ -92,6 +96,19 @@ _GRANT_USUARIOS_CON_GANANCIA = sa.text("""
     ON CONFLICT DO NOTHING
 """).bindparams(sa.bindparam("tplink", expanding=True))
 
+_GRANT_ROL_TPLINK = sa.text("""
+    INSERT INTO roles_permisos_base (rol_id, permiso_id)
+    SELECT r.id, p.id FROM roles r CROSS JOIN permisos p
+    WHERE p.codigo = 'ml_metricas.ver' AND r.codigo IN :tplink
+    ON CONFLICT DO NOTHING
+""").bindparams(sa.bindparam("tplink", expanding=True))
+
+_QUITAR_DASHBOARD_ML_TPLINK = sa.text("""
+    DELETE FROM roles_permisos_base
+    WHERE permiso_id IN (SELECT id FROM permisos WHERE codigo = 'ventas_ml.ver_dashboard')
+      AND rol_id IN (SELECT id FROM roles WHERE codigo IN :tplink)
+""").bindparams(sa.bindparam("tplink", expanding=True))
+
 _DELETES = [
     "DELETE FROM roles_permisos_base WHERE permiso_id IN (SELECT id FROM permisos WHERE codigo = :codigo)",
     "DELETE FROM usuarios_permisos_override WHERE permiso_id IN (SELECT id FROM permisos WHERE codigo = :codigo)",
@@ -109,6 +126,8 @@ def upgrade() -> None:
     for codigo in PARA_TODOS:
         conn.execute(_GRANT_TODOS_LOS_ROLES, {"codigo": codigo, "tplink": list(TPLINK_ROLES)})
     conn.execute(_GRANT_ROLES_CON_GANANCIA, {"codigo": ML_ADS, "ganancia": GANANCIA, "tplink": list(TPLINK_ROLES)})
+    conn.execute(_GRANT_ROL_TPLINK, {"tplink": list(TPLINK_ROLES)})
+    conn.execute(_QUITAR_DASHBOARD_ML_TPLINK, {"tplink": list(TPLINK_ROLES)})
     conn.execute(_GRANT_USUARIOS_CON_GANANCIA, {"codigo": ML_ADS, "ganancia": GANANCIA, "tplink": list(TPLINK_ROLES)})
 
 
