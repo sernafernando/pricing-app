@@ -25,6 +25,7 @@ from app.services.costo_si import columna as costo_si_columna, lote as costo_si_
 from app.services.tienda_web_transf import markup_web_vivo_sql, unir_costos_si
 from app.services.producto_banlist_filtro import en_venta, excluir_baneados, sin_banlist
 from app.services.tienda_nube_filtro import aplicar_filtro_tienda_nube
+from app.services.tienda_promo_clasica import promos_clasica_activas_por_item
 from app.services.tienda_filtros import FiltrosTienda, aplicar_filtros_tienda, filtrar_markup_web_vivo
 from app.services.ingresos_stock import condicion_ingreso
 from app.services.tienda_sell_in_out import (
@@ -2332,6 +2333,8 @@ def listar_productos_tienda(
 
     # ── T-8/T-7: Batch-load PublicacionML + OfertaML ─────────────────────
     pubs_by_item_t, ofertas_by_mla_t, all_mla_list_t = cargar_ofertas_vigentes(db, item_ids_results, hoy)
+    # The promotions active on each Clásica publication (one mirror read for the page), for Precio Clásica.
+    promos_clasica_t = promos_clasica_activas_por_item(db, pubs_by_item_t)
 
     # ── Batch-resolve real shipping costs (one cross-DB query per page) ──────
     envio_real_by_item_t: dict[int, float] = resolver_costos_envio_batch(
@@ -2682,6 +2685,7 @@ def listar_productos_tienda(
                 ppp=ppp_t.payload(),
                 costo_si=costo_si_columna.payload(costo_si_by_item_t.get(producto_erp.item_id)),
                 sell_in_out=sell_in_out_t,
+                promos_clasica_activas=promos_clasica_t.get(producto_erp.item_id, []),
             )
         )
 

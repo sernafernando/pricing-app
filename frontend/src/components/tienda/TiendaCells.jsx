@@ -9,7 +9,9 @@ import CostoSiCell from '../CostoSiCell';
 import SellInOutLine from '../SellInOutLine';
 import { sellOutResumen } from '../sellInOutResumen';
 import { tiendaSellInOutDe } from '../../utils/tiendaSellInOut';
-import { formatCostoLista, getMarkupColor, promoClasicaDe } from './tiendaCellUtils';
+import { formatCostoLista, getMarkupColor, promosClasicaDe } from './tiendaCellUtils';
+import PromoActivaDetalle from '../promociones/PromoActivaDetalle';
+import { promoActivaLineas } from '../promociones/promoRowFormat';
 import { CeldaFina } from './CeldaFina';
 import ClasicaOriginBadge from '../clasicaAutoDelete/ClasicaOriginBadge';
 import { usePermisos } from '../../contexts/PermisosContext';
@@ -95,9 +97,9 @@ export function CostoSiListaCell({ p }) {
   );
 }
 
-/** Precio Clásica (read only): price, markup, c/ SO and the best promo. */
+/** Precio Clásica (read only): price, markup, c/ SO and the promotion active on the Clásica publication. */
 export function ClasicaCell({ p, ctx }) {
-  const promo = promoClasicaDe(p);
+  const promos = promosClasicaDe(p);
   if (ctx?.densa) {
     const sinMarkup = (p.markup === null || p.markup === undefined) && p.precio_lista_ml;
     return (
@@ -106,8 +108,7 @@ export function ClasicaCell({ p, ctx }) {
         sellOut={soResumenDe(p, 'clasica')}
         detalle={[
           sinMarkup && 'Sin costo en pesos: no se calcula el markup',
-          promo && `Promo: ${promo.resumen}`,
-          ...(promo?.detalle ?? []),
+          ...promos.flatMap(promoActivaLineas),
         ]}
       >
         {p.precio_lista_ml ? pesos(p.precio_lista_ml) : 'Sin precio'}
@@ -136,21 +137,10 @@ export function ClasicaCell({ p, ctx }) {
             —
           </div>
         ) : null}
-        {/* The best ML promo (read only) */}
-        {promo ? (
-          <div className="clasica-promo-resumen">
-            <span className="clasica-promo-label">Promo</span>
-            <div className="clasica-promo-precio">{promo.precio}</div>
-            {promo.markup !== null && (
-              <div className="markup-display" style={{ color: getMarkupColor(promo.markup) }}>
-                {promo.markup.toFixed(2)}%
-              </div>
-            )}
-            {promo.detalle.map((linea) => (
-              <div key={linea} className="clasica-promo-detalle">{linea}</div>
-            ))}
-          </div>
-        ) : null}
+        {/* The promotion active on the Clásica publication, as Publicaciones ML shows it (read only) */}
+        {promos.map((promo) => (
+          <PromoActivaDetalle key={promo.promotion_id} promo={promo} />
+        ))}
       </div>
     </>
   );

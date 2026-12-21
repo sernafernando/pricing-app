@@ -349,15 +349,26 @@ def detail_unit(
 ) -> Optional[DetailUnit]:
     """The inputs of `compute_detail` for `item_id` (four or five statements, one shipping batch and the pricing
     context unless given). `None` when the publication is not in the store."""
-    publication = fetch_inputs(db, item_ids=[item_id]).get(item_id)
-    if publication is None:
-        return None
-    envio = _shipping(pricing_db, [publication])
-    own = envio.por_mla.get(publication.item_id)
+    return detail_units(db, pricing_db, [item_id], ctx=ctx).get(item_id)
+
+
+def detail_units(
+    db: Session, pricing_db: Session, item_ids: Sequence[str], *, ctx: Optional[PricingContext] = None
+) -> dict[str, DetailUnit]:
+    """`detail_unit` for many publications with ONE store read and ONE shipping batch (the list's reads), so a caller
+    pricing a page of publications does not resolve them one by one. A publication not in the store is absent."""
+    publications = fetch_inputs(db, item_ids=list(item_ids)) if item_ids else {}
+    if not publications:
+        return {}
+    envio = _shipping(pricing_db, list(publications.values()))
     ctx = ctx or build_pricing_context(pricing_db)
-    markup = price_publication(ctx, publication, envio.por_producto, own)
-    unit, variation_id = _worst_unit(publication, markup)
-    return DetailUnit(ctx, publication, markup, unit, variation_id, envio.por_producto, own)
+    units: dict[str, DetailUnit] = {}
+    for item_id, publication in publications.items():
+        own = envio.por_mla.get(publication.item_id)
+        markup = price_publication(ctx, publication, envio.por_producto, own)
+        unit, variation_id = _worst_unit(publication, markup)
+        units[item_id] = DetailUnit(ctx, publication, markup, unit, variation_id, envio.por_producto, own)
+    return units
 
 
 def compute_detail(

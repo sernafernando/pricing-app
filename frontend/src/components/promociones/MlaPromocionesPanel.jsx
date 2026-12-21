@@ -15,32 +15,11 @@ import {
   COFUNDED_PROMOTION_TYPES as CO_FUNDED_TYPES,
 } from './applicablePromoTypes';
 import styles from './promociones.module.css';
+import { TYPE_BADGE_CLASS, formatCoFundedCost, formatDateRange, formatMarkup, formatPercentage, formatPrice, formatShortDate, markupToneClass } from './promoRowFormat';
 
 // A row older than this reads as stale (ML recalculates SMART/PRICE_MATCHING
 // candidates daily, so a day-old mirror row may no longer be ML's offer).
 const STALE_ROW_MS = 24 * 60 * 60 * 1000;
-
-// Per-type badge hue so each promotion type is visually distinct (no longer
-// all-blue). Types not listed (PRICE_DISCOUNT/DOD/PRICE_MATCHING_MELI_ALL)
-// fall back to the neutral grey badge, like SMART_LIGHTNING (all read-only).
-const TYPE_BADGE_CLASS = {
-  SELLER_CAMPAIGN: styles.badgeTypeSellerCampaign,
-  DEAL: styles.badgeTypeDeal,
-  SMART: styles.badgeTypeSmart,
-  PRE_NEGOTIATED: styles.badgeTypePreNegotiated,
-  PRICE_MATCHING: styles.badgeTypePriceMatching,
-  LIGHTNING: styles.badgeTypeLightning,
-  SMART_LIGHTNING: styles.badgeTypeSmartLightning,
-};
-
-// The row's markup tone, on the same thresholds as `getMarkupColor` (useProductosOffsets): none -> muted,
-// negative -> danger, under 1% -> warning, else success.
-function markupToneClass(markup) {
-  if (markup === null || markup === undefined) return styles.rowMarkupNone;
-  if (markup < 0) return styles.rowMarkupNegative;
-  if (markup < 1) return styles.rowMarkupLow;
-  return styles.rowMarkupPositive;
-}
 
 // The column header over the sectioned rows (Publicaciones ML panel); the rows carry the same grid.
 const COLUMNS = ['Tipo', 'Promoción', 'Precio', 'Tu markup', 'Estado', 'Acción'];
@@ -53,43 +32,6 @@ function ColumnHeader() {
       ))}
     </div>
   );
-}
-
-function formatPercentage(value) {
-  if (value === null || value === undefined) return null;
-  return `${value}%`;
-}
-
-function formatPrice(value) {
-  if (value === null || value === undefined) return 'N/A';
-  return `$${Number(value).toLocaleString('es-AR')}`;
-}
-
-// Backend-computed markup on the promo's effective revenue (server-side
-// pricing math). No FE computation — only rendering.
-function formatMarkup(value) {
-  if (value === null || value === undefined || Number.isNaN(Number(value))) return 'N/A';
-  return `${Number(value).toFixed(1)}%`;
-}
-
-// Formats an ISO date string as short DD/MM (locale-safe, no new deps).
-// Returns null when the input isn't a parseable date.
-function formatShortDate(isoString) {
-  if (!isoString) return null;
-  const date = new Date(isoString);
-  if (Number.isNaN(date.getTime())) return null;
-  const day = String(date.getDate()).padStart(2, '0');
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  return `${day}/${month}`;
-}
-
-// Compact date range for a promo row; null when either date is missing or
-// unparseable (never renders "Invalid Date" or a dash-only string).
-function formatDateRange(startDate, finishDate) {
-  const start = formatShortDate(startDate);
-  const finish = formatShortDate(finishDate);
-  if (!start || !finish) return null;
-  return `${start} – ${finish}`;
 }
 
 // Mirror statuses in the words the PM sees elsewhere in the panel.
@@ -539,8 +481,7 @@ function MlaPromocionesPanel({
   // One promotion's row; the list (or each section) maps it.
   const renderRow = (promo) => {
     const applicable = APPLICABLE_TYPES.has(promo.promotion_type);
-    const sellerPct = formatPercentage(promo.payload?.seller_percentage);
-    const meliPct = formatPercentage(promo.payload?.meli_percentage);
+    const coFundedCost = formatCoFundedCost(promo, CO_FUNDED_TYPES);
     // `price` is 0 for candidate promos (not yet applied); fall back to the
     // suggested discounted price so the row shows the price it WOULD apply
     // at, not $0. Shared with PromoApplyControl, which sends this exact
@@ -587,13 +528,7 @@ function MlaPromocionesPanel({
             {resolvePromoName(promo) || promo.promotion_type || promo.promotion_id}
           </span>
           {dateRange && <span className={styles.promoDates}>{dateRange}</span>}
-          {CO_FUNDED_TYPES.has(promo.promotion_type) && (sellerPct || meliPct) && (
-            <span className={styles.promoSmartCost}>
-              {sellerPct && `Costo vendedor: ${sellerPct}`}
-              {sellerPct && meliPct && ' · '}
-              {meliPct && `Cofinanciación ML: ${meliPct}`}
-            </span>
-          )}
+          {coFundedCost && <span className={styles.promoSmartCost}>{coFundedCost}</span>}
         </span>
         <span className={styles.promoPrice}>
           <span>{formatPrice(effectivePrice)}</span>
