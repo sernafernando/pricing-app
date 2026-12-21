@@ -9,6 +9,7 @@ vi.mock('../../contexts/PermisosContext', () => ({ usePermisos: () => ({ tienePe
 
 import EnvioClasicaBadge, { envioClasicaTitle } from './EnvioClasicaBadge';
 import { ClasicaCell } from '../tienda/TiendaCells';
+import TiendaTarjetas from '../tienda/TiendaTarjetas';
 import { priceColumns } from '../publicacionesMl/priceColumns';
 
 // TL-WA850RE: four Clásica MLAs at 6.790 / 7.290 / 7.790 / 8.290; the markup uses the dearest
@@ -40,6 +41,7 @@ describe('where the Clásica price shows it', () => {
   it.each([
     ['Tienda cell and row panel', (p) => render(<ClasicaCell p={p} />).container],
     ['Tienda "Filas finas" cell', (p) => render(<ClasicaCell p={p} ctx={{ densa: true }} />).container],
+    ['Tienda phone card', (p) => render(<TiendaTarjetas productos={[p]} ctx={{}} visibles={new Set(['precio_clasica'])} onAbrirFila={() => {}} />).container],
   ])('%s: badge with differing costs, nothing without', (_nombre, pintar) => {
     expect(pintar({ ...FILA, envio_clasica_rango: RANGO })).toHaveTextContent('Verificar costo de envío');
     expect(pintar({ ...FILA, envio_clasica_rango: null })).not.toHaveTextContent('Verificar costo de envío');
