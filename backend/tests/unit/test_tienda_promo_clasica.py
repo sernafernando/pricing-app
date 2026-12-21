@@ -62,6 +62,7 @@ def _run(pubs_by_item, promos_by_mla):
         patch.object(modulo, "enriquecer_markup_por_promo", side_effect=_enriquecer),
         patch.object(modulo, "resolver_sell_in_out_para_mlas", return_value=None),
         patch.object(modulo, "resolver_contextos_promos", side_effect=_contextos),
+        patch.object(modulo, "stores_por_mla", return_value={}),
     ):
         result = promos_clasica_activas_por_item(MagicMock(), pubs_by_item)
     return result, fetch
@@ -99,6 +100,7 @@ def test_one_context_read_for_the_page_and_only_the_payload_the_cell_shows():
         patch.object(modulo, "enriquecer_markup_por_promo", side_effect=_enriquecer),
         patch.object(modulo, "resolver_sell_in_out_para_mlas", return_value=None),
         patch.object(modulo, "resolver_contextos_promos", side_effect=_contextos) as contextos,
+        patch.object(modulo, "stores_por_mla", return_value={}),
     ):
         result = promos_clasica_activas_por_item(MagicMock(), pubs)
 
@@ -169,3 +171,33 @@ def test_the_mirror_down_shows_nothing_and_never_fails_the_listing():
     pubs = {1: [_pub(MLA_CLASICA, 1, 4, 1)]}
     with patch.object(modulo, "fetch_display_promotions_for_mlas", side_effect=RuntimeError("no mlwebhook")):
         assert promos_clasica_activas_por_item(MagicMock(), pubs) == {}
+
+
+def test_the_sell_out_figure_is_read_per_official_store_like_the_panel():
+    """The panel scopes c/ SO to its MLA's store; a page mixing stores reads one batch per store, never a global one."""
+    pubs = {i: [_pub(mla, i, 4, i)] for i, mla in enumerate(["MLA1", "MLA2", "MLA3"], start=1)}
+    promos = {mla: [_promo(mla, f"P-{mla}", "started", 1.0)] for mla in ["MLA1", "MLA2", "MLA3"]}
+    batches = {}
+
+    def _batch(db, mlas):
+        batches[tuple(sorted(mlas))] = object()
+        return batches[tuple(sorted(mlas))]
+
+    recibidos = {}
+
+    def _enriquecer_con_batch(db, mla, promociones, *, sell_in_out=False, batch=None, context=None):
+        recibidos[mla] = batch
+        return promociones
+
+    with (
+        patch.object(modulo, "fetch_display_promotions_for_mlas", return_value=promos),
+        patch.object(modulo, "enriquecer_markup_por_promo", side_effect=_enriquecer_con_batch),
+        patch.object(modulo, "resolver_sell_in_out_para_mlas", side_effect=_batch),
+        patch.object(modulo, "resolver_contextos_promos", side_effect=_contextos),
+        patch.object(modulo, "stores_por_mla", return_value={"MLA1": 10, "MLA2": 20, "MLA3": 10}),
+    ):
+        promos_clasica_activas_por_item(MagicMock(), pubs)
+
+    assert sorted(batches) == [("MLA1", "MLA3"), ("MLA2",)]
+    assert recibidos["MLA1"] is recibidos["MLA3"] is batches[("MLA1", "MLA3")]
+    assert recibidos["MLA2"] is batches[("MLA2",)]

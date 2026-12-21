@@ -20,6 +20,7 @@ from app.services.ml_promotions_pricing import (
     resolver_sell_in_out_para_mlas,
 )
 from app.services.ml_promotions_service import derivar_application_status, fetch_display_promotions_for_mlas
+from app.services.sell_out.alcance import stores_por_mla
 
 logger = get_logger(__name__)
 
@@ -67,9 +68,17 @@ def promos_clasica_activas_por_item(
     try:
         with db.begin_nested():  # a failed markup read leaves the listing's session usable
             contextos = resolver_contextos_promos(db, activas_by_mla.keys())
-            batch = resolver_sell_in_out_para_mlas(db, activas_by_mla.keys())
-            for mla, promos in activas_by_mla.items():
-                enriquecer_markup_por_promo(db, mla, promos, sell_in_out=True, batch=batch, context=contextos.get(mla))
+            # c/ SO is scoped to each MLA's official store, as the panel reads it: one batch per store on the page.
+            store_by_mla = stores_por_mla(db, set(activas_by_mla))
+            mlas_by_store: Dict[Optional[int], List[str]] = {}
+            for mla in activas_by_mla:
+                mlas_by_store.setdefault(store_by_mla.get(mla), []).append(mla)
+            for mlas in mlas_by_store.values():
+                batch = resolver_sell_in_out_para_mlas(db, mlas)
+                for mla in mlas:
+                    enriquecer_markup_por_promo(
+                        db, mla, activas_by_mla[mla], sell_in_out=True, batch=batch, context=contextos.get(mla)
+                    )
     except Exception:
         logger.warning("Tienda: the Clásica promotions' markups could not be read", exc_info=True)
         return {}

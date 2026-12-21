@@ -1637,7 +1637,7 @@
   border-width: 1px;
   border-style: solid;
   border-radius: var(--radius-md);
-  font-size: 10px;
+  font-size: var(--font-xs);
   font-weight: var(--font-semibold);
   letter-spacing: 0.04em;
   text-transform: uppercase;
