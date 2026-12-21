@@ -24,6 +24,8 @@ Web services utilizados:
 
 import asyncio
 import base64
+import binascii
+import re
 import time
 import xml.etree.ElementTree as ET
 from datetime import UTC, datetime, timedelta, timezone
@@ -65,21 +67,79 @@ def _ta_lock(wsid: str) -> asyncio.Lock:
     return _ta_locks.setdefault(wsid, asyncio.Lock())
 
 
+_PEM_BLOCK = re.compile(r"-----BEGIN ([A-Z0-9 ]+)-----(.*?)-----END \1-----", re.DOTALL)
+_NON_BASE64 = re.compile(r"[^A-Za-z0-9+/=]")
+_PEM_LINE = 64
+
+
+def _is_der(body: str) -> bool:
+    """True when `body` is strict base64 of ONE complete DER SEQUENCE.
+
+    The DER length header must match the decoded size exactly, which is what
+    tells a real body apart from one that still carries (or lost) a stray `n`.
+    """
+    try:
+        der = base64.b64decode(body, validate=True)
+    except binascii.Error:
+        return False
+    if len(der) < 2 or der[0] != 0x30:
+        return False
+    length = der[1]
+    if length < 0x80:
+        return 2 + length == len(der)
+    size = length & 0x7F
+    if size == 0 or len(der) < 2 + size:
+        return False
+    return 2 + size + int.from_bytes(der[2 : 2 + size], "big") == len(der)
+
+
+def _strip_systemd_separators(body: str) -> str:
+    """Undo systemd's `\\n` -> `n`: drop the `n` after the header, before the
+    footer and after every full 64-char line — and only there, since base64
+    itself can contain `n`."""
+    if body.startswith("n"):
+        body = body[1:]
+    if body.endswith("n"):
+        body = body[:-1]
+    step = _PEM_LINE + 1
+    if any(sep != "n" for sep in body[_PEM_LINE::step]):
+        return body
+    return "".join(body[i : i + _PEM_LINE] for i in range(0, len(body), step))
+
+
 def _restore_pem(value: str) -> str:
     """
-    Restaura un PEM (cert/key) guardado en .env como una sola línea.
+    Rebuild a valid PEM (cert/key) from however AFIP_CERT/AFIP_KEY reached us.
 
-    El .env almacena los saltos de línea como backslash+n literal.
-    Pydantic puede agregar niveles extra de escape dependiendo de la versión.
-    Reemplazamos iterativamente hasta que el PEM tenga saltos reales.
+    Accepted forms:
+      - real multi-line PEM (LF or CRLF);
+      - single line with literal `\\n` (or `\\r\\n`), escaped any number of times;
+      - the systemd `EnvironmentFile=` form: an unquoted `\\n` loses its
+        backslash, so the value arrives as `-----BEGIN X-----nMIIB...n-----END X-----n`;
+      - header + base64 + footer glued with no separator at all.
+
+    The block is rebuilt from its BEGIN/END markers: the base64 body is cleaned,
+    validated as DER and re-wrapped at 64 chars. Values without PEM markers are
+    returned unchanged so cryptography rejects them with its usual error.
     """
     if not value:
         return value
-    result = value.replace("\\r", "").replace("\r", "")
-    # Reemplazar iterativamente: \\n → \n hasta que no queden
-    while "\\n" in result:
-        result = result.replace("\\n", "\n")
-    return result
+    text = value.replace("\\r", "").replace("\r", "")
+    while "\\n" in text:
+        text = text.replace("\\n", "\n")
+
+    match = _PEM_BLOCK.search(text)
+    if not match:
+        return text
+    label, raw_body = match.groups()
+
+    cleaned = _NON_BASE64.sub("", raw_body)
+    body = next(
+        (candidate for candidate in (cleaned, _strip_systemd_separators(cleaned)) if _is_der(candidate)),
+        cleaned,
+    )
+    lines = "\n".join(body[i : i + _PEM_LINE] for i in range(0, len(body), _PEM_LINE))
+    return f"-----BEGIN {label}-----\n{lines}\n-----END {label}-----\n"
 
 
 # --------------------------------------------------------------------------
