@@ -514,6 +514,11 @@ class Settings(BaseSettings):
     # redeployando la imagen anterior.
     AFIP_ENVIRONMENT: str = "prod"  # "dev" para testing con CUIT 20409378472
     # Certificado digital de producción (generado con scripts/setup_afip_cert.py)
+    # Accepted PEM formats (afip_service._restore_pem rebuilds them all):
+    # real multi-line PEM, a single line with literal \n (any escaping level,
+    # CRLF too), the systemd EnvironmentFile form where an unquoted \n arrives
+    # as a bare `n`, and header+base64+footer glued with no separator.
+    # CERTIFICATE, PRIVATE KEY and RSA PRIVATE KEY blocks are supported.
     AFIP_CERT: Optional[str] = None
     AFIP_KEY: Optional[str] = None
 
