@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { clasicaAutoDeleteAPI } from '../../services/api';
+import ModalTesla, { ModalFooterButtons } from '../ModalTesla';
 import { apiErrorMessage } from '../../utils/apiErrorMessage';
 import styles from './ClasicaAutoDeleteProductModal.module.css';
 import {
@@ -27,6 +28,7 @@ export default function ClasicaAutoDeleteProductModal({ itemId, descripcion, onC
   const [form, setForm] = useState(null);
   const [error, setError] = useState(null);
   const [saving, setSaving] = useState(false);
+  const [toRestore, setToRestore] = useState(null);
 
   const apply = (data) => {
     setState(data);
@@ -72,7 +74,7 @@ export default function ClasicaAutoDeleteProductModal({ itemId, descripcion, onC
   };
 
   const restore = async (deletion) => {
-    if (!window.confirm('¿Restaurar el último precio Clásica borrado?')) return;
+    setToRestore(null);
     setError(null);
     try {
       await clasicaAutoDeleteAPI.restore(deletion.id);
@@ -170,7 +172,7 @@ export default function ClasicaAutoDeleteProductModal({ itemId, descripcion, onC
                 <dd>{keptMarkupLabel(last)}</dd>
               </dl>
               {last.can_restore && (
-                <button type="button" className="btn-tesla outline-subtle-primary" onClick={() => restore(last)}>
+                <button type="button" className="btn-tesla outline-subtle-primary" onClick={() => setToRestore(last)}>
                   Restaurar
                 </button>
               )}
@@ -187,6 +189,24 @@ export default function ClasicaAutoDeleteProductModal({ itemId, descripcion, onC
           </div>
         </div>
       </div>
+      {toRestore && (
+        <ModalTesla
+          isOpen
+          onClose={() => setToRestore(null)}
+          title="Confirmar restauración"
+          size="sm"
+          footer={
+            <ModalFooterButtons
+              onCancel={() => setToRestore(null)}
+              onConfirm={() => restore(toRestore)}
+              confirmText="Sí, restaurar"
+              cancelText="Cancelar"
+            />
+          }
+        >
+          <p>¿Restaurar el último precio Clásica borrado?</p>
+        </ModalTesla>
+      )}
     </div>
   );
 }

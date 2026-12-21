@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { clasicaAutoDeleteAPI } from '../../services/api';
+import ModalTesla, { ModalFooterButtons } from '../ModalTesla';
 import { apiErrorMessage } from '../../utils/apiErrorMessage';
 import styles from './ClasicaAutoDeletePanel.module.css';
 import {
@@ -27,6 +28,7 @@ export default function ClasicaAutoDeletePanel() {
   const [page, setPage] = useState(1);
   const [onlyActive, setOnlyActive] = useState(true);
   const [listError, setListError] = useState(null);
+  const [toRestore, setToRestore] = useState(null);
 
   const applySettings = (data) => {
     setForm({
@@ -83,7 +85,7 @@ export default function ClasicaAutoDeletePanel() {
   };
 
   const restore = async (deletion) => {
-    if (!window.confirm(`¿Restaurar el precio Clásica de ${deletion.codigo}?`)) return;
+    setToRestore(null);
     setMessage(null);
     try {
       await clasicaAutoDeleteAPI.restore(deletion.id);
@@ -217,7 +219,7 @@ export default function ClasicaAutoDeletePanel() {
                 <td>{d.restored_at ? `${formatDateTime(d.restored_at)}${d.restored_by_name ? ` (${d.restored_by_name})` : ''}` : '-'}</td>
                 <td>
                   {d.can_restore && (
-                    <button type="button" className={styles.boton} onClick={() => restore(d)}>
+                    <button type="button" className={styles.boton} onClick={() => setToRestore(d)}>
                       Restaurar
                     </button>
                   )}
@@ -234,6 +236,25 @@ export default function ClasicaAutoDeletePanel() {
           </tbody>
         </table>
       </div>
+
+      {toRestore && (
+        <ModalTesla
+          isOpen
+          onClose={() => setToRestore(null)}
+          title="Confirmar restauración"
+          size="sm"
+          footer={
+            <ModalFooterButtons
+              onCancel={() => setToRestore(null)}
+              onConfirm={() => restore(toRestore)}
+              confirmText="Sí, restaurar"
+              cancelText="Cancelar"
+            />
+          }
+        >
+          <p>{`¿Restaurar el precio Clásica de ${toRestore.codigo}?`}</p>
+        </ModalTesla>
+      )}
 
       {pages > 1 && (
         <div className={styles.paginacion}>

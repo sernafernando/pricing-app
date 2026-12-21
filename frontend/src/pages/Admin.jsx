@@ -30,6 +30,7 @@ registrarPagina({
     { tabKey: 'comisiones', label: 'Comisiones' },
     { tabKey: 'subcategorias', label: 'Subcategorías' },
     { tabKey: 'constantes', label: 'Constantes Pricing' },
+    { tabKey: 'borrado-clasica', label: 'Borrado Clásica' },
     { tabKey: 'tiendas', label: 'Tiendas Oficiales' },
     { tabKey: 'marcas-visibles', label: 'Marcas sin stock' },
     { tabKey: 'permisos', label: 'Usuarios' },

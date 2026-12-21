@@ -48,7 +48,6 @@ beforeEach(() => {
   clasicaAutoDeleteAPI.getSettings.mockResolvedValue({ data: SETTINGS });
   clasicaAutoDeleteAPI.saveSettings.mockImplementation((body) => Promise.resolve({ data: { ...SETTINGS, ...body } }));
   clasicaAutoDeleteAPI.listDeletions.mockResolvedValue({ data: { items: [DELETION], total: 1, page: 1, page_size: 50 } });
-  vi.spyOn(window, 'confirm').mockReturnValue(true);
 });
 
 describe('ClasicaAutoDeletePanel', () => {
@@ -109,14 +108,15 @@ describe('ClasicaAutoDeletePanel', () => {
     clasicaAutoDeleteAPI.restore.mockResolvedValue({ data: { ...DELETION, can_restore: false, restored_at: '2026-12-02T10:00:00Z' } });
     render(<ClasicaAutoDeletePanel />);
     fireEvent.click(await screen.findByRole('button', { name: 'Restaurar' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Sí, restaurar' }));
     await waitFor(() => expect(clasicaAutoDeleteAPI.restore).toHaveBeenCalledWith(7));
-    expect(window.confirm).toHaveBeenCalled();
   });
 
   it('shows the 409 detail when the restore conflicts', async () => {
     clasicaAutoDeleteAPI.restore.mockRejectedValue({ response: { status: 409, data: { detail: 'El producto ya tiene un precio nuevo' } } });
     render(<ClasicaAutoDeletePanel />);
     fireEvent.click(await screen.findByRole('button', { name: 'Restaurar' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Sí, restaurar' }));
     expect(await screen.findByText('El producto ya tiene un precio nuevo')).toBeInTheDocument();
   });
 });

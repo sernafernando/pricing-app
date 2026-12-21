@@ -26,7 +26,7 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Iterable, Optional, Sequence
 
-from sqlalchemy import func
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.models.clasica_auto_delete import (
@@ -132,24 +132,38 @@ def effective_rules(db: Session, item_ids: Sequence[int]) -> dict[int, Effective
     return {item_id: resolve_rule(settings, overrides.get(item_id)) for item_id in item_ids}
 
 
-def average_markup_last_operations(db: Session, item_id: int) -> tuple[Optional[Decimal], int]:
-    """Simple average of `markup_porcentaje` over the product's last 10 non-cancelled ML operations, and how many it
-    used. No operation -> (None, 0)."""
-    rows = (
-        db.query(MLVentaMetrica.markup_porcentaje)
-        .filter(
-            MLVentaMetrica.item_id == item_id,
-            MLVentaMetrica.is_cancelled.is_(False),
-            MLVentaMetrica.markup_porcentaje.isnot(None),
+def average_markups_last_operations(db: Session, item_ids: Sequence[int]) -> dict[int, tuple[Optional[Decimal], int]]:
+    """For each product, the simple average of `markup_porcentaje` over its last 10 non-cancelled ML operations, and
+    how many it used; one query per chunk of products. A product without operations -> (None, 0)."""
+    result: dict[int, tuple[Optional[Decimal], int]] = {item_id: (None, 0) for item_id in item_ids}
+    for chunk in _chunks(list(item_ids)):
+        ranked = (
+            select(
+                MLVentaMetrica.item_id.label("item_id"),
+                MLVentaMetrica.markup_porcentaje.label("markup"),
+                func.row_number()
+                .over(
+                    partition_by=MLVentaMetrica.item_id,
+                    order_by=(MLVentaMetrica.fecha_venta.desc(), MLVentaMetrica.id.desc()),
+                )
+                .label("rn"),
+            )
+            .where(
+                MLVentaMetrica.item_id.in_(chunk),
+                MLVentaMetrica.is_cancelled.is_(False),
+                MLVentaMetrica.markup_porcentaje.isnot(None),
+            )
+            .subquery()
         )
-        .order_by(MLVentaMetrica.fecha_venta.desc(), MLVentaMetrica.id.desc())
-        .limit(LAST_OPERATIONS)
-        .all()
-    )
-    if not rows:
-        return None, 0
-    total = sum((Decimal(str(r[0])) for r in rows), Decimal("0"))
-    return (total / len(rows)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP), len(rows)
+        rows = db.execute(
+            select(ranked.c.item_id, func.sum(ranked.c.markup), func.count())
+            .where(ranked.c.rn <= LAST_OPERATIONS)
+            .group_by(ranked.c.item_id)
+        )
+        for item_id, total, count in rows:
+            average = (Decimal(str(total)) / count).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            result[item_id] = (average, int(count))
+    return result
 
 
 def items_without_stock(db: Session, rules: dict[int, EffectiveRule], today: date) -> set[int]:
@@ -295,11 +309,10 @@ def delete_clasica_prices(
 
 
 def _kept_markup(
-    db: Session, item_id: int, rule: EffectiveRule
+    rule: EffectiveRule, average: tuple[Optional[Decimal], int]
 ) -> tuple[Optional[Decimal], Optional[str], Optional[int]]:
     if rule.action == ACTION_AVERAGE_MARKUP:
-        average, count = average_markup_last_operations(db, item_id)
-        return average, KEPT_MARKUP_AVERAGE, count
+        return average[0], KEPT_MARKUP_AVERAGE, average[1]
     if rule.action == ACTION_SAFETY_MARKUP:
         return rule.safety_markup, KEPT_MARKUP_SAFETY, None
     return None, None, None
@@ -357,13 +370,14 @@ def run_auto_delete(db: Session, today: date, now: datetime, deadline: Optional[
             stopped_at_deadline = True
             break
         done: list[int] = []
+        averages = average_markups_last_operations(db, [i for i in chunk if rules[i].action == ACTION_AVERAGE_MARKUP])
         for pricing in (
             db.query(ProductoPricing).filter(ProductoPricing.item_id.in_(chunk)).order_by(ProductoPricing.item_id)
         ):
             if pricing.precio_lista_ml is None:
                 continue
             rule = rules[pricing.item_id]
-            kept, kept_source, count = _kept_markup(db, pricing.item_id, rule)
+            kept, kept_source, count = _kept_markup(rule, averages.get(pricing.item_id, (None, 0)))
             reasons = [
                 r
                 for r, hit in (
@@ -410,19 +424,40 @@ def latest_deletion(db: Session, item_id: int) -> Optional[ClasicaPriceDeletion]
     )
 
 
-def restore_blocker(db: Session, deletion: ClasicaPriceDeletion) -> Optional[str]:
-    """Why the deletion cannot be restored, or None when it can."""
+def blocker_for(
+    deletion: ClasicaPriceDeletion, latest_id: Optional[int], pricing: Optional[ProductoPricing]
+) -> Optional[str]:
+    """Why the deletion cannot be restored, or None when it can, from the product's latest deletion id and pricing."""
     if deletion.restored_at is not None:
         return "Este borrado ya fue restaurado."
-    latest = latest_deletion(db, deletion.item_id)
-    if latest is not None and latest.id != deletion.id:
+    if latest_id is not None and latest_id != deletion.id:
         return "Hay un borrado más reciente de este producto: restaurá ese."
-    pricing = db.query(ProductoPricing).filter(ProductoPricing.item_id == deletion.item_id).first()
     if pricing is None:
         return "El producto no tiene registro de precios."
     if any(getattr(pricing, column) is not None for column in _PRICE_COLUMNS):
         return "El producto ya tiene precios nuevos (Clásica, cuotas o Web Transferencia); no se pisan."
     return None
+
+
+def restore_blocker(db: Session, deletion: ClasicaPriceDeletion) -> Optional[str]:
+    """`blocker_for` with the product's latest deletion and pricing read from the database."""
+    latest = latest_deletion(db, deletion.item_id)
+    pricing = db.query(ProductoPricing).filter(ProductoPricing.item_id == deletion.item_id).first()
+    return blocker_for(deletion, latest.id if latest else None, pricing)
+
+
+def latest_deletion_ids(db: Session, item_ids: Sequence[int]) -> dict[int, int]:
+    """Each product's latest deletion id (newest `deleted_at`, then id), one query per chunk."""
+    result: dict[int, int] = {}
+    for chunk in _chunks(sorted(set(item_ids))):
+        rows = (
+            db.query(ClasicaPriceDeletion.item_id, ClasicaPriceDeletion.id)
+            .filter(ClasicaPriceDeletion.item_id.in_(chunk))
+            .order_by(ClasicaPriceDeletion.deleted_at.desc(), ClasicaPriceDeletion.id.desc())
+        )
+        for item_id, deletion_id in rows:
+            result.setdefault(item_id, deletion_id)
+    return result
 
 
 def restore_deletion(db: Session, deletion: ClasicaPriceDeletion, user_id: int) -> ClasicaPriceDeletion:

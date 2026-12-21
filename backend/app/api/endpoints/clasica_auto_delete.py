@@ -18,14 +18,15 @@ from app.models.clasica_auto_delete import (
     ClasicaAutoDeleteOverride,
     ClasicaPriceDeletion,
 )
-from app.models.producto import ProductoERP
+from app.models.producto import ProductoERP, ProductoPricing
 from app.models.usuario import RolUsuario, Usuario
 from app.services.clasica_auto_delete import (
     RestoreConflict,
     get_settings,
     latest_deletion,
     resolve_rule,
-    restore_blocker,
+    blocker_for,
+    latest_deletion_ids,
     restore_deletion,
 )
 
@@ -110,27 +111,50 @@ def _user_name(db: Session, user_id: Optional[int]) -> Optional[str]:
     return user.nombre if user is not None else None
 
 
+def _deletion_responses(db: Session, deletions: list[ClasicaPriceDeletion]) -> list[DeletionResponse]:
+    """The rows with their product, user names and whether they can be restored: a few batched reads per page."""
+    if not deletions:
+        return []
+    item_ids = sorted({d.item_id for d in deletions})
+    user_ids = sorted({u for d in deletions for u in (d.deleted_by, d.restored_by) if u is not None})
+    productos = {
+        p.item_id: p
+        for p in db.query(ProductoERP.item_id, ProductoERP.codigo, ProductoERP.descripcion).filter(
+            ProductoERP.item_id.in_(item_ids)
+        )
+    }
+    nombres = dict(db.query(Usuario.id, Usuario.nombre).filter(Usuario.id.in_(user_ids)).all()) if user_ids else {}
+    pricings = {p.item_id: p for p in db.query(ProductoPricing).filter(ProductoPricing.item_id.in_(item_ids))}
+    latest = latest_deletion_ids(db, item_ids)
+    responses = []
+    for deletion in deletions:
+        producto = productos.get(deletion.item_id)
+        responses.append(
+            DeletionResponse(
+                id=deletion.id,
+                item_id=deletion.item_id,
+                codigo=producto.codigo if producto else None,
+                descripcion=producto.descripcion if producto else None,
+                deleted_at=deletion.deleted_at,
+                source=deletion.source,
+                action=deletion.action,
+                reasons=list(deletion.reasons or []),
+                previous_price=_float(deletion.precio_lista_ml),
+                previous_markup=_float(deletion.markup_calculado),
+                kept_markup=_float(deletion.kept_markup),
+                kept_markup_source=deletion.kept_markup_source,
+                average_sales_count=deletion.average_sales_count,
+                deleted_by_name=nombres.get(deletion.deleted_by),
+                restored_at=deletion.restored_at,
+                restored_by_name=nombres.get(deletion.restored_by),
+                can_restore=blocker_for(deletion, latest.get(deletion.item_id), pricings.get(deletion.item_id)) is None,
+            )
+        )
+    return responses
+
+
 def _deletion_response(db: Session, deletion: ClasicaPriceDeletion) -> DeletionResponse:
-    producto = db.get(ProductoERP, deletion.item_id)
-    return DeletionResponse(
-        id=deletion.id,
-        item_id=deletion.item_id,
-        codigo=producto.codigo if producto else None,
-        descripcion=producto.descripcion if producto else None,
-        deleted_at=deletion.deleted_at,
-        source=deletion.source,
-        action=deletion.action,
-        reasons=list(deletion.reasons or []),
-        previous_price=_float(deletion.precio_lista_ml),
-        previous_markup=_float(deletion.markup_calculado),
-        kept_markup=_float(deletion.kept_markup),
-        kept_markup_source=deletion.kept_markup_source,
-        average_sales_count=deletion.average_sales_count,
-        deleted_by_name=_user_name(db, deletion.deleted_by),
-        restored_at=deletion.restored_at,
-        restored_by_name=_user_name(db, deletion.restored_by),
-        can_restore=restore_blocker(db, deletion) is None,
-    )
+    return _deletion_responses(db, [deletion])[0]
 
 
 def _settings_response(db: Session) -> SettingsResponse:
@@ -265,7 +289,7 @@ def list_deletions(
         .all()
     )
     return DeletionPage(
-        items=[_deletion_response(db, r) for r in rows],
+        items=_deletion_responses(db, rows),
         total=total,
         page=page,
         page_size=page_size,

@@ -47,7 +47,6 @@ beforeEach(() => {
     data: { stock_days: 30, paused_days: 45, action: 'delete', safety_markup: 8 },
   });
   clasicaAutoDeleteAPI.saveProduct.mockImplementation((id, body) => Promise.resolve({ data: { ...STATE, override: body } }));
-  vi.spyOn(window, 'confirm').mockReturnValue(true);
 });
 
 describe('ClasicaAutoDeleteProductModal', () => {
@@ -88,6 +87,7 @@ describe('ClasicaAutoDeleteProductModal', () => {
     renderModal();
     expect(await screen.findByText(/Publicaciones pausadas/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Restaurar' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Sí, restaurar' }));
     await waitFor(() => expect(clasicaAutoDeleteAPI.restore).toHaveBeenCalledWith(9));
   });
 
@@ -95,6 +95,7 @@ describe('ClasicaAutoDeleteProductModal', () => {
     clasicaAutoDeleteAPI.restore.mockRejectedValue({ response: { status: 409, data: { detail: 'Ya tiene precio' } } });
     renderModal();
     fireEvent.click(await screen.findByRole('button', { name: 'Restaurar' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Sí, restaurar' }));
     expect(await screen.findByText('Ya tiene precio')).toBeInTheDocument();
   });
 });
