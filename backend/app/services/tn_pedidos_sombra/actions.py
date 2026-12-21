@@ -3,8 +3,9 @@
 
 - `move_ssos_10_to_20`: the order was in the commercial area (10) and TN now shows it paid
   (`wsSaleOrder_funUpdateSSOS_ID`, to confirm).
-- `cancel`: a TN cancelled or voided order GBP created and that is still before the preparation states: move it to
-  "Pendiente WEB" (2) and delete it. Proposed method, to confirm with GBP.
+- `cancel`: a TN cancelled or voided order GBP created and that is still before the preparation states. How GBP
+  cancels is to confirm with GBP: on prod, a person deletes the order (history type 20) and `SaleOrder_funDeleteData`
+  is not what GBP uses (owner, 21/12).
 - `cancel_manual`: the same, but GBP's order is already in 20 or 50: a person handles it.
 """
 

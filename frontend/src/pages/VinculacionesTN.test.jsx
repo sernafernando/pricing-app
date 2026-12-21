@@ -9,6 +9,7 @@ import { useLocation } from 'react-router-dom';
 import { renderWithRouter } from '../test/renderWithRouter';
 import { vinculacionesTNAPI } from '../services/vinculacionesTNAPI';
 import { pedidosAPI } from '../components/vinculacionesTN/pedidosApi';
+import { formatPrecio } from '../components/vinculacionesTN/vinculacionesFormat';
 import VinculacionesTN from './VinculacionesTN';
 
 vi.mock('../services/vinculacionesTNAPI', () => ({
@@ -126,7 +127,15 @@ const DETALLE = {
         equal: true,
         expected: false,
       },
-      shipping_item: { ours: 2953, gbp: 2954, equal: false, expected: false, informational: true },
+      shipping: { ours: '1000.00', gbp: null, equal: false, expected: false },
+      payment_discount: { ours: '-100.00', gbp: '-100.00', equal: true, expected: false },
+      discounts: {
+        ours: { gateway: '121.00', coupon: '0.00', promotional: '0.00' },
+        gbp: { soh_discount: '0.00', lines_without_item: [] },
+        equal: null,
+        expected: false,
+        informational: true,
+      },
     },
     context: { gbp_created_at: '2026-12-21T14:56:00-03:00', paid_before_gbp_created: false },
   },
@@ -748,7 +757,13 @@ describe('VinculacionesTN — Pedidos (the shadow of the GBP orders)', () => {
     expect(within(fila('Estado del pedido')).getByText('Esperada')).toBeInTheDocument();
     expect(within(fila('Estado del pedido')).getByText(/Decisión del dueño/)).toBeInTheDocument();
     expect(within(fila('Sucursal')).getByText('Igual')).toBeInTheDocument();
-    expect(within(fila('Ítem del envío')).getByText('Informativo')).toBeInTheDocument();
+    expect(within(fila('Envío')).getAllByRole('cell').map((c) => c.textContent)).toEqual([
+      formatPrecio('1000.00'),
+      '—',
+      'Diferencia',
+    ]);
+    expect(within(fila('Descuento por medio de pago')).getByText('Igual')).toBeInTheDocument();
+    expect(within(fila('Descuentos de Tienda Nube')).getByText('Informativo')).toBeInTheDocument();
     expect(within(fila('Renglones')).getAllByText(/ítem 10 × 2 a \$ 1\.000/)).toHaveLength(2);
     expect(screen.getByText(/Estaba pagado en ese momento: No/)).toBeInTheDocument();
   });

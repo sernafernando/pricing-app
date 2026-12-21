@@ -22,10 +22,11 @@ SSOS_AREA_COMERCIAL = 10  # "En Area Comercial": the owner's decision for an ord
 SSOS_PAID = 20  # "En Preparación"
 SSOS_GBP_UNPAID = 5  # what GBP's module uses for an unpaid order: ours (10) against it is expected
 SSOS_OK_FOR_EMISSION = 50
-# In these states a person must cancel the order; before them a delete is enough (`SaleOrder_funDeleteData` works only
-# on "Pendiente WEB", ssos 2).
+# In these states a person must cancel the order. The WS method to cancel one before them is to confirm with GBP: on
+# prod GBP users delete orders (`tb_sale_order_header_history` type 20, even from 20 and 50) and the owner says
+# `SaleOrder_funDeleteData` is not what GBP uses ("no usa ese para los pendientes web").
 SSOS_CANCEL_BY_HAND = (SSOS_PAID, SSOS_OK_FOR_EMISSION)
-CANCEL_METHOD = "wsSaleOrder_funUpdateSSOS_ID(2) + SaleOrder_funDeleteData"
+CANCEL_METHOD = "to_confirm_with_gbp"
 
 # Proposed payment condition (`st_id`): 26 "06-Tienda Nube" when TN shows the order paid at build time, else 19
 # "02-Contado Cobranza Diferida". It matches today's observed use; the owner's rule is still open, so the shadow only
@@ -43,13 +44,17 @@ PAYMENT_KINDS = (
 )
 ST_ID_BY_PAYMENT_KIND: dict[str, tuple[int, int]] = {kind: (ST_ID_PAID, ST_ID_UNPAID) for kind in PAYMENT_KINDS}
 
-# Shipping is a line with one of these items in GBP's module; which one and when is still to be learned, so ours is
-# always the first and the comparison records the one GBP used.
+# What GBP's module does on prod since 01/10 (owner, 21/12: "fijate en los pedidos de tn que ya tenemos desde gbp"):
+# - 2953 "Envio tienda nube" (IVA 10.5 %): qty 1 at the shipping the customer pays, without the item's IVA; no line
+#   when the customer pays no shipping.
+# - 2954 "Descuento pago tienda nube" (IVA 21 %): qty -1 at TN's payment-method discount (`discount_gateway`), without
+#   the item's IVA. It is not a shipping item.
+# Both IVA rates come from `tb_item_taxes`, like every other item.
 SHIPPING_ITEM_ID = 2953
-SHIPPING_ITEM_IDS = (2953, 2954)
-SHIPPING_IVA_DIVISOR = Decimal("1.21")  # the owner's rule for shipping (S2), not an item's rate
+PAYMENT_DISCOUNT_ITEM_ID = 2954
+SPECIAL_ITEM_IDS = (SHIPPING_ITEM_ID, PAYMENT_DISCOUNT_ITEM_ID)
 
-LINE_KINDS = ("product", "shipping")
+LINE_KINDS = ("product", "shipping", "payment_discount")
 
 # GBP's order must exist this long after TN created the order before it counts as missing.
 GBP_MISSING_AFTER = timedelta(minutes=30)

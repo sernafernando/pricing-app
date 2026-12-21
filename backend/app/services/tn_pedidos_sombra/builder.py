@@ -98,13 +98,18 @@ def _product_line(line: Any, ctx: BuildContext, reasons: list[str]) -> dict[str,
     return entry
 
 
-def _shipping_line(order: Any) -> dict[str, Any]:
-    cost = Decimal(order.shipping_cost_customer or 0)
+def _special_line(
+    kind: str, item_id: int, qty: int, amount: Decimal, ctx: BuildContext, reasons: list[str]
+) -> dict[str, Any]:
+    """A shipping or payment-discount line as GBP's module writes it: `amount` without the item's own IVA."""
+    percent = ctx.iva_percent_by_item.get(item_id)
+    if percent is None:
+        reasons.append("item_iva_missing")
     return {
-        "kind": "shipping",
-        "item_id": c.SHIPPING_ITEM_ID,
-        "qty": 1,
-        "price": money(_without_iva(cost, c.SHIPPING_IVA_DIVISOR)),
+        "kind": kind,
+        "item_id": item_id,
+        "qty": qty,
+        "price": money(_without_iva(amount, 1 + percent / 100)) if percent is not None else None,
         "prli_id": c.PRLI_ID,
         "stor_id": c.STOR_ID,
         "curr_id": c.CURR_ID,
@@ -125,8 +130,14 @@ def build(order: Any, lines: Sequence[Any], ctx: BuildContext) -> BuildResult:
     if order.number is None:
         reasons.append("order_number_missing")
     payload_lines = [_product_line(line, ctx, reasons) for line in sorted(lines, key=lambda line: line.tn_line_id)]
-    if order.shipping_pickup_type == "ship":
-        payload_lines.append(_shipping_line(order))
+    shipping = Decimal(order.shipping_cost_customer or 0)
+    if shipping > 0:
+        payload_lines.append(_special_line("shipping", c.SHIPPING_ITEM_ID, 1, shipping, ctx, reasons))
+    payment_discount = Decimal(order.discount_gateway or 0)
+    if payment_discount > 0:
+        payload_lines.append(
+            _special_line("payment_discount", c.PAYMENT_DISCOUNT_ITEM_ID, -1, payment_discount, ctx, reasons)
+        )
     payload = {
         "bra_id": c.BRA_ID,
         "cust_id": cust_id,

@@ -69,8 +69,8 @@ class TestEqualOrders:
                 True,
                 False,
             ),
-            "shipping_present": (False, False, True, False),
-            "shipping_item": (None, None, True, False),
+            "shipping": (None, None, True, False),
+            "payment_discount": (None, None, True, False),
             "total": ("1210.00", "1210.00", True, False),
             "discounts": (
                 {"gateway": "0.00", "coupon": "0.00", "promotional": "0.00"},
@@ -182,37 +182,64 @@ class TestLines:
         ]
 
 
+PRODUCT = GbpLine(10, Decimal("1"), Decimal("1000.00"))
+
+
 class TestShipping:
     def ship(self) -> object:
         return make_order(
-            shipping_pickup_type="ship", shipping_cost_customer=Decimal("1210.00"), total=Decimal("2420.00")
+            shipping_pickup_type="ship", shipping_cost_customer=Decimal("1105.00"), total=Decimal("2315.00")
         )
 
-    def test_the_shipping_line_is_compared_apart_and_records_which_item_gbp_used(self) -> None:
-        gbp = gbp_order(
-            total=Decimal("2420.00"),
-            lines=(GbpLine(10, Decimal("1"), Decimal("1000.00")), GbpLine(2954, Decimal("1"), Decimal("1000.00"))),
-        )
+    def test_the_shipping_line_2953_is_compared_apart_by_amount(self) -> None:
+        gbp = gbp_order(total=Decimal("2315.00"), lines=(PRODUCT, GbpLine(2953, Decimal("1"), Decimal("1000.40"))))
 
         comparison = run(self.ship(), gbp=gbp)
 
         assert comparison.status == "match"
         assert comparison.fields["lines"]["equal"] is True
-        present, item = comparison.fields["shipping_present"], comparison.fields["shipping_item"]
-        assert (present["ours"], present["gbp"], present["equal"]) == (True, True, True)
-        assert (item["ours"], item["gbp"], item.get("informational")) == (2953, 2954, True)
+        shipping = comparison.fields["shipping"]
+        assert (shipping["ours"], shipping["gbp"], shipping["equal"]) == ("1000.00", "1000.40", True)
 
     def test_gbp_without_the_shipping_line_is_a_diff(self) -> None:
-        comparison = run(self.ship(), gbp=gbp_order(total=Decimal("2420.00")))
+        comparison = run(self.ship(), gbp=gbp_order(total=Decimal("2315.00")))
 
-        assert unexplained(comparison) == ["shipping_present"]
+        assert unexplained(comparison) == ["shipping"]
+        assert (comparison.fields["shipping"]["ours"], comparison.fields["shipping"]["gbp"]) == ("1000.00", None)
 
     def test_gbp_with_a_shipping_line_where_we_have_none_is_a_diff(self) -> None:
-        gbp = gbp_order(
-            lines=(GbpLine(10, Decimal("1"), Decimal("1000.00")), GbpLine(2953, Decimal("1"), Decimal("0")))
-        )
+        gbp = gbp_order(lines=(PRODUCT, GbpLine(2953, Decimal("1"), Decimal("500.00"))))
 
-        assert unexplained(run(gbp=gbp)) == ["shipping_present"]
+        assert unexplained(run(gbp=gbp)) == ["shipping"]
+
+    def test_a_shipping_amount_more_than_one_peso_away_is_a_diff(self) -> None:
+        gbp = gbp_order(total=Decimal("2315.00"), lines=(PRODUCT, GbpLine(2953, Decimal("1"), Decimal("826.45"))))
+
+        assert unexplained(run(self.ship(), gbp=gbp)) == ["shipping"]
+
+
+class TestPaymentDiscount:
+    def discounted(self) -> object:
+        return make_order(discount_gateway=Decimal("121.00"), total=Decimal("1089.00"))
+
+    def test_the_payment_discount_line_2954_is_compared_by_signed_amount(self) -> None:
+        gbp = gbp_order(total=Decimal("1089.00"), lines=(PRODUCT, GbpLine(2954, Decimal("-1"), Decimal("100.00"))))
+
+        comparison = run(self.discounted(), gbp=gbp)
+
+        assert comparison.status == "match"
+        discount = comparison.fields["payment_discount"]
+        assert (discount["ours"], discount["gbp"], discount["equal"]) == ("-100.00", "-100.00", True)
+
+    def test_gbp_without_the_payment_discount_line_is_a_diff(self) -> None:
+        comparison = run(self.discounted(), gbp=gbp_order(total=Decimal("1089.00")))
+
+        assert unexplained(comparison) == ["payment_discount"]
+
+    def test_a_2954_line_is_never_read_as_shipping(self) -> None:
+        gbp = gbp_order(total=Decimal("1089.00"), lines=(PRODUCT, GbpLine(2954, Decimal("-1"), Decimal("100.00"))))
+
+        assert run(self.discounted(), gbp=gbp).fields["shipping"]["gbp"] is None
 
 
 class TestNoGbpOrder:

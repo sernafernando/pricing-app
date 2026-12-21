@@ -159,36 +159,64 @@ class TestLines:
 
 
 class TestShipping:
-    def test_a_shipped_order_adds_one_line_with_item_2953_at_the_cost_without_iva(self) -> None:
+    # Owner (21/12): "fijate en los pedidos de tn que ya tenemos desde gbp". GBP's module adds item 2953 ("Envio tienda
+    # nube", IVA 10.5 %) only when the customer pays shipping, at that cost without the item's IVA.
+    def test_a_shipping_the_customer_pays_adds_item_2953_at_the_cost_without_its_own_iva(self) -> None:
         order = make_order(
-            shipping_pickup_type="ship", shipping_cost_customer=Decimal("1210.00"), total=Decimal("2420.00")
+            shipping_pickup_type="ship", shipping_cost_customer=Decimal("1105.00"), total=Decimal("2315.00")
         )
 
-        lines = built(order).payload["lines"]
+        result = built(order)
 
-        assert lines[-1] == {
+        assert result.payload["lines"][-1] == {
             "kind": "shipping", "item_id": 2953, "qty": 1, "price": "1000.00", "prli_id": 10, "stor_id": 1, "curr_id": 1,
         }  # fmt: skip
-        assert [line["kind"] for line in lines] == ["product", "shipping"]
+        assert [line["kind"] for line in result.payload["lines"]] == ["product", "shipping"]
+        assert result.state == "built"
 
-    def test_the_shipping_line_is_there_even_when_the_customer_paid_no_shipping(self) -> None:
-        order = make_order(shipping_pickup_type="ship", shipping_cost_customer=Decimal("0"))
+    @pytest.mark.parametrize("pickup_type", ["ship", "pickup"])
+    def test_no_shipping_line_when_the_customer_pays_no_shipping(self, pickup_type) -> None:
+        order = make_order(shipping_pickup_type=pickup_type, shipping_cost_customer=Decimal("0"))
 
-        assert built(order).payload["lines"][-1]["price"] == "0.00"
+        assert [line["kind"] for line in built(order).payload["lines"]] == ["product"]
 
-    def test_a_pickup_order_has_no_shipping_line(self) -> None:
-        assert [line["kind"] for line in built().payload["lines"]] == ["product"]
+    def test_without_the_shipping_items_iva_the_order_goes_to_review(self) -> None:
+        order = make_order(shipping_pickup_type="ship", shipping_cost_customer=Decimal("1105.00"))
+
+        result = built(order, ctx=make_context(iva_percent_by_item={10: Decimal("21.00")}))
+
+        assert (result.state, result.review_reasons) == ("review", ["item_iva_missing"])
+        assert result.payload["lines"][-1]["price"] is None
 
 
-class TestDiscounts:
-    def test_tn_discounts_are_copied_as_information_and_never_invented_as_lines(self) -> None:
+class TestPaymentDiscount:
+    # GBP's module turns TN's payment-method discount into item 2954 ("Descuento pago tienda nube", IVA 21 %), qty -1.
+    def test_a_payment_method_discount_adds_item_2954_with_qty_minus_one_without_its_iva(self) -> None:
+        order = make_order(discount_gateway=Decimal("121.00"), total=Decimal("1089.00"))
+
+        result = built(order)
+
+        assert result.payload["lines"][-1] == {
+            "kind": "payment_discount", "item_id": 2954, "qty": -1, "price": "100.00", "prli_id": 10, "stor_id": 1,
+            "curr_id": 1,
+        }  # fmt: skip
+        assert result.state == "built"
+
+    def test_shipping_and_payment_discount_can_both_be_there(self) -> None:
         order = make_order(
-            discount_gateway=Decimal("100.00"), discount_coupon=Decimal("5.50"), promotional_discount=Decimal("0")
+            shipping_pickup_type="ship", shipping_cost_customer=Decimal("1105.00"), discount_gateway=Decimal("121.00")
+        )
+
+        assert [line["kind"] for line in built(order).payload["lines"]] == ["product", "shipping", "payment_discount"]
+
+    def test_coupon_and_promotional_discounts_stay_information_only(self) -> None:
+        order = make_order(
+            discount_gateway=Decimal("0"), discount_coupon=Decimal("5.50"), promotional_discount=Decimal("0")
         )
 
         payload = built(order).payload
 
-        assert payload["discounts"] == {"gateway": "100.00", "coupon": "5.50", "promotional": "0.00"}
+        assert payload["discounts"] == {"gateway": "0.00", "coupon": "5.50", "promotional": "0.00"}
         assert [line["kind"] for line in payload["lines"]] == ["product"]
 
 

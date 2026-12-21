@@ -68,8 +68,8 @@ export const CAMPO = {
   st_id: 'Condición de pago (st_id)',
   ssos_id: 'Estado del pedido (ssos)',
   lines: 'Renglones',
-  shipping_present: 'Línea de envío',
-  shipping_item: 'Ítem del envío',
+  shipping: 'Envío (ítem 2953)',
+  payment_discount: 'Descuento por medio de pago (ítem 2954)',
   total: 'Total',
   discounts: 'Descuentos de Tienda Nube',
   gbp_orders: 'Pedidos de GBP para esta orden',
@@ -103,7 +103,7 @@ export function valorTexto(campo, valor) {
       `Promoción ${formatPrecio(valor.promotional)}`,
     ];
   }
-  if (campo === 'total') return formatPrecio(valor);
+  if (campo === 'total' || campo === 'shipping' || campo === 'payment_discount') return formatPrecio(valor);
   return String(valor);
 }
 

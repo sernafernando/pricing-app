@@ -5,6 +5,7 @@ compares the rows not yet `match` with GBP's own order, and writes only `tn_orde
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 
 import pytest
 
@@ -80,6 +81,7 @@ class TestBuild:
 
         order.tn_updated_at = NOW
         order.shipping_pickup_type = "ship"
+        order.shipping_cost_customer = Decimal("1105.00")
         db.flush()
         changed = run_shadow(db, now=NOW + timedelta(minutes=2))
 
@@ -87,7 +89,7 @@ class TestBuild:
         saved = row(db)
         assert saved.tn_updated_at_seen.replace(tzinfo=None) == NOW.replace(tzinfo=None)
         assert saved.built_at > built_at
-        assert saved.payload["lines"][-1]["kind"] == "shipping"
+        assert saved.payload["lines"][-1] | {"kind": "shipping", "price": "1000.00"} == saved.payload["lines"][-1]
 
     def test_a_batch_is_bounded_and_the_newest_orders_go_first(self, db, catalog) -> None:
         for offset in range(3):
@@ -258,7 +260,7 @@ class TestWouldActions:
             {
                 "action": "cancel",
                 "gbp_ssos_id": 5,
-                "method": "wsSaleOrder_funUpdateSSOS_ID(2) + SaleOrder_funDeleteData",
+                "method": "to_confirm_with_gbp",
             }
         ]
         assert (saved.comparison_status, saved.gbp_soh_id) == ("match", 7001)

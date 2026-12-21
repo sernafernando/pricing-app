@@ -3,7 +3,7 @@ payload and what `gbp_lookup` read, and returns the status plus the detail the "
 
 Each field is `{"ours", "gbp", "equal", "expected"}`. `expected` marks a difference the owner decided (ssos 10 where
 GBP's module uses 5 for an unpaid order): it is shown, labelled, and never makes the order a `diff`. Fields flagged
-`informational` (the discounts, which GBP's treatment of is unknown, and which shipping item GBP used) are shown but
+`informational` (TN's coupon and promotional discounts, which GBP's treatment of is unknown) are shown but
 never decide the status.
 """
 
@@ -75,8 +75,24 @@ def _gbp_lines(gbp: GbpOrder) -> list[dict[str, Any]]:
     return [
         {"item_id": line.item_id, "qty": _qty(line.qty), "price": money(line.price)}
         for line in gbp.lines
-        if line.item_id not in c.SHIPPING_ITEM_IDS
+        if line.item_id not in c.SPECIAL_ITEM_IDS
     ]
+
+
+def _special_field(payload: dict[str, Any], gbp: GbpOrder, kind: str, item_id: int) -> dict[str, Any]:
+    """The signed amount (qty x price) of our shipping or payment-discount line against GBP's line with that item;
+    `None` on a side without one. Equal when both lack it or the amounts are within the tolerance."""
+    ours_line = next((line for line in payload["lines"] if line["kind"] == kind), None)
+    gbp_lines = [line for line in gbp.lines if line.item_id == item_id]
+    ours = (
+        money(Decimal(ours_line["price"]) * ours_line["qty"])
+        if ours_line is not None and ours_line["price"] is not None
+        else None
+    )
+    theirs = money(sum((line.qty * line.price for line in gbp_lines), Decimal("0"))) if gbp_lines else None
+    if ours_line is None and not gbp_lines:
+        return _field(None, None, equal=True)
+    return _field(ours, theirs, equal=_same_price(ours, theirs))
 
 
 def _same_price(ours: str | None, gbp: str | None) -> bool:
@@ -123,20 +139,14 @@ def _body_fields(payload: dict[str, Any], gbp: GbpOrder) -> dict[str, dict[str, 
     lines["unmatched_ours"] = unmatched_ours
     lines["unmatched_gbp"] = unmatched_gbp
 
-    ours_shipping = next((line for line in payload["lines"] if line["kind"] == "shipping"), None)
-    gbp_shipping = next((line for line in gbp.lines if line.item_id in c.SHIPPING_ITEM_IDS), None)
     ours_total = Decimal(payload["total"]) if payload["total"] is not None else None
     total_equal = (
         ours_total is not None and gbp.total is not None and abs(ours_total - Decimal(gbp.total)) <= c.TOLERANCE
     )
     return {
         "lines": lines,
-        "shipping_present": _field(ours_shipping is not None, gbp_shipping is not None),
-        "shipping_item": _field(
-            ours_shipping["item_id"] if ours_shipping else None,
-            gbp_shipping.item_id if gbp_shipping else None,
-            informational=True,
-        ),
+        "shipping": _special_field(payload, gbp, "shipping", c.SHIPPING_ITEM_ID),
+        "payment_discount": _special_field(payload, gbp, "payment_discount", c.PAYMENT_DISCOUNT_ITEM_ID),
         "total": _field(payload["total"], money(gbp.total) if gbp.total is not None else None, equal=total_equal),
         # Not comparable: GBP's treatment of TN's discounts is unknown (a no-item line, or none), so `equal` is null.
         "discounts": {

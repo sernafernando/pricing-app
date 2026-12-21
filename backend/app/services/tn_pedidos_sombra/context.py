@@ -15,7 +15,7 @@ from app.models.tb_customer import TBCustomer
 from app.models.tb_item_taxes import TBItemTaxes
 from app.models.tb_tax_name import TBTaxName
 from app.models.tn_vinculaciones import TnVinculoVariante
-from app.services.tn_pedidos_sombra.constants import COMP_ID
+from app.services.tn_pedidos_sombra.constants import COMP_ID, SPECIAL_ITEM_IDS
 
 
 @dataclass(frozen=True)
@@ -70,7 +70,8 @@ def load_context(db: Session, orders: Collection, lines_by_order: Mapping[int, C
             .all()
         ):
             links[variant_id] = VariantLink(estado, item_id)
-    item_ids = {link.item_id for link in links.values() if link.item_id is not None}
+    # The shipping and payment-discount items always: their lines are priced with their own IVA too.
+    item_ids = {link.item_id for link in links.values() if link.item_id is not None} | set(SPECIAL_ITEM_IDS)
     customer_ids = {order.cliente_id for order in orders if order.cliente_id is not None}
     pricing_sellers: dict[int, int] = {}
     gbp_sellers: dict[int, int] = {}

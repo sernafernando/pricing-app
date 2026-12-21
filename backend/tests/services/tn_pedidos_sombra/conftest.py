@@ -64,10 +64,11 @@ def make_line(tn_order_id: int = TN_ID, line_id: int = 1, *, variant_id: int = 1
 
 
 def make_context(**over) -> BuildContext:
-    """Variant 11 linked ok to item 10 (IVA 21 %), customer 77 with Pricing seller 5 and GBP seller 9."""
+    """Variant 11 linked ok to item 10 (IVA 21 %), the shipping item 2953 (10.5 %) and the payment-discount item 2954
+    (21 %), customer 77 with Pricing seller 5 and GBP seller 9."""
     base = {
         "variant_links": {11: VariantLink("ok", 10)},
-        "iva_percent_by_item": {10: Decimal("21.00")},
+        "iva_percent_by_item": {10: Decimal("21.00"), 2953: Decimal("10.50"), 2954: Decimal("21.00")},
         "pricing_seller_by_customer": {77: 5},
         "gbp_seller_by_customer": {77: 9},
     }
@@ -76,7 +77,7 @@ def make_context(**over) -> BuildContext:
 
 
 def seed_catalog(db) -> None:
-    """Items 10 (IVA 21 %) and 20 (IVA 10.5 %), variants 11 -> item 10 (ok) and 21 -> item 20 (falla_gbp), 31 duda;
+    """Items 10 (IVA 21 %) and 20 (IVA 10.5 %), shipping 2953 (10.5 %) and payment discount 2954 (21 %), variants 11 -> item 10 (ok) and 21 -> item 20 (falla_gbp), 31 duda;
     customer 77 with GBP seller 9 and the Pricing seller 5."""
     db.add_all(
         [
@@ -84,6 +85,8 @@ def seed_catalog(db) -> None:
             TBTaxName(comp_id=1, tax_id=2, tax_desc="IVA 10.5%", tax_percentage=Decimal("10.50")),
             TBItemTaxes(comp_id=1, item_id=10, tax_id=1),
             TBItemTaxes(comp_id=1, item_id=20, tax_id=2),
+            TBItemTaxes(comp_id=1, item_id=2953, tax_id=2),
+            TBItemTaxes(comp_id=1, item_id=2954, tax_id=1),
             TnVinculoVariante(tn_variant_id=11, tn_product_id=1, item_id=10, origen="gbp", estado="ok"),
             TnVinculoVariante(tn_variant_id=21, tn_product_id=2, item_id=20, origen="gbp", estado="falla_gbp"),
             TnVinculoVariante(tn_variant_id=31, tn_product_id=3, item_id=30, origen="gbp", estado="duda"),
