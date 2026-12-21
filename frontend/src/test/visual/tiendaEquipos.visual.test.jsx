@@ -140,7 +140,7 @@ beforeEach(() => {
       const productos = TIENDA.filter((p) => ids.includes(String(p.item_id)));
       return Promise.resolve({ data: { productos, total: productos.length } });
     }
-    if (url === '/pricing-constants/actual') return Promise.resolve({ data: { varios_porcentaje: 7.2 } });
+    if (url === '/pricing-constants/actual') return Promise.resolve({ data: { costo_d_porcentaje: 7.2 } });
     if (url === '/tipo-cambio-hoy') return Promise.resolve({ data: { tipo_cambio: 1000 } });
     if (url === '/tipo-cambio/actual') return Promise.resolve({ data: { compra: 1000, venta: 1000 } });
     if (url === '/markups-tienda/config/markup_web_tarjeta') return Promise.resolve({ data: { valor: 22 } });

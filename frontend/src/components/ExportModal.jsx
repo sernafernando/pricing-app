@@ -899,7 +899,7 @@ export default function ExportModal({
               <p className={styles.description}>
                 Exporta la lista de precios sugeridos. El precio se calcula como:
                 <br />
-                <strong>costo × (1 + varios%) × (1 + (markup clásica + markup sugerido)%)</strong>
+                <strong>costo × (1 + costo D%) × (1 + (markup clásica + markup sugerido)%)</strong>
                 <br />
                 <strong>Incluye:</strong> Marca, Categoría, Subcategoría, Código, Descripción, Stock, Markups, Precio Sugerido s/IVA, Precio Sugerido c/IVA
               </p>
