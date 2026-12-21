@@ -35,5 +35,9 @@ def test_the_other_users_ventas_export_header_keeps_its_tp_free_gauss_columns():
 
 
 def test_the_metricas_csv_renames_for_tp_solo_are_neutral():
-    assert ml_metricas.TP_SOLO_CSV_RENAMES == {"Total TP": "Total", "TP incompletas": "Incompletas"}
+    assert ml_metricas.TP_SOLO_CSV_RENAMES == {
+        "Costo TP": "Costo",
+        "Total TP": "Total",
+        "TP incompletas": "Incompletas",
+    }
     assert not any("TP" in new for new in ml_metricas.TP_SOLO_CSV_RENAMES.values())
