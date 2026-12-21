@@ -205,6 +205,7 @@ class TestNoDataGoldenNoRegression:
             "stock",
             "precio_lista_ml",
             "clasica_origin",  # clasica-auto-delete S7: badge data of a rule-set Clásica price (null = normal)
+            "envio_clasica_rango",  # "Verificar costo de envío" badge: Clásica MLAs' shipping range (null = one cost)
             "markup",
             "usuario_modifico",
             "fecha_modificacion",

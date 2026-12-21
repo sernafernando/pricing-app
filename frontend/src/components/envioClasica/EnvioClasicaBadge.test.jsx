@@ -7,7 +7,8 @@ import { render, screen } from '@testing-library/react';
 
 vi.mock('../../contexts/PermisosContext', () => ({ usePermisos: () => ({ tienePermiso: () => true }) }));
 
-import EnvioClasicaBadge, { envioClasicaTitle } from './EnvioClasicaBadge';
+import EnvioClasicaBadge from './EnvioClasicaBadge';
+import { envioClasicaTitle } from './envioClasica';
 import { ClasicaCell } from '../tienda/TiendaCells';
 import TiendaTarjetas from '../tienda/TiendaTarjetas';
 import { priceColumns } from '../publicacionesMl/priceColumns';
