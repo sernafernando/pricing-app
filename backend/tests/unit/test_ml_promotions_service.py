@@ -1575,3 +1575,44 @@ class TestBoundedMlaIdsParam:
         assert "mla = ANY(:mla_ids)" in executed_query
         bound_params = mock_conn.execute.call_args[0][1]
         assert bound_params["mla_ids"] == ["MLA1"]
+
+
+class TestFetchDisplayPromotionsForMlas:
+    """Tienda's Precio Clásica: the panel's display read (`fetch_item_promotions(active_only=True)`) for many MLAs
+    in ONE query, grouped by MLA, with the same catalog name and expiry rules."""
+
+    def test_one_query_grouped_by_mla_with_the_panels_rules(self) -> None:
+        from app.services.ml_promotions_service import fetch_display_promotions_for_mlas
+
+        mock_engine = MagicMock()
+        mock_conn = MagicMock()
+        mock_engine.connect.return_value.__enter__.return_value = mock_conn
+        mock_conn.execute.return_value.fetchall.return_value = [
+            _make_item_promotion_row(mla="MLA1", promotion_id="P1", status="started", catalog_name="Hot Sale"),
+            _make_item_promotion_row(mla="MLA2", promotion_id="P2", status="candidate"),
+            _make_item_promotion_row(
+                mla="MLA2",
+                promotion_id="P-VENCIDA",
+                status="started",
+                catalog_finish_date=datetime(2020, 1, 1, tzinfo=UTC),
+            ),
+        ]
+
+        with patch("app.services.ml_promotions_service.get_mlwebhook_engine", return_value=mock_engine):
+            result = fetch_display_promotions_for_mlas(["MLA2", "MLA1", "MLA1", ""])
+
+        assert mock_conn.execute.call_count == 1
+        sql, params = mock_conn.execute.call_args.args
+        assert "ANY(:mlas)" in str(sql)
+        assert "'candidate', 'started', 'pending'" in str(sql)
+        assert params == {"mlas": ["MLA1", "MLA2"]}
+        assert [p["promotion_id"] for p in result["MLA1"]] == ["P1"]
+        assert result["MLA1"][0]["name"] == "Hot Sale"
+        assert [p["promotion_id"] for p in result["MLA2"]] == ["P2"]
+
+    def test_no_mlas_reads_nothing(self) -> None:
+        from app.services.ml_promotions_service import fetch_display_promotions_for_mlas
+
+        with patch("app.services.ml_promotions_service.get_mlwebhook_engine") as engine:
+            assert fetch_display_promotions_for_mlas([]) == {}
+        engine.assert_not_called()

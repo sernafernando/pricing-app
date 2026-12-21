@@ -4,7 +4,7 @@ Shared Pydantic models for the productos module.
 All schemas used across productos sub-modules live here.
 """
 
-from typing import Optional, List, Literal, Tuple
+from typing import Any, Dict, Optional, List, Literal, Tuple
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from datetime import datetime, date
 import logging
@@ -211,6 +211,9 @@ class ProductoTiendaResponse(BaseModel):
     mejor_oferta_markup: Optional[float] = None
     mejor_oferta_porcentaje_rebate: Optional[float] = None
     mejor_oferta_fecha_hasta: Optional[date] = None
+    # The promotions active on the Clásica publication, as the Publicaciones ML panel's "Activa ahora" rows
+    # (`tienda_promo_clasica`); empty without one. Precio Clásica shows these, never the best offer above.
+    promos_clasica_activas: List[Dict[str, Any]] = []
     out_of_cards: Optional[bool] = False
     color_marcado: Optional[str] = None
     color_marcado_tienda: Optional[str] = None
