@@ -217,6 +217,12 @@ describe('S3-S7: the audit', () => {
     await waitFor(() => expect(auditCalls().at(-1)).toMatchObject({ orden: 'unidades_periodo', dir: 'desc' }));
   });
 
+  it('with the 30D period the table has no period units column repeating the 30D one', async () => {
+    await audit({ periodLabel: '30D' });
+    expect(within(table()).queryByRole('button', { name: /^Ventas 30D/ })).toBeNull();
+    expect(within(table()).getAllByRole('button', { name: /^30D/ })).toHaveLength(1);
+  });
+
   it('a sortable header sorts the audit by its key', async () => {
     const user = userEvent.setup();
     await audit();

@@ -44,6 +44,9 @@ export const AUDIT_COLUMN_OPTIONS = [
 /** The units column of the page's period ("Ventas 7D", "Ventas mes"): Métricas' own word for the period. */
 export const periodUnitsLabel = (periodLabel) => `Ventas ${periodLabel}`;
 
+/** Whether the period's units get their own column: not for the 30D period, whose units are "Ventas 30D" itself. */
+export const hasPeriodUnits = (periodLabel) => Boolean(periodLabel) && periodLabel !== '30D';
+
 // The sales figures the period drives (S8): their "30D" says the period instead, as the Board's columns do.
 const PERIOD_FIGURES = new Set(['markup_30d', 'facturado_30d', 'total_gauss_30d']);
 
@@ -55,9 +58,8 @@ export const auditColumnOptions = ({ canSeeSales, canSeeMargin, periodLabel = nu
   AUDIT_COLUMN_OPTIONS.flatMap((option) => {
     if ((option.sales && !canSeeSales) || (option.margin && !canSeeMargin)) return [];
     const named = periodLabel && PERIOD_FIGURES.has(option.id) ? { ...option, label: option.label.replace('30D', periodLabel) } : option;
-    // The period's units lead the Ventas group, as the Board's units column does; the 30D period's units are
-    // "Ventas 30D" itself, so no second column repeats them.
-    return periodLabel && periodLabel !== '30D' && option.id === 'unidades_7d'
+    // The period's units lead the Ventas group, as the Board's units column does.
+    return hasPeriodUnits(periodLabel) && option.id === 'unidades_7d'
       ? [{ id: 'unidades_periodo', label: periodUnitsLabel(periodLabel), group: VENTAS, sales: true }, named]
       : [named];
   });

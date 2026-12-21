@@ -16,7 +16,7 @@ import {
 } from '../../publicacionesMl/MetricsCells';
 import { formatUnits } from '../../../utils/metricasMlFormat';
 import { auditMarkup, auditMetrics, drillOf, fromVariants, isPack, salesSplit, valueOf } from './stockAuditRows';
-import { AUDIT_GROUPS, periodUnitsLabel } from './auditOptions';
+import { AUDIT_GROUPS, hasPeriodUnits, periodUnitsLabel } from './auditOptions';
 import cellStyles from '../../publicacionesMl/cells.module.css';
 import nodeStyles from '../../publicacionesMl/NodeCells.module.css';
 import styles from './StockAudit.module.css';
@@ -419,7 +419,7 @@ function buildAuditColumns({ canSeeSales, canSeeMargin, rate, nivel, onToggle, o
   ];
   if (canSeeSales) {
     columns.push(
-      ...(periodLabel
+      ...(hasPeriodUnits(periodLabel)
         ? [
             {
               key: 'unidades_periodo',
