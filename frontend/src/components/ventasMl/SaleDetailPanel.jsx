@@ -120,7 +120,7 @@ function costoItemCantidad(item) {
 // same chain order the backend already applies them.
 const DEDUCCION_LABELS = {
   costo_mercaderia: 'Costo de mercadería',
-  costo_tp: 'Costo TP',
+  costo_tp: 'Costo',
   envio_flex: 'Envío Flex',
   varios: '% de varios',
 };
@@ -133,7 +133,7 @@ const DEDUCCION_LABELS = {
 function chainFrom(data) {
   const tp = data.cadena_total_tp;
   if (tp) {
-    return { ...tp, total: tp.total_tp ?? null, markup: tp.markup_tp ?? null, label: 'Total TP', markupLabel: 'Markup TP' };
+    return { ...tp, total: tp.total_tp ?? null, markup: tp.markup_tp ?? null, label: 'Total', markupLabel: 'Markup' };
   }
   const gauss = data.cadena_total_gauss;
   if (!gauss) return null;
@@ -694,7 +694,7 @@ export default function SaleDetailPanel({
                         "unknown". */}
                     <p className={styles.stateText}>
                       {(() => {
-                        if (cadenaTotal.tp_incompleto) return 'Total TP incompleto: falta el costo TP.';
+                        if (cadenaTotal.tp_incompleto) return 'Total incompleto: falta el costo.';
                         // A hidden cost is not an unknown one: it never names the missing link.
                         const unresolved = lineasGauss.find((linea) => linea.monto === null && !costoOculto(linea));
                         if (unresolved) {

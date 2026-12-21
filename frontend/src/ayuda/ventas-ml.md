@@ -19,6 +19,8 @@ Afiná con los filtros:
 - **Solo con alertas**: deja únicamente las ventas que tienen algo para revisar.
 - **Incluir**: tildes para mostrar u ocultar ventas A revisar, En disputa, Mixta, Provisorio y Canceladas. Cuando ocultás una categoría, te dice cuántas está escondiendo.
 
+Con **Acceso solo TP-Link** no aparecen **Tienda** ni **Marca**: siempre se ve la tienda TP-Link. La tabla, las tarjetas, el detalle y el CSV dicen **Total**, **Markup**, **Costo** e **Incompleto**, sin "TP".
+
 Mirá las tarjetas de totales: cantidad de ventas, facturado bruto, neto de ML, Total Gauss, markup promedio y las ventas que todavía no tienen Total Gauss utilizable. Las ventas sin cobro efectivo se cuentan aparte.
 
 En la tabla, cada fila muestra el producto (con SKU y MLA; si hay varios, un cartel +N productos), la orden, el comprador, el estado, el envío, el importe, el neto y el Total Gauss. La columna **Sell out** muestra el sell out que se le asignó a la venta (≈ si el tipo de cambio todavía es estimado, "a definir" si no tiene); en un pack, la suma de sus ventas. No hay columna de sell in: el costo de la venta es el **costo SI**, que ya lo tiene descontado, y el sell out se suma a la ganancia.

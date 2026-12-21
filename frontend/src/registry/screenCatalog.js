@@ -20,7 +20,7 @@
  * Sidebar.jsx sources and fails on any drift.
  */
 
-const OTRAS = 'Otras';
+export const OTRAS = 'Otras';
 
 // Routes intentionally left out of the catalog (each must still exist in App.jsx).
 // /test-stats-dinamicos: developer test page (TestStatsDinamicos.jsx), no sidebar

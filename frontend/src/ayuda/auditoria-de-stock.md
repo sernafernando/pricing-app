@@ -10,6 +10,7 @@ Muestra cuánto stock hay, cuánto vale y cómo rota, por marca, categoría o pr
 - Arriba, los filtros:
   - **Buscar**: por título, MLA, SKU/EAN o producto.
   - **Marca**, **Categoría**, **Subcategoría** y **PM**: los mismos filtros de Métricas. Cada lista ofrece lo que queda con los demás filtros puestos.
+    Con **Acceso solo TP-Link** no aparece **Marca**: solo se ve TP-Link.
   - **Canal** (**ML**, **Por fuera**, **Todo**): aparece solo si tenés permiso para más de un canal de Métricas. Cambia solo las columnas de ventas (ventas, markup, facturado, última venta, ageing y cobertura). Sin ese permiso la auditoría usa el canal ML.
   - **Ocultar sin stock** (apagado al entrar): deja afuera los productos con stock total (ERP + Full) en 0.
 - **Valor stock**: el valor del stock **ERP**, **Full** y **total**, en USD y abajo en pesos, a costo SI sin IVA con el dólar BNA de hoy. Sigue a los filtros.

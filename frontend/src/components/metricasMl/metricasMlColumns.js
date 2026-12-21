@@ -90,7 +90,7 @@ export function buildBoardColumns({
   conIva = false,
 }) {
   const showTp = tpOn || tpSolo;
-  const markupHeader = tpSolo ? 'Markup TP' : 'Markup act.';
+  const markupHeader = tpSolo ? 'Markup' : 'Markup act.';
   const columns = [
     { id: 'producto', group: 'producto', header: productHeader(groupBy, dimension), enableHiding: false },
     // Todo mixes ML and fuera rows: each says which it is (`rows[].canal`, vpf-metricas-canal-fe C3).
@@ -104,7 +104,7 @@ export function buildBoardColumns({
     { id: 'units_30d', group: 'ventas', header: '30D' },
     { id: 'units_trend', group: 'ventas', header: 'Tendencia' },
     // "Costos TP": the markup of TP-store operations is Markup TP; the header's tooltip says so.
-    { id: 'markup', group: 'markup', header: markupHeader, ...(showTp ? { title: TP_MARKUP_HINT } : {}) },
+    { id: 'markup', group: 'markup', header: markupHeader, ...(showTp && !tpSolo ? { title: TP_MARKUP_HINT } : {}) },
     { id: 'markup_delta', group: 'markup', header: 'vs anterior' },
     { id: 'markup_trend', group: 'markup', header: 'Tendencia 90D' },
     { id: 'markup_range', group: 'markup', header: 'Mín / Máx 90D' },
@@ -116,7 +116,7 @@ export function buildBoardColumns({
       ? [{ id: 'costo_canal', group: 'resultado', header: `Costo (${COSTO_LABELS[costo] ?? COSTO_LABELS.costo_d})` }]
       : []),
     // "Costos TP" on: Total TP next to Total Gauss, which stays.
-    ...(showTp ? [{ id: 'total_tp', group: 'resultado', header: 'Total TP' }] : []),
+    ...(showTp ? [{ id: 'total_tp', group: 'resultado', header: tpSolo ? 'Total' : 'Total TP' }] : []),
     // Only once the board subtracts ads: the Product Ads (net of IVA) charged to the row.
     ...(adsOn ? [{ id: 'ads_cost', group: 'publicidad', header: 'Publicidad restada (neta de aportes)' }] : []),
     { id: 'last_sale', group: 'rotacion', header: 'Última venta' },

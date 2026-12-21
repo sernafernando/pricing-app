@@ -169,6 +169,9 @@ Piden el permiso ml_metricas.ver_ganancia.
 **¿Qué hace "Costos TP"?**
 En las operaciones de la tienda TP-Link usa el costo TP: el **Total Gauss**, el **markup** y el **markup c/ SO** de esas operaciones se calculan con el costo TP. Las demás tiendas no cambian. El **Total TP** se sigue mostrando aparte.
 
+**¿Qué ve un usuario con Acceso solo TP-Link?**
+Solo las ventas de la tienda TP-Link, con el costo de lista 8. Para él las tarjetas y columnas dicen **Total**, **Markup**, **Costo** e **Incompleto** (sin "TP"), y no tiene los filtros de tienda ni de marca.
+
 **¿Y si el producto no tiene costo TP?**
 En una venta de la tienda TP-Link cuyo producto no está en la lista de TP-Link, el costo TP es el costo de lista de GBP vigente el día de la venta, tal cual está cargado (sin costo SI ni ningún ajuste), pasado a pesos con el tipo de cambio de esa misma venta. Si después se carga en la lista de TP-Link, ese costo lo reemplaza. Sin ninguno de los dos, la venta sigue como **Total TP incompleto**.
 

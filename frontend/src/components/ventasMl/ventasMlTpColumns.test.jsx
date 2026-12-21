@@ -21,10 +21,11 @@ const order = (over = {}) => ({
 });
 
 describe('TP columns', () => {
-  it('replace Total Gauss with Total TP and keep every other column in place', () => {
+  it('replace Total Gauss with Total and keep every other column in place', () => {
     expect(TP_COLUMNS.map((c) => c.id)).toEqual(COLUMNS.map((c) => (c.id === 'total_gauss' ? 'total_tp' : c.id)));
     expect(TP_COLUMNS.some((c) => /gauss/i.test(`${c.id} ${c.header}`))).toBe(false);
-    expect(totalTp.header).toBe('Total TP');
+    expect(totalTp.header).toBe('Total');
+    expect(TP_COLUMNS.some((c) => /TP/.test(String(c.header)))).toBe(false);
     expect(totalTp.enableHiding).toBe(false);
   });
 

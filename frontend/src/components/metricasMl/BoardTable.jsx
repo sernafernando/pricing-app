@@ -95,7 +95,7 @@ function StockCell({ value }) {
 
 /** "Costos TP": the row's known Total TP, or a dash -- marked "incompleto" when its TP-store lines lack a TP
  * cost, plain when it has no TP-store sale -- and the count of lines without a TP cost. Never 0 for unknown. */
-function TotalTpCell({ value, incompletos: raw }) {
+function TotalTpCell({ value, incompletos: raw, tpSolo = false }) {
   const { known, incompletos, kind } = tpCellState(value, raw);
   return (
     <div className={styles.gaussCell} data-testid="total-tp-cell" data-tp={kind}>
@@ -104,13 +104,13 @@ function TotalTpCell({ value, incompletos: raw }) {
           {formatSignedMoney(value)}
         </span>
       ) : (
-        <span className={styles.muted} title={kind === 'none' ? 'Sin ventas de la tienda TP-Link' : undefined}>
+        <span className={styles.muted} title={kind === 'none' ? (tpSolo ? 'Sin ventas' : 'Sin ventas de la tienda TP-Link') : undefined}>
           —
         </span>
       )}
       {kind === 'incomplete' && <span className={styles.tpHint}>incompleto</span>}
       {incompletos > 0 && (
-        <span className={styles.tpWarn} title={tpIncompleteTitle(incompletos)}>
+        <span className={styles.tpWarn} title={tpIncompleteTitle(incompletos, tpSolo)}>
           <AlertTriangle size={10} aria-hidden="true" />
           {formatUnits(incompletos)}
         </span>
@@ -483,7 +483,7 @@ function renderCell(colId, row, ctx) {
         </span>
       );
     case 'total_tp':
-      return <TotalTpCell value={row.total_tp} incompletos={row.tp_incompletos} />;
+      return <TotalTpCell value={row.total_tp} incompletos={row.tp_incompletos} tpSolo={ctx.tpSolo} />;
     case 'ads_cost':
       return (
         <span className={styles.money} data-money>
@@ -621,6 +621,7 @@ export default function BoardTable({
   onColumnResize,
   markedKey,
   rotacion,
+  tpSolo = false,
 }) {
   // "Todos" (filas-sin-limite S3): past `virtualizeFrom` rows only the rows in view are in the DOM, each board row
   // with what it opened into in its own measured `<tbody>`. With `scrollerRef` (the page's `.tableScroll`) the
@@ -642,7 +643,7 @@ export default function BoardTable({
     const lastId = group.columns.at(-1).id;
     edges.set(lastId, { ...(edges.get(lastId) || {}), end: true, soon: group.soon });
   }
-  const ctxBase = { groupBy, canSeeMargin, now, rotacion };
+  const ctxBase = { groupBy, canSeeMargin, now, rotacion, tpSolo };
   // A width the user gave a column (L60, px) holds every cell of it, over the CSS widths; without one the column
   // keeps its own. `columns[].resizable` columns get the header grip (`onColumnResize(id, px | null)`).
   const sizeOf = (colId) => {

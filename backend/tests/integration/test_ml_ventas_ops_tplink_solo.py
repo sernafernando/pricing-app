@@ -243,13 +243,16 @@ class TestExport:
         assert resp.status_code == 200
         rows = _csv_rows(resp)
         header = list(rows[0].keys())
-        assert not [col for col in header if "gauss" in col or ("markup" in col and "tp" not in col)]
-        assert {"costo_tp", "total_tp", "markup_tp", "tp_incompleto"} <= set(header)
+        # The Gauss columns of the regular export are gone; their place holds the TP figures under neutral names
+        # (owner 21/12: the TP-Link user never reads "TP"). GAUSS_AMOUNTS below still proves no Gauss value leaks.
+        assert not [col for col in header if "gauss" in col or col in GAUSS_CSV_COLUMNS]
+        assert not [col for col in header if "tp" in col.split("_")]
+        assert {"costo", "total", "markup", "incompleto"} <= set(header)
         assert sorted(int(r["orden"]) for r in rows) == [98002, 98003, 98005, 98006]
         for amount in GAUSS_AMOUNTS:
             assert amount not in resp.text
         incompleto = next(r for r in rows if r["orden"] == "98003")
-        assert (incompleto["total_tp"], incompleto["tp_incompleto"]) == ("", "si")
+        assert (incompleto["total"], incompleto["incompleto"]) == ("", "si")
 
     def test_a_non_tp_store_filter_exports_no_row(self, client, admin_auth_headers, tp_solo):
         resp = client.get("/api/ml-ventas-ops/sales/export", params={"stores": str(GAUSS)}, headers=admin_auth_headers)
@@ -367,6 +370,9 @@ class TestWithoutTheLock:
 
 # Every Gauss field name of the base Ventas ML models (and the sale-line ones),
 # at ANY depth: a Gauss field added later to a nested model fails here.
+# The Gauss columns of the regular Ventas ML export (EXPORT_HEADER), never in the TP-only one.
+GAUSS_CSV_COLUMNS = {"total_gauss", "markup_pct"}
+
 GAUSS_DENY = {
     "total_gauss",
     "total_gauss_provisional",
@@ -415,9 +421,11 @@ class TestNoGaussKeyAtAnyDepth:
             assert resp.status_code == 200, resp.text
             keys |= _all_keys(resp.json())
         export = client.get("/api/ml-ventas-ops/sales/export", headers=admin_auth_headers)
-        keys |= set(next(csv.reader(io.StringIO(export.content.decode("utf-8-sig")), delimiter=";")))
+        header = set(next(csv.reader(io.StringIO(export.content.decode("utf-8-sig")), delimiter=";")))
 
         assert keys & GAUSS_DENY == set()
+        # The CSV's neutral "markup" column holds the TP markup (checked in TestExport); its Gauss columns are these.
+        assert header & GAUSS_CSV_COLUMNS == set()
 
 
 @pytest.fixture()

@@ -6,7 +6,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import appSource from '../App.jsx?raw';
-import sidebarSource from '../components/Sidebar.jsx?raw';
+import sidebarSource from './sidebarMenu.js?raw';
 import {
   SCREENS,
   EXCLUDED_ROUTES,
