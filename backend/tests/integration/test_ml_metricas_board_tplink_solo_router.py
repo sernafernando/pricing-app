@@ -20,6 +20,7 @@ from pydantic import BaseModel
 
 from app.models.ml_order_metrics import MlOrderMetrics
 from app.models.ml_tienda_oficial import MlTiendaOficial
+from app.models.permiso import Permiso, RolPermisoBase
 from app.routers import ml_metricas
 from app.services import pm_scope
 from app.services.tplink_solo import es_tplink_solo
@@ -144,6 +145,21 @@ class TestLockedToTheTpGroupAtTpCost:
         db.commit()
 
         assert client.get(URL, headers=admin_auth_headers).status_code == 403
+
+    @pytest.mark.parametrize("vista", ["ml_metricas.ver", "ventas_ml.ver_dashboard"])
+    def test_the_tp_dashboard_permissions_play_no_part(
+        self, client, admin_auth_headers, db, rol_admin, tienda, vista
+    ) -> None:
+        # Owner 21/12 (prod): "al sacarle dashboard tp no entra a métricas el usuario de tp". Métricas opens with one of
+        # its own canal=ml permissions alone; no dashboard_tplink.* is needed, and with none of them it stays closed.
+        _grant(db, rol_admin, vista, "tplink.solo")
+        db.commit()
+        codigos = {
+            p.codigo for p in db.query(Permiso).join(RolPermisoBase).filter(RolPermisoBase.rol_id == rol_admin.id)
+        }
+        assert not {c for c in codigos if c.startswith("dashboard_tplink.")}
+
+        assert client.get(URL, headers=admin_auth_headers).status_code == 200
 
     def test_no_tp_store_configured_fails_closed(self, client, admin_auth_headers, db, tp_solo) -> None:
         db.query(MlTiendaOficial).filter(MlTiendaOficial.clave == "tplink").delete()

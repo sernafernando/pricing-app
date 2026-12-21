@@ -184,6 +184,19 @@ describe('MetricasML for a tplink.solo user without ml_metricas.ver_ganancia', (
   });
 });
 
+describe('MetricasML for a tplink.solo user without any dashboard_tplink permission', () => {
+  // Owner 21/12 (prod): "al sacarle dashboard tp no entra a métricas el usuario de tp". The board opens with one of
+  // its own canal=ml permissions alone: the TP-Link dashboard's permissions play no part.
+  it.each([['ml_metricas.ver'], ['ventas_ml.ver_dashboard']])('opens the board with %s and tplink.solo', async (vista) => {
+    mockPermisos.current = [vista, 'tplink.solo'];
+
+    await renderWithRouter(<MetricasML />);
+
+    expect(await screen.findByRole('columnheader', { name: 'Total' })).toBeInTheDocument();
+    expect(lastBoardParams()).toBeTruthy();
+  });
+});
+
 describe('MetricasML sort once tplink.solo arrives', () => {
   // The permissions load after the first render: a Total Gauss sort picked before then must not reach a TP board.
   it('turns a Total Gauss sort into a Total TP sort on the board, the group nodes and the CSV', async () => {
