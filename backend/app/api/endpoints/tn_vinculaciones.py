@@ -39,11 +39,17 @@ from app.schemas.tn_vinculaciones import (
     PilotoOut,
     ReleerOut,
     ResumenOut,
+    ShadowArea,
+    ShadowFilter,
+    ShadowOrderDetail,
+    ShadowPage,
+    ShadowSummary,
     TnEnVivoOut,
     VinculoOut,
     VinculosPagina,
 )
 from app.services.tienda_nube_product_client import TiendaNubeProductClient, TnProductLookupError, TnRateLimited
+from app.services.tn_pedidos_sombra import queries as pedidos_queries
 from app.services.tn_vinculaciones import consultas, correcciones, empuje, gbp, piloto
 from app.services.tn_vinculaciones.importar import ImportEnCurso, ResumenImport, importar_desde_gbp
 
@@ -110,6 +116,39 @@ def listar(
     """One tab's rows, by TN product then variant. `q` matches the TN product name, SKU, item code or variant id."""
     filas, total = consultas.listar(db, estado, q, page, page_size)
     return {"filas": filas, "total": total, "page": page, "page_size": page_size}
+
+
+@router.get("/pedidos/resumen", response_model=ShadowSummary)
+def pedidos_resumen(_user: Usuario = Depends(require_permiso(VER)), db: Session = Depends(get_db)) -> dict:
+    """The "Pedidos" tab's counts per filter and per area (10 / 20), and GBP's `st_id` per payment kind."""
+    return pedidos_queries.summary(db)
+
+
+@router.get("/pedidos", response_model=ShadowPage)
+def pedidos_listar(
+    status: ShadowFilter | None = None,
+    area: ShadowArea | None = None,
+    page: int = Query(1, ge=1),
+    page_size: int = Query(50, ge=1, le=MAX_PAGE_SIZE),
+    _user: Usuario = Depends(require_permiso(VER)),
+    db: Session = Depends(get_db),
+) -> dict:
+    """The shadow of the GBP orders, newest TN order first (tn-pedidos-sombra S6). `status`: a comparison status or
+    `review`; `area`: the order's target state, 10 (área comercial) or 20. Read-only; no buyer data."""
+    rows, total = pedidos_queries.list_orders(db, status, int(area) if area else None, page, page_size)
+    return {"rows": rows, "total": total, "page": page, "page_size": page_size}
+
+
+@router.get("/pedidos/{tn_order_id}", response_model=ShadowOrderDetail)
+def pedidos_detalle(
+    tn_order_id: int, _user: Usuario = Depends(require_permiso(VER)), db: Session = Depends(get_db)
+) -> dict:
+    """One order of the shadow: the GBP order we would send and the field-by-field comparison, ours against GBP's,
+    with the expected differences marked. 404 for an order the shadow has not built."""
+    detalle = pedidos_queries.get_order(db, tn_order_id)
+    if detalle is None:
+        raise HTTPException(status_code=404, detail="Ese pedido todavía no está en la sombra.")
+    return detalle
 
 
 @router.get("/{tn_variant_id}/historial", response_model=list[HistorialOut])

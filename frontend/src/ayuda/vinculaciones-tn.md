@@ -12,7 +12,7 @@ Muestra qué ítem corresponde a cada variante de Tienda Nube y lo compara con e
 
 Arriba se ve cuándo se leyó GBP por última vez y cuántas variantes hay en el piloto. **Releer GBP** (con permiso para corregir) vuelve a leer GBP en el momento y muestra cuántas variantes quedaron en cada solapa. Una corrección hecha a mano nunca se pisa al releer.
 
-Hay cuatro solapas, cada una con su cantidad. Todas tienen el buscador (producto, SKU, código del ítem o id de variante), la paginación y, en cada fila, **Historial**: los cambios de esa variante con quién los hizo y el motivo.
+Hay cinco solapas, cada una con su cantidad. Las cuatro de vínculos tienen el buscador (producto, SKU, código del ítem o id de variante), la paginación y, en cada fila, **Historial**: los cambios de esa variante con quién los hizo y el motivo.
 
 Toda corrección pide un **Motivo** (salvo **Confirmar GBP**, donde es opcional) y queda auditada. Al vincular o cambiar el ítem, los valores de hoy de Tienda Nube quedan como punto de partida: no se envía nada en ese momento. Lo que tiene Tienda Nube sigue siendo lo que vale; después solo se envía lo que cambia de nuestro lado.
 
@@ -50,3 +50,25 @@ Variantes activas de Tienda Nube que GBP no tiene vinculadas, agrupadas por prod
 ### Vinculados OK
 
 Las variantes cuyo vínculo cierra, con su origen. Es de solo lectura, salvo **Marcar duda** (con permiso para corregir), que manda la variante a **Dudas** hasta que alguien la corrija. Con **Mostrar** → **Marcadas No vincular** se ven las variantes que alguien marcó para no vincular.
+
+### Pedidos (sombra)
+
+Para cada pedido de Tienda Nube, Pricing arma el pedido que mandaría a GBP y lo compara con el que creó el módulo de Tienda Nube de GBP. Es una **sombra**: no se envía nada a GBP ni a Tienda Nube, y la solapa es de solo lectura. El número de la solapa es la cantidad de pedidos **con diferencias**. Los pedidos se arman y se comparan cada 10 minutos.
+
+Los filtros muestran cada uno su cantidad:
+
+- **Con diferencias**: algún campo no coincide y nadie lo explicó. La columna **Novedades** dice cuál (por ejemplo «Difiere: Vendedor»).
+- **A revisar**: Pricing no puede armar el pedido sin que alguien lo mire; la columna dice por qué (una variante en duda o sin vincular, un ítem sin IVA, una compra con CUIT sin cliente, etc.). Nunca se adivina.
+- **GBP sin pedido**: pasaron 30 minutos desde que Tienda Nube creó el pedido y GBP no hizo ninguno.
+- **Pendientes**: todavía no hay pedido de GBP para comparar.
+- **Coinciden**: todos los campos coinciden o la diferencia es la esperada.
+
+El selector **Área** filtra por el estado al que iría el pedido: **Área comercial (10)** para los pedidos cuyo pago todavía no se acreditó y **En preparación (20)** para los pagados. Es una decisión del dueño: los pedidos sin pago se crean igual, en Área comercial. GBP los deja en 5, y esa diferencia figura como **Esperada**, nunca como diferencia. Cuando después se acredita el pago, la fila indica que pasaría de 10 a 20.
+
+Con **Ver** se abre la comparación campo por campo: cliente, vendedor, sucursal, condición de pago (st_id), estado, renglones (ítem, cantidad y precio, con $1 de tolerancia), línea de envío y total. Cada campo dice **Igual**, **Esperada**, **Diferencia** o **Informativo** (los descuentos de Tienda Nube y qué ítem de envío usó GBP se muestran pero no deciden). Se ve también si el pedido estaba pagado cuando GBP lo creó.
+
+Un pedido cancelado o anulado en Tienda Nube no se crearía. Si GBP ya tiene su pedido, la fila indica lo que haría Pricing: **se cancelaría** (si está antes de En preparación) o **hay que cancelarlo a mano** (si ya está en 20 o 50). Tampoco se envía.
+
+Debajo de la lista, **Condición de pago (st_id) que usó GBP, por forma de pago** cuenta qué st_id puso GBP según cómo pagó el cliente en Tienda Nube. Sirve para decidir cómo se mapea cada forma de pago.
+
+La solapa no muestra datos personales del comprador. Hace falta el permiso para ver las vinculaciones de Tienda Nube.
