@@ -27,6 +27,7 @@ from tests.services.ml_ads.test_read_provider import DAY, GAUSS, T0, TPLINK, _cl
 BASE = "/api/ml-ads"
 ML_ADS = "ml_ads.ver"
 GANANCIA = "ml_metricas.ver_ganancia"
+CUPONES = "ml_ads.ver_cupones"
 BIG, SMALL = "MLA1150587086", "MLA3505349772"  # captured MLAs with cost on DAY
 ORGANIC_ONLY, CLICKS_ONLY = "MLA1417727981", "MLA1824116594"  # captured MLAs with activity but no cost
 RANGE = {"date_from": DAY.isoformat(), "date_to": DAY.isoformat()}
@@ -35,7 +36,7 @@ READ_PATHS = ("by-mla", "by-product", "account-level", "display", "cupones")
 
 @pytest.fixture()
 def reader(db, rol_admin, admin_auth_headers):
-    grant(db, rol_admin, ML_ADS, GANANCIA)
+    grant(db, rol_admin, ML_ADS, GANANCIA, CUPONES)
     return admin_auth_headers
 
 
@@ -60,7 +61,7 @@ class TestPermission:
     def test_authentication_is_required(self, client, path) -> None:
         assert client.get(f"{BASE}/{path}", params=window(path)).status_code in (401, 403)
 
-    @pytest.mark.parametrize("path", READ_PATHS)
+    @pytest.mark.parametrize("path", [p for p in READ_PATHS if p != "cupones"])
     def test_without_ver_ganancia_it_is_403_and_names_the_permission(
         self, client, db, rol_ventas, auth_headers, path
     ) -> None:

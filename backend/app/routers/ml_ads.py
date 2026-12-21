@@ -26,6 +26,10 @@ writes are the brand contributions the team loads and the manual pick of a coupo
   payment statuses, dated by approval); fully refunded ones come apart (`refunded_*`, `devueltas_orders`).
   `POST /ml-ads/cupones/asignaciones` records a manual pick (S8) and also needs `ml_metricas.gestionar_aportes_ads`;
   it writes only `ml_coupon_assignments`.
+- The two coupon reads above live on `cupones_router`, gated by their own `ml_ads.ver_cupones` alone (owner 21/12:
+  "tp-link no carga nada"): the TP-Link role reads its store's coupons without the rest of ML Ads nor
+  `ml_metricas.ver_ganancia`, and a TP-Link-only user never gets the brands' `aportes` nor the `net_amount` they leave.
+  Everything else here, the pick included, keeps `ml_ads.ver` + `ml_metricas.ver_ganancia`.
 - `GET /ml-ads/campaigns`: every catalogued Product Ads campaign with its Product Ads brand contributions, its cost in
   the range (ml-ads-brand-contribution S8) and what those contributions cover of it (ml-ads-contribution-redesign S6).
   `GET /ml-ads/contributions/preview` answers what a contribution would cover, taking the create body as its query.
@@ -65,7 +69,7 @@ from app.services import tplink_solo
 from app.services.ml_ads import contributions, cupones, read
 from app.services.ml_ads.iva import amount_without_iva
 from app.services.ml_coupon_campaigns import report as coupon_report
-from app.services.permisos_modulos import PERMISO_ML_ADS
+from app.services.permisos_modulos import PERMISO_ML_ADS, PERMISO_ML_ADS_CUPONES
 from app.services.tiendas_oficiales import TPLINK_CLAVE, StoreClaveNotConfigured, require_store_ids_for_clave
 
 PERMISO_GANANCIA = "ml_metricas.ver_ganancia"
@@ -79,6 +83,11 @@ router = APIRouter(
     # first: who may ask comes before what is asked. The screen has its own permission (owner 21/12: "no entiendo
     # porque no tiene un permiso propio"); the figures still need ver_ganancia.
     dependencies=[Depends(require_permiso(PERMISO_ML_ADS)), Depends(require_permiso(PERMISO_GANANCIA))],
+)
+# ML Ads > Cupones' reads: their own permission alone (owner 21/12: "tp-link no carga nada"). Registered next to
+# `router` (app.main); the pick (POST /cupones/asignaciones) stays on `router`.
+cupones_router = APIRouter(
+    prefix="/ml-ads", tags=["ML Ads"], dependencies=[Depends(require_permiso(PERMISO_ML_ADS_CUPONES))]
 )
 
 
@@ -425,7 +434,7 @@ def get_display(w: Window = Depends(window), db: Session = Depends(get_db)) -> D
     )
 
 
-@router.get("/cupones", response_model=CuponesReportOut)
+@cupones_router.get("/cupones", response_model=CuponesReportOut)
 def get_cupones(
     desde: date = Query(..., description="Sale day from (accreditation)"),
     hasta: date = Query(..., description="Sale day to (accreditation)"),
@@ -484,9 +493,9 @@ class CouponCampaignOut(BaseModel):
     refunded_amount: float
     range_cuts_campaign: bool
     # What the campaign's coupon contributions (channel `coupon`) cover of `our_amount`: income, so the cost they leave
-    # is `net_amount = our_amount - aportes` (ml-coupon-campaigns S3).
-    aportes: float
-    net_amount: float
+    # is `net_amount = our_amount - aportes` (ml-coupon-campaigns S3). Null for a TP-Link-only user: no figure of ours.
+    aportes: Optional[float]
+    net_amount: Optional[float]
     # ML's coupon screen, mirrored: our_orders = "Cantidad de ventas", our_amount = "Presupuesto consumido" (the
     # `coupon_fee` charges), gross = "Ventas brutas", units = "Unidades vendidas", roi = "Retorno de inversión".
     tienda: Optional[str]
@@ -590,7 +599,7 @@ def _locked_tienda(db: Session, user: Usuario) -> Optional[str]:
     return name
 
 
-@router.get("/cupones/campanias", response_model=CouponCampaignsOut)
+@cupones_router.get("/cupones/campanias", response_model=CouponCampaignsOut)
 def get_coupon_campaigns(
     desde: date = Query(..., description="Sale day from (accreditation)"),
     hasta: date = Query(..., description="Sale day to (accreditation)"),
@@ -602,12 +611,14 @@ def get_coupon_campaigns(
     its coupon aportes cover of that cost and the net it leaves. Per store, the campaign rows plus the explicit rows
     (`sections`) add up to the store's row of the Cupones tab (`GET /cupones?agrupar=tienda`). The range's lines waiting for a manual
     pick or with no campaign come apart. A TP-Link-only user (`tplink.solo`) sees only the TP-Link store's campaigns
-    and lines. Report only."""
+    and lines, without the aportes nor the net. Report only."""
     if desde > hasta:
         raise _unprocessable("desde", "desde must not be after hasta")
     if (hasta - desde).days + 1 > MAX_DAYS:
         raise _unprocessable("hasta", f"the range is at most {MAX_DAYS} days")
-    got = coupon_report.campaigns_report(db, desde, hasta, _locked_tienda(db, user))
+    tienda = _locked_tienda(db, user)
+    got = coupon_report.campaigns_report(db, desde, hasta, tienda)
+    propias = tienda is None  # the aportes and the net are ours: never for a TP-Link-only user
     return CouponCampaignsOut(
         desde=got.desde,
         hasta=got.hasta,
@@ -622,8 +633,8 @@ def get_coupon_campaigns(
                     "our_amount": _money(c.our_amount),
                     "diff_amount": _opt_money(c.diff_amount),
                     "refunded_amount": _money(c.refunded_amount),
-                    "aportes": _money(c.aportes),
-                    "net_amount": _money(c.net_amount),
+                    "aportes": _money(c.aportes) if propias else None,
+                    "net_amount": _money(c.net_amount) if propias else None,
                     "min_purchase": _opt_money(c.min_purchase),
                     "gross": _money(c.gross),
                     "roi": None if c.roi is None else float(c.roi),

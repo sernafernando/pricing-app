@@ -94,14 +94,16 @@ function CampaignRow({ c }) {
   );
 }
 
-/** One store's rows: its campaigns, the explicit rows and its total. */
-function storeRows(section, campaigns) {
+/** One store's rows: its campaigns, the explicit rows and its total; `sinTienda` drops the store's name. */
+function storeRows(section, campaigns, sinTienda) {
   const tienda = section.tienda || SIN_TIENDA;
   const byId = new Map(campaigns.map((c) => [c.campaign_id, c]));
   return [
-    <tr key={`store-${tienda}`} className={styles.storeRow}>
-      <td colSpan={COLUMNS}>{tienda}</td>
-    </tr>,
+    !sinTienda && (
+      <tr key={`store-${tienda}`} className={styles.storeRow}>
+        <td colSpan={COLUMNS}>{tienda}</td>
+      </tr>
+    ),
     ...section.rows.map((r) => {
       if (r.kind !== 'campaign') {
         return <FiguresRow key={`${tienda}-${r.kind}`} label={EXPLICIT[r.kind] ?? r.kind} figures={r} />;
@@ -113,11 +115,12 @@ function storeRows(section, campaigns) {
         <FiguresRow key={`${tienda}-${r.campaign_id}`} label={`Campaña ${r.campaign_id}`} figures={r} />
       );
     }),
-    <FiguresRow key={`${tienda}-total`} label={`Total ${tienda}`} figures={section.total} className={styles.totalRow} />,
+    <FiguresRow key={`${tienda}-total`} label={sinTienda ? 'Total' : `Total ${tienda}`} figures={section.total} className={styles.totalRow} />,
   ];
 }
 
-export default function CuponesCampanias({ desde, hasta }) {
+/** `sinTienda`: a TP-Link-only user's view, which has one store: no store name (the backend sends only its own). */
+export default function CuponesCampanias({ desde, hasta, sinTienda = false }) {
   const [report, setReport] = useState(null);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState(null);
@@ -191,7 +194,7 @@ export default function CuponesCampanias({ desde, hasta }) {
                 </td>
               </tr>
             )}
-            {!loading && sections.flatMap((section) => storeRows(section, campaigns))}
+            {!loading && sections.flatMap((section) => storeRows(section, campaigns, sinTienda))}
           </tbody>
         </table>
       </div>

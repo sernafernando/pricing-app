@@ -141,7 +141,8 @@ export const SCREENS = [
     scope: 'data',
   },
   // ML Ads: ml_ads router GET /ml-ads/campaigns (Aportes tab) and GET /ml-ads/display (Display tab); costs need ver_ganancia.
-  { path: '/ml-ads-aportes', label: 'ML Ads', section: 'Reportes', permisos: ['ml_ads.ver'], scope: 'permiso' },
+  // ML Ads > Cupones alone: ml_ads.ver_cupones (GET /ml-ads/cupones, /cupones/campanias; owner 21/12).
+  { path: '/ml-ads-aportes', label: 'ML Ads', section: 'Reportes', permisos: ['ml_ads.ver', 'ml_ads.ver_cupones'], scope: 'permiso' },
   { path: '/ml-ventas-listado', label: 'Ventas ML', section: 'Reportes', permisos: ['ml_ops.ver'], scope: 'permiso' },
   { path: '/dashboard-tplink', label: 'Dashboard TP-Link', section: 'Reportes', permisos: ['dashboard_tplink.ver'], scope: 'permiso' },
   { path: '/dashboard-tienda-nube', label: 'Tienda Nube', section: 'Reportes', permisos: ['ventas_tn.ver_dashboard'], scope: 'permiso' },

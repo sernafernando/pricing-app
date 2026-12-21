@@ -17,12 +17,16 @@ import AportesAdsML from './AportesAdsML';
 import CuponesAdsML from './CuponesAdsML';
 import DisplayAdsML from './DisplayAdsML';
 import { registrarPagina } from '../registry/tabRegistry';
+import { usePermisos } from '../contexts/PermisosContext';
 import styles from './MlAds.module.css';
 
-const TABS = [
-  { key: 'aportes', label: 'Aportes', Component: AportesAdsML },
-  { key: 'display', label: 'Display', Component: DisplayAdsML },
-  { key: 'cupones', label: 'Cupones', Component: CuponesAdsML },
+// Aportes and Display: ML Ads with the profit view (the backend's gates). Cupones: its own permission alone (owner
+// 21/12: "tp-link no carga nada"), so the TP-Link role sees only that tab.
+const ADS = ['ml_ads.ver', 'ml_metricas.ver_ganancia'];
+const ALL_TABS = [
+  { key: 'aportes', label: 'Aportes', Component: AportesAdsML, permisos: ADS },
+  { key: 'display', label: 'Display', Component: DisplayAdsML, permisos: ADS },
+  { key: 'cupones', label: 'Cupones', Component: CuponesAdsML, permisos: ['ml_ads.ver_cupones'] },
 ];
 const PANEL_ID = 'ml-ads-panel';
 
@@ -31,6 +35,8 @@ registrarPagina({ pagePath: '/ml-ads-aportes', pageLabel: 'ML Ads', tabs: [] });
 
 export default function MlAds() {
   const [params, setParams] = useSearchParams();
+  const { tienePermiso } = usePermisos();
+  const TABS = ALL_TABS.filter((t) => t.permisos.every((codigo) => tienePermiso(codigo)));
   const active = TABS.find((t) => t.key === params.get('tab')) ?? TABS[0];
   const buttons = useRef({});
   const [headerSlot, setHeaderSlot] = useState(null);
@@ -59,7 +65,10 @@ export default function MlAds() {
     buttons.current[next.key]?.focus();
   };
 
+  // The route asks for one of the tabs' permissions; with none of them there is nothing to show.
+  if (!active) return null;
   const { Component } = active;
+  const soloCupones = TABS.length === 1 && active.key === 'cupones';
   return (
     <div className={styles.page}>
       <header className={styles.header}>
@@ -67,7 +76,9 @@ export default function MlAds() {
           <div>
             <h1 className={styles.title}>ML Ads</h1>
             <p className={styles.description}>
-              Publicidad de Mercado Libre: aportes de marcas, campañas de Display y gasto en cupones.
+              {soloCupones
+                ? 'Cupones de Mercado Libre: gasto y campañas.'
+                : 'Publicidad de Mercado Libre: aportes de marcas, campañas de Display y gasto en cupones.'}
             </p>
           </div>
           <div ref={setHeaderSlot} className={styles.headerSlot} />

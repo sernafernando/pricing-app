@@ -20,6 +20,12 @@ vi.mock('./DisplayAdsML', async () => {
 });
 vi.mock('./CuponesAdsML', () => ({ default: () => <p>contenido cupones</p> }));
 
+const ALL = ['ml_ads.ver', 'ml_metricas.ver_ganancia', 'ml_ads.ver_cupones'];
+const concedidos = new Set(ALL);
+vi.mock('../contexts/PermisosContext', () => ({
+  usePermisos: () => ({ permisos: [...concedidos], tienePermiso: (c) => concedidos.has(c), cargandoPermisos: false }),
+}));
+
 function Where() {
   return <span data-testid="where">{useLocation().search}</span>;
 }
@@ -42,7 +48,35 @@ const renderAt = (url) =>
   );
 
 describe('MlAds', () => {
-  beforeEach(() => vi.clearAllMocks());
+  beforeEach(() => {
+    vi.clearAllMocks();
+    concedidos.clear();
+    ALL.forEach((c) => concedidos.add(c));
+  });
+
+  it('with only the coupons permission there is only the Cupones tab, open by default (owner 21/12)', () => {
+    concedidos.clear();
+    concedidos.add('ml_ads.ver_cupones');
+    renderAt('/ml-ads-aportes');
+    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Cupones']);
+    expect(screen.getByText('contenido cupones')).toBeInTheDocument();
+    expect(screen.queryByText('contenido aportes')).not.toBeInTheDocument();
+  });
+
+  it('a ?tab= the user cannot see falls back to the first tab they can', () => {
+    concedidos.clear();
+    concedidos.add('ml_ads.ver_cupones');
+    renderAt('/ml-ads-aportes?tab=display');
+    expect(screen.getByText('contenido cupones')).toBeInTheDocument();
+    expect(screen.queryByText('contenido display')).not.toBeInTheDocument();
+  });
+
+  it('without the coupons permission there is no Cupones tab', () => {
+    concedidos.delete('ml_ads.ver_cupones');
+    renderAt('/ml-ads-aportes?tab=cupones');
+    expect(screen.getAllByRole('tab').map((t) => t.textContent.replace(/\d+/g, ''))).toEqual(['Aportes', 'Display']);
+    expect(screen.getByText('contenido aportes')).toBeInTheDocument();
+  });
 
   it('is the ML Ads page and the old URL opens Aportes', () => {
     renderAt('/ml-ads-aportes');

@@ -1587,6 +1587,7 @@ RESTO_D = (
 _RMA = (("rma.ver",), ())
 _RMA_ENVIOS = (("rma.ver",), ("rma.gestionar",))  # tabs behind puedeGestionar inside /rma (Rma.jsx:234,243)
 _ADS = (("ml_ads.ver",), ("ml_metricas.ver_ganancia",))  # route ml_ads.ver (its own), every tab ver_ganancia
+_CUPONES = (("ml_ads.ver_cupones",), ())  # ML Ads > Cupones: its own permission (owner 21/12)
 _BOT = (("ml_bot.ver",), ())
 _BOT_MENSAJES = (("ml_bot.ver",), ("ml_bot.messages.ver",))
 _BOT_PENDIENTES = (("ml_bot.ver",), ("ml_bot.admin_pending.ver",))
@@ -1599,8 +1600,8 @@ SLICE_D_GATES = {
     "/api/ml-ads/by-product": _ADS,
     "/api/ml-ads/account-level": _ADS,
     "/api/ml-ads/display": _ADS,
-    "/api/ml-ads/cupones": _ADS,
-    "/api/ml-ads/cupones/campanias": _ADS,
+    "/api/ml-ads/cupones": _CUPONES,
+    "/api/ml-ads/cupones/campanias": _CUPONES,
     "/api/ml-ads/campaigns": _ADS,
     "/api/ml-ads/contributions": _ADS,
     "/api/ml-ads/contributions/{contribution_id}/history": _ADS,

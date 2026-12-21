@@ -166,4 +166,17 @@ describe('CuponesCampanias', () => {
 
     expect(await screen.findByRole('alert')).toHaveTextContent('No se pudieron cargar las campañas de cupón');
   });
+
+  it('a TP-Link-only view has no store rows and no TP text (its store only)', async () => {
+    api.get.mockResolvedValue({
+      data: { ...REPORT, campaigns: [REPORT.campaigns[0]], sections: [REPORT.sections[1]] },
+    });
+    render(<CuponesCampanias desde="2026-12-01" hasta="2026-12-31" sinTienda />);
+
+    expect(await screen.findByRole('cell', { name: 'Recompra' })).toBeInTheDocument();
+    expect(screen.getByRole('cell', { name: 'Por elegir' })).toBeInTheDocument();
+    expect(screen.getByRole('cell', { name: 'Total' })).toBeInTheDocument();
+    expect(screen.queryByText('TP-Link')).not.toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/TP/);
+  });
 });
