@@ -46,6 +46,7 @@ function renderAt() {
         <Route path="/rma" element={<Donde />} />
         <Route path="/admin" element={<Donde />} />
         <Route path="/calendario" element={<Donde />} />
+        <Route path="/notificaciones" element={<Donde />} />
       </Routes>
     </MemoryRouter>
   );
@@ -96,6 +97,27 @@ describe('SmartRedirect — Ventas por fuera (ODD vpf-metricas-canal-fe S4)', ()
     permisos = new Set(['ventas_fuera.ver_dashboard', 'ventas_tn.ver_dashboard']);
     renderAt();
     expect(screen.getByText('EN /dashboard-ventas-fuera')).toBeInTheDocument();
+  });
+});
+
+describe('SmartRedirect — Notificaciones needs notificaciones.ver too (owner 21/12)', () => {
+  it('lands on Notificaciones with both permissions', () => {
+    permisos = new Set(['reportes.ver_notificaciones', 'notificaciones.ver']);
+    renderAt();
+    expect(screen.getByText('EN /notificaciones')).toBeInTheDocument();
+  });
+
+  it('never sends there without notificaciones.ver (its route would bounce back: a loop)', () => {
+    permisos = new Set(['reportes.ver_notificaciones', 'rrhh.ver']);
+    renderAt();
+    expect(screen.queryByText('EN /notificaciones')).not.toBeInTheDocument();
+  });
+
+  it('ignores a chosen home of Notificaciones without notificaciones.ver', () => {
+    permisos = new Set(['reportes.ver_notificaciones', 'rma.ver']);
+    menu.inicio = '/notificaciones';
+    renderAt();
+    expect(screen.getByText('EN /rma')).toBeInTheDocument();
   });
 });
 

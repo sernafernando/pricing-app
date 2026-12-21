@@ -14,7 +14,8 @@ function inicioPermitido(inicio, tienePermiso) {
   if (!inicio) return false;
   const screen = SCREENS.find((s) => s.path === inicio.split('?')[0]);
   if (!screen) return false;
-  return screen.permisos.length === 0 || screen.permisos.some((codigo) => tienePermiso(codigo));
+  const ademas = (screen.ademas || []).every((codigo) => tienePermiso(codigo));
+  return ademas && (screen.permisos.length === 0 || screen.permisos.some((codigo) => tienePermiso(codigo)));
 }
 
 /**
@@ -62,7 +63,8 @@ export default function SmartRedirect() {
     { path: '/ultimos-cambios', permiso: 'productos.ver_auditoria' },
     { path: '/auditoria-stock', permiso: 'ml_publicaciones.ver_auditoria_stock' },
     { path: '/calculos', permiso: 'reportes.ver_calculadora' },
-    { path: '/notificaciones', permiso: 'reportes.ver_notificaciones' },
+    // The page also needs notificaciones.ver (`ademas`, like its route): without it the route bounces back here.
+    { path: '/notificaciones', permiso: 'reportes.ver_notificaciones', ademas: ['notificaciones.ver'] },
     { path: '/admin', permiso: 'admin.ver_panel' },
     { path: '/gestion-pm', permiso: 'admin.gestionar_pms' },
     { path: '/mla-banlist', permiso: 'admin.gestionar_mla_banlist' },
@@ -78,7 +80,7 @@ export default function SmartRedirect() {
 
   // Buscar la primera ruta a la que tenga acceso
   for (const ruta of rutas) {
-    if (puedeVer(ruta.permiso)) {
+    if (puedeVer(ruta.permiso) && (ruta.ademas || []).every((codigo) => tienePermiso(codigo))) {
       return <Navigate to={ruta.path} replace />;
     }
   }

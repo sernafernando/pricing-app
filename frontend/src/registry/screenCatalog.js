@@ -12,6 +12,7 @@
  *       'public'  -> no permission needed.
  *   - fullViewPermisos: for a 'data' screen whose bypass is NOT pm_scope's
  *     is_full_view (the ranking bypasses with consultas.ver_ranking only).
+ *   - ademas: permissions required on top of `permisos`, all of them (App.jsx `ademas`).
  *   - vistas: sidebar items that open this screen with a query, e.g.
  *     "X" = /page?tab=x ({ label, query }).
  *
@@ -210,7 +211,8 @@ export const SCREENS = [
 
   // ── Otras (routes without a sidebar entry) ────────────────
   { path: '/sell-in/tactical/nuevo', label: 'Nuevo tactical', section: OTRAS, permisos: ['sell_in.ver'], scope: 'permiso' },
-  { path: '/notificaciones', label: 'Notificaciones', section: OTRAS, permisos: ['reportes.ver_notificaciones'], scope: 'permiso' },
+  // ademas: required on top of `permisos`, all of them (App.jsx `ademas`): its calls ask notificaciones.ver.
+  { path: '/notificaciones', label: 'Notificaciones', section: OTRAS, permisos: ['reportes.ver_notificaciones'], ademas: ['notificaciones.ver'], scope: 'permiso' },
   { path: '/perfiles-medidas', label: 'Perfiles de medidas', section: OTRAS, permisos: ['admin.gestionar_tn_perfiles'], scope: 'permiso' },
   {
     path: '/dashboard-ventas-fuera/vendedores-excluidos',
