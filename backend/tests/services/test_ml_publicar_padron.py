@@ -68,6 +68,15 @@ def test_null_watermark_rows_come_last_and_stay_reachable(db):
     assert list_padron_page(db, updated_since=datetime(2025, 1, 1)).items[0].item_id == 2
 
 
+def test_active_sums_both_flags_and_keeps_them(db):
+    db.add(TBItem(comp_id=1, item_id=1, item_code="C-1", raw={"item_disabled": "0", "item_not4Sale": "0"}))
+    db.add(TBItem(comp_id=1, item_id=2, item_code="C-2", raw={"item_disabled": "1", "item_not4Sale": "0"}))
+    db.add(TBItem(comp_id=1, item_id=3, item_code="C-3", raw={"item_disabled": "0", "item_not4sale": "1"}))
+    db.commit()
+    got = {i.item_id: (i.active, i.item_disabled, i.item_not4sale) for i in list_padron_page(db).items}
+    assert got == {1: (True, False, False), 2: (False, True, False), 3: (False, False, True)}
+
+
 def test_only_company_one_and_page_size_bounds(db):
     _add(db, 1, datetime(2026, 1, 1))
     _add(db, 99, datetime(2026, 1, 1), comp_id=2)

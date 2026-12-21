@@ -43,6 +43,7 @@ Rows with a NULL `item_lastUpdate_byProcess` are never returned by a delta (`upd
       "item_desc": "...",
       "item_disabled": false,
       "item_not4sale": false,
+      "active": true,
       "stock": null,
       "item_lastUpdate_byProcess": "2026-01-02T10:00:00",
       "raw": { "item_id": "4739", "brand_id": "7" }
@@ -64,9 +65,10 @@ Rows with a NULL `item_lastUpdate_byProcess` are never returned by a delta (`upd
 |-------|--------|
 | `item_disabled` | `raw.item_disabled` (GBP bool parse; default false) |
 | `item_not4sale` | `raw.item_not4Sale` or `raw.item_not4sale` |
+| `active` | `not item_disabled and not item_not4sale` (added **on top of** the two flags) |
 | `stock` | `raw.stock`, only with `include_stock=true`; **no** `tb_item_storage` join |
 
-`active` is **not** part of this version: its definition is pending a contract decision (Chicho).
+`active` is provisional: it is added alongside the two flags, and the owner still has to confirm "add vs replace" before merge. If it ends up replacing the flags, `item_disabled` / `item_not4sale` go away, so do not depend on the flags long term until that is confirmed.
 
 `scriptItem` rows in the mirror often carry no `stock`; Publicar should treat `null` as "unknown here". Live stock stays in ABM refresh.
 
