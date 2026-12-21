@@ -155,12 +155,18 @@ describe('Tienda sell in / sell out', () => {
     },
   };
 
-  it('shows "c/ SO" under the Clásica and Rebate markups', async () => {
+  it('shows "c/ SO" under the Clásica markup and no Rebate line (owner 17/12)', async () => {
     const fila = await renderFila(CON_ML);
 
     const precio = within(fila).getByText('$90.000').closest('td');
     expect(within(precio).getByText('c/ SO: 12,00 %')).toBeInTheDocument();
-    expect(within(precio).getByText('c/ SO: 6,00 %').closest('.clasica-rebate-resumen')).not.toBeNull();
+    expect(precio).not.toHaveTextContent('c/ SO: 6,00 %');
+  });
+
+  it('centers the stock in the old table (owner 17/12)', async () => {
+    const fila = await renderFila(CON_ML);
+
+    expect(fila.querySelector('td.tienda-stock-cell')).toHaveTextContent(String(CON_ML.stock));
   });
 
   it('shows "c/ SO" under each instalment markup in the Cuotas view', async () => {

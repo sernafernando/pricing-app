@@ -7,12 +7,12 @@
 import { Pencil } from 'lucide-react';
 import { formatMoney } from '../../utils/formatMoney';
 import { tiendaSellInOutDe } from '../../utils/tiendaSellInOut';
-import { getMarkupColor, sellOutTexto, tonoDeFila } from './tiendaCellUtils';
+import { getMarkupColor, promoClasicaDe, sellOutTexto, tonoDeFila } from './tiendaCellUtils';
 import styles from './TiendaTarjetas.module.css';
 import StockOcChip from '../StockOcChip';
 import { enDolares, monto } from '../../utils/tiendaMoneda';
 
-/** A price as the card shows it: the main value, its markup (`decimales` digits), its c/ SO and the manual mark. */
+/** A price as the card shows it: the main value, its markup (`decimales` digits), its c/ SO, the manual mark and (Clásica) its promo. */
 const precio = (monto, markup, decimales, extra = {}) => ({ monto, markup, decimales, ...extra });
 const soDe = (p, key) => sellOutTexto(tiendaSellInOutDe(p.sell_in_out, key), key);
 
@@ -24,10 +24,9 @@ const PRECIOS = [
     label: 'Clásica',
     leer: (p) => {
       if (!p.precio_lista_ml) return precio('Sin precio', null, 2);
-      const clasicaSo = soDe(p, 'clasica');
-      const rebateSo = !clasicaSo && p.participa_rebate && p.precio_rebate ? soDe(p, 'rebate') : null;
       return precio(formatMoney(p.precio_lista_ml), p.markup, 2, {
-        sellOut: clasicaSo ?? (rebateSo ? `Reb ${rebateSo}` : null),
+        sellOut: soDe(p, 'clasica'),
+        promo: promoClasicaDe(p)?.texto ?? null,
       });
     },
   },
@@ -96,7 +95,7 @@ export default function TiendaTarjetas({ productos, ctx, visibles, filaPanel, on
               {precios.length > 0 && (
                 <span className={styles.precios}>
                   {precios.map(({ key, label, leer }) => {
-                    const { monto, markup, decimales, manual, sellOut } = leer(p, ctx);
+                    const { monto, markup, decimales, manual, sellOut, promo } = leer(p, ctx);
                     const conMarkup = markup !== null && markup !== undefined;
                     return (
                       <span key={key} className={styles.precio} data-precio={label}>
@@ -125,6 +124,11 @@ export default function TiendaTarjetas({ productos, ctx, visibles, filaPanel, on
                         {sellOut && (
                           <span className={styles.sellOut} data-rol="sell-out">
                             {sellOut}
+                          </span>
+                        )}
+                        {promo && (
+                          <span className={styles.sellOut} data-rol="promo">
+                            {promo}
                           </span>
                         )}
                       </span>

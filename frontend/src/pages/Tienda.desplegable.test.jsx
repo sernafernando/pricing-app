@@ -203,7 +203,7 @@ describe('Tienda new view: row panel', () => {
     expect(fila(PRIMERO).querySelector('.markup-sugerido-edit-input')).not.toBeNull();
   });
 
-  it('Precios shows every price with its c/ SO lines, the rebate block, cards and the instalments', async () => {
+  it('Precios shows every price with its c/ SO lines and the instalments, and no rebate block in Clásica', async () => {
     await renderTienda();
     await abrir();
     const precios = cuerpo();
@@ -215,11 +215,11 @@ describe('Tienda new view: row panel', () => {
       expect(within(precios).getByText(etiqueta)).toBeInTheDocument();
     }
     expect(precios).toHaveTextContent('c/ SO: 12,00 %');
-    expect(within(precios).getByText('c/ SO: 6,00 %').closest('.clasica-rebate-resumen')).not.toBeNull();
+    expect(precios).not.toHaveTextContent('c/ SO: 6,00 %');
     expect(precios).toHaveTextContent('c/ SO: 50,00 %');
     expect(precios).toHaveTextContent('c/ SO: 38,89 %');
     expect(precios).toHaveTextContent('c/ SO: 26,50 %');
-    expect(precios).toHaveTextContent('En cards');
+    expect(precios).not.toHaveTextContent('En cards');
     expect(within(precios).getByText('$99.000')).toBeInTheDocument();
     expect(within(precios).getByText('$120.000')).toBeInTheDocument();
     // Gremio in both currencies: the table's (ARS) and the other one beside it.

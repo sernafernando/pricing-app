@@ -9,8 +9,7 @@ import CostoSiCell from '../CostoSiCell';
 import SellInOutLine from '../SellInOutLine';
 import { sellOutResumen } from '../sellInOutResumen';
 import { tiendaSellInOutDe } from '../../utils/tiendaSellInOut';
-import { Ban, CreditCard } from 'lucide-react';
-import { formatCostoLista, getMarkupColor } from './tiendaCellUtils';
+import { formatCostoLista, getMarkupColor, promoClasicaDe } from './tiendaCellUtils';
 import { CeldaFina } from './CeldaFina';
 import { usePermisos } from '../../contexts/PermisosContext';
 
@@ -95,33 +94,19 @@ export function CostoSiListaCell({ p }) {
   );
 }
 
-/** The Rebate summary of Precio Clásica as tooltip lines ("Filas finas"). */
-function rebateDetalle(p) {
-  if (!p.participa_rebate || !p.precio_rebate) return [];
-  const markup = p.markup_rebate !== null && p.markup_rebate !== undefined ? ` · ${p.markup_rebate.toFixed(2)}%` : '';
-  return [
-    `Rebate: $${p.precio_rebate.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}${markup}`,
-    p.out_of_cards ? 'Out of Cards' : 'En cards',
-  ];
-}
-
-/** Precio Clásica (read only): price, markup, c/ SO and the Rebate summary. */
+/** Precio Clásica (read only): price, markup, c/ SO and the best promo. */
 export function ClasicaCell({ p, ctx }) {
+  const promo = promoClasicaDe(p);
   if (ctx?.densa) {
     const sinMarkup = (p.markup === null || p.markup === undefined) && p.precio_lista_ml;
-    const clasicaSo = soResumenDe(p, 'clasica');
-    const rebateSo = p.participa_rebate && p.precio_rebate ? soResumenDe(p, 'rebate') : null;
-    const sellOuts = [
-      clasicaSo,
-      rebateSo && { ...rebateSo, texto: `Reb ${rebateSo.texto}` },
-    ].filter(Boolean);
     return (
       <CeldaFina
         markup={p.markup}
-        sellOut={sellOuts}
+        sellOut={soResumenDe(p, 'clasica')}
         detalle={[
           sinMarkup && 'Sin costo en pesos: no se calcula el markup',
-          ...rebateDetalle(p),
+          promo && `Promo: ${promo.resumen}`,
+          ...(promo?.detalle ?? []),
         ]}
       >
         {p.precio_lista_ml ? pesos(p.precio_lista_ml) : 'Sin precio'}
@@ -148,23 +133,19 @@ export function ClasicaCell({ p, ctx }) {
             —
           </div>
         ) : null}
-        {/* Resumen de la columna Rebate (solo lectura) */}
-        {p.participa_rebate && p.precio_rebate ? (
-          <div className="clasica-rebate-resumen">
-            <span className="clasica-rebate-label">Rebate</span>
-            <div className="rebate-price">
-              ${p.precio_rebate.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-            </div>
-            {p.markup_rebate !== null && p.markup_rebate !== undefined && (
-              <div className="markup-display" style={{ color: getMarkupColor(p.markup_rebate) }}>
-                {p.markup_rebate.toFixed(2)}%
+        {/* The best ML promo (read only) */}
+        {promo ? (
+          <div className="clasica-promo-resumen">
+            <span className="clasica-promo-label">Promo</span>
+            <div className="clasica-promo-precio">{promo.precio}</div>
+            {promo.markup !== null && (
+              <div className="markup-display" style={{ color: getMarkupColor(promo.markup) }}>
+                {promo.markup.toFixed(2)}%
               </div>
             )}
-            <SellInOutLine sellInOut={tiendaSellInOutDe(p.sell_in_out, 'rebate')} markupKey="rebate" />
-            <div className={`clasica-out-of-cards ${p.out_of_cards ? 'is-out' : 'is-in'}`}>
-              {p.out_of_cards ? <Ban size={12} aria-hidden="true" /> : <CreditCard size={12} aria-hidden="true" />}
-              <span>{p.out_of_cards ? 'Out of Cards' : 'En cards'}</span>
-            </div>
+            {promo.detalle.map((linea) => (
+              <div key={linea} className="clasica-promo-detalle">{linea}</div>
+            ))}
           </div>
         ) : null}
       </div>

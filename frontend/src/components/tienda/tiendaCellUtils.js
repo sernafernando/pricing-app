@@ -1,5 +1,8 @@
 // Shared by today's Tienda table and the new one (TiendaTabla): moved from pages/Tienda.jsx unchanged.
 import { sellOutResumen } from '../sellInOutResumen';
+import { offerDetails } from '../pricing/offerDetails';
+
+const pesos = (monto) => `$${monto.toLocaleString('es-AR')}`;
 
 // The list cost in its own currency, as Productos writes it (CostoCell).
 export const formatCostoLista = (monto, moneda) => `${moneda} $${monto?.toFixed(2)}`;
@@ -52,5 +55,24 @@ export function sinEdicionDe(ctx, itemId) {
     editandoPrecioGremio: otro(ctx.editandoPrecioGremio),
     editandoWebTransf: otro(ctx.editandoWebTransf),
     editandoCuota: ctx.editandoCuota?.item_id === itemId ? null : ctx.editandoCuota,
+  };
+}
+
+/**
+ * The best ML promo of the row (`mejor_oferta_*`, the same fields as Productos' Mejor Oferta), shown in Precio Clásica
+ * in place of the Rebate block (owner 17/12: "Agregar las promos y sacar rebate a la columna clásica de tienda").
+ * Null without a promo. Its markup comes as a fraction, like in Productos. The promo's own "Rebate $" detail is left
+ * out so the column carries no rebate figure at all.
+ */
+export function promoClasicaDe(p) {
+  if (!p.mejor_oferta_precio) return null;
+  const markup = p.mejor_oferta_markup !== null && p.mejor_oferta_markup !== undefined ? p.mejor_oferta_markup * 100 : null;
+  const resumen = `${pesos(p.mejor_oferta_precio)}${markup !== null ? ` · ${markup.toFixed(2)}%` : ''}`;
+  return {
+    precio: pesos(p.mejor_oferta_precio),
+    markup,
+    resumen,
+    texto: `Promo ${resumen}`,
+    detalle: offerDetails(p).filter((linea) => !linea.startsWith('Rebate')),
   };
 }

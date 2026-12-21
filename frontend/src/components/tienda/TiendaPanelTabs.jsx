@@ -41,7 +41,7 @@ function OtraMoneda({ valor, toggle, dolarVenta }) {
   return <div className={styles.secundario}>{texto} sin IVA</div>;
 }
 
-/** Precios: every price with the detail "Filas finas" hides (c/ SO, rebate block, markups, cards), editable. */
+/** Precios: every price with the detail "Filas finas" hides (c/ SO, the Clásica promo, markups), editable. */
 export function PreciosTab({ p, ctx, puedeVerWebTarjeta }) {
   return (
     <div className={styles.precios}>
