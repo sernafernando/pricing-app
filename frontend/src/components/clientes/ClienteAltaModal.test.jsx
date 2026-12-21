@@ -38,17 +38,23 @@ const OPCIONES = {
 
 let opciones;
 let existentes;
+let padron;
 
 const errorHttp = (status, data) => Object.assign(new Error(`HTTP ${status}`), { response: { status, data } });
 
 beforeEach(() => {
   opciones = { ...OPCIONES };
   existentes = [];
+  padron = { personas: [], motivo: 'ARCA no tiene datos para ese DNI. Cargalos a mano.' };
   api.get.mockReset().mockImplementation((url, config) => {
     if (url === '/clientes/alta/opciones') return Promise.resolve({ data: opciones });
     if (url === '/clientes/alta/buscar') {
       const documento = String(config?.params?.documento ?? '').replace(/\D/g, '');
       return Promise.resolve({ data: { documento, existentes } });
+    }
+    if (url === '/clientes/alta/padron') {
+      if (padron instanceof Error) return Promise.reject(padron);
+      return Promise.resolve({ data: { documento: config?.params?.documento, ...padron } });
     }
     return Promise.reject(new Error(`unexpected GET ${url}`));
   });
@@ -355,5 +361,122 @@ describe('ClienteAltaModal seller (gbp-ws-vendedores)', () => {
     expect(screen.getByLabelText('Vendedor')).toHaveValue('Vendedor Fuera De La Lista');
     expect(screen.queryByText(/usuario de GBP/)).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Crear cliente' })).toBeEnabled();
+  });
+});
+
+// Owner 21/12: a DNI is Consumidor Final, never looked up for its tax condition; ARCA A13 only prefills the identity
+// ("si consultás A13 pero no A5 en DNI?"). Fictional demo data.
+describe('ClienteAltaModal DNI prefill from ARCA A13', () => {
+  const JUAN = {
+    cuit: '20301112226',
+    nombre: 'PEREZ JUAN',
+    direccion: 'CALLE INVENTADA 742',
+    localidad: 'VILLA INVENTADA',
+    codigo_postal: '1406',
+    provincia_id: 5,
+  };
+  const JUANA = { ...JUAN, cuit: '27301112220', nombre: 'PEREZ JUANA', direccion: 'OTRA CALLE 1', provincia_id: 1 };
+  const padronLlamado = () => api.get.mock.calls.filter(([url]) => url === '/clientes/alta/padron');
+
+  it('looks the DNI up in ARCA and prefills name and address, keeping Consumidor Final', async () => {
+    padron = { personas: [JUAN], motivo: null };
+    const user = userEvent.setup();
+    renderModal();
+    await buscar(user);
+
+    expect(await screen.findByLabelText('Nombre')).toHaveValue('PEREZ JUAN');
+    expect(padronLlamado()).toEqual([['/clientes/alta/padron', { params: { documento: '30111222' } }]]);
+    expect(screen.getByLabelText('Calle y número')).toHaveValue('CALLE INVENTADA 742');
+    expect(screen.getByLabelText('Localidad')).toHaveValue('VILLA INVENTADA');
+    expect(screen.getByLabelText('Código postal')).toHaveValue('1406');
+    expect(screen.getByLabelText('Provincia')).toHaveValue('5');
+    expect(screen.getByLabelText('Condición fiscal')).toHaveValue('2');
+    expect(screen.getByText(/Datos de ARCA/)).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Crear cliente' }));
+    expect(api.post).toHaveBeenCalledWith(
+      '/clientes/alta',
+      expect.objectContaining({
+        documento_tipo: 'DNI',
+        nombre: 'PEREZ JUAN',
+        condicion_fiscal_id: 2,
+        direccion: 'CALLE INVENTADA 742',
+        localidad: 'VILLA INVENTADA',
+        codigo_postal: '1406',
+        provincia_id: 5,
+      }),
+    );
+  });
+
+  it('lets the user pick when the DNI has several CUITs', async () => {
+    padron = { personas: [JUAN, JUANA], motivo: null };
+    const user = userEvent.setup();
+    renderModal();
+    await buscar(user);
+
+    expect(await screen.findByText(/Hay varias personas con ese DNI/)).toBeInTheDocument();
+    expect(screen.getByLabelText('Nombre')).toHaveValue('');
+
+    await user.click(screen.getByRole('button', { name: /PEREZ JUANA/ }));
+
+    expect(screen.getByLabelText('Nombre')).toHaveValue('PEREZ JUANA');
+    expect(screen.getByLabelText('Calle y número')).toHaveValue('OTRA CALLE 1');
+    expect(screen.getByLabelText('Provincia')).toHaveValue('1');
+    expect(screen.getByLabelText('Condición fiscal')).toHaveValue('2');
+  });
+
+  it('keeps Consumidor Final and manual entry when ARCA has nothing', async () => {
+    const user = userEvent.setup();
+    renderModal();
+    await buscar(user);
+
+    expect(await screen.findByText('ARCA no tiene datos para ese DNI. Cargalos a mano.')).toBeInTheDocument();
+    expect(screen.getByLabelText('Nombre')).toHaveValue('');
+    expect(screen.getByLabelText('Condición fiscal')).toHaveValue('2');
+  });
+
+  it('keeps Consumidor Final and manual entry when the ARCA lookup fails', async () => {
+    padron = errorHttp(500, { detail: 'boom' });
+    const user = userEvent.setup();
+    renderModal();
+    await buscar(user);
+
+    expect(await screen.findByText('No se pudo consultar ARCA. Cargá los datos a mano.')).toBeInTheDocument();
+    expect(screen.getByLabelText('Condición fiscal')).toHaveValue('2');
+    await user.type(screen.getByLabelText('Nombre'), 'Ana Prueba');
+    await user.click(screen.getByRole('button', { name: 'Crear cliente' }));
+    expect(api.post).toHaveBeenCalledWith('/clientes/alta', expect.objectContaining({ nombre: 'Ana Prueba', condicion_fiscal_id: 2 }));
+  });
+
+  it('never looks up a CUIT', async () => {
+    const user = userEvent.setup();
+    renderModal();
+    await buscar(user, '30-71111111-5', 'CUIT');
+
+    expect(await screen.findByLabelText('Nombre')).toBeInTheDocument();
+    expect(padronLlamado()).toEqual([]);
+  });
+
+  it('keeps a condition changed by hand after the prefill', async () => {
+    padron = { personas: [JUAN], motivo: null };
+    const user = userEvent.setup();
+    renderModal();
+    await buscar(user);
+    expect(await screen.findByLabelText('Nombre')).toHaveValue('PEREZ JUAN');
+
+    await user.selectOptions(screen.getByLabelText('Condición fiscal'), '3');
+    await user.click(screen.getByRole('button', { name: 'Crear cliente' }));
+
+    expect(api.post).toHaveBeenCalledWith('/clientes/alta', expect.objectContaining({ condicion_fiscal_id: 3 }));
+  });
+
+  it('keeps a name the placement already gave', async () => {
+    padron = { personas: [JUAN], motivo: null };
+    const user = userEvent.setup();
+    renderModal({ inicial: { nombre: 'Ana' } });
+    await buscar(user);
+
+    expect(await screen.findByLabelText('Calle y número')).toHaveValue('CALLE INVENTADA 742');
+    expect(screen.getByLabelText('Nombre')).toHaveValue('Ana');
   });
 });
