@@ -52,6 +52,7 @@ import { useProductosData } from '../hooks/useProductosData';
 import { useProductosKeyboard } from '../hooks/useProductosKeyboard';
 import { useSSEChannel } from '../hooks/useSSEChannel';
 import { StockConOc } from '../components/StockOcChip';
+import ClasicaOriginBadge from '../components/clasicaAutoDelete/ClasicaOriginBadge';
 
 // The list's way to write a cost (`USD $17.04`), for the cost and its cost with sell in alike (S10b). No ERP cost
 // (null) reads «—», never 0 (owner rule).
@@ -1863,6 +1864,7 @@ export default function Productos() {
                             ) : (
                               p.precio_lista_ml ? `$${p.precio_lista_ml.toLocaleString('es-AR')}` : 'Sin precio'
                             )}
+                            {modoVista !== 'pvp' && <ClasicaOriginBadge origin={p.clasica_origin} />}
                           </div>
                           {modoVista === 'pvp' ? (
                             p.markup_pvp !== null && p.markup_pvp !== undefined && (

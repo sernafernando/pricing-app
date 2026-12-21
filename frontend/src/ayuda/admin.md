@@ -66,14 +66,14 @@ Todos los días a las 06:30, después de la foto de stock de las 06:00, el siste
 En esta pestaña se definen los valores globales: **Días sin stock (N)**, **Días con todas las publicaciones pausadas (N1)** y qué hace el borrado:
 
 - **Solo borrar el precio**.
-- **Borrar y guardar el promedio de markup de las últimas 10 operaciones**: el promedio simple del markup de las últimas 10 ventas de Mercado Libre no canceladas del producto (si no tuvo ventas, no guarda markup).
-- **Borrar y guardar un markup de seguridad**: guarda el **Markup de seguridad (%)** que se define acá.
+- **Borrar y poner precio con markup promedio (últimas 10 operaciones)**: borra el precio y pone el precio Clásica (y las cuotas) con el promedio simple del markup de las últimas 10 ventas de Mercado Libre no canceladas del producto. Si no tuvo ventas, solo borra.
+- **Borrar y poner precio con markup de seguridad**: borra el precio y pone el precio Clásica (y las cuotas) con el **Markup de seguridad (%)** que se define acá.
 
-El markup queda guardado en el borrado, como referencia para volver a poner el precio; no se calcula un precio nuevo solo. Cada producto puede tener sus propios valores (botón **Borrado automático Clásica** en Productos); un campo vacío usa el valor global. Los valores globales solo los guarda un administrador.
+El **Markup de seguridad (%)** siempre se puede editar, aunque la acción global sea otra, porque un producto puede elegir la acción de seguridad. El precio que pone el borrado se marca en Productos y Tienda con una etiqueta junto al precio Clásica: **Prom.** (markup promedio) o **Seg.** (markup de seguridad); el precio normal no lleva etiqueta. Cualquier cambio posterior del precio (a mano o por otra vía) la saca. Cada producto puede tener sus propios valores (botón **Borrado automático Clásica** en Productos); un campo vacío usa el valor global. Los valores globales solo los guarda un administrador.
 
 Si un día de la ventana no tiene foto de stock (por ejemplo, porque falló el proceso), ese producto no se borra por stock ese día. Las publicaciones cuentan como pausadas desde su último cambio de estado registrado.
 
-Abajo está **Precios Clásica borrados**: cada borrado (automático o el manual de poner 0 en Clásica) con su motivo, el precio y el markup que tenía y el markup guardado. **Restaurar** vuelve a poner los precios como estaban. No se puede restaurar si el producto ya tiene precios nuevos (Clásica, cuotas o Web Transferencia) o si hay un borrado más reciente del mismo producto. Después de restaurar, los días se vuelven a contar desde la restauración: el precio no se borra de nuevo hasta que la condición se cumpla entera después de esa fecha.
+Abajo está **Precios Clásica borrados**: cada borrado (automático o el manual de poner 0 en Clásica) con su motivo, el precio y el markup que tenía y el markup aplicado. **Restaurar** vuelve a poner los precios como estaban, y solo sirve si el producto **ya no cumple ninguna** de las dos condiciones (volvió a tener stock y alguna publicación activa). Si todavía cumple alguna, el botón aparece deshabilitado y al lado dice por qué. Tampoco se puede restaurar si el producto ya tiene precios nuevos (Clásica, cuotas o Web Transferencia) o si hay un borrado más reciente del mismo producto. Después de restaurar, los días se vuelven a contar desde la restauración: el precio no se borra de nuevo hasta que la condición se cumpla entera después de esa fecha.
 
 ### Mail
 

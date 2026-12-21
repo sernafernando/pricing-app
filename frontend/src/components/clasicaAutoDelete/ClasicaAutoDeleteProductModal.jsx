@@ -11,6 +11,7 @@ import {
   formatPrice,
   keptMarkupLabel,
   reasonsLabel,
+  restoreBlockedText,
   toNumberOrNull,
 } from './clasicaAutoDelete';
 
@@ -53,7 +54,6 @@ export default function ClasicaAutoDeleteProductModal({ itemId, descripcion, onC
   const globalOf = (key) => globals?.[key] ?? (state?.override?.[key] == null ? state?.effective?.[key] : undefined);
   const placeholderOf = (key) => (globalOf(key) === undefined ? '' : `Global: ${globalOf(key)}`);
   const actionLabel = (value) => ACTION_OPTIONS.find((o) => o.value === value)?.label;
-  const effectiveAction = form?.action || globalOf('action') || state?.effective?.action;
 
   const save = async () => {
     setSaving(true);
@@ -149,7 +149,6 @@ export default function ClasicaAutoDeleteProductModal({ itemId, descripcion, onC
                   className={styles.input}
                   value={form.safety_markup}
                   placeholder={placeholderOf('safety_markup')}
-                  disabled={effectiveAction !== 'safety_markup'}
                   onChange={(e) => setField('safety_markup', e.target.value)}
                 />
               </label>
@@ -168,13 +167,21 @@ export default function ClasicaAutoDeleteProductModal({ itemId, descripcion, onC
                 <dd>{formatPrice(last.previous_price)}</dd>
                 <dt>Markup anterior</dt>
                 <dd>{formatPercent(last.previous_markup)}</dd>
-                <dt>Markup guardado</dt>
+                <dt>Markup aplicado</dt>
                 <dd>{keptMarkupLabel(last)}</dd>
               </dl>
               {last.can_restore && (
                 <button type="button" className="btn-tesla outline-subtle-primary" onClick={() => setToRestore(last)}>
                   Restaurar
                 </button>
+              )}
+              {!last.can_restore && !last.restored_at && (
+                <>
+                  <button type="button" className="btn-tesla outline-subtle-primary" disabled title={restoreBlockedText(last)}>
+                    Restaurar
+                  </button>
+                  <p className={styles.ayuda}>{restoreBlockedText(last)}</p>
+                </>
               )}
             </div>
           )}

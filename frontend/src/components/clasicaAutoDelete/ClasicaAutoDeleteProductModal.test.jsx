@@ -74,12 +74,29 @@ describe('ClasicaAutoDeleteProductModal', () => {
     );
   });
 
-  it('enables the safety markup only when the action is safety_markup', async () => {
+  it('keeps the safety markup editable whatever the action is', async () => {
     renderModal();
     const markup = await screen.findByLabelText('Markup de seguridad (%)');
-    expect(markup).toBeDisabled();
-    fireEvent.change(screen.getByLabelText('Acción'), { target: { value: 'safety_markup' } });
     expect(markup).toBeEnabled();
+    fireEvent.change(markup, { target: { value: '12' } });
+    expect(markup).toHaveValue(12);
+  });
+
+  it('says in the action labels that the price is set at the markup', async () => {
+    renderModal();
+    expect(await screen.findByRole('option', { name: 'Borrar y poner precio con markup de seguridad' })).toBeInTheDocument();
+  });
+
+  it('shows Restaurar disabled with the reason when the last deletion cannot be restored', async () => {
+    clasicaAutoDeleteAPI.getProduct.mockResolvedValue({
+      data: {
+        ...STATE,
+        last_deletion: { ...DELETION, can_restore: false, restore_blocked_reason: 'El producto sigue sin stock.' },
+      },
+    });
+    renderModal();
+    expect(await screen.findByText('El producto sigue sin stock.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Restaurar' })).toBeDisabled();
   });
 
   it('shows the last deletion and restores it', async () => {

@@ -162,6 +162,22 @@ describe('CS-1: page load + product list renders', () => {
     expect(productosAPI.listar).toHaveBeenCalled();
   });
 
+  it('shows the Clásica origin badge only on rows whose price the deletion rule set', async () => {
+    setupApiMocks({
+      productos: [
+        makeProducto({ item_id: 'B1', descripcion: 'Producto Alfa', clasica_origin: { kind: 'safety', markup: 20, price: 100, since: '2026-12-21T12:00:00Z', reasons: ['no_stock'], average_sales_count: null } }),
+        makeProducto({ item_id: 'B2', descripcion: 'Producto Beta', clasica_origin: null }),
+      ],
+      total: 2,
+    });
+    await act(async () => {
+      renderWithRouter(<Productos />);
+    });
+    await waitFor(() => expect(screen.getByText('Producto Beta')).toBeInTheDocument());
+    expect(document.querySelectorAll('[data-clasica-origin]')).toHaveLength(1);
+    expect(screen.getByText('Seg.')).toBeInTheDocument();
+  });
+
   it('calls statsDinamicos on mount', async () => {
     await act(async () => {
       renderWithRouter(<Productos />);

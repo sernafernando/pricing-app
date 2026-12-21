@@ -11,6 +11,7 @@ import {
   formatPrice,
   keptMarkupLabel,
   reasonsLabel,
+  restoreBlockedText,
   sourceLabel,
 } from './clasicaAutoDelete';
 
@@ -153,11 +154,12 @@ export default function ClasicaAutoDeletePanel() {
               step="0.01"
               className={styles.input}
               value={form.safety_markup}
-              disabled={form.action !== 'safety_markup'}
               onChange={(e) => setField('safety_markup', e.target.value)}
             />
           </label>
-          <p className={styles.ayuda}>{HELP_TEXT}</p>
+          <p className={styles.ayuda}>
+            {HELP_TEXT} El markup de seguridad se usa cuando la acción (global o de un producto) es la de seguridad.
+          </p>
           <div className={styles.accionesForm}>
             <button type="submit" className={styles.botonPrimario} disabled={saving}>
               Guardar
@@ -200,7 +202,7 @@ export default function ClasicaAutoDeletePanel() {
               <th>Motivo</th>
               <th>Precio anterior</th>
               <th>Markup anterior</th>
-              <th>Markup guardado</th>
+              <th>Markup aplicado</th>
               <th>Restaurado</th>
               <th />
             </tr>
@@ -222,6 +224,16 @@ export default function ClasicaAutoDeletePanel() {
                     <button type="button" className={styles.boton} onClick={() => setToRestore(d)}>
                       Restaurar
                     </button>
+                  )}
+                  {!d.can_restore && !d.restored_at && (
+                    <>
+                      <button type="button" className={styles.boton} disabled title={restoreBlockedText(d)}>
+                        Restaurar
+                      </button>
+                      <div className={styles.meta} data-rol="restore-blocked">
+                        {restoreBlockedText(d)}
+                      </div>
+                    </>
                   )}
                 </td>
               </tr>

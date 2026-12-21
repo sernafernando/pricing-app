@@ -2,14 +2,15 @@
 
 export const ACTION_OPTIONS = [
   { value: 'delete', label: 'Solo borrar el precio' },
-  { value: 'average_markup', label: 'Borrar y guardar el promedio de markup de las últimas 10 operaciones' },
-  { value: 'safety_markup', label: 'Borrar y guardar un markup de seguridad' },
+  { value: 'average_markup', label: 'Borrar y poner precio con markup promedio (últimas 10 operaciones)' },
+  { value: 'safety_markup', label: 'Borrar y poner precio con markup de seguridad' },
 ];
 
 export const HELP_TEXT =
-  'Se borra el precio Clásica cuando el producto lleva N días sin stock O todas sus publicaciones de ML llevan N1 días pausadas. Cada producto puede tener sus propios valores.';
+  'Se borra el precio Clásica cuando el producto lleva N días sin stock O todas sus publicaciones de ML llevan N1 días pausadas. Con las opciones de markup, además del borrado se pone el precio Clásica (y las cuotas) con ese markup. Cada producto puede tener sus propios valores.';
 
 const REASON_LABELS = { no_stock: 'Sin stock', paused: 'Publicaciones pausadas' };
+const RULE_LABELS = { no_stock: 'sin stock', paused: 'publicaciones pausadas' };
 
 export const reasonsLabel = (reasons) => (reasons || []).map((r) => REASON_LABELS[r] || r).join(' y ') || '-';
 
@@ -37,3 +38,20 @@ export const keptMarkupLabel = (d) => {
 
 // Parses a numeric input; '' -> null.
 export const toNumberOrNull = (text) => (text === '' || text === null || text === undefined ? null : Number(text));
+
+// Tooltip of a Clásica price that was set by the rule: "Precio Clásica por markup promedio (últimas 8 operaciones):
+// 23,50 % → $ 12.345,00 desde 21/12/2026. Regla: sin stock."
+export const clasicaOriginTitle = (origin) => {
+  if (!origin) return '';
+  const average = origin.kind === 'average';
+  const what = average
+    ? `markup promedio (últimas ${origin.average_sales_count ?? 10} operaciones)`
+    : 'markup de seguridad';
+  const since = origin.since ? ` desde ${new Date(origin.since).toLocaleDateString('es-AR')}` : '';
+  const rule = (origin.reasons || []).map((r) => RULE_LABELS[r] || r).join(' y ');
+  return `Precio Clásica por ${what}: ${formatPercent(origin.markup)} → ${formatPrice(origin.price)}${since}.${rule ? ` Regla: ${rule}.` : ''}`;
+};
+
+// Restaurar of a deletion: the reason the button is disabled (the backend's `restore_blocked_reason`).
+export const restoreBlockedText = (d) =>
+  d.restore_blocked_reason || 'No se puede restaurar: el producto ya no está en la condición de borrado.';

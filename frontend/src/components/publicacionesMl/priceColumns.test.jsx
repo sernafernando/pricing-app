@@ -49,6 +49,17 @@ describe('priceColumns', () => {
     expect(cell(clasica)).toContain('25,0%');
   });
 
+  it('marks a Clásica price set by the automatic deletion rule with its badge, and shows nothing for a normal price', () => {
+    const origin = { kind: 'safety', markup: 20, price: 1000, since: '2026-12-21T12:00:00Z', reasons: ['no_stock'], average_sales_count: null };
+    const marked = new Map([[7, { ...PRODUCT, clasica_origin: origin }]]);
+    const [clasica, rebate] = priceColumns('normal', { prices: prices(marked), canSeeMargin: true });
+    expect(cell(clasica)).toContain('Seg.');
+    expect(cell(clasica)).toContain('1.000,00');
+    expect(cell(rebate)).not.toContain('Seg.');
+    const [normal] = priceColumns('normal', { prices: prices(), canSeeMargin: true });
+    expect(cell(normal)).not.toMatch(/Seg\.|Prom\./);
+  });
+
   it("reads the best offer's markup as Productos does: the listing sends it as a fraction", () => {
     const product = { ...PRODUCT, mejor_oferta_precio: 990, mejor_oferta_markup: 0.1234 };
     const [, , oferta] = priceColumns('normal', { prices: prices(new Map([[7, product]])), canSeeMargin: true });

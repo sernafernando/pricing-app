@@ -58,12 +58,32 @@ describe('ClasicaAutoDeletePanel', () => {
     expect(screen.getByText(/Se borra el precio Clásica cuando el producto lleva N días sin stock O/)).toBeInTheDocument();
   });
 
-  it('keeps the safety markup disabled unless the action is safety_markup', async () => {
+  it('keeps the safety markup editable whatever the action is (products can override the action)', async () => {
     render(<ClasicaAutoDeletePanel />);
     const markup = await screen.findByLabelText('Markup de seguridad (%)');
-    expect(markup).toBeDisabled();
+    expect(markup).toBeEnabled();
     fireEvent.change(screen.getByLabelText('Acción'), { target: { value: 'safety_markup' } });
     expect(markup).toBeEnabled();
+  });
+
+  it('labels the actions as setting the price at the markup', async () => {
+    render(<ClasicaAutoDeletePanel />);
+    expect(await screen.findByRole('option', { name: 'Borrar y poner precio con markup promedio (últimas 10 operaciones)' })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'Borrar y poner precio con markup de seguridad' })).toBeInTheDocument();
+  });
+
+  it('shows a disabled Restaurar with the reason when the deletion cannot be restored', async () => {
+    clasicaAutoDeleteAPI.listDeletions.mockResolvedValue({
+      data: {
+        items: [{ ...DELETION, can_restore: false, restore_blocked_reason: 'El producto sigue sin stock.' }],
+        total: 1, page: 1, page_size: 50,
+      },
+    });
+    render(<ClasicaAutoDeletePanel />);
+    expect(await screen.findAllByText('El producto sigue sin stock.')).not.toHaveLength(0);
+    const button = screen.getByRole('button', { name: 'Restaurar' });
+    expect(button).toBeDisabled();
+    expect(button).toHaveAttribute('title', 'El producto sigue sin stock.');
   });
 
   it('saves the form through PUT with numeric values', async () => {
