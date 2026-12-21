@@ -202,6 +202,26 @@ class TestNoGaussFigureAtAnyDepth:
         assert client.get(URL, params={"sort": "total_gauss"}, headers=admin_auth_headers).status_code == 422
 
 
+class TestNoTpWordingInTheRefusals:
+    # Owner 21/12: nothing the TP-Link user can reach says "TP", the API's error texts included.
+    @pytest.mark.parametrize(
+        ("suffix", "params"),
+        [
+            ("", {"canal": "fuera"}),
+            ("", {"pms": "5"}),
+            ("", {"sort": "total_gauss"}),
+            ("", {"group_by": "group", "dimension": "marca"}),
+            ("/group-nodes", {"path": '["c:tplink"]', "dimension": "marca"}),
+        ],
+    )
+    def test_no_refusal_says_tp(self, client, admin_auth_headers, tp_solo, suffix, params) -> None:
+        respuesta = client.get(URL + suffix, params=params, headers=admin_auth_headers)
+
+        assert respuesta.status_code in (403, 422), respuesta.text
+        detalle = respuesta.text
+        assert "TP" not in detalle and "tplink" not in detalle.lower(), detalle
+
+
 class TestNoPmAndOnlyTheTpGroupings:
     def test_a_pm_filter_is_refused_and_no_pm_facet_is_returned(self, client, admin_auth_headers, tp_solo) -> None:
         assert client.get(URL, params={"pms": "5"}, headers=admin_auth_headers).status_code == 422
