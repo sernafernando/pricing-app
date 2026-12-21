@@ -1073,33 +1073,6 @@
   margin: 0;
 }
 
-/* The best ML promo inside the Clásica cell (read only), in place of the Rebate block (owner 17/12) */
-.clasica-promo-resumen {
-  margin-top: 6px;
-  padding-top: 4px;
-  border-top: 1px dashed var(--border-secondary);
-}
-
-.clasica-promo-label {
-  display: block;
-  font-size: 9px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--text-secondary);
-  opacity: 0.7;
-}
-
-.clasica-promo-precio {
-  font-weight: 600;
-  color: var(--text-primary);
-}
-
-.clasica-promo-detalle {
-  font-size: 10px;
-  color: var(--text-secondary);
-}
-
 /* Stock centered in its column (owner 17/12: "Centrar el stock en la columna") */
 .table-tesla th.tienda-stock-cell,
 .table-tesla td.tienda-stock-cell {

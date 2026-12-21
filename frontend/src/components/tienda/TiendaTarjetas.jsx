@@ -7,7 +7,8 @@
 import { Pencil } from 'lucide-react';
 import { formatMoney } from '../../utils/formatMoney';
 import { tiendaSellInOutDe } from '../../utils/tiendaSellInOut';
-import { getMarkupColor, promoClasicaDe, sellOutTexto, tonoDeFila } from './tiendaCellUtils';
+import { getMarkupColor, promosClasicaDe, sellOutTexto, tonoDeFila } from './tiendaCellUtils';
+import { promoActivaLineas } from '../promociones/promoRowFormat';
 import styles from './TiendaTarjetas.module.css';
 import StockOcChip from '../StockOcChip';
 import { enDolares, monto } from '../../utils/tiendaMoneda';
@@ -26,7 +27,7 @@ const PRECIOS = [
       if (!p.precio_lista_ml) return precio('Sin precio', null, 2);
       return precio(formatMoney(p.precio_lista_ml), p.markup, 2, {
         sellOut: soDe(p, 'clasica'),
-        promo: promoClasicaDe(p)?.texto ?? null,
+        promo: promosClasicaDe(p).map((promo) => promoActivaLineas(promo).join(' · ')).join(' | ') || null,
       });
     },
   },
