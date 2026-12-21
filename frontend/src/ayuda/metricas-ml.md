@@ -54,7 +54,7 @@ Con **Por fuera** se ocultan Tienda ML, Publicación, Publicidad, Costos TP, Por
 
 Arriba dice **Métricas ML** y aclara que muestra rendimiento y rentabilidad por producto y publicación en Mercado Libre Argentina. El encabezado muestra cuándo se actualizó por última vez. Los botones son **Preset**, el selector de columnas, **Exportar CSV** y **Exportar a Sheets** (si está habilitado).
 
-Arriba de todo, siempre a la vista, está la barra del **rango de fechas** (máx. 1 año) y la **búsqueda** (título, MLA, SKU/EAN o producto, con los mismos operadores que Publicaciones ML; ver **Operadores de búsqueda** abajo), con el buscador resaltado en azul. Esa barra no se mueve ni se oculta. Debajo está el panel **Filtros**: agrupar por (Producto/Publicación/Agrupado), comparar con (Período anterior/Mismo período año pasado), tienda, publicidad (si tenés permiso de ganancia), costos TP (si tenés permiso), solo con ventas en el período, stock, ageing, alertas (Sin ventas 30d, Ageing > 60d, Markup cayendo), producto (marca/categoría/subcategoría/PM), estado y tipo de publicación. Los filtros de producto funcionan como en Productos: al abrir uno, el cursor queda en la búsqueda (✕ la borra); en **Subcategoría**, tildar una categoría marca todas sus subcategorías a la vista (a medias muestra cuántas, por ejemplo 1/2), buscar el nombre de una categoría muestra todas sus subcategorías, cada subcategoría muestra su grupo de comisión (G1, G2…) y cada PM su email.
+Arriba de todo, siempre a la vista, está la barra del **rango de fechas** (máx. 1 año) y la **búsqueda** (título, MLA, SKU/EAN o producto, con los mismos operadores que Publicaciones ML; ver **Operadores de búsqueda** abajo), con el buscador resaltado en azul. Esa barra no se mueve ni se oculta. Debajo está el panel **Filtros**: agrupar por (Producto/Publicación/Agrupado), comparar con (Período anterior/Mismo período año pasado), tienda, publicidad (si tenés permiso de ganancia), costos TP (si tenés permiso), solo con ventas en el período, stock, ageing, alertas (Sin ventas 30d, Ageing > 60d, Markup cayendo y, con los costos de la tienda TP-Link prendidos, **Sin costo**), producto (marca/categoría/subcategoría/PM), estado y tipo de publicación. Los filtros de producto funcionan como en Productos: al abrir uno, el cursor queda en la búsqueda (✕ la borra); en **Subcategoría**, tildar una categoría marca todas sus subcategorías a la vista (a medias muestra cuántas, por ejemplo 1/2), buscar el nombre de una categoría muestra todas sus subcategorías, cada subcategoría muestra su grupo de comisión (G1, G2…) y cada PM su email.
 
 ### Operadores de búsqueda
 
@@ -168,6 +168,9 @@ Piden el permiso ml_metricas.ver_ganancia.
 
 **¿Qué hace "Costos TP"?**
 En las operaciones de la tienda TP-Link usa el costo TP: el **Total Gauss**, el **markup** y el **markup c/ SO** de esas operaciones se calculan con el costo TP. Las demás tiendas no cambian. El **Total TP** se sigue mostrando aparte.
+
+**¿Cómo veo las ventas que no tienen costo?**
+Hacé clic en **N sin costo** de la tarjeta del total: el tablero queda filtrado (mismas fechas y demás filtros) en las filas con ventas sin costo, y se prende la alerta **Sin costo** del panel Filtros. La suma de esas filas da el mismo número de la tarjeta. Para sacarlo, otro clic en el número, en la alerta o **Limpiar filtros**. Queda en el link, así que se puede compartir.
 
 **¿Dónde quedó el sell in?**
 Adentro del costo: el costo de cada venta es el **costo SI**, que ya tiene descontado el sell in. Por eso no se muestra aparte ni se resta otra vez. El sell out sí se ve aparte y se suma a la ganancia (**c/ SO**).
