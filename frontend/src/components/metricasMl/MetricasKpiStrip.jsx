@@ -94,8 +94,9 @@ function FigureLine({ label, children }) {
 }
 
 /** "Costos TP" on: the known Total TP of the TP store group's operations, never 0 when unknown, and how many
- * of their lines lack a TP cost. */
-function TotalTpCard({ tp }) {
+ * of their lines lack a TP cost. With `onSinCosto` (sin-costo-filtro) that count is a toggle: it filters the board
+ * on exactly those lines (the "Sin costo" alert), pressed while the filter is on. */
+function TotalTpCard({ tp, onSinCosto = null, sinCostoActive = false }) {
   const { known, incompletos, kind } = tpCellState(tp.value, tp.incompletos);
   return (
     <Card label="Total TP" icon={Coins}>
@@ -110,7 +111,18 @@ function TotalTpCard({ tp }) {
         {kind === 'incomplete' && <span className={styles.unknownHint}>incompleto</span>}
       </div>
       <div className={styles.adjustedRow}>
-        {incompletos > 0 ? (
+        {incompletos > 0 && onSinCosto ? (
+          <button
+            type="button"
+            className={`${styles.warn} ${styles.warnToggle}`}
+            title={tpIncompleteTitle(incompletos)}
+            aria-pressed={sinCostoActive}
+            onClick={onSinCosto}
+          >
+            <AlertTriangle size={12} aria-hidden="true" />
+            {formatUnits(incompletos)} sin costo TP
+          </button>
+        ) : incompletos > 0 ? (
           <span className={styles.warn} title={tpIncompleteTitle(incompletos)}>
             <AlertTriangle size={12} aria-hidden="true" />
             {formatUnits(incompletos)} sin costo TP
@@ -232,6 +244,8 @@ export default function MetricasKpiStrip({
   canal = 'ml',
   costo = 'costo_d',
   conIva = false,
+  onSinCosto = null,
+  sinCostoActive = false,
 }) {
   if (!kpis) return <div className={styles.cards} aria-busy={loading} />;
   const noun = nounOf(groupBy);
@@ -367,7 +381,7 @@ export default function MetricasKpiStrip({
         )}
       </Card>
     ),
-    total_tp: () => <TotalTpCard tp={tp} />,
+    total_tp: () => <TotalTpCard tp={tp} onSinCosto={onSinCosto} sinCostoActive={sinCostoActive} />,
     markup: () => (
       <Card label={tpSolo ? 'Markup TP' : 'Markup promedio'} icon={PieChart}>
         {canSeeMargin ? (

@@ -37,7 +37,7 @@ const LISTS = {
   pubType: ['tipo', PUB_TYPE],
   pubStatusExclude: ['estado_excluir', PUB_STATUS],
   pubTypeExclude: ['tipo_excluir', PUB_TYPE],
-  alerts: ['alertas', ['sin_ventas_30d', 'ageing_60d', 'margen_cayendo', 'sin_producto']],
+  alerts: ['alertas', ['sin_ventas_30d', 'ageing_60d', 'margen_cayendo', 'sin_producto', 'sin_costo']],
   stock: ['stock', STOCK],
   stockExclude: ['stock_excluir', STOCK],
   ageing: ['ageing', AGEING],

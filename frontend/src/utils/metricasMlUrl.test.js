@@ -129,3 +129,12 @@ describe('"Ocultar sin stock" left the board with the stock audit (own screen, o
     expect(normalizeMetricasPresetParams(new URLSearchParams('sin_stock=ocultar&marcas=EPSON'))).toEqual({ marcas: 'EPSON' });
   });
 });
+
+describe('sin-costo-filtro: the "Sin costo" filter', () => {
+  it('round-trips the "Sin costo" alert, so a link to the filtered board opens it filtered', () => {
+    const view = { ...DEFAULTS, alerts: ['sin_costo'] };
+    const url = writeMetricasUrl(view).toString();
+    expect(url).toBe('alertas=sin_costo');
+    expect(read(url)).toEqual(view);
+  });
+});
