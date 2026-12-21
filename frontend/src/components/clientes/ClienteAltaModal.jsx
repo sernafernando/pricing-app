@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import api from '../../services/api';
 import ModalTesla, { ModalAlert, ModalFooterButtons, ModalLoading } from '../ModalTesla';
@@ -9,6 +9,37 @@ import styles from './ClienteAltaModal.module.css';
 const ENVIO_INCOMPLETO = 'Para envío, calle, localidad, CP y provincia son obligatorios';
 const fichaUrl = (custId) => `/clientes?cliente=${custId}`;
 const textoONull = (valor) => (valor.trim() ? valor.trim() : null);
+const PADRON_ERROR = 'No se pudo consultar ARCA. Cargá los datos a mano.';
+
+/** ARCA A13 data -> form fields; only what ARCA has. Never the fiscal condition: a DNI stays Consumidor Final. */
+const camposPadron = (persona) => {
+  const campos = {
+    nombre: persona.nombre,
+    direccion: persona.direccion,
+    localidad: persona.localidad,
+    codigoPostal: persona.codigo_postal,
+    provincia: persona.provincia_id != null ? String(persona.provincia_id) : null,
+  };
+  return Object.fromEntries(Object.entries(campos).filter(([, valor]) => valor));
+};
+
+/** Several CUIT/CUIL for one DNI: the user picks which person it is. */
+function PersonasPadron({ personas, onElegir }) {
+  return (
+    <div>
+      <p className={styles.nota}>Hay varias personas con ese DNI en ARCA. Elegí cuál es:</p>
+      <ul className={styles.existentes}>
+        {personas.map((p) => (
+          <li key={p.cuit} className={styles.existente}>
+            <button type="button" className="btn-tesla outline-subtle-primary sm" onClick={() => onElegir(p)}>
+              {p.nombre || 'Sin nombre'} · {p.cuit}
+            </button>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
 
 /** The customers that already have the document: number, name, document and their card (never a duplicate, S3). */
 function Existentes({ existentes, onElegido, onIrFicha }) {
@@ -48,6 +79,10 @@ function Existentes({ existentes, onElegido, onIrFicha }) {
  * - `onElegido(existente)`: optional; when given, an existing customer can be picked ("Usar este cliente").
  * - `inicial`: optional prefill `{telefono, nombre}` (e.g. from a WhatsApp chat).
  * - `ctaCreado`: optional `{label, onClick(cliente)}` extra action once created.
+ *
+ * A DNI (owner 21/12) is always Consumidor Final: the tax condition is never looked up. ARCA's Padrón A13 only
+ * prefills the identity (`GET /clientes/alta/padron`): one person fills the empty name and address fields; several
+ * CUIT/CUIL are offered to pick; nothing found or a failure leaves the form for manual entry.
  */
 export default function ClienteAltaModal({ isOpen = true, onClose, onCreated, onElegido, inicial = {}, ctaCreado }) {
   const [opciones, setOpciones] = useState(null);
@@ -73,6 +108,9 @@ export default function ClienteAltaModal({ isOpen = true, onClose, onCreated, on
   const [error, setError] = useState(null);
   const [aviso, setAviso] = useState(null);
   const [creado, setCreado] = useState(null);
+  // ARCA A13 prefill of a DNI: {cargando, personas, motivo, cuit (the one applied)}.
+  const [padron, setPadron] = useState(null);
+  const consulta = useRef(0);
 
   useEffect(() => {
     let vigente = true;
@@ -105,6 +143,7 @@ export default function ClienteAltaModal({ isOpen = true, onClose, onCreated, on
       if (!data.existentes?.length) {
         if (tipo === 'DNI' && !form.condicion) setForm((prev) => ({ ...prev, condicion: String(opciones.condicion_fiscal_dni) }));
         setPaso('formulario');
+        if (tipo === 'DNI') consultarPadron(data.documento);
       }
     } catch (e) {
       setError(motivo(e, 'No se pudo buscar el documento. Probá de nuevo.'));
@@ -113,7 +152,35 @@ export default function ClienteAltaModal({ isOpen = true, onClose, onCreated, on
     }
   };
 
+  const consultarPadron = async (dni) => {
+    const id = ++consulta.current;
+    setPadron({ cargando: true, personas: [], motivo: null, cuit: null });
+    try {
+      const { data } = await api.get('/clientes/alta/padron', { params: { documento: dni } });
+      if (id !== consulta.current) return;
+      const personas = data.personas ?? [];
+      if (personas.length === 1) {
+        // Only the empty fields: a name the placement gave, or typed meanwhile, stays.
+        const campos = camposPadron(personas[0]);
+        setForm((prev) => ({
+          ...prev,
+          ...Object.fromEntries(Object.entries(campos).filter(([clave]) => !String(prev[clave] ?? '').trim())),
+        }));
+      }
+      setPadron({ cargando: false, personas, motivo: data.motivo ?? null, cuit: personas.length === 1 ? personas[0].cuit : null });
+    } catch {
+      if (id === consulta.current) setPadron({ cargando: false, personas: [], motivo: PADRON_ERROR, cuit: null });
+    }
+  };
+
+  const elegirPersona = (persona) => {
+    setForm((prev) => ({ ...prev, ...camposPadron(persona) }));
+    setPadron((prev) => ({ ...prev, cuit: persona.cuit }));
+  };
+
   const cambiarDocumento = () => {
+    consulta.current += 1;
+    setPadron(null);
     setPaso('documento');
     setExistentes([]);
     setError(null);
@@ -267,6 +334,21 @@ export default function ClienteAltaModal({ isOpen = true, onClose, onCreated, on
             <p className={styles.nota}>{aviso || 'Ese documento ya tiene cliente. No se puede crear otro.'}</p>
             <Existentes existentes={existentes} onElegido={onElegido} onIrFicha={onClose} />
           </div>
+        )}
+
+        {!enDocumento && padron && (
+          <>
+            {padron.cargando && <p className={styles.nota}>Buscando datos en ARCA...</p>}
+            {padron.motivo && <p className={styles.nota}>{padron.motivo}</p>}
+            {padron.personas.length > 1 && (
+              <PersonasPadron personas={padron.personas} onElegir={elegirPersona} />
+            )}
+            {padron.cuit && (
+              <p className={styles.nota}>
+                Datos de ARCA (CUIT/CUIL {padron.cuit}). Revisalos; la condición fiscal sigue en Consumidor Final.
+              </p>
+            )}
+          </>
         )}
 
         {!enDocumento && (

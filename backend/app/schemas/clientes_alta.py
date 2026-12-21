@@ -45,6 +45,24 @@ class BuscarDocumentoOut(BaseModel):
     existentes: list[ClienteExistenteOut]
 
 
+class PersonaPadronOut(BaseModel):
+    cuit: str
+    nombre: Optional[str] = None
+    direccion: Optional[str] = None
+    localidad: Optional[str] = None
+    codigo_postal: Optional[str] = None
+    provincia_id: Optional[int] = None
+
+
+class PadronDniOut(BaseModel):
+    """ARCA A13 prefill for a DNI: identity and address only, never a fiscal condition (a DNI is Consumidor Final).
+    `motivo` says why `personas` is empty (nothing found, or ARCA failed): the data is then loaded by hand."""
+
+    documento: str
+    personas: list[PersonaPadronOut]
+    motivo: Optional[str] = None
+
+
 class AltaClienteIn(BaseModel):
     """Every field is optional here on purpose: the rules (S2, S10) are checked by the service, which answers 400 with
     a Spanish message instead of FastAPI's 422."""
