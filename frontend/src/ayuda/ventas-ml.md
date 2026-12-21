@@ -61,3 +61,6 @@ Un paquete. Si una compra tiene varios productos, es una sola fila que se abre p
 
 **¿Qué aviso puedo ver arriba de la tabla?**
 Si el cálculo de métricas está detenido, las tarjetas muestran un aviso de que los totales pueden estar desactualizados.
+
+**¿Qué significa "Costo (precio de lista)" en el detalle de una venta de la tienda TP-Link?**
+Que el producto no tiene costo en la lista de TP-Link, así que se usa su costo de lista de GBP vigente el día de la venta, tal cual está cargado (sin costo SI ni ningún ajuste). Si está en dólares, se pasa a pesos con el tipo de cambio de esa misma venta. Si después se carga el costo en la lista de TP-Link, reemplaza a este.

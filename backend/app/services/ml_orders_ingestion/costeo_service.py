@@ -660,6 +660,7 @@ def congelar(db: Session, order_id: int, items: Sequence[OrderItemOpsDTO], fecha
 
     # Interface §7 (an unknown cost is logged with its item and date) in ONE warning per call, not one per item.
     desconocidos: list[str] = []
+    sin_costo_tp = False  # some row inserted here has no TP cost: try the GBP list fallback
     for indice, item in enumerate(items):
         if (item.item_id, item.variation_id) in ya_congelados:
             continue
@@ -707,6 +708,7 @@ def congelar(db: Session, order_id: int, items: Sequence[OrderItemOpsDTO], fecha
                     "costo_tp_at": func.now(),
                 }
             )
+        sin_costo_tp = sin_costo_tp or tp is None
         stmt = _insert_stmt(db, MlOrderItemCosto.__table__).values(**values)
         stmt = stmt.on_conflict_do_nothing(
             index_elements=["order_id", "item_id", "variation_id"],
@@ -721,8 +723,11 @@ def congelar(db: Session, order_id: int, items: Sequence[OrderItemOpsDTO], fecha
         )
     # GBP list fallback (owner 21/12): a TP-store row never on list 8 takes the
     # item's list-1 cost at the sale's own rate, `fuente` 'lista_gbp' -- the one
-    # TP cost the late-load worker replaces when list 8 shows up. Imported here:
-    # the resolver imports this module.
-    from app.services.ml_orders_ingestion.tp_cost_resolver import completar_lista_gbp
+    # TP cost the late-load worker replaces when list 8 shows up. Only when this
+    # call inserted a row without a TP cost: a re-ingestion that froze nothing
+    # adds no query (older NULL rows are the backfill's). Imported here: the
+    # resolver imports this module.
+    if sin_costo_tp:
+        from app.services.ml_orders_ingestion.tp_cost_resolver import completar_lista_gbp
 
-    completar_lista_gbp(db, order_id)
+        completar_lista_gbp(db, order_id)
