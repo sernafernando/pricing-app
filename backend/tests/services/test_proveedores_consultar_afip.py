@@ -15,13 +15,19 @@ from app.services.proveedores_service import ProveedoresService
 
 CUIT = "30712345671"
 
-# Constancia (A5) mapped persona for a Consumidor Final: no regimes, no errors.
-_PERSONA_CF: dict[str, Any] = {
+# Constancia (A5) mapped personas. "Only datosGenerales" (no regimes, no
+# errors) is NOT Consumidor Final: a verified monotributista came back like that.
+_PERSONA_SOLO_GENERALES: dict[str, Any] = {
     "estadoClave": "ACTIVO",
     "razonSocial": "ACME SOCIEDAD ANONIMA",
     "tipoPersona": "JURIDICA",
     "impuesto": [],
     "constancia": {"regimenGeneral": False, "monotributo": False, "errores": []},
+}
+_PERSONA_RI: dict[str, Any] = {
+    **_PERSONA_SOLO_GENERALES,
+    "impuesto": [{"idImpuesto": 30, "estado": "ACTIVO", "estadoImpuesto": "AC"}],
+    "constancia": {"regimenGeneral": True, "monotributo": False, "errores": []},
 }
 
 
@@ -35,9 +41,9 @@ def _proveedor(db, condicion_iva: Optional[str]) -> Proveedor:
     return prov
 
 
-def _consultar(db, proveedor_id: int) -> ProveedorDatosFiscales:
+def _consultar(db, proveedor_id: int, persona: dict[str, Any]) -> ProveedorDatosFiscales:
     async def _fake_get_persona(self: AfipService, cuit: str) -> tuple[dict, str]:
-        return dict(_PERSONA_CF), "ws_sr_constancia_inscripcion"
+        return dict(persona), "ws_sr_constancia_inscripcion"
 
     with (
         patch.object(AfipService, "__init__", lambda self: None),
@@ -49,13 +55,13 @@ def _consultar(db, proveedor_id: int) -> ProveedorDatosFiscales:
 def test_stored_condition_is_never_overwritten(db) -> None:
     prov = _proveedor(db, "Monotributista")
 
-    datos = _consultar(db, prov.id)
+    datos = _consultar(db, prov.id, _PERSONA_RI)
 
     assert datos.condicion_iva == "Monotributista"
     assert datos.wsid_consultado == "ws_sr_constancia_inscripcion"
     assert AfipService.comparar_condicion_iva(datos.condicion_iva, datos.padron_a4_raw) == {
         "condicion_iva": "Monotributista",
-        "condicion_iva_arca": "Consumidor Final",
+        "condicion_iva_arca": "Responsable Inscripto",
         "condicion_iva_motivo": None,
         "condicion_iva_mismatch": True,
     }
@@ -64,16 +70,27 @@ def test_stored_condition_is_never_overwritten(db) -> None:
 def test_empty_condition_is_filled_from_arca(db) -> None:
     prov = _proveedor(db, None)
 
-    datos = _consultar(db, prov.id)
+    datos = _consultar(db, prov.id, _PERSONA_RI)
 
-    assert datos.condicion_iva == "Consumidor Final"
+    assert datos.condicion_iva == "Responsable Inscripto"
+
+
+def test_empty_condition_is_not_filled_from_datos_generales_only(db) -> None:
+    prov = _proveedor(db, None)
+
+    datos = _consultar(db, prov.id, _PERSONA_SOLO_GENERALES)
+
+    assert datos.condicion_iva is None
+    assert AfipService.comparar_condicion_iva(datos.condicion_iva, datos.padron_a4_raw)["condicion_iva_motivo"] == (
+        "ARCA no informa IVA ni monotributo"
+    )
 
 
 def test_consultar_afip_endpoint_returns_both_conditions_and_mismatch(client, auth_headers, db) -> None:
     prov = _proveedor(db, "Responsable Monotributo")
 
     async def _fake_get_persona(self: AfipService, cuit: str) -> tuple[dict, str]:
-        return dict(_PERSONA_CF), "ws_sr_constancia_inscripcion"
+        return dict(_PERSONA_RI), "ws_sr_constancia_inscripcion"
 
     with (
         patch("app.services.permisos_service.PermisosService.tiene_permiso", return_value=True),
@@ -86,9 +103,9 @@ def test_consultar_afip_endpoint_returns_both_conditions_and_mismatch(client, au
     assert r.status_code == 200
     body = r.json()
     assert body["condicion_iva"] == "Responsable Monotributo"
-    assert body["condicion_iva_arca"] == "Consumidor Final"
+    assert body["condicion_iva_arca"] == "Responsable Inscripto"
     assert body["condicion_iva_mismatch"] is True
     assert detalle.status_code == 200
     assert detalle.json()["condicion_iva"] == "Responsable Monotributo"
-    assert detalle.json()["condicion_iva_arca"] == "Consumidor Final"
+    assert detalle.json()["condicion_iva_arca"] == "Responsable Inscripto"
     assert detalle.json()["condicion_iva_mismatch"] is True

@@ -31,7 +31,7 @@ Columnas: datos del proveedor (razón social, CUIT, etc.).
 Con el permiso **Consultar AFIP** (administracion.consultar_afip), el botón **Consultar AFIP** del detalle trae de ARCA los datos del CUIT (Padrón A13) y la condición ante IVA (Constancia de Inscripción).
 
 - La condición IVA ya guardada no se reemplaza. Si ARCA informa otra, aparece el aviso "ARCA informa …; se mantiene la condición guardada (…)".
-- Si ARCA no permite saber la condición (errores en la constancia, clave inactiva o servicio caído), se muestra "Condición IVA desconocida" con el motivo. Nunca se asume Consumidor Final.
+- Si ARCA no permite saber la condición (la constancia no informa IVA ni monotributo, tiene errores, la clave está inactiva o el servicio no responde), se muestra "Condición IVA desconocida" con el motivo. Nunca se asume Consumidor Final.
 
 ### Mails
 

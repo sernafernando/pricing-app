@@ -11,4 +11,4 @@
 3. Si el proveedor no tenía condición IVA, queda la que informa ARCA.
 
 - Si ya tenía una y ARCA informa otra, aparece el aviso "ARCA informa …; se mantiene la condición guardada (…)".
-- Si ARCA no permite saber la condición (errores en la constancia, clave inactiva o servicio caído), se muestra el motivo. Nunca se asume Consumidor Final.
+- Si ARCA no permite saber la condición (la constancia no informa IVA ni monotributo, tiene errores, la clave está inactiva o el servicio no responde), se muestra el motivo. Nunca se asume Consumidor Final.

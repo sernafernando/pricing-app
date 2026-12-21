@@ -209,8 +209,6 @@ class TestIvaConditionFromConstancia:
                 "Monotributista",
             ),
             ((_regimen_general(_impuesto(34, "AC")),), "IVA No Alcanzado"),
-            # Consumidor final evidence: datosGenerales + metadata only.
-            ((), "Consumidor Final"),
         ],
     )
     def test_mapping(self, blocks: tuple[str, ...], expected: str) -> None:
@@ -361,7 +359,7 @@ class TestGetPersonaFlow:
         assert wsid == A13
         assert AfipService.extraer_condicion_iva(persona) is None
 
-    def test_consumidor_final_shape_end_to_end(self, wired_service) -> None:
+    def test_datos_generales_only_end_to_end_is_unknown(self, wired_service) -> None:
         calls: list[httpx.Request] = []
         service = wired_service(
             _handler(calls, httpx.Response(200, text=_A13_BODY), httpx.Response(200, text=_a5_body()))
@@ -371,7 +369,7 @@ class TestGetPersonaFlow:
 
         assert wsid == CONSTANCIA
         datos = AfipService.build_datos_fiscales_from_persona(persona, CUIT, wsid)
-        assert datos["condicion_iva"] == "Consumidor Final"
+        assert datos["condicion_iva"] is None
         assert datos["wsid_consultado"] == CONSTANCIA
 
     def test_a13_failure_uses_constancia_alone(self, wired_service) -> None:
@@ -398,11 +396,13 @@ class TestCompareWithStored:
         return _persona_from_a5(_a5_body(*blocks))
 
     def test_disagreement_returns_both_and_mismatch(self) -> None:
-        # 429557 shape: stored Monotributo, ARCA answers datosGenerales only.
-        result = AfipService.comparar_condicion_iva("Responsable Monotributo", self._persona())
+        # 429304 shape: stored Monotributo, ARCA reports IVA 30 active.
+        result = AfipService.comparar_condicion_iva(
+            "Responsable Monotributo", self._persona(_regimen_general(_impuesto(30, "AC")))
+        )
         assert result == {
             "condicion_iva": "Responsable Monotributo",
-            "condicion_iva_arca": "Consumidor Final",
+            "condicion_iva_arca": "Responsable Inscripto",
             "condicion_iva_motivo": None,
             "condicion_iva_mismatch": True,
         }
@@ -414,7 +414,6 @@ class TestCompareWithStored:
             ("Responsable Inscripto", (_regimen_general(_impuesto(30, "AC")),)),
             ("IVA Sujeto Exento", (_regimen_general(_impuesto(32, "AC")),)),
             ("Responsable Monotributo", (_monotributo(_impuesto(20, "AC")),)),
-            ("Consumidor Final", ()),
         ],
     )
     def test_equivalent_labels_do_not_mismatch(self, stored: str, blocks: tuple[str, ...]) -> None:
@@ -463,3 +462,26 @@ class TestReviewFixes:
         assert result["condicion_iva"] == stored
         assert result["condicion_iva_arca"] == "Responsable Inscripto"
         assert result["condicion_iva_mismatch"] is True
+
+
+class TestDatosGeneralesOnlyIsUnknown:
+    """HOLD on #2793: the owner verified on ARCA that cust 429544 IS
+    monotributista, yet getPersona_v2 returned only datosGenerales, the same
+    shape as a real Consumidor Final. That shape can never yield
+    Consumidor Final."""
+
+    def test_shape_is_unknown_with_reason(self) -> None:
+        persona = _persona_from_a5(_a5_body())
+
+        assert AfipService.derivar_condicion_iva(persona) == (None, "ARCA no informa IVA ni monotributo")
+
+    def test_stored_monotributo_is_kept_and_reason_reported(self) -> None:
+        # 429544 shape: stored Monotributo, A5 answers datosGenerales only.
+        result = AfipService.comparar_condicion_iva("Responsable Monotributo", _persona_from_a5(_a5_body()))
+
+        assert result == {
+            "condicion_iva": "Responsable Monotributo",
+            "condicion_iva_arca": None,
+            "condicion_iva_motivo": "ARCA no informa IVA ni monotributo",
+            "condicion_iva_mismatch": False,
+        }
