@@ -538,3 +538,80 @@ class TestTpCostWithAnEmptyBom:
         assert row.costo_unitario_ars == Decimal("100")
         assert row.costo_tp_unitario_ars is None
         assert row.costo_tp_fuente is None
+
+
+class TestGbpListFallbackAtIngestion:
+    """Owner 21/12: a TP-store sale never on list 8 takes the GBP list cost
+    (list 1 at the sale date, as stored) at the rate frozen for that sale."""
+
+    def _tienda_tp(self, db, mla: str = "MLA1") -> None:
+        from app.models.mercadolibre_item_publicado import MercadoLibreItemPublicado
+        from app.models.ml_tienda_oficial import MlTiendaOficial
+
+        # The combos sync has run (the resolver refuses on an empty bill of materials).
+        _componente(db, 99_000, 99_001, 1)
+        db.add(MlTiendaOficial(store_id=471846, nombre="TP-Link", clave="tplink", orden=1, activa=True))
+        db.add(MercadoLibreItemPublicado(mlp_id=1, mlp_publicationID=mla, mlp_official_store_id=471846))
+        db.flush()
+
+    def _orden(self, db, order_id: int, when: date) -> None:
+        from datetime import datetime, timezone
+
+        from app.models.ml_orders_ops import MlOrdersOps
+
+        moment = datetime.combine(when, datetime.min.time(), tzinfo=timezone.utc)
+        db.add(MlOrdersOps(order_id=order_id, seller_id=1, date_created=moment, ml_last_updated=moment))
+        db.flush()
+
+    def _lista1(self, db, item_id: int, price, when: date, curr_id: int = CURR_USD) -> None:
+        from datetime import datetime
+
+        from app.models.item_cost_list_history import ItemCostListHistory
+
+        db.add(
+            ItemCostListHistory(
+                iclh_id=item_id * 10,
+                comp_id=1,
+                coslis_id=1,
+                item_id=item_id,
+                iclh_price=price,
+                curr_id=curr_id,
+                iclh_cd=datetime.combine(when, datetime.min.time()),
+            )
+        )
+        db.flush()
+
+    def test_a_tp_store_sale_without_list8_takes_the_list_cost_at_the_sale_rate(self, db):
+        from app.services.ml_orders_ingestion.tp_cost_resolver import FUENTE_TP_LISTA_GBP
+
+        _producto(db, costo=10.0, moneda=TipoMoneda.USD)
+        _publicacion(db)
+        _rate(db, 950.0)
+        self._tienda_tp(db)
+        self._orden(db, 1, date(2026, 9, 10))
+        self._lista1(db, 500, 12, date(2026, 9, 1))
+        db.commit()
+
+        congelar(db, order_id=1, items=[_item()], fecha_venta=date(2026, 9, 10))
+        db.commit()
+
+        row = _row(db, 1)
+        assert row.costo_tp_fuente == FUENTE_TP_LISTA_GBP
+        assert row.costo_tp_origen == Decimal("12")
+        assert row.costo_tp_moneda == "USD"
+        assert row.tipo_cambio is not None
+        assert row.costo_tp_tipo_cambio == row.tipo_cambio
+        assert row.costo_tp_unitario_ars == Decimal("12") * row.tipo_cambio
+
+    def test_a_non_tp_store_sale_keeps_a_null_tp_cost(self, db):
+        _producto(db, costo=10.0, moneda=TipoMoneda.USD)
+        _publicacion(db)
+        _rate(db, 950.0)
+        self._orden(db, 1, date(2026, 9, 10))
+        self._lista1(db, 500, 12, date(2026, 9, 1))
+        db.commit()
+
+        congelar(db, order_id=1, items=[_item()], fecha_venta=date(2026, 9, 10))
+        db.commit()
+
+        _assert_tp_null(_row(db, 1))

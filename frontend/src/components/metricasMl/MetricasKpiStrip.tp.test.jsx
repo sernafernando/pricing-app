@@ -1,5 +1,5 @@
-import { describe, it, expect } from 'vitest';
-import { render, screen, within } from '@testing-library/react';
+import { describe, it, expect, vi } from 'vitest';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import MetricasKpiStrip from './MetricasKpiStrip';
 import { BOARD_RESPONSE } from '../../test/visual/metricasMlFixtures';
 import { TP_KPIS } from './tpFixtures';
@@ -93,5 +93,26 @@ describe('MetricasKpiStrip for a tplink.solo user', () => {
     expect(card.getByText('—')).toBeInTheDocument();
     expect(card.getByText('incompleto')).toBeInTheDocument();
     expect(card.getByTitle('4 ventas de la tienda TP-Link sin costo TP: el Total TP está incompleto')).toBeInTheDocument();
+  });
+});
+
+describe('sin-costo-filtro: the "Sin costo" filter', () => {
+  it('turns the "sin costo" count into a toggle that filters the board on those lines', () => {
+    const onSinCosto = vi.fn();
+    const { rerender } = render(
+      <MetricasKpiStrip kpis={{ ...OFF, total_tp: TP_KPIS }} canSeeMargin groupBy="product" onSinCosto={onSinCosto} />,
+    );
+    const toggle = within(cardOf('Total TP')).getByRole('button', { name: /3 sin costo/ });
+    expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(toggle);
+    expect(onSinCosto).toHaveBeenCalledTimes(1);
+
+    rerender(<MetricasKpiStrip kpis={{ ...OFF, total_tp: TP_KPIS }} canSeeMargin groupBy="product" onSinCosto={onSinCosto} sinCostoActive />);
+    expect(within(cardOf('Total TP')).getByRole('button', { name: /3 sin costo/ })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('keeps the count a plain warning when the page offers no filter', () => {
+    strip({ ...OFF, total_tp: TP_KPIS });
+    expect(within(cardOf('Total TP')).queryByRole('button')).not.toBeInTheDocument();
   });
 });
