@@ -4,7 +4,7 @@
  * Preamble shared with the other PublicacionesML.*.test.jsx files (one describe per PR, docs/vitest-unit-oom-diagnosis.md).
  */
 import { describe, it, expect, vi, beforeEach, afterAll } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderWithRouter } from '../test/renderWithRouter';
 import PublicacionesML from './PublicacionesML';
@@ -246,5 +246,54 @@ describe('Publicaciones ML: buscar en la tabla', () => {
     expect(publicacionesMlAPI.productsFind.mock.calls[0][0]).toEqual({ ...withoutPage(listed), find: 'sin producto' });
     await waitFor(() => expect(container.querySelector('[data-find-match]')).toHaveTextContent('Sin producto'));
     expect(publicacionesMlAPI.itemsFind).not.toHaveBeenCalled();
+  });
+});
+
+// Returns whether the page let the browser have the key (false: it took it).
+const ctrlF = (target, extra = {}) => {
+  let notCancelled;
+  act(() => {
+    notCancelled = fireEvent.keyDown(target, { key: 'f', code: 'KeyF', ctrlKey: true, ...extra });
+  });
+  return notCancelled;
+};
+const findBox = () => screen.queryByRole('searchbox', { name: 'Buscar en toda la tabla' });
+const pageSearch = () => screen.getByPlaceholderText('Buscar título, MLA, SKU/EAN o producto');
+
+describe('Publicaciones ML: Ctrl+F opens "Buscar en la tabla"', () => {
+  it('from the page, the table or the search box (Cmd+F too) it opens focused; Esc closes it', async () => {
+    publicacionesMlAPI.items.mockResolvedValue({ data: { ...ITEMS_RESPONSE, facets: FACETS } });
+    renderWithRouter(<PublicacionesML />, { initialEntries: ['/ml-publicaciones'] });
+    const cell = await screen.findByText('MLA1100000001');
+
+    expect(ctrlF(document.body)).toBe(false);
+    expect(findBox()).toHaveFocus();
+    await userEvent.keyboard('{Escape}');
+    expect(findBox()).not.toBeInTheDocument();
+
+    ctrlF(cell);
+    expect(findBox()).toHaveFocus();
+    await userEvent.keyboard('{Escape}');
+
+    pageSearch().focus();
+    ctrlF(pageSearch());
+    expect(findBox()).toHaveFocus();
+    await userEvent.keyboard('{Escape}');
+
+    ctrlF(document.body, { ctrlKey: false, metaKey: true });
+    expect(findBox()).toHaveFocus();
+    // A second one inside the find is the browser's.
+    expect(ctrlF(findBox())).toBe(true);
+    expect(findBox()).toHaveFocus();
+  });
+
+  it('Agrupado (no find): Ctrl+F goes to the search box', async () => {
+    renderWithRouter(<PublicacionesML />, { initialEntries: ['/ml-publicaciones?vista=agrupado'] });
+    await screen.findByText('EPSON');
+
+    expect(ctrlF(document.body)).toBe(false);
+
+    expect(pageSearch()).toHaveFocus();
+    expect(findBox()).not.toBeInTheDocument();
   });
 });

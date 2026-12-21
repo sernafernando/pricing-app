@@ -6,7 +6,10 @@ for sales ingested after P1. Every older `ml_order_item_costos` row has its
 `costo_tp_*` columns NULL. This script fills those -- and ONLY those: the
 candidate query reads NULL rows only, and the UPDATE repeats
 `costo_tp_unitario_ars IS NULL`, so a TP cost already set is never
-rewritten, even one written concurrently by the late-load worker.
+rewritten, even one written concurrently by the late-load worker. The one
+exception is the GBP list fallback (`lista_gbp`, see `tp_cost_resolver`): a
+TP-store sale never on list 8 takes the item's list-1 cost at the sale date
+at the sale's own frozen rate, and a list-8 price found later replaces it.
 
 The price is the list-8 price IN EFFECT AT THE SALE DATE
 (`tb_item_cost_list_history`, `coslis_id = 8`), never a later one and never
@@ -22,7 +25,9 @@ the item's FIRST real list-8 price, still converted at the SALE-DATE rate,
 and stamped `lista8_primer_precio` (`lista8_primer_precio_combo` when any
 component of a combo took it) so it can be shown as approximate. An item
 that never had a real list-8 price is not in TP's catalog: it stays NULL
-and is counted as `fuera_catalogo_tp`, apart from the real problems.
+and is counted as `fuera_catalogo_tp`, apart from the real problems --
+unless it is a TP-store sale, which takes the GBP list fallback above
+(`sin_lista_gbp` / `sin_tc_venta` when that cannot be resolved either).
 Exact always beats approximate: a combo's exact component sum at the sale
 wins over its own first price (order in `tp_cost_resolver._resolver`).
 
@@ -39,9 +44,10 @@ stays NULL (the "Total TP incomplete" flag), never 0, never the normal cost:
 
 Bounded and resumable: keyset pagination on `ml_order_item_costos.id`, one
 short session and one commit per batch, never a long transaction. Rows that
-resolve leave the NULL set, so a re-run only re-examines what is still
-unresolvable; `--after-id` (the `last_id` of the previous summary) skips
-that tail.
+resolve to list 8 leave the candidate set, so a re-run re-examines what is
+still unresolvable plus every `lista_gbp` row (a list-8 price may replace it;
+otherwise it resolves to itself and writes nothing, `written` 0);
+`--after-id` (the `last_id` of the previous summary) skips that tail.
 
 Run:
     python -m app.scripts.backfill_tp_cost --dry-run
@@ -66,7 +72,11 @@ load_dotenv(dotenv_path=backend_path / ".env")
 from app.core.database import SessionLocal  # noqa: E402
 from app.models.ml_order_item_costo import MlOrderItemCosto  # noqa: E402
 from app.models.ml_orders_ops import MlOrdersOps  # noqa: E402
-from app.services.ml_orders_ingestion.tp_cost_resolver import BackfillTpResult, procesar_lote  # noqa: E402
+from app.services.ml_orders_ingestion.tp_cost_resolver import (  # noqa: E402
+    BackfillTpResult,
+    pendiente_tp,
+    procesar_lote,
+)
 from app.services.combos.componentes import CombosNoSincronizados  # noqa: E402
 
 logger = logging.getLogger(__name__)
@@ -88,7 +98,7 @@ def run_backfill(
             rows = (
                 db.query(MlOrderItemCosto.id, MlOrderItemCosto.producto_item_id, MlOrdersOps.date_created)
                 .outerjoin(MlOrdersOps, MlOrdersOps.order_id == MlOrderItemCosto.order_id)
-                .filter(MlOrderItemCosto.costo_tp_unitario_ars.is_(None), MlOrderItemCosto.id > result.last_id)
+                .filter(pendiente_tp(), MlOrderItemCosto.id > result.last_id)
                 .order_by(MlOrderItemCosto.id)
                 .limit(take)
                 .all()
@@ -110,7 +120,9 @@ def run_backfill(
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Fill the NULL TP-Link (list 8) cost of historical sales from the list-8 price "
-        "in effect at the sale date. Never rewrites a TP cost already set."
+        "in effect at the sale date; a TP-store sale never on list 8 takes the GBP list cost (list 1) "
+        "at its own rate ('lista_gbp'). Never rewrites a TP cost already set, except a 'lista_gbp' "
+        "one that a list-8 price now resolves."
     )
     parser.add_argument("--limit", type=int, default=None, help="Stop after examining this many rows.")
     parser.add_argument("--batch-size", type=int, default=DEFAULT_BATCH_SIZE, help="Rows per batch and commit.")

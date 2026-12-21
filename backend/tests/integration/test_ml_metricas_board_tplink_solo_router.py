@@ -272,3 +272,12 @@ def test_the_find_of_a_tp_only_user_sees_only_the_tp_rows_at_their_board_positio
     assert body["matches"] == [{"index": i, "key": key} for i, key in enumerate(keys)]
     # MLA1 is product 11's Gauss publication: outside the TP group, so it finds nothing.
     assert _get(client, admin_auth_headers, "/find", find="MLA1") == {"total": 0, "matches": []}
+
+
+def test_the_tp_only_user_filters_the_board_by_sin_costo(client, admin_auth_headers, tp_solo) -> None:
+    """sin-costo-filtro: the TP-only board has Costos TP forced, so its "N sin costo" filter works without the
+    toggle and keeps exactly the rows that count."""
+    body = _get(client, admin_auth_headers, alerts="sin_costo")
+
+    assert [row["key"] for row in body["rows"]] == ["12"]
+    assert sum(row["tp_incompletos"] for row in body["rows"]) == body["kpis"]["total_tp"]["incompletos"] == 1

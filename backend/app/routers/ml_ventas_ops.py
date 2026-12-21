@@ -59,6 +59,7 @@ from app.models.rma_claim_ml import RmaClaimML
 from app.models.usuario import Usuario
 from app.services.ml_orders_ingestion.activity_receiver_service import drain_activity
 from app.services.ml_orders_ingestion.mode_resolution import resolve_modo_logistico
+from app.services.ml_orders_ingestion.tp_cost_resolver import FUENTE_TP_LISTA_GBP
 from app.services.ml_orders_ingestion.operation_status import (
     GOODS_STATUSES,
     OPERATION_STATUSES,
@@ -2618,12 +2619,30 @@ def _tp_kpis(db: Session, scope: SalesScope, members_base: Any, response: SalesK
 _TP_SAFE_LINE_CODES = frozenset({"envio_flex", "varios"})
 
 
+# The TP cost line's label when any item of the order took the GBP list
+# fallback (`tp_cost_resolver.FUENTE_TP_LISTA_GBP`): says where the figure came
+# from, with no "TP" wording (the TP-Link role reads it).
+CONCEPTO_COSTO_LISTA = "Costo (precio de lista)"
+
+
+def _usa_lista_gbp(db: Session, order_id: int) -> bool:
+    return (
+        db.query(MlOrderItemCosto.id)
+        .filter(MlOrderItemCosto.order_id == order_id, MlOrderItemCosto.costo_tp_fuente == FUENTE_TP_LISTA_GBP)
+        .first()
+        is not None
+    )
+
+
 def _tp_operation(db: Session, response: SaleCentricOperation) -> Any:
     order_id = response.order.order_id
     figures = _tp_figures(_tp_by_order(db, [order_id]).get(order_id), response.metrics_state)
     cadena = response.cadena_total_gauss
+    concepto = CONCEPTO_COSTO_LISTA if _usa_lista_gbp(db, order_id) else None
     lineas = [
-        DeduccionLineaSummary(code="costo_tp", monto=figures["costo_tp"]) if linea.code == "costo_mercaderia" else linea
+        DeduccionLineaSummary(code="costo_tp", monto=figures["costo_tp"], concepto=concepto)
+        if linea.code == "costo_mercaderia"
+        else linea
         for linea in cadena.lineas
         if linea.code == "costo_mercaderia" or linea.code in _TP_SAFE_LINE_CODES
     ]

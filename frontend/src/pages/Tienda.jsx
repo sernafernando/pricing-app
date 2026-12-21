@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import PricingModalTesla from '../components/PricingModalTesla';
 import { useToast } from '../hooks/useToast';
 import Toast from '../components/Toast';
@@ -198,8 +198,14 @@ export default function Tienda() {
     const abierto = abiertosDe(grupo ? [grupo] : [], spoilers, hayFiltroEquipos).has(itemId);
     setSpoilers((previos) => new Map(previos).set(itemId, !abierto));
   }, [catalogo.datos.grupos, spoilers, hayFiltroEquipos]);
+  const esTelefono = useIsPhone();
+  // The page's search box (each view places it): Ctrl+F's when the table find is not shown.
+  const buscadorRef = useRef(null);
+  // Not on a phone (either view) nor in the Notebooks / PCs views: their rows are the catalog's groups, not the
+  // listing's order the find counts in.
+  const findOn = !esTelefono && !tipoEquipos;
   // buscar-en-tabla: find a text in the WHOLE list (every page), asked with the list's own filters and sort; the page
-  // goes to the match and the table marks its row. Ctrl+F already goes to this page's search: the bar's button opens it.
+  // goes to the match and the table marks its row. Ctrl+F (Cmd+F) opens it wherever it is shown.
   const findParams = {
     ...construirFiltrosParams(),
     ...(ordenColumnas.length > 0 && {
@@ -210,7 +216,7 @@ export default function Tienda() {
   const find = useTableFind({
     fetchMatches: (text) => productosAPI.buscarEnTienda({ ...findParams, find: text }).then(({ data }) => data),
     resetKey: JSON.stringify(findParams),
-    enabled: false,
+    enabled: findOn,
   });
   useFindNavigation({
     marked: find.marked,
@@ -277,11 +283,7 @@ export default function Tienda() {
   // The new view's toolbar spot where TiendaTabla puts its preset / Columnas / Filas finas (S10).
   const [herramientasTabla, setHerramientasTabla] = useState(null);
   // The new view on a phone (S13): cards, and the filters and actions in a bottom sheet. The old view is untouched.
-  const esTelefono = useIsPhone();
   const telefono = esTelefono && vistaNueva;
-  // Not on a phone (either view) nor in the Notebooks / PCs views: their rows are the catalog's groups, not the
-  // listing's order the find counts in.
-  const findOn = !esTelefono && !tipoEquipos;
   const markedKey = findOn ? find.marked?.key : undefined;
   const [hojaFiltros, setHojaFiltros] = useState(false);
   // Where the sheet hosts the filters' own panels (Marcas, Avanzados, ...), so they open in it and not behind it.
@@ -408,6 +410,8 @@ export default function Tienda() {
       panelAbierto, abrirPanel, cerrarPanel, moverPanel,
       // The history modal ("📋 Historial de Cambios"): Esc closes it before anything under it.
       auditoriaVisible, setAuditoriaVisible,
+      // Ctrl+F: the table find's when it is shown, else the search box (the one shown: each view places it).
+      ctrlFAbreBuscarEnTabla: findOn, buscadorRef,
     },
     // `puedeVerWebTarjeta` también acá: decide si la columna Web Tarjeta es
     // navegable, en sintonía con el guard del <th>/<td> más abajo.
@@ -677,6 +681,7 @@ export default function Tienda() {
   const filtrosActivos = Object.keys(presetParams).filter((key) => key !== 'search').length;
   const buscador = (size) => (
     <SearchInput
+      ref={buscadorRef}
       value={searchInput}
       onChange={(val) => { setSearchInput(val); setPage(1); }}
       placeholder="Buscar productos..."
@@ -2373,7 +2378,7 @@ export default function Tienda() {
                 <h3>Filtros</h3>
                 <div className="shortcut-item">
                   <kbd>Ctrl</kbd> + <kbd>F</kbd>
-                  <span>Buscar productos</span>
+                  <span>Buscar en la tabla (en Notebooks y PCs, buscar productos)</span>
                 </div>
                 <div className="shortcut-item">
                   <kbd>Alt</kbd> + <kbd>M</kbd>
