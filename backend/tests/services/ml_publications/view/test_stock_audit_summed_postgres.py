@@ -6,6 +6,7 @@ row rounded to the cent before adding), with and without sell in / sell out, liv
 
 from __future__ import annotations
 
+from datetime import date, timedelta
 from decimal import Decimal
 
 import pytest
@@ -107,3 +108,35 @@ def test_the_audits_sales_are_the_same_either_way(world, monkeypatch, sell_in_ou
         same(sql[key], rows[key])
     assert not sql["d"].any_board_row and sql["d"].series_units == []
     assert sql["a"].unknown_30d  # the split was added (these sales have no shipping data: all of it unknown)
+
+
+# --- The request's period (stock-audit date_from / date_to) -----------------------------------------------------------
+
+SALE_DAY = date(2026, 9, 27)  # `THREE_DAYS_AGO`; the clock stands on 2026-09-30
+
+
+def test_the_period_units_are_the_units_inside_the_period_only(world) -> None:
+    """`units_period` is the period's own units, while the 7d / 30d windows end on its last day: a period that misses
+    the sales day has none of them, its 30d window (ending on the same day) still has them; one that starts on it
+    has some of them (other sales were earlier)."""
+    after = (SALE_DAY + timedelta(days=1), date(2026, 9, 30))
+    around = (SALE_DAY, date(2026, 9, 30))
+    default = row_metrics.summed_sales(world, MEMBERS, False)
+    assert default.sums["a"]["units_period"] == default.sums["a"]["units_30d"] > 0  # the 30 days, as it always was
+    missed = row_metrics.summed_sales(world, MEMBERS, False, periodo=after)
+    assert missed.sums["a"]["units_period"] == 0
+    assert missed.sums["a"]["units_30d"] == default.sums["a"]["units_30d"]
+    assert missed.sums["a"]["gross"] == 0
+    hit = row_metrics.summed_sales(world, MEMBERS, False, periodo=around)
+    assert 0 < hit.sums["a"]["units_period"] < default.sums["a"]["units_period"]  # the period's days only
+    assert 0 < hit.sums["a"]["gross"] < default.sums["a"]["gross"]
+
+
+@pytest.mark.parametrize("periodo", [(SALE_DAY, date(2026, 9, 30)), (date(2026, 9, 1), date(2026, 9, 28))])
+def test_the_sql_sums_over_a_period_are_the_rows_added_one_by_one(world, periodo) -> None:
+    sql = row_metrics.summed_sales(world, MEMBERS, False, periodo=periodo)
+    rows = stock_audit.summed_from_rows(world, MEMBERS, False, periodo=periodo)
+    assert set(sql.sums) == set(rows.sums)
+    for key, expected in rows.sums.items():
+        for name, value in expected.items():
+            assert sql.sums[key][name] == value, (key, name)

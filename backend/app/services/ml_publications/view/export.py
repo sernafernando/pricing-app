@@ -320,6 +320,7 @@ def stock_audit_lines(
     sales: bool,
     margin: bool,
     costo_si: Optional[Mapping[int, Any]] = None,
+    periodo: Optional[tuple[date, date]] = None,
 ) -> list[list[Any]]:
     """The audit's rows (`stock_audit.row_out`, in the view's order) as sheet lines: the header, then each base row
     followed by its variants and packs. A variant's ERP is the base's and stays empty; its Full and its sales are in
@@ -332,8 +333,14 @@ def stock_audit_lines(
 
     "Costo SI" and "Moneda costo SI" (sell-in-costo-si T3 PR 2, display only) are each product's current costo SI
     (`costo_si`: product id -> `lote.Costo`) in its own currency, empty where "Costo" is empty or none is known; the
-    valuation still reads the list cost."""
+    valuation still reads the list cost.
+
+    With `periodo` (the request's date_from / date_to, when it is not the last 30 days): the figures over the period
+    (Facturado, Total Gauss, Markup real) say the period in their header instead of 30D, and a "Ventas <period>" column
+    with its units follows "Ventas 30D"; the 7D / 30D windows end on its last day. Without it, the sheet is unchanged."""
     costos = costo_si or {}
+    label = None if periodo is None else f"{periodo[0].isoformat()} a {periodo[1].isoformat()}"
+    in_period = "30D" if label is None else label
     header = ["Tipo", "Código", "Producto", "Producto base", "Cantidad", "Costo", "Moneda costo"]
     header += ["Costo SI", "Moneda costo SI"]
     header += ["Stock ERP", "Stock Full", "Stock total"]
@@ -347,7 +354,10 @@ def stock_audit_lines(
     ]
     header += ["Sin costo", "Publicaciones", "Publicación activa", "Promo aplicada"]
     if sales:
-        header += ["Ventas 7D", "Ventas 30D", "Facturado 30D"]
+        header += ["Ventas 7D", "Ventas 30D"]
+        if label is not None:
+            header += [f"Ventas {label}"]
+        header += [f"Facturado {in_period}"]
         header += [
             "Ventas 7D ERP",
             "Ventas 7D Full",
@@ -358,7 +368,7 @@ def stock_audit_lines(
         header += ["Última venta", "Días desde última venta", "Ageing (días)", "Días de cobertura", "Rotación (veces)"]
         header += ["Días de cobertura ERP", "Días de cobertura Full", "Rotación ERP", "Rotación Full"]
         if margin:
-            header += ["Total Gauss 30D", "Markup real 30D", "Markup actual mín", "Markup actual máx"]
+            header += [f"Total Gauss {in_period}", f"Markup real {in_period}", "Markup actual mín", "Markup actual máx"]
             header += ["Markup actual c/ SO mín", "Markup actual c/ SO máx"]
 
     def yes_no(value: Optional[bool]) -> Optional[str]:
@@ -373,6 +383,8 @@ def stock_audit_lines(
         if not sales:
             return []
         out = [_sold(ventas, "unidades_7d", factor), _sold(ventas, "unidades_30d", factor)]
+        if label is not None:
+            out.append(_sold(ventas, "unidades_periodo", factor))
         out.append(None if ventas is None else ventas["facturado_30d"])
         out += _envio(ventas, factor)
         out += _rotation(ventas)

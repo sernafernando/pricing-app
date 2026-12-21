@@ -45,8 +45,17 @@ def _mla_source(mlas: Sequence[str]):
     return select(func.unnest(literal(list(mlas), ARRAY(String))).label("mla"))
 
 
-def _filter(mlas: Sequence[str], sell_in_out: bool) -> board.BoardFilter:
-    first, last = window(board.today_business())
+Period = Tuple[date, date]  # (date_from, date_to), the request's period: the Board's own period, inclusive
+
+
+def _span(periodo: Optional[Period]) -> Period:
+    """The period the sales are read over: the request's, else the last `WINDOW_DAYS` business days. The Board's 7d /
+    30d windows and its 90-day series end on the period's last day."""
+    return window(board.today_business()) if periodo is None else periodo
+
+
+def _filter(mlas: Sequence[str], sell_in_out: bool, periodo: Optional[Period] = None) -> board.BoardFilter:
+    first, last = _span(periodo)
     return board.BoardFilter(
         date_from=first,
         date_to=last,
@@ -85,7 +94,7 @@ class PageBoard:
 
 
 def metrics_by_mla(
-    db: Union[Session, PageBoard], mlas: Sequence[str], sell_in_out: bool = False
+    db: Union[Session, PageBoard], mlas: Sequence[str], sell_in_out: bool = False, *, periodo: Optional[Period] = None
 ) -> Dict[str, board.Row]:
     """The Board's publication row of each of `mlas` over the last 30 business days; an MLA without one is absent.
     `sell_in_out` adds each row's sell out (`board.ConSo`; `ml_metricas.ver_ganancia` callers only).
@@ -100,12 +109,14 @@ def metrics_by_mla(
             raise ValueError("the PageBoard was opened with another sell_in_out")
         rows = db.read(mlas).rows_for_keys(mlas, with_series=True, with_details=db.details)
     else:
-        with board.Board(db, _filter(mlas, sell_in_out), scope_pairs=None) as b:
+        with board.Board(db, _filter(mlas, sell_in_out, periodo), scope_pairs=None) as b:
             rows = b.rows_for_keys(mlas, with_series=True)
     return {row.mla: row for row in rows}
 
 
-def fulfillment_by_mla(db: Union[Session, PageBoard], mlas: Sequence[str]) -> Dict[str, board.ShippingSplit]:
+def fulfillment_by_mla(
+    db: Union[Session, PageBoard], mlas: Sequence[str], *, periodo: Optional[Period] = None
+) -> Dict[str, board.ShippingSplit]:
     """Each of `mlas`' 7d / 30d units split into Full and ERP (`board.Board.units_by_fulfillment`), over the SAME
     Board window `metrics_by_mla` reads, so the split adds up to its rows' windows. An MLA without a sold line in the
     30d window is absent (all its units, none, are ERP)."""
@@ -114,7 +125,7 @@ def fulfillment_by_mla(db: Union[Session, PageBoard], mlas: Sequence[str]) -> Di
         return {}
     if isinstance(db, PageBoard):
         return db.read(mlas).units_by_fulfillment()
-    with board.Board(db, _filter(mlas, False), scope_pairs=None) as b:
+    with board.Board(db, _filter(mlas, False, periodo), scope_pairs=None) as b:
         return b.units_by_fulfillment()
 
 
@@ -133,14 +144,20 @@ class SummedSales:
     empty_series: Optional[Tuple[Sequence[int], Sequence[Optional[float]]]] = None
 
 
-def summed_sales(db: Session, members: Sequence[Tuple[str, str, Decimal]], sell_in_out: bool = False) -> SummedSales:
+def summed_sales(
+    db: Session,
+    members: Sequence[Tuple[str, str, Decimal]],
+    sell_in_out: bool = False,
+    *,
+    periodo: Optional[Period] = None,
+) -> SummedSales:
     """The publication rows `metrics_by_mla` gives, added up per group IN SQL (`board.Board.sums_by`) instead of
     read one by one: `members` are (group key, MLA, units factor). ONE Board over the members' MLAs answers the sums,
     which MLAs it has a row for, the series of the ones that sold and the Full split (`fulfillment_by_mla`)."""
     mlas = sorted({mla for _, mla, _ in members})
     if not mlas:
         return SummedSales({}, frozenset(), {}, {})
-    with board.Board(db, _filter(mlas, sell_in_out), scope_pairs=None) as b:
+    with board.Board(db, _filter(mlas, sell_in_out, periodo), scope_pairs=None) as b:
         sums = b.sums_by(members)
         series: Dict[str, Tuple[List[int], List[Optional[float]]]] = b.series_of(mlas)
         splits = b.units_by_fulfillment()
@@ -152,10 +169,12 @@ def summed_sales(db: Session, members: Sequence[Tuple[str, str, Decimal]], sell_
 # --- Por fuera (the stock audit's canal=fuera|todo): the Métricas ML "Por fuera" Board, by product --------------------
 
 
-def _fuera_filter(sell_in_out: bool, alcance: Optional[Tuple[str, ...]]) -> board.BoardFilter:
+def _fuera_filter(
+    sell_in_out: bool, alcance: Optional[Tuple[str, ...]], periodo: Optional[Period] = None
+) -> board.BoardFilter:
     """The Métricas ML board's "Por fuera" read over the same 30 business days, by product (a fuera line has no
     publication: its row key is its product id), with the caller's seller scope (`visibilidad.alcance_vendedor`)."""
-    first, last = window(board.today_business())
+    first, last = _span(periodo)
     return board.BoardFilter(
         date_from=first,
         date_to=last,
@@ -167,14 +186,19 @@ def _fuera_filter(sell_in_out: bool, alcance: Optional[Tuple[str, ...]]) -> boar
 
 
 def fuera_metrics_by_product(
-    db: Session, items: Sequence[str], sell_in_out: bool = False, alcance: Optional[Tuple[str, ...]] = None
+    db: Session,
+    items: Sequence[str],
+    sell_in_out: bool = False,
+    alcance: Optional[Tuple[str, ...]] = None,
+    *,
+    periodo: Optional[Period] = None,
 ) -> Dict[str, board.Row]:
     """The fuera Board's product row of each of `items` (product ids as text) over the last 30 business days; a
     product without a fuera sale is absent."""
     items = sorted(set(items))
     if not items:
         return {}
-    with board.Board(db, _fuera_filter(sell_in_out, alcance), scope_pairs=None) as b:
+    with board.Board(db, _fuera_filter(sell_in_out, alcance, periodo), scope_pairs=None) as b:
         rows = b.rows_for_keys(items, with_series=True, with_details=False)
     return {row.key: row for row in rows}
 
@@ -184,13 +208,15 @@ def fuera_summed_sales(
     members: Sequence[Tuple[str, str, Decimal]],
     sell_in_out: bool = False,
     alcance: Optional[Tuple[str, ...]] = None,
+    *,
+    periodo: Optional[Period] = None,
 ) -> SummedSales:
     """`summed_sales` over the fuera Board by product: `members` are (group key, product id as text, units factor).
     No Full split: every fuera unit ships from the ERP (`splits` is empty)."""
     items = sorted({item for _, item, _ in members})
     if not items:
         return SummedSales({}, frozenset(), {}, {})
-    with board.Board(db, _fuera_filter(sell_in_out, alcance), scope_pairs=None) as b:
+    with board.Board(db, _fuera_filter(sell_in_out, alcance, periodo), scope_pairs=None) as b:
         sums = b.sums_by(members)
         series: Dict[str, Tuple[List[int], List[Optional[float]]]] = b.series_of(items)
         found = b.found_keys(sorted(series))
