@@ -164,6 +164,11 @@ class CostoItemDetalle:
     title: Optional[str]
     quantity: Optional[int]
     conocido: bool
+    # gauss-devoluciones: units of this line that came back (the same reading
+    # the cost uses), so the panel shows the units the customer KEPT. 0 when
+    # nothing came back; `None` when a refund came back but whose units it
+    # was cannot be told (the goods cost is unknown then too).
+    devueltas: Optional[int] = 0
     moneda: Optional[str] = None
     costo_origen: Optional[Decimal] = None
     tipo_cambio: Optional[Decimal] = None
@@ -176,7 +181,8 @@ class CostoItemDetalle:
 def resolve_costo_mercaderia_detalle(db: Session, order_ids: Sequence[int]) -> Dict[int, List[CostoItemDetalle]]:
     """Bulk, per-item breakdown of what `CostoMercaderiaDeduccion` sums --
     one query for every member order's items, one for every frozen cost
-    row, TOTAL, never one query per item (same discipline as
+    row, one for the payments (refunded units, `devoluciones`; two more
+    only when some order has a refund), TOTAL, never one query per item (same discipline as
     `CostoMercaderiaDeduccion.resolve_bulk` and `_productos_por_item`
     in `costeo_service.py`).
 
@@ -207,8 +213,15 @@ def resolve_costo_mercaderia_detalle(db: Session, order_ids: Sequence[int]) -> D
     costo_by_key: Dict[Tuple[int, str, Optional[int]], MlOrderItemCosto] = {
         (c.order_id, c.item_id, c.variation_id): c for c in costos
     }
+    devueltas_by_order = unidades_devueltas_by_order(db, order_ids)
 
     for item in items:
+        devueltas_orden = devueltas_by_order.get(item.order_id, {})
+        devueltas = (
+            None
+            if devueltas_orden is None
+            else min(devueltas_orden.get((item.item_id, item.variation_id), 0), item.quantity or 0)
+        )
         costo = costo_by_key.get((item.order_id, item.item_id, item.variation_id))
         if costo is None:
             detalle = CostoItemDetalle(
@@ -217,6 +230,7 @@ def resolve_costo_mercaderia_detalle(db: Session, order_ids: Sequence[int]) -> D
                 title=item.title,
                 quantity=item.quantity,
                 conocido=False,
+                devueltas=devueltas,
             )
         else:
             detalle = CostoItemDetalle(
@@ -225,6 +239,7 @@ def resolve_costo_mercaderia_detalle(db: Session, order_ids: Sequence[int]) -> D
                 title=item.title,
                 quantity=item.quantity,
                 conocido=True,
+                devueltas=devueltas,
                 moneda=costo.moneda,
                 # `costo_origen` and `costo_unitario_ars` are `nullable=False`
                 # on `MlOrderItemCosto` (checked in the model, not assumed),

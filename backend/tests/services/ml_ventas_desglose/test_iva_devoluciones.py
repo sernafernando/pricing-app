@@ -327,3 +327,28 @@ class TestReviewOf2801:
         assert result.razones == []
         (refund,) = _refund_components(result)
         assert (refund.bruto, refund.alicuota) == (Decimal("-500.00"), Decimal("10.50"))
+
+
+class TestCostDetailShowsKeptUnits:
+    def test_the_per_item_detail_says_how_many_came_back(self, db) -> None:
+        from app.services.ml_ventas_desglose.deducciones import resolve_costo_mercaderia_detalle
+
+        order_id = _seed_cpe220_partial_refund(db)
+
+        (detalle,) = resolve_costo_mercaderia_detalle(db, [order_id])[order_id]
+
+        assert detalle.quantity == 3
+        assert detalle.devueltas == 1
+
+    def test_without_a_refund_nothing_came_back(self, db) -> None:
+        from app.services.ml_ventas_desglose.deducciones import resolve_costo_mercaderia_detalle
+
+        order_id = 7301
+        _order(db, order_id, status="paid")
+        _line(db, order_id, "MLA-1", Decimal("100.00"), Decimal("21.00"), 2)
+        _payment(db, 73011, order_id, status="approved", net_received_amount=Decimal("200.00"))
+        db.commit()
+
+        (detalle,) = resolve_costo_mercaderia_detalle(db, [order_id])[order_id]
+
+        assert detalle.devueltas == 0

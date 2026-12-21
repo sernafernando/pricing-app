@@ -942,6 +942,36 @@ describe('Costo de mercadería per-item arithmetic (ml-ventas-desglose-costos)',
     expect(screen.getByText(/53\.257,50/)).toBeInTheDocument();
   });
 
+  it('shows the units the customer KEPT and how many came back (gauss-devoluciones)', async () => {
+    mockDetail(1001, {
+      breakdown: BASE_BREAKDOWN,
+      iva_decomposicion: { componentes: [], neto_sin_iva: 100, reconcilia: true, diferencia: 0, razones: [] },
+      cadena_total_gauss: {
+        total_gauss: 900,
+        lineas: [{ code: 'costo_mercaderia', monto: 200 }],
+        markup: 450,
+        costo_mercaderia_items: [
+          {
+            item_id: 'MLA1',
+            title: 'Access Point CPE220',
+            quantity: 3,
+            devueltas: 1,
+            conocido: true,
+            moneda: 'ARS',
+            costo_origen: 100,
+            costo_unitario_ars: 100,
+            fuente: 'sku',
+          },
+        ],
+      },
+    });
+    render(<SaleDetailPanel orderId={1001} onClose={vi.fn()} />);
+
+    const detalle = await screen.findByRole('list', { name: 'Detalle de costo de mercadería' });
+    expect(detalle).toHaveTextContent('(x2 de 3 · devolvió 1)');
+    expect(detalle).toHaveTextContent(/c\/u × 2 = \$\s?200,00/);
+  });
+
   it('spells out the quantity so the cost of the LINE can be replicated, not just the unit', async () => {
     mockDetail(1001, {
       breakdown: BASE_BREAKDOWN,

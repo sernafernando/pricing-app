@@ -97,6 +97,25 @@ const RAZON_LABELS = {
   sin_pagos_sincronizados: 'Todavía no se sincronizaron los pagos de esta venta.',
 };
 
+// gauss-devoluciones: the cost counts the units the customer KEPT
+// (`quantity - devueltas`, the same reading the backend's cost uses).
+// `null` when a refund came back but whose units it was is unknown.
+// `devueltas` missing (older payloads) reads as nothing came back.
+function unidadesCosteadas(item) {
+  if (item.quantity == null) return null;
+  if (item.devueltas === null) return null;
+  return Math.max(0, item.quantity - (item.devueltas || 0));
+}
+
+function costoItemCantidad(item) {
+  if (item.quantity == null) return '';
+  if (item.devueltas === null) return ` (x${item.quantity} · no se sabe cuántas devolvió)`;
+  if (item.devueltas > 0) {
+    return ` (x${unidadesCosteadas(item)} de ${item.quantity} · devolvió ${item.devueltas})`;
+  }
+  return item.quantity > 1 ? ` (x${item.quantity})` : '';
+}
+
 // ml-ventas-modo-logistico PR5's deduction codes (`deducciones.py`), in the
 // same chain order the backend already applies them.
 const DEDUCCION_LABELS = {
@@ -622,7 +641,7 @@ export default function SaleDetailPanel({
                       <li key={`${index}-${item.item_id}-${item.variation_id ?? ''}`} className={styles.costoItemLine}>
                         <span className={styles.itemLineTitle}>
                           {item.title || item.item_id}
-                          {item.quantity && item.quantity > 1 ? ` (x${item.quantity})` : ''}
+                          {costoItemCantidad(item)}
                           {item.fuente && (
                             <span className={styles.itemLineFuente}>
                               {' '}
@@ -646,8 +665,11 @@ export default function SaleDetailPanel({
                                     item.tipo_cambio_fecha ? ` (${formatCostoFecha(item.tipo_cambio_fecha)})` : ''
                                   } = ${formatMoney(item.costo_unitario_ars)}`
                                 : formatMoney(item.costo_unitario_ars)}
-                              {item.quantity > 1
-                                ? ` c/u × ${item.quantity} = ${formatMoney(Number(item.costo_unitario_ars) * item.quantity)}`
+                              {unidadesCosteadas(item) !== null &&
+                              (unidadesCosteadas(item) !== 1 || item.devueltas > 0)
+                                ? ` c/u × ${unidadesCosteadas(item)} = ${formatMoney(
+                                    Number(item.costo_unitario_ars) * unidadesCosteadas(item),
+                                  )}`
                                 : ''}
                             </>
                           )}

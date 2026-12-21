@@ -878,11 +878,14 @@ class TestCostoMercaderiaDetalle:
             event.remove(db.bind, "before_cursor_execute", _contar)
 
         assert len(result) == 3
-        # EXACTLY the two the docstring promises, not "a handful". A bound
+        # EXACTLY the number the docstring promises, not "a handful". A bound
         # of `<= 4` does not discriminate here: an N+1 over three items is
         # 1 + 3 = 4 and slips straight through it. The number is fixed by
         # the implementation, so the test states the number.
-        assert len(consultas) == 2, consultas
+        # gauss-devoluciones adds ONE bulk payments query (the refund
+        # reading, for the units the customer kept); without a refund it
+        # reads nothing else.
+        assert len(consultas) == 3, consultas
         known = {d.item_id: d for d in result}
         assert known["MLA1"].conocido is True
         assert known["MLA2"].conocido is False
