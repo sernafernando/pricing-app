@@ -103,6 +103,16 @@ describe('ClasicaAutoDeletePanel', () => {
     );
   });
 
+  it('refuses a negative safety markup before calling the API', async () => {
+    render(<ClasicaAutoDeletePanel />);
+    const markup = await screen.findByLabelText('Markup de seguridad (%)');
+    expect(markup).toHaveAttribute('min', '0');
+    fireEvent.change(markup, { target: { value: '-5' } });
+    fireEvent.submit(markup.closest('form'));
+    expect(await screen.findByText('El markup de seguridad no puede ser negativo.')).toBeInTheDocument();
+    expect(clasicaAutoDeleteAPI.saveSettings).not.toHaveBeenCalled();
+  });
+
   it('shows the backend error when saving is forbidden', async () => {
     clasicaAutoDeleteAPI.saveSettings.mockRejectedValue({ response: { status: 403, data: { detail: 'Solo administradores' } } });
     render(<ClasicaAutoDeletePanel />);

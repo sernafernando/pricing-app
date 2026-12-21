@@ -74,6 +74,16 @@ describe('ClasicaAutoDeleteProductModal', () => {
     );
   });
 
+  it('refuses a negative safety markup before calling the API', async () => {
+    renderModal();
+    const markup = await screen.findByLabelText('Markup de seguridad (%)');
+    expect(markup).toHaveAttribute('min', '0');
+    fireEvent.change(markup, { target: { value: '-1' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar' }));
+    expect(await screen.findByText('El markup de seguridad no puede ser negativo.')).toBeInTheDocument();
+    expect(clasicaAutoDeleteAPI.saveProduct).not.toHaveBeenCalled();
+  });
+
   it('keeps the safety markup editable whatever the action is', async () => {
     renderModal();
     const markup = await screen.findByLabelText('Markup de seguridad (%)');

@@ -12,6 +12,7 @@ import {
   keptMarkupLabel,
   reasonsLabel,
   restoreBlockedText,
+  SAFETY_MARKUP_NEGATIVE,
   toNumberOrNull,
 } from './clasicaAutoDelete';
 
@@ -56,6 +57,10 @@ export default function ClasicaAutoDeleteProductModal({ itemId, descripcion, onC
   const actionLabel = (value) => ACTION_OPTIONS.find((o) => o.value === value)?.label;
 
   const save = async () => {
+    if (toNumberOrNull(form.safety_markup) < 0) {
+      setError(SAFETY_MARKUP_NEGATIVE);
+      return;
+    }
     setSaving(true);
     setError(null);
     try {
@@ -143,7 +148,7 @@ export default function ClasicaAutoDeleteProductModal({ itemId, descripcion, onC
                 Markup de seguridad (%)
                 <input
                   type="number"
-                  min="-100"
+                  min="0"
                   max="1000"
                   step="0.01"
                   className={styles.input}

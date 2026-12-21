@@ -55,3 +55,6 @@ export const clasicaOriginTitle = (origin) => {
 // Restaurar of a deletion: the reason the button is disabled (the backend's `restore_blocked_reason`).
 export const restoreBlockedText = (d) =>
   d.restore_blocked_reason || 'No se puede restaurar este borrado.';
+
+// Same rule and message as the API (a safety markup under 0 would price under cost).
+export const SAFETY_MARKUP_NEGATIVE = 'El markup de seguridad no puede ser negativo.';

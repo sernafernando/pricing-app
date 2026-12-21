@@ -12,6 +12,7 @@ import {
   keptMarkupLabel,
   reasonsLabel,
   restoreBlockedText,
+  SAFETY_MARKUP_NEGATIVE,
   sourceLabel,
 } from './clasicaAutoDelete';
 
@@ -67,6 +68,10 @@ export default function ClasicaAutoDeletePanel() {
 
   const save = async (e) => {
     e.preventDefault();
+    if (Number(form.safety_markup) < 0) {
+      setMessage({ type: 'error', text: SAFETY_MARKUP_NEGATIVE });
+      return;
+    }
     setSaving(true);
     setMessage(null);
     try {
@@ -149,7 +154,7 @@ export default function ClasicaAutoDeletePanel() {
             Markup de seguridad (%)
             <input
               type="number"
-              min="-100"
+              min="0"
               max="1000"
               step="0.01"
               className={styles.input}

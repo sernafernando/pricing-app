@@ -9,7 +9,7 @@ from decimal import Decimal
 from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy.orm import Session
 
 from app.api.deps import require_algun_permiso, require_role
@@ -49,11 +49,26 @@ class SettingsResponse(RuleValues):
     updated_by_name: Optional[str] = None
 
 
+SAFETY_MARKUP_NEGATIVE = "El markup de seguridad no puede ser negativo."
+
+
+def _non_negative_markup(value: Optional[float]) -> Optional[float]:
+    """A safety markup under 0 would set the Clásica price under cost (ecc2 review): refused with a clear message."""
+    if value is not None and value < 0:
+        raise ValueError(SAFETY_MARKUP_NEGATIVE)
+    return value
+
+
 class SettingsUpdate(BaseModel):
     stock_days: int = Field(ge=1, le=365)
     paused_days: int = Field(ge=1, le=365)
     action: Action
-    safety_markup: float = Field(ge=-100, le=1000)
+    safety_markup: float = Field(le=1000)
+
+    @field_validator("safety_markup")
+    @classmethod
+    def _no_negative_safety(cls, value: Optional[float]) -> Optional[float]:
+        return _non_negative_markup(value)
 
 
 class OverrideValues(BaseModel):
@@ -62,7 +77,12 @@ class OverrideValues(BaseModel):
     stock_days: Optional[int] = Field(default=None, ge=1, le=365)
     paused_days: Optional[int] = Field(default=None, ge=1, le=365)
     action: Optional[Action] = None
-    safety_markup: Optional[float] = Field(default=None, ge=-100, le=1000)
+    safety_markup: Optional[float] = Field(default=None, le=1000)
+
+    @field_validator("safety_markup")
+    @classmethod
+    def _no_negative_safety(cls, value: Optional[float]) -> Optional[float]:
+        return _non_negative_markup(value)
 
 
 class DeletionResponse(BaseModel):

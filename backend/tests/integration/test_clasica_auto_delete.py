@@ -457,6 +457,33 @@ class TestEndpoints:
         read = client.get("/api/clasica-auto-delete/settings", headers=auth_headers).json()
         assert (read["stock_days"], read["paused_days"], read["action"]) == (15, 7, "safety_markup")
 
+    def test_a_negative_safety_markup_is_refused_with_a_clear_422(
+        self, client, admin_auth_headers, auth_headers, db, rule
+    ):
+        _product(db, 1)
+        db.commit()
+        body = {"stock_days": 30, "paused_days": 30, "action": "safety_markup", "safety_markup": -5}
+
+        global_response = client.put("/api/clasica-auto-delete/settings", json=body, headers=admin_auth_headers)
+        product_response = client.put(
+            "/api/clasica-auto-delete/products/1", json={"safety_markup": -0.5}, headers=auth_headers
+        )
+
+        for response in (global_response, product_response):
+            assert response.status_code == 422
+            assert "El markup de seguridad no puede ser negativo." in response.text
+        db.refresh(rule)
+        assert rule.safety_markup == Decimal("20")
+        assert db.get(ClasicaAutoDeleteOverride, 1) is None
+
+    def test_a_zero_safety_markup_is_accepted(self, client, admin_auth_headers, db, rule):
+        body = {"stock_days": 30, "paused_days": 30, "action": "safety_markup", "safety_markup": 0}
+
+        response = client.put("/api/clasica-auto-delete/settings", json=body, headers=admin_auth_headers)
+
+        assert response.status_code == 200, response.text
+        assert response.json()["safety_markup"] == 0
+
     def test_product_values_override_and_all_null_returns_to_global(self, client, auth_headers, db, rule):
         _product(db, 1)
         db.commit()
