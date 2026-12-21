@@ -4,8 +4,8 @@
  * dnd-kit gestures do not run in jsdom: `DndContext` is mocked to capture the screen's real `onDragEnd`, which is then
  * called with the ids a drop would give (same approach as TicketsBoard.test.jsx). Invented names.
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { act, render, screen, within, waitFor } from '@testing-library/react';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { act, fireEvent, render, screen, within, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import api from '../services/api';
@@ -595,5 +595,137 @@ describe('OdooCalendario', () => {
       expect(await screen.findByRole('alert')).toHaveTextContent('No se pudieron leer los cumpleaños: Los cumpleaños todavía no están disponibles; avisale a sistemas.');
       expect(await screen.findByRole('button', { name: /Inventario, todo el día/ })).toBeInTheDocument();
     });
+  });
+});
+
+// "Pegar o arrastrar invitación": a Google Calendar / Meet invite, pasted or dropped as invite.ics, opens the
+// "Nuevo evento" form already filled; nothing is saved until "Guardar". Today is fixed so the yearless date is known.
+describe('OdooCalendario: pegar o arrastrar invitación', () => {
+  const INVITACION = [
+    'Meet Gauss - MG',
+    'Lunes, 21 de diciembre · 15:00 – 16:00',
+    'Zona horaria: Hora estándar de Argentina - Córdoba',
+    'Información para unirse con Google Meet',
+    'Enlace de la videollamada: https://meet.google.com/tcy-aemy-pii',
+  ].join('\n');
+  const zona = (modal) => within(modal).getByRole('region', { name: 'Soltá acá la invitación' });
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-21T12:00:00-03:00'));
+  });
+  afterEach(() => vi.useRealTimers());
+
+  async function abrirInvitacion() {
+    const user = await abrir('fecha=2026-12-21&vista=semana');
+    await user.click(screen.getByRole('button', { name: 'Pegar o arrastrar invitación' }));
+    return { user, modal: await dialogo('Pegar o arrastrar invitación') };
+  }
+
+  it('a pasted invite opens the filled form and one click saves it as the person', async () => {
+    api.post.mockResolvedValueOnce({
+      status: 201,
+      data: evento({ id: 8, nombre: 'Meet Gauss - MG', inicio: '2026-12-21T18:00:00Z', fin: '2026-12-21T19:00:00Z' }),
+    });
+    const { user, modal } = await abrirInvitacion();
+    await user.click(within(modal).getByLabelText('Texto de la invitación'));
+    await user.paste(INVITACION);
+    const form = await dialogo('Nuevo evento');
+    expect(screen.queryByRole('heading', { name: 'Pegar o arrastrar invitación' })).not.toBeInTheDocument();
+    expect(within(form).getByText('Revisá los datos leídos de la invitación y tocá Guardar.')).toBeInTheDocument();
+    expect(within(form).getByLabelText('Nombre')).toHaveValue('Meet Gauss - MG');
+    expect(within(form).getByLabelText('Día')).toHaveValue('2026-12-21');
+    expect(within(form).getByLabelText('Desde')).toHaveValue('15:00');
+    expect(within(form).getByLabelText('Hasta')).toHaveValue('16:00');
+    expect(within(form).getByLabelText('Ubicación')).toHaveValue('https://meet.google.com/tcy-aemy-pii');
+    expect(api.post).not.toHaveBeenCalled();
+    await user.click(within(form).getByRole('button', { name: 'Guardar' }));
+    await waitFor(() =>
+      expect(api.post).toHaveBeenCalledWith('/odoo/calendario/eventos', {
+        nombre: 'Meet Gauss - MG',
+        inicio: '2026-12-21T15:00:00-03:00',
+        fin: '2026-12-21T16:00:00-03:00',
+        todo_el_dia: false,
+        invitados: [],
+        ubicacion: 'https://meet.google.com/tcy-aemy-pii',
+        descripcion: 'Información para unirse con Google Meet\nEnlace de la videollamada: https://meet.google.com/tcy-aemy-pii',
+        privado: false,
+        invitados_editan: false,
+      }),
+    );
+  });
+
+  it('the filled form stays editable before saving', async () => {
+    api.post.mockResolvedValueOnce({ status: 201, data: evento({ id: 9, nombre: 'Gauss', inicio: '2026-12-21T19:00:00Z', fin: '2026-12-21T20:00:00Z' }) });
+    const { user, modal } = await abrirInvitacion();
+    await user.type(within(modal).getByLabelText('Texto de la invitación'), 'Meet Gauss - MG{enter}Lunes, 21 de diciembre · 15:00 – 16:00');
+    await user.click(within(modal).getByRole('button', { name: 'Leer invitación' }));
+    const form = await dialogo('Nuevo evento');
+    await user.clear(within(form).getByLabelText('Desde'));
+    await user.type(within(form).getByLabelText('Desde'), '16:00');
+    await user.clear(within(form).getByLabelText('Hasta'));
+    await user.type(within(form).getByLabelText('Hasta'), '17:00');
+    await user.click(within(form).getByRole('button', { name: 'Guardar' }));
+    await waitFor(() =>
+      expect(api.post).toHaveBeenCalledWith(
+        '/odoo/calendario/eventos',
+        expect.objectContaining({ nombre: 'Meet Gauss - MG', inicio: '2026-12-21T16:00:00-03:00', fin: '2026-12-21T17:00:00-03:00' }),
+      ),
+    );
+  });
+
+  it('text it cannot read shows what is missing and saves nothing', async () => {
+    const { user, modal } = await abrirInvitacion();
+    await user.click(within(modal).getByLabelText('Texto de la invitación'));
+    await user.paste('Hola, ¿nos juntamos la semana que viene?');
+    expect(await within(modal).findByRole('alert')).toHaveTextContent(
+      'No se pudo leer la invitación: falta la fecha (por ejemplo «Lunes, 21 de diciembre · 15:00 – 16:00»).',
+    );
+    expect(screen.queryByRole('heading', { name: 'Nuevo evento' })).not.toBeInTheDocument();
+    expect(api.post).not.toHaveBeenCalled();
+  });
+
+  it('a dropped invite.ics opens the filled form', async () => {
+    const ics = [
+      'BEGIN:VCALENDAR',
+      'BEGIN:VEVENT',
+      'DTSTART;TZID=America/Argentina/Cordoba:20261222T100000',
+      'DTEND;TZID=America/Argentina/Cordoba:20261222T110000',
+      'SUMMARY:Revisión con Gauss',
+      'X-GOOGLE-CONFERENCE:https://meet.google.com/abc-defg-hij',
+      'END:VEVENT',
+      'END:VCALENDAR',
+    ].join('\r\n');
+    const { modal } = await abrirInvitacion();
+    const archivo = new File([ics], 'invite.ics', { type: 'text/calendar' });
+    fireEvent.drop(zona(modal), { dataTransfer: { files: [archivo], types: ['Files'], getData: () => '' } });
+    const form = await dialogo('Nuevo evento');
+    expect(within(form).getByLabelText('Nombre')).toHaveValue('Revisión con Gauss');
+    expect(within(form).getByLabelText('Día')).toHaveValue('2026-12-22');
+    expect(within(form).getByLabelText('Desde')).toHaveValue('10:00');
+    expect(within(form).getByLabelText('Hasta')).toHaveValue('11:00');
+    expect(within(form).getByLabelText('Ubicación')).toHaveValue('https://meet.google.com/abc-defg-hij');
+    expect(api.post).not.toHaveBeenCalled();
+  });
+
+  it('a dropped file that is not .ics is refused by name', async () => {
+    const { modal } = await abrirInvitacion();
+    const pdf = new File(['%PDF'], 'invitacion.pdf', { type: 'application/pdf' });
+    fireEvent.drop(zona(modal), { dataTransfer: { files: [pdf], types: ['Files'], getData: () => '' } });
+    expect(await within(modal).findByRole('alert')).toHaveTextContent(
+      'Solo se aceptan archivos .ics (la invitación de Google Calendar): «invitacion.pdf» no lo es.',
+    );
+    expect(screen.queryByRole('heading', { name: 'Nuevo evento' })).not.toBeInTheDocument();
+  });
+
+  it('only people who can create events see the button', async () => {
+    perms.granted = [];
+    render(
+      <MemoryRouter initialEntries={['/calendario?fecha=2026-12-21&vista=semana']}>
+        <OdooCalendario />
+      </MemoryRouter>,
+    );
+    await waitFor(() => expect(pedidosCumples().length).toBeGreaterThan(0));
+    expect(screen.queryByRole('button', { name: 'Pegar o arrastrar invitación' })).not.toBeInTheDocument();
   });
 });

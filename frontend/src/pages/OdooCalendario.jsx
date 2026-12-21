@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { DndContext, KeyboardSensor, PointerSensor, useSensor, useSensors } from '@dnd-kit/core';
-import { ChevronLeft, ChevronRight, Plus, Users } from 'lucide-react';
+import { ChevronLeft, ChevronRight, ClipboardList, Plus, Users } from 'lucide-react';
 import api from '../services/api';
 import { usePermisos } from '../contexts/PermisosContext';
 import EventoModal from '../components/odooCalendario/EventoModal';
+import InvitacionModal from '../components/odooCalendario/InvitacionModal';
 import SelectorPersonas from '../components/SelectorPersonas';
 import { VistaMes, VistaTiempo } from '../components/odooCalendario/Vistas';
 import { motivo } from '../components/odooCalendario/errores';
@@ -41,6 +42,9 @@ const mismoMomento = (a, b, todoElDia) => (todoElDia ? a.slice(0, 10) === b.slic
  * Birthdays (L-cumple): everyone has this screen. The birthdays come from `/odoo/calendario/cumpleanos` (read with the
  * system operator's key, so a person without Odoo sees them too), open read-only, and the "Cumpleaños" checkbox hides
  * them (remembered per browser). Without `odoo.calendario_tareas` only the birthdays show: no own events, team or new.
+ *
+ * "Pegar o arrastrar invitación" (same permission as creating): a Google Calendar / Meet invite, pasted or dropped as
+ * invite.ics, is read without AI and opens "Nuevo evento" filled in; the person reviews it and saves it as always.
  */
 export default function OdooCalendario() {
   const { tienePermiso } = usePermisos();
@@ -63,7 +67,8 @@ export default function OdooCalendario() {
   const [equipo, setEquipo] = useState(() => new Set());
   const [equipoAbierto, setEquipoAbierto] = useState(false);
   const yo = useAuthStore((estado) => estado.user);
-  const [modal, setModal] = useState(null); // { evento } | { inicial: {dia, minutos?} }
+  const [modal, setModal] = useState(null); // { evento } | { inicial: {dia, minutos?, borrador?} }
+  const [pegando, setPegando] = useState(false);
   const equipoRef = useRef(null);
 
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }), useSensor(KeyboardSensor));
@@ -241,6 +246,11 @@ export default function OdooCalendario() {
           ))}
         </div>
         {usaOdoo && (
+          <button type="button" className="btn-tesla ghost sm" onClick={() => setPegando(true)}>
+            <ClipboardList size={16} aria-hidden="true" /> Pegar o arrastrar invitación
+          </button>
+        )}
+        {usaOdoo && (
           <button type="button" className="btn-tesla outline-subtle-primary sm" onClick={() => setModal({ inicial: { dia: fecha } })}>
             <Plus size={16} aria-hidden="true" /> Nuevo evento
           </button>
@@ -262,6 +272,16 @@ export default function OdooCalendario() {
           <VistaTiempo key={`${vista}-${dias[0]}`} dias={dias} {...comunes} />
         )}
       </DndContext>
+      {pegando && (
+        <InvitacionModal
+          hoy={hoyBA()}
+          onCerrar={() => setPegando(false)}
+          onLeido={(borrador) => {
+            setPegando(false);
+            setModal({ inicial: { dia: borrador.dia, borrador } });
+          }}
+        />
+      )}
       {modal && (
         <EventoModal
           evento={conNombres(modal.evento, personas, yo)}
