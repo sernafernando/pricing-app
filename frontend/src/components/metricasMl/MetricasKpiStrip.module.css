@@ -139,6 +139,25 @@
   border-color: var(--tone-warning-border);
 }
 
+/* The "N sin costo" count as a filter toggle (sin-costo-filtro). */
+.warnToggle {
+  cursor: pointer;
+}
+
+.warnToggle:hover,
+.warnToggle[aria-pressed='true'] {
+  border-color: var(--tone-warning-fg);
+}
+
+.warnToggle[aria-pressed='true'] {
+  font-weight: var(--font-semibold);
+}
+
+.warnToggle:focus-visible {
+  outline: 2px solid var(--tone-warning-fg);
+  outline-offset: 1px;
+}
+
 .spark {
   width: 100%;
   height: 22px;

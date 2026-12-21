@@ -5,6 +5,9 @@ import { DEFAULT_COSTO } from './metricasMlCanal';
 // Por fuera (approved mockup 2).
 const FUERA_ONLY_ALERTS = new Set(['sin_producto']);
 const ML_ONLY_ALERTS = new Set(['sin_ventas_30d', 'ageing_60d']);
+// "Sin costo" (sin-costo-filtro): the lines without a TP cost exist only while the board reads the TP costs; the
+// backend refuses the alert otherwise.
+const SIN_COSTO_ALERT = 'sin_costo';
 
 /**
  * The ONE place the Métricas ML board turns its filter state into request
@@ -36,6 +39,7 @@ export function buildMetricasMLParams({
   ageingExclude,
   soloConVentas = true,
   tpSolo = false,
+  costosTp = false,
   canal = 'ml',
   costo = DEFAULT_COSTO,
   empresas = [],
@@ -44,7 +48,10 @@ export function buildMetricasMLParams({
   const fuera = canal === 'fuera';
   const ml = canal === 'ml';
   const shownAlerts = (alerts ?? []).filter(
-    (alert) => !(ml && FUERA_ONLY_ALERTS.has(alert)) && !(fuera && ML_ONLY_ALERTS.has(alert)),
+    (alert) =>
+      !(ml && FUERA_ONLY_ALERTS.has(alert)) &&
+      !(fuera && ML_ONLY_ALERTS.has(alert)) &&
+      !(alert === SIN_COSTO_ALERT && !(tpSolo || costosTp)),
   );
   const params = {
     date_from: fechaDesde,
