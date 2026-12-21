@@ -3,6 +3,11 @@
 One row per `SELLER_COUPON_CAMPAIGN` of the seller, keyed by the number of its `C-MLA…` id (`campaign_id`, the key
 coupon contributions use). ML lists only the live campaigns: a row is never deleted, so a campaign ML no longer
 returns keeps the figures of its last sync (`synced_at`). `budget - remaining_budget` is what ML says was spent.
+
+`tienda` is the store the campaign runs in (`ml_tiendas_oficiales.nombre`): ML's campaign API has no store field (every
+campaign lists the seller's whole catalog), so it is recorded by hand: the migration sets it for the December 2026
+campaigns and for the finished October/November ones it seeds (negative `campaign_id`, `SEED-…` `ml_id`, no `body`:
+ML's API never lists a finished campaign). NULL: unknown, any store's lines may take it.
 """
 
 from __future__ import annotations
@@ -31,6 +36,7 @@ class MlCouponCampaign(Base):
     budget = Column(Numeric(16, 2), nullable=True)
     remaining_budget = Column(Numeric(16, 2), nullable=True)
     used_coupons = Column(Integer, nullable=True)
+    tienda = Column(String(100), nullable=True)
     body = Column(JSONB, nullable=True)
     first_seen_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
     synced_at = Column(DateTime(timezone=True), nullable=False)
