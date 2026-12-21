@@ -21,14 +21,15 @@ const KPI_TP = {
 };
 
 describe('KpiStripTP', () => {
-  it('shows Total TP, Markup TP and the incomplete count, never a Gauss card', () => {
+  it('shows Total, Markup and the incomplete count with no TP wording, never a Gauss card', () => {
     render(<KpiStripTP kpi={KPI_TP} loading={false} error={null} />);
+    expect(document.body.textContent).not.toMatch(/TP/);
     const region = screen.getByRole('region', { name: 'Métricas principales' });
-    expect(region).toHaveTextContent('Total TP');
+    expect(region).toHaveTextContent('Total');
     expect(region).toHaveTextContent('2.433,06');
-    expect(region).toHaveTextContent('Markup TP');
+    expect(region).toHaveTextContent('Markup');
     expect(region).toHaveTextContent('270,3%');
-    expect(region).toHaveTextContent('TP incompleto');
+    expect(region).toHaveTextContent('Incompleto');
     // 2 incomplete + 1 recalculating: both lack a usable Total TP.
     expect(screen.getByTestId('tp-incompleto-count')).toHaveTextContent('3');
     expect(region).toHaveTextContent('2 incompletos · 1 recalculando · 0 pendientes · 0 fallidos');

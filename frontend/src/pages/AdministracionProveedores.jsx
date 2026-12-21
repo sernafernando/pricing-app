@@ -87,6 +87,7 @@ export default function AdministracionProveedores() {
   const [consultandoAfip, setConsultandoAfip] = useState(false);
   const [afipResult, setAfipResult] = useState(null);
   const [afipError, setAfipError] = useState(null);
+  const consultaAfipEnCursoRef = useRef(false);
 
   // ── Estado sync ────────────────────────────────────────────────
   // El sync full se encola en el backend (202) y publica su resultado por SSE:
@@ -180,7 +181,9 @@ export default function AdministracionProveedores() {
   };
 
   const handleConsultarAfip = async () => {
-    if (!selectedId) return;
+    // The ref blocks clicks that land before the re-render disables the button.
+    if (!selectedId || consultaAfipEnCursoRef.current) return;
+    consultaAfipEnCursoRef.current = true;
     setConsultandoAfip(true);
     setAfipResult(null);
     setAfipError(null);
@@ -190,9 +193,17 @@ export default function AdministracionProveedores() {
       // Refrescar detalle para ver datos actualizados
       fetchDetalle(selectedId);
     } catch (err) {
-      const detail = err.response?.data?.detail;
-      setAfipError(typeof detail === 'object' ? detail.message : (detail || 'Error consultando AFIP'));
+      // The backend sends AFIP failures as 424 with `{message, afip_detail}` at the body root.
+      const data = err.response?.data;
+      const detail = data?.detail;
+      setAfipError(
+        data?.message ||
+          (typeof detail === 'object' ? detail?.message : detail) ||
+          data?.error?.message ||
+          'Error consultando AFIP',
+      );
     } finally {
+      consultaAfipEnCursoRef.current = false;
       setConsultandoAfip(false);
     }
   };

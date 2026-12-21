@@ -13,6 +13,19 @@ The five history/FX pickers (`as_date`, `tiene_precio`, `pick_history_row`,
 `app/services/ml_orders_ingestion/list_history.py`, shared with the
 normal-cost backfill; no `app.scripts` module is imported here, so the worker
 never loads `backend/.env` through this module.
+
+GBP list fallback (owner, 21/12: "los que no tienen costo tp hay que tomar el
+costo de lista de GBP, sin aplicar SI ni PPP nada"; "tiene que usar el tipo de
+cambio de la venta"): a TP-store sale whose item was NEVER on list 8
+(`fuera_catalogo_tp`) takes the item's GBP list cost (`tb_item_cost_list_history`,
+`coslis_id = 1`, `iclh_price`) in effect at the sale date, as stored: no costo
+SI, no PPP, no markup. A USD price is converted with the rate frozen for THAT
+sale (`ml_order_item_costos.tipo_cambio` of the row, else the one rate the
+order's other rows agree on); none -> NULL (`sin_tc_venta`), never another
+rate. Stamped `lista_gbp`, and the only TP cost a list-8 price may later
+replace (`resolver_y_escribir`). Scope (owner, 21/12): TP-store sales only --
+the publication's CURRENT `mlp_official_store_id` under the `tplink` clave,
+the same rule the board uses.
 """
 
 from __future__ import annotations
@@ -24,13 +37,15 @@ from datetime import date
 from decimal import Decimal
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-from sqlalchemy import func, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.models.item_cost_list_history import ItemCostListHistory
+from app.models.mercadolibre_item_publicado import MercadoLibreItemPublicado
 from app.models.ml_order_item_costo import MlOrderItemCosto
+from app.models.ml_orders_ops import MlOrdersOps
 from app.models.tipo_cambio import TipoCambio
-from app.services.combos.componentes import exigir_combos_disponibles
+from app.services.combos.componentes import CombosNoSincronizados, exigir_combos_disponibles
 from app.services.ml_orders_ingestion.costeo_service import (
     _MONEDA_POR_CURR_ID,
     TPLINK_COSLIS_ID,
@@ -43,6 +58,7 @@ from app.services.ml_orders_ingestion.list_history import (
     tiene_precio,
     usd_rates_by_date,
 )
+from app.services.tiendas_oficiales import TPLINK_CLAVE, store_ids_for_clave
 
 logger = logging.getLogger(__name__)
 
@@ -59,6 +75,10 @@ FUENTE_TP_HISTORIA_COMBO = "lista8_historia_combo"
 # one component took that fallback gets the `_combo` variant.
 FUENTE_TP_PRIMER_PRECIO = "lista8_primer_precio"
 FUENTE_TP_PRIMER_PRECIO_COMBO = "lista8_primer_precio_combo"
+# A TP-store sale never on list 8: the GBP list cost (list 1) at the sale date,
+# as stored, at the sale's own rate. The one TP cost a list-8 price replaces.
+FUENTE_TP_LISTA_GBP = "lista_gbp"
+GBP_LIST_COSLIS_ID = 1
 
 SKIP_NO_ORDER_DATE = "no_order_date"
 # `producto_item_id` is NOT NULL in the schema; guarded anyway so one bad
@@ -75,6 +95,10 @@ SKIP_AMBIGUOUS = "companies_disagree"
 SKIP_BAD_CURRENCY = "unknown_currency"
 SKIP_NO_FX = "no_fx_rate"
 SKIP_COMBO_COMPONENT = "combo_component_no_price"
+# GBP list fallback: a TP-store sale with no list-1 price at its date, or a USD
+# list-1 price on a sale with no frozen rate (reported, never guessed).
+SKIP_SIN_LISTA_GBP = "sin_lista_gbp"
+SKIP_SIN_TC_VENTA = "sin_tc_venta"
 
 # (costo_tp_origen, costo_tp_moneda, costo_tp_tipo_cambio, costo_tp_unitario_ars, costo_tp_fuente)
 _TpValues = Tuple[Decimal, str, Optional[Decimal], Decimal, str]
@@ -94,14 +118,16 @@ class BackfillTpResult:
     written_by_fuente: Counter = field(default_factory=Counter)
 
 
-def _historia_lista8(db: Session, item_ids: Sequence[int]) -> Dict[int, List[ItemCostListHistory]]:
-    """Every list-8 history row for these ERP items, in ONE query per batch."""
+def _historia_lista8(
+    db: Session, item_ids: Sequence[int], coslis_id: int = TPLINK_COSLIS_ID
+) -> Dict[int, List[ItemCostListHistory]]:
+    """Every list-8 (or `coslis_id`) history row for these ERP items, in ONE query per batch."""
     if not item_ids:
         return {}
     rows = (
         db.query(ItemCostListHistory)
         .filter(
-            ItemCostListHistory.coslis_id == TPLINK_COSLIS_ID,
+            ItemCostListHistory.coslis_id == coslis_id,
             ItemCostListHistory.item_id.in_(sorted(set(item_ids))),
         )
         .all()
@@ -274,6 +300,70 @@ def _resolver(
     return None, motivo
 
 
+def _lista_gbp(
+    rows: Sequence[ItemCostListHistory], as_of: date, tc_venta: Optional[Decimal]
+) -> Tuple[Optional[_TpValues], Optional[str]]:
+    """The GBP list fallback of one TP-store sale: the list-1 price in effect at
+    the sale date (same per-company pick and validation as list 8), as stored.
+    USD needs the sale's own frozen rate: without it the cost stays NULL."""
+    precio, motivo = _precio_exacto(rows, as_of)
+    if precio is None:
+        return None, SKIP_SIN_LISTA_GBP if motivo in (SKIP_FUERA_CATALOGO, _SIN_PRECIO_A_FECHA) else motivo
+    valor, moneda = precio
+    if moneda == "ARS":
+        return (valor, "ARS", None, valor, FUENTE_TP_LISTA_GBP), None
+    if tc_venta is None:
+        return None, SKIP_SIN_TC_VENTA
+    return (valor, moneda, tc_venta, valor * tc_venta, FUENTE_TP_LISTA_GBP), None
+
+
+def mlas_en_tienda_tp(db: Session, mlas: Sequence[str]) -> set:
+    """The MLAs whose CURRENT publication (newest `mlp_id`) is in a `tplink`
+    store -- `board.mlas_in_stores`' rule, restricted to `mlas`. No store under
+    the clave -> empty (logged): the fallback never widens to every store."""
+    mlas = sorted({mla for mla in mlas if mla})
+    if not mlas:
+        return set()
+    store_ids = store_ids_for_clave(db, TPLINK_CLAVE)
+    if not store_ids:
+        logger.info("tp_cost_resolver: no store under the %r clave -- GBP list fallback skipped", TPLINK_CLAVE)
+        return set()
+    P = MercadoLibreItemPublicado
+    latest = select(func.max(P.mlp_id)).where(P.mlp_publicationID.in_(mlas)).group_by(P.mlp_publicationID)
+    rows = db.query(P.mlp_publicationID).filter(P.mlp_id.in_(latest), P.mlp_official_store_id.in_(store_ids))
+    return {mla for (mla,) in rows.all()}
+
+
+def _datos_lista_gbp(
+    db: Session, candidatos: Sequence[Any]
+) -> Tuple[Dict[int, Optional[Decimal]], Dict[int, List[ItemCostListHistory]]]:
+    """`({row id: sale rate or None}, list-1 history)` for the rows the GBP list
+    fallback may apply to: TP-store sales only. The sale rate is the row's own
+    frozen `tipo_cambio`, else the single rate its order's other rows agree on."""
+    if not candidatos:
+        return {}, {}
+    C = MlOrderItemCosto
+    ventas = db.query(C.id, C.item_id, C.order_id, C.tipo_cambio).filter(C.id.in_([r.id for r in candidatos])).all()
+    en_tienda = mlas_en_tienda_tp(db, [v.item_id for v in ventas])
+    ventas = [v for v in ventas if v.item_id in en_tienda]
+    if not ventas:
+        return {}, {}
+    por_orden: Dict[int, set] = {}
+    for order_id, tc in db.query(C.order_id, C.tipo_cambio).filter(
+        C.order_id.in_(sorted({v.order_id for v in ventas})), C.tipo_cambio.isnot(None)
+    ):
+        por_orden.setdefault(order_id, set()).add(Decimal(str(tc)))
+    tc_venta: Dict[int, Optional[Decimal]] = {}
+    for v in ventas:
+        de_orden = por_orden.get(v.order_id, set())
+        if v.tipo_cambio is not None:
+            tc_venta[v.id] = Decimal(str(v.tipo_cambio))
+        else:
+            tc_venta[v.id] = next(iter(de_orden)) if len(de_orden) == 1 else None
+    items = {r.producto_item_id for r in candidatos if r.id in tc_venta}
+    return tc_venta, _historia_lista8(db, sorted(items), GBP_LIST_COSLIS_ID)
+
+
 @dataclass(frozen=True)
 class DatosLote:
     """Everything the resolver reads for a set of rows, prefetched once."""
@@ -281,6 +371,10 @@ class DatosLote:
     combos: Dict[int, List[Tuple[int, Decimal]]]
     historia: Dict[int, List[ItemCostListHistory]]
     rates: List[TipoCambio]
+    # GBP list fallback: {row id: the sale's rate (None = none frozen)} for the
+    # TP-store rows never on list 8, and their list-1 history.
+    tc_venta: Dict[int, Optional[Decimal]] = field(default_factory=dict)
+    lista_gbp: Dict[int, List[ItemCostListHistory]] = field(default_factory=dict)
 
 
 def leer_datos(db: Session, rows: Sequence[Any]) -> DatosLote:
@@ -300,7 +394,20 @@ def leer_datos(db: Session, rows: Sequence[Any]) -> DatosLote:
     fechas = [
         as_date(row.date_created) for row in rows if row.producto_item_id is not None and row.date_created is not None
     ]
-    return DatosLote(combos=combos, historia=historia, rates=usd_rates_by_date(db, fechas))
+    # Never on list 8 (own item): the only rows the GBP list fallback may reach.
+    candidatos = [
+        row
+        for row in rows
+        if row.producto_item_id is not None and not any(tiene_precio(h) for h in historia.get(row.producto_item_id, []))
+    ]
+    tc_venta, lista_gbp = _datos_lista_gbp(db, candidatos)
+    return DatosLote(
+        combos=combos,
+        historia=historia,
+        rates=usd_rates_by_date(db, fechas),
+        tc_venta=tc_venta,
+        lista_gbp=lista_gbp,
+    )
 
 
 def procesar_lote(db: Session, rows: Sequence[Any], dry_run: bool, result: BackfillTpResult) -> None:
@@ -312,10 +419,21 @@ def procesar_lote(db: Session, rows: Sequence[Any], dry_run: bool, result: Backf
 
 
 def resolver_y_escribir(
-    db: Session, rows: Sequence[Any], datos: DatosLote, dry_run: bool, result: BackfillTpResult
+    db: Session,
+    rows: Sequence[Any],
+    datos: DatosLote,
+    dry_run: bool,
+    result: BackfillTpResult,
+    fuentes: Optional[frozenset] = None,
 ) -> None:
     """RESOLVE+WRITE phase over prefetched `datos` (which must cover `rows`):
-    no reads, one UPDATE per group of rows resolving to the same values."""
+    no reads, one UPDATE per group of rows resolving to the same values.
+    `fuentes`: write only results with one of these `fuente` values (the
+    ingestion writes the GBP list fallback only); None = any.
+
+    The UPDATE writes where the TP cost is still NULL; a list-8 result also
+    replaces a `lista_gbp` fallback (list 8 loaded later wins). A fallback
+    never rewrites anything already set."""
     validas = []
     for row in rows:
         if row.producto_item_id is None:
@@ -334,9 +452,15 @@ def resolver_y_escribir(
             continue
         try:
             valores, motivo = _resolver(row.producto_item_id, as_date(row.date_created), historia, combos, rates)
+            if valores is None and motivo == SKIP_FUERA_CATALOGO and row.id in datos.tc_venta:
+                valores, motivo = _lista_gbp(
+                    datos.lista_gbp.get(row.producto_item_id, []), as_date(row.date_created), datos.tc_venta[row.id]
+                )
         except Exception:  # noqa: BLE001 -- one row must never abort its batch
             logger.exception("backfill_tp_cost: resolving ml_order_item_costos.id=%s failed", row.id)
             valores, motivo = None, SKIP_ERROR
+        if valores is not None and fuentes is not None and valores[4] not in fuentes:
+            continue
         if valores is None:
             result.skipped[motivo] += 1
             continue
@@ -348,9 +472,12 @@ def resolver_y_escribir(
         return
     tabla = MlOrderItemCosto.__table__
     for (origen, moneda, tipo_cambio, ars, fuente), ids in grupos.items():
+        pendiente = tabla.c.costo_tp_unitario_ars.is_(None)
+        if fuente != FUENTE_TP_LISTA_GBP:
+            pendiente = or_(pendiente, tabla.c.costo_tp_fuente == FUENTE_TP_LISTA_GBP)
         stmt = (
             update(tabla)
-            .where(tabla.c.id.in_(ids), tabla.c.costo_tp_unitario_ars.is_(None))
+            .where(tabla.c.id.in_(ids), pendiente)
             .values(
                 costo_tp_origen=origen,
                 costo_tp_moneda=moneda,
@@ -364,3 +491,51 @@ def resolver_y_escribir(
         escritas = len(db.execute(stmt).fetchall())
         result.written += escritas
         result.written_by_fuente[fuente] += escritas
+
+
+def pendiente_tp() -> Any:
+    """The rows the backfill and the late-load worker (re)resolve: no TP cost
+    yet, or only the GBP list fallback a list-8 price may replace."""
+    return or_(
+        MlOrderItemCosto.costo_tp_unitario_ars.is_(None),
+        MlOrderItemCosto.costo_tp_fuente == FUENTE_TP_LISTA_GBP,
+    )
+
+
+def completar_lista_gbp(db: Session, order_id: int) -> BackfillTpResult:
+    """Ingestion hook (`costeo_service.congelar`): the GBP list fallback for the
+    TP-store rows of `order_id` still without a TP cost. Writes ONLY
+    `lista_gbp`; anything list 8 could give stays for the worker/backfill.
+
+    NEVER raises: a TP cost never decides whether a sale is ingested. Runs in
+    its own savepoint; any failure (unsynced combos included) rolls back only
+    the fallback, is logged, and leaves the rows NULL for the backfill."""
+    result = BackfillTpResult()
+    savepoint = db.begin_nested()
+    try:
+        _completar_lista_gbp(db, order_id, result)
+        savepoint.commit()
+    except CombosNoSincronizados:
+        savepoint.rollback()
+        logger.warning("tp_cost_resolver: combos not synced -- GBP list fallback skipped for order_id=%s", order_id)
+    except Exception:  # noqa: BLE001 -- the fallback must never break the ingestion
+        savepoint.rollback()
+        logger.exception("tp_cost_resolver: GBP list fallback failed for order_id=%s", order_id)
+    return result
+
+
+def _completar_lista_gbp(db: Session, order_id: int, result: BackfillTpResult) -> None:
+    C = MlOrderItemCosto
+    rows = (
+        db.query(C.id, C.producto_item_id, C.item_id, MlOrdersOps.date_created)
+        .outerjoin(MlOrdersOps, MlOrdersOps.order_id == C.order_id)
+        .filter(C.order_id == order_id, C.costo_tp_unitario_ars.is_(None))
+        .order_by(C.id)
+        .all()
+    )
+    en_tienda = mlas_en_tienda_tp(db, [row.item_id for row in rows]) if rows else set()
+    rows = [row for row in rows if row.item_id in en_tienda]
+    if not rows:
+        return
+    result.examined = len(rows)
+    resolver_y_escribir(db, rows, leer_datos(db, rows), False, result, fuentes=frozenset({FUENTE_TP_LISTA_GBP}))

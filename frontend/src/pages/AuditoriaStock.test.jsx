@@ -55,7 +55,7 @@ const fakeAudit = () => ({
 
 const granted = vi.hoisted(() => ({ set: new Set() }));
 vi.mock('../contexts/PermisosContext', () => ({
-  usePermisos: () => ({ permisos: [], tienePermiso: (code) => granted.set.has(code), cargandoPermisos: false }),
+  usePermisos: () => ({ permisos: [...granted.set], tienePermiso: (code) => granted.set.has(code), cargandoPermisos: false }),
   PermisosProvider: ({ children }) => children,
 }));
 
@@ -91,6 +91,19 @@ beforeEach(() => {
 });
 
 describe('Auditoría de stock, its own screen', () => {
+  it('a tplink.solo user has no Marca filter, any other user keeps it', async () => {
+    granted.set = new Set([AUDIT, 'tplink.solo']);
+    const { unmount } = renderAt();
+    await screen.findByRole('region', { name: 'Valor stock' });
+    const filters = within(screen.getByRole('group', { name: 'Filtros de producto' }));
+    expect(filters.getByRole('button', { name: 'Categoría' })).toBeInTheDocument();
+    expect(filters.queryByRole('button', { name: 'Marca' })).toBeNull();
+    unmount();
+    granted.set = new Set([AUDIT]);
+    renderAt();
+    expect(await within(screen.getByRole('group', { name: 'Filtros de producto' })).findByRole('button', { name: 'Marca' })).toBeInTheDocument();
+  });
+
   it(`with ${AUDIT}: the Valor stock card and the audit table, on ML, "Ocultar sin stock" off`, async () => {
     renderAt();
     expect(await screen.findByRole('region', { name: 'Valor stock' })).toBeInTheDocument();

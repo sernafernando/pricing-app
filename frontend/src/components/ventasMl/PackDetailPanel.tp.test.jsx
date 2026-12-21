@@ -26,12 +26,13 @@ function mockPack(pack) {
 }
 
 describe('PackDetailPanel, TP figures', () => {
-  it('shows Total TP and Markup TP', async () => {
+  it('shows Total and Markup, with no TP wording', async () => {
     mockPack(PACK_TP);
     render(<PackDetailPanel packId={777} onClose={vi.fn()} onSelectOrder={vi.fn()} />);
-    const section = await screen.findByRole('region', { name: 'Total TP del pack' });
+    const section = await screen.findByRole('region', { name: 'Total del pack' });
     expect(section).toHaveTextContent('300,00');
-    expect(section).toHaveTextContent('Markup TP');
+    expect(section).toHaveTextContent('Markup');
+    expect(section.textContent).not.toMatch(/TP/);
     expect(section).toHaveTextContent('60,00%');
     expect(document.body).not.toHaveTextContent(/gauss/i);
   });
@@ -39,7 +40,7 @@ describe('PackDetailPanel, TP figures', () => {
   it('shows a dash and "incompleto" when a member TP is unknown', async () => {
     mockPack({ ...PACK_TP, costo_tp: null, total_tp: null, markup_tp: null, tp_incompleto: true });
     render(<PackDetailPanel packId={777} onClose={vi.fn()} onSelectOrder={vi.fn()} />);
-    const section = await screen.findByRole('region', { name: 'Total TP del pack' });
+    const section = await screen.findByRole('region', { name: 'Total del pack' });
     expect(section).toHaveTextContent('—');
     expect(section).toHaveTextContent('incompleto');
     expect(section).not.toHaveTextContent('0,00');

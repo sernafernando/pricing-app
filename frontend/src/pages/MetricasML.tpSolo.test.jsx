@@ -64,15 +64,16 @@ describe('MetricasML for a tplink.solo user', () => {
     expect(screen.queryByRole('switch', { name: 'Costos TP' })).not.toBeInTheDocument();
   });
 
-  it('shows Total TP and Markup TP, and Total Gauss nowhere: card, column or column picker', async () => {
+  it('shows Total and Markup (no TP wording), and Total Gauss nowhere: card, column or column picker', async () => {
     await renderWithRouter(<MetricasML />);
-    expect(await screen.findByRole('columnheader', { name: 'Total TP' })).toBeInTheDocument();
-    expect(screen.getByRole('columnheader', { name: /Markup TP/ })).toBeInTheDocument();
+    expect(await screen.findByRole('columnheader', { name: 'Total' })).toBeInTheDocument();
+    expect(screen.getAllByRole('columnheader', { name: 'Markup' }).length).toBeGreaterThan(0);
     // The KPI card's own label (the column header's label is a span too).
-    expect(within(screen.getByRole('region', { name: 'Indicadores del período' })).getByText('Markup TP', { selector: 'span' })).toBeInTheDocument();
+    expect(within(screen.getByRole('region', { name: 'Indicadores del período' })).getByText('Markup', { selector: 'span' })).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: /Columnas/ }));
     const picker = within(screen.getByRole('group', { name: 'Elegir columnas visibles' }));
-    expect(picker.getByText('Total TP')).toBeInTheDocument();
+    expect(picker.getByText('Total')).toBeInTheDocument();
+    expect(picker.queryByText(/TP/)).not.toBeInTheDocument();
     expect(picker.queryByText(/Total Gauss/)).not.toBeInTheDocument();
     expect(screen.queryByRole('columnheader', { name: /Total Gauss/ })).not.toBeInTheDocument();
     const kpis = within(screen.getByRole('region', { name: 'Indicadores del período' }));
@@ -81,21 +82,22 @@ describe('MetricasML for a tplink.solo user', () => {
 
   it('has no PM filter button, and keeps the other product filters', async () => {
     await renderWithRouter(<MetricasML />);
-    expect(await screen.findByRole('button', { name: 'Marca' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Categoría' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'PM' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Marca' })).not.toBeInTheDocument();
   });
 
-  it('describes the ads positions in terms of Total TP', async () => {
+  it('describes the ads positions in terms of Total, without TP', async () => {
     await renderWithRouter(<MetricasML />);
-    expect(await screen.findByText('No se resta publicidad de Total TP ni del markup.')).toBeInTheDocument();
+    expect(await screen.findByText('No se resta publicidad de Total ni del markup.')).toBeInTheDocument();
     expect(screen.queryByText(/Total Gauss/)).not.toBeInTheDocument();
   });
 
-  it('sorts by Total TP from its column header', async () => {
+  it('sorts by Total from its column header', async () => {
     await renderWithRouter(<MetricasML />);
-    await userEvent.click(await screen.findByRole('button', { name: 'Total TP' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Total' }));
     await waitFor(() => expect(lastBoardParams().sort).toBe('total_tp'));
-    expect(screen.getByRole('columnheader', { name: /Total TP/ })).toHaveAttribute('aria-sort', 'descending');
+    expect(screen.getByRole('columnheader', { name: /Total/ })).toHaveAttribute('aria-sort', 'descending');
   });
 
   it('reads an unknown Total TP as an incomplete dash, with the warning count', async () => {
@@ -103,7 +105,28 @@ describe('MetricasML for a tplink.solo user', () => {
     const cells = await screen.findAllByTestId('total-tp-cell');
     expect(within(cells[2]).getByText('—')).toBeInTheDocument();
     expect(within(cells[2]).getByText('incompleto')).toBeInTheDocument();
-    expect(within(cells[1]).getByTitle('2 ventas de la tienda TP-Link sin costo TP: el Total TP está incompleto')).toBeInTheDocument();
+    expect(within(cells[1]).getByTitle('2 ventas sin costo: el Total está incompleto')).toBeInTheDocument();
+  });
+
+  it('shows no TP wording on the KPI strip, the board or the ads hint, and no TP-only hint line', async () => {
+    await renderWithRouter(<MetricasML />);
+    await screen.findAllByTestId('total-tp-cell');
+    const kpis = screen.getByRole('region', { name: 'Indicadores del período' });
+    expect(kpis.textContent).not.toMatch(/TP/);
+    expect(screen.queryByText(/Usa el costo/)).not.toBeInTheDocument();
+    for (const header of screen.getAllByRole('columnheader')) expect(header.textContent).not.toMatch(/TP/);
+    for (const cell of screen.getAllByTestId('total-tp-cell')) {
+      for (const el of cell.querySelectorAll('[title]')) expect(el.getAttribute('title')).not.toMatch(/TP/);
+    }
+    expect(screen.getByText(/No se resta publicidad/).textContent).not.toMatch(/TP/);
+    expect(screen.getAllByText(/sin costo/).length).toBeGreaterThan(0);
+  });
+
+  it('offers no store filter at all: no "Todas" and no store chip', async () => {
+    await renderWithRouter(<MetricasML />);
+    await screen.findAllByTestId('total-tp-cell');
+    expect(screen.queryByRole('group', { name: 'Filtrar por tienda oficial' })).not.toBeInTheDocument();
+    expect(screen.queryByText('Tienda:')).not.toBeInTheDocument();
   });
 
   it('groups "Agrupado" only by tienda', async () => {
@@ -142,15 +165,15 @@ describe('MetricasML for a tplink.solo user without ml_metricas.ver_ganancia', (
     mockPermisos.current = ['ml_metricas.ver', 'tplink.solo'];
   });
 
-  it('shows the Total TP card and column, the Markup TP value and the margin columns', async () => {
+  it('shows the Total card and column, the Markup value and the margin columns', async () => {
     await renderWithRouter(<MetricasML />);
-    expect(await screen.findByRole('columnheader', { name: 'Total TP' })).toBeInTheDocument();
-    for (const name of [/Markup TP/, 'vs anterior', 'Tendencia 90D', 'Mín / Máx 90D']) {
-      expect(screen.getByRole('columnheader', { name })).toBeInTheDocument();
+    expect(await screen.findByRole('columnheader', { name: 'Total' })).toBeInTheDocument();
+    for (const name of ['Markup', 'vs anterior', 'Tendencia 90D', 'Mín / Máx 90D']) {
+      expect(screen.getAllByRole('columnheader', { name }).length).toBeGreaterThan(0);
     }
     const kpis = within(screen.getByRole('region', { name: 'Indicadores del período' }));
-    expect(kpis.getByText('Total TP')).toBeInTheDocument();
-    expect(kpis.getByText('Markup TP')).toBeInTheDocument();
+    expect(kpis.getByText('Total')).toBeInTheDocument();
+    expect(kpis.getByText('Markup')).toBeInTheDocument();
     expect(screen.queryByText('Sin permiso para ver ganancia')).not.toBeInTheDocument();
   });
 
@@ -158,6 +181,31 @@ describe('MetricasML for a tplink.solo user without ml_metricas.ver_ganancia', (
     await renderWithRouter(<MetricasML />);
     await userEvent.click(await screen.findByRole('button', { name: 'Restar Ads de publicaciones' }));
     await waitFor(() => expect(lastBoardParams().publicidad).toBe('mla'));
+  });
+});
+
+describe('MetricasML for a tplink.solo user opening a link with store and brand filters', () => {
+  // The store and Marca filters are hidden for him: a link's stores= / marcas= must not narrow the board unseen.
+  it('drops them from the board request', async () => {
+    mockPermisos.current = ['ml_metricas.ver', 'tplink.solo'];
+
+    await renderWithRouter(<MetricasML />, { initialEntries: ['/metricas-ml?stores=57997&marcas=EPSON'] });
+
+    await waitFor(() => expect(lastBoardParams()).not.toHaveProperty('stores'));
+    expect(lastBoardParams()).not.toHaveProperty('marcas');
+  });
+});
+
+describe('MetricasML for a tplink.solo user without any dashboard_tplink permission', () => {
+  // Owner 21/12 (prod): "al sacarle dashboard tp no entra a métricas el usuario de tp". The board opens with one of
+  // its own canal=ml permissions alone: the TP-Link dashboard's permissions play no part.
+  it.each([['ml_metricas.ver'], ['ventas_ml.ver_dashboard']])('opens the board with %s and tplink.solo', async (vista) => {
+    mockPermisos.current = [vista, 'tplink.solo'];
+
+    await renderWithRouter(<MetricasML />);
+
+    expect(await screen.findByRole('columnheader', { name: 'Total' })).toBeInTheDocument();
+    expect(lastBoardParams()).toBeTruthy();
   });
 });
 
@@ -198,7 +246,7 @@ describe('MetricasML sort once tplink.solo arrives', () => {
     expect(sorts).not.toContain('total_gauss');
   });
 
-  it('flips the direction on the first Total TP header click, instead of resetting the sort', async () => {
+  it('flips the direction on the first Total header click, instead of resetting the sort', async () => {
     mockPermisos.current = ['ml_metricas.ver', 'ml_metricas.ver_ganancia'];
     api.get.mockImplementation((url, config) => {
       if (url !== '/ml-metricas/board') return Promise.resolve({ data: { rows: [], total: 0 } });
@@ -216,12 +264,12 @@ describe('MetricasML sort once tplink.solo arrives', () => {
       </MemoryRouter>,
     );
     await waitFor(() => expect(lastBoardParams().costos_tp).toBe(true));
-    expect(screen.getByRole('columnheader', { name: /Total TP/ })).toHaveAttribute('aria-sort', 'descending');
+    expect(screen.getByRole('columnheader', { name: /Total/ })).toHaveAttribute('aria-sort', 'descending');
 
-    await userEvent.click(screen.getByRole('button', { name: 'Total TP' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Total' }));
     await waitFor(() => expect(lastBoardParams().sort_dir).toBe('asc'));
     expect(lastBoardParams().sort).toBe('total_tp');
-    expect(screen.getByRole('columnheader', { name: /Total TP/ })).toHaveAttribute('aria-sort', 'ascending');
+    expect(screen.getByRole('columnheader', { name: /Total/ })).toHaveAttribute('aria-sort', 'ascending');
   });
 });
 
@@ -233,6 +281,9 @@ describe('MetricasML without tplink.solo', () => {
     );
     await renderWithRouter(<MetricasML />);
     expect(await screen.findByRole('switch', { name: 'Costos TP' })).toBeInTheDocument();
+    // The store filter stays for everyone else.
+    expect(screen.getByRole('button', { name: 'Marca' })).toBeInTheDocument();
+    expect(screen.getByRole('group', { name: 'Filtrar por tienda oficial' })).toBeInTheDocument();
     await userEvent.click(within(screen.getByRole('group', { name: 'Agrupar por' })).getByRole('button', { name: 'Agrupado' }));
     const dimensions = within(await screen.findByRole('group', { name: 'Dimensión' })).getAllByRole('button');
     expect(dimensions.map((button) => button.textContent)).toContain('PM');

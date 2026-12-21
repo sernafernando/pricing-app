@@ -96,7 +96,7 @@ def _vivo(db, item_id: int) -> float:
 def _markup_web(db, item_id: int, costo: float = 100 * TC) -> float:
     precio = float(_fila(db, item_id).precio_web_transferencia)
     k = obtener_constantes_pricing(db)
-    return (limpio_web_transferencia(precio, 21.0, k["comision_tienda_nube"], k["varios"]) - costo) / costo * 100
+    return (limpio_web_transferencia(precio, 21.0, k["comision_tienda_nube"], k["costo_d"]) - costo) / costo * 100
 
 
 def _config(db, clave: str, valor: float) -> None:

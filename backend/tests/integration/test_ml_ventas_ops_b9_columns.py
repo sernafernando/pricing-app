@@ -239,7 +239,7 @@ class TestExport:
 
     def test_the_tp_export_keeps_its_columns(self):
         assert ml_ventas_ops.EXPORT_HEADER_TP[17:] == [
-            "costo_tp", "total_tp", "markup_tp", "tp_incompleto", "provisorio", "estado_metricas", "alerta",
+            "costo", "total", "markup", "incompleto", "provisorio", "estado_metricas", "alerta",
         ]  # fmt: skip
 
 

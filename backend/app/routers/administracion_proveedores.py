@@ -667,10 +667,12 @@ async def consultar_afip(
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e))
     except AfipServiceError as e:
+        # 424 Failed Dependency, not 502: Cloudflare replaces any origin 502 with
+        # its own page, so the user would never see the real AFIP/WSAA cause.
         raise HTTPException(
-            status_code=502,
+            status_code=status.HTTP_424_FAILED_DEPENDENCY,
             detail={"message": e.message, "afip_detail": e.detail},
-        )
+        ) from e
 
     return {
         "success": True,

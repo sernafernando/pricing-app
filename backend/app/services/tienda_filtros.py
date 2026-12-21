@@ -283,7 +283,9 @@ def filtrar_markup_web_vivo(
         return query, costos
     if costos is None:
         query, costos = unir_costos_si(query, tipo_cambio_usd)
-    markup_web = markup_web_vivo_sql(costos, constantes["comision_tienda_nube"], constantes.get("varios", 6.5))
+    from app.services.pricing_calculator import porcentaje_tienda
+
+    markup_web = markup_web_vivo_sql(costos, constantes["comision_tienda_nube"], porcentaje_tienda(constantes))
     return query.filter(markup_web > 0 if positivo else markup_web < 0), costos
 
 

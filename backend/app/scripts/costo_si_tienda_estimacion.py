@@ -48,6 +48,7 @@ from app.services.pricing_calculator import (
     obtener_constantes_pricing,
     obtener_grupo_subcategoria,
     obtener_tipo_cambio_actual,
+    porcentaje_tienda,
 )
 
 URL_ENV = "COSTO_SI_DRY_RUN_DATABASE_URL"
@@ -83,7 +84,7 @@ def estimar(db: Session) -> List[Fila]:
     """Every active product's Gremio / Sugerido before and after, over the costo SI `db` reads (the caller has the
     history in place)."""
     tc = obtener_tipo_cambio_actual(db, "USD")
-    factor = 1 + obtener_constantes_pricing(db).get("varios", 6.5) / 100
+    factor = 1 + porcentaje_tienda(obtener_constantes_pricing(db)) / 100
     productos = db.query(ProductoERP, ProductoPricing).outerjoin(
         ProductoPricing, ProductoPricing.item_id == ProductoERP.item_id
     )

@@ -59,6 +59,7 @@ from app.models.rma_claim_ml import RmaClaimML
 from app.models.usuario import Usuario
 from app.services.ml_orders_ingestion.activity_receiver_service import drain_activity
 from app.services.ml_orders_ingestion.mode_resolution import resolve_modo_logistico
+from app.services.ml_orders_ingestion.tp_cost_resolver import FUENTE_TP_LISTA_GBP
 from app.services.ml_orders_ingestion.operation_status import (
     GOODS_STATUSES,
     OPERATION_STATUSES,
@@ -605,6 +606,10 @@ class ItemCostoLineSummary(BaseModel):
     title: Optional[str] = None
     quantity: Optional[int] = None
     conocido: bool
+    # gauss-devoluciones: units of `quantity` that came back; the cost counts
+    # `quantity - devueltas` (the units the customer kept). `None` = a refund
+    # whose units cannot be told.
+    devueltas: Optional[int] = 0
     moneda: Optional[str] = None
     costo_origen: Optional[float] = None
     tipo_cambio: Optional[float] = None
@@ -624,6 +629,7 @@ class ItemCostoLineSummary(BaseModel):
             title=detalle.title,
             quantity=detalle.quantity,
             conocido=detalle.conocido,
+            devueltas=detalle.devueltas,
             moneda=detalle.moneda,
             costo_origen=float(detalle.costo_origen) if detalle.costo_origen is not None else None,
             tipo_cambio=float(detalle.tipo_cambio) if detalle.tipo_cambio is not None else None,
@@ -2053,7 +2059,8 @@ def _csv_items(order: SaleListItem) -> "tuple[str, str, str]":
 
 # `tplink.solo` export: the sale columns, then the TP figures where the
 # Gauss ones go (`total_gauss`/`markup_pct`), then the rest.
-EXPORT_HEADER_TP = EXPORT_HEADER[:17] + ["costo_tp", "total_tp", "markup_tp", "tp_incompleto"] + EXPORT_HEADER[19:]
+# Neutral names: the TP-Link user never reads "TP" (the columns hold the TP figures all the same).
+EXPORT_HEADER_TP = EXPORT_HEADER[:17] + ["costo", "total", "markup", "incompleto"] + EXPORT_HEADER[19:]
 
 # ML's own names for its listing types; any other id is exported as is.
 _LISTING_TYPE_LABELS = {"gold_special": "Clásica", "gold_pro": "Premium"}
@@ -2618,12 +2625,30 @@ def _tp_kpis(db: Session, scope: SalesScope, members_base: Any, response: SalesK
 _TP_SAFE_LINE_CODES = frozenset({"envio_flex", "varios"})
 
 
+# The TP cost line's label when any item of the order took the GBP list
+# fallback (`tp_cost_resolver.FUENTE_TP_LISTA_GBP`): says where the figure came
+# from, with no "TP" wording (the TP-Link role reads it).
+CONCEPTO_COSTO_LISTA = "Costo (precio de lista)"
+
+
+def _usa_lista_gbp(db: Session, order_id: int) -> bool:
+    return (
+        db.query(MlOrderItemCosto.id)
+        .filter(MlOrderItemCosto.order_id == order_id, MlOrderItemCosto.costo_tp_fuente == FUENTE_TP_LISTA_GBP)
+        .first()
+        is not None
+    )
+
+
 def _tp_operation(db: Session, response: SaleCentricOperation) -> Any:
     order_id = response.order.order_id
     figures = _tp_figures(_tp_by_order(db, [order_id]).get(order_id), response.metrics_state)
     cadena = response.cadena_total_gauss
+    concepto = CONCEPTO_COSTO_LISTA if _usa_lista_gbp(db, order_id) else None
     lineas = [
-        DeduccionLineaSummary(code="costo_tp", monto=figures["costo_tp"]) if linea.code == "costo_mercaderia" else linea
+        DeduccionLineaSummary(code="costo_tp", monto=figures["costo_tp"], concepto=concepto)
+        if linea.code == "costo_mercaderia"
+        else linea
         for linea in cadena.lineas
         if linea.code == "costo_mercaderia" or linea.code in _TP_SAFE_LINE_CODES
     ]

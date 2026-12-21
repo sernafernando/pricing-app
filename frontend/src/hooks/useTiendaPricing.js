@@ -36,15 +36,16 @@ export function useTiendaPricing({
   const [editandoMarkupSugerido, setEditandoMarkupSugerido] = useState(null);
   const [markupSugeridoTemp, setMarkupSugeridoTemp] = useState('');
 
-  // varios% of the current pricing constants, as the backend builds the Gremio price; null until (or unless) read.
-  const [variosPorcentaje, setVariosPorcentaje] = useState(null);
+  // Costo D % of the current pricing constants (Tienda prices use it where they used varios, owner 21/12), as the
+  // backend builds the Gremio price; null until (or unless) read.
+  const [costoDPorcentaje, setCostoDPorcentaje] = useState(null);
 
   useEffect(() => {
     let vigente = true;
     api
       .get('/pricing-constants/actual')
       .then(({ data }) => {
-        if (vigente && data?.varios_porcentaje != null) setVariosPorcentaje(Number(data.varios_porcentaje));
+        if (vigente && data?.costo_d_porcentaje != null) setCostoDPorcentaje(Number(data.costo_d_porcentaje));
       })
       .catch((err) => {
         console.error('Error loading pricing constants:', err);
@@ -196,11 +197,11 @@ export function useTiendaPricing({
       costoSiArs(producto),
       parseFloat(String(markupPorcentaje).replace(',', '.')),
       producto.iva,
-      variosPorcentaje,
+      costoDPorcentaje,
     );
 
   const calcularMarkupDesdePrecios = (costoArs, precioSinIva) =>
-    costoArs > 0 ? markupGremioDesdePrecio(costoArs, precioSinIva, variosPorcentaje) : null;
+    costoArs > 0 ? markupGremioDesdePrecio(costoArs, precioSinIva, costoDPorcentaje) : null;
 
   const iniciarEdicionPrecioGremio = (producto, event) => {
     if (event?.ctrlKey || event?.metaKey) {
@@ -259,7 +260,7 @@ export function useTiendaPricing({
         const precios = calcularPrecioDesdeMarkup(producto, markup);
         if (!precios) {
           showToast(
-            variosPorcentaje == null
+            costoDPorcentaje == null
               ? 'No se pudieron leer las constantes de pricing: cargá el precio, no el markup'
               : 'Sin costo SI en pesos: cargá el precio, no el markup',
             'error',
@@ -281,7 +282,7 @@ export function useTiendaPricing({
       );
 
       // The markup shown is over costo SI (S13, D1), as the listing computes it; null without it.
-      const markupCalculado = markupGremioDesdePrecio(costoSiArs(producto), precioSinIva, variosPorcentaje);
+      const markupCalculado = markupGremioDesdePrecio(costoSiArs(producto), precioSinIva, costoDPorcentaje);
 
       setProductos(prods => prods.map(p =>
         p.item_id === itemId
@@ -633,7 +634,7 @@ export function useTiendaPricing({
     guardarCuota,
     calcularPrecioDesdeMarkup,
     calcularMarkupDesdePrecios,
-    variosPorcentaje,
+    costoDPorcentaje,
     iniciarEdicionPrecioGremio,
     guardarPrecioGremio,
     eliminarPrecioGremioManual,

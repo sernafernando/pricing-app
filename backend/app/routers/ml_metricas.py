@@ -142,6 +142,8 @@ SELL_CSV_HEADER = (
 # Coupon campaigns (ml-coupon-campaigns S5b): Total Gauss plus their aportes, and the markup with them.
 COUPON_CSV_HEADER = ("Ganancia con cupones", "Markup con cupones %")
 TP_SOLO_DENY_KEYS = frozenset({"total_gauss", "sell_in_out", "cupones", "costo_si"})
+# The TP-Link user never reads "TP": the TP columns of its file carry neutral names.
+TP_SOLO_CSV_RENAMES = {"Total TP": "Total", "TP incompletas": "Incompletas"}
 TP_SOLO_DENY_CSV = frozenset({"Total Gauss", *SELL_CSV_HEADER, *COUPON_CSV_HEADER})
 
 logger = logging.getLogger(__name__)
@@ -2156,6 +2158,8 @@ def export_board(
     ]
     full_header = header
     header = [header[i] for i in kept]
+    if tp_solo:
+        header = [TP_SOLO_CSV_RENAMES.get(name, name) for name in header]
     closing = _csv_remanente_line(full_header, remanente) if "Sell out" in header else None
 
     def stream():
