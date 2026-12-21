@@ -63,6 +63,8 @@ class ClasicaOrigin(BaseModel):
     since: datetime
     reasons: list[str] = []
     average_sales_count: Optional[int] = None
+    # average action without Clásica operations: the safety markup was used instead
+    average_fallback: bool = False
 
 
 class ProductoResponse(BaseModel):
@@ -248,8 +250,8 @@ class ProductoTiendaResponse(BaseModel):
     mejor_oferta_markup: Optional[float] = None
     mejor_oferta_porcentaje_rebate: Optional[float] = None
     mejor_oferta_fecha_hasta: Optional[date] = None
-    # The promotions active on the Clásica publication, as the Publicaciones ML panel's "Activa ahora" rows
-    # (`tienda_promo_clasica`); empty without one. Precio Clásica shows these, never the best offer above.
+    # The promotion that set the Clásica price (`producto_precio_origen`, its price == the Clásica price), with the
+    # Publicaciones ML panel's detail (`tienda_promo_clasica`); empty when no promotion set it. Never another promo.
     promos_clasica_activas: List[PromoClasicaActiva] = []
     out_of_cards: Optional[bool] = False
     color_marcado: Optional[str] = None
