@@ -43,6 +43,8 @@ class TestCancelledFullRefundIsZero:
         assert metrics.gauss_status == GaussStatus.OK
         assert metrics.total_gauss == Decimal("0")
         assert metrics.unresolved_reason is None
+        assert metrics.provisional_falta is None
+        assert metrics.lineas == []
 
     def test_it_carries_no_cost_and_no_markup(self, db) -> None:
         """A cost with a zero Total Gauss would drag the weighted markup down

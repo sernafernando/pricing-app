@@ -244,6 +244,7 @@ def compute_order_metrics(db: Session, order_ids: Sequence[int]) -> Dict[int, Or
 
         total_gauss = resultado.total_gauss
         lineas = resultado.lineas
+        provisional_falta = resultado.provisional_falta
         markup_pct = normalize_markup_pct(resultado.markup, costo_mercaderia, gauss_status, order_id=order_id)
         costo_tp = costo_tp_by_id.get(order_id)
         total_tp, markup_tp = tp_figures(total_gauss, costo_mercaderia, costo_tp, gauss_status, order_id=order_id)
@@ -264,6 +265,7 @@ def compute_order_metrics(db: Session, order_ids: Sequence[int]) -> Dict[int, Or
             unresolved_reason = None
             total_gauss = Decimal("0")
             lineas = []
+            provisional_falta = None
             costo_mercaderia = None
             markup_pct = None
             total_tp, markup_tp = None, None
@@ -277,7 +279,7 @@ def compute_order_metrics(db: Session, order_ids: Sequence[int]) -> Dict[int, Or
             total_gauss=total_gauss,
             markup_pct=markup_pct,
             gauss_status=gauss_status,
-            provisional_falta=resultado.provisional_falta,
+            provisional_falta=provisional_falta,
             unresolved_reason=unresolved_reason,
             formula_version=CURRENT_FORMULA_VERSION,
             computed_at=computed_at,
