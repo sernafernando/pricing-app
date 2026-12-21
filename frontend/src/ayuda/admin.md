@@ -61,7 +61,7 @@ Se necesita el permiso **Administrar marcas sin stock visibles** (admin.marcas_v
 Todos los días a las 06:30, después de la foto de stock de las 06:00, el sistema borra solo el precio Clásica (con sus cuotas y el de Web Transferencia) de cada producto que cumpla **una** de estas condiciones:
 
 - lleva **N días sin stock** (ERP + Full), o
-- todas sus publicaciones de Mercado Libre (sin contar las cerradas) llevan **N1 días pausadas**, aunque tenga stock.
+- todas sus publicaciones de Mercado Libre (las vinculadas y las que el ERP tiene publicadas, sin contar las cerradas) llevan **N1 días pausadas**, aunque tenga stock.
 
 En esta pestaña se definen los valores globales: **Días sin stock (N)**, **Días con todas las publicaciones pausadas (N1)** y qué hace el borrado:
 
@@ -73,7 +73,7 @@ El markup queda guardado en el borrado, como referencia para volver a poner el p
 
 Si un día de la ventana no tiene foto de stock (por ejemplo, porque falló el proceso), ese producto no se borra por stock ese día. Las publicaciones cuentan como pausadas desde su último cambio de estado registrado.
 
-Abajo está **Precios Clásica borrados**: cada borrado (automático o el manual de poner 0 en Clásica) con su motivo, el precio y el markup que tenía y el markup guardado. **Restaurar** vuelve a poner los precios como estaban. No se puede restaurar si el producto ya tiene un precio Clásica nuevo o si hay un borrado más reciente del mismo producto.
+Abajo está **Precios Clásica borrados**: cada borrado (automático o el manual de poner 0 en Clásica) con su motivo, el precio y el markup que tenía y el markup guardado. **Restaurar** vuelve a poner los precios como estaban. No se puede restaurar si el producto ya tiene precios nuevos (Clásica, cuotas o Web Transferencia) o si hay un borrado más reciente del mismo producto. Después de restaurar, los días se vuelven a contar desde la restauración: el precio no se borra de nuevo hasta que la condición se cumpla entera después de esa fecha.
 
 ### Mail
 

@@ -19,6 +19,7 @@ from app.models.clasica_auto_delete import (
 )
 from app.models.ml_publication_link import MlPublicationLink
 from app.models.ml_publications import MlChangeLog, MlItem, MlItemEvent
+from app.models.mercadolibre_item_publicado import MercadoLibreItemPublicado
 from app.models.ml_venta_metrica import MLVentaMetrica
 from app.models.producto import HistorialPrecio, ProductoERP, ProductoPricing, TipoMoneda
 from app.models.stock_diario import StockDiario
@@ -355,7 +356,7 @@ class TestRestore:
         pricing.precio_lista_ml = 1600.0
         db.flush()
 
-        with pytest.raises(service.RestoreConflict, match="ya tiene un precio Clásica nuevo"):
+        with pytest.raises(service.RestoreConflict, match="ya tiene precios nuevos"):
             service.restore_deletion(db, deletion, admin_user.id)
 
     def test_a_restored_deletion_cannot_be_restored_again(self, db, rule, admin_user):
@@ -464,7 +465,7 @@ class TestEndpoints:
         response = client.post(f"/api/clasica-auto-delete/deletions/{deletion.id}/restore", headers=auth_headers)
 
         assert response.status_code == 409
-        assert "ya tiene un precio Clásica nuevo" in response.json()["error"]["message"]
+        assert "ya tiene precios nuevos" in response.json()["error"]["message"]
 
     def test_restore_endpoint_puts_the_price_back(self, client, auth_headers, db, rule):
         pricing = _product(db, 1)
@@ -479,3 +480,95 @@ class TestEndpoints:
         assert response.json()["restored_at"] is not None
         db.refresh(pricing)
         assert pricing.precio_lista_ml == 1500.0
+
+
+class TestVerifierFindings:
+    """Independent verification advisories fixed in this PR (A1-A4)."""
+
+    def test_a_restored_price_is_not_deleted_again_until_the_rule_holds_after_the_restore(self, db, rule, admin_user):
+        pricing = _product(db, 1)
+        _product(db, OTHER)
+        _photos(db, 6)
+        service.run_auto_delete(db, TODAY - timedelta(days=3), NOW - timedelta(days=3))
+        [deletion] = _deletions(db, 1)
+        service.restore_deletion(db, deletion, admin_user.id)
+        deletion.restored_at = NOW - timedelta(days=3)
+        db.flush()
+
+        # The next morning the product still has no stock: the 3-day count restarted at the restore.
+        service.run_auto_delete(db, TODAY - timedelta(days=2), NOW - timedelta(days=2))
+        db.refresh(pricing)
+        assert pricing.precio_lista_ml == 1500.0
+
+        # Three full days without stock after the restore: deleted again.
+        service.run_auto_delete(db, TODAY, NOW)
+        db.refresh(pricing)
+        assert pricing.precio_lista_ml is None
+        assert len(_deletions(db, 1)) == 2
+
+    def test_an_active_publication_known_only_to_the_erp_keeps_the_price(self, db, rule):
+        pricing = _product(db, 1)
+        _product(db, OTHER)
+        _photos(db, 3, with_stock={1: [0]})
+        _publication(db, 1, "MLA1", "paused", since=NOW - timedelta(days=9), first_seen=NOW - timedelta(days=60))
+        db.add(MlItem(item_id="MLA2", status="active", first_seen_at=NOW - timedelta(days=60)))
+        db.add(MercadoLibreItemPublicado(mlp_id=1, item_id=1, mlp_publicationID="MLA2"))
+        db.flush()
+
+        service.run_auto_delete(db, TODAY, NOW)
+
+        db.refresh(pricing)
+        assert pricing.precio_lista_ml == 1500.0
+
+    def test_a_new_cuota_price_blocks_the_restore(self, db, rule, admin_user):
+        pricing = _product(db, 1)
+        _product(db, OTHER)
+        _photos(db, 3)
+        service.run_auto_delete(db, TODAY, NOW)
+        [deletion] = _deletions(db, 1)
+        pricing.precio_6_cuotas = Decimal("2100.00")
+        db.flush()
+
+        with pytest.raises(service.RestoreConflict, match="ya tiene precios nuevos"):
+            service.restore_deletion(db, deletion, admin_user.id)
+        db.refresh(pricing)
+        assert pricing.precio_6_cuotas == Decimal("2100.00")
+
+    def test_restore_puts_every_deleted_price_back_exactly(self, db, rule, admin_user):
+        pricing = _product(db, 1)
+        pricing.precio_web_transferencia = Decimal("1400.00")
+        _product(db, OTHER)
+        _photos(db, 3)
+        before = {c: getattr(pricing, c) for c in service._PRICE_COLUMNS}
+
+        service.run_auto_delete(db, TODAY, NOW)
+        db.refresh(pricing)
+        assert all(getattr(pricing, c) is None for c in service._PRICE_COLUMNS)
+        service.restore_deletion(db, _deletions(db, 1)[0], admin_user.id)
+
+        db.refresh(pricing)
+        assert {c: getattr(pricing, c) for c in service._PRICE_COLUMNS} == before
+
+    def test_a_product_action_with_no_safety_value_uses_the_global_safety_markup(self, db, rule):
+        _product(db, 1)
+        _product(db, OTHER)
+        db.add(ClasicaAutoDeleteOverride(item_id=1, action="safety_markup", safety_markup=None))
+        _photos(db, 3)
+
+        service.run_auto_delete(db, TODAY, NOW)
+
+        assert _deletions(db, 1)[0].kept_markup == Decimal("20.00")
+
+    def test_the_job_recomputes_once_per_chunk_and_stops_at_the_deadline(self, db, rule, _recompute_calls):
+        _product(db, 1)
+        _product(db, 2)
+        _product(db, OTHER)
+        _photos(db, 3)
+
+        stopped = service.run_auto_delete(db, TODAY, NOW, deadline=datetime.now(UTC) - timedelta(seconds=1))
+        assert (stopped["deleted"], stopped["stopped_at_deadline"]) == (0, True)
+        assert _deletions(db, 1) == []
+
+        result = service.run_auto_delete(db, TODAY, NOW, deadline=datetime.now(UTC) + timedelta(minutes=5))
+        assert (result["deleted"], result["stopped_at_deadline"]) == (2, False)
+        assert [c["item_ids"] for c in _recompute_calls] == [[1, 2]]

@@ -33,7 +33,10 @@ class ClasicaAutoDeleteHandler:
         day = board.today_business()
         try:
             with get_background_db() as db:
-                detail = clasica_auto_delete.run_auto_delete(db, day, datetime.now(UTC))
+                # Stops between chunks 30 s before the deadline; the rest is deleted on the next run.
+                detail = clasica_auto_delete.run_auto_delete(
+                    db, day, datetime.now(UTC), deadline=ctx.deadline - timedelta(seconds=30)
+                )
         except Exception as exc:  # logged and retried on the next pass; finished chunks stay committed
             logger.exception("clasica.auto_delete failed")
             return JobResult(success=False, detail={"fecha": day.isoformat()}, error=f"{type(exc).__name__}: {exc}")

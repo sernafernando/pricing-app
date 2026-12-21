@@ -42,6 +42,7 @@ from app.models.clasica_auto_delete import (
     ClasicaAutoDeleteSettings,
     ClasicaPriceDeletion,
 )
+from app.models.mercadolibre_item_publicado import MercadoLibreItemPublicado
 from app.models.ml_publication_link import MlPublicationLink
 from app.models.ml_publications import MlItem, MlItemEvent
 from app.models.ml_venta_metrica import MLVentaMetrica
@@ -185,21 +186,31 @@ def items_without_stock(db: Session, rules: dict[int, EffectiveRule], today: dat
 
 
 def items_all_paused(db: Session, rules: dict[int, EffectiveRule], now: datetime) -> set[int]:
-    """Products with at least one non-closed ML publication, all of them paused for at least N1 days."""
-    publications: dict[int, list[tuple[str, Optional[str], Optional[datetime]]]] = {}
+    """Products with at least one non-closed ML publication, all of them paused for at least N1 days.
+
+    A product's publications are those of the publication links AND of the ERP's published-items copy: a publication
+    missing from one source must not hide an active one."""
+    publications: dict[int, dict[str, tuple[Optional[str], Optional[datetime]]]] = {}
     for chunk in _chunks(list(rules)):
-        rows = (
+        linked = (
             db.query(MlPublicationLink.item_id, MlItem.item_id, MlItem.status, MlItem.first_seen_at)
             .join(MlItem, MlItem.item_id == MlPublicationLink.mla)
             .filter(MlPublicationLink.item_id.in_(chunk))
         )
-        for item_id, mla, status, first_seen_at in rows:
+        published = (
+            db.query(MercadoLibreItemPublicado.item_id, MlItem.item_id, MlItem.status, MlItem.first_seen_at)
+            .join(MlItem, MlItem.item_id == MercadoLibreItemPublicado.mlp_publicationID)
+            .filter(MercadoLibreItemPublicado.item_id.in_(chunk))
+        )
+        for item_id, mla, status, first_seen_at in [*linked, *published]:
             if status == "closed":
                 continue
-            publications.setdefault(item_id, []).append((mla, status, first_seen_at))
+            publications.setdefault(item_id, {})[mla] = (status, first_seen_at)
 
     candidates = {
-        item_id: pubs for item_id, pubs in publications.items() if pubs and all(s == "paused" for _, s, _ in pubs)
+        item_id: [(mla, status, first_seen) for mla, (status, first_seen) in pubs.items()]
+        for item_id, pubs in publications.items()
+        if pubs and all(status == "paused" for status, _ in pubs.values())
     }
     mlas = [mla for pubs in candidates.values() for mla, _, _ in pubs]
     last_status_change: dict[str, datetime] = {}
@@ -239,6 +250,7 @@ def delete_clasica_prices(
     kept_markup: Optional[Decimal] = None,
     kept_markup_source: Optional[str] = None,
     average_sales_count: Optional[int] = None,
+    recompute: bool = True,
 ) -> ClasicaPriceDeletion:
     """Delete the product's Clásica prices (Clásica, its 4 cuotas and Web Transferencia), keeping a copy to restore
     them. Same effects as the manual deletion always had: the TN push is queued when Web Transferencia had a price,
@@ -276,7 +288,8 @@ def delete_clasica_prices(
     if user_id is not None:
         pricing.usuario_id = user_id
     pricing.fecha_modificacion = datetime.now(UTC)
-    recalcular_tras_cambio_de_precio(db, [pricing.item_id], MOTIVO_CLASICA, usuario_id=user_id, web=False)
+    if recompute:  # the daily job recomputes once per chunk instead
+        recalcular_tras_cambio_de_precio(db, [pricing.item_id], MOTIVO_CLASICA, usuario_id=user_id, web=False)
     db.flush()
     return deletion
 
@@ -292,8 +305,33 @@ def _kept_markup(
     return None, None, None
 
 
-def run_auto_delete(db: Session, today: date, now: datetime) -> dict:
-    """The daily pass: every product with a Clásica price that meets the rule loses it. Commits per chunk."""
+def _last_restores(db: Session, item_ids: Sequence[int]) -> dict[int, datetime]:
+    """When each product's Clásica price was last restored (only products restored at least once)."""
+    result: dict[int, datetime] = {}
+    for chunk in _chunks(list(item_ids)):
+        rows = (
+            db.query(ClasicaPriceDeletion.item_id, func.max(ClasicaPriceDeletion.restored_at))
+            .filter(ClasicaPriceDeletion.item_id.in_(chunk), ClasicaPriceDeletion.restored_at.isnot(None))
+            .group_by(ClasicaPriceDeletion.item_id)
+        )
+        result.update({item_id: _aware(restored) for item_id, restored in rows})
+    return result
+
+
+def _counts_after_restore(
+    item_id: int, rule: EffectiveRule, restored: Optional[datetime], today: date, now: datetime
+) -> tuple[bool, bool]:
+    """A restore starts both counts again: each condition must have held entirely after it, or the price someone
+    restored by hand would be deleted again the next morning. Returns (no-stock window clear, paused window clear)."""
+    if restored is None:
+        return True, True
+    window_start = today - timedelta(days=rule.stock_days - 1)
+    return restored.date() < window_start, restored <= now - timedelta(days=rule.paused_days)
+
+
+def run_auto_delete(db: Session, today: date, now: datetime, deadline: Optional[datetime] = None) -> dict:
+    """The daily pass: every product with a Clásica price that meets the rule loses it. Commits per chunk of 200 and
+    stops between chunks once `deadline` passed (the rest waits for the next run)."""
     item_ids = [
         r[0]
         for r in db.query(ProductoPricing.item_id)
@@ -303,10 +341,22 @@ def run_auto_delete(db: Session, today: date, now: datetime) -> dict:
     rules = effective_rules(db, item_ids)
     no_stock = items_without_stock(db, rules, today)
     paused = items_all_paused(db, rules, now)
+    restores = _last_restores(db, sorted(no_stock | paused))
+    for item_id, restored in restores.items():
+        stock_clear, paused_clear = _counts_after_restore(item_id, rules[item_id], restored, today, now)
+        if not stock_clear:
+            no_stock.discard(item_id)
+        if not paused_clear:
+            paused.discard(item_id)
     to_delete = sorted(no_stock | paused)
 
     deleted = 0
+    stopped_at_deadline = False
     for chunk in _chunks(to_delete, 200):
+        if deadline is not None and datetime.now(UTC) >= deadline:
+            stopped_at_deadline = True
+            break
+        done: list[int] = []
         for pricing in (
             db.query(ProductoPricing).filter(ProductoPricing.item_id.in_(chunk)).order_by(ProductoPricing.item_id)
         ):
@@ -333,14 +383,21 @@ def run_auto_delete(db: Session, today: date, now: datetime) -> dict:
                 kept_markup=kept,
                 kept_markup_source=kept_source,
                 average_sales_count=count,
+                recompute=False,
             )
-            deleted += 1
+            done.append(pricing.item_id)
+        if done:
+            # One shared recompute for the chunk: the removed prices' markups go with them, the web price is not
+            # repriced (same as the manual deletion).
+            recalcular_tras_cambio_de_precio(db, done, MOTIVO_CLASICA, usuario_id=None, web=False)
         db.commit()
+        deleted += len(done)
     return {
         "candidates": len(item_ids),
         "no_stock": len(no_stock),
         "paused": len(paused),
         "deleted": deleted,
+        "stopped_at_deadline": stopped_at_deadline,
     }
 
 
@@ -363,8 +420,8 @@ def restore_blocker(db: Session, deletion: ClasicaPriceDeletion) -> Optional[str
     pricing = db.query(ProductoPricing).filter(ProductoPricing.item_id == deletion.item_id).first()
     if pricing is None:
         return "El producto no tiene registro de precios."
-    if pricing.precio_lista_ml is not None:
-        return "El producto ya tiene un precio Clásica nuevo; no se pisa."
+    if any(getattr(pricing, column) is not None for column in _PRICE_COLUMNS):
+        return "El producto ya tiene precios nuevos (Clásica, cuotas o Web Transferencia); no se pisan."
     return None
 
 

@@ -21,10 +21,10 @@ def _wire(monkeypatch, log: list, *, fail: bool = False) -> None:
     def session():
         yield "db"
 
-    def run(db, today, now):
+    def run(db, today, now, deadline=None):
         if fail:
             raise RuntimeError("boom")
-        log.append((db, today, now.tzinfo is not None))
+        log.append((db, today, now.tzinfo is not None, deadline is not None and deadline < now + timedelta(seconds=60)))
         return {"candidates": 4, "no_stock": 1, "paused": 1, "deleted": 2}
 
     monkeypatch.setattr(module, "get_background_db", session)
@@ -49,7 +49,7 @@ def test_run_reports_the_counts(monkeypatch) -> None:
 
     assert result.success is True
     assert result.detail == {"fecha": "2026-12-21", "candidates": 4, "no_stock": 1, "paused": 1, "deleted": 2}
-    assert log == [("db", date(2026, 12, 21), True)]
+    assert log == [("db", date(2026, 12, 21), True, True)]  # the deadline leaves 30 s of margin
 
 
 def test_a_failure_is_reported_and_the_job_stays_due(monkeypatch) -> None:
