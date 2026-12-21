@@ -143,7 +143,7 @@ SELL_CSV_HEADER = (
 COUPON_CSV_HEADER = ("Ganancia con cupones", "Markup con cupones %")
 TP_SOLO_DENY_KEYS = frozenset({"total_gauss", "sell_in_out", "cupones", "costo_si"})
 # The TP-Link user never reads "TP": the TP columns of its file carry neutral names.
-TP_SOLO_CSV_RENAMES = {"Total TP": "Total", "TP incompletas": "Incompletas"}
+TP_SOLO_CSV_RENAMES = {"Costo TP": "Costo", "Total TP": "Total", "TP incompletas": "Incompletas"}
 TP_SOLO_DENY_CSV = frozenset({"Total Gauss", *SELL_CSV_HEADER, *COUPON_CSV_HEADER})
 
 logger = logging.getLogger(__name__)
@@ -235,6 +235,10 @@ class BoardRow(BaseModel):
     # its TP-store sold lines without a TP cost.
     total_tp: Optional[float] = None
     tp_incompletos: Optional[int] = None
+    # `tplink.solo` only (owner 21/12: "la columna de Costo tp como costo"): the TP cost of the row's operations that
+    # have one, the cost its Total and Markup use; null when none has it (never 0). Absent for everyone else, so
+    # their answers keep their bytes.
+    costo_tp: Optional[float] = Field(default=None, exclude_if=lambda value: value is None)
     # Sell out (sell-in-sell-out T11; no sell in, Costo SI T5 PR B): only with `ml_metricas.ver_ganancia`.
     sell_in_out: Optional[SellInOutFigures] = None
     # Coupon campaigns' aportes, Ganancia and Markup con cupones (ml-coupon-campaigns S5b): same gate as sell out.
@@ -946,9 +950,11 @@ def _row_out(
     leaf: bool = False,
     costos_si: Optional[dict] = None,
     margen_base: bool = False,
+    tp_solo: bool = False,
 ) -> BoardRow:
     """`group_view`: a node of the "Agrupado" tree; `leaf`: a product under one; `costos_si`: `_costos_si` of the
-    page; `margen_base`: Total Gauss and the markup figures without the rest of the profit view (`_margen_base`)."""
+    page; `margen_base`: Total Gauss and the markup figures without the rest of the profit view (`_margen_base`);
+    `tp_solo`: a `tplink.solo` caller's row, which carries its TP cost (`_costo_tp`)."""
     base = can_see_margin or margen_base
     known = [m for m in row.series_markup if m is not None]
     pub = row.pub
@@ -984,6 +990,7 @@ def _row_out(
         ads=RowAds(cost=round_money(row.ads_cost)) if can_see_margin and row.ads_cost is not None else None,
         total_tp=round_money(row.total_tp) if can_see_margin else None,
         tp_incompletos=row.tp_incompletos if can_see_margin else None,
+        costo_tp=_costo_tp(row) if tp_solo else None,
         sell_in_out=sell_in_out_of(row) if can_see_margin else None,
         cupones=cupones_of(row) if can_see_margin else None,
         last_sale_at=row.last_sale_at,
@@ -999,6 +1006,13 @@ def _row_out(
         thumbnail=row.thumbnail,
         costo_si=columna.payload((costos_si or {}).get(row.product_item_id)),
     )
+
+
+def _costo_tp(x: Union[board.Row, board.Kpis]) -> Optional[float]:
+    """A `tplink.solo` row's or strip's TP cost: the markup's cost, which "Costos TP" (forced for that user) takes
+    from the TP cost of every TP-store operation that has one (`Board._tp_line_sums`). None with no known Total TP:
+    no operation has a TP cost, and an unknown cost is never shown as 0."""
+    return None if x.total_tp is None else round_money(x.costo)
 
 
 def _facets(facets: board.Facets, can_see_margin: bool) -> BoardFacets:
@@ -1074,6 +1088,7 @@ def build_board_response(
     can_see_margin: bool,
     scope_pairs: Optional[Sequence[Tuple[str, str]]],
     margen_base: bool = False,
+    tp_solo: bool = False,
 ) -> BoardResponse:
     """Everything the board endpoint answers, in a FIXED number of SQL
     statements (see `board` module docstring): the page, the KPIs over the
@@ -1081,7 +1096,8 @@ def build_board_response(
     Postgres volume test can drive exactly this.
 
     `scope_pairs` is required: callers must choose the visibility explicitly
-    (`None` = full view, `[]` = nothing, a list = only those pairs). `margen_base`: see `_margen_base`."""
+    (`None` = full view, `[]` = nothing, a list = only those pairs). `margen_base`: see `_margen_base`; `tp_solo`: the
+    rows and the strip carry the TP cost (`_costo_tp`)."""
     base = can_see_margin or margen_base
     grouped = f.group_by == "group"
     with board.Board(db, f, scope_pairs=scope_pairs) as b:
@@ -1119,10 +1135,12 @@ def build_board_response(
         offset=offset,
         can_see_margin=base,
         refreshed_at=board.refreshed_at(db),
-        kpis=_board_kpis(kpis, can_see_margin, base),
+        kpis=_board_kpis(kpis, can_see_margin, base, tp_solo=tp_solo),
         facets=_facets(facets, can_see_margin),
         rows=[
-            _row_out(row, can_see_margin, group_view=grouped, costos_si=costos_si, margen_base=margen_base)
+            _row_out(
+                row, can_see_margin, group_view=grouped, costos_si=costos_si, margen_base=margen_base, tp_solo=tp_solo
+            )
             for row in rows
         ],
     )
@@ -1151,13 +1169,15 @@ def build_board_response(
     return BoardFueraResponse.model_validate(body)
 
 
-def _board_kpis(k: board.Kpis, can_see_margin: bool, base: bool) -> BoardKpisWithAds:
+def _board_kpis(k: board.Kpis, can_see_margin: bool, base: bool, tp_solo: bool = False) -> BoardKpisWithAds:
     """The KPI strip; with the base margin only (`_margen_base`), Total Gauss and markup and nothing else of the
-    profit view."""
+    profit view; for `tplink.solo`, its TP cost too (`_costo_tp`)."""
     out = build_board_kpis(k, can_see_margin)
     if base and not can_see_margin:
         figures = build_kpis(k, True)
         out = out.model_copy(update={"total_gauss": figures.total_gauss, "markup": figures.markup})
+    if tp_solo:
+        out = out.model_copy(update={"costo_tp": _costo_tp(k)})
     return out
 
 
@@ -1246,6 +1266,7 @@ def get_board(
         can_see_margin=can_see_margin,
         scope_pairs=scope_pairs,
         margen_base=_margen_base(db, current_user, tp_solo, f.canal, can_see_margin),
+        tp_solo=tp_solo,
     )
     if tp_solo:
         return _tp_solo_response(response)
@@ -1400,7 +1421,7 @@ def get_product_publications(
         rows = b.page(limit=None, apply_alerts=False)
     costos_si = _costos_si(db, rows, can_see_margin)
     margen_base = _margen_base(db, current_user, tp_solo, f.canal, can_see_margin)
-    out = [_row_out(row, can_see_margin, costos_si=costos_si, margen_base=margen_base) for row in rows]
+    out = [_row_out(row, can_see_margin, costos_si=costos_si, margen_base=margen_base, tp_solo=tp_solo) for row in rows]
 
     def earned(r: board.Row) -> tuple:
         if tp_solo:  # never Total Gauss
@@ -1905,6 +1926,7 @@ def get_group_nodes(
                 leaf=leaf,
                 costos_si=costos_si,
                 margen_base=margen_base,
+                tp_solo=tp_solo,
             )
             for row in rows
         ],
@@ -1966,6 +1988,7 @@ def _csv_line(
     tp: bool = False,
     sell: bool = False,
     gross_of: Callable[[board.Row], object] = lambda row: row.gross,
+    costo_tp: bool = False,
 ) -> list:
     """One CSV line: the layout's own columns, then the ones every layout
     shares, in the same order (units and windows, money, margin when allowed,
@@ -1974,7 +1997,8 @@ def _csv_line(
     already has it subtracted -- the board's column order and figures. `tp`
     ("Costos TP"): Total TP and the incomplete count after them (Total TP is
     net of the same ads). `sell`: the sell out figures after the
-    markups (`SELL_CSV_HEADER`). `gross_of`: which Facturado the file writes (`_csv_facturado`)."""
+    markups (`SELL_CSV_HEADER`). `gross_of`: which Facturado the file writes (`_csv_facturado`). `costo_tp`
+    (`tplink.solo`): the row's TP cost before Total TP, as on screen (`_costo_tp`, empty when unknown)."""
     line = layout.head_of(row) + [
         row.units,
         row.units_24h,
@@ -1988,6 +2012,7 @@ def _csv_line(
         line += [
             _csv_money(round_money(row.tg)),
             *([_csv_money(round_money(row.ads_cost))] if with_ads else []),
+            *([_csv_money(_costo_tp(row))] if tp and costo_tp else []),
             *([_csv_money(round_money(row.total_tp)), row.tp_incompletos] if tp else []),
             _csv_money(round_pp(row.markup)),
             _csv_money(round_pp(row.markup_prev)),
@@ -2128,7 +2153,14 @@ def export_board(
         writer = csv.writer(buffer, delimiter=";")
         for row in rows:
             line = _csv_line(
-                row, can_see_margin, layout, with_ads, tp=f.costos_tp, sell=f.sell_in_out, gross_of=gross_of
+                row,
+                can_see_margin,
+                layout,
+                with_ads,
+                tp=f.costos_tp,
+                sell=f.sell_in_out,
+                gross_of=gross_of,
+                costo_tp=tp_solo,
             )
             writer.writerow([line[i] for i in kept])
         return buffer.getvalue()
@@ -2143,6 +2175,8 @@ def export_board(
         header += [
             "Total Gauss",
             *([ADS_CSV_HEADER] if with_ads else []),
+            # `tplink.solo`: its TP cost, named "Costo" in its file (TP_SOLO_CSV_RENAMES), like the screen's column.
+            *(["Costo TP"] if f.costos_tp and tp_solo else []),
             *(["Total TP", "TP incompletas"] if f.costos_tp else []),
             "Markup %",
             "Markup anterior %",

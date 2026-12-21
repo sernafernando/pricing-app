@@ -41,6 +41,8 @@ export const MARGIN_COLUMNS = new Set([
   // The period cost of canal=fuera|todo (`rows[].costo`, vpf-metricas-canal-fe C5).
   'costo_canal',
   'total_tp',
+  // `tplink.solo` only: the TP cost of the row (`rows[].costo_tp`), shown as "Costo".
+  'costo_tp',
   'ads_cost',
   'costo',
   // The product's current unit costo SI (L75): cost data, like the period's cost beside it.
@@ -115,6 +117,9 @@ export function buildBoardColumns({
     ...(canal === 'fuera'
       ? [{ id: 'costo_canal', group: 'resultado', header: `Costo (${COSTO_LABELS[costo] ?? COSTO_LABELS.costo_d})` }]
       : []),
+    // `tplink.solo` (owner 21/12: "la columna de Costo tp como costo"): the TP cost its Total and Markup use, named
+    // just "Costo". Not a sort: the board sorts by none of its costs.
+    ...(tpSolo ? [{ id: 'costo_tp', group: 'resultado', header: 'Costo', sortable: false }] : []),
     // "Costos TP" on: Total TP next to Total Gauss, which stays.
     ...(showTp ? [{ id: 'total_tp', group: 'resultado', header: tpSolo ? 'Total' : 'Total TP' }] : []),
     // Only once the board subtracts ads: the Product Ads (net of IVA) charged to the row.
