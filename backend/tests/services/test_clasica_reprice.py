@@ -32,9 +32,8 @@ def test_clasica_has_no_additional_markup_and_cuotas_use_the_product_one():
     pricing = SimpleNamespace(markup_adicional_cuotas_custom=6.5)
     with (
         patch.object(clasica_reprice, "calcular_precio_producto", side_effect=fake),
-        patch.object(clasica_reprice, "resolver_costo_envio", return_value=900.0),
     ):
-        prices = clasica_reprice.prices_at_markup(None, PRODUCTO, pricing, 20.0, 1000.0, _contexto())
+        prices = clasica_reprice.prices_at_markup(None, PRODUCTO, pricing, 20.0, 1000.0, 900.0, _contexto())
 
     assert prices == {"precio_lista_ml": 1235.0, "precio_3_cuotas": 1400.12, "precio_6_cuotas": 1500.0}
     by_list = {c["pricelist_id"]: c for c in seen}
@@ -50,10 +49,9 @@ def test_cuotas_without_a_product_value_use_the_global_additional_markup():
     )
     with (
         patch.object(clasica_reprice, "calcular_precio_producto", side_effect=fake),
-        patch.object(clasica_reprice, "resolver_costo_envio", return_value=0.0),
     ):
         clasica_reprice.prices_at_markup(
-            None, PRODUCTO, SimpleNamespace(markup_adicional_cuotas_custom=None), 15.0, 1.0, _contexto(3.0)
+            None, PRODUCTO, SimpleNamespace(markup_adicional_cuotas_custom=None), 15.0, 1.0, 0.0, _contexto(3.0)
         )
 
     assert {c["adicional_markup"] for c in seen if c["pricelist_id"] != 4} == {3.0}
@@ -63,11 +61,10 @@ def test_no_clasica_price_means_none():
     _seen, fake = _calls({4: {"error": "sin costo", "costo_ars": None}})
     with (
         patch.object(clasica_reprice, "calcular_precio_producto", side_effect=fake),
-        patch.object(clasica_reprice, "resolver_costo_envio", return_value=0.0),
     ):
         assert (
             clasica_reprice.prices_at_markup(
-                None, PRODUCTO, SimpleNamespace(markup_adicional_cuotas_custom=None), 15.0, None, _contexto()
+                None, PRODUCTO, SimpleNamespace(markup_adicional_cuotas_custom=None), 15.0, None, 0.0, _contexto()
             )
             is None
         )

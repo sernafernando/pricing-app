@@ -128,13 +128,24 @@ def _back_ok(db, item_id: int) -> None:
     db.flush()
 
 
+class _Seen(list):
+    """The markups `prices_at_markup` got, plus the shipping cost of each call in `envios`."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.envios: list[float] = []
+
+
 @pytest.fixture()
 def reprice(monkeypatch) -> list[float]:
     """The Clásica price at a markup is `clasica_reprice` (tested below); here 1000 * (1 + markup%)."""
-    seen: list[float] = []
+    seen = _Seen()
+    envios_seen = seen.envios
+    monkeypatch.setattr(service, "resolver_costos_envio_batch", lambda db, ids: {i: 321.0 for i in ids if i == 1})
 
-    def fake(db, producto, pricing, markup_pct, costo_ars, contexto):
+    def fake(db, producto, pricing, markup_pct, costo_ars, costo_envio, contexto):
         seen.append(markup_pct)
+        envios_seen.append(costo_envio)
         price = round(1000 * (1 + markup_pct / 100))
         return {"precio_lista_ml": float(price), "precio_3_cuotas": float(price + 100)}
 
@@ -710,6 +721,37 @@ class TestKeptMarkupSetsThePrice:
             1200.0,
             ["no_stock"],
         )
+
+    def test_the_shipping_cost_comes_from_the_chunk_batch_with_the_erp_fallback(self, db, rule, reprice):
+        rule.action = "safety_markup"
+        _product(db, 1)
+        _product(db, 2)
+        db.get(ProductoERP, 2).envio = 55.0
+        _product(db, OTHER)
+        _photos(db, 3)
+
+        service.run_auto_delete(db, TODAY, NOW)
+
+        assert reprice.envios == [321.0, 55.0]  # item 1: real ML cost from the batch; item 2: ERP envio
+
+    def test_restore_re_queues_tn_when_it_removes_a_web_price_the_rule_set(
+        self, db, rule, reprice, admin_user, monkeypatch
+    ):
+        queued: list[list[int]] = []
+        monkeypatch.setattr(service, "encolar_tn", lambda db, ids, motivo: queued.append(list(ids)))
+        rule.action = "safety_markup"
+        pricing = _product(db, 1)
+        _product(db, OTHER)
+        _photos(db, 3)
+        service.run_auto_delete(db, TODAY, NOW)
+        pricing.precio_web_transferencia = Decimal("1150.00")  # what the web=True recompute left
+        _back_ok(db, 1)
+
+        service.restore_deletion(db, _deletions(db, 1)[0], admin_user.id, NOW)
+
+        db.refresh(pricing)
+        assert pricing.precio_web_transferencia is None
+        assert queued == [[1]]
 
     def test_average_markup_sets_the_price_with_the_average(self, db, rule, reprice):
         rule.action = "average_markup"

@@ -29,6 +29,7 @@ from typing import Iterable, Optional, Sequence
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.services.envio_real_service import resolver_costos_envio_batch
 from app.services.ml_daily_metrics.board import BUSINESS_TZ
 from app.models.clasica_auto_delete import (
     ACTION_AVERAGE_MARKUP,
@@ -365,13 +366,19 @@ def _set_price_from_markup(
     deletion: ClasicaPriceDeletion,
     contexto: ContextoPricing,
     costos: dict[int, Optional[float]],
+    productos: dict[int, ProductoERP],
+    envios: dict[int, float],
 ) -> bool:
     """Set the Clásica price (and cuotas) at the deletion's kept markup and mark the origin. False when no price could
     be computed (the product stays without a Clásica price)."""
-    producto = db.get(ProductoERP, pricing.item_id)
+    producto = productos.get(pricing.item_id)
     if producto is None or deletion.kept_markup is None:
         return False
-    prices = prices_at_markup(db, producto, pricing, float(deletion.kept_markup), costos.get(pricing.item_id), contexto)
+    # The real ML shipping cost read in batch for the chunk; without one, the ERP envio (as resolver_costo_envio).
+    costo_envio = envios.get(pricing.item_id, float(producto.envio or 0.0))
+    prices = prices_at_markup(
+        db, producto, pricing, float(deletion.kept_markup), costos.get(pricing.item_id), costo_envio, contexto
+    )
     if prices is None:
         return False
     for column, value in prices.items():
@@ -420,6 +427,13 @@ def run_auto_delete(db: Session, today: date, now: datetime, deadline: Optional[
         averages = average_markups_last_operations(db, [i for i in chunk if rules[i].action == ACTION_AVERAGE_MARKUP])
         needs_price = [i for i in chunk if rules[i].action != ACTION_DELETE]
         costos = costos_ars_actuales(db, needs_price, obtener_tipo_cambio_actual(db, "USD")) if needs_price else {}
+        # One read per chunk of the products and their real shipping costs (no per-product query in the loop).
+        productos = (
+            {p.item_id: p for p in db.query(ProductoERP).filter(ProductoERP.item_id.in_(needs_price))}
+            if needs_price
+            else {}
+        )
+        envios = resolver_costos_envio_batch(db, needs_price) if needs_price else {}
         for pricing in (
             db.query(ProductoPricing).filter(ProductoPricing.item_id.in_(chunk)).order_by(ProductoPricing.item_id)
         ):
@@ -448,7 +462,7 @@ def run_auto_delete(db: Session, today: date, now: datetime, deadline: Optional[
                 average_sales_count=count,
                 recompute=False,
             )
-            if kept is not None and _set_price_from_markup(db, pricing, deletion, contexto, costos):
+            if kept is not None and _set_price_from_markup(db, pricing, deletion, contexto, costos, productos, envios):
                 set_again.append(pricing.item_id)
             else:
                 done.append(pricing.item_id)
@@ -571,11 +585,15 @@ def restore_deletion(
     db: Session, deletion: ClasicaPriceDeletion, user_id: int, now: Optional[datetime] = None
 ) -> ClasicaPriceDeletion:
     """Put the deleted prices back as they were, recompute the markups and re-queue TN. No commit."""
+    # Lock the deletion row so two concurrent Restaurar cannot both pass the check (Postgres; no-op on SQLite).
+    db.query(ClasicaPriceDeletion).filter(ClasicaPriceDeletion.id == deletion.id).with_for_update().one()
+    db.refresh(deletion)
     blocker = restore_blocker(db, deletion, now)
     if blocker is not None:
         raise RestoreConflict(blocker)
     pricing = db.query(ProductoPricing).filter(ProductoPricing.item_id == deletion.item_id).one()
     current_price = pricing.precio_lista_ml  # the price the rule set from the kept markup, or None
+    current_web = pricing.precio_web_transferencia  # the rule's recompute may have set one
     for column in _PRICE_COLUMNS:
         setattr(pricing, column, getattr(deletion, column))
     pricing.clasica_origin_deletion_id = None
@@ -590,7 +608,7 @@ def restore_deletion(
             motivo=MOTIVO_RESTORE,
         )
     )
-    if deletion.precio_web_transferencia is not None:
+    if deletion.precio_web_transferencia is not None or current_web is not None:
         encolar_tn(db, [pricing.item_id], MOTIVO_WEB_TRANSFERENCIA)
     deletion.restored_at = datetime.now(UTC)
     deletion.restored_by = user_id

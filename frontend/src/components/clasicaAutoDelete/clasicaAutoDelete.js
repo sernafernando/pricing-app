@@ -54,4 +54,4 @@ export const clasicaOriginTitle = (origin) => {
 
 // Restaurar of a deletion: the reason the button is disabled (the backend's `restore_blocked_reason`).
 export const restoreBlockedText = (d) =>
-  d.restore_blocked_reason || 'No se puede restaurar: el producto ya no está en la condición de borrado.';
+  d.restore_blocked_reason || 'No se puede restaurar este borrado.';

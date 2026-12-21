@@ -11,7 +11,6 @@ from typing import Optional
 from sqlalchemy.orm import Session
 
 from app.models.producto import ProductoERP, ProductoPricing
-from app.services.envio_real_service import resolver_costo_envio
 from app.services.pricing_calculator import ContextoPricing, calcular_precio_producto
 
 logger = logging.getLogger(__name__)
@@ -31,11 +30,12 @@ def prices_at_markup(
     pricing: ProductoPricing,
     markup_pct: float,
     costo_ars: Optional[float],
+    costo_envio: float,
     contexto: ContextoPricing,
 ) -> Optional[dict[str, float]]:
     """The Clásica price and the cuotas prices at `markup_pct` (a %), or None when the Clásica price cannot be computed
-    (unknown cost, no commission). A cuota that cannot be computed is left out (stays empty)."""
-    costo_envio = resolver_costo_envio(db, producto)
+    (unknown cost, no commission). A cuota that cannot be computed is left out (stays empty). `costo_envio` comes
+    from the caller's batch read (`resolver_costos_envio_batch`, ERP fallback)."""
     common = dict(
         db=db,
         costo=costo_ars,
