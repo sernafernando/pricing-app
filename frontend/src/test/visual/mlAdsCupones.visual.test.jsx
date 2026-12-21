@@ -108,6 +108,26 @@ const CAMPAIGNS = {
   devueltas_orders: 16,
 };
 
+// Per store: each campaign's figures, the sales outside every campaign and the store's total (the tab's store row).
+const figures = (c) => ({ kind: 'campaign', campaign_id: c.campaign_id, amount: c.our_amount, orders: c.our_orders, units: c.units, gross: c.gross });
+const sum = (rows) =>
+  rows.reduce(
+    (t, r) => ({ ...t, amount: t.amount + r.amount, orders: t.orders + r.orders, units: t.units + r.units, gross: t.gross + r.gross }),
+    { kind: 'total', campaign_id: null, amount: 0, orders: 0, units: 0, gross: 0 },
+  );
+const section = (tienda, extra = []) => {
+  const rows = [...CAMPAIGNS.campaigns.filter((c) => c.tienda === tienda).map(figures), ...extra];
+  return { tienda, rows, total: sum(rows) };
+};
+CAMPAIGNS.sections = [
+  section('Gauss'),
+  section('TP-Link', [
+    { kind: 'por_elegir', campaign_id: null, amount: 96000, orders: 4, units: 4, gross: 880000 },
+    { kind: 'sin_asignar', campaign_id: null, amount: 7000, orders: 1, units: 1, gross: 100000 },
+    { kind: 'devueltas', campaign_id: null, amount: 182000, orders: 16, units: 17, gross: 1540000 },
+  ]),
+];
+
 const CUPONES = { desde: '2026-12-01', hasta: '2026-12-21', agrupar: 'cupon', amount_seller: 0, amount_total: 0, ventas: 0, unidades: 0, grupos: [] };
 
 vi.mock('../../contexts/PermisosContext', () => ({

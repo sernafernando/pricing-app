@@ -94,12 +94,12 @@ Arriba a la derecha elegí el rango con **Desde** y **Hasta** (día de acreditac
 
 Las tarjetas del período muestran:
 
-- **Cargo vendedor**: lo que bancamos nosotros del cupón (`amount_seller`).
+- **Cargo vendedor**: lo que bancamos nosotros del cupón: el cargo **coupon_fee** que ML cobra en el pago, neto de una devolución parcial. Un cupón que paga ML vale cero. Es la misma cifra que **Presupuesto consumido** en **Campañas de cupón**.
 - **Total cupón**: el descuento total del cupón.
 - **Ventas**: cuántas órdenes del rango tuvieron ese cupón.
 - **Unidades**: ítems con cupón.
 
-Debajo, **Agrupar por** cambia la tabla: **Cupón** (la campaña MeLi del cupón, `meli_campaign`; si no viene, **Sin campaña**), **Tienda** (tienda oficial *actual* de la publicación, no la de la venta), **MLA** o **Campaña**. Las unidades se cuentan una vez por ítem de la orden. La fila **Total** suma el período. Si **Desde** queda después de **Hasta**, la pantalla pide un rango válido y no muestra cifras.
+Debajo, **Agrupar por** cambia la tabla: **Cupón** (la campaña MeLi del cupón, `meli_campaign`; si no viene, **Sin campaña**), **Tienda** (la tienda de la campaña de la venta; si la venta no tiene campaña, la tienda oficial *actual* de sus publicaciones), **MLA** o **Campaña**. Las unidades se cuentan una vez por ítem de la orden; por tienda, son todas las unidades de cada venta. La fila de cada tienda es igual a su fila **Total** en **Campañas de cupón** del mismo rango. La fila **Total** suma el período. Si **Desde** queda después de **Hasta**, la pantalla pide un rango válido y no muestra cifras.
 
 ### Campañas de cupón: lo que dice ML contra nuestras ventas
 
@@ -111,7 +111,7 @@ ML no dice en cada venta qué campaña de cupón (`C-MLA…`) usó. Por eso el s
 
 Cada campaña muestra las mismas columnas que la pantalla de cupones de ML:
 
-- **Ventas brutas**: el total de las ventas con el cupón.
+- **Ventas brutas**: el total de las ventas con el cupón (precio por cantidad de sus ítems).
 - **Unidades vendidas**: las unidades de esas ventas.
 - **Cantidad de ventas**: cuántas ventas usaron el cupón.
 - **Presupuesto consumido**: la suma del cargo **coupon_fee**.
@@ -122,7 +122,8 @@ Cómo se cuentan las ventas:
 - Solo cuentan las órdenes con un pago aprobado, en mediación o devuelto, fechadas por la **acreditación** del pago.
 - Una orden **cancelada** o **devuelta entera** no suma: aparece aparte como **devuelta**, para poder cruzarla con ML (ML puede seguir contando ese cupón como usado).
 - Una **devolución parcial** deja la orden y cuenta el cupón y el total **netos** de la parte devuelta.
-- Las cifras de ML son de **toda la vida de la campaña**. Nuestras ventas también se cuentan sobre toda la campaña, para que la **Diferencia** compare lo mismo; si el rango elegido corta la campaña, se avisa.
+- Nuestras ventas se cuentan **en el rango elegido**, igual que en **Agrupar por Tienda**. Las cifras de ML son de **toda la vida de la campaña**: para compararlas con ML, elegí un rango que cubra la campaña entera.
+- Cada tienda termina con filas aparte para las ventas con cupón que no están en ninguna campaña: **Por elegir** (coinciden varias campañas), **Sin asignar** (no coincide ninguna), **Devueltas o canceladas** (con su cargo entero) y **Cupón pagado por ML** (cargo cero). La fila **Total** de la tienda suma las campañas y esas filas, y es igual a la fila de esa tienda en la tabla de arriba agrupada por **Tienda**.
 - **Corte de ML**: la última vez que se leyeron las campañas de ML. Una diferencia chica contra la pantalla de ML puede ser porque las dos se miraron en momentos distintos.
 - Las campañas **terminadas de octubre y noviembre de 2026** se cargaron a mano, copiadas de la pantalla de ML, porque ML solo informa las campañas vigentes. No tienen cifras de ML: solo las de nuestras ventas.
 - Quien solo tiene acceso a la tienda TP-Link ve solo las campañas, las ventas y las líneas de cupón de esa tienda, y solo puede elegir campañas de esa tienda.

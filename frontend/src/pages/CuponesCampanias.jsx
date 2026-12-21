@@ -2,6 +2,11 @@
  * CuponesCampanias — the seller coupon campaigns of the range as ML's coupon screen shows them
  * (`GET /ml-ads/cupones/campanias`): Ventas brutas, Unidades vendidas, Cantidad de ventas, Presupuesto consumido and
  * Retorno de inversión per campaign, grouped by store, with the last time ML was read ("Corte de ML"). Report only.
+ *
+ * Owner 21/12: "el desglose de campañas no cuadra con lo que dice por tienda en el mismo periodo". Each store's section
+ * (`sections`) lists its campaigns, then the range's sales outside every campaign as explicit rows ("Por elegir", "Sin
+ * asignar", "Devueltas o canceladas", "Cupón pagado por ML"), then "Total <tienda>": the same figures as that store's
+ * row of the Cupones tab grouped by store.
  */
 import { useEffect, useRef, useState } from 'react';
 import { AlertTriangle } from 'lucide-react';
@@ -43,14 +48,73 @@ function minTope(c) {
   return `${min} / ${tope}`;
 }
 
-function byStore(campaigns) {
-  const groups = new Map();
-  for (const c of campaigns) {
-    const tienda = c.tienda || SIN_TIENDA;
-    if (!groups.has(tienda)) groups.set(tienda, []);
-    groups.get(tienda).push(c);
-  }
-  return [...groups.entries()];
+const EXPLICIT = {
+  por_elegir: 'Por elegir',
+  sin_asignar: 'Sin asignar',
+  devueltas: 'Devueltas o canceladas',
+  pagado_ml: 'Cupón pagado por ML',
+};
+
+/** A row that is not one campaign: an explicit bucket or the store's total, with ML's four figure columns. */
+function FiguresRow({ label, figures, className }) {
+  return (
+    <tr className={className}>
+      <td>{label}</td>
+      <td />
+      <td />
+      <td />
+      <td className={shell.num}>{money(figures.gross)}</td>
+      <td className={shell.num}>{INT.format(figures.units)}</td>
+      <td className={shell.num}>{INT.format(figures.orders)}</td>
+      <td className={shell.num}>{money(figures.amount)}</td>
+      <td className={shell.num}>—</td>
+      <td className={shell.num}>—</td>
+    </tr>
+  );
+}
+
+function CampaignRow({ c }) {
+  return (
+    <tr>
+      <td>{c.name}</td>
+      <td className={styles.periodo}>{periodo(c)}</td>
+      <td className={shell.num}>{c.percentage == null ? '—' : `${PCT.format(c.percentage)}%`}</td>
+      <td className={shell.num}>{minTope(c)}</td>
+      <td className={shell.num}>{money(c.gross)}</td>
+      <td className={shell.num}>{INT.format(c.units)}</td>
+      <td className={shell.num}>{INT.format(c.our_orders)}</td>
+      <td className={shell.num}>{money(c.our_amount)}</td>
+      <td className={shell.num}>{c.roi == null ? '—' : `${ROI.format(c.roi)}x`}</td>
+      <td className={shell.num}>
+        {c.ml_consumed == null
+          ? '—'
+          : `${money(c.ml_consumed)} · ${INT.format(c.ml_used_coupons ?? 0)} ${c.ml_used_coupons === 1 ? 'cupón' : 'cupones'}`}
+      </td>
+    </tr>
+  );
+}
+
+/** One store's rows: its campaigns, the explicit rows and its total. */
+function storeRows(section, campaigns) {
+  const tienda = section.tienda || SIN_TIENDA;
+  const byId = new Map(campaigns.map((c) => [c.campaign_id, c]));
+  return [
+    <tr key={`store-${tienda}`} className={styles.storeRow}>
+      <td colSpan={COLUMNS}>{tienda}</td>
+    </tr>,
+    ...section.rows.map((r) => {
+      if (r.kind !== 'campaign') {
+        return <FiguresRow key={`${tienda}-${r.kind}`} label={EXPLICIT[r.kind] ?? r.kind} figures={r} />;
+      }
+      const c = byId.get(r.campaign_id);
+      return c ? (
+        <CampaignRow key={`${tienda}-${r.campaign_id}`} c={c} />
+      ) : (
+        <FiguresRow key={`${tienda}-${r.campaign_id}`} label={`Campaña ${r.campaign_id}`} figures={r} />
+      );
+    }),
+    <FiguresRow key={`${tienda}-total`} label={`Total ${tienda}`} figures={section.total} className={styles.totalRow} />,
+  ];
 }
 
 export default function CuponesCampanias({ desde, hasta }) {
@@ -79,13 +143,7 @@ export default function CuponesCampanias({ desde, hasta }) {
   }, [desde, hasta]);
 
   const campaigns = report?.campaigns ?? [];
-  const pendientes = report
-    ? [
-        report.por_elegir_orders ? `${INT.format(report.por_elegir_orders)} por elegir` : null,
-        report.sin_asignar_orders ? `${INT.format(report.sin_asignar_orders)} sin asignar` : null,
-        report.devueltas_orders ? `${INT.format(report.devueltas_orders)} devueltas o canceladas` : null,
-      ].filter(Boolean)
-    : [];
+  const sections = report?.sections ?? [];
 
   return (
     <section className={styles.campanias} aria-label="Campañas de cupón">
@@ -126,46 +184,17 @@ export default function CuponesCampanias({ desde, hasta }) {
                 </td>
               </tr>
             )}
-            {!loading && report && campaigns.length === 0 && (
+            {!loading && report && campaigns.length === 0 && sections.length === 0 && (
               <tr>
                 <td colSpan={COLUMNS} className={shell.muted}>
                   No hay campañas de cupón en el rango.
                 </td>
               </tr>
             )}
-            {!loading &&
-              byStore(campaigns).map(([tienda, rows]) => [
-                <tr key={`store-${tienda}`} className={styles.storeRow}>
-                  <td colSpan={COLUMNS}>{tienda}</td>
-                </tr>,
-                ...rows.map((c) => (
-                  <tr key={c.campaign_id}>
-                    <td>{c.name}</td>
-                    <td className={styles.periodo}>{periodo(c)}</td>
-                    <td className={shell.num}>{c.percentage == null ? '—' : `${PCT.format(c.percentage)}%`}</td>
-                    <td className={shell.num}>{minTope(c)}</td>
-                    <td className={shell.num}>{money(c.gross)}</td>
-                    <td className={shell.num}>{INT.format(c.units)}</td>
-                    <td className={shell.num}>{INT.format(c.our_orders)}</td>
-                    <td className={shell.num}>{money(c.our_amount)}</td>
-                    <td className={shell.num}>{c.roi == null ? '—' : `${ROI.format(c.roi)}x`}</td>
-                    <td className={shell.num}>
-                      {c.ml_consumed == null
-                        ? '—'
-                        : `${money(c.ml_consumed)} · ${INT.format(c.ml_used_coupons ?? 0)} ${
-                            c.ml_used_coupons === 1 ? 'cupón' : 'cupones'
-                          }`}
-                    </td>
-                  </tr>
-                )),
-              ])}
+            {!loading && sections.flatMap((section) => storeRows(section, campaigns))}
           </tbody>
         </table>
       </div>
-
-      {pendientes.length > 0 && (
-        <p className={shell.muted}>Ventas con cupón del rango fuera de las columnas: {pendientes.join(' · ')}.</p>
-      )}
     </section>
   );
 }

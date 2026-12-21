@@ -17,9 +17,9 @@ writes are the brand contributions the team loads and the manual pick of a coupo
   and `net` (`cost - contribution`).
 - `GET /ml-ads/cupones`: the Cupones tab — coupon discount lines (`type=coupon`) whose Buenos Aires
   accreditation day falls in `[desde, hasta]`, grouped by `agrupar` (`cupon` = `meli_campaign`|
-  `tienda` = current official store of the MLA|`mla`|`campania`), summing `amount_seller`,
-  `amount_total`, distinct sales and units once per `(order_id, item_index)`. Report only; does not change
-  Métricas.
+  `tienda` = the store of the sale's campaign, else of its order|`mla`|`campania`), summing the seller-funded part
+  (the payment's `coupon_fee`, as the campaigns table counts it), `amount_total`, distinct sales and units once per
+  `(order_id, item_index)` (by store: the order's units). Report only; does not change Métricas.
 - `GET /ml-ads/cupones/campanias`: each stored seller coupon campaign live in `[desde, hasta]` (ml-coupon-campaigns
   S1): ML's used coupons and consumed budget next to the seller-funded lines attributed to it, the difference, and the
   range's lines waiting for a manual pick or with no campaign. Sales count as in `GET /ml-ads/cupones` (relevant
@@ -507,6 +507,24 @@ class CouponPendingOut(BaseModel):
     candidates: list[int]
 
 
+class CouponSectionRowOut(BaseModel):
+    # campaign | por_elegir | sin_asignar | devueltas | pagado_ml | total
+    kind: str
+    campaign_id: Optional[int]
+    amount: float
+    orders: int
+    units: int
+    gross: float
+
+
+class CouponStoreSectionOut(BaseModel):
+    """A store's campaigns plus the explicit rows; they add up to `total`, the store's row of the Cupones tab."""
+
+    tienda: Optional[str]
+    rows: list[CouponSectionRowOut]
+    total: CouponSectionRowOut
+
+
 class CouponCampaignsOut(BaseModel):
     desde: date
     hasta: date
@@ -516,6 +534,11 @@ class CouponCampaignsOut(BaseModel):
     por_elegir_orders: int
     sin_asignar_orders: int
     devueltas_orders: int
+    sections: list[CouponStoreSectionOut]
+
+
+def _section_row(row: coupon_report.SectionRow) -> CouponSectionRowOut:
+    return CouponSectionRowOut(**{**asdict(row), "amount": _money(row.amount), "gross": _money(row.gross)})
 
 
 class CouponPickIn(BaseModel):
@@ -575,8 +598,9 @@ def get_coupon_campaigns(
     db: Session = Depends(get_db),
 ) -> CouponCampaignsOut:
     """Each stored seller coupon campaign live in the range: ML's used coupons and consumed budget (as the worker last
-    stored them) next to the seller-funded lines attributed to it over its whole life, and the difference (ours minus
-    ML's); what its coupon aportes cover of that cost and the net it leaves. The range's lines waiting for a manual
+    stored them) next to the range's seller-funded sales attributed to it, and the difference (ours minus ML's); what
+    its coupon aportes cover of that cost and the net it leaves. Per store, the campaign rows plus the explicit rows
+    (`sections`) add up to the store's row of the Cupones tab (`GET /cupones?agrupar=tienda`). The range's lines waiting for a manual
     pick or with no campaign come apart. A TP-Link-only user (`tplink.solo`) sees only the TP-Link store's campaigns
     and lines. Report only."""
     if desde > hasta:
@@ -616,6 +640,12 @@ def get_coupon_campaigns(
         por_elegir_orders=got.por_elegir_orders,
         sin_asignar_orders=got.sin_asignar_orders,
         devueltas_orders=got.devueltas_orders,
+        sections=[
+            CouponStoreSectionOut(
+                tienda=section.tienda, rows=[_section_row(r) for r in section.rows], total=_section_row(section.total)
+            )
+            for section in got.sections
+        ],
     )
 
 

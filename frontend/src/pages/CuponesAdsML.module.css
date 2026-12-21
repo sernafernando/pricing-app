@@ -59,3 +59,9 @@
 .periodo {
   white-space: nowrap;
 }
+
+/* A store's total: the same figures as its row of the Cupones tab grouped by store. */
+.totalRow td {
+  font-weight: var(--font-semibold);
+  border-top: var(--border-1) solid var(--cf-border-subtle);
+}

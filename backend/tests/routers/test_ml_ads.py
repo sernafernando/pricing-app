@@ -15,7 +15,7 @@ import pytest
 
 from app.models.mercadolibre_item_publicado import MercadoLibreItemPublicado as M
 from app.models.ml_order_discounts import MlOrderDiscountLine
-from app.models.ml_payments import MlPaymentOps
+from app.models.ml_payments import MlPaymentCharge, MlPaymentOps
 from app.routers import ml_ads
 from app.services.ml_ads import mapper, store
 from tests.routers.test_ml_publications_links import grant
@@ -420,6 +420,8 @@ class TestCupones:
                 date_approved=datetime(DAY.year, DAY.month, DAY.day, 12, 0, tzinfo=timezone.utc),
             )
         )
+        # The seller's part is the payment's `coupon_fee` (one source with the campaigns table, owner 21/12).
+        db.add(MlPaymentCharge(payment_id=11, name="coupon_fee", type="coupon", amount=Decimal("15.50")))
         db.add(
             MlOrderDiscountLine(
                 order_id=1,

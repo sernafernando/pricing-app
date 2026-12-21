@@ -1,6 +1,8 @@
 /**
  * CuponesCampanias: the coupon campaigns of the range with ML's own columns (Ventas brutas, Unidades vendidas,
- * Cantidad de ventas, Presupuesto consumido, Retorno de inversión), grouped by store, with ML's cut time.
+ * Cantidad de ventas, Presupuesto consumido, Retorno de inversión), grouped by store, with ML's cut time. Per store,
+ * the sales outside every campaign are explicit rows and the store's total row is the Cupones tab's store row (owner
+ * 21/12: "el desglose de campañas no cuadra con lo que dice por tienda en el mismo periodo").
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, within } from '@testing-library/react';
@@ -63,6 +65,23 @@ const REPORT = {
   por_elegir_orders: 3,
   sin_asignar_orders: 0,
   devueltas_orders: 2,
+  sections: [
+    {
+      tienda: 'Gauss',
+      rows: [{ kind: 'campaign', campaign_id: -202610005, amount: 5189208.06, orders: 756, units: 844, gross: 148176179.4 }],
+      total: { kind: 'total', campaign_id: null, amount: 5189208.06, orders: 756, units: 844, gross: 148176179.4 },
+    },
+    {
+      tienda: 'TP-Link',
+      rows: [
+        { kind: 'campaign', campaign_id: 1, amount: 3376.8, orders: 1, units: 2, gross: 33768 },
+        { kind: 'por_elegir', campaign_id: null, amount: 30000, orders: 3, units: 3, gross: 1200000 },
+        { kind: 'devueltas', campaign_id: null, amount: 15000, orders: 2, units: 2, gross: 200000 },
+        { kind: 'pagado_ml', campaign_id: null, amount: 0, orders: 1, units: 1, gross: 100000 },
+      ],
+      total: { kind: 'total', campaign_id: null, amount: 48376.8, orders: 7, units: 8, gross: 1533768 },
+    },
+  ],
 };
 
 const row = (name) => screen.getByRole('cell', { name }).closest('tr');
@@ -116,16 +135,26 @@ describe('CuponesCampanias', () => {
     expect(within(row('CARRITO')).getAllByRole('cell').at(-1)).toHaveTextContent('—');
   });
 
-  it('says how many sales of the range wait outside the columns', async () => {
+  it('lists the sales outside every campaign as rows of their store, which add up to the store total', async () => {
     render(<CuponesCampanias desde="2026-12-01" hasta="2026-12-31" />);
 
-    expect(
-      await screen.findByText('Ventas con cupón del rango fuera de las columnas: 3 por elegir · 2 devueltas o canceladas.'),
-    ).toBeInTheDocument();
+    const cells = (name) =>
+      within(row(name))
+        .getAllByRole('cell')
+        .map((c) => c.textContent);
+    expect(await screen.findByRole('cell', { name: 'Por elegir' })).toBeInTheDocument();
+    expect(cells('Por elegir').slice(4, 8)).toEqual(['$ 1.200.000,00', '3', '3', '$ 30.000,00']);
+    expect(cells('Devueltas o canceladas').slice(4, 8)).toEqual(['$ 200.000,00', '2', '2', '$ 15.000,00']);
+    expect(cells('Cupón pagado por ML').slice(4, 8)).toEqual(['$ 100.000,00', '1', '1', '$ 0,00']);
+    expect(cells('Total TP-Link').slice(4, 8)).toEqual(['$ 1.533.768,00', '8', '7', '$ 48.376,80']);
+    expect(cells('Total Gauss').slice(4, 8)).toEqual(['$ 148.176.179,40', '844', '756', '$ 5.189.208,06']);
+    expect(screen.queryByText(/fuera de las columnas/)).not.toBeInTheDocument();
   });
 
   it('says so when no campaign ran in the range', async () => {
-    api.get.mockResolvedValue({ data: { ...REPORT, campaigns: [], por_elegir_orders: 0, devueltas_orders: 0 } });
+    api.get.mockResolvedValue({
+      data: { ...REPORT, campaigns: [], por_elegir_orders: 0, devueltas_orders: 0, sections: [] },
+    });
     render(<CuponesCampanias desde="2026-12-01" hasta="2026-12-31" />);
 
     expect(await screen.findByText('No hay campañas de cupón en el rango.')).toBeInTheDocument();
