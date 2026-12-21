@@ -2333,8 +2333,16 @@ def listar_productos_tienda(
 
     # ── T-8/T-7: Batch-load PublicacionML + OfertaML ─────────────────────
     pubs_by_item_t, ofertas_by_mla_t, all_mla_list_t = cargar_ofertas_vigentes(db, item_ids_results, hoy)
-    # The promotions active on each Clásica publication (one mirror read for the page), for Precio Clásica.
-    promos_clasica_t = promos_clasica_activas_por_item(db, pubs_by_item_t)
+    # The promotion that set each Clásica price (its origin + one mirror read for the page), for Precio Clásica.
+    promos_clasica_t = promos_clasica_activas_por_item(
+        db,
+        pubs_by_item_t,
+        {
+            producto_erp.item_id: float(producto_pricing.precio_lista_ml)
+            for producto_erp, producto_pricing in results
+            if producto_pricing is not None and producto_pricing.precio_lista_ml is not None
+        },
+    )
 
     # ── Batch-resolve real shipping costs (one cross-DB query per page) ──────
     envio_real_by_item_t: dict[int, float] = resolver_costos_envio_batch(
