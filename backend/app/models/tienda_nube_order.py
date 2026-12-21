@@ -18,7 +18,7 @@ class TiendaNubeOrder(Base):
     # Campos principales
     tno_cd = Column(DateTime)
     tn_id = Column(Integer)  # ID de la tienda en TiendaNube
-    tno_orderid = Column(Integer, index=True)  # Número de orden de TN
+    tno_orderid = Column(BigInteger, index=True)  # TN order id (above int4 since 2026-12-10)
     tno_json = Column(Text)  # JSON completo de la orden desde TN API
     bra_id = Column(Integer, index=True)
     soh_id = Column(BigInteger, index=True)  # Relación con sale_order_header
