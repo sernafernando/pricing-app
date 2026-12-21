@@ -169,6 +169,9 @@ const overflowingCells = (root) => {
   return offenders;
 };
 
+// TP-cost wording the TP-Link user must never read (the store's own name "TP-Link" is data, not wording).
+const TP_WORDING = /(Total|Markup|Costo|costo) TP|TP incompleto|sin costo TP/;
+
 describe('Ventas ML in TP mode (visual)', () => {
   beforeEach(() => {
     api.get.mockReset();
@@ -179,9 +182,9 @@ describe('Ventas ML in TP mode (visual)', () => {
     { width: 1920, height: 1080 },
     { width: 1366, height: 768 },
   ]) {
-    it(`list ${width}x${height}: Total TP fits its column, no Gauss anywhere`, async () => {
+    it(`list ${width}x${height}: Total fits its column, no Gauss and no TP wording anywhere`, async () => {
       const screen = await renderPage({ width, height });
-      await expect.element(screen.getByText('TP incompleto')).toBeVisible();
+      await expect.element(screen.getByText('Incompleto', { exact: true })).toBeVisible();
       const table = document.querySelector('table');
       if (SHOTS_DIR) await page.screenshot({ path: `${SHOTS_DIR}/tp-list-${width}-light.png` });
       expect(overflowingCells(table)).toEqual([]);
@@ -193,15 +196,18 @@ describe('Ventas ML in TP mode (visual)', () => {
       );
       expect(incompleto).toBeTruthy();
       expect(document.body.textContent).not.toMatch(/gauss/i);
+      // Owner 21/12: "No tiene que decir nada TP".
+      expect(document.body.textContent).not.toMatch(TP_WORDING);
       screen.unmount();
     });
   }
 
-  it('panel 1366x768: the chain ends in Total TP', async () => {
+  it('panel 1366x768: the chain ends in Total, with no TP wording', async () => {
     const screen = await renderPage({ width: 1366, height: 768, params: `orden=${EPSON_ORDER_ID}` });
-    await expect.element(screen.getByRole('region', { name: 'Total TP' })).toBeVisible();
+    await expect.element(screen.getByRole('region', { name: 'Total' })).toBeVisible();
     const aside = document.querySelector('aside');
-    expect(aside.textContent).toContain('Costo TP');
+    expect(aside.textContent).toContain('Costo');
+    expect(aside.textContent).not.toMatch(TP_WORDING);
     expect(document.body.textContent).not.toMatch(/gauss/i);
     if (SHOTS_DIR) await page.screenshot({ path: `${SHOTS_DIR}/tp-panel-1366-light.png` });
     expect(overflowingCells(document.querySelector('table'))).toEqual([]);
