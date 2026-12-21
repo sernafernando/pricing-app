@@ -1,0 +1,70 @@
+/* The compose/reply message with its formatting toolbar: the signature editor's toolbar (Firma.module.css), Tesla
+   tokens, and one line per paragraph as in the plain text that goes with it. */
+
+.editor {
+  composes: editor from './Firma.module.css';
+  flex: 1;
+  min-height: 160px;
+}
+
+.editor:focus-within {
+  border-color: var(--brand-primary);
+}
+
+.herramientas {
+  composes: herramientas from './Firma.module.css';
+}
+
+.herramienta {
+  composes: herramienta from './Firma.module.css';
+}
+
+.herramientaActiva {
+  composes: herramientaActiva from './Firma.module.css';
+}
+
+.linkCaja {
+  composes: linkCaja from './Firma.module.css';
+  flex-wrap: wrap;
+}
+
+.linkInput {
+  composes: linkInput from './Firma.module.css';
+}
+
+.linkBoton {
+  composes: linkBoton from './Firma.module.css';
+}
+
+.linkError {
+  color: var(--error);
+  font-size: var(--font-xs);
+}
+
+.lienzo {
+  flex: 1;
+  padding: var(--spacing-sm) var(--spacing-md);
+  color: var(--text-primary);
+  line-height: 1.6;
+  cursor: text;
+}
+
+.lienzo :global(.ProseMirror) {
+  min-height: 120px;
+  outline: none;
+}
+
+.lienzo :global(.ProseMirror p) {
+  margin: 0;
+}
+
+.lienzo :global(.ProseMirror ul),
+.lienzo :global(.ProseMirror ol) {
+  margin: 0;
+  padding-left: 24px;
+}
+
+.lienzo :global(.ProseMirror a) {
+  color: var(--brand-primary);
+  text-decoration: underline;
+}

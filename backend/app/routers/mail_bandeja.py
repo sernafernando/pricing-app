@@ -5,6 +5,7 @@ frontend sanitizes it (DOMPurify) before showing it."""
 
 from __future__ import annotations
 
+import mimetypes
 from datetime import datetime
 from typing import List, Literal, Optional
 from urllib.parse import quote
@@ -301,6 +302,16 @@ def vincular(
     return _completo(db, m)
 
 
+# Python's built-in table only: the host's mime.types must not change the names a download gets.
+_EXTENSIONES = mimetypes.MimeTypes()
+
+
+def _sin_nombre(indice: int, tipo: Optional[str]) -> str:
+    """The name of a part sent without one (an inline image, a forwarded mail): numbered as the reader lists it, with
+    the extension of its declared type so the OS can open it (`.eml` for a forwarded mail)."""
+    return f"adjunto-{indice + 1}{_EXTENSIONES.guess_extension((tipo or '').lower()) or ''}"
+
+
 @router.get("/mensajes/{mensaje_id}/adjuntos/{indice}")
 def adjunto(
     mensaje_id: int, indice: int, db: Session = Depends(get_db), usuario: Usuario = Depends(get_current_user)
@@ -320,7 +331,7 @@ def adjunto(
             detail="Es la copia que guardó Pricing al enviar: el adjunto se puede bajar cuando el mail aparece en "
             "Enviados del servidor de mail",
         )
-    nombre = meta.nombre or f"adjunto-{indice}"
+    nombre = meta.nombre or _sin_nombre(indice, meta.tipo)
     # The type the mail declares only when it is a plain document or image; anything else downloads as bytes.
     tipo = meta.tipo if (meta.tipo or "").lower() in TIPOS_CONOCIDOS else "application/octet-stream"
     try:

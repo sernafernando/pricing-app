@@ -26,6 +26,11 @@ Con el permiso **Enviar mail** (mail.escribir):
 - **Responder** en un mail abierto arma la respuesta al mismo hilo, desde el mismo buzón. La ventana para escribir se abre abajo a la derecha, así seguís viendo el mail original; la **X** de su cabecera la cierra.
 - **Nuevo mail** escribe desde uno de tus buzones. Para y CC aceptan hasta 10 direcciones cada uno, separadas por coma.
 - **Enviar** lo manda por el servidor de la empresa y aparece en **Enviados** en el momento. También guarda una copia en Enviados de Ferozo, que se ve en la web. Si esa copia falla, el mail igual sale, queda en Enviados de Pricing y te avisa.
+- Arriba del mensaje está la barra de **formato**: **Negrita**, **Cursiva**, **Lista con viñetas**, **Lista numerada** y **Link**. Marcá el texto y tocá el botón. Para un link, tocá la cadena, escribí la dirección (tiene que ser http:// o https://; si escribís solo `ejemplo.com` se completa con https://) y tocá **Aplicar** o Enter; Escape la cierra. Sin texto marcado, el link se agrega con la dirección como texto. Dejá la dirección vacía y tocá **Aplicar** para sacar el link.
+- El mail sale con formato y también en texto plano, para quien no ve el formato: las listas van con guiones o números y cada link lleva su dirección entre paréntesis.
+- El formato no se guarda en el borrador: al guardar queda solo el texto, y la ventana te lo avisa. Si enviás ese mismo mail sin cerrarlo, sale con formato.
+- **Adjuntar**, debajo del mensaje, suma archivos al mail nuevo o a la respuesta; podés elegir varios a la vez. Entran hasta 10 archivos y 10 MB en total: el contador al lado lo muestra. Si lo que elegiste se pasa, no se agrega ninguno y te dice por qué. La **X** de cada archivo lo quita. Mientras se envía no se pueden cambiar.
+- Los adjuntos no se guardan en el borrador: con archivos adjuntos, **Guardar borrador** queda apagado hasta que los quites. Un borrador que reabrís sí se puede enviar con adjuntos: agregalos y tocá **Enviar**.
 - **Guardar borrador** lo deja en **Borradores** para seguir después. Ahí también aparecen los borradores que armó tu asistente de IA (marcados **IA**): revisalos y enviálos vos.
 - Cada envío queda en la auditoría.
 - Si el cliente al que le escribiste tiene un WhatsApp sin responder, después de enviar te ofrece marcarlo como **Contactado por mail** con un clic (queda en la auditoría). Nunca se marca solo.
@@ -69,6 +74,12 @@ Con el permiso **Enviar mail** (mail.escribir):
 
 **¿Por qué mi firma no tiene el formato que le puse?**
 Por seguridad, la firma solo guarda negrita, cursiva, subrayado, links y colores. Lo demás (imágenes dentro del texto, código, otros estilos) se saca al guardar y al enviar. El logo se carga aparte, en **Logo (https)**.
+
+**¿Por qué el mail no salió con todo el formato que pegué?**
+Por seguridad, el mensaje solo lleva negrita, cursiva, listas y links http o https. Lo demás (imágenes, colores, estilos, código) se saca al enviar. El texto queda igual.
+
+**¿Por qué no puedo adjuntar un archivo más?**
+Porque un mail lleva hasta 10 archivos y 10 MB en total. Quitá alguno o mandalo en otro mail.
 
 **¿Cuándo una casilla es general?**
 Cuando su dirección no es el mail de ningún usuario de Pricing, como ventas@ o compras@. Si es el mail de alguien, es su casilla personal.

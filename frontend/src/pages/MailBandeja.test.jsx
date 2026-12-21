@@ -174,6 +174,83 @@ describe('MailBandeja', () => {
     expect(screen.getByText('Re: Consulta de stock')).toBeInTheDocument();
   });
 
+  describe('downloading an attachment (mail-attachments-formatting S1)', () => {
+    const URL_ADJUNTO = '/mail/mensajes/11/adjuntos/0';
+    let bajados;
+
+    // The mail opened with `adjunto` as its only attachment, and the download answering with `respuesta`.
+    const abrirCon = async (adjunto, respuesta) => {
+      api.get.mockImplementation((url) => {
+        if (url === '/mail/mis-buzones') return Promise.resolve({ data: [{ id: 1, direccion: 'ventas@example.com', nombre: 'Ventas' }] });
+        if (url === '/mail/mensajes') return Promise.resolve({ data: { total: 1, mensajes: [RESUMEN] } });
+        if (url === '/mail/mensajes/11') return Promise.resolve({ data: { ...COMPLETO, adjuntos: [adjunto] } });
+        if (url === URL_ADJUNTO) return respuesta();
+        return Promise.reject(new Error(url));
+      });
+      abrir();
+      fireEvent.click(await screen.findByText('Consulta de stock'));
+      await screen.findByRole('article');
+    };
+
+    beforeEach(() => {
+      bajados = [];
+      URL.createObjectURL = vi.fn(() => 'blob:adjunto');
+      URL.revokeObjectURL = vi.fn();
+      vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function guardar() {
+        bajados.push({ href: this.href, download: this.download });
+      });
+    });
+
+    const archivo = new Blob(['bytes'], { type: 'image/png' });
+    const disposicion = (nombre) => `attachment; filename="${nombre}"; filename*=UTF-8''${encodeURIComponent(nombre)}`;
+
+    it('saves an unnamed part with the name the server gives it, not an extensionless one', async () => {
+      await abrirCon({ indice: 0, nombre: null, tipo: 'image/png', tamano: 2048 }, () =>
+        Promise.resolve({ data: archivo, headers: { 'content-disposition': disposicion('adjunto-1.png') } }),
+      );
+      fireEvent.click(screen.getByRole('button', { name: /adjunto 1/ }));
+      await waitFor(() => expect(bajados).toEqual([{ href: 'blob:adjunto', download: 'adjunto-1.png' }]));
+      expect(api.get).toHaveBeenCalledWith(URL_ADJUNTO, { responseType: 'blob' });
+      expect(URL.createObjectURL).toHaveBeenCalledWith(archivo); // the bytes as received
+    });
+
+    it('keeps the UTF-8 name of a named file', async () => {
+      await abrirCon({ indice: 0, nombre: 'factura – €.pdf', tipo: 'application/pdf', tamano: 2048 }, () =>
+        Promise.resolve({ data: archivo, headers: { 'content-disposition': 'attachment; filename="factura ? ?.pdf"; filename*=UTF-8\'\'factura%20%E2%80%93%20%E2%82%AC.pdf' } }),
+      );
+      fireEvent.click(screen.getByRole('button', { name: /factura/ }));
+      await waitFor(() => expect(bajados).toEqual([{ href: 'blob:adjunto', download: 'factura – €.pdf' }]));
+    });
+
+    it('still saves an ordinary named file under its name without the header', async () => {
+      await abrirCon(COMPLETO.adjuntos[0], () => Promise.resolve({ data: archivo, headers: {} }));
+      fireEvent.click(screen.getByRole('button', { name: /lista.pdf/ }));
+      await waitFor(() => expect(bajados).toEqual([{ href: 'blob:adjunto', download: 'lista.pdf' }]));
+    });
+
+    it('numbers an unnamed part as the reader lists it when the header is missing', async () => {
+      await abrirCon({ indice: 0, nombre: null, tipo: null, tamano: null }, () => Promise.resolve({ data: archivo, headers: {} }));
+      fireEvent.click(screen.getByRole('button', { name: /adjunto 1/ }));
+      await waitFor(() => expect(bajados).toEqual([{ href: 'blob:adjunto', download: 'adjunto-1' }]));
+    });
+
+    it("shows the server's reason, which arrives as a Blob, when the download fails", async () => {
+      const motivo = 'El mail se está moviendo de carpeta: el adjunto se puede bajar en un par de minutos';
+      await abrirCon(COMPLETO.adjuntos[0], () =>
+        Promise.reject({ response: { status: 409, data: new Blob([JSON.stringify({ detail: motivo })], { type: 'application/json' }) } }),
+      );
+      fireEvent.click(screen.getByRole('button', { name: /lista.pdf/ }));
+      expect(await screen.findByText(motivo)).toBeInTheDocument();
+      expect(bajados).toEqual([]);
+    });
+
+    it('keeps the generic message when the failure carries no readable reason', async () => {
+      await abrirCon(COMPLETO.adjuntos[0], () => Promise.reject({ response: { status: 502, data: new Blob(['<html>'], { type: 'text/html' }) } }));
+      fireEvent.click(screen.getByRole('button', { name: /lista.pdf/ }));
+      expect(await screen.findByText('No se pudo bajar el adjunto')).toBeInTheDocument();
+    });
+  });
+
   it('updates by itself when mail arrives, keeping the folder, the open mail and the scroll', async () => {
     // Owner 15/12: "no actualiza sola la sección, si no refresheo yo no trae nada".
     abrir();

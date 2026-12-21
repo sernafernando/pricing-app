@@ -130,15 +130,18 @@ describe.each(['light', 'dark'])('Mail signatures (%s)', (theme) => {
     renderEn('/mail', <MailBandeja />);
     await userEvent.click(page.getByText('Pedido de cotización: 40 routers AX3000', { exact: true }));
     await userEvent.click(page.getByRole('button', { name: 'Responder' }));
-    await userEvent.type(page.getByLabelText('Mensaje'), 'Hola Laura, te paso precio por 40 unidades.');
+    const message = page.getByRole('textbox', { name: 'Mensaje', exact: true });
+    const reply = 'Hola Laura, te paso precio por 40 unidades.';
+    await userEvent.type(message, reply);
+    await expect.element(message).toHaveTextContent(reply);
     const firma = page.getByLabelText('Firma', { exact: true });
     await expect.element(firma).toHaveValue('propia');
     await expect.element(page.getByLabelText('Texto de la firma')).toHaveTextContent('Ana Torres');
     const dock = page.getByRole('form', { name: 'Redactar mail' }).element().getBoundingClientRect();
     expect(dock.right).toBeLessThanOrEqual(1440);
     expect(dock.bottom).toBeLessThanOrEqual(900);
-    const mensaje = page.getByLabelText('Mensaje').element().getBoundingClientRect();
-    expect(mensaje.height).toBeGreaterThanOrEqual(80); // the message keeps room to write
+    const messageBounds = message.element().getBoundingClientRect();
+    expect(messageBounds.height).toBeGreaterThanOrEqual(80); // the message keeps room to write
     // The signature scrolls with the message: Enviar stays inside the docked composer.
     const enviar = page.getByRole('button', { name: /Enviar/ }).element().getBoundingClientRect();
     expect(enviar.bottom).toBeLessThanOrEqual(dock.bottom);

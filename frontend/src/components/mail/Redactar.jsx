@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { Save, Send, X } from 'lucide-react';
 import api from '../../services/api';
+import ComposeAttachments from './ComposeAttachments';
+import ComposeEditor from './ComposeEditor';
 import EditorFirma from './EditorFirma';
 import { errorApi } from './errorApi';
 import styles from './Mail.module.css';
@@ -24,9 +26,14 @@ export default function Redactar({ buzones, inicial, onCerrar, onEnviado, puedeE
   const [cc, setCc] = useState((inicial.cc || []).join(', '));
   const [asunto, setAsunto] = useState(inicial.asunto || '');
   const [cuerpo, setCuerpo] = useState(inicial.cuerpo || '');
+  // S3: the formatted body (HTML), only while the message has formatting. It travels with the send; a draft keeps
+  // only the plain text `cuerpo`.
+  const [bodyHtml, setBodyHtml] = useState(null);
   const [borradorId, setBorradorId] = useState(inicial.borrador_id ?? null);
   const [ocupado, setOcupado] = useState(false);
   const [mensaje, setMensaje] = useState(null);
+  // Files only travel with the send (multipart); a draft does not keep them, so saving one waits until they are gone.
+  const [archivos, setArchivos] = useState([]);
   // After sending: the customer's unanswered WhatsApp chats, offered to be marked (owner 14/12: never automatic).
   const [chats, setChats] = useState([]);
   const respuesta = inicial.en_respuesta_a ?? null;
@@ -85,6 +92,7 @@ export default function Redactar({ buzones, inicial, onCerrar, onEnviado, puedeE
     cuerpo,
     ...(firma !== undefined ? { firma } : {}),
   });
+  const formatPayload = bodyHtml ? { cuerpo_html: bodyHtml } : {};
 
   const correr = async (accion) => {
     setOcupado(true);
@@ -111,19 +119,30 @@ export default function Redactar({ buzones, inicial, onCerrar, onEnviado, puedeE
       setMensaje({ tipo: 'ok', texto: 'Borrador guardado' });
     });
 
+  // Without files, JSON to /mail/enviar as always; with them, the same data as `datos` plus each file.
+  const mandar = (datos) => {
+    if (archivos.length === 0) return api.post('/mail/enviar', datos);
+    const formulario = new FormData();
+    formulario.append('datos', JSON.stringify(datos));
+    archivos.forEach((archivo) => formulario.append('archivos', archivo));
+    return api.post('/mail/enviar-con-adjuntos', formulario);
+  };
+
   const enviar = () =>
     correr(async () => {
       let data;
       if (borradorId) {
         await api.put(`/mail/borradores/${borradorId}`, contenido());
-        ({ data } = await api.post('/mail/enviar', { borrador_id: borradorId }));
+        ({ data } = await mandar({ borrador_id: borradorId, ...formatPayload }));
       } else {
-        ({ data } = await api.post('/mail/enviar', {
+        ({ data } = await mandar({
           buzon_id: Number(buzonId),
           ...contenido(),
+          ...formatPayload,
           en_respuesta_a: respuesta,
         }));
       }
+      setArchivos([]);
       setMensaje(
         data.copia_en_enviados
           ? { tipo: 'ok', texto: 'Enviado' }
@@ -178,11 +197,12 @@ export default function Redactar({ buzones, inicial, onCerrar, onEnviado, puedeE
       {/* The message and its signature scroll together, so the footer's Enviar always stays in view. */}
       <div className={estilosFirma.desplazable}>
         <div className={styles.cuerpoRedactar}>
-          <textarea
-            aria-label="Mensaje"
-            className={styles.cuerpoTextarea}
-            value={cuerpo}
-            onChange={(e) => setCuerpo(e.target.value)}
+          <ComposeEditor
+            initialText={inicial.cuerpo || ''}
+            onChange={({ text, html }) => {
+              setCuerpo(text);
+              setBodyHtml(html);
+            }}
           />
         </div>
         {opciones && firma !== undefined && (
@@ -211,6 +231,21 @@ export default function Redactar({ buzones, inicial, onCerrar, onEnviado, puedeE
           </div>
         )}
       </div>
+      <ComposeAttachments archivos={archivos} onCambiar={setArchivos} deshabilitado={ocupado} />
+      {(archivos.length > 0 || bodyHtml) && (
+        <div className={styles.avisos}>
+          {archivos.length > 0 && (
+            <span className={styles.secundario}>
+              Los adjuntos no se guardan en el borrador: enviá el mail o quitalos para guardarlo.
+            </span>
+          )}
+          {bodyHtml && (
+            <span className={styles.secundario}>
+              El formato no se guarda en el borrador: se guarda solo el texto. Al enviar, el mail sale con formato.
+            </span>
+          )}
+        </div>
+      )}
       {(mensaje?.tipo === 'error' || chats.length > 0) && (
         <div className={styles.avisos}>
           {mensaje?.tipo === 'error' && (
@@ -245,7 +280,12 @@ export default function Redactar({ buzones, inicial, onCerrar, onEnviado, puedeE
             <Send size={14} /> Enviar
           </button>
         )}
-        <button type="button" className={styles.botonFantasma} disabled={ocupado} onClick={guardar}>
+        <button
+          type="button"
+          className={styles.botonFantasma}
+          disabled={ocupado || archivos.length > 0}
+          onClick={guardar}
+        >
           <Save size={14} /> Guardar borrador
         </button>
         {mensaje?.tipo === 'ok' && (
