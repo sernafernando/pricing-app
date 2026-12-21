@@ -78,6 +78,11 @@
   white-space: nowrap;
 }
 
+/* The Auditoría's total value card: its figure in the accent. */
+.value.accent {
+  color: var(--cf-accent-blue);
+}
+
 .of {
   font-weight: var(--font-normal);
   color: var(--cf-text-tertiary);

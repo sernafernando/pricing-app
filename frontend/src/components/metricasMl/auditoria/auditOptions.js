@@ -41,8 +41,37 @@ export const AUDIT_COLUMN_OPTIONS = [
   { id: 'cobertura', label: 'Días de cobertura', group: ROTACION, sales: true },
 ];
 
-export const auditColumnOptions = ({ canSeeSales, canSeeMargin }) =>
-  AUDIT_COLUMN_OPTIONS.filter((option) => (!option.sales || canSeeSales) && (!option.margin || canSeeMargin));
+/** The units column of the page's period ("Ventas 7D", "Ventas mes"): Métricas' own word for the period. */
+export const periodUnitsLabel = (periodLabel) => `Ventas ${periodLabel}`;
+
+// The sales figures the period drives (S8): their "30D" says the period instead, as the Board's columns do.
+const PERIOD_FIGURES = new Set(['markup_30d', 'facturado_30d', 'total_gauss_30d']);
+
+/**
+ * The columns the viewer may see. With a `periodLabel` (the audit inside Métricas, whose Período drives the sales)
+ * Facturado / Total Gauss / Markup real are named by the period and the period's units column joins Ventas.
+ */
+export const auditColumnOptions = ({ canSeeSales, canSeeMargin, periodLabel = null }) =>
+  AUDIT_COLUMN_OPTIONS.flatMap((option) => {
+    if ((option.sales && !canSeeSales) || (option.margin && !canSeeMargin)) return [];
+    const named = periodLabel && PERIOD_FIGURES.has(option.id) ? { ...option, label: option.label.replace('30D', periodLabel) } : option;
+    // The period's units lead the Ventas group, as the Board's units column does.
+    return periodLabel && option.id === 'unidades_7d'
+      ? [{ id: 'unidades_periodo', label: periodUnitsLabel(periodLabel), group: VENTAS, sales: true }, named]
+      : [named];
+  });
+
+export const AUDIT_KPIS_STORAGE_KEY = 'publicaciones-ml.auditoria.kpis-ocultos';
+
+/** The KPI cards the page's "Indicadores" picker lists (the audit's own, kept under its old storage key). */
+export const AUDIT_KPI_OPTIONS = [
+  { id: 'valor_erp', label: 'Valor stock ERP' },
+  { id: 'valor_full', label: 'Valor stock Full' },
+  { id: 'valor_total', label: 'Valor stock total' },
+  { id: 'unidades', label: 'Unidades' },
+  { id: 'sin_publicacion_activa', label: 'Con stock sin publicación activa' },
+  { id: 'promo', label: 'Productos con stock' },
+];
 
 /**
  * The audit's columns as the page's column layout reads them (pubml-columnas-presets S1, S2): the product column

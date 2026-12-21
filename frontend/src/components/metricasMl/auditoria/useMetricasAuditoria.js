@@ -7,6 +7,7 @@ import {
   AUDIT_LEVELS,
   auditFilterParams,
   auditPermissions,
+  auditProductScopeParams,
   buildAuditoriaParams,
   effectiveAuditSort,
   nextAuditSort,
@@ -28,16 +29,17 @@ function groupProductsParams(listParams, grupo, offset) {
 
 /** A product's or a variant's publications: `/view/items` with the node's `params`, by listing type (Clásica first). */
 function publicationsParams(options, node, offset) {
-  const { canal, ocultar_sin_stock, ...filters } = auditFilterParams(options);
-  void canal, ocultar_sin_stock;
-  return { ...filters, ...node.params, orden: 'tipo,actividad', dir: 'asc,desc', limit: BRANCH_PAGE, offset };
+  // The publications follow the page's period too: their figures are the same as their product's.
+  const { date_from, date_to } = auditFilterParams(options);
+  const period = { ...(date_from && { date_from }), ...(date_to && { date_to }) };
+  return { ...auditProductScopeParams(options), ...period, ...node.params, orden: 'tipo,actividad', dir: 'asc,desc', limit: BRANCH_PAGE, offset };
 }
 
 const NO_DRILL = { grupo_marca: '', grupo_categoria: '' };
 
 /**
  * The Auditoría of Métricas ML (metricas-auditoria S1-S6): one page of `GET /view/stock-audit` (rows, KPIs, the BNA
- * rate) for Métricas' search and product filters, the sales channel (`canal`) and "Ocultar sin stock", plus the
+ * rate) for Métricas' period, search, product, store and publication filters (`auditFilterParams`), the sales channel (`canal`) and "Ocultar sin stock", plus the
  * audit's own level ("Ver por"), drill, sort and page, kept here. A row the user opens brings what it holds: a
  * category its products, a product or a variant its publications. Changing any filter goes back to page 1 and closes
  * the opened rows; an answer to an older request is dropped (and its request aborted).
@@ -50,6 +52,14 @@ export default function useMetricasAuditoria({
   searchQuery = '',
   productFilters = {},
   ocultarSinStock = false,
+  storeFilter = '',
+  pubStatus,
+  pubType,
+  pubStatusExclude,
+  pubTypeExclude,
+  promoAplicada = '',
+  dateFrom = '',
+  dateTo = '',
   enabled = true,
 }) {
   const { tienePermiso } = usePermisos();
@@ -59,8 +69,21 @@ export default function useMetricasAuditoria({
   // A publication's shipping split is Métricas ML's (`ml_metricas.ver`), whatever the channel.
   const mlSales = tienePermiso('ml_metricas.ver');
   const filterOptions = useMemo(
-    () => ({ canal, searchQuery, productFilters, ocultarSinStock }),
-    [canal, searchQuery, productFilters, ocultarSinStock],
+    () => ({
+      canal,
+      searchQuery,
+      productFilters,
+      ocultarSinStock,
+      storeFilter,
+      pubStatus,
+      pubType,
+      pubStatusExclude,
+      pubTypeExclude,
+      promoAplicada,
+      dateFrom,
+      dateTo,
+    }),
+    [canal, searchQuery, productFilters, ocultarSinStock, storeFilter, pubStatus, pubType, pubStatusExclude, pubTypeExclude, promoAplicada, dateFrom, dateTo],
   );
   const filterKey = JSON.stringify(auditFilterParams(filterOptions));
   const [view, setView] = useState({ filterKey, nivel: AUDIT_LEVELS[0], drill: NO_DRILL, sort: null, page: 1, expanded: [] });

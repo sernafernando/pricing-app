@@ -16,7 +16,7 @@ import {
 } from '../../publicacionesMl/MetricsCells';
 import { formatUnits } from '../../../utils/metricasMlFormat';
 import { auditMarkup, auditMetrics, drillOf, fromVariants, isPack, salesSplit, valueOf } from './stockAuditRows';
-import { AUDIT_GROUPS } from './auditOptions';
+import { AUDIT_GROUPS, periodUnitsLabel } from './auditOptions';
 import cellStyles from '../../publicacionesMl/cells.module.css';
 import nodeStyles from '../../publicacionesMl/NodeCells.module.css';
 import styles from './StockAudit.module.css';
@@ -267,7 +267,9 @@ function AuditBranchState({ row, onMore }) {
   return <BranchState row={row} onMore={onMore} onRetry={onMore} />;
 }
 
-function buildAuditColumns({ canSeeSales, canSeeMargin, rate, nivel, onToggle, onDrill, onMore, arrange }) {
+function buildAuditColumns({ canSeeSales, canSeeMargin, rate, nivel, onToggle, onDrill, onMore, arrange, periodLabel }) {
+  // With a period (`periodLabel`, Métricas' own) the sales figures that follow it say so instead of "30D".
+  const when = (text) => periodLabel ? text.replace('30D', periodLabel) : text;
   // A publication draws the list's own cells (Tipo, Estado, sales, markups, Total Gauss).
   const list = Object.fromEntries(buildColumns({ eventsEnabled: false, canSeeSales, canSeeMargin }).map((column) => [column.key, column]));
   const item = (key, row) => list[key].render(row.item);
@@ -417,6 +419,29 @@ function buildAuditColumns({ canSeeSales, canSeeMargin, rate, nivel, onToggle, o
   ];
   if (canSeeSales) {
     columns.push(
+      ...(periodLabel
+        ? [
+            {
+              key: 'unidades_periodo',
+              group: VENTAS,
+              header: periodUnitsLabel(periodLabel),
+              label: periodUnitsLabel(periodLabel),
+              width: 100,
+              sortable: true,
+              align: 'center',
+              fit: true,
+              render: (row) => {
+                if (row.type === 'item') {
+                  const units = row.item.unidades_periodo ?? row.item.metrics?.unidades_periodo;
+                  return units == null ? dash : <UnitsCell value={units} strong />;
+                }
+                if (!row.node) return null;
+                const units = row.node.ventas?.unidades_periodo;
+                return <UnitsCell value={units == null ? null : units * factorOf(row)} strong />;
+              },
+            },
+          ]
+        : []),
       {
         key: 'unidades_7d',
         group: VENTAS,
@@ -517,8 +542,8 @@ function buildAuditColumns({ canSeeSales, canSeeMargin, rate, nivel, onToggle, o
         {
           key: 'markup_30d',
           group: MARKUP,
-          header: 'Real 30D',
-          label: 'Markup real 30D',
+          header: when('Real 30D'),
+          label: when('Markup real 30D'),
           width: 84,
           sortable: true,
           align: 'center',
@@ -542,8 +567,8 @@ function buildAuditColumns({ canSeeSales, canSeeMargin, rate, nivel, onToggle, o
     columns.push({
       key: 'facturado_30d',
       group: RESULTADO,
-      header: 'Facturado 30D',
-      label: 'Facturado 30D',
+      header: when('Facturado 30D'),
+      label: when('Facturado 30D'),
       width: 130,
       sortable: true,
       align: 'center',
@@ -554,8 +579,8 @@ function buildAuditColumns({ canSeeSales, canSeeMargin, rate, nivel, onToggle, o
       columns.push({
         key: 'total_gauss_30d',
         group: RESULTADO,
-        header: 'Total Gauss 30D',
-        label: 'Total Gauss 30D',
+        header: when('Total Gauss 30D'),
+        label: when('Total Gauss 30D'),
         width: 130,
         sortable: true,
         align: 'center',
@@ -629,6 +654,7 @@ export default function StockAuditTable({
   emptyMessage,
   columnWidths,
   onColumnResize,
+  periodLabel,
 }) {
   const columns = buildAuditColumns({
     canSeeSales,
@@ -639,6 +665,7 @@ export default function StockAuditTable({
     onDrill,
     onMore: audit.loadMore,
     arrange,
+    periodLabel,
   });
   const selectedRowId = selectedKey ? audit.rows.find((row) => row.type === 'item' && row.item.item_id === selectedKey)?.id : undefined;
   return (

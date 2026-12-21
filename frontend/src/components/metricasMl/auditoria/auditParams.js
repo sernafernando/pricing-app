@@ -21,6 +21,7 @@ export const AUDIT_SORTS = {
   unidades_full: 'desc',
   promos_aplicadas: 'desc',
   descripcion: 'asc',
+  unidades_periodo: 'desc',
   unidades_7d: 'desc',
   unidades_30d: 'desc',
   facturado_30d: 'desc',
@@ -35,7 +36,7 @@ export const AUDIT_SORTS = {
 };
 export const DEFAULT_AUDIT_SORT = { key: 'valor_total', dir: 'desc' };
 
-const SALES_SORTS = new Set(['unidades_7d', 'unidades_30d', 'facturado_30d', 'markup_30d', 'total_gauss_30d', 'ultima_venta', 'ageing', 'cobertura']);
+const SALES_SORTS = new Set(['unidades_periodo', 'unidades_7d', 'unidades_30d', 'facturado_30d', 'markup_30d', 'total_gauss_30d', 'ultima_venta', 'ageing', 'cobertura']);
 const MARGIN_SORTS = new Set(['markup', 'markup_siso', 'markup_30d', 'total_gauss_30d']);
 
 /** Whether the user may sort by `key` (the server answers 403 otherwise). */
@@ -54,8 +55,35 @@ export const nextAuditSort = (current, key) =>
 
 const csv = (values) => (values?.length > 0 ? values.join(',') : null);
 
-/** The filters every audit request carries (the page, its groups' products and the publications of a product). */
-export function auditFilterParams({ canal = 'ml', searchQuery = '', productFilters = {}, ocultarSinStock = false }) {
+// The board's store chips say `sin_tienda` for "no official store"; the audit's `tiendas` says `none`.
+const storesParam = (stores) =>
+  stores
+    .split(',')
+    .filter(Boolean)
+    .map((store) => (store === 'sin_tienda' ? 'none' : store))
+    .join(',');
+
+/**
+ * The filters every audit request carries (the page, its groups' products and the publications of a product), in the
+ * audit's own vocabulary. Métricas' state names map one to one: its store chips (`storeFilter`, `sin_tienda` -> `none`)
+ * to `tiendas`, `pubStatus` / `pubType` and their exclusions to `estado` / `tipo` / `estado_excluir` / `tipo_excluir`
+ * (the same values: Métricas' sets are within the audit's), "Promo aplicada" (`con` | `sin`) as is, and the Período
+ * (`dateFrom` / `dateTo`, YYYY-MM-DD) to `date_from` / `date_to`.
+ */
+export function auditFilterParams({
+  canal = 'ml',
+  searchQuery = '',
+  productFilters = {},
+  ocultarSinStock = false,
+  storeFilter = '',
+  pubStatus = [],
+  pubType = [],
+  pubStatusExclude = [],
+  pubTypeExclude = [],
+  promoAplicada = '',
+  dateFrom = '',
+  dateTo = '',
+}) {
   const params = {};
   const q = searchQuery.trim();
   if (q) params.q = q;
@@ -63,9 +91,30 @@ export function auditFilterParams({ canal = 'ml', searchQuery = '', productFilte
     const value = csv(productFilters[key]);
     if (value) params[key] = value;
   }
+  if (storeFilter) params.tiendas = storesParam(storeFilter);
+  for (const [param, values] of [
+    ['estado', pubStatus],
+    ['estado_excluir', pubStatusExclude],
+    ['tipo', pubType],
+    ['tipo_excluir', pubTypeExclude],
+  ]) {
+    const value = csv(values);
+    if (value) params[param] = value;
+  }
+  if (promoAplicada) params.promo_aplicada = promoAplicada;
   if (canal !== 'ml') params.canal = canal;
   if (ocultarSinStock) params.ocultar_sin_stock = true;
+  if (dateFrom) params.date_from = dateFrom;
+  if (dateTo) params.date_to = dateTo;
   return params;
+}
+
+/** The filters without the ones that are not a product filter (the period, the channel, "Ocultar sin stock"): what
+ * `/stock-audit/facets` and a product's publications are asked under. */
+export function auditProductScopeParams(options) {
+  const { canal, ocultar_sin_stock, date_from, date_to, ...filters } = auditFilterParams(options);
+  void canal, ocultar_sin_stock, date_from, date_to;
+  return filters;
 }
 
 /** `GET /ml-publications/view/stock-audit`: the filters, the level and its drill, the sort and the page. */

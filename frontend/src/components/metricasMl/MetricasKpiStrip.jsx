@@ -38,7 +38,8 @@ function DeltaChip({ value, format }) {
   );
 }
 
-function Card({ label, icon, children }) {
+/** One card of the strip (also the Auditoría's: its KPIs are drawn with the same cards). */
+export function Card({ label, icon, children }) {
   const Icon = icon;
   return (
     <div className={styles.card}>
@@ -68,7 +69,7 @@ function Adjusted({ original }) {
 const pctOf = (part, whole) => (whole ? (part / whole) * 100 : null);
 
 /** canal=todo: one figure per channel under the card's total (`kpis.por_canal`, mockup 1). */
-function Split({ lines }) {
+export function Split({ lines }) {
   return (
     <div className={styles.split}>
       {lines.map(([label, value]) => (

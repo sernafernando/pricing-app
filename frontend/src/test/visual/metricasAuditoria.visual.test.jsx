@@ -1,5 +1,5 @@
 /**
- * The Auditoría of Métricas ML (metricas-auditoria S4-S6) -- its panels (Valor stock card, "Ocultar sin stock", the
+ * The Auditoría of Métricas ML (metricas-auditoria S4-S6) -- its panels (KPI cards, "Ocultar sin stock", the
  * audit table with "Ver por", presets, columns and export) with real CSS in real Chromium, over invented
  * `GET /view/stock-audit` and `/view/items` answers (`stockAuditFixtures`). Checks they fit a 1440 window in both
  * themes and, with `VITE_AUDITORIA_SHOTS_DIR`, takes the review screenshots.
@@ -113,15 +113,16 @@ beforeEach(() => {
 
 describe('Auditoría in Métricas ML', () => {
   for (const theme of ['light', 'dark']) {
-    it(`${WIDTH} ${theme}: one Valor stock card, the Marca level open into a category and its products (S4, S5)`, async () => {
+    it(`${WIDTH} ${theme}: the audit KPI cards, the Marca level open into a category and its products (S4, S5)`, async () => {
       const screen = await renderAudit({ theme });
       await open(screen, 'DEMO');
       await expect.element(screen.getByText('INSUMOS', { exact: true })).toBeVisible();
       await open(screen, 'INSUMOS');
       await expect.element(screen.getByText('Cartucho Demo 01 negro', { exact: true })).toBeVisible();
-      // One card, its total in the accent.
-      const card = screen.getByRole('region', { name: 'Valor stock' }).element();
-      const total = card.querySelector('[class*="valorTotal"] [class*="bigValue"]');
+      // The six cards of the Métricas strip, the total value in the accent.
+      const card = screen.getByRole('region', { name: 'Indicadores de la auditoría de stock' }).element();
+      expect(card.children).toHaveLength(6);
+      const total = card.querySelectorAll('[data-kpi-value]')[2];
       expect(getComputedStyle(total).color).toBe(tokenColor('--cf-accent-blue'));
       // The page never scrolls sideways: the table does, in its own scroller.
       expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(WIDTH);
