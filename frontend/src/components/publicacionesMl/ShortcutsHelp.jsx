@@ -79,7 +79,7 @@ const GROUPS = [
   {
     title: 'Pantalla',
     entries: [
-      { keys: ['Ctrl+F'], what: 'Ir a la búsqueda' },
+      { keys: ['Ctrl+F'], what: 'Buscar en la tabla (en Agrupado, ir a la búsqueda)' },
       { keys: ['Alt+V'], what: 'Cambiar los precios de Productos: Normal, Cuotas o PVP' },
       { keys: ['Alt+R'], what: 'Activar o desactivar Auto-recalcular cuotas al guardar' },
       { keys: ['Ctrl+E'], what: 'Exportar la vista a CSV' },
