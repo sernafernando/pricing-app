@@ -11,11 +11,12 @@ first, and an order already in the queue is left as it is.
 Typical ops (post-deploy, on the API/worker host):
 
     cd backend
-    python -m app.scripts.recompute_gauss_devoluciones --dry-run
-    python -m app.scripts.recompute_gauss_devoluciones
+    python -m app.scripts.recompute_gauss_devoluciones          # counts only
+    python -m app.scripts.recompute_gauss_devoluciones --apply  # enqueues
 
-The dry run only reads: it prints how many orders would be enqueued, by order
-status and by the reason their stored Total Gauss carries today.
+Counting is the default and only reads: it prints how many orders would be
+enqueued, by order status and by the reason their stored Total Gauss carries
+today. Nothing is enqueued without `--apply`.
 """
 
 from __future__ import annotations
@@ -94,13 +95,13 @@ def enqueue(db: Session, order_ids: Sequence[int]) -> None:
         enqueue_order_metrics(db, order_ids, REASON)
 
 
-def run(db: Session, *, dry_run: bool) -> Plan:
+def run(db: Session, *, apply: bool) -> Plan:
     result = plan(db)
     print(f"Órdenes con devolución: {len(result.order_ids)}")
     print("Por estado de la orden:", dict(result.by_status.most_common()))
     print("Por motivo actual del Total Gauss:", dict(result.by_reason.most_common()))
-    if dry_run:
-        print("Dry run: no se encoló nada.")
+    if not apply:
+        print("Solo conteo: no se encoló nada (usá --apply para encolar).")
         db.rollback()
         return result
     for start in range(0, len(result.order_ids), BATCH_SIZE):
@@ -111,13 +112,17 @@ def run(db: Session, *, dry_run: bool) -> Plan:
     return result
 
 
-def main(argv: Optional[Sequence[str]] = None) -> int:
+def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--dry-run", action="store_true", help="Solo cuenta, no encola nada.")
-    args = parser.parse_args(argv)
+    parser.add_argument("--apply", action="store_true", help="Encola las órdenes. Sin esto, solo cuenta.")
+    return parser.parse_args(argv)
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    args = parse_args(argv)
     db = SessionLocal()
     try:
-        run(db, dry_run=args.dry_run)
+        run(db, apply=args.apply)
     finally:
         db.close()
     return 0

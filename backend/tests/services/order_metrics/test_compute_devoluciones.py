@@ -119,3 +119,21 @@ class TestRefundReasonsNeverSayIvaNoConcilia:
         metrics = compute_order_metrics(db, [order_id])[order_id]
 
         assert metrics.unresolved_reason == "iva_no_reconcilia"
+
+
+class TestCoveredCancellationIsASale:
+    def test_a_cancel_ml_covered_keeps_its_normal_total_gauss(self, db) -> None:
+        """Review of #2801: Métricas counts a cancellation Mercado Libre
+        covered as a sale (`ml_daily_metrics/sales.py`), so it is not zeroed."""
+        from app.models.ml_orders_ops import MlOrdersOps
+
+        _varios(db)
+        order_id = _seed_l530e_cancelled_full_refund(db)
+        db.query(MlOrdersOps).filter_by(order_id=order_id).update({"covered_by_marketplace": True})
+        db.commit()
+
+        metrics = compute_order_metrics(db, [order_id])[order_id]
+
+        assert metrics.costo_mercaderia == Decimal("10.00")
+        assert metrics.lineas != []
+        assert metrics.total_gauss != Decimal("0")

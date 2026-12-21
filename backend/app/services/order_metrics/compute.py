@@ -162,11 +162,13 @@ def compute_order_metrics(db: Session, order_ids: Sequence[int]) -> Dict[int, Or
     if not order_ids:
         return result
 
-    status_by_order = {
-        row.order_id: row.status
-        for row in db.query(MlOrdersOps.order_id, MlOrdersOps.status).filter(MlOrdersOps.order_id.in_(order_ids)).all()
+    orders_by_id = {
+        row.order_id: row
+        for row in db.query(MlOrdersOps.order_id, MlOrdersOps.status, MlOrdersOps.covered_by_marketplace)
+        .filter(MlOrdersOps.order_id.in_(order_ids))
+        .all()
     }
-    existing_order_ids = set(status_by_order)
+    existing_order_ids = set(orders_by_id)
     order_ids = [order_id for order_id in order_ids if order_id in existing_order_ids]
     if not order_ids:
         return result
@@ -249,14 +251,19 @@ def compute_order_metrics(db: Session, order_ids: Sequence[int]) -> Dict[int, Or
         costo_tp = costo_tp_by_id.get(order_id)
         total_tp, markup_tp = tp_figures(total_gauss, costo_mercaderia, costo_tp, gauss_status, order_id=order_id)
 
+        orden = orders_by_id.get(order_id)
         if (
-            status_by_order.get(order_id) == "cancelled"
+            orden is not None
+            and orden.status == "cancelled"
+            # A cancellation ML covered IS a sale for Métricas
+            # (`ml_daily_metrics/sales.py`): it keeps its normal Total Gauss.
+            and orden.covered_by_marketplace is not True
             and descomposicion is not None
             and descomposicion.reembolso_total
         ):
-            # gauss-devoluciones (fix b): cancelled and refunded in full is
-            # not a sale -- the same answer the Métricas board gives a
-            # cancelled order (`ml_daily_metrics/sales.py`). Total Gauss 0,
+            # gauss-devoluciones (fix b): cancelled without ML coverage and
+            # refunded in full is not a sale -- the same answer the Métricas
+            # board gives it (`ml_daily_metrics/sales.py`). Total Gauss 0,
             # never `unresolved`; no cost, markup or deduction lines, so it
             # adds nothing to the sums and nothing to the weighted markup
             # (a cost beside a zero total would drag it down for goods that

@@ -273,3 +273,57 @@ class TestRefundedShipping:
         (envio,) = [c for c in result.componentes if c.concepto == CONCEPTO_DEVOLUCION_ENVIO]
         assert envio.bruto == Decimal("-121.00")
         assert envio.alicuota == Decimal("21")
+
+
+class TestReviewOf2801:
+    def test_single_rate_partial_refund_returns_shipping_at_21(self, db) -> None:
+        """1 unit + the buyer's shipping refunded: the goods at the product's
+        rate, the shipping at ML's 21% -- never all of it at 10,5%."""
+        order_id = 7010
+        _order(db, order_id)
+        _line(db, order_id, "MLA-X", Decimal("1000.00"), Decimal("10.50"), 3)
+        _payment(
+            db,
+            70101,
+            order_id,
+            status="approved",
+            transaction_amount=Decimal("3000.00"),
+            shipping_amount=Decimal("121.00"),
+            net_received_amount=Decimal("3121.00"),
+            transaction_amount_refunded=Decimal("1121.00"),
+        )
+        db.commit()
+
+        result = descomponer_neto(db, [order_id])[order_id]
+
+        assert result.reconcilia is True
+        (goods,) = _refund_components(result)
+        assert (goods.bruto, goods.alicuota) == (Decimal("-1000.00"), Decimal("10.50"))
+        (envio,) = [c for c in result.componentes if c.concepto == CONCEPTO_DEVOLUCION_ENVIO]
+        assert (envio.bruto, envio.alicuota) == (Decimal("-121.00"), Decimal("21"))
+
+    def test_candidate_lines_sharing_a_rate_identify_it(self, db) -> None:
+        """Two 10,5% lines both explain the amount: the product is ambiguous
+        but its rate is not, so the refund is identified."""
+        order_id = 7011
+        _order(db, order_id)
+        _line(db, order_id, "MLA-A", Decimal("500.00"), Decimal("10.50"), 1)
+        _line(db, order_id, "MLA-B", Decimal("500.00"), Decimal("10.50"), 1)
+        _line(db, order_id, "MLA-C", Decimal("2000.00"), Decimal("21.00"), 1)
+        _payment(
+            db,
+            70111,
+            order_id,
+            status="approved",
+            transaction_amount=Decimal("3000.00"),
+            net_received_amount=Decimal("3000.00"),
+            transaction_amount_refunded=Decimal("500.00"),
+        )
+        db.commit()
+
+        result = descomponer_neto(db, [order_id])[order_id]
+
+        assert result.reconcilia is True
+        assert result.razones == []
+        (refund,) = _refund_components(result)
+        assert (refund.bruto, refund.alicuota) == (Decimal("-500.00"), Decimal("10.50"))

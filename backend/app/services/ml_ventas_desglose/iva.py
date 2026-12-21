@@ -285,9 +285,13 @@ def _componentes_devolucion(
     - Refund >= every line: everything came back, each line at its own rate;
       the excess is the buyer's shipping given back (capped at what the
       payments carried; anything beyond stays as `diferencia`).
-    - Partial refund, one rate across the lines: that rate, whatever came back.
-    - Partial refund, several rates: identified only when the amount is a whole
-      number of units of exactly ONE line; otherwise `None`.
+    - Partial refund: the amount is read as `n` units of one line, plus (when
+      the payments carried buyer shipping) up to that shipping. When every
+      such reading agrees on ONE rate and ONE goods amount, the goods go at
+      that rate and the rest is shipping at ML's 21% -- several candidate
+      lines at the same rate still identify it (the rate is what matters).
+    - No single reading: with one rate across the lines, the whole refund
+      goes at that rate; with several rates, `None`.
     """
     if not lineas:
         return None
@@ -298,30 +302,35 @@ def _componentes_devolucion(
         base, iva = _split(bruto, Decimal("1") + alicuota / Decimal("100"))
         return ComponenteIVA(concepto=CONCEPTO_DEVOLUCION_VENTA, alicuota=alicuota, bruto=bruto, base=base, iva=iva)
 
+    def _envio(monto: Decimal) -> ComponenteIVA:
+        base, iva = _split(-monto, IVA_ML_DIVISOR)
+        return ComponenteIVA(concepto=CONCEPTO_DEVOLUCION_ENVIO, alicuota=IVA_ML_PCT, bruto=-monto, base=base, iva=iva)
+
     if reembolsado >= total_venta:
         componentes.extend(_venta(-linea.bruto, linea.alicuota) for linea in lineas)
         envio = min(reembolsado - total_venta, envio_del_pago)
         if envio > 0:
-            base, iva = _split(-envio, IVA_ML_DIVISOR)
-            componentes.append(
-                ComponenteIVA(concepto=CONCEPTO_DEVOLUCION_ENVIO, alicuota=IVA_ML_PCT, bruto=-envio, base=base, iva=iva)
-            )
+            componentes.append(_envio(envio))
+        return componentes
+
+    lecturas = {
+        (linea.alicuota, linea.precio_unitario * n)
+        for linea in lineas
+        if linea.precio_unitario > 0
+        for n in range(1, linea.quantity + 1)
+        if Decimal("0") <= reembolsado - linea.precio_unitario * n <= envio_del_pago
+    }
+    if len(lecturas) == 1:
+        ((alicuota, bienes),) = lecturas
+        componentes.append(_venta(-bienes, alicuota))
+        if reembolsado > bienes:
+            componentes.append(_envio(reembolsado - bienes))
         return componentes
 
     alicuotas = {linea.alicuota for linea in lineas}
     if len(alicuotas) == 1:
         return [_venta(-reembolsado, next(iter(alicuotas)))]
-
-    candidatas = [
-        linea
-        for linea in lineas
-        if linea.precio_unitario > 0
-        and reembolsado % linea.precio_unitario == 0
-        and 1 <= reembolsado / linea.precio_unitario <= linea.quantity
-    ]
-    if len(candidatas) != 1:
-        return None
-    return [_venta(-reembolsado, candidatas[0].alicuota)]
+    return None
 
 
 def _split(bruto: Decimal, divisor: Decimal) -> Tuple[Decimal, Decimal]:
