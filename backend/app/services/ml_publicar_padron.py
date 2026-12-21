@@ -120,6 +120,7 @@ class PadronItem:
     item_desc: Optional[str]
     item_disabled: bool
     item_not4sale: bool
+    active: bool
     stock: Optional[float]
     item_lastUpdate_byProcess: Optional[str]
     raw: dict[str, Any]
@@ -138,12 +139,16 @@ def _row_to_item(row: TBItem, *, include_stock: bool) -> PadronItem:
     not4sale = source.get("item_not4Sale")
     if not4sale is None:
         not4sale = source.get("item_not4sale")
+    disabled = _parse_gbp_bool(source.get("item_disabled"))
+    not_for_sale = _parse_gbp_bool(not4sale)
     return PadronItem(
         item_id=int(row.item_id),
         item_code=str(row.item_code or ""),
         item_desc=row.item_desc,
-        item_disabled=_parse_gbp_bool(source.get("item_disabled")),
-        item_not4sale=_parse_gbp_bool(not4sale),
+        item_disabled=disabled,
+        item_not4sale=not_for_sale,
+        # `active` is added on top of the two flags; owner to confirm add vs replace before merge (PR #2785)
+        active=not disabled and not not_for_sale,
         stock=_parse_stock(source.get("stock")) if include_stock else None,
         item_lastUpdate_byProcess=_iso(row.item_lastUpdate_byProcess),
         raw={key: value for key, value in source.items() if key in PADRON_RAW_ALLOWLIST},
