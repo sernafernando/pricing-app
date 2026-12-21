@@ -1,4 +1,8 @@
 import styles from './promociones.module.css';
+import { resolvePromoName } from './resolvePromoName';
+import { promoDisplayPrice } from './promoDisplayPrice';
+import { sellInOutText } from './sellInOutMarkup';
+import { COFUNDED_PROMOTION_TYPES } from './applicablePromoTypes';
 
 /**
  * How a promotion row reads: the Publicaciones ML panel's rows (`MlaPromocionesPanel`) and Tienda's Precio Clásica
@@ -72,4 +76,18 @@ export function formatCoFundedCost(promo, coFundedTypes) {
   const meliPct = formatPercentage(promo.payload?.meli_percentage);
   if (!sellerPct && !meliPct) return null;
   return [sellerPct && `Costo vendedor: ${sellerPct}`, meliPct && `Cofinanciación ML: ${meliPct}`].filter(Boolean).join(' · ');
+}
+
+/** An active promotion's detail (`PromoActivaDetalle`) as text lines, for a tooltip ("Filas finas") or a one-line card. */
+export function promoActivaLineas(promo) {
+  const price = promoDisplayPrice(promo);
+  const antes =
+    promo.original_price != null && promo.original_price !== price ? ` (antes ${formatPrice(promo.original_price)})` : '';
+  return [
+    `Promo activa: ${[promo.promotion_type, resolvePromoName(promo)].filter(Boolean).join(' · ') || promo.promotion_id}`,
+    formatDateRange(promo.start_date, promo.finish_date),
+    formatCoFundedCost(promo, COFUNDED_PROMOTION_TYPES),
+    `${formatPrice(price)}${antes}`,
+    `Tu markup: ${formatMarkup(promo.nuestro_markup)}${sellInOutText(promo.markup_sell_in_out)}`,
+  ].filter(Boolean);
 }

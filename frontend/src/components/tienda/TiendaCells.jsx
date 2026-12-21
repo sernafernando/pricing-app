@@ -10,7 +10,8 @@ import SellInOutLine from '../SellInOutLine';
 import { sellOutResumen } from '../sellInOutResumen';
 import { tiendaSellInOutDe } from '../../utils/tiendaSellInOut';
 import { formatCostoLista, getMarkupColor, promosClasicaDe } from './tiendaCellUtils';
-import PromoActivaDetalle, { promoActivaLineas } from '../promociones/PromoActivaDetalle';
+import PromoActivaDetalle from '../promociones/PromoActivaDetalle';
+import { promoActivaLineas } from '../promociones/promoRowFormat';
 import { CeldaFina } from './CeldaFina';
 import { usePermisos } from '../../contexts/PermisosContext';
 

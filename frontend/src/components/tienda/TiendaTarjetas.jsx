@@ -8,7 +8,7 @@ import { Pencil } from 'lucide-react';
 import { formatMoney } from '../../utils/formatMoney';
 import { tiendaSellInOutDe } from '../../utils/tiendaSellInOut';
 import { getMarkupColor, promosClasicaDe, sellOutTexto, tonoDeFila } from './tiendaCellUtils';
-import { promoActivaLineas } from '../promociones/PromoActivaDetalle';
+import { promoActivaLineas } from '../promociones/promoRowFormat';
 import styles from './TiendaTarjetas.module.css';
 import StockOcChip from '../StockOcChip';
 import { enDolares, monto } from '../../utils/tiendaMoneda';

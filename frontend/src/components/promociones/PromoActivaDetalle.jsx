@@ -1,7 +1,6 @@
 import { resolvePromoName } from './resolvePromoName';
 import { promoDisplayPrice } from './promoDisplayPrice';
 import SellInOutMarkupExtra from './SellInOutMarkupExtra';
-import { sellInOutText } from './sellInOutMarkup';
 import { COFUNDED_PROMOTION_TYPES } from './applicablePromoTypes';
 import {
   TYPE_BADGE_CLASS,
@@ -49,18 +48,4 @@ export default function PromoActivaDetalle({ promo }) {
       </span>
     </div>
   );
-}
-
-/** The same detail as text lines, for a tooltip ("Filas finas") or a one-line card. */
-export function promoActivaLineas(promo) {
-  const price = promoDisplayPrice(promo);
-  const antes =
-    promo.original_price != null && promo.original_price !== price ? ` (antes ${formatPrice(promo.original_price)})` : '';
-  return [
-    `Promo activa: ${[promo.promotion_type, resolvePromoName(promo)].filter(Boolean).join(' · ') || promo.promotion_id}`,
-    formatDateRange(promo.start_date, promo.finish_date),
-    formatCoFundedCost(promo, COFUNDED_PROMOTION_TYPES),
-    `${formatPrice(price)}${antes}`,
-    `Tu markup: ${formatMarkup(promo.nuestro_markup)}${sellInOutText(promo.markup_sell_in_out)}`,
-  ].filter(Boolean);
 }
