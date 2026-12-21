@@ -78,7 +78,7 @@ class CampaignRow:
     # ML's coupon screen, mirrored (S3): `our_orders` is "Cantidad de ventas" and `our_amount` "Presupuesto consumido".
     tienda: Optional[str] = None
     min_purchase: Optional[Decimal] = None
-    gross: Decimal = Decimal("0")  # "Ventas brutas": the attributed orders' `total_amount`
+    gross: Decimal = Decimal("0")  # "Ventas brutas": the attributed orders' items, price x quantity
     units: int = 0  # "Unidades vendidas"
     roi: Optional[Decimal] = None  # "Retorno de inversión": gross / our_amount
 
@@ -389,7 +389,7 @@ def current_picks(db: Session, order_ids: set[int]) -> dict[LineKey, Optional[in
 
 def _cuts(rule: CampaignRule, start: datetime, end: datetime) -> bool:
     """Whether the range leaves part of the campaign out (or it has an open end): ML's figures still cover its whole
-    life, ours are counted over its whole life too."""
+    life, ours only the range, so the two differ."""
     return rule.start is None or rule.finish is None or rule.start < start or rule.finish >= end
 
 
