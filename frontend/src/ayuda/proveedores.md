@@ -26,6 +26,13 @@ Columnas: datos del proveedor (razón social, CUIT, etc.).
 
 - **Sync ERP**: actualiza proveedores desde el ERP.
 
+### Datos fiscales (AFIP)
+
+Con el permiso **Consultar AFIP** (administracion.consultar_afip), el botón **Consultar AFIP** del detalle trae de ARCA los datos del CUIT (Padrón A13) y la condición ante IVA (Constancia de Inscripción).
+
+- La condición IVA ya guardada no se reemplaza. Si ARCA informa otra, aparece el aviso "ARCA informa …; se mantiene la condición guardada (…)".
+- Si ARCA no permite saber la condición (la constancia tiene errores, la clave no está activa o el servicio no responde), se muestra "Condición IVA desconocida" con el motivo. Si ARCA responde con la clave activa y sin ningún impuesto ni monotributo, la condición es "Consumidor Final (ARCA: sin impuestos activos)".
+
 ### Mails
 
 Con el permiso **Ver mail** (mail.ver), el detalle del proveedor muestra los mails vinculados a él en tus buzones. Tocá uno para abrirlo en **CRM → Mail**.
