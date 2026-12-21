@@ -747,11 +747,13 @@ function DatosFiscalesView({ datos }) {
           ARCA informa {datos.condicion_iva_arca}; se mantiene la condición guardada ({datos.condicion_iva}).
         </div>
       )}
-      {!datos.condicion_iva && !datos.condicion_iva_arca && datos.condicion_iva_motivo
+      {!datos.condicion_iva_arca && datos.condicion_iva_motivo
         && datos.wsid_consultado !== 'ws_sr_padron_a13' && (
         <div className={styles.alertWarning}>
           <AlertCircle size={16} />
-          Condición IVA desconocida: {datos.condicion_iva_motivo}
+          {datos.condicion_iva
+            ? `ARCA no permite confirmar la condición guardada: ${datos.condicion_iva_motivo}`
+            : `Condición IVA desconocida: ${datos.condicion_iva_motivo}`}
         </div>
       )}
       <div className={styles.fieldGrid}>

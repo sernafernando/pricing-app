@@ -494,4 +494,20 @@ describe('AdministracionProveedores — condición IVA guardada vs ARCA', () => 
       screen.getByText(/Condición IVA desconocida: ARCA informó errores en la constancia/),
     ).toBeInTheDocument();
   });
+
+  it('con condición guardada y ARCA sin dato muestra que no se pudo confirmar', async () => {
+    await montarConDatosFiscales({
+      id: 1,
+      proveedor_id: PROVEEDOR.id,
+      condicion_iva: 'Monotributista',
+      condicion_iva_arca: null,
+      condicion_iva_motivo: 'Clave fiscal INACTIVO en ARCA',
+      condicion_iva_mismatch: false,
+      wsid_consultado: 'ws_sr_constancia_inscripcion',
+    });
+
+    expect(
+      screen.getByText(/ARCA no permite confirmar la condición guardada: Clave fiscal INACTIVO en ARCA/),
+    ).toBeInTheDocument();
+  });
 });
