@@ -142,6 +142,7 @@ def _headers(usuario: Usuario) -> dict[str, str]:
 def yo(db, active_user, rol_ventas, grant_permiso, odoo) -> Usuario:
     """active_user with the permission and a key: Odoo uid 41, partner 141."""
     grant_permiso(rol_ventas, PERMISO_USAR)
+    grant_permiso(rol_ventas, "calendario.ver")
     guardar_credencial(db, active_user.id, 41, KEY_A, VENCE, odoo_partner_id=141)
     db.commit()
     return active_user
@@ -183,8 +184,10 @@ ENDPOINTS: list[tuple[str, str, dict]] = [
 class TestAcceso:
     @pytest.mark.parametrize(("metodo", "ruta", "kwargs"), ENDPOINTS)
     def test_every_endpoint_is_403_without_the_permission(
-        self, client, db, active_user, odoo: FakeOdoo, metodo: str, ruta: str, kwargs: dict
+        self, client, db, active_user, rol_ventas, grant_permiso, odoo: FakeOdoo, metodo: str, ruta: str, kwargs: dict
     ) -> None:
+        # The listing answers `calendario.ver` first: grant it so the 403 names `odoo.calendario_tareas`.
+        grant_permiso(rol_ventas, "calendario.ver")
         guardar_credencial(db, active_user.id, 41, KEY_A, VENCE, odoo_partner_id=141)
         db.commit()
 
@@ -199,6 +202,7 @@ class TestAcceso:
         self, client, active_user, rol_ventas, grant_permiso, odoo: FakeOdoo, metodo: str, ruta: str, kwargs: dict
     ) -> None:
         grant_permiso(rol_ventas, PERMISO_USAR)
+        grant_permiso(rol_ventas, "calendario.ver")
 
         respuesta = _llamar(client, metodo, active_user, ruta, **kwargs)
 

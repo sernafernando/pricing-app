@@ -114,8 +114,8 @@ describe('SmartRedirect — chosen home page (ODD menu-personal S3)', () => {
     expect(screen.getByText('EN /metricas-ml?canal=fuera')).toBeInTheDocument();
   });
 
-  it('lands on a chosen home any logged-in user may open', () => {
-    permisos = new Set(['productos.ver']);
+  it('lands on a chosen home the user may open', () => {
+    permisos = new Set(['productos.ver', 'calendario.ver']);
     menu.inicio = '/calendario';
     renderAt();
     expect(screen.getByText('EN /calendario')).toBeInTheDocument();

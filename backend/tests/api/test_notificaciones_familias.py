@@ -36,6 +36,12 @@ def _notif(db, user: Usuario, *, tipo: str, minutos: int, **kwargs: object) -> N
     return notif
 
 
+@pytest.fixture(autouse=True)
+def _with_notificaciones_ver(rol_ventas, grant_permiso) -> None:
+    """The notification endpoints need the module's own permission."""
+    grant_permiso(rol_ventas, "notificaciones.ver")
+
+
 @pytest.fixture()
 def buzon_tapado(db, active_user: Usuario) -> Notificacion:
     """One older compras.factura_cargada buried under 150 newer markup_bajo alerts."""

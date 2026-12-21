@@ -178,7 +178,7 @@ export default function Sidebar({ mobileOpen = false, onMobileClose }) {
       icon: Home,
       defaultOpen: false,
       items: [
-        { label: 'Mis pendientes', path: '/inicio', badge: 'Nuevo' },
+        { label: 'Mis pendientes', path: '/inicio', permiso: 'pendientes.ver', badge: 'Nuevo' },
       ],
     },
     {
@@ -239,7 +239,7 @@ export default function Sidebar({ mobileOpen = false, onMobileClose }) {
       icon: CalendarDays,
       defaultOpen: false,
       items: [
-        { label: 'Calendario', path: '/calendario', badge: 'Nuevo' },
+        { label: 'Calendario', path: '/calendario', permiso: 'calendario.ver', badge: 'Nuevo' },
         { label: 'Tareas', path: '/tareas', permiso: 'odoo.calendario_tareas', badge: 'Nuevo' },
       ],
     },
@@ -251,7 +251,7 @@ export default function Sidebar({ mobileOpen = false, onMobileClose }) {
       items: [
         { label: 'Traza', path: '/traza', permiso: 'traza.ver' },
         { label: 'Seguimiento Envíos', path: '/seguimiento-envios', permiso: 'seguimiento_envios.ver' },
-        { label: 'Cumpleaños', path: '/cumpleanos' },
+        { label: 'Cumpleaños', path: '/cumpleanos', permiso: 'cumpleanos.ver' },
       ],
     },
     {
@@ -280,7 +280,8 @@ export default function Sidebar({ mobileOpen = false, onMobileClose }) {
         { label: 'Auditoría de stock', path: '/auditoria-stock', permiso: 'ml_publicaciones.ver_auditoria_stock' },
         // The route opens with ml_metricas.ver (screen catalog), but the menu lists it only for ver_ganancia: without it
         // the page shows nothing but a notice.
-        { label: 'ML Ads', path: '/ml-ads-aportes', permiso: 'ml_metricas.ver_ganancia', badge: 'Nuevo' },
+        // Own permission (owner 21/12); the figures still need ml_metricas.ver_ganancia, so the entry asks for both.
+        { label: 'ML Ads', path: '/ml-ads-aportes', permiso: 'ml_ads.ver', visibleIf: () => tienePermiso('ml_ads.ver') && tienePermiso('ml_metricas.ver_ganancia'), badge: 'Nuevo' },
         { label: 'Ventas ML', path: '/ml-ventas-listado', permiso: 'ml_ops.ver' },
         { label: 'Dashboard TP-Link', path: '/dashboard-tplink', permiso: 'dashboard_tplink.ver' },
         { label: 'Operaciones por Fuera', path: '/ventas-fuera-listado', permiso: 'ventas_fuera.ver_metricas_pdf' },
@@ -371,10 +372,9 @@ export default function Sidebar({ mobileOpen = false, onMobileClose }) {
       icon: HelpCircle,
       defaultOpen: false,
       items: [
-        // No permiso: feature announcements, visible to every logged-in user.
-        { label: 'Novedades', path: '/novedades' },
-        // No permiso: the end-user help manual.
-        { label: 'Ayuda', path: '/ayuda' },
+        // Feature announcements and the end-user help manual: each has its own permission (owner 21/12).
+        { label: 'Novedades', path: '/novedades', permiso: 'novedades.ver' },
+        { label: 'Ayuda', path: '/ayuda', permiso: 'ayuda.ver' },
       ],
     },
   ];

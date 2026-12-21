@@ -17,6 +17,7 @@ from app.models.ml_ads import MlAdsCampaign, MlAdsCampaignContribution, MlAdsIte
 from tests.routers.test_ml_publications_links import grant
 
 BASE = "/api/ml-ads"
+ML_ADS = "ml_ads.ver"
 GANANCIA = "ml_metricas.ver_ganancia"
 ADV, UNKNOWN_ADV = 714700, 999
 PCT, FULL, REFUND, NONE = 351001, 351002, 351003, 351004
@@ -56,7 +57,7 @@ def _contribution(db, campaign_id: int, kind: str, value: str, settlement=None) 
 
 @pytest.fixture()
 def figures(db, rol_ventas):
-    grant(db, rol_ventas, GANANCIA)
+    grant(db, rol_ventas, ML_ADS, GANANCIA)
     for campaign_id in (PCT, FULL, REFUND, NONE):
         db.add(MlAdsCampaign(advertiser_id=ADV, campaign_id=campaign_id, name=str(campaign_id), raw={}))
     db.add(MlAdsCampaign(advertiser_id=UNKNOWN_ADV, campaign_id=1, name="other", raw={}))
@@ -143,6 +144,7 @@ def test_the_preview_rejects_a_body_the_form_could_not_save(client, auth_headers
     assert response.status_code == 422
 
 
-def test_the_preview_needs_ver_ganancia(client, auth_headers) -> None:
+def test_the_preview_needs_ver_ganancia(client, db, rol_ventas, auth_headers) -> None:
+    grant(db, rol_ventas, ML_ADS)  # `ml_ads.ver` is checked first; it is the missing ver_ganancia that is refused
     response = _preview(client, auth_headers, kind="percentage", value="30")
     assert response.status_code == 403

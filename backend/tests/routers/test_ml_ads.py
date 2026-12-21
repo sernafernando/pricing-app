@@ -25,6 +25,7 @@ from tests.services.ml_ads.test_display import _facts as display_facts
 from tests.services.ml_ads.test_read_provider import DAY, GAUSS, T0, TPLINK, _close, _seed
 
 BASE = "/api/ml-ads"
+ML_ADS = "ml_ads.ver"
 GANANCIA = "ml_metricas.ver_ganancia"
 BIG, SMALL = "MLA1150587086", "MLA3505349772"  # captured MLAs with cost on DAY
 ORGANIC_ONLY, CLICKS_ONLY = "MLA1417727981", "MLA1824116594"  # captured MLAs with activity but no cost
@@ -34,7 +35,7 @@ READ_PATHS = ("by-mla", "by-product", "account-level", "display", "cupones")
 
 @pytest.fixture()
 def reader(db, rol_admin, admin_auth_headers):
-    grant(db, rol_admin, GANANCIA)
+    grant(db, rol_admin, ML_ADS, GANANCIA)
     return admin_auth_headers
 
 
@@ -60,7 +61,10 @@ class TestPermission:
         assert client.get(f"{BASE}/{path}", params=window(path)).status_code in (401, 403)
 
     @pytest.mark.parametrize("path", READ_PATHS)
-    def test_without_ver_ganancia_it_is_403_and_names_the_permission(self, client, db, auth_headers, path) -> None:
+    def test_without_ver_ganancia_it_is_403_and_names_the_permission(
+        self, client, db, rol_ventas, auth_headers, path
+    ) -> None:
+        grant(db, rol_ventas, ML_ADS)  # `ml_ads.ver` is checked first; it is the missing ver_ganancia that is named
         response = get(client, auth_headers, path)
         assert response.status_code == 403
         assert GANANCIA in response.json()["error"]["message"]
@@ -262,7 +266,7 @@ class TestDisplayContributions:
 
     @pytest.fixture()
     def manager(self, db, rol_admin, admin_auth_headers):
-        grant(db, rol_admin, GANANCIA, "ml_metricas.gestionar_aportes_ads")
+        grant(db, rol_admin, ML_ADS, GANANCIA, "ml_metricas.gestionar_aportes_ads")
         TestDisplay()._seed(db)
         from decimal import Decimal
 

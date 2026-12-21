@@ -1,5 +1,5 @@
 """The Cumpleaños screen is back (owner, 2026-12-15): `GET /api/rrhh/cumpleanos` lists the active employees with a
-birthday in the asked month, to any logged-in user (no rrhh.ver). Invented data."""
+birthday in the asked month, to a user with its own `cumpleanos.ver` (no rrhh.ver needed). Invented data."""
 
 from __future__ import annotations
 
@@ -44,8 +44,11 @@ def plantel(db) -> None:
     db.commit()
 
 
-def test_any_logged_in_user_gets_the_months_birthdays_of_active_employees(client, active_user, plantel) -> None:
-    # active_user has no rrhh.ver: the screen is for everyone, like the top-bar badge.
+def test_a_user_with_cumpleanos_ver_gets_the_months_birthdays_of_active_employees(
+    client, active_user, rol_ventas, grant_permiso, plantel
+) -> None:
+    # active_user has no rrhh.ver: the screen only needs its own cumpleanos.ver.
+    grant_permiso(rol_ventas, "cumpleanos.ver")
     respuesta = client.get(URL, headers=_headers(active_user), params={"mes": 3, "anio": 2026})
 
     assert respuesta.status_code == 200, respuesta.text
@@ -58,5 +61,6 @@ def test_without_a_session_it_is_refused(client, plantel) -> None:
     assert client.get(URL, params={"mes": 3}).status_code == 401
 
 
-def test_a_month_out_of_range_is_refused(client, active_user) -> None:
+def test_a_month_out_of_range_is_refused(client, active_user, rol_ventas, grant_permiso) -> None:
+    grant_permiso(rol_ventas, "cumpleanos.ver")
     assert client.get(URL, headers=_headers(active_user), params={"mes": 13}).status_code == 422

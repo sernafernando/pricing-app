@@ -56,6 +56,7 @@ from app.services.odoo.rpc import (
     OdooPermiso,
     OdooValidacion,
 )
+from app.services.permisos_modulos import PERMISO_CALENDARIO
 from app.services.permisos_service import verificar_permiso
 
 router = APIRouter(prefix="/odoo/calendario", tags=["odoo-calendario"])
@@ -168,11 +169,26 @@ def listar_personas(
     ]
 
 
+_CALENDARIO = [Depends(require_permiso(PERMISO_CALENDARIO))]
+
+
+def _calendario_si_es_la_vista(
+    cust_id: Optional[int] = Query(None),
+    legajo_id: Optional[int] = Query(None),
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+) -> None:
+    """The Calendario screen's own listing needs `calendario.ver`; the events of a customer or legajo file (`cust_id`,
+    `legajo_id`) keep that file's permission only, so hiding the screen never hides them from the file."""
+    if cust_id is None and legajo_id is None:
+        _exigir_permiso(db, current_user, PERMISO_CALENDARIO)
+
+
 def _ahora() -> datetime:
     return datetime.now(timezone.utc)
 
 
-@router.get("/resumen", response_model=ResumenCalendarioOut)
+@router.get("/resumen", response_model=ResumenCalendarioOut, dependencies=_CALENDARIO)
 def resumen(
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_current_user),
@@ -187,7 +203,7 @@ def resumen(
         return servicio.resumen_calendario(db, cliente, current_user.id, _ahora())
 
 
-@router.post("/resumen/visto", status_code=status.HTTP_204_NO_CONTENT)
+@router.post("/resumen/visto", status_code=status.HTTP_204_NO_CONTENT, dependencies=_CALENDARIO)
 def marcar_resumen_visto(
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(require_permiso(PERMISO_USAR)),
@@ -197,7 +213,11 @@ def marcar_resumen_visto(
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
-@router.get("/eventos", response_model=List[EventoCalendarioOut])
+@router.get(
+    "/eventos",
+    response_model=List[EventoCalendarioOut],
+    dependencies=[Depends(_calendario_si_es_la_vista)],
+)
 def listar_eventos(
     desde: AwareDatetime = Query(..., description="ISO con zona horaria"),
     hasta: AwareDatetime = Query(..., description="ISO con zona horaria"),
@@ -231,7 +251,7 @@ def listar_eventos(
         return servicio.listar_eventos(db, cliente, desde, hasta, usuario_ids, cust_id, legajo_id)
 
 
-@router.get("/cumpleanos", response_model=List[EventoCalendarioOut])
+@router.get("/cumpleanos", response_model=List[EventoCalendarioOut], dependencies=_CALENDARIO)
 def listar_cumpleanos(
     desde: AwareDatetime = Query(..., description="ISO con zona horaria"),
     hasta: AwareDatetime = Query(..., description="ISO con zona horaria"),
@@ -240,7 +260,7 @@ def listar_cumpleanos(
 ) -> List[EventoCalendarioOut]:
     """The birthday events overlapping [desde, hasta) (L-cumple: "el calendario tiene que tenerlo todo el mundo"), for
     any logged-in user, with or without an Odoo account: they are read with the Pricing system operator's own key,
-    never the person's. Read-only rows (no organizer, attendees or edit rights). 503 when the system key or the
+    never the person's; it needs the Calendario screen's own permission (`calendario.ver`). Read-only rows (no organizer, attendees or edit rights). 503 when the system key or the
     "Cumpleaños" tag is missing; 422 for a range longer than 62 days."""
     if hasta - desde > timedelta(days=MAX_DIAS_CUMPLEANOS):
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, RANGO_LARGO)

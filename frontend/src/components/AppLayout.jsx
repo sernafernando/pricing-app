@@ -71,7 +71,9 @@ function AppLayoutInner() {
   // Brand-only users (every permission lives under the dashboard_tplink.*
   // namespace) get a focused, chrome-free view: no sidebar. SUPERADMIN and
   // users still loading permissions keep the full layout.
-  const { permisos, rol } = usePermisos();
+  const { permisos, rol, tienePermiso } = usePermisos();
+  // The bell, its pop-ups and the Notificaciones page have their own permission (owner 21/12, TP-Link role).
+  const veNotificaciones = tienePermiso('notificaciones.ver');
   const isBrandOnly = rol !== 'SUPERADMIN'
     && permisos.length > 0
     && permisos.every((codigo) => codigo.startsWith('dashboard_tplink.'));
@@ -104,6 +106,10 @@ function AppLayoutInner() {
   }, []);
 
   const cargarComprasAlertas = useCallback(async () => {
+    if (!veNotificaciones) {
+      setComprasAlertas([]);
+      return;
+    }
     try {
       const response = await api.get('/notificaciones', {
         params: { solo_no_leidas: true, familia: 'compras', limit: 50 },
@@ -115,7 +121,7 @@ function AppLayoutInner() {
     } catch {
       setComprasAlertas([]);
     }
-  }, []);
+  }, [veNotificaciones]);
 
   const reloadAlertas = useCallback(() => {
     cargarAlertasActivas();

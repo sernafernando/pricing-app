@@ -13,6 +13,7 @@ from app.models.ml_ads import MlAdsCampaign, MlAdsCampaignContribution, MlAdsIte
 from tests.routers.test_ml_publications_links import grant
 
 BASE = "/api/ml-ads"
+ML_ADS = "ml_ads.ver"
 GANANCIA = "ml_metricas.ver_ganancia"
 ADV, CAMP, OTHER = 714700, 351001, 351002
 RANGE = {"date_from": "2026-10-01", "date_to": "2026-10-31"}
@@ -55,14 +56,15 @@ def campaigns(db):
     db.flush()
 
 
-def test_viewing_needs_ver_ganancia(client, auth_headers, campaigns) -> None:
+def test_viewing_needs_ver_ganancia(client, db, rol_ventas, auth_headers, campaigns) -> None:
+    grant(db, rol_ventas, ML_ADS)  # `ml_ads.ver` is checked first; it is the missing ver_ganancia that is named
     response = client.get(f"{BASE}/campaigns", headers=auth_headers, params=RANGE)
     assert response.status_code == 403
     assert GANANCIA in response.json()["error"]["message"]
 
 
 def test_an_inverted_range_is_422(client, db, rol_ventas, auth_headers) -> None:
-    grant(db, rol_ventas, GANANCIA)
+    grant(db, rol_ventas, ML_ADS, GANANCIA)
     response = client.get(f"{BASE}/campaigns", headers=auth_headers, params={**RANGE, "date_from": "2026-11-01"})
     assert response.status_code == 422
 
@@ -70,7 +72,7 @@ def test_an_inverted_range_is_422(client, db, rol_ventas, auth_headers) -> None:
 def test_each_campaign_carries_its_contributions_and_its_cost_in_the_range(
     client, db, rol_ventas, auth_headers, campaigns
 ) -> None:
-    grant(db, rol_ventas, GANANCIA)
+    grant(db, rol_ventas, ML_ADS, GANANCIA)
     response = client.get(f"{BASE}/campaigns", headers=auth_headers, params=RANGE)
     assert response.status_code == 200
     found = {c["campaign_id"]: c for c in response.json()["campaigns"]}

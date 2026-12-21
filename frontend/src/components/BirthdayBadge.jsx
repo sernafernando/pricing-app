@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { rrhhAPI } from '../services/api';
+import { usePermisos } from '../contexts/PermisosContext';
 import styles from './BirthdayBadge.module.css';
 
 // SVG de globos de cumpleaños inline
@@ -24,7 +25,14 @@ const BalloonsSVG = ({ size = 20 }) => (
   </svg>
 );
 
+/** Today's birthdays in the top bar: only with the Cumpleaños module's own permission (owner 21/12). */
 export default function BirthdayBadge() {
+  const { tienePermiso } = usePermisos();
+  if (!tienePermiso('cumpleanos.ver')) return null;
+  return <BirthdayBadgeContenido />;
+}
+
+function BirthdayBadgeContenido() {
   const [cumpleanos, setCumpleanos] = useState([]);
   const [open, setOpen] = useState(false);
   const ref = useRef(null);

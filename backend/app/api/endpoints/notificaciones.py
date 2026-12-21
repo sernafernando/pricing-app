@@ -4,12 +4,13 @@ from sqlalchemy import desc, func
 from pydantic import BaseModel, ConfigDict, Field
 from typing import Any, List, Literal, Optional
 from datetime import UTC, datetime
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, require_permiso
 from app.core.database import get_db, get_async_db, release_connection
 from app.core.sse import sse_publish
 from app.models.usuario import Usuario
 from app.models.notificacion import Notificacion, SeveridadNotificacion, EstadoNotificacion
 from app.services.notificacion_service import NotificacionService
+from app.services.permisos_modulos import PERMISO_NOTIFICACIONES
 from app.services.notificacion_familias import (
     Familia,
     conteo_por_familia,
@@ -26,7 +27,8 @@ from app.services.compras_alertas_service import (
     snooze_faltantes,
 )
 
-router = APIRouter()
+# The bell, the pop-ups and the Notificaciones page: the module's own permission (owner 21/12, TP-Link role).
+router = APIRouter(dependencies=[Depends(require_permiso(PERMISO_NOTIFICACIONES))])
 
 
 def _ahora_listado() -> datetime:

@@ -50,7 +50,7 @@ export const SCREENS = [
   { path: '/whatsapp', label: 'WhatsApp', section: 'CRM', permisos: ['whatsapp.ver'], scope: 'permiso' },
   { path: '/mail', label: 'Mail', section: 'CRM', permisos: ['mail.ver'], scope: 'permiso' },
   { path: '/whatsapp/numeros', label: 'Números para vincular', section: 'CRM', permisos: ['whatsapp.vincular', 'whatsapp.config'], scope: 'permiso' },
-  { path: '/calendario', label: 'Calendario', section: 'Organización', permisos: [], scope: 'public' },
+  { path: '/calendario', label: 'Calendario', section: 'Organización', permisos: ['calendario.ver'], scope: 'permiso' },
   { path: '/tareas', label: 'Tareas', section: 'Organización', permisos: ['odoo.calendario_tareas'], scope: 'permiso' },
   { path: '/whatsapp/estado', label: 'Estado de WhatsApp', section: 'Gestión', permisos: ['whatsapp.config'], scope: 'permiso' },
   { path: '/crm/mi-dia', label: 'Mi día', section: 'CRM', permisos: ['crm.cargar_actividad', 'crm.ver_equipo'], scope: 'permiso' },
@@ -65,8 +65,8 @@ export const SCREENS = [
   // ── Consultas ─────────────────────────────────────────────
   { path: '/traza', label: 'Traza', section: 'Consultas', permisos: ['traza.ver'], scope: 'permiso' },
   { path: '/seguimiento-envios', label: 'Seguimiento Envíos', section: 'Consultas', permisos: ['seguimiento_envios.ver'], scope: 'permiso' },
-  { path: '/cumpleanos', label: 'Cumpleaños', section: 'Consultas', permisos: [], scope: 'public' },
-  { path: '/inicio', label: 'Mis pendientes', section: 'Inicio', permisos: [], scope: 'public' },
+  { path: '/cumpleanos', label: 'Cumpleaños', section: 'Consultas', permisos: ['cumpleanos.ver'], scope: 'permiso' },
+  { path: '/inicio', label: 'Mis pendientes', section: 'Inicio', permisos: ['pendientes.ver'], scope: 'permiso' },
 
   // ── Soporte ───────────────────────────────────────────────
   { path: '/rma', label: 'RMA Seguimiento', section: 'Soporte', permisos: ['rma.ver'], scope: 'permiso' },
@@ -140,7 +140,7 @@ export const SCREENS = [
     scope: 'data',
   },
   // ML Ads: ml_ads router GET /ml-ads/campaigns (Aportes tab) and GET /ml-ads/display (Display tab); costs need ver_ganancia.
-  { path: '/ml-ads-aportes', label: 'ML Ads', section: 'Reportes', permisos: ['ml_metricas.ver'], scope: 'permiso' },
+  { path: '/ml-ads-aportes', label: 'ML Ads', section: 'Reportes', permisos: ['ml_ads.ver'], scope: 'permiso' },
   { path: '/ml-ventas-listado', label: 'Ventas ML', section: 'Reportes', permisos: ['ml_ops.ver'], scope: 'permiso' },
   { path: '/dashboard-tplink', label: 'Dashboard TP-Link', section: 'Reportes', permisos: ['dashboard_tplink.ver'], scope: 'permiso' },
   { path: '/dashboard-tienda-nube', label: 'Tienda Nube', section: 'Reportes', permisos: ['ventas_tn.ver_dashboard'], scope: 'permiso' },
@@ -205,8 +205,8 @@ export const SCREENS = [
   { path: '/free-shipping-alerts', label: 'Envío Gratis', section: 'Gestión', permisos: ['alertas.ver_free_shipping'], scope: 'permiso' },
 
   // ── Ayuda ─────────────────────────────────────────────────
-  { path: '/novedades', label: 'Novedades', section: 'Ayuda', permisos: [], scope: 'public' },
-  { path: '/ayuda', label: 'Ayuda', section: 'Ayuda', permisos: [], scope: 'public' },
+  { path: '/novedades', label: 'Novedades', section: 'Ayuda', permisos: ['novedades.ver'], scope: 'permiso' },
+  { path: '/ayuda', label: 'Ayuda', section: 'Ayuda', permisos: ['ayuda.ver'], scope: 'permiso' },
 
   // ── Otras (routes without a sidebar entry) ────────────────
   { path: '/sell-in/tactical/nuevo', label: 'Nuevo tactical', section: OTRAS, permisos: ['sell_in.ver'], scope: 'permiso' },
@@ -316,7 +316,7 @@ export const PERMISOS_ADICIONALES = {
     '/dashboard-metricas-ml': ['ventas_ml.ver_todas_marcas'],
     '/ml-publicaciones': ['ml_metricas.ver_ganancia'],
     '/ml-ads-aportes': ['ml_metricas.ver_ganancia', 'ml_metricas.gestionar_aportes_ads'],
-    '/notificaciones': ['reportes.recibir_notificaciones_markup'],
+    '/notificaciones': ['reportes.recibir_notificaciones_markup', 'notificaciones.ver'],
     '/rrhh/empleados': ['rrhh.config', 'rrhh.gestionar', 'documentos.imprimir'],
     '/rrhh/presentismo': ['rrhh.gestionar', 'documentos.imprimir'],
     '/rrhh/sanciones': ['rrhh.config', 'rrhh.gestionar'],

@@ -8,6 +8,8 @@ import styles from './CalendarBadge.module.css';
 
 const REFRESCO_MS = 5 * 60 * 1000;
 const PERMISO = 'odoo.calendario_tareas';
+// The Calendario module's own permission (owner 21/12): without it the icon is not shown either.
+const PERMISO_CALENDARIO = 'calendario.ver';
 
 const plural = (n, uno, varios) => `${n} ${n === 1 ? uno : varios}`;
 
@@ -44,12 +46,12 @@ function Lista({ titulo, eventos, conDia, onIr }) {
 /**
  * Top bar calendar icon (owner: "hay que hacer un ícono de calendario que anuncie ahí los eventos nuevos y cuantos
  * eventos tenés para el día"): the count of today's own Odoo events and a mark for invitations received since the
- * panel was last opened. Opening the panel marks them seen. Only with odoo.calendario_tareas; when Odoo fails the
+ * panel was last opened. Opening the panel marks them seen. Only with odoo.calendario_tareas and calendario.ver; when Odoo fails the
  * icon stays without a badge and says nothing (no error spam in the top bar).
  */
 export default function CalendarBadge() {
   const { tienePermiso } = usePermisos();
-  const permitido = tienePermiso(PERMISO);
+  const permitido = tienePermiso(PERMISO) && tienePermiso(PERMISO_CALENDARIO);
   const [resumen, setResumen] = useState(null);
   const [nuevosVistos, setNuevosVistos] = useState(false);
   const [abierto, setAbierto] = useState(false);

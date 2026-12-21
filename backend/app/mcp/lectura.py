@@ -1036,13 +1036,13 @@ LECTURA.update(
 LECTURA.update(
     {
         # backend: rrhh.ver (rrhh_empleados.py:428). screen: /rrhh/empleados (rrhh.ver).
-        # Owner-approved login-only exceptions: topbar birthday badge and self-service mobile attendance.
+        # The topbar birthday badge and the Cumpleaños screen (/cumpleanos): the module's own permission (owner 21/12).
+        # Owner-approved login-only exception: self-service mobile attendance.
         "rrhh_cumpleanos_hoy": Entrada(
-            "/api/rrhh/cumpleanos/hoy", "RRHH", "List today's birthdays (names and day only)", (), solo_login=True
+            "/api/rrhh/cumpleanos/hoy", "RRHH", "List today's birthdays (names and day only)", ("cumpleanos.ver",)
         ),
-        # The Cumpleaños screen (/cumpleanos, back 2026-12-15): login-only like the badge; names, day and month only.
         "rrhh_cumpleanos": Entrada(
-            "/api/rrhh/cumpleanos", "RRHH", "List a month's birthdays (names, day and month only)", (), solo_login=True
+            "/api/rrhh/cumpleanos", "RRHH", "List a month's birthdays (names, day and month only)", ("cumpleanos.ver",)
         ),
         # The endpoint resolves the employee from the authenticated user; it accepts no target ID.
         "rrhh_fichaje_mobile_estado": Entrada(
@@ -1628,6 +1628,7 @@ _OFFSET_MODAL = ("ventas_fuera.ver_dashboard", "ventas_tn.ver_dashboard")
 _EMPRESAS = (*_PROVEEDORES, *_CHEQUES, *_CC, *_DEPOSITO, "administracion.ver_caja")
 _AUDITORIA_FILTROS = ("productos.ver", "productos.ver_tienda", "ml_ops.ver")
 _NOTIFICACIONES = ("reportes.ver_notificaciones",)
+_NOTIF_PROPIO = ("notificaciones.ver",)  # the module's own permission (owner 21/12), on top of the screen's
 
 
 def _resto(
@@ -1789,36 +1790,51 @@ LECTURA.update(
             "/api/notificaciones/agrupadas",
             "Notificaciones",
             "Your notifications, grouped (the bell)",
-            _LOGIN,
+            _NOTIF_PROPIO,
             strip_costs=True,
         ),
         "notificaciones_stats": _resto(
-            "/api/notificaciones/stats", "Notificaciones", "Counts of your notifications (the bell)", _LOGIN
+            "/api/notificaciones/stats", "Notificaciones", "Counts of your notifications (the bell)", _NOTIF_PROPIO
         ),
         "notificaciones": _resto(
-            "/api/notificaciones", "Notificaciones", "Your notifications", _NOTIFICACIONES, strip_costs=True
+            "/api/notificaciones",
+            "Notificaciones",
+            "Your notifications",
+            _NOTIFICACIONES,
+            _NOTIF_PROPIO,
+            strip_costs=True,
         ),
         "notificaciones_total": _resto(
-            "/api/notificaciones/total", "Notificaciones", "Total of your notifications", _NOTIFICACIONES
+            "/api/notificaciones/total", "Notificaciones", "Total of your notifications", _NOTIFICACIONES, _NOTIF_PROPIO
         ),
         "notificaciones_dashboard": _resto(
             "/api/notificaciones/dashboard",
             "Notificaciones",
             "Notifications dashboard",
             _NOTIFICACIONES,
+            _NOTIF_PROPIO,
             strip_costs=True,
         ),
         "notificaciones_ignoradas": _resto(
-            "/api/notificaciones/ignoradas", "Notificaciones", "Ignored notification rules", _NOTIFICACIONES
+            "/api/notificaciones/ignoradas",
+            "Notificaciones",
+            "Ignored notification rules",
+            _NOTIFICACIONES,
+            _NOTIF_PROPIO,
         ),
         "notificaciones_ignoradas_stats": _resto(
-            "/api/notificaciones/ignoradas/stats", "Notificaciones", "Counts of ignored notifications", _NOTIFICACIONES
+            "/api/notificaciones/ignoradas/stats",
+            "Notificaciones",
+            "Counts of ignored notifications",
+            _NOTIFICACIONES,
+            _NOTIF_PROPIO,
         ),
         "notificaciones_suscripciones_mias": _resto(
             "/api/notificaciones/suscripciones/me",
             "Notificaciones",
             "Your notification subscriptions",
             _NOTIFICACIONES,
+            _NOTIF_PROPIO,
         ),
         "notificaciones_suscripciones_usuario": _resto(
             "/api/notificaciones/suscripciones/usuarios/{usuario_id}",
@@ -2039,7 +2055,15 @@ def _d(
 def _ads(
     path: str, descripcion: str, slice_rows: str | None = None, drop_keys: tuple[str, ...] = _ADS_STAFF
 ) -> Entrada:
-    return _d(f"{_MA}{path}", "ML Ads", descripcion, _ADS, _ADS_TAB, drop_keys=drop_keys, slice_rows=slice_rows)
+    return _d(
+        f"{_MA}{path}",
+        "ML Ads",
+        descripcion,
+        _ADS,
+        (*_ADS_TAB, "ml_ads.ver"),
+        drop_keys=drop_keys,
+        slice_rows=slice_rows,
+    )
 
 
 def _rma(path: str, descripcion: str, requiere: tuple[str, ...] = (), slice_rows: str | None = None) -> Entrada:

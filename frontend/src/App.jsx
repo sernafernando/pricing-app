@@ -154,9 +154,9 @@ const protectedRoutes = [
   { path: '/ultimos-cambios', component: UltimosCambios, permiso: 'productos.ver_auditoria' },
   // No permiso: visible to any logged-in user (see AppLayout's outer auth
   // guard) — feature announcements are not a permission-gated concept.
-  { path: '/novedades', component: Novedades },
+  { path: '/novedades', component: Novedades, permiso: 'novedades.ver' },
   // No permiso: the help manual is for every logged-in user, like Novedades.
-  { path: '/ayuda', component: Ayuda },
+  { path: '/ayuda', component: Ayuda, permiso: 'ayuda.ver' },
   { path: '/admin', component: Admin, permiso: 'admin.ver_panel' },
   { path: '/gestion-pm', component: GestionPM, permiso: 'admin.gestionar_pms' },
   { path: '/api-docs', component: ApiDocs, permiso: 'admin.ver_api_docs' },
@@ -178,7 +178,7 @@ const protectedRoutes = [
   { path: '/auditoria-stock', component: AuditoriaStock, permiso: 'ml_publicaciones.ver_auditoria_stock' },
   { path: '/metricas-ml/cargas', component: CargasPdf, permisos: ['ventas_fuera.subir_pdf', 'ventas_fuera.ver_metricas_pdf'] },
   { path: '/gestion-full', component: GestionFull, permiso: 'gestion_full.ver' },
-  { path: '/ml-ads-aportes', component: MlAds, permiso: 'ml_metricas.ver' },
+  { path: '/ml-ads-aportes', component: MlAds, permiso: 'ml_ads.ver' },
   { path: '/dashboard-tplink', component: DashboardTPLink, permiso: 'dashboard_tplink.ver' },
   // The old dashboard's Admin tab, on its own route (S4); the page also asks for the ADMIN/SUPERADMIN role, as the tab did.
   { path: '/dashboard-ventas-fuera/vendedores-excluidos', component: VendedoresExcluidos, permiso: 'ventas_fuera.ver_dashboard' },
@@ -209,8 +209,8 @@ const protectedRoutes = [
   { path: '/crm/equipo', component: CrmEquipo, permiso: 'crm.ver_equipo' },
   { path: '/turbo-routing', component: TurboRouting, permiso: 'ordenes.gestionar_turbo_routing' },
   { path: '/cuentas-corrientes', component: CuentasCorrientes, permiso: 'reportes.ver_cuentas_corrientes' },
-  // Everyone (L-cumple): the birthdays for all; own Odoo events with odoo.calendario_tareas.
-  { path: '/calendario', component: OdooCalendario },
+  // Its own permission (owner 21/12); own Odoo events also need odoo.calendario_tareas.
+  { path: '/calendario', component: OdooCalendario, permiso: 'calendario.ver' },
   { path: '/config-operaciones', component: ConfigOperaciones, permiso: 'envios_flex.config' },
   { path: '/rma', component: Rma, permiso: 'rma.ver' },
   { path: '/control-deposito', component: ControlDeposito, permiso: 'rma.control_deposito' },
@@ -233,10 +233,10 @@ const protectedRoutes = [
   { path: '/rrhh/horarios', component: RRHHHorarios, permiso: 'rrhh.ver' },
   { path: '/rrhh/sueldos', component: RRHHSueldos, permiso: 'rrhh.ver' },
   { path: '/rrhh/horas-extras', component: RRHHHorasExtras, permiso: 'rrhh.ver_horas_extras' },
-  // Cumpleaños (owner, 2026-12-15): back as its own screen, open to any logged-in user.
-  { path: '/cumpleanos', component: RRHHCumpleanos },
-  // Mis pendientes: open to any logged-in user; each part checks its own permission.
-  { path: '/inicio', component: Inicio },
+  // Cumpleaños (owner, 2026-12-15): back as its own screen, with its own permission (owner 21/12).
+  { path: '/cumpleanos', component: RRHHCumpleanos, permiso: 'cumpleanos.ver' },
+  // Mis pendientes: its own permission (owner 21/12); each part also checks its own.
+  { path: '/inicio', component: Inicio, permiso: 'pendientes.ver' },
   { path: '/rrhh/reportes', component: RRHHReportes, permiso: 'rrhh.ver' },
   // ── Administración (sector empresa) ────────────
   { path: '/administracion/proveedores', component: AdministracionProveedores, permiso: 'administracion.ver_proveedores' },
