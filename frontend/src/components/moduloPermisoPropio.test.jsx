@@ -13,6 +13,7 @@ import BirthdayBadge from './BirthdayBadge';
 import NotificationBell from './NotificationBell';
 import { reiniciarMenuPersonal } from '../store/menuPersonalStore';
 import { SCREENS } from '../registry/screenCatalog';
+import appSource from '../App.jsx?raw';
 
 const permisos = vi.hoisted(() => ({ actuales: new Set() }));
 const mockApi = vi.hoisted(() => ({ get: vi.fn(), guardar: vi.fn(), restablecer: vi.fn() }));
@@ -88,6 +89,13 @@ describe('modules with their own permission', () => {
     expect(porRuta['/ml-ads-aportes']).toEqual(['ml_ads.ver']);
     expect(porRuta['/novedades']).toEqual(['novedades.ver']);
     expect(porRuta['/ayuda']).toEqual(['ayuda.ver']);
+  });
+
+  it('opens the Notificaciones page only with notificaciones.ver too, which every call it makes asks', () => {
+    expect(appSource).toMatch(
+      /\{ path: '\/notificaciones', component: Notificaciones, permiso: 'reportes\.ver_notificaciones', ademas: \['notificaciones\.ver'\] \}/,
+    );
+    expect(appSource).toMatch(/permisos=\{ademas \?\? permisos\} requireAll=\{Boolean\(ademas\)\}/);
   });
 
   it('hides the birthday badge and asks nothing without cumpleanos.ver', () => {

@@ -186,7 +186,9 @@ const protectedRoutes = [
   { path: '/calculos', component: Calculos, permiso: 'reportes.ver_calculadora' },
   { path: '/items-sin-mla', component: ItemsSinMLA, permiso: 'admin.ver_items_sin_mla' },
   { path: '/test-stats-dinamicos', component: TestStatsDinamicos, permiso: 'admin.sincronizar' },
-  { path: '/notificaciones', component: Notificaciones, permiso: 'reportes.ver_notificaciones' },
+  // `ademas`: permissions required on top of the route's (all of them): every call this page makes asks
+  // notificaciones.ver (owner 21/12), so without it the page would open on 403s.
+  { path: '/notificaciones', component: Notificaciones, permiso: 'reportes.ver_notificaciones', ademas: ['notificaciones.ver'] },
   { path: '/pedidos-preparacion', component: PedidosPreparacion, permiso: 'ordenes.ver_preparacion' },
   { path: '/produccion', component: Produccion, permiso: 'produccion.ver_combos' },
   { path: '/prearmado', component: Prearmado, permiso: 'produccion.prearmar_combos' },
@@ -263,10 +265,10 @@ const protectedRoutes = [
 ];
 
 // --- render helper: preserves the ProtectedRoute wrapping shape ---
-function renderProtectedRoute({ path, component, permiso, permisos }) {
+function renderProtectedRoute({ path, component, permiso, permisos, ademas }) {
   const el = lazyElement(component);
   const guarded = (permiso || permisos)
-    ? <ProtectedRoute permiso={permiso} permisos={permisos}>{el}</ProtectedRoute>
+    ? <ProtectedRoute permiso={permiso} permisos={ademas ?? permisos} requireAll={Boolean(ademas)}>{el}</ProtectedRoute>
     : el; // routes with no per-route permission rely on the outer AppLayout guard
   return <Route key={path} path={path} element={guarded} />;
 }
