@@ -127,3 +127,37 @@ def test_everyone_else_sees_every_stores_campaigns(client, db, rol_admin, admin_
     body = client.get(f"{BASE}/campanias", headers=admin_auth_headers, params=RANGE).json()
 
     assert sorted(c["tienda"] for c in body["campaigns"]) == ["Gauss", "TP-Link"]
+
+
+def test_a_line_built_from_the_coupon_fee_alone_can_be_picked(client, db, rol_admin, admin_auth_headers) -> None:
+    """An order whose discounts ML never gave has lines with `detail_index` -1; when they wait for a pick, the pick is
+    accepted like any other line's."""
+    from tests.services.test_ml_coupon_campaigns_ml_mirror import campaign, sale, stores
+
+    stores(db)
+    campaign(db, 1996291, "12", "45000", "24000")
+    campaign(db, 1996242, "12", "164889", "24000")
+    sale(db, 2, [("MLA2", 1, "200000")], "24000")  # no line: both campaigns match
+    grant(db, rol_admin, GANANCIA, GESTIONAR)
+    db.commit()
+
+    pending = client.get(f"{BASE}/campanias", headers=admin_auth_headers, params=RANGE).json()["pending"]
+    assert [(p["order_id"], p["detail_index"], p["item_index"]) for p in pending] == [(2, -1, 0)]
+    body = {"order_id": 2, "detail_index": -1, "item_index": 0, "campaign_id": 1996291}
+    res = client.post(f"{BASE}/asignaciones", headers=admin_auth_headers, json=body)
+    assert (res.status_code, res.json()) == (201, {"how": "manual", "campaign_id": 1996291})
+
+
+def test_a_tp_link_only_user_is_refused_when_the_store_has_no_name(
+    client, db, rol_admin, admin_auth_headers, monkeypatch
+) -> None:
+    from app.services.ml_coupon_campaigns import report
+    from tests.services.test_ml_coupon_campaigns_ml_mirror import campaign, stores
+
+    stores(db)
+    campaign(db, 9001, "5", "20000", "8000", tienda="Gauss")
+    grant(db, rol_admin, GANANCIA, "tplink.solo")
+    db.commit()
+    monkeypatch.setattr(report, "store_names", lambda _db: {})
+
+    assert client.get(f"{BASE}/campanias", headers=admin_auth_headers, params=RANGE).status_code == 503

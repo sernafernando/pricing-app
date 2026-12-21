@@ -516,7 +516,8 @@ class CouponCampaignsOut(BaseModel):
 
 class CouponPickIn(BaseModel):
     order_id: int
-    detail_index: int = Field(ge=0)
+    # -1: a line built from the payment's `coupon_fee` alone (ML never gave the order's discounts), one per item.
+    detail_index: int = Field(ge=-1)
     item_index: int = Field(ge=0)
     campaign_id: Optional[int] = None
 
@@ -530,20 +531,25 @@ def _opt_money(value: Optional[Decimal]) -> Optional[float]:
     return None if value is None else _money(Decimal(value))
 
 
+def _tp_unconfigured() -> Exception:
+    return api_error(
+        status.HTTP_503_SERVICE_UNAVAILABLE, ErrorCode.MISSING_CONFIGURATION, "La tienda TP-Link no está configurada"
+    )
+
+
 def _locked_tienda(db: Session, user: Usuario) -> Optional[str]:
     """The store a TP-Link-only user is locked to (the `tplink` clave's name); None for everyone else. Fails closed
-    (503) when the TP-Link store is not configured."""
+    (503) when the TP-Link store is not configured or has no name."""
     if not tplink_solo.es_tplink_solo(db, user):
         return None
     try:
         ids = require_store_ids_for_clave(db, TPLINK_CLAVE)
     except StoreClaveNotConfigured:
-        raise api_error(
-            status.HTTP_503_SERVICE_UNAVAILABLE,
-            ErrorCode.MISSING_CONFIGURATION,
-            "La tienda TP-Link no está configurada",
-        )
-    return coupon_report.store_names(db).get(int(ids[0]))
+        raise _tp_unconfigured()
+    name = coupon_report.store_names(db).get(int(ids[0]))
+    if name is None:
+        raise _tp_unconfigured()
+    return name
 
 
 @router.get("/cupones/campanias", response_model=CouponCampaignsOut)
