@@ -178,6 +178,25 @@ describe('CS-1: page load + product list renders', () => {
     expect(screen.getByText('Seg.')).toBeInTheDocument();
   });
 
+  it('shows "Verificar costo de envío" only on rows whose Clásica publications have different shipping costs', async () => {
+    setupApiMocks({
+      productos: [
+        makeProducto({ item_id: 'E1', descripcion: 'Producto Envios', envio_clasica_rango: { minimo: 6790, maximo: 8290, usado: 8290 } }),
+        makeProducto({ item_id: 'E2', descripcion: 'Producto Igual', envio_clasica_rango: null }),
+      ],
+      total: 2,
+    });
+    await act(async () => {
+      renderWithRouter(<Productos />);
+    });
+    await waitFor(() => expect(screen.getByText('Producto Igual')).toBeInTheDocument());
+    expect(document.querySelectorAll('[data-envio-clasica-rango]')).toHaveLength(1);
+    expect(screen.getByText('Verificar costo de envío')).toHaveAttribute(
+      'title',
+      'Envíos entre $6.790 y $8.290 en sus publicaciones Clásica; el markup usa el más alto ($8.290).',
+    );
+  });
+
   it('calls statsDinamicos on mount', async () => {
     await act(async () => {
       renderWithRouter(<Productos />);

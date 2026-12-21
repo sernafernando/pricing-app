@@ -19,7 +19,7 @@ from app.models.usuario import Usuario
 from datetime import date
 from app.api.deps import get_current_user, require_algun_permiso
 from app.api.endpoints.pricing import PERMISOS_EDITAR_PRODUCTOS_O_TIENDA
-from app.services.envio_real_service import resolver_costos_envio_batch
+from app.services.envio_real_service import RangoEnvioClasica, resolver_costos_envio_batch
 from app.services.productos_sell_in_out import MarkupCompanions, parse_contextos_query, resolver_sell_in_out_batch
 from app.services.costo_si import columna as costo_si_columna, lote as costo_si_lote
 from app.services.tienda_web_transf import markup_web_vivo_sql, unir_costos_si
@@ -1059,7 +1059,11 @@ def listar_productos(
     pubs_by_item, ofertas_by_mla, all_mla_list = cargar_ofertas_vigentes(db, all_item_ids_page, hoy)
 
     # ── Batch-resolve real shipping costs (one cross-DB query per page) ──────
-    envio_real_by_item: dict[int, float] = resolver_costos_envio_batch(db, all_item_ids_page, pubs_by_item=pubs_by_item)
+    # Plus the range of the Clásica MLAs' costs when they differ ("Verificar costo de envío"), same read.
+    envio_rango_by_item: dict[int, RangoEnvioClasica] = {}
+    envio_real_by_item: dict[int, float] = resolver_costos_envio_batch(
+        db, all_item_ids_page, pubs_by_item=pubs_by_item, rangos_clasica=envio_rango_by_item
+    )
 
     # ── Batch-resolve PPP (ERP weighted-average cost, informational only) ────
     ppp_by_item = resolver_ppp_batch(db, all_item_ids_page)
@@ -1307,6 +1311,7 @@ def listar_productos(
             stock=producto_erp.stock,
             precio_lista_ml=producto_pricing.precio_lista_ml if producto_pricing else None,
             clasica_origin=clasica_origins_page.get(producto_erp.item_id),
+            envio_clasica_rango=envio_rango_by_item.get(producto_erp.item_id),
             # The stored markup only while the cost is known: the recompute never overwrites it from an unknown
             # cost, so without one it would be a stale figure (interfaz §7: unknown is "—").
             markup=producto_pricing.markup_calculado if producto_pricing and costo_si_fila is not None else None,
@@ -2350,8 +2355,10 @@ def listar_productos_tienda(
     )
 
     # ── Batch-resolve real shipping costs (one cross-DB query per page) ──────
+    # Plus the range of the Clásica MLAs' costs when they differ ("Verificar costo de envío"), same read.
+    envio_rango_by_item_t: dict[int, RangoEnvioClasica] = {}
     envio_real_by_item_t: dict[int, float] = resolver_costos_envio_batch(
-        db, item_ids_results, pubs_by_item=pubs_by_item_t
+        db, item_ids_results, pubs_by_item=pubs_by_item_t, rangos_clasica=envio_rango_by_item_t
     )
 
     # ── Batch-resolve PPP (ERP weighted-average cost, informational only) ────
@@ -2612,6 +2619,7 @@ def listar_productos_tienda(
                 stock=producto_erp.stock,
                 precio_lista_ml=producto_pricing.precio_lista_ml if producto_pricing else None,
                 clasica_origin=clasica_origins_page.get(producto_erp.item_id),
+                envio_clasica_rango=envio_rango_by_item_t.get(producto_erp.item_id),
                 # The stored markup only while the cost is known (interfaz §7), as in the Productos listing.
                 markup=(
                     producto_pricing.markup_calculado
@@ -2878,6 +2886,7 @@ def obtener_producto(
         producto_pricing and producto_pricing.precio_lista_ml and producto_pricing.participa_rebate
     )
     ctx_markups = None
+    envio_rango_d: dict[int, RangoEnvioClasica] = {}  # filled by the shipping batch below (same read)
     if precios_markup or rebate_u_oferta:
         try:
             ctx_markups = build_pricing_context(db)
@@ -2889,7 +2898,9 @@ def obtener_producto(
                 costo_si_lote.en_pesos(costo_d.costo, costo_d.moneda, ctx_markups.tipo_cambio_usd) if costo_d else None
             )
             costo_markups = None if costo_markups_ars is None else float(costo_markups_ars)
-            envio_real_markups = resolver_costos_envio_batch(db, [producto_erp.item_id], pubs_by_item=pubs_by_item_d)
+            envio_real_markups = resolver_costos_envio_batch(
+                db, [producto_erp.item_id], pubs_by_item=pubs_by_item_d, rangos_clasica=envio_rango_d
+            )
         except Exception as exc:
             if rebate_u_oferta:
                 # The listings fail without these inputs when they price a rebate
@@ -2995,6 +3006,7 @@ def obtener_producto(
         stock=producto_erp.stock,
         precio_lista_ml=producto_pricing.precio_lista_ml if producto_pricing else None,
         clasica_origin=clasica_origins(db, [producto_pricing]).get(producto_erp.item_id),
+        envio_clasica_rango=envio_rango_d.get(producto_erp.item_id),
         # The stored markup only while the cost is known (interfaz §7), as in the listings.
         markup=(
             producto_pricing.markup_calculado

@@ -67,6 +67,17 @@ class ClasicaOrigin(BaseModel):
     average_fallback: bool = False
 
 
+class EnvioClasicaRango(BaseModel):
+    """The shipping costs of the product's active Clásica publications when they differ (badge "Verificar costo de
+    envío"): the cheapest, the dearest and the one its Clásica markup uses (`envio_real_service.RangoEnvioClasica`)."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    minimo: float
+    maximo: float
+    usado: float
+
+
 class ProductoResponse(BaseModel):
     item_id: int
     codigo: str
@@ -85,6 +96,8 @@ class ProductoResponse(BaseModel):
     precio_lista_ml: Optional[float]
     # Set when the Clásica price was set by the automatic deletion from a kept markup (badge A/B); None = normal
     clasica_origin: Optional[ClasicaOrigin] = None
+    # Set when the product's Clásica MLAs have different shipping costs; None = one cost (no badge)
+    envio_clasica_rango: Optional[EnvioClasicaRango] = None
     markup: Optional[float]
     usuario_modifico: Optional[str]
     fecha_modificacion: Optional[datetime]
@@ -220,6 +233,8 @@ class ProductoTiendaResponse(BaseModel):
     precio_lista_ml: Optional[float]
     # Set when the Clásica price was set by the automatic deletion from a kept markup (badge A/B); None = normal
     clasica_origin: Optional[ClasicaOrigin] = None
+    # Set when the product's Clásica MLAs have different shipping costs; None = one cost (no badge)
+    envio_clasica_rango: Optional[EnvioClasicaRango] = None
     markup: Optional[float]
     usuario_modifico: Optional[str]
     fecha_modificacion: Optional[datetime]
