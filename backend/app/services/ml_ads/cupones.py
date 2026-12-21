@@ -1,32 +1,28 @@
-"""Coupon spend report for the ML Ads Cupones tab: sums of `ml_order_discount_lines` (`type='coupon'`).
+"""Coupon spend report for the ML Ads Cupones tab: the coupon lines (`ml_order_discount_lines`, `type='coupon'`) of
+the range's sales, with the seller-funded part read from the payment's `coupon_fee` (`report.range_sales`).
 
 Read-only. Sale day = MAX(`ml_payments_ops.date_approved`) as a Buenos Aires calendar day (Ventas /
-accreditation). Official store = current `mlp_official_store_id` of the line's MLA (not the store at sale
-time). `agrupar=cupon` keys on `meli_campaign`. Units count once per `(order_id, item_index)`. No new ingest
+accreditation). `agrupar=tienda` keys on the store the campaigns table puts the sale in; `agrupar=cupon` keys on
+`meli_campaign`. Units count once per `(order_id, item_index)`, except by store (the order's units). No new ingest
 and no effect on Métricas.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import date
 from decimal import Decimal
 from typing import Optional, Literal
-from zoneinfo import ZoneInfo
 
-from sqlalchemy import Date, and_, cast, func, select
 from sqlalchemy.orm import Session
 
-from app.core.constants import BUSINESS_TIMEZONE
 from app.models.ml_order_discounts import MlOrderDiscountLine
-from app.models.ml_payments import MlPaymentOps
-from app.models.ml_tienda_oficial import MlTiendaOficial
-from app.services.ml_ventas_desglose.breakdown_service import RELEVANT_PAYMENT_STATUSES
+from app.models.ml_orders_ops import MlOrderItemOps
+from app.services.ml_coupon_campaigns import report as coupon_report
 from app.services.sell_out.alcance import stores_por_mla
 
 Agrupar = Literal["cupon", "tienda", "mla", "campania"]
 AGRUPAR: frozenset[str] = frozenset({"cupon", "tienda", "mla", "campania"})
-BUSINESS_TZ = ZoneInfo(BUSINESS_TIMEZONE)
 
 
 @dataclass(frozen=True)
@@ -55,54 +51,6 @@ def _money(value: Decimal | None) -> Decimal:
     return Decimal("0") if value is None else Decimal(value)
 
 
-def _utc_window(desde: date, hasta: date) -> tuple[datetime, datetime]:
-    """`[desde 00:00, hasta+1 00:00)` in Buenos Aires, as UTC bounds for `date_approved`."""
-    start = datetime.combine(desde, time.min, tzinfo=BUSINESS_TZ).astimezone(timezone.utc)
-    end = datetime.combine(hasta + timedelta(days=1), time.min, tzinfo=BUSINESS_TZ).astimezone(timezone.utc)
-    return start, end
-
-
-def _business_day(expr, *, sqlite: bool):
-    """SQL: Buenos Aires calendar day of a timestamptz (`date_approved`)."""
-    if sqlite:
-        # SQLite stores the UTC wall clock as text; Buenos Aires is fixed UTC-3 (no DST).
-        offset = datetime.now(BUSINESS_TZ).utcoffset() or timedelta(0)
-        return func.date(expr, f"{int(offset.total_seconds() // 3600):+d} hours")
-    return cast(func.timezone(BUSINESS_TIMEZONE, expr), Date)
-
-
-def _sale_days(db: Session, desde: date, hasta: date) -> dict[int, date]:
-    """order_id → Buenos Aires sale day for orders whose accreditation day falls in `[desde, hasta]`."""
-    sqlite = db.get_bind().dialect.name == "sqlite"
-    start_utc, end_utc = _utc_window(desde, hasta)
-    approved_at = func.max(MlPaymentOps.date_approved)
-    sale_day = _business_day(approved_at, sqlite=sqlite)
-    stmt = (
-        select(MlPaymentOps.order_id, sale_day)
-        .where(
-            MlPaymentOps.status.in_(sorted(RELEVANT_PAYMENT_STATUSES)),
-            MlPaymentOps.date_approved.isnot(None),
-            MlPaymentOps.date_approved >= start_utc,
-            MlPaymentOps.date_approved < end_utc,
-        )
-        .group_by(MlPaymentOps.order_id)
-        .having(and_(sale_day >= desde, sale_day <= hasta))
-    )
-    out: dict[int, date] = {}
-    for order_id, when in db.execute(stmt):
-        if when is None:
-            continue
-        out[int(order_id)] = when.date() if isinstance(when, datetime) else when
-    return out
-
-
-def _store_labels(db: Session, store_ids: set[int]) -> dict[int, str]:
-    if not store_ids:
-        return {}
-    rows = db.query(MlTiendaOficial.store_id, MlTiendaOficial.nombre).filter(MlTiendaOficial.store_id.in_(store_ids))
-    return {int(store_id): str(nombre) for store_id, nombre in rows}
-
-
 def _group_key(agrupar: Agrupar, *, campaign_id, meli_campaign, item_id, store_id) -> tuple[str, str]:
     if agrupar == "cupon":
         # Prod: coupon_id is unique per line; the reusable coupon identity is meli_campaign (C-MLA / P-MLA).
@@ -126,16 +74,36 @@ def _group_key(agrupar: Agrupar, *, campaign_id, meli_campaign, item_id, store_i
     return (str(int(store_id)), f"Tienda {int(store_id)}")
 
 
+def _units(db: Session, order_ids: set[int]) -> dict[tuple[int, str], int]:
+    """(order_id, item_id) → the order's units of that MLA."""
+    out: dict[tuple[int, str], int] = {}
+    if not order_ids:
+        return out
+    for order_id, item_id, quantity in db.query(
+        MlOrderItemOps.order_id, MlOrderItemOps.item_id, MlOrderItemOps.quantity
+    ).filter(MlOrderItemOps.order_id.in_(order_ids)):
+        key = (int(order_id), str(item_id))
+        out[key] = out.get(key, 0) + int(quantity or 1)
+    return out
+
+
 def cupones_report(
     db: Session, desde: date, hasta: date, agrupar: Agrupar, store_ids: Optional[set[int]] = None
 ) -> CuponesReport:
     """Coupon lines of sales whose accreditation day falls in `[desde, hasta]`, grouped as asked. `store_ids` (a
-    TP-Link-only user): only lines of MLAs currently in those stores; a line with no known store is left out."""
+    TP-Link-only user): only lines of MLAs currently in those stores; a line with no known store is left out.
+
+    "Cargo vendedor" is the seller-funded coupon as the campaigns table counts it (`report.range_sales`, the one source
+    of both, owner 21/12): the payment's `coupon_fee` spread over the order's coupon lines, net of a partial refund (a
+    fully refunded or cancelled sale keeps its whole fee); an ML-funded coupon is 0. A sale billed a `coupon_fee` whose
+    discounts ML never gave counts too, as a line per item. Grouped by store, each sale goes to the store of its
+    campaign (else of its order) with its units, so the store's row is the sum of its campaigns table section."""
     if agrupar not in AGRUPAR:
         raise ValueError(f"agrupar must be one of {sorted(AGRUPAR)}")
 
-    sale_days = _sale_days(db, desde, hasta)
-    if not sale_days:
+    ranged = coupon_report.range_sales(db, desde, hasta)
+    order_ids = {sale.order_id for sale in ranged.sales}
+    if not order_ids:
         return CuponesReport(
             desde=desde,
             hasta=hasta,
@@ -147,82 +115,121 @@ def cupones_report(
             grupos=[],
         )
 
-    order_ids = list(sale_days.keys())
-    lines = (
-        db.query(MlOrderDiscountLine)
-        .filter(MlOrderDiscountLine.type == "coupon", MlOrderDiscountLine.order_id.in_(order_ids))
-        .all()
-    )
-
-    mlas = {str(line.item_id) for line in lines if line.item_id}
-    stores = stores_por_mla(db, mlas) if agrupar == "tienda" or store_ids is not None else {}
-    if store_ids is not None:
-        lines = [line for line in lines if stores.get(str(line.item_id)) in store_ids]
-    names = _store_labels(db, {sid for sid in stores.values() if sid is not None}) if agrupar == "tienda" else {}
-
-    buckets: dict[str, dict] = {}
-    report_items: dict[tuple[int, int], int] = {}
-    for line in lines:
-        store_id = stores.get(str(line.item_id)) if agrupar == "tienda" else None
-        key, label = _group_key(
-            agrupar,
+    rows: list[_Row] = [
+        _Row(
+            order_id=int(line.order_id),
+            item_index=int(line.item_index),
+            item_id=line.item_id,
+            quantity=int(line.quantity or 0),
             campaign_id=line.campaign_id,
             meli_campaign=line.meli_campaign,
-            item_id=line.item_id,
-            store_id=store_id,
+            amount_seller=ranged.line_amounts.get(
+                (int(line.order_id), int(line.detail_index), int(line.item_index)), Decimal("0")
+            ),
+            amount_total=_money(line.amount_total),
         )
-        if agrupar == "tienda" and store_id is not None:
-            label = names.get(int(store_id), f"Tienda {int(store_id)}")
-        bucket = buckets.get(key)
-        if bucket is None:
-            bucket = {
-                "key": key,
-                "label": label,
-                "amount_seller": Decimal("0"),
-                "amount_total": Decimal("0"),
-                "orders": set(),
-                "items": {},  # (order_id, item_index) → quantity (once)
-            }
-            buckets[key] = bucket
-        bucket["amount_seller"] += _money(line.amount_seller)
-        bucket["amount_total"] += _money(line.amount_total)
-        bucket["orders"].add(int(line.order_id))
-        item_key = (int(line.order_id), int(line.item_index))
-        qty = int(line.quantity or 0)
-        if item_key not in bucket["items"]:
-            bucket["items"][item_key] = qty
-        if item_key not in report_items:
-            report_items[item_key] = qty
+        for line in db.query(MlOrderDiscountLine).filter(
+            MlOrderDiscountLine.type == "coupon", MlOrderDiscountLine.order_id.in_(order_ids)
+        )
+    ]
+    fee_only = [line for line in ranged.lines if line.detail_index == -1]
+    units = _units(db, {line.order_id for line in fee_only})
+    rows += [
+        _Row(
+            order_id=line.order_id,
+            item_index=-1 - line.item_index,  # never one of the order's discount lines
+            item_id=line.item_id,
+            quantity=units.get((line.order_id, str(line.item_id)), 0),
+            campaign_id=None,
+            meli_campaign=None,
+            amount_seller=ranged.line_amounts.get(line.key, Decimal("0")),
+            amount_total=line.amount_total,
+        )
+        for line in fee_only
+    ]
 
-    grupos = [
+    mlas = {str(row.item_id) for row in rows if row.item_id}
+    if store_ids is not None:
+        stores = stores_por_mla(db, mlas)
+        rows = [row for row in rows if stores.get(str(row.item_id)) in store_ids]
+    if agrupar == "tienda":
+        grupos = _by_store(ranged.sales, rows)
+    else:
+        grupos = _grouped(agrupar, rows)
+    grupos.sort(key=lambda g: (-g.amount_seller, g.label))
+
+    report_items: dict[tuple[int, int], int] = {}
+    for row in rows:
+        report_items.setdefault((row.order_id, row.item_index), row.quantity)
+    return CuponesReport(
+        desde=desde,
+        hasta=hasta,
+        agrupar=agrupar,
+        amount_seller=sum((row.amount_seller for row in rows), Decimal("0")),
+        amount_total=sum((row.amount_total for row in rows), Decimal("0")),
+        ventas=len({row.order_id for row in rows}),
+        unidades=sum(report_items.values()),
+        grupos=grupos,
+    )
+
+
+@dataclass(frozen=True)
+class _Row:
+    order_id: int
+    item_index: int
+    item_id: Optional[str]
+    quantity: int
+    campaign_id: Optional[int]
+    meli_campaign: Optional[str]
+    amount_seller: Decimal
+    amount_total: Decimal
+
+
+def _grouped(agrupar: Agrupar, rows: list[_Row]) -> list[CuponesGrupo]:
+    buckets: dict[str, dict] = {}
+    for row in rows:
+        key, label = _group_key(
+            agrupar, campaign_id=row.campaign_id, meli_campaign=row.meli_campaign, item_id=row.item_id, store_id=None
+        )
+        bucket = buckets.setdefault(
+            key,
+            {"label": label, "amount_seller": Decimal("0"), "amount_total": Decimal("0"), "orders": set(), "items": {}},
+        )
+        bucket["amount_seller"] += row.amount_seller
+        bucket["amount_total"] += row.amount_total
+        bucket["orders"].add(row.order_id)
+        bucket["items"].setdefault((row.order_id, row.item_index), row.quantity)  # units once per (order, item_index)
+    return [
         CuponesGrupo(
-            key=b["key"],
+            key=key,
             label=b["label"],
             amount_seller=b["amount_seller"],
             amount_total=b["amount_total"],
             ventas=len(b["orders"]),
             unidades=sum(b["items"].values()),
         )
-        for b in buckets.values()
+        for key, b in buckets.items()
     ]
-    grupos.sort(key=lambda g: (-g.amount_seller, g.label))
 
-    all_orders: set[int] = set()
-    amount_seller = Decimal("0")
-    amount_total = Decimal("0")
-    for g in grupos:
-        amount_seller += g.amount_seller
-        amount_total += g.amount_total
-    for b in buckets.values():
-        all_orders |= b["orders"]
 
-    return CuponesReport(
-        desde=desde,
-        hasta=hasta,
-        agrupar=agrupar,
-        amount_seller=amount_seller,
-        amount_total=amount_total,
-        ventas=len(all_orders),
-        unidades=sum(report_items.values()),
-        grupos=grupos,
-    )
+def _by_store(sales: list, rows: list[_Row]) -> list[CuponesGrupo]:
+    """Each sale under the store the campaigns table puts it in, with its units (the order's): the row is that store's
+    section total."""
+    totals: dict[int, Decimal] = {}
+    for row in rows:
+        totals[row.order_id] = totals.get(row.order_id, Decimal("0")) + row.amount_total
+    buckets: dict[Optional[str], list] = {}
+    for sale in sales:
+        if sale.order_id in totals:
+            buckets.setdefault(sale.tienda, []).append(sale)
+    return [
+        CuponesGrupo(
+            key=tienda if tienda is not None else "sin_tienda",
+            label=tienda if tienda is not None else "Sin tienda",
+            amount_seller=sum((sale.amount for sale in mine), Decimal("0")),
+            amount_total=sum((totals[sale.order_id] for sale in mine), Decimal("0")),
+            ventas=len(mine),
+            unidades=sum(sale.units for sale in mine),
+        )
+        for tienda, mine in buckets.items()
+    ]

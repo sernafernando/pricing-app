@@ -1,4 +1,6 @@
-"""ML Ads Cupones tab — read of `ml_order_discount_lines` (`type=coupon`) grouped for the spend report."""
+"""ML Ads Cupones tab — read of `ml_order_discount_lines` (`type=coupon`) grouped for the spend report. The seller part
+is the payment's `coupon_fee` (owner 21/12: one source with the campaigns table), so a seller-funded line here is seeded
+with its fee."""
 
 from __future__ import annotations
 
@@ -7,7 +9,8 @@ from decimal import Decimal
 
 from app.models.mercadolibre_item_publicado import MercadoLibreItemPublicado
 from app.models.ml_order_discounts import MlOrderDiscountLine
-from app.models.ml_payments import MlPaymentOps
+from app.models.ml_orders_ops import MlOrderItemOps
+from app.models.ml_payments import MlPaymentCharge, MlPaymentOps
 from app.models.ml_tienda_oficial import MlTiendaOficial
 from app.services.ml_ads import cupones
 
@@ -42,6 +45,17 @@ def _line(
     campaign_id: int | None = None,
     meli_campaign: str | None = None,
 ) -> None:
+    if seller > 0:
+        # ML bills the seller-funded coupon as the payment's `coupon_fee` (one per payment).
+        fee = (
+            db.query(MlPaymentCharge)
+            .filter(MlPaymentCharge.payment_id == order_id * 10, MlPaymentCharge.name == "coupon_fee")
+            .one_or_none()
+        )
+        if fee is None:
+            db.add(MlPaymentCharge(payment_id=order_id * 10, name="coupon_fee", type="coupon", amount=seller))
+        else:
+            fee.amount += seller
     db.add(
         MlOrderDiscountLine(
             order_id=order_id,
@@ -258,6 +272,8 @@ class TestCuponesReport:
                 mlp_official_store_id=55,
             )
         )
+        # The sale's store is its items' (the campaigns table's rule).
+        db.add(MlOrderItemOps(order_id=1, item_id="MLA1", quantity=1, unit_price=Decimal("100")))
         _payment(db, order_id=1, day=date(2026, 12, 1))
         _line(
             db,
@@ -270,9 +286,46 @@ class TestCuponesReport:
         )
         db.commit()
         got = cupones.cupones_report(db, date(2026, 12, 1), date(2026, 12, 1), "tienda")
-        assert got.grupos[0].key == "55"
+        # Keyed by the store's name, the one the campaigns table groups its sections by.
+        assert got.grupos[0].key == "TP-Link"
         assert got.grupos[0].label == "TP-Link"
 
     def test_empty_range_is_zeros(self, db) -> None:
         got = cupones.cupones_report(db, date(2026, 1, 1), date(2026, 1, 2), "cupon")
         assert (got.ventas, got.unidades, got.grupos) == (0, 0, [])
+
+
+class TestSellerPartIsTheCouponFee:
+    def test_a_line_the_discounts_api_calls_ml_funded_counts_the_payments_coupon_fee(self, db) -> None:
+        """gbs 21/12: the tab summed the discounts API's `amount_seller` (1,63M in December) while the campaigns table
+        summed `coupon_fee` (2,07M). A line that says `seller: 0` but whose payment was billed a fee is seller cost."""
+        _payment(db, order_id=1, day=date(2026, 12, 1))
+        _line(db, order_id=1, coupon_id=1, item_id="MLA1", seller=Decimal("0"), total=Decimal("15"), meli_campaign="C")
+        db.add(MlPaymentCharge(payment_id=10, name="coupon_fee", type="coupon", amount=Decimal("15")))
+        db.commit()
+
+        got = cupones.cupones_report(db, date(2026, 12, 1), date(2026, 12, 1), "cupon")
+
+        assert (got.amount_seller, got.amount_total, got.ventas) == (Decimal("15"), Decimal("15"), 1)
+
+    def test_a_discounts_api_seller_amount_without_a_coupon_fee_is_not_seller_cost(self, db) -> None:
+        _payment(db, order_id=1, day=date(2026, 12, 1))
+        db.add(
+            MlOrderDiscountLine(
+                order_id=1,
+                detail_index=0,
+                item_index=0,
+                type="coupon",
+                coupon_id=1,
+                item_id="MLA1",
+                quantity=1,
+                amount_seller=Decimal("9"),
+                amount_total=Decimal("9"),
+                meli_campaign="C",
+            )
+        )
+        db.commit()
+
+        got = cupones.cupones_report(db, date(2026, 12, 1), date(2026, 12, 1), "cupon")
+
+        assert (got.amount_seller, got.amount_total, got.ventas) == (Decimal("0"), Decimal("9"), 1)

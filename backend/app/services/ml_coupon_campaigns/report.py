@@ -2,19 +2,22 @@
 
 Lists the stored seller coupon campaigns live at some point of `[desde, hasta]` (Buenos Aires days). For each:
 - "Según ML": `used_coupons` and `budget - remaining_budget` as the worker last stored them (`synced_at`);
-- "Según nuestras ventas": the seller-funded coupon lines attributed to it (`attribution.attribute`) over the
-  campaign's whole life, so both sides cover the same window: distinct orders and the sum of `amount_seller`;
+- "Según nuestras ventas": the range's seller-funded coupon sales attributed to it (`attribution.attribute`), counted
+  as the Cupones tab counts them (`range_sales`, the one source of both, owner 21/12): orders, the sum of their
+  `coupon_fee`, their units and their gross;
 - "Diferencia": ours minus ML's (orders minus used coupons, amount minus consumed).
 
 Sales are counted as the Cupones report counts them (`services/ml_ads/cupones.py`): orders with a payment in a relevant
 status (`RELEVANT_PAYMENT_STATUSES`), dated by the newest payment approval, so a cancelled order never counts. A fully
 refunded order is left out of "Según nuestras ventas" and counted apart (`refunded_*`, `devueltas_orders`) so it can
 be reconciled with ML; a partial refund keeps the order and counts the coupon net of the refunded share. ML's figures
-always cover the campaign's whole life: `range_cuts_campaign` says when the range leaves part of it out. The range's
-lines that wait for a pick (`ambiguous`) or have no campaign (`none`) are listed apart with their candidates.
+always cover the campaign's whole life: `range_cuts_campaign` says when the range leaves part of it out, so ours (the
+range) and ML's differ. The range's lines that wait for a pick (`ambiguous`) or have no campaign (`none`) are listed
+apart with their candidates. `sections` gives, per store, the campaign rows plus explicit rows ("Por elegir", "Sin
+asignar", "Devueltas o canceladas", "Cupón pagado por ML") that add up to the store's row of the Cupones tab.
 
 Each campaign also carries its `aportes` (ml-coupon-campaigns S3): what its live coupon contributions cover of its
-attributed cost over its life, on the Ads aportes rule (`contributions.coupon_aportes`), and `net_amount`, the cost
+attributed cost over its life cut to the range, on the Ads aportes rule (`contributions.coupon_aportes`), and `net_amount`, the cost
 they leave. `attributed_daily` is that cost per campaign and sale day, the spend coupon contributions apply to.
 """
 
@@ -102,6 +105,7 @@ class CampaignsReport:
     por_elegir_orders: int = 0
     sin_asignar_orders: int = 0
     devueltas_orders: int = 0
+    sections: list["StoreSection"] = field(default_factory=list)
 
 
 def _utc(when: Optional[datetime]) -> Optional[datetime]:
@@ -126,18 +130,6 @@ def _rule(c: MlCouponCampaign) -> CampaignRule:
         min_purchase=c.min_purchase_amount,
         tienda=c.tienda,
     )
-
-
-def _window(shown: list[CampaignRule], start: datetime, end: datetime) -> tuple[datetime, datetime]:
-    """The span the lines are read from: the range plus every shown campaign's life. A campaign with an open end does
-    not widen the span on that side (it would read the whole coupon history)."""
-    lo, hi = start, end
-    for r in shown:
-        if r.start is not None:
-            lo = min(lo, r.start)
-        if r.finish is not None:
-            hi = max(hi, r.finish + timedelta(seconds=1))
-    return lo, hi
 
 
 @dataclass(frozen=True)
@@ -360,14 +352,23 @@ def _order_figures(db: Session, order_ids: set[int]) -> dict[int, Order]:
     if not order_ids:
         return figures
     units: dict[int, int] = {}
-    for order_id, quantity in db.query(MlOrderItemOps.order_id, MlOrderItemOps.quantity).filter(
-        MlOrderItemOps.order_id.in_(order_ids)
-    ):
+    priced: dict[int, Decimal] = {}
+    for order_id, quantity, price in db.query(
+        MlOrderItemOps.order_id, MlOrderItemOps.quantity, MlOrderItemOps.unit_price
+    ).filter(MlOrderItemOps.order_id.in_(order_ids)):
         units[int(order_id)] = units.get(int(order_id), 0) + int(quantity or 1)
-    for order_id, total in db.query(MlOrdersOps.order_id, MlOrdersOps.total_amount).filter(
-        MlOrdersOps.order_id.in_(order_ids)
-    ):
-        figures[int(order_id)] = Order(gross=Decimal(total or 0), units=units.get(int(order_id), 0))
+        if price is not None:
+            priced[int(order_id)] = priced.get(int(order_id), Decimal("0")) + Decimal(price) * int(quantity or 1)
+    totals = {
+        int(order_id): Decimal(total or 0)
+        for order_id, total in db.query(MlOrdersOps.order_id, MlOrdersOps.total_amount).filter(
+            MlOrdersOps.order_id.in_(order_ids)
+        )
+    }
+    for order_id in set(units) | set(totals):
+        # "Ventas brutas": the items' price x quantity; the order's `total_amount` only when no item has a price.
+        gross = priced.get(order_id) or totals.get(order_id, Decimal("0"))
+        figures[order_id] = Order(gross=gross, units=units.get(order_id, 0))
     return figures
 
 
@@ -442,6 +443,157 @@ def _consumed(c: MlCouponCampaign) -> Optional[Decimal]:
     return Decimal(c.budget) - Decimal(c.remaining_budget)
 
 
+CAMPAIGN = "campaign"
+POR_ELEGIR = "por_elegir"
+SIN_ASIGNAR = "sin_asignar"
+DEVUELTAS = "devueltas"
+PAGADO_ML = "pagado_ml"
+
+
+@dataclass(frozen=True)
+class CouponSale:
+    """One coupon sale of the range, as the Cupones tab and the campaigns table both count it (owner 21/12: "el desglose
+    de campañas no cuadra con lo que dice por tienda en el mismo periodo"). Every sale of the range with a coupon lands
+    in exactly one bucket: its campaign, "Por elegir", "Sin asignar", "Devueltas o canceladas" or "Cupón pagado por ML".
+    `tienda`: its campaign's store when it has one, else the order's store (None: unknown). `amount`: the seller-funded
+    coupon (`coupon_fee`), net of a partial refund; a fully refunded or cancelled sale keeps its whole fee and an
+    ML-funded one is 0. `campaign_id`: the campaign of its lines, also for a refunded sale."""
+
+    order_id: int
+    tienda: Optional[str]
+    kind: str
+    campaign_id: Optional[int]
+    amount: Decimal
+    units: int
+    gross: Decimal
+
+
+@dataclass(frozen=True)
+class SectionRow:
+    kind: str
+    campaign_id: Optional[int]
+    amount: Decimal
+    orders: int
+    units: int
+    gross: Decimal
+
+
+@dataclass(frozen=True)
+class StoreSection:
+    """A store's part of the campaigns table: its campaigns' rows and the explicit rows, which add up to `total`, the
+    store's row of the Cupones tab grouped by store."""
+
+    tienda: Optional[str]
+    rows: list[SectionRow]
+    total: SectionRow
+
+
+@dataclass(frozen=True)
+class RangeSales:
+    sales: list[CouponSale]
+    lines: list[CouponLine]  # the seller-funded lines of the range
+    attributed: dict[LineKey, Attribution]
+    line_amounts: dict[LineKey, Decimal]  # each seller-funded line's amount as its sale counts it
+    ml_funded: set[int]  # the range's coupon orders with no `coupon_fee`
+
+
+def _ml_funded_orders(db: Session, order_ids: set[int]) -> set[int]:
+    if not order_ids:
+        return set()
+    rows = db.query(MlOrderDiscountLine.order_id).filter(
+        MlOrderDiscountLine.type == "coupon", MlOrderDiscountLine.order_id.in_(order_ids)
+    )
+    return {int(order_id) for (order_id,) in rows.distinct()}
+
+
+def range_sales(db: Session, desde: date, hasta: date) -> RangeSales:
+    """The range's coupon sales (approved in `[desde, hasta]`, Buenos Aires days), each in its one bucket."""
+    start, end = _bounds(desde, hasta)
+    lines, sales = _lines(db, start, end)
+    stored = db.query(MlCouponCampaign).all()
+    stores_of = {int(c.campaign_id): c.tienda for c in stored}
+    attributed = attribute(lines, [_rule(c) for c in stored], current_picks(db, {line.order_id for line in lines}))
+    fee_orders = {line.order_id for line in lines}
+    ml_funded = _ml_funded_orders(db, set(sales) - fee_orders)
+    figures = _order_figures(db, fee_orders | ml_funded)
+    ml_stores = _stores(db, ml_funded)
+
+    by_order: dict[int, list[CouponLine]] = {}
+    for line in lines:
+        by_order.setdefault(line.order_id, []).append(line)
+    out: list[CouponSale] = []
+    line_amounts: dict[LineKey, Decimal] = {}
+    for order_id, order_lines in by_order.items():
+        sale = sales[order_id]
+        pairs = [(line, attributed[line.key]) for line in order_lines if line.key in attributed]
+        if not pairs:
+            continue  # no seller-funded share (a zero fee)
+        for line, _ in pairs:
+            line_amounts[line.key] = line.amount_seller if sale.refunded else _net(line, sale)
+        amount = sum((line_amounts[line.key] for line, _ in pairs), Decimal("0"))
+        # One coupon per sale: the order goes to the campaign of its largest attributed line.
+        chosen = max((p for p in pairs if p[1].campaign_id is not None), key=lambda p: p[0].amount_seller, default=None)
+        campaign_id = chosen[1].campaign_id if chosen is not None else None
+        found = [a for _, a in pairs]
+        if sale.refunded:
+            kind = DEVUELTAS
+        elif campaign_id is not None:
+            kind = CAMPAIGN
+        else:
+            kind = POR_ELEGIR if any(a.how == AMBIGUOUS for a in found) else SIN_ASIGNAR
+        tienda = (stores_of.get(campaign_id) if campaign_id is not None else None) or order_lines[0].tienda
+        order = figures.get(order_id, Order(gross=Decimal("0"), units=0))
+        gross = order.gross if sale.refunded else (order.gross * sale.net_share).quantize(CENT)
+        out.append(CouponSale(order_id, tienda, kind, campaign_id, amount, order.units, gross))
+    for order_id in ml_funded:
+        order = figures.get(order_id, Order(gross=Decimal("0"), units=0))
+        out.append(
+            CouponSale(order_id, ml_stores.get(order_id), PAGADO_ML, None, Decimal("0"), order.units, order.gross)
+        )
+    out.sort(key=lambda s: s.order_id)
+    return RangeSales(sales=out, lines=lines, attributed=attributed, line_amounts=line_amounts, ml_funded=ml_funded)
+
+
+def _row(kind: str, campaign_id: Optional[int], sales: list[CouponSale]) -> SectionRow:
+    return SectionRow(
+        kind=kind,
+        campaign_id=campaign_id,
+        amount=sum((s.amount for s in sales), Decimal("0")),
+        orders=len(sales),
+        units=sum(s.units for s in sales),
+        gross=sum((s.gross for s in sales), Decimal("0")),
+    )
+
+
+EXPLICIT = (POR_ELEGIR, SIN_ASIGNAR, DEVUELTAS, PAGADO_ML)
+
+
+def sections(sales: list[CouponSale], shown: list[MlCouponCampaign]) -> list[StoreSection]:
+    """Per store: a row per campaign (one with no sale in the range included) and the explicit rows that have sales.
+    The rows add up to the total by construction: both come from the same sales."""
+    stores = {s.tienda for s in sales} | {c.tienda for c in shown}
+    out: list[StoreSection] = []
+    for tienda in sorted(stores, key=lambda t: (t is None, t or "")):
+        mine = [s for s in sales if s.tienda == tienda]
+        rows = [
+            _row(
+                CAMPAIGN, int(c.campaign_id), [s for s in mine if s.kind == CAMPAIGN and s.campaign_id == c.campaign_id]
+            )
+            for c in shown
+            if c.tienda == tienda
+        ]
+        listed = {r.campaign_id for r in rows}
+        # A campaign of another store (or none) that took a sale of this store still shows here, so the sum holds.
+        for number in sorted({s.campaign_id for s in mine if s.kind == CAMPAIGN} - listed):
+            rows.append(_row(CAMPAIGN, number, [s for s in mine if s.kind == CAMPAIGN and s.campaign_id == number]))
+        for kind in EXPLICIT:
+            picked = [s for s in mine if s.kind == kind]
+            if picked:
+                rows.append(_row(kind, None, picked))
+        out.append(StoreSection(tienda=tienda, rows=rows, total=_row("total", None, mine)))
+    return out
+
+
 def campaigns_report(db: Session, desde: date, hasta: date, tienda: Optional[str] = None) -> CampaignsReport:
     """`tienda`: only that store's campaigns and pending lines (the TP-Link role's view); None: every store."""
     start, end = _bounds(desde, hasta)
@@ -459,38 +611,14 @@ def campaigns_report(db: Session, desde: date, hasta: date, tienda: Optional[str
     synced = [_utc(c.synced_at) for c in stored if not c.ml_id.startswith(SEED_PREFIX)]
     got = CampaignsReport(desde=desde, hasta=hasta, synced_at=max(synced) if synced else None)
 
-    lo, hi = _window([rules[int(c.campaign_id)] for c in shown], start, end)
-    lines, sales = _lines(db, lo, hi)
-    by_key = {line.key: line for line in lines}
-    attributed = attribute(lines, rules.values(), current_picks(db, {line.order_id for line in lines}))
-
-    orders: dict[int, set[int]] = {}
-    amounts: dict[int, Decimal] = {}
-    refunded_orders: dict[int, set[int]] = {}
-    refunded_amounts: dict[int, Decimal] = {}
-    por_elegir: set[int] = set()
-    sin_asignar: set[int] = set()
-    devueltas: set[int] = set()
-    for key, a in attributed.items():
+    ranged = range_sales(db, desde, hasta)
+    own = [s for s in ranged.sales if tienda is None or s.tienda == tienda]
+    waiting = {s.order_id for s in own if s.kind in (POR_ELEGIR, SIN_ASIGNAR)}
+    by_key = {line.key: line for line in ranged.lines}
+    for key, a in ranged.attributed.items():
         line = by_key[key]
-        sale = sales[line.order_id]
-        if tienda is not None and line.tienda != tienda:
-            continue  # the store's own view counts only its orders (never one of unknown store)
-        in_range = start <= line.sold_at < end
-        if sale.refunded:
-            if in_range:
-                devueltas.add(line.order_id)
-            if a.campaign_id is not None:
-                refunded_orders.setdefault(a.campaign_id, set()).add(line.order_id)
-                refunded_amounts[a.campaign_id] = refunded_amounts.get(a.campaign_id, Decimal("0")) + line.amount_seller
-            continue
-        if a.campaign_id is not None:
-            orders.setdefault(a.campaign_id, set()).add(line.order_id)
-            amounts[a.campaign_id] = amounts.get(a.campaign_id, Decimal("0")) + _net(line, sale)
-            continue
-        if not in_range:
-            continue
-        (por_elegir if a.how == AMBIGUOUS else sin_asignar).add(line.order_id)
+        if a.campaign_id is not None or line.order_id not in waiting:
+            continue  # the store's own view lists only its orders (never one of unknown store)
         got.pending.append(
             PendingLine(
                 order_id=line.order_id,
@@ -504,27 +632,27 @@ def campaigns_report(db: Session, desde: date, hasta: date, tienda: Optional[str
             )
         )
     got.pending.sort(key=lambda p: (p.sold_at, p.order_id, p.detail_index, p.item_index))
-    got.por_elegir_orders = len(por_elegir)
-    got.sin_asignar_orders = len(sin_asignar)
-    got.devueltas_orders = len(devueltas)
+    got.por_elegir_orders = sum(1 for s in own if s.kind == POR_ELEGIR)
+    got.sin_asignar_orders = sum(1 for s in own if s.kind == SIN_ASIGNAR)
+    got.devueltas_orders = sum(1 for s in own if s.kind == DEVUELTAS)
+    got.sections = sections(own, shown)
 
     # Imported here: contributions reads this module's `attributed_daily`.
     from app.services.ml_ads.contributions import coupon_aportes
 
-    # The aportes cover the cost the row counts: the campaign's life cut to the window `our_amount` was read over.
-    figures = _order_figures(db, set().union(*orders.values()) if orders else set())
-    first, last = lo.astimezone(BUSINESS_TZ).date(), (hi - timedelta(microseconds=1)).astimezone(BUSINESS_TZ).date()
-    aportes = coupon_aportes(db, {int(c.campaign_id): (max(_life(c)[0], first), min(_life(c)[1], last)) for c in shown})
+    # The aportes cover the cost the row counts: the campaign's life cut to the range.
+    aportes = coupon_aportes(
+        db, {int(c.campaign_id): (max(_life(c)[0], desde), min(_life(c)[1], hasta)) for c in shown}
+    )
     for c in shown:
         number = int(c.campaign_id)
         consumed = _consumed(c)
-        ours = len(orders.get(number, set()))
-        amount = amounts.get(number, Decimal("0"))
+        mine = [s for s in own if s.kind == CAMPAIGN and s.campaign_id == number]
+        refunded = [s for s in own if s.kind == DEVUELTAS and s.campaign_id == number]
+        ours = len(mine)
+        amount = sum((s.amount for s in mine), Decimal("0"))
         covered = aportes.get(number, Decimal("0"))
-        # Net of a partial refund, like `our_amount`, so the ROI compares like with like.
-        gross = sum(
-            (figures[o].gross * sales[o].net_share for o in orders.get(number, set()) if o in figures), Decimal("0")
-        ).quantize(CENT)
+        gross = sum((s.gross for s in mine), Decimal("0"))
         got.campaigns.append(
             CampaignRow(
                 campaign_id=number,
@@ -542,15 +670,15 @@ def campaigns_report(db: Session, desde: date, hasta: date, tienda: Optional[str
                 our_amount=amount,
                 diff_orders=None if c.used_coupons is None else ours - int(c.used_coupons),
                 diff_amount=None if consumed is None else amount - consumed,
-                refunded_orders=len(refunded_orders.get(number, set())),
-                refunded_amount=refunded_amounts.get(number, Decimal("0")),
+                refunded_orders=len(refunded),
+                refunded_amount=sum((s.amount for s in refunded), Decimal("0")),
                 range_cuts_campaign=_cuts(rules[number], start, end),
                 aportes=covered,
                 net_amount=amount - covered,
                 tienda=c.tienda,
                 min_purchase=c.min_purchase_amount,
                 gross=gross,
-                units=sum(figures[o].units for o in orders.get(number, set()) if o in figures),
+                units=sum(s.units for s in mine),
                 roi=(gross / amount).quantize(CENT) if amount > 0 else None,
             )
         )
