@@ -102,5 +102,5 @@ class TestGetPersonaValidatesBeforeNetworkCall:
 
         result, wsid = asyncio.run(service.get_persona("20-12345678-6"))
         assert called["query_ws"] is True
-        assert wsid == "ws_sr_padron_a4"
-        assert result == {"estadoClave": "ACTIVO"}
+        assert wsid == "ws_sr_constancia_inscripcion"
+        assert result["estadoClave"] == "ACTIVO"

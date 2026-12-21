@@ -505,7 +505,11 @@ class Settings(BaseSettings):
     HIKVISION_USERNAME: Optional[str] = None
     HIKVISION_PASSWORD: Optional[str] = None
 
-    # AFIP SDK (afipsdk.com — Padrón A4, Constancia de Inscripción)
+    # AFIP/ARCA direct (WSAA + SOAP): Padrón A13 for base data and the
+    # Constancia de Inscripción (ws_sr_constancia_inscripcion, getPersona_v2,
+    # https://aws.arca.gob.ar/sr-padron/webservices/personaServiceA5) for the
+    # IVA condition. The cert must be authorized in ARCA for both services;
+    # A4 is no longer queried.
     AFIP_CUIT: Optional[str] = None
     # AFIP_ACCESS_TOKEN / AFIP_SDK_BASE_URL fueron eliminados al pasar a la
     # integración directa con ARCA (WSAA + padrón SOAP in-process). Pueden
@@ -514,6 +518,11 @@ class Settings(BaseSettings):
     # redeployando la imagen anterior.
     AFIP_ENVIRONMENT: str = "prod"  # "dev" para testing con CUIT 20409378472
     # Certificado digital de producción (generado con scripts/setup_afip_cert.py)
+    # Accepted PEM formats (afip_service._restore_pem rebuilds them all):
+    # real multi-line PEM, a single line with literal \n (any escaping level,
+    # CRLF too), the systemd EnvironmentFile form where an unquoted \n arrives
+    # as a bare `n`, and header+base64+footer glued with no separator.
+    # CERTIFICATE, PRIVATE KEY and RSA PRIVATE KEY blocks are supported.
     AFIP_CERT: Optional[str] = None
     AFIP_KEY: Optional[str] = None
 

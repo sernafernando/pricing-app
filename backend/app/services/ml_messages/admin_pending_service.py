@@ -34,7 +34,7 @@ logger = logging.getLogger(__name__)
 _OPEN_STATUSES = ("new", "in_progress")
 # Total budget for the whole padrón lookup, NOT for one HTTP request.
 # `get_persona` can chain up to four round-trips against ARCA (WSAA login +
-# query for A4, then the same again for the A13 fallback), and 8s was too
+# query for A13, then the same again for the Constancia de Inscripción), and 8s was too
 # tight for that: a healthy-but-slow ARCA turned into `afip_status`
 # "unavailable", which is exactly what the pending panel was showing on
 # every row. This runs inside the background drafting cycle, not a user
@@ -76,7 +76,7 @@ async def _enrich_afip(cuit: Optional[str]) -> Tuple[str, Dict[str, Any]]:
         return "unavailable", {}
 
     razon_social = persona.get("razonSocial") or persona.get("apellido")
-    condicion_iva = AfipService.extraer_condicion_iva(persona) if "impuesto" in persona else None
+    condicion_iva = AfipService.extraer_condicion_iva(persona)
     domicilio = AfipService.extraer_domicilio_fiscal(persona).get("direccion")
 
     if razon_social is None and condicion_iva is None and domicilio is None:
