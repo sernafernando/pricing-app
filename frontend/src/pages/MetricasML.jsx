@@ -336,6 +336,13 @@ export default function MetricasML() {
   const [searchQuery, setSearchQuery] = useState(fromUrl.searchQuery);
   const [productFilters, setProductFilters] = useState(fromUrl.productFilters);
   const [storeFilter, setStoreFilter] = useState(fromUrl.storeFilter);
+  // A TP-only user has no store nor brand filter on screen: a store or brand that came in a link would narrow the
+  // board with no visible control, so it is dropped (the backend keeps the TP scope).
+  useEffect(() => {
+    if (!tpSolo) return;
+    if (storeFilter) setStoreFilter('');
+    if (productFilters.marcas.length) setProductFilters((actual) => ({ ...actual, marcas: [] }));
+  }, [tpSolo, storeFilter, productFilters.marcas]);
   const { tiendas, getLabel } = useTiendasOficiales();
   const [pubStatus, setPubStatus] = useState(fromUrl.pubStatus);
   const [pubType, setPubType] = useState(fromUrl.pubType);
@@ -978,7 +985,7 @@ export default function MetricasML() {
         conIva={conIva}
         ocultas={ocultas}
         // Daniela D1 "ranking por marcas" (owner L4): the page's own Marca filter, also in the ranking's bar.
-        filtroMarcas={{ value: productFilters, onChange: withReset(setProductFilters), options: facets?.product }}
+        filtroMarcas={tpSolo ? undefined : { value: productFilters, onChange: withReset(setProductFilters), options: facets?.product }}
       />
     ));
   const groupControl = (
@@ -1071,7 +1078,7 @@ export default function MetricasML() {
     />
   );
   const productControl = (
-    <ProductFiltersPanel value={productFilters} onChange={withReset(setProductFilters)} options={facets?.product} hidePm={tpSolo} />
+    <ProductFiltersPanel value={productFilters} onChange={withReset(setProductFilters)} options={facets?.product} hidePm={tpSolo} hideMarca={tpSolo} />
   );
   const pubStatusControl = (
     <ToggleChips
@@ -1251,7 +1258,7 @@ export default function MetricasML() {
           {groupControl}
           {dimensionControl}
         </SheetSection>
-        <SheetSection legend="Tienda">{storeControl}</SheetSection>
+        {!tpSolo && <SheetSection legend="Tienda">{storeControl}</SheetSection>}
         {ivaControl && <SheetSection legend="IVA">{ivaControl}</SheetSection>}
         <SheetSection legend="Stock y ventas">
           {stockControl}
@@ -1264,14 +1271,14 @@ export default function MetricasML() {
             {alertChips}
           </div>
         </SheetSection>
-        <SheetFold title="Producto" hint={tpSolo ? 'Marcas, categorías, subcategorías' : 'Marcas, categorías, subcategorías, PMs'}>
+        <SheetFold title="Producto" hint={tpSolo ? 'Categorías, subcategorías' : 'Marcas, categorías, subcategorías, PMs'}>
           {productControl}
         </SheetFold>
         <SheetFold title="Publicación" hint="Estado y tipo (Clásica, Premium, Catálogo, Full)">
           {pubStatusControl}
           {pubTypeControl}
         </SheetFold>
-        <SheetFold title="Cálculo" hint={puedeVerGanancia ? 'Publicidad, Costos TP, Comparar con' : 'Comparar con'}>
+        <SheetFold title="Cálculo" hint={puedeVerGanancia ? (tpSolo ? 'Publicidad, Comparar con' : 'Publicidad, Costos TP, Comparar con') : 'Comparar con'}>
           {adsControl}
           {costosTpControl}
           {compareControl}
@@ -1349,7 +1356,7 @@ export default function MetricasML() {
       </div>
 
       <div className={styles.filterBand}>
-        {!esFuera && (
+        {!esFuera && !tpSolo && (
           <div className={styles.filterGroup}>
             <span
               className={styles.filterLabel}
@@ -1457,6 +1464,7 @@ export default function MetricasML() {
         )}
         <div ref={tableScrollerRef} className={styles.tableScroll} data-table-scroll>
           <BoardTable
+            tpSolo={tpSolo}
             rows={rows}
             columns={visibleColumns}
             groupBy={groupBy}

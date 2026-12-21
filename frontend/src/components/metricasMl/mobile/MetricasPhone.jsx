@@ -136,12 +136,12 @@ function KpiGrid({ kpis, canSeeMargin, tpSolo, noun, isVisible, grossLabel }) {
       <Kpi key="tg" label="Total Gauss" value={formatCompactMoney(tg.value)} valueTone={tg.value < 0 ? 'negative' : null} {...delta(tg.delta_pct, formatDeltaPct)} />
     ),
     canSeeMargin && tpSolo && tp && isVisible('total_tp') && (
-      <Kpi key="tp" label="Total TP" value={formatCompactMoney(tp.value)} valueTone={tp.value < 0 ? 'negative' : null} />
+      <Kpi key="tp" label="Total" value={formatCompactMoney(tp.value)} valueTone={tp.value < 0 ? 'negative' : null} />
     ),
     canSeeMargin && markup && isVisible('markup') && (
       <Kpi
         key="markup"
-        label={tpSolo ? 'Markup TP' : 'Markup promedio'}
+        label={tpSolo ? 'Markup' : 'Markup promedio'}
         value={formatPct(markup.value)}
         valueTone={markupTone(markup.value) === 'negative' ? 'negative' : null}
         {...delta(markup.delta_pp, formatDeltaPp)}

@@ -84,8 +84,10 @@ const INCOMPLETE_REASON_LABELS = {
 // verbatim — the backend names WHY the split failed, never a bare "no
 // reconcilia" that reads like an arithmetic bug in this panel.
 const RAZON_LABELS = {
-  venta_con_devolucion:
-    'Esta venta tuvo una devolución: no se sabe qué ítems volvieron, así que el IVA no se puede desglosar por alícuota.',
+  // gauss-devoluciones: an identified refund enters the split as a
+  // "Devolución" line; only an unidentifiable refunded product blocks it.
+  devolucion_producto_no_identificado:
+    'Venta con devolución: no se pudo identificar el producto devuelto, así que el IVA no se puede desglosar por alícuota.',
   item_sin_cantidad: 'Falta la cantidad de un ítem de esta venta.',
   // The historical case (PR3 froze costs only for new ingestions): most
   // sales made before it carry no frozen cost at all, and that must read
@@ -95,11 +97,30 @@ const RAZON_LABELS = {
   sin_pagos_sincronizados: 'Todavía no se sincronizaron los pagos de esta venta.',
 };
 
+// gauss-devoluciones: the cost counts the units the customer KEPT
+// (`quantity - devueltas`, the same reading the backend's cost uses).
+// `null` when a refund came back but whose units it was is unknown.
+// `devueltas` missing (older payloads) reads as nothing came back.
+function unidadesCosteadas(item) {
+  if (item.quantity == null) return null;
+  if (item.devueltas === null) return null;
+  return Math.max(0, item.quantity - (item.devueltas || 0));
+}
+
+function costoItemCantidad(item) {
+  if (item.quantity == null) return '';
+  if (item.devueltas === null) return ` (x${item.quantity} · no se sabe cuántas devolvió)`;
+  if (item.devueltas > 0) {
+    return ` (x${unidadesCosteadas(item)} de ${item.quantity} · devolvió ${item.devueltas})`;
+  }
+  return item.quantity > 1 ? ` (x${item.quantity})` : '';
+}
+
 // ml-ventas-modo-logistico PR5's deduction codes (`deducciones.py`), in the
 // same chain order the backend already applies them.
 const DEDUCCION_LABELS = {
   costo_mercaderia: 'Costo de mercadería',
-  costo_tp: 'Costo TP',
+  costo_tp: 'Costo',
   envio_flex: 'Envío Flex',
   varios: '% de varios',
 };
@@ -112,7 +133,7 @@ const DEDUCCION_LABELS = {
 function chainFrom(data) {
   const tp = data.cadena_total_tp;
   if (tp) {
-    return { ...tp, total: tp.total_tp ?? null, markup: tp.markup_tp ?? null, label: 'Total TP', markupLabel: 'Markup TP' };
+    return { ...tp, total: tp.total_tp ?? null, markup: tp.markup_tp ?? null, label: 'Total', markupLabel: 'Markup' };
   }
   const gauss = data.cadena_total_gauss;
   if (!gauss) return null;
@@ -620,7 +641,7 @@ export default function SaleDetailPanel({
                       <li key={`${index}-${item.item_id}-${item.variation_id ?? ''}`} className={styles.costoItemLine}>
                         <span className={styles.itemLineTitle}>
                           {item.title || item.item_id}
-                          {item.quantity && item.quantity > 1 ? ` (x${item.quantity})` : ''}
+                          {costoItemCantidad(item)}
                           {item.fuente && (
                             <span className={styles.itemLineFuente}>
                               {' '}
@@ -644,8 +665,11 @@ export default function SaleDetailPanel({
                                     item.tipo_cambio_fecha ? ` (${formatCostoFecha(item.tipo_cambio_fecha)})` : ''
                                   } = ${formatMoney(item.costo_unitario_ars)}`
                                 : formatMoney(item.costo_unitario_ars)}
-                              {item.quantity > 1
-                                ? ` c/u × ${item.quantity} = ${formatMoney(Number(item.costo_unitario_ars) * item.quantity)}`
+                              {unidadesCosteadas(item) !== null &&
+                              (unidadesCosteadas(item) !== 1 || item.devueltas > 0)
+                                ? ` c/u × ${unidadesCosteadas(item)} = ${formatMoney(
+                                    Number(item.costo_unitario_ars) * unidadesCosteadas(item),
+                                  )}`
                                 : ''}
                             </>
                           )}
@@ -670,7 +694,7 @@ export default function SaleDetailPanel({
                         "unknown". */}
                     <p className={styles.stateText}>
                       {(() => {
-                        if (cadenaTotal.tp_incompleto) return 'Total TP incompleto: falta el costo TP.';
+                        if (cadenaTotal.tp_incompleto) return 'Total incompleto: falta el costo.';
                         // A hidden cost is not an unknown one: it never names the missing link.
                         const unresolved = lineasGauss.find((linea) => linea.monto === null && !costoOculto(linea));
                         if (unresolved) {

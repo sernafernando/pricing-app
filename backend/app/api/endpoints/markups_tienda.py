@@ -25,6 +25,7 @@ from app.services.pricing_calculator import (
     costo_ars_actual,
     obtener_constantes_pricing,
     obtener_tipo_cambio_actual,
+    porcentaje_tienda,
 )
 from app.api.endpoints.productos_shared import computar_precio_sugerido
 
@@ -668,7 +669,7 @@ def _build_markup_sugerido_response(
     """Build the MarkupSugeridoResponse by recomputing precio_sugerido."""
     costo_ars = _costo_si_ars(db, producto)
     constantes = obtener_constantes_pricing(db)
-    varios_porcentaje = constantes.get("varios", 6.5)
+    varios_porcentaje = porcentaje_tienda(constantes)  # Costo D % (owner 21/12)
 
     # Fetch markup_clasica (same as the listing uses: producto_pricing.markup_calculado)
     producto_pricing = db.query(ProductoPricing).filter(ProductoPricing.item_id == item_id).first()

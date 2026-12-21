@@ -7,8 +7,9 @@ vi.mock('../services/api', () => ({
   default: { get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), delete: vi.fn() },
 }));
 
-// Audit (handoffs/tienda-sell-out-auditoria.md §4): the Gremio math reads varios from `pricing_constants`
-// (`/pricing-constants/actual`), as the backend does, never a hardcoded 7. Invented data.
+// Audit (handoffs/tienda-sell-out-auditoria.md §4): the Gremio math reads its % from `pricing_constants`
+// (`/pricing-constants/actual`), as the backend does, never a hardcoded 7. Owner 21/12: Tienda prices use the Costo D %,
+// not varios ("es solo cambiar el valor del 7,2% al 7% mantener las fórmulas"). Invented data.
 const producto = { item_id: 1, iva: 21, costo_si: { costo: 80000, moneda: 'ARS', costo_ars: 80000 } };
 
 const renderPricing = () =>
@@ -22,20 +23,20 @@ const renderPricing = () =>
     }),
   );
 
-describe('useTiendaPricing — varios from pricing_constants', () => {
+describe('useTiendaPricing — Costo D from pricing_constants', () => {
   beforeEach(() => {
     vi.clearAllMocks();
   });
 
-  it('builds the Gremio price with the varios of the current constants', async () => {
-    api.get.mockResolvedValue({ data: { varios_porcentaje: 7.2 } });
+  it('builds the Gremio price with the Costo D of the current constants, not varios', async () => {
+    api.get.mockResolvedValue({ data: { varios_porcentaje: 7.2, costo_d_porcentaje: 7.0 } });
 
     const { result } = renderPricing();
 
     await waitFor(() => expect(result.current.calcularPrecioDesdeMarkup(producto, '10')).not.toBeNull());
     expect(api.get).toHaveBeenCalledWith('/pricing-constants/actual');
-    expect(result.current.calcularPrecioDesdeMarkup(producto, '10').sin_iva).toBeCloseTo(80000 * 1.072 * 1.1, 6);
-    expect(result.current.calcularMarkupDesdePrecios(80000, 80000 * 1.072 * 1.1)).toBeCloseTo(10, 6);
+    expect(result.current.calcularPrecioDesdeMarkup(producto, '10').sin_iva).toBeCloseTo(80000 * 1.07 * 1.1, 6);
+    expect(result.current.calcularMarkupDesdePrecios(80000, 80000 * 1.07 * 1.1)).toBeCloseTo(10, 6);
   });
 
   it('gives no price while the constants are unknown', async () => {

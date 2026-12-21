@@ -21,11 +21,13 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.models.mercadolibre_item_publicado import MercadoLibreItemPublicado
+from app.models.ml_order_item_costo import MlOrderItemCosto
 from app.models.ml_order_metrics import MlOrderMetrics, MlOrderMetricsDirty
 from app.models.ml_orders_ops import MlOrderItemOps
 from app.models.ml_tienda_oficial import MlTiendaOficial
 from app.models.ml_venta_deduccion import MlVentaDeduccion
 from app.routers import ml_ventas_ops
+from app.services.ml_orders_ingestion.tp_cost_resolver import FUENTE_TP_LISTA_GBP
 from app.services.order_metrics.constants import CURRENT_FORMULA_VERSION
 from app.services.order_metrics.queue import POISON_THRESHOLD
 from tests.integration.test_ml_ventas_ops_sales_router import _order_ids, _seed_order
@@ -241,13 +243,16 @@ class TestExport:
         assert resp.status_code == 200
         rows = _csv_rows(resp)
         header = list(rows[0].keys())
-        assert not [col for col in header if "gauss" in col or ("markup" in col and "tp" not in col)]
-        assert {"costo_tp", "total_tp", "markup_tp", "tp_incompleto"} <= set(header)
+        # The Gauss columns of the regular export are gone; their place holds the TP figures under neutral names
+        # (owner 21/12: the TP-Link user never reads "TP"). GAUSS_AMOUNTS below still proves no Gauss value leaks.
+        assert not [col for col in header if "gauss" in col or col in GAUSS_CSV_COLUMNS]
+        assert not [col for col in header if "tp" in col.split("_")]
+        assert {"costo", "total", "markup", "incompleto"} <= set(header)
         assert sorted(int(r["orden"]) for r in rows) == [98002, 98003, 98005, 98006]
         for amount in GAUSS_AMOUNTS:
             assert amount not in resp.text
         incompleto = next(r for r in rows if r["orden"] == "98003")
-        assert (incompleto["total_tp"], incompleto["tp_incompleto"]) == ("", "si")
+        assert (incompleto["total"], incompleto["incompleto"]) == ("", "si")
 
     def test_a_non_tp_store_filter_exports_no_row(self, client, admin_auth_headers, tp_solo):
         resp = client.get("/api/ml-ventas-ops/sales/export", params={"stores": str(GAUSS)}, headers=admin_auth_headers)
@@ -282,6 +287,43 @@ class TestDetail:
             ("varios", 20.0),
         ]
         assert "futuro_gauss" not in resp.text
+
+    def test_a_gbp_list_fallback_cost_names_its_source_without_tp_wording(
+        self, db, client, admin_auth_headers, tp_solo
+    ):
+        """An item costed by the GBP list fallback (`lista_gbp`) labels the cost
+        line with where the figure came from; no "TP" word for this role."""
+        db.add(
+            MlOrderItemCosto(
+                order_id=98002,
+                item_id="MLA2",
+                costo_origen=Decimal("1"),
+                moneda="ARS",
+                costo_unitario_ars=Decimal("1"),
+                iva_pct=Decimal("21"),
+                precio_unitario=Decimal("1500"),
+                fuente="erp_publicacion",
+                producto_item_id=1,
+                costo_tp_origen=Decimal("300"),
+                costo_tp_moneda="ARS",
+                costo_tp_unitario_ars=Decimal("300"),
+                costo_tp_fuente=FUENTE_TP_LISTA_GBP,
+                costo_tp_at=SEP_1,
+            )
+        )
+        db.commit()
+
+        resp = client.get("/api/ml-ventas-ops/orders/98002", headers=admin_auth_headers)
+
+        _assert_no_gauss(resp)
+        linea = resp.json()["cadena_total_tp"]["lineas"][0]
+        assert (linea["code"], linea["monto"], linea["concepto"]) == ("costo_tp", 300.0, "Costo (precio de lista)")
+        assert "TP" not in linea["concepto"]
+
+    def test_a_list8_cost_keeps_the_static_label(self, client, admin_auth_headers, tp_solo):
+        resp = client.get("/api/ml-ventas-ops/orders/98002", headers=admin_auth_headers)
+
+        assert resp.json()["cadena_total_tp"]["lineas"][0]["concepto"] is None
 
     def test_a_gauss_store_order_is_not_found(self, client, admin_auth_headers, tp_solo):
         assert client.get("/api/ml-ventas-ops/orders/98001", headers=admin_auth_headers).status_code == 404
@@ -328,6 +370,9 @@ class TestWithoutTheLock:
 
 # Every Gauss field name of the base Ventas ML models (and the sale-line ones),
 # at ANY depth: a Gauss field added later to a nested model fails here.
+# The Gauss columns of the regular Ventas ML export (EXPORT_HEADER), never in the TP-only one.
+GAUSS_CSV_COLUMNS = {"total_gauss", "markup_pct"}
+
 GAUSS_DENY = {
     "total_gauss",
     "total_gauss_provisional",
@@ -376,9 +421,11 @@ class TestNoGaussKeyAtAnyDepth:
             assert resp.status_code == 200, resp.text
             keys |= _all_keys(resp.json())
         export = client.get("/api/ml-ventas-ops/sales/export", headers=admin_auth_headers)
-        keys |= set(next(csv.reader(io.StringIO(export.content.decode("utf-8-sig")), delimiter=";")))
+        header = set(next(csv.reader(io.StringIO(export.content.decode("utf-8-sig")), delimiter=";")))
 
         assert keys & GAUSS_DENY == set()
+        # The CSV's neutral "markup" column holds the TP markup (checked in TestExport); its Gauss columns are these.
+        assert header & GAUSS_CSV_COLUMNS == set()
 
 
 @pytest.fixture()

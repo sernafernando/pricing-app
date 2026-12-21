@@ -90,7 +90,7 @@ const PRODUCTOS = [
 beforeEach(() => {
   vi.spyOn(api, 'get').mockImplementation((url) => {
     if (url === '/productos/tienda') return Promise.resolve({ data: { productos: PRODUCTOS, total: PRODUCTOS.length } });
-    if (url === '/pricing-constants/actual') return Promise.resolve({ data: { varios_porcentaje: 6.5 } });
+    if (url === '/pricing-constants/actual') return Promise.resolve({ data: { costo_d_porcentaje: 6.5 } });
     if (url === '/tipo-cambio-hoy') return Promise.resolve({ data: { tipo_cambio: 1000 } });
     if (url === '/tipo-cambio/actual') return Promise.resolve({ data: { compra: 1000, venta: 1000 } });
     if (url.startsWith('/auditoria') || url.startsWith('/usuarios/pms') || url === '/offsets-ganancia' || url.startsWith('/equipos')) {

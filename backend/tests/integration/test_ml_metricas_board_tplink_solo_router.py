@@ -20,6 +20,7 @@ from pydantic import BaseModel
 
 from app.models.ml_order_metrics import MlOrderMetrics
 from app.models.ml_tienda_oficial import MlTiendaOficial
+from app.models.permiso import Permiso, RolPermisoBase
 from app.routers import ml_metricas
 from app.services import pm_scope
 from app.services.tplink_solo import es_tplink_solo
@@ -145,6 +146,21 @@ class TestLockedToTheTpGroupAtTpCost:
 
         assert client.get(URL, headers=admin_auth_headers).status_code == 403
 
+    @pytest.mark.parametrize("vista", ["ml_metricas.ver", "ventas_ml.ver_dashboard"])
+    def test_the_tp_dashboard_permissions_play_no_part(
+        self, client, admin_auth_headers, db, rol_admin, tienda, vista
+    ) -> None:
+        # Owner 21/12 (prod): "al sacarle dashboard tp no entra a métricas el usuario de tp". Métricas opens with one of
+        # its own canal=ml permissions alone; no dashboard_tplink.* is needed, and with none of them it stays closed.
+        _grant(db, rol_admin, vista, "tplink.solo")
+        db.commit()
+        codigos = {
+            p.codigo for p in db.query(Permiso).join(RolPermisoBase).filter(RolPermisoBase.rol_id == rol_admin.id)
+        }
+        assert not {c for c in codigos if c.startswith("dashboard_tplink.")}
+
+        assert client.get(URL, headers=admin_auth_headers).status_code == 200
+
     def test_no_tp_store_configured_fails_closed(self, client, admin_auth_headers, db, tp_solo) -> None:
         db.query(MlTiendaOficial).filter(MlTiendaOficial.clave == "tplink").delete()
         db.commit()
@@ -170,7 +186,8 @@ class TestNoGaussFigureAtAnyDepth:
         for params in ({}, {"group_by": "group", "dimension": "tienda"}, {"publicidad": "mla"}):
             lines = _csv(client, admin_auth_headers, **params)
             assert "Total Gauss" not in lines[0]
-            assert {"Total TP", "TP incompletas", "Markup %"} <= set(lines[0])
+            assert {"Total", "Incompletas", "Markup %"} <= set(lines[0])
+            assert not [name for name in lines[0] if "TP" in name]
             flat = ";".join(";".join(line) for line in lines)
             assert [amount for amount in GAUSS_AMOUNTS_CSV if amount in flat] == []
 
@@ -179,7 +196,7 @@ class TestNoGaussFigureAtAnyDepth:
         header = lines[0]
         router = {line[0]: line for line in lines[1:]}["Router AX55"]
 
-        assert (router[header.index("Total TP")], router[header.index("Markup %")]) == ("73,17", "146,30")
+        assert (router[header.index("Total")], router[header.index("Markup %")]) == ("73,17", "146,30")
 
     def test_sorting_by_total_gauss_is_refused(self, client, admin_auth_headers, tp_solo) -> None:
         assert client.get(URL, params={"sort": "total_gauss"}, headers=admin_auth_headers).status_code == 422

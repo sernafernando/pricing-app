@@ -1863,7 +1863,11 @@ def consulta_tienda(
     """The products of the Tienda list for `filtros`, in the list's order (`orden_campos` / `orden_direcciones`, then
     `item_id`): what `/productos/tienda` pages and `/productos/tienda/find` positions. None when a filter matched
     nothing."""
-    from app.services.pricing_calculator import obtener_constantes_pricing, obtener_tipo_cambio_actual
+    from app.services.pricing_calculator import (
+        obtener_constantes_pricing,
+        obtener_tipo_cambio_actual,
+        porcentaje_tienda,
+    )
 
     global_layer_id_t = get_global_equipo_id(db)
     layer_activo_t = resolver_layer_activo(equipo_id, current_user, db, global_layer_id_t)
@@ -1903,7 +1907,8 @@ def consulta_tienda(
     # una y valen para todo el request, así que adelantarlas no agrega
     # trabajo: más abajo se reutilizan tal cual para el cálculo por fila.
     constantes_pricing = obtener_constantes_pricing(db)
-    varios_porcentaje = constantes_pricing.get("varios", 6.5)
+    # Tienda prices apply the Costo D % where they applied varios (owner 21/12, `porcentaje_tienda`).
+    varios_porcentaje = porcentaje_tienda(constantes_pricing)
     tipo_cambio_usd_t = obtener_tipo_cambio_actual(db, "USD")
 
     # The live Web Transf. markup the rows show (audit: the stored `markup_web_real` goes stale), as SQL for the

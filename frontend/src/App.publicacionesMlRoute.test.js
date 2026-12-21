@@ -9,8 +9,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import appSource from './App.jsx?raw';
-import sidebarSource from './components/Sidebar.jsx?raw';
-import smartRedirectSource from './components/SmartRedirect.jsx?raw';
+import sidebarSource from './registry/sidebarMenu.js?raw';
 
 const novedades = import.meta.glob('./novedades/*', { query: '?raw', import: 'default', eager: true });
 
@@ -22,9 +21,9 @@ describe('Publicaciones ML route', () => {
     expect(appSource).toMatch(/PublicacionesML = lazy\(\(\) => import\('\.\/pages\/PublicacionesML'\)\)/);
   });
 
-  it('P14: is discoverable from the Sidebar and SmartRedirect, announced by exactly one novedad', () => {
+  it('P14: is discoverable from the Sidebar, announced by exactly one novedad', () => {
     expect(sidebarSource).toContain('/ml-publicaciones');
-    expect(smartRedirectSource).toContain('/ml-publicaciones');
+    // SmartRedirect lands on the first page of the menu (SmartRedirect.test.jsx): Publicaciones ML leads Productos.
     // Later novedades extend the screen and mention it too; the launch one comes first.
     const mentions = Object.entries(novedades)
       .filter(([, text]) => /ml-publicaciones|Publicaciones ML/i.test(text))

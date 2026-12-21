@@ -54,15 +54,15 @@ export default function KpiStripTP({ kpi, loading, error }) {
         </div>
 
         <div className={styles.card}>
-          <span className={styles.label}>Total TP</span>
+          <span className={styles.label}>Total</span>
           <div className={`${styles.value} ${styles[`money_${moneyTone(kpi.total_tp_sum)}`] || ''}`.trim()}>
             {formatSignedMoney(kpi.total_tp_sum)}
           </div>
-          <div className={styles.sub}>Al costo TP, sin las ventas incompletas</div>
+          <div className={styles.sub}>Sin las ventas incompletas</div>
         </div>
 
         <div className={styles.card}>
-          <span className={styles.label}>Markup TP</span>
+          <span className={styles.label}>Markup</span>
           <div className={styles.value} data-testid="markup-tp">
             {markupKnown ? (
               <span className={`${styles.markupChip} ${styles[`markup_${markupTone(markup)}`]}`}>
@@ -77,13 +77,13 @@ export default function KpiStripTP({ kpi, loading, error }) {
 
         <div className={`${styles.card} ${styles.cardWarning}`}>
           <span className={styles.label}>
-            TP incompleto
+            Incompleto
             <AlertTriangle size={14} aria-hidden="true" />
           </span>
           <div className={styles.value} data-testid="tp-incompleto-count">
             {formatInt(noUsableTpCount)}
           </div>
-          <div className={styles.sub}>sin Total TP usable</div>
+          <div className={styles.sub}>sin Total usable</div>
           <div className={styles.sub}>
             {`${formatInt(kpi.tp_incompleto_count)} incompletos · ${formatInt(kpi.recalculating_count)} recalculando · ${formatInt(
               kpi.pending_count,

@@ -34,6 +34,7 @@ from app.services.pricing_calculator import (
     obtener_constantes_pricing,
     obtener_grupo_subcategoria,
     obtener_tipo_cambio_actual,
+    porcentaje_tienda,
 )
 
 logger = logging.getLogger(__name__)
@@ -166,7 +167,7 @@ def _precio_web(
         iva=producto.iva,
         markup_objetivo=objetivo / 100,
         comision_web=constantes["comision_tienda_nube"],
-        iibb=constantes["varios"],
+        iibb=porcentaje_tienda(constantes),  # Costo D % (owner 21/12), same IIBB-on-price formula
         redondeo=ajustes.redondeo,
         piso=ajustes.piso / 100 if ajustes.piso is not None else None,
     )
@@ -433,7 +434,8 @@ def recalcular_tras_cambio_de_precio(
 
 
 def firma_global(db: Session) -> str:
-    """The inputs every web price shares: today's dollar, the rounding, the floor and the TN/varios constants.
+    """The inputs every web price shares: today's dollar, the rounding, the floor and the TN/varios/Costo D constants
+    (the IIBB is the Costo D %, `porcentaje_tienda`; varios stays as it was).
     When it differs from the last full recompute's, every price must be recomputed (L2 Q1: "cada vez que cambia")."""
     constantes = obtener_constantes_pricing(db)
     ajustes = leer_ajustes(db)
@@ -443,6 +445,7 @@ def firma_global(db: Session) -> str:
         ajustes.piso,
         constantes["comision_tienda_nube"],
         constantes["varios"],
+        porcentaje_tienda(constantes),
     )
     return hashlib.sha256(repr(partes).encode()).hexdigest()
 
