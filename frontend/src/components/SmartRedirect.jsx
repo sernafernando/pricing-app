@@ -74,6 +74,9 @@ export default function SmartRedirect() {
     { path: '/rrhh/empleados', permiso: 'rrhh.ver' },
     { path: '/administracion/proveedores', permiso: 'administracion.ver_proveedores' },
     { path: '/dashboard-tplink', permiso: 'dashboard_tplink.ver' },
+    // Métricas with its own permission, last so no earlier landing changes: a TP-only user (tplink.solo +
+    // ml_metricas.ver) without the TP-Link dashboard fell to /fichaje, with no sidebar (owner 21/12).
+    { path: '/metricas-ml', permiso: 'ml_metricas.ver' },
   ];
 
   // Buscar la primera ruta a la que tenga acceso

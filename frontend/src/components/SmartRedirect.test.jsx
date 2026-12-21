@@ -46,6 +46,7 @@ function renderAt() {
         <Route path="/rma" element={<Donde />} />
         <Route path="/admin" element={<Donde />} />
         <Route path="/calendario" element={<Donde />} />
+        <Route path="/dashboard-tplink" element={<Donde />} />
       </Routes>
     </MemoryRouter>
   );
@@ -82,6 +83,28 @@ describe('SmartRedirect — Métricas ML (vpf-pdf-metricas L26 A)', () => {
     permisos = new Set(['ventas_ml.ver_dashboard']);
     renderAt();
     expect(screen.getByText('EN /metricas-ml?canal=ml')).toBeInTheDocument();
+  });
+});
+
+describe('SmartRedirect — a TP-only user without the TP-Link dashboard (owner 21/12)', () => {
+  // "fijate que al sacarle dashboard tp no entra a métricas el usuario de tp": with ml_metricas.ver and no
+  // dashboard_tplink.ver nothing in the list matched, so he fell to /fichaje (no sidebar, no way into Métricas).
+  it('lands a tplink.solo + ml_metricas.ver user on Métricas, not /fichaje', () => {
+    permisos = new Set(['ml_metricas.ver', 'tplink.solo']);
+    renderAt();
+    expect(screen.getByText('EN /metricas-ml')).toBeInTheDocument();
+  });
+
+  it('keeps the TP-Link dashboard as the landing of a user who still has it', () => {
+    permisos = new Set(['ml_metricas.ver', 'tplink.solo', 'dashboard_tplink.ver']);
+    renderAt();
+    expect(screen.getByText('EN /dashboard-tplink')).toBeInTheDocument();
+  });
+
+  it('keeps an earlier landing ahead of Métricas', () => {
+    permisos = new Set(['ml_metricas.ver', 'rma.ver']);
+    renderAt();
+    expect(screen.getByText('EN /rma')).toBeInTheDocument();
   });
 });
 
