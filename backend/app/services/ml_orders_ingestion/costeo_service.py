@@ -590,7 +590,9 @@ def congelar(db: Session, order_id: int, items: Sequence[OrderItemOpsDTO], fecha
     insert, for EVERY item regardless of its store -- a publication that
     later moves to the TP store must still have it. It never decides
     whether a row is written: no normal cost, no row; no list-8 cost, the
-    row is written with every `costo_tp_*` column NULL.
+    row is written with every `costo_tp_*` column NULL. Then a TP-store row
+    still without one, whose item was never on list 8, takes the GBP list
+    fallback (`tp_cost_resolver.completar_lista_gbp`).
 
     The normal cost (sell-in-costo-si T3 PR 7, S13): the cost in force on `fecha_venta` (the sale's date in ART) as
     THE reader resolves it (`_costos_en_fecha`): costo SI, or the list cost when the product has none, in its own
@@ -717,3 +719,10 @@ def congelar(db: Session, order_id: int, items: Sequence[OrderItemOpsDTO], fecha
             order_id,
             "; ".join(desconocidos),
         )
+    # GBP list fallback (owner 21/12): a TP-store row never on list 8 takes the
+    # item's list-1 cost at the sale's own rate, `fuente` 'lista_gbp' -- the one
+    # TP cost the late-load worker replaces when list 8 shows up. Imported here:
+    # the resolver imports this module.
+    from app.services.ml_orders_ingestion.tp_cost_resolver import completar_lista_gbp
+
+    completar_lista_gbp(db, order_id)

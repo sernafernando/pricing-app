@@ -31,6 +31,8 @@ from app.models.ml_costo_si import MlCostoSiDirty, MlOrderItemCostoBackup
 from app.models.ml_order_item_costo import MlOrderItemCosto
 from app.models.producto import ProductoERP
 from app.models.publicacion_ml import PublicacionML
+from app.models.ml_tienda_oficial import MlTiendaOficial
+from app.models.mercadolibre_item_publicado import MercadoLibreItemPublicado
 from app.models.sale_order_detail import SaleOrderDetail
 from app.models.sale_order_detail_history import SaleOrderDetailHistory
 from app.models.sale_order_header import SaleOrderHeader
@@ -104,6 +106,9 @@ TABLES = [
     MlOrderItemCosto.__table__,
     MlCostoSiDirty.__table__,
     MlOrderItemCostoBackup.__table__,
+    # `congelar`'s GBP list fallback looks the TP store up (`tp_cost_resolver.mlas_en_tienda_tp`).
+    MlTiendaOficial.__table__,
+    MercadoLibreItemPublicado.__table__,
 ]
 
 MARCA = "MARCA DEMO"
