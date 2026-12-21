@@ -1106,6 +1106,8 @@ export default function MetricasML({ vistaFija = null }) {
     <FacetChips
       label="Filtrar por tienda oficial"
       {...storeChips}
+      // The audit view has no store counts: no chip carries a (false) 0.
+      counts={esAuditoria ? null : storeChips.counts}
       hints={storeChipHints(storeChips, facets)}
       total={facets?.stores_total}
       onChange={withReset(setStoreFilter)}

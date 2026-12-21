@@ -226,6 +226,8 @@ describe('the filters (S9)', () => {
   it('Tienda: a chip goes to the audit as tiendas, "Sin tienda" as none', async () => {
     await renderAudit();
     const tienda = within(screen.getByRole('group', { name: 'Filtrar por tienda oficial' }));
+    // The audit has no store counts: the chips carry none, never a false 0.
+    expect(tienda.getByRole('button', { name: 'Gauss' })).toBeInTheDocument();
     await userEvent.click(tienda.getByRole('button', { name: /^Gauss/ }));
     await waitFor(() => expect(auditParams().tiendas).toBe('57997'));
     await userEvent.click(tienda.getByRole('button', { name: /^Gauss/ }));
