@@ -570,7 +570,7 @@ def pick(
 ) -> Attribution:
     """Records a manual pick of a line's campaign (owner S8): a line waiting for a pick takes one of its candidates; a
     line with no candidate takes any stored campaign; `None` puts it back to "Sin asignar". One new row per pick.
-    `tienda` (a TP-Link-only user): only that store's lines, and only its campaigns for a line with no candidate."""
+    `tienda` (a TP-Link-only user): only that store's lines, and only that store's campaigns (never one with no store)."""
     order_id = key[0]
     rules = [_rule(c) for c in db.query(MlCouponCampaign).all()]
     found, _ = _lines(db, None, None, {order_id})
@@ -579,7 +579,9 @@ def pick(
         raise LineNotFound(key)
     current = attribute([line], rules, {})[key]
     if campaign_id is not None:
-        allowed = current.candidates or tuple(r.campaign_id for r in rules if tienda is None or r.tienda == tienda)
+        # A TP-Link-only user picks only that store's campaigns, never one with no known store.
+        own = {r.campaign_id for r in rules if tienda is None or r.tienda == tienda}
+        allowed = tuple(c for c in current.candidates if c in own) if current.candidates else tuple(own)
         if campaign_id not in allowed:
             raise PickRefused(campaign_id)
     db.add(

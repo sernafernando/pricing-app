@@ -427,6 +427,7 @@ def get_cupones(
     desde: date = Query(..., description="Sale day from (accreditation)"),
     hasta: date = Query(..., description="Sale day to (accreditation)"),
     agrupar: Literal["cupon", "tienda", "mla", "campania"] = Query("cupon"),
+    user: Usuario = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> CuponesReportOut:
     """Cupones tab: spend on seller coupon lines (`type=coupon`) in the range, grouped as asked. Report only."""
@@ -434,7 +435,7 @@ def get_cupones(
         raise _unprocessable("desde", "desde must not be after hasta")
     if (hasta - desde).days + 1 > MAX_DAYS:
         raise _unprocessable("hasta", f"the range is at most {MAX_DAYS} days")
-    got = cupones.cupones_report(db, desde, hasta, agrupar)
+    got = cupones.cupones_report(db, desde, hasta, agrupar, _locked_store_ids(db, user))
     return CuponesReportOut(
         desde=got.desde,
         hasta=got.hasta,
@@ -535,6 +536,17 @@ def _tp_unconfigured() -> Exception:
     return api_error(
         status.HTTP_503_SERVICE_UNAVAILABLE, ErrorCode.MISSING_CONFIGURATION, "La tienda TP-Link no está configurada"
     )
+
+
+def _locked_store_ids(db: Session, user: Usuario) -> Optional[set[int]]:
+    """The store ids a TP-Link-only user is locked to (the `tplink` clave); None for everyone else. Fails closed (503)
+    when the TP-Link store is not configured."""
+    if not tplink_solo.es_tplink_solo(db, user):
+        return None
+    try:
+        return {int(store_id) for store_id in require_store_ids_for_clave(db, TPLINK_CLAVE)}
+    except StoreClaveNotConfigured:
+        raise _tp_unconfigured()
 
 
 def _locked_tienda(db: Session, user: Usuario) -> Optional[str]:

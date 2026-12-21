@@ -125,7 +125,7 @@ Cómo se cuentan las ventas:
 - Las cifras de ML son de **toda la vida de la campaña**. Nuestras ventas también se cuentan sobre toda la campaña, para que la **Diferencia** compare lo mismo; si el rango elegido corta la campaña, se avisa.
 - **Corte de ML**: la última vez que se leyeron las campañas de ML. Una diferencia chica contra la pantalla de ML puede ser porque las dos se miraron en momentos distintos.
 - Las campañas **terminadas de octubre y noviembre de 2026** se cargaron a mano, copiadas de la pantalla de ML, porque ML solo informa las campañas vigentes. No tienen cifras de ML: solo las de nuestras ventas.
-- Quien solo tiene acceso a la tienda TP-Link ve solo las campañas y las ventas de esa tienda.
+- Quien solo tiene acceso a la tienda TP-Link ve solo las campañas, las ventas y las líneas de cupón de esa tienda, y solo puede elegir campañas de esa tienda.
 
 ## Preguntas frecuentes
 

@@ -179,3 +179,50 @@ def test_a_tp_link_only_user_cannot_pick_another_stores_line(client, db, rol_adm
     other_store = {"order_id": 3, "detail_index": -1, "item_index": 0, "campaign_id": 9001}
     assert client.post(f"{BASE}/asignaciones", headers=admin_auth_headers, json=other_store).status_code == 422
     assert _picks(db) == []
+
+
+def test_a_tp_link_only_user_gets_only_tp_link_coupon_lines(client, db, rol_admin, admin_auth_headers) -> None:
+    """`GET /cupones` (the Cupones tab's table) for a TP-Link-only user: only lines of TP-Link's stores."""
+    from tests.services.test_ml_coupon_campaigns_ml_mirror import GAUSS_STORE, sale, stores
+
+    stores(db)
+    sale(db, 1, [("MLA1", 1, "100000")], "15000", line=("15000", "15000"))
+    sale(db, 2, [("MLA9", 2, "160000")], "8000", line=("8000", "8000"), store=GAUSS_STORE)
+    grant(db, rol_admin, GANANCIA, "tplink.solo")
+    db.commit()
+
+    body = client.get(BASE, headers=admin_auth_headers, params=RANGE).json()
+
+    assert (body["amount_seller"], body["ventas"], body["unidades"]) == (15000.0, 1, 1)
+
+
+def test_everyone_else_gets_every_stores_coupon_lines(client, db, rol_admin, admin_auth_headers) -> None:
+    from tests.services.test_ml_coupon_campaigns_ml_mirror import GAUSS_STORE, sale, stores
+
+    stores(db)
+    sale(db, 1, [("MLA1", 1, "100000")], "15000", line=("15000", "15000"))
+    sale(db, 2, [("MLA9", 2, "160000")], "8000", line=("8000", "8000"), store=GAUSS_STORE)
+    grant(db, rol_admin, GANANCIA)
+    db.commit()
+
+    body = client.get(BASE, headers=admin_auth_headers, params=RANGE).json()
+
+    assert (body["amount_seller"], body["ventas"], body["unidades"]) == (23000.0, 2, 3)
+
+
+def test_a_tp_link_only_pick_never_takes_a_campaign_with_no_store(client, db, rol_admin, admin_auth_headers) -> None:
+    """A campaign with no known store matches any order, so it can be a candidate of a TP-Link line; a TP-Link-only
+    user may still only pick TP-Link's campaigns."""
+    from tests.services.test_ml_coupon_campaigns_ml_mirror import campaign, sale, stores
+
+    stores(db)
+    campaign(db, 1996291, "12", "45000", "24000")
+    campaign(db, 7001, "12", "45000", "24000", tienda=None)
+    sale(db, 2, [("MLA2", 1, "200000")], "24000")  # both campaigns match
+    grant(db, rol_admin, GANANCIA, GESTIONAR, "tplink.solo")
+    db.commit()
+
+    no_store = {"order_id": 2, "detail_index": -1, "item_index": 0, "campaign_id": 7001}
+    assert client.post(f"{BASE}/asignaciones", headers=admin_auth_headers, json=no_store).status_code == 422
+    tp = {**no_store, "campaign_id": 1996291}
+    assert client.post(f"{BASE}/asignaciones", headers=admin_auth_headers, json=tp).status_code == 201

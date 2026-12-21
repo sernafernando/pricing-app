@@ -11,7 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
-from typing import Literal
+from typing import Optional, Literal
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import Date, and_, cast, func, select
@@ -126,8 +126,11 @@ def _group_key(agrupar: Agrupar, *, campaign_id, meli_campaign, item_id, store_i
     return (str(int(store_id)), f"Tienda {int(store_id)}")
 
 
-def cupones_report(db: Session, desde: date, hasta: date, agrupar: Agrupar) -> CuponesReport:
-    """Coupon lines of sales whose accreditation day falls in `[desde, hasta]`, grouped as asked."""
+def cupones_report(
+    db: Session, desde: date, hasta: date, agrupar: Agrupar, store_ids: Optional[set[int]] = None
+) -> CuponesReport:
+    """Coupon lines of sales whose accreditation day falls in `[desde, hasta]`, grouped as asked. `store_ids` (a
+    TP-Link-only user): only lines of MLAs currently in those stores; a line with no known store is left out."""
     if agrupar not in AGRUPAR:
         raise ValueError(f"agrupar must be one of {sorted(AGRUPAR)}")
 
@@ -152,7 +155,9 @@ def cupones_report(db: Session, desde: date, hasta: date, agrupar: Agrupar) -> C
     )
 
     mlas = {str(line.item_id) for line in lines if line.item_id}
-    stores = stores_por_mla(db, mlas) if agrupar == "tienda" else {}
+    stores = stores_por_mla(db, mlas) if agrupar == "tienda" or store_ids is not None else {}
+    if store_ids is not None:
+        lines = [line for line in lines if stores.get(str(line.item_id)) in store_ids]
     names = _store_labels(db, {sid for sid in stores.values() if sid is not None}) if agrupar == "tienda" else {}
 
     buckets: dict[str, dict] = {}
