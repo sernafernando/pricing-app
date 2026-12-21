@@ -2025,9 +2025,9 @@ LECTURA.update(
 _RMA = ("rma.ver",)  # /rma (App.jsx:209), /claims (App.jsx:211)
 _RMA_GESTIONAR = ("rma.gestionar",)  # Envíos proveedor/cliente tabs and the suppliers panel (Rma.jsx:234,243)
 _RMA_STAFF = ("creado_por_nombre", "usuario_nombre", "borrar_revisado_por_nombre")
-# /ml-ads-aportes is gated ml_metricas.ver (App.jsx:175) and every tab ml_metricas.ver_ganancia (AportesAdsML.jsx:128),
-# the router's own gate. The ads money (cost_api, cost_net) is ad spend, which that tab shows: no cost strip.
-_ADS = ("ml_metricas.ver",)
+# /ml-ads-aportes is gated by its own permission ml_ads.ver (owner 21/12) and every tab ml_metricas.ver_ganancia, the
+# router's own gates. The ads money (cost_api, cost_net) is ad spend, which that tab shows: no cost strip.
+_ADS = ("ml_ads.ver",)
 _ADS_TAB = ("ml_metricas.ver_ganancia",)
 _ADS_STAFF = ("loaded_by", "edited_by")  # contributions (and campaigns, which embed them)
 _BOT = ("ml_bot.ver",)  # /ml-preguntas (App.jsx:212); each tab adds its gate (MLQuestions.jsx:371-378)
@@ -2060,7 +2060,7 @@ def _ads(
         "ML Ads",
         descripcion,
         _ADS,
-        (*_ADS_TAB, "ml_ads.ver"),
+        _ADS_TAB,
         drop_keys=drop_keys,
         slice_rows=slice_rows,
     )

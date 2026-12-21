@@ -1,6 +1,7 @@
 """Notification subscriptions: which notification tipos a user receives (owner L47/L48).
 
-- Anyone sees his own subscriptions (read-only without a permission).
+- With ``notificaciones.ver`` (the module's own permission) a user sees his own subscriptions (read-only without
+  another permission).
 - ``notificaciones.gestionar_propias``: change only your own.
 - ``notificaciones.gestionar``: see and change anyone's.
 

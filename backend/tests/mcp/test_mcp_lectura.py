@@ -1586,7 +1586,7 @@ RESTO_D = (
 )
 _RMA = (("rma.ver",), ())
 _RMA_ENVIOS = (("rma.ver",), ("rma.gestionar",))  # tabs behind puedeGestionar inside /rma (Rma.jsx:234,243)
-_ADS = (("ml_metricas.ver",), ("ml_metricas.ver_ganancia", "ml_ads.ver"))  # route ml_metricas.ver, every tab both
+_ADS = (("ml_ads.ver",), ("ml_metricas.ver_ganancia",))  # route ml_ads.ver (its own), every tab ver_ganancia
 _BOT = (("ml_bot.ver",), ())
 _BOT_MENSAJES = (("ml_bot.ver",), ("ml_bot.messages.ver",))
 _BOT_PENDIENTES = (("ml_bot.ver",), ("ml_bot.admin_pending.ver",))

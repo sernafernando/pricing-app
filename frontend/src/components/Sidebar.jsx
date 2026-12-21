@@ -172,7 +172,7 @@ export default function Sidebar({ mobileOpen = false, onMobileClose }) {
   // Menú de navegación estructurado
   const menuSections = [
     {
-      // Owner: a first section for the start of the day, open to everyone.
+      // Owner: a first section for the start of the day (Mis pendientes needs pendientes.ver).
       id: 'inicio',
       title: 'Inicio',
       icon: Home,
@@ -233,7 +233,7 @@ export default function Sidebar({ mobileOpen = false, onMobileClose }) {
       ],
     },
     {
-      // Agenda for everyone: the calendar (and the Odoo tasks when they land).
+      // Agenda: the calendar (calendario.ver) and the Odoo tasks.
       id: 'organizacion',
       title: 'Organización',
       icon: CalendarDays,
@@ -278,8 +278,6 @@ export default function Sidebar({ mobileOpen = false, onMobileClose }) {
         { label: 'Métricas', path: '/metricas-ml', permiso: 'ml_metricas.ver,ventas_ml.ver_dashboard,ventas_fuera.ver_metricas_pdf', multiple: true },
         // Its own entry, out of Métricas (owner 16/12); an old /metricas-ml link to the audit lands here.
         { label: 'Auditoría de stock', path: '/auditoria-stock', permiso: 'ml_publicaciones.ver_auditoria_stock' },
-        // The route opens with ml_metricas.ver (screen catalog), but the menu lists it only for ver_ganancia: without it
-        // the page shows nothing but a notice.
         // Own permission (owner 21/12); the figures still need ml_metricas.ver_ganancia, so the entry asks for both.
         { label: 'ML Ads', path: '/ml-ads-aportes', permiso: 'ml_ads.ver', visibleIf: () => tienePermiso('ml_ads.ver') && tienePermiso('ml_metricas.ver_ganancia'), badge: 'Nuevo' },
         { label: 'Ventas ML', path: '/ml-ventas-listado', permiso: 'ml_ops.ver' },

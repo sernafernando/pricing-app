@@ -152,10 +152,8 @@ const protectedRoutes = [
   { path: '/sell-in', component: SellIn, permiso: 'sell_in.ver' },
   { path: '/sell-in/tactical/nuevo', component: TacticalNuevo, permiso: 'sell_in.ver' },
   { path: '/ultimos-cambios', component: UltimosCambios, permiso: 'productos.ver_auditoria' },
-  // No permiso: visible to any logged-in user (see AppLayout's outer auth
-  // guard) — feature announcements are not a permission-gated concept.
+  // Feature announcements and the help manual: each has its own permission (owner 21/12).
   { path: '/novedades', component: Novedades, permiso: 'novedades.ver' },
-  // No permiso: the help manual is for every logged-in user, like Novedades.
   { path: '/ayuda', component: Ayuda, permiso: 'ayuda.ver' },
   { path: '/admin', component: Admin, permiso: 'admin.ver_panel' },
   { path: '/gestion-pm', component: GestionPM, permiso: 'admin.gestionar_pms' },

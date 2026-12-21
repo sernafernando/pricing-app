@@ -3,8 +3,10 @@
 Every call goes to Odoo AS the logged-in person, with his own key: `get_odoo_cliente` builds the client from the
 session user only, and no request parameter can name whose key is used. Odoo's own rights and record rules decide
 what he sees and may do. All endpoints need `odoo.calendario_tareas`; seeing other users' events (`usuarios` other
-than oneself) also needs `odoo.ver_equipo`. The one exception is `GET /cumpleanos` (L-cumple): any logged-in user
-reads the birthday events, with the Pricing system operator's key (`ODOO_SISTEMA_*`), never the person's.
+than oneself) also needs `odoo.ver_equipo`. The one exception is `GET /cumpleanos` (L-cumple): it needs only the
+Calendario module's own permission (`calendario.ver`, owner 21/12) and reads the birthday events with the Pricing system
+operator's key (`ODOO_SISTEMA_*`), never the person's. The Calendario screen's own reads (`/resumen`, `/cumpleanos`,
+`/eventos` without `cust_id`/`legajo_id`) need `calendario.ver` too.
 
 `cust_id` / `ref` / `legajo_id` map to `pricing_cust_id` / `pricing_ref` / `pricing_legajo_id` (`cust_id`/`ref` also
 need `clientes.ver`, `legajo_id` needs `rrhh.ver`), fields of the Odoo module `pricing_bridge_links` (§8.2, §10), sent
@@ -258,9 +260,9 @@ def listar_cumpleanos(
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_current_user),
 ) -> List[EventoCalendarioOut]:
-    """The birthday events overlapping [desde, hasta) (L-cumple: "el calendario tiene que tenerlo todo el mundo"), for
-    any logged-in user, with or without an Odoo account: they are read with the Pricing system operator's own key,
-    never the person's; it needs the Calendario screen's own permission (`calendario.ver`). Read-only rows (no organizer, attendees or edit rights). 503 when the system key or the
+    """The birthday events overlapping [desde, hasta), for any user with the Calendario module's own permission
+    (`calendario.ver`, owner 21/12), with or without an Odoo account: they are read with the Pricing system operator's
+    own key, never the person's. Read-only rows (no organizer, attendees or edit rights). 503 when the system key or the
     "Cumpleaños" tag is missing; 422 for a range longer than 62 days."""
     if hasta - desde > timedelta(days=MAX_DIAS_CUMPLEANOS):
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, RANGO_LARGO)
