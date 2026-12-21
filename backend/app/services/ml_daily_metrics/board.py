@@ -177,6 +177,9 @@ ALERTS = ("sin_ventas_30d", "ageing_60d", "margen_cayendo")
 # productos_erp, or without code). Never on the ML board.
 SIN_PRODUCTO_ALERT = "sin_producto"
 ALERTS_FUERA = ALERTS + (SIN_PRODUCTO_ALERT,)
+# "Costos TP" only (sin-costo-filtro): the rows with a TP-store sold line in the period that lacks a TP cost -- the
+# very lines the KPI's "N sin costo" counts (`tp_incompletos`), so the filtered rows add up to that count.
+SIN_COSTO_ALERT = "sin_costo"
 CANAL_ROW = ("ml", "fuera", "ambos")
 # The row's ERP stock (`productos_erp.stock`, deposit 1 -- the "Stock" every
 # other screen shows for an ERP product): > 0, <= 0, or unknown (the product
@@ -1088,7 +1091,9 @@ class Board:
             costo=f.costo, empresas=f.empresas, vendedores=f.vendedores, alcance=f.alcance_vendedores
         )
         # The row alerts this board computes: ML's, plus "sin producto" when it reads fuera lines.
-        self.alert_names = ALERTS if self.canal == "ml" else ALERTS_FUERA
+        self.alert_names = (ALERTS if self.canal == "ml" else ALERTS_FUERA) + (
+            (SIN_COSTO_ALERT,) if f.costos_tp else ()
+        )
         # The Venta without VAT next to the one with it (metricas-fuera-iva): only por fuera alone has it (ML's Venta
         # has no such figure, so canal=todo never mixes them).
         self.net = self.canal == "fuera"
@@ -2296,6 +2301,7 @@ class Board:
             case((cayendo, 1), else_=0).label("a_margen_cayendo"),
             # A "sin producto" fuera row is keyed by a negative product id (`fuera`).
             *([case((g.c.product < 0, 1), else_=0).label("a_sin_producto")] if self.canal != "ml" else []),
+            *([case((g.c.tp_incompletos > 0, 1), else_=0).label(f"a_{SIN_COSTO_ALERT}")] if self.tp else []),
             stock.label("stock"),
             stock_bucket.label("stock_bucket"),
             ageing_bucket.label("ageing_bucket"),
@@ -2386,6 +2392,7 @@ class Board:
                 "margen_cayendo": T.c.a_margen_cayendo == 1,
                 # By publication only ML lines are read: no row is "sin producto" there.
                 SIN_PRODUCTO_ALERT: T.c.a_sin_producto == 1 if self.canal != "ml" else false(),
+                SIN_COSTO_ALERT: T.c[f"a_{SIN_COSTO_ALERT}"] == 1 if self.tp else false(),
             }
             q = q.where(or_(*(by_name[a] for a in self.f.alerts)))
         if self.f.solo_con_ventas:
@@ -4037,6 +4044,7 @@ def refreshed_at(db: Session) -> Optional[datetime]:
 
 __all__ = [
     "ALERTS",
+    "SIN_COSTO_ALERT",
     "AGEING_ALERT_DAYS",
     "AGEING_BUCKETS",
     "AGEING_NO_REFERENCE",

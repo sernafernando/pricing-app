@@ -109,3 +109,11 @@ describe('phoneSortOptions', () => {
     expect(option.label).toBe('Ganancia con cupones');
   });
 });
+
+describe('sin-costo-filtro: the "Sin costo" filter', () => {
+  it('names the "Sin costo" alert without "TP"', () => {
+    const { chips } = activeFilterChips({ ...NO_FILTERS, alerts: ['sin_costo'] });
+    expect(chips).toContain('Sin costo');
+    expect(chips.join(' ')).not.toMatch(/TP/);
+  });
+});

@@ -109,3 +109,12 @@ describe('buildMetricasMLParams for a tplink.solo user', () => {
     expect(buildMetricasMLParams({ ...BASE, dimension: 'marca', tpSolo: true })).not.toHaveProperty('dimension');
   });
 });
+
+describe('sin-costo-filtro: the "Sin costo" filter', () => {
+  it('sends the "Sin costo" alert only while the board shows the TP costs (the backend refuses it otherwise)', () => {
+    expect(buildMetricasMLParams({ ...BASE, alerts: ['sin_costo'] })).not.toHaveProperty('alerts');
+    expect(buildMetricasMLParams({ ...BASE, alerts: ['sin_costo', 'ageing_60d'] }).alerts).toBe('ageing_60d');
+    expect(buildMetricasMLParams({ ...BASE, alerts: ['sin_costo'], costosTp: true }).alerts).toBe('sin_costo');
+    expect(buildMetricasMLParams({ ...BASE, alerts: ['sin_costo'], tpSolo: true }).alerts).toBe('sin_costo');
+  });
+});

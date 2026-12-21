@@ -34,6 +34,7 @@ const ALERT_LABELS = {
   sin_ventas_30d: 'Sin ventas 30d',
   ageing_60d: 'Ageing > 60d',
   margen_cayendo: 'Markup cayendo',
+  sin_costo: 'Sin costo',
 };
 
 const PRODUCT_FILTER_LABELS = [
