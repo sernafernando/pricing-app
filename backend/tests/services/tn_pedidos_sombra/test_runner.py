@@ -4,7 +4,7 @@ compares the rows not yet `match` with GBP's own order, and writes only `tn_orde
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -99,6 +99,20 @@ class TestBuild:
         assert {saved.tn_order_id for saved in db.query(TnOrderGbp).all()} == {TN_ID + 1, TN_ID + 2}
         run_shadow(db, now=NOW, limit=2)
         assert db.query(TnOrderGbp).count() == 3
+
+    def test_only_orders_created_from_october_1st_argentina_are_built(self, db, catalog) -> None:
+        # Owner (21/12): "al pricing trae desde 01/10". 2026-10-01 00:00 in Argentina is 03:00 UTC.
+        start = datetime(2026, 10, 1, 3, 0, tzinfo=UTC)
+        seed_order(db, TN_ID, number=NUMBER, tn_created_at=start - timedelta(seconds=1), tn_updated_at=NOW)
+        seed_order(db, TN_ID + 1, number=NUMBER + 1, tn_created_at=start, tn_updated_at=NOW)
+        seed_order(db, TN_ID + 2, number=NUMBER + 2, tn_created_at=None, tn_updated_at=start - timedelta(days=1))
+        seed_order(db, TN_ID + 3, number=NUMBER + 3, tn_created_at=None, tn_updated_at=start)
+
+        summary = run_shadow(db, now=NOW)
+
+        assert summary.built == 2
+        assert {saved.tn_order_id for saved in db.query(TnOrderGbp).all()} == {TN_ID + 1, TN_ID + 3}
+        assert run_shadow(db, now=NOW).built == 0
 
     def test_a_failure_building_one_order_marks_it_review_and_the_rest_go_on(self, db, catalog, monkeypatch) -> None:
         seed_order(db, TN_ID, tn_updated_at=NOW - timedelta(hours=1))

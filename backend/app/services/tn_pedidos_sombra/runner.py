@@ -1,6 +1,6 @@
-"""One run of the shadow (tn-pedidos-sombra S5): build the GBP order Pricing would send for every TN order new or changed
-since its row was built (`tn_updated_at` > `tn_updated_at_seen`), and compare the rows not yet `match` with GBP's own
-order. Bounded (`limit` orders to build, as many rows to compare), idempotent, and it writes only `tn_order_gbp`: the
+"""One run of the shadow (tn-pedidos-sombra S5): build the GBP order Pricing would send for every TN order created from
+`BACKLOG_START` (01/10, the owner's backlog start) that is new or changed since its row was built (`tn_updated_at` >
+`tn_updated_at_seen`), and compare the rows not yet `match` with GBP's own order. Bounded (`limit` orders to build, as many rows to compare), idempotent, and it writes only `tn_order_gbp`: the
 TN mirror, the links, the customers and GBP's order tables are only read. It never commits; the caller does.
 
 A failure building one order marks that row `review` / `build_error` (the exception class, never its text, which may
@@ -14,7 +14,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 
-from sqlalchemy import case, or_
+from sqlalchemy import case, func, or_
 from sqlalchemy.orm import Session, load_only
 
 from app.models.tn_order import TnOrder, TnOrderItem
@@ -22,7 +22,7 @@ from app.models.tn_order_gbp import TnOrderGbp
 from app.services.tn_pedidos_sombra import actions as actions_module
 from app.services.tn_pedidos_sombra.builder import BuildResult, build, is_cancelled
 from app.services.tn_pedidos_sombra.comparison import GbpOrder, compare
-from app.services.tn_pedidos_sombra.constants import BATCH_SIZE, LOOKUP_MARGIN
+from app.services.tn_pedidos_sombra.constants import BACKLOG_START, BATCH_SIZE, LOOKUP_MARGIN
 from app.services.tn_pedidos_sombra.context import load_context
 from app.services.tn_pedidos_sombra.gbp_lookup import find_gbp_orders
 
@@ -68,6 +68,7 @@ def _orders_to_build(db: Session, limit: int) -> list[TnOrder]:
         .options(load_only(*_ORDER_COLUMNS))
         .outerjoin(TnOrderGbp, TnOrderGbp.tn_order_id == TnOrder.tn_order_id)
         .filter(or_(TnOrderGbp.tn_order_id.is_(None), TnOrder.tn_updated_at > TnOrderGbp.tn_updated_at_seen))
+        .filter(func.coalesce(TnOrder.tn_created_at, TnOrder.tn_updated_at) >= BACKLOG_START)
         .order_by(TnOrder.tn_updated_at.desc(), TnOrder.tn_order_id.desc())
         .limit(limit)
         .all()

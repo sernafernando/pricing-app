@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 COMP_ID = 1
@@ -57,5 +57,8 @@ GBP_MISSING_AFTER = timedelta(minutes=30)
 TOLERANCE = Decimal("1")
 
 BATCH_SIZE = 100
+# Owner (21/12): "al pricing trae desde 01/10". Only TN orders created from 2026-10-01 00:00 Argentina (03:00 UTC)
+# are built; an order without `tn_created_at` counts by `tn_updated_at`.
+BACKLOG_START = datetime(2026, 10, 1, 3, 0, tzinfo=UTC)
 # GBP orders are looked up from this long before the oldest TN order of the batch.
 LOOKUP_MARGIN = timedelta(days=1)

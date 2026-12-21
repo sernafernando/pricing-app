@@ -53,7 +53,7 @@ Las variantes cuyo vínculo cierra, con su origen. Es de solo lectura, salvo **M
 
 ### Pedidos (sombra)
 
-Para cada pedido de Tienda Nube, Pricing arma el pedido que mandaría a GBP y lo compara con el que creó el módulo de Tienda Nube de GBP. Es una **sombra**: no se envía nada a GBP ni a Tienda Nube, y la solapa es de solo lectura. El número de la solapa es la cantidad de pedidos **con diferencias**. Los pedidos se arman y se comparan cada 10 minutos.
+Para cada pedido de Tienda Nube, Pricing arma el pedido que mandaría a GBP y lo compara con el que creó el módulo de Tienda Nube de GBP. Es una **sombra**: no se envía nada a GBP ni a Tienda Nube, y la solapa es de solo lectura. El número de la solapa es la cantidad de pedidos **con diferencias**. Se toman los pedidos creados desde el 1 de octubre de 2026 y se arman y se comparan cada 10 minutos.
 
 Los filtros muestran cada uno su cantidad:
 
