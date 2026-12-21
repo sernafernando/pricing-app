@@ -1,0 +1,172 @@
+/**
+ * ML Ads, Cupones tab -- the real page, real CSS, real Chromium (cupones-ml-espejo S3, S5).
+ *
+ * The coupon campaigns table mirrors ML's coupon screen: per store, with Ventas brutas, Unidades vendidas, Cantidad
+ * de ventas, Presupuesto consumido and Retorno de inversión, and ML's cut time. Figures are the owner's ML screen for
+ * December (TP-Link) and October (Gauss); no personal data. At the widths operators use, in both themes:
+ *  - money cells never overflow their cell;
+ *  - the table scrolls inside its card and never pushes the page sideways.
+ *
+ *   pnpm exec vitest run --project=visual mlAdsCupones   (CI; locally only with the owner's OK)
+ *   VITE_ML_ADS_SHOTS_DIR=/tmp/shots ...                  (also saves screenshots)
+ */
+import { describe, it, expect, vi } from 'vitest';
+import { render } from 'vitest-browser-react';
+import { page } from 'vitest/browser';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { setTheme } from './visualHelpers';
+import MlAds from '../../pages/MlAds';
+
+const SYNC = '2026-12-21T14:26:00Z';
+const campaign = (over) => ({
+  ml_id: 'C-MLA0',
+  status: 'started',
+  start_date: '2026-12-03T03:00:00Z',
+  finish_date: '2027-01-01T02:59:59Z',
+  synced_at: SYNC,
+  ml_used_coupons: null,
+  ml_consumed: null,
+  diff_orders: null,
+  diff_amount: null,
+  refunded_orders: 0,
+  refunded_amount: 0,
+  range_cuts_campaign: false,
+  aportes: 0,
+  net_amount: 0,
+  tienda: 'TP-Link',
+  roi: null,
+  ...over,
+});
+
+const CAMPAIGNS = {
+  desde: '2026-12-01',
+  hasta: '2026-12-21',
+  synced_at: SYNC,
+  campaigns: [
+    campaign({
+      campaign_id: 1996251,
+      name: 'TO TP-LINK NEW FOLL',
+      percentage: 15,
+      min_purchase: 1,
+      max_discount: 30000,
+      gross: 19368372.22,
+      units: 241,
+      our_orders: 176,
+      our_amount: 2271074.85,
+      roi: 8.53,
+      ml_consumed: 2275932,
+      ml_used_coupons: 179,
+    }),
+    campaign({
+      campaign_id: 1996242,
+      name: 'Cupón para carritos abandonados',
+      percentage: 12,
+      min_purchase: 164889,
+      max_discount: 24000,
+      gross: 0,
+      units: 0,
+      our_orders: 0,
+      our_amount: 0,
+      ml_consumed: 0,
+      ml_used_coupons: 0,
+    }),
+    campaign({
+      campaign_id: 1996224,
+      name: 'Cupón de recompra',
+      percentage: 10,
+      min_purchase: 20000,
+      max_discount: 30000,
+      gross: 33768,
+      units: 2,
+      our_orders: 1,
+      our_amount: 3376.8,
+      roi: 10,
+      ml_consumed: 3376,
+      ml_used_coupons: 1,
+    }),
+    campaign({
+      campaign_id: -202610005,
+      ml_id: 'SEED-202610005',
+      name: 'CARRITO',
+      status: 'finished',
+      tienda: 'Gauss',
+      start_date: '2026-10-10T03:00:00Z',
+      finish_date: '2026-11-01T02:59:59Z',
+      percentage: 5,
+      min_purchase: 20000,
+      max_discount: 20000,
+      gross: 148176179.4,
+      units: 844,
+      our_orders: 756,
+      our_amount: 5189208.06,
+      roi: 28.55,
+    }),
+  ],
+  pending: [],
+  por_elegir_orders: 4,
+  sin_asignar_orders: 1,
+  devueltas_orders: 16,
+};
+
+const CUPONES = { desde: '2026-12-01', hasta: '2026-12-21', agrupar: 'cupon', amount_seller: 0, amount_total: 0, ventas: 0, unidades: 0, grupos: [] };
+
+vi.mock('../../contexts/PermisosContext', () => ({
+  usePermisos: () => ({ permisos: [], tienePermiso: () => true, cargandoPermisos: false }),
+  PermisosProvider: ({ children }) => children,
+}));
+
+vi.mock('../../services/api', () => ({
+  default: {
+    get: vi.fn((url) =>
+      Promise.resolve({
+        data: url === '/ml-ads/cupones/campanias' ? CAMPAIGNS : url === '/ml-ads/cupones' ? CUPONES : { campaigns: [] },
+      }),
+    ),
+    post: vi.fn(),
+    put: vi.fn(),
+    delete: vi.fn(),
+    interceptors: { request: { use: vi.fn() }, response: { use: vi.fn() } },
+  },
+}));
+
+const SHOTS_DIR = import.meta.env.VITE_ML_ADS_SHOTS_DIR;
+const shot = async (name, width, height) => {
+  if (!SHOTS_DIR) return;
+  await page.screenshot({ path: `${SHOTS_DIR}/${name}.png` });
+  const shell = document.querySelector('[data-shell]');
+  await page.viewport(width, Math.max(height, shell.scrollHeight + 16));
+  await page.screenshot({ path: `${SHOTS_DIR}/${name}-full.png`, element: shell });
+  await page.viewport(width, height);
+};
+
+describe('ML Ads Cupones tab, coupon campaigns (visual)', () => {
+  for (const [width, height] of [
+    [1366, 768],
+    [1920, 1080],
+  ]) {
+    for (const theme of ['light', 'dark']) {
+      it(`keeps the campaigns table inside its card at ${width}px, ${theme}`, async () => {
+        await page.viewport(width, height);
+        setTheme(theme);
+        document.body.style.background = 'var(--cf-bg-app)';
+        const screen = await render(
+          <div data-shell>
+            <MemoryRouter initialEntries={['/ml-ads-aportes?tab=cupones']}>
+              <Routes>
+                <Route path="/ml-ads-aportes" element={<MlAds />} />
+              </Routes>
+            </MemoryRouter>
+          </div>,
+        );
+        await expect.element(screen.getByRole('cell', { name: 'TO TP-LINK NEW FOLL' })).toBeVisible();
+        await expect.element(screen.getByText('Corte de ML: 21/12 11:26')).toBeVisible();
+
+        for (const cell of document.querySelectorAll('section[aria-label="Campañas de cupón"] td[class*="num"]')) {
+          expect(cell.scrollWidth).toBeLessThanOrEqual(cell.clientWidth + 1);
+        }
+        expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
+        await shot(`cupones-campanias-${width}-${theme}`, width, height);
+      });
+    }
+  }
+});

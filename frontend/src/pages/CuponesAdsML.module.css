@@ -20,3 +20,42 @@
   gap: 6px;
   white-space: nowrap;
 }
+
+/* Campañas de cupón: ML's coupon screen, per store. */
+.campanias {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.campaniasHead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+.campaniasTitle {
+  margin: 0;
+  font-size: var(--font-base);
+  font-weight: var(--font-semibold);
+  color: var(--cf-text-primary);
+}
+
+.corte {
+  font-size: var(--font-sm);
+  color: var(--cf-text-tertiary);
+}
+
+.storeRow td {
+  font-size: 11px;
+  font-weight: var(--font-semibold);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--cf-text-secondary);
+}
+
+.periodo {
+  white-space: nowrap;
+}

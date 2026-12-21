@@ -23,6 +23,7 @@ from app.models.ml_ads import MlAdsCampaignContribution
 from app.models.ml_coupon_campaign import MlCouponCampaign
 from app.models.ml_order_discounts import MlOrderDiscountLine
 from app.models.ml_order_metrics import MlOrderMetrics
+from app.models.ml_payments import MlPaymentCharge
 from app.models.ml_tienda_oficial import MlTiendaOficial
 from tests.integration.test_ml_metricas_board_router import (  # noqa: F401 -- fixtures
     URL,
@@ -42,7 +43,8 @@ PERIOD = {"date_from": "2026-09-01", "date_to": "2026-09-30"}
 
 
 def _sale(db, product, mla, tg, costo, *, coupon=None, costo_tp=None, total_tp=None) -> int:
-    """One unit sold for 200, approved on DIA; `coupon`: its seller-funded coupon line."""
+    """One unit sold for 200, approved on DIA; `coupon`: its seller-funded coupon, the payment's `coupon_fee` charge
+    (what ML bills the seller) and its coupon line."""
     order_id = next(_ORDER_IDS)
     accredited = datetime.combine(DIA, datetime.min.time(), tzinfo=timezone.utc) + timedelta(hours=15)
     seed_sale(db, order_id, accredited, [Line(product, mla, 1, Decimal("200"))], tg=tg, costo=costo)
@@ -60,6 +62,11 @@ def _sale(db, product, mla, tg, costo, *, coupon=None, costo_tp=None, total_tp=N
                 quantity=1,
                 amount_seller=Decimal(coupon),
                 amount_total=Decimal(coupon),
+            )
+        )
+        db.add(
+            MlPaymentCharge(
+                payment_id=order_id * 10 + 1, name="coupon_fee", type="coupon", amount=Decimal(coupon), refunded=0
             )
         )
     db.flush()
@@ -226,7 +233,7 @@ def _real_sale(db, product, mla, *, coupon_fee: str) -> int:
     """A sale whose Total Gauss comes from the real order-metrics path (`recompute_order_metrics`): one unit at 200,
     ML's 30 fee and, when given, the seller-funded `coupon_fee` charge, as ML sends them (charge names and types as in
     `tests/fixtures/ml_charges/coupon_fee_capture_20261014.json`)."""
-    from app.models.ml_payments import MlPaymentCharge, MlPaymentOps
+    from app.models.ml_payments import MlPaymentOps
     from app.services.order_metrics.store import recompute_order_metrics
 
     order_id = _sale(db, product, mla, "0", "100", coupon=coupon_fee if Decimal(coupon_fee) > 0 else None)
@@ -234,8 +241,8 @@ def _real_sale(db, product, mla, *, coupon_fee: str) -> int:
     fee, coupon = Decimal("30"), Decimal(coupon_fee)
     payment.transaction_amount = payment.total_paid_amount = Decimal("200")
     payment.net_received_amount = Decimal("200") - fee - coupon
-    charges = [("meli_percentage_fee", "fee", fee)] + ([("coupon_fee", "coupon", coupon)] if coupon > 0 else [])
-    for name, kind, amount in charges:
+    # `_sale` already added the `coupon_fee` charge.
+    for name, kind, amount in [("meli_percentage_fee", "fee", fee)]:
         db.add(
             MlPaymentCharge(payment_id=payment.payment_id, name=name, type=kind, amount=amount, refunded=Decimal("0"))
         )
