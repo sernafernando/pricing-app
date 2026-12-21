@@ -117,7 +117,7 @@ class TestGatePorCanal:
         resp = _client(conn, monkeypatch, PERMISOS | {"tplink.solo"}).get(URL, params={"canal": canal})
 
         assert resp.status_code == 403
-        assert "tplink.solo" in resp.text
+        assert "Tu acceso no incluye las ventas por fuera" in resp.text  # no TP wording (owner 21/12)
 
 
 def _margin_shown(c, canal: str) -> bool:
