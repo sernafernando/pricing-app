@@ -34,15 +34,20 @@ PARA_TODOS = [
 ]
 GANANCIA = "ml_metricas.ver_ganancia"
 
-# usuarios: 7 VENTAS with ver_ganancia granted per user, 8 TP-Link with ver_ganancia granted per user, 9 DEPOSITO.
+# usuarios: 7 VENTAS with ver_ganancia granted per user, 8 TP-Link with ver_ganancia granted per user, 9 DEPOSITO,
+# 6 a TP-only user (tplink.solo granted per user) who sits in the shared VENTAS role.
 _STUBS = [
     "CREATE TABLE usuarios (id INTEGER PRIMARY KEY, rol_id INTEGER)",
-    "INSERT INTO usuarios VALUES (7, 2), (8, 3), (9, 4)",
+    "INSERT INTO usuarios VALUES (6, 2), (7, 2), (8, 3), (9, 4)",
 ]
 _ROLES_CON = text("""
     SELECT r.codigo FROM roles_permisos_base rp
     JOIN roles r ON r.id = rp.rol_id JOIN permisos p ON p.id = rp.permiso_id
     WHERE p.codigo = :codigo ORDER BY r.codigo
+""")
+_DENEGADOS = text("""
+    SELECT p.codigo FROM usuarios_permisos_override o JOIN permisos p ON p.id = o.permiso_id
+    WHERE o.usuario_id = :usuario AND NOT o.concedido ORDER BY p.codigo
 """)
 _USUARIOS_CON = text("""
     SELECT o.usuario_id FROM usuarios_permisos_override o JOIN permisos p ON p.id = o.permiso_id
@@ -71,7 +76,8 @@ def _seed(engine: Engine) -> None:
                 INSERT INTO permisos (id, codigo, nombre, descripcion, categoria, orden, es_critico)
                 VALUES (100, '{GANANCIA}', 'Ver ganancia', '', 'ventas_ml', 1, false),
                 (101, 'ml_metricas.ver', 'Ver Métricas ML', '', 'ventas_ml', 2, false),
-                (102, 'ventas_ml.ver_dashboard', 'Ver dashboard ML', '', 'ventas_ml', 3, false)
+                (102, 'ventas_ml.ver_dashboard', 'Ver dashboard ML', '', 'ventas_ml', 3, false),
+                (103, 'tplink.solo', 'Acceso solo TP-Link', '', 'ventas_ml', 4, false)
             """)
         )
         # ADMIN and the TP-Link role have ver_ganancia by role; VENTAS and DEPOSITO do not.
@@ -82,7 +88,7 @@ def _seed(engine: Engine) -> None:
         conn.execute(
             text("""
                 INSERT INTO usuarios_permisos_override (usuario_id, permiso_id, concedido)
-                VALUES (7, 100, true), (8, 100, true)
+                VALUES (7, 100, true), (8, 100, true), (6, 100, true), (6, 103, true)
             """)
         )
 
@@ -119,6 +125,19 @@ def test_ml_ads_goes_to_whoever_had_ver_ganancia_but_the_tplink_role_and_its_use
     assert _usuarios(engine, "ml_ads.ver") == [7]
 
 
+def test_a_tp_only_user_in_a_shared_role_is_denied_the_seven_modules(engine: Engine) -> None:
+    # The TP-Link exception goes by user too: whoever has tplink.solo loses the modules even inside a shared role,
+    # whatever the TP-Link role's code is.
+    _step(engine, "upgrade")
+
+    with engine.connect() as conn:
+        denegados = conn.execute(_DENEGADOS, {"usuario": 6}).scalars().all()
+        otros = conn.execute(_DENEGADOS, {"usuario": 7}).scalars().all()
+    assert denegados == sorted([*PARA_TODOS, "ml_ads.ver"])
+    assert otros == []
+    assert 6 not in _usuarios(engine, "ml_ads.ver")
+
+
 def test_the_seven_permissions_exist_once_with_their_category(engine: Engine) -> None:
     _step(engine, "upgrade")
     _step(engine, "upgrade")
@@ -126,7 +145,7 @@ def test_the_seven_permissions_exist_once_with_their_category(engine: Engine) ->
     with engine.connect() as conn:
         filas = dict(
             conn.execute(
-                text("SELECT codigo, categoria FROM permisos WHERE id NOT IN (100, 101, 102) ORDER BY codigo")
+                text("SELECT codigo, categoria FROM permisos WHERE id NOT IN (100, 101, 102, 103) ORDER BY codigo")
             ).all()
         )
         grants = conn.execute(text("SELECT COUNT(*) FROM roles_permisos_base")).scalar_one()
@@ -155,6 +174,6 @@ def test_downgrade_drops_the_permissions_and_every_grant_and_keeps_ver_ganancia(
         grants = conn.execute(text("SELECT COUNT(*) FROM roles_permisos_base")).scalar_one()
         overrides = conn.execute(text("SELECT COUNT(*) FROM usuarios_permisos_override")).scalar_one()
 
-    assert sorted(permisos) == sorted([GANANCIA, "ml_metricas.ver", "ventas_ml.ver_dashboard"])
+    assert sorted(permisos) == sorted([GANANCIA, "ml_metricas.ver", "ventas_ml.ver_dashboard", "tplink.solo"])
     assert grants == 4 - 1 + 1  # the TP-Link role keeps ml_metricas.ver and does not get the old dashboard back
-    assert overrides == 2
+    assert overrides == 4  # the seed's four (ver_ganancia x3, tplink.solo); the new grants and denials are gone
