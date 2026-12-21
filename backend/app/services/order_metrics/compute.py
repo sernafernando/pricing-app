@@ -19,7 +19,11 @@ from app.models.ml_orders_ops import MlOrderItemOps, MlOrdersOps
 from app.services.ml_daily_metrics.sales import frozen_cost_of_item
 from app.services.ml_ventas_desglose.breakdown_service import compute_neto_by_order_ids
 from app.services.ml_ventas_desglose.deducciones import CostoMercaderiaDeduccion, calcular_total_gauss
-from app.services.ml_ventas_desglose.iva import descomponer_neto
+from app.services.ml_ventas_desglose.iva import (
+    RAZON_DEVOLUCION_SIN_PRODUCTO,
+    RAZON_VENTA_CON_DEVOLUCION,
+    descomponer_neto,
+)
 from app.services.order_metrics.constants import CURRENT_FORMULA_VERSION
 from app.services.order_metrics.types import GaussStatus, OrderMetrics
 
@@ -158,9 +162,11 @@ def compute_order_metrics(db: Session, order_ids: Sequence[int]) -> Dict[int, Or
     if not order_ids:
         return result
 
-    existing_order_ids = {
-        row.order_id for row in db.query(MlOrdersOps.order_id).filter(MlOrdersOps.order_id.in_(order_ids)).all()
+    status_by_order = {
+        row.order_id: row.status
+        for row in db.query(MlOrdersOps.order_id, MlOrdersOps.status).filter(MlOrdersOps.order_id.in_(order_ids)).all()
     }
+    existing_order_ids = set(status_by_order)
     order_ids = [order_id for order_id in order_ids if order_id in existing_order_ids]
     if not order_ids:
         return result
@@ -217,23 +223,50 @@ def compute_order_metrics(db: Session, order_ids: Sequence[int]) -> Dict[int, Or
                 # still does not add up (a real reconciliation failure).
                 if neto_by_order.get(order_id) is None:
                     unresolved_reason = "sin_pagos"
+                elif descomposicion is not None and RAZON_DEVOLUCION_SIN_PRODUCTO in descomposicion.razones:
+                    # gauss-devoluciones (fix c): a refund never reads as
+                    # "IVA no concilia" -- it names the refund, and that its
+                    # product could not be identified.
+                    unresolved_reason = RAZON_DEVOLUCION_SIN_PRODUCTO
                 elif (
                     descomposicion is not None
                     and descomposicion.neto_sin_iva is None
                     and descomposicion.reconcilia is False
                 ):
-                    unresolved_reason = "iva_no_reconcilia"
+                    unresolved_reason = (
+                        RAZON_VENTA_CON_DEVOLUCION if descomposicion.con_devolucion else "iva_no_reconcilia"
+                    )
                 else:
                     unresolved_reason = "neto_sin_iva_desconocido"
         else:
             gauss_status = GaussStatus.PROVISIONAL if resultado.provisional else GaussStatus.OK
             unresolved_reason = None
 
+        total_gauss = resultado.total_gauss
+        lineas = resultado.lineas
         markup_pct = normalize_markup_pct(resultado.markup, costo_mercaderia, gauss_status, order_id=order_id)
         costo_tp = costo_tp_by_id.get(order_id)
-        total_tp, markup_tp = tp_figures(
-            resultado.total_gauss, costo_mercaderia, costo_tp, gauss_status, order_id=order_id
-        )
+        total_tp, markup_tp = tp_figures(total_gauss, costo_mercaderia, costo_tp, gauss_status, order_id=order_id)
+
+        if (
+            status_by_order.get(order_id) == "cancelled"
+            and descomposicion is not None
+            and descomposicion.reembolso_total
+        ):
+            # gauss-devoluciones (fix b): cancelled and refunded in full is
+            # not a sale -- the same answer the Métricas board gives a
+            # cancelled order (`ml_daily_metrics/sales.py`). Total Gauss 0,
+            # never `unresolved`; no cost, markup or deduction lines, so it
+            # adds nothing to the sums and nothing to the weighted markup
+            # (a cost beside a zero total would drag it down for goods that
+            # came back).
+            gauss_status = GaussStatus.OK
+            unresolved_reason = None
+            total_gauss = Decimal("0")
+            lineas = []
+            costo_mercaderia = None
+            markup_pct = None
+            total_tp, markup_tp = None, None
 
         result[order_id] = OrderMetrics(
             order_id=order_id,
@@ -241,14 +274,14 @@ def compute_order_metrics(db: Session, order_ids: Sequence[int]) -> Dict[int, Or
             neto_sin_iva=descomposicion.neto_sin_iva if descomposicion else None,
             iva_reconcilia=descomposicion.reconcilia if descomposicion else None,
             costo_mercaderia=costo_mercaderia,
-            total_gauss=resultado.total_gauss,
+            total_gauss=total_gauss,
             markup_pct=markup_pct,
             gauss_status=gauss_status,
             provisional_falta=resultado.provisional_falta,
             unresolved_reason=unresolved_reason,
             formula_version=CURRENT_FORMULA_VERSION,
             computed_at=computed_at,
-            lineas=resultado.lineas,
+            lineas=lineas,
             costo_tp=costo_tp,
             total_tp=total_tp,
             markup_tp=markup_tp,

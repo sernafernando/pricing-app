@@ -84,8 +84,10 @@ const INCOMPLETE_REASON_LABELS = {
 // verbatim — the backend names WHY the split failed, never a bare "no
 // reconcilia" that reads like an arithmetic bug in this panel.
 const RAZON_LABELS = {
-  venta_con_devolucion:
-    'Esta venta tuvo una devolución: no se sabe qué ítems volvieron, así que el IVA no se puede desglosar por alícuota.',
+  // gauss-devoluciones: an identified refund enters the split as a
+  // "Devolución" line; only an unidentifiable refunded product blocks it.
+  devolucion_producto_no_identificado:
+    'Venta con devolución: no se pudo identificar el producto devuelto, así que el IVA no se puede desglosar por alícuota.',
   item_sin_cantidad: 'Falta la cantidad de un ítem de esta venta.',
   // The historical case (PR3 froze costs only for new ingestions): most
   // sales made before it carry no frozen cost at all, and that must read

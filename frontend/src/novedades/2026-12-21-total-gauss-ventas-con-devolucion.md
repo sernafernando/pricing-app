@@ -1,0 +1,16 @@
+# Ventas ML: las ventas con devolución ya tienen Total Gauss
+
+Área: Ventas ML
+
+**Resumen ejecutivo:** las ventas con una devolución parcial (por ejemplo, 1 de 3 unidades) ya no quedan **sin resolver** con "IVA no concilia": la devolución se descuenta con el IVA del producto devuelto y la venta tiene Total Gauss. Las ventas **canceladas y devueltas enteras** muestran Total Gauss **0** y no cuentan en los totales ni en el markup promedio.
+
+## Cómo se usa
+
+1. En **Ventas ML**, abrí una venta con devolución: en el desglose de IVA aparece la línea **Devolución** en negativo (y **Devolución de envío** si ML también devolvió el envío).
+2. La tarjeta de ventas **sin resolver** baja: estas ventas dejan de contarse ahí.
+3. Si una venta tiene varios productos con IVA distinto y no se puede saber cuál volvió, el panel lo dice: **"no se pudo identificar el producto devuelto"**. Esa venta sigue sin Total Gauss.
+
+## Qué no cambia
+
+- En una devolución parcial, el costo de mercadería y el % de varios siguen calculándose sobre todas las unidades vendidas.
+- Las ventas sin devolución se calculan igual que antes.
