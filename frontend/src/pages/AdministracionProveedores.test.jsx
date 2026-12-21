@@ -32,6 +32,9 @@ import api from '../services/api';
 
 let sseCallback = null;
 
+// The mail panel fetches its own data and is not under test here.
+vi.mock('../components/mail/MailVinculados', () => ({ default: () => null }));
+
 vi.mock('../hooks/useSSEChannel', () => ({
   useSSEChannel: (channel, callback) => {
     if (channel === 'proveedores:sync') sseCallback = callback;
@@ -423,5 +426,72 @@ describe('AdministracionProveedores — contrato del sync ERP en background', ()
 
     console.error = consoleErrorOriginal;
     expect(errores).toEqual([]);
+  });
+});
+
+describe('AdministracionProveedores — condición IVA guardada vs ARCA', () => {
+  const PROVEEDOR = { id: 7, nombre: 'Proveedor AFIP', cuit: '30712345671', origen: 'erp', activo: true };
+
+  const montarConDatosFiscales = async (datosFiscales) => {
+    api.get.mockImplementation((url) => {
+      if (url.startsWith('/administracion/proveedores?')) {
+        return Promise.resolve({ data: { proveedores: [PROVEEDOR], total: 1 } });
+      }
+      if (url === `/administracion/proveedores/${PROVEEDOR.id}`) {
+        return Promise.resolve({
+          data: { ...PROVEEDOR, direcciones: [], bancos: [], contactos: [], datos_fiscales: datosFiscales },
+        });
+      }
+      return Promise.resolve({ data: {} });
+    });
+    render(<AdministracionProveedores />);
+    fireEvent.click(await screen.findByText('Proveedor AFIP'));
+    await screen.findByText('Datos Fiscales (AFIP)');
+  };
+
+  it('muestra la condición de ARCA sin reemplazar la guardada cuando difieren', async () => {
+    await montarConDatosFiscales({
+      id: 1,
+      proveedor_id: PROVEEDOR.id,
+      condicion_iva: 'Monotributista',
+      condicion_iva_arca: 'Consumidor Final',
+      condicion_iva_mismatch: true,
+      wsid_consultado: 'ws_sr_constancia_inscripcion',
+    });
+
+    expect(screen.getByText('Monotributista')).toBeInTheDocument();
+    expect(
+      screen.getByText(/ARCA informa Consumidor Final; se mantiene la condición guardada \(Monotributista\)/),
+    ).toBeInTheDocument();
+  });
+
+  it('sin diferencia no muestra el aviso', async () => {
+    await montarConDatosFiscales({
+      id: 1,
+      proveedor_id: PROVEEDOR.id,
+      condicion_iva: 'Responsable Inscripto',
+      condicion_iva_arca: 'Responsable Inscripto',
+      condicion_iva_mismatch: false,
+      wsid_consultado: 'ws_sr_constancia_inscripcion',
+    });
+
+    expect(screen.getByText('Responsable Inscripto')).toBeInTheDocument();
+    expect(screen.queryByText(/ARCA informa/)).not.toBeInTheDocument();
+  });
+
+  it('condición desconocida muestra el motivo', async () => {
+    await montarConDatosFiscales({
+      id: 1,
+      proveedor_id: PROVEEDOR.id,
+      condicion_iva: null,
+      condicion_iva_arca: null,
+      condicion_iva_motivo: 'ARCA informó errores en la constancia: errorMonotributo: Registra deuda',
+      condicion_iva_mismatch: false,
+      wsid_consultado: 'ws_sr_constancia_inscripcion',
+    });
+
+    expect(
+      screen.getByText(/Condición IVA desconocida: ARCA informó errores en la constancia/),
+    ).toBeInTheDocument();
   });
 });

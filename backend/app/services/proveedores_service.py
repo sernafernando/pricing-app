@@ -517,7 +517,8 @@ class ProveedoresService:
 
     async def consultar_afip(self, proveedor_id: int) -> ProveedorDatosFiscales:
         """
-        Consulta AFIP Padrón A4 para un proveedor y persiste los datos fiscales.
+        Consulta AFIP (A13 + Constancia de Inscripción) para un proveedor y
+        persiste los datos fiscales, sin pisar una condición IVA ya guardada.
 
         Si el proveedor no tiene CUIT, levanta ValueError.
         Si AFIP falla, guarda el error en ultimo_error_afip.
@@ -541,8 +542,13 @@ class ProveedoresService:
             afip = AfipService()
             persona, wsid = await afip.get_persona(prov.cuit)
 
-            # Extraer campos derivados y guardar
+            # Extraer campos derivados y guardar. La condición IVA guardada
+            # NUNCA se pisa con la de ARCA: solo se completa si está vacía.
+            # La de ARCA queda en el raw y `comparar_condicion_iva` expone
+            # ambas con el flag de diferencia.
             campos = AfipService.build_datos_fiscales_from_persona(persona, prov.cuit, wsid)
+            if datos.condicion_iva:
+                campos.pop("condicion_iva")
             for field, value in campos.items():
                 setattr(datos, field, value)
 

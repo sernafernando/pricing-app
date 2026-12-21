@@ -589,7 +589,7 @@ export default function AdministracionProveedores() {
                 {afipResult && (
                   <div className={styles.alertSuccess}>
                     <CheckCircle size={16} />
-                    Consulta exitosa — {afipResult.condicion_iva} | Ganancias: {afipResult.inscripto_ganancias ? 'Sí' : 'No'}
+                    Consulta exitosa — {afipResult.condicion_iva || 'Condición IVA desconocida'} | Ganancias: {afipResult.inscripto_ganancias ? 'Sí' : 'No'}
                   </div>
                 )}
                 {afipError && (
@@ -738,7 +738,20 @@ function DatosFiscalesView({ datos }) {
       {datos.wsid_consultado === 'ws_sr_padron_a13' && (
         <div className={styles.alertWarning}>
           <AlertCircle size={16} />
-          Datos parciales (Padrón A13). Condición IVA y Ganancias requieren Padrón A4 (pendiente de habilitación en ARCA).
+          Datos parciales (Padrón A13): no se pudo consultar la Constancia de Inscripción, así que Condición IVA y Ganancias quedan sin datos.
+        </div>
+      )}
+      {datos.condicion_iva_mismatch && (
+        <div className={styles.alertWarning}>
+          <AlertCircle size={16} />
+          ARCA informa {datos.condicion_iva_arca}; se mantiene la condición guardada ({datos.condicion_iva}).
+        </div>
+      )}
+      {!datos.condicion_iva && !datos.condicion_iva_arca && datos.condicion_iva_motivo
+        && datos.wsid_consultado !== 'ws_sr_padron_a13' && (
+        <div className={styles.alertWarning}>
+          <AlertCircle size={16} />
+          Condición IVA desconocida: {datos.condicion_iva_motivo}
         </div>
       )}
       <div className={styles.fieldGrid}>

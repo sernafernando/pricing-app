@@ -4,7 +4,9 @@ AfipService — integración directa con AFIP/ARCA (WSAA + padrón, SOAP).
 Flujo:
   1. WSAA: se arma el TRA, se firma en CMS con el certificado propio y se
      llama `loginCms` → TA (token + sign) para el web service pedido.
-  2. Padrón: `getPersona` sobre personaServiceA4, con fallback a A13.
+  2. Padrón: `getPersona` sobre personaServiceA13 (datos base) y, como A13 no
+     trae impuestos, `getPersona_v2` sobre la Constancia de Inscripción
+     (personaServiceA5) para la condición ante IVA. Se fusionan ambos.
 
 El certificado y la clave privada NUNCA salen del proceso: solo viaja la
 firma CMS. Esa era la razón de dejar atrás afipsdk.com, que exigía subir la
@@ -18,8 +20,11 @@ llamadas reales no pueden funcionar y la corrección se valida con los tests
 mockeados (ver tests/unit/test_afip_wsaa.py y test_afip_padron.py).
 
 Web services utilizados:
-  - ws_sr_padron_a4  → getPersona (impuestos, regímenes, actividades, domicilios)
-  - ws_sr_padron_a13 → getPersona (datos básicos; sin impuestos ni regímenes)
+  - ws_sr_padron_a13             → getPersona (datos básicos; sin impuestos)
+  - ws_sr_constancia_inscripcion → getPersona_v2 (impuestos, monotributo,
+    actividades; manual WS_SR_constancia_inscripcion v4.1)
+  - ws_sr_padron_a4 ya no se consulta: el certificado no puede habilitarse
+    para A4. Queda registrado solo para `_padron_url`.
 """
 
 import asyncio
@@ -46,6 +51,18 @@ IMPUESTO_IVA = 30
 IMPUESTO_GANANCIAS_PERSONAS_FISICAS = 11
 IMPUESTO_GANANCIAS_SOCIEDADES = 10
 IMPUESTO_MONOTRIBUTO = 20
+IMPUESTO_IVA_EXENTO = 32
+IMPUESTO_IVA_NO_ALCANZADO = 34
+
+# IVA condition labels returned by `derivar_condicion_iva`.
+CONDICION_RESPONSABLE_INSCRIPTO = "Responsable Inscripto"
+CONDICION_EXENTO = "IVA Exento"
+CONDICION_MONOTRIBUTISTA = "Monotributista"
+CONDICION_NO_ALCANZADO = "IVA No Alcanzado"
+CONDICION_CONSUMIDOR_FINAL = "Consumidor Final"
+
+WSID_A13 = "ws_sr_padron_a13"
+WSID_CONSTANCIA = "ws_sr_constancia_inscripcion"
 
 # Cache de Ticket de Acceso (TA) por wsid
 # Estructura: {wsid: {"token": str, "sign": str, "expires_at": float}}
@@ -156,12 +173,25 @@ WSAA_URL_HOMO = "https://wsaahomo.afip.gov.ar/ws/services/LoginCms"
 
 _PADRON_HOST_PROD = "https://aws.afip.gov.ar/sr-padron/webservices"
 _PADRON_HOST_HOMO = "https://awshomo.afip.gov.ar/sr-padron/webservices"
+# The Constancia manual v4.1 (27/02/2026) moved its WSDL links to arca.gob.ar,
+# and the 21/12 prod probe answered there.
+_ARCA_PADRON_HOST_PROD = "https://aws.arca.gob.ar/sr-padron/webservices"
+_ARCA_PADRON_HOST_HOMO = "https://awshomo.arca.gob.ar/sr-padron/webservices"
 
 # wsid -> (service path segment, SOAP namespace) straight from the WSDLs.
 _PADRON_SERVICES: dict[str, tuple[str, str]] = {
     "ws_sr_padron_a4": ("personaServiceA4", "http://a4.soap.ws.server.puc.sr/"),
-    "ws_sr_padron_a13": ("personaServiceA13", "http://a13.soap.ws.server.puc.sr/"),
+    WSID_A13: ("personaServiceA13", "http://a13.soap.ws.server.puc.sr/"),
+    WSID_CONSTANCIA: ("personaServiceA5", "http://a5.soap.ws.server.puc.sr/"),
 }
+
+# wsid -> (prod host, homologación host) when it differs from the default.
+_PADRON_HOSTS: dict[str, tuple[str, str]] = {
+    WSID_CONSTANCIA: (_ARCA_PADRON_HOST_PROD, _ARCA_PADRON_HOST_HOMO),
+}
+
+# wsid -> SOAP operation, when it is not `getPersona`.
+_PADRON_OPERATIONS: dict[str, str] = {WSID_CONSTANCIA: "getPersona_v2"}
 
 # Fields the padrón declares as xs:int/xs:long and that the extractors compare
 # numerically (`idImpuesto == 30`, `orden == 1`, `max(..., key=periodo)`).
@@ -204,16 +234,24 @@ _PERSONA_INT_FIELDS = frozenset(
 _PERSONA_LIST_FIELDS = frozenset(
     {
         "actividad",
+        "caracterizacion",
         "categoria",
         "claveInactivaAsociada",
+        "componenteDeSociedad",
         "domicilio",
         "email",
+        "error",
         "impuesto",
         "regimen",
         "relacion",
         "telefono",
     }
 )
+
+# Constancia `estadoImpuesto` codes -> the A4-style `estado` the extractors read.
+_ESTADO_IMPUESTO = {"AC": "ACTIVO", "EX": "EXENTO"}
+
+_CONSTANCIA_ERROR_BLOCKS = ("errorConstancia", "errorRegimenGeneral", "errorMonotributo")
 
 _WSAA_NS = "http://wsaa.view.sua.dvadac.desein.afip.gov"
 _SOAPENV_NS = "http://schemas.xmlsoap.org/soap/envelope/"
@@ -260,7 +298,8 @@ def _padron_url(wsid: str) -> str:
             f"Web service de padrón desconocido: {wsid}",
             detail=f"wsid soportados: {', '.join(sorted(_PADRON_SERVICES))}",
         )
-    host = _PADRON_HOST_HOMO if settings.AFIP_ENVIRONMENT == "dev" else _PADRON_HOST_PROD
+    host_prod, host_homo = _PADRON_HOSTS.get(wsid, (_PADRON_HOST_PROD, _PADRON_HOST_HOMO))
+    host = host_homo if settings.AFIP_ENVIRONMENT == "dev" else host_prod
     return f"{host}/{service[0]}"
 
 
@@ -454,6 +493,138 @@ def _parse_persona(body: str) -> dict[str, Any]:
     return _element_to_value(persona_element)
 
 
+def _parse_constancia(body: str) -> dict[str, Any]:
+    """Parse a Constancia `getPersona_v2` response into its `personaReturn`
+    dict (datosGenerales, datosRegimenGeneral, datosMonotributo, error*).
+
+    `error*` blocks are data, not exceptions: ARCA answers HTTP 200 with them.
+    Only SOAP faults and unparseable bodies raise.
+    """
+    try:
+        root = ET.fromstring(body)
+    except ET.ParseError as exc:
+        raise AfipServiceError(
+            "Respuesta de la Constancia de Inscripción malformada",
+            detail=f"No se pudo parsear el XML de la constancia ({exc})",
+        ) from exc
+
+    _raise_if_soap_fault(root)
+
+    persona_return = _find_localname(root, "personaReturn")
+    if persona_return is None or not list(persona_return):
+        raise AfipServiceError(
+            "Respuesta de la Constancia de Inscripción vacía",
+            detail="La respuesta no contiene personaReturn",
+        )
+    return _element_to_value(persona_return)
+
+
+def _as_list(value: Any) -> list[Any]:
+    if value is None or value == "":
+        return []
+    return value if isinstance(value, list) else [value]
+
+
+def _constancia_errors(constancia: dict[str, Any]) -> list[str]:
+    errors: list[str] = []
+    for block_name in _CONSTANCIA_ERROR_BLOCKS:
+        block = constancia.get(block_name)
+        if block is None:
+            continue
+        messages = _as_list(block.get("error")) if isinstance(block, dict) else []
+        if isinstance(block, dict) and block.get("mensaje"):
+            messages.append(block["mensaje"])
+        errors.append(f"{block_name}: {'; '.join(str(m) for m in messages) or 'sin detalle'}")
+    return errors
+
+
+def _normalize_impuesto(impuesto: dict[str, Any]) -> dict[str, Any]:
+    code = str(impuesto.get("estadoImpuesto") or impuesto.get("estado") or "").upper()
+    return {**impuesto, "estado": _ESTADO_IMPUESTO.get(code, code)}
+
+
+def _constancia_to_persona(constancia: dict[str, Any]) -> dict[str, Any]:
+    """Map a Constancia `personaReturn` to the persona dict the extractors read
+    (A4 shape: flat identity fields, `impuesto[]` with `estado`, `actividad[]`,
+    `regimen[]`, `categoria[]`, `domicilio[]`).
+
+    `constancia` keeps which blocks ARCA sent and its errors, because the
+    Consumidor Final rule depends on the ABSENCE of both regimes. `impuesto` is
+    present only when ARCA reported no error block, or when it still sent
+    taxes, so "no impuestos" never stands for "unknown".
+    """
+    generales = constancia.get("datosGenerales") or {}
+    regimen_general = constancia.get("datosRegimenGeneral")
+    monotributo = constancia.get("datosMonotributo")
+    errors = _constancia_errors(constancia)
+
+    persona: dict[str, Any] = {
+        key: value for key, value in generales.items() if key not in ("domicilioFiscal", "caracterizacion")
+    }
+    if isinstance(generales.get("domicilioFiscal"), dict):
+        persona["domicilio"] = [{"tipoDomicilio": "FISCAL", **generales["domicilioFiscal"]}]
+
+    impuestos: list[dict[str, Any]] = []
+    actividades: list[dict[str, Any]] = []
+    regimenes: list[dict[str, Any]] = []
+    categorias: list[dict[str, Any]] = []
+    for block in (regimen_general, monotributo):
+        if not isinstance(block, dict):
+            continue
+        impuestos.extend(_normalize_impuesto(i) for i in _as_list(block.get("impuesto")))
+        actividades.extend(_as_list(block.get("actividad")))
+        regimenes.extend(_as_list(block.get("regimen")))
+    if isinstance(monotributo, dict):
+        categorias.extend(_as_list(monotributo.get("categoriaMonotributo")))
+        actividades.extend(_as_list(monotributo.get("actividadMonotributista")))
+
+    if impuestos or not errors:
+        persona["impuesto"] = impuestos
+    if actividades:
+        persona["actividad"] = actividades
+    if regimenes:
+        persona["regimen"] = regimenes
+    if categorias:
+        persona["categoria"] = categorias
+
+    persona["constancia"] = {
+        "regimenGeneral": regimen_general is not None,
+        "monotributo": monotributo is not None,
+        "errores": errors,
+    }
+    return persona
+
+
+def _merge_personas(base: dict[str, Any], constancia: dict[str, Any]) -> dict[str, Any]:
+    """A13 base data completed with the Constancia: tax data always comes from
+    the Constancia, identity fields only fill what A13 left empty."""
+    merged = dict(base)
+    for key, value in constancia.items():
+        if key in ("impuesto", "regimen", "categoria", "constancia") or key not in merged:
+            merged[key] = value
+    return merged
+
+
+_STORED_IVA_KEYWORDS: tuple[tuple[str, str], ...] = (
+    ("monotribut", CONDICION_MONOTRIBUTISTA),
+    ("no alcanzado", CONDICION_NO_ALCANZADO),
+    ("exento", CONDICION_EXENTO),
+    ("inscripto", CONDICION_RESPONSABLE_INSCRIPTO),
+    ("consumidor final", CONDICION_CONSUMIDOR_FINAL),
+)
+
+
+def _canonical_condicion_iva(label: Optional[str]) -> Optional[str]:
+    """Canonical IVA condition for any label we store: ours or the GBP
+    `tb_fiscal_class.fc_desc` ("IVA Responsable Inscripto", "Responsable
+    Monotributo", "IVA Sujeto Exento", ...). Unknown labels -> None."""
+    text = (label or "").strip().lower()
+    for keyword, canonical in _STORED_IVA_KEYWORDS:
+        if keyword in text:
+            return canonical
+    return None
+
+
 def _build_get_persona_envelope(
     wsid: str,
     token: str,
@@ -465,7 +636,8 @@ def _build_get_persona_envelope(
     envelope = ET.Element(f"{{{_SOAPENV_NS}}}Envelope")
     ET.SubElement(envelope, f"{{{_SOAPENV_NS}}}Header")
     soap_body = ET.SubElement(envelope, f"{{{_SOAPENV_NS}}}Body")
-    call = ET.SubElement(soap_body, f"{{{namespace}}}getPersona")
+    operation = _PADRON_OPERATIONS.get(wsid, "getPersona")
+    call = ET.SubElement(soap_body, f"{{{namespace}}}{operation}")
     # Unqualified parts, per the WSDL's getPersona complexType.
     ET.SubElement(call, "token").text = token
     ET.SubElement(call, "sign").text = sign
@@ -646,14 +818,20 @@ class AfipService:
                 detail=resp.text[:500],
             )
 
+        if wsid == WSID_CONSTANCIA:
+            return _parse_constancia(resp.text)
         return _parse_persona(resp.text)
 
     async def get_persona(self, cuit_persona: str) -> tuple[dict[str, Any], str]:
         """
         Consulta datos de una persona en AFIP.
 
-        Intenta Padrón A4 primero (datos completos con impuestos y regímenes).
-        Si A4 no está habilitado, usa A13 (datos básicos sin impuestos).
+        A13 da los datos base. Como A13 no trae impuestos, se completa con la
+        Constancia de Inscripción (`getPersona_v2`) y se fusionan; el wsid
+        devuelto es el de la constancia cuando aportó datos. Si la constancia
+        falla, se devuelve A13 sola con el motivo en `constanciaError` (la
+        condición IVA queda desconocida). Si A13 falla, la constancia sola
+        alcanza. Si fallan las dos, se propaga el error de A13.
 
         Retorna (persona_dict, wsid_usado).
         """
@@ -665,56 +843,114 @@ class AfipService:
                 detail=f"El CUIT {cuit_clean} no supera la validación mod-11",
             )
 
-        # Intentar A4 primero
+        base: Optional[dict[str, Any]] = None
+        base_error: Optional[AfipServiceError] = None
         try:
-            logger.info("Consultando Padrón A4 para CUIT %s", cuit_clean)
-            persona = await self._query_ws("ws_sr_padron_a4", cuit_persona)
-            return persona, "ws_sr_padron_a4"
+            logger.info("Consultando Padrón A13 para CUIT %s", cuit_clean)
+            base = await self._query_ws(WSID_A13, cuit_persona)
         except AfipServiceError as e:
-            # Cualquier error en A4 → intentar A13 como fallback.
-            # Errores comunes: SOAP Fault "notAuthorized" / "no se encuentra
-            # habilitada" cuando el certificado no tiene A4 autorizado, o un
-            # fallo de WSAA para ese wsid en particular.
-            logger.warning(
-                "A4 falló para CUIT %s (%s), intentando A13...",
-                cuit_clean,
-                e.message,
-            )
+            logger.warning("A13 falló para CUIT %s (%s), se usa solo la constancia", cuit_clean, e.message)
+            base_error = e
 
-        # Fallback a A13
-        logger.info("Consultando Padrón A13 para CUIT %s", cuit_clean)
-        persona = await self._query_ws("ws_sr_padron_a13", cuit_persona)
-        return persona, "ws_sr_padron_a13"
+        if base is not None and self.derivar_condicion_iva(base)[0] is not None:
+            return base, WSID_A13
+
+        try:
+            logger.info("Consultando Constancia de Inscripción para CUIT %s", cuit_clean)
+            constancia = _constancia_to_persona(await self._query_ws(WSID_CONSTANCIA, cuit_persona))
+        except AfipServiceError as e:
+            logger.warning("Constancia de Inscripción falló para CUIT %s (%s)", cuit_clean, e.message)
+            if base is None:
+                raise base_error or e
+            return {**base, "constanciaError": f"{e.message}: {e.detail}" if e.detail else e.message}, WSID_A13
+
+        if base is None:
+            if not constancia.get("estadoClave"):
+                raise base_error or AfipServiceError(
+                    "No se encontró persona en AFIP",
+                    detail=" | ".join(constancia["constancia"]["errores"]) or None,
+                )
+            return constancia, WSID_CONSTANCIA
+        return _merge_personas(base, constancia), WSID_CONSTANCIA
 
     @staticmethod
-    def extraer_condicion_iva(persona: dict[str, Any]) -> str:
+    def derivar_condicion_iva(persona: dict[str, Any]) -> tuple[Optional[str], Optional[str]]:
         """
-        Determina la condición ante IVA a partir de los impuestos.
+        Condición ante IVA y, si no se puede saber, el motivo.
 
-        Lógica:
-        - Si tiene IVA (id=30) ACTIVO → "Responsable Inscripto"
-        - Si tiene Monotributo (id=20) ACTIVO → "Monotributista"
-        - Si tiene IVA con estado EXENTO → "IVA Exento"
-        - Si no tiene IVA ni Monotributo → "No Responsable / Consumidor Final"
+        Reglas (impuestos en estado ACTIVO/AC; BAJA*, NO APORTANTE y demás no
+        cuentan):
+        - IVA (30) activo → Responsable Inscripto
+        - IVA (30) EXENTO/EX, o IVA Exento (32) activo → IVA Exento
+        - Monotributo (20) activo o categoría de monotributo → Monotributista
+        - IVA No Alcanzado (34) activo → IVA No Alcanzado
+        - Constancia sin régimen general, sin monotributo y sin errores, con
+          clave ACTIVA → Consumidor Final
+        - Cualquier otro caso → (None, motivo). Nunca se asume Consumidor Final.
         """
-        impuestos = persona.get("impuesto", [])
+        if persona.get("constanciaError"):
+            return None, f"No se pudo consultar la Constancia de Inscripción ({persona['constanciaError']})"
 
-        iva = next((i for i in impuestos if i.get("idImpuesto") == IMPUESTO_IVA), None)
-        monotributo = next((i for i in impuestos if i.get("idImpuesto") == IMPUESTO_MONOTRIBUTO), None)
+        constancia = persona.get("constancia")
+        if constancia and constancia.get("errores"):
+            return None, "ARCA informó errores en la constancia: " + " | ".join(constancia["errores"])
 
-        if iva:
-            estado = (iva.get("estado") or "").upper()
-            if estado == "ACTIVO":
-                return "Responsable Inscripto"
-            if "EXENTO" in estado:
-                return "IVA Exento"
+        estado_clave = (persona.get("estadoClave") or "").upper()
+        if estado_clave and estado_clave != "ACTIVO":
+            return None, f"Clave fiscal {estado_clave} en ARCA"
 
-        if monotributo:
-            estado = (monotributo.get("estado") or "").upper()
-            if estado == "ACTIVO":
-                return "Monotributista"
+        if "impuesto" not in persona:
+            return None, "El padrón consultado no informa impuestos"
 
-        return "No Responsable"
+        impuestos = persona.get("impuesto") or []
+
+        def _estado(id_impuesto: int) -> Optional[str]:
+            found = next((i for i in impuestos if i.get("idImpuesto") == id_impuesto), None)
+            return (found.get("estado") or "").upper() if found else None
+
+        activos = {"ACTIVO", "AC"}
+        exentos = {"EXENTO", "EX"}
+
+        if _estado(IMPUESTO_IVA) in activos:
+            return CONDICION_RESPONSABLE_INSCRIPTO, None
+        if _estado(IMPUESTO_IVA) in exentos or _estado(IMPUESTO_IVA_EXENTO) in activos:
+            return CONDICION_EXENTO, None
+        categoria_monotributo = any(c.get("idImpuesto") == IMPUESTO_MONOTRIBUTO for c in persona.get("categoria") or [])
+        if _estado(IMPUESTO_MONOTRIBUTO) in activos or categoria_monotributo:
+            return CONDICION_MONOTRIBUTISTA, None
+        if _estado(IMPUESTO_IVA_NO_ALCANZADO) in activos:
+            return CONDICION_NO_ALCANZADO, None
+
+        if constancia and not constancia.get("regimenGeneral") and not constancia.get("monotributo"):
+            if estado_clave == "ACTIVO":
+                return CONDICION_CONSUMIDOR_FINAL, None
+            return None, "La constancia no informa el estado de la clave fiscal"
+
+        return None, "ARCA no informa IVA ni monotributo activos"
+
+    @staticmethod
+    def extraer_condicion_iva(persona: dict[str, Any]) -> Optional[str]:
+        """Condición ante IVA, o None si no se puede saber (ver `derivar_condicion_iva`)."""
+        return AfipService.derivar_condicion_iva(persona)[0]
+
+    @staticmethod
+    def comparar_condicion_iva(stored: Optional[str], persona: Optional[dict[str, Any]]) -> dict[str, Any]:
+        """
+        Compara la condición IVA guardada con la que deriva ARCA, sin pisarla.
+
+        Retorna la guardada, la de ARCA (o None con su motivo) y
+        `condicion_iva_mismatch`, que solo es True cuando las dos se conocen y
+        difieren. Las etiquetas del maestro GBP (`tb_fiscal_class.fc_desc`)
+        se comparan por su equivalente canónico.
+        """
+        arca, motivo = AfipService.derivar_condicion_iva(persona) if persona else (None, None)
+        stored_canonical = _canonical_condicion_iva(stored)
+        return {
+            "condicion_iva": stored,
+            "condicion_iva_arca": arca,
+            "condicion_iva_motivo": motivo,
+            "condicion_iva_mismatch": bool(stored_canonical and arca and stored_canonical != arca),
+        }
 
     @staticmethod
     def extraer_inscripto_ganancias(persona: dict[str, Any]) -> bool:
@@ -782,15 +1018,13 @@ class AfipService:
     ) -> dict[str, Any]:
         """
         Construye el dict de campos para ProveedorDatosFiscales a partir
-        del response crudo del Padrón A4 o A13.
+        de la persona de `get_persona` (A13 fusionada con la constancia).
 
-        A4 tiene impuestos y regímenes → condición IVA y ganancias se extraen.
-        A13 no trae impuestos → condición IVA y ganancias quedan como None.
+        Sin impuestos (A13 sola) la condición IVA y Ganancias quedan en None;
+        la condición IVA también queda en None cuando no se puede derivar.
         """
-        # A4 tiene impuestos → podemos extraer condición IVA y ganancias
-        # A13 no tiene → dejamos None (se completará cuando se habilite A4)
         has_impuestos = "impuesto" in persona
-        condicion_iva = AfipService.extraer_condicion_iva(persona) if has_impuestos else None
+        condicion_iva = AfipService.extraer_condicion_iva(persona)
         inscripto_ganancias = AfipService.extraer_inscripto_ganancias(persona) if has_impuestos else None
 
         act_desc, act_id = AfipService.extraer_actividad_principal(persona)
