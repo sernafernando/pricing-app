@@ -67,6 +67,8 @@ DEFAULT_SAFETY_MARKUP = Decimal("20")
 LAST_OPERATIONS = 10
 MOTIVO_AUTO = "Borrado automático Clásica"
 MOTIVO_RESTORE = "Restaurar precio Clásica borrado"
+# ML's listing type of the Clásica publications (`ml_ventas_metricas.tipo_lista`), as pricelist_resolver reads it.
+CLASICA_LISTING_TYPE = "gold_special"
 MOTIVO_BY_SOURCE = {
     KEPT_MARKUP_AVERAGE: "Precio Clásica por markup promedio (borrado automático)",
     KEPT_MARKUP_SAFETY: "Precio Clásica por markup de seguridad (borrado automático)",
@@ -142,8 +144,9 @@ def effective_rules(db: Session, item_ids: Sequence[int]) -> dict[int, Effective
 
 
 def average_markups_last_operations(db: Session, item_ids: Sequence[int]) -> dict[int, tuple[Optional[Decimal], int]]:
-    """For each product, the simple average of `markup_porcentaje` over its last 10 non-cancelled ML operations, and
-    how many it used; one query per chunk of products. A product without operations -> (None, 0)."""
+    """For each product, the simple average of `markup_porcentaje` over its last 10 non-cancelled ML Clásica operations
+    (`tipo_lista` gold_special; owner 21/12: "debería ser sobre el de clásica"), and how many it used; one query per
+    chunk of products. A product without Clásica operations -> (None, 0)."""
     result: dict[int, tuple[Optional[Decimal], int]] = {item_id: (None, 0) for item_id in item_ids}
     for chunk in _chunks(list(item_ids)):
         ranked = (
@@ -161,6 +164,7 @@ def average_markups_last_operations(db: Session, item_ids: Sequence[int]) -> dic
                 MLVentaMetrica.item_id.in_(chunk),
                 MLVentaMetrica.is_cancelled.is_(False),
                 MLVentaMetrica.markup_porcentaje.isnot(None),
+                MLVentaMetrica.tipo_lista == CLASICA_LISTING_TYPE,
             )
             .subquery()
         )
@@ -322,6 +326,9 @@ def _kept_markup(
     rule: EffectiveRule, average: tuple[Optional[Decimal], int]
 ) -> tuple[Optional[Decimal], Optional[str], Optional[int]]:
     if rule.action == ACTION_AVERAGE_MARKUP:
+        if average[0] is None:
+            # No Clásica operation to average: the safety markup instead (owner 21/12), recorded as such.
+            return rule.safety_markup, KEPT_MARKUP_SAFETY, 0
         return average[0], KEPT_MARKUP_AVERAGE, average[1]
     if rule.action == ACTION_SAFETY_MARKUP:
         return rule.safety_markup, KEPT_MARKUP_SAFETY, None
@@ -356,6 +363,9 @@ def clasica_origins(db: Session, pricings: Iterable[Optional[ProductoPricing]]) 
                 "since": deletion.deleted_at,
                 "reasons": list(deletion.reasons or []),
                 "average_sales_count": deletion.average_sales_count,
+                # The action was the average markup but there was no Clásica operation: the safety markup was used.
+                "average_fallback": deletion.action == ACTION_AVERAGE_MARKUP
+                and deletion.kept_markup_source == KEPT_MARKUP_SAFETY,
             }
     return result
 

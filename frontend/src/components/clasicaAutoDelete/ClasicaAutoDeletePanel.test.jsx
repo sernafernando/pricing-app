@@ -68,7 +68,7 @@ describe('ClasicaAutoDeletePanel', () => {
 
   it('labels the actions as setting the price at the markup', async () => {
     render(<ClasicaAutoDeletePanel />);
-    expect(await screen.findByRole('option', { name: 'Borrar y poner precio con markup promedio (últimas 10 operaciones)' })).toBeInTheDocument();
+    expect(await screen.findByRole('option', { name: 'Borrar y poner precio con markup promedio (últimas 10 operaciones en Clásica)' })).toBeInTheDocument();
     expect(screen.getByRole('option', { name: 'Borrar y poner precio con markup de seguridad' })).toBeInTheDocument();
   });
 
@@ -132,6 +132,20 @@ describe('ClasicaAutoDeletePanel', () => {
     await waitFor(() =>
       expect(clasicaAutoDeleteAPI.listDeletions).toHaveBeenLastCalledWith({ page: 1, page_size: 50, only_active: false }),
     );
+  });
+
+  it('says the safety markup replaced an average without Clásica sales', async () => {
+    clasicaAutoDeleteAPI.listDeletions.mockResolvedValue({
+      data: {
+        items: [{ ...DELETION, kept_markup: 20, kept_markup_source: 'safety', average_sales_count: 0 }],
+        total: 1,
+        page: 1,
+        page_size: 50,
+      },
+    });
+    render(<ClasicaAutoDeletePanel />);
+    const row = await screen.findByRole('row', { name: /COD-1/ });
+    expect(within(row).getByText(/seguridad: sin ventas en Clásica/)).toBeInTheDocument();
   });
 
   it('restores a deletion after confirming', async () => {
