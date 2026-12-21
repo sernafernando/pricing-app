@@ -63,6 +63,8 @@ class ClasicaOrigin(BaseModel):
     since: datetime
     reasons: list[str] = []
     average_sales_count: Optional[int] = None
+    # average action without Clásica operations: the safety markup was used instead
+    average_fallback: bool = False
 
 
 class ProductoResponse(BaseModel):

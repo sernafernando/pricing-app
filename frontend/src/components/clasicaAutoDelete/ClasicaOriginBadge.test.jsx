@@ -26,7 +26,7 @@ describe('ClasicaOriginBadge', () => {
     const badge = screen.getByText('Prom.');
     expect(badge).toHaveAttribute('data-clasica-origin', 'average');
     const title = badge.getAttribute('title');
-    expect(title).toContain('markup promedio (últimas 8 operaciones)');
+    expect(title).toContain('markup promedio (últimas 8 operaciones en Clásica)');
     expect(title).toContain('23,50 %');
     expect(title).toContain('$ 12.345,00');
     expect(title).toContain('desde 21/12/2026');
@@ -41,5 +41,11 @@ describe('ClasicaOriginBadge', () => {
     expect(badge.getAttribute('title')).toContain('markup de seguridad');
     expect(badge.getAttribute('title')).toContain('Regla: publicaciones pausadas y sin stock.');
     expect(badge.className).not.toBe(screen.queryByText('Prom.')?.className);
+  });
+
+  it('says when the safety markup replaced an average without Clásica sales', () => {
+    render(<ClasicaOriginBadge origin={{ ...SAFETY, average_fallback: true }} />);
+    const badge = screen.getByText('Seg.');
+    expect(badge.getAttribute('title')).toContain('markup de seguridad (sin ventas en Clásica para el promedio)');
   });
 });

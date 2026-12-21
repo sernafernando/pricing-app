@@ -2,7 +2,7 @@
 
 export const ACTION_OPTIONS = [
   { value: 'delete', label: 'Solo borrar el precio' },
-  { value: 'average_markup', label: 'Borrar y poner precio con markup promedio (últimas 10 operaciones)' },
+  { value: 'average_markup', label: 'Borrar y poner precio con markup promedio (últimas 10 operaciones en Clásica)' },
   { value: 'safety_markup', label: 'Borrar y poner precio con markup de seguridad' },
 ];
 
@@ -32,6 +32,9 @@ export const formatPercent = (value) => (value === null || value === undefined ?
 export const keptMarkupLabel = (d) => {
   if (d.kept_markup === null || d.kept_markup === undefined) return '-';
   if (d.kept_markup_source === 'average') return `${formatPercent(d.kept_markup)} (promedio de ${d.average_sales_count ?? 0} ventas)`;
+  if (d.kept_markup_source === 'safety' && d.action === 'average_markup') {
+    return `${formatPercent(d.kept_markup)} (seguridad: sin ventas en Clásica)`;
+  }
   if (d.kept_markup_source === 'safety') return `${formatPercent(d.kept_markup)} (seguridad)`;
   return formatPercent(d.kept_markup);
 };
@@ -45,8 +48,10 @@ export const clasicaOriginTitle = (origin) => {
   if (!origin) return '';
   const average = origin.kind === 'average';
   const what = average
-    ? `markup promedio (últimas ${origin.average_sales_count ?? 10} operaciones)`
-    : 'markup de seguridad';
+    ? `markup promedio (últimas ${origin.average_sales_count ?? 10} operaciones en Clásica)`
+    : origin.average_fallback
+      ? 'markup de seguridad (sin ventas en Clásica para el promedio)'
+      : 'markup de seguridad';
   const since = origin.since ? ` desde ${new Date(origin.since).toLocaleDateString('es-AR')}` : '';
   const rule = (origin.reasons || []).map((r) => RULE_LABELS[r] || r).join(' y ');
   return `Precio Clásica por ${what}: ${formatPercent(origin.markup)} → ${formatPrice(origin.price)}${since}.${rule ? ` Regla: ${rule}.` : ''}`;
