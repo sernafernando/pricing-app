@@ -408,6 +408,28 @@
   color: var(--cf-accent-red);
 }
 
+/* "Pegar o arrastrar invitación": the drop area around the paste box and the .ics picker. */
+.zonaInvitacion {
+  padding: 12px;
+  border: 1px dashed var(--cf-border-default);
+  border-radius: 8px;
+  margin-bottom: 12px;
+}
+
+.zonaInvitacionActiva {
+  border-color: var(--cf-accent-blue);
+  background: var(--cf-accent-blue-light);
+}
+
+.textoInvitacion {
+  min-height: 140px;
+}
+
+.archivoInvitacion {
+  display: inline-flex;
+  cursor: pointer;
+}
+
 .pie {
   display: flex;
   align-items: center;

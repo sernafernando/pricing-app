@@ -35,7 +35,12 @@ function desdeEvento(ev) {
   };
 }
 
+// A new event: the clicked day and slot, or everything read from an invite (`borrador`).
 function inicialNuevo(inicial) {
+  if (inicial.borrador) {
+    const { todoElDia, dia, diaHasta, desde, hasta, dias } = inicial.borrador;
+    return { todoElDia, dia, diaHasta, desde, hasta, dias };
+  }
   const desde = inicial.minutos ?? 9 * 60;
   const hasta = Math.min(desde + 60, 23 * 60 + 59);
   return { todoElDia: false, dia: inicial.dia, diaHasta: inicial.dia, desde: horaTexto(desde), hasta: horaTexto(hasta), dias: 0 };
@@ -56,6 +61,7 @@ const mismoMomento = (a, b, todoElDia) => (todoElDia ? a.slice(0, 10) === b.slic
  * attendees the organizer lets edit change the rest. Delete asks first. Refusals stay in the form with their reason.
  * An attendee who does not organize it (`miId` among the guests) sees his own answer and answers with Voy / No voy /
  * Tal vez (`PATCH …/respuesta`); the modal stays open with the event Odoo gives back (`onRespondido`).
+ * A new event read from an invite (`inicial.borrador`) opens filled in, with a note to review it before saving.
  */
 export default function EventoModal({ evento, inicial, personas, errorPersonas, miId, onCerrar, onGuardado, onEliminado, onRespondido }) {
   const id = useId();
@@ -64,10 +70,11 @@ export default function EventoModal({ evento, inicial, personas, errorPersonas, 
   const organiza = nuevo || Boolean(evento.puede_borrar);
   const mia = !nuevo && !organiza && miId != null ? evento.invitados?.find((i) => i.usuario_id === miId) : undefined;
   const [respondiendo, setRespondiendo] = useState(false);
+  const leido = nuevo ? inicial.borrador : undefined;
   const [form, setForm] = useState(() => ({
-    nombre: evento?.nombre ?? '',
-    ubicacion: evento?.ubicacion ?? '',
-    descripcion: evento?.descripcion ?? '',
+    nombre: evento?.nombre ?? leido?.nombre ?? '',
+    ubicacion: evento?.ubicacion ?? leido?.ubicacion ?? '',
+    descripcion: evento?.descripcion ?? leido?.descripcion ?? '',
     privado: evento?.privado ?? false,
     invitadosEditan: evento?.invitados_editan ?? false,
     invitados: new Set((evento?.invitados ?? []).map((i) => i.usuario_id).filter((u) => u != null)),
@@ -190,6 +197,7 @@ export default function EventoModal({ evento, inicial, personas, errorPersonas, 
   const campo = (sufijo) => `${id}-${sufijo}`;
   return (
     <ModalTesla isOpen onClose={onCerrar} title={nuevo ? 'Nuevo evento' : soloLectura ? 'Evento' : 'Editar evento'} size="md" closeOnOverlay={false} footer={pie}>
+      {leido && <p className={styles.nota}>Revisá los datos leídos de la invitación y tocá Guardar.</p>}
       {soloLectura && (
         <p className={styles.nota}>
           {evento.cumpleanos

@@ -17,6 +17,16 @@ Muestra tu calendario de Odoo dentro de Pricing: reuniones, visitas y llamadas. 
 5. Para moverlo, arrastralo a otro día o a otro horario. La duración no cambia.
 6. Para borrarlo, abrilo, tocá **Eliminar** y confirmá con **Sí, eliminar**. Se borra para todos los invitados. Solo quien lo organiza puede borrarlo.
 
+## Pegar o arrastrar una invitación
+
+Si te llega una invitación de Google Calendar o de Meet, no hace falta copiarla a mano:
+
+1. Tocá **Pegar o arrastrar invitación** (al lado de **Nuevo evento**).
+2. Pegá el texto de la invitación en **Texto de la invitación** (por ejemplo "Meet Gauss - MG", "Lunes, 21 de diciembre · 15:00 – 16:00", "Zona horaria: …", "Enlace de la videollamada: …"), o arrastrá el archivo **invite.ics** que viene en el mail. También podés usar **Elegir archivo .ics**. Si escribiste el texto, tocá **Leer invitación**.
+3. Se abre **Nuevo evento** con todo completo: el nombre (la primera línea), el día y el horario, el enlace de Meet en **Ubicación** y el resto de la invitación (teléfono, PIN) en **Descripción**. Revisalo, cambiá lo que quieras y tocá **Guardar**. Hasta que no tocás **Guardar** no se crea nada, y el evento queda a tu nombre.
+
+Entiende invitaciones en castellano y en inglés, de un horario, de todo el día o de varios días. Si la fecha no dice el año, toma la próxima vez que llega ese día. Si la invitación está en otra zona horaria, el horario se pasa a la hora de Argentina. Si no puede leerla, dice qué le falta (por ejemplo **falta la fecha**) y no guarda nada. Solo se aceptan archivos **.ics**; cualquier otro archivo se rechaza con su nombre.
+
 La dirección de la página guarda la vista y el día, así que podés compartir el enlace.
 
 Desde la campana de notificaciones, un aviso de evento ("En 15 min: …", "Te invitaron: …") abre el calendario en el día del evento, con el evento abierto. Si el evento ya no existe o no lo podés ver, arriba aparece **No se pudo abrir el evento:** con el motivo.
