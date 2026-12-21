@@ -24,6 +24,7 @@ from app.models.mercadolibre_item_publicado import MercadoLibreItemPublicado
 from app.models.ml_publication_snapshot import MLPublicationSnapshot
 from app.models.publicacion_repair import PublicacionRepairEvent, PublicacionRepairRun
 from app.models.ml_publication_link import MlPublicationLink
+from app.models.clasica_auto_delete import ClasicaAutoDeleteOverride, ClasicaAutoDeleteSettings, ClasicaPriceDeletion
 from app.models.ml_publicaciones_preset import MlPublicacionesLayout, MlPublicacionesPreset
 from app.models.usuario_menu_preferencias import UsuarioMenuPreferencias
 
@@ -361,6 +362,9 @@ from app.models.gbp_ws_vendedor import GbpWsVendedor
 from app.models.tn_vinculaciones import TnPushLog, TnPushPendiente, TnSyncCampo, TnVinculoVariante
 
 __all__ = [
+    "ClasicaAutoDeleteOverride",
+    "ClasicaAutoDeleteSettings",
+    "ClasicaPriceDeletion",
     "ProductoERP",
     "ProductoPricing",
     "ProductoPrecioOrigen",

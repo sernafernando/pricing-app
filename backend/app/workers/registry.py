@@ -152,6 +152,7 @@ def __getattr__(name: str) -> List[JobHandler]:
             from app.workers.handlers.ml_order_discounts import discounts
             from app.workers.handlers.ml_coupon_campaigns import coupon_campaigns
             from app.workers.handlers.catalog_competition_refresh import catalog_competition_refresh
+            from app.workers.handlers.clasica_auto_delete import auto_delete as clasica_auto_delete
             from app.workers.handlers.ml_hay_mejores import boundaries as hay_mejores_boundaries
             from app.workers.handlers.ml_promo_refresh import promo_refresh
             from app.workers.handlers.ml_publications import (
@@ -207,6 +208,9 @@ def __getattr__(name: str) -> List[JobHandler]:
                 # 06:00 in the drain pass; reads the ML store's Full, so it lives in this process, never in REGISTRY;
                 # registered before the repair ticks, which stay last).
                 stock_snapshot,
+                # clasica-auto-delete: the daily automatic Clásica price deletion (06:30, after the stock photo it
+                # reads; reads the ML store's publications, no ML call; registered before the repair ticks).
+                clasica_auto_delete,
                 # publicaciones-repair: conditional envio/sku ticks under the shared Pacer.
                 envio_repair,
                 sku_repair,

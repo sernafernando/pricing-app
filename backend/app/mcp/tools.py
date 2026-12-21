@@ -245,6 +245,11 @@ EXCLUDED_ROUTES: dict[str, str] = {
     "/api/gbp-parser/health": "live GBP parser health check, no data",
     "/api/admin/configuracion": CONFIG_KV,
     "/api/admin/configuracion/{clave}": CONFIG_KV,
+    # clasica-auto-delete: the rule's settings screens (admin menu, per-product modal) and its deletion log with
+    # Restaurar; not offered to the MCP until the owner asks for it.
+    "/api/clasica-auto-delete/settings": "admin setting of the automatic Clásica price deletion (admin menu)",
+    "/api/clasica-auto-delete/products/{item_id}": "per-product setting of the automatic Clásica price deletion",
+    "/api/clasica-auto-delete/deletions": "deletion log of the automatic Clásica price deletion (Restaurar screen)",
     "/api/permisos/catalogo": USUARIOS_ADMIN,
     "/api/permisos/mis-permisos": SESION,
     "/api/permisos/roles/{rol_codigo}/permisos": USUARIOS_ADMIN,

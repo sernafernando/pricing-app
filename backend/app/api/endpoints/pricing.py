@@ -11,7 +11,8 @@ from app.services.envio_real_service import resolver_costo_envio
 from app.services.precio_variantes_envio import calcular_variantes_envio
 from app.services.recalcular_markups_service import limpio_y_markup
 from app.services.web_transferencia import MOTIVO_CLASICA, recalcular_tras_cambio_de_precio
-from app.services.tn_vinculaciones.encolar import MOTIVO_WEB_TRANSFERENCIA, encolar_tn
+from app.models.clasica_auto_delete import SOURCE_MANUAL
+from app.services.clasica_auto_delete import delete_clasica_prices
 from app.schemas.pricing_variantes_envio import VariantesEnvioResponse
 
 logger = logging.getLogger(__name__)
@@ -688,24 +689,22 @@ def setear_precio_rapido(
                 pricing.precio_pvp_9_cuotas = None
                 pricing.precio_pvp_12_cuotas = None
                 mensaje = "Precios PVP borrados"
+                pricing.usuario_id = current_user.id
+                pricing.fecha_modificacion = datetime.now(UTC)
+                # The cleared prices' markups go with them (the shared recompute); the PVP list does not move the web
+                # price.
+                recalcular_tras_cambio_de_precio(db, [item_id], MOTIVO_CLASICA, usuario_id=current_user.id, web=False)
             else:
-                # Borrar solo precios Web
-                if pricing.precio_web_transferencia is not None:
-                    # The TN price reads it: the TN push outbox, in this same transaction (tn-vinculaciones).
-                    encolar_tn(db, [item_id], MOTIVO_WEB_TRANSFERENCIA)
-                pricing.precio_lista_ml = None
-                pricing.precio_3_cuotas = None
-                pricing.precio_6_cuotas = None
-                pricing.precio_9_cuotas = None
-                pricing.precio_12_cuotas = None
-                pricing.precio_web_transferencia = None
+                # Borrar solo precios Web: THE Clásica deletion (shared with the daily automatic one), which keeps a
+                # copy so the deletion can be restored (clasica-auto-delete S4).
+                delete_clasica_prices(
+                    db,
+                    pricing,
+                    source=SOURCE_MANUAL,
+                    user_id=current_user.id,
+                    motivo="Edición rápida (borrado)",
+                )
                 mensaje = "Precios Web borrados"
-
-            pricing.usuario_id = current_user.id
-            pricing.fecha_modificacion = datetime.now(UTC)
-            # The cleared prices' markups go with them (the shared recompute); the web price is NOT repriced: clearing
-            # the Web list removes it on purpose, and the PVP list does not move it.
-            recalcular_tras_cambio_de_precio(db, [item_id], MOTIVO_CLASICA, usuario_id=current_user.id, web=False)
 
             db.commit()
 

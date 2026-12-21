@@ -11,6 +11,7 @@ from app.api.endpoints import (
     sync,
     productos,
     pricing,
+    clasica_auto_delete,
     admin,
     auth,
     usuarios,
@@ -393,6 +394,7 @@ app.add_route("/api/mcp", mcp_runtime, include_in_schema=False)
 app.include_router(sync.router, prefix="/api", tags=["Sincronización"])
 app.include_router(productos.router, prefix="/api", tags=["Productos"])
 app.include_router(pricing.router, prefix="/api", tags=["Pricing"])
+app.include_router(clasica_auto_delete.router, prefix="/api", tags=["Pricing"])
 app.include_router(admin.router, prefix="/api", tags=["Admin"])
 app.include_router(api_docs.router, prefix="/api", tags=["API docs"])
 app.include_router(ventas_fuera_pdf.router, prefix="/api")
