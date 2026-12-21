@@ -19,6 +19,7 @@ from app.models.ml_orders_ops import MlOrderItemOps, MlOrdersOps
 from app.services.ml_daily_metrics.sales import frozen_cost_of_item
 from app.services.ml_ventas_desglose.breakdown_service import compute_neto_by_order_ids
 from app.services.ml_ventas_desglose.deducciones import CostoMercaderiaDeduccion, calcular_total_gauss
+from app.services.ml_ventas_desglose.devoluciones import unidades_conservadas, unidades_devueltas_by_order
 from app.services.ml_ventas_desglose.iva import (
     RAZON_DEVOLUCION_SIN_PRODUCTO,
     RAZON_VENTA_CON_DEVOLUCION,
@@ -95,18 +96,36 @@ def costo_tp_by_order(db: Session, order_ids: Sequence[int]) -> Dict[int, Option
     item-to-cost join (same order, same MLA, same variation, NULL matching
     NULL), the key the normal cost resolves by -- in ONE bulk query."""
     rows = (
-        db.query(MlOrderItemOps.order_id, MlOrderItemOps.quantity, MlOrderItemCosto.costo_tp_unitario_ars)
+        db.query(
+            MlOrderItemOps.order_id,
+            MlOrderItemOps.item_id,
+            MlOrderItemOps.variation_id,
+            MlOrderItemOps.quantity,
+            MlOrderItemCosto.costo_tp_unitario_ars,
+        )
         .outerjoin(MlOrderItemCosto, frozen_cost_of_item())
         .filter(MlOrderItemOps.order_id.in_(order_ids))
         .all()
     )
+    # gauss-devoluciones: the units the customer KEPT, like the normal cost.
+    devueltas_by_order = unidades_devueltas_by_order(db, order_ids)
     lines: Dict[int, List[Tuple[Optional[Decimal], Optional[int]]]] = {}
     for row in rows:
-        lines.setdefault(row.order_id, []).append((row.costo_tp_unitario_ars, row.quantity))
+        devueltas = devueltas_by_order.get(row.order_id) or {}
+        qty = (
+            unidades_conservadas(row.quantity, devueltas, (row.item_id, row.variation_id))
+            if row.quantity is not None
+            else None
+        )
+        lines.setdefault(row.order_id, []).append((row.costo_tp_unitario_ars, qty))
     result: Dict[int, Optional[Decimal]] = {}
     for order_id in order_ids:
         order_lines = lines.get(order_id)
-        if not order_lines or any(cost is None or qty is None for cost, qty in order_lines):
+        if (
+            devueltas_by_order.get(order_id, {}) is None
+            or not order_lines
+            or any(cost is None or qty is None for cost, qty in order_lines)
+        ):
             result[order_id] = None
             continue
         result[order_id] = sum(
@@ -207,6 +226,11 @@ def compute_order_metrics(db: Session, order_ids: Sequence[int]) -> Dict[int, Or
                 (code for code, monto, _concepto in resultado.lineas if monto is None),
                 None,
             )
+            if descomposicion is not None and RAZON_DEVOLUCION_SIN_PRODUCTO in descomposicion.razones:
+                # gauss-devoluciones (fix c): an unidentified refunded product
+                # is the ROOT cause -- it also leaves the cost unknown (whose
+                # units came back?), so it wins over the chain line it breaks.
+                unresolved_reason = RAZON_DEVOLUCION_SIN_PRODUCTO
             if unresolved_reason is None:
                 # No chain line is unknown, so the gap is upstream of the
                 # chain: the starting value itself. Name it rather than
@@ -225,11 +249,6 @@ def compute_order_metrics(db: Session, order_ids: Sequence[int]) -> Dict[int, Or
                 # still does not add up (a real reconciliation failure).
                 if neto_by_order.get(order_id) is None:
                     unresolved_reason = "sin_pagos"
-                elif descomposicion is not None and RAZON_DEVOLUCION_SIN_PRODUCTO in descomposicion.razones:
-                    # gauss-devoluciones (fix c): a refund never reads as
-                    # "IVA no concilia" -- it names the refund, and that its
-                    # product could not be identified.
-                    unresolved_reason = RAZON_DEVOLUCION_SIN_PRODUCTO
                 elif (
                     descomposicion is not None
                     and descomposicion.neto_sin_iva is None

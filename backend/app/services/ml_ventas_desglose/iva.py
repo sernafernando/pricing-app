@@ -90,7 +90,7 @@ ML never lowers an item's `quantity` when part of a sale is refunded, while
 `payment_effective_net` already took the refund off `neto`. The refund enters
 as a "Devolución" component at the refunded product's own rate, so a partial
 refund reconciles to the cent. A multi-rate order needs the product to be
-identified (see `_componentes_devolucion`); when it cannot be, the split stays
+identified (see `devoluciones.leer_devolucion`); when it cannot be, the split stays
 unresolved under `RAZON_DEVOLUCION_SIN_PRODUCTO` instead of guessing a rate.
 
 Nothing here performs fiscal crediting or builds a libro IVA (D13) -- the
@@ -125,6 +125,12 @@ from app.services.ml_ventas_desglose.breakdown_service import (
     shipping_label,
     tax_label,
 )
+from app.services.ml_ventas_desglose.devoluciones import (
+    LecturaDevolucion,
+    LineaVenta,
+    leer_devolucion,
+    linea_venta,
+)
 from app.services.ml_ventas_desglose.tax_treatment import TaxTreatment
 from app.services.ml_ventas_desglose.envio_comprador import (
     EnvioCompradorOrden,
@@ -143,8 +149,8 @@ CONCEPTO_VENTA_ITEM = "Venta"
 # payment's net already lost the refunded amount. The refund therefore enters as
 # a NEGATIVE sale at the refunded product's own rate (owner, 2026-12-21), and the
 # part of a refund above the goods is the buyer's shipping given back, at ML's
-# 21% like the shipping itself. Neither touches the "% de varios" base, which
-# reads `CONCEPTO_VENTA_ITEM` only.
+# 21% like the shipping itself. The refunded goods also leave the "% de
+# varios" base (owner: it counts the units the customer kept).
 CONCEPTO_DEVOLUCION_VENTA = "Devolución"
 CONCEPTO_DEVOLUCION_ENVIO = "Devolución de envío"
 
@@ -243,7 +249,8 @@ class DescomposicionNeto:
     # charges matching the net -- `RAZON_DEVOLUCION_SIN_PRODUCTO` withholds
     # `neto_sin_iva` but does NOT, by itself, withhold this base, since the
     # per-item goods split remains exactly known regardless of what the
-    # charges side did. A refund (`CONCEPTO_DEVOLUCION_*`) never moves it.
+    # charges side did. Refunded goods (`CONCEPTO_DEVOLUCION_VENTA`) leave it:
+    # it is the goods the customer kept.
     base_venta_sin_iva: Optional[Decimal] = None
     # ventas-ml-varios-base-envio: the base of the "% de varios" = the goods
     # without IVA (`base_venta_sin_iva`) + the shipping the buyer paid + the
@@ -268,69 +275,24 @@ class DescomposicionNeto:
     reembolso_total: bool = False
 
 
-@dataclass(frozen=True)
-class _LineaVenta:
-    precio_unitario: Decimal
-    quantity: int
-    alicuota: Decimal
-    bruto: Decimal
-
-
-def _componentes_devolucion(
-    reembolsado: Decimal, lineas: Sequence[_LineaVenta], envio_del_pago: Decimal
-) -> Optional[List[ComponenteIVA]]:
-    """The refund as negative components, or `None` when the refunded product
-    cannot be identified (its rate would be a guess).
-
-    - Refund >= every line: everything came back, each line at its own rate;
-      the excess is the buyer's shipping given back (capped at what the
-      payments carried; anything beyond stays as `diferencia`).
-    - Partial refund: the amount is read as `n` units of one line, plus (when
-      the payments carried buyer shipping) up to that shipping. When every
-      such reading agrees on ONE rate and ONE goods amount, the goods go at
-      that rate and the rest is shipping at ML's 21% -- several candidate
-      lines at the same rate still identify it (the rate is what matters).
-    - No single reading: with one rate across the lines, the whole refund
-      goes at that rate; with several rates, `None`.
-    """
-    if not lineas:
-        return None
-    total_venta = sum((linea.bruto for linea in lineas), Decimal("0"))
+def _componentes_devolucion(lectura: LecturaDevolucion) -> List[ComponenteIVA]:
+    """The refund reading (`devoluciones.leer_devolucion`) as negative
+    components: the goods at each refunded product's rate, the buyer's
+    shipping given back at ML's 21%."""
     componentes: List[ComponenteIVA] = []
-
-    def _venta(bruto: Decimal, alicuota: Decimal) -> ComponenteIVA:
-        base, iva = _split(bruto, Decimal("1") + alicuota / Decimal("100"))
-        return ComponenteIVA(concepto=CONCEPTO_DEVOLUCION_VENTA, alicuota=alicuota, bruto=bruto, base=base, iva=iva)
-
-    def _envio(monto: Decimal) -> ComponenteIVA:
-        base, iva = _split(-monto, IVA_ML_DIVISOR)
-        return ComponenteIVA(concepto=CONCEPTO_DEVOLUCION_ENVIO, alicuota=IVA_ML_PCT, bruto=-monto, base=base, iva=iva)
-
-    if reembolsado >= total_venta:
-        componentes.extend(_venta(-linea.bruto, linea.alicuota) for linea in lineas)
-        envio = min(reembolsado - total_venta, envio_del_pago)
-        if envio > 0:
-            componentes.append(_envio(envio))
-        return componentes
-
-    lecturas = {
-        (linea.alicuota, linea.precio_unitario * n)
-        for linea in lineas
-        if linea.precio_unitario > 0
-        for n in range(1, linea.quantity + 1)
-        if Decimal("0") <= reembolsado - linea.precio_unitario * n <= envio_del_pago
-    }
-    if len(lecturas) == 1:
-        ((alicuota, bienes),) = lecturas
-        componentes.append(_venta(-bienes, alicuota))
-        if reembolsado > bienes:
-            componentes.append(_envio(reembolsado - bienes))
-        return componentes
-
-    alicuotas = {linea.alicuota for linea in lineas}
-    if len(alicuotas) == 1:
-        return [_venta(-reembolsado, next(iter(alicuotas)))]
-    return None
+    for bienes, alicuota in lectura.ventas:
+        base, iva = _split(-bienes, Decimal("1") + alicuota / Decimal("100"))
+        componentes.append(
+            ComponenteIVA(concepto=CONCEPTO_DEVOLUCION_VENTA, alicuota=alicuota, bruto=-bienes, base=base, iva=iva)
+        )
+    if lectura.envio > 0:
+        base, iva = _split(-lectura.envio, IVA_ML_DIVISOR)
+        componentes.append(
+            ComponenteIVA(
+                concepto=CONCEPTO_DEVOLUCION_ENVIO, alicuota=IVA_ML_PCT, bruto=-lectura.envio, base=base, iva=iva
+            )
+        )
+    return componentes
 
 
 def _split(bruto: Decimal, divisor: Decimal) -> Tuple[Decimal, Decimal]:
@@ -461,7 +423,7 @@ def descomponer_neto(db: Session, order_ids: Sequence[int]) -> Dict[int, Descomp
         if items_esperados and len(costos_by_order.get(order_id, [])) < items_esperados:
             razones.append(RAZON_ITEM_SIN_COSTO_CONGELADO)
 
-        lineas_venta: List[_LineaVenta] = []
+        lineas_venta: List[LineaVenta] = []
         for costo in costos_by_order.get(order_id, []):
             key = (costo.order_id, costo.item_id, costo.variation_id)
             # `key in` FIRST: `.get()` returns None both when the item row
@@ -493,14 +455,7 @@ def descomponer_neto(db: Session, order_ids: Sequence[int]) -> Dict[int, Descomp
                     iva=iva,
                 )
             )
-            lineas_venta.append(
-                _LineaVenta(
-                    precio_unitario=Decimal(costo.precio_unitario),
-                    quantity=quantity,
-                    alicuota=Decimal(costo.iva_pct),
-                    bruto=bruto,
-                )
-            )
+            lineas_venta.append(linea_venta(costo, quantity))
 
         # Shipping the BUYER paid is inside `net_received_amount`, so it has
         # to appear on the positive side too or the sum can never reach it.
@@ -542,11 +497,11 @@ def descomponer_neto(db: Session, order_ids: Sequence[int]) -> Dict[int, Descomp
             for p in order_relevant
         )
         if con_devolucion:
-            devolucion = _componentes_devolucion(reembolsado, lineas_venta, envio_bruto)
-            if devolucion is None:
+            lectura = leer_devolucion(reembolsado, lineas_venta, envio_bruto)
+            if lectura is None:
                 razones.append(RAZON_DEVOLUCION_SIN_PRODUCTO)
             else:
-                componentes.extend(devolucion)
+                componentes.extend(_componentes_devolucion(lectura))
 
         for charge in seller_charges:
             name = charge.name or ""
@@ -731,7 +686,12 @@ def descomponer_neto(db: Session, order_ids: Sequence[int]) -> Dict[int, Descomp
             RAZON_COSTO_SIN_ITEM,
         }
         base_venta_sin_iva = (
-            sum((c.base for c in componentes if c.concepto == CONCEPTO_VENTA_ITEM), Decimal("0"))
+            # gauss-devoluciones: the goods the customer KEPT -- refunded
+            # goods leave the base (owner: "las que se quedó el cliente").
+            sum(
+                (c.base for c in componentes if c.concepto in (CONCEPTO_VENTA_ITEM, CONCEPTO_DEVOLUCION_VENTA)),
+                Decimal("0"),
+            )
             if items_esperados and not (item_razones_bloqueantes & set(razones))
             else None
         )

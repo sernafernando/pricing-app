@@ -46,6 +46,7 @@ from app.models.ml_order_item_costo import MlOrderItemCosto
 from app.models.ml_orders_ops import MlOrderItemOps, MlOrdersOps
 from app.models.varios_venta_pct import VariosVentaPct
 from app.services.ml_ventas_desglose.breakdown_service import resolve_flex_cost_by_order_ids
+from app.services.ml_ventas_desglose.devoluciones import unidades_conservadas, unidades_devueltas_by_order
 
 _CENT = Decimal("0.01")
 
@@ -75,7 +76,12 @@ class CostoMercaderiaDeduccion:
     """The frozen cost of the goods sold (design D4/D7). Sums
     `costo_unitario_ars * quantity` over every live item of the order;
     `None` if any item lacks a frozen snapshot OR the order has no items at
-    all -- never a partial sum."""
+    all -- never a partial sum.
+
+    gauss-devoluciones: `quantity` is the units the customer KEPT (owner,
+    2026-12-21: "las que se quedó el cliente"), from the same refund reading
+    the IVA split makes (`devoluciones`). `None` when a refund came back but
+    whose units it was cannot be told."""
 
     code = "costo_mercaderia"
     concepto = "Costo de mercadería"
@@ -98,9 +104,14 @@ class CostoMercaderiaDeduccion:
         costo_by_key: Dict[Tuple[int, str, Optional[int]], MlOrderItemCosto] = {
             (c.order_id, c.item_id, c.variation_id): c for c in costos
         }
+        devueltas_by_order = unidades_devueltas_by_order(db, order_ids)
 
         for order_id in order_ids:
             order_items = items_by_order.get(order_id, [])
+            devueltas = devueltas_by_order.get(order_id, {})
+            if devueltas is None:
+                result[order_id] = None
+                continue
             if not order_items:
                 # No items at all -- nothing to cost, and reporting a
                 # known $0 here would be a lie: it reads as "this order
@@ -116,7 +127,8 @@ class CostoMercaderiaDeduccion:
                 if costo is None or item.quantity is None:
                     resolved_all = False
                     break
-                total += (costo.costo_unitario_ars * item.quantity).quantize(_CENT, rounding=ROUND_HALF_UP)
+                conservadas = unidades_conservadas(item.quantity, devueltas, (item.item_id, item.variation_id))
+                total += (costo.costo_unitario_ars * conservadas).quantize(_CENT, rounding=ROUND_HALF_UP)
             result[order_id] = total if resolved_all else None
 
         return result
