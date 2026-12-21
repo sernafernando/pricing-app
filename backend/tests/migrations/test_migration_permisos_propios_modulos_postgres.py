@@ -69,11 +69,16 @@ def _seed(engine: Engine) -> None:
         conn.execute(
             text(f"""
                 INSERT INTO permisos (id, codigo, nombre, descripcion, categoria, orden, es_critico)
-                VALUES (100, '{GANANCIA}', 'Ver ganancia', '', 'ventas_ml', 1, false)
+                VALUES (100, '{GANANCIA}', 'Ver ganancia', '', 'ventas_ml', 1, false),
+                (101, 'ml_metricas.ver', 'Ver Métricas ML', '', 'ventas_ml', 2, false),
+                (102, 'ventas_ml.ver_dashboard', 'Ver dashboard ML', '', 'ventas_ml', 3, false)
             """)
         )
         # ADMIN and the TP-Link role have ver_ganancia by role; VENTAS and DEPOSITO do not.
-        conn.execute(text("INSERT INTO roles_permisos_base (rol_id, permiso_id) VALUES (1, 100), (3, 100)"))
+        # VENTAS opens Métricas through the old Dashboard ML permission, and so does the TP-Link role today.
+        conn.execute(
+            text("INSERT INTO roles_permisos_base (rol_id, permiso_id) VALUES (1, 100), (3, 100), (2, 102), (3, 102)")
+        )
         conn.execute(
             text("""
                 INSERT INTO usuarios_permisos_override (usuario_id, permiso_id, concedido)
@@ -121,14 +126,24 @@ def test_the_seven_permissions_exist_once_with_their_category(engine: Engine) ->
     with engine.connect() as conn:
         filas = dict(
             conn.execute(
-                text("SELECT codigo, categoria FROM permisos WHERE codigo <> :g ORDER BY codigo"), {"g": GANANCIA}
+                text("SELECT codigo, categoria FROM permisos WHERE id NOT IN (100, 101, 102) ORDER BY codigo")
             ).all()
         )
         grants = conn.execute(text("SELECT COUNT(*) FROM roles_permisos_base")).scalar_one()
 
     assert set(filas) == {*PARA_TODOS, "ml_ads.ver"}
     assert all(filas.values())
-    assert grants == 2 + 6 * 3 + 1  # the seed's two + six modules x three roles + ML Ads to ADMIN
+    # the seed's four - TP-Link's ver_dashboard + six modules x three roles + ML Ads to ADMIN + ml_metricas.ver to TP-Link
+    assert grants == 4 - 1 + 6 * 3 + 1 + 1
+
+
+def test_the_tplink_role_opens_metricas_with_its_own_permission_never_the_old_dashboard(engine: Engine) -> None:
+    # Owner 21/12: "al sacarle dashboard tp no entra a métricas el usuario de tp" + "pero dashboard ml le muestra una
+    # ventana vieja".
+    _step(engine, "upgrade")
+
+    assert TPLINK in _roles(engine, "ml_metricas.ver")
+    assert _roles(engine, "ventas_ml.ver_dashboard") == ["VENTAS"]
 
 
 def test_downgrade_drops_the_permissions_and_every_grant_and_keeps_ver_ganancia(engine: Engine) -> None:
@@ -140,6 +155,6 @@ def test_downgrade_drops_the_permissions_and_every_grant_and_keeps_ver_ganancia(
         grants = conn.execute(text("SELECT COUNT(*) FROM roles_permisos_base")).scalar_one()
         overrides = conn.execute(text("SELECT COUNT(*) FROM usuarios_permisos_override")).scalar_one()
 
-    assert permisos == [GANANCIA]
-    assert grants == 2
+    assert sorted(permisos) == sorted([GANANCIA, "ml_metricas.ver", "ventas_ml.ver_dashboard"])
+    assert grants == 4 - 1 + 1  # the TP-Link role keeps ml_metricas.ver and does not get the old dashboard back
     assert overrides == 2
