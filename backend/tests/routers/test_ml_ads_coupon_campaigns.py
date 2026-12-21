@@ -95,3 +95,35 @@ def test_an_ml_funded_or_unknown_line_cannot_be_picked(client, manager, db) -> N
 def test_picking_needs_the_aportes_permission(client, viewer, db) -> None:
     assert _pick(client, viewer, 3, 1996224).status_code == 403
     assert _picks(db) == []
+
+
+def test_a_tp_link_only_user_sees_only_tp_link_campaigns(client, db, rol_admin, admin_auth_headers) -> None:
+    from tests.services.test_ml_coupon_campaigns_ml_mirror import GAUSS_STORE, campaign, sale, stores
+
+    stores(db)
+    campaign(db, 1996251, "15", "1", "30000")
+    campaign(db, 9001, "5", "20000", "8000", tienda="Gauss")
+    sale(db, 1, [("MLA1", 1, "100000")], "15000")
+    sale(db, 2, [("MLA9", 1, "160000")], "8000", store=GAUSS_STORE)
+    grant(db, rol_admin, GANANCIA, "tplink.solo")
+    db.commit()
+
+    body = client.get(f"{BASE}/campanias", headers=admin_auth_headers, params=RANGE).json()
+
+    assert [(c["campaign_id"], c["tienda"], c["our_orders"]) for c in body["campaigns"]] == [(1996251, "TP-Link", 1)]
+    row = body["campaigns"][0]
+    assert (row["gross"], row["units"], row["our_amount"], row["roi"]) == (100000.0, 1, 15000.0, 6.67)
+
+
+def test_everyone_else_sees_every_stores_campaigns(client, db, rol_admin, admin_auth_headers) -> None:
+    from tests.services.test_ml_coupon_campaigns_ml_mirror import campaign, stores
+
+    stores(db)
+    campaign(db, 1996251, "15", "1", "30000")
+    campaign(db, 9001, "5", "20000", "8000", tienda="Gauss")
+    grant(db, rol_admin, GANANCIA)
+    db.commit()
+
+    body = client.get(f"{BASE}/campanias", headers=admin_auth_headers, params=RANGE).json()
+
+    assert sorted(c["tienda"] for c in body["campaigns"]) == ["Gauss", "TP-Link"]

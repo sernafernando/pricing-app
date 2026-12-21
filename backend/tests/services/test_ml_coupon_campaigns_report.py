@@ -12,7 +12,7 @@ from app.models.ml_ads import MlAdsCampaignContribution
 from app.models.ml_coupon_campaign import MlCouponAssignment, MlCouponCampaign
 from app.models.ml_order_discounts import MlOrderDiscountLine
 from app.models.ml_orders_ops import MlOrderItemOps, MlOrdersOps
-from app.models.ml_payments import MlPaymentOps
+from app.models.ml_payments import MlPaymentCharge, MlPaymentOps
 from app.services.ml_coupon_campaigns import report
 
 SYNC = datetime(2026, 12, 11, 15, 0, tzinfo=timezone.utc)
@@ -50,7 +50,8 @@ def sale(
     refunded: str = "0",
     approved_at: datetime = SOLD,
 ) -> None:
-    """One sale with its coupon line and one payment (as `ml_payments_ops` stores it), dated by its approval."""
+    """One sale with its coupon line and one payment (as `ml_payments_ops` stores it), dated by its approval. A
+    seller-funded coupon is the payment's `coupon_fee` charge (what ML bills the seller); an ML-funded one has none."""
     paid = Decimal(price) - Decimal(coupon)
     db.add(
         MlPaymentOps(
@@ -62,6 +63,8 @@ def sale(
             date_approved=approved_at if payment in ("approved", "refunded", "in_mediation") else None,
         )
     )
+    if seller:
+        db.add(MlPaymentCharge(payment_id=order_id * 10, name="coupon_fee", type="coupon", amount=Decimal(coupon)))
     db.add(
         MlOrdersOps(
             order_id=order_id,

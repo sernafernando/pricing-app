@@ -2,10 +2,12 @@
 that decides it: the Cupones tab, its manual picks and the metrics all read this.
 
 ML never links a sale to its `C-MLA…` campaign (`/orders/{id}/discounts` carries a per-sale coupon id), so:
-- only seller-funded lines (`amount_seller > 0`) are attributed: ML-funded coupons are not ours;
-- a campaign is a candidate when it was live at the sale (`start <= sold_at <= finish`, an open bound counts as live)
-  and either its percentage matches the line (within `TOLERANCE_PP` points of `amount_total / base`) or the line is
-  exactly its cap (`max_discount`);
+- only seller-funded lines (`amount_seller > 0`: the report gives each line its share of the payment's `coupon_fee`
+  charge) are attributed: ML-funded coupons are not ours;
+- a campaign is a candidate when it was live at the sale (`start <= sold_at <= finish`, an open bound counts as live),
+  belongs to the order's store (a campaign or an order with no known store matches any), the order's cart reaches its
+  minimum purchase (`min_purchase_amount`, as ML applies it), and either its percentage matches the line (within
+  `TOLERANCE_PP` points of `amount_total / base`) or the line (or its order's whole coupon) is exactly its cap (`max_discount`);
 - one candidate: automatic (`auto`); more than one: waits for a manual pick among them (`ambiguous`); none: "Sin
   asignar" (`none`);
 - a manual pick (the newest one of the line) wins (`manual`); a pick of no campaign puts the line back to `none`.
@@ -34,6 +36,8 @@ class CampaignRule:
     finish: Optional[datetime]
     percentage: Optional[Decimal]
     max_discount: Optional[Decimal]
+    min_purchase: Optional[Decimal] = None
+    tienda: Optional[str] = None  # the store the campaign runs in (`ml_tiendas_oficiales.nombre`); None: unknown
 
 
 @dataclass(frozen=True)
@@ -46,6 +50,9 @@ class CouponLine:
     amount_total: Decimal
     base: Optional[Decimal]  # what the percentage applies to: the item's price × quantity (or the order's total)
     item_id: Optional[str] = None
+    cart: Optional[Decimal] = None  # the order's items total: what ML checks the minimum purchase against
+    tienda: Optional[str] = None  # the order's store (`ml_tiendas_oficiales.nombre`); None: unknown
+    order_coupon: Optional[Decimal] = None  # the order's whole seller-funded coupon (one coupon per sale)
 
     @property
     def key(self) -> LineKey:
@@ -64,7 +71,11 @@ def _live(rule: CampaignRule, when: datetime) -> bool:
 
 
 def _matches(rule: CampaignRule, line: CouponLine) -> bool:
-    if rule.max_discount is not None and line.amount_total == rule.max_discount:
+    if rule.tienda is not None and line.tienda is not None and rule.tienda != line.tienda:
+        return False
+    if rule.min_purchase is not None and line.cart is not None and line.cart < rule.min_purchase:
+        return False
+    if rule.max_discount is not None and rule.max_discount in (line.amount_total, line.order_coupon):
         return True
     if rule.percentage is None or not line.base:
         return False
@@ -73,7 +84,8 @@ def _matches(rule: CampaignRule, line: CouponLine) -> bool:
 
 
 def candidates(line: CouponLine, campaigns: Iterable[CampaignRule]) -> tuple[int, ...]:
-    """The campaigns live at the sale whose percentage or cap matches the line, by campaign id."""
+    """The campaigns live at the sale, of the order's store and reached by its cart, whose percentage or cap matches the
+    line, by campaign id."""
     return tuple(sorted(r.campaign_id for r in campaigns if _live(r, line.sold_at) and _matches(r, line)))
 
 

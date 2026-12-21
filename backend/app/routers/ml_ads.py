@@ -61,9 +61,11 @@ from app.core.database import get_db
 from app.core.exceptions import ErrorCode, api_error
 from app.models.ml_ads import MlAdsCampaignContribution
 from app.models.usuario import Usuario
+from app.services import tplink_solo
 from app.services.ml_ads import contributions, cupones, read
 from app.services.ml_ads.iva import amount_without_iva
 from app.services.ml_coupon_campaigns import report as coupon_report
+from app.services.tiendas_oficiales import TPLINK_CLAVE, StoreClaveNotConfigured, require_store_ids_for_clave
 
 PERMISO_GANANCIA = "ml_metricas.ver_ganancia"
 PERMISO_APORTES = "ml_metricas.gestionar_aportes_ads"
@@ -481,6 +483,13 @@ class CouponCampaignOut(BaseModel):
     # is `net_amount = our_amount - aportes` (ml-coupon-campaigns S3).
     aportes: float
     net_amount: float
+    # ML's coupon screen, mirrored: our_orders = "Cantidad de ventas", our_amount = "Presupuesto consumido" (the
+    # `coupon_fee` charges), gross = "Ventas brutas", units = "Unidades vendidas", roi = "Retorno de inversión".
+    tienda: Optional[str]
+    min_purchase: Optional[float]
+    gross: float
+    units: int
+    roi: Optional[float]
 
 
 class CouponPendingOut(BaseModel):
@@ -521,21 +530,39 @@ def _opt_money(value: Optional[Decimal]) -> Optional[float]:
     return None if value is None else _money(Decimal(value))
 
 
+def _locked_tienda(db: Session, user: Usuario) -> Optional[str]:
+    """The store a TP-Link-only user is locked to (the `tplink` clave's name); None for everyone else. Fails closed
+    (503) when the TP-Link store is not configured."""
+    if not tplink_solo.es_tplink_solo(db, user):
+        return None
+    try:
+        ids = require_store_ids_for_clave(db, TPLINK_CLAVE)
+    except StoreClaveNotConfigured:
+        raise api_error(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            ErrorCode.MISSING_CONFIGURATION,
+            "La tienda TP-Link no está configurada",
+        )
+    return coupon_report.store_names(db).get(int(ids[0]))
+
+
 @router.get("/cupones/campanias", response_model=CouponCampaignsOut)
 def get_coupon_campaigns(
     desde: date = Query(..., description="Sale day from (accreditation)"),
     hasta: date = Query(..., description="Sale day to (accreditation)"),
+    user: Usuario = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> CouponCampaignsOut:
     """Each stored seller coupon campaign live in the range: ML's used coupons and consumed budget (as the worker last
     stored them) next to the seller-funded lines attributed to it over its whole life, and the difference (ours minus
     ML's); what its coupon aportes cover of that cost and the net it leaves. The range's lines waiting for a manual
-    pick or with no campaign come apart. Report only."""
+    pick or with no campaign come apart. A TP-Link-only user (`tplink.solo`) sees only the TP-Link store's campaigns
+    and lines. Report only."""
     if desde > hasta:
         raise _unprocessable("desde", "desde must not be after hasta")
     if (hasta - desde).days + 1 > MAX_DAYS:
         raise _unprocessable("hasta", f"the range is at most {MAX_DAYS} days")
-    got = coupon_report.campaigns_report(db, desde, hasta)
+    got = coupon_report.campaigns_report(db, desde, hasta, _locked_tienda(db, user))
     return CouponCampaignsOut(
         desde=got.desde,
         hasta=got.hasta,
@@ -552,6 +579,9 @@ def get_coupon_campaigns(
                     "refunded_amount": _money(c.refunded_amount),
                     "aportes": _money(c.aportes),
                     "net_amount": _money(c.net_amount),
+                    "min_purchase": _opt_money(c.min_purchase),
+                    "gross": _money(c.gross),
+                    "roi": None if c.roi is None else float(c.roi),
                 }
             )
             for c in got.campaigns

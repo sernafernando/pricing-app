@@ -33,7 +33,9 @@ from app.core.constants import BUSINESS_TIMEZONE
 from app.models.ml_coupon_campaign import MlCouponAssignment, MlCouponCampaign
 from app.models.ml_order_discounts import MlOrderDiscountLine
 from app.models.ml_orders_ops import MlOrderItemOps, MlOrdersOps
-from app.models.ml_payments import MlPaymentOps
+from app.models.mercadolibre_item_publicado import MercadoLibreItemPublicado
+from app.models.ml_payments import MlPaymentCharge, MlPaymentOps
+from app.models.ml_tienda_oficial import MlTiendaOficial
 from app.services.ml_ventas_desglose.breakdown_service import RELEVANT_PAYMENT_STATUSES
 from app.services.ml_coupon_campaigns.attribution import (
     AMBIGUOUS,
@@ -70,6 +72,12 @@ class CampaignRow:
     range_cuts_campaign: bool  # ML's figures cover the campaign's whole life, beyond the range
     aportes: Decimal = Decimal("0")  # income: what the campaign's coupon contributions cover of `our_amount`
     net_amount: Decimal = Decimal("0")  # our_amount - aportes
+    # ML's coupon screen, mirrored (S3): `our_orders` is "Cantidad de ventas" and `our_amount` "Presupuesto consumido".
+    tienda: Optional[str] = None
+    min_purchase: Optional[Decimal] = None
+    gross: Decimal = Decimal("0")  # "Ventas brutas": the attributed orders' `total_amount`
+    units: int = 0  # "Unidades vendidas"
+    roi: Optional[Decimal] = None  # "Retorno de inversión": gross / our_amount
 
 
 @dataclass(frozen=True)
@@ -115,6 +123,8 @@ def _rule(c: MlCouponCampaign) -> CampaignRule:
         finish=_utc(c.finish_date),
         percentage=c.percentage,
         max_discount=c.max_discount,
+        min_purchase=c.min_purchase_amount,
+        tienda=c.tienda,
     )
 
 
@@ -187,43 +197,175 @@ def _net(line: CouponLine, sale: Sale) -> Decimal:
     return (line.amount_seller * sale.net_share).quantize(Decimal("0.01"))
 
 
+SEED_PREFIX = "SEED-"  # `ml_id` of a finished campaign seeded by hand (migration 20270163)
+COUPON_FEE = "coupon_fee"  # the payment charge ML bills the seller for a seller-funded coupon
+CANCELLED = "cancelled"
+CENT = Decimal("0.01")
+
+
+def _fees(db: Session, order_ids: set[int]) -> dict[int, Decimal]:
+    """Each order's seller-funded coupon: the `coupon_fee` charges of its payments in a relevant status. This is what ML
+    bills the seller (S1), also when the discounts API was never read for the order or says `seller: 0`."""
+    rows = (
+        db.query(MlPaymentOps.order_id, func.sum(func.coalesce(MlPaymentCharge.amount, 0)))
+        .join(MlPaymentCharge, MlPaymentCharge.payment_id == MlPaymentOps.payment_id)
+        .filter(
+            MlPaymentCharge.name == COUPON_FEE,
+            MlPaymentOps.status.in_(sorted(RELEVANT_PAYMENT_STATUSES)),
+            MlPaymentOps.order_id.in_(order_ids),
+        )
+        .group_by(MlPaymentOps.order_id)
+    )
+    return {int(order_id): Decimal(fee) for order_id, fee in rows if fee and Decimal(fee) > 0}
+
+
+def store_names(db: Session) -> dict[int, str]:
+    """Each official store's name as campaigns record it (`MlCouponCampaign.tienda`): stores sharing a `clave` (one
+    store under its old and new ML id) take the name of the first one by (`orden`, `store_id`)."""
+    names: dict[int, str] = {}
+    first: dict[str, str] = {}
+    for store in db.query(MlTiendaOficial).order_by(MlTiendaOficial.orden, MlTiendaOficial.store_id):
+        if store.clave:
+            first.setdefault(store.clave, store.nombre)
+        names[int(store.store_id)] = first[store.clave] if store.clave else store.nombre
+    return names
+
+
+def _stores(db: Session, order_ids: set[int]) -> dict[int, Optional[str]]:
+    """Each order's store (`store_names`, by the publication of its items); None when unknown or when its items are in
+    more than one store."""
+    names = store_names(db)
+    found: dict[int, set[str]] = {}
+    rows = (
+        db.query(MlOrderItemOps.order_id, MercadoLibreItemPublicado.mlp_official_store_id)
+        .join(MercadoLibreItemPublicado, MercadoLibreItemPublicado.mlp_publicationID == MlOrderItemOps.item_id)
+        .filter(MlOrderItemOps.order_id.in_(order_ids))
+    )
+    for order_id, store_id in rows:
+        if store_id is not None and int(store_id) in names:
+            found.setdefault(int(order_id), set()).add(names[int(store_id)])
+    return {
+        order_id: next(iter(found_names)) if len(found_names) == 1 else None for order_id, found_names in found.items()
+    }
+
+
+@dataclass(frozen=True)
+class Order:
+    """What ML's coupon screen counts of an order: its gross (`total_amount`) and its units."""
+
+    gross: Decimal
+    units: int
+
+
+def _split(fee: Decimal, weights: list[Decimal]) -> list[Decimal]:
+    """`fee` spread over `weights` to the cent; the last share takes the remainder so they sum to `fee`."""
+    total = sum(weights, Decimal("0"))
+    shares: list[Decimal] = []
+    for index, weight in enumerate(weights):
+        if index == len(weights) - 1:
+            shares.append(fee - sum(shares, Decimal("0")))
+        else:
+            share = fee * weight / total if total > 0 else fee / len(weights)
+            shares.append(share.quantize(CENT))
+    return shares
+
+
 def _lines(
     db: Session, lo: Optional[datetime], hi: Optional[datetime], order_ids: Optional[set[int]] = None
 ) -> tuple[list[CouponLine], dict[int, Sale]]:
-    """The seller-funded coupon lines of the sales approved in `[lo, hi)`, and those sales."""
+    """The seller-funded coupon lines of the sales approved in `[lo, hi)`, and those sales. An order is seller-funded
+    when its payments carry a `coupon_fee` charge; that charge is spread over its coupon lines of the discounts API
+    (by their `amount_total`), or, when the API has none for it, over its items (by price × quantity: `detail_index`
+    -1). A cancelled order counts as fully refunded (apart, as ML leaves it out)."""
     sales = _sales(db, lo, hi, order_ids)
     if not sales:
         return [], sales
-    rows = (
-        db.query(MlOrderDiscountLine, MlOrdersOps.total_amount)
-        .outerjoin(MlOrdersOps, MlOrdersOps.order_id == MlOrderDiscountLine.order_id)
-        .filter(
-            MlOrderDiscountLine.type == "coupon",
-            MlOrderDiscountLine.amount_seller > 0,
-            MlOrderDiscountLine.order_id.in_(set(sales)),
-        )
-        .all()
-    )
-    bases: dict[tuple[int, str], Decimal] = {}
-    for item in db.query(MlOrderItemOps).filter(MlOrderItemOps.order_id.in_({int(r[0].order_id) for r in rows} or {0})):
-        if item.unit_price is not None:
-            key = (int(item.order_id), str(item.item_id))
-            bases[key] = bases.get(key, Decimal("0")) + item.unit_price * (item.quantity or 1)
+    fees = _fees(db, set(sales))
+    if not fees:
+        return [], sales
+    orders = {int(o.order_id): o for o in db.query(MlOrdersOps).filter(MlOrdersOps.order_id.in_(set(fees)))}
+    for order_id, order in orders.items():
+        if order.status == CANCELLED and not sales[order_id].refunded:
+            sales[order_id] = Sale(sold_at=sales[order_id].sold_at, refunded=True, net_share=Decimal("1"))
+    items: dict[int, list[MlOrderItemOps]] = {}
+    for item in db.query(MlOrderItemOps).filter(MlOrderItemOps.order_id.in_(set(fees))).order_by(MlOrderItemOps.id):
+        items.setdefault(int(item.order_id), []).append(item)
+    discounts: dict[int, list[MlOrderDiscountLine]] = {}
+    for line in (
+        db.query(MlOrderDiscountLine)
+        .filter(MlOrderDiscountLine.type == "coupon", MlOrderDiscountLine.order_id.in_(set(fees)))
+        .order_by(MlOrderDiscountLine.detail_index, MlOrderDiscountLine.item_index)
+    ):
+        discounts.setdefault(int(line.order_id), []).append(line)
+    stores = _stores(db, set(fees))
+
     out: list[CouponLine] = []
-    for line, total in rows:
-        out.append(
-            CouponLine(
-                order_id=int(line.order_id),
-                detail_index=int(line.detail_index),
-                item_index=int(line.item_index),
-                sold_at=sales[int(line.order_id)].sold_at,
-                amount_seller=line.amount_seller or Decimal("0"),
-                amount_total=line.amount_total or Decimal("0"),
-                base=bases.get((int(line.order_id), str(line.item_id)), total),
-                item_id=line.item_id,
-            )
+    for order_id, fee in fees.items():
+        order_items = items.get(order_id, [])
+        bases: dict[str, Decimal] = {}
+        for item in order_items:
+            if item.unit_price is not None:
+                bases[str(item.item_id)] = bases.get(str(item.item_id), Decimal("0")) + item.unit_price * (
+                    item.quantity or 1
+                )
+        order = orders.get(order_id)
+        total = order.total_amount if order is not None else None
+        cart = sum(bases.values(), Decimal("0")) or total
+        common = dict(
+            order_id=order_id, sold_at=sales[order_id].sold_at, cart=cart, tienda=stores.get(order_id), order_coupon=fee
         )
+        found = discounts.get(order_id)
+        if found:
+            shares = _split(fee, [line.amount_total or Decimal("0") for line in found])
+            for line, share in zip(found, shares):
+                out.append(
+                    CouponLine(
+                        detail_index=int(line.detail_index),
+                        item_index=int(line.item_index),
+                        amount_seller=share,
+                        amount_total=line.amount_total or share,
+                        base=bases.get(str(line.item_id), total),
+                        item_id=line.item_id,
+                        **common,
+                    )
+                )
+            continue
+        priced = [item for item in order_items if item.unit_price is not None]
+        if not priced:
+            out.append(
+                CouponLine(detail_index=-1, item_index=0, amount_seller=fee, amount_total=fee, base=cart, **common)
+            )
+            continue
+        weights = [item.unit_price * (item.quantity or 1) for item in priced]
+        for index, (item, share, weight) in enumerate(zip(priced, _split(fee, weights), weights)):
+            out.append(
+                CouponLine(
+                    detail_index=-1,
+                    item_index=index,
+                    amount_seller=share,
+                    amount_total=share,
+                    base=weight,
+                    item_id=str(item.item_id),
+                    **common,
+                )
+            )
     return out, sales
+
+
+def _order_figures(db: Session, order_ids: set[int]) -> dict[int, Order]:
+    figures: dict[int, Order] = {}
+    if not order_ids:
+        return figures
+    units: dict[int, int] = {}
+    for order_id, quantity in db.query(MlOrderItemOps.order_id, MlOrderItemOps.quantity).filter(
+        MlOrderItemOps.order_id.in_(order_ids)
+    ):
+        units[int(order_id)] = units.get(int(order_id), 0) + int(quantity or 1)
+    for order_id, total in db.query(MlOrdersOps.order_id, MlOrdersOps.total_amount).filter(
+        MlOrdersOps.order_id.in_(order_ids)
+    ):
+        figures[int(order_id)] = Order(gross=Decimal(total or 0), units=units.get(int(order_id), 0))
+    return figures
 
 
 def current_picks(db: Session, order_ids: set[int]) -> dict[LineKey, Optional[int]]:
@@ -297,7 +439,8 @@ def _consumed(c: MlCouponCampaign) -> Optional[Decimal]:
     return Decimal(c.budget) - Decimal(c.remaining_budget)
 
 
-def campaigns_report(db: Session, desde: date, hasta: date) -> CampaignsReport:
+def campaigns_report(db: Session, desde: date, hasta: date, tienda: Optional[str] = None) -> CampaignsReport:
+    """`tienda`: only that store's campaigns and pending lines (the TP-Link role's view); None: every store."""
     start, end = _bounds(desde, hasta)
     stored = db.query(MlCouponCampaign).all()
     rules = {int(c.campaign_id): _rule(c) for c in stored}
@@ -306,9 +449,11 @@ def campaigns_report(db: Session, desde: date, hasta: date) -> CampaignsReport:
         for c in stored
         if (rules[int(c.campaign_id)].start is None or rules[int(c.campaign_id)].start < end)
         and (rules[int(c.campaign_id)].finish is None or rules[int(c.campaign_id)].finish >= start)
+        and (tienda is None or c.tienda == tienda)
     ]
     shown.sort(key=lambda c: (-(_utc(c.start_date) or start).timestamp(), c.name))
-    synced = [_utc(c.synced_at) for c in stored]
+    # ML's last sync ("corte"): a seeded finished campaign (`SEED-…`) was never read from ML.
+    synced = [_utc(c.synced_at) for c in stored if not c.ml_id.startswith(SEED_PREFIX)]
     got = CampaignsReport(desde=desde, hasta=hasta, synced_at=max(synced) if synced else None)
 
     lo, hi = _window([rules[int(c.campaign_id)] for c in shown], start, end)
@@ -326,7 +471,7 @@ def campaigns_report(db: Session, desde: date, hasta: date) -> CampaignsReport:
     for key, a in attributed.items():
         line = by_key[key]
         sale = sales[line.order_id]
-        in_range = start <= line.sold_at < end
+        in_range = start <= line.sold_at < end and (tienda is None or line.tienda == tienda)
         if sale.refunded:
             if in_range:
                 devueltas.add(line.order_id)
@@ -362,6 +507,7 @@ def campaigns_report(db: Session, desde: date, hasta: date) -> CampaignsReport:
     from app.services.ml_ads.contributions import coupon_aportes
 
     # The aportes cover the cost the row counts: the campaign's life cut to the window `our_amount` was read over.
+    figures = _order_figures(db, set().union(*orders.values()) if orders else set())
     first, last = lo.astimezone(BUSINESS_TZ).date(), (hi - timedelta(microseconds=1)).astimezone(BUSINESS_TZ).date()
     aportes = coupon_aportes(db, {int(c.campaign_id): (max(_life(c)[0], first), min(_life(c)[1], last)) for c in shown})
     for c in shown:
@@ -370,6 +516,7 @@ def campaigns_report(db: Session, desde: date, hasta: date) -> CampaignsReport:
         ours = len(orders.get(number, set()))
         amount = amounts.get(number, Decimal("0"))
         covered = aportes.get(number, Decimal("0"))
+        gross = sum((figures[o].gross for o in orders.get(number, set()) if o in figures), Decimal("0"))
         got.campaigns.append(
             CampaignRow(
                 campaign_id=number,
@@ -392,6 +539,11 @@ def campaigns_report(db: Session, desde: date, hasta: date) -> CampaignsReport:
                 range_cuts_campaign=_cuts(rules[number], start, end),
                 aportes=covered,
                 net_amount=amount - covered,
+                tienda=c.tienda,
+                min_purchase=c.min_purchase_amount,
+                gross=gross,
+                units=sum(figures[o].units for o in orders.get(number, set()) if o in figures),
+                roi=(gross / amount).quantize(CENT) if amount > 0 else None,
             )
         )
     return got
