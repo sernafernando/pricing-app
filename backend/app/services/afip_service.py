@@ -33,6 +33,7 @@ import binascii
 import re
 import time
 import xml.etree.ElementTree as ET
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta, timezone
 from typing import Any, Optional
 
@@ -92,6 +93,10 @@ def _ta_lock(wsid: str) -> asyncio.Lock:
 _PEM_BLOCK = re.compile(r"-----BEGIN ([A-Z0-9 ]+)-----(.*?)-----END \1-----", re.DOTALL)
 _NON_BASE64 = re.compile(r"[^A-Za-z0-9+/=]")
 _PEM_LINE = 64
+# Line widths accepted when undoing the systemd form (RFC 7468 writers use 64,
+# MIME-style base64 uses 76).
+_MIN_PEM_LINE = 16
+_MAX_PEM_LINE = 128
 
 
 def _is_der(body: str) -> bool:
@@ -115,18 +120,26 @@ def _is_der(body: str) -> bool:
     return 2 + size + int.from_bytes(der[2 : 2 + size], "big") == len(der)
 
 
-def _strip_systemd_separators(body: str) -> str:
-    """Undo systemd's `\\n` -> `n`: drop the `n` after the header, before the
-    footer and after every full 64-char line — and only there, since base64
-    itself can contain `n`."""
+def _systemd_stripped_candidates(body: str) -> Iterator[str]:
+    """Undo systemd's `\\n` -> `n` for ANY PEM line width.
+
+    Drops the `n` after the header and before the footer, then, for each line
+    width whose every (width+1)-th char is an `n` separator, yields the body
+    with those separators removed — and only those, since base64 itself can
+    contain `n`. The width is detected from the body (prod certs come wrapped at
+    76 columns, keys at 64); the caller keeps the first candidate that is a
+    complete DER, so a wrong width can never be accepted.
+    """
     if body.startswith("n"):
         body = body[1:]
     if body.endswith("n"):
         body = body[:-1]
-    step = _PEM_LINE + 1
-    if any(sep != "n" for sep in body[_PEM_LINE::step]):
-        return body
-    return "".join(body[i : i + _PEM_LINE] for i in range(0, len(body), step))
+    for width in range(_MIN_PEM_LINE, _MAX_PEM_LINE + 1):
+        step = width + 1
+        separators = body[width::step]
+        if not separators or any(sep != "n" for sep in separators):
+            continue
+        yield "".join(body[i : i + width] for i in range(0, len(body), step))
 
 
 def _restore_pem(value: str) -> str:
@@ -157,7 +170,7 @@ def _restore_pem(value: str) -> str:
 
     cleaned = _NON_BASE64.sub("", raw_body)
     body = next(
-        (candidate for candidate in (cleaned, _strip_systemd_separators(cleaned)) if _is_der(candidate)),
+        (candidate for candidate in (cleaned, *_systemd_stripped_candidates(cleaned)) if _is_der(candidate)),
         cleaned,
     )
     lines = "\n".join(body[i : i + _PEM_LINE] for i in range(0, len(body), _PEM_LINE))
