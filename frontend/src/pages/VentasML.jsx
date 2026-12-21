@@ -254,6 +254,11 @@ export default function VentasML() {
     setDateRange,
     clearUrlFilters,
   } = useVentasMLFilters();
+  // A TP-only user has no brand filter on screen: brands that came in a link would narrow the list with no visible
+  // control, so they are dropped (the backend keeps the TP scope).
+  useEffect(() => {
+    if (tpSolo && productFilters.marcas.length) setProductFilters({ ...productFilters, marcas: [] });
+  }, [tpSolo, productFilters, setProductFilters]);
   // The range lives in the URL (see `useVentasMLFilters`): with none there it
   // is the current month, so opening the screen does not pull every sale.
   const { desde: fechaDesde, hasta: fechaHasta, filtro: dateRangeFiltro } = dateRange;

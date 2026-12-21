@@ -2,7 +2,7 @@ import { useEffect } from 'react';
 import { Navigate } from 'react-router-dom';
 import { usePermisos } from '../contexts/PermisosContext';
 import { useMenuPersonalStore } from '../store/menuPersonalStore';
-import { SCREENS } from '../registry/screenCatalog';
+import { SCREENS, OTRAS } from '../registry/screenCatalog';
 import { primeraPaginaDelMenu } from '../registry/sidebarMenu';
 import FullScreenLoader from './FullScreenLoader';
 
@@ -21,7 +21,7 @@ function inicioPermitido(inicio, tienePermiso) {
 /**
  * The landing after login: (1) the home page the user chose with the sidebar's home button, while still permitted;
  * (2) else the first page of the user's own menu they may open (`primeraPaginaDelMenu`, same entries as the
- * sidebar, never a hand-kept list); (3) else /fichaje (a user with no work page, e.g. the FICHAJE role).
+ * sidebar, never a hand-kept list), or else a screen outside the menu they may open; (3) else /fichaje (a user with no work page, e.g. the FICHAJE role).
  *
  * Nota: la resiliencia ante fallos de carga de permisos (retry + estado de
  * error) vive en PermisosContext/ProtectedRoute. Acá un set de permisos vacío
@@ -49,7 +49,9 @@ export default function SmartRedirect() {
   }
 
   // Otherwise the first page of the user's own menu they may open (owner 21/12), derived from the sidebar's entries.
-  const primera = primeraPaginaDelMenu({ tienePermiso, tieneAlgunPermiso, ocultos });
+  // With no menu page, a screen outside the menu the user may open (e.g. /notificaciones) beats /fichaje.
+  const primera = primeraPaginaDelMenu({ tienePermiso, tieneAlgunPermiso, ocultos })
+    ?? SCREENS.find((s) => s.section === OTRAS && s.permisos.length > 0 && inicioPermitido(s.path, tienePermiso))?.path;
   if (primera) {
     return <Navigate to={primera} replace />;
   }

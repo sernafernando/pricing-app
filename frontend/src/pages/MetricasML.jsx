@@ -336,6 +336,13 @@ export default function MetricasML() {
   const [searchQuery, setSearchQuery] = useState(fromUrl.searchQuery);
   const [productFilters, setProductFilters] = useState(fromUrl.productFilters);
   const [storeFilter, setStoreFilter] = useState(fromUrl.storeFilter);
+  // A TP-only user has no store nor brand filter on screen: a store or brand that came in a link would narrow the
+  // board with no visible control, so it is dropped (the backend keeps the TP scope).
+  useEffect(() => {
+    if (!tpSolo) return;
+    if (storeFilter) setStoreFilter('');
+    if (productFilters.marcas.length) setProductFilters((actual) => ({ ...actual, marcas: [] }));
+  }, [tpSolo, storeFilter, productFilters.marcas]);
   const { tiendas, getLabel } = useTiendasOficiales();
   const [pubStatus, setPubStatus] = useState(fromUrl.pubStatus);
   const [pubType, setPubType] = useState(fromUrl.pubType);

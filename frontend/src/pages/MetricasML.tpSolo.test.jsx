@@ -184,6 +184,18 @@ describe('MetricasML for a tplink.solo user without ml_metricas.ver_ganancia', (
   });
 });
 
+describe('MetricasML for a tplink.solo user opening a link with store and brand filters', () => {
+  // The store and Marca filters are hidden for him: a link's stores= / marcas= must not narrow the board unseen.
+  it('drops them from the board request', async () => {
+    mockPermisos.current = ['ml_metricas.ver', 'tplink.solo'];
+
+    await renderWithRouter(<MetricasML />, { initialEntries: ['/metricas-ml?stores=57997&marcas=EPSON'] });
+
+    await waitFor(() => expect(lastBoardParams()).not.toHaveProperty('stores'));
+    expect(lastBoardParams()).not.toHaveProperty('marcas');
+  });
+});
+
 describe('MetricasML for a tplink.solo user without any dashboard_tplink permission', () => {
   // Owner 21/12 (prod): "al sacarle dashboard tp no entra a métricas el usuario de tp". The board opens with one of
   // its own canal=ml permissions alone: the TP-Link dashboard's permissions play no part.

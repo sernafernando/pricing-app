@@ -48,6 +48,7 @@ function renderAt() {
         <Route path="/rma" element={<Donde />} />
         <Route path="/admin" element={<Donde />} />
         <Route path="/calendario" element={<Donde />} />
+        <Route path="/notificaciones" element={<Donde />} />
         <Route path="/dashboard-tplink" element={<Donde />} />
       </Routes>
     </MemoryRouter>
@@ -130,6 +131,12 @@ describe('SmartRedirect — first page of the user\'s own menu (owner 21/12)', (
     permisos = new Set(['pendientes.ver', 'calendario.ver', 'cumpleanos.ver', 'novedades.ver', 'ayuda.ver', 'rma.ver']);
     renderAt();
     expect(screen.getByText('EN /rma')).toBeInTheDocument();
+  });
+
+  it('lands a user whose only page is outside the menu (Notificaciones) there, not on /fichaje', () => {
+    permisos = new Set(['reportes.ver_notificaciones', 'ayuda.ver']);
+    renderAt();
+    expect(screen.getByText('EN /notificaciones')).toBeInTheDocument();
   });
 
   it('sends a user with no work page to /fichaje', () => {

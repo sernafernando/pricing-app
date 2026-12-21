@@ -147,6 +147,17 @@ describe('Ventas ML in TP mode', () => {
     expect(screen.queryByRole('button', { name: 'Marca' })).not.toBeInTheDocument();
   });
 
+  it('drops a link\'s Marca filter, which he cannot see nor clear', async () => {
+    await renderWithRouter(<VentasML />, { initialEntries: ['/ventas-ml?marcas=EPSON'] });
+    await screen.findByRole('button', { name: 'Categoría' });
+    await waitFor(() => {
+      const conMarca = api.get.mock.calls.filter(([, config]) => config?.params?.marcas);
+      const ultima = api.get.mock.calls.at(-1)?.[1]?.params ?? {};
+      expect(ultima).not.toHaveProperty('marcas');
+      expect(conMarca.length).toBeLessThan(api.get.mock.calls.length);
+    });
+  });
+
   it('never sends a sort the backend rejects', async () => {
     await renderWithRouter(<VentasML />);
     await waitFor(() => expect(api.get).toHaveBeenCalledWith('/ml-ventas-ops/sales', expect.anything()));
