@@ -6,8 +6,9 @@ ML never links a sale to its `C-MLA…` campaign (`/orders/{id}/discounts` carri
   charge) are attributed: ML-funded coupons are not ours;
 - a campaign is a candidate when it was live at the sale (`start <= sold_at <= finish`, an open bound counts as live),
   belongs to the order's store (a campaign or an order with no known store matches any), the order's cart reaches its
-  minimum purchase (`min_purchase_amount`, as ML applies it), and either its percentage matches the line (within
-  `TOLERANCE_PP` points of `amount_total / base`) or the line (or its order's whole coupon) is exactly its cap (`max_discount`);
+  minimum purchase (`min_purchase_amount`, as ML applies it), and either its percentage matches the line
+  (`amount_total / base` between `SHARE_FLOOR` of it and `TOLERANCE_PP` points above) or the order's whole coupon is
+  exactly its cap (`max_discount`) and its percentage of the cart reaches that cap;
 - one candidate: automatic (`auto`); more than one: waits for a manual pick among them (`ambiguous`); none: "Sin
   asignar" (`none`);
 - a manual pick (the newest one of the line, else of its order: one coupon per sale) wins (`manual`); a pick of no
@@ -26,6 +27,9 @@ MANUAL = "manual"
 AMBIGUOUS = "ambiguous"
 NONE = "none"
 TOLERANCE_PP = Decimal("0.1")
+# A coupon is never above its percentage but can be somewhat under it: ML applies it to a smaller base than the sale's
+# price (prod, October 2026: Gauss's 5 % coupons are 4,6-4,9 % of the price, about 5 % / 1,04).
+SHARE_FLOOR = Decimal("0.9")
 
 LineKey = tuple[int, int, int]  # (order_id, detail_index, item_index)
 
@@ -76,12 +80,16 @@ def _matches(rule: CampaignRule, line: CouponLine) -> bool:
         return False
     if rule.min_purchase is not None and line.cart is not None and line.cart < rule.min_purchase:
         return False
-    if rule.max_discount is not None and rule.max_discount in (line.amount_total, line.order_coupon):
-        return True
+    coupon = line.order_coupon if line.order_coupon is not None else line.amount_total
+    whole = line.cart if line.cart is not None else line.base
+    if rule.max_discount is not None and coupon == rule.max_discount:
+        # The cap, but only of a campaign whose percentage of the cart reaches it.
+        if rule.percentage is None or not whole or whole * rule.percentage / 100 >= rule.max_discount:
+            return True
     if rule.percentage is None or not line.base:
         return False
     share = line.amount_total * 100 / line.base
-    return abs(share - rule.percentage) <= TOLERANCE_PP
+    return rule.percentage * SHARE_FLOOR - TOLERANCE_PP <= share <= rule.percentage + TOLERANCE_PP
 
 
 def candidates(line: CouponLine, campaigns: Iterable[CampaignRule]) -> tuple[int, ...]:

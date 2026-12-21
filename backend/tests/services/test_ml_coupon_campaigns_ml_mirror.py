@@ -309,3 +309,27 @@ def test_a_line_without_its_own_pick_takes_the_newest_pick_of_its_order(db) -> N
     rules = [report._rule(c) for c in db.query(MlCouponCampaign)]
     got = attribute(lines, rules, report.current_picks(db, {2}))
     assert got[(2, -1, 2)].campaign_id == 1996291
+
+
+def test_the_cap_only_matches_a_campaign_whose_percentage_reaches_it(db) -> None:
+    """30.000 on a 250.000 cart is NEW FOLL's cap (15 % = 37.500); Recompra's 10 % is 25.000, under its 30.000 cap."""
+    stores(db)
+    campaign(db, 1996251, "15", "1", "30000")  # NEW FOLL
+    campaign(db, 1996224, "10", "20000", "30000")  # Recompra
+    sale(db, 1, [("MLA1", 1, "250000")], "30000")
+
+    db.commit()
+    got = report.campaigns_report(db, *RANGE)
+    assert {r.campaign_id: r.our_orders for r in got.campaigns} == {1996251: 1, 1996224: 0}
+    assert got.pending == []
+
+
+def test_a_coupon_somewhat_under_its_percentage_still_matches(db) -> None:
+    """Prod, October: Gauss's 5 % coupons are 4,6-4,9 % of the sale's price (ML applies the % to a smaller base, the
+    price without the instalment surcharge); a coupon is never above its percentage."""
+    stores(db)
+    campaign(db, 9001, "5", "20000", "20000", tienda="Gauss")
+    sale(db, 1, [("MLA9", 1, "29574")], "1419.90", store=GAUSS_STORE)  # 4,8 %
+    sale(db, 2, [("MLA8", 1, "29574")], "1700", store=GAUSS_STORE)  # 5,75 %: above the percentage
+
+    assert rows(db)[9001].our_orders == 1
