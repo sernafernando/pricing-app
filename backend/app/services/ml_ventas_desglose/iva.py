@@ -149,7 +149,7 @@ CONCEPTO_VENTA_ITEM = "Venta"
 # payment's net already lost the refunded amount. The refund therefore enters as
 # a NEGATIVE sale at the refunded product's own rate (owner, 2026-12-21), and the
 # part of a refund above the goods is the buyer's shipping given back, at ML's
-# 21% like the shipping itself. The refunded goods also leave the "% de
+# 21% like the shipping itself. Units that came back also leave the "% de
 # varios" base (owner: it counts the units the customer kept).
 CONCEPTO_DEVOLUCION_VENTA = "Devolución"
 CONCEPTO_DEVOLUCION_ENVIO = "Devolución de envío"
@@ -249,8 +249,8 @@ class DescomposicionNeto:
     # charges matching the net -- `RAZON_DEVOLUCION_SIN_PRODUCTO` withholds
     # `neto_sin_iva` but does NOT, by itself, withhold this base, since the
     # per-item goods split remains exactly known regardless of what the
-    # charges side did. Refunded goods (`CONCEPTO_DEVOLUCION_VENTA`) leave it:
-    # it is the goods the customer kept.
+    # charges side did. Units that came back leave it (a money-only refund
+    # does not): it is the goods the customer kept.
     base_venta_sin_iva: Optional[Decimal] = None
     # ventas-ml-varios-base-envio: the base of the "% de varios" = the goods
     # without IVA (`base_venta_sin_iva`) + the shipping the buyer paid + the
@@ -496,12 +496,21 @@ def descomponer_neto(db: Session, order_ids: Sequence[int]) -> Dict[int, Descomp
             and Decimal(str(p.transaction_amount_refunded)) >= Decimal(str(p.transaction_amount))
             for p in order_relevant
         )
+        base_bienes_devueltos = Decimal("0")
         if con_devolucion:
             lectura = leer_devolucion(reembolsado, lineas_venta, envio_bruto)
             if lectura is None:
                 razones.append(RAZON_DEVOLUCION_SIN_PRODUCTO)
             else:
-                componentes.extend(_componentes_devolucion(lectura))
+                devolucion = _componentes_devolucion(lectura)
+                componentes.extend(devolucion)
+                if lectura.unidades != {}:
+                    # Units came back: they leave the "% de varios" base. A
+                    # money-only refund (`{}`) returns no unit -- the
+                    # customer kept everything, so the base keeps it all.
+                    base_bienes_devueltos = sum(
+                        (c.base for c in devolucion if c.concepto == CONCEPTO_DEVOLUCION_VENTA), Decimal("0")
+                    )
 
         for charge in seller_charges:
             name = charge.name or ""
@@ -686,12 +695,10 @@ def descomponer_neto(db: Session, order_ids: Sequence[int]) -> Dict[int, Descomp
             RAZON_COSTO_SIN_ITEM,
         }
         base_venta_sin_iva = (
-            # gauss-devoluciones: the goods the customer KEPT -- refunded
-            # goods leave the base (owner: "las que se quedó el cliente").
-            sum(
-                (c.base for c in componentes if c.concepto in (CONCEPTO_VENTA_ITEM, CONCEPTO_DEVOLUCION_VENTA)),
-                Decimal("0"),
-            )
+            # gauss-devoluciones: the goods the customer KEPT -- units that
+            # came back leave the base (owner: "las que se quedó el cliente").
+            sum((c.base for c in componentes if c.concepto == CONCEPTO_VENTA_ITEM), Decimal("0"))
+            + base_bienes_devueltos
             if items_esperados and not (item_razones_bloqueantes & set(razones))
             else None
         )

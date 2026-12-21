@@ -144,6 +144,35 @@ class TestPartialRefundResolves:
         assert metrics.costo_mercaderia == Decimal("10.00")
         assert metrics.iva_reconcilia is True
 
+    def test_a_money_only_refund_keeps_the_whole_varios_base(self, db) -> None:
+        """Same production shape: no unit came back, so the "% de varios"
+        base is the whole unit too, not the unit minus the money returned."""
+        db.add(VariosVentaPct(porcentaje=Decimal("1.00"), fecha_desde=date(2020, 1, 1), fecha_hasta=None))
+        order_id = 7203
+        _order(db, order_id)
+        from app.models.ml_orders_ops import MlOrdersOps
+
+        db.query(MlOrdersOps).filter_by(order_id=order_id).update(
+            {"date_created": datetime(2026, 10, 17, tzinfo=timezone.utc)}
+        )
+        _line(db, order_id, "MLA-1", Decimal("594999.00"), Decimal("21.00"), 1)
+        _payment(
+            db,
+            72031,
+            order_id,
+            status="approved",
+            transaction_amount=Decimal("594999.00"),
+            shipping_amount=Decimal("0.00"),
+            net_received_amount=Decimal("594999.00"),
+            transaction_amount_refunded=Decimal("59499.90"),
+        )
+        db.commit()
+
+        metrics = compute_order_metrics(db, [order_id])[order_id]
+
+        varios = next(monto for code, monto, _c in metrics.lineas if code == "varios")
+        assert abs(varios) == Decimal("4917.35")  # 1% of 594999 / 1.21 = 491734.71
+
     def test_an_ambiguous_refunded_line_leaves_the_cost_unknown(self, db) -> None:
         """Two lines at the same rate and price explain the refunded unit: the
         rate is known (the split closes) but whose cost came back is not."""

@@ -10,7 +10,7 @@ reading, so they can never disagree:
 - `deducciones.CostoMercaderiaDeduccion` and `compute.costo_tp_by_order`: the
   cost of the units the customer KEPT (owner, 2026-12-21: "las que se quedó
   el cliente");
-- the "% de varios" base, through `iva` (the refunded goods leave the base).
+- the "% de varios" base, through `iva` (units that came back leave the base; a money-only refund keeps it).
 
 How the amount is read:
 
