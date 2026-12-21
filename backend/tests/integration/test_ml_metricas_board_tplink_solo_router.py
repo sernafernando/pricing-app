@@ -318,3 +318,38 @@ def test_the_tp_only_user_filters_the_board_by_sin_costo(client, admin_auth_head
 
     assert [row["key"] for row in body["rows"]] == ["12"]
     assert sum(row["tp_incompletos"] for row in body["rows"]) == body["kpis"]["total_tp"]["incompletos"] == 1
+
+
+class TestTheTpCostIsShownAsCosto:
+    # Owner 21/12: "No agregaron la columna de Costo tp como costo a la vista de métricas tp". The TP-only user sees
+    # the TP cost (lista 8, the cost Total and Markup already use) on every row, sub-row, group node and the KPI strip.
+    def test_the_rows_and_the_strip_carry_the_tp_cost(self, client, admin_auth_headers, tp_solo) -> None:
+        body = _get(client, admin_auth_headers)
+
+        rows = _by_key(body)
+        # Product 11 sold MLA2 at TP cost 50 (Total 73.17, Markup 146.3 = 73.17 / 50).
+        assert rows["11"]["costo_tp"] == 50.0
+        # Product 12 has no TP cost: unknown, never 0.
+        assert rows["12"].get("costo_tp") is None
+        assert body["kpis"]["costo_tp"] == 50.0
+
+    def test_the_sub_rows_and_group_nodes_carry_it_too(self, client, admin_auth_headers, tp_solo) -> None:
+        subs = _get(client, admin_auth_headers, "/products/11/publications")
+        groups = _by_key(_get(client, admin_auth_headers, group_by="group", dimension="tienda"))
+        brands = _by_key(_get(client, admin_auth_headers, "/group-nodes", path='["c:tplink"]', dimension="tienda"))
+
+        assert subs["rows"][0]["costo_tp"] == 50.0
+        assert groups["c:tplink"]["costo_tp"] == 50.0
+        assert brands["TP-LINK"]["costo_tp"] == 50.0
+
+    def test_no_other_user_gets_it(self, client, admin_auth_headers, db, rol_admin, tienda) -> None:
+        # A user with the profit view and "Costos TP" on keeps today's answer: no new key anywhere.
+        _grant(db, rol_admin, "ml_metricas.ver", "ml_metricas.ver_ganancia")
+        db.commit()
+
+        for body in (
+            _get(client, admin_auth_headers, costos_tp="true"),
+            _get(client, admin_auth_headers, "/products/11/publications", costos_tp="true"),
+            _get(client, admin_auth_headers, group_by="group", dimension="tienda", costos_tp="true"),
+        ):
+            assert "costo_tp" not in _all_keys(body)

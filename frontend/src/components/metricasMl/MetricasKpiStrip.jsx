@@ -96,7 +96,7 @@ function FigureLine({ label, children }) {
 /** "Costos TP" on: the known Total TP of the TP store group's operations, never 0 when unknown, and how many
  * of their lines lack a TP cost. With `onSinCosto` (sin-costo-filtro) that count is a toggle: it filters the board
  * on exactly those lines (the "Sin costo" alert), pressed while the filter is on. */
-function TotalTpCard({ tp, tpSolo = false, onSinCosto = null, sinCostoActive = false }) {
+function TotalTpCard({ tp, tpSolo = false, costo = null, onSinCosto = null, sinCostoActive = false }) {
   const { known, incompletos, kind } = tpCellState(tp.value, tp.incompletos);
   return (
     <Card label={tpSolo ? 'Total' : 'Total TP'} icon={Coins}>
@@ -110,6 +110,8 @@ function TotalTpCard({ tp, tpSolo = false, onSinCosto = null, sinCostoActive = f
         </span>
         {kind === 'incomplete' && <span className={styles.unknownHint}>incompleto</span>}
       </div>
+      {/* `tplink.solo` only (`kpis.costo_tp`): the period's TP cost, the one the Total and Markup use. */}
+      {tpSolo && costo != null && <FigureLine label="Costo">{formatSignedMoney(costo)}</FigureLine>}
       <div className={styles.adjustedRow}>
         {incompletos > 0 && onSinCosto ? (
           <button
@@ -385,7 +387,9 @@ export default function MetricasKpiStrip({
         )}
       </Card>
     ),
-    total_tp: () => <TotalTpCard tp={tp} tpSolo={tpSolo} onSinCosto={onSinCosto} sinCostoActive={sinCostoActive} />,
+    total_tp: () => (
+      <TotalTpCard tp={tp} tpSolo={tpSolo} costo={kpis.costo_tp ?? null} onSinCosto={onSinCosto} sinCostoActive={sinCostoActive} />
+    ),
     markup: () => (
       <Card label={tpSolo ? 'Markup' : 'Markup promedio'} icon={PieChart}>
         {canSeeMargin ? (

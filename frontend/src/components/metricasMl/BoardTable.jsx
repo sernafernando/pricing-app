@@ -482,6 +482,13 @@ function renderCell(colId, row, ctx) {
           {isSinProducto(row) ? '—' : formatSignedMoney(row.costo)}
         </span>
       );
+    case 'costo_tp':
+      // `tplink.solo`: the row's TP cost; absent when none of its operations has one (a dash, never 0).
+      return (
+        <span className={`${styles.money} ${row.costo_tp == null ? styles.muted : ''}`} data-money>
+          {row.costo_tp == null ? '—' : formatSignedMoney(row.costo_tp)}
+        </span>
+      );
     case 'total_tp':
       return <TotalTpCell value={row.total_tp} incompletos={row.tp_incompletos} tpSolo={ctx.tpSolo} />;
     case 'ads_cost':

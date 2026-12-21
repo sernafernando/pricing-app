@@ -235,6 +235,10 @@ class BoardRow(BaseModel):
     # its TP-store sold lines without a TP cost.
     total_tp: Optional[float] = None
     tp_incompletos: Optional[int] = None
+    # `tplink.solo` only (owner 21/12: "la columna de Costo tp como costo"): the TP cost of the row's operations that
+    # have one, the cost its Total and Markup use; null when none has it (never 0). Absent for everyone else, so
+    # their answers keep their bytes.
+    costo_tp: Optional[float] = Field(default=None, exclude_if=lambda value: value is None)
     # Sell out (sell-in-sell-out T11; no sell in, Costo SI T5 PR B): only with `ml_metricas.ver_ganancia`.
     sell_in_out: Optional[SellInOutFigures] = None
     # Coupon campaigns' aportes, Ganancia and Markup con cupones (ml-coupon-campaigns S5b): same gate as sell out.
@@ -946,9 +950,11 @@ def _row_out(
     leaf: bool = False,
     costos_si: Optional[dict] = None,
     margen_base: bool = False,
+    tp_solo: bool = False,
 ) -> BoardRow:
     """`group_view`: a node of the "Agrupado" tree; `leaf`: a product under one; `costos_si`: `_costos_si` of the
-    page; `margen_base`: Total Gauss and the markup figures without the rest of the profit view (`_margen_base`)."""
+    page; `margen_base`: Total Gauss and the markup figures without the rest of the profit view (`_margen_base`);
+    `tp_solo`: a `tplink.solo` caller's row, which carries its TP cost (`_costo_tp`)."""
     base = can_see_margin or margen_base
     known = [m for m in row.series_markup if m is not None]
     pub = row.pub
@@ -984,6 +990,7 @@ def _row_out(
         ads=RowAds(cost=round_money(row.ads_cost)) if can_see_margin and row.ads_cost is not None else None,
         total_tp=round_money(row.total_tp) if can_see_margin else None,
         tp_incompletos=row.tp_incompletos if can_see_margin else None,
+        costo_tp=_costo_tp(row) if tp_solo else None,
         sell_in_out=sell_in_out_of(row) if can_see_margin else None,
         cupones=cupones_of(row) if can_see_margin else None,
         last_sale_at=row.last_sale_at,
@@ -999,6 +1006,13 @@ def _row_out(
         thumbnail=row.thumbnail,
         costo_si=columna.payload((costos_si or {}).get(row.product_item_id)),
     )
+
+
+def _costo_tp(x: Union[board.Row, board.Kpis]) -> Optional[float]:
+    """A `tplink.solo` row's or strip's TP cost: the markup's cost, which "Costos TP" (forced for that user) takes
+    from the TP cost of every TP-store operation that has one (`Board._tp_line_sums`). None with no known Total TP:
+    no operation has a TP cost, and an unknown cost is never shown as 0."""
+    return None if x.total_tp is None else round_money(x.costo)
 
 
 def _facets(facets: board.Facets, can_see_margin: bool) -> BoardFacets:
@@ -1074,6 +1088,7 @@ def build_board_response(
     can_see_margin: bool,
     scope_pairs: Optional[Sequence[Tuple[str, str]]],
     margen_base: bool = False,
+    tp_solo: bool = False,
 ) -> BoardResponse:
     """Everything the board endpoint answers, in a FIXED number of SQL
     statements (see `board` module docstring): the page, the KPIs over the
@@ -1081,7 +1096,8 @@ def build_board_response(
     Postgres volume test can drive exactly this.
 
     `scope_pairs` is required: callers must choose the visibility explicitly
-    (`None` = full view, `[]` = nothing, a list = only those pairs). `margen_base`: see `_margen_base`."""
+    (`None` = full view, `[]` = nothing, a list = only those pairs). `margen_base`: see `_margen_base`; `tp_solo`: the
+    rows and the strip carry the TP cost (`_costo_tp`)."""
     base = can_see_margin or margen_base
     grouped = f.group_by == "group"
     with board.Board(db, f, scope_pairs=scope_pairs) as b:
@@ -1119,10 +1135,12 @@ def build_board_response(
         offset=offset,
         can_see_margin=base,
         refreshed_at=board.refreshed_at(db),
-        kpis=_board_kpis(kpis, can_see_margin, base),
+        kpis=_board_kpis(kpis, can_see_margin, base, tp_solo=tp_solo),
         facets=_facets(facets, can_see_margin),
         rows=[
-            _row_out(row, can_see_margin, group_view=grouped, costos_si=costos_si, margen_base=margen_base)
+            _row_out(
+                row, can_see_margin, group_view=grouped, costos_si=costos_si, margen_base=margen_base, tp_solo=tp_solo
+            )
             for row in rows
         ],
     )
@@ -1151,13 +1169,15 @@ def build_board_response(
     return BoardFueraResponse.model_validate(body)
 
 
-def _board_kpis(k: board.Kpis, can_see_margin: bool, base: bool) -> BoardKpisWithAds:
+def _board_kpis(k: board.Kpis, can_see_margin: bool, base: bool, tp_solo: bool = False) -> BoardKpisWithAds:
     """The KPI strip; with the base margin only (`_margen_base`), Total Gauss and markup and nothing else of the
-    profit view."""
+    profit view; for `tplink.solo`, its TP cost too (`_costo_tp`)."""
     out = build_board_kpis(k, can_see_margin)
     if base and not can_see_margin:
         figures = build_kpis(k, True)
         out = out.model_copy(update={"total_gauss": figures.total_gauss, "markup": figures.markup})
+    if tp_solo:
+        out = out.model_copy(update={"costo_tp": _costo_tp(k)})
     return out
 
 
@@ -1246,6 +1266,7 @@ def get_board(
         can_see_margin=can_see_margin,
         scope_pairs=scope_pairs,
         margen_base=_margen_base(db, current_user, tp_solo, f.canal, can_see_margin),
+        tp_solo=tp_solo,
     )
     if tp_solo:
         return _tp_solo_response(response)
@@ -1400,7 +1421,7 @@ def get_product_publications(
         rows = b.page(limit=None, apply_alerts=False)
     costos_si = _costos_si(db, rows, can_see_margin)
     margen_base = _margen_base(db, current_user, tp_solo, f.canal, can_see_margin)
-    out = [_row_out(row, can_see_margin, costos_si=costos_si, margen_base=margen_base) for row in rows]
+    out = [_row_out(row, can_see_margin, costos_si=costos_si, margen_base=margen_base, tp_solo=tp_solo) for row in rows]
 
     def earned(r: board.Row) -> tuple:
         if tp_solo:  # never Total Gauss
@@ -1905,6 +1926,7 @@ def get_group_nodes(
                 leaf=leaf,
                 costos_si=costos_si,
                 margen_base=margen_base,
+                tp_solo=tp_solo,
             )
             for row in rows
         ],

@@ -24,6 +24,11 @@ describe('MetricasKpiStrip with Costos TP', () => {
     expect(within(cardOf('Total TP')).queryByText(/sin costo TP/)).not.toBeInTheDocument();
   });
 
+  it('never shows a Costo line to a user who is not tplink.solo', () => {
+    strip({ ...OFF, total_tp: TP_KPIS, costo_tp: 2140000 });
+    expect(within(cardOf('Total TP')).queryByText('Costo')).not.toBeInTheDocument();
+  });
+
   it('flags the TP lines without a TP cost with a warning count', () => {
     strip({ ...OFF, total_tp: TP_KPIS });
     const badge = within(cardOf('Total TP')).getByText(/3 sin costo TP/);
@@ -87,6 +92,20 @@ describe('MetricasKpiStrip for a tplink.solo user', () => {
     expect(screen.queryByText('Markup promedio')).not.toBeInTheDocument();
     expect(screen.queryByText(/Usa el costo/)).not.toBeInTheDocument();
     expect(document.body.textContent).not.toMatch(/TP/);
+  });
+
+  it('shows the period TP cost as "Costo" on the Total card, never as 0 when unknown', () => {
+    render(
+      <MetricasKpiStrip kpis={{ ...withoutGauss, total_tp: TP_KPIS, costo_tp: 2140000 }} canSeeMargin groupBy="product" tpSolo />,
+    );
+    expect(within(cardOf('Total')).getByText('Costo')).toBeInTheDocument();
+    expect(within(cardOf('Total')).getByText('$ 2.140.000,00')).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/TP/);
+  });
+
+  it('has no Costo line when the period has no TP cost', () => {
+    soloStrip({ value: null, incompletos: 4 });
+    expect(within(cardOf('Total')).queryByText('Costo')).not.toBeInTheDocument();
   });
 
   it('keeps the incomplete dash and the warning count', () => {

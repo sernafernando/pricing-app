@@ -80,7 +80,8 @@ describe('buildBoardColumns for a tplink.solo user', () => {
   it('has Total and no Total Gauss column at all', () => {
     const order = tpSolo().map((col) => col.id);
     expect(order).not.toContain('total_gauss');
-    expect(order.indexOf('total_tp')).toBe(order.indexOf('gross') + 1);
+    // Owner 21/12: the TP cost as "Costo" between Facturado and Total.
+    expect(order.slice(order.indexOf('gross'), order.indexOf('gross') + 3)).toEqual(['gross', 'costo_tp', 'total_tp']);
   });
 
   it('shows Total TP even before the first answer says TP is on', () => {

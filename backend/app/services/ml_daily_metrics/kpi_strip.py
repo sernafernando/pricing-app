@@ -10,7 +10,7 @@ from __future__ import annotations
 from datetime import date
 from typing import Any, Dict, List, Optional, Union
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.services.ml_ads.iva import ads_cost_net_of_iva
 from app.services.ml_daily_metrics import board
@@ -270,6 +270,8 @@ class BoardKpisWithAds(BoardKpis):
     sell_in_out: Optional[SellInOutFigures] = None
     # Coupon campaigns (ml-coupon-campaigns S5b): null without the profit view.
     cupones: Optional[CuponesFigures] = None
+    # `tplink.solo` only: the TP cost of the period (the router's `_costo_tp`); absent for everyone else.
+    costo_tp: Optional[float] = Field(default=None, exclude_if=lambda value: value is None)
     # Always present: packs or lone orders with a sale (`board.Board._operations`), Facturado per operation and
     # units per operation, whose values (and deltas) are null, never 0, when there is nothing to divide by.
     operations: KpiUnits
