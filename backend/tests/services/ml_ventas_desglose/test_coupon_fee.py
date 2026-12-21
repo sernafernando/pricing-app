@@ -170,6 +170,8 @@ class TestAMediatedSaleClosesLikeAnApprovedOne:
 
 
 @pytest.mark.parametrize(
+    # `diferencia`: the gap before the refund entered the split (the whole
+    # sale), which is now exactly the "Devolución" component.
     ("payment_id", "diferencia"),
     [
         (REFUNDED_FINANCING_COUPON_FEE, Decimal("-499999.00")),
@@ -195,18 +197,20 @@ class TestARefundedSaleNetsZero:
         assert breakdown.neto == Decimal("0.00")
         assert breakdown.neto_depositado == Decimal("0.00")
 
-    def test_the_decomposition_still_says_it_was_returned(self, db, payment_id, diferencia) -> None:
-        """A returned sale cannot be split per rate (we do not know which items
-        came back), so it keeps its named reason; only `diferencia` follows the
-        corrected Neto. The fully refunded fee adds no component."""
+    def test_the_decomposition_reconciles_with_the_refund(self, db, payment_id, diferencia) -> None:
+        """gauss-devoluciones: the refund enters as a negative sale at the
+        item's rate, so the gap it used to leave (`diferencia`, the whole
+        sale) is closed to the cent. The fully refunded fee adds no
+        component."""
         order_id = seed_capture(db, payment_id)
 
         result = descomponer_neto(db, [order_id])[order_id]
 
-        assert result.razones == ["venta_con_devolucion"]
-        assert result.reconcilia is False
-        assert result.diferencia == diferencia
-        assert result.neto_sin_iva is None
+        assert result.razones == []
+        assert result.reconcilia is True
+        assert result.diferencia == Decimal("0")
+        assert sum((c.bruto for c in result.componentes if c.concepto == "Devolución"), Decimal("0")) == diferencia
+        assert result.reembolso_total is True
         assert all(c.concepto != CUPON_VENDEDOR for c in result.componentes)
 
     def test_a_fully_refunded_coupon_fee_shows_no_panel_line(self, db, payment_id, diferencia) -> None:

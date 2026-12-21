@@ -254,6 +254,11 @@ export default function VentasML() {
     setDateRange,
     clearUrlFilters,
   } = useVentasMLFilters();
+  // A TP-only user has no brand filter on screen: brands that came in a link would narrow the list with no visible
+  // control, so they are dropped (the backend keeps the TP scope).
+  useEffect(() => {
+    if (tpSolo && productFilters.marcas.length) setProductFilters({ ...productFilters, marcas: [] });
+  }, [tpSolo, productFilters, setProductFilters]);
   // The range lives in the URL (see `useVentasMLFilters`): with none there it
   // is the current month, so opening the screen does not pull every sale.
   const { desde: fechaDesde, hasta: fechaHasta, filtro: dateRangeFiltro } = dateRange;
@@ -749,19 +754,22 @@ export default function VentasML() {
           </div>
         </div>
 
-        <div className={styles.filterBand}>
-          <div className={styles.filterGroup}>
-            <span className={styles.filterLabel} title="La tienda oficial de la publicación vendida">
-              Tienda:
-            </span>
-            <FacetChips
-              label="Filtrar por tienda oficial"
-              {...storeChips}
-              total={facets.stores_total}
-              onChange={handleStoreChange}
-            />
+        {/* A `tplink.solo` user is pinned to the TP store group by the backend: no store to choose. */}
+        {!tpSolo && (
+          <div className={styles.filterBand}>
+            <div className={styles.filterGroup}>
+              <span className={styles.filterLabel} title="La tienda oficial de la publicación vendida">
+                Tienda:
+              </span>
+              <FacetChips
+                label="Filtrar por tienda oficial"
+                {...storeChips}
+                total={facets.stores_total}
+                onChange={handleStoreChange}
+              />
+            </div>
           </div>
-        </div>
+        )}
 
         <div className={styles.filterBand}>
           <div className={styles.filterGroup}>
@@ -801,6 +809,7 @@ export default function VentasML() {
               value={productFilters}
               onChange={handleProductFiltersChange}
               options={facets?.product}
+              hideMarca={tpSolo}
             />
           </div>
           <div className={styles.filterGroup}>

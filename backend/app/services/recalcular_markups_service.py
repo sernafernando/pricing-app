@@ -14,6 +14,7 @@ from app.models.producto import ProductoERP, ProductoPricing
 from app.services.envio_real_service import resolver_costos_envio_batch
 from app.services.pricing_calculator import (
     VARIOS_DEFAULT,
+    porcentaje_tienda,
     ContextoPricing,
     calcular_comision_ml_total,
     calcular_limpio,
@@ -238,7 +239,7 @@ def recalcular_markups_guardados(
         precio_web = _positivo(pricing.precio_web_transferencia)
         if precio_web is not None:
             limpio = limpio_web_transferencia(
-                precio_web, producto.iva, constantes["comision_tienda_nube"], constantes["varios"]
+                precio_web, producto.iva, constantes["comision_tienda_nube"], porcentaje_tienda(constantes)
             )
             pricing.markup_web_real = round((limpio - costo_ars) / costo_ars * 100, 2)
 

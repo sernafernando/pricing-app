@@ -14,7 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_vali
 
 RutaMenu = Annotated[str, StringConstraints(pattern=r"^/([^/\s\\][^\s\\]{0,253})?$")]
 
-# Every entry `Sidebar.jsx` shows (its `path:` values): only these can be hidden. Kept equal to the sidebar by
+# Every entry `registry/sidebarMenu.js` shows (its `path:` values): only these can be hidden. Kept equal to the sidebar by
 # tests/unit/test_menu_catalogo_sidebar.py, so a new sidebar entry fails CI until it is added here.
 RUTAS_SIDEBAR: frozenset[str] = frozenset(
     {

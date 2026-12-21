@@ -413,7 +413,7 @@ def obtener_stats_dinamicos(
 
     `markup_web_vivo` (Tienda only): the Web Transf. markup filter and the "markup negativo web" count read the live
     markup the Tienda listing shows (`app.services.tienda_web_transf`), not the stored `markup_web_real`, which goes
-    stale with the USD rate, varios and costo SI. Without it (Productos) they keep reading the stored column.
+    stale with the USD rate, Costo D and costo SI. Without it (Productos) they keep reading the stored column.
     """
     from datetime import datetime, timedelta, date, timezone
     from app.models.oferta_ml import OfertaML
@@ -430,12 +430,16 @@ def obtener_stats_dinamicos(
     query = join_color_layer(query, layer_activo_t)
 
     if markup_web_vivo:
-        from app.services.pricing_calculator import obtener_constantes_pricing, obtener_tipo_cambio_actual
+        from app.services.pricing_calculator import (
+            obtener_constantes_pricing,
+            obtener_tipo_cambio_actual,
+            porcentaje_tienda,
+        )
         from app.services.tienda_web_transf import markup_web_vivo_sql, unir_costos_si
 
         constantes = obtener_constantes_pricing(db)
         query, costos = unir_costos_si(query, obtener_tipo_cambio_actual(db, "USD"))
-        markup_web = markup_web_vivo_sql(costos, constantes["comision_tienda_nube"], constantes.get("varios", 6.5))
+        markup_web = markup_web_vivo_sql(costos, constantes["comision_tienda_nube"], porcentaje_tienda(constantes))
     else:
         markup_web = ProductoPricing.markup_web_real
 

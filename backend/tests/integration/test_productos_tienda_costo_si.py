@@ -177,7 +177,7 @@ def test_a_costo_si_without_pesos_gives_no_markup(client, auth_headers, catalogo
 def _varios(db) -> float:
     from app.services.pricing_calculator import obtener_constantes_pricing
 
-    return obtener_constantes_pricing(db).get("varios", 6.5)
+    return obtener_constantes_pricing(db)["costo_d"]
 
 
 @pytest.mark.parametrize("con_si, gemelo, costo_ars", [(X, T, 80_000), (A, B, 50_000)], ids=["usd", "ars"])

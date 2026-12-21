@@ -48,10 +48,11 @@ describe('SaleDetailPanel, TP chain', () => {
       }),
     );
     render(<SaleDetailPanel orderId={2001} onClose={vi.fn()} />);
-    const section = await screen.findByRole('region', { name: 'Total TP' });
-    expect(within(section).getByText('Costo TP')).toBeInTheDocument();
+    const section = await screen.findByRole('region', { name: 'Total' });
+    expect(within(section).getByText('Costo')).toBeInTheDocument();
     expect(section).toHaveTextContent('361,16');
-    expect(section).toHaveTextContent('Markup TP');
+    expect(section).toHaveTextContent('Markup');
+    expect(section.textContent).not.toMatch(/TP/);
     expect(section).toHaveTextContent('20,40%');
     expect(document.body).not.toHaveTextContent(/gauss/i);
   });
@@ -69,8 +70,8 @@ describe('SaleDetailPanel, TP chain', () => {
       }),
     );
     render(<SaleDetailPanel orderId={2001} onClose={vi.fn()} />);
-    const section = await screen.findByRole('region', { name: 'Total TP' });
-    expect(section).toHaveTextContent('Total TP incompleto: falta el costo TP.');
+    const section = await screen.findByRole('region', { name: 'Total' });
+    expect(section).toHaveTextContent('Total incompleto: falta el costo.');
     expect(section).not.toHaveTextContent('0,00');
     expect(document.body).not.toHaveTextContent(/gauss/i);
   });
@@ -87,8 +88,8 @@ describe('SaleDetailPanel, TP chain', () => {
       }),
     );
     render(<SaleDetailPanel orderId={2001} onClose={vi.fn()} />);
-    const section = await screen.findByRole('region', { name: 'Total TP' });
-    expect(section).toHaveTextContent('Total TP incompleto: falta el costo TP.');
+    const section = await screen.findByRole('region', { name: 'Total' });
+    expect(section).toHaveTextContent('Total incompleto: falta el costo.');
     expect(section).not.toHaveTextContent('$ 0,00');
     expect(section).not.toHaveTextContent('NaN');
   });

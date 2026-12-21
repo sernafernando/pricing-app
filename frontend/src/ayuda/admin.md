@@ -16,7 +16,7 @@ En **General** se puede sincronizar todo (tipo de cambio, productos ERP, etc.) y
 
 ### Constantes Pricing: Costo D
 
-En **Constantes Pricing**, además de Varios y las comisiones, está **Costo D (%)**: el recargo que se suma al Precio Costo en las ventas por fuera y de Tienda Nube (Costo D = Precio Costo × (1 + Costo D %)). Funciona como las demás constantes: **+ Nueva Versión (Futuro)** carga un valor nuevo desde una fecha y la versión que regía ese día termina ese mismo día (ese día ya usa el valor nuevo). Cada venta usa el % vigente a la fecha de su comprobante. Arranca en 6,5% (el 1,065 de siempre).
+En **Constantes Pricing**, además de Varios y las comisiones, está **Costo D (%)**: el recargo que se suma al Precio Costo en las ventas por fuera y de Tienda Nube (Costo D = Precio Costo × (1 + Costo D %)). También es el % de todos los precios de **Tienda**, en lugar de Varios y con las mismas fórmulas: Gremio y Sugerido = costo SI × (1 + Costo D %) × (1 + markup), y en Web Transf. es el % que se descuenta del precio sin IVA. Al cambiar el Costo D vigente, los precios Web Transf. guardados se recalculan solos en unos minutos. Varios sigue en los precios de Mercado Libre. Funciona como las demás constantes: **+ Nueva Versión (Futuro)** carga un valor nuevo desde una fecha y la versión que regía ese día termina ese mismo día (ese día ya usa el valor nuevo). Cada venta usa el % vigente a la fecha de su comprobante. Arranca en 6,5% (el 1,065 de siempre).
 
 **Fecha pasada.** La fecha puede ser pasada (por ejemplo, si el % cambió hace meses):
 

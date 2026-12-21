@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import sidebarSource from '../components/Sidebar.jsx?raw';
+import sidebarSource from './sidebarMenu.js?raw';
 import MENU_CLAVES from './menuClaves';
 
 describe('menu search keywords', () => {

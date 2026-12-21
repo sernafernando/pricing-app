@@ -104,7 +104,7 @@ beforeEach(() => {
   localStorage.clear();
   vi.spyOn(api, 'get').mockImplementation((url) => {
     if (url === '/productos/tienda') return Promise.resolve({ data: { productos: PRODUCTOS, total: PRODUCTOS.length } });
-    if (url === '/pricing-constants/actual') return Promise.resolve({ data: { varios_porcentaje: 7.2 } });
+    if (url === '/pricing-constants/actual') return Promise.resolve({ data: { costo_d_porcentaje: 7.2 } });
     if (url === '/tipo-cambio/actual') return Promise.resolve({ data: { compra: 1000, venta: 1000 } });
     if (url === '/markups-tienda/config/markup_web_tarjeta') return Promise.resolve({ data: { valor: 22 } });
     if (url === '/ml-publications/layouts/tienda') return Promise.resolve({ data: { columns: null, preset_activo_id: null } });

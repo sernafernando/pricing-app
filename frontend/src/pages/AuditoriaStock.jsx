@@ -122,7 +122,7 @@ export default function AuditoriaStock() {
           placeholder="Buscar título, MLA, SKU/EAN o producto"
         />
         <div role="group" aria-label="Filtros de producto">
-          <ProductFiltersPanel value={productFilters} onChange={setProductFilters} options={productOptions} hidePm={isTpSolo(permisos)} />
+          <ProductFiltersPanel value={productFilters} onChange={setProductFilters} options={productOptions} hidePm={isTpSolo(permisos)} hideMarca={isTpSolo(permisos)} />
         </div>
         {canales.length > 1 && (
           <SegmentedControl
