@@ -82,7 +82,7 @@ def upgrade() -> None:
             ),
             {
                 "id": number,
-                "ml_id": f"SEED{number}",
+                "ml_id": f"SEED-{abs(number)}",
                 "seller": int(seller),
                 "name": name,
                 "pct": pct,
