@@ -3,7 +3,8 @@
 Every write tool is two calls: `modo: "plan"` (what would change, row by row, plus a single-use `confirm_token`)
 and `modo: "aplicar"` with that `plan_id` + `confirm_token`. Each order carries its reason (`motivo`) and its own
 limits (`limites`) set by the person; the server adds the fixed ±10% per price change, the minimum markup and the
-C1 band. Every applied row is audited and can be undone (`accion_deshacer`, or "Acciones IA" in the app).
+C1 band. Every applied row is audited and can be undone (`accion_deshacer`, or "Acciones IA" in the app), except the
+Tienda edits (Sugerido, Web Transferencia), which no save can put back exactly.
 """
 
 from __future__ import annotations
@@ -17,7 +18,7 @@ from jsonschema import Draft202012Validator
 from mcp.types import ToolAnnotations
 
 from app.mcp import mail, promo_pick, promos_bulk, tools
-from app.mcp.write import families, guards, service
+from app.mcp.write import families, guards, service, tienda
 from app.mcp.write.context import WriteContext, WriteError, in_db
 
 MAX_ITEMS = 50
@@ -156,6 +157,22 @@ async def _plan_cuotas(ctx: WriteContext, args: dict[str, Any], tool: tools.Buil
 
 async def _plan_mayorista(ctx: WriteContext, args: dict[str, Any], tool: tools.BuiltTool) -> list[dict[str, Any]]:
     return [await families.plan_mayorista(ctx, args["mla"], args["tramos"])]
+
+
+async def _require(ctx: WriteContext, permiso: str) -> None:
+    """The /tienda save's own permission, read fresh before planning (the save checks it again at apply)."""
+    if not await in_db(tienda.may_edit, ctx.usuario_id, permiso):
+        raise WriteError("denegada", f"falta el permiso {permiso}", 403)
+
+
+async def _plan_sugerido(ctx: WriteContext, args: dict[str, Any], tool: tools.BuiltTool) -> list[dict[str, Any]]:
+    await _require(ctx, tienda.PERMISO_SUGERIDO)
+    return [await families.plan_suggested(ctx, item) for item in args["items"]]
+
+
+async def _plan_web(ctx: WriteContext, args: dict[str, Any], tool: tools.BuiltTool) -> list[dict[str, Any]]:
+    await _require(ctx, tienda.PERMISO_WEB)
+    return [await families.plan_web_transfer(ctx, item) for item in args["items"]]
 
 
 # ---------------------------------------------------------------- catalog
@@ -297,6 +314,42 @@ SPECS: tuple[WriteToolSpec, ...] = (
             },
         },
         _plan_mayorista,
+    ),
+    WriteToolSpec(
+        "tienda_sugerido_cambiar",
+        "Cambiar markup Sugerido (Tienda)",
+        "Cambia el markup Sugerido individual de productos, como al editarlo en Tienda (el precio Sugerido es "
+        "markup Clásica + Sugerido sobre el costo). El ±10% y los límites se miden sobre el precio Sugerido. Pide "
+        "productos.gestionar_markups_tienda. No se deshace con accion_deshacer. Primero modo plan, después aplicar.",
+        guards.KIND_PRECIO,
+        _destructive(True),
+        {
+            "items": _items(
+                {"item_id": {"type": "integer", "minimum": 1}, "markup_sugerido": {"type": "number", "minimum": -100}},
+                ["item_id", "markup_sugerido"],
+            )
+        },
+        _plan_sugerido,
+    ),
+    WriteToolSpec(
+        "tienda_web_transferencia_cambiar",
+        "Cambiar % Web Transferencia (Tienda)",
+        "Cambia el % de Web Transferencia (markup Clásica + %) de productos que ya participan, como al editarlo en "
+        "Tienda; no activa ni desactiva y deja igual 'preservar %' y 'sigue Clásica'. El ±10% y los límites se "
+        "miden sobre el precio Web Transferencia. Pide productos.toggle_web_transferencia. No se deshace con "
+        "accion_deshacer. Primero modo plan, después aplicar.",
+        guards.KIND_PRECIO,
+        _destructive(True),
+        {
+            "items": _items(
+                {
+                    "item_id": {"type": "integer", "minimum": 1},
+                    "porcentaje_markup": {"type": "number", "minimum": -100},
+                },
+                ["item_id", "porcentaje_markup"],
+            )
+        },
+        _plan_web,
     ),
     WriteToolSpec(
         "acciones_recientes",

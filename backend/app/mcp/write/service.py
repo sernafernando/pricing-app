@@ -312,7 +312,9 @@ def action_dict(action: McpWriteAction, usuario_nombre: str | None = None) -> di
         "motivo": action.motivo,
         "resultado": action.resultado,
         "detalle": action.detalle,
-        "deshacible": action.resultado == families.OK and action.accion in families.FAMILIES,
+        "deshacible": action.resultado == families.OK
+        and action.accion in families.FAMILIES
+        and action.accion not in families.NOT_UNDOABLE,
         "deshecha": action.deshecha_por_id is not None,
         "undo_of_id": action.undo_of_id,
     }
