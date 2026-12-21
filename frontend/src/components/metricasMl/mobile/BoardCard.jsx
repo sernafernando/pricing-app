@@ -133,7 +133,7 @@ function Details({ row, canSeeMargin, tpOn, tpSolo, now }) {
           </Pair>
         )}
         {canSeeMargin && (tpOn || tpSolo) && (
-          <Pair label="Total TP" className={toneClass(moneyTone(row.total_tp))}>
+          <Pair label={tpSolo ? 'Total' : 'Total TP'} className={toneClass(moneyTone(row.total_tp))}>
             {formatSignedMoney(row.total_tp)}
           </Pair>
         )}

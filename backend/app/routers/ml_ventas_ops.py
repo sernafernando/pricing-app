@@ -2053,7 +2053,8 @@ def _csv_items(order: SaleListItem) -> "tuple[str, str, str]":
 
 # `tplink.solo` export: the sale columns, then the TP figures where the
 # Gauss ones go (`total_gauss`/`markup_pct`), then the rest.
-EXPORT_HEADER_TP = EXPORT_HEADER[:17] + ["costo_tp", "total_tp", "markup_tp", "tp_incompleto"] + EXPORT_HEADER[19:]
+# Neutral names: the TP-Link user never reads "TP" (the columns hold the TP figures all the same).
+EXPORT_HEADER_TP = EXPORT_HEADER[:17] + ["costo", "total", "markup", "incompleto"] + EXPORT_HEADER[19:]
 
 # ML's own names for its listing types; any other id is exported as is.
 _LISTING_TYPE_LABELS = {"gold_special": "Clásica", "gold_pro": "Premium"}

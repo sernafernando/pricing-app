@@ -95,10 +95,10 @@ function FigureLine({ label, children }) {
 
 /** "Costos TP" on: the known Total TP of the TP store group's operations, never 0 when unknown, and how many
  * of their lines lack a TP cost. */
-function TotalTpCard({ tp }) {
+function TotalTpCard({ tp, tpSolo = false }) {
   const { known, incompletos, kind } = tpCellState(tp.value, tp.incompletos);
   return (
-    <Card label="Total TP" icon={Coins}>
+    <Card label={tpSolo ? 'Total' : 'Total TP'} icon={Coins}>
       <div className={styles.valueRow}>
         <span
           className={`${styles.value} ${known ? styles[`money_${moneyTone(tp.value)}`] || '' : styles.unknown}`}
@@ -111,12 +111,16 @@ function TotalTpCard({ tp }) {
       </div>
       <div className={styles.adjustedRow}>
         {incompletos > 0 ? (
-          <span className={styles.warn} title={tpIncompleteTitle(incompletos)}>
+          <span className={styles.warn} title={tpIncompleteTitle(incompletos, tpSolo)}>
             <AlertTriangle size={12} aria-hidden="true" />
-            {formatUnits(incompletos)} sin costo TP
+            {formatUnits(incompletos)} {tpSolo ? 'sin costo' : 'sin costo TP'}
           </span>
         ) : (
-          <span className={styles.subtitle}>{kind === 'none' ? 'Sin ventas de la tienda TP-Link' : 'Tienda TP-Link'}</span>
+          (!tpSolo || kind === 'none') && (
+            <span className={styles.subtitle}>
+              {tpSolo ? 'Sin ventas' : kind === 'none' ? 'Sin ventas de la tienda TP-Link' : 'Tienda TP-Link'}
+            </span>
+          )
         )}
       </div>
     </Card>
@@ -367,9 +371,9 @@ export default function MetricasKpiStrip({
         )}
       </Card>
     ),
-    total_tp: () => <TotalTpCard tp={tp} />,
+    total_tp: () => <TotalTpCard tp={tp} tpSolo={tpSolo} />,
     markup: () => (
-      <Card label={tpSolo ? 'Markup TP' : 'Markup promedio'} icon={PieChart}>
+      <Card label={tpSolo ? 'Markup' : 'Markup promedio'} icon={PieChart}>
         {canSeeMargin ? (
           <>
             <div className={styles.valueRow}>
@@ -388,7 +392,7 @@ export default function MetricasKpiStrip({
                 <Adjusted />
               </div>
             )}
-            {tp && <span className={styles.subtitle}>{TP_MARKUP_HINT}</span>}
+            {tp && !tpSolo && <span className={styles.subtitle}>{TP_MARKUP_HINT}</span>}
             {porCanal && (
               <Split
                 lines={[

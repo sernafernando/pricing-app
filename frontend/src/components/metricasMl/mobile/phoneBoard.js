@@ -102,7 +102,7 @@ export function phoneSortOptions({ canSeeMargin, tpOn, tpSolo }) {
           { value: 'total_gauss_cupones', label: 'Ganancia con cupones' },
         ]
       : []),
-    ...(canSeeMargin && (tpOn || tpSolo) ? [{ value: 'total_tp', label: 'Total TP' }] : []),
+    ...(canSeeMargin && (tpOn || tpSolo) ? [{ value: 'total_tp', label: tpSolo ? 'Total' : 'Total TP' }] : []),
     { value: 'stock', label: 'Stock' },
     { value: 'ageing', label: 'Ageing' },
     { value: 'last_sale', label: 'Última venta' },

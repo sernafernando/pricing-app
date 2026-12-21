@@ -749,19 +749,22 @@ export default function VentasML() {
           </div>
         </div>
 
-        <div className={styles.filterBand}>
-          <div className={styles.filterGroup}>
-            <span className={styles.filterLabel} title="La tienda oficial de la publicación vendida">
-              Tienda:
-            </span>
-            <FacetChips
-              label="Filtrar por tienda oficial"
-              {...storeChips}
-              total={facets.stores_total}
-              onChange={handleStoreChange}
-            />
+        {/* A `tplink.solo` user is pinned to the TP store group by the backend: no store to choose. */}
+        {!tpSolo && (
+          <div className={styles.filterBand}>
+            <div className={styles.filterGroup}>
+              <span className={styles.filterLabel} title="La tienda oficial de la publicación vendida">
+                Tienda:
+              </span>
+              <FacetChips
+                label="Filtrar por tienda oficial"
+                {...storeChips}
+                total={facets.stores_total}
+                onChange={handleStoreChange}
+              />
+            </div>
           </div>
-        </div>
+        )}
 
         <div className={styles.filterBand}>
           <div className={styles.filterGroup}>
@@ -801,6 +804,7 @@ export default function VentasML() {
               value={productFilters}
               onChange={handleProductFiltersChange}
               options={facets?.product}
+              hideMarca={tpSolo}
             />
           </div>
           <div className={styles.filterGroup}>

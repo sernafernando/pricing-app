@@ -79,19 +79,26 @@ describe('MetricasKpiStrip for a tplink.solo user', () => {
   const soloStrip = (tp = TP_KPIS) =>
     render(<MetricasKpiStrip kpis={{ ...withoutGauss, total_tp: tp }} canSeeMargin groupBy="product" tpSolo />);
 
-  it('has no Total Gauss card, and shows Total TP and Markup TP', () => {
+  it('has no Total Gauss card, and shows Total and Markup, with no TP wording and no hint line', () => {
     soloStrip();
     expect(screen.queryByText('Total Gauss')).not.toBeInTheDocument();
-    expect(within(cardOf('Total TP')).getByText('$ 3.125.400,50')).toBeInTheDocument();
-    expect(cardOf('Markup TP')).not.toBeNull();
+    expect(within(cardOf('Total')).getByText('$ 3.125.400,50')).toBeInTheDocument();
+    expect(cardOf('Markup')).not.toBeNull();
     expect(screen.queryByText('Markup promedio')).not.toBeInTheDocument();
+    expect(screen.queryByText(/Usa el costo/)).not.toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/TP/);
   });
 
   it('keeps the incomplete dash and the warning count', () => {
     soloStrip({ value: null, incompletos: 4 });
-    const card = within(cardOf('Total TP'));
+    const card = within(cardOf('Total'));
     expect(card.getByText('—')).toBeInTheDocument();
     expect(card.getByText('incompleto')).toBeInTheDocument();
-    expect(card.getByTitle('4 ventas de la tienda TP-Link sin costo TP: el Total TP está incompleto')).toBeInTheDocument();
+    expect(card.getByTitle('4 ventas sin costo: el Total está incompleto')).toBeInTheDocument();
+  });
+
+  it('reads "N sin costo" for the lines without a cost and nothing TP', () => {
+    soloStrip(TP_KPIS);
+    expect(within(cardOf('Total')).getByText(/3 sin costo$/)).toBeInTheDocument();
   });
 });

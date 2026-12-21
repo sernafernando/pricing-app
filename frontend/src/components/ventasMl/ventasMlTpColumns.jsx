@@ -10,7 +10,7 @@ import { moneyTone } from '../../utils/ventasMlTone';
 // derives from the list, so no Gauss entry exists in TP mode either.
 const TOTAL_TP_COLUMN = {
   id: 'total_tp',
-  header: 'Total TP',
+  header: 'Total',
   size: 135,
   minSize: 110,
   numeric: true,
@@ -28,7 +28,7 @@ const TOTAL_TP_COLUMN = {
           <span className={styles.amount} data-money>
             —
           </span>
-          <span className={styles.subline} title="Falta el costo TP de algún producto">
+          <span className={styles.subline} title="Falta el costo de algún producto">
             incompleto
           </span>
         </>

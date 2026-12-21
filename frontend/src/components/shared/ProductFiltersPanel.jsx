@@ -31,6 +31,7 @@ import styles from './ProductFiltersPanel.module.css';
  * @param {(next: {marcas: string[], categorias: string[], subcategorias: number[], pms: number[]}) => void} props.onChange
  * @param {{marcas: string[], categorias: string[], subcategorias: object[], pms: object[]}} [props.options]
  *   The cross-filtered lists; empty until the screen's first response.
+ * @param {boolean} [props.hideMarca] Hides the Marca button (opt-in: a `tplink.solo` user has no brand filter).
  * @param {boolean} [props.hidePm] Hides the PM button and its panel (a screen that takes no PM filter).
  * @param {boolean} [props.hideSubcategorias] Hides the Subcategoría button and its panel.
  * @param {boolean} [props.hideCategorias] Hides the Categoría button and its panel (Métricas por fuera's Clientes
@@ -48,6 +49,7 @@ export default function ProductFiltersPanel({
   onChange,
   options,
   hidePm = false,
+  hideMarca = false,
   hideSubcategorias = false,
   hideCategorias = false,
   compact = false,
@@ -127,17 +129,19 @@ export default function ProductFiltersPanel({
   return (
     <div className={styles.panel} ref={containerRef}>
       <div className={styles.buttonsRow}>
-        <button
-          type="button"
-          className={`${buttonClass} ${selectedMarcas.length > 0 ? styles.filterButtonActive : ''}`}
-          data-filter="marcas"
-          onClick={() => togglePanel('marcas')}
-        >
-          Marca
-          {selectedMarcas.length > 0 && (
-            <span className={styles.filterBadge}>{selectedMarcas.length}</span>
-          )}
-        </button>
+        {!hideMarca && (
+          <button
+            type="button"
+            className={`${buttonClass} ${selectedMarcas.length > 0 ? styles.filterButtonActive : ''}`}
+            data-filter="marcas"
+            onClick={() => togglePanel('marcas')}
+          >
+            Marca
+            {selectedMarcas.length > 0 && (
+              <span className={styles.filterBadge}>{selectedMarcas.length}</span>
+            )}
+          </button>
+        )}
 
         {!hideCategorias && (
           <button

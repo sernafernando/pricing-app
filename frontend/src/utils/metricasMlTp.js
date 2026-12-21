@@ -30,7 +30,8 @@ export function tpErrorMessage(status) {
 }
 
 /** The hover text of the "lines without a TP cost" count. */
-export function tpIncompleteTitle(count) {
+export function tpIncompleteTitle(count, tpSolo = false) {
+  if (tpSolo) return `${count} ${count === 1 ? 'venta' : 'ventas'} sin costo: el Total está incompleto`;
   return `${count} ${count === 1 ? 'venta' : 'ventas'} de la tienda TP-Link sin costo TP: el Total TP está incompleto`;
 }
 

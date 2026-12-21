@@ -170,7 +170,8 @@ class TestNoGaussFigureAtAnyDepth:
         for params in ({}, {"group_by": "group", "dimension": "tienda"}, {"publicidad": "mla"}):
             lines = _csv(client, admin_auth_headers, **params)
             assert "Total Gauss" not in lines[0]
-            assert {"Total TP", "TP incompletas", "Markup %"} <= set(lines[0])
+            assert {"Total", "Incompletas", "Markup %"} <= set(lines[0])
+            assert not [name for name in lines[0] if "TP" in name]
             flat = ";".join(";".join(line) for line in lines)
             assert [amount for amount in GAUSS_AMOUNTS_CSV if amount in flat] == []
 
@@ -179,7 +180,7 @@ class TestNoGaussFigureAtAnyDepth:
         header = lines[0]
         router = {line[0]: line for line in lines[1:]}["Router AX55"]
 
-        assert (router[header.index("Total TP")], router[header.index("Markup %")]) == ("73,17", "146,30")
+        assert (router[header.index("Total")], router[header.index("Markup %")]) == ("73,17", "146,30")
 
     def test_sorting_by_total_gauss_is_refused(self, client, admin_auth_headers, tp_solo) -> None:
         assert client.get(URL, params={"sort": "total_gauss"}, headers=admin_auth_headers).status_code == 422
