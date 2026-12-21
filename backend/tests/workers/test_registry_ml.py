@@ -27,6 +27,7 @@ from app.workers.handlers.promo_price_recompute import recompute as promo_price_
 from app.workers.handlers.promo_refresh import promo_write_refresh
 from app.workers.handlers.publicacion_repair import envio_repair, sku_repair
 from app.workers.handlers.stock_snapshot import snapshot as stock_snapshot
+from app.workers.handlers.clasica_auto_delete import auto_delete as clasica_auto_delete
 from app.workers.handlers.rrhh_horas_extras import horas_extras
 from app.workers.handlers.sell_drain import drain as sell_drain
 from app.workers.handlers.sell_in_bono import bono as sell_in_bono
@@ -138,6 +139,7 @@ class TestMlPublicationsRegistry:
             "ml_publications.core_first",
             "promo_price.recompute",
             "stock.snapshot",
+            "clasica.auto_delete",
             "publicacion_repair.envio",
             "publicacion_repair.sku",
         ]
@@ -162,8 +164,9 @@ class TestMlPublicationsRegistry:
         assert registry.ML_PUBLICATIONS_REGISTRY[18] is ml_publications.core_first
         assert registry.ML_PUBLICATIONS_REGISTRY[19] is promo_price_recompute
         assert registry.ML_PUBLICATIONS_REGISTRY[20] is stock_snapshot
-        assert registry.ML_PUBLICATIONS_REGISTRY[21] is envio_repair
-        assert registry.ML_PUBLICATIONS_REGISTRY[22] is sku_repair
+        assert registry.ML_PUBLICATIONS_REGISTRY[21] is clasica_auto_delete
+        assert registry.ML_PUBLICATIONS_REGISTRY[22] is envio_repair
+        assert registry.ML_PUBLICATIONS_REGISTRY[23] is sku_repair
 
     def test_core_first_runs_in_its_own_thread_five_seconds_apart_on_the_refresh_pacer(self) -> None:
         handler = registry.ML_PUBLICATIONS_REGISTRY[18]
@@ -248,5 +251,5 @@ class TestProcessIsolation:
             "'gestion_full.inbound', "
             "'gestion_full.reconcile', 'ml_publications.catalog_competition_refresh', "
             "'ml_promotions.hay_mejores_boundaries', 'ml_publications.core_first', 'promo_price.recompute', "
-            "'stock.snapshot', 'publicacion_repair.envio', 'publicacion_repair.sku'] True"
+            "'stock.snapshot', 'clasica.auto_delete', 'publicacion_repair.envio', 'publicacion_repair.sku'] True"
         )

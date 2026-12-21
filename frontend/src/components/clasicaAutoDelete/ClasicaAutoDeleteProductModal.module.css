@@ -1,0 +1,63 @@
+/* Per-product override modal; the overlay and frame come from the shared modal classes of Productos. */
+
+.campo {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xs);
+  margin-bottom: var(--spacing-md);
+  color: var(--text-secondary);
+  font-size: var(--font-xs);
+  font-weight: var(--font-medium);
+}
+
+.input {
+  composes: input from '../../styles/forms-tesla.css';
+}
+
+.select {
+  composes: select from '../../styles/forms-tesla.css';
+}
+
+.ayuda {
+  margin: 0 0 var(--spacing-md);
+  color: var(--text-tertiary);
+  font-size: var(--font-xs);
+}
+
+.mensajeError {
+  margin-bottom: var(--spacing-md);
+  padding: var(--spacing-sm) var(--spacing-md);
+  border-radius: var(--radius-lg);
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  box-shadow: inset 3px 0 0 var(--error);
+}
+
+.ultimo {
+  margin-top: var(--spacing-md);
+  padding-top: var(--spacing-md);
+  border-top: 1px solid var(--border-color);
+  color: var(--text-primary);
+  font-size: var(--font-sm);
+}
+
+.ultimo h4 {
+  margin: 0 0 var(--spacing-xs);
+  font-size: var(--font-sm);
+  font-weight: var(--font-semibold);
+}
+
+.ultimo dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: var(--spacing-xs) var(--spacing-md);
+  margin: 0 0 var(--spacing-sm);
+}
+
+.ultimo dt {
+  color: var(--text-tertiary);
+}
+
+.ultimo dd {
+  margin: 0;
+}

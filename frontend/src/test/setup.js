@@ -99,6 +99,14 @@ vi.mock('../services/api', () => ({
   // asked only on Buscar.
   productoMaestroAPI: { leer: vi.fn(() => new Promise(() => {})) },
   nubimetricsAPI: { mercado: vi.fn() },
+  clasicaAutoDeleteAPI: {
+    getSettings: vi.fn().mockResolvedValue({ data: {} }),
+    saveSettings: vi.fn().mockResolvedValue({ data: {} }),
+    getProduct: vi.fn().mockResolvedValue({ data: {} }),
+    saveProduct: vi.fn().mockResolvedValue({ data: {} }),
+    listDeletions: vi.fn().mockResolvedValue({ data: { items: [], total: 0, page: 1, page_size: 50 } }),
+    restore: vi.fn().mockResolvedValue({ data: {} }),
+  },
   registerAuthFailureHandler: vi.fn(),
 }));
 

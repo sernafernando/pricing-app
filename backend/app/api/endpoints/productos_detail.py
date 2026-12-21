@@ -11,6 +11,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 from sqlalchemy import func, and_, cast, Date
 from datetime import UTC, datetime, date, timedelta
+from app.services.clasica_auto_delete import clasica_origins
 from app.core.database import get_db, get_async_db
 from app.models.producto import ProductoERP, ProductoPricing
 from app.models.usuario import Usuario
@@ -79,6 +80,14 @@ def _resolve_pxq_matches(mla_ids: list, log_context: str) -> Optional[dict]:
         logger.warning("Filtro precios mayoristas (PxQ) no disponible (%s): %s", log_context, exc)
         return None
     return {mla: mla in matching for mla in mla_ids}
+
+
+def _clasica_origin_json(db: Session, pricing: Optional[ProductoPricing]) -> Optional[dict]:
+    """The Clásica price origin badge data (kind/markup/price/since/reasons) as JSON, or None for a normal price."""
+    origin = clasica_origins(db, [pricing]).get(pricing.item_id) if pricing is not None else None
+    if origin is None:
+        return None
+    return {**origin, "since": origin["since"].isoformat() if origin["since"] else None}
 
 
 @router.get("/productos/{item_id}/detalle")
@@ -165,6 +174,8 @@ def obtener_detalle_producto(
         pricing_out.update(
             {
                 "precio_lista_ml": float(pricing.precio_lista_ml) if pricing and pricing.precio_lista_ml else None,
+                # clasica-auto-delete S7: badge data when the rule set this Clásica price from a kept markup
+                "clasica_origin": _clasica_origin_json(db, pricing),
                 "markup": float(pricing.markup_calculado) if pricing and pricing.markup_calculado else None,
                 "comision_ml_porcentaje": comision_clasica,
                 "participa_rebate": pricing.participa_rebate if pricing else False,
@@ -236,6 +247,7 @@ _DETALLE_PRODUCTO_FIELDS = (
 
 _DETALLE_PRICING_FIELDS = (
     "precio_lista_ml",
+    "clasica_origin",
     "markup",
     "comision_ml_porcentaje",
     "participa_rebate",

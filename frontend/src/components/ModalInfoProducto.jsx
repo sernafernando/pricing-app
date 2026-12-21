@@ -5,6 +5,7 @@ import { useModalClickOutside } from '../hooks/useModalClickOutside';
 import { usePermisos } from '../contexts/PermisosContext';
 import PublicationStatusPill from './publicacionesMl/PublicationStatusPill';
 import CostoSiCell from './CostoSiCell';
+import ClasicaOriginBadge from './clasicaAutoDelete/ClasicaOriginBadge';
 
 // The costo SI in its own currency, es-AR: `USD 25,00`, pesos `$ 25.000,00`.
 const formatCostoSi = (monto, moneda) =>
@@ -290,6 +291,7 @@ const ModalInfoProducto = ({ isOpen, onClose, itemId }) => {
                       {detalle.pricing.precio_lista_ml
                         ? `$${detalle.pricing.precio_lista_ml.toLocaleString('es-AR', { minimumFractionDigits: 2 })}`
                         : '-'}
+                      <ClasicaOriginBadge origin={detalle.pricing.clasica_origin} />
                     </span>
                   </div>
                   <div className="info-item">

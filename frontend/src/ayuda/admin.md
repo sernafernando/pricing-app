@@ -6,11 +6,11 @@ Permiso: Pedile a un administrador acceso al panel de administración (admin.ver
 
 ## Para qué sirve
 
-Panel de administración con pestañas: General, Empresas, Comisiones, Subcategorías, Constantes Pricing, Tiendas Oficiales, Marcas sin stock, Usuarios (permisos), Roles, Mail (solo con el permiso para administrar buzones) y Usuarios GBP (solo con el permiso para cargar los usuarios de GBP de los vendedores).
+Panel de administración con pestañas: General, Empresas, Comisiones, Subcategorías, Constantes Pricing, Tiendas Oficiales, Marcas sin stock, Borrado Clásica, Usuarios (permisos), Roles, Mail (solo con el permiso para administrar buzones) y Usuarios GBP (solo con el permiso para cargar los usuarios de GBP de los vendedores).
 
 ## Cómo se usa
 
-Arriba están las pestañas **General**, **Empresas**, **Comisiones**, **Subcategorías**, **Constantes Pricing**, **Tiendas Oficiales**, **Marcas sin stock**, **Usuarios**, **Roles**, **Mail** si tenés el permiso **Administrar buzones de mail** (mail.administrar), y **Usuarios GBP** si tenés el permiso **Usuarios de GBP por vendedor** (gbp.ws_vendedores, solo administradores).
+Arriba están las pestañas **General**, **Empresas**, **Comisiones**, **Subcategorías**, **Constantes Pricing**, **Tiendas Oficiales**, **Marcas sin stock**, **Borrado Clásica**, **Usuarios**, **Roles**, **Mail** si tenés el permiso **Administrar buzones de mail** (mail.administrar), y **Usuarios GBP** si tenés el permiso **Usuarios de GBP por vendedor** (gbp.ws_vendedores, solo administradores).
 
 En **General** se puede sincronizar todo (tipo de cambio, productos ERP, etc.) y hay limpieza masiva de rebate/web transferencia (con confirmación por palabra). En las demás pestañas se gestionan empresas, comisiones, subcategorías, constantes de pricing, tiendas oficiales, permisos de usuarios y roles.
 
@@ -55,6 +55,25 @@ En **Métricas ML**, **Métricas** y **Ventas ML** una marca sin stock también 
 Una marca oculta por falta de stock puede seguir teniendo un PM asignado: **Gestión PMs** no la muestra y no la deja editar hasta que la agregues a esta lista o vuelva a tener stock. En **Markups Tienda** una marca sin stock que ya tiene un markup configurado se sigue mostrando.
 
 Se necesita el permiso **Administrar marcas sin stock visibles** (admin.marcas_visibles).
+
+### Borrado Clásica
+
+Todos los días a las 06:30, después de la foto de stock de las 06:00, el sistema borra solo el precio Clásica (con sus cuotas y el de Web Transferencia) de cada producto que cumpla **una** de estas condiciones:
+
+- lleva **N días sin stock** (ERP + Full), o
+- todas sus publicaciones de Mercado Libre (las vinculadas y las que el ERP tiene publicadas, sin contar las cerradas) llevan **N1 días pausadas**, aunque tenga stock.
+
+En esta pestaña se definen los valores globales: **Días sin stock (N)**, **Días con todas las publicaciones pausadas (N1)** y qué hace el borrado:
+
+- **Solo borrar el precio**.
+- **Borrar y poner precio con markup promedio (últimas 10 operaciones)**: borra el precio y pone el precio Clásica (y las cuotas) con el promedio simple del markup de las últimas 10 ventas de Mercado Libre no canceladas del producto. Si no tuvo ventas, solo borra.
+- **Borrar y poner precio con markup de seguridad**: borra el precio y pone el precio Clásica (y las cuotas) con el **Markup de seguridad (%)** que se define acá.
+
+El **Markup de seguridad (%)** siempre se puede editar, aunque la acción global sea otra, porque un producto puede elegir la acción de seguridad. El precio que pone el borrado se marca en Productos y Tienda con una etiqueta junto al precio Clásica: **Prom.** (markup promedio) o **Seg.** (markup de seguridad); el precio normal no lleva etiqueta. Cualquier cambio posterior del precio (a mano o por otra vía) la saca. Cada producto puede tener sus propios valores (botón **Borrado automático Clásica** en Productos); un campo vacío usa el valor global. Los valores globales solo los guarda un administrador.
+
+Si un día de la ventana no tiene foto de stock (por ejemplo, porque falló el proceso), ese producto no se borra por stock ese día. Las publicaciones cuentan como pausadas desde su último cambio de estado registrado.
+
+Abajo está **Precios Clásica borrados**: cada borrado (automático o el manual de poner 0 en Clásica) con su motivo, el precio y el markup que tenía y el markup aplicado. **Restaurar** vuelve a poner los precios como estaban, y solo sirve si el producto **ya no cumple ninguna** de las dos condiciones (tiene stock y sus publicaciones no llevan N1 días todas pausadas). Si todavía cumple alguna, el botón aparece deshabilitado y al lado dice por qué. Tampoco se puede restaurar si el producto ya tiene precios nuevos cargados después del borrado (Clásica, cuotas o Web Transferencia; el precio que puso el propio borrado con el markup sí se reemplaza) o si hay un borrado más reciente del mismo producto. Los días se cuentan siempre sobre las últimas fotos de stock: si después de restaurar el producto vuelve a cumplir una condición, el próximo borrado diario lo vuelve a borrar.
 
 ### Mail
 

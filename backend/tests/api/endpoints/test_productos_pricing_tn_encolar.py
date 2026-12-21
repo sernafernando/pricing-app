@@ -201,6 +201,8 @@ class TestPrecioRapido:
         # The shared recompute (#2737) runs PostgreSQL-only costo SI SQL; it is tested on its own
         # (`test_encolar.test_the_shared_price_hook_enqueues_its_linked_items`). Here: the handler's own enqueue.
         monkeypatch.setattr("app.api.endpoints.pricing.recalcular_tras_cambio_de_precio", lambda *_a, **_k: None)
+        # Clearing the web prices goes through the shared Clásica deletion (clasica-auto-delete S4).
+        monkeypatch.setattr("app.services.clasica_auto_delete.recalcular_tras_cambio_de_precio", lambda *_a, **_k: None)
 
     def test_clearing_the_web_prices_enqueues_an_item_that_had_a_transfer_price(self, mundo, active_user) -> None:
         _pricing(mundo, 10, True, "1000.00", precio_lista_ml=1500.0)

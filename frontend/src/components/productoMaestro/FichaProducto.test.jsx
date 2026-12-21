@@ -413,6 +413,21 @@ describe('Ficha: read-only data', () => {
     expect(within(lectura).getByText('No publicado')).toBeInTheDocument();
   });
 
+  it('marks the list price with the badge when the rule set it, and nothing for a normal price', async () => {
+    const base = maestro();
+    const origin = { kind: 'average', markup: 22, price: 11999, since: '2026-12-21T12:00:00Z', reasons: ['no_stock'], average_sales_count: 6 };
+    productoMaestroAPI.leer.mockResolvedValue({ data: { ...base, lectura: { ...base.lectura, clasica_origin: origin } } });
+    const { unmount } = render(<FichaProducto itemId={455} />);
+    const lectura = await screen.findByRole('group', { name: /Precio, stock y canales/ });
+    expect(within(lectura).getByText('Prom.')).toHaveAttribute('data-clasica-origin', 'average');
+    unmount();
+    productoMaestroAPI.leer.mockResolvedValue({ data: { ...base, lectura: { ...base.lectura, clasica_origin: null } } });
+    render(<FichaProducto itemId={455} />);
+    const normal = await screen.findByRole('group', { name: /Precio, stock y canales/ });
+    expect(within(normal).getByText('$ 11.999')).toBeInTheDocument();
+    expect(normal.querySelector('[data-clasica-origin]')).toBeNull();
+  });
+
   it('without productos.ver_costos the list cost comes null and reads "—"; the costo SI still shows', async () => {
     const base = maestro();
     productoMaestroAPI.leer.mockResolvedValue({ data: { ...base, lectura: { ...base.lectura, costo: null } } });

@@ -11,6 +11,7 @@ import { getMarkupColor, promosClasicaDe, sellOutTexto, tonoDeFila } from './tie
 import { promoActivaLineas } from '../promociones/promoRowFormat';
 import styles from './TiendaTarjetas.module.css';
 import StockOcChip from '../StockOcChip';
+import ClasicaOriginBadge from '../clasicaAutoDelete/ClasicaOriginBadge';
 import { enDolares, monto } from '../../utils/tiendaMoneda';
 
 /** A price as the card shows it: the main value, its markup (`decimales` digits), its c/ SO, the manual mark and (Clásica) its promo. */
@@ -28,6 +29,7 @@ const PRECIOS = [
       return precio(formatMoney(p.precio_lista_ml), p.markup, 2, {
         sellOut: soDe(p, 'clasica'),
         promo: promosClasicaDe(p).map((promo) => promoActivaLineas(promo).join(' · ')).join(' | ') || null,
+        origen: p.clasica_origin ?? null,
       });
     },
   },
@@ -96,7 +98,7 @@ export default function TiendaTarjetas({ productos, ctx, visibles, filaPanel, on
               {precios.length > 0 && (
                 <span className={styles.precios}>
                   {precios.map(({ key, label, leer }) => {
-                    const { monto, markup, decimales, manual, sellOut, promo } = leer(p, ctx);
+                    const { monto, markup, decimales, manual, sellOut, promo, origen } = leer(p, ctx);
                     const conMarkup = markup !== null && markup !== undefined;
                     return (
                       <span key={key} className={styles.precio} data-precio={label}>
@@ -109,6 +111,7 @@ export default function TiendaTarjetas({ productos, ctx, visibles, filaPanel, on
                         </span>
                         <span className={styles.valor}>
                           <span data-rol="valor">{monto}</span>
+                          <ClasicaOriginBadge origin={origen} />
                           {manual && (
                             <span className={styles.manual} aria-label="Precio manual" title="Precio manual">
                               <Pencil size={12} aria-hidden="true" />

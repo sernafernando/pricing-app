@@ -8,6 +8,7 @@ import Toast from '../components/Toast';
 import { useToast } from '../hooks/useToast';
 import PanelComisiones from '../components/PanelComisiones';
 import PanelConstantesPricing from '../components/PanelConstantesPricing';
+import ClasicaAutoDeletePanel from '../components/clasicaAutoDelete/ClasicaAutoDeletePanel';
 import PanelEmpresas from '../components/PanelEmpresas';
 import PanelPermisos from '../components/PanelPermisos';
 import PanelRoles from '../components/PanelRoles';
@@ -29,6 +30,7 @@ registrarPagina({
     { tabKey: 'comisiones', label: 'Comisiones' },
     { tabKey: 'subcategorias', label: 'Subcategorías' },
     { tabKey: 'constantes', label: 'Constantes Pricing' },
+    { tabKey: 'borrado-clasica', label: 'Borrado Clásica' },
     { tabKey: 'tiendas', label: 'Tiendas Oficiales' },
     { tabKey: 'marcas-visibles', label: 'Marcas sin stock' },
     { tabKey: 'permisos', label: 'Usuarios' },
@@ -234,6 +236,12 @@ export default function Admin() {
           Constantes Pricing
         </button>
         <button
+          className={`${styles.tab} ${tabActiva === 'borrado-clasica' ? styles.tabActive : ''}`}
+          onClick={() => setTabActiva('borrado-clasica')}
+        >
+          Borrado Clásica
+        </button>
+        <button
           className={`${styles.tab} ${tabActiva === 'tiendas' ? styles.tabActive : ''}`}
           onClick={() => setTabActiva('tiendas')}
         >
@@ -419,6 +427,8 @@ export default function Admin() {
       {tabActiva === 'constantes' && (
         <PanelConstantesPricing />
       )}
+
+      {tabActiva === 'borrado-clasica' && <ClasicaAutoDeletePanel />}
 
       {tabActiva === 'tiendas' && (
         <PanelTiendasOficiales />

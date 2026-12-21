@@ -13,6 +13,7 @@ import { formatCostoLista, getMarkupColor, promosClasicaDe } from './tiendaCellU
 import PromoActivaDetalle from '../promociones/PromoActivaDetalle';
 import { promoActivaLineas } from '../promociones/promoRowFormat';
 import { CeldaFina } from './CeldaFina';
+import ClasicaOriginBadge from '../clasicaAutoDelete/ClasicaOriginBadge';
 import { usePermisos } from '../../contexts/PermisosContext';
 
 const pesos = (monto) => `$${monto.toLocaleString('es-AR')}`;
@@ -111,6 +112,7 @@ export function ClasicaCell({ p, ctx }) {
         ]}
       >
         {p.precio_lista_ml ? pesos(p.precio_lista_ml) : 'Sin precio'}
+        <ClasicaOriginBadge origin={p.clasica_origin} />
         {sinMarkup ? <span className="tienda-celda-fina__markup text-muted">—</span> : null}
       </CeldaFina>
     );
@@ -121,6 +123,7 @@ export function ClasicaCell({ p, ctx }) {
       <div>
         <div>
           {p.precio_lista_ml ? `$${p.precio_lista_ml.toLocaleString('es-AR')}` : 'Sin precio'}
+          <ClasicaOriginBadge origin={p.clasica_origin} />
         </div>
         {p.markup !== null && p.markup !== undefined && (
           <div className="markup-display" style={{ color: getMarkupColor(p.markup) }}>

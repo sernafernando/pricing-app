@@ -10,6 +10,7 @@ from sqlalchemy import false as sa_false
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.sql.selectable import Subquery
 from typing import Annotated, Any, NamedTuple, Optional
+from app.services.clasica_auto_delete import clasica_origins
 from app.core.database import get_db
 from app.models.equipo import Equipo
 from app.models.producto import ProductoERP, ProductoPricing
@@ -1078,6 +1079,8 @@ def listar_productos(
     _resolve_envio = partial(resolve_envio, ctx, envio_real_by_item)
 
     productos = []
+    # Badge data of the Clásica prices the automatic deletion set from a kept markup (one read per page).
+    clasica_origins_page = clasica_origins(db, [pp for _, pp in results])
     for producto_erp, producto_pricing in results:
         costo_ars = producto_erp.costo if producto_erp.moneda_costo == "ARS" else None
 
@@ -1303,6 +1306,7 @@ def listar_productos(
             iva=producto_erp.iva,
             stock=producto_erp.stock,
             precio_lista_ml=producto_pricing.precio_lista_ml if producto_pricing else None,
+            clasica_origin=clasica_origins_page.get(producto_erp.item_id),
             # The stored markup only while the cost is known: the recompute never overwrites it from an unknown
             # cost, so without one it would be a stale figure (interfaz §7: unknown is "—").
             markup=producto_pricing.markup_calculado if producto_pricing and costo_si_fila is not None else None,
@@ -2373,6 +2377,8 @@ def listar_productos_tienda(
         envio_promedio_by_grupo=envio_promedio_by_grupo_t,
     )
 
+    # Badge data of the Clásica prices the automatic deletion set from a kept markup (one read per page).
+    clasica_origins_page = clasica_origins(db, [pp for _, pp in results])
     for producto_erp, producto_pricing in results:
         # Calcular costo en ARS
         costo_ars = convertir_a_pesos(producto_erp.costo, producto_erp.moneda_costo, tipo_cambio_usd_t)
@@ -2592,6 +2598,7 @@ def listar_productos_tienda(
                 iva=producto_erp.iva,
                 stock=producto_erp.stock,
                 precio_lista_ml=producto_pricing.precio_lista_ml if producto_pricing else None,
+                clasica_origin=clasica_origins_page.get(producto_erp.item_id),
                 # The stored markup only while the cost is known (interfaz §7), as in the Productos listing.
                 markup=(
                     producto_pricing.markup_calculado
@@ -2974,6 +2981,7 @@ def obtener_producto(
         iva=producto_erp.iva,
         stock=producto_erp.stock,
         precio_lista_ml=producto_pricing.precio_lista_ml if producto_pricing else None,
+        clasica_origin=clasica_origins(db, [producto_pricing]).get(producto_erp.item_id),
         # The stored markup only while the cost is known (interfaz §7), as in the listings.
         markup=(
             producto_pricing.markup_calculado

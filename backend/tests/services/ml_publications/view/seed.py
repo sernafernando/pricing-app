@@ -77,7 +77,7 @@ def add_product(
 PRICING_DDL = (
     "CREATE TABLE productos_pricing (id serial PRIMARY KEY, item_id integer UNIQUE, precio_lista_ml double precision, "
     "precio_3_cuotas numeric(15,2), precio_6_cuotas numeric(15,2), precio_9_cuotas numeric(15,2), "
-    "precio_12_cuotas numeric(15,2))"
+    "precio_12_cuotas numeric(15,2), clasica_origin_deletion_id integer)"
 )
 
 

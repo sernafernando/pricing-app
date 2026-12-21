@@ -1,0 +1,27 @@
+/* Badge of a Clásica price set by the automatic deletion rule. Inline-block, no wrap: it sits in one-line fit cells.
+   Colors are the `--tone-*` tokens, which carry their own dark values. */
+.badge {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 0 5px;
+  border: 1px solid;
+  border-radius: var(--radius-base);
+  font-size: 10px;
+  font-weight: var(--font-semibold);
+  line-height: 1.5;
+  white-space: nowrap;
+  vertical-align: middle;
+  cursor: help;
+}
+
+.average {
+  color: var(--tone-info-fg);
+  background: var(--tone-info-bg);
+  border-color: var(--tone-info-border);
+}
+
+.safety {
+  color: var(--tone-purple-fg);
+  background: var(--tone-purple-bg);
+  border-color: var(--tone-purple-border);
+}

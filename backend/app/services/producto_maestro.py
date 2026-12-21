@@ -108,6 +108,23 @@ _TN_SQL = text("""
 """)
 
 
+def _clasica_origin(db: Session, item_id: int) -> Optional[dict]:
+    """Badge data of a Clásica price the automatic deletion set from a kept markup (clasica-auto-delete S7), or None."""
+    from app.models.producto import ProductoPricing
+    from app.services.clasica_auto_delete import clasica_origins
+
+    # Only the three columns the badge needs (the ficha reads no other pricing column).
+    pricing = (
+        db.query(ProductoPricing.item_id, ProductoPricing.precio_lista_ml, ProductoPricing.clasica_origin_deletion_id)
+        .filter(ProductoPricing.item_id == item_id)
+        .first()
+    )
+    origin = clasica_origins(db, [pricing]).get(item_id) if pricing is not None else None
+    if origin is None:
+        return None
+    return {**origin, "since": origin["since"].isoformat() if origin["since"] else None}
+
+
 def _numero(value: Any) -> Any:
     """A Decimal as a JSON number: an int when whole."""
     if isinstance(value, Decimal):
@@ -251,6 +268,7 @@ def leer(db: Session, item_id: int) -> Optional[dict[str, Any]]:
             "iva": gbp["iva"],
             "stock": gbp["stock"],
             "precio_lista_ml": gbp["precio_lista_ml"],
+            "clasica_origin": _clasica_origin(db, item_id),
             "proveedor": gbp["proveedor"],
             "publicaciones_ml": db.execute(_PUBLICACIONES_SQL, {"item_id": item_id}).scalar_one(),
             "tn_producto_id": tn.product_id if tn else None,

@@ -204,6 +204,7 @@ class TestNoDataGoldenNoRegression:
             "iva",
             "stock",
             "precio_lista_ml",
+            "clasica_origin",  # clasica-auto-delete S7: badge data of a rule-set Clásica price (null = normal)
             "markup",
             "usuario_modifico",
             "fecha_modificacion",

@@ -1,6 +1,7 @@
 import { offerDetails } from '../pricing/offerDetails';
 import { LISTS } from '../pricing/priceWrites';
 import { PRICE_MARKUP_SORTS } from '../../hooks/usePublicacionesMLFilters';
+import ClasicaOriginBadge from '../clasicaAutoDelete/ClasicaOriginBadge';
 import CalculatePriceButton from './CalculatePriceButton';
 import ListPriceCell from './ListPriceCell';
 import PriceEditCell from './PriceEditCell';
@@ -113,6 +114,14 @@ export function priceColumns(mode, { prices, canSeeMargin = false, edit = null, 
         />
       );
       if (!product || failed) return cell;
+      // A Clásica price the automatic deletion rule set at a markup carries its badge; a normal one shows nothing.
+      const origin = column === CLASICA ? product.clasica_origin : null;
+      const withBadge = (content) => (origin ? (
+        <div className={`${styles.stack} ${styles.stackEnd}`}>
+          <ClasicaOriginBadge origin={origin} />
+          {content}
+        </div>
+      ) : content);
       if (togglable) {
         return (
           <ToggleEditCell kind={column.toggles} label={column.header} product={product} saving={edit.saving} onSave={(draft) => edit.onToggle(column.toggles, product, draft)}>
@@ -120,11 +129,11 @@ export function priceColumns(mode, { prices, canSeeMargin = false, edit = null, 
           </ToggleEditCell>
         );
       }
-      if (!editable) return cell;
-      return (
+      if (!editable) return withBadge(cell);
+      return withBadge(
         <PriceEditCell label={column.header} value={product[column.price]} saving={edit.saving} onSave={(text) => edit.onSave(listRow, product, text)}>
           {cell}
-        </PriceEditCell>
+        </PriceEditCell>,
       );
     };
     return {

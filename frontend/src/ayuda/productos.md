@@ -64,6 +64,7 @@ Filtro de auditoría (panel **Auditoría**): usuario que modificó, tipo de modi
 - **Toggle Rebate ON/OFF**, **Toggle Web Transferencia ON/OFF**, **Toggle Out of Cards**.
 - Cada fila tiene un botón para ver información detallada del producto y para agregarlo a la banlist. Si el ERP no tiene costo para el producto, la información detallada y la ventana de precios muestran el costo como «—» (nunca 0).
 - **Equipos**: gestiona equipos de color.
+- **Borrado automático Clásica** (ícono de tacho en la fila, con permiso para editar el precio Clásica): los días sin stock (N), los días con publicaciones pausadas (N1), la acción y el markup de seguridad propios del producto (vacío = valor global de Admin → Borrado Clásica), y su último borrado con **Restaurar** (solo si el producto ya no cumple ninguna de las dos condiciones de borrado; si no, el botón queda deshabilitado y dice el motivo). Si el borrado puso el precio con un markup (promedio o de seguridad), junto al precio Clásica aparece una etiqueta: **Prom.** (markup promedio de las últimas operaciones) o **Seg.** (markup de seguridad); al pasar el mouse muestra el markup, el precio, desde cuándo y la regla que lo originó. Un precio normal no lleva etiqueta, y cambiar el precio a mano la saca.
 
 ## Preguntas frecuentes
 

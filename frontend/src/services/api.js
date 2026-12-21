@@ -1145,4 +1145,14 @@ export const nubimetricsAPI = {
   ranking: (id, params) => api.get(`/nubimetrics/categorias/${id}/ranking`, { params }),
 };
 
+// Automatic Clásica price deletion: global criteria, per-product overrides and the undoable deletion log.
+export const clasicaAutoDeleteAPI = {
+  getSettings: () => api.get('/clasica-auto-delete/settings'),
+  saveSettings: (body) => api.put('/clasica-auto-delete/settings', body),
+  getProduct: (itemId) => api.get(`/clasica-auto-delete/products/${itemId}`),
+  saveProduct: (itemId, body) => api.put(`/clasica-auto-delete/products/${itemId}`, body),
+  listDeletions: (params) => api.get('/clasica-auto-delete/deletions', { params }),
+  restore: (id) => api.post(`/clasica-auto-delete/deletions/${id}/restore`),
+};
+
 export default api;
