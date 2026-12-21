@@ -134,9 +134,24 @@ describe('SmartRedirect — first page of the user\'s own menu (owner 21/12)', (
   });
 
   it('lands a user whose only page is outside the menu (Notificaciones) there, not on /fichaje', () => {
-    permisos = new Set(['reportes.ver_notificaciones', 'ayuda.ver']);
+    permisos = new Set(['reportes.ver_notificaciones', 'notificaciones.ver', 'ayuda.ver']);
     renderAt();
     expect(screen.getByText('EN /notificaciones')).toBeInTheDocument();
+  });
+
+  it('never sends there without notificaciones.ver (its route would bounce back: a loop)', () => {
+    permisos = new Set(['reportes.ver_notificaciones', 'ayuda.ver']);
+    localStorage.setItem('token', 't');
+    renderAt();
+    expect(screen.getByText('FICHAJE')).toBeInTheDocument();
+    localStorage.removeItem('token');
+  });
+
+  it('ignores a chosen home of Notificaciones without notificaciones.ver', () => {
+    permisos = new Set(['reportes.ver_notificaciones', 'rma.ver']);
+    menu.inicio = '/notificaciones';
+    renderAt();
+    expect(screen.getByText('EN /rma')).toBeInTheDocument();
   });
 
   it('sends a user with no work page to /fichaje', () => {
@@ -177,8 +192,8 @@ describe('SmartRedirect — chosen home page (ODD menu-personal S3)', () => {
     expect(screen.getByText('EN /metricas-ml?canal=fuera')).toBeInTheDocument();
   });
 
-  it('lands on a chosen home any logged-in user may open', () => {
-    permisos = new Set(['productos.ver']);
+  it('lands on a chosen home the user may open', () => {
+    permisos = new Set(['productos.ver', 'calendario.ver']);
     menu.inicio = '/calendario';
     renderAt();
     expect(screen.getByText('EN /calendario')).toBeInTheDocument();

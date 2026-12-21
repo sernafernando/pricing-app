@@ -1,6 +1,6 @@
-"""L-cumple on `/api/odoo/calendario`: every logged-in user reads the birthday events with the SYSTEM operator's key
-(with or without an Odoo account of their own), and a person's own listing leaves those events out, so they are never
-shown twice. Every key here is INVENTED."""
+"""L-cumple on `/api/odoo/calendario`: every user with the Calendario screen's own `calendario.ver` reads the birthday
+events with the SYSTEM operator's key (with or without an Odoo account of their own), and a person's own listing
+leaves those events out, so they are never shown twice. Every key here is INVENTED."""
 
 from __future__ import annotations
 
@@ -39,6 +39,12 @@ def odoo(monkeypatch: pytest.MonkeyPatch) -> Iterator[FakeOdoo]:
     monkeypatch.setattr(rpc, "_cliente", cliente)
     yield fake
     cliente.close()
+
+
+@pytest.fixture(autouse=True)
+def con_calendario_ver(rol_ventas, grant_permiso) -> None:
+    """Every user here holds the Calendario screen's own permission; the birthdays need no other."""
+    grant_permiso(rol_ventas, "calendario.ver")
 
 
 @pytest.fixture

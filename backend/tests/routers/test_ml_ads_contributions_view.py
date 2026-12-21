@@ -27,6 +27,7 @@ from app.models.usuario import AuthProvider, RolUsuario, Usuario
 from tests.routers.test_ml_publications_links import grant
 
 BASE = "/api/ml-ads"
+ML_ADS = "ml_ads.ver"
 GANANCIA = "ml_metricas.ver_ganancia"
 ADV, CAMP, OTHER = 714700, 351001, 351002
 DISPLAY_ADV = 25713
@@ -157,16 +158,18 @@ def seeded(db) -> dict:
 
 
 def _get(client, db, rol_ventas, auth_headers, params=OCTOBER):
-    grant(db, rol_ventas, GANANCIA)
+    grant(db, rol_ventas, ML_ADS, GANANCIA)
     return client.get(f"{BASE}/contributions", headers=auth_headers, params=params)
 
 
-def test_viewing_needs_ver_ganancia(client, auth_headers, seeded) -> None:
+def test_viewing_needs_ver_ganancia(client, db, rol_ventas, auth_headers, seeded) -> None:
+    grant(db, rol_ventas, ML_ADS)  # `ml_ads.ver` is checked first; it is the missing ver_ganancia that is refused
     response = client.get(f"{BASE}/contributions", headers=auth_headers, params=OCTOBER)
     assert response.status_code == 403
 
 
-def test_the_history_needs_ver_ganancia_too(client, auth_headers, seeded) -> None:
+def test_the_history_needs_ver_ganancia_too(client, db, rol_ventas, auth_headers, seeded) -> None:
+    grant(db, rol_ventas, ML_ADS)  # `ml_ads.ver` is checked first; it is the missing ver_ganancia that is refused
     response = client.get(f"{BASE}/contributions/1/history", headers=auth_headers)
     assert response.status_code == 403
 
@@ -248,7 +251,7 @@ def test_the_costs_the_tiles_divide_by(client, db, rol_ventas, auth_headers, see
 def test_the_history_lists_every_audit_row_of_one_aporte_oldest_first(
     client, db, rol_ventas, auth_headers, seeded
 ) -> None:
-    grant(db, rol_ventas, GANANCIA)
+    grant(db, rol_ventas, ML_ADS, GANANCIA)
     response = client.get(f"{BASE}/contributions/{seeded['pct']}/history", headers=auth_headers)
     assert response.status_code == 200
     events = response.json()["events"]
@@ -261,7 +264,7 @@ def test_the_history_lists_every_audit_row_of_one_aporte_oldest_first(
 
 
 def test_a_deleted_aporte_keeps_its_history_with_who_deleted_it(client, db, rol_ventas, auth_headers, seeded) -> None:
-    grant(db, rol_ventas, GANANCIA)
+    grant(db, rol_ventas, ML_ADS, GANANCIA)
     deleted_id = (
         db.query(MlAdsCampaignContribution.id).filter(MlAdsCampaignContribution.deleted_at.isnot(None)).scalar()
     )
@@ -270,5 +273,5 @@ def test_a_deleted_aporte_keeps_its_history_with_who_deleted_it(client, db, rol_
 
 
 def test_the_history_of_an_unknown_aporte_is_404(client, db, rol_ventas, auth_headers, seeded) -> None:
-    grant(db, rol_ventas, GANANCIA)
+    grant(db, rol_ventas, ML_ADS, GANANCIA)
     assert client.get(f"{BASE}/contributions/999999/history", headers=auth_headers).status_code == 404

@@ -64,6 +64,7 @@ def odoo(monkeypatch: pytest.MonkeyPatch) -> Iterator[FakeOdoo]:
 def yo(db, active_user, rol_ventas, grant_permiso, odoo) -> Usuario:
     """active_user with the calendar permission and a key: Odoo uid 41, partner 141."""
     grant_permiso(rol_ventas, PERMISO_USAR)
+    grant_permiso(rol_ventas, "calendario.ver")
     guardar_credencial(db, active_user.id, 41, KEY_A, VENCE, odoo_partner_id=141)
     db.commit()
     return active_user
@@ -79,7 +80,10 @@ def _dominio_nuevos(odoo: FakeOdoo) -> list:
     return next(d for d in lecturas if any(cond[0] == "create_date" for cond in d))
 
 
-def test_without_the_permission_it_is_403_and_odoo_is_not_called(client, db, active_user, odoo: FakeOdoo) -> None:
+def test_without_the_permission_it_is_403_and_odoo_is_not_called(
+    client, db, active_user, rol_ventas, grant_permiso, odoo: FakeOdoo
+) -> None:
+    grant_permiso(rol_ventas, "calendario.ver")  # the screen's own permission; the missing one is the Odoo key's
     guardar_credencial(db, active_user.id, 41, KEY_A, VENCE, odoo_partner_id=141)
     db.commit()
     assert _resumen(client, active_user).status_code == 403

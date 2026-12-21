@@ -62,7 +62,7 @@ def test_tplink_solo_never_reads_calls(client, admin_auth_headers, db, rol_admin
     db.commit()
     resp = client.get(URL, params={"canal": canal, "cliente": "c:100"}, headers=admin_auth_headers)
     assert resp.status_code == 403
-    assert "tplink.solo" in resp.text
+    assert "Tu acceso no incluye las ventas por fuera" in resp.text  # no TP wording (owner 21/12)
 
 
 @pytest.mark.usefixtures("cliente_con_llamada")

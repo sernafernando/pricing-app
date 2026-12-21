@@ -85,7 +85,7 @@ describe('Sidebar sections', () => {
 
   it('a user with none of the CRM permissions does not see CRM, and still sees the calendar', async () => {
     permisos.todos = false;
-    permisos.lista = new Set(['ordenes.ver_preparacion']);
+    permisos.lista = new Set(['ordenes.ver_preparacion', 'calendario.ver']);
     const secciones = await menu();
     expect(secciones.CRM).toBeUndefined();
     expect(secciones['Organización']).toEqual(['Calendario']);

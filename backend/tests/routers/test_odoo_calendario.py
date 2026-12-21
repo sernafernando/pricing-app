@@ -142,6 +142,7 @@ def _headers(usuario: Usuario) -> dict[str, str]:
 def yo(db, active_user, rol_ventas, grant_permiso, odoo) -> Usuario:
     """active_user with the permission and a key: Odoo uid 41, partner 141."""
     grant_permiso(rol_ventas, PERMISO_USAR)
+    grant_permiso(rol_ventas, "calendario.ver")
     guardar_credencial(db, active_user.id, 41, KEY_A, VENCE, odoo_partner_id=141)
     db.commit()
     return active_user
@@ -152,6 +153,17 @@ def con_clientes(rol_ventas, grant_permiso, yo) -> Usuario:
     """yo, also allowed to open the customer file (`clientes.ver`), which listing by `cust_id` needs."""
     grant_permiso(rol_ventas, "clientes.ver")
     return yo
+
+
+@pytest.fixture
+def ficha_sin_calendario(db, active_user, rol_ventas, grant_permiso, odoo) -> Usuario:
+    """active_user with a key, Odoo and the customer file (`clientes.ver`) but NOT the Calendario screen (owner 21/12:
+    the TP-Link role may lose the calendar and keep the customer file)."""
+    grant_permiso(rol_ventas, PERMISO_USAR)
+    grant_permiso(rol_ventas, "clientes.ver")
+    guardar_credencial(db, active_user.id, 41, KEY_A, VENCE, odoo_partner_id=141)
+    db.commit()
+    return active_user
 
 
 @pytest.fixture
@@ -183,8 +195,10 @@ ENDPOINTS: list[tuple[str, str, dict]] = [
 class TestAcceso:
     @pytest.mark.parametrize(("metodo", "ruta", "kwargs"), ENDPOINTS)
     def test_every_endpoint_is_403_without_the_permission(
-        self, client, db, active_user, odoo: FakeOdoo, metodo: str, ruta: str, kwargs: dict
+        self, client, db, active_user, rol_ventas, grant_permiso, odoo: FakeOdoo, metodo: str, ruta: str, kwargs: dict
     ) -> None:
+        # The listing answers `calendario.ver` first: grant it so the 403 names `odoo.calendario_tareas`.
+        grant_permiso(rol_ventas, "calendario.ver")
         guardar_credencial(db, active_user.id, 41, KEY_A, VENCE, odoo_partner_id=141)
         db.commit()
 
@@ -199,6 +213,7 @@ class TestAcceso:
         self, client, active_user, rol_ventas, grant_permiso, odoo: FakeOdoo, metodo: str, ruta: str, kwargs: dict
     ) -> None:
         grant_permiso(rol_ventas, PERMISO_USAR)
+        grant_permiso(rol_ventas, "calendario.ver")
 
         respuesta = _llamar(client, metodo, active_user, ruta, **kwargs)
 
@@ -343,6 +358,25 @@ class TestListar:
         assert kwargs["fields"] == CAMPOS + VINCULO_CLIENTE
         assert (respuesta.json()[0]["cust_id"], respuesta.json()[0]["ref"]) == (555, "P-1")
         assert respuesta.json()[0]["legajo_id"] is None
+
+    def test_a_customer_files_events_need_no_calendar_permission(
+        self, client, ficha_sin_calendario, odoo: FakeOdoo
+    ) -> None:
+        odoo.resultados[("calendar.event", "search_read")] = [{**EVENTO, "pricing_cust_id": 555}]
+
+        respuesta = _llamar(client, "GET", ficha_sin_calendario, "/eventos", params={**RANGO, "cust_id": 555})
+
+        assert respuesta.status_code == 200, respuesta.text
+        assert [e["cust_id"] for e in respuesta.json()] == [555]
+
+    def test_the_calendar_listing_without_a_file_needs_the_calendar_permission(
+        self, client, ficha_sin_calendario, odoo: FakeOdoo
+    ) -> None:
+        respuesta = _llamar(client, "GET", ficha_sin_calendario, "/eventos", params=RANGO)
+
+        assert respuesta.status_code == 403
+        assert "calendario.ver" in respuesta.text
+        assert odoo.llamadas == []
 
     def test_cust_id_without_the_customer_permission_is_403_before_odoo(self, client, yo, odoo: FakeOdoo) -> None:
         # same gate as the tasks' ?cust_id= (owner decision): listing a customer's events needs clientes.ver

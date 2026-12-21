@@ -103,6 +103,17 @@ def usernames(pg_schema) -> Iterator[list[str]]:
         rol = Rol(codigo="VENTAS", nombre="Ventas", es_sistema=True, orden=10, activo=True)
         s.add(rol)
         s.flush()
+        # /api/notificaciones/stats (called below) needs the module's own permission.
+        permiso = Permiso(
+            codigo="notificaciones.ver",
+            nombre="notificaciones.ver",
+            descripcion="",
+            categoria="notificaciones",
+            orden=999,
+        )
+        s.add(permiso)
+        s.flush()
+        s.add(RolPermisoBase(rol_id=rol.id, permiso_id=permiso.id))
         names = [f"loop_u{i}" for i in range(POOL_SIZE + BURST)]
         s.add_all(
             Usuario(
@@ -121,6 +132,8 @@ def usernames(pg_schema) -> Iterator[list[str]]:
     yield names
     with Session(pg_schema) as s:
         s.query(Usuario).delete()
+        s.query(RolPermisoBase).delete()
+        s.query(Permiso).delete()
         s.query(Rol).delete()
         s.commit()
 

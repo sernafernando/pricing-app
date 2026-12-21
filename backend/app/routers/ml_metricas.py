@@ -113,7 +113,7 @@ from app.services import cliente_contacto, pm_scope
 from app.services.permisos_service import PermisosService
 from app.services.product_facets import ProductFacetOptions
 from app.services.tiendas_oficiales import TPLINK_CLAVE, StoreClaveNotConfigured, require_store_ids_for_clave
-from app.services.tplink_solo import TPLINK_SOLO, es_tplink_solo, lock_stores
+from app.services.tplink_solo import es_tplink_solo, lock_stores
 from app.routers.ventas_fuera_pdf import PERMISO_VER as PERMISO_FUERA
 from app.utils.csv_cells import csv_text
 
@@ -814,7 +814,8 @@ def board_filter_tp(
         return f
     if not _can_see_margin(db, current_user, f.canal):
         raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN, detail=f"Costos TP requiere {_nombres(GANANCIA_CANAL[f.canal])}"
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Ver los costos de lista 8 requiere {_nombres(GANANCIA_CANAL[f.canal])}",
         )
     return replace(f, costos_tp=True, tp_store_ids=_tp_store_ids(db))
 
@@ -839,9 +840,7 @@ def _fuera_gate(db: Session, user: Usuario, f: board.BoardFilter, tp_solo: bool)
     if f.canal == "ml":
         return
     if tp_solo:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN, detail=f"{TPLINK_SOLO}: las ventas por fuera no están disponibles"
-        )
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Tu acceso no incluye las ventas por fuera")
     if not PermisosService(db).tiene_permiso(user, PERMISO_FUERA):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=f"Falta el permiso {PERMISO_FUERA}")
 
@@ -888,11 +887,11 @@ def _tp_solo_filter(db: Session, f: board.BoardFilter) -> board.BoardFilter:
     published there (every count and facet included), "Costos TP" forced on. 422 on a PM filter, a sort by Total
     Gauss or an "Agrupado" view by anything but tienda."""
     if f.pms:
-        raise HTTPException(status_code=422, detail="tplink.solo: el filtro por PM no está disponible")
+        raise HTTPException(status_code=422, detail="Tu acceso no tiene el filtro por PM")
     if f.group_by == "group" and f.dimension != TP_SOLO_DIMENSION:
-        raise HTTPException(status_code=422, detail=f"tplink.solo: sólo se agrupa por {TP_SOLO_DIMENSION}")
+        raise HTTPException(status_code=422, detail=f"Tu acceso sólo agrupa por {TP_SOLO_DIMENSION}")
     if f.sort == "total_gauss" or f.sort in board.SELL_SORTS + board.COUPON_SORTS:
-        raise HTTPException(status_code=422, detail="tplink.solo: no se ordena por Total Gauss, sell out ni cupones")
+        raise HTTPException(status_code=422, detail="Tu acceso no ordena por Total Gauss, sell out ni cupones")
     tp_ids = _tp_store_ids(db)
     return replace(
         f,
@@ -1278,7 +1277,7 @@ def _ranking_sin_tp_solo(
 ) -> None:
     """A `tplink.solo` user only groups by tienda: no brand ranking (422), checked before the board filter."""
     if _tp_solo_of(tp_solo, db, current_user):
-        raise HTTPException(status_code=422, detail=f"tplink.solo: sólo se agrupa por {TP_SOLO_DIMENSION}")
+        raise HTTPException(status_code=422, detail=f"Tu acceso sólo agrupa por {TP_SOLO_DIMENSION}")
 
 
 @router.get("/board/ranking-marcas", response_model=BoardResponse)
@@ -1872,7 +1871,7 @@ def get_group_nodes(
     can_see_margin, scope_pairs = _viewer(db, current_user, tp_solo, f.canal)
     f = _margin_gate(f, can_see_margin)
     if tp_solo and f.dimension != TP_SOLO_DIMENSION:
-        raise HTTPException(status_code=422, detail=f"tplink.solo: sólo se agrupa por {TP_SOLO_DIMENSION}")
+        raise HTTPException(status_code=422, detail=f"Tu acceso sólo agrupa por {TP_SOLO_DIMENSION}")
     if f.sort == "listing_kind":
         # The grouped view whatever `group_by` says: the same refusal as the board's (see `board_filter`).
         raise HTTPException(status_code=422, detail="sort=listing_kind no aplica a la vista agrupada")

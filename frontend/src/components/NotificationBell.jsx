@@ -4,12 +4,20 @@ import { Bell } from 'lucide-react';
 import styles from './NotificationBell.module.css';
 import NotificacionFamiliaTabs from './NotificacionFamiliaTabs';
 import api from '../services/api';
+import { usePermisos } from '../contexts/PermisosContext';
 import { useSSEChannel } from '../hooks/useSSEChannel';
 import { useSSE } from '../contexts/SSEContext';
 import { esNotificacionMarkup, tituloDeTipo } from '../utils/notificacionFamilias';
 import NotificacionIcono from './NotificacionIcono';
 
+/** The bell: only with the Notificaciones module's own permission (owner 21/12, TP-Link role). */
 export default function NotificationBell() {
+  const { tienePermiso } = usePermisos();
+  if (!tienePermiso('notificaciones.ver')) return null;
+  return <NotificationBellContenido />;
+}
+
+function NotificationBellContenido() {
   const navigate = useNavigate();
   const [notificaciones, setNotificaciones] = useState([]);
   const [stats, setStats] = useState(null);

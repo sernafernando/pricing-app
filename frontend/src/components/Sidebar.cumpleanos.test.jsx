@@ -1,6 +1,6 @@
 /**
- * The Cumpleaños screen is back (owner, 2026-12-15): Consultas → Cumpleaños, for every logged-in user, with no
- * permission at all.
+ * The Cumpleaños screen is back (owner, 2026-12-15): Consultas → Cumpleaños, with its own permission (owner 21/12:
+ * cumpleanos.ver) and nothing else.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { screen, waitFor } from '@testing-library/react';
@@ -15,9 +15,9 @@ vi.mock('../services/api', () => ({
   menuPersonalAPI: mockApi,
 }));
 
-// A deposit user: no permission at all.
+// A deposit user: only the Cumpleaños module's own permission.
 vi.mock('../contexts/PermisosContext', () => ({
-  usePermisos: () => ({ tienePermiso: () => false, tieneAlgunPermiso: () => false }),
+  usePermisos: () => ({ tienePermiso: (c) => c === 'cumpleanos.ver', tieneAlgunPermiso: () => false }),
 }));
 
 beforeEach(() => {
@@ -28,7 +28,7 @@ beforeEach(() => {
 });
 
 describe('Sidebar — Cumpleaños', () => {
-  it('shows Cumpleaños in Consultas to a user with no permissions', async () => {
+  it('shows Cumpleaños in Consultas to a user with only cumpleanos.ver', async () => {
     const user = userEvent.setup();
     renderWithRouter(<Sidebar />, { initialEntries: ['/'] });
     await waitFor(() => expect(mockApi.get).toHaveBeenCalled());

@@ -11,6 +11,7 @@ from tests.routers.test_ml_publications_links import grant
 from tests.services.test_ml_coupon_campaigns_report import seed
 
 BASE = "/api/ml-ads/cupones"
+ML_ADS = "ml_ads.ver"
 GANANCIA = "ml_metricas.ver_ganancia"
 GESTIONAR = "ml_metricas.gestionar_aportes_ads"
 RANGE = {"desde": "2026-12-01", "hasta": "2026-12-31"}
@@ -19,14 +20,14 @@ RANGE = {"desde": "2026-12-01", "hasta": "2026-12-31"}
 @pytest.fixture()
 def manager(db, rol_admin, admin_auth_headers):
     seed(db)
-    grant(db, rol_admin, GANANCIA, GESTIONAR)
+    grant(db, rol_admin, ML_ADS, GANANCIA, GESTIONAR)
     return admin_auth_headers
 
 
 @pytest.fixture()
 def viewer(db, rol_ventas, auth_headers):
     seed(db)
-    grant(db, rol_ventas, GANANCIA)
+    grant(db, rol_ventas, ML_ADS, GANANCIA)
     return auth_headers
 
 

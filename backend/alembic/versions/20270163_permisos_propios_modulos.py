@@ -18,8 +18,13 @@ SUPERADMIN has them all implicitly.
 
 Owner 21/12: "al sacarle dashboard tp no entra a métricas el usuario de tp" + "pero dashboard ml le muestra una ventana
 vieja": the TP-Link role opens Métricas with its own `ml_metricas.ver` (granted here) and never with the old Dashboard
-ML's `ventas_ml.ver_dashboard` (removed from that role here; the downgrade does not give it back). Data only, additive and re-runnable; the downgrade drops the seven permissions
-with every grant. Merge before the code that requires them (feat/tplink-permisos-modulos).
+ML's `ventas_ml.ver_dashboard`.
+
+Data only and re-runnable, but NOT purely additive: besides the inserts it removes `ventas_ml.ver_dashboard` from the
+TP-Link role (`roles_permisos_base`), and it writes per-user denials (`concedido=false`) of the seven modules for every
+user with `tplink.solo`. The downgrade drops the seven permissions with every grant and denial; it does not give the
+TP-Link role `ventas_ml.ver_dashboard` back and keeps its `ml_metricas.ver`. Merge before the code that requires them
+(feat/tplink-permisos-modulos).
 """
 
 from typing import Sequence, Union

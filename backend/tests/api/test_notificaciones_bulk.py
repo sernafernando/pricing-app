@@ -41,6 +41,12 @@ def _notif(db, user: Usuario, *, tipo: str = "ml_bot.llm_failover", **kwargs: An
     return notif
 
 
+@pytest.fixture(autouse=True)
+def _with_notificaciones_ver(rol_ventas, grant_permiso) -> None:
+    """The notification endpoints need the module's own permission."""
+    grant_permiso(rol_ventas, "notificaciones.ver")
+
+
 @pytest.fixture()
 def otro_usuario(db, rol_ventas) -> Usuario:
     user = Usuario(

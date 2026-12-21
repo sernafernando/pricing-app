@@ -15,7 +15,9 @@ function inicioPermitido(inicio, tienePermiso) {
   if (!inicio) return false;
   const screen = SCREENS.find((s) => s.path === inicio.split('?')[0]);
   if (!screen) return false;
-  return screen.permisos.length === 0 || screen.permisos.some((codigo) => tienePermiso(codigo));
+  // `ademas`: required on top of `permisos`, all of them (App.jsx `ademas`, e.g. Notificaciones needs notificaciones.ver).
+  const ademas = (screen.ademas || []).every((codigo) => tienePermiso(codigo));
+  return ademas && (screen.permisos.length === 0 || screen.permisos.some((codigo) => tienePermiso(codigo)));
 }
 
 /**

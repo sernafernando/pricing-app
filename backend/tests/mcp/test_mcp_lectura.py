@@ -23,15 +23,13 @@ from tests.mcp.conftest import call_tool, connect, tool_text
 
 OPENAPI = app.openapi()
 GETS = {path for path, ops in OPENAPI["paths"].items() if "get" in ops and path.startswith("/api/")}
-RRHH_LOGIN_ONLY = {"rrhh_cumpleanos", "rrhh_cumpleanos_hoy", "rrhh_fichaje_mobile_estado"}
+RRHH_LOGIN_ONLY = {"rrhh_fichaje_mobile_estado"}
 # Screens of the web app any signed-in user opens: the top bar (alerts, the bell), the Ctrl+P calculator, Mis sub-PMs.
 RESTO_LOGIN_ONLY = {
     "alertas_activas",
     "alertas_configuracion",
     "comisiones_calculadas",
     "tipo_cambio_actual",
-    "notificaciones_agrupadas",
-    "notificaciones_stats",
     "marcas_pm_mis_titularidades",
     "marcas_pm_sub_pms",
     "marcas_pm_sub_pms_usuario",
@@ -822,8 +820,8 @@ def test_mcp_per_ticket_entries_share_screen_visibility(
 RV = ("rrhh.ver",)
 RHE = ("rrhh.ver_horas_extras",)
 RRHH_GATES = {
-    "rrhh_cumpleanos": ((), ()),
-    "rrhh_cumpleanos_hoy": ((), ()),
+    "rrhh_cumpleanos": (("cumpleanos.ver",), ()),
+    "rrhh_cumpleanos_hoy": (("cumpleanos.ver",), ()),
     "rrhh_fichaje_mobile_estado": ((), ()),
     "rrhh_empleados": (RV, ()),
     "rrhh_empleados_contadores": (RV, ()),
@@ -935,8 +933,11 @@ def test_rrhh_login_only_entries_require_an_authenticated_connection(mcp_client,
     assert response.status_code == 401
 
 
-def test_rrhh_birthday_badge_only_returns_names_and_day(mcp_client, mcp_user, rrhh_login_employees):
+def test_rrhh_birthday_badge_only_returns_names_and_day(
+    mcp_client, mcp_user, rol_admin, grant_permiso, rrhh_login_employees
+):
     own, _ = rrhh_login_employees
+    grant_permiso(rol_admin, "cumpleanos.ver")
     conn = connect(mcp_client, mcp_user)
     catalog = _json(call_tool(mcp_client, conn.headers, lectura.CATALOGO, {"modulo": "RRHH"}))
     assert "rrhh_cumpleanos_hoy" in {row["endpoint"] for row in catalog["endpoints"]}
@@ -946,9 +947,12 @@ def test_rrhh_birthday_badge_only_returns_names_and_day(mcp_client, mcp_user, rr
     }
 
 
-def test_rrhh_month_birthdays_only_return_names_day_and_month(mcp_client, mcp_user, rrhh_login_employees):
-    # The Cumpleaños screen (back 2026-12-15) is login-only like the badge; no legajo, birth year or age leaves.
+def test_rrhh_month_birthdays_only_return_names_day_and_month(
+    mcp_client, mcp_user, rol_admin, grant_permiso, rrhh_login_employees
+):
+    # The Cumpleaños screen (back 2026-12-15) needs only its own cumpleanos.ver; no legajo, birth year or age leaves.
     own, _ = rrhh_login_employees
+    grant_permiso(rol_admin, "cumpleanos.ver")
     conn = connect(mcp_client, mcp_user)
     catalog = _json(call_tool(mcp_client, conn.headers, lectura.CATALOGO, {"modulo": "RRHH"}))
     assert "rrhh_cumpleanos" in {row["endpoint"] for row in catalog["endpoints"]}
@@ -1199,6 +1203,7 @@ def test_notifications_are_the_callers_own_and_drop_costs_without_the_cost_permi
     db.add(Notificacion(user_id=active_user.id, tipo="markup_bajo", mensaje="Someone else's", costo_operacion=10))
     db.flush()
     grant_permiso(rol_admin, "reportes.ver_notificaciones")
+    grant_permiso(rol_admin, "notificaciones.ver")
 
     def leer() -> list[dict]:
         conn = connect(mcp_client, mcp_user)
@@ -1581,7 +1586,7 @@ RESTO_D = (
 )
 _RMA = (("rma.ver",), ())
 _RMA_ENVIOS = (("rma.ver",), ("rma.gestionar",))  # tabs behind puedeGestionar inside /rma (Rma.jsx:234,243)
-_ADS = (("ml_metricas.ver",), ("ml_metricas.ver_ganancia",))  # route ml_metricas.ver, every tab ver_ganancia
+_ADS = (("ml_ads.ver",), ("ml_metricas.ver_ganancia",))  # route ml_ads.ver (its own), every tab ver_ganancia
 _BOT = (("ml_bot.ver",), ())
 _BOT_MENSAJES = (("ml_bot.ver",), ("ml_bot.messages.ver",))
 _BOT_PENDIENTES = (("ml_bot.ver",), ("ml_bot.admin_pending.ver",))
@@ -1690,13 +1695,13 @@ def test_slice_d_live_calls_files_and_settings_stay_excluded():
         ),
         (
             "/api/ml-ads/contributions",
-            ("ml_metricas.ver", "ml_metricas.ver_ganancia"),
+            ("ml_metricas.ver", "ml_metricas.ver_ganancia", "ml_ads.ver"),
             {"contributions": [{"id": 1, "brand": "Cliente Final", "loaded_by": "Staff Name", "edited_by": "X"}]},
             "loaded_by",
         ),
         (
             "/api/ml-ads/contributions/{contribution_id}/history",
-            ("ml_metricas.ver", "ml_metricas.ver_ganancia"),
+            ("ml_metricas.ver", "ml_metricas.ver_ganancia", "ml_ads.ver"),
             {"events": [{"action": "Cliente Final", "user": "Staff Name"}]},
             "user",
         ),
@@ -1735,7 +1740,7 @@ def test_unpaged_slice_d_lists_inside_a_dict_are_sliced_by_the_mcp(
         return {"date_from": "2026-12-01", "campaigns": [{"campaign_id": i} for i in range(120)]}
 
     monkeypatch.setattr(tools, "_get", _get)
-    for codigo in ("ml_metricas.ver", "ml_metricas.ver_ganancia"):
+    for codigo in ("ml_metricas.ver", "ml_metricas.ver_ganancia", "ml_ads.ver"):
         grant_permiso(rol_admin, codigo)
     headers = connect(mcp_client, mcp_user).headers
     fechas = {"date_from": "2026-12-01", "date_to": "2026-12-15"}

@@ -37,6 +37,20 @@ Métricas y Operaciones por Fuera lo muestran al instante; el costo de las venta
 
 Al elegir un usuario, debajo de sus permisos aparece **Notificaciones que recibe**: cada tipo de notificación con **Recibe** / **No recibe**. Silenciar un tipo hace que dejen de crearse esas notificaciones para ese usuario y marca como leídas las que tenía sin leer; activarlo lo suma aunque su rol no lo reciba. Solo se ve con el permiso **Gestionar notificaciones de cualquier usuario** (notificaciones.gestionar). Cada usuario ve sus propias preferencias en **Notificaciones → Preferencias** y solo las cambia con **Gestionar mis notificaciones** (notificaciones.gestionar_propias).
 
+### Permisos propios de cada módulo
+
+Estos módulos tienen un permiso propio. Se lo podés sacar a un rol o a un usuario como a cualquier otro permiso:
+
+- **Mis pendientes**: `pendientes.ver`
+- **Calendario**: `calendario.ver`. También controla el ícono del calendario en la barra de arriba.
+- **Cumpleaños**: `cumpleanos.ver`. También controla el globo de cumpleaños de la barra de arriba.
+- **ML Ads**: `ml_ads.ver`. Además sigue pidiendo **Ver ganancia** de Métricas ML, porque muestra montos.
+- **Novedades**: `novedades.ver`
+- **Ayuda**: `ayuda.ver`
+- **Notificaciones**: `notificaciones.ver`. Controla la campana, los avisos emergentes y lo que se lee de la página **Notificaciones**.
+
+Sin el permiso, el módulo no aparece en el menú y su dirección no abre. Los eventos de Odoo en la ficha de un cliente o de un legajo no dependen de **Calendario**: siguen pidiendo el permiso de esa ficha.
+
 ### Usuarios: vendedor de GBP
 
 Al elegir un usuario aparece **Vendedor de GBP**: qué vendedor de GBP es esa persona. Escribí parte del nombre en **Buscar vendedor...** y elegilo en la lista; se guarda al momento. **Sin vendedor** lo quita. Se ofrecen los vendedores habilitados de la empresa, nunca uno genérico (**Vendedor ML**, **Vendedor Web**, **VENDEDOR TN**). En la lista de usuarios se ve el vendedor de cada uno y el buscador también lo encuentra por ese nombre. Sus clientes son los que ve en **Mis clientes** (Métricas → Por fuera → Clientes). Solo se ve con el permiso **Vincular usuarios con vendedores de GBP** (usuarios.vincular_vendedor). Nunca se escribe en GBP y cada cambio queda auditado (quién, cuándo, vendedor anterior y nuevo).

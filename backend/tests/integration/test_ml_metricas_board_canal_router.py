@@ -146,7 +146,7 @@ class TestPermissions:
         resp = client.get(URL, params={"canal": canal}, headers=admin_auth_headers)
 
         assert resp.status_code == 403
-        assert "tplink.solo" in resp.text
+        assert "Tu acceso no incluye las ventas por fuera" in resp.text  # no TP wording (owner 21/12)
 
     @pytest.mark.usefixtures("board_data")
     def test_canal_ml_needs_no_fuera_permission(self, client, admin_auth_headers):

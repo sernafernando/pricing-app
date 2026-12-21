@@ -64,6 +64,7 @@ from app.models.usuario import Usuario
 from app.services.ml_ads import contributions, cupones, read
 from app.services.ml_ads.iva import amount_without_iva
 from app.services.ml_coupon_campaigns import report as coupon_report
+from app.services.permisos_modulos import PERMISO_ML_ADS
 
 PERMISO_GANANCIA = "ml_metricas.ver_ganancia"
 PERMISO_APORTES = "ml_metricas.gestionar_aportes_ads"
@@ -73,7 +74,9 @@ MAX_IDS = 500
 router = APIRouter(
     prefix="/ml-ads",
     tags=["ML Ads"],
-    dependencies=[Depends(require_permiso(PERMISO_GANANCIA))],  # first: who may ask comes before what is asked
+    # first: who may ask comes before what is asked. The screen has its own permission (owner 21/12: "no entiendo
+    # porque no tiene un permiso propio"); the figures still need ver_ganancia.
+    dependencies=[Depends(require_permiso(PERMISO_ML_ADS)), Depends(require_permiso(PERMISO_GANANCIA))],
 )
 
 

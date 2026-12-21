@@ -16,6 +16,7 @@ from app.models.producto import ProductoERP
 from tests.routers.test_ml_publications_links import grant
 
 BASE = "/api/ml-ads"
+ML_ADS = "ml_ads.ver"
 GANANCIA = "ml_metricas.ver_ganancia"
 GESTIONAR = "ml_metricas.gestionar_aportes_ads"
 ADV, CAMP, OTHER = 714700, 351001, 351002
@@ -48,13 +49,13 @@ def campaigns(db):
 
 @pytest.fixture()
 def manager(db, rol_admin, admin_auth_headers, campaigns):
-    grant(db, rol_admin, GANANCIA, GESTIONAR)
+    grant(db, rol_admin, ML_ADS, GANANCIA, GESTIONAR)
     return admin_auth_headers
 
 
 @pytest.fixture()
 def viewer(db, rol_ventas, auth_headers, campaigns):
-    grant(db, rol_ventas, GANANCIA)
+    grant(db, rol_ventas, ML_ADS, GANANCIA)
     return auth_headers
 
 
@@ -107,7 +108,7 @@ class TestPermissions:
         assert _rows(db) == []
 
     def test_managing_without_ver_ganancia_is_403(self, client, db, rol_ventas, auth_headers, campaigns) -> None:
-        grant(db, rol_ventas, GESTIONAR)
+        grant(db, rol_ventas, ML_ADS, GESTIONAR)  # `ml_ads.ver` is checked first
         response = _create(client, auth_headers)
         assert response.status_code == 403
         assert GANANCIA in response.json()["error"]["message"]
