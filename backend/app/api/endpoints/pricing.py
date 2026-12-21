@@ -104,8 +104,6 @@ def _registrar_cambio_precio_clasica(
     motivo: str,
 ) -> None:
     """Mismos rastros que set-rapido, sin commit: viven o mueren con el precio."""
-    # A manual Clásica price is a normal price again: it drops the automatic deletion's origin badge (S7).
-    pricing.clasica_origin_deletion_id = None
     if getattr(pricing, "id", None) is None:
         db.flush()
 
@@ -840,6 +838,8 @@ def setear_precio_rapido(
             pricing.precio_pvp = precio
         else:
             pricing.precio_lista_ml = precio
+            # A manual Clásica price is a normal price again: it drops the automatic deletion's origin badge (S7).
+            pricing.clasica_origin_deletion_id = None
 
         pricing.usuario_id = current_user.id
         pricing.fecha_modificacion = datetime.now(UTC)
@@ -1413,6 +1413,7 @@ def aplicar_markup_masivo(
             )
 
             pricing_obj.precio_lista_ml = round(precio_nuevo)
+            pricing_obj.clasica_origin_deletion_id = None  # a manual Clásica price drops the origin badge (S7)
             pricing_obj.usuario_id = current_user.id
             pricing_obj.fecha_modificacion = datetime.now(UTC)
 

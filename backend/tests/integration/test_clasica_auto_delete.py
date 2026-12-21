@@ -833,6 +833,28 @@ class TestKeptMarkupSetsThePrice:
         db.refresh(pricing)
         assert pricing.clasica_origin_deletion_id is None
 
+    def test_a_pvp_edit_keeps_the_clasica_origin(self, client, auth_headers, db, rule, reprice):
+        rule.action = "safety_markup"
+        pricing = _product(db, 1)
+        _product(db, OTHER)
+        _photos(db, 3)
+        service.run_auto_delete(db, TODAY, NOW)
+        db.commit()
+        origin = pricing.clasica_origin_deletion_id
+
+        with _PatchedPricingDeps():
+            response = client.post(
+                "/api/precios/set-rapido",
+                params={"item_id": 1, "precio": 1300, "lista_tipo": "pvp"},
+                headers=auth_headers,
+            )
+
+        assert response.status_code == 200, response.text
+        db.refresh(pricing)
+        assert origin is not None and pricing.clasica_origin_deletion_id == origin
+        assert pricing.precio_lista_ml == 1200.0
+        assert service.clasica_origins(db, [pricing])[1]["kind"] == "safety"
+
     def test_restore_may_replace_the_rules_own_price(self, db, rule, reprice, admin_user):
         rule.action = "safety_markup"
         pricing = _product(db, 1)
