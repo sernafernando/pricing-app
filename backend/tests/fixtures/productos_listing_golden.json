@@ -25,6 +25,7 @@
      "tipo_cambio_fecha": null
     },
     "descripcion": "Golden 1",
+    "envio_clasica_rango": null,
     "fecha_modificacion": "2026-01-01T12:00:00",
     "has_catalog": null,
     "item_id": 1,
@@ -107,6 +108,7 @@
      "tipo_cambio_fecha": "2020-01-01"
     },
     "descripcion": "Golden 2",
+    "envio_clasica_rango": null,
     "fecha_modificacion": "2026-01-01T12:00:00",
     "has_catalog": null,
     "item_id": 2,
@@ -189,6 +191,7 @@
      "tipo_cambio_fecha": null
     },
     "descripcion": "Golden 3",
+    "envio_clasica_rango": null,
     "fecha_modificacion": "2026-01-01T12:00:00",
     "has_catalog": null,
     "item_id": 3,
@@ -271,6 +274,7 @@
      "tipo_cambio_fecha": null
     },
     "descripcion": "Golden 4",
+    "envio_clasica_rango": null,
     "fecha_modificacion": "2026-01-01T12:00:00",
     "has_catalog": null,
     "item_id": 4,
@@ -353,6 +357,7 @@
      "tipo_cambio_fecha": null
     },
     "descripcion": "Golden 5",
+    "envio_clasica_rango": null,
     "fecha_modificacion": "2026-01-01T12:00:00",
     "has_catalog": null,
     "item_id": 5,
@@ -435,6 +440,7 @@
      "tipo_cambio_fecha": null
     },
     "descripcion": "Golden 6",
+    "envio_clasica_rango": null,
     "fecha_modificacion": "2026-01-01T12:00:00",
     "has_catalog": null,
     "item_id": 6,
@@ -517,6 +523,7 @@
      "tipo_cambio_fecha": null
     },
     "descripcion": "Golden 7",
+    "envio_clasica_rango": null,
     "fecha_modificacion": "2026-01-01T12:00:00",
     "has_catalog": null,
     "item_id": 7,
@@ -606,6 +613,7 @@
      "tipo_cambio_fecha": null
     },
     "descripcion": "Golden 1",
+    "envio_clasica_rango": null,
     "fecha_modificacion": "2026-01-01T12:00:00",
     "has_catalog": null,
     "item_id": 1,
@@ -688,6 +696,7 @@
      "tipo_cambio_fecha": "2020-01-01"
     },
     "descripcion": "Golden 2",
+    "envio_clasica_rango": null,
     "fecha_modificacion": "2026-01-01T12:00:00",
     "has_catalog": null,
     "item_id": 2,
@@ -770,6 +779,7 @@
      "tipo_cambio_fecha": null
     },
     "descripcion": "Golden 3",
+    "envio_clasica_rango": null,
     "fecha_modificacion": "2026-01-01T12:00:00",
     "has_catalog": null,
     "item_id": 3,
@@ -852,6 +862,7 @@
      "tipo_cambio_fecha": null
     },
     "descripcion": "Golden 4",
+    "envio_clasica_rango": null,
     "fecha_modificacion": "2026-01-01T12:00:00",
     "has_catalog": null,
     "item_id": 4,
@@ -934,6 +945,7 @@
      "tipo_cambio_fecha": null
     },
     "descripcion": "Golden 5",
+    "envio_clasica_rango": null,
     "fecha_modificacion": "2026-01-01T12:00:00",
     "has_catalog": null,
     "item_id": 5,
@@ -1016,6 +1028,7 @@
      "tipo_cambio_fecha": null
     },
     "descripcion": "Golden 6",
+    "envio_clasica_rango": null,
     "fecha_modificacion": "2026-01-01T12:00:00",
     "has_catalog": null,
     "item_id": 6,
@@ -1098,6 +1111,7 @@
      "tipo_cambio_fecha": null
     },
     "descripcion": "Golden 7",
+    "envio_clasica_rango": null,
     "fecha_modificacion": "2026-01-01T12:00:00",
     "has_catalog": null,
     "item_id": 7,
@@ -1187,6 +1201,7 @@
      "tipo_cambio_fecha": null
     },
     "descripcion": "Golden 1",
+    "envio_clasica_rango": null,
     "fecha_modificacion": "2026-01-01T12:00:00",
     "has_catalog": null,
     "item_id": 1,
@@ -1269,6 +1284,7 @@
      "tipo_cambio_fecha": null
     },
     "descripcion": "Golden 5",
+    "envio_clasica_rango": null,
     "fecha_modificacion": "2026-01-01T12:00:00",
     "has_catalog": null,
     "item_id": 5,
@@ -1358,6 +1374,7 @@
      "tipo_cambio_fecha": null
     },
     "descripcion": "Golden 1",
+    "envio_clasica_rango": null,
     "fecha_modificacion": "2026-01-01T12:00:00",
     "has_catalog": null,
     "item_id": 1,
@@ -1440,6 +1457,7 @@
      "tipo_cambio_fecha": "2020-01-01"
     },
     "descripcion": "Golden 2",
+    "envio_clasica_rango": null,
     "fecha_modificacion": "2026-01-01T12:00:00",
     "has_catalog": null,
     "item_id": 2,
@@ -1522,6 +1540,7 @@
      "tipo_cambio_fecha": null
     },
     "descripcion": "Golden 3",
+    "envio_clasica_rango": null,
     "fecha_modificacion": "2026-01-01T12:00:00",
     "has_catalog": null,
     "item_id": 3,
@@ -1604,6 +1623,7 @@
      "tipo_cambio_fecha": null
     },
     "descripcion": "Golden 4",
+    "envio_clasica_rango": null,
     "fecha_modificacion": "2026-01-01T12:00:00",
     "has_catalog": null,
     "item_id": 4,
@@ -1686,6 +1706,7 @@
      "tipo_cambio_fecha": null
     },
     "descripcion": "Golden 5",
+    "envio_clasica_rango": null,
     "fecha_modificacion": "2026-01-01T12:00:00",
     "has_catalog": null,
     "item_id": 5,
@@ -1768,6 +1789,7 @@
      "tipo_cambio_fecha": null
     },
     "descripcion": "Golden 6",
+    "envio_clasica_rango": null,
     "fecha_modificacion": "2026-01-01T12:00:00",
     "has_catalog": null,
     "item_id": 6,
@@ -1850,6 +1872,7 @@
      "tipo_cambio_fecha": null
     },
     "descripcion": "Golden 7",
+    "envio_clasica_rango": null,
     "fecha_modificacion": "2026-01-01T12:00:00",
     "has_catalog": null,
     "item_id": 7,

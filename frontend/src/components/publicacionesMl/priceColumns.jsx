@@ -2,6 +2,7 @@ import { offerDetails } from '../pricing/offerDetails';
 import { LISTS } from '../pricing/priceWrites';
 import { PRICE_MARKUP_SORTS } from '../../hooks/usePublicacionesMLFilters';
 import ClasicaOriginBadge from '../clasicaAutoDelete/ClasicaOriginBadge';
+import EnvioClasicaBadge from '../envioClasica/EnvioClasicaBadge';
 import CalculatePriceButton from './CalculatePriceButton';
 import ListPriceCell from './ListPriceCell';
 import PriceEditCell from './PriceEditCell';
@@ -114,11 +115,14 @@ export function priceColumns(mode, { prices, canSeeMargin = false, edit = null, 
         />
       );
       if (!product || failed) return cell;
-      // A Clásica price the automatic deletion rule set at a markup carries its badge; a normal one shows nothing.
+      // A Clásica price the automatic deletion rule set at a markup carries its badge; a normal one shows nothing. So
+      // does one whose Clásica publications have different shipping costs ("Verificar costo de envío").
       const origin = column === CLASICA ? product.clasica_origin : null;
-      const withBadge = (content) => (origin ? (
+      const rangoEnvio = column === CLASICA ? product.envio_clasica_rango : null;
+      const withBadge = (content) => (origin || rangoEnvio ? (
         <div className={`${styles.stack} ${styles.stackEnd}`}>
           <ClasicaOriginBadge origin={origin} />
+          <EnvioClasicaBadge rango={rangoEnvio} />
           {content}
         </div>
       ) : content);
