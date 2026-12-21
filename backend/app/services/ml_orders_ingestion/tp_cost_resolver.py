@@ -452,13 +452,13 @@ def resolver_y_escribir(
             continue
         try:
             valores, motivo = _resolver(row.producto_item_id, as_date(row.date_created), historia, combos, rates)
+            if valores is None and motivo == SKIP_FUERA_CATALOGO and row.id in datos.tc_venta:
+                valores, motivo = _lista_gbp(
+                    datos.lista_gbp.get(row.producto_item_id, []), as_date(row.date_created), datos.tc_venta[row.id]
+                )
         except Exception:  # noqa: BLE001 -- one row must never abort its batch
             logger.exception("backfill_tp_cost: resolving ml_order_item_costos.id=%s failed", row.id)
             valores, motivo = None, SKIP_ERROR
-        if valores is None and motivo == SKIP_FUERA_CATALOGO and row.id in datos.tc_venta:
-            valores, motivo = _lista_gbp(
-                datos.lista_gbp.get(row.producto_item_id, []), as_date(row.date_created), datos.tc_venta[row.id]
-            )
         if valores is not None and fuentes is not None and valores[4] not in fuentes:
             continue
         if valores is None:
@@ -506,8 +506,25 @@ def completar_lista_gbp(db: Session, order_id: int) -> BackfillTpResult:
     """Ingestion hook (`costeo_service.congelar`): the GBP list fallback for the
     TP-store rows of `order_id` still without a TP cost. Writes ONLY
     `lista_gbp`; anything list 8 could give stays for the worker/backfill.
-    Never raises for unsynced combos (the order is retried by them)."""
+
+    NEVER raises: a TP cost never decides whether a sale is ingested. Runs in
+    its own savepoint; any failure (unsynced combos included) rolls back only
+    the fallback, is logged, and leaves the rows NULL for the backfill."""
     result = BackfillTpResult()
+    savepoint = db.begin_nested()
+    try:
+        _completar_lista_gbp(db, order_id, result)
+        savepoint.commit()
+    except CombosNoSincronizados:
+        savepoint.rollback()
+        logger.warning("tp_cost_resolver: combos not synced -- GBP list fallback skipped for order_id=%s", order_id)
+    except Exception:  # noqa: BLE001 -- the fallback must never break the ingestion
+        savepoint.rollback()
+        logger.exception("tp_cost_resolver: GBP list fallback failed for order_id=%s", order_id)
+    return result
+
+
+def _completar_lista_gbp(db: Session, order_id: int, result: BackfillTpResult) -> None:
     C = MlOrderItemCosto
     rows = (
         db.query(C.id, C.producto_item_id, C.item_id, MlOrdersOps.date_created)
@@ -519,12 +536,6 @@ def completar_lista_gbp(db: Session, order_id: int) -> BackfillTpResult:
     en_tienda = mlas_en_tienda_tp(db, [row.item_id for row in rows]) if rows else set()
     rows = [row for row in rows if row.item_id in en_tienda]
     if not rows:
-        return result
+        return
     result.examined = len(rows)
-    try:
-        datos = leer_datos(db, rows)
-    except CombosNoSincronizados:
-        logger.warning("tp_cost_resolver: combos not synced -- GBP list fallback skipped for order_id=%s", order_id)
-        return result
-    resolver_y_escribir(db, rows, datos, False, result, fuentes=frozenset({FUENTE_TP_LISTA_GBP}))
-    return result
+    resolver_y_escribir(db, rows, leer_datos(db, rows), False, result, fuentes=frozenset({FUENTE_TP_LISTA_GBP}))

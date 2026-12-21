@@ -63,8 +63,10 @@ class MlOrderItemCosto(Base):
         # 20260922_ix_producto_item_id.
         Index("ix_ml_order_item_costos_producto_item_id", "producto_item_id"),
         # TP cost (cost list 8). A NULL `costo_tp_unitario_ars` is the
-        # "Total TP incomplete" flag; the backfill and the late-load worker
-        # find those rows per product through this partial index -- see
+        # "Total TP incomplete" flag. The backfill and the late-load worker
+        # also re-read 'lista_gbp' rows (`tp_cost_resolver.pendiente_tp`), so
+        # they reach them through `ix_..._producto_item_id`, not this partial
+        # index -- see
         # migration 20261025_tp_cost_columns.
         Index(
             "ix_ml_order_item_costos_tp_pendiente",

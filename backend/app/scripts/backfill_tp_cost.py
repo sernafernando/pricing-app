@@ -44,9 +44,10 @@ stays NULL (the "Total TP incomplete" flag), never 0, never the normal cost:
 
 Bounded and resumable: keyset pagination on `ml_order_item_costos.id`, one
 short session and one commit per batch, never a long transaction. Rows that
-resolve leave the NULL set, so a re-run only re-examines what is still
-unresolvable; `--after-id` (the `last_id` of the previous summary) skips
-that tail.
+resolve to list 8 leave the candidate set, so a re-run re-examines what is
+still unresolvable plus every `lista_gbp` row (a list-8 price may replace it;
+otherwise it resolves to itself and writes nothing, `written` 0);
+`--after-id` (the `last_id` of the previous summary) skips that tail.
 
 Run:
     python -m app.scripts.backfill_tp_cost --dry-run

@@ -323,3 +323,21 @@ class TestIngestion:
         db.commit()
 
         _assert_tp_null(_row(db, 1))
+
+    def test_a_failing_fallback_never_breaks_the_ingestion(self, db, monkeypatch):
+        """Its own savepoint: the error is logged, the row stays NULL, the
+        caller's transaction goes on."""
+        _venta(db, 1)
+        _hist(db, 500, "10", date(2026, 9, 1))
+        db.commit()
+
+        def _boom(*_args, **_kwargs):
+            raise RuntimeError("boom")
+
+        monkeypatch.setattr(resolver, "leer_datos", _boom)
+
+        result = resolver.completar_lista_gbp(db, 1)
+        db.commit()
+
+        assert result.written == 0
+        _assert_tp_null(_row(db, 1))
