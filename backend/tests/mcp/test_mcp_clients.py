@@ -170,7 +170,14 @@ def test_default_allowlist_holds_every_supported_client():
     from app.core.config import settings
 
     clients = {c.client_id: c for c in parse_clients(settings.MCP_OAUTH_CLIENTS)}
-    assert {c.name for c in clients.values()} == {"ChatGPT", "Claude", "Claude Code", "Cursor", "Gemini CLI"}
+    assert {c.name for c in clients.values()} == {
+        "ChatGPT",
+        "Claude",
+        "Claude Code",
+        "Cursor",
+        "Gemini CLI",
+        "Antigravity",
+    }
     assert clients["https://claude.ai/oauth/mcp-oauth-client-metadata"].redirect_uris == (
         "https://claude.ai/api/mcp/auth_callback",
     )
@@ -183,3 +190,6 @@ def test_default_allowlist_holds_every_supported_client():
     assert not cursor.allows_redirect("cursor://anysphere.cursor-mcp/oauth/callback")
     assert clients["pricing-mcp-gemini-cli"].allows_redirect("http://localhost:41234/oauth/callback")
     assert not clients["pricing-mcp-gemini-cli"].allows_redirect("http://localhost:41234/callback")
+    antigravity = clients["https://antigravity.google/oauth/client-metadata.json"]
+    assert antigravity.allows_redirect("https://antigravity.google/oauth-callback")
+    assert not antigravity.allows_redirect("https://antigravity.google/other")
