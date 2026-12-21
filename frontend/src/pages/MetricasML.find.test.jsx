@@ -3,7 +3,7 @@
  * to the page that holds one and marks its row -- it never filters the board.
  */
 import { describe, it, expect, vi, beforeEach, afterAll } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderWithRouter } from '../test/renderWithRouter';
 import MetricasML from './MetricasML';
@@ -73,5 +73,34 @@ describe('Métricas ML: buscar en la tabla', () => {
     expect(screen.getByText('2 de 2')).toBeInTheDocument();
     await waitFor(() => expect(calls('/ml-metricas/board').at(-1)).toMatchObject({ offset: 0 }));
     await waitFor(() => expect(container.querySelector('[data-find-match]')).toHaveTextContent(BOARD_ROWS[3].title));
+  });
+});
+
+describe('Métricas ML: Ctrl+F opens "Buscar en la tabla"', () => {
+  const ctrlF = (target, extra = {}) => {
+    let notCancelled;
+    act(() => {
+      notCancelled = fireEvent.keyDown(target, { key: 'f', code: 'KeyF', ctrlKey: true, ...extra });
+    });
+    return notCancelled;
+  };
+  const findBox = () => screen.queryByRole('searchbox', { name: 'Buscar en toda la tabla' });
+
+  it('from the page or the table (Cmd+F too) it opens focused; Esc closes it', async () => {
+    await renderWithRouter(<MetricasML />);
+    const cell = await screen.findByText(BOARD_ROWS[0].title);
+
+    expect(ctrlF(document.body)).toBe(false);
+    expect(findBox()).toHaveFocus();
+    await userEvent.keyboard('{Escape}');
+    expect(findBox()).not.toBeInTheDocument();
+
+    ctrlF(cell);
+    expect(findBox()).toHaveFocus();
+    await userEvent.keyboard('{Escape}');
+
+    ctrlF(document.body, { ctrlKey: false, metaKey: true });
+    expect(findBox()).toHaveFocus();
+    expect(ctrlF(findBox())).toBe(true);
   });
 });

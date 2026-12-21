@@ -3,6 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
   Clock,
+  Coins,
   Download,
   FileSpreadsheet,
   FilterX,
@@ -199,7 +200,11 @@ const ALERTS = [
   { value: 'margen_cayendo', label: 'Markup cayendo', icon: TrendingDown, tone: 'danger', margin: true },
   // Fuera lines whose code is no catalog product (vpf-metricas-canal-fe C3): first on Por fuera, last on Todo.
   { value: 'sin_producto', label: 'Sin producto', icon: Package, tone: 'neutral', canales: ['fuera', 'todo'] },
+  // The lines without a TP cost (sin-costo-filtro, owner 21/12): only while the board reads the TP costs. Its label
+  // never says "TP", for the TP-Link role too; the KPI's "N sin costo" count turns it on as well.
+  { value: 'sin_costo', label: 'Sin costo', icon: Coins, tone: 'warning', tp: true },
 ];
+const SIN_COSTO = 'sin_costo';
 // Por fuera's alerts in the approved mockup's order.
 const FUERA_ALERT_ORDER = ['sin_producto', 'margen_cayendo'];
 const alertsOf = (canal) => {
@@ -348,7 +353,8 @@ export default function MetricasML() {
   const [publicidad, setPublicidad] = useState('off');
   // "Costos TP" (TP cost on the TP store's operations, Total TP next to Total Gauss): off by default, a view mode
   // like the ads toggle. `tpError` says why the board turned it back off (403 / 503) until it is turned on again.
-  const [costosTp, setCostosTp] = useState(false);
+  // A link filtered by "Sin costo" opens with the TP costs on: that filter only exists with them (sin-costo-filtro).
+  const [costosTp, setCostosTp] = useState(() => fromUrl.alerts.includes(SIN_COSTO));
   const [tpError, setTpError] = useState(null);
   const [sort, setSort] = useState(fromUrl.sort);
   // The channel and what only the fuera lines have: the cost they use and their empresa / vendedor filters.
@@ -427,6 +433,7 @@ export default function MetricasML() {
         ageingExclude,
         soloConVentas,
         tpSolo,
+        costosTp: puedeVerGanancia && costosTp && !esFuera,
         canal,
         costo,
         empresas,
@@ -583,6 +590,12 @@ export default function MetricasML() {
     setter(...args);
     setOffset(0);
   };
+
+  // Whether this request reads the TP costs (the toggle, or the TP-Link role's lock): the "Sin costo" filter only
+  // exists then (sin-costo-filtro). The KPI's count toggles it like its chip does.
+  const tpPedido = tpSolo || (puedeVerGanancia && costosTp && !esFuera);
+  const toggleSinCosto = () =>
+    withReset(setAlerts)(alerts.includes(SIN_COSTO) ? alerts.filter((a) => a !== SIN_COSTO) : [...alerts, SIN_COSTO]);
 
   // A request with TP costs the API refuses (403 without the profit view, 503 without a TP store): say why and
   // turn the toggle off, which reloads the board without them. True when it handled the failure. A `tplink.solo`
@@ -994,7 +1007,11 @@ export default function MetricasML() {
       onChange={withReset((next) => {
         setCostosTp(next);
         if (next) setTpError(null);
-        else setSort((prev) => withoutTpSort(prev, groupBy));
+        else {
+          setSort((prev) => withoutTpSort(prev, groupBy));
+          // "Sin costo" only exists with the TP costs: turning them off clears it.
+          setAlerts((prev) => prev.filter((a) => a !== SIN_COSTO));
+        }
       })}
       title="En las operaciones de la tienda TP-Link, el total, el markup y el markup c/ SO usan el costo TP; el Total TP se muestra aparte"
     />
@@ -1140,7 +1157,10 @@ export default function MetricasML() {
       </div>
     </>
   );
-  const alertChips = alertsOf(canal).filter((alert) => !alert.margin || (margenCompleto && !ocultas.has('markup'))).map(({ value, label, icon, tone }) => {
+  const alertChips = alertsOf(canal)
+    .filter((alert) => !alert.margin || (margenCompleto && !ocultas.has('markup')))
+    .filter((alert) => !alert.tp || tpPedido)
+    .map(({ value, label, icon, tone }) => {
     const Icon = icon;
     const active = alerts.includes(value);
     const count = facets?.alerts?.[value];
@@ -1599,6 +1619,8 @@ export default function MetricasML() {
                 canal={canal}
                 costo={costo}
                 conIva={conIva}
+                onSinCosto={tpPedido ? toggleSinCosto : null}
+                sinCostoActive={alerts.includes(SIN_COSTO)}
               />
             ),
           },

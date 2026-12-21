@@ -3201,7 +3201,7 @@ describe('painting colors (S8)', () => {
 });
 
 describe('keyboard shortcuts', () => {
-  it('the header button and ? open the help; Ctrl+F goes to the search; ↓ then Enter opens a publication', async () => {
+  it('the header button and ? open the help; Ctrl+F opens the table find; ↓ then Enter opens a publication', async () => {
     const user = userEvent.setup();
     await page();
     await user.click(screen.getByRole('button', { name: 'Atajos de teclado' }));
@@ -3214,9 +3214,10 @@ describe('keyboard shortcuts', () => {
     await waitFor(() => expect(screen.queryByRole('heading', { name: 'Atajos de teclado' })).not.toBeInTheDocument());
 
     await user.keyboard('{Control>}f{/Control}');
-    expect(screen.getByPlaceholderText(/Buscar título/)).toHaveFocus();
+    expect(screen.getByRole('searchbox', { name: 'Buscar en toda la tabla' })).toHaveFocus();
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('searchbox', { name: 'Buscar en toda la tabla' })).not.toBeInTheDocument();
 
-    screen.getByPlaceholderText(/Buscar título/).blur();
     await user.keyboard('{ArrowDown}{Enter}');
     await waitFor(() => expect(publicacionesMlAPI.detail).toHaveBeenCalledWith(ITEMS[0].item_id));
   });

@@ -643,7 +643,10 @@ def board_filter(
     ),
     pub_type_exclude: Optional[str] = Query(default=None, description="CSV a ocultar: " + ", ".join(board.PUB_TYPES)),
     alerts: Optional[str] = Query(
-        default=None, description="CSV: " + ", ".join(board.ALERTS_FUERA) + " (sin_producto: canal fuera|todo)"
+        default=None,
+        description="CSV: "
+        + ", ".join(board.ALERTS_FUERA + (board.SIN_COSTO_ALERT,))
+        + " (sin_producto: canal fuera|todo; sin_costo: con costos_tp)",
     ),
     stock: Optional[str] = Query(default=None, description="CSV: " + ", ".join(board.STOCK_BUCKETS)),
     stock_exclude: Optional[str] = Query(default=None, description="CSV a ocultar: " + ", ".join(board.STOCK_BUCKETS)),
@@ -756,7 +759,9 @@ def board_filter(
         pub_type=pub_type_in,
         pub_status_exclude=pub_status_out,
         pub_type_exclude=pub_type_out,
-        alerts=_parse_choices(alerts, "alerts", board.ALERTS if canal == "ml" else board.ALERTS_FUERA),
+        alerts=_parse_choices(
+            alerts, "alerts", (board.ALERTS if canal == "ml" else board.ALERTS_FUERA) + (board.SIN_COSTO_ALERT,)
+        ),
         stock=stock_in,
         stock_exclude=stock_out,
         ageing=ageing_in,
@@ -804,6 +809,8 @@ def board_filter_tp(
     if not costos_tp:
         if f.sort == "total_tp":
             raise HTTPException(status_code=422, detail="sort=total_tp requiere costos_tp=true")
+        if board.SIN_COSTO_ALERT in f.alerts:
+            raise HTTPException(status_code=422, detail="alerts=sin_costo requiere costos_tp=true")
         return f
     if not _can_see_margin(db, current_user, f.canal):
         raise HTTPException(

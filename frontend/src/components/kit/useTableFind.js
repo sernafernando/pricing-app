@@ -6,10 +6,12 @@
  *
  * - Enter asks for the text (a new text, or the same one after the list changed: `resetKey`), else goes to the next
  *   match; Shift+Enter to the previous one; both wrap around. Esc closes and drops the mark.
- * - Ctrl+F (Cmd+F) opens it focused; a second Ctrl+F inside it is left to the browser.
+ * - Ctrl+F (Cmd+F) opens it focused; a second Ctrl+F inside it, or one while a dialog is open, is left to the browser.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+// The pages' open dialogs (Tesla modals, the shortcuts help, a phone sheet).
+const DIALOG = '.modal-overlay-tesla, .modal-overlay, .shortcuts-modal-overlay, [aria-modal="true"]';
 const IDLE = { status: 'idle', text: null, resetKey: null, total: 0, matches: [], position: 0, visit: 0 };
 
 /**
@@ -74,6 +76,8 @@ export function useTableFind({ fetchMatches, resetKey, enabled = true }) {
     const onKey = (event) => {
       if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || event.key.toLowerCase() !== 'f') return;
       if (open && document.activeElement === inputRef.current) return; // the second Ctrl+F: the browser's own
+      // A dialog over the page owns the keyboard: the find never opens behind it.
+      if (document.querySelector(DIALOG)) return;
       event.preventDefault();
       openFind();
     };
