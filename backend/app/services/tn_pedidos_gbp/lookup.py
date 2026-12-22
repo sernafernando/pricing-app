@@ -10,7 +10,8 @@ GBP's module made for that TN order is as much a duplicate as one Pricing made. 
 
 Review #2829 B1: gbp-parser answers HTTP 200 with `[{"error": ...}]` (a SOAP fault, an expired token) or
 `[{"raw": ...}]` (an answer it cannot parse). Any row that is not one of GBP's orders makes the read fail
-(`LecturaGbpInvalida`), so it is never read as "GBP has no orders" (which would send duplicates). `[]` is no orders.
+(`gbp.lectura.filas_con_id`), so it is never read as "GBP has no orders" (which would send duplicates). `[]` is no
+orders.
 """
 
 from __future__ import annotations
@@ -21,16 +22,13 @@ from datetime import datetime, timedelta
 from typing import Any, NamedTuple
 
 from app.services.erp_worker_client import ERPWorkerClient
+from app.services.gbp.lectura import filas_con_id
 from app.services.tn_pedidos_sombra.gbp_lookup import GBP_TZ, tn_id_of
 
 logger = logging.getLogger(__name__)
 
 MARCA = "Orden:"
 _ANOTACION = ("soh_internalAnnotation", "soh_internalannotation")
-
-
-class LecturaGbpInvalida(ValueError):
-    """The read answered something that is not GBP's orders: nothing is sent on it."""
 
 
 class EnGbp(NamedTuple):
@@ -69,15 +67,8 @@ async def pedidos_en_gbp(desde: datetime, hasta: datetime, fetch: Fetch | None =
     filas = await leer(
         "scriptSaleOrderHeader", {"fromDate": desde_local.isoformat(), "toDate": hasta_local.isoformat()}
     )
-    if not isinstance(filas, list):
-        raise LecturaGbpInvalida("scriptSaleOrderHeader no devolvió una lista")
     encontrados: dict[int, EnGbp] = {}
-    for fila in filas:
-        if not isinstance(fila, dict) or "error" in fila or "raw" in fila:
-            raise LecturaGbpInvalida("gbp-parser no devolvió pedidos de GBP")
-        soh_id = _entero(fila.get("soh_id"))
-        if soh_id is None:
-            raise LecturaGbpInvalida("un pedido de GBP sin soh_id")
+    for soh_id, fila in filas_con_id(filas, "soh_id"):
         tn_id = _tn_id(fila, (*_ANOTACION, "soh_observation1"))
         if tn_id is None:
             continue

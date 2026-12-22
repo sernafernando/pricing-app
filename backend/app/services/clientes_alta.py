@@ -78,6 +78,7 @@ from app.services.gbp.clientes import (
     GbpEscrituraDeshabilitada,
     crear_cliente_gbp,
 )
+from app.services.gbp.lectura import filas_con_id
 from app.services.odoo import clientes as partner
 from app.services.permisos_service import PermisosService
 from app.workers.handlers.odoo_sync import _descripcion_error, backoff
@@ -413,18 +414,17 @@ def _entero(valor: Any) -> Optional[int]:
 async def _reconciliar_gbp(documento: str, reclamado_el: datetime) -> dict[int, Optional[int]]:
     """The GBP customers with this document changed since `VENTANA_RECONCILIACION` before the claim, as
     `{cust_id: sm_id}`, read LIVE from GBP through the customer sync's `scriptCustomer` + `lastUpdate` read (never the
-    local copy). Raises when the read fails."""
+    local copy). Raises when the read fails or answers anything but GBP's customers (`filas_con_id`): an error row is
+    never "GBP has no such customer", which would release the document for a duplicate."""
     # GBP's lastUpdate is in its local time, as the customer sync sends it.
     desde = (como_utc(reclamado_el) - VENTANA_RECONCILIACION).astimezone().strftime("%Y-%m-%d %H:%M:%S")
     filas = await ERPWorkerClient()._fetch("scriptCustomer", {"lastUpdate": desde})
     encontrados: dict[int, Optional[int]] = {}
-    for fila in filas if isinstance(filas, list) else []:
-        if not isinstance(fila, dict) or fila.get("cust_id") in (None, ""):
-            continue
+    for cust_id, fila in filas_con_id(filas, "cust_id"):
         try:
             if normalizar_documento(str(fila.get("cust_taxNumber") or "")) == documento:
-                encontrados[int(fila["cust_id"])] = _entero(fila.get("sm_id"))
-        except (DocumentoInvalido, TypeError, ValueError):
+                encontrados[cust_id] = _entero(fila.get("sm_id"))
+        except DocumentoInvalido:
             continue
     return encontrados
 

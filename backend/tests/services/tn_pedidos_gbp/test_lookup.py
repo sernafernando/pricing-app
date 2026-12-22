@@ -8,7 +8,8 @@ from datetime import UTC, datetime
 
 import pytest
 
-from app.services.tn_pedidos_gbp.lookup import EnGbp, LecturaGbpInvalida, pedidos_en_gbp
+from app.services.gbp.lectura import LecturaGbpInvalida
+from app.services.tn_pedidos_gbp.lookup import EnGbp, pedidos_en_gbp
 
 DESDE = datetime(2026, 12, 21, 2, 0, tzinfo=UTC)  # 20/12 23:00 in Argentina
 HASTA = datetime(2026, 12, 21, 15, 0, tzinfo=UTC)
