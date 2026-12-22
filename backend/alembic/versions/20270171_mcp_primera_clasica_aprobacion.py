@@ -1,8 +1,8 @@
 """MCP first Clásica load: plans that need an approval + the permission to approve them.
 
 Adds to mcp_write_plans `requiere_aprobacion`, `aprobado_por_id`, `aprobado_at`, and the permission
-`mcp.aprobar_primera_clasica`. The permission is NOT seeded to any role: only SUPERADMIN (implicit) holds it, so the
-person who proposes the first load from an AI (an ADMIN) cannot approve it; the owner may grant it per user.
+`mcp.aprobar_primera_clasica`, granted to the ADMIN role (owner 22/12: "daselo al rol admin"; SUPERADMIN implicit).
+Approving is a human click in the app (Acciones IA -> Por aprobar), never an MCP tool.
 
 Revision ID: 20270171_mcp_primera_clasica_aprobacion
 Revises: 20270166_tn_order_gbp
@@ -35,6 +35,13 @@ _INSERT_PERMISO = sa.text("""
     ON CONFLICT (codigo) DO NOTHING
 """)
 
+_INSERT_ROL_PERMISO = sa.text("""
+    INSERT INTO roles_permisos_base (rol_id, permiso_id)
+    SELECT r.id, p.id FROM roles r CROSS JOIN permisos p
+    WHERE r.codigo = 'ADMIN' AND p.codigo = :codigo
+    ON CONFLICT DO NOTHING
+""")
+
 _DELETES = [
     "DELETE FROM roles_permisos_base WHERE permiso_id IN (SELECT id FROM permisos WHERE codigo = :codigo)",
     "DELETE FROM usuarios_permisos_override WHERE permiso_id IN (SELECT id FROM permisos WHERE codigo = :codigo)",
@@ -53,7 +60,9 @@ def upgrade() -> None:
     )
     op.add_column("mcp_write_plans", sa.Column("aprobado_at", sa.DateTime(timezone=True), nullable=True))
     op.create_index("ix_mcp_write_plans_aprobado_por_id", "mcp_write_plans", ["aprobado_por_id"])
-    op.get_bind().execute(_INSERT_PERMISO, PERMISO)
+    conn = op.get_bind()
+    conn.execute(_INSERT_PERMISO, PERMISO)
+    conn.execute(_INSERT_ROL_PERMISO, {"codigo": PERMISO["codigo"]})
 
 
 def downgrade() -> None:

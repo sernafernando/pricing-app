@@ -155,7 +155,7 @@ def test_apply_without_owner_approval_writes_nothing(mcp_client, conn, db, produ
     assert db.query(McpWritePlan).one().used_at is None  # still appliable once approved
 
 
-def test_the_proposer_admin_cannot_approve(mcp_client, conn, writer, db, productos):
+def test_an_admin_without_the_permission_cannot_approve(mcp_client, conn, writer, db, productos):
     planned = plan(mcp_client, conn, [{"item_id": ITEM, "markup": 30}])
     response = aprobar(mcp_client, writer, planned["plan_id"])
     assert response.status_code == 403 and PERMISO in response.json()["error"]["message"]
@@ -167,16 +167,30 @@ def test_the_proposer_admin_cannot_approve(mcp_client, conn, writer, db, product
     assert db.query(McpWritePlan).one().aprobado_at is None
 
 
-def test_the_proposer_never_approves_their_own_plan_even_with_the_permission(
+def test_a_proposer_holding_the_permission_approves_their_own_plan_in_the_app(
     mcp_client, conn, writer, rol_admin, grant_permiso, db, productos
 ):
-    grant_permiso(rol_admin, PERMISO)  # e.g. an override given to the proposer by mistake
+    """Owner 22/12: Ale owns the company and holds the permission: he approves his own plan with a click in the app
+    (Acciones IA -> Por aprobar); the AI never approves."""
+    grant_permiso(rol_admin, PERMISO)
     planned = plan(mcp_client, conn, [{"item_id": ITEM, "markup": 30}])
-    response = aprobar(mcp_client, writer, planned["plan_id"])
-    assert response.status_code == 403 and "no puede aprobarlo" in response.json()["error"]["message"]
     result, text = apply(mcp_client, conn, planned)
-    assert result["isError"] is True and "sin_aprobar" in text
-    assert productos.writes == []
+    assert result["isError"] is True and "sin_aprobar" in text  # planning alone never approves
+    response = aprobar(mcp_client, writer, planned["plan_id"])
+    assert response.status_code == 200, response.text
+    assert response.json()["aprobado_por_id"] == writer.id
+    _, result = apply(mcp_client, conn, planned)
+    assert result["resultados"][0]["resultado"] == "ok"
+    assert float(productos.pricing(ITEM).precio_lista_ml) == PRECIO
+
+
+def test_no_mcp_tool_can_approve(mcp_client, conn):
+    from tests.mcp.conftest import rpc
+
+    tools = rpc(mcp_client, conn.headers, "tools/list").json()["result"]["tools"]
+    assert not [t["name"] for t in tools if "aprob" in t["name"]]
+    for tool in tools:  # no write tool takes an approval argument either
+        assert not [k for k in tool["inputSchema"].get("properties", {}) if "aprob" in k], tool["name"]
 
 
 def test_owner_approves_then_apply_writes_the_first_clasica_with_audit(mcp_client, conn, owner, db, productos):

@@ -372,8 +372,9 @@ SPECS: tuple[WriteToolSpec, ...] = (
         "desde el costo para el markup pedido (el mismo de la acción masiva de markup); con la Clásica, el producto "
         "pasa a tener precio Sugerido en Tienda. Esta vía nunca pisa una Clásica existente (esos productos quedan "
         "bloqueados: para cambiarla usá precio_lista_cambiar o precios_markup_masivo). El plan muestra por producto "
-        "costo, precio Clásica propuesto, markup y el Sugerido que resulta. Necesita la aprobación del dueño (permiso "
-        f"{service.PERMISO_APROBAR}) en la app, Acciones IA → Por aprobar: antes de eso aplicar responde sin_aprobar "
+        "costo, precio Clásica propuesto, markup y el Sugerido que resulta. Necesita que una persona con el permiso "
+        f"{service.PERMISO_APROBAR} (los administradores) lo apruebe en la app, Acciones IA → Por aprobar (la IA nunca "
+        "aprueba; quien lo pidió puede aprobarlo): antes de eso aplicar responde sin_aprobar "
         "y no escribe nada; el plan vale 24 horas. Sin tope de % (no hay precio anterior): sí el min_markup_pct de la "
         "orden y la banda C1. No se deshace con accion_deshacer. Primero modo plan, después aplicar.",
         guards.KIND_PRIMERA,
@@ -484,7 +485,7 @@ def _with_next_step(plan: dict[str, Any]) -> dict[str, Any]:
         )
         if plan.get("requiere_aprobacion"):
             plan["siguiente_paso"] += (
-                " Antes, el dueño tiene que aprobar el plan en la app (Acciones IA → Por aprobar); guardá plan_id y "
+                " Antes, alguien con el permiso tiene que aprobar el plan en la app (Acciones IA → Por aprobar); guardá plan_id y "
                 "confirm_token para aplicarlo cuando esté aprobado."
             )
     return plan

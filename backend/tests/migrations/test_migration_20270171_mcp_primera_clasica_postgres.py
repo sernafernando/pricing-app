@@ -1,6 +1,6 @@
 """MCP first Clásica load (GO (2)): `mcp_write_plans` gains the approval columns (existing plans need none) and the
-permission `mcp.aprobar_primera_clasica` exists but is granted to NO role (only SUPERADMIN, implicitly: the ADMIN who
-proposes cannot approve). The downgrade removes both. Throwaway Postgres schema with bare stand-ins of the tables."""
+permission `mcp.aprobar_primera_clasica` is granted to the ADMIN role only (owner 22/12: "daselo al rol admin";
+SUPERADMIN implicit). The downgrade removes both, with every grant. Throwaway Postgres schema with bare stand-ins of the tables."""
 
 from __future__ import annotations
 
@@ -27,6 +27,10 @@ _STUBS = [
     "INSERT INTO roles (codigo) VALUES ('ADMIN'), ('GERENTE'), ('PRICING')",
     "INSERT INTO mcp_write_plans (plan_id) VALUES ('p_viejo')",
 ]
+_ROLES = (
+    "SELECT r.codigo FROM roles_permisos_base rp JOIN roles r ON r.id = rp.rol_id "
+    "JOIN permisos p ON p.id = rp.permiso_id WHERE p.codigo = :codigo ORDER BY r.codigo"
+)
 _COLUMNS = (
     "SELECT column_name FROM information_schema.columns WHERE table_schema = current_schema() "
     "AND table_name = 'mcp_write_plans' ORDER BY column_name"
@@ -48,7 +52,7 @@ def test_chains_after_main_head_and_is_an_ancestor_of_the_single_head() -> None:
 
 
 @pytest.mark.postgres
-def test_adds_approval_columns_and_an_ungranted_permission_and_downgrade_removes_them() -> None:
+def test_adds_approval_columns_and_the_permission_for_admin_and_downgrade_removes_them() -> None:
     with throwaway_schema(_build) as eng:
         with eng.connect() as conn:
             columns = [r[0] for r in conn.execute(text(_COLUMNS))]
@@ -61,8 +65,9 @@ def test_adds_approval_columns_and_an_ungranted_permission_and_downgrade_removes
                 text("SELECT categoria, es_critico FROM permisos WHERE codigo = :c"), {"c": CODIGO}
             ).one()
             assert tuple(fila) == ("administracion", True)
-            assert conn.execute(text("SELECT count(*) FROM roles_permisos_base")).scalar() == 0  # no role gets it
+            assert [r[0] for r in conn.execute(text(_ROLES), {"codigo": CODIGO})] == ["ADMIN"]
         run_migration(eng, "downgrade", _PATH)
         with eng.connect() as conn:
             assert [r[0] for r in conn.execute(text(_COLUMNS))] == ["id", "plan_id"]
             assert conn.execute(text("SELECT count(*) FROM permisos WHERE codigo = :c"), {"c": CODIGO}).scalar() == 0
+            assert conn.execute(text("SELECT count(*) FROM roles_permisos_base")).scalar() == 0

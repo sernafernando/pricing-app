@@ -663,7 +663,7 @@ async def plan_primera_clasica(ctx: WriteContext, item: dict[str, Any]) -> dict[
     }
     row["markup_previsto"] = markup_real
     row["datos"]["precio_previsto"] = precio
-    row["aviso"] = f"{AVISO_PRIMERA}: no tenía precio Clásica; requiere la aprobación del dueño antes de aplicar"
+    row["aviso"] = f"{AVISO_PRIMERA}: no tenía precio Clásica; requiere aprobación en la app antes de aplicar"
     return row
 
 

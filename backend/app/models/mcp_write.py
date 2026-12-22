@@ -37,8 +37,8 @@ class McpWritePlan(Base):
     expires_at = Column(DateTime(timezone=True), nullable=False)
     used_at = Column(DateTime(timezone=True), nullable=True)
     resultado = Column(JSON, nullable=True)
-    # A plan that also needs a second person's OK before apply (first Clásica load: Ale proposes, the owner approves
-    # in Acciones IA with mcp.aprobar_primera_clasica). Apply refuses it until aprobado_at is set.
+    # A plan that also needs an approval in the app before apply (first Clásica load: Acciones IA -> Por aprobar, by a
+    # holder of mcp.aprobar_primera_clasica, the proposer included). Apply refuses it until aprobado_at is set.
     requiere_aprobacion = Column(Boolean, nullable=False, default=False, server_default=false())
     aprobado_por_id = Column(Integer, ForeignKey("usuarios.id", ondelete="SET NULL"), nullable=True)
     aprobado_at = Column(DateTime(timezone=True), nullable=True)

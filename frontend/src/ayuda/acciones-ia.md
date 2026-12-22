@@ -21,7 +21,7 @@ Muestra todo lo que una IA conectada (ChatGPT, Claude, Cursor o Gemini CLI) camb
 
 ## Por aprobar (primera carga de Clásica)
 
-Cuando una IA propone cargar el **primer** precio Clásica de productos que tienen costo pero no tienen Clásica, el plan no se aplica hasta que lo apruebe el dueño. Lo ve solo quien tiene el permiso para aprobar (mcp.aprobar_primera_clasica).
+Cuando una IA propone cargar el **primer** precio Clásica de productos que tienen costo pero no tienen Clásica, el plan no se aplica hasta que alguien con el permiso para aprobar (mcp.aprobar_primera_clasica, lo tienen los administradores) lo apruebe acá. Puede aprobarlo quien lo pidió; la IA nunca aprueba.
 
 1. En **Por aprobar** aparece cada plan con quién lo pidió, desde qué aplicación, el motivo y hasta cuándo vale (24 horas).
 2. Por producto se ve el **costo**, la **Clásica propuesta**, el **markup** y el **Sugerido que resulta**. Los que dicen **No se carga** quedan afuera con el motivo (por ejemplo, ya tienen Clásica: esta vía nunca la pisa).

@@ -1,7 +1,7 @@
 """Acciones IA (MCP delivery 2): the audit of AI writes, undo from the app, and the write kill switch.
 
 Every route requires `mcp.escribir`; listing and approving plans that need a second person's OK (first Clásica load)
-also require `mcp.aprobar_primera_clasica` (read fresh), and the proposer never approves their own plan. Undo runs
+also require `mcp.aprobar_primera_clasica` (read fresh); approving is only this human route, never an MCP tool. Undo runs
 through the same guard layer as the MCP tools (app.mcp.write): kill switch, plan -> confirm token -> apply, live re-check, audit row with `undo_of_id`; the writes go through the real
 endpoints as the logged-in user (origin `app`, client "App").
 """
@@ -239,8 +239,8 @@ def aprobar_plan(
 ) -> PlanPorAprobar:
     """Approve exactly those stored rows: the proposer can then apply the plan with its own confirm_token. Needs
     mcp.escribir (like every route here, so whoever approves also sees the list) AND mcp.aprobar_primera_clasica;
-    403 too for the plan's own proposer (always a second person). 404 unknown plan, 409 for a plan that needs no
-    approval, is applied or expired."""
+    the proposer may approve their own plan (owner 22/12). 404 unknown plan, 409 for a plan that needs no approval,
+    is applied or expired."""
     try:
         data = service.approve_plan(db, current_user.id, plan_id)
     except WriteError as exc:
