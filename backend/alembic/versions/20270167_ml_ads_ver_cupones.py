@@ -1,6 +1,6 @@
 """Own permission for ML Ads > Cupones, granted to the TP-Link role and to everyone who sees the tab today
 
-Revision ID: 20270165_ml_ads_ver_cupones
+Revision ID: 20270167_ml_ads_ver_cupones
 Revises: 20270164_ml_coupon_campaigns_tienda
 Create Date: 2026-12-21
 
@@ -22,7 +22,7 @@ from typing import Sequence, Union
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "20270165_ml_ads_ver_cupones"
+revision: str = "20270167_ml_ads_ver_cupones"
 down_revision: Union[str, None] = "20270164_ml_coupon_campaigns_tienda"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None

@@ -1,4 +1,4 @@
-"""Migration `20270165_ml_ads_ver_cupones` (owner 21/12, "tp-link no carga nada"): the coupons screen of ML Ads gets its
+"""Migration `20270167_ml_ads_ver_cupones` (owner 21/12, "tp-link no carga nada"): the coupons screen of ML Ads gets its
 own permission, granted to the TP-Link role and to everyone who sees it today (ML Ads plus `ml_metricas.ver_ganancia`,
 by role or per user), so nobody loses it on deploy. Upgrade, re-run and downgrade on a real Postgres."""
 
@@ -18,7 +18,7 @@ from app.models.rol import Rol
 from tests.services.sell._schema import throwaway_schema
 
 _BACKEND_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-_PATH = os.path.join(_BACKEND_ROOT, "alembic", "versions", "20270165_ml_ads_ver_cupones.py")
+_PATH = os.path.join(_BACKEND_ROOT, "alembic", "versions", "20270167_ml_ads_ver_cupones.py")
 _SPEC = importlib.util.spec_from_file_location("ml_ads_ver_cupones_migration", _PATH)
 _MIGRATION = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(_MIGRATION)
