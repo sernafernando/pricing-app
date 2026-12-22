@@ -17,6 +17,9 @@ then the Pricing row, the real seller and the `tb_customer` mirror. The Odoo par
 Then the TN order is linked (`cliente_match_source = alta_tn`) and its shadow row is marked stale, so the shadow job
 builds it again with the customer and the sender picks it up on a later run.
 
+The address and phone are cut to Pricing's columns before GBP is called. If the save after GBP still fails, the claim is
+left `incierto`: the worker saves the customer and a later run links the order (`registro_local_fallido`).
+
 Failures raise `ClienteTnError` with a short code (stored by the sender, never personal data). Logs carry ids only.
 """
 
@@ -32,6 +35,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.database import release_connection
+from app.models.odoo_cliente import OdooCliente
 from app.models.tn_order import TnOrder
 from app.models.tn_order_gbp import TnOrderGbp
 from app.schemas.clientes_alta import AltaClienteIn
@@ -50,6 +54,12 @@ from app.services.odoo import clientes as partner
 logger = logging.getLogger(__name__)
 
 MATCH_SOURCE = "alta_tn"
+# The buyer's free text the alta does not limit, cut to its column (`tb_customer` has the same lengths): longer text
+# would be created in GBP and then fail to be saved here.
+LARGOS = {
+    campo: OdooCliente.__table__.c[campo].type.length
+    for campo in ("direccion", "localidad", "codigo_postal", "telefono")
+}
 
 
 class ClienteTnError(RuntimeError):
@@ -64,6 +74,10 @@ class ClienteTnError(RuntimeError):
 def _texto(valor: Any) -> str | None:
     limpio = " ".join(str(valor).split()) if valor is not None else ""
     return limpio or None
+
+
+def _recortar(datos: AltaClienteIn) -> AltaClienteIn:
+    return datos.model_copy(update={campo: (getattr(datos, campo) or "")[:largo] for campo, largo in LARGOS.items()})
 
 
 def _documento(order: TnOrder) -> str:
@@ -166,7 +180,7 @@ async def crear_cliente_para_pedido(db: Session, order: TnOrder, sm_id: int, now
     datos = await _datos_arca(db, order, sm_id, documento, now) if _es_cuit(order) else _datos(db, order, sm_id)
     order = db.get(TnOrder, tn_order_id)
     try:
-        alta = clientes_alta.validar(db, datos)
+        alta = clientes_alta.validar(db, _recortar(datos))
     except clientes_alta.AltaError as error:
         raise ClienteTnError("customer_invalid") from error
     alta = replace(alta, sm_id=sm_id)
@@ -195,10 +209,21 @@ async def crear_cliente_para_pedido(db: Session, order: TnOrder, sm_id: int, now
         cust_id = await clientes_alta.crear_en_gbp(db, alta, reclamado_el)
     except clientes_alta.AltaError as error:
         raise ClienteTnError(error.codigo) from error
-    clientes_alta.agregar_cliente(db, alta, cust_id, None, clientes_alta.ahora_utc())
-    partner.notificar(db)
-    order = db.get(TnOrder, order.tn_order_id)
-    _vincular(db, order, cust_id, now)
-    db.commit()
-    logger.info("tn_pedidos_gbp: created cust_id %s for TN order %s", cust_id, order.tn_order_id)
+    try:
+        clientes_alta.agregar_cliente(db, alta, cust_id, None, clientes_alta.ahora_utc())
+        partner.notificar(db)
+        order = db.get(TnOrder, tn_order_id)
+        _vincular(db, order, cust_id, now)
+        db.commit()
+    except Exception as error:  # noqa: BLE001 - GBP already has the customer: whatever failed, the worker saves it
+        db.rollback()
+        logger.error(
+            "tn_pedidos_gbp: cust_id %s of TN order %s created in GBP but not saved in Pricing (%s)",
+            cust_id,
+            tn_order_id,
+            type(error).__name__,
+        )
+        clientes_alta.marcar_incierto(db, alta.documento, error)
+        raise ClienteTnError("registro_local_fallido") from error
+    logger.info("tn_pedidos_gbp: created cust_id %s for TN order %s", cust_id, tn_order_id)
     return cust_id

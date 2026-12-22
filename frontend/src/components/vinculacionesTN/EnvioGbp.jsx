@@ -49,6 +49,8 @@ const ERROR_ENVIO = {
   customer_alta_disabled: 'El alta de clientes en GBP está apagada',
   customer_claimed: 'Hay otra alta de ese cliente en curso o sin confirmar: se reintenta',
   gbp_rechazo: 'GBP rechazó el alta del cliente: se reintenta',
+  registro_local_fallido: 'El cliente se creó en GBP pero no se pudo guardar en Pricing: se reintenta',
+  customer_error: 'Falló la creación del cliente: se reintenta',
   gbp_incierto: 'GBP no contestó claro al crear el cliente: revisar si quedó creado',
   customer_ambiguous: 'Hay más de un cliente con ese documento',
   customer_invalid: 'Faltan datos del comprador para el alta',

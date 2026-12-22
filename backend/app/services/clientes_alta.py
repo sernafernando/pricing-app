@@ -627,12 +627,17 @@ async def crear(db: Session, datos: AltaClienteIn, usuario: Usuario) -> dict[str
 
 # Public steps of the create, for another channel's create of a customer (tn-pedidos-gbp: the Tienda Nube buyer).
 # They are the same steps the alta endpoint runs, in the same order: validar -> buscar -> reclamar -> (buscar again)
-# -> crear_en_gbp -> agregar_cliente; soltar_reclamo when it stops before GBP is called.
+# -> crear_en_gbp -> agregar_cliente; soltar_reclamo when it stops before GBP is called, marcar_incierto when the save after GBP fails.
 
 
 def soltar_reclamo(db: Session, documento: str) -> None:
     """Release the claim of a create that stopped before GBP was called."""
     _soltar(db, documento)
+
+
+def marcar_incierto(db: Session, documento: str, error: Exception) -> None:
+    """Leave the claim of a customer GBP created but Pricing could not save to the `odoo.clientes` worker."""
+    _marcar_incierto(db, documento, error)
 
 
 async def crear_en_gbp(db: Session, alta: AltaValida, reclamado_el: datetime) -> int:

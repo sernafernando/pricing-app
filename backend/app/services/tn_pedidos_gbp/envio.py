@@ -333,6 +333,14 @@ async def _enviar(
             _fallo_cliente(db, tn_order_id, error.codigo, now)
             resumen.failed += 1
             return
+        except Exception as error:  # noqa: BLE001 - one buyer never stops the other orders
+            db.rollback()
+            logger.error(
+                "tn_pedidos_gbp: customer of TN order %s failed unexpectedly (%s)", tn_order_id, type(error).__name__
+            )
+            _fallo_cliente(db, tn_order_id, "customer_error", now)
+            resumen.failed += 1
+            return
         fila = db.get(TnOrderGbpEnvio, tn_order_id)
         if fila is not None:  # the customer's failures never use up the order's own attempts
             fila.attempts, fila.error, fila.next_attempt_at = 0, None, None

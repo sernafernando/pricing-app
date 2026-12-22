@@ -9,6 +9,7 @@ import logging
 from datetime import timedelta
 
 import pytest
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.config import settings
 from app.models.cliente_contacto import ClienteVendedor
@@ -108,6 +109,49 @@ def test_a_new_dni_buyer_is_created_as_consumidor_final_with_the_channel_seller_
     assert shadow.tn_updated_at_seen < order.tn_updated_at
     run_shadow(db, now=NOW)
     assert db.get(TnOrderGbp, TN_ID).payload["cust_id"] == NUEVO
+
+
+def test_buyer_data_longer_than_pricing_can_save_is_trimmed_before_gbp(db, pedido, alta_gbp, habilitada) -> None:
+    pedido.contact_phone = "1" * 150
+    pedido.raw = {
+        **RAW,
+        "billing_address": "C" * 600,
+        "billing_city": "L" * 300,
+        "billing_zipcode": "CP 1000, timbre 2, portón",
+    }
+    db.flush()
+
+    assert crear(db, pedido) == NUEVO
+
+    (alta,) = alta_gbp.altas
+    fila = db.get(OdooCliente, NUEVO)
+    for campo, largo in (("telefono", 100), ("direccion", 500), ("localidad", 255), ("codigo_postal", 20)):
+        assert len(getattr(alta, campo)) <= largo, campo
+        assert getattr(fila, campo) == getattr(alta, campo), campo
+    assert alta.codigo_postal == "CP 1000, timbre 2, p"
+
+
+@pytest.mark.parametrize("error", [SQLAlchemyError("Persona Inventada"), ValueError("Persona Inventada")])
+def test_a_customer_created_in_gbp_but_not_saved_keeps_its_claim_for_the_worker(
+    db, pedido, alta_gbp, habilitada, monkeypatch, caplog, error
+) -> None:
+    def falla(*args, **kwargs):
+        raise error
+
+    monkeypatch.setattr(clientes_alta, "agregar_cliente", falla)
+
+    with pytest.raises(ClienteTnError) as fallo:
+        crear(db, pedido)
+
+    assert fallo.value.codigo == "registro_local_fallido"
+    reclamo = db.get(AltaClienteEnCurso, "30111222")
+    assert (reclamo.estado, reclamo.proximo_intento_el is not None) == ("incierto", True)
+    assert str(NUEVO) in caplog.text and "Persona Inventada" not in caplog.text
+    # Asked again before the worker saves it: never created twice.
+    with pytest.raises(ClienteTnError) as otra:
+        crear(db, db.get(TnOrder, TN_ID))
+    assert otra.value.codigo == "customer_claimed"
+    assert len(alta_gbp.altas) == 1
 
 
 def test_an_existing_customer_with_that_document_is_linked_not_created(

@@ -521,6 +521,21 @@ class TestClienteNuevo:
         run(db, gbp, now=NOW + timedelta(minutes=1))
         assert gbp.altas == [A]
 
+    def test_an_unexpected_customer_failure_stops_only_its_order(self, db, gbp, caplog) -> None:
+        pedido_sombra(db, A, cliente_id=None, cliente_match_source="none", billing_document_type="dni")
+        pedido_sombra(db, B, tn_created_at=NOW - timedelta(minutes=5))
+        encender(db)
+        gbp.alta_resultado = RuntimeError("Persona Inventada")
+
+        resumen = run(db, gbp)
+
+        assert (resumen.failed, resumen.created) == (1, 1)
+        guardada = fila(db, A)
+        assert (guardada.state, guardada.error, guardada.attempts) == ("failed", "customer_error", 0)
+        assert guardada.next_attempt_at is not None
+        assert fila(db, B).state == "created"
+        assert "Persona Inventada" not in caplog.text
+
     def test_customer_failures_never_use_up_the_orders_attempts(self, db, gbp) -> None:
         from app.services.tn_pedidos_gbp.cliente_tn import ClienteTnError
 
