@@ -64,7 +64,7 @@ logger = get_logger(__name__)
 
 # ARCA is asked again for the same customer only after this long.
 VERIFICAR_CADA = timedelta(days=30)
-# One ARCA round-trip (A13 + Constancia) is about 0.1 s; past this the use goes on without a check.
+# Longest wait for one ARCA round-trip (A13 + Constancia); past it the customer is retried on a later run.
 CONSULTA_TIMEOUT_SECONDS = 15.0
 
 # A TN order linked within this window counts as a use for the worker run.
