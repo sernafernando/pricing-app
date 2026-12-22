@@ -70,7 +70,6 @@ const ClaimsDashboard = lazy(() => import('./pages/ClaimsDashboard'));
 const MLQuestions = lazy(() => import('./pages/MLQuestions'));
 const VentasML = lazy(() => import('./pages/VentasML'));
 const MetricasML = lazy(() => import('./pages/MetricasML'));
-const AuditoriaStock = lazy(() => import('./pages/AuditoriaStock'));
 const MlAds = lazy(() => import('./pages/MlAds'));
 const ApiDocs = lazy(() => import('./pages/ApiDocs'));
 const AccionesIa = lazy(() => import('./pages/AccionesIa'));
@@ -119,6 +118,12 @@ const queryClient = new QueryClient({
 function PrivateRoute({ children }) {
   const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
   return isAuthenticated ? children : <Navigate to="/login" />;
+}
+
+// The stock audit is Métricas ML's page with the audit view locked (owner 21/12). A component of its own, not the
+// same element type as /metricas-ml, so moving between the two remounts the page instead of reusing its state.
+function AuditoriaStock() {
+  return <MetricasML vistaFija="auditoria" />;
 }
 
 // The old ML dashboard is now the board's ML view (vpf-pdf-metricas L26). Its params (?tab=...) mean nothing there.
@@ -172,7 +177,7 @@ const protectedRoutes = [
   // vpf-pdf-metricas L26 A: ventas_ml.ver_dashboard too, the old ML dashboard's (its URL redirects to canal=ml).
   // The stock audit's permission alone still opens it: an old link to the audit there goes to /auditoria-stock.
   { path: '/metricas-ml', component: MetricasML, permisos: ['ml_metricas.ver', 'ventas_ml.ver_dashboard', 'ventas_fuera.ver_metricas_pdf', 'ml_publicaciones.ver_auditoria_stock'] },
-  // The stock audit's own screen (owner 16/12: its own sidebar entry, out of Métricas), same permission as before.
+  // The stock audit: its own sidebar entry and permission, the Métricas page with the audit view (S5).
   { path: '/auditoria-stock', component: AuditoriaStock, permiso: 'ml_publicaciones.ver_auditoria_stock' },
   { path: '/metricas-ml/cargas', component: CargasPdf, permisos: ['ventas_fuera.subir_pdf', 'ventas_fuera.ver_metricas_pdf'] },
   { path: '/gestion-full', component: GestionFull, permiso: 'gestion_full.ver' },

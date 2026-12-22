@@ -5,27 +5,64 @@ import StockAuditTable from './StockAuditTable';
 import OcultarSinStock from './OcultarSinStock';
 import { flattenAudit } from './stockAuditRows';
 import { AUDIT_COLUMN_OPTIONS } from './auditOptions';
-import { AUDIT_SORTS, auditEmptyMessage, auditPermissions, effectiveAuditSort, openAuditPublication } from './auditParams';
+import { AUDIT_SORTS, auditEmptyMessage, mayAuditSort, normalizeAuditPresetParams, auditPermissions, effectiveAuditSort, openAuditPublication } from './auditParams';
 import { AUDIT_NOTEBOOK, stockAuditResponse } from '../../../test/visual/stockAuditFixtures';
 
-describe('Valor stock card (metricas-auditoria S4)', () => {
-  it('is ONE card with ERP, Full and total, each in USD and ARS', () => {
+describe('the audit KPI cards (auditoria-stock S7)', () => {
+  const money = (value) => new Intl.NumberFormat('es-AR', { maximumFractionDigits: 0 }).format(value);
+  const strip = () => within(screen.getByRole('region', { name: 'Indicadores de la auditoría de stock' }));
+  const cardOf = (label) => within(strip().getByText(label).closest('div').parentElement);
+
+  it('draws ERP, Full and total, each in USD and ARS', () => {
     const data = stockAuditResponse();
     render(<AuditoriaValorStock audit={{ data, error: null, reload: () => {} }} />);
-    const card = screen.getByRole('region', { name: 'Valor stock' });
-    for (const [label, money] of [
+    for (const [label, value] of [
       ['Valor stock ERP', data.kpis.erp],
       ['Valor stock Full', data.kpis.full],
       ['Valor stock total', data.kpis.total],
     ]) {
-      const cell = within(card).getByText(label).parentElement;
-      expect(cell.textContent).toContain(`USD ${new Intl.NumberFormat('es-AR', { maximumFractionDigits: 0 }).format(money.usd)}`);
-      expect(cell.textContent).toContain(`$ ${new Intl.NumberFormat('es-AR', { maximumFractionDigits: 0 }).format(money.ars)}`);
+      const card = cardOf(label);
+      card.getByText(`USD ${money(value.usd)}`);
+      card.getByText(`$ ${money(value.ars)}`);
     }
-    // The other cards of the old audit are not ported.
+  });
+
+  it('draws the units, the products without an active publication and the promo counts', () => {
+    const data = stockAuditResponse();
+    render(<AuditoriaValorStock audit={{ data, error: null, reload: () => {} }} />);
+    const units = cardOf('Unidades');
+    for (const [name, value] of [
+      ['ERP', data.kpis.erp.unidades],
+      ['Full', data.kpis.full.unidades],
+      ['Total', data.kpis.total.unidades],
+    ]) {
+      expect(units.getByText(name).parentElement).toHaveTextContent(new RegExp(`${name}\\s*${money(value)}$`));
+    }
+    const sin = cardOf('Con stock sin publicación activa');
+    sin.getByText('1');
+    sin.getByText(`USD ${money(data.kpis.valor_sin_publicacion_activa.usd)} · $ ${money(data.kpis.valor_sin_publicacion_activa.ars)}`);
+    const promo = cardOf('Productos con stock');
+    expect(promo.getByText('Con promo aplicada').parentElement).toHaveTextContent('Con promo aplicada1');
+    expect(promo.getByText('Sin promo aplicada').parentElement).toHaveTextContent('Sin promo aplicada2');
+    expect(promo.getByText('Total').parentElement).toHaveTextContent(`Total${data.kpis.productos}`);
+  });
+
+  it('the promo counts read "—" while the promotions database does not answer', () => {
+    const data = stockAuditResponse();
+    data.kpis = { ...data.kpis, productos_con_promo_aplicada: null, productos_sin_promo_aplicada: null };
+    render(<AuditoriaValorStock audit={{ data, error: null, reload: () => {} }} />);
+    const promo = cardOf('Productos con stock');
+    expect(promo.getByText('Con promo aplicada').parentElement).toHaveTextContent('Con promo aplicada—');
+    expect(promo.getByText('Sin promo aplicada').parentElement).toHaveTextContent('Sin promo aplicada—');
+  });
+
+  it('a hidden card is not drawn; with every card hidden there is no strip', () => {
+    const data = stockAuditResponse();
+    const { rerender } = render(<AuditoriaValorStock audit={{ data, error: null, reload: () => {} }} isVisible={(id) => id !== 'unidades'} />);
     expect(screen.queryByText('Unidades')).toBeNull();
-    expect(screen.queryByText('Con stock sin publicación activa')).toBeNull();
-    expect(screen.queryByText('Productos con stock')).toBeNull();
+    screen.getByText('Valor stock total');
+    rerender(<AuditoriaValorStock audit={{ data, error: null, reload: () => {} }} isVisible={() => false} />);
+    expect(screen.queryByRole('region', { name: 'Indicadores de la auditoría de stock' })).toBeNull();
   });
 
   it('an answer without KPIs shows nothing rather than failing', () => {
@@ -73,6 +110,15 @@ describe('Audit table (metricas-auditoria S5)', () => {
     expect(AUDIT_COLUMN_OPTIONS.map(({ id }) => id)).toEqual(
       expect.arrayContaining(['unidades_erp', 'unidades_full', 'valor_erp', 'valor_full', 'valor_total', 'unidades_7d', 'unidades_30d', 'markup', 'markup_siso', 'markup_30d', 'facturado_30d', 'total_gauss_30d']),
     );
+  });
+});
+
+describe('the period units sort', () => {
+  it('is a sales sort, biggest first, and a preset keeps it', () => {
+    expect(AUDIT_SORTS.unidades_periodo).toBe('desc');
+    expect(mayAuditSort('unidades_periodo', { canSeeSales: true })).toBe(true);
+    expect(mayAuditSort('unidades_periodo', { canSeeSales: false })).toBe(false);
+    expect(normalizeAuditPresetParams({ orden: 'unidades_periodo', dir: 'desc' })).toEqual({ orden: 'unidades_periodo', dir: 'desc' });
   });
 });
 

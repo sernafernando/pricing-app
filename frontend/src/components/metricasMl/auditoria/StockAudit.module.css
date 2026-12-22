@@ -1,41 +1,12 @@
-/* The Auditoría de stock view (approved mock v2): its rate line, its KPI cards and its table cells. Tokens only. */
+/* The Auditoría de stock view (approved mock v2): its KPI notes and its table cells. Tokens only. */
 
-/* The one Valor stock card (metricas-auditoria S4): ERP, Full and total side by side, the total in the accent. */
-.valorCard {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-  padding: 12px 14px;
-  background: var(--cf-bg-card);
-  border: 1px solid var(--ventas-divider);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--cf-card-shadow);
-}
-
-.valorGrid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-  gap: var(--space-3);
-}
-
-.valorCell {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  min-width: 0;
-}
-
-.valorTotal .bigValue {
-  color: var(--cf-accent-blue);
-}
-
-/* "Valor a costo sin IVA · Dólar BNA de hoy $ 1.455,00 · …" at the foot of the card. */
+/* "Valor a costo sin IVA · Dólar BNA de hoy $ 1.455,00 · …" under the cards. */
 .rateLine {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-1) var(--space-2);
-  margin: 0;
+  margin: 0 0 var(--spacing-md);
   font-size: var(--font-xs);
   color: var(--cf-text-secondary);
 }
@@ -46,37 +17,12 @@
   color: var(--cf-text-primary);
 }
 
-.label {
-  font-size: 11px;
-  font-weight: var(--font-semibold);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--cf-text-tertiary);
-}
-
-.bigValue {
-  font-family: var(--font-mono);
-  font-size: clamp(16px, 1.2vw, 20px);
-  font-weight: var(--font-bold);
-  font-variant-numeric: tabular-nums;
-  color: var(--cf-text-primary);
-  white-space: nowrap;
-}
-
-.subValue {
-  font-family: var(--font-mono);
-  font-size: var(--font-xs);
-  font-variant-numeric: tabular-nums;
-  color: var(--cf-text-secondary);
-  white-space: nowrap;
-}
-
 /* "N productos sin costo" under the value cards (L9): the totals leave that stock out, visibly. */
 .kpiNote {
   display: flex;
   align-items: center;
   gap: var(--space-1);
-  margin: calc(var(--space-1) * -1) 0 0;
+  margin: calc(var(--spacing-md) * -1 + var(--space-1)) 0 var(--space-2);
   font-size: var(--font-xs);
   color: var(--tone-warning-fg);
 }

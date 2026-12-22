@@ -30,6 +30,19 @@ import { TableFind, useFindNavigation, useTableFind } from '../components/kit';
 import SegmentedControl from '../components/metricasMl/SegmentedControl';
 import ToggleChips from '../components/metricasMl/ToggleChips';
 import SwitchChip from '../components/metricasMl/SwitchChip';
+import PromoAplicadaChips from '../components/publicacionesMl/PromoAplicadaChips';
+import {
+  AuditColumnTools,
+  AuditProductFilters,
+  AuditoriaTable,
+  AuditoriaValorStock,
+  OcultarSinStock,
+  useAuditColumns,
+  useAuditFacets,
+  useMetricasAuditoria,
+} from '../components/metricasMl/auditoria';
+import { AUDIT_KPI_OPTIONS, AUDIT_KPIS_STORAGE_KEY } from '../components/metricasMl/auditoria/auditOptions';
+import { AUDITORIA_LAYOUT_VISTA, auditProductScopeParams } from '../components/metricasMl/auditoria/auditParams';
 import PublicidadRestada from '../components/metricasMl/PublicidadRestada';
 import AdsKpiBlock from '../components/metricasMl/AdsKpiBlock';
 import AdsUnattributedPanel from '../components/metricasMl/AdsUnattributedPanel';
@@ -173,13 +186,19 @@ const PANELES = [
   { id: 'tabla', label: 'Tablero' },
   { id: 'sin_atribuir', label: 'Publicidad sin atribuir' },
 ];
-// The stock audit is its own screen now (owner 16/12): an old link to it here goes there, only for users with the
-// audit's permission -- its permission alone, or a link that is the audit's own ("Ocultar sin stock" or a panel).
-// Without that permission the board ignores those params, as /auditoria-stock would only send them home.
+// The stock audit is a view of this page, locked (`vistaFija="auditoria"`, mounted at /auditoria-stock): an old link
+// to it here goes there, only for users with the audit's permission -- its permission alone, or a link that is the
+// audit's own ("Ocultar sin stock" or a panel). Without that permission the board ignores those params, as
+// /auditoria-stock would only send them home. In the audit view that redirect never fires.
 const AUDIT_PERMISSION = 'ml_publicaciones.ver_auditoria_stock';
 const AUDIT_TABS = ['auditoria', 'auditoria_valor'];
 // What such a link carries over: the filters the audit screen reads, named the same.
 const AUDIT_LINK_PARAMS = ['q', 'canal', 'marcas', 'categorias', 'subcategorias', 'pms', 'sin_stock'];
+// The audit view's "Promo aplicada" chips (the URL's `promo_aplicada`, as Publicaciones ML names it).
+const PROMO_APLICADA_VALUES = ['con', 'sin'];
+const PROMO_APLICADA_LABELS = { con: 'Con promo aplicada', sin: 'Sin promo aplicada' };
+// The audit view's subtitle: the stock is today's, the sales follow the Período.
+const AUDITORIA_DESCRIPCION = 'Stock a costo en USD y ARS por marca, categoría y producto; las ventas siguen el período elegido';
 const VISTA_NOMBRES = { [RESUMEN_VENDEDORES]: 'Resumen por vendedor', [RESUMEN_CLIENTES]: 'Clientes' };
 const GROUP_OPTIONS = [
   { value: 'product', label: 'Producto' },
@@ -220,6 +239,9 @@ const COSTO_HINTS = {
 
 const ROWS_WITHOUT_OPERATIONS_HINT = 'Sin operaciones en el período, pero hay filas de esta tienda con los filtros actuales';
 
+/** The audit view's "Promo aplicada" of a URL (`con` | `sin`, else none). */
+const promoAplicadaOf = (params) => (PROMO_APLICADA_VALUES.includes(params.get('promo_aplicada')) ? params.get('promo_aplicada') : '');
+
 /** The tooltip of each store chip that counts 0 operations but still selects rows (`stores_with_rows`). */
 function storeChipHints({ options, counts }, facets) {
   const withRows = new Set(facets?.stores_with_rows ?? []);
@@ -259,7 +281,13 @@ const VISTA_DESCRIPCION = {
   todo: 'Todo: Mercado Libre y ventas por fuera, por producto',
 };
 
-export default function MetricasML() {
+/**
+ * `vistaFija="auditoria"` is the Auditoría de stock (owner 21/12: "era usar métricas hacer una vista que cambie la
+ * tabla a la de auditoría"): this same page -- period, search, filters, channel, panels, URL -- with the table and the
+ * KPI cards swapped for the audit's, and the board's requests, controls and exports left out.
+ */
+export default function MetricasML({ vistaFija = null }) {
+  const esAuditoria = vistaFija === 'auditoria';
   const { permisos, tienePermiso } = usePermisos();
   // A `tplink.solo` user (backend P5b): the TP store group with TP costs always on, no Gauss figure, no PM, and
   // "Agrupado" by tienda only. The backend enforces it; the screen offers nothing it would refuse.
@@ -268,7 +296,8 @@ export default function MetricasML() {
   // `ventas_ml.ver_dashboard`, Por fuera with `ventas_fuera.ver_metricas_pdf`, Todo with both. The page opens with any.
   const canales = canalesPermitidos(tienePermiso, { tpSolo });
   const canalesKey = canales.join(',');
-  const puedeVer = canales.length > 0;
+  // The audit view opens with its own permission alone (a viewer without Métricas' channels reads it on ML).
+  const puedeVer = esAuditoria ? tienePermiso(AUDIT_PERMISSION) : canales.length > 0;
   // The PDF upload (T3 wires the modal to this state): only with `ventas_fuera.subir_pdf`.
   const puedeSubirPdf = tienePermiso('ventas_fuera.subir_pdf');
   const [subirPdfAbierto, setSubirPdfAbierto] = useState(false);
@@ -285,14 +314,17 @@ export default function MetricasML() {
   // no Métricas permission, goes to its own screen, with the search, channel and product filters that screen reads
   // too; the board is never asked for it.
   const auditoriaLink = useMemo(() => {
-    if (!tienePermiso(AUDIT_PERMISSION)) return null;
+    if (esAuditoria || !tienePermiso(AUDIT_PERMISSION)) return null;
     const auditLink = searchParams.has('sin_stock') || AUDIT_TABS.includes(searchParams.get('tab'));
     if (!auditLink && puedeVer) return null;
     const next = new URLSearchParams();
     for (const key of AUDIT_LINK_PARAMS) if (searchParams.get(key)) next.set(key, searchParams.get(key));
     const query = next.toString();
     return query ? `/auditoria-stock?${query}` : '/auditoria-stock';
-  }, [tienePermiso, puedeVer, searchParams]);
+  }, [esAuditoria, tienePermiso, puedeVer, searchParams]);
+  useEffect(() => {
+    if (esAuditoria) document.title = 'Auditoría de stock';
+  }, [esAuditoria]);
   const navigate = useNavigate();
   useEffect(() => {
     if (auditoriaLink) navigate(auditoriaLink, { replace: true });
@@ -305,8 +337,9 @@ export default function MetricasML() {
 
   // The board's column layout (shown columns and widths) and its presets, per user on the server like Publicaciones
   // ML's (L60/L61): one view, `metricas`. A preset also keeps the board's params of the URL.
-  const layoutStore = useLayoutStore(METRICAS_VISTA);
-  const presets = usePresets(METRICAS_VISTA);
+  const vistaLayout = esAuditoria ? AUDITORIA_LAYOUT_VISTA : METRICAS_VISTA;
+  const layoutStore = useLayoutStore(vistaLayout);
+  const presets = usePresets(vistaLayout);
   const presetParams = useMemo(() => normalizeMetricasPresetParams(searchParams), [searchParams]);
   // A preset's params replace the board's params of the URL at once; the sync below then sets the view from them.
   const applyPresetParams = useCallback(
@@ -321,10 +354,11 @@ export default function MetricasML() {
   );
   // The remembered preset, against a link with the board's params (the link wins): the board waits for it.
   const presetEntry = usePresetEntry({
-    vista: METRICAS_VISTA,
+    vista: vistaLayout,
     store: layoutStore,
     presets,
-    hasListParams: Object.keys(presetParams).length > 0,
+    // The audit view keeps its filters in the URL and has no preset params to apply on entry.
+    hasListParams: esAuditoria || Object.keys(presetParams).length > 0,
     applyPresetParams,
   });
 
@@ -349,6 +383,9 @@ export default function MetricasML() {
   const [pubStatusExclude, setPubStatusExclude] = useState(fromUrl.pubStatusExclude);
   const [pubTypeExclude, setPubTypeExclude] = useState(fromUrl.pubTypeExclude);
   const [alerts, setAlerts] = useState(fromUrl.alerts);
+  // The audit view's own two filters, in the URL as Publicaciones ML names them (`sin_stock=ocultar`, `promo_aplicada`).
+  const [ocultarSinStock, setOcultarSinStock] = useState(() => esAuditoria && searchParams.get('sin_stock') === 'ocultar');
+  const [promoAplicada, setPromoAplicada] = useState(() => (esAuditoria ? promoAplicadaOf(searchParams) : ''));
   const [stock, setStock] = useState(fromUrl.stock);
   const [stockExclude, setStockExclude] = useState(fromUrl.stockExclude);
   const [ageing, setAgeing] = useState(fromUrl.ageing);
@@ -372,6 +409,7 @@ export default function MetricasML() {
   // Por fuera's "Resumen por vendedor" (vpf-vendedores-multi L1): one row per salesperson instead of the board's rows.
   const [resumen, setResumen] = useState(fromUrl.resumen);
   // The channel shown: the chosen one while the viewer may use it (permissions can arrive after the first render).
+  // With none of Métricas' channels (an audit-only viewer) it is ML, as the audit always had.
   const canal = canalInicial(canalElegido, canales);
   const esFuera = canal === 'fuera';
   const esMl = canal === 'ml';
@@ -513,6 +551,10 @@ export default function MetricasML() {
       setEmpresas(view.empresas);
       setVendedores(view.vendedores);
       setResumen(view.resumen);
+      if (esAuditoria) {
+        setOcultarSinStock(searchParams.get('sin_stock') === 'ocultar');
+        setPromoAplicada(promoAplicadaOf(searchParams));
+      }
       setOffset(0);
       return;
     }
@@ -541,6 +583,13 @@ export default function MetricasML() {
       vendedores,
       resumen,
     }, searchParams);
+    // writeMetricasUrl leaves the audit view's two params alone: they follow their state here.
+    if (esAuditoria) {
+      if (ocultarSinStock) next.set('sin_stock', 'ocultar');
+      else next.delete('sin_stock');
+      if (promoAplicada) next.set('promo_aplicada', promoAplicada);
+      else next.delete('promo_aplicada');
+    }
     if (next.toString() !== current) {
       writtenQueryRef.current = next.toString();
       setSearchParams(next, { replace: true });
@@ -574,6 +623,9 @@ export default function MetricasML() {
     setSearchParams,
     puedeVerGanancia,
     auditoriaLink,
+    esAuditoria,
+    ocultarSinStock,
+    promoAplicada,
   ]);
 
   // The sort follows the grouping while it is the default one: by publication, the listing type (Clásica first).
@@ -633,7 +685,8 @@ export default function MetricasML() {
   const requestSortKey = ivaSortKey(sortKey, sinIva);
 
   const cargar = useCallback(async () => {
-    if (!puedeVer || auditoriaLink) return;
+    // The audit view asks the audit, never the board.
+    if (!puedeVer || auditoriaLink || esAuditoria) return;
     const requestId = ++latestRequestRef.current;
     setLoading(true);
     setErrorKind(null);
@@ -674,7 +727,7 @@ export default function MetricasML() {
     } finally {
       if (requestId === latestRequestRef.current) setLoading(false);
     }
-  }, [puedeVer, auditoriaLink, filterParams, requestSortKey, sort.desc, pageSize, allRows, isPhone, offset, rejectTp]);
+  }, [puedeVer, auditoriaLink, esAuditoria, filterParams, requestSortKey, sort.desc, pageSize, allRows, isPhone, offset, rejectTp]);
 
   // The next part of "Todos": the same params from the next offset, its rows appended (once each, by key). The KPIs,
   // the chips and the total stay the first part's, and so do the open rows. A part of a board that is no longer the
@@ -837,6 +890,8 @@ export default function MetricasML() {
     setSoloConVentas(true);
     setEmpresas([]);
     setVendedores([]);
+    setOcultarSinStock(false);
+    setPromoAplicada('');
     setOffset(0);
   };
 
@@ -856,12 +911,31 @@ export default function MetricasML() {
     () => metricasKpiOptions(board?.kpis, { canSeeMargin: margenCompleto, groupBy, tpSolo }).filter((option) => !ocultas.has(option.id)),
     [board?.kpis, margenCompleto, groupBy, tpSolo, ocultas],
   );
-  const { isVisible: kpiVisible, pickerTable: kpiPicker } = useHiddenKpis('metricas-ml.kpis-ocultos', kpiOptions);
+  const { isVisible: kpiVisible, pickerTable: kpiPicker } = useHiddenKpis(
+    esAuditoria ? AUDIT_KPIS_STORAGE_KEY : 'metricas-ml.kpis-ocultos',
+    esAuditoria ? AUDIT_KPI_OPTIONS : kpiOptions,
+  );
   const paneles = usePanelLayout('paneles_metricas', PANELES);
   const kpiVisibleFigura = (id) => kpiVisible(id) && !ocultas.has(id);
   // "Filas finas": the board's Sheets-like density, remembered per browser; only the look changes.
   const { dense, toggleDense } = useRowDensity('metricas-ml.filas-finas');
   const periodLabel = PERIOD_LABELS[range.filtro] || 'período';
+  // The audit view's data: the page's period, search and filters (`auditFilterParams` speaks the audit's vocabulary).
+  const auditFilters = {
+    canal,
+    searchQuery,
+    productFilters,
+    ocultarSinStock,
+    storeFilter,
+    pubStatus,
+    pubType,
+    pubStatusExclude,
+    pubTypeExclude,
+    promoAplicada,
+  };
+  const auditoria = useMetricasAuditoria({ ...auditFilters, dateFrom: range.desde, dateTo: range.hasta, enabled: esAuditoria && puedeVer });
+  const auditFacets = useAuditFacets(auditProductScopeParams(auditFilters), esAuditoria && puedeVer);
+  const auditColumns = useAuditColumns({ audit: auditoria, layoutStore, periodLabel });
   const shownDimension = tpSolo ? TP_SOLO_DIMENSION : dimension;
   const columnDefs = useMemo(
     // `null` while Por fuera's VAT choice is unknown: the header names neither until the layout answers.
@@ -906,6 +980,8 @@ export default function MetricasML() {
       ageing.length ||
       ageingExclude.length ||
       (!esMl && (empresas.length || vendedores.length)) ||
+      ocultarSinStock ||
+      promoAplicada ||
       !soloConVentas,
   );
   const noun = { publication: 'publicaciones', group: 'grupos' }[groupBy] ?? 'productos';
@@ -942,7 +1018,7 @@ export default function MetricasML() {
   // Por fuera only: the board's rows, one row per salesperson (vpf-vendedores-multi L1) or one per customer (PR2),
   // under the same filters.
   const vista = esFuera && VISTA_NOMBRES[resumen] ? resumen : '';
-  const findOn = puedeVer && !isPhone && groupBy !== 'group' && !vista;
+  const findOn = puedeVer && !esAuditoria && !isPhone && groupBy !== 'group' && !vista;
   // buscar-en-tabla: find a text in the WHOLE board (every page, every part of "Todos"), with the board's own filters
   // and sort; the page goes to the match and the table marks its row. Not in the grouped view (its rows are groups),
   // the phone cards or the summary views (no table).
@@ -1030,6 +1106,8 @@ export default function MetricasML() {
     <FacetChips
       label="Filtrar por tienda oficial"
       {...storeChips}
+      // The audit view has no store counts: no chip carries a (false) 0.
+      counts={esAuditoria ? null : storeChips.counts}
       hints={storeChipHints(storeChips, facets)}
       total={facets?.stores_total}
       onChange={withReset(setStoreFilter)}
@@ -1224,13 +1302,14 @@ export default function MetricasML() {
     return (
       <div className={styles.container}>
         <div className={styles.errorBar}>
-          <ShieldAlert size={16} /> No tenés permiso para ver Métricas.
+          <ShieldAlert size={16} /> {esAuditoria ? 'No tenés permiso para ver la auditoría de stock.' : 'No tenés permiso para ver Métricas.'}
         </div>
       </div>
     );
   }
 
-  if (isPhone) {
+  // The audit view has no phone board: it draws the desktop layout there.
+  if (isPhone && !esAuditoria) {
     const { chips: filterChips, count: filterCount } = activeFilterChips({
       groupBy,
       storeLabel: storeFilter ? (storeChips.labels?.[storeFilter] ?? getLabel(storeFilter)) : null,
@@ -1528,13 +1607,91 @@ export default function MetricasML() {
     </div>
   );
 
+  // The Auditoría view's panels (S9): the filters it applies, its KPI cards and its table. What the audit cannot apply
+  // (Agrupar, Comparar, Solo con ventas, Stock, Ageing, Alertas, Publicidad, Costos TP, Costo, IVA, Empresa, Vendedor) is
+  // not drawn: a filter is never shown and ignored.
+  const filtrosAuditoriaPanel = (
+    <section className={styles.filterCard} aria-label="Filtros">
+      {canalControl && <div className={styles.filterBand}>{canalControl}</div>}
+      <div className={styles.filterBand}>
+        {!tpSolo && (
+          <div className={styles.filterGroup}>
+            <span
+              className={styles.filterLabel}
+              title="La tienda oficial ACTUAL de la publicación"
+            >
+              Tienda:
+            </span>
+            {storeControl}
+          </div>
+        )}
+        <div className={styles.filterGroup}>
+          <span className={styles.filterLabel}>Promo aplicada:</span>
+          <PromoAplicadaChips
+            options={PROMO_APLICADA_VALUES}
+            labels={PROMO_APLICADA_LABELS}
+            promo={auditFacets.promo}
+            loading={!auditFacets.loaded}
+            activeValue={promoAplicada}
+            onChange={(value) => setPromoAplicada(value)}
+          />
+        </div>
+        <OcultarSinStock value={ocultarSinStock} onChange={setOcultarSinStock} />
+      </div>
+      <div className={styles.filterBand}>
+        <div className={styles.filterGroup} role="group" aria-label="Filtros de producto">
+          <span className={styles.filterLabel}>Producto:</span>
+          <AuditProductFilters
+            value={productFilters}
+            onChange={setProductFilters}
+            facet={auditFacets.product}
+            hidePm={tpSolo}
+            hideMarca={tpSolo}
+          />
+        </div>
+        <span className={styles.divider} aria-hidden="true" />
+        <div className={styles.filterGroup}>
+          <span className={styles.filterLabel} title="Último estado informado por el ERP">
+            Publicación:
+          </span>
+          {pubStatusControl}
+          <span className={styles.subLabel}>Tipo:</span>
+          {pubTypeControl}
+        </div>
+        <div className={styles.spacer} />
+        {hasActiveFilters && (
+          <button type="button" className={styles.clearFilters} onClick={clearFilters}>
+            <FilterX size={14} /> Limpiar filtros
+          </button>
+        )}
+      </div>
+    </section>
+  );
+  const auditItems = [
+    { id: 'filtros', label: 'Filtros', node: filtrosAuditoriaPanel },
+    { id: 'kpis', label: 'Resumen', node: <AuditoriaValorStock audit={auditoria} isVisible={kpiVisible} /> },
+    { id: 'tabla', label: 'Auditoría', node: <AuditoriaTable audit={auditoria} columns={auditColumns} periodLabel={periodLabel} /> },
+  ];
+
+  // The picker lists only the panels this view draws (the same layout, `paneles_metricas`).
+  const auditPaneles = {
+    ...paneles,
+    pickerTable: {
+      getAllLeafColumns: () =>
+        paneles.pickerTable
+          .getAllLeafColumns()
+          .filter((column) => auditItems.some((item) => item.id === column.id))
+          .map((column) => ({ ...column, columnDef: { ...column.columnDef, header: auditItems.find((item) => item.id === column.id).label } })),
+    },
+  };
+
   return (
     <div className={styles.container}>
       <header className={styles.header}>
         <div className={styles.headerLeft}>
           {/* One page for every channel (vpf-pdf-metricas L26 A): the subtitle names the chosen view. */}
-          <h1>Métricas</h1>
-          <p className={styles.description}>{VISTA_DESCRIPCION[canal] ?? VISTA_DESCRIPCION.ml}</p>
+          <h1>{esAuditoria ? 'Auditoría de stock' : 'Métricas'}</h1>
+          <p className={styles.description}>{esAuditoria ? AUDITORIA_DESCRIPCION : (VISTA_DESCRIPCION[canal] ?? VISTA_DESCRIPCION.ml)}</p>
         </div>
         <div className={styles.headerActions}>
           {freshnessText && (
@@ -1543,7 +1700,7 @@ export default function MetricasML() {
               {freshnessText}
             </span>
           )}
-          {puedeSubirPdf && (
+          {puedeSubirPdf && !esAuditoria && (
             <button
               type="button"
               className="btn-tesla outline sm"
@@ -1555,30 +1712,40 @@ export default function MetricasML() {
               Subir PDF de ventas
             </button>
           )}
-          <PresetMenu
-            presets={presets}
-            view={columnLayout}
-            presetParams={presetParams}
-            applyPresetParams={applyPresetParams}
-            normalizeParams={normalizeMetricasPresetParams}
-            canShare={tienePermiso(SHARED_PRESETS_PERMISSION)}
-          />
-          <ColumnPicker table={columnLayout.pickerTable} onReorder={columnLayout.reorder} onReset={columnLayout.reset} />
+          {esAuditoria ? (
+            <AuditColumnTools presets={presets} columns={auditColumns} />
+          ) : (
+            <>
+              <PresetMenu
+                presets={presets}
+                view={columnLayout}
+                presetParams={presetParams}
+                applyPresetParams={applyPresetParams}
+                normalizeParams={normalizeMetricasPresetParams}
+                canShare={tienePermiso(SHARED_PRESETS_PERMISSION)}
+              />
+              <ColumnPicker table={columnLayout.pickerTable} onReorder={columnLayout.reorder} onReset={columnLayout.reset} />
+            </>
+          )}
           <ColumnPicker table={kpiPicker} label="Indicadores" icon={Gauge} groupLabel="Elegir indicadores visibles" />
-          <PanelesPicker paneles={paneles} />
-          <button type="button" className={`btn-tesla outline sm ${styles.densityToggle}`} aria-pressed={dense} onClick={toggleDense}>
-            <Rows4 size={14} />
-            Filas finas
-          </button>
-          <button type="button" className="btn-tesla outline sm" onClick={handleExport} disabled={exporting}>
-            <Download size={14} />
-            {exporting ? 'Exportando…' : 'Exportar CSV'}
-          </button>
-          {sheetsEnabled && (
-            <button type="button" className="btn-tesla outline sm" onClick={handleSheetsExport} disabled={exportingSheets}>
-              <FileSpreadsheet size={14} />
-              {exportingSheets ? 'Exportando a Sheets…' : 'Exportar a Sheets'}
-            </button>
+          <PanelesPicker paneles={esAuditoria ? auditPaneles : paneles} />
+          {!esAuditoria && (
+            <>
+              <button type="button" className={`btn-tesla outline sm ${styles.densityToggle}`} aria-pressed={dense} onClick={toggleDense}>
+                <Rows4 size={14} />
+                Filas finas
+              </button>
+              <button type="button" className="btn-tesla outline sm" onClick={handleExport} disabled={exporting}>
+                <Download size={14} />
+                {exporting ? 'Exportando…' : 'Exportar CSV'}
+              </button>
+              {sheetsEnabled && (
+                <button type="button" className="btn-tesla outline sm" onClick={handleSheetsExport} disabled={exportingSheets}>
+                  <FileSpreadsheet size={14} />
+                  {exportingSheets ? 'Exportando a Sheets…' : 'Exportar a Sheets'}
+                </button>
+              )}
+            </>
           )}
         </div>
       </header>
@@ -1609,7 +1776,7 @@ export default function MetricasML() {
 
       <PanelStack
         paneles={paneles}
-        items={[
+        items={esAuditoria ? auditItems : [
           { id: 'filtros', label: 'Filtros', node: filtrosPanel },
           { id: 'publicidad', label: 'Publicidad restada', node: ads?.waterfall ? <PublicidadRestada ads={ads} /> : null },
           {
@@ -1674,7 +1841,7 @@ export default function MetricasML() {
           },
         ]}
       />
-      {subirPdfAbierto && (
+      {subirPdfAbierto && !esAuditoria && (
         <SubirPdfModal isOpen onClose={() => setSubirPdfAbierto(false)} onCargado={() => cargar()} />
       )}
     </div>

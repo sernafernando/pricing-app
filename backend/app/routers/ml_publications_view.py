@@ -78,6 +78,7 @@ from app.schemas.sell_in_out_producto import SellInOutProducto
 from app.services import oc_pendiente, pm_scope
 from app.services.costo_si import lote
 from app.services.ml_daily_metrics import acceso_canal, board, kpi_strip
+from app.services.ml_daily_metrics.periodo import resolve_period
 from app.services.ml_daily_metrics import visibilidad as vis
 from app.services.ml_daily_metrics.sales import NO_PRODUCT
 from app.services import envio_producto_eleccion as envio_producto
@@ -307,6 +308,7 @@ class MetricsOut(BaseModel):
 
     units_7d: int
     units_30d: int
+    unidades_periodo: Optional[int] = None  # the units over the request's period (date_from..date_to)
     series_units_90d: list[int]
     gross_30d: float
     last_sale_at: Optional[datetime] = None
@@ -849,12 +851,16 @@ class StockPorOrigenOut(BaseModel):
 
 
 class StockAuditSalesOut(BaseModel):
-    """A row's sales over the last 30 business days, its publications' Board rows summed (a variant's units in base
-    units on its base row). Total Gauss and the markups (the Board's ratio of the sums; the `_sell_` ones with sell
-    in / sell out applied, null where neither applies) are present only with `ml_metricas.ver_ganancia`."""
+    """A row's sales over the request's period (`date_from`..`date_to`, default the last 30 business days), its
+    publications' Board rows summed (a variant's units in base units on its base row). The `_30d` names are kept:
+    `facturado_30d`, Total Gauss and the markups are over the period; `unidades_7d` / `unidades_30d` are the windows
+    ending on `date_to`; `unidades_periodo` the units over the period. Rotación figures always stand at today. Total
+    Gauss and the markups (the Board's ratio of the sums; the `_sell_` ones with sell in / sell out applied, null
+    where neither applies) are present only with `ml_metricas.ver_ganancia`."""
 
     unidades_7d: int
     unidades_30d: int
+    unidades_periodo: Optional[int] = None  # the units over the request's period (date_from..date_to)
     facturado_30d: float
     total_gauss_30d: Optional[float] = None
     markup_30d: Optional[float] = None
@@ -1010,6 +1016,13 @@ class StockAuditKpisOut(BaseModel):
     productos_sin_promo_aplicada: Optional[int] = None
 
 
+class StockAuditPeriodOut(BaseModel):
+    """The period the sales columns were read over (the request's, else the last 30 days up to today)."""
+
+    date_from: date
+    date_to: date
+
+
 class StockAuditResponse(BaseModel):
     # with grupo_marca / grupo_categoria: the drilled brand's and category's names, as their rows show them
     grupo_nombres: Optional[StockGroupOut] = None
@@ -1023,6 +1036,7 @@ class StockAuditResponse(BaseModel):
     can_see_margin: bool  # ml_metricas.ver_ganancia: its Total Gauss and markups
     tipo_cambio: Optional[float] = None  # the BNA USD selling rate the ARS / USD values use
     tipo_cambio_fecha: Optional[date] = None
+    periodo: Optional[StockAuditPeriodOut] = None
     kpis: StockAuditKpisOut
 
 
@@ -1132,6 +1146,7 @@ def filter_query(
     producto: Optional[str] = Query(None, description="one product id (the publications of a tree node)"),
     sin_producto: Optional[bool] = Query(None, description="publications with no linked product (a tree node)"),
     tipo: Optional[str] = Query(None, description="csv of clasica,premium,catalogo,full"),
+    tipo_excluir: Optional[str] = Query(None, description="csv of clasica,premium,catalogo,full to leave out"),
     vinculo: Optional[str] = Query(
         None, description="csv of auto,manual,sin_producto,conflicto,no_evaluado,sku_divergente"
     ),
@@ -1240,6 +1255,7 @@ def filter_query(
             producto=producto,
             sin_producto=sin_producto,
             tipo=tipo,
+            tipo_excluir=tipo_excluir,
             vinculo=vinculo,
             stock=stock,
             evento=evento,
@@ -1465,6 +1481,7 @@ def _metrics_out(row: board.Row, with_margin: bool) -> dict[str, Any]:
     out: dict[str, Any] = {
         "units_7d": row.windows["7d"],
         "units_30d": row.windows["30d"],
+        "unidades_periodo": row.units,
         "series_units_90d": row.series_units,
         "gross_30d": kpi_strip.round_money(row.gross),
         "last_sale_at": row.last_sale_at,
@@ -1480,11 +1497,22 @@ def _metrics_out(row: board.Row, with_margin: bool) -> dict[str, Any]:
     return out
 
 
-def _attach_metrics(items: list[dict[str, Any]], by_mla: dict[str, board.Row], with_margin: bool) -> None:
-    """`metrics` (null without a Board row) and `sales_30d` (zero without sales) on every row of the page."""
+def _attach_metrics(
+    items: list[dict[str, Any]],
+    by_mla: dict[str, board.Row],
+    with_margin: bool,
+    now: Optional[dict[str, board.Row]] = None,
+) -> None:
+    """`metrics` (null without a Board row) and `sales_30d` (zero without sales) on every row of the page. `now`: the
+    rows over the fixed window up to today, read apart when the period ends before it: the last sale and the ageing
+    stay as of today, whatever the period."""
     for item in items:
         found = by_mla.get(item["item_id"])
         item["metrics"] = _metrics_out(found, with_margin) if found else None
+        if now is not None and item["metrics"] is not None:
+            current = now.get(item["item_id"])
+            item["metrics"]["last_sale_at"] = current.last_sale_at if current else None
+            item["metrics"]["ageing_days"] = current.ageing_days if current else None
         sales: dict[str, Any] = {
             "units": found.windows["30d"] if found else 0,
             "gross": kpi_strip.round_money(found.gross) if found else 0.0,
@@ -1614,6 +1642,28 @@ def items_ask(
     return ItemsAsk(can_see_margin, can_see_sales, sort, markup_filter, ads_status, _ads_plan(ads_provider, ads_status))
 
 
+@dataclass(frozen=True)
+class SalesPeriod:
+    """The sales period of a stock audit or publications request.
+
+    `applied` is always the one the Board reads (the request's, else the last 30 days up to today); `asked` is None
+    when it is that default, so the service reads exactly what it always did."""
+
+    applied: tuple[date, date]
+    asked: Optional[tuple[date, date]]
+
+
+def sales_periodo(
+    date_from: Optional[str] = Query(None, description="YYYY-MM-DD, inclusive (default: 29 days before date_to)"),
+    date_to: Optional[str] = Query(None, description="YYYY-MM-DD, inclusive (default: today)"),
+) -> SalesPeriod:
+    """The sales period of a stock audit request, validated as `GET /ml-metricas/board` does (same defaults, limits
+    and 422 messages): the sales columns follow it, the stock never does."""
+    desde, hasta = resolve_period(date_from, date_to)
+    is_default = (desde, hasta) == row_metrics.window(board.today_business())
+    return SalesPeriod((desde, hasta), None if is_default else (desde, hasta))
+
+
 def _facet_counts(db: Session, f: PublicationFilter) -> dict[str, Any]:
     """The chip counts of `f` (`listing.facets`, the promo axis included) and the Marca / Subcategoría lists
     (pubml-filtros S2): what `/items?facets=true` and `/facets` answer alike. `f`'s PM pairs must be resolved."""
@@ -1629,6 +1679,7 @@ def get_items(
     user: Usuario = Depends(require_algun_permiso(PERMISOS_ITEMS)),  # first: who may ask comes before what is asked
     f: PublicationFilter = Depends(filter_query),
     ask: ItemsAsk = Depends(items_ask),
+    period: SalesPeriod = Depends(sales_periodo),
     limit: int = Query(listing.DEFAULT_LIMIT, ge=1, le=listing.MAX_LIMIT),
     offset: int = Query(0, ge=0),
     facets: bool = False,
@@ -1675,14 +1726,21 @@ def get_items(
                 lines_db=auth_db,  # the PPP and sell in lines under the cost (only with the markup: same gate)
             )
         if can_see_sales:
+            mlas = [item["item_id"] for item in page.items]
+            # the period only when asked: an unasked read is the one this list always made
+            own = {} if period.asked is None else {"periodo": period.asked}
             with timer.stage("metrics"):
-                by_mla = row_metrics.metrics_by_mla(
-                    db, [item["item_id"] for item in page.items], sell_in_out=can_see_margin
+                by_mla = row_metrics.metrics_by_mla(db, mlas, sell_in_out=can_see_margin, **own)
+                # a period ending before today: the last sale and the ageing are read apart, as of today
+                now = (
+                    row_metrics.metrics_by_mla(db, mlas, sell_in_out=can_see_margin)
+                    if period.asked is not None and period.asked[1] != board.today_business()
+                    else None
                 )
-            _attach_metrics(page.items, by_mla, with_margin=can_see_margin)
+            _attach_metrics(page.items, by_mla, with_margin=can_see_margin, now=now)
             if desglose_envio:
                 with timer.stage("envio"):
-                    splits = row_metrics.fulfillment_by_mla(db, [item["item_id"] for item in page.items])
+                    splits = row_metrics.fulfillment_by_mla(db, mlas, **own)
                 _attach_envio(page.items, splits)
         with timer.stage("promo"):
             _attach_promo_aplicada(page.items)
@@ -2149,6 +2207,7 @@ def _read_stock_audit(
     page: Optional[slice] = None,
     canal: str = stock_audit.CANAL_ML,
     ocultar_sin_stock: bool = False,
+    periodo: Optional[tuple[date, date]] = None,
 ) -> _StockAuditRead:
     """The stock audit for `user` (the view and its export share it): the order checked against what the caller may
     see (422 unknown, 403 a sales or margin order without its permission), every row built, narrowed to the drilled
@@ -2202,6 +2261,7 @@ def _read_stock_audit(
             today=board.today_business(),
             canal=canal,
             alcance=alcance,
+            periodo=periodo,
         )
     except FilterError as exc:
         raise _unprocessable(exc) from exc
@@ -2312,6 +2372,7 @@ def get_stock_audit(
     offset: int = Query(0, ge=0),
     level: StockAuditLevel = Depends(stock_audit_level),
     canal: str = Depends(stock_audit_canal),
+    period: SalesPeriod = Depends(sales_periodo),
     ocultar_sin_stock: bool = Query(
         False, description="hide the rows whose stock (ERP + Full) is 0 (metricas-auditoria S6); off by default"
     ),
@@ -2333,6 +2394,7 @@ def get_stock_audit(
         page=slice(offset, offset + limit),
         canal=canal,
         ocultar_sin_stock=ocultar_sin_stock,
+        periodo=period.asked,
     )
     drilled = (
         {"grupo_nombres": stock_audit.drill_names(read.audit, level.grupo_marca, level.grupo_categoria)}
@@ -2351,6 +2413,7 @@ def get_stock_audit(
         "dir": dir,
         "tipo_cambio": read.rate.usd_ars,
         "tipo_cambio_fecha": read.rate.fecha,
+        "periodo": {"date_from": period.applied[0], "date_to": period.applied[1]},
         "kpis": stock_audit.kpis(read.audit, read.started),
     }
 
@@ -2371,6 +2434,10 @@ def get_stock_audit_facets(
         f = listing.resolve_pm_pairs(db, f)
         scoped = _in_pm_scope(f, user, auth_db)
         product = listing.product_options(db, f, scope=None if scoped is f else scoped)
+        started = _started_promotions()
+        # the promo counts over the audit's own set (its PM scope too), ignoring `promo_aplicada`; null, never 0,
+        # when the promotions database cannot be read
+        promo = None if started is None else listing.promo_facet(db, scoped, started)
     except FilterError as exc:
         raise _unprocessable(exc) from exc
     except DBAPIError as exc:
@@ -2379,7 +2446,7 @@ def get_stock_audit_facets(
         raise
     finally:
         db.rollback()  # ends the read-only work (and its SET LOCAL); nothing was written
-    return {"product": product}
+    return {"product": product, "promo": promo}
 
 
 def _attach_group_products(read: _StockAuditRead, groups: list[dict[str, Any]], orden: str, dir: str) -> None:
@@ -2405,6 +2472,7 @@ def export_stock_audit(
     dir: str = Query("desc", pattern="^(asc|desc)$"),
     level: StockAuditLevel = Depends(stock_audit_level),
     canal: str = Depends(stock_audit_canal),
+    period: SalesPeriod = Depends(sales_periodo),
     ocultar_sin_stock: bool = Query(
         False, description="hide the rows whose stock (ERP + Full) is 0 (metricas-auditoria S6); off by default"
     ),
@@ -2414,7 +2482,18 @@ def export_stock_audit(
     """The Auditoría de stock as an Excel workbook (L7): EVERY row of the view (not the page) in its order, with the
     same filters and permissions, each base product followed by its variants and packs (`export.stock_audit_lines`).
     The audit is built in memory as the view builds it, so the file is one response, not a stream."""
-    read = _read_stock_audit(user, f, orden, dir, db, auth_db, level, canal=canal, ocultar_sin_stock=ocultar_sin_stock)
+    read = _read_stock_audit(
+        user,
+        f,
+        orden,
+        dir,
+        db,
+        auth_db,
+        level,
+        canal=canal,
+        ocultar_sin_stock=ocultar_sin_stock,
+        periodo=period.asked,
+    )
     rows = [_stock_audit_out(read, r, orden, dir) for r in read.ordered]
     if read.nivel != stock_audit.PRODUCTO:
         _attach_group_products(read, rows, orden, dir)
@@ -2425,7 +2504,9 @@ def export_stock_audit(
     faltan = ids - costo_si.keys()
     if faltan:
         costo_si.update(lote.actuales(auth_db, faltan, tipo_cambio=read.rate.usd_ars))
-    lines = export.stock_audit_lines(rows, sales=read.can_see_sales, margin=read.can_see_margin, costo_si=costo_si)
+    lines = export.stock_audit_lines(
+        rows, sales=read.can_see_sales, margin=read.can_see_margin, costo_si=costo_si, periodo=period.asked
+    )
     filename = f"publicaciones-ml-auditoria-stock-{date.today().isoformat()}.xlsx"
     return Response(
         export.workbook(lines, "Auditoría de stock"),

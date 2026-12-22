@@ -2537,7 +2537,8 @@ class Board:
         numeric, and Postgres' `round` is half away from zero like ROUND_HALF_UP), counts truncated (`int`), units
         times the factor. A group without any row on the board is absent.
 
-        Keys: `rows` (how many rows added), `units_7d`, `units_30d`, `gross`, `tg`, `mtg`, `costo`, the
+        Keys: `rows` (how many rows added), `units_7d`, `units_30d`, `units_period` (the units over the filter's
+        period, `date_from`..`date_to`), `gross`, `tg`, `mtg`, `costo`, the
         `ConSo` sell out fields (None without `sell_in_out`), `last_sale_at`
         (the latest), `ageing_sold` (the least ageing of the rows that sold) and `ageing_unsold` (the most of the
         ones that never did, never below 0)."""
@@ -2558,6 +2559,7 @@ class Board:
             func.count().label("rows"),
             func.sum(func.trunc(func.coalesce(R.w7d, 0)) * m.c.factor).label("units_7d"),
             func.sum(func.trunc(func.coalesce(R.w30d, 0)) * m.c.factor).label("units_30d"),
+            func.sum(func.trunc(func.coalesce(R.units, 0)) * m.c.factor).label("units_period"),
             money(R.gross).label("gross"),
             money(R.tg).label("tg"),
             money(R.mtg).label("mtg"),
@@ -2580,6 +2582,7 @@ class Board:
                 "rows": int(r["rows"]),
                 "units_7d": r["units_7d"],
                 "units_30d": r["units_30d"],
+                "units_period": r["units_period"],
                 "gross": r["gross"],
                 "tg": r["tg"],
                 "mtg": r["mtg"],

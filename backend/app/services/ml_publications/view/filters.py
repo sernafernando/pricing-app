@@ -157,6 +157,7 @@ class PublicationFilter:
     # (`product_select`); the publication views list nothing, since no publication can match.
     sin_mla: bool = False
     listing: tuple[str, ...] = ()
+    listing_exclude: tuple[str, ...] = ()  # `tipo_excluir`: the publications of NONE of these listing types
     link: tuple[str, ...] = ()
     stock: tuple[str, ...] = ()
     event_types: tuple[str, ...] = ()
@@ -421,6 +422,7 @@ def parse_filter(
     producto: Optional[str] = None,
     sin_producto: Optional[bool] = None,
     tipo: Optional[str] = None,
+    tipo_excluir: Optional[str] = None,
     vinculo: Optional[str] = None,
     stock: Optional[str] = None,
     evento: Optional[str] = None,
@@ -476,6 +478,7 @@ def parse_filter(
         producto=_producto(producto),
         sin_producto=bool(sin_producto),
         listing=_vocabulary("tipo", tipo, LISTING_VALUES),
+        listing_exclude=_vocabulary("tipo_excluir", tipo_excluir, LISTING_VALUES),
         link=_vocabulary("vinculo", vinculo, LINK_VALUES),
         stock=_vocabulary("stock", _without_retired(stock, RETIRED_STOCK_VALUES), STOCK_VALUES),
         event_types=event_types,
@@ -1353,6 +1356,9 @@ def conditions(f: PublicationFilter, skip: Optional[str] = None) -> list[ColumnE
         where.append(T.i.family_id == f.family_id)
     if f.listing and skip != "listing":
         where.append(_any_of(listing_clauses(), f.listing))
+    if f.listing_exclude and skip != "listing":
+        # a NULL listing type matches no type, so it is never excluded (`coalesce`: NOT NULL would drop the row)
+        where.append(not_(func.coalesce(_any_of(listing_clauses(), f.listing_exclude), false())))
     if f.link and skip != "link":
         where.append(_link(f))
     if f.stock and skip != "stock":
@@ -1419,6 +1425,7 @@ def publication_filter_in(f: PublicationFilter) -> Optional[str]:
         ("familia", f.family_id is not None),
         ("sin_producto", f.sin_producto),
         ("tipo", bool(f.listing)),
+        ("tipo_excluir", bool(f.listing_exclude)),
         ("vinculo", bool(f.link)),
         ("stock", any(value not in PRODUCT_STOCK for value in f.stock)),
         ("evento", bool(f.event_types)),

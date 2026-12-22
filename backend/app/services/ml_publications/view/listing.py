@@ -1061,6 +1061,12 @@ def _promo_counts(db: Session, f: PublicationFilter, started: frozenset[str]) ->
     return _flags(db, own, None, promo_clauses(started))[0]
 
 
+def promo_facet(db: Session, f: PublicationFilter, promo_mlas: frozenset[str]) -> dict[str, int]:
+    """The `promo` axis of `facets` alone (`con_promo` / `sin_promo`: the publications with and without a started
+    promotion, `promo_mlas`), over `f` without its own promo selection: the counts `/items?facets=true` gives."""
+    return _promo_counts(db, resolve_pm_pairs(db, f), promo_mlas)
+
+
 def facets(db: Session, f: PublicationFilter, promo_mlas: Optional[frozenset[str]] = None) -> dict[str, dict[str, int]]:
     """Counts per value of each facet axis: one grouped COUNT per axis over the base select, each axis with its
     own selection left out (so choosing a value never makes its siblings read zero). The brand values are keys as

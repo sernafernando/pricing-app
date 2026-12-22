@@ -411,7 +411,15 @@ def board_calls(monkeypatch) -> list[tuple]:
 def sales(unidades_7d: int, unidades_30d: int, facturado: float, **margin) -> dict:
     # these Board rows carry no daily series: the trends are empty (the Rotación columns are compared apart)
     trends = {"series_units_90d": [], **({"series_markup_90d": []} if margin else {})}
-    return {"unidades_7d": unidades_7d, "unidades_30d": unidades_30d, "facturado_30d": facturado, **trends, **margin}
+    # `board_row` sets the period's units to its 30 days' (the default period is the last 30 days)
+    return {
+        "unidades_7d": unidades_7d,
+        "unidades_30d": unidades_30d,
+        "unidades_periodo": unidades_30d,
+        "facturado_30d": facturado,
+        **trends,
+        **margin,
+    }
 
 
 ROTATION_KEYS = (

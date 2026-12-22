@@ -36,7 +36,7 @@ import logging
 import io
 from dataclasses import replace
 from decimal import Decimal
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime
 from typing import Annotated, Any, Callable, Dict, FrozenSet, List, NamedTuple, Optional, Sequence, Tuple, Union
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
@@ -90,10 +90,8 @@ from app.services.ml_promotions_service import (
     fetch_mlas_with_active_promo_type,
 )
 from app.services.promo_filter_resolver import resolve_promo_term
+from app.services.ml_daily_metrics.periodo import resolve_period
 from app.services.ml_daily_metrics.kpi_strip import (
-    MAX_BOARD_DATE,
-    MAX_PERIOD_DAYS,
-    MIN_BOARD_DATE,
     BoardKpisWithAds,
     BoardPeriod,
     KpiMoney,
@@ -123,7 +121,6 @@ def _nombres(requisitos: Tuple[Tuple[Tuple[str, ...], ...], ...]) -> str:
     return " y ".join(requisito[0][0] for requisito in requisitos)
 
 
-DEFAULT_PERIOD_DAYS = 30
 # The CSV streams this many rows per page, each page on its own short DB
 # session: memory and the pooled connection follow ONE page, never the file.
 EXPORT_PAGE_SIZE = 500
@@ -553,15 +550,6 @@ class GroupNodesResponse(BaseModel):
 # ── Params ───────────────────────────────────────────────────────
 
 
-def _parse_day(value: Optional[str], field: str) -> Optional[date]:
-    if not value:
-        return None
-    try:
-        return date.fromisoformat(value)
-    except ValueError as e:
-        raise HTTPException(status_code=422, detail=f"{field} inválida (YYYY-MM-DD): {value!r}") from e
-
-
 def _parse_choices(raw: Optional[str], field: str, allowed: Tuple[str, ...]) -> Tuple[str, ...]:
     values = parse_csv_strings(raw, field)
     bad = [v for v in values if v not in allowed]
@@ -716,22 +704,7 @@ def board_filter(
     if sort == "listing_kind" and group_by == "group":
         # A node groups publications of every kind: it has no kind to order by, and another order would be a lie.
         raise HTTPException(status_code=422, detail="sort=listing_kind no aplica a la vista agrupada")
-    hasta = _parse_day(date_to, "date_to") or board.today_business()
-    if not MIN_BOARD_DATE <= hasta <= MAX_BOARD_DATE:
-        raise HTTPException(
-            status_code=422,
-            detail=f"Fechas fuera de rango: entre {MIN_BOARD_DATE.isoformat()} y {MAX_BOARD_DATE.isoformat()}",
-        )
-    desde = _parse_day(date_from, "date_from") or hasta - timedelta(days=DEFAULT_PERIOD_DAYS - 1)
-    if desde > hasta:
-        raise HTTPException(status_code=422, detail="date_from es posterior a date_to")
-    if desde < MIN_BOARD_DATE or hasta > MAX_BOARD_DATE:
-        raise HTTPException(
-            status_code=422,
-            detail=f"Fechas fuera de rango: entre {MIN_BOARD_DATE.isoformat()} y {MAX_BOARD_DATE.isoformat()}",
-        )
-    if (hasta - desde).days + 1 > MAX_PERIOD_DAYS:
-        raise HTTPException(status_code=422, detail=f"El período no puede superar {MAX_PERIOD_DAYS} días")
+    desde, hasta = resolve_period(date_from, date_to)
     ads_level = _ads_level(publicidad, restar_publicidad)
     pub_status_in = _parse_choices(pub_status, "pub_status", board.PUB_STATUSES)
     pub_status_out = _parse_choices(pub_status_exclude, "pub_status_exclude", board.PUB_STATUSES)

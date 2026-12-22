@@ -75,7 +75,7 @@ const NO_FILTERS = { marcas: [], categorias: [], subcategorias: [], pms: [] };
 // The hook's last answer, for what no control offers (a sort the user may not ask for, as a saved preset could).
 let current = null;
 
-function Harness(props) {
+function Harness({ periodLabel, ...props }) {
   const audit = useMetricasAuditoria({
     canal: 'ml',
     searchQuery: '',
@@ -88,7 +88,7 @@ function Harness(props) {
   return (
     <>
       <AuditoriaValorStock audit={audit} />
-      <AuditoriaTable audit={audit} />
+      <AuditoriaTable audit={audit} periodLabel={periodLabel} />
     </>
   );
 }
@@ -97,7 +97,7 @@ const LEVEL_LABELS = { marca: 'Marca', categoria: 'Categoría', producto: 'Produ
 const auditCalls = () => publicacionesMlAPI.stockAudit.mock.calls.map(([params]) => params);
 const table = () => screen.getByRole('table', { name: 'Auditoría de stock' });
 const levels = () => within(screen.getByRole('group', { name: 'Ver por' }));
-const valorStock = () => within(screen.getByRole('region', { name: 'Valor stock' }));
+const valorStock = () => within(screen.getByRole('region', { name: 'Indicadores de la auditoría de stock' }).parentElement);
 const headers = () => within(table()).getAllByRole('columnheader').map((th) => th.textContent);
 const rowOf = (name) => within(table()).getByText(name, { selector: 'span' }).closest('tr');
 const cell = (row, key) => row.querySelector(`td[data-column="${key}"]`);
@@ -147,14 +147,14 @@ describe('S3-S7: the audit', () => {
     expect(auditCalls().at(-1)).toEqual({ q: 'notebook', marcas: 'DEMO', nivel: 'producto', orden: 'valor_total', dir: 'desc', limit: 50, offset: 0 });
   });
 
-  it('draws one row per base product, the rate line and the one Valor stock card', async () => {
+  it('draws one row per base product, the rate line and the KPI cards', async () => {
     const t = await audit();
     expect(t.getByText('Notebook Demo 14 i5 8GB 512GB')).toBeInTheDocument();
     expect(t.getByText('Cartucho Demo 01 negro')).toBeInTheDocument();
     expect(screen.getByText('$ 1.450,00')).toBeInTheDocument();
     expect(screen.getByText('Valor a costo SI sin IVA')).toBeInTheDocument();
     expect(valorStock().getByText('USD 24.247')).toBeInTheDocument();
-    expect(valorStock().queryByText('Con stock sin publicación activa')).not.toBeInTheDocument();
+    expect(valorStock().getByText('Con stock sin publicación activa')).toBeInTheDocument();
     expect(screen.getByText(/de 3 productos/)).toBeInTheDocument();
   });
 
@@ -190,6 +190,37 @@ describe('S3-S7: the audit', () => {
     expect(publicacionesMlAPI.items.mock.calls.at(-1)[0]).toMatchObject({ item_ids: '9001', limit: 100, offset: 0 });
     expect(t.getByText('Notebook Demo 14 i5 16GB 512GB')).toBeInTheDocument();
     expect(t.getByText('Promo aplicada')).toBeInTheDocument();
+  });
+
+  it('the publications under a product are asked for the same period (date_from / date_to)', async () => {
+    const user = userEvent.setup();
+    const t = await audit({ dateFrom: '2026-12-01', dateTo: '2026-12-07' });
+    await user.click(t.getByRole('button', { name: 'Abrir Notebook Demo 14 i5 8GB 512GB' }));
+    await t.findByText('MLA1900000001');
+    expect(publicacionesMlAPI.items.mock.calls.at(-1)[0]).toMatchObject({ item_ids: '9001', date_from: '2026-12-01', date_to: '2026-12-07' });
+  });
+
+  it('a publication shows the units of the period, and the period units column sorts the audit', async () => {
+    const user = userEvent.setup();
+    publicacionesMlAPI.items.mockImplementation((params) =>
+      Promise.resolve({
+        data: params?.item_ids
+          ? { ...AUDIT_NOTEBOOK_ITEMS, items: AUDIT_NOTEBOOK_ITEMS.items.map((item) => ({ ...item, unidades_periodo: 77 })) }
+          : { items: [], total: 0 },
+      }),
+    );
+    const t = await audit({ periodLabel: '3M' });
+    await user.click(t.getByRole('button', { name: 'Abrir Notebook Demo 14 i5 8GB 512GB' }));
+    const publication = (await t.findByText('MLA1900000001')).closest('tr');
+    expect(within(publication).getAllByText('77').length).toBeGreaterThan(0);
+    await user.click(within(table()).getByRole('button', { name: /^Ventas 3M/ }));
+    await waitFor(() => expect(auditCalls().at(-1)).toMatchObject({ orden: 'unidades_periodo', dir: 'desc' }));
+  });
+
+  it('with the 30D period the table has no period units column repeating the 30D one', async () => {
+    await audit({ periodLabel: '30D' });
+    expect(within(table()).queryByRole('button', { name: /^Ventas 30D/ })).toBeNull();
+    expect(within(table()).getAllByRole('button', { name: /^30D/ })).toHaveLength(1);
   });
 
   it('a sortable header sorts the audit by its key', async () => {
@@ -264,7 +295,7 @@ describe('L9: stock without cost', () => {
   it.each([
     [1, '1 producto sin costo'],
     [3, '3 productos sin costo'],
-  ])('with %i the Valor stock card says "%s"', async (count, note) => {
+  ])('with %i the KPI cards say "%s"', async (count, note) => {
     publicacionesMlAPI.stockAudit.mockResolvedValue({ data: withNoCost(count) });
     await audit();
     expect(valorStock().getByText(new RegExp(`^${note}`))).toBeInTheDocument();
@@ -281,7 +312,7 @@ describe('L9: stock without cost', () => {
       data: { ...body, tipo_cambio: null, kpis: { ...body.kpis, total: { unidades: 184, usd: 24246.9, ars: null } } },
     });
     await audit();
-    const total = valorStock().getByText('Valor stock total').closest('div');
+    const total = valorStock().getByText('Valor stock total').closest('div').parentElement;
     expect(within(total).getByText('—')).toBeInTheDocument();
   });
 });

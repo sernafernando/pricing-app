@@ -1,17 +1,16 @@
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { Download } from 'lucide-react';
 import { usePermisos } from '../../../contexts/PermisosContext';
-import { layoutView, useLayoutStore } from '../../../hooks/useColumnLayout';
+import { useLayoutStore } from '../../../hooks/useColumnLayout';
 import ColumnPicker from '../../ventasMl/ColumnPicker';
 import Pagination from '../../ventasMl/Pagination';
 import PresetMenu from '../../publicacionesMl/presets/PresetMenu';
 import usePresets from '../../publicacionesMl/presets/usePresets';
 import AuditLevelBar from './AuditLevelBar';
 import StockAuditTable from './StockAuditTable';
-import { auditColumnLayout } from './auditOptions';
+import useAuditColumns from './useAuditColumns';
 import {
   AUDIT_LEVELS,
-  AUDIT_SORTS,
   AUDITORIA_LAYOUT_VISTA,
   auditEmptyMessage,
   normalizeAuditPresetParams,
@@ -28,26 +27,46 @@ import styles from './StockAudit.module.css';
  * layout (the same one Publicaciones ML's audit used, so each user's columns carry over; it needs the audit
  * permission). A preset keeps the columns, the level and the sort. `audit` is `useMetricasAuditoria`'s.
  */
-// Every audit column may hide: none starts hidden.
-const NO_HIDDEN_COLUMNS = {};
 const SHARED_PRESETS_PERMISSION = 'ml_publicaciones.presets_compartidos';
 // What a row of the audit is at each level (auditoria-stock-niveles S1), for the pager's "de N …".
 const LEVEL_UNITS = { marca: 'marcas', categoria: 'categorías', producto: 'productos' };
 
-export default function AuditoriaTable({ audit, onSelectItem, emptyMessage }) {
+/** The presets menu and the columns picker of the audit's layout: the page's header when the audit is a view of
+ * Métricas, the table's own bar when it stands alone. */
+export function AuditColumnTools({ presets, columns }) {
   const { tienePermiso } = usePermisos();
-  const { canSeeSales, canSeeMargin } = audit;
+  const { columnLayout, presetParams, applyPresetParams } = columns;
+  return (
+    <>
+      <PresetMenu
+        presets={presets}
+        view={columnLayout}
+        presetParams={presetParams}
+        applyPresetParams={applyPresetParams}
+        normalizeParams={normalizeAuditPresetParams}
+        canShare={tienePermiso(SHARED_PRESETS_PERMISSION)}
+      />
+      <ColumnPicker table={columnLayout.pickerTable} onReorder={columnLayout.reorder} onReset={columnLayout.reset} />
+    </>
+  );
+}
+
+/** With its own `columnLayout` (the page's, whose header holds the pickers) the table draws no column tools; alone it
+ * reads and shows the audit's layout itself. */
+export default function AuditoriaTable({ columns, ...props }) {
+  return columns ? <AuditoriaTableView columns={columns} {...props} /> : <StandaloneAuditoriaTable {...props} />;
+}
+
+function StandaloneAuditoriaTable(props) {
   const layoutStore = useLayoutStore(AUDITORIA_LAYOUT_VISTA);
   const presets = usePresets(AUDITORIA_LAYOUT_VISTA);
-  const meta = useMemo(() => auditColumnLayout({ canSeeSales, canSeeMargin }), [canSeeSales, canSeeMargin]);
-  const columnLayout = useMemo(() => layoutView(layoutStore, meta, NO_HIDDEN_COLUMNS), [layoutStore, meta]);
+  const columns = useAuditColumns({ audit: props.audit, layoutStore, periodLabel: props.periodLabel });
+  return <AuditoriaTableView columns={columns} tools={<AuditColumnTools presets={presets} columns={columns} />} {...props} />;
+}
 
-  const presetParams = { nivel: audit.nivel, orden: audit.sort.key, dir: audit.sort.dir };
-  const applyPresetParams = (params) => {
-    const saved = normalizeAuditPresetParams(params);
-    audit.setNivel(saved.nivel ?? AUDIT_LEVELS[0]);
-    if (saved.orden) audit.setSortTo({ key: saved.orden, dir: saved.dir || AUDIT_SORTS[saved.orden] });
-  };
+function AuditoriaTableView({ audit, columns, tools = null, onSelectItem, emptyMessage, periodLabel }) {
+  const { canSeeSales, canSeeMargin } = audit;
+  const { columnLayout } = columns;
 
   // "Ver por" speaks the URL's shape (`nivel` '' is Marca); here it is the hook's own state.
   const levelFilters = { nivel: audit.nivel, ...audit.drill };
@@ -74,15 +93,7 @@ export default function AuditoriaTable({ audit, onSelectItem, emptyMessage }) {
       <div className={styles.auditoriaBar}>
         <AuditLevelBar filters={levelFilters} onChange={onLevelChange} names={audit.data?.grupo_nombres} />
         <div className={styles.auditoriaTools}>
-          <PresetMenu
-            presets={presets}
-            view={columnLayout}
-            presetParams={presetParams}
-            applyPresetParams={applyPresetParams}
-            normalizeParams={normalizeAuditPresetParams}
-            canShare={tienePermiso(SHARED_PRESETS_PERMISSION)}
-          />
-          <ColumnPicker table={columnLayout.pickerTable} onReorder={columnLayout.reorder} onReset={columnLayout.reset} />
+          {tools}
           <button
             type="button"
             className="btn-tesla outline sm"
@@ -107,6 +118,7 @@ export default function AuditoriaTable({ audit, onSelectItem, emptyMessage }) {
         canSeeMargin={canSeeMargin}
         arrange={columnLayout.arrange}
         columnWidths={columnLayout.widths}
+        periodLabel={periodLabel}
         onColumnResize={columnLayout.resize}
         nivel={audit.nivel}
         onDrill={(drill) => audit.setDrill(drill)}
