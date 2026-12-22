@@ -18,9 +18,14 @@ from tests.services.sell._schema import throwaway_schema
 
 pytestmark = pytest.mark.postgres
 
-# What Pricing received on each OC line (control ingresos, Depósito partial receipts), subtracted from the pending
-# units: empty stand-ins with the columns the read uses (the real tables reference pedidos and usuarios).
-RECEPCIONES = (
+# The Pricing side the read joins: the pedido each OC is linked to (only OCs linked to a pedido that is not cancelled
+# count) and what Pricing received on each OC line (control ingresos, Depósito partial receipts). Stand-ins with the
+# columns the read uses (the real tables reference usuarios, empresas, proveedores). Pedido 1 is `aprobado`.
+PRICING_OC = (
+    "CREATE TABLE pedidos_compra (id SERIAL PRIMARY KEY, estado VARCHAR(32) NOT NULL)",
+    "INSERT INTO pedidos_compra (id, estado) VALUES (1, 'aprobado')",
+    "CREATE TABLE pedido_compra_ocs (id SERIAL PRIMARY KEY, pedido_id INTEGER NOT NULL, oc_comp_id INTEGER NOT NULL, "
+    "oc_bra_id INTEGER NOT NULL, oc_poh_id BIGINT NOT NULL)",
     "CREATE TABLE pedido_compra_ingresos (id SERIAL PRIMARY KEY, oc_comp_id INTEGER, oc_bra_id INTEGER, "
     "oc_poh_id BIGINT, pod_id BIGINT, cantidad_recibida NUMERIC(18, 6) NOT NULL)",
     "CREATE TABLE pedido_compra_arribo_progreso (id SERIAL PRIMARY KEY, oc_comp_id INTEGER, oc_bra_id INTEGER, "
@@ -31,7 +36,7 @@ RECEPCIONES = (
 @pytest.fixture(scope="module")
 def engine() -> Iterator[Engine]:
     with throwaway_schema(
-        "d3d_oc", [PurchaseOrderHeader.__table__, PurchaseOrderDetail.__table__], RECEPCIONES
+        "d3d_oc", [PurchaseOrderHeader.__table__, PurchaseOrderDetail.__table__], PRICING_OC
     ) as engine:
         yield engine
 
@@ -43,8 +48,8 @@ def db(engine: Engine) -> Iterator[Session]:
     with engine.begin() as conn:
         conn.execute(
             text(
-                "TRUNCATE tb_purchase_order_header, tb_purchase_order_detail, pedido_compra_ingresos, "
-                "pedido_compra_arribo_progreso"
+                "TRUNCATE tb_purchase_order_header, tb_purchase_order_detail, pedido_compra_ocs, "
+                "pedido_compra_ingresos, pedido_compra_arribo_progreso"
             )
         )
 
@@ -56,6 +61,10 @@ def hace(dias: float) -> datetime:
 class TestOcPendiente:
     def _oc(self, db: Session, poh_id: int, item_id: int, pedido: str, confirmado: str | None, procesada: bool):
         db.add(PurchaseOrderHeader(comp_id=1, bra_id=1, poh_id=poh_id, poh_cd=hace(20)))
+        db.execute(
+            text("INSERT INTO pedido_compra_ocs (pedido_id, oc_comp_id, oc_bra_id, oc_poh_id) VALUES (1, 1, 1, :poh)"),
+            {"poh": poh_id},
+        )
         db.add(
             PurchaseOrderDetail(
                 comp_id=1,
