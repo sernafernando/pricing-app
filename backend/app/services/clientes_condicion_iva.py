@@ -9,7 +9,9 @@ Where the customer lives in Pricing:
 - a customer created from Pricing's loader also has its own record, `odoo_clientes`.
 So the corrected condition lives in `cliente_condicion_iva` (one row per customer, keyed by the shared `cust_id`) and,
 when the customer has an `odoo_clientes` row, in its `condicion_fiscal` too. One `cliente_condicion_iva_historial`
-row per correction. No `odoo_clientes` row is created here: it would be pushed to Odoo as a partner.
+row per correction. No `odoo_clientes` row is created here: it would be pushed to Odoo as a partner. Updating an
+existing row's `condicion_fiscal` sends nothing to Odoo: there is no trigger, the Odoo worker only takes `pendiente`
+rows, and the partner values (`services/odoo/clientes.valores_partner`) do not carry the field.
 
 `condicion_iva_efectiva` is what an order flow reads: the corrected condition, else Pricing's record, else the
 mirror's fiscal class.
