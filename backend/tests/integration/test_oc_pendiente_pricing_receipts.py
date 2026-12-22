@@ -171,6 +171,14 @@ class TestLinkedToAPedido:
 
         assert oc_pendiente_por_item(db, [11]) == {11: Decimal("3")}
 
+    def test_an_oc_linked_to_a_rejected_pedido_does_not_count(self, db, nuevo_pedido) -> None:
+        # owner, 22/12: "y a caso práctico cancelado y rechazado es lo mismo"
+        _linea_vinculada(db, nuevo_pedido("rechazado"), 1, 11, "10")
+        _linea_vinculada(db, nuevo_pedido("aprobado"), 2, 11, "3")
+        db.commit()
+
+        assert oc_pendiente_por_item(db, [11]) == {11: Decimal("3")}
+
     def test_every_oc_a_pedido_links_counts(self, db, nuevo_pedido) -> None:
         pedido = nuevo_pedido("pagado")
         _linea_vinculada(db, pedido, 1, 11, "4")

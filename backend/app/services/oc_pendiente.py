@@ -7,9 +7,10 @@ receipts saved in Depósito. Pricing never writes receipts back to GBP, so witho
 Depósito stayed pending until someone closed it in GBP (Ale, 22/12: "Ya estan recibidas pero sigue figurando 290u en
 OC"). Each line counts at least 0: a line received over its quantity (a sobrante) does not lower another line.
 
-Only OCs linked to a Pricing pedido that is not cancelled count (owner, 22/12: "pero la que no se vincula no debería
-computar"): Compras loads each order in Pricing and in GBP and links them (``pedido_compra_ocs``), so an open GBP OC
-nobody linked (a copy, an order loaded only in GBP) or whose pedido was cancelled is not something that will arrive."""
+Only OCs linked to a Pricing pedido that is not cancelled or rejected count (owner, 22/12: "pero la que no se vincula
+no debería computar"): Compras loads each order in Pricing and in GBP and links them (``pedido_compra_ocs``), so an
+open GBP OC nobody linked (a copy, an order loaded only in GBP) or whose pedido was cancelled or rejected is not
+something that will arrive."""
 
 from __future__ import annotations
 
@@ -30,6 +31,8 @@ from app.models.purchase_order_detail import PurchaseOrderDetail
 logger = logging.getLogger(__name__)
 
 _D = PurchaseOrderDetail
+# A pedido cancelled or rejected will not arrive (owner, 22/12: "a caso práctico cancelado y rechazado es lo mismo").
+_DESCARTADOS = ("cancelado", "rechazado")
 _VINCULADA = exists(
     select(PedidoCompraOc.id)
     .join(PedidoCompra, PedidoCompra.id == PedidoCompraOc.pedido_id)
@@ -37,7 +40,7 @@ _VINCULADA = exists(
         PedidoCompraOc.oc_comp_id == _D.comp_id,
         PedidoCompraOc.oc_bra_id == _D.bra_id,
         PedidoCompraOc.oc_poh_id == _D.poh_id,
-        PedidoCompra.estado != "cancelado",
+        PedidoCompra.estado.notin_(_DESCARTADOS),
     )
 )
 _ABIERTA = and_(or_(_D.pod_isprocessed.is_(None), _D.pod_isprocessed.is_(False)), _VINCULADA)
@@ -72,7 +75,7 @@ def _mayor(a: Any, b: Any) -> Any:
 
 def oc_pendiente_por_item(db: Session, item_ids: Iterable[int]) -> dict[int, Decimal]:
     """Units still pending per product on open purchase-order lines (not processed in GBP, linked to a pedido that is not
-    cancelled): per line, ordered minus
+    cancelled or rejected): per line, ordered minus
     received (GBP confirmed + Pricing's receipts), never below 0. Only products with something pending; a failed read
     answers nothing (the mark is an ornament, the list still answers)."""
     items = sorted({int(i) for i in item_ids if i is not None})
