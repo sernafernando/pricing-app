@@ -4,7 +4,7 @@ Adds to mcp_write_plans `requiere_aprobacion`, `aprobado_por_id`, `aprobado_at`,
 `mcp.aprobar_primera_clasica`. The permission is NOT seeded to any role: only SUPERADMIN (implicit) holds it, so the
 person who proposes the first load from an AI (an ADMIN) cannot approve it; the owner may grant it per user.
 
-Revision ID: 20270169_mcp_primera_clasica_aprobacion
+Revision ID: 20270171_mcp_primera_clasica_aprobacion
 Revises: 20270165_tn_orders_mirror_bigint
 """
 
@@ -13,7 +13,7 @@ from typing import Sequence, Union
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "20270169_mcp_primera_clasica_aprobacion"
+revision: str = "20270171_mcp_primera_clasica_aprobacion"
 down_revision: Union[str, None] = "20270165_tn_orders_mirror_bigint"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None

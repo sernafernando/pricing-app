@@ -1128,7 +1128,7 @@ export const accionesIaAPI = {
   getEscritura: () => api.get('/admin/mcp/escritura'),
   setEscritura: (habilitado) => api.put('/admin/mcp/escritura', { habilitado }),
   // Plans an AI proposed that wait for the owner's OK (first Clásica load); 403 without mcp.aprobar_primera_clasica.
-  porAprobar: () => api.get('/admin/mcp/planes/por-aprobar'),
+  porAprobar: () => api.get('/admin/mcp/acciones', { params: { estado: 'por_aprobar' } }),
   aprobar: (planId) => api.post(`/admin/mcp/planes/${encodeURIComponent(planId)}/aprobar`),
 };
 

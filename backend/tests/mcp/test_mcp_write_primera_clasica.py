@@ -159,7 +159,10 @@ def test_the_proposer_admin_cannot_approve(mcp_client, conn, writer, db, product
     planned = plan(mcp_client, conn, [{"item_id": ITEM, "markup": 30}])
     response = aprobar(mcp_client, writer, planned["plan_id"])
     assert response.status_code == 403 and PERMISO in response.json()["error"]["message"]
-    assert mcp_client.get("/api/admin/mcp/planes/por-aprobar", headers=app_login(mcp_client, writer)).status_code == 403
+    assert (
+        mcp_client.get("/api/admin/mcp/acciones?estado=por_aprobar", headers=app_login(mcp_client, writer)).status_code
+        == 403
+    )
     db.expire_all()
     assert db.query(McpWritePlan).one().aprobado_at is None
 
@@ -167,7 +170,7 @@ def test_the_proposer_admin_cannot_approve(mcp_client, conn, writer, db, product
 def test_owner_approves_then_apply_writes_the_first_clasica_with_audit(mcp_client, conn, owner, db, productos):
     planned = plan(mcp_client, conn, [{"item_id": ITEM, "markup": 30}, {"item_id": CON_CLASICA, "markup": 30}])
 
-    pendientes = mcp_client.get("/api/admin/mcp/planes/por-aprobar", headers=app_login(mcp_client, owner))
+    pendientes = mcp_client.get("/api/admin/mcp/acciones?estado=por_aprobar", headers=app_login(mcp_client, owner))
     assert pendientes.status_code == 200, pendientes.text
     [pendiente] = pendientes.json()["items"]
     assert pendiente["plan_id"] == planned["plan_id"] and pendiente["motivo"].startswith("primera carga")
@@ -198,7 +201,7 @@ def test_owner_approves_then_apply_writes_the_first_clasica_with_audit(mcp_clien
     assert action.antes["precio"] is None and action.despues["precio"] == PRECIO
     assert "primera_carga" in action.detalle and f"aprobada por usuario #{owner.id}" in action.detalle
     # Approved and applied plans leave the pending list.
-    pendientes = mcp_client.get("/api/admin/mcp/planes/por-aprobar", headers=app_login(mcp_client, owner))
+    pendientes = mcp_client.get("/api/admin/mcp/acciones?estado=por_aprobar", headers=app_login(mcp_client, owner))
     assert pendientes.json()["items"] == []
 
 

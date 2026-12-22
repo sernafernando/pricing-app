@@ -9,7 +9,7 @@ endpoints as the logged-in user (origin `app`, client "App").
 from __future__ import annotations
 
 from datetime import date
-from typing import Any, Literal, Optional
+from typing import Any, Literal, Optional, Union
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
 from pydantic import BaseModel, ConfigDict, Field
@@ -125,6 +125,7 @@ class PlanPorAprobar(BaseModel):
 
 
 class PlanesPorAprobarResponse(BaseModel):
+    total: int
     items: list[PlanPorAprobar]
 
 
@@ -149,8 +150,13 @@ def _http(exc: WriteError) -> HTTPException:
     return HTTPException(status_code=exc.http_status, detail=exc.message)
 
 
-@router.get("/acciones", response_model=AccionesIAResponse)
+@router.get("/acciones", response_model=Union[AccionesIAResponse, PlanesPorAprobarResponse])
 def listar_acciones(
+    estado: Optional[Literal["por_aprobar"]] = Query(
+        None,
+        description="por_aprobar: instead of applied actions, the AI plans waiting for approval (first Clásica "
+        "load); needs mcp.aprobar_primera_clasica.",
+    ),
     usuario_id: Optional[int] = Query(None),
     cliente: Optional[str] = Query(None, max_length=100),
     tool: Optional[str] = Query(None, max_length=64),
@@ -162,9 +168,16 @@ def listar_acciones(
     offset: int = Query(0, ge=0),
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(require_permiso(store.PERMISO_ESCRIBIR)),
-) -> AccionesIAResponse:
+) -> Union[AccionesIAResponse, PlanesPorAprobarResponse]:
     """Every AI write row (all users), newest first, with what changed, why, the outcome and whether it can still
-    be undone."""
+    be undone. With `estado=por_aprobar`: the plans an AI proposed that wait for approval (first Clásica load), each
+    product with its proposed Clásica, markup and resulting Sugerido; 403 without mcp.aprobar_primera_clasica."""
+    if estado == "por_aprobar":
+        try:
+            pending = service.pending_approvals(db, current_user.id)
+        except WriteError as exc:
+            raise _http(exc) from exc
+        return PlanesPorAprobarResponse(total=len(pending["items"]), items=pending["items"])
     data = service.list_actions(
         db,
         usuario_id=usuario_id,
@@ -216,20 +229,6 @@ async def aplicar_deshacer(
         plan_id=result["plan_id"],
         resultados=[ResultadoDeshacer(**r) for r in result["resultados"]],
     )
-
-
-@router.get("/planes/por-aprobar", response_model=PlanesPorAprobarResponse)
-def planes_por_aprobar(
-    db: Session = Depends(get_db),
-    current_user: Usuario = Depends(get_current_user),
-) -> PlanesPorAprobarResponse:
-    """Plans an AI proposed that wait for approval (first Clásica load): each product with its proposed Clásica
-    price, markup and resulting Sugerido. Only for holders of mcp.aprobar_primera_clasica (403 otherwise)."""
-    try:
-        data = service.pending_approvals(db, current_user.id)
-    except WriteError as exc:
-        raise _http(exc) from exc
-    return PlanesPorAprobarResponse(**data)
 
 
 @router.post("/planes/{plan_id}/aprobar", response_model=PlanPorAprobar)

@@ -56,7 +56,7 @@ describe('PlanesPorAprobar', () => {
   it('lists each product with its proposed Clásica, markup and resulting Sugerido', async () => {
     render(<PlanesPorAprobar />);
     const fila = (await screen.findByText('P9501 - Notebook')).closest('tr');
-    expect(api.get).toHaveBeenCalledWith('/admin/mcp/planes/por-aprobar');
+    expect(api.get).toHaveBeenCalledWith('/admin/mcp/acciones', { params: { estado: 'por_aprobar' } });
     expect(within(fila).getByText('$ 100.000')).toBeInTheDocument();
     expect(within(fila).getByText('$ 150.000')).toBeInTheDocument();
     expect(within(fila).getByText('30%')).toBeInTheDocument();

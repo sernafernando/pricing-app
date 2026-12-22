@@ -12,7 +12,7 @@ from sqlalchemy import text
 from tests.services.ml_ads.test_account_level_migration import _script_directory
 from tests.services.ml_ads.test_contributions_migration import run_migration, throwaway_schema
 
-REVISION = "20270169_mcp_primera_clasica_aprobacion"
+REVISION = "20270171_mcp_primera_clasica_aprobacion"
 CODIGO = "mcp.aprobar_primera_clasica"
 _PATH = Path(__file__).resolve().parents[2] / "alembic" / "versions" / f"{REVISION}.py"
 _STUBS = [
