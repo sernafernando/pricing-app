@@ -444,3 +444,11 @@ def test_the_chat_says_how_large_a_file_may_be(client, auth_headers, lineas, res
     monkeypatch.setattr(settings, "WHATSAPP_MEDIA_MAX_MB", 12)
     detalle = client.get(f"/api/whatsapp/chats/{lineas['general'].id}", headers=auth_headers).json()
     assert detalle["adjunto_max_mb"] == 12
+
+
+def test_a_file_we_sent_is_forwarded_with_its_own_name(client, auth_headers, lineas, responder, waha, db):
+    _adjuntar(client, auth_headers, lineas["general"], contenido=PDF, nombre="factura.pdf", tipo="application/pdf")
+    origen = db.query(WhatsappMessage).one()
+    r = _reenviar(client, auth_headers, origen, [lineas["beto"]])
+    assert r.json()["resultados"][0]["estado"] == "enviado"
+    assert waha["pedidos"][-1][1]["file"]["filename"] == "factura.pdf"

@@ -22,6 +22,7 @@ import hashlib
 import logging
 import time
 from dataclasses import dataclass
+from functools import cached_property
 from datetime import UTC, datetime, timedelta
 from typing import Any, Callable, Optional, Protocol
 
@@ -78,7 +79,7 @@ class Adjunto:
     mimetype: str
     nombre: str
 
-    @property
+    @cached_property  # a forward sends one file to up to 20 chats: hashed once
     def sha256(self) -> str:
         return hashlib.sha256(self.datos).hexdigest()
 
@@ -509,7 +510,15 @@ def origen_reenvio(db: Session, lector: Lector, mensaje_id: int) -> tuple[str, O
     release_connection(db)  # a download may take up to its timeout: no pooled connection held meanwhile
     datos, mimetype = whatsapp_media.contenido(session, jid, waha_id)
     base = whatsapp_media.tipo_base(mimetype)
-    nombre = f"whatsapp-{mensaje_id}.{whatsapp_media.EXTENSIONES.get(base, 'bin')}"
+    # Its own name when it went out from Pricing (we keep it); a received one has none stored.
+    nombre = (
+        db.query(WhatsappEnvio.media_nombre)
+        .filter(WhatsappEnvio.mensaje_id == mensaje_id, WhatsappEnvio.media_nombre.isnot(None))
+        .limit(1)
+        .scalar()
+        or f"whatsapp-{mensaje_id}.{whatsapp_media.EXTENSIONES.get(base, 'bin')}"
+    )
+    release_connection(db)
     return texto, Adjunto(datos=datos, mimetype=base or "application/octet-stream", nombre=nombre)
 
 

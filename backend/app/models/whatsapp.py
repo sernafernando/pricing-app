@@ -200,7 +200,9 @@ class WhatsappEnvio(Base):
     media_mimetype = Column(String(100), nullable=True)
     media_nombre = Column(String(255), nullable=True)
     # A forward: the message re-sent.
-    reenvio_de_mensaje_id = Column(BigInteger, ForeignKey("whatsapp_messages.id", ondelete="SET NULL"), nullable=True)
+    reenvio_de_mensaje_id = Column(
+        BigInteger, ForeignKey("whatsapp_messages.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
     updated_at = Column(DateTime(timezone=True), nullable=True)
 

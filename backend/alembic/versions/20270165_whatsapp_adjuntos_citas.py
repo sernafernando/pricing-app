@@ -12,7 +12,7 @@ funcionar como whatsapp".
   a text send leaves them empty, as every existing row.
 - `whatsapp_messages.reply_to_body`: the quoted text WhatsApp sends along with a reply (`replyTo.body`), shown when the
   quoted message itself is not stored.
-No data changes; downgrade drops exactly these columns.
+No data changes; downgrade drops exactly these columns and the index on `reenvio_de_mensaje_id`.
 """
 
 from typing import Sequence, Union
@@ -39,10 +39,13 @@ def upgrade() -> None:
             nullable=True,
         ),
     )
+    # The FK's ON DELETE SET NULL looks rows up by it.
+    op.create_index("ix_whatsapp_envios_reenvio_de_mensaje_id", "whatsapp_envios", ["reenvio_de_mensaje_id"])
     op.add_column("whatsapp_messages", sa.Column("reply_to_body", sa.Text(), nullable=True))
 
 
 def downgrade() -> None:
+    op.drop_index("ix_whatsapp_envios_reenvio_de_mensaje_id", table_name="whatsapp_envios")
     op.drop_column("whatsapp_messages", "reply_to_body")
     op.drop_column("whatsapp_envios", "reenvio_de_mensaje_id")
     op.drop_column("whatsapp_envios", "media_nombre")
