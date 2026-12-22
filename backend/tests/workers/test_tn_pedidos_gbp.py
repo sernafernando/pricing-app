@@ -3,6 +3,7 @@ processes. With the switch OFF it makes no GBP call. A failure reports only the 
 
 from __future__ import annotations
 
+import asyncio
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 
@@ -77,3 +78,25 @@ def test_a_failure_is_reported_without_its_text(worker_db, monkeypatch) -> None:
 
     assert result.success is False
     assert result.error == "RuntimeError"
+
+
+@pytest.mark.parametrize("falla", [False, True])
+def test_the_afip_client_is_closed_before_the_run_loop_ends(worker_db, monkeypatch, falla) -> None:
+    """ARCA's shared HTTP client belongs to the run's event loop: left open, the next run would fail on it."""
+    loops: list[asyncio.AbstractEventLoop] = []
+
+    async def fake(db, **kwargs):
+        loops.append(asyncio.get_running_loop())
+        if falla:
+            raise RuntimeError("boom")
+        return EnvioSummary()
+
+    async def cerrar() -> None:
+        loops.append(asyncio.get_running_loop())
+
+    monkeypatch.setattr(tn_pedidos_gbp, "run_envio", fake)
+    monkeypatch.setattr("app.services.afip_service.cerrar_http_client", cerrar)
+
+    assert handler.run(ctx()).success is not falla
+
+    assert len(loops) == 2 and loops[0] is loops[1]

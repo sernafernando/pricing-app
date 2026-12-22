@@ -18,10 +18,10 @@ from app.models.tn_order import TnOrder
 from app.models.tn_order_gbp import TnOrderGbp
 from app.services.afip_service import AfipServiceError
 from app.services.gbp.clientes import GbpAltaRechazada
-from app.services.tn_pedidos_gbp import cliente_tn
 from app.services.tn_pedidos_gbp.cliente_tn import ClienteTnError, crear_cliente_para_pedido
 from app.services.tn_pedidos_sombra.runner import run_shadow
 from app.services import clientes_alta
+from app.services import clientes_condicion_iva as condicion_iva
 from tests.api.endpoints.test_clientes_alta import FakeGbp, catalogos  # noqa: F401 - fixture
 from tests.services.tn_pedidos_sombra.conftest import NOW, seed_catalog, seed_order
 
@@ -235,7 +235,7 @@ def pedido_cuit(db, catalogos):  # noqa: F811 - the imported fixture
 
 def arca(monkeypatch, respuesta) -> FakeArca:
     fake = FakeArca(respuesta)
-    monkeypatch.setattr(cliente_tn, "nuevo_afip", lambda: fake)
+    monkeypatch.setattr(condicion_iva, "AfipService", lambda: fake)
     return fake
 
 
@@ -311,6 +311,18 @@ def test_an_arca_error_that_repeats_the_cuit_never_reaches_the_logs(
     assert CUIT not in str(error.value)
     assert any("ARCA did not answer" in r.getMessage() for r in caplog.records)
     assert all(CUIT not in r.getMessage() for r in caplog.records)
+
+
+def test_without_afip_configured_the_buyer_is_retried_like_an_outage(
+    db, pedido_cuit, alta_gbp, habilitada, monkeypatch
+) -> None:
+    monkeypatch.setattr("app.core.config.settings.AFIP_CUIT", None)
+
+    with pytest.raises(ClienteTnError) as error:
+        crear(db, pedido_cuit)
+
+    assert error.value.codigo == "error_arca"
+    assert alta_gbp.altas == []
 
 
 def test_an_existing_customer_with_that_cuit_is_linked_without_asking_arca(

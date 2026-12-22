@@ -51,9 +51,6 @@ logger = logging.getLogger(__name__)
 
 MATCH_SOURCE = "alta_tn"
 
-# ARCA client factory (a test replaces it with a fake).
-nuevo_afip = AfipService
-
 
 class ClienteTnError(RuntimeError):
     """The customer was not created or linked. `codigo`: customer_invalid, customer_ambiguous, customer_claimed,
@@ -103,7 +100,8 @@ async def _datos_arca(db: Session, order: TnOrder, sm_id: int, cuit: str, now: d
     candidato = condicion_iva.Candidato(
         cust_id=0, documento_tipo="CUIT", documento=cuit, condicion_fiscal=None, verificada_el=None
     )
-    respuesta = await condicion_iva.consultar(candidato, nuevo_afip(), now)
+    # `consultar` builds the ARCA client itself, so an unconfigured AFIP is an `error_arca`, not a failed run.
+    respuesta = await condicion_iva.consultar(candidato, None, now)
     if respuesta.resultado is not None:
         codigo = respuesta.resultado if respuesta.resultado == condicion_iva.SIN_PERSONA_ARCA else "error_arca"
         logger.warning("tn_pedidos_gbp: ARCA could not tell the buyer of TN order %s (%s)", order.tn_order_id, codigo)

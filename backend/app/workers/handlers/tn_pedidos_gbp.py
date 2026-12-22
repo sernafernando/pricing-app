@@ -11,12 +11,16 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Callable
 from datetime import UTC, datetime, time, timedelta
+
+from sqlalchemy.orm import Session
 
 from app.core import advisory_lock
 from app.core.database import get_background_db
+from app.services import afip_service
 from app.services.tn_pedidos_gbp import envio
-from app.services.tn_pedidos_gbp.envio import run_envio
+from app.services.tn_pedidos_gbp.envio import EnvioSummary, run_envio
 from app.workers.context import JobResult, WorkerContext
 
 logger = logging.getLogger(__name__)
@@ -30,6 +34,14 @@ MIN_SEGUNDOS = 30
 
 def _left(ctx: WorkerContext) -> float:
     return (ctx.deadline - datetime.now(UTC)).total_seconds()
+
+
+async def _enviar(db: Session, keep_going: Callable[[], bool]) -> EnvioSummary:
+    """The run under its own event loop; the shared AFIP HTTP client (CUIT buyers) is closed before the loop ends."""
+    try:
+        return await run_envio(db, now=datetime.now(UTC), keep_going=keep_going)
+    finally:
+        await afip_service.cerrar_http_client()
 
 
 class TnPedidosGbpHandler:
@@ -56,7 +68,7 @@ class TnPedidosGbpHandler:
                         return JobResult(success=True, detail={"skipped": "locked"})
                     if blocked is not None:
                         return JobResult(success=False, detail={"skipped": blocked}, error=blocked)
-                    resumen = asyncio.run(run_envio(db, now=datetime.now(UTC), keep_going=keep_going))
+                    resumen = asyncio.run(_enviar(db, keep_going))
         except Exception as error:  # noqa: BLE001 - reported by class; the text may carry order data
             logger.warning("%s: run failed: %s", HANDLER_NAME, type(error).__name__)
             return JobResult(success=False, error=type(error).__name__)
