@@ -1,16 +1,18 @@
-"""ML-Publicar integration: on-demand ABM refresh (scriptItem + 10 live price lists)."""
+"""ML-Publicar integration: ABM refresh (GBP) + padrón mirror (`tb_item`)."""
 
 from __future__ import annotations
 
 import logging
+from dataclasses import asdict
+from datetime import datetime
 from typing import Any, Optional
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy.orm import Session
 
 from app.api.deps import require_permiso
-from app.core.database import get_async_db
+from app.core.database import get_async_db, get_db
 from app.core.exceptions import ErrorCode, api_error
 from app.core.rate_limit import limiter
 from app.models.usuario import Usuario
@@ -19,6 +21,12 @@ from app.services.ml_publicar_abm_refresh import (
     GbpUpstreamError,
     refresh_abm_from_gbp,
 )
+from app.services.ml_publicar_padron import (
+    DEFAULT_PAGE_SIZE,
+    MAX_PAGE_SIZE,
+    InvalidCursorError,
+    list_padron_page,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -26,9 +34,13 @@ router = APIRouter(prefix="/integraciones/ml-publicar", tags=["ML-Publicar integ
 
 # Gate for the Coolify service user (JWT via POST /api/auth/login). Seeded for ADMIN; assign via override.
 PERMISO_ABM_REFRESH = "integrations.ml_publicar_abm_refresh"
+# Own permiso for the padrón mirror (migration 20270175 copies the ABM refresh grants to it).
+PERMISO_PADRON = "integrations.ml_publicar_padron"
 
 # Protect GBP: ~10–12 SOAP calls per request; Publicar retries must not stampede.
 ABM_REFRESH_RATE_LIMIT = "30/minute"
+# Mirror-only reads; higher than ABM refresh (no GBP).
+PADRON_RATE_LIMIT = "60/minute"
 
 
 class AbmRefreshRequest(BaseModel):
@@ -158,4 +170,83 @@ async def refresh_abm(
         stock=result.stock,
         raw=result.raw,
         meta=AbmRefreshMeta(**meta),
+    )
+
+
+class PadronItemResponse(BaseModel):
+    item_id: int
+    item_code: str
+    item_desc: Optional[str] = None
+    item_disabled: bool
+    item_not4sale: bool
+    active: bool = Field(..., description="not item_disabled and not item_not4sale (both flags are kept)")
+    stock: Optional[float] = Field(
+        None,
+        description="productos_erp.stock (depósito 1); only with include_stock=true, null without a productos_erp row",
+    )
+    item_lastUpdate_byProcess: Optional[str] = Field(
+        None,
+        description="Delta watermark, ERP wall-clock (naive, Argentina local time)",
+    )
+    raw: dict[str, Any] = Field(
+        default_factory=dict,
+        description="Allowlisted scriptItem keys only; never costs or prices",
+    )
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class PadronPageResponse(BaseModel):
+    items: list[PadronItemResponse]
+    page_size: int
+    has_more: bool
+    next_cursor: Optional[str] = Field(None, description="Pass back as `cursor` to get the next page")
+
+    model_config = ConfigDict(extra="forbid")
+
+
+@router.get("/padron", response_model=PadronPageResponse)
+@limiter.limit(PADRON_RATE_LIMIT)
+def get_padron(
+    request: Request,
+    updated_since: Optional[datetime] = Query(
+        None,
+        description=(
+            "ISO datetime; rows whose item_lastUpdate_byProcess is strictly after it. "
+            "tz-aware values are converted to Argentina time; naive values are taken as Argentina time."
+        ),
+    ),
+    cursor: Optional[str] = Query(None, max_length=200, description="Opaque keyset cursor from `next_cursor`"),
+    page_size: int = Query(DEFAULT_PAGE_SIZE, ge=1, le=MAX_PAGE_SIZE),
+    include_stock: bool = Query(False, description="Include `stock` (default omitted)"),
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(require_permiso(PERMISO_PADRON)),
+) -> PadronPageResponse:
+    """Keyset-paginated `tb_item` mirror for ML-Publicar padrón sync.
+
+    Sync `def` + `get_db`: the queries are blocking, so they must run in the threadpool, not the event loop.
+    Does **not** call SOAP `Item_funGetXMLData`. Flags come from the mirror's `raw`; with
+    `include_stock=true`, stock is `productos_erp.stock` (depósito 1) via a LEFT JOIN in the page query
+    (`null` when the item has no `productos_erp` row).
+    """
+    _ = current_user
+    _ = request
+    try:
+        result = list_padron_page(
+            db,
+            updated_since=updated_since,
+            cursor=cursor,
+            page_size=page_size,
+            include_stock=include_stock,
+        )
+    except InvalidCursorError as exc:
+        raise api_error(422, ErrorCode.VALIDATION_ERROR, "invalid cursor") from exc
+    except ValueError as exc:
+        raise api_error(422, ErrorCode.VALIDATION_ERROR, str(exc)) from exc
+
+    return PadronPageResponse(
+        items=[PadronItemResponse(**asdict(item)) for item in result.items],
+        page_size=result.page_size,
+        has_more=result.has_more,
+        next_cursor=result.next_cursor,
     )
