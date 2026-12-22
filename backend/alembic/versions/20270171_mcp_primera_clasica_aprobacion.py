@@ -5,7 +5,7 @@ Adds to mcp_write_plans `requiere_aprobacion`, `aprobado_por_id`, `aprobado_at`,
 Approving is a human click in the app (Acciones IA -> Por aprobar), never an MCP tool.
 
 Revision ID: 20270171_mcp_primera_clasica_aprobacion
-Revises: 20270166_tn_order_gbp
+Revises: 20270168_clasica_unchanged_days
 """
 
 from typing import Sequence, Union
@@ -14,7 +14,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "20270171_mcp_primera_clasica_aprobacion"
-down_revision: Union[str, None] = "20270166_tn_order_gbp"
+down_revision: Union[str, None] = "20270168_clasica_unchanged_days"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
