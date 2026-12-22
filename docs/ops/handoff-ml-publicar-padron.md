@@ -1,7 +1,7 @@
 # Handoff — ML-Publicar padrón (`tb_item` mirror)
 
 **Endpoint:** `GET /api/integraciones/ml-publicar/padron`  
-**Permission:** `integrations.ml_publicar_padron` (own permiso; migration `20270162_ml_publicar_padron`)  
+**Permission:** `integrations.ml_publicar_padron` (own permiso; migration `20270175_ml_publicar_padron`)  
 **Source:** Pricing `tb_item` only. It **does not** call SOAP `Item_funGetXMLData`.
 
 ## Auth
