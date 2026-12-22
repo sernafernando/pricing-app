@@ -4,7 +4,10 @@ import api from '../services/api';
 import styles from './PanelGbpWsVendedores.module.css';
 import { errorApi } from './mail/errorApi';
 
-const VACIO = { sm_id: '', usuario: '', password: '', activo: true };
+const VACIO = { canal: '', sm_id: '', usuario: '', password: '', activo: true };
+
+// Sales channels with their own GBP user (tn-pedidos-gbp): Pricing creates that channel's orders in GBP with it.
+const CANALES = { tiendanube: 'Canal Tienda Nube' };
 
 // Keep the browser's and the extensions' password managers out: this form stores a seller's GBP web-service login,
 // not the user's own sign-in. Chromium ignores autocomplete=off on a password input, so the password is a text input
@@ -44,17 +47,23 @@ export default function PanelGbpWsVendedores() {
       lista.some((f) => f.id === data.id) ? lista.map((f) => (f.id === data.id ? data : f)) : [...lista, data],
     );
 
-  // A seller already loaded is not offered again (one WS user per seller), except the one being edited.
-  const disponibles = vendedores.filter(
-    (v) => v.sm_id === form?.original?.sm_id || !filas.some((f) => f.sm_id === v.sm_id),
-  );
+  const esCanal = Boolean(form?.valores.canal);
+  // A seller already loaded is not offered again (one WS user per seller), except the one being edited. A channel's
+  // user may go with any seller: it does not count as that seller's user.
+  const disponibles = esCanal
+    ? vendedores
+    : vendedores.filter(
+        (v) => v.sm_id === form?.original?.sm_id || !filas.some((f) => !f.canal && f.sm_id === v.sm_id),
+      );
+  // One user per channel.
+  const canalesLibres = Object.keys(CANALES).filter((c) => c === form?.original?.canal || !filas.some((f) => f.canal === c));
 
   const nuevo = () => setForm({ valores: { ...VACIO }, cambiarPassword: true });
   const editar = (fila) =>
     setForm({
       id: fila.id,
       original: fila,
-      valores: { sm_id: fila.sm_id, usuario: fila.usuario, password: '', activo: fila.activo },
+      valores: { canal: fila.canal || '', sm_id: fila.sm_id, usuario: fila.usuario, password: '', activo: fila.activo },
       cambiarPassword: false,
     });
 
@@ -82,6 +91,7 @@ export default function PanelGbpWsVendedores() {
           sm_id: valores.sm_id,
           usuario: valores.usuario,
           password: valores.password,
+          ...(valores.canal ? { canal: valores.canal } : {}),
         }));
       }
       reemplazar(data);
@@ -121,7 +131,8 @@ export default function PanelGbpWsVendedores() {
           <h2 className={styles.titulo}>Usuarios de GBP por vendedor</h2>
           <p className={styles.secundario}>
             GBP le pone a cada cliente nuevo el vendedor del usuario que lo crea: el alta de clientes entra con el usuario
-            del vendedor elegido.
+            del vendedor elegido. El usuario del canal Tienda Nube es el que usa Pricing para crear los pedidos de Tienda
+            Nube en GBP.
           </p>
         </div>
         <button type="button" className={styles.botonPrimario} onClick={nuevo}>
@@ -137,8 +148,25 @@ export default function PanelGbpWsVendedores() {
 
       {form && (
         <form className={styles.formulario} onSubmit={guardar} autoComplete="off">
+          {!form.id && canalesLibres.length > 0 && (
+            <label className={styles.campo}>
+              <span>Para</span>
+              <select
+                className={styles.input}
+                value={valor('canal')}
+                onChange={(e) => setForm({ ...form, valores: { ...form.valores, canal: e.target.value, sm_id: '' } })}
+              >
+                <option value="">Un vendedor</option>
+                {canalesLibres.map((c) => (
+                  <option key={c} value={c}>
+                    {CANALES[c]}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           <label className={styles.campo}>
-            <span>Vendedor</span>
+            <span>{esCanal ? 'Vendedor de los pedidos' : 'Vendedor'}</span>
             <select
               className={styles.input}
               required
@@ -222,12 +250,13 @@ export default function PanelGbpWsVendedores() {
         </thead>
         <tbody>
           {filas.map((f) => {
-            const nombre = f.sm_nombre || `Vendedor ${f.sm_id}`;
+            const vendedor = f.sm_nombre || `Vendedor ${f.sm_id}`;
+            const nombre = f.canal ? CANALES[f.canal] || f.canal : vendedor;
             return (
               <tr key={f.id}>
                 <td>
                   <div className={styles.direccion}>{nombre}</div>
-                  <div className={styles.secundario}>#{f.sm_id}</div>
+                  <div className={styles.secundario}>{f.canal ? `Pedidos con ${vendedor} (#${f.sm_id})` : `#${f.sm_id}`}</div>
                 </td>
                 <td>
                   <div>{f.usuario}</div>

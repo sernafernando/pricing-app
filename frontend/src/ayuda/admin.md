@@ -114,6 +114,7 @@ GBP le pone a cada cliente nuevo el vendedor del usuario de GBP que lo crea. Por
 - **Editar** (lápiz): la contraseña aparece como **Cargada**; tocá **Cambiar** para escribir una nueva. Si cambiás el usuario, tenés que volver a cargar la contraseña. Destildá **Activo** para que no se puedan crear clientes con ese vendedor.
 - **Probar conexión** (enchufe): entra a GBP con ese usuario, sin cambiar nada, y avisa si anduvo. Si falla, el punto del estado se pone rojo y el error queda en la tabla.
 - Cada alta y cada cambio queda en la auditoría (quién y cuándo), sin la contraseña.
+- **Para → Canal Tienda Nube**: el usuario de GBP con el que Pricing crea los pedidos de Tienda Nube (ver **Vinculaciones TN → Pedidos → Envío a GBP**). Hay uno solo, y se elige el **Vendedor de los pedidos**; puede ser un vendedor que ya tiene su propio usuario.
 
 Se necesita el permiso **Usuarios de GBP por vendedor** (gbp.ws_vendedores), que solo tienen los administradores.
 

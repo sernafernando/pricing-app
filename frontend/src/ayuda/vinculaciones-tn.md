@@ -58,7 +58,7 @@ Para cada pedido de Tienda Nube, Pricing arma el pedido que mandaría a GBP y lo
 Los filtros muestran cada uno su cantidad:
 
 - **Con diferencias**: algún campo no coincide y nadie lo explicó. La columna **Novedades** dice cuál (por ejemplo «Difiere: Vendedor»).
-- **A revisar**: Pricing no puede armar el pedido sin que alguien lo mire; la columna dice por qué (una variante en duda o sin vincular, un ítem sin IVA, una compra con CUIT sin cliente, etc.). Nunca se adivina.
+- **A revisar**: Pricing no puede armar el pedido sin que alguien lo mire; la columna dice por qué (una variante en duda o sin vincular, un ítem sin IVA, un documento que no es DNI ni CUIT, etc.). Nunca se adivina.
 - **GBP sin pedido**: pasaron 30 minutos desde que Tienda Nube creó el pedido y GBP no hizo ninguno.
 - **Pendientes**: todavía no hay pedido de GBP para comparar.
 - **Coinciden**: todos los campos coinciden o la diferencia es la esperada.
@@ -72,3 +72,19 @@ Un pedido cancelado o anulado en Tienda Nube no se crearía. Si GBP ya tiene su 
 Debajo de la lista, **Condición de pago (st_id) que usó GBP, por forma de pago** cuenta qué st_id puso GBP según cómo pagó el cliente en Tienda Nube. Sirve para decidir cómo se mapea cada forma de pago.
 
 La solapa no muestra datos personales del comprador. Hace falta el permiso para ver las vinculaciones de Tienda Nube.
+
+#### Envío a GBP
+
+Arriba de la lista está el interruptor **Crear los pedidos de Tienda Nube en GBP**. Viene **apagado**: apagado, Pricing no escribe nada en GBP. Encendido, cada 5 minutos Pricing crea en GBP los pedidos que la sombra armó sin nada para revisar:
+
+- Nunca crea dos veces el mismo pedido: antes de cada envío busca en GBP si ya hay un pedido con la marca de ese pedido de Tienda Nube (lo haya hecho el módulo de GBP o Pricing). Si lo hay, la fila dice **Ya estaba en GBP**.
+- Un pedido pagado queda en **En preparación (20)**; uno sin pago, en **Área comercial (10)**, y pasa a 20 cuando Tienda Nube lo muestra pagado. La anotación interna es la misma que pone el módulo de GBP (**Orden: número (id)**).
+- Si GBP no contesta claro al crear un pedido, la fila queda **Sin confirmar** y no se vuelve a mandar: se confirma sola cuando una búsqueda lo encuentra en GBP; si a los 2 días no apareció, queda para revisarlo a mano en GBP. Si GBP lo rechaza, la fila dice **Falló** y se reintenta hasta 3 veces, cada 15 minutos.
+- Un comprador con DNI sin cliente se da de alta solo, como consumidor final y con el vendedor del canal Tienda Nube (con las mismas reglas que **Nuevo cliente**), y su pedido sale en la vuelta siguiente. Si el alta no se puede hacer (por ejemplo, el alta de clientes en GBP está apagada), se reintenta cada 15 minutos sin gastar los 3 intentos del pedido. Un comprador con CUIT sin cliente también se da de alta solo, con los datos de ARCA: razón social, domicilio fiscal y condición de IVA (con la clave activa y sin impuestos activos queda como consumidor final). Si ARCA está caída se reintenta más tarde; si ARCA no conoce ese CUIT o no informa su condición de IVA, el pedido queda esperando a que alguien cargue o vincule el cliente, y sale solo cuando lo tiene.
+- Un pedido cancelado en Tienda Nube no se manda, y Pricing nunca cancela pedidos en GBP.
+
+**Solo estos pedidos**: si cargás ids de pedidos de Tienda Nube, solo se mandan esos (para probar con pocos). Vacío = todos. **Pedidos creados desde**: los anteriores no se mandan nunca; si lo dejás vacío, al encender toma ese momento, así no se manda el atraso viejo por error.
+
+Encender pide confirmación; apagar es inmediato y frena el próximo envío. Para cambiarlo hace falta el permiso **Enviar pedidos de Tienda Nube a GBP** (tienda_nube.enviar_pedidos_gbp, administradores). Cada cambio queda en **Cambios del envío**, con quién y cuándo. Antes de encenderlo, el canal Tienda Nube tiene que tener su usuario de GBP en **Admin → Usuarios GBP**.
+
+**Comparación del backlog** muestra todos los pedidos desde el 1 de octubre comparados con lo que hizo GBP, antes y desde el 30/11 (antes de esa fecha el módulo de GBP creaba solo algunos pedidos), las diferencias por campo (iguales, explicadas y sin explicar) y la lista de pedidos con diferencias sin explicar, que conviene mirar antes de encender el envío.
