@@ -23,6 +23,7 @@ const ESTADO = {
     { tn_order_id: 12, number: 502, state: 'uncertain', soh_id: null, error: 'PedidoIncierto', attempts: 1 },
     { tn_order_id: 11, number: 501, state: 'created', soh_id: 7101, error: null, attempts: 1 },
     { tn_order_id: 13, number: 503, state: 'failed', soh_id: null, error: 'sin_persona_arca', attempts: 0 },
+    { tn_order_id: 14, number: 504, state: 'created', soh_id: 7104, error: 'follow_up_expired', attempts: 1 },
   ],
 };
 const COMPARACION = {
@@ -54,6 +55,7 @@ describe('EnvioGbp', () => {
     expect(within(tabla).getByText('Sin confirmar')).toBeInTheDocument();
     expect(within(tabla).getByText(/GBP no contestó claro/)).toBeInTheDocument();
     expect(within(tabla).getByText('ARCA no conoce ese CUIT: cargar el cliente a mano')).toBeInTheDocument();
+    expect(within(tabla).getByText(/fallaron 5 veces: revisar a mano en GBP/)).toBeInTheDocument();
     expect(within(tabla).getByText('7101')).toBeInTheDocument();
   });
 

@@ -18,11 +18,18 @@ Never the same TN order twice:
 5. A refusal (GBP created nothing) -> `failed`, retried after `RETRY_AFTER`, at most `MAX_ATTEMPTS` times.
 
 After creation: the annotation (`Orden: <number>  (<id>)`, as GBP's TN module writes it) and the state: 20 for a paid
-order, 10 (Área Comercial) otherwise; when TN later shows it paid, 10 -> 20. A failed follow-up is retried on the next
-run, never by creating the order again.
+order, 10 (Área Comercial) otherwise; when TN later shows it paid, 10 -> 20. Review #2829 S1/S2:
+- the state is only set on an order Pricing's own V5 created (`created_by_v5`). An order a lookup found (maybe GBP's TN
+  module's) only gets its annotation when it lacks one;
+- it is only moved forward from GBP's current state as the live lookup reads it: never back, never when a person
+  already moved it past the target, never when the order is not found (deleted by hand). Right after V5, in the same
+  run, nobody else has touched it;
+- a failed follow-up is retried with growing waits, `MAX_FOLLOW_UPS` times, then left for a person
+  (`follow_up_expired`); never by creating the order again.
 
-A DNI buyer with no customer gets one first (`cliente_tn`, P2); the order is sent on a later run, once the shadow has
-rebuilt it with the customer. Logs and the stored errors carry ids and exception classes only.
+A DNI or CUIT buyer with no customer gets one first (`cliente_tn`, P2); the order is sent on a later run, once the
+shadow has rebuilt it with the customer. A customer GBP refuses (`gbp_rechazo`) is asked `MAX_ATTEMPTS` times, then
+waits for a person (`customer_gbp_rechazo`). Logs and the stored errors carry ids and exception classes only.
 """
 
 from __future__ import annotations
@@ -47,6 +54,7 @@ from app.services.gbp.pedidos import ClientePedidosGbp, LineaPedido, PedidoGbp, 
 from app.services.gbp.ws_vendedores import CanalSinCredencial, credencial_de_canal
 from app.services.tn_pedidos_gbp import config, lookup
 from app.services.tn_pedidos_gbp.cliente_tn import ClienteTnError, crear_cliente_para_pedido
+from app.services.tn_pedidos_gbp.lookup import EnGbp
 from app.services.tn_pedidos_sombra.builder import is_cancelled
 from app.services.tn_pedidos_sombra.constants import SSOS_AREA_COMERCIAL, SSOS_PAID
 
@@ -63,14 +71,21 @@ UNCERTAIN_LOOKUP = timedelta(days=2)
 RETRY_AFTER = timedelta(minutes=15)
 # Customer-create outcomes that asking again does not change: the order waits for a person to load or link its
 # customer (then the shadow rebuilds it with one and it is sent).
-PARA_UNA_PERSONA = frozenset({"sin_persona_arca", "sin_dato_arca", "customer_ambiguous", "customer_invalid"})
+PARA_UNA_PERSONA = frozenset(
+    {"sin_persona_arca", "sin_dato_arca", "customer_ambiguous", "customer_invalid", "customer_gbp_rechazo"}
+)
+# A customer create GBP itself refused: a real GBP call, so it counts against `MAX_ATTEMPTS` and then waits for a person.
+CLIENTE_RECHAZADO = "gbp_rechazo"
 MAX_ATTEMPTS = 3
+# A follow-up (annotation, state) that fails waits RETRY_AFTER, then twice as long each time; after this many it is left
+# for a person.
+MAX_FOLLOW_UPS = 5
 BATCH_SIZE = 20
 # Shadow rows read per run before the switch's filters (the backlog since 01/10 is a few hundred).
 SCAN_LIMIT = 2000
 
 NuevoCliente = Callable[[CredencialGbp], Any]
-Buscar = Callable[[datetime, datetime], Awaitable[dict[int, int]]]
+Buscar = Callable[[datetime, datetime], Awaitable[dict[int, EnGbp]]]
 CrearCliente = Callable[[Session, TnOrder, int, datetime], Awaitable[int]]
 
 
@@ -189,6 +204,22 @@ def _pedido(payload: dict[str, Any]) -> PedidoGbp:
     )
 
 
+def _fallo_cliente(db: Session, tn_order_id: int, codigo: str, now: datetime) -> None:
+    """A customer create that failed. Only GBP's own refusal counts; at `MAX_ATTEMPTS` the order waits for a person
+    (`customer_gbp_rechazo`) with its attempts back at 0 for the order itself."""
+    if codigo != CLIENTE_RECHAZADO:
+        _fallo(db, tn_order_id, codigo, now, cuenta=False)
+        return
+    fila = db.get(TnOrderGbpEnvio, tn_order_id)
+    if fila is not None and (fila.attempts or 0) + 1 >= MAX_ATTEMPTS:
+        fila.attempts = 0
+        db.flush()
+        _fallo(db, tn_order_id, "customer_gbp_rechazo", now, cuenta=False)
+        logger.warning("tn_pedidos_gbp: GBP keeps refusing the customer of TN order %s: left for a person", tn_order_id)
+        return
+    _fallo(db, tn_order_id, codigo, now)
+
+
 def _candidatos(db: Session, cfg: config.Config, now: datetime) -> list[tuple[TnOrderGbp, TnOrder]]:
     """The orders this run may send, oldest first. Every filter that can be is in SQL, so orders that never go (before
     `send_from`, outside the allowlist, cancelled, waiting for a person) never fill the `SCAN_LIMIT` window."""
@@ -256,18 +287,20 @@ def _abiertos(db: Session, now: datetime) -> list[TnOrderGbpEnvio]:
     return abiertos
 
 
-def _resolver(db: Session, fila: TnOrderGbpEnvio, en_gbp: dict[int, int], now: datetime, resumen: EnvioSummary):
-    soh_id = en_gbp.get(fila.tn_order_id)
-    if soh_id is None:
+def _resolver(db: Session, fila: TnOrderGbpEnvio, en_gbp: dict[int, EnGbp], now: datetime, resumen: EnvioSummary):
+    encontrado = en_gbp.get(fila.tn_order_id)
+    if encontrado is None:
         if fila.state != "uncertain":
             fila.state, fila.error = "uncertain", "stale_claim"
             resumen.uncertain += 1
         db.commit()
         return
-    fila.state, fila.soh_id, fila.sent_at, fila.error = "created", soh_id, now, None
+    # It may be GBP's own module's order: never Pricing's to move (module docstring).
+    fila.state, fila.soh_id, fila.sent_at, fila.error = "created", encontrado.soh_id, now, None
+    fila.created_by_v5, fila.ssos_id, fila.annotation_done = False, encontrado.ssos_id, encontrado.anotado
     db.commit()
     resumen.created += 1
-    logger.info("tn_pedidos_gbp: TN order %s confirmed in GBP as soh_id %s", fila.tn_order_id, soh_id)
+    logger.info("tn_pedidos_gbp: TN order %s confirmed in GBP as soh_id %s", fila.tn_order_id, encontrado.soh_id)
 
 
 async def _enviar(
@@ -276,14 +309,15 @@ async def _enviar(
     sombra: TnOrderGbp,
     order: TnOrder,
     canal_sm_id: int,
-    en_gbp: dict[int, int],
+    en_gbp: dict[int, EnGbp],
     crear_cliente: CrearCliente,
     now: datetime,
     resumen: EnvioSummary,
+    recien: set[int],
 ) -> None:
     tn_order_id = order.tn_order_id
     if sombra.gbp_soh_id is not None or tn_order_id in en_gbp:
-        _adoptar(db, tn_order_id, sombra.gbp_soh_id or en_gbp[tn_order_id], now)
+        _adoptar(db, tn_order_id, sombra.gbp_soh_id or en_gbp[tn_order_id].soh_id, now)
         resumen.gbp_exists += 1
         return
     payload = sombra.payload or {}
@@ -296,8 +330,13 @@ async def _enviar(
             resumen.customers += 1
         except ClienteTnError as error:
             db.rollback()
-            _fallo(db, tn_order_id, error.codigo, now, cuenta=False)
+            _fallo_cliente(db, tn_order_id, error.codigo, now)
             resumen.failed += 1
+            return
+        fila = db.get(TnOrderGbpEnvio, tn_order_id)
+        if fila is not None:  # the customer's failures never use up the order's own attempts
+            fila.attempts, fila.error, fila.next_attempt_at = 0, None, None
+            db.commit()
         return
     try:
         pedido = _pedido(payload)
@@ -326,50 +365,104 @@ async def _enviar(
         return
     fila = db.get(TnOrderGbpEnvio, tn_order_id)
     fila.state, fila.soh_id, fila.sent_at, fila.error, fila.next_attempt_at = "created", soh_id, now, None, None
+    fila.created_by_v5 = True
     db.commit()
+    recien.add(tn_order_id)
     resumen.created += 1
     logger.info("tn_pedidos_gbp: TN order %s created in GBP as soh_id %s", tn_order_id, soh_id)
 
 
-async def _seguimientos(db: Session, cliente: Any, resumen: EnvioSummary) -> None:
-    """Annotation and state of the created orders that still need them; the switch is read before each one."""
-    filas = (
+def _objetivo(fila: TnOrderGbpEnvio, sombra: TnOrderGbp) -> int | None:
+    """The state Pricing still has to set on its own order, or None."""
+    objetivo = sombra.target_ssos_id
+    if not fila.created_by_v5 or objetivo not in (SSOS_AREA_COMERCIAL, SSOS_PAID):
+        return None
+    if fila.ssos_id is None or (fila.ssos_id == SSOS_AREA_COMERCIAL and objetivo == SSOS_PAID):
+        return objetivo
+    return None
+
+
+def _pendientes(db: Session, now: datetime) -> list[tuple[TnOrderGbpEnvio, TnOrderGbp]]:
+    """The created orders with a follow-up due (`_objetivo` and the annotation, in SQL)."""
+    mover = and_(
+        TnOrderGbpEnvio.created_by_v5.is_(True),
+        TnOrderGbp.target_ssos_id.in_((SSOS_AREA_COMERCIAL, SSOS_PAID)),
+        or_(
+            TnOrderGbpEnvio.ssos_id.is_(None),
+            and_(TnOrderGbpEnvio.ssos_id == SSOS_AREA_COMERCIAL, TnOrderGbp.target_ssos_id == SSOS_PAID),
+        ),
+    )
+    return (
         db.query(TnOrderGbpEnvio, TnOrderGbp)
         .join(TnOrderGbp, TnOrderGbp.tn_order_id == TnOrderGbpEnvio.tn_order_id)
         .filter(TnOrderGbpEnvio.state == "created", TnOrderGbpEnvio.soh_id.isnot(None))
-        .filter(
-            or_(
-                TnOrderGbpEnvio.annotation_done.is_(False),
-                TnOrderGbpEnvio.ssos_id.is_(None),
-                and_(TnOrderGbpEnvio.ssos_id == SSOS_AREA_COMERCIAL, TnOrderGbp.target_ssos_id == SSOS_PAID),
-            )
-        )
+        .filter(TnOrderGbpEnvio.follow_up_attempts < MAX_FOLLOW_UPS)
+        .filter(or_(TnOrderGbpEnvio.follow_up_next_at.is_(None), TnOrderGbpEnvio.follow_up_next_at <= now))
+        .filter(or_(TnOrderGbpEnvio.annotation_done.is_(False), mover))
+        .order_by(TnOrderGbpEnvio.tn_order_id)
         .all()
     )
-    for fila, sombra in filas:
-        objetivo = sombra.target_ssos_id
+
+
+def _seguimiento_fallido(fila: TnOrderGbpEnvio, error: str, now: datetime) -> None:
+    fila.follow_up_attempts = (fila.follow_up_attempts or 0) + 1
+    if fila.follow_up_attempts >= MAX_FOLLOW_UPS:
+        fila.error, fila.follow_up_next_at = "follow_up_expired", None
+        logger.warning("tn_pedidos_gbp: follow-up of TN order %s keeps failing: left for a person", fila.tn_order_id)
+        return
+    fila.error = error
+    fila.follow_up_next_at = now + RETRY_AFTER * 2 ** (fila.follow_up_attempts - 1)
+
+
+async def _seguimientos(
+    db: Session,
+    cliente: Any,
+    en_gbp: dict[int, EnGbp] | None,
+    recien: set[int],
+    now: datetime,
+    resumen: EnvioSummary,
+) -> None:
+    """Annotation and state of the created orders that still need them (module docstring); the switch is read before
+    each one. `en_gbp` is this run's live lookup (None when it failed or did not run: no state is moved then, except on
+    the orders this run created, `recien`)."""
+    for fila, sombra in _pendientes(db, now):
         anotacion = (sombra.payload or {}).get("internal_annotation")
-        mover = objetivo in (SSOS_AREA_COMERCIAL, SSOS_PAID) and (
-            fila.ssos_id is None or (fila.ssos_id == SSOS_AREA_COMERCIAL and objetivo == SSOS_PAID)
-        )
-        if (fila.annotation_done or not anotacion) and not mover:
+        objetivo = _objetivo(fila, sombra)
+        anotar = not fila.annotation_done and bool(anotacion)
+        mover = False
+        fallo = None
+        if objetivo is not None:
+            if fila.tn_order_id in recien:
+                mover = True
+            elif en_gbp is not None:
+                actual = en_gbp.get(fila.tn_order_id)
+                if actual is None or actual.ssos_id is None:
+                    fallo = "order_not_found"  # deleted by hand, or GBP did not say its state
+                elif actual.ssos_id >= objetivo:
+                    fila.ssos_id = actual.ssos_id  # a person moved it: left where it is
+                else:
+                    mover = True
+        if not anotar and not mover and fallo is None:
+            db.commit()
             continue
         if not _encendido(db):
             return
-        if not fila.annotation_done and anotacion:
+        if anotar:
             try:
                 await cliente.anotar(fila.soh_id, anotacion)
                 fila.annotation_done = True
             except PedidoRechazado:
-                fila.error = "annotation_failed"
+                fallo = "annotation_failed"
         if mover:
             try:
                 await cliente.mover_estado(fila.soh_id, objetivo)
                 fila.ssos_id = objetivo
             except PedidoRechazado:
-                fila.error = "state_failed"
-        if fila.annotation_done and fila.ssos_id == objetivo:
-            fila.error = None
+                fallo = "state_failed"
+        if fallo is not None:
+            _seguimiento_fallido(fila, fallo, now)
+        else:
+            fila.error, fila.follow_up_attempts, fila.follow_up_next_at = None, 0, None
         db.commit()
         resumen.follow_ups += 1
 
@@ -398,14 +491,22 @@ async def run_envio(
 
     abiertos = _abiertos(db, now)
     candidatos = _candidatos(db, cfg, now)
-    if abiertos or candidatos:
+    # Own orders whose state is still to move: GBP's current state is read before moving them.
+    a_mover = [fila for fila, sombra in _pendientes(db, now) if _objetivo(fila, sombra) is not None]
+    en_gbp = None
+    recien: set[int] = set()
+    if abiertos or candidatos or a_mover:
         # GBP dates an order the day it is created: a candidate's by GBP's own module (the TN date), an open one's
-        # when Pricing sent it.
-        fechas = [_creado(order) for _, order in candidatos] + [_utc(fila.claimed_at) for fila in abiertos]
+        # or an own one's when Pricing sent it.
+        fechas = (
+            [_creado(order) for _, order in candidatos]
+            + [_utc(fila.claimed_at) for fila in abiertos]
+            + [_utc(fila.sent_at or fila.claimed_at) for fila in a_mover]
+        )
         db.commit()  # no transaction stays open while GBP is read
         try:
             en_gbp = await buscar(min(fechas), now)
-        except Exception as error:  # noqa: BLE001 - any failure: nothing is sent without the lookup
+        except Exception as error:  # noqa: BLE001 - any failure: nothing is sent or moved without the lookup
             logger.warning("tn_pedidos_gbp: GBP lookup failed (%s): nothing sent", type(error).__name__)
             resumen.skipped = "lookup_failed"
             en_gbp = None
@@ -417,7 +518,7 @@ async def run_envio(
                     break
                 if not config.permite(config.leer(db), order.tn_order_id, _creado(order)):
                     continue
-                await _enviar(db, cliente, sombra, order, canal_sm_id, en_gbp, crear_cliente, now, resumen)
+                await _enviar(db, cliente, sombra, order, canal_sm_id, en_gbp, crear_cliente, now, resumen, recien)
     if keep_going():
-        await _seguimientos(db, cliente, resumen)
+        await _seguimientos(db, cliente, en_gbp, recien, now, resumen)
     return resumen

@@ -108,8 +108,13 @@ def test_one_send_row_per_tn_order_with_a_closed_set_of_states() -> None:
     with throwaway_schema(_build) as eng:
         with eng.begin() as conn:
             conn.execute(text(insert), {"id": BIG_ID, "state": "sending"})
-            row = conn.execute(text("SELECT attempts, annotation_done FROM tn_order_gbp_envio")).one()
-        assert tuple(row) == (0, False)
+            row = conn.execute(
+                text(
+                    "SELECT attempts, annotation_done, created_by_v5, follow_up_attempts, follow_up_next_at "
+                    "FROM tn_order_gbp_envio"
+                )
+            ).one()
+        assert tuple(row) == (0, False, False, 0, None)
         with pytest.raises(IntegrityError):
             with eng.begin() as conn:
                 conn.execute(text(insert), {"id": BIG_ID, "state": "sending"})

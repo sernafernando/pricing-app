@@ -10,10 +10,13 @@ import pytest
 from app.services.gbp.credencial import CredencialGbp
 from app.services.gbp.pedidos import PedidoIncierto, PedidoRechazado
 from app.services.tn_pedidos_gbp import config, envio
+from app.services.tn_pedidos_gbp.lookup import EnGbp
+from app.services.tn_pedidos_sombra.gbp_lookup import tn_id_of
 from app.services.tn_pedidos_sombra.runner import run_shadow
 from tests.services.tn_pedidos_sombra.conftest import NOW, seed_catalog, seed_order
 
 CANAL_SM_ID = 22
+INICIAL_V5 = 2  # GBP's state of a fresh V5 order, in these fakes (invented)
 
 
 class FakeCliente:
@@ -29,23 +32,46 @@ class FakeCliente:
         self.creados: list = []
         self.anotados: list[tuple[int, str]] = []
         self.movidos: list[tuple[int, int]] = []
+        self.intentos_seguimiento = 0  # anotar / mover_estado calls, failed ones included
+        # What GBP holds of the orders this client created: tn order id -> [soh_id, ssos_id, annotated]. The live
+        # lookup reads it, as the real one finds Pricing's orders by their observation-1 marker.
+        self.en_gbp: dict[int, list] = {}
+
+    def _orden(self, soh_id) -> list | None:
+        return next((o for o in self.en_gbp.values() if o[0] == soh_id), None)
 
     async def crear(self, pedido):
         self.creados.append(pedido)
         falla = self.fallas.pop(0) if self.fallas else None
         if falla is not None:
             raise falla
-        return self.soh_ids.pop(0)
+        soh_id = self.soh_ids.pop(0)
+        self.en_gbp[tn_id_of(pedido.observacion)] = [soh_id, INICIAL_V5, False]
+        return soh_id
 
     async def anotar(self, soh_id, anotacion):
+        self.intentos_seguimiento += 1
         if self.seguimiento is not None:
             raise self.seguimiento
         self.anotados.append((soh_id, anotacion))
+        if (orden := self._orden(soh_id)) is not None:
+            orden[2] = True
 
     async def mover_estado(self, soh_id, ssos_id):
+        self.intentos_seguimiento += 1
         if self.seguimiento is not None:
             raise self.seguimiento
         self.movidos.append((soh_id, ssos_id))
+        if (orden := self._orden(soh_id)) is not None:
+            orden[1] = ssos_id
+
+    def a_mano(self, tn_order_id, ssos_id) -> None:
+        """A person moves the order in GBP."""
+        self.en_gbp[tn_order_id][1] = ssos_id
+
+    def borrar(self, tn_order_id) -> None:
+        """A person deletes the order in GBP (user 50007, the normal path for a cancellation)."""
+        del self.en_gbp[tn_order_id]
 
 
 class Gbp:
@@ -53,7 +79,9 @@ class Gbp:
 
     def __init__(self):
         self.cliente = FakeCliente(None)
-        self.encontrados: dict[int, int] = {}  # tn order id -> soh_id GBP already has
+        # tn order id -> what GBP already has that Pricing did not create here: a soh_id (unknown state, no annotation)
+        # or an `EnGbp`.
+        self.encontrados: dict[int, int | EnGbp] = {}
         self.lookup_falla: Exception | None = None
         self.lookups: list[tuple] = []
         self.altas: list[int] = []
@@ -71,7 +99,10 @@ class Gbp:
             self.al_buscar()
         if self.lookup_falla is not None:
             raise self.lookup_falla
-        return dict(self.encontrados)
+        vistos = {tn: EnGbp(*orden) for tn, orden in self.cliente.en_gbp.items()}
+        for tn, valor in self.encontrados.items():
+            vistos[tn] = valor if isinstance(valor, EnGbp) else EnGbp(valor, None, False)
+        return vistos
 
     async def crear_cliente(self, db, order, sm_id, now):
         self.altas.append(order.tn_order_id)

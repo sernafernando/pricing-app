@@ -17,4 +17,5 @@
 
 - Con el interruptor apagado, Pricing no escribe nada en GBP: la lista sigue siendo la sombra de siempre.
 - Pricing nunca cancela pedidos en GBP.
+- Pricing solo cambia el estado de los pedidos que creó, y nunca lo hace retroceder: si alguien ya lo movió o lo borró en GBP, lo deja como está.
 - Si ARCA no conoce el CUIT o no informa su condición de IVA, el pedido espera a que alguien cargue el cliente.

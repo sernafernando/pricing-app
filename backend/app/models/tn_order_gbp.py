@@ -94,7 +94,9 @@ class TnOrderGbpEnvio(Base):
     twice (`app.services.tn_pedidos_gbp.envio`).
 
     - `sending`: claimed, the calls are running (a row left here by a dead process is treated as `uncertain`);
-    - `created`: GBP gave `soh_id`; `annotation_done` / `ssos_id` say which follow-up calls already went through;
+    - `created`: GBP gave `soh_id`; `annotation_done` / `ssos_id` say which follow-up calls already went through.
+      `created_by_v5`: Pricing's own V5 created it (only then does Pricing move its state); a failed follow-up is
+      retried at `follow_up_next_at`, `follow_up_attempts` times at most;
     - `uncertain`: GBP may have created it; only a lookup in GBP settles it, it is never resent;
     - `failed`: GBP created nothing; retried at `next_attempt_at` while `attempts` is under the limit;
     - `gbp_exists`: GBP already had an order for it (its own TN module, or a lookup); nothing was sent.
@@ -116,5 +118,8 @@ class TnOrderGbpEnvio(Base):
     claimed_at = Column(DateTime(timezone=True), nullable=False)
     sent_at = Column(DateTime(timezone=True), nullable=True)
     next_attempt_at = Column(DateTime(timezone=True), nullable=True)
+    created_by_v5 = Column(Boolean, nullable=False, default=False, server_default=text("false"))
+    follow_up_attempts = Column(Integer, nullable=False, default=0, server_default="0")
+    follow_up_next_at = Column(DateTime(timezone=True), nullable=True)
     error = Column(Text, nullable=True)
     updated_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now())

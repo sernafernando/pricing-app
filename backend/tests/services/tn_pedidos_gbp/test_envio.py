@@ -18,7 +18,9 @@ from decimal import Decimal
 from app.models.tn_order import TnOrder
 from app.models.tn_order_gbp import TnOrderGbp, TnOrderGbpEnvio
 from app.services.gbp.pedidos import LineaPedido, PedidoGbp, PedidoIncierto, PedidoRechazado
-from app.services.tn_pedidos_gbp import config, envio
+from app.services.tn_pedidos_gbp import config, envio, lookup
+from app.services.tn_pedidos_gbp.cliente_tn import ClienteTnError
+from app.services.tn_pedidos_gbp.lookup import EnGbp
 from app.services.tn_pedidos_sombra.runner import run_shadow
 from tests.services.tn_pedidos_gbp.conftest import CANAL_SM_ID, encender, pedido_sombra, run
 from tests.services.tn_pedidos_sombra.conftest import NOW, seed_gbp_order
@@ -215,6 +217,29 @@ class TestNuncaDosVeces:
         assert fila(db, A) is None
         assert resumen.skipped == "lookup_failed"
 
+    def test_a_gbp_parser_error_with_http_200_is_a_failed_lookup_never_no_orders(self, db, gbp) -> None:
+        import asyncio
+
+        pedido_sombra(db, A)
+        encender(db)
+
+        async def fetch(script, params):
+            return [{"error": "No se encontró el tag result"}]
+
+        resumen = asyncio.run(
+            envio.run_envio(
+                db,
+                now=NOW,
+                nuevo_cliente=gbp.nuevo_cliente,
+                buscar=lambda desde, hasta: lookup.pedidos_en_gbp(desde, hasta, fetch=fetch),
+                crear_cliente=gbp.crear_cliente,
+            )
+        )
+
+        assert gbp.cliente.creados == []
+        assert fila(db, A) is None
+        assert resumen.skipped == "lookup_failed"
+
     def test_an_unclear_v5_is_never_resent_and_a_lookup_settles_it(self, db, gbp) -> None:
         pedido_sombra(db, A)
         encender(db)
@@ -328,12 +353,120 @@ class TestNuncaDosVeces:
 
         gbp.cliente.seguimiento = None
         run(db, gbp, now=NOW + timedelta(minutes=5))
+        assert fila(db, A).annotation_done is False  # backing off
+
+        run(db, gbp, now=NOW + envio.RETRY_AFTER + timedelta(minutes=1))
         guardada = fila(db, A)
-        assert (guardada.annotation_done, guardada.ssos_id) == (True, 20)
+        assert (guardada.annotation_done, guardada.ssos_id, guardada.follow_up_attempts) == (True, 20, 0)
         assert len(gbp.cliente.creados) == 1
 
 
+class TestSeguimientos:
+    """Review #2829 S1/S2: the state is only moved forward on an order Pricing created, from GBP's current state as the
+    live lookup reads it, and a follow-up GBP keeps refusing is backed off and then left for a person."""
+
+    def pagar(self, db) -> None:
+        order = db.get(TnOrder, A)
+        order.payment_status, order.paid_at, order.tn_updated_at = "paid", NOW, NOW
+        db.flush()
+        run_shadow(db, now=NOW)
+
+    def test_an_order_a_person_moved_ahead_is_never_moved_back(self, db, gbp) -> None:
+        pedido_sombra(db, A, payment_status="pending", paid_at=None)
+        encender(db)
+        run(db, gbp)
+        assert gbp.cliente.movidos == [(7101, 10)]
+
+        gbp.cliente.a_mano(A, 50)  # "Ok para emisión"
+        self.pagar(db)
+        run(db, gbp, now=NOW + timedelta(minutes=5))
+
+        assert gbp.cliente.movidos == [(7101, 10)]
+        assert fila(db, A).ssos_id == 50
+        run(db, gbp, now=NOW + timedelta(minutes=10))
+        assert gbp.cliente.intentos_seguimiento == 2  # left alone from then on
+
+    def test_an_order_the_lookup_resolved_gets_only_its_missing_annotation_never_a_state(self, db, gbp) -> None:
+        pedido_sombra(db, A)
+        pedido_sombra(db, B)
+        encender(db)
+        for tn in (A, B):
+            db.add(TnOrderGbpEnvio(tn_order_id=tn, state="uncertain", attempts=1, claimed_at=NOW - timedelta(hours=1)))
+        db.flush()
+        gbp.encontrados = {A: EnGbp(7055, 50, True), B: EnGbp(7056, 5, False)}
+
+        run(db, gbp)
+
+        assert gbp.cliente.movidos == []
+        assert gbp.cliente.anotados == [(7056, f"Orden: {fila_number(db, B)}  ({B})")]
+        assert (fila(db, A).state, fila(db, A).ssos_id) == ("created", 50)
+
+    def test_a_follow_up_on_an_order_deleted_in_gbp_backs_off_and_is_then_left_for_a_person(self, db, gbp) -> None:
+        pedido_sombra(db, A, payment_status="pending", paid_at=None)
+        encender(db)
+        run(db, gbp)
+        gbp.cliente.borrar(A)
+        self.pagar(db)
+
+        momento = NOW
+        for _ in range(envio.MAX_FOLLOW_UPS):
+            momento += envio.RETRY_AFTER * 2**envio.MAX_FOLLOW_UPS
+            run(db, gbp, now=momento)
+        run(db, gbp, now=momento + timedelta(days=1))
+
+        assert gbp.cliente.movidos == [(7101, 10)]
+        guardada = fila(db, A)
+        assert (guardada.follow_up_attempts, guardada.error) == (envio.MAX_FOLLOW_UPS, "follow_up_expired")
+
+    def test_a_follow_up_gbp_refuses_is_retried_with_growing_waits_then_left_for_a_person(self, db, gbp) -> None:
+        pedido_sombra(db, A)
+        encender(db)
+        gbp.cliente.seguimiento = PedidoRechazado("no")
+        run(db, gbp)
+        assert fila(db, A).follow_up_attempts == 1
+
+        run(db, gbp, now=NOW + envio.RETRY_AFTER + timedelta(minutes=1))
+        assert fila(db, A).follow_up_attempts == 2
+        run(db, gbp, now=NOW + envio.RETRY_AFTER * 2 + timedelta(minutes=1))
+        assert fila(db, A).follow_up_attempts == 2  # the second wait is longer
+
+        for horas in range(1, 48):
+            run(db, gbp, now=NOW + timedelta(hours=horas))
+        guardada = fila(db, A)
+        assert (guardada.follow_up_attempts, guardada.error) == (envio.MAX_FOLLOW_UPS, "follow_up_expired")
+        intentos = gbp.cliente.intentos_seguimiento
+        run(db, gbp, now=NOW + timedelta(days=5))
+        assert gbp.cliente.intentos_seguimiento == intentos
+
+
+def fila_number(db, tn_order_id: int) -> int:
+    return db.get(TnOrder, tn_order_id).number
+
+
 class TestClienteNuevo:
+    def test_a_customer_gbp_refuses_is_counted_then_left_for_a_person_until_it_has_one(self, db, gbp) -> None:
+        # Review #2829 S3: `gbp_rechazo` is a real GBP alta call; it is not repeated forever.
+        pedido_sombra(db, A, cliente_id=None, cliente_match_source="none", billing_document_type="dni")
+        encender(db)
+        gbp.alta_resultado = ClienteTnError("gbp_rechazo")
+
+        for vuelta in range(envio.MAX_ATTEMPTS + 2):
+            run(db, gbp, now=NOW + vuelta * (envio.RETRY_AFTER + timedelta(minutes=1)))
+
+        assert len(gbp.altas) == envio.MAX_ATTEMPTS
+        guardada = fila(db, A)
+        assert (guardada.state, guardada.error, guardada.attempts) == ("failed", "customer_gbp_rechazo", 0)
+
+        order = db.get(TnOrder, A)
+        order.cliente_id, order.cliente_match_source = 77, "manual"
+        order.tn_updated_at = order.tn_updated_at + timedelta(seconds=5)
+        db.flush()
+        run_shadow(db, now=NOW + timedelta(hours=2))
+        run(db, gbp, now=NOW + timedelta(hours=2))
+
+        assert len(gbp.cliente.creados) == 1
+        assert fila(db, A).state == "created"
+
     def test_a_dni_buyer_without_customer_is_created_first_and_its_order_waits_for_the_rebuild(self, db, gbp) -> None:
         pedido_sombra(db, A, cliente_id=None, cliente_match_source="none", billing_document_type="dni")
         encender(db)
