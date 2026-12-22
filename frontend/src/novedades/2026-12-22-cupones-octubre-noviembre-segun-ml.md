@@ -2,7 +2,7 @@
 
 Área: ML Ads
 
-**Resumen ejecutivo:** en las campañas de cupón de octubre y noviembre, las ventas que coinciden con varias campañas ahora se reparten según la cantidad de ventas que muestra Mercado Libre. Sus cifras quedan más cerca de las de la pantalla de cupones de ML.
+**Resumen ejecutivo:** en las campañas de cupón de octubre y noviembre, las ventas que coinciden con varias campañas ahora se reparten según la cantidad de ventas que muestra Mercado Libre. El presupuesto consumido de las campañas de seguidores de TP-Link queda más cerca del de ML; otras cifras todavía pueden diferir bastante.
 
 ## Cómo se usa
 
@@ -18,6 +18,7 @@
 
 ## Qué sigue siendo distinto de ML
 
+- Algunas cifras siguen lejos de las de ML: por ejemplo, las **Ventas brutas** de **TO TP-LINK FOL** en noviembre y las dos campañas **Carritos abandonados** de Gauss en octubre.
 - La pantalla de ML incluye las ventas **canceladas**. Acá van aparte, en **Devueltas o canceladas**, y no suman en la campaña.
 - **Según ML** muestra **—** en estas campañas, porque ML no informa su presupuesto.
 
