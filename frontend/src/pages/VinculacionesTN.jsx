@@ -63,7 +63,7 @@ function usePedidosResumen(enabled, version) {
   return resumen;
 }
 
-const textoReleido =({ relaciones, por_estado: porEstado }) =>
+const textoReleido = ({ relaciones, por_estado: porEstado }) =>
   [
     `GBP releído: ${relaciones} vínculos`,
     ...ORDEN_ESTADOS.map((estado) => `${ESTADO[estado]} ${formatEntero(porEstado?.[estado] ?? 0)}`),
