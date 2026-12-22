@@ -85,6 +85,15 @@ def enqueue_mlas(db: Session, mlas: Iterable[str]) -> EnqueueResult:
     return EnqueueResult(items_queued=len(item_ids), unknown_mlas=[m for m in wanted if m not in mla_to_item])
 
 
+def enqueue_store_events(db: Session, events: Iterable[Tuple[str, str, Optional[str]]]) -> int:
+    """Entry point of the publications store (`ml_publications.events_store`): its new status and sale-price events
+    queue the Clásica recompute of the linked products. The store package never imports product or ERP modules, so
+    it only knows this queue; the product resolution lives in `clasica_publicacion_mas_baja`. Does not commit."""
+    from app.services.clasica_publicacion_mas_baja import enqueue_from_events
+
+    return enqueue_from_events(db, events)
+
+
 def enqueue_items(db: Session, item_ids: Iterable[int]) -> None:
     """Queues products directly (one row each, same collapse and un-park as `enqueue_mlas`). Does not commit."""
     ids = sorted(set(item_ids))

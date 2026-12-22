@@ -90,14 +90,14 @@ def _enqueue_clasica(db, created: list) -> None:
     """A NEW status or sale-price event queues the product's Clásica recompute (lowest active publication), in this
     same transaction. Like the promo refresh: never from `rederive_events`, and a queue problem never rolls back the
     change-log row and its events."""
-    from app.services import clasica_publicacion_mas_baja
+    from app.services import promo_price_recompute
 
     events = [(event.event_type, event.item_id, event.price_kind) for event in created]
     if not events:
         return
     try:
         with db.begin_nested():
-            clasica_publicacion_mas_baja.enqueue_from_events(db, events)
+            promo_price_recompute.enqueue_store_events(db, events)
     except Exception:  # noqa: BLE001
         logger.exception("Clásica recompute enqueue failed; the events are kept")
 
