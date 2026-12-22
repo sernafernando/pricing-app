@@ -42,7 +42,7 @@ def _build(eng) -> None:
 
 def test_chains_after_main_head_and_is_an_ancestor_of_the_single_head() -> None:
     script = _script_directory()
-    assert script.get_revision(REVISION).down_revision == "20270165_tn_orders_mirror_bigint"  # main head at push
+    assert script.get_revision(REVISION).down_revision == "20270166_tn_order_gbp"  # main head at push
     [head] = script.get_heads()
     assert REVISION in {r.revision for r in script.walk_revisions(base="base", head=head)}
 

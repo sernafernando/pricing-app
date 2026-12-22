@@ -97,7 +97,7 @@ export default function PlanesPorAprobar() {
             <button
               type="button"
               className="btn-tesla primary sm"
-              disabled={aprobando !== null || !plan.filas.some((f) => f.estado === 'lista')}
+              disabled={aprobando !== null || !(plan.filas || []).some((f) => f.estado === 'lista')}
               onClick={() => aprobar(plan)}
             >
               {aprobando === plan.plan_id ? 'Aprobando...' : 'Aprobar'}
@@ -116,7 +116,7 @@ export default function PlanesPorAprobar() {
                 </tr>
               </thead>
               <tbody className="table-tesla-body">
-                {plan.filas.map((fila) => (
+                {(plan.filas || []).map((fila) => (
                   <tr key={fila.objetivo}>
                     <td>{fila.objetivo_label || fila.objetivo}</td>
                     <td>{pesos(fila.despues?.costo)}</td>
