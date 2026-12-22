@@ -104,3 +104,42 @@ class TestGetPersonaValidatesBeforeNetworkCall:
         assert called["query_ws"] is True
         assert wsid == "ws_sr_constancia_inscripcion"
         assert result["estadoClave"] == "ACTIVO"
+
+
+class TestGetPersonaNeverLogsTheDocument:
+    """afip-corrector review B1: the TN worker asks ARCA for up to 20 customers every 10 minutes; a CUIL holds the
+    DNI, so the full document must never reach the journal. Only a masked form is logged."""
+
+    def _service(self, monkeypatch: pytest.MonkeyPatch, cert_and_key: tuple[str, str]) -> AfipService:
+        cert_pem, key_pem = cert_and_key
+        monkeypatch.setattr("app.core.config.settings.AFIP_CUIT", "20000000006")
+        monkeypatch.setattr("app.core.config.settings.AFIP_CERT", cert_pem)
+        monkeypatch.setattr("app.core.config.settings.AFIP_KEY", key_pem)
+        return AfipService()
+
+    @pytest.mark.parametrize("constancia_falla", [False, True])
+    def test_the_document_is_masked_in_every_log_line(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        cert_and_key: tuple[str, str],
+        caplog: pytest.LogCaptureFixture,
+        constancia_falla: bool,
+    ) -> None:
+        service = self._service(monkeypatch, cert_and_key)
+
+        async def _query_ws(wsid: str, cuit_persona: str):
+            if wsid == "ws_sr_padron_a13" or constancia_falla:
+                raise AfipServiceError("falla inventada")
+            return {"datosGenerales": {"estadoClave": "ACTIVO"}}
+
+        monkeypatch.setattr(service, "_query_ws", _query_ws)
+        caplog.set_level("DEBUG", logger="app.services.afip_service")
+
+        try:
+            asyncio.run(service.get_persona("20-12345678-6"))
+        except AfipServiceError:
+            pass
+
+        mensajes = [r.getMessage() for r in caplog.records]
+        assert mensajes, "get_persona logs its steps"
+        assert not any("12345678" in m for m in mensajes)

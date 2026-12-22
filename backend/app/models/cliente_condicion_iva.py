@@ -17,7 +17,8 @@ from app.core.database import Base
 
 
 class ClienteCondicionIva(Base):
-    """One row per customer the corrector has looked at."""
+    """One row per customer the corrector has looked at. No foreign key: the customer may exist only in the GBP
+    mirror, whose key is composite (`comp_id`, `cust_id`), or only in `odoo_clientes`."""
 
     __tablename__ = "cliente_condicion_iva"
 
@@ -26,6 +27,10 @@ class ClienteCondicionIva(Base):
     # corrector never changed it (the customer's own condition stands).
     condicion_fiscal = Column(String(30), nullable=True)
     fc_id = Column(Integer, nullable=True)
+    # What the customer's own source (`odoo_clientes` / the GBP mirror) held when it was corrected. The correction
+    # stands only while the source still holds it: any later change there (a Consumidor Final set by someone, a GBP
+    # edit) is a newer decision and wins.
+    condicion_origen = Column(String(30), nullable=True)
     # Last time the corrector settled this customer (ARCA answered, or nothing to ask). NULL = never, or ARCA never
     # answered; the corrector asks again after `clientes_condicion_iva.VERIFICAR_CADA`.
     verificada_el = Column(DateTime(timezone=True), nullable=True)
@@ -36,7 +41,8 @@ class ClienteCondicionIva(Base):
 
 
 class ClienteCondicionIvaHistorial(Base):
-    """One row per IVA condition the corrector changed; nothing else writes this table."""
+    """One row per IVA condition the corrector changed; nothing else writes this table. No foreign key, for the
+    same reason as `ClienteCondicionIva`."""
 
     __tablename__ = "cliente_condicion_iva_historial"
 

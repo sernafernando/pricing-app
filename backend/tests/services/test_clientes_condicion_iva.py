@@ -423,3 +423,37 @@ def test_the_tn_batch_stops_after_consecutive_arca_failures(db, clases) -> None:
 
     assert afip.consultados == cuits[: corrector.FALLOS_PARA_CORTAR]
     assert contadores[corrector.ERROR_ARCA] == corrector.FALLOS_PARA_CORTAR
+
+
+def _origen(db, cust_id: int, fc: str) -> None:
+    """A later change in the source: someone set the customer in GBP and the mirror synced it."""
+    db.get(TBCustomer, (1, cust_id)).fc_id = FC[fc]
+    db.flush()
+
+
+def test_a_later_consumidor_final_in_the_source_wins_over_a_previous_correction(db, clases) -> None:
+    """Review M1: CF is always a valid choice. A CF that arrives in the source after a correction is a later decision:
+    it must be the effective condition, and ARCA must not be asked to undo it."""
+    _espejo(db, fc="MONO")
+    assert _verificar(db, FakeAfip({CUIT: RI})) == corrector.CORREGIDA
+
+    _origen(db, 427_001, "CF")
+    afip = FakeAfip({CUIT: RI})
+    db.get(ClienteCondicionIva, 427_001).verificada_el = AHORA - timedelta(days=31)
+    db.flush()
+
+    assert corrector.condicion_iva_efectiva(db, [427_001]) == {427_001: "Consumidor Final"}
+    assert _verificar(db, afip) == corrector.CF_GUARDADO
+    assert afip.consultados == []
+    assert len(_historial(db)) == 1
+
+
+def test_any_later_change_in_the_source_replaces_a_previous_correction(db, clases) -> None:
+    """The correction stands only while the source still holds what it held when corrected."""
+    _espejo(db, fc="MONO")
+    assert _verificar(db, FakeAfip({CUIT: RI})) == corrector.CORREGIDA
+    assert corrector.condicion_iva_efectiva(db, [427_001]) == {427_001: "IVA Responsable Inscripto"}
+
+    _origen(db, 427_001, "EXENTO")
+
+    assert corrector.condicion_iva_efectiva(db, [427_001]) == {427_001: "IVA Sujeto Exento"}

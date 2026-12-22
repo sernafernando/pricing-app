@@ -303,9 +303,19 @@ def _reset_http_client() -> None:
     _http_client_instance = None
 
 
+def _enmascarar(documento: str) -> str:
+    """A tax number for the logs: prefix and check digit only. A CUIL holds the person's DNI, which must not reach
+    the journal."""
+    if len(documento) < 4:
+        return "*" * len(documento)
+    return f"{documento[:2]}{'*' * (len(documento) - 3)}{documento[-1]}"
+
+
 async def cerrar_http_client() -> None:
     """Close and drop the shared client. A caller that runs AFIP calls under its own `asyncio.run` (a worker)
-    calls this before its loop ends: the client's connections belong to that loop and would fail in the next one."""
+    calls this before its loop ends: the client's connections belong to that loop and would fail in the next one.
+    It drops the process-wide client, so it is safe only while nothing else in that process uses AFIP at the same
+    time (true for the worker, whose jobs run one at a time)."""
     global _http_client_instance
     cliente, _http_client_instance = _http_client_instance, None
     if cliente is not None and not cliente.is_closed:
@@ -880,20 +890,20 @@ class AfipService:
         base: Optional[dict[str, Any]] = None
         base_error: Optional[AfipServiceError] = None
         try:
-            logger.info("Consultando Padrón A13 para CUIT %s", cuit_clean)
+            logger.info("Consultando Padrón A13 para CUIT %s", _enmascarar(cuit_clean))
             base = await self._query_ws(WSID_A13, cuit_persona)
         except AfipServiceError as e:
-            logger.warning("A13 falló para CUIT %s (%s), se usa solo la constancia", cuit_clean, e.message)
+            logger.warning("A13 falló para CUIT %s (%s), se usa solo la constancia", _enmascarar(cuit_clean), e.message)
             base_error = e
 
         if base is not None and self.derivar_condicion_iva(base)[0] is not None:
             return base, WSID_A13
 
         try:
-            logger.info("Consultando Constancia de Inscripción para CUIT %s", cuit_clean)
+            logger.info("Consultando Constancia de Inscripción para CUIT %s", _enmascarar(cuit_clean))
             constancia = _constancia_to_persona(await self._query_ws(WSID_CONSTANCIA, cuit_persona))
         except AfipServiceError as e:
-            logger.warning("Constancia de Inscripción falló para CUIT %s (%s)", cuit_clean, e.message)
+            logger.warning("Constancia de Inscripción falló para CUIT %s (%s)", _enmascarar(cuit_clean), e.message)
             if base is None:
                 raise base_error or e
             return {**base, "constanciaError": f"{e.message}: {e.detail}" if e.detail else e.message}, WSID_A13

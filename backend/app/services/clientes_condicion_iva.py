@@ -13,8 +13,9 @@ row per correction. No `odoo_clientes` row is created here: it would be pushed t
 existing row's `condicion_fiscal` sends nothing to Odoo: there is no trigger, the Odoo worker only takes `pendiente`
 rows, and the partner values (`services/odoo/clientes.valores_partner`) do not carry the field.
 
-`condicion_iva_efectiva` is what an order flow reads: the corrected condition, else Pricing's record, else the
-mirror's fiscal class.
+`condicion_iva_efectiva` is what an order flow reads: the corrected condition while the source still holds what it held
+when corrected, else the source (Pricing's record, else the mirror's fiscal class). A later change in the source, such
+as a Consumidor Final someone set in GBP, wins over an old correction.
 
 The rule "ARCA never overwrites a stored IVA condition" (#2793) stays where it was decided: proveedores.
 
@@ -135,6 +136,8 @@ class Candidato:
     documento: str
     condicion_fiscal: Optional[str]
     verificada_el: Optional[datetime]
+    # The condition the customer's own source holds (`odoo_clientes`, else the GBP mirror), before any correction.
+    condicion_origen: Optional[str] = None
 
 
 def candidatos(db: Session, cust_ids: Iterable[int]) -> dict[int, Candidato]:
@@ -169,21 +172,34 @@ def candidatos(db: Session, cust_ids: Iterable[int]) -> dict[int, Candidato]:
             documento, condicion = _digitos(taxnumber), fc_desc
         else:
             continue
-        if estado is not None and estado.condicion_fiscal:
-            condicion = estado.condicion_fiscal
+        origen = condicion.strip() if condicion else None
+        efectiva = origen
+        if estado is not None and estado.condicion_fiscal and _mismo(origen, estado.condicion_origen):
+            # The correction stands only while the source still holds what it held when corrected; a later change
+            # there (a Consumidor Final someone set, a GBP edit) is a newer decision and wins.
+            efectiva = estado.condicion_fiscal
         resultado[cust_id] = Candidato(
             cust_id=cust_id,
             documento_tipo=tipo,
             documento=documento,
-            condicion_fiscal=condicion.strip() if condicion else None,
+            condicion_fiscal=efectiva,
             verificada_el=estado.verificada_el if estado is not None else None,
+            condicion_origen=origen,
         )
     return resultado
 
 
+def _mismo(a: Optional[str], b: Optional[str]) -> bool:
+    """The same IVA condition, whatever label spells it; labels no condition matches are compared as text."""
+    canonica_a, canonica_b = canonical_condicion_iva(a), canonical_condicion_iva(b)
+    if canonica_a or canonica_b:
+        return canonica_a == canonica_b
+    return (a or "").strip() == (b or "").strip()
+
+
 def condicion_iva_efectiva(db: Session, cust_ids: Iterable[int]) -> dict[int, Optional[str]]:
-    """The IVA condition an order flow must use for each customer: the corrector's, else Pricing's record, else the
-    GBP mirror's fiscal class."""
+    """The IVA condition an order flow must use for each customer: the corrector's while the source has not changed
+    since, else Pricing's record, else the GBP mirror's fiscal class."""
     return {cust_id: c.condicion_fiscal for cust_id, c in candidatos(db, cust_ids).items()}
 
 
@@ -310,7 +326,7 @@ def aplicar(
         return SIN_CLASE_FISCAL
 
     fc_id, nueva = clase
-    estado.condicion_fiscal, estado.fc_id = nueva, fc_id
+    estado.condicion_fiscal, estado.fc_id, estado.condicion_origen = nueva, fc_id, actual.condicion_origen
     propio = db.get(OdooCliente, cust_id)
     if propio is not None:
         propio.condicion_fiscal = nueva

@@ -26,6 +26,7 @@ def upgrade() -> None:
         sa.Column("cust_id", sa.Integer(), primary_key=True, autoincrement=False),
         sa.Column("condicion_fiscal", sa.String(30), nullable=True),
         sa.Column("fc_id", sa.Integer(), nullable=True),
+        sa.Column("condicion_origen", sa.String(30), nullable=True),
         sa.Column("verificada_el", sa.DateTime(timezone=True), nullable=True),
         sa.Column("actualizado_el", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
     )
