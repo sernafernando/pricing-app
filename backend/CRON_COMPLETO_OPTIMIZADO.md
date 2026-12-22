@@ -92,6 +92,11 @@
 # Reprocesa métricas del mes actual completo (captura cambios en ventas, devoluciones, ajustes de costos)
 
 # ML Métricas - Mes actual completo (5:00 AM diario)
+# NOTA: el incremental/diario solo corren 6-21 h, así que las ventas posteriores a las 21 h las inserta
+# recién este backfill. `agregar_metricas_ml_local` debe persistir los mismos campos que el incremental
+# (p. ej. `mlp_official_store_id`); antes no lo hacía y esas filas quedaban con tienda NULL (~7-9 % de las
+# operaciones). Corregido; el test `tests/unit/test_agregar_metricas_ml_local_tienda_oficial.py` evita que
+# vuelvan a divergir. Backfill histórico (manual): `backend/migrations/backfill_ml_ventas_metricas_official_store.sql`.
 0 5 * * * cd /var/www/html/pricing-app/backend && /var/www/html/pricing-app/backend/venv/bin/python -m app.scripts.agregar_metricas_ml_local --days 30 >> /var/log/pricing-app/ml_metricas_backfill_30d.log 2>&1
 
 # Tienda Nube Métricas - Mes actual completo (5:15 AM diario)
