@@ -130,3 +130,47 @@ def test_a_failing_customer_link_keeps_the_stored_orders_and_the_run_ok(
 
     assert result.success is True and result.detail["clientes_error"] == "TypeError"
     assert _count(tn_orders_pg, "tn_orders") == 1
+
+
+@pytest.mark.postgres
+def test_after_the_link_the_afip_corrector_checks_the_used_customers(
+    tn_orders_pg, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """afip-corrector-pricing: the run hands the corrector its deadline and closes the shared AFIP client after."""
+    monkeypatch.setattr(tienda_nube_orders, "fetch_orders", lambda **_: ([tn_order()], True))
+    vistos: list = []
+    cerrados: list = []
+
+    async def verificar(abrir_sesion, *, deadline):
+        vistos.append(deadline)
+        return {"corregida": 1}
+
+    async def cerrar() -> None:
+        cerrados.append(True)
+
+    monkeypatch.setattr(tienda_nube_orders, "verificar_clientes_tn", verificar)
+    monkeypatch.setattr(tienda_nube_orders.afip_service, "cerrar_http_client", cerrar)
+    contexto = ctx()
+
+    result = handler.run(contexto)
+
+    assert result.success is True
+    assert result.detail["condicion_iva"] == {"corregida": 1}
+    assert vistos == [contexto.deadline]
+    assert cerrados == [True]
+
+
+@pytest.mark.postgres
+def test_an_afip_corrector_failure_never_fails_the_run(tn_orders_pg, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(tienda_nube_orders, "fetch_orders", lambda **_: ([tn_order()], True))
+
+    async def verificar(abrir_sesion, *, deadline):
+        raise tienda_nube_orders.afip_service.AfipServiceError("AFIP_CERT/AFIP_KEY no configurados")
+
+    monkeypatch.setattr(tienda_nube_orders, "verificar_clientes_tn", verificar)
+
+    result = handler.run(ctx())
+
+    assert result.success is True
+    assert result.detail["condicion_iva_error"] == "AfipServiceError"
+    assert _count(tn_orders_pg, "tn_orders") == 1
