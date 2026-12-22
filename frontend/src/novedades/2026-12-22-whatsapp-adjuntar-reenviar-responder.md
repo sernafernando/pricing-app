@@ -6,7 +6,7 @@
 
 ## Qué cambió
 
-- Clip al lado de la caja: fotos, PDF, Excel, Word y otros archivos de hasta 25 MB, con un texto opcional. También se pueden arrastrar o pegar.
+- Clip al lado de la caja: fotos, PDF, Excel, Word y otros archivos de hasta 14 MB, con un texto opcional. También se pueden arrastrar o pegar.
 - **Reenviar este mensaje**: manda un texto, foto o documento a uno o varios chats, cada uno desde su línea.
 - **Responder este mensaje** (antes **Citar este mensaje**) en todos los mensajes, del cliente y tuyos.
 

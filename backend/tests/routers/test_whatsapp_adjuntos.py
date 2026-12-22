@@ -452,3 +452,48 @@ def test_a_file_we_sent_is_forwarded_with_its_own_name(client, auth_headers, lin
     r = _reenviar(client, auth_headers, origen, [lineas["beto"]])
     assert r.json()["resultados"][0]["estado"] == "enviado"
     assert waha["pedidos"][-1][1]["file"]["filename"] == "factura.pdf"
+
+
+# --- the proxy's body cap (review #2821 B1): nginx answers its own HTML 413 above it ---
+
+
+def _tope_nginx_api_mb() -> int:
+    import re
+
+    conf = (Path(__file__).resolve().parents[3] / "deploy" / "nginx" / "pricing-app.conf").read_text()
+    bloque = conf[conf.index("location /api") :]
+    return int(re.search(r"client_max_body_size\s+(\d+)[mM];", bloque).group(1))
+
+
+def test_the_attach_limit_stays_under_the_proxys_body_cap():
+    from app.core.config import settings
+
+    # strictly under: the multipart envelope (boundaries, caption, client_id) rides on top of the file
+    assert settings.WHATSAPP_ADJUNTO_MAX_MB < _tope_nginx_api_mb()
+
+
+def test_the_chat_advertises_the_attach_limit_not_the_media_one(client, auth_headers, lineas, responder, waha):
+    from app.core.config import settings
+
+    detalle = client.get(f"/api/whatsapp/chats/{lineas['general'].id}", headers=auth_headers).json()
+    assert detalle["adjunto_max_mb"] == min(settings.WHATSAPP_ADJUNTO_MAX_MB, settings.WHATSAPP_MEDIA_MAX_MB)
+    assert detalle["adjunto_max_mb"] < _tope_nginx_api_mb()
+
+
+def test_a_file_over_the_attach_limit_is_refused_even_under_the_media_one(
+    client, auth_headers, lineas, responder, waha, monkeypatch, db
+):
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "WHATSAPP_ADJUNTO_MAX_MB", 1)
+    monkeypatch.setattr(settings, "WHATSAPP_MEDIA_MAX_MB", 25)
+    r = _adjuntar(
+        client,
+        auth_headers,
+        lineas["general"],
+        contenido=b"x" * (1024 * 1024 + 1),
+        nombre="g.bin",
+        tipo="application/octet-stream",
+    )
+    assert r.status_code == 413 and "El archivo supera 1 MB" in r.text
+    assert waha["pedidos"] == [] and db.query(WhatsappEnvio).count() == 0

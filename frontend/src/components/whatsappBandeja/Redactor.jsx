@@ -6,8 +6,9 @@ import { envioIncierto, motivo, nombreMedia } from './formato';
 import styles from './WhatsappBandeja.module.css';
 
 const INCIERTO = 'Puede que se haya enviado. Revisá el chat antes de reintentar.';
-// The backend's limit when the chat does not say it (`adjunto_max_mb`, WHATSAPP_MEDIA_MAX_MB).
-const MAX_MB = 25;
+// The backend's limit when the chat does not say it (`adjunto_max_mb`, WHATSAPP_ADJUNTO_MAX_MB).
+const MAX_MB = 14;
+const grande = (mb) => `El archivo supera ${mb} MB y WhatsApp no lo envía desde acá.`;
 
 const peso = (bytes) => (bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`);
 const conArchivos = (dt) => dt?.types && [...dt.types].includes('Files');
@@ -66,7 +67,7 @@ export default function Redactor({ chatId, cita, esTelefono, vendedorAjeno, onQu
     if (elegido.size > maxMb * 1024 * 1024) {
       setEstado('error');
       setReintentable(false);
-      setAviso(`El archivo supera ${maxMb} MB y WhatsApp no lo envía desde acá.`);
+      setAviso(grande(maxMb));
       return;
     }
     setArchivo(elegido);
@@ -125,6 +126,12 @@ export default function Redactor({ chatId, cita, esTelefono, vendedorAjeno, onQu
           return;
         }
         setEstado('error');
+        if (status === 413) {
+          // Ours, or the proxy's own HTML page above its body cap: either way the file is too large.
+          setReintentable(false);
+          setAviso(grande(maxMb));
+          return;
+        }
         if (envioIncierto(e)) {
           setReintentable(false);
           setAviso(INCIERTO);

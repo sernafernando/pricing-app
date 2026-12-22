@@ -67,7 +67,7 @@ La respuesta sale **del mismo número al que escribió el cliente**: la línea d
 3. Si querés, escribí un texto: va junto con el archivo.
 4. **Enviar**. Mientras sube se ve **Subiendo… N %**; después aparece en la conversación como los archivos que llegan.
 
-Las fotos JPG, PNG y WebP salen como foto; todo lo demás (PDF, Excel, Word, videos…) como documento. Se manda un archivo por vez, de hasta 25 MB (si es más grande, lo avisa antes de subirlo). También se puede citar un mensaje y adjuntar un archivo en la misma respuesta.
+Las fotos JPG, PNG y WebP salen como foto; todo lo demás (PDF, Excel, Word, videos…) como documento. Se manda un archivo por vez, de hasta 14 MB (si es más grande, lo avisa antes de subirlo). También se puede citar un mensaje y adjuntar un archivo en la misma respuesta.
 
 **Reenviar un mensaje**: pasar el mouse sobre el mensaje y tocar **Reenviar este mensaje** (la flecha hacia la derecha). Buscá los chats por nombre o número, marcá hasta 20 y tocá **Reenviar a N chats**. A cada chat le llega desde su propia línea, y si era una foto o un documento le llega el archivo con su texto. Al terminar se ve cómo salió cada uno: **Enviado**, o el motivo si no se pudo. Si alguno es cliente de otro vendedor, aparece **Enviar igual** para mandárselo de todos modos. Si WhatsApp ya no tiene el archivo, no se reenvía a nadie y lo avisa.
 

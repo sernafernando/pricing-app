@@ -158,7 +158,7 @@ def ver_chat(
         familiar=familiar,
         puede_marcar_familiar=phone.owner_usuario_id is not None and phone.owner_usuario_id == usuario.id,
         derivar=DerivarEstadoOut(puede=motivo is None, motivo=motivo),
-        adjunto_max_mb=settings.WHATSAPP_MEDIA_MAX_MB,
+        adjunto_max_mb=_adjunto_max_mb(),
         derivacion=_derivacion_out(derivaciones.ultima(db, actual.chat_id)),
     )
 
@@ -273,13 +273,20 @@ _NOMBRE_INVALIDO = re.compile(r"[\x00-\x1f\x7f/\\]")
 _MIMETYPE = re.compile(r"^[\w.+-]{1,40}/[\w.+-]{1,59}$")  # fits the 100-character columns that store it
 
 
+def _adjunto_max_mb() -> int:
+    """The largest file the inbox attaches: the attach cap (under the proxy's body limit) and never more than what
+    the media cache keeps."""
+    return min(settings.WHATSAPP_ADJUNTO_MAX_MB, settings.WHATSAPP_MEDIA_MAX_MB)
+
+
 def _adjunto(archivo: UploadFile) -> envios.Adjunto:
     """The uploaded file, read up to the size limit (413 above it, 422 when empty), with a clean file name and a
     mimetype (the browser's, else guessed from the name)."""
-    tope = settings.WHATSAPP_MEDIA_MAX_MB * whatsapp_media.MB
+    maximo = _adjunto_max_mb()
+    tope = maximo * whatsapp_media.MB
     datos = archivo.file.read(tope + 1)
     if len(datos) > tope:
-        raise HTTPException(status_code=413, detail=f"El archivo supera {settings.WHATSAPP_MEDIA_MAX_MB} MB")
+        raise HTTPException(status_code=413, detail=f"El archivo supera {maximo} MB")
     if not datos:
         raise HTTPException(status_code=422, detail="El archivo está vacío")
     nombre = _NOMBRE_INVALIDO.sub("_", PurePath(archivo.filename or "").name).strip()[:200] or "archivo"
@@ -310,7 +317,7 @@ def enviar_adjunto(
     """Send a file (owner 22/12: "no se pueden adjuntar ni archivos ni documentos") from the chat's own line: a
     photo (JPEG, PNG, WebP) as a photo, anything else as a document, with an optional caption and quote. W1's rules,
     replay and answers (the same `client_id` with the same file: 200; another file: 409), plus 413 above
-    `WHATSAPP_MEDIA_MAX_MB` and 422 for an empty file, both before WAHA is called. The sent file is cached, so the
+    `WHATSAPP_ADJUNTO_MAX_MB` (capped by `WHATSAPP_MEDIA_MAX_MB`) and 422 for an empty file, both before WAHA is called. The sent file is cached, so the
     thread shows it at once."""
     adjunto = _adjunto(archivo)
     try:

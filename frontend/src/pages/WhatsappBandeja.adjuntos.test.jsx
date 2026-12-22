@@ -165,12 +165,12 @@ describe('WhatsappBandeja attachments', () => {
     expect(within(conv).getByRole('group', { name: 'Archivo adjunto' })).toHaveTextContent('foto.png');
   });
 
-  it('a file over 25 MB is refused before uploading', async () => {
+  it('a file over the default 14 MB is refused before uploading', async () => {
     const { user, conv } = await abrir();
     const grande = new File(['x'], 'video.mp4', { type: 'video/mp4' });
-    Object.defineProperty(grande, 'size', { value: 26 * 1024 * 1024 });
+    Object.defineProperty(grande, 'size', { value: 15 * 1024 * 1024 });
     await user.upload(within(conv).getByLabelText('Adjuntar archivo'), grande);
-    expect(within(conv).getByRole('alert')).toHaveTextContent('supera 25 MB');
+    expect(within(conv).getByRole('alert')).toHaveTextContent('supera 14 MB');
     expect(within(conv).queryByRole('group', { name: 'Archivo adjunto' })).not.toBeInTheDocument();
     expect(api.post).not.toHaveBeenCalled();
   });
@@ -182,6 +182,18 @@ describe('WhatsappBandeja attachments', () => {
     Object.defineProperty(mediano, 'size', { value: 2 * 1024 * 1024 });
     await user.upload(within(conv).getByLabelText('Adjuntar archivo'), mediano);
     expect(within(conv).getByRole('alert')).toHaveTextContent('supera 1 MB');
+  });
+
+  it('a 413 from the proxy (its own HTML page) says the file is too large, with the chat\'s limit', async () => {
+    respuestas({ extra: { adjunto_max_mb: 14 } });
+    api.post.mockRejectedValue(
+      Object.assign(new Error('413'), { response: { status: 413, data: '<html><body>413 Request Entity Too Large</body></html>' } }),
+    );
+    const { user, conv } = await abrir();
+    await user.upload(within(conv).getByLabelText('Adjuntar archivo'), pdf());
+    await user.click(within(conv).getByRole('button', { name: 'Enviar' }));
+    expect(await within(conv).findByRole('alert')).toHaveTextContent('El archivo supera 14 MB');
+    expect(within(conv).queryByRole('button', { name: 'Reintentar' })).not.toBeInTheDocument();
   });
 
   it('a file can quote a message', async () => {

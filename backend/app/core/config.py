@@ -190,6 +190,9 @@ class Settings(BaseSettings):
     WHATSAPP_MEDIA_DIR: str = "./uploads/whatsapp-media/"
     WHATSAPP_MEDIA_CACHE_MB: int = 2048
     WHATSAPP_MEDIA_MAX_MB: int = 25
+    # A file attached from the inbox (POST /whatsapp/chats/{id}/adjuntos): strictly under nginx's /api
+    # client_max_body_size (deploy/nginx/pricing-app.conf, 15M), which answers its own 413 above it.
+    WHATSAPP_ADJUNTO_MAX_MB: int = 14
     # B3c: the worker brings new messages' media into the cache before WhatsApp drops it (False turns it off).
     WHATSAPP_MEDIA_PREFETCH: bool = True
     # Master switch for the in-process background tasks started by the API lifespan (ML bot ingest/draft/publish,
