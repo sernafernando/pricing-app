@@ -361,7 +361,11 @@ from app.models.gbp_ws_vendedor import GbpWsVendedor
 # Per-variant TN links, baseline and push log (tn-vinculaciones T1); registered for the same reason.
 from app.models.tn_vinculaciones import TnPushLog, TnPushPendiente, TnSyncCampo, TnVinculoVariante
 
+# The shadow of "Pricing creates each TN order in GBP" (tn-pedidos-sombra); registered for the same reason.
+from app.models.tn_order_gbp import TnOrderGbp
+
 __all__ = [
+    "TnOrderGbp",
     "ClasicaAutoDeleteOverride",
     "ClasicaAutoDeleteSettings",
     "ClasicaPriceDeletion",

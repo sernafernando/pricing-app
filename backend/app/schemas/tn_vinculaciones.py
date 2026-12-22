@@ -149,3 +149,58 @@ class CampoEmpujado(BaseModel):
     ok: bool | None = None
     status_code: int | None = None
     detalle: str | None = None
+
+
+# --- "Pedidos" tab (tn-pedidos-sombra S6): the shadow of the GBP orders, read-only ---
+
+ShadowFilter = Literal["diff", "match", "review", "gbp_missing", "pending"]
+ShadowArea = Literal["10", "20"]  # the target ssos of the order: 10 área comercial, 20 en preparación
+
+
+class ShadowOrderRow(BaseModel):
+    """One TN order of the shadow. No personal data: no name, email, phone or document of the buyer."""
+
+    tn_order_id: int
+    number: int | None = None
+    tn_created_at: datetime | None = None
+    status: str | None = None
+    payment_status: str | None = None
+    total: Decimal | None = None
+    state: str
+    review_reasons: list[str]
+    payment_kind: str | None = None
+    target_ssos_id: int | None = None
+    comparison_status: str
+    unexplained: list[str]  # the fields that differ and nobody explained
+    gbp_soh_id: int | None = None
+    gbp_bra_id: int | None = None
+    would_actions: list[dict[str, Any]]
+    built_at: datetime
+    compared_at: datetime | None = None
+
+
+class ShadowOrderDetail(ShadowOrderRow):
+    payload: dict[str, Any] | None = None  # the GBP order we would send
+    comparison: dict[str, Any] | None = None  # {"fields": {name: {ours, gbp, equal, expected}}, "context": {...}}
+    error: str | None = None
+
+
+class ShadowPage(BaseModel):
+    rows: list[ShadowOrderRow]
+    total: int
+    page: int
+    page_size: int
+
+
+class StIdByPaymentKind(BaseModel):
+    """How many orders GBP created with this `st_id` for this payment kind (the report the owner asked for)."""
+
+    payment_kind: str
+    gbp_st_id: int | None = None
+    orders: int
+
+
+class ShadowSummary(BaseModel):
+    counts: dict[str, int]  # per ShadowFilter
+    by_area: dict[str, int]  # target ssos "10" / "20"
+    st_id_by_payment_kind: list[StIdByPaymentKind]

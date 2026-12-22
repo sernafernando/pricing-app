@@ -8,6 +8,8 @@ import userEvent from '@testing-library/user-event';
 import { useLocation } from 'react-router-dom';
 import { renderWithRouter } from '../test/renderWithRouter';
 import { vinculacionesTNAPI } from '../services/vinculacionesTNAPI';
+import { pedidosAPI } from '../components/vinculacionesTN/pedidosApi';
+import { formatPrecio } from '../components/vinculacionesTN/vinculacionesFormat';
 import VinculacionesTN from './VinculacionesTN';
 
 vi.mock('../services/vinculacionesTNAPI', () => ({
@@ -27,6 +29,10 @@ vi.mock('../services/vinculacionesTNAPI', () => ({
     empujarAhora: vi.fn(),
     empujarVarios: vi.fn(),
   },
+}));
+
+vi.mock('../components/vinculacionesTN/pedidosApi', () => ({
+  pedidosAPI: { resumen: vi.fn(), listar: vi.fn(), detalle: vi.fn() },
 }));
 
 const mockTienePermiso = vi.fn();
@@ -75,6 +81,67 @@ const RESUMEN = {
   gbp_leido_el: '2026-12-16T10:30:00',
 };
 
+const PEDIDOS_RESUMEN = {
+  counts: { diff: 2, match: 40, review: 3, gbp_missing: 1, pending: 4 },
+  by_area: { 10: 6, 20: 44 },
+  st_id_by_payment_kind: [
+    { payment_kind: 'mp_credit_card', gbp_st_id: 26, orders: 24 },
+    { payment_kind: 'transfer', gbp_st_id: 26, orders: 40 },
+    { payment_kind: 'transfer', gbp_st_id: 19, orders: 16 },
+  ],
+};
+
+const pedido = (over = {}) => ({
+  tn_order_id: 2153740153,
+  number: 1001,
+  tn_created_at: '2026-12-21T14:55:00Z',
+  status: 'open',
+  payment_status: 'paid',
+  total: '1210.00',
+  state: 'built',
+  review_reasons: [],
+  payment_kind: 'mp_credit_card',
+  target_ssos_id: 20,
+  comparison_status: 'diff',
+  unexplained: ['seller'],
+  gbp_soh_id: 7001,
+  gbp_bra_id: 45,
+  would_actions: [],
+  built_at: '2026-12-21T15:00:00Z',
+  compared_at: '2026-12-21T15:00:00Z',
+  ...over,
+});
+
+const DETALLE = {
+  ...pedido(),
+  payload: {},
+  error: null,
+  comparison: {
+    fields: {
+      seller: { ours: 5, gbp: 9, equal: false, expected: false },
+      ssos_id: { ours: 10, gbp: 5, equal: false, expected: true },
+      branch: { ours: 45, gbp: 45, equal: true, expected: false },
+      lines: {
+        ours: [{ item_id: 10, qty: 2, price: '1000.00' }],
+        gbp: [{ item_id: 10, qty: 2, price: '1000.00' }],
+        equal: true,
+        expected: false,
+      },
+      shipping: { ours: '1000.00', gbp: null, equal: false, expected: false },
+      payment_discount: { ours: '-100.00', gbp: '-100.00', equal: true, expected: false },
+      discounts: {
+        ours: { gateway: '121.00', coupon: '0.00', promotional: '0.00' },
+        gbp: { soh_discount: '0.00', lines_without_item: [] },
+        equal: null,
+        expected: false,
+        informational: true,
+      },
+    },
+    context: { gbp_created_at: '2026-12-21T14:56:00-03:00', paid_before_gbp_created: false },
+  },
+};
+
+let pedidosPorFiltro;
 let filasPorEstado;
 
 beforeEach(() => {
@@ -94,9 +161,45 @@ beforeEach(() => {
     ok: [fila({ tn_variant_id: 600, estado: 'ok', motivo_estado: null, origen: 'manual', producto_nombre: 'Gneiss W2020A' })],
     no_vincular: [fila({ tn_variant_id: 700, estado: 'no_vincular', motivo_estado: null, item: null, origen: 'manual', producto_nombre: 'Combo Xerox' })],
   };
+  pedidosPorFiltro = {
+    diff: [pedido()],
+    review: [
+      pedido({
+        tn_order_id: 2153740200,
+        number: 1002,
+        state: 'review',
+        review_reasons: ['item_link_duda'],
+        comparison_status: 'pending',
+        unexplained: [],
+        gbp_soh_id: null,
+        target_ssos_id: 10,
+        payment_status: 'pending',
+      }),
+    ],
+    gbp_missing: [pedido({ tn_order_id: 2153740300, number: 1003, comparison_status: 'gbp_missing', unexplained: [], gbp_soh_id: null })],
+    match: [
+      pedido({
+        tn_order_id: 2153740400,
+        number: 1004,
+        status: 'cancelled',
+        state: 'skipped',
+        review_reasons: ['cancelled_in_tn'],
+        comparison_status: 'match',
+        unexplained: [],
+        target_ssos_id: null,
+        would_actions: [{ action: 'cancel', gbp_ssos_id: 5 }],
+      }),
+    ],
+    undefined: [pedido(), pedido({ tn_order_id: 2153740200, number: 1002 })],
+  };
   api.resumen.mockResolvedValue({ data: RESUMEN });
   api.listar.mockImplementation(({ estado }) => Promise.resolve(pagina(filasPorEstado[estado] ?? [])));
   api.historial.mockResolvedValue({ data: [] });
+  pedidosAPI.resumen.mockResolvedValue({ data: PEDIDOS_RESUMEN });
+  pedidosAPI.listar.mockImplementation(({ status }) =>
+    Promise.resolve({ data: { rows: pedidosPorFiltro[status] ?? [], total: (pedidosPorFiltro[status] ?? []).length, page: 1, page_size: 50 } }),
+  );
+  pedidosAPI.detalle.mockResolvedValue({ data: DETALLE });
 });
 
 function Ubicacion() {
@@ -118,7 +221,7 @@ const tabTexto = (tab) => tab.textContent.replace(/\s+/g, ' ').trim();
 const sinPermisos = (...faltan) => mockTienePermiso.mockImplementation((codigo) => !faltan.includes(codigo));
 
 describe('VinculacionesTN — tabs and header', () => {
-  it('shows the four tabs with their counts, no Pedidos tab, and opens Dudas', async () => {
+  it('shows the five tabs with their counts (Pedidos counts the orders with differences) and opens Dudas', async () => {
     renderPagina();
 
     await waitFor(() =>
@@ -127,9 +230,10 @@ describe('VinculacionesTN — tabs and header', () => {
         'Fallan en GBP · 92',
         'Sin vincular · 36',
         'Vinculados OK · 1.420',
+        'Pedidos · 2',
       ]),
     );
-    expect(screen.queryByRole('tab', { name: /Pedidos/ })).not.toBeInTheDocument();
+    expect(pedidosAPI.listar).not.toHaveBeenCalled();
     expect(screen.getByRole('tab', { name: /Dudas/ })).toHaveAttribute('aria-selected', 'true');
     expect(await screen.findByText(/GBP leído el/)).toBeInTheDocument();
     expect(screen.getByText(/En piloto: 3/)).toBeInTheDocument();
@@ -574,5 +678,123 @@ describe('VinculacionesTN — Vinculados OK', () => {
     expect(await screen.findByText('Combo Xerox')).toBeInTheDocument();
     expect(estadosListados().at(-1)).toBe('no_vincular');
     expect(screen.queryByRole('button', { name: /Marcar duda/ })).not.toBeInTheDocument();
+  });
+});
+
+describe('VinculacionesTN — Pedidos (the shadow of the GBP orders)', () => {
+  const PEDIDOS = '/tienda-nube/vinculaciones?tab=pedidos';
+  const FILTROS_TEXTO = [/Con diferencias/, /A revisar/, /GBP sin pedido/, /Pendientes/, /Coinciden/];
+  const listados = () => pedidosAPI.listar.mock.calls.map(([params]) => params);
+  const chip = (nombre) => within(screen.getByRole('group', { name: 'Filtrar pedidos' })).getByRole('button', { name: nombre });
+
+  it('opens on the orders with differences and shows what differs, with a count on every filter', async () => {
+    renderPagina(PEDIDOS);
+
+    const tabla = await screen.findByRole('table', { name: 'Pedidos' });
+    const fila = within(tabla).getByText('#1001').closest('tr');
+    expect(within(fila).getByText('Difiere: Vendedor')).toBeInTheDocument();
+    expect(within(fila).getByText('Con diferencias')).toBeInTheDocument();
+    expect(within(fila).getByText('Mercado Pago · crédito')).toBeInTheDocument();
+    expect(within(fila).getByText('En preparación (20)')).toBeInTheDocument();
+    expect(within(fila).getByText('7001')).toBeInTheDocument();
+    expect(listados()[0]).toMatchObject({ status: 'diff', page: 1, page_size: 50 });
+    await waitFor(() =>
+      expect(
+        FILTROS_TEXTO.map((nombre) => chip(nombre).textContent.replace(/\s+/g, ' ').trim()),
+      ).toEqual(['Con diferencias · 2', 'A revisar · 3', 'GBP sin pedido · 1', 'Pendientes · 4', 'Coinciden · 40']),
+    );
+    expect(chip(/Con diferencias/)).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('A revisar lists the orders that need a person, with the reason in Spanish', async () => {
+    const user = userEvent.setup();
+    renderPagina(PEDIDOS);
+    await screen.findByText('#1001');
+
+    await user.click(chip(/A revisar/));
+
+    expect(await screen.findByText('Una variante está en duda')).toBeInTheDocument();
+    expect(listados().at(-1)).toMatchObject({ status: 'review', page: 1 });
+    expect(within(screen.getByRole('table', { name: 'Pedidos' })).getByText('Área comercial (10)')).toBeInTheDocument();
+  });
+
+  it('a cancelled order shows what Pricing would do to GBPs order, nothing is sent', async () => {
+    const user = userEvent.setup();
+    renderPagina(PEDIDOS);
+    await screen.findByText('#1001');
+
+    await user.click(chip(/Coinciden/));
+
+    expect(await screen.findByText('Se cancelaría en GBP (hoy en estado 5)')).toBeInTheDocument();
+    expect(screen.getByText('Cancelado o anulado en Tienda Nube')).toBeInTheDocument();
+    expect(screen.getByText('No se crearía')).toBeInTheDocument();
+  });
+
+  it('pressing the active filter again lists every order, and the area narrows the list', async () => {
+    const user = userEvent.setup();
+    renderPagina(PEDIDOS);
+    await screen.findByText('#1001');
+
+    await user.click(chip(/Con diferencias/));
+    await waitFor(() => expect(listados().at(-1).status).toBeUndefined());
+    expect(chip(/Con diferencias/)).toHaveAttribute('aria-pressed', 'false');
+
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Área' }), '10');
+    await waitFor(() => expect(listados().at(-1)).toMatchObject({ area: '10', page: 1 }));
+  });
+
+  it('Ver opens the field by field comparison: the difference, the expected one and the information', async () => {
+    const user = userEvent.setup();
+    renderPagina(PEDIDOS);
+
+    await user.click(await screen.findByRole('button', { name: 'Ver el pedido 1001' }));
+
+    expect(pedidosAPI.detalle).toHaveBeenCalledWith(2153740153);
+    const tabla = await screen.findByRole('table', { name: 'Comparación campo por campo' });
+    const fila = (campo) => within(tabla).getByRole('row', { name: new RegExp(campo) });
+    expect(within(fila('Vendedor')).getByText('Diferencia')).toBeInTheDocument();
+    expect(within(fila('Vendedor')).getAllByRole('cell').map((c) => c.textContent)).toEqual(['5', '9', 'Diferencia']);
+    expect(within(fila('Estado del pedido')).getByText('Esperada')).toBeInTheDocument();
+    expect(within(fila('Estado del pedido')).getByText(/Decisión del dueño/)).toBeInTheDocument();
+    expect(within(fila('Sucursal')).getByText('Igual')).toBeInTheDocument();
+    expect(within(fila('Envío')).getAllByRole('cell').map((c) => c.textContent)).toEqual([
+      formatPrecio('1000.00'),
+      '—',
+      'Diferencia',
+    ]);
+    expect(within(fila('Descuento por medio de pago')).getByText('Igual')).toBeInTheDocument();
+    expect(within(fila('Descuentos de Tienda Nube')).getByText('Informativo')).toBeInTheDocument();
+    expect(within(fila('Renglones')).getAllByText(/ítem 10 × 2 a \$ 1\.000/)).toHaveLength(2);
+    expect(screen.getByText(/Estaba pagado en ese momento: No/)).toBeInTheDocument();
+  });
+
+  it('shows the st_id GBP used for each payment kind', async () => {
+    renderPagina(PEDIDOS);
+
+    const tabla = await screen.findByRole('table', { name: 'st_id por forma de pago' });
+
+    expect(within(tabla).getAllByRole('row').slice(1).map((r) => r.textContent)).toEqual([
+      'Mercado Pago · crédito2624',
+      'Transferencia2640',
+      'Transferencia1916',
+    ]);
+  });
+
+  it('a failed list shows the message and Reintentar reads it again', async () => {
+    const user = userEvent.setup();
+    pedidosAPI.listar.mockRejectedValueOnce({ response: { data: { detail: 'No se pudo cargar la lista.' } } });
+    renderPagina(PEDIDOS);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('No se pudo cargar la lista.');
+    await user.click(screen.getByRole('button', { name: 'Reintentar' }));
+
+    expect(await screen.findByText('#1001')).toBeInTheDocument();
+  });
+
+  it('it is read only: no correction, pilot or push button on the tab', async () => {
+    renderPagina(PEDIDOS);
+    await screen.findByText('#1001');
+
+    expect(screen.queryByRole('button', { name: /Confirmar GBP|Cambiar a|No vincular|Empujar|piloto/ })).not.toBeInTheDocument();
   });
 });

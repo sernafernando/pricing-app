@@ -1519,6 +1519,25 @@ LECTURA.update(
         "tn_vinculaciones_items": Entrada(
             "/api/tn-vinculaciones/items", "Tienda Nube", "Item search to link a TN variant", ("tn.vinculaciones.ver",)
         ),
+        # "Pedidos" tab (tn-pedidos-sombra): the shadow of the GBP order Pricing would send per TN order, read-only.
+        "tn_pedidos_sombra_resumen": Entrada(
+            "/api/tn-vinculaciones/pedidos/resumen",
+            "Tienda Nube",
+            "TN order shadow counts per filter and GBP st_id per payment kind",
+            ("tn.vinculaciones.ver",),
+        ),
+        "tn_pedidos_sombra": Entrada(
+            "/api/tn-vinculaciones/pedidos",
+            "Tienda Nube",
+            "TN orders vs the GBP order Pricing would send (shadow)",
+            ("tn.vinculaciones.ver",),
+        ),
+        "tn_pedidos_sombra_detalle": Entrada(
+            "/api/tn-vinculaciones/pedidos/{tn_order_id}",
+            "Tienda Nube",
+            "Shadow comparison of one TN order with its GBP order",
+            ("tn.vinculaciones.ver",),
+        ),
         # Screen /dashboard-tienda-nube (App.jsx:185); backend router ventas_tn.ver_dashboard, costs only with ventas_tn.ver_ganancia (@_sin_costo).
         "ventas_tienda_nube": Entrada(
             "/api/ventas-tienda-nube", "Tienda Nube", "Tienda Nube sales", ("ventas_tn.ver_dashboard",)
