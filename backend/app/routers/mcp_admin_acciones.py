@@ -1,6 +1,7 @@
 """Acciones IA (MCP delivery 2): the audit of AI writes, undo from the app, and the write kill switch.
 
-Every route requires `mcp.escribir`. Undo runs through the same guard layer as the MCP tools (app.mcp.write): kill
+Every route requires `mcp.escribir`, except the approval of plans that need a second person's OK (first Clásica
+load), which requires `mcp.aprobar_primera_clasica` (read fresh). Undo runs through the same guard layer as the MCP tools (app.mcp.write): kill
 switch, plan -> confirm token -> apply, live re-check, audit row with `undo_of_id`; the writes go through the real
 endpoints as the logged-in user (origin `app`, client "App").
 """
@@ -10,11 +11,11 @@ from __future__ import annotations
 from datetime import date
 from typing import Any, Literal, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
-from app.api.deps import require_permiso
+from app.api.deps import get_current_user, require_permiso
 from app.core.database import get_db
 from app.mcp import store
 from app.mcp.write import guards, service
@@ -95,6 +96,36 @@ class ResultadoDeshacer(BaseModel):
 class DeshacerAplicarResponse(BaseModel):
     plan_id: str
     resultados: list[ResultadoDeshacer]
+
+
+class FilaPlan(BaseModel):
+    objetivo: str
+    objetivo_label: Optional[str]
+    accion: str
+    antes: dict[str, Any]
+    despues: dict[str, Any]
+    estado: Literal["lista", "bloqueada"]
+    detalle: Optional[str] = None
+    markup_previsto: Optional[float] = None
+    aviso: Optional[str] = None
+
+
+class PlanPorAprobar(BaseModel):
+    plan_id: str
+    tool: str
+    usuario_id: int
+    usuario_nombre: Optional[str]
+    cliente: str
+    motivo: str
+    created_at: Optional[str]
+    expires_at: Optional[str]
+    aprobado_por_id: Optional[int]
+    aprobado_at: Optional[str]
+    filas: list[FilaPlan]
+
+
+class PlanesPorAprobarResponse(BaseModel):
+    items: list[PlanPorAprobar]
 
 
 class EscrituraEstado(BaseModel):
@@ -185,6 +216,36 @@ async def aplicar_deshacer(
         plan_id=result["plan_id"],
         resultados=[ResultadoDeshacer(**r) for r in result["resultados"]],
     )
+
+
+@router.get("/planes/por-aprobar", response_model=PlanesPorAprobarResponse)
+def planes_por_aprobar(
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+) -> PlanesPorAprobarResponse:
+    """Plans an AI proposed that wait for approval (first Clásica load): each product with its proposed Clásica
+    price, markup and resulting Sugerido. Only for holders of mcp.aprobar_primera_clasica (403 otherwise)."""
+    try:
+        data = service.pending_approvals(db, current_user.id)
+    except WriteError as exc:
+        raise _http(exc) from exc
+    return PlanesPorAprobarResponse(**data)
+
+
+@router.post("/planes/{plan_id}/aprobar", response_model=PlanPorAprobar)
+def aprobar_plan(
+    plan_id: str = Path(..., min_length=1, max_length=40),
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+) -> PlanPorAprobar:
+    """Approve exactly those stored rows: the proposer can then apply the plan with its own confirm_token. 403
+    without mcp.aprobar_primera_clasica, 404 unknown plan, 409 for a plan that needs no approval, is applied or
+    expired."""
+    try:
+        data = service.approve_plan(db, current_user.id, plan_id)
+    except WriteError as exc:
+        raise _http(exc) from exc
+    return PlanPorAprobar(**data)
 
 
 @router.get("/escritura", response_model=EscrituraEstado)

@@ -492,7 +492,9 @@ async def apply_mayorista(ctx: WriteContext, row: dict[str, Any]) -> Outcome:
 
 SUGERIDO = "tienda_sugerido"
 WEB_TRANSFER = "tienda_web_transferencia"
-NOT_UNDOABLE = frozenset({SUGERIDO, WEB_TRANSFER})
+# A first Clásica load is not undone here either: "before" is no price, and clearing a Clásica is the app's own
+# deletion (Productos, with its restorable copy), not a price write.
+NOT_UNDOABLE = frozenset({SUGERIDO, WEB_TRANSFER, "precio_primera_clasica"})
 _SUGERIDO_KEYS = ("markup_sugerido", "origen", "markup_total", "precio")
 _WEB_KEYS = ("participa", "porcentaje_markup", "preservar_porcentaje", "sigue_clasica", "precio")
 
@@ -610,6 +612,92 @@ async def apply_web_transfer(ctx: WriteContext, row: dict[str, Any]) -> Outcome:
     return OK, None, await in_db(tienda.web_snapshot, datos["item_id"])
 
 
+# ---------------------------------------------------------------- first Clásica load
+#
+# A product with cost and NO ML Clásica price gets its first one, priced by the bulk-markup calculator (the normal
+# formula from cost) and written through /precios/aplicar-markup-masivo with `solo_sin_clasica`, so the server itself
+# never overwrites a Clásica (one loaded between plan and apply is refused there too). The plan needs a second
+# person's approval (service: requiere_aprobacion). No base for a % change: min markup + C1 band only.
+
+PRIMERA_CLASICA = "precio_primera_clasica"
+AVISO_PRIMERA = "primera_carga"
+
+
+async def plan_primera_clasica(ctx: WriteContext, item: dict[str, Any]) -> dict[str, Any]:
+    item_id, markup = int(item["item_id"]), round(float(item["markup"]), 2)
+    label = await in_db(live.producto_label, item_id)
+    row = new_row(PRIMERA_CLASICA, str(item_id), label)
+    row["datos"] = {"item_id": item_id, "lista_tipo": "web", "markup_objetivo": markup}
+    if label is None:
+        guards.block(row, "sin_producto: el producto no existe")
+        return row
+    snapshot = await in_db(live.list_snapshot, item_id, "web")
+    if snapshot and snapshot.get("precio") is not None:
+        guards.block(
+            row,
+            f"ya_tiene_clasica: el producto ya tiene precio Clásica ({snapshot['precio']:g}); esta vía nunca lo pisa "
+            "(para cambiarlo usá precio_lista_cambiar o precios_markup_masivo)",
+        )
+        return row
+    costo = await in_db(tienda.costo_ars, item_id)
+    if costo is None:
+        guards.block(row, "sin_costo: el producto no tiene costo en pesos; sin costo no hay primera carga")
+        return row
+    precio = await in_db(live.precio_por_markup, item_id, markup)
+    if precio is None or precio <= 0:
+        guards.block(row, "sin_calculo: no se pudo calcular el precio Clásica para ese markup")
+        return row
+    try:
+        markup_real = await live.markup_lista(ctx, item_id, precio, live.PRICELIST_CLASICA["web"])
+    except tools.ToolCallError:
+        markup_real = None
+    sugerido = await in_db(tienda.sugerido_con_clasica, item_id, markup_real) if markup_real is not None else None
+    row["antes"] = {"lista": "web", "precio": None}
+    row["despues"] = {
+        "lista": "web",
+        "precio": precio,
+        "markup": markup_real,
+        "costo": costo,
+        "sugerido_markup_total": (sugerido or {}).get("markup_total"),
+        "sugerido_precio": (sugerido or {}).get("precio"),
+    }
+    row["markup_previsto"] = markup_real
+    row["datos"]["precio_previsto"] = precio
+    row["aviso"] = f"{AVISO_PRIMERA}: no tenía precio Clásica; requiere la aprobación del dueño antes de aplicar"
+    return row
+
+
+async def check_primera_clasica(ctx: WriteContext, row: dict[str, Any], desde: str) -> str | None:
+    datos = row["datos"]
+    snapshot = await in_db(live.list_snapshot, datos["item_id"], "web")
+    if snapshot and snapshot.get("precio") is not None:
+        return (
+            f"el producto ya tiene precio Clásica ({snapshot['precio']:g}) desde {desde}: la primera carga no lo pisa"
+        )
+    predicted = await in_db(live.precio_por_markup, datos["item_id"], datos["markup_objetivo"])
+    if not same_money(predicted, datos["precio_previsto"]):
+        return f"el precio previsto cambió desde {desde} (costo o comisión distintos)"
+    return None
+
+
+async def apply_primera_clasica(ctx: WriteContext, row: dict[str, Any]) -> Outcome:
+    datos = row["datos"]
+    body = {
+        "markup_objetivo": datos["markup_objetivo"],
+        "pricelist_id": live.PRICELIST_CLASICA["web"],
+        "recalcular_cuotas": True,
+        "item_ids": [datos["item_id"]],
+        "solo_sin_clasica": True,
+    }
+    status, resp = await live.write(ctx, "POST", "/api/precios/aplicar-markup-masivo", body=body)
+    if status != 200:
+        return http_outcome(status, resp)
+    results = (resp or {}).get("resultados") or [{}]
+    if not results[0].get("ok"):
+        return RECHAZADA, results[0].get("error") or "la app no cargó el precio Clásica", None
+    return OK, None, await in_db(live.list_snapshot, datos["item_id"], "web")
+
+
 # ---------------------------------------------------------------- registry + undo
 
 
@@ -631,6 +719,7 @@ FAMILIES: dict[str, Family] = {
     "precio_mayorista": Family(guards.KIND_PRECIO, check_mayorista, apply_mayorista),
     SUGERIDO: Family(guards.KIND_PRECIO, check_suggested, apply_suggested),
     WEB_TRANSFER: Family(guards.KIND_PRECIO, check_web_transfer, apply_web_transfer),
+    PRIMERA_CLASICA: Family(guards.KIND_PRIMERA, check_primera_clasica, apply_primera_clasica),
 }
 
 

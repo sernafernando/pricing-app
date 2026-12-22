@@ -7,7 +7,7 @@ of the order, and a single-use confirmation token stored as its SHA-256 digest. 
 
 from datetime import UTC, datetime
 
-from sqlalchemy import JSON, Column, DateTime, ForeignKey, Index, Integer, String, UniqueConstraint
+from sqlalchemy import JSON, Boolean, Column, DateTime, ForeignKey, Index, Integer, String, UniqueConstraint, false
 
 from app.core.database import Base
 
@@ -37,8 +37,16 @@ class McpWritePlan(Base):
     expires_at = Column(DateTime(timezone=True), nullable=False)
     used_at = Column(DateTime(timezone=True), nullable=True)
     resultado = Column(JSON, nullable=True)
+    # A plan that also needs a second person's OK before apply (first Clásica load: Ale proposes, the owner approves
+    # in Acciones IA with mcp.aprobar_primera_clasica). Apply refuses it until aprobado_at is set.
+    requiere_aprobacion = Column(Boolean, nullable=False, default=False, server_default=false())
+    aprobado_por_id = Column(Integer, ForeignKey("usuarios.id", ondelete="SET NULL"), nullable=True)
+    aprobado_at = Column(DateTime(timezone=True), nullable=True)
 
-    __table_args__ = (Index("ix_mcp_write_plans_usuario_id", "usuario_id"),)
+    __table_args__ = (
+        Index("ix_mcp_write_plans_usuario_id", "usuario_id"),
+        Index("ix_mcp_write_plans_aprobado_por_id", "aprobado_por_id"),
+    )
 
 
 class McpWriteAction(Base):

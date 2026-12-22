@@ -1273,6 +1273,10 @@ class AplicarMarkupMasivoRequest(BaseModel):
     pricelist_id: int = Field(4, description="Lista de precios (4 = ML Clásica web)")
     recalcular_cuotas: bool = Field(True)
     item_ids: list[int] = Field(..., min_length=1, max_length=100)
+    solo_sin_clasica: bool = Field(
+        False,
+        description="True: only products WITHOUT a Clásica price (first load, MCP); one that has it is refused.",
+    )
 
 
 class AplicarMarkupMasivoItemResult(BaseModel):
@@ -1343,6 +1347,11 @@ def aplicar_markup_masivo(
                 if pricing_obj is not None and pricing_obj.precio_lista_ml is not None
                 else None
             )
+            if request.solo_sin_clasica and res["precio_antes"] is not None:
+                # First load only (MCP primera Clásica): never overwrite a Clásica loaded meanwhile.
+                res["error"] = "El producto ya tiene precio Clásica: la primera carga no lo pisa"
+                resultados.append(res)
+                continue
 
             # Tipo de cambio USD si aplica (un solo fetch por request)
             tipo_cambio = None

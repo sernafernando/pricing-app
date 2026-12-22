@@ -5,7 +5,8 @@ and `modo: "aplicar"` with that `plan_id` + `confirm_token`. Each order carries 
 limits (`limites`) set by the person; the server adds the fixed caps per price change (a drop never over 10%; an
 increase over 10% is allowed up to +100% and listed in the plan's `subas_mayores_10` for the person to confirm), the
 minimum markup and the C1 band. Every applied row is audited and can be undone (`accion_deshacer`, or "Acciones IA"
-in the app), except the Tienda edits (Sugerido, Web Transferencia), which no save can put back exactly.
+in the app), except the Tienda edits (Sugerido, Web Transferencia), which no save can put back exactly, and the first
+Clásica load (`clasica_primera_carga`), whose plan also needs the owner's approval in Acciones IA before it applies.
 """
 
 from __future__ import annotations
@@ -101,6 +102,8 @@ class WriteToolSpec:
     planner: Planner | None = None
     # Tools that take the Publicaciones ML filters: their schema is derived from that endpoint (like the read tool).
     filters_path: str | None = None
+    # The plan also needs the approval of a user holding service.PERMISO_APROBAR before it can be applied.
+    aprobacion: bool = False
 
 
 # ---------------------------------------------------------------- planners
@@ -180,6 +183,10 @@ async def _plan_sugerido(ctx: WriteContext, args: dict[str, Any], tool: tools.Bu
 async def _plan_web(ctx: WriteContext, args: dict[str, Any], tool: tools.BuiltTool) -> list[dict[str, Any]]:
     await _require(ctx, tienda.PERMISO_WEB)
     return [await families.plan_web_transfer(ctx, item) for item in args["items"]]
+
+
+async def _plan_primera_clasica(ctx: WriteContext, args: dict[str, Any], tool: tools.BuiltTool) -> list[dict[str, Any]]:
+    return [await families.plan_primera_clasica(ctx, item) for item in args["items"]]
 
 
 # ---------------------------------------------------------------- catalog
@@ -359,6 +366,28 @@ SPECS: tuple[WriteToolSpec, ...] = (
         _plan_web,
     ),
     WriteToolSpec(
+        "clasica_primera_carga",
+        "Primera carga de precio Clásica",
+        "Carga el PRIMER precio ML Clásica (web) de productos con costo y sin precio Clásica, con el cálculo normal "
+        "desde el costo para el markup pedido (el mismo de la acción masiva de markup); con la Clásica, el producto "
+        "pasa a tener precio Sugerido en Tienda. Esta vía nunca pisa una Clásica existente (esos productos quedan "
+        "bloqueados: para cambiarla usá precio_lista_cambiar o precios_markup_masivo). El plan muestra por producto "
+        "costo, precio Clásica propuesto, markup y el Sugerido que resulta. Necesita la aprobación del dueño (permiso "
+        f"{service.PERMISO_APROBAR}) en la app, Acciones IA → Por aprobar: antes de eso aplicar responde sin_aprobar "
+        "y no escribe nada; el plan vale 24 horas. Sin tope de % (no hay precio anterior): sí el min_markup_pct de la "
+        "orden y la banda C1. No se deshace con accion_deshacer. Primero modo plan, después aplicar.",
+        guards.KIND_PRIMERA,
+        _destructive(False),
+        {
+            "items": _items(
+                {"item_id": {"type": "integer", "minimum": 1}, "markup": {"type": "number", "minimum": -100}},
+                ["item_id", "markup"],
+            )
+        },
+        _plan_primera_clasica,
+        aprobacion=True,
+    ),
+    WriteToolSpec(
         "acciones_recientes",
         "Acciones IA recientes",
         "Tus últimas acciones de escritura (lo que cambió, antes/después, resultado, si se deshizo), más nuevas "
@@ -453,6 +482,11 @@ def _with_next_step(plan: dict[str, Any]) -> dict[str, Any]:
             "Mostrale a la persona las filas (antes, después, bloqueadas y por qué). Solo si confirma, llamá a la "
             "misma herramienta con modo 'aplicar', plan_id y confirm_token."
         )
+        if plan.get("requiere_aprobacion"):
+            plan["siguiente_paso"] += (
+                " Antes, el dueño tiene que aprobar el plan en la app (Acciones IA → Por aprobar); guardá plan_id y "
+                "confirm_token para aplicarlo cuando esté aprobado."
+            )
     return plan
 
 
@@ -513,5 +547,7 @@ async def run(tool: tools.BuiltTool, arguments: dict[str, Any], ctx: WriteContex
             raise WriteError("argumentos_invalidos", f"modo plan necesita: {', '.join(missing)}")
         return await planner(ctx, args, tool)
 
-    plan = await service.plan_order(ctx, spec.name, spec.kind, args.get("motivo"), args.get("limites"), build_rows)
+    plan = await service.plan_order(
+        ctx, spec.name, spec.kind, args.get("motivo"), args.get("limites"), build_rows, spec.aprobacion
+    )
     return _with_next_step(plan)

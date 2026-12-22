@@ -8,7 +8,8 @@
    increase over 10% allowed (owner 22/12: the screen has no cap, the plan + confirm_token is the double check) but
    marked `sube_mas_10` in the plan, and never over +100% (typo guard); then the order's limits, the minimum markup on
    the predicted markup and the C1 band (app.mcp.write.criteria). A row over any of them is `bloqueada` with the
-   reason and is never applied.
+   reason and is never applied. A first load (KIND_PRIMERA: no current price, so no % to measure) checks only the
+   minimum markup and the C1 band.
 """
 
 from __future__ import annotations
@@ -37,6 +38,8 @@ FLAG_KEY = "mcp_write.enabled"
 KIND_PRECIO = "precio"
 KIND_PROMO = "promo"
 KIND_ESTADO = "estado"
+# First load of a price (no current one): no base for a % change, so the minimum markup and the C1 band only.
+KIND_PRIMERA = "primera_carga"
 
 ESTADO_LISTA = "lista"
 ESTADO_BLOQUEADA = "bloqueada"
@@ -110,7 +113,7 @@ def _number(value: Any) -> float | None:
 def required_limits(kind: str) -> tuple[str, ...]:
     if kind == KIND_PRECIO:
         return ("max_items", "max_cambio_pct", "min_markup_pct")
-    if kind == KIND_PROMO:
+    if kind in (KIND_PROMO, KIND_PRIMERA):
         return ("max_items", "min_markup_pct")
     return ("max_items",)
 
@@ -134,7 +137,7 @@ def check_limites(limites: Any, kind: str) -> dict[str, float]:
         if cambio is None or not 0 < cambio <= SUBA_MAX_PCT:
             raise WriteError("limites_invalidos", f"max_cambio_pct debe estar entre 0 y {SUBA_MAX_PCT:g}")
         clean["max_cambio_pct"] = cambio
-    if kind in (KIND_PRECIO, KIND_PROMO):
+    if kind in (KIND_PRECIO, KIND_PROMO, KIND_PRIMERA):
         markup = _number(given["min_markup_pct"])
         if markup is None:
             raise WriteError("limites_invalidos", "min_markup_pct debe ser un número")
@@ -196,7 +199,7 @@ def evaluate_rows(db: Session, rows: list[dict[str, Any]], limites: dict[str, fl
         problem = None
         if kind == KIND_PRECIO:
             problem = _price_problem(row.get("cambios_pct"), limites)
-        if problem is None and kind in (KIND_PRECIO, KIND_PROMO):
+        if problem is None and kind in (KIND_PRECIO, KIND_PROMO, KIND_PRIMERA):
             problem = _markup_problem(db, row, limites)
         if problem is None and ready >= limites["max_items"]:
             problem = f"max_items: la orden permite {int(limites['max_items'])} cambios"
