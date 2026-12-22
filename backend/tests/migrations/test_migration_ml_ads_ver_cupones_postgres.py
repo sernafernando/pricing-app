@@ -29,9 +29,16 @@ TPLINK = _MIGRATION.TPLINK_ROLES[0]
 # Roles: ADMIN has ML Ads + ver_ganancia (sees coupons), VENTAS only ver_ganancia, DEPOSITO only ML Ads, the TP-Link
 # role neither. Users: 7 VENTAS + ML Ads per user (sees coupons), 9 DEPOSITO + ver_ganancia per user (sees coupons),
 # 6 VENTAS without ML Ads, 5 ADMIN denied ML Ads per user (does not see them), 8 TP-Link denied ML Ads per user.
+# The permission service also unions additional roles (never SUPERADMIN) and, with no rol_id, the legacy enum role:
+# 10 DEPOSITO + additional VENTAS (sees coupons, no single role has both), 11 legacy (rol_id NULL, enum VENTAS) + ML Ads
+# per user (sees coupons), 12 DEPOSITO + additional ADMIN (sees coupons through ADMIN's grant), 13 VENTAS + additional
+# ADMIN denied ML Ads per user (does not see them), 14 VENTAS + additional SUPERADMIN (ignored: does not see them).
 _STUBS = [
-    "CREATE TABLE usuarios (id INTEGER PRIMARY KEY, rol_id INTEGER)",
-    "INSERT INTO usuarios VALUES (5, 1), (6, 2), (7, 2), (8, 3), (9, 4)",
+    "CREATE TABLE usuarios (id INTEGER PRIMARY KEY, rol_id INTEGER, rol VARCHAR(30))",
+    "INSERT INTO usuarios VALUES (5, 1, NULL), (6, 2, NULL), (7, 2, NULL), (8, 3, NULL), (9, 4, NULL), (10, 4, NULL),"
+    " (11, NULL, 'VENTAS'), (12, 4, NULL), (13, 2, NULL), (14, 2, NULL)",
+    "CREATE TABLE usuarios_roles_adicionales (id SERIAL PRIMARY KEY, usuario_id INTEGER, rol_id INTEGER)",
+    "INSERT INTO usuarios_roles_adicionales (usuario_id, rol_id) VALUES (10, 2), (12, 1), (13, 1), (14, 5)",
 ]
 _ROLES_CON = text("""
     SELECT r.codigo FROM roles_permisos_base rp
@@ -57,7 +64,8 @@ def _seed(engine: Engine) -> None:
             text(f"""
                 INSERT INTO roles (id, codigo, nombre, es_sistema, orden, activo) VALUES
                 (1, 'ADMIN', 'Admin', true, 1, true), (2, 'VENTAS', 'Ventas', true, 2, true),
-                (3, '{TPLINK}', 'TP-Link', false, 3, true), (4, 'DEPOSITO', 'Depósito', false, 4, true)
+                (3, '{TPLINK}', 'TP-Link', false, 3, true), (4, 'DEPOSITO', 'Depósito', false, 4, true),
+                (5, 'SUPERADMIN', 'Superadmin', true, 5, true)
             """)
         )
         conn.execute(
@@ -73,7 +81,7 @@ def _seed(engine: Engine) -> None:
         conn.execute(
             text("""
                 INSERT INTO usuarios_permisos_override (usuario_id, permiso_id, concedido)
-                VALUES (7, 101, true), (9, 100, true), (5, 101, false), (8, 101, false)
+                VALUES (7, 101, true), (9, 100, true), (5, 101, false), (8, 101, false), (11, 101, true), (13, 101, false)
             """)
         )
 
@@ -105,7 +113,15 @@ def test_users_who_see_the_coupons_today_through_a_per_user_grant_get_it_per_use
     # 7 and 9 reach ML Ads + ver_ganancia mixing role and per-user grants; 5 and 6 do not see the coupons today.
     _step(engine, "upgrade")
 
-    assert _usuarios(engine) == [7, 9]
+    assert _usuarios(engine)[:2] == [7, 9]
+
+
+def test_additional_roles_and_the_legacy_enum_role_count_like_the_permission_service(engine: Engine) -> None:
+    # 10 has ML Ads from its role and ver_ganancia from an additional one; 11 has no rol_id (enum VENTAS) and ML Ads per
+    # user. 12 is covered by its additional ADMIN role's grant; 14's additional SUPERADMIN role adds nothing.
+    _step(engine, "upgrade")
+
+    assert _usuarios(engine) == [7, 9, 10, 11]
 
 
 def test_a_user_denied_ml_ads_in_a_role_that_gets_it_is_denied_the_coupons_per_user(engine: Engine) -> None:
@@ -124,7 +140,7 @@ def test_a_user_denied_ml_ads_in_a_role_that_gets_it_is_denied_the_coupons_per_u
             .scalars()
             .all()
         )
-    assert denegados == [5]
+    assert denegados == [5, 13]  # 13: its additional ADMIN role gets it, but it is denied ML Ads per user
 
 
 def test_it_exists_once_and_rerunning_adds_nothing(engine: Engine) -> None:
@@ -137,7 +153,7 @@ def test_it_exists_once_and_rerunning_adds_nothing(engine: Engine) -> None:
         overrides = conn.execute(text("SELECT COUNT(*) FROM usuarios_permisos_override")).scalar_one()
 
     assert filas == [("ventas_ml",)]
-    assert (grants, overrides) == (4 + 2, 4 + 2 + 1)
+    assert (grants, overrides) == (4 + 2, 6 + 4 + 2)
 
 
 def test_downgrade_drops_the_permission_and_its_grants_only(engine: Engine) -> None:
@@ -150,4 +166,4 @@ def test_downgrade_drops_the_permission_and_its_grants_only(engine: Engine) -> N
         overrides = conn.execute(text("SELECT COUNT(*) FROM usuarios_permisos_override")).scalar_one()
 
     assert permisos == ["ml_ads.ver", "ml_metricas.ver_ganancia"]
-    assert (grants, overrides) == (4, 4)
+    assert (grants, overrides) == (4, 6)

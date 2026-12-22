@@ -45,16 +45,35 @@ _ROL_TIENE = """EXISTS (
     SELECT 1 FROM roles_permisos_base x JOIN permisos y ON y.id = x.permiso_id
     WHERE x.rol_id = {rol} AND y.codigo = '{codigo}')"""
 
+# The roles whose base permissions user `u` gets, as PermisosService.obtener_permisos_usuario reads them: its primary
+# role (with no rol_id, the legacy enum role, VENTAS when none) plus its additional roles, never SUPERADMIN.
+_ROLES_BASE = """(
+    SELECT r.id FROM roles r WHERE r.id = u.rol_id
+    UNION SELECT r.id FROM roles r WHERE u.rol_id IS NULL AND r.codigo = COALESCE(u.rol::text, 'VENTAS')
+    UNION SELECT a.rol_id FROM usuarios_roles_adicionales a JOIN roles r ON r.id = a.rol_id
+          WHERE a.usuario_id = u.id AND r.codigo <> 'SUPERADMIN'
+)"""
+
+# The code of user `u`'s primary role (the legacy enum role, VENTAS when none, without rol_id).
+_ROL_PRINCIPAL = "COALESCE((SELECT r.codigo FROM roles r WHERE r.id = u.rol_id), u.rol::text, 'VENTAS')"
+
+
+def _base_tiene(codigo: str) -> str:
+    """Whether one of user `u`'s base roles has `codigo`."""
+    return f"""EXISTS (
+        SELECT 1 FROM roles_permisos_base x JOIN permisos y ON y.id = x.permiso_id
+        WHERE x.rol_id IN {_ROLES_BASE} AND y.codigo = '{codigo}')"""
+
 
 def _efectivo(codigo: str) -> str:
-    """Whether user `u` has `codigo`: a per-user grant, or its role's base permission without a per-user denial."""
+    """Whether user `u` has `codigo`: a per-user grant, or one of its base roles without a per-user denial."""
     return f"""(
         EXISTS (
             SELECT 1 FROM usuarios_permisos_override o JOIN permisos p ON p.id = o.permiso_id
             WHERE o.usuario_id = u.id AND p.codigo = '{codigo}' AND o.concedido
         )
         OR (
-            {_ROL_TIENE.format(rol="u.rol_id", codigo=codigo)}
+            {_base_tiene(codigo)}
             AND NOT EXISTS (
                 SELECT 1 FROM usuarios_permisos_override o JOIN permisos p ON p.id = o.permiso_id
                 WHERE o.usuario_id = u.id AND p.codigo = '{codigo}' AND NOT o.concedido
@@ -74,7 +93,8 @@ _GRANT_ROLES = sa.text(f"""
     ON CONFLICT DO NOTHING
 """).bindparams(sa.bindparam("tplink", expanding=True))
 
-# Users who see the tab today without their role granting both (else the role grant above already covers them).
+# Users who see the tab today (ML Ads and ver_ganancia, from any mix of base roles and per-user grants) and whose base
+# roles did not get it above.
 _GRANT_USUARIOS = sa.text(f"""
     INSERT INTO usuarios_permisos_override (usuario_id, permiso_id, concedido, motivo, created_at)
     SELECT u.id, nuevo.id, true, 'Permiso propio de ML Ads > Cupones (antes venía con ML Ads y ver_ganancia)', NOW()
@@ -82,20 +102,18 @@ _GRANT_USUARIOS = sa.text(f"""
     WHERE nuevo.codigo = '{CODIGO}'
       AND {_efectivo(ML_ADS)}
       AND {_efectivo(GANANCIA)}
-      AND NOT ({_ROL_TIENE.format(rol="u.rol_id", codigo=ML_ADS)} AND {_ROL_TIENE.format(rol="u.rol_id", codigo=GANANCIA)})
+      AND NOT {_base_tiene(CODIGO)}
     ON CONFLICT DO NOTHING
 """)
 
-# Users the role grant would open the tab to although they do not see it today (a per-user denial of either one).
+# Users a base role's grant would open the tab to although they do not see it today (a per-user denial of either one).
 _DENEGAR_USUARIOS = sa.text(f"""
     INSERT INTO usuarios_permisos_override (usuario_id, permiso_id, concedido, motivo, created_at)
     SELECT u.id, nuevo.id, false, 'Sin ML Ads > Cupones: no lo veía antes del permiso propio', NOW()
-    FROM usuarios u
-    JOIN roles r ON r.id = u.rol_id
-    CROSS JOIN permisos nuevo
+    FROM usuarios u CROSS JOIN permisos nuevo
     WHERE nuevo.codigo = '{CODIGO}'
-      AND r.codigo NOT IN :tplink
-      AND {_ROL_TIENE.format(rol="u.rol_id", codigo=CODIGO)}
+      AND {_ROL_PRINCIPAL} NOT IN :tplink
+      AND {_base_tiene(CODIGO)}
       AND NOT ({_efectivo(ML_ADS)} AND {_efectivo(GANANCIA)})
     ON CONFLICT DO NOTHING
 """).bindparams(sa.bindparam("tplink", expanding=True))
