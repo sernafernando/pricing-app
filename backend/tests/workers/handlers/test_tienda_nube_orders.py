@@ -141,7 +141,7 @@ def test_after_the_link_the_afip_corrector_checks_the_used_customers(
     vistos: list = []
     cerrados: list = []
 
-    async def verificar(db, *, deadline):
+    async def verificar(abrir_sesion, *, deadline):
         vistos.append(deadline)
         return {"corregida": 1}
 
@@ -164,7 +164,7 @@ def test_after_the_link_the_afip_corrector_checks_the_used_customers(
 def test_an_afip_corrector_failure_never_fails_the_run(tn_orders_pg, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(tienda_nube_orders, "fetch_orders", lambda **_: ([tn_order()], True))
 
-    async def verificar(db, *, deadline):
+    async def verificar(abrir_sesion, *, deadline):
         raise tienda_nube_orders.afip_service.AfipServiceError("AFIP_CERT/AFIP_KEY no configurados")
 
     monkeypatch.setattr(tienda_nube_orders, "verificar_clientes_tn", verificar)

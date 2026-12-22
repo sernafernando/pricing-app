@@ -22,6 +22,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Callable
+from contextlib import AbstractContextManager
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional, Protocol
 
@@ -64,9 +67,20 @@ SIN_DATO_ARCA = "sin_dato_arca"
 SIN_CLASE_FISCAL = "sin_clase_fiscal"
 CF_GUARDADO = "cf_guardado"
 DNI = "dni"
+CUIT_INVALIDO = "cuit_invalido"
 RECIENTE = "reciente"
 ERROR_ARCA = "error_arca"
-RESULTADOS = (CORREGIDA, COINCIDE, SIN_DATO_ARCA, SIN_CLASE_FISCAL, CF_GUARDADO, DNI, RECIENTE, ERROR_ARCA)
+RESULTADOS = (
+    CORREGIDA,
+    COINCIDE,
+    SIN_DATO_ARCA,
+    SIN_CLASE_FISCAL,
+    CF_GUARDADO,
+    DNI,
+    CUIT_INVALIDO,
+    RECIENTE,
+    ERROR_ARCA,
+)
 
 _LARGO_CONDICION = OdooCliente.__table__.c.condicion_fiscal.type.length
 
@@ -88,46 +102,82 @@ def _etiqueta(db: Session, canonica: str) -> Optional[str]:
     return None
 
 
-async def verificar_al_usar(
-    db: Session,
-    cliente: OdooCliente,
-    *,
-    fuente: str,
-    afip: Optional[ConsultaPadron] = None,
-    now: Optional[datetime] = None,
-) -> str:
-    """Check one used customer against ARCA and correct `condicion_fiscal` on a mismatch. Flushes, never commits.
+@dataclass(frozen=True)
+class Candidato:
+    """What the corrector needs of a customer, read before asking ARCA so no session is held while waiting."""
 
-    Returns one of `RESULTADOS`. Never raises for ARCA: a failure leaves the customer as it was and unstamped, so
-    the next use asks again.
-    """
-    if fuente not in FUENTES:
-        raise ValueError(f"fuente desconocida: {fuente}")
-    now = now or datetime.now(timezone.utc)
+    pricing_cust_id: int
+    documento_tipo: str
+    documento: str
+    condicion_fiscal: Optional[str]
+    verificada_el: Optional[datetime]
 
-    if cliente.documento_tipo == "DNI" or not validar_cuit(cliente.documento or ""):
+    @classmethod
+    def de(cls, cliente: OdooCliente) -> "Candidato":
+        return cls(
+            pricing_cust_id=cliente.pricing_cust_id,
+            documento_tipo=cliente.documento_tipo,
+            documento=cliente.documento or "",
+            condicion_fiscal=cliente.condicion_fiscal,
+            verificada_el=cliente.condicion_iva_verificada_el,
+        )
+
+
+@dataclass(frozen=True)
+class Respuesta:
+    """A candidate with what to apply: `resultado` decided without ARCA, or ARCA's `persona` (None = no answer)."""
+
+    candidato: Candidato
+    resultado: Optional[str] = None
+    persona: Optional[dict[str, Any]] = None
+
+
+def _sin_consultar(candidato: Candidato, now: datetime) -> Optional[str]:
+    """The outcome when ARCA must not be asked, else None."""
+    if candidato.documento_tipo == "DNI":
         return DNI
-    if cliente.condicion_iva_verificada_el and como_utc(cliente.condicion_iva_verificada_el) > now - VERIFICAR_CADA:
+    if not validar_cuit(candidato.documento):
+        return CUIT_INVALIDO
+    if candidato.verificada_el and como_utc(candidato.verificada_el) > now - VERIFICAR_CADA:
         return RECIENTE
-    guardada = canonical_condicion_iva(cliente.condicion_fiscal)
-    if guardada == CONDICION_CONSUMIDOR_FINAL:
-        cliente.condicion_iva_verificada_el = now
-        db.flush()
+    if canonical_condicion_iva(candidato.condicion_fiscal) == CONDICION_CONSUMIDOR_FINAL:
         return CF_GUARDADO
+    return None
 
+
+async def consultar(candidato: Candidato, afip: Optional[ConsultaPadron], now: datetime) -> Respuesta:
+    """Ask ARCA for one candidate, with no database session. Never raises for ARCA (an unconfigured AFIP
+    included: it is an answer that did not come)."""
+    resultado = _sin_consultar(candidato, now)
+    if resultado is not None:
+        return Respuesta(candidato, resultado=resultado)
     try:
         servicio = afip or AfipService()
-        persona, _ = await asyncio.wait_for(servicio.get_persona(cliente.documento), CONSULTA_TIMEOUT_SECONDS)
+        persona, _ = await asyncio.wait_for(servicio.get_persona(candidato.documento), CONSULTA_TIMEOUT_SECONDS)
     except (AfipServiceError, TimeoutError, httpx.HTTPError) as exc:
         logger.warning(
             "AFIP corrector: ARCA did not answer for pricing_cust_id=%s (%s), nothing changed",
-            cliente.pricing_cust_id,
+            candidato.pricing_cust_id,
             type(exc).__name__,
         )
-        return ERROR_ARCA
+        return Respuesta(candidato, resultado=ERROR_ARCA)
+    return Respuesta(candidato, persona=persona)
 
+
+def aplicar(db: Session, cliente: OdooCliente, respuesta: Respuesta, *, fuente: str, now: datetime) -> str:
+    """Apply one answer to the customer row: stamp it, and correct `condicion_fiscal` with a historial row on a
+    mismatch with a positive ARCA registration. Flushes, never commits. Returns one of `RESULTADOS`."""
+    if fuente not in FUENTES:
+        raise ValueError(f"fuente desconocida: {fuente}")
+    if respuesta.resultado in (DNI, RECIENTE, ERROR_ARCA):
+        # DNI: never checked. RECIENTE: already stamped. ERROR_ARCA: left unstamped, the next use asks again.
+        return respuesta.resultado
     cliente.condicion_iva_verificada_el = now
-    arca, motivo = AfipService.derivar_condicion_iva(persona)
+    if respuesta.resultado is not None:  # CF_GUARDADO, CUIT_INVALIDO: settled without ARCA until the next period
+        db.flush()
+        return respuesta.resultado
+
+    arca, motivo = AfipService.derivar_condicion_iva(respuesta.persona or {})
     if arca is None or arca == CONDICION_CONSUMIDOR_FINAL_ARCA:
         db.flush()
         logger.info(
@@ -137,7 +187,7 @@ async def verificar_al_usar(
         )
         return SIN_DATO_ARCA
     canonica = canonical_condicion_iva(arca)
-    if canonica == guardada:
+    if canonica == canonical_condicion_iva(cliente.condicion_fiscal):
         db.flush()
         return COINCIDE
 
@@ -172,7 +222,26 @@ async def verificar_al_usar(
     return CORREGIDA
 
 
-def _clientes_tn_a_verificar(db: Session, now: datetime, limite: int) -> list[OdooCliente]:
+async def verificar_al_usar(
+    db: Session,
+    cliente: OdooCliente,
+    *,
+    fuente: str,
+    afip: Optional[ConsultaPadron] = None,
+    now: Optional[datetime] = None,
+) -> str:
+    """Check one used customer against ARCA and correct it on a mismatch. Flushes, never commits.
+
+    For a caller that already holds `db`; a batch should use `consultar` + `aplicar` (see `verificar_clientes_tn`)
+    so no session waits on ARCA. Returns one of `RESULTADOS`."""
+    if fuente not in FUENTES:
+        raise ValueError(f"fuente desconocida: {fuente}")
+    now = now or datetime.now(timezone.utc)
+    respuesta = await consultar(Candidato.de(cliente), afip, now)
+    return aplicar(db, cliente, respuesta, fuente=fuente, now=now)
+
+
+def _candidatos_tn(db: Session, now: datetime, limite: int) -> list[Candidato]:
     """Pricing customers linked to a TN order in the last `USO_TN_VENTANA` and due for a check, most recent use
     first. DNI customers are left out here: they never ask ARCA."""
     ultimo_uso = func.max(TnOrder.cliente_matched_at)
@@ -195,32 +264,51 @@ def _clientes_tn_a_verificar(db: Session, now: datetime, limite: int) -> list[Od
     filas = {
         f.pricing_cust_id: f for f in db.scalars(select(OdooCliente).where(OdooCliente.pricing_cust_id.in_(orden)))
     }
-    return [filas[i] for i in orden if i in filas]
+    return [Candidato.de(filas[i]) for i in orden if i in filas]
 
 
 async def verificar_clientes_tn(
-    db: Session,
+    abrir_sesion: Callable[[], AbstractContextManager[Session]],
     *,
     afip: Optional[ConsultaPadron] = None,
     now: Optional[datetime] = None,
     limite: int = LOTE_TN,
     deadline: Optional[datetime] = None,
 ) -> dict[str, int]:
-    """Run the corrector on the customers of recently linked TN orders, one at a time. Flushes, never commits.
+    """Run the corrector on the customers of recently linked TN orders. Commits its own writes.
 
-    Stops early when ARCA fails (the rest would fail the same way; they stay due for the next run) or when less
-    than one ARCA timeout is left before `deadline`. Returns a count per outcome."""
+    Three steps, so no connection sits idle in a transaction while ARCA answers: read the candidates in one session,
+    ask ARCA with none open, then apply every answer in a second session. Stops asking when ARCA fails (the rest
+    would fail the same way and stay due) or when less than one ARCA timeout is left before `deadline`.
+    Returns a count per outcome."""
     now = now or datetime.now(timezone.utc)
     contadores = {r: 0 for r in RESULTADOS}
-    clientes = _clientes_tn_a_verificar(db, now, limite)
-    if not clientes:
+    with abrir_sesion() as db:
+        candidatos = _candidatos_tn(db, now, limite)
+    if not candidatos:
         return contadores
-    servicio = afip or AfipService()
-    for cliente in clientes:
+
+    respuestas: list[Respuesta] = []
+    for candidato in candidatos:
         if deadline and (deadline - datetime.now(timezone.utc)).total_seconds() < CONSULTA_TIMEOUT_SECONDS:
             break
-        resultado = await verificar_al_usar(db, cliente, fuente=FUENTE_TN_PEDIDO, afip=servicio, now=now)
-        contadores[resultado] += 1
-        if resultado == ERROR_ARCA:
+        respuesta = await consultar(candidato, afip, now)
+        respuestas.append(respuesta)
+        if respuesta.resultado == ERROR_ARCA:
             break
+
+    with abrir_sesion() as db:
+        filas = {
+            f.pricing_cust_id: f
+            for f in db.scalars(
+                select(OdooCliente).where(
+                    OdooCliente.pricing_cust_id.in_([r.candidato.pricing_cust_id for r in respuestas])
+                )
+            )
+        }
+        for respuesta in respuestas:
+            fila = filas.get(respuesta.candidato.pricing_cust_id)
+            if fila is not None:
+                contadores[aplicar(db, fila, respuesta, fuente=FUENTE_TN_PEDIDO, now=now)] += 1
+        db.commit()
     return contadores

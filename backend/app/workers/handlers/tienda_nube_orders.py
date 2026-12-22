@@ -24,7 +24,6 @@ import logging
 from datetime import UTC, datetime, time, timedelta
 
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.orm import Session
 
 from app.core.database import get_background_db
 from app.services import afip_service
@@ -85,12 +84,10 @@ class TiendaNubeOrdersHandler:
         except (SQLAlchemyError, TypeError, ValueError, KeyError, AttributeError) as exc:
             logger.warning("tienda_nube.orders: customer link failed, orders kept: %s", type(exc).__name__)
             detail["clientes_error"] = type(exc).__name__
-        # AFIP corrector (on use) in its own transaction too: ARCA or a database error never fails the run, and a
+        # AFIP corrector (on use) in its own transactions too: ARCA or a database error never fails the run, and a
         # customer it could not check stays due for the next one.
         try:
-            with get_background_db() as db:
-                detail["condicion_iva"] = asyncio.run(_verificar_condicion_iva(db, ctx.deadline))
-                db.commit()
+            detail["condicion_iva"] = asyncio.run(_verificar_condicion_iva(ctx.deadline))
         except (SQLAlchemyError, afip_service.AfipServiceError, ValueError) as exc:
             logger.warning("tienda_nube.orders: AFIP corrector failed, nothing corrected: %s", type(exc).__name__)
             detail["condicion_iva_error"] = type(exc).__name__
@@ -98,10 +95,11 @@ class TiendaNubeOrdersHandler:
         return JobResult(success=True, detail=detail)
 
 
-async def _verificar_condicion_iva(db: Session, deadline: datetime) -> dict[str, int]:
-    """The corrector under this run's own event loop; the shared AFIP HTTP client is closed before the loop ends."""
+async def _verificar_condicion_iva(deadline: datetime) -> dict[str, int]:
+    """The corrector under this run's own event loop, with its own short sessions (none is open while ARCA
+    answers); the shared AFIP HTTP client is closed before the loop ends."""
     try:
-        return await verificar_clientes_tn(db, deadline=deadline)
+        return await verificar_clientes_tn(get_background_db, deadline=deadline)
     finally:
         await afip_service.cerrar_http_client()
 

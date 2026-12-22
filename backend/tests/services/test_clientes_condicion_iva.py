@@ -13,6 +13,8 @@ Every name and document here is invented.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -215,6 +217,26 @@ def test_a_customer_checked_within_30_days_is_not_asked_again(db, clases) -> Non
     assert reciente.condicion_fiscal == "Responsable Monotributo"
 
 
+class _Sesiones:
+    """Hands the test session out as the corrector's session factory and counts how many are open."""
+
+    def __init__(self, db) -> None:
+        self.db = db
+        self.abiertas = 0
+
+    @contextmanager
+    def __call__(self) -> Iterator:
+        self.abiertas += 1
+        try:
+            yield self.db
+        finally:
+            self.abiertas -= 1
+
+
+def _sesiones(db) -> _Sesiones:
+    return _Sesiones(db)
+
+
 def _orden(db, tn_order_id: int, cliente_id: int | None, matched_at: datetime | None) -> None:
     db.add(
         TnOrder(
@@ -239,7 +261,7 @@ def test_customers_of_tn_orders_linked_in_the_last_day_are_checked_bounded(db, c
     _orden(db, 5, 999_999, AHORA - timedelta(hours=1))  # customer without a Pricing row: skipped
     afip = FakeAfip({CUIT: RI, CUIT_2: RI})
 
-    contadores = asyncio.run(corrector.verificar_clientes_tn(db, afip=afip, now=AHORA, limite=10))
+    contadores = asyncio.run(corrector.verificar_clientes_tn(_sesiones(db), afip=afip, now=AHORA, limite=10))
 
     assert afip.consultados == [CUIT]
     assert contadores[corrector.CORREGIDA] == 1
@@ -254,6 +276,51 @@ def test_the_tn_batch_respects_its_limit(db, clases) -> None:
     _orden(db, 2, 427_002, AHORA - timedelta(hours=1))
     afip = FakeAfip({CUIT: RI, CUIT_2: RI})
 
-    asyncio.run(corrector.verificar_clientes_tn(db, afip=afip, now=AHORA, limite=1))
+    asyncio.run(corrector.verificar_clientes_tn(_sesiones(db), afip=afip, now=AHORA, limite=1))
 
     assert afip.consultados == [CUIT]
+
+
+def test_a_cuit_customer_with_an_invalid_check_digit_is_stamped_and_never_asked(db, clases) -> None:
+    """Otherwise it would come back into every run of the day and fill the batch (GGA review)."""
+    fila = _cliente(db, documento="20999999990", condicion="Responsable Monotributo")
+    afip = FakeAfip({})
+
+    assert _verificar(db, fila, afip) == corrector.CUIT_INVALIDO
+
+    assert afip.consultados == []
+    assert corrector.como_utc(fila.condicion_iva_verificada_el) == AHORA
+    assert fila.condicion_fiscal == "Responsable Monotributo"
+
+
+def test_no_session_is_open_while_arca_answers(db, clases) -> None:
+    """The batch reads, closes its session, asks ARCA, then writes in a new one: no connection sits idle in a
+    transaction waiting on ARCA (pool exhaustion incidents)."""
+    _cliente(db, 427_001)
+    _orden(db, 1, 427_001, AHORA - timedelta(hours=1))
+    sesiones = _sesiones(db)
+    abiertas_al_consultar: list[int] = []
+
+    class Espia(FakeAfip):
+        async def get_persona(self, cuit: str) -> tuple[dict[str, Any], str]:
+            abiertas_al_consultar.append(sesiones.abiertas)
+            return await super().get_persona(cuit)
+
+    contadores = asyncio.run(corrector.verificar_clientes_tn(sesiones, afip=Espia({CUIT: RI}), now=AHORA))
+
+    assert abiertas_al_consultar == [0]
+    assert contadores[corrector.CORREGIDA] == 1
+
+
+def test_the_tn_batch_stops_asking_when_arca_fails(db, clases) -> None:
+    _cliente(db, 427_001)
+    _cliente(db, 427_002, documento=CUIT_2)
+    _orden(db, 1, 427_001, AHORA - timedelta(hours=1))
+    _orden(db, 2, 427_002, AHORA - timedelta(hours=2))
+    afip = FakeAfip({CUIT: AfipServiceError("ARCA caída (inventado)"), CUIT_2: RI})
+
+    contadores = asyncio.run(corrector.verificar_clientes_tn(_sesiones(db), afip=afip, now=AHORA))
+
+    assert afip.consultados == [CUIT]
+    assert contadores[corrector.ERROR_ARCA] == 1
+    assert contadores[corrector.CORREGIDA] == 0
