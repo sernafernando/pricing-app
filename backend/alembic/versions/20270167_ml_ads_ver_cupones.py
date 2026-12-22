@@ -1,7 +1,7 @@
 """Own permission for ML Ads > Cupones, granted to the TP-Link role and to everyone who sees the tab today
 
 Revision ID: 20270167_ml_ads_ver_cupones
-Revises: 20270164_ml_coupon_campaigns_tienda
+Revises: 20270166_tn_order_gbp
 Create Date: 2026-12-21
 
 Owner 21/12: "tp-link no carga nada". The coupon reads asked for `ml_ads.ver` + `ml_metricas.ver_ganancia`, which the
@@ -23,7 +23,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "20270167_ml_ads_ver_cupones"
-down_revision: Union[str, None] = "20270164_ml_coupon_campaigns_tienda"
+down_revision: Union[str, None] = "20270166_tn_order_gbp"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
