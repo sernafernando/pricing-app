@@ -2048,6 +2048,10 @@ _RMA_STAFF = ("creado_por_nombre", "usuario_nombre", "borrar_revisado_por_nombre
 # router's own gates. The ads money (cost_api, cost_net) is ad spend, which that tab shows: no cost strip.
 _ADS = ("ml_ads.ver",)
 _ADS_TAB = ("ml_metricas.ver_ganancia",)
+# ML Ads > Cupones: its own permission (owner 21/12), the coupon reads' gate. The endpoint also needs either the TP-Link
+# lock (tplink.solo) or all of ML Ads (ml_ads.ver + ver_ganancia); a gate here can only say any-of or all-of, so that
+# rule stays the endpoint's: its 403 reaches the assistant as "Sin permiso", like every other refusal.
+_ADS_CUPONES = ("ml_ads.ver_cupones",)
 _ADS_STAFF = ("loaded_by", "edited_by")  # contributions (and campaigns, which embed them)
 _BOT = ("ml_bot.ver",)  # /ml-preguntas (App.jsx:212); each tab adds its gate (MLQuestions.jsx:371-378)
 _TRAZA = ("traza.ver",)  # /traza (App.jsx:218)
@@ -2147,8 +2151,10 @@ LECTURA.update(
         "ml_ads_by_product": _ads("/by-product", "Ads spend and sales per product", slice_rows="products"),
         "ml_ads_account_level": _ads("/account-level", "Account-level ads spend (display, brand)"),
         "ml_ads_display": _ads("/display", "Display ads campaigns with their daily spend", slice_rows="campaigns"),
-        "ml_ads_cupones": _ads("/cupones", "Coupon campaigns grouped", slice_rows="grupos"),
-        "ml_ads_cupones_campanias": _ads("/cupones/campanias", "Coupon campaigns", slice_rows="campaigns"),
+        "ml_ads_cupones": _d(f"{_MA}/cupones", "ML Ads", "Coupon campaigns grouped", _ADS_CUPONES, slice_rows="grupos"),
+        "ml_ads_cupones_campanias": _d(
+            f"{_MA}/cupones/campanias", "ML Ads", "Coupon campaigns", _ADS_CUPONES, slice_rows="campaigns"
+        ),
         "ml_ads_campaigns": _ads("/campaigns", "Ads campaigns with their brand contributions", slice_rows="campaigns"),
         "ml_ads_contributions": _ads("/contributions", "Brand contributions to ads", slice_rows="contributions"),
         "ml_ads_contribution_history": _ads(

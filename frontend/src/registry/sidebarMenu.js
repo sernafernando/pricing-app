@@ -120,7 +120,8 @@ export function buildMenuSections({ tienePermiso, tieneTitularidades = false }) 
       // Its own entry, out of Métricas (owner 16/12); an old /metricas-ml link to the audit lands here.
       { label: 'Auditoría de stock', path: '/auditoria-stock', permiso: 'ml_publicaciones.ver_auditoria_stock' },
       // Own permission (owner 21/12); the figures still need ml_metricas.ver_ganancia, so the entry asks for both.
-      { label: 'ML Ads', path: '/ml-ads-aportes', permiso: 'ml_ads.ver', visibleIf: () => tienePermiso('ml_ads.ver') && tienePermiso('ml_metricas.ver_ganancia'), badge: 'Nuevo' },
+      // Aportes/Display need ML Ads with the profit view; Cupones alone its own permission (owner 21/12).
+      { label: 'ML Ads', path: '/ml-ads-aportes', permiso: 'ml_ads.ver,ml_ads.ver_cupones', multiple: true, visibleIf: () => (tienePermiso('ml_ads.ver') && tienePermiso('ml_metricas.ver_ganancia')) || tienePermiso('ml_ads.ver_cupones'), badge: 'Nuevo' },
       { label: 'Ventas ML', path: '/ml-ventas-listado', permiso: 'ml_ops.ver' },
       { label: 'Dashboard TP-Link', path: '/dashboard-tplink', permiso: 'dashboard_tplink.ver' },
       { label: 'Operaciones por Fuera', path: '/ventas-fuera-listado', permiso: 'ventas_fuera.ver_metricas_pdf' },

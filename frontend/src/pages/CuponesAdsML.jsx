@@ -10,6 +10,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { AlertTriangle, Calendar, Download, RefreshCw, Ticket } from 'lucide-react';
 import { usePermisos } from '../contexts/PermisosContext';
+import { isTpSolo } from '../components/ventasMl/tpMode';
 import api from '../services/api';
 import { SegmentedControl } from '../components/kit';
 import { apiErrorMessage } from '../utils/apiErrorMessage';
@@ -74,8 +75,11 @@ function downloadCsv(report) {
 }
 
 export default function CuponesAdsML({ headerSlot = null }) {
-  const { tienePermiso } = usePermisos();
-  const puedeVerGanancia = tienePermiso('ml_metricas.ver_ganancia');
+  const { tienePermiso, permisos } = usePermisos();
+  // Its own permission alone (owner 21/12: "tp-link no carga nada"); the TP-Link-only view has one store.
+  const puedeVerCupones = tienePermiso('ml_ads.ver_cupones');
+  const tpSolo = isTpSolo(permisos);
+  const agruparOpciones = tpSolo ? AGRUPAR.filter((o) => o.value !== 'tienda') : AGRUPAR;
   const today = new Date();
   const [range, setRange] = useState({
     from: isoDay(new Date(today.getFullYear(), today.getMonth(), 1)),
@@ -109,14 +113,14 @@ export default function CuponesAdsML({ headerSlot = null }) {
   const rangoValido = Boolean(range.from && range.to && range.from <= range.to);
 
   useEffect(() => {
-    if (puedeVerGanancia && rangoValido) fetchReport();
-  }, [fetchReport, puedeVerGanancia, rangoValido]);
+    if (puedeVerCupones && rangoValido) fetchReport();
+  }, [fetchReport, puedeVerCupones, rangoValido]);
 
-  if (!puedeVerGanancia) {
+  if (!puedeVerCupones) {
     return (
       <div className={shell.container}>
         <div className={shell.alertError} role="alert">
-          <AlertTriangle size={16} /> Necesitás el permiso para ver la ganancia de Métricas ML para ver Cupones.
+          <AlertTriangle size={16} /> Necesitás el permiso para ver los cupones de ML Ads.
         </div>
       </div>
     );
@@ -210,7 +214,7 @@ export default function CuponesAdsML({ headerSlot = null }) {
       )}
 
       <div className={shell.toolbar}>
-        <SegmentedControl label="Agrupar por" options={AGRUPAR} value={agrupar} onChange={setAgrupar} />
+        <SegmentedControl label="Agrupar por" options={agruparOpciones} value={agrupar} onChange={setAgrupar} />
       </div>
 
       <div className={shell.tableCard}>
@@ -264,7 +268,7 @@ export default function CuponesAdsML({ headerSlot = null }) {
         </table>
       </div>
 
-      {rangoValido && <CuponesCampanias desde={range.from} hasta={range.to} />}
+      {rangoValido && <CuponesCampanias desde={range.from} hasta={range.to} sinTienda={tpSolo} />}
     </div>
   );
 }

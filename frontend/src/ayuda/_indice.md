@@ -44,7 +44,7 @@ Este índice lista todas las pantallas de la aplicación, en el mismo orden en q
 | 22 | Ranking productos | `ranking-productos.md` | `/consultas/ranking` | Reportes → Ranking productos | Acceso al ranking completo o al ranking propio |
 | 23 | Métricas ML | `metricas-ml.md` | `/metricas-ml` (`/dashboard-metricas-ml` abre el canal ML) | Reportes → Métricas | Acceso a Métricas ML (o al tablero anterior de ventas ML) o a las métricas de ventas por fuera; con solo Ver auditoría de stock lleva a Auditoría de stock |
 | 23b | Auditoría de stock | `auditoria-de-stock.md` | `/auditoria-stock` (un link viejo de Métricas a la auditoría abre acá) | Reportes → Auditoría de stock | Ver auditoría de stock |
-| 25 | ML Ads | `ml-ads.md` | `/ml-ads-aportes` | Reportes → ML Ads | Acceso a Métricas ML y, además, permiso para ver ganancias |
+| 25 | ML Ads | `ml-ads.md` | `/ml-ads-aportes` | Reportes → ML Ads | ML Ads y permiso para ver ganancias; Cupones: su propio permiso (ml_ads.ver_cupones) |
 | 26 | Ventas ML | `ventas-ml.md` | `/ml-ventas-listado` | Reportes → Ventas ML | Acceso a Ventas ML |
 | 28 | Dashboard TP-Link | `dashboard-tp-link.md` | `/dashboard-tplink` | Reportes → Dashboard TP-Link | Acceso al tablero de TP-Link |
 | 29 | Ventas por Fuera (Operaciones por Fuera y Cargas de PDF) | `ventas-por-fuera.md` | `/metricas-ml?canal=fuera`, `/ventas-fuera-listado` y `/metricas-ml/cargas` | Reportes → Métricas (canal Por fuera), Reportes → Operaciones por Fuera y Reportes → Cargas de PDF | Acceso a las métricas de ventas por fuera; subir PDF y corregir líneas pide ventas_fuera.subir_pdf |

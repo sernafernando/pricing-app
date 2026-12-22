@@ -80,13 +80,20 @@ describe('modules with their own permission', () => {
     expect(await sidebarLinks()).not.toContain('ML Ads');
   });
 
+  it('shows ML Ads to a TP-Link user with only the coupons permission (owner 21/12: "tp-link no carga nada")', async () => {
+    permisos.actuales = new Set(['ml_metricas.ver', 'ml_ads.ver_cupones', 'tplink.solo']);
+
+    expect(await sidebarLinks()).toContain('ML Ads');
+  });
+
   it('guards each route with its own permission (App.jsx routes mirror the catalog)', () => {
     const porRuta = Object.fromEntries(SCREENS.map((s) => [s.path, s.permisos]));
 
     expect(porRuta['/inicio']).toEqual(['pendientes.ver']);
     expect(porRuta['/calendario']).toEqual(['calendario.ver']);
     expect(porRuta['/cumpleanos']).toEqual(['cumpleanos.ver']);
-    expect(porRuta['/ml-ads-aportes']).toEqual(['ml_ads.ver']);
+    // ML Ads > Cupones has its own permission too (owner 21/12: "tp-link no carga nada"): either opens the page.
+    expect(porRuta['/ml-ads-aportes']).toEqual(['ml_ads.ver', 'ml_ads.ver_cupones']);
     expect(porRuta['/novedades']).toEqual(['novedades.ver']);
     expect(porRuta['/ayuda']).toEqual(['ayuda.ver']);
   });

@@ -41,7 +41,10 @@ describe('Ventas por fuera routes', () => {
   });
 
   it('keeps the other Reportes routes as they were', () => {
-    expect(appSource).toMatch(/\{ path: '\/ml-ads-aportes', component: MlAds, permiso: 'ml_ads\.ver' \}/);
+    // The Cupones tab has its own permission (ml_ads.ver_cupones): either one opens the route.
+    expect(appSource).toMatch(
+      /\{ path: '\/ml-ads-aportes', component: MlAds, permisos: \['ml_ads\.ver', 'ml_ads\.ver_cupones'\] \}/,
+    );
     expect(appSource).toMatch(/\{ path: '\/dashboard-tienda-nube', component: DashboardTiendaNube, permiso: 'ventas_tn\.ver_dashboard' \}/);
   });
 });

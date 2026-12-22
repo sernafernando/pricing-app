@@ -10,6 +10,9 @@ PERMISO_CUMPLEANOS = "cumpleanos.ver"
 PERMISO_CALENDARIO = "calendario.ver"
 PERMISO_PENDIENTES = "pendientes.ver"
 PERMISO_ML_ADS = "ml_ads.ver"
+# ML Ads > Cupones alone (owner 21/12, "tp-link no carga nada"): the coupon reads, without the rest of ML Ads nor
+# `ml_metricas.ver_ganancia`. Granted to the TP-Link role and to everyone who saw the tab before.
+PERMISO_ML_ADS_CUPONES = "ml_ads.ver_cupones"
 PERMISO_NOVEDADES = "novedades.ver"
 PERMISO_AYUDA = "ayuda.ver"
 PERMISO_NOTIFICACIONES = "notificaciones.ver"

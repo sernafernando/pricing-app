@@ -181,7 +181,8 @@ const protectedRoutes = [
   { path: '/auditoria-stock', component: AuditoriaStock, permiso: 'ml_publicaciones.ver_auditoria_stock' },
   { path: '/metricas-ml/cargas', component: CargasPdf, permisos: ['ventas_fuera.subir_pdf', 'ventas_fuera.ver_metricas_pdf'] },
   { path: '/gestion-full', component: GestionFull, permiso: 'gestion_full.ver' },
-  { path: '/ml-ads-aportes', component: MlAds, permiso: 'ml_ads.ver' },
+  // ML Ads, or only its Cupones tab with that tab's own permission (owner 21/12: "tp-link no carga nada").
+  { path: '/ml-ads-aportes', component: MlAds, permisos: ['ml_ads.ver', 'ml_ads.ver_cupones'] },
   { path: '/dashboard-tplink', component: DashboardTPLink, permiso: 'dashboard_tplink.ver' },
   // The old dashboard's Admin tab, on its own route (S4); the page also asks for the ADMIN/SUPERADMIN role, as the tab did.
   { path: '/dashboard-ventas-fuera/vendedores-excluidos', component: VendedoresExcluidos, permiso: 'ventas_fuera.ver_dashboard' },

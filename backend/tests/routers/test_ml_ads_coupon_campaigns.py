@@ -11,24 +11,24 @@ from tests.routers.test_ml_publications_links import grant
 from tests.services.test_ml_coupon_campaigns_report import seed
 
 BASE = "/api/ml-ads/cupones"
-ML_ADS = "ml_ads.ver"
 GANANCIA = "ml_metricas.ver_ganancia"
 ML_ADS = "ml_ads.ver"  # the ML Ads module permission, checked before ver_ganancia
 GESTIONAR = "ml_metricas.gestionar_aportes_ads"
+CUPONES = "ml_ads.ver_cupones"  # the coupons screen's own permission (owner 21/12: "tp-link no carga nada")
 RANGE = {"desde": "2026-12-01", "hasta": "2026-12-31"}
 
 
 @pytest.fixture()
 def manager(db, rol_admin, admin_auth_headers):
     seed(db)
-    grant(db, rol_admin, ML_ADS, GANANCIA, GESTIONAR)
+    grant(db, rol_admin, ML_ADS, GANANCIA, GESTIONAR, CUPONES)
     return admin_auth_headers
 
 
 @pytest.fixture()
 def viewer(db, rol_ventas, auth_headers):
     seed(db)
-    grant(db, rol_ventas, ML_ADS, GANANCIA)
+    grant(db, rol_ventas, ML_ADS, GANANCIA, CUPONES)
     return auth_headers
 
 
@@ -107,7 +107,7 @@ def test_a_tp_link_only_user_sees_only_tp_link_campaigns(client, db, rol_admin, 
     campaign(db, 9001, "5", "20000", "8000", tienda="Gauss")
     sale(db, 1, [("MLA1", 1, "100000")], "15000")
     sale(db, 2, [("MLA9", 1, "160000")], "8000", store=GAUSS_STORE)
-    grant(db, rol_admin, ML_ADS, GANANCIA, "tplink.solo")
+    grant(db, rol_admin, ML_ADS, GANANCIA, CUPONES, "tplink.solo")
     db.commit()
 
     body = client.get(f"{BASE}/campanias", headers=admin_auth_headers, params=RANGE).json()
@@ -123,7 +123,7 @@ def test_everyone_else_sees_every_stores_campaigns(client, db, rol_admin, admin_
     stores(db)
     campaign(db, 1996251, "15", "1", "30000")
     campaign(db, 9001, "5", "20000", "8000", tienda="Gauss")
-    grant(db, rol_admin, ML_ADS, GANANCIA)
+    grant(db, rol_admin, ML_ADS, GANANCIA, CUPONES)
     db.commit()
 
     body = client.get(f"{BASE}/campanias", headers=admin_auth_headers, params=RANGE).json()
@@ -140,7 +140,7 @@ def test_a_line_built_from_the_coupon_fee_alone_can_be_picked(client, db, rol_ad
     campaign(db, 1996291, "12", "45000", "24000")
     campaign(db, 1996242, "12", "164889", "24000")
     sale(db, 2, [("MLA2", 1, "200000")], "24000")  # no line: both campaigns match
-    grant(db, rol_admin, ML_ADS, GANANCIA, GESTIONAR)
+    grant(db, rol_admin, ML_ADS, GANANCIA, GESTIONAR, CUPONES)
     db.commit()
 
     pending = client.get(f"{BASE}/campanias", headers=admin_auth_headers, params=RANGE).json()["pending"]
@@ -158,7 +158,7 @@ def test_a_tp_link_only_user_is_refused_when_the_store_has_no_name(
 
     stores(db)
     campaign(db, 9001, "5", "20000", "8000", tienda="Gauss")
-    grant(db, rol_admin, ML_ADS, GANANCIA, "tplink.solo")
+    grant(db, rol_admin, ML_ADS, GANANCIA, CUPONES, "tplink.solo")
     db.commit()
     monkeypatch.setattr(report, "store_names", lambda _db: {})
 
@@ -173,7 +173,7 @@ def test_a_tp_link_only_user_cannot_pick_another_stores_line(client, db, rol_adm
     campaign(db, 9001, "5", "20000", "8000", tienda="Gauss")
     sale(db, 2, [("MLA9", 1, "100000")], "7000", store=GAUSS_STORE)  # Gauss, no campaign matches
     sale(db, 3, [("MLA1", 1, "100000")], "7000")  # TP-Link, no campaign matches
-    grant(db, rol_admin, ML_ADS, GANANCIA, GESTIONAR, "tplink.solo")
+    grant(db, rol_admin, ML_ADS, GANANCIA, GESTIONAR, CUPONES, "tplink.solo")
     db.commit()
 
     gauss = {"order_id": 2, "detail_index": -1, "item_index": 0, "campaign_id": 1996251}
@@ -190,7 +190,7 @@ def test_a_tp_link_only_user_gets_only_tp_link_coupon_lines(client, db, rol_admi
     stores(db)
     sale(db, 1, [("MLA1", 1, "100000")], "15000", line=("15000", "15000"))
     sale(db, 2, [("MLA9", 2, "160000")], "8000", line=("8000", "8000"), store=GAUSS_STORE)
-    grant(db, rol_admin, ML_ADS, GANANCIA, "tplink.solo")
+    grant(db, rol_admin, ML_ADS, GANANCIA, CUPONES, "tplink.solo")
     db.commit()
 
     body = client.get(BASE, headers=admin_auth_headers, params=RANGE).json()
@@ -204,7 +204,7 @@ def test_everyone_else_gets_every_stores_coupon_lines(client, db, rol_admin, adm
     stores(db)
     sale(db, 1, [("MLA1", 1, "100000")], "15000", line=("15000", "15000"))
     sale(db, 2, [("MLA9", 2, "160000")], "8000", line=("8000", "8000"), store=GAUSS_STORE)
-    grant(db, rol_admin, ML_ADS, GANANCIA)
+    grant(db, rol_admin, ML_ADS, GANANCIA, CUPONES)
     db.commit()
 
     body = client.get(BASE, headers=admin_auth_headers, params=RANGE).json()
@@ -221,10 +221,117 @@ def test_a_tp_link_only_pick_never_takes_a_campaign_with_no_store(client, db, ro
     campaign(db, 1996291, "12", "45000", "24000")
     campaign(db, 7001, "12", "45000", "24000", tienda=None)
     sale(db, 2, [("MLA2", 1, "200000")], "24000")  # both campaigns match
-    grant(db, rol_admin, ML_ADS, GANANCIA, GESTIONAR, "tplink.solo")
+    grant(db, rol_admin, ML_ADS, GANANCIA, GESTIONAR, CUPONES, "tplink.solo")
     db.commit()
 
     no_store = {"order_id": 2, "detail_index": -1, "item_index": 0, "campaign_id": 7001}
     assert client.post(f"{BASE}/asignaciones", headers=admin_auth_headers, json=no_store).status_code == 422
     tp = {**no_store, "campaign_id": 1996291}
     assert client.post(f"{BASE}/asignaciones", headers=admin_auth_headers, json=tp).status_code == 201
+
+
+# ── The coupons screen's own permission (owner 21/12: "tp-link no carga nada") ─────────────
+
+
+def _tp_and_gauss(db) -> None:
+    from tests.services.test_ml_coupon_campaigns_ml_mirror import GAUSS_STORE, campaign, sale, stores
+
+    stores(db)
+    campaign(db, 1996251, "15", "1", "30000")
+    campaign(db, 9001, "5", "20000", "8000", tienda="Gauss")
+    sale(db, 1, [("MLA1", 1, "100000")], "15000", line=("15000", "15000"))
+    sale(db, 2, [("MLA9", 1, "160000")], "8000", line=("8000", "8000"), store=GAUSS_STORE)
+
+
+def test_a_tp_link_user_with_only_the_coupons_permission_sees_its_stores_coupons(
+    client, db, rol_admin, admin_auth_headers
+) -> None:
+    # The TP-Link role has neither ml_ads.ver nor ver_ganancia: the coupons permission alone opens both reads.
+    _tp_and_gauss(db)
+    grant(db, rol_admin, CUPONES, "tplink.solo")
+    db.commit()
+
+    lines = client.get(BASE, headers=admin_auth_headers, params=RANGE)
+    campaigns = client.get(f"{BASE}/campanias", headers=admin_auth_headers, params=RANGE)
+
+    assert (lines.status_code, campaigns.status_code) == (200, 200)
+    assert (lines.json()["amount_seller"], lines.json()["ventas"]) == (15000.0, 1)
+    [row] = campaigns.json()["campaigns"]
+    assert (row["campaign_id"], row["our_orders"], row["our_amount"]) == (1996251, 1, 15000.0)
+
+
+def test_a_tp_link_user_gets_no_aportes_nor_net(client, db, rol_admin, admin_auth_headers) -> None:
+    # No costs or margins of ours: what the brands' aportes cover and the net they leave stay out of its answer.
+    _tp_and_gauss(db)
+    grant(db, rol_admin, CUPONES, "tplink.solo")
+    db.commit()
+
+    [row] = client.get(f"{BASE}/campanias", headers=admin_auth_headers, params=RANGE).json()["campaigns"]
+
+    assert (row["aportes"], row["net_amount"]) == (None, None)
+
+
+def test_everyone_else_keeps_aportes_and_net(client, db, rol_admin, admin_auth_headers) -> None:
+    _tp_and_gauss(db)
+    grant(db, rol_admin, ML_ADS, GANANCIA, CUPONES)
+    db.commit()
+
+    rows = client.get(f"{BASE}/campanias", headers=admin_auth_headers, params=RANGE).json()["campaigns"]
+
+    assert all(isinstance(r["aportes"], float) and isinstance(r["net_amount"], float) for r in rows)
+
+
+def test_without_the_coupons_permission_the_coupon_reads_are_403(client, db, rol_admin, admin_auth_headers) -> None:
+    _tp_and_gauss(db)
+    grant(db, rol_admin, ML_ADS, GANANCIA)
+    db.commit()
+
+    for path in (BASE, f"{BASE}/campanias"):
+        res = client.get(path, headers=admin_auth_headers, params=RANGE)
+        assert res.status_code == 403
+        assert CUPONES in res.json()["error"]["message"]
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [(), (ML_ADS,), (GANANCIA,)],
+    ids=["coupons-only", "with-ml-ads", "with-ver-ganancia"],
+)
+def test_the_coupons_permission_without_the_store_lock_needs_all_of_ml_ads(
+    client, db, rol_admin, admin_auth_headers, extra
+) -> None:
+    # Fail closed: tplink.solo is granted per user, not with the TP-Link role. A user with the coupons permission but
+    # neither the TP-Link lock nor ML Ads with ver_ganancia would read every store's coupons, aportes and net: 403.
+    _tp_and_gauss(db)
+    grant(db, rol_admin, CUPONES, *extra)
+    db.commit()
+
+    for path in (BASE, f"{BASE}/campanias"):
+        res = client.get(path, headers=admin_auth_headers, params=RANGE)
+        assert res.status_code == 403
+        assert res.json()["error"]["code"] == "INSUFFICIENT_PERMISSIONS"
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "params"),
+    [
+        ("get", "/api/ml-ads/display", {"date_from": "2026-12-01", "date_to": "2026-12-31"}),
+        ("get", "/api/ml-ads/campaigns", {"date_from": "2026-12-01", "date_to": "2026-12-31"}),
+        ("get", "/api/ml-ads/by-mla", {"date_from": "2026-12-01", "date_to": "2026-12-31"}),
+    ],
+)
+def test_the_coupons_permission_opens_nothing_else_of_ml_ads(
+    client, db, rol_admin, admin_auth_headers, method, path, params
+) -> None:
+    grant(db, rol_admin, CUPONES, "tplink.solo")
+    db.commit()
+
+    assert getattr(client, method)(path, headers=admin_auth_headers, params=params).status_code == 403
+
+
+def test_the_coupons_permission_cannot_pick_a_campaign(client, db, rol_admin, admin_auth_headers) -> None:
+    _tp_and_gauss(db)
+    grant(db, rol_admin, CUPONES)
+    db.commit()
+
+    assert _pick(client, admin_auth_headers, 1, 1996251).status_code == 403

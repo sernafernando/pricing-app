@@ -37,9 +37,11 @@ const REPORT = {
 };
 
 const permisosDenegados = new Set();
+// The explicit permission list (`tplink.solo` is opt-in and read from it, see tpMode).
+const permisosLista = [];
 vi.mock('../contexts/PermisosContext', () => ({
   usePermisos: () => ({
-    permisos: [],
+    permisos: permisosLista,
     tienePermiso: (codigo) => !permisosDenegados.has(codigo),
     cargandoPermisos: false,
   }),
@@ -54,6 +56,7 @@ const iso = (d) =>
 describe('CuponesAdsML', () => {
   beforeEach(() => {
     permisosDenegados.clear();
+    permisosLista.length = 0;
     api.get.mockReset();
     api.get.mockResolvedValue({ data: REPORT });
   });
@@ -100,10 +103,25 @@ describe('CuponesAdsML', () => {
     expect(screen.queryByText('Cupón #100')).not.toBeInTheDocument();
   });
 
-  it('without ver_ganancia it shows the permission alert and asks for nothing', () => {
+  it('without the coupons permission it shows the permission alert and asks for nothing', () => {
+    permisosDenegados.add('ml_ads.ver_cupones');
+    render(<CuponesAdsML />);
+    expect(screen.getByRole('alert')).toHaveTextContent('permiso para ver los cupones');
+    expect(api.get).not.toHaveBeenCalled();
+  });
+
+  it('opens with the coupons permission alone, without ver_ganancia (owner 21/12: "tp-link no carga nada")', async () => {
     permisosDenegados.add('ml_metricas.ver_ganancia');
     render(<CuponesAdsML />);
-    expect(screen.getByRole('alert')).toHaveTextContent('permiso para ver la ganancia');
-    expect(api.get).not.toHaveBeenCalled();
+    expect(await screen.findByText('Cupón #100')).toBeInTheDocument();
+    expect(api.get).toHaveBeenCalledWith('/ml-ads/cupones', expect.anything());
+  });
+
+  it('a TP-Link-only user has no Tienda grouping (one store only)', async () => {
+    permisosLista.push('tplink.solo');
+    render(<CuponesAdsML />);
+    await screen.findByText('Cupón #100');
+    expect(screen.queryByRole('button', { name: 'Tienda' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Campaña' })).toBeInTheDocument();
   });
 });
