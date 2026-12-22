@@ -263,6 +263,12 @@ async def consultar(candidato: Candidato, afip: Optional[ConsultaPadron], now: d
             type(exc).__name__,
         )
         return Respuesta(candidato, resultado=ERROR_ARCA)
+    if persona.get("constanciaError"):
+        # The Constancia call failed and `get_persona` fell back to A13, which never carries taxes: no answer.
+        logger.warning(
+            "AFIP corrector: the Constancia did not answer for cust_id=%s, nothing changed", candidato.cust_id
+        )
+        return Respuesta(candidato, resultado=ERROR_ARCA)
     return Respuesta(candidato, persona=persona)
 
 

@@ -199,17 +199,41 @@ def test_a_matching_condition_is_left_alone_and_stamped(db, clases) -> None:
     assert _historial(db) == []
 
 
-@pytest.mark.parametrize("persona", [VACIA, CON_ERROR], ids=["empty-constancia", "constancia-error"])
-def test_an_unknown_arca_answer_never_corrects(db, clases, persona: dict[str, Any]) -> None:
+def test_an_empty_constancia_never_corrects(db, clases) -> None:
     """An empty Constancia is ARCA's 'Consumidor Final (sin impuestos activos)', which the 429544 case proved
     unsafe: it is unknown, never a reason to move a monotributista to Consumidor Final."""
     _espejo(db, fc="MONO")
 
-    assert _verificar(db, FakeAfip({CUIT: persona})) == corrector.SIN_DATO_ARCA
+    assert _verificar(db, FakeAfip({CUIT: VACIA})) == corrector.SIN_DATO_ARCA
 
     assert _estado(db).condicion_fiscal is None
     assert corrector.condicion_iva_efectiva(db, [427_001]) == {427_001: "Responsable Monotributo"}
     assert _historial(db) == []
+
+
+def test_a_failed_constancia_call_is_no_answer_and_retries_next_use(db, clases) -> None:
+    """`get_persona` hands back A13 with `constanciaError` when the Constancia call failed: ARCA did not answer, so
+    the customer is not stamped and counts toward the batch's consecutive failures (GGA review)."""
+    _espejo(db, fc="MONO")
+
+    assert _verificar(db, FakeAfip({CUIT: CON_ERROR})) == corrector.ERROR_ARCA
+
+    assert _estado(db) is None
+    assert _historial(db) == []
+
+
+def test_a_constancia_outage_stops_the_tn_batch(db, clases) -> None:
+    cuits = [CUIT, CUIT_2, CUIT_3, "20111111112"]
+    for i, cuit in enumerate(cuits):
+        _espejo(db, 427_001 + i, documento=cuit)
+        _orden(db, i + 1, 427_001 + i, AHORA - timedelta(hours=i + 1))
+    afip = FakeAfip({cuit: CON_ERROR for cuit in cuits})
+
+    contadores = asyncio.run(corrector.verificar_clientes_tn(_Sesiones(db), afip=afip, now=AHORA))
+
+    assert afip.consultados == cuits[: corrector.FALLOS_PARA_CORTAR]
+    assert contadores[corrector.ERROR_ARCA] == corrector.FALLOS_PARA_CORTAR
+    assert contadores[corrector.SIN_DATO_ARCA] == 0
 
 
 def test_arca_failing_changes_nothing_and_retries_next_use(db, clases) -> None:
