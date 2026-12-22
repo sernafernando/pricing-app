@@ -11,7 +11,6 @@ from tests.routers.test_ml_publications_links import grant
 from tests.services.test_ml_coupon_campaigns_report import seed
 
 BASE = "/api/ml-ads/cupones"
-ML_ADS = "ml_ads.ver"
 GANANCIA = "ml_metricas.ver_ganancia"
 ML_ADS = "ml_ads.ver"  # the ML Ads module permission, checked before ver_ganancia
 GESTIONAR = "ml_metricas.gestionar_aportes_ads"
@@ -274,7 +273,7 @@ def test_a_tp_link_user_gets_no_aportes_nor_net(client, db, rol_admin, admin_aut
 
 def test_everyone_else_keeps_aportes_and_net(client, db, rol_admin, admin_auth_headers) -> None:
     _tp_and_gauss(db)
-    grant(db, rol_admin, CUPONES)
+    grant(db, rol_admin, ML_ADS, GANANCIA, CUPONES)
     db.commit()
 
     rows = client.get(f"{BASE}/campanias", headers=admin_auth_headers, params=RANGE).json()["campaigns"]
@@ -291,6 +290,26 @@ def test_without_the_coupons_permission_the_coupon_reads_are_403(client, db, rol
         res = client.get(path, headers=admin_auth_headers, params=RANGE)
         assert res.status_code == 403
         assert CUPONES in res.json()["error"]["message"]
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [(), (ML_ADS,), (GANANCIA,)],
+    ids=["coupons-only", "with-ml-ads", "with-ver-ganancia"],
+)
+def test_the_coupons_permission_without_the_store_lock_needs_all_of_ml_ads(
+    client, db, rol_admin, admin_auth_headers, extra
+) -> None:
+    # Fail closed: tplink.solo is granted per user, not with the TP-Link role. A user with the coupons permission but
+    # neither the TP-Link lock nor ML Ads with ver_ganancia would read every store's coupons, aportes and net: 403.
+    _tp_and_gauss(db)
+    grant(db, rol_admin, CUPONES, *extra)
+    db.commit()
+
+    for path in (BASE, f"{BASE}/campanias"):
+        res = client.get(path, headers=admin_auth_headers, params=RANGE)
+        assert res.status_code == 403
+        assert res.json()["error"]["code"] == "INSUFFICIENT_PERMISSIONS"
 
 
 @pytest.mark.parametrize(

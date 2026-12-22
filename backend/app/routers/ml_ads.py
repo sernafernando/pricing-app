@@ -70,6 +70,7 @@ from app.services.ml_ads import contributions, cupones, read
 from app.services.ml_ads.iva import amount_without_iva
 from app.services.ml_coupon_campaigns import report as coupon_report
 from app.services.permisos_modulos import PERMISO_ML_ADS, PERMISO_ML_ADS_CUPONES
+from app.services.permisos_service import PermisosService
 from app.services.tiendas_oficiales import TPLINK_CLAVE, StoreClaveNotConfigured, require_store_ids_for_clave
 
 PERMISO_GANANCIA = "ml_metricas.ver_ganancia"
@@ -447,7 +448,10 @@ def get_cupones(
         raise _unprocessable("desde", "desde must not be after hasta")
     if (hasta - desde).days + 1 > MAX_DAYS:
         raise _unprocessable("hasta", f"the range is at most {MAX_DAYS} days")
-    got = cupones.cupones_report(db, desde, hasta, agrupar, _locked_store_ids(db, user))
+    store_ids = _locked_store_ids(db, user)
+    if store_ids is None:
+        _require_every_store(db, user)
+    got = cupones.cupones_report(db, desde, hasta, agrupar, store_ids)
     return CuponesReportOut(
         desde=got.desde,
         hasta=got.hasta,
@@ -573,6 +577,20 @@ def _tp_unconfigured() -> Exception:
     )
 
 
+def _require_every_store(db: Session, user: Usuario) -> None:
+    """A coupon read without the TP-Link lock covers every store, with the aportes and the net: it needs all of ML Ads
+    (`ml_ads.ver` and `ml_metricas.ver_ganancia`). `tplink.solo` is granted per user, not with the TP-Link role, so
+    `ml_ads.ver_cupones` alone without the lock fails closed (403) instead of opening every store."""
+    svc = PermisosService(db)
+    for codigo in (PERMISO_ML_ADS, PERMISO_GANANCIA):
+        if not svc.tiene_permiso(user, codigo):
+            raise api_error(
+                status.HTTP_403_FORBIDDEN,
+                ErrorCode.INSUFFICIENT_PERMISSIONS,
+                f"Sin el límite a la tienda TP-Link, ver los cupones requiere el permiso: {codigo}",
+            )
+
+
 def _locked_store_ids(db: Session, user: Usuario) -> Optional[set[int]]:
     """The store ids a TP-Link-only user is locked to (the `tplink` clave); None for everyone else. Fails closed (503)
     when the TP-Link store is not configured."""
@@ -617,8 +635,11 @@ def get_coupon_campaigns(
     if (hasta - desde).days + 1 > MAX_DAYS:
         raise _unprocessable("hasta", f"the range is at most {MAX_DAYS} days")
     tienda = _locked_tienda(db, user)
+    if tienda is None:
+        _require_every_store(db, user)
     got = coupon_report.campaigns_report(db, desde, hasta, tienda)
-    propias = tienda is None  # the aportes and the net are ours: never for a TP-Link-only user
+    # The aportes and the net are ours: never for a TP-Link-only user, and only with ver_ganancia.
+    propias = tienda is None and PermisosService(db).tiene_permiso(user, PERMISO_GANANCIA)
     return CouponCampaignsOut(
         desde=got.desde,
         hasta=got.hasta,
