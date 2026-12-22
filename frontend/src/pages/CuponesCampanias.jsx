@@ -155,7 +155,8 @@ function storeRows(section, campaigns, sinTienda, onAporte) {
   ];
 }
 
-const lineKey = (p) => `${p.order_id}-${p.detail_index}-${p.item_index}`;
+/** A line's key carries its campaign: a reload that moves it remounts its row, so the select shows the new one. */
+const lineKey = (p) => `${p.order_id}-${p.detail_index}-${p.item_index}-${p.campaign_id ?? 'none'}`;
 
 /**
  * One line to pick: its order, day, coupon, the campaign the rule gave it ("(la más antigua)") or "Sin asignar", and,

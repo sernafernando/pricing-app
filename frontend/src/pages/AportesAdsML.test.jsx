@@ -1069,6 +1069,28 @@ describe('coupon aportes (owner 21/12: "Cupón" channel, % of the coupon cost)',
     );
   });
 
+  it('asks the campaigns live in the last 90 days (seeded October included), not a whole year of sales', async () => {
+    const user = userEvent.setup();
+    await chooseCoupon(user, 'NEW FOLL · TP-Link');
+    const since = new Date();
+    since.setDate(since.getDate() - 90);
+    expect(api.get).toHaveBeenCalledWith('/ml-ads/cupones/campanias', {
+      params: { desde: since.toLocaleDateString('en-CA'), hasta: expect.any(String) },
+    });
+  });
+
+  it('without ml_ads.ver_cupones the Cupón channel is not offered (its campaign list would not load)', async () => {
+    permisosDenegados.add('ml_ads.ver_cupones');
+    const user = userEvent.setup();
+    render(<AportesAdsML />);
+    await screen.findByText('Routers');
+    await user.click(screen.getByRole('button', { name: 'Agregar aporte' }));
+
+    expect(within(channel()).getByRole('button', { name: 'Display' })).toBeInTheDocument();
+    expect(within(channel()).queryByRole('button', { name: 'Cupón' })).not.toBeInTheDocument();
+    expect(api.get).not.toHaveBeenCalledWith('/ml-ads/cupones/campanias', expect.anything());
+  });
+
   it('a seeded campaign (negative id) takes an aporte like a live one', async () => {
     const user = userEvent.setup();
     await chooseCoupon(user, 'CARRITO · Gauss');

@@ -27,6 +27,7 @@ import { AlertTriangle } from 'lucide-react';
 import ModalTesla from '../components/ModalTesla';
 import { SegmentedControl } from '../components/kit';
 import api from '../services/api';
+import { usePermisos } from '../contexts/PermisosContext';
 import { formatSignedMoney } from '../utils/ventasMlTone';
 import { formatDate } from '../utils/displayAds';
 import { apiErrorMessage } from '../utils/apiErrorMessage';
@@ -38,6 +39,9 @@ const CHANNELS = [
   { value: 'display', label: 'Display' },
   { value: 'coupon', label: 'Cupón' },
 ];
+
+/** The days back the coupon campaign list reaches: enough for the seeded October and November campaigns. */
+const COUPON_DAYS = 90;
 
 const kindsOf = (channel) => [
   { value: 'percentage', label: channel === 'coupon' ? 'Porcentaje del costo del cupón' : 'Porcentaje del costo' },
@@ -185,8 +189,8 @@ const daysAgo = (days) => {
 };
 
 /**
- * The seller coupon campaigns, asked once the form is on Cupón: those live in the last year (the endpoint's widest
- * range), which takes in the seeded October and November ones. `failed` says the list could not load.
+ * The seller coupon campaigns, asked once the form is on Cupón: those live in the last `COUPON_DAYS` days, which take in
+ * the seeded October and November ones; an older campaign being edited stays listed through `couponOptions`. `failed` says the list could not load.
  */
 function useCouponCampaigns(enabled) {
   const [state, setState] = useState({ campaigns: [], failed: false });
@@ -194,7 +198,7 @@ function useCouponCampaigns(enabled) {
     if (!enabled) return undefined;
     let active = true;
     api
-      .get('/ml-ads/cupones/campanias', { params: { desde: daysAgo(365), hasta: today() } })
+      .get('/ml-ads/cupones/campanias', { params: { desde: daysAgo(COUPON_DAYS), hasta: today() } })
       .then((response) => active && setState({ campaigns: response.data?.campaigns ?? [], failed: false }))
       .catch(() => active && setState({ campaigns: [], failed: true }));
     return () => {
@@ -290,6 +294,13 @@ export default function AportesAdsMLForm({ title, initial, campaigns, submit, on
   const couponCatalog = useCouponCampaigns(onCoupon);
   const editing = initial.id != null;
   const locked = editing || lockCampaign;
+  // The coupon campaign list needs ml_ads.ver_cupones: without it the Cupón channel is not offered, unless it is
+  // already the aporte's (editing one, or opened from the campaigns table).
+  const { tienePermiso } = usePermisos();
+  const channels =
+    tienePermiso('ml_ads.ver_cupones') || initial.channel === 'coupon'
+      ? CHANNELS
+      : CHANNELS.filter((c) => c.value !== 'coupon');
   // The amount as typed while the field has focus (null otherwise, when it shows es-AR grouping).
   const [amountText, setAmountText] = useState(null);
   // The backend rejected a save on `value`: it is the over-spend rule, even if the preview never answered.
@@ -398,7 +409,7 @@ export default function AportesAdsMLForm({ title, initial, campaigns, submit, on
           <span className={styles.label}>Canal</span>
           <SegmentedControl
             label="Canal"
-            options={CHANNELS}
+            options={channels}
             value={form.channel}
             onChange={changeChannel}
             disabled={locked}

@@ -32,7 +32,7 @@ El botón **Agregar aporte** (si tenés permiso) crea un aporte nuevo.
 ### Cargar un aporte
 
 - **Marca**: es obligatoria y se elige de la lista de marcas, la misma que usan Productos y Sell-in. Así los totales de una marca no se parten por cómo se escribió.
-- **Canal**: va después de la marca. **Product Ads** carga el aporte a una campaña de Product Ads. **Display** carga el aporte a una campaña de Display, o a **Toda la cuenta Display** del anunciante: en ese caso cubre todas sus campañas de Display en el rango. **Cupón** carga el aporte a una campaña de cupón del vendedor (también a las de octubre y noviembre cargadas a mano): el porcentaje es del costo del cupón que pagamos nosotros (el cargo **coupon_fee**), y el formulario muestra **Costo del cupón en el rango**.
+- **Canal**: va después de la marca. **Product Ads** carga el aporte a una campaña de Product Ads. **Display** carga el aporte a una campaña de Display, o a **Toda la cuenta Display** del anunciante: en ese caso cubre todas sus campañas de Display en el rango. **Cupón** carga el aporte a una campaña de cupón del vendedor (también a las de octubre y noviembre cargadas a mano): el porcentaje es del costo del cupón que pagamos nosotros (el cargo **coupon_fee**), y el formulario muestra **Costo del cupón en el rango**. La lista trae las campañas activas en los últimos 90 días. El canal **Cupón** aparece solo con permiso para ver cupones.
 - **Resumen de Display**: con Canal **Display**, el formulario dice cuánto gastó Display en el rango y cuánto cubre el aporte. Por ejemplo: "En el rango, Display gastó $ 1.200.000,00; este aporte cubre $ 300.000,00".
 - **Al editar**: el canal y la campaña quedan fijos. Para cambiarlos, borrá el aporte y cargalo de nuevo.
 - **El monto incluye IVA**: aparece con un monto fijo. Marcalo si copiaste el monto de una factura con IVA; se guarda sin IVA, que es como viene el costo de Ads.
@@ -121,7 +121,7 @@ Cada campaña muestra las mismas columnas que la pantalla de cupones de ML:
 - **Cantidad de ventas**: cuántas ventas usaron el cupón.
 - **Presupuesto consumido**: la suma del cargo **coupon_fee**.
 - **Retorno de inversión**: Ventas brutas dividido Presupuesto consumido.
-- **Aportes**: lo que cubren los aportes de cupón de la campaña en el rango; **Neto**: Presupuesto consumido menos Aportes. Con permiso de gestión de aportes, **Cargar aporte** abre el formulario de aporte con el canal **Cupón** y esa campaña ya elegidos.
+- **Aportes**: lo que cubren los aportes de cupón de la campaña en el rango; **Neto**: Presupuesto consumido menos Aportes. Con permiso de gestión de aportes, **Cargar aporte** abre el formulario de aporte con el canal **Cupón** y esa campaña ya elegidos. Un usuario solo de TP-Link no ve **Aportes** ni **Neto**.
 
 Cómo se cuentan las ventas:
 

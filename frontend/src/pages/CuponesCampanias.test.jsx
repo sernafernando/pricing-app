@@ -255,6 +255,20 @@ describe('CuponesCampanias', () => {
     expect(screen.queryByRole('button', { name: 'Asignar' })).not.toBeInTheDocument();
   });
 
+  it('after a reload a line still listed shows the campaign the reload gave it', async () => {
+    const user = userEvent.setup();
+    const moved = { ...REPORT, pending: [{ ...REPORT.pending[0], campaign_id: 7 }, REPORT.pending[1]] };
+    api.get.mockResolvedValueOnce({ data: REPORT }).mockResolvedValue({ data: moved });
+    render(<CuponesCampanias desde="2026-12-01" hasta="2026-12-31" />);
+    const picks = await screen.findByRole('region', { name: 'Elegir campaña' });
+
+    const none = within(picks).getByRole('cell', { name: '2000002' }).closest('tr');
+    await user.click(within(none).getByRole('button', { name: 'Asignar' }));
+    const ruled = () => within(picks).getByRole('cell', { name: '2000001' }).closest('tr');
+    await waitFor(() => expect(within(ruled()).getByText('Campaña 7 (la más antigua)')).toBeInTheDocument());
+    expect(within(ruled()).getByRole('combobox', { name: 'Campaña de la orden 2000001' })).toHaveValue('7');
+  });
+
   it('lists the lines to pick with the campaign the rule gave them, and records a pick', async () => {
     const user = userEvent.setup();
     render(<CuponesCampanias desde="2026-12-01" hasta="2026-12-31" />);
