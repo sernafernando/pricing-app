@@ -1,7 +1,8 @@
 """Automatic Clásica price deletion (odd/tasks/clasica-auto-delete.md).
 
 The rule (S2): a product with a Clásica price loses it when it has been without stock for N days OR every one of its ML
-publications has been paused for N1 days (even with stock). N and N1 are global (admin menu) and can be overridden per
+publications has been paused for N1 days (even with stock) OR the price has not varied in N2 days (owner 22/12, "que
+se borre el precio si este no varía en n días"; odd/tasks/clasica-precio-mas-bajo.md S3, N2 = 0 turns it off). N and N1 are global (admin menu) and can be overridden per
 product. The action (S3), also global or per product: only delete the price, or delete it and set it again at the
 average markup of the product's last 10 ML operations, or at a safety markup. A price set that way records its origin
 (`productos_pricing.clasica_origin_deletion_id`), shown as a badge while the price is unchanged (S7).
@@ -13,6 +14,8 @@ Both conditions fail closed when their history is incomplete:
 - without stock: every day of the window must have its daily stock photo (`producto_stock_diario`, the
   `stock.snapshot` job; a product with stock that day has a row with stock_erp + stock_full > 0). A missing photo means
   the day is unknown, so no product qualifies through that window.
+- unchanged: the last variation is the product's latest `historial_precios` row whose new price differs from the
+  previous one; a product without such a row has an unknown date and is kept.
 - paused: only non-closed publications count and there must be at least one. A publication is paused since its last
   status event (`ml_item_events`); with no status event its status never changed since the store first saw it
   (`ml_items.first_seen_at`).
@@ -39,16 +42,19 @@ from app.models.clasica_auto_delete import (
     KEPT_MARKUP_SAFETY,
     REASON_NO_STOCK,
     REASON_PAUSED,
+    REASON_UNCHANGED,
     SOURCE_AUTO,
     ClasicaAutoDeleteOverride,
     ClasicaAutoDeleteSettings,
     ClasicaPriceDeletion,
+    DEFAULT_UNCHANGED_DAYS,
 )
 from app.models.mercadolibre_item_publicado import MercadoLibreItemPublicado
 from app.models.ml_publication_link import MlPublicationLink
 from app.models.ml_publications import MlItem, MlItemEvent
 from app.models.ml_venta_metrica import MLVentaMetrica
 from app.models.producto import HistorialPrecio, ProductoERP, ProductoPricing
+from app.models.producto_precio_origen import upsert_origen_manual
 from app.models.stock_diario import StockDiario
 from app.services.clasica_reprice import prices_at_markup
 from app.services.ml_publications.events import STATUS_EVENT_BY_VALUE, STATUS_EVENT_OTHER
@@ -96,6 +102,7 @@ class EffectiveRule:
     paused_days: int
     action: str
     safety_markup: Decimal
+    unchanged_days: int = DEFAULT_UNCHANGED_DAYS
 
 
 def _chunks(values: Sequence[int], size: int = _CHUNK) -> Iterable[Sequence[int]]:
@@ -111,6 +118,7 @@ def get_settings(db: Session) -> ClasicaAutoDeleteSettings:
             id=1,
             stock_days=DEFAULT_STOCK_DAYS,
             paused_days=DEFAULT_PAUSED_DAYS,
+            unchanged_days=DEFAULT_UNCHANGED_DAYS,
             action=DEFAULT_ACTION,
             safety_markup=DEFAULT_SAFETY_MARKUP,
         )
@@ -131,6 +139,7 @@ def resolve_rule(settings: ClasicaAutoDeleteSettings, override: Optional[Clasica
         paused_days=int(pick("paused_days")),
         action=str(pick("action")),
         safety_markup=Decimal(str(pick("safety_markup"))),
+        unchanged_days=int(pick("unchanged_days")),
     )
 
 
@@ -259,6 +268,29 @@ def items_all_paused(db: Session, rules: dict[int, EffectiveRule], now: datetime
     return result
 
 
+def items_unchanged(db: Session, rules: dict[int, EffectiveRule], now: datetime) -> set[int]:
+    """Products whose Clásica price did not vary in their last N2 days (N2 = 0: never). The last variation is the
+    latest historial row with a different price; with none the date is unknown and the product is kept."""
+    wanted = {item_id: rule.unchanged_days for item_id, rule in rules.items() if rule.unchanged_days > 0}
+    result: set[int] = set()
+    for chunk in _chunks(sorted(wanted)):
+        rows = (
+            db.query(ProductoPricing.item_id, func.max(HistorialPrecio.timestamp))
+            .join(HistorialPrecio, HistorialPrecio.producto_pricing_id == ProductoPricing.id)
+            .filter(
+                ProductoPricing.item_id.in_(chunk),
+                # IS DISTINCT FROM: a price set or removed (NULL on one side) is a variation too.
+                HistorialPrecio.precio_nuevo.is_distinct_from(HistorialPrecio.precio_anterior),
+            )
+            .group_by(ProductoPricing.item_id)
+        )
+        for item_id, last in rows:
+            last = _aware(last)
+            if last is not None and last <= now - timedelta(days=wanted[item_id]):
+                result.add(item_id)
+    return result
+
+
 def _aware(value: Optional[datetime]) -> Optional[datetime]:
     if value is None or value.tzinfo is not None:
         return value
@@ -316,6 +348,9 @@ def delete_clasica_prices(
     if user_id is not None:
         pricing.usuario_id = user_id
     pricing.fecha_modificacion = datetime.now(UTC)
+    # The deletion is the column's latest manual decision: the lowest-publication rule
+    # (`clasica_publicacion_mas_baja`) only sets the price again once the winning publication changes after it.
+    upsert_origen_manual(db, pricing.item_id, ["precio_lista_ml"], fecha=pricing.fecha_modificacion)
     if recompute:  # the daily job recomputes once per chunk instead
         recalcular_tras_cambio_de_precio(db, [pricing.item_id], MOTIVO_CLASICA, usuario_id=user_id, web=False)
     db.flush()
@@ -422,7 +457,8 @@ def run_auto_delete(db: Session, today: date, now: datetime, deadline: Optional[
     rules = effective_rules(db, item_ids)
     no_stock = items_without_stock(db, rules, today)
     paused = items_all_paused(db, rules, now)
-    to_delete = sorted(no_stock | paused)
+    unchanged = items_unchanged(db, rules, now)
+    to_delete = sorted(no_stock | paused | unchanged)
 
     deleted = 0
     repriced = 0
@@ -456,6 +492,7 @@ def run_auto_delete(db: Session, today: date, now: datetime, deadline: Optional[
                 for r, hit in (
                     (REASON_NO_STOCK, pricing.item_id in no_stock),
                     (REASON_PAUSED, pricing.item_id in paused),
+                    (REASON_UNCHANGED, pricing.item_id in unchanged),
                 )
                 if hit
             ]
@@ -491,6 +528,7 @@ def run_auto_delete(db: Session, today: date, now: datetime, deadline: Optional[
         "candidates": len(item_ids),
         "no_stock": len(no_stock),
         "paused": len(paused),
+        "unchanged": len(unchanged),
         "deleted": deleted,
         "repriced": repriced,
         "stopped_at_deadline": stopped_at_deadline,

@@ -75,9 +75,12 @@ Se necesita el permiso **Administrar marcas sin stock visibles** (admin.marcas_v
 Todos los días a las 06:30, después de la foto de stock de las 06:00, el sistema borra solo el precio Clásica (con sus cuotas y el de Web Transferencia) de cada producto que cumpla **una** de estas condiciones:
 
 - lleva **N días sin stock** (ERP + Full), o
-- todas sus publicaciones de Mercado Libre (las vinculadas y las que el ERP tiene publicadas, sin contar las cerradas) llevan **N1 días pausadas**, aunque tenga stock.
+- todas sus publicaciones de Mercado Libre (las vinculadas y las que el ERP tiene publicadas, sin contar las cerradas) llevan **N1 días pausadas**, aunque tenga stock, o
+- el precio Clásica **no varió en N2 días**: la fecha es el último cambio de precio que figura en el historial del producto. Si el producto no tiene ningún cambio en el historial, no se borra por esta condición. Con N2 = 0 esta condición no se usa.
 
-En esta pestaña se definen los valores globales: **Días sin stock (N)**, **Días con todas las publicaciones pausadas (N1)** y qué hace el borrado:
+Antes de borrar, el mismo proceso pone en cada producto el precio Clásica de su **publicación Clásica activa más barata** (ver la ayuda de **Productos**). El borrado cuenta como una decisión manual: el precio no vuelve a ponerse solo hasta que esa publicación cambie de precio o de estado.
+
+En esta pestaña se definen los valores globales: **Días sin stock (N)**, **Días con todas las publicaciones pausadas (N1)**, **Días sin variación de precio (N2, 0 = no borrar)** y qué hace el borrado:
 
 - **Solo borrar el precio**.
 - **Borrar y poner precio con markup promedio (últimas 10 operaciones en Clásica)**: borra el precio y pone el precio Clásica (y las cuotas) con el promedio simple del markup de las últimas 10 ventas no canceladas del producto en publicaciones **Clásica** de Mercado Libre (las de Premium no cuentan). Si tuvo menos de 10, usa las que haya. Si no tuvo ninguna venta en Clásica, usa el **markup de seguridad**, y así lo dicen la etiqueta (**Seg.**), su detalle y la lista de borrados.
@@ -87,7 +90,7 @@ El **Markup de seguridad (%)** siempre se puede editar, aunque la acción global
 
 Si un día de la ventana no tiene foto de stock (por ejemplo, porque falló el proceso), ese producto no se borra por stock ese día. Las publicaciones cuentan como pausadas desde su último cambio de estado registrado.
 
-Abajo está **Precios Clásica borrados**: cada borrado (automático o el manual de poner 0 en Clásica) con su motivo, el precio y el markup que tenía y el markup aplicado. **Restaurar** vuelve a poner los precios como estaban, y solo sirve si el producto **ya no cumple ninguna** de las dos condiciones (tiene stock y sus publicaciones no llevan N1 días todas pausadas). Si todavía cumple alguna, el botón aparece deshabilitado y al lado dice por qué. Tampoco se puede restaurar si el producto ya tiene precios nuevos cargados después del borrado (Clásica, cuotas o Web Transferencia; el precio que puso el propio borrado con el markup sí se reemplaza) o si hay un borrado más reciente del mismo producto. Los días se cuentan siempre sobre las últimas fotos de stock: si después de restaurar el producto vuelve a cumplir una condición, el próximo borrado diario lo vuelve a borrar.
+Abajo está **Precios Clásica borrados**: cada borrado (automático o el manual de poner 0 en Clásica) con su motivo, el precio y el markup que tenía y el markup aplicado. **Restaurar** vuelve a poner los precios como estaban, y solo sirve si el producto **ya no cumple ninguna** de las dos primeras condiciones (tiene stock y sus publicaciones no llevan N1 días todas pausadas). Si todavía cumple alguna, el botón aparece deshabilitado y al lado dice por qué. Tampoco se puede restaurar si el producto ya tiene precios nuevos cargados después del borrado (Clásica, cuotas o Web Transferencia; el precio que puso el propio borrado con el markup sí se reemplaza) o si hay un borrado más reciente del mismo producto. Los días se cuentan siempre sobre las últimas fotos de stock: si después de restaurar el producto vuelve a cumplir una condición, el próximo borrado diario lo vuelve a borrar.
 
 ### Mail
 

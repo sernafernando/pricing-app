@@ -11,7 +11,7 @@ otherwise. Invented data.
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import UTC, date, datetime
 
 import pytest
 from fastapi import HTTPException
@@ -353,6 +353,27 @@ def test_bulk_clasica_markup_moves_the_web_price(mundo, active_user) -> None:
     assert _markup_web(mundo, C) == pytest.approx(_vivo(mundo, C) + 12.0, abs=0.02)
 
 
+def test_bulk_clasica_markup_marks_the_clasica_origin_manual(mundo, active_user) -> None:
+    """odd/tasks/clasica-precio-mas-bajo.md S5: the bulk markup is a manual Clásica price, so the lowest-publication
+    rule does not overwrite it until the winning publication changes after it (prod 19/11: item 22 reverted)."""
+    from app.models.producto_precio_origen import ProductoPrecioOrigen
+
+    _pricing(mundo, C, precio_lista_ml=CLASICA)
+
+    ep.aplicar_markup_masivo(
+        ep.AplicarMarkupMasivoRequest(markup_objetivo=30.0, recalcular_cuotas=False, item_ids=[C]),
+        db=mundo,
+        current_user=active_user,
+    )
+
+    origin = (
+        mundo.query(ProductoPrecioOrigen)
+        .filter(ProductoPrecioOrigen.item_id == C, ProductoPrecioOrigen.column_key == "precio_lista_ml")
+        .one()
+    )
+    assert origin.origen == "manual"
+
+
 def test_costo_si_change_moves_the_web_price(mundo, monkeypatch) -> None:
     """L1: "si cambia el markup de clásica también se tiene que re calcular" — the costo SI follow-up."""
     monkeypatch.setattr(despues_pricing.lote, "combos_con", lambda db, ids: {})
@@ -555,12 +576,31 @@ def test_worker_recomputes_once_per_change_of_the_shared_inputs(mundo, monkeypat
 
 
 def _promo_en_clasica(db, monkeypatch, item_id: int, precio: float, pricelist_id: int = 4) -> None:
-    """An applied ML promo on the product's publication, written by the promo worker (`drain_promo_refresh`)."""
+    """A price change on the product's publication. Clásica (4) arrives as the lowest ACTIVE Clásica publication
+    (our link + ml_items gold_special active + the sale price the buyer pays); other lists as an applied ML promo
+    written by the promo worker (`drain_promo_refresh`)."""
+    from decimal import Decimal
+
     from app.core.config import settings
+    from app.models.ml_publications import MlItem, MlItemProductLink, MlItemSalePrice
     from app.models.publicacion_ml import PublicacionML
     from app.services import promo_price_propagation as ppp
 
-    db.add(PublicacionML(mla=f"MLA{item_id}{pricelist_id}", item_id=item_id, pricelist_id=pricelist_id))
+    mla = f"MLA{item_id}{pricelist_id}"
+    db.add(PublicacionML(mla=mla, item_id=item_id, pricelist_id=pricelist_id))
+    if pricelist_id == 4:
+        db.add(
+            MlItemProductLink(
+                item_id=mla,
+                variation_id=0,
+                source="sku_auto",
+                match_status="linked",
+                producto_item_id=item_id,
+                linked_at=datetime(2026, 6, 1, tzinfo=UTC),
+            )
+        )
+        db.add(MlItem(item_id=mla, listing_type_id="gold_special", status="active"))
+        db.add(MlItemSalePrice(item_id=mla, amount=Decimal(str(precio))))
     db.flush()
     monkeypatch.setattr(settings, "PROMOS_WRITE_ENABLED", True)
     monkeypatch.setattr(
@@ -572,8 +612,8 @@ def _promo_en_clasica(db, monkeypatch, item_id: int, precio: float, pricelist_id
     db.commit()
 
 
-def test_promo_on_clasica_moves_the_stored_markup_and_the_web_price_at_once(mundo, monkeypatch) -> None:
-    """Prod 2026-12-16, item 337: a promo raised Clásica, the web price kept the old -6 % Clásica until someone saved
+def test_lowest_clasica_publication_moves_the_stored_markup_and_the_web_price_at_once(mundo, monkeypatch) -> None:
+    """Prod 2026-12-16, item 337: the Clásica price rose, the web price kept the old -6 % Clásica until someone saved
     the web modal, and the Clásica % waited for the next `sync_completo`."""
     _pricing(mundo, C, precio_lista_ml=CLASICA)
     rms.recalcular_markups_guardados(mundo, [C])
@@ -800,35 +840,47 @@ def test_erp_initial_price_gets_its_markups_from_the_shared_recompute(mundo) -> 
     assert markups["markup_calculado"] == pytest.approx(_vivo(mundo, S), abs=0.01)
 
 
-def test_promo_at_the_same_price_writes_nothing(mundo, monkeypatch) -> None:
-    """(b) A promo price equal to the stored one is not a write: no recompute, no web change, no new origin date."""
+def test_lowest_clasica_publication_at_the_same_price_writes_nothing(mundo, monkeypatch) -> None:
+    """(b) A publication price equal to the stored one is not a write: no recompute, no web change, no new origin date."""
     _pricing(mundo, C, precio_lista_ml=CLASICA, markup_calculado=-99.0)
     mundo.commit()
     antes = _fila(mundo, C).fecha_modificacion
 
+    from decimal import Decimal
+
     from app.core.config import settings
+    from app.models.ml_publications import MlItem, MlItemProductLink, MlItemSalePrice
     from app.models.publicacion_ml import PublicacionML
     from app.services import promo_price_propagation as ppp
 
-    mundo.add(PublicacionML(mla=f"MLA{C}", item_id=C, pricelist_id=4))
+    mla = f"MLA{C}"
+    mundo.add(PublicacionML(mla=mla, item_id=C, pricelist_id=4))
+    mundo.add(
+        MlItemProductLink(
+            item_id=mla,
+            variation_id=0,
+            source="sku_auto",
+            match_status="linked",
+            producto_item_id=C,
+            linked_at=datetime(2026, 6, 1, tzinfo=UTC),
+        )
+    )
+    mundo.add(MlItem(item_id=mla, listing_type_id="gold_special", status="active"))
+    mundo.add(MlItemSalePrice(item_id=mla, amount=Decimal(str(CLASICA))))
     mundo.flush()
     monkeypatch.setattr(settings, "PROMOS_WRITE_ENABLED", True)
-    monkeypatch.setattr(ppp, "fetch_item_promotions", lambda mla, active_only=True: [_promo(CLASICA)])
+    monkeypatch.setattr(ppp, "fetch_item_promotions", lambda mla, active_only=True: [])
     resultado = ppp.recompute_item(mundo, C)
     mundo.commit()
 
-    assert [c.status for c in resultado.columns] == ["skipped_unchanged"]
+    assert [(c.column_key, c.status) for c in resultado.columns] == [("precio_lista_ml", "skipped_unchanged")]
     from app.models.producto_precio_origen import ProductoPrecioOrigen
 
     origen = mundo.query(ProductoPrecioOrigen).filter_by(item_id=C, column_key="precio_lista_ml").one()
-    assert (origen.origen, origen.promo_id) == ("promo", "P-1")  # the promo still owns the column it prices
+    assert (origen.origen, origen.mla) == ("publicacion", mla)  # the origin names the publication, not a promo
     fila = _fila(mundo, C)
     assert (float(fila.markup_calculado), fila.fecha_modificacion) == (-99.0, antes)
     assert _cambios(mundo, C) == []
-
-
-def _promo(precio: float) -> dict:
-    return {"promotion_id": "P-1", "status": "started", "price": precio}
 
 
 def test_a_failing_web_recompute_keeps_the_price_and_markups_and_queues_the_worker(
@@ -1299,7 +1351,7 @@ def test_exact_bulk_cuotas_recompute(mundo, active_user, permisos) -> None:
     assert obtenido["markup_pvp_3_cuotas"] == vieja
 
 
-def test_exact_promo(mundo, monkeypatch) -> None:
+def test_exact_lowest_clasica_publication(mundo, monkeypatch) -> None:
     _pricing(mundo, C, precio_lista_ml=CLASICA, markup_calculado=-99.0)
     mundo.commit()
 

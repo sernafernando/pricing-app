@@ -16,9 +16,9 @@ Business rules (design #937; rule 1 CORRECTED 2026-07-16, see below):
      — that was wrong, and since candidate rows carry price=0 or NULL it
      wrote **0** into the price columns. `started` rows always carry a real
      price.)
-  2. Clasica (pricelist_id=4) resolves to `precio_lista_ml`, via the
-     same set-cuota single-column write pattern (setattr one column,
-     no cuota cascade).
+  2. Clásica (`precio_lista_ml`) is NOT priced from promos any more (owner 22/12): it follows the lowest active Clásica
+     publication of the product, from our own links (`clasica_publicacion_mas_baja`). The rules below apply to the
+     other promo-mapped columns (cuotas).
   3. Last-write-wins: a column is overwritten by a promo MIN only if its
      current origin (`producto_precio_origen`) is absent, already
      'promo', or a 'manual' edit whose `fecha` is <= the promo
@@ -54,6 +54,7 @@ from app.models.producto import ProductoPricing
 from app.models.producto_precio_origen import ProductoPrecioOrigen, upsert_origen_promo
 from app.models.publicacion_ml import PublicacionML
 from app.services.ml_promotions_service import fetch_item_promotions
+from app.services import clasica_publicacion_mas_baja as clasica
 from app.services.pricing_columns import campo_for_pricelist
 
 logger = logging.getLogger(__name__)
@@ -95,8 +96,8 @@ def _group_mlas_by_column(db: Session, item_id: int) -> Dict[str, List[str]]:
         if pricelist_id is None:
             continue
         campo = campo_for_pricelist(pricelist_id)
-        if campo is None:
-            continue
+        if campo is None or campo == clasica.COLUMNA:
+            continue  # Clásica follows the lowest active publication (see `recompute_item`)
         by_column.setdefault(campo, []).append(mla)
     return by_column
 
@@ -200,8 +201,11 @@ def _write_column(db: Session, item_id: int, campo_precio: str, precio: float) -
     return ESCRITO
 
 
-def recompute_item(db: Session, item_id: int, *, now: Optional[datetime] = None) -> RecomputeResult:
-    """Recomputes every promo-mapped price column for `item_id`.
+def recompute_item(
+    db: Session, item_id: int, *, now: Optional[datetime] = None, promo_columns: bool = True
+) -> RecomputeResult:
+    """Recomputes the product's Clásica (lowest active publication) and, unless `promo_columns` is False, every
+    promo-mapped price column (the queue passes False for a product with no promo activation: only Clásica).
 
     See module docstring for the full business-rule contract.
 
@@ -212,20 +216,29 @@ def recompute_item(db: Session, item_id: int, *, now: Optional[datetime] = None)
     activation_time = now or datetime.now(UTC)
     result = RecomputeResult(item_id=item_id)
 
-    by_column = _group_mlas_by_column(db, item_id)
-    if not by_column:
-        return result
+    by_column = _group_mlas_by_column(db, item_id) if promo_columns else {}
 
-    # Gather ALL cross-DB reads before any write: a failure here must
-    # leave the item entirely untouched (fail-closed).
+    # Gather ALL reads before any write: a failure here must leave the item entirely untouched (fail-closed).
     column_promo: Dict[str, Optional[Dict[str, Any]]] = {
         column_key: _min_started_promo_for_column(mlas) for column_key, mlas in by_column.items()
     }
+    clasica_winner = clasica.lowest_active_publications(db, [item_id]).get(item_id)
 
     if not settings.PROMOS_WRITE_ENABLED:
-        for column_key in by_column:
+        for column_key in [clasica.COLUMNA, *by_column]:
             result.columns.append(ColumnOutcome(column_key=column_key, status="skipped_disabled"))
         return result
+
+    estado_clasica = clasica.apply_winner(db, item_id, clasica_winner, now=activation_time)
+    result.columns.append(
+        ColumnOutcome(
+            column_key=clasica.COLUMNA,
+            status=estado_clasica,
+            price=clasica_winner.price if clasica_winner and estado_clasica == ESCRITO else None,
+            promo_id=clasica_winner.promo_id if clasica_winner else None,
+            mla=clasica_winner.mla if clasica_winner else None,
+        )
+    )
 
     for column_key, best in column_promo.items():
         if best is None:

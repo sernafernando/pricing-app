@@ -7,10 +7,10 @@ export const ACTION_OPTIONS = [
 ];
 
 export const HELP_TEXT =
-  'Se borra el precio Clásica cuando el producto lleva N días sin stock O todas sus publicaciones de ML llevan N1 días pausadas. Con las opciones de markup, además del borrado se pone el precio Clásica (y las cuotas) con ese markup. Cada producto puede tener sus propios valores.';
+  'Se borra el precio Clásica cuando el producto lleva N días sin stock O todas sus publicaciones de ML llevan N1 días pausadas O el precio no varía en N2 días. El precio Clásica sigue a la publicación activa más barata del producto. Con las opciones de markup, además del borrado se pone el precio Clásica (y las cuotas) con ese markup. Cada producto puede tener sus propios valores.';
 
-const REASON_LABELS = { no_stock: 'Sin stock', paused: 'Publicaciones pausadas' };
-const RULE_LABELS = { no_stock: 'sin stock', paused: 'publicaciones pausadas' };
+const REASON_LABELS = { no_stock: 'Sin stock', paused: 'Publicaciones pausadas', unchanged: 'Precio sin variación' };
+const RULE_LABELS = { no_stock: 'sin stock', paused: 'publicaciones pausadas', unchanged: 'precio sin variación' };
 
 export const reasonsLabel = (reasons) => (reasons || []).map((r) => REASON_LABELS[r] || r).join(' y ') || '-';
 

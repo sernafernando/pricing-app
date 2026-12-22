@@ -2,6 +2,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import ClasicaAutoDeletePanel from './ClasicaAutoDeletePanel';
+import { reasonsLabel } from './clasicaAutoDelete';
 import { clasicaAutoDeleteAPI } from '../../services/api';
 
 vi.mock('../../services/api', () => ({
@@ -17,6 +18,7 @@ vi.mock('../../services/api', () => ({
 const SETTINGS = {
   stock_days: 30,
   paused_days: 45,
+  unchanged_days: 60,
   action: 'delete',
   safety_markup: 10,
   updated_at: null,
@@ -55,7 +57,9 @@ describe('ClasicaAutoDeletePanel', () => {
     render(<ClasicaAutoDeletePanel />);
     expect(await screen.findByDisplayValue('30')).toBeInTheDocument();
     expect(screen.getByLabelText('Días con todas las publicaciones pausadas (N1)')).toHaveValue(45);
+    expect(screen.getByLabelText('Días sin variación de precio (N2, 0 = no borrar)')).toHaveValue(60);
     expect(screen.getByText(/Se borra el precio Clásica cuando el producto lleva N días sin stock O/)).toBeInTheDocument();
+    expect(screen.getByText(/O el precio no varía en N2 días/)).toBeInTheDocument();
   });
 
   it('keeps the safety markup editable whatever the action is (products can override the action)', async () => {
@@ -90,6 +94,7 @@ describe('ClasicaAutoDeletePanel', () => {
     render(<ClasicaAutoDeletePanel />);
     const days = await screen.findByLabelText('Días sin stock (N)');
     fireEvent.change(days, { target: { value: '20' } });
+    fireEvent.change(screen.getByLabelText('Días sin variación de precio (N2, 0 = no borrar)'), { target: { value: '0' } });
     fireEvent.change(screen.getByLabelText('Acción'), { target: { value: 'safety_markup' } });
     fireEvent.change(screen.getByLabelText('Markup de seguridad (%)'), { target: { value: '7.5' } });
     fireEvent.click(screen.getByRole('button', { name: 'Guardar' }));
@@ -97,6 +102,7 @@ describe('ClasicaAutoDeletePanel', () => {
       expect(clasicaAutoDeleteAPI.saveSettings).toHaveBeenCalledWith({
         stock_days: 20,
         paused_days: 45,
+        unchanged_days: 0,
         action: 'safety_markup',
         safety_markup: 7.5,
       }),
@@ -119,6 +125,10 @@ describe('ClasicaAutoDeletePanel', () => {
     await screen.findByLabelText('Días sin stock (N)');
     fireEvent.click(screen.getByRole('button', { name: 'Guardar' }));
     expect(await screen.findByText('Solo administradores')).toBeInTheDocument();
+  });
+
+  it('names the unchanged-price reason', () => {
+    expect(reasonsLabel(['no_stock', 'unchanged'])).toBe('Sin stock y Precio sin variación');
   });
 
   it('lists the deletions with reason, source and kept markup, only unrestored by default', async () => {

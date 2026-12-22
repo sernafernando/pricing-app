@@ -1416,6 +1416,8 @@ def aplicar_markup_masivo(
             pricing_obj.clasica_origin_deletion_id = None  # a manual Clásica price drops the origin badge (S7)
             pricing_obj.usuario_id = current_user.id
             pricing_obj.fecha_modificacion = datetime.now(UTC)
+            # A manual Clásica price: the lowest-publication rule keeps it until the winner changes after it.
+            upsert_origen_manual(db, item_id, ["precio_lista_ml"], fecha=pricing_obj.fecha_modificacion)
 
             # Recalcular cuotas si se solicitó (mismas listas que set-rapido web)
             if request.recalcular_cuotas:
