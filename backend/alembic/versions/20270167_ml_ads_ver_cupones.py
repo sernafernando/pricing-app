@@ -28,7 +28,7 @@ branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
 TPLINK_ROLES = ("TPLINK",)
-CUPONES = "ml_ads.ver_cupones"
+CODIGO = "ml_ads.ver_cupones"
 ML_ADS = "ml_ads.ver"
 GANANCIA = "ml_metricas.ver_ganancia"
 
@@ -66,7 +66,7 @@ def _efectivo(codigo: str) -> str:
 _GRANT_ROLES = sa.text(f"""
     INSERT INTO roles_permisos_base (rol_id, permiso_id)
     SELECT r.id, nuevo.id FROM roles r CROSS JOIN permisos nuevo
-    WHERE nuevo.codigo = '{CUPONES}'
+    WHERE nuevo.codigo = '{CODIGO}'
       AND (
         r.codigo IN :tplink
         OR ({_ROL_TIENE.format(rol="r.id", codigo=ML_ADS)} AND {_ROL_TIENE.format(rol="r.id", codigo=GANANCIA)})
@@ -79,7 +79,7 @@ _GRANT_USUARIOS = sa.text(f"""
     INSERT INTO usuarios_permisos_override (usuario_id, permiso_id, concedido, motivo, created_at)
     SELECT u.id, nuevo.id, true, 'Permiso propio de ML Ads > Cupones (antes venía con ML Ads y ver_ganancia)', NOW()
     FROM usuarios u CROSS JOIN permisos nuevo
-    WHERE nuevo.codigo = '{CUPONES}'
+    WHERE nuevo.codigo = '{CODIGO}'
       AND {_efectivo(ML_ADS)}
       AND {_efectivo(GANANCIA)}
       AND NOT ({_ROL_TIENE.format(rol="u.rol_id", codigo=ML_ADS)} AND {_ROL_TIENE.format(rol="u.rol_id", codigo=GANANCIA)})
@@ -93,9 +93,9 @@ _DENEGAR_USUARIOS = sa.text(f"""
     FROM usuarios u
     JOIN roles r ON r.id = u.rol_id
     CROSS JOIN permisos nuevo
-    WHERE nuevo.codigo = '{CUPONES}'
+    WHERE nuevo.codigo = '{CODIGO}'
       AND r.codigo NOT IN :tplink
-      AND {_ROL_TIENE.format(rol="u.rol_id", codigo=CUPONES)}
+      AND {_ROL_TIENE.format(rol="u.rol_id", codigo=CODIGO)}
       AND NOT ({_efectivo(ML_ADS)} AND {_efectivo(GANANCIA)})
     ON CONFLICT DO NOTHING
 """).bindparams(sa.bindparam("tplink", expanding=True))
@@ -109,7 +109,7 @@ _DELETES = [
 
 def upgrade() -> None:
     conn = op.get_bind()
-    conn.execute(_INSERT_PERMISO, {"codigo": CUPONES})
+    conn.execute(_INSERT_PERMISO, {"codigo": CODIGO})
     conn.execute(_GRANT_ROLES, {"tplink": list(TPLINK_ROLES)})
     conn.execute(_GRANT_USUARIOS)
     conn.execute(_DENEGAR_USUARIOS, {"tplink": list(TPLINK_ROLES)})
@@ -118,4 +118,4 @@ def upgrade() -> None:
 def downgrade() -> None:
     conn = op.get_bind()
     for statement in _DELETES:
-        conn.execute(sa.text(statement), {"codigo": CUPONES})
+        conn.execute(sa.text(statement), {"codigo": CODIGO})

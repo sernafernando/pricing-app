@@ -30,6 +30,7 @@ BASE = "/api/ml-ads"
 ML_ADS = "ml_ads.ver"
 GANANCIA = "ml_metricas.ver_ganancia"
 GESTIONAR = "ml_metricas.gestionar_aportes_ads"
+CUPONES = "ml_ads.ver_cupones"  # the coupon reads' own permission (their 403 without it)
 SELLER, NEW_FOLL, RECOMPRA = 111, 1996251, 1996224
 
 
@@ -58,13 +59,13 @@ def coupons(db):
 
 @pytest.fixture()
 def manager(db, rol_admin, admin_auth_headers, coupons):
-    grant(db, rol_admin, ML_ADS, GANANCIA, GESTIONAR)
+    grant(db, rol_admin, ML_ADS, GANANCIA, GESTIONAR, CUPONES)
     return admin_auth_headers
 
 
 @pytest.fixture()
 def viewer(db, rol_ventas, auth_headers, coupons):
-    grant(db, rol_ventas, ML_ADS, GANANCIA)
+    grant(db, rol_ventas, ML_ADS, GANANCIA, CUPONES)
     return auth_headers
 
 
