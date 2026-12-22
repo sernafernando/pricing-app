@@ -1,7 +1,7 @@
 """WhatsApp inbox: attachments, forwards and quotes like WhatsApp
 
-Revision ID: 20270165_whatsapp_adjuntos_citas
-Revises: 20270164_ml_coupon_campaigns_tienda
+Revision ID: 20270169_whatsapp_adjuntos_citas
+Revises: 20270166_tn_order_gbp
 Create Date: 2026-12-22
 
 Owner 22/12: "no se puede reenviar msj", "no se pueden adjuntar ni archivos ni documentos", and quotes "tiene que
@@ -20,8 +20,8 @@ from typing import Sequence, Union
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "20270165_whatsapp_adjuntos_citas"
-down_revision: Union[str, None] = "20270164_ml_coupon_campaigns_tienda"
+revision: str = "20270169_whatsapp_adjuntos_citas"
+down_revision: Union[str, None] = "20270166_tn_order_gbp"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
