@@ -1,7 +1,7 @@
 """AFIP corrector on use: `odoo_clientes.condicion_iva_verificada_el` + `cliente_condicion_iva_historial`.
 
 Revision ID: 20270170_clientes_condicion_iva_corrector
-Revises: 20270165_tn_orders_mirror_bigint
+Revises: 20270166_tn_order_gbp
 Create Date: 2026-12-22
 
 When a customer is used, Pricing checks its IVA condition against ARCA at most once per 30 days (the new column
@@ -15,7 +15,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "20270170_clientes_condicion_iva_corrector"
-down_revision: Union[str, None] = "20270165_tn_orders_mirror_bigint"
+down_revision: Union[str, None] = "20270166_tn_order_gbp"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
