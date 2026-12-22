@@ -529,3 +529,19 @@ def test_a_cuit_the_padron_does_not_know_is_settled_and_never_stops_the_batch(db
     assert contadores[corrector.ERROR_ARCA] == 0
     assert "20111111112" in afip.consultados  # the fourth customer is still asked
     assert corrector.como_utc(_estado(db, 427_001).verificada_el) == AHORA
+
+
+@pytest.mark.parametrize(
+    "columna",
+    [
+        ClienteCondicionIva.__table__.c.condicion_fiscal,
+        ClienteCondicionIva.__table__.c.condicion_origen,
+        ClienteCondicionIvaHistorial.__table__.c.valor_anterior,
+        ClienteCondicionIvaHistorial.__table__.c.valor_nuevo,
+    ],
+    ids=lambda c: f"{c.table.name}.{c.name}",
+)
+def test_every_column_fed_from_the_source_holds_any_fiscal_class_label(columna) -> None:
+    """GGA review: a mirror customer's condition is `tb_fiscal_class.fc_desc`. A label longer than the column would
+    fail the flush on Postgres (SQLite here does not check lengths), losing the whole batch's work every run."""
+    assert columna.type.length >= TBFiscalClass.__table__.c.fc_desc.type.length

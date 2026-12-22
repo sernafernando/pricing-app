@@ -117,7 +117,8 @@ def _persona_inexistente(exc: AfipServiceError) -> bool:
 # Consecutive ARCA failures after which a batch stops asking (ARCA or WSAA is down; the rest stay due).
 FALLOS_PARA_CORTAR = 3
 
-_LARGO_CONDICION = ClienteCondicionIva.__table__.c.condicion_fiscal.type.length
+# A corrected label is also written to `odoo_clientes.condicion_fiscal`, the shortest column it goes to.
+_LARGO_CONDICION = OdooCliente.__table__.c.condicion_fiscal.type.length
 
 
 class ConsultaPadron(Protocol):

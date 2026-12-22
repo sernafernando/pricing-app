@@ -25,12 +25,12 @@ class ClienteCondicionIva(Base):
     cust_id = Column(Integer, primary_key=True, autoincrement=False)
     # The corrected condition, as a GBP fiscal-class label (`tb_fiscal_class.fc_desc`) and its id; NULL while the
     # corrector never changed it (the customer's own condition stands).
-    condicion_fiscal = Column(String(30), nullable=True)
+    condicion_fiscal = Column(String(255), nullable=True)
     fc_id = Column(Integer, nullable=True)
     # What the customer's own source (`odoo_clientes` / the GBP mirror) held when it was corrected. The correction
     # stands only while the source still holds it: any later change there (a Consumidor Final set by someone, a GBP
     # edit) is a newer decision and wins.
-    condicion_origen = Column(String(30), nullable=True)
+    condicion_origen = Column(String(255), nullable=True)
     # Last time the corrector settled this customer (ARCA answered, or nothing to ask). NULL = never, or ARCA never
     # answered; the corrector asks again after `clientes_condicion_iva.VERIFICAR_CADA`.
     verificada_el = Column(DateTime(timezone=True), nullable=True)
@@ -49,8 +49,8 @@ class ClienteCondicionIvaHistorial(Base):
     id = Column(BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True)
     cust_id = Column(Integer, nullable=False, index=True)
     # NULL when the customer had no known condition.
-    valor_anterior = Column(String(30), nullable=True)
-    valor_nuevo = Column(String(30), nullable=False)
+    valor_anterior = Column(String(255), nullable=True)
+    valor_nuevo = Column(String(255), nullable=False)
     # The condition ARCA derived (`AfipService.derivar_condicion_iva`), the reason for the change.
     condicion_arca = Column(String(64), nullable=False)
     # Where the customer was used (`clientes_condicion_iva.FUENTES`).

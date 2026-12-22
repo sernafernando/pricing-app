@@ -24,9 +24,9 @@ def upgrade() -> None:
     op.create_table(
         "cliente_condicion_iva",
         sa.Column("cust_id", sa.Integer(), primary_key=True, autoincrement=False),
-        sa.Column("condicion_fiscal", sa.String(30), nullable=True),
+        sa.Column("condicion_fiscal", sa.String(255), nullable=True),
         sa.Column("fc_id", sa.Integer(), nullable=True),
-        sa.Column("condicion_origen", sa.String(30), nullable=True),
+        sa.Column("condicion_origen", sa.String(255), nullable=True),
         sa.Column("verificada_el", sa.DateTime(timezone=True), nullable=True),
         sa.Column("actualizado_el", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
     )
@@ -34,8 +34,8 @@ def upgrade() -> None:
         "cliente_condicion_iva_historial",
         sa.Column("id", sa.BigInteger(), primary_key=True, autoincrement=True),
         sa.Column("cust_id", sa.Integer(), nullable=False),
-        sa.Column("valor_anterior", sa.String(30), nullable=True),
-        sa.Column("valor_nuevo", sa.String(30), nullable=False),
+        sa.Column("valor_anterior", sa.String(255), nullable=True),
+        sa.Column("valor_nuevo", sa.String(255), nullable=False),
         sa.Column("condicion_arca", sa.String(64), nullable=False),
         sa.Column("fuente", sa.String(20), nullable=False),
         sa.Column("creado_el", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
