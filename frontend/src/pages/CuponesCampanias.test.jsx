@@ -5,7 +5,8 @@
  * 21/12: "el desglose de campañas no cuadra con lo que dice por tienda en el mismo periodo").
  *
  * Coupon aportes (owner 21/12, mirror of ML Ads): each campaign shows its Aportes and Neto and, with
- * `ml_metricas.gestionar_aportes_ads`, a "Cargar aporte" button that opens the aporte form on that campaign. The lines
+ * `ml_metricas.gestionar_aportes_ads`, an "Aportes" button in the campaign's cell (owner 22/12: "en cupones no pusieron
+ * botón") that opens the campaign's aportes detail, where they are added and edited. The lines
  * the oldest-campaign rule decided and those with no campaign are listed under "Elegir campaña" for a manual pick
  * (`POST /ml-ads/cupones/asignaciones`).
  */
@@ -15,7 +16,7 @@ import userEvent from '@testing-library/user-event';
 import CuponesCampanias from './CuponesCampanias';
 import api from '../services/api';
 
-vi.mock('../services/api', () => ({ default: { get: vi.fn(), post: vi.fn() } }));
+vi.mock('../services/api', () => ({ default: { get: vi.fn(), post: vi.fn(), put: vi.fn() } }));
 
 const denied = new Set();
 vi.mock('../contexts/PermisosContext', () => ({
@@ -122,9 +123,38 @@ const REPORT = {
   ],
 };
 
+const aporte = (over) => ({
+  id: 9,
+  channel: 'coupon',
+  advertiser_id: 111,
+  campaign_id: 1,
+  kind: 'fixed_amount',
+  value: 1000,
+  date_from: '2026-12-01',
+  date_to: '2026-12-31',
+  settlement: 'full',
+  brand: 'TP-Link',
+  note: null,
+  campaign_name: 'Recompra',
+  covered: 1000,
+  ...over,
+});
+const CONTRIBUTIONS = {
+  contributions: [
+    aporte(),
+    aporte({ id: 10, campaign_id: -202610005, advertiser_id: 222, brand: 'Otra marca', campaign_name: 'CARRITO' }),
+    aporte({ id: 11, channel: 'product_ads', brand: 'Otra marca' }),
+  ],
+  totals: { product_ads_cost: 0, display_cost: 0, no_campaign_cost: 0 },
+};
+
 // A row of the campaigns table ("Elegir campaña" below it has cells of its own, "Sin asignar" among them).
 const campaignsTable = () => screen.getAllByRole('table')[0];
-const row = (name) => within(campaignsTable()).getByRole('cell', { name }).closest('tr');
+// A campaign's first cell also holds its "Aportes" button, so a row is found by the text its first cell starts with.
+const row = (name) =>
+  within(campaignsTable())
+    .getAllByRole('row')
+    .find((tr) => tr.cells[0]?.textContent.replace('Aportes', '') === name);
 
 describe('CuponesCampanias', () => {
   beforeEach(() => {
@@ -138,7 +168,7 @@ describe('CuponesCampanias', () => {
   it("shows each campaign with ML's columns: 1 sale of 2 units is 2 units and 1 sale", async () => {
     render(<CuponesCampanias desde="2026-12-01" hasta="2026-12-31" />);
 
-    expect(await screen.findByRole('cell', { name: 'Recompra' })).toBeInTheDocument();
+    expect(await screen.findByText('Recompra', { selector: 'td > span > span' })).toBeInTheDocument();
     expect(api.get).toHaveBeenCalledWith('/ml-ads/cupones/campanias', {
       params: { desde: '2026-12-01', hasta: '2026-12-31' },
     });
@@ -155,8 +185,10 @@ describe('CuponesCampanias', () => {
     const cells = within(row('Recompra'))
       .getAllByRole('cell')
       .map((c) => c.textContent);
+    // owner 22/12 "en cupones no pusieron botón": the button sits in the campaign's own cell, never off-screen.
+    expect(within(within(row('Recompra')).getAllByRole('cell')[0]).getByRole('button', { name: 'Aportes' })).toBeVisible();
     expect(cells).toEqual([
-      'Recompra',
+      'RecompraAportes',
       '03/12 – 31/12',
       '10%',
       '$ 20.000,00 / $ 30.000,00',
@@ -168,7 +200,6 @@ describe('CuponesCampanias', () => {
       '$ 3.376,00 · 1 cupón',
       '$ 1.000,00',
       '$ 2.376,80',
-      'Cargar aporte',
     ]);
   });
 
@@ -189,7 +220,7 @@ describe('CuponesCampanias', () => {
       within(row(name))
         .getAllByRole('cell')
         .map((c) => c.textContent);
-    await screen.findByRole('cell', { name: 'Recompra' });
+    await screen.findByText('Recompra', { selector: 'td > span > span' });
     expect(row('Sin asignar')).toBeInTheDocument();
     expect(within(campaignsTable()).queryByRole('cell', { name: 'Por elegir' })).not.toBeInTheDocument();
     expect(cells('Sin asignar').slice(4, 8)).toEqual(['$ 1.200.000,00', '3', '3', '$ 30.000,00']);
@@ -222,9 +253,9 @@ describe('CuponesCampanias', () => {
     });
     render(<CuponesCampanias desde="2026-12-01" hasta="2026-12-31" sinTienda />);
 
-    expect(await screen.findByRole('cell', { name: 'Recompra' })).toBeInTheDocument();
+    expect(await screen.findByText('Recompra', { selector: 'td > span > span' })).toBeInTheDocument();
     expect(within(campaignsTable()).getByRole('cell', { name: 'Sin asignar' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Cargar aporte' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Aportes' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Asignar' })).not.toBeInTheDocument();
     expect(screen.queryByRole('columnheader', { name: 'Aportes' })).not.toBeInTheDocument();
     expect(screen.queryByRole('columnheader', { name: 'Neto' })).not.toBeInTheDocument();
@@ -233,24 +264,90 @@ describe('CuponesCampanias', () => {
     expect(document.body.textContent).not.toMatch(/TP/);
   });
 
-  it('opens the aporte form on the campaign, channel Cupón and its seller', async () => {
+  it('opens the aporte form on the campaign from its detail, channel Cupón and its seller', async () => {
     const user = userEvent.setup();
+    api.get.mockImplementation((url) =>
+      Promise.resolve({ data: url === '/ml-ads/contributions' ? CONTRIBUTIONS : REPORT }),
+    );
     render(<CuponesCampanias desde="2026-12-01" hasta="2026-12-31" />);
-    await screen.findByRole('cell', { name: 'Recompra' });
+    await screen.findByText('Recompra', { selector: 'td > span > span' });
 
-    await user.click(within(row('Recompra')).getByRole('button', { name: 'Cargar aporte' }));
+    await user.click(within(row('Recompra')).getByRole('button', { name: 'Aportes' }));
+    await user.click(await screen.findByRole('button', { name: 'Agregar aporte' }));
     const form = screen.getByRole('button', { name: 'Guardar aporte' }).closest('.modal-tesla');
     expect(within(form).getByRole('button', { name: 'Cupón' })).toHaveAttribute('aria-pressed', 'true');
     expect(within(form).getByLabelText('Campaña de cupón')).toHaveValue('111-1');
     expect(within(form).getByLabelText('Campaña de cupón')).toBeDisabled();
   });
 
-  it('hides "Cargar aporte" and the pick without the aportes permission', async () => {
+  it("the campaign's detail lists only its coupon aportes of the range, and Editar saves with a PUT", async () => {
+    const user = userEvent.setup();
+    api.get.mockImplementation((url) =>
+      Promise.resolve({ data: url === '/ml-ads/contributions' ? CONTRIBUTIONS : REPORT }),
+    );
+    api.put.mockResolvedValue({ data: { ...CONTRIBUTIONS.contributions[0], warnings: [] } });
+    render(<CuponesCampanias desde="2026-12-01" hasta="2026-12-31" />);
+    await screen.findByText('Recompra', { selector: 'td > span > span' });
+
+    await user.click(within(row('Recompra')).getByRole('button', { name: 'Aportes' }));
+    const detail = (await screen.findByText('Aportes · Recompra')).closest('.modal-tesla');
+    expect(api.get).toHaveBeenCalledWith('/ml-ads/contributions', {
+      params: { date_from: '2026-12-01', date_to: '2026-12-31' },
+    });
+    await within(detail).findByText('TP-Link');
+    // Another campaign's coupon aporte and a Product Ads aporte with the same id are not this campaign's.
+    expect(within(detail).getAllByRole('button', { name: 'Editar' })).toHaveLength(1);
+    expect(within(detail).queryByText('Otra marca')).not.toBeInTheDocument();
+
+    await user.click(within(detail).getByRole('button', { name: 'Editar' }));
+    const form = screen.getByRole('button', { name: 'Guardar aporte' }).closest('.modal-tesla');
+    expect(within(form).getByText('Editar aporte · Recompra')).toBeInTheDocument();
+    await user.click(within(form).getByRole('button', { name: 'Guardar aporte' }));
+    await waitFor(() => expect(api.put).toHaveBeenCalledWith('/ml-ads/contributions/9', expect.any(Object)));
+  });
+
+  it("after a save the detail's Aportes and Neto are the reloaded report's", async () => {
+    const user = userEvent.setup();
+    const after = { ...REPORT, campaigns: [campaign({ aportes: 2000, net_amount: 1376.8 }), REPORT.campaigns[1]] };
+    let reports = 0;
+    api.get.mockImplementation((url) => {
+      if (url === '/ml-ads/contributions') return Promise.resolve({ data: CONTRIBUTIONS });
+      reports += 1;
+      return Promise.resolve({ data: reports === 1 ? REPORT : after });
+    });
+    api.put.mockResolvedValue({ data: { ...CONTRIBUTIONS.contributions[0], warnings: [] } });
+    render(<CuponesCampanias desde="2026-12-01" hasta="2026-12-31" />);
+    await screen.findByText('Recompra', { selector: 'td > span > span' });
+
+    await user.click(within(row('Recompra')).getByRole('button', { name: 'Aportes' }));
+    const detail = () => screen.getByText('Aportes · Recompra').closest('.modal-tesla');
+    await screen.findByText('Aportes · Recompra');
+    expect(within(detail()).getByText('$ 1.000,00', { selector: 'dd' })).toBeInTheDocument();
+    await user.click(await within(detail()).findByRole('button', { name: 'Editar' }));
+    await user.click(screen.getByRole('button', { name: 'Guardar aporte' }));
+
+    await waitFor(() => expect(within(detail()).getByText('$ 2.000,00', { selector: 'dd' })).toBeInTheDocument());
+    expect(within(detail()).getByText('$ 1.376,80', { selector: 'dd' })).toBeInTheDocument();
+  });
+
+  it('the detail says when the campaign has no aportes in the range', async () => {
+    const user = userEvent.setup();
+    api.get.mockImplementation((url) =>
+      Promise.resolve({ data: url === '/ml-ads/contributions' ? { ...CONTRIBUTIONS, contributions: [] } : REPORT }),
+    );
+    render(<CuponesCampanias desde="2026-12-01" hasta="2026-12-31" />);
+    await screen.findByText('Recompra', { selector: 'td > span > span' });
+
+    await user.click(within(row('Recompra')).getByRole('button', { name: 'Aportes' }));
+    expect(await screen.findByText('Esta campaña no tiene aportes en el rango.')).toBeInTheDocument();
+  });
+
+  it('hides "Aportes" and the pick without the aportes permission', async () => {
     denied.add('ml_metricas.gestionar_aportes_ads');
     render(<CuponesCampanias desde="2026-12-01" hasta="2026-12-31" />);
-    await screen.findByRole('cell', { name: 'Recompra' });
+    await screen.findByText('Recompra', { selector: 'td > span > span' });
 
-    expect(screen.queryByRole('button', { name: 'Cargar aporte' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Aportes' })).not.toBeInTheDocument();
     expect(screen.getByRole('cell', { name: '2000001' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Asignar' })).not.toBeInTheDocument();
   });

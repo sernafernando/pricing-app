@@ -9,16 +9,19 @@
  * Cupones tab grouped by store.
  *
  * Coupon aportes (owner 21/12, mirror of ML Ads): each campaign shows its Aportes and Neto (presupuesto consumido −
- * aportes) and, with `ml_metricas.gestionar_aportes_ads`, a "Cargar aporte" button that opens the aporte form on that
- * campaign (channel Cupón, its seller). An order several campaigns match goes to the oldest of them; those lines and
+ * aportes) and, with `ml_metricas.gestionar_aportes_ads`, an "Aportes" button in the campaign's own cell (owner 22/12:
+ * "en cupones no pusieron botón": a last column scrolled off-screen at 1366). It opens the campaign's detail: its
+ * coupon aportes of the range (`GET /ml-ads/contributions`), each with Editar (`PUT`), and "Agregar aporte" (`POST`),
+ * with the ML Ads aporte form on that campaign (channel Cupón, its seller). An order several campaigns match goes to the oldest of them; those lines and
  * the ones with no campaign are listed under "Elegir campaña", where that permission picks another
  * (`POST /ml-ads/cupones/asignaciones`).
  */
 import { useEffect, useRef, useState } from 'react';
-import { AlertTriangle } from 'lucide-react';
+import { AlertTriangle, Coins } from 'lucide-react';
 import api from '../services/api';
 import { usePermisos } from '../contexts/PermisosContext';
 import { apiErrorMessage } from '../utils/apiErrorMessage';
+import ModalTesla from '../components/ModalTesla';
 import AportesAdsMLForm from './AportesAdsMLForm';
 import shell from './AportesAdsML.module.css';
 import styles from './CuponesAdsML.module.css';
@@ -66,7 +69,7 @@ const EXPLICIT = {
 };
 
 /** A row that is not one campaign: an explicit bucket or the store's total, with ML's four figure columns. */
-function FiguresRow({ label, figures, className, aportes, canManage }) {
+function FiguresRow({ label, figures, className, aportes }) {
   return (
     <tr className={className}>
       <td>{label}</td>
@@ -81,7 +84,6 @@ function FiguresRow({ label, figures, className, aportes, canManage }) {
       <td className={shell.num}>—</td>
       {aportes && <td className={shell.num}>—</td>}
       {aportes && <td className={shell.num}>—</td>}
-      {canManage && <td />}
     </tr>
   );
 }
@@ -89,7 +91,17 @@ function FiguresRow({ label, figures, className, aportes, canManage }) {
 function CampaignRow({ c, aportes, onAporte }) {
   return (
     <tr>
-      <td>{c.name}</td>
+      <td>
+        <span className={styles.campaignCell}>
+          <span>{c.name}</span>
+          {onAporte && (
+            <button type="button" className={styles.aportesBtn} onClick={() => onAporte(c)}>
+              <Coins size={14} aria-hidden="true" />
+              Aportes
+            </button>
+          )}
+        </span>
+      </td>
       <td className={styles.periodo}>{periodo(c)}</td>
       <td className={shell.num}>{c.percentage == null ? '—' : `${PCT.format(c.percentage)}%`}</td>
       <td className={shell.num}>{minTope(c)}</td>
@@ -105,32 +117,24 @@ function CampaignRow({ c, aportes, onAporte }) {
       </td>
       {aportes && <td className={shell.num}>{money(c.aportes)}</td>}
       {aportes && <td className={shell.num}>{money(c.net_amount)}</td>}
-      {onAporte && (
-        <td>
-          <button type="button" className={styles.aporteBtn} onClick={() => onAporte(c)}>
-            Cargar aporte
-          </button>
-        </td>
-      )}
     </tr>
   );
 }
 
 /** One store's rows: its campaigns, the explicit rows and its total; `sinTienda` drops the store's name. */
 function storeRows(section, campaigns, sinTienda, onAporte) {
-  const canManage = Boolean(onAporte);
   const tienda = section.tienda || SIN_TIENDA;
   const byId = new Map(campaigns.map((c) => [c.campaign_id, c]));
   return [
     !sinTienda && (
       <tr key={`store-${tienda}`} className={styles.storeRow}>
-        <td colSpan={COLUMNS + 2 + (canManage ? 1 : 0)}>{tienda}</td>
+        <td colSpan={COLUMNS + 2}>{tienda}</td>
       </tr>
     ),
     ...section.rows.map((r) => {
       if (r.kind !== 'campaign') {
         return (
-          <FiguresRow key={`${tienda}-${r.kind}`} label={EXPLICIT[r.kind] ?? r.kind} figures={r} aportes={!sinTienda} canManage={canManage} />
+          <FiguresRow key={`${tienda}-${r.kind}`} label={EXPLICIT[r.kind] ?? r.kind} figures={r} aportes={!sinTienda} />
         );
       }
       const c = byId.get(r.campaign_id);
@@ -141,7 +145,7 @@ function storeRows(section, campaigns, sinTienda, onAporte) {
           key={`${tienda}-${r.campaign_id}`}
           label={`Campaña ${r.campaign_id}`}
           figures={r}
-          aportes={!sinTienda} canManage={canManage}
+          aportes={!sinTienda}
         />
       );
     }),
@@ -150,7 +154,7 @@ function storeRows(section, campaigns, sinTienda, onAporte) {
       label={sinTienda ? 'Total' : `Total ${tienda}`}
       figures={section.total}
       className={styles.totalRow}
-      aportes={!sinTienda} canManage={canManage}
+      aportes={!sinTienda}
     />,
   ];
 }
@@ -253,6 +257,149 @@ function PickSection({ pending, campaigns, canManage, onPick, error }) {
   );
 }
 
+const KIND = {
+  percentage: (a) => `${PCT.format(a.value)}%`,
+  fixed_amount: (a) => money(a.value),
+};
+const fecha = (iso) => (iso ? iso.split('-').reverse().join('/') : '—');
+
+/**
+ * A coupon campaign's detail: its coupon aportes of the range (`GET /ml-ads/contributions`, the same list as the ML
+ * Ads "Por aporte" view), each editable, and "Agregar aporte". The form is the ML Ads one, on this campaign.
+ * `onSaved` tells the table to read its Aportes and Neto again.
+ */
+function CampaignAportes({ campaign, desde, hasta, onClose, onSaved }) {
+  const [aportes, setAportes] = useState(null);
+  const [error, setError] = useState(null);
+  const [form, setForm] = useState(null);
+  const [reload, setReload] = useState(0);
+
+  useEffect(() => {
+    let alive = true;
+    setError(null);
+    api
+      .get('/ml-ads/contributions', { params: { date_from: desde, date_to: hasta } })
+      .then(({ data }) => {
+        if (!alive) return;
+        setAportes(
+          (data?.contributions ?? []).filter(
+            (a) =>
+              a.channel === 'coupon' && a.campaign_id === campaign.campaign_id && a.advertiser_id === campaign.seller_id,
+          ),
+        );
+      })
+      .catch((err) => {
+        if (!alive) return;
+        setAportes([]);
+        setError(apiErrorMessage(err, 'No se pudieron cargar los aportes de la campaña'));
+      });
+    return () => {
+      alive = false;
+    };
+  }, [campaign.campaign_id, campaign.seller_id, desde, hasta, reload]);
+
+  if (form) {
+    const editing = form.id != null;
+    return (
+      <AportesAdsMLForm
+        title={`${editing ? 'Editar aporte' : 'Agregar aporte'} · ${campaign.name}`}
+        initial={form}
+        campaigns={[]}
+        lockCampaign
+        submit={(body) =>
+          editing ? api.put(`/ml-ads/contributions/${form.id}`, body) : api.post('/ml-ads/contributions', body)
+        }
+        onClose={() => setForm(null)}
+        onSaved={() => {
+          setForm(null);
+          setReload((n) => n + 1);
+          onSaved();
+        }}
+      />
+    );
+  }
+
+  const newAporte = {
+    channel: 'coupon',
+    advertiser_id: campaign.seller_id,
+    campaign_id: campaign.campaign_id,
+    campaign_name: campaign.name,
+  };
+
+  return (
+    <ModalTesla
+      isOpen
+      onClose={onClose}
+      title={`Aportes · ${campaign.name}`}
+      size="lg"
+      footer={
+        <div className={styles.detailFooter}>
+          <button type="button" className={styles.detailClose} onClick={onClose}>
+            Cerrar
+          </button>
+          <button type="button" className={styles.detailAdd} onClick={() => setForm(newAporte)}>
+            Agregar aporte
+          </button>
+        </div>
+      }
+    >
+      <dl className={styles.detailSummary}>
+        <div>
+          <dt>Presupuesto consumido</dt>
+          <dd>{money(campaign.our_amount)}</dd>
+        </div>
+        <div>
+          <dt>Aportes</dt>
+          <dd>{money(campaign.aportes)}</dd>
+        </div>
+        <div>
+          <dt>Neto</dt>
+          <dd>{money(campaign.net_amount)}</dd>
+        </div>
+      </dl>
+      {error && (
+        <div className={shell.alertError} role="alert">
+          <AlertTriangle size={16} /> {error}
+        </div>
+      )}
+      {aportes === null && <p className={shell.muted}>Cargando…</p>}
+      {aportes?.length === 0 && !error && <p className={shell.muted}>Esta campaña no tiene aportes en el rango.</p>}
+      {aportes?.length > 0 && (
+        <div className={shell.tableCard}>
+          <table className={shell.table}>
+            <thead>
+              <tr>
+                <th>Marca</th>
+                <th className={shell.num}>Aporte</th>
+                <th>Vigencia</th>
+                <th className={shell.num}>Cubre en el rango</th>
+                <th>
+                  <span className={shell.srOnly}>Editar</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {aportes.map((a) => (
+                <tr key={a.id}>
+                  <td>{a.brand || '—'}</td>
+                  <td className={shell.num}>{KIND[a.kind] ? KIND[a.kind](a) : a.value}</td>
+                  <td>{`${fecha(a.date_from)} – ${fecha(a.date_to)}`}</td>
+                  <td className={shell.num}>{money(a.covered)}</td>
+                  <td>
+                    <button type="button" className={styles.aporteBtn} onClick={() => setForm(a)}>
+                      Editar
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </ModalTesla>
+  );
+}
+
 /** `sinTienda`: a TP-Link-only user's view, which has one store: no store name (the backend sends only its own). */
 export default function CuponesCampanias({ desde, hasta, sinTienda = false }) {
   const { tienePermiso } = usePermisos();
@@ -286,9 +433,14 @@ export default function CuponesCampanias({ desde, hasta, sinTienda = false }) {
   }, [desde, hasta, reload]);
 
   const campaigns = report?.campaigns ?? [];
+  // The detail reads its campaign from the newest report, so a saved aporte shows in its Aportes and Neto too.
+  const aporteCampaign =
+    aporteFor &&
+    (campaigns.find((c) => c.campaign_id === aporteFor.campaign_id && c.seller_id === aporteFor.seller_id) ??
+      aporteFor);
   const sections = report?.sections ?? [];
   const pending = report?.pending ?? [];
-  const columns = COLUMNS + (sinTienda ? 0 : 2) + (canManage ? 1 : 0);
+  const columns = COLUMNS + (sinTienda ? 0 : 2);
 
   const pick = async (line, campaignId) => {
     setPickError(null);
@@ -336,11 +488,6 @@ export default function CuponesCampanias({ desde, hasta, sinTienda = false }) {
               <th className={shell.num}>Según ML</th>
               {!sinTienda && <th className={shell.num}>Aportes</th>}
               {!sinTienda && <th className={shell.num}>Neto</th>}
-              {canManage && (
-                <th>
-                  <span className={shell.srOnly}>Cargar aporte</span>
-                </th>
-              )}
             </tr>
           </thead>
           <tbody>
@@ -374,23 +521,13 @@ export default function CuponesCampanias({ desde, hasta, sinTienda = false }) {
         />
       )}
 
-      {aporteFor && (
-        <AportesAdsMLForm
-          title={`Cargar aporte · ${aporteFor.name}`}
-          initial={{
-            channel: 'coupon',
-            advertiser_id: aporteFor.seller_id,
-            campaign_id: aporteFor.campaign_id,
-            campaign_name: aporteFor.name,
-          }}
-          campaigns={[]}
-          lockCampaign
-          submit={(body) => api.post('/ml-ads/contributions', body)}
+      {aporteCampaign && (
+        <CampaignAportes
+          campaign={aporteCampaign}
+          desde={desde}
+          hasta={hasta}
           onClose={() => setAporteFor(null)}
-          onSaved={() => {
-            setAporteFor(null);
-            setReload((n) => n + 1);
-          }}
+          onSaved={() => setReload((n) => n + 1)}
         />
       )}
     </section>
