@@ -418,6 +418,16 @@ class TestSeguimientos:
         guardada = fila(db, A)
         assert (guardada.follow_up_attempts, guardada.error) == (envio.MAX_FOLLOW_UPS, "follow_up_expired")
 
+    def test_follow_ups_stop_when_the_run_has_no_time_left(self, db, gbp) -> None:
+        pedido_sombra(db, A)
+        pedido_sombra(db, B)
+        encender(db)
+
+        resumen = run(db, gbp, keep_going=lambda: gbp.cliente.intentos_seguimiento == 0)
+
+        assert (resumen.created, resumen.follow_ups) == (2, 1)
+        assert run(db, gbp, now=NOW + timedelta(minutes=5)).follow_ups == 1  # the next run takes the other one
+
     def test_a_follow_up_gbp_refuses_is_retried_with_growing_waits_then_left_for_a_person(self, db, gbp) -> None:
         pedido_sombra(db, A)
         encender(db)

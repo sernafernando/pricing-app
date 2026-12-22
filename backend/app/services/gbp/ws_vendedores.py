@@ -162,7 +162,7 @@ def editar(db: Session, fila: GbpWsVendedor, cambios: dict, quien: int) -> GbpWs
     if "sm_id" in cambios and cambios["sm_id"] != fila.sm_id:
         _verificar_vendedor(db, cambios["sm_id"])
     # A channel's row may share its seller with a seller's own row (and with other channels): only a seller's row
-    # checks that the seller is not taken. The seller itself is still checked against GBP below.
+    # checks that the seller is not taken. The seller itself is still checked against GBP above.
     sm_id_unico = cambios.get("sm_id") if fila.canal is None else None
     _verificar_unicos(db, sm_id_unico, cambios.get("usuario"), fila.id)
     token = cifrador_gbp_ws().cifrar(password) if password is not None else None  # 503 before touching the row

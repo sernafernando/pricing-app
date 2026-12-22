@@ -421,11 +421,14 @@ async def _seguimientos(
     recien: set[int],
     now: datetime,
     resumen: EnvioSummary,
+    keep_going: Callable[[], bool],
 ) -> None:
-    """Annotation and state of the created orders that still need them (module docstring); the switch is read before
-    each one. `en_gbp` is this run's live lookup (None when it failed or did not run: no state is moved then, except on
+    """Annotation and state of the created orders that still need them (module docstring); the switch and
+    the time left are read before each one. `en_gbp` is this run's live lookup (None when it failed or did not run: no state is moved then, except on
     the orders this run created, `recien`)."""
     for fila, sombra in _pendientes(db, now):
+        if not keep_going():
+            return
         anotacion = (sombra.payload or {}).get("internal_annotation")
         objetivo = _objetivo(fila, sombra)
         anotar = not fila.annotation_done and bool(anotacion)
@@ -519,6 +522,5 @@ async def run_envio(
                 if not config.permite(config.leer(db), order.tn_order_id, _creado(order)):
                     continue
                 await _enviar(db, cliente, sombra, order, canal_sm_id, en_gbp, crear_cliente, now, resumen, recien)
-    if keep_going():
-        await _seguimientos(db, cliente, en_gbp, recien, now, resumen)
+    await _seguimientos(db, cliente, en_gbp, recien, now, resumen, keep_going)
     return resumen
