@@ -1,4 +1,4 @@
-import { Folder, Inbox, MessagesSquare, Settings2 } from 'lucide-react';
+import { Folder, Inbox, MessagesSquare, PanelLeftClose, PanelLeftOpen, Settings2 } from 'lucide-react';
 import { BANDEJA, TODOS, conteoDe } from './organizacion';
 import styles from './WhatsappBandeja.module.css';
 
@@ -12,43 +12,77 @@ const entradas = (carpetas) => [
  * My folders beside the chat list, like a mailbox (owner L6): every chat, the inbox (chats in none of my folders) and
  * my folders in my order, each with its chats and how many wait an answer (`conteos`, the list's `carpetas`), so a
  * chat moved out of the inbox is never lost from sight. `onOrganizar` opens the folders and flags manager.
+ * Folded (`plegada`, owner 22/12) it is a thin rail of icons: each folder keeps its name on hover and for screen
+ * readers, and the chats waiting an answer as a badge; `onPlegar` folds or unfolds it.
  */
-export function CarpetasRiel({ carpetas, conteos, carpeta, onCarpeta, onOrganizar }) {
+export function CarpetasRiel({ carpetas, conteos, carpeta, onCarpeta, onOrganizar, plegada = false, onPlegar }) {
+  const Plegar = plegada ? PanelLeftOpen : PanelLeftClose;
   return (
-    <nav className={styles.riel} aria-label="Carpetas">
+    <nav className={`${styles.riel} ${plegada ? styles.rielPlegado : ''}`} aria-label="Carpetas">
+      {onPlegar && (
+        <button
+          type="button"
+          className={styles.rielPlegar}
+          aria-label={plegada ? 'Desplegar carpetas' : 'Plegar carpetas'}
+          title={plegada ? 'Desplegar carpetas' : 'Plegar carpetas'}
+          aria-expanded={!plegada}
+          onClick={onPlegar}
+        >
+          <Plegar size={16} aria-hidden="true" />
+        </button>
+      )}
       <ul className={styles.rielLista}>
         {entradas(carpetas).map(({ key, nombre, icono }) => {
           const Icono = icono;
           const conteo = key === TODOS ? null : conteoDe(conteos, key);
           const activa = carpeta === key;
+          const espera = conteo?.sin_responder > 0 ? conteo.sin_responder : 0;
           return (
             <li key={key}>
               <button
                 type="button"
                 className={`${styles.rielItem} ${activa ? styles.rielItemOn : ''}`}
                 aria-current={activa ? 'true' : undefined}
+                aria-label={plegada ? nombre : undefined}
+                title={plegada ? (espera ? `${nombre}: ${espera} sin responder` : nombre) : undefined}
                 onClick={() => onCarpeta(key)}
               >
                 <Icono size={15} aria-hidden="true" />
-                <span className={styles.rielNombre}>{nombre}</span>
-                {conteo && (
-                  <span className={styles.rielConteos}>
-                    <span className={styles.conteo}>{conteo.total}</span>
-                    {conteo.sin_responder > 0 && (
-                      <span className={styles.rielEspera} title={`${conteo.sin_responder} sin responder`}>
-                        {conteo.sin_responder}
+                {plegada ? (
+                  espera > 0 && (
+                    <span className={styles.rielEsperaPlegada} aria-hidden="true">
+                      {espera}
+                    </span>
+                  )
+                ) : (
+                  <>
+                    <span className={styles.rielNombre}>{nombre}</span>
+                    {conteo && (
+                      <span className={styles.rielConteos}>
+                        <span className={styles.conteo}>{conteo.total}</span>
+                        {espera > 0 && (
+                          <span className={styles.rielEspera} title={`${espera} sin responder`}>
+                            {espera}
+                          </span>
+                        )}
                       </span>
                     )}
-                  </span>
+                  </>
                 )}
               </button>
             </li>
           );
         })}
       </ul>
-      <button type="button" className={styles.rielOrganizar} onClick={onOrganizar}>
+      <button
+        type="button"
+        className={styles.rielOrganizar}
+        aria-label={plegada ? 'Carpetas y etiquetas' : undefined}
+        title={plegada ? 'Carpetas y etiquetas' : undefined}
+        onClick={onOrganizar}
+      >
         <Settings2 size={15} aria-hidden="true" />
-        Carpetas y etiquetas
+        {!plegada && 'Carpetas y etiquetas'}
       </button>
     </nav>
   );

@@ -11,7 +11,7 @@ import { useOrganizacion } from '../components/whatsappBandeja/useOrganizacion';
 import GestionarOrganizacion from '../components/whatsappBandeja/GestionarOrganizacion';
 import { usePermisos } from '../contexts/PermisosContext';
 import { SeccionesMenu, SeccionesSeparadores } from '../components/whatsappBandeja/Secciones';
-import { ajustar, columnasGrilla } from '../components/whatsappBandeja/secciones';
+import { ajustar, columnasGrilla, plegarCarpetas } from '../components/whatsappBandeja/secciones';
 import { useAncho, useEscritorio, useSecciones } from '../components/whatsappBandeja/useSecciones';
 import Conversacion from '../components/whatsappBandeja/Conversacion';
 import { motivo } from '../components/whatsappBandeja/formato';
@@ -28,6 +28,7 @@ const FILTROS_LINK = ['mios', 'sin_responder', 'por_vincular', 'internos'];
  * resizes the sections (owner 04/12), saved for him; the phone layout does not change.
  * Folders and flags (owner L6-L8): my folders beside the list like a mailbox (a select below the desktop width) and
  * the flags as filters, both combined with the line, filter and search; "Todos los chats" keeps the list as it was.
+ * On a desktop screen the folders are one more section (owner 22/12): moved from Secciones and folded to a rail.
  */
 export default function WhatsappBandeja() {
   const [linea, setLinea] = useState(null);
@@ -125,11 +126,10 @@ export default function WhatsappBandeja() {
 
   // Without an open chat there is no customer panel: its column is left out so the empty conversation fills the rest.
   const anchoPagina = useAncho(paginaRef, escritorio);
+  // The sections offered: the folders only when they can be read.
+  const visibles = secciones.orden.filter((k) => k !== 'carpetas' || org.disponible);
   // The sections shown (no panel without an open chat), as they fit on the page: the conversation keeps 360 px.
-  const enGrilla = ajustar(
-    elegido ? secciones : { ...secciones, orden: secciones.orden.filter((k) => k !== 'panel') },
-    anchoPagina,
-  );
+  const enGrilla = ajustar({ ...secciones, orden: visibles.filter((k) => k !== 'panel' || elegido) }, anchoPagina);
   const estilo = escritorio
     ? {
         '--wa-columnas': columnasGrilla(enGrilla),
@@ -144,10 +144,10 @@ export default function WhatsappBandeja() {
     onCarpeta: setCarpeta,
     onOrganizar: () => setOrganizando(true),
   };
+  const plegada = secciones.carpetasPlegada;
 
   return (
     <div className={styles.bandeja}>
-      {escritorio && org.disponible && <CarpetasRiel {...carpetasProps} />}
     <div
       ref={paginaRef}
       data-secciones
@@ -155,6 +155,9 @@ export default function WhatsappBandeja() {
       style={estilo}
     >
       <h1 className={styles.oculto}>WhatsApp</h1>
+      {escritorio && org.disponible && (
+        <CarpetasRiel {...carpetasProps} plegada={plegada} onPlegar={() => cambiar((s) => plegarCarpetas(s, !plegada))} />
+      )}
       <ChatLista
         lineas={lineas}
         linea={linea}
@@ -171,7 +174,7 @@ export default function WhatsappBandeja() {
         onMas={mas}
         ahora={ahora}
         acciones={
-          escritorio && <SeccionesMenu secciones={secciones} onCambiar={cambiar} onRestablecer={restablecer} />
+          escritorio && <SeccionesMenu secciones={secciones} visibles={visibles} onCambiar={cambiar} onRestablecer={restablecer} />
         }
         carpetaSelect={!escritorio && org.disponible && <CarpetasSelect {...carpetasProps} />}
         etiquetas={org.disponible ? org.etiquetas : []}

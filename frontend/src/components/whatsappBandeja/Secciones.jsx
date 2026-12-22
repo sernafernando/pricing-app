@@ -1,12 +1,13 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, Columns3, RotateCcw } from 'lucide-react';
-import { LIMITES, NOMBRES, maximo, mover, redimensionar } from './secciones';
+import { LIMITES, NOMBRES, anchoDe, maximo, mover, redimensionar } from './secciones';
 import styles from './WhatsappBandeja.module.css';
 
 const PASO_TECLADO = 20;
 
-/** "Secciones": moves each section of the inbox one place left or right, and Restablecer returns to the defaults. */
-export function SeccionesMenu({ secciones, onCambiar, onRestablecer }) {
+/** "Secciones": moves each section of the inbox one place left or right, and Restablecer returns to the defaults.
+ * `visibles` are the sections it offers (the folders only when they can be read). */
+export function SeccionesMenu({ secciones, visibles = secciones.orden, onCambiar, onRestablecer }) {
   const [abierto, setAbierto] = useState(false);
   const raiz = useRef(null);
   const menuId = useId();
@@ -23,7 +24,7 @@ export function SeccionesMenu({ secciones, onCambiar, onRestablecer }) {
     };
   }, [abierto]);
 
-  const ultimo = secciones.orden.length - 1;
+  const ultimo = visibles.length - 1;
   return (
     <div className={styles.secciones} ref={raiz}>
       <button
@@ -40,7 +41,7 @@ export function SeccionesMenu({ secciones, onCambiar, onRestablecer }) {
       {abierto && (
         <div className={styles.seccionesMenu} id={menuId} role="group" aria-label="Orden de las secciones">
           <ol className={styles.seccionesLista}>
-            {secciones.orden.map((clave, i) => (
+            {visibles.map((clave, i) => (
               <li key={clave} className={styles.seccionesFila}>
                 <span>{NOMBRES[clave]}</span>
                 <span className={styles.seccionesAcciones}>
@@ -48,7 +49,7 @@ export function SeccionesMenu({ secciones, onCambiar, onRestablecer }) {
                     type="button"
                     aria-label={`Mover ${NOMBRES[clave]} a la izquierda`}
                     disabled={i === 0}
-                    onClick={() => onCambiar((s) => mover(s, clave, -1))}
+                    onClick={() => onCambiar((s) => mover(s, clave, -1, visibles))}
                   >
                     <ArrowLeft size={14} aria-hidden="true" />
                   </button>
@@ -56,7 +57,7 @@ export function SeccionesMenu({ secciones, onCambiar, onRestablecer }) {
                     type="button"
                     aria-label={`Mover ${NOMBRES[clave]} a la derecha`}
                     disabled={i === ultimo}
-                    onClick={() => onCambiar((s) => mover(s, clave, 1))}
+                    onClick={() => onCambiar((s) => mover(s, clave, 1, visibles))}
                   >
                     <ArrowRight size={14} aria-hidden="true" />
                   </button>
@@ -81,6 +82,7 @@ export function SeccionesMenu({ secciones, onCambiar, onRestablecer }) {
  */
 export function SeccionesSeparadores({ secciones, onCambiar, contenedor }) {
   const { orden, anchos } = secciones; // `orden` holds only the sections shown
+  const ancho0 = (k) => anchoDe(secciones, k);
   const centro = orden.indexOf('conversacion');
   const total = () => contenedor.current?.clientWidth || Infinity;
   const soltarArrastre = useRef(null); // ends the drag in progress, if any
@@ -89,11 +91,11 @@ export function SeccionesSeparadores({ secciones, onCambiar, contenedor }) {
   useEffect(() => () => soltarArrastre.current?.(), []);
 
   return orden.map((clave, i) => {
-    if (clave === 'conversacion') return null;
+    if (!LIMITES[clave]) return null; // the conversation takes the rest; the folders have a fixed width
     const izquierda = i < centro; // left of the conversation: its right edge moves; otherwise its left edge
     const borde = izquierda
-      ? orden.slice(0, i + 1).reduce((s, k) => s + anchos[k], 0)
-      : orden.slice(i).reduce((s, k) => s + anchos[k], 0);
+      ? orden.slice(0, i + 1).reduce((s, k) => s + ancho0(k), 0)
+      : orden.slice(i).reduce((s, k) => s + ancho0(k), 0);
     const signo = izquierda ? 1 : -1;
     // Resizing starts from what is painted: the other sections keep the width they show (they may have given way).
     const ancho = (valor) =>

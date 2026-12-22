@@ -1383,6 +1383,10 @@
     order: var(--wa-orden-panel, 2);
   }
 
+  .ajustable .riel {
+    order: var(--wa-orden-carpetas, 0);
+  }
+
   /* The empty conversation takes its own slot in the saved order, never a fixed column. */
   .ajustable .sinChat {
     grid-column: auto;
@@ -1549,16 +1553,76 @@
 
 /* --- Folders and flags (owner L6-L8) ----------------------------------------------------------------------- */
 
-/* My folders beside the list, like a mailbox's (desktop only; a select below that width). */
+/* My folders as one more section of the grid, like a mailbox's (desktop only; a select below that width). Its width is
+   the grid column's (200 px, 52 px folded); the shadow draws its left edge wherever the user moves it. */
 .riel {
   display: flex;
   flex-direction: column;
-  flex: 0 0 200px;
+  min-width: 0;
   min-height: 0;
-  padding: 12px 8px;
+  padding: 8px;
   gap: 8px;
+  overflow: hidden;
   border-right: 1px solid var(--cf-border-default);
+  box-shadow: -1px 0 0 var(--cf-border-default);
   background: var(--cf-bg-card);
+}
+
+.rielPlegar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  align-self: flex-end;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  appearance: none;
+  border: 0;
+  border-radius: var(--radius-md, 8px);
+  background: transparent;
+  color: var(--cf-text-tertiary);
+  cursor: pointer;
+}
+
+.rielPlegar:hover {
+  color: var(--cf-text-primary);
+  background: var(--cf-hover-overlay);
+}
+
+.rielPlegar:focus-visible {
+  outline: 2px solid var(--cf-accent-blue);
+  outline-offset: 2px;
+}
+
+.rielPlegado {
+  padding: 8px 6px;
+}
+
+.rielPlegado .rielPlegar {
+  align-self: center;
+}
+
+.rielPlegado .rielItem,
+.rielPlegado .rielOrganizar {
+  position: relative;
+  justify-content: center;
+  padding: 9px 0;
+}
+
+/* Folded: the chats waiting an answer as a badge on the folder's icon. */
+.rielEsperaPlegada {
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  min-width: 16px;
+  padding: 0 4px;
+  border-radius: 9999px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 16px;
+  text-align: center;
+  color: var(--cf-accent-red);
+  background: color-mix(in srgb, var(--cf-accent-red) 16%, var(--cf-bg-card));
 }
 
 .rielLista {

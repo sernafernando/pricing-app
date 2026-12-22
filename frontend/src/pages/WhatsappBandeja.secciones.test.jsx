@@ -115,14 +115,15 @@ describe('WhatsApp inbox sections', () => {
     await waitFor(() =>
       expect(ultimoGuardado()).toEqual({
         columns: {
-          visibility: { lista: true, conversacion: true, panel: true },
-          order: ['conversacion', 'panel', 'lista'],
+          visibility: { carpetas: true, lista: true, conversacion: true, panel: true },
+          order: ['carpetas', 'conversacion', 'panel', 'lista'],
           widths: { lista: 320, panel: 340 },
+          plegados: [],
         },
         preset_activo_id: null,
       }),
     );
-    expect(JSON.parse(localStorage.getItem(CLAVE)).order).toEqual(['conversacion', 'panel', 'lista']);
+    expect(JSON.parse(localStorage.getItem(CLAVE)).order).toEqual(['carpetas', 'conversacion', 'panel', 'lista']);
     // The first section cannot move further left, the last one further right.
     expect(screen.getByRole('button', { name: 'Mover Conversación a la izquierda' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Mover Chats a la derecha' })).toBeDisabled();
@@ -227,7 +228,7 @@ describe('WhatsApp inbox sections', () => {
     await user.click(screen.getByRole('button', { name: 'Secciones' }));
     await user.click(screen.getByRole('button', { name: 'Mover Chats a la derecha' }));
     unmount();
-    expect(ultimoGuardado().columns.order).toEqual(['conversacion', 'lista', 'panel']);
+    expect(ultimoGuardado().columns.order).toEqual(['carpetas', 'conversacion', 'lista', 'panel']);
   });
 
   it('a change that never reached the server wins over the server copy and is sent again', async () => {

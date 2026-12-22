@@ -146,7 +146,8 @@ Ordenás tus chats como en un mail: con **carpetas** que armás vos y con **etiq
 
 En pantallas anchas, cada usuario acomoda la bandeja a su gusto y la encuentra igual la próxima vez, en cualquier computadora:
 
-- **Secciones** (el botón con el ícono de columnas, al lado del buscador): mueve **Chats**, **Conversación** y **Cliente** un lugar a la izquierda o a la derecha. **Restablecer** vuelve al orden y los anchos de siempre.
+- **Secciones** (el botón con el ícono de columnas, al lado del buscador): mueve **Carpetas**, **Chats**, **Conversación** y **Cliente** un lugar a la izquierda o a la derecha. **Restablecer** vuelve al orden y los anchos de siempre.
+- **Plegar carpetas** (el botón de arriba de las carpetas): la columna de carpetas queda angosta, solo con los íconos. Cada ícono sigue filtrando, muestra en rojo cuántos chats esperan respuesta y dice su nombre al pasar el mouse. **Desplegar carpetas** la vuelve a abrir. Queda como la dejaste.
 - **Ancho**: arrastrar el borde de **Chats** o de **Cliente** que da a la conversación. También se puede hacer con el teclado: Tab hasta el borde y las flechas izquierda y derecha. La conversación ocupa el resto y nunca queda más angosta que 360 px.
 - En pantallas angostas y en el celular la bandeja se ve como siempre.
 
