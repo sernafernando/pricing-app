@@ -9,8 +9,14 @@ ML never links a sale to its `C-MLA…` campaign (`/orders/{id}/discounts` carri
   minimum purchase (`min_purchase_amount`, as ML applies it), and either its percentage matches the line
   (`amount_total / base` between `SHARE_FLOOR` of it and `TOLERANCE_PP` points above) or the order's whole coupon is
   exactly its cap (`max_discount`) and its percentage of the cart reaches that cap;
-- one candidate: automatic (`auto`); more than one: the oldest of them takes it (`oldest`, owner 21/12: the earliest
-  start, an open start first, the lowest id on a tie) until someone picks another; none: "Sin asignar" (`none`);
+- one candidate: automatic (`auto`); none: "Sin asignar" (`none`); more than one, until someone picks another:
+  - when ML counted the uses of any candidate (`used_coupons`, cupones-igualar-ml S1: same-start campaigns with the same
+    cap matched alike, and the age rule gave NEW FOLL's capped sales to Recompra, which ML says was used once), ML's
+    count decides (`ml_used`): first a candidate with room left (its count minus the orders already in it: automatic
+    and picked ones first, then these, by sale time), then one ML never read (a seed), then the largest count; a
+    candidate ML says was never used comes last; the oldest breaks a tie inside each of those tiers;
+  - otherwise the oldest of them takes it (`oldest`, owner 21/12: the earliest start, an open start first, the lowest
+    id on a tie);
 - a manual pick (the newest one of the line, else of its order: one coupon per sale) wins (`manual`); a pick of no
   campaign puts the line back to `none`.
 """
@@ -25,6 +31,7 @@ from typing import Iterable, Mapping, Optional
 AUTO = "auto"
 MANUAL = "manual"
 OLDEST = "oldest"
+ML_USED = "ml_used"
 NONE = "none"
 TOLERANCE_PP = Decimal("0.1")
 # A coupon is never above its percentage but can be somewhat under it: ML applies it to a smaller base than the sale's
@@ -43,6 +50,7 @@ class CampaignRule:
     max_discount: Optional[Decimal]
     min_purchase: Optional[Decimal] = None
     tienda: Optional[str] = None  # the store the campaign runs in (`ml_tiendas_oficiales.nombre`); None: unknown
+    used_coupons: Optional[int] = None  # ML's count of the campaign's used coupons; None: ML never read it (a seed)
 
 
 @dataclass(frozen=True)
@@ -98,14 +106,33 @@ def candidates(line: CouponLine, campaigns: Iterable[CampaignRule]) -> tuple[int
     return tuple(sorted(r.campaign_id for r in campaigns if _live(r, line.sold_at) and _matches(r, line)))
 
 
+def _started(number: int, by_id: Mapping[int, CampaignRule]) -> tuple[bool, datetime, int]:
+    start = by_id[number].start
+    return (start is not None, start or datetime.min, number)
+
+
 def _oldest(found: tuple[int, ...], by_id: Mapping[int, CampaignRule]) -> int:
     """The candidate that started first: an open start is the oldest, a tie goes to the lowest id."""
+    return min(found, key=lambda number: _started(number, by_id))
 
-    def started(number: int) -> tuple[bool, datetime, int]:
-        start = by_id[number].start
-        return (start is not None, start or datetime.min, number)
 
-    return min(found, key=started)
+def _by_ml_use(found: tuple[int, ...], by_id: Mapping[int, CampaignRule], taken: Mapping[int, int]) -> int:
+    """The candidate ML's counts point to: room left, then never read by ML, then the largest count, never-used last;
+    the oldest inside a tier. `taken`: the orders each campaign already has."""
+
+    def rank(number: int) -> tuple[int, int, tuple[bool, datetime, int]]:
+        used = by_id[number].used_coupons
+        if used is None:
+            tier = 1
+        elif used - taken.get(number, 0) > 0:
+            tier = 0
+        elif used > 0:
+            tier = 2
+        else:
+            tier = 3
+        return (tier, -(used or 0) if tier == 2 else 0, _started(number, by_id))
+
+    return min(found, key=rank)
 
 
 def attribute(
@@ -121,6 +148,9 @@ def attribute(
     # newest (`report.current_picks`), so the last one of each order wins.
     by_order: dict[int, Optional[int]] = {key[0]: picked for key, picked in picks.items()}
     out: dict[LineKey, Attribution] = {}
+    tied: list[tuple[CouponLine, tuple[int, ...]]] = []
+    # The orders each campaign has (one coupon per sale), for ML's room: automatic and picked ones first.
+    orders_in: dict[int, set[int]] = {}
     for line in lines:
         if not line.amount_seller or line.amount_seller <= 0:
             continue
@@ -131,7 +161,18 @@ def attribute(
         elif len(found) == 1:
             out[line.key] = Attribution(AUTO, found[0], found)
         elif found:
-            out[line.key] = Attribution(OLDEST, _oldest(found, by_id), found)
+            tied.append((line, found))
+            continue
         else:
             out[line.key] = Attribution(NONE, None, found)
+        if out[line.key].campaign_id is not None:
+            orders_in.setdefault(out[line.key].campaign_id, set()).add(line.order_id)
+    for line, found in sorted(tied, key=lambda pair: (pair[0].sold_at, pair[0].key)):
+        if all(by_id[number].used_coupons is None for number in found):
+            out[line.key] = Attribution(OLDEST, _oldest(found, by_id), found)
+            continue
+        taken = {number: len(orders_in.get(number, ())) for number in found}
+        chosen = _by_ml_use(found, by_id, taken)
+        out[line.key] = Attribution(ML_USED, chosen, found)
+        orders_in.setdefault(chosen, set()).add(line.order_id)
     return out

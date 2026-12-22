@@ -61,7 +61,7 @@ def test_lists_each_campaign_against_our_sales_and_the_lines_to_pick(client, vie
     )
     assert body["devueltas_orders"] == 0
     assert [(p["order_id"], p["how"], p["campaign_id"], p["candidates"]) for p in body["pending"]] == [
-        (3, "oldest", 1996224, [1996224, 1996251]),
+        (3, "ml_used", 1996224, [1996224, 1996251]),
         (4, "none", None, []),
     ]
     assert (body["por_regla_orders"], body["sin_asignar_orders"]) == (1, 1)

@@ -92,10 +92,10 @@ def sale(
 
 def seed(db) -> None:
     campaign(db, 1996251, "TO NEW FOLL", "15", "30000", "6000000", "5970000", 3)
-    campaign(db, 1996224, "Recompra", "10", "30000", "1500000", "1500000", 0)
+    campaign(db, 1996224, "Recompra", "10", "30000", "1500000", "1500000", 1)
     sale(db, 1, "100000", "15000")  # 15 %: NEW FOLL only
     sale(db, 2, "100000", "15000")  # 15 %: NEW FOLL only
-    sale(db, 3, "400000", "30000")  # cap of both: the oldest (same start: the lowest id, Recompra) takes it
+    sale(db, 3, "400000", "30000")  # cap of both, both with ML room: the oldest (same start: the lowest id, Recompra)
     sale(db, 4, "100000", "7000")  # no match: Sin asignar
     sale(db, 5, "100000", "15000", seller=False)  # ML-funded: not ours
     db.commit()
@@ -111,7 +111,7 @@ def test_each_campaign_side_by_side_with_our_sales_and_the_difference(db) -> Non
     assert (new_foll.ml_used_coupons, new_foll.ml_consumed) == (3, Decimal("30000"))
     assert (new_foll.our_orders, new_foll.our_amount) == (2, Decimal("30000"))
     assert (new_foll.diff_orders, new_foll.diff_amount) == (-1, Decimal("0"))
-    assert (rows[1996224].our_orders, rows[1996224].our_amount, rows[1996224].diff_orders) == (1, Decimal("30000"), 1)
+    assert (rows[1996224].our_orders, rows[1996224].our_amount, rows[1996224].diff_orders) == (1, Decimal("30000"), 0)
     assert got.synced_at == SYNC
 
 
@@ -120,7 +120,8 @@ def test_lines_the_rule_decided_and_lines_with_no_campaign_are_listed_for_a_pick
     got = report.campaigns_report(db, date(2026, 12, 1), date(2026, 12, 31))
 
     pending = {(p.order_id, p.how): (p.campaign_id, p.candidates) for p in got.pending}
-    assert pending == {(3, "oldest"): (1996224, (1996224, 1996251)), (4, "none"): (None, ())}
+    # Both have ML room (Recompra 1 used, NEW FOLL 3 used and 2 sales of its own): the oldest of them, decided by ML.
+    assert pending == {(3, "ml_used"): (1996224, (1996224, 1996251)), (4, "none"): (None, ())}
     assert (got.por_regla_orders, got.sin_asignar_orders) == (1, 1)
 
 

@@ -518,7 +518,7 @@ class CouponPendingOut(BaseModel):
     item_id: Optional[str]
     sold_at: datetime
     amount_seller: float
-    how: Literal["oldest", "none"]
+    how: Literal["oldest", "ml_used", "none"]
     campaign_id: Optional[int]
     candidates: list[int]
 

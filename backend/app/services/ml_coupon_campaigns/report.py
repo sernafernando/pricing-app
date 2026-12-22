@@ -42,6 +42,7 @@ from app.models.ml_payments import MlPaymentCharge, MlPaymentOps
 from app.models.ml_tienda_oficial import MlTiendaOficial
 from app.services.ml_ventas_desglose.breakdown_service import RELEVANT_PAYMENT_STATUSES
 from app.services.ml_coupon_campaigns.attribution import (
+    ML_USED,
     OLDEST,
     NONE,
     Attribution,
@@ -94,7 +95,7 @@ class PendingLine:
     sold_at: datetime
     amount_seller: Decimal
     how: str
-    campaign_id: Optional[int]  # the campaign the rule gave it (`oldest`); None: no campaign
+    campaign_id: Optional[int]  # the campaign the rule gave it (`oldest`, `ml_used`); None: no campaign
     candidates: tuple[int, ...]
 
 
@@ -105,7 +106,7 @@ class CampaignsReport:
     synced_at: Optional[datetime]
     campaigns: list[CampaignRow] = field(default_factory=list)
     pending: list[PendingLine] = field(default_factory=list)
-    por_regla_orders: int = 0  # orders the oldest-campaign rule decided
+    por_regla_orders: int = 0  # orders a tie-break rule decided (oldest campaign or ML's count)
     sin_asignar_orders: int = 0
     devueltas_orders: int = 0
     sections: list["StoreSection"] = field(default_factory=list)
@@ -132,6 +133,7 @@ def _rule(c: MlCouponCampaign) -> CampaignRule:
         max_discount=c.max_discount,
         min_purchase=c.min_purchase_amount,
         tienda=c.tienda,
+        used_coupons=c.used_coupons,
     )
 
 
@@ -350,6 +352,36 @@ def _lines(
     return out, sales
 
 
+def attributed_lines(
+    db: Session, lo: Optional[datetime], hi: Optional[datetime], rules: list[CampaignRule]
+) -> tuple[list[CouponLine], dict[int, Sale], dict[LineKey, Attribution]]:
+    """The lines and sales of `[lo, hi)` and their attribution, decided the same whatever the range (cupones-igualar-ml
+    S2): ML's count of a campaign covers its whole life, so the lines of every campaign live in the range that ML
+    counted (`used_coupons`, both bounds known) are attributed over that life, then cut to the range."""
+    wide_lo, wide_hi = lo, hi
+    for r in rules:
+        if r.used_coupons is None or r.start is None or r.finish is None:
+            continue
+        if (hi is not None and r.start >= hi) or (lo is not None and r.finish < lo):
+            continue
+        if wide_lo is not None:
+            wide_lo = min(wide_lo, r.start)
+        if wide_hi is not None:
+            wide_hi = max(wide_hi, r.finish + timedelta(seconds=1))
+    lines, sales = _lines(db, wide_lo, wide_hi)
+    attributed = attribute(lines, rules, current_picks(db, {line.order_id for line in lines}))
+    if (wide_lo, wide_hi) == (lo, hi):
+        return lines, sales, attributed
+
+    def inside(order_id: int) -> bool:
+        when = sales[order_id].sold_at
+        return (lo is None or when >= lo) and (hi is None or when < hi)
+
+    sales = {order_id: sale for order_id, sale in sales.items() if inside(order_id)}
+    lines = [line for line in lines if line.order_id in sales]
+    return lines, sales, {key: a for key, a in attributed.items() if key[0] in sales}
+
+
 def _order_figures(db: Session, order_ids: set[int]) -> dict[int, Order]:
     figures: dict[int, Order] = {}
     if not order_ids:
@@ -407,11 +439,11 @@ def attributed_daily(
         return {}
     lo = None if start_day is None else _day_start(start_day)
     hi = None if end_day is None or end_day == date.max else _day_start(end_day + timedelta(days=1))
-    lines, sales = _lines(db, lo, hi)
-    by_key = {line.key: line for line in lines}
     rules = [_rule(c) for c in db.query(MlCouponCampaign).all()]
+    lines, sales, attributed = attributed_lines(db, lo, hi, rules)
+    by_key = {line.key: line for line in lines}
     daily: dict[tuple[int, date], Decimal] = {}
-    for key, a in attribute(lines, rules, current_picks(db, {line.order_id for line in lines})).items():
+    for key, a in attributed.items():
         if a.campaign_id not in campaign_ids:
             continue
         line = by_key[key]
@@ -512,10 +544,9 @@ def _ml_funded_orders(db: Session, order_ids: set[int]) -> set[int]:
 def range_sales(db: Session, desde: date, hasta: date) -> RangeSales:
     """The range's coupon sales (approved in `[desde, hasta]`, Buenos Aires days), each in its one bucket."""
     start, end = _bounds(desde, hasta)
-    lines, sales = _lines(db, start, end)
     stored = db.query(MlCouponCampaign).all()
     stores_of = {int(c.campaign_id): c.tienda for c in stored}
-    attributed = attribute(lines, [_rule(c) for c in stored], current_picks(db, {line.order_id for line in lines}))
+    lines, sales, attributed = attributed_lines(db, start, end, [_rule(c) for c in stored])
     fee_orders = {line.order_id for line in lines}
     ml_funded = _ml_funded_orders(db, set(sales) - fee_orders)
     figures = _order_figures(db, fee_orders | ml_funded)
@@ -632,7 +663,8 @@ def campaigns_report(db: Session, desde: date, hasta: date, tienda: Optional[str
     for key, a in ranged.attributed.items():
         line = by_key[key]
         kind = kinds.get(line.order_id)
-        if not ((a.how == OLDEST and kind == CAMPAIGN) or (a.campaign_id is None and kind == SIN_ASIGNAR)):
+        tied = a.how in (OLDEST, ML_USED)
+        if not ((tied and kind == CAMPAIGN) or (a.campaign_id is None and kind == SIN_ASIGNAR)):
             continue
         got.pending.append(
             PendingLine(
@@ -642,13 +674,13 @@ def campaigns_report(db: Session, desde: date, hasta: date, tienda: Optional[str
                 item_id=line.item_id,
                 sold_at=line.sold_at,
                 amount_seller=line.amount_seller,
-                how=OLDEST if a.how == OLDEST else NONE,
-                campaign_id=a.campaign_id if a.how == OLDEST else None,
+                how=a.how if tied else NONE,
+                campaign_id=a.campaign_id if tied else None,
                 candidates=a.candidates,
             )
         )
     got.pending.sort(key=lambda p: (p.sold_at, p.order_id, p.detail_index, p.item_index))
-    got.por_regla_orders = len({p.order_id for p in got.pending if p.how == OLDEST})
+    got.por_regla_orders = len({p.order_id for p in got.pending if p.how in (OLDEST, ML_USED)})
     got.sin_asignar_orders = sum(1 for s in own if s.kind == SIN_ASIGNAR)
     got.devueltas_orders = sum(1 for s in own if s.kind == DEVUELTAS)
     got.sections = sections(own, shown)
