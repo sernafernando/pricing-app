@@ -128,6 +128,7 @@ from app.services.ml_ventas_desglose.breakdown_service import (
 from app.services.ml_ventas_desglose.devoluciones import (
     LecturaDevolucion,
     LineaVenta,
+    pagos_con_devolucion,
     leer_devolucion,
     linea_venta,
 )
@@ -485,8 +486,17 @@ def descomponer_neto(db: Session, order_ids: Sequence[int]) -> Dict[int, Descomp
         # gauss-devoluciones (fix a): the refund `payment_effective_net`
         # already took off `neto`, as a negative sale at the refunded
         # product's rate. `order_relevant` only, like `neto` itself.
+        #
+        # gauss-pago-reemplazado: a payment refunded IN FULL while the other
+        # payments still cover every goods line was superseded (paid again),
+        # not a refund of the sale -- order 2000017412381024 refunded 50030
+        # and was re-paid as 121930 + 50000 for a 171930 item. Its effective
+        # net is already zero, so it only has to stay out of `reembolsado`.
         reembolsado = sum(
-            (Decimal(str(p.transaction_amount_refunded or 0)) for p in order_relevant),
+            (
+                Decimal(str(p.transaction_amount_refunded or 0))
+                for p in pagos_con_devolucion(order_relevant, lineas_venta)
+            ),
             Decimal("0"),
         )
         con_devolucion = reembolsado > 0

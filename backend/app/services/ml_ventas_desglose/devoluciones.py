@@ -103,6 +103,32 @@ def leer_devolucion(
     return None
 
 
+def _reembolsado_entero(payment: MlPaymentOps) -> bool:
+    return (
+        payment.transaction_amount is not None
+        and payment.transaction_amount_refunded is not None
+        and Decimal(str(payment.transaction_amount_refunded)) >= Decimal(str(payment.transaction_amount)) > 0
+    )
+
+
+def pagos_con_devolucion(payments: Sequence[MlPaymentOps], lineas_venta: Sequence[LineaVenta]) -> List[MlPaymentOps]:
+    """The payments whose refund is a refund of the SALE. A payment refunded
+    in full is dropped when the remaining payments alone (each net of its own
+    refund) already pay every goods line: the buyer paid again, nothing came
+    back. When they do not cover the lines, the full refund stays a refund."""
+    enteros = [p for p in payments if _reembolsado_entero(p)]
+    if not enteros or not lineas_venta:
+        return list(payments)
+    vigentes = [p for p in payments if not _reembolsado_entero(p)]
+    cubierto = sum(
+        (Decimal(str(p.transaction_amount or 0)) - Decimal(str(p.transaction_amount_refunded or 0)) for p in vigentes),
+        Decimal("0"),
+    )
+    if cubierto >= sum((linea.bruto for linea in lineas_venta), Decimal("0")):
+        return vigentes
+    return list(payments)
+
+
 def unidades_devueltas_by_order(db: Session, order_ids: Sequence[int]) -> Dict[int, Optional[Dict[LineKey, int]]]:
     """Units that came back per line, per order, from the SAME reading
     `descomponer_neto` makes. `{}` for an order without a refund (or a
@@ -114,18 +140,20 @@ def unidades_devueltas_by_order(db: Session, order_ids: Sequence[int]) -> Dict[i
     if not order_ids:
         return result
 
-    reembolsado: Dict[int, Decimal] = {}
+    pagos: Dict[int, List[MlPaymentOps]] = {}
     envio: Dict[int, Decimal] = {}
     for payment in db.query(MlPaymentOps).filter(
         MlPaymentOps.order_id.in_(order_ids), MlPaymentOps.status.in_(RELEVANT_PAYMENT_STATUSES)
     ):
-        reembolsado[payment.order_id] = reembolsado.get(payment.order_id, Decimal("0")) + Decimal(
-            str(payment.transaction_amount_refunded or 0)
-        )
+        pagos.setdefault(payment.order_id, []).append(payment)
         bruto = envio_comprador_de_pago(payment.shipping_amount, payment.payment_id)
         envio[payment.order_id] = envio.get(payment.order_id, Decimal("0")) + (bruto or Decimal("0"))
 
-    con_devolucion = [order_id for order_id in order_ids if reembolsado.get(order_id, Decimal("0")) > 0]
+    con_devolucion = [
+        order_id
+        for order_id in order_ids
+        if any(Decimal(str(p.transaction_amount_refunded or 0)) > 0 for p in pagos.get(order_id, []))
+    ]
     if not con_devolucion:
         return result
 
@@ -141,7 +169,17 @@ def unidades_devueltas_by_order(db: Session, order_ids: Sequence[int]) -> Dict[i
         lineas.setdefault(costo.order_id, []).append(linea_venta(costo, quantity))
 
     for order_id in con_devolucion:
-        lectura = leer_devolucion(reembolsado[order_id], lineas.get(order_id, []), envio.get(order_id, Decimal("0")))
+        # Same filter as `descomponer_neto`: a superseded payment is no refund.
+        reembolsado = sum(
+            (
+                Decimal(str(p.transaction_amount_refunded or 0))
+                for p in pagos_con_devolucion(pagos[order_id], lineas.get(order_id, []))
+            ),
+            Decimal("0"),
+        )
+        if reembolsado == 0:
+            continue
+        lectura = leer_devolucion(reembolsado, lineas.get(order_id, []), envio.get(order_id, Decimal("0")))
         result[order_id] = None if lectura is None else lectura.unidades
     return result
 

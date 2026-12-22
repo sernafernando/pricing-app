@@ -352,3 +352,128 @@ class TestCostDetailShowsKeptUnits:
         (detalle,) = resolve_costo_mercaderia_detalle(db, [order_id])[order_id]
 
         assert detalle.devueltas == 0
+
+
+def _seed_superseded_payment(db) -> int:
+    """Order 2000017412381024 as stored in production: one unit at 171930
+    (10,5%). The buyer first paid 50030, ML refunded that payment in full, and
+    the sale was paid again as 121930 + 50000 (a rejected 121900 attempt sits
+    beside them). Nothing came back: the approved payments cover the line."""
+    order_id = 2000017412381024
+    _order(db, order_id, status="paid")
+    _line(db, order_id, "MLA1516464499", Decimal("171930.00"), Decimal("10.50"), 1)
+    _payment(
+        db,
+        168770391488,
+        order_id,
+        status="rejected",
+        transaction_amount=Decimal("121900.00"),
+        shipping_amount=Decimal("0.00"),
+        net_received_amount=Decimal("0.00"),
+        transaction_amount_refunded=Decimal("0.00"),
+        coupon_amount=Decimal("0.00"),
+    )
+    _charge(db, 168770391488, "tax", "tax_withholding_collector-debitos_creditos", "731.40", "0.00")
+    _charge(db, 168770391488, "tax", "tax_withholding_sirtac-buenos_aires", "365.70", "0.00")
+    _payment(
+        db,
+        168770902340,
+        order_id,
+        status="refunded",
+        transaction_amount=Decimal("50030.00"),
+        shipping_amount=Decimal("0.00"),
+        net_received_amount=Decimal("49579.73"),
+        transaction_amount_refunded=Decimal("50030.00"),
+        coupon_amount=Decimal("0.00"),
+    )
+    _charge(db, 168770902340, "tax", "tax_withholding_collector-debitos_creditos", "300.18", "300.18")
+    _charge(db, 168770902340, "tax", "tax_withholding_sirtac-buenos_aires", "150.09", "150.09")
+    _payment(
+        db,
+        168954939048,
+        order_id,
+        status="approved",
+        transaction_amount=Decimal("121930.00"),
+        shipping_amount=Decimal("0.00"),
+        net_received_amount=Decimal("72021.36"),
+        transaction_amount_refunded=Decimal("0.00"),
+        coupon_amount=Decimal("0.00"),
+    )
+    _charge(db, 168954939048, "fee", "financing_add_on_fee", "14442.12", "0.00")
+    _charge(db, 168954939048, "fee", "meli_percentage_fee", "26649.15", "0.00")
+    _charge(db, 168954939048, "shipping", "shp_cross_docking", "7720.00", "0.00")
+    _charge(db, 168954939048, "tax", "tax_withholding_collector-debitos_creditos", "731.58", "0.00")
+    _charge(db, 168954939048, "tax", "tax_withholding_sirtac-buenos_aires", "365.79", "0.00")
+    _payment(
+        db,
+        168955888184,
+        order_id,
+        status="approved",
+        transaction_amount=Decimal("50000.00"),
+        shipping_amount=Decimal("0.00"),
+        net_received_amount=Decimal("49550.00"),
+        transaction_amount_refunded=Decimal("0.00"),
+        coupon_amount=Decimal("0.00"),
+    )
+    _charge(db, 168955888184, "tax", "tax_withholding_collector-debitos_creditos", "300.00", "0.00")
+    _charge(db, 168955888184, "tax", "tax_withholding_sirtac-buenos_aires", "150.00", "0.00")
+    db.commit()
+    return order_id
+
+
+class TestSupersededPayment:
+    """gauss-pago-reemplazado: a payment refunded in full and paid again is
+    not a refund of the sale."""
+
+    def test_a_refunded_and_repaid_payment_is_not_a_devolucion(self, db) -> None:
+        order_id = _seed_superseded_payment(db)
+
+        result = descomponer_neto(db, [order_id])[order_id]
+
+        assert _refund_components(result) == []
+        assert result.diferencia == Decimal("0")
+        assert result.reconcilia is True
+        assert result.razones == []
+        assert result.neto_sin_iva is not None
+        assert result.reembolso_total is False
+
+    def test_a_fully_refunded_payment_the_others_do_not_cover_is_still_a_refund(self, db) -> None:
+        """2 x 1000 paid as two payments of 1000; one came back in full. The
+        approved payment covers one unit only, so this IS a refund."""
+        order_id = 3000
+        _order(db, order_id)
+        _line(db, order_id, "MLA-2U", Decimal("1000.00"), Decimal("21.00"), 2)
+        _payment(
+            db,
+            30001,
+            order_id,
+            status="approved",
+            transaction_amount=Decimal("1000.00"),
+            shipping_amount=Decimal("0.00"),
+            net_received_amount=Decimal("1000.00"),
+            transaction_amount_refunded=Decimal("0.00"),
+        )
+        _payment(
+            db,
+            30002,
+            order_id,
+            status="refunded",
+            transaction_amount=Decimal("1000.00"),
+            shipping_amount=Decimal("0.00"),
+            net_received_amount=Decimal("1000.00"),
+            transaction_amount_refunded=Decimal("1000.00"),
+        )
+        db.commit()
+
+        result = descomponer_neto(db, [order_id])[order_id]
+
+        (refund,) = _refund_components(result)
+        assert refund.bruto == Decimal("-1000.00")
+        assert result.reconcilia is True
+
+    def test_the_cost_side_reads_no_unit_back_either(self, db) -> None:
+        from app.services.ml_ventas_desglose.devoluciones import unidades_devueltas_by_order
+
+        order_id = _seed_superseded_payment(db)
+
+        assert unidades_devueltas_by_order(db, [order_id]) == {order_id: {}}
