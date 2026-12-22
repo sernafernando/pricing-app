@@ -5,6 +5,7 @@ seller; then the TN order is linked to it and the shadow rebuilds it. GBP is a f
 from __future__ import annotations
 
 import asyncio
+import logging
 from datetime import timedelta
 
 import pytest
@@ -15,7 +16,9 @@ from app.models.odoo_cliente import AltaClienteEnCurso, OdooCliente
 from app.models.tb_customer import TBCustomer
 from app.models.tn_order import TnOrder
 from app.models.tn_order_gbp import TnOrderGbp
+from app.services.afip_service import AfipServiceError
 from app.services.gbp.clientes import GbpAltaRechazada
+from app.services.tn_pedidos_gbp import cliente_tn
 from app.services.tn_pedidos_gbp.cliente_tn import ClienteTnError, crear_cliente_para_pedido
 from app.services.tn_pedidos_sombra.runner import run_shadow
 from app.services import clientes_alta
@@ -167,3 +170,153 @@ def test_a_gbp_refusal_releases_the_claim(db, pedido, alta_gbp, habilitada) -> N
     assert error.value.codigo == "gbp_rechazo"
     assert db.query(AltaClienteEnCurso).count() == 0
     assert db.get(TnOrder, TN_ID).cliente_id is None
+
+
+# --- CUIT buyers (owner 22/12: "que cree los clientes con CUIT también para qué hicimos el módulo de afip?") ---------
+# ARCA is a fake with the shapes `AfipService.get_persona` maps (tests/services/test_proveedores_consultar_afip.py);
+# names, CUIT and address are invented. The CUIT has a valid check digit.
+
+CUIT = "30712345671"
+DOMICILIO = [
+    {
+        "tipoDomicilio": "FISCAL",
+        "direccion": "AV INVENTADA 500",
+        "localidad": "LOCALIDAD INVENTADA",
+        "codPostal": "1900",
+        "descripcionProvincia": "BUENOS AIRES",
+    }
+]
+SOLO_GENERALES = {
+    "estadoClave": "ACTIVO",
+    "razonSocial": "EMPRESA INVENTADA SA",
+    "tipoPersona": "JURIDICA",
+    "impuesto": [],
+    "domicilio": DOMICILIO,
+    "constancia": {"regimenGeneral": False, "monotributo": False, "errores": []},
+}
+RI = {
+    **SOLO_GENERALES,
+    "impuesto": [{"idImpuesto": 30, "estado": "ACTIVO", "estadoImpuesto": "AC"}],
+    "constancia": {"regimenGeneral": True, "monotributo": False, "errores": []},
+}
+
+
+class FakeArca:
+    def __init__(self, respuesta) -> None:
+        self.respuesta = respuesta
+        self.consultas: list[str] = []
+
+    async def get_persona(self, cuit: str):
+        self.consultas.append(cuit)
+        if isinstance(self.respuesta, Exception):
+            raise self.respuesta
+        return dict(self.respuesta), "ws_sr_constancia_inscripcion"
+
+
+@pytest.fixture()
+def pedido_cuit(db, catalogos):  # noqa: F811 - the imported fixture
+    seed_catalog(db)
+    order = seed_order(
+        db,
+        TN_ID,
+        cliente_id=None,
+        cliente_match_source="none",
+        billing_document_type="cuit",
+        contact_identification="30-71234567-1",
+        billing_name="Nombre En Tienda Nube",
+        contact_email="empresa@example.com",
+        tn_created_at=NOW - timedelta(minutes=10),
+        raw=RAW,
+    )
+    run_shadow(db, now=NOW)
+    db.flush()
+    return order
+
+
+def arca(monkeypatch, respuesta) -> FakeArca:
+    fake = FakeArca(respuesta)
+    monkeypatch.setattr(cliente_tn, "nuevo_afip", lambda: fake)
+    return fake
+
+
+def test_a_cuit_buyer_is_created_with_arcas_name_address_and_iva_condition(
+    db, pedido_cuit, alta_gbp, habilitada, monkeypatch, caplog
+) -> None:
+    consultado = arca(monkeypatch, RI)
+    caplog.set_level(logging.DEBUG)
+
+    assert crear(db, pedido_cuit) == NUEVO
+
+    assert consultado.consultas == [CUIT]
+    (alta,) = alta_gbp.altas
+    assert (alta.nombre, alta.documento_tipo, alta.documento, alta.condicion_fiscal_id) == (
+        "EMPRESA INVENTADA SA",
+        "CUIT",
+        CUIT,
+        1,  # IVA Responsable Inscripto
+    )
+    assert (alta.direccion, alta.localidad, alta.codigo_postal, alta.provincia_id) == (
+        "AV INVENTADA 500",
+        "LOCALIDAD INVENTADA",
+        "1900",
+        54001,
+    )
+    db.expire_all()
+    assert db.get(ClienteVendedor, NUEVO).sm_id == CANAL_SM_ID
+    assert db.get(TnOrder, TN_ID).cliente_id == NUEVO
+    assert all(CUIT not in r.getMessage() for r in caplog.records)
+
+
+def test_an_active_cuit_with_no_taxes_is_consumidor_final(db, pedido_cuit, alta_gbp, habilitada, monkeypatch) -> None:
+    arca(monkeypatch, SOLO_GENERALES)
+
+    crear(db, pedido_cuit)
+
+    assert alta_gbp.altas[0].condicion_fiscal_id == 2
+
+
+@pytest.mark.parametrize(
+    ("respuesta", "codigo"),
+    [
+        (AfipServiceError("No se encontró persona en AFIP"), "sin_persona_arca"),
+        (AfipServiceError("Error consultando AFIP", detail="timeout"), "error_arca"),
+        ({**RI, "constanciaError": "caída"}, "error_arca"),
+        ({**RI, "estadoClave": "INACTIVO"}, "sin_dato_arca"),
+    ],
+)
+def test_when_arca_cannot_tell_the_buyer_is_left_for_a_person(
+    db, pedido_cuit, alta_gbp, habilitada, monkeypatch, respuesta, codigo
+) -> None:
+    arca(monkeypatch, respuesta)
+
+    with pytest.raises(ClienteTnError) as error:
+        crear(db, pedido_cuit)
+
+    assert error.value.codigo == codigo
+    assert alta_gbp.altas == []
+    assert db.query(AltaClienteEnCurso).count() == 0
+    assert db.get(TnOrder, TN_ID).cliente_id is None
+
+
+def test_an_existing_customer_with_that_cuit_is_linked_without_asking_arca(
+    db, pedido_cuit, alta_gbp, habilitada, monkeypatch
+) -> None:
+    consultado = arca(monkeypatch, RI)
+    db.add(TBCustomer(comp_id=1, cust_id=600, cust_name="Ya Cargada", cust_taxnumber=CUIT))
+    db.flush()
+
+    assert crear(db, pedido_cuit) == 600
+
+    assert consultado.consultas == [] and alta_gbp.altas == []
+
+
+def test_a_cuit_with_a_wrong_check_digit_is_invalid(db, pedido_cuit, alta_gbp, habilitada, monkeypatch) -> None:
+    consultado = arca(monkeypatch, RI)
+    pedido_cuit.contact_identification = "30712345672"
+    db.flush()
+
+    with pytest.raises(ClienteTnError) as error:
+        crear(db, pedido_cuit)
+
+    assert error.value.codigo == "customer_invalid"
+    assert consultado.consultas == []

@@ -96,3 +96,9 @@ def provincia_id(db: Session, nombre: Optional[str]) -> Optional[int]:
     if not nombre:
         return None
     return _provincias(db).get(_clave_provincia(nombre))
+
+
+def datos_persona(db: Session, cuit: str, persona: dict[str, Any]) -> dict[str, Any]:
+    """Name and fiscal address of an ARCA persona (`AfipService.get_persona`), as the DNI prefill gives them:
+    `{cuit, nombre, direccion, localidad, codigo_postal, provincia_id}`. Never a fiscal condition."""
+    return _persona(cuit, persona, _provincias(db))

@@ -38,6 +38,13 @@ CREATE TABLE usuarios_permisos_override (
     id serial PRIMARY KEY, usuario_id int REFERENCES usuarios(id), permiso_id int REFERENCES permisos(id),
     concedido boolean NOT NULL
 );
+CREATE TABLE tn_order_gbp (
+    tn_order_id bigint PRIMARY KEY, review_reasons jsonb NOT NULL DEFAULT '[]', tn_updated_at_seen timestamptz NOT NULL
+);
+INSERT INTO tn_order_gbp VALUES
+    (2153740101, '["customer_cuit_unverified"]', '2026-12-20 10:00:00+00'),
+    (2153740102, '["item_link_duda"]', '2026-12-20 10:00:00+00'),
+    (2153740103, '[]', '2026-12-20 10:00:00+00');
 INSERT INTO usuarios (id) VALUES (1);
 INSERT INTO roles (id, codigo) VALUES (1, 'ADMIN'), (2, 'VENTAS'), (3, 'SUPERADMIN');
 """
@@ -109,6 +116,20 @@ def test_one_send_row_per_tn_order_with_a_closed_set_of_states() -> None:
         with pytest.raises(IntegrityError):
             with eng.begin() as conn:
                 conn.execute(text(insert), {"id": 1, "state": "deleted"})
+
+
+@pytest.mark.postgres
+def test_cuit_orders_left_in_review_are_rebuilt_by_the_shadow() -> None:
+    # Owner 22/12: CUIT buyers are created from ARCA now, so the shadow builds them again (it rebuilds rows whose
+    # `tn_updated_at_seen` is older than the TN order's update). Only those rows move.
+    with throwaway_schema(_build) as eng:
+        with eng.connect() as conn:
+            vistos = dict(conn.execute(text("SELECT tn_order_id, tn_updated_at_seen::text FROM tn_order_gbp")).all())
+    assert vistos == {
+        2153740101: "2026-12-20 09:59:59+00",
+        2153740102: "2026-12-20 10:00:00+00",
+        2153740103: "2026-12-20 10:00:00+00",
+    }
 
 
 @pytest.mark.postgres

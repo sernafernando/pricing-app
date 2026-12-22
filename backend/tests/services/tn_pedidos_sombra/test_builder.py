@@ -71,11 +71,16 @@ class TestCustomer:
             "tn_customer_id": 900,
         }
 
-    def test_no_link_with_a_cuit_goes_to_review_and_never_assumes_consumidor_final(self) -> None:
+    def test_no_link_with_a_cuit_would_create_the_customer_from_arca_never_as_consumidor_final(self) -> None:
+        # Owner 22/12: "que cree los clientes con CUIT también para qué hicimos el módulo de afip?"
         result = built(make_order(cliente_id=None, cliente_match_source="none", billing_document_type="cuit"))
 
-        assert (result.state, result.review_reasons) == ("review", ["customer_cuit_unverified"])
-        assert result.payload["would_create_customer"] is None
+        assert (result.state, result.review_reasons) == ("built", [])
+        assert result.payload["would_create_customer"] == {
+            "fiscal_profile": "arca",
+            "document_type": "cuit",
+            "tn_customer_id": 900,
+        }
 
     def test_no_link_and_no_document_type_goes_to_review(self) -> None:
         result = built(make_order(cliente_id=None, cliente_match_source="none", billing_document_type=None))

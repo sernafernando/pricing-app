@@ -120,6 +120,16 @@ def upgrade() -> None:
     for rol in ROLES:
         conn.execute(_INSERT_ROL_PERMISO, {"rol": rol, "codigo": PERMISO["codigo"]})
 
+    # Owner 22/12: CUIT buyers are created from ARCA now. The shadow rebuilds a row only when its TN order changed
+    # after it was built, so the CUIT orders it left in review are marked one second older to be built again.
+    # `tn_order_gbp` is derived data the shadow rebuilds; nothing else changes. Not undone by the downgrade.
+    conn.execute(
+        sa.text(
+            "UPDATE tn_order_gbp SET tn_updated_at_seen = tn_updated_at_seen - interval '1 second' "
+            "WHERE review_reasons @> '[\"customer_cuit_unverified\"]'::jsonb"
+        )
+    )
+
 
 def downgrade() -> None:
     conn = op.get_bind()

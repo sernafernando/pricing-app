@@ -352,10 +352,48 @@ class TestClienteNuevo:
         guardada = fila(db, A)
         assert (guardada.state, guardada.attempts, guardada.error) == ("failed", 0, "customer_alta_disabled")
 
-    def test_a_cuit_buyer_without_customer_stays_in_review(self, db, gbp) -> None:
+    def test_a_cuit_buyer_without_customer_is_created_from_arca(self, db, gbp) -> None:
         pedido_sombra(db, A, cliente_id=None, cliente_match_source="none", billing_document_type="cuit")
         encender(db)
 
-        run(db, gbp)
+        resumen = run(db, gbp)
 
-        assert gbp.altas == [] and gbp.cliente.creados == []
+        assert gbp.altas == [A] and gbp.alta_sm == [CANAL_SM_ID]
+        assert resumen.customers == 1 and gbp.cliente.creados == []
+
+    def test_a_cuit_arca_does_not_know_is_left_for_a_person_until_it_has_a_customer(self, db, gbp) -> None:
+        from app.services.tn_pedidos_gbp.cliente_tn import ClienteTnError
+
+        pedido_sombra(db, A, cliente_id=None, cliente_match_source="none", billing_document_type="cuit")
+        encender(db)
+        gbp.alta_resultado = ClienteTnError("sin_persona_arca")
+
+        run(db, gbp)
+        run(db, gbp, now=NOW + envio.RETRY_AFTER + timedelta(minutes=1))
+
+        assert gbp.altas == [A]  # asked once: ARCA's answer does not change by asking again
+        guardada = fila(db, A)
+        assert (guardada.state, guardada.error) == ("failed", "sin_persona_arca")
+
+        # A person loads the customer: the order is linked and the shadow builds it with it.
+        order = db.get(TnOrder, A)
+        order.cliente_id, order.cliente_match_source = 77, "manual"
+        order.tn_updated_at = order.tn_updated_at + timedelta(seconds=5)
+        db.flush()
+        run_shadow(db, now=NOW + envio.RETRY_AFTER + timedelta(minutes=2))
+        run(db, gbp, now=NOW + envio.RETRY_AFTER + timedelta(minutes=3))
+
+        assert len(gbp.cliente.creados) == 1
+        assert fila(db, A).state == "created"
+
+    def test_an_arca_outage_is_retried(self, db, gbp) -> None:
+        from app.services.tn_pedidos_gbp.cliente_tn import ClienteTnError
+
+        pedido_sombra(db, A, cliente_id=None, cliente_match_source="none", billing_document_type="cuit")
+        encender(db)
+        gbp.alta_resultado = ClienteTnError("error_arca")
+
+        run(db, gbp)
+        run(db, gbp, now=NOW + envio.RETRY_AFTER + timedelta(minutes=1))
+
+        assert gbp.altas == [A, A]

@@ -7,8 +7,12 @@ then the Pricing row, the real seller and the `tb_customer` mirror. The Odoo par
 - Seller kept in Pricing: the TN channel's (`gbp_ws_vendedores` row `canal = tiendanube`).
 - Data from the TN order: name (billing, else contact), DNI (`contact_identification`), email, phone and the billing
   address of the raw order (optional: the alta needs an address only for shipping).
-- A CUIT buyer is never created here: the shadow leaves it in review (`customer_cuit_unverified`) for a person, who
-  uses the alta screen (with ARCA).
+- A CUIT buyer (owner 22/12: "que cree los clientes con CUIT también para qué hicimos el módulo de afip?") is created
+  with ARCA's data: name (razón social), fiscal address and IVA condition (`AfipService.derivar_condicion_iva`; an active
+  key with no taxes is Consumidor Final, the owner's 21/12 rule). ARCA is asked through the AFIP corrector's
+  `consultar` (timeout, unknown CUIT vs outage). When ARCA cannot tell, the buyer is left for a person: `error_arca`
+  (an outage, retried later), `sin_persona_arca` (ARCA does not know the CUIT) or `sin_dato_arca` (no IVA condition).
+  An existing customer with that CUIT is linked without asking ARCA. The CUIT never goes to the logs.
 
 Then the TN order is linked (`cliente_match_source = alta_tn`) and its shadow row is marked stale, so the shadow job
 builds it again with the customer and the sender picks it up on a later run.
@@ -32,12 +36,23 @@ from app.models.tn_order import TnOrder
 from app.models.tn_order_gbp import TnOrderGbp
 from app.schemas.clientes_alta import AltaClienteIn
 from app.services import clientes_alta
-from app.services.clientes_alta_padron import provincia_id
+from app.services import clientes_condicion_iva as condicion_iva
+from app.services.afip_service import (
+    CONDICION_CONSUMIDOR_FINAL,
+    CONDICION_CONSUMIDOR_FINAL_ARCA,
+    AfipService,
+    canonical_condicion_iva,
+    validar_cuit,
+)
+from app.services.clientes_alta_padron import datos_persona, provincia_id
 from app.services.odoo import clientes as partner
 
 logger = logging.getLogger(__name__)
 
 MATCH_SOURCE = "alta_tn"
+
+# ARCA client factory (a test replaces it with a fake).
+nuevo_afip = AfipService
 
 
 class ClienteTnError(RuntimeError):
@@ -54,19 +69,63 @@ def _texto(valor: Any) -> str | None:
     return limpio or None
 
 
+def _documento(order: TnOrder) -> str:
+    return "".join(ch for ch in (order.contact_identification or "") if ch.isdigit())
+
+
+def _es_cuit(order: TnOrder) -> bool:
+    return (order.billing_document_type or "").strip().lower() == "cuit"
+
+
 def _datos(db: Session, order: TnOrder, sm_id: int) -> AltaClienteIn:
     raw = order.raw if isinstance(order.raw, dict) else {}
     calle = " ".join(p for p in (_texto(raw.get("billing_address")), _texto(raw.get("billing_number"))) if p)
     provincia = _texto(raw.get("billing_province"))
     return AltaClienteIn(
         documento_tipo="DNI",
-        documento="".join(ch for ch in (order.contact_identification or "") if ch.isdigit()),
+        documento=_documento(order),
         nombre=_texto(order.billing_name) or _texto(order.contact_name),
         condicion_fiscal_id=clientes_alta.CONSUMIDOR_FINAL,
         direccion=calle or None,
         localidad=_texto(raw.get("billing_city")) or _texto(raw.get("billing_locality")),
         codigo_postal=_texto(raw.get("billing_zipcode")),
         provincia_id=provincia_id(db, provincia),
+        telefono=_texto(order.contact_phone),
+        email=_texto(order.contact_email),
+        sm_id=sm_id,
+    )
+
+
+async def _datos_arca(db: Session, order: TnOrder, sm_id: int, cuit: str, now: datetime) -> AltaClienteIn:
+    """The alta of a CUIT buyer from ARCA. Raises `ClienteTnError` when ARCA cannot tell (module docstring)."""
+    etiquetas = condicion_iva.etiquetas_fiscales(db)
+    release_connection(db)  # no session is held while ARCA answers
+    candidato = condicion_iva.Candidato(
+        cust_id=0, documento_tipo="CUIT", documento=cuit, condicion_fiscal=None, verificada_el=None
+    )
+    respuesta = await condicion_iva.consultar(candidato, nuevo_afip(), now)
+    if respuesta.resultado is not None:
+        codigo = respuesta.resultado if respuesta.resultado == condicion_iva.SIN_PERSONA_ARCA else "error_arca"
+        logger.warning("tn_pedidos_gbp: ARCA could not tell the buyer of TN order %s (%s)", order.tn_order_id, codigo)
+        raise ClienteTnError(codigo)
+    persona = respuesta.persona or {}
+    arca, _motivo = AfipService.derivar_condicion_iva(persona)
+    if arca == CONDICION_CONSUMIDOR_FINAL_ARCA:
+        arca = CONDICION_CONSUMIDOR_FINAL
+    fiscal = etiquetas.get(canonical_condicion_iva(arca)) if arca else None
+    if fiscal is None:
+        logger.warning("tn_pedidos_gbp: ARCA gave no IVA condition for the buyer of TN order %s", order.tn_order_id)
+        raise ClienteTnError(condicion_iva.SIN_DATO_ARCA)
+    datos = datos_persona(db, cuit, persona)
+    return AltaClienteIn(
+        documento_tipo="CUIT",
+        documento=cuit,
+        nombre=datos["nombre"] or _texto(order.billing_name) or _texto(order.contact_name),
+        condicion_fiscal_id=fiscal[0],
+        direccion=datos["direccion"],
+        localidad=datos["localidad"],
+        codigo_postal=datos["codigo_postal"],
+        provincia_id=datos["provincia_id"],
         telefono=_texto(order.contact_phone),
         email=_texto(order.contact_email),
         sm_id=sm_id,
@@ -92,19 +151,27 @@ def _uno_existente(db: Session, documento: str) -> int | None:
 
 
 async def crear_cliente_para_pedido(db: Session, order: TnOrder, sm_id: int, now: datetime) -> int:
-    """Create (or find) the customer of this TN order's DNI buyer, link the order, commit, and return the cust_id."""
+    """Create (or find) the customer of this TN order's DNI or CUIT buyer, link the order, commit, and return the
+    cust_id."""
+    documento = _documento(order)
+    if _es_cuit(order) and not validar_cuit(documento):
+        raise ClienteTnError("customer_invalid")
+    if documento:
+        existente = _uno_existente(db, documento)
+        if existente is not None:
+            _vincular(db, order, existente, now)
+            db.commit()
+            logger.info("tn_pedidos_gbp: TN order %s linked to existing cust_id %s", order.tn_order_id, existente)
+            return existente
+
+    tn_order_id = order.tn_order_id
+    datos = await _datos_arca(db, order, sm_id, documento, now) if _es_cuit(order) else _datos(db, order, sm_id)
+    order = db.get(TnOrder, tn_order_id)
     try:
-        alta = clientes_alta.validar(db, _datos(db, order, sm_id))
+        alta = clientes_alta.validar(db, datos)
     except clientes_alta.AltaError as error:
         raise ClienteTnError("customer_invalid") from error
     alta = replace(alta, sm_id=sm_id)
-
-    existente = _uno_existente(db, alta.documento)
-    if existente is not None:
-        _vincular(db, order, existente, now)
-        db.commit()
-        logger.info("tn_pedidos_gbp: TN order %s linked to existing cust_id %s", order.tn_order_id, existente)
-        return existente
 
     try:
         reclamado_el = clientes_alta.reclamar(db, alta, None)

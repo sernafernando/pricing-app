@@ -61,6 +61,9 @@ STALE_SENDING = timedelta(minutes=10)
 # it), so an order the lookup never finds does not make every run read GBP from an ever older date.
 UNCERTAIN_LOOKUP = timedelta(days=2)
 RETRY_AFTER = timedelta(minutes=15)
+# Customer-create outcomes that asking again does not change: the order waits for a person to load or link its
+# customer (then the shadow rebuilds it with one and it is sent).
+PARA_UNA_PERSONA = frozenset({"sin_persona_arca", "sin_dato_arca", "customer_ambiguous", "customer_invalid"})
 MAX_ATTEMPTS = 3
 BATCH_SIZE = 20
 # Shadow rows read per run before the switch's filters (the backlog since 01/10 is a few hundred).
@@ -121,7 +124,7 @@ def _fallo(db: Session, tn_order_id: int, error: str, now: datetime, *, cuenta: 
     fila.state = "failed"
     fila.attempts = (fila.attempts or 0) + (1 if cuenta else 0)
     fila.error = error[:200]
-    fila.next_attempt_at = now + RETRY_AFTER
+    fila.next_attempt_at = None if error in PARA_UNA_PERSONA else now + RETRY_AFTER
     db.commit()
 
 
@@ -202,6 +205,8 @@ def _candidatos(db: Session, cfg: config.Config, now: datetime) -> list[tuple[Tn
     )
     elegidos = []
     for sombra, order, envio in filas:
+        if envio is not None and envio.error in PARA_UNA_PERSONA and (sombra.payload or {}).get("cust_id") is None:
+            continue
         if envio is not None and envio.next_attempt_at is not None and _utc(envio.next_attempt_at) > now:
             continue
         creado = _creado(order)
@@ -263,7 +268,7 @@ async def _enviar(
     payload = sombra.payload or {}
     if payload.get("cust_id") is None:
         nuevo = payload.get("would_create_customer") or {}
-        if nuevo.get("document_type") != "dni":
+        if nuevo.get("document_type") not in ("dni", "cuit"):
             return
         try:
             await crear_cliente(db, order, canal_sm_id, now)
