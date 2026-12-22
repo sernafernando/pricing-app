@@ -367,7 +367,6 @@ from app.models.tn_order_gbp import TnOrderGbp
 
 __all__ = [
     "TnOrderGbp",
-    "ClienteCondicionIvaHistorial",
     "ClasicaAutoDeleteOverride",
     "ClasicaAutoDeleteSettings",
     "ClasicaPriceDeletion",
@@ -732,6 +731,7 @@ __all__ = [
     "CrmClasificacion",
     "OdooCredencial",
     "OdooCliente",
+    "ClienteCondicionIvaHistorial",
     "OdooSyncPendiente",
     "OdooAvisoUsuario",
     "OdooAvisoRegistro",

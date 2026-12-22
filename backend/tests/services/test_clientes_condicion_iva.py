@@ -324,3 +324,16 @@ def test_the_tn_batch_stops_asking_when_arca_fails(db, clases) -> None:
     assert afip.consultados == [CUIT]
     assert contadores[corrector.ERROR_ARCA] == 1
     assert contadores[corrector.CORREGIDA] == 0
+
+
+def test_a_consumidor_final_set_while_arca_answered_wins(db, clases) -> None:
+    """The guard is checked again on the fresh row before writing (GGA review): CF is always valid."""
+    fila = _cliente(db, condicion="Responsable Monotributo")
+    respuesta = corrector.Respuesta(corrector.Candidato.de(fila), persona=RI)
+    fila.condicion_fiscal = "Consumidor Final"  # changed by someone after the candidate was read
+
+    resultado = corrector.aplicar(db, fila, respuesta, fuente=corrector.FUENTE_TN_PEDIDO, now=AHORA)
+
+    assert resultado == corrector.CF_GUARDADO
+    assert fila.condicion_fiscal == "Consumidor Final"
+    assert _historial(db) == []

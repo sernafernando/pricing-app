@@ -94,12 +94,15 @@ def como_utc(valor: datetime) -> datetime:
     return valor if valor.tzinfo else valor.replace(tzinfo=timezone.utc)
 
 
-def _etiqueta(db: Session, canonica: str) -> Optional[str]:
-    """The GBP fiscal-class label (`tb_fiscal_class.fc_desc`) for a canonical condition, as the loader stores it."""
+def etiquetas_fiscales(db: Session) -> dict[str, str]:
+    """Canonical condition -> the GBP fiscal-class label (`tb_fiscal_class.fc_desc`) the loader stores for it; the
+    lowest `fc_id` wins. Read once per batch."""
+    etiquetas: dict[str, str] = {}
     for (descripcion,) in db.execute(select(TBFiscalClass.fc_desc).order_by(TBFiscalClass.fc_id)):
-        if canonical_condicion_iva(descripcion) == canonica:
-            return descripcion.strip()[:_LARGO_CONDICION]
-    return None
+        canonica = canonical_condicion_iva(descripcion)
+        if canonica and canonica not in etiquetas:
+            etiquetas[canonica] = descripcion.strip()[:_LARGO_CONDICION]
+    return etiquetas
 
 
 @dataclass(frozen=True)
@@ -164,11 +167,26 @@ async def consultar(candidato: Candidato, afip: Optional[ConsultaPadron], now: d
     return Respuesta(candidato, persona=persona)
 
 
-def aplicar(db: Session, cliente: OdooCliente, respuesta: Respuesta, *, fuente: str, now: datetime) -> str:
+def aplicar(
+    db: Session,
+    cliente: OdooCliente,
+    respuesta: Respuesta,
+    *,
+    fuente: str,
+    now: datetime,
+    etiquetas: Optional[dict[str, str]] = None,
+) -> str:
     """Apply one answer to the customer row: stamp it, and correct `condicion_fiscal` with a historial row on a
-    mismatch with a positive ARCA registration. Flushes, never commits. Returns one of `RESULTADOS`."""
+    mismatch with a positive ARCA registration. Flushes, never commits. Returns one of `RESULTADOS`.
+
+    The guards are checked again on the row as it is NOW: someone may have set it to Consumidor Final (or another
+    run stamped it) while ARCA was answering, and that must win over the answer."""
     if fuente not in FUENTES:
         raise ValueError(f"fuente desconocida: {fuente}")
+    if respuesta.resultado is None:
+        actual = _sin_consultar(Candidato.de(cliente), now)
+        if actual is not None:
+            respuesta = Respuesta(respuesta.candidato, resultado=actual)
     if respuesta.resultado in (DNI, RECIENTE, ERROR_ARCA):
         # DNI: never checked. RECIENTE: already stamped. ERROR_ARCA: left unstamped, the next use asks again.
         return respuesta.resultado
@@ -191,7 +209,9 @@ def aplicar(db: Session, cliente: OdooCliente, respuesta: Respuesta, *, fuente: 
         db.flush()
         return COINCIDE
 
-    nueva = _etiqueta(db, canonica) if canonica else None
+    if etiquetas is None:
+        etiquetas = etiquetas_fiscales(db)
+    nueva = etiquetas.get(canonica) if canonica else None
     if nueva is None:
         db.flush()
         logger.warning(
@@ -306,9 +326,11 @@ async def verificar_clientes_tn(
                 )
             )
         }
+        etiquetas = etiquetas_fiscales(db)
         for respuesta in respuestas:
             fila = filas.get(respuesta.candidato.pricing_cust_id)
             if fila is not None:
-                contadores[aplicar(db, fila, respuesta, fuente=FUENTE_TN_PEDIDO, now=now)] += 1
+                resultado = aplicar(db, fila, respuesta, fuente=FUENTE_TN_PEDIDO, now=now, etiquetas=etiquetas)
+                contadores[resultado] += 1
         db.commit()
     return contadores
