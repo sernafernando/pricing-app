@@ -7,6 +7,7 @@ from datetime import datetime
 import pytest
 
 from app.api.endpoints.ml_publicar_abm import PERMISO_ABM_REFRESH, PERMISO_PADRON
+from app.models.producto import ProductoERP
 from app.models.tb_item import TBItem
 
 URL = "/api/integraciones/ml-publicar/padron"
@@ -56,12 +57,16 @@ def test_never_returns_cost_or_price_keys(client, admin_auth_headers, padron_per
 
 
 def test_include_stock_is_opt_in(client, admin_auth_headers, padron_permiso, db):
-    _item(db, 1, datetime(2026, 6, 1), stock="3")
-    default = client.get(URL, headers=admin_auth_headers).json()["items"][0]
-    with_stock = client.get(URL, headers=admin_auth_headers, params={"include_stock": "true"}).json()["items"][0]
-    assert default["stock"] is None
-    assert with_stock["stock"] == 3.0
-    assert "stock" not in default["raw"] and "stock" not in with_stock["raw"]
+    # stock comes from productos_erp.stock (depósito 1); a raw "stock" key is ignored
+    _item(db, 1, datetime(2026, 6, 1), stock="99")
+    _item(db, 2, datetime(2026, 6, 2))
+    db.add(ProductoERP(item_id=1, codigo="C-1", stock=3))
+    db.commit()
+    default = client.get(URL, headers=admin_auth_headers).json()["items"]
+    with_stock = client.get(URL, headers=admin_auth_headers, params={"include_stock": "true"}).json()["items"]
+    assert [i["stock"] for i in default] == [None, None]
+    assert [(i["item_id"], i["stock"]) for i in with_stock] == [(1, 3.0), (2, None)]
+    assert all("stock" not in i["raw"] for i in default + with_stock)
 
 
 def test_delta_by_byprocess_and_flags(client, admin_auth_headers, padron_permiso, db):

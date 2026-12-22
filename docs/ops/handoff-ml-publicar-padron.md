@@ -2,7 +2,7 @@
 
 **Endpoint:** `GET /api/integraciones/ml-publicar/padron`  
 **Permission:** `integrations.ml_publicar_padron` (own permiso; migration `20270175_ml_publicar_padron`)  
-**Source:** Pricing `tb_item` only. It **does not** call SOAP `Item_funGetXMLData`.
+**Source:** Pricing `tb_item` (item fields and flags) plus `productos_erp.stock` (stock, depósito 1, only with `include_stock=true`). It **does not** call SOAP `Item_funGetXMLData`.
 
 ## Auth
 
@@ -17,11 +17,19 @@ The migration grants the new permiso to ADMIN and copies it to every role and us
 | `updated_since` | (omit = full scan) | ISO datetime; rows with `item_lastUpdate_byProcess` **strictly after** it. See Timezone |
 | `cursor` | (first page) | Opaque keyset cursor: send the previous `next_cursor` |
 | `page_size` | `500` | Max `1000` |
-| `include_stock` | `false` | `stock` is omitted (`null`) unless `true` |
-
-Order is `(item_lastUpdate_byProcess ASC, NULLS LAST, item_id ASC)`. Pagination is keyset, not OFFSET, so an item updated while Publicar is syncing never makes the next page skip rows. An item updated mid-sync can show up again on a later page: upsert by `item_id`.
+| `include_stock` | `false` | `stock` is `null` unless `true`; see Stock |
 
 Only `comp_id = 1`. There is no `total` (no COUNT).
+
+## Cursor (keyset pagination)
+
+Order is `(item_lastUpdate_byProcess ASC NULLS LAST, item_id ASC)`. Pagination is keyset, not OFFSET:
+
+- `next_cursor` is opaque (URL-safe base64 of `<item_lastUpdate_byProcess of the last row>|<item_id of the last row>`). Do not build or parse it; send it back as `cursor` unchanged.
+- The next page returns the rows strictly after that `(watermark, item_id)` pair in the order above; rows with a NULL watermark come after every dated row, ordered by `item_id`.
+- `has_more=false` and `next_cursor=null` mark the last page.
+- Because the cursor anchors on the last row's values (not a row count), an item updated while Publicar is syncing never makes the next page skip rows. That item can show up again on a later page: upsert by `item_id`.
+- Keep the same `updated_since` (and `include_stock`) on every page of one sync. A malformed cursor is a `422`.
 
 ## Timezone
 
@@ -66,11 +74,16 @@ Rows with a NULL `item_lastUpdate_byProcess` are never returned by a delta (`upd
 | `item_disabled` | `raw.item_disabled` (GBP bool parse; default false) |
 | `item_not4sale` | `raw.item_not4Sale` or `raw.item_not4sale` |
 | `active` | `not item_disabled and not item_not4sale` (added **on top of** the two flags) |
-| `stock` | `raw.stock`, only with `include_stock=true`; **no** `tb_item_storage` join |
+| `stock` | `productos_erp.stock` (depósito 1), only with `include_stock=true` |
 
 `active` is provisional: it is added alongside the two flags, and the owner still has to confirm "add vs replace" before merge. If it ends up replacing the flags, `item_disabled` / `item_not4sale` go away, so do not depend on the flags long term until that is confirmed.
 
-`scriptItem` rows in the mirror often carry no `stock`; Publicar should treat `null` as "unknown here". Live stock stays in ABM refresh.
+### Stock
+
+- With `include_stock=true`, `stock` is `productos_erp.stock`: the depósito 1 stock that Pricing's ERP sync writes from `tb_item_storage`. Any `stock` key in `tb_item.raw` is ignored.
+- It is read with a `LEFT JOIN productos_erp ON item_id` inside the same page query: one SQL statement per page, never one lookup per item.
+- An item without a `productos_erp` row returns `"stock": null` (unknown here), not `0`. A real zero stock returns `0`.
+- Freshness equals the ERP sync's lag. Live stock stays in ABM refresh.
 
 ## Suggested Publicar client loop
 

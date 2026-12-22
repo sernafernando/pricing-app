@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 
 import pytest
 
+from app.models.producto import ProductoERP
 from app.models.tb_item import TBItem
 from app.services.ml_publicar_padron import (
     InvalidCursorError,
@@ -75,6 +76,52 @@ def test_active_sums_both_flags_and_keeps_them(db):
     db.commit()
     got = {i.item_id: (i.active, i.item_disabled, i.item_not4sale) for i in list_padron_page(db).items}
     assert got == {1: (True, False, False), 2: (False, True, False), 3: (False, False, True)}
+
+
+def _add_stock(db, item_id: int, stock: int) -> None:
+    db.add(ProductoERP(item_id=item_id, codigo=f"C-{item_id}", stock=stock))
+    db.commit()
+
+
+def test_include_stock_reads_productos_erp_and_null_without_row(db):
+    # raw "stock" must be ignored: the real source is productos_erp.stock (depósito 1)
+    db.add(
+        TBItem(
+            comp_id=1, item_id=1, item_code="C-1", item_lastUpdate_byProcess=datetime(2026, 1, 1), raw={"stock": "99"}
+        )
+    )
+    db.add(
+        TBItem(
+            comp_id=1, item_id=2, item_code="C-2", item_lastUpdate_byProcess=datetime(2026, 1, 2), raw={"stock": "7"}
+        )
+    )
+    db.add(TBItem(comp_id=1, item_id=3, item_code="C-3", item_lastUpdate_byProcess=datetime(2026, 1, 3), raw={}))
+    db.commit()
+    _add_stock(db, 1, 5)
+    _add_stock(db, 3, 0)
+    got = {i.item_id: i.stock for i in list_padron_page(db, include_stock=True).items}
+    assert got == {1: 5.0, 2: None, 3: 0.0}
+    assert {i.stock for i in list_padron_page(db).items} == {None}
+
+
+def test_include_stock_is_one_query_per_page(db, query_counter):
+    for i in range(1, 6):
+        _add(db, i, datetime(2026, 1, i))
+        _add_stock(db, i, i * 10)
+    with query_counter() as counter:
+        page1 = list_padron_page(db, page_size=3, include_stock=True)
+    assert counter.matching("tb_item") == 1
+    assert counter.matching("productos_erp") == 1
+    assert [i.stock for i in page1.items] == [10.0, 20.0, 30.0]
+    with query_counter() as counter:
+        page2 = list_padron_page(db, page_size=3, include_stock=True, cursor=page1.next_cursor)
+    assert counter.matching("tb_item") == 1
+    assert counter.matching("productos_erp") == 1
+    assert [(i.item_id, i.stock) for i in page2.items] == [(4, 40.0), (5, 50.0)]
+    with query_counter() as counter:
+        list_padron_page(db, page_size=3)
+    assert counter.matching("tb_item") == 1
+    assert counter.matching("productos_erp") == 0
 
 
 def test_only_company_one_and_page_size_bounds(db):

@@ -17,9 +17,10 @@ from decimal import Decimal, InvalidOperation
 from typing import Any, Optional
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import and_, or_
+from sqlalchemy import and_, null, or_
 from sqlalchemy.orm import Session
 
+from app.models.producto import ProductoERP
 from app.models.tb_item import TBItem
 
 # Gauss company in the ERP mirror (same convention as ventas_fuera / cost history).
@@ -134,7 +135,7 @@ class PadronPage:
     next_cursor: Optional[str]
 
 
-def _row_to_item(row: TBItem, *, include_stock: bool) -> PadronItem:
+def _row_to_item(row: TBItem, stock: Any) -> PadronItem:
     source = row.raw if isinstance(row.raw, dict) else {}
     not4sale = source.get("item_not4Sale")
     if not4sale is None:
@@ -149,7 +150,7 @@ def _row_to_item(row: TBItem, *, include_stock: bool) -> PadronItem:
         item_not4sale=not_for_sale,
         # `active` is added on top of the two flags; owner to confirm add vs replace before merge (PR #2785)
         active=not disabled and not not_for_sale,
-        stock=_parse_stock(source.get("stock")) if include_stock else None,
+        stock=_parse_stock(stock),
         item_lastUpdate_byProcess=_iso(row.item_lastUpdate_byProcess),
         raw={key: value for key, value in source.items() if key in PADRON_RAW_ALLOWLIST},
     )
@@ -168,12 +169,20 @@ def list_padron_page(
     Filtering and ordering use the bare `item_lastUpdate_byProcess` column so the
     `idx_tb_item_lastupdate_byprocess` index applies. A keyset cursor (not OFFSET) means an item
     updated mid-sync can never make the next page skip rows. Mirror only; never calls GBP SOAP.
+
+    `include_stock` adds `productos_erp.stock` (depósito 1, written by the ERP sync) through a LEFT JOIN
+    in the same page query, so a page is one statement (no per-item lookup); an item without a
+    `productos_erp` row gets `stock = None`.
     """
     if page_size < 1 or page_size > MAX_PAGE_SIZE:
         raise ValueError(f"page_size must be between 1 and {MAX_PAGE_SIZE}")
 
     mark = TBItem.item_lastUpdate_byProcess
-    query = db.query(TBItem).filter(TBItem.comp_id == DEFAULT_COMP_ID)
+    if include_stock:
+        query = db.query(TBItem, ProductoERP.stock).outerjoin(ProductoERP, ProductoERP.item_id == TBItem.item_id)
+    else:
+        query = db.query(TBItem, null())
+    query = query.filter(TBItem.comp_id == DEFAULT_COMP_ID)
     since = _normalize_since(updated_since)
     if since is not None:
         query = query.filter(mark > since)  # NULL watermark never counts as "updated since"
@@ -192,6 +201,7 @@ def list_padron_page(
     rows = query.order_by(mark.asc().nulls_last(), TBItem.item_id.asc()).limit(page_size + 1).all()
     has_more = len(rows) > page_size
     rows = rows[:page_size]
-    items = [_row_to_item(row, include_stock=include_stock) for row in rows]
-    next_cursor = encode_cursor(rows[-1].item_lastUpdate_byProcess, int(rows[-1].item_id)) if has_more else None
+    items = [_row_to_item(row, stock) for row, stock in rows]
+    last = rows[-1][0] if rows else None
+    next_cursor = encode_cursor(last.item_lastUpdate_byProcess, int(last.item_id)) if has_more else None
     return PadronPage(items=items, page_size=page_size, has_more=has_more, next_cursor=next_cursor)

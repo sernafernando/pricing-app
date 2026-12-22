@@ -180,7 +180,10 @@ class PadronItemResponse(BaseModel):
     item_disabled: bool
     item_not4sale: bool
     active: bool = Field(..., description="not item_disabled and not item_not4sale (pending contract review)")
-    stock: Optional[float] = Field(None, description="Only when include_stock=true and the mirror carries it")
+    stock: Optional[float] = Field(
+        None,
+        description="productos_erp.stock (depósito 1); only with include_stock=true, null without a productos_erp row",
+    )
     item_lastUpdate_byProcess: Optional[str] = Field(
         None,
         description="Delta watermark, ERP wall-clock (naive, Argentina local time)",
@@ -222,8 +225,9 @@ def get_padron(
     """Keyset-paginated `tb_item` mirror for ML-Publicar padrón sync.
 
     Sync `def` + `get_db`: the queries are blocking, so they must run in the threadpool, not the event loop.
-    Does **not** call SOAP `Item_funGetXMLData`. Flags and stock come from the mirror's `raw`;
-    there is no `tb_item_storage` join.
+    Does **not** call SOAP `Item_funGetXMLData`. Flags come from the mirror's `raw`; with
+    `include_stock=true`, stock is `productos_erp.stock` (depósito 1) via a LEFT JOIN in the page query
+    (`null` when the item has no `productos_erp` row).
     """
     _ = current_user
     _ = request
