@@ -58,23 +58,24 @@ def test_lists_each_campaign_against_our_sales_and_the_lines_to_pick(client, vie
         False,
     )
     assert body["devueltas_orders"] == 0
-    assert [(p["order_id"], p["how"], p["candidates"]) for p in body["pending"]] == [
-        (3, "ambiguous", [1996224, 1996251]),
-        (4, "none", []),
+    assert [(p["order_id"], p["how"], p["campaign_id"], p["candidates"]) for p in body["pending"]] == [
+        (3, "oldest", 1996224, [1996224, 1996251]),
+        (4, "none", None, []),
     ]
+    assert (body["por_regla_orders"], body["sin_asignar_orders"]) == (1, 1)
 
 
-def test_an_ambiguous_line_takes_one_of_its_candidates_and_the_pick_is_kept(client, manager, db) -> None:
-    res = _pick(client, manager, 3, 1996224)
+def test_a_line_the_rule_decided_takes_another_candidate_and_the_pick_is_kept(client, manager, db) -> None:
+    res = _pick(client, manager, 3, 1996251)
 
     assert res.status_code == 201
-    assert res.json() == {"how": "manual", "campaign_id": 1996224}
-    assert _picks(db) == [(3, 1996224)]
+    assert res.json() == {"how": "manual", "campaign_id": 1996251}
+    assert _picks(db) == [(3, 1996251)]
     pending = client.get(f"{BASE}/campanias", headers=manager, params=RANGE).json()["pending"]
     assert [p["order_id"] for p in pending] == [4]
 
 
-def test_an_ambiguous_line_refuses_a_campaign_that_does_not_match(client, manager, db) -> None:
+def test_a_line_the_rule_decided_refuses_a_campaign_that_does_not_match(client, manager, db) -> None:
     res = _pick(client, manager, 3, 999)
 
     assert res.status_code == 422

@@ -1,8 +1,9 @@
 """Owner 21/12: "el desglose de campañas no cuadra con lo que dice por tienda en el mismo periodo".
 
 The Cupones tab grouped by store and the campaigns table read one source (`report.range_sales`): each sale of the range
-with a coupon lands in exactly one bucket (a campaign, "Por elegir", "Sin asignar", "Devueltas o canceladas" or "Cupón
-pagado por ML"), so per store the campaign rows plus the explicit rows add up to the store's row, column by column.
+with a coupon lands in exactly one bucket (a campaign, the oldest when several match; "Sin asignar"; "Devueltas o
+canceladas"; or "Cupón pagado por ML"), so per store the campaign rows plus the explicit rows add up to the store's row,
+column by column.
 Seller cost is the payment's `coupon_fee`; "Ventas brutas" is the items' price × quantity. Invented data."""
 
 from __future__ import annotations
@@ -112,7 +113,7 @@ def seed(db) -> None:
     campaign(db, GAUSS_CARRITO, GAUSS, "5", "20000")
     sale(db, 1, "MLA1", "100000", "15000", fee="15000")  # NEW FOLL
     sale(db, 2, "MLA1", "50000", "15000", quantity=2, fee="15000", total_amount=None)  # NEW FOLL, no total_amount
-    sale(db, 3, "MLA1", "400000", "30000", fee="30000")  # both caps: Por elegir
+    sale(db, 3, "MLA1", "400000", "30000", fee="30000")  # both caps: the oldest (same start: the lowest id, Recompra)
     sale(db, 4, "MLA1", "100000", "7000", fee="7000")  # no match: Sin asignar
     sale(db, 5, "MLA1", "100000", "15000", fee="15000", payment="refunded")  # Devueltas
     sale(db, 6, "MLA1", "100000", "15000")  # ML-funded: Cupón pagado por ML
@@ -157,8 +158,7 @@ def test_the_tp_link_section_lists_each_bucket_apart(db) -> None:
     rows = {(r.kind, r.campaign_id): (r.amount, r.orders, r.units) for r in tp.rows}
     assert rows == {
         ("campaign", NEW_FOLL): (Decimal("45000"), 3, 4),
-        ("campaign", RECOMPRA): (Decimal("0"), 0, 0),
-        ("por_elegir", None): (Decimal("30000"), 1, 1),
+        ("campaign", RECOMPRA): (Decimal("30000"), 1, 1),
         ("sin_asignar", None): (Decimal("7000"), 1, 1),
         ("devueltas", None): (Decimal("15000"), 1, 1),
         ("pagado_ml", None): (Decimal("0"), 1, 1),

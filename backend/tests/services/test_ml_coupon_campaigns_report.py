@@ -1,7 +1,7 @@
 """ml-coupon-campaigns S1/S8: the Cupones tab's per-campaign cross-check. "Según ML" is the stored campaign (used
 coupons, budget - remaining); "Según nuestras ventas" counts the seller-funded coupon lines attributed to it over the
-campaign's whole life; "Diferencia" is ours minus ML's. Lines waiting for a pick and lines with no campaign are listed
-apart, with their candidates. Invented data."""
+campaign's whole life; "Diferencia" is ours minus ML's. Lines the oldest-campaign rule decided (owner 21/12) count in
+that campaign and are listed for a pick, with their candidates; lines with no campaign are listed apart. Invented data."""
 
 from __future__ import annotations
 
@@ -95,7 +95,7 @@ def seed(db) -> None:
     campaign(db, 1996224, "Recompra", "10", "30000", "1500000", "1500000", 0)
     sale(db, 1, "100000", "15000")  # 15 %: NEW FOLL only
     sale(db, 2, "100000", "15000")  # 15 %: NEW FOLL only
-    sale(db, 3, "400000", "30000")  # cap of both: waits for a pick
+    sale(db, 3, "400000", "30000")  # cap of both: the oldest (same start: the lowest id, Recompra) takes it
     sale(db, 4, "100000", "7000")  # no match: Sin asignar
     sale(db, 5, "100000", "15000", seller=False)  # ML-funded: not ours
     db.commit()
@@ -111,17 +111,17 @@ def test_each_campaign_side_by_side_with_our_sales_and_the_difference(db) -> Non
     assert (new_foll.ml_used_coupons, new_foll.ml_consumed) == (3, Decimal("30000"))
     assert (new_foll.our_orders, new_foll.our_amount) == (2, Decimal("30000"))
     assert (new_foll.diff_orders, new_foll.diff_amount) == (-1, Decimal("0"))
-    assert (rows[1996224].our_orders, rows[1996224].diff_orders) == (0, 0)
+    assert (rows[1996224].our_orders, rows[1996224].our_amount, rows[1996224].diff_orders) == (1, Decimal("30000"), 1)
     assert got.synced_at == SYNC
 
 
-def test_lines_waiting_for_a_pick_and_lines_with_no_campaign_are_listed_apart(db) -> None:
+def test_lines_the_rule_decided_and_lines_with_no_campaign_are_listed_for_a_pick(db) -> None:
     seed(db)
     got = report.campaigns_report(db, date(2026, 12, 1), date(2026, 12, 31))
 
-    pending = {(p.order_id, p.how): p.candidates for p in got.pending}
-    assert pending == {(3, "ambiguous"): (1996224, 1996251), (4, "none"): ()}
-    assert (got.por_elegir_orders, got.sin_asignar_orders) == (1, 1)
+    pending = {(p.order_id, p.how): (p.campaign_id, p.candidates) for p in got.pending}
+    assert pending == {(3, "oldest"): (1996224, (1996224, 1996251)), (4, "none"): (None, ())}
+    assert (got.por_regla_orders, got.sin_asignar_orders) == (1, 1)
 
 
 def test_a_pick_moves_the_line_to_its_campaign_and_the_newest_pick_wins(db) -> None:
@@ -263,8 +263,8 @@ def test_attributed_daily_is_the_seller_funded_cost_of_each_campaign_per_sale_da
     seed(db)
     got = report.attributed_daily(db, {1996251, 1996224}, date(2026, 12, 1), date(2026, 12, 31))
 
-    # Orders 1 and 2 only: order 3 waits for a pick, order 4 has no campaign, order 5 is ML-funded.
-    assert got == {(1996251, date(2026, 12, 6)): Decimal("30000")}
+    # NEW FOLL: orders 1 and 2; Recompra: order 3 (both caps, the oldest). Order 4 has no campaign, 5 is ML-funded.
+    assert got == {(1996251, date(2026, 12, 6)): Decimal("30000"), (1996224, date(2026, 12, 6)): Decimal("30000")}
     assert report.attributed_daily(db, {1996251}, date(2026, 12, 7), date(2026, 12, 31)) == {}
 
 
@@ -276,7 +276,8 @@ def test_each_campaign_nets_its_cost_with_its_live_aportes(db) -> None:
 
     rows = {r.campaign_id: r for r in got.campaigns}
     assert (rows[1996251].aportes, rows[1996251].net_amount) == (Decimal("3000"), Decimal("27000"))
-    assert (rows[1996224].aportes, rows[1996224].net_amount) == (Decimal("0"), Decimal("0"))
+    # Recompra's only aporte is deleted: order 3's coupon stays whole.
+    assert (rows[1996224].aportes, rows[1996224].net_amount) == (Decimal("0"), Decimal("30000"))
 
 
 # ---- verify-2628b regressions: our side counts sales as the Cupones report does, aportes included ----------------
