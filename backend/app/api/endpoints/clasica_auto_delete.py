@@ -40,6 +40,7 @@ Action = Literal["delete", "average_markup", "safety_markup"]
 class RuleValues(BaseModel):
     stock_days: int
     paused_days: int
+    unchanged_days: int
     action: Action
     safety_markup: float
 
@@ -62,6 +63,8 @@ def _non_negative_markup(value: Optional[float]) -> Optional[float]:
 class SettingsUpdate(BaseModel):
     stock_days: int = Field(ge=1, le=365)
     paused_days: int = Field(ge=1, le=365)
+    # Days without a price variation (0 = condition off); omitted keeps the saved value.
+    unchanged_days: Optional[int] = Field(default=None, ge=0, le=365)
     action: Action
     safety_markup: float = Field(le=1000)
 
@@ -76,6 +79,7 @@ class OverrideValues(BaseModel):
 
     stock_days: Optional[int] = Field(default=None, ge=1, le=365)
     paused_days: Optional[int] = Field(default=None, ge=1, le=365)
+    unchanged_days: Optional[int] = Field(default=None, ge=0, le=365)
     action: Optional[Action] = None
     safety_markup: Optional[float] = Field(default=None, le=1000)
 
@@ -191,6 +195,7 @@ def _settings_response(db: Session) -> SettingsResponse:
     return SettingsResponse(
         stock_days=settings.stock_days,
         paused_days=settings.paused_days,
+        unchanged_days=settings.unchanged_days,
         action=settings.action,
         safety_markup=float(settings.safety_markup),
         updated_at=settings.updated_at,
@@ -207,12 +212,14 @@ def _product_response(db: Session, item_id: int) -> ProductRuleResponse:
         override=OverrideValues(
             stock_days=override.stock_days if override else None,
             paused_days=override.paused_days if override else None,
+            unchanged_days=override.unchanged_days if override else None,
             action=override.action if override else None,
             safety_markup=_float(override.safety_markup) if override else None,
         ),
         effective=RuleValues(
             stock_days=rule.stock_days,
             paused_days=rule.paused_days,
+            unchanged_days=rule.unchanged_days,
             action=rule.action,
             safety_markup=float(rule.safety_markup),
         ),
@@ -226,7 +233,8 @@ def _product_response(db: Session, item_id: int) -> ProductRuleResponse:
     dependencies=[Depends(require_algun_permiso(PERMISO_CLASICA))],
 )
 def read_settings(db: Session = Depends(get_db)) -> SettingsResponse:
-    """The global rule: N days without stock OR N1 days with every publication paused, and the action."""
+    """The global rule: N days without stock OR N1 days with every publication paused OR N2 days without a price
+    variation (0 = off), and the action."""
     response = _settings_response(db)
     db.commit()  # get_settings may have created the row with the defaults
     return response
@@ -242,6 +250,8 @@ def update_settings(
     settings = get_settings(db)
     settings.stock_days = body.stock_days
     settings.paused_days = body.paused_days
+    if body.unchanged_days is not None:
+        settings.unchanged_days = body.unchanged_days
     settings.action = body.action
     settings.safety_markup = Decimal(str(body.safety_markup))
     settings.updated_by = current_user.id
@@ -288,6 +298,7 @@ def update_product_rule(
             db.add(override)
         override.stock_days = body.stock_days
         override.paused_days = body.paused_days
+        override.unchanged_days = body.unchanged_days
         override.action = body.action
         override.safety_markup = None if body.safety_markup is None else Decimal(str(body.safety_markup))
         override.updated_by = current_user.id

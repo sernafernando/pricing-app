@@ -32,6 +32,8 @@ SOURCE_MANUAL = "manual"
 
 REASON_NO_STOCK = "no_stock"
 REASON_PAUSED = "paused"
+REASON_UNCHANGED = "unchanged"  # the price did not vary in N days (migration 20270168)
+DEFAULT_UNCHANGED_DAYS = 90  # owner 22/12: "arrancalo con 90 días"
 
 KEPT_MARKUP_AVERAGE = "average"
 KEPT_MARKUP_SAFETY = "safety"
@@ -49,6 +51,8 @@ class ClasicaAutoDeleteSettings(Base):
     id = Column(Integer, primary_key=True, default=1)
     stock_days = Column(Integer, nullable=False)
     paused_days = Column(Integer, nullable=False)
+    # Days without a price variation after which the Clásica price is deleted; 0 turns the condition off.
+    unchanged_days = Column(Integer, nullable=False, default=DEFAULT_UNCHANGED_DAYS, server_default="90")
     action = Column(String(20), nullable=False)
     safety_markup = Column(Numeric(10, 2), nullable=False)
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
@@ -64,6 +68,7 @@ class ClasicaAutoDeleteOverride(Base):
     item_id = Column(Integer, ForeignKey("productos_erp.item_id"), primary_key=True)
     stock_days = Column(Integer, nullable=True)
     paused_days = Column(Integer, nullable=True)
+    unchanged_days = Column(Integer, nullable=True)
     action = Column(String(20), nullable=True)
     safety_markup = Column(Numeric(10, 2), nullable=True)
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())

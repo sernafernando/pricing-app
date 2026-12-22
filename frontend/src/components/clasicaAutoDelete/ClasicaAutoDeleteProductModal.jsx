@@ -19,6 +19,7 @@ import {
 const toForm = (override) => ({
   stock_days: String(override?.stock_days ?? ''),
   paused_days: String(override?.paused_days ?? ''),
+  unchanged_days: String(override?.unchanged_days ?? ''),
   action: override?.action ?? '',
   safety_markup: String(override?.safety_markup ?? ''),
 });
@@ -67,6 +68,7 @@ export default function ClasicaAutoDeleteProductModal({ itemId, descripcion, onC
       const { data } = await clasicaAutoDeleteAPI.saveProduct(itemId, {
         stock_days: toNumberOrNull(form.stock_days),
         paused_days: toNumberOrNull(form.paused_days),
+        unchanged_days: toNumberOrNull(form.unchanged_days),
         action: form.action || null,
         safety_markup: toNumberOrNull(form.safety_markup),
       });
@@ -129,6 +131,18 @@ export default function ClasicaAutoDeleteProductModal({ itemId, descripcion, onC
                   value={form.paused_days}
                   placeholder={placeholderOf('paused_days')}
                   onChange={(e) => setField('paused_days', e.target.value)}
+                />
+              </label>
+              <label className={styles.campo}>
+                Días sin variación de precio (N2, 0 = no borrar)
+                <input
+                  type="number"
+                  min="0"
+                  max="365"
+                  className={styles.input}
+                  value={form.unchanged_days}
+                  placeholder={placeholderOf('unchanged_days')}
+                  onChange={(e) => setField('unchanged_days', e.target.value)}
                 />
               </label>
               <label className={styles.campo}>

@@ -529,6 +529,7 @@ class TestEndpoints:
         assert saved.json()["effective"] == {
             "stock_days": 10,
             "paused_days": 5,
+            "unchanged_days": 90,
             "action": "delete",
             "safety_markup": 20.0,
         }
@@ -925,3 +926,137 @@ class TestKeptMarkupSetsThePrice:
 
         db.refresh(pricing)
         assert (pricing.precio_lista_ml, pricing.clasica_origin_deletion_id) == (1500.0, None)
+
+
+def _variation(db, pricing: ProductoPricing, at: datetime, *, anterior: float = 1400.0, nuevo: float = 1500.0) -> None:
+    db.add(
+        HistorialPrecio(
+            producto_pricing_id=pricing.id, precio_anterior=anterior, precio_nuevo=nuevo, usuario_id=None, timestamp=at
+        )
+    )
+    db.flush()
+
+
+class TestUnchangedCondition:
+    """Owner 22/12: "sumarle a ese menú que se borre el precio si este no varía en n días" (odd/tasks/
+    clasica-precio-mas-bajo.md, S3). The last variation is the product's latest historial row with a different price;
+    with no such row the date is unknown and the price is kept (fail closed)."""
+
+    @pytest.fixture()
+    def unchanged_rule(self, db, rule) -> ClasicaAutoDeleteSettings:
+        rule.stock_days = 365
+        rule.paused_days = 365
+        rule.unchanged_days = 10
+        db.flush()
+        return rule
+
+    def test_a_price_unchanged_for_n_days_is_deleted(self, db, unchanged_rule):
+        pricing = _product(db, 1)
+        _variation(db, pricing, NOW - timedelta(days=11))
+
+        result = service.run_auto_delete(db, TODAY, NOW)
+
+        db.refresh(pricing)
+        assert pricing.precio_lista_ml is None
+        assert result["unchanged"] == 1
+        [deletion] = _deletions(db, 1)
+        assert (deletion.source, deletion.reasons) == ("auto", ["unchanged"])
+        historial = db.query(HistorialPrecio).filter(HistorialPrecio.producto_pricing_id == pricing.id).all()
+        assert sorted((h.precio_nuevo is None, h.motivo) for h in historial)[-1] == (True, "Borrado automático Clásica")
+
+    def test_a_price_that_varied_within_n_days_is_kept(self, db, unchanged_rule):
+        pricing = _product(db, 1)
+        _variation(db, pricing, NOW - timedelta(days=20))
+        _variation(db, pricing, NOW - timedelta(days=3), anterior=1500.0, nuevo=1450.0)
+
+        service.run_auto_delete(db, TODAY, NOW)
+
+        db.refresh(pricing)
+        assert pricing.precio_lista_ml == 1500.0
+
+    def test_a_historial_row_with_the_same_price_is_not_a_variation(self, db, unchanged_rule):
+        pricing = _product(db, 1)
+        _variation(db, pricing, NOW - timedelta(days=30))
+        _variation(db, pricing, NOW - timedelta(days=1), anterior=1500.0, nuevo=1500.0)
+
+        service.run_auto_delete(db, TODAY, NOW)
+
+        db.refresh(pricing)
+        assert pricing.precio_lista_ml is None
+
+    def test_without_a_variation_it_counts_from_when_the_price_was_loaded(self, db, unchanged_rule):
+        """Owner 22/12: "que cuenten desde que se cargó el precio". No variation in the historial (none at all, or only
+        rows with the same price): the date is the pricing row's last write (`fecha_modificacion`), never earlier
+        than the load, so a price is never deleted before N days since it was loaded."""
+        old = _product(db, 1)
+        old.fecha_modificacion = NOW - timedelta(days=11)
+        same_price_only = _product(db, 2)
+        same_price_only.fecha_modificacion = NOW - timedelta(days=40)
+        _variation(db, same_price_only, NOW - timedelta(days=40), anterior=1500.0, nuevo=1500.0)
+        recent = _product(db, 3)
+        recent.fecha_modificacion = NOW - timedelta(days=5)
+        db.flush()
+
+        result = service.run_auto_delete(db, TODAY, NOW)
+
+        for pricing in (old, same_price_only, recent):
+            db.refresh(pricing)
+        assert (old.precio_lista_ml, same_price_only.precio_lista_ml, recent.precio_lista_ml) == (None, None, 1500.0)
+        assert result["unchanged"] == 2
+
+    def test_the_global_rule_starts_on_with_90_days(self, db):
+        """Owner 22/12: "que arranque prendida" and "arrancalo con 90 días": the default rule row has N2 = 90."""
+        assert service.get_settings(db).unchanged_days == 90
+
+    def test_the_product_value_wins_and_zero_turns_the_condition_off(self, db, unchanged_rule):
+        longer = _product(db, 1)
+        off = _product(db, 2)
+        for pricing in (longer, off):
+            _variation(db, pricing, NOW - timedelta(days=15))
+        db.add(ClasicaAutoDeleteOverride(item_id=1, unchanged_days=20))
+        db.add(ClasicaAutoDeleteOverride(item_id=2, unchanged_days=0))
+        db.flush()
+
+        service.run_auto_delete(db, TODAY, NOW)
+
+        db.refresh(longer)
+        db.refresh(off)
+        assert (longer.precio_lista_ml, off.precio_lista_ml) == (1500.0, 1500.0)
+
+    def test_a_deletion_marks_the_clasica_origin_manual(self, db, unchanged_rule):
+        """So the lowest-publication rule does not put the deleted price straight back (S5)."""
+        from app.models.producto_precio_origen import ProductoPrecioOrigen
+
+        pricing = _product(db, 1)
+        _variation(db, pricing, NOW - timedelta(days=11))
+
+        service.run_auto_delete(db, TODAY, NOW)
+
+        origin = (
+            db.query(ProductoPrecioOrigen)
+            .filter(ProductoPrecioOrigen.item_id == 1, ProductoPrecioOrigen.column_key == "precio_lista_ml")
+            .one()
+        )
+        assert origin.origen == "manual"
+
+    @pytest.mark.usefixtures("_clasica_permission")
+    def test_the_settings_api_reads_and_saves_n(self, client, auth_headers, admin_auth_headers, db, rule):
+        _product(db, 1)
+        db.commit()
+        body = {"stock_days": 15, "paused_days": 7, "unchanged_days": 45, "action": "delete", "safety_markup": 20}
+
+        saved = client.put("/api/clasica-auto-delete/settings", json=body, headers=admin_auth_headers)
+        product = client.put(
+            "/api/clasica-auto-delete/products/1", json={"unchanged_days": 60}, headers=auth_headers
+        ).json()
+
+        assert saved.status_code == 200, saved.text
+        read = client.get("/api/clasica-auto-delete/settings", headers=auth_headers)
+        assert read.json()["unchanged_days"] == 45
+        assert (product["override"]["unchanged_days"], product["effective"]["unchanged_days"]) == (60, 60)
+        assert (
+            client.put(
+                "/api/clasica-auto-delete/settings", json={**body, "unchanged_days": -1}, headers=admin_auth_headers
+            ).status_code
+            == 422
+        )

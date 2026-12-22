@@ -59,7 +59,7 @@ def _insert(db, rows: list[ChangeRow]) -> list:
         pg_insert(MlItemEvent)
         .values(values)
         .on_conflict_do_nothing(index_elements=["dedupe_key"])
-        .returning(MlItemEvent.event_type, MlItemEvent.item_id, MlItemEvent.payload)
+        .returning(MlItemEvent.event_type, MlItemEvent.item_id, MlItemEvent.payload, MlItemEvent.price_kind)
     )
     return list(db.execute(statement).all())
 
@@ -82,7 +82,24 @@ def write_events(db, entry: MlChangeLog) -> int:
                 promo_refresh_queue.enqueue(db, reactivated, datetime.now(timezone.utc))
         except Exception:  # noqa: BLE001
             logger.exception("promo refresh enqueue failed for %s; the events are kept", reactivated)
+    _enqueue_clasica(db, created)
     return len(created)
+
+
+def _enqueue_clasica(db, created: list) -> None:
+    """A NEW status or sale-price event queues the product's Clásica recompute (lowest active publication), in this
+    same transaction. Like the promo refresh: never from `rederive_events`, and a queue problem never rolls back the
+    change-log row and its events."""
+    from app.services import promo_price_recompute
+
+    events = [(event.event_type, event.item_id, event.price_kind) for event in created]
+    if not events:
+        return
+    try:
+        with db.begin_nested():
+            promo_price_recompute.enqueue_store_events(db, events)
+    except Exception:  # noqa: BLE001
+        logger.exception("Clásica recompute enqueue failed; the events are kept")
 
 
 def batch_query(db, *, item_id: Optional[str], last_id: int, batch_size: int):

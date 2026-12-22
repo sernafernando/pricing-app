@@ -32,7 +32,7 @@ const DELETION = {
 const STATE = {
   item_id: 55,
   override: { stock_days: 10, paused_days: null, action: null, safety_markup: null },
-  effective: { stock_days: 10, paused_days: 45, action: 'delete', safety_markup: 8 },
+  effective: { stock_days: 10, paused_days: 45, unchanged_days: 30, action: 'delete', safety_markup: 8 },
   last_deletion: DELETION,
 };
 
@@ -44,7 +44,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   clasicaAutoDeleteAPI.getProduct.mockResolvedValue({ data: STATE });
   clasicaAutoDeleteAPI.getSettings.mockResolvedValue({
-    data: { stock_days: 30, paused_days: 45, action: 'delete', safety_markup: 8 },
+    data: { stock_days: 30, paused_days: 45, unchanged_days: 30, action: 'delete', safety_markup: 8 },
   });
   clasicaAutoDeleteAPI.saveProduct.mockImplementation((id, body) => Promise.resolve({ data: { ...STATE, override: body } }));
 });
@@ -56,6 +56,7 @@ describe('ClasicaAutoDeleteProductModal', () => {
     const paused = screen.getByLabelText('Días con todas las publicaciones pausadas (N1)');
     expect(paused).toHaveValue(null);
     expect(paused).toHaveAttribute('placeholder', 'Global: 45');
+    expect(screen.getByLabelText('Días sin variación de precio (N2, 0 = no borrar)')).toHaveAttribute('placeholder', 'Global: 30');
   });
 
   it('sends null for an empty field (use global) and the typed value otherwise', async () => {
@@ -63,11 +64,13 @@ describe('ClasicaAutoDeleteProductModal', () => {
     await screen.findByLabelText('Días sin stock (N)');
     fireEvent.change(screen.getByLabelText('Días sin stock (N)'), { target: { value: '' } });
     fireEvent.change(screen.getByLabelText('Días con todas las publicaciones pausadas (N1)'), { target: { value: '12' } });
+    fireEvent.change(screen.getByLabelText('Días sin variación de precio (N2, 0 = no borrar)'), { target: { value: '90' } });
     fireEvent.click(screen.getByRole('button', { name: 'Guardar' }));
     await waitFor(() =>
       expect(clasicaAutoDeleteAPI.saveProduct).toHaveBeenCalledWith(55, {
         stock_days: null,
         paused_days: 12,
+        unchanged_days: 90,
         action: null,
         safety_markup: null,
       }),

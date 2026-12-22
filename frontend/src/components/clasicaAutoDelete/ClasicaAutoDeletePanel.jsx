@@ -36,6 +36,7 @@ export default function ClasicaAutoDeletePanel() {
     setForm({
       stock_days: String(data.stock_days ?? ''),
       paused_days: String(data.paused_days ?? ''),
+      unchanged_days: String(data.unchanged_days ?? ''),
       action: data.action ?? 'delete',
       safety_markup: String(data.safety_markup ?? ''),
     });
@@ -78,6 +79,7 @@ export default function ClasicaAutoDeletePanel() {
       const { data } = await clasicaAutoDeleteAPI.saveSettings({
         stock_days: Number(form.stock_days),
         paused_days: Number(form.paused_days),
+        unchanged_days: Number(form.unchanged_days),
         action: form.action,
         safety_markup: Number(form.safety_markup),
       });
@@ -138,6 +140,17 @@ export default function ClasicaAutoDeletePanel() {
               className={styles.input}
               value={form.paused_days}
               onChange={(e) => setField('paused_days', e.target.value)}
+            />
+          </label>
+          <label className={styles.campo}>
+            Días sin variación de precio (N2, 0 = no borrar)
+            <input
+              type="number"
+              min="0"
+              max="365"
+              className={styles.input}
+              value={form.unchanged_days}
+              onChange={(e) => setField('unchanged_days', e.target.value)}
             />
           </label>
           <label className={styles.campo}>
