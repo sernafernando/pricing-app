@@ -418,6 +418,24 @@ class TestSeguimientos:
         guardada = fila(db, A)
         assert (guardada.follow_up_attempts, guardada.error) == (envio.MAX_FOLLOW_UPS, "follow_up_expired")
 
+    def test_turning_it_off_between_the_annotation_and_the_state_stops_the_state(self, db, gbp, monkeypatch) -> None:
+        pedido_sombra(db, A)
+        encender(db)
+        anotar = gbp.cliente.anotar
+
+        async def anotar_y_apagar(soh_id, anotacion):
+            await anotar(soh_id, anotacion)
+            config.guardar(db, usuario_id=None, enabled=False, only_orders=[], send_from=None, now=NOW)
+
+        monkeypatch.setattr(gbp.cliente, "anotar", anotar_y_apagar)
+        run(db, gbp)
+
+        assert (len(gbp.cliente.anotados), gbp.cliente.movidos) == (1, [])
+        monkeypatch.setattr(gbp.cliente, "anotar", anotar)
+        encender(db)
+        run(db, gbp, now=NOW + timedelta(minutes=5))
+        assert (len(gbp.cliente.anotados), len(gbp.cliente.movidos)) == (1, 1)  # only the state was left
+
     def test_follow_ups_stop_when_the_run_has_no_time_left(self, db, gbp) -> None:
         pedido_sombra(db, A)
         pedido_sombra(db, B)

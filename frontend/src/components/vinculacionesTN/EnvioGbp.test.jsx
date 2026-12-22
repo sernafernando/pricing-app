@@ -23,6 +23,8 @@ const ESTADO = {
     { tn_order_id: 12, number: 502, state: 'uncertain', soh_id: null, error: 'PedidoIncierto', attempts: 1 },
     { tn_order_id: 11, number: 501, state: 'created', soh_id: 7101, error: null, attempts: 1 },
     { tn_order_id: 13, number: 503, state: 'failed', soh_id: null, error: 'sin_persona_arca', attempts: 0 },
+    { tn_order_id: 15, number: 505, state: 'failed', soh_id: null, error: 'PedidoRechazado -5', attempts: 1 },
+    { tn_order_id: 16, number: 506, state: 'failed', soh_id: null, error: 'gbp_incierto', attempts: 1 },
     { tn_order_id: 14, number: 504, state: 'created', soh_id: 7104, error: 'follow_up_expired', attempts: 1 },
   ],
 };
@@ -53,9 +55,11 @@ describe('EnvioGbp', () => {
     const tabla = screen.getByRole('table', { name: 'Envíos a GBP' });
     expect(within(tabla).getByText('#502')).toBeInTheDocument();
     expect(within(tabla).getByText('Sin confirmar')).toBeInTheDocument();
-    expect(within(tabla).getByText(/GBP no contestó claro/)).toBeInTheDocument();
+    expect(within(tabla).getByText(/GBP no contestó claro: se confirma/)).toBeInTheDocument();
     expect(within(tabla).getByText('ARCA no conoce ese CUIT: cargar el cliente a mano')).toBeInTheDocument();
     expect(within(tabla).getByText(/fallaron 5 veces: revisar a mano en GBP/)).toBeInTheDocument();
+    expect(within(tabla).getByText('GBP rechazó el pedido (código -5)')).toBeInTheDocument();
+    expect(within(tabla).getByText(/no contestó claro al crear el cliente/)).toBeInTheDocument();
     expect(within(tabla).getByText('7101')).toBeInTheDocument();
   });
 

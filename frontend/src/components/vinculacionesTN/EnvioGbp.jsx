@@ -47,12 +47,22 @@ const ERROR_ENVIO = {
   follow_up_expired: 'La anotación o el estado fallaron 5 veces: revisar a mano en GBP',
   customer_gbp_rechazo: 'GBP rechazó el alta del cliente 3 veces: cargar el cliente a mano',
   customer_alta_disabled: 'El alta de clientes en GBP está apagada',
+  customer_claimed: 'Hay otra alta de ese cliente en curso o sin confirmar: se reintenta',
+  gbp_rechazo: 'GBP rechazó el alta del cliente: se reintenta',
+  gbp_incierto: 'GBP no contestó claro al crear el cliente: revisar si quedó creado',
   customer_ambiguous: 'Hay más de un cliente con ese documento',
   customer_invalid: 'Faltan datos del comprador para el alta',
   error_arca: 'ARCA no respondió: se reintenta',
   sin_persona_arca: 'ARCA no conoce ese CUIT: cargar el cliente a mano',
   sin_dato_arca: 'ARCA no informa la condición de IVA: cargar el cliente a mano',
 };
+
+function textoError(error) {
+  if (!error) return '—';
+  const rechazo = /^PedidoRechazado(?: (.+))?$/.exec(error);
+  if (rechazo) return rechazo[1] ? `GBP rechazó el pedido (código ${rechazo[1]})` : 'GBP rechazó el pedido';
+  return ERROR_ENVIO[error] ?? error;
+}
 
 function Historial({ cambios }) {
   if (cambios.length === 0) return <p className={pedidos.nota}>Todavía no hubo cambios.</p>;
@@ -359,7 +369,7 @@ export default function EnvioGbp() {
                 <td>{ESTADO_ENVIO[f.state] ?? f.state}</td>
                 <td>{f.soh_id ?? '—'}</td>
                 <td>{formatEntero(f.attempts)}</td>
-                <td>{f.error ? (ERROR_ENVIO[f.error] ?? f.error) : '—'}</td>
+                <td>{textoError(f.error)}</td>
               </tr>
             ))}
           </tbody>

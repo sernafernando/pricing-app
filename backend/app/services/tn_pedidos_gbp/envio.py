@@ -423,9 +423,9 @@ async def _seguimientos(
     resumen: EnvioSummary,
     keep_going: Callable[[], bool],
 ) -> None:
-    """Annotation and state of the created orders that still need them (module docstring); the switch and
-    the time left are read before each one. `en_gbp` is this run's live lookup (None when it failed or did not run: no state is moved then, except on
-    the orders this run created, `recien`)."""
+    """Annotation and state of the created orders that still need them (module docstring); the time left is
+    read before each order and the switch before each write. `en_gbp` is this run's live lookup (None when it failed or
+    did not run: no state is moved then, except on the orders this run created, `recien`)."""
     for fila, sombra in _pendientes(db, now):
         if not keep_going():
             return
@@ -456,6 +456,8 @@ async def _seguimientos(
                 fila.annotation_done = True
             except PedidoRechazado:
                 fallo = "annotation_failed"
+            db.commit()
+            mover = mover and _encendido(db)  # turned off meanwhile: the state is left for a later run
         if mover:
             try:
                 await cliente.mover_estado(fila.soh_id, objetivo)
