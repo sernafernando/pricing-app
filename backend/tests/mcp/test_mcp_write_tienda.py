@@ -167,11 +167,11 @@ def test_sugerido_plan_then_apply_through_the_screen_route(mcp_client, conn, db)
     assert action.despues["precio"] == pytest.approx(fila["despues"]["precio"], abs=0.01)
 
 
-def test_sugerido_over_ten_percent_is_blocked_and_nothing_is_stored(mcp_client, conn, db):
+def test_sugerido_over_the_order_limit_is_blocked_and_nothing_is_stored(mcp_client, conn, db):
     before = stored(db)
     planned = plan(mcp_client, conn, SUGERIDO, 40)  # total 20 + 40 = 60: +28% on the Sugerido price
     assert planned["plan_id"] is None
-    assert planned["filas"][0]["detalle"].startswith("tope_10")
+    assert planned["filas"][0]["detalle"].startswith("max_cambio_pct")
     assert stored(db) == before and db.query(McpWritePlan).count() == 0
 
 
@@ -240,7 +240,7 @@ def test_web_plan_then_apply_keeps_the_flags(mcp_client, conn, db):
 
 
 @pytest.mark.parametrize(("markup", "direction"), [(26, 1), (0, -1)])
-def test_web_price_change_over_ten_percent_is_blocked(mcp_client, conn, db, markup: int, direction: int) -> None:
+def test_web_price_change_over_the_limits_is_blocked(mcp_client, conn, db, markup: int, direction: int) -> None:
     before = stored(db)
     planned = plan(mcp_client, conn, WEB, markup)
     [row] = planned["filas"]
@@ -248,7 +248,10 @@ def test_web_price_change_over_ten_percent_is_blocked(mcp_client, conn, db, mark
     assert price_change * direction > 10
     assert row["cambios_pct"] == [pytest.approx(price_change, abs=0.001)]
     assert row["estado"] == "bloqueada"
-    assert row["detalle"] == f"tope_10: cambio de {price_change:+.2f}% supera el tope fijo de ±10% por cambio"
+    if direction > 0:  # an increase over 10% is allowed by the server, here the order's max_cambio_pct 10 stops it
+        assert row["detalle"] == f"max_cambio_pct: cambio de {price_change:+.2f}% supera 10%"
+    else:
+        assert row["detalle"] == f"tope_10: baja de {price_change:+.2f}% supera el tope fijo de -10% por cambio"
     assert planned["plan_id"] is None and planned["confirm_token"] is None
     assert stored(db) == before
     assert db.query(McpWritePlan).count() == db.query(McpWriteAction).count() == 0
