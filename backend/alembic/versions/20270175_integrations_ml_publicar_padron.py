@@ -1,7 +1,7 @@
 """Seed permission integrations.ml_publicar_padron for the ML-Publicar padrón mirror.
 
 Revision ID: 20270175_ml_publicar_padron
-Revises: 20270168_clasica_unchanged_days
+Revises: 20270171_mcp_primera_clasica_aprobacion
 Create Date: 2026-12-21
 
 Gates GET /api/integraciones/ml-publicar/padron. Granted to ADMIN, and to every role and user
@@ -15,7 +15,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "20270175_ml_publicar_padron"
-down_revision: Union[str, None] = "20270168_clasica_unchanged_days"
+down_revision: Union[str, None] = "20270171_mcp_primera_clasica_aprobacion"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
