@@ -281,9 +281,10 @@ class _PricingMcpServer(MCPServer):
                 "pause/activate, undo). Every write is two calls: modo 'plan' shows exactly what would change and "
                 "returns plan_id + confirm_token; show it to the person and only after they confirm call again with "
                 "modo 'aplicar'. Each order needs a motivo and its limites (max_items, max_cambio_pct, "
-                "min_markup_pct, ...): they come from the person, never invent them; ask if missing. Prices never move "
-                "more than 10% per change. Every applied change is listed in Acciones IA and can be undone "
-                "(acciones_recientes, accion_deshacer)."
+                "min_markup_pct, ...): they come from the person, never invent them; ask if missing. A price never "
+                "drops more than 10% per change; an increase over 10% (up to +100%) is listed in the plan's "
+                "subas_mayores_10 and needs the person's confirmation. Every applied change is listed in Acciones IA "
+                "and can be undone (acciones_recientes, accion_deshacer)."
             ),
             token_verifier=_TokenVerifier(runtime),
             auth=AuthSettings(

@@ -176,13 +176,13 @@ def test_cuotas_plan_then_apply(mcp_client, conn, db, fake_app):
     assert db.query(McpWriteAction).one().accion == "precio_cuota"
 
 
-def test_markup_masivo_blocks_over_ten_percent_and_applies_the_rest(mcp_client, conn, db, fake_app):
+def test_markup_masivo_blocks_over_the_order_limit_and_applies_the_rest(mcp_client, conn, db, fake_app):
     fake_app.product(101, 1000.0)
     fake_app.product(102, 1000.0)
     fake_app.precio_markup.update({101: 1120.0, 102: 1050.0})
     planned = plan(mcp_client, conn, "precios_markup_masivo", item_ids=[101, 102], markup_objetivo=25, limites=PRECIO)
     first, second = planned["filas"]
-    assert first["estado"] == "bloqueada" and first["detalle"].startswith("tope_10")
+    assert first["estado"] == "bloqueada" and first["detalle"].startswith("max_cambio_pct")
     assert second["estado"] == "lista" and second["despues"]["precio"] == 1050.0 and second["markup_previsto"] == 25
     _, result = apply(mcp_client, conn, "precios_markup_masivo", planned)
     assert [r["resultado"] for r in result["resultados"]] == ["bloqueada", "ok"]

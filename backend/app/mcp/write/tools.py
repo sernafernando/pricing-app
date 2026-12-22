@@ -2,9 +2,10 @@
 
 Every write tool is two calls: `modo: "plan"` (what would change, row by row, plus a single-use `confirm_token`)
 and `modo: "aplicar"` with that `plan_id` + `confirm_token`. Each order carries its reason (`motivo`) and its own
-limits (`limites`) set by the person; the server adds the fixed ±10% per price change, the minimum markup and the
-C1 band. Every applied row is audited and can be undone (`accion_deshacer`, or "Acciones IA" in the app), except the
-Tienda edits (Sugerido, Web Transferencia), which no save can put back exactly.
+limits (`limites`) set by the person; the server adds the fixed caps per price change (a drop never over 10%; an
+increase over 10% is allowed up to +100% and listed in the plan's `subas_mayores_10` for the person to confirm), the
+minimum markup and the C1 band. Every applied row is audited and can be undone (`accion_deshacer`, or "Acciones IA"
+in the app), except the Tienda edits (Sugerido, Web Transferencia), which no save can put back exactly.
 """
 
 from __future__ import annotations
@@ -23,11 +24,17 @@ from app.mcp.write.context import WriteContext, WriteError, in_db
 
 MAX_ITEMS = 50
 
+_TOPES = (
+    f"Bajas: máximo -{guards.HARD_CAP_PCT:g}% por cambio. Subas de más de {guards.HARD_CAP_PCT:g}% se permiten "
+    f"(hasta +{guards.SUBA_MAX_PCT:g}%): el plan las lista en subas_mayores_10 con precio anterior, nuevo y %; "
+    "mostráselas a la persona y aplicá solo si las confirma."
+)
+
 _LIMITES = {
     "type": "object",
     "description": (
         "Límites de ESTA orden, dichos por la persona (nunca inventados): max_items (siempre), max_cambio_pct "
-        "(precios, 0 < x <= 10), min_markup_pct (precios y promos), opcionales max_baja_pct / max_suba_pct. Sin "
+        "(precios, 0 < x <= 100), min_markup_pct (precios y promos), opcionales max_baja_pct / max_suba_pct. Sin "
         "ellos la herramienta responde faltan_limites."
     ),
     "properties": {
@@ -250,7 +257,7 @@ SPECS: tuple[WriteToolSpec, ...] = (
         "precio_lista_cambiar",
         "Cambiar precio de lista",
         "Cambia el precio de lista (clásica, web o pvp) de productos; las cuotas se recalculan como en la app. "
-        "Máximo ±10% por cambio. Primero modo plan, después aplicar con el token.",
+        f"{_TOPES} Primero modo plan, después aplicar con el token.",
         guards.KIND_PRECIO,
         _destructive(True),
         {
@@ -263,7 +270,7 @@ SPECS: tuple[WriteToolSpec, ...] = (
         "precios_markup_masivo",
         "Precio de lista por markup (masivo)",
         "Lleva el precio de lista ML Clásica de hasta 100 productos al markup objetivo (mismo cálculo que la acción "
-        "masiva de la app). Filas que muevan el precio más de ±10% quedan bloqueadas. Primero plan, después aplicar.",
+        f"masiva de la app). {_TOPES} Primero plan, después aplicar.",
         guards.KIND_PRECIO,
         _destructive(True),
         {
@@ -275,8 +282,8 @@ SPECS: tuple[WriteToolSpec, ...] = (
     WriteToolSpec(
         "precio_cuotas_cambiar",
         "Cambiar precio de cuotas",
-        "Cambia el precio de una cuota (3, 6, 9, 12) de productos, web o pvp. Máximo ±10% por cambio. Primero modo "
-        "plan, después aplicar con el token.",
+        "Cambia el precio de una cuota (3, 6, 9, 12) de productos, web o pvp. "
+        f"{_TOPES} Primero modo plan, después aplicar con el token.",
         guards.KIND_PRECIO,
         _destructive(True),
         {
@@ -296,7 +303,7 @@ SPECS: tuple[WriteToolSpec, ...] = (
         "precio_mayorista_cambiar",
         "Cambiar precios mayoristas (PxQ)",
         "Cambia el precio unitario de tramos EXISTENTES (por cantidad mínima) de una publicación y los publica en ML. "
-        "Máximo ±10% por tramo. Primero modo plan, después aplicar con el token.",
+        f"Por tramo: {_TOPES} Primero modo plan, después aplicar con el token.",
         guards.KIND_PRECIO,
         _destructive(True),
         {
@@ -319,7 +326,7 @@ SPECS: tuple[WriteToolSpec, ...] = (
         "tienda_sugerido_cambiar",
         "Cambiar markup Sugerido (Tienda)",
         "Cambia el markup Sugerido individual de productos, como al editarlo en Tienda (el precio Sugerido es "
-        "markup Clásica + Sugerido sobre el costo). El ±10% y los límites se miden sobre el precio Sugerido. Pide "
+        f"markup Clásica + Sugerido sobre el costo). Topes y límites sobre el precio Sugerido: {_TOPES} Pide "
         "productos.gestionar_markups_tienda. No se deshace con accion_deshacer. Primero modo plan, después aplicar.",
         guards.KIND_PRECIO,
         _destructive(True),
@@ -335,8 +342,8 @@ SPECS: tuple[WriteToolSpec, ...] = (
         "tienda_web_transferencia_cambiar",
         "Cambiar % Web Transferencia (Tienda)",
         "Cambia el % de Web Transferencia (markup Clásica + %) de productos que ya participan, como al editarlo en "
-        "Tienda; no activa ni desactiva y deja igual 'preservar %' y 'sigue Clásica'. El ±10% y los límites se "
-        "miden sobre el precio Web Transferencia. Pide productos.toggle_web_transferencia. No se deshace con "
+        "Tienda; no activa ni desactiva y deja igual 'preservar %' y 'sigue Clásica'. Topes y límites sobre el "
+        f"precio Web Transferencia: {_TOPES} Pide productos.toggle_web_transferencia. No se deshace con "
         "accion_deshacer. Primero modo plan, después aplicar.",
         guards.KIND_PRECIO,
         _destructive(True),

@@ -45,6 +45,7 @@ _PUBLIC_ROW_KEYS = (
     "cambios_pct",
     "markup_previsto",
     "mejora",
+    "aviso",
 )
 
 
@@ -78,6 +79,22 @@ def _plan_hash(tool: str, motivo: str, limites: Any, filas: list[dict[str, Any]]
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
+def _big_increases(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Every ready row that rises more than 10%, with its old/new values and %: the person confirms these one by one
+    (owner 22/12: the plan + confirm_token is the double check; decreases stay capped at 10%)."""
+    return [
+        {
+            "objetivo": r["objetivo"],
+            "objetivo_label": r.get("objetivo_label"),
+            "antes": r.get("antes"),
+            "despues": r.get("despues"),
+            "cambios_pct": r.get("cambios_pct"),
+        }
+        for r in rows
+        if r.get("estado") == guards.ESTADO_LISTA and r.get("aviso")
+    ]
+
+
 def _store_plan(
     db: Session, ctx: WriteContext, tool: str, motivo: str, limites: Any, rows: list[dict[str, Any]]
 ) -> dict[str, Any]:
@@ -87,6 +104,9 @@ def _store_plan(
         "filas": [public_row(r) for r in rows],
         "resumen": {"listas": ready, "bloqueadas": len(rows) - ready},
     }
+    subas = _big_increases(rows)
+    if subas:
+        result["subas_mayores_10"] = subas
     if not ready:
         return result | {
             "plan_id": None,
@@ -114,6 +134,11 @@ def _store_plan(
         )
     )
     db.commit()
+    if subas:
+        result["aviso"] = (
+            f"{len(subas)} fila(s) suben más del 10% (subas_mayores_10): mostrale a la persona el precio anterior, el "
+            "nuevo y el % de cada una y aplicá solo si las confirma."
+        )
     return result | {"plan_id": plan_id, "confirm_token": token, "expires_at": _iso(moment + PLAN_TTL)}
 
 
@@ -192,6 +217,7 @@ def _record(
     detalle: str | None,
     despues: dict[str, Any] | None,
 ) -> int:
+    note = detalle or row.get("aviso")  # an applied >10% increase keeps its mark and % in the audit
     action = McpWriteAction(
         plan_id=plan["plan_id"],
         usuario_id=ctx.usuario_id,
@@ -205,7 +231,7 @@ def _record(
         despues=despues if despues is not None else row.get("despues"),
         motivo=plan["motivo"],
         resultado=resultado,
-        detalle=(detalle or None) and detalle[:500],
+        detalle=note[:500] if note else None,
         criteria_version=criteria.CRITERIA_VERSION,
         undo_of_id=row.get("accion_id"),
         created_at=store.now(),
