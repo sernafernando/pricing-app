@@ -1,6 +1,7 @@
 """ml-coupon-campaigns S8 (owner's rule): which seller coupon campaign a coupon line belongs to. ML never says it, so a
 seller-funded line goes to the campaign live at the sale whose percentage or cap matches: exactly one match is
-automatic, more than one waits for a manual pick among them, none is "Sin asignar". ML-funded lines are not ours."""
+automatic, more than one goes to the oldest of them (owner 21/12) until someone picks another, none is "Sin asignar".
+ML-funded lines are not ours."""
 
 from __future__ import annotations
 
@@ -8,10 +9,10 @@ from datetime import datetime, timezone
 from decimal import Decimal
 
 from app.services.ml_coupon_campaigns.attribution import (
-    AMBIGUOUS,
     AUTO,
     MANUAL,
     NONE,
+    OLDEST,
     CampaignRule,
     CouponLine,
     attribute,
@@ -50,11 +51,23 @@ def test_exactly_one_matching_campaign_is_automatic() -> None:
     assert got[(1, 0, 0)].candidates == (NEW_FOLL.campaign_id,)
 
 
-def test_more_than_one_match_waits_for_a_pick_among_them() -> None:
-    """A capped coupon of $30.000 matches NEW FOLL's cap and Recompra's cap."""
-    got = attribute([line(2, "30000", "400000")], CAMPAIGNS, picks={})[(2, 0, 0)]
-    assert (got.how, got.campaign_id) == (AMBIGUOUS, None)
-    assert got.candidates == (RECOMPRA.campaign_id, NEW_FOLL.campaign_id)
+def test_more_than_one_match_goes_to_the_oldest_campaign() -> None:
+    """A capped coupon of $30.000 matches NEW FOLL's cap and Recompra's cap. Recompra started a day earlier, so it is the
+    oldest and takes the line even though its id is the higher one; the candidates stay, for a pick to override it."""
+    earlier = DEC.replace(day=2)
+    old_recompra = CampaignRule(1996299, earlier, JAN, Decimal("10"), Decimal("30000"))
+    got = attribute([line(2, "30000", "400000")], [NEW_FOLL, FOLL, old_recompra], picks={})[(2, 0, 0)]
+    assert (got.how, got.campaign_id) == (OLDEST, old_recompra.campaign_id)
+    assert got.candidates == (NEW_FOLL.campaign_id, old_recompra.campaign_id)
+
+
+def test_campaigns_that_started_together_go_to_the_lowest_id_and_an_open_start_is_the_oldest() -> None:
+    together = attribute([line(2, "30000", "400000")], CAMPAIGNS, picks={})[(2, 0, 0)]
+    assert (together.how, together.campaign_id) == (OLDEST, RECOMPRA.campaign_id)
+
+    open_start = CampaignRule(1996300, None, JAN, Decimal("15"), Decimal("30000"))
+    got = attribute([line(2, "30000", "400000")], [*CAMPAIGNS, open_start], picks={})[(2, 0, 0)]
+    assert (got.how, got.campaign_id) == (OLDEST, open_start.campaign_id)
 
 
 def test_no_match_is_sin_asignar() -> None:

@@ -9,13 +9,14 @@ delete and overlap rule as Product Ads. Invented data (the report tests' seed: N
 # ruff: noqa: F811 -- the imported fixtures are re-named by the tests that use them
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime, timezone
 from decimal import Decimal
 
 import pytest
 
 from app.models.auditoria import Auditoria, TipoAccion
 from app.models.ml_ads import MlAdsCampaignContribution, MlAdsItemDay
+from app.models.ml_coupon_campaign import MlCouponCampaign
 from app.models.producto import ProductoERP
 from tests.routers.test_ml_ads_contributions_write import (  # noqa: F401 -- fixtures
     ADV,
@@ -24,7 +25,7 @@ from tests.routers.test_ml_ads_contributions_write import (  # noqa: F401 -- fix
     campaigns,
 )
 from tests.routers.test_ml_publications_links import grant
-from tests.services.test_ml_coupon_campaigns_report import seed
+from tests.services.test_ml_coupon_campaigns_report import sale, seed
 
 BASE = "/api/ml-ads"
 ML_ADS = "ml_ads.ver"
@@ -148,8 +149,8 @@ class TestWrite:
 
 class TestFigures:
     def test_a_percentage_covers_p_percent_of_the_attributed_seller_funded_cost(self, client, manager) -> None:
-        # NEW FOLL: orders 1 and 2 (15000 each). Order 5 (ML-funded, also 15 %) and order 3 (waiting for a pick)
-        # never count.
+        # NEW FOLL: orders 1 and 2 (15000 each). Order 5 (ML-funded, also 15 %) never counts, and order 3 (both caps)
+        # goes to the oldest campaign, Recompra.
         got = _preview(client, manager).json()
         assert (got["spend"], got["counted"], got["net"]) == (30000.0, 3000.0, 27000.0)
         assert got["data_through"] == "2026-12-06"
@@ -194,7 +195,37 @@ class TestFigures:
         new_foll = next(c for c in body["campaigns"] if c["campaign_id"] == NEW_FOLL)
         recompra = next(c for c in body["campaigns"] if c["campaign_id"] == RECOMPRA)
         assert (new_foll["our_amount"], new_foll["aportes"], new_foll["net_amount"]) == (30000.0, 3000.0, 27000.0)
-        assert (recompra["aportes"], recompra["net_amount"]) == (0.0, 0.0)
+        assert (recompra["aportes"], recompra["net_amount"]) == (0.0, 30000.0)
+
+    def test_a_coupon_aporte_covers_the_line_the_oldest_campaign_rule_gave_it(self, client, manager) -> None:
+        """Owner 21/12: order 3 (both caps) goes to the oldest campaign, Recompra, so Recompra's aporte covers it."""
+        got = _preview(client, manager, campaign_id=RECOMPRA).json()
+        assert (got["spend"], got["counted"], got["net"]) == (30000.0, 3000.0, 27000.0)
+
+    def test_a_seeded_finished_campaign_takes_an_aporte_like_a_live_one(self, client, db, manager) -> None:
+        """Owner 21/12: the October/November campaigns seeded by hand (negative id, `SEED-…`) receive aportes too."""
+        db.add(
+            MlCouponCampaign(
+                campaign_id=-7,
+                ml_id="SEED-7",
+                seller_id=SELLER,
+                name="Octubre 20 %",
+                status="finished",
+                percentage=Decimal("20"),
+                max_discount=Decimal("50000"),
+                start_date=datetime(2026, 10, 1, 3, 0, tzinfo=timezone.utc),
+                finish_date=datetime(2026, 11, 1, 2, 59, 59, tzinfo=timezone.utc),
+                synced_at=datetime(2026, 11, 1, 3, 0, tzinfo=timezone.utc),
+            )
+        )
+        sale(db, 70, "100000", "20000", approved_at=datetime(2026, 10, 10, 15, 0, tzinfo=timezone.utc))
+        db.commit()
+        october = {"campaign_id": -7, "date_from": "2026-10-01", "date_to": "2026-10-31"}
+
+        got = _preview(client, manager, **october).json()
+        assert (got["spend"], got["counted"]) == (20000.0, 2000.0)
+        assert _create(client, manager, **october).status_code == 201
+        assert [r.campaign_id for r in _rows(db)] == [-7]
 
 
 class TestProductAdsUnchanged:

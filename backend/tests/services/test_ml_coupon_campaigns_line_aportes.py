@@ -1,6 +1,6 @@
 """ml-coupon-campaigns S4/S5b: each coupon campaign's aportes over the board range, spread onto its attributed sold
-lines in proportion to each line's net seller-funded coupon. Lines waiting for a pick, "Sin asignar" lines and
-ML-funded coupons take nothing. Invented data (the Cupones report tests' seed)."""
+lines in proportion to each line's net seller-funded coupon. A line several campaigns match goes to the oldest (owner
+21/12) and takes its aportes; "Sin asignar" lines and ML-funded coupons take nothing. Invented data (the Cupones report tests' seed)."""
 
 from __future__ import annotations
 
@@ -26,8 +26,16 @@ def test_a_percentage_aporte_goes_to_each_attributed_line_by_its_coupon(db) -> N
 
     got = line_aportes(db, DESDE, HASTA)
 
-    # 10 % of each NEW FOLL line's 15.000 coupon; order 3 waits for a pick, 4 is "Sin asignar", 5 is ML-funded.
+    # 10 % of each NEW FOLL line's 15.000 coupon; order 3 went to Recompra, 4 is "Sin asignar", 5 is ML-funded.
     assert got == {(1, "MLA1"): Decimal("1500"), (2, "MLA1"): Decimal("1500")}
+
+
+def test_a_line_the_oldest_campaign_rule_decided_takes_that_campaigns_aporte(db) -> None:
+    """Order 3 matches both caps; Recompra and NEW FOLL started together, so the lowest id (Recompra) takes it."""
+    seed(db)
+    _aporte(db, 1996224, "percentage", "10")
+
+    assert line_aportes(db, DESDE, HASTA) == {(3, "MLA1"): Decimal("3000")}
 
 
 def test_a_fixed_aporte_is_spread_in_proportion_to_each_line_net_coupon(db) -> None:

@@ -9,8 +9,8 @@ ML never links a sale to its `C-MLA…` campaign (`/orders/{id}/discounts` carri
   minimum purchase (`min_purchase_amount`, as ML applies it), and either its percentage matches the line
   (`amount_total / base` between `SHARE_FLOOR` of it and `TOLERANCE_PP` points above) or the order's whole coupon is
   exactly its cap (`max_discount`) and its percentage of the cart reaches that cap;
-- one candidate: automatic (`auto`); more than one: waits for a manual pick among them (`ambiguous`); none: "Sin
-  asignar" (`none`);
+- one candidate: automatic (`auto`); more than one: the oldest of them takes it (`oldest`, owner 21/12: the earliest
+  start, an open start first, the lowest id on a tie) until someone picks another; none: "Sin asignar" (`none`);
 - a manual pick (the newest one of the line, else of its order: one coupon per sale) wins (`manual`); a pick of no
   campaign puts the line back to `none`.
 """
@@ -24,7 +24,7 @@ from typing import Iterable, Mapping, Optional
 
 AUTO = "auto"
 MANUAL = "manual"
-AMBIGUOUS = "ambiguous"
+OLDEST = "oldest"
 NONE = "none"
 TOLERANCE_PP = Decimal("0.1")
 # A coupon is never above its percentage but can be somewhat under it: ML applies it to a smaller base than the sale's
@@ -98,6 +98,16 @@ def candidates(line: CouponLine, campaigns: Iterable[CampaignRule]) -> tuple[int
     return tuple(sorted(r.campaign_id for r in campaigns if _live(r, line.sold_at) and _matches(r, line)))
 
 
+def _oldest(found: tuple[int, ...], by_id: Mapping[int, CampaignRule]) -> int:
+    """The candidate that started first: an open start is the oldest, a tie goes to the lowest id."""
+
+    def started(number: int) -> tuple[bool, datetime, int]:
+        start = by_id[number].start
+        return (start is not None, start or datetime.min, number)
+
+    return min(found, key=started)
+
+
 def attribute(
     lines: Iterable[CouponLine],
     campaigns: Iterable[CampaignRule],
@@ -105,6 +115,7 @@ def attribute(
 ) -> dict[LineKey, Attribution]:
     """Each seller-funded line's attribution; ML-funded lines are left out."""
     rules = list(campaigns)
+    by_id = {r.campaign_id: r for r in rules}
     # One coupon per sale: a line with no pick of its own takes the newest pick of its order (a line built from the
     # payment's `coupon_fee` alone gets another key once ML gives the order's discounts). `picks` is ordered oldest to
     # newest (`report.current_picks`), so the last one of each order wins.
@@ -120,7 +131,7 @@ def attribute(
         elif len(found) == 1:
             out[line.key] = Attribution(AUTO, found[0], found)
         elif found:
-            out[line.key] = Attribution(AMBIGUOUS, None, found)
+            out[line.key] = Attribution(OLDEST, _oldest(found, by_id), found)
         else:
             out[line.key] = Attribution(NONE, None, found)
     return out

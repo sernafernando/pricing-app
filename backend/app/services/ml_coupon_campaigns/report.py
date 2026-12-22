@@ -12,9 +12,10 @@ status (`RELEVANT_PAYMENT_STATUSES`), dated by the newest payment approval, so a
 refunded order is left out of "Según nuestras ventas" and counted apart (`refunded_*`, `devueltas_orders`) so it can
 be reconciled with ML; a partial refund keeps the order and counts the coupon net of the refunded share. ML's figures
 always cover the campaign's whole life: `range_cuts_campaign` says when the range leaves part of it out, so ours (the
-range) and ML's differ. The range's lines that wait for a pick (`ambiguous`) or have no campaign (`none`) are listed
-apart with their candidates. `sections` gives, per store, the campaign rows plus explicit rows ("Por elegir", "Sin
-asignar", "Devueltas o canceladas", "Cupón pagado por ML") that add up to the store's row of the Cupones tab.
+range) and ML's differ. A line several campaigns match counts in the oldest of them (`oldest`, owner 21/12); those lines
+and the ones with no campaign (`none`) are listed apart with their candidates, for a manual pick. `sections` gives, per
+store, the campaign rows plus explicit rows ("Sin asignar", "Devueltas o canceladas", "Cupón pagado por ML") that add up
+to the store's row of the Cupones tab.
 
 Each campaign also carries its `aportes` (ml-coupon-campaigns S3): what its live coupon contributions cover of its
 attributed cost over its life cut to the range, on the Ads aportes rule (`contributions.coupon_aportes`), and `net_amount`, the cost
@@ -41,7 +42,7 @@ from app.models.ml_payments import MlPaymentCharge, MlPaymentOps
 from app.models.ml_tienda_oficial import MlTiendaOficial
 from app.services.ml_ventas_desglose.breakdown_service import RELEVANT_PAYMENT_STATUSES
 from app.services.ml_coupon_campaigns.attribution import (
-    AMBIGUOUS,
+    OLDEST,
     NONE,
     Attribution,
     CampaignRule,
@@ -81,6 +82,7 @@ class CampaignRow:
     gross: Decimal = Decimal("0")  # "Ventas brutas": the attributed orders' items, price x quantity
     units: int = 0  # "Unidades vendidas"
     roi: Optional[Decimal] = None  # "Retorno de inversión": gross / our_amount
+    seller_id: Optional[int] = None  # the seller: a coupon aporte's `advertiser_id`
 
 
 @dataclass(frozen=True)
@@ -92,6 +94,7 @@ class PendingLine:
     sold_at: datetime
     amount_seller: Decimal
     how: str
+    campaign_id: Optional[int]  # the campaign the rule gave it (`oldest`); None: no campaign
     candidates: tuple[int, ...]
 
 
@@ -102,7 +105,7 @@ class CampaignsReport:
     synced_at: Optional[datetime]
     campaigns: list[CampaignRow] = field(default_factory=list)
     pending: list[PendingLine] = field(default_factory=list)
-    por_elegir_orders: int = 0
+    por_regla_orders: int = 0  # orders the oldest-campaign rule decided
     sin_asignar_orders: int = 0
     devueltas_orders: int = 0
     sections: list["StoreSection"] = field(default_factory=list)
@@ -444,7 +447,6 @@ def _consumed(c: MlCouponCampaign) -> Optional[Decimal]:
 
 
 CAMPAIGN = "campaign"
-POR_ELEGIR = "por_elegir"
 SIN_ASIGNAR = "sin_asignar"
 DEVUELTAS = "devueltas"
 PAGADO_ML = "pagado_ml"
@@ -454,7 +456,7 @@ PAGADO_ML = "pagado_ml"
 class CouponSale:
     """One coupon sale of the range, as the Cupones tab and the campaigns table both count it (owner 21/12: "el desglose
     de campañas no cuadra con lo que dice por tienda en el mismo periodo"). Every sale of the range with a coupon lands
-    in exactly one bucket: its campaign, "Por elegir", "Sin asignar", "Devueltas o canceladas" or "Cupón pagado por ML".
+    in exactly one bucket: its campaign (the oldest when several match), "Sin asignar", "Devueltas o canceladas" or "Cupón pagado por ML".
     `tienda`: its campaign's store when it has one, else the order's store (None: unknown). `amount`: the seller-funded
     coupon (`coupon_fee`), net of a partial refund; a fully refunded or cancelled sale keeps its whole fee and an
     ML-funded one is 0. `campaign_id`: the campaign of its lines, also for a refunded sale."""
@@ -535,13 +537,12 @@ def range_sales(db: Session, desde: date, hasta: date) -> RangeSales:
         # One coupon per sale: the order goes to the campaign of its largest attributed line.
         chosen = max((p for p in pairs if p[1].campaign_id is not None), key=lambda p: p[0].amount_seller, default=None)
         campaign_id = chosen[1].campaign_id if chosen is not None else None
-        found = [a for _, a in pairs]
         if sale.refunded:
             kind = DEVUELTAS
         elif campaign_id is not None:
             kind = CAMPAIGN
         else:
-            kind = POR_ELEGIR if any(a.how == AMBIGUOUS for a in found) else SIN_ASIGNAR
+            kind = SIN_ASIGNAR
         tienda = (stores_of.get(campaign_id) if campaign_id is not None else None) or order_lines[0].tienda
         order = figures.get(order_id, Order(gross=Decimal("0"), units=0))
         gross = order.gross if sale.refunded else (order.gross * sale.net_share).quantize(CENT)
@@ -575,7 +576,7 @@ def _row(kind: str, campaign_id: Optional[int], sales: list[CouponSale]) -> Sect
     )
 
 
-EXPLICIT = (POR_ELEGIR, SIN_ASIGNAR, DEVUELTAS, PAGADO_ML)
+EXPLICIT = (SIN_ASIGNAR, DEVUELTAS, PAGADO_ML)
 
 
 def sections(sales: list[CouponSale], shown: list[MlCouponCampaign]) -> list[StoreSection]:
@@ -624,12 +625,15 @@ def campaigns_report(db: Session, desde: date, hasta: date, tienda: Optional[str
     ranged = range_sales(db, desde, hasta)
     # A single store's view keeps filtering on the order's own store, as it always did (never one of unknown store).
     own = [s for s in ranged.sales if tienda is None or s.order_tienda == tienda]
-    waiting = {s.order_id for s in own if s.kind in (POR_ELEGIR, SIN_ASIGNAR)}
+    # For a pick: the lines the oldest-campaign rule decided and those of the orders with no campaign. The store's own
+    # view lists only its orders (never one of unknown store); a refunded sale is not listed.
+    kinds = {s.order_id: s.kind for s in own}
     by_key = {line.key: line for line in ranged.lines}
     for key, a in ranged.attributed.items():
         line = by_key[key]
-        if a.campaign_id is not None or line.order_id not in waiting:
-            continue  # the store's own view lists only its orders (never one of unknown store)
+        kind = kinds.get(line.order_id)
+        if not ((a.how == OLDEST and kind == CAMPAIGN) or (a.campaign_id is None and kind == SIN_ASIGNAR)):
+            continue
         got.pending.append(
             PendingLine(
                 order_id=line.order_id,
@@ -638,12 +642,13 @@ def campaigns_report(db: Session, desde: date, hasta: date, tienda: Optional[str
                 item_id=line.item_id,
                 sold_at=line.sold_at,
                 amount_seller=line.amount_seller,
-                how=AMBIGUOUS if a.how == AMBIGUOUS else NONE,
+                how=OLDEST if a.how == OLDEST else NONE,
+                campaign_id=a.campaign_id if a.how == OLDEST else None,
                 candidates=a.candidates,
             )
         )
     got.pending.sort(key=lambda p: (p.sold_at, p.order_id, p.detail_index, p.item_index))
-    got.por_elegir_orders = sum(1 for s in own if s.kind == POR_ELEGIR)
+    got.por_regla_orders = len({p.order_id for p in got.pending if p.how == OLDEST})
     got.sin_asignar_orders = sum(1 for s in own if s.kind == SIN_ASIGNAR)
     got.devueltas_orders = sum(1 for s in own if s.kind == DEVUELTAS)
     got.sections = sections(own, shown)
@@ -691,6 +696,7 @@ def campaigns_report(db: Session, desde: date, hasta: date, tienda: Optional[str
                 gross=gross,
                 units=sum(s.units for s in mine),
                 roi=(gross / amount).quantize(CENT) if amount > 0 else None,
+                seller_id=int(c.seller_id),
             )
         )
     return got
@@ -707,8 +713,9 @@ class PickRefused(ValueError):
 def pick(
     db: Session, key: LineKey, campaign_id: Optional[int], user_id: int, tienda: Optional[str] = None
 ) -> Attribution:
-    """Records a manual pick of a line's campaign (owner S8): a line waiting for a pick takes one of its candidates; a
-    line with no candidate takes any stored campaign; `None` puts it back to "Sin asignar". One new row per pick.
+    """Records a manual pick of a line's campaign (owner S8): a line several campaigns match (the rule gave it the
+    oldest) takes one of its candidates; a line with no candidate takes any stored campaign; `None` puts it back to "Sin
+    asignar". One new row per pick.
     `tienda` (a TP-Link-only user): only that store's lines, and only that store's campaigns (never one with no store)."""
     order_id = key[0]
     rules = [_rule(c) for c in db.query(MlCouponCampaign).all()]
