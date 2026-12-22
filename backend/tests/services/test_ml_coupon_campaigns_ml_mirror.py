@@ -146,13 +146,15 @@ def test_the_minimum_purchase_tells_foll_from_carritos(db) -> None:
     campaign(db, 1996291, "12", "45000", "24000")  # FOLL
     campaign(db, 1996242, "12", "164889", "24000")  # Carritos abandonados
     sale(db, 1, [("MLA1", 1, "100000")], "12000")  # below Carritos' minimum: FOLL only
-    sale(db, 2, [("MLA2", 1, "200000")], "24000")  # reaches both minimums: waits for a pick
+    sale(db, 2, [("MLA2", 1, "200000")], "24000")  # reaches both minimums: the oldest (same start: lowest id)
 
     db.commit()
     got = report.campaigns_report(db, *RANGE)
     by_id = {r.campaign_id: r for r in got.campaigns}
-    assert (by_id[1996291].our_orders, by_id[1996242].our_orders) == (1, 0)
-    assert [(p.order_id, p.how, p.candidates) for p in got.pending] == [(2, "ambiguous", (1996242, 1996291))]
+    assert (by_id[1996291].our_orders, by_id[1996242].our_orders) == (1, 1)
+    assert [(p.order_id, p.how, p.campaign_id, p.candidates) for p in got.pending] == [
+        (2, "oldest", 1996242, (1996242, 1996291))
+    ]
 
 
 def test_recompra_one_order_of_two_units_mirrors_ml_columns(db) -> None:
