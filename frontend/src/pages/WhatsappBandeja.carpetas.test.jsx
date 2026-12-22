@@ -57,16 +57,18 @@ const LISTA = {
 let escritorio = true;
 let organizacion = true;
 
+function respuestasOriginal(url) {
+  if (url === '/whatsapp/chats') return Promise.resolve({ data: LISTA });
+  if (url === '/whatsapp/carpetas') {
+    return organizacion ? Promise.resolve({ data: CARPETAS }) : Promise.reject({ response: { status: 404 } });
+  }
+  if (url === '/whatsapp/etiquetas') return Promise.resolve({ data: [MAYORISTA, COTIZAR, URGENTE] });
+  if (url === '/ml-publications/layouts/whatsapp') return Promise.resolve({ data: { columns: null } });
+  return Promise.reject(new Error(url));
+}
+
 function respuestas() {
-  api.get.mockImplementation((url) => {
-    if (url === '/whatsapp/chats') return Promise.resolve({ data: LISTA });
-    if (url === '/whatsapp/carpetas') {
-      return organizacion ? Promise.resolve({ data: CARPETAS }) : Promise.reject({ response: { status: 404 } });
-    }
-    if (url === '/whatsapp/etiquetas') return Promise.resolve({ data: [MAYORISTA, COTIZAR, URGENTE] });
-    if (url === '/ml-publications/layouts/whatsapp') return Promise.resolve({ data: { columns: null } });
-    return Promise.reject(new Error(url));
-  });
+  api.get.mockImplementation(respuestasOriginal);
 }
 
 const pedidosLista = () => api.get.mock.calls.filter(([url]) => url === '/whatsapp/chats').map(([, c]) => c.params);
@@ -241,5 +243,106 @@ describe('WhatsApp folder and flags of the open chat', () => {
     const riel = await screen.findByRole('navigation', { name: 'Carpetas' });
     await user.click(within(riel).getByRole('button', { name: 'Carpetas y etiquetas' }));
     expect(screen.getByRole('heading', { name: 'Carpetas y etiquetas' })).toBeInTheDocument();
+  });
+});
+
+/**
+ * The folders column (owner 22/12: "en el whatsapp se puede ordenar las columnas noes la de carpetas, y tampoco se
+ * puede achicar para no verla todo el tiempo"): it moves from the Secciones menu like the other sections and folds to
+ * a thin rail of icons, both kept for the user in the saved layout.
+ */
+describe('WhatsApp folders column', () => {
+  const LAYOUT = '/ml-publications/layouts/whatsapp';
+  const pagina = () => document.querySelector('[data-secciones]');
+  const columnas = () => pagina().style.getPropertyValue('--wa-columnas');
+  const orden = (k) => pagina().style.getPropertyValue(`--wa-orden-${k}`);
+  const ultimoGuardado = () => api.put.mock.calls.filter(([url]) => url === LAYOUT).at(-1)?.[1];
+
+  it('is a section of the grid, first by default, and moves from the Secciones menu', async () => {
+    const user = userEvent.setup();
+    render(<WhatsappBandeja />, { wrapper: MemoryRouter });
+    await screen.findByRole('navigation', { name: 'Carpetas' });
+    await waitFor(() => expect(columnas()).toBe('200px 320px minmax(0, 1fr)'));
+    expect(orden('carpetas')).toBe('0');
+    await user.click(screen.getByRole('button', { name: 'Secciones' }));
+    const menu = screen.getByRole('group', { name: 'Orden de las secciones' });
+    expect(within(menu).getAllByRole('listitem').map((li) => li.textContent)).toEqual([
+      'Carpetas',
+      'Chats',
+      'Conversación',
+      'Cliente',
+    ]);
+    await user.click(screen.getByRole('button', { name: 'Mover Carpetas a la derecha' }));
+    expect(columnas()).toBe('320px 200px minmax(0, 1fr)');
+    expect(orden('lista')).toBe('0');
+    expect(orden('carpetas')).toBe('1');
+    await waitFor(() => expect(ultimoGuardado().columns.order).toEqual(['lista', 'carpetas', 'conversacion', 'panel']));
+  });
+
+  it('folds to a rail of icons that still filters and shows what waits an answer, and unfolds again', async () => {
+    const user = userEvent.setup();
+    render(<WhatsappBandeja />, { wrapper: MemoryRouter });
+    const riel = await screen.findByRole('navigation', { name: 'Carpetas' });
+    await user.click(within(riel).getByRole('button', { name: 'Plegar carpetas' }));
+    expect(columnas()).toBe('52px 320px minmax(0, 1fr)');
+    expect(within(riel).queryByText('Licitaciones')).toBeNull();
+    // Each folder stays a button, named for screen readers and on hover.
+    const bandeja = within(riel).getByRole('button', { name: 'Bandeja de entrada' });
+    expect(bandeja).toHaveAttribute('title', expect.stringContaining('Bandeja de entrada'));
+    expect(within(bandeja).getByText('3')).toBeInTheDocument();
+    await user.click(within(riel).getByRole('button', { name: 'Clientes grandes' }));
+    await waitFor(() => expect(ultimoPedido()).toMatchObject({ carpeta: 10 }));
+    await waitFor(() => expect(ultimoGuardado().columns.plegados).toEqual(['carpetas']));
+    expect(JSON.parse(localStorage.getItem('whatsapp.secciones.7')).plegados).toEqual(['carpetas']);
+    await user.click(within(riel).getByRole('button', { name: 'Desplegar carpetas' }));
+    expect(columnas()).toBe('200px 320px minmax(0, 1fr)');
+    expect(within(riel).getByText('Licitaciones')).toBeInTheDocument();
+    await waitFor(() => expect(ultimoGuardado().columns.plegados).toEqual([]));
+  });
+
+  it('opens folded and where the user left it; a layout saved before the column existed puts it first', async () => {
+    api.get.mockImplementation((url) => {
+      if (url === LAYOUT) {
+        return Promise.resolve({
+          data: {
+            columns: {
+              visibility: { carpetas: true, lista: true, conversacion: true, panel: true },
+              order: ['conversacion', 'lista', 'carpetas', 'panel'],
+              widths: { lista: 300, panel: 340 },
+              plegados: ['carpetas'],
+            },
+          },
+        });
+      }
+      return respuestasOriginal(url);
+    });
+    const { unmount } = render(<WhatsappBandeja />, { wrapper: MemoryRouter });
+    await screen.findByRole('button', { name: 'Desplegar carpetas' });
+    await waitFor(() => expect(columnas()).toBe('minmax(0, 1fr) 300px 52px'));
+    unmount();
+
+    localStorage.clear();
+    api.get.mockImplementation((url) =>
+      url === LAYOUT
+        ? Promise.resolve({
+            data: { columns: { visibility: { lista: true, conversacion: true, panel: true }, order: ['conversacion', 'lista', 'panel'], widths: { lista: 300, panel: 340 } } },
+          })
+        : respuestasOriginal(url),
+    );
+    render(<WhatsappBandeja />, { wrapper: MemoryRouter });
+    await screen.findByRole('navigation', { name: 'Carpetas' });
+    await waitFor(() => expect(columnas()).toBe('200px minmax(0, 1fr) 300px'));
+  });
+
+  it('without folders (they cannot be read) the menu does not offer the column', async () => {
+    const user = userEvent.setup();
+    organizacion = false;
+    respuestas();
+    render(<WhatsappBandeja />, { wrapper: MemoryRouter });
+    await waitFor(() => expect(columnas()).toBe('320px minmax(0, 1fr)'));
+    await user.click(screen.getByRole('button', { name: 'Secciones' }));
+    expect(screen.queryByRole('button', { name: 'Mover Carpetas a la derecha' })).toBeNull();
+    // Chats is the first section shown: it cannot move further left.
+    expect(screen.getByRole('button', { name: 'Mover Chats a la izquierda' })).toBeDisabled();
   });
 });
