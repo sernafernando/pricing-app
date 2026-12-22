@@ -9,6 +9,10 @@ from types import SimpleNamespace
 import pytest
 
 from app.api.endpoints.productos_listing import listar_productos, listar_productos_tienda
+from app.models.empresa import Empresa
+from app.models.pedido_compra import PedidoCompra
+from app.models.pedido_compra_oc import PedidoCompraOc
+from app.models.proveedor import OrigenProveedor, Proveedor
 from app.models.purchase_order_detail import PurchaseOrderDetail
 from app.services.tienda_filtros import FiltrosTienda
 from tests.costo_si_lista import costo_si_lista  # noqa: F401 (fixture)
@@ -19,14 +23,32 @@ pytestmark = pytest.mark.usefixtures("costo_si_lista")
 
 
 @pytest.fixture
-def tres(db):
+def tres(db, active_user):
     for item_id in (1, 2, 3):
         db.add(_make_producto(item_id))
+    # Only OCs linked to a Pricing pedido count (owner, 22/12): every OC of these tests is linked to this one.
+    db.add(Empresa(id=20, nombre="EmpresaOC", activo=True, orden=0))
+    db.add(Proveedor(id=55, nombre="PROV_OC", supp_id=55, comp_id=1, activo=True, origen=OrigenProveedor.ERP.value))
+    db.flush()
+    db.add(
+        PedidoCompra(
+            id=900,
+            numero="P-OC-00900",
+            empresa_id=20,
+            proveedor_id=55,
+            moneda="ARS",
+            monto=Decimal("1000"),
+            estado="aprobado",
+            requiere_envio=False,
+            creado_por_id=active_user.id,
+        )
+    )
     db.commit()
     _patch_tienda_nube(db)
 
 
 def _oc(db, pod_id: int, item_id: int, pedido: str, confirmado: str | None = None, procesada: bool = False) -> None:
+    db.add(PedidoCompraOc(pedido_id=900, oc_comp_id=1, oc_bra_id=1, oc_poh_id=pod_id))
     db.add(
         PurchaseOrderDetail(
             comp_id=1,
