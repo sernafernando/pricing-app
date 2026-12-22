@@ -4,14 +4,22 @@
  * Retorno de inversión per campaign, grouped by store, with the last time ML was read ("Corte de ML"). Report only.
  *
  * Owner 21/12: "el desglose de campañas no cuadra con lo que dice por tienda en el mismo periodo". Each store's section
- * (`sections`) lists its campaigns, then the range's sales outside every campaign as explicit rows ("Por elegir", "Sin
- * asignar", "Devueltas o canceladas", "Cupón pagado por ML"), then "Total <tienda>": the same figures as that store's
- * row of the Cupones tab grouped by store.
+ * (`sections`) lists its campaigns, then the range's sales outside every campaign as explicit rows ("Sin asignar",
+ * "Devueltas o canceladas", "Cupón pagado por ML"), then "Total <tienda>": the same figures as that store's row of the
+ * Cupones tab grouped by store.
+ *
+ * Coupon aportes (owner 21/12, mirror of ML Ads): each campaign shows its Aportes and Neto (presupuesto consumido −
+ * aportes) and, with `ml_metricas.gestionar_aportes_ads`, a "Cargar aporte" button that opens the aporte form on that
+ * campaign (channel Cupón, its seller). An order several campaigns match goes to the oldest of them; those lines and
+ * the ones with no campaign are listed under "Elegir campaña", where that permission picks another
+ * (`POST /ml-ads/cupones/asignaciones`).
  */
 import { useEffect, useRef, useState } from 'react';
 import { AlertTriangle } from 'lucide-react';
 import api from '../services/api';
+import { usePermisos } from '../contexts/PermisosContext';
 import { apiErrorMessage } from '../utils/apiErrorMessage';
+import AportesAdsMLForm from './AportesAdsMLForm';
 import shell from './AportesAdsML.module.css';
 import styles from './CuponesAdsML.module.css';
 
@@ -33,7 +41,10 @@ const formatWhen = (iso) => {
 };
 
 const SIN_TIENDA = 'Sin tienda';
+/** The table's columns without the aportes pair (Aportes, Neto), which a TP-Link-only view does not have. */
 const COLUMNS = 10;
+// "Elegir campaña" shows this many lines; the rest are counted.
+const PICK_LIMIT = 50;
 
 const money = (value) => `$ ${MONEY.format(value || 0)}`;
 const day = (iso) => (iso ? formatDay(iso) : '…');
@@ -49,14 +60,13 @@ function minTope(c) {
 }
 
 const EXPLICIT = {
-  por_elegir: 'Por elegir',
   sin_asignar: 'Sin asignar',
   devueltas: 'Devueltas o canceladas',
   pagado_ml: 'Cupón pagado por ML',
 };
 
 /** A row that is not one campaign: an explicit bucket or the store's total, with ML's four figure columns. */
-function FiguresRow({ label, figures, className }) {
+function FiguresRow({ label, figures, className, aportes, canManage }) {
   return (
     <tr className={className}>
       <td>{label}</td>
@@ -69,11 +79,14 @@ function FiguresRow({ label, figures, className }) {
       <td className={shell.num}>{money(figures.amount)}</td>
       <td className={shell.num}>—</td>
       <td className={shell.num}>—</td>
+      {aportes && <td className={shell.num}>—</td>}
+      {aportes && <td className={shell.num}>—</td>}
+      {canManage && <td />}
     </tr>
   );
 }
 
-function CampaignRow({ c }) {
+function CampaignRow({ c, aportes, onAporte }) {
   return (
     <tr>
       <td>{c.name}</td>
@@ -90,38 +103,164 @@ function CampaignRow({ c }) {
           ? '—'
           : `${money(c.ml_consumed)} · ${INT.format(c.ml_used_coupons ?? 0)} ${c.ml_used_coupons === 1 ? 'cupón' : 'cupones'}`}
       </td>
+      {aportes && <td className={shell.num}>{money(c.aportes)}</td>}
+      {aportes && <td className={shell.num}>{money(c.net_amount)}</td>}
+      {onAporte && (
+        <td>
+          <button type="button" className={styles.aporteBtn} onClick={() => onAporte(c)}>
+            Cargar aporte
+          </button>
+        </td>
+      )}
     </tr>
   );
 }
 
 /** One store's rows: its campaigns, the explicit rows and its total; `sinTienda` drops the store's name. */
-function storeRows(section, campaigns, sinTienda) {
+function storeRows(section, campaigns, sinTienda, onAporte) {
+  const canManage = Boolean(onAporte);
   const tienda = section.tienda || SIN_TIENDA;
   const byId = new Map(campaigns.map((c) => [c.campaign_id, c]));
   return [
     !sinTienda && (
       <tr key={`store-${tienda}`} className={styles.storeRow}>
-        <td colSpan={COLUMNS}>{tienda}</td>
+        <td colSpan={COLUMNS + 2 + (canManage ? 1 : 0)}>{tienda}</td>
       </tr>
     ),
     ...section.rows.map((r) => {
       if (r.kind !== 'campaign') {
-        return <FiguresRow key={`${tienda}-${r.kind}`} label={EXPLICIT[r.kind] ?? r.kind} figures={r} />;
+        return (
+          <FiguresRow key={`${tienda}-${r.kind}`} label={EXPLICIT[r.kind] ?? r.kind} figures={r} aportes={!sinTienda} canManage={canManage} />
+        );
       }
       const c = byId.get(r.campaign_id);
       return c ? (
-        <CampaignRow key={`${tienda}-${r.campaign_id}`} c={c} />
+        <CampaignRow key={`${tienda}-${r.campaign_id}`} c={c} aportes={!sinTienda} onAporte={onAporte} />
       ) : (
-        <FiguresRow key={`${tienda}-${r.campaign_id}`} label={`Campaña ${r.campaign_id}`} figures={r} />
+        <FiguresRow
+          key={`${tienda}-${r.campaign_id}`}
+          label={`Campaña ${r.campaign_id}`}
+          figures={r}
+          aportes={!sinTienda} canManage={canManage}
+        />
       );
     }),
-    <FiguresRow key={`${tienda}-total`} label={sinTienda ? 'Total' : `Total ${tienda}`} figures={section.total} className={styles.totalRow} />,
+    <FiguresRow
+      key={`${tienda}-total`}
+      label={sinTienda ? 'Total' : `Total ${tienda}`}
+      figures={section.total}
+      className={styles.totalRow}
+      aportes={!sinTienda} canManage={canManage}
+    />,
   ];
+}
+
+const lineKey = (p) => `${p.order_id}-${p.detail_index}-${p.item_index}`;
+
+/**
+ * One line to pick: its order, day, coupon, the campaign the rule gave it ("(la más antigua)") or "Sin asignar", and,
+ * with the permission, a select of the campaigns it may take (its candidates; any campaign when it has none).
+ */
+function PickRow({ line, names, campaigns, canManage, onPick }) {
+  const choices = line.candidates.length > 0 ? line.candidates : campaigns.map((c) => c.campaign_id);
+  const [choice, setChoice] = useState(String(line.campaign_id ?? choices[0] ?? ''));
+  const [saving, setSaving] = useState(false);
+  const name = (id) => names.get(id) || `Campaña ${id}`;
+  const save = async () => {
+    setSaving(true);
+    try {
+      await onPick(line, Number(choice));
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <tr>
+      <td>{line.order_id}</td>
+      <td>{formatDay(line.sold_at)}</td>
+      <td className={shell.num}>{money(line.amount_seller)}</td>
+      <td>{line.how === 'oldest' ? `${name(line.campaign_id)} (la más antigua)` : 'Sin asignar'}</td>
+      {canManage && (
+        <td>
+          <span className={styles.pickControls}>
+            <select
+              aria-label={`Campaña de la orden ${line.order_id}`}
+              className={styles.pickSelect}
+              value={choice}
+              onChange={(e) => setChoice(e.target.value)}
+            >
+              {choices.map((id) => (
+                <option key={id} value={id}>
+                  {name(id)}
+                </option>
+              ))}
+            </select>
+            <button type="button" className={styles.aporteBtn} disabled={saving || choice === ''} onClick={save}>
+              Asignar
+            </button>
+          </span>
+        </td>
+      )}
+    </tr>
+  );
+}
+
+function PickSection({ pending, campaigns, canManage, onPick, error }) {
+  const names = new Map(campaigns.map((c) => [c.campaign_id, c.name]));
+  const shown = pending.slice(0, PICK_LIMIT);
+  return (
+    <section className={styles.picks} aria-label="Elegir campaña">
+      <h3 className={styles.campaniasTitle}>Elegir campaña</h3>
+      <p className={shell.muted}>
+        Una orden que entra en varias campañas va a la más antigua; acá se puede pasar a otra. Las órdenes sin campaña
+        también se pueden asignar.
+      </p>
+      {error && (
+        <div className={shell.alertError} role="alert">
+          <AlertTriangle size={16} /> {error}
+        </div>
+      )}
+      <div className={shell.tableCard}>
+        <table className={shell.table}>
+          <thead>
+            <tr>
+              <th>Orden</th>
+              <th>Día</th>
+              <th className={shell.num}>Cupón</th>
+              <th>Campaña</th>
+              {canManage && <th>Elegir</th>}
+            </tr>
+          </thead>
+          <tbody>
+            {shown.map((line) => (
+              <PickRow
+                key={lineKey(line)}
+                line={line}
+                names={names}
+                campaigns={campaigns}
+                canManage={canManage}
+                onPick={onPick}
+              />
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {pending.length > shown.length && (
+        <p className={shell.muted}>{`Se muestran ${shown.length} de ${INT.format(pending.length)} líneas.`}</p>
+      )}
+    </section>
+  );
 }
 
 /** `sinTienda`: a TP-Link-only user's view, which has one store: no store name (the backend sends only its own). */
 export default function CuponesCampanias({ desde, hasta, sinTienda = false }) {
+  const { tienePermiso } = usePermisos();
+  const canManage = !sinTienda && tienePermiso('ml_metricas.gestionar_aportes_ads');
   const [report, setReport] = useState(null);
+  const [aporteFor, setAporteFor] = useState(null);
+  const [pickError, setPickError] = useState(null);
+  // Bumped after a saved aporte or a pick, so the table is read again.
+  const [reload, setReload] = useState(0);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState(null);
   const latestRequest = useRef(0);
@@ -143,10 +282,27 @@ export default function CuponesCampanias({ desde, hasta, sinTienda = false }) {
       .finally(() => {
         if (request === latestRequest.current) setLoading(false);
       });
-  }, [desde, hasta]);
+  }, [desde, hasta, reload]);
 
   const campaigns = report?.campaigns ?? [];
   const sections = report?.sections ?? [];
+  const pending = report?.pending ?? [];
+  const columns = COLUMNS + (sinTienda ? 0 : 2) + (canManage ? 1 : 0);
+
+  const pick = async (line, campaignId) => {
+    setPickError(null);
+    try {
+      await api.post('/ml-ads/cupones/asignaciones', {
+        order_id: line.order_id,
+        detail_index: line.detail_index,
+        item_index: line.item_index,
+        campaign_id: campaignId,
+      });
+      setReload((n) => n + 1);
+    } catch (err) {
+      setPickError(apiErrorMessage(err, 'No se pudo asignar la campaña'));
+    }
+  };
 
   return (
     <section className={styles.campanias} aria-label="Campañas de cupón">
@@ -163,7 +319,7 @@ export default function CuponesCampanias({ desde, hasta, sinTienda = false }) {
         </div>
       )}
 
-      <div className={shell.tableCard}>
+      <div className={styles.campaniasCard}>
         <table className={shell.table}>
           <thead>
             <tr>
@@ -177,27 +333,65 @@ export default function CuponesCampanias({ desde, hasta, sinTienda = false }) {
               <th className={shell.num}>Presupuesto consumido</th>
               <th className={shell.num}>Retorno de inversión</th>
               <th className={shell.num}>Según ML</th>
+              {!sinTienda && <th className={shell.num}>Aportes</th>}
+              {!sinTienda && <th className={shell.num}>Neto</th>}
+              {canManage && (
+                <th>
+                  <span className={shell.srOnly}>Cargar aporte</span>
+                </th>
+              )}
             </tr>
           </thead>
           <tbody>
             {loading && (
               <tr>
-                <td colSpan={COLUMNS} className={shell.muted}>
+                <td colSpan={columns} className={shell.muted}>
                   Cargando…
                 </td>
               </tr>
             )}
             {!loading && report && campaigns.length === 0 && sections.length === 0 && (
               <tr>
-                <td colSpan={COLUMNS} className={shell.muted}>
+                <td colSpan={columns} className={shell.muted}>
                   No hay campañas de cupón en el rango.
                 </td>
               </tr>
             )}
-            {!loading && sections.flatMap((section) => storeRows(section, campaigns, sinTienda))}
+            {!loading &&
+              sections.flatMap((section) => storeRows(section, campaigns, sinTienda, canManage ? setAporteFor : null))}
           </tbody>
         </table>
       </div>
+
+      {!loading && pending.length > 0 && (
+        <PickSection
+          pending={pending}
+          campaigns={campaigns}
+          canManage={canManage}
+          onPick={pick}
+          error={pickError}
+        />
+      )}
+
+      {aporteFor && (
+        <AportesAdsMLForm
+          title={`Cargar aporte · ${aporteFor.name}`}
+          initial={{
+            channel: 'coupon',
+            advertiser_id: aporteFor.seller_id,
+            campaign_id: aporteFor.campaign_id,
+            campaign_name: aporteFor.name,
+          }}
+          campaigns={[]}
+          lockCampaign
+          submit={(body) => api.post('/ml-ads/contributions', body)}
+          onClose={() => setAporteFor(null)}
+          onSaved={() => {
+            setAporteFor(null);
+            setReload((n) => n + 1);
+          }}
+        />
+      )}
     </section>
   );
 }

@@ -49,6 +49,8 @@ def test_lists_each_campaign_against_our_sales_and_the_lines_to_pick(client, vie
     body = res.json()
     new_foll = next(c for c in body["campaigns"] if c["campaign_id"] == 1996251)
     assert (new_foll["ml_used_coupons"], new_foll["ml_consumed"]) == (3, 30000.0)
+    # The seller: what a coupon aporte of this campaign sends as `advertiser_id`.
+    assert new_foll["seller_id"] == 111
     assert (new_foll["our_orders"], new_foll["our_amount"]) == (2, 30000.0)
     assert (new_foll["diff_orders"], new_foll["diff_amount"]) == (-1, 0.0)
     assert body["synced_at"].startswith("2026-12-11T15:00:00")

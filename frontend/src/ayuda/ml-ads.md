@@ -32,7 +32,7 @@ El botón **Agregar aporte** (si tenés permiso) crea un aporte nuevo.
 ### Cargar un aporte
 
 - **Marca**: es obligatoria y se elige de la lista de marcas, la misma que usan Productos y Sell-in. Así los totales de una marca no se parten por cómo se escribió.
-- **Canal**: va después de la marca. **Product Ads** carga el aporte a una campaña de Product Ads. **Display** carga el aporte a una campaña de Display, o a **Toda la cuenta Display** del anunciante: en ese caso cubre todas sus campañas de Display en el rango.
+- **Canal**: va después de la marca. **Product Ads** carga el aporte a una campaña de Product Ads. **Display** carga el aporte a una campaña de Display, o a **Toda la cuenta Display** del anunciante: en ese caso cubre todas sus campañas de Display en el rango. **Cupón** carga el aporte a una campaña de cupón del vendedor (también a las de octubre y noviembre cargadas a mano): el porcentaje es del costo del cupón que pagamos nosotros (el cargo **coupon_fee**), y el formulario muestra **Costo del cupón en el rango**.
 - **Resumen de Display**: con Canal **Display**, el formulario dice cuánto gastó Display en el rango y cuánto cubre el aporte. Por ejemplo: "En el rango, Display gastó $ 1.200.000,00; este aporte cubre $ 300.000,00".
 - **Al editar**: el canal y la campaña quedan fijos. Para cambiarlos, borrá el aporte y cargalo de nuevo.
 - **El monto incluye IVA**: aparece con un monto fijo. Marcalo si copiaste el monto de una factura con IVA; se guarda sin IVA, que es como viene el costo de Ads.
@@ -48,7 +48,7 @@ Debajo de la descripción hay un selector **Por campaña / Por aporte**. **Por c
 - **Filtros**: buscador por marca o campaña, **Marca** y **Todos / Product Ads / Display / Cupón**.
 - **Canal**: cada fila lleva su etiqueta, **Product Ads**, **Display** o **Cupón** (aporte a una campaña de cupón). Los aportes de cupón se suman a la ganancia en Métricas ML (**Ganancia con cupones**).
 - **Columnas**: Marca, Canal, Campaña / Alcance (un aporte de Display a toda la cuenta dice **Toda la cuenta Display** y **Cuenta completa**), Tipo, Valor, Rango, Cubre en el período, Cargado (quién lo cargó y cuándo, y si se editó) y Acciones.
-- **Acciones**: el lápiz edita el aporte, de Product Ads o de Display; el reloj abre su historial; el tacho lo borra.
+- **Acciones**: el lápiz edita el aporte, de Product Ads, de Display o de cupón; el reloj abre su historial; el tacho lo borra.
 - **Historial del aporte** (reloj, no hace falta permiso de gestión): cada cambio del aporte, del más viejo al más nuevo, con quién lo hizo y cuándo (hora de Argentina). **Cargado** muestra con qué se cargó; **Editado** muestra solo lo que cambió, con el valor anterior tachado. Un aporte borrado sale de la lista, así que su historial ya no se abre desde la pantalla (queda guardado quién lo borró y cuándo).
 - Un aporte cargado antes de que existiera el registro de cambios muestra como **Cargado** a quien figura como su creador.
 
@@ -111,7 +111,8 @@ ML no dice en cada venta qué campaña de cupón (`C-MLA…`) usó. Por eso el s
 
 - Un cupón lo pagamos nosotros cuando ML nos cobra el cargo **coupon_fee** en el pago de la venta. Ese cargo es lo que cuenta como gasto, aunque ML no haya informado la línea de descuento de la venta. Los cupones que paga ML no entran.
 - La campaña tiene que estar **vigente** en la venta, ser de la **misma tienda** que la venta, y la compra tiene que llegar a su **monto mínimo**. Además, su porcentaje tiene que coincidir con el descuento, o el descuento tiene que ser justo su **tope**.
-- Si coinciden varias, alguien elige a mano entre ellas; si no coincide ninguna, queda en **Sin asignar** (también se puede asignar a mano). Lo que se elige vale para **toda la venta**, porque ML aplica un solo cupón por venta.
+- Si coinciden varias, la venta va a la **más antigua** (la que empezó primero; si empezaron juntas, la de número más bajo). Si no coincide ninguna, queda en **Sin asignar**.
+- Debajo de la tabla, **Elegir campaña** lista esas ventas: la campaña que les dio la regla ("(la más antigua)") o **Sin asignar**. Con permiso de gestión de aportes se elige otra campaña y se toca **Asignar**; una venta con varias campañas solo puede pasar a una de ellas. Se muestran las primeras 50. Lo que se elige vale para **toda la venta**, porque ML aplica un solo cupón por venta.
 
 Cada campaña muestra las mismas columnas que la pantalla de cupones de ML:
 
@@ -120,6 +121,7 @@ Cada campaña muestra las mismas columnas que la pantalla de cupones de ML:
 - **Cantidad de ventas**: cuántas ventas usaron el cupón.
 - **Presupuesto consumido**: la suma del cargo **coupon_fee**.
 - **Retorno de inversión**: Ventas brutas dividido Presupuesto consumido.
+- **Aportes**: lo que cubren los aportes de cupón de la campaña en el rango; **Neto**: Presupuesto consumido menos Aportes. Con permiso de gestión de aportes, **Cargar aporte** abre el formulario de aporte con el canal **Cupón** y esa campaña ya elegidos.
 
 Cómo se cuentan las ventas:
 
@@ -127,7 +129,7 @@ Cómo se cuentan las ventas:
 - Una orden **cancelada** o **devuelta entera** no suma: aparece aparte como **devuelta**, para poder cruzarla con ML (ML puede seguir contando ese cupón como usado).
 - Una **devolución parcial** deja la orden y cuenta el cupón y el total **netos** de la parte devuelta.
 - Nuestras ventas se cuentan **en el rango elegido**, igual que en **Agrupar por Tienda**. Las cifras de ML son de **toda la vida de la campaña**: para compararlas con ML, elegí un rango que cubra la campaña entera.
-- Cada tienda termina con filas aparte para las ventas con cupón que no están en ninguna campaña: **Por elegir** (coinciden varias campañas), **Sin asignar** (no coincide ninguna), **Devueltas o canceladas** (con su cargo entero) y **Cupón pagado por ML** (cargo cero). La fila **Total** de la tienda suma las campañas y esas filas, y es igual a la fila de esa tienda en la tabla de arriba agrupada por **Tienda**.
+- Cada tienda termina con filas aparte para las ventas con cupón que no están en ninguna campaña: **Sin asignar** (no coincide ninguna), **Devueltas o canceladas** (con su cargo entero) y **Cupón pagado por ML** (cargo cero). La fila **Total** de la tienda suma las campañas y esas filas, y es igual a la fila de esa tienda en la tabla de arriba agrupada por **Tienda**.
 - **Corte de ML**: la última vez que se leyeron las campañas de ML. Una diferencia chica contra la pantalla de ML puede ser porque las dos se miraron en momentos distintos.
 - Las campañas **terminadas de octubre y noviembre de 2026** se cargaron a mano, copiadas de la pantalla de ML, porque ML solo informa las campañas vigentes. No tienen cifras de ML: solo las de nuestras ventas.
 - Quien solo tiene acceso a la tienda TP-Link ve solo las campañas, las ventas y las líneas de cupón de esa tienda, y solo puede elegir campañas de esa tienda.

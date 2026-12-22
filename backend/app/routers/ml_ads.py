@@ -508,6 +508,7 @@ class CouponCampaignOut(BaseModel):
     gross: float
     units: int
     roi: Optional[float]
+    seller_id: Optional[int] = None
 
 
 class CouponPendingOut(BaseModel):

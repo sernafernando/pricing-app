@@ -82,6 +82,7 @@ class CampaignRow:
     gross: Decimal = Decimal("0")  # "Ventas brutas": the attributed orders' items, price x quantity
     units: int = 0  # "Unidades vendidas"
     roi: Optional[Decimal] = None  # "Retorno de inversión": gross / our_amount
+    seller_id: Optional[int] = None  # the seller: a coupon aporte's `advertiser_id`
 
 
 @dataclass(frozen=True)
@@ -695,6 +696,7 @@ def campaigns_report(db: Session, desde: date, hasta: date, tienda: Optional[str
                 gross=gross,
                 units=sum(s.units for s in mine),
                 roi=(gross / amount).quantize(CENT) if amount > 0 else None,
+                seller_id=int(c.seller_id),
             )
         )
     return got

@@ -113,12 +113,23 @@ async function fillCommon(user, { value = '10', brand = 'TP-Link' } = {}) {
   }
 }
 
+// The seller coupon campaigns (`GET /ml-ads/cupones/campanias`): a live one and a seeded October one (negative id).
+const COUPON_CAMPAIGNS = {
+  campaigns: [
+    { campaign_id: 1996251, name: 'NEW FOLL', tienda: 'TP-Link', seller_id: 111 },
+    { campaign_id: -202610005, name: 'CARRITO', tienda: 'Gauss', seller_id: 222 },
+  ],
+  pending: [],
+  sections: [],
+};
+
 // The brands an aporte may name: `GET /marcas`, the list Productos and Sell-in use (ml-ads-aportes-robust S1).
 const MARCAS = { marcas: ['EPSON', 'Lenovo', 'TP-Link'] };
 const answer = (url, preview) => {
   if (url === '/marcas') return MARCAS;
   if (url === '/ml-ads/contributions') return APORTES_VIEW;
   if (url === '/ml-ads/display') return DISPLAY_REPORT;
+  if (url === '/ml-ads/cupones/campanias') return COUPON_CAMPAIGNS;
   return url.endsWith('/preview') ? preview : CAMPAIGNS;
 };
 
@@ -1021,6 +1032,52 @@ describe('Display aportes (Stitch 7512c518)', () => {
       expect(api.put).toHaveBeenCalledWith(
         '/ml-ads/contributions/3',
         expect.objectContaining({ channel: 'display', advertiser_id: 25713, campaign_id: null, brand: 'Xerox', value: 25 }),
+      ),
+    );
+  });
+});
+
+describe('coupon aportes (owner 21/12: "Cupón" channel, % of the coupon cost)', () => {
+  const modal = () => screen.getByRole('button', { name: 'Guardar aporte' }).closest('.modal-tesla');
+  const channel = () => within(modal()).getByRole('group', { name: 'Canal' });
+
+  async function chooseCoupon(user, option) {
+    render(<AportesAdsML />);
+    await screen.findByText('Routers');
+    await user.click(screen.getByRole('button', { name: 'Agregar aporte' }));
+    await user.click(within(channel()).getByRole('button', { name: 'Cupón' }));
+    const select = await screen.findByLabelText('Campaña de cupón');
+    await within(select).findByRole('option', { name: option });
+    await user.selectOptions(select, option);
+  }
+
+  it('lists the coupon campaigns and saves the aporte on the campaign and its seller', async () => {
+    const user = userEvent.setup();
+    await chooseCoupon(user, 'NEW FOLL · TP-Link');
+    expect(api.get).toHaveBeenCalledWith('/ml-ads/cupones/campanias', {
+      params: { desde: expect.any(String), hasta: expect.any(String) },
+    });
+    expect(screen.getByRole('button', { name: 'Porcentaje del costo del cupón' })).toHaveAttribute('aria-pressed', 'true');
+    await fillCommon(user, { value: '10', brand: 'TP-Link' });
+    expect(await screen.findByText('Costo del cupón en el rango')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Guardar aporte' }));
+    await waitFor(() =>
+      expect(api.post).toHaveBeenCalledWith(
+        '/ml-ads/contributions',
+        expect.objectContaining({ channel: 'coupon', advertiser_id: 111, campaign_id: 1996251, kind: 'percentage', value: 10 }),
+      ),
+    );
+  });
+
+  it('a seeded campaign (negative id) takes an aporte like a live one', async () => {
+    const user = userEvent.setup();
+    await chooseCoupon(user, 'CARRITO · Gauss');
+    await fillCommon(user, { value: '20', brand: 'EPSON' });
+    await user.click(screen.getByRole('button', { name: 'Guardar aporte' }));
+    await waitFor(() =>
+      expect(api.post).toHaveBeenCalledWith(
+        '/ml-ads/contributions',
+        expect.objectContaining({ channel: 'coupon', advertiser_id: 222, campaign_id: -202610005 }),
       ),
     );
   });

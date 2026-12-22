@@ -2,7 +2,8 @@
  * ML Ads, Cupones tab -- the real page, real CSS, real Chromium (cupones-ml-espejo S3, S5).
  *
  * The coupon campaigns table mirrors ML's coupon screen: per store, with Ventas brutas, Unidades vendidas, Cantidad
- * de ventas, Presupuesto consumido and Retorno de inversión, and ML's cut time. Figures are the owner's ML screen for
+ * de ventas, Presupuesto consumido and Retorno de inversión, and ML's cut time, plus Aportes, Neto and "Cargar aporte"
+ * (owner 21/12) and the "Elegir campaña" list. Figures are the owner's ML screen for
  * December (TP-Link) and October (Gauss); no personal data. At the widths operators use, in both themes:
  *  - money cells never overflow their cell;
  *  - the table scrolls inside its card and never pushes the page sideways.
@@ -34,6 +35,7 @@ const campaign = (over) => ({
   aportes: 0,
   net_amount: 0,
   tienda: 'TP-Link',
+  seller_id: 111,
   roi: null,
   ...over,
 });
@@ -56,6 +58,8 @@ const CAMPAIGNS = {
       roi: 8.53,
       ml_consumed: 2275932,
       ml_used_coupons: 179,
+      aportes: 227107.49,
+      net_amount: 2043967.36,
     }),
     campaign({
       campaign_id: 1996242,
@@ -102,8 +106,12 @@ const CAMPAIGNS = {
       roi: 28.55,
     }),
   ],
-  pending: [],
-  por_elegir_orders: 4,
+  // "Elegir campaña": a line the oldest-campaign rule decided and one with no campaign.
+  pending: [
+    { order_id: 2000001, detail_index: 0, item_index: 0, item_id: 'MLA1', sold_at: '2026-12-06T15:00:00Z', amount_seller: 30000, how: 'oldest', campaign_id: 1996224, candidates: [1996224, 1996251] },
+    { order_id: 2000002, detail_index: 0, item_index: 0, item_id: 'MLA2', sold_at: '2026-12-07T15:00:00Z', amount_seller: 7000, how: 'none', campaign_id: null, candidates: [] },
+  ],
+  por_regla_orders: 1,
   sin_asignar_orders: 1,
   devueltas_orders: 16,
 };
@@ -122,7 +130,6 @@ const section = (tienda, extra = []) => {
 CAMPAIGNS.sections = [
   section('Gauss'),
   section('TP-Link', [
-    { kind: 'por_elegir', campaign_id: null, amount: 96000, orders: 4, units: 4, gross: 880000 },
     { kind: 'sin_asignar', campaign_id: null, amount: 7000, orders: 1, units: 1, gross: 100000 },
     { kind: 'devueltas', campaign_id: null, amount: 182000, orders: 16, units: 17, gross: 1540000 },
   ]),
@@ -178,7 +185,7 @@ describe('ML Ads Cupones tab, coupon campaigns (visual)', () => {
             </MemoryRouter>
           </div>,
         );
-        await expect.element(screen.getByRole('cell', { name: 'TO TP-LINK NEW FOLL' })).toBeVisible();
+        await expect.element(screen.getByRole('cell', { name: 'TO TP-LINK NEW FOLL', exact: true })).toBeVisible();
         await expect.element(screen.getByText('Corte de ML: 21/12 11:26')).toBeVisible();
 
         for (const cell of document.querySelectorAll('section[aria-label="Campañas de cupón"] td[class*="num"]')) {

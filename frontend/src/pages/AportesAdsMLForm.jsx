@@ -17,6 +17,10 @@
  * campaign of the Display catalog (`GET /ml-ads/display`) or the advertiser's whole Display account ("Toda la cuenta",
  * sent as `campaign_id: null`), and its preview reads as one sentence on the Display spend. An edit keeps its channel
  * and campaign, as the backend requires.
+ *
+ * Coupon aportes (owner 21/12, mirror of ML Ads): the "Cupón" channel names one seller coupon campaign of
+ * `GET /ml-ads/cupones/campanias` (seeded ones, with a negative id, included) and sends its seller as `advertiser_id`;
+ * a percentage is of the seller-funded coupon cost (`coupon_fee`).
  */
 import { useState, useEffect, useRef } from 'react';
 import { AlertTriangle } from 'lucide-react';
@@ -32,10 +36,11 @@ import styles from './AportesAdsMLForm.module.css';
 const CHANNELS = [
   { value: 'product_ads', label: 'Product Ads' },
   { value: 'display', label: 'Display' },
+  { value: 'coupon', label: 'Cupón' },
 ];
 
-const KINDS = [
-  { value: 'percentage', label: 'Porcentaje del costo' },
+const kindsOf = (channel) => [
+  { value: 'percentage', label: channel === 'coupon' ? 'Porcentaje del costo del cupón' : 'Porcentaje del costo' },
   { value: 'fixed_amount', label: 'Monto fijo' },
 ];
 
@@ -53,6 +58,11 @@ function campaignKey(advertiserId, campaignId, channel = 'product_ads') {
   return channel === 'display' && advertiserId != null ? `${advertiserId}-${WHOLE_ACCOUNT}` : '';
 }
 const wholeAccount = (key) => key.endsWith(`-${WHOLE_ACCOUNT}`);
+/** `[advertiser, campaign]` of a choice's value; the campaign id may be negative (a seeded coupon campaign). */
+function splitKey(key) {
+  const at = key.indexOf('-');
+  return [key.slice(0, at), key.slice(at + 1)];
+}
 
 /**
  * The form state from `initial`, shaped like the API's contribution: a new one passes `advertiser_id` and
@@ -76,7 +86,7 @@ function initialForm(initial) {
 }
 
 function payloadOf(form) {
-  const [advertiserId, campaignId] = form.campaign.split('-');
+  const [advertiserId, campaignId] = splitKey(form.campaign);
   const body = {
     advertiser_id: Number(advertiserId),
     campaign_id: campaignId === WHOLE_ACCOUNT ? null : Number(campaignId),
@@ -88,7 +98,7 @@ function payloadOf(form) {
     note: form.note.trim() || null,
   };
   // Product Ads is the backend's default channel, so its body stays as it always was.
-  if (form.channel === 'display') body.channel = 'display';
+  if (form.channel !== 'product_ads') body.channel = form.channel;
   if (form.kind === 'fixed_amount') {
     body.settlement = form.settlement;
     if (form.ivaIncluded) body.iva_included = true;
@@ -167,6 +177,46 @@ function useDisplayCampaigns(enabled) {
   return { ...state, retry };
 }
 
+/** Today minus `days`, as `YYYY-MM-DD` in local time. */
+const daysAgo = (days) => {
+  const d = new Date();
+  d.setDate(d.getDate() - days);
+  return d.toLocaleDateString('en-CA');
+};
+
+/**
+ * The seller coupon campaigns, asked once the form is on Cupón: those live in the last year (the endpoint's widest
+ * range), which takes in the seeded October and November ones. `failed` says the list could not load.
+ */
+function useCouponCampaigns(enabled) {
+  const [state, setState] = useState({ campaigns: [], failed: false });
+  useEffect(() => {
+    if (!enabled) return undefined;
+    let active = true;
+    api
+      .get('/ml-ads/cupones/campanias', { params: { desde: daysAgo(365), hasta: today() } })
+      .then((response) => active && setState({ campaigns: response.data?.campaigns ?? [], failed: false }))
+      .catch(() => active && setState({ campaigns: [], failed: true }));
+    return () => {
+      active = false;
+    };
+  }, [enabled]);
+  return state;
+}
+
+/** The coupon choices, "name · store"; the edited or preselected campaign stays listed even before the list loads. */
+function couponOptions(campaigns, initial) {
+  const option = (c) => ({
+    key: campaignKey(c.seller_id, c.campaign_id, 'coupon'),
+    text: `${c.name || `Campaña ${c.campaign_id}`} · ${c.tienda || 'Sin tienda'}`,
+  });
+  const options = campaigns.map(option);
+  if (initial.channel !== 'coupon' || initial.campaign_id == null) return options;
+  const key = campaignKey(initial.advertiser_id, initial.campaign_id, 'coupon');
+  if (options.some((o) => o.key === key)) return options;
+  return [{ key, text: `${initial.campaign_name || `Campaña ${initial.campaign_id}`}` }, ...options];
+}
+
 /**
  * The Display choices: per advertiser, its whole account first and then its campaigns. The advertiser is named as the
  * Product Ads campaigns name it (the Display catalog carries no name). An edited aporte's choice stays listed even
@@ -224,9 +274,10 @@ const shownAmount = (value) => (value !== '' && Number.isFinite(Number(value)) ?
 /**
  * `initial`: the contribution to start from (see `initialForm`); with an `id` it is an edit, and an edit cannot
  * change campaign. `campaigns`: the page's campaigns, the choices of "Campaña". `submit(body)`: sends the body and
- * resolves when saved.
+ * resolves when saved. `lockCampaign`: the channel and campaign come from where the form was opened (a coupon
+ * campaign's "Cargar aporte") and cannot change.
  */
-export default function AportesAdsMLForm({ title, initial, campaigns, submit, onClose, onSaved }) {
+export default function AportesAdsMLForm({ title, initial, campaigns, submit, onClose, onSaved, lockCampaign = false }) {
   const [form, setForm] = useState(() => initialForm(initial));
   const [formError, setFormError] = useState(null);
   const [saving, setSaving] = useState(false);
@@ -235,7 +286,10 @@ export default function AportesAdsMLForm({ title, initial, campaigns, submit, on
   const { marcas, failed: marcasFailed } = useMarcas(initial.brand || '');
   const onDisplay = form.channel === 'display';
   const displayCatalog = useDisplayCampaigns(onDisplay);
+  const onCoupon = form.channel === 'coupon';
+  const couponCatalog = useCouponCampaigns(onCoupon);
   const editing = initial.id != null;
+  const locked = editing || lockCampaign;
   // The amount as typed while the field has focus (null otherwise, when it shows es-AR grouping).
   const [amountText, setAmountText] = useState(null);
   // The backend rejected a save on `value`: it is the over-spend rule, even if the preview never answered.
@@ -301,7 +355,11 @@ export default function AportesAdsMLForm({ title, initial, campaigns, submit, on
       isOpen
       onClose={onClose}
       title={title}
-      subtitle="El aporte se descuenta del costo de Ads en Métricas ML."
+      subtitle={
+        onCoupon
+          ? 'El aporte se descuenta del costo del cupón en Métricas ML.'
+          : 'El aporte se descuenta del costo de Ads en Métricas ML.'
+      }
       size="md"
       footer={
         <div className={styles.modalFooter}>
@@ -343,25 +401,28 @@ export default function AportesAdsMLForm({ title, initial, campaigns, submit, on
             options={CHANNELS}
             value={form.channel}
             onChange={changeChannel}
-            disabled={editing}
+            disabled={locked}
           />
         </div>
 
         <div className={styles.field}>
           <label className={styles.label} htmlFor="aporte-campana">
-            {onDisplay ? 'Campaña de Display' : 'Campaña'}
+            {onDisplay ? 'Campaña de Display' : onCoupon ? 'Campaña de cupón' : 'Campaña'}
           </label>
           <select
             id="aporte-campana"
             className={styles.input}
             value={form.campaign}
             onChange={set('campaign')}
-            disabled={editing}
+            disabled={locked}
             aria-describedby={onDisplay && wholeAccount(form.campaign) ? 'aporte-campana-hint' : undefined}
           >
             <option value="">Elegí una campaña</option>
-            {onDisplay
-              ? displayOptions(displayCatalog.campaigns, campaigns, initial).map((option) => (
+            {onDisplay || onCoupon
+              ? (onDisplay
+                  ? displayOptions(displayCatalog.campaigns, campaigns, initial)
+                  : couponOptions(couponCatalog.campaigns, initial)
+                ).map((option) => (
                   <option key={option.key} value={option.key}>
                     {option.text}
                   </option>
@@ -375,6 +436,11 @@ export default function AportesAdsMLForm({ title, initial, campaigns, submit, on
           {onDisplay && wholeAccount(form.campaign) && (
             <span id="aporte-campana-hint" className={styles.hint}>
               Toda la cuenta: el aporte cubre todas las campañas de Display del anunciante en el rango.
+            </span>
+          )}
+          {onCoupon && couponCatalog.failed && (
+            <span className={styles.fieldError} role="alert">
+              No se pudo cargar la lista de campañas de cupón. Cerrá el formulario y volvé a abrirlo.
             </span>
           )}
           {onDisplay && displayCatalog.failed && (
@@ -391,7 +457,7 @@ export default function AportesAdsMLForm({ title, initial, campaigns, submit, on
           <span className={styles.label}>Tipo de aporte</span>
           <SegmentedControl
             label="Tipo de aporte"
-            options={KINDS}
+            options={kindsOf(form.channel)}
             value={form.kind}
             onChange={(kind) => update('kind', kind)}
           />
@@ -482,7 +548,7 @@ export default function AportesAdsMLForm({ title, initial, campaigns, submit, on
 
         {preview && !onDisplay && (
           <dl className={styles.preview} aria-label="Lo que cubre el aporte">
-            <dt>Costo de la campaña en el rango</dt>
+            <dt>{onCoupon ? 'Costo del cupón en el rango' : 'Costo de la campaña en el rango'}</dt>
             <dd>{formatSignedMoney(preview.spend)}</dd>
             <dt>Aporte que cuenta</dt>
             <dd>{formatSignedMoney(preview.counted)}</dd>
