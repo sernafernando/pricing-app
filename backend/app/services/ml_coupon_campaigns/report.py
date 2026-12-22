@@ -201,11 +201,28 @@ CANCELLED = "cancelled"
 CENT = Decimal("0.01")
 
 
-def _fees(db: Session, order_ids: set[int]) -> dict[int, Decimal]:
+@dataclass(frozen=True)
+class Fee:
+    """`billed`: the `coupon_fee` of every payment in a relevant status, whose refunded share `Sale.net_share` takes off.
+    `coupon`: the sale's coupon, the fee of its payments not refunded (a refunded payment and the one that replaced it
+    each carry it); of all of them when every one was refunded."""
+
+    billed: Decimal
+    coupon: Decimal
+
+
+def _fees(db: Session, order_ids: set[int]) -> dict[int, Fee]:
     """Each order's seller-funded coupon: the `coupon_fee` charges of its payments in a relevant status. This is what ML
     bills the seller (S1), also when the discounts API was never read for the order or says `seller: 0`."""
+    if not order_ids:
+        return {}
+    amount = func.coalesce(MlPaymentCharge.amount, 0)
     rows = (
-        db.query(MlPaymentOps.order_id, func.sum(func.coalesce(MlPaymentCharge.amount, 0)))
+        db.query(
+            MlPaymentOps.order_id,
+            func.sum(amount),
+            func.sum(case((MlPaymentOps.status != "refunded", amount), else_=0)),
+        )
         .join(MlPaymentCharge, MlPaymentCharge.payment_id == MlPaymentOps.payment_id)
         .filter(
             MlPaymentCharge.name == COUPON_FEE,
@@ -214,7 +231,11 @@ def _fees(db: Session, order_ids: set[int]) -> dict[int, Decimal]:
         )
         .group_by(MlPaymentOps.order_id)
     )
-    return {int(order_id): Decimal(fee) for order_id, fee in rows if fee and Decimal(fee) > 0}
+    return {
+        int(order_id): Fee(billed=Decimal(billed), coupon=Decimal(kept) if kept and kept > 0 else Decimal(billed))
+        for order_id, billed, kept in rows
+        if billed and Decimal(billed) > 0
+    }
 
 
 def store_names(db: Session) -> dict[int, str]:
@@ -268,6 +289,38 @@ def _split(fee: Decimal, weights: list[Decimal]) -> list[Decimal]:
     return shares
 
 
+def _packs(
+    db: Session, orders: dict[int, MlOrdersOps], fees: dict[int, Fee], stores: dict[int, Optional[str]]
+) -> dict[int, tuple[Decimal, Decimal]]:
+    """The coupon and the items total of each order's cart: the orders of its `pack_id` and store with a seller-funded
+    coupon, also those outside the orders read, so a cart is the same whatever range is asked. Orders alone in their
+    cart are absent."""
+    pack_ids = {int(o.pack_id) for o in orders.values() if o.pack_id is not None}
+    if not pack_ids:
+        return {}
+    pack_of = {
+        int(order_id): int(pack_id)
+        for order_id, pack_id in db.query(MlOrdersOps.order_id, MlOrdersOps.pack_id).filter(
+            MlOrdersOps.pack_id.in_(pack_ids)
+        )
+    }
+    unread = set(pack_of) - set(fees)
+    all_fees = {**_fees(db, unread), **fees}
+    all_stores = {**(_stores(db, unread) if unread else {}), **stores}
+    carts: dict[tuple[int, Optional[str]], list[int]] = {}
+    for order_id, pack_id in pack_of.items():
+        if order_id in all_fees:
+            carts.setdefault((pack_id, all_stores.get(order_id)), []).append(order_id)
+    shared = [members for members in carts.values() if len(members) > 1]
+    figures = _order_figures(db, {order_id for members in shared for order_id in members})
+    out: dict[int, tuple[Decimal, Decimal]] = {}
+    for members in shared:
+        coupon = sum((all_fees[order_id].coupon for order_id in members), Decimal("0"))
+        total = sum((figures[order_id].gross for order_id in members), Decimal("0"))
+        out.update({order_id: (coupon, total) for order_id in members})
+    return out
+
+
 def _lines(
     db: Session, lo: Optional[datetime], hi: Optional[datetime], order_ids: Optional[set[int]] = None
 ) -> tuple[list[CouponLine], dict[int, Sale]]:
@@ -296,9 +349,11 @@ def _lines(
     ):
         discounts.setdefault(int(line.order_id), []).append(line)
     stores = _stores(db, set(fees))
+    packs = _packs(db, orders, fees, stores)
 
     out: list[CouponLine] = []
-    for order_id, fee in fees.items():
+    for order_id, order_fee in fees.items():
+        fee, coupon = order_fee.billed, order_fee.coupon
         order_items = items.get(order_id, [])
         bases: dict[str, Decimal] = {}
         for item in order_items:
@@ -309,22 +364,29 @@ def _lines(
         order = orders.get(order_id)
         total = order.total_amount if order is not None else None
         cart = sum(bases.values(), Decimal("0")) or total
+        pack_coupon, pack_total = packs.get(order_id, (coupon, None))
         common = dict(
-            order_id=order_id, sold_at=sales[order_id].sold_at, cart=cart, tienda=stores.get(order_id), order_coupon=fee
+            order_id=order_id,
+            sold_at=sales[order_id].sold_at,
+            cart=cart,
+            tienda=stores.get(order_id),
+            pack_coupon=pack_coupon,
+            pack_total=pack_total,
+            buyer_id=int(order.buyer_id) if order is not None and order.buyer_id is not None else None,
         )
         found = discounts.get(order_id)
         if found and any((line.amount_seller or 0) > 0 for line in found):
             # A mixed order: the fee is the seller's coupon, never ML's own line.
             found = [line for line in found if (line.amount_seller or 0) > 0]
         if found:
-            shares = _split(fee, [line.amount_total or Decimal("0") for line in found])
-            for line, share in zip(found, shares):
+            weights = [line.amount_total or Decimal("0") for line in found]
+            for line, share, whole in zip(found, _split(fee, weights), _split(coupon, weights)):
                 out.append(
                     CouponLine(
                         detail_index=int(line.detail_index),
                         item_index=int(line.item_index),
                         amount_seller=share,
-                        amount_total=line.amount_total or share,
+                        amount_total=line.amount_total or whole,
                         base=bases.get(str(line.item_id), total),
                         item_id=line.item_id,
                         **common,
@@ -334,17 +396,19 @@ def _lines(
         priced = [item for item in order_items if item.unit_price is not None]
         if not priced:
             out.append(
-                CouponLine(detail_index=-1, item_index=0, amount_seller=fee, amount_total=fee, base=cart, **common)
+                CouponLine(detail_index=-1, item_index=0, amount_seller=fee, amount_total=coupon, base=cart, **common)
             )
             continue
         weights = [item.unit_price * (item.quantity or 1) for item in priced]
-        for index, (item, share, weight) in enumerate(zip(priced, _split(fee, weights), weights)):
+        for index, (item, share, whole, weight) in enumerate(
+            zip(priced, _split(fee, weights), _split(coupon, weights), weights)
+        ):
             out.append(
                 CouponLine(
                     detail_index=-1,
                     item_index=index,
                     amount_seller=share,
-                    amount_total=share,
+                    amount_total=whole,
                     base=weight,
                     item_id=str(item.item_id),
                     **common,

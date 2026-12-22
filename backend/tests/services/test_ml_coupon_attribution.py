@@ -5,6 +5,7 @@ ML-funded lines are not ours."""
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime, timezone
 from decimal import Decimal
 
@@ -210,3 +211,37 @@ def test_a_campaign_whose_cap_is_below_the_coupon_is_not_a_candidate() -> None:
     new_foll = _with_used(NEW_FOLL, 209)
     got = attribute([line(80, "30000", "250000")], [carritos, foll, new_foll], picks={})[(80, 0, 0)]
     assert (got.how, got.campaign_id, got.candidates) == ("auto", NEW_FOLL.campaign_id, (NEW_FOLL.campaign_id,))
+
+
+# PR 2832 round 2: ML's `used_coupons` counts distinct buyers (gbs: 217 orders of 209 buyers, ML 209).
+def _bought(order_id: int, buyer: int, amount: str = "30000", base: str = "400000", hour: int = 15) -> CouponLine:
+    return replace(line(order_id, amount, base, sold_at=SOLD.replace(hour=hour)), buyer_id=buyer)
+
+
+def test_the_room_counts_buyers_not_orders() -> None:
+    """Recompra has two uses by ML; one buyer's two 10 % orders are one of them, so another buyer's capped sale fits."""
+    recompra, new_foll = _with_used(RECOMPRA, 2), _with_used(NEW_FOLL, 0)
+    third = _with_used(CampaignRule(1996400, DEC, JAN, Decimal("15"), Decimal("30000")), 9)
+    lines = [_bought(1, 7, "3376.8", "33768"), _bought(2, 7, "5000", "50000"), _bought(3, 8)]
+    got = attribute(lines, [recompra, new_foll, third], picks={})
+    assert got[(3, 0, 0)].campaign_id == RECOMPRA.campaign_id
+
+
+def test_a_buyer_already_in_a_full_campaign_still_fits() -> None:
+    recompra, new_foll = _with_used(RECOMPRA, 1), _with_used(NEW_FOLL, 9)
+    lines = [_bought(1, 7, hour=10), _bought(2, 7, hour=12), _bought(3, 8, hour=11)]
+    got = attribute(lines, [recompra, new_foll], picks={})
+    assert [got[(n, 0, 0)].campaign_id for n in (1, 2, 3)] == [
+        RECOMPRA.campaign_id,
+        RECOMPRA.campaign_id,
+        NEW_FOLL.campaign_id,
+    ]
+
+
+def test_a_pick_into_a_campaign_not_live_at_the_sale_takes_no_room() -> None:
+    november = datetime(2026, 11, 20, 15, 0, tzinfo=timezone.utc)
+    recompra, new_foll = _with_used(RECOMPRA, 1), _with_used(NEW_FOLL, 9)
+    picked = line(1, "7000", "100000", sold_at=november)
+    got = attribute([picked, line(2, "30000", "400000")], [recompra, new_foll], picks={(1, 0, 0): 1996224})
+    assert got[(1, 0, 0)].campaign_id == RECOMPRA.campaign_id
+    assert got[(2, 0, 0)].campaign_id == RECOMPRA.campaign_id

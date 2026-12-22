@@ -6,15 +6,15 @@ ML never links a sale to its `C-MLA…` campaign (`/orders/{id}/discounts` carri
   charge) are attributed: ML-funded coupons are not ours;
 - a campaign is a candidate when it was live at the sale (`start <= sold_at <= finish`, an open bound counts as live),
   belongs to the order's store (a campaign or an order with no known store matches any), the order's cart reaches its
-  minimum purchase (`min_purchase_amount`, as ML applies it), the order's coupon is not above its cap
-  (`max_discount`: ML never charges more), and either its percentage matches the line
-  (`amount_total / base` between `SHARE_FLOOR` of it and `TOLERANCE_PP` points above) or the order's whole coupon is
-  exactly its cap (`max_discount`) and its percentage of the cart reaches that cap;
+  minimum purchase (`min_purchase_amount`, as ML applies it), the cart's coupon is not above its cap
+  (`max_discount`: ML never charges more; the cart is every order of the pack), and either its percentage matches the
+  line (`amount_total / base` between `SHARE_FLOOR` of it and `TOLERANCE_PP` points above) or the cart's whole coupon
+  is exactly its cap and its percentage of the cart reaches that cap;
 - one candidate: automatic (`auto`); none: "Sin asignar" (`none`); more than one, until someone picks another:
   - when ML counted the uses of any candidate (`used_coupons`, cupones-igualar-ml S1: same-start campaigns with the same
     cap matched alike, and the age rule gave NEW FOLL's capped sales to Recompra, which ML says was used once), ML's
-    count decides (`ml_used`): first a candidate with room left (its count minus the orders already in it: automatic
-    and picked ones first, then these, by sale time), then one ML never read (a seed), then the largest count; a
+    count decides (`ml_used`): first a candidate with room left (its count, which is of distinct buyers, minus the other
+    buyers already in it: those of automatic sales and of picks live at the sale first, then these, by sale time), then one ML never read (a seed), then the largest count; a
     candidate ML says was never used comes last; the oldest breaks a tie inside each of those tiers; the other lines
     of a sale already in one of the candidates stay with it (one coupon per sale);
   - otherwise the oldest of them takes it (`oldest`, owner 21/12: the earliest start, an open start first, the lowest
@@ -52,7 +52,9 @@ class CampaignRule:
     max_discount: Optional[Decimal]
     min_purchase: Optional[Decimal] = None
     tienda: Optional[str] = None  # the store the campaign runs in (`ml_tiendas_oficiales.nombre`); None: unknown
-    used_coupons: Optional[int] = None  # ML's count of the campaign's used coupons; None: ML never read it (a seed)
+    used_coupons: Optional[int] = (
+        None  # ML's count of the buyers who used the campaign's coupon; None: ML never read it (a seed)
+    )
 
 
 @dataclass(frozen=True)
@@ -67,11 +69,18 @@ class CouponLine:
     item_id: Optional[str] = None
     cart: Optional[Decimal] = None  # the order's items total: what ML checks the minimum purchase against
     tienda: Optional[str] = None  # the order's store (`ml_tiendas_oficiales.nombre`); None: unknown
-    order_coupon: Optional[Decimal] = None  # the order's whole seller-funded coupon (one coupon per sale)
+    # ML caps the coupon of the whole cart (gbs, PR 2832: two orders of one pack sum the $30.000 cap):
+    pack_coupon: Optional[Decimal] = None  # the seller-funded coupon of the cart's orders; None: the line's own
+    pack_total: Optional[Decimal] = None  # the items total of those orders; None: `cart`
+    buyer_id: Optional[int] = None  # ML's `used_coupons` counts buyers; None: unknown, the order counts as one
 
     @property
     def key(self) -> LineKey:
         return (self.order_id, self.detail_index, self.item_index)
+
+    @property
+    def buyer(self) -> tuple[str, int]:
+        return ("order", self.order_id) if self.buyer_id is None else ("buyer", self.buyer_id)
 
 
 @dataclass(frozen=True)
@@ -90,8 +99,8 @@ def _matches(rule: CampaignRule, line: CouponLine) -> bool:
         return False
     if rule.min_purchase is not None and line.cart is not None and line.cart < rule.min_purchase:
         return False
-    coupon = line.order_coupon if line.order_coupon is not None else line.amount_total
-    whole = line.cart if line.cart is not None else line.base
+    coupon = line.pack_coupon if line.pack_coupon is not None else line.amount_total
+    whole = next((total for total in (line.pack_total, line.cart, line.base) if total is not None), None)
     if rule.max_discount is not None and coupon > rule.max_discount:
         # ML never charges a coupon above its cap (gbs 22/12: $30.000 coupons went to FOLL, capped at $24.000).
         return False
@@ -123,7 +132,7 @@ def _oldest(found: tuple[int, ...], by_id: Mapping[int, CampaignRule]) -> int:
 
 def _by_ml_use(found: tuple[int, ...], by_id: Mapping[int, CampaignRule], taken: Mapping[int, int]) -> int:
     """The candidate ML's counts point to: room left, then never read by ML, then the largest count, never-used last;
-    the oldest inside a tier. `taken`: the orders each campaign already has."""
+    the oldest inside a tier. `taken`: the other buyers each campaign already has."""
 
     def rank(number: int) -> tuple[int, int, tuple[bool, datetime, int]]:
         used = by_id[number].used_coupons
@@ -156,8 +165,18 @@ def attribute(
     by_order: dict[int, Optional[int]] = {key[0]: picked for key, picked in picks.items()}
     out: dict[LineKey, Attribution] = {}
     tied: list[tuple[CouponLine, tuple[int, ...]]] = []
-    # The orders each campaign has (one coupon per sale), for ML's room: automatic and picked ones first.
+    # The orders each campaign has (one coupon per sale) and the buyers that fill ML's room: automatic and picked ones
+    # first.
     orders_in: dict[int, set[int]] = {}
+    buyers_in: dict[int, set[tuple[str, int]]] = {}
+
+    def put(line: CouponLine, number: int) -> None:
+        orders_in.setdefault(number, set()).add(line.order_id)
+        # A pick into a campaign not live at the sale (or no longer stored) is not one of ML's uses; counting it would
+        # also make the result depend on whether the range reads that sale.
+        if line.order_id not in refunded and number in by_id and _live(by_id[number], line.sold_at):
+            buyers_in.setdefault(number, set()).add(line.buyer)
+
     for line in lines:
         if not line.amount_seller or line.amount_seller <= 0:
             continue
@@ -173,7 +192,7 @@ def attribute(
         else:
             out[line.key] = Attribution(NONE, None, found)
         if out[line.key].campaign_id is not None:
-            orders_in.setdefault(out[line.key].campaign_id, set()).add(line.order_id)
+            put(line, out[line.key].campaign_id)
     for line, found in sorted(tied, key=lambda pair: (pair[0].sold_at, pair[0].key)):
         if all(by_id[number].used_coupons is None for number in found):
             out[line.key] = Attribution(OLDEST, _oldest(found, by_id), found)
@@ -183,8 +202,8 @@ def attribute(
         if already:
             chosen = _oldest(tuple(already), by_id)
         else:
-            taken = {number: len(orders_in.get(number, set()) - refunded) for number in found}
+            taken = {number: len(buyers_in.get(number, set()) - {line.buyer}) for number in found}
             chosen = _by_ml_use(found, by_id, taken)
         out[line.key] = Attribution(ML_USED, chosen, found)
-        orders_in.setdefault(chosen, set()).add(line.order_id)
+        put(line, chosen)
     return out

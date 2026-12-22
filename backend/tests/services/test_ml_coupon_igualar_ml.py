@@ -7,7 +7,10 @@ from __future__ import annotations
 from datetime import date, datetime, timezone
 from decimal import Decimal
 
-from app.models.ml_coupon_campaign import MlCouponCampaign
+from app.models.ml_coupon_campaign import MlCouponAssignment, MlCouponCampaign
+from app.models.ml_order_discounts import MlOrderDiscountLine
+from app.models.ml_orders_ops import MlOrdersOps
+from app.models.ml_payments import MlPaymentCharge, MlPaymentOps
 from app.services.ml_coupon_campaigns import report
 from tests.services.test_ml_coupon_campaigns_report import SYNC, sale
 
@@ -106,3 +109,108 @@ def test_the_decision_holds_through_a_chain_of_overlapping_campaigns(db) -> None
 
     assert decided(date(2026, 8, 1), date(2026, 10, 31)) == {1: 30, 2: 20, 3: 10}
     assert decided(date(2026, 10, 5), date(2026, 10, 15)) == {3: 10}
+
+
+def _order(db, order_id: int, **values) -> None:
+    db.flush()
+    db.query(MlOrdersOps).filter(MlOrdersOps.order_id == order_id).update(values)
+
+
+def _campaign_of(db, desde: date = date(2026, 12, 1), hasta: date = date(2026, 12, 31)) -> dict[int, int | None]:
+    return {key[0]: a.campaign_id for key, a in report.range_sales(db, desde, hasta).attributed.items()}
+
+
+def test_a_pick_outside_the_campaign_dates_does_not_depend_on_the_range(db) -> None:
+    """Review S1: a November sale picked into December's Recompra took its room only when the range had November."""
+    campaign(db, 1996251, "TO NEW FOLL", "15", 209)
+    campaign(db, 1996224, "Recompra", "10", 1)
+    sale(db, 1, "100000", "7000", approved_at=datetime(2026, 11, 20, 15, 0, tzinfo=timezone.utc))
+    sale(db, 2, "400000", "30000", approved_at=EARLY)
+    db.add(MlCouponAssignment(order_id=1, detail_index=0, item_index=0, campaign_id=1996224, assigned_by_id=7))
+    db.commit()
+    assert _campaign_of(db)[2] == _campaign_of(db, date(2026, 11, 1))[2] == 1996224
+
+
+def test_a_cancelled_sale_takes_no_room(db) -> None:
+    campaign(db, 1996251, "TO NEW FOLL", "15", 209)
+    campaign(db, 1996224, "Recompra", "10", 1)
+    sale(db, 1, "33768", "3376.8", approved_at=EARLY)
+    sale(db, 2, "400000", "30000", approved_at=LATE)
+    _order(db, 1, status="cancelled")
+    db.commit()
+    assert _campaign_of(db)[2] == 1996224
+
+
+def test_the_buyers_come_from_the_orders(db) -> None:
+    campaign(db, 1996251, "TO NEW FOLL", "15", 209)
+    campaign(db, 1996224, "Recompra", "10", 2)
+    for order_id, price, coupon, buyer in [
+        (1, "33768", "3376.8", 7),
+        (2, "50000", "5000", 7),
+        (3, "400000", "30000", 8),
+    ]:
+        sale(db, order_id, price, coupon)
+        _order(db, order_id, buyer_id=buyer)
+    db.commit()
+    assert _campaign_of(db)[3] == 1996224
+
+
+def test_the_cap_is_compared_with_the_approved_payments_coupon(db) -> None:
+    """Review S3: a refunded payment and the approved one that replaced it each carry the $20.000 coupon_fee; their sum
+    is above the cap, the coupon is not. Also with no discount line, when the percentage is read from the fee."""
+    campaign(db, 1996251, "TO NEW FOLL", "15", 209)
+    for order_id, with_line in [(1, True), (2, False)]:
+        sale(db, order_id, "133334", "20000", approved_at=EARLY)
+        db.add(
+            MlPaymentOps(
+                payment_id=order_id * 10 + 1,
+                order_id=order_id,
+                status="refunded",
+                transaction_amount=Decimal("113334"),
+                transaction_amount_refunded=Decimal("113334"),
+                date_approved=EARLY,
+            )
+        )
+        db.add(MlPaymentCharge(payment_id=order_id * 10 + 1, name="coupon_fee", type="coupon", amount=Decimal("20000")))
+        if not with_line:
+            db.flush()
+            db.query(MlOrderDiscountLine).filter(MlOrderDiscountLine.order_id == order_id).delete()
+    db.commit()
+    assert _campaign_of(db) == {1: 1996251, 2: 1996251}
+    # The cost stays the coupon paid once.
+    assert {s.order_id: s.amount for s in report.range_sales(db, date(2026, 12, 1), date(2026, 12, 31)).sales} == {
+        1: Decimal("20000.00"),
+        2: Decimal("20000.00"),
+    }
+
+
+def _cart(db) -> None:
+    """gbs case 4: one cart, two orders, 16.779,74 + 13.220,26 = the $30.000 cap. Neither order reaches it alone."""
+    campaign(db, 1996251, "TO NEW FOLL", "15", 209)
+    sale(db, 1, "223730", "16779.74", approved_at=EARLY)
+    sale(db, 2, "176270", "13220.26", approved_at=LATE)
+    for order_id in (1, 2):
+        _order(db, order_id, pack_id=2000016457783633, buyer_id=7)
+    db.commit()
+
+
+def test_the_cap_applies_to_the_whole_cart(db) -> None:
+    _cart(db)
+    assert _campaign_of(db) == {1: 1996251, 2: 1996251}
+    # The other order of the cart is read even when the range leaves it out, also with no ML count to widen it.
+    db.query(MlCouponCampaign).update({"used_coupons": None})
+    db.commit()
+    assert _campaign_of(db, date(2026, 12, 6), date(2026, 12, 6)) == {1: 1996251}
+
+
+def test_a_cart_above_a_campaigns_cap_does_not_take_it(db) -> None:
+    """Two 12 % orders of one cart: 18.000 + 12.000 is above FOLL's 24.000 cap, so FOLL cannot have given them."""
+    campaign(db, 1996291, "FOLL", "12", 12)
+    db.flush()
+    db.query(MlCouponCampaign).update({"max_discount": Decimal("24000")})
+    sale(db, 1, "150000", "18000", approved_at=EARLY)
+    sale(db, 2, "100000", "12000", approved_at=EARLY)
+    for order_id in (1, 2):
+        _order(db, order_id, pack_id=99)
+    db.commit()
+    assert _campaign_of(db) == {1: None, 2: None}
