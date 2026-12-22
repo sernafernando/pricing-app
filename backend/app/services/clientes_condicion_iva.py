@@ -87,6 +87,7 @@ DNI = "dni"
 CUIT_INVALIDO = "cuit_invalido"
 RECIENTE = "reciente"
 ERROR_ARCA = "error_arca"
+SIN_PERSONA_ARCA = "sin_persona_arca"
 SIN_CLIENTE = "sin_cliente"
 RESULTADOS = (
     CORREGIDA,
@@ -98,8 +99,14 @@ RESULTADOS = (
     CUIT_INVALIDO,
     RECIENTE,
     ERROR_ARCA,
+    SIN_PERSONA_ARCA,
     SIN_CLIENTE,
 )
+
+# ARCA's answer for a CUIT it does not know (`afip_service`): an answer about this customer, not an outage.
+_PERSONA_NO_ENCONTRADA = "No se encontró persona en AFIP"
+# Consecutive ARCA failures after which a batch stops asking (ARCA or WSAA is down; the rest stay due).
+FALLOS_PARA_CORTAR = 3
 
 _LARGO_CONDICION = ClienteCondicionIva.__table__.c.condicion_fiscal.type.length
 
@@ -223,7 +230,17 @@ async def consultar(candidato: Candidato, afip: Optional[ConsultaPadron], now: d
     try:
         servicio = afip or AfipService()
         persona, _ = await asyncio.wait_for(servicio.get_persona(candidato.documento), CONSULTA_TIMEOUT_SECONDS)
-    except (AfipServiceError, TimeoutError, httpx.HTTPError) as exc:
+    except AfipServiceError as exc:
+        if exc.message == _PERSONA_NO_ENCONTRADA:
+            logger.info("AFIP corrector: cust_id=%s not found in ARCA, nothing changed", candidato.cust_id)
+            return Respuesta(candidato, resultado=SIN_PERSONA_ARCA)
+        logger.warning(
+            "AFIP corrector: ARCA did not answer for cust_id=%s (%s), nothing changed",
+            candidato.cust_id,
+            exc.message,
+        )
+        return Respuesta(candidato, resultado=ERROR_ARCA)
+    except (TimeoutError, httpx.HTTPError) as exc:
         logger.warning(
             "AFIP corrector: ARCA did not answer for cust_id=%s (%s), nothing changed",
             candidato.cust_id,
@@ -270,7 +287,7 @@ def aplicar(
         return respuesta.resultado
     estado = _estado(db, cust_id)
     estado.verificada_el = now
-    if respuesta.resultado is not None:  # CF_GUARDADO, CUIT_INVALIDO: settled without ARCA until the next period
+    if respuesta.resultado is not None:  # CF_GUARDADO, CUIT_INVALIDO, SIN_PERSONA_ARCA: settled until the next period
         db.flush()
         return respuesta.resultado
 
@@ -376,9 +393,9 @@ async def verificar_clientes_tn(
     """Run the corrector on the customers of recently linked TN orders. Commits its own writes.
 
     Three steps, so no connection sits idle in a transaction while ARCA answers: read the candidates in one session,
-    ask ARCA with none open, then apply every answer in a second session. Stops asking when ARCA fails (the rest
-    would fail the same way and stay due) or when less than one ARCA timeout is left before `deadline`.
-    Returns a count per outcome."""
+    ask ARCA with none open, then apply every answer in a second session. One customer's failure never stops the
+    others; `FALLOS_PARA_CORTAR` failures in a row do (ARCA or WSAA is down: the rest would fail the same way and
+    stay due), and so does less than one ARCA timeout left before `deadline`. Returns a count per outcome."""
     now = now or datetime.now(timezone.utc)
     contadores = {r: 0 for r in RESULTADOS}
     with abrir_sesion() as db:
@@ -386,13 +403,23 @@ async def verificar_clientes_tn(
     if not lote:
         return contadores
 
+    if afip is None:
+        try:
+            afip = AfipService()  # once per batch: it rebuilds the certificate from settings
+        except AfipServiceError as exc:
+            logger.warning("AFIP corrector: AFIP not usable (%s), nothing checked", exc.message)
+            contadores[ERROR_ARCA] = len(lote)
+            return contadores
+
     respuestas: list[Respuesta] = []
+    fallos_seguidos = 0
     for candidato in lote:
         if deadline and (deadline - datetime.now(timezone.utc)).total_seconds() < CONSULTA_TIMEOUT_SECONDS:
             break
         respuesta = await consultar(candidato, afip, now)
         respuestas.append(respuesta)
-        if respuesta.resultado == ERROR_ARCA:
+        fallos_seguidos = fallos_seguidos + 1 if respuesta.resultado == ERROR_ARCA else 0
+        if fallos_seguidos >= FALLOS_PARA_CORTAR:
             break
 
     with abrir_sesion() as db:

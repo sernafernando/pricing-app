@@ -387,15 +387,39 @@ def test_no_session_is_open_while_arca_answers(db, clases) -> None:
     assert contadores[corrector.CORREGIDA] == 1
 
 
-def test_the_tn_batch_stops_asking_when_arca_fails(db, clases) -> None:
+def test_one_customer_failing_never_stops_the_others(db, clases) -> None:
+    """A CUIT ARCA does not know, or one failed call, is about that customer only (GGA review)."""
     _espejo(db, 427_001)
     _espejo(db, 427_002, documento=CUIT_2)
+    _espejo(db, 427_003, documento=CUIT_3)
     _orden(db, 1, 427_001, AHORA - timedelta(hours=1))
     _orden(db, 2, 427_002, AHORA - timedelta(hours=2))
-    afip = FakeAfip({CUIT: AfipServiceError("ARCA caída (inventado)"), CUIT_2: RI})
+    _orden(db, 3, 427_003, AHORA - timedelta(hours=3))
+    afip = FakeAfip(
+        {
+            CUIT: AfipServiceError("No se encontró persona en AFIP"),
+            CUIT_2: AfipServiceError("ARCA no respondió (inventado)"),
+            CUIT_3: RI,
+        }
+    )
 
     contadores = asyncio.run(corrector.verificar_clientes_tn(_Sesiones(db), afip=afip, now=AHORA))
 
-    assert afip.consultados == [CUIT]
-    assert contadores[corrector.ERROR_ARCA] == 1
-    assert contadores[corrector.CORREGIDA] == 0
+    assert afip.consultados == [CUIT, CUIT_2, CUIT_3]
+    assert (contadores[corrector.SIN_PERSONA_ARCA], contadores[corrector.ERROR_ARCA]) == (1, 1)
+    assert contadores[corrector.CORREGIDA] == 1
+    assert corrector.como_utc(_estado(db, 427_001).verificada_el) == AHORA  # settled: not asked again today
+    assert _estado(db, 427_002) is None  # no answer: asked again next run
+
+
+def test_the_tn_batch_stops_after_consecutive_arca_failures(db, clases) -> None:
+    cuits = [CUIT, CUIT_2, CUIT_3, "20111111112"]
+    for i, cuit in enumerate(cuits):
+        _espejo(db, 427_001 + i, documento=cuit)
+        _orden(db, i + 1, 427_001 + i, AHORA - timedelta(hours=i + 1))
+    afip = FakeAfip({cuit: AfipServiceError("ARCA caída (inventado)") for cuit in cuits})
+
+    contadores = asyncio.run(corrector.verificar_clientes_tn(_Sesiones(db), afip=afip, now=AHORA))
+
+    assert afip.consultados == cuits[: corrector.FALLOS_PARA_CORTAR]
+    assert contadores[corrector.ERROR_ARCA] == corrector.FALLOS_PARA_CORTAR

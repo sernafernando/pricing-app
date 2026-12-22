@@ -88,7 +88,15 @@ class TiendaNubeOrdersHandler:
         # customer it could not check stays due for the next one.
         try:
             detail["condicion_iva"] = asyncio.run(_verificar_condicion_iva(ctx.deadline))
-        except (SQLAlchemyError, afip_service.AfipServiceError, TypeError, ValueError, KeyError, AttributeError) as exc:
+        except (
+            SQLAlchemyError,
+            afip_service.AfipServiceError,
+            RuntimeError,
+            TypeError,
+            ValueError,
+            KeyError,
+            AttributeError,
+        ) as exc:
             logger.warning("tienda_nube.orders: AFIP corrector failed, nothing corrected: %s", type(exc).__name__)
             detail["condicion_iva_error"] = type(exc).__name__
         logger.info("tienda_nube.orders: %s", detail)
