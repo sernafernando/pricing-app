@@ -18,10 +18,21 @@ from tests.services.sell._schema import throwaway_schema
 
 pytestmark = pytest.mark.postgres
 
+# What Pricing received on each OC line (control ingresos, Depósito partial receipts), subtracted from the pending
+# units: empty stand-ins with the columns the read uses (the real tables reference pedidos and usuarios).
+RECEPCIONES = (
+    "CREATE TABLE pedido_compra_ingresos (id SERIAL PRIMARY KEY, oc_comp_id INTEGER, oc_bra_id INTEGER, "
+    "oc_poh_id BIGINT, pod_id BIGINT, cantidad_recibida NUMERIC(18, 6) NOT NULL)",
+    "CREATE TABLE pedido_compra_arribo_progreso (id SERIAL PRIMARY KEY, oc_comp_id INTEGER, oc_bra_id INTEGER, "
+    "oc_poh_id BIGINT, pod_id BIGINT NOT NULL, cantidad NUMERIC(18, 6) NOT NULL)",
+)
+
 
 @pytest.fixture(scope="module")
 def engine() -> Iterator[Engine]:
-    with throwaway_schema("d3d_oc", [PurchaseOrderHeader.__table__, PurchaseOrderDetail.__table__]) as engine:
+    with throwaway_schema(
+        "d3d_oc", [PurchaseOrderHeader.__table__, PurchaseOrderDetail.__table__], RECEPCIONES
+    ) as engine:
         yield engine
 
 
@@ -30,7 +41,12 @@ def db(engine: Engine) -> Iterator[Session]:
     with sessionmaker(bind=engine, autoflush=False)() as session:
         yield session
     with engine.begin() as conn:
-        conn.execute(text("TRUNCATE tb_purchase_order_header, tb_purchase_order_detail"))
+        conn.execute(
+            text(
+                "TRUNCATE tb_purchase_order_header, tb_purchase_order_detail, pedido_compra_ingresos, "
+                "pedido_compra_arribo_progreso"
+            )
+        )
 
 
 def hace(dias: float) -> datetime:
@@ -61,6 +77,28 @@ class TestOcPendiente:
         db.commit()
 
         assert oc_pendiente_por_item(db, [11, 12, 13, 14]) == {11: Decimal("13")}
+
+    def test_what_pricing_received_on_a_line_is_not_pending(self, db: Session) -> None:
+        self._oc(db, 1, 11, "10", None, False)
+        self._oc(db, 2, 11, "5", None, False)
+        self._oc(db, 3, 12, "6", None, False)
+        db.commit()
+        db.execute(
+            text(
+                "INSERT INTO pedido_compra_ingresos (oc_comp_id, oc_bra_id, oc_poh_id, pod_id, cantidad_recibida) "
+                "VALUES (1, 1, 1, 10, 3), (1, 1, 2, 20, 9), (1, 1, 3, 30, 6)"
+            )
+        )
+        db.execute(
+            text(
+                "INSERT INTO pedido_compra_arribo_progreso (oc_comp_id, oc_bra_id, oc_poh_id, pod_id, cantidad) "
+                "VALUES (1, 1, 1, 10, 4)"
+            )
+        )
+        db.commit()
+
+        # line 1: 10 - max(3, 4); line 2 over-received counts 0; item 12 fully received
+        assert oc_pendiente_por_item(db, [11, 12]) == {11: Decimal("6")}
 
     def test_no_products_asks_nothing(self, db: Session) -> None:
         assert oc_pendiente_por_item(db, []) == {}

@@ -13,6 +13,7 @@ from app.models.purchase_order_detail import PurchaseOrderDetail
 from tests.routers.test_ml_publications_view_kpis import pg, view_pg  # noqa: F401
 from tests.routers.test_ml_publications_view_pxq import PRODUCTS_URL, linked, reader  # noqa: F401
 from tests.services.ml_publications.conftest import mlpub_pg  # noqa: F401
+from tests.services.test_oc_pendiente_postgres import RECEPCIONES
 
 pytestmark = pytest.mark.postgres
 
@@ -26,7 +27,12 @@ def pendientes(client, headers) -> dict[str, float | None]:
 @pytest.fixture()
 def ordenes(pg):
     PurchaseOrderDetail.__table__.create(pg, checkfirst=True)
+    with pg.begin() as conn:
+        for statement in RECEPCIONES:
+            conn.execute(text(statement))
     yield
+    with pg.begin() as conn:
+        conn.execute(text("DROP TABLE IF EXISTS pedido_compra_ingresos, pedido_compra_arribo_progreso"))
     PurchaseOrderDetail.__table__.drop(pg, checkfirst=True)
 
 
