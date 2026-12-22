@@ -167,6 +167,18 @@ def test_the_proposer_admin_cannot_approve(mcp_client, conn, writer, db, product
     assert db.query(McpWritePlan).one().aprobado_at is None
 
 
+def test_the_proposer_never_approves_their_own_plan_even_with_the_permission(
+    mcp_client, conn, writer, rol_admin, grant_permiso, db, productos
+):
+    grant_permiso(rol_admin, PERMISO)  # e.g. an override given to the proposer by mistake
+    planned = plan(mcp_client, conn, [{"item_id": ITEM, "markup": 30}])
+    response = aprobar(mcp_client, writer, planned["plan_id"])
+    assert response.status_code == 403 and "no puede aprobarlo" in response.json()["error"]["message"]
+    result, text = apply(mcp_client, conn, planned)
+    assert result["isError"] is True and "sin_aprobar" in text
+    assert productos.writes == []
+
+
 def test_owner_approves_then_apply_writes_the_first_clasica_with_audit(mcp_client, conn, owner, db, productos):
     planned = plan(mcp_client, conn, [{"item_id": ITEM, "markup": 30}, {"item_id": CON_CLASICA, "markup": 30}])
 

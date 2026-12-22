@@ -257,6 +257,8 @@ def approve_plan(db: Session, aprobador_id: int, plan_id: str) -> dict[str, Any]
         raise WriteError("token", "el plan venció: que la persona genere uno nuevo", 409)
     if plan.plan_hash != _plan_hash(plan.tool, plan.motivo, plan.limites, plan.filas):
         raise WriteError("token", "el plan guardado no coincide con su firma", 409)
+    if plan.usuario_id == aprobador_id:
+        raise WriteError("denegada", "quien pidió el plan no puede aprobarlo: lo aprueba otra persona", 403)
     if plan.aprobado_at is None:
         plan.aprobado_por_id = aprobador_id
         plan.aprobado_at = store.now()
@@ -285,10 +287,13 @@ def _load_plan(db: Session, ctx: WriteContext, tool: str, plan_id: Any, token: A
     if plan.used_at is not None:
         raise WriteError("ya_aplicado", "ese plan ya se aplicó: no se escribió nada nuevo", 409, result=plan.resultado)
     if store.aware(plan.expires_at) <= store.now():
-        raise WriteError("token", "el plan venció (15 minutos): generá uno nuevo", 409)
+        vigencia = "24 horas" if plan.requiere_aprobacion else "15 minutos"
+        raise WriteError("token", f"el plan venció ({vigencia}): generá uno nuevo", 409)
     if plan.plan_hash != _plan_hash(plan.tool, plan.motivo, plan.limites, plan.filas):
         raise WriteError("token", "el plan guardado no coincide con su firma", 409)
-    if plan.requiere_aprobacion and (plan.aprobado_at is None or not may_approve(db, plan.aprobado_por_id)):
+    if plan.requiere_aprobacion and (
+        plan.aprobado_at is None or plan.aprobado_por_id == plan.usuario_id or not may_approve(db, plan.aprobado_por_id)
+    ):
         raise WriteError(
             "sin_aprobar",
             f"este plan necesita la aprobación de un usuario con el permiso {PERMISO_APROBAR} (Acciones IA → Por "
