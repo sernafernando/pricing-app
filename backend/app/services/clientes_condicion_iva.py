@@ -1,8 +1,18 @@
 """AFIP corrector on use: when a customer is used, check its IVA condition against ARCA and correct it in Pricing.
 
-Owner (22/12): "por ahora corrige solo en pricing, acordate que vamos a deprecar gbp". So the only thing written is
-Pricing's own customer record, `odoo_clientes.condicion_fiscal`, plus one `cliente_condicion_iva_historial` row per
-correction. `tb_customer` (the GBP mirror) and GBP itself are never written; the Odoo push does not carry the field.
+Owner (22/12): "por ahora corrige solo en pricing, acordate que vamos a deprecar gbp" and "si el cliente ya está
+cargado se corrige antes de pasar el pedido. Tenemos todos los clientes copiados de gbp a pricing".
+
+Where the customer lives in Pricing:
+- every GBP customer is in `tb_customer`, the GBP mirror; every GBP sync overwrites it, so a correction written there
+  would be lost (and GBP is never written);
+- a customer created from Pricing's loader also has its own record, `odoo_clientes`.
+So the corrected condition lives in `cliente_condicion_iva` (one row per customer, keyed by the shared `cust_id`) and,
+when the customer has an `odoo_clientes` row, in its `condicion_fiscal` too. One `cliente_condicion_iva_historial`
+row per correction. No `odoo_clientes` row is created here: it would be pushed to Odoo as a partner.
+
+`condicion_iva_efectiva` is what an order flow reads: the corrected condition, else Pricing's record, else the
+mirror's fiscal class.
 
 The rule "ARCA never overwrites a stored IVA condition" (#2793) stays where it was decided: proveedores.
 
@@ -14,15 +24,15 @@ Guards, from earlier decisions (handoffs/afip-corrector-pricing-tarea.md, Findin
   (afip-monotributo-gap.md §4-5): nothing changes;
 - ARCA is asked at most once per `VERIFICAR_CADA` per customer, and a failure never blocks the use.
 
-Uses wired today: a Tienda Nube order linked to the customer (`verificar_clientes_tn`, from the TN orders worker).
-Any other flow that uses a customer calls `verificar_al_usar` with its own `fuente`.
+Uses wired today: a Tienda Nube order linked to the customer (`verificar_clientes_tn`, from the TN orders worker,
+right after the link). Any other flow that uses a customer calls `verificar_al_usar` with its own `fuente`.
 """
 
 from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -32,8 +42,9 @@ import httpx
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from app.models.cliente_condicion_iva_historial import ClienteCondicionIvaHistorial
+from app.models.cliente_condicion_iva import ClienteCondicionIva, ClienteCondicionIvaHistorial
 from app.models.odoo_cliente import OdooCliente
+from app.models.tb_customer import TBCustomer
 from app.models.tb_fiscal_class import TBFiscalClass
 from app.models.tn_order import TnOrder
 from app.services.afip_service import (
@@ -44,6 +55,7 @@ from app.services.afip_service import (
     canonical_condicion_iva,
     validar_cuit,
 )
+from app.services.gbp.clientes import TIPO_DOCUMENTO_GBP
 
 logger = logging.getLogger(__name__)
 
@@ -56,6 +68,9 @@ CONSULTA_TIMEOUT_SECONDS = 15.0
 USO_TN_VENTANA = timedelta(days=1)
 # Customers checked per TN worker run (the run is every 10 minutes and has a deadline).
 LOTE_TN = 20
+
+# The GBP company whose customers the mirror holds.
+COMP_ID = 1
 
 FUENTE_TN_PEDIDO = "tn_pedido"
 FUENTES = (FUENTE_TN_PEDIDO,)
@@ -70,6 +85,7 @@ DNI = "dni"
 CUIT_INVALIDO = "cuit_invalido"
 RECIENTE = "reciente"
 ERROR_ARCA = "error_arca"
+SIN_CLIENTE = "sin_cliente"
 RESULTADOS = (
     CORREGIDA,
     COINCIDE,
@@ -80,9 +96,10 @@ RESULTADOS = (
     CUIT_INVALIDO,
     RECIENTE,
     ERROR_ARCA,
+    SIN_CLIENTE,
 )
 
-_LARGO_CONDICION = OdooCliente.__table__.c.condicion_fiscal.type.length
+_LARGO_CONDICION = ClienteCondicionIva.__table__.c.condicion_fiscal.type.length
 
 
 class ConsultaPadron(Protocol):
@@ -94,41 +111,88 @@ def como_utc(valor: datetime) -> datetime:
     return valor if valor.tzinfo else valor.replace(tzinfo=timezone.utc)
 
 
-def etiquetas_fiscales(db: Session) -> dict[str, str]:
-    """Canonical condition -> the GBP fiscal-class label (`tb_fiscal_class.fc_desc`) the loader stores for it; the
-    lowest `fc_id` wins. Read once per batch."""
-    etiquetas: dict[str, str] = {}
-    for (descripcion,) in db.execute(select(TBFiscalClass.fc_desc).order_by(TBFiscalClass.fc_id)):
-        canonica = canonical_condicion_iva(descripcion)
-        if canonica and canonica not in etiquetas:
-            etiquetas[canonica] = descripcion.strip()[:_LARGO_CONDICION]
-    return etiquetas
+def _digitos(valor: Optional[str]) -> str:
+    return "".join(ch for ch in (valor or "") if ch.isdigit())
 
 
 @dataclass(frozen=True)
 class Candidato:
-    """What the corrector needs of a customer, read before asking ARCA so no session is held while waiting."""
+    """What the corrector knows of a customer, read before asking ARCA so no session is held while waiting.
 
-    pricing_cust_id: int
+    `condicion_fiscal` is the customer's condition as Pricing sees it now (see `condicion_iva_efectiva`)."""
+
+    cust_id: int
     documento_tipo: str
     documento: str
     condicion_fiscal: Optional[str]
     verificada_el: Optional[datetime]
 
-    @classmethod
-    def de(cls, cliente: OdooCliente) -> "Candidato":
-        return cls(
-            pricing_cust_id=cliente.pricing_cust_id,
-            documento_tipo=cliente.documento_tipo,
-            documento=cliente.documento or "",
-            condicion_fiscal=cliente.condicion_fiscal,
-            verificada_el=cliente.condicion_iva_verificada_el,
+
+def candidatos(db: Session, cust_ids: Iterable[int]) -> dict[int, Candidato]:
+    """The customers Pricing holds among `cust_ids` (its own record first, else the GBP mirror), in three bulk
+    reads. An id found in neither is left out."""
+    ids = sorted({int(i) for i in cust_ids})
+    if not ids:
+        return {}
+    estados = {
+        e.cust_id: e for e in db.scalars(select(ClienteCondicionIva).where(ClienteCondicionIva.cust_id.in_(ids)))
+    }
+    propios = {
+        c.pricing_cust_id: c for c in db.scalars(select(OdooCliente).where(OdooCliente.pricing_cust_id.in_(ids)))
+    }
+    espejo = {
+        cust_id: (taxnumber, tnt_id, fc_desc)
+        for cust_id, taxnumber, tnt_id, fc_desc in db.execute(
+            select(TBCustomer.cust_id, TBCustomer.cust_taxnumber, TBCustomer.tnt_id, TBFiscalClass.fc_desc)
+            .outerjoin(TBFiscalClass, TBFiscalClass.fc_id == TBCustomer.fc_id)
+            .where(TBCustomer.comp_id == COMP_ID, TBCustomer.cust_id.in_(ids))
         )
+    }
+    resultado: dict[int, Candidato] = {}
+    for cust_id in ids:
+        estado = estados.get(cust_id)
+        propio = propios.get(cust_id)
+        if propio is not None:
+            tipo, documento, condicion = propio.documento_tipo, propio.documento or "", propio.condicion_fiscal
+        elif cust_id in espejo:
+            taxnumber, tnt_id, fc_desc = espejo[cust_id]
+            tipo = "DNI" if tnt_id == TIPO_DOCUMENTO_GBP["DNI"] else "CUIT"
+            documento, condicion = _digitos(taxnumber), fc_desc
+        else:
+            continue
+        if estado is not None and estado.condicion_fiscal:
+            condicion = estado.condicion_fiscal
+        resultado[cust_id] = Candidato(
+            cust_id=cust_id,
+            documento_tipo=tipo,
+            documento=documento,
+            condicion_fiscal=condicion.strip() if condicion else None,
+            verificada_el=estado.verificada_el if estado is not None else None,
+        )
+    return resultado
+
+
+def condicion_iva_efectiva(db: Session, cust_ids: Iterable[int]) -> dict[int, Optional[str]]:
+    """The IVA condition an order flow must use for each customer: the corrector's, else Pricing's record, else the
+    GBP mirror's fiscal class."""
+    return {cust_id: c.condicion_fiscal for cust_id, c in candidatos(db, cust_ids).items()}
+
+
+def etiquetas_fiscales(db: Session) -> dict[str, tuple[int, str]]:
+    """Canonical condition -> (fc_id, the GBP fiscal-class label the loader stores); the lowest `fc_id` wins. Read
+    once per batch."""
+    etiquetas: dict[str, tuple[int, str]] = {}
+    filas = db.execute(select(TBFiscalClass.fc_id, TBFiscalClass.fc_desc).order_by(TBFiscalClass.fc_id))
+    for fc_id, descripcion in filas:
+        canonica = canonical_condicion_iva(descripcion)
+        if canonica and canonica not in etiquetas:
+            etiquetas[canonica] = (int(fc_id), descripcion.strip()[:_LARGO_CONDICION])
+    return etiquetas
 
 
 @dataclass(frozen=True)
 class Respuesta:
-    """A candidate with what to apply: `resultado` decided without ARCA, or ARCA's `persona` (None = no answer)."""
+    """A candidate with what to apply: `resultado` decided without ARCA, or ARCA's `persona`."""
 
     candidato: Candidato
     resultado: Optional[str] = None
@@ -159,38 +223,51 @@ async def consultar(candidato: Candidato, afip: Optional[ConsultaPadron], now: d
         persona, _ = await asyncio.wait_for(servicio.get_persona(candidato.documento), CONSULTA_TIMEOUT_SECONDS)
     except (AfipServiceError, TimeoutError, httpx.HTTPError) as exc:
         logger.warning(
-            "AFIP corrector: ARCA did not answer for pricing_cust_id=%s (%s), nothing changed",
-            candidato.pricing_cust_id,
+            "AFIP corrector: ARCA did not answer for cust_id=%s (%s), nothing changed",
+            candidato.cust_id,
             type(exc).__name__,
         )
         return Respuesta(candidato, resultado=ERROR_ARCA)
     return Respuesta(candidato, persona=persona)
 
 
+def _estado(db: Session, cust_id: int) -> ClienteCondicionIva:
+    estado = db.get(ClienteCondicionIva, cust_id)
+    if estado is None:
+        estado = ClienteCondicionIva(cust_id=cust_id)
+        db.add(estado)
+    return estado
+
+
 def aplicar(
     db: Session,
-    cliente: OdooCliente,
     respuesta: Respuesta,
     *,
     fuente: str,
     now: datetime,
-    etiquetas: Optional[dict[str, str]] = None,
+    etiquetas: Optional[dict[str, tuple[int, str]]] = None,
 ) -> str:
-    """Apply one answer to the customer row: stamp it, and correct `condicion_fiscal` with a historial row on a
-    mismatch with a positive ARCA registration. Flushes, never commits. Returns one of `RESULTADOS`.
+    """Apply one answer: stamp the customer, and on a mismatch with a positive ARCA registration store the corrected
+    condition (plus `odoo_clientes.condicion_fiscal` when that row exists) with a historial row. Flushes, never
+    commits. Returns one of `RESULTADOS`.
 
-    The guards are checked again on the row as it is NOW: someone may have set it to Consumidor Final (or another
-    run stamped it) while ARCA was answering, and that must win over the answer."""
+    The guards are checked again on the customer as it is NOW: someone may have set it to Consumidor Final (or
+    another run stamped it) while ARCA was answering, and that must win over the answer."""
     if fuente not in FUENTES:
         raise ValueError(f"fuente desconocida: {fuente}")
+    cust_id = respuesta.candidato.cust_id
+    actual = candidatos(db, [cust_id]).get(cust_id)
+    if actual is None:
+        return SIN_CLIENTE
     if respuesta.resultado is None:
-        actual = _sin_consultar(Candidato.de(cliente), now)
-        if actual is not None:
-            respuesta = Respuesta(respuesta.candidato, resultado=actual)
+        guarda = _sin_consultar(actual, now)
+        if guarda is not None:
+            respuesta = Respuesta(actual, resultado=guarda)
     if respuesta.resultado in (DNI, RECIENTE, ERROR_ARCA):
         # DNI: never checked. RECIENTE: already stamped. ERROR_ARCA: left unstamped, the next use asks again.
         return respuesta.resultado
-    cliente.condicion_iva_verificada_el = now
+    estado = _estado(db, cust_id)
+    estado.verificada_el = now
     if respuesta.resultado is not None:  # CF_GUARDADO, CUIT_INVALIDO: settled without ARCA until the next period
         db.flush()
         return respuesta.resultado
@@ -198,33 +275,30 @@ def aplicar(
     arca, motivo = AfipService.derivar_condicion_iva(respuesta.persona or {})
     if arca is None or arca == CONDICION_CONSUMIDOR_FINAL_ARCA:
         db.flush()
-        logger.info(
-            "AFIP corrector: pricing_cust_id=%s unknown in ARCA (%s), nothing changed",
-            cliente.pricing_cust_id,
-            motivo or arca,
-        )
+        logger.info("AFIP corrector: cust_id=%s unknown in ARCA (%s), nothing changed", cust_id, motivo or arca)
         return SIN_DATO_ARCA
     canonica = canonical_condicion_iva(arca)
-    if canonica == canonical_condicion_iva(cliente.condicion_fiscal):
+    if canonica == canonical_condicion_iva(actual.condicion_fiscal):
         db.flush()
         return COINCIDE
 
     if etiquetas is None:
         etiquetas = etiquetas_fiscales(db)
-    nueva = etiquetas.get(canonica) if canonica else None
-    if nueva is None:
+    clase = etiquetas.get(canonica) if canonica else None
+    if clase is None:
         db.flush()
-        logger.warning(
-            "AFIP corrector: no fiscal class for %r, pricing_cust_id=%s unchanged", arca, cliente.pricing_cust_id
-        )
+        logger.warning("AFIP corrector: no fiscal class for %r, cust_id=%s unchanged", arca, cust_id)
         return SIN_CLASE_FISCAL
 
-    anterior = cliente.condicion_fiscal
-    cliente.condicion_fiscal = nueva
+    fc_id, nueva = clase
+    estado.condicion_fiscal, estado.fc_id = nueva, fc_id
+    propio = db.get(OdooCliente, cust_id)
+    if propio is not None:
+        propio.condicion_fiscal = nueva
     db.add(
         ClienteCondicionIvaHistorial(
-            pricing_cust_id=cliente.pricing_cust_id,
-            valor_anterior=anterior,
+            cust_id=cust_id,
+            valor_anterior=actual.condicion_fiscal,
             valor_nuevo=nueva,
             condicion_arca=arca,
             fuente=fuente,
@@ -232,9 +306,9 @@ def aplicar(
     )
     db.flush()
     logger.info(
-        "AFIP corrector: pricing_cust_id=%s %r -> %r (ARCA: %s, fuente=%s)",
-        cliente.pricing_cust_id,
-        anterior,
+        "AFIP corrector: cust_id=%s %r -> %r (ARCA: %s, fuente=%s)",
+        cust_id,
+        actual.condicion_fiscal,
         nueva,
         arca,
         fuente,
@@ -244,7 +318,7 @@ def aplicar(
 
 async def verificar_al_usar(
     db: Session,
-    cliente: OdooCliente,
+    cust_id: int,
     *,
     fuente: str,
     afip: Optional[ConsultaPadron] = None,
@@ -257,34 +331,36 @@ async def verificar_al_usar(
     if fuente not in FUENTES:
         raise ValueError(f"fuente desconocida: {fuente}")
     now = now or datetime.now(timezone.utc)
-    respuesta = await consultar(Candidato.de(cliente), afip, now)
-    return aplicar(db, cliente, respuesta, fuente=fuente, now=now)
+    candidato = candidatos(db, [cust_id]).get(cust_id)
+    if candidato is None:
+        return SIN_CLIENTE
+    respuesta = await consultar(candidato, afip, now)
+    return aplicar(db, respuesta, fuente=fuente, now=now)
 
 
-def _candidatos_tn(db: Session, now: datetime, limite: int) -> list[Candidato]:
-    """Pricing customers linked to a TN order in the last `USO_TN_VENTANA` and due for a check, most recent use
-    first. DNI customers are left out here: they never ask ARCA."""
+def _usados_por_tn(db: Session, now: datetime, limite: int) -> list[Candidato]:
+    """Customers linked to a TN order in the last `USO_TN_VENTANA` and due for a check, most recent use first.
+
+    DNI customers never ask ARCA and are never stamped, so they are dropped before the limit and never take a place
+    of the batch; a customer Pricing does not hold is dropped too."""
     ultimo_uso = func.max(TnOrder.cliente_matched_at)
-    ids = (
-        select(OdooCliente.pricing_cust_id)
-        .join(TnOrder, TnOrder.cliente_id == OdooCliente.pricing_cust_id)
+    consulta = (
+        select(TnOrder.cliente_id)
+        .outerjoin(ClienteCondicionIva, ClienteCondicionIva.cust_id == TnOrder.cliente_id)
         .where(
+            TnOrder.cliente_id.is_not(None),
             TnOrder.cliente_matched_at >= now - USO_TN_VENTANA,
-            OdooCliente.documento_tipo != "DNI",
             or_(
-                OdooCliente.condicion_iva_verificada_el.is_(None),
-                OdooCliente.condicion_iva_verificada_el <= now - VERIFICAR_CADA,
+                ClienteCondicionIva.verificada_el.is_(None),
+                ClienteCondicionIva.verificada_el <= now - VERIFICAR_CADA,
             ),
         )
-        .group_by(OdooCliente.pricing_cust_id)
-        .order_by(ultimo_uso.desc(), OdooCliente.pricing_cust_id)
-        .limit(limite)
+        .group_by(TnOrder.cliente_id)
+        .order_by(ultimo_uso.desc(), TnOrder.cliente_id)
     )
-    orden = [int(i) for i in db.scalars(ids)]
-    filas = {
-        f.pricing_cust_id: f for f in db.scalars(select(OdooCliente).where(OdooCliente.pricing_cust_id.in_(orden)))
-    }
-    return [Candidato.de(filas[i]) for i in orden if i in filas]
+    orden = [int(i) for i in db.scalars(consulta)]
+    por_id = candidatos(db, orden)
+    return [por_id[i] for i in orden if i in por_id and por_id[i].documento_tipo != "DNI"][:limite]
 
 
 async def verificar_clientes_tn(
@@ -304,12 +380,12 @@ async def verificar_clientes_tn(
     now = now or datetime.now(timezone.utc)
     contadores = {r: 0 for r in RESULTADOS}
     with abrir_sesion() as db:
-        candidatos = _candidatos_tn(db, now, limite)
-    if not candidatos:
+        lote = _usados_por_tn(db, now, limite)
+    if not lote:
         return contadores
 
     respuestas: list[Respuesta] = []
-    for candidato in candidatos:
+    for candidato in lote:
         if deadline and (deadline - datetime.now(timezone.utc)).total_seconds() < CONSULTA_TIMEOUT_SECONDS:
             break
         respuesta = await consultar(candidato, afip, now)
@@ -318,19 +394,8 @@ async def verificar_clientes_tn(
             break
 
     with abrir_sesion() as db:
-        filas = {
-            f.pricing_cust_id: f
-            for f in db.scalars(
-                select(OdooCliente).where(
-                    OdooCliente.pricing_cust_id.in_([r.candidato.pricing_cust_id for r in respuestas])
-                )
-            )
-        }
         etiquetas = etiquetas_fiscales(db)
         for respuesta in respuestas:
-            fila = filas.get(respuesta.candidato.pricing_cust_id)
-            if fila is not None:
-                resultado = aplicar(db, fila, respuesta, fuente=FUENTE_TN_PEDIDO, now=now, etiquetas=etiquetas)
-                contadores[resultado] += 1
+            contadores[aplicar(db, respuesta, fuente=FUENTE_TN_PEDIDO, now=now, etiquetas=etiquetas)] += 1
         db.commit()
     return contadores

@@ -1,7 +1,10 @@
 """AFIP corrector on use (afip-corrector-pricing): when a customer is used, Pricing checks its IVA condition against
-ARCA and corrects its OWN customer data (`odoo_clientes.condicion_fiscal`), with one historial row per correction.
+ARCA and corrects it in Pricing, with one historial row per correction.
 
-Owner (22/12): "por ahora corrige solo en pricing" -> GBP (`tb_customer`) is never written.
+Owner (22/12): "por ahora corrige solo en pricing" -> GBP is never written; and "si el cliente ya está cargado se
+corrige antes de pasar el pedido. Tenemos todos los clientes copiados de gbp a pricing" -> a customer that only exists
+in the GBP mirror (`tb_customer`, overwritten by every sync) is corrected too; the value lives in
+`cliente_condicion_iva`, and in `odoo_clientes.condicion_fiscal` when Pricing has its own record.
 Guards kept from earlier decisions:
 - a DNI customer is Consumidor Final and ARCA's Constancia is never asked (cargador-dni);
 - a stored Consumidor Final is never changed (CF is always a valid choice for any buyer, cargador-dni rule 3);
@@ -20,7 +23,7 @@ from typing import Any
 
 import pytest
 
-from app.models.cliente_condicion_iva_historial import ClienteCondicionIvaHistorial
+from app.models.cliente_condicion_iva import ClienteCondicionIva, ClienteCondicionIvaHistorial
 from app.models.odoo_cliente import OdooCliente
 from app.models.tb_customer import TBCustomer
 from app.models.tb_fiscal_class import TBFiscalClass
@@ -30,7 +33,9 @@ from app.services.afip_service import AfipServiceError
 
 CUIT = "20999999999"
 CUIT_2 = "27888888883"
+CUIT_3 = "27777777772"
 AHORA = datetime(2026, 12, 22, 12, 0, tzinfo=UTC)
+FC = {"RI": 1, "CF": 2, "MONO": 3, "EXENTO": 4}
 
 RI = {
     "estadoClave": "ACTIVO",
@@ -75,24 +80,40 @@ class FakeAfip:
 def clases(db) -> None:
     db.add_all(
         [
-            TBFiscalClass(fc_id=1, fc_desc="IVA Responsable Inscripto"),
-            TBFiscalClass(fc_id=2, fc_desc="Consumidor Final"),
-            TBFiscalClass(fc_id=3, fc_desc="Responsable Monotributo"),
-            TBFiscalClass(fc_id=4, fc_desc="IVA Sujeto Exento"),
+            TBFiscalClass(fc_id=FC["RI"], fc_desc="IVA Responsable Inscripto"),
+            TBFiscalClass(fc_id=FC["CF"], fc_desc="Consumidor Final"),
+            TBFiscalClass(fc_id=FC["MONO"], fc_desc="Responsable Monotributo"),
+            TBFiscalClass(fc_id=FC["EXENTO"], fc_desc="IVA Sujeto Exento"),
         ]
     )
     db.flush()
 
 
-def _cliente(
+def _espejo(db, cust_id: int = 427_001, *, documento: str = CUIT, tnt_id: int = 1, fc: str = "MONO") -> None:
+    """A customer as the GBP mirror holds it (every GBP customer is here)."""
+    db.add(
+        TBCustomer(
+            comp_id=1,
+            cust_id=cust_id,
+            cust_name="Cliente Inventado",
+            cust_taxnumber=documento,
+            tnt_id=tnt_id,
+            fc_id=FC[fc],
+        )
+    )
+    db.flush()
+
+
+def _propio(
     db,
     cust_id: int = 427_001,
     *,
     documento: str = CUIT,
     tipo: str = "CUIT",
     condicion: str | None = "Responsable Monotributo",
-    verificada_el: datetime | None = None,
 ) -> OdooCliente:
+    """A customer with Pricing's own record (created from the loader); its GBP mirror row is there too."""
+    _espejo(db, cust_id, documento=documento, tnt_id=5 if tipo == "DNI" else 1)
     fila = OdooCliente.desde_gbp(
         cust_id,
         nombre="Cliente Inventado",
@@ -100,64 +121,81 @@ def _cliente(
         documento=documento,
         origen="alta",
         condicion_fiscal=condicion,
-        condicion_iva_verificada_el=verificada_el,
     )
     db.add(fila)
     db.flush()
     return fila
 
 
+def _verificada(db, cust_id: int, cuando: datetime) -> None:
+    db.add(ClienteCondicionIva(cust_id=cust_id, verificada_el=cuando))
+    db.flush()
+
+
+def _estado(db, cust_id: int = 427_001) -> ClienteCondicionIva | None:
+    return db.get(ClienteCondicionIva, cust_id)
+
+
 def _historial(db) -> list[ClienteCondicionIvaHistorial]:
     return db.query(ClienteCondicionIvaHistorial).order_by(ClienteCondicionIvaHistorial.id).all()
 
 
-def _verificar(db, fila: OdooCliente, afip: FakeAfip) -> str:
-    return asyncio.run(corrector.verificar_al_usar(db, fila, fuente=corrector.FUENTE_TN_PEDIDO, afip=afip, now=AHORA))
+def _verificar(db, afip: FakeAfip, cust_id: int = 427_001) -> str:
+    return asyncio.run(
+        corrector.verificar_al_usar(db, cust_id, fuente=corrector.FUENTE_TN_PEDIDO, afip=afip, now=AHORA)
+    )
 
 
-def test_a_mismatch_with_a_positive_arca_registration_is_corrected_in_pricing_with_a_historial_row(db, clases) -> None:
-    fila = _cliente(db, condicion="Responsable Monotributo")
-    afip = FakeAfip({CUIT: RI})
+def test_a_customer_only_in_the_gbp_mirror_is_corrected_in_pricing_and_gbp_is_never_written(db, clases) -> None:
+    _espejo(db, fc="MONO")
 
-    resultado = _verificar(db, fila, afip)
-
-    assert resultado == corrector.CORREGIDA
-    assert fila.condicion_fiscal == "IVA Responsable Inscripto"
-    assert corrector.como_utc(fila.condicion_iva_verificada_el) == AHORA
-    [fila_historial] = _historial(db)
-    assert fila_historial.pricing_cust_id == 427_001
-    assert fila_historial.valor_anterior == "Responsable Monotributo"
-    assert fila_historial.valor_nuevo == "IVA Responsable Inscripto"
-    assert fila_historial.condicion_arca == "Responsable Inscripto"
-    assert fila_historial.fuente == corrector.FUENTE_TN_PEDIDO
-
-
-def test_gbp_is_never_written(db, clases) -> None:
-    db.add(TBCustomer(comp_id=1, cust_id=427_001, cust_name="Cliente Inventado", fc_id=3, cust_taxnumber=CUIT))
-    fila = _cliente(db)
-
-    _verificar(db, fila, FakeAfip({CUIT: RI}))
+    resultado = _verificar(db, FakeAfip({CUIT: RI}))
     db.expire_all()
 
-    assert db.get(TBCustomer, (1, 427_001)).fc_id == 3
+    assert resultado == corrector.CORREGIDA
+    estado = _estado(db)
+    assert (estado.condicion_fiscal, estado.fc_id) == ("IVA Responsable Inscripto", FC["RI"])
+    assert corrector.como_utc(estado.verificada_el) == AHORA
+    assert db.get(TBCustomer, (1, 427_001)).fc_id == FC["MONO"]
+    assert db.get(OdooCliente, 427_001) is None  # no Pricing record created (it would be pushed to Odoo)
+    assert corrector.condicion_iva_efectiva(db, [427_001]) == {427_001: "IVA Responsable Inscripto"}
+    [fila] = _historial(db)
+    assert (fila.cust_id, fila.valor_anterior, fila.valor_nuevo) == (
+        427_001,
+        "Responsable Monotributo",
+        "IVA Responsable Inscripto",
+    )
+    assert (fila.condicion_arca, fila.fuente) == ("Responsable Inscripto", corrector.FUENTE_TN_PEDIDO)
 
 
-def test_an_empty_stored_condition_is_filled_from_a_positive_registration(db, clases) -> None:
-    fila = _cliente(db, condicion=None)
+def test_a_customer_with_its_pricing_record_is_corrected_there_too(db, clases) -> None:
+    fila = _propio(db, condicion="Responsable Monotributo")
 
-    assert _verificar(db, fila, FakeAfip({CUIT: EXENTO})) == corrector.CORREGIDA
+    assert _verificar(db, FakeAfip({CUIT: RI})) == corrector.CORREGIDA
+
+    assert fila.condicion_fiscal == "IVA Responsable Inscripto"
+    assert _estado(db).condicion_fiscal == "IVA Responsable Inscripto"
+    assert db.get(TBCustomer, (1, 427_001)).fc_id == FC["MONO"]
+    assert len(_historial(db)) == 1
+
+
+def test_an_empty_condition_is_filled_from_a_positive_registration(db, clases) -> None:
+    fila = _propio(db, condicion=None)
+
+    assert _verificar(db, FakeAfip({CUIT: EXENTO})) == corrector.CORREGIDA
 
     assert fila.condicion_fiscal == "IVA Sujeto Exento"
     assert [(h.valor_anterior, h.valor_nuevo) for h in _historial(db)] == [(None, "IVA Sujeto Exento")]
 
 
 def test_a_matching_condition_is_left_alone_and_stamped(db, clases) -> None:
-    fila = _cliente(db, condicion="Responsable Monotributo")
+    _espejo(db, fc="MONO")
 
-    assert _verificar(db, fila, FakeAfip({CUIT: MONOTRIBUTO})) == corrector.COINCIDE
+    assert _verificar(db, FakeAfip({CUIT: MONOTRIBUTO})) == corrector.COINCIDE
 
-    assert fila.condicion_fiscal == "Responsable Monotributo"
-    assert corrector.como_utc(fila.condicion_iva_verificada_el) == AHORA
+    estado = _estado(db)
+    assert estado.condicion_fiscal is None
+    assert corrector.como_utc(estado.verificada_el) == AHORA
     assert _historial(db) == []
 
 
@@ -165,56 +203,93 @@ def test_a_matching_condition_is_left_alone_and_stamped(db, clases) -> None:
 def test_an_unknown_arca_answer_never_corrects(db, clases, persona: dict[str, Any]) -> None:
     """An empty Constancia is ARCA's 'Consumidor Final (sin impuestos activos)', which the 429544 case proved
     unsafe: it is unknown, never a reason to move a monotributista to Consumidor Final."""
-    fila = _cliente(db, condicion="Responsable Monotributo")
+    _espejo(db, fc="MONO")
 
-    assert _verificar(db, fila, FakeAfip({CUIT: persona})) == corrector.SIN_DATO_ARCA
+    assert _verificar(db, FakeAfip({CUIT: persona})) == corrector.SIN_DATO_ARCA
 
-    assert fila.condicion_fiscal == "Responsable Monotributo"
+    assert _estado(db).condicion_fiscal is None
+    assert corrector.condicion_iva_efectiva(db, [427_001]) == {427_001: "Responsable Monotributo"}
     assert _historial(db) == []
 
 
 def test_arca_failing_changes_nothing_and_retries_next_use(db, clases) -> None:
-    fila = _cliente(db)
-    afip = FakeAfip({CUIT: AfipServiceError("ARCA caída (inventado)")})
+    _espejo(db)
 
-    assert _verificar(db, fila, afip) == corrector.ERROR_ARCA
+    assert _verificar(db, FakeAfip({CUIT: AfipServiceError("ARCA caída (inventado)")})) == corrector.ERROR_ARCA
 
-    assert fila.condicion_fiscal == "Responsable Monotributo"
-    assert fila.condicion_iva_verificada_el is None
+    assert _estado(db) is None
     assert _historial(db) == []
 
 
 def test_a_stored_consumidor_final_is_never_changed_and_arca_is_not_asked(db, clases) -> None:
-    fila = _cliente(db, condicion="Consumidor Final")
+    _espejo(db, fc="CF")
     afip = FakeAfip({CUIT: RI})
 
-    assert _verificar(db, fila, afip) == corrector.CF_GUARDADO
+    assert _verificar(db, afip) == corrector.CF_GUARDADO
 
     assert afip.consultados == []
-    assert fila.condicion_fiscal == "Consumidor Final"
+    assert corrector.condicion_iva_efectiva(db, [427_001]) == {427_001: "Consumidor Final"}
     assert _historial(db) == []
 
 
-def test_a_dni_customer_never_asks_arca(db, clases) -> None:
-    fila = _cliente(db, documento="12345678", tipo="DNI", condicion="Responsable Monotributo")
+@pytest.mark.parametrize("como", ["mirror", "pricing"])
+def test_a_dni_customer_never_asks_arca(db, clases, como: str) -> None:
+    if como == "mirror":
+        _espejo(db, documento="12345678", tnt_id=5, fc="MONO")
+    else:
+        _propio(db, documento="12345678", tipo="DNI")
     afip = FakeAfip({})
 
-    assert _verificar(db, fila, afip) == corrector.DNI
+    assert _verificar(db, afip) == corrector.DNI
 
     assert afip.consultados == []
-    assert fila.condicion_fiscal == "Responsable Monotributo"
+    assert _historial(db) == []
+
+
+def test_a_cuit_customer_with_an_invalid_check_digit_is_stamped_and_never_asked(db, clases) -> None:
+    """Otherwise it would come back into every run of the day and fill the batch (GGA review)."""
+    _espejo(db, documento="20-99999999-0")
+    afip = FakeAfip({})
+
+    assert _verificar(db, afip) == corrector.CUIT_INVALIDO
+
+    assert afip.consultados == []
+    assert corrector.como_utc(_estado(db).verificada_el) == AHORA
 
 
 def test_a_customer_checked_within_30_days_is_not_asked_again(db, clases) -> None:
-    reciente = _cliente(db, 427_001, verificada_el=AHORA - timedelta(days=10))
-    vencido = _cliente(db, 427_002, documento=CUIT_2, verificada_el=AHORA - timedelta(days=31))
+    _espejo(db, 427_001)
+    _espejo(db, 427_002, documento=CUIT_2)
+    _verificada(db, 427_001, AHORA - timedelta(days=10))
+    _verificada(db, 427_002, AHORA - timedelta(days=31))
     afip = FakeAfip({CUIT: RI, CUIT_2: RI})
 
-    assert _verificar(db, reciente, afip) == corrector.RECIENTE
-    assert _verificar(db, vencido, afip) == corrector.CORREGIDA
+    assert _verificar(db, afip, 427_001) == corrector.RECIENTE
+    assert _verificar(db, afip, 427_002) == corrector.CORREGIDA
 
     assert afip.consultados == [CUIT_2]
-    assert reciente.condicion_fiscal == "Responsable Monotributo"
+
+
+def test_an_unknown_customer_is_skipped(db, clases) -> None:
+    afip = FakeAfip({})
+
+    assert _verificar(db, afip, 999_999) == corrector.SIN_CLIENTE
+
+    assert afip.consultados == []
+
+
+def test_a_consumidor_final_set_while_arca_answered_wins(db, clases) -> None:
+    """The guard is checked again on the fresh customer before writing (GGA review): CF is always valid."""
+    fila = _propio(db, condicion="Responsable Monotributo")
+    respuesta = corrector.Respuesta(corrector.candidatos(db, [427_001])[427_001], persona=RI)
+    fila.condicion_fiscal = "Consumidor Final"  # changed by someone after the candidate was read
+    db.flush()
+
+    resultado = corrector.aplicar(db, respuesta, fuente=corrector.FUENTE_TN_PEDIDO, now=AHORA)
+
+    assert resultado == corrector.CF_GUARDADO
+    assert fila.condicion_fiscal == "Consumidor Final"
+    assert _historial(db) == []
 
 
 class _Sesiones:
@@ -233,10 +308,6 @@ class _Sesiones:
             self.abiertas -= 1
 
 
-def _sesiones(db) -> _Sesiones:
-    return _Sesiones(db)
-
-
 def _orden(db, tn_order_id: int, cliente_id: int | None, matched_at: datetime | None) -> None:
     db.add(
         TnOrder(
@@ -250,55 +321,59 @@ def _orden(db, tn_order_id: int, cliente_id: int | None, matched_at: datetime | 
     db.flush()
 
 
-def test_customers_of_tn_orders_linked_in_the_last_day_are_checked_bounded(db, clases) -> None:
-    usado = _cliente(db, 427_001)
-    otro = _cliente(db, 427_002, documento=CUIT_2)
-    _cliente(db, 427_003, documento="12345678", tipo="DNI")
+def test_customers_of_tn_orders_linked_in_the_last_day_are_checked(db, clases) -> None:
+    _espejo(db, 427_001)  # GBP mirror only
+    _propio(db, 427_002, documento=CUIT_2)  # Pricing record
+    _espejo(db, 427_003, documento="12345678", tnt_id=5)  # DNI
+    _espejo(db, 427_004, documento=CUIT_3)
     _orden(db, 1, 427_001, AHORA - timedelta(hours=1))
     _orden(db, 2, 427_001, AHORA - timedelta(hours=2))  # same customer twice: asked once
-    _orden(db, 3, 427_002, AHORA - timedelta(days=3))  # linked too long ago: not a use of this run
-    _orden(db, 4, 427_003, AHORA - timedelta(hours=1))  # DNI customer: never asked
-    _orden(db, 5, 999_999, AHORA - timedelta(hours=1))  # customer without a Pricing row: skipped
-    afip = FakeAfip({CUIT: RI, CUIT_2: RI})
+    _orden(db, 3, 427_002, AHORA - timedelta(hours=3))
+    _orden(db, 4, 427_003, AHORA - timedelta(hours=1))  # DNI: never asked
+    _orden(db, 5, 427_004, AHORA - timedelta(days=3))  # linked too long ago: not a use of this run
+    _orden(db, 6, 999_999, AHORA - timedelta(hours=1))  # customer Pricing does not hold: skipped
+    afip = FakeAfip({CUIT: RI, CUIT_2: RI, CUIT_3: RI})
 
-    contadores = asyncio.run(corrector.verificar_clientes_tn(_sesiones(db), afip=afip, now=AHORA, limite=10))
+    contadores = asyncio.run(corrector.verificar_clientes_tn(_Sesiones(db), afip=afip, now=AHORA, limite=10))
+
+    assert afip.consultados == [CUIT, CUIT_2]
+    assert contadores[corrector.CORREGIDA] == 2
+    assert corrector.condicion_iva_efectiva(db, [427_001, 427_002]) == {
+        427_001: "IVA Responsable Inscripto",
+        427_002: "IVA Responsable Inscripto",
+    }
+
+
+def test_dni_customers_never_take_a_place_of_the_batch(db, clases) -> None:
+    _espejo(db, 427_003, documento="12345678", tnt_id=5)
+    _espejo(db, 427_001)
+    _orden(db, 1, 427_003, AHORA - timedelta(minutes=5))  # most recent use, but DNI
+    _orden(db, 2, 427_001, AHORA - timedelta(hours=1))
+    afip = FakeAfip({CUIT: RI})
+
+    asyncio.run(corrector.verificar_clientes_tn(_Sesiones(db), afip=afip, now=AHORA, limite=1))
 
     assert afip.consultados == [CUIT]
-    assert contadores[corrector.CORREGIDA] == 1
-    assert usado.condicion_fiscal == "IVA Responsable Inscripto"
-    assert otro.condicion_fiscal == "Responsable Monotributo"
 
 
 def test_the_tn_batch_respects_its_limit(db, clases) -> None:
-    _cliente(db, 427_001)
-    _cliente(db, 427_002, documento=CUIT_2)
+    _espejo(db, 427_001)
+    _espejo(db, 427_002, documento=CUIT_2)
     _orden(db, 1, 427_001, AHORA - timedelta(hours=1))
-    _orden(db, 2, 427_002, AHORA - timedelta(hours=1))
+    _orden(db, 2, 427_002, AHORA - timedelta(hours=2))
     afip = FakeAfip({CUIT: RI, CUIT_2: RI})
 
-    asyncio.run(corrector.verificar_clientes_tn(_sesiones(db), afip=afip, now=AHORA, limite=1))
+    asyncio.run(corrector.verificar_clientes_tn(_Sesiones(db), afip=afip, now=AHORA, limite=1))
 
     assert afip.consultados == [CUIT]
-
-
-def test_a_cuit_customer_with_an_invalid_check_digit_is_stamped_and_never_asked(db, clases) -> None:
-    """Otherwise it would come back into every run of the day and fill the batch (GGA review)."""
-    fila = _cliente(db, documento="20999999990", condicion="Responsable Monotributo")
-    afip = FakeAfip({})
-
-    assert _verificar(db, fila, afip) == corrector.CUIT_INVALIDO
-
-    assert afip.consultados == []
-    assert corrector.como_utc(fila.condicion_iva_verificada_el) == AHORA
-    assert fila.condicion_fiscal == "Responsable Monotributo"
 
 
 def test_no_session_is_open_while_arca_answers(db, clases) -> None:
     """The batch reads, closes its session, asks ARCA, then writes in a new one: no connection sits idle in a
     transaction waiting on ARCA (pool exhaustion incidents)."""
-    _cliente(db, 427_001)
+    _espejo(db, 427_001)
     _orden(db, 1, 427_001, AHORA - timedelta(hours=1))
-    sesiones = _sesiones(db)
+    sesiones = _Sesiones(db)
     abiertas_al_consultar: list[int] = []
 
     class Espia(FakeAfip):
@@ -313,27 +388,14 @@ def test_no_session_is_open_while_arca_answers(db, clases) -> None:
 
 
 def test_the_tn_batch_stops_asking_when_arca_fails(db, clases) -> None:
-    _cliente(db, 427_001)
-    _cliente(db, 427_002, documento=CUIT_2)
+    _espejo(db, 427_001)
+    _espejo(db, 427_002, documento=CUIT_2)
     _orden(db, 1, 427_001, AHORA - timedelta(hours=1))
     _orden(db, 2, 427_002, AHORA - timedelta(hours=2))
     afip = FakeAfip({CUIT: AfipServiceError("ARCA caída (inventado)"), CUIT_2: RI})
 
-    contadores = asyncio.run(corrector.verificar_clientes_tn(_sesiones(db), afip=afip, now=AHORA))
+    contadores = asyncio.run(corrector.verificar_clientes_tn(_Sesiones(db), afip=afip, now=AHORA))
 
     assert afip.consultados == [CUIT]
     assert contadores[corrector.ERROR_ARCA] == 1
     assert contadores[corrector.CORREGIDA] == 0
-
-
-def test_a_consumidor_final_set_while_arca_answered_wins(db, clases) -> None:
-    """The guard is checked again on the fresh row before writing (GGA review): CF is always valid."""
-    fila = _cliente(db, condicion="Responsable Monotributo")
-    respuesta = corrector.Respuesta(corrector.Candidato.de(fila), persona=RI)
-    fila.condicion_fiscal = "Consumidor Final"  # changed by someone after the candidate was read
-
-    resultado = corrector.aplicar(db, fila, respuesta, fuente=corrector.FUENTE_TN_PEDIDO, now=AHORA)
-
-    assert resultado == corrector.CF_GUARDADO
-    assert fila.condicion_fiscal == "Consumidor Final"
-    assert _historial(db) == []
