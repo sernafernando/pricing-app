@@ -261,7 +261,7 @@ const KIND = {
   percentage: (a) => `${PCT.format(a.value)}%`,
   fixed_amount: (a) => money(a.value),
 };
-const fecha = (iso) => iso.split('-').reverse().join('/');
+const fecha = (iso) => (iso ? iso.split('-').reverse().join('/') : '—');
 
 /**
  * A coupon campaign's detail: its coupon aportes of the range (`GET /ml-ads/contributions`, the same list as the ML
@@ -433,6 +433,11 @@ export default function CuponesCampanias({ desde, hasta, sinTienda = false }) {
   }, [desde, hasta, reload]);
 
   const campaigns = report?.campaigns ?? [];
+  // The detail reads its campaign from the newest report, so a saved aporte shows in its Aportes and Neto too.
+  const aporteCampaign =
+    aporteFor &&
+    (campaigns.find((c) => c.campaign_id === aporteFor.campaign_id && c.seller_id === aporteFor.seller_id) ??
+      aporteFor);
   const sections = report?.sections ?? [];
   const pending = report?.pending ?? [];
   const columns = COLUMNS + (sinTienda ? 0 : 2);
@@ -516,9 +521,9 @@ export default function CuponesCampanias({ desde, hasta, sinTienda = false }) {
         />
       )}
 
-      {aporteFor && (
+      {aporteCampaign && (
         <CampaignAportes
-          campaign={aporteFor}
+          campaign={aporteCampaign}
           desde={desde}
           hasta={hasta}
           onClose={() => setAporteFor(null)}

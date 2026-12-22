@@ -306,6 +306,30 @@ describe('CuponesCampanias', () => {
     await waitFor(() => expect(api.put).toHaveBeenCalledWith('/ml-ads/contributions/9', expect.any(Object)));
   });
 
+  it("after a save the detail's Aportes and Neto are the reloaded report's", async () => {
+    const user = userEvent.setup();
+    const after = { ...REPORT, campaigns: [campaign({ aportes: 2000, net_amount: 1376.8 }), REPORT.campaigns[1]] };
+    let reports = 0;
+    api.get.mockImplementation((url) => {
+      if (url === '/ml-ads/contributions') return Promise.resolve({ data: CONTRIBUTIONS });
+      reports += 1;
+      return Promise.resolve({ data: reports === 1 ? REPORT : after });
+    });
+    api.put.mockResolvedValue({ data: { ...CONTRIBUTIONS.contributions[0], warnings: [] } });
+    render(<CuponesCampanias desde="2026-12-01" hasta="2026-12-31" />);
+    await screen.findByText('Recompra', { selector: 'td > span > span' });
+
+    await user.click(within(row('Recompra')).getByRole('button', { name: 'Aportes' }));
+    const detail = () => screen.getByText('Aportes · Recompra').closest('.modal-tesla');
+    await screen.findByText('Aportes · Recompra');
+    expect(within(detail()).getByText('$ 1.000,00', { selector: 'dd' })).toBeInTheDocument();
+    await user.click(await within(detail()).findByRole('button', { name: 'Editar' }));
+    await user.click(screen.getByRole('button', { name: 'Guardar aporte' }));
+
+    await waitFor(() => expect(within(detail()).getByText('$ 2.000,00', { selector: 'dd' })).toBeInTheDocument());
+    expect(within(detail()).getByText('$ 1.376,80', { selector: 'dd' })).toBeInTheDocument();
+  });
+
   it('the detail says when the campaign has no aportes in the range', async () => {
     const user = userEvent.setup();
     api.get.mockImplementation((url) =>
