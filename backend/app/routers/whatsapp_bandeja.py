@@ -1,20 +1,25 @@
 """The WhatsApp inbox (WAHA bandeja B1; owner L7 Q3 "por ahora ponelo con un permiso", L9, L20-L21): the chats the
 reconcile stored, for users with `whatsapp.ver`, limited to the lines each one may read (B1b, owner L-owner-0312-2/4:
-`services/whatsapp_accesos`), plus the read-only customer grants. The only send is `POST /chats/{id}/mensajes` (W1),
-from the chat's own line, through `services/whatsapp/envios`."""
+`services/whatsapp_accesos`), plus the read-only customer grants. Sends: a text (`POST /chats/{id}/mensajes`, W1), a
+file (`POST /chats/{id}/adjuntos`) and a forward (`POST /mensajes/{id}/reenviar`), always from each chat's own line,
+through `services/whatsapp/envios`."""
 
 from __future__ import annotations
 
 from dataclasses import asdict
 from datetime import datetime
+from pathlib import PurePath
+import mimetypes
+import re
 from typing import List, Literal, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Path, Query, Response, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
 from app.api.deps import require_permiso
+from app.core.config import settings
 from app.core.database import get_db
 from app.models.usuario import Usuario
 from app.models.whatsapp import WhatsappChat, WhatsappPhone
@@ -39,6 +44,9 @@ from app.schemas.whatsapp_bandeja import (
     MensajesOut,
     ProductoMencionadoOut,
     ProductosMencionadosOut,
+    ReenvioIn,
+    ReenvioOut,
+    ReenvioResultadoOut,
     VistaPreviaOut,
     chat_out,
 )
@@ -258,6 +266,107 @@ def enviar_mensaje(
     if r.repetido:
         response.status_code = 200
     return _mensaje_enviado(db, chat_id, r.mensaje_id)
+
+
+_NOMBRE_INVALIDO = re.compile(r"[\x00-\x1f\x7f/\\]")
+
+
+def _adjunto(archivo: UploadFile) -> envios.Adjunto:
+    """The uploaded file, read up to the size limit (413 above it, 422 when empty), with a clean file name and a
+    mimetype (the browser's, else guessed from the name)."""
+    tope = settings.WHATSAPP_MEDIA_MAX_MB * whatsapp_media.MB
+    datos = archivo.file.read(tope + 1)
+    if len(datos) > tope:
+        raise HTTPException(status_code=413, detail=f"El archivo supera {settings.WHATSAPP_MEDIA_MAX_MB} MB")
+    if not datos:
+        raise HTTPException(status_code=422, detail="El archivo está vacío")
+    nombre = _NOMBRE_INVALIDO.sub("_", PurePath(archivo.filename or "").name).strip()[:200] or "archivo"
+    tipo = (archivo.content_type or "").split(";")[0].strip().lower()
+    if not tipo or tipo == "application/octet-stream":
+        tipo = mimetypes.guess_type(nombre)[0] or "application/octet-stream"
+    return envios.Adjunto(datos=datos, mimetype=tipo, nombre=nombre)
+
+
+@router.post(
+    "/chats/{chat_id}/adjuntos",
+    response_model=MensajeOut,
+    status_code=201,
+    responses={200: {"model": MensajeOut, "description": "Replay of a sent `client_id`: nothing sent now"}},
+)
+def enviar_adjunto(
+    response: Response,
+    chat_id: int = Path(..., ge=1),
+    archivo: UploadFile = File(..., description="La foto o el documento"),
+    client_id: str = Form(..., min_length=8, max_length=64, pattern=r"^[A-Za-z0-9_-]+$"),
+    texto: str = Form("", max_length=4096, description="Texto que acompaña al archivo (opcional)"),
+    cita_id: Optional[int] = Form(None, ge=1),
+    confirmar_cliente_ajeno: bool = Form(False),
+    usuario: Usuario = Depends(require_permiso(RESPONDER)),
+    db: Session = Depends(get_db),
+):
+    """Send a file (owner 22/12: "no se pueden adjuntar ni archivos ni documentos") from the chat's own line: a
+    photo (JPEG, PNG, WebP) as a photo, anything else as a document, with an optional caption and quote. W1's rules,
+    replay and answers (the same `client_id` with the same file: 200; another file: 409), plus 413 above
+    `WHATSAPP_MEDIA_MAX_MB` and 422 for an empty file, both before WAHA is called. The sent file is cached, so the
+    thread shows it at once."""
+    adjunto = _adjunto(archivo)
+    try:
+        r = envios.enviar_texto(
+            db,
+            usuario,
+            _lector(db, usuario),
+            chat_id,
+            texto.strip(),
+            client_id,
+            cita_id=cita_id,
+            confirmar_cliente_ajeno=confirmar_cliente_ajeno,
+            adjunto=adjunto,
+        )
+    except ContactoError as error:
+        raise _rechazo_envio(error) from error
+    if r.mensaje_id is None:
+        return JSONResponse(status_code=202, content={"detail": "Archivo enviado; aparece en el chat en unos minutos"})
+    if r.repetido:
+        response.status_code = 200
+    return _mensaje_enviado(db, chat_id, r.mensaje_id)
+
+
+@router.post("/mensajes/{mensaje_id}/reenviar", response_model=ReenvioOut)
+def reenviar_mensaje(
+    datos: ReenvioIn,
+    mensaje_id: int = Path(..., ge=1),
+    usuario: Usuario = Depends(require_permiso(RESPONDER)),
+    db: Session = Depends(get_db),
+) -> ReenvioOut:
+    """Forward a message the user reads (text, or media with its caption) to one or more chats (owner 22/12: "no se
+    puede reenviar msj"), each from its own line, as W1 sends. Media is re-sent from our cache (downloaded once
+    when missing): WAHA GOWS has no forward. 404: not a message this user reads; 422: deleted or empty; 410/413/503:
+    its file, before anything is sent. Otherwise 200 with one result per chat: a chat failing never stops the rest."""
+    lector = _lector(db, usuario)
+    try:
+        resultados = envios.reenviar(
+            db,
+            usuario,
+            lector,
+            mensaje_id,
+            datos.chat_ids,
+            datos.client_id,
+            confirmar_cliente_ajeno=frozenset(datos.confirmar_cliente_ajeno),
+        )
+    except ContactoError as error:
+        raise _rechazo_envio(error) from error
+    salida = []
+    for x in resultados:
+        if x.error is not None:
+            cuerpo = _rechazo_envio(x.error).detail
+            estado = "incierto" if cuerpo.get("codigo") == "envio_incierto" else "error"
+            salida.append(ReenvioResultadoOut(chat_id=x.chat_id, estado=estado, status=x.error.status, **cuerpo))
+        elif x.resultado.mensaje_id is None:
+            salida.append(ReenvioResultadoOut(chat_id=x.chat_id, estado="aceptado"))
+        else:
+            mensaje = _mensaje_enviado(db, x.chat_id, x.resultado.mensaje_id)
+            salida.append(ReenvioResultadoOut(chat_id=x.chat_id, estado="enviado", mensaje=mensaje))
+    return ReenvioOut(resultados=salida)
 
 
 def _rechazo_envio(error: ContactoError) -> HTTPException:

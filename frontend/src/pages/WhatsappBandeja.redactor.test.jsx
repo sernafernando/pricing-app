@@ -256,7 +256,7 @@ describe('WhatsappBandeja reply box', () => {
     const { user, conv } = await abrir();
     const citar = () =>
       within(within(conv).getByText('¿Tienen stock del router?').closest('[data-mensaje]')).getByRole('button', {
-        name: 'Citar este mensaje',
+        name: 'Responder este mensaje',
       });
     await user.click(citar());
     const cita = within(conv).getByRole('group', { name: 'Respondiendo a' });
@@ -351,7 +351,7 @@ describe('WhatsappBandeja reply box', () => {
     respuestas({ puede: false });
     const { conv } = await abrir();
     expect(within(conv).queryByRole('textbox', { name: 'Responder' })).not.toBeInTheDocument();
-    expect(within(conv).queryByRole('button', { name: 'Citar este mensaje' })).not.toBeInTheDocument();
+    expect(within(conv).queryByRole('button', { name: 'Responder este mensaje' })).not.toBeInTheDocument();
     expect(within(conv).getByText('No podés responder desde esta línea.')).toBeInTheDocument();
   });
 

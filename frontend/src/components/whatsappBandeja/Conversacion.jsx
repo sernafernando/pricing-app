@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
-import { ArrowLeft, Ban, Building2, Check, CheckCheck, ChevronUp, Clock, Lock, PanelRightOpen, Pencil, Reply, Smartphone, User } from 'lucide-react';
+import { ArrowLeft, Ban, Building2, Check, CheckCheck, ChevronUp, Clock, Lock, PanelRightOpen, Pencil, Reply, Forward, Smartphone, User } from 'lucide-react';
 import api from '../../services/api';
 import useIsPhone from '../../hooks/useIsPhone';
 import ClientePanel from './ClientePanel';
@@ -9,7 +9,8 @@ import CierreChat from './CierreChat';
 import PasarAMiWhatsapp, { BannerDerivacion } from './Derivar';
 import OrganizarChat from './OrganizarChat';
 import Redactor from './Redactor';
-import { ESTADOS, claveDia, dia, hora, iniciales, motivo, telefono, titulo } from './formato';
+import Reenviar from './Reenviar';
+import { ESTADOS, claveDia, dia, hora, iniciales, motivo, nombreMedia, telefono, titulo } from './formato';
 import styles from './WhatsappBandeja.module.css';
 
 const POR_PAGINA = 50;
@@ -22,13 +23,25 @@ function Tilde({ ack }) {
   return <CheckCheck size={14} aria-label={ack >= 3 ? 'Leído' : 'Entregado'} className={`${styles.tilde} ${ack >= 3 ? styles.tildeLeido : ''}`} />;
 }
 
-function Burbuja({ m, onCitar }) {
+// What a quote shows, like WhatsApp: its text, else what kind of file it quotes, else that it is not available.
+const textoCita = (c) => c.texto ?? (c.media_tipo ? nombreMedia(null, c.media_tipo) : 'Mensaje no disponible');
+
+function Burbuja({ m, onCitar, onReenviar }) {
   return (
     <div className={`${styles.burbuja} ${m.de_mi ? styles.burbujaYo : ''}`} data-mensaje={m.id}>
-      {onCitar && !m.eliminado && (
-        <button type="button" className={styles.citar} aria-label="Citar este mensaje" onClick={() => onCitar(m)}>
-          <Reply size={14} aria-hidden="true" />
-        </button>
+      {(onCitar || onReenviar) && !m.eliminado && (
+        <span className={styles.acciones}>
+          {onCitar && (
+            <button type="button" className={styles.citar} aria-label="Responder este mensaje" title="Responder" onClick={() => onCitar(m)}>
+              <Reply size={14} aria-hidden="true" />
+            </button>
+          )}
+          {onReenviar && (
+            <button type="button" className={styles.citar} aria-label="Reenviar este mensaje" title="Reenviar" onClick={() => onReenviar(m)}>
+              <Forward size={14} aria-hidden="true" />
+            </button>
+          )}
+        </span>
       )}
       {/* Owner L4: who wrote it from Pricing; nothing for one sent from the phone (`enviado_por` null). */}
       {m.de_mi && m.enviado_por?.nombre && (
@@ -39,7 +52,7 @@ function Burbuja({ m, onCitar }) {
       {m.cita && (
         <div className={styles.cita}>
           <span className={styles.citaQuien}>{m.cita.de_mi == null ? 'Mensaje citado' : m.cita.de_mi ? 'Vos' : 'Cliente'}</span>
-          <span className={styles.citaTexto}>{m.cita.texto ?? 'Mensaje no disponible'}</span>
+          <span className={styles.citaTexto}>{textoCita(m.cita)}</span>
         </div>
       )}
       {m.eliminado ? (
@@ -84,6 +97,7 @@ export default function Conversacion({ chatId, ahora, onCambio, onElegir, onVolv
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState(null);
   const [cita, setCita] = useState(null);
+  const [reenviar, setReenviar] = useState(null); // the message being forwarded
   const hilo = useRef(null);
   const ancla = useRef(null); // the scroll height before prepending older messages
 
@@ -280,7 +294,7 @@ export default function Conversacion({ chatId, ahora, onCambio, onElegir, onVolv
                   <span>{dia(m.ts, ahora)}</span>
                 </div>
               )}
-              <Burbuja m={m} onCitar={puedeResponder ? setCita : null} />
+              <Burbuja m={m} onCitar={puedeResponder ? setCita : null} onReenviar={puedeResponder ? setReenviar : null} />
             </Fragment>
           ))}
           {error && detalle && (
@@ -309,6 +323,15 @@ export default function Conversacion({ chatId, ahora, onCambio, onElegir, onVolv
             </footer>
           ))}
       </section>
+      {reenviar && (
+        <Reenviar
+          mensaje={reenviar}
+          onCerrar={(huboEnvios) => {
+            setReenviar(null);
+            if (huboEnvios) onCambio();
+          }}
+        />
+      )}
       {esTelefono && panelAbierto && <div className={styles.fondo} aria-hidden="true" onClick={() => setPanelAbierto(false)} />}
       {detalle && (
         <ClientePanel

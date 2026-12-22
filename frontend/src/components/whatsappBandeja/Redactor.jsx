@@ -1,11 +1,16 @@
 import { useRef, useState } from 'react';
-import { Send, X } from 'lucide-react';
+import { FileText, Paperclip, Send, X } from 'lucide-react';
 import api from '../../services/api';
 import ModalTesla, { ModalFooterButtons } from '../ModalTesla';
-import { envioIncierto, motivo } from './formato';
+import { envioIncierto, motivo, nombreMedia } from './formato';
 import styles from './WhatsappBandeja.module.css';
 
 const INCIERTO = 'Puede que se haya enviado. Revisá el chat antes de reintentar.';
+// The backend's limit (WHATSAPP_MEDIA_MAX_MB): checked here too, so a large file is never uploaded for nothing.
+export const MAX_MB = 25;
+
+const peso = (bytes) => (bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`);
+const conArchivos = (dt) => dt?.types && [...dt.types].includes('Files');
 
 // One id per attempt: a retry of the same text reuses it, so the backend (W1) never sends it twice.
 function nuevoId() {
@@ -26,6 +31,9 @@ function nuevoId() {
  * A customer of another seller (owner L3): asks "¿Querés escribirle igual?" before the first send when the chat says
  * so (`vendedorAjeno`), or when W1 answers 409 `cliente_de_otro_vendedor`; "Escribir igual" sends the same
  * `client_id` with `confirmar_cliente_ajeno`, and later sends in this chat carry it without asking again.
+ * A file (owner 22/12: "no se pueden adjuntar ni archivos ni documentos"): the clip, pasting or dropping it on the box
+ * attaches one file; the text becomes its caption and it goes to `POST /whatsapp/chats/{id}/adjuntos` as multipart,
+ * with the upload progress. Above MAX_MB it is refused before uploading.
  */
 export default function Redactor({ chatId, cita, esTelefono, vendedorAjeno, onQuitarCita, onEnviado, onIncierto }) {
   const [texto, setTexto] = useState('');
@@ -34,10 +42,14 @@ export default function Redactor({ chatId, cita, esTelefono, vendedorAjeno, onQu
   const [reintentable, setReintentable] = useState(false);
   const [pregunta, setPregunta] = useState(null); // the other seller's name while asking
   const [confirmado, setConfirmado] = useState(false);
+  const [archivo, setArchivo] = useState(null);
+  const [progreso, setProgreso] = useState(null);
+  const [arrastrando, setArrastrando] = useState(false);
+  const selector = useRef(null);
   const intento = useRef(null);
   const enCurso = useRef(false); // set synchronously: a second Enter before the re-render sends nothing
   const enviando = estado === 'enviando';
-  const listo = texto.trim().length > 0 && !enviando;
+  const listo = (texto.trim().length > 0 || archivo != null) && !enviando;
 
   const otroIntento = () => {
     intento.current = null;
@@ -47,26 +59,56 @@ export default function Redactor({ chatId, cita, esTelefono, vendedorAjeno, onQu
     }
   };
 
+  const adjuntar = (lista) => {
+    const elegido = lista?.[0];
+    if (!elegido || enviando) return;
+    otroIntento();
+    if (elegido.size > MAX_MB * 1024 * 1024) {
+      setEstado('error');
+      setReintentable(false);
+      setAviso(`El archivo supera ${MAX_MB} MB y WhatsApp no lo envía desde acá.`);
+      return;
+    }
+    setArchivo(elegido);
+  };
+
   const enviar = (confirmar = confirmado) => {
     if (!listo || enCurso.current) return;
     const citaId = cita?.id ?? null;
-    if (intento.current?.citaId !== citaId) intento.current = { id: nuevoId(), citaId };
+    if (intento.current?.citaId !== citaId || intento.current?.archivo !== archivo) {
+      intento.current = { id: nuevoId(), citaId, archivo };
+    }
     if (vendedorAjeno && !confirmar) {
       setPregunta(vendedorAjeno);
       return;
     }
     enCurso.current = true;
-    const cuerpo = { texto: texto.trim(), client_id: intento.current.id };
-    if (citaId != null) cuerpo.cita_id = citaId;
-    if (confirmar) cuerpo.confirmar_cliente_ajeno = true;
+    let pedido;
+    if (archivo) {
+      const cuerpo = new FormData();
+      cuerpo.append('archivo', archivo);
+      cuerpo.append('texto', texto.trim());
+      cuerpo.append('client_id', intento.current.id);
+      if (citaId != null) cuerpo.append('cita_id', String(citaId));
+      if (confirmar) cuerpo.append('confirmar_cliente_ajeno', 'true');
+      setProgreso(0);
+      pedido = api.post(`/whatsapp/chats/${chatId}/adjuntos`, cuerpo, {
+        onUploadProgress: (e) => e.total && setProgreso(Math.round((e.loaded / e.total) * 100)),
+      });
+    } else {
+      const cuerpo = { texto: texto.trim(), client_id: intento.current.id };
+      if (citaId != null) cuerpo.cita_id = citaId;
+      if (confirmar) cuerpo.confirmar_cliente_ajeno = true;
+      pedido = api.post(`/whatsapp/chats/${chatId}/mensajes`, cuerpo);
+    }
     setEstado('enviando');
     setAviso(null);
-    api
-      .post(`/whatsapp/chats/${chatId}/mensajes`, cuerpo)
+    pedido
       .then(({ status, data }) => {
         // The box is read-only while sending, so clearing it never drops text typed after "Enviar".
         intento.current = null;
         setTexto('');
+        setArchivo(null);
         setEstado('enviado');
         // 202: WhatsApp took it but the copy is not stored yet; the 5-minute reconcile brings it.
         setAviso(status === 202 ? 'Enviado. Aparece en el chat en unos minutos.' : null);
@@ -95,6 +137,7 @@ export default function Redactor({ chatId, cita, esTelefono, vendedorAjeno, onQu
       })
       .finally(() => {
         enCurso.current = false;
+        setProgreso(null);
       });
   };
 
@@ -111,13 +154,37 @@ export default function Redactor({ chatId, cita, esTelefono, vendedorAjeno, onQu
     }
   };
 
+  const pegar = (e) => {
+    const lista = e.clipboardData?.files;
+    if (lista?.length) {
+      e.preventDefault();
+      adjuntar(lista);
+    }
+  };
+
   return (
-    <footer className={styles.redactor}>
+    <footer
+      className={`${styles.redactor} ${arrastrando ? styles.redactorArrastrando : ''}`}
+      onDragOver={(e) => {
+        if (!conArchivos(e.dataTransfer)) return;
+        e.preventDefault();
+        setArrastrando(true);
+      }}
+      onDragLeave={() => setArrastrando(false)}
+      onDrop={(e) => {
+        if (!conArchivos(e.dataTransfer)) return;
+        e.preventDefault();
+        setArrastrando(false);
+        adjuntar(e.dataTransfer.files);
+      }}
+    >
       {cita && (
         <div className={styles.redactorCita} role="group" aria-label="Respondiendo a">
           <div className={styles.cita}>
             <span className={styles.citaQuien}>{cita.de_mi ? 'Vos' : 'Cliente'}</span>
-            <span className={styles.citaTexto}>{cita.texto ?? (cita.tiene_media ? 'Archivo' : 'Mensaje')}</span>
+            <span className={styles.citaTexto}>
+              {cita.texto ?? (cita.tiene_media ? nombreMedia(cita.tipo, cita.media_tipo) : 'Mensaje')}
+            </span>
           </div>
           <button
             type="button"
@@ -133,13 +200,53 @@ export default function Redactor({ chatId, cita, esTelefono, vendedorAjeno, onQu
           </button>
         </div>
       )}
+      {archivo && (
+        <div className={styles.adjunto} role="group" aria-label="Archivo adjunto">
+          <FileText size={16} aria-hidden="true" />
+          <span className={styles.adjuntoNombre}>{archivo.name}</span>
+          <span className={styles.adjuntoPeso}>{peso(archivo.size)}</span>
+          <button
+            type="button"
+            className={styles.quitarCita}
+            aria-label="Quitar archivo"
+            disabled={enviando}
+            onClick={() => {
+              otroIntento();
+              setArchivo(null);
+            }}
+          >
+            <X size={16} aria-hidden="true" />
+          </button>
+        </div>
+      )}
       <div className={styles.redactorFila}>
+        <input
+          ref={selector}
+          type="file"
+          className={styles.selectorArchivo}
+          aria-label="Adjuntar archivo"
+          tabIndex={-1}
+          onChange={(e) => {
+            adjuntar(e.target.files);
+            e.target.value = '';
+          }}
+        />
+        <button
+          type="button"
+          className={styles.adjuntar}
+          aria-label="Adjuntar foto o documento"
+          title="Adjuntar foto o documento"
+          disabled={enviando}
+          onClick={() => selector.current?.click()}
+        >
+          <Paperclip size={18} aria-hidden="true" />
+        </button>
         <textarea
           className={styles.caja}
           rows={2}
           maxLength={4096}
           aria-label="Responder"
-          placeholder="Escribí una respuesta…"
+          placeholder={archivo ? 'Agregá un texto (opcional)…' : 'Escribí una respuesta…'}
           value={texto}
           readOnly={enviando}
           aria-busy={enviando}
@@ -148,6 +255,7 @@ export default function Redactor({ chatId, cita, esTelefono, vendedorAjeno, onQu
             setTexto(e.target.value);
           }}
           onKeyDown={teclas}
+          onPaste={pegar}
         />
         <button type="button" className={styles.enviar} aria-label="Enviar" disabled={!listo} onClick={() => enviar()}>
           <Send size={18} aria-hidden="true" />
@@ -164,7 +272,13 @@ export default function Redactor({ chatId, cita, esTelefono, vendedorAjeno, onQu
         </div>
       ) : (
         <p className={styles.redactorEstado} role="status">
-          {enviando ? 'Enviando…' : estado === 'enviado' ? aviso || 'Enviado' : ''}
+          {enviando
+            ? progreso != null && progreso < 100
+              ? `Subiendo… ${progreso} %`
+              : 'Enviando…'
+            : estado === 'enviado'
+              ? aviso || 'Enviado'
+              : ''}
         </p>
       )}
       <ModalTesla

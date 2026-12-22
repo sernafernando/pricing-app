@@ -1,5 +1,6 @@
 """The WAHA key Pricing uses is an admin key, so every request to WAHA goes through one allowlist (owner, W1): the
-GET paths the read client uses plus `POST /api/sendText`. Anything else is refused before any network I/O.
+GET paths the read client uses plus the sender's `POST /api/sendText`, `/api/sendImage` and `/api/sendFile` (owner
+22/12: attachments). Anything else is refused before any network I/O.
 `WahaClient` stays read-only: it has no way to POST."""
 
 from __future__ import annotations
@@ -39,7 +40,9 @@ def _transporte(pedidos):
         ("POST", "/api/sessions/Ventas_General/start"),
         ("POST", "/api/sessions/Ventas_General/restart"),
         ("GET", "/api/server/environment"),
-        ("POST", "/api/sendImage"),
+        ("POST", "/api/sendVoice"),
+        ("POST", "/api/forwardMessage"),
+        ("POST", "/api/sendFile/extra"),
         ("POST", "/api/Ventas_General/chats/all/messages"),
         ("GET", "/api/files/../server/stop"),
     ],
@@ -66,9 +69,11 @@ def test_allowlisted_calls_still_go_through():
     sender = WahaSender("http://waha.test", "clave", transport=_transporte(pedidos))
     sender.session_status("Ventas_General")
     sender.send_text("Ventas_General", "5491100000001@c.us", "Hola")
-    assert [m for m, _ in pedidos] == ["GET"] * 6 + ["POST"]
-    assert pedidos[-2] == ("GET", "/api/sessions/Ventas_General")
-    assert pedidos[-1] == ("POST", "/api/sendText")
+    sender.send_file("Ventas_General", "5491100000001@c.us", b"x", "image/png", "f.png")
+    sender.send_file("Ventas_General", "5491100000001@c.us", b"x", "application/pdf", "f.pdf")
+    assert [m for m, _ in pedidos] == ["GET"] * 6 + ["POST"] * 3
+    assert pedidos[5] == ("GET", "/api/sessions/Ventas_General")
+    assert pedidos[6:] == [("POST", "/api/sendText"), ("POST", "/api/sendImage"), ("POST", "/api/sendFile")]
 
 
 def test_the_read_client_has_no_way_to_post():

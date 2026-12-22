@@ -58,7 +58,18 @@ La respuesta sale **del mismo número al que escribió el cliente**: la línea d
 
 **Quién lo mandó**: arriba de cada mensaje que salió de Pricing se ve el nombre de quien lo escribió. Los que se mandaron desde el teléfono no llevan nombre.
 
-**Citar un mensaje**: pasar el mouse sobre el mensaje (en el celular, el botón ya se ve) y tocar la flecha **Citar este mensaje**. La cita aparece arriba de la caja y se quita con la **X**.
+**Responder un mensaje (citarlo)**: como en WhatsApp. Pasar el mouse sobre cualquier mensaje, del cliente o tuyo (en el celular, los botones ya se ven), y tocar la flecha **Responder este mensaje**. La cita aparece arriba de la caja y se quita con la **X**; el cliente ve tu respuesta con el mensaje citado. Si citás una foto o un documento sin texto, la cita dice qué es (**Imagen**, **Documento PDF**…). Si el mensaje citado es tan viejo que Pricing no lo tiene, se ve el texto que manda WhatsApp con la respuesta.
+
+**Adjuntar una foto o un documento**:
+
+1. Tocar el clip (**Adjuntar foto o documento**) al lado de la caja, o arrastrar el archivo sobre la caja, o pegarlo (Ctrl+V) en la caja.
+2. Arriba de la caja aparece el archivo con su tamaño; la **X** lo saca.
+3. Si querés, escribí un texto: va junto con el archivo.
+4. **Enviar**. Mientras sube se ve **Subiendo… N %**; después aparece en la conversación como los archivos que llegan.
+
+Las fotos JPG, PNG y WebP salen como foto; todo lo demás (PDF, Excel, Word, videos…) como documento. Se manda un archivo por vez, de hasta 25 MB. También se puede citar un mensaje y adjuntar un archivo en la misma respuesta.
+
+**Reenviar un mensaje**: pasar el mouse sobre el mensaje y tocar **Reenviar este mensaje** (la flecha hacia la derecha). Buscá los chats por nombre o número, marcá hasta 20 y tocá **Reenviar a N chats**. A cada chat le llega desde su propia línea, y si era una foto o un documento le llega el archivo con su texto. Al terminar se ve cómo salió cada uno: **Enviado**, o el motivo si no se pudo. Si alguno es cliente de otro vendedor, aparece **Enviar igual** para mandárselo de todos modos. Si WhatsApp ya no tiene el archivo, no se reenvía a nadie y lo avisa.
 
 **Si no se envía**:
 

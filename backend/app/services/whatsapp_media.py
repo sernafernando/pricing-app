@@ -350,3 +350,26 @@ def archivo(db: Session, mensaje_id: int, lector: Lector, *, miniatura: bool = F
     return Archivo(
         datos, mimetype if en_linea else "application/octet-stream", en_linea, f"whatsapp-{mensaje_id}.{extension}"
     )
+
+
+def guardar(waha_id: str, datos: bytes, mimetype: str) -> None:
+    """Put a file we just sent into the cache under its message's WhatsApp id, so the thread shows it (and a forward
+    re-sends it) without asking WAHA. Same layout as a download: the bytes and their `{clave}.json`."""
+    carpeta = _directorio()
+    clave = _clave(waha_id)
+    _escribir(carpeta / clave, datos)
+    _escribir(carpeta / f"{clave}.json", json.dumps({"mimetype": mimetype}).encode())
+    _expulsar(carpeta, settings.WHATSAPP_MEDIA_CACHE_MB * MB)
+
+
+def contenido(session: str, jid: str, waha_id: str) -> tuple[bytes, str]:
+    """A message's file bytes and mimetype for a forward: from the cache, else downloaded from WAHA once (410 when
+    WhatsApp no longer has it, 413 above the size limit, 503 when WAHA fails). The caller checked who may read it."""
+    carpeta = _directorio()
+    clave = _clave(waha_id)
+    datos, mimetype = _traer(session, jid, waha_id, carpeta, clave)
+    try:
+        return datos.read_bytes(), mimetype
+    except FileNotFoundError:  # evicted between the lookup and the read: bring it again
+        datos, mimetype = _descargar(session, jid, waha_id, carpeta, clave)
+        return datos.read_bytes(), mimetype

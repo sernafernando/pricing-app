@@ -31,6 +31,7 @@ class MappedMessage:
     has_media: bool
     media_mimetype: Optional[str]
     media_size: Optional[int]
+    reply_to_body: Optional[str] = None  # the quoted text WhatsApp sends along (shown when we lack the quoted one)
 
 
 def chat_jid(raw: Mapping[str, Any]) -> Optional[str]:
@@ -90,4 +91,5 @@ def map_message(raw: Mapping[str, Any], lid_to_phone: Mapping[str, str]) -> Opti
         has_media=has_media,
         media_mimetype=media.get("mimetype") if has_media else None,
         media_size=int(size) if size is not None else None,
+        reply_to_body=(raw.get("replyTo") or {}).get("body") or None,
     )
