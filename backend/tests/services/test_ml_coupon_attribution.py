@@ -198,3 +198,15 @@ def test_the_lines_of_one_tied_sale_all_go_to_the_same_campaign() -> None:
     )
     got = attribute([first, second], [recompra, new_foll], picks={})
     assert got[(70, 0, 0)].campaign_id == got[(70, 0, 1)].campaign_id == RECOMPRA.campaign_id
+
+
+def test_a_campaign_whose_cap_is_below_the_coupon_is_not_a_candidate() -> None:
+    """gbs round 2, orders 2000020134103286 and 2000020169709722: a $30.000 coupon on a $250.000 cart is 12 %, FOLL's
+    and Carritos' percentage, but both cap at $24.000 and ML never charges above a cap. Only NEW FOLL (15 %, cap
+    30.000) can have given it; with FOLL and Carritos counted the ML tie-break sent them to FOLL, and NEW FOLL ended
+    60.000 under ML's consumed budget and FOLL 60.000 over it."""
+    carritos = CampaignRule(1996242, DEC, JAN, Decimal("12"), Decimal("24000"), Decimal("164889"), used_coupons=0)
+    foll = _with_used(FOLL, 12)
+    new_foll = _with_used(NEW_FOLL, 209)
+    got = attribute([line(80, "30000", "250000")], [carritos, foll, new_foll], picks={})[(80, 0, 0)]
+    assert (got.how, got.campaign_id, got.candidates) == ("auto", NEW_FOLL.campaign_id, (NEW_FOLL.campaign_id,))

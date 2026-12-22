@@ -6,7 +6,8 @@ ML never links a sale to its `C-MLA…` campaign (`/orders/{id}/discounts` carri
   charge) are attributed: ML-funded coupons are not ours;
 - a campaign is a candidate when it was live at the sale (`start <= sold_at <= finish`, an open bound counts as live),
   belongs to the order's store (a campaign or an order with no known store matches any), the order's cart reaches its
-  minimum purchase (`min_purchase_amount`, as ML applies it), and either its percentage matches the line
+  minimum purchase (`min_purchase_amount`, as ML applies it), the order's coupon is not above its cap
+  (`max_discount`: ML never charges more), and either its percentage matches the line
   (`amount_total / base` between `SHARE_FLOOR` of it and `TOLERANCE_PP` points above) or the order's whole coupon is
   exactly its cap (`max_discount`) and its percentage of the cart reaches that cap;
 - one candidate: automatic (`auto`); none: "Sin asignar" (`none`); more than one, until someone picks another:
@@ -91,6 +92,9 @@ def _matches(rule: CampaignRule, line: CouponLine) -> bool:
         return False
     coupon = line.order_coupon if line.order_coupon is not None else line.amount_total
     whole = line.cart if line.cart is not None else line.base
+    if rule.max_discount is not None and coupon > rule.max_discount:
+        # ML never charges a coupon above its cap (gbs 22/12: $30.000 coupons went to FOLL, capped at $24.000).
+        return False
     if rule.max_discount is not None and coupon == rule.max_discount:
         # The cap, but only of a campaign whose percentage of the cart reaches it.
         if rule.percentage is None or not whole or whole * rule.percentage / 100 >= rule.max_discount:
