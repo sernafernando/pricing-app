@@ -122,6 +122,28 @@ class TestEnvio:
 
         assert gbp.cliente.creados == []
 
+    def test_old_orders_that_never_go_do_not_crowd_out_new_ones(self, db, gbp, monkeypatch) -> None:
+        monkeypatch.setattr(envio, "SCAN_LIMIT", 2)
+        for viejo in (2_153_740_301, 2_153_740_302, 2_153_740_303):
+            pedido_sombra(db, viejo, tn_created_at=NOW - timedelta(days=5))
+        pedido_sombra(db, A)
+        encender(db, send_from=NOW - timedelta(days=1))
+
+        run(db, gbp)
+
+        assert [p.observacion for p in gbp.cliente.creados] == [f"Orden: 1201  ({A})"]
+
+    def test_orders_outside_the_allowlist_do_not_crowd_out_its_orders(self, db, gbp, monkeypatch) -> None:
+        monkeypatch.setattr(envio, "SCAN_LIMIT", 2)
+        for otro in (2_153_740_301, 2_153_740_302, 2_153_740_303):
+            pedido_sombra(db, otro, tn_created_at=NOW - timedelta(hours=1))
+        pedido_sombra(db, A)
+        encender(db, only_orders=[A])
+
+        run(db, gbp)
+
+        assert [p.observacion for p in gbp.cliente.creados] == [f"Orden: 1201  ({A})"]
+
     def test_review_and_cancelled_orders_are_never_sent(self, db, gbp) -> None:
         pedido_sombra(db, A, lines=((1, 31, "1210.00", 1),))  # variant 31 is `duda`: review
         pedido_sombra(db, B, status="cancelled")

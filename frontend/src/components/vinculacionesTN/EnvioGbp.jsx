@@ -203,13 +203,12 @@ export default function EnvioGbp() {
         setDesde(aLocal(data.config.send_from));
       })
       .catch((err) => montado.current && setError(mensajeError(err, 'No se pudo cargar el envío a GBP.')));
-    envioGbpAPI
-      .cambios()
-      .then(({ data }) => montado.current && setCambios(data ?? []))
-      .catch(() => montado.current && setCambios([]));
+    cargarCambios();
     return () => {
       montado.current = false;
     };
+    // Loads once on mount; `cargarCambios` only reads the API and the `montado` ref.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const guardar = async (enabled) => {

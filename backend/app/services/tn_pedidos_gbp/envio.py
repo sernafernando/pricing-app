@@ -34,7 +34,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import or_
+from sqlalchemy import and_, func, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -125,6 +125,8 @@ def _fallo(db: Session, tn_order_id: int, error: str, now: datetime, *, cuenta: 
     fila.attempts = (fila.attempts or 0) + (1 if cuenta else 0)
     fila.error = error[:200]
     fila.next_attempt_at = None if error in PARA_UNA_PERSONA else now + RETRY_AFTER
+    if error in PARA_UNA_PERSONA:
+        fila.claimed_at = now  # it goes again only once the shadow rebuilds it after this (`_candidatos`)
     db.commit()
 
 
@@ -188,21 +190,40 @@ def _pedido(payload: dict[str, Any]) -> PedidoGbp:
 
 
 def _candidatos(db: Session, cfg: config.Config, now: datetime) -> list[tuple[TnOrderGbp, TnOrder]]:
-    filas = (
+    """The orders this run may send, oldest first. Every filter that can be is in SQL, so orders that never go (before
+    `send_from`, outside the allowlist, cancelled, waiting for a person) never fill the `SCAN_LIMIT` window."""
+    if not cfg.enabled or cfg.send_from is None:
+        return []
+    creado = func.coalesce(TnOrder.tn_created_at, TnOrder.tn_updated_at)
+    consulta = (
         db.query(TnOrderGbp, TnOrder, TnOrderGbpEnvio)
         .join(TnOrder, TnOrder.tn_order_id == TnOrderGbp.tn_order_id)
         .outerjoin(TnOrderGbpEnvio, TnOrderGbpEnvio.tn_order_id == TnOrderGbp.tn_order_id)
         .filter(TnOrderGbp.state == "built", TnOrder.tn_updated_at <= TnOrderGbp.tn_updated_at_seen)
+        .filter(creado >= cfg.send_from, creado <= now - MIN_AGE)
+        .filter(
+            or_(TnOrder.status.is_(None), TnOrder.status.notin_(("cancelled", "voided"))),
+            or_(TnOrder.payment_status.is_(None), TnOrder.payment_status != "voided"),
+        )
         .filter(
             or_(
                 TnOrderGbpEnvio.tn_order_id.is_(None),
-                (TnOrderGbpEnvio.state == "failed") & (TnOrderGbpEnvio.attempts < MAX_ATTEMPTS),
+                and_(
+                    TnOrderGbpEnvio.state == "failed",
+                    TnOrderGbpEnvio.attempts < MAX_ATTEMPTS,
+                    or_(TnOrderGbpEnvio.next_attempt_at.is_(None), TnOrderGbpEnvio.next_attempt_at <= now),
+                    or_(
+                        TnOrderGbpEnvio.error.is_(None),
+                        TnOrderGbpEnvio.error.notin_(PARA_UNA_PERSONA),
+                        TnOrderGbp.built_at > TnOrderGbpEnvio.claimed_at,
+                    ),
+                ),
             )
         )
-        .order_by(TnOrder.tn_created_at, TnOrder.tn_order_id)
-        .limit(SCAN_LIMIT)
-        .all()
     )
+    if cfg.only_orders:
+        consulta = consulta.filter(TnOrderGbp.tn_order_id.in_(cfg.only_orders))
+    filas = consulta.order_by(creado, TnOrder.tn_order_id).limit(SCAN_LIMIT).all()
     elegidos = []
     for sombra, order, envio in filas:
         if envio is not None and envio.error in PARA_UNA_PERSONA and (sombra.payload or {}).get("cust_id") is None:
@@ -316,6 +337,13 @@ async def _seguimientos(db: Session, cliente: Any, resumen: EnvioSummary) -> Non
         db.query(TnOrderGbpEnvio, TnOrderGbp)
         .join(TnOrderGbp, TnOrderGbp.tn_order_id == TnOrderGbpEnvio.tn_order_id)
         .filter(TnOrderGbpEnvio.state == "created", TnOrderGbpEnvio.soh_id.isnot(None))
+        .filter(
+            or_(
+                TnOrderGbpEnvio.annotation_done.is_(False),
+                TnOrderGbpEnvio.ssos_id.is_(None),
+                and_(TnOrderGbpEnvio.ssos_id == SSOS_AREA_COMERCIAL, TnOrderGbp.target_ssos_id == SSOS_PAID),
+            )
+        )
         .all()
     )
     for fila, sombra in filas:
