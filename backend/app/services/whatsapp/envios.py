@@ -376,7 +376,7 @@ def enviar_texto(
     session, jid = phone.session, chat.jid  # read now: no query (nor pooled connection) while WAHA answers
     propio = sender is None
     # before anything is recorded: an unconfigured WAHA leaves nothing behind. A file may take a while to upload.
-    waha = sender or _sender(timeout=120.0 if adjunto else 30.0)
+    waha = sender or (_sender(timeout=120.0) if adjunto else _sender())
     try:
         envio = _registrar(db, envio, usuario, chat, texto, client_id, reply_to, adjunto, reenvio_de)
         if envio is None:
