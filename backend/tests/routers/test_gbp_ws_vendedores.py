@@ -237,3 +237,57 @@ class TestCredencialDeVendedor:
         otro = _alta(client, admin_auth_headers, sm_id=8, usuario="ws.vendedor8")
         client.put(UNO.format(otro["id"]), json={"activo": False}, headers=admin_auth_headers)
         assert servicio.vendedores_configurados(db) == {7}
+
+
+class TestCanalTiendaNube:
+    """tn-pedidos-gbp S6: the TN channel's WS user (the one Pricing creates TN orders with) is one more row of the
+    panel, `canal = tiendanube`. Its `sm_id` is the channel's seller and may also have a seller row of its own."""
+
+    def test_a_channel_row_shares_a_seller_and_is_listed_with_its_channel(self, client, db, admin_auth_headers, admin):
+        _alta(client, admin_auth_headers)
+        canal = _alta(client, admin_auth_headers, usuario="ws.tiendanube", canal="tiendanube")
+
+        assert (canal["sm_id"], canal["canal"]) == (7, "tiendanube")
+        listado = client.get(LISTA, headers=admin_auth_headers).json()
+        assert sorted((f["usuario"], f["canal"]) for f in listado) == [
+            ("ws.tiendanube", "tiendanube"),
+            ("ws.vendedor7", None),
+        ]
+
+    def test_one_row_per_channel(self, client, admin_auth_headers, admin):
+        _alta(client, admin_auth_headers, usuario="ws.tiendanube", canal="tiendanube")
+
+        otro = {**ALTA, "sm_id": 8, "usuario": "ws.otro", "canal": "tiendanube"}
+        r = client.post(LISTA, json=otro, headers=admin_auth_headers)
+
+        assert r.status_code == 409, r.text
+        assert "canal" in r.text.lower()
+
+    def test_an_unknown_channel_is_refused(self, client, admin_auth_headers, admin):
+        r = client.post(LISTA, json={**ALTA, "canal": "mercadolibre"}, headers=admin_auth_headers)
+
+        assert r.status_code == 422, r.text
+
+    def test_the_channel_credential_is_never_a_seller_credential_and_vice_versa(
+        self, client, db, admin_auth_headers, admin
+    ):
+        _alta(client, admin_auth_headers, usuario="ws.tiendanube", canal="tiendanube")
+
+        with pytest.raises(servicio.VendedorSinCredencial):
+            servicio.credencial_de_vendedor(db, 7)
+        assert servicio.vendedores_configurados(db) == set()
+        credencial, sm_id = servicio.credencial_de_canal(db, "tiendanube")
+        assert (credencial.usuario, credencial.password, sm_id) == ("ws.tiendanube", CLAVE, 7)
+
+        _alta(client, admin_auth_headers)
+        assert servicio.credencial_de_vendedor(db, 7).usuario == "ws.vendedor7"
+
+    def test_without_an_active_channel_row_there_is_no_channel_credential(self, client, db, admin_auth_headers, admin):
+        _alta(client, admin_auth_headers)
+        with pytest.raises(servicio.CanalSinCredencial):
+            servicio.credencial_de_canal(db, "tiendanube")
+
+        canal = _alta(client, admin_auth_headers, usuario="ws.tiendanube", canal="tiendanube")
+        client.put(UNO.format(canal["id"]), json={"activo": False}, headers=admin_auth_headers)
+        with pytest.raises(servicio.CanalSinCredencial):
+            servicio.credencial_de_canal(db, "tiendanube")

@@ -623,3 +623,18 @@ async def crear(db: Session, datos: AltaClienteIn, usuario: Usuario) -> dict[str
     odoo_estado = await _crear_en_odoo(db, fila)
     logger.info("clientes.alta: created cust_id %s (type %s), Odoo %s", cust_id, alta.documento_tipo, odoo_estado)
     return {"cust_id": cust_id, "nombre": alta.nombre, "documento": alta.documento, "odoo_estado": odoo_estado}
+
+
+# Public steps of the create, for another channel's create of a customer (tn-pedidos-gbp: the Tienda Nube buyer).
+# They are the same steps the alta endpoint runs, in the same order: validar -> buscar -> reclamar -> (buscar again)
+# -> crear_en_gbp -> agregar_cliente; soltar_reclamo when it stops before GBP is called.
+
+
+def soltar_reclamo(db: Session, documento: str) -> None:
+    """Release the claim of a create that stopped before GBP was called."""
+    _soltar(db, documento)
+
+
+async def crear_en_gbp(db: Session, alta: AltaValida, reclamado_el: datetime) -> int:
+    """Create the customer in GBP under the claim; raises `AltaError` (the claim is then released or left uncertain)."""
+    return await _crear_en_gbp(db, alta, reclamado_el)

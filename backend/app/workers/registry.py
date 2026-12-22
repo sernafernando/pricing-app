@@ -38,6 +38,7 @@ from app.workers.handlers.sell_in_bono import bono as _sell_in_bono
 from app.workers.handlers.sell_out_drain import drain as _sell_out_drain
 from app.workers.handlers.tienda_nube_orders import orders as _tienda_nube_orders
 from app.workers.handlers.tienda_nube_sync import sync as _tienda_nube_sync
+from app.workers.handlers.tn_pedidos_gbp import handler as _tn_pedidos_gbp
 from app.workers.handlers.tn_pedidos_sombra import handler as _tn_pedidos_sombra
 from app.workers.handlers.tn_vinculaciones import handler as _tn_vinculaciones
 from app.workers.handlers.tn_vinculaciones_push import handler as _tn_vinculaciones_push
@@ -103,6 +104,8 @@ class JobHandler(Protocol):
 # etiquetas-ml-impresas appends `ml_shipments.refresh_open` (every 2 min: re-reads open ML shipments from ML).
 # tn-pedidos-sombra appends `tienda_nube.orders_shadow` (every 10 min; the GBP order Pricing would send for each TN order,
 # compared with GBP's own; writes only tn_order_gbp, nothing to GBP or TN).
+# tn-pedidos-gbp appends `tienda_nube.orders_gbp` (every 5 min; creates the shadow's orders in GBP, only while the switch
+# of the "Pedidos" tab is ON; OFF makes no GBP call).
 REGISTRY: List[JobHandler] = [
     _order_metrics_drain,
     _order_metrics_reconcile,
@@ -134,6 +137,7 @@ REGISTRY: List[JobHandler] = [
     _tn_vinculaciones_revision,
     _ml_shipments_refresh_open,
     _tn_pedidos_sombra,
+    _tn_pedidos_gbp,
 ]
 
 # The ML publications store runs in its OWN process (`pricing-worker-ml.service`,

@@ -22,7 +22,7 @@ from sqlalchemy.orm import Session
 from app.api.endpoints import gbp_parser
 from app.core.secretos import cifrador_gbp_ws
 from app.models.auditoria import ENTIDAD_GBP_WS_VENDEDOR, Auditoria, TipoAccion
-from app.models.gbp_ws_vendedor import GbpWsVendedor
+from app.models.gbp_ws_vendedor import CANALES, GbpWsVendedor
 from app.models.tb_salesman import TBSalesman
 from app.services.gbp.credencial import CredencialGbp
 
@@ -52,12 +52,24 @@ class UsuarioYaCargado(Duplicado):
     """This WS user already stands for another seller."""
 
 
+class CanalYaCargado(Duplicado):
+    """This sales channel already has its WS user (tn-pedidos-gbp S6)."""
+
+
+class CanalDesconocido(ValueError):
+    """Not one of `CANALES`."""
+
+
 class FaltaPassword(ValueError):
     """The WS user changes without its password being typed again."""
 
 
 class VendedorSinCredencial(LookupError):
     """The seller has no active WS user: a customer cannot be created for them."""
+
+
+class CanalSinCredencial(LookupError):
+    """The sales channel has no active WS user: Pricing cannot create its orders in GBP."""
 
 
 def nombres_vendedores(db: Session, sm_ids: list[int]) -> dict[int, Optional[str]]:
@@ -77,9 +89,16 @@ def _verificar_vendedor(db: Session, sm_id: int) -> None:
         raise VendedorDesconocido(sm_id)
 
 
-def _verificar_unicos(db: Session, sm_id: Optional[int], usuario: Optional[str], propio_id: Optional[int]) -> None:
-    if sm_id is not None:
-        otro = db.query(GbpWsVendedor.id).filter(GbpWsVendedor.sm_id == sm_id).first()
+def _verificar_unicos(
+    db: Session, sm_id: Optional[int], usuario: Optional[str], propio_id: Optional[int], canal: Optional[str] = None
+) -> None:
+    """A seller is unique among seller rows and a channel has one row; a channel row may share a seller's sm_id."""
+    if canal is not None:
+        otro = db.query(GbpWsVendedor.id).filter(GbpWsVendedor.canal == canal).first()
+        if otro is not None and otro.id != propio_id:
+            raise CanalYaCargado(canal)
+    elif sm_id is not None:
+        otro = db.query(GbpWsVendedor.id).filter(GbpWsVendedor.sm_id == sm_id, GbpWsVendedor.canal.is_(None)).first()
         if otro is not None and otro.id != propio_id:
             raise VendedorYaCargado(sm_id)
     if usuario is not None:
@@ -110,16 +129,24 @@ def _auditar(db: Session, quien: int, tipo: TipoAccion, fila_id: int, antes: Opt
     )
 
 
-def crear(db: Session, sm_id: int, usuario: str, password: str, quien: int) -> GbpWsVendedor:
+def crear(
+    db: Session, sm_id: int, usuario: str, password: str, quien: int, canal: Optional[str] = None
+) -> GbpWsVendedor:
+    """A seller's WS user, or with `canal` a sales channel's (its `sm_id` is the channel's seller)."""
+    if canal is not None and canal not in CANALES:
+        raise CanalDesconocido(canal)
     _verificar_vendedor(db, sm_id)
-    _verificar_unicos(db, sm_id, usuario, None)
+    _verificar_unicos(db, sm_id, usuario, None, canal)
     token = cifrador_gbp_ws().cifrar(password)  # SecretosNoConfigurados before anything is stored
-    fila = GbpWsVendedor(sm_id=sm_id, usuario=usuario, password_cifrada=token, activo=True, creado_por=quien)
+    fila = GbpWsVendedor(
+        sm_id=sm_id, usuario=usuario, password_cifrada=token, activo=True, creado_por=quien, canal=canal
+    )
     db.add(fila)
     db.flush()
-    _auditar(
-        db, quien, TipoAccion.GBP_WS_VENDEDOR_CREADO, fila.id, None, {c: getattr(fila, c) for c in CAMPOS_PUBLICOS}
-    )
+    publicos = {c: getattr(fila, c) for c in CAMPOS_PUBLICOS}
+    if canal is not None:
+        publicos["canal"] = canal
+    _auditar(db, quien, TipoAccion.GBP_WS_VENDEDOR_CREADO, fila.id, None, publicos)
     _commit(db)
     db.refresh(fila)
     return fila
@@ -134,7 +161,10 @@ def editar(db: Session, fila: GbpWsVendedor, cambios: dict, quien: int) -> GbpWs
         raise FaltaPassword()
     if "sm_id" in cambios and cambios["sm_id"] != fila.sm_id:
         _verificar_vendedor(db, cambios["sm_id"])
-    _verificar_unicos(db, cambios.get("sm_id"), cambios.get("usuario"), fila.id)
+    # A channel's row may share its seller with a seller's own row (and with other channels): only a seller's row
+    # checks that the seller is not taken. The seller itself is still checked against GBP below.
+    sm_id_unico = cambios.get("sm_id") if fila.canal is None else None
+    _verificar_unicos(db, sm_id_unico, cambios.get("usuario"), fila.id)
     token = cifrador_gbp_ws().cifrar(password) if password is not None else None  # 503 before touching the row
     antes, despues = {}, {}
     for campo, valor in cambios.items():
@@ -158,15 +188,29 @@ def _credencial(fila: GbpWsVendedor) -> CredencialGbp:
 def credencial_de_vendedor(db: Session, sm_id: int) -> CredencialGbp:
     """The active WS user of exactly this seller. Raises `VendedorSinCredencial` without one (never a fallback),
     `SecretosNoConfigurados` without keys and `SecretoIlegible` when the stored password cannot be read."""
-    fila = db.query(GbpWsVendedor).filter(GbpWsVendedor.sm_id == sm_id, GbpWsVendedor.activo.is_(True)).first()
+    fila = (
+        db.query(GbpWsVendedor)
+        .filter(GbpWsVendedor.sm_id == sm_id, GbpWsVendedor.canal.is_(None), GbpWsVendedor.activo.is_(True))
+        .first()
+    )
     if fila is None:
         raise VendedorSinCredencial(sm_id)
     return _credencial(fila)
 
 
+def credencial_de_canal(db: Session, canal: str) -> tuple[CredencialGbp, int]:
+    """The active WS user of this sales channel and the channel's seller. Raises `CanalSinCredencial` without one
+    (never a seller's or the general user), `SecretosNoConfigurados` / `SecretoIlegible` as `credencial_de_vendedor`."""
+    fila = db.query(GbpWsVendedor).filter(GbpWsVendedor.canal == canal, GbpWsVendedor.activo.is_(True)).first()
+    if fila is None:
+        raise CanalSinCredencial(canal)
+    return _credencial(fila), fila.sm_id
+
+
 def vendedores_configurados(db: Session) -> set[int]:
     """The sellers a customer can be created for: those with an active WS user."""
-    return {f.sm_id for f in db.query(GbpWsVendedor.sm_id).filter(GbpWsVendedor.activo.is_(True)).all()}
+    filas = db.query(GbpWsVendedor.sm_id).filter(GbpWsVendedor.activo.is_(True), GbpWsVendedor.canal.is_(None)).all()
+    return {f.sm_id for f in filas}
 
 
 async def probar(db: Session, fila: GbpWsVendedor) -> dict:
