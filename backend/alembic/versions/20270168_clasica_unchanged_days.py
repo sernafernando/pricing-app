@@ -1,7 +1,7 @@
 """Automatic Clásica deletion: delete the price when it has not varied in N days.
 
 Revision ID: 20270168_clasica_unchanged_days
-Revises: 20270165_tn_orders_mirror_bigint
+Revises: 20270166_tn_order_gbp
 Create Date: 2026-12-22
 
 Owner 22/12: "sumarle a ese menú que se borre el precio si este no varía en n días" (odd/tasks/
@@ -21,7 +21,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "20270168_clasica_unchanged_days"
-down_revision: Union[str, None] = "20270165_tn_orders_mirror_bigint"
+down_revision: Union[str, None] = "20270166_tn_order_gbp"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
