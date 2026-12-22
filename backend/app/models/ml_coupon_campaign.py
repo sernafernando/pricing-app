@@ -8,6 +8,8 @@ returns keeps the figures of its last sync (`synced_at`). `budget - remaining_bu
 campaign lists the seller's whole catalog), so it is recorded by hand: the migration sets it for the December 2026
 campaigns and for the finished October/November ones it seeds (negative `campaign_id`, `SEED-…` `ml_id`, no `body`:
 ML's API never lists a finished campaign). NULL: unknown, any store's lines may take it.
+Those seeded campaigns carry one ML figure, `used_coupons`: the count of ML's coupon screen as the owner copied it
+(migration 20270177). It decides ties; with no budget figures, nothing of it is shown as ML's.
 """
 
 from __future__ import annotations

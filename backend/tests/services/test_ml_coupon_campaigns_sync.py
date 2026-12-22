@@ -200,3 +200,24 @@ def test_an_omitted_or_malformed_figure_keeps_its_last_value_next_to_a_good_one(
     kept = campaigns(db)["C-MLA1996291"]
     assert (kept.budget, kept.remaining_budget, kept.used_coupons) == (Decimal("2500000"), Decimal("2400000"), 5)
     assert result.failed == 0
+
+
+def test_a_hand_loaded_finished_campaign_keeps_its_pasted_count(db) -> None:
+    """The October/November campaigns (`SEED-…`, negative id) are never one of ML's: a sync leaves them as they are."""
+    db.add(
+        MlCouponCampaign(
+            campaign_id=-202611001,
+            ml_id="SEED-202611001",
+            seller_id=SELLER,
+            name="TO TP-LINK FOL",
+            status="finished",
+            used_coupons=474,
+            synced_at=NOW,
+        )
+    )
+    db.commit()
+    result = sync.run(db, FakeClient(ml_answers()), seller_id=SELLER, now=lambda: LATER)
+    assert (result.failed, result.stopped) == (0, None)
+    seeded = campaigns(db)["SEED-202611001"]
+    assert (seeded.used_coupons, seeded.status, seeded.budget) == (474, "finished", None)
+    assert seeded.synced_at.replace(tzinfo=timezone.utc) == NOW

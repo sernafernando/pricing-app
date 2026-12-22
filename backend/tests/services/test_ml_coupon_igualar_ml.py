@@ -214,3 +214,36 @@ def test_a_cart_above_a_campaigns_cap_does_not_take_it(db) -> None:
         _order(db, order_id, pack_id=99)
     db.commit()
     assert _campaign_of(db) == {1: None, 2: None}
+
+
+def test_the_minimum_purchase_is_checked_on_the_whole_cart(db) -> None:
+    """Review R2-1: a $120.000 cart split in two $60.000 orders reaches a $100.000 minimum only as a whole. An order
+    alone in its cart, and a cart below the minimum, still do not."""
+    campaign(db, 1996251, "Carritos", "15", 209)
+    db.flush()
+    db.query(MlCouponCampaign).update({"min_purchase_amount": Decimal("100000")})
+    for order_id, price, coupon, pack in [
+        (1, "60000", "9000", 99),
+        (2, "60000", "9000", 99),
+        (3, "60000", "9000", None),
+        (4, "40000", "6000", 98),
+        (5, "40000", "6000", 98),
+    ]:
+        sale(db, order_id, price, coupon, approved_at=EARLY)
+        _order(db, order_id, pack_id=pack)
+    db.commit()
+    assert _campaign_of(db) == {1: 1996251, 2: 1996251, 3: None, 4: None, 5: None}
+
+
+def test_a_finished_campaign_with_the_count_pasted_from_ml_takes_its_capped_sales(db) -> None:
+    """November: Recompra has the lowest id, so with no counts it took FOL's capped sales; ML's screen says it was used
+    once and FOL 474 times."""
+    campaign(db, -202611004, "Recompra", "10", 1)
+    campaign(db, -202611001, "TO TP-LINK FOL", "15", 474)
+    sale(db, 1, "26135", "2613.5", approved_at=EARLY)
+    sale(db, 2, "400000", "30000", approved_at=LATE)
+    db.commit()
+    assert _campaign_of(db) == {1: -202611004, 2: -202611001}
+    db.query(MlCouponCampaign).update({"used_coupons": None})
+    db.commit()
+    assert _campaign_of(db)[2] == -202611004
