@@ -529,7 +529,7 @@ class TestEndpoints:
         assert saved.json()["effective"] == {
             "stock_days": 10,
             "paused_days": 5,
-            "unchanged_days": 30,
+            "unchanged_days": 90,
             "action": "delete",
             "safety_markup": 20.0,
         }
@@ -984,13 +984,29 @@ class TestUnchangedCondition:
         db.refresh(pricing)
         assert pricing.precio_lista_ml is None
 
-    def test_without_historial_the_price_is_kept(self, db, unchanged_rule):
-        pricing = _product(db, 1)
+    def test_without_a_variation_it_counts_from_when_the_price_was_loaded(self, db, unchanged_rule):
+        """Owner 22/12: "que cuenten desde que se cargó el precio". No variation in the historial (none at all, or only
+        rows with the same price): the date is the pricing row's last write (`fecha_modificacion`), never earlier
+        than the load, so a price is never deleted before N days since it was loaded."""
+        old = _product(db, 1)
+        old.fecha_modificacion = NOW - timedelta(days=11)
+        same_price_only = _product(db, 2)
+        same_price_only.fecha_modificacion = NOW - timedelta(days=40)
+        _variation(db, same_price_only, NOW - timedelta(days=40), anterior=1500.0, nuevo=1500.0)
+        recent = _product(db, 3)
+        recent.fecha_modificacion = NOW - timedelta(days=5)
+        db.flush()
 
-        service.run_auto_delete(db, TODAY, NOW)
+        result = service.run_auto_delete(db, TODAY, NOW)
 
-        db.refresh(pricing)
-        assert pricing.precio_lista_ml == 1500.0
+        for pricing in (old, same_price_only, recent):
+            db.refresh(pricing)
+        assert (old.precio_lista_ml, same_price_only.precio_lista_ml, recent.precio_lista_ml) == (None, None, 1500.0)
+        assert result["unchanged"] == 2
+
+    def test_the_global_rule_starts_on_with_90_days(self, db):
+        """Owner 22/12: "que arranque prendida" and "arrancalo con 90 días": the default rule row has N2 = 90."""
+        assert service.get_settings(db).unchanged_days == 90
 
     def test_the_product_value_wins_and_zero_turns_the_condition_off(self, db, unchanged_rule):
         longer = _product(db, 1)

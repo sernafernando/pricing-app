@@ -6,11 +6,9 @@ Create Date: 2026-12-22
 
 Owner 22/12: "sumarle a ese menú que se borre el precio si este no varía en n días" (odd/tasks/
 clasica-precio-mas-bajo.md, S3).
-- `clasica_auto_delete_settings.unchanged_days` (NOT NULL, server default 30): the global N; 0 turns the condition off.
-  The existing row reads 30: proposed default, NOT confirmed yet. The PR is on hold until the owner confirms it with
-  the count of prices the first run would delete (handoffs/clasica-precio-mas-bajo-queries.md, QC), and the
-  interaction with the lowest-publication rule: a price that correctly follows a stable publication leaves no
-  historial row, so after N days it is deleted too (and stays deleted until that publication changes).
+- `clasica_auto_delete_settings.unchanged_days` (NOT NULL, server default 90): the global N; 0 turns the condition off.
+  The existing row reads 90. Owner 22/12: "que arranque prendida" and "arrancalo con 90 días, después lo ajusto a 30
+  llegado el caso"; a price without a variation in its historial counts from when it was loaded.
 - `clasica_auto_delete_overrides.unchanged_days` (nullable): per-product value, NULL = use the global one.
 No other row changes. The downgrade drops both columns.
 """
@@ -25,7 +23,7 @@ down_revision: Union[str, None] = "20270166_tn_order_gbp"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
-DEFAULT_UNCHANGED_DAYS = 30
+DEFAULT_UNCHANGED_DAYS = 90
 
 
 def upgrade() -> None:

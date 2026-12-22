@@ -15,7 +15,7 @@ Both conditions fail closed when their history is incomplete:
   `stock.snapshot` job; a product with stock that day has a row with stock_erp + stock_full > 0). A missing photo means
   the day is unknown, so no product qualifies through that window.
 - unchanged: the last variation is the product's latest `historial_precios` row whose new price differs from the
-  previous one; a product without such a row has an unknown date and is kept.
+  previous one; without such a row it counts from when the price was loaded (`productos_pricing.fecha_modificacion`).
 - paused: only non-closed publications count and there must be at least one. A publication is paused since its last
   status event (`ml_item_events`); with no status event its status never changed since the store first saw it
   (`ml_items.first_seen_at`).
@@ -270,11 +270,13 @@ def items_all_paused(db: Session, rules: dict[int, EffectiveRule], now: datetime
 
 def items_unchanged(db: Session, rules: dict[int, EffectiveRule], now: datetime) -> set[int]:
     """Products whose Clásica price did not vary in their last N2 days (N2 = 0: never). The last variation is the
-    latest historial row with a different price; with none the date is unknown and the product is kept."""
+    latest historial row with a different price. Without one (no historial, or only rows with the same price) it
+    counts from when the price was loaded (owner 22/12, "que cuenten desde que se cargó el precio"): the pricing
+    row's last write, `fecha_modificacion`, which is never earlier than the load; with no date at all it is kept."""
     wanted = {item_id: rule.unchanged_days for item_id, rule in rules.items() if rule.unchanged_days > 0}
     result: set[int] = set()
     for chunk in _chunks(sorted(wanted)):
-        rows = (
+        varied = dict(
             db.query(ProductoPricing.item_id, func.max(HistorialPrecio.timestamp))
             .join(HistorialPrecio, HistorialPrecio.producto_pricing_id == ProductoPricing.id)
             .filter(
@@ -283,9 +285,15 @@ def items_unchanged(db: Session, rules: dict[int, EffectiveRule], now: datetime)
                 HistorialPrecio.precio_nuevo.is_distinct_from(HistorialPrecio.precio_anterior),
             )
             .group_by(ProductoPricing.item_id)
+            .all()
         )
-        for item_id, last in rows:
-            last = _aware(last)
+        loaded = dict(
+            db.query(ProductoPricing.item_id, ProductoPricing.fecha_modificacion).filter(
+                ProductoPricing.item_id.in_(chunk)
+            )
+        )
+        for item_id in chunk:
+            last = _aware(varied.get(item_id) or loaded.get(item_id))
             if last is not None and last <= now - timedelta(days=wanted[item_id]):
                 result.add(item_id)
     return result

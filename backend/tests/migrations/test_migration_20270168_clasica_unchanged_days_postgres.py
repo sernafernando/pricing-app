@@ -1,4 +1,4 @@
-"""`20270168_clasica_unchanged_days`: the global N (existing row reads 30) and the nullable per-product value; the
+"""`20270168_clasica_unchanged_days`: the global N (existing row reads 90) and the nullable per-product value; the
 downgrade drops both. Runs in a throwaway Postgres schema next to bare stand-ins of the two tables."""
 
 from __future__ import annotations
@@ -49,7 +49,7 @@ def test_the_chain_keeps_a_single_head() -> None:
 def test_adds_n_with_the_default_and_the_downgrade_drops_it() -> None:
     with throwaway_schema(_build) as eng:
         with eng.connect() as conn:
-            assert conn.execute(text("SELECT unchanged_days FROM clasica_auto_delete_settings")).scalar() == 30
+            assert conn.execute(text("SELECT unchanged_days FROM clasica_auto_delete_settings")).scalar() == 90
             assert conn.execute(text("SELECT unchanged_days FROM clasica_auto_delete_overrides")).one() == (None,)
         run_migration(eng, "downgrade", _PATH)
         with eng.connect() as conn:
