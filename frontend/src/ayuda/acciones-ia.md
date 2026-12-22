@@ -37,7 +37,7 @@ Columnas:
 - **Objetivo**: el producto o la publicación. Si el nombre es largo se corta; pasá el mouse para verlo entero.
 - **Antes → después**: los valores que cambiaron.
 - **Motivo**: lo que explicó la IA al hacer el cambio. Se muestran dos líneas; pasá el mouse para leerlo entero.
-- **Resultado**: cómo salió. Debajo puede decir **Deshecha** o el detalle de un rechazo, y están los botones **Deshacer** y **Deshacer plan**. Esta columna queda siempre visible a la derecha.
+- **Resultado**: cómo salió. Debajo puede decir **Deshecha**, el detalle de un rechazo o, en un cambio aplicado, la marca **sube más del 10%** con su %, y están los botones **Deshacer** y **Deshacer plan**. Esta columna queda siempre visible a la derecha.
 
 ## Botones y acciones
 
