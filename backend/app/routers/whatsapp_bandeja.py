@@ -158,6 +158,7 @@ def ver_chat(
         familiar=familiar,
         puede_marcar_familiar=phone.owner_usuario_id is not None and phone.owner_usuario_id == usuario.id,
         derivar=DerivarEstadoOut(puede=motivo is None, motivo=motivo),
+        adjunto_max_mb=settings.WHATSAPP_MEDIA_MAX_MB,
         derivacion=_derivacion_out(derivaciones.ultima(db, actual.chat_id)),
     )
 
@@ -269,6 +270,7 @@ def enviar_mensaje(
 
 
 _NOMBRE_INVALIDO = re.compile(r"[\x00-\x1f\x7f/\\]")
+_MIMETYPE = re.compile(r"^[\w.+-]{1,40}/[\w.+-]{1,59}$")  # fits the 100-character columns that store it
 
 
 def _adjunto(archivo: UploadFile) -> envios.Adjunto:
@@ -281,9 +283,10 @@ def _adjunto(archivo: UploadFile) -> envios.Adjunto:
     if not datos:
         raise HTTPException(status_code=422, detail="El archivo está vacío")
     nombre = _NOMBRE_INVALIDO.sub("_", PurePath(archivo.filename or "").name).strip()[:200] or "archivo"
-    tipo = (archivo.content_type or "").split(";")[0].strip().lower()
-    if not tipo or tipo == "application/octet-stream":
-        tipo = mimetypes.guess_type(nombre)[0] or "application/octet-stream"
+    tipo = whatsapp_media.tipo_base(archivo.content_type)
+    if not _MIMETYPE.match(tipo) or tipo == "application/octet-stream":  # the browser's word, not trusted as is
+        adivinado = mimetypes.guess_type(nombre)[0]
+        tipo = adivinado if adivinado and _MIMETYPE.match(adivinado) else "application/octet-stream"
     return envios.Adjunto(datos=datos, mimetype=tipo, nombre=nombre)
 
 
@@ -359,8 +362,8 @@ def reenviar_mensaje(
     for x in resultados:
         if x.error is not None:
             cuerpo = _rechazo_envio(x.error).detail
-            estado = "incierto" if cuerpo.get("codigo") == "envio_incierto" else "error"
-            salida.append(ReenvioResultadoOut(chat_id=x.chat_id, estado=estado, status=x.error.status, **cuerpo))
+            como = "incierto" if cuerpo.get("codigo") == "envio_incierto" else "error"
+            salida.append(ReenvioResultadoOut(chat_id=x.chat_id, estado=como, status=x.error.status, **cuerpo))
         elif x.resultado.mensaje_id is None:
             salida.append(ReenvioResultadoOut(chat_id=x.chat_id, estado="aceptado"))
         else:

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Check, Search } from 'lucide-react';
 import api from '../../services/api';
+import { useDebounce } from '../../hooks/useDebounce';
 import ModalTesla from '../ModalTesla';
 import { motivo, nombreMedia, telefono, titulo } from './formato';
 import styles from './WhatsappBandeja.module.css';
@@ -32,17 +33,18 @@ export default function Reenviar({ mensaje, onCerrar }) {
   const [error, setError] = useState(null);
   const [resultados, setResultados] = useState(null); // Map chat_id -> resultado
   const clientId = useRef(nuevoId());
+  const buscado = useDebounce(q, 300);
 
   useEffect(() => {
     let vigente = true;
     api
-      .get('/whatsapp/chats', { params: { q: q.trim() || undefined, limit: 20 } })
+      .get('/whatsapp/chats', { params: { q: buscado.trim() || undefined, limit: 20 } })
       .then(({ data }) => vigente && setChats(data.items))
       .catch((e) => vigente && setError(motivo(e, 'No se pudieron buscar los chats.')));
     return () => {
       vigente = false;
     };
-  }, [q]);
+  }, [buscado]);
 
   const alternar = (chat) =>
     setElegidos((actual) => {

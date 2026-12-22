@@ -67,7 +67,7 @@ const ADJUNTO = mensaje({
   media_bytes: 2048,
 });
 
-function respuestas() {
+function respuestas({ extra = {} } = {}) {
   api.get.mockImplementation((url, config) => {
     if (url === '/whatsapp/chats') {
       const q = config?.params?.q;
@@ -82,7 +82,7 @@ function respuestas() {
       });
     }
     if (url === '/whatsapp/chats/1') {
-      return Promise.resolve({ data: { chat: CHAT, cliente: null, otros_chats: [], puede_responder: true } });
+      return Promise.resolve({ data: { chat: CHAT, cliente: null, otros_chats: [], puede_responder: true, ...extra } });
     }
     if (url === '/whatsapp/chats/1/mensajes') return Promise.resolve({ data: { items: MENSAJES, hay_mas: false } });
     return Promise.reject(new Error(url));
@@ -173,6 +173,15 @@ describe('WhatsappBandeja attachments', () => {
     expect(within(conv).getByRole('alert')).toHaveTextContent('supera 25 MB');
     expect(within(conv).queryByRole('group', { name: 'Archivo adjunto' })).not.toBeInTheDocument();
     expect(api.post).not.toHaveBeenCalled();
+  });
+
+  it('the limit is the one the chat says (the backend\'s)', async () => {
+    respuestas({ extra: { adjunto_max_mb: 1 } });
+    const { user, conv } = await abrir();
+    const mediano = new File(['x'], 'lista.xlsx', { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+    Object.defineProperty(mediano, 'size', { value: 2 * 1024 * 1024 });
+    await user.upload(within(conv).getByLabelText('Adjuntar archivo'), mediano);
+    expect(within(conv).getByRole('alert')).toHaveTextContent('supera 1 MB');
   });
 
   it('a file can quote a message', async () => {

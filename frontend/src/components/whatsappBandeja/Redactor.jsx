@@ -6,8 +6,8 @@ import { envioIncierto, motivo, nombreMedia } from './formato';
 import styles from './WhatsappBandeja.module.css';
 
 const INCIERTO = 'Puede que se haya enviado. Revisá el chat antes de reintentar.';
-// The backend's limit (WHATSAPP_MEDIA_MAX_MB): checked here too, so a large file is never uploaded for nothing.
-export const MAX_MB = 25;
+// The backend's limit when the chat does not say it (`adjunto_max_mb`, WHATSAPP_MEDIA_MAX_MB).
+const MAX_MB = 25;
 
 const peso = (bytes) => (bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`);
 const conArchivos = (dt) => dt?.types && [...dt.types].includes('Files');
@@ -33,9 +33,9 @@ function nuevoId() {
  * `client_id` with `confirmar_cliente_ajeno`, and later sends in this chat carry it without asking again.
  * A file (owner 22/12: "no se pueden adjuntar ni archivos ni documentos"): the clip, pasting or dropping it on the box
  * attaches one file; the text becomes its caption and it goes to `POST /whatsapp/chats/{id}/adjuntos` as multipart,
- * with the upload progress. Above MAX_MB it is refused before uploading.
+ * with the upload progress. Above `maxMb` (the backend's limit) it is refused before uploading.
  */
-export default function Redactor({ chatId, cita, esTelefono, vendedorAjeno, onQuitarCita, onEnviado, onIncierto }) {
+export default function Redactor({ chatId, cita, esTelefono, vendedorAjeno, onQuitarCita, onEnviado, onIncierto, maxMb = MAX_MB }) {
   const [texto, setTexto] = useState('');
   const [estado, setEstado] = useState(null); // null | enviando | enviado | error
   const [aviso, setAviso] = useState(null);
@@ -63,10 +63,10 @@ export default function Redactor({ chatId, cita, esTelefono, vendedorAjeno, onQu
     const elegido = lista?.[0];
     if (!elegido || enviando) return;
     otroIntento();
-    if (elegido.size > MAX_MB * 1024 * 1024) {
+    if (elegido.size > maxMb * 1024 * 1024) {
       setEstado('error');
       setReintentable(false);
-      setAviso(`El archivo supera ${MAX_MB} MB y WhatsApp no lo envía desde acá.`);
+      setAviso(`El archivo supera ${maxMb} MB y WhatsApp no lo envía desde acá.`);
       return;
     }
     setArchivo(elegido);

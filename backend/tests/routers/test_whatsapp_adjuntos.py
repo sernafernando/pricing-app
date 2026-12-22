@@ -414,3 +414,33 @@ def test_the_media_cache_file_is_written_where_media_reads_it(waha):
 
     whatsapp_media.guardar("true_x_Y", PDF, "application/pdf")
     assert sum(1 for p in Path(settings.WHATSAPP_MEDIA_DIR).iterdir() if not p.name.startswith(".")) == 2
+
+
+def test_a_mimetype_the_browser_makes_up_falls_back_to_the_files_name(
+    client, auth_headers, lineas, responder, waha, db
+):
+    tipo = "application/" + "x" * 120
+    r = _adjuntar(client, auth_headers, lineas["general"], contenido=PDF, nombre="factura.pdf", tipo=tipo)
+    assert r.status_code == 201, r.text
+    assert waha["pedidos"][0][1]["file"]["mimetype"] == "application/pdf"
+    assert db.query(WhatsappMessage).one().media_mimetype == "application/pdf"
+
+
+def test_a_forward_stops_starting_sends_after_its_deadline(
+    client, auth_headers, lineas, responder, waha, db, monkeypatch
+):
+    from app.services.whatsapp import envios
+
+    monkeypatch.setattr(envios, "PLAZO_REENVIO", 0.0)
+    origen = _mensaje(db, lineas["general"], "false_x_TEXTO7", body="Hola")
+    r = _reenviar(client, auth_headers, origen, [lineas["general2"], lineas["beto"]])
+    assert [(x["estado"], x.get("status")) for x in r.json()["resultados"]] == [("enviado", None), ("error", 504)]
+    assert len(waha["pedidos"]) == 1  # the second chat got nothing: safe to retry
+
+
+def test_the_chat_says_how_large_a_file_may_be(client, auth_headers, lineas, responder, waha, monkeypatch):
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "WHATSAPP_MEDIA_MAX_MB", 12)
+    detalle = client.get(f"/api/whatsapp/chats/{lineas['general'].id}", headers=auth_headers).json()
+    assert detalle["adjunto_max_mb"] == 12

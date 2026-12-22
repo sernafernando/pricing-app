@@ -311,6 +311,7 @@ export default function Conversacion({ chatId, ahora, onCambio, onElegir, onVolv
               cita={cita}
               esTelefono={esTelefono}
               vendedorAjeno={detalle.cliente_de_otro_vendedor || null}
+              maxMb={detalle.adjunto_max_mb ?? undefined}
               onQuitarCita={(id) => setCita((actual) => (actual?.id === id ? null : actual))}
               onEnviado={enviado}
               onIncierto={releer}

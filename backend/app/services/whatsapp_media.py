@@ -113,6 +113,11 @@ def _base(mimetype: Optional[str]) -> str:
     return (mimetype or "").split(";")[0].strip().lower()
 
 
+def tipo_base(mimetype: Optional[str]) -> str:
+    """The bare media type ("image/jpeg" out of "image/jpeg; charset=..."), lower case."""
+    return _base(mimetype)
+
+
 def _usar(ruta: Path) -> bool:
     """Mark `ruta` as just read (least recently used goes by mtime); False when a concurrent eviction removed it."""
     try:

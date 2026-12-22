@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import time
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, Callable, Optional, Protocol
@@ -30,6 +31,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.core.database import release_connection
 from app.models.auditoria import Auditoria, TipoAccion, de_entidad
 from app.models.whatsapp import WhatsappChat, WhatsappEnvio, WhatsappMessage, WhatsappPhone
 from app.models.usuario import Usuario
@@ -217,11 +219,11 @@ def _reclamar(db: Session, envio: WhatsappEnvio, texto: str) -> bool:
     return filas == 1
 
 
-def _linea_conectada(db: Session, waha: Sender, phone: WhatsappPhone, envio: WhatsappEnvio) -> None:
+def _linea_conectada(db: Session, waha: Sender, session: str, envio: WhatsappEnvio) -> None:
     """Read the line's WAHA session status before sending. Not WORKING (stopped, failed, waiting for its QR...), or
     the read itself failing: nothing is sent and the send is marked `error`, so the same `client_id` retries."""
     try:
-        estado = waha.session_status(phone.session)
+        estado = waha.session_status(session)
     except WahaError as error:
         envio.estado, envio.error, envio.updated_at = "error", str(error)[:200], datetime.now(UTC)
         db.commit()
@@ -370,6 +372,7 @@ def enviar_texto(
     if ajeno and not confirmar_cliente_ajeno:
         raise ClienteAjeno(ajeno)  # before the client_id is claimed: the same one + the flag sends
 
+    session, jid = phone.session, chat.jid  # read now: no query (nor pooled connection) while WAHA answers
     propio = sender is None
     # before anything is recorded: an unconfigured WAHA leaves nothing behind. A file may take a while to upload.
     waha = sender or _sender(timeout=120.0 if adjunto else 30.0)
@@ -378,12 +381,14 @@ def enviar_texto(
         if envio is None:
             raise ContactoError("Ese mensaje se está enviando", status=409)
         envio.cliente_ajeno_confirmado_por = usuario.id if ajeno else None
-        _linea_conectada(db, waha, phone, envio)
+        # The connection goes back to the pool while WAHA works (up to 120 s for a file; pool incidents 09-25, 11-18).
+        release_connection(db)
+        _linea_conectada(db, waha, session, envio)
         try:
             if adjunto is not None:
                 answer = waha.send_file(
-                    phone.session,
-                    chat.jid,
+                    session,
+                    jid,
                     adjunto.datos,
                     adjunto.mimetype,
                     adjunto.nombre,
@@ -391,7 +396,7 @@ def enviar_texto(
                     reply_to=reply_to,
                 )
             else:
-                answer = waha.send_text(phone.session, chat.jid, texto, reply_to=reply_to)
+                answer = waha.send_text(session, jid, texto, reply_to=reply_to)
         except WahaError as error:
             no_salio = _no_salio(error)
             envio.estado = "error" if no_salio else "incierto"
@@ -471,6 +476,11 @@ def enviados_por(db: Session, chat_id: int, mensaje_ids: list[int]) -> dict[int,
     }
 
 
+# A forward stops starting new sends after this many seconds; the chats left get a 504 (nothing sent: safe to retry).
+PLAZO_REENVIO = 120.0
+_SIN_TIEMPO = "No se llegó a reenviar a este chat; probá de nuevo con él"
+
+
 @dataclass(frozen=True)
 class ResultadoReenvio:
     """One target chat of a forward: `resultado` when it went out, else the refusal (`error`)."""
@@ -495,9 +505,11 @@ def origen_reenvio(db: Session, lector: Lector, mensaje_id: int) -> tuple[str, O
         if not texto.strip():
             raise ContactoError("Ese mensaje no tiene nada para reenviar", status=422)
         return texto, None
-    datos, mimetype = whatsapp_media.contenido(session, jid, mensaje.waha_id)
-    base = whatsapp_media._base(mimetype)
-    nombre = f"whatsapp-{mensaje.id}.{whatsapp_media.EXTENSIONES.get(base, 'bin')}"
+    waha_id, mensaje_id = mensaje.waha_id, mensaje.id
+    release_connection(db)  # a download may take up to its timeout: no pooled connection held meanwhile
+    datos, mimetype = whatsapp_media.contenido(session, jid, waha_id)
+    base = whatsapp_media.tipo_base(mimetype)
+    nombre = f"whatsapp-{mensaje_id}.{whatsapp_media.EXTENSIONES.get(base, 'bin')}"
     return texto, Adjunto(datos=datos, mimetype=base or "application/octet-stream", nombre=nombre)
 
 
@@ -514,10 +526,15 @@ def reenviar(
 ) -> list[ResultadoReenvio]:
     """Forward message `mensaje_id` to each chat of `chat_ids` (in order, once each): one send per chat through
     `enviar_texto`, with its own rules, replay (`{client_id}-{chat_id}`) and refusals, so one chat failing never
-    stops the others. Another seller's customer is asked first (`ClienteAjeno`) unless its chat is confirmed."""
+    stops the others. Another seller's customer is asked first (`ClienteAjeno`) unless its chat is confirmed.
+    After `PLAZO_REENVIO` seconds no new send starts: the chats left answer 504 and nothing went to them."""
     texto, adjunto = origen_reenvio(db, lector, mensaje_id)
     resultados = []
-    for chat_id in dict.fromkeys(chat_ids):
+    limite = time.monotonic() + PLAZO_REENVIO
+    for i, chat_id in enumerate(dict.fromkeys(chat_ids)):
+        if i and time.monotonic() >= limite:
+            resultados.append(ResultadoReenvio(chat_id, error=ContactoError(_SIN_TIEMPO, status=504)))
+            continue
         try:
             r = enviar_texto(
                 db,

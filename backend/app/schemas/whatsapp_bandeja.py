@@ -185,6 +185,8 @@ class ChatDetalleOut(BaseModel):
     otros_chats: List[ChatOut]
     # W1: whatsapp.responder and a line the user may write on (the send's own check): the composer is enabled.
     puede_responder: bool = False
+    # The largest file the composer may attach (WHATSAPP_MEDIA_MAX_MB): checked in the browser before uploading.
+    adjunto_max_mb: int = 25
     # The other seller's name when this customer is not the user's (owner L3): the composer asks before sending.
     cliente_de_otro_vendedor: Optional[str] = None
     # Familiar chats (whatsapp-familiar-plan): only the line's owner ever reads one, so `familiar` is true only for him;
