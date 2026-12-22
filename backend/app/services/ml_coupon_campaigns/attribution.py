@@ -28,7 +28,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
-from typing import Iterable, Mapping, Optional
+from typing import AbstractSet, Iterable, Mapping, Optional
 
 AUTO = "auto"
 MANUAL = "manual"
@@ -144,8 +144,10 @@ def attribute(
     lines: Iterable[CouponLine],
     campaigns: Iterable[CampaignRule],
     picks: Mapping[LineKey, Optional[int]],
+    refunded: AbstractSet[int] = frozenset(),
 ) -> dict[LineKey, Attribution]:
-    """Each seller-funded line's attribution; ML-funded lines are left out."""
+    """Each seller-funded line's attribution; ML-funded lines are left out. `refunded`: the fully refunded or cancelled
+    orders, which get a campaign but take none of ML's room, as ML's figures leave them out."""
     rules = list(campaigns)
     by_id = {r.campaign_id: r for r in rules}
     # One coupon per sale: a line with no pick of its own takes the newest pick of its order (a line built from the
@@ -181,7 +183,7 @@ def attribute(
         if already:
             chosen = _oldest(tuple(already), by_id)
         else:
-            taken = {number: len(orders_in.get(number, ())) for number in found}
+            taken = {number: len(orders_in.get(number, set()) - refunded) for number in found}
             chosen = _by_ml_use(found, by_id, taken)
         out[line.key] = Attribution(ML_USED, chosen, found)
         orders_in.setdefault(chosen, set()).add(line.order_id)

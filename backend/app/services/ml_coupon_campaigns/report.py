@@ -358,19 +358,24 @@ def attributed_lines(
 ) -> tuple[list[CouponLine], dict[int, Sale], dict[LineKey, Attribution]]:
     """The lines and sales of `[lo, hi)` and their attribution, decided the same whatever the range (cupones-igualar-ml
     S2): ML's count of a campaign covers its whole life, so the lines of every campaign live in the range that ML
-    counted (`used_coupons`, both bounds known) are attributed over that life, then cut to the range."""
+    counted (`used_coupons`, both bounds known) are attributed over that life, then cut to the range. A campaign that
+    overlaps one of those is read whole too, and so on until nothing is read in part."""
     wide_lo, wide_hi = lo, hi
-    for r in rules:
-        if r.used_coupons is None or r.start is None or r.finish is None:
-            continue
-        if (hi is not None and r.start >= hi) or (lo is not None and r.finish < lo):
-            continue
+    pending = [r for r in rules if r.used_coupons is not None and r.start is not None and r.finish is not None]
+    while True:
+        live = [
+            r for r in pending if (wide_hi is None or r.start < wide_hi) and (wide_lo is None or r.finish >= wide_lo)
+        ]
+        if not live:
+            break
+        pending = [r for r in pending if r not in live]
         if wide_lo is not None:
-            wide_lo = min(wide_lo, r.start)
+            wide_lo = min(wide_lo, *(r.start for r in live))
         if wide_hi is not None:
-            wide_hi = max(wide_hi, r.finish + timedelta(seconds=1))
+            wide_hi = max(wide_hi, *(r.finish + timedelta(seconds=1) for r in live))
     lines, sales = _lines(db, wide_lo, wide_hi)
-    attributed = attribute(lines, rules, current_picks(db, {line.order_id for line in lines}))
+    refunded = {order_id for order_id, sale in sales.items() if sale.refunded}
+    attributed = attribute(lines, rules, current_picks(db, {line.order_id for line in lines}), refunded)
     if (wide_lo, wide_hi) == (lo, hi):
         return lines, sales, attributed
 

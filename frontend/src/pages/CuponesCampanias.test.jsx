@@ -7,7 +7,7 @@
  * Coupon aportes (owner 21/12, mirror of ML Ads): each campaign shows its Aportes and Neto and, with
  * `ml_metricas.gestionar_aportes_ads`, an "Aportes" button in the campaign's cell (owner 22/12: "en cupones no pusieron
  * botón") that opens the campaign's aportes detail, where they are added and edited. The lines
- * the oldest-campaign rule decided and those with no campaign are listed under "Elegir campaña" for a manual pick
+ * a tie-break decided (ML's used coupons, or the oldest campaign) and those with no campaign are listed under "Elegir campaña" for a manual pick
  * (`POST /ml-ads/cupones/asignaciones`).
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
