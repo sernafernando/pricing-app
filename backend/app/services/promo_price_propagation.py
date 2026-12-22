@@ -229,7 +229,8 @@ def recompute_item(
             result.columns.append(ColumnOutcome(column_key=column_key, status="skipped_disabled"))
         return result
 
-    estado_clasica = clasica.apply_winner(db, item_id, clasica_winner, now=activation_time)
+    # Dated now, not at the promo activation the queue passes: the Clásica follows the publication, not the promo.
+    estado_clasica = clasica.apply_winner(db, item_id, clasica_winner, now=datetime.now(UTC))
     result.columns.append(
         ColumnOutcome(
             column_key=clasica.COLUMNA,

@@ -90,6 +90,7 @@ def lowest_active_publications(db: Session, item_ids: Sequence[int]) -> dict[int
                 MlItemSalePrice.amount,
                 MlItemSalePrice.promotion_id,
                 MlItem.first_seen_at,
+                MlItem.sub_status,
             )
             .join(MlItem, MlItem.item_id == MlItemProductLink.item_id)
             .join(MlItemSalePrice, MlItemSalePrice.item_id == MlItem.item_id)
@@ -109,9 +110,12 @@ def lowest_active_publications(db: Session, item_ids: Sequence[int]) -> dict[int
         )
         best: dict[int, tuple] = {}
         for row in rows:
-            best.setdefault(row[0], row)
+            # "active" with a deleted/forbidden sub_status is dead too (same rule as `_is_dead`); ARRAY column, so
+            # checked here: rows come cheapest first, so skipping one falls to the next.
+            if not _is_dead("active", row[5], None, False):
+                best.setdefault(row[0], row)
         changed = _last_changes(db, [row[1] for row in best.values()])
-        for item_id, (_, mla, amount, promo_id, first_seen) in best.items():
+        for item_id, (_, mla, amount, promo_id, first_seen, _sub) in best.items():
             winners[item_id] = Winner(
                 mla=mla,
                 price=float(amount),

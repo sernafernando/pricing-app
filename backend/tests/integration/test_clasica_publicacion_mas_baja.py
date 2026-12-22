@@ -458,3 +458,78 @@ def test_status_and_sale_price_events_queue_the_product(db):
     assert queued == 2
 
     assert sorted(r.item_id for r in db.query(PromoPriceRecomputeQueue)) == [ITEM, 23]
+
+
+# --- Review #2823 B1: a Clásica deleted by hand (set-cuota precio=0) stays deleted ---
+
+
+def _delete_clasica_by_hand(client, auth_headers, db, rol_ventas, grant_permiso) -> None:
+    from tests.integration.test_pricing_manual_origen import _PatchedPricingDeps
+
+    grant_permiso(rol_ventas, "productos.editar_precio_clasica")
+    db.commit()
+    with _PatchedPricingDeps():
+        response = client.post(
+            "/api/precios/set-cuota",
+            params={"item_id": ITEM, "tipo_cuota": "clasica", "precio": 0, "lista_tipo": "web"},
+            headers=auth_headers,
+        )
+    assert response.status_code == 200, response.text
+
+
+def test_a_clasica_deleted_by_hand_is_not_written_back(client, auth_headers, db, rol_ventas, grant_permiso):
+    pricing = _product(db)
+    _publication(db, "MLA2", 45105, changed_at=datetime.now(UTC) - timedelta(days=30))
+    db.commit()
+
+    _delete_clasica_by_hand(client, auth_headers, db, rol_ventas, grant_permiso)
+    service.sync_clasica(db, now=datetime.now(UTC))
+
+    db.refresh(pricing)
+    assert pricing.precio_lista_ml is None
+    assert _origin(db).origen == "manual"
+
+
+def test_a_clasica_deleted_by_hand_is_written_when_the_winner_changes_later(
+    client, auth_headers, db, rol_ventas, grant_permiso
+):
+    pricing = _product(db)
+    _publication(db, "MLA2", 45105, changed_at=datetime.now(UTC) - timedelta(days=30))
+    db.commit()
+    _delete_clasica_by_hand(client, auth_headers, db, rol_ventas, grant_permiso)
+
+    _event(db, "MLA2", "price_changed", datetime.now(UTC) + timedelta(minutes=1), price_kind="sale")
+    service.sync_clasica(db, now=datetime.now(UTC))
+
+    db.refresh(pricing)
+    assert float(pricing.precio_lista_ml) == 45105.0
+
+
+# --- Review #2823 N2: an "active" publication ML marks deleted/forbidden does not count either ---
+
+
+def test_an_active_status_with_a_deleted_sub_status_does_not_count(db):
+    pricing = _product(db)
+    _publication(db, "MLA1", 1000, sub_status=["deleted"])
+    _publication(db, "MLA3", 1100, sub_status=["forbidden"])
+    _publication(db, "MLA2", 55000)
+
+    recompute_item(db, ITEM, now=NOW)
+
+    assert float(pricing.precio_lista_ml) == 55000.0
+
+
+# --- Review #2823 N3: the Clásica write is dated now, not at the promo activation the queue passes ---
+
+
+def test_the_clasica_write_is_dated_now_not_at_the_promo_activation(db):
+    pricing = _product(db)
+    _publication(db, "MLA2", 45105)
+    before = datetime.now(UTC)
+
+    recompute_item(db, ITEM, now=NOW - timedelta(days=60))
+
+    origin = _origin(db)
+    for value in (pricing.fecha_modificacion, origin.fecha):
+        value = value if value.tzinfo else value.replace(tzinfo=UTC)
+        assert value >= before - timedelta(seconds=1)

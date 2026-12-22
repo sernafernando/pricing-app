@@ -1176,6 +1176,8 @@ def setear_precio_cuota(
             setattr(pricing, campo_precio, None)  # its markups (and the Clásica-based ones) go with it, below
             pricing.usuario_id = current_user.id
             pricing.fecha_modificacion = datetime.now(UTC)
+            # A deletion by hand is a manual edit too: the automatic Clásica must not write the price back.
+            upsert_origen_manual(db, item_id, [campo_precio], fecha=pricing.fecha_modificacion)
             recalcular_tras_cambio_de_precio(db, [item_id], MOTIVO_CLASICA, usuario_id=current_user.id)
             db.commit()
             db.refresh(pricing)
