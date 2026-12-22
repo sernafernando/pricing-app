@@ -12,7 +12,8 @@ status (`RELEVANT_PAYMENT_STATUSES`), dated by the newest payment approval, so a
 refunded order is left out of "Según nuestras ventas" and counted apart (`refunded_*`, `devueltas_orders`) so it can
 be reconciled with ML; a partial refund keeps the order and counts the coupon net of the refunded share. ML's figures
 always cover the campaign's whole life: `range_cuts_campaign` says when the range leaves part of it out, so ours (the
-range) and ML's differ. A line several campaigns match counts in the oldest of them (`oldest`, owner 21/12); those lines
+range) and ML's differ. A line several campaigns match counts in the one ML's used-coupon count points to (`ml_used`,
+cupones-igualar-ml), or in the oldest of them when ML counted none (`oldest`, owner 21/12); those lines
 and the ones with no campaign (`none`) are listed apart with their candidates, for a manual pick. `sections` gives, per
 store, the campaign rows plus explicit rows ("Sin asignar", "Devueltas o canceladas", "Cupón pagado por ML") that add up
 to the store's row of the Cupones tab.
@@ -488,7 +489,7 @@ PAGADO_ML = "pagado_ml"
 class CouponSale:
     """One coupon sale of the range, as the Cupones tab and the campaigns table both count it (owner 21/12: "el desglose
     de campañas no cuadra con lo que dice por tienda en el mismo periodo"). Every sale of the range with a coupon lands
-    in exactly one bucket: its campaign (the oldest when several match), "Sin asignar", "Devueltas o canceladas" or "Cupón pagado por ML".
+    in exactly one bucket: its campaign (by the tie-break when several match), "Sin asignar", "Devueltas o canceladas" or "Cupón pagado por ML".
     `tienda`: its campaign's store when it has one, else the order's store (None: unknown). `amount`: the seller-funded
     coupon (`coupon_fee`), net of a partial refund; a fully refunded or cancelled sale keeps its whole fee and an
     ML-funded one is 0. `campaign_id`: the campaign of its lines, also for a refunded sale."""
@@ -656,7 +657,7 @@ def campaigns_report(db: Session, desde: date, hasta: date, tienda: Optional[str
     ranged = range_sales(db, desde, hasta)
     # A single store's view keeps filtering on the order's own store, as it always did (never one of unknown store).
     own = [s for s in ranged.sales if tienda is None or s.order_tienda == tienda]
-    # For a pick: the lines the oldest-campaign rule decided and those of the orders with no campaign. The store's own
+    # For a pick: the lines a tie-break decided and those of the orders with no campaign. The store's own
     # view lists only its orders (never one of unknown store); a refunded sale is not listed.
     kinds = {s.order_id: s.kind for s in own}
     by_key = {line.key: line for line in ranged.lines}
@@ -745,8 +746,8 @@ class PickRefused(ValueError):
 def pick(
     db: Session, key: LineKey, campaign_id: Optional[int], user_id: int, tienda: Optional[str] = None
 ) -> Attribution:
-    """Records a manual pick of a line's campaign (owner S8): a line several campaigns match (the rule gave it the
-    oldest) takes one of its candidates; a line with no candidate takes any stored campaign; `None` puts it back to "Sin
+    """Records a manual pick of a line's campaign (owner S8): a line several campaigns match (a tie-break gave it
+    one) takes one of its candidates; a line with no candidate takes any stored campaign; `None` puts it back to "Sin
     asignar". One new row per pick.
     `tienda` (a TP-Link-only user): only that store's lines, and only that store's campaigns (never one with no store)."""
     order_id = key[0]

@@ -179,3 +179,22 @@ def test_a_manual_pick_counts_against_the_campaigns_ml_room() -> None:
     got = attribute(lines, [recompra, new_foll], picks={(60, 0, 0): RECOMPRA.campaign_id})
     assert (got[(60, 0, 0)].how, got[(60, 0, 0)].campaign_id) == ("manual", RECOMPRA.campaign_id)
     assert got[(61, 0, 0)].campaign_id == NEW_FOLL.campaign_id
+
+
+def test_the_lines_of_one_tied_sale_all_go_to_the_same_campaign() -> None:
+    """One coupon per sale: a sale with two tied items takes Recompra's only ML use once; its second line must not
+    spill to NEW FOLL because the first one filled the room (the Métricas cost and aportes are per line)."""
+    recompra = _with_used(RECOMPRA, 1)
+    new_foll = _with_used(NEW_FOLL, 5)
+    first = line(70, "30000", "400000")
+    second = CouponLine(
+        order_id=70,
+        detail_index=0,
+        item_index=1,
+        sold_at=SOLD,
+        amount_seller=Decimal("30000"),
+        amount_total=Decimal("30000"),
+        base=Decimal("400000"),
+    )
+    got = attribute([first, second], [recompra, new_foll], picks={})
+    assert got[(70, 0, 0)].campaign_id == got[(70, 0, 1)].campaign_id == RECOMPRA.campaign_id

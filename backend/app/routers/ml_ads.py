@@ -22,8 +22,8 @@ writes are the brand contributions the team loads and the manual pick of a coupo
   `(order_id, item_index)` (by store: the order's units). Report only; does not change Métricas.
 - `GET /ml-ads/cupones/campanias`: each stored seller coupon campaign live in `[desde, hasta]` (ml-coupon-campaigns
   S1): ML's used coupons and consumed budget next to the seller-funded lines attributed to it, the difference, and the
-  range's lines the oldest-campaign rule decided (several campaigns match; owner 21/12) or with no campaign, for a
-  manual pick. Sales count as in `GET /ml-ads/cupones` (relevant
+  range's lines a tie-break decided (several campaigns match: ML's used-coupon count, else the oldest campaign; owner
+  21/12, cupones-igualar-ml) or with no campaign, for a manual pick. Sales count as in `GET /ml-ads/cupones` (relevant
   payment statuses, dated by approval); fully refunded ones come apart (`refunded_*`, `devueltas_orders`).
   `POST /ml-ads/cupones/asignaciones` records a manual pick (S8) and also needs `ml_metricas.gestionar_aportes_ads`;
   it writes only `ml_coupon_assignments`.
@@ -631,7 +631,8 @@ def get_coupon_campaigns(
     stored them) next to the range's seller-funded sales attributed to it, and the difference (ours minus ML's); what
     its coupon aportes cover of that cost and the net it leaves. Per store, the campaign rows plus the explicit rows
     (`sections`) add up to the store's row of the Cupones tab (`GET /cupones?agrupar=tienda`). The range's lines the
-    oldest-campaign rule decided or with no campaign come apart, for a manual pick. A TP-Link-only user (`tplink.solo`)
+    tie-break decided (`ml_used`: ML's used-coupon count; `oldest`: no ML count) or with no campaign come apart, for a
+    manual pick. A TP-Link-only user (`tplink.solo`)
     sees only the TP-Link store's campaigns and lines, without the aportes nor the net. Report only."""
     if desde > hasta:
         raise _unprocessable("desde", "desde must not be after hasta")
@@ -693,8 +694,8 @@ def get_coupon_campaigns(
 def pick_coupon_campaign(
     body: CouponPickIn, user: Usuario = Depends(get_current_user), db: Session = Depends(get_db)
 ) -> CouponPickOut:
-    """A manual pick of a seller-funded coupon line's campaign (owner S8). A line several campaigns match (the rule gave
-    it the oldest) takes another of them; a line with none takes any stored campaign; `campaign_id: null` puts it back
+    """A manual pick of a seller-funded coupon line's campaign (owner S8). A line several campaigns match (a tie-break gave
+    it one) takes another of them; a line with none takes any stored campaign; `campaign_id: null` puts it back
     to "Sin asignar". Each pick is a new row with who and when (the audit trail)."""
     try:
         got = coupon_report.pick(

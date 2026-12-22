@@ -14,7 +14,8 @@ ML never links a sale to its `C-MLA…` campaign (`/orders/{id}/discounts` carri
     cap matched alike, and the age rule gave NEW FOLL's capped sales to Recompra, which ML says was used once), ML's
     count decides (`ml_used`): first a candidate with room left (its count minus the orders already in it: automatic
     and picked ones first, then these, by sale time), then one ML never read (a seed), then the largest count; a
-    candidate ML says was never used comes last; the oldest breaks a tie inside each of those tiers;
+    candidate ML says was never used comes last; the oldest breaks a tie inside each of those tiers; the other lines
+    of a sale already in one of the candidates stay with it (one coupon per sale);
   - otherwise the oldest of them takes it (`oldest`, owner 21/12: the earliest start, an open start first, the lowest
     id on a tie);
 - a manual pick (the newest one of the line, else of its order: one coupon per sale) wins (`manual`); a pick of no
@@ -171,8 +172,13 @@ def attribute(
         if all(by_id[number].used_coupons is None for number in found):
             out[line.key] = Attribution(OLDEST, _oldest(found, by_id), found)
             continue
-        taken = {number: len(orders_in.get(number, ())) for number in found}
-        chosen = _by_ml_use(found, by_id, taken)
+        # One coupon per sale: a line whose order already sits in one of its candidates stays with it.
+        already = [number for number in found if line.order_id in orders_in.get(number, ())]
+        if already:
+            chosen = _oldest(tuple(already), by_id)
+        else:
+            taken = {number: len(orders_in.get(number, ())) for number in found}
+            chosen = _by_ml_use(found, by_id, taken)
         out[line.key] = Attribution(ML_USED, chosen, found)
         orders_in.setdefault(chosen, set()).add(line.order_id)
     return out
