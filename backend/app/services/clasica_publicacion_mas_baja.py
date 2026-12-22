@@ -169,16 +169,30 @@ def _set_origin(db: Session, item_id: int, winner: Winner, origin: Optional[Prod
         origin.origen, origin.promo_id, origin.mla, origin.fecha = origen, winner.promo_id, winner.mla, now
 
 
-def apply_winner(db: Session, item_id: int, winner: Optional[Winner], *, now: Optional[datetime] = None) -> str:
+_UNSET = object()
+
+
+def apply_winner(
+    db: Session,
+    item_id: int,
+    winner: Optional[Winner],
+    *,
+    now: Optional[datetime] = None,
+    origin=_UNSET,
+    pricing=_UNSET,
+) -> str:
     """Writes `winner`'s price into the product's Clásica (no markup recompute: the caller runs the shared one for
-    every written product). Returns the outcome; only `written` changed the price."""
+    every written product). Returns the outcome; only `written` changed the price. A batch caller passes the product's
+    already-loaded `origin` and `pricing` (None = it has none); a single-product caller lets them be read here."""
     if winner is None:
         return SIN_PUBLICACION
     now = now or datetime.now(UTC)
-    origin = _origin(db, item_id)
+    if origin is _UNSET:
+        origin = _origin(db, item_id)
     if _frozen_by_manual(origin, winner):
         return CONGELADO
-    pricing = db.query(ProductoPricing).filter(ProductoPricing.item_id == item_id).first()
+    if pricing is _UNSET:
+        pricing = db.query(ProductoPricing).filter(ProductoPricing.item_id == item_id).first()
     if pricing is None:
         return SIN_FILA
     _set_origin(db, item_id, winner, origin, now)
@@ -260,9 +274,24 @@ def sync_clasica(db: Session, *, now: Optional[datetime] = None, deadline: Optio
             result["stopped_at_deadline"] = True
             break
         winners = lowest_active_publications(db, chunk)
+        # One read each for the chunk's origins and pricing rows, never one per product.
+        origins = {
+            o.item_id: o
+            for o in db.query(ProductoPrecioOrigen).filter(
+                ProductoPrecioOrigen.item_id.in_(chunk), ProductoPrecioOrigen.column_key == COLUMNA
+            )
+        }
+        pricings = {p.item_id: p for p in db.query(ProductoPricing).filter(ProductoPricing.item_id.in_(chunk))}
         written: list[int] = []
         for item_id in chunk:
-            outcome = apply_winner(db, item_id, winners.get(item_id), now=now)
+            outcome = apply_winner(
+                db,
+                item_id,
+                winners.get(item_id),
+                now=now,
+                origin=origins.get(item_id),
+                pricing=pricings.get(item_id),
+            )
             if outcome == ESCRITO:
                 written.append(item_id)
             elif outcome == CONGELADO:
