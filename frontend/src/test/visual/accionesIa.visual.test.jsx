@@ -167,8 +167,12 @@ let escritura;
 
 beforeEach(() => {
   escritura = { habilitado: true, fuente: 'db' };
-  vi.spyOn(api, 'get').mockImplementation((url) => {
+  vi.spyOn(api, 'get').mockImplementation((url, config) => {
     if (url === '/admin/mcp/escritura') return Promise.resolve({ data: escritura });
+    // No plan waits for approval: the "Por aprobar" panel stays hidden.
+    if (url === '/admin/mcp/acciones' && config?.params?.estado === 'por_aprobar') {
+      return Promise.resolve({ data: { total: 0, items: [] } });
+    }
     if (url === '/admin/mcp/acciones') return Promise.resolve({ data: { total: ITEMS.length, items: ITEMS } });
     return Promise.resolve({ data: [] });
   });

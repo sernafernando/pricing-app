@@ -55,8 +55,10 @@ function errorHttp(status, detail = 'x') {
 }
 
 function mockGet() {
-  vi.spyOn(api, 'get').mockImplementation((url) => {
+  vi.spyOn(api, 'get').mockImplementation((url, config) => {
     if (url === '/admin/mcp/escritura') return Promise.resolve({ data: escritura });
+    // Without mcp.aprobar_primera_clasica the "Por aprobar" panel gets a 403 and stays hidden.
+    if (url === '/admin/mcp/acciones' && config?.params?.estado === 'por_aprobar') return Promise.reject(errorHttp(403));
     if (url === '/admin/mcp/acciones') return Promise.resolve({ data: { total: ITEMS.length, items: ITEMS } });
     return Promise.reject(new Error(`unexpected GET ${url}`));
   });

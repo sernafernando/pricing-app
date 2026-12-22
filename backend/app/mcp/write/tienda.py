@@ -91,3 +91,39 @@ def web_previsto(db: Session, item_id: int, porcentaje: float) -> dict[str, Any]
     if isinstance(calculo, str):
         return calculo
     return {"precio": _money(calculo.precio), "markup": _money(calculo.markup_real)}
+
+
+# ---------------------------------------------------------------- first Clásica load (preview only)
+
+
+def costo_ars(db: Session, item_id: int) -> float | None:
+    """The product's costo SI in pesos as the Sugerido reads it; None when unknown or <= 0 (no first load then)."""
+    from app.api.endpoints.markups_tienda import _costo_si_ars
+
+    producto = db.query(ProductoERP).filter(ProductoERP.item_id == item_id).first()
+    return None if producto is None else _money(_costo_si_ars(db, producto))
+
+
+def sugerido_con_clasica(db: Session, item_id: int, markup_clasica: float) -> dict[str, Any] | None:
+    """The Sugerido /tienda will show once the product's Clásica markup is `markup_clasica` (its own Sugerido value,
+    else its brand's), with the listing's own formula. None without a product."""
+    from app.api.endpoints.markups_tienda import _resolver_sugerido_marca
+    from app.api.endpoints.productos_shared import computar_precio_sugerido
+    from app.services.pricing_calculator import obtener_constantes_pricing, porcentaje_tienda
+
+    producto = db.query(ProductoERP).filter(ProductoERP.item_id == item_id).first()
+    if producto is None:
+        return None
+    fila = db.query(MarkupTiendaProducto).filter(MarkupTiendaProducto.item_id == item_id).first()
+    if fila is not None and fila.activo and fila.markup_sugerido is not None:
+        valor: float | None = fila.markup_sugerido
+    else:
+        valor, _ = _resolver_sugerido_marca(db, producto.marca)
+    _, con_iva, total = computar_precio_sugerido(
+        costo_ars=costo_ars(db, item_id),
+        iva=producto.iva if producto.iva is not None else 21.0,
+        markup_clasica=markup_clasica,
+        markup_sugerido_valor=valor,
+        varios_porcentaje=porcentaje_tienda(obtener_constantes_pricing(db)),
+    )
+    return {"markup_sugerido": valor, "markup_total": _money(total), "precio": _money(con_iva)}

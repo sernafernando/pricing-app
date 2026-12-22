@@ -32,6 +32,10 @@ from app.models.usuario import Usuario
 logger = logging.getLogger(__name__)
 
 PLAN_TTL = timedelta(minutes=15)
+# A plan that waits for an approval in the app (first Clásica load; ADMIN holds the permission) lives a day; the live
+# re-check right before each row is written still refuses anything that moved since the plan.
+PLAN_TTL_APROBACION = timedelta(hours=24)
+PERMISO_APROBAR = "mcp.aprobar_primera_clasica"
 UNDO_TOOL = "accion_deshacer"
 _PUBLIC_ROW_KEYS = (
     "accion_id",
@@ -96,7 +100,13 @@ def _big_increases(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def _store_plan(
-    db: Session, ctx: WriteContext, tool: str, motivo: str, limites: Any, rows: list[dict[str, Any]]
+    db: Session,
+    ctx: WriteContext,
+    tool: str,
+    motivo: str,
+    limites: Any,
+    rows: list[dict[str, Any]],
+    aprobacion: bool = False,
 ) -> dict[str, Any]:
     filas = [public_row(r) | {"datos": r.get("datos") or {}} for r in rows]
     ready = sum(1 for r in rows if r["estado"] == guards.ESTADO_LISTA)
@@ -107,6 +117,8 @@ def _store_plan(
     subas = _big_increases(rows)
     if subas:
         result["subas_mayores_10"] = subas
+    if aprobacion:
+        result |= {"requiere_aprobacion": True, "aprobado": False}
     if not ready:
         return result | {
             "plan_id": None,
@@ -116,6 +128,7 @@ def _store_plan(
     token = store.new_secret()
     plan_id = f"p_{secrets.token_urlsafe(18)}"
     moment = store.now()
+    ttl = PLAN_TTL_APROBACION if aprobacion else PLAN_TTL
     db.add(
         McpWritePlan(
             plan_id=plan_id,
@@ -130,7 +143,8 @@ def _store_plan(
             filas=filas,
             plan_hash=_plan_hash(tool, motivo, limites, filas),
             created_at=moment,
-            expires_at=moment + PLAN_TTL,
+            expires_at=moment + ttl,
+            requiere_aprobacion=aprobacion,
         )
     )
     db.commit()
@@ -139,7 +153,14 @@ def _store_plan(
             f"{len(subas)} fila(s) suben más del 10% (subas_mayores_10): mostrale a la persona el precio anterior, el "
             "nuevo y el % de cada una y aplicá solo si las confirma."
         )
-    return result | {"plan_id": plan_id, "confirm_token": token, "expires_at": _iso(moment + PLAN_TTL)}
+    if aprobacion:
+        result["aviso"] = (
+            f"Este plan necesita la aprobación de un usuario con el permiso {PERMISO_APROBAR} (los administradores), en la app: "
+            "Acciones IA → Por aprobar. Mostrale a la persona cada producto con su precio Clásica propuesto, markup "
+            "y el Sugerido que resulta; cuando esté aprobado, aplicá con el mismo plan_id y confirm_token "
+            "(vale 24 horas). Antes de la aprobación, aplicar responde sin_aprobar y no escribe nada."
+        )
+    return result | {"plan_id": plan_id, "confirm_token": token, "expires_at": _iso(moment + ttl)}
 
 
 def _refuse_duplicates(rows: list[dict[str, Any]]) -> None:
@@ -158,8 +179,10 @@ async def plan_order(
     motivo: Any,
     limites: Any,
     build_rows: Callable[[], Awaitable[list[dict[str, Any]]]],
+    aprobacion: bool = False,
 ) -> dict[str, Any]:
-    """Guards in order, then the rows (live values), then the per-row guards, then the stored plan."""
+    """Guards in order, then the rows (live values), then the per-row guards, then the stored plan (`aprobacion`: it
+    also needs an approval in the app before apply)."""
     await in_db(_preflight, ctx)
     clean_motivo = guards.check_motivo(motivo)
     clean_limites = guards.check_limites(limites, kind)
@@ -168,7 +191,78 @@ async def plan_order(
         raise WriteError("invalida", "la orden no tiene filas")
     _refuse_duplicates(rows)
     await in_db(guards.evaluate_rows, rows, clean_limites, kind)
-    return await in_db(_store_plan, ctx, tool, clean_motivo, clean_limites, rows)
+    return await in_db(_store_plan, ctx, tool, clean_motivo, clean_limites, rows, aprobacion)
+
+
+# ---------------------------------------------------------------- approval (a human click in the app, never MCP)
+
+
+def may_approve(db: Session, usuario_id: int) -> bool:
+    usuario = store.load_user(db, usuario_id)
+    return bool(usuario and usuario.activo and store.has_permission(db, usuario, PERMISO_APROBAR))
+
+
+def _check_approver(db: Session, usuario_id: int) -> None:
+    if not may_approve(db, usuario_id):
+        raise WriteError("denegada", f"falta el permiso {PERMISO_APROBAR}", 403)
+
+
+def _pending_dict(plan: McpWritePlan, usuario_nombre: str | None = None) -> dict[str, Any]:
+    return {
+        "plan_id": plan.plan_id,
+        "tool": plan.tool,
+        "usuario_id": plan.usuario_id,
+        "usuario_nombre": usuario_nombre,
+        "cliente": plan.cliente,
+        "motivo": plan.motivo,
+        "created_at": _iso(plan.created_at),
+        "expires_at": _iso(plan.expires_at),
+        "aprobado_por_id": plan.aprobado_por_id,
+        "aprobado_at": _iso(plan.aprobado_at),
+        "filas": [public_row(f) for f in plan.filas or []],
+    }
+
+
+def pending_approvals(db: Session, aprobador_id: int) -> dict[str, Any]:
+    """Plans waiting for approval: not approved, not applied, not expired (newest first)."""
+    _check_approver(db, aprobador_id)
+    rows = (
+        db.query(McpWritePlan, Usuario.nombre)
+        .outerjoin(Usuario, Usuario.id == McpWritePlan.usuario_id)
+        .filter(
+            McpWritePlan.requiere_aprobacion.is_(True),
+            McpWritePlan.aprobado_at.is_(None),
+            McpWritePlan.used_at.is_(None),
+            McpWritePlan.expires_at > store.now(),
+        )
+        .order_by(McpWritePlan.created_at.desc(), McpWritePlan.id.desc())
+        .limit(50)
+        .all()
+    )
+    return {"items": [_pending_dict(plan, nombre) for plan, nombre in rows]}
+
+
+def approve_plan(db: Session, aprobador_id: int, plan_id: str) -> dict[str, Any]:
+    """The approver's OK on exactly the stored rows (the plan's signature is checked). Only plans that need it, not
+    applied and not expired; approving twice keeps the first approval. The proposer may approve their own plan
+    (owner 22/12): the approval is a separate human click in the app, never an MCP tool."""
+    _check_approver(db, aprobador_id)
+    plan = db.query(McpWritePlan).filter(McpWritePlan.plan_id == plan_id).with_for_update().first()
+    if plan is None:
+        raise WriteError("invalida", "plan inexistente", 404)
+    if not plan.requiere_aprobacion:
+        raise WriteError("invalida", "este plan no necesita aprobación", 409)
+    if plan.used_at is not None:
+        raise WriteError("ya_aplicado", "ese plan ya se aplicó", 409)
+    if store.aware(plan.expires_at) <= store.now():
+        raise WriteError("token", "el plan venció: que la persona genere uno nuevo", 409)
+    if plan.plan_hash != _plan_hash(plan.tool, plan.motivo, plan.limites, plan.filas):
+        raise WriteError("token", "el plan guardado no coincide con su firma", 409)
+    if plan.aprobado_at is None:
+        plan.aprobado_por_id = aprobador_id
+        plan.aprobado_at = store.now()
+        db.commit()
+    return _pending_dict(plan)
 
 
 # ---------------------------------------------------------------- apply
@@ -192,10 +286,24 @@ def _load_plan(db: Session, ctx: WriteContext, tool: str, plan_id: Any, token: A
     if plan.used_at is not None:
         raise WriteError("ya_aplicado", "ese plan ya se aplicó: no se escribió nada nuevo", 409, result=plan.resultado)
     if store.aware(plan.expires_at) <= store.now():
-        raise WriteError("token", "el plan venció (15 minutos): generá uno nuevo", 409)
+        vigencia = "24 horas" if plan.requiere_aprobacion else "15 minutos"
+        raise WriteError("token", f"el plan venció ({vigencia}): generá uno nuevo", 409)
     if plan.plan_hash != _plan_hash(plan.tool, plan.motivo, plan.limites, plan.filas):
         raise WriteError("token", "el plan guardado no coincide con su firma", 409)
-    return {"plan_id": plan.plan_id, "tool": plan.tool, "motivo": plan.motivo, "filas": plan.filas}
+    if plan.requiere_aprobacion and (plan.aprobado_at is None or not may_approve(db, plan.aprobado_por_id)):
+        raise WriteError(
+            "sin_aprobar",
+            f"este plan necesita la aprobación de un usuario con el permiso {PERMISO_APROBAR} (Acciones IA → Por "
+            "aprobar) y todavía no la tiene: no se escribió nada",
+            409,
+        )
+    return {
+        "plan_id": plan.plan_id,
+        "tool": plan.tool,
+        "motivo": plan.motivo,
+        "filas": plan.filas,
+        "aprobado_por_id": plan.aprobado_por_id if plan.requiere_aprobacion else None,
+    }
 
 
 def _claim(db: Session, plan_id: str) -> bool:
@@ -218,6 +326,8 @@ def _record(
     despues: dict[str, Any] | None,
 ) -> int:
     note = detalle or row.get("aviso")  # an applied >10% increase keeps its mark and % in the audit
+    if plan.get("aprobado_por_id"):
+        note = f"{note or ''} (aprobada por usuario #{plan['aprobado_por_id']})".strip()
     action = McpWriteAction(
         plan_id=plan["plan_id"],
         usuario_id=ctx.usuario_id,

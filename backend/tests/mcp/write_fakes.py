@@ -129,6 +129,14 @@ class FakeApp:
         if path == "/api/precios/aplicar-markup-masivo":
             item_id = body["item_ids"][0]
             pricing = self.pricing(item_id)
+            if body.get("solo_sin_clasica") and pricing.precio_lista_ml is not None:
+                error = "El producto ya tiene precio Clásica: la primera carga no lo pisa"
+                return 200, {
+                    "total": 1,
+                    "ok": 0,
+                    "errores": 1,
+                    "resultados": [{"item_id": item_id, "ok": False, "error": error}],
+                }
             pricing.precio_lista_ml = self.precio_markup[item_id]
             self.db.commit()
             return 200, {"total": 1, "ok": 1, "errores": 0, "resultados": [{"item_id": item_id, "ok": True}]}
