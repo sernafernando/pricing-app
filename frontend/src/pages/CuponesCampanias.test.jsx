@@ -366,6 +366,16 @@ describe('CuponesCampanias', () => {
     expect(within(ruled()).getByRole('combobox', { name: 'Campaña de la orden 2000001' })).toHaveValue('7');
   });
 
+  it("a line ML's used-coupon count decided shows its campaign, not Sin asignar", async () => {
+    const byMl = { ...REPORT, pending: [{ ...REPORT.pending[0], how: 'ml_used' }] };
+    api.get.mockResolvedValue({ data: byMl });
+    render(<CuponesCampanias desde="2026-12-01" hasta="2026-12-31" />);
+    const picks = await screen.findByRole('region', { name: 'Elegir campaña' });
+
+    expect(within(picks).getByText('Recompra (según uso en ML)')).toBeInTheDocument();
+    expect(within(picks).queryByText('Sin asignar')).not.toBeInTheDocument();
+  });
+
   it('lists the lines to pick with the campaign the rule gave them, and records a pick', async () => {
     const user = userEvent.setup();
     render(<CuponesCampanias desde="2026-12-01" hasta="2026-12-31" />);
