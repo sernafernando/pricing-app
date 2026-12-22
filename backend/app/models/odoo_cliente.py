@@ -162,6 +162,9 @@ class OdooCliente(Base):
     codigo_postal = Column(String(20), nullable=True)
     provincia = Column(String(100), nullable=True)
     condicion_fiscal = Column(String(30), nullable=True)
+    # Last time ARCA answered for this customer on use (AFIP corrector): the corrector asks again only after
+    # `clientes_condicion_iva.VERIFICAR_CADA`. NULL = never checked, or ARCA never answered.
+    condicion_iva_verificada_el = Column(DateTime(timezone=True), nullable=True)
 
     # The pending-to-Odoo retry (S7). The index keeps the worker's "what is due" scan small.
     odoo_estado = Column(String(10), nullable=False, server_default=ODOO_PENDIENTE, default=ODOO_PENDIENTE)

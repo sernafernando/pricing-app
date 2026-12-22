@@ -303,6 +303,15 @@ def _reset_http_client() -> None:
     _http_client_instance = None
 
 
+async def cerrar_http_client() -> None:
+    """Close and drop the shared client. A caller that runs AFIP calls under its own `asyncio.run` (a worker)
+    calls this before its loop ends: the client's connections belong to that loop and would fail in the next one."""
+    global _http_client_instance
+    cliente, _http_client_instance = _http_client_instance, None
+    if cliente is not None and not cliente.is_closed:
+        await cliente.aclose()
+
+
 def _wsaa_url() -> str:
     """Homologación only for AFIP_ENVIRONMENT='dev'; producción otherwise."""
     return WSAA_URL_HOMO if settings.AFIP_ENVIRONMENT == "dev" else WSAA_URL_PROD
@@ -643,6 +652,11 @@ def _canonical_condicion_iva(label: Optional[str]) -> Optional[str]:
         if keyword in text:
             return canonical
     return None
+
+
+def canonical_condicion_iva(label: Optional[str]) -> Optional[str]:
+    """Public name of `_canonical_condicion_iva`, for callers outside this module."""
+    return _canonical_condicion_iva(label)
 
 
 def _build_get_persona_envelope(
