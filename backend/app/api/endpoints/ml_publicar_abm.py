@@ -34,7 +34,7 @@ router = APIRouter(prefix="/integraciones/ml-publicar", tags=["ML-Publicar integ
 
 # Gate for the Coolify service user (JWT via POST /api/auth/login). Seeded for ADMIN; assign via override.
 PERMISO_ABM_REFRESH = "integrations.ml_publicar_abm_refresh"
-# Own permiso for the padrón mirror (migration 20270162 copies the ABM refresh grants to it).
+# Own permiso for the padrón mirror (migration 20270175 copies the ABM refresh grants to it).
 PERMISO_PADRON = "integrations.ml_publicar_padron"
 
 # Protect GBP: ~10–12 SOAP calls per request; Publicar retries must not stampede.
@@ -179,7 +179,7 @@ class PadronItemResponse(BaseModel):
     item_desc: Optional[str] = None
     item_disabled: bool
     item_not4sale: bool
-    active: bool = Field(..., description="not item_disabled and not item_not4sale (pending contract review)")
+    active: bool = Field(..., description="not item_disabled and not item_not4sale (both flags are kept)")
     stock: Optional[float] = Field(
         None,
         description="productos_erp.stock (depósito 1); only with include_stock=true, null without a productos_erp row",

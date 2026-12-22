@@ -76,11 +76,11 @@ Rows with a NULL `item_lastUpdate_byProcess` are never returned by a delta (`upd
 | `active` | `not item_disabled and not item_not4sale` (added **on top of** the two flags) |
 | `stock` | `productos_erp.stock` (depósito 1), only with `include_stock=true` |
 
-`active` is provisional: it is added alongside the two flags, and the owner still has to confirm "add vs replace" before merge. If it ends up replacing the flags, `item_disabled` / `item_not4sale` go away, so do not depend on the flags long term until that is confirmed.
+`active` is `true` only when the item is neither disabled nor marked not-for-sale. It is added alongside the two flags, which stay in the response: use `active` to decide whether to publish, and the flags when you need the reason.
 
 ### Stock
 
-- With `include_stock=true`, `stock` is `productos_erp.stock`: the depósito 1 stock that Pricing's ERP sync writes from `tb_item_storage`. Any `stock` key in `tb_item.raw` is ignored.
+- With `include_stock=true`, `stock` is `productos_erp.stock`: the depósito 1 stock that Pricing's ERP sync takes live from GBP `ItemStorage_funGetXMLData` (stor 1) and writes into `productos_erp`. Any `stock` key in `tb_item.raw` is ignored.
 - It is read with a `LEFT JOIN productos_erp ON item_id` inside the same page query: one SQL statement per page, never one lookup per item.
 - An item without a `productos_erp` row returns `"stock": null` (unknown here), not `0`. A real zero stock returns `0`.
 - Freshness equals the ERP sync's lag. Live stock stays in ABM refresh.

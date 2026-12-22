@@ -148,7 +148,7 @@ def _row_to_item(row: TBItem, stock: Any) -> PadronItem:
         item_desc=row.item_desc,
         item_disabled=disabled,
         item_not4sale=not_for_sale,
-        # `active` is added on top of the two flags; owner to confirm add vs replace before merge (PR #2785)
+        # `active` is added on top of the two flags, which stay in the response
         active=not disabled and not not_for_sale,
         stock=_parse_stock(stock),
         item_lastUpdate_byProcess=_iso(row.item_lastUpdate_byProcess),
