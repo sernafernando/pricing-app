@@ -311,6 +311,15 @@ def _enmascarar(documento: str) -> str:
     return f"{documento[:2]}{'*' * (len(documento) - 3)}{documento[-1]}"
 
 
+# A CUIT/CUIL inside free text, with or without separators; longer digit runs (ids, timestamps) are not one.
+_CUIT_EN_TEXTO = re.compile(r"(?<!\d)(\d{2})[-. ]?(\d{8})[-. ]?(\d)(?!\d)")
+
+
+def _sin_cuits(texto: str) -> str:
+    """ARCA's text with every CUIT masked: it can repeat the one asked for, and it reaches logs and stored errors."""
+    return _CUIT_EN_TEXTO.sub(lambda m: _enmascarar("".join(m.groups())), texto)
+
+
 async def cerrar_http_client() -> None:
     """Close and drop the shared client. A caller that runs AFIP calls under its own `asyncio.run` (a worker)
     calls this before its loop ends: the client's connections belong to that loop and would fail in the next one.
@@ -571,7 +580,7 @@ def _constancia_errors(constancia: dict[str, Any]) -> list[str]:
         messages = _as_list(block.get("error")) if isinstance(block, dict) else []
         if isinstance(block, dict) and block.get("mensaje"):
             messages.append(block["mensaje"])
-        errors.append(f"{block_name}: {'; '.join(str(m) for m in messages) or 'sin detalle'}")
+        errors.append(_sin_cuits(f"{block_name}: {'; '.join(str(m) for m in messages) or 'sin detalle'}"))
     return errors
 
 
@@ -730,12 +739,12 @@ def validar_cuit(cuit: str) -> bool:
 
 
 class AfipServiceError(Exception):
-    """Error genérico de AfipService."""
+    """Error genérico de AfipService. Its texts never hold a full CUIT (`_sin_cuits`)."""
 
     def __init__(self, message: str, detail: Optional[str] = None):
-        self.message = message
-        self.detail = detail
-        super().__init__(message)
+        self.message = _sin_cuits(message)
+        self.detail = _sin_cuits(detail) if detail else detail
+        super().__init__(self.message)
 
 
 class AfipService:
@@ -812,7 +821,7 @@ class AfipService:
             logger.error("Error obteniendo TA de WSAA: status=%d", resp.status_code)
             raise AfipServiceError(
                 f"Error obteniendo TA de WSAA (HTTP {resp.status_code})",
-                detail=resp.text[:500],
+                detail=_sin_cuits(resp.text)[:500],
             )
 
         token, sign, expiration = _parse_ta(resp.text)
@@ -859,7 +868,7 @@ class AfipService:
             logger.error("Error consultando %s: status=%d", wsid, resp.status_code)
             raise AfipServiceError(
                 f"Error consultando AFIP {wsid} (HTTP {resp.status_code})",
-                detail=resp.text[:500],
+                detail=_sin_cuits(resp.text)[:500],
             )
 
         if wsid == WSID_CONSTANCIA:

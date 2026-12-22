@@ -298,6 +298,21 @@ def test_when_arca_cannot_tell_the_buyer_is_left_for_a_person(
     assert db.get(TnOrder, TN_ID).cliente_id is None
 
 
+def test_an_arca_error_that_repeats_the_cuit_never_reaches_the_logs(
+    db, pedido_cuit, alta_gbp, habilitada, monkeypatch, caplog
+) -> None:
+    arca(monkeypatch, AfipServiceError(f"Falló la consulta de {CUIT}", detail=f"CUIT {CUIT} no autorizado"))
+    caplog.set_level(logging.DEBUG)
+
+    with pytest.raises(ClienteTnError) as error:
+        crear(db, pedido_cuit)
+
+    assert error.value.codigo == "error_arca"
+    assert CUIT not in str(error.value)
+    assert any("ARCA did not answer" in r.getMessage() for r in caplog.records)
+    assert all(CUIT not in r.getMessage() for r in caplog.records)
+
+
 def test_an_existing_customer_with_that_cuit_is_linked_without_asking_arca(
     db, pedido_cuit, alta_gbp, habilitada, monkeypatch
 ) -> None:
