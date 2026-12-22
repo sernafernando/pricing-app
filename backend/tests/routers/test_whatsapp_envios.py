@@ -377,7 +377,7 @@ def test_a_quote_is_sent_as_reply_to_and_comes_back_in_the_message(client, auth_
     r = _citar(client, auth_headers, lineas["general"], citado.id)
     assert r.status_code == 201, r.text
     assert waha["pedidos"][0][2]["reply_to"] == citado.waha_id
-    assert r.json()["cita"] == {"de_mi": False, "texto": "¿Tienen stock?"}
+    assert r.json()["cita"] == {"de_mi": False, "texto": "¿Tienen stock?", "media_tipo": None}
     enviado = db.query(WhatsappMessage).filter(WhatsappMessage.id == r.json()["id"]).one()
     assert enviado.reply_to_waha_id == citado.waha_id
 

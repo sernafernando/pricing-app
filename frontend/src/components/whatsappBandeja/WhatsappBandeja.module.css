@@ -489,11 +489,17 @@
   border-radius: 10px;
 }
 
-/* Quote button: on hover or keyboard focus on the computer, always visible on touch screens. */
-.citar {
+/* Reply and forward buttons: on hover or keyboard focus on the computer, always visible on touch screens. */
+.acciones {
   position: absolute;
   top: 4px;
   right: 4px;
+  display: inline-flex;
+  gap: 4px;
+  opacity: 0;
+}
+
+.citar {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -505,16 +511,15 @@
   background: var(--cf-bg-card);
   color: var(--cf-text-secondary);
   cursor: pointer;
-  opacity: 0;
 }
 
-.burbuja:hover .citar,
-.citar:focus-visible {
+.burbuja:hover .acciones,
+.acciones:focus-within {
   opacity: 1;
 }
 
 @media (hover: none) {
-  .citar {
+  .acciones {
     position: static;
     float: right;
     margin: -2px -4px 0 6px;
@@ -525,7 +530,7 @@
 .remitente {
   display: block;
   margin-bottom: 2px;
-  padding-right: 22px; /* room for the quote button */
+  padding-right: 52px; /* room for the reply and forward buttons */
   font-size: 11.5px;
   font-weight: 600;
   color: var(--cf-accent-blue);
@@ -639,6 +644,7 @@
 }
 
 .redactor {
+  position: relative;
   padding: 12px 16px;
   border-top: 1px solid var(--cf-border-default);
   background: var(--cf-bg-card);
@@ -1920,4 +1926,153 @@ button.etiquetaOn:hover {
 .cierreError {
   color: var(--cf-accent-red);
   font-size: 12px;
+}
+
+/* Attachments (owner 22/12): the clip, the picked file above the box, and the drop highlight. */
+.redactorArrastrando {
+  outline: 2px dashed var(--cf-accent-blue);
+  outline-offset: -4px;
+}
+
+.selectorArchivo {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.adjuntar {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--cf-text-secondary);
+  cursor: pointer;
+}
+
+.adjuntar:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.adjunto {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--cf-border-default);
+  border-radius: 8px;
+  font-size: 13px;
+  color: var(--cf-text-secondary);
+}
+
+.adjuntoNombre {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--cf-text-primary);
+}
+
+.adjuntoPeso {
+  flex: none;
+  font-size: 12px;
+}
+
+/* Forward dialog. */
+.reenviar {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.reenviarVista {
+  margin: 0;
+  padding: 8px 10px;
+  border-left: 3px solid var(--cf-accent-blue);
+  border-radius: 6px;
+  background: var(--cf-bg-secondary, var(--cf-bg-card));
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+}
+
+.reenviarBuscar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border: 1px solid var(--cf-border-default);
+  border-radius: 8px;
+  color: var(--cf-text-secondary);
+}
+
+.reenviarBuscar input {
+  flex: 1;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  font: inherit;
+  color: var(--cf-text-primary);
+}
+
+.reenviarLista {
+  max-height: 320px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.reenviarChat {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  column-gap: 10px;
+  padding: 8px 4px;
+  cursor: pointer;
+}
+
+.reenviarChat input {
+  grid-row: span 2;
+  align-self: center;
+}
+
+.reenviarLinea {
+  font-size: 12px;
+  color: var(--cf-text-tertiary);
+}
+
+.reenviarElegidos {
+  margin: 0;
+  font-size: 12px;
+  color: var(--cf-text-secondary);
+}
+
+.reenviarResultado {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 4px;
+  font-size: 13px;
+}
+
+.reenviarOk {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--cf-accent-green, var(--cf-text-secondary));
 }

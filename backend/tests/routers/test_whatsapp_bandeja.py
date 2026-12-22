@@ -360,8 +360,8 @@ def test_messages_newest_page_oldest_first_with_quotes_edits_deletions_and_media
     assert body["hay_mas"] is False
     respuesta, cita, huerfana, borrado, pdf = body["items"][2:7]
     assert (respuesta["de_mi"], respuesta["ack"], respuesta["editado"]) == (True, 3, True)
-    assert cita["cita"] == {"de_mi": True, "texto": "Sale hoy"}
-    assert huerfana["cita"] == {"de_mi": None, "texto": None}
+    assert cita["cita"] == {"de_mi": True, "texto": "Sale hoy", "media_tipo": None}
+    assert huerfana["cita"] == {"de_mi": None, "texto": None, "media_tipo": None}
     assert borrado["eliminado"] is True and borrado["texto"] is None
     assert (pdf["tiene_media"], pdf["media_tipo"], pdf["media_bytes"]) == (True, "application/pdf", 96000)
 
@@ -748,8 +748,12 @@ def test_a_reply_finds_the_quoted_message_by_its_bare_whatsapp_id(client, auth_h
 
     items = client.get(MENSAJES.format(c.id), headers=auth_headers).json()["items"]
     por_texto = {m["texto"]: m for m in items}
-    assert por_texto["Sí, hay stock"]["cita"] == {"de_mi": False, "texto": "¿Tienen la cámara domo en stock?"}
-    assert por_texto["Como te decía"]["cita"] == {"de_mi": None, "texto": None}
+    assert por_texto["Sí, hay stock"]["cita"] == {
+        "de_mi": False,
+        "texto": "¿Tienen la cámara domo en stock?",
+        "media_tipo": None,
+    }
+    assert por_texto["Como te decía"]["cita"] == {"de_mi": None, "texto": None, "media_tipo": None}
 
 
 def test_two_stored_messages_with_the_same_bare_id_resolve_the_same_way_every_time(
@@ -783,5 +787,5 @@ def test_two_stored_messages_with_the_same_bare_id_resolve_the_same_way_every_ti
     for _ in range(3):
         items = client.get(MENSAJES.format(c.id), headers=auth_headers).json()["items"]
         por_texto = {m["texto"]: m for m in items}
-        assert por_texto["Le respondo"]["cita"] == {"de_mi": False, "texto": "Mensaje del cliente"}
-        assert por_texto["Te contesto"]["cita"] == {"de_mi": True, "texto": "Nuestro mensaje"}
+        assert por_texto["Le respondo"]["cita"] == {"de_mi": False, "texto": "Mensaje del cliente", "media_tipo": None}
+        assert por_texto["Te contesto"]["cita"] == {"de_mi": True, "texto": "Nuestro mensaje", "media_tipo": None}

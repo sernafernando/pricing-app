@@ -94,6 +94,7 @@ def store_messages(db: Session, phone_id: int, mapped: list[MappedMessage]) -> i
             "kind": m.kind,
             "body": m.body,
             "reply_to_waha_id": m.reply_to_waha_id,
+            "reply_to_body": m.reply_to_body,
             "ack": m.ack,
             "has_media": m.has_media,
             "media_mimetype": m.media_mimetype,

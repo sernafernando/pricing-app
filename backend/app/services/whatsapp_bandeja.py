@@ -108,10 +108,13 @@ class ChatBandeja:
 
 @dataclass
 class Cita:
-    """The message a reply quotes; `texto` None when it is not stored (older than the backfill) or was deleted."""
+    """The message a reply quotes; `texto` None when it is not stored (older than the backfill) or was deleted.
+    A quote we never stored shows the text WhatsApp sent along with the reply, if any (`de_mi` stays None).
+    `media_tipo`: the quoted message's media type, so a photo without caption reads "Foto" like WhatsApp."""
 
     de_mi: Optional[bool]
     texto: Optional[str]
+    media_tipo: Optional[str] = None
 
 
 @dataclass
@@ -630,16 +633,28 @@ def mensaje_con_media(db: Session, mensaje_id: int, lector: Lector) -> Optional[
     return tuple(fila) if fila else None
 
 
+def mensaje_legible(db: Session, mensaje_id: int, lector: Lector) -> Optional[Tuple[WhatsappMessage, str, str]]:
+    """Message `mensaje_id` (text or media), its phone's WAHA session and its chat's jid, when the user may read its
+    chat (the same condition as `mensajes`); None otherwise. What a forward may re-send."""
+    consulta = desde_chats(con_ultimo=False)(select(M, P.session, C.jid)).join(M, M.chat_id == C.id)
+    fila = db.execute(consulta.where(M.id == mensaje_id, visible(lector))).first()
+    return tuple(fila) if fila else None
+
+
 def _mensaje(m: WhatsappMessage, citados: Dict[str, List[WhatsappMessage]]) -> Mensaje:
     eliminado = m.revoked_at is not None
     cita = None
     if m.reply_to_waha_id:
         q = _cita_de(m, citados.get(m.reply_to_waha_id, []))
-        cita = (
-            Cita(de_mi=bool(q.from_me), texto=None if q.revoked_at or not q.body else q.body[:LARGO_VISTA])
-            if q is not None
-            else Cita(de_mi=None, texto=None)
-        )
+        if q is not None:
+            borrado = q.revoked_at is not None
+            cita = Cita(
+                de_mi=bool(q.from_me),
+                texto=None if borrado or not q.body else q.body[:LARGO_VISTA],
+                media_tipo=None if borrado or not q.has_media else (q.media_mimetype or "application/octet-stream"),
+            )
+        else:
+            cita = Cita(de_mi=None, texto=m.reply_to_body[:LARGO_VISTA] if m.reply_to_body else None)
     return Mensaje(
         id=m.id,
         de_mi=bool(m.from_me),

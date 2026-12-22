@@ -108,6 +108,8 @@ class WhatsappMessage(Base):
     kind = Column(String(50), nullable=True)
     body = Column(Text, nullable=True)
     reply_to_waha_id = Column(String(255), nullable=True)
+    # The quoted text WhatsApp sends with a reply (`replyTo.body`): shown when the quoted message is not stored.
+    reply_to_body = Column(Text, nullable=True)
     ack = Column(SmallInteger, nullable=True)
     has_media = Column(Boolean, nullable=False, server_default="false")
     media_mimetype = Column(String(100), nullable=True)
@@ -193,6 +195,14 @@ class WhatsappEnvio(Base):
     reply_to_waha_id = Column(String(255), nullable=True)
     # Another seller's customer on the shared line: who confirmed writing anyway (owner L3).
     cliente_ajeno_confirmado_por = Column(Integer, ForeignKey("usuarios.id", ondelete="SET NULL"), nullable=True)
+    # A file send (attach or forward of media): its SHA-256, type and name; a replay must carry the same file.
+    media_sha256 = Column(String(64), nullable=True)
+    media_mimetype = Column(String(100), nullable=True)
+    media_nombre = Column(String(255), nullable=True)
+    # A forward: the message re-sent.
+    reenvio_de_mensaje_id = Column(
+        BigInteger, ForeignKey("whatsapp_messages.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
     updated_at = Column(DateTime(timezone=True), nullable=True)
 
