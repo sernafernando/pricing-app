@@ -29,7 +29,7 @@ from app.models.tb_customer import TBCustomer
 from app.models.tb_fiscal_class import TBFiscalClass
 from app.models.tn_order import TnOrder
 from app.services import clientes_condicion_iva as corrector
-from app.services.afip_service import AfipServiceError
+from app.services.afip_service import AfipService, AfipServiceError, _parse_persona
 
 CUIT = "20999999999"
 CUIT_2 = "27888888883"
@@ -481,3 +481,51 @@ def test_any_later_change_in_the_source_replaces_a_previous_correction(db, clase
     _origen(db, 427_001, "EXENTO")
 
     assert corrector.condicion_iva_efectiva(db, [427_001]) == {427_001: "IVA Sujeto Exento"}
+
+
+# The padrón's real answer for an id it does not know (captured; same fixture as tests/unit/test_afip_padron.py).
+_PADRON_NO_EXISTE = (
+    '<?xml version="1.0"?>'
+    '<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"><soap:Body>'
+    "<soap:Fault><faultcode>soap:Server</faultcode><faultstring>No existe persona con ese Id</faultstring></soap:Fault>"
+    "</soap:Body></soap:Envelope>"
+)
+
+
+def _afip_que_no_conoce_a(cuits: set[str]) -> AfipService:
+    """The real `get_persona` (A13, then the Constancia) over a padrón that answers the captured fault for `cuits`
+    and a Responsable Inscripto for anyone else. No certificate: `_query_ws` is the only part that needs one."""
+    servicio = object.__new__(AfipService)
+    consultados: list[str] = []
+
+    async def _query_ws(wsid: str, cuit_persona: str) -> dict[str, Any]:
+        consultados.append(cuit_persona)
+        if cuit_persona in cuits:
+            return _parse_persona(_PADRON_NO_EXISTE)
+        if wsid == "ws_sr_padron_a13":
+            return {"estadoClave": "ACTIVO"}
+        return {
+            "datosGenerales": {"estadoClave": "ACTIVO"},
+            "datosRegimenGeneral": {"impuesto": [{"idImpuesto": 30, "estadoImpuesto": "AC"}]},
+        }
+
+    servicio._query_ws = _query_ws  # type: ignore[method-assign]
+    servicio.consultados = consultados  # type: ignore[attr-defined]
+    return servicio
+
+
+def test_a_cuit_the_padron_does_not_know_is_settled_and_never_stops_the_batch(db, clases) -> None:
+    """GGA review: the padrón answers an unknown id with a SOAP Fault, not an empty persona. That is an answer about
+    this customer: stamped, not asked again today, and never counted as ARCA being down."""
+    cuits = [CUIT, CUIT_2, CUIT_3, "20111111112"]
+    for i, cuit in enumerate(cuits):
+        _espejo(db, 427_001 + i, documento=cuit)
+        _orden(db, i + 1, 427_001 + i, AHORA - timedelta(hours=i + 1))
+    afip = _afip_que_no_conoce_a(set(cuits[:3]))
+
+    contadores = asyncio.run(corrector.verificar_clientes_tn(_Sesiones(db), afip=afip, now=AHORA))
+
+    assert contadores[corrector.SIN_PERSONA_ARCA] == 3
+    assert contadores[corrector.ERROR_ARCA] == 0
+    assert "20111111112" in afip.consultados  # the fourth customer is still asked
+    assert corrector.como_utc(_estado(db, 427_001).verificada_el) == AHORA

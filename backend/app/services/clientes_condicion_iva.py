@@ -104,8 +104,16 @@ RESULTADOS = (
     SIN_CLIENTE,
 )
 
-# ARCA's answer for a CUIT it does not know (`afip_service`): an answer about this customer, not an outage.
+# ARCA's answers for a CUIT it does not know: about this customer, not an outage. The padrón answers an unknown id
+# with a SOAP Fault "No existe persona con ese Id"; `afip_service` raises the first when the answer holds no persona.
 _PERSONA_NO_ENCONTRADA = "No se encontró persona en AFIP"
+_PADRON_NO_EXISTE = "No existe persona"
+
+
+def _persona_inexistente(exc: AfipServiceError) -> bool:
+    return exc.message == _PERSONA_NO_ENCONTRADA or _PADRON_NO_EXISTE in (exc.detail or "")
+
+
 # Consecutive ARCA failures after which a batch stops asking (ARCA or WSAA is down; the rest stay due).
 FALLOS_PARA_CORTAR = 3
 
@@ -247,7 +255,7 @@ async def consultar(candidato: Candidato, afip: Optional[ConsultaPadron], now: d
         servicio = afip or AfipService()
         persona, _ = await asyncio.wait_for(servicio.get_persona(candidato.documento), CONSULTA_TIMEOUT_SECONDS)
     except AfipServiceError as exc:
-        if exc.message == _PERSONA_NO_ENCONTRADA:
+        if _persona_inexistente(exc):
             logger.info("AFIP corrector: cust_id=%s not found in ARCA, nothing changed", candidato.cust_id)
             return Respuesta(candidato, resultado=SIN_PERSONA_ARCA)
         logger.warning(
