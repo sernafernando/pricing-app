@@ -2048,7 +2048,9 @@ _RMA_STAFF = ("creado_por_nombre", "usuario_nombre", "borrar_revisado_por_nombre
 # router's own gates. The ads money (cost_api, cost_net) is ad spend, which that tab shows: no cost strip.
 _ADS = ("ml_ads.ver",)
 _ADS_TAB = ("ml_metricas.ver_ganancia",)
-# ML Ads > Cupones: its own permission alone (owner 21/12), the coupon reads' gate.
+# ML Ads > Cupones: its own permission (owner 21/12), the coupon reads' gate. The endpoint also needs either the TP-Link
+# lock (tplink.solo) or all of ML Ads (ml_ads.ver + ver_ganancia); a gate here can only say any-of or all-of, so that
+# rule stays the endpoint's: its 403 reaches the assistant as "Sin permiso", like every other refusal.
 _ADS_CUPONES = ("ml_ads.ver_cupones",)
 _ADS_STAFF = ("loaded_by", "edited_by")  # contributions (and campaigns, which embed them)
 _BOT = ("ml_bot.ver",)  # /ml-preguntas (App.jsx:212); each tab adds its gate (MLQuestions.jsx:371-378)

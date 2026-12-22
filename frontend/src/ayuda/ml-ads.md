@@ -2,7 +2,7 @@
 
 Área: Reportes
 Ruta: Reportes → ML Ads
-Permiso: Acceso a Métricas ML y, además, permiso para ver ganancias (ml_metricas.ver_ganancia); gestionar aportes pide ml_metricas.gestionar_aportes_ads.
+Permiso: Aportes y Display piden ML Ads (ml_ads.ver) y, además, permiso para ver ganancias (ml_metricas.ver_ganancia); la pestaña Cupones pide su propio permiso (ml_ads.ver_cupones); gestionar aportes pide ml_metricas.gestionar_aportes_ads.
 
 ## Para qué sirve
 
@@ -13,6 +13,10 @@ Reúne la publicidad de MercadoLibre en pestañas:
 - **Cupones**: cuánto se gastó en cupones aplicados en las ventas del rango, agrupado por cupón, tienda, publicación o campaña. Es solo un reporte: no cambia Métricas ML (el cupón ya está descontado ahí).
 
 Arriba dice **ML Ads** y debajo están las pestañas **Aportes**, **Display** y **Cupones**. La pantalla abre en **Aportes**; el link a Display o Cupones las abre directo (`?tab=display` / `?tab=cupones`).
+
+Cada pestaña aparece solo si tenés su permiso. Quien tiene solo el permiso de Cupones ve únicamente esa pestaña.
+
+Un usuario con **Acceso solo TP-Link** ve solo la pestaña **Cupones**, con los cupones de su tienda: sin la agrupación por tienda, sin el nombre de la tienda y sin los aportes ni el neto de las campañas.
 
 ## Pestaña Aportes
 
@@ -140,4 +144,4 @@ Si marcaste **El monto incluye IVA**, se guarda sin IVA (dividido por 1,21), igu
 Deja de verse en la tabla y el costo que cubría vuelve a descontarse en Métricas ML. El aporte no se pierde: queda guardado como borrado, con quién lo borró y cuándo, y se puede volver a cargar el mismo rango.
 
 **¿Por qué veo un aviso de permiso?**
-Esta pantalla pide el permiso para ver la ganancia de Métricas ML.
+Aportes y Display piden ML Ads y el permiso para ver la ganancia de Métricas ML. Cupones pide su propio permiso; sin **Acceso solo TP-Link**, ver los cupones de todas las tiendas pide además ML Ads y el permiso para ver la ganancia.
