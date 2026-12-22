@@ -34,7 +34,6 @@ right after the link). Any other flow that uses a customer calls `verificar_al_u
 from __future__ import annotations
 
 import asyncio
-import logging
 from collections.abc import Callable, Iterable
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
@@ -45,6 +44,7 @@ import httpx
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
+from app.core.logging import get_logger
 from app.models.cliente_condicion_iva import ClienteCondicionIva, ClienteCondicionIvaHistorial
 from app.models.odoo_cliente import OdooCliente
 from app.models.tb_customer import TBCustomer
@@ -60,7 +60,7 @@ from app.services.afip_service import (
 )
 from app.services.gbp.clientes import TIPO_DOCUMENTO_GBP
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 # ARCA is asked again for the same customer only after this long.
 VERIFICAR_CADA = timedelta(days=30)

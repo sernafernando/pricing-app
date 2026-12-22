@@ -884,7 +884,7 @@ class AfipService:
         if not validar_cuit(cuit_clean):
             raise AfipServiceError(
                 "CUIT inválido: dígito verificador incorrecto",
-                detail=f"El CUIT {cuit_clean} no supera la validación mod-11",
+                detail=f"El CUIT {_enmascarar(cuit_clean)} no supera la validación mod-11",
             )
 
         base: Optional[dict[str, Any]] = None

@@ -143,3 +143,14 @@ class TestGetPersonaNeverLogsTheDocument:
         mensajes = [r.getMessage() for r in caplog.records]
         assert mensajes, "get_persona logs its steps"
         assert not any("12345678" in m for m in mensajes)
+
+    def test_an_invalid_cuit_error_does_not_carry_the_document(
+        self, monkeypatch: pytest.MonkeyPatch, cert_and_key: tuple[str, str]
+    ) -> None:
+        """Any caller may log the error's detail; it must not hold the document either."""
+        service = self._service(monkeypatch, cert_and_key)
+
+        with pytest.raises(AfipServiceError) as error:
+            asyncio.run(service.get_persona("20123456787"))
+
+        assert "12345678" not in f"{error.value.message} {error.value.detail}"
