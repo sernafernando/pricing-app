@@ -2,11 +2,13 @@
  * ML Ads, Cupones tab -- the real page, real CSS, real Chromium (cupones-ml-espejo S3, S5).
  *
  * The coupon campaigns table mirrors ML's coupon screen: per store, with Ventas brutas, Unidades vendidas, Cantidad
- * de ventas, Presupuesto consumido and Retorno de inversión, and ML's cut time, plus Aportes, Neto and "Cargar aporte"
- * (owner 21/12) and the "Elegir campaña" list. Figures are the owner's ML screen for
+ * de ventas, Presupuesto consumido and Retorno de inversión, and ML's cut time, plus Aportes, Neto (owner 21/12) and
+ * the "Elegir campaña" list. Each campaign's "Aportes" button is on screen without scrolling the table (owner 22/12:
+ * "en cupones no pusieron botón") and opens the campaign's aportes detail. Figures are the owner's ML screen for
  * December (TP-Link) and October (Gauss); no personal data. At the widths operators use, in both themes:
  *  - money cells never overflow their cell;
- *  - the table scrolls inside its card and never pushes the page sideways.
+ *  - the table scrolls inside its card and never pushes the page sideways;
+ *  - every "Aportes" button lies inside the card's visible width.
  *
  *   pnpm exec vitest run --project=visual mlAdsCupones   (CI; locally only with the owner's OK)
  *   VITE_ML_ADS_SHOTS_DIR=/tmp/shots ...                  (also saves screenshots)
@@ -135,6 +137,27 @@ CAMPAIGNS.sections = [
   ]),
 ];
 
+const CONTRIBUTIONS = {
+  contributions: [
+    {
+      id: 9,
+      channel: 'coupon',
+      advertiser_id: 111,
+      campaign_id: 1996251,
+      kind: 'fixed_amount',
+      value: 227107.49,
+      date_from: '2026-12-01',
+      date_to: '2026-12-31',
+      settlement: 'full',
+      brand: 'TP-Link',
+      note: null,
+      campaign_name: 'TO TP-LINK NEW FOLL',
+      covered: 227107.49,
+    },
+  ],
+  totals: { product_ads_cost: 0, display_cost: 0, no_campaign_cost: 0 },
+};
+
 const CUPONES = { desde: '2026-12-01', hasta: '2026-12-21', agrupar: 'cupon', amount_seller: 0, amount_total: 0, ventas: 0, unidades: 0, grupos: [] };
 
 vi.mock('../../contexts/PermisosContext', () => ({
@@ -146,7 +169,14 @@ vi.mock('../../services/api', () => ({
   default: {
     get: vi.fn((url) =>
       Promise.resolve({
-        data: url === '/ml-ads/cupones/campanias' ? CAMPAIGNS : url === '/ml-ads/cupones' ? CUPONES : { campaigns: [] },
+        data:
+          url === '/ml-ads/cupones/campanias'
+            ? CAMPAIGNS
+            : url === '/ml-ads/cupones'
+              ? CUPONES
+              : url === '/ml-ads/contributions'
+                ? CONTRIBUTIONS
+                : { campaigns: [] },
       }),
     ),
     post: vi.fn(),
@@ -185,14 +215,44 @@ describe('ML Ads Cupones tab, coupon campaigns (visual)', () => {
             </MemoryRouter>
           </div>,
         );
-        await expect.element(screen.getByRole('cell', { name: 'TO TP-LINK NEW FOLL', exact: true })).toBeVisible();
+        await expect.element(screen.getByText('TO TP-LINK NEW FOLL', { exact: true }).first()).toBeVisible();
         await expect.element(screen.getByText('Corte de ML: 21/12 11:26')).toBeVisible();
 
         for (const cell of document.querySelectorAll('section[aria-label="Campañas de cupón"] td[class*="num"]')) {
           expect(cell.scrollWidth).toBeLessThanOrEqual(cell.clientWidth + 1);
         }
         expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
+        const card = document.querySelector('section[aria-label="Campañas de cupón"] table').parentElement;
+        const cardBox = card.getBoundingClientRect();
+        const buttons = [...card.querySelectorAll('button')].filter((b) => b.textContent === 'Aportes');
+        expect(buttons.length).toBeGreaterThan(0);
+        for (const button of buttons) {
+          const box = button.getBoundingClientRect();
+          expect(box.left).toBeGreaterThanOrEqual(cardBox.left);
+          expect(box.right).toBeLessThanOrEqual(cardBox.right);
+        }
         await shot(`cupones-campanias-${width}-${theme}`, width, height);
+      });
+
+      it(`opens a campaign's aportes detail at ${width}px, ${theme}`, async () => {
+        await page.viewport(width, height);
+        setTheme(theme);
+        document.body.style.background = 'var(--cf-bg-app)';
+        const screen = await render(
+          <div data-shell>
+            <MemoryRouter initialEntries={['/ml-ads-aportes?tab=cupones']}>
+              <Routes>
+                <Route path="/ml-ads-aportes" element={<MlAds />} />
+              </Routes>
+            </MemoryRouter>
+          </div>,
+        );
+        await expect.element(screen.getByText('TO TP-LINK NEW FOLL', { exact: true }).first()).toBeVisible();
+        await screen.getByRole('row', { name: /^TO TP-LINK NEW FOLL/ }).getByRole('button', { name: 'Aportes' }).click();
+        await expect.element(screen.getByText('Aportes · TO TP-LINK NEW FOLL')).toBeVisible();
+        await expect.element(screen.getByRole('button', { name: 'Editar' })).toBeVisible();
+        await expect.element(screen.getByRole('button', { name: 'Agregar aporte' })).toBeVisible();
+        if (SHOTS_DIR) await page.screenshot({ path: `${SHOTS_DIR}/cupones-aportes-detalle-${width}-${theme}.png` });
       });
     }
   }

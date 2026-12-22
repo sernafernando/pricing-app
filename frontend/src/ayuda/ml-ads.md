@@ -121,7 +121,7 @@ Cada campaña muestra las mismas columnas que la pantalla de cupones de ML:
 - **Cantidad de ventas**: cuántas ventas usaron el cupón.
 - **Presupuesto consumido**: la suma del cargo **coupon_fee**.
 - **Retorno de inversión**: Ventas brutas dividido Presupuesto consumido.
-- **Aportes**: lo que cubren los aportes de cupón de la campaña en el rango; **Neto**: Presupuesto consumido menos Aportes. Con permiso de gestión de aportes, **Cargar aporte** abre el formulario de aporte con el canal **Cupón** y esa campaña ya elegidos. Un usuario solo de TP-Link no ve **Aportes** ni **Neto**.
+- **Aportes**: lo que cubren los aportes de cupón de la campaña en el rango; **Neto**: Presupuesto consumido menos Aportes. Con permiso de gestión de aportes, cada campaña tiene el botón **Aportes** al lado de su nombre: abre el detalle de la campaña con sus aportes del rango. Ahí **Editar** cambia un aporte y **Agregar aporte** abre el formulario con el canal **Cupón** y esa campaña ya elegidos. Un usuario solo de TP-Link no ve **Aportes** ni **Neto**.
 
 Cómo se cuentan las ventas:
 
