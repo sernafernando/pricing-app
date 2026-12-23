@@ -274,13 +274,15 @@ async def sincronizar_por_numero(db: Session, lote: int) -> Resultado:
         hasta = desde + lote - 1
         filas = await _leer_tramo(db, desde, hasta)
         if not filas and hasta >= ultimo_nuestro:
+            _exigir_guardados(total)
             return total
         resultado = guardar(db, filas)
         total.nuevos += resultado.nuevos
         total.actualizados += resultado.actualizados
-        _exigir_guardados(resultado)
+        total.rechazados += resultado.rechazados
         leido = max((i for i, _ in filas), default=0)
-        if leido > cursor or (filas and not guardado):
+        # After a refused customer the later ones still go in, and the cursor stays before it.
+        if not total.rechazados and (leido > cursor or (filas and not guardado)):
             guardado = cursor = max(leido, cursor)
             _guardar_cursor(db, CURSOR_NUMERO, cursor)
         desde = hasta + 1

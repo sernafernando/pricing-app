@@ -217,6 +217,49 @@ def test_una_edicion_de_la_noche_entra_aunque_el_guid_sea_el_mismo(db: Session, 
     assert cliente(db, 100).cust_lastupdate == hace(hours=5)
 
 
+EDITADOS = {
+    "bra_id": 2,
+    "cust_name": "Nombre nuevo",
+    "cust_name1": "Razón social nueva",
+    "fc_id": 6,
+    "cust_taxNumber": "20111111112",
+    "tnt_id": 80,
+    "cust_address": "Calle nueva 1",
+    "cust_city": "Ciudad nueva",
+    "cust_zip": "1001",
+    "country_id": 54,
+    "state_id": 3,
+    "cust_phone1": "111",
+    "cust_cellPhone": "222",
+    "cust_email": "nuevo@example.com",
+    "sm_id": 9,
+    "sm_id_2": 10,
+    "cust_inactive": True,
+    "prli_id": 4,
+    "cust_MercadoLibreNickName": "NUEVO",
+    "cust_MercadoLibreID": "333",
+}
+
+
+@pytest.mark.parametrize("hace_cuanto", [{"minutes": 2}, {"hours": 5}], ids=["de-dia", "de-noche"])
+def test_toda_edicion_de_un_cliente_que_ya_estaba_entra_a_cualquier_hora(
+    db: Session, gbp: Gbp, zona: None, hace_cuanto: dict[str, int]
+) -> None:
+    """Every field GBP can edit, twice, on an old customer with its GUID unchanged and both jobs running normally."""
+    gbp.alta(100, hace(days=400))
+    tenemos(db, 100, hace(days=400))
+    por_numero(db)
+    por_cambios(db)
+    gbp.editar(100, hace(**hace_cuanto), **EDITADOS)
+    por_numero(db)
+    por_cambios(db)
+    fila = cliente(db, 100)
+    assert {campo: getattr(fila, campo.lower()) for campo in EDITADOS} == EDITADOS
+    gbp.editar(100, hace(minutes=1), cust_name="Otra vez", cust_inactive=False)
+    por_cambios(db)
+    assert (cliente(db, 100).cust_name, cliente(db, 100).cust_inactive) == ("Otra vez", False)
+
+
 def test_despues_de_un_corte_largo_retoma_desde_su_ultima_lectura_buena(db: Session, gbp: Gbp, monkeypatch) -> None:
     monkeypatch.setattr(servicio, "ARREGLO_DESDE", hace(days=60))
     gbp.alta(1, hace(days=20))
@@ -293,6 +336,19 @@ def test_un_cliente_que_no_se_puede_guardar_no_frena_a_los_demas_ni_se_saltea(db
     gbp.editar(101, hace(hours=2), sm_id=4)
     por_numero(db)
     assert ids(db) == [100, 101, 102]
+
+
+def test_un_rechazado_no_frena_los_tramos_siguientes(db: Session, gbp: Gbp) -> None:
+    gbp.alta(100, hace(hours=20))
+    por_numero(db)
+    antes = cursores(db)
+    gbp.alta(101, hace(hours=2), sm_id="no es un número")
+    for cust_id in (1500, 2500):
+        gbp.alta(cust_id, hace(hours=1))
+    with pytest.raises(servicio.ClientesSinGuardar):
+        por_numero(db)
+    assert ids(db) == [100, 1500, 2500]
+    assert cursores(db) == antes
 
 
 def test_un_texto_mas_largo_que_la_columna_se_corta(db: Session, gbp: Gbp) -> None:
