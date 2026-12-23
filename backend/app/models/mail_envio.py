@@ -18,6 +18,7 @@ class MailBorrador(Base):
     )
     para = Column(JSON, nullable=False, default=list)
     cc = Column(JSON, nullable=False, default=list)
+    bcc = Column(JSON, nullable=True)  # hidden recipients (CCO)
     asunto = Column(String(998), nullable=True)
     cuerpo = Column(Text, nullable=True)
     # The signature the mail goes out with, `{logo_url, contenido}` (already sanitized), or None for none.
@@ -39,6 +40,7 @@ class MailEnvio(Base):
     message_id = Column(String(255), nullable=True)
     para = Column(JSON, nullable=False, default=list)
     cc = Column(JSON, nullable=False, default=list)
+    bcc = Column(JSON, nullable=True)  # hidden recipients (CCO)
     asunto = Column(String(998), nullable=True)
     origen = Column(String(8), nullable=False, default="ui")
     resultado = Column(String(16), nullable=False)  # ok | error

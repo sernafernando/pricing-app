@@ -4,6 +4,9 @@ The mail goes out by SMTP with the mailbox's own login, then a copy is appended 
 APPEND, marked as seen), so Ferozo's webmail shows it too. A copy that fails to append does not undo the send: the
 result says so. A reply carries In-Reply-To and References.
 
+Hidden recipients (CCO) travel only in the SMTP envelope: no header of the mail that goes out names them. Only the copy
+for the Sent folder carries a Bcc header, so the sender (and the webmail) sees them there.
+
 The sent mail is in Enviados right away (owner 15/12: before, it showed only once `mail.sync` read it back, up to two
 minutes later): the send stores it under the UID the server answered (APPENDUID), else under `UIDVALIDITY_LOCAL` until
 the sync takes it over by its Message-ID. Both store through `sync.guardar`, so the mail is never stored twice.
@@ -172,11 +175,17 @@ def enviar(
     firma: Optional[dict] = None,
     adjuntos: Sequence[Adjunto] = (),
     cuerpo_html: Optional[str] = None,
+    bcc: Sequence[str] = (),
 ) -> MailEnvio:
-    """Send now. Raises EnvioError (recorded) when the SMTP server fails. SMTP and Sent get the same bytes."""
+    """Send now. Raises EnvioError (recorded) when the SMTP server fails. SMTP and Sent get the same bytes, except the
+    Bcc header, which only the Sent copy carries."""
     password = cifrador_mail().descifrar(buzon.password_cifrada)
     mensaje = armar(buzon, para, cc, asunto, cuerpo, original, firma, adjuntos, cuerpo_html)
-    crudo = mensaje.as_bytes()
+    crudo = mensaje.as_bytes()  # what goes out: it never carries `bcc`
+    bcc, crudo_enviados = list(bcc), crudo
+    if bcc:
+        mensaje["Bcc"] = ", ".join(bcc)
+        crudo_enviados = mensaje.as_bytes()
     smtp = (buzon.smtp_host, buzon.smtp_puerto, buzon.usuario)
     imap = (buzon.imap_host, buzon.imap_puerto, buzon.usuario)
     enviados, buzon_id, desde = buzon.carpeta_enviados, buzon.id, buzon.direccion
@@ -190,11 +199,12 @@ def enviar(
         message_id=mensaje["Message-ID"],
         para=para,
         cc=cc,
+        bcc=bcc or None,
         asunto=asunto,
         origen=origen,
     )
     try:
-        enviar_smtp(*smtp, password, desde, para + cc, crudo)
+        enviar_smtp(*smtp, password, desde, para + cc + bcc, crudo)
     except Exception as e:  # noqa: BLE001 - any failure is recorded and answered without the password
         registro.resultado, registro.error = "error", _sin_password(e, password)
         db.add(registro)
@@ -203,7 +213,7 @@ def enviar(
     copia, uid = False, None
     if enviados:
         try:
-            uid = copiar_a_enviados(*imap, password, enviados, crudo)
+            uid = copiar_a_enviados(*imap, password, enviados, crudo_enviados)
             copia = True
         except Exception:  # noqa: BLE001 - the mail is out; only Ferozo's Sent folder misses it
             copia = False
@@ -213,7 +223,12 @@ def enviar(
     try:
         with db.begin_nested():
             guardar_en_enviados(
-                db, buzon_id, enviados or CARPETA_SIN_SERVIDOR, crudo, uid if copia else None, envio_id=registro.id
+                db,
+                buzon_id,
+                enviados or CARPETA_SIN_SERVIDOR,
+                crudo_enviados,
+                uid if copia else None,
+                envio_id=registro.id,
             )
             vinculos.vincular_pendientes(db, solo=[a.lower() for a in para + cc])
     except Exception as e:  # noqa: BLE001 - the mail is out: the sync still stores it from the Sent folder
@@ -224,7 +239,14 @@ def enviar(
             tipo_accion=TipoAccion.MAIL_ENVIADO,
             entidad_tipo=ENTIDAD_MAIL_BUZON,
             entidad_id=buzon_id,
-            valores_nuevos={"para": para, "cc": cc, "asunto": asunto, "origen": origen, "en_respuesta_a": original_id},
+            valores_nuevos={
+                "para": para,
+                "cc": cc,
+                "bcc": bcc,
+                "asunto": asunto,
+                "origen": origen,
+                "en_respuesta_a": original_id,
+            },
         )
     )
     db.commit()

@@ -119,6 +119,7 @@ class Adjunto(BaseModel):
 
 class MensajeCompleto(MensajeResumen):
     cc: List[str]
+    bcc: List[str]  # hidden recipients: only a sent mail has them
     texto: Optional[str]
     texto_visible: Optional[str]
     html: Optional[str]
@@ -230,6 +231,7 @@ def _completo(db: Session, m: MailMensaje) -> MensajeCompleto:
     return MensajeCompleto(
         **_resumen(m, nombres).model_dump(),
         cc=m.cc or [],
+        bcc=m.bcc or [],
         texto=m.texto,
         texto_visible=servicio.visible(m.texto),
         html=m.html,

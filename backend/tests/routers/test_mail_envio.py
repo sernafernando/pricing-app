@@ -18,7 +18,7 @@ from app.core.secretos import cifrador_mail
 from app.models.auditoria import Auditoria, TipoAccion
 from app.models.mail_buzon import MailBuzon, MailBuzonAsignacion
 from app.models.mail_envio import MailBorrador, MailEnvio
-from app.models.mail_mensaje import MailMensaje
+from app.models.mail_mensaje import MailMensaje, MailSyncEstado
 from app.services.mail import attachments
 from app.services.mail import envio as servicio
 from app.services.mail import sync
@@ -365,6 +365,89 @@ class TestEnviadosAlToque:
         assert len(_enviados(client, auth_headers)) == 1
 
 
+class TestBcc:
+    """Owner 17/12: "falta CCO en el mail". Hidden recipients get the mail, nobody else learns it, the sender does."""
+
+    BCC = ["jefe@example.org", "archivo@example.org"]
+
+    def test_they_get_the_mail_and_no_header_sent_out_names_them(
+        self, client, db, auth_headers, escribir, buzon, servidor
+    ):
+        pedido = {**CUERPO, "buzon_id": buzon.id, "cc": ["copia@example.org"], "bcc": self.BCC}
+        r = client.post(ENVIAR, json=pedido, headers=auth_headers)
+        assert r.status_code == 200, r.text
+        destinatarios, crudo = servidor["smtp"][0][5:]
+        assert destinatarios == ["cliente@cliente.example", "copia@example.org", *self.BCC]
+        assert b"bcc" not in crudo.lower()
+        assert not any(d.encode() in crudo for d in self.BCC)
+        assert db.query(MailEnvio).one().bcc == self.BCC
+        audit = db.query(Auditoria).filter(Auditoria.tipo_accion == TipoAccion.MAIL_ENVIADO).one()
+        assert audit.valores_nuevos["bcc"] == self.BCC
+
+    def test_the_sender_sees_them_in_enviados_at_once_and_after_the_sync(
+        self, client, db, auth_headers, escribir, buzon, servidor
+    ):
+        client.post(ENVIAR, json={**CUERPO, "buzon_id": buzon.id, "bcc": self.BCC}, headers=auth_headers)
+        copia = servidor["append"][0][1]
+        assert email.message_from_bytes(copia, policy=policy.default)["Bcc"] == ", ".join(self.BCC)
+
+        def visto():
+            (enviado,) = _enviados(client, auth_headers)
+            return client.get(f"/api/mail/mensajes/{enviado['id']}", headers=auth_headers).json()["bcc"]
+
+        assert visto() == self.BCC
+        _sincronizar(db, {"INBOX": (7, {}), "INBOX.Sent": (9, {42: copia})})
+        assert visto() == self.BCC
+        # Read only from the server (the send's own copy is gone): the Sent copy still says it.
+        db.query(MailMensaje).delete()
+        db.query(MailSyncEstado).delete()
+        db.commit()
+        _sincronizar(db, {"INBOX": (7, {}), "INBOX.Sent": (9, {42: copia})})
+        assert visto() == self.BCC
+
+    def test_a_received_mail_never_shows_a_bcc_header(self, buzon):
+        crudo = b"From: a@example.org\r\nTo: b@example.org\r\nBcc: c@example.org\r\nSubject: x\r\n\r\nhola"
+        assert sync.mensaje(buzon.id, "INBOX", 1, 1, crudo, entrante=True).bcc is None
+        assert sync.mensaje(buzon.id, "INBOX.Sent", 1, 1, crudo, entrante=False).bcc == ["c@example.org"]
+
+    def test_with_files_they_stay_hidden_too(self, client, auth_headers, escribir, buzon, servidor):
+        datos = {**CUERPO, "buzon_id": buzon.id, "bcc": self.BCC}
+        r = client.post(
+            "/api/mail/enviar-con-adjuntos",
+            data={"datos": json.dumps(datos)},
+            files=[("archivos", ("lista.pdf", b"%PDF-1.4 lista", "application/pdf"))],
+            headers=auth_headers,
+        )
+        assert r.status_code == 200, r.text
+        destinatarios, crudo = servidor["smtp"][0][5:]
+        assert destinatarios[-2:] == self.BCC
+        assert b"bcc" not in crudo.lower() and b"jefe@example.org" not in crudo
+
+    def test_a_draft_keeps_to_cc_and_bcc_and_sends_them(self, client, auth_headers, escribir, buzon, servidor):
+        pedido = {**CUERPO, "buzon_id": buzon.id, "cc": ["copia@example.org"], "bcc": self.BCC}
+        r = client.post("/api/mail/borradores", json=pedido, headers=auth_headers)
+        assert r.status_code == 201, r.text
+        url = f"/api/mail/borradores/{r.json()['id']}"
+        (b,) = client.get("/api/mail/borradores", headers=auth_headers).json()
+        assert (b["para"], b["cc"], b["bcc"]) == (CUERPO["para"], ["copia@example.org"], self.BCC)
+        assert client.put(url, json={"asunto": "Otro"}, headers=auth_headers).json()["bcc"] == self.BCC
+        assert client.put(url, json={"bcc": self.BCC[:1]}, headers=auth_headers).json()["bcc"] == self.BCC[:1]
+        assert client.post(ENVIAR, json={"borrador_id": b["id"]}, headers=auth_headers).status_code == 200
+        assert servidor["smtp"][0][5] == [*CUERPO["para"], "copia@example.org", *self.BCC[:1]]
+
+    @pytest.mark.parametrize("bcc", [["no-es-un-mail"], [f"c{i}@example.org" for i in range(11)]])
+    def test_bad_or_mass_bcc_is_refused(self, client, auth_headers, escribir, buzon, servidor, bcc):
+        r = client.post(ENVIAR, json={**CUERPO, "buzon_id": buzon.id, "bcc": bcc}, headers=auth_headers)
+        assert r.status_code == 422
+        assert servidor["smtp"] == []
+
+    def test_without_bcc_sent_and_smtp_get_the_same_bytes(self, client, auth_headers, escribir, buzon, servidor):
+        client.post(ENVIAR, json={**CUERPO, "buzon_id": buzon.id}, headers=auth_headers)
+        assert servidor["append"][0][1] == servidor["smtp"][0][-1]
+        (enviado,) = _enviados(client, auth_headers)
+        assert client.get(f"/api/mail/mensajes/{enviado['id']}", headers=auth_headers).json()["bcc"] == []
+
+
 class TestBorradores:
     def test_drafts_are_mine_and_sending_one_removes_it(
         self, client, db, auth_headers, escribir, buzon, servidor, admin_user
@@ -571,7 +654,8 @@ class TestAdjuntos:
         [
             {**CUERPO, "para": ["no-es-un-mail"]},
             {**CUERPO, "asunto": "Hola\r\nBcc: todos@example.org"},
-            {**CUERPO, "bcc": ["todos@example.org"]},
+            {**CUERPO, "bcc": ["no-es-un-mail"]},
+            {**CUERPO, "reply_to": ["todos@example.org"]},
         ],
     )
     def test_the_mail_data_is_validated_like_a_send_without_files(
