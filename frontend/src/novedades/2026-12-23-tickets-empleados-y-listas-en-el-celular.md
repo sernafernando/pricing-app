@@ -8,7 +8,7 @@
 
 - Las tablas se corren de costado y la columna que identifica cada fila queda siempre a la vista.
 - En **Empleados**, **Precios por Lista**, **Últimos Cambios** y **Perfiles de medidas**, tocar una fila la muestra completa, con todas sus columnas y botones.
-- En **Tickets**, tocar un ticket lo abre en toda la pantalla, y **Volver a los tickets** te devuelve a la lista. Los tableros por estado y por urgencia también entran.
+- En **Tickets**, tocar un ticket lo abre en toda la pantalla, y **Volver a los tickets**, o el **Atrás** del teléfono, te devuelve a la lista. Los tableros por estado y por urgencia también entran.
 - En la ventana de un **empleado** se llega a todas las pestañas y ningún campo queda cortado.
 
 ## Cómo se usa

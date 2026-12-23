@@ -16,7 +16,7 @@ Los filtros son: prioridad (Todas/Baja/Media/Alta/Crítica), estado (Abiertos/Ce
 
 Al tocar un ticket se abre el detalle. El botón **Nuevo Ticket** abre el formulario de creación.
 
-En el **celular**, corré la tabla de costado para ver las demás columnas: el **Título** queda siempre a la vista. Tocá un ticket para abrirlo en toda la pantalla; **Volver a los tickets**, arriba, te devuelve a la lista. En los tableros, corré las columnas de costado; para mover un ticket, abrilo y tocá el botón del estado al que pasa.
+En el **celular**, corré la tabla de costado para ver las demás columnas: el **Título** queda siempre a la vista. Tocá un ticket para abrirlo en toda la pantalla; **Volver a los tickets**, arriba, o el botón **Atrás** del teléfono te devuelven a la lista. En los tableros, corré las columnas de costado; para mover un ticket, abrilo y tocá el botón del estado al que pasa.
 
 ## Filtros y columnas
 

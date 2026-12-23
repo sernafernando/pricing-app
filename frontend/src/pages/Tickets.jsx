@@ -1,6 +1,7 @@
-import { useState, useEffect, useCallback } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useState, useEffect, useCallback, useRef } from 'react';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 
+import useIsPhone from '../hooks/useIsPhone';
 import { useSSEChannel } from '../hooks/useSSEChannel';
 import { ticketsAPI, sectoresAPI } from '../services/api';
 import {
@@ -94,7 +95,17 @@ export default function Tickets() {
   const [debouncedSearch, setDebouncedSearch] = useState('');
 
   // Detail & create modal
-  const [selectedTicketId, setSelectedTicketId] = useState(null);
+  // On a phone the ticket covers the list, so it is a step of the history: the phone's back button closes it.
+  const isPhone = useIsPhone();
+  const navigate = useNavigate();
+  const location = useLocation();
+  const ticketEnHistorial = location.state?.ticketId ?? null;
+  const [ticketElegido, setTicketElegido] = useState(null);
+  const selectedTicketId = ticketEnHistorial ?? ticketElegido;
+  const cerrando = useRef(false); // going back takes a moment: a second tap would go back twice
+  useEffect(() => {
+    cerrando.current = false;
+  }, [location.key]);
   const [createModalOpen, setCreateModalOpen] = useState(false);
 
   // View state — URL (?vista=) is the source of truth, linkable and
@@ -179,7 +190,18 @@ export default function Tickets() {
   };
 
   const handleRowClick = (ticketId) => {
-    setSelectedTicketId(ticketId);
+    if (isPhone || ticketEnHistorial) {
+      navigate(location, { state: { ...location.state, ticketId }, replace: ticketEnHistorial != null });
+    } else {
+      setTicketElegido(ticketId);
+    }
+  };
+
+  const cerrarTicket = () => {
+    setTicketElegido(null);
+    if (ticketEnHistorial == null || cerrando.current) return;
+    cerrando.current = true;
+    navigate(-1);
   };
 
   const handleTicketCreated = () => {
@@ -428,13 +450,13 @@ export default function Tickets() {
         {/* Detail Panel */}
         {selectedTicketId && (
           <div className={styles.detailPanel}>
-            <button type="button" className={styles.btnBack} onClick={() => setSelectedTicketId(null)}>
+            <button type="button" className={styles.btnBack} onClick={cerrarTicket}>
               <ChevronLeft size={16} />
               Volver a los tickets
             </button>
             <TicketDetail
               ticketId={selectedTicketId}
-              onClose={() => setSelectedTicketId(null)}
+              onClose={cerrarTicket}
               onTicketChanged={handleTicketChanged}
             />
           </div>
