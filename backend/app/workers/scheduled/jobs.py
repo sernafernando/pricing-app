@@ -94,5 +94,5 @@ SCHEDULED_JOBS: tuple[ScheduledJob, ...] = (
         _module("sync_commercial_transactions_guid", "--days", "90"),
         60 * _MINUTE,
     ),
-    ScheduledJob("customers_full", "20 2 * * 0", _module("sync_customers_hybrid"), 30 * _MINUTE),
+    ScheduledJob("customers_full", "20 2 * * 0", _module("sync_customers_hybrid"), 90 * _MINUTE),
 )
