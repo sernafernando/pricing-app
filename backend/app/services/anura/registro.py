@@ -17,6 +17,7 @@ years.
 from __future__ import annotations
 
 import re
+from collections import Counter
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any, Callable, Iterable, Optional
@@ -266,7 +267,8 @@ class _Lector:
         # In an internal call the caller is who and the called interno the other side; else who is who took or made it.
         quien, otro = self._quien(partes[0] if u.interna else final), self._quien(final)
         numero = next((r.numero_externo for r in partes if r.numero_externo), None)
-        cuenta = self.cuentas.get(final.cuenta_id)
+        propia = partes[0] if u.interna else final  # the line of who the row shows
+        cuenta = self.cuentas.get(propia.cuenta_id)
         # Both halves of a call may be recorded: the one that talked is played, else the one before it.
         audio = next((r for r in reversed(partes) if r.grabada), None)
         return Fila(
@@ -278,7 +280,7 @@ class _Lector:
             es_persona=quien.es_persona,
             cuenta_id=quien.cuenta_id,
             vinculable=quien.vinculable,
-            linea=etiqueta(self._linea(final), cuenta.extension if cuenta else None),
+            linea=etiqueta(self._linea(propia), cuenta.extension if cuenta else None),
             recorrido=self._recorrido(u, partes),
             numero=numero,
             otra_punta=None if numero else otro.nombre if u.interna else _sin_numero(u),
@@ -362,15 +364,18 @@ def _con_clientes(db: Session, filas: list[Fila], ver_clientes: bool) -> list[Fi
 
 
 def _totales(filas: list[Fila]) -> dict[str, int]:
-    cuantas = {r: sum(f.resultado == r for f in filas) for r in (ATENDIDA, PERDIDA, BUZON, MENU)}
-    hablado = sum(f.hablado_seg for f in filas)
+    """The filter's totals. The legs that could not be joined are counted apart (`sueltas`), in no other figure: they
+    are part of a call that may already be there."""
+    llamadas = [f for f in filas if not f.suelta]
+    cuantas = Counter(f.resultado for f in llamadas)
+    hablado = sum(f.hablado_seg for f in llamadas)
     return {
-        "llamadas": len(filas),
+        "llamadas": len(llamadas),
         "atendidas": cuantas[ATENDIDA],
         "perdidas": cuantas[PERDIDA],
         "buzon": cuantas[BUZON],
         "menu": cuantas[MENU],
-        "sueltas": sum(f.suelta for f in filas),
+        "sueltas": len(filas) - len(llamadas),
         "hablado_seg": hablado,
         "hablado_promedio_seg": round(hablado / cuantas[ATENDIDA]) if cuantas[ATENDIDA] else 0,
     }
@@ -441,7 +446,7 @@ def actualizacion(db: Session) -> dict[str, Any]:
     C = AnuraControlDiario
     diferencias = db.execute(
         select(C.dia, C.anura, C.nuestras)
-        .where(C.dia >= hoy() - timedelta(days=DIAS_CONTROL), C.anura.isnot(None), C.anura != C.nuestras)
+        .where(C.listo, C.dia >= hoy() - timedelta(days=DIAS_CONTROL), C.anura.isnot(None), C.anura != C.nuestras)
         .order_by(C.dia.desc())
     )
     return {

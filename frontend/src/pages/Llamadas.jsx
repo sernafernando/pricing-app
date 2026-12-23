@@ -13,6 +13,9 @@ import { businessToday, calcularRangoPreset } from '../utils/dateRangePresets';
 import styles from '../components/llamadas/Llamadas.module.css';
 
 const REFRESCO_MS = 60_000;
+// A longer period is not read again by itself: the whole history takes the server a couple of seconds each time.
+const MAX_DIAS_REFRESCO = 93;
+const esLargo = ({ desde, hasta }) => (Date.parse(hasta) - Date.parse(desde)) / 86_400_000 + 1 > MAX_DIAS_REFRESCO;
 const ICONOS = { entrante: PhoneIncoming, saliente: PhoneOutgoing, interna: ArrowLeftRight };
 const MINIMOS = [
   { valor: '', nombre: 'Cualquiera' },
@@ -44,7 +47,7 @@ function Opciones({ etiqueta, valor, onChange, children }) {
   );
 }
 
-function Estado({ actualizacion }) {
+function Estado({ actualizacion, largo }) {
   const { leido_hasta: leido, detenida, cada_minutos: cada, diferencias } = actualizacion;
   return (
     <>
@@ -57,7 +60,9 @@ function Estado({ actualizacion }) {
         </p>
       )}
       <p className={styles.nota}>
-        {`Las llamadas nuevas se leen de Anura cada ${cada} minutos y aparecen solas.`}
+        {largo
+          ? `Las llamadas nuevas se leen de Anura cada ${cada} minutos. En períodos de más de 3 meses la lista no se actualiza sola.`
+          : `Las llamadas nuevas se leen de Anura cada ${cada} minutos y aparecen solas.`}
         {leido && !detenida && ` Última lectura: ${hora(leido)}.`}
       </p>
       {diferencias.length > 0 && (
@@ -83,15 +88,25 @@ function Totales({ totales }) {
     ['Tiempo hablado', duracion(totales.hablado_seg)],
     ['Promedio por atendida', duracion(totales.hablado_promedio_seg)],
   ];
+  const n = totales.sueltas;
   return (
-    <dl className={styles.totales} aria-label="Totales del filtro">
-      {datos.map(([nombre, valor]) => (
-        <div key={nombre}>
-          <dt>{nombre}</dt>
-          <dd>{valor}</dd>
-        </div>
-      ))}
-    </dl>
+    <>
+      <dl className={styles.totales} aria-label="Totales del filtro">
+        {datos.map(([nombre, valor]) => (
+          <div key={nombre}>
+            <dt>{nombre}</dt>
+            <dd>{valor}</dd>
+          </div>
+        ))}
+      </dl>
+      {n > 0 && (
+        <p className={styles.nota}>
+          {n === 1
+            ? 'Además hay 1 tramo sin unir en la lista: no suma en estos totales.'
+            : `Además hay ${n} tramos sin unir en la lista: no suman en estos totales.`}
+        </p>
+      )}
+    </>
   );
 }
 
@@ -196,7 +211,7 @@ function Fila({ llamada, abierta, onAbrir, onSonar, permisos, onVinculado }) {
  * CRM → Llamadas (owner 23/12): every Anura call, one row per real call, with who talked, the other side, how it
  * ended, the talk and the recording; the filters, the totals of the whole filter and the Excel. Opened by
  * `clientes.ver_registro_llamadas`; listening also needs `clientes.escuchar_llamadas` (the backend enforces both).
- * New calls appear by themselves: it reads again every minute, except while a recording sounds.
+ * New calls appear by themselves: it reads again every minute, except while a recording sounds or in a long period.
  */
 export default function Llamadas() {
   const { tienePermiso } = usePermisos();
@@ -211,6 +226,7 @@ export default function Llamadas() {
   const [q, setQ] = useState('');
   const [orden, setOrden] = useState({ campo: 'fecha', descendente: true });
   const [pagina, setPagina] = useState({ offset: 0, limit: 50 });
+  const largo = esLargo(rango);
   const [quienes, setQuienes] = useState([]);
   const [datos, setDatos] = useState(null);
   const [error, setError] = useState(null);
@@ -264,10 +280,10 @@ export default function Llamadas() {
   }, [rango, filtro, q, orden, pagina, recarga]);
 
   useEffect(() => {
-    if (sonando) return undefined;
+    if (sonando || largo) return undefined;
     const reloj = setInterval(() => !document.hidden && setRecarga((n) => n + 1), REFRESCO_MS);
     return () => clearInterval(reloj);
-  }, [sonando]);
+  }, [sonando, largo]);
 
   const exportar = async () => {
     setExportando(true);
@@ -291,7 +307,7 @@ export default function Llamadas() {
 
   const personas = quienes.filter((o) => o.tipo === 'persona');
   const lineas = quienes.filter((o) => o.tipo === 'linea');
-  const total = datos?.totales.llamadas ?? 0;
+  const total = datos ? datos.totales.llamadas + datos.totales.sueltas : 0; // every row of the list
   return (
     <div className={styles.pagina}>
       <header className={styles.encabezado}>
@@ -300,7 +316,7 @@ export default function Llamadas() {
           <Download size={14} aria-hidden="true" /> {exportando ? 'Exportando…' : 'Exportar a Excel'}
         </button>
       </header>
-      {datos && <Estado actualizacion={datos.actualizacion} />}
+      {datos && <Estado actualizacion={datos.actualizacion} largo={largo} />}
       <div className={styles.periodo}>
         <DateRangeFilter
           fechaDesde={rango.desde}
@@ -428,7 +444,7 @@ export default function Llamadas() {
                   setPagina({ offset: 0, limit });
                 }}
                 summary={
-                  <span>{`${pagina.offset + 1}-${Math.min(pagina.offset + pagina.limit, total)} de ${total} llamadas`}</span>
+                  <span>{`${pagina.offset + 1}-${Math.min(pagina.offset + pagina.limit, total)} de ${total} filas`}</span>
                 }
               />
             </>

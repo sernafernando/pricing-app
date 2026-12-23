@@ -62,6 +62,9 @@ CONTROL_DESDE_HORA = 3
 CONTROL_TIMEOUT_SEG = 20.0
 # How many finished days back an unchecked one is still compared (an outage, a report that failed all day).
 CONTROL_DIAS = 7
+# A report that fails (a timeout, a 5xx, an unknown shape) is asked again this often, and given up after so many tries.
+CONTROL_REINTENTO = timedelta(hours=1)
+CONTROL_INTENTOS = 5
 
 SessionFactory = Callable[[], AbstractContextManager[Session]]
 
@@ -377,22 +380,25 @@ def controlar_dia(
 ) -> Optional[dict[str, Any]]:
     """Compare the calls of the newest finished day not checked yet, at most `CONTROL_DIAS` back, with Anura's own
     report: one day per run, each day once (`anura_control_diario`), with this run's token. When they differ the day is read again first, so a call that reached Anura late is stored
-    and only a real difference stays. A failure is logged by status and retried on the next run; a report Anura
-    refuses (a 4xx other than 429) is stored as unknown, never asked again for that day. Only a refused token
+    and only a real difference stays. A failure is logged by status and tried again an hour later,
+    nothing else being asked meanwhile; after `CONTROL_INTENTOS` failures, or at once when Anura refuses the report (a
+    4xx other than 429), the day is settled with what is known, never asked again. Only a refused token
     propagates. Returns what was compared, or None."""
     local = now.astimezone(ART)
     if should_stop() or local.hour < CONTROL_DESDE_HORA:
         return None
     ultimos = [local.date() - timedelta(days=n) for n in range(1, CONTROL_DIAS + 1)]
     with session_factory() as db:
-        hechos = set(db.scalars(select(AnuraControlDiario.dia).where(AnuraControlDiario.dia.in_(ultimos))))
-        dia = next((d for d in ultimos if d not in hechos), None)
-        if dia is None:
+        previos = {c.dia: c for c in db.scalars(select(AnuraControlDiario).where(AnuraControlDiario.dia.in_(ultimos)))}
+        dia = next((d for d in ultimos if d not in previos or not previos[d].listo), None)
+        if dia is None or any(not c.listo and now - c.controlado_at < CONTROL_REINTENTO for c in previos.values()):
             return None
+        intentos = previos[dia].intentos if dia in previos else 0
         nuestras = _nuestras(db, dia)
     total: Optional[int] = None
     internas: Optional[int] = None
     cdrs: list[dict[str, Any]] = []
+    listo = True
     try:
         for direccion in ("all", "internal"):
             espera = _espera(tiempo_restante, CONTROL_TIMEOUT_SEG)
@@ -414,8 +420,9 @@ def controlar_dia(
         raise
     except AnuraError as exc:
         logger.warning("anura daily check: %s", exc)
-        if exc.status is None or exc.status == 429 or not 400 <= exc.status < 500:
-            return None
+        intentos += 1
+        rechazado = exc.status is not None and exc.status != 429 and 400 <= exc.status < 500
+        listo = rechazado or intentos >= CONTROL_INTENTOS
         # Only the re-read is allowed to fail with the report in hand: the difference it showed is kept.
         if internas is None:
             total = None
@@ -423,12 +430,22 @@ def controlar_dia(
         if cdrs:
             guardar(db, cdrs)
             nuestras = _nuestras(db, dia)
+        valores = {
+            "anura": total,
+            "internas": internas,
+            "nuestras": nuestras,
+            "intentos": intentos,
+            "listo": listo,
+            "controlado_at": now,
+        }
         db.execute(
             insert(AnuraControlDiario)
-            .values(dia=dia, anura=total, internas=internas, nuestras=nuestras, controlado_at=now)
-            .on_conflict_do_nothing()
+            .values(dia=dia, **valores)
+            .on_conflict_do_update(index_elements=[AnuraControlDiario.dia], set_=valores)
         )
         db.commit()
+    if not listo:
+        return None
     return {"dia": dia.isoformat(), "anura": total, "internas": internas, "nuestras": nuestras}
 
 

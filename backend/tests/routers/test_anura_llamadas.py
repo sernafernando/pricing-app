@@ -19,6 +19,7 @@ from app.services.anura.client import Grabacion
 
 URL = "/api/crm/llamadas"
 VER, CLIENTES, ESCUCHAR = "clientes.ver_registro_llamadas", "clientes.ver", "clientes.escuchar_llamadas"
+EDITAR = "clientes.editar_contacto"
 PREAT, VENTAS, VENTAS1, DEPOSITO, RECEPCION = 1, 2, 3, 4, 5
 DIA = {"desde": "2026-12-22", "hasta": "2026-12-22"}
 HORA = datetime(2026, 12, 22, 15, 0, 0, tzinfo=UTC)  # 12:00 in Buenos Aires
@@ -139,15 +140,37 @@ class TestRegistro:
             ("atendida", 200),
         ]
         assert body["totales"] == {
-            "llamadas": 7,
+            "llamadas": 6,
             "atendidas": 3,
-            "perdidas": 2,
+            "perdidas": 1,
             "buzon": 1,
             "menu": 1,
             "sueltas": 1,
             "hablado_seg": 283,
             "hablado_promedio_seg": 94,
         }
+
+    def test_unjoined_legs_are_counted_apart_never_in_the_totals(self, client, auth_headers, db):
+        db.add(_leg(71, 5000, "OUT", RECEPCION, 80))  # answered, 80 s, without its other half
+        db.flush()
+        body = _pedir(client, auth_headers)
+        assert len(body["items"]) == 8
+        assert {k: body["totales"][k] for k in ("llamadas", "atendidas", "perdidas", "sueltas", "hablado_seg")} == {
+            "llamadas": 6,
+            "atendidas": 3,
+            "perdidas": 1,
+            "sueltas": 2,
+            "hablado_seg": 283,
+        }
+
+    def test_only_the_period_s_records_are_read_and_joined(self, client, auth_headers, db, monkeypatch):
+        db.add_all([_leg(1000 + n, -86_400 * (n + 2), "OUT", VENTAS1, 5, "1155554444") for n in range(20)])
+        db.flush()
+        unidos: list[int] = []
+        unir = registro.tramos.unir
+        monkeypatch.setattr(registro.tramos, "unir", lambda legs: unir((unidos.append(t.anura_id), t)[1] for t in legs))
+        _pedir(client, auth_headers)
+        assert sorted(unidos) == [10, 11, 12, 20, 21, 30, 40, 50, 60, 70]
 
     def test_a_call_without_a_number_says_why_and_an_unjoined_leg_is_marked(self, client, auth_headers):
         filas = {f["anura_id"]: f for f in _pedir(client, auth_headers)["items"]}
@@ -186,7 +209,7 @@ class TestRegistro:
         assert [f["anura_id"] for f in _pedir(client, auth_headers, **params)["items"]] == ids
 
     def test_the_totals_are_the_whole_filter_s_not_the_page_s(self, client, auth_headers):
-        assert _pedir(client, auth_headers, limit=1)["totales"]["llamadas"] == 7
+        assert _pedir(client, auth_headers, limit=1)["totales"]["llamadas"] == 6
 
     def test_the_person_filter_brings_the_calls_on_any_of_their_internos(self, client, auth_headers, mundo):
         assert [f["anura_id"] for f in _pedir(client, auth_headers, quien=f"p{mundo.id}")["items"]] == [30, 12]
@@ -224,7 +247,7 @@ class TestRegistro:
         hoy = registro.hoy()
         db.add(AnuraSyncEstado(id=1, backfill_vacios=0, reconciliado_hasta=HORA))
         for dias, anura, nuestras in ((1, 40, 38), (2, 30, 30), (3, None, 12), (60, 9, 1)):
-            db.add(AnuraControlDiario(dia=hoy - timedelta(days=dias), anura=anura, nuestras=nuestras))
+            db.add(AnuraControlDiario(dia=hoy - timedelta(days=dias), anura=anura, nuestras=nuestras, listo=True))
         db.flush()
         datos = _pedir(client, auth_headers)["actualizacion"]
         assert datos["cada_minutos"] == 5 and datos["leido_hasta"].startswith("2026-12-22T15:00:00")
@@ -240,7 +263,7 @@ class TestRegistro:
         assert datetime.fromisoformat(datos["leido_hasta"].replace("Z", "+00:00")) == ultima
 
     def test_a_period_to_the_end_of_the_calendar_is_read_up_to_today(self, client, auth_headers):
-        assert _pedir(client, auth_headers, hasta="9999-12-31")["totales"]["llamadas"] == 7
+        assert _pedir(client, auth_headers, hasta="9999-12-31")["totales"]["llamadas"] == 6
         assert _pedir(client, auth_headers, desde="9999-12-31", hasta="9999-12-31")["items"] == []
 
     def test_an_interno_named_like_a_formula_stays_text_in_the_excel(self, client, auth_headers, db):
@@ -263,6 +286,27 @@ class TestRegistro:
         assert filas[-1][0] == datetime(2026, 12, 22, 12, 0) and filas[-1][4] == "CLIENTE UNO SA"
         assert "Preatendedor → VENTAS → Vendedora Demo" in filas[-1]
         assert filas[-3][4] == "'=CLIENTE DOS"
+
+
+class TestBuscarClientes:
+    """The picker of "Vincular a un cliente": what linking needs, never Mail's permission."""
+
+    RUTA = f"{URL}/clientes"
+
+    def test_it_finds_customers_without_any_mail_permission(
+        self, client, auth_headers, mundo, rol_ventas, grant_permiso
+    ):
+        for permiso in (VER, CLIENTES, EDITAR):
+            grant_permiso(rol_ventas, permiso)
+        r = client.get(self.RUTA, params={"q": "cliente uno"}, headers=auth_headers)
+        assert (r.status_code, r.json()) == (200, [{"cust_id": 100, "nombre": "CLIENTE UNO SA"}])
+
+    @pytest.mark.parametrize("falta", ["ver", "clientes", "editar"])
+    def test_it_needs_the_three_permissions(self, client, auth_headers, mundo, rol_ventas, grant_permiso, falta):
+        for nombre, permiso in {"ver": VER, "clientes": CLIENTES, "editar": EDITAR}.items():
+            if nombre != falta:
+                grant_permiso(rol_ventas, permiso)
+        assert client.get(self.RUTA, params={"q": "cliente"}, headers=auth_headers).status_code == 403
 
 
 def test_the_sync_cadence_shown_is_the_worker_s() -> None:

@@ -873,7 +873,8 @@ def _controlar(pg: Engine, client: Any, now: datetime = NOW, restante: float = 2
 
 def _control(pg: Engine) -> list[tuple[Any, ...]]:
     with Session(pg) as db:
-        return [(c.dia, c.anura, c.nuestras) for c in db.query(AnuraControlDiario).order_by(AnuraControlDiario.dia)]
+        hechos = db.query(AnuraControlDiario).filter(AnuraControlDiario.listo).order_by(AnuraControlDiario.dia)
+        return [(c.dia, c.anura, c.nuestras) for c in hechos]
 
 
 def test_a_day_that_matches_is_checked_once_without_reading_it_again(pg: Engine, monkeypatch) -> None:
@@ -940,3 +941,37 @@ def test_the_day_is_not_checked_before_three_in_the_morning_nor_without_time(pg:
     assert _controlar(pg, client, now=datetime(2026, 12, 3, 5, 59, tzinfo=UTC)) is None  # 02:59 in Buenos Aires
     assert _controlar(pg, client, restante=5.0) is None
     assert client.informes == [] and _control(pg) == []
+
+
+def _intentar(pg: Engine, client: Any, minutos: range) -> None:
+    for m in minutos:
+        _controlar(pg, client, now=NOW + timedelta(minutes=m))
+
+
+def test_a_failing_report_is_asked_once_an_hour_and_given_up_after_five_tries(pg: Engine) -> None:
+    client = ControlClient(AnuraError("calls-status", kind="InvalidJSON"))
+    _intentar(pg, client, range(0, 60, 5))
+    assert client.informes == [(AYER, "all")]  # not every five minutes
+
+    _intentar(pg, client, range(60, 241, 5))
+    assert client.informes == [(AYER, "all")] * 5
+    assert _control(pg) == [(AYER, None, 0)]  # unknown, never asked again: the older days get their turn
+
+    _intentar(pg, client, range(245, 246))
+    assert client.informes[-1] == (AYER - timedelta(days=1), "all")
+
+
+def test_a_report_that_comes_back_within_the_tries_is_stored(pg: Engine) -> None:
+    _controlar(pg, ControlClient(AnuraError("calls-status", status=503)))
+    assert _control(pg) == []
+    _controlar(pg, ControlClient(0), now=NOW + timedelta(hours=1))
+    assert _control(pg) == [(AYER, 0, 0)]
+
+
+def test_a_difference_is_kept_when_the_re_read_never_works(pg: Engine) -> None:
+    class SinRelectura(ControlClient):
+        def cdrs(self, desde: datetime, hasta: datetime, *, timeout: float | None = None) -> list[dict[str, Any]]:
+            raise AnuraError("cdrs", kind="ReadTimeout")
+
+    _intentar(pg, SinRelectura(4), range(0, 300, 60))
+    assert _control(pg) == [(AYER, 4, 0)]

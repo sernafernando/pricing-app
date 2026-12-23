@@ -2,8 +2,8 @@ import api, { rrhhAPI } from '../../services/api';
 import Buscador from './Buscador';
 
 const buscarClientes = async (q) => {
-  const { data } = await api.get('/mail/vincular/clientes', { params: { q } });
-  return data.map((c) => ({ id: c.id, nombre: c.nombre || `Cliente ${c.id}`, detalle: `#${c.id}` }));
+  const { data } = await api.get('/crm/llamadas/clientes', { params: { q } });
+  return data.map((c) => ({ id: c.cust_id, nombre: c.nombre || `Cliente ${c.cust_id}`, detalle: `#${c.cust_id}` }));
 };
 
 /** The number of a call becomes a phone of the customer picked (the contacts of its card), and so do all its calls. */

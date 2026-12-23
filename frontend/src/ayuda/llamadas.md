@@ -26,7 +26,7 @@ Muestra **todas** las llamadas de la central telefónica (Anura): entrantes, sal
 - **Interna:** entre dos internos. **Quién** es el que llamó y **Con quién** el que recibió.
 - **Resultado:** **Atendida** es una conversación con una persona. **Menú/preatendedor** solo escuchó el menú, y **Buzón** cayó en el correo de voz: ninguna de las dos suma tiempo hablado.
 - **Hablado:** solo la conversación. **Espera:** el resto de la llamada, es decir el menú y el tiempo que sonó.
-- **Tramo sin unir:** Anura la registra como parte de otra llamada, pero no hay certeza de cuál. Se muestra aparte en lugar de adivinar.
+- **Tramo sin unir:** Anura la registra como parte de otra llamada, pero no hay certeza de cuál. Se muestra aparte en lugar de adivinar y no suma en los totales: arriba se dice cuántos hay.
 
 ## Escuchar una llamada
 
@@ -34,7 +34,7 @@ El botón de reproducir abre la grabación en la misma fila: pausa, adelantar o 
 
 ## Cada cuánto se actualiza
 
-Las llamadas nuevas se leen de Anura cada 5 minutos y aparecen solas. Mientras suena una grabación la lista no se mueve.
+Las llamadas nuevas se leen de Anura cada 5 minutos y aparecen solas. Mientras suena una grabación, o en períodos de más de 3 meses, la lista no se actualiza sola.
 
 - **Lectura detenida desde…:** Pricing no está pudiendo leer Anura desde esa hora. Las llamadas posteriores no se pierden: aparecen cuando la lectura vuelve.
 - Una vez por día se compara la cantidad de registros con el informe de Anura. Si algún día no coincide, se avisa arriba. Ese número cuenta los registros de Anura, que son más que las llamadas: una llamada transferida son tres.

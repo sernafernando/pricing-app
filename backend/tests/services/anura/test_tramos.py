@@ -5,6 +5,7 @@ two examples gbs read side by side; the numbers are invented."""
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from time import process_time
 
 import pytest
 
@@ -162,3 +163,28 @@ def test_a_transfer_with_a_doubtful_destination_next_to_it_is_marked_too() -> No
     legs = [leg(1, 0, "IN", PREAT, 15), leg(2, 15, "OUT", PREAT, 100), leg(3, 15, "IN", VENTAS, 96)]
     assert grupos(*legs) == {frozenset({1, 2}), frozenset({3})}
     assert sueltas(*legs) == {1, 2, 3}
+
+
+def test_the_whole_history_joins_in_bounded_time() -> None:
+    """50,000 legs, more than Anura's full history (46,000): joining is not quadratic. It takes well under a second;
+    the limit only leaves room for a busy CI machine (the quadratic version needed about 40 s)."""
+    legs: list[Tramo] = []
+    llamadas = 0
+    while len(legs) < 50_000:
+        n, segundo = len(legs), llamadas * 300.0
+        clase = llamadas % 4
+        if clase == 0:
+            legs += transferencia(n, segundo, UNO if llamadas % 8 else None, hablado=60 + llamadas % 200)
+        elif clase == 1:
+            legs += [leg(n, segundo, "OUT", RECEPCION, 50), leg(n + 1, segundo, "IN", DEPOSITO, 50)]
+        elif clase == 2:
+            legs.append(leg(n, segundo, "OUT", RECEPCION, 90, DOS))
+        else:
+            legs.append(leg(n, segundo, "IN", PREAT, 12, DOS))
+        llamadas += 1
+
+    desde = process_time()
+    uniones = unir(legs)
+    assert process_time() - desde < 5
+
+    assert len(uniones) == llamadas and not any(u.suelta for u in uniones)

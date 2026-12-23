@@ -144,13 +144,17 @@ class _Unidor:
     def _tomar(self, candidatas: list[Union]) -> bool:
         """Keep the candidates none of whose legs fits another one. True when any was kept."""
         veces = Counter(t.anura_id for u in candidatas for t in u.tramos)
-        seguras = [u for u in candidatas if all(veces[t.anura_id] == 1 for t in u.tramos)]
-        for u in seguras:
-            self.usados.update(t.anura_id for t in u.tramos)
-        self.uniones += seguras
-        # Every leg of a contested candidate is doubtful, not only the shared one; a later pass may still settle it.
-        self.dudosos.update(t.anura_id for u in candidatas if u not in seguras for t in u.tramos)
-        return bool(seguras)
+        alguna = False
+        for u in candidatas:
+            ids = [t.anura_id for t in u.tramos]
+            if all(veces[i] == 1 for i in ids):
+                self.usados.update(ids)
+                self.uniones.append(u)
+                alguna = True
+            else:
+                # Every leg of a contested candidate is doubtful, not only the shared one; a later pass may settle it.
+                self.dudosos.update(ids)
+        return alguna
 
     def unir(self) -> list[Union]:
         for juntos, duracion, fin in HOLGURAS:

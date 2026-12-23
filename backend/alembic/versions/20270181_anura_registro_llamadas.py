@@ -6,7 +6,7 @@ Create Date: 2026-12-23
 
 - `clientes.ver_registro_llamadas`, for ADMIN and SUPERADMIN only (owner 23/12; the owner assigns the rest). Hearing a
   recording still needs `clientes.escuchar_llamadas`.
-- `anura_control_diario`: one row per finished day, Anura's own count against ours.
+- `anura_control_diario`: one row per finished day, Anura's own count against ours, and the failed tries.
 """
 
 from typing import Sequence, Union
@@ -58,6 +58,8 @@ def upgrade() -> None:
         sa.Column("anura", sa.Integer(), nullable=True),
         sa.Column("internas", sa.Integer(), nullable=True),
         sa.Column("nuestras", sa.Integer(), nullable=False),
+        sa.Column("intentos", sa.Integer(), nullable=False, server_default=sa.text("0")),
+        sa.Column("listo", sa.Boolean(), nullable=False, server_default=sa.false()),
         sa.Column("controlado_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
     )
     conn = op.get_bind()

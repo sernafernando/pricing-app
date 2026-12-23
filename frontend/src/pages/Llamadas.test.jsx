@@ -52,7 +52,7 @@ const FILAS = [
   }),
   llamada({ anura_id: 3, resultado: 'perdida', numero: '1155554444', clientes: [], grabada: false, hablado_seg: 0, suelta: true }),
 ];
-const TOTALES = { llamadas: 3, atendidas: 2, perdidas: 1, buzon: 0, menu: 0, sueltas: 1, hablado_seg: 3675, hablado_promedio_seg: 200 };
+const TOTALES = { llamadas: 2, atendidas: 2, perdidas: 0, buzon: 0, menu: 0, sueltas: 1, hablado_seg: 3675, hablado_promedio_seg: 200 };
 const ACTUALIZACION = { leido_hasta: '2026-12-22T18:05:00Z', detenida: false, cada_minutos: 5, diferencias: [] };
 let respuesta;
 
@@ -80,7 +80,7 @@ beforeEach(() => {
           { valor: 'c5', nombre: 'Recepcion (ext. 400)', tipo: 'linea' },
         ],
       });
-    if (url === '/mail/vincular/clientes') return Promise.resolve({ data: [{ id: 200, nombre: 'CLIENTE DOS' }] });
+    if (url === '/crm/llamadas/clientes') return Promise.resolve({ data: [{ cust_id: 200, nombre: 'CLIENTE DOS' }] });
     return Promise.resolve({ data: new Blob(['x']) });
   });
   window.URL.createObjectURL = vi.fn(() => 'blob:audio');
@@ -113,6 +113,8 @@ describe('Llamadas', () => {
   it('shows the totals of the filter and how often it reads', async () => {
     await abrir();
     expect(screen.getByText('1:01:15')).toBeInTheDocument();
+    expect(screen.getByText('Además hay 1 tramo sin unir en la lista: no suma en estos totales.')).toBeInTheDocument();
+    expect(screen.getByText('1-3 de 3 filas')).toBeInTheDocument(); // the loose leg is still in the list
     expect(screen.getByText(/se leen de Anura cada 5 minutos.*Última lectura: 15:05/)).toBeInTheDocument();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
@@ -254,6 +256,19 @@ describe('Llamadas', () => {
     expect(listados().length).toBe(alSonar + 1);
     expect(within(fila(1)).getByRole('group')).toBeInTheDocument(); // the player stays, to hear it again
     expect(api.get.mock.calls.filter(([url]) => url === '/crm/llamadas/quienes')).toHaveLength(1);
+  });
+
+  it('does not read a long period again by itself, and says so', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    await abrir();
+    fireEvent.click(screen.getByTitle('Seleccionar rango personalizado'));
+    fireEvent.change(screen.getByLabelText('Desde'), { target: { value: '2023-05-10' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Aplicar' }));
+    await waitFor(() => expect(listados().at(-1)).toMatchObject({ desde: '2023-05-10' }));
+    const antes = listados().length;
+    await act(() => vi.advanceTimersByTimeAsync(180_000));
+    expect(listados().length).toBe(antes);
+    expect(screen.getByText(/más de 3 meses la lista no se actualiza sola/)).toBeInTheDocument();
   });
 
   it('exports the filter, not the page', async () => {

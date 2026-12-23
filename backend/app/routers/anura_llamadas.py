@@ -17,6 +17,8 @@ from sqlalchemy.orm import Session
 from app.api.deps import require_permiso
 from app.core.database import get_db
 from app.models.usuario import Usuario
+from app.services import crm_oportunidades
+from app.services.cliente_contacto import texto
 from app.services.anura import registro, reproduccion
 from app.services.anura.llamadas import ART
 from app.services.permisos_service import verificar_permiso
@@ -25,6 +27,7 @@ router = APIRouter(prefix="/crm/llamadas", tags=["crm-llamadas"])
 
 PERMISO = "clientes.ver_registro_llamadas"
 PERMISO_CLIENTES = "clientes.ver"
+PERMISO_VINCULAR = "clientes.editar_contacto"
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 DIRECCIONES = {"entrante": "Entrante", "saliente": "Saliente", "interna": "Interna"}
 RESULTADOS = {"atendida": "Atendida", "perdida": "Perdida", "buzon": "Buzón", "menu": "Menú/preatendedor"}
@@ -61,7 +64,7 @@ class Totales(BaseModel):
     perdidas: int
     buzon: int
     menu: int
-    sueltas: int
+    sueltas: int  # rows of legs that could not be joined: in no other total
     hablado_seg: int
     hablado_promedio_seg: int
 
@@ -139,6 +142,21 @@ def listar(
 def quienes(_: Usuario = Depends(require_permiso(PERMISO)), db: Session = Depends(get_db)) -> List[QuienOpcion]:
     """The "Quién" filter's choices: people with an interno, and the lines and groups nobody holds."""
     return [QuienOpcion(**opcion) for opcion in registro.opciones_quien(db)]
+
+
+@router.get("/clientes", response_model=List[ClienteLlamada])
+def buscar_clientes(
+    q: str = Query(..., min_length=2, max_length=100, description="The customer's name, CUIT, code or any other data"),
+    _ver: Usuario = Depends(require_permiso(PERMISO)),
+    _clientes: Usuario = Depends(require_permiso(PERMISO_CLIENTES)),
+    _vincular: Usuario = Depends(require_permiso(PERMISO_VINCULAR)),
+    db: Session = Depends(get_db),
+) -> List[ClienteLlamada]:
+    """The picker of "Vincular a un cliente" (the Clientes list search). It asks for what linking needs."""
+    return [
+        ClienteLlamada(cust_id=c.cust_id, nombre=texto(c.cust_name) or "")
+        for c in crm_oportunidades.buscar_clientes(db, q, 20)
+    ]
 
 
 def _celda(valor: str) -> str:

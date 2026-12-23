@@ -61,6 +61,7 @@ EXCLUDED_ROUTES: dict[str, str] = {
     ),
     "/api/menu-personal": "the caller's own sidebar layout (hidden entries, home page): a UI preference, no business data",
     "/api/crm/llamadas/quienes": "SPA filter helper: the person / line option list of the call log",
+    "/api/crm/llamadas/clientes": "SPA customer picker to link a number; clientes searches customers",
     "/api/crm/llamadas/exportar": "xlsx file; same rows as crm_llamadas",
     "/api/crm/llamadas/{anura_id}/grabacion": (
         "audio stream of a call recording for a person to listen to (clientes.escuchar_llamadas, every play audited); "
