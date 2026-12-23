@@ -84,6 +84,14 @@ async def markup_lista(ctx: WriteContext, item_id: int, precio: float, pricelist
     return data.get("markup") if isinstance(data, dict) else None
 
 
+def tiene_comision(db: Session, item_id: int, pricelist_id: int) -> bool:
+    """Whether the product's group has a commission in that price list: without one the save is refused."""
+    from app.services.pricing_calculator import obtener_comision_base, obtener_grupo_subcategoria
+
+    subcategoria_id = db.query(ProductoERP.subcategoria_id).filter(ProductoERP.item_id == item_id).scalar()
+    return obtener_comision_base(db, pricelist_id, obtener_grupo_subcategoria(db, subcategoria_id)) is not None
+
+
 # ---------------------------------------------------------------- stored values
 
 
@@ -110,6 +118,11 @@ def list_snapshot(db: Session, item_id: int, lista_tipo: str) -> dict[str, Any] 
         snapshot = {"lista": "web", "precio": _float(pricing.precio_lista_ml)}
         snapshot.update({f"cuota_{c}": _float(getattr(pricing, f"precio_{c}_cuotas")) for c in CUOTAS})
     return snapshot
+
+
+def empty_snapshot(lista_tipo: str) -> dict[str, Any]:
+    """`list_snapshot` of a product without a pricing row: no price at all."""
+    return {"lista": lista_tipo, "precio": None, **{f"cuota_{c}": None for c in CUOTAS}}
 
 
 def precio_por_markup(db: Session, item_id: int, markup_objetivo: float) -> float | None:
@@ -141,6 +154,78 @@ def precio_por_markup(db: Session, item_id: int, markup_objetivo: float) -> floa
     if "error" in calculo:
         return None
     return float(round(float(calculo["precio"])))
+
+
+def cuotas_previstas(
+    db: Session, item_id: int, lista_tipo: str, precio: float, markup_objetivo: float | None = None
+) -> dict[str, float | None]:
+    """{cuota: price} the save of a list price recalculates (set-rapido; with `markup_objetivo`, the bulk markup, which
+    prices them from that markup): same calculator, inputs and rounding. Empty when that save keeps the stored ones
+    (unknown cost or commission)."""
+    from app.api.endpoints.pricing import obtener_markup_adicional_cuotas
+    from app.services.envio_real_service import resolver_costo_envio
+    from app.services.pricing_calculator import (
+        ContextoPricing,
+        calcular_precio_producto,
+        costo_ars_actual,
+        obtener_tipo_cambio_actual,
+    )
+    from app.services.recalcular_markups_service import limpio_y_markup
+
+    producto = db.query(ProductoERP).filter(ProductoERP.item_id == item_id).first()
+    if producto is None:
+        return {}
+    contexto = ContextoPricing(db)
+    tipo_cambio = obtener_tipo_cambio_actual(db, "USD") if producto.moneda_costo == "USD" else None
+    costo = costo_ars_actual(db, item_id, tipo_cambio)
+    envio = resolver_costo_envio(db, producto)
+    masivo = markup_objetivo is not None
+    if markup_objetivo is None:
+        grupo_id = contexto.grupo(producto.subcategoria_id)
+        calculo = limpio_y_markup(
+            db, producto, precio, PRICELIST_CLASICA[lista_tipo], grupo_id, costo, envio, contexto=contexto
+        )
+        if calculo is None or calculo[1] is None:
+            return {}
+        markup_objetivo = calculo[1]
+    pricing = db.query(ProductoPricing).filter(ProductoPricing.item_id == item_id).first()
+    propio = "markup_adicional_cuotas_pvp_custom" if lista_tipo == "pvp" else "markup_adicional_cuotas_custom"
+    adicional = getattr(pricing, propio) if pricing is not None else None
+    adicional = float(adicional) if adicional is not None else obtener_markup_adicional_cuotas(db, contexto.constantes)
+    cuotas: dict[str, float | None] = {}
+    for cuota, pricelist_id in PRICELIST_CUOTA[lista_tipo].items():
+        calculo_cuota = calcular_precio_producto(
+            db=db,
+            costo=costo,
+            moneda_costo="ARS",
+            iva=producto.iva,
+            envio=envio,
+            subcategoria_id=producto.subcategoria_id,
+            pricelist_id=pricelist_id,
+            markup_objetivo=markup_objetivo,
+            tipo_cambio=tipo_cambio,
+            adicional_markup=adicional,
+            contexto=contexto,
+        )
+        valor = None if "error" in calculo_cuota else round(calculo_cuota["precio"], 2)
+        if valor is not None and valor > 0:
+            cuotas[cuota] = valor
+        elif not masivo:
+            cuotas[cuota] = None  # set-rapido clears a cuota it cannot price; the bulk one keeps the stored price
+    return cuotas
+
+
+def web_que_sigue(db: Session, item_id: int, precio_clasica: float) -> tuple[float | None, float] | None:
+    """(price now, price then) of a Web Transferencia that follows the Clásica, or None when it does not move."""
+    from app.services.web_transferencia import precio_web_previsto
+
+    pricing = db.query(ProductoPricing).filter(ProductoPricing.item_id == item_id).first()
+    if pricing is None or not (pricing.participa_web_transferencia and pricing.web_transf_sigue_clasica):
+        return None
+    if pricing.porcentaje_markup_web is None:
+        return None
+    previsto = precio_web_previsto(db, item_id, float(pricing.porcentaje_markup_web), precio_clasica=precio_clasica)
+    return None if isinstance(previsto, str) else (_float(pricing.precio_web_transferencia), previsto.precio)
 
 
 def estados(db: Session, mlas: list[str]) -> dict[str, str]:

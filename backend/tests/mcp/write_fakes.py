@@ -41,6 +41,8 @@ class FakeApp:
     estados: dict[str, str] = field(default_factory=dict)
     tramos: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
     precio_markup: dict[int, float] = field(default_factory=dict)
+    # The web cuotas the recalculation of set-rapido leaves, per product (absent: it keeps the stored ones).
+    cuotas_recalculadas: dict[int, dict[str, float]] = field(default_factory=dict)
     fail: dict[tuple[str, str], tuple[int, Any]] = field(default_factory=dict)
     gets: list[tuple[str, dict]] = field(default_factory=list)
     writes: list[dict[str, Any]] = field(default_factory=list)
@@ -115,6 +117,9 @@ class FakeApp:
         if path == "/api/precios/set-rapido":
             pricing = self.pricing(int(params["item_id"]))
             pricing.precio_lista_ml = float(params["precio"])
+            if params["recalcular_cuotas"] == "true":
+                for cuota, precio in self.cuotas_recalculadas.get(int(params["item_id"]), {}).items():
+                    setattr(pricing, f"precio_{cuota}_cuotas", precio)
             self.db.commit()
             return 200, {"item_id": params["item_id"]}
         if path == "/api/precios/set-cuota":

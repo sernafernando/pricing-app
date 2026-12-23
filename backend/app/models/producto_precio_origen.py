@@ -20,6 +20,10 @@ class ProductoPrecioOrigen(Base):
     Unique on (item_id, column_key): there is exactly one *current* origin
     per column per product — every write upserts this row rather than
     inserting a new one.
+
+    'mcp_bajo_piso' is only used with column_key 'precio_web_transferencia':
+    a Web Transferencia ordered under the floor through the MCP
+    (`app.services.web_transferencia.guardar_orden_bajo_piso`).
     """
 
     __tablename__ = "producto_precio_origen"
@@ -27,7 +31,7 @@ class ProductoPrecioOrigen(Base):
     id = Column(Integer, primary_key=True, index=True)
     item_id = Column(Integer, ForeignKey("productos_erp.item_id"), nullable=False, index=True)
     column_key = Column(String(50), nullable=False)
-    origen = Column(String(20), nullable=False)  # 'manual' | 'promo'
+    origen = Column(String(20), nullable=False)  # 'manual' | 'promo' | 'mcp_bajo_piso'
     promo_id = Column(String(50), nullable=True)
     mla = Column(String(50), nullable=True)
     fecha = Column(DateTime, nullable=False, default=lambda: datetime.now(UTC))

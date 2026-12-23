@@ -108,7 +108,7 @@ Al editar la Web Transf. de un producto:
 - **🔒** conserva el adicional en el cálculo masivo; el precio igual sigue a la clásica con ese adicional.
 - **Auto** (tildado por defecto) hace que el precio siga a la clásica. Destildado, el precio queda fijo (📌) y solo cambia cuando lo editás vos o usás **Calcular Web Transf.**
 
-En **⚙️ Setup Markups → Configuración Global** se elige el **Redondeo Web Transf.** (a $1, $10, $100 o $1.000; por defecto $10) y el **Piso Web Transf. %**: la ganancia mínima del precio web aunque clásica + adicional dé menos (desactivado por defecto). Al cambiar cualquiera de los dos se recalculan todos los precios web que siguen a la clásica.
+En **⚙️ Setup Markups → Configuración Global** se elige el **Redondeo Web Transf.** (a $1, $10, $100 o $1.000; por defecto $10) y el **Piso Web Transf. %**: la ganancia mínima del precio web aunque clásica + adicional dé menos (desactivado por defecto). El piso no se aplica a un producto al que se le pidió un % menor por la IA conectada: queda en ese % hasta que alguien guarde su Web Transf. desde la pantalla o con **Calcular Web Transf.** Al cambiar cualquiera de los dos se recalculan todos los precios web que siguen a la clásica.
 
 Cada precio web que cambia queda registrado con el precio anterior, el nuevo y por qué cambió.
 

@@ -55,11 +55,10 @@ def undo_apply(client, conn, planned: dict) -> dict:
 
 def test_undo_a_list_price_restores_price_and_cuotas(mcp_client, conn, db, fake_app):
     fake_app.product(101, 1000.0, c3=1100.0)
+    fake_app.cuotas_recalculadas[101] = {"3": 1045.0}
     applied = run(mcp_client, conn, "precio_lista_cambiar", items=[{"item_id": 101, "precio": 950}], limites=PRECIO)
     action_id = applied["resultados"][0]["nueva_accion_id"]
-    pricing = fake_app.pricing(101)
-    pricing.precio_3_cuotas = 1045.0  # what the recalculation left
-    db.commit()
+    assert float(fake_app.pricing(101).precio_3_cuotas) == 1045.0
 
     planned = undo_plan(mcp_client, conn, accion_ids=[action_id])
     [fila] = planned["filas"]
@@ -203,7 +202,7 @@ def test_undo_cuota_and_mayorista_and_markup_masivo(mcp_client, conn, db, fake_a
     ]
     action_ids = [r["resultados"][0]["nueva_accion_id"] for r in ids]
     planned = undo_plan(mcp_client, conn, accion_ids=action_ids)
-    assert [f["accion"] for f in planned["filas"]] == ["precio_cuota", "precio_mayorista", "precio_lista"]
+    assert [f["accion"] for f in planned["filas"]] == ["precio_lista", "precio_mayorista", "precio_cuota"]
     assert all(f["estado"] == "lista" for f in planned["filas"])
     applied = undo_apply(mcp_client, conn, planned)
     assert [r["resultado"] for r in applied["resultados"]] == ["ok", "ok", "ok"]
@@ -211,6 +210,18 @@ def test_undo_cuota_and_mayorista_and_markup_masivo(mcp_client, conn, db, fake_a
     assert fake_app.tramos["MLA1"][0]["precio_unitario"] == 100.0
     assert fake_app.writes_to("/sync")[-1]["path"] == "/api/pxq/MLA1/sync"
     assert float(fake_app.pricing(102).precio_lista_ml) == 1000.0
+
+
+@pytest.mark.parametrize(("markup", "publica"), [(None, True), (30.0, False)])
+def test_undo_of_a_tier_with_unknown_markup_is_published_too(mcp_client, conn, fake_app, markup, publica):
+    """The sync leaves out a tier without a resolved markup unless told otherwise: the undo has to tell it as well."""
+    fake_app.tramos["MLA1"] = [{"id": 7, "cantidad_minima": 10, "precio_unitario": 100.0}]
+    fake_app.markup = markup
+    tramos = [{"cantidad_minima": 10, "precio_unitario": 95}]
+    applied = run(mcp_client, conn, "precio_mayorista_cambiar", mla="MLA1", tramos=tramos)
+    undo_apply(mcp_client, conn, undo_plan(mcp_client, conn, deshacer_plan_id=applied["plan_id"]))
+    assert fake_app.tramos["MLA1"][0]["precio_unitario"] == 100.0
+    assert [w["body"]["publicar_sin_markup"] for w in fake_app.writes_to("/sync")] == [publica, publica]
 
 
 def test_mcp_undo_only_reaches_your_own_actions(mcp_client, conn, db, fake_app, active_user):

@@ -4,12 +4,13 @@ There is ONE place the rules live: `ml_hay_mejores_criterios` (edited in the Pro
 through `ml_hay_mejores_criterios_service.get_criterios`. This module only maps a write target to that band:
 
 - promo apply/remove and mayorista target one MLA: its band when C1 is on, else no band.
-- list price, cuota, bulk-markup, first Clásica load and Tienda (Sugerido, Web Transferencia) changes target a product: the narrowest band across the product's ACTIVE
-  publications with C1 on (the change reaches all of them), else no band. An empty intersection blocks every price.
+- list price, cuota, bulk-markup, first Clásica load and Tienda (Sugerido, Web Transferencia) changes target a
+  product: the narrowest band across the product's ACTIVE publications with C1 on (the change reaches all of them),
+  else no band. With an empty intersection every price is outside it.
 - pause/activate carry no markup: no band.
 
-Anything that cannot be read answers UNAVAILABLE, so the guard blocks the row (fail closed). Tests may replace
-`band_for` with a double.
+The band never blocks a write (owner 23/12): the guard turns "outside" and UNAVAILABLE (it could not be read) into a
+warning on the row. Tests may replace `band_for` with a double.
 """
 
 from __future__ import annotations

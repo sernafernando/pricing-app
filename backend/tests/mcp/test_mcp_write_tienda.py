@@ -1,6 +1,6 @@
 """Tienda MCP writes (odd/tasks/mcp-tienda-write.md S1-S4): the Sugerido markup and the Web Transferencia % of a
 product, through the same plan -> confirm_token -> apply flow as every write tool, the same guards (pricing.write +
-mcp.escribir, the /tienda screen's own permission at plan AND apply, limits, ±10% on the derived price, C1 band) and
+mcp.escribir, the /tienda screen's own permission at plan AND apply, the order's limits on the derived price) and
 the screen's own save routes as the user (real endpoints, isolated SQLite test DB, costo SI 'lista' stand-in).
 
 Invented data: product 9401, ARS cost 100000, VAT 21%, stored Clásica markup 20%, Sugerido 5% on its Tienda row,
@@ -179,17 +179,17 @@ def test_sugerido_without_a_computable_price_is_blocked(mcp_client, conn, db):
     _seed_product(db, 9402, costo=0, participa=False)  # unknown cost: no Sugerido price to measure the change
     planned = plan(mcp_client, conn, SUGERIDO, 6, item_id=9402)
     assert planned["plan_id"] is None
-    assert planned["filas"][0]["detalle"].startswith("sin_precio_actual")
+    assert planned["filas"][0]["detalle"].startswith("sin_costo")
     assert stored(db, 9402)["markup_sugerido"] == 5.0
 
 
-def test_sugerido_outside_the_c1_band_is_blocked(mcp_client, conn, db, monkeypatch):
+def test_sugerido_outside_the_c1_band_is_marked(mcp_client, conn, db, monkeypatch):
     from app.mcp.write import criteria
 
     monkeypatch.setattr(criteria, "band_for", lambda db_, target: (30.0, 40.0))
     planned = plan(mcp_client, conn, SUGERIDO, 8)
-    assert planned["plan_id"] is None
-    assert planned["filas"][0]["detalle"].startswith("fuera_de_banda")
+    assert planned["plan_id"] and planned["filas"][0]["estado"] == "lista"
+    assert planned["filas"][0]["aviso"].startswith("fuera_de_banda")
 
 
 def test_sugerido_moved_between_plan_and_apply_is_rejected(mcp_client, conn, db):
@@ -240,7 +240,7 @@ def test_web_plan_then_apply_keeps_the_flags(mcp_client, conn, db):
 
 
 @pytest.mark.parametrize(("markup", "direction"), [(26, 1), (0, -1)])
-def test_web_price_change_over_the_limits_is_blocked(mcp_client, conn, db, markup: int, direction: int) -> None:
+def test_web_price_change_over_the_order_limit_is_blocked(mcp_client, conn, db, markup: int, direction: int) -> None:
     before = stored(db)
     planned = plan(mcp_client, conn, WEB, markup)
     [row] = planned["filas"]
@@ -248,10 +248,8 @@ def test_web_price_change_over_the_limits_is_blocked(mcp_client, conn, db, marku
     assert price_change * direction > 10
     assert row["cambios_pct"] == [pytest.approx(price_change, abs=0.001)]
     assert row["estado"] == "bloqueada"
-    if direction > 0:  # an increase over 10% is allowed by the server, here the order's max_cambio_pct 10 stops it
-        assert row["detalle"] == f"max_cambio_pct: cambio de {price_change:+.2f}% supera 10%"
-    else:
-        assert row["detalle"] == f"tope_10: baja de {price_change:+.2f}% supera el tope fijo de -10% por cambio"
+    # The server has no cap: only the max_cambio_pct 10 of this order stops it, up or down.
+    assert row["detalle"].startswith(f"max_cambio_pct: cambio de {price_change:+.2f}% supera 10% (es un límite de esta")
     assert planned["plan_id"] is None and planned["confirm_token"] is None
     assert stored(db) == before
     assert db.query(McpWritePlan).count() == db.query(McpWriteAction).count() == 0
@@ -267,23 +265,23 @@ def test_web_uses_the_active_publications_c1_product_band(mcp_client, conn, db) 
     db.commit()
     before = stored(db)
 
-    blocked = plan(mcp_client, conn, WEB, 14)
-    [row] = blocked["filas"]
-    assert abs(row["cambios_pct"][0]) < 10  # the C1 band, not the price cap, blocks this edit
+    marked = plan(mcp_client, conn, WEB, 14)
+    [row] = marked["filas"]
+    assert abs(row["cambios_pct"][0]) < 10  # marked for the C1 band alone, not for its size
     assert row["markup_previsto"] == pytest.approx(14.0, abs=0.1)
-    assert row["estado"] == "bloqueada"
-    assert row["detalle"] == f"fuera_de_banda: markup previsto {row['markup_previsto']:.2f}% fuera de la banda 15%..20%"
-    assert blocked["plan_id"] is None and blocked["confirm_token"] is None
-    assert stored(db) == before
-    assert db.query(McpWritePlan).count() == db.query(McpWriteAction).count() == 0
+    assert row["estado"] == "lista"
+    assert (
+        row["aviso"] == f"fuera_de_banda: markup previsto {row['markup_previsto']:.2f}% fuera de la banda C1 15%..20%"
+    )
+    assert marked["plan_id"] and stored(db) == before
 
     allowed = plan(mcp_client, conn, WEB, 16)
     [row] = allowed["filas"]
-    assert row["estado"] == "lista" and row["detalle"] is None
+    assert row["estado"] == "lista" and row["detalle"] is None and "aviso" not in row
     assert 15 <= row["markup_previsto"] <= 20
     assert allowed["plan_id"] and allowed["confirm_token"]
     assert stored(db) == before
-    assert db.query(McpWritePlan).count() == 1 and db.query(McpWriteAction).count() == 0
+    assert db.query(McpWritePlan).count() == 2 and db.query(McpWriteAction).count() == 0
 
 
 def test_web_plan_does_not_enqueue_tienda_nube_but_apply_does(mcp_client, conn, db) -> None:
@@ -393,19 +391,19 @@ def test_a_used_token_writes_nothing_again(mcp_client, conn, db, tool):
     assert stored(db) == before and db.query(McpWriteAction).count() == 1
 
 
-# ---------------------------------------------------------------- undo is not offered, routes, catalog
+# ---------------------------------------------------------------- undo is offered, routes, catalog
 
 
-def test_tienda_actions_are_not_undoable(mcp_client, conn, db):
+def test_tienda_actions_are_undoable(mcp_client, conn, db):
+    before = stored(db)
     planned = plan(mcp_client, conn, SUGERIDO, 8)
     apply(mcp_client, conn, SUGERIDO, planned)
     _, recent = call(mcp_client, conn, "acciones_recientes", {})
-    assert recent["items"][0]["deshacible"] is False
-    before = stored(db)
-    undo = {"modo": "plan", "motivo": "volver", "accion_ids": [recent["items"][0]["id"]]}
+    assert recent["items"][0]["deshacible"] is True
+    undo = {"modo": "plan", "motivo": "volver", "deshacer_plan_id": planned["plan_id"]}
     _, body = call(mcp_client, conn, "accion_deshacer", undo)
-    assert body["plan_id"] is None and body["filas"][0]["detalle"].startswith("no_deshacible")
-    assert stored(db) == before
+    _, result = apply(mcp_client, conn, "accion_deshacer", body)
+    assert result["resultados"][0]["resultado"] == "ok" and stored(db) == before
 
 
 def test_the_write_allowlist_takes_exactly_the_two_screen_saves():
@@ -421,11 +419,15 @@ def test_the_write_allowlist_takes_exactly_the_two_screen_saves():
 
 def test_a_write_token_lists_the_tienda_tools(mcp_client, conn):
     listed = {t["name"]: t for t in rpc(mcp_client, conn.headers, "tools/list").json()["result"]["tools"]}
-    for name, key in ((SUGERIDO, "markup_sugerido"), (WEB, "porcentaje_markup")):
+    keys = (
+        (SUGERIDO, {"markup_sugerido", "markup_total", "precio_sugerido", "markup_clasica"}),
+        (WEB, {"porcentaje_markup", "activar"}),
+    )
+    for name, own in keys:
         assert listed[name]["annotations"]["destructiveHint"] is True
         schema = listed[name]["inputSchema"]
         assert {"modo", "limites", "items"} <= set(schema["properties"])
-        assert set(schema["properties"]["items"]["items"]["properties"]) == {"item_id", key}
+        assert set(schema["properties"]["items"]["items"]["properties"]) == {"item_id", *own}
 
 
 def test_existing_list_price_tool_keeps_lista_tipo_web_pvp(mcp_client, conn):

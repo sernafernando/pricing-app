@@ -5,8 +5,9 @@ the app's "Acciones IA" API.
   random single-use `confirm_token` (only its SHA-256 is kept), valid 15 minutes, bound to user + connection +
   origin + tool + plan hash.
 - `apply_plan`: re-checks access and kill switch, claims the plan atomically (a used token never writes again: the
-  stored result comes back as `ya_aplicado`), then per row re-reads the live value (moved -> `rechazada`), applies it
-  through the real endpoint as the user and records one `mcp_write_actions` row with before/after.
+  stored result comes back as `ya_aplicado`), then per row re-reads the live value (moved -> `rechazada`, and the
+  answer carries `plan_nuevo`: those rows planned again over the values of now, ready to confirm), applies it through
+  the real endpoint as the user and records one `mcp_write_actions` row with before/after.
 """
 
 from __future__ import annotations
@@ -32,7 +33,7 @@ from app.models.usuario import Usuario
 logger = logging.getLogger(__name__)
 
 PLAN_TTL = timedelta(minutes=15)
-# A plan that waits for an approval in the app (first Clásica load; ADMIN holds the permission) lives a day; the live
+# A plan that waits for an approval in the app (first Clásica asked without the permission) lives a day; the live
 # re-check right before each row is written still refuses anything that moved since the plan.
 PLAN_TTL_APROBACION = timedelta(hours=24)
 PERMISO_APROBAR = "mcp.aprobar_primera_clasica"
@@ -48,7 +49,9 @@ _PUBLIC_ROW_KEYS = (
     "detalle",
     "cambios_pct",
     "markup_previsto",
+    "tambien_cambia",
     "mejora",
+    "pedido",
     "aviso",
 )
 
@@ -83,16 +86,37 @@ def _plan_hash(tool: str, motivo: str, limites: Any, filas: list[dict[str, Any]]
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
-def _big_increases(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Every ready row that rises more than 10%, with its old/new values and %: the person confirms these one by one
-    (owner 22/12: the plan + confirm_token is the double check; decreases stay capped at 10%)."""
+def _precio(valores: dict[str, Any] | None) -> Any:
+    """The price of a snapshot; a mayorista one holds a price per tier, shown whole."""
+    valores = valores or {}
+    return valores["precio"] if "precio" in valores else valores
+
+
+def _biggest(row: dict[str, Any]) -> float:
+    return max((abs(pct) for pct in guards.changes(row)), default=0.0)
+
+
+def _big_first(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The rows that move a price more than 10% first, the biggest on top; the rest keep the order they came in."""
+    return sorted(rows, key=lambda r: -_biggest(r) if _big(r) else 0.0)
+
+
+def _big(row: dict[str, Any]) -> bool:
+    return row["estado"] == guards.ESTADO_LISTA and _biggest(row) > guards.CAMBIO_GRANDE_PCT
+
+
+def _to_look_at(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Every ready row with a warning (big change, first load, outside C1), with its old and new price, % and markup:
+    what the person has to look at before confirming (there is no cap, owner 23/12)."""
     return [
         {
             "objetivo": r["objetivo"],
             "objetivo_label": r.get("objetivo_label"),
-            "antes": r.get("antes"),
-            "despues": r.get("despues"),
-            "cambios_pct": r.get("cambios_pct"),
+            "precio_anterior": _precio(r.get("antes")),
+            "precio_nuevo": _precio(r.get("despues")),
+            "cambio_pct": max(guards.changes(r), key=abs, default=None),
+            "markup": r.get("markup_previsto"),
+            "aviso": r["aviso"],
         }
         for r in rows
         if r.get("estado") == guards.ESTADO_LISTA and r.get("aviso")
@@ -108,15 +132,16 @@ def _store_plan(
     rows: list[dict[str, Any]],
     aprobacion: bool = False,
 ) -> dict[str, Any]:
+    rows = _big_first(rows)
     filas = [public_row(r) | {"datos": r.get("datos") or {}} for r in rows]
     ready = sum(1 for r in rows if r["estado"] == guards.ESTADO_LISTA)
     result: dict[str, Any] = {
         "filas": [public_row(r) for r in rows],
         "resumen": {"listas": ready, "bloqueadas": len(rows) - ready},
     }
-    subas = _big_increases(rows)
-    if subas:
-        result["subas_mayores_10"] = subas
+    avisos = _to_look_at(rows)
+    if avisos:
+        result["cambios_grandes"] = avisos
     if aprobacion:
         result |= {"requiere_aprobacion": True, "aprobado": False}
     if not ready:
@@ -148,15 +173,17 @@ def _store_plan(
         )
     )
     db.commit()
-    if subas:
+    if avisos:
         result["aviso"] = (
-            f"{len(subas)} fila(s) suben más del 10% (subas_mayores_10): mostrale a la persona el precio anterior, el "
-            "nuevo y el % de cada una y aplicá solo si las confirma."
+            f"{len(avisos)} fila(s) para mirar (cambios_grandes): mostrale a la persona, primero estas, el precio "
+            "anterior, el nuevo, el %, el markup y el aviso de cada una. No están bloqueadas: se aplican si confirma."
         )
     if aprobacion:
         result["aviso"] = (
             f"Este plan necesita la aprobación de un usuario con el permiso {PERMISO_APROBAR} (los administradores), en la app: "
-            "Acciones IA → Por aprobar. Mostrale a la persona cada producto con su precio Clásica propuesto, markup "
+            "Acciones IA → Por aprobar, porque carga la primera Clásica de algún producto. Los productos que ya tienen "
+            "Clásica pueden ir en otra orden, sin esperar. "
+            "Mostrale a la persona cada producto con su precio Clásica propuesto, markup "
             "y el Sugerido que resulta; cuando esté aprobado, aplicá con el mismo plan_id y confirm_token "
             "(vale 24 horas). Antes de la aprobación, aplicar responde sin_aprobar y no escribe nada."
         )
@@ -179,19 +206,26 @@ async def plan_order(
     motivo: Any,
     limites: Any,
     build_rows: Callable[[], Awaitable[list[dict[str, Any]]]],
-    aprobacion: bool = False,
 ) -> dict[str, Any]:
-    """Guards in order, then the rows (live values), then the per-row guards, then the stored plan (`aprobacion`: it
-    also needs an approval in the app before apply)."""
+    """Guards in order, then the rows (live values), then the per-row guards, then the stored plan."""
     await in_db(_preflight, ctx)
     clean_motivo = guards.check_motivo(motivo)
-    clean_limites = guards.check_limites(limites, kind)
+    clean_limites = guards.check_limites(limites)
     rows = await build_rows()
     if not rows:
         raise WriteError("invalida", "la orden no tiene filas")
+    return await _evaluate_and_store(ctx, tool, kind, clean_motivo, clean_limites, rows)
+
+
+async def _evaluate_and_store(
+    ctx: WriteContext, tool: str, kind: str, motivo: str, limites: dict[str, float], rows: list[dict[str, Any]]
+) -> dict[str, Any]:
     _refuse_duplicates(rows)
-    await in_db(guards.evaluate_rows, rows, clean_limites, kind)
-    return await in_db(_store_plan, ctx, tool, clean_motivo, clean_limites, rows, aprobacion)
+    await in_db(guards.evaluate_rows, rows, limites, kind)
+    # Whoever may approve a first Clásica confirms it in the chat like any other price (owner 23/12); for the others
+    # the plan also needs an approval in the app.
+    aprobacion = any(families.is_first_clasica(r) for r in rows) and not await in_db(may_approve, ctx.usuario_id)
+    return await in_db(_store_plan, ctx, tool, motivo, limites or None, rows, aprobacion)
 
 
 # ---------------------------------------------------------------- approval (a human click in the app, never MCP)
@@ -290,6 +324,12 @@ def _load_plan(db: Session, ctx: WriteContext, tool: str, plan_id: Any, token: A
         raise WriteError("token", f"el plan venció ({vigencia}): generá uno nuevo", 409)
     if plan.plan_hash != _plan_hash(plan.tool, plan.motivo, plan.limites, plan.filas):
         raise WriteError("token", "el plan guardado no coincide con su firma", 409)
+    if (
+        not plan.requiere_aprobacion
+        and any(families.is_first_clasica(f) for f in plan.filas)
+        and not may_approve(db, ctx.usuario_id)
+    ):
+        raise WriteError("denegada", f"falta el permiso {PERMISO_APROBAR}: pedíselo a un administrador", 403)
     if plan.requiere_aprobacion and (plan.aprobado_at is None or not may_approve(db, plan.aprobado_por_id)):
         raise WriteError(
             "sin_aprobar",
@@ -301,6 +341,7 @@ def _load_plan(db: Session, ctx: WriteContext, tool: str, plan_id: Any, token: A
         "plan_id": plan.plan_id,
         "tool": plan.tool,
         "motivo": plan.motivo,
+        "limites": plan.limites or {},
         "filas": plan.filas,
         "aprobado_por_id": plan.aprobado_por_id if plan.requiere_aprobacion else None,
     }
@@ -325,7 +366,7 @@ def _record(
     detalle: str | None,
     despues: dict[str, Any] | None,
 ) -> int:
-    note = detalle or row.get("aviso")  # an applied >10% increase keeps its mark and % in the audit
+    note = detalle or row.get("aviso")  # an applied row keeps its warning and % in the audit
     if plan.get("aprobado_por_id"):
         note = f"{note or ''} (aprobada por usuario #{plan['aprobado_por_id']})".strip()
     action = McpWriteAction(
@@ -367,24 +408,45 @@ def _finish(db: Session, plan_id: str, resultado: dict[str, Any]) -> None:
     db.commit()
 
 
-async def _apply_row(ctx: WriteContext, row: dict[str, Any]) -> families.Outcome:
+async def _apply_row(ctx: WriteContext, row: dict[str, Any]) -> tuple[families.Outcome, bool]:
+    """(outcome, whether planning the row again may help: its value moved since the plan, or could not be read)."""
     enabled, _ = await in_db(lambda db: guards.write_status(db))
     if not enabled:
-        return families.BLOQUEADA, "la escritura desde IA se deshabilitó durante la aplicación", None
+        return (families.BLOQUEADA, "la escritura desde IA se deshabilitó durante la aplicación", None), False
     if row.get("accion_id") and await in_db(_already_undone, row["accion_id"]):
-        return families.BLOQUEADA, "ya deshecha", None
+        return (families.BLOQUEADA, "ya deshecha", None), False
     family = families.FAMILIES[row["accion"]]
     try:
         problem = await family.check(ctx, row, "el plan")
     except tools.ToolCallError as exc:
         problem = f"no se pudo releer el valor actual: {exc}"
     if problem:
-        return families.RECHAZADA, problem, None
+        return (families.RECHAZADA, problem, None), True
     try:
-        return await family.apply(ctx, row)
+        outcome = await family.apply(ctx, row)
     except Exception:  # noqa: BLE001 - one row must not stop the rest; the log has the trace
         logger.exception("MCP write row failed: %s %s", row["accion"], row["objetivo"])
-        return families.ERROR, "error interno al aplicar", None
+        return (families.ERROR, "error interno al aplicar", None), False
+    return outcome, outcome[:2] == (families.RECHAZADA, families.PRECIO_CAMBIO)
+
+
+async def _plan_again(ctx: WriteContext, plan: dict[str, Any], moved: list[dict[str, Any]]) -> dict[str, Any]:
+    """{"plan_nuevo", "aviso"} for the rows whose value moved since the plan, so the person confirms the values of now
+    instead of starting over; empty when they could not be read again (each row already says why it was refused)."""
+    try:
+        rows = [new for row in moved for new in await families.replan(ctx, row)]
+        if not rows:
+            return {}
+        kind = families.FAMILIES[rows[0]["accion"]].kind
+        nuevo = await _evaluate_and_store(ctx, plan["tool"], kind, plan["motivo"], plan["limites"], rows)
+    except Exception:  # noqa: BLE001 - prices were already written: their result must reach the person
+        logger.exception("MCP write: plan %s could not be planned again", plan["plan_id"])
+        return {}
+    return {
+        "plan_nuevo": nuevo,
+        "aviso": f"{len(moved)} fila(s) no se escribieron porque algo cambió desde el plan. plan_nuevo las trae con "
+        "los valores de ahora: mostráselas a la persona y, si confirma, aplicá ese plan_id y confirm_token.",
+    }
 
 
 async def apply_plan(ctx: WriteContext, tool: str, plan_id: Any, token: Any) -> dict[str, Any]:
@@ -395,6 +457,8 @@ async def apply_plan(ctx: WriteContext, tool: str, plan_id: Any, token: Any) -> 
     if not await in_db(_claim, plan["plan_id"]):
         raise WriteError("ya_aplicado", "ese plan ya se está aplicando o se aplicó", 409)
     resultados = []
+    moved: list[dict[str, Any]] = []
+    failed: set[str] = set()  # products whose Clásica was refused for a reason a fresh plan would not change
     for row in plan["filas"]:
         if row.get("estado") != guards.ESTADO_LISTA:
             resultados.append(
@@ -408,7 +472,11 @@ async def apply_plan(ctx: WriteContext, tool: str, plan_id: Any, token: Any) -> 
                 }
             )
             continue
-        resultado, detalle, despues = await _apply_row(ctx, row)
+        (resultado, detalle, despues), row_moved = await _apply_row(ctx, row)
+        if row_moved and row["objetivo"] not in failed:
+            moved.append(row)
+        elif resultado != families.OK:
+            failed.add(row["objetivo"])
         action_id = await in_db(_record, ctx, plan, row, resultado, detalle, despues)
         resultados.append(
             {
@@ -424,7 +492,9 @@ async def apply_plan(ctx: WriteContext, tool: str, plan_id: Any, token: Any) -> 
     for item in resultados:
         counts[item["resultado"]] = counts.get(item["resultado"], 0) + 1
     result = {"plan_id": plan["plan_id"], "resultados": resultados, "resumen": counts}
-    await in_db(_finish, plan["plan_id"], result)
+    await in_db(_finish, plan["plan_id"], result)  # without plan_nuevo: its confirm_token is never stored
+    if moved and tool != UNDO_TOOL:
+        return result | await _plan_again(ctx, plan, moved)
     return result
 
 
@@ -448,9 +518,7 @@ def action_dict(action: McpWriteAction, usuario_nombre: str | None = None) -> di
         "motivo": action.motivo,
         "resultado": action.resultado,
         "detalle": action.detalle,
-        "deshacible": action.resultado == families.OK
-        and action.accion in families.FAMILIES
-        and action.accion not in families.NOT_UNDOABLE,
+        "deshacible": action.resultado == families.OK and action.accion in families.FAMILIES,
         "deshecha": action.deshecha_por_id is not None,
         "undo_of_id": action.undo_of_id,
     }
@@ -466,7 +534,8 @@ def _actions_to_undo(
         query = query.filter(McpWriteAction.id.in_(list(dict.fromkeys(accion_ids or []))))
     if own_only:
         query = query.filter(McpWriteAction.usuario_id == ctx.usuario_id)
-    return [action_dict(a) for a in query.order_by(McpWriteAction.id).all()]
+    # Newest first: a Sugerido goes back before the Clásica that was loaded for it.
+    return [action_dict(a) for a in query.order_by(McpWriteAction.id.desc()).all()]
 
 
 async def plan_undo(
@@ -476,7 +545,7 @@ async def plan_undo(
     plan_id: str | None = None,
     own_only: bool = False,
 ) -> dict[str, Any]:
-    """Undo plan: the same guards (access, kill switch, motivo, plan -> confirm), exempt from ±10%, limits and band
+    """Undo plan: the same guards (access, kill switch, motivo, plan -> confirm), exempt from limits and band
     because it restores the exact snapshot. An action whose target changed since, already undone, or not applied
     is listed as `bloqueada`."""
     await in_db(_preflight, ctx)

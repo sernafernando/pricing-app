@@ -1,7 +1,8 @@
 """First load of the ML Clásica price from MCP (handoffs/mcp-tienda-ale-limites-tarea.md, GO (2)): a product with
 cost and NO Clásica gets one, priced by the normal formula from cost (the bulk-markup calculator), through the same
-plan -> confirm_token -> apply flow, but the plan is only applied after a user holding `mcp.aprobar_primera_clasica`
-(owner/SUPERADMIN only; Ale is an ADMIN) approves it in Acciones IA. Never overwrites an existing Clásica.
+plan -> confirm_token -> apply flow. Whoever holds `mcp.aprobar_primera_clasica` confirms it in the chat like any order
+(owner 23/12); asked by anyone else, the plan is only applied after a holder approves it in Acciones IA. Never
+overwrites an existing Clásica.
 
 Invented data: products 9501..9503, ARS cost 100000, VAT 21%, Sugerido 5% on the product's Tienda row; the bulk
 calculator and the markup read are the FakeApp stand-ins (price 150000 at 30% markup)."""
@@ -71,7 +72,8 @@ def productos(db, fake_app):
 
 
 @pytest.fixture()
-def conn(mcp_client, writer, write_enabled, band_ok, productos):
+def conn(mcp_client, writer, rol_admin, grant_permiso, write_enabled, band_ok, productos):
+    grant_permiso(rol_admin, "productos.aplicar_markup_masivo")
     return connect(mcp_client, writer, scope=WRITE_SCOPE)
 
 
@@ -112,7 +114,7 @@ def test_plan_shows_proposed_clasica_and_resulting_sugerido_and_needs_approval(m
     planned = plan(mcp_client, conn, [{"item_id": ITEM, "markup": 30}])
     [fila] = planned["filas"]
     assert fila["estado"] == "lista" and fila["accion"] == "precio_primera_clasica"
-    assert fila["antes"] == {"lista": "web", "precio": None}
+    assert fila["antes"] == {"lista": "web", "precio": None, **{f"cuota_{c}": None for c in (3, 6, 9, 12)}}
     despues = fila["despues"]
     assert despues["precio"] == PRECIO and despues["markup"] == 30.0  # the FakeApp markup read at that price
     assert despues["costo"] == 100_000.0
@@ -167,21 +169,30 @@ def test_an_admin_without_the_permission_cannot_approve(mcp_client, conn, writer
     assert db.query(McpWritePlan).one().aprobado_at is None
 
 
-def test_a_proposer_holding_the_permission_approves_their_own_plan_in_the_app(
-    mcp_client, conn, writer, rol_admin, grant_permiso, db, productos
+def test_a_proposer_holding_the_permission_confirms_it_like_any_order(
+    mcp_client, conn, rol_admin, grant_permiso, db, productos
 ):
-    """Owner 22/12: Ale owns the company and holds the permission: he approves his own plan with a click in the app
-    (Acciones IA -> Por aprobar); the AI never approves."""
+    """Owner 23/12: "eso lo tiene que poder hacer el propio mcp al hacer el pedido": one confirmation, in the chat."""
     grant_permiso(rol_admin, PERMISO)
     planned = plan(mcp_client, conn, [{"item_id": ITEM, "markup": 30}])
+    assert "requiere_aprobacion" not in planned
+    _, result = apply(mcp_client, conn, planned)
+    assert result["resultados"][0]["resultado"] == "ok"
+    assert float(productos.pricing(ITEM).precio_lista_ml) == PRECIO
+
+
+def test_a_plan_asked_without_the_permission_can_be_approved_by_the_proposer_who_got_it_later(
+    mcp_client, conn, writer, rol_admin, grant_permiso, db, productos
+):
+    planned = plan(mcp_client, conn, [{"item_id": ITEM, "markup": 30}])
+    grant_permiso(rol_admin, PERMISO)
     result, text = apply(mcp_client, conn, planned)
-    assert result["isError"] is True and "sin_aprobar" in text  # planning alone never approves
+    assert result["isError"] is True and "sin_aprobar" in text  # that plan still waits for the click in the app
     response = aprobar(mcp_client, writer, planned["plan_id"])
     assert response.status_code == 200, response.text
     assert response.json()["aprobado_por_id"] == writer.id
     _, result = apply(mcp_client, conn, planned)
     assert result["resultados"][0]["resultado"] == "ok"
-    assert float(productos.pricing(ITEM).precio_lista_ml) == PRECIO
 
 
 def test_no_mcp_tool_can_approve(mcp_client, conn):

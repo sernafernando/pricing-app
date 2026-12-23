@@ -119,16 +119,30 @@ Solo con el permiso **mcp.escribir** (por ahora, solo administradores) y con la 
 - Aplicar o quitar promociones de Mercado Libre, de a una o "todas las que mejoran x%" (x en puntos de markup: pasar de 12% a 17% es mejorar 5).
 - Pausar o activar publicaciones.
 - Cambiar precios de lista, de a uno o en forma masiva, precios en cuotas y precios mayoristas. No cambia el precio de la publicación en Mercado Libre directamente: se mueve con las promociones o con el precio de lista, como cuando lo hacés vos.
-- En **Tienda**, cambiar el markup **Sugerido** de un producto (con el permiso de gestionar markups de Tienda) y el **%** de **Web Transf.** de un producto que ya participa (con el permiso de Web Transferencia), igual que al editarlos en la pantalla. La IA no activa ni desactiva Web Transferencia y deja como estaban **preservar %** y **sigue Clásica**. Los topes y los límites se miden sobre el precio Sugerido o el precio Web Transf. que resulta. Estos cambios no se pueden deshacer desde **Acciones IA**: si hace falta volver atrás, editalos en Tienda (la acción guarda el valor anterior).
+- En **Tienda**, cambiar el markup **Sugerido** de un producto (con el permiso de gestionar markups de Tienda) y el **%** de **Web Transf.** (con el permiso de Web Transferencia), igual que al editarlos en la pantalla. Si el producto no participa de Web Transferencia, la IA lo activa solo si se lo pedís. No la desactiva, y deja como estaban **preservar %** y **sigue Clásica**. El Sugerido lo podés pedir de tres formas: lo que se suma a la Clásica, el markup final o el precio final; el plan dice cuál usó.
+- Cargar el **Sugerido de un producto sin Clásica**: el Sugerido se suma a la Clásica, así que en el mismo pedido decile con qué markup cargarla, uno para todos o por producto. Por ejemplo: *"poné Sugerido 7% a estos SKU; a los que no tienen Clásica cargásela al 30%"*. Si no lo decís, la IA te lo pregunta. El plan muestra los dos precios y con una sola confirmación se cargan la Clásica y después el Sugerido. Nunca pisa una Clásica que ya exista.
+- Cargar el **primer precio** de un producto: Clásica, PVP o cuotas. Para la primera Clásica hace falta el permiso para aprobarla (mcp.aprobar_primera_clasica); sin ese permiso, el plan espera en **Gestión → Acciones IA → Por aprobar**. Si la regla de borrado automático por falta de stock se llevaría esa Clásica, el plan lo avisa.
 
 Siempre con estas reglas:
 
-- **Plan y confirmación**: primero la IA arma un plan con exactamente lo que va a cambiar (cada fila con el valor actual y el nuevo) y te lo muestra. Solo aplica cuando vos confirmás; sin confirmación no se escribe nada. Si un precio cambió entre el plan y la confirmación, esa fila se rechaza y el resto sigue.
-- **Cada orden lleva sus propios límites**: al pedir un cambio tenés que decirle a la IA los límites de esa orden: **máximo de items**, **% de cambio máximo** (hasta 100%; las bajas igual nunca pasan de 10%) y **markup mínimo**. Sin límites la IA no puede armar el plan. Las filas que se salen de los límites aparecen como bloqueadas y no se aplican. Por ejemplo: *"aplicá todas las promos que mejoran 5%, máximo 30 publicaciones, markup mínimo 12%"*.
-- **Topes fijos por cambio**: ningún precio baja más de 10% de una sola vez, aunque la orden diga otra cosa. Una suba de más de 10% se permite (hasta +100%): el plan la marca como **sube más del 10%** con el precio anterior, el nuevo y el %, y solo se aplica si la confirmás. Queda registrada con esa marca en **Acciones IA**.
-- **Banda de markup (C1)**: si la publicación tiene la banda C1 activa en los criterios de aplicación de Promociones, el markup después del cambio tiene que quedar dentro de esa banda; si no, la fila queda bloqueada como *fuera de banda*. Para cambios de precio de un producto vale la banda más estrecha de sus publicaciones activas. Si los criterios no se pueden leer, la fila se bloquea.
+- **Plan y confirmación**: primero la IA arma un plan con exactamente lo que va a cambiar (cada fila con el valor actual y el nuevo) y te lo muestra. Solo aplica cuando vos confirmás; sin confirmación no se escribe nada. La confirmación es una sola: después del sí, la IA no vuelve a preguntar. Si un precio cambió entre el plan y la confirmación, esa fila no se escribe, el resto sigue y la IA te muestra un plan nuevo con los valores de ahora, listo para confirmar.
+- **Los precios no tienen tope**: podés pedir cualquier suba, baja o primera carga, también con markup negativo. El plan muestra primero lo que conviene mirar, con el precio anterior, el nuevo, el % y el markup: cambios de más de 10% para arriba o para abajo, primeras cargas, precios por debajo del costo y precios o promociones que quedan fuera de la banda de markup (C1) de Promociones. Son avisos: si confirmás, se aplican, y el aviso queda en **Acciones IA**.
+- **Lo que se mueve junto con la lista**: al cambiar una Clásica o un PVP se recalculan sus cuotas y, con la Clásica, la Web Transferencia que la sigue. El plan lo dice en una línea, con el precio de ahora y el que queda.
+- **Piso de Web Transferencia**: si pedís un % que queda debajo del piso de Setup Markups, el plan avisa y, si confirmás, se guarda el que pediste. Los recálculos (costo, dólar, Clásica) lo respetan. El producto vuelve al piso cuando alguien guarda su Web Transf. desde la pantalla, usa **Calcular Web Transf.** o deshace el cambio.
+- **Límites solo si los pedís vos**: si querés, agregá límites a una orden (máximo de items, % de cambio máximo, markup mínimo). Las filas que se pasan quedan bloqueadas. Por ejemplo: *"aplicá todas las promos que mejoran 5%, máximo 30 publicaciones, markup mínimo 12%"*. Si la IA pone un límite que no pediste, decile que repita el plan sin él.
+- **Lo que no se puede calcular no se aplica**: por ejemplo, un producto sin costo o un markup que deja el precio en 0 o menos. La fila bloqueada dice qué falta.
 - **Tus permisos**: la IA solo puede hacer lo que podés hacer vos en la aplicación.
-- **Deshacer**: cada cambio queda en **Gestión → Acciones IA**, con quién lo pidió, desde qué aplicación, el antes y el después y el motivo. Desde ahí se deshace con **Deshacer** (una acción) o **Deshacer plan** (toda la orden).
+- **Deshacer**: cada cambio queda en **Gestión → Acciones IA**, con quién lo pidió, desde qué aplicación, el antes y el después y el motivo. Desde ahí se deshace con **Deshacer** (una acción) o **Deshacer plan** (toda la orden), y vuelve al valor de antes. Si el producto no tenía precio, vuelve a quedar sin precio. Hay tres excepciones: un precio que alguien cambió después no se pisa (tampoco una cuota: si alguien editó una, la Clásica o el PVP no se deshacen y la fila dice cuál), una promo que Mercado Libre ya no ofrece no se puede volver a aplicar y, si el dólar o el costo cambiaron, la Web Transferencia vuelve a su % de antes con el precio recalculado (si hoy no se puede calcular, por ejemplo porque el producto quedó sin costo, vuelve el precio de antes y el resultado lo dice).
+
+### Si la IA sigue hablando de topes o límites
+
+La aplicación de IA guarda una copia de lo que Pricing le explica. En ChatGPT hay que actualizarla a mano:
+
+1. Entrá a la configuración de ChatGPT, a la parte de aplicaciones o conectores, y abrí la conexión de Pricing.
+2. Tocá **Refresh** (Actualizar). En un ChatGPT de empresa lo hace el administrador de ese espacio.
+3. Empezá un chat **nuevo**: los que ya estaban abiertos siguen con la explicación anterior.
+
+Si no aparece ese botón, quitá la conexión y volvé a conectarla.
 
 ## Mail
 
@@ -157,7 +171,7 @@ Si a un usuario se le quita el permiso **mcp.conectar** o se lo desactiva, todas
 Solo si tenés el permiso **mcp.escribir** (por ahora, administradores), la escritura de la IA está encendida y confirmás el plan. Sin ese permiso, todo es de solo lectura.
 
 **¿Cómo deshago algo que hizo la IA?**
-En **Gestión → Acciones IA**, con **Deshacer** en la fila. Una promo que Mercado Libre ya no ofrece no se puede volver a aplicar. Los cambios de Sugerido y Web Transf. de Tienda no tienen **Deshacer**: se vuelven atrás editándolos en Tienda.
+En **Gestión → Acciones IA**, con **Deshacer** en la fila. Una promo que Mercado Libre ya no ofrece no se puede volver a aplicar. Los cambios de Sugerido y Web Transf. de Tienda también se deshacen desde ahí.
 
 **¿Ve más de lo que veo yo?**
 No. Usa tus mismos permisos, así que ve exactamente lo que ves vos en la aplicación.
