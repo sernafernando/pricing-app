@@ -223,7 +223,7 @@ def items_without_stock(db: Session, rules: dict[int, EffectiveRule], today: dat
     return result
 
 
-def _all_paused_since(db: Session, rules: dict[int, EffectiveRule], now: datetime) -> dict[int, datetime]:
+def all_paused_since(db: Session, rules: dict[int, EffectiveRule], now: datetime) -> dict[int, datetime]:
     """Products with at least one non-closed ML publication, all of them paused for at least N1 days, and since when
     they all are: the moment the last one was paused.
 
@@ -272,8 +272,8 @@ def _all_paused_since(db: Session, rules: dict[int, EffectiveRule], now: datetim
 
 
 def items_all_paused(db: Session, rules: dict[int, EffectiveRule], now: datetime) -> set[int]:
-    """The products of `_all_paused_since`, whatever their price: what keeps Restaurar disabled."""
-    return set(_all_paused_since(db, rules, now))
+    """The products of `all_paused_since`, whatever their price: what keeps Restaurar disabled."""
+    return set(all_paused_since(db, rules, now))
 
 
 def clasica_saved_at(db: Session, item_ids: Sequence[int]) -> dict[int, datetime]:
@@ -294,10 +294,9 @@ def clasica_saved_at(db: Session, item_ids: Sequence[int]) -> dict[int, datetime
     return result
 
 
-def items_paused_unrenewed(db: Session, rules: dict[int, EffectiveRule], now: datetime) -> set[int]:
-    """The paused rule: every publication paused for N1 days and the Clásica not saved by a person since the last one
-    was paused (owner 23/12, "si el precio se puso después de pausado debería persistir")."""
-    since = _all_paused_since(db, rules, now)
+def items_paused_unrenewed(db: Session, since: dict[int, datetime]) -> set[int]:
+    """The paused rule, over the products of `all_paused_since`: those whose Clásica no person saved since the last
+    publication was paused (owner 23/12, "si el precio se puso después de pausado debería persistir")."""
     saved = clasica_saved_at(db, list(since))
     return {item_id for item_id, paused_at in since.items() if item_id not in saved or saved[item_id] <= paused_at}
 
@@ -498,8 +497,8 @@ def run_auto_delete(db: Session, today: date, now: datetime, deadline: Optional[
     item_ids = [p.item_id for p in priced if p.item_id not in set_by_rule]
     rules = effective_rules(db, item_ids)
     no_stock = items_without_stock(db, rules, today)
-    all_paused = items_all_paused(db, rules, now)
-    paused = items_paused_unrenewed(db, {i: rules[i] for i in all_paused}, now)
+    all_paused = all_paused_since(db, rules, now)
+    paused = items_paused_unrenewed(db, all_paused)
     unchanged = items_unchanged(db, rules, now)
     to_delete = sorted(no_stock | paused | unchanged)
 
@@ -571,7 +570,7 @@ def run_auto_delete(db: Session, today: date, now: datetime, deadline: Optional[
         "candidates": len(item_ids),
         "no_stock": len(no_stock),
         "paused": len(paused),
-        "kept_saved_after_pause": len(all_paused - paused),
+        "kept_saved_after_pause": len(set(all_paused).difference(to_delete)),
         "unchanged": len(unchanged),
         "deleted": deleted,
         "repriced": repriced,

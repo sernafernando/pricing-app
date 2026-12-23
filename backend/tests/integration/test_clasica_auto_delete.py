@@ -394,7 +394,7 @@ class TestSavedAfterThePause:
         _saved(db, 1, NOW - timedelta(days=100))
         _variation(db, pricing, NOW - timedelta(days=100))
 
-        self._runs(db, pricing)
+        assert self._runs(db, pricing)["kept_saved_after_pause"] == 0
 
         assert pricing.precio_lista_ml is None
         assert _deletions(db, 1)[0].reasons == ["unchanged"]
@@ -406,7 +406,7 @@ class TestSavedAfterThePause:
         _publication(db, 1, "MLA1", "paused", since=NOW - timedelta(days=9), first_seen=NOW - timedelta(days=60))
         _saved(db, 1, NOW - timedelta(days=8))
 
-        self._runs(db, pricing)
+        assert self._runs(db, pricing)["kept_saved_after_pause"] == 0
 
         assert pricing.precio_lista_ml is None
         assert _deletions(db, 1)[0].reasons == ["no_stock"]
@@ -424,8 +424,9 @@ class TestSavedAfterThePause:
         )
 
         later = restored_at + timedelta(days=10)
-        assert 1 in service.items_all_paused(db, service.effective_rules(db, [1]), later)
-        assert service.items_paused_unrenewed(db, service.effective_rules(db, [1]), later) == set()
+        since = service.all_paused_since(db, service.effective_rules(db, [1]), later)
+        assert 1 in since
+        assert service.items_paused_unrenewed(db, since) == set()
 
     def test_restaurar_stays_disabled_while_all_are_paused(self, db, rule, admin_user):
         """Owner 21/12: the deletion's own mark is not a price saved after the pause."""
@@ -449,9 +450,9 @@ class TestSavedAfterThePause:
             )
 
         assert response.status_code == 200, response.text
-        rules = service.effective_rules(db, [1])
-        assert 1 in service.items_all_paused(db, rules, datetime.now(UTC))
-        assert service.items_paused_unrenewed(db, rules, datetime.now(UTC)) == set()
+        since = service.all_paused_since(db, service.effective_rules(db, [1]), datetime.now(UTC))
+        assert 1 in since
+        assert service.items_paused_unrenewed(db, since) == set()
 
 
 def _sale(db, item_id: int, n: int, markup: str, *, cancelled: bool = False, tipo_lista: str = "gold_special") -> None:
