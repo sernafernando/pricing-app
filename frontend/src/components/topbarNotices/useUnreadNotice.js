@@ -8,7 +8,7 @@ const GAP_MS = 2000; // a burst of events asks at most this often
  * The unread of one inbox for the top bar, live: asked when the bar mounts, on every event of `channel` that `counts`,
  * and when the stream opens again (events published meanwhile are lost). No timer of its own.
  *
- * `load()` answers the notice, its `items` newest first, each with its `at`, or null when the user has no such inbox.
+ * `load()` answers the notice, its `items` newest first, each with its `at` and `ours` (our own message: no arrival), or null when the user has no such inbox.
  * `arrivals` grows when something newer than everything seen so far comes in: the icon moves once for each.
  */
 export function useUnreadNotice({ channel, load, counts = () => true, enabled }) {

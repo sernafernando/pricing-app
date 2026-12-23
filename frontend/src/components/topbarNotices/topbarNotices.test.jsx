@@ -210,6 +210,21 @@ describe('top bar inbox icons', () => {
     expect(screen.getByRole('button', { name: '2 mails sin leer' })).toBeInTheDocument();
   });
 
+  it('says it is loading when the count is there and the list is not yet', async () => {
+    const user = userEvent.setup();
+    let answer;
+    api.get.mockImplementation((url) =>
+      url === '/mail/carpetas' ? Promise.resolve({ data: server.folders }) : new Promise((resolve) => (answer = resolve)),
+    );
+    mount(<MailNotice />);
+    await user.click(await screen.findByRole('button', { name: '2 mails sin leer' }));
+    expect(screen.getByText('Cargando los últimos…')).toBeInTheDocument();
+    await waitFor(() => expect(answer).toBeDefined());
+    await act(async () => answer({ data: server.mail }));
+    expect(screen.queryByText('Cargando los últimos…')).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Pedido 12/ })).toBeInTheDocument();
+  });
+
   it('follows the circles of CRM → Mail at once, before the server answers', async () => {
     mount(<MailNotice />);
     await screen.findByRole('button', { name: '2 mails sin leer' });

@@ -318,10 +318,9 @@ def _carpetas(db: Session, desde, filtros, sin_responder, lector: Lector) -> Lis
     return [ConteoCarpeta(carpeta_id, *por_carpeta.get(carpeta_id, (0, 0))) for carpeta_id in [None, *propias]]
 
 
-def _is_mine(lector: Lector):
+def _is_mine(lector: Lector, ahora: datetime):
     """SQL condition on `desde_chats`: the chat is this user's (the "Míos" rule: his customer, or handed off to him) or
     came in on his own line, whoever the customer belongs to. Never NULL."""
-    ahora = datetime.now(timezone.utc)
     mios = _condiciones(columnas_estado()[0], _vendedor_sql()[0], lector.sm_id, ahora, lector.usuario_id)["mios"]
     own_line = P.sm_id == lector.sm_id if lector.sm_id else false()
     return func.coalesce(or_(mios, own_line), false())
@@ -337,7 +336,7 @@ def unread_chats(
     if db.scalar(select(P.id).where(_linea_util(), linea_visible(lector, ahora)).limit(1)) is None:
         return False, 0, 0, []
     unread.ensure_start(db, lector.usuario_id)
-    mine = _is_mine(lector)
+    mine = _is_mine(lector, ahora)
     rows = db.execute(
         desde_chats(con_ultimo=False)(select(C.id, mine))
         .where(

@@ -63,8 +63,9 @@ export default function TopbarNotice({ name, many, icon, activeClass = '', notic
       {open && (
         <div className={styles.panel} role="dialog" aria-label={`${name} sin leer`}>
           <h3 className={styles.title}>{name}</h3>
-          {!any ? (
-            <p className={styles.empty}>No tenés {many} sin leer.</p>
+          {!any || items.length === 0 ? (
+            // The count can come before the list (Mail asks for them apart).
+            <p className={styles.empty}>{any ? 'Cargando los últimos…' : `No tenés ${many} sin leer.`}</p>
           ) : (
             <ul className={styles.list}>
               {items.map((item) => (
