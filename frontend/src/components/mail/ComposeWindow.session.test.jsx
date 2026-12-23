@@ -17,7 +17,8 @@ vi.mock('../../services/api', () => ({
   },
 }));
 vi.mock('../../store/authStore', (importOriginal) => importOriginal()); // the real one, setup.js replaces it
-vi.mock('../../contexts/PermisosContext', () => ({ usePermisos: () => ({ tienePermiso: () => true }) }));
+// As in the app: without a session there are no permissions.
+vi.mock('../../contexts/PermisosContext', () => ({ usePermisos: () => ({ tienePermiso: () => Boolean(useAuthStore.getState().user) }) }));
 
 const login = async (id) => {
   authAPI.login.mockResolvedValue({ data: { access_token: 't', refresh_token: 'r', usuario: { id, nombre: `Usuario ${id}` } } });
@@ -85,6 +86,16 @@ describe('ComposeWindow when the session ends', () => {
 
   it('Cerrar sesión drops it, for the same user too', async () => {
     writeMail();
+    await act(() => useAuthStore.getState().logout());
+    expect(store()).toMatchObject(emptyCompose);
+    await login(7);
+    expect(form()).not.toBeInTheDocument();
+  });
+
+  it('Cerrar sesión drops it too when the session expires while it closes', async () => {
+    writeMail();
+    expire();
+    expect(store().waitingFor).toBe(7);
     await act(() => useAuthStore.getState().logout());
     expect(store()).toMatchObject(emptyCompose);
     await login(7);

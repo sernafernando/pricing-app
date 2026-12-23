@@ -78,7 +78,8 @@ export const useMailComposeStore = create((set) => ({
 // out of the page (ComposeWindow), until the same user is back. Anybody else who logs in starts empty.
 useAuthStore.subscribe((now, before) => {
   const id = now.user?.id;
-  if (id === before.user?.id) return;
+  const closed = now.loggedOut && !before.loggedOut; // even if it expired while it was closing
+  if (id === before.user?.id && !closed) return;
   const { mail, waitingFor } = useMailComposeStore.getState();
   const atStake = !now.loggedOut && (mail?.unsaved || mail?.busy);
   if (!now.user && atStake) useMailComposeStore.setState({ waitingFor: before.user.id });
