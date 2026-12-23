@@ -20,16 +20,17 @@ ESTADOS_EXCLUIDOS = frozenset({"cancelado", "rechazado"})
 
 def _reemplazo(db: Session, pedido_id: int) -> Optional[str]:
     """The number of the operation that replaced this one when it was corrected (the last one, corrected again or
-    not); None when nothing did."""
-    numero, vistos = None, set()
-    while pedido_id not in vistos:
-        vistos.add(pedido_id)
-        siguiente = db.query(PedidoCompra.corregido_a_id).filter(PedidoCompra.id == pedido_id).scalar()
-        if siguiente is None:
-            break
-        pedido_id = siguiente
-        numero = db.query(PedidoCompra.numero).filter(PedidoCompra.id == pedido_id).scalar()
-    return numero
+    not); None when nothing did, or when that one takes no sell in either."""
+    numero, estado, vistos = None, None, set()
+    siguiente = pedido_id
+    while siguiente is not None and siguiente not in vistos:
+        vistos.add(siguiente)
+        numero, estado, siguiente = (
+            db.query(PedidoCompra.numero, PedidoCompra.estado, PedidoCompra.corregido_a_id)
+            .filter(PedidoCompra.id == siguiente)
+            .one()
+        )
+    return None if estado in ESTADOS_EXCLUIDOS else numero
 
 
 def rechazo(db: Session, pedido_ids: Iterable[Optional[int]]) -> Optional[str]:

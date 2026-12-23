@@ -8,6 +8,7 @@ from __future__ import annotations
 from datetime import date
 
 import pytest
+from sqlalchemy import text
 
 from app.services import tacticals as service
 from tests.services.sell_in import _bono_world as bw
@@ -91,6 +92,23 @@ def test_the_approval_is_refused_whole(db, engine, modo, fecha) -> None:  # noqa
     assert service.aprobar(db, tactical_id, APROBADOR).estado == "activo"
 
 
+@pytest.mark.parametrize(("modo", "fecha"), [("por_unidad", FECHA), ("monto_total", FECHA), ("monto_total", None)])
+def test_an_edited_tactical_is_approved_again_once_the_line_is_out(db, engine, modo, fecha) -> None:  # noqa: F811
+    vivo = bw.pedido(engine, {2964: 10}, FECHA)
+    pedido = bw.pedido(engine, {2964: 10}, fecha)
+    tactical_id = service.crear(db, _sell_in(_linea(vivo), _linea(pedido, modo)), USUARIO).id
+    service.aprobar(db, tactical_id, APROBADOR)
+    bw.update_pedido(engine, pedido, estado="cancelado")
+
+    service.reemplazar(db, tactical_id, _sell_in(_linea(vivo, valor="7"), _linea(pedido, modo)), USUARIO)
+    assert _estado(engine, tactical_id) == "pendiente"  # a money change
+    with pytest.raises(service.TacticalError, match=f"OC-{pedido} está cancelado"):
+        service.aprobar(db, tactical_id, APROBADOR)
+
+    service.reemplazar(db, tactical_id, _sell_in(_linea(vivo, valor="7")), USUARIO)
+    assert service.aprobar(db, tactical_id, APROBADOR).estado == "activo"
+
+
 def test_a_waiting_total_does_not_apply_while_its_operation_is_out(db, engine) -> None:  # noqa: F811
     pedido = bw.pedido(engine, {2964: 10}, None)
     tactical_id = service.crear(db, _sell_in(_linea(pedido, "monto_total", "15000")), USUARIO).id
@@ -102,5 +120,8 @@ def test_a_waiting_total_does_not_apply_while_its_operation_is_out(db, engine) -
     assert _contar(engine, "sell_in_compras") == 0
     assert _sql(engine, "SELECT estado FROM tactical_facturas_pendientes")[0][0] == "pendiente"
 
+    with engine.begin() as conn:
+        conn.execute(text("DELETE FROM sell_in_bono_dirty"))
     bw.update_pedido(engine, pedido, estado="aprobado")
+    assert _sql(engine, "SELECT tipo, ref FROM sell_in_bono_dirty") == [("pedido", pedido)]  # the worker is told
     assert service.aplicar_facturas_pendientes(db, [pedido]) == 1

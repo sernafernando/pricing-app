@@ -99,6 +99,16 @@ def test_several_are_all_named_with_the_one_that_replaces_each(client, db, gesto
     )
 
 
+def test_a_replacement_that_is_out_too_is_not_suggested(client, db, gestor, productos, pedidos) -> None:
+    corregido, clon = pedidos("cancelado", "rechazado")
+    corregido.corregido_a_id = clon.id
+    db.flush()
+
+    r = client.post(COMPRAS, json=_body(pedido_compra_ids=[corregido.id]), headers=gestor)
+
+    assert _message(r) == f"El pedido {corregido.numero} está cancelado: no puede llevar sell in"
+
+
 @ANULADOS
 def test_an_invoice_bonus_on_one_is_refused(client, db, gestor, productos, pedidos, estado) -> None:
     vivo, anulado = pedidos("aprobado", estado)

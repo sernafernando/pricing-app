@@ -13,6 +13,7 @@ import pytest
 
 from app.models.permiso import Permiso, UsuarioPermisoOverride
 from tests.conftest import make_access_token
+from app.services import tacticals as service
 from tests.routers._pg_app import engine  # noqa: F401 - the fixture, by name
 from tests.routers.test_tacticals import BASE, _body, _message, productos, sell_out  # noqa: F401 - fixtures
 
@@ -124,3 +125,15 @@ def test_a_money_edit_through_the_api_sends_it_back_and_the_name_does_not(client
     )  # fmt: skip
     assert cambio.status_code == 200, cambio.text
     assert (cambio.json()["estado"], cambio.json()["aprobado_por"]) == ("pendiente", None)
+
+
+def test_an_operation_that_takes_no_sell_in_is_a_422_with_its_message(
+    client, productos, aprobador, monkeypatch
+) -> None:
+    tactical_id = _crear(client, aprobador)["id"]
+    monkeypatch.setattr(service.pedidos_anulados, "rechazo", lambda *_: "El pedido P-1 está cancelado")
+
+    r = client.post(f"{BASE}/{tactical_id}/aprobar", headers=aprobador)
+
+    assert (r.status_code, _message(r)) == (422, "El pedido P-1 está cancelado")
+    assert client.get(f"{BASE}/{tactical_id}", headers=aprobador).json()["estado"] == "pendiente"
