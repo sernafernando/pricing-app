@@ -284,6 +284,32 @@ describe('ControlDeposito', () => {
       expect(screen.queryByText('SN-VIEJO')).not.toBeInTheDocument();
     });
 
+    it('reloads with the filters of now when they changed while a mark was being saved', async () => {
+      let terminar;
+      api.put.mockReturnValue(new Promise((r) => (terminar = r)));
+      render(<ControlDeposito />);
+      fireEvent.click(await screen.findByRole('checkbox', { name: 'Seleccionar SN-ACTUAL' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Marcar como viejos (1)' }));
+      fireEvent.click(screen.getByRole('checkbox', { name: /^Ver viejos/ }));
+      await screen.findByText('SN-VIEJO');
+      api.get.mockClear();
+
+      await act(async () => terminar({ data: { cambiados: 1, omitidos: 0 } }));
+
+      await waitFor(() => expect(api.get).toHaveBeenCalledTimes(2));
+      for (const [url] of api.get.mock.calls) expect(url).toContain('ver_viejos=true');
+      expect(screen.getByText('SN-VIEJO')).toBeInTheDocument();
+    });
+
+    it('does not say there are none while the count is unknown', async () => {
+      const responder = api.get.getMockImplementation();
+      api.get.mockImplementation((url) => (url.includes('/stats') ? Promise.reject(new Error('offline')) : responder(url)));
+      render(<ControlDeposito />);
+      await screen.findByText('SN-ACTUAL');
+
+      expect(screen.getByRole('checkbox', { name: 'Ver viejos' })).toBeInTheDocument();
+    });
+
     it('shows why a mark failed and keeps the selection', async () => {
       api.put.mockRejectedValue({ response: { data: { detail: 'Sin permiso' } } });
       render(<ControlDeposito />);

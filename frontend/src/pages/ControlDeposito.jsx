@@ -125,7 +125,7 @@ function ControlDepositoInner() {
   const [totalItems, setTotalItems] = useState(0);
 
   // ── Stats ───────────────────────────────────────────────────
-  const [stats, setStats] = useState({ pendiente: 0, rma: 0, deposito: 0, no_baja: 0, viejos: 0 });
+  const [stats, setStats] = useState({ pendiente: 0, rma: 0, deposito: 0, no_baja: 0, viejos: null });
 
   // A slower answer to older filters must not replace the current one.
   const pedidoDatos = useRef(0);
@@ -221,7 +221,7 @@ function ControlDepositoInner() {
         rma: data.rma || 0,
         deposito: data.deposito || 0,
         no_baja: data.no_baja || 0,
-        viejos: data.viejos || 0,
+        viejos: data.viejos ?? null,
       });
     } catch {
       // Silencioso — stats no son críticos
@@ -236,6 +236,16 @@ function ControlDepositoInner() {
   useEffect(() => {
     cargarStats();
   }, [cargarStats]);
+
+  // After an action: with the filters of now, which may have changed while it was being saved.
+  const cargas = useRef(null);
+  useEffect(() => {
+    cargas.current = { cargarDatos, cargarStats };
+  }, [cargarDatos, cargarStats]);
+  const recargar = () => {
+    cargas.current.cargarDatos();
+    cargas.current.cargarStats();
+  };
 
   // Reset page when filters change
   useEffect(() => {
@@ -290,8 +300,7 @@ function ControlDepositoInner() {
         message: data.message || 'Escaneado correctamente',
       });
 
-      cargarDatos();
-      cargarStats();
+      recargar();
     } catch (err) {
       setScanFeedback({
         type: 'error',
@@ -339,8 +348,7 @@ function ControlDepositoInner() {
           message: data.message || 'Escaneado correctamente',
         });
 
-        cargarDatos();
-        cargarStats();
+        recargar();
       } catch (err) {
         setScanFeedback({
           type: 'error',
@@ -392,8 +400,7 @@ function ControlDepositoInner() {
 
       setShowNoBajaModal(false);
       setNoBajaItem(null);
-      cargarDatos();
-      cargarStats();
+      recargar();
     } catch (err) {
       setScanFeedback({
         type: 'error',
@@ -432,8 +439,7 @@ function ControlDepositoInner() {
       const { data } = await api.put('/rma-control-deposito/viejos', { ids, viejo });
       setSeleccion((prev) => prev.filter((id) => !ids.includes(id)));
       setScanFeedback({ type: data.cambiados ? 'success' : 'error', message: mensajeViejos(data, viejo) });
-      cargarDatos();
-      cargarStats();
+      recargar();
     } catch (err) {
       setScanFeedback({ type: 'error', message: err.response?.data?.detail || 'No se pudo guardar el cambio' });
     } finally {
@@ -566,7 +572,7 @@ function ControlDepositoInner() {
         <div className={styles.filtersRight}>
           <label className={styles.verViejos} title="Pendientes marcados como viejos, de cualquier fecha">
             <input type="checkbox" checked={verViejos} onChange={(e) => setVerViejos(e.target.checked)} />
-            Ver viejos ({stats.viejos})
+            {stats.viejos === null ? 'Ver viejos' : `Ver viejos (${stats.viejos})`}
           </label>
           <SearchInput
             value={search}
@@ -578,10 +584,7 @@ function ControlDepositoInner() {
           <button
             type="button"
             className={styles.btnRefresh}
-            onClick={() => {
-              cargarDatos();
-              cargarStats();
-            }}
+            onClick={recargar}
             aria-label="Recargar datos"
           >
             <RefreshCw size={16} />

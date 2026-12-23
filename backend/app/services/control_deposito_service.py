@@ -375,7 +375,8 @@ class ControlDepositoService:
         fecha_hasta: Optional[date] = None,
         ver_viejos: bool = False,
     ) -> dict:
-        """Count per estado of what `listar` shows, plus how many old ones there are in all."""
+        """Count per estado for the same dates and `ver_viejos` as `listar` (not its state or search), plus how many
+        old ones there are in all."""
         query = self.db.query(
             ControlDepoItem.estado,
             func.count(ControlDepoItem.id),
