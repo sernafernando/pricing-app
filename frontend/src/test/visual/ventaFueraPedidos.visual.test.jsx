@@ -14,6 +14,7 @@ import { responder, responderPost } from '../ventaFueraPedidosFixtures';
 
 vi.mock('../../contexts/PermisosContext', () => ({ usePermisos: () => ({ tienePermiso: () => true }) }));
 vi.mock('../../store/authStore', () => ({ useAuthStore: (elegir) => elegir({ user: { id: 1 } }) }));
+vi.mock('../../hooks/useSSEChannel', () => ({ useSSEChannel: () => {} }));
 // The customer window has its own visual test.
 vi.mock('../../components/clientes/ClienteAltaModal', () => ({ default: () => null }));
 vi.mock('../../services/api', () => ({ default: { get: vi.fn(), post: vi.fn(), put: vi.fn() } }));
@@ -29,8 +30,8 @@ beforeEach(() => {
 describe.each([
   { width: 1440, height: 1100, theme: 'light' },
   { width: 1440, height: 1100, theme: 'dark' },
-  { width: 390, height: 2000, theme: 'light' },
-  { width: 390, height: 2000, theme: 'dark' },
+  { width: 390, height: 2800, theme: 'light' },
+  { width: 390, height: 2800, theme: 'dark' },
 ])('Venta por fuera at $width px, $theme', ({ width, height, theme }) => {
   const revisar = async (nombre) => {
     expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
@@ -54,6 +55,14 @@ describe.each([
     await userEvent.click(screen.getByRole('button', { name: /Abrir la venta 41/ }));
     await expect.element(screen.getByRole('heading', { name: 'Borrador N° 41' })).toBeVisible();
     await expect.element(screen.getByText(/^Sin IVA \$ 100,50/)).toBeVisible();
+    // The chat is beside the sale on a computer and right below it on a phone, always before the loaded sales.
+    const chat = screen.getByRole('region', { name: 'Mensajes e historial' });
+    await expect.element(chat.getByText('¿Le confirmamos el precio?')).toBeInTheDocument();
+    const caja = (nombre) => screen.getByRole('region', { name: nombre }).element().getBoundingClientRect();
+    const [datos, mensajes, cargadas] = ['Datos de la venta', 'Mensajes e historial', 'Ventas cargadas'].map(caja);
+    if (width > 1024) expect(mensajes.left).toBeGreaterThanOrEqual(datos.right);
+    else expect(mensajes.top).toBeGreaterThanOrEqual(datos.bottom);
+    expect(cargadas.top).toBeGreaterThanOrEqual(mensajes.bottom);
     await revisar('abierta');
     await userEvent.click(screen.getByRole('button', { name: /Fijar el precio de Mouse/ }));
     await userEvent.fill(screen.getByRole('textbox', { name: 'Total del pedido con IVA' }), '6.000');

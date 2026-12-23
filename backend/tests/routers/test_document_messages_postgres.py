@@ -23,7 +23,9 @@ from tests.routers.test_ventas_fuera_pedidos_postgres import (  # noqa: F401 - f
     MOUSE,
     PERMISO,
     URL,
+    _con_total,
     _guardar,
+    _linea,
     _mensaje,
     _pedido,
     client,
@@ -103,12 +105,8 @@ def _escribir(client, pedido_id: int, body: str = "Hola", mentions=(), files=())
 def test_what_a_correction_changed_is_told_before_and_after(client, published) -> None:  # noqa: F811
     pedido = _guardar(client)
     _escribir(client, pedido["id"], "Pide que salga mañana")
-    lineas = [
-        {"item_id": CABLE, "cantidad": 5, "precio_neto": "1100.50"},
-    ]
-    r = client.put(
-        f"{URL}/{pedido['id']}", json=_pedido(sm_id=BETO, lineas=lineas) | {"actualizado_el": pedido["actualizado_el"]}
-    )
+    cuerpo = _con_total(client, _pedido(sm_id=BETO, lineas=[_linea("1100.50", cantidad=5)]))
+    r = client.put(f"{URL}/{pedido['id']}", json=cuerpo | {"actualizado_el": pedido["actualizado_el"]})
     assert r.status_code == 200, r.text
     corregida, mensaje, creada = _chat(client, pedido["id"])
     assert (creada["kind"], creada["body"], creada["author"]["name"]) == ("event", "Creó la venta", "Operador Demo")
@@ -131,10 +129,10 @@ def test_saving_the_same_again_adds_nothing(client) -> None:  # noqa: F811
 
 
 def test_a_product_twice_and_one_added(client) -> None:  # noqa: F811
-    linea = {"item_id": CABLE, "cantidad": 1, "precio_neto": "10"}
+    linea = _linea("10")
     pedido = _guardar(client, lineas=[linea, linea])
-    lineas = [linea, linea | {"cantidad": 2}, {"item_id": MOUSE, "cantidad": 4, "precio_neto": "7.5"}]
-    cuerpo = _pedido(lineas=lineas) | {"actualizado_el": pedido["actualizado_el"]}
+    lineas = [linea, linea | {"cantidad": 2}, _linea("7.5", item_id=MOUSE, cantidad=4)]
+    cuerpo = _con_total(client, _pedido(lineas=lineas)) | {"actualizado_el": pedido["actualizado_el"]}
     assert client.put(f"{URL}/{pedido['id']}", json=cuerpo).status_code == 200
     assert [(c["label"], c["before"], c["after"]) for c in _chat(client, pedido["id"])[0]["changes"]] == [
         ("Cantidad de Cable demo", "1", "2"),

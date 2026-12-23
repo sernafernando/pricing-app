@@ -1,6 +1,7 @@
 /** CRM → Venta por fuera (odoo-migracion-plan P5): what is entered is what is saved, and nothing is lost or guessed. */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { render as montar, screen, waitFor, within } from '@testing-library/react';
+import { Link, MemoryRouter } from 'react-router-dom';
 import userEvent from '@testing-library/user-event';
 import VentaFueraPedidos from './VentaFueraPedidos';
 import api from '../services/api';
@@ -11,6 +12,7 @@ vi.mock('../contexts/PermisosContext', () => ({
   usePermisos: () => ({ tienePermiso: (codigo) => permisos.includes(codigo) }),
 }));
 vi.mock('../services/api', () => ({ default: { get: vi.fn(), post: vi.fn(), put: vi.fn() } }));
+vi.mock('../hooks/useSSEChannel', () => ({ useSSEChannel: () => {} }));
 // The customer window has its own tests: here, only what it hands over.
 vi.mock('../components/clientes/ClienteAltaModal', () => ({
   default: ({ onCreated, onElegido }) => (
@@ -22,6 +24,10 @@ vi.mock('../components/clientes/ClienteAltaModal', () => ({
 }));
 
 const URL = '/ventas-fuera-pedidos';
+// The address says which sale a notice opens.
+const render = (pagina, ruta = URL) => montar(<MemoryRouter initialEntries={[ruta]}>{pagina}</MemoryRouter>);
+const chat = () => screen.queryByRole('region', { name: 'Mensajes e historial' });
+const leidas = (url) => api.get.mock.calls.filter(([leida]) => leida === url).length;
 const guardados = () => api.post.mock.calls.filter(([url]) => url === URL);
 const campo = (nombre, de) => screen.getByRole('textbox', { name: `${nombre} de ${de}` });
 const total = () => screen.getByText('Total', { selector: 'dt' }).parentElement;
@@ -363,5 +369,92 @@ describe('Venta por fuera', () => {
     api.get.mockImplementation(responder({ '': { ...LISTA, total: 250 } }));
     await user.click(screen.getByRole('button', { name: 'Reintentar' }));
     expect(await screen.findByText('Se ven las últimas 2 de 250.')).toBeVisible();
+  });
+
+  it('the chat is there once the sale is saved, and reads its history again when it is saved', async () => {
+    const user = userEvent.setup();
+    render(<VentaFueraPedidos />);
+    await screen.findByRole('button', { name: /Abrir la venta 41/ });
+    expect(chat()).toBeNull();
+
+    await abrirBorrador(user);
+    expect(chat()).toHaveTextContent('Interno: no le llega al cliente ni se manda por mail.');
+    expect(await screen.findByText('¿Le confirmamos el precio?')).toBeVisible();
+    // Beside the sale, before the loaded ones: on a phone it is right below it.
+    expect(chat().nextElementSibling).toHaveAccessibleName('Ventas cargadas');
+    const antes = leidas('/document-messages/sales_order/41');
+    await user.click(guardar());
+    await waitFor(() => expect(leidas('/document-messages/sales_order/41')).toBe(antes + 1));
+
+    await user.click(screen.getByRole('button', { name: 'Nueva venta' }));
+    expect(chat()).toBeNull();
+  });
+
+  it('a notice opens its sale, also an old one that is not in the list, and again later', async () => {
+    const user = userEvent.setup();
+    api.get.mockImplementation(responder({ '/7': { ...PEDIDO, id: 7 } }));
+    render(
+      <>
+        <Link to={`${URL}?venta=7`}>aviso</Link>
+        <VentaFueraPedidos />
+      </>,
+      `${URL}?venta=7`,
+    );
+    expect(await screen.findByRole('heading', { name: 'Borrador N° 7' })).toBeVisible();
+    await abrirBorrador(user);
+    await user.click(screen.getByRole('link', { name: 'aviso' }));
+    expect(await screen.findByRole('heading', { name: 'Borrador N° 7' })).toBeVisible();
+  });
+
+  it('a notice does not take away what is not saved, nor reads again the sale on the screen', async () => {
+    const user = userEvent.setup();
+    api.get.mockImplementation(responder({ '/7': { ...PEDIDO, id: 7 } }));
+    render(
+      <>
+        <Link to={`${URL}?venta=7`}>otra</Link>
+        <Link to={`${URL}?venta=41`}>la misma</Link>
+        <VentaFueraPedidos />
+      </>,
+    );
+    await abrirBorrador(user);
+    await user.type(campo('Cantidad', CABLE.descripcion), '0');
+    await user.click(screen.getByRole('link', { name: 'la misma' }));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    await user.click(screen.getByRole('link', { name: 'otra' }));
+    expect(await screen.findByRole('alertdialog', { name: 'Cambios sin guardar' })).toBeVisible();
+    expect(screen.getByRole('heading', { name: 'Borrador N° 41' })).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Descartar los cambios' }));
+    expect(await screen.findByRole('heading', { name: 'Borrador N° 7' })).toBeVisible();
+    expect(leidas(`${URL}/41`)).toBe(0);
+  });
+
+  it('a notice that comes while a sale is being saved waits for it', async () => {
+    const user = userEvent.setup();
+    let terminar;
+    api.put.mockReturnValue(new Promise((resolve) => (terminar = resolve)));
+    api.get.mockImplementation(responder({ '/7': { ...PEDIDO, id: 7 } }));
+    render(
+      <>
+        <Link to={`${URL}?venta=7`}>aviso</Link>
+        <VentaFueraPedidos />
+      </>,
+    );
+    await abrirBorrador(user);
+    await user.click(guardar());
+    await waitFor(() => expect(api.put).toHaveBeenCalled());
+    await user.click(screen.getByRole('link', { name: 'aviso' }));
+    expect(leidas(`${URL}/7`)).toBe(0);
+    terminar({ data: PEDIDO });
+    expect(await screen.findByRole('heading', { name: 'Borrador N° 7' })).toBeVisible();
+  });
+
+  it.each([
+    ['is not theirs', error(403, 'Esa venta es de otro vendedor.'), 'Esa venta es de otro vendedor.'],
+    ['is not a draft any more', { ...PEDIDO, id: 7, editable: false }, 'La venta N° 7 ya no es un borrador: por ahora no se puede abrir acá.'],
+  ])('a notice of a sale that %s says so', async (_, respuesta, texto) => {
+    api.get.mockImplementation(responder({ '/7': respuesta }));
+    render(<VentaFueraPedidos />, `${URL}?venta=7`);
+    expect(await screen.findByRole('alert')).toHaveTextContent(texto);
+    expect(screen.getByRole('heading', { name: 'Venta nueva' })).toBeVisible();
   });
 });
