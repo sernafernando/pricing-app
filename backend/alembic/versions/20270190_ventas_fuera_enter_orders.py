@@ -18,7 +18,7 @@ down_revision: Union[str, None] = "20270189_ventas_pedidos"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
-PERMISSION = "ventas_fuera.enter_orders"
+CODIGO = "ventas_fuera.enter_orders"
 
 
 def upgrade() -> None:
@@ -32,7 +32,7 @@ def upgrade() -> None:
             ON CONFLICT (codigo) DO NOTHING
             """
         ),
-        {"codigo": PERMISSION},
+        {"codigo": CODIGO},
     )
     op.get_bind().execute(
         sa.text(
@@ -43,7 +43,7 @@ def upgrade() -> None:
             ON CONFLICT DO NOTHING
             """
         ),
-        {"codigo": PERMISSION},
+        {"codigo": CODIGO},
     )
 
 
@@ -51,6 +51,6 @@ def downgrade() -> None:
     for table in ("usuarios_permisos_override", "roles_permisos_base"):
         op.get_bind().execute(
             sa.text(f"DELETE FROM {table} WHERE permiso_id IN (SELECT id FROM permisos WHERE codigo = :codigo)"),
-            {"codigo": PERMISSION},
+            {"codigo": CODIGO},
         )
-    op.get_bind().execute(sa.text("DELETE FROM permisos WHERE codigo = :codigo"), {"codigo": PERMISSION})
+    op.get_bind().execute(sa.text("DELETE FROM permisos WHERE codigo = :codigo"), {"codigo": CODIGO})

@@ -59,7 +59,7 @@ describe('Sidebar sections', () => {
 
   it('CRM holds the sales screens, right after Operaciones', async () => {
     const secciones = await menu();
-    expect(secciones.CRM).toEqual(['Mi día', 'Clientes', 'WhatsApp', 'Mail', 'Llamadas', 'Actividad del equipo', 'Oportunidades', 'Métricas del pipeline', 'Etapas del pipeline', 'Números para vincular']);
+    expect(secciones.CRM).toEqual(['Mi día', 'Clientes', 'Venta por fuera', 'WhatsApp', 'Mail', 'Llamadas', 'Actividad del equipo', 'Oportunidades', 'Métricas del pipeline', 'Etapas del pipeline', 'Números para vincular']);
     const titulos = Object.keys(secciones);
     expect(titulos.indexOf('CRM')).toBe(titulos.indexOf('Operaciones') + 1);
   });

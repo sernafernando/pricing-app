@@ -10,11 +10,11 @@ import api from '../services/api';
 import { ESTADOS, comoPrecio, cuerpoDe, nuevaLinea, porcentaje, problemaDe, subtotalDe, totalesDe } from '../utils/ventaFueraPedido';
 import styles from './VentaFueraPedidos.module.css';
 
-const URL = '/ventas-fuera-pedidos';
+const BASE_URL = '/ventas-fuera-pedidos';
 const VACIA = { id: null, actualizadoEl: null, cliente: null, vendedor: null, nombreVendedor: null, lineas: [] };
 
-const buscarClientes = (q) => api.get(`${URL}/clientes`, { params: { q } }).then((r) => r.data);
-const buscarProductos = (q) => api.get(`${URL}/productos`, { params: { q } }).then((r) => r.data);
+const buscarClientes = (q) => api.get(`${BASE_URL}/clientes`, { params: { q } }).then((r) => r.data);
+const buscarProductos = (q) => api.get(`${BASE_URL}/productos`, { params: { q } }).then((r) => r.data);
 
 const documentoDe = (c) => [c.documento_tipo, c.documento].filter(Boolean).join(' ');
 
@@ -199,7 +199,7 @@ export default function VentaFueraPedidos() {
 
   const cargarLista = useCallback(
     () =>
-      api.get(URL).then(
+      api.get(BASE_URL).then(
         ({ data }) => setCargadas({ ...data, error: null }),
         (err) =>
           setCargadas({ pedidos: null, total: 0, error: mensajeError(err, 'No se pudieron leer las ventas cargadas.') }),
@@ -209,7 +209,7 @@ export default function VentaFueraPedidos() {
 
   const cargarVendedores = useCallback(
     () =>
-      api.get(`${URL}/opciones`).then(
+      api.get(`${BASE_URL}/opciones`).then(
         ({ data }) => {
           setVendedores(data);
           setErrorVendedores(null);
@@ -245,7 +245,7 @@ export default function VentaFueraPedidos() {
     setPendiente(null);
     setOcupado(true);
     try {
-      const { data } = await api.get(`${URL}/productos/elegidos`, {
+      const { data } = await api.get(`${BASE_URL}/productos/elegidos`, {
         params: { item_id: [...new Set(pedido.lineas.map((l) => l.item_id))] },
         paramsSerializer: { indexes: null },
       });
@@ -263,7 +263,7 @@ export default function VentaFueraPedidos() {
     setCreando(false);
     setOcupado(true);
     try {
-      const { data } = await api.get(`${URL}/clientes/${custId}`);
+      const { data } = await api.get(`${BASE_URL}/clientes/${custId}`);
       if (data.motivo) setMensaje({ tipo: 'error', texto: `No se puede elegir ${data.nombre}: ${data.motivo}.` });
       else cambiar({ cliente: data });
     } catch (err) {
@@ -294,8 +294,8 @@ export default function VentaFueraPedidos() {
     const cuerpo = cuerpoDe({ ...venta, vendedor });
     try {
       const { data } = venta.id
-        ? await api.put(`${URL}/${venta.id}`, { ...cuerpo, actualizado_el: venta.actualizadoEl })
-        : await api.post(URL, cuerpo);
+        ? await api.put(`${BASE_URL}/${venta.id}`, { ...cuerpo, actualizado_el: venta.actualizadoEl })
+        : await api.post(BASE_URL, cuerpo);
       setVenta((v) => ({ ...v, id: data.id, actualizadoEl: data.actualizado_el }));
       setSinGuardar(false);
       setIntento(false);

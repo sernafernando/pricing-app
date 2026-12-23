@@ -22,7 +22,7 @@ export default function BuscadorOpciones({ etiqueta, placeholder, buscar, opcion
     let vigente = true;
     buscar(consulta).then(
       (opciones) => vigente && setResultado({ consulta, opciones }),
-      (err) => vigente && setResultado({ consulta, error: mensajeError(err, 'No se pudo buscar. Probá de nuevo.') }),
+      (err) => vigente && setResultado({ consulta, error: mensajeError(err, 'No se pudo buscar. Cambiá el texto para buscar otra vez.') }),
     );
     return () => {
       vigente = false;

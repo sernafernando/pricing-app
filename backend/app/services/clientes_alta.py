@@ -190,8 +190,9 @@ def vendedor_forzado(db: Session, usuario: Usuario) -> Optional[int]:
 
 
 def opciones_vendedor(db: Session, usuario: Usuario) -> dict[str, Any]:
-    """The seller part of a form (this one, and the entry of ventas por fuera): every enabled person by name (the choices of the card's seller), the creator's
-    default, and whether they may change it. A forced own seller is shown even when it is not a choice."""
+    """The seller part of a form (this one, and the entry of ventas por fuera): every enabled person by name (the choices
+    of the card's seller), the creator's default, and whether they may change it. A forced own seller is shown even when
+    it is not a choice."""
     asignables = cliente_contacto.vendedores_asignables(db)
     propio = usuario.sm_id
     editable = vendedor_forzado(db, usuario) is None
