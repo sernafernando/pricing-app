@@ -7,7 +7,7 @@ taken for this run by a conditional bump of `proximo_intento_el` (committed), th
 document (`services/clientes_alta._reconciliar_gbp`) with no transaction open, then settled in a short transaction:
 - exactly one match Pricing does not hold (`clientes_alta.confirmable`): the customer is saved as the create would
   have (`agregar_cliente`, origin `alta`, its creator, its real seller), the claim deleted in the same commit, and
-  its Odoo partner made by the phase below;
+  its Odoo partner made by the phase below. The WhatsApp chat it was created from, if any, is then linked to it;
 - no match `PLAZO_AUSENCIA` after the claim: GBP did not create it; the claim is deleted and the document is free;
 - no match yet, or the read failed (an answer that is not GBP's customers included): retried with the Odoo backoff
   (only the error type is kept);
@@ -43,6 +43,7 @@ from app.core.database import get_background_db
 from app.models.notificacion import SeveridadNotificacion
 from app.models.odoo_cliente import ALTA_INCIERTA, ODOO_PENDIENTE, AltaClienteEnCurso, OdooCliente
 from app.services import clientes_alta as servicio_alta
+from app.services import whatsapp_alta
 from app.services.notificacion_service import crear_notificaciones_para_permisos
 from app.services.odoo import clientes as partner
 from app.services.odoo.credenciales import PERMISO_GESTIONAR
@@ -235,11 +236,14 @@ def _aplicar_alta(
         cust_id = servicio_alta.confirmable(db, encontrados)
         if cust_id is not None:
             alta = servicio_alta.alta_del_reclamo(reclamo)
-            servicio_alta.agregar_cliente(db, alta, cust_id, reclamo.creado_por_usuario_id, ahora)
+            chat_id, creador = servicio_alta.chat_del_reclamo(reclamo), reclamo.creado_por_usuario_id
+            servicio_alta.agregar_cliente(db, alta, cust_id, creador, ahora)
             partner.notificar(db)
             logger.info(
                 "%s: lost GBP create confirmed as cust_id %s (type %s)", HANDLER_NAME, cust_id, alta.documento_tipo
             )
+            db.commit()  # the customer is saved before (and whatever happens to) the link
+            whatsapp_alta.vincular_chat(db, chat_id, cust_id, creador)
             return CONFIRMADA
         if not encontrados:
             if servicio_alta.numero_gbp(reclamo) is not None:

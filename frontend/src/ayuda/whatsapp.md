@@ -120,7 +120,15 @@ Sirve para seguir la conversación desde tu propio WhatsApp. Pricing le avisa al
 **Si el chat no está vinculado** (con el permiso para vincular chats):
 
 - **Buscar cliente** por DNI, CUIT, nombre, dirección o código, y tocar **Elegir** para vincularlo. El número se agrega a los teléfonos del cliente. Justo después aparece **Deshacer**.
-- **Nuevo cliente** (además con el permiso para crear clientes): si el cliente no existe, lo crea desde el chat y vincula el chat a él. Abre la ventana **Nuevo cliente** de **Clientes** con el teléfono del chat y su nombre ya puestos: primero se busca el documento y, si ya tiene cliente, **Usar este cliente** vincula el chat a ese cliente en lugar de crear otro. Al tocar **Crear cliente**, el chat queda vinculado al cliente nuevo, el número se agrega a sus teléfonos y aparece **Deshacer**, igual que con **Elegir**. Cómo se completa la ventana está en la ayuda de **Clientes**.
+- **Crear cliente** (además con el permiso para crear clientes): si el cliente no existe, lo crea desde el chat, en Pricing, GBP y Odoo, y el chat queda vinculado solo. Abre la ventana **Nuevo cliente** de **Clientes** con los datos del chat:
+  - ya vienen puestos el teléfono, el nombre de WhatsApp (revisalo: si ARCA tiene el nombre, lo reemplaza, salvo que lo hayas cambiado a mano) y el vendedor del chat, si podés elegir vendedor;
+  - **En el chat escribió**: el CUIT, el DNI o el email que el cliente mandó en los últimos 200 mensajes. Se cargan solo si tocás **Usar …**;
+  - si el teléfono ya es de un cliente, aparece ese cliente: **Usar este cliente** vincula el chat a él en lugar de crear otro. Lo mismo si el documento ya tiene cliente;
+  - al tocar **Crear cliente**, el número se agrega a los teléfonos del cliente y aparece **Deshacer**, igual que con **Elegir**;
+  - si el cliente se creó pero el chat no se pudo vincular, el panel lo dice y ofrece **Vincular N° …**: no hace falta crearlo de nuevo;
+  - si GBP no confirmó el alta en el momento, el chat se vincula solo cuando se confirma. No crees el cliente otra vez.
+
+  Cómo se completa la ventana está en la ayuda de **Clientes**.
 - **Prospecto**: todavía no compra. **Descartar**: no es cliente. Un chat prospecto o descartado se puede devolver con **Volver a Por vincular**.
 - **Marcar como interno** (solo con el permiso de configuración de WhatsApp): el número es de la empresa. Se quita de los internos desde **Números para vincular**.
 
@@ -176,7 +184,7 @@ En pantallas anchas, cada usuario acomoda la bandeja a su gusto y la encuentra i
   - **Historial**: las compras por fuera y las llamadas (solo con el permiso de Métricas por fuera);
   - **Contacto**: teléfonos, emails y vendedor;
   - **Chats**: otros chats del mismo cliente.
-- Si el chat no está vinculado, la hoja muestra el buscador de clientes y las acciones Nuevo cliente, Prospecto, Descartar y Marcar como interno.
+- Si el chat no está vinculado, la hoja muestra el buscador de clientes y las acciones Crear cliente, Prospecto, Descartar y Marcar como interno.
 
 ## Cerrar un chat sin responder
 

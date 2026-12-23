@@ -19,10 +19,12 @@ const CAMPOS_LARGOS = [
   ['telefono', 'telefono', 'El teléfono'],
 ];
 // The create may exist in GBP: it is confirmed or resolved, never repeated.
-const CODIGOS_PENDIENTE = ['gbp_incierto', 'registro_local_fallido', 'alta_por_confirmar'];
+// The first two are this very create, still going on; the last one is an earlier create of the document.
+const CODIGOS_PROPIOS = ['gbp_incierto', 'registro_local_fallido'];
+const CODIGOS_PENDIENTE = [...CODIGOS_PROPIOS, 'alta_por_confirmar'];
 const PADRON_ERROR = 'No se pudo consultar ARCA. Cargá los datos a mano.';
 
-/** ARCA A13 data -> form fields; only what ARCA has. Never the fiscal condition: a DNI stays Consumidor Final. */
+/** ARCA A13 data -> form fields; only what ARCA has. Never the fiscal condition. */
 const camposPadron = (persona) => {
   const campos = {
     nombre: persona.nombre,
@@ -52,14 +54,14 @@ function PersonasPadron({ personas, onElegir }) {
   );
 }
 
-/** The customers that already have the document: number, name, document and their card (never a duplicate, S3). */
+/** The customers that already have the document (or the phone): number, name, document and their card (S3). */
 function Existentes({ existentes, onElegido, onIrFicha }) {
   return (
     <ul className={styles.existentes}>
       {existentes.map((c) => (
         <li key={c.cust_id} className={styles.existente}>
           <span>
-            <strong>N° {c.cust_id}</strong> · {c.nombre} · {c.documento}
+            <strong>N° {c.cust_id}</strong> · {[c.nombre, c.documento].filter(Boolean).join(' · ')}
           </span>
           <span className={styles.existenteAcciones}>
             <Link to={fichaUrl(c.cust_id)} onClick={onIrFicha} className="btn-tesla ghost sm">
@@ -78,6 +80,38 @@ function Existentes({ existentes, onElegido, onIrFicha }) {
 }
 
 /**
+ * What the chat offers (`GET /whatsapp/chats/{id}/alta`): the customers that already have its phone, to use one instead
+ * of creating another. `sugerencias` null: still asked.
+ */
+function ClientesDelTelefono({ sugerencias, onElegido, onIrFicha }) {
+  if (sugerencias?.error) {
+    return <p className={styles.nota}>No se pudo revisar si este teléfono ya es de un cliente. Buscalo antes de crear.</p>;
+  }
+  if (!sugerencias?.clientes?.length) return null;
+  return (
+    <div>
+      <p className={styles.nota}>Este teléfono ya es de un cliente. Si es el mismo, usalo en lugar de crear otro:</p>
+      <Existentes existentes={sugerencias.clientes} onElegido={onElegido} onIrFicha={onIrFicha} />
+    </div>
+  );
+}
+
+/** Values the customer wrote in the chat, each one filled only when the person accepts it. */
+function Sugeridos({ texto, opciones, onUsar }) {
+  if (!opciones.length) return null;
+  return (
+    <div className={styles.sugeridos}>
+      <span className={styles.nota}>{texto}</span>
+      {opciones.map((o) => (
+        <button key={o.texto} type="button" className="btn-tesla outline-subtle-primary sm" onClick={() => onUsar(o.valor)}>
+          Usar {o.texto}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/**
  * "Nuevo cliente" (cargador-clientes S9a), shared by every placement. The document comes first: it is searched
  * (`GET /clientes/alta/buscar`) and, if it exists, the customer is shown instead of the form. Then the form
  * (`POST /clientes/alta`, S10). The parent mounts it only while open, so each opening starts fresh.
@@ -86,19 +120,32 @@ function Existentes({ existentes, onElegido, onIrFicha }) {
  * it. A creator with a seller of their own and without clientes.asignar_vendedor sees theirs read-only
  * (`vendedor_editable` false); anyone else picks one of the sellers with a GBP user, by default their own.
  *
- * - `onCreated(cliente)`: after a successful creation (`{cust_id, nombre, documento, odoo_estado}`).
+ * - `onCreated(cliente)`: after a successful creation (`{cust_id, nombre, documento, odoo_estado, chat_vinculado}`).
+ * - `onPendiente(pendiente)`: optional; this create was left to be confirmed in GBP (true), or it ended here (false).
  * - `onElegido(existente)`: optional; when given, an existing customer can be picked ("Usar este cliente").
- * - `inicial`: optional prefill `{telefono, nombre}` (e.g. from a WhatsApp chat).
+ * - `inicial`: optional prefill from a WhatsApp chat, `{telefono, nombre, vendedor, chatId}`. The name is a suggestion
+ *   (ARCA's replaces it unless the person edited it), the seller counts when the creator may choose it, and the backend
+ *   links the chat to the customer, now or when an unconfirmed create ends.
+ * - `sugerencias`: optional `{clientes, documentos, emails}` of that chat, or `{error: true}`.
  * - `ctaCreado`: optional `{label, onClick(cliente)}` extra action once created.
  *
  * A create GBP may have made but Pricing could not confirm or save shows `AltaPendiente`, right after the create or when
  * its document is searched later: it is linked or released there, never created again.
  *
- * A DNI (owner 21/12) is always Consumidor Final: the tax condition is never looked up. ARCA's Padrón A13 only
- * prefills the identity (`GET /clientes/alta/padron`): one person fills the empty name and address fields; several
- * CUIT/CUIL are offered to pick; nothing found or a failure leaves the form for manual entry.
+ * A DNI (owner 21/12) is always Consumidor Final and a CUIT's tax condition is picked by the person: it is never looked
+ * up. ARCA's Padrón A13 only prefills the identity (`GET /clientes/alta/padron`): one person fills the empty name and
+ * address fields; several CUIT/CUIL are offered to pick; nothing found or a failure leaves the form for manual entry.
  */
-export default function ClienteAltaModal({ isOpen = true, onClose, onCreated, onElegido, inicial = {}, ctaCreado }) {
+export default function ClienteAltaModal({
+  isOpen = true,
+  onClose,
+  onCreated,
+  onElegido,
+  onPendiente,
+  inicial = {},
+  sugerencias = null,
+  ctaCreado,
+}) {
   const [opciones, setOpciones] = useState(null);
   const [errorOpciones, setErrorOpciones] = useState(null);
   const [paso, setPaso] = useState('documento'); // documento | formulario | creado
@@ -127,6 +174,9 @@ export default function ClienteAltaModal({ isOpen = true, onClose, onCreated, on
   // ARCA A13 prefill of a DNI: {cargando, personas, motivo, cuit (the one applied)}.
   const [padron, setPadron] = useState(null);
   const consulta = useRef(0);
+  const vendedorInicial = useRef(inicial.vendedor);
+  // The name nobody typed: ARCA's replaces it.
+  const nombreSugerido = Boolean(inicial.nombre) && form.nombre === inicial.nombre;
 
   useEffect(() => {
     let vigente = true;
@@ -135,7 +185,9 @@ export default function ClienteAltaModal({ isOpen = true, onClose, onCreated, on
       .then(({ data }) => {
         if (!vigente) return;
         setOpciones(data);
-        if (data.vendedor) setForm((prev) => ({ ...prev, vendedor: String(data.vendedor.sm_id) }));
+        const delChat = data.vendedor_editable && data.vendedores.find((v) => v.sm_id === vendedorInicial.current);
+        const elegido = delChat || data.vendedor;
+        if (elegido) setForm((prev) => ({ ...prev, vendedor: String(elegido.sm_id) }));
       })
       .catch((e) => vigente && setErrorOpciones(motivo(e, 'No se pudieron cargar las opciones. Probá de nuevo.')));
     return () => {
@@ -162,7 +214,7 @@ export default function ClienteAltaModal({ isOpen = true, onClose, onCreated, on
       } else if (!data.existentes?.length) {
         if (tipo === 'DNI' && !form.condicion) setForm((prev) => ({ ...prev, condicion: String(opciones.condicion_fiscal_dni) }));
         setPaso('formulario');
-        if (tipo === 'DNI') consultarPadron(data.documento);
+        consultarPadron(data.documento);
       }
     } catch (e) {
       setError(motivo(e, 'No se pudo buscar el documento. Probá de nuevo.'));
@@ -171,19 +223,22 @@ export default function ClienteAltaModal({ isOpen = true, onClose, onCreated, on
     }
   };
 
-  const consultarPadron = async (dni) => {
+  const consultarPadron = async (doc) => {
     const id = ++consulta.current;
     setPadron({ cargando: true, personas: [], motivo: null, cuit: null });
     try {
-      const { data } = await api.get('/clientes/alta/padron', { params: { documento: dni } });
+      const { data } = await api.get('/clientes/alta/padron', { params: { documento: doc } });
       if (id !== consulta.current) return;
       const personas = data.personas ?? [];
       if (personas.length === 1) {
-        // Only the empty fields: a name the placement gave, or typed meanwhile, stays.
+        // Only the empty fields and the suggested name: what was typed, also meanwhile, stays.
         const campos = camposPadron(personas[0]);
         setForm((prev) => ({
           ...prev,
-          ...Object.fromEntries(Object.entries(campos).filter(([clave]) => !String(prev[clave] ?? '').trim())),
+          ...Object.fromEntries(Object.entries(campos).filter(
+              ([clave]) => !String(prev[clave] ?? '').trim() || (clave === 'nombre' && prev.nombre === inicial.nombre),
+            ),
+          ),
         }));
       }
       setPadron({ cargando: false, personas, motivo: data.motivo ?? null, cuit: personas.length === 1 ? personas[0].cuit : null });
@@ -244,6 +299,7 @@ export default function ClienteAltaModal({ isOpen = true, onClose, onCreated, on
         telefono: textoONull(form.telefono),
         email: textoONull(form.email),
         sm_id: Number(form.vendedor),
+        ...(inicial.chatId ? { whatsapp_chat_id: inicial.chatId } : {}),
       });
       setCreado(data);
       setPaso('creado');
@@ -259,6 +315,7 @@ export default function ClienteAltaModal({ isOpen = true, onClose, onCreated, on
         setExistentes([]);
         setPaso('documento');
         setPendiente({ mensaje: data.detail || null });
+        if (CODIGOS_PROPIOS.includes(data.codigo)) onPendiente?.(true);
       } else {
         setError(motivo(e, 'No se pudo crear el cliente. Probá de nuevo.'));
       }
@@ -269,13 +326,17 @@ export default function ClienteAltaModal({ isOpen = true, onClose, onCreated, on
 
   const vinculado = (cliente) => {
     setPendiente(null);
+    onPendiente?.(false);
     setCreado({ ...cliente, vinculado: true });
     setPaso('creado');
     onCreated?.(cliente);
   };
 
   // Free again: the search goes on to the form, with what was already typed.
-  const liberado = () => buscar();
+  const liberado = () => {
+    onPendiente?.(false);
+    return buscar();
+  };
 
   const habilitada = opciones?.habilitada === true;
 
@@ -371,6 +432,20 @@ export default function ClienteAltaModal({ isOpen = true, onClose, onCreated, on
           )}
         </div>
 
+        {enDocumento && (
+          <Sugeridos
+            texto="En el chat escribió:"
+            opciones={(sugerencias?.documentos ?? []).map((d) => ({ texto: `${d.tipo} ${d.numero}`, valor: d }))}
+            onUsar={(d) => {
+              setTipo(d.tipo);
+              setNumero(d.numero);
+              setPendiente(null);
+              setExistentes([]);
+            }}
+          />
+        )}
+        <ClientesDelTelefono sugerencias={sugerencias} onElegido={onElegido} onIrFicha={onClose} />
+
         {enDocumento && existentes.length > 0 && (
           <div>
             <p className={styles.nota}>{aviso || 'Ese documento ya tiene cliente. No se puede crear otro.'}</p>
@@ -397,7 +472,8 @@ export default function ClienteAltaModal({ isOpen = true, onClose, onCreated, on
             )}
             {padron.cuit && (
               <p className={styles.nota}>
-                Datos de ARCA (CUIT/CUIL {padron.cuit}). Revisalos; la condición fiscal sigue en Consumidor Final.
+                Datos de ARCA (CUIT/CUIL {padron.cuit}).{' '}
+                {tipo === 'DNI' ? 'Revisalos; la condición fiscal sigue en Consumidor Final.' : 'Revisalos. Elegí la condición fiscal.'}
               </p>
             )}
           </>
@@ -409,6 +485,7 @@ export default function ClienteAltaModal({ isOpen = true, onClose, onCreated, on
               <span className={styles.required}>Nombre</span>
               <input className={styles.input} value={form.nombre} onChange={campo('nombre')} maxLength={100} />
             </label>
+            {nombreSugerido && <p className={styles.nota}>Es el nombre de WhatsApp: revisalo antes de crear.</p>}
             <label className={styles.campo}>
               <span className={styles.required}>Condición fiscal</span>
               <select className={styles.select} value={form.condicion} onChange={campo('condicion')}>
@@ -448,6 +525,11 @@ export default function ClienteAltaModal({ isOpen = true, onClose, onCreated, on
                 <input className={styles.input} value={form.email} onChange={campo('email')} type="email" />
               </label>
             </div>
+            <Sugeridos
+              texto="En el chat escribió:"
+              opciones={(sugerencias?.emails ?? []).filter((e) => e !== form.email).map((e) => ({ texto: e, valor: e }))}
+              onUsar={(email) => setForm((prev) => ({ ...prev, email }))}
+            />
             <label className={styles.check}>
               <input type="checkbox" checked={form.paraEnvio} onChange={campo('paraEnvio')} />
               <span>Para envío</span>

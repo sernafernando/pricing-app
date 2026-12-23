@@ -37,6 +37,7 @@ CONOCIDOS = {
     "models/whatsapp_unread.py",  # unread per user: a foreign key to the chat, reads no chat data
     "services/whatsapp/unread.py",  # counts only on chats its callers already found visible
     "services/whatsapp_accesos.py",
+    "services/whatsapp_alta.py",  # "Crear cliente": only after the router's visible() check on the chat
     "services/whatsapp_bandeja.py",
     "services/whatsapp_lineas.py",
     "services/whatsapp_productos.py",  # only after the router's visible() check on the chat

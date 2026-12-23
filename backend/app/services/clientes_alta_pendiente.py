@@ -27,7 +27,7 @@ from sqlalchemy.orm import Session
 from app.core.database import release_connection
 from app.models.auditoria import Auditoria, TipoAccion, de_entidad
 from app.models.odoo_cliente import ALTA_EN_CURSO, AltaClienteEnCurso, OdooCliente
-from app.services import clientes_alta
+from app.services import clientes_alta, whatsapp_alta
 from app.services.clientes_alta import AltaError
 from app.services.odoo import clientes as partner
 
@@ -159,6 +159,8 @@ async def resolver(db: Session, documento: str, accion: str, cust_id: Optional[i
         if reclamo is not None and (reclamo.creado_el, clientes_alta.numero_gbp(reclamo)) != (creado_el, numero):
             reclamo = None  # taken again, or given its GBP number, while GBP was read: this answer is not about it
         reclamo = _exigir(reclamo)
+        # The chat it was created from is linked as its creator would have.
+        chat_id, creador = clientes_alta.chat_del_reclamo(reclamo), reclamo.creado_por_usuario_id
         cliente = None
         if accion == "vincular":
             cliente = _vincular(db, reclamo, cust_id, usuario_id)
@@ -175,5 +177,7 @@ async def resolver(db: Session, documento: str, accion: str, cust_id: Optional[i
         raise AltaError(
             500, "resolucion_fallida", "No se pudo guardar. El alta sigue pendiente: probá de nuevo en unos minutos."
         ) from error
+    if cliente is not None:
+        cliente["chat_vinculado"] = whatsapp_alta.vincular_chat(db, chat_id, cust_id, creador or usuario_id)
     logger.info("clientes.alta: pending create resolved by user %s (%s, cust_id %s)", usuario_id, accion, cust_id)
     return {"resultado": "vinculado" if accion == "vincular" else "liberado", "cliente": cliente}

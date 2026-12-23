@@ -18,6 +18,8 @@ const PERMISO_COMPRAS = 'ventas_fuera.ver_metricas_pdf';
 const ULTIMAS = 5;
 // The customer's ficha in Clientes (`?cliente=` opens it on arrival), for who may open that screen.
 const PERMISO_FICHA = 'clientes.ver';
+// While a create waits for GBP, how often the chat is asked whether it is linked already.
+const REVISAR_ALTA_MS = 30_000;
 
 /** The day one year before `ahora`, as YYYY-MM-DD in Buenos Aires. */
 function haceUnAnio(ahora) {
@@ -113,7 +115,7 @@ function OtrosChats({ chats, onElegir }) {
  * The customer panel of the WhatsApp inbox (WAHA bandeja B4, artboard 01 right pane). A linked chat shows the
  * customer with its effective vendedor, contacts and linker A (`ClienteContacto`, the same as Métricas → Clientes),
  * its purchases and calls when the user may see Métricas por fuera, its other chats and "Desvincular". An unlinked
- * chat shows the customer search to link it, Prospecto, Descartar and "Marcar como interno". Under 1180 px it is a
+ * chat shows the customer search to link it, "Crear cliente" (preloaded from the chat, linked by itself), Prospecto, Descartar and "Marcar como interno". Under 1180 px it is a
  * drawer (`abierto`, `onCerrar`); on a phone (`hoja`, B5) a bottom sheet with the linked customer in tabs. `onCambio`
  * reloads the chat and the list after a change.
  */
@@ -173,7 +175,8 @@ export default function ClientePanel({ id, detalle, abierto, onCerrar, onCambio,
     }
   };
 
-  const accion = async (pedido, mensaje, recienVinculado = false) => {
+  // `enError` goes before the reason of a failure. Answers whether it worked.
+  const accion = async (pedido, mensaje, recienVinculado = false, enError = '') => {
     setOcupado(true);
     setError(null);
     setAviso(null);
@@ -183,26 +186,66 @@ export default function ClientePanel({ id, detalle, abierto, onCerrar, onCambio,
       setAviso(mensaje);
       setDeshacer(recienVinculado);
       onCambio();
+      return true;
     } catch (e) {
-      setError(motivo(e, 'No se pudo guardar. Probá de nuevo.'));
+      setError(`${enError}${motivo(e, 'No se pudo guardar. Probá de nuevo.')}`);
+      return false;
     } finally {
       setOcupado(false);
     }
   };
-  // Links the chat to a customer: the one found by the search, or the one created or picked in "Nuevo cliente".
+  // Links the chat to an existing customer: found by the search, or picked in the "Nuevo cliente" window.
   const vincular = (cliente) =>
     accion(
       () => api.post(`/whatsapp/chats/${chat.chat_id}/vincular`, { cust_id: cliente.cust_id }),
       `Vinculado a ${cliente.cust_name ?? cliente.nombre ?? cliente.cust_id}`,
       true,
     );
-  // cargador-clientes S9a: create the customer from the chat (its phone and name prefilled) and link it.
+  // "Crear cliente" (owner 23/12): the "Nuevo cliente" window preloaded from the chat. The create links the chat by
+  // itself; when it could not, it is tried here and then offered again: the customer exists, so it is never recreated.
   const puedeCrear = tienePermiso('clientes.crear');
   const [alta, setAlta] = useState(false);
-  const vincularAlta = (cliente) => {
+  const [sugerencias, setSugerencias] = useState(null);
+  const [porVincular, setPorVincular] = useState(null); // created, its link failed
+  const [altaPendiente, setAltaPendiente] = useState(false); // left to GBP: the backend links the chat when it ends
+  const abrirAlta = () => {
+    setAlta(true);
+    setSugerencias(null);
+    api
+      .get(`/whatsapp/chats/${chat.chat_id}/alta`)
+      .then(({ data }) => setSugerencias(data))
+      .catch(() => setSugerencias({ error: true }));
+  };
+  const elegirExistente = (cliente) => {
     setAlta(false);
     vincular(cliente);
   };
+  const vincularCreado = async (cliente) => {
+    setAlta(false);
+    const hecho = await accion(
+      async () => {
+        if (cliente.chat_vinculado !== chat.chat_id) {
+          await api.post(`/whatsapp/chats/${chat.chat_id}/vincular`, { cust_id: cliente.cust_id });
+        }
+      },
+      `Vinculado a ${cliente.nombre ?? cliente.cust_id}`,
+      true,
+      `El cliente N° ${cliente.cust_id} · ${cliente.nombre} se creó, pero el chat no se vinculó. `,
+    );
+    // A failure may be someone else's change of the chat: show how it is now.
+    if (!hecho) onCambio();
+    setPorVincular(hecho ? null : { ...cliente, chat_vinculado: null });
+  };
+  const recargarChat = useRef(onCambio);
+  useEffect(() => {
+    recargarChat.current = onCambio;
+  });
+  const esperandoAlta = altaPendiente && !chat.cust_id;
+  useEffect(() => {
+    if (!esperandoAlta) return undefined;
+    const reloj = setInterval(() => recargarChat.current(), REVISAR_ALTA_MS);
+    return () => clearInterval(reloj);
+  }, [esperandoAlta]);
   const estado = (nuevo, mensaje) => accion(() => api.put(`/whatsapp/chats/${chat.chat_id}/estado`, { estado: nuevo }), mensaje);
 
   // Familiar (owner L10): only the owner of the chat's line marks it; the backend hides it from everyone else.
@@ -333,10 +376,20 @@ export default function ClientePanel({ id, detalle, abierto, onCerrar, onCambio,
             ocupado={ocupado}
             onElegir={vincular}
           />
+          {esperandoAlta && (
+            <p className={styles.panelNota} role="status">
+              Cuando GBP confirme el alta, este chat se vincula solo. No crees el cliente de nuevo.
+            </p>
+          )}
           <div className={styles.panelAcciones}>
-            {puedeCrear && (
-              <button type="button" className="btn-tesla outline-subtle-primary sm" disabled={ocupado} onClick={() => setAlta(true)}>
-                <UserPlus size={14} aria-hidden="true" /> Nuevo cliente
+            {porVincular && (
+              <button type="button" className="btn-tesla outline-subtle-primary sm" disabled={ocupado} onClick={() => vincularCreado(porVincular)}>
+                <Building2 size={14} aria-hidden="true" /> Vincular N° {porVincular.cust_id}
+              </button>
+            )}
+            {puedeCrear && !porVincular && (
+              <button type="button" className="btn-tesla outline-subtle-primary sm" disabled={ocupado} onClick={abrirAlta}>
+                <UserPlus size={14} aria-hidden="true" /> Crear cliente
               </button>
             )}
             {chat.estado === 'pendiente' ? (
@@ -368,9 +421,16 @@ export default function ClientePanel({ id, detalle, abierto, onCerrar, onCambio,
             <ClienteAltaModal
               isOpen
               onClose={() => setAlta(false)}
-              onCreated={vincularAlta}
-              onElegido={vincularAlta}
-              inicial={{ telefono: telefono(chat.telefono), nombre: chat.nombre ?? '' }}
+              onCreated={vincularCreado}
+              onElegido={elegirExistente}
+              onPendiente={setAltaPendiente}
+              inicial={{
+                telefono: telefono(chat.telefono),
+                nombre: chat.nombre ?? '',
+                vendedor: chat.vendedor?.sm_id ?? null,
+                chatId: chat.chat_id,
+              }}
+              sugerencias={sugerencias}
             />
           )}
         </>

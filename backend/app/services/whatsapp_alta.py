@@ -1,0 +1,108 @@
+"""WhatsApp "Crear cliente" (owner 23/12): what a chat offers to preload the customer form with, and the link of the
+chat to the customer once created ("y si se carga se auto vincule").
+
+`sugerencias` only suggests: a person accepts each one. It reads the customer's own messages (never ours nor deleted
+ones) among the chat's latest `ULTIMOS`:
+- a CUIT/CUIL with a right check digit;
+- a DNI when the text says so ("DNI 30.111.222") or the whole message is one: any other 7-8 digits may be an order, a
+  price or a phone;
+- an email.
+It also answers the customers that already have the chat's phone, to link one instead of creating a duplicate.
+
+`vincular_chat` runs after the customer is committed, whoever ended the create (the request, the `odoo.clientes` worker
+or a person resolving it), with the permission and the rules of the manual link (`whatsapp_vinculos.vincular`). It never
+raises: a link that fails leaves the customer as created and the chat as it was.
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+from typing import Any, Iterable, Optional
+
+from sqlalchemy.orm import Session
+
+from app.models.usuario import Usuario
+from app.models.whatsapp import WhatsappChat, WhatsappMessage
+from app.services import telefonos, whatsapp_vinculos
+from app.services.afip_service import validar_cuit
+from app.services.anura.registro import clientes_de
+from app.services.cliente_contacto import ContactoError
+from app.services.permisos_service import verificar_permiso
+
+logger = logging.getLogger(__name__)
+
+PERMISO_VINCULAR = "whatsapp.vincular"
+ULTIMOS = 200
+MAX_POR_TIPO = 3
+
+_NUMERO_DNI = r"[0-9]{1,2}\.?[0-9]{3}\.?[0-9]{3}"
+_CUIT = re.compile(
+    r"(?<![0-9])(?:20|23|24|27|30|33|34)[-. ]?[0-9]{2}\.?[0-9]{3}\.?[0-9]{3}[-. ]?[0-9](?![0-9])", re.ASCII
+)
+_DNI = re.compile(rf"\bdni\b[^0-9]{{0,15}}({_NUMERO_DNI})(?![0-9])", re.IGNORECASE)
+_SOLO_DNI = re.compile(rf"\s*({_NUMERO_DNI})\s*\.?\s*")
+_EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+", re.ASCII)
+
+
+def _digitos(texto: str) -> str:
+    return re.sub(r"[^0-9]", "", texto)
+
+
+def _documentos(texto: str) -> Iterable[tuple[str, str]]:
+    for encontrado in _CUIT.findall(texto):
+        if validar_cuit(_digitos(encontrado)):
+            yield "CUIT", _digitos(encontrado)
+    solo = _SOLO_DNI.fullmatch(texto)
+    for encontrado in [solo.group(1)] if solo else _DNI.findall(texto):
+        yield "DNI", _digitos(encontrado)
+
+
+def sugerencias(db: Session, chat_id: int, telefono: str) -> dict[str, Any]:
+    """`{clientes, documentos, emails}` of a chat the caller checked the user may read, the newest first."""
+    mensajes = (
+        db.query(WhatsappMessage.body)
+        .filter(
+            WhatsappMessage.chat_id == chat_id,
+            WhatsappMessage.from_me.is_(False),
+            WhatsappMessage.body.isnot(None),
+            WhatsappMessage.revoked_at.is_(None),
+        )
+        .order_by(WhatsappMessage.ts.desc(), WhatsappMessage.id.desc())
+        .limit(ULTIMOS)
+    )
+    # Dicts keep the first time each one is seen: the newest message that says it.
+    documentos: dict[tuple[str, str], None] = {}
+    emails: dict[str, None] = {}
+    for (texto,) in mensajes:
+        documentos.update(dict.fromkeys(_documentos(texto)))
+        emails.update(dict.fromkeys(e.lower() for e in _EMAIL.findall(texto)))
+    numero = telefonos.externo(telefono)
+    return {
+        "clientes": clientes_de(db, [numero]).get(numero, []) if numero else [],
+        "documentos": [{"tipo": tipo, "numero": n} for tipo, n in list(documentos)[:MAX_POR_TIPO]],
+        "emails": list(emails)[:MAX_POR_TIPO],
+    }
+
+
+def vincular_chat(db: Session, chat_id: Optional[int], cust_id: int, usuario_id: Optional[int]) -> Optional[int]:
+    """Link the chat a create started from to its customer, on behalf of `usuario_id`; the chat id when it is linked to
+    that customer, else None. Call it with nothing pending in the session: it commits or rolls back."""
+    if chat_id is None or usuario_id is None:
+        return None
+    try:
+        usuario = db.get(Usuario, usuario_id)
+        if usuario is None or not usuario.activo or not verificar_permiso(db, usuario, PERMISO_VINCULAR):
+            return None
+        chat = db.get(WhatsappChat, chat_id)
+        if chat is not None and chat.cust_id == cust_id:
+            return chat_id
+        whatsapp_vinculos.vincular(db, chat_id, cust_id, usuario_id)
+        return chat_id
+    except ContactoError as error:
+        db.rollback()
+        logger.warning("whatsapp.alta: chat %s not linked to new cust_id %s (%s)", chat_id, cust_id, error.status)
+    except Exception as error:  # noqa: BLE001 - the customer is created: a failed link never fails the create
+        db.rollback()
+        logger.error("whatsapp.alta: chat %s not linked to new cust_id %s (%s)", chat_id, cust_id, type(error).__name__)
+    return None

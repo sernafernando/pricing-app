@@ -1,4 +1,4 @@
-"""Prefill for a new DNI customer from ARCA's Padrón A13 (cargador-dni-consumidor-final).
+"""Prefill for a new customer from ARCA's Padrón A13 (cargador-dni-consumidor-final).
 
 Owner (21/12): "si se pone un DNI no te cargue como monotributista sino com cons. final" and "si consultás A13 pero
 no A5 en DNI?". With a DNI the fiscal condition stays Consumidor Final (`clientes_alta.CONSUMIDOR_FINAL`): this
@@ -6,6 +6,7 @@ answers name and address only, never a condition, and never calls the Constancia
 
 1. A13 search by document -> the CUIT/CUIL list (several: the user picks one).
 2. A13 `getPersona` on each -> name and address.
+A CUIT/CUIL goes straight to 2 (owner 23/12, from WhatsApp: its legal name); its fiscal condition is chosen by the user.
 3. Nothing found, or ARCA failing or not configured -> an empty list and a reason: the user loads the data by hand.
 
 No DB connection is held during the ARCA calls (S12). Logs never carry the document or the CUIT.
@@ -22,13 +23,15 @@ from sqlalchemy.orm import Session
 from app.core.database import release_connection
 from app.models.tb_state import TBState
 from app.services import afip_padron_dni
-from app.services.afip_service import AfipService, AfipServiceError
+from app.services.afip_service import AfipService, AfipServiceError, validar_cuit
 from app.services.gbp.clientes import PAIS_ARGENTINA
 
 logger = logging.getLogger(__name__)
 
 NOMBRE_MAX = 100
 MOTIVO_SIN_DATOS = "ARCA no tiene datos para ese DNI. Cargalos a mano."
+MOTIVO_SIN_DATOS_CUIT = "ARCA no tiene datos para ese CUIT/CUIL. Cargalos a mano."
+MOTIVO_CUIT_INVALIDO = "El CUIT/CUIL no es válido: revisá el número."
 MOTIVO_ERROR = "No se pudo consultar ARCA. Cargá los datos a mano."
 # Words that do not tell provinces apart ("Ciudad Autónoma de Buenos Aires" vs ARCA's "CIUDAD AUTONOMA BUENOS AIRES").
 _VACIAS = {"DE", "DEL", "LA", "PROVINCIA"}
@@ -89,6 +92,21 @@ async def datos_dni(db: Session, documento: str) -> dict[str, Any]:
     if not personas:
         return {"documento": documento, "personas": [], "motivo": MOTIVO_ERROR if cuits else MOTIVO_SIN_DATOS}
     return {"documento": documento, "personas": personas, "motivo": None}
+
+
+async def datos_cuit(db: Session, cuit: str) -> dict[str, Any]:
+    """The `datos_dni` answer for an 11-digit CUIT/CUIL: that one persona, or none and why."""
+    if not validar_cuit(cuit):
+        return {"documento": cuit, "personas": [], "motivo": MOTIVO_CUIT_INVALIDO}
+    provincias = _provincias(db)
+    release_connection(db)
+    try:
+        persona = _persona(cuit, await afip_padron_dni.persona_a13(AfipService(), cuit), provincias)
+    except AfipServiceError as error:
+        logger.warning("clientes.alta.padron: A13 getPersona failed (%s)", error.message)
+        inexistente = "inexistente" in (error.detail or "").lower()
+        return {"documento": cuit, "personas": [], "motivo": MOTIVO_SIN_DATOS_CUIT if inexistente else MOTIVO_ERROR}
+    return {"documento": cuit, "personas": [persona], "motivo": None}
 
 
 def provincia_id(db: Session, nombre: Optional[str]) -> Optional[int]:

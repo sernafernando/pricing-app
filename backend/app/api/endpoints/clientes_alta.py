@@ -1,11 +1,13 @@
 """Creating a customer from Pricing (cargador-clientes PR3, S10): the form's options, the search by document, the ARCA
-A13 prefill for a DNI, and the create (GBP first, then Odoo with the same number). Every route needs `clientes.crear`
+A13 prefill, and the create (GBP first, then Odoo with the same number). Every route needs `clientes.crear`
 (S1).
 
 Errors are `{codigo, detail, ...}` at the root of the body: a dict `detail` without `code` passes the global handler
 as is (the WhatsApp shape)."""
 
 from __future__ import annotations
+
+import re
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
@@ -19,7 +21,7 @@ from app.schemas.clientes_alta import (
     AltaClienteOut,
     BuscarDocumentoOut,
     OpcionesAltaOut,
-    PadronDniOut,
+    PadronOut,
     ResolverPendienteIn,
     ResolverPendienteOut,
     RevisarPendienteIn,
@@ -66,20 +68,26 @@ def buscar(
     }
 
 
-@router.get("/padron", response_model=PadronDniOut)
+@router.get("/padron", response_model=PadronOut)
 async def padron(
     documento: str = Query("", max_length=100),
     _user: Usuario = Depends(require_permiso(PERMISO)),
     db: Session = Depends(get_async_db),
 ) -> dict:
-    """Prefill for a DNI from ARCA's Padrón A13 only (owner 21/12): the CUIT/CUIL list of the DNI (several: the user
-    picks) with each one's name and address. Never the Constancia (A5) and never a fiscal condition: a DNI customer
-    is Consumidor Final. Nothing found or ARCA failing answers 200 with no personas and a `motivo` (load by hand).
-    400 `documento_invalido` when it is not a DNI (7 or 8 digits)."""
+    """Prefill from ARCA's Padrón A13 only (owner 21/12): the CUIT/CUIL list of a DNI (several: the user picks), or the
+    CUIT/CUIL given, with each one's name and address. Never the Constancia (A5) and never a fiscal condition: a DNI
+    customer is Consumidor Final, a CUIT's is chosen by the user. Nothing found or ARCA failing answers 200 with no
+    personas and a `motivo` (load by hand). 400 `documento_invalido` when it has not 7, 8 or 11 digits."""
     normalizado = _normalizar(documento)
+    if re.fullmatch(r"[0-9]{11}", normalizado):
+        return await clientes_alta_padron.datos_cuit(db, normalizado)
     if not normalizado.isdigit() or len(normalizado) not in servicio.LARGOS_DOCUMENTO["DNI"]:
         raise HTTPException(
-            status_code=400, detail={"codigo": "documento_invalido", "detail": "El DNI tiene que tener 7 u 8 dígitos."}
+            status_code=400,
+            detail={
+                "codigo": "documento_invalido",
+                "detail": "El DNI tiene que tener 7 u 8 dígitos y el CUIT/CUIL, 11.",
+            },
         )
     return await clientes_alta_padron.datos_dni(db, normalizado)
 
@@ -96,7 +104,8 @@ async def crear(
     of it in progress (`alta_en_curso`) or an earlier create of it still being confirmed in GBP
     (`alta_por_confirmar`); 502 GBP refused; 503 GBP write off, or outcome unknown (`gbp_incierto`: the
     `odoo.clientes` worker confirms it by a live GBP read, and the document stays blocked meanwhile). `odoo_estado` is
-    `pendiente` when Odoo failed: the worker retries it."""
+    `pendiente` when Odoo failed: the worker retries it. With `whatsapp_chat_id` the chat is linked to the customer
+    (`chat_vinculado`), needing `whatsapp.vincular`; a link that fails never fails the create."""
     try:
         return await servicio.crear(db, datos, user)
     except servicio.AltaError as error:

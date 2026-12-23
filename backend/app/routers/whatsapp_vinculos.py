@@ -26,12 +26,13 @@ from app.schemas.whatsapp_vinculos import (
     NumeroListaOut,
     NumeroOut,
     NumerosListaOut,
+    SugerenciasAltaOut,
     VincularIn,
     VinculoOut,
     interno_out,
     numero_out,
 )
-from app.services import whatsapp_internos
+from app.services import whatsapp_accesos, whatsapp_alta, whatsapp_bandeja, whatsapp_internos
 from app.services import whatsapp_vinculos as servicio
 from app.services.permisos_service import verificar_permiso
 from app.services import cliente_contacto
@@ -42,6 +43,7 @@ router = APIRouter(prefix="/whatsapp", tags=["whatsapp"])
 
 PERMISO = "whatsapp.vincular"
 PERMISO_CONFIG = "whatsapp.config"
+PERMISO_VER = "whatsapp.ver"
 
 
 def _rechazo(error: ContactoError) -> HTTPException:
@@ -102,6 +104,22 @@ def listar_numeros(
     if solo_internos:
         conteos = {"interno": conteos["interno"]}
     return NumerosListaOut(items=[numero_out(n, NumeroListaOut) for n in items], total=total, conteos=conteos)
+
+
+@router.get("/chats/{chat_id}/alta", response_model=SugerenciasAltaOut)
+def sugerencias_alta(
+    chat_id: int = Path(..., ge=1),
+    _: Usuario = Depends(require_permiso(PERMISO)),
+    user: Usuario = Depends(require_permiso(PERMISO_VER)),
+    db: Session = Depends(get_db),
+) -> SugerenciasAltaOut:
+    """What the chat offers to "Crear cliente". It reads messages: `whatsapp.ver` too, and 404 when the chat is not the
+    user's to read, as its messages are."""
+    try:
+        chat, _otros = whatsapp_bandeja.chat(db, chat_id, whatsapp_accesos.lector_de(db, user))
+    except ContactoError as error:
+        raise _rechazo(error) from error
+    return SugerenciasAltaOut.model_validate(whatsapp_alta.sugerencias(db, chat_id, chat.telefono))
 
 
 @router.post("/chats/{chat_id}/vincular", response_model=VinculoOut)

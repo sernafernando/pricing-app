@@ -32,6 +32,9 @@ igual"):
 6. The Odoo partner with the same number, as the system operator. If that fails, the row stays `pendiente` and the
    `odoo.clientes` worker retries it; GBP is never called again for it.
 
+7. A create started from a WhatsApp chat (`whatsapp_chat_id`) links that chat to the new customer
+   (`services/whatsapp_alta.vincular_chat`). The claim keeps the chat, so a create that ends later links it too.
+
 A claim nobody could settle is resolved by a person from the screen (`services/clientes_alta_pendiente`).
 
 Logs carry the cust_id and the document type only, never the document, name, phone or email.
@@ -41,7 +44,7 @@ from __future__ import annotations
 
 import logging
 import re
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass, fields, replace
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
@@ -69,7 +72,7 @@ from app.models.tb_fiscal_class import TBFiscalClass
 from app.models.tb_state import TBState
 from app.models.usuario import Usuario
 from app.schemas.clientes_alta import AltaClienteIn
-from app.services import cliente_contacto
+from app.services import cliente_contacto, whatsapp_alta
 from app.services.erp_worker_client import ERPWorkerClient
 from app.services.gbp.clientes import (
     PAIS_ARGENTINA,
@@ -117,6 +120,8 @@ PLAZO_AUSENCIA = timedelta(minutes=30)
 
 # Where a claim's `datos` keeps the number GBP gave, next to the `AltaValida` fields.
 CLAVE_NUMERO_GBP = "gbp_cust_id"
+# And the WhatsApp chat the create started from, to link it whenever the create ends.
+CLAVE_CHAT = "whatsapp_chat_id"
 
 _EMAIL = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
 
@@ -345,8 +350,9 @@ def como_utc(valor: datetime) -> datetime:
     return valor if valor.tzinfo else valor.replace(tzinfo=timezone.utc)
 
 
-def reclamar(db: Session, alta: AltaValida, usuario_id: Optional[int]) -> datetime:
-    """Claim the document for this create, committed at once (S12); returns the claim's time. Raises 409
+def reclamar(db: Session, alta: AltaValida, usuario_id: Optional[int], chat_id: Optional[int] = None) -> datetime:
+    """Claim the document for this create, committed at once (S12), with the WhatsApp chat it started from; returns the
+    claim's time. Raises 409
     `alta_en_curso` while another create holds it, or `alta_por_confirmar` while an unknown GBP outcome of it is
     being confirmed (a stale `en_curso` claim is turned `incierto` here so the worker checks it)."""
     momento = ahora_utc()
@@ -354,7 +360,7 @@ def reclamar(db: Session, alta: AltaValida, usuario_id: Optional[int]) -> dateti
         AltaClienteEnCurso(
             documento=alta.documento,
             estado=ALTA_EN_CURSO,
-            datos=asdict(alta),
+            datos=asdict(alta) if chat_id is None else {**asdict(alta), CLAVE_CHAT: chat_id},
             creado_por_usuario_id=usuario_id,
             creado_el=momento,
             actualizado_el=momento,
@@ -416,7 +422,13 @@ def recordar_numero_gbp(reclamo: AltaClienteEnCurso, cust_id: int) -> None:
 
 def alta_del_reclamo(reclamo: AltaClienteEnCurso) -> AltaValida:
     """The validated create a claim keeps."""
-    return AltaValida(**{campo: valor for campo, valor in reclamo.datos.items() if campo != CLAVE_NUMERO_GBP})
+    propios = {campo.name for campo in fields(AltaValida)}
+    return AltaValida(**{campo: valor for campo, valor in reclamo.datos.items() if campo in propios})
+
+
+def chat_del_reclamo(reclamo: AltaClienteEnCurso) -> Optional[int]:
+    """The WhatsApp chat the create started from, if any."""
+    return (reclamo.datos or {}).get(CLAVE_CHAT)
 
 
 def solo_el_creado(reclamo: AltaClienteEnCurso, encontrados: dict[int, Any]) -> dict[int, Any]:
@@ -654,7 +666,7 @@ async def crear(db: Session, datos: AltaClienteIn, usuario: Usuario) -> dict[str
     usuario_id = usuario.id
     alta = validar(db, datos)
     alta = replace(alta, sm_id=elegir_vendedor(db, usuario, datos.sm_id))
-    reclamado_el = reclamar(db, alta, usuario_id)
+    reclamado_el = reclamar(db, alta, usuario_id, datos.whatsapp_chat_id)
     try:
         existentes = buscar(db, alta.documento)
         if existentes:
@@ -672,7 +684,15 @@ async def crear(db: Session, datos: AltaClienteIn, usuario: Usuario) -> dict[str
     fila = _guardar(db, alta, cust_id, usuario_id)
     odoo_estado = await _crear_en_odoo(db, fila)
     logger.info("clientes.alta: created cust_id %s (type %s), Odoo %s", cust_id, alta.documento_tipo, odoo_estado)
-    return {"cust_id": cust_id, "nombre": alta.nombre, "documento": alta.documento, "odoo_estado": odoo_estado}
+    # Last: it commits, and no transaction may be open during the Odoo call.
+    chat_vinculado = whatsapp_alta.vincular_chat(db, datos.whatsapp_chat_id, cust_id, usuario_id)
+    return {
+        "cust_id": cust_id,
+        "nombre": alta.nombre,
+        "documento": alta.documento,
+        "odoo_estado": odoo_estado,
+        "chat_vinculado": chat_vinculado,
+    }
 
 
 # Public steps of the create, for another channel's create of a customer (tn-pedidos-gbp: the Tienda Nube buyer).

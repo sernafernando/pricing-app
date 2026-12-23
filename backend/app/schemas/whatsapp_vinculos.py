@@ -55,6 +55,25 @@ class ClienteBuscadoOut(BaseModel):
     cust_city: Optional[str]
 
 
+class ClienteDelTelefonoOut(BaseModel):
+    cust_id: int
+    nombre: str
+
+
+class DocumentoSugeridoOut(BaseModel):
+    tipo: Literal["DNI", "CUIT"]
+    numero: str
+
+
+class SugerenciasAltaOut(BaseModel):
+    """What a chat offers to create its customer: the customers that already have its phone, and the documents and
+    emails the customer wrote. Suggestions a person accepts, never confirmed data."""
+
+    clientes: List[ClienteDelTelefonoOut]
+    documentos: List[DocumentoSugeridoOut]
+    emails: List[str]
+
+
 class VincularIn(BaseModel):
     cust_id: int = Field(..., ge=1)
 
