@@ -18,6 +18,9 @@ from decimal import Decimal
 
 import pytest
 
+from app.core.database import Base
+from app.models.dinero_a_cuenta import DineroACuenta
+from app.models.pedido_compra_ingresos import PedidoCompraIngreso
 from app.models.compra_evento import CompraEvento
 from app.models.compras_papelera import ComprasPapelera
 from app.models.configuracion import Configuracion
@@ -268,6 +271,54 @@ class TestBatchPuedeEliminar:
         assert resultado[p_borrador.id] is True
         assert resultado[p_aprobado.id] is False
         assert resultado[p_cancelado_reciente.id] is False
+
+    def test_el_listado_y_el_borrado_dicen_lo_mismo_de_un_pedido_con_mercaderia(
+        self, db, empresa, proveedor, active_user
+    ):
+        con = _crear_pedido(db, empresa, proveedor, active_user.id)
+        sin = _crear_pedido(db, empresa, proveedor, active_user.id)
+        db.add(PedidoCompraIngreso(id=1, pedido_id=con.id, cantidad_recibida=Decimal("1"), usuario_id=active_user.id))
+        db.flush()
+        assert papelera_service._calcular_puede_eliminar_pedidos_batch(db, [con, sin]) == {con.id: False, sin.id: True}
+        assert papelera_service.puede_eliminar_pedido(db, con)[0] is False
+
+    def test_el_listado_y_el_borrado_dicen_lo_mismo_de_una_op_con_dinero_a_cuenta(
+        self, db, empresa, proveedor, active_user
+    ):
+        vieja = datetime.now(UTC) - timedelta(days=60)
+        con = _crear_op(db, empresa, proveedor, active_user.id, updated_at=vieja)
+        sin = _crear_op(db, empresa, proveedor, active_user.id, updated_at=vieja)
+        db.add(
+            DineroACuenta(
+                id=1,
+                proveedor_id=proveedor.id,
+                empresa_id=empresa.id,
+                monto=Decimal("1"),
+                moneda="ARS",
+                origen_op_id=con.id,
+                creado_por_id=active_user.id,
+            )
+        )
+        db.flush()
+        assert papelera_service._calcular_puede_eliminar_ops_batch(db, [con, sin]) == {con.id: False, sin.id: True}
+        assert papelera_service.puede_eliminar_op(db, con)[0] is False
+
+    @pytest.mark.parametrize(
+        ("tabla", "bloqueos", "borradas"),
+        [
+            ("pedidos_compra", papelera_service._BLOQUEOS_PEDIDO, {"compras_oc_match_jobs.pedido_id"}),
+            ("ordenes_pago", papelera_service._BLOQUEOS_OP, set()),
+        ],
+    )
+    def test_toda_fk_que_bloquea_esta_contemplada(self, tabla, bloqueos, borradas):
+        """Una FK nueva sin CASCADE ni SET NULL vuelve a dar error al eliminar: sumarla a los bloqueos."""
+        bloquean = {
+            f"{t.name}.{fk.parent.name}"
+            for t in Base.metadata.tables.values()
+            for fk in t.foreign_keys
+            if fk.column.table.name == tabla and (fk.ondelete or "").upper() not in ("CASCADE", "SET NULL")
+        }
+        assert bloquean == {f"{c.class_.__tablename__}.{c.key}" for c, _ in bloqueos} | borradas
 
     def test_pedidos_batch_vacio(self, db):
         assert papelera_service._calcular_puede_eliminar_pedidos_batch(db, []) == {}

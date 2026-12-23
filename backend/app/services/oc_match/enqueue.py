@@ -180,6 +180,29 @@ def delete_jobs_for_attachment(db: Session, attachment_id: int) -> int:
     return len(jobs)
 
 
+def lock_jobs_of_pedido(db: Session, pedido_id: int) -> None:
+    """Wait for a worker saving a job of this pedido, and keep it out until the commit.
+
+    The worker locks its job and then the pedido (``worker._persist``): whoever takes both must do it in that order.
+    """
+    db.execute(select(OcMatchJob.id).where(OcMatchJob.pedido_id == pedido_id).order_by(OcMatchJob.id).with_for_update())
+
+
+def delete_jobs_for_pedido(db: Session, pedido_id: int) -> int:
+    """
+    Drop the OC-match jobs of a pedido, whatever their status, before the row is deleted (RESTRICT).
+
+    A running one needs no more: its worker only writes while the job is still its own, so it drops the result.
+    """
+    jobs = db.execute(select(OcMatchJob).where(OcMatchJob.pedido_id == pedido_id)).scalars().all()
+    for job in jobs:
+        db.delete(job)
+    db.flush()
+    if jobs:
+        logger.info("oc-match deleted %s job(s) for pedido_id=%s", len(jobs), pedido_id)
+    return len(jobs)
+
+
 def queue_retry(db: Session, job: OcMatchJob, refrescar_doc_refs: bool = False) -> OcMatchJob:
     """Move a retryable ``error`` job back to ``queued``.
 

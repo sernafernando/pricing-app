@@ -51,5 +51,8 @@ Sí. En **Ver detalle**, con permiso de gestionar órdenes de compra, **Editar**
 **¿Qué es “Pendiente vínculo ERP”?**
 Cuando marcás **Cargada en ERP**, tras la ventana de arrepentimiento el sistema refresca el espejo de facturas y trata de vincular por número. Acepta formas equivalentes (p. ej. `0047-00289132` en la constancia y `00289132` en el ERP). Si no hay una CT única (todavía no llegó al espejo, o el número es ambiguo), la constancia queda pendiente. Filtralo en Pedidos → Estado → **Pendiente vínculo ERP**, o usá el badge en el detalle para abrir **Vincular** a mano; al vincular la CT correcta el badge se limpia aunque el formato del número no sea idéntico.
 
+**¿Qué pedidos se pueden eliminar definitivamente?**
+Con el permiso **administracion.eliminar_compras_basura**, los que están en borrador, y los cancelados una vez cumplido el período de retención, si nunca se aprobaron ni tienen imputaciones. Sus lecturas de **OC Match** se borran con el pedido, también si hay una en curso. No se puede eliminar un pedido con etiqueta de retiro, mercadería recibida o parciales cargados en **Depósito**, ni una orden de pago anulada que generó dinero a cuenta o tiene cheques asociados: en esos casos no aparece el botón y, si el dato se cargó mientras tanto, el mensaje dice cuál es el motivo.
+
 **¿Por qué el botón Cerrar del detalle del pedido queda siempre a la vista?**
 En **Ver detalle**, el contenido largo (líneas, facturas, OC) hace scroll adentro del modal; la barra de acciones con **Cerrar** queda fija abajo del diálogo para no tener que bajar hasta el final.
