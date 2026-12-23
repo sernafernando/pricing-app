@@ -129,7 +129,9 @@ describe('the same number in both screens', () => {
     const metricas = await visit(`/metricas-ml${search}`);
     const audit = await visit(`/auditoria-stock${search}${search ? '&' : '?'}solo_ventas=1`);
     expect(audit.params).toEqual(metricas.params);
-    expect(audit.ranking).toEqual(metricas.ranking);
+    // Stock is read by row in the audit, whose table counts so.
+    const { stock_by_row: _byRow, ...ranking } = audit.ranking;
+    expect(ranking).toEqual(metricas.ranking);
     expect(audit.cards).toEqual(metricas.cards);
   });
 

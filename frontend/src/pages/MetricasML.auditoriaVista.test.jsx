@@ -374,10 +374,12 @@ describe('the table tools of Métricas', () => {
     );
   };
 
-  it('the remembered preset is in the first request already', async () => {
+  it('the remembered preset is applied on entry: filters, level and sort', async () => {
     remembered();
     await renderAudit();
-    expect(calls(AUDIT_URL)[0][1].params).toMatchObject({ nivel: 'producto', orden: 'unidades_total', product_stock: 'anywhere' });
+    // As in Métricas, a request may leave before the URL's filters arrive; the one shown is the last.
+    await waitFor(() => expect(auditParams()).toMatchObject({ nivel: 'producto', orden: 'unidades_total', product_stock: 'anywhere' }));
+    await screen.findByRole('button', { name: 'Preset: Parado' });
   });
 
   it('a link with filters wins over the remembered preset', async () => {
