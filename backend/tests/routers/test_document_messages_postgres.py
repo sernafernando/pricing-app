@@ -235,6 +235,21 @@ def test_a_mention_rings_once_and_says_which_sale(client, db, usuario, otro, pub
     assert db.query(Notificacion).count() == 1
 
 
+def test_saving_the_same_text_only_counts_when_it_mentions_someone_new(client, db, otro) -> None:  # noqa: F811
+    pedido = _guardar(client)["id"]
+    permisos, otro.permisos_demo[otro.id] = otro.permisos_demo[otro.id], set()
+    mensaje = _escribir(client, pedido, "@Carla Demo mirá")
+    igual = client.patch(f"{CHAT}/{mensaje['id']}", json={"body": "@Carla Demo mirá", "mentions": []}).json()
+    assert (igual["edited_at"], db.query(Notificacion).count()) == (None, 0)
+
+    otro.permisos_demo[otro.id] = permisos  # now she may see it
+    nombrada = {"body": "@Carla Demo mirá", "mentions": [otro.id]}
+    guardado = client.patch(f"{CHAT}/{mensaje['id']}", json=nombrada).json()
+    assert ([m["id"] for m in guardado["mentions"]], guardado["edited_at"] is not None) == ([otro.id], True)
+    assert client.patch(f"{CHAT}/{mensaje['id']}", json=nombrada).json()["edited_at"] == guardado["edited_at"]
+    assert db.query(Notificacion).count() == 1
+
+
 @pytest.mark.parametrize("falta", ["permiso", "campana", "vendedor", "activo"])
 def test_who_cannot_see_the_sale_or_has_no_bell_is_not_mentioned(client, db, otro, falta) -> None:  # noqa: F811
     pedido = _guardar(client)["id"]

@@ -4,6 +4,13 @@ import { useSSEChannel } from '../../hooks/useSSEChannel';
 
 export const CHANNEL = 'document-messages:changed';
 
+/** What was read over what is on the screen, or null when something may be missing in between. */
+function over(previous, read) {
+  const end = read.at(-1)?.id;
+  if (!previous.messages?.some(({ id }) => id <= end) || !(previous.messages[0].id >= end)) return null;
+  return { ...previous, messages: [...read, ...previous.messages.filter(({ id }) => id < end)] };
+}
+
 /** Messages and history of a document, newest first, and what is done with them. `version` changes when the document
  * was saved: its history has something new. */
 export function useDocumentMessages(kind, documentId, version) {
@@ -17,21 +24,29 @@ export function useDocumentMessages(kind, documentId, version) {
   const refresh = useCallback(async () => {
     last.current += 1;
     const turn = last.current;
+    const messages = [];
     try {
       const { data } = await api.get(url);
-      const messages = [...data.messages];
+      if (turn !== last.current) return;
+      messages.push(...data.messages);
       let hasMore = data.has_more;
+      setState((previous) => over(previous, messages.slice()) ?? previous); // at once, before the older ones
       // The older ones on the screen are read again too: they may have been edited, and nothing is left in between.
-      while (hasMore && messages.at(-1).id > oldest.current && turn === last.current) {
+      while (hasMore && messages.at(-1).id > oldest.current) {
         const page = (await api.get(url, { params: { before_id: messages.at(-1).id } })).data;
+        if (turn !== last.current) return;
         messages.push(...page.messages);
         hasMore = page.has_more;
       }
-      if (turn !== last.current) return;
       oldest.current = messages.at(-1)?.id ?? Infinity;
       setState({ messages, hasMore, error: false });
     } catch {
-      if (turn === last.current) setState((previous) => ({ ...previous, error: true }));
+      if (turn !== last.current) return;
+      const read = messages.slice();
+      setState((previous) => {
+        if (read.length === 0) return { ...previous, error: true };
+        return { ...(over(previous, read) ?? { messages: read, hasMore: true }), error: true };
+      });
     }
   }, [url]);
 
