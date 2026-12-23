@@ -25,7 +25,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import and_
 from app.core.database import SessionLocal
 from app.models.item_cost_list import ItemCostList
-from app.scripts._single_run import record_failure
+from app.scripts._single_run import erp_rows, record_failure
 
 
 def fetch_item_cost_list_from_erp():
@@ -38,7 +38,7 @@ def fetch_item_cost_list_from_erp():
     try:
         response = requests.get(url, params=params, timeout=120)
         response.raise_for_status()
-        data = response.json()
+        data = erp_rows(response.json())
 
         print(f"  ✓ Obtenidos {len(data)} registros")
         return data

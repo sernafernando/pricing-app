@@ -2,6 +2,11 @@
 
 from __future__ import annotations
 
+import importlib
+import inspect
+from contextlib import nullcontext
+from datetime import datetime
+from itertools import count, repeat
 from unittest.mock import AsyncMock, MagicMock
 
 import httpx
@@ -192,3 +197,89 @@ def test_a_step_of_the_complete_sync_that_saved_nothing_is_a_failure(script, ste
 
     assert exit_code(script, lambda: sync_completo.check_result(step, nothing)) == 1
     assert exit_code(script, lambda: sync_completo.check_result(step, nothing | {"actualizados": 50})) == 0
+
+
+STEPS = [
+    (getattr(sync_all_incremental, name).__module__, name)
+    for name in vars(sync_all_incremental)
+    if name
+    in {
+        "sync_transacciones_incrementales",
+        "sync_item_transactions_incremental",
+        "sync_details_incremental",
+        "sync_ml_orders_incremental",
+        "sync_ml_orders_detail_incremental",
+        "sync_ml_orders_shipping_updater",
+        "sync_items_publicados_incremental",
+        "sync_item_cost_history_incremental",
+        "sync_item_cost_list_incremental",
+        "sync_customers_incremental",
+        "sync_ml_users_data_incremental",
+        "sync_price_list_items_incremental",
+        "sync_item_storage_incremental",
+    }
+]
+MASTERS = [
+    ("app.scripts.sync_erp_master_tables_incremental", name)
+    for name in ("sync_brands", "sync_categories", "sync_subcategories", "sync_tax_names", "sync_items_incremental")
+]
+EVERY_READ = [(module.__name__, name) for module, name in ERP_SYNCS] + STEPS + MASTERS
+
+
+@pytest.mark.parametrize("answer", [[{"error": "No se encontró el tag result"}], [{"raw": "503"}], {"detail": "x"}])
+@pytest.mark.parametrize(("module", "name"), EVERY_READ, ids=[name for _, name in EVERY_READ])
+def test_an_erp_error_dressed_as_an_answer_is_a_failed_run(module, name, answer, script, monkeypatch) -> None:
+    """The parser answers 200 with an error row when the ERP fails: it is not "nothing new"."""
+    response = MagicMock()
+    response.json.return_value = answer
+    monkeypatch.setattr(httpx.AsyncClient, "get", AsyncMock(return_value=response))
+    monkeypatch.setattr(httpx.Client, "get", MagicMock(return_value=response))
+    monkeypatch.setattr("requests.get", MagicMock(return_value=response))
+    source = importlib.import_module(module)
+    db = MagicMock()
+    db.query.return_value.first.return_value = (1, 10)
+    dated = name in ("sync_price_list_items_incremental", "sync_item_storage_incremental")
+    # a date, or a number that grows on each read: the last one saved, then the last one there is
+    db.query.return_value.scalar.side_effect = repeat(datetime(2026, 12, 23)) if dated else count(10)
+    db.execute.return_value.all.return_value = [(1, 10)]
+    if hasattr(source, "SessionLocal"):
+        monkeypatch.setattr(source, "SessionLocal", lambda: db)
+    if hasattr(source, "get_background_db"):
+        monkeypatch.setattr(source, "get_background_db", lambda: nullcontext(db))
+
+    def work() -> None:
+        try:
+            result = getattr(source, name)(db)
+            if inspect.isawaitable(result):
+
+                async def wait():
+                    return await result
+
+                run(wait())
+        except (ValueError, TypeError) as exc:  # not caught by the step: `sync_all_incremental` records it
+            assert "ERP" in str(exc), exc
+            record_failure(str(exc))
+
+    assert exit_code(script, work) == 1
+
+
+def test_archived_orders_reads_an_erp_error_as_a_failure(script, monkeypatch) -> None:
+    response = MagicMock()
+    response.json.return_value = [{"error": "No se encontró el tag result"}]
+    monkeypatch.setattr(httpx.Client, "get", MagicMock(return_value=response))
+    with pytest.raises(ValueError, match="ERP"):
+        exit_code(script, lambda: sync_archived_orders.archive_missing_orders(dry_run=False, db=MagicMock()))
+
+
+ROW = {"comp_id": 1, "bra_id": 1, "soh_id": 5, "sohh_id": 6, "sod_id": 7, "poh_id": 5, "pod_id": 7, "cust_id": 9}
+
+
+@pytest.mark.parametrize(("module", "name"), ERP_SYNCS[:6] + ERP_SYNCS[7:8], ids=lambda value: str(value)[-40:])
+def test_a_commit_that_fails_is_a_failed_run(module, name, script, monkeypatch) -> None:
+    """The batch is lost whole, however few errors were counted."""
+    response = MagicMock()
+    response.json.return_value = [ROW | {"soh_id": n, "poh_id": n, "cust_id": n} for n in range(1, 251)]
+    monkeypatch.setattr(httpx.AsyncClient, "get", AsyncMock(return_value=response))
+    db = MagicMock()
+    db.commit.side_effect = RuntimeError("disk full")
+    assert exit_code(script, lambda: run(getattr(module, name)(db))) == 1

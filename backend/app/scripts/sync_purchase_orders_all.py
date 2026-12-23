@@ -43,7 +43,7 @@ from app.models.compra_evento import CompraEvento
 from app.models.pedido_compra import PedidoCompra
 from app.services.oc_mirror_sync_service import reabrir_si_quedo_pendiente
 from app.services.oc_recibido import bloquear_pedidos_de_oc, fijar_sobrante, fmt, recibido_en_pricing_por_pod, sobrante
-from app.scripts._single_run import record_failure, record_rows, single_run
+from app.scripts._single_run import erp_rows, record_failure, record_rows, single_run
 
 # URL del endpoint gbp-parser
 GBP_PARSER_URL = "http://localhost:8002/api/gbp-parser"
@@ -118,7 +118,7 @@ async def sync_purchase_order_header(db: Session, days: int = 7) -> tuple[int, i
                 },
             )
             resp_edit.raise_for_status()
-            data_edit = resp_edit.json()
+            data_edit = erp_rows(resp_edit.json())
             # Pase 2: por fecha de CREACIÓN (poh_cd) — OC NUEVAS cuyo poh_isEditingCd
             # el ERP no setea al crear. Hay que usar LOS DOS filtros, no uno solo.
             resp_new = await client.get(
@@ -130,13 +130,11 @@ async def sync_purchase_order_header(db: Session, days: int = 7) -> tuple[int, i
                 },
             )
             resp_new.raise_for_status()
-            data_new = resp_new.json()
+            data_new = erp_rows(resp_new.json())
 
         # Unir ambos pases, dedupe por (comp_id, bra_id, poh_id).
         merged: dict[tuple, dict] = {}
-        for rec in (data_edit if isinstance(data_edit, list) else []) + (
-            data_new if isinstance(data_new, list) else []
-        ):
+        for rec in data_edit + data_new:
             merged[(rec.get("comp_id"), rec.get("bra_id"), rec.get("poh_id"))] = rec
         data = list(merged.values())
 
@@ -297,8 +295,7 @@ async def sync_purchase_order_detail(db: Session, days: int = 7) -> tuple[int, i
                 },
             )
             resp_edit.raise_for_status()
-            data_edit = resp_edit.json()
-            data_edit = data_edit if isinstance(data_edit, list) else []
+            data_edit = erp_rows(resp_edit.json())
 
             # Pase B: por (bra_id, poh_id) de las OC del período — branch-aware.
             data_poh: list = []
@@ -314,9 +311,7 @@ async def sync_purchase_order_detail(db: Session, days: int = 7) -> tuple[int, i
                     },
                 )
                 resp_poh.raise_for_status()
-                rows = resp_poh.json()
-                if isinstance(rows, list):
-                    data_poh.extend(rows)
+                data_poh.extend(erp_rows(resp_poh.json()))
 
         # Unir ambos pases, dedupe por (comp_id, bra_id, poh_id, pod_id).
         merged: dict[tuple, dict] = {}
@@ -529,6 +524,7 @@ async def sync_purchase_order_detail(db: Session, days: int = 7) -> tuple[int, i
                 errores += 1
                 errores_por_tipo["commit_oc"] = errores_por_tipo.get("commit_oc", 0) + 1
                 print(f"\n  ❌ Error en commit de OC {oc_key}: {str(e)[:400]}")
+                record_failure(f"commit de OC {oc_key}: {str(e)[:200]}")
 
         try:
             db.commit()

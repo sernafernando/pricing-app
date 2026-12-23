@@ -25,7 +25,7 @@ from app.core.database import SessionLocal
 # Importar todos los modelos para evitar problemas de dependencias circulares
 import app.models  # noqa
 from app.models.mercadolibre_item_publicado import MercadoLibreItemPublicado
-from app.scripts._single_run import record_failure, record_rows
+from app.scripts._single_run import erp_rows, record_failure, record_rows
 
 API_URL = "http://localhost:8002/api/gbp-parser"
 
@@ -143,7 +143,7 @@ async def sync_items_publicados_incremental(db: Session):
         async with httpx.AsyncClient(timeout=180.0) as client:
             response = await client.get(API_URL, params=params_nuevos)
             response.raise_for_status()
-            items_nuevos = response.json()
+            items_nuevos = erp_rows(response.json())
 
         if items_nuevos:
             items_nuevos = [item for item in items_nuevos if convertir_a_entero(item.get("mlp_id"), 0) > ultimo_mlp_id]
@@ -170,7 +170,7 @@ async def sync_items_publicados_incremental(db: Session):
         async with httpx.AsyncClient(timeout=180.0) as client:
             response = await client.get(API_URL, params=params_modificados)
             response.raise_for_status()
-            items_modificados = response.json()
+            items_modificados = erp_rows(response.json())
 
         if items_modificados:
             print(f"   ✨ Recibidos {len(items_modificados)} items modificados (filtrados por ERP)")

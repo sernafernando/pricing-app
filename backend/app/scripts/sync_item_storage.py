@@ -30,6 +30,7 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.database import SessionLocal
 from app.models.tb_item_storage import TbItemStorage
+from app.scripts._single_run import erp_rows
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
 logger = logging.getLogger(__name__)
@@ -65,10 +66,7 @@ def fetch_item_storage_from_erp(
     response = requests.get(WORKER_URL, params=params, timeout=300)
     response.raise_for_status()
 
-    data = response.json()
-    if not isinstance(data, list):
-        logger.error(f"❌ Respuesta inesperada del worker: {type(data)}")
-        return []
+    data = erp_rows(response.json())
     return data
 
 

@@ -25,7 +25,7 @@ from app.core.database import SessionLocal
 # Importar todos los modelos para evitar problemas de dependencias circulares
 import app.models  # noqa
 from app.models.item_transaction import ItemTransaction
-from app.scripts._single_run import record_failure
+from app.scripts._single_run import erp_rows, record_failure
 import uuid
 
 
@@ -56,12 +56,7 @@ async def sync_item_transactions_incremental(db: Session):
         async with httpx.AsyncClient(timeout=120.0) as client:
             response = await client.get(url, params=params)
             response.raise_for_status()
-            items_data = response.json()
-
-        if not isinstance(items_data, list):
-            print("❌ Respuesta inválida del endpoint externo")
-            record_failure("líneas de comprobantes: respuesta inválida del ERP")
-            return 0, 0, 0
+            items_data = erp_rows(response.json())
 
         # Verificar si el API devuelve error
         if len(items_data) == 1 and "Column1" in items_data[0]:

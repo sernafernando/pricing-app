@@ -25,7 +25,7 @@ from app.core.database import SessionLocal
 # Importar todos los modelos para evitar problemas de dependencias circulares
 import app.models  # noqa
 from app.models.mercadolibre_order_header import MercadoLibreOrderHeader
-from app.scripts._single_run import record_failure
+from app.scripts._single_run import erp_rows, record_failure
 
 
 async def sync_ml_orders_incremental(db: Session):
@@ -55,12 +55,7 @@ async def sync_ml_orders_incremental(db: Session):
         async with httpx.AsyncClient(timeout=120.0) as client:
             response = await client.get(url, params=params)
             response.raise_for_status()
-            orders_data = response.json()
-
-        if not isinstance(orders_data, list):
-            print("❌ Respuesta inválida del endpoint externo")
-            record_failure("órdenes de ML: respuesta inválida del ERP")
-            return 0, 0, 0
+            orders_data = erp_rows(response.json())
 
         # Verificar si el API devuelve error
         if len(orders_data) == 1 and "Column1" in orders_data[0]:

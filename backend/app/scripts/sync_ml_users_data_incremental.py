@@ -28,7 +28,7 @@ from app.core.database import SessionLocal
 
 import app.models  # noqa
 from app.models.mercadolibre_user_data import MercadoLibreUserData
-from app.scripts._single_run import record_failure
+from app.scripts._single_run import erp_rows, record_failure
 
 API_URL = "http://localhost:8002/api/gbp-parser"
 API_TIMEOUT = 120.0
@@ -90,12 +90,7 @@ async def sync_ml_users_data_incremental(
         async with httpx.AsyncClient(timeout=API_TIMEOUT) as client:
             response = await client.get(API_URL, params=params)
             response.raise_for_status()
-            users_data = response.json()
-
-        if not isinstance(users_data, list):
-            print("❌ Respuesta inválida del endpoint externo")
-            record_failure("usuarios de ML: respuesta inválida del ERP")
-            return 0, 0, 0
+            users_data = erp_rows(response.json())
 
         if _is_empty_response(users_data):
             print("✅ No hay registros nuevos. Base de datos actualizada.")

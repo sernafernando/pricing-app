@@ -37,7 +37,7 @@ from sqlalchemy.orm import Session
 
 from app.core.database import SessionLocal
 from app.models.sale_order_header import SaleOrderHeader
-from app.scripts._single_run import record_failure, single_run
+from app.scripts._single_run import erp_rows, record_failure, single_run
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
 logger = logging.getLogger(__name__)
@@ -62,11 +62,7 @@ def fetch_erp_soh_ids(days: int = 180) -> set[tuple[int, int, int]]:
             },
         )
         response.raise_for_status()
-        data = response.json()
-
-    if not isinstance(data, list):
-        logger.warning("ERP devolvio formato inesperado, abortando")
-        return set()
+        data = erp_rows(response.json())
 
     erp_ids = set()
     for record in data:

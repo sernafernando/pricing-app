@@ -30,6 +30,7 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.database import SessionLocal, get_background_db
 from app.models.tb_price_list_items import TbPriceListItems
+from app.scripts._single_run import erp_rows
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
 logger = logging.getLogger(__name__)
@@ -65,10 +66,7 @@ def fetch_price_list_items_from_erp(
     response = requests.get(WORKER_URL, params=params, timeout=300)
     response.raise_for_status()
 
-    data = response.json()
-    if not isinstance(data, list):
-        logger.error(f"❌ Respuesta inesperada del worker: {type(data)}")
-        return []
+    data = erp_rows(response.json())
     return data
 
 

@@ -38,7 +38,7 @@ from app.core.database import SessionLocal
 # Importar todos los modelos para evitar problemas de dependencias circulares
 import app.models  # noqa
 from app.models.mercadolibre_item_publicado import MercadoLibreItemPublicado
-from app.scripts._single_run import record_failure, record_rows, single_run
+from app.scripts._single_run import erp_rows, record_failure, record_rows, single_run
 
 API_URL = "http://localhost:8002/api/gbp-parser"
 
@@ -176,7 +176,7 @@ async def sync_items_publicados_full(db: Session, smart_mode: bool = False, days
             try:
                 response = await client.get(API_URL, params=params)
                 response.raise_for_status()
-                data = response.json()
+                data = erp_rows(response.json())
 
                 if not data or len(data) == 0:
                     print("   ⏭️  Sin datos en este rango")

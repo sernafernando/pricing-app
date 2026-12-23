@@ -31,7 +31,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import and_, text
 from app.core.database import SessionLocal
 from app.models.commercial_transaction import CommercialTransaction
-from app.scripts._single_run import record_failure, record_rows, single_run
+from app.scripts._single_run import erp_rows, record_failure, record_rows, single_run
 from app.services.ct_cabecera_gbp import cabecera_desde_gbp, insertar_si_falta
 import logging
 from uuid import UUID
@@ -152,9 +152,7 @@ async def _leer_gbp(fecha_desde: datetime, fecha_hasta: datetime) -> list[dict]:
             },
         )
         response.raise_for_status()
-        data = response.json()
-    if not isinstance(data, list):
-        raise ValueError(f"unexpected ERP answer: {str(data)[:200]}")
+        data = erp_rows(response.json())
     if not data:
         return []
     if len(data) == 1 and "Column1" in data[0]:

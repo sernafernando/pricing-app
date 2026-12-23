@@ -39,7 +39,7 @@ from app.models.sale_order_header import SaleOrderHeader
 from app.models.sale_order_detail import SaleOrderDetail
 from app.models.sale_order_header_history import SaleOrderHeaderHistory
 from app.models.sale_order_detail_history import SaleOrderDetailHistory
-from app.scripts._single_run import record_failure, record_rows, single_run
+from app.scripts._single_run import erp_rows, record_failure, record_rows, single_run
 from app.services.sale_orders.superseded import detail_tracking_values, mark_superseded_lines
 
 # URL del endpoint gbp-parser
@@ -92,10 +92,8 @@ async def sync_sale_order_header(db: Session, days: int = 7):
                 },
             )
             response.raise_for_status()
-            data = response.json()
+            data = erp_rows(response.json())
 
-        if not isinstance(data, list):
-            raise ValueError(f"unexpected ERP answer: {str(data)[:200]}")
         if not data:
             print("✓ (sin datos)")
             return (0, 0, 0)
@@ -232,10 +230,8 @@ async def sync_sale_order_detail(db: Session, days: int = 7):
                 },
             )
             response.raise_for_status()
-            data = response.json()
+            data = erp_rows(response.json())
 
-        if not isinstance(data, list):
-            raise ValueError(f"unexpected ERP answer: {str(data)[:200]}")
         if not data:
             print("✓ (sin datos)")
             return (0, 0, 0)
@@ -316,6 +312,7 @@ async def sync_sale_order_detail(db: Session, days: int = 7):
                     except Exception as commit_err:
                         db.rollback()
                         errores += 1
+                        record_failure(f"commit de sync_sale_order_detail: {str(commit_err)[:200]}")
                         error_key = type(commit_err).__name__
                         errores_por_tipo[error_key] = errores_por_tipo.get(error_key, 0) + 1
                         if errores <= 3:
@@ -333,6 +330,7 @@ async def sync_sale_order_detail(db: Session, days: int = 7):
             db.commit()
         except Exception as e:
             db.rollback()
+            record_failure(f"commit final de sync_sale_order_detail: {str(e)[:200]}")
             if errores_por_tipo:
                 print(f"\n  📊 Errores por tipo: {errores_por_tipo}")
         print(f"✓ ({nuevos} nuevos, {actualizados} actualizados, {errores} errores)")
@@ -385,10 +383,8 @@ async def sync_sale_order_header_history(db: Session, days: int = 7):
                 },
             )
             response.raise_for_status()
-            data = response.json()
+            data = erp_rows(response.json())
 
-        if not isinstance(data, list):
-            raise ValueError(f"unexpected ERP answer: {str(data)[:200]}")
         if not data:
             print("✓ (sin datos)")
             return (0, 0, 0)
@@ -405,6 +401,7 @@ async def sync_sale_order_header_history(db: Session, days: int = 7):
                 sohh_id = record.get("sohh_id")
 
                 if not all([comp_id, bra_id, soh_id, sohh_id]):
+                    errores += 1
                     continue
 
                 existente = (
@@ -527,10 +524,8 @@ async def sync_sale_order_detail_history(db: Session, days: int = 7):
                 params={"strScriptLabel": "scriptSaleOrderDetailHistory", "fromDate": from_date, "toDate": to_date},
             )
             response.raise_for_status()
-            data = response.json()
+            data = erp_rows(response.json())
 
-        if not isinstance(data, list):
-            raise ValueError(f"unexpected ERP answer: {str(data)[:200]}")
         if not data:
             print("✓ (sin datos)")
             return (0, 0, 0)
@@ -548,6 +543,7 @@ async def sync_sale_order_detail_history(db: Session, days: int = 7):
                 sod_id = record.get("sod_id")
 
                 if not all([comp_id, bra_id, soh_id, sohh_id, sod_id]):
+                    errores += 1
                     continue
 
                 existente = (
