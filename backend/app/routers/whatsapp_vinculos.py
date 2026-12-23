@@ -36,6 +36,7 @@ from app.services import whatsapp_vinculos as servicio
 from app.services.permisos_service import verificar_permiso
 from app.services import cliente_contacto
 from app.services.cliente_contacto import ContactoError
+from app.services.whatsapp import live
 
 router = APIRouter(prefix="/whatsapp", tags=["whatsapp"])
 
@@ -122,7 +123,9 @@ def vincular(
         raise HTTPException(status_code=409, detail={"codigo": error.codigo, "detail": str(error)}) from error
     except ContactoError as error:
         raise _rechazo(error) from error
-    return VinculoOut(numero=_respuesta(db, chat_id, user.id), cliente=datos_out(cliente))
+    salida = VinculoOut(numero=_respuesta(db, chat_id, user.id), cliente=datos_out(cliente))
+    live.publish_assigned(db, [chat_id])
+    return salida
 
 
 @router.delete("/chats/{chat_id}/vinculo", response_model=NumeroOut)
@@ -139,6 +142,7 @@ def desvincular(
         servicio.desvincular(db, chat_id, user.id, quitar_contacto=quitar_contacto)
     except ContactoError as error:
         raise _rechazo(error) from error
+    live.publish_assigned(db, [chat_id])
     return _respuesta(db, chat_id, user.id)
 
 

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
-from typing import Any, Optional
+from typing import Any, Optional, Sequence
 
 from sqlalchemy.orm import Session
 
@@ -60,6 +60,22 @@ def publish_seen(user_id: int, chat_id: int, origin: Optional[str] = None) -> No
     if origin:
         data["origin"] = origin
     sse_publish_any_process(CHANNEL, data, usuario_id=user_id)  # never raises
+
+
+def publish_assigned(db: Session, chat_ids: Sequence[int]) -> None:
+    """The seller of these chats changed (linked, handed off, or the customer's): who reads them asks for their rows
+    again, and the top bar for its counts. Call it after the commit; best-effort, like `publish_changes`."""
+    if not chat_ids:
+        return
+    try:
+        for user_id, ids in readers_by_user(db, chat_ids).items():
+            data = {"chats": [{"chat_id": c, "message_ids": [], "new": True} for c in sorted(ids)]}
+            sse_publish_any_process(
+                CHANNEL, data if len(ids) <= MAX_CHATS else {"resync": True}, usuario_id=user_id
+            )  # never raises
+    except Exception as error:  # noqa: BLE001 - see `publish_changes`
+        logger.warning("whatsapp live: could not tell the open inboxes (%s)", type(error).__name__)
+        db.rollback()
 
 
 def publish_changes(db: Session, changes: Changes) -> None:

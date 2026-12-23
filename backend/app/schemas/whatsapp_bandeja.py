@@ -100,10 +100,12 @@ class ChatsListaOut(BaseModel):
 
 
 class UnreadChatsOut(BaseModel):
-    """The top bar's WhatsApp icon: `available` False = the user sees no line, so there is no icon."""
+    """The top bar's WhatsApp icon: `available` False = the user sees no line, so there is no icon. No chat is in
+    both `mine` and `shared`."""
 
     available: bool
-    total: int
+    mine: int
+    shared: int
     chats: List[ChatOut]
 
 

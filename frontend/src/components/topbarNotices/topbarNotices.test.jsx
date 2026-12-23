@@ -58,7 +58,7 @@ beforeEach(() => {
       { buzon_id: 1, nombre: 'Spam', no_leidos: 9 },
     ],
     mail: { mensajes: [mail(12), mail(11, { asunto: null, de_nombre: null })] },
-    chats: { available: true, total: 1, chats: [chat(1)] },
+    chats: { available: true, mine: 1, shared: 0, chats: [chat(1)] },
   };
   api.get.mockReset().mockImplementation(async (url) => {
     if (server.error) throw server.error;
@@ -103,13 +103,13 @@ describe('top bar inbox icons', () => {
     const user = userEvent.setup();
     server.chats.chats[0].ultimo = { de_mi: true, tipo: 'chat', texto: 'Dale', tiene_media: false, eliminado: false };
     mount(<WhatsappNotice />);
-    const button = await screen.findByRole('button', { name: '1 chat sin leer' });
+    const button = await screen.findByRole('button', { name: 'WhatsApp sin leer: 1 tuyo' });
     expect(button).toHaveClass(styles.whatsapp);
     await user.click(button);
     expect(screen.getByText('Vos: Dale')).toBeInTheDocument();
     await user.click(screen.getByRole('link', { name: /Martín/ }));
     expect(screen.getByLabelText('where')).toHaveTextContent('/whatsapp?chat=1');
-    server.chats = { available: true, total: 0, chats: [] };
+    server.chats = { available: true, mine: 0, shared: 0, chats: [] };
     await emit('whatsapp:changed', { chats: [{ chat_id: 1, message_ids: [], new: true }] });
     const idle = await screen.findByRole('button', { name: 'WhatsApp' }, { timeout: 3000 });
     expect(idle).not.toHaveClass(styles.whatsapp);
@@ -118,6 +118,30 @@ describe('top bar inbox icons', () => {
     expect(screen.getByText('No tenés chats sin leer.')).toBeInTheDocument();
     await user.click(screen.getByRole('link', { name: 'Ver todo' }));
     expect(screen.getByLabelText('where')).toHaveTextContent(/^\/whatsapp$/);
+  });
+
+  it('WhatsApp: mine and the shared lines apart, in another color and in words, and one at 0 is hidden', async () => {
+    server.chats = { available: true, mine: 3, shared: 120, chats: [chat(1)] };
+    mount(<WhatsappNotice />);
+    const button = await screen.findByRole('button', { name: 'WhatsApp sin leer: 3 tuyos · 120 de líneas compartidas' });
+    expect(button).toHaveAttribute('title', 'WhatsApp sin leer: 3 tuyos · 120 de líneas compartidas');
+    expect(within(button).getByText('3')).not.toHaveClass(styles.shared);
+    expect(within(button).getByText('99+')).toHaveClass(styles.shared);
+    server.chats = { available: true, mine: 0, shared: 1, chats: [chat(1)] }; // reassigned to another seller
+    await emit('whatsapp:changed', { chats: [{ chat_id: 1, message_ids: [], new: true }] });
+    await screen.findByRole('button', { name: 'WhatsApp sin leer: 1 de líneas compartidas' }, { timeout: 3000 });
+    expect(button).toHaveClass(styles.whatsapp);
+    expect(button.querySelectorAll(`.${styles.badge}`)).toHaveLength(1);
+  });
+
+  it('WhatsApp: a colleague answering a chat I have unread is no arrival', async () => {
+    const { container } = mount(<WhatsappNotice />);
+    await screen.findByRole('button', { name: 'WhatsApp sin leer: 1 tuyo' });
+    const answered = { de_mi: true, tipo: 'chat', texto: 'Sí', tiene_media: false, eliminado: false };
+    server.chats = { available: true, mine: 2, shared: 0, chats: [chat(5, { ultimo: answered }), chat(1)] };
+    await emit('whatsapp:changed', { chats: [{ chat_id: 5, message_ids: [9], new: true }] });
+    await screen.findByRole('button', { name: 'WhatsApp sin leer: 2 tuyos' }, { timeout: 3000 });
+    expect(container.querySelector(`.${styles.arrived}`)).toBeNull();
   });
 
   it('shows 99+ at most and reads the real number out', async () => {
@@ -144,19 +168,19 @@ describe('top bar inbox icons', () => {
 
   it('a WhatsApp tick asks for nothing, and a reconnection asks for what was missed', async () => {
     mount(<WhatsappNotice />);
-    await screen.findByRole('button', { name: '1 chat sin leer' });
+    await screen.findByRole('button', { name: 'WhatsApp sin leer: 1 tuyo' });
     const before = asked('/whatsapp/unread-chats');
     await emit('whatsapp:changed', { chats: [{ chat_id: 1, message_ids: [5], new: false }] });
     await new Promise((r) => setTimeout(r, 2200));
     expect(asked('/whatsapp/unread-chats')).toBe(before);
-    server.chats.total = 4;
+    server.chats.mine = 4;
     await reopen();
-    expect(await screen.findByRole('button', { name: '4 chats sin leer' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'WhatsApp sin leer: 4 tuyos' })).toBeInTheDocument();
   });
 
   it('is not there without the permission, a mailbox or a line, and asks nothing without the permission', async () => {
     server.folders = [];
-    server.chats = { available: false, total: 0, chats: [] };
+    server.chats = { available: false, mine: 0, shared: 0, chats: [] };
     const both = (
       <>
         <MailNotice />

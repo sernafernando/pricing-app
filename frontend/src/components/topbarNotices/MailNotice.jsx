@@ -29,13 +29,13 @@ export default function MailNotice() {
   const { carpetas, recibidos } = useMailUnread({ enabled });
   const hasMailbox = enabled && carpetas.length > 0;
   const { notice, arrivals } = useUnreadNotice({ channel: 'mail:nuevo', load: loadUnreadMail, enabled: hasMailbox });
+  const total = recibidos() ?? 0;
   return (
     <TopbarNotice
       name="Mail"
-      one="mail"
       many="mails"
       icon={<Mail size={20} strokeWidth={2} aria-hidden="true" />}
-      notice={hasMailbox ? { total: recibidos(), items: notice?.items ?? [] } : null}
+      notice={hasMailbox ? { total, items: notice?.items ?? [], label: `${total} ${total === 1 ? 'mail' : 'mails'} sin leer` } : null}
       arrivals={arrivals}
       allTo="/mail"
     />

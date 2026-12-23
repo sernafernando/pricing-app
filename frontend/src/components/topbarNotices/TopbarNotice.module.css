@@ -66,6 +66,18 @@
   pointer-events: none;
 }
 
+/* The second count: under the first one, never only by its color (see the label). Both move out so the icon shows
+   between them. */
+.badge:has(+ .shared) {
+  top: -5px;
+}
+
+.shared {
+  top: auto;
+  bottom: -5px;
+  background: var(--info);
+}
+
 .panel {
   position: absolute;
   top: calc(100% + 12px);
@@ -176,6 +188,16 @@
   .badge {
     top: -2px;
     right: -3px;
+    padding: 0 1px; /* two 99+ side by side */
+  }
+
+  .badge:has(+ .shared) {
+    top: -7px;
+  }
+
+  .shared {
+    top: auto;
+    bottom: -7px;
   }
 
   .panel {

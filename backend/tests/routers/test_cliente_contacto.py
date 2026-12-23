@@ -13,6 +13,8 @@ from app.models.auditoria import Auditoria, TipoAccion
 from app.models.cliente_contacto import ClienteContacto, ClienteVendedor
 from app.models.tb_customer import TBCustomer
 from app.models.tb_salesman import TBSalesman
+from app.models.whatsapp import WhatsappChat, WhatsappPhone
+from app.services.whatsapp import live
 
 GENERICO, PERSONA, OTRA, SIN = 100, 200, 300, 400
 URL = "/api/clientes/{}/contactos"
@@ -400,3 +402,25 @@ class TestVendedor:
         db.flush()
         assert client.put(VEND.format(PERSONA), json={"sm_id": 6}, headers=auth_headers).status_code == 403
         assert db.get(ClienteVendedor, GENERICO) is None and db.get(ClienteVendedor, PERSONA) is None
+
+    def test_tells_the_open_inboxes_of_the_customers_chats(self, client, db, auth_headers, mundo, asignar, monkeypatch):
+        phone = WhatsappPhone(session="Ventas_Prueba", label="Ventas prueba")
+        db.add(phone)
+        db.flush()
+        chat = WhatsappChat(
+            phone_id=phone.id,
+            chat_key="k1",
+            jid="k1@c.us",
+            peer_phone="5491100000001",
+            cust_id=GENERICO,
+            link_status="vinculado",
+            is_group=False,
+        )
+        db.add(chat)
+        db.flush()
+        avisados: list = []
+        monkeypatch.setattr(live, "publish_assigned", lambda db, ids: avisados.append(ids))
+        assert client.put(VEND.format(999), json={"sm_id": 5}, headers=auth_headers).status_code == 404
+        assert avisados == []
+        assert client.put(VEND.format(GENERICO), json={"sm_id": 5}, headers=auth_headers).status_code == 200
+        assert avisados == [[chat.id]]

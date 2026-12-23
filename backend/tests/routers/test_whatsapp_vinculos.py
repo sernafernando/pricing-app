@@ -14,6 +14,7 @@ from app.models.auditoria import Auditoria, TipoAccion
 from app.models.cliente_contacto import ClienteContacto
 from app.models.tb_customer import TBCustomer
 from app.models.whatsapp import WhatsappChat, WhatsappFamiliar, WhatsappNumeroInterno, WhatsappPhone
+from app.services.whatsapp import live
 
 NUMEROS = "/api/whatsapp/numeros"
 LISTA = "/api/whatsapp/numeros-para-vincular"
@@ -757,3 +758,15 @@ def test_a_familiar_chat_state_cannot_change(client, db, auth_headers, tres_line
     assert (r.status_code, r.json()["codigo"]) == (409, "chat_familiar")
     db.refresh(familiar)
     assert familiar.link_status == "pendiente"
+
+
+def test_linking_and_unlinking_tell_the_open_inboxes(client, auth_headers, chats, vincular, monkeypatch):
+    """The chat's seller changes with its customer: the top bar's two counts follow (owner 23/12)."""
+    avisados: list = []
+    monkeypatch.setattr(live, "publish_assigned", lambda db, ids: avisados.append(ids))
+    chat = chats["nuevo"]
+    assert client.post(VINCULAR.format(chat.id), json={"cust_id": 999}, headers=auth_headers).status_code == 404
+    assert avisados == []
+    assert client.post(VINCULAR.format(chat.id), json={"cust_id": CLIENTE}, headers=auth_headers).status_code == 200
+    assert client.delete(VINCULO.format(chat.id), headers=auth_headers).status_code == 200
+    assert avisados == [[chat.id], [chat.id]]

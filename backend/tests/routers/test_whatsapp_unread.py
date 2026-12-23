@@ -9,12 +9,13 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
+from app.models.cliente_contacto import ClienteVendedor
 from app.models.whatsapp import WhatsappMessage
 from app.models.whatsapp_unread import WhatsappUnreadStart
 from app.services.whatsapp import live, unread
 from app.services.whatsapp_accesos import lector_de
-from app.services.whatsapp_bandeja import listar_organizado
-from tests.routers.test_whatsapp_live import escena, gente, nuevo_usuario, ver  # noqa: F401 -- shared fixtures
+from app.services.whatsapp_bandeja import listar_organizado, unread_chats
+from tests.routers.test_whatsapp_live import BETO, escena, gente, nuevo_usuario, ver  # noqa: F401 -- shared fixtures
 
 CHATS = "/api/whatsapp/chats"
 READ = "/api/whatsapp/chats/{}/read"
@@ -182,29 +183,27 @@ def test_the_top_bar_gets_the_chats_with_unread_messages_newest_first(client, au
     general, vinculado = escena["general"], escena["de_beto"]
     vinculado.phone_id = general.phone_id  # a second chat this user reads
     db.flush()
-    assert _aviso(client, auth_headers) == {"available": True, "total": 0, "chats": []}  # it starts at 0
+    assert _aviso(client, auth_headers) == {"available": True, "mine": 0, "shared": 0, "chats": []}  # it starts at 0
     m = llega(general)
     llega(general)
     llega(vinculado)
     vinculado.last_message_at = general.last_message_at + timedelta(minutes=5)
     db.flush()
     cuerpo = _aviso(client, auth_headers)
-    assert cuerpo["total"] == 2
+    assert (cuerpo["mine"], cuerpo["shared"]) == (0, 2)
     assert [(c["chat_id"], c["unread"]) for c in cuerpo["chats"]] == [(vinculado.id, 1), (general.id, 2)]
     assert cuerpo["chats"][1]["ultimo"]["texto"] == "hola"
     assert [c["chat_id"] for c in _aviso(client, auth_headers, limit=1)["chats"]] == [vinculado.id]
-    assert _aviso(client, auth_headers, limit=1)["total"] == 2
+    assert _aviso(client, auth_headers, limit=1)["shared"] == 2
     client.put(READ.format(general.id), json={"message_id": m.id + 1}, headers=auth_headers)
-    assert _aviso(client, auth_headers)["total"] == 1
+    assert _aviso(client, auth_headers)["shared"] == 1
     client.put(UNREAD.format(general.id), headers=auth_headers)  # marked by hand: unread too
-    assert _aviso(client, auth_headers)["total"] == 2
+    assert _aviso(client, auth_headers)["shared"] == 2
 
 
 def test_the_top_bar_leaves_out_what_the_user_may_not_read_and_familiar_chats_also_for_their_owner(
     db, gente, escena, llega
 ):
-    from app.services.whatsapp_bandeja import unread_chats
-
     beto, comun = gente["beto"], gente["comun"]
     for usuario in (beto, comun):
         unread.ensure_start(db, usuario.id)
@@ -212,15 +211,60 @@ def test_the_top_bar_leaves_out_what_the_user_may_not_read_and_familiar_chats_al
         llega(escena[nombre])
 
     def ve(usuario) -> set:
-        return {c.chat_id for c in unread_chats(db, lector_de(db, usuario), limit=20)[2]}
+        return {c.chat_id for c in unread_chats(db, lector_de(db, usuario), limit=20)[3]}
 
     assert ve(beto) == {escena["general"].id, escena["de_beto"].id}
     assert ve(comun) == {escena["general"].id}
 
 
 def test_the_top_bar_says_when_the_user_has_no_line(client, auth_headers, ver):
-    assert _aviso(client, auth_headers) == {"available": False, "total": 0, "chats": []}
+    assert _aviso(client, auth_headers) == {"available": False, "mine": 0, "shared": 0, "chats": []}
 
 
 def test_the_top_bar_needs_the_permission(client, auth_headers, escena):
     assert client.get(UNREAD_CHATS, headers=auth_headers).status_code == 403
+
+
+def _reparto(db, usuario) -> tuple:
+    """(mine, shared, chat ids of the panel)"""
+    _, mine, shared, chats = unread_chats(db, lector_de(db, usuario), limit=20)
+    return mine, shared, {c.chat_id for c in chats}
+
+
+def test_mine_and_shared_never_count_the_same_chat(db, gente, escena, llega):
+    """Owner 23/12: "uno para el tuyo y otro para las compartidas"."""
+    general, own = escena["general"], escena["de_beto"]
+    for nombre in ("beto", "comun", "gerente"):
+        unread.ensure_start(db, gente[nombre].id)
+    llega(general)
+    llega(own)
+    assert _reparto(db, gente["beto"]) == (1, 1, {general.id, own.id})  # his line, and the unassigned one
+    assert _reparto(db, gente["comun"]) == (0, 1, {general.id})
+    # Reads every line: another seller's own line is not a shared one.
+    assert _reparto(db, gente["gerente"]) == (0, 1, {general.id})
+
+    general.cust_id, general.link_status = 200, "vinculado"
+    db.add(ClienteVendedor(cust_id=200, sm_id=BETO))
+    db.flush()
+    assert _reparto(db, gente["beto"]) == (2, 0, {general.id, own.id})  # his customer on the shared line
+    assert _reparto(db, gente["comun"]) == (0, 1, {general.id})  # another seller's
+
+    db.add(ClienteVendedor(cust_id=own.cust_id, sm_id=BETO + 1))  # another seller's customer, on his own line
+    db.flush()
+    assert _reparto(db, gente["beto"])[:2] == (2, 0)
+
+
+def test_a_change_of_seller_is_told_to_who_reads_the_chat(db, gente, escena, avisos):
+    general, own = escena["general"], escena["de_beto"]
+    live.publish_assigned(db, [general.id, own.id])
+    por_usuario = {u: [c["chat_id"] for c in data["chats"]] for _, data, u in avisos}
+    assert por_usuario[gente["beto"].id] == sorted([general.id, own.id])
+    assert por_usuario[gente["comun"].id] == [general.id]
+    assert gente["sin_permiso"].id not in por_usuario
+    assert avisos[0][:2] == (
+        live.CHANNEL,
+        {"chats": [{"chat_id": c, "message_ids": [], "new": True} for c in por_usuario[avisos[0][2]]]},
+    )
+    avisos.clear()
+    live.publish_assigned(db, [])
+    assert avisos == []

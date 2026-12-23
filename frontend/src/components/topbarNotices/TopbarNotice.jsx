@@ -3,11 +3,15 @@ import { Link } from 'react-router-dom';
 import { cuando } from '../whatsappBandeja/formato';
 import styles from './TopbarNotice.module.css';
 
+const upTo99 = (n) => (n > 99 ? '99+' : n);
+
 /**
  * One inbox in the top bar: its icon with the unread count, and a panel with the newest unread. Nothing unread = no
- * badge. `one` / `many` name what is counted ("3 mails sin leer"); each item: `{ id, who, text, at, to }`.
+ * badge. `notice`: `{ total, shared, items, label }`; `shared` is a second count, apart from `total` and in another
+ * color; `label` says both to the tooltip and the screen reader; each item: `{ id, who, text, at, to }`. `many` names
+ * what is counted.
  */
-export default function TopbarNotice({ name, one, many, icon, activeClass = '', notice, arrivals, allTo }) {
+export default function TopbarNotice({ name, many, icon, activeClass = '', notice, arrivals, allTo }) {
   const [open, setOpen] = useState(false);
   const ref = useRef(null);
   const button = useRef(null);
@@ -33,8 +37,9 @@ export default function TopbarNotice({ name, one, many, icon, activeClass = '', 
   }, [open]);
 
   if (!notice) return null;
-  const { total, items } = notice;
-  const label = total > 0 ? `${total} ${total === 1 ? one : many} sin leer` : name;
+  const { total, shared = 0, items } = notice;
+  const any = total + shared > 0;
+  const label = any ? notice.label : name;
   const close = () => setOpen(false);
 
   return (
@@ -42,7 +47,7 @@ export default function TopbarNotice({ name, one, many, icon, activeClass = '', 
       <button
         type="button"
         ref={button}
-        className={`${styles.button} ${total > 0 ? activeClass : ''}`}
+        className={`${styles.button} ${any ? activeClass : ''}`}
         onClick={() => setOpen((prev) => !prev)}
         aria-label={label}
         aria-haspopup="dialog"
@@ -52,12 +57,13 @@ export default function TopbarNotice({ name, one, many, icon, activeClass = '', 
         <span key={arrivals} className={`${styles.icon} ${arrivals ? styles.arrived : ''}`}>
           {icon}
         </span>
-        {total > 0 && <span className={styles.badge}>{total > 99 ? '99+' : total}</span>}
+        {total > 0 && <span className={styles.badge}>{upTo99(total)}</span>}
+        {shared > 0 && <span className={`${styles.badge} ${styles.shared}`}>{upTo99(shared)}</span>}
       </button>
       {open && (
         <div className={styles.panel} role="dialog" aria-label={`${name} sin leer`}>
           <h3 className={styles.title}>{name}</h3>
-          {total === 0 ? (
+          {!any ? (
             <p className={styles.empty}>No tenés {many} sin leer.</p>
           ) : (
             <ul className={styles.list}>

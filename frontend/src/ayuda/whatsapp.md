@@ -55,7 +55,12 @@ Los links de los mensajes se pueden tocar y se abren en otra pestaña. Al lado d
 
 ## El ícono de la barra de arriba
 
-El **logo de WhatsApp**, al lado de la campana, te avisa desde cualquier pantalla. El número dice en cuántos **chats** tenés mensajes sin leer o marcados como no leídos (hasta **99+**); sin nada pendiente queda sin número y en gris. Se actualiza solo.
+El **logo de WhatsApp**, al lado de la campana, te avisa desde cualquier pantalla. Tiene dos números, cada uno en **chats** con mensajes sin leer o marcados como no leídos (hasta **99+**):
+
+- **Rojo, arriba: los tuyos.** Los chats de tus clientes, los que te derivaron y los de tu propia línea.
+- **Azul, abajo: los de líneas compartidas.** Los demás: sin asignar o de otro vendedor.
+
+Un chat nunca cuenta en los dos, y si te lo asignan pasa solo de uno al otro. Un número en cero no se muestra; sin nada pendiente, el ícono queda en gris. Al pasar el mouse se lee en palabras: **3 tuyos · 12 de líneas compartidas**.
 
 Al tocarlo se abre la lista de los últimos: quién es, el último mensaje y la hora. Tocá uno para abrir ese chat, o **Ver todo** para ir a la bandeja. Al leer el chat, el número baja. Los chats familiares no cuentan ni aparecen. Solo lo ve quien tiene acceso a alguna línea.
 

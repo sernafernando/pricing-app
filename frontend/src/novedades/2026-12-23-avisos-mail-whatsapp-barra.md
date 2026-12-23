@@ -7,7 +7,7 @@
 ## Qué cambió
 
 - El **sobrecito** muestra cuántos mails sin leer hay en Recibidos de tus buzones.
-- El **logo de WhatsApp** muestra en cuántos chats tenés mensajes sin leer, y se pone verde cuando hay alguno.
+- El **logo de WhatsApp** se pone verde cuando hay chats sin leer y muestra dos números: en **rojo los tuyos** y en **azul los de líneas compartidas** (sin asignar o de otro vendedor).
 - Los números cambian solos, sin refrescar, y bajan al leer el mail o el chat.
 - La campana sigue igual: estos avisos no van ahí.
 

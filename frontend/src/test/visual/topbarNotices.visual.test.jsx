@@ -17,6 +17,7 @@ import TopBar from '../../components/TopBar';
 const SHOTS_DIR = import.meta.env.VITE_TOPBAR_NOTICES_SHOTS_DIR;
 
 const pms = vi.hoisted(() => ({ total: 0 })); // the badge of every PM's offers, off by default
+const chats = vi.hoisted(() => ({ mine: 128, shared: 112 })); // both counts at their widest
 vi.mock('../../contexts/PermisosContext', () => ({
   usePermisos: () => ({ permisos: [], rol: null, tienePermiso: () => true, cargandoPermisos: false }),
   PermisosProvider: ({ children }) => children,
@@ -40,13 +41,19 @@ vi.mock('../../services/api', async (importOriginal) => {
     },
     '/whatsapp/unread-chats': {
       available: true,
-      total: 3,
+      get mine() {
+        return chats.mine;
+      },
+      get shared() {
+        return chats.shared;
+      },
       chats: [
         { chat_id: 1, cliente: 'Electricidad Demo SRL', ultimo_mensaje: '2026-12-03T14:32:00Z', ultimo: { texto: '¿Tienen la cámara domo en stock para retirar hoy?' } },
         { chat_id: 2, nombre: 'Lucía', ultimo_mensaje: '2026-12-02T14:10:00Z', ultimo: { tiene_media: true, tipo: 'image' } },
         { chat_id: 3, telefono: '5491100000333', ultimo_mensaje: '2026-12-01T10:00:00Z', ultimo: { texto: 'Gracias' } },
       ],
     },
+    '/free-shipping-alerts/count': { count: 34 },
     '/notificaciones/agrupadas': [],
     '/notificaciones/stats': { total: 3, no_leidas: 3 },
     // The calendar icon at its widest: a count and the new-invitations dot.
@@ -57,7 +64,7 @@ vi.mock('../../services/api', async (importOriginal) => {
     default: {
       ...original.default,
       get: vi.fn(async (url) => ({
-        data: url === '/free-shipping-alerts/count' ? { count: 34 } : url.endsWith('/por-pm') ? { pms: [], total: pms.total, tienda_id: 1 } : (answers[url] ?? {}),
+        data: url.endsWith('/por-pm') ? { pms: [], total: pms.total, tienda_id: 1 } : (answers[url] ?? {}),
       })),
     },
     ticketsAPI: {
@@ -77,10 +84,12 @@ vi.mock('../../services/api', async (importOriginal) => {
 
 beforeEach(() => {
   pms.total = 0;
+  Object.assign(chats, { mine: 128, shared: 112 });
   useAuthStore.setState({ user: { id: 17, nombre: 'Carolina Lépore', username: 'clepore', rol: 'ADMIN' } });
 });
 
-const mount = async (width, theme) => {
+const WHATSAPP = 'WhatsApp sin leer: 128 tuyos · 112 de líneas compartidas';
+const mount = async (width, theme, whatsapp = WHATSAPP) => {
   await page.viewport(width, 700);
   localStorage.setItem('theme', theme);
   setTheme(theme);
@@ -92,7 +101,7 @@ const mount = async (width, theme) => {
     </MemoryRouter>,
   );
   await expect.element(page.getByRole('button', { name: '130 mails sin leer' })).toBeVisible();
-  await expect.element(page.getByRole('button', { name: '3 chats sin leer' })).toBeVisible();
+  await expect.element(page.getByRole('button', { name: whatsapp })).toBeVisible();
   await expect.element(page.getByRole('link', { name: 'tenés 128 promos mejores para revisar' })).toBeVisible();
   const logo = document.querySelector('header img');
   await expect.poll(() => logo.complete && logo.naturalWidth > 0).toBe(true);
@@ -136,21 +145,27 @@ describe.each(['light', 'dark'])('Mail and WhatsApp in the top bar (%s)', (theme
       return { width: getComputedStyle(svg).width, middle: top + height / 2 }; // the bell grows under the pointer
     };
     const bell = icon('Notificaciones');
-    for (const name of ['130 mails sin leer', '3 chats sin leer']) {
+    for (const name of ['130 mails sin leer', WHATSAPP]) {
       expect(icon(name).width).toBe(bell.width);
       expect(Math.abs(icon(name).middle - bell.middle)).toBeLessThanOrEqual(1);
     }
+    // The two WhatsApp counts leave the logo in sight between them.
+    const [own, shared] = [...page.getByRole('button', { name: WHATSAPP }).element().querySelectorAll('span:not(:has(svg))')].map(box);
+    expect(shared.top - own.bottom).toBeGreaterThanOrEqual(13);
+    expect(own.top).toBeGreaterThanOrEqual(box(header).top);
+    expect(shared.bottom).toBeLessThanOrEqual(box(header).bottom);
     // No number covers another one.
     const numbers = [...header.querySelectorAll('[class*="avisos"] button span')]
       .filter((s) => /^\d+\+?$/.test(s.textContent) && s.children.length === 0)
       .map(box);
-    expect(numbers.length).toBeGreaterThanOrEqual(3);
-    numbers.slice(1).forEach((n, i) => expect(numbers[i].right).toBeLessThanOrEqual(n.left));
+    expect(numbers.length).toBeGreaterThanOrEqual(4);
+    const apart = (a, b) => a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top;
+    numbers.forEach((n, i) => numbers.slice(i + 1).forEach((other) => expect(apart(n, other)).toBe(true)));
     await shot(`barra-${width}-${theme}`);
 
     for (const [name, title] of [
       ['130 mails sin leer', 'Mail'],
-      ['3 chats sin leer', 'WhatsApp'],
+      [WHATSAPP, 'WhatsApp'],
     ]) {
       await page.getByRole('button', { name }).click();
       const panel = page.getByRole('dialog', { name: `${title} sin leer` });
@@ -168,5 +183,12 @@ describe.each(['light', 'dark'])('Mail and WhatsApp in the top bar (%s)', (theme
     await mount(width, theme);
     await expect.element(page.getByRole('button', { name: 'Promos mejores por PM: 183 en total' })).toBeVisible();
     checkRoom(document.querySelector('header'));
+  });
+
+  it.each([1366, 390])('at %i everyday counts', async (width) => {
+    Object.assign(chats, { mine: 3, shared: 12 });
+    await mount(width, theme, 'WhatsApp sin leer: 3 tuyos · 12 de líneas compartidas');
+    checkRoom(document.querySelector('header'));
+    await shot(`barra-3-y-12-${width}-${theme}`);
   });
 });

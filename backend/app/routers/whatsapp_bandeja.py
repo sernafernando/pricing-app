@@ -482,6 +482,8 @@ def derivar_chat(
         raise _rechazo_envio(error) from error
     if r.envio.repetido:
         response.status_code = 200
+    else:
+        live.publish_assigned(db, [chat_id])
     mensaje = _mensaje_enviado(db, chat_id, r.envio.mensaje_id) if r.envio.mensaje_id else None
     return DerivarOut(derivacion=_derivacion_out(r.derivacion), mensaje=mensaje)
 
@@ -590,10 +592,10 @@ def list_unread_chats(
     usuario: Usuario = Depends(require_permiso(PERMISO)),
     db: Session = Depends(get_db),
 ) -> UnreadChatsOut:
-    """For the top bar: how many chats this user has unread (or marked as unread) on the lines they see, and the newest
-    ones. Never a familiar chat."""
-    available, total, chats = servicio.unread_chats(db, _lector(db, usuario), limit=limit)
-    return UnreadChatsOut(available=available, total=total, chats=[chat_out(c) for c in chats])
+    """For the top bar: how many chats this user has unread (or marked as unread), theirs and the rest of the shared
+    lines apart, and the newest ones. Never a familiar chat."""
+    available, mine, shared, chats = servicio.unread_chats(db, _lector(db, usuario), limit=limit)
+    return UnreadChatsOut(available=available, mine=mine, shared=shared, chats=[chat_out(c) for c in chats])
 
 
 class ReadIn(BaseModel):
