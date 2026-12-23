@@ -365,6 +365,7 @@ from app.models.mail_envio import MailBorrador, MailEnvio
 from app.models.mail_borrado import MailBorrado
 from app.models.mail_dominio import MailDominio
 from app.models.mail_firma import MailFirma
+from app.models.mail_template import MailTemplate, MailTemplateAssignment
 
 # Each seller's GBP web-service user (gbp-ws-vendedores); registered for the same reason.
 from app.models.gbp_ws_vendedor import GbpWsVendedor
@@ -738,6 +739,8 @@ __all__ = [
     "MailBorrado",
     "MailDominio",
     "MailFirma",
+    "MailTemplate",
+    "MailTemplateAssignment",
     "TnVinculoVariante",
     "TnSyncCampo",
     "TnPushLog",

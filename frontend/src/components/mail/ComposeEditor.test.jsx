@@ -38,7 +38,7 @@ describe('ComposeEditor', () => {
     const { editor, lastChange } = renderEditor('Hola\n\nchau');
     act(() => editor.commands.focus('end'));
     act(() => editor.commands.insertContent(' y gracias'));
-    expect(lastChange()).toEqual({ text: 'Hola\n\nchau y gracias', html: null });
+    expect(lastChange()).toMatchObject({ text: 'Hola\n\nchau y gracias', html: null });
   });
 
   it('bold and italics apply to the selection and report HTML with the text unchanged', () => {

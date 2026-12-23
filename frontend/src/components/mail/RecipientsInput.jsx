@@ -39,8 +39,9 @@ function ChipEditor({ address, onDone }) {
 // A recipients line of the composer: each address closes into its own chip on Enter, Tab, space, comma, semicolon or
 // on leaving the field. `value` is `{ addresses, draft }` (recipients.js): the parent also sends what is still typed.
 // While typing it suggests addresses; none is chosen until the arrows or a click do, so Enter never sends a mail to
-// someone the user did not pick. `alreadyAdded`: the mail's other addresses, not suggested again.
-export default function RecipientsInput({ label, value, onChange, alreadyAdded = [] }) {
+// someone the user did not pick. `alreadyAdded`: the mail's other addresses, not suggested again. `onPick` gets the
+// suggestion chosen, before `onChange`.
+export default function RecipientsInput({ label, value, onChange, alreadyAdded = [], onPick }) {
   const [editing, setEditing] = useState(null);
   const [notice, setNotice] = useState('');
   const input = useRef(null);
@@ -93,9 +94,10 @@ export default function RecipientsInput({ label, value, onChange, alreadyAdded =
     close(whole);
   };
 
-  const pick = ({ direccion }) => {
+  const pick = (suggestion) => {
     setChoice(null);
-    close(direccion);
+    onPick?.(suggestion);
+    close(suggestion.direccion);
   };
 
   const release = () => setChoice((c) => (c && c.index < 0 ? null : c)); // pressed and not chosen: the list goes on

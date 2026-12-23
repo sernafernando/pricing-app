@@ -114,6 +114,7 @@ from app.routers import (
     mail_dominios,
     mail_firmas,
     mail_sugerencias,
+    mail_templates,
     whatsapp_vinculos,
     whatsapp_bandeja,
     whatsapp_carpetas,
@@ -493,6 +494,7 @@ app.include_router(mail_bandeja.router, prefix="/api")
 app.include_router(mail_envio.router, prefix="/api")
 app.include_router(mail_firmas.router, prefix="/api")
 app.include_router(mail_sugerencias.router, prefix="/api")
+app.include_router(mail_templates.router, prefix="/api")
 app.include_router(mail_dominios.router, prefix="/api")
 app.include_router(mail_acciones.router, prefix="/api")
 app.include_router(whatsapp_vinculos.router, prefix="/api")

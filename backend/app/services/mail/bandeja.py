@@ -38,10 +38,16 @@ class AdjuntoNoDisponible(LookupError):
     """The server no longer has the message where Pricing read it (renumbered folder, deleted mail)."""
 
 
-def buzon_ids(db: Session, usuario: Usuario) -> list[int]:
-    """The active mailboxes assigned to the user or to any of their roles."""
+def rol_ids(db: Session, usuario: Usuario) -> list[int]:
+    """The user's main role and the additional ones."""
     roles = [usuario.rol_id] if usuario.rol_id else []
     roles += [r for (r,) in db.query(UsuarioRolAdicional.rol_id).filter(UsuarioRolAdicional.usuario_id == usuario.id)]
+    return roles
+
+
+def buzon_ids(db: Session, usuario: Usuario) -> list[int]:
+    """The active mailboxes assigned to the user or to any of their roles."""
+    roles = rol_ids(db, usuario)
     condicion = MailBuzonAsignacion.usuario_id == usuario.id
     if roles:
         condicion = or_(condicion, MailBuzonAsignacion.rol_id.in_(roles))

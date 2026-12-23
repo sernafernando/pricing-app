@@ -2,7 +2,7 @@
 
 Área: CRM
 Ruta: CRM → Mail
-Permiso: Ver mail (mail.ver); para responder y escribir, Enviar mail (mail.escribir). Además, el buzón tiene que estar asignado a vos o a uno de tus roles (lo asigna el owner en Admin → Mail).
+Permiso: Ver mail (mail.ver); para responder y escribir, Enviar mail (mail.escribir); para compartir plantillas, Compartir plantillas de mail (mail.share_templates). Además, el buzón tiene que estar asignado a vos o a uno de tus roles (lo asigna el owner en Admin → Mail).
 
 ## Para qué sirve
 
@@ -51,6 +51,16 @@ Con el permiso **Enviar mail** (mail.escribir):
 - **Guardar borrador** lo deja en **Borradores** para seguir después, con sus direcciones de Para, CC y CCO. Ahí también aparecen los borradores que armó tu asistente de IA (marcados **IA**): revisalos y enviálos vos.
 - Cada envío queda en la auditoría.
 - Si el cliente al que le escribiste tiene un WhatsApp sin responder, después de enviar te ofrece marcarlo como **Contactado por mail** con un clic (queda en la auditoría). Nunca se marca solo.
+
+### Plantillas
+
+- Arriba del mensaje está **Plantilla**: elegí una y se escriben el asunto y el mensaje. Aparecen las tuyas (**Mías**) y las que te compartieron (**Compartidas conmigo**). Si ya habías escrito algo, te pregunta antes de reemplazarlo.
+- Los **campos** de la plantilla aparecen al lado del mensaje (arriba, en el celular): completalos y el texto se arma mientras escribís. Los marcados **auto** se llenan solos y también los podés cambiar: tu nombre, la dirección desde la que escribís, la fecha y la dirección de **Para**. El nombre y la empresa del destinatario se llenan si lo elegiste de las sugerencias.
+- También podés escribir directo en el mensaje: lo que ya completaste queda como texto común y los campos que faltan se siguen completando en su lugar.
+- Si quedan campos sin completar, el mail no sale y el aviso te dice cuáles son. Completalos o borralos del texto; si las llaves van a propósito, tocá **Enviar igual**. También lo podés guardar como borrador y seguir después; en un borrador reabierto los campos no se llenan solos.
+- En una respuesta la plantilla no toca el asunto.
+- **Mis plantillas** abre la lista. **Nueva plantilla** pide **Nombre**, **Asunto (opcional)** y **Mensaje**. Para crear un campo, escribilo entre llaves en un mismo renglón: `{número de pedido}`. El lápiz la edita y el tacho la borra, con confirmación. La plantilla guarda solo texto; el formato se lo das en cada mail.
+- Cada plantilla es solo tuya. Con el permiso **Compartir plantillas de mail** aparece **Compartir con**: marcá usuarios, roles o los dos. Quien la recibe la usa pero no la cambia; quienes tienen ese permiso pueden editar o borrar cualquier plantilla compartida.
 
 ### Firmas
 
