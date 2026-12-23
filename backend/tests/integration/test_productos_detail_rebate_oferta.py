@@ -69,8 +69,9 @@ DETAIL_STATEMENTS_PRICED_MAX = 26
 
 @pytest.fixture(autouse=True)
 def _ventas_ve_productos(grant_permiso, rol_ventas):
-    """GET /productos/{item_id} and GET /productos require productos.ver."""
+    """GET /productos/{item_id} and GET /productos require productos.ver; their cost, productos.ver_costos."""
     grant_permiso(rol_ventas, "productos.ver")
+    grant_permiso(rol_ventas, "productos.ver_costos")
 
 
 @pytest.fixture()

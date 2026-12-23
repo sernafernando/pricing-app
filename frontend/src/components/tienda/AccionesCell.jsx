@@ -1,12 +1,15 @@
+import { TrendingUp } from 'lucide-react';
 import { COLORES_DISPONIBLES } from './tiendaCellUtils';
 
 /**
- * The row actions: info, pricing detail, history, cuotas config, color and banlist, each behind its permission.
+ * The row actions: info, pricing detail, history, market (Nubimetrics), cuotas config, color and banlist, each behind
+ * its permission.
  * Today's table shows them as icons; the new view's row panel (Acciones tab) passes `etiquetas` to name each one.
  */
 export function AccionesCell({ p, ctx, etiquetas = false }) {
   const {
     puedeEditar, puedeMarcarColor, user, setProductoInfo, setMostrarModalInfo, setProductoSeleccionado, verAuditoria, abrirModalConfig, colorDropdownAbierto, setColorDropdownAbierto, cambiarColorProducto, abrirModalBan,
+    puedeVerMercado = false, abrirMercado,
   } = ctx;
   const clase = (tono) => `btn-tesla ${tono} ${etiquetas ? '' : 'icon-only '}sm`;
   const etiqueta = (texto) => (etiquetas ? <span>{texto}</span> : null);
@@ -45,6 +48,17 @@ export function AccionesCell({ p, ctx, etiquetas = false }) {
           <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M14 2H6c-1.1 0-1.99.9-1.99 2L4 20c0 1.1.89 2 1.99 2H18c1.1 0 2-.9 2-2V8l-6-6zm2 16H8v-2h8v2zm0-4H8v-2h8v2zm-3-5V3.5L18.5 9H13z"/></svg>
           {etiqueta('Historial de cambios')}
         </button>
+        {puedeVerMercado && (
+          <button
+            onClick={() => abrirMercado(p)}
+            className={clase('outline-subtle-primary')}
+            title="Ver el mercado (Nubimetrics)"
+            aria-label={`Ver el mercado de ${p.descripcion}`}
+          >
+            <TrendingUp size={18} aria-hidden="true" />
+            {etiqueta('Mercado')}
+          </button>
+        )}
         {puedeEditar && (
           <button
             onClick={() => abrirModalConfig(p)}

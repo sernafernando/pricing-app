@@ -212,3 +212,33 @@ export const ALCANCES = [
     updated_at: '2026-11-05T17:05:00',
   },
 ];
+
+/** GET /ventas-fuera-pdf/cargas/{id}/control (incident 11/12 B1). Invented documents. */
+export const CONTROL = {
+  carga_id: 31,
+  empresa: 'EMPRESA NORTE SRL',
+  desde: '2026-10-01',
+  hasta: '2026-10-31',
+  coinciden: 140,
+  faltan: [
+    { documento: 'Fc A 0003-00004501', fecha: '2026-10-06', cliente: 'Cliente Ejemplo SA', vendedor: 'Lucía Ferrey', neto: 1000, total: 1210, motivo: null, diferencias: [] },
+  ],
+  sobran: [
+    { documento: 'Fc B 0003-00009001', fecha: '2026-10-07', cliente: 'Cliente TN', vendedor: 'VENDEDOR TN', neto: 500, total: 605, motivo: 'vendedor excluido', diferencias: [] },
+  ],
+  difieren: [
+    {
+      documento: 'Fc A 0003-00004502',
+      fecha: '2026-10-08',
+      cliente: 'Cliente Ejemplo SA',
+      vendedor: 'Tomás Quirog',
+      neto: 2000,
+      total: 2420,
+      motivo: null,
+      diferencias: [{ campo: 'unidades', pdf: '2', gbp: '1', motivo: 'unidades distintas' }],
+    },
+  ],
+  por_mes: [{ mes: '2026-10', coinciden: 140, difieren: 1, sobran: 1, faltan: 1 }],
+};
+
+export const CONTROL_LIMPIO = { ...CONTROL, faltan: [], sobran: [], difieren: [], por_mes: [] };

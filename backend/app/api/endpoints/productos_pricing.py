@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
-from sqlalchemy import or_, func, select, tuple_
+from sqlalchemy import func, tuple_
 from app.core.database import get_db
 from app.models.producto import ProductoERP, ProductoPricing
 from app.models.usuario import Usuario
@@ -8,12 +8,28 @@ from typing import Optional
 from datetime import UTC, datetime
 from app.models.auditoria_precio import AuditoriaPrecio
 from app.api.deps import get_current_user, require_permiso
+from app.api.endpoints.productos_export import (
+    _apply_con_mla_filter,
+    _apply_estado_mla_filter,
+    _apply_nuevos_7_dias_filter,
+)
 from app.services.envio_real_service import resolver_costos_envio_batch
-from app.services.pricing_calculator import SIN_COSTO_ERROR, markup_sobre_costo, pct
+from app.services.pricing_calculator import SIN_COSTO_ERROR
 from app.services.producto_banlist_filtro import excluir_baneados
 from app.services.tienda_filtros import VISTA_TIENDA, FiltrosTienda, filtrar_como_tienda
 from app.services.tienda_nube_filtro import aplicar_filtro_tienda_nube
-from app.services.web_transferencia import MOTIVO_MASIVO, MOTIVO_N, SIN_COSTO, bloquear_filas, recalcular_precios_web
+from app.services.recalcular_markups_service import limpio_y_markup
+from app.services.web_transferencia import (
+    MOTIVO_MASIVO,
+    MOTIVO_N,
+    MOTIVO_CLASICA,
+    SIN_COSTO,
+    bloquear_filas,
+    recalcular_precios_web,
+    recalcular_tras_cambio_de_precio,
+)
+from app.services.tn_vinculaciones.encolar import MOTIVO_WEB_TRANSFERENCIA, encolar_tn
+from decimal import Decimal
 import logging
 
 from app.api.endpoints.productos_shared import (  # noqa: F401
@@ -38,6 +54,15 @@ from app.api.endpoints.productos_shared import (  # noqa: F401
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
+
+
+def _web_tn(pricing: Optional[ProductoPricing]) -> tuple[bool, Optional[Decimal]]:
+    """What of a product the TN price reads (`precio_tn`): its Web Transferencia switch and price. When a handler
+    moves either, the product goes to the TN push outbox in the same transaction (tn-vinculaciones)."""
+    if pricing is None:
+        return False, None
+    precio = pricing.precio_web_transferencia
+    return bool(pricing.participa_web_transferencia), None if precio is None else Decimal(str(precio))
 
 
 @router.patch("/productos/{producto_id}/precio")
@@ -88,16 +113,14 @@ def actualizar_precio(
     return producto
 
 
-def _recalcular_markup_rebate(db: Session, item_id: int, pricing: ProductoPricing):
-    """markup_rebate for `pricing` as it stands now (None when not applicable)."""
-    from app.services.envio_real_service import resolver_costo_envio
-    from app.services.pricing_calculator import calcular_markup_rebate, obtener_tipo_cambio_actual
-
-    producto = db.query(ProductoERP).filter(ProductoERP.item_id == item_id).first()
-    if not producto:
-        return None
-    tipo_cambio = obtener_tipo_cambio_actual(db, "USD") if producto.moneda_costo == "USD" else None
-    return calcular_markup_rebate(db, producto, pricing, tipo_cambio, costo_envio=resolver_costo_envio(db, producto))
+def _filtros_publicacion(query, db: Session, filtros: Optional[dict]):
+    """The list's MLA filters (`con_mla`, `estado_mla`) and `nuevos_ultimos_7_dias` on a mass write, through the
+    same helpers the exports use, so the written set is the listed one."""
+    if not filtros:
+        return query
+    query = _apply_con_mla_filter(query, db, filtros.get("con_mla"))
+    query = _apply_estado_mla_filter(query, db, filtros.get("estado_mla"))
+    return _apply_nuevos_7_dias_filter(query, filtros.get("nuevos_ultimos_7_dias"))
 
 
 @router.patch("/productos/{item_id}/rebate")
@@ -135,9 +158,9 @@ def actualizar_rebate(
         pricing.porcentaje_rebate = datos.porcentaje_rebate
         pricing.fecha_modificacion = datetime.now(UTC)
 
-    # markup_rebate depends on participa_rebate/porcentaje_rebate and list
-    # filters read the stored column: recompute it in this same transaction.
-    pricing.markup_rebate = _recalcular_markup_rebate(db, item_id, pricing)
+    # markup_rebate depends on participa_rebate/porcentaje_rebate and list filters read the stored column: the one
+    # shared recompute rewrites it (with every other stored %) in this same transaction.
+    recalcular_tras_cambio_de_precio(db, [item_id], MOTIVO_CLASICA, usuario_id=current_user.id)
 
     db.commit()
     db.refresh(pricing)
@@ -201,6 +224,7 @@ def actualizar_web_transferencia(
             raise HTTPException(status_code=400, detail=SIN_COSTO_ERROR)
 
     pricing = db.query(ProductoPricing).filter(ProductoPricing.item_id == item_id).first()
+    web_antes = _web_tn(pricing)
 
     # Guardar valores anteriores
     valores_anteriores = {
@@ -247,6 +271,9 @@ def actualizar_web_transferencia(
     else:
         pricing.precio_web_transferencia = None
         pricing.markup_web_real = None
+
+    if _web_tn(pricing) != web_antes:
+        encolar_tn(db, [item_id], MOTIVO_WEB_TRANSFERENCIA)
 
     db.commit()
     db.refresh(pricing)
@@ -431,91 +458,6 @@ def calcular_web_masivo(
             else:
                 query = query.filter(ProductoERP.item_id == -1)
 
-        # Filtro de MLA
-        if request.filtros.get("con_mla") is not None:
-            from app.models.mercadolibre_item_publicado import MercadoLibreItemPublicado
-            from app.models.item_sin_mla_banlist import ItemSinMLABanlist
-
-            if request.filtros["con_mla"]:
-                # Con MLA: tienen al menos una publicación (sin importar estado)
-                items_con_mla_subquery = (
-                    db.query(MercadoLibreItemPublicado.item_id)
-                    .filter(MercadoLibreItemPublicado.mlp_id.isnot(None))
-                    .distinct()
-                    .subquery()
-                )
-                query = query.filter(ProductoERP.item_id.in_(select(items_con_mla_subquery.c.item_id)))
-            else:
-                # Sin MLA: no tienen ninguna publicación (sin importar estado, excluye banlist)
-                items_con_mla_subquery = (
-                    db.query(MercadoLibreItemPublicado.item_id)
-                    .filter(MercadoLibreItemPublicado.mlp_id.isnot(None))
-                    .distinct()
-                    .subquery()
-                )
-
-                items_en_banlist_subquery = db.query(ItemSinMLABanlist.item_id).subquery()
-
-                query = query.filter(
-                    ~ProductoERP.item_id.in_(select(items_con_mla_subquery.c.item_id)),
-                    ~ProductoERP.item_id.in_(select(items_en_banlist_subquery.c.item_id)),
-                )
-
-        # Filtro de estado de publicaciones MLA
-        if request.filtros.get("estado_mla"):
-            from app.models.mercadolibre_item_publicado import MercadoLibreItemPublicado
-
-            if request.filtros["estado_mla"] == "activa":
-                # Tienen al menos una publicación activa
-                items_activos_subquery = (
-                    db.query(MercadoLibreItemPublicado.item_id)
-                    .filter(
-                        MercadoLibreItemPublicado.mlp_id.isnot(None),
-                        or_(
-                            MercadoLibreItemPublicado.optval_statusId == 2,
-                            MercadoLibreItemPublicado.optval_statusId.is_(None),
-                        ),
-                    )
-                    .distinct()
-                    .subquery()
-                )
-
-                query = query.filter(ProductoERP.item_id.in_(select(items_activos_subquery.c.item_id)))
-
-            elif request.filtros["estado_mla"] == "pausada":
-                # Tienen publicaciones pero ninguna activa
-                items_con_publis = (
-                    db.query(MercadoLibreItemPublicado.item_id)
-                    .filter(MercadoLibreItemPublicado.mlp_id.isnot(None))
-                    .distinct()
-                    .subquery()
-                )
-
-                items_activos = (
-                    db.query(MercadoLibreItemPublicado.item_id)
-                    .filter(
-                        MercadoLibreItemPublicado.mlp_id.isnot(None),
-                        or_(
-                            MercadoLibreItemPublicado.optval_statusId == 2,
-                            MercadoLibreItemPublicado.optval_statusId.is_(None),
-                        ),
-                    )
-                    .distinct()
-                    .subquery()
-                )
-
-                query = query.filter(
-                    ProductoERP.item_id.in_(select(items_con_publis.c.item_id)),
-                    ~ProductoERP.item_id.in_(select(items_activos.c.item_id)),
-                )
-
-        # Filtro de productos nuevos
-        if request.filtros.get("nuevos_ultimos_7_dias"):
-            from datetime import timedelta, timezone
-
-            fecha_limite = datetime.now(timezone.utc) - timedelta(days=7)
-            query = query.filter(ProductoERP.fecha_sync >= fecha_limite)
-
         # Filtro de Tienda Oficial
         if request.filtros.get("tienda_oficial"):
             from app.models.mercadolibre_item_publicado import MercadoLibreItemPublicado
@@ -531,12 +473,8 @@ def calcular_web_masivo(
     # Cross-DB (mlwebhook) filters — promos y precios mayoristas — con el
     # MISMO alcance que el listado. Fail-CLOSED: ver
     # `aplicar_filtros_cross_db_masivo` (este path escribe).
-    # ponytail: `con_mla`, `estado_mla` y `nuevos_ultimos_7_dias` llegan en
-    # `filtros` desde los modales y este endpoint los ignora — el conjunto es
-    # más amplio que el del listado para esos tres. Revisitar unificando con
-    # los helpers equivalentes de productos_export.py. Ver
-    # docs/tech-debt-ledger.md.
     query = aplicar_filtros_cross_db_masivo(query, db, request.filtros)
+    query = _filtros_publicacion(query, db, request.filtros)
 
     productos = query.all()
     tipo_cambio_usd = obtener_tipo_cambio_actual(db, "USD")
@@ -545,6 +483,8 @@ def calcular_web_masivo(
     a_calcular = []
     # Item-ordered row locks before n changes anywhere, as the recompute takes them (no deadlock with the worker).
     bloqueadas = bloquear_filas(db, [p.item_id for p, _ in productos])
+    web_antes = {item_id: _web_tn(fila) for item_id, fila in bloqueadas.items()}
+    filas_calculadas = {}
 
     for producto_erp, _ in productos:
         producto_pricing = bloqueadas.get(producto_erp.item_id)
@@ -568,9 +508,15 @@ def calcular_web_masivo(
         producto_pricing.porcentaje_markup_web = porcentaje_adicional
         producto_pricing.fecha_modificacion = datetime.now(UTC)
         a_calcular.append(producto_erp.item_id)
+        filas_calculadas[producto_erp.item_id] = producto_pricing
 
     resumen = recalcular_precios_web(db, a_calcular, MOTIVO_MASIVO, forzar=True, usuario_id=current_user.id)
     procesados = len(a_calcular)  # as before: every product with a cost the run set n on
+    encolar_tn(
+        db,
+        [i for i, fila in filas_calculadas.items() if _web_tn(fila) != web_antes.get(i, _web_tn(None))],
+        MOTIVO_WEB_TRANSFERENCIA,
+    )
 
     db.commit()
 
@@ -705,12 +651,8 @@ def calcular_pvp_masivo(
     # Cross-DB (mlwebhook) filters — promos y precios mayoristas — con el
     # MISMO alcance que el listado. Fail-CLOSED: ver
     # `aplicar_filtros_cross_db_masivo` (este path escribe).
-    # ponytail: `con_mla`, `estado_mla` y `nuevos_ultimos_7_dias` llegan en
-    # `filtros` desde los modales y este endpoint los ignora — el conjunto es
-    # más amplio que el del listado para esos tres. Revisitar unificando con
-    # los helpers equivalentes de productos_export.py. Ver
-    # docs/tech-debt-ledger.md.
     query = aplicar_filtros_cross_db_masivo(query, db, request.filtros)
+    query = _filtros_publicacion(query, db, request.filtros)
 
     productos = query.all()
 
@@ -721,6 +663,7 @@ def calcular_pvp_masivo(
     costos = costos_ars_actuales(db, pvp_masivo_item_ids, obtener_tipo_cambio_actual(db, "USD"))
 
     procesados = 0
+    escritos: list[int] = []  # item_ids whose prices this run wrote
     tipo_cambio_cache = {}
 
     for producto_erp, producto_pricing in productos:
@@ -743,6 +686,8 @@ def calcular_pvp_masivo(
             if not producto_pricing:
                 producto_pricing = ProductoPricing(item_id=producto_erp.item_id, usuario_id=current_user.id)
                 db.add(producto_pricing)
+            # Before any price is written: a product that fails halfway keeps what it wrote, and its markups follow it
+            escritos.append(producto_erp.item_id)
 
             # Resolve real shipping cost: batch resolver takes priority over ERP envio.
             costo_envio_pvp = envio_real_by_item.get(producto_erp.item_id)
@@ -765,7 +710,6 @@ def calcular_pvp_masivo(
 
             if "error" not in resultado_clasica:
                 producto_pricing.precio_pvp = resultado_clasica["precio"]
-                producto_pricing.markup_pvp = resultado_clasica["markup_real"]
 
             # Calcular PVP CUOTAS (usa markup de clásica + adicional separado)
             # Igual que en /precios/set-rapido
@@ -786,7 +730,6 @@ def calcular_pvp_masivo(
 
             if "error" not in resultado_3:
                 producto_pricing.precio_pvp_3_cuotas = resultado_3["precio"]
-                producto_pricing.markup_pvp_3_cuotas = resultado_3["markup_real"]
 
             # 6 cuotas (pricelist_id=19)
             resultado_6 = calcular_precio_producto(
@@ -804,7 +747,6 @@ def calcular_pvp_masivo(
 
             if "error" not in resultado_6:
                 producto_pricing.precio_pvp_6_cuotas = resultado_6["precio"]
-                producto_pricing.markup_pvp_6_cuotas = resultado_6["markup_real"]
 
             # 9 cuotas (pricelist_id=20)
             resultado_9 = calcular_precio_producto(
@@ -822,7 +764,6 @@ def calcular_pvp_masivo(
 
             if "error" not in resultado_9:
                 producto_pricing.precio_pvp_9_cuotas = resultado_9["precio"]
-                producto_pricing.markup_pvp_9_cuotas = resultado_9["markup_real"]
 
             # 12 cuotas (pricelist_id=21)
             resultado_12 = calcular_precio_producto(
@@ -840,7 +781,6 @@ def calcular_pvp_masivo(
 
             if "error" not in resultado_12:
                 producto_pricing.precio_pvp_12_cuotas = resultado_12["precio"]
-                producto_pricing.markup_pvp_12_cuotas = resultado_12["markup_real"]
 
             producto_pricing.fecha_modificacion = datetime.now(UTC)
             procesados += 1
@@ -849,6 +789,8 @@ def calcular_pvp_masivo(
             logger.error("Error procesando producto %s: %s", producto_erp.item_id, e, exc_info=True)
             continue
 
+    # The stored PVP markups follow the new PVP prices through the one shared recompute; PVP does not move the web price
+    recalcular_tras_cambio_de_precio(db, escritos, MOTIVO_MASIVO, usuario_id=current_user.id, web=False)
     db.commit()
 
     # Registrar auditoría masiva
@@ -897,9 +839,6 @@ def recalcular_cuotas_masivo(
         obtener_tipo_cambio_actual,
         costos_ars_actuales,
         obtener_grupo_subcategoria,
-        obtener_comision_base,
-        calcular_comision_ml_total,
-        calcular_limpio,
     )
     from app.api.endpoints.pricing import obtener_markup_adicional_cuotas
 
@@ -1005,12 +944,8 @@ def recalcular_cuotas_masivo(
     # Cross-DB (mlwebhook) filters — promos y precios mayoristas — con el
     # MISMO alcance que el listado. Fail-CLOSED: ver
     # `aplicar_filtros_cross_db_masivo` (este path escribe).
-    # ponytail: `con_mla`, `estado_mla` y `nuevos_ultimos_7_dias` llegan en
-    # `filtros` desde los modales y este endpoint los ignora — el conjunto es
-    # más amplio que el del listado para esos tres. Revisitar unificando con
-    # los helpers equivalentes de productos_export.py. Ver
-    # docs/tech-debt-ledger.md.
     query = aplicar_filtros_cross_db_masivo(query, db, request.filtros)
+    query = _filtros_publicacion(query, db, request.filtros)
 
     productos = query.all()
 
@@ -1026,6 +961,7 @@ def recalcular_cuotas_masivo(
     # Cache de tipo de cambio
     tipo_cambio_cache = {}
     procesados = 0
+    escritos: list[int] = []  # item_ids whose prices this run wrote
     errores = 0
 
     # Configuración de pricelists según lista_tipo
@@ -1077,21 +1013,13 @@ def recalcular_cuotas_masivo(
             if costo_envio_cuotas is None:
                 costo_envio_cuotas = float(producto_erp.envio or 0)
 
-            # Calcular markup del precio base existente
-            comision_base = obtener_comision_base(db, pricelist_clasica, grupo_id)
-            if not comision_base:
-                continue
-
-            comisiones = calcular_comision_ml_total(precio_base, comision_base, producto_erp.iva, db=db)
-            limpio = calcular_limpio(
-                precio_base,
-                producto_erp.iva,
-                costo_envio_cuotas,
-                comisiones["comision_total"],
-                db=db,
-                grupo_id=grupo_id,
+            # Markup of the existing base price (the shared formula), the target the cuotas are priced from
+            calculo = limpio_y_markup(
+                db, producto_erp, precio_base, pricelist_clasica, grupo_id, costo_ars, costo_envio_cuotas
             )
-            markup_porcentaje = pct(markup_sobre_costo(limpio, costo_ars))
+            if calculo is None:
+                continue
+            markup_porcentaje = calculo[1]
 
             # Markup adicional: custom del producto > global
             if lista_tipo == "pvp":
@@ -1107,8 +1035,10 @@ def recalcular_cuotas_masivo(
                     else markup_adicional_global
                 )
 
+            escritos.append(producto_erp.item_id)  # before any cuota is written (see calcular_pvp_masivo)
+
             # Calcular cada cuota
-            for nombre_precio, (pricelist_id, nombre_markup) in cuotas_config.items():
+            for nombre_precio, (pricelist_id, _markup) in cuotas_config.items():
                 try:
                     resultado = calcular_precio_producto(
                         db=db,
@@ -1126,34 +1056,10 @@ def recalcular_cuotas_masivo(
                     if "error" not in resultado:
                         precio_cuota = round(resultado["precio"], 2)
                         setattr(producto_pricing, nombre_precio, precio_cuota if precio_cuota > 0 else None)
-
-                        # Calcular markup de esta cuota
-                        if precio_cuota > 0:
-                            comision_base_cuota = obtener_comision_base(db, pricelist_id, grupo_id)
-                            if comision_base_cuota:
-                                comisiones_cuota = calcular_comision_ml_total(
-                                    float(precio_cuota), comision_base_cuota, producto_erp.iva, db=db
-                                )
-                                limpio_cuota = calcular_limpio(
-                                    float(precio_cuota),
-                                    producto_erp.iva,
-                                    costo_envio_cuotas,
-                                    comisiones_cuota["comision_total"],
-                                    db=db,
-                                    grupo_id=grupo_id,
-                                )
-                                markup_cuota = pct(markup_sobre_costo(limpio_cuota, costo_ars))
-                                setattr(producto_pricing, nombre_markup, markup_cuota)
-                            else:
-                                setattr(producto_pricing, nombre_markup, None)
-                        else:
-                            setattr(producto_pricing, nombre_markup, None)
                     else:
                         setattr(producto_pricing, nombre_precio, None)
-                        setattr(producto_pricing, nombre_markup, None)
-                except Exception:
+                except Exception:  # noqa: BLE001 -- one cuota that cannot be priced is cleared, the others go on
                     setattr(producto_pricing, nombre_precio, None)
-                    setattr(producto_pricing, nombre_markup, None)
 
             producto_pricing.usuario_id = current_user.id
             producto_pricing.fecha_modificacion = datetime.now(UTC)
@@ -1164,6 +1070,9 @@ def recalcular_cuotas_masivo(
             errores += 1
             continue
 
+    # The stored cuota markups (PVP) follow the new cuota prices through the one shared recompute; cuotas do not move
+    # the web price
+    recalcular_tras_cambio_de_precio(db, escritos, MOTIVO_MASIVO, usuario_id=current_user.id, web=False)
     db.commit()
 
     # Registrar auditoría masiva
@@ -1227,6 +1136,12 @@ def limpiar_web_transferencia(db: Session = Depends(get_db), current_user: Usuar
     from app.models.auditoria import TipoAccion
 
     count = db.query(ProductoPricing).filter(ProductoPricing.participa_web_transferencia == True).count()
+    con_web = [
+        item_id
+        for (item_id,) in db.query(ProductoPricing.item_id).filter(
+            (ProductoPricing.participa_web_transferencia == True) | ProductoPricing.precio_web_transferencia.isnot(None)
+        )
+    ]
 
     db.query(ProductoPricing).update(
         {
@@ -1235,6 +1150,7 @@ def limpiar_web_transferencia(db: Session = Depends(get_db), current_user: Usuar
             ProductoPricing.markup_web_real: None,
         }
     )
+    encolar_tn(db, con_web, MOTIVO_WEB_TRANSFERENCIA)
     db.commit()
 
     # Registrar auditoría

@@ -1,10 +1,11 @@
 import path from 'node:path'
-import process from 'node:process'
 import { fileURLToPath } from 'node:url'
 import { defineConfig, configDefaults } from 'vitest/config'
 import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
 import { playwright } from '@vitest/browser-playwright'
+import { NAVIGATE_FALLBACK_DENYLIST } from './src/pwaNavigation.js'
+import { dropConsoleInBuild } from './src/buildMinify.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
@@ -20,11 +21,68 @@ const VISUAL_TESTS = 'src/test/visual/**/*.visual.test.jsx'
 // docs/vitest-unit-oom-diagnosis.md (Fix A).
 const LUCIDE_UNIT_STUB = path.resolve(__dirname, 'src/test/lucide-react-stub.jsx')
 
+// Real scrollbars, for the few tests whose bug IS a scrollbar's width. Playwright's headless Chromium starts with
+// `--hide-scrollbars`, which makes every scrollbar 0px wide, so a layout that drifts by the scrollbar's width passes
+// in the `visual` project. These files run in their own `visual-scrollbars` project with that flag dropped, and
+// ONLY there: turning it off for `visual` would change every other test's geometry and screenshots.
+const VISUAL_SCROLLBAR_TESTS = 'src/test/visual/odooCalendarioColumnas.visual.test.jsx'
+
+// The browser project, shared by `visual` and `visual-scrollbars`: same cascade, window and viewport.
+const visualProject = (name, { include = [VISUAL_TESTS], exclude = [], launchOptions } = {}) => ({
+  extends: true,
+  // Pre-bundled up front. Discovering these mid-run makes Vite reload
+  // the page, which vitest reports as "unexpectedly reloaded a test"
+  // and which would restart assertions against a half-torn-down DOM.
+  //
+  // A VITE-level option, so it belongs on the project entry — NOT inside
+  // `test`, where it used to sit. Vitest does not validate unknown keys
+  // in `test`, so the old placement was silently dead: proven by putting
+  // an unresolvable package in it, which produced no error at all, while
+  // the same bogus entry here fails the run with "Failed to resolve
+  // dependency: …, present in client 'optimizeDeps.include'".
+  //
+  // `test.deps.optimizer` is a different lever (it feeds the node-side
+  // pools), and in Vitest 4 its keys are `client`/`ssr` — `web` was
+  // renamed. Browser mode is served by a real Vite dev server, so Vite's
+  // own `optimizeDeps` is the one that actually pre-bundles here.
+  // react-dom/client and @tanstack/react-query were found mid-run on PR
+  // #2720's CI, reloading the page while tiendaEquipos was importing.
+  optimizeDeps: { include: ['axios', 'zustand', 'react/jsx-dev-runtime', 'react-dom/client', '@tanstack/react-query'] },
+  test: {
+    name,
+    include,
+    exclude: [...configDefaults.exclude, ...exclude],
+    globals: true,
+    setupFiles: './src/test/visual/setup.visual.js',
+    // The entire point: real CSS, so `composes:` chains and `var()`
+    // tokens resolve the way they do in the browser.
+    css: true,
+    browser: {
+      enabled: true,
+      // The window AROUND the test iframe. Left at Playwright's default
+      // (1280x720), any test that sizes its iframe larger (a 1920x1080
+      // `page.viewport()`) gets the iframe scaled down to fit, and its
+      // screenshots come out at half resolution. A big outer window keeps
+      // the iframe at scale 1; the iframe's own size is still the
+      // `viewport` below, so no layout changes for anyone.
+      provider: playwright({ contextOptions: { viewport: { width: 2000, height: 4000 } }, ...(launchOptions && { launchOptions }) }),
+      headless: true,
+      // Fixed viewport: geometry assertions and screenshots are only
+      // comparable if every run lays out at the same width.
+      instances: [{ browser: 'chromium', viewport: { width: 1280, height: 800 } }],
+      // A failing computed-style assertion is already fully diagnosed by
+      // its message; an auto-captured PNG per failure is just noise.
+      screenshotFailures: false,
+    },
+  },
+})
+
 export default defineConfig({
-  // TWO projects, never one. The jsdom suite is the repo's existing safety net
-  // and must keep running byte-identically; the browser suite is additive.
-  // They are selected by name from package.json scripts (`--project=unit` /
-  // `--project=visual`) so neither can accidentally drag in the other:
+  // The jsdom suite and the browser suites, never one project. The jsdom suite
+  // is the repo's existing safety net and must keep running byte-identically;
+  // the browser suites are additive. They are selected by name from
+  // package.json scripts (`--project=unit` / `--project=visual
+  // --project=visual-scrollbars`) so neither side can drag in the other:
   // running `pnpm test` must NOT require Playwright's browser binaries.
   test: {
     projects: [
@@ -47,54 +105,12 @@ export default defineConfig({
           exclude: [...configDefaults.exclude, VISUAL_TESTS],
         },
       },
-      {
-        extends: true,
-        // Pre-bundled up front. Discovering these mid-run makes Vite reload
-        // the page, which vitest reports as "unexpectedly reloaded a test"
-        // and which would restart assertions against a half-torn-down DOM.
-        //
-        // A VITE-level option, so it belongs on the project entry — NOT inside
-        // `test`, where it used to sit. Vitest does not validate unknown keys
-        // in `test`, so the old placement was silently dead: proven by putting
-        // an unresolvable package in it, which produced no error at all, while
-        // the same bogus entry here fails the run with "Failed to resolve
-        // dependency: …, present in client 'optimizeDeps.include'".
-        //
-        // `test.deps.optimizer` is a different lever (it feeds the node-side
-        // pools), and in Vitest 4 its keys are `client`/`ssr` — `web` was
-        // renamed. Browser mode is served by a real Vite dev server, so Vite's
-        // own `optimizeDeps` is the one that actually pre-bundles here.
-        optimizeDeps: { include: ['axios', 'zustand', 'react/jsx-dev-runtime'] },
-        test: {
-          name: 'visual',
-          include: [VISUAL_TESTS],
-          globals: true,
-          setupFiles: './src/test/visual/setup.visual.js',
-          // The entire point: real CSS, so `composes:` chains and `var()`
-          // tokens resolve the way they do in the browser.
-          css: true,
-          browser: {
-            enabled: true,
-            // The window AROUND the test iframe. Left at Playwright's default
-            // (1280x720), any test that sizes its iframe larger (a 1920x1080
-            // `page.viewport()`) gets the iframe scaled down to fit, and its
-            // screenshots come out at half resolution. A big outer window keeps
-            // the iframe at scale 1; the iframe's own size is still the
-            // `viewport` below, so no layout changes for anyone.
-            provider: playwright({ contextOptions: { viewport: { width: 2000, height: 4000 } } }),
-            headless: true,
-            // Fixed viewport: geometry assertions and screenshots are only
-            // comparable if every run lays out at the same width.
-            instances: [{ browser: 'chromium', viewport: { width: 1280, height: 800 } }],
-            // A failing computed-style assertion is already fully diagnosed by
-            // its message; an auto-captured PNG per failure is just noise.
-            screenshotFailures: false,
-          },
-        },
-      },
+      visualProject('visual', { exclude: [VISUAL_SCROLLBAR_TESTS] }),
+      visualProject('visual-scrollbars', { include: [VISUAL_SCROLLBAR_TESTS], launchOptions: { ignoreDefaultArgs: ['--hide-scrollbars'] } }),
     ],
   },
   plugins: [
+    dropConsoleInBuild(),
     react(),
     VitePWA({
       // 'prompt' (not autoUpdate): a new build does NOT silently reload the
@@ -102,6 +118,9 @@ export default defineConfig({
       // the app surfaces a toast and the user applies the update on click.
       registerType: 'prompt',
       workbox: {
+        // Server routes reached by a top-level navigation (MCP OAuth authorize, discovery) go to the network,
+        // never to the cached index.html. See src/pwaNavigation.js.
+        navigateFallbackDenylist: NAVIGATE_FALLBACK_DENYLIST,
         maximumFileSizeToCacheInBytes: 5 * 1024 * 1024, // 5 MiB — app bundles exceed default 2 MiB
         globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
         // Precache the app shell, but NOT the lazy route chunks or their heavy
@@ -182,16 +201,9 @@ export default defineConfig({
             : 'assets/[name]-[hash].js',
       },
     },
-    minify: 'terser',
-    terserOptions: {
-      // Each terser worker is a thread with its own heap. Vite's default is one per CPU minus one,
-      // and on the deploy server that pool is what exhausts the RAM (OOM kill, exit 137, 2026-11-22).
-      // deploy.sh sizes it to the free memory with BUILD_TERSER_WORKERS; unset keeps vite's default.
-      maxWorkers: Number(process.env.BUILD_TERSER_WORKERS) || undefined,
-      compress: {
-        drop_console: true,
-        drop_debugger: true,
-      }
-    }
+    // esbuild, not the slower minifier this used until 2026-12: on the deploy server that one ran
+    // as a pool of worker threads capped at 2 to avoid an OOM kill (2026-11-22), and it was most of
+    // the build time. console.* and debugger are still stripped, by the `dropConsoleInBuild()` plugin at the top of `plugins`.
+    minify: 'esbuild',
   }
 })

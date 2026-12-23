@@ -1,12 +1,14 @@
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, object_session
 from pydantic import BaseModel, ConfigDict, EmailStr
-from typing import List, Optional
-from app.api.deps import get_current_user
+from typing import Dict, List, Optional
+from app.api.deps import get_current_user, require_permiso
 from app.core.database import get_db
 from app.models.usuario import Usuario
 from app.models.rol import Rol
 from app.core.security import get_password_hash
+from app.services import cliente_contacto, usuario_vendedor
+from app.services.odoo import sync as odoo_sync
 from app.services.roles_service import ConflictoRolesAdicionales, RolesService
 
 router = APIRouter()
@@ -39,12 +41,17 @@ class UsuarioResponse(BaseModel):
     nombre: str
     rol: str  # Se llena desde rol_codigo property del modelo
     activo: bool
+    # The linked GBP vendedor (usuario-vendedor S1) and its name; None when not linked.
+    sm_id: Optional[int] = None
+    vendedor: Optional[str] = None
 
     model_config = ConfigDict(from_attributes=True)
 
     @staticmethod
-    def model_validate(obj):
-        """Custom validation para usar rol_codigo cuando rol es None"""
+    def model_validate(obj, vendedores: Optional[Dict[int, str]] = None):
+        """Custom validation para usar rol_codigo cuando rol es None. `vendedores`: names by sm_id (else read)."""
+        if vendedores is None:
+            vendedores = usuario_vendedor.nombres(object_session(obj), [obj.sm_id]) if obj.sm_id else {}
         data = {
             "id": obj.id,
             "username": obj.username,
@@ -52,8 +59,22 @@ class UsuarioResponse(BaseModel):
             "nombre": obj.nombre,
             "rol": obj.rol_codigo,  # Usar property rol_codigo en lugar del enum
             "activo": obj.activo,
+            "sm_id": obj.sm_id,
+            "vendedor": vendedores.get(obj.sm_id) if obj.sm_id else None,
         }
         return UsuarioResponse(**data)
+
+
+class VendedorOpcion(BaseModel):
+    sm_id: int
+    nombre: str
+
+
+class VendedorVincular(BaseModel):
+    sm_id: Optional[int] = None
+
+
+PERMISO_VINCULAR = "usuarios.vincular_vendedor"
 
 
 def _exigir_superadmin_para_asignar(rol: Rol, current_user: Usuario) -> None:
@@ -69,7 +90,35 @@ def listar_usuarios(db: Session = Depends(get_db), current_user: Usuario = Depen
         raise HTTPException(403, "No tienes permisos")
 
     usuarios = db.query(Usuario).all()
-    return [UsuarioResponse.model_validate(u) for u in usuarios]
+    vendedores = usuario_vendedor.nombres(db, (u.sm_id for u in usuarios))
+    return [UsuarioResponse.model_validate(u, vendedores) for u in usuarios]
+
+
+@router.get("/usuarios/vendedores", response_model=List[VendedorOpcion])
+def vendedores_vinculables(
+    _: Usuario = Depends(require_permiso(PERMISO_VINCULAR)),
+    db: Session = Depends(get_db),
+) -> List[VendedorOpcion]:
+    """The GBP vendedor selector of Admin > Usuarios, by name: company 1's enabled people, never a generic
+    placeholder -- exactly what linking accepts (usuario-vendedor S4)."""
+    return [VendedorOpcion(sm_id=i, nombre=n) for i, n in cliente_contacto.vendedores_asignables(db)]
+
+
+@router.put("/usuarios/{usuario_id}/vendedor", response_model=UsuarioResponse)
+def vincular_vendedor(
+    usuario_id: int,
+    datos: VendedorVincular,
+    current_user: Usuario = Depends(require_permiso(PERMISO_VINCULAR)),
+    db: Session = Depends(get_db),
+) -> UsuarioResponse:
+    """Link a Pricing user to one GBP vendedor (`sm_id`), or unlink it with null (usuario-vendedor S1). Audited; GBP
+    is never written. 404 unknown user, 403 a SUPERADMIN changed by someone who is not one, 422 a vendedor that is not
+    a company 1 enabled person."""
+    try:
+        usuario = usuario_vendedor.vincular(db, usuario_id, datos.sm_id, current_user)
+    except usuario_vendedor.VinculoError as error:
+        raise HTTPException(error.status, str(error)) from error
+    return UsuarioResponse.model_validate(usuario)
 
 
 @router.post("/usuarios", response_model=UsuarioResponse)
@@ -116,6 +165,8 @@ def crear_usuario(
     db.add(nuevo_usuario)
     db.commit()
     db.refresh(nuevo_usuario)
+    odoo_sync.al_cambiar_usuarios(db, [nuevo_usuario.id], current_user.id)
+    db.commit()
 
     return UsuarioResponse.model_validate(nuevo_usuario)
 
@@ -147,6 +198,8 @@ def actualizar_usuario(
     # No permitir quitarse el rol de superadmin a sí mismo
     if usuario.id == current_user.id and usuario.rol_codigo == "SUPERADMIN" and datos.rol and datos.rol != "SUPERADMIN":
         raise HTTPException(400, "No puedes quitarte el rol de superadmin")
+
+    acceso_antes = (usuario.activo, usuario.rol_id)
 
     if datos.activo is not None:
         usuario.activo = datos.activo
@@ -182,6 +235,10 @@ def actualizar_usuario(
 
     db.commit()
     db.refresh(usuario)
+    if (usuario.activo, usuario.rol_id) != acceso_antes:
+        odoo_sync.al_cambiar_usuarios(db, [usuario.id], current_user.id)
+        db.commit()
+        db.refresh(usuario)
 
     return UsuarioResponse.model_validate(usuario)
 
@@ -234,8 +291,13 @@ def eliminar_usuario(usuario_id: int, db: Session = Depends(get_db), current_use
     if usuario.id == current_user.id:
         raise HTTPException(400, "No puedes eliminarte a ti mismo")
 
+    # The Odoo queue has no FK: a deleted user who had a twin is still queued, so the worker disables it.
+    tenia_gemelo = odoo_sync.tiene_gemelo(db, usuario_id)
     db.delete(usuario)
     db.commit()
+    if tenia_gemelo:
+        odoo_sync.al_cambiar_usuarios(db, [usuario_id], current_user.id)
+        db.commit()
 
     return {"message": "Usuario eliminado"}
 
@@ -317,4 +379,6 @@ def reemplazar_roles_adicionales(
         raise HTTPException(400, str(e))
     except ConflictoRolesAdicionales as e:
         raise HTTPException(409, str(e))
+    odoo_sync.al_cambiar_usuarios(db, [usuario.id], current_user.id)
+    db.commit()
     return _roles_adicionales_response(usuario, roles)

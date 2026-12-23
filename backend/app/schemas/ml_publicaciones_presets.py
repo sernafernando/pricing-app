@@ -32,8 +32,37 @@ from pydantic import (
 )
 
 # The Publicaciones ML views, Métricas ML's board (one view: its columns do not change with the grouping) and
-# Tienda's product table (handoffs/tienda-a-pubml-plan.md).
-Vista = Literal["publicacion", "precios", "producto", "agrupado", "auditoria", "metricas", "tienda"]
+# Tienda's product table (handoffs/tienda-a-pubml-plan.md) and the Métricas por fuera "Clientes" ranking (its column
+# widths, metricas-fuera-ranking-clientes L3). "whatsapp" (the inbox's sections) keeps only its layout: no presets.
+# "etiquetas_ml" is Preparación → Etiquetas ML: filter presets only (no columns), shared only, each with an optional
+# mensajería in its params (handoffs/etiquetas-presets-mensajeria-tarea.md S1-S2).
+Vista = Literal[
+    "publicacion",
+    "precios",
+    "producto",
+    "agrupado",
+    "auditoria",
+    "metricas",
+    "tienda",
+    "metricas_clientes",
+    "whatsapp",
+    "etiquetas_ml",
+    "paneles_metricas",
+    "paneles_tienda_nube",
+    "paneles_ventas_fuera",
+    "paneles_tplink",
+]
+PresetVista = Literal[
+    "publicacion",
+    "precios",
+    "producto",
+    "agrupado",
+    "auditoria",
+    "metricas",
+    "tienda",
+    "metricas_clientes",
+    "etiquetas_ml",
+]
 
 Key = Annotated[str, StringConstraints(pattern=r"^[a-z0-9_]{1,64}$")]
 ParamValue = Annotated[str, StringConstraints(max_length=2000)]
@@ -72,6 +101,8 @@ class ColumnLayout(BaseModel):
     order: list[Key] = Field(max_length=MAX_COLUMN_ENTRIES)
     widths: Optional[dict[Key, Width]] = Field(default=None, max_length=MAX_COLUMN_ENTRIES)
     opciones: Optional[LayoutOpciones] = None
+    # A panel screen's folded panels (only their title shows): metricas-auditoria S7.
+    plegados: Optional[list[Key]] = Field(default=None, max_length=MAX_COLUMN_ENTRIES)
 
     @field_validator("order")
     @classmethod
@@ -80,10 +111,17 @@ class ColumnLayout(BaseModel):
             raise ValueError("order must not repeat a column")
         return order
 
+    @field_validator("plegados")
+    @classmethod
+    def _plegados_without_duplicates(cls, plegados: Optional[list[str]]) -> Optional[list[str]]:
+        if plegados is not None and len(set(plegados)) != len(plegados):
+            raise ValueError("plegados must not repeat a panel")
+        return plegados
+
     @model_serializer(mode="wrap")
     def _without_absent_widths(self, handler: SerializerFunctionWrapHandler) -> dict:
         data = handler(self)
-        for optional in ("widths", "opciones"):
+        for optional in ("widths", "opciones", "plegados"):
             if data.get(optional) is None:
                 data.pop(optional, None)
         return data
@@ -133,7 +171,7 @@ class PresetCreate(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    vista: Vista
+    vista: PresetVista
     nombre: Nombre
     compartido: bool = False
     payload: PresetPayload
@@ -152,7 +190,7 @@ class PresetItem(BaseModel):
     """One preset as the list shows it; `editable` = the caller may rename, overwrite or delete it."""
 
     id: int
-    vista: Vista
+    vista: PresetVista
     nombre: str
     compartido: bool
     editable: bool

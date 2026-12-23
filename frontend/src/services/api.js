@@ -259,12 +259,16 @@ export const productosAPI = {
   // `config.signal` aborts it (Publicaciones ML's price parts of a page that moved on).
   listar: (params, config = {}) => api.get('/productos', { ...config, params }),
   // The product's changes made in the app, newest first (the Productos "Historial de Cambios" log).
-  auditoria: (itemId) => api.get(`/productos/${itemId}/auditoria`),
+  // A product's audit, newest first; `params` pages it (`limit`, `offset`) or narrows it to one publication (`mla`).
+  auditoria: (itemId, params) => api.get(`/productos/${itemId}/auditoria`, params ? { params } : undefined),
   // `{ recalcular_cuotas_auto, markup_adicional_cuotas_custom, markup_adicional_cuotas_pvp_custom }`: replaces all three; null follows the global.
   configCuotas: (itemId, body) => api.patch(`/productos/${itemId}/config-cuotas`, body),
   // The product's detail for Productos' info modal; `ultimas_compras` are its last five purchases.
   detalle: (itemId) => api.get(`/productos/${itemId}/detalle`),
   listarTienda: (params) => api.get('/productos/tienda', { params }),
+  // buscar-en-tabla: where the products matching `params.find` sit in the whole Tienda list (the list's params
+  // without the page): `{ total, matches: [{ index, key }] }`.
+  buscarEnTienda: (params) => api.get('/productos/tienda/find', { params }),
   stats: (params) => api.get('/stats', { params }),
   statsDinamicos: (params) => api.get('/stats-dinamicos', { params }),
   marcas: (params) => api.get('/marcas', { params }),
@@ -359,6 +363,8 @@ export const promocionesAPI = {
   // The sellers list the side panel read from ML's `/p/{cpid}/s` page (owner L54/L55): stored for every catalog
   // publication of ours in that catalog. Sent by `useSidePanelCatalogCapture`.
   guardarCompetenciaSidePanel: (body) => api.post('/promociones/catalogo-competencia/side-panel', body),
+  enviarDiagnosticoSidePanel: (diagnostico) =>
+    api.post('/promociones/catalogo-competencia/side-panel/diagnostico', diagnostico),
 };
 
 // PxQ (wholesale, price-by-quantity) tiers.
@@ -446,6 +452,14 @@ export const preciosAPI = {
   setWebTransferencia: (itemId, params) => api.patch(`/productos/${itemId}/web-transferencia`, null, { params }),
   // 404 when the product has no pricing row yet.
   setOutOfCards: (itemId, outOfCards) => api.patch(`/productos/${itemId}/out-of-cards`, { out_of_cards: outOfCards }),
+};
+
+// Personal sidebar menu (ODD menu-personal): the caller's hidden entries and chosen home page.
+// `guardar({ ocultos, inicio })` replaces them; `restablecer()` goes back to the defaults.
+export const menuPersonalAPI = {
+  get: () => api.get('/menu-personal'),
+  guardar: (menu) => api.put('/menu-personal', menu),
+  restablecer: () => api.delete('/menu-personal'),
 };
 
 // Sub-PM scope delegation (sub-pm-scope-marcas PR3). Non-admin titular-only
@@ -542,6 +556,11 @@ export const rrhhAPI = {
   listarDatosBancarios: () => api.get('/rrhh/empleados/datos-bancarios'),
   exportarEmpleadosExcel: (params) =>
     api.get('/rrhh/empleados/exportar-excel', { params, responseType: 'blob' }),
+
+  // The legajo's identity links (CRM D4 §6): ERP vendedor, company WhatsApp lines, Anura account.
+  obtenerUnificacion: (empleadoId) => api.get(`/rrhh/empleados/${empleadoId}/unificacion`),
+  opcionesUnificacion: () => api.get('/rrhh/unificacion/opciones'),
+  guardarUnificacion: (empleadoId, data) => api.put(`/rrhh/empleados/${empleadoId}/unificacion`, data),
 
   // Documentos
   listarDocumentos: (empleadoId) => api.get(`/rrhh/empleados/${empleadoId}/documentos`),
@@ -1013,9 +1032,15 @@ export const publicacionesMlAPI = {
   groups: (params, config) => api.get('/ml-publications/view/groups', { params, ...config }),
   // One page of the Producto view: Métricas ML's product rows over the selected publications (see `buildProductsParams`).
   products: (params, config) => api.get('/ml-publications/view/products', { params, ...config }),
+  // buscar-en-tabla: where the rows matching `params.find` sit in the whole Publicación / Producto list (same params as
+  // `items` / `products` without the page): `{ total, matches: [{ index, key }] }`.
+  itemsFind: (params) => api.get('/ml-publications/view/items/find', { params }),
+  productsFind: (params) => api.get('/ml-publications/view/products/find', { params }),
   // One page of the Auditoría de stock view (`ml_publicaciones.ver_auditoria_stock`): base products with what their ERP
   // and Full stock is worth, their variants, and the KPIs over every row (see `buildStockAuditParams`).
   stockAudit: (params, config) => api.get('/ml-publications/view/stock-audit', { params, ...config }),
+  // The audit's product filter lists (its own screen): `{ product: { marcas, subcategorias } }` under its filters.
+  stockAuditFacets: (params, config) => api.get('/ml-publications/view/stock-audit/facets', { params, ...config }),
   // The shipping costs a PM chooses the product's from (S7b): each active publication's own cost, their promedio,
   // ponderado and max, and the stored choice. `params`: optional `{ date_from, date_to }` (default: the last 30 days).
   productEnvio: (productItemId, params) =>
@@ -1102,12 +1127,35 @@ export const accionesIaAPI = {
     api.post('/admin/mcp/acciones/deshacer/aplicar', { plan_id: planId, confirm_token: confirmToken }),
   getEscritura: () => api.get('/admin/mcp/escritura'),
   setEscritura: (habilitado) => api.put('/admin/mcp/escritura', { habilitado }),
+  // Plans an AI proposed that wait for the owner's OK (first Clásica load); 403 without mcp.aprobar_primera_clasica.
+  porAprobar: () => api.get('/admin/mcp/acciones', { params: { estado: 'por_aprobar' } }),
+  aprobar: (planId) => api.post(`/admin/mcp/planes/${encodeURIComponent(planId)}/aprobar`),
 };
 
 export const publicacionRepairAPI = {
   runs: (params, config) => api.get('/ml-publications/repair/runs', { params, ...config }),
   run: (runId, params, config) => api.get(`/ml-publications/repair/runs/${encodeURIComponent(runId)}`, { params, ...config }),
   eventsByMla: (mla, params, config) => api.get('/ml-publications/repair/events', { params: { mla_id: mla, ...params }, ...config }),
+};
+
+// Nubimetrics market data (handoffs/nubimetrics-plan.md): estimates of the whole MercadoLibre market.
+export const nubimetricsAPI = {
+  mercado: (params, config) => api.get('/nubimetrics/mercado', { params, ...config }),
+  estado: (config) => api.get('/nubimetrics/estado', config),
+  guardarEstado: (body) => api.put('/nubimetrics/estado', body),
+  // Categorías (PR5, handoffs/nubimetrics-categorias-contrato.md): `id` is the explorer path, MLA1648-MLA1700-MLA430901.
+  categorias: (params) => api.get('/nubimetrics/categorias', { params }),
+  ranking: (id, params) => api.get(`/nubimetrics/categorias/${id}/ranking`, { params }),
+};
+
+// Automatic Clásica price deletion: global criteria, per-product overrides and the undoable deletion log.
+export const clasicaAutoDeleteAPI = {
+  getSettings: () => api.get('/clasica-auto-delete/settings'),
+  saveSettings: (body) => api.put('/clasica-auto-delete/settings', body),
+  getProduct: (itemId) => api.get(`/clasica-auto-delete/products/${itemId}`),
+  saveProduct: (itemId, body) => api.put(`/clasica-auto-delete/products/${itemId}`, body),
+  listDeletions: (params) => api.get('/clasica-auto-delete/deletions', { params }),
+  restore: (id) => api.post(`/clasica-auto-delete/deletions/${id}/restore`),
 };
 
 export default api;

@@ -15,6 +15,11 @@ import Sidebar from './Sidebar';
 import SmartRedirect from './SmartRedirect';
 
 let permisosDelUsuario = new Set();
+// SmartRedirect waits for the personal menu; here it is loaded with no chosen home.
+vi.mock('../store/menuPersonalStore', () => ({
+  useMenuPersonalStore: (selector) => selector({ ocultos: [], inicio: null, cargado: true, cargar: () => {} }),
+}));
+
 vi.mock('../contexts/PermisosContext', () => ({
   usePermisos: () => ({
     permisos: Array.from(permisosDelUsuario),

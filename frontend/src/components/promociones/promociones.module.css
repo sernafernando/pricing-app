@@ -1611,3 +1611,75 @@
 .rankingMarkup .sellInOutLabel {
   display: block;
 }
+
+/* A promotion active now, stacked for a narrow cell (Tienda's Precio Clásica): the "Activa ahora" row's pieces and
+   tones (PromoActivaDetalle), one under the other, outlined like the active row. */
+.promoActiva {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+  margin-top: var(--space-1);
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--tone-success-border);
+  border-radius: var(--radius-md);
+  box-shadow: inset 3px 0 0 var(--tone-success-fg);
+  text-align: left;
+}
+
+.promoActiva .promoTypeCell {
+  flex-direction: row;
+  flex-wrap: wrap;
+}
+
+.promoActiva .badge {
+  padding: 1px var(--space-2);
+  border-width: 1px;
+  border-style: solid;
+  border-radius: var(--radius-md);
+  font-size: var(--font-xs);
+  font-weight: var(--font-semibold);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  overflow-wrap: anywhere;
+}
+
+.promoActiva .promoName {
+  font-size: var(--font-xs);
+  font-weight: var(--font-semibold);
+  color: var(--cf-text-primary);
+  overflow-wrap: anywhere;
+}
+
+.promoActiva .promoPrice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1);
+  font-size: var(--font-sm);
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--font-semibold);
+  color: var(--cf-text-primary);
+}
+
+.promoActiva .promoMarkup {
+  font-size: var(--font-xs);
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--font-semibold);
+}
+
+.promoActiva .rowMarkupNone {
+  color: var(--cf-text-tertiary);
+}
+
+.promoActiva .rowMarkupNegative {
+  color: var(--tone-danger-fg);
+}
+
+.promoActiva .rowMarkupLow {
+  color: var(--tone-warning-fg);
+}
+
+.promoActiva .rowMarkupPositive {
+  color: var(--tone-success-fg);
+}

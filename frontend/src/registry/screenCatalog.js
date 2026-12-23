@@ -12,6 +12,7 @@
  *       'public'  -> no permission needed.
  *   - fullViewPermisos: for a 'data' screen whose bypass is NOT pm_scope's
  *     is_full_view (the ranking bypasses with consultas.ver_ranking only).
+ *   - ademas: permissions required on top of `permisos`, all of them (App.jsx `ademas`).
  *   - vistas: sidebar items that open this screen with a query, e.g.
  *     "X" = /page?tab=x ({ label, query }).
  *
@@ -20,7 +21,7 @@
  * Sidebar.jsx sources and fails on any drift.
  */
 
-const OTRAS = 'Otras';
+export const OTRAS = 'Otras';
 
 // Routes intentionally left out of the catalog (each must still exist in App.jsx).
 // /test-stats-dinamicos: developer test page (TestStatsDinamicos.jsx), no sidebar
@@ -31,6 +32,7 @@ export const SCREENS = [
   // ── Productos ─────────────────────────────────────────────
   { path: '/productos', label: 'Productos', section: 'Productos', permisos: ['productos.ver'], scope: 'permiso' },
   { path: '/tienda', label: 'Tienda', section: 'Productos', permisos: ['productos.ver_tienda'], scope: 'permiso' },
+  { path: '/tienda-nube/vinculaciones', label: 'Vinculaciones TN', section: 'Productos', permisos: ['tn.vinculaciones.ver'], scope: 'permiso' },
   { path: '/precios-listas', label: 'Precios por Lista', section: 'Productos', permisos: ['productos.ver'], scope: 'permiso' },
   { path: '/mla-banlist', label: 'Banlist MLAs', section: 'Productos', permisos: ['admin.gestionar_mla_banlist'], scope: 'permiso' },
   { path: '/items-sin-mla', label: 'Items sin MLA', section: 'Productos', permisos: ['admin.ver_items_sin_mla'], scope: 'permiso' },
@@ -45,7 +47,18 @@ export const SCREENS = [
   { path: '/produccion', label: 'Producción', section: 'Operaciones', permisos: ['produccion.ver_combos'], scope: 'permiso' },
   { path: '/prearmado', label: 'Prearmado', section: 'Operaciones', permisos: ['produccion.prearmar_combos'], scope: 'permiso' },
   { path: '/turbo-routing', label: 'Turbo', section: 'Operaciones', permisos: ['ordenes.gestionar_turbo_routing'], scope: 'permiso' },
-  { path: '/clientes', label: 'Clientes', section: 'Operaciones', permisos: ['clientes.ver'], scope: 'permiso' },
+  { path: '/clientes', label: 'Clientes', section: 'CRM', permisos: ['clientes.ver'], scope: 'permiso' },
+  { path: '/whatsapp', label: 'WhatsApp', section: 'CRM', permisos: ['whatsapp.ver'], scope: 'permiso' },
+  { path: '/mail', label: 'Mail', section: 'CRM', permisos: ['mail.ver'], scope: 'permiso' },
+  { path: '/whatsapp/numeros', label: 'Números para vincular', section: 'CRM', permisos: ['whatsapp.vincular', 'whatsapp.config'], scope: 'permiso' },
+  { path: '/calendario', label: 'Calendario', section: 'Organización', permisos: ['calendario.ver'], scope: 'permiso' },
+  { path: '/tareas', label: 'Tareas', section: 'Organización', permisos: ['odoo.calendario_tareas'], scope: 'permiso' },
+  { path: '/whatsapp/estado', label: 'Estado de WhatsApp', section: 'Gestión', permisos: ['whatsapp.config'], scope: 'permiso' },
+  { path: '/crm/mi-dia', label: 'Mi día', section: 'CRM', permisos: ['crm.cargar_actividad', 'crm.ver_equipo'], scope: 'permiso' },
+  { path: '/crm/equipo', label: 'Actividad del equipo', section: 'CRM', permisos: ['crm.ver_equipo'], scope: 'permiso' },
+  { path: '/crm/oportunidades', label: 'Oportunidades', section: 'CRM', permisos: ['crm.oportunidades'], scope: 'permiso' },
+  { path: '/crm/pipeline/metricas', label: 'Métricas del pipeline', section: 'CRM', permisos: ['crm.oportunidades'], scope: 'permiso' },
+  { path: '/crm/etapas', label: 'Etapas del pipeline', section: 'CRM', permisos: ['crm.configurar_etapas'], scope: 'permiso' },
   { path: '/config-operaciones', label: 'Configuración', section: 'Operaciones', permisos: ['envios_flex.config'], scope: 'permiso' },
   { path: '/etiquetas/reescribir-lh', label: 'Reescribir ^LH', section: 'Operaciones', permisos: ['etiquetas.reescribir_lh'], scope: 'permiso' },
   { path: '/gestion-full', label: 'Gestión Full', section: 'Operaciones', permisos: ['gestion_full.ver'], scope: 'permiso' },
@@ -53,7 +66,8 @@ export const SCREENS = [
   // ── Consultas ─────────────────────────────────────────────
   { path: '/traza', label: 'Traza', section: 'Consultas', permisos: ['traza.ver'], scope: 'permiso' },
   { path: '/seguimiento-envios', label: 'Seguimiento Envíos', section: 'Consultas', permisos: ['seguimiento_envios.ver'], scope: 'permiso' },
-  { path: '/cumpleanos', label: 'Cumpleaños', section: 'Consultas', permisos: [], scope: 'public' },
+  { path: '/cumpleanos', label: 'Cumpleaños', section: 'Consultas', permisos: ['cumpleanos.ver'], scope: 'permiso' },
+  { path: '/inicio', label: 'Mis pendientes', section: 'Inicio', permisos: ['pendientes.ver'], scope: 'permiso' },
 
   // ── Soporte ───────────────────────────────────────────────
   { path: '/rma', label: 'RMA Seguimiento', section: 'Soporte', permisos: ['rma.ver'], scope: 'permiso' },
@@ -79,9 +93,17 @@ export const SCREENS = [
     // One menu entry for ML and the ventas por fuera (vpf-pdf-metricas L26 A).
     label: 'Métricas',
     section: 'Reportes',
-    permisos: ['ml_metricas.ver', 'ventas_ml.ver_dashboard', 'ventas_fuera.ver_metricas_pdf'],
+    permisos: ['ml_metricas.ver', 'ventas_ml.ver_dashboard', 'ventas_fuera.ver_metricas_pdf', 'ml_publicaciones.ver_auditoria_stock'],
     scope: 'data',
-    nota: 'Con ventas_fuera.ver_metricas_pdf solo, abre fijo en Por fuera. ventas_ml.ver_dashboard abre el canal ML.',
+    nota: 'Con ventas_fuera.ver_metricas_pdf solo, abre fijo en Por fuera. ventas_ml.ver_dashboard abre el canal ML. Con ml_publicaciones.ver_auditoria_stock solo, lleva a Auditoría de stock.',
+  },
+  // The stock audit's own screen (owner 16/12), out of Métricas: same `/view/stock-audit` and permission as before.
+  {
+    path: '/auditoria-stock',
+    label: 'Auditoría de stock',
+    section: 'Reportes',
+    permisos: ['ml_publicaciones.ver_auditoria_stock'],
+    scope: 'data',
   },
   // The PDF sales per document with their lines and manual fixes (ODD vpf-operaciones S2/S3); fixes need subir_pdf.
   {
@@ -119,10 +141,12 @@ export const SCREENS = [
     scope: 'data',
   },
   // ML Ads: ml_ads router GET /ml-ads/campaigns (Aportes tab) and GET /ml-ads/display (Display tab); costs need ver_ganancia.
-  { path: '/ml-ads-aportes', label: 'ML Ads', section: 'Reportes', permisos: ['ml_metricas.ver'], scope: 'permiso' },
+  // ML Ads > Cupones alone: ml_ads.ver_cupones (GET /ml-ads/cupones, /cupones/campanias; owner 21/12).
+  { path: '/ml-ads-aportes', label: 'ML Ads', section: 'Reportes', permisos: ['ml_ads.ver', 'ml_ads.ver_cupones'], scope: 'permiso' },
   { path: '/ml-ventas-listado', label: 'Ventas ML', section: 'Reportes', permisos: ['ml_ops.ver'], scope: 'permiso' },
   { path: '/dashboard-tplink', label: 'Dashboard TP-Link', section: 'Reportes', permisos: ['dashboard_tplink.ver'], scope: 'permiso' },
   { path: '/dashboard-tienda-nube', label: 'Tienda Nube', section: 'Reportes', permisos: ['ventas_tn.ver_dashboard'], scope: 'permiso' },
+  { path: '/mercado', label: 'Mercado', section: 'Reportes', permisos: ['nubimetrics.ver'], scope: 'permiso' },
   { path: '/calculos', label: 'Cálculos', section: 'Reportes', permisos: ['reportes.ver_calculadora'], scope: 'permiso' },
   { path: '/ultimos-cambios', label: 'Últimos Cambios', section: 'Reportes', permisos: ['productos.ver_auditoria'], scope: 'permiso' },
   { path: '/cuentas-corrientes', label: 'Cuentas Corrientes', section: 'Reportes', permisos: ['reportes.ver_cuentas_corrientes'], scope: 'permiso' },
@@ -183,12 +207,13 @@ export const SCREENS = [
   { path: '/free-shipping-alerts', label: 'Envío Gratis', section: 'Gestión', permisos: ['alertas.ver_free_shipping'], scope: 'permiso' },
 
   // ── Ayuda ─────────────────────────────────────────────────
-  { path: '/novedades', label: 'Novedades', section: 'Ayuda', permisos: [], scope: 'public' },
-  { path: '/ayuda', label: 'Ayuda', section: 'Ayuda', permisos: [], scope: 'public' },
+  { path: '/novedades', label: 'Novedades', section: 'Ayuda', permisos: ['novedades.ver'], scope: 'permiso' },
+  { path: '/ayuda', label: 'Ayuda', section: 'Ayuda', permisos: ['ayuda.ver'], scope: 'permiso' },
 
   // ── Otras (routes without a sidebar entry) ────────────────
   { path: '/sell-in/tactical/nuevo', label: 'Nuevo tactical', section: OTRAS, permisos: ['sell_in.ver'], scope: 'permiso' },
-  { path: '/notificaciones', label: 'Notificaciones', section: OTRAS, permisos: ['reportes.ver_notificaciones'], scope: 'permiso' },
+  // ademas: required on top of `permisos`, all of them (App.jsx `ademas`): its calls ask notificaciones.ver.
+  { path: '/notificaciones', label: 'Notificaciones', section: OTRAS, permisos: ['reportes.ver_notificaciones'], ademas: ['notificaciones.ver'], scope: 'permiso' },
   { path: '/perfiles-medidas', label: 'Perfiles de medidas', section: OTRAS, permisos: ['admin.gestionar_tn_perfiles'], scope: 'permiso' },
   {
     path: '/dashboard-ventas-fuera/vendedores-excluidos',
@@ -224,6 +249,9 @@ export const PERMISOS_ADICIONALES = {
     rma: ['/rma'],
     ml_ops: ['/ml-publicaciones'],
     ml_metricas: ['/metricas-ml'],
+    // ver_auditoria_stock opens Auditoría de stock (and still Métricas, which sends it there); the rest (pausar,
+    // vincular, editar_*, presets_compartidos) act on Publicaciones ML.
+    ml_publicaciones: ['/ml-publicaciones'],
     // Opens the board (canal=ml) and the old dashboard's URL, which redirects there (vpf-pdf-metricas L26 A).
     ventas_ml: ['/metricas-ml'],
     // Opens Métricas (canal fuera), Operaciones por Fuera, Cargas de PDF and Vendedores excluidos; ver_ganancia acts on the board.
@@ -235,9 +263,13 @@ export const PERMISOS_ADICIONALES = {
     alertas: ['/gestion/alertas'],
     reportes: [],
     sell_in: ['/sell-in'], // Also opens Nuevo tactical; its gestionar codes act on both, the list first.
+    crm: ['/crm/mi-dia'], // Also opens Actividad del equipo, Oportunidades, Métricas and Etapas del pipeline; each screen's access code is its own.
+    mail: ['/mail'], // mail.administrar opens the Admin → Mail tab; escribir acts on the inbox.
+    whatsapp: ['/whatsapp'], // Also opens Números para vincular and Estado de WhatsApp; responder / ver_todas_lineas act on the inbox.
     // Prefixes no access permission uses.
     tienda: ['/tienda'],
     config: ['/admin'], // Admin tabs Comisiones / Constantes Pricing.
+    gbp: ['/admin'], // gbp.ws_vendedores opens the Admin → Usuarios GBP tab.
     envios_flex: ['/pedidos-preparacion'], // TabEnviosFlex, TabCheckeoColecta.
     pedidos: ['/pedidos-preparacion'],
     promos: ['/productos', '/ml-publicaciones'], // promociones panels + PublicationPanel.
@@ -276,6 +308,8 @@ export const PERMISOS_ADICIONALES = {
       'admin.gestionar_tn_reconcile_banlist',
       'admin.gestionar_tn_reconcile_excepciones',
     ],
+    // Vinculaciones TN: the pilot and "Empujar ahora" (tn.vinculaciones.corregir follows its prefix to this screen).
+    '/tienda-nube/vinculaciones': ['admin.gestionar_tn_publicacion'],
     '/pedidos-preparacion': ['produccion.ver_preparacion', 'seguimiento_envios.flag', 'documentos.imprimir'],
     '/seguimiento-envios': ['seguimiento_envios.flag'],
     '/rma': ['rma.gestionar', 'documentos.imprimir'],
@@ -285,7 +319,7 @@ export const PERMISOS_ADICIONALES = {
     '/dashboard-metricas-ml': ['ventas_ml.ver_todas_marcas'],
     '/ml-publicaciones': ['ml_metricas.ver_ganancia'],
     '/ml-ads-aportes': ['ml_metricas.ver_ganancia', 'ml_metricas.gestionar_aportes_ads'],
-    '/notificaciones': ['reportes.recibir_notificaciones_markup'],
+    '/notificaciones': ['reportes.recibir_notificaciones_markup', 'notificaciones.ver'],
     '/rrhh/empleados': ['rrhh.config', 'rrhh.gestionar', 'documentos.imprimir'],
     '/rrhh/presentismo': ['rrhh.gestionar', 'documentos.imprimir'],
     '/rrhh/sanciones': ['rrhh.config', 'rrhh.gestionar'],
@@ -307,6 +341,7 @@ export const CATEGORIAS_PERMISO = {
   ventas_fuera: 'Ventas fuera de ML',
   ventas_tn: 'Ventas Tienda Nube',
   clientes: 'Clientes',
+  crm: 'CRM',
   administracion: 'Administración del sistema',
   administracion_sector: 'Administración (sector)',
   reportes: 'Reportes',
@@ -324,6 +359,7 @@ export const CATEGORIAS_PERMISO = {
   deposito_sector: 'Depósito',
   tesoreria: 'Tesorería',
   etiquetas: 'Etiquetas',
+  odoo: 'Odoo (calendario y tareas)',
 };
 
 /** Label for a category key, humanizing keys this file does not know yet. */

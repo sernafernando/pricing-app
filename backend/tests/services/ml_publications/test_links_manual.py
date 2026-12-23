@@ -43,7 +43,9 @@ CREATE TABLE auditoria (
     es_masivo boolean DEFAULT false,
     productos_afectados integer,
     comentario varchar(500),
-    fecha timestamp NOT NULL
+    fecha timestamp NOT NULL,
+    entidad_tipo varchar(30),
+    entidad_id bigint
 )
 """
 

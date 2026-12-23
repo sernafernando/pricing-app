@@ -219,7 +219,9 @@ def _serialize(result) -> str:
 def _run(db, **kwargs) -> str:
     _patch_postgres_only_sql(db)
     with patch(_FETCH_LIST_COST, return_value={"MLA5": 1234.5}):
-        result = listar_productos(db=db, current_user=SimpleNamespace(id=1), page=1, page_size=50, **kwargs)
+        # The golden carries the list cost and the PPP: a caller with `productos.ver_costos` (PermisosService's cache).
+        usuario = SimpleNamespace(id=1, es_superadmin=False, _permisos_cache={"productos.ver_costos"})
+        result = listar_productos(db=db, current_user=usuario, page=1, page_size=50, **kwargs)
     return _serialize(result)
 
 
@@ -312,7 +314,8 @@ class TestProductosListingGolden:
 # and the date of the page's USD rate. The packs on the page (owner 2026-12-02, "d.": a pack shows its components'
 # sell out) add one: the bill of materials of the page's products (`productos_sell_in_out._packs`). The banlist (#2438)
 # drops two: the banned item ids and EANs are no longer read up front, a NOT EXISTS in the main query excludes them.
-EXPECTED_DEFAULT_STATEMENTS = 21
+# D3d adds three: the page's units pending on open purchase orders, one read inside its own SAVEPOINT (fail-open).
+EXPECTED_DEFAULT_STATEMENTS = 24
 
 
 class TestProductosListingStatementCount:

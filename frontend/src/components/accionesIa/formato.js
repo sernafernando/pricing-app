@@ -9,6 +9,7 @@ export const ACCIONES = {
   precio_cuota: 'Precio en cuotas',
   precio_markup_masivo: 'Markup masivo',
   precio_mayorista: 'Precio mayorista',
+  precio_primera_clasica: 'Primera Clásica',
 };
 
 export const RESULTADOS = {
@@ -66,6 +67,7 @@ export const HERRAMIENTAS = {
   precios_markup_masivo: 'Cambiar markup masivo',
   precio_cuotas_cambiar: 'Cambiar precio en cuotas',
   precio_mayorista_cambiar: 'Cambiar precio mayorista',
+  clasica_primera_carga: 'Primera carga de Clásica',
   accion_deshacer: 'Deshacer acciones',
 };
 

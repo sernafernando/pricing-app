@@ -43,6 +43,12 @@
   border-bottom: 1px solid var(--cf-border-subtle);
 }
 
+.headerAcciones {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+}
+
 .header h2 {
   margin: 0;
   font-size: var(--font-lg);

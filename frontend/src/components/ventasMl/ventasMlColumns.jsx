@@ -356,6 +356,15 @@ export const COLUMNS = [
       if (metricsState !== 'ok') {
         return <RecalculatingBadge state={metricsState} />;
       }
+      // A row with a LIST-cost sale, for a user without `productos.ver_costos` (#2496): the server nulls its Total
+      // Gauss, markup and cost and says so with `costo_oculto` -- hidden, never shown as unknown.
+      if (entity.costo_oculto) {
+        return (
+          <span className={styles.amount} data-money>
+            ***
+          </span>
+        );
+      }
       // PR14 review fix P1: a lone sale carries its own markup; a pack row
       // has no single markup of its own (its members show theirs).
       const markup = ctx.kind === 'group' ? ctx.loneOrder?.markup : ctx.order.markup;

@@ -133,7 +133,8 @@ export default function PricingModal({ producto, onClose, onSave }) {
             <h2>{producto.descripcion}</h2>
             <p>{producto.marca} | {producto.categoria} | Stock: {producto.stock}</p>
             <p className={styles.costInfo}>
-              Costo: {producto.moneda_costo} ${producto.costo?.toFixed(2)}
+              {/* No ERP cost (null) reads «—», never 0 (owner rule). */}
+              Costo: {producto.moneda_costo} {producto.costo == null ? '—' : `$${producto.costo.toFixed(2)}`}
             </p>
           </div>
           <button onClick={onClose} className={styles.closeBtn}>×</button>
@@ -324,7 +325,8 @@ export default function PricingModal({ producto, onClose, onSave }) {
               {participaRebate && (() => {
                 const precioConRebate = resultado.clasica.precio / (1 - porcentajeRebate / 100);  // ← CAMBIAR * por /
                 const limpioRebate = resultado.clasica.limpio / (1 - porcentajeRebate / 100);
-                const markupRebate = ((limpioRebate / resultado.clasica.costo_ars) - 1) * 100;
+                const costoArs = resultado.clasica.costo_ars;
+                const markupRebate = costoArs ? ((limpioRebate / costoArs) - 1) * 100 : null;
               
                 return (
                   <div style={{
@@ -362,7 +364,7 @@ export default function PricingModal({ producto, onClose, onSave }) {
                       <div>
                         <div className={styles.statLabel}>Markup</div>
                         <div className={styles.statValueGreen}>
-                          {markupRebate.toFixed(2)}%
+                          {markupRebate === null ? '—' : `${markupRebate.toFixed(2)}%`}
                         </div>
                       </div>
                     </div>
@@ -424,7 +426,8 @@ export default function PricingModal({ producto, onClose, onSave }) {
               {participaRebate && (() => {
                 const precioConRebate = resultado.precioManual / (1 - porcentajeRebate / 100);  // ← CAMBIAR * por /
                 const limpioRebate = resultado.clasica.limpio / (1 - porcentajeRebate / 100);
-                const markupRebate = ((limpioRebate / resultado.clasica.costo_ars) - 1) * 100;
+                const costoArs = resultado.clasica.costo_ars;
+                const markupRebate = costoArs ? ((limpioRebate / costoArs) - 1) * 100 : null;
               
                 return (
                   <div style={{
@@ -462,7 +465,7 @@ export default function PricingModal({ producto, onClose, onSave }) {
                       <div>
                         <div className={styles.statLabel}>Markup</div>
                         <div className={styles.statValueGreen}>
-                          {markupRebate.toFixed(2)}%
+                          {markupRebate === null ? '—' : `${markupRebate.toFixed(2)}%`}
                         </div>
                       </div>
                     </div>

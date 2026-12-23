@@ -3,6 +3,7 @@
 export const PRICE_SOURCE_LABELS = {
   sale_price: 'Precio de oferta',
   promo: 'Promo activa (con lo que aporta Mercado Libre)',
+  promo_activa: 'Promo activa',
   item_price: 'Precio de la publicación',
   productos_fallback: 'Precio de Productos',
   productos: 'Precio de Productos',

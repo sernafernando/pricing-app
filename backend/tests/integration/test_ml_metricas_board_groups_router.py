@@ -322,6 +322,8 @@ class TestGroupedExport:
             "Sell out pendientes",
             "Total Gauss c/ SO",
             "Markup c/ SO %",
+            "Ganancia con cupones",
+            "Markup con cupones %",
             "Última venta",
             "Ageing (días)",
             "Stock",
@@ -445,7 +447,9 @@ class TestGroupedStatementBudget:
                 _get(client, admin_auth_headers, NODES, path=_path(*path), **GROUP)
             counts.append(len(counter.statements))
 
-        assert max(counts) <= 14, counts
+        # 17: the profit view also looks up the live coupon contributions once, in a savepoint (`line_aportes`,
+        # ml-coupon-campaigns: SAVEPOINT, the lookup, RELEASE).
+        assert max(counts) <= 17, counts
 
     def test_the_grouped_export_is_a_fixed_number_of_statements_per_page(
         self, client, admin_auth_headers, board_data, query_counter, monkeypatch
@@ -457,8 +461,9 @@ class TestGroupedStatementBudget:
                 client.get(f"{URL}/export", params=GROUP, headers=admin_auth_headers)
             counts.append(len(counter.statements))
 
-        # One statement set for the keys and one per page: 4 leaves, 4 pages vs 1.
-        assert counts[0] - counts[1] <= 3 * 8, counts
+        # One statement set for the keys and one per page: 4 leaves, 4 pages vs 1. A page's set includes the one
+        # lookup of the live coupon contributions in its savepoint (`line_aportes`, ml-coupon-campaigns: 3 statements).
+        assert counts[0] - counts[1] <= 3 * 11, counts
 
 
 class TestGroupedViewReview:
@@ -467,7 +472,7 @@ class TestGroupedViewReview:
         # without one): one minimal TP store row lets it run here like every other sort.
         db.add(MlTiendaOficial(store_id=144, nombre="TP-Link", clave="tplink", orden=3, activa=True))
         db.commit()
-        for sort in board.SORTS:
+        for sort in board.SORTS + board.GROUP_SORTS:
             flags = {"costos_tp": "true"} if sort == "total_tp" else {}
             for direction in ("asc", "desc"):
                 resp = client.get(
@@ -485,6 +490,15 @@ class TestGroupedViewReview:
                     continue
                 assert resp.status_code == 200, (sort, direction, resp.text)
                 for path in (["EPSON"], ["EPSON", "CAT", "1"]):
+                    if sort in board.GROUP_SORTS and path == ["EPSON", "CAT", "1"]:
+                        # Below the last level the rows are products: no operations to order by.
+                        refused = client.get(
+                            NODES,
+                            params={"path": _path(*path), "sort": sort, "sort_dir": direction, **GROUP},
+                            headers=admin_auth_headers,
+                        )
+                        assert refused.status_code == 422, (sort, direction, refused.text)
+                        continue
                     below = client.get(
                         NODES,
                         params={"path": _path(*path), "sort": sort, "sort_dir": direction, **GROUP, **flags},
@@ -538,6 +552,8 @@ class TestGroupedViewReview:
             "Sell out pendientes",
             "Total Gauss c/ SO",
             "Markup c/ SO %",
+            "Ganancia con cupones",
+            "Markup con cupones %",
             "Última venta",
             "Ageing (días)",
             "Stock",

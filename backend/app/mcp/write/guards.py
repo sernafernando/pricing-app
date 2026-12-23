@@ -4,9 +4,12 @@
 2. kill switch: env `MCP_WRITE_KILL_SWITCH` (wins), `ML_PUB_KILL_SWITCH`, then the `mcp_write.enabled` DB flag
    (default OFF);
 3. `motivo` (1..500 chars) and the order's own `limites` (L13 Q3: they come with each order, never fixed caps);
-4. per row: the hard ±10% per price change (code constant, not configurable), the order's limits, the minimum
-   markup on the predicted markup and the C1 band (app.mcp.write.criteria). A row over any of them is `bloqueada`
-   with the reason and is never applied.
+4. per row: the hard caps per price change (code constants, not configurable): a decrease never over 10%, an
+   increase over 10% allowed (owner 22/12: the screen has no cap, the plan + confirm_token is the double check) but
+   marked `sube_mas_10` in the plan, and never over +100% (typo guard); then the order's limits, the minimum markup on
+   the predicted markup and the C1 band (app.mcp.write.criteria). A row over any of them is `bloqueada` with the
+   reason and is never applied. A first load (KIND_PRIMERA: no current price, so no % to measure) checks only the
+   minimum markup and the C1 band.
 """
 
 from __future__ import annotations
@@ -27,12 +30,16 @@ from app.services.ml_publications import settings_store
 
 logger = logging.getLogger(__name__)
 
-HARD_CAP_PCT = 10.0  # L13 Q2: no price moves more than 10% in one change, whatever the order says
+HARD_CAP_PCT = 10.0  # L13 Q2: no price DROPS more than 10% in one change, whatever the order says
+SUBA_MAX_PCT = 100.0  # owner 22/12: increases over 10% are allowed, but never over +100% (a typo, not a price)
+AVISO_SUBA = "sube_mas_10"
 FLAG_KEY = "mcp_write.enabled"
 
 KIND_PRECIO = "precio"
 KIND_PROMO = "promo"
 KIND_ESTADO = "estado"
+# First load of a price (no current one): no base for a % change, so the minimum markup and the C1 band only.
+KIND_PRIMERA = "primera_carga"
 
 ESTADO_LISTA = "lista"
 ESTADO_BLOQUEADA = "bloqueada"
@@ -106,7 +113,7 @@ def _number(value: Any) -> float | None:
 def required_limits(kind: str) -> tuple[str, ...]:
     if kind == KIND_PRECIO:
         return ("max_items", "max_cambio_pct", "min_markup_pct")
-    if kind == KIND_PROMO:
+    if kind in (KIND_PROMO, KIND_PRIMERA):
         return ("max_items", "min_markup_pct")
     return ("max_items",)
 
@@ -127,10 +134,10 @@ def check_limites(limites: Any, kind: str) -> dict[str, float]:
     clean["max_items"] = max_items
     if kind == KIND_PRECIO:
         cambio = _number(given["max_cambio_pct"])
-        if cambio is None or not 0 < cambio <= HARD_CAP_PCT:
-            raise WriteError("limites_invalidos", f"max_cambio_pct debe estar entre 0 y {HARD_CAP_PCT:g}")
+        if cambio is None or not 0 < cambio <= SUBA_MAX_PCT:
+            raise WriteError("limites_invalidos", f"max_cambio_pct debe estar entre 0 y {SUBA_MAX_PCT:g}")
         clean["max_cambio_pct"] = cambio
-    if kind in (KIND_PRECIO, KIND_PROMO):
+    if kind in (KIND_PRECIO, KIND_PROMO, KIND_PRIMERA):
         markup = _number(given["min_markup_pct"])
         if markup is None:
             raise WriteError("limites_invalidos", "min_markup_pct debe ser un número")
@@ -156,8 +163,10 @@ def _price_problem(pcts: list[float] | None, limites: dict[str, float]) -> str |
     if not pcts:
         return "sin_precio_actual: no hay precio actual para medir el cambio"
     for pct in pcts:
-        if abs(pct) > HARD_CAP_PCT:
-            return f"tope_10: cambio de {pct:+.2f}% supera el tope fijo de ±{HARD_CAP_PCT:g}% por cambio"
+        if pct < -HARD_CAP_PCT:
+            return f"tope_10: baja de {pct:+.2f}% supera el tope fijo de -{HARD_CAP_PCT:g}% por cambio"
+        if pct > SUBA_MAX_PCT:
+            return f"tope_suba: suba de {pct:+.2f}% supera el máximo de +{SUBA_MAX_PCT:g}% por cambio (¿tipeo?)"
         if abs(pct) > limites["max_cambio_pct"]:
             return f"max_cambio_pct: cambio de {pct:+.2f}% supera {limites['max_cambio_pct']:g}%"
         if "max_baja_pct" in limites and pct < -limites["max_baja_pct"]:
@@ -190,7 +199,7 @@ def evaluate_rows(db: Session, rows: list[dict[str, Any]], limites: dict[str, fl
         problem = None
         if kind == KIND_PRECIO:
             problem = _price_problem(row.get("cambios_pct"), limites)
-        if problem is None and kind in (KIND_PRECIO, KIND_PROMO):
+        if problem is None and kind in (KIND_PRECIO, KIND_PROMO, KIND_PRIMERA):
             problem = _markup_problem(db, row, limites)
         if problem is None and ready >= limites["max_items"]:
             problem = f"max_items: la orden permite {int(limites['max_items'])} cambios"
@@ -198,6 +207,15 @@ def evaluate_rows(db: Session, rows: list[dict[str, Any]], limites: dict[str, fl
             block(row, problem)
         else:
             ready += 1
+            if kind == KIND_PRECIO:
+                mark_big_increase(row)
+
+
+def mark_big_increase(row: dict[str, Any]) -> None:
+    """A ready price row that rises more than 10% carries `aviso` (shown in the plan and kept in the audit)."""
+    big = [pct for pct in row.get("cambios_pct") or () if pct > HARD_CAP_PCT]
+    if big:
+        row["aviso"] = f"{AVISO_SUBA}: sube más del {HARD_CAP_PCT:g}% ({', '.join(f'{p:+.2f}%' for p in big)})"
 
 
 def pct_change(before: Any, after: Any) -> float | None:

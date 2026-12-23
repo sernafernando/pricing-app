@@ -46,7 +46,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import aliased, join as orm_join
 from sqlalchemy.sql import ColumnElement, Select
 
-from app.models.auditoria import Auditoria, TipoAccion
+from app.models.auditoria import Auditoria, TipoAccion, es_de_producto
 from app.models.item_sin_mla_banlist import ItemSinMLABanlist
 from app.models.ml_publications import (
     MlItem,
@@ -62,6 +62,7 @@ from app.models.producto import ProductoERP, ProductoPricing
 from app.models.producto_banlist import ProductoBanlist
 from app.models.tb_item import TBItem
 from app.models.tienda_nube_producto import TiendaNubeProducto
+from app.services import ingresos_stock
 from app.services.ml_daily_metrics.groups import NO_GROUP, pm_pairs
 from app.services.producto_specs.campos import SUBCATEGORIAS_EXCLUIDAS
 from app.services.ml_publications.events import EVENT_TYPES as real_event_types
@@ -156,6 +157,7 @@ class PublicationFilter:
     # (`product_select`); the publication views list nothing, since no publication can match.
     sin_mla: bool = False
     listing: tuple[str, ...] = ()
+    listing_exclude: tuple[str, ...] = ()  # `tipo_excluir`: the publications of NONE of these listing types
     link: tuple[str, ...] = ()
     stock: tuple[str, ...] = ()
     event_types: tuple[str, ...] = ()
@@ -168,6 +170,9 @@ class PublicationFilter:
     tienda_nube: Optional[str] = None  # one of `TIENDA_NUBE_STATES`
     precio: Optional[bool] = None  # Productos' "con precio": the product has a `precio_lista_ml`
     nuevos: bool = False  # Productos' "Nuevos (7 días)": the product was synced from the ERP in the last 7 days
+    # D3d "Ingresos": `nuevos` | `reingresos` of the linked product in the last `ingreso_dias` days (`ingresos_stock`)
+    ingreso: Optional[str] = None
+    ingreso_dias: int = ingresos_stock.DIAS_DEFAULT
     # Productos' "Estado MLA" (`estado_mla`): one of `ESTADO_MLA`, or `None` for no filter
     estado_mla: Optional[str] = None
     # Productos' markup filters: (stored `productos_pricing` markup column, positive?) of the linked product. A margin
@@ -417,6 +422,7 @@ def parse_filter(
     producto: Optional[str] = None,
     sin_producto: Optional[bool] = None,
     tipo: Optional[str] = None,
+    tipo_excluir: Optional[str] = None,
     vinculo: Optional[str] = None,
     stock: Optional[str] = None,
     evento: Optional[str] = None,
@@ -432,6 +438,8 @@ def parse_filter(
     color_por_producto: Optional[bool] = None,
     con_precio: Optional[bool] = None,
     nuevos_ultimos_7_dias: Optional[bool] = None,
+    ingreso: Optional[str] = None,
+    ingreso_dias: Optional[int] = None,
     con_mla: Optional[bool] = None,
     estado_mla: Optional[str] = None,
     markup_clasica_positivo: Optional[bool] = None,
@@ -470,6 +478,7 @@ def parse_filter(
         producto=_producto(producto),
         sin_producto=bool(sin_producto),
         listing=_vocabulary("tipo", tipo, LISTING_VALUES),
+        listing_exclude=_vocabulary("tipo_excluir", tipo_excluir, LISTING_VALUES),
         link=_vocabulary("vinculo", vinculo, LINK_VALUES),
         stock=_vocabulary("stock", _without_retired(stock, RETIRED_STOCK_VALUES), STOCK_VALUES),
         event_types=event_types,
@@ -483,6 +492,8 @@ def parse_filter(
         color_per_product=bool(color_por_producto),
         precio=con_precio,
         nuevos=bool(nuevos_ultimos_7_dias),
+        ingreso=_ingreso(ingreso),
+        ingreso_dias=ingresos_stock.dias_validos(ingreso_dias),
         sin_mla=con_mla is False,  # `true` is every row of this screen already: no filter
         estado_mla=_estado_mla(estado_mla),
         markup_signs=tuple(
@@ -1172,7 +1183,7 @@ def _markup_sign(column: str, positive: bool, p: Any) -> ColumnElement:
 
 def _audited(f: PublicationFilter, p: Any) -> ColumnElement:
     a = aliased(Auditoria, name="a")
-    where = [a.item_id == p.item_id]
+    where = [a.item_id == p.item_id, es_de_producto(a)]  # item_id is a product only on these rows
     if f.audit_users:
         where.append(a.usuario_id.in_(f.audit_users))
     if f.audit_kinds:
@@ -1239,6 +1250,12 @@ def _estado_mla_in(state: str, p: Any) -> ColumnElement:
     return active if state == "activa" else and_(exists(publications), ~active)
 
 
+def _ingreso(valor: Optional[str]) -> Optional[str]:
+    if valor is not None and valor not in ingresos_stock.TIPOS:
+        raise FilterError("ingreso", f"one of {', '.join(ingresos_stock.TIPOS)}")
+    return valor
+
+
 def product_flag_conditions(f: PublicationFilter, p: Any) -> list[ColumnElement]:
     """The presence toggles that are the PRODUCT's (its pricing flags, list price, Tienda Nube, sync date, Productos'
     markup signs, its audit trail), on the catalog row `p`."""
@@ -1255,6 +1272,8 @@ def product_flag_conditions(f: PublicationFilter, p: Any) -> list[ColumnElement]
         where.append(_precio(f.precio, p))
     if f.nuevos:
         where.append(p.fecha_sync >= func.now() - timedelta(days=7))
+    if f.ingreso:
+        where.append(ingresos_stock.condicion_ingreso(p.item_id, f.ingreso, f.ingreso_dias))
     if f.estado_mla is not None:
         where.append(_estado_mla_in(f.estado_mla, p))
     where.extend(_markup_sign(column, positive, p) for column, positive in f.markup_signs)
@@ -1337,6 +1356,9 @@ def conditions(f: PublicationFilter, skip: Optional[str] = None) -> list[ColumnE
         where.append(T.i.family_id == f.family_id)
     if f.listing and skip != "listing":
         where.append(_any_of(listing_clauses(), f.listing))
+    if f.listing_exclude and skip != "listing":
+        # a NULL listing type matches no type, so it is never excluded (`coalesce`: NOT NULL would drop the row)
+        where.append(not_(func.coalesce(_any_of(listing_clauses(), f.listing_exclude), false())))
     if f.link and skip != "link":
         where.append(_link(f))
     if f.stock and skip != "stock":
@@ -1403,6 +1425,7 @@ def publication_filter_in(f: PublicationFilter) -> Optional[str]:
         ("familia", f.family_id is not None),
         ("sin_producto", f.sin_producto),
         ("tipo", bool(f.listing)),
+        ("tipo_excluir", bool(f.listing_exclude)),
         ("vinculo", bool(f.link)),
         ("stock", any(value not in PRODUCT_STOCK for value in f.stock)),
         ("evento", bool(f.event_types)),
@@ -1428,6 +1451,9 @@ def _without_mla() -> list[ColumnElement]:
     banned = aliased(ProductoBanlist, name="pb")
     sin_mla_banned = aliased(ItemSinMLABanlist, name="smb")
     return [
+        # Not for sale (inactive, or its GBP category moved to PRODUCCIÓN, #2738): not offered to publish.
+        T.p.activo.isnot(False),
+        T.p.oculto_por_categoria.isnot(True),
         ~exists(select(1).where(link.producto_item_id == T.p.item_id, link.match_status == LINK_LINKED)),
         ~exists(select(1).where(sin_mla_banned.item_id == T.p.item_id)),
         # Two probes, not one OR: each one rides its own unique index.

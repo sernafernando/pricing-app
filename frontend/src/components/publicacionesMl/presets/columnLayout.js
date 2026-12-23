@@ -8,9 +8,10 @@
  * divergence column), the price mode and new releases. So every reading here starts from the view's own columns in
  * their default order and only takes from the save what still makes sense:
  *  - an unknown or removed key is ignored;
- *  - a column the save does not know goes right after the one it follows by default;
+ *  - a column the save does not know joins its group, else goes right after the one it follows by default;
  *  - the first column (Publicación / Producto) stays first and always shows;
- *  - a group (Ventas, Markup, Stock...) moves as one block and its columns only move inside it.
+ *  - every other column goes where the save puts it, out of its group (Ventas, Markup, Stock...) too: the owner moves
+ *    columns at will (09/12), and a group split in two runs repeats its header over each.
  */
 
 // The server's key rule (`^[a-z0-9_]{1,64}$`) and its cap per map/list.
@@ -32,52 +33,32 @@ function sanitizeWidths(raw) {
 }
 
 /**
- * `defaultIds` in the order of `savedIds`; an id `savedIds` lacks goes right after the id it follows in
- * `defaultIds` (or first, when it leads). Ids only in `savedIds` are dropped.
+ * Where a column the save lacks goes: next to a placed column of its group (after the one it follows in it, else
+ * before the one it precedes), so a release adding a column to a group keeps it there; without one, right after the
+ * column it follows by default (or first).
  */
-export function mergeOrder(defaultIds, savedIds) {
-  const rank = new Map();
-  (Array.isArray(savedIds) ? savedIds : []).forEach((id, index) => {
-    if (!rank.has(id)) rank.set(id, index);
-  });
-  const result = defaultIds.filter((id) => rank.has(id)).sort((a, b) => rank.get(a) - rank.get(b));
-  defaultIds.forEach((id, index) => {
-    if (rank.has(id)) return;
-    const before = defaultIds.slice(0, index).reverse().find((previous) => result.includes(previous));
-    result.splice(before === undefined ? 0 : result.indexOf(before) + 1, 0, id);
-  });
-  return result;
-}
-
-/**
- * The blocks the columns after the first one move in: each run of columns of the same `group` is one block
- * (`group:<name>`), each column without a group its own (`col:<key>`).
- */
-export function columnBlocks(columns) {
-  const blocks = [];
-  for (const column of columns.slice(1)) {
-    const last = blocks.at(-1);
-    if (column.group && last?.group === column.group) last.keys.push(column.key);
-    else blocks.push({ id: column.group ? `group:${column.group}` : `col:${column.key}`, group: column.group ?? null, keys: [column.key] });
-  }
-  return blocks;
+function insertNew(result, columns, index) {
+  const column = columns[index];
+  const placed = (other) => result.includes(other.key);
+  const sameGroup = (other) => Boolean(column.group) && other.group === column.group && placed(other);
+  const after = columns.slice(0, index).reverse().find(sameGroup);
+  const ahead = after ? undefined : columns.slice(index + 1).find(sameGroup);
+  if (ahead) return result.splice(result.indexOf(ahead.key), 0, column.key);
+  const previous = after ?? columns.slice(0, index).reverse().find(placed);
+  return result.splice(previous ? result.indexOf(previous.key) + 1 : 0, 0, column.key);
 }
 
 /** The keys of `columns` in the saved order, under the rules above. */
 export function resolveOrder(columns, savedOrder) {
   if (columns.length === 0) return [];
   const saved = Array.isArray(savedOrder) ? savedOrder.filter(validKey) : [];
-  const position = new Map(saved.map((key, index) => [key, index]));
-  const blocks = columnBlocks(columns);
-  // A block ranks by its first column in the save; one the save does not know stays where it goes by default.
-  const blockRank = (block) => Math.min(...block.keys.map((key) => position.get(key) ?? Infinity));
-  const ranked = blocks.filter((block) => blockRank(block) !== Infinity).sort((a, b) => blockRank(a) - blockRank(b));
-  const blockOrder = mergeOrder(
-    blocks.map((block) => block.id),
-    ranked.map((block) => block.id),
-  );
-  const byId = new Map(blocks.map((block) => [block.id, block]));
-  return [columns[0].key, ...blockOrder.flatMap((id) => mergeOrder(byId.get(id).keys, saved))];
+  const rest = columns.slice(1);
+  const keys = new Set(rest.map((column) => column.key));
+  const result = [...new Set(saved)].filter((key) => keys.has(key));
+  rest.forEach((column, index) => {
+    if (!result.includes(column.key)) insertNew(result, rest, index);
+  });
+  return [columns[0].key, ...result];
 }
 
 /** Every column's visibility: the saved choice, else the default (`defaults[key]`, visible when absent). */

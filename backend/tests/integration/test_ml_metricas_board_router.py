@@ -1251,6 +1251,9 @@ SORT_FIELDS = {
     "ageing": lambda r: r["ageing_days"],
     "title": lambda r: r["title"].lower(),
     "stock": lambda r: r["stock"],
+    # ml-coupon-campaigns S5b: Total Gauss plus the coupon campaigns' aportes, and the markup with them.
+    "total_gauss_cupones": lambda r: (r["cupones"] or {}).get("total_gauss"),
+    "markup_cupones": lambda r: (r["cupones"] or {}).get("markup_pct"),
 }
 
 
@@ -1407,3 +1410,226 @@ class TestRowsSkipAxes:
         with self._board(db) as b:
             with pytest.raises(ValueError):
                 b.rows(**kwargs)
+
+
+FIND_URL = "/api/ml-metricas/board/find"
+
+
+def _find(client, headers, **params):
+    resp = client.get(FIND_URL, params=params, headers=headers)
+    assert resp.status_code == 200, resp.text
+    return resp.json()
+
+
+class TestFind:
+    """buscar-en-tabla S1/S2: where the rows matching a text sit in the WHOLE board (every page), under the board's
+    own filters, sort and permissions -- the page jumps to them instead of filtering."""
+
+    def test_finds_the_position_of_a_row_in_the_default_order(self, client, admin_auth_headers, board_data):
+        # Default order (gross desc, ties by key): 11, 14, 12, 13.
+        body = _find(client, admin_auth_headers, find="lenovo")
+
+        assert body == {"total": 1, "matches": [{"index": 2, "key": "12"}]}
+
+    def test_every_match_in_board_order(self, client, admin_auth_headers, board_data):
+        body = _find(client, admin_auth_headers, find="título")
+
+        assert body["total"] == 4
+        assert body["matches"] == [
+            {"index": 0, "key": "11"},
+            {"index": 1, "key": "14"},
+            {"index": 2, "key": "12"},
+            {"index": 3, "key": "13"},
+        ]
+
+    def test_follows_the_requested_sort(self, client, admin_auth_headers, board_data):
+        body = _find(client, admin_auth_headers, find="epson", sort="gross", sort_dir="asc")
+
+        assert body["matches"] == [{"index": 3, "key": "11"}]
+
+    def test_keeps_the_board_filters_and_its_search(self, client, admin_auth_headers, board_data):
+        # The board already searched "lenovo": one row, at index 0; "epson" is not on it.
+        assert _find(client, admin_auth_headers, q="lenovo", find="título")["matches"] == [{"index": 0, "key": "12"}]
+        assert _find(client, admin_auth_headers, q="lenovo", find="epson") == {"total": 0, "matches": []}
+
+    def test_uses_the_board_search_grammar(self, client, admin_auth_headers, board_data):
+        assert _find(client, admin_auth_headers, find="MLA5")["matches"] == [{"index": 1, "key": "14"}]
+        assert _find(client, admin_auth_headers, find="ean:SKU-13")["matches"] == [{"index": 3, "key": "13"}]
+
+    def test_a_row_matched_by_a_publication_without_sales_is_found_under_the_row_filters(
+        self, client, admin_auth_headers, board_data, db
+    ):
+        # Product 15 sells only through MLA6; its MLA7 (the one `find` names) never sold. "Solo con ventas" keeps the
+        # row (the row as a whole sold), so the find must find it there too: the row filters judge the whole row.
+        _producto(db, 15, "Mouse Logitech", "Logitech")
+        db.flush()
+        _pub(db, 6, "MLA6", 15, 57997)
+        _pub(db, 7, "MLA7", 15, 57997)
+        _day(db, 15, "MLA6", date(2026, 9, 29), 1, "50", "5", "30")
+        db.commit()
+
+        body = _find(client, admin_auth_headers, find="MLA7", **SOLO_CON_VENTAS)
+
+        # With sales only: 11 (600), 14 (150), 15 (50).
+        assert body == {"total": 1, "matches": [{"index": 2, "key": "15"}]}
+
+    def test_the_answer_is_bounded(self, client, admin_auth_headers, board_data, monkeypatch):
+        monkeypatch.setattr(ml_metricas, "FIND_MAX_MATCHES", 2)
+
+        body = _find(client, admin_auth_headers, find="título")
+
+        assert body["total"] == 4
+        assert [m["key"] for m in body["matches"]] == ["11", "14"]
+
+    @pytest.mark.parametrize("text", ["", "   "])
+    def test_an_empty_text_is_422(self, client, admin_auth_headers, board_data, text):
+        # Blank text is no search at all: it would match every row.
+        assert client.get(FIND_URL, params={"find": text}, headers=admin_auth_headers).status_code == 422
+
+    def test_the_grouped_view_has_no_find(self, client, admin_auth_headers, board_data):
+        resp = client.get(
+            FIND_URL, params={"find": "epson", "group_by": "group", "dimension": "marca"}, headers=admin_auth_headers
+        )
+
+        assert resp.status_code == 422
+
+    def test_without_ver_is_403(self, client, admin_auth_headers, db):
+        # No `board_data`: the admin role has no ml_metricas.ver granted here.
+        assert client.get(FIND_URL, params={"find": "x"}, headers=admin_auth_headers).status_code == 403
+
+
+RANKING_URL = "/api/ml-metricas/board/ranking-marcas"
+PERIODO = {"date_from": "2026-07-01", "date_to": "2026-09-30", **SOLO_CON_VENTAS}
+
+
+def _ranking(client, headers, **params):
+    resp = client.get(RANKING_URL, params={**PERIODO, **params}, headers=headers)
+    assert resp.status_code == 200, resp.text
+    return [row["title"] for row in resp.json()["rows"]]
+
+
+class TestRankingMarcas:
+    """metricas-auditoria S8 / S10: the top brands by the chosen metric, over the board's own filters."""
+
+    def test_ranks_brands_by_the_chosen_metric(self, client, board_data, admin_auth_headers):
+        # Epson sold 700 in 7 units, Lenovo 500 in 5, TP-Link 300 in 2; DeWalt never sold.
+        assert _ranking(client, admin_auth_headers, sort="gross", sort_dir="desc") == ["Epson", "Lenovo", "TP-Link"]
+        assert _ranking(client, admin_auth_headers, sort="units", sort_dir="desc") == ["Epson", "Lenovo", "TP-Link"]
+        # Total Gauss: Epson 120, Lenovo 50, TP-Link 30.
+        assert _ranking(client, admin_auth_headers, sort="total_gauss", sort_dir="desc") == [
+            "Epson",
+            "Lenovo",
+            "TP-Link",
+        ]
+        # Markup: Lenovo 50/400 = 12.5 %, Epson 120/500 = 24 %, TP-Link 30/200 = 15 %.
+        assert _ranking(client, admin_auth_headers, sort="markup", sort_dir="desc") == ["Epson", "TP-Link", "Lenovo"]
+
+    def test_ventas_ranks_by_operations_not_money(self, client, db, board_data, admin_auth_headers):
+        """Owner: "el ranking de marcas en 'ventas' tiene el total de plata de las ventas no la cantidad de ventas".
+        Ventas = operations (packs or lone orders, the Operaciones KPI's definition): a pack of two Epson
+        publications counts once."""
+        seed_sale(
+            db,
+            next(_ORDER_IDS),
+            datetime(2026, 9, 12, 15, tzinfo=timezone.utc),
+            [Line(11, "MLA1", 1, Decimal("100")), Line(11, "MLA2", 1, Decimal("100"))],
+            tg="20",
+            costo="150",
+        )
+        db.commit()
+        resp = client.get(
+            RANKING_URL, params={**PERIODO, "sort": "operations", "sort_dir": "desc"}, headers=admin_auth_headers
+        )
+        assert resp.status_code == 200, resp.text
+        rows = resp.json()["rows"]
+        # Epson 4 orders + the pack = 5; TP-Link 2; Lenovo 1 (its 500 of money ranked it second by gross).
+        assert [(r["title"], r["operations"]) for r in rows] == [("Epson", 5), ("TP-Link", 2), ("Lenovo", 1)]
+        # The money ranking is unchanged and still answered.
+        assert _ranking(client, admin_auth_headers, sort="gross", sort_dir="desc") == ["Epson", "Lenovo", "TP-Link"]
+
+    def test_operations_follow_the_board_filters(self, client, board_data, admin_auth_headers):
+        septiembre = {"date_from": "2026-09-01", "date_to": "2026-09-30"}
+        resp = client.get(
+            RANKING_URL,
+            params={**PERIODO, **septiembre, "sort": "operations", "sort_dir": "desc"},
+            headers=admin_auth_headers,
+        )
+        assert [(r["title"], r["operations"]) for r in resp.json()["rows"]] == [("Epson", 3), ("TP-Link", 1)]
+
+    def test_operations_is_refused_where_the_rows_are_products(self, client, board_data, admin_auth_headers):
+        # 422, never a 500: only the nodes of the grouped view count operations.
+        for url in (
+            f"{URL}/find",
+            f"{URL}/export",
+            f"{URL}/products/11/publications",
+            f"{URL}/envios",
+            f"{URL}/vendedores",
+            f"{URL}/clientes",
+        ):
+            params = {**PERIODO, "sort": "operations", "group_by": "group", "find": "epson"}
+            resp = client.get(url, params=params, headers=admin_auth_headers)
+            assert resp.status_code == 422, (url, resp.status_code, resp.text[:200])
+        grouped = {**PERIODO, "sort": "operations", "group_by": "group", "dimension": "marca"}
+        assert client.get(URL, params=grouped, headers=admin_auth_headers).status_code == 200
+
+    def test_operations_is_a_group_view_sort_only(self, client, board_data, admin_auth_headers):
+        for group_by in ("product", "publication"):
+            resp = client.get(
+                URL, params={**PERIODO, "sort": "operations", "group_by": group_by}, headers=admin_auth_headers
+            )
+            assert resp.status_code == 422, group_by
+            assert "operations" in resp.text
+
+    def test_other_board_answers_carry_no_operations(self, client, board_data, admin_auth_headers):
+        # Only a page sorted by them counts them: every other answer keeps its bytes (no `operations: null`).
+        for params in ({}, {"group_by": "group", "dimension": "marca"}):
+            body = _get(client, admin_auth_headers, **PERIODO, **params)
+            assert all("operations" not in row for row in body["rows"]), params
+        ranking = client.get(RANKING_URL, params={**PERIODO, "sort": "gross"}, headers=admin_auth_headers).json()
+        assert all("operations" not in row for row in ranking["rows"])
+        # The row's schema keeps every field, `operations` included (optional).
+        props = ml_metricas.BoardRow.model_json_schema(mode="serialization")["properties"]
+        assert {"title", "gross", "units", "operations"} <= set(props)
+
+    def test_follows_the_board_filters(self, client, board_data, admin_auth_headers):
+        # The period: only September leaves Lenovo (sold in July) out.
+        septiembre = {"date_from": "2026-09-01", "date_to": "2026-09-30"}
+        assert _ranking(client, admin_auth_headers, sort="gross", sort_dir="desc", **septiembre) == ["Epson", "TP-Link"]
+        # A store, the search and a brand filter narrow it like the board.
+        assert _ranking(client, admin_auth_headers, sort="gross", sort_dir="desc", stores="2645") == ["Lenovo"]
+        assert _ranking(client, admin_auth_headers, sort="gross", sort_dir="desc", q="router") == ["TP-Link"]
+        assert _ranking(client, admin_auth_headers, sort="gross", sort_dir="desc", marcas="Epson,TP-Link") == [
+            "Epson",
+            "TP-Link",
+        ]
+
+    def test_answers_five_brands_at_most(self, client, db, board_data, admin_auth_headers):
+        for item, marca in enumerate(["Marca A", "Marca B", "Marca C", "Marca D"], start=21):
+            _producto(db, item, f"Producto {marca}", marca)
+            db.flush()
+            _pub(db, item, f"MLA{item}", item, 57997)
+            _day(db, item, f"MLA{item}", date(2026, 9, 5), 1, str(10 * item), "1", "5")
+        db.commit()
+        rows = _ranking(client, admin_auth_headers, sort="gross", sort_dir="desc")
+        assert len(rows) == ml_metricas.RANKING_MARCAS == 5
+        assert rows[:3] == ["Epson", "Lenovo", "TP-Link"]
+
+    def test_a_margin_sort_needs_the_profit_view(self, client, db, rol_admin, admin_auth_headers):
+        _grant(db, rol_admin, "ml_metricas.ver")
+        db.commit()
+        resp = client.get(RANKING_URL, params={**PERIODO, "sort": "total_gauss"}, headers=admin_auth_headers)
+        assert resp.status_code == 403
+        assert (
+            client.get(RANKING_URL, params={**PERIODO, "sort": "gross"}, headers=admin_auth_headers).status_code == 200
+        )
+
+    def test_takes_only_the_ranking_sorts(self, client, board_data, admin_auth_headers):
+        resp = client.get(RANKING_URL, params={**PERIODO, "sort": "listing_kind"}, headers=admin_auth_headers)
+        assert resp.status_code == 422
+        assert "listing_kind" in resp.text
+
+    def test_a_tplink_solo_user_gets_no_brand_view(self, client, board_data, admin_auth_headers, monkeypatch):
+        monkeypatch.setattr(ml_metricas, "_tp_solo_of", lambda tp_solo, db, user: True)
+        resp = client.get(RANKING_URL, params={**PERIODO, "sort": "gross"}, headers=admin_auth_headers)
+        assert resp.status_code == 422
+        assert "tienda" in resp.text

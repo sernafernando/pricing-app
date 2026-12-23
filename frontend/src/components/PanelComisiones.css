@@ -121,8 +121,11 @@
 .tabla-comisiones th,
 .tabla-comisiones td {
   padding: 12px;
-  text-align: right;
   border-bottom: 1px solid var(--border-primary);
+}
+
+.tabla-comisiones td {
+  text-align: right;
 }
 
 .tabla-comisiones th {
@@ -308,8 +311,11 @@
 .tabla-edicion th,
 .tabla-edicion td {
   padding: 8px;
-  text-align: right;
   border-bottom: 1px solid var(--border-primary);
+}
+
+.tabla-edicion td {
+  text-align: right;
 }
 
 .tabla-edicion th {
@@ -395,4 +401,18 @@
   font-size: 13px;
   color: var(--text-secondary);
   font-style: italic;
+}
+
+/* Inline notice of the commission group actions */
+.aviso-grupos {
+  margin: 12px 0;
+  padding: 8px 12px;
+  border-radius: 6px;
+  font-size: 14px;
+  color: var(--text-primary);
+  background: var(--bg-secondary);
+}
+
+.aviso-grupos.error {
+  color: var(--color-red);
 }

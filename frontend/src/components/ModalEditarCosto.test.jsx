@@ -17,6 +17,7 @@ const operacion = {
   precio_unitario_sin_iva: 1000,
   costo_unitario: 500,
   costo_pesos_sin_iva: 500,
+  costo_d_factor: 1.065, // the Costo D of its date, as the por fuera list sends it
 };
 
 describe('ModalEditarCosto (restored, vpf-operaciones S4)', () => {
@@ -113,6 +114,43 @@ describe('ModalEditarCosto (restored, vpf-operaciones S4)', () => {
       expect(porcentaje.parentElement.parentElement.textContent).not.toMatch(/\)0$/);
       await userEvent.click(screen.getByRole('button', { name: 'Guardar Costo' }));
       expect(guardarCosto).toHaveBeenCalledWith(10000);
+    });
+
+    it('a TN shipping line (sin_costo_d) takes the cost as is: no Costo D in the preview or the profit', async () => {
+      render(
+        <ModalEditarCosto mostrar operacion={{ ...sinCosto, sin_costo_d: true }} onClose={vi.fn()} onSave={vi.fn()} guardarCosto={vi.fn()} />,
+      );
+      await userEvent.type(screen.getByLabelText(/Costo Unitario Total/), '10000');
+
+      expect(screen.getByTestId('costo-guardado-preview')).toHaveTextContent(/^Se guarda \$ 10\.000,00$/);
+      expect(screen.getByText('Costo Total:').parentElement).toHaveTextContent('$ 10.000');
+      expect(screen.getByText('Ganancia:').parentElement).toHaveTextContent('$ 2.000');
+      expect(screen.queryByText(/Costo D x 1,065/)).not.toBeInTheDocument();
+      expect(screen.getByText(/es un envío: va sin Costo D/)).toBeInTheDocument();
+    });
+
+    it('Costo D is the factor of the document date the list sends (admin constant), not a fixed 1,065', async () => {
+      render(
+        <ModalEditarCosto mostrar operacion={{ ...sinCosto, costo_d_factor: 1.08 }} onClose={vi.fn()} onSave={vi.fn()} guardarCosto={vi.fn()} />,
+      );
+      await userEvent.type(screen.getByLabelText(/Costo Unitario Total/), '10000');
+
+      expect(screen.getByTestId('costo-guardado-preview')).toHaveTextContent('Se guarda $ 10.000,00 · Costo D $ 10.800,00');
+      // 12000 - 10800 = 1200.
+      expect(screen.getByText('Costo D Total:').parentElement).toHaveTextContent('$ 10.800');
+      expect(screen.getByText('Ganancia:').parentElement).toHaveTextContent('$ 1.200');
+      expect(screen.getByText(/Costo D x 1,08 \(% con fecha del panel de admin\)/)).toBeInTheDocument();
+    });
+
+    it('without the factor of its date there is no Costo D: an error, never a guessed 1,065', async () => {
+      const { costo_d_factor: _sinFactor, ...sinFactor } = sinCosto;
+      render(<ModalEditarCosto mostrar operacion={sinFactor} onClose={vi.fn()} onSave={vi.fn()} guardarCosto={vi.fn()} />);
+      await userEvent.type(screen.getByLabelText(/Costo Unitario Total/), '10000');
+
+      expect(screen.getByTestId('costo-guardado-preview')).toHaveTextContent('Se guarda $ 10.000,00');
+      expect(screen.getByRole('alert')).toHaveTextContent('Costo D no disponible: falta el % de la fecha del comprobante');
+      expect(screen.queryByText('Costo D Total:')).not.toBeInTheDocument();
+      expect(screen.queryByText(/10\.650/)).not.toBeInTheDocument();
     });
 
     it('typing 7.2 -> 10720 saved, Costo D 11.416,80', async () => {

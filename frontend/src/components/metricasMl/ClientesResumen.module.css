@@ -9,23 +9,76 @@
   color: var(--cf-text-secondary);
 }
 
+/* The top bar (owner 16/12): stat blocks on the left, the filters on the right, both sitting on the same bottom
+   line, padded off the card's edges. */
 .barra {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: flex-end;
   justify-content: space-between;
-  gap: var(--space-3, 12px);
+  gap: var(--space-3) var(--space-6);
+  padding: var(--space-4) var(--space-4) 0;
+}
+
+.acciones {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+/* "Mis clientes" is a button-height chip like Marca and Columnas, its checkbox inside. */
+.mios {
+  composes: filterButton from '../shared/ProductFiltersPanel.module.css';
 }
 
 .totales {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
-  gap: var(--space-2, 8px) var(--space-4, 16px);
-  color: var(--cf-text-primary);
+  gap: var(--space-3) var(--space-8);
+  margin: 0;
 }
 
-.secondary {
+.stat {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+/* As Métricas' KPI cards label theirs. */
+.statLabel {
+  font-size: var(--font-xs);
+  font-weight: var(--font-semibold);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--cf-text-tertiary);
+}
+
+.statValue {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: var(--font-xl);
+  font-weight: var(--font-bold);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+  color: var(--cf-text-primary);
+  white-space: nowrap;
+}
+
+/* What the figures leave out (chosen brands, final-consumer receipts): one muted line under the bar. */
+.notas {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-4);
+  margin: 0;
+  padding: 0 var(--space-4);
+  font-size: var(--font-xs);
+  color: var(--cf-text-tertiary);
+}
+
+/* A quiet note under the totals (the WhatsApp chats could not be loaded): its own line, the bar keeps its layout. */
+.aviso {
+  margin: 0 0 var(--space-2, 8px);
   color: var(--cf-text-tertiary);
   font-size: var(--font-xs, 12px);
 }
@@ -111,6 +164,46 @@
   white-space: nowrap;
 }
 
+/* The ranking's Cliente cell: position, name (cut), then the links to the customer's chat and ficha. */
+.clienteCelda {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2, 8px);
+  min-width: 0;
+}
+
+.clienteCelda .nombre {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.puesto {
+  flex: none;
+  /* Wide enough for a 3-digit position (owner 16/12: 103 customers), so every name starts on the same line. */
+  min-width: 3ch;
+  color: var(--cf-text-tertiary);
+  font-size: var(--font-xs, 12px);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.enlace {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--radius-sm, 4px);
+  color: var(--cf-text-tertiary);
+}
+
+.enlace:hover,
+.enlace:focus-visible {
+  color: var(--cf-accent-blue);
+  background: var(--cf-bg-hover);
+}
+
 /* Cliente is the key column: the figures give it room with a tighter inline padding and header tracking (this table
    only), so the default columns fit a 1440 screen with Cliente at 200 px. */
 .vista :global([data-table-shell-scroller]) th,
@@ -145,7 +238,6 @@
   position: sticky;
   top: 0;
   background: var(--cf-bg-card);
-  text-align: left;
   font-size: var(--font-xs, 12px);
   font-weight: 600;
   color: var(--cf-text-tertiary);
@@ -162,7 +254,9 @@
   border-top: 1px solid var(--ventas-divider);
 }
 
-.compras .num {
+/* Figures right-aligned in the cells only: `.compras .num` would outrank `.compras th` and push the Unidades /
+   Importe titles right, off the centred titles of every other column. */
+.compras td.num {
   text-align: right;
   white-space: nowrap;
 }
@@ -175,4 +269,40 @@
 
 .compras .nowrap {
   white-space: nowrap;
+}
+
+/* Play a recorded call (anura stage 2): an icon button in the "Grabada" cell, the player above the table. */
+.reproducir {
+  display: inline-flex;
+  align-items: center;
+  margin-left: var(--space-2, 8px);
+  border: none;
+  background: transparent;
+  color: var(--cf-text-secondary);
+  cursor: pointer;
+  padding: 2px;
+  border-radius: 4px;
+  vertical-align: middle;
+}
+
+.reproducir:hover,
+.reproducir[aria-pressed='true'] {
+  color: var(--cf-text-primary);
+}
+
+.reproducir:focus-visible {
+  outline: 2px solid var(--cf-focus-ring, currentColor);
+  outline-offset: 1px;
+}
+
+.reproducir:disabled {
+  cursor: wait;
+  opacity: 0.6;
+}
+
+.audio {
+  display: block;
+  width: 100%;
+  max-width: 480px;
+  margin: var(--space-2, 8px) 0;
 }

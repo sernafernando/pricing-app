@@ -14,7 +14,7 @@
   font-size: var(--font-xs);
   font-weight: var(--font-semibold);
   letter-spacing: 0.04em;
-  text-align: left;
+  text-align: center;
   text-transform: uppercase;
   white-space: nowrap;
   color: var(--cf-text-secondary);
@@ -43,7 +43,7 @@
 }
 
 .tabla th.num {
-  text-align: right;
+  text-align: center;
 }
 
 .nowrap {
@@ -157,6 +157,7 @@
 
 .subTabla th {
   padding: 7px 12px;
+  text-align: center;
   font-size: var(--font-xs);
   background: var(--cf-bg-hover);
 }
@@ -272,4 +273,38 @@
 .cobranza :global(.btn-tesla).cobroSinAprobar {
   opacity: 0.5;
   cursor: not-allowed;
+}
+
+/* A verified payment (siso-pago-verificado S3): the Cobranza cell in the success tone, light and dark. */
+.verificado {
+  background: var(--tone-success-bg);
+  box-shadow: inset 3px 0 0 var(--tone-success-border);
+}
+
+/* The Verificado check, for `tacticals.verificar_pagos` only. */
+.verificar {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.verificar input {
+  accent-color: var(--tone-success-fg);
+  cursor: pointer;
+}
+
+/* A % cost bonus's "A cobrar" cell: the owed amount first, its pesos and the purchased total under it. */
+.aCobrar {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--space-1);
+}
+
+.aCobrar small {
+  color: var(--cf-text-secondary);
+  font-size: var(--font-xs);
 }

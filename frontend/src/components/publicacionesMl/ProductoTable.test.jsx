@@ -434,3 +434,24 @@ describe('row colors (S8)', () => {
     expect((await screen.findByText(/Pintada/)).closest('tr')).toHaveAttribute('data-tone');
   });
 });
+
+describe('the ERP stock of a product row (D3d, open purchase orders)', () => {
+  it('shows "+N en OC" beside the stock when the product has units pending on an open purchase order', async () => {
+    publicacionesMlAPI.products.mockResolvedValue({
+      data: productsResponse([makeProductRow({ stock: 8, oc_pendiente: 120 }), ...PRODUCT_ROWS.slice(1)]),
+    });
+    render(<Harness />);
+    await screen.findByText('Router Archer AX55');
+    const row = rowOf('Router Archer AX55');
+    expect(within(row).getByText('+120 en OC')).toHaveAttribute(
+      'aria-label',
+      '120 unidades pendientes de ingresar por orden de compra abierta',
+    );
+  });
+
+  it('shows no chip when the row has no oc_pendiente', async () => {
+    render(<Harness />);
+    await screen.findByText('Router Archer AX55');
+    expect(within(rowOf('Router Archer AX55')).queryByText(/en OC/)).not.toBeInTheDocument();
+  });
+});

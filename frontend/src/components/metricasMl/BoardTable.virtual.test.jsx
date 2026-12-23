@@ -10,7 +10,7 @@ import { buildBoardColumns } from './metricasMlColumns';
 import { nodeId } from '../../utils/metricasMlLevels';
 
 // jsdom lays nothing out, so the virtualizer is told which rows the page shows: the first `view.last + 1`.
-const view = vi.hoisted(() => ({ last: 19, options: null }));
+const view = vi.hoisted(() => ({ last: 19, options: null, scrollToIndex: () => {} }));
 vi.mock('@tanstack/react-virtual', async (importOriginal) => ({
   ...(await importOriginal()),
   useVirtualizer: (options) => {
@@ -22,13 +22,20 @@ vi.mock('@tanstack/react-virtual', async (importOriginal) => ({
       start: index * 56,
       end: (index + 1) * 56,
     }));
-    return { getVirtualItems: () => items, getTotalSize: () => count * 56, measureElement: () => {}, options };
+    return {
+      getVirtualItems: () => items,
+      getTotalSize: () => count * 56,
+      measureElement: () => {},
+      scrollToIndex: (...args) => view.scrollToIndex(...args),
+      options,
+    };
   },
 }));
 
 afterEach(() => {
   view.last = 19;
   view.options = null;
+  view.scrollToIndex = () => {};
 });
 
 const base = {
@@ -111,5 +118,26 @@ describe('BoardTable virtualization', () => {
       />,
     );
     expect(onEndReached).toHaveBeenCalledTimes(1);
+  });
+});
+
+// buscar-en-tabla: the board row the in-table find lands on is marked and brought into view.
+describe('BoardTable markedKey', () => {
+  it('marks only that board row and scrolls it into view', () => {
+    const scroll = vi.spyOn(Element.prototype, 'scrollIntoView');
+    const { container } = renderBoard(rowsOf(5), { markedKey: '3' });
+
+    const marked = container.querySelectorAll('[data-find-match]');
+    expect(marked).toHaveLength(1);
+    expect(marked[0]).toHaveTextContent('Producto 3');
+    expect(scroll.mock.contexts.at(-1)).toBe(marked[0]);
+    scroll.mockRestore();
+  });
+
+  it('virtualized ("Todos"): scrolls to the row by its index, rendered or not', () => {
+    view.scrollToIndex = vi.fn();
+    renderBoard(rowsOf(300), { virtualizeFrom: 100, markedKey: '251' });
+
+    expect(view.scrollToIndex).toHaveBeenCalledWith(250, { align: 'center' });
   });
 });

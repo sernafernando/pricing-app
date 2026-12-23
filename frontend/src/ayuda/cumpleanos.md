@@ -8,6 +8,8 @@ Permiso: Sin permiso especial: la ve cualquier usuario con sesión iniciada.
 
 Muestra el calendario de cumpleaños del personal. Sirve para ver de un vistazo quién cumple años cada día del mes y para organizar saludos o reconocimientos.
 
+Los datos salen de la fecha de nacimiento del legajo en RRHH, solo del personal activo. Los mismos cumpleaños también aparecen en **Organización → Calendario**.
+
 ## Cómo se usa
 
 Arriba está el título **Cumpleaños** y una etiqueta con la cantidad del mes (**N este mes**).

@@ -441,11 +441,9 @@ def test_there_is_no_sell_in_sort(client, admin_auth_headers, db, rol_admin, sel
     assert resp.status_code == 422, resp.text
 
 
-def test_the_markup_with_sell_in_out_is_no_sort_with_costos_tp(
-    client, admin_auth_headers, db, rol_admin, sells
-) -> None:
-    """With "Costos TP" there is no markup with sell in / sell out (the sell in is on the Gauss cost): 422, never a
-    table that claims an order it does not have."""
+def test_the_markup_with_sell_out_sorts_with_costos_tp(client, admin_auth_headers, db, rol_admin, sells) -> None:
+    """Owner 2026-12-11 ("con costos TP activado no muestra el markup con S.O."): with "Costos TP" the markup c/ SO
+    is over the TP cost on TP operations, so the board sorts by it like without the toggle."""
     _grant(db, rol_admin, "ml_metricas.ver", "ml_metricas.ver_ganancia")
     db.commit()
 
@@ -455,4 +453,4 @@ def test_the_markup_with_sell_in_out_is_no_sort_with_costos_tp(
         headers=admin_auth_headers,
     )
 
-    assert resp.status_code == 422, resp.text
+    assert resp.status_code == 200, resp.text

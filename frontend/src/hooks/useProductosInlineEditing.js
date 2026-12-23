@@ -1,6 +1,7 @@
 import { useState, useCallback, useEffect } from 'react';
 import api from '../services/api';
 import { isValidNumericInput } from '../utils/productosFormat';
+import { ingresoParams } from '../components/exportFilterParams';
 
 export function useProductosInlineEditing({
   productos,
@@ -217,6 +218,8 @@ export function useProductosInlineEditing({
       filtroMLA,
       filtroEstadoMLA,
       filtroNuevos,
+      filtroIngreso,
+      ingresoDias,
     } = filtros;
 
     const hayFiltros = debouncedSearch || filtroStock !== 'todos' || filtroPrecio !== 'todos' ||
@@ -224,7 +227,7 @@ export function useProductosInlineEditing({
       pmsSeleccionados.length > 0 || filtroRebate || filtroOferta || filtroWebTransf ||
       filtroTiendaNube || filtroMarkupClasica || filtroMarkupRebate || filtroMarkupOferta ||
       filtroMarkupWebTransf || filtroOutOfCards || coloresSeleccionados.length > 0 ||
-      filtroMLA || filtroEstadoMLA || filtroNuevos;
+      filtroMLA || filtroEstadoMLA || filtroNuevos || filtroIngreso;
 
     setRecalculandoCuotasMasivo(true);
     try {
@@ -259,6 +262,7 @@ export function useProductosInlineEditing({
         if (filtroEstadoMLA === 'activa') body.filtros.estado_mla = 'activa';
         if (filtroEstadoMLA === 'pausada') body.filtros.estado_mla = 'pausada';
         if (filtroNuevos === 'ultimos_7_dias') body.filtros.nuevos_ultimos_7_dias = true;
+        Object.assign(body.filtros, ingresoParams(filtroIngreso, ingresoDias));
       }
 
       const response = await api.post('/productos/recalcular-cuotas-masivo', body);

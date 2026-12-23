@@ -7,14 +7,17 @@ import ModalPedidoDetalle from './ModalPedidoDetalle';
 // NOTE: vite.config.js sets `css: false` for the test run, so CSS Module class
 // names do NOT resolve. Never assert on className — assert on text, roles, testids.
 
-const permisoState = vi.hoisted(() => ({ gestionar: true }));
+const permisoState = vi.hoisted(() => ({ gestionar: true, controlada: true }));
 
 vi.mock('../../contexts/PermisosContext', () => ({
   usePermisos: () => ({
     permisos: [],
     rol: null,
-    tienePermiso: (key) =>
-      key === 'administracion.gestionar_ordenes_compra' ? permisoState.gestionar : true,
+    tienePermiso: (key) => {
+      if (key === 'administracion.gestionar_ordenes_compra') return permisoState.gestionar;
+      if (key === 'administracion.actualizar_oc_controlada') return permisoState.controlada;
+      return true;
+    },
     cargandoPermisos: false,
   }),
   PermisosProvider: ({ children }) => children,
@@ -89,6 +92,7 @@ async function renderDetalle(pedido) {
 
 beforeEach(() => {
   permisoState.gestionar = true;
+  permisoState.controlada = true;
 });
 
 describe('ModalPedidoDetalle — constancia vs cargada ERP', () => {
@@ -405,8 +409,9 @@ describe('ModalPedidoDetalle — Actualizar OC banner', () => {
     expect(
       await screen.findByText(/OC #200: el ERP no devolvió líneas válidas; no se quitaron líneas del detalle\./),
     ).toBeInTheDocument();
-    expect(screen.queryByText(/OC #100:/)).not.toBeInTheDocument();
-    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    expect(screen.queryByText(/OC #100: el ERP/)).not.toBeInTheDocument();
+    // The change summary still shows next to the warning, never replaced by it.
+    expect(screen.getByRole('status')).toHaveTextContent('OC actualizada desde el ERP');
   });
 
   it('warns with the pruned pod_ids that had local arribos/ingresos', async () => {
@@ -418,9 +423,74 @@ describe('ModalPedidoDetalle — Actualizar OC banner', () => {
       }),
     ]);
     expect(
-      await screen.findByText(/OC #100: se quitaron líneas que ya tenían arribos\/ingresos cargados \(pod_id: 10, 11\)/),
+      await screen.findByText(/OC #100: se quitaron líneas borradas en GBP que tenían arribos cargados sin ingresos \(pod_id: 10, 11\)/),
     ).toBeInTheDocument();
-    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('OC actualizada desde el ERP');
+  });
+
+  it('shows the change summary in addition to the warnings', async () => {
+    await clickSync([
+      syncRow(100, {
+        prune_skipped: true,
+        cambios: [{ accion: 'agregada', pod_id: 5, item_id: 50, antes: {}, despues: { pod_qty: '7' } }],
+      }),
+    ]);
+    expect(await screen.findByText(/OC #100: el ERP no devolvió líneas válidas/)).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('OC #100: 1 línea agregada.');
+  });
+
+  it('summarizes what the refresh changed per OC', async () => {
+    await clickSync([
+      syncRow(100, {
+        cambios: [
+          { accion: 'quitada', pod_id: 1, item_id: 10, antes: { pod_qty: '3' }, despues: {} },
+          { accion: 'quitada_con_recepcion', pod_id: 2, item_id: 20, antes: { pod_qty: '6' }, despues: { pod_qty: '0' } },
+          { accion: 'cantidad_bajada', pod_id: 3, item_id: 30, antes: { pod_qty: '10' }, despues: { pod_qty: '6' } },
+          { accion: 'cantidad_bajada', pod_id: 4, item_id: 40, antes: { pod_qty: '9' }, despues: { pod_qty: '5' } },
+          { accion: 'cantidad_subida', pod_id: 6, item_id: 60, antes: { pod_qty: '2' }, despues: { pod_qty: '4' } },
+          { accion: 'sobrante', pod_id: 2, item_id: 20, antes: { sobrante: '0' }, despues: { sobrante: '2' } },
+          { accion: 'agregada', pod_id: 5, item_id: 50, antes: {}, despues: { pod_qty: '7' } },
+        ],
+      }),
+      syncRow(200, { cambios: [] }),
+    ]);
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      'OC #100: 1 línea quitada, 1 línea borrada en GBP con recepción (queda en 0), 2 cantidades bajadas, 1 cantidad subida, 1 sobrante marcado, 1 línea agregada. OC #200: sin cambios.',
+    );
+  });
+
+  it('reports a refresh that changed nothing', async () => {
+    await clickSync([syncRow(100, { cambios: [] })]);
+    expect(await screen.findByRole('status')).toHaveTextContent('OC #100: sin cambios.');
+  });
+
+  it.each(['controlado', 'con_faltantes'])(
+    'refreshes a %s pedido with the "Actualizar OC controlada" permission',
+    async (estado) => {
+      api.post.mockResolvedValueOnce({ data: { synced: [syncRow(100, { cambios: [] })] } });
+      await renderDetalleWithOc({ ...PEDIDO_OC, estado });
+      const button = await screen.findByRole('button', { name: /Actualizar OC/ });
+      expect(button).toBeEnabled();
+      await userEvent.click(button);
+      expect(await screen.findByRole('status')).toHaveTextContent('OC #100: sin cambios.');
+    },
+  );
+
+  it.each(['controlado', 'con_faltantes'])(
+    'keeps Actualizar OC blocked on a %s pedido without that permission',
+    async (estado) => {
+      permisoState.controlada = false;
+      await renderDetalleWithOc({ ...PEDIDO_OC, estado });
+      const button = await screen.findByRole('button', { name: /Actualizar OC/ });
+      expect(button).toBeDisabled();
+      expect(button).toHaveAttribute('title', expect.stringMatching(/permiso "Actualizar OC controlada"/));
+    },
+  );
+
+  it('refreshes a pedido not yet controlled without that permission', async () => {
+    permisoState.controlada = false;
+    await renderDetalleWithOc(PEDIDO_OC);
+    expect(await screen.findByRole('button', { name: /Actualizar OC/ })).toBeEnabled();
   });
 
   it('shows success for an older response without the new fields', async () => {
@@ -436,5 +506,84 @@ describe('ModalPedidoDetalle — Actualizar OC banner', () => {
     expect(await screen.findByRole('status')).toHaveTextContent(
       'OC actualizada desde el ERP (sin altas ni bajas de líneas',
     );
+  });
+});
+
+describe('ModalPedidoDetalle — sobrantes of the OC lines', () => {
+  const PEDIDO_OC = {
+    ...PEDIDO_BASE,
+    estado: 'controlado',
+    oc_vinculada: true,
+    oc_poh_id: 100,
+    oc_comp_id: 1,
+    oc_bra_id: 1,
+    ocs: [{ oc_comp_id: 1, oc_bra_id: 1, oc_poh_id: 100 }],
+  };
+  const DETALLE = {
+    oc_comp_id: 1,
+    oc_bra_id: 1,
+    oc_poh_id: 100,
+    lines: [
+      { pod_id: 1, item_code: 'A1', item_nombre: 'Memoria', pod_qty: '2', saldo_pendiente: '0', sobrante: '3', sobrante_id: 77, oc_poh_id: 100 },
+      { pod_id: 2, item_code: 'B2', item_nombre: 'Disco', pod_qty: '5', saldo_pendiente: '5', sobrante: '0', sobrante_id: null, oc_poh_id: 100 },
+    ],
+  };
+
+  it('shows the sobrante of each line', async () => {
+    await renderDetalleWithOc(PEDIDO_OC, DETALLE);
+    expect(await screen.findByRole('columnheader', { name: 'Sobrante' })).toBeInTheDocument();
+    const fila = screen.getByText('Memoria').closest('tr');
+    expect(fila).toHaveTextContent('3');
+  });
+
+  it('lets only holders of the permission correct or remove a sobrante', async () => {
+    permisoState.controlada = false;
+    await renderDetalleWithOc(PEDIDO_OC, DETALLE);
+    await screen.findByText('Memoria');
+    expect(screen.queryByRole('button', { name: /Corregir sobrante/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Quitar sobrante/ })).not.toBeInTheDocument();
+  });
+
+  it('corrects a sobrante and reloads the OC', async () => {
+    api.patch.mockResolvedValueOnce({ data: { id: 77, cantidad: '1' } });
+    await renderDetalleWithOc(PEDIDO_OC, DETALLE);
+    await userEvent.click(await screen.findByRole('button', { name: 'Corregir sobrante de Memoria' }));
+    const input = screen.getByRole('spinbutton', { name: 'Sobrante de Memoria' });
+    await userEvent.clear(input);
+    await userEvent.type(input, '1');
+    await userEvent.click(screen.getByRole('button', { name: 'Guardar sobrante' }));
+    await waitFor(() =>
+      expect(api.patch).toHaveBeenCalledWith('/administracion/compras/pedidos/1/sobrantes/77', { cantidad: 1 }),
+    );
+  });
+
+  it('does not let a fractional sobrante be saved', async () => {
+    await renderDetalleWithOc(PEDIDO_OC, DETALLE);
+    await userEvent.click(await screen.findByRole('button', { name: 'Corregir sobrante de Memoria' }));
+    const input = screen.getByRole('spinbutton', { name: 'Sobrante de Memoria' });
+    await userEvent.clear(input);
+    await userEvent.type(input, '1.5');
+    expect(screen.getByRole('button', { name: 'Guardar sobrante' })).toBeDisabled();
+  });
+
+  it('keeps the modal up with a readable message when the backend rejects the sobrante', async () => {
+    api.patch.mockRejectedValueOnce({
+      response: { status: 422, data: { detail: [{ loc: ['body', 'cantidad'], msg: 'Value error' }] } },
+    });
+    await renderDetalleWithOc(PEDIDO_OC, DETALLE);
+    await userEvent.click(await screen.findByRole('button', { name: 'Corregir sobrante de Memoria' }));
+    const input = screen.getByRole('spinbutton', { name: 'Sobrante de Memoria' });
+    await userEvent.clear(input);
+    await userEvent.type(input, '2');
+    await userEvent.click(screen.getByRole('button', { name: 'Guardar sobrante' }));
+    expect(await screen.findByText('No se pudo corregir el sobrante.')).toBeInTheDocument();
+    expect(screen.getByText(`Pedido ${PEDIDO_OC.numero}`)).toBeInTheDocument();
+  });
+
+  it('removes a sobrante', async () => {
+    api.delete.mockResolvedValueOnce({ data: null });
+    await renderDetalleWithOc(PEDIDO_OC, DETALLE);
+    await userEvent.click(await screen.findByRole('button', { name: 'Quitar sobrante de Memoria' }));
+    await waitFor(() => expect(api.delete).toHaveBeenCalledWith('/administracion/compras/pedidos/1/sobrantes/77'));
   });
 });

@@ -112,7 +112,7 @@
   position: sticky;
   top: 0;
   background: var(--cf-bg-hover);
-  text-align: left;
+  text-align: center;
   padding: var(--spacing-xs) var(--spacing-sm);
   font-size: var(--font-xs);
   font-weight: 600;
@@ -150,7 +150,6 @@
   font-size: var(--font-xs);
 }
 
-.thRight,
 .tdRight {
   text-align: right;
 }

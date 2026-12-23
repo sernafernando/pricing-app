@@ -1,0 +1,147 @@
+/* CuponesAdsML — Cupones tab of ML Ads. Shell/table come from Aportes; range controls reuse Display. */
+
+@media (min-width: 1024px) {
+  .kpis {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+.kpiHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--cf-text-tertiary);
+}
+
+.export {
+  composes: btn-tesla secondary sm from '../styles/buttons-tesla.css';
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+/* Campañas de cupón: ML's coupon screen, per store. */
+.campanias {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.campaniasHead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+.campaniasTitle {
+  margin: 0;
+  font-size: var(--font-base);
+  font-weight: var(--font-semibold);
+  color: var(--cf-text-primary);
+}
+
+.corte {
+  font-size: var(--font-sm);
+  color: var(--cf-text-tertiary);
+}
+
+.storeRow td {
+  font-size: 11px;
+  font-weight: var(--font-semibold);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--cf-text-secondary);
+}
+
+.periodo {
+  white-space: nowrap;
+}
+
+/* A store's total: the same figures as its row of the Cupones tab grouped by store. */
+.totalRow td {
+  font-weight: var(--font-semibold);
+  border-top: var(--border-1) solid var(--cf-border-subtle);
+}
+
+/* The campaigns table's card: it scrolls sideways, and the hidden "Cargar aporte" header (absolutely positioned)
+   stays inside it instead of widening the page. */
+.campaniasCard {
+  composes: tableCard from './AportesAdsML.module.css';
+  position: relative;
+}
+
+/* The campaign cell: its name and, with the aportes permission, its "Aportes" button, always on screen (owner 22/12:
+   "en cupones no pusieron botón" -- a last column scrolled off at 1366). */
+.campaignCell {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.aportesBtn {
+  composes: btnSecondary from './AportesAdsML.module.css';
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex-shrink: 0;
+}
+
+/* A campaign's aportes detail: the campaign's figures, its aportes and the footer's actions. */
+.detailSummary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+  margin: 0 0 var(--space-3);
+}
+
+.detailSummary dt {
+  font-size: var(--font-xs);
+  color: var(--cf-text-tertiary);
+}
+
+.detailSummary dd {
+  margin: 0;
+  font-weight: var(--font-semibold);
+  font-variant-numeric: tabular-nums;
+  color: var(--cf-text-primary);
+}
+
+.detailFooter {
+  composes: modalFooter from './AportesAdsML.module.css';
+}
+
+.detailClose {
+  composes: btnSecondary from './AportesAdsML.module.css';
+}
+
+.detailAdd {
+  composes: btnPrimary from './AportesAdsML.module.css';
+}
+
+/* "Editar" on an aporte of a campaign's detail and "Asignar" on a line to pick: the ML Ads aportes table's add link. */
+.aporteBtn {
+  composes: addLink from './AportesAdsML.module.css';
+}
+
+/* "Elegir campaña": the lines the oldest-campaign rule decided and those with no campaign. */
+.picks {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-top: var(--space-4);
+}
+
+.pickControls {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.pickSelect {
+  composes: input from '../styles/forms-tesla.css';
+  min-width: 12rem;
+}

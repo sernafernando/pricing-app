@@ -14,8 +14,9 @@ columns only through the `sync_promo_prices` cron, 3 times a day. Now ml-webhook
    candidate/started rows, the same value the cron uses), then runs the SAME `recompute_item` as the panel apply and the cron in its own
    short `get_background_db()` session. So last-write-wins vs a manual price, MIN across started
    promos and frozen-on-end are unchanged. An item with no active mirror row has no started promo
-   to write: it leaves the queue without a recompute (never `recompute_item(now=None)`, which
-   would mean "activated now").
+   to write: only its Clásica (lowest active publication) is recomputed (`promo_columns=False`, never
+   `recompute_item(now=None)`, which would mean "activated now"). The publications store also queues
+   items here when a Clásica publication's status or sale price changes (`clasica_publicacion_mas_baja`).
 3. The row is deleted in the same transaction as the write, unless a new request rewrote its
    `enqueued_at` meanwhile (then it stays for the next pass). A recompute failure is charged to
    the row (`attempts`, `last_error`) and the item is parked at `MAX_ATTEMPTS` until a new
@@ -31,7 +32,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Dict, Iterable, List, Set, Tuple
+from typing import Dict, Iterable, List, Optional, Set, Tuple
 
 from sqlalchemy import bindparam, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -80,9 +81,24 @@ def enqueue_mlas(db: Session, mlas: Iterable[str]) -> EnqueueResult:
         if item_id is not None
     }
     item_ids = sorted(set(mla_to_item.values()))
-    if item_ids:
-        _upsert(db, item_ids)
+    enqueue_items(db, item_ids)
     return EnqueueResult(items_queued=len(item_ids), unknown_mlas=[m for m in wanted if m not in mla_to_item])
+
+
+def enqueue_store_events(db: Session, events: Iterable[Tuple[str, str, Optional[str]]]) -> int:
+    """Entry point of the publications store (`ml_publications.events_store`): its new status and sale-price events
+    queue the Clásica recompute of the linked products. The store package never imports product or ERP modules, so
+    it only knows this queue; the product resolution lives in `clasica_publicacion_mas_baja`. Does not commit."""
+    from app.services.clasica_publicacion_mas_baja import enqueue_from_events
+
+    return enqueue_from_events(db, events)
+
+
+def enqueue_items(db: Session, item_ids: Iterable[int]) -> None:
+    """Queues products directly (one row each, same collapse and un-park as `enqueue_mlas`). Does not commit."""
+    ids = sorted(set(item_ids))
+    if ids:
+        _upsert(db, ids)
 
 
 def _upsert(db: Session, item_ids: List[int]) -> None:
@@ -142,14 +158,12 @@ def _mlas_by_item(item_ids: List[int]) -> Dict[int, List[str]]:
     return by_item
 
 
-def _dequeue(item_id: int, enqueued_at: datetime) -> None:
+def _recompute_one(item_id: int, enqueued_at: datetime, activation: Optional[datetime]) -> None:
     with get_background_db() as db:
-        db.query(PromoPriceRecomputeQueue).filter(_same_request(item_id, enqueued_at)).delete(synchronize_session=False)
-
-
-def _recompute_one(item_id: int, enqueued_at: datetime, activation: datetime) -> None:
-    with get_background_db() as db:
-        recompute_item(db, item_id, now=activation)
+        if activation is None:
+            recompute_item(db, item_id, promo_columns=False)
+        else:
+            recompute_item(db, item_id, now=activation)
         db.query(PromoPriceRecomputeQueue).filter(_same_request(item_id, enqueued_at)).delete(synchronize_session=False)
 
 
@@ -193,11 +207,11 @@ def drain(deadline: datetime) -> DrainResult:
             seen.add(item_id)
             activation_times = [activation_by_mla[m] for m in mlas_by_item.get(item_id, []) if m in activation_by_mla]
             if not activation_times:
-                _dequeue(item_id, enqueued_at)
+                # No promo activity: only Clásica (lowest active publication) is recomputed, never the promo columns
+                # with "activated now".
                 result.no_active_promo += 1
-                continue
             try:
-                _recompute_one(item_id, enqueued_at, max(activation_times))
+                _recompute_one(item_id, enqueued_at, max(activation_times) if activation_times else None)
             except Exception as exc:  # noqa: BLE001 -- one item's failure must not stop the others
                 logger.warning("promo_price.recompute: item %s failed", item_id, exc_info=True)
                 result.failed += 1

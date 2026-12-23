@@ -411,7 +411,15 @@ def board_calls(monkeypatch) -> list[tuple]:
 def sales(unidades_7d: int, unidades_30d: int, facturado: float, **margin) -> dict:
     # these Board rows carry no daily series: the trends are empty (the Rotación columns are compared apart)
     trends = {"series_units_90d": [], **({"series_markup_90d": []} if margin else {})}
-    return {"unidades_7d": unidades_7d, "unidades_30d": unidades_30d, "facturado_30d": facturado, **trends, **margin}
+    # `board_row` sets the period's units to its 30 days' (the default period is the last 30 days)
+    return {
+        "unidades_7d": unidades_7d,
+        "unidades_30d": unidades_30d,
+        "unidades_periodo": unidades_30d,
+        "facturado_30d": facturado,
+        **trends,
+        **margin,
+    }
 
 
 ROTATION_KEYS = (
@@ -435,6 +443,28 @@ ROTATION_KEYS = (
 def plain(ventas: dict) -> dict:
     """A row's sales without the Rotación columns (`sales` builds the rest)."""
     return {key: value for key, value in ventas.items() if key not in ROTATION_KEYS}
+
+
+@pytest.mark.postgres
+class TestStockAuditFacets:
+    """The product filter's option lists of the audit's own screen (owner 16/12): `GET /stock-audit/facets`."""
+
+    FACETS = f"{URL}/facets"
+
+    def test_without_the_permission_it_is_a_403(self, client, pg, db, rol_admin, admin_auth_headers) -> None:
+        grant(db, rol_admin, "ml_ops.ver", "productos.ver")
+        assert client.get(self.FACETS, headers=admin_auth_headers).status_code == 403
+
+    def test_it_offers_the_brands_and_subcategories_of_the_audited_products(self, client, auditor) -> None:
+        response = client.get(self.FACETS, headers=auditor)
+        assert response.status_code == 200, response.text
+        product = response.json()["product"]
+        assert product["marcas"] == ["Marca"]
+        assert product["subcategorias"] == []  # no seeded product carries a subcategory id
+
+    def test_the_brand_filter_narrows_the_audit(self, client, auditor) -> None:
+        assert audit(client, auditor, marcas="Otra")["total"] == 0
+        assert audit(client, auditor, marcas="Marca")["total"] == 4
 
 
 @pytest.mark.postgres

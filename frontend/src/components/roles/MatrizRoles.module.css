@@ -60,7 +60,7 @@
      permission names that slide under it. */
   left: 0;
   z-index: calc(var(--z-sticky) + 1);
-  text-align: left;
+  text-align: center;
   min-width: 260px;
 }
 

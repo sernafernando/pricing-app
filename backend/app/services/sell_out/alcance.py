@@ -24,7 +24,7 @@ as recorded ON THE SALE (never the current `productos_erp.costo`); None when
 unknown:
 - cost without VAT: ML `mcosto / qty` (the line's share of the order's frozen
   cost of goods; 0 means unknown), fuera / TN `costo_total / units` (fuera: Costo D,
-  'Precio Costo' x 1.065, owner L14);
+  'Precio Costo' x the dated Costo D factor, owner L14);
 - price: ML `gross / qty` (unit price x qty, WITH VAT; 0 means unknown: an
   unsettled or non-ARS order), fuera / TN `monto_total / units` (without VAT).
 

@@ -55,6 +55,7 @@ from app.schemas.tacticals import (
     TacticalIn,
     TacticalListOut,
     TacticalOut,
+    TacticalVerificacionIn,
     TipoTactical,
 )
 from app.services import tacticals as service
@@ -95,6 +96,8 @@ def _error(exc: service.TacticalError) -> HTTPException:
         ),
     ):
         return HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
+    if isinstance(exc, service.CobranzaInexistente):
+        return HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
     return HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc))
 
 
@@ -297,6 +300,27 @@ def cobrar_tactical(
     return _serializar(db, [tactical])[0]
 
 
+@router.put("/{tactical_id}/cobranza/verificacion", response_model=TacticalOut)
+def verificar_cobro_tactical(
+    tactical_id: int,
+    data: TacticalVerificacionIn,
+    user: Usuario = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    """Check (`verificado: true`) or uncheck the tactical's payment as verified (siso-pago-verificado S1): checking
+    stores who and when, unchecking clears them, each change audited. Needs `<tipo>.ver` to see the tactical and
+    `tacticals.verificar_pagos` (ADMIN) to change it; 404 when it has no payment loaded."""
+    _buscar(db, user, tactical_id, "ver")
+    _exigir(db, user, "tacticals", "verificar_pagos")
+    try:
+        tactical = service.verificar(db, tactical_id, data.verificado, user.id)
+    except service.TacticalError as exc:
+        raise _error(exc) from exc
+    if tactical is None:  # gone between the check and the lock
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"El tactical {tactical_id} no existe")
+    return _serializar(db, [tactical])[0]
+
+
 @router.delete(
     "/{tactical_id}/cobranza",
     response_model=TacticalOut,
@@ -308,7 +332,7 @@ def deshacer_cobro_tactical(
     """Undo the collection: the record is deleted and the tactical reads "Pendiente" again (200 with the tactical).
     Idempotent: a tactical without a record is a 204 with no body. Permission `<tipo>.gestionar`."""
     tactical = _buscar(db, user, tactical_id, "gestionar")
-    if not service.deshacer_cobro(db, tactical_id):
+    if not service.deshacer_cobro(db, tactical_id, user.id):
         return Response(status_code=status.HTTP_204_NO_CONTENT)
     return _serializar(db, [tactical])[0]
 
@@ -333,13 +357,15 @@ def subir_adjuntos_cobranza(
 ) -> list:
     """Upload documents to the tactical's collection (the credit note or any proof, every medio, L46): images or PDFs
     told by their content, up to `TACTICALS_MAX_FILE_SIZE_MB` each and 10 at a time. All or nothing: one refused file
-    is a 422 naming it and none is stored. Permission `<tipo>.gestionar`, as saving the collection."""
+    is a 422 naming it and none is stored. Permission `<tipo>.gestionar`, as saving the collection. A verified payment is
+    unchecked with it (S6, reason "documento")."""
     _buscar(db, user, tactical_id, "gestionar")
     try:
         creados, escritos = adjuntos.subir(db, tactical_id, archivos, user.id)
     except adjuntos.AdjuntoInvalido as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
     try:
+        service.desverificar_por_documento(db, tactical_id, user.id)  # only once the files are accepted
         db.commit()
     except Exception:
         db.rollback()
@@ -397,9 +423,11 @@ def eliminar_adjunto_cobranza(
     tactical_id: int, adjunto_id: int, user: Usuario = Depends(get_current_user), db: Session = Depends(get_db)
 ) -> Response:
     """Delete one document (its row, then its file once committed); another tactical's is a 404. Permission
-    `<tipo>.gestionar`."""
+    `<tipo>.gestionar`. A verified payment is unchecked with it (S6, reason "documento")."""
     _buscar(db, user, tactical_id, "gestionar")
-    ruta = adjuntos.eliminar(db, _adjunto(db, tactical_id, adjunto_id))
+    adjunto = _adjunto(db, tactical_id, adjunto_id)
+    service.desverificar_por_documento(db, tactical_id, user.id)
+    ruta = adjuntos.eliminar(db, adjunto)
     db.commit()
     if ruta is not None:
         adjuntos.borrar_archivos([ruta])

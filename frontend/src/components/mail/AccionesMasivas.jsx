@@ -1,0 +1,217 @@
+import { useEffect, useState } from 'react';
+import { FolderInput, Link2, MailCheck, MailOpen, Trash2, X } from 'lucide-react';
+import api from '../../services/api';
+import { errorApi } from './errorApi';
+import styles from './AccionesMasivas.module.css';
+
+const PARA_SIEMPRE = /para siempre/i;
+const mails = (n) => `${n} ${n === 1 ? 'mail' : 'mails'}`;
+
+/**
+ * Mail bulk actions (handoffs/mail-acciones-masivas-tarea.md S1-S2) on the selected mail: read / unread for anyone who
+ * sees it; delete and move for who can send (owner: "si puede escribir puede borrar, pero queda un log con lo
+ * borrado"); link to one customer with the contact permission. Moving needs the selection to be of one mailbox.
+ * `onHecho(resultado)` gets `{ok, fallidos}` so the inbox reloads and keeps only what failed selected;
+ * `onQuitados(ids)` gets the mail deleted, gone from the list; moved mail stays in Pricing, in its new folder.
+ */
+export default function AccionesMasivas({ ids, buzonUnico, puedeEscribir, puedeVincular, onHecho, onQuitados, onLimpiar }) {
+  const [ocupado, setOcupado] = useState(false);
+  const [confirmar, setConfirmar] = useState(null); // null | 'borrar' | {paraSiempre: ids, motivos}
+  const [moviendo, setMoviendo] = useState(false);
+  const [vinculando, setVinculando] = useState(false);
+  const [aviso, setAviso] = useState(null);
+
+  const correr = async (url, cuerpo) => {
+    setOcupado(true);
+    setAviso(null);
+    try {
+      const { data } = await api.post(url, cuerpo);
+      const fallidos = data.fallidos || [];
+      if (fallidos.length) {
+        const errores = [...new Set(fallidos.map((f) => f.error))].join(' · ');
+        setAviso(`${fallidos.length} no se pudo: ${errores}`);
+      }
+      onHecho(data);
+      if (url.endsWith('/borrar') && data.ok?.length) onQuitados?.(data.ok);
+      return data;
+    } catch (e) {
+      setAviso(errorApi(e, 'No se pudo hacer la acción'));
+      return null;
+    } finally {
+      setOcupado(false);
+    }
+  };
+
+  const borrar = async () => {
+    setConfirmar(null);
+    const data = await correr('/mail/acciones/borrar', { ids });
+    // In the Trash, or a mailbox with no Trash: gone for good, so the server asks a second confirmation, saying why.
+    const definitivos = (data?.fallidos || []).filter((f) => PARA_SIEMPRE.test(f.error));
+    if (definitivos.length)
+      setConfirmar({
+        paraSiempre: definitivos.map((f) => f.id),
+        motivos: [...new Set(definitivos.map((f) => f.error.split(':')[0]))].join(' · '),
+      });
+  };
+
+  const borrarParaSiempre = (aBorrar) => {
+    setConfirmar(null);
+    correr('/mail/acciones/borrar', { ids: aBorrar, para_siempre: true });
+  };
+
+  return (
+    <div className={styles.barra} role="toolbar" aria-label="Acciones sobre los seleccionados">
+      <span className={styles.cuenta}>
+        {ids.length} {ids.length === 1 ? 'seleccionado' : 'seleccionados'}
+      </span>
+      <button type="button" className={styles.boton} disabled={ocupado} onClick={() => correr('/mail/acciones/leido', { ids, leido: true })}>
+        <MailCheck size={14} aria-hidden="true" /> Marcar leído
+      </button>
+      <button type="button" className={styles.boton} disabled={ocupado} onClick={() => correr('/mail/acciones/leido', { ids, leido: false })}>
+        <MailOpen size={14} aria-hidden="true" /> Marcar no leído
+      </button>
+      {puedeEscribir && (
+        <button
+          type="button"
+          className={styles.boton}
+          disabled={ocupado || !buzonUnico}
+          title={buzonUnico ? undefined : 'Elegí un solo buzón para mover'}
+          onClick={() => setMoviendo((v) => !v)}
+        >
+          <FolderInput size={14} aria-hidden="true" /> Mover
+        </button>
+      )}
+      {puedeVincular && (
+        <button type="button" className={styles.boton} disabled={ocupado} onClick={() => setVinculando((v) => !v)}>
+          <Link2 size={14} aria-hidden="true" /> Vincular a cliente
+        </button>
+      )}
+      {puedeEscribir && (
+        <button type="button" className={`${styles.boton} ${styles.peligro}`} disabled={ocupado} onClick={() => setConfirmar('borrar')}>
+          <Trash2 size={14} aria-hidden="true" /> Borrar
+        </button>
+      )}
+      <button type="button" className={styles.cerrar} aria-label="Cancelar selección" onClick={onLimpiar}>
+        <X size={14} aria-hidden="true" />
+      </button>
+
+      {moviendo && buzonUnico && (
+        <Mover
+          buzonId={buzonUnico}
+          cantidad={ids.length}
+          ocupado={ocupado}
+          onMover={(carpeta) => {
+            setMoviendo(false);
+            correr('/mail/acciones/mover', { ids, carpeta });
+          }}
+        />
+      )}
+      {vinculando && (
+        <Vincular
+          onElegir={(cliente) => {
+            setVinculando(false);
+            correr('/mail/acciones/vincular', { ids, cliente_cust_id: cliente.id });
+          }}
+        />
+      )}
+
+      {confirmar === 'borrar' && (
+        <div className={styles.dialogo} role="alertdialog" aria-label="Confirmar borrado">
+          <p>
+            ¿Borrar {mails(ids.length)}? Van a la Papelera del servidor de mail y queda registro de lo borrado (quién, cuándo
+            y qué mail).
+          </p>
+          <div className={styles.dialogoBotones}>
+            <button type="button" className={styles.boton} onClick={() => setConfirmar(null)}>
+              Cancelar
+            </button>
+            <button type="button" className={`${styles.boton} ${styles.peligroLleno}`} onClick={borrar}>
+              Borrar {mails(ids.length)}
+            </button>
+          </div>
+        </div>
+      )}
+      {confirmar?.paraSiempre && (
+        <div className={styles.dialogo} role="alertdialog" aria-label="Confirmar borrado para siempre">
+          <p>
+            {confirmar.motivos}: {mails(confirmar.paraSiempre.length)} se{' '}
+            {confirmar.paraSiempre.length === 1 ? 'borra' : 'borran'} para siempre del servidor. Queda registro de lo
+            borrado.
+          </p>
+          <div className={styles.dialogoBotones}>
+            <button type="button" className={styles.boton} onClick={() => setConfirmar(null)}>
+              Cancelar
+            </button>
+            <button
+              type="button"
+              className={`${styles.boton} ${styles.peligroLleno}`}
+              onClick={() => borrarParaSiempre(confirmar.paraSiempre)}
+            >
+              Borrar para siempre
+            </button>
+          </div>
+        </div>
+      )}
+      {aviso && (
+        <p className={styles.aviso} role="alert">
+          {aviso}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function Mover({ buzonId, cantidad, ocupado, onMover }) {
+  const [carpetas, setCarpetas] = useState(null);
+  const [destino, setDestino] = useState('');
+  const [error, setError] = useState(null);
+  useEffect(() => {
+    api
+      .get(`/mail/buzones/${buzonId}/carpetas`)
+      .then(({ data }) => setCarpetas(data.filter((c) => c.destino))) // every folder but the Trash: Delete goes there
+      .catch((e) => setError(errorApi(e, 'No se pudieron leer las carpetas')));
+  }, [buzonId]);
+  if (error) return <p className={styles.aviso}>{error}</p>;
+  if (!carpetas) return <p className={styles.nota}>Leyendo las carpetas…</p>;
+  return (
+    <div className={styles.panel}>
+      <select aria-label="Carpeta de destino" className={styles.select} value={destino} onChange={(e) => setDestino(e.target.value)}>
+        <option value="">Elegí la carpeta</option>
+        {carpetas.map((c) => (
+          <option key={c.nombre} value={c.nombre}>
+            {c.nombre}
+          </option>
+        ))}
+      </select>
+      <button type="button" className={styles.boton} disabled={!destino || ocupado} onClick={() => onMover(destino)}>
+        Mover {mails(cantidad)}
+      </button>
+    </div>
+  );
+}
+
+function Vincular({ onElegir }) {
+  const [q, setQ] = useState('');
+  const [opciones, setOpciones] = useState([]);
+  useEffect(() => {
+    if (q.trim().length < 2) return undefined;
+    const t = setTimeout(() => {
+      api
+        .get('/mail/vincular/clientes', { params: { q: q.trim() } })
+        .then(({ data }) => setOpciones(data || []))
+        .catch(() => setOpciones([]));
+    }, 250);
+    return () => clearTimeout(t);
+  }, [q]);
+  const visibles = q.trim().length < 2 ? [] : opciones; // a shorter search shows no stale results
+  return (
+    <div className={styles.panel}>
+      <input aria-label="Buscar cliente" className={styles.input} placeholder="Nombre del cliente" value={q} onChange={(e) => setQ(e.target.value)} />
+      {visibles.map((o) => (
+        <button key={o.id} type="button" className={styles.opcion} onClick={() => onElegir(o)}>
+          {o.nombre || `#${o.id}`}
+        </button>
+      ))}
+    </div>
+  );
+}

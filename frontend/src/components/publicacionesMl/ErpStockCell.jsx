@@ -1,5 +1,6 @@
 import styles from './cells.module.css';
 import { StockQuantity } from './MetricsCells';
+import StockOcChip from '../StockOcChip';
 
 /**
  * ERP stock of the linked product (depósito 1, the figure Productos shows),
@@ -17,6 +18,8 @@ export default function ErpStockCell({ erpStock }) {
       {/* The same figure as the Full and total stock beside it: mono, thousands grouped, red at zero. */}
       <StockQuantity value={quantity} />
       {out && <span className={styles.srOnly}>Sin stock ERP</span>}
+      {/* Units pending on open purchase orders: beside the stock, never added to it (D3d). */}
+      <StockOcChip ocPendiente={erpStock.ocPendiente} />
     </div>
   );
 }

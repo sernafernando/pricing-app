@@ -135,6 +135,27 @@
   border-color: #3b82f6;
 }
 
+.form-error {
+  margin-top: 1rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--tone-danger-border);
+  border-radius: 6px;
+  background: var(--tone-danger-bg);
+  color: var(--tone-danger-fg);
+}
+
+.form-aviso {
+  margin: 0.5rem 0;
+  color: var(--text-secondary);
+}
+
+.posteriores-pregunta {
+  margin-top: 1rem;
+  padding: 0.75rem;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+}
+
 .modal-actions {
   display: flex;
   justify-content: flex-end;
@@ -231,9 +252,12 @@
 .version-detail-table th,
 .version-detail-table td {
   padding: 8px 12px;
-  text-align: right;
   color: var(--text-primary);
   font-size: 14px;
+}
+
+.version-detail-table td {
+  text-align: right;
 }
 
 .version-detail-table th {
@@ -243,7 +267,6 @@
   font-size: 13px;
 }
 
-.version-detail-table th:first-child,
 .version-detail-table td:first-child {
   text-align: left;
 }

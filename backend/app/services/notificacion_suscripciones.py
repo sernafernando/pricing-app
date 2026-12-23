@@ -91,6 +91,18 @@ CATALOGO: Final[tuple[TipoNotificacion, ...]] = (
         "tecnicas",
         ("tickets.gestionar",),
     ),
+    TipoNotificacion(
+        "odoo.sync_error",
+        "Error de sincronización de un usuario con Odoo",
+        "tecnicas",
+        ("usuarios.gestionar_odoo",),
+    ),
+    TipoNotificacion(
+        "odoo.reconcile_drift",
+        "Diferencias entre usuarios de Pricing y Odoo",
+        "tecnicas",
+        ("usuarios.gestionar_odoo",),
+    ),
 )
 
 TIPOS: Final[dict[str, TipoNotificacion]] = {t.tipo: t for t in CATALOGO}

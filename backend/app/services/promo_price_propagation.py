@@ -16,9 +16,9 @@ Business rules (design #937; rule 1 CORRECTED 2026-07-16, see below):
      — that was wrong, and since candidate rows carry price=0 or NULL it
      wrote **0** into the price columns. `started` rows always carry a real
      price.)
-  2. Clasica (pricelist_id=4) resolves to `precio_lista_ml`, via the
-     same set-cuota single-column write pattern (setattr one column,
-     no cuota cascade).
+  2. Clásica (`precio_lista_ml`) is NOT priced from promos any more (owner 22/12): it follows the lowest active Clásica
+     publication of the product, from our own links (`clasica_publicacion_mas_baja`). The rules below apply to the
+     other promo-mapped columns (cuotas).
   3. Last-write-wins: a column is overwritten by a promo MIN only if its
      current origin (`producto_precio_origen`) is absent, already
      'promo', or a 'manual' edit whose `fecha` is <= the promo
@@ -50,16 +50,11 @@ from typing import Any, Dict, List, Optional
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.models.producto import ProductoERP, ProductoPricing
+from app.models.producto import ProductoPricing
 from app.models.producto_precio_origen import ProductoPrecioOrigen, upsert_origen_promo
 from app.models.publicacion_ml import PublicacionML
-from app.services.envio_real_service import resolver_costo_envio
 from app.services.ml_promotions_service import fetch_item_promotions
-from app.services.pricing_calculator import (
-    calcular_markup_oferta,
-    calcular_markup_rebate,
-    obtener_tipo_cambio_actual,
-)
+from app.services import clasica_publicacion_mas_baja as clasica
 from app.services.pricing_columns import campo_for_pricelist
 
 logger = logging.getLogger(__name__)
@@ -70,7 +65,9 @@ class ColumnOutcome:
     """Outcome of `recompute_item` for a single price column."""
 
     column_key: str
-    status: str  # "written" | "skipped_disabled" | "skipped_no_active_promo" | "skipped_frozen_manual" | "skipped_no_pricing_row"
+    # "written" | "skipped_unchanged" | "skipped_disabled" | "skipped_no_active_promo" | "skipped_frozen_manual"
+    # | "skipped_no_pricing_row"
+    status: str
     price: Optional[float] = None
     promo_id: Optional[str] = None
     mla: Optional[str] = None
@@ -99,8 +96,8 @@ def _group_mlas_by_column(db: Session, item_id: int) -> Dict[str, List[str]]:
         if pricelist_id is None:
             continue
         campo = campo_for_pricelist(pricelist_id)
-        if campo is None:
-            continue
+        if campo is None or campo == clasica.COLUMNA:
+            continue  # Clásica follows the lowest active publication (see `recompute_item`)
         by_column.setdefault(campo, []).append(mla)
     return by_column
 
@@ -169,25 +166,21 @@ def _may_write(origin: Optional[ProductoPrecioOrigen], activation_time: datetime
     return True
 
 
-def _write_column(
-    db: Session,
-    item_id: int,
-    campo_precio: str,
-    precio: float,
-    producto: Optional[ProductoERP],
-    tipo_cambio: Optional[float],
-    costo_envio: Optional[float],
-) -> bool:
-    """Set-cuota single-column write pattern: setattr the ONE price
-    column, no cuota cascade (mirrors `pricing.py::setear_precio_cuota`),
-    then recompute `markup_rebate`/`markup_oferta` exactly like the
-    manual write path so both writers keep these stored columns in
-    sync (review fix-pass, CRITICAL) — `productos_listing.py` filters
-    on their sign, so leaving them stale mis-classifies the product.
+ESCRITO = "written"
+SIN_CAMBIO = "skipped_unchanged"
+SIN_FILA = "skipped_no_pricing_row"
 
-    Never manufactures a half-populated `ProductoPricing` row (review
-    fix-pass, WARNING): if no row exists for the item, the write is
-    skipped entirely. Returns True if written, False if skipped.
+
+def _write_column(db: Session, item_id: int, campo_precio: str, precio: float) -> str:
+    """Set-cuota single-column write pattern: setattr the ONE price column, no cuota cascade.
+
+    Returns "written" only when the stored value actually changed; a price equal to the stored one (to the cent) is
+    "skipped_unchanged": no price, date or markup is touched (the caller still records the promo as the column's
+    origin). The markups are NOT computed here: `recompute_item` hands every
+    written product to the one shared recompute (`recalcular_tras_cambio_de_precio`).
+
+    Never manufactures a half-populated `ProductoPricing` row (review fix-pass, WARNING): if no row exists for the item,
+    the write is skipped entirely ("skipped_no_pricing_row").
     """
     pricing = db.query(ProductoPricing).filter(ProductoPricing.item_id == item_id).first()
     if pricing is None:
@@ -196,21 +189,23 @@ def _write_column(
             item_id,
             campo_precio,
         )
-        return False
+        return SIN_FILA
+
+    actual = getattr(pricing, campo_precio)
+    if actual is not None and round(float(actual), 2) == round(float(precio), 2):
+        return SIN_CAMBIO
 
     setattr(pricing, campo_precio, precio)
     pricing.fecha_modificacion = datetime.now(UTC)
-
-    if producto is not None:
-        pricing.markup_rebate = calcular_markup_rebate(db, producto, pricing, tipo_cambio, costo_envio=costo_envio)
-        pricing.markup_oferta = calcular_markup_oferta(db, producto, tipo_cambio, costo_envio=costo_envio)
-
     db.flush()
-    return True
+    return ESCRITO
 
 
-def recompute_item(db: Session, item_id: int, *, now: Optional[datetime] = None) -> RecomputeResult:
-    """Recomputes every promo-mapped price column for `item_id`.
+def recompute_item(
+    db: Session, item_id: int, *, now: Optional[datetime] = None, promo_columns: bool = True
+) -> RecomputeResult:
+    """Recomputes the product's Clásica (lowest active publication) and, unless `promo_columns` is False, every
+    promo-mapped price column (the queue passes False for a product with no promo activation: only Clásica).
 
     See module docstring for the full business-rule contract.
 
@@ -221,30 +216,30 @@ def recompute_item(db: Session, item_id: int, *, now: Optional[datetime] = None)
     activation_time = now or datetime.now(UTC)
     result = RecomputeResult(item_id=item_id)
 
-    by_column = _group_mlas_by_column(db, item_id)
-    if not by_column:
-        return result
+    by_column = _group_mlas_by_column(db, item_id) if promo_columns else {}
 
-    # Gather ALL cross-DB reads before any write: a failure here must
-    # leave the item entirely untouched (fail-closed).
+    # Gather ALL reads before any write: a failure here must leave the item entirely untouched (fail-closed).
     column_promo: Dict[str, Optional[Dict[str, Any]]] = {
         column_key: _min_started_promo_for_column(mlas) for column_key, mlas in by_column.items()
     }
+    clasica_winner = clasica.lowest_active_publications(db, [item_id]).get(item_id)
 
     if not settings.PROMOS_WRITE_ENABLED:
-        for column_key in by_column:
+        for column_key in [clasica.COLUMNA, *by_column]:
             result.columns.append(ColumnOutcome(column_key=column_key, status="skipped_disabled"))
         return result
 
-    # Same inputs the manual write path (`pricing.py::setear_precio_cuota`)
-    # uses to recompute markup_rebate/markup_oferta on every price write.
-    producto = db.query(ProductoERP).filter(ProductoERP.item_id == item_id).first()
-    tipo_cambio: Optional[float] = None
-    costo_envio: Optional[float] = None
-    if producto is not None:
-        if producto.moneda_costo == "USD":
-            tipo_cambio = obtener_tipo_cambio_actual(db, "USD")
-        costo_envio = resolver_costo_envio(db, producto)
+    # Dated now, not at the promo activation the queue passes: the Clásica follows the publication, not the promo.
+    estado_clasica = clasica.apply_winner(db, item_id, clasica_winner, now=datetime.now(UTC))
+    result.columns.append(
+        ColumnOutcome(
+            column_key=clasica.COLUMNA,
+            status=estado_clasica,
+            price=clasica_winner.price if clasica_winner and estado_clasica == ESCRITO else None,
+            promo_id=clasica_winner.promo_id if clasica_winner else None,
+            mla=clasica_winner.mla if clasica_winner else None,
+        )
+    )
 
     for column_key, best in column_promo.items():
         if best is None:
@@ -257,9 +252,15 @@ def recompute_item(db: Session, item_id: int, *, now: Optional[datetime] = None)
             result.columns.append(ColumnOutcome(column_key=column_key, status="skipped_frozen_manual"))
             continue
 
-        written = _write_column(db, item_id, column_key, best["price"], producto, tipo_cambio, costo_envio)
-        if not written:
-            result.columns.append(ColumnOutcome(column_key=column_key, status="skipped_no_pricing_row"))
+        estado = _write_column(db, item_id, column_key, best["price"])
+        if estado == SIN_CAMBIO:
+            # Nothing is written, but the promo still owns the column it prices (as when it wrote it): an old
+            # 'manual' origin must not keep a later manual edit from being told apart from the promo.
+            upsert_origen_promo(
+                db, item_id, column_key, promo_id=best["promo_id"], mla=best["mla"], fecha=activation_time
+            )
+        if estado != ESCRITO:
+            result.columns.append(ColumnOutcome(column_key=column_key, status=estado))
             continue
 
         upsert_origen_promo(
@@ -279,5 +280,12 @@ def recompute_item(db: Session, item_id: int, *, now: Optional[datetime] = None)
                 mla=best["mla"],
             )
         )
+
+    if any(c.status == "written" for c in result.columns):
+        # Every stored % and the Web Transferencia price follow the new price in this same transaction, never at the
+        # next `sync_completo` or when someone saves the web modal (prod 2026-12-16, item 337).
+        from app.services.web_transferencia import MOTIVO_PROMO, recalcular_tras_cambio_de_precio
+
+        recalcular_tras_cambio_de_precio(db, [item_id], MOTIVO_PROMO)
 
     return result

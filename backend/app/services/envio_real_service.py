@@ -48,6 +48,7 @@ logger = logging.getLogger(__name__)
 MODOS_ENVIO = ("max", "mla", "promedio", "ponderado")
 MODO_DEFAULT = "max"
 DIAS_PONDERADO = 30  # the sales window a stored `ponderado` resolves with
+PRICELIST_CLASICA = 4  # the Clásica price list of `publicaciones_ml.pricelist_id`
 
 
 # ---------------------------------------------------------------------------
@@ -256,6 +257,7 @@ def resolver_costos_envio_batch(
     item_ids: list[int],
     *,
     pubs_by_item: Optional[Mapping[int, Sequence[Any]]] = None,
+    rangos_clasica: Optional[dict[int, "RangoEnvioClasica"]] = None,
 ) -> dict[int, float]:
     """
     Return resolved shipping costs for a batch of products.
@@ -273,12 +275,32 @@ def resolver_costos_envio_batch(
         pubs_by_item: Pre-computed {item_id: [publication, ...]} mapping; each publication needs
                       `mla` and `activo`. When provided, the publications are not read again (the stored
                       choices still are, in one statement).
+        rangos_clasica: When given (with `pubs_by_item`, whose publications then also need `pricelist_id`), it is
+                      filled, from the same read, with {item_id: RangoEnvioClasica} for every product whose active
+                      Clásica MLAs have DIFFERENT costs (the "Verificar costo de envío" badge). One Clásica MLA with
+                      a cost, or all at the same cost: absent.
 
     Returns:
         {item_id: cost} for items that have a resolvable real cost: the PM's chosen cost, else the MAX list_cost.
     """
-    if not item_ids:
+    item_to_active_mlas, costs = _costos_activos_batch(db, item_ids, pubs_by_item)
+    if not costs:
         return {}
+
+    # Step 3: the PM's choice per item, else MAX
+    resolved = _resolve_by_item(db, item_to_active_mlas, costs)
+    if rangos_clasica is not None and pubs_by_item is not None:
+        rangos_clasica.update(_rangos_clasica(resolved, costs, pubs_by_item))
+    return resolved
+
+
+def _costos_activos_batch(
+    db: Session, item_ids: list[int], pubs_by_item: Optional[Mapping[int, Sequence[Any]]]
+) -> tuple[dict[int, list[str]], dict[str, float]]:
+    """({item_id: its active MLAs}, {mla: list_cost}) for `item_ids`: the reads `resolver_costos_envio_batch` resolves
+    from, in ONE cross-DB read. A failed mlwebhook read is no costs (`{}`), never an error."""
+    if not item_ids:
+        return {}, {}
 
     # Step 1: build active MLA sets per item
     item_to_active_mlas: dict[int, list[str]] = {}
@@ -296,7 +318,7 @@ def resolver_costos_envio_batch(
                 all_active_mlas.extend(active_ids)
 
     if not all_active_mlas:
-        return {}
+        return item_to_active_mlas, {}
 
     # Step 2: one cross-DB query for all MLAs
     try:
@@ -304,13 +326,35 @@ def resolver_costos_envio_batch(
     except Exception as exc:
         # _fetch already catches internally, but guard here for safety
         logger.warning("resolver_costos_envio_batch: error inesperado: %s", exc)
-        return {}
+        return item_to_active_mlas, {}
+    return item_to_active_mlas, costs
 
-    if not costs:
-        return {}
 
-    # Step 3: the PM's choice per item, else MAX
-    return _resolve_by_item(db, item_to_active_mlas, costs)
+@dataclass(frozen=True)
+class RangoEnvioClasica:
+    """The shipping costs of a product's active Clásica publications when they differ ("Verificar costo de envío"):
+    the cheapest, the dearest and the cost the product's Clásica markup uses (its PM choice, else the MAX of ALL its
+    active MLAs, so it may sit outside the range)."""
+
+    minimo: float
+    maximo: float
+    usado: float
+
+
+def _rangos_clasica(
+    resolved: Mapping[int, float], costs: Mapping[str, float], pubs_by_item: Mapping[int, Sequence[Any]]
+) -> dict[int, RangoEnvioClasica]:
+    """{item_id: RangoEnvioClasica} for the products whose active Clásica MLAs (pricelist 4) have different costs."""
+    rangos: dict[int, RangoEnvioClasica] = {}
+    for item_id, usado in resolved.items():
+        clasicas = [
+            float(costs[p.mla])
+            for p in pubs_by_item.get(item_id, [])
+            if p.activo and p.pricelist_id == PRICELIST_CLASICA and p.mla in costs
+        ]
+        if len(clasicas) > 1 and round(min(clasicas), 2) != round(max(clasicas), 2):
+            rangos[item_id] = RangoEnvioClasica(minimo=min(clasicas), maximo=max(clasicas), usado=float(usado))
+    return rangos
 
 
 # ---------------------------------------------------------------------------

@@ -20,7 +20,7 @@ import {
  */
 
 // The least a dragged column takes (px): the server's floor is lower, this keeps a header readable.
-const MIN_RESIZE_WIDTH = 56;
+export const MIN_RESIZE_WIDTH = 56;
 
 // A burst of picker clicks (or a column drag) is one save.
 export const SAVE_DELAY_MS = 600;

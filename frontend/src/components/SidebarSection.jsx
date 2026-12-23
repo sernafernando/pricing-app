@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
-import { ChevronRight } from 'lucide-react';
+import { ChevronRight, Home } from 'lucide-react';
 import styles from './SidebarSection.module.css';
 
 export default function SidebarSection({ 
@@ -11,7 +11,13 @@ export default function SidebarSection({
   isExpanded = true,
   currentPath,
   forceOpen = false,
-  onItemClick
+  onItemClick,
+  // Personal menu (ODD menu-personal): the chosen home page, and the edit mode where each entry is a choice.
+  inicio = null,
+  editando = false,
+  ocultos,
+  onToggleOculto,
+  onElegirInicio,
 }) {
   const [isOpen, setIsOpen] = useState(defaultOpen);
   const [lastForceOpen, setLastForceOpen] = useState(forceOpen);
@@ -36,7 +42,8 @@ export default function SidebarSection({
   };
 
   // Controlar si la sección está abierta (manual o forzado)
-  const effectiveOpen = forceOpen || isOpen;
+  // The edit mode lists every entry, so the section reads as open.
+  const effectiveOpen = editando || forceOpen || isOpen;
 
   // Detectar si algún item de esta sección está activo
   const hasActiveItem = items.some(item => item.path === currentPath);
@@ -66,7 +73,40 @@ export default function SidebarSection({
       </div>
 
       {/* Section Items - Solo mostrar si está expandido Y abierto */}
-      {effectiveOpen && isExpanded && (
+      {editando && isExpanded && (
+        <div className={styles.sectionItems}>
+          {items.map((item) => {
+            const visible = !ocultos.has(item.path);
+            const esInicio = inicio === item.path;
+            return (
+              <div key={item.path} className={styles.editItem} data-oculto={!visible}>
+                <label className={styles.editLabel}>
+                  <input
+                    type="checkbox"
+                    className={styles.editCheck}
+                    checked={visible}
+                    onChange={() => onToggleOculto(item.path)}
+                    aria-label={`Mostrar ${item.label}`}
+                  />
+                  <span className={styles.itemLabel}>{item.label}</span>
+                </label>
+                <button
+                  type="button"
+                  className={styles.inicioBtn}
+                  aria-pressed={esInicio}
+                  aria-label={`Elegir ${item.label} como página de inicio`}
+                  title={esInicio ? 'Página de inicio' : 'Elegir como página de inicio'}
+                  onClick={() => onElegirInicio(item.path)}
+                >
+                  <Home size={13} strokeWidth={2} aria-hidden="true" />
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {!editando && effectiveOpen && isExpanded && (
         <div className={styles.sectionItems}>
           {items.map((item) => (
             <Link
@@ -77,6 +117,11 @@ export default function SidebarSection({
             >
               <span className={styles.itemLabel}>{item.label}</span>
               {item.badge && <span className={styles.badge}>{item.badge}</span>}
+              {inicio === item.path && (
+                <span className={styles.inicioMarca} role="img" aria-label="Página de inicio" title="Página de inicio">
+                  <Home size={12} strokeWidth={2} aria-hidden="true" />
+                </span>
+              )}
             </Link>
           ))}
         </div>

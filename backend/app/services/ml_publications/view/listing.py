@@ -579,6 +579,22 @@ def _price(row: Any) -> dict[str, Any]:
     }
 
 
+def with_active_promo(price: dict[str, Any], activa: Any) -> dict[str, Any]:
+    """`price` (`_price`'s block) with the started promo ML applies, when there is one: its offer price, what the buyer
+    pays, from the same promo the markup prices (`markup._pick_price`, promo first), so the two never disagree when
+    ML's stored sale price is older than the promo's last change. Without one, `price` unchanged."""
+    if activa is None:
+        return price
+    return {
+        **price,
+        "amount": activa.precio,
+        "source": "promo_activa",
+        "regular_amount": activa.original_price,
+        "promotion_type": activa.promotion_type,
+        "campaign": activa.promotion_id,
+    }
+
+
 def _seller_sku(row: Any) -> Optional[str]:
     """The publication's SKU: the automatic link's own key (`links.sku_key`), so the row shows what the rule reads."""
     return sku_key(row.sku_attribute, row.sku_custom_field)[0]
@@ -1045,6 +1061,12 @@ def _promo_counts(db: Session, f: PublicationFilter, started: frozenset[str]) ->
     return _flags(db, own, None, promo_clauses(started))[0]
 
 
+def promo_facet(db: Session, f: PublicationFilter, promo_mlas: frozenset[str]) -> dict[str, int]:
+    """The `promo` axis of `facets` alone (`con_promo` / `sin_promo`: the publications with and without a started
+    promotion, `promo_mlas`), over `f` without its own promo selection: the counts `/items?facets=true` gives."""
+    return _promo_counts(db, resolve_pm_pairs(db, f), promo_mlas)
+
+
 def facets(db: Session, f: PublicationFilter, promo_mlas: Optional[frozenset[str]] = None) -> dict[str, dict[str, int]]:
     """Counts per value of each facet axis: one grouped COUNT per axis over the base select, each axis with its
     own selection left out (so choosing a value never makes its siblings read zero). The brand values are keys as
@@ -1089,7 +1111,7 @@ def _selected_names(keys: tuple[str, ...]) -> tuple[str, ...]:
     return tuple("" if key == NO_GROUP else decode_key(key) for key in keys)
 
 
-def product_options(db: Session, f: PublicationFilter) -> dict[str, list]:
+def product_options(db: Session, f: PublicationFilter, scope: Optional[PublicationFilter] = None) -> dict[str, list]:
     """The Marca and Subcategoría lists of the product filter (`pubml-filtros` S2), like Productos': the values the
     publications under every OTHER active filter have on their linked products, each list ignoring only its own
     selection, a selected value always offered (the shared cascade, `product_facets.facet_values`). Brands come as
@@ -1102,6 +1124,10 @@ def product_options(db: Session, f: PublicationFilter) -> dict[str, list]:
     never the names (`subcategorias_grupos`, `usuarios`), so the cascade runs on bare rows."""
     f = resolve_pm_pairs(db, f)
     open_f = replace(f, marcas=(), categorias=(), subcategorias=(), no_subcategoria=False, pms=(), pm_pairs=None)
+    # A caller limited to some (marca, categoria) pairs (the stock audit's PM scope, `scope.pm_pairs` resolved):
+    # the lists come only from those pairs' products, whatever the selection.
+    if scope is not None:
+        open_f = replace(open_f, pms=scope.pms, pm_pairs=scope.pm_pairs)
     pl, pp = product_links("pl_options"), T.pl_p
     pm_owned = catalog_conditions(replace(open_f, pms=f.pms, pm_pairs=f.pm_pairs, pm_group=None), pp)
     query = (

@@ -11,7 +11,7 @@ no item, price 0) plus its component lines; a standalone line has `it_isassociat
 from __future__ import annotations
 
 import itertools
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 from typing import Iterator, Optional
 
@@ -20,9 +20,13 @@ from sqlalchemy import Engine, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.api.endpoints import ventas_fuera_ml as ep_fuera
+
+# `.__wrapped__`: the Tienda Nube readers without their ventas_tn.ver_ganancia blanking (tested over HTTP in
+# tests/services/metricas_ml_legacy/test_endpoints_http_postgres.py).
 from app.api.endpoints import ventas_tienda_nube as ep_tn
 from app.models.combo_componente import ComboComponente, ComboComponenteHistorial
 from app.models.commercial_transaction import CommercialTransaction
+from app.models.costo_d_dirty import CostoDDirty
 from app.models.costo_si import CostoSiBackup, CostoSiPaso
 from app.models.cur_exch_history import CurExchHistory
 from app.models.item_cost_list import ItemCostList
@@ -53,6 +57,7 @@ from app.scripts import agregar_metricas_fuera_ml as cron_fuera
 from app.scripts import agregar_metricas_tienda_nube as cron_tn
 from app.services.combos import historial as bom_historial
 from app.services.costo_si import despues, lote
+from app.services import costo_d_recalculo
 from app.services import costo_si_metricas_gbp as metricas_fuera_tn
 from tests.services.sell._schema import throwaway_schema
 
@@ -92,6 +97,7 @@ TABLAS = [
         VentaTiendaNubeMetrica,
         VentaFueraMLOverride,
         VentaTiendaNubeOverride,
+        CostoDDirty,
     )
 ]
 STUBS = ["CREATE TABLE usuarios (id INTEGER PRIMARY KEY)"]
@@ -128,7 +134,7 @@ def db(engine: Engine) -> Iterator[Session]:
                 " tb_item_cost_list_history, costo_si_pasos, costo_si_backups, combo_componentes, combo_componentes_historial,"
                 " ventas_fuera_ml_metricas,"
                 " ventas_tienda_nube_metricas, tb_cur_exch_history, ventas_fuera_ml_override,"
-                " ventas_tienda_nube_override, pricing_constants"
+                " ventas_tienda_nube_override, pricing_constants, costo_d_dirty"
             )
         )
 
@@ -254,6 +260,8 @@ def _cron(db: Session, modulo) -> dict[int, tuple[Decimal, Decimal]]:
 def _filas_listado(db: Session, endpoint) -> dict[int, dict]:
     if endpoint is ep_fuera:
         filas = ep_fuera.get_ventas_fuera_ml(
+            sm_alcance=None,
+            ocultas=frozenset(),
             from_date=DESDE,
             to_date=HASTA,
             sucursal=None,
@@ -266,7 +274,7 @@ def _filas_listado(db: Session, endpoint) -> dict[int, dict]:
             current_user={},
         )
     else:
-        filas = ep_tn.get_ventas_tienda_nube(
+        filas = ep_tn.get_ventas_tienda_nube.__wrapped__(
             from_date=DESDE,
             to_date=HASTA,
             sucursal=None,
@@ -548,6 +556,8 @@ def _cron_nulos(db: Session, modulo) -> dict[int, Optional[Decimal]]:
 def _operaciones(db: Session, cron) -> tuple[list[dict], type]:
     if cron is cron_fuera:
         filas = ep_fuera.get_operaciones_desde_metricas(
+            sm_alcance=None,
+            ocultas=frozenset(),
             from_date=DESDE,
             to_date=HASTA,
             sucursal=None,
@@ -561,7 +571,7 @@ def _operaciones(db: Session, cron) -> tuple[list[dict], type]:
             current_user={},
         )
         return filas, ep_fuera.OperacionFueraMLResponse
-    filas = ep_tn.get_operaciones_tn_desde_metricas(
+    filas = ep_tn.get_operaciones_tn_desde_metricas.__wrapped__(
         from_date=DESDE,
         to_date=HASTA,
         sucursal=None,
@@ -598,8 +608,11 @@ def test_operations_list_and_detail_show_an_unknown_cost_as_unknown_not_0(
 
     tabla = "ventas_fuera_ml_metricas" if cron is cron_fuera else "ventas_tienda_nube_metricas"
     (metrica_id,) = db.execute(text(f"SELECT id FROM {tabla} WHERE it_transaction = :i"), {"i": nb}).one()
-    detalle = (ep_fuera.get_metrica_detalle if cron is cron_fuera else ep_tn.get_metrica_detalle_tn)(
-        metrica_id=metrica_id, db=db, current_user={}
+    alcance = (
+        {"sm_alcance": None, "ocultas": frozenset()} if cron is cron_fuera else {}
+    )  # every seller (S2 has its own tests)
+    detalle = (ep_fuera.get_metrica_detalle if cron is cron_fuera else ep_tn.get_metrica_detalle_tn.__wrapped__)(
+        metrica_id=metrica_id, db=db, current_user={}, **alcance
     )
     assert (detalle["costo_unitario"], detalle["costo_total"], detalle["ganancia"]) == (None, None, None)
 
@@ -798,6 +811,34 @@ def test_despues_an_unknown_new_cost_is_stored_null_never_0(engine: Engine, db: 
         None,
     )
     assert len(_backups(db)) == 1
+
+
+SERVICIO = 820  # a GBP Servicios item (cat 67) with a placeholder list cost, like 2954 'Descuento pago tienda nube'
+
+
+@pytest.mark.parametrize("cron,df_id", CANALES)
+def test_despues_a_service_row_with_an_old_cost_gets_no_cost_and_keeps_its_monto_in_ganancia(
+    engine: Engine, db: Session, cron, df_id
+) -> None:
+    """handoffs/descuento-tn-costo-negativo.md decision (2): re-costing a Servicios row still holding the old
+    placeholder cost (before the repair) stores cost and markup NULL and ganancia = monto (TN: less the commission),
+    never a NULL ganancia and never a cost <= 0."""
+    _producto(engine, SERVICIO, "USD", "0.5", cat_id=67)
+    (venta,) = _venta(engine, df_id, [{"item": SERVICIO, "qty": "-1", "precio": "5000"}], dia=DESPUES)
+    _guardar(db, cron)
+    _run(
+        engine,
+        f"UPDATE {_tabla(cron)} SET costo_unitario = 532.5, costo_total = -532.5, moneda_costo = 'USD',"
+        " ganancia = monto_total + 532.5, markup_porcentaje = NULL WHERE it_transaction = :i",
+        i=venta,
+    )
+
+    _recostear(db, cron, item_id=SERVICIO)
+
+    fila = _fila(db, cron, venta)
+    assert (fila.costo_unitario, fila.costo_total, fila.markup_porcentaje) == (None, None, None)
+    assert fila.ganancia == (fila.monto_total - (fila.comision or 0)).quantize(Decimal("0.01"))
+    assert fila.monto_total == Decimal("-5000.00")
 
 
 def test_despues_both_metrics_callbacks_are_registered() -> None:
@@ -1073,3 +1114,92 @@ def test_sum_of_components_follows_the_bill_of_materials_in_force_on_the_date(
 
     assert es_suma(ayer) is True
     assert es_suma(None) is False
+
+
+# --- A changed dated Costo D % (owner 11/12): the drain re-costs exactly and never a cost typed by hand ---
+
+
+def _manual(db: Session, cron, it: int, costo: str, monkeypatch) -> None:
+    """A cost typed by hand on the row, as `ventas.editar_costo` saves it (its audit row aside)."""
+    monkeypatch.setattr(ep_fuera.costo_manual, "auditar", lambda *a, **k: None)
+    modelo, aplicar = (
+        (VentaFueraMLMetrica, ep_fuera._aplicar_costo_metrica)
+        if cron is cron_fuera
+        else (VentaTiendaNubeMetrica, ep_tn._aplicar_costo_metrica_tn)
+    )
+    aplicar(db, db.query(modelo).filter(modelo.it_transaction == it).one(), float(costo), 7, None)
+    db.commit()
+
+
+def _costo_d(engine: Engine, porcentaje: str, desde: str = "2026-10-01") -> None:
+    """A new dated Costo D % and the product queued from its date, as `costo_d_recalculo.encolar` leaves them."""
+    with sessionmaker(bind=engine)() as db:
+        db.add(PricingConstants(fecha_desde=date.fromisoformat(desde), costo_d_porcentaje=Decimal(porcentaje)))
+        db.commit()
+    _run(engine, "INSERT INTO costo_d_dirty (item_id, desde) VALUES (:i, :d)", i=NB, d=desde)
+
+
+def _drenar(engine: Engine) -> costo_d_recalculo.Drenado:
+    drenado = costo_d_recalculo.drenar(
+        sessionmaker(bind=engine), datetime.now(timezone.utc) + timedelta(minutes=1), is_transient=lambda exc: False
+    )
+    assert drenado.fallidos == {}
+    return drenado
+
+
+@pytest.mark.parametrize("cron,df_id", CANALES)
+def test_costo_d_the_smallest_step_is_not_swallowed_by_the_drift_tolerance(
+    engine: Engine, db: Session, cron, df_id
+) -> None:
+    """6.50 -> 6.51 moves 10,650.00 to 10,651.00: below the costo SI cents tolerance, still a real change."""
+    (venta,) = _venta(engine, df_id, [{"item": NB, "precio": "30000"}], dia=DESPUES)
+    _guardar(db, cron)
+    assert _fila(db, cron, venta).costo_total == Decimal("10650.00")
+    _costo_d(engine, "6.51")
+
+    assert _drenar(engine).productos == 1
+
+    db.expire_all()
+    fila = _fila(db, cron, venta)
+    assert fila.costo_total == Decimal("10651.00")
+    assert (fila.ganancia, fila.markup_porcentaje) == _esperado(cron, fila, Decimal("10651.00"))
+    assert db.execute(text("SELECT count(*) FROM costo_d_dirty")).scalar() == 0
+
+
+@pytest.mark.parametrize("cron,df_id", CANALES)
+def test_costo_d_a_cost_typed_by_hand_is_kept_and_the_others_are_recosted(
+    engine: Engine, db: Session, cron, df_id, monkeypatch
+) -> None:
+    manual, automatica = _venta(
+        engine, df_id, [{"item": NB, "precio": "30000"}, {"item": NB, "precio": "30000"}], dia=DESPUES
+    )
+    _guardar(db, cron)
+    _manual(db, cron, manual, "7777", monkeypatch)
+    a_mano = tuple(_fila(db, cron, manual))
+    _costo_d(engine, "8")
+
+    _drenar(engine)
+
+    db.expire_all()
+    assert tuple(_fila(db, cron, manual)) == a_mano
+    assert _fila(db, cron, automatica).costo_total == Decimal("10800.00")
+
+
+@pytest.mark.parametrize("cron,df_id", CANALES)
+def test_a_cost_typed_by_hand_survives_the_cron_and_a_costo_si_recost(
+    engine: Engine, db: Session, cron, df_id, monkeypatch
+) -> None:
+    (venta,) = _venta(engine, df_id, [{"item": NB, "precio": "30000"}], dia=DESPUES)
+    _guardar(db, cron)
+    _manual(db, cron, venta, "7777", monkeypatch)
+    a_mano = _fila(db, cron, venta)
+    assert (a_mano.costo_unitario, a_mano.costo_total) == (Decimal("7777"), Decimal("7777"))
+    _paso(engine, NB, "20", "USD", fecha="2026-10-04", orden=1)
+
+    _recostear(db, cron)
+    _guardar(db, cron)
+    db.commit()
+
+    db.expire_all()
+    fila = _fila(db, cron, venta)
+    assert (fila.costo_unitario, fila.costo_total, fila.moneda_costo) == (Decimal("7777"), Decimal("7777"), "ARS")

@@ -21,6 +21,8 @@ from app.models.usuario import Usuario, AuthProvider
 from app.models.rrhh_empleado import RRHHEmpleado
 from app.models.rol import Rol
 from app.api.deps import get_current_user
+from app.services import usuario_vendedor
+from app.services.odoo import sync as odoo_sync
 
 router = APIRouter()
 
@@ -164,6 +166,8 @@ def register(request: RegisterRequest, db: Session = Depends(get_db)):
     db.add(nuevo_usuario)
     db.commit()
     db.refresh(nuevo_usuario)
+    odoo_sync.al_cambiar_usuarios(db, [nuevo_usuario.id], nuevo_usuario.id)
+    db.commit()
 
     return {
         "message": "Usuario creado exitosamente",
@@ -192,6 +196,9 @@ def get_me(
         "rol": current_user.rol_codigo,
         "activo": current_user.activo,
         "tiene_empleado": tiene_empleado,
+        # The linked GBP vendedor (usuario-vendedor S2): "mis clientes" and the WhatsApp "Míos" are this one's.
+        "sm_id": current_user.sm_id,
+        "vendedor": usuario_vendedor.nombres(db, [current_user.sm_id]).get(current_user.sm_id),
     }
 
 

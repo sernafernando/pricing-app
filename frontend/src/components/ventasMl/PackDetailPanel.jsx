@@ -55,9 +55,12 @@ export default function PackDetailPanel({ packId, onClose, onSelectOrder }) {
   // A `tplink.solo` user's pack carries TP figures instead
   // (metricas-ml-tplink-mode P7): same section, no Gauss word.
   const isTp = Boolean(pack) && 'total_tp' in pack;
-  const label = isTp ? 'Total TP' : 'Total Gauss';
+  const label = isTp ? 'Total' : 'Total Gauss';
   const total = isTp ? pack.total_tp : pack?.total_gauss;
   const markup = isTp ? pack.markup_tp : pack?.markup;
+  // A pack with a LIST-cost member, for a user without `productos.ver_costos` (#2496): the server nulls its Total
+  // Gauss and markup and says so with `costo_oculto` -- hidden, never shown as unknown.
+  const oculto = Boolean(pack?.costo_oculto);
 
   return (
     <>
@@ -124,7 +127,12 @@ export default function PackDetailPanel({ packId, onClose, onSelectOrder }) {
 
             <section className={saleStyles.section} aria-label={`${label} del pack`}>
               <h3 className={saleStyles.sectionTitle}>{label}</h3>
-              {total === null || total === undefined ? (
+              {oculto ? (
+                <div className={saleStyles.total}>
+                  <span className={saleStyles.totalLabel}>{label}</span>
+                  <span className={saleStyles.totalMonto}>***</span>
+                </div>
+              ) : total === null || total === undefined ? (
                 <div className={`${saleStyles.total} ${saleStyles.totalIncomplete}`}>
                   <span className={saleStyles.totalLabel}>{label}</span>
                   <span className={saleStyles.totalMonto}>—</span>
@@ -136,12 +144,12 @@ export default function PackDetailPanel({ packId, onClose, onSelectOrder }) {
                 </div>
               )}
               {isTp && pack.tp_incompleto && (
-                <p className={saleStyles.stateText}>Total TP incompleto: falta el costo TP de alguna orden.</p>
+                <p className={saleStyles.stateText}>Total incompleto: falta el costo de alguna orden.</p>
               )}
               <div className={saleStyles.total}>
-                <span className={saleStyles.totalLabel}>{isTp ? 'Markup TP' : 'Markup'}</span>
+                <span className={saleStyles.totalLabel}>Markup</span>
                 <span className={saleStyles.totalMonto}>
-                  {markup === null || markup === undefined ? '—' : `${formatAmount(markup)}%`}
+                  {oculto ? '***' : markup === null || markup === undefined ? '—' : `${formatAmount(markup)}%`}
                 </span>
               </div>
             </section>

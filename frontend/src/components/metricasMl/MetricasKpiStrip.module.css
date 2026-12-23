@@ -78,6 +78,11 @@
   white-space: nowrap;
 }
 
+/* The Auditoría's total value card: its figure in the accent. */
+.value.accent {
+  color: var(--cf-accent-blue);
+}
+
 .of {
   font-weight: var(--font-normal);
   color: var(--cf-text-tertiary);
@@ -137,6 +142,25 @@
   color: var(--tone-warning-fg);
   background: var(--tone-warning-bg);
   border-color: var(--tone-warning-border);
+}
+
+/* The "N sin costo" count as a filter toggle (sin-costo-filtro). */
+.warnToggle {
+  cursor: pointer;
+}
+
+.warnToggle:hover,
+.warnToggle[aria-pressed='true'] {
+  border-color: var(--tone-warning-fg);
+}
+
+.warnToggle[aria-pressed='true'] {
+  font-weight: var(--font-semibold);
+}
+
+.warnToggle:focus-visible {
+  outline: 2px solid var(--tone-warning-fg);
+  outline-offset: 1px;
 }
 
 .spark {
@@ -303,4 +327,14 @@
 /* Todo and Por fuera have no sparkline at the bottom: the figures sit under the label, like the mockups. */
 .cards[data-canal] .card {
   justify-content: flex-start;
+}
+
+/* The big figure adds the sell out (metricas-auditoria S9): a small tag says so next to it. */
+.conSoTag {
+  padding: 0 var(--spacing-xs);
+  border-radius: var(--radius-sm);
+  background: var(--brand-primary-light);
+  color: var(--brand-primary);
+  font-size: 11px;
+  font-weight: 600;
 }

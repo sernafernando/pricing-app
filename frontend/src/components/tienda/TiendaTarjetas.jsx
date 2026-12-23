@@ -6,11 +6,18 @@
  */
 import { Pencil } from 'lucide-react';
 import { formatMoney } from '../../utils/formatMoney';
-import { getMarkupColor, tonoDeFila } from './tiendaCellUtils';
+import { tiendaSellInOutDe } from '../../utils/tiendaSellInOut';
+import { getMarkupColor, promosClasicaDe, sellOutTexto, tonoDeFila } from './tiendaCellUtils';
+import { promoActivaLineas } from '../promociones/promoRowFormat';
 import styles from './TiendaTarjetas.module.css';
+import StockOcChip from '../StockOcChip';
+import ClasicaOriginBadge from '../clasicaAutoDelete/ClasicaOriginBadge';
+import EnvioClasicaBadge from '../envioClasica/EnvioClasicaBadge';
+import { enDolares, monto } from '../../utils/tiendaMoneda';
 
-/** A price as the card shows it: the main value, its markup (`decimales` digits) and the manual mark (Gremio). */
+/** A price as the card shows it: the main value, its markup (`decimales` digits), its c/ SO, the manual mark and (Clásica) its promo. */
 const precio = (monto, markup, decimales, extra = {}) => ({ monto, markup, decimales, ...extra });
+const soDe = (p, key) => sellOutTexto(tiendaSellInOutDe(p.sell_in_out, key), key);
 
 // The card's prices, by the table's column keys: a column the picker hides is not on the card either. Each reads
 // the same row fields as its "Filas finas" cell; a missing price shows its cell's placeholder.
@@ -18,34 +25,42 @@ const PRECIOS = [
   {
     key: 'precio_clasica',
     label: 'Clásica',
-    leer: (p) => (p.precio_lista_ml
-      ? precio(formatMoney(p.precio_lista_ml), p.markup, 2)
-      : precio('Sin precio', null, 2)),
+    leer: (p) => {
+      if (!p.precio_lista_ml) return precio('Sin precio', null, 2);
+      return precio(formatMoney(p.precio_lista_ml), p.markup, 2, {
+        sellOut: soDe(p, 'clasica'),
+        promo: promosClasicaDe(p).map((promo) => promoActivaLineas(promo).join(' · ')).join(' | ') || null,
+        origen: p.clasica_origin ?? null,
+        rangoEnvio: p.envio_clasica_rango ?? null,
+      });
+    },
   },
   {
     key: 'precio_sugerido',
     label: 'Sugerido',
-    leer: (p) => (p.precio_sugerido_sin_iva
-      ? precio(formatMoney(p.precio_sugerido_sin_iva), p.markup_sugerido_total, 2)
-      : precio('—', null, 1)),
+    leer: (p, { vistaModoPrecioSugeridoUSD, dolarVenta }) => {
+      if (!p.precio_sugerido_sin_iva) return precio('—', null, 1);
+      const usd = enDolares(vistaModoPrecioSugeridoUSD, dolarVenta);
+      return precio(monto(p.precio_sugerido_sin_iva, usd, dolarVenta), p.markup_sugerido_total, 2, { sellOut: soDe(p, 'sugerido') });
+    },
   },
   {
     key: 'precio_gremio',
     label: 'Gremio',
     leer: (p, { vistaModoPrecioGremioUSD, dolarVenta }) => {
       if (!p.precio_gremio_sin_iva) return precio('—', null, 1);
-      // In dollars, the same format with its currency: "U$S 171,31".
-      const monto = vistaModoPrecioGremioUSD && dolarVenta
-        ? `U$S${formatMoney(p.precio_gremio_sin_iva / dolarVenta).slice(1)}`
-        : formatMoney(p.precio_gremio_sin_iva);
-      return precio(monto, p.markup_gremio, 2, { manual: Boolean(p.tiene_override_gremio) });
+      const usd = enDolares(vistaModoPrecioGremioUSD, dolarVenta);
+      return precio(monto(p.precio_gremio_sin_iva, usd, dolarVenta), p.markup_gremio, 2, {
+        manual: Boolean(p.tiene_override_gremio),
+        sellOut: soDe(p, 'gremio'),
+      });
     },
   },
   {
     key: 'web_transf',
     label: 'Web Transf.',
     leer: (p) => (p.participa_web_transferencia && p.precio_web_transferencia
-      ? precio(formatMoney(p.precio_web_transferencia), p.markup_web_real || null, 2)
+      ? precio(formatMoney(p.precio_web_transferencia), p.markup_web_real || null, 2, { sellOut: soDe(p, 'web_transf') })
       : precio('—', null, 2)),
   },
 ];
@@ -79,20 +94,27 @@ export default function TiendaTarjetas({ productos, ctx, visibles, filaPanel, on
                 <span className={styles.codigo}>{p.codigo}</span>
                 {p.marca && <span>{p.marca}</span>}
                 <span>Stock {p.stock ?? '—'}</span>
+                <StockOcChip ocPendiente={p.oc_pendiente} />
               </span>
               <span className={styles.descripcion}>{p.descripcion}</span>
               {precios.length > 0 && (
                 <span className={styles.precios}>
                   {precios.map(({ key, label, leer }) => {
-                    const { monto, markup, decimales, manual } = leer(p, ctx);
+                    const { monto, markup, decimales, manual, sellOut, promo, origen, rangoEnvio } = leer(p, ctx);
                     const conMarkup = markup !== null && markup !== undefined;
                     return (
                       <span key={key} className={styles.precio} data-precio={label}>
                         <span className={styles.etiqueta}>
-                          {key === 'precio_gremio' && ctx.vistaModoPrecioGremioUSD ? 'Gremio USD' : label}
+                          {key === 'precio_gremio' && ctx.vistaModoPrecioGremioUSD
+                            ? 'Gremio USD'
+                            : key === 'precio_sugerido' && enDolares(ctx.vistaModoPrecioSugeridoUSD, ctx.dolarVenta)
+                              ? 'Sugerido USD'
+                              : label}
                         </span>
                         <span className={styles.valor}>
                           <span data-rol="valor">{monto}</span>
+                          <ClasicaOriginBadge origin={origen} />
+                          <EnvioClasicaBadge rango={rangoEnvio} />
                           {manual && (
                             <span className={styles.manual} aria-label="Precio manual" title="Precio manual">
                               <Pencil size={12} aria-hidden="true" />
@@ -106,6 +128,16 @@ export default function TiendaTarjetas({ productos, ctx, visibles, filaPanel, on
                         >
                           {conMarkup ? `${markup.toFixed(decimales)}%` : ' '}
                         </span>
+                        {sellOut && (
+                          <span className={styles.sellOut} data-rol="sell-out">
+                            {sellOut}
+                          </span>
+                        )}
+                        {promo && (
+                          <span className={styles.sellOut} data-rol="promo">
+                            {promo}
+                          </span>
+                        )}
                       </span>
                     );
                   })}

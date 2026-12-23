@@ -1,6 +1,5 @@
 // Shared by today's Tienda table and the new one (TiendaTabla): moved from pages/Tienda.jsx unchanged.
-import { PPP_RATIO_KEYS } from '../../hooks/useProductosOffsets';
-import { formatNumero } from '../sellIn/sellInFormat';
+import { sellOutResumen } from '../sellInOutResumen';
 
 // The list cost in its own currency, as Productos writes it (CostoCell).
 export const formatCostoLista = (monto, moneda) => `${moneda} $${monto?.toFixed(2)}`;
@@ -33,16 +32,11 @@ export function tonoDeFila(producto) {
 }
 
 /**
- * The "c/ SO" line of a price as text, for a "Filas finas" tooltip: the same wording and scale `SellInOutLine` shows
- * (`c/ SO: 25,25 %`, or "pendiente" without rate/base); null when that line shows nothing.
+ * The "c/ SO" label of a price as text (`c/ SO: 25,25 %`, or `c/ SO: pendiente` without rate/base);
+ * null when `SellInOutLine` shows nothing.
  */
 export function sellOutTexto(sellInOut, markupKey) {
-  const sellOut = sellInOut?.sell_out ?? null;
-  if (!sellOut) return null;
-  if (sellOut.monto_unit === null || sellOut.monto_unit === undefined) return 'c/ SO: pendiente';
-  const valor = sellInOut.markups_sell_in_out?.[markupKey];
-  if (valor === null || valor === undefined) return null;
-  return `c/ SO: ${formatNumero(PPP_RATIO_KEYS.has(markupKey) ? valor * 100 : valor)} %`;
+  return sellOutResumen(sellInOut, markupKey)?.texto ?? null;
 }
 
 /**
@@ -59,4 +53,14 @@ export function sinEdicionDe(ctx, itemId) {
     editandoWebTransf: otro(ctx.editandoWebTransf),
     editandoCuota: ctx.editandoCuota?.item_id === itemId ? null : ctx.editandoCuota,
   };
+}
+
+/**
+ * The promotions active now on the row's Clásica publication (`promos_clasica_activas`, the Publicaciones ML panel's
+ * "Activa ahora" rows), which Precio Clásica shows (owner 21/12: "traer la promo activa correspondiente al precio de
+ * clásica que figura con todo el detalle de la promo tal como se ve en publicaciones ml"). Never the best offer across
+ * listings (`mejor_oferta_*`) nor a PVP price; empty without one.
+ */
+export function promosClasicaDe(p) {
+  return Array.isArray(p.promos_clasica_activas) ? p.promos_clasica_activas : [];
 }

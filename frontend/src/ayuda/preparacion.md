@@ -10,7 +10,7 @@ Sirve para organizar la preparación de pedidos: ver los productos a preparar, i
 
 ## Cómo se usa
 
-Arriba dice **Envíos Pendientes** y, si tenés permiso, el botón **Corregir ^LH**. Debajo están las pestañas (según permisos): **Preparación**, **Pedidos Pendientes**, **Códigos Postales**, **Envíos Flex**, **Checkeo Colecta** y **Pistoleado**.
+Arriba dice **Envíos Pendientes** y, si tenés permiso, el botón **Corregir ^LH**. Debajo están las pestañas (según permisos): **Preparación**, **Pedidos Pendientes**, **Códigos Postales**, **Envíos Flex**, **Checkeo Colecta**, **Pistoleado** y **Etiquetas ML**.
 
 En **Preparación** ves tarjetas con estadísticas (items distintos, unidades total, paquetes total y por tipo de envío), la última actualización y los filtros: **Vista Produccion**, vista lista/cards, tipo de envío y búsqueda. La tabla lista los productos con código, descripción, cantidad, paquetes, tipo de envío y acciones. Podés marcar un producto como pre-armado (**🔧 Pre-armar**) y, en vista producción y con permiso, banearlo (🚫).
 
@@ -21,9 +21,43 @@ En **Pedidos Pendientes** cada pedido puede mostrar dos avisos:
 - **En edición**: el pedido se está editando en GBP; las cantidades pueden estar duplicadas hasta que se guarde.
 - **Revisar cantidades**: la suma de las líneas supera el total del pedido en GBP. Revisá el pedido en GBP antes de prepararlo.
 
-Las pestañas **Envíos Flex** y **Pistoleado** piden identificación del operador con PIN.
+Las pestañas **Envíos Flex**, **Pistoleado** y **Etiquetas ML** piden identificación del operador con PIN cuando están cargadas en **Config Operaciones → Tabs con PIN**.
 
 La lista de **Envíos Flex** se actualiza sola cuando cambian las etiquetas o llega un envío de MercadoLibre: como mucho una vez cada 5 segundos, aunque lleguen muchos cambios juntos. Si la pestaña del navegador está oculta, no se actualiza hasta que volvés a ella.
+
+### Etiquetas ML
+
+Imprime las etiquetas de envío de MercadoLibre sin entrar al panel de ML, agrupadas para preparar más rápido.
+
+- Muestra los envíos **Flex**, **Turbo** y **Colecta** que ML tiene listos para imprimir y que hay que despachar **hoy**. Los de Full no se imprimen desde acá.
+- Cada envío muestra su día de despacho, el que da ML: **Despacho 16/12**. Los atrasados (de un día anterior que todavía no salieron) se siguen mostrando, en rojo y con **atrasado**. Los de una colecta o un día de Flex posterior no aparecen hasta su día.
+- Si ML no mandó el día de despacho, el envío dice **Sin fecha de despacho**. Ningún **Imprimir lote** ni **Imprimir producto** lo incluye: para imprimirlo, tildalo y usá **Imprimir seleccionadas** o su botón de impresora. Si en un lote solo quedan envíos así, el botón se apaga y dice por qué.
+- Están agrupados por tamaño (**Chico**, **Mediano**, **Grande** y **Sin medidas**) y, dentro de cada tamaño, por producto, con cuántos envíos y unidades hay. Los envíos con más de un producto van a **Varios productos**.
+- El tamaño sale de las medidas de GBP del envío completo (volumen y peso de cada producto por su cantidad). Los cortes se cambian en **Config Operaciones → Tamaños de bulto**.
+- Filtrá por **Todos / Flex / Turbo / Colecta** y por tamaño. **Incluir ya impresos** muestra también los que ya se imprimieron, para reimprimir.
+- **Todos** sirve para ver, no para imprimir: con **Todos** elegido todos los botones de imprimir quedan apagados y dicen **Elegí Flex, Turbo o Colecta para imprimir**. Cada impresión sale de un solo tipo de envío; el servidor también rechaza una impresión sin tipo o con tipos mezclados.
+- **Tipo de domicilio** filtra por **Comercial**, **Particular** o **Sin dato**, según lo que el comprador cargó en ML. Sirve para cualquier tipo de envío.
+- Con **Flex** o **Turbo** elegido aparece **Zona**: **CABA**, **Cordón 1**, **Cordón 2**, **Cordón 3** o **Interior / sin zona**. Sale del código postal del comprador, con la misma tabla de **Códigos Postales** que usa Envíos Flex. Si el código postal no tiene cordón, va a **Interior / sin zona**. Colecta no tiene zona.
+- Cada envío muestra su tipo de domicilio y, en Flex y Turbo, su zona.
+- Filtrar no cambia cómo se agrupa: sigue siendo tamaño y producto. **Agrupar por zona** (solo con Flex o Turbo) y **Agrupar por tipo** suman ese nivel dentro de cada tamaño, cada uno con su **Imprimir lote**. Vienen apagados.
+- **Imprimir lote** imprime todas las etiquetas de un tamaño (o de una zona o tipo, si los agrupaste); **Imprimir producto**, las de un producto. Abrí un producto con la flecha para elegir envíos sueltos y usá **Imprimir seleccionadas**, o el botón de impresora de cada envío.
+- Una etiqueta ya impresa no se vuelve a imprimir sin querer: **Imprimir lote**, **Imprimir producto** e **Imprimir seleccionadas** dejan afuera las ya impresas, y una ya impresa no se puede tildar. Para volver a imprimirla, el envío tiene **Reimprimir**: pide confirmación, no pregunta **¿Para cuándo?** (sale con la fecha de su primera impresión, que el aviso muestra; si nunca se cargó, la pide) y queda en el historial como reimpresión. Si un lote ya estaba todo impreso, su botón se apaga. Si mientras tanto otro usuario (o un doble clic) ya la imprimió, el servidor no la repite y el aviso dice cuántas **ya estaban impresas: no se volvieron a imprimir**.
+- Antes de imprimir, la app le pregunta a MercadoLibre cómo está cada envío en ese momento. Si la etiqueta ya se imprimió desde MercadoLibre, no se vuelve a imprimir y el aviso dice **Ya impresa desde ML: para volver a imprimirla usá Reimprimir**. Si ML ya no tiene el envío listo para enviar (por ejemplo, lo canceló al dividir un paquete), tampoco se imprime: el aviso dice **El envío no está listo para imprimir**. Si ML no contesta a tiempo, esa etiqueta no se imprime y el aviso dice **No se pudo confirmar con ML si ya está impresa; reintentá**: volvé a imprimir en un rato o, si sabés que hace falta, usá **Reimprimir**.
+- Si MercadoLibre está saturado o no contesta, la app reintenta sola unas veces, con esperas cortas, antes de avisar. El lote sale entero en una sola impresión. Si después de esos reintentos alguna etiqueta sigue sin salir, se imprimen las demás, el aviso dice cuáles fallaron y por qué, y aparece un único botón **Reintentar las que fallaron (N)** que imprime solo esas.
+- La lista se corrige sola: lo impreso desde MercadoLibre y los envíos cancelados salen de pendientes en unos minutos, aunque nadie imprima desde acá.
+- **Historial de impresiones** lista cada impresión: fecha y hora, quién, el modo (**Lote**, **Selección** o **Individual**), el tipo de envío, si fue reimpresión, los filtros y el preset que estaban puestos, y cuántas etiquetas. Filtrá por **Usuario** y por **Desde** / **Hasta** (al abrirlo muestra los últimos 7 días). **Ver** abre una impresión con sus envíos, cuáles se imprimieron y cuáles no.
+- Si elegiste envíos sueltos, los botones **Imprimir lote** quedan apagados para no confundirse: imprimí la selección con **Imprimir seleccionadas** o destildá los envíos para volver a imprimir lotes.
+- Cada impresión (menos una reimpresión que ya tiene fecha) pregunta antes **¿Para cuándo?**: **Hoy** (viene marcado), **Mañana** o **Elegir fecha** (no deja elegir un día pasado). Es la fecha con la que se cargan las etiquetas, igual que al subirlas a mano: en **Envíos Flex** (Flex y Turbo) es su fecha de envío, y las de Colecta van a la colecta de ese día en **Checkeo Colecta** (la última pendiente, o una nueva). Una reimpresión no la cambia: el envío conserva la fecha de su primera impresión.
+- **Precio ML** filtra por el precio de venta de MercadoLibre, con mínimo y máximo (los dos son opcionales). Es el total de los productos del envío (precio por cantidad, sumando todas las órdenes del paquete), sin el costo de envío. Cada envío muestra su precio; los que no tienen precio de ML dicen **sin precio** y se muestran igual con el filtro puesto.
+- **Preset**: guarda todos los filtros juntos (tipo, tamaño, domicilio, zona, agrupar, ya impresos y el rango de precio) y, si querés, una **mensajería**. Los presets son compartidos: todos los ven y los aplican; solo quien tiene **Configurar operaciones envío** (`envios_flex.config`) los crea, cambia o borra. La mensajería se elige de la lista de logísticas de Envíos Flex, en **Mensajería del preset**.
+- Con un preset que tiene mensajería, al imprimir esa mensajería se asigna a los envíos impresos en Envíos Flex, una vez que la etiqueta salió (impresa o descargada). Si alguno ya tenía otra mensajería, pregunta una vez cuántos cambiarían: **Cambiar a …** (pide el permiso **Asignar logística**, `envios_flex.asignar_logistica`) o **Mantener la actual**. Solo reciben la mensajería los envíos que ML imprimió en esa impresión, y hay que terminarla (imprimir o descargar) dentro de los 15 minutos. Cada asignación queda en el historial de logística del envío (quién, cuándo y la anterior). Los envíos que no están cargados en Envíos Flex (Colecta, o con la carga automática apagada) no reciben mensajería y el aviso lo dice.
+- Si Zebra Browser Print pide permiso o falla el envío, la impresión queda en un aviso con **Reintentar** y **Descargar .zpl**. Podés seguir imprimiendo otros lotes: cada uno queda con su propio aviso.
+- Se imprime directo en la Zebra con **Zebra Browser Print**, el mismo programa que usa MercadoLibre para imprimir. Arriba de la lista dice qué impresora se usa; si la PC tiene varias, elegila ahí y queda guardada en esa PC.
+- La primera vez, Browser Print pregunta si deja usar la impresora a Pricing: aceptá el aviso en la PC y tocá **Reintentar**. Si falla el envío a la impresora, **Reintentar** o **Descargar .zpl**: la etiqueta nunca se pierde.
+- Si la PC no tiene Browser Print, la etiqueta se descarga como archivo, como antes, y aparece **Cómo instalar Zebra Browser Print** con los pasos para una PC nueva.
+- Imprimir respeta los filtros: solo salen las etiquetas que estás viendo.
+- Al imprimir, ML marca esos envíos como impresos y salen de la lista.
+- Si está prendido **Al imprimir, cargar automáticamente** (Config Operaciones), las etiquetas Flex quedan cargadas en **Envíos Flex** y las de Colecta en un lote de **Checkeo Colecta**, igual que subiendo el archivo. Reimprimir no las duplica. Para cargarlas hace falta el permiso de subir etiquetas: sin él se imprimen y el aviso lo dice.
 
 ## Filtros y columnas
 
@@ -41,12 +75,16 @@ Columnas: Producto, Cantidad, Paquetes, Tipo Envío, Acciones.
 - **🚫**: banea de la vista de producción (con motivo).
 - **Envíos Flex → Asignar** (logística, con etiquetas seleccionadas): si alguna ya tiene otra logística, pregunta antes: **Sobrescribir todas** o **Solo las sin logística** (cambia las vacías y las que están en «A designar», y dice cuántas salteó).
 - **Envíos Flex → Deshacer último cambio** (con etiquetas seleccionadas): cada una vuelve a la logística que tenía antes de su último cambio; al final dice cuántas volvieron y por qué no volvieron las demás.
+- **Envíos Flex → Generar PDF**: abre un menú para elegir la **Mensajería** y el **Domicilio** (**Comercial** viene marcado, también **Particular** o **Sin dato**). **Generar** pide a MercadoLibre, en un solo PDF, las etiquetas Flex de las fechas de la pantalla con esa mensajería y ese domicilio, y muestra cuántas **Generadas**, cuántas **Ya tenían PDF** (no se vuelven a pedir) y cuántas **Fallaron** (ML no las devolvió; se vuelven a pedir la próxima vez). **Descargar PDF** baja el archivo; las que ya tenían PDF muestran abajo el botón del PDF donde están (**PDF del** fecha y hora). Imprimir o subir un ZIP ya no guarda PDF solo.
 - **Envíos Flex → Masivas**: lista las últimas asignaciones masivas de logística (quién, cuándo, a qué logística, cuántas etiquetas) y **Deshacer** revierte una entera.
 
 ## Preguntas frecuentes
 
 **¿Por qué no veo todas las pestañas?**
 Cada pestaña pide un permiso propio.
+
+**¿Por qué un envío aparece en «Sin medidas»?**
+Alguno de sus productos no tiene peso o volumen cargado en GBP. Completalo en GBP y en el próximo sync se clasifica solo.
 
 **¿Qué pide PIN?**
 Las pestañas Envíos Flex y Pistoleado piden que el operador se identifique con PIN.

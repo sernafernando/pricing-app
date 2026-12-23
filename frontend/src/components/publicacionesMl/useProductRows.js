@@ -50,6 +50,8 @@ export function readProduct(raw) {
     codigo: raw.codigo ?? null,
     marca: raw.marca ?? null,
     stock: raw.stock ?? null,
+    // Units still pending on open purchase orders (D3d); absent when none.
+    ocPendiente: raw.oc_pendiente ?? null,
     costo: raw.costo ?? null, // the product's cost, only with ml_metricas.ver_ganancia
     ppp: raw.ppp, // the lines under the cost, same gate; undefined (absent) without it
     sellInOut: raw.sell_in_out,

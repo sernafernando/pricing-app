@@ -145,40 +145,46 @@ function Reorderable(props) {
   return <ColumnPicker table={table} {...props} />;
 }
 
-describe('ColumnPicker with onReorder (pubml-columnas-presets S1)', () => {
-  it('lists each group under its name with one handle for the group and one per column, the fixed column left out', async () => {
+describe('ColumnPicker with onReorder (pubml-columnas-presets S1, free order owner 09/12)', () => {
+  it('lists every column in one list, each with its handle and its group as a tag, the fixed column left out', async () => {
     const user = userEvent.setup();
     render(<Reorderable onReorder={vi.fn()} />);
     await user.click(screen.getByRole('button', { name: 'Columnas' }));
-    expect(screen.getByRole('button', { name: 'Mover grupo Ventas' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Mover grupo Stock' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Mover Tipo' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Mover Ventas 30D' })).toBeInTheDocument();
+    const list = screen.getByRole('list', { name: 'Orden de las columnas' });
+    expect(within(list).getAllByRole('listitem').map((item) => item.textContent)).toEqual([
+      'Tipo',
+      'Ventas 7DVentas',
+      'Ventas 30DVentas',
+      'Stock ERPStock',
+      'Stock FullStock',
+    ]);
+    expect(within(list).getAllByRole('button').map((handle) => handle.getAttribute('aria-label'))).toEqual([
+      'Mover Tipo',
+      'Mover Ventas 7D',
+      'Mover Ventas 30D',
+      'Mover Stock ERP',
+      'Mover Stock Full',
+    ]);
+    expect(screen.queryByRole('button', { name: /^Mover grupo/ })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Mover Publicación' })).not.toBeInTheDocument();
     // The checkboxes keep their names: the visibility still toggles as before.
     expect(screen.getByRole('checkbox', { name: 'Ventas 7D' })).toBeChecked();
   });
 
-  it('dropping a group on another moves the whole group', async () => {
+  it('a column dropped on a column of another group lands there, inside that group', async () => {
     const user = userEvent.setup();
     const onReorder = vi.fn();
     render(<Reorderable onReorder={onReorder} />);
     await user.click(screen.getByRole('button', { name: 'Columnas' }));
-    act(() => dragEnd['column-blocks']({ active: { id: 'group:Stock' }, over: { id: 'col:tipo' } }));
-    expect(onReorder).toHaveBeenCalledWith(['erp', 'full', 'tipo', 'u7', 'u30']);
-  });
-
-  it('a column moves only inside its group', async () => {
-    const user = userEvent.setup();
-    const onReorder = vi.fn();
-    render(<Reorderable onReorder={onReorder} />);
-    await user.click(screen.getByRole('button', { name: 'Columnas' }));
-    act(() => dragEnd['column-group-Ventas']({ active: { id: 'u30' }, over: { id: 'u7' } }));
-    expect(onReorder).toHaveBeenCalledWith(['tipo', 'u30', 'u7', 'erp', 'full']);
+    act(() => dragEnd['column-order']({ active: { id: 'erp' }, over: { id: 'tipo' } }));
+    expect(onReorder).toHaveBeenCalledWith(['erp', 'tipo', 'u7', 'u30', 'full']);
     onReorder.mockClear();
-    // Dropped on a column of another group (or nowhere): nothing moves.
-    act(() => dragEnd['column-group-Ventas']({ active: { id: 'u30' }, over: { id: 'erp' } }));
-    act(() => dragEnd['column-group-Ventas']({ active: { id: 'u30' }, over: null }));
+    act(() => dragEnd['column-order']({ active: { id: 'u30' }, over: { id: 'erp' } }));
+    expect(onReorder).toHaveBeenCalledWith(['tipo', 'u7', 'erp', 'u30', 'full']);
+    onReorder.mockClear();
+    // Dropped nowhere or on itself: nothing moves.
+    act(() => dragEnd['column-order']({ active: { id: 'u30' }, over: null }));
+    act(() => dragEnd['column-order']({ active: { id: 'u30' }, over: { id: 'u30' } }));
     expect(onReorder).not.toHaveBeenCalled();
   });
 

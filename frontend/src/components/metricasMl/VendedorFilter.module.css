@@ -1,30 +1,4 @@
-/* A dropdown the height of the filter chips, on the same surface. */
-.select {
-  composes: select selectSm from '../../styles/forms-tesla.css';
-  width: auto;
-  height: var(--chip-height);
-  min-height: var(--chip-height);
-  min-width: 180px;
-  font-weight: var(--font-medium);
-  border-color: var(--tone-neutral-border);
-}
-
-.select:focus-visible {
-  outline: 2px solid var(--cf-accent-blue);
-  outline-offset: 1px;
-}
-
-.compact {
-  min-width: 0;
-}
-
 /* The checklist opens over the board's filters, at least as wide as its longest names. */
 .dropdown {
   min-width: 260px;
-}
-
-/* "Otro" sits at the end of the chip row: open towards the page, not past its right edge. */
-.alignEnd {
-  left: auto;
-  right: 0;
 }

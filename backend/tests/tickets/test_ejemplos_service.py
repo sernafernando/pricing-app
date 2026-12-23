@@ -47,6 +47,7 @@ from app.tickets.models.ticket import PrioridadTicket, Ticket
 from app.tickets.models.tipo_ticket import TipoTicket
 from app.tickets.models.workflow import EstadoTicket, Workflow
 from app.tickets.services import confirmacion_service, ejemplos_service
+from tests.tickets._visibilidad import ver_ticket
 
 _seq = [0]
 
@@ -264,6 +265,7 @@ class TestCaptureNeverFailsAConfirm:
         ticket = _make_ticket(db, rol)
         usuario = _make_usuario(db, rol)
         _give_permiso(db, usuario)
+        ver_ticket(db, usuario, ticket)
         propuesta = _make_propuesta(db, ticket, campo="severidad", valor="mayor")
 
         embed_passage = AsyncMock(return_value=None)
@@ -288,6 +290,7 @@ class TestCaptureNeverFailsAConfirm:
         ticket = _make_ticket(db, rol)
         usuario = _make_usuario(db, rol)
         _give_permiso(db, usuario)
+        ver_ticket(db, usuario, ticket)
         propuesta = _make_propuesta(db, ticket, campo="severidad", valor="mayor")
 
         embed_passage = AsyncMock(side_effect=RuntimeError("embedder unreachable"))

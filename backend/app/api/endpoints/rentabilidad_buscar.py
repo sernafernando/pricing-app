@@ -7,11 +7,16 @@ from datetime import date, datetime, timedelta
 from app.core.database import get_db
 from app.models.ml_venta_metrica import MLVentaMetrica
 from app.models.usuario import Usuario
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, require_permiso
 from app.api.endpoints.rentabilidad_shared import aplicar_filtro_marcas_pm, aplicar_filtro_tienda_oficial
 from app.api.endpoints.rentabilidad_schemas import ProductoBusqueda
 
-router = APIRouter()
+# The old Métricas ML screen's permission (`/dashboard-metricas-ml`): the brand scope (`pm_scope`) bounds WHICH sales
+# a viewer reads, never WHETHER they may read them (metricas-vendedor-scope, 09/12).
+VER_DASHBOARD = "ventas_ml.ver_dashboard"
+VER_RENTABILIDAD = "ventas_ml.ver_rentabilidad"
+# The Rentabilidad tab's cost and profit: its screen and its cost permission (metricas-vendedor-scope, 09/12).
+router = APIRouter(dependencies=[Depends(require_permiso(VER_DASHBOARD)), Depends(require_permiso(VER_RENTABILIDAD))])
 
 
 @router.get("/rentabilidad/buscar-productos", response_model=List[ProductoBusqueda])

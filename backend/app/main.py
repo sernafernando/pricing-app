@@ -11,6 +11,7 @@ from app.api.endpoints import (
     sync,
     productos,
     pricing,
+    clasica_auto_delete,
     admin,
     auth,
     usuarios,
@@ -32,8 +33,11 @@ from app.api.endpoints import (
     ml_catalog,
     tienda_nube,
     tienda_nube_reconcile,
+    tn_pedidos_gbp,
+    tn_vinculaciones,
     tn_measurement_profiles,
     gbp_parser,
+    ml_publicar_abm,
     notificaciones,
     notificacion_suscripciones,
     offsets_ganancia,
@@ -47,6 +51,7 @@ from app.api.endpoints import (
     roles,
     pedidos_preparacion,
     clientes,
+    clientes_alta,
     pedidos_export,
     usuarios_erp,
     pedidos_export_v2,
@@ -62,6 +67,7 @@ from app.api.endpoints import (
     logisticas,
     etiquetas_envio,
     config_operaciones,
+    preparacion_etiquetas_ml,
     sounds,
     transportes,
     etiquetas_colecta,
@@ -70,6 +76,7 @@ from app.api.endpoints import (
 )
 from app.routers import (
     gestion_full,
+    extension,
     api_docs,
     ventas_fuera_pdf,
     consultas,
@@ -95,7 +102,25 @@ from app.routers import (
     productos_propios,
     costo_si_override,
     cliente_contacto,
+    crm_oportunidades,
+    crm_actividad,
+    mail_buzones,
+    gbp_ws_vendedores,
+    mail_bandeja,
+    mail_acciones,
+    mail_envio,
+    mail_dominios,
+    mail_firmas,
+    whatsapp_vinculos,
+    whatsapp_bandeja,
+    whatsapp_carpetas,
+    odoo_tareas,
+    odoo_calendario,
+    whatsapp_lineas,
+    whatsapp_webhook,
+    nubimetrics,
     producto_specs,
+    catalogo_equipos,
     producto_categorias,
     producto_marcas,
     producto_tn_vinculos,
@@ -110,6 +135,7 @@ from app.routers import (
     ml_publications_view,
     ml_publications_envio,
     ml_publications_presets,
+    menu_personal,
     ml_publication_color,
     prearmado,
     prearmado_stats,
@@ -118,6 +144,7 @@ from app.routers import (
     tiendas_oficiales,
     marcas_visibles,
     rrhh_empleados,
+    rrhh_unificacion,
     rrhh_fichaje_mobile,
     rrhh_presentismo,
     rrhh_sanciones,
@@ -264,6 +291,7 @@ async def lifespan(app: FastAPI):
             # check the flag live on every request — are already active).
             asyncio.create_task(vikunja_reconcile_task()),
             asyncio.create_task(oc_match_reclaim_task()),
+            asyncio.create_task(odoo_avisos_task()),
         ]
     elif settings.BACKGROUND_TASKS_ENABLED:
         import os
@@ -367,9 +395,11 @@ app.add_route("/api/mcp", mcp_runtime, include_in_schema=False)
 app.include_router(sync.router, prefix="/api", tags=["Sincronización"])
 app.include_router(productos.router, prefix="/api", tags=["Productos"])
 app.include_router(pricing.router, prefix="/api", tags=["Pricing"])
+app.include_router(clasica_auto_delete.router, prefix="/api", tags=["Pricing"])
 app.include_router(admin.router, prefix="/api", tags=["Admin"])
 app.include_router(api_docs.router, prefix="/api", tags=["API docs"])
 app.include_router(ventas_fuera_pdf.router, prefix="/api")
+app.include_router(extension.router, prefix="/api")
 app.include_router(usuarios.router, prefix="/api", tags=["usuarios"])
 app.include_router(auditoria.router, prefix="/api", tags=["auditoria"])
 app.include_router(sync_ml.router, prefix="/api", tags=["sync-ml"])
@@ -390,8 +420,11 @@ app.include_router(erp_sync.router, prefix="/api", tags=["erp-sync"])
 app.include_router(ml_catalog.router, prefix="/api/ml-catalog", tags=["ml-catalog"])
 app.include_router(tienda_nube.router, prefix="/api/tienda-nube", tags=["tienda-nube"])
 app.include_router(tienda_nube_reconcile.router, prefix="/api", tags=["tienda-nube-reconcile"])
+app.include_router(tn_vinculaciones.router, prefix="/api")
+app.include_router(tn_pedidos_gbp.router, prefix="/api")
 app.include_router(tn_measurement_profiles.router, prefix="/api", tags=["tn-measurement-profiles"])
 app.include_router(gbp_parser.router, prefix="/api", tags=["gbp-parser"])
+app.include_router(ml_publicar_abm.router, prefix="/api", tags=["ML-Publicar integrations"])
 app.include_router(notificacion_suscripciones.router, prefix="/api", tags=["notificaciones"])
 app.include_router(notificaciones.router, prefix="/api", tags=["notificaciones"])
 app.include_router(offsets_ganancia.router, prefix="/api", tags=["offsets-ganancia"])
@@ -404,6 +437,8 @@ app.include_router(permisos.router, prefix="/api", tags=["permisos"])
 app.include_router(markups_tienda.router, prefix="/api", tags=["markups-tienda"])
 app.include_router(roles.router, prefix="/api", tags=["roles"])
 app.include_router(pedidos_preparacion.router, prefix="/api", tags=["pedidos-preparacion"])
+# Before `clientes`: its `/clientes/{cust_id}` routes must never see `/clientes/alta/...` (cargador-clientes PR3).
+app.include_router(clientes_alta.router, prefix="/api")
 app.include_router(clientes.router, prefix="/api", tags=["clientes"])
 app.include_router(pedidos_export.router, prefix="/api", tags=["pedidos-export"])
 app.include_router(pedidos_export_v2.router, prefix="/api", tags=["pedidos-export-v2"])
@@ -423,6 +458,7 @@ app.include_router(codigos_postales.router, prefix="/api", tags=["codigos-postal
 app.include_router(logisticas.router, prefix="/api", tags=["logisticas"])
 app.include_router(etiquetas_envio.router, prefix="/api", tags=["etiquetas-envio"])
 app.include_router(config_operaciones.router, prefix="/api", tags=["config-operaciones"])
+app.include_router(preparacion_etiquetas_ml.router, prefix="/api", tags=["preparacion-etiquetas-ml"])
 app.include_router(sounds.router, prefix="/api", tags=["sounds"])
 app.include_router(transportes.router, prefix="/api", tags=["transportes"])
 app.include_router(seriales.router, prefix="/api", tags=["seriales"])
@@ -445,7 +481,25 @@ app.include_router(ml_item_status.router, prefix="/api")
 app.include_router(productos_propios.router, prefix="/api")
 app.include_router(costo_si_override.router, prefix="/api")
 app.include_router(cliente_contacto.router, prefix="/api")
+app.include_router(crm_oportunidades.router, prefix="/api")
+app.include_router(crm_actividad.router, prefix="/api")
+app.include_router(mail_buzones.router, prefix="/api")
+app.include_router(gbp_ws_vendedores.router, prefix="/api")
+app.include_router(mail_bandeja.router, prefix="/api")
+app.include_router(mail_envio.router, prefix="/api")
+app.include_router(mail_firmas.router, prefix="/api")
+app.include_router(mail_dominios.router, prefix="/api")
+app.include_router(mail_acciones.router, prefix="/api")
+app.include_router(whatsapp_vinculos.router, prefix="/api")
+app.include_router(whatsapp_bandeja.router, prefix="/api")
+app.include_router(whatsapp_carpetas.router, prefix="/api")
+app.include_router(odoo_tareas.router, prefix="/api")
+app.include_router(odoo_calendario.router, prefix="/api")
+app.include_router(whatsapp_lineas.router, prefix="/api")
+app.include_router(whatsapp_webhook.router, prefix="/api")
+app.include_router(nubimetrics.router, prefix="/api")
 app.include_router(producto_specs.router, prefix="/api")
+app.include_router(catalogo_equipos.router, prefix="/api")
 app.include_router(producto_categorias.router, prefix="/api")
 app.include_router(producto_marcas.router, prefix="/api")
 app.include_router(producto_tn_vinculos.router, prefix="/api")
@@ -459,14 +513,17 @@ app.include_router(tacticals.router, prefix="/api")
 app.include_router(ml_publications_view.router, prefix="/api")
 app.include_router(ml_publications_envio.router, prefix="/api")
 app.include_router(ml_publications_presets.router, prefix="/api")
+app.include_router(menu_personal.router, prefix="/api")
 app.include_router(ml_publication_color.router, prefix="/api")
 app.include_router(ml_ads.router, prefix="/api")
+app.include_router(ml_ads.cupones_router, prefix="/api")
 app.include_router(pxq.router, prefix="/api")
 app.include_router(mcp_admin_acciones.router, prefix="/api")
 app.include_router(tiendas_oficiales.router, prefix="/api")
 app.include_router(marcas_visibles.router, prefix="/api")
 app.include_router(document_templates.router, prefix="/api", tags=["document-templates"])
 app.include_router(rrhh_empleados.router, prefix="/api", tags=["rrhh"])
+app.include_router(rrhh_unificacion.router, prefix="/api", tags=["rrhh"])
 app.include_router(rrhh_presentismo.router, prefix="/api", tags=["rrhh-presentismo"])
 app.include_router(rrhh_sanciones.router, prefix="/api", tags=["rrhh-sanciones"])
 app.include_router(rrhh_vacaciones.router, prefix="/api", tags=["rrhh-vacaciones"])
@@ -617,6 +674,26 @@ async def ml_questions_publish_task():
 
         # Intervalo panel-editable (ml_bot_config.poll_interval_seconds), fail-safe default 30s.
         await asyncio.sleep(await _resolve_ml_bot_poll_interval_seconds())
+
+
+async def odoo_avisos_task():
+    """
+    Background task (Odoo P8, study §9): every 5 minutes, the `agenda.*` bell notices of each user with
+    `odoo.calendario_tareas`, read from Odoo with that user's own key. The run is synchronous (Odoo JSON-RPC and the
+    DB), so it goes to a thread. Only the error's class is logged: Odoo's own text never reaches a log line.
+    """
+    from app.services.odoo.avisos import INTERVALO_SEGUNDOS, correr_avisos
+
+    await asyncio.sleep(90)
+    logger.info("Background task started: odoo_avisos (interval=%ds)", INTERVALO_SEGUNDOS)
+
+    while True:
+        try:
+            await asyncio.to_thread(correr_avisos)
+        except Exception as e:
+            logger.error("Odoo notices run failed: %s", type(e).__name__)
+
+        await asyncio.sleep(INTERVALO_SEGUNDOS)
 
 
 async def vikunja_reconcile_task():

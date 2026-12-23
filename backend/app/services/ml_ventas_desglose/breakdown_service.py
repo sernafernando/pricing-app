@@ -117,14 +117,12 @@ from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 from sqlalchemy.orm import Session, joinedload
 
-from app.models.codigo_postal_cordon import CodigoPostalCordon
 from app.models.etiqueta_envio import EtiquetaEnvio
-from app.models.logistica_costo_cordon import LogisticaCostoCordon
 from app.models.ml_billing import MlBillingCharge, MlBillingChargeOrder
 from app.models.ml_orders_ops import MlOrderItemOps, MlOrdersOps, MlShipmentOps
 from app.models.ml_payments import MlPaymentCharge, MlPaymentOps
 from app.services.ml_ventas_desglose.tax_treatment import TaxTreatment
-from app.services.logistica_costo_service import costo_efectivo, get_lluvia_config, normalizar_cordon
+from app.services.logistica_costo_service import costos_de_etiquetas
 from app.services.ml_orders_ingestion.mode_resolution import (
     MODO_RETIRO,
     MODO_SELF_SERVICE,
@@ -622,106 +620,26 @@ def _resolve_flex_cost_by_shipping_id(
     )
     labels_by_shipping_id = {label.shipping_id: label for label in labels}
 
-    lluvia_tipo, lluvia_valor = get_lluvia_config(db)
-
-    # Both lookups below are resolved in ONE query each, before the loop.
-    # Querying inside it is the pattern AGENTS.md names outright, and a pack
-    # is not a bound worth trusting.
-    postal_code_by_shipping_id = {
-        label.shipping_id: _postal_code_for_cordon(label, shipments_by_id) for label in labels
-    }
-    postal_codes = {pc for pc in postal_code_by_shipping_id.values() if pc}
-    cordones_by_cp = {}
-    if postal_codes:
-        cordones_by_cp = {
-            row.codigo_postal: row
-            for row in db.query(CodigoPostalCordon)
-            .filter(CodigoPostalCordon.codigo_postal.in_(sorted(postal_codes)))
-            .all()
-        }
-
-    logistica_ids = {label.logistica_id for label in labels if label.logistica_id is not None}
-    tarifas: List[LogisticaCostoCordon] = []
-    if logistica_ids:
-        tarifas = (
-            db.query(LogisticaCostoCordon)
-            .filter(LogisticaCostoCordon.logistica_id.in_(sorted(logistica_ids)))
-            .order_by(LogisticaCostoCordon.id.asc())
-            .all()
-        )
+    # KNOWN, DELIBERATE DIVERGENCE from the Etiquetas screens, written down
+    # rather than left to be discovered: they select the tariff in force
+    # TODAY (`vigente_desde <= hoy`), because they answer "what would this
+    # cost now". This is a historical breakdown of a sale that already
+    # shipped, so `costos_de_etiquetas` selects the tariff in force ON THE
+    # SHIPPING DATE: the one that was actually paid. If Etiquetas is ever
+    # aligned to this rule, delete this note along with the difference.
+    costos = costos_de_etiquetas(
+        db, labels, {label.id: _postal_code_for_cordon(label, shipments_by_id) for label in labels}
+    )
 
     for shipping_id in ids:
         label = labels_by_shipping_id.get(str(shipping_id))
         if label is None:
             cost_by_shipping_id[shipping_id] = None
             continue
-
-        if label.costo_override is not None:
-            cost_by_shipping_id[shipping_id] = costo_efectivo(costo_override=label.costo_override)
-            if label.logistica is not None:
-                logistica_name_by_shipping_id[shipping_id] = label.logistica.nombre
-            continue
-
-        if label.logistica_id is None:
-            cost_by_shipping_id[shipping_id] = None
-            continue
-
-        postal_code = postal_code_by_shipping_id.get(str(shipping_id))
-        if not postal_code:
-            cost_by_shipping_id[shipping_id] = None
-            continue
-
-        cordon_row = cordones_by_cp.get(str(postal_code))
-        if cordon_row is None or not cordon_row.cordon:
-            cost_by_shipping_id[shipping_id] = None
-            continue
-
-        if label.fecha_envio is None:
-            cost_by_shipping_id[shipping_id] = None
-            continue
-
-        cordon_buscado = normalizar_cordon(cordon_row.cordon)
-        # KNOWN, DELIBERATE DIVERGENCE from the Etiquetas screens, written
-        # down rather than left to be discovered: they select the tariff in
-        # force TODAY (`vigente_desde <= hoy`), because they answer "what
-        # would this cost now". This is a historical breakdown of a sale
-        # that already shipped, so it selects the tariff in force ON THE
-        # SHIPPING DATE. For an old label whose tariff was raised since,
-        # the two screens will legitimately show different numbers, and the
-        # one here is the one that was actually paid. If Etiquetas is ever
-        # aligned to this rule, delete this note along with the difference.
-        # MAX(id) among the rows in force on the shipping date -- `tarifas`
-        # is ordered ascending, so the last match is that row.
-        tarifa = None
-        for row in tarifas:
-            if (
-                row.logistica_id == label.logistica_id
-                and row.cordon == cordon_buscado
-                and row.vigente_desde <= label.fecha_envio
-            ):
-                tarifa = row
-        # NORMALISED, never raw: `cp_cordones` spells it "Cordón 1" and
-        # `logistica_costo_cordon` spells it "Cordon 1". Comparing them raw
-        # matches nothing, so every Flex sale without an override would
-        # resolve to "cost unknown" wearing the face of honest missing data.
-        if tarifa is None:
-            cost_by_shipping_id[shipping_id] = None
-            continue
-
-        # The tariff's plain `costo` is NOT the cost -- turbo and the rain
-        # surcharge move it, and the Etiquetas screens already apply both.
-        # Same function on both sides, so the two surfaces cannot disagree
-        # about the same shipment.
-        costo = costo_efectivo(
-            es_turbo=bool(label.es_turbo),
-            es_lluvia=bool(label.es_lluvia),
-            costo=tarifa.costo,
-            costo_turbo=tarifa.costo_turbo,
-            lluvia_tipo=lluvia_tipo,
-            lluvia_valor=lluvia_valor,
-        )
+        costo = costos[label.id]
         cost_by_shipping_id[shipping_id] = costo
-        if costo is not None and label.logistica is not None:
+        # An override names its logistics company even when the label carries no tariff path.
+        if (costo is not None or label.costo_override is not None) and label.logistica is not None:
             logistica_name_by_shipping_id[shipping_id] = label.logistica.nombre
 
     return cost_by_shipping_id, logistica_name_by_shipping_id

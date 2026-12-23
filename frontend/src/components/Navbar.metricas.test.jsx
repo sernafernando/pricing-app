@@ -9,8 +9,14 @@ import { cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import Navbar from './Navbar';
+import api from '../services/api';
 
-const { granted } = vi.hoisted(() => ({ granted: { set: new Set() } }));
+const { granted, auth } = vi.hoisted(() => ({ granted: { set: new Set() }, auth: { user: { username: 'u' } } }));
+
+// A logged-in user: the navbar asks for "facturado hoy" only with one.
+vi.mock('../store/authStore', () => ({
+  useAuthStore: (select) => select({ user: auth.user, logout: () => {} }),
+}));
 
 vi.mock('../contexts/PermisosContext', () => ({
   usePermisos: () => ({
@@ -129,5 +135,22 @@ describe('Navbar — the "Hoy ML" amount', () => {
     const hoy = await screen.findByTitle(/Facturado ML hoy/);
     expect(within(hoy).getByText('Hoy ML:')).toBeInTheDocument();
     expect(hoy).toHaveAttribute('href', '/metricas-ml?canal=ml');
+  });
+});
+
+// metricas-vendedor-scope (09/12): /dashboard-ml/metricas-generales now answers 403 to whoever cannot open Métricas
+// ML, so the navbar asks for "facturado hoy" only for them.
+describe('Navbar — "facturado hoy" only for who opens Métricas ML', () => {
+  const pidioFacturado = () =>
+    api.get.mock.calls.some(([url]) => String(url).startsWith('/dashboard-ml/metricas-generales'));
+
+  it.each([['ml_metricas.ver'], ['ventas_ml.ver_dashboard']])('asks for it with %s', (codigo) => {
+    renderNavbar([codigo]);
+    expect(pidioFacturado()).toBe(true);
+  });
+
+  it('does not ask for it without a Métricas ML permission (only por fuera)', () => {
+    renderNavbar(['ventas_fuera.ver_metricas_pdf']);
+    expect(pidioFacturado()).toBe(false);
   });
 });

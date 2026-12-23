@@ -20,6 +20,7 @@ from app.api.deps import get_current_user
 from app.api.endpoints.offsets_ganancia import _filtros, _grupos
 from app.core.database import get_db
 from app.main import app
+from app.services.permisos_service import PermisosService
 from app.services.sell_out import triggers
 from tests.services.sell_out import _world as w
 
@@ -45,6 +46,10 @@ def api(engine: Engine, monkeypatch) -> Iterator[TestClient]:
 
     monkeypatch.setattr(_filtros, "verificar_permiso", lambda db, user, codigo: codigo == "config.editar_constantes")
     monkeypatch.setattr(_grupos, "verificar_permiso", lambda db, user, codigo: codigo == "config.editar_constantes")
+    # The reads ask for any screen that calls them (#2742 sweep); this editor holds one.
+    monkeypatch.setattr(
+        PermisosService, "tiene_algun_permiso", lambda self, user, codigos: "config.editar_constantes" in codigos
+    )
     app.dependency_overrides[get_db] = _db
     app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(id=7)
     try:

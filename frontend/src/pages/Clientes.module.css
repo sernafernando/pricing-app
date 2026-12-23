@@ -46,6 +46,17 @@
   composes: btn-tesla outline-subtle-success sm from '../styles/buttons-tesla.css';
 }
 
+/* "Ver ranking" (Daniela D1): a link styled as the header's buttons. */
+.btnRanking {
+  composes: btn-tesla outline-subtle-primary sm from '../styles/buttons-tesla.css';
+  text-decoration: none;
+}
+
+/* "Nuevo cliente" (cargador-clientes S9a). */
+.btnNuevo {
+  composes: btn-tesla outline-subtle-primary sm from '../styles/buttons-tesla.css';
+}
+
 .btnLimpiar {
   composes: btn-tesla secondary sm from '../styles/buttons-tesla.css';
 }
@@ -218,7 +229,7 @@
 
 .table th {
   padding: var(--spacing-sm) var(--spacing-md);
-  text-align: left;
+  text-align: center;
   font-weight: var(--font-semibold);
   color: var(--cf-text-primary);
   white-space: nowrap;

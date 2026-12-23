@@ -41,15 +41,23 @@ _HASTA_SIEMPRE = datetime(9999, 12, 31, 23, 59, 59)
 # markup_porcentaje is NUMERIC(10, 2): the crons clamp it to this range
 _MARKUP_MAX = "99999999.99"
 
+
 # The crons' ganancia and markup (`process_and_insert`), on the stored sale and the new cost `v.total`.
+def _ganancia(base: str, *, con_comision: bool) -> str:
+    """The ganancia formula of a re-costed row; a Servicios line (no product cost, `lote.sql_es_servicio`) keeps its
+    monto in ganancia, less the commission (a discount reduces profit), never NULL."""
+    servicio = costo_si_gbp.sql_ganancia_servicio("m", con_comision=con_comision)
+    return f"CASE WHEN v.total IS NULL AND {costo_si_gbp.es_servicio('m.item_id')} THEN {servicio} ELSE {base} END"
+
+
 _FORMULAS = {
     FUERA: (
-        "m.monto_total - v.total",
+        _ganancia("m.monto_total - v.total", con_comision=False),
         f"CASE WHEN v.total > 0 THEN LEAST(GREATEST((m.monto_total / v.total - 1) * 100, -{_MARKUP_MAX}),"
         f" {_MARKUP_MAX}) END",
     ),
     TN: (
-        "m.monto_total - v.total - m.comision_monto",
+        _ganancia("m.monto_total - v.total - m.comision_monto", con_comision=True),
         "CASE WHEN v.total + m.comision_monto > 0 AND m.signo > 0 THEN LEAST(GREATEST((m.monto_total /"
         f" (v.total + m.comision_monto) - 1) * 100, -{_MARKUP_MAX}), {_MARKUP_MAX}) END",
     ),
@@ -82,14 +90,13 @@ v AS (
            m.markup_porcentaje AS markup_viejo, n.unitario, n.total, n.moneda, NULLIF(n.tc, 0) AS tc
     FROM {tabla} m
     JOIN n ON n.it = m.it_transaction
-    WHERE (m.costo_unitario IS DISTINCT FROM round(n.unitario, 6)
+    -- a cost typed by hand on the row is never re-costed (`costo_manual`, `ventas.editar_costo`)
+    WHERE NOT m.costo_manual
+      AND (m.costo_unitario IS DISTINCT FROM round(n.unitario, 6)
            OR m.costo_total IS DISTINCT FROM round(n.total, 2)
            OR m.moneda_costo IS DISTINCT FROM n.moneda
            OR m.cotizacion_dolar IS DISTINCT FROM round(NULLIF(n.tc, 0), 4))
-      -- the cents drift of a recomputed costo SI is not a change (owner L0212-gbp-18, `costo_si.deriva`)
-      AND NOT (m.moneda_costo IS NOT DISTINCT FROM n.moneda
-               AND m.cotizacion_dolar IS NOT DISTINCT FROM round(NULLIF(n.tc, 0), 4)
-               AND {misma_cifra})
+      {deriva}
 ),
 bk AS (
     INSERT INTO costo_si_backups (item_id, desde, motivo, pasos)
@@ -107,13 +114,25 @@ FROM v
 WHERE m.id = v.id"""
 
 
-def _sql(tabla: str):
+def _sql(tabla: str, *, exacto: bool = False):
+    """`exacto`: every difference is a change, the cents drift tolerance included (a Costo D % change, whose smallest
+    step, 0.01 points, is below that tolerance: `app.services.costo_d_recalculo`)."""
     ganancia, markup = _FORMULAS[tabla]
     misma_cifra = (
         f"{deriva.sql_misma_cifra('m.costo_unitario', 'n.unitario')}"
         f" AND {deriva.sql_misma_cifra('m.costo_total', 'n.total')}"
     )
-    return text(_RECOSTEO.format(tabla=tabla, ganancia=ganancia, markup=markup, misma_cifra=misma_cifra)).bindparams(
+    tolerancia = (
+        ""
+        if exacto
+        else (
+            "-- the cents drift of a recomputed costo SI is not a change (owner L0212-gbp-18, `costo_si.deriva`)\n"
+            "      AND NOT (m.moneda_costo IS NOT DISTINCT FROM n.moneda\n"
+            "               AND m.cotizacion_dolar IS NOT DISTINCT FROM round(NULLIF(n.tc, 0), 4)\n"
+            f"               AND {misma_cifra})"
+        )
+    )
+    return text(_RECOSTEO.format(tabla=tabla, ganancia=ganancia, markup=markup, deriva=tolerancia)).bindparams(
         bindparam("its", type_=ARRAY(BigInteger)),
         bindparam("unitarios", type_=ARRAY(Numeric)),
         bindparam("totales", type_=ARRAY(Numeric)),
@@ -123,6 +142,7 @@ def _sql(tabla: str):
 
 
 _SQL = {tabla: _sql(tabla) for tabla in (FUERA, TN)}
+_SQL_EXACTO = {tabla: _sql(tabla, exacto=True) for tabla in (FUERA, TN)}
 _SQL_LINEAS = {
     tabla: text(
         _LINEAS.format(
@@ -133,7 +153,15 @@ _SQL_LINEAS = {
 }
 
 
-def _recostear(db: Session, item_id: int, desde: date, *, tabla: str, obtener: Callable[..., Sequence[Any]]) -> None:
+def _recostear(
+    db: Session,
+    item_id: int,
+    desde: date,
+    *,
+    tabla: str,
+    obtener: Callable[..., Sequence[Any]],
+    exacto: bool = False,
+) -> None:
     items = [item_id, *lote.combos_con(db, [item_id]).get(item_id, [])]
     lineas = db.execute(_SQL_LINEAS[tabla], {"desde": desde, "items": items}).all()
     if not lineas:
@@ -149,7 +177,7 @@ def _recostear(db: Session, item_id: int, desde: date, *, tabla: str, obtener: C
         return
     filas = list(nuevas.values())
     db.execute(
-        _SQL[tabla],
+        (_SQL_EXACTO if exacto else _SQL)[tabla],
         {
             "its": [f.it_transaction for f in filas],
             "unitarios": [f.costo_unitario for f in filas],
@@ -162,11 +190,13 @@ def _recostear(db: Session, item_id: int, desde: date, *, tabla: str, obtener: C
     )
 
 
-def recostear_fuera(db: Session, item_id: int, desde: date) -> None:
-    """Re-cost the stored ventas fuera ML metrics of `item_id` (and its combos) sold on or after `desde`."""
-    _recostear(db, item_id, desde, tabla=FUERA, obtener=cron_fuera.obtener_ventas_fuera_ml)
+def recostear_fuera(db: Session, item_id: int, desde: date, *, exacto: bool = False) -> None:
+    """Re-cost the stored ventas fuera ML metrics of `item_id` (and its combos) sold on or after `desde`; `exacto`:
+    without the cents drift tolerance (`_sql`)."""
+    _recostear(db, item_id, desde, tabla=FUERA, obtener=cron_fuera.obtener_ventas_fuera_ml, exacto=exacto)
 
 
-def recostear_tn(db: Session, item_id: int, desde: date) -> None:
-    """Re-cost the stored Tienda Nube metrics of `item_id` (and its combos) sold on or after `desde`."""
-    _recostear(db, item_id, desde, tabla=TN, obtener=cron_tn.obtener_ventas_tienda_nube)
+def recostear_tn(db: Session, item_id: int, desde: date, *, exacto: bool = False) -> None:
+    """Re-cost the stored Tienda Nube metrics of `item_id` (and its combos) sold on or after `desde`; `exacto`:
+    without the cents drift tolerance (`_sql`)."""
+    _recostear(db, item_id, desde, tabla=TN, obtener=cron_tn.obtener_ventas_tienda_nube, exacto=exacto)

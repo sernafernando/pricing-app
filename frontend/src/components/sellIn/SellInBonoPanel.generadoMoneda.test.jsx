@@ -58,7 +58,7 @@ describe('SellInBonoPanel — a % cost bonus in its steps currency', () => {
     sellInBonosAPI.detalle.mockResolvedValue({ data: BONO_98 });
     renderPanel();
 
-    expect(await screen.findByText('11.954 u en facturas · USD 11.648,08 descontados del costo SI')).toBeInTheDocument();
+    expect(await screen.findByText('Efecto en el costo SI: USD 11.648,08 descontados (11.954 u)')).toBeInTheDocument();
     expect(screen.queryByText(/en otra moneda/)).not.toBeInTheDocument();
   });
 
@@ -77,7 +77,7 @@ describe('SellInBonoPanel — a % cost bonus in its steps currency', () => {
     });
     renderPanel();
 
-    expect(await screen.findByText('130 u en facturas · $ 9.668,48 y USD 38,43 descontados del costo SI')).toBeInTheDocument();
+    expect(await screen.findByText('Efecto en el costo SI: $ 9.668,48 y USD 38,43 descontados (130 u)')).toBeInTheDocument();
     expect(screen.queryByText(/en otra moneda/)).not.toBeInTheDocument();
   });
 });

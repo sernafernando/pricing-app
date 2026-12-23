@@ -36,6 +36,7 @@ export default function TacticalDatos({
   topesLineas = [],
   alcancePorTienda = ALCANCE_POR_TIENDA,
   porFactura = false,
+  faltantes = [], // after a failed save: nombre | marcas | vigencia | tipoCambio | tiendas
 }) {
   const usd = form.moneda === 'USD';
   const marcasElegidas = form.marcas ?? [];
@@ -43,6 +44,7 @@ export default function TacticalDatos({
   const tiendaKeys = form.tiendaKeys ?? ALCANCE_INICIAL.tiendaKeys;
   const conMl = tiendaKeys.includes(ML);
   const topeCompartido = Boolean(form.topeCompartido);
+  const falta = (campo) => faltantes.includes(campo);
   const preview = previewTope({
     todasTiendas,
     seleccionKeys: tiendaKeys,
@@ -91,14 +93,15 @@ export default function TacticalDatos({
               id="tactical-nombre"
               aria-label="Nombre"
               aria-required="true"
-              className={styles.ctl}
+              aria-invalid={falta('nombre') || undefined}
+              className={`${styles.ctl} ${falta('nombre') ? styles.ctlFalta : ''}`}
               type="text"
               maxLength={200}
               value={form.nombre}
               onChange={campo('nombre')}
             />
           </div>
-          <div className={styles.field}>
+          <div className={`${styles.field} ${falta('marcas') ? styles.fieldFalta : ''}`}>
             <label htmlFor="tactical-marca">
               Marca <span className={styles.req} aria-hidden="true">*</span>
             </label>
@@ -125,7 +128,8 @@ export default function TacticalDatos({
               id="tactical-marca"
               aria-label="Marca"
               aria-required="true"
-              className={styles.ctl}
+              aria-invalid={falta('marcas') || undefined}
+              className={`${styles.ctl} ${falta('marcas') ? styles.ctlFalta : ''}`}
               value=""
               onChange={(e) => e.target.value && onChange({ marcas: [...marcasElegidas, e.target.value] })}
               aria-describedby="tactical-marca-help"
@@ -177,7 +181,8 @@ export default function TacticalDatos({
                   <input
                     id="tactical-desde"
                     aria-required="true"
-                    className={styles.ctl}
+                    aria-invalid={falta('vigencia') || undefined}
+                    className={`${styles.ctl} ${falta('vigencia') ? styles.ctlFalta : ''}`}
                     type="date"
                     value={form.fechaDesde}
                     onChange={campo('fechaDesde')}
@@ -190,7 +195,8 @@ export default function TacticalDatos({
                   <input
                     id="tactical-hasta"
                     aria-required="true"
-                    className={styles.ctl}
+                    aria-invalid={falta('vigencia') || undefined}
+                    className={`${styles.ctl} ${falta('vigencia') ? styles.ctlFalta : ''}`}
                     type="date"
                     value={form.fechaHasta}
                     onChange={campo('fechaHasta')}
@@ -225,10 +231,11 @@ export default function TacticalDatos({
                 </select>
                 {form.tcModo === 'fijo' && (
                   <input
-                    className={`${styles.ctl} ${styles.tcFijo}`}
+                    className={`${styles.ctl} ${styles.tcFijo} ${falta('tipoCambio') ? styles.ctlFalta : ''}`}
                     type="text"
                     inputMode="decimal"
                     aria-label="Tipo de cambio fijo"
+                    aria-invalid={falta('tipoCambio') || undefined}
                     placeholder="ARS por USD"
                     value={form.tipoCambio}
                     onChange={campo('tipoCambio')}
@@ -251,7 +258,10 @@ export default function TacticalDatos({
             </div>
           </div>
           {alcancePorTienda && (
-            <div className={`${styles.field} ${styles.span2}`} data-testid="tactical-tiendas">
+            <div
+              className={`${styles.field} ${styles.span2} ${falta('tiendas') ? styles.fieldFalta : ''}`}
+              data-testid="tactical-tiendas"
+            >
               <span className={styles.lbl} id="tactical-tiendas-label">
                 Tiendas donde aplica
               </span>

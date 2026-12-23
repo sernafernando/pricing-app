@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { usePermisos } from '../contexts/PermisosContext';
 import { registrarPagina } from '../registry/tabRegistry';
 import MaestroLista from '../components/productoMaestro/MaestroLista';
 import FichaProducto from '../components/productoMaestro/FichaProducto';
@@ -17,6 +18,7 @@ registrarPagina({
  * never written.
  */
 export default function AbmProductos() {
+  const { tienePermiso } = usePermisos();
   const [seleccion, setSeleccion] = useState(null);
   const [recarga, setRecarga] = useState(0);
 
@@ -44,7 +46,12 @@ export default function AbmProductos() {
           />
           <section aria-label="Ficha" className={`${m.card} ${styles.ficha}`}>
             {seleccion != null ? (
-              <FichaProducto key={seleccion} itemId={seleccion} onSaved={() => setRecarga((n) => n + 1)} />
+              <FichaProducto
+                key={seleccion}
+                itemId={seleccion}
+                onSaved={() => setRecarga((n) => n + 1)}
+                verMercado={tienePermiso('nubimetrics.ver')}
+              />
             ) : (
               <p className={styles.vacio}>Elegí un producto de la lista</p>
             )}

@@ -168,3 +168,12 @@
   outline: 2px solid var(--tone-info-border);
   outline-offset: 1px;
 }
+
+.vendedor {
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--font-xs, 12px);
+  color: var(--text-secondary);
+}

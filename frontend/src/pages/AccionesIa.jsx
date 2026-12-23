@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { accionesIaAPI } from '../services/api';
 import InterruptorEscritura from '../components/accionesIa/InterruptorEscritura';
+import PlanesPorAprobar from '../components/accionesIa/PlanesPorAprobar';
 import ModalDeshacer from '../components/accionesIa/ModalDeshacer';
 import AntesDespues from '../components/accionesIa/AntesDespues';
 import {
@@ -110,6 +111,8 @@ export default function AccionesIa() {
       </header>
 
       <InterruptorEscritura />
+
+      <PlanesPorAprobar />
 
       <div className={styles.filtros}>
         <label className={styles.filtro}>

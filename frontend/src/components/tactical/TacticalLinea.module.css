@@ -23,12 +23,19 @@
 
 .includes {
   position: relative;
+  min-width: 0;
   padding-top: 1px;
 }
 
 .field {
   display: grid;
   gap: 3px;
+}
+
+.fieldFalta .select,
+.selectFalta {
+  border-color: var(--tone-danger-border);
+  box-shadow: 0 0 0 3px var(--tone-danger-bg);
 }
 
 .select {
@@ -46,6 +53,15 @@
   flex-wrap: wrap;
   gap: 5px;
   align-items: center;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.chipsFalta {
+  padding: 4px;
+  border: 1px solid var(--tone-danger-border);
+  border-radius: var(--radius-md);
+  background: var(--tone-danger-bg);
 }
 
 .chip {
@@ -68,15 +84,30 @@
   white-space: nowrap;
 }
 
+/* Invoice chips wrap instead of stretching the "Qué incluye" column over Monto. */
+.chipFactura {
+  align-items: flex-start;
+  max-width: 100%;
+}
+
 .chipFactura .chipText {
   max-width: 100%;
   font-family: var(--font-mono);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-overflow: unset;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
 }
 
 /* An operation of an invoice line: its chip, and which of its invoices the line applies to. */
 .operacion {
   display: grid;
   flex-basis: 100%;
+  max-width: 100%;
+  min-width: 0;
   gap: 4px;
   justify-items: start;
 }
@@ -174,6 +205,14 @@
   background: var(--cf-bg-card);
   border-color: var(--brand-primary);
   box-shadow: 0 0 0 3px var(--tone-info-bg);
+}
+
+.numFalta,
+.numFalta:hover,
+.numFalta:focus {
+  border-color: var(--tone-danger-border);
+  background: var(--tone-danger-bg);
+  box-shadow: 0 0 0 3px var(--tone-danger-bg);
 }
 
 .pill {

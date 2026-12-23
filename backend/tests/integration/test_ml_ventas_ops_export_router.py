@@ -140,8 +140,12 @@ def _rows(response):
     return list(csv.DictReader(io.StringIO(text), delimiter=";"))
 
 
-def test_exports_one_row_per_order_with_a_utf8_bom_and_a_filename(db, client, admin_auth_headers, rol_admin):
+def test_exports_one_row_per_order_with_a_utf8_bom_and_a_filename(
+    db, client, admin_auth_headers, rol_admin, grant_permiso
+):
     _grant(db, rol_admin)
+    # `markup_pct` is a cost figure: only with `productos.ver_costos`.
+    grant_permiso(rol_admin, "productos.ver_costos")
     _sale(db, 1)
     _sale(db, 2, pack_id=700)
     _sale(db, 3, pack_id=700)

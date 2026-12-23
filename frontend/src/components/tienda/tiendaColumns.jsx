@@ -7,8 +7,10 @@ import {
   DescripcionCell, CostoListaCell, CostoSiListaCell, ClasicaCell, WebTarjetaCell, CuotaCell,
 } from './TiendaCells';
 import { SugeridoCell } from './SugeridoCell';
+import { enDolares } from '../../utils/tiendaMoneda';
 import { GremioCell } from './GremioCell';
 import { WebTransfCell } from './WebTransfCell';
+import { StockConOc } from '../StockOcChip';
 
 const CUOTAS = ['3', '6', '9', '12'];
 
@@ -33,7 +35,7 @@ export function columnasNavegablesDe(columnasVisibles) {
 /**
  * @param {object} ctx The page's cell context (see `Tienda.jsx` `cellCtx`) plus the table's own inputs:
  *   `productos`, `productosSeleccionados`, `seleccionarTodos`, `toggleSeleccion` (useTiendaSelection),
- *   `puedeVerWebTarjeta`, `vistaModoPrecioGremioUSD`, `navegacion` (the keyboard's active cell,
+ *   `puedeVerWebTarjeta`, `vistaModoPrecioGremioUSD`, `vistaModoPrecioSugeridoUSD`, `navegacion` (the keyboard's active cell,
  *   `{itemId, columna}` or null) and `densa` ("Filas finas": each cell shows one line, its other lines in a
  *   tooltip). Every column is returned; the column picker
  *   (`layoutView`) decides which show, in which order and how wide. Keys are stable: saved layouts use them.
@@ -41,7 +43,7 @@ export function columnasNavegablesDe(columnasVisibles) {
 export function buildTiendaColumns(ctx) {
   const {
     productos, productosSeleccionados, seleccionarTodos, toggleSeleccion,
-    puedeVerWebTarjeta, vistaModoPrecioGremioUSD, navegacion, densa,
+    puedeVerWebTarjeta, vistaModoPrecioGremioUSD, navegacion, densa, puedeVerCostos,
   } = ctx;
 
   // A navigable cell carries its keyboard column, and the active one says so (Tienda.css paints its cell and row).
@@ -98,13 +100,14 @@ export function buildTiendaColumns(ctx) {
 
   return [
     codigo,
-    { key: 'descripcion', header: 'Descripción', group: 'Producto', width: 200, fill: true, sortable: true, render: (p) => <DescripcionCell p={p} ctx={ctx} /> },
+    { key: 'descripcion', header: 'Descripción', group: 'Producto', width: 300, minWidth: 200, fill: true, sortable: true, render: (p) => <DescripcionCell p={p} ctx={ctx} /> },
     { key: 'marca', header: 'Marca', group: 'Producto', width: 100, sortable: true, render: (p) => p.marca },
-    { key: 'stock', header: 'Stock', group: 'Producto', width: 70, align: 'right', sortable: true, render: (p) => p.stock },
-    price('costo', 'Costo', 'Costos', (p) => <CostoListaCell p={p} />, 110),
+    { key: 'stock', header: 'Stock', group: 'Producto', width: 130, align: 'center', sortable: true, render: (p) => <StockConOc stock={p.stock} ocPendiente={p.oc_pendiente} /> },
+    // The list cost is not costo SI: without `productos.ver_costos` the endpoint ignores sorting by it.
+    { ...price('costo', 'Costo', 'Costos', (p) => <CostoListaCell p={p} />, 110), sortable: puedeVerCostos !== false },
     price('costo_si', 'Costo SI', 'Costos', (p) => <CostoSiListaCell p={p} />, 120),
     price('precio_clasica', 'Precio Clásica', 'Mercado Libre', (p) => <ClasicaCell p={p} ctx={ctx} />, 140),
-    price('precio_sugerido', 'Precio Sugerido', 'Lista', (p) => <SugeridoCell p={p} ctx={ctx} />, 150),
+    price('precio_sugerido', `Precio Sugerido ${enDolares(ctx.vistaModoPrecioSugeridoUSD, ctx.dolarVenta) ? 'USD' : 'ARS'}`, 'Lista', (p) => <SugeridoCell p={p} ctx={ctx} />, 150),
     price('precio_gremio', `Precio Gremio ${vistaModoPrecioGremioUSD ? 'USD' : 'ARS'}`, 'Lista', (p) => <GremioCell p={p} ctx={ctx} />, 160),
     price('web_transf', 'Web Transf.', 'Web', (p) => <WebTransfCell p={p} ctx={ctx} />, 160),
     // Same gate as today's table: without the permission the column does not exist (nor is it in the picker).

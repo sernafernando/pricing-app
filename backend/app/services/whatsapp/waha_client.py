@@ -1,11 +1,15 @@
 """Read-only WAHA client: GET only, never sends, marks read or changes a session.
 
+Pricing's WAHA key is an admin key, so every request (this client's and `WahaSender`'s) passes one allowlist,
+`permitir`, run as an httpx request hook: a method and path outside it raise `WahaBloqueado` before any network I/O.
+
 The API key travels in the `X-Api-Key` header only. Errors carry the status code (or the exception type) and nothing
 else: no URL, no body, no chained exception, so neither the key nor a customer's data can reach a log.
 """
 
 from __future__ import annotations
 
+import re
 from typing import Any, Optional
 from urllib.parse import quote
 
@@ -17,24 +21,65 @@ MAX_PAGES = 200  # 100,000 rows per listing: far above a phone's contacts; a ser
 
 
 class WahaError(Exception):
-    """A WAHA call failed: `what` names the call, `status` the HTTP code (None for a network error)."""
+    """A WAHA call failed: `what` names the call, `status` the HTTP code (None for a network error), `kind` the
+    error kind otherwise (an httpx exception name, or TooLarge for media past its limit)."""
 
     def __init__(self, what: str, *, status: Optional[int] = None, kind: Optional[str] = None) -> None:
         self.what = what
         self.status = status
+        self.kind = kind
         super().__init__(f"WAHA {what}: HTTP {status}" if status is not None else f"WAHA {what}: {kind}")
+
+
+class WahaBloqueado(WahaError):
+    """A request outside the allowlist: refused before it leaves."""
+
+    def __init__(self) -> None:
+        super().__init__("request", kind="NotAllowed")
+
+
+_SEGMENTO = r"[^/]+"
+# The only calls Pricing makes to WAHA: the read client's GETs and the inbox send (W1).
+PERMITIDOS: dict[str, tuple[re.Pattern[str], ...]] = {
+    "GET": tuple(
+        re.compile(p)
+        for p in (
+            rf"/api/{_SEGMENTO}/chats/all/messages",
+            rf"/api/{_SEGMENTO}/lids",
+            r"/api/contacts/all",
+            rf"/api/{_SEGMENTO}/chats/{_SEGMENTO}/messages/{_SEGMENTO}",
+            rf"/api/files/{_SEGMENTO}(/{_SEGMENTO})*",
+            rf"/api/sessions/{_SEGMENTO}",  # the sender reads the line's status before sending (read only)
+        )
+    ),
+    # the sender's sends: a text, a photo, a file (WAHA GOWS has no forward: a forward re-sends one of these)
+    "POST": tuple(re.compile(p) for p in (r"/api/sendText", r"/api/sendImage", r"/api/sendFile")),
+}
+
+
+def permitir(request: httpx.Request) -> None:
+    """httpx request hook: raise unless the method and the whole (decoded) path are allowlisted."""
+    path = request.url.path
+    if ".." in path or not any(p.fullmatch(path) for p in PERMITIDOS.get(request.method, ())):
+        raise WahaBloqueado()
+
+
+def http_waha(base_url: str, api_key: str, transport: Optional[httpx.BaseTransport], timeout: float) -> httpx.Client:
+    """The one way to build an HTTP client for WAHA: key in the header, every request through `permitir`."""
+    return httpx.Client(
+        base_url=base_url.rstrip("/"),
+        headers={"X-Api-Key": api_key, "Accept": "application/json"},
+        transport=transport,
+        timeout=timeout,
+        event_hooks={"request": [permitir]},
+    )
 
 
 class WahaClient:
     def __init__(
         self, base_url: str, api_key: str, *, transport: Optional[httpx.BaseTransport] = None, timeout: float = 60.0
     ) -> None:
-        self._http = httpx.Client(
-            base_url=base_url.rstrip("/"),
-            headers={"X-Api-Key": api_key, "Accept": "application/json"},
-            transport=transport,
-            timeout=timeout,
-        )
+        self._http = http_waha(base_url, api_key, transport, timeout)
 
     def close(self) -> None:
         self._http.close()
@@ -51,6 +96,13 @@ class WahaClient:
         except ValueError:  # raised outside the handler: the decode error (which holds the body) is not chained
             pass
         raise WahaError(what, kind="InvalidJSON")
+
+    def session_status(self, session: str) -> Optional[str]:
+        """The session's status as WAHA reports it (WORKING, STOPPED, STARTING, SCAN_QR_CODE, FAILED), for the
+        "Estado de WhatsApp" panel; None when the answer carries none."""
+        answer = self._get("session", f"/api/sessions/{quote(session, safe='')}", {})
+        status = answer.get("status") if isinstance(answer, dict) else None
+        return status if isinstance(status, str) else None  # anything else is no status the panel can show
 
     def messages_page(self, session: str, *, since: Optional[int], limit: int, offset: int) -> list[dict[str, Any]]:
         """One page of every chat's messages, oldest first, media not downloaded; `since` = epoch seconds (inclusive)."""
@@ -96,3 +148,39 @@ class WahaClient:
                 return out
             offset += len(page)
         raise WahaError("contacts", kind="TooManyPages")
+
+    def message_media(
+        self, session: str, chat_jid: str, message_id: str, destino: Any, *, max_bytes: int
+    ) -> Optional[str]:
+        """Download one message's media into the open binary file `destino` and return its mimetype; None when
+        WhatsApp no longer has it (WAHA answers 404, or the message without a media url). A timeout or any other
+        failure raises `WahaError`: WAHA being slow or down is not the file being gone.
+        Raises `WahaError("media", kind="TooLarge")` past `max_bytes`. The file is asked by its path on this same
+        WAHA (never another host), with the same key."""
+        path = f"/api/{quote(session)}/chats/{quote(chat_jid)}/messages/{quote(message_id)}"
+        try:
+            message = self._get("message", path, {"downloadMedia": "true"})
+        except WahaError as error:
+            if error.status == 404:
+                return None
+            raise
+        media = (message or {}).get("media") or {}
+        if not media.get("url") or media.get("error"):
+            return None
+        url = httpx.URL(media["url"])
+        try:
+            with self._http.stream("GET", url.raw_path.decode()) as response:
+                if response.status_code == 404:
+                    return None
+                if response.status_code != 200:
+                    raise WahaError("media", status=response.status_code) from None
+                leidos = 0
+                for parte in response.iter_bytes():
+                    leidos += len(parte)
+                    if leidos > max_bytes:
+                        raise WahaError("media", kind="TooLarge")
+                    destino.write(parte)
+                tipo = media.get("mimetype") or response.headers.get("content-type") or "application/octet-stream"
+        except httpx.HTTPError as exc:
+            raise WahaError("media", kind=type(exc).__name__) from None
+        return tipo

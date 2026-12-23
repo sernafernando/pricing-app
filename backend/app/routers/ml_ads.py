@@ -2,7 +2,7 @@
 
 Thin on purpose: it parses the query, checks `ml_metricas.ver_ganancia`, calls `services/ml_ads/read.py` and
 serializes. Everything is computed at read time from the stored facts; nothing here calls Mercado Libre, and the only
-writes are the brand contributions the team loads.
+writes are the brand contributions the team loads and the manual pick of a coupon line's campaign.
 
 - `GET /ml-ads/by-mla`: Product Ads per MLA with any activity (cost 0 included) in `[date_from, date_to]`, with its single owner product
   (0 = "sin producto"), cost on the API basis and net of IVA, and the informational metrics. `mlas` narrows (CSV).
@@ -15,22 +15,39 @@ writes are the brand contributions the team loads.
   without activity reads zero; one never fetched is absent). Each campaign and the totals also carry `contribution`
   (what the Display brand contributions cover of the range: the campaign's own plus its share of whole-account ones)
   and `net` (`cost - contribution`).
+- `GET /ml-ads/cupones`: the Cupones tab — coupon discount lines (`type=coupon`) whose Buenos Aires
+  accreditation day falls in `[desde, hasta]`, grouped by `agrupar` (`cupon` = `meli_campaign`|
+  `tienda` = the store of the sale's campaign, else of its order|`mla`|`campania`), summing the seller-funded part
+  (the payment's `coupon_fee`, as the campaigns table counts it), `amount_total`, distinct sales and units once per
+  `(order_id, item_index)` (by store: the order's units). Report only; does not change Métricas.
+- `GET /ml-ads/cupones/campanias`: each stored seller coupon campaign live in `[desde, hasta]` (ml-coupon-campaigns
+  S1): ML's used coupons and consumed budget next to the seller-funded lines attributed to it, the difference, and the
+  range's lines a tie-break decided (several campaigns match: ML's used-coupon count, else the oldest campaign; owner
+  21/12, cupones-igualar-ml) or with no campaign, for a manual pick. Sales count as in `GET /ml-ads/cupones` (relevant
+  payment statuses, dated by approval); fully refunded ones come apart (`refunded_*`, `devueltas_orders`).
+  `POST /ml-ads/cupones/asignaciones` records a manual pick (S8) and also needs `ml_metricas.gestionar_aportes_ads`;
+  it writes only `ml_coupon_assignments`.
+- The two coupon reads above live on `cupones_router`, gated by their own `ml_ads.ver_cupones` alone (owner 21/12:
+  "tp-link no carga nada"): the TP-Link role reads its store's coupons without the rest of ML Ads nor
+  `ml_metricas.ver_ganancia`, and a TP-Link-only user never gets the brands' `aportes` nor the `net_amount` they leave.
+  Everything else here, the pick included, keeps `ml_ads.ver` + `ml_metricas.ver_ganancia`.
 - `GET /ml-ads/campaigns`: every catalogued Product Ads campaign with its Product Ads brand contributions, its cost in
   the range (ml-ads-brand-contribution S8) and what those contributions cover of it (ml-ads-contribution-redesign S6).
   `GET /ml-ads/contributions/preview` answers what a contribution would cover, taking the create body as its query.
   `POST /ml-ads/contributions`, `PUT|DELETE /ml-ads/contributions/{id}` load, edit and delete a contribution and also
   need `ml_metricas.gestionar_aportes_ads` (S7); they write only that table. A contribution's `channel` is
   `product_ads` (the default, a campaign of the Product Ads catalog) or `display` (ml-ads-display-contributions S2: a
-  campaign of the Display catalog, or the advertiser's whole Display account when `campaign_id` is left out). An edit
-  keeps its channel and campaign.
+  campaign of the Display catalog, or the advertiser's whole Display account when `campaign_id` is left out) or
+  `coupon` (ml-coupon-campaigns S3: a stored seller coupon campaign, its seller as `advertiser_id`, over the
+  seller-funded coupon cost attributed to it). An edit keeps its channel and campaign.
 
 Every cost read above carries the `coverage` of the same range (ledger days not fetched, and mismatch days), so a gap is
 never shown as zero spend. A range is `date_from <= date_to` and at most 366 days; `mlas` and `product_ids` take up
 to 500 values; anything else is a 422 with the app's envelope and the offending `field`. A contribution body that
-breaks its own shape (kind, value bounds, two decimals, date order, channel, a Product Ads one without `campaign_id`)
-is FastAPI's standard 422 (`detail[].loc`); an unknown campaign, an overlapping range or an edit that changes the
-channel or the campaign is the app's envelope with `field`. Money is a float with two decimals,
-rounded once here.
+breaks its own shape (kind, value bounds, two decimals, date order, channel, a Product Ads or coupon one without
+`campaign_id`) is FastAPI's standard 422 (`detail[].loc`); an unknown campaign, a coupon seller mismatch, an
+overlapping range or an edit that changes the channel or the campaign is the app's envelope with `field`. Money is a
+float with two decimals, rounded once here.
 """
 
 from __future__ import annotations
@@ -49,8 +66,13 @@ from app.core.database import get_db
 from app.core.exceptions import ErrorCode, api_error
 from app.models.ml_ads import MlAdsCampaignContribution
 from app.models.usuario import Usuario
-from app.services.ml_ads import contributions, read
+from app.services import tplink_solo
+from app.services.ml_ads import contributions, cupones, read
 from app.services.ml_ads.iva import amount_without_iva
+from app.services.ml_coupon_campaigns import report as coupon_report
+from app.services.permisos_modulos import PERMISO_ML_ADS, PERMISO_ML_ADS_CUPONES
+from app.services.permisos_service import PermisosService
+from app.services.tiendas_oficiales import TPLINK_CLAVE, StoreClaveNotConfigured, require_store_ids_for_clave
 
 PERMISO_GANANCIA = "ml_metricas.ver_ganancia"
 PERMISO_APORTES = "ml_metricas.gestionar_aportes_ads"
@@ -60,7 +82,14 @@ MAX_IDS = 500
 router = APIRouter(
     prefix="/ml-ads",
     tags=["ML Ads"],
-    dependencies=[Depends(require_permiso(PERMISO_GANANCIA))],  # first: who may ask comes before what is asked
+    # first: who may ask comes before what is asked. The screen has its own permission (owner 21/12: "no entiendo
+    # porque no tiene un permiso propio"); the figures still need ver_ganancia.
+    dependencies=[Depends(require_permiso(PERMISO_ML_ADS)), Depends(require_permiso(PERMISO_GANANCIA))],
+)
+# ML Ads > Cupones' reads: their own permission alone (owner 21/12: "tp-link no carga nada"). Registered next to
+# `router` (app.main); the pick (POST /cupones/asignaciones) stays on `router`.
+cupones_router = APIRouter(
+    prefix="/ml-ads", tags=["ML Ads"], dependencies=[Depends(require_permiso(PERMISO_ML_ADS_CUPONES))]
 )
 
 
@@ -198,6 +227,26 @@ class AccountLevelOut(BaseModel):
     coverage: CoverageOut
     display: DisplayOut
     brand: BrandOut
+
+
+class CuponesGrupoOut(BaseModel):
+    key: str
+    label: str
+    amount_seller: float
+    amount_total: float
+    ventas: int
+    unidades: int
+
+
+class CuponesReportOut(BaseModel):
+    desde: date
+    hasta: date
+    agrupar: Literal["cupon", "tienda", "mla", "campania"]
+    amount_seller: float
+    amount_total: float
+    ventas: int
+    unidades: int
+    grupos: list[CuponesGrupoOut]
 
 
 # ── Parsing ──────────────────────────────────────────────────────
@@ -387,15 +436,294 @@ def get_display(w: Window = Depends(window), db: Session = Depends(get_db)) -> D
     )
 
 
+@cupones_router.get("/cupones", response_model=CuponesReportOut)
+def get_cupones(
+    desde: date = Query(..., description="Sale day from (accreditation)"),
+    hasta: date = Query(..., description="Sale day to (accreditation)"),
+    agrupar: Literal["cupon", "tienda", "mla", "campania"] = Query("cupon"),
+    user: Usuario = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> CuponesReportOut:
+    """Cupones tab: spend on seller coupon lines (`type=coupon`) in the range, grouped as asked. Report only."""
+    if desde > hasta:
+        raise _unprocessable("desde", "desde must not be after hasta")
+    if (hasta - desde).days + 1 > MAX_DAYS:
+        raise _unprocessable("hasta", f"the range is at most {MAX_DAYS} days")
+    store_ids = _locked_store_ids(db, user)
+    if store_ids is None:
+        _require_every_store(db, user)
+    got = cupones.cupones_report(db, desde, hasta, agrupar, store_ids)
+    return CuponesReportOut(
+        desde=got.desde,
+        hasta=got.hasta,
+        agrupar=got.agrupar,
+        amount_seller=_money(got.amount_seller),
+        amount_total=_money(got.amount_total),
+        ventas=got.ventas,
+        unidades=got.unidades,
+        grupos=[
+            CuponesGrupoOut(
+                key=g.key,
+                label=g.label,
+                amount_seller=_money(g.amount_seller),
+                amount_total=_money(g.amount_total),
+                ventas=g.ventas,
+                unidades=g.unidades,
+            )
+            for g in got.grupos
+        ],
+    )
+
+
+# ── Coupon campaigns: ML against our sales (ml-coupon-campaigns S1, S8) ─────────────
+
+
+class CouponCampaignOut(BaseModel):
+    campaign_id: int
+    ml_id: str
+    name: str
+    status: Optional[str]
+    start_date: Optional[datetime]
+    finish_date: Optional[datetime]
+    percentage: Optional[float]
+    max_discount: Optional[float]
+    synced_at: datetime
+    ml_used_coupons: Optional[int]
+    ml_consumed: Optional[float]
+    our_orders: int
+    our_amount: float
+    diff_orders: Optional[int]
+    diff_amount: Optional[float]
+    refunded_orders: int
+    refunded_amount: float
+    range_cuts_campaign: bool
+    # What the campaign's coupon contributions (channel `coupon`) cover of `our_amount`: income, so the cost they leave
+    # is `net_amount = our_amount - aportes` (ml-coupon-campaigns S3). Null for a TP-Link-only user: no figure of ours.
+    aportes: Optional[float]
+    net_amount: Optional[float]
+    # ML's coupon screen, mirrored: our_orders = "Cantidad de ventas", our_amount = "Presupuesto consumido" (the
+    # `coupon_fee` charges), gross = "Ventas brutas", units = "Unidades vendidas", roi = "Retorno de inversión".
+    tienda: Optional[str]
+    min_purchase: Optional[float]
+    gross: float
+    units: int
+    roi: Optional[float]
+    seller_id: Optional[int] = None
+
+
+class CouponPendingOut(BaseModel):
+    order_id: int
+    detail_index: int
+    item_index: int
+    item_id: Optional[str]
+    sold_at: datetime
+    amount_seller: float
+    how: Literal["oldest", "ml_used", "none"]
+    campaign_id: Optional[int]
+    candidates: list[int]
+
+
+class CouponSectionRowOut(BaseModel):
+    # campaign | sin_asignar | devueltas | pagado_ml | total
+    kind: str
+    campaign_id: Optional[int]
+    amount: float
+    orders: int
+    units: int
+    gross: float
+
+
+class CouponStoreSectionOut(BaseModel):
+    """A store's campaigns plus the explicit rows; they add up to `total`, the store's row of the Cupones tab."""
+
+    tienda: Optional[str]
+    rows: list[CouponSectionRowOut]
+    total: CouponSectionRowOut
+
+
+class CouponCampaignsOut(BaseModel):
+    desde: date
+    hasta: date
+    synced_at: Optional[datetime]
+    campaigns: list[CouponCampaignOut]
+    pending: list[CouponPendingOut]
+    por_regla_orders: int
+    sin_asignar_orders: int
+    devueltas_orders: int
+    sections: list[CouponStoreSectionOut]
+
+
+def _section_row(row: coupon_report.SectionRow) -> CouponSectionRowOut:
+    return CouponSectionRowOut(**{**asdict(row), "amount": _money(row.amount), "gross": _money(row.gross)})
+
+
+class CouponPickIn(BaseModel):
+    order_id: int
+    # -1: a line built from the payment's `coupon_fee` alone (ML never gave the order's discounts), one per item.
+    detail_index: int = Field(ge=-1)
+    item_index: int = Field(ge=0)
+    campaign_id: Optional[int] = None
+
+
+class CouponPickOut(BaseModel):
+    how: Literal["manual", "none"]
+    campaign_id: Optional[int]
+
+
+def _opt_money(value: Optional[Decimal]) -> Optional[float]:
+    return None if value is None else _money(Decimal(value))
+
+
+def _tp_unconfigured() -> Exception:
+    return api_error(
+        status.HTTP_503_SERVICE_UNAVAILABLE, ErrorCode.MISSING_CONFIGURATION, "La tienda TP-Link no está configurada"
+    )
+
+
+def _require_every_store(db: Session, user: Usuario) -> None:
+    """A coupon read without the TP-Link lock covers every store, with the aportes and the net: it needs all of ML Ads
+    (`ml_ads.ver` and `ml_metricas.ver_ganancia`). `tplink.solo` is granted per user, not with the TP-Link role, so
+    `ml_ads.ver_cupones` alone without the lock fails closed (403) instead of opening every store."""
+    svc = PermisosService(db)
+    for codigo in (PERMISO_ML_ADS, PERMISO_GANANCIA):
+        if not svc.tiene_permiso(user, codigo):
+            raise api_error(
+                status.HTTP_403_FORBIDDEN,
+                ErrorCode.INSUFFICIENT_PERMISSIONS,
+                f"Sin el límite a la tienda TP-Link, ver los cupones requiere el permiso: {codigo}",
+            )
+
+
+def _locked_store_ids(db: Session, user: Usuario) -> Optional[set[int]]:
+    """The store ids a TP-Link-only user is locked to (the `tplink` clave); None for everyone else. Fails closed (503)
+    when the TP-Link store is not configured."""
+    if not tplink_solo.es_tplink_solo(db, user):
+        return None
+    try:
+        return {int(store_id) for store_id in require_store_ids_for_clave(db, TPLINK_CLAVE)}
+    except StoreClaveNotConfigured:
+        raise _tp_unconfigured()
+
+
+def _locked_tienda(db: Session, user: Usuario) -> Optional[str]:
+    """The store a TP-Link-only user is locked to (the `tplink` clave's name); None for everyone else. Fails closed
+    (503) when the TP-Link store is not configured or has no name."""
+    if not tplink_solo.es_tplink_solo(db, user):
+        return None
+    try:
+        ids = require_store_ids_for_clave(db, TPLINK_CLAVE)
+    except StoreClaveNotConfigured:
+        raise _tp_unconfigured()
+    name = coupon_report.store_names(db).get(int(ids[0]))
+    if name is None:
+        raise _tp_unconfigured()
+    return name
+
+
+@cupones_router.get("/cupones/campanias", response_model=CouponCampaignsOut)
+def get_coupon_campaigns(
+    desde: date = Query(..., description="Sale day from (accreditation)"),
+    hasta: date = Query(..., description="Sale day to (accreditation)"),
+    user: Usuario = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> CouponCampaignsOut:
+    """Each stored seller coupon campaign live in the range: ML's used coupons and consumed budget (as the worker last
+    stored them) next to the range's seller-funded sales attributed to it, and the difference (ours minus ML's); what
+    its coupon aportes cover of that cost and the net it leaves. Per store, the campaign rows plus the explicit rows
+    (`sections`) add up to the store's row of the Cupones tab (`GET /cupones?agrupar=tienda`). The range's lines the
+    tie-break decided (`ml_used`: ML's used-coupon count; `oldest`: no ML count) or with no campaign come apart, for a
+    manual pick. A TP-Link-only user (`tplink.solo`)
+    sees only the TP-Link store's campaigns and lines, without the aportes nor the net. Report only."""
+    if desde > hasta:
+        raise _unprocessable("desde", "desde must not be after hasta")
+    if (hasta - desde).days + 1 > MAX_DAYS:
+        raise _unprocessable("hasta", f"the range is at most {MAX_DAYS} days")
+    tienda = _locked_tienda(db, user)
+    if tienda is None:
+        _require_every_store(db, user)
+    got = coupon_report.campaigns_report(db, desde, hasta, tienda)
+    # The aportes and the net are ours: never for a TP-Link-only user, and only with ver_ganancia.
+    propias = tienda is None and PermisosService(db).tiene_permiso(user, PERMISO_GANANCIA)
+    return CouponCampaignsOut(
+        desde=got.desde,
+        hasta=got.hasta,
+        synced_at=got.synced_at,
+        campaigns=[
+            CouponCampaignOut(
+                **{
+                    **asdict(c),
+                    "percentage": None if c.percentage is None else float(c.percentage),
+                    "max_discount": _opt_money(c.max_discount),
+                    "ml_consumed": _opt_money(c.ml_consumed),
+                    "our_amount": _money(c.our_amount),
+                    "diff_amount": _opt_money(c.diff_amount),
+                    "refunded_amount": _money(c.refunded_amount),
+                    "aportes": _money(c.aportes) if propias else None,
+                    "net_amount": _money(c.net_amount) if propias else None,
+                    "min_purchase": _opt_money(c.min_purchase),
+                    "gross": _money(c.gross),
+                    "roi": None if c.roi is None else float(c.roi),
+                }
+            )
+            for c in got.campaigns
+        ],
+        pending=[
+            CouponPendingOut(
+                **{**asdict(p), "amount_seller": _money(p.amount_seller), "candidates": list(p.candidates)}
+            )
+            for p in got.pending
+        ],
+        por_regla_orders=got.por_regla_orders,
+        sin_asignar_orders=got.sin_asignar_orders,
+        devueltas_orders=got.devueltas_orders,
+        sections=[
+            CouponStoreSectionOut(
+                tienda=section.tienda, rows=[_section_row(r) for r in section.rows], total=_section_row(section.total)
+            )
+            for section in got.sections
+        ],
+    )
+
+
+@router.post(
+    "/cupones/asignaciones",
+    response_model=CouponPickOut,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_permiso(PERMISO_APORTES))],
+)
+def pick_coupon_campaign(
+    body: CouponPickIn, user: Usuario = Depends(get_current_user), db: Session = Depends(get_db)
+) -> CouponPickOut:
+    """A manual pick of a seller-funded coupon line's campaign (owner S8). A line several campaigns match (a tie-break gave
+    it one) takes another of them; a line with none takes any stored campaign; `campaign_id: null` puts it back
+    to "Sin asignar". Each pick is a new row with who and when (the audit trail)."""
+    try:
+        got = coupon_report.pick(
+            db,
+            (body.order_id, body.detail_index, body.item_index),
+            body.campaign_id,
+            int(user.id),
+            _locked_tienda(db, user),
+        )
+    except coupon_report.LineNotFound:
+        raise api_error(
+            status.HTTP_404_NOT_FOUND, ErrorCode.NOT_FOUND, "no seller-funded coupon line with that key"
+        ) from None
+    except coupon_report.PickRefused:
+        raise _unprocessable("campaign_id", "that campaign is not one this line may take") from None
+    return CouponPickOut(how=got.how, campaign_id=got.campaign_id)
+
+
 # ── Brand contributions (ml-ads-brand-contribution) ─────────────
 
 
 class ContributionIn(BaseModel):
     """`percentage`: 0 < value <= 100. `fixed_amount`: money > 0 with its `settlement` (S6). Both with at most two
     decimals (S4). `channel` defaults to Product Ads, which needs `campaign_id`; a Display one without it covers the
-    advertiser's whole Display account (ml-ads-display-contributions S2)."""
+    advertiser's whole Display account (ml-ads-display-contributions S2). A `coupon` one names a stored seller coupon
+    campaign (`campaign_id`) and its seller as `advertiser_id` (ml-coupon-campaigns S3)."""
 
-    channel: Literal["product_ads", "display"] = "product_ads"
+    channel: Literal["product_ads", "display", "coupon"] = "product_ads"
     advertiser_id: int
     campaign_id: Optional[int] = None
     kind: Literal["percentage", "fixed_amount"]
@@ -424,6 +752,8 @@ class ContributionIn(BaseModel):
             raise ValueError("date_from must not be after date_to")
         if self.channel == "product_ads" and self.campaign_id is None:
             raise ValueError("a Product Ads contribution names its campaign_id; only Display covers a whole account")
+        if self.channel == "coupon" and self.campaign_id is None:
+            raise ValueError("a coupon contribution names its coupon campaign_id; only Display covers a whole account")
         return self
 
 

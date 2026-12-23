@@ -5,10 +5,13 @@ to GBP.
 - Contacts: GBP's phones (`cust_phone1`, `cust_cellphone`) and email (`cust_email`) come first and win; ours
   (manual or from a WhatsApp chat) are listed after them. A value of ours equal to a GBP one (normalized) is not
   repeated; one that differs is shown next to it.
-- Vendedor: GBP's when it is a person; when GBP has a generic one (`VENDEDORES_GENERICOS`) or none, the one assigned
-  in Pricing; else none ("Sin asignar"). Only those customers can be assigned one.
+- Vendedor: the one assigned in Pricing (`cliente_vendedor`) wins; else GBP's when it is a person; else none ("Sin
+  asignar"). Any customer can be assigned one (owner 17/12: "Que los usuarios que ya existe se puede sobreescribir el
+  vendedor, por lo menos con un permiso especial", e.g. customers of sellers who left), by whoever has
+  `clientes.asignar_vendedor`, or by the customer's current seller handing it to another ("También el vendedor que lo
+  tiene"). Customers created from Pricing get their real seller here: GBP gives them "Pricing".
 
-Every write is audited in `auditoria` (who, when, previous and new value), `item_id` = the customer's cust_id."""
+Every write is audited in `auditoria` (who, when, previous and new value), `entidad_id` = the customer's cust_id."""
 
 from __future__ import annotations
 
@@ -22,17 +25,31 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.exc import StaleDataError
 
-from app.models.auditoria import Auditoria, TipoAccion
+from app.core.config import settings
+from app.models.auditoria import Auditoria, TipoAccion, de_entidad
 from app.models.cliente_contacto import ClienteContacto, ClienteVendedor
 from app.models.tb_customer import TBCustomer
 from app.models.tb_salesman import TBSalesman
+from app.models.usuario import Usuario
+from app.services.permisos_service import PermisosService
+from app.services.telefonos import normalizar as normalizar_telefono
 
 COMP_ID = 1
 # GBP's placeholder vendedores (owner L14: "Vendedor ML", "Vendedor Web", "VENDEDOR TN"): a customer with one of
 # them (or none) can be assigned a vendedor in Pricing. Not `vendedores_excluidos`: that list holds people too.
 VENDEDORES_GENERICOS = frozenset({10, 14, 22})
+
+
+def genericos() -> frozenset[int]:
+    """GBP's placeholder vendedores: the fixed ones plus GBP's "Pricing" seller when configured
+    (`GBP_VENDEDOR_PRICING_SM_ID`, the general WS user's cliente base gives it to every customer created from Pricing)."""
+    pricing = settings.GBP_VENDEDOR_PRICING_SM_ID
+    return VENDEDORES_GENERICOS | {pricing} if pricing else VENDEDORES_GENERICOS
+
+
+PERMISO_VENDEDOR = "clientes.asignar_vendedor"
 TIPOS = ("telefono", "email")
-FUENTES = ("manual", "whatsapp")
+FUENTES = ("manual", "whatsapp", "mail")
 _EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
@@ -56,7 +73,7 @@ class Contacto:
 class VendedorCliente:
     """The effective vendedor (`sm_id`/`nombre`, None = "Sin asignar") and where it comes from (`fuente`: gbp or
     pricing); GBP's own one too (`gbp_*`, a generic placeholder included) so both are shown when they differ.
-    `asignable`: GBP's is generic or empty, so Pricing may assign one."""
+    `asignable`: the user asking may change it (`clientes.asignar_vendedor`, or it is their own customer)."""
 
     sm_id: Optional[int]
     nombre: Optional[str]
@@ -74,15 +91,11 @@ class DatosCliente:
 
 
 def normalizar(tipo: str, valor: str) -> str:
-    """The comparable form of a value: an email lowercased; a phone's digits with the country/trunk prefixes dropped
-    (`549`/`54` + 10 digits, `0` + 10 digits), as the WhatsApp linking compares them."""
+    """The comparable form of a value: an email lowercased; a phone as the Anura calls and the WhatsApp chats compare
+    it (`services.telefonos`: country/trunk prefixes and an old `15` dropped)."""
     if tipo == "email":
         return valor.strip().lower()
-    digits = re.sub(r"\D", "", valor)
-    for prefix in ("549", "54", "0"):
-        if digits.startswith(prefix) and len(digits) == len(prefix) + 10:
-            return digits[len(prefix) :]
-    return digits
+    return normalizar_telefono(valor)
 
 
 def texto(value: Optional[str]) -> Optional[str]:
@@ -90,7 +103,7 @@ def texto(value: Optional[str]) -> Optional[str]:
     return value.strip() or None if value else None
 
 
-def _nombres(db: Session, sm_ids: Iterable[Optional[int]]) -> Dict[int, str]:
+def nombres_vendedores(db: Session, sm_ids: Iterable[Optional[int]]) -> Dict[int, str]:
     ids = sorted({i for i in sm_ids if i})
     if not ids:
         return {}
@@ -118,8 +131,13 @@ def _asignados(db: Session, cust_ids: List[int]) -> Dict[int, int]:
     return {a.cust_id: a.sm_id for a in rows}
 
 
-def datos_clientes(db: Session, cust_ids: Iterable[int]) -> Dict[int, DatosCliente]:
-    """The effective phones, emails and vendedor of GBP customers (those in our mirror; others are absent)."""
+def puede_asignar_todos(db: Session, usuario: Optional[Usuario]) -> bool:
+    return usuario is not None and PermisosService(db).tiene_permiso(usuario, PERMISO_VENDEDOR)
+
+
+def datos_clientes(db: Session, cust_ids: Iterable[int], usuario: Optional[Usuario] = None) -> Dict[int, DatosCliente]:
+    """The effective phones, emails and vendedor of GBP customers (those in our mirror; others are absent). With
+    `usuario`, each vendedor tells whether that user may change it; without one, nobody may."""
     ids = sorted(set(cust_ids))
     if not ids:
         return {}
@@ -137,7 +155,7 @@ def datos_clientes(db: Session, cust_ids: Iterable[int]) -> Dict[int, DatosClien
     }
     propios = _propios(db, list(gbp))
     asignados = _asignados(db, list(gbp))
-    nombres = _nombres(db, [r.sm_id for r in gbp.values()] + list(asignados.values()))
+    nombres = nombres_vendedores(db, [r.sm_id for r in gbp.values()] + list(asignados.values()))
 
     out: Dict[int, DatosCliente] = {}
     for cust_id, r in gbp.items():
@@ -158,16 +176,26 @@ def datos_clientes(db: Session, cust_ids: Iterable[int]) -> Dict[int, DatosClien
                     lista.append(Contacto(tipo, c.valor, c.fuente, c.id))
         datos.vendedor = _vendedor(r.sm_id, asignados.get(cust_id), nombres)
         out[cust_id] = datos
+    para_usuario(db, out.values(), usuario)
     return out
 
 
+def para_usuario(db: Session, datos: Iterable[Optional[DatosCliente]], usuario: Optional[Usuario]) -> None:
+    """Set each vendedor's `asignable` for this user: `clientes.asignar_vendedor`, or it is their own customer."""
+    todos = puede_asignar_todos(db, usuario)
+    propio = getattr(usuario, "sm_id", None)
+    for d in datos:
+        if d is not None and d.vendedor is not None:
+            d.vendedor.asignable = todos or (propio is not None and propio == d.vendedor.sm_id)
+
+
 def _vendedor(gbp_sm_id: Optional[int], asignado: Optional[int], nombres: Dict[int, str]) -> VendedorCliente:
+    """Pricing's wins; else GBP's person; else none. `asignable` is the caller's to set."""
     gbp_sm_id = gbp_sm_id or None
-    asignable = gbp_sm_id is None or gbp_sm_id in VENDEDORES_GENERICOS
-    if not asignable:
-        sm_id, fuente = gbp_sm_id, "gbp"
-    elif asignado:
+    if asignado:
         sm_id, fuente = asignado, "pricing"
+    elif gbp_sm_id is not None and gbp_sm_id not in genericos():
+        sm_id, fuente = gbp_sm_id, "gbp"
     else:
         sm_id, fuente = None, None
     return VendedorCliente(
@@ -176,7 +204,7 @@ def _vendedor(gbp_sm_id: Optional[int], asignado: Optional[int], nombres: Dict[i
         fuente=fuente,
         gbp_sm_id=gbp_sm_id,
         gbp_nombre=nombres.get(gbp_sm_id) if gbp_sm_id else None,
-        asignable=asignable,
+        asignable=False,
     )
 
 
@@ -186,7 +214,7 @@ def _asignable():
     return (
         TBSalesman.comp_id == COMP_ID,
         TBSalesman.sm_disabled.isnot(True),
-        TBSalesman.sm_id.notin_(VENDEDORES_GENERICOS),
+        TBSalesman.sm_id.notin_(genericos()),
     )
 
 
@@ -196,7 +224,13 @@ def vendedores_asignables(db: Session) -> List[Tuple[int, str]]:
     return sorted(((r.sm_id, texto(r.sm_name) or f"Vendedor {r.sm_id}") for r in rows), key=lambda v: v[1].lower())
 
 
-def _cliente(db: Session, cust_id: int) -> TBCustomer:
+def es_asignable(db: Session, sm_id: int) -> bool:
+    """`sm_id` is an enabled person of company 1 (what the selector offers)."""
+    return db.scalar(select(TBSalesman.sm_id).where(*_asignable(), TBSalesman.sm_id == sm_id).limit(1)) is not None
+
+
+def cliente_existente(db: Session, cust_id: int) -> TBCustomer:
+    """The GBP customer (company 1), else ContactoError 404."""
     cliente = db.scalar(select(TBCustomer).where(TBCustomer.comp_id == COMP_ID, TBCustomer.cust_id == cust_id))
     if cliente is None:
         raise ContactoError("Cliente no encontrado", status=404)
@@ -208,7 +242,7 @@ def _auditar(
 ) -> None:
     db.add(
         Auditoria(
-            item_id=cust_id,
+            **de_entidad(tipo, cust_id),
             usuario_id=usuario_id,
             tipo_accion=tipo,
             valores_anteriores=antes,
@@ -218,10 +252,10 @@ def _auditar(
 
 
 def agregar_contacto(
-    db: Session, cust_id: int, tipo: str, valor: str, usuario_id: int, fuente: str = "manual"
+    db: Session, cust_id: int, tipo: str, valor: str, usuario_id: int, fuente: str = "manual", commit: bool = True
 ) -> ClienteContacto:
     """Add a phone or email to a GBP customer (ours; GBP untouched). Refused when invalid or already there (GBP's or
-    ours, normalized). Audited. Commits."""
+    ours, normalized). Audited. Commits, unless `commit` is False (a caller's larger change, e.g. a WhatsApp link)."""
     if tipo not in TIPOS:
         raise ContactoError("Tipo de contacto inválido")
     if fuente not in FUENTES:
@@ -232,7 +266,7 @@ def agregar_contacto(
         raise ContactoError("El email no es válido")
     if tipo == "telefono" and len(clave) < 8:
         raise ContactoError("El teléfono necesita al menos 8 dígitos")
-    _cliente(db, cust_id)
+    cliente_existente(db, cust_id)
     datos = datos_clientes(db, [cust_id])[cust_id]
     existentes = datos.telefonos if tipo == "telefono" else datos.emails
     if any(normalizar(tipo, c.valor) == clave for c in existentes):
@@ -255,13 +289,15 @@ def agregar_contacto(
         None,
         {"contacto_id": contacto.id, "tipo": tipo, "valor": valor, "fuente": fuente},
     )
-    db.commit()
+    if commit:
+        db.commit()
     return contacto
 
 
-def borrar_contacto(db: Session, cust_id: int, contacto_id: int, usuario_id: int) -> None:
-    """Remove one of our contacts of the customer (kept as removed). GBP's cannot be removed here. Audited. Commits."""
-    _cliente(db, cust_id)
+def borrar_contacto(db: Session, cust_id: int, contacto_id: int, usuario_id: int, commit: bool = True) -> None:
+    """Remove one of our contacts of the customer (kept as removed). GBP's cannot be removed here. Audited. Commits,
+    unless `commit` is False (a caller's larger change, e.g. undoing a WhatsApp link)."""
+    cliente_existente(db, cust_id)
     contacto = db.scalar(
         select(ClienteContacto).where(
             ClienteContacto.id == contacto_id,
@@ -288,25 +324,31 @@ def borrar_contacto(db: Session, cust_id: int, contacto_id: int, usuario_id: int
         {"contacto_id": contacto.id, "tipo": contacto.tipo, "valor": contacto.valor, "fuente": contacto.fuente},
         None,
     )
-    db.commit()
+    if commit:
+        db.commit()
 
 
-def asignar_vendedor(db: Session, cust_id: int, sm_id: Optional[int], usuario_id: int) -> None:
-    """Assign (or with None, remove) the Pricing vendedor of a customer whose GBP vendedor is generic or empty. The
-    vendedor must be an enabled person (not a generic placeholder). Removing is always allowed, so an assignment left
-    from when GBP's was generic can be cleared. Audited with the previous one. Commits."""
-    cliente = _cliente(db, cust_id)
-    # A real GBP vendedor wins; an assignment left from when GBP's was generic can still be removed.
-    if sm_id is not None and cliente.sm_id and cliente.sm_id not in VENDEDORES_GENERICOS:
-        raise ContactoError("El cliente ya tiene vendedor en GBP: se cambia en GBP", status=409)
-    if sm_id is not None:
-        if sm_id in VENDEDORES_GENERICOS:
-            raise ContactoError("Elegí un vendedor, no uno genérico")
-        activo = db.scalar(select(TBSalesman.sm_id).where(*_asignable(), TBSalesman.sm_id == sm_id).limit(1))
-        if activo is None:
-            raise ContactoError("Vendedor inexistente o deshabilitado")
+def asignar_vendedor(db: Session, cust_id: int, sm_id: Optional[int], usuario: Usuario) -> None:
+    """Assign (or with None, remove) the Pricing vendedor of a customer, over GBP's whatever it is (owner 17/12). With
+    `clientes.asignar_vendedor` any customer; without it, only the customer's current vendedor, handing it to another
+    one (403 otherwise, and for removing). The vendedor must be an enabled person (not a generic placeholder).
+    Audited with the previous one. Commits."""
+    cliente = cliente_existente(db, cust_id)
     actual = db.get(ClienteVendedor, cust_id)
     anterior = actual.sm_id if actual else None
+    if not puede_asignar_todos(db, usuario):
+        efectivo = _vendedor(cliente.sm_id, anterior, {}).sm_id
+        if sm_id is None or usuario.sm_id is None or usuario.sm_id != efectivo:
+            raise ContactoError(
+                "Solo el vendedor del cliente o quien tenga el permiso de asignar vendedores lo puede cambiar",
+                status=403,
+            )
+    if sm_id is not None:
+        if sm_id in genericos():
+            raise ContactoError("Elegí un vendedor, no uno genérico")
+        if not es_asignable(db, sm_id):
+            raise ContactoError("Vendedor inexistente o deshabilitado")
+    usuario_id = usuario.id
     if anterior == sm_id:
         return
     try:
@@ -335,7 +377,7 @@ def asignar_vendedor(db: Session, cust_id: int, sm_id: Optional[int], usuario_id
     except (IntegrityError, StaleDataError) as error:
         # Another user assigned (primary key) or removed (row gone) this customer's vendedor since it was read.
         raise ContactoError("Otro usuario acaba de asignar el vendedor: recargá la vista", status=409) from error
-    nombres = _nombres(db, [anterior, sm_id])
+    nombres = nombres_vendedores(db, [anterior, sm_id])
     _auditar(
         db,
         usuario_id,

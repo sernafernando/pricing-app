@@ -5,7 +5,7 @@ Se actualiza mediante un script de agregación que lee de tb_item_transactions +
 Filtra por df_id 113, 114 (facturas de Tienda Nube)
 """
 
-from sqlalchemy import Column, Integer, BigInteger, String, Numeric, DateTime, Date, Boolean, Text
+from sqlalchemy import Column, Integer, BigInteger, String, Numeric, DateTime, Date, Boolean, Text, text
 from sqlalchemy.sql import func
 from app.core.database import Base
 
@@ -87,6 +87,8 @@ class VentaTiendaNubeMetrica(Base):
     # Cálculos finales
     ganancia = Column(Numeric(18, 2))  # monto_total - costo_total - comision_monto
     markup_porcentaje = Column(Numeric(10, 2))  # (monto_total / (costo_total + comision)) - 1
+    # A cost typed by hand on this row (`ventas.editar_costo`): no automatic re-cost (cron, costo SI, Costo D) overwrites it.
+    costo_manual = Column(Boolean, nullable=False, default=False, server_default=text("false"))
 
     # Flag para indicar si es un combo
     es_combo = Column(Boolean, default=False)

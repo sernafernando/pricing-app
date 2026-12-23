@@ -37,6 +37,15 @@ vi.mock('react-router-dom', async () => {
 });
 
 vi.mock('../../services/api', () => ({
+  // The audit's table imports these from Publicaciones ML's cells; never called here.
+  preciosAPI: {},
+  promocionesAPI: {},
+  offsetsGananciaAPI: {},
+  mlItemOverridesAPI: {},
+  productoBanlistAPI: {},
+  productosPropiosAPI: {},
+  // The stock audit's panels import it; this test denies their permission (MetricasML.auditoria.test.jsx has them).
+  publicacionesMlAPI: { stockAudit: vi.fn(), items: vi.fn() },
   default: {
     get: vi.fn(),
     post: vi.fn(),
@@ -53,7 +62,7 @@ vi.mock('../../services/api', () => ({
 }));
 
 vi.mock('../../contexts/PermisosContext', () => ({
-  usePermisos: () => ({ permisos: [], tienePermiso: () => true, cargandoPermisos: false }),
+  usePermisos: () => ({ permisos: [], tienePermiso: (code) => code !== 'ml_publicaciones.ver_auditoria_stock', cargandoPermisos: false }),
   PermisosProvider: ({ children }) => children,
 }));
 
@@ -163,15 +172,19 @@ describe('Métricas canal (visual)', () => {
       expect(new Set(tops).size).toBe(1);
       expect(wrapped(kpis.querySelectorAll('[data-kpi-value]'))).toEqual([]);
       expect(document.querySelectorAll('ol[aria-label="Ventas por día"] li')).toHaveLength(31);
-      // C5: the period cost right after Total Gauss, its money on one line; the top salespeople as chips.
+      // C5: the period cost right after Total Gauss, its money on one line.
       const leafHeaders = [...document.querySelectorAll('thead tr:last-child th')].map((th) => th.textContent.trim());
       expect(leafHeaders[leafHeaders.indexOf('Total Gauss') + 1]).toBe('Costo (Costo D)');
       expect(wrapped(document.querySelectorAll('td[data-col-id="costo_canal"] [data-money]'))).toEqual([]);
-      const vendedores = document.querySelector('[role="group"][aria-label="Vendedores"]');
-      // Todos, the top 3 and "Otro": the rest are a checklist behind a button since several can be chosen (vpf-vendedores-multi).
-      expect(vendedores.querySelectorAll('button')).toHaveLength(5);
-      expect(vendedores.querySelector('button[aria-label="Otro"]')).not.toBeNull();
-      expect(vendedores.closest('div[class*="filterBand"]').getClientRects()).toHaveLength(1);
+      // The salesperson filter is one button like Marca (metricas-vendedor-scope S1): no chips, one line.
+      expect(document.querySelector('[role="group"][aria-label="Vendedores"]')).toBeNull();
+      const vendedor = document.querySelector('button[data-filter="vendedores"]');
+      expect(vendedor.getAttribute('aria-label')).toBe('Vendedor: Todos los vendedores');
+      // Same box as the Marca button it is built on: its label on one line, not taller.
+      const marca = document.querySelector('button[data-filter="marcas"]');
+      expect(vendedor.getBoundingClientRect().height).toBe(marca.getBoundingClientRect().height);
+      expect(vendedor.getClientRects()).toHaveLength(1);
+      expect(vendedor.closest('div[class*="filterBand"]').getClientRects()).toHaveLength(1);
       screen.unmount();
     });
   }

@@ -136,6 +136,30 @@ const linkedFacturas = (pedido) => {
   return [];
 };
 
+// "Actualizar OC" summary: one sentence per OC with the line changes the backend returned.
+const RESUMEN_ACCIONES = [
+  ['quitada', 'línea quitada', 'líneas quitadas'],
+  [
+    'quitada_con_recepcion',
+    'línea borrada en GBP con recepción (queda en 0)',
+    'líneas borradas en GBP con recepción (quedan en 0)',
+  ],
+  ['cantidad_bajada', 'cantidad bajada', 'cantidades bajadas'],
+  ['cantidad_subida', 'cantidad subida', 'cantidades subidas'],
+  ['sobrante', 'sobrante marcado', 'sobrantes marcados'],
+  ['agregada', 'línea agregada', 'líneas agregadas'],
+  ['actualizada', 'línea con datos actualizados', 'líneas con datos actualizados'],
+];
+
+const resumenCambiosOc = (row) => {
+  const cambios = row?.cambios || [];
+  const partes = RESUMEN_ACCIONES.map(([accion, singular, plural]) => {
+    const n = cambios.filter((c) => c?.accion === accion).length;
+    return n > 0 ? `${n} ${n === 1 ? singular : plural}` : null;
+  }).filter(Boolean);
+  return `OC #${row?.oc_poh_id}: ${partes.length > 0 ? partes.join(', ') : 'sin cambios'}.`;
+};
+
 /** Group detalle lines into stacked OC blocks (one table per oc_poh_id). */
 const ocDetalleBlocks = (ocDetalle) => {
   const lines = Array.isArray(ocDetalle?.lines) ? ocDetalle.lines : [];
@@ -168,12 +192,16 @@ export default function ModalPedidoDetalle({ pedidoId, onClose }) {
     desvinculaOc,
     fetchOcDetalle,
     syncOcs,
+    editarSobrante,
+    borrarSobrante,
   } = useComprasPedidos();
   const { resolverFaltantes } = useRecepcionDeposito();
   const { tienePermiso } = usePermisos();
 
   const canGestionar = tienePermiso('administracion.gestionar_ordenes_compra');
   const canAjustarTC = tienePermiso('administracion.ajustar_cc_proveedor_manual');
+  // Owner 15/12: refreshing the OC of a controlled pedido, and correcting sobrantes, need their own permission.
+  const canActualizarOcControlada = tienePermiso('administracion.actualizar_oc_controlada');
 
   const [pedido, setPedido] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -194,6 +222,8 @@ export default function ModalPedidoDetalle({ pedidoId, onClose }) {
   const [errorOC, setErrorOC] = useState(null);
   const [successOC, setSuccessOC] = useState(null);
   const [ocDetalle, setOcDetalle] = useState(null);
+  const [sobranteEditando, setSobranteEditando] = useState(null); // { id, valor }
+  const [guardandoSobrante, setGuardandoSobrante] = useState(false);
   const [loadingOcDetalle, setLoadingOcDetalle] = useState(false);
 
   // F2 — ND/NC variance circuit.
@@ -365,7 +395,6 @@ export default function ModalPedidoDetalle({ pedidoId, onClose }) {
 
   const handleSyncOC = useCallback(async () => {
     if (!pedido?.id) return;
-    if (pedido.estado === 'controlado' || pedido.estado === 'con_faltantes') return;
     setSyncingOC(true);
     setErrorOC(null);
     setSuccessOC(null);
@@ -390,12 +419,15 @@ export default function ModalPedidoDetalle({ pedidoId, onClose }) {
         const orphanedPods = row?.deleted_pod_ids_with_local_activity || [];
         if (orphanedPods.length > 0) {
           warnings.push(
-            `${oc}: se quitaron líneas que ya tenían arribos/ingresos cargados (pod_id: ${orphanedPods.join(', ')}). Revisá el progreso de esas líneas en Depósito.`
+            `${oc}: se quitaron líneas borradas en GBP que tenían arribos cargados sin ingresos (pod_id: ${orphanedPods.join(', ')}). Revisá el progreso de esas líneas en Depósito.`
           );
         }
       });
-      if (warnings.length > 0) {
-        setErrorOC(warnings.join(' '));
+      const hasSummary = synced.length > 0 && synced.every((row) => Array.isArray(row?.cambios));
+      // Warnings show in addition to the change summary, never instead of it.
+      if (warnings.length > 0) setErrorOC(warnings.join(' '));
+      if (hasSummary) {
+        setSuccessOC(synced.map(resumenCambiosOc).join(' '));
       } else {
         setSuccessOC(
           lineChanges > 0
@@ -412,7 +444,7 @@ export default function ModalPedidoDetalle({ pedidoId, onClose }) {
     } finally {
       setSyncingOC(false);
     }
-  }, [syncOcs, pedido?.id, pedido?.estado, fetchDetalle]);
+  }, [syncOcs, pedido?.id, fetchDetalle]);
 
   // Feature D — al corregir se crea un clon. Cierra este modal y propaga el
   // ID del clon al padre para que abra el modal del clon (flujo fluido).
@@ -577,15 +609,40 @@ export default function ModalPedidoDetalle({ pedidoId, onClose }) {
 
   const linkedOcs = linkedOcTriples(pedido);
   const facturasErp = linkedFacturas(pedido);
+  const guardarSobrante = useCallback(
+    async (sobranteId, cantidad) => {
+      if (!pedido?.id) return;
+      setGuardandoSobrante(true);
+      setErrorOC(null);
+      try {
+        if (cantidad === null) {
+          await borrarSobrante(pedido.id, sobranteId);
+        } else {
+          await editarSobrante(pedido.id, sobranteId, cantidad);
+        }
+        setSobranteEditando(null);
+        await fetchDetalle();
+      } catch (err) {
+        // A 422 carries a list of validation errors: only a plain string is shown as is.
+        const mensaje = [err.response?.data?.detail, err.response?.data?.error?.message].find(
+          (m) => typeof m === 'string' && m.length > 0
+        );
+        setErrorOC(mensaje || 'No se pudo corregir el sobrante.');
+      } finally {
+        setGuardandoSobrante(false);
+      }
+    },
+    [pedido?.id, borrarSobrante, editarSobrante, fetchDetalle]
+  );
+
   const ocBlocks = ocDetalleBlocks(ocDetalle);
   const canVincularOc = Boolean(pedido && canGestionar && pedido.tipo !== 'servicio');
-  // Mirror sync is blocked once depósito control started/finished — ingresos would
-  // drift vs live OC qty. `recibido` (arrival only) stays allowed.
+  // Owner 15/12: on a controlled pedido it needs "Actualizar OC controlada"; without it, blocked as before.
   const syncOcBloqueado =
-    pedido?.estado === 'controlado' || pedido?.estado === 'con_faltantes';
+    ['controlado', 'con_faltantes'].includes(pedido?.estado) && !canActualizarOcControlada;
   const syncOcTitle = syncOcBloqueado
-    ? 'No se puede actualizar la OC: el pedido ya tiene control de depósito. Revertí el control desde Depósito primero.'
-    : 'Actualizar líneas/saldos desde el ERP (incluye procesado en GBP; no corrige recepciones locales)';
+    ? 'El pedido ya fue controlado: actualizar su OC requiere el permiso "Actualizar OC controlada"'
+    : 'Actualizar líneas/saldos desde el ERP: solo toca las líneas que cambiaron en GBP; las unidades nuevas quedan pendientes y, si una línea baja por debajo de lo recibido, el exceso queda como sobrante';
 
   return (
     <div className={styles.modalOverlay}>
@@ -619,7 +676,14 @@ export default function ModalPedidoDetalle({ pedidoId, onClose }) {
               <div>
                 <span className={styles.infoLabel}>Estado</span>
                 <div className={styles.infoValue}>
-                  <EstadoBadge variant="pedido" estado={pedido.estado} size="md" />
+                  <EstadoBadge
+                    variant="pedido"
+                    ejePago
+                    estado={pedido.estado}
+                    pagadoEn={pedido.pagado_en}
+                    saldo={pedido.saldo_pendiente}
+                    size="md"
+                  />
                 </div>
               </div>
               <div>
@@ -1290,6 +1354,7 @@ export default function ModalPedidoDetalle({ pedidoId, onClose }) {
                               <th>Descripción</th>
                               <th className={styles.thCenter}>Qty OC</th>
                               <th className={styles.thCenter}>Saldo pendiente</th>
+                              <th className={styles.thCenter}>Sobrante</th>
                               <th className={styles.thCenter}>GBP</th>
                             </tr>
                           </thead>
@@ -1309,6 +1374,79 @@ export default function ModalPedidoDetalle({ pedidoId, onClose }) {
                                 </td>
                                 <td className={styles.tdCenter}>
                                   {Number(line.saldo_pendiente ?? 0).toLocaleString('es-AR')}
+                                </td>
+                                <td className={styles.tdCenter}>
+                                  {sobranteEditando?.id === line.sobrante_id && line.sobrante_id != null ? (
+                                    <span className={styles.sobranteEdicion}>
+                                      <input
+                                        type="number"
+                                        min="1"
+                                        step="1"
+                                        className={styles.sobranteInput}
+                                        aria-label={`Sobrante de ${line.item_nombre || line.pod_id}`}
+                                        value={sobranteEditando.valor}
+                                        onChange={(e) =>
+                                          setSobranteEditando({ id: line.sobrante_id, valor: e.target.value })
+                                        }
+                                      />
+                                      <button
+                                        type="button"
+                                        className={styles.btnGhost}
+                                        aria-label="Guardar sobrante"
+                                        disabled={
+                                          guardandoSobrante ||
+                                          !Number.isInteger(Number(sobranteEditando.valor)) ||
+                                          !(Number(sobranteEditando.valor) > 0)
+                                        }
+                                        onClick={() =>
+                                          guardarSobrante(line.sobrante_id, Number(sobranteEditando.valor))
+                                        }
+                                      >
+                                        Guardar
+                                      </button>
+                                      <button
+                                        type="button"
+                                        className={styles.btnGhost}
+                                        onClick={() => setSobranteEditando(null)}
+                                      >
+                                        Cancelar
+                                      </button>
+                                    </span>
+                                  ) : Number(line.sobrante ?? 0) > 0 ? (
+                                    <span className={styles.sobranteEdicion}>
+                                      <span title="Unidades recibidas por encima de la cantidad actual de la OC">
+                                        {Number(line.sobrante).toLocaleString('es-AR')}
+                                      </span>
+                                      {canActualizarOcControlada && line.sobrante_id != null && (
+                                        <>
+                                          <button
+                                            type="button"
+                                            className={styles.btnGhost}
+                                            aria-label={`Corregir sobrante de ${line.item_nombre || line.pod_id}`}
+                                            onClick={() =>
+                                              setSobranteEditando({
+                                                id: line.sobrante_id,
+                                                valor: String(Number(line.sobrante)),
+                                              })
+                                            }
+                                          >
+                                            Corregir
+                                          </button>
+                                          <button
+                                            type="button"
+                                            className={styles.btnGhost}
+                                            aria-label={`Quitar sobrante de ${line.item_nombre || line.pod_id}`}
+                                            disabled={guardandoSobrante}
+                                            onClick={() => guardarSobrante(line.sobrante_id, null)}
+                                          >
+                                            Quitar
+                                          </button>
+                                        </>
+                                      )}
+                                    </span>
+                                  ) : (
+                                    '—'
+                                  )}
                                 </td>
                                 <td className={styles.tdCenter}>
                                   {line.pod_isprocessed ? (

@@ -40,6 +40,7 @@ const VendedoresExcluidos = lazy(() => import('./pages/VendedoresExcluidos'));
 const DashboardVentasFuera = lazy(() => import('./pages/DashboardVentasFuera'));
 const VentasFueraOperaciones = lazy(() => import('./pages/VentasFueraOperaciones'));
 const DashboardTiendaNube = lazy(() => import('./pages/DashboardTiendaNube'));
+const VinculacionesTN = lazy(() => import('./pages/VinculacionesTN'));
 const Calculos = lazy(() => import('./pages/Calculos'));
 const TestStatsDinamicos = lazy(() => import('./pages/TestStatsDinamicos'));
 const Notificaciones = lazy(() => import('./pages/Notificaciones'));
@@ -48,6 +49,18 @@ const Produccion = lazy(() => import('./pages/Produccion'));
 const Prearmado = lazy(() => import('./pages/Prearmado'));
 const PrearmadasDisponibles = lazy(() => import('./pages/PrearmadasDisponibles'));
 const Clientes = lazy(() => import('./pages/Clientes'));
+const Tareas = lazy(() => import('./pages/Tareas'));
+const WhatsappNumeros = lazy(() => import('./pages/WhatsappNumeros'));
+const OdooCalendario = lazy(() => import('./pages/OdooCalendario'));
+const WhatsappEstado = lazy(() => import('./pages/WhatsappEstado'));
+const WhatsappBandeja = lazy(() => import('./pages/WhatsappBandeja'));
+const MailBandeja = lazy(() => import('./pages/MailBandeja'));
+const CrmMiDia = lazy(() => import('./pages/CrmMiDia'));
+const CrmEquipo = lazy(() => import('./pages/CrmEquipo'));
+const CrmOportunidades = lazy(() => import('./pages/CrmOportunidades'));
+const CrmPipelineMetricas = lazy(() => import('./pages/CrmPipelineMetricas'));
+const CrmEtapas = lazy(() => import('./pages/CrmEtapas'));
+const Mercado = lazy(() => import('./pages/Mercado'));
 const TurboRouting = lazy(() => import('./pages/TurboRouting'));
 const CuentasCorrientes = lazy(() => import('./pages/CuentasCorrientes'));
 const ConfigOperaciones = lazy(() => import('./pages/ConfigOperaciones'));
@@ -80,6 +93,7 @@ const RRHHSueldos = lazy(() => import('./pages/RRHHSueldos'));
 const RRHHHorasExtras = lazy(() => import('./pages/RRHHHorasExtras'));
 const RRHHReportes = lazy(() => import('./pages/RRHHReportes'));
 const RRHHCumpleanos = lazy(() => import('./pages/RRHHCumpleanos'));
+const Inicio = lazy(() => import('./pages/Inicio'));
 const Tickets = lazy(() => import('./pages/Tickets'));
 const ReescribirLH = lazy(() => import('./pages/ReescribirLH'));
 const TicketsAdmin = lazy(() => import('./pages/TicketsAdmin'));
@@ -104,6 +118,12 @@ const queryClient = new QueryClient({
 function PrivateRoute({ children }) {
   const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
   return isAuthenticated ? children : <Navigate to="/login" />;
+}
+
+// The stock audit is Métricas ML's page with the audit view locked (owner 21/12). A component of its own, not the
+// same element type as /metricas-ml, so moving between the two remounts the page instead of reusing its state.
+function AuditoriaStock() {
+  return <MetricasML vistaFija="auditoria" />;
 }
 
 // The old ML dashboard is now the board's ML view (vpf-pdf-metricas L26). Its params (?tab=...) mean nothing there.
@@ -131,15 +151,15 @@ function lazyElement(Component) {
 const protectedRoutes = [
   { path: '/productos', component: Productos, permiso: 'productos.ver' },
   { path: '/tienda', component: Tienda, permiso: 'productos.ver_tienda' },
+  // tn-vinculaciones S3/S4: TN variant ↔ item links per state; corrections and the pilot check their own permission.
+  { path: '/tienda-nube/vinculaciones', component: VinculacionesTN, permiso: 'tn.vinculaciones.ver' },
   { path: '/precios-listas', component: PreciosListas, permiso: 'productos.ver' },
   { path: '/sell-in', component: SellIn, permiso: 'sell_in.ver' },
   { path: '/sell-in/tactical/nuevo', component: TacticalNuevo, permiso: 'sell_in.ver' },
   { path: '/ultimos-cambios', component: UltimosCambios, permiso: 'productos.ver_auditoria' },
-  // No permiso: visible to any logged-in user (see AppLayout's outer auth
-  // guard) — feature announcements are not a permission-gated concept.
-  { path: '/novedades', component: Novedades },
-  // No permiso: the help manual is for every logged-in user, like Novedades.
-  { path: '/ayuda', component: Ayuda },
+  // Feature announcements and the help manual: each has its own permission (owner 21/12).
+  { path: '/novedades', component: Novedades, permiso: 'novedades.ver' },
+  { path: '/ayuda', component: Ayuda, permiso: 'ayuda.ver' },
   { path: '/admin', component: Admin, permiso: 'admin.ver_panel' },
   { path: '/gestion-pm', component: GestionPM, permiso: 'admin.gestionar_pms' },
   { path: '/api-docs', component: ApiDocs, permiso: 'admin.ver_api_docs' },
@@ -155,10 +175,14 @@ const protectedRoutes = [
   { path: '/dashboard-metricas-ml', component: DashboardMetricasMlRedirect, permiso: 'ventas_ml.ver_dashboard' },
   // ODD vpf-metricas-canal-fe (S5): ML metrics or the PDF ventas por fuera; the page gates each canal.
   // vpf-pdf-metricas L26 A: ventas_ml.ver_dashboard too, the old ML dashboard's (its URL redirects to canal=ml).
-  { path: '/metricas-ml', component: MetricasML, permisos: ['ml_metricas.ver', 'ventas_ml.ver_dashboard', 'ventas_fuera.ver_metricas_pdf'] },
+  // The stock audit's permission alone still opens it: an old link to the audit there goes to /auditoria-stock.
+  { path: '/metricas-ml', component: MetricasML, permisos: ['ml_metricas.ver', 'ventas_ml.ver_dashboard', 'ventas_fuera.ver_metricas_pdf', 'ml_publicaciones.ver_auditoria_stock'] },
+  // The stock audit: its own sidebar entry and permission, the Métricas page with the audit view (S5).
+  { path: '/auditoria-stock', component: AuditoriaStock, permiso: 'ml_publicaciones.ver_auditoria_stock' },
   { path: '/metricas-ml/cargas', component: CargasPdf, permisos: ['ventas_fuera.subir_pdf', 'ventas_fuera.ver_metricas_pdf'] },
   { path: '/gestion-full', component: GestionFull, permiso: 'gestion_full.ver' },
-  { path: '/ml-ads-aportes', component: MlAds, permiso: 'ml_metricas.ver' },
+  // ML Ads, or only its Cupones tab with that tab's own permission (owner 21/12: "tp-link no carga nada").
+  { path: '/ml-ads-aportes', component: MlAds, permisos: ['ml_ads.ver', 'ml_ads.ver_cupones'] },
   { path: '/dashboard-tplink', component: DashboardTPLink, permiso: 'dashboard_tplink.ver' },
   // The old dashboard's Admin tab, on its own route (S4); the page also asks for the ADMIN/SUPERADMIN role, as the tab did.
   { path: '/dashboard-ventas-fuera/vendedores-excluidos', component: VendedoresExcluidos, permiso: 'ventas_fuera.ver_dashboard' },
@@ -168,14 +192,31 @@ const protectedRoutes = [
   { path: '/calculos', component: Calculos, permiso: 'reportes.ver_calculadora' },
   { path: '/items-sin-mla', component: ItemsSinMLA, permiso: 'admin.ver_items_sin_mla' },
   { path: '/test-stats-dinamicos', component: TestStatsDinamicos, permiso: 'admin.sincronizar' },
-  { path: '/notificaciones', component: Notificaciones, permiso: 'reportes.ver_notificaciones' },
+  // `ademas`: permissions required on top of the route's (all of them): every call this page makes asks
+  // notificaciones.ver (owner 21/12), so without it the page would open on 403s.
+  { path: '/notificaciones', component: Notificaciones, permiso: 'reportes.ver_notificaciones', ademas: ['notificaciones.ver'] },
   { path: '/pedidos-preparacion', component: PedidosPreparacion, permiso: 'ordenes.ver_preparacion' },
   { path: '/produccion', component: Produccion, permiso: 'produccion.ver_combos' },
   { path: '/prearmado', component: Prearmado, permiso: 'produccion.prearmar_combos' },
   { path: '/prearmadas-disponibles', component: PrearmadasDisponibles, permiso: 'produccion.ver_prearmadas_stats' },
   { path: '/clientes', component: Clientes, permiso: 'clientes.ver' },
+  { path: '/tareas', component: Tareas, permiso: 'odoo.calendario_tareas' },
+  { path: '/whatsapp', component: WhatsappBandeja, permiso: 'whatsapp.ver' },
+  { path: '/mail', component: MailBandeja, permiso: 'mail.ver' },
+  { path: '/mercado', component: Mercado, permiso: 'nubimetrics.ver' },
+  { path: '/whatsapp/numeros', component: WhatsappNumeros, permisos: ['whatsapp.vincular', 'whatsapp.config'] },
+  // CRM D4b pipeline: your opportunities (crm.oportunidades; crm.ver_equipo sees every seller's) and its stages.
+  { path: '/crm/oportunidades', component: CrmOportunidades, permiso: 'crm.oportunidades' },
+  { path: '/crm/pipeline/metricas', component: CrmPipelineMetricas, permiso: 'crm.oportunidades' },
+  { path: '/crm/etapas', component: CrmEtapas, permiso: 'crm.configurar_etapas' },
+  { path: '/whatsapp/estado', component: WhatsappEstado, permiso: 'whatsapp.config' },
+  // CRM D4a: the seller's calls and WhatsApp conversations of the day, to classify, and the manual counters.
+  { path: '/crm/mi-dia', component: CrmMiDia, permisos: ['crm.cargar_actividad', 'crm.ver_equipo'] },
+  { path: '/crm/equipo', component: CrmEquipo, permiso: 'crm.ver_equipo' },
   { path: '/turbo-routing', component: TurboRouting, permiso: 'ordenes.gestionar_turbo_routing' },
   { path: '/cuentas-corrientes', component: CuentasCorrientes, permiso: 'reportes.ver_cuentas_corrientes' },
+  // Its own permission (owner 21/12); own Odoo events also need odoo.calendario_tareas.
+  { path: '/calendario', component: OdooCalendario, permiso: 'calendario.ver' },
   { path: '/config-operaciones', component: ConfigOperaciones, permiso: 'envios_flex.config' },
   { path: '/rma', component: Rma, permiso: 'rma.ver' },
   { path: '/control-deposito', component: ControlDeposito, permiso: 'rma.control_deposito' },
@@ -198,7 +239,10 @@ const protectedRoutes = [
   { path: '/rrhh/horarios', component: RRHHHorarios, permiso: 'rrhh.ver' },
   { path: '/rrhh/sueldos', component: RRHHSueldos, permiso: 'rrhh.ver' },
   { path: '/rrhh/horas-extras', component: RRHHHorasExtras, permiso: 'rrhh.ver_horas_extras' },
-  { path: '/cumpleanos', component: RRHHCumpleanos },
+  // Cumpleaños (owner, 2026-12-15): back as its own screen, with its own permission (owner 21/12).
+  { path: '/cumpleanos', component: RRHHCumpleanos, permiso: 'cumpleanos.ver' },
+  // Mis pendientes: its own permission (owner 21/12); each part also checks its own.
+  { path: '/inicio', component: Inicio, permiso: 'pendientes.ver' },
   { path: '/rrhh/reportes', component: RRHHReportes, permiso: 'rrhh.ver' },
   // ── Administración (sector empresa) ────────────
   { path: '/administracion/proveedores', component: AdministracionProveedores, permiso: 'administracion.ver_proveedores' },
@@ -227,10 +271,10 @@ const protectedRoutes = [
 ];
 
 // --- render helper: preserves the ProtectedRoute wrapping shape ---
-function renderProtectedRoute({ path, component, permiso, permisos }) {
+function renderProtectedRoute({ path, component, permiso, permisos, ademas }) {
   const el = lazyElement(component);
   const guarded = (permiso || permisos)
-    ? <ProtectedRoute permiso={permiso} permisos={permisos}>{el}</ProtectedRoute>
+    ? <ProtectedRoute permiso={permiso} permisos={ademas ?? permisos} requireAll={Boolean(ademas)}>{el}</ProtectedRoute>
     : el; // routes with no per-route permission rely on the outer AppLayout guard
   return <Route key={path} path={path} element={guarded} />;
 }

@@ -22,7 +22,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from app.core import database
 from app.models.ml_publications import MlChangeLog, MlItem, MlItemVariation
-from app.services.ml_publications import events_store, links, settings_store
+from app.services.ml_publications import events_store, links, promotion_price_refresh, settings_store
 from app.services.ml_publications.canonical import canonical_hash
 from app.services.ml_publications.diff import Change, diff, split_excluded
 from app.services.ml_publications.mappers import map_variations
@@ -427,7 +427,8 @@ def _log_change(
     or family's, which are not items and leave the row's `item_id` empty.
 
     A change of an active catalog listing also queues its catalog-competition snapshot refresh
-    (`catalog_competition_on_change`), in this transaction and its own savepoint."""
+    (`catalog_competition_on_change`), and a promotions change queues the item's prices and sale price
+    (`promotion_price_refresh`), each in this transaction and its own savepoint."""
     entry = MlChangeLog(
         resource_type=spec.name,
         entity_id=entity_id,
@@ -447,4 +448,6 @@ def _log_change(
     from app.services.catalog_competition_on_change import enqueue_after_change
 
     enqueue_after_change(db, entry)
+    # A promotions change moves what the buyer pays: re-read the item's prices and sale price.
+    promotion_price_refresh.enqueue_after_change(db, entry)
     return entry

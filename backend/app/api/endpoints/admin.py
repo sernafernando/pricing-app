@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from typing import Optional, List
 from datetime import date
 
@@ -8,6 +9,7 @@ from app.core.database import get_db, get_async_db
 from app.api.deps import get_current_user, get_current_admin
 from app.models.usuario import Usuario
 from app.models.comision_config import SubcategoriaGrupo, ComisionListaGrupo, GrupoComision
+from app.models.comision_versionada import ComisionBase, ComisionVersion
 from app.models.configuracion import Configuracion
 
 router = APIRouter()
@@ -58,11 +60,24 @@ class GrupoComisionResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+def _clean_group_name(nombre: Optional[str]) -> Optional[str]:
+    """A group name is stored trimmed and is never blank."""
+    if nombre is None:
+        return None
+    nombre = nombre.strip()
+    if not nombre:
+        raise ValueError("El nombre del grupo no puede estar vacío")
+    return nombre
+
+
 class GrupoComisionCreate(BaseModel):
-    """Request para crear un grupo de comisión"""
+    """Request para crear un grupo de comisión: su comisión clásica (lista 4) se escribe en todas las versiones."""
 
     nombre: str = Field(min_length=1, max_length=100)
     descripcion: Optional[str] = Field(default=None, max_length=500)
+    commission_rate: float = Field(ge=0, le=100, description="Comisión clásica (lista 4) del grupo, en %")
+
+    _nombre = field_validator("nombre")(_clean_group_name)
 
 
 class GrupoComisionUpdate(BaseModel):
@@ -71,6 +86,19 @@ class GrupoComisionUpdate(BaseModel):
     nombre: Optional[str] = Field(default=None, min_length=1, max_length=100)
     descripcion: Optional[str] = Field(default=None, max_length=500)
     activo: Optional[bool] = None
+
+    _nombre = field_validator("nombre")(_clean_group_name)
+
+
+class GroupCommissionRateRequest(BaseModel):
+    """The classic % (lista 4) of a group, for the versions that do not have it yet."""
+
+    commission_rate: float = Field(ge=0, le=100)
+
+
+class GroupCommissionRateResponse(BaseModel):
+    grupo_id: int
+    versions_filled: List[int]
 
 
 # ──────────────────────────────────────────────
@@ -275,19 +303,27 @@ def crear_grupo_comision(
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_current_admin),
 ) -> GrupoComisionResponse:
-    """Crea un nuevo grupo de comisión. Requiere rol admin."""
-    # Verificar nombre único
+    """Crea un nuevo grupo de comisión. Requiere rol admin.
+
+    Su comisión clásica (`commission_rate`) se escribe en TODAS las versiones existentes: el cron de métricas ML
+    re-agrega ventas pasadas con el grupo actual de cada subcategoría y el % de la versión vigente a la fecha de venta,
+    así que un grupo sin % en una versión rompería esas ventas. Todo o nada: ante un error no queda nada escrito."""
     existente = db.query(GrupoComision).filter(GrupoComision.nombre == data.nombre).first()
     if existente:
-        raise HTTPException(400, f"Ya existe un grupo con el nombre '{data.nombre}'")
+        raise HTTPException(409, f"Ya existe un grupo con el nombre '{data.nombre}'")
 
-    grupo = GrupoComision(
-        nombre=data.nombre,
-        descripcion=data.descripcion,
-        activo=True,
-    )
-    db.add(grupo)
-    db.commit()
+    grupo = GrupoComision(nombre=data.nombre, descripcion=data.descripcion, activo=True)
+    try:
+        db.add(grupo)
+        db.flush()
+        for (version_id,) in db.query(ComisionVersion.id).all():
+            db.add(ComisionBase(version_id=version_id, grupo_id=grupo.id, comision_base=data.commission_rate))
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            409, f"No se pudo crear el grupo '{data.nombre}': el id que le tocaba ya existe. Avisá a sistemas."
+        )
     db.refresh(grupo)
 
     return GrupoComisionResponse(
@@ -297,6 +333,31 @@ def crear_grupo_comision(
         activo=grupo.activo,
         cantidad_subcategorias=0,
     )
+
+
+@router.post("/admin/grupos-comision/{grupo_id}/commission-rate", response_model=GroupCommissionRateResponse)
+def fill_group_commission_rate(
+    grupo_id: int,
+    data: GroupCommissionRateRequest,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_admin),
+) -> GroupCommissionRateResponse:
+    """Escribe la comisión clásica de un grupo en las versiones que todavía no la tienen (un grupo creado sin %):
+    las que ya la tienen no se tocan. Requiere rol admin."""
+    if db.get(GrupoComision, grupo_id) is None:
+        raise HTTPException(404, f"Grupo {grupo_id} no encontrado")
+    con_porcentaje = db.query(ComisionBase.version_id).filter(ComisionBase.grupo_id == grupo_id)
+    faltantes = [
+        version_id
+        for (version_id,) in db.query(ComisionVersion.id)
+        .filter(ComisionVersion.id.notin_(con_porcentaje))
+        .order_by(ComisionVersion.id)
+        .all()
+    ]
+    for version_id in faltantes:
+        db.add(ComisionBase(version_id=version_id, grupo_id=grupo_id, comision_base=data.commission_rate))
+    db.commit()
+    return GroupCommissionRateResponse(grupo_id=grupo_id, versions_filled=faltantes)
 
 
 @router.patch("/admin/grupos-comision/{grupo_id}", response_model=GrupoComisionResponse)
@@ -322,7 +383,7 @@ def actualizar_grupo_comision(
             .first()
         )
         if existente:
-            raise HTTPException(400, f"Ya existe un grupo con el nombre '{data.nombre}'")
+            raise HTTPException(409, f"Ya existe un grupo con el nombre '{data.nombre}'")
         grupo.nombre = data.nombre
 
     if data.descripcion is not None:

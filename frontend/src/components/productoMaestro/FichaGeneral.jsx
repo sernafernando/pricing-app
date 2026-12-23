@@ -4,6 +4,7 @@ import { moneda, numero, pesos } from './formato';
 import TnVinculo from './TnVinculo';
 import CostoSiOverride from './CostoSiOverride';
 import { badgeOverride, useCostoSiOverride } from './costoSiOverrideDatos';
+import ClasicaOriginBadge from '../clasicaAutoDelete/ClasicaOriginBadge';
 import m from './maestro.module.css';
 import f from './Ficha.module.css';
 
@@ -178,7 +179,7 @@ function Lectura({ itemId, lectura, vinculo, onLectura }) {
     ['Costo SI', costoSi(lectura)],
     ['IVA', lectura.iva != null ? `${numero(lectura.iva)} %` : '—'],
     ['Stock', numero(lectura.stock)],
-    ['Precio lista ML', pesos(lectura.precio_lista_ml)],
+    ['Precio lista ML', <>{pesos(lectura.precio_lista_ml)}<ClasicaOriginBadge origin={lectura.clasica_origin} /></>],
     ['Proveedor', lectura.proveedor || '—'],
     ['Publicaciones ML', `${numero(lectura.publicaciones_ml ?? 0)} vinculadas`],
     ['Tienda Nube', vinculo?.sinLectura ? '—' : tn?.published ? 'Publicado' : 'No publicado'],

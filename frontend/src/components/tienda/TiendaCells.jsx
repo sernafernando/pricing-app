@@ -7,13 +7,18 @@
 import CostoCell from '../CostoCell';
 import CostoSiCell from '../CostoSiCell';
 import SellInOutLine from '../SellInOutLine';
+import { sellOutResumen } from '../sellInOutResumen';
 import { tiendaSellInOutDe } from '../../utils/tiendaSellInOut';
-import { Ban, CreditCard } from 'lucide-react';
-import { formatCostoLista, getMarkupColor, sellOutTexto } from './tiendaCellUtils';
+import { formatCostoLista, getMarkupColor, promosClasicaDe } from './tiendaCellUtils';
+import PromoActivaDetalle from '../promociones/PromoActivaDetalle';
+import { promoActivaLineas } from '../promociones/promoRowFormat';
 import { CeldaFina } from './CeldaFina';
+import ClasicaOriginBadge from '../clasicaAutoDelete/ClasicaOriginBadge';
+import EnvioClasicaBadge from '../envioClasica/EnvioClasicaBadge';
+import { usePermisos } from '../../contexts/PermisosContext';
 
 const pesos = (monto) => `$${monto.toLocaleString('es-AR')}`;
-const soDe = (p, key) => sellOutTexto(tiendaSellInOutDe(p.sell_in_out, key), key);
+const soResumenDe = (p, key) => sellOutResumen(tiendaSellInOutDe(p.sell_in_out, key), key);
 
 /** Description with the ML catalog badge (winner / price to win in its tooltip); one line with "Filas finas". */
 export function DescripcionCell({ p, ctx }) {
@@ -66,8 +71,13 @@ function CatalogBadge({ p }) {
   );
 }
 
-/** The list cost in its own currency, "-" without one. */
+/**
+ * The list cost in its own currency, "-" without one. It is not costo SI: without `productos.ver_costos` the endpoint
+ * blanks it and the cell shows it hidden (***), not as "no cost" (owner 09/12: sellers see costo SI, its own column).
+ */
 export function CostoListaCell({ p }) {
+  const { tienePermiso } = usePermisos();
+  if (!tienePermiso('productos.ver_costos')) return <span className="text-muted">***</span>;
   return (
     <>
       {p.costo === null || p.costo === undefined ? (
@@ -88,31 +98,23 @@ export function CostoSiListaCell({ p }) {
   );
 }
 
-/** The Rebate summary of Precio Clásica as tooltip lines ("Filas finas"). */
-function rebateDetalle(p) {
-  if (!p.participa_rebate || !p.precio_rebate) return [];
-  const markup = p.markup_rebate !== null && p.markup_rebate !== undefined ? ` · ${p.markup_rebate.toFixed(2)}%` : '';
-  return [
-    `Rebate: $${p.precio_rebate.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}${markup}`,
-    soDe(p, 'rebate') && `Rebate ${soDe(p, 'rebate')}`,
-    p.out_of_cards ? 'Out of Cards' : 'En cards',
-  ];
-}
-
-/** Precio Clásica (read only): price, markup, c/ SO and the Rebate summary. */
+/** Precio Clásica (read only): price, markup, c/ SO and the promotion active on the Clásica publication. */
 export function ClasicaCell({ p, ctx }) {
+  const promos = promosClasicaDe(p);
   if (ctx?.densa) {
     const sinMarkup = (p.markup === null || p.markup === undefined) && p.precio_lista_ml;
     return (
       <CeldaFina
         markup={p.markup}
+        sellOut={soResumenDe(p, 'clasica')}
         detalle={[
           sinMarkup && 'Sin costo en pesos: no se calcula el markup',
-          soDe(p, 'clasica'),
-          ...rebateDetalle(p),
+          ...promos.flatMap(promoActivaLineas),
         ]}
       >
         {p.precio_lista_ml ? pesos(p.precio_lista_ml) : 'Sin precio'}
+        <ClasicaOriginBadge origin={p.clasica_origin} />
+        <EnvioClasicaBadge rango={p.envio_clasica_rango} />
         {sinMarkup ? <span className="tienda-celda-fina__markup text-muted">—</span> : null}
       </CeldaFina>
     );
@@ -123,6 +125,8 @@ export function ClasicaCell({ p, ctx }) {
       <div>
         <div>
           {p.precio_lista_ml ? `$${p.precio_lista_ml.toLocaleString('es-AR')}` : 'Sin precio'}
+          <ClasicaOriginBadge origin={p.clasica_origin} />
+          <EnvioClasicaBadge rango={p.envio_clasica_rango} />
         </div>
         {p.markup !== null && p.markup !== undefined && (
           <div className="markup-display" style={{ color: getMarkupColor(p.markup) }}>
@@ -136,25 +140,10 @@ export function ClasicaCell({ p, ctx }) {
             —
           </div>
         ) : null}
-        {/* Resumen de la columna Rebate (solo lectura) */}
-        {p.participa_rebate && p.precio_rebate ? (
-          <div className="clasica-rebate-resumen">
-            <span className="clasica-rebate-label">Rebate</span>
-            <div className="rebate-price">
-              ${p.precio_rebate.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-            </div>
-            {p.markup_rebate !== null && p.markup_rebate !== undefined && (
-              <div className="markup-display" style={{ color: getMarkupColor(p.markup_rebate) }}>
-                {p.markup_rebate.toFixed(2)}%
-              </div>
-            )}
-            <SellInOutLine sellInOut={tiendaSellInOutDe(p.sell_in_out, 'rebate')} markupKey="rebate" />
-            <div className={`clasica-out-of-cards ${p.out_of_cards ? 'is-out' : 'is-in'}`}>
-              {p.out_of_cards ? <Ban size={12} aria-hidden="true" /> : <CreditCard size={12} aria-hidden="true" />}
-              <span>{p.out_of_cards ? 'Out of Cards' : 'En cards'}</span>
-            </div>
-          </div>
-        ) : null}
+        {/* The promotion active on the Clásica publication, as Publicaciones ML shows it (read only) */}
+        {promos.map((promo) => (
+          <PromoActivaDetalle key={promo.promotion_id} promo={promo} />
+        ))}
       </div>
     </>
   );
@@ -215,7 +204,7 @@ export function CuotaCell({ p, ctx, cuotas }) {
     return (
       <CeldaFina
         markup={markup}
-        detalle={[soDe(p, sellOutKey)]}
+        sellOut={soResumenDe(p, sellOutKey)}
         editable={puedeEditar}
         onClick={() => puedeEditar && iniciarEdicionCuota(p, cuotas)}
       >

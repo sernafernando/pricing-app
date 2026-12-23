@@ -145,4 +145,17 @@ describe('FacetChips', () => {
     expect(screen.getByRole('button', { name: /Cancelada · 1/ }).querySelector('[data-tone]')).toBeNull();
     expect(screen.getByRole('button', { name: /Todas · 4/ }).querySelector('[data-tone]')).toBeNull();
   });
+
+  it('with neither counts nor total it renders no count at all, never a false 0', () => {
+    render(<FacetChips label="Tienda" options={OPTIONS} labels={LABELS} counts={null} activeValue="" onChange={() => {}} />);
+    expect(screen.getByRole('button', { name: 'Todas' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Pagada' })).toBeInTheDocument();
+    expect(screen.queryByText('0')).not.toBeInTheDocument();
+  });
+
+  it('with counts it still reads 0 for an option they do not name (as every current caller)', () => {
+    render(<FacetChips label="Operación" options={OPTIONS} labels={LABELS} counts={{ paid: 3 }} total={3} activeValue="" onChange={() => {}} />);
+    expect(screen.getByRole('button', { name: /Cancelada · 0/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Todas · 3/ })).toBeInTheDocument();
+  });
 });

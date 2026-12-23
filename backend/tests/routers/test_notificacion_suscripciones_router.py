@@ -37,6 +37,13 @@ def _both_receive_factura_by_default(rol_ventas, rol_admin, grant_permiso) -> No
     grant_permiso(rol_admin, "administracion.ver_alertas_factura")
 
 
+@pytest.fixture(autouse=True)
+def _both_hold_notificaciones_ver(rol_ventas, rol_admin, grant_permiso) -> None:
+    """The own-subscription endpoints need the module's own permission on top of the ones each test grants."""
+    grant_permiso(rol_ventas, "notificaciones.ver")
+    grant_permiso(rol_admin, "notificaciones.ver")
+
+
 def _rows(db) -> set[tuple[int, str, bool]]:
     return {(r.user_id, r.tipo, r.recibir) for r in db.query(NotificacionSuscripcion).all()}
 

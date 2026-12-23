@@ -303,23 +303,24 @@ def wired_service(monkeypatch: pytest.MonkeyPatch, cert_and_key: tuple[str, str]
 
 
 class TestQueryWsOverSoap:
-    def test_a4_happy_path_sends_credentials_and_cuit(self, wired_service) -> None:
+    def test_a13_query_sends_credentials_and_cuit(self, wired_service) -> None:
         calls: list[httpx.Request] = []
 
         def handler(request: httpx.Request) -> httpx.Response:
             calls.append(request)
             if "LoginCms" in str(request.url):
                 return httpx.Response(200, text=_wsaa_ok())
+            # A4-shaped body with IVA: A13 alone settles the condition.
             return httpx.Response(200, text=_envelope(_A4_PERSONA_BODY))
 
         service = wired_service(handler)
         persona, wsid = asyncio.run(service.get_persona("30-71234567-1"))
 
-        assert wsid == "ws_sr_padron_a4"
+        assert wsid == "ws_sr_padron_a13"
         assert persona["razonSocial"] == "ACME SOCIEDAD ANONIMA"
 
         padron_call = calls[-1]
-        assert str(padron_call.url).endswith("personaServiceA4")
+        assert str(padron_call.url).endswith("personaServiceA13")
         body = padron_call.content.decode()
         assert "TK" in body and "SG" in body
         assert "30712345671" in body
@@ -339,7 +340,8 @@ class TestQueryWsOverSoap:
         assert calls
         assert all("afipsdk" not in str(c.url) for c in calls)
 
-    def test_a4_fault_falls_back_to_a13(self, wired_service) -> None:
+    def test_a4_is_never_queried(self, wired_service) -> None:
+        """The cert cannot be authorized for A4: the flow is A13 + Constancia."""
         urls: list[str] = []
 
         def handler(request: httpx.Request) -> httpx.Response:
@@ -347,7 +349,9 @@ class TestQueryWsOverSoap:
             urls.append(url)
             if "LoginCms" in url:
                 return httpx.Response(200, text=_wsaa_ok())
-            if url.endswith("personaServiceA4"):
+            if url.endswith("personaServiceA4"):  # pragma: no cover - must never run
+                return httpx.Response(200, text=_NOT_AUTHORIZED_FAULT)
+            if url.endswith("personaServiceA5"):
                 return httpx.Response(200, text=_NOT_AUTHORIZED_FAULT)
             return httpx.Response(200, text=_envelope(_A13_PERSONA_BODY))
 
@@ -357,8 +361,7 @@ class TestQueryWsOverSoap:
         assert wsid == "ws_sr_padron_a13"
         assert "impuesto" not in persona
         padron_urls = [u for u in urls if "personaService" in u]
-        assert padron_urls[0].endswith("personaServiceA4")
-        assert padron_urls[-1].endswith("personaServiceA13")
+        assert [u.rsplit("/", 1)[-1] for u in padron_urls] == ["personaServiceA13", "personaServiceA5"]
 
     def test_both_services_failing_raises(self, wired_service) -> None:
         def handler(request: httpx.Request) -> httpx.Response:

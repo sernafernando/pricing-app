@@ -58,6 +58,12 @@ def has_permission(db: Session, usuario: Usuario, codigo: str) -> bool:
     return codigo in PermisosService(db).obtener_permisos_usuario(usuario)
 
 
+def granted(db: Session, usuario: Usuario, codigos: frozenset[str]) -> frozenset[str]:
+    """`has_permission` for several codes with one lookup: the ones the user holds."""
+    propios = PermisosService(db).obtener_permisos_usuario(usuario)
+    return frozenset(c for c in codigos if (usuario.es_superadmin and c not in OPT_IN_PERMISSION_CODES) or c in propios)
+
+
 def may_connect(db: Session, usuario: Usuario | None) -> bool:
     """Active and holding mcp.conectar: checked on every use of a token."""
     return bool(usuario and usuario.activo and has_permission(db, usuario, PERMISO_CONECTAR))
@@ -76,12 +82,12 @@ def normalize_scope(requested: list[str]) -> str:
     return " ".join(s for s in SUPPORTED_SCOPES if s in wanted)
 
 
-def granted_scope(db: Session, usuario: Usuario | None, requested: str) -> str:
-    """What the token gets: `pricing.write` only when asked AND the user holds mcp.escribir, else read only."""
-    scopes = requested.split()
-    if SCOPE_WRITE in scopes and not may_write(db, usuario):
-        scopes = [s for s in scopes if s != SCOPE_WRITE]
-    return normalize_scope(scopes or [SCOPE_READ])
+def granted_scope(db: Session, usuario: Usuario | None) -> str:
+    """What the token gets, decided by the user's permission and not by what the client asked: `pricing.write`
+    (with read) when the user holds mcp.escribir, read only otherwise. ChatGPT may ask only for pricing.read even
+    for a user who may write; the token response returns the granted scope (RFC 6749 §5.1). Applied at consent
+    only: tokens already issued keep the scope they were granted."""
+    return normalize_scope([SCOPE_WRITE] if may_write(db, usuario) else [SCOPE_READ])
 
 
 @dataclass(frozen=True)

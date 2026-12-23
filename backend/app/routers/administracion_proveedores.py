@@ -27,7 +27,7 @@ from app.api.deps import get_current_user
 from app.models.usuario import Usuario
 from app.services.permisos_service import PermisosService
 from app.services.proveedores_service import ErpSyncError, ProveedoresService, SyncEnCursoError
-from app.services.afip_service import AfipServiceError
+from app.services.afip_service import AfipService, AfipServiceError
 
 logger = get_logger(__name__)
 
@@ -64,6 +64,10 @@ class DatosFiscalesResponse(BaseModel):
     ultima_consulta_afip: Optional[datetime] = None
     ultimo_error_afip: Optional[str] = None
     wsid_consultado: Optional[str] = None
+    # Condición IVA según ARCA, sin pisar la guardada (`condicion_iva`).
+    condicion_iva_arca: Optional[str] = None
+    condicion_iva_motivo: Optional[str] = None
+    condicion_iva_mismatch: bool = False
     # Regímenes e impuestos extraídos del raw (para la UI)
     impuestos: Optional[list[dict]] = None
     regimenes: Optional[list[dict]] = None
@@ -307,6 +311,7 @@ def _datos_fiscales_to_response(datos: object) -> DatosFiscalesResponse:
     raw = getattr(datos, "padron_a4_raw", None) or {}
     impuestos = raw.get("impuesto", [])
     regimenes = raw.get("regimen", [])
+    comparacion = AfipService.comparar_condicion_iva(datos.condicion_iva, raw or None)
 
     return DatosFiscalesResponse(
         id=datos.id,
@@ -329,6 +334,9 @@ def _datos_fiscales_to_response(datos: object) -> DatosFiscalesResponse:
         wsid_consultado=datos.wsid_consultado,
         impuestos=impuestos,
         regimenes=regimenes,
+        condicion_iva_arca=comparacion["condicion_iva_arca"],
+        condicion_iva_motivo=comparacion["condicion_iva_motivo"],
+        condicion_iva_mismatch=comparacion["condicion_iva_mismatch"],
     )
 
 
@@ -643,7 +651,9 @@ async def consultar_afip(
     current_user: Usuario = Depends(get_current_user),
 ) -> dict:
     """
-    Consulta AFIP Padrón A4 para el proveedor y persiste datos fiscales.
+    Consulta AFIP (A13 + Constancia de Inscripción) y persiste datos fiscales.
+    No pisa la condición IVA guardada: devuelve también la de ARCA y
+    `condicion_iva_mismatch` cuando difieren.
 
     Requiere que el proveedor tenga CUIT cargado.
     Si AFIP falla, guarda el error pero no pierde datos previos.
@@ -657,14 +667,16 @@ async def consultar_afip(
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e))
     except AfipServiceError as e:
+        # 424 Failed Dependency, not 502: Cloudflare replaces any origin 502 with
+        # its own page, so the user would never see the real AFIP/WSAA cause.
         raise HTTPException(
-            status_code=502,
+            status_code=status.HTTP_424_FAILED_DEPENDENCY,
             detail={"message": e.message, "afip_detail": e.detail},
-        )
+        ) from e
 
     return {
         "success": True,
-        "condicion_iva": datos.condicion_iva,
+        **AfipService.comparar_condicion_iva(datos.condicion_iva, datos.padron_a4_raw),
         "inscripto_ganancias": datos.inscripto_ganancias,
         "estado_clave": datos.estado_clave,
         "razon_social_afip": datos.razon_social_afip,

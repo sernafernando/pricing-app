@@ -18,9 +18,11 @@ from sqlalchemy import and_, func, or_, select, tuple_
 from sqlalchemy.orm import Query, Session
 
 from app.models.producto import ProductoERP, ProductoPricing
+from app.services import ingresos_stock
 from app.services.producto_banlist_filtro import excluir_baneados
 from app.services.tienda_nube_filtro import aplicar_filtro_tienda_nube
 from app.services.tienda_web_transf import markup_web_vivo_sql, unir_costos_si
+from app.utils.text import LIKE_ESCAPE, like_contains
 
 VISTA_TIENDA = "tienda"
 
@@ -55,6 +57,8 @@ class FiltrosTienda:
     con_mla: Optional[bool] = None
     estado_mla: Optional[str] = None
     nuevos_ultimos_7_dias: Optional[bool] = None
+    ingreso: Optional[str] = None  # D3d: nuevos | reingresos
+    ingreso_dias: Optional[int] = None  # its period, 7 days by default
 
     @classmethod
     def desde_parametros(cls, params: Mapping[str, Any]) -> "FiltrosTienda":
@@ -97,9 +101,9 @@ def aplicar_filtros_tienda(query: Query, db: Session, f: FiltrosTienda) -> Optio
     query = excluir_baneados(query)
 
     if f.audit_usuarios or f.audit_tipos_accion or f.audit_fecha_desde or f.audit_fecha_hasta:
-        from app.models.auditoria import Auditoria
+        from app.models.auditoria import Auditoria, es_de_producto
 
-        filtros_audit = [Auditoria.item_id.isnot(None)]
+        filtros_audit = [Auditoria.item_id.isnot(None), es_de_producto()]
         if f.audit_usuarios:
             filtros_audit.append(Auditoria.usuario_id.in_([int(u) for u in f.audit_usuarios.split(",")]))
         if f.audit_tipos_accion:
@@ -120,12 +124,14 @@ def aplicar_filtros_tienda(query: Query, db: Session, f: FiltrosTienda) -> Optio
         query = query.filter(
             or_(
                 func.replace(func.replace(func.upper(ProductoERP.descripcion), "-", ""), " ", "").like(
-                    f"%{search_normalized}%"
+                    like_contains(search_normalized), escape=LIKE_ESCAPE
                 ),
                 func.replace(func.replace(func.upper(ProductoERP.marca), "-", ""), " ", "").like(
-                    f"%{search_normalized}%"
+                    like_contains(search_normalized), escape=LIKE_ESCAPE
                 ),
-                func.replace(func.upper(ProductoERP.codigo), "-", "").like(f"%{search_normalized}%"),
+                func.replace(func.upper(ProductoERP.codigo), "-", "").like(
+                    like_contains(search_normalized), escape=LIKE_ESCAPE
+                ),
             )
         )
     if f.categoria:
@@ -258,6 +264,9 @@ def aplicar_filtros_tienda(query: Query, db: Session, f: FiltrosTienda) -> Optio
     if f.nuevos_ultimos_7_dias:
         query = query.filter(ProductoERP.fecha_sync >= datetime.now(UTC) - timedelta(days=7))
 
+    if f.ingreso:
+        query = query.filter(ingresos_stock.condicion_ingreso(ProductoERP.item_id, f.ingreso, f.ingreso_dias))
+
     return query
 
 
@@ -274,7 +283,9 @@ def filtrar_markup_web_vivo(
         return query, costos
     if costos is None:
         query, costos = unir_costos_si(query, tipo_cambio_usd)
-    markup_web = markup_web_vivo_sql(costos, constantes["comision_tienda_nube"], constantes.get("varios", 6.5))
+    from app.services.pricing_calculator import porcentaje_tienda
+
+    markup_web = markup_web_vivo_sql(costos, constantes["comision_tienda_nube"], porcentaje_tienda(constantes))
     return query.filter(markup_web > 0 if positivo else markup_web < 0), costos
 
 

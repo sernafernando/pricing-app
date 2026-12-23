@@ -286,6 +286,47 @@ export function problemaDe(form, lineas) {
   );
 }
 
+const ilegibleTope = (texto) => String(texto ?? '').trim() !== '' && numeroDe(texto) == null;
+
+/**
+ * Form fields that would stop a save (header card). Keys match what Nuevo paints as incomplete after a failed attempt.
+ */
+export function faltantesDeForm(form, lineas) {
+  const faltan = [];
+  if (!form.nombre.trim()) faltan.push('nombre');
+  if (!form.marcas?.length) faltan.push('marcas');
+  if (!porFactura(form, lineas)) {
+    if (!form.fechaDesde || !form.fechaHasta || form.fechaDesde > form.fechaHasta) faltan.push('vigencia');
+  }
+  if (form.moneda === 'USD' && form.tcModo === 'fijo' && !(numeroDe(form.tipoCambio) > 0)) faltan.push('tipoCambio');
+  if (form.tipo === 'sell_out' && mlSinTienda(form.todasTiendas !== false, form.tiendaKeys ?? ALCANCE_INICIAL.tiendaKeys)) {
+    faltan.push('tiendas');
+  }
+  return faltan;
+}
+
+/**
+ * Line fields that would stop a save for that row alone. Keys: incluye | monto | reparto | tope.
+ */
+export function faltantesDeLinea(form, linea) {
+  const faltan = [];
+  if (linea.alcance === 'productos' && !linea.productos.length) faltan.push('incluye');
+  if (linea.alcance === 'factura' && !linea.facturas.length) faltan.push('incluye');
+  if (linea.alcance === 'marca' && !linea.marca) faltan.push('incluye');
+  if (linea.alcance === 'categoria' && !linea.categoria) faltan.push('incluye');
+  if (conGrilla(linea) && linea.facturas.some((f) => listaConProblema(f.lista))) faltan.push('incluye');
+  if (!(numeroDe(linea.monto) > 0)) faltan.push('monto');
+  else if (linea.modo === 'porcentaje' && numeroDe(linea.monto) > 100) faltan.push('monto');
+  if (linea.modo === 'monto_total' && totalRetirado(form.tipo, linea)) faltan.push('monto');
+  if (repartePorCriterio(linea) && !linea.reparto) faltan.push('reparto');
+  if (repartePorCriterio(linea) && totalSinTipoDeCambio(form.tipo, linea.alcance, form.moneda, form.tcModo)) {
+    faltan.push('monto');
+  }
+  if (ilegibleTope(linea.topeUnidades) || ilegibleTope(linea.topeMonto)) faltan.push('tope');
+  else if (numeroDe(linea.topeUnidades) != null && !Number.isInteger(numeroDe(linea.topeUnidades))) faltan.push('tope');
+  return faltan;
+}
+
 /** A brand line's scope: its brand, and the category it narrows to when one is chosen (SISO S3). */
 const deMarca = (linea) => ({
   alcance: 'marca',

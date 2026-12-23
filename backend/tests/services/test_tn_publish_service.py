@@ -188,7 +188,12 @@ class TestSuccessfulWrite:
         assert len(audit_rows) == 1
         # A real write happened, so the structured transition is recorded.
         assert audit_rows[0].valores_nuevos == {"published": False}
-        assert audit_rows[0].item_id == 555
+        # 555 is a Tienda Nube product id, not ours: it goes in the entity columns, never in `item_id` (a product id).
+        assert (audit_rows[0].item_id, audit_rows[0].entidad_tipo, audit_rows[0].entidad_id) == (
+            None,
+            "tn_producto",
+            555,
+        )
         assert audit_rows[0].usuario_id == user.id
 
 
@@ -212,7 +217,8 @@ class TestRejectedByProxy:
         _make_producto(db, product_id=556, published=True)
         fake_client = _FakeClient({"ok": False, "status_code": 422, "ambiguous": False, "body": {"error": "x"}})
         unpublish_product(db, user, 556, client=fake_client)
-        audit = db.query(Auditoria).filter(Auditoria.item_id == 556).one()
+        audit = db.query(Auditoria).filter(Auditoria.entidad_tipo == "tn_producto", Auditoria.entidad_id == 556).one()
+        assert audit.item_id is None
         # Nothing was written to TN, so the structured fields must not record
         # a True->False transition that never happened.
         assert audit.valores_nuevos is None

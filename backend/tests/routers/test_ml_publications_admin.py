@@ -144,6 +144,8 @@ class TestContract:
         # `gestion_full.inbound` / `gestion_full.reconcile`: nothing to request via admin.
         # `publicacion_repair.*` run on kill-switch / write flags; nothing to request from admin.
         # `stock.snapshot` takes the daily stock photo at 06:00 with no flag and no ML call: nothing to request.
+        # `ml_ads.coupon_campaigns` copies ML's coupon campaigns hourly behind ML_ADS_ENABLED: nothing to request.
+        # `clasica.auto_delete` deletes Clásica prices daily at 06:30 by its own rule (admin menu), no ML call.
         env_gated = {
             "ml_ads.ingest",
             "ml_orders.discounts",
@@ -160,6 +162,8 @@ class TestContract:
             "publicacion_repair.envio",
             "publicacion_repair.sku",
             "stock.snapshot",
+            "ml_ads.coupon_campaigns",
+            "clasica.auto_delete",
         }
         registered = {h.name for h in ML_PUBLICATIONS_REGISTRY if h.name not in env_gated}
         assert {handler for handler, _ in admin.JOBS.values()} == registered

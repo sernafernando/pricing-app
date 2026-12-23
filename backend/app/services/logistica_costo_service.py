@@ -32,12 +32,15 @@ the same inputs. If you change one, that test fails until you change both.
 from __future__ import annotations
 
 from decimal import Decimal
-from typing import Any, Optional
+from typing import TYPE_CHECKING, Any, Mapping, Optional, Sequence
 
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.models.configuracion import Configuracion
+
+if TYPE_CHECKING:
+    from app.models.etiqueta_envio import EtiquetaEnvio
 
 # `cp_cordones` writes the accent, `logistica_costo_cordon` does not.
 _CORDON_ACCENT = "ó"
@@ -167,3 +170,90 @@ def get_lluvia_config(db: Session) -> tuple[str, float]:
     except (ValueError, TypeError):
         valor = 0.0
     return tipo, valor
+
+
+def costos_de_etiquetas(
+    db: Session,
+    etiquetas: Sequence["EtiquetaEnvio"],
+    codigo_postal: Mapping[int, Optional[str]],
+) -> dict[int, Optional[Decimal]]:
+    """What each already-loaded label cost us on its shipping date, keyed by `EtiquetaEnvio.id`.
+
+    The bulk tariff path shared by the ML sales breakdown and the ventas por fuera shipping lines, in two queries
+    total (cordons, tariffs), never one per label:
+
+    1. `costo_override` wins when set;
+    2. otherwise the `logistica_costo_cordon` row of the label's `logistica_id` and the cordon of
+       `codigo_postal[label.id]` (the caller decides which postcode decides the cordon), in force ON `fecha_envio`
+       (`vigente_desde <= fecha_envio`, the highest id among those), through `costo_efectivo` (turbo, rain);
+    3. `None` when any of those is missing, never a `$0`.
+    """
+    from app.models.codigo_postal_cordon import CodigoPostalCordon
+    from app.models.logistica_costo_cordon import LogisticaCostoCordon
+
+    costos: dict[int, Optional[Decimal]] = {}
+    if not etiquetas:
+        return costos
+
+    lluvia_tipo, lluvia_valor = get_lluvia_config(db)
+    postales = {str(cp) for cp in codigo_postal.values() if cp}
+    cordones = {}
+    if postales:
+        cordones = {
+            row.codigo_postal: row
+            for row in db.query(CodigoPostalCordon).filter(CodigoPostalCordon.codigo_postal.in_(sorted(postales))).all()
+        }
+    logistica_ids = {e.logistica_id for e in etiquetas if e.logistica_id is not None}
+    tarifas: list[Any] = []
+    if logistica_ids:
+        tarifas = (
+            db.query(LogisticaCostoCordon)
+            .filter(LogisticaCostoCordon.logistica_id.in_(sorted(logistica_ids)))
+            .order_by(LogisticaCostoCordon.id.asc())
+            .all()
+        )
+
+    for etiqueta in etiquetas:
+        costos[etiqueta.id] = _costo_de_etiqueta(
+            etiqueta, codigo_postal.get(etiqueta.id), cordones, tarifas, lluvia_tipo, lluvia_valor
+        )
+    return costos
+
+
+def _costo_de_etiqueta(
+    etiqueta: "EtiquetaEnvio",
+    codigo_postal: Optional[str],
+    cordones: Mapping[str, Any],
+    tarifas: Sequence[Any],
+    lluvia_tipo: str,
+    lluvia_valor: float,
+) -> Optional[Decimal]:
+    if etiqueta.costo_override is not None:
+        return costo_efectivo(costo_override=etiqueta.costo_override)
+    if etiqueta.logistica_id is None or not codigo_postal or etiqueta.fecha_envio is None:
+        return None
+    cordon_row = cordones.get(str(codigo_postal))
+    if cordon_row is None or not cordon_row.cordon:
+        return None
+    # NORMALISED, never raw: "Cordón 1" in `cp_cordones`, "Cordon 1" in the tariff table.
+    cordon = normalizar_cordon(cordon_row.cordon)
+    # The tariff in force ON THE SHIPPING DATE (what was actually paid), not today's: MAX(id) among the rows in force,
+    # `tarifas` ordered ascending so the last match wins.
+    tarifa = None
+    for row in tarifas:
+        if (
+            row.logistica_id == etiqueta.logistica_id
+            and row.cordon == cordon
+            and row.vigente_desde <= etiqueta.fecha_envio
+        ):
+            tarifa = row
+    if tarifa is None:
+        return None
+    return costo_efectivo(
+        es_turbo=bool(etiqueta.es_turbo),
+        es_lluvia=bool(etiqueta.es_lluvia),
+        costo=tarifa.costo,
+        costo_turbo=tarifa.costo_turbo,
+        lluvia_tipo=lluvia_tipo,
+        lluvia_valor=lluvia_valor,
+    )

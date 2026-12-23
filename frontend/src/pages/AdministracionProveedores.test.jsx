@@ -32,6 +32,9 @@ import api from '../services/api';
 
 let sseCallback = null;
 
+// The mail panel fetches its own data and is not under test here.
+vi.mock('../components/mail/MailVinculados', () => ({ default: () => null }));
+
 vi.mock('../hooks/useSSEChannel', () => ({
   useSSEChannel: (channel, callback) => {
     if (channel === 'proveedores:sync') sseCallback = callback;
@@ -423,5 +426,156 @@ describe('AdministracionProveedores — contrato del sync ERP en background', ()
 
     console.error = consoleErrorOriginal;
     expect(errores).toEqual([]);
+  });
+});
+
+describe('AdministracionProveedores — condición IVA guardada vs ARCA', () => {
+  const PROVEEDOR = { id: 7, nombre: 'Proveedor AFIP', cuit: '30712345671', origen: 'erp', activo: true };
+
+  const montarConDatosFiscales = async (datosFiscales) => {
+    api.get.mockImplementation((url) => {
+      if (url.startsWith('/administracion/proveedores?')) {
+        return Promise.resolve({ data: { proveedores: [PROVEEDOR], total: 1 } });
+      }
+      if (url === `/administracion/proveedores/${PROVEEDOR.id}`) {
+        return Promise.resolve({
+          data: { ...PROVEEDOR, direcciones: [], bancos: [], contactos: [], datos_fiscales: datosFiscales },
+        });
+      }
+      return Promise.resolve({ data: {} });
+    });
+    render(<AdministracionProveedores />);
+    fireEvent.click(await screen.findByText('Proveedor AFIP'));
+    await screen.findByText('Datos Fiscales (AFIP)');
+  };
+
+  it('muestra la condición de ARCA sin reemplazar la guardada cuando difieren', async () => {
+    await montarConDatosFiscales({
+      id: 1,
+      proveedor_id: PROVEEDOR.id,
+      condicion_iva: 'Monotributista',
+      condicion_iva_arca: 'Consumidor Final',
+      condicion_iva_mismatch: true,
+      wsid_consultado: 'ws_sr_constancia_inscripcion',
+    });
+
+    expect(screen.getByText('Monotributista')).toBeInTheDocument();
+    expect(
+      screen.getByText(/ARCA informa Consumidor Final; se mantiene la condición guardada \(Monotributista\)/),
+    ).toBeInTheDocument();
+  });
+
+  it('sin diferencia no muestra el aviso', async () => {
+    await montarConDatosFiscales({
+      id: 1,
+      proveedor_id: PROVEEDOR.id,
+      condicion_iva: 'Responsable Inscripto',
+      condicion_iva_arca: 'Responsable Inscripto',
+      condicion_iva_mismatch: false,
+      wsid_consultado: 'ws_sr_constancia_inscripcion',
+    });
+
+    expect(screen.getByText('Responsable Inscripto')).toBeInTheDocument();
+    expect(screen.queryByText(/ARCA informa/)).not.toBeInTheDocument();
+  });
+
+  it('condición desconocida muestra el motivo', async () => {
+    await montarConDatosFiscales({
+      id: 1,
+      proveedor_id: PROVEEDOR.id,
+      condicion_iva: null,
+      condicion_iva_arca: null,
+      condicion_iva_motivo: 'ARCA informó errores en la constancia: errorMonotributo: Registra deuda',
+      condicion_iva_mismatch: false,
+      wsid_consultado: 'ws_sr_constancia_inscripcion',
+    });
+
+    expect(
+      screen.getByText(/Condición IVA desconocida: ARCA informó errores en la constancia/),
+    ).toBeInTheDocument();
+  });
+
+  it('con condición guardada y ARCA sin dato muestra que no se pudo confirmar', async () => {
+    await montarConDatosFiscales({
+      id: 1,
+      proveedor_id: PROVEEDOR.id,
+      condicion_iva: 'Monotributista',
+      condicion_iva_arca: null,
+      condicion_iva_motivo: 'Clave fiscal INACTIVO en ARCA',
+      condicion_iva_mismatch: false,
+      wsid_consultado: 'ws_sr_constancia_inscripcion',
+    });
+
+    expect(
+      screen.getByText(/ARCA no permite confirmar la condición guardada: Clave fiscal INACTIVO en ARCA/),
+    ).toBeInTheDocument();
+  });
+});
+
+describe('AdministracionProveedores — Consultar AFIP', () => {
+  const PROVEEDOR = { id: 8, nombre: 'Proveedor ARCA', cuit: '30712345671', origen: 'erp', activo: true };
+
+  const montar = async () => {
+    api.get.mockImplementation((url) => {
+      if (url.startsWith('/administracion/proveedores?')) {
+        return Promise.resolve({ data: { proveedores: [PROVEEDOR], total: 1 } });
+      }
+      if (url === `/administracion/proveedores/${PROVEEDOR.id}`) {
+        return Promise.resolve({
+          data: { ...PROVEEDOR, direcciones: [], bancos: [], contactos: [], datos_fiscales: null },
+        });
+      }
+      return Promise.resolve({ data: {} });
+    });
+    render(<AdministracionProveedores />);
+    fireEvent.click(await screen.findByText('Proveedor ARCA'));
+    return screen.findByRole('button', { name: /Consultar AFIP/ });
+  };
+
+  it('repeated clicks while the request is pending send a single POST', async () => {
+    let resolver;
+    api.post.mockReset();
+    api.post.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolver = resolve;
+        }),
+    );
+    const boton = await montar();
+
+    // Three clicks in the same tick: no re-render (and no `disabled`) in between.
+    act(() => {
+      boton.click();
+      boton.click();
+      boton.click();
+    });
+
+    const llamadasAfip = () => api.post.mock.calls.filter(([url]) => url.endsWith('/consultar-afip'));
+    expect(llamadasAfip()).toHaveLength(1);
+    expect(screen.getByRole('button', { name: /Consultando/ })).toBeDisabled();
+
+    await act(async () => {
+      resolver({ data: { success: true } });
+    });
+    expect(llamadasAfip()).toHaveLength(1);
+  });
+
+  it('an AFIP failure shows the real message from the 424 body', async () => {
+    api.post.mockReset();
+    api.post.mockRejectedValue({
+      response: {
+        status: 424,
+        data: {
+          message: 'No se pudo firmar el TRA para WSAA',
+          afip_detail: 'Certificado o clave privada inválidos (ValueError)',
+        },
+      },
+    });
+    const boton = await montar();
+
+    fireEvent.click(boton);
+
+    expect(await screen.findByText(/No se pudo firmar el TRA para WSAA/)).toBeInTheDocument();
+    expect(screen.queryByText('Error consultando AFIP')).not.toBeInTheDocument();
   });
 });

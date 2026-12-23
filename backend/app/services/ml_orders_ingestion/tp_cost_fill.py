@@ -54,6 +54,7 @@ from app.services.ml_orders_ingestion.tp_cost_resolver import (
     BackfillTpResult,
     DatosLote,
     leer_datos,
+    pendiente_tp,
     resolver_y_escribir,
 )
 
@@ -262,13 +263,13 @@ def fill_batch(db: Session, limit: int, excluded: Iterable[int] = ()) -> FillBat
         for combo_id in contenedores - reclamados:
             derivados.setdefault(combo_id, set()).add(componente_id)
 
-    # `ix_ml_order_item_costos_tp_pendiente`: partial index on
-    # `producto_item_id` WHERE `costo_tp_unitario_ars IS NULL`.
+    # By `producto_item_id` (indexed): rows with no TP cost yet, or with the
+    # GBP list fallback ('lista_gbp') that a list-8 price now replaces.
     rows = (
         db.query(MlOrderItemCosto.id, MlOrderItemCosto.producto_item_id, MlOrdersOps.date_created)
         .outerjoin(MlOrdersOps, MlOrdersOps.order_id == MlOrderItemCosto.order_id)
         .filter(
-            MlOrderItemCosto.costo_tp_unitario_ars.is_(None),
+            pendiente_tp(),
             MlOrderItemCosto.producto_item_id.in_(sorted(reclamados | set(derivados))),
         )
         .order_by(MlOrderItemCosto.id)

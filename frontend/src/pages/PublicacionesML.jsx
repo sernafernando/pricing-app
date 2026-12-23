@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Navigate, useSearchParams } from 'react-router-dom';
 import {
   Check,
   ChevronDown,
@@ -15,7 +16,18 @@ import {
 import { publicacionesMlAPI } from '../services/api';
 import { usePermisos } from '../contexts/PermisosContext';
 import SearchInput from '../components/SearchInput';
-import { ColumnPicker, FacetChips, Pagination, SegmentedControl, SplitPanelLayout, SwitchChip, TableShell } from '../components/kit';
+import {
+  ColumnPicker,
+  FacetChips,
+  Pagination,
+  SegmentedControl,
+  SplitPanelLayout,
+  SwitchChip,
+  TableFind,
+  TableShell,
+  useFindNavigation,
+  useTableFind,
+} from '../components/kit';
 import StateBanner from '../components/publicacionesMl/StateBanner';
 import MarkupFilters from '../components/publicacionesMl/MarkupFilters';
 import PresenceFilters from '../components/publicacionesMl/PresenceFilters';
@@ -46,21 +58,17 @@ import usePaintProduct from '../components/publicacionesMl/usePaintProduct';
 import usePaintPublication from '../components/publicacionesMl/usePaintPublication';
 import ProductoTable from '../components/publicacionesMl/ProductoTable';
 import PromoAplicadaChips from '../components/publicacionesMl/PromoAplicadaChips';
-import StockAuditTable from '../components/publicacionesMl/auditoria/StockAuditTable';
-import { AUDIT_KPI_OPTIONS, auditColumnLayout } from '../components/publicacionesMl/auditoria/auditOptions';
-import StockAuditKpis from '../components/publicacionesMl/auditoria/StockAuditKpis';
-import AuditLevelBar from '../components/publicacionesMl/auditoria/AuditLevelBar';
-import useStockAudit from '../components/publicacionesMl/auditoria/useStockAudit';
-import { exportAuditoriaStockExcel } from '../components/publicacionesMl/auditoria/exportStockAudit';
-import auditStyles from '../components/publicacionesMl/auditoria/StockAudit.module.css';
 import BulkActions from '../components/publicacionesMl/BulkActions';
 import BulkStatusActions from '../components/publicacionesMl/BulkStatusActions';
 import { resolverParams } from '../components/publicacionesMl/bulkParams';
 import ExportModal from '../components/ExportModal';
 import ModalInfoProducto from '../components/ModalInfoProducto';
 import ShortcutsHelp from '../components/publicacionesMl/ShortcutsHelp';
+import ExtensionEntry from '../components/extensionMlSidePanel/ExtensionEntry';
+import ExtensionGuiaModal from '../components/extensionMlSidePanel/ExtensionGuiaModal';
+import { useExtensionMlSidePanel } from '../components/extensionMlSidePanel/useExtensionMlSidePanel';
 import useRecalcularCuotasAuto from '../components/publicacionesMl/useRecalcularCuotasAuto';
-import usePublicacionesMLKeyboard from '../components/publicacionesMl/usePublicacionesMLKeyboard';
+import usePublicacionesMLKeyboard, { NO_EXTENSION } from '../components/publicacionesMl/usePublicacionesMLKeyboard';
 import Toast from '../components/Toast';
 import { useToast } from '../hooks/useToast';
 import { useSettled } from '../hooks/useSettled';
@@ -75,9 +83,11 @@ import { canViewProductPrices, pricePermissions } from '../components/pricing/pr
 import useInlinePriceEdit from '../components/publicacionesMl/useInlinePriceEdit';
 import ModalTesla, { ModalFooterButtons } from '../components/ModalTesla';
 import PricingModalTesla from '../components/PricingModalTesla';
+import MercadoModal from '../components/mercado/MercadoModal';
 import { buildColumns, defaultColumnVisibility } from '../components/publicacionesMl/columns';
 import { layoutView, useLayoutStore } from '../hooks/useColumnLayout';
 import usePresets from '../components/publicacionesMl/presets/usePresets';
+import { mlPublicationsPresetsAPI } from '../services/mlPublicationsPresets';
 import usePresetEntry from '../components/publicacionesMl/presets/usePresetEntry';
 import PresetMenu from '../components/publicacionesMl/presets/PresetMenu';
 import { buildStoreChips } from '../constants/tiendasOficiales';
@@ -97,15 +107,15 @@ import {
   SIN_MLA,
   buildExportParams,
   buildItemsParams,
+  buildProductsParams,
   buildKpiParams,
   buildStatsParams,
-  buildStockAuditExportParams,
-  effectiveAuditSort,
   effectiveSortKeys,
   hasMarkupFilter,
   headerSort,
   nextSort,
   sortParams,
+  auditoriaRedirect,
   usePublicacionesMLFilters,
   VIRTUALIZE_FROM,
 } from '../hooks/usePublicacionesMLFilters';
@@ -214,15 +224,12 @@ const VISTA_OPTIONS = [
   { value: 'precios', label: 'Precios' },
   { value: 'agrupado', label: 'Agrupado' },
 ];
-// The stock audit (auditoria-stock S2, S8): only for `ml_publicaciones.ver_auditoria_stock`.
-const AUDIT_PERMISSION = 'ml_publicaciones.ver_auditoria_stock';
-const AUDIT_OPTION = { value: 'auditoria', label: 'Auditoría de stock' };
-// What a row of the audit is at each level (auditoria-stock-niveles S1), for "de N …".
-const AUDIT_UNITS = { marca: 'marcas', categoria: 'categorías', producto: 'productos' };
+// One preset list for these views (owner, 2026-12-14): each preset keeps the view it was made in and choosing it
+// switches to that view.
+const PRESET_VISTAS = VISTA_OPTIONS.map((option) => option.value);
+const PRESET_VISTA_LABELS = Object.fromEntries(VISTA_OPTIONS.map((option) => [option.value, option.label]));
 // Shared column presets (pubml-columnas-presets S3): creating, editing or deleting them.
 const SHARED_PRESETS_PERMISSION = 'ml_publicaciones.presets_compartidos';
-// The audit's columns start all visible (auditoria-stock L6).
-const NO_HIDDEN_COLUMNS = {};
 
 // "Promo aplicada" (S9): a started promotion in ML, or none (candidates do not count); in every view.
 const PROMO_APLICADA_LABELS = {
@@ -233,23 +240,6 @@ const PROMO_APLICADA_LABELS = {
   ),
   sin: 'Sin promo aplicada',
 };
-
-const RATE = new Intl.NumberFormat('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-
-/** The audit's basis, under its toolbar (approved mock v2). */
-function AuditRateLine({ rate }) {
-  return (
-    <p className={auditStyles.rateLine}>
-      <span>Valor a costo SI sin IVA</span>
-      <span>·</span>
-      <span>
-        Dólar BNA de hoy <span className={auditStyles.rate}>{rate ? `$ ${RATE.format(rate)}` : '—'}</span>
-      </span>
-      <span>·</span>
-      <span>Las variantes no suman su stock ERP a la base; sus unidades en Full sí</span>
-    </p>
-  );
-}
 
 // Métricas ML's dimension picker, limited to the dimensions the tree's `/groups` takes.
 const AGRUPAR_OPTIONS = DIMENSION_OPTIONS.filter((option) => AGRUPAR_DIMENSIONS.includes(option.value));
@@ -334,7 +324,18 @@ function withoutSort({ orden, dir, ...params }) {
   return params;
 }
 
+/**
+ * The route: an old Auditoría link (`?vista=auditoria`) goes to Auditoría de stock with its filters, for users with
+ * its permission; anyone else stays here, on the default view (that screen would only send them home).
+ */
 export default function PublicacionesML() {
+  const [searchParams] = useSearchParams();
+  const { tienePermiso } = usePermisos();
+  const auditoria = tienePermiso('ml_publicaciones.ver_auditoria_stock') ? auditoriaRedirect(searchParams) : null;
+  return auditoria ? <Navigate to={auditoria} replace /> : <PublicacionesMLScreen />;
+}
+
+function PublicacionesMLScreen() {
   const { tienePermiso } = usePermisos();
   // Phones (<= 768px) get their own layout: cards, a filters sheet and the panel full screen (mobile-metricas-pubml).
   const isPhone = useIsPhone();
@@ -407,16 +408,28 @@ export default function PublicacionesML() {
     if (entryLayer !== '' && filters.equipo === '') setFilters({ equipo: entryLayer }, { replace: true });
     else setEntryLayerPending(false);
   }, [entryLayerPending, equiposLoaded, entryLayer, filters.equipo, setFilters]);
-  // The column layout and the presets of the view, per user on the server (pubml-columnas-presets S2, S3). A view
-  // the user may not open (the audit without its permission) shows the list, and so its layout.
-  const layoutVista = filters.vista === 'auditoria' && !tienePermiso(AUDIT_PERMISSION) ? 'publicacion' : filters.vista;
+  // The column layout and the presets of the view, per user on the server (pubml-columnas-presets S2, S3).
+  const layoutVista = filters.vista;
   const layoutStore = useLayoutStore(layoutVista);
-  const presets = usePresets(layoutVista);
+  const sharedPresetList = PRESET_VISTAS.includes(layoutVista);
+  const presets = usePresets(layoutVista, sharedPresetList ? PRESET_VISTAS : null);
+  // A preset of another view: its columns become that view's layout first, so the view opens with them, then the URL
+  // switches to it with the preset's params in one step.
+  const switchToPresetVista = useCallback(
+    async (preset) => {
+      await mlPublicationsPresetsAPI.saveLayout(preset.vista, {
+        columns: preset.payload?.columns ?? null,
+        preset_activo_id: preset.id,
+      });
+      applyPresetParams(preset.payload?.params ?? {}, { vista: preset.vista });
+    },
+    [applyPresetParams],
+  );
   // A preset sets its own layer (S8): the default-layer step must not paint over it.
   const dropEntryLayer = useCallback(() => setEntryLayerPending(false), []);
   // The remembered preset of the view, against a link with filters (S6): until it is known, no rows are asked.
   const presetEntry = usePresetEntry({
-    vista: layoutVista,
+    vista: filters.vista,
     store: layoutStore,
     presets,
     hasListParams,
@@ -459,17 +472,14 @@ export default function PublicacionesML() {
   const agrupado = filters.vista === 'agrupado';
   const producto = filters.vista === 'producto';
   const precios = filters.vista === 'precios';
-  // The stock audit and its view option exist only for its permission (S8); a link to it without it opens the list.
-  const canAudit = tienePermiso(AUDIT_PERMISSION);
-  const auditoria = filters.vista === 'auditoria' && canAudit;
-  const vistaShown = filters.vista === 'auditoria' && !canAudit ? 'publicacion' : filters.vista;
-  const vistaOptions = canAudit ? [...VISTA_OPTIONS, AUDIT_OPTION] : VISTA_OPTIONS;
+  const vistaShown = filters.vista;
+  const vistaOptions = VISTA_OPTIONS;
   // The main list sums up publications, not products (owner, 2026-10-28).
   const publicacion = vistaShown === 'publicacion';
   // Productos' Sin MLA: products with no publication, so nothing a publication strip or action could act on.
   const sinMla = filters.mla === SIN_MLA;
   // The views that load their own rows: `/items` brings them only the state and the facets.
-  const ownRows = agrupado || producto || auditoria;
+  const ownRows = agrupado || producto;
   const latestRequest = useRef(0);
   // The filter set the current (or in-flight) `facets` request belongs to. A failed one clears it, so the next rows
   // request asks again; a page or sort change never asks twice for the same filters.
@@ -624,9 +634,6 @@ export default function PublicacionesML() {
     }
   };
   const handleExport = () => runExport(exportPublicacionesCsv, setExporting);
-  // The Auditoría de stock's workbook (L7): every row, with its filters and sort.
-  const handleAuditExport = () =>
-    runExport(() => exportAuditoriaStockExcel(buildStockAuditExportParams(actionFilters, { canSeeSales, canSeeMargin })), setExporting);
   const handleSheetsExport = () => runExport(exportPublicacionesSheets, setExportingSheets);
   // Productos' price lists over the linked products of the filtered publications, resolved as a bulk action's set.
   const canExportPriceLists = PRICE_LIST_EXPORT_PERMISSIONS.some((codigo) => tienePermiso(codigo));
@@ -635,29 +642,34 @@ export default function PublicacionesML() {
 
   const searchRef = useRef(null);
   const [showShortcuts, setShowShortcuts] = useState(false);
+  // The ML Side Panel extension's install guide: from the header's entry, the Alt+K toast, the shortcuts help and the
+  // extension's own "Hay una versión nueva" link (`?extension=guia`).
+  const extensionMlPanel = useExtensionMlSidePanel();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [showExtensionGuia, setShowExtensionGuia] = useState(() => searchParams.get('extension') === 'guia');
+  // The link opens the guide once: drop the param so a reload or a later filter change does not reopen it.
+  useEffect(() => {
+    if (searchParams.get('extension') === null) return;
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.delete('extension');
+        return next;
+      },
+      { replace: true },
+    );
+  }, [searchParams, setSearchParams]);
   const { toast, showToast, hideToast } = useToast();
 
   // Like the rows, the strip and the bulk sets ask only a layer known to be the user's (it matters with `colores`).
-  const kpis = usePublicacionesMLKpis(buildKpiParams(rowFilters, periodo), canSeeKpis && !layerPending && !sinMla && !auditoria);
+  const kpis = usePublicacionesMLKpis(buildKpiParams(rowFilters, periodo), canSeeKpis && !layerPending && !sinMla);
   // The KPI cards the viewer hid, from the "Indicadores" picker (only while the strip shows); requests never change.
   const kpiData = kpis.data?.kpis;
   const kpiOptions = useMemo(() => (canSeeKpis && !sinMla ? publicationKpiOptions(kpiData) : []), [canSeeKpis, sinMla, kpiData]);
   const { isVisible: kpiVisible, pickerTable: kpiPicker } = useHiddenKpis('publicaciones-ml.kpis-ocultos', kpiOptions);
   // "Filas finas": the tables' Sheets-like density, remembered per browser; only the look changes.
   const { dense, toggleDense } = useRowDensity('publicaciones-ml.filas-finas');
-  const stats = usePublicationStats(buildStatsParams(rowFilters), !layerPending && !publicacion && !auditoria);
-  // The stock audit's rows, KPIs and rate; its hideable columns and KPI cards, each remembered per browser (L6).
-  // Its opened rows live in the URL (`abiertos`), so a reload opens them again (auditoria-stock-niveles S1).
-  const stockAudit = useStockAudit({
-    filters: rowFilters,
-    pageSize,
-    canSeeSales,
-    canSeeMargin,
-    enabled: auditoria && !layerPending,
-    expanded: filters.abiertos,
-    onExpandedChange: (keys) => setFilters({ abiertos: keys.length > 0 ? JSON.stringify(keys) : '' }, { replace: true }),
-  });
-  const auditKpis = useHiddenKpis('publicaciones-ml.auditoria.kpis-ocultos', AUDIT_KPI_OPTIONS);
+  const stats = usePublicationStats(buildStatsParams(rowFilters), !layerPending && !publicacion);
   const productRows = useProductRows({
     filters: rowFilters,
     pageSize,
@@ -734,6 +746,9 @@ export default function PublicacionesML() {
   // Productos' Auto-recalcular cuotas (S12f2), where a price can be written: button and Alt+R, as in Productos.
   const autoRecalc = useRecalcularCuotasAuto();
   const [pricingProduct, setPricingProduct] = useState(null);
+  // Nubimetrics' market of a row's product (PR4): `{ itemId, producto }` while its modal is open.
+  const canSeeMarket = tienePermiso('nubimetrics.ver');
+  const [marketProduct, setMarketProduct] = useState(null);
   const priceEdit = useMemo(
     () => ({ permissions: priceWritePermissions, onSave: priceEditor.save, onToggle: priceEditor.editToggle, saving: priceEditor.saving }),
     [priceWritePermissions, priceEditor.save, priceEditor.editToggle, priceEditor.saving],
@@ -772,6 +787,7 @@ export default function PublicacionesML() {
         onCalculatePrice: canCalculatePrice ? setPricingProduct : null,
         priceOffsets: listOffsets,
         tnCardPercent,
+        onOpenMarket: canSeeMarket ? setMarketProduct : null,
       }),
     [
       eventsEnabled,
@@ -792,18 +808,14 @@ export default function PublicacionesML() {
       canCalculatePrice,
       listOffsets,
       tnCardPercent,
+      canSeeMarket,
     ],
   );
 
-  // The view's saved layout read over its columns (S1, S2): the audit's own columns there, the list's elsewhere. The
-  // first column (Publicación / Producto) stays first; the rest show, go and are as wide as the user left them (L60).
-  const auditColumnMeta = useMemo(() => auditColumnLayout({ canSeeSales, canSeeMargin }), [canSeeSales, canSeeMargin]);
-  const columnLayout = useMemo(
-    () => layoutView(layoutStore, auditoria ? auditColumnMeta : columns, auditoria ? NO_HIDDEN_COLUMNS : columnDefaults),
-    [layoutStore, auditoria, auditColumnMeta, columns, columnDefaults],
-  );
-  // The audit arranges its own columns (`StockAuditTable`): the list's are not drawn there.
-  const visibleColumns = useMemo(() => (auditoria ? columns : columnLayout.arrange(columns)), [auditoria, columnLayout, columns]);
+  // The view's saved layout read over its columns (S1, S2). The first column (Publicación / Producto) stays first;
+  // the rest show, go and are as wide as the user left them (L60).
+  const columnLayout = useMemo(() => layoutView(layoutStore, columns, columnDefaults), [layoutStore, columns, columnDefaults]);
+  const visibleColumns = useMemo(() => columnLayout.arrange(columns), [columnLayout, columns]);
   const selection = useMemo(
     () => ({ checked: checkedRows, onToggle: rowSelection.onToggle, togglePage: rowSelection.togglePage, pageState: rowSelection.pageState }),
     [checkedRows, rowSelection.onToggle, rowSelection.togglePage, rowSelection.pageState],
@@ -813,11 +825,7 @@ export default function PublicacionesML() {
   // What the list really applies: a sort the user may not ask for (a shared link) falls back on the default --
   // the listing type, then Facturado 30D for who sees the sales (like Métricas) or the activity otherwise.
   // The Producto view sorts the products by their own figures (`effectiveProductSort`).
-  const sort = auditoria
-    ? headerSort([effectiveAuditSort(filters, { canSeeSales, canSeeMargin })])
-    : producto
-      ? productRows.sort
-      : headerSort(effectiveSortKeys(filters, { canSeeSales, canSeeMargin }));
+  const sort = producto ? productRows.sort : headerSort(effectiveSortKeys(filters, { canSeeSales, canSeeMargin }));
   // The product panel's open tab outlives the panel, which unmounts while one of its publications is open, so
   // "Volver" lands on the tab it left. Only for that trip: picking a product, or closing the panel (the close
   // button or a filter change), starts it again on its first tab.
@@ -839,8 +847,7 @@ export default function PublicacionesML() {
   // Shift+click adds a column to the sort, like Productos: any column, the markup and Métricas' figures included.
   const handleSort = (key, event) => {
     if (event?.shiftKey) window.getSelection()?.removeAllRanges(); // Shift+click also extends the text selection
-    // The audit sorts by one column at a time: Shift+click is a plain click there.
-    setFilters(sortParams(nextSort(sort.keys, key, { shift: !auditoria && Boolean(event?.shiftKey) })));
+    setFilters(sortParams(nextSort(sort.keys, key, { shift: Boolean(event?.shiftKey) })));
   };
 
   // Ctrl/Cmd+click opens the publication in ML, Alt+click in the seller panel
@@ -972,8 +979,11 @@ export default function PublicacionesML() {
   const [bulkRequest, setBulkRequest] = useState(null);
   const filterCardRef = useRef(null);
   const openFilter = (name) => filterCardRef.current?.querySelector(`[data-filter="${name}"]`)?.click();
+  // buscar-en-tabla is shown (not on a phone nor in Agrupado): Ctrl+F opens it, else it goes to the search.
+  const findOn = !isPhone && !agrupado;
   const { navigating } = usePublicacionesMLKeyboard({
     searchRef,
+    ctrlFOwnedByFind: findOn,
     onBulkAction: (key) => setBulkRequest({ key, at: performance.now() }),
     onOpenFilter: openFilter,
     onPaintRow: paintRow,
@@ -992,9 +1002,36 @@ export default function PublicacionesML() {
     keepRowOnEscape: Boolean(filters.sel || filters.prod),
     showToast,
   });
-  const total = auditoria ? stockAudit.total : producto ? productRows.total : (data?.total ?? 0);
-  const unit = auditoria ? AUDIT_UNITS[filters.nivel] : producto ? 'productos' : 'publicaciones';
+  const total = producto ? productRows.total : (data?.total ?? 0);
+  const unit = producto ? 'productos' : 'publicaciones';
   const offset = pageOffset(filters.pagina, pageSize);
+
+  // buscar-en-tabla: find a text in the WHOLE list (every page, every part of "Todos"), asked with the list's own
+  // filters and sort; the page goes to the match and the table marks its row. Publicación and Producto views only.
+  const findQuery = useMemo(() => {
+    const build = producto ? buildProductsParams : buildItemsParams;
+    const { limit, offset: ignored, ...params } = build(rowFilters, pageSize, { canSeeMargin, canSeeSales });
+    void limit, ignored;
+    return params;
+  }, [producto, rowFilters, pageSize, canSeeMargin, canSeeSales]);
+  const find = useTableFind({
+    fetchMatches: (text) =>
+      (producto ? publicacionesMlAPI.productsFind : publicacionesMlAPI.itemsFind)({ ...findQuery, find: text }).then(({ data }) => data),
+    resetKey: JSON.stringify({ producto, findQuery }),
+    enabled: findOn,
+  });
+  const loadedProducts = producto ? productRows.rows.filter((row) => row.type === 'node' && row.depth === 0).length : 0;
+  useFindNavigation({
+    marked: findOn ? find.marked : null,
+    offset,
+    pageSize,
+    setOffset: (next) => setFilters({ pagina: Math.floor(next / pageSize) + 1, abiertos: '' }),
+    ...(pageSize === ALL_ROWS &&
+      (producto
+        ? { loaded: loadedProducts, loadMore: productRows.loadMoreProducts }
+        : { loaded: items.length, loadMore: loadMoreItems })),
+  });
+  const markedKey = findOn && find.marked ? (producto ? `n:${find.marked.key}` : find.marked.key) : undefined;
   const emptyMessage = data?.data_state?.store_empty
     ? 'Todavía no hay publicaciones sincronizadas'
     : hasActiveFilters
@@ -1189,7 +1226,18 @@ export default function PublicacionesML() {
   );
   const overlays = (
     <>
-      {showShortcuts && <ShortcutsHelp onClose={() => setShowShortcuts(false)} />}
+      {showShortcuts && (
+        <ShortcutsHelp
+          onClose={() => setShowShortcuts(false)}
+          onAbrirExtension={() => {
+            setShowShortcuts(false);
+            setShowExtensionGuia(true);
+          }}
+        />
+      )}
+      {showExtensionGuia && (
+        <ExtensionGuiaModal extension={extensionMlPanel} onClose={() => setShowExtensionGuia(false)} />
+      )}
       {/* Productos' "Modo Navegación" notice, without a toast over the rows: the "?" key by the filters lights up,
           and this line tells a screen reader. Always mounted, so the change of its text is announced. */}
       <div className={styles.srOnly} aria-live="polite">
@@ -1215,6 +1263,14 @@ export default function PublicacionesML() {
           <p>{priceEditor.warning}</p>
         </ModalTesla>
       )}
+      {marketProduct && (
+        <MercadoModal
+          itemId={marketProduct.itemId}
+          producto={marketProduct.producto}
+          leerMaestro={tienePermiso('productos.ver')}
+          onClose={() => setMarketProduct(null)}
+        />
+      )}
       <PricingModalTesla
         isOpen={Boolean(pricingProduct)}
         producto={pricingProduct}
@@ -1233,7 +1289,21 @@ export default function PublicacionesML() {
           descripcionConjunto={PRICE_LIST_SET}
         />
       )}
-      <Toast toast={toast} onClose={hideToast} />
+      <Toast
+        toast={toast}
+        onClose={hideToast}
+        action={
+          toast?.message === NO_EXTENSION
+            ? {
+                label: 'Cómo instalarla',
+                onClick: () => {
+                  hideToast();
+                  setShowExtensionGuia(true);
+                },
+              }
+            : undefined
+        }
+      />
     </>
   );
 
@@ -1265,31 +1335,6 @@ export default function PublicacionesML() {
       />
   );
 
-  // "Ver por" and the drill's way back, over the audit's table (auditoria-stock-niveles S1).
-  const auditLevels = auditoria && (
-    <AuditLevelBar filters={filters} onChange={setFilters} names={stockAudit.data?.grupo_nombres} />
-  );
-  const auditTable = auditoria && (
-    <StockAuditTable
-      audit={stockAudit}
-      canSeeSales={canSeeSales}
-      canSeeMargin={canSeeMargin}
-      arrange={columnLayout.arrange}
-      columnWidths={columnLayout.widths}
-      onColumnResize={columnLayout.resize}
-      nivel={filters.nivel}
-      onDrill={setFilters}
-      sort={sort}
-      onSort={handleSort}
-      onSelectItem={handleRowClick}
-      selectedKey={filters.sel || undefined}
-      offset={TABLE_OFFSET}
-      emptyMessage={
-        stockAudit.loading ? 'Cargando…' : hasActiveFilters ? 'Ningún producto coincide con los filtros' : 'No hay productos con stock'
-      }
-    />
-  );
-
   if (isPhone) {
     const phoneRows = producto ? productRows.rows.filter((row) => row.type === 'node').map((row) => row.node) : items;
     const remaining = producto ? 0 : total - offset - items.length;
@@ -1305,7 +1350,6 @@ export default function PublicacionesML() {
           onOpenFilters={() => setPhoneSheet('filtros')}
           onOpenMenu={() => setPhoneSheet('acciones')}
           searchPlaceholder="Título, MLA, SKU/EAN o producto"
-          canAudit={canAudit}
         />
         <div className={phoneStyles.banners}>
           {exportError && (
@@ -1318,13 +1362,7 @@ export default function PublicacionesML() {
           <StateBanner dataState={data?.data_state} />
           {listErrorBar}
         </div>
-        {auditoria && (
-          <div className={phoneStyles.kpis}>
-            <StockAuditKpis audit={stockAudit} isVisible={auditKpis.isVisible} />
-            {auditLevels}
-          </div>
-        )}
-        {canSeeKpis && !sinMla && !auditoria && (
+        {canSeeKpis && !sinMla && (
           <div className={phoneStyles.kpis}>
             <PublicationKpiStrip
               state={kpis}
@@ -1341,9 +1379,7 @@ export default function PublicacionesML() {
           ariaLabel={filters.sel ? 'Detalle de la publicación' : 'Detalle del producto'}
           panel={detailPanel}
         >
-          {auditoria ? (
-            <div className={phoneStyles.wideTable}>{auditTable}</div>
-          ) : agrupado ? (
+          {agrupado ? (
             <div className={phoneStyles.wideTable}>{agrupadoTable}</div>
           ) : listPhase === 'loading' ? (
             <ListSkeleton />
@@ -1460,16 +1496,24 @@ export default function PublicacionesML() {
               Todas las publicaciones de Mercado Libre: estado, precio, stock y vínculo con el producto.
             </p>
           </div>
-          <PresetMenu
-            presets={presets}
-            view={columnLayout}
-            presetParams={presetParams}
-            applyPresetParams={applyPresetParams}
-            defaultParams={entryLayer ? { equipo: entryLayer } : {}}
-            canShare={tienePermiso(SHARED_PRESETS_PERMISSION)}
-            onApplied={dropEntryLayer}
-            buttonClassName={quietButton}
-          />
+          {/* The ML Side Panel extension's discreet entry (extension-descarga S7) sits here too: the action bar has no
+              room left. */}
+          <div className={styles.headerTopEnd}>
+            <ExtensionEntry extension={extensionMlPanel} onAbrir={() => setShowExtensionGuia(true)} />
+            <PresetMenu
+              presets={presets}
+              view={columnLayout}
+              presetParams={presetParams}
+              applyPresetParams={applyPresetParams}
+              defaultParams={entryLayer ? { equipo: entryLayer } : {}}
+              canShare={tienePermiso(SHARED_PRESETS_PERMISSION)}
+              onApplied={dropEntryLayer}
+              buttonClassName={quietButton}
+              vistaLabels={sharedPresetList ? PRESET_VISTA_LABELS : null}
+              currentVista={layoutVista}
+              onSwitchVista={sharedPresetList ? switchToPresetVista : null}
+            />
+          </div>
         </div>
         <div className={styles.headerActions}>
           <SegmentedControl
@@ -1494,7 +1538,6 @@ export default function PublicacionesML() {
               onChange={(checked) => setFilters({ familias: checked ? '1' : '' })}
             />
           )}
-          {!auditoria && (
           <BulkActions
             filters={rowFilters}
             pending={layerPending || settling}
@@ -1509,8 +1552,7 @@ export default function PublicacionesML() {
             checkedStatus={checkedStatus}
             hayMejores={!sinMla}
           />
-          )}
-          {!sinMla && !auditoria && (
+          {!sinMla && (
             <BulkStatusActions
               filters={actionFilters}
               canSeeMargin={canSeeMargin}
@@ -1526,17 +1568,7 @@ export default function PublicacionesML() {
             iconOnly
             buttonClassName={quietButton}
           />
-          {auditoria && (
-            <ColumnPicker
-              table={auditKpis.pickerTable}
-              label="Indicadores"
-              icon={Gauge}
-              groupLabel="Elegir indicadores visibles"
-              iconOnly
-              buttonClassName={quietButton}
-            />
-          )}
-          {!auditoria && kpiOptions.length > 0 && (
+          {kpiOptions.length > 0 && (
             <ColumnPicker
               table={kpiPicker}
               label="Indicadores"
@@ -1556,19 +1588,6 @@ export default function PublicacionesML() {
           >
             <Rows4 size={14} />
           </button>
-          {auditoria && (
-            <button
-              type="button"
-              className={quietButton}
-              aria-label={exporting ? 'Exportando…' : 'Exportar Excel'}
-              title="Exportar a Excel"
-              onClick={handleAuditExport}
-              disabled={exporting}
-            >
-              <Download size={14} />
-              {exporting ? 'Exportando…' : 'Exportar'}
-            </button>
-          )}
           {canExportVista(filters.vista) && (
             <button
               type="button"
@@ -1607,11 +1626,7 @@ export default function PublicacionesML() {
 
       <StateBanner dataState={data?.data_state} />
 
-      {auditoria && <AuditRateLine rate={stockAudit.data?.tipo_cambio} />}
-      {auditoria && <StockAuditKpis audit={stockAudit} isVisible={auditKpis.isVisible} />}
-      {auditLevels}
-
-      {canSeeKpis && !sinMla && !auditoria && (
+      {canSeeKpis && !sinMla && (
         <PublicationKpiStrip
           state={kpis}
           periodo={periodo}
@@ -1621,7 +1636,7 @@ export default function PublicacionesML() {
         />
       )}
 
-      {auditoria ? null : publicacion ? (
+      {publicacion ? (
           <PublicationCountCards facets={facets} filters={filters} onApply={setFilters} />
         ) : (
           <PublicationStatCards
@@ -1702,11 +1717,15 @@ export default function PublicacionesML() {
             ariaLabel={filters.sel ? 'Detalle de la publicación' : 'Detalle del producto'}
             panel={detailPanel}
           >
+            {/* Over the table, as on Métricas ML: the header's actions have no room left at 1366. */}
+            {findOn && (
+              <div className={styles.findBar}>
+                <TableFind find={find} />
+              </div>
+            )}
             {/* The kit's TableShell takes no density: this box marks the table inside it ("Filas finas"). */}
             <div className={styles.tableDensity} data-density={dense ? 'dense' : 'normal'}>
-              {auditoria ? (
-                auditTable
-              ) : producto ? (
+              {producto ? (
                 <ProductoTable
                   tree={productRows}
                   virtualizeFrom={virtualizeFrom}
@@ -1730,6 +1749,7 @@ export default function PublicacionesML() {
                   emptyMessage={hasActiveFilters ? 'Ningún producto coincide con los filtros' : 'No hay productos'}
                   columnWidths={columnLayout.widths}
                   onColumnResize={columnLayout.resize}
+                  markedKey={markedKey}
                 />
               ) : agrupado ? (
                 agrupadoTable
@@ -1755,6 +1775,7 @@ export default function PublicacionesML() {
                   onColumnResize={columnLayout.resize}
                   virtualizeFrom={virtualizeFrom}
                   onEndReached={lazy ? loadMoreItems : undefined}
+                  markedKey={markedKey}
                 />
               )}
               {lazy && moreError && (

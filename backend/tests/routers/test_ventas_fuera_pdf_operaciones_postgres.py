@@ -29,21 +29,25 @@ from typing import Iterator
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy import Engine, event, text
+from sqlalchemy import Engine, event, select, text
 from sqlalchemy.orm import sessionmaker
 
 from app.api.deps import get_current_user
 from app.core.database import get_async_db, get_db
 from app.models.sell_dirty import SellDirty
+from app.models.tb_salesman import TBSalesman
 from app.routers import ventas_fuera_pdf
 from app.services.sell import queue
 from app.services.ventas_fuera_pdf import overrides
+from app.services.ventas_fuera_pdf.parser import ReporteDetallado
+from app.services.ventas_fuera_pdf.ventas import VENTAS_FUERA_OFFSETS_SQL, VentasPdf
 from tests.services.sell._schema import throwaway_schema
 from tests.services.ventas_fuera_pdf._mundo import (
     EMPRESA,
     STUBS,
     TABLAS,
     TRUNCATE,
+    componente,
     costo_erp,
     doc,
     linea,
@@ -56,7 +60,13 @@ pytestmark = pytest.mark.postgres
 
 SUBIR, VER, GANANCIA = "ventas_fuera.subir_pdf", "ventas_fuera.ver_metricas_pdf", "ventas_fuera.ver_ganancia"
 EDITAR = "ventas.editar_costo"  # a manual cost on top of subir_pdf (owner L0212-gbp-14: permission-gated, logged)
-TODOS = {SUBIR, VER, GANANCIA, EDITAR}
+# metricas-vendedor-scope S3: cost and markup are permissions of their own (ver_ganancia is the $ only).
+COSTO, MARKUP = "ventas_fuera.ver_costo", "ventas_fuera.ver_markup"
+TODOS = {SUBIR, VER, GANANCIA, COSTO, MARKUP, EDITAR}
+# metricas-vendedor-scope S2: every client here sees every salesperson unless it is a seller (`sm_id`, TestAlcance).
+TODOS_VENDEDORES = "ventas_fuera.ver_todos_vendedores"
+SIN_LINK = "Tu usuario no tiene un vendedor de GBP vinculado (Admin > Usuarios)"
+_TODOS = object()
 BASE = "/api/ventas-fuera-pdf"
 RANGO = {"desde": "2026-10-01", "hasta": "2026-10-31"}
 MONITOR, LIBRO, CABLE = "7790000000017", "7790000000024", "7790000099999"
@@ -72,7 +82,9 @@ def _trigger(engine: Engine) -> None:
 
 @pytest.fixture(scope="module")
 def engine() -> Iterator[Engine]:
-    with throwaway_schema("vf_pdf_ops", [*TABLAS, SellDirty.__table__], STUBS, after=_trigger) as engine:
+    with throwaway_schema(
+        "vf_pdf_ops", [*TABLAS, SellDirty.__table__, TBSalesman.__table__], STUBS, after=_trigger
+    ) as engine:
         yield engine
 
 
@@ -86,10 +98,11 @@ def _clean(engine: Engine) -> Iterator[None]:
         costo_erp(conn, 502, "1500", datetime(2026, 9, 1), curr_id=1)
     yield
     with engine.begin() as conn:
-        conn.execute(text(TRUNCATE + ", sell_dirty"))
+        conn.execute(text(TRUNCATE + ", sell_dirty, tb_salesman"))
 
 
-def _client(engine: Engine, permisos: set[str]) -> TestClient:
+def _client(engine: Engine, permisos: set[str], sm_id=_TODOS) -> TestClient:
+    """A user with `permisos`; it sees every salesperson unless `sm_id` makes it a seller (None: none linked)."""
     app = FastAPI()
     app.include_router(ventas_fuera_pdf.router, prefix="/api")
     factory = sessionmaker(bind=engine, autoflush=False)
@@ -100,8 +113,10 @@ def _client(engine: Engine, permisos: set[str]) -> TestClient:
 
     app.dependency_overrides[get_db] = db
     app.dependency_overrides[get_async_db] = db
+    vendedor = None if sm_id is _TODOS else sm_id
+    concedidos = set(permisos) | ({TODOS_VENDEDORES} if sm_id is _TODOS else set())
     app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(
-        id=7, es_superadmin=False, _permisos_cache=permisos
+        id=7, es_superadmin=False, sm_id=vendedor, _permisos_cache=concedidos
     )
     return TestClient(app)
 
@@ -287,22 +302,245 @@ class TestListado:
         assert client.get(f"{BASE}/operaciones/listado", params={**RANGO, "page": 0}).status_code == 422
         assert client.get(f"{BASE}/operaciones/listado", params={"desde": "2026-10-01"}).status_code == 422
 
-    def test_without_ver_ganancia_total_gauss_and_markup_are_null(
+    def test_without_the_figure_permissions_cost_total_gauss_and_markup_are_null(
         self, engine: Engine, monkeypatch: pytest.MonkeyPatch
     ) -> None:
+        """S3: the cost was answered to anyone with ver_metricas_pdf; now it needs ventas_fuera.ver_costo."""
         _subir(engine, monkeypatch)
 
         body = _listado(engine, {VER})
 
         op = _op(body, 101)
-        assert (op["total_gauss"], op["markup"], op["costo"]) == (None, None, 1704.0)
-        assert all(ln["total_gauss"] is None and ln["markup"] is None for ln in op["lineas"])
-        assert (body["totales"]["total_gauss"], body["totales"]["markup"]) == (None, None)
+        assert (op["total_gauss"], op["markup"], op["costo"]) == (None, None, None)
+        for ln in op["lineas"]:
+            assert (ln["total_gauss"], ln["markup"], ln["costo"]) == (None, None, None)
+            assert (ln["precio_costo"], ln["precio_costo_pdf"]) == (None, None)
+        assert (body["totales"]["total_gauss"], body["totales"]["markup"], body["totales"]["costo"]) == (None,) * 3
+
+    @pytest.mark.parametrize(
+        "permiso, visibles",
+        [(COSTO, {"costo"}), (GANANCIA, {"total_gauss"}), (MARKUP, {"markup"})],
+    )
+    def test_each_figure_permission_shows_only_its_figure(
+        self, engine: Engine, monkeypatch: pytest.MonkeyPatch, permiso: str, visibles: set
+    ) -> None:
+        _subir(engine, monkeypatch)
+
+        op = _op(_listado(engine, {VER, permiso}), 101)
+
+        for clave in ("costo", "total_gauss", "markup"):
+            assert (op[clave] is not None) == (clave in visibles), clave
+        assert (op["lineas"][0]["precio_costo"] is not None) == (permiso == COSTO)
+
+    def test_a_manual_cost_is_hidden_without_ver_costo_in_the_list(
+        self, engine: Engine, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _subir(engine, monkeypatch)
+        assert _put(engine, _linea_id(engine, 101, 1), {"costo_unitario": 900}).status_code == 200
+
+        linea = next(ln for ln in _op(_listado(engine, {VER}), 101)["lineas"] if ln["renglon"] == 1)
+
+        assert linea["override"]["estado"] == "aplicado" and linea["override"]["costo_unitario"] is None
+
+    def test_a_cost_cannot_be_set_or_touched_without_seeing_it(
+        self, engine: Engine, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The cost modal starts from the cost: without ver_costo it would start at 0 and saving it unchanged would
+        store a manual cost of 0. Setting, removing or confirming a manual cost needs ver_costo too."""
+        _subir(engine, monkeypatch)
+        linea_id = _linea_id(engine, 101, 1)
+        sin_ver = {SUBIR, EDITAR, GANANCIA, MARKUP}
+
+        nuevo = _put(engine, linea_id, {"costo_unitario": 900}, sin_ver)
+        assert nuevo.status_code == 403 and COSTO in nuevo.text
+        assert _put(engine, linea_id, {"costo_unitario": 900}).status_code == 200
+        quitar = _client(engine, sin_ver).delete(f"{BASE}/lineas/{linea_id}/override")
+        assert quitar.status_code == 403 and COSTO in quitar.text
+
+    def test_a_product_fix_answers_the_line_without_the_figures_the_user_cannot_see(
+        self, engine: Engine, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _subir(engine, monkeypatch)
+
+        respuesta = _put(engine, _linea_id(engine, 101, 2), {"item_id": 502}, {SUBIR, MARKUP})
+
+        assert respuesta.status_code == 200, respuesta.text
+        body = respuesta.json()
+        assert (body["costo"], body["precio_costo"], body["precio_costo_pdf"], body["total_gauss"]) == (None,) * 4
+
+    def test_sorting_by_markup_needs_ver_markup(self, engine: Engine, monkeypatch: pytest.MonkeyPatch) -> None:
+        _subir(engine, monkeypatch)
+        params = {**RANGO, "sort": "markup_asc"}
+
+        sin = _client(engine, {VER, COSTO, GANANCIA}).get(f"{BASE}/operaciones/listado", params=params)
+
+        assert sin.status_code == 403 and MARKUP in sin.text
+        assert _client(engine, {VER, MARKUP}).get(f"{BASE}/operaciones/listado", params=params).status_code == 200
+
+    def test_operaciones_hides_the_cost_without_ver_costo(
+        self, engine: Engine, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _subir(engine, monkeypatch)
+
+        sin = _client(engine, {VER}).get(f"{BASE}/operaciones", params=RANGO)
+        con = _client(engine, {VER, COSTO}).get(f"{BASE}/operaciones", params=RANGO)
+
+        assert sin.status_code == con.status_code == 200, sin.text
+        lineas_sin = [ln for op in sin.json() for ln in op["lineas"]]
+        lineas_con = [ln for op in con.json() for ln in op["lineas"]]
+        assert lineas_sin and all(ln["precio_costo"] is None and ln["precio_costo_pp"] is None for ln in lineas_sin)
+        assert any(ln["precio_costo"] for ln in lineas_con)
 
     def test_needs_ver_metricas_pdf(self, engine: Engine) -> None:
         for permisos in (set(), {SUBIR}, {GANANCIA}):
             response = _client(engine, permisos).get(f"{BASE}/operaciones/listado", params=RANGO)
             assert response.status_code == 403
+
+
+PACK = "7790000000031X2"  # an invented combo: 2 MONITOR
+
+
+class TestCabeceraCombo:
+    """Owner (Corallo bug): a combo pack showed "una unidad vendida ... pero sin precio" in Métricas and nothing to
+    cost in Operaciones. GBP's detailed report prints a combo as a line at price 0 above its priced components: a combo
+    whose document brings its breakdown (owner L19, `combo_desglosado`) is no sale: no units, no cost, never an
+    offsets / sell in / sell out sale. Owner: "pero si es nc no debería figurar en las métricas igualmente" -- the same
+    for a credit note."""
+
+    @staticmethod
+    def _mundo(engine: Engine, tipo: str = "Fc") -> ReporteDetallado:
+        with engine.begin() as conn:
+            producto(conn, 503, PACK, "Pack X2 Monitor Ejemplo")
+            componente(conn, 503, 501, "2")
+        s = "-" if tipo == "Nc" else ""
+        return reporte(
+            doc(
+                105,
+                [
+                    linea(None, f"{PACK} PACK X2 MONITOR EJEMPLO 24", f"{s}1", "0", "0"),
+                    linea(MONITOR, "MONITOR EJEMPLO 24", f"{s}2", f"{s}2000", f"{s}1600"),
+                ],
+                tipo=tipo,
+            )
+        )
+
+    @pytest.mark.parametrize("tipo, unidades", [("Fc", 2.0), ("Nc", -2.0)])
+    def test_the_header_line_adds_no_units_and_stays_listed(
+        self, engine: Engine, monkeypatch: pytest.MonkeyPatch, tipo: str, unidades: float
+    ) -> None:
+        _subir(engine, monkeypatch, self._mundo(engine, tipo))
+
+        body = _listado(engine)
+
+        op = _op(body, 105)
+        assert [(ln["renglon"], ln["item_id"]) for ln in op["lineas"]] == [(1, 503), (2, 501)]
+        assert body["totales"]["unidades"] == unidades
+        signo = -1 if tipo == "Nc" else 1
+        # Only the component: Costo D = 1600 x 1.065 = 1704.
+        assert (op["venta"], op["costo"], op["total_gauss"]) == (signo * 2000.0, signo * 1704.0, signo * 296.0)
+        # Still a line of its document (and of the line count), only out of the figures.
+        assert body["totales"]["lineas"] == 2
+
+    @pytest.mark.parametrize("tipo", ["Fc", "Nc"])
+    def test_the_header_line_is_no_sale_for_offsets_or_sell(
+        self, engine: Engine, monkeypatch: pytest.MonkeyPatch, tipo: str
+    ) -> None:
+        _subir(engine, monkeypatch, self._mundo(engine, tipo))
+
+        with engine.connect() as conn:
+            sell = conn.execute(select(VentasPdf.item_id, VentasPdf.cantidad)).all()
+            offsets = conn.execute(text(f"SELECT item_id, cantidad FROM {VENTAS_FUERA_OFFSETS_SQL} v")).all()
+
+        cantidad = Decimal("-2") if tipo == "Nc" else Decimal("2")
+        assert [(i, Decimal(c)) for i, c in sell] == [(501, cantidad)]
+        assert [(i, Decimal(c)) for i, c in offsets] == [(501, cantidad)]
+
+    def test_a_combo_without_its_breakdown_still_counts(self, engine: Engine, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Only a combo whose document brings its components is skipped: a combo sold on its own line is a sale."""
+        with engine.begin() as conn:
+            producto(conn, 503, PACK, "Pack X2 Monitor Ejemplo")
+            componente(conn, 503, 501, "2")
+        _subir(
+            engine,
+            monkeypatch,
+            reporte(doc(106, [linea(None, f"{PACK} PACK X2 MONITOR EJEMPLO 24", "1", "3000", "0")])),
+        )
+
+        body = _listado(engine)
+
+        assert body["totales"]["unidades"] == 1.0
+        with engine.connect() as conn:
+            assert conn.execute(select(VentasPdf.item_id)).scalars().all() == [503]
+
+    def test_a_priced_combo_beside_its_component_is_a_sale(
+        self, engine: Engine, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """#2512 verify: a PRICED combo line is a sale even when a loose component sits in the same document; only the
+        price-0 combo line is skipped, so no sale amount is dropped."""
+        with engine.begin() as conn:
+            producto(conn, 503, PACK, "Pack X2 Monitor Ejemplo")
+            componente(conn, 503, 501, "2")
+        rep = reporte(
+            doc(
+                107,
+                [
+                    linea(None, f"{PACK} PACK X2 MONITOR EJEMPLO 24", "1", "3000", "0"),
+                    linea(MONITOR, "MONITOR EJEMPLO 24", "1", "1500", "1200"),
+                ],
+            )
+        )
+        _subir(engine, monkeypatch, rep)
+
+        body = _listado(engine)
+
+        assert body["totales"]["unidades"] == 2.0
+        assert _op(body, 107)["venta"] == 4500.0
+        with engine.connect() as conn:
+            assert sorted(conn.execute(select(VentasPdf.item_id)).scalars().all(), reverse=True) == [503, 501]
+            offsets = conn.execute(text(f"SELECT item_id FROM {VENTAS_FUERA_OFFSETS_SQL} v")).scalars().all()
+        assert sorted(offsets, reverse=True) == [503, 501]
+
+    def test_a_partial_breakdown_keeps_the_combo(self, engine: Engine, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Owner L19: with only SOME of its components in the document the combo is costed whole, so its line stays a
+        sale (units included), like its loose component."""
+        with engine.begin() as conn:
+            producto(conn, 504, "7790000000048K", "Kit Monitor y Libro")
+            componente(conn, 504, 501, "1")
+            componente(conn, 504, 502, "1")
+        rep = reporte(
+            doc(
+                108,
+                [
+                    linea(None, "7790000000048K KIT MONITOR Y LIBRO", "1", "0", "0"),
+                    linea(MONITOR, "MONITOR EJEMPLO 24", "1", "1000", "800"),
+                ],
+            )
+        )
+        _subir(engine, monkeypatch, rep)
+
+        body = _listado(engine)
+
+        assert body["totales"]["unidades"] == 2.0
+        with engine.connect() as conn:
+            assert sorted(conn.execute(select(VentasPdf.item_id)).scalars().all(), reverse=True) == [504, 501]
+
+    def test_a_combo_line_to_review_is_still_counted_as_one(
+        self, engine: Engine, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """#2512 verify: the combo line is out of the figures, never out of the lines to review."""
+        _subir(engine, monkeypatch, self._mundo(engine))
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "UPDATE ventas_fuera_operacion_lineas SET override_estado = 'revisar' "
+                    "WHERE item_id = 503 AND precio = 0"
+                )
+            )
+
+        body = _listado(engine)
+
+        assert _op(body, 105)["revisar_lineas"] == 1
+        assert body["totales"]["revisar_lineas"] == 1
 
 
 class TestResumenSinProducto:
@@ -517,7 +755,7 @@ class TestQuitarYConfirmar:
         linea_id = _linea_id(engine, 101, 1)
         assert _put(engine, linea_id, {"costo_unitario": 900, "item_id": 502}).status_code == 200
 
-        response = _client(engine, {SUBIR, EDITAR}).delete(f"{BASE}/lineas/{linea_id}/override")
+        response = _client(engine, {SUBIR, EDITAR, COSTO}).delete(f"{BASE}/lineas/{linea_id}/override")
 
         assert response.status_code == 200, response.text
         fila = lineas(engine)[(101, 1)]
@@ -599,7 +837,7 @@ class TestPersistenciaL2:
         _subir(engine, monkeypatch, _mundo(monitor_cantidad="3", monitor_precio="3000", monitor_costo="2400"))
         linea_id = _linea_id(engine, 101, 1)
 
-        response = _client(engine, {SUBIR, EDITAR}).post(f"{BASE}/lineas/{linea_id}/override/confirmar")
+        response = _client(engine, {SUBIR, EDITAR, COSTO}).post(f"{BASE}/lineas/{linea_id}/override/confirmar")
 
         assert response.status_code == 200, response.text
         # 900 x 3 = 2700
@@ -666,6 +904,50 @@ class TestSinProductoVivo:
             "Servicio Tecnico (Manual)",
         ]
         assert self._carga(engine)["sin_producto_lineas"] == 2
+
+
+class TestCostoDConstante:
+    """Owner 11/12: Costo D is a dated admin constant; each document takes the % valid at its own date."""
+
+    @staticmethod
+    def _periodos(engine: Engine) -> None:
+        # 6.5% until the 7th, 10% from the 7th (the admin panel closes the open version on the new fecha_desde).
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO pricing_constants (fecha_desde, fecha_hasta, costo_d_porcentaje) VALUES "
+                    "('2026-01-01', '2026-10-07', 6.5), ('2026-10-07', NULL, 10)"
+                )
+            )
+
+    def test_two_periods_each_document_at_its_date(self, engine: Engine, monkeypatch: pytest.MonkeyPatch) -> None:
+        _subir(engine, monkeypatch)
+        self._periodos(engine)
+
+        body = _listado(engine)
+
+        # 101 (10-05): 1600 x 1.065 = 1704; 103 is dated on the boundary (10-07): the new 10%; 104 (10-08):
+        # 1500 x 1.10 = 1650.
+        assert _op(body, 101)["costo"] == 1704.0
+        assert _op(body, 103)["costo_d_factor"] == 1.1
+        assert (_op(body, 104)["costo"], _op(body, 104)["total_gauss"]) == (1650.0, 350.0)
+        assert (_op(body, 101)["costo_d_factor"], _op(body, 104)["costo_d_factor"]) == (1.065, 1.1)
+        # The plain cost basis has no factor whatever the period.
+        assert _op(_listado(engine, costo="costo"), 104)["costo"] == 1500.0
+
+    def test_a_manual_cost_takes_the_factor_of_its_document_date(
+        self, engine: Engine, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _subir(engine, monkeypatch)
+        self._periodos(engine)
+
+        response = _put(engine, _linea_id(engine, 104, 1), {"costo_unitario": 900})
+
+        assert response.status_code == 200, response.text
+        # 900 saved as Precio Costo; Costo D at 10-08 = 900 x 1.10 = 990, Total Gauss 2000 - 990 = 1010.
+        assert (response.json()["precio_costo"], response.json()["costo"]) == (900.0, 990.0)
+        assert response.json()["total_gauss"] == 1010.0
+        assert _op(_listado(engine), 104)["costo"] == 990.0
 
 
 def test_routes_are_registered_in_the_app() -> None:
@@ -819,3 +1101,91 @@ class TestEditarCosto:
         assert lineas(engine)[(101, 1)]["precio_costo"] == Decimal("1600.00")
         assert _q(engine, "SELECT COUNT(*) FROM ventas_fuera_linea_overrides") == [(0,)]
         assert self._auditoria(engine) == []
+
+
+class TestAlcance:
+    """metricas-vendedor-scope S2 (verbatim): "Each seller sees ONLY their own metrics. [...] A user without the
+    permission and without a linked seller sees nothing (empty state with an explanation), never everything." The
+    operations list, /operaciones and the "sin producto" summary follow it; the upload history (an uploader's view)
+    needs seeing every salesperson or uploading."""
+
+    def _vendedores(self, engine: Engine) -> None:
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO tb_salesman (comp_id, sm_id, sm_name) VALUES "
+                    "(1, 1, 'Vendedor Uno Ejemplo'), (1, 2, 'Vendedor Dos Ejemplo')"
+                )
+            )
+
+    def test_a_seller_sees_only_their_documents_options_and_summary(
+        self, engine: Engine, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _subir(engine, monkeypatch)
+        self._vendedores(engine)
+        c = _client(engine, {VER, GANANCIA, COSTO, MARKUP}, sm_id=1)
+
+        listado = c.get(f"{BASE}/operaciones/listado", params=RANGO)
+        otro = c.get(f"{BASE}/operaciones/listado", params={**RANGO, "vendedores": DOS})
+        operaciones = c.get(f"{BASE}/operaciones", params=RANGO)
+        resumen = c.get(f"{BASE}/sin-producto/resumen", params=RANGO)
+
+        assert listado.status_code == 200, listado.text
+        body = listado.json()
+        # Incident 11/12 A4: shown by the GBP salesman's name; the seller scope still matches the stored name.
+        assert {op["vendedor"] for op in body["operaciones"]} == {"Vendedor Uno Ejemplo"}
+        assert body["facets"]["vendedores"] == ["Vendedor Uno Ejemplo"]
+        assert otro.json()["operaciones"] == []
+        assert {op["vendedor"] for op in operaciones.json()} == {UNO}
+        assert resumen.status_code == 200, resumen.text
+        assert DOS not in resumen.text
+
+    @pytest.mark.parametrize("ruta", ["/operaciones/listado", "/operaciones", "/sin-producto/resumen"])
+    def test_without_a_linked_seller_nothing_is_shown(self, engine: Engine, ruta: str) -> None:
+        resp = _client(engine, {VER}, sm_id=None).get(f"{BASE}{ruta}", params=RANGO)
+        assert resp.status_code == 403
+        assert SIN_LINK in resp.text
+
+    @pytest.mark.parametrize("ruta", ["/cargas", "/alcances"])
+    def test_the_upload_history_needs_every_salesperson_or_uploading(self, engine: Engine, ruta: str) -> None:
+        assert _client(engine, {VER}, sm_id=1).get(f"{BASE}{ruta}").status_code == 403
+        assert _client(engine, {VER, SUBIR}, sm_id=1).get(f"{BASE}{ruta}").status_code == 200
+        assert _client(engine, {VER}).get(f"{BASE}{ruta}").status_code == 200
+
+
+class TestDocumentoUnico:
+    """Incident 11/12 A1/A2 on the list. Owner, verbatim: "same invoice numbers, order by order, under 2 different
+    empresas -> everything doubled. So the document identity (tipo + pto vta + número) is THE key; empresa label must
+    never split a document." Once `--aplicar` switched metrics to GBP (its applied backup is the marker), the PDF upload
+    (any empresa label) is a control and the GBP operation of the same invoice is listed once."""
+
+    def test_the_same_invoice_from_the_pdf_and_from_gbp_is_listed_once(
+        self, engine: Engine, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO ventas_fuera_gbp_respaldos (desde, hasta, datos, aplicado_at)"
+                    " VALUES ('2026-10-01', '2026-10-31', '{}', now())"
+                )
+            )
+        try:
+            _subir(engine, monkeypatch, reporte(doc(501, [linea(MONITOR, "MONITOR EJEMPLO 24", "1", "2000", "1600")])))
+            with engine.begin() as conn:
+                conn.execute(
+                    text(
+                        "INSERT INTO ventas_fuera_operaciones (origen, ct_transaction, empresa, vendedor, cliente, tipo,"
+                        " letra, punto_venta, numero, fecha, importe, saldo, total_lineas, recargo_financiero) VALUES"
+                        " ('gbp', 1, 'OTRA RAZON SOCIAL SA', :v, 'CLIENTE EJEMPLO', 'Fc', 'A', 9, 501, '2026-10-05',"
+                        " 2420, 0, 2000, 0)"
+                    ),
+                    {"v": UNO},
+                )
+
+            body = _listado(engine)
+
+            assert body["total"] == 1
+            assert [(o["numero"], o["empresa"]) for o in body["operaciones"]] == [(501, "OTRA RAZON SOCIAL SA")]
+        finally:
+            with engine.begin() as conn:
+                conn.execute(text("DELETE FROM ventas_fuera_gbp_respaldos"))

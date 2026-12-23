@@ -14,19 +14,23 @@ from __future__ import annotations
 
 import re
 from datetime import date
+from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import inspect as sa_inspect
 from sqlalchemy import text
 
+from app.api.deps import get_current_user
 from app.models.cliente_contacto import ClienteContacto, ClienteVendedor
 from app.models.commercial_transaction import CommercialTransaction
 from app.models.tb_customer import TBCustomer
 from app.models.tb_fiscal_class import TBFiscalClass
 from app.models.tb_salesman import TBSalesman
 from app.models.tb_state import TBState
+from app.routers import ml_metricas
 from tests.services.ml_daily_metrics.test_board_canal_postgres import (  # noqa: F401 -- fixtures
     NO_FUERA,
+    FIGURAS_FUERA,
     PERMISOS,
     URL,
     Ln,
@@ -48,6 +52,8 @@ pytestmark = pytest.mark.postgres
 CLIENTES = f"{URL}/clientes"
 COMPRAS = f"{URL}/clientes/compras"
 UNO, DOS = "Vendedor Uno", "Vendedor Dos"
+# Incident 11/12 A4: shown by the GBP salesman's name (the stored PDF name is the start of it).
+UNO_GBP = "Vendedor Uno Ejemplo"
 SEPTIEMBRE = {"canal": "fuera", "date_from": "2026-09-01", "date_to": "2026-09-30"}  # previous period: Aug 2-31
 
 
@@ -210,7 +216,7 @@ class TestClientes:
         b = rows["200"]  # not in the mirror
         assert b["cuit"] is None and b["condicion_iva"] is None and b["telefono"] is None and b["lista_precios"] is None
 
-    def test_effective_contacts_and_vendedor_gbp_first_then_ours(self, client, db):
+    def test_effective_contacts_and_vendedor_gbp_first_then_ours(self, conn, client, db, monkeypatch):
         """PR3: GBP's values win and come first; ours that differ are listed after them (one equal to GBP's is not
         repeated); without a GBP value ours is the one shown. The vendedor assigned in Pricing over GBP's generic one,
         both sent."""
@@ -242,8 +248,11 @@ class TestClientes:
             "fuente": "pricing",
             "gbp_sm_id": 10,
             "gbp_nombre": "Vendedor ML",
-            "asignable": True,
+            # Neither `clientes.asignar_vendedor` nor this customer's seller: shown, not changeable.
+            "asignable": False,
         }
+        con_permiso = _client(conn, monkeypatch, PERMISOS | {"clientes.asignar_vendedor"})
+        assert _by_code(_get(con_permiso, CLIENTES, **SEPTIEMBRE))["100"]["vendedor_cliente"]["asignable"] is True
         b = rows["200"]  # not in the mirror: nothing to show or edit
         assert b["telefonos"] == [] and b["emails"] == [] and b["vendedor_cliente"] is None
 
@@ -255,10 +264,27 @@ class TestClientes:
         assert a["markup_pct"] == round(550.5 / 2449.5 * 100, 1)
         a = _by_code(_get(client, CLIENTES, costo="costo", **SEPTIEMBRE))["100"]
         assert (a["costo"], a["total_gauss"]) == (2300.0, 700.0)
-        hidden = _client(conn, monkeypatch, PERMISOS - {"ventas_fuera.ver_ganancia"})
+        hidden = _client(conn, monkeypatch, PERMISOS - FIGURAS_FUERA)
         for row in _get(hidden, CLIENTES, **SEPTIEMBRE)["rows"]:
             assert row["ventas_sin_iva"] > 0
             assert "costo" not in row and "total_gauss" not in row and "markup_pct" not in row
+
+    @pytest.mark.parametrize(
+        ("permiso", "clave"),
+        [
+            ("ventas_fuera.ver_costo", "costo"),
+            ("ventas_fuera.ver_ganancia", "total_gauss"),
+            ("ventas_fuera.ver_markup", "markup_pct"),
+        ],
+    )
+    def test_each_figure_permission_shows_only_its_figure(self, conn, db, monkeypatch, permiso, clave):
+        """metricas-vendedor-scope S3: cost, ganancia and markup are separate permissions."""
+        _seed(db)
+        c = _client(conn, monkeypatch, (PERMISOS - FIGURAS_FUERA) | {permiso})
+        rows = _get(c, CLIENTES, **SEPTIEMBRE)["rows"]
+        assert rows
+        for row in rows:
+            assert {k for k in ("costo", "total_gauss", "markup_pct") if row.get(k) is not None} == {clave}
 
     def test_the_board_filters_narrow_it_like_the_page(self, client, db):
         _seed(db)
@@ -272,10 +298,129 @@ class TestClientes:
             ["MarcaUno"],
         )
 
+    def test_the_ranking_by_brand_counts_only_the_chosen_brands(self, client, db):
+        """Owner L4 (metricas-fuera-ranking-clientes): Daniela's "ranking por marcas" is this ranking filtered by one
+        or more brands -- units and Venta of those brands only, net of their returns."""
+        _seed(db)
+        # MarcaDos (the books): only customer A bought it -- two, one returned.
+        rows = _by_code(_get(client, CLIENTES, marcas="MarcaDos", **SEPTIEMBRE))
+        assert set(rows) == {"100"}
+        assert (rows["100"]["unidades"], rows["100"]["ventas_sin_iva"], rows["100"]["compras"]) == (1, 2000.0, 1)
+        assert rows["100"]["devoluciones_unidades"] == 1
+        # Both brands: every purchase counts again.
+        rows = _by_code(_get(client, CLIENTES, marcas="MarcaUno,MarcaDos", **SEPTIEMBRE))
+        assert (rows["100"]["unidades"], rows["100"]["ventas_sin_iva"]) == (2, 3000.0)
+        assert (rows["200"]["unidades"], rows["200"]["ventas_sin_iva"]) == (2, 2000.0)
+
+    def test_a_seller_s_ranking_by_brand_is_their_own_lines_without_cost_and_no_pm_brands_needed(
+        self, conn, db, monkeypatch
+    ):
+        """The ranking by brand keeps the seller scope (metricas-vendedor-scope S2) and the figure permissions (S3);
+        por fuera is NOT narrowed by the user's PM brands (owner L-new2 09/12: "los vendedores no debería necesitar
+        el permiso de marca para ver métricas por fuera")."""
+        _seed(db)
+        # Vendedor Uno also sold a book (MarcaDos) to customer B; Vendedor Dos sold customer A two (one returned).
+        _doc(db, date(2026, 9, 5), "2210", [_libro("2000", "1500")], cliente="CLIENTE B", cliente_codigo="200")
+        db.execute(
+            text(
+                "INSERT INTO tb_salesman (comp_id, sm_id, sm_name)"
+                " VALUES (1, 31, 'Vendedor Uno Ejemplo'), (1, 32, 'Vendedor Dos Ejemplo')"
+            )
+        )
+        db.flush()
+        permisos = PERMISOS - {"ventas_fuera.ver_todos_vendedores"} - FIGURAS_FUERA
+        uno = _client(conn, monkeypatch, permisos)
+        uno.app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(
+            id=7, es_superadmin=False, activo=True, sm_id=31, _permisos_cache=set(permisos)
+        )
+
+        def ranking() -> dict:
+            body = _get(uno, CLIENTES, marcas="MarcaDos", **SEPTIEMBRE)
+            for row in body["rows"]:
+                assert "costo" not in row and "total_gauss" not in row and "markup_pct" not in row
+            # The row's purchases (its detail) follow the same scope.
+            compras = _get(uno, COMPRAS, cliente="c:200", marcas="MarcaDos", **SEPTIEMBRE)["compras"]
+            assert [(c["fecha"], c["vendedor"]) for c in compras] == [("2026-09-05", UNO_GBP)]
+            return _by_code(body)
+
+        rows = ranking()
+        assert set(rows) == {"200"}
+        assert (rows["200"]["unidades"], rows["200"]["ventas_sin_iva"], rows["200"]["vendedores"]) == (
+            1,
+            2000.0,
+            [UNO_GBP],
+        )
+        # A user with NO PM brands (an empty `marcas_pm` scope) sees the same ranking.
+        monkeypatch.setattr(ml_metricas, "_scope_pairs", lambda db, user: [])
+        assert ranking() == rows
+
+    def test_a_seller_whose_pm_brands_exclude_the_brand_still_ranks_his_own_lines_of_it(self, conn, db, monkeypatch):
+        """Por fuera is never narrowed by the PM brands (owner L-new2 09/12, metricas-vendedor-scope): a seller whose
+        PM scope is MarcaUno only still ranks his own MarcaDos lines; the seller scope still drops the other seller's."""
+        _seed(db)
+        # Vendedor Uno sold a book (MarcaDos) to customer B; Vendedor Dos sold customer A two (one returned).
+        _doc(db, date(2026, 9, 5), "2210", [_libro("2000", "1500")], cliente="CLIENTE B", cliente_codigo="200")
+        db.execute(
+            text(
+                "INSERT INTO tb_salesman (comp_id, sm_id, sm_name)"
+                " VALUES (1, 31, 'Vendedor Uno Ejemplo'), (1, 32, 'Vendedor Dos Ejemplo')"
+            )
+        )
+        db.flush()
+        # His PM brands: MarcaUno only (the (marca, categoría) pairs `_scope_pairs` resolves, upper-cased).
+        monkeypatch.setattr(ml_metricas, "_scope_pairs", lambda db, user: [("MARCAUNO", "CAT")])
+        permisos = PERMISOS - {"ventas_fuera.ver_todos_vendedores"}
+        uno = _client(conn, monkeypatch, permisos)
+        uno.app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(
+            id=7, es_superadmin=False, activo=True, sm_id=31, _permisos_cache=set(permisos)
+        )
+
+        rows = _by_code(_get(uno, CLIENTES, marcas="MarcaDos", **SEPTIEMBRE))
+        assert set(rows) == {"200"}
+        assert (rows["200"]["unidades"], rows["200"]["ventas_sin_iva"], rows["200"]["vendedores"]) == (
+            1,
+            2000.0,
+            [UNO_GBP],
+        )
+        assert rows["200"]["top_marcas"] == ["MarcaDos"]
+        compras = _get(uno, COMPRAS, cliente="c:200", marcas="MarcaDos", **SEPTIEMBRE)["compras"]
+        assert [(c["fecha"], c["vendedor"]) for c in compras] == [("2026-09-05", UNO_GBP)]
+
     def test_fuera_permission_and_canal(self, conn, db, monkeypatch, client):
         _seed(db)
         assert _client(conn, monkeypatch, NO_FUERA).get(CLIENTES, params=SEPTIEMBRE).status_code == 403
         assert client.get(CLIENTES, params={**SEPTIEMBRE, "canal": "ml"}).status_code == 422
+
+    def test_mis_clientes_are_those_whose_effective_vendedor_is_the_user_s(self, conn, db, monkeypatch, client):
+        """usuario-vendedor S3: `mios` keeps the customers whose effective vendedor (GBP's person, else the one
+        assigned in Pricing, which wins) is the logged user's linked vendedor; a user with none linked has no customers."""
+        _seed(db)
+        db.execute(
+            text(
+                "INSERT INTO tb_salesman (comp_id, sm_id, sm_name) VALUES (1, 10, 'Vendedor ML'), (1, 5, 'Vendedora Uno')"
+            )
+        )
+        db.execute(text("UPDATE tb_customer SET sm_id = 10 WHERE cust_id = 100"))
+        db.execute(text("INSERT INTO cliente_vendedor (cust_id, sm_id) VALUES (100, 5)"))
+
+        def como(sm_id):
+            c = _client(conn, monkeypatch)
+            c.app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(
+                id=7, es_superadmin=False, activo=True, _permisos_cache=set(PERMISOS), sm_id=sm_id
+            )
+            return c
+
+        assert set(_by_code(_get(como(5), CLIENTES, mios="true", **SEPTIEMBRE))) == {"100"}
+        assert _get(como(6), CLIENTES, mios="true", **SEPTIEMBRE)["rows"] == []
+        assert _get(como(None), CLIENTES, mios="true", **SEPTIEMBRE)["rows"] == []
+        # Owner 17/12: the one assigned in Pricing wins over GBP's person too; without it, GBP's person counts.
+        db.execute(text("UPDATE tb_customer SET sm_id = 6 WHERE cust_id = 100"))
+        assert set(_by_code(_get(como(5), CLIENTES, mios="true", **SEPTIEMBRE))) == {"100"}
+        assert _get(como(6), CLIENTES, mios="true", **SEPTIEMBRE)["rows"] == []
+        db.execute(text("DELETE FROM cliente_vendedor WHERE cust_id = 100"))
+        assert set(_by_code(_get(como(6), CLIENTES, mios="true", **SEPTIEMBRE))) == {"100"}
+        # Without `mios` every customer is there, whoever asks.
+        assert set(_by_code(_get(como(None), CLIENTES, **SEPTIEMBRE))) == {"100", "200"}
 
 
 class TestComprasDelCliente:

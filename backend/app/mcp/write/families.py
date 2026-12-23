@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from app.mcp import promo_pick, tools
-from app.mcp.write import guards, live
+from app.mcp.write import guards, live, tienda
 from app.mcp.write.context import WriteContext, in_db
 from app.services.ml_promotions_pricing import precio_de_oferta
 
@@ -484,6 +484,220 @@ async def apply_mayorista(ctx: WriteContext, row: dict[str, Any]) -> Outcome:
     return http_outcome(status, resp)
 
 
+# ---------------------------------------------------------------- Tienda: Sugerido and Web Transferencia
+#
+# Saved through the /tienda screen's own PATCH routes, as the user. The guarded price is the derived one (the
+# Sugerido price, the Web Transferencia price), previewed with the screen's own code. Not undoable: clearing a
+# Sugerido deletes the whole product row, and a web price follows live inputs, so no save restores the exact before.
+
+SUGERIDO = "tienda_sugerido"
+WEB_TRANSFER = "tienda_web_transferencia"
+# A first Clásica load is not undone here either: "before" is no price, and clearing a Clásica is the app's own
+# deletion (Productos, with its restorable copy), not a price write.
+NOT_UNDOABLE = frozenset({SUGERIDO, WEB_TRANSFER, "precio_primera_clasica"})
+_SUGERIDO_KEYS = ("markup_sugerido", "origen", "markup_total", "precio")
+_WEB_KEYS = ("participa", "porcentaje_markup", "preservar_porcentaje", "sigue_clasica", "precio")
+
+
+def _same_snapshot(current: dict[str, Any] | None, before: dict[str, Any], keys: tuple[str, ...]) -> bool:
+    """Numbers compared to the cent, everything else (switches, origin, None) exactly."""
+    if not current:
+        return False
+    for key in keys:
+        a, b = current.get(key), before.get(key)
+        numbers = all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in (a, b))
+        if not (same_money(a, b) if numbers else a == b):
+            return False
+    return True
+
+
+async def plan_suggested(ctx: WriteContext, item: dict[str, Any]) -> dict[str, Any]:
+    item_id, valor = int(item["item_id"]), round(float(item["markup_sugerido"]), 2)  # the endpoint rounds to 2
+    label = await in_db(live.producto_label, item_id)
+    row = new_row(SUGERIDO, str(item_id), label)
+    row["datos"] = {"item_id": item_id, "markup_sugerido": valor}
+    snapshot = await in_db(tienda.sugerido_snapshot, item_id)
+    if snapshot is None:
+        guards.block(row, "sin_producto: el producto no existe")
+        return row
+    if snapshot.get("fila_inactiva"):
+        guards.block(row, "fila_inactiva: el markup de Tienda del producto está inactivo; editalo desde la app")
+        return row
+    if snapshot["precio"] is None:
+        guards.block(row, "sin_precio_actual: el producto no tiene precio Sugerido (falta costo o markup Clásica)")
+        return row
+    previsto = await in_db(tienda.sugerido_previsto, item_id, valor)
+    if not previsto or previsto["precio"] is None:
+        guards.block(row, "sin_calculo: no se pudo calcular el precio Sugerido para ese markup")
+        return row
+    row["antes"], row["despues"] = snapshot, previsto
+    row["cambios_pct"] = [guards.pct_change(snapshot["precio"], previsto["precio"])]
+    row["markup_previsto"] = previsto["markup_total"]
+    row["datos"]["precio_previsto"] = previsto["precio"]
+    return row
+
+
+async def check_suggested(ctx: WriteContext, row: dict[str, Any], desde: str) -> str | None:
+    datos = row["datos"]
+    if not _same_snapshot(await in_db(tienda.sugerido_snapshot, datos["item_id"]), row["antes"], _SUGERIDO_KEYS):
+        return f"el Sugerido cambió desde {desde}"
+    previsto = await in_db(tienda.sugerido_previsto, datos["item_id"], datos["markup_sugerido"])
+    if not same_money((previsto or {}).get("precio"), datos["precio_previsto"]):
+        return f"el precio previsto cambió desde {desde} (costo o markup Clásica distintos)"
+    return None
+
+
+async def apply_suggested(ctx: WriteContext, row: dict[str, Any]) -> Outcome:
+    datos = row["datos"]
+    path = f"/api/markups-tienda/productos/{int(datos['item_id'])}/markup-sugerido"
+    status, resp = await live.write(ctx, "PATCH", path, body={"markup_sugerido": datos["markup_sugerido"]})
+    result = http_outcome(status, resp)
+    if result[0] != OK:
+        return result
+    return OK, None, await in_db(tienda.sugerido_snapshot, datos["item_id"])
+
+
+async def plan_web_transfer(ctx: WriteContext, item: dict[str, Any]) -> dict[str, Any]:
+    item_id, porcentaje = int(item["item_id"]), round(float(item["porcentaje_markup"]), 2)  # Numeric(5, 2)
+    label = await in_db(live.producto_label, item_id)
+    row = new_row(WEB_TRANSFER, str(item_id), label)
+    row["datos"] = {"item_id": item_id, "porcentaje_markup": porcentaje}
+    snapshot = await in_db(tienda.web_snapshot, item_id)
+    if snapshot is None or not snapshot["participa"]:
+        guards.block(row, "no_participa: el producto no participa de Web Transferencia; activarla se hace desde la app")
+        return row
+    if snapshot["precio"] is None:
+        guards.block(row, "sin_precio_actual: el producto no tiene precio Web Transferencia")
+        return row
+    previsto = await in_db(tienda.web_previsto, item_id, porcentaje)
+    if isinstance(previsto, str):
+        guards.block(row, f"sin_calculo: no se pudo calcular el precio Web Transferencia ({previsto})")
+        return row
+    row["antes"] = snapshot
+    row["despues"] = {**snapshot, "porcentaje_markup": porcentaje, **previsto}
+    row["cambios_pct"] = [guards.pct_change(snapshot["precio"], previsto["precio"])]
+    row["markup_previsto"] = previsto["markup"]
+    # The screen's save sends the switches too: they go back exactly as they are (only n changes).
+    row["datos"].update(
+        preservar_porcentaje=snapshot["preservar_porcentaje"],
+        sigue_clasica=snapshot["sigue_clasica"],
+        precio_previsto=previsto["precio"],
+    )
+    return row
+
+
+async def check_web_transfer(ctx: WriteContext, row: dict[str, Any], desde: str) -> str | None:
+    datos = row["datos"]
+    if not _same_snapshot(await in_db(tienda.web_snapshot, datos["item_id"]), row["antes"], _WEB_KEYS):
+        return f"la Web Transferencia cambió desde {desde}"
+    previsto = await in_db(tienda.web_previsto, datos["item_id"], datos["porcentaje_markup"])
+    if isinstance(previsto, str) or not same_money(previsto["precio"], datos["precio_previsto"]):
+        return f"el precio previsto cambió desde {desde} (costo, dólar o Clásica distintos)"
+    return None
+
+
+async def apply_web_transfer(ctx: WriteContext, row: dict[str, Any]) -> Outcome:
+    datos = row["datos"]
+    params = {
+        "participa": "true",  # only products that already participate are planned
+        "porcentaje_markup": datos["porcentaje_markup"],
+        "preservar_porcentaje": "true" if datos["preservar_porcentaje"] else "false",
+        "sigue_clasica": "true" if datos["sigue_clasica"] else "false",
+    }
+    path = f"/api/productos/{int(datos['item_id'])}/web-transferencia"
+    status, resp = await live.write(ctx, "PATCH", path, params=params)
+    result = http_outcome(status, resp)
+    if result[0] != OK:
+        return result
+    return OK, None, await in_db(tienda.web_snapshot, datos["item_id"])
+
+
+# ---------------------------------------------------------------- first Clásica load
+#
+# A product with cost and NO ML Clásica price gets its first one, priced by the bulk-markup calculator (the normal
+# formula from cost) and written through /precios/aplicar-markup-masivo with `solo_sin_clasica`, so the server itself
+# never overwrites a Clásica (one loaded between plan and apply is refused there too). The plan needs a second
+# person's approval (service: requiere_aprobacion). No base for a % change: min markup + C1 band only.
+
+PRIMERA_CLASICA = "precio_primera_clasica"
+AVISO_PRIMERA = "primera_carga"
+
+
+async def plan_primera_clasica(ctx: WriteContext, item: dict[str, Any]) -> dict[str, Any]:
+    item_id, markup = int(item["item_id"]), round(float(item["markup"]), 2)
+    label = await in_db(live.producto_label, item_id)
+    row = new_row(PRIMERA_CLASICA, str(item_id), label)
+    row["datos"] = {"item_id": item_id, "lista_tipo": "web", "markup_objetivo": markup}
+    if label is None:
+        guards.block(row, "sin_producto: el producto no existe")
+        return row
+    snapshot = await in_db(live.list_snapshot, item_id, "web")
+    if snapshot and snapshot.get("precio") is not None:
+        guards.block(
+            row,
+            f"ya_tiene_clasica: el producto ya tiene precio Clásica ({snapshot['precio']:g}); esta vía nunca lo pisa "
+            "(para cambiarlo usá precio_lista_cambiar o precios_markup_masivo)",
+        )
+        return row
+    costo = await in_db(tienda.costo_ars, item_id)
+    if costo is None:
+        guards.block(row, "sin_costo: el producto no tiene costo en pesos; sin costo no hay primera carga")
+        return row
+    precio = await in_db(live.precio_por_markup, item_id, markup)
+    if precio is None or precio <= 0:
+        guards.block(row, "sin_calculo: no se pudo calcular el precio Clásica para ese markup")
+        return row
+    try:
+        markup_real = await live.markup_lista(ctx, item_id, precio, live.PRICELIST_CLASICA["web"])
+    except tools.ToolCallError:
+        markup_real = None
+    sugerido = await in_db(tienda.sugerido_con_clasica, item_id, markup_real) if markup_real is not None else None
+    row["antes"] = {"lista": "web", "precio": None}
+    row["despues"] = {
+        "lista": "web",
+        "precio": precio,
+        "markup": markup_real,
+        "costo": costo,
+        "sugerido_markup_total": (sugerido or {}).get("markup_total"),
+        "sugerido_precio": (sugerido or {}).get("precio"),
+    }
+    row["markup_previsto"] = markup_real
+    row["datos"]["precio_previsto"] = precio
+    row["aviso"] = f"{AVISO_PRIMERA}: no tenía precio Clásica; requiere aprobación en la app antes de aplicar"
+    return row
+
+
+async def check_primera_clasica(ctx: WriteContext, row: dict[str, Any], desde: str) -> str | None:
+    datos = row["datos"]
+    snapshot = await in_db(live.list_snapshot, datos["item_id"], "web")
+    if snapshot and snapshot.get("precio") is not None:
+        return (
+            f"el producto ya tiene precio Clásica ({snapshot['precio']:g}) desde {desde}: la primera carga no lo pisa"
+        )
+    predicted = await in_db(live.precio_por_markup, datos["item_id"], datos["markup_objetivo"])
+    if not same_money(predicted, datos["precio_previsto"]):
+        return f"el precio previsto cambió desde {desde} (costo o comisión distintos)"
+    return None
+
+
+async def apply_primera_clasica(ctx: WriteContext, row: dict[str, Any]) -> Outcome:
+    datos = row["datos"]
+    body = {
+        "markup_objetivo": datos["markup_objetivo"],
+        "pricelist_id": live.PRICELIST_CLASICA["web"],
+        "recalcular_cuotas": True,
+        "item_ids": [datos["item_id"]],
+        "solo_sin_clasica": True,
+    }
+    status, resp = await live.write(ctx, "POST", "/api/precios/aplicar-markup-masivo", body=body)
+    if status != 200:
+        return http_outcome(status, resp)
+    results = (resp or {}).get("resultados") or [{}]
+    if not results[0].get("ok"):
+        return RECHAZADA, results[0].get("error") or "la app no cargó el precio Clásica", None
+    return OK, None, await in_db(live.list_snapshot, datos["item_id"], "web")
+
+
 # ---------------------------------------------------------------- registry + undo
 
 
@@ -503,6 +717,9 @@ FAMILIES: dict[str, Family] = {
     "precio_cuota": Family(guards.KIND_PRECIO, check_precio_cuota, apply_precio_cuota),
     "precio_markup_masivo": Family(guards.KIND_PRECIO, check_markup_masivo, apply_markup_masivo),
     "precio_mayorista": Family(guards.KIND_PRECIO, check_mayorista, apply_mayorista),
+    SUGERIDO: Family(guards.KIND_PRECIO, check_suggested, apply_suggested),
+    WEB_TRANSFER: Family(guards.KIND_PRECIO, check_web_transfer, apply_web_transfer),
+    PRIMERA_CLASICA: Family(guards.KIND_PRIMERA, check_primera_clasica, apply_primera_clasica),
 }
 
 

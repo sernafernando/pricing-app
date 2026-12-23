@@ -153,8 +153,4 @@ export const isImageAttachment = (key) => {
   return IMG_EXTENSIONS.some((ext) => lower.endsWith(ext));
 };
 
-export const attachmentProxyUrl = (key) => `/api/seriales/ml-attachment?id=${encodeURIComponent(key)}`;
-
-/** Proxy URL for claim message attachments (different ML API than order messages) */
-export const claimAttachmentProxyUrl = (claimId, filename) =>
-  `/api/seriales/ml-claim-attachment?claim_id=${encodeURIComponent(claimId)}&filename=${encodeURIComponent(filename)}`;
+// Attachment proxy URLs are signed by the backend: each message carries `attachment_urls` (key -> URL).

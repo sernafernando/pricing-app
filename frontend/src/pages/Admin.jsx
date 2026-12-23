@@ -8,9 +8,14 @@ import Toast from '../components/Toast';
 import { useToast } from '../hooks/useToast';
 import PanelComisiones from '../components/PanelComisiones';
 import PanelConstantesPricing from '../components/PanelConstantesPricing';
+import ClasicaAutoDeletePanel from '../components/clasicaAutoDelete/ClasicaAutoDeletePanel';
 import PanelEmpresas from '../components/PanelEmpresas';
 import PanelPermisos from '../components/PanelPermisos';
 import PanelRoles from '../components/PanelRoles';
+import PanelMailBuzones from '../components/PanelMailBuzones';
+import PanelMailDominios from '../components/PanelMailDominios';
+import PanelMailFirmas from '../components/PanelMailFirmas';
+import PanelGbpWsVendedores from '../components/PanelGbpWsVendedores';
 import PanelSubcategorias from '../components/PanelSubcategorias';
 import PanelTiendasOficiales from '../components/PanelTiendasOficiales';
 import PanelMarcasVisibles from '../components/PanelMarcasVisibles';
@@ -25,10 +30,13 @@ registrarPagina({
     { tabKey: 'comisiones', label: 'Comisiones' },
     { tabKey: 'subcategorias', label: 'Subcategorías' },
     { tabKey: 'constantes', label: 'Constantes Pricing' },
+    { tabKey: 'borrado-clasica', label: 'Borrado Clásica' },
     { tabKey: 'tiendas', label: 'Tiendas Oficiales' },
     { tabKey: 'marcas-visibles', label: 'Marcas sin stock' },
     { tabKey: 'permisos', label: 'Usuarios' },
     { tabKey: 'roles', label: 'Roles' },
+    { tabKey: 'mail', label: 'Mail' }, // shown only with mail.administrar
+    { tabKey: 'gbp-ws', label: 'Usuarios GBP' }, // shown only with gbp.ws_vendedores
   ],
 });
 
@@ -36,6 +44,8 @@ export default function Admin() {
   const { tienePermiso } = usePermisos();
   // The bulk cleanup endpoints require admin.limpieza_masiva, not just panel access.
   const puedeLimpiezaMasiva = tienePermiso('admin.limpieza_masiva');
+  const puedeMail = tienePermiso('mail.administrar');
+  const puedeGbpWs = tienePermiso('gbp.ws_vendedores');
   const { toast, showToast, hideToast } = useToast(4000);
   const [tabActiva, setTabActiva] = useState('general');
   const [sincronizando, setSincronizando] = useState(false);
@@ -226,6 +236,12 @@ export default function Admin() {
           Constantes Pricing
         </button>
         <button
+          className={`${styles.tab} ${tabActiva === 'borrado-clasica' ? styles.tabActive : ''}`}
+          onClick={() => setTabActiva('borrado-clasica')}
+        >
+          Borrado Clásica
+        </button>
+        <button
           className={`${styles.tab} ${tabActiva === 'tiendas' ? styles.tabActive : ''}`}
           onClick={() => setTabActiva('tiendas')}
         >
@@ -249,6 +265,22 @@ export default function Admin() {
         >
           Roles
         </button>
+        {puedeMail && (
+          <button
+            className={`${styles.tab} ${tabActiva === 'mail' ? styles.tabActive : ''}`}
+            onClick={() => setTabActiva('mail')}
+          >
+            Mail
+          </button>
+        )}
+        {puedeGbpWs && (
+          <button
+            className={`${styles.tab} ${tabActiva === 'gbp-ws' ? styles.tabActive : ''}`}
+            onClick={() => setTabActiva('gbp-ws')}
+          >
+            Usuarios GBP
+          </button>
+        )}
       </div>
 
       {tabActiva === 'general' && (
@@ -396,6 +428,8 @@ export default function Admin() {
         <PanelConstantesPricing />
       )}
 
+      {tabActiva === 'borrado-clasica' && <ClasicaAutoDeletePanel />}
+
       {tabActiva === 'tiendas' && (
         <PanelTiendasOficiales />
       )}
@@ -411,6 +445,16 @@ export default function Admin() {
       {tabActiva === 'roles' && (
         <PanelRoles />
       )}
+
+      {tabActiva === 'mail' && puedeMail && (
+        <>
+          <PanelMailDominios />
+          <PanelMailBuzones />
+          <PanelMailFirmas />
+        </>
+      )}
+
+      {tabActiva === 'gbp-ws' && puedeGbpWs && <PanelGbpWsVendedores />}
 
       {/* Modal de confirmación de limpieza */}
       {mostrarModalLimpieza && (

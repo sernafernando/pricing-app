@@ -11,6 +11,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 from sqlalchemy import func, and_, cast, Date
 from datetime import UTC, datetime, date, timedelta
+from app.services.clasica_auto_delete import clasica_origins
 from app.core.database import get_db, get_async_db
 from app.models.producto import ProductoERP, ProductoPricing
 from app.models.usuario import Usuario
@@ -35,6 +36,7 @@ from app.services.ml_publication_tree_service import assemble_publication_tree
 from app.services.ml_publications.view.products import mlas_by_product
 from app.schemas.productos_tree import ProductTreeResponse
 from app.api.endpoints.productos_shared import (
+    VER_COSTOS,
     parsear_tiendas_oficiales_mla,
     build_filtro_tiendas_oficiales_mla,
 )
@@ -80,6 +82,14 @@ def _resolve_pxq_matches(mla_ids: list, log_context: str) -> Optional[dict]:
     return {mla: mla in matching for mla in mla_ids}
 
 
+def _clasica_origin_json(db: Session, pricing: Optional[ProductoPricing]) -> Optional[dict]:
+    """The Clásica price origin badge data (kind/markup/price/since/reasons) as JSON, or None for a normal price."""
+    origin = clasica_origins(db, [pricing]).get(pricing.item_id) if pricing is not None else None
+    if origin is None:
+        return None
+    return {**origin, "since": origin["since"].isoformat() if origin["since"] else None}
+
+
 @router.get("/productos/{item_id}/detalle")
 def obtener_detalle_producto(
     item_id: int, db: Session = Depends(get_db), current_user: Usuario = Depends(get_current_user)
@@ -92,6 +102,7 @@ def obtener_detalle_producto(
     shape, because the modal fetches on open for every user that can reach it.
     """
     from app.services.pricing_calculator import (
+        convertir_a_pesos,
         obtener_tipo_cambio_actual,
         obtener_comision_base,
         obtener_grupo_subcategoria,
@@ -105,6 +116,8 @@ def obtener_detalle_producto(
     ver_basica = permisos.tiene_permiso(current_user, "productos.ver_info_basica")
     ver_pricing = permisos.tiene_permiso(current_user, "productos.ver_info_pricing")
     ver_compras = permisos.tiene_permiso(current_user, "productos.ver_info_compras")
+    # The ERP list cost (`costo`, `costo_ars`) is not costo SI: only with `productos.ver_costos`; costo SI stays.
+    ver_costos = permisos.tiene_permiso(current_user, VER_COSTOS)
 
     producto_out: dict = {"item_id": producto.item_id}
     pricing_out: dict = {}
@@ -136,24 +149,22 @@ def obtener_detalle_producto(
 
     if ver_pricing:
         tipo_cambio = obtener_tipo_cambio_actual(db, "USD")
-        costo_ars = (
-            float(producto.costo) * tipo_cambio
-            if producto.moneda_costo == "USD" and tipo_cambio
-            else float(producto.costo)
-        )
+        # An unknown ERP cost (None) stays unknown, in pesos too: never 0 (owner rule).
+        costo = float(producto.costo) if producto.costo is not None else None
+        costo_ars = convertir_a_pesos(costo, producto.moneda_costo, tipo_cambio)
         # Comisión ML para lista clásica
         grupo_id = obtener_grupo_subcategoria(db, producto.subcategoria_id)
         comision_clasica = obtener_comision_base(db, 1, grupo_id) if grupo_id else None
         # Costo de envío — resolved from mlwebhook DB (falls back to ERP on any error)
         costo_envio = resolver_costo_envio(db, producto)
-        # The costo SI beside the list cost (display only), hidden exactly where `costo` is.
+        # The costo SI beside the list cost (display only): with `ver_info_pricing`, whether or not `ver_costos`.
         costo_si = costo_si_columna.payload(costo_si_lote.actuales(db, [item_id], tipo_cambio=tipo_cambio).get(item_id))
 
         producto_out.update(
             {
                 "moneda_costo": producto.moneda_costo,
-                "costo": float(producto.costo),
-                "costo_ars": costo_ars,
+                "costo": costo if ver_costos else None,
+                "costo_ars": costo_ars if ver_costos else None,
                 "iva": float(producto.iva),
                 "costo_envio": costo_envio,
                 "tipo_cambio_usado": tipo_cambio,
@@ -163,6 +174,8 @@ def obtener_detalle_producto(
         pricing_out.update(
             {
                 "precio_lista_ml": float(pricing.precio_lista_ml) if pricing and pricing.precio_lista_ml else None,
+                # clasica-auto-delete S7: badge data when the rule set this Clásica price from a kept markup
+                "clasica_origin": _clasica_origin_json(db, pricing),
                 "markup": float(pricing.markup_calculado) if pricing and pricing.markup_calculado else None,
                 "comision_ml_porcentaje": comision_clasica,
                 "participa_rebate": pricing.participa_rebate if pricing else False,
@@ -234,6 +247,7 @@ _DETALLE_PRODUCTO_FIELDS = (
 
 _DETALLE_PRICING_FIELDS = (
     "precio_lista_ml",
+    "clasica_origin",
     "markup",
     "comision_ml_porcentaje",
     "participa_rebate",

@@ -100,6 +100,14 @@
   font-variant-numeric: tabular-nums;
 }
 
+.sellOut {
+  font-size: 10px;
+  line-height: 1.2;
+  color: inherit;
+  opacity: 0.75;
+  font-variant-numeric: tabular-nums;
+}
+
 .vacio {
   padding: var(--space-4, 16px);
   text-align: center;

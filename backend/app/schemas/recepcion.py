@@ -34,6 +34,8 @@ class SaldoLineaResponse(BaseModel):
     pod_qty: Decimal
     cantidad_recibida_total: Decimal
     saldo_pendiente: Decimal
+    # Units received above a quantity GBP later lowered (read-only for Depósito).
+    sobrante: Decimal = Decimal("0")
     oc_comp_id: int | None = None
     oc_bra_id: int | None = None
     oc_poh_id: int | None = None

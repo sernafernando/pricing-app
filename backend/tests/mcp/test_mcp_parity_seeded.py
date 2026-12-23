@@ -197,6 +197,7 @@ def test_without_ver_costos_only_cost_fields_are_missing(mcp_client, mcp_user, r
 @pytest.fixture()
 def ventas_fuera(db, mcp_user, rol_admin, grant_permiso):
     grant_permiso(rol_admin, "ventas_fuera.ver_metricas_pdf")
+    grant_permiso(rol_admin, "ventas_fuera.ver_todos_vendedores")
     grant_permiso(rol_admin, "ventas_fuera.subir_pdf")
     db.add(ProductoERP(item_id=9201, codigo="VF-1", descripcion="Parlante", marca="Acme", categoria="Audio"))
     db.add(MarcaPM(marca="Acme", categoria="Audio", usuario_id=mcp_user.id))

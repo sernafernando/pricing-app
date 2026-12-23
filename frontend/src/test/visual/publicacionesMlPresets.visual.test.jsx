@@ -1,7 +1,8 @@
 /**
  * Publicaciones ML column order and presets (pubml-columnas-presets S1, S3) -- the real page, real CSS, real
  * Chromium and real dnd-kit: the column picker with a keyboard drag in progress and the presets menu, in both themes,
- * inside the window. With `VITE_PUBML_PRESETS_SHOTS_DIR` it takes their screenshots.
+ * inside the window; the single preset list of every view, each tagged with its view, at 1440. With
+ * `VITE_PUBML_PRESETS_SHOTS_DIR` it takes their screenshots.
  *
  *   VITE_PUBML_PRESETS_SHOTS_DIR=<dir> pnpm exec vitest run --project=visual publicacionesMlPresets
  */
@@ -66,6 +67,8 @@ const API_GETS = vi.hoisted(() => ({
   },
 }));
 vi.mock('../../services/api', () => ({
+  // The product ficha's Mercado tab (Nubimetrics) asks only on a click: never here.
+  nubimetricsAPI: { mercado: vi.fn() },
   // The product ficha reads its costo SI override (costo-si-override): none, read-only.
   costoSiOverrideAPI: {
     leer: vi.fn(() =>
@@ -233,6 +236,25 @@ const PRESETS = [
     updated_at: '2026-11-18T10:00:00Z',
     payload: { columns: { visibility: {}, order: [] }, params: { estado: 'active' } },
   },
+  // One list for every view but the audit: each preset tagged with the view it was made in.
+  {
+    id: 10,
+    vista: 'agrupado',
+    nombre: 'Por categoría con familias',
+    compartido: false,
+    editable: true,
+    updated_at: '2026-12-14T10:00:00Z',
+    payload: { columns: { visibility: {}, order: [] }, params: { agrupar: 'categoria', familias: '1' } },
+  },
+  {
+    id: 11,
+    vista: 'producto',
+    nombre: 'Productos sin stock',
+    compartido: false,
+    editable: true,
+    updated_at: '2026-12-14T10:00:00Z',
+    payload: { columns: { visibility: {}, order: [] }, params: { stock: 'sin_stock' } },
+  },
 ];
 
 const SHOTS_DIR = import.meta.env.VITE_PUBML_PRESETS_SHOTS_DIR;
@@ -251,8 +273,8 @@ const inside = (el) => {
   return box.left >= 0 && box.top >= 0 && box.right <= window.innerWidth && box.bottom <= window.innerHeight;
 };
 
-const renderPage = async (theme) => {
-  await page.viewport(WIDTH, HEIGHT);
+const renderPage = async (theme, width = WIDTH) => {
+  await page.viewport(width, HEIGHT);
   setTheme(theme);
   document.body.style.background = 'var(--cf-bg-app)';
   window.scrollTo(0, 0);
@@ -283,15 +305,16 @@ beforeEach(() => {
 
 describe('Publicaciones ML column order and presets (visual)', () => {
   for (const theme of ['light', 'dark']) {
-    it(`${WIDTH}x${HEIGHT} ${theme}: the column picker with its handles and a group lifted by keyboard`, async () => {
+    it(`${WIDTH}x${HEIGHT} ${theme}: the column picker, one flat list with group tags, a column lifted by keyboard`, async () => {
       const screen = await renderPage(theme);
       await userEvent.click(screen.getByRole('button', { name: 'Columnas' }));
       const picker = screen.getByRole('group', { name: 'Elegir columnas visibles' });
-      await expect.element(picker.getByRole('button', { name: 'Mover grupo Stock' })).toBeVisible();
+      await expect.element(picker.getByRole('button', { name: 'Mover Stock ERP' })).toBeVisible();
+      expect(picker.getByRole('button', { name: /^Mover grupo/ }).elements()).toHaveLength(0);
       await expect.element(picker.getByRole('button', { name: 'Restablecer' })).toBeVisible();
       expect(inside(picker.element())).toBe(true);
-      // Space lifts the group, an arrow moves it: dnd-kit's keyboard drag, in progress for the screenshot.
-      picker.getByRole('button', { name: 'Mover grupo Stock' }).element().focus();
+      // Space lifts the column, an arrow moves it out of its group: dnd-kit's keyboard drag, in progress for the screenshot.
+      picker.getByRole('button', { name: 'Mover Stock ERP' }).element().focus();
       await userEvent.keyboard(' ');
       await frame();
       await userEvent.keyboard('{ArrowUp}');
@@ -314,6 +337,20 @@ describe('Publicaciones ML column order and presets (visual)', () => {
       // The trigger keeps to one line, the name cut short rather than wrapped.
       expect(trigger.element().getBoundingClientRect().height).toBeLessThan(40);
       if (SHOTS_DIR) await page.screenshot({ path: `${SHOTS_DIR}/presets-menu-${theme}.png` });
+      screen.unmount();
+    });
+
+    it(`1440x${HEIGHT} ${theme}: one list for every view, each preset tagged with its view on one line`, async () => {
+      const screen = await renderPage(theme, 1440);
+      await userEvent.click(screen.getByRole('button', { name: /^Preset:/ }));
+      const menu = screen.getByRole('dialog', { name: 'Presets' });
+      const grouped = menu.getByRole('button', { name: 'Aplicar Por categoría con familias' });
+      await expect.element(grouped).toHaveTextContent('Agrupado');
+      await expect.element(menu.getByRole('button', { name: 'Aplicar Productos sin stock' })).toHaveTextContent('Producto');
+      await expect.element(menu.getByRole('button', { name: 'Aplicar Mis activas' })).toHaveTextContent('Publicaciones');
+      expect(inside(menu.element())).toBe(true);
+      expect(grouped.element().getBoundingClientRect().height).toBeLessThan(40);
+      if (SHOTS_DIR) await page.screenshot({ path: `${SHOTS_DIR}/presets-una-lista-1440-${theme}.png` });
       screen.unmount();
     });
   }

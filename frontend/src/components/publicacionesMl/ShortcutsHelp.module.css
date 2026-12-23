@@ -91,3 +91,14 @@
     column-gap: var(--spacing-sm);
   }
 }
+
+/* The footer's pointer to the ML Side Panel extension guide (the panel shortcuts need it). */
+.extension {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  font-size: var(--font-sm);
+  color: var(--cf-text-secondary);
+}

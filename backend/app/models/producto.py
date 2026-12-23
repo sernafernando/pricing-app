@@ -1,6 +1,6 @@
-from sqlalchemy import Column, Integer, String, Float, Boolean, DateTime, Enum as SQLEnum, Numeric, ForeignKey
+from sqlalchemy import Column, Integer, String, Float, Boolean, DateTime, Enum as SQLEnum, Numeric, ForeignKey, Index
 from sqlalchemy.orm import relationship
-from sqlalchemy.sql import func
+from sqlalchemy.sql import false, func, text
 from app.core.database import Base
 import enum
 
@@ -12,6 +12,14 @@ class TipoMoneda(str, enum.Enum):
 
 class ProductoERP(Base):
     __tablename__ = "productos_erp"
+    # Partial: only the few hidden rows (PRODUCCIÓN) are indexed (20270151_productos_oculto_categoria).
+    __table_args__ = (
+        Index(
+            "ix_productos_erp_oculto_por_categoria",
+            "oculto_por_categoria",
+            postgresql_where=text("oculto_por_categoria"),
+        ),
+    )
 
     item_id = Column(Integer, primary_key=True, index=True)
     codigo = Column(String(100), index=True)
@@ -28,6 +36,9 @@ class ProductoERP(Base):
 
     stock = Column(Integer, default=0)
     activo = Column(Boolean, default=True)
+    # True while the GBP category is one the ERP query excludes (PRODUCCIÓN, #2738): not for sale. Only the ERP sync
+    # writes it (`erp_sync.sincronizar_visibilidad`); `activo` keeps its own meaning.
+    oculto_por_categoria = Column(Boolean, nullable=False, default=False, server_default=false())
 
     fecha_sync = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), onupdate=func.now())
@@ -84,6 +95,11 @@ class ProductoPricing(Base):
     preservar_porcentaje_web = Column(Boolean, nullable=False, default=False)
     # Web Transferencia follows Clásica (live Clásica markup + porcentaje_markup_web) on every recompute trigger
     web_transf_sigue_clasica = Column(Boolean, nullable=False, default=True, server_default="true")
+    # The automatic Clásica deletion that set the current Clásica price from a kept markup (clasica-auto-delete S3/S7):
+    # its badge shows while `precio_lista_ml` still equals that deletion's `new_price`; a manual price edit clears it.
+    # The FK to clasica_price_deletions lives in the migration only: declaring it here would make every bare
+    # `ProductoPricing.__table__.create()` (many Postgres test fixtures) require that table too.
+    clasica_origin_deletion_id = Column(Integer, nullable=True)
 
     # Tienda Nube
     precio_tiendanube = Column(Numeric(15, 2))

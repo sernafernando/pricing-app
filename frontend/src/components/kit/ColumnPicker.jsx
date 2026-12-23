@@ -26,100 +26,47 @@ function DragHandle({ label, sortable }) {
   );
 }
 
-// Translate, not Transform: a block dropped over a taller or shorter one must not be stretched to its size.
+// Translate, not Transform: a row dropped over a taller or shorter one must not be stretched to its size.
 const sortableStyle = ({ transform, transition }) => ({ transform: DndCss.Translate.toString(transform), transition });
 
-/** A column inside its group: it moves only among the group's columns (the group's own DndContext). */
+/** A column of the list: its handle, its checkbox and, when it has one, its group as a tag. */
 function SortableColumn({ col }) {
   const sortable = useSortable({ id: col.id });
+  const group = col.columnDef.meta?.group;
   return (
     <li ref={sortable.setNodeRef} style={sortableStyle(sortable)} className={`${styles.row} ${sortable.isDragging ? styles.dragging : ''}`}>
       <DragHandle label={`Mover ${columnLabel(col)}`} sortable={sortable} />
       <ColumnCheckbox col={col} />
+      {group && <span className={styles.groupTag}>{group}</span>}
     </li>
   );
 }
-
-/** A block of the outer list: a whole group (its name and its columns) or a column without a group. */
-function SortableBlock({ block, sensors, onMoveInGroup }) {
-  const sortable = useSortable({ id: block.id });
-  const className = `${styles.block} ${sortable.isDragging ? styles.dragging : ''}`;
-  if (!block.group) {
-    return (
-      <li ref={sortable.setNodeRef} style={sortableStyle(sortable)} className={`${className} ${styles.row}`}>
-        <DragHandle label={`Mover ${columnLabel(block.columns[0])}`} sortable={sortable} />
-        <ColumnCheckbox col={block.columns[0]} />
-      </li>
-    );
-  }
-  return (
-    <li ref={sortable.setNodeRef} style={sortableStyle(sortable)} className={className}>
-      <div className={`${styles.row} ${styles.groupHeader}`}>
-        <DragHandle label={`Mover grupo ${block.group}`} sortable={sortable} />
-        <span className={styles.groupName}>{block.group}</span>
-      </div>
-      <DndContext id={`column-group-${block.group}`} sensors={sensors} collisionDetection={closestCenter} onDragEnd={onMoveInGroup(block)}>
-        <SortableContext items={block.columns.map((col) => col.id)} strategy={verticalListSortingStrategy}>
-          <ul className={styles.list} aria-label={`Columnas de ${block.group}`}>
-            {block.columns.map((col) => (
-              <SortableColumn key={col.id} col={col} />
-            ))}
-          </ul>
-        </SortableContext>
-      </DndContext>
-    </li>
-  );
-}
-
-// Each run of columns of the same `meta.group` is one block; a column without a group, its own.
-function toBlocks(columns) {
-  const blocks = [];
-  for (const col of columns) {
-    const group = col.columnDef.meta?.group ?? null;
-    const last = blocks.at(-1);
-    if (group && last?.group === group) last.columns.push(col);
-    else blocks.push({ id: group ? `group:${group}` : `col:${col.id}`, group, columns: [col] });
-  }
-  return blocks;
-}
-
-const idsOf = (blocks) => blocks.flatMap((block) => block.columns.map((col) => col.id));
 
 /**
- * The reorderable list (`onReorder`): groups move as a block in the outer DndContext (`column-blocks`), a group's
- * columns only inside it (its own `column-group-<name>` context). `onReorder` gets every listed id in the new order.
+ * The reorderable list (`onReorder`): one flat list (`column-order`), so a column goes anywhere, out of its group too
+ * (owner 09/12). `onReorder` gets every listed id in the new order.
  */
 function ReorderableColumns({ columns, onReorder }) {
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
   );
-  const blocks = toBlocks(columns);
+  const ids = columns.map((col) => col.id);
 
-  const moveBlock = ({ active, over }) => {
+  const move = ({ active, over }) => {
     if (!over || active.id === over.id) return;
-    const from = blocks.findIndex((block) => block.id === active.id);
-    const to = blocks.findIndex((block) => block.id === over.id);
-    if (from < 0 || to < 0) return;
-    onReorder(idsOf(arrayMove(blocks, from, to)));
-  };
-
-  const moveInGroup = (group) => ({ active, over }) => {
-    if (!over || active.id === over.id) return;
-    const ids = group.columns.map((col) => col.id);
     const from = ids.indexOf(active.id);
     const to = ids.indexOf(over.id);
     if (from < 0 || to < 0) return;
-    const moved = arrayMove(ids, from, to);
-    onReorder(blocks.flatMap((block) => (block === group ? moved : block.columns.map((col) => col.id))));
+    onReorder(arrayMove(ids, from, to));
   };
 
   return (
-    <DndContext id="column-blocks" sensors={sensors} collisionDetection={closestCenter} onDragEnd={moveBlock}>
-      <SortableContext items={blocks.map((block) => block.id)} strategy={verticalListSortingStrategy}>
+    <DndContext id="column-order" sensors={sensors} collisionDetection={closestCenter} onDragEnd={move}>
+      <SortableContext items={ids} strategy={verticalListSortingStrategy}>
         <ul className={styles.list} aria-label="Orden de las columnas">
-          {blocks.map((block) => (
-            <SortableBlock key={block.id} block={block} sensors={sensors} onMoveInGroup={moveInGroup} />
+          {columns.map((col) => (
+            <SortableColumn key={col.id} col={col} />
           ))}
         </ul>
       </SortableContext>
@@ -148,8 +95,8 @@ function ReorderableColumns({ columns, onReorder }) {
  * the icon, the label then naming the button and its tooltip; `buttonClassName` replaces the trigger's look.
  *
  * Opt-in, for a page that keeps a column order (Publicaciones ML, pubml-columnas-presets S1): `onReorder(ids)` adds
- * drag handles (pointer and keyboard) -- groups (`columnDef.meta.group`) move as a block, their columns only inside
- * them -- and gets the listed ids in their new order; `onReset` adds "Restablecer". Without them the picker is the
+ * drag handles (pointer and keyboard) -- every column moves anywhere, its group (`columnDef.meta.group`) shown as a
+ * tag -- and gets the listed ids in their new order; `onReset` adds "Restablecer". Without them the picker is the
  * plain list of checkboxes every other page has.
  */
 export default function ColumnPicker({

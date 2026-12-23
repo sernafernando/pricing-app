@@ -20,6 +20,7 @@ from pydantic import BaseModel
 
 from app.models.ml_order_metrics import MlOrderMetrics
 from app.models.ml_tienda_oficial import MlTiendaOficial
+from app.models.permiso import Permiso, RolPermisoBase
 from app.routers import ml_metricas
 from app.services import pm_scope
 from app.services.tplink_solo import es_tplink_solo
@@ -145,6 +146,21 @@ class TestLockedToTheTpGroupAtTpCost:
 
         assert client.get(URL, headers=admin_auth_headers).status_code == 403
 
+    @pytest.mark.parametrize("vista", ["ml_metricas.ver", "ventas_ml.ver_dashboard"])
+    def test_the_tp_dashboard_permissions_play_no_part(
+        self, client, admin_auth_headers, db, rol_admin, tienda, vista
+    ) -> None:
+        # Owner 21/12 (prod): "al sacarle dashboard tp no entra a métricas el usuario de tp". Métricas opens with one of
+        # its own canal=ml permissions alone; no dashboard_tplink.* is needed, and with none of them it stays closed.
+        _grant(db, rol_admin, vista, "tplink.solo")
+        db.commit()
+        codigos = {
+            p.codigo for p in db.query(Permiso).join(RolPermisoBase).filter(RolPermisoBase.rol_id == rol_admin.id)
+        }
+        assert not {c for c in codigos if c.startswith("dashboard_tplink.")}
+
+        assert client.get(URL, headers=admin_auth_headers).status_code == 200
+
     def test_no_tp_store_configured_fails_closed(self, client, admin_auth_headers, db, tp_solo) -> None:
         db.query(MlTiendaOficial).filter(MlTiendaOficial.clave == "tplink").delete()
         db.commit()
@@ -170,7 +186,8 @@ class TestNoGaussFigureAtAnyDepth:
         for params in ({}, {"group_by": "group", "dimension": "tienda"}, {"publicidad": "mla"}):
             lines = _csv(client, admin_auth_headers, **params)
             assert "Total Gauss" not in lines[0]
-            assert {"Total TP", "TP incompletas", "Markup %"} <= set(lines[0])
+            assert {"Total", "Incompletas", "Markup %"} <= set(lines[0])
+            assert not [name for name in lines[0] if "TP" in name]
             flat = ";".join(";".join(line) for line in lines)
             assert [amount for amount in GAUSS_AMOUNTS_CSV if amount in flat] == []
 
@@ -179,10 +196,30 @@ class TestNoGaussFigureAtAnyDepth:
         header = lines[0]
         router = {line[0]: line for line in lines[1:]}["Router AX55"]
 
-        assert (router[header.index("Total TP")], router[header.index("Markup %")]) == ("73,17", "146,30")
+        assert (router[header.index("Total")], router[header.index("Markup %")]) == ("73,17", "146,30")
 
     def test_sorting_by_total_gauss_is_refused(self, client, admin_auth_headers, tp_solo) -> None:
         assert client.get(URL, params={"sort": "total_gauss"}, headers=admin_auth_headers).status_code == 422
+
+
+class TestNoTpWordingInTheRefusals:
+    # Owner 21/12: nothing the TP-Link user can reach says "TP", the API's error texts included.
+    @pytest.mark.parametrize(
+        ("suffix", "params"),
+        [
+            ("", {"canal": "fuera"}),
+            ("", {"pms": "5"}),
+            ("", {"sort": "total_gauss"}),
+            ("", {"group_by": "group", "dimension": "marca"}),
+            ("/group-nodes", {"path": '["c:tplink"]', "dimension": "marca"}),
+        ],
+    )
+    def test_no_refusal_says_tp(self, client, admin_auth_headers, tp_solo, suffix, params) -> None:
+        respuesta = client.get(URL + suffix, params=params, headers=admin_auth_headers)
+
+        assert respuesta.status_code in (403, 422), respuesta.text
+        detalle = respuesta.text
+        assert "TP" not in detalle and "tplink" not in detalle.lower(), detalle
 
 
 class TestNoPmAndOnlyTheTpGroupings:
@@ -258,3 +295,89 @@ def test_the_sanitizer_tolerates_a_body_without_product_facets() -> None:
     body = json.loads(ml_metricas._tp_solo_response(_NoProductFacets()).body)
 
     assert body == {"facets": {"stores": {"2645": 1}}}
+
+
+def test_the_find_of_a_tp_only_user_sees_only_the_tp_rows_at_their_board_positions(
+    client, admin_auth_headers, tp_solo
+) -> None:
+    """buscar-en-tabla: same rows, same order as the TP-only board; a Gauss-only publication is never matched."""
+    rows = _get(client, admin_auth_headers)["rows"]
+    keys = [row["key"] for row in rows]
+    assert set(keys) == {"11", "12"}
+
+    body = _get(client, admin_auth_headers, "/find", find="tp-link")
+    assert body["matches"] == [{"index": i, "key": key} for i, key in enumerate(keys)]
+    # MLA1 is product 11's Gauss publication: outside the TP group, so it finds nothing.
+    assert _get(client, admin_auth_headers, "/find", find="MLA1") == {"total": 0, "matches": []}
+
+
+def test_the_tp_only_user_filters_the_board_by_sin_costo(client, admin_auth_headers, tp_solo) -> None:
+    """sin-costo-filtro: the TP-only board has Costos TP forced, so its "N sin costo" filter works without the
+    toggle and keeps exactly the rows that count."""
+    body = _get(client, admin_auth_headers, alerts="sin_costo")
+
+    assert [row["key"] for row in body["rows"]] == ["12"]
+    assert sum(row["tp_incompletos"] for row in body["rows"]) == body["kpis"]["total_tp"]["incompletos"] == 1
+
+
+class TestTheTpCostIsShownAsCosto:
+    # Owner 21/12: "No agregaron la columna de Costo tp como costo a la vista de métricas tp". The TP-only user sees
+    # the TP cost (lista 8, the cost Total and Markup already use) on every row, sub-row, group node and the KPI strip.
+    def test_the_rows_and_the_strip_carry_the_tp_cost(self, client, admin_auth_headers, tp_solo) -> None:
+        body = _get(client, admin_auth_headers)
+
+        rows = _by_key(body)
+        # Product 11 sold MLA2 at TP cost 50 (Total 73.17, Markup 146.3 = 73.17 / 50).
+        assert rows["11"]["costo_tp"] == 50.0
+        # Product 12 has no TP cost: unknown, never 0.
+        assert rows["12"].get("costo_tp") is None
+        assert body["kpis"]["costo_tp"] == 50.0
+
+    def test_the_sub_rows_and_group_nodes_carry_it_too(self, client, admin_auth_headers, tp_solo) -> None:
+        subs = _get(client, admin_auth_headers, "/products/11/publications")
+        groups = _by_key(_get(client, admin_auth_headers, group_by="group", dimension="tienda"))
+        brands = _by_key(_get(client, admin_auth_headers, "/group-nodes", path='["c:tplink"]', dimension="tienda"))
+
+        assert subs["rows"][0]["costo_tp"] == 50.0
+        assert groups["c:tplink"]["costo_tp"] == 50.0
+        assert brands["TP-LINK"]["costo_tp"] == 50.0
+
+    def test_no_other_user_gets_it(self, client, admin_auth_headers, db, rol_admin, tienda) -> None:
+        # A user with the profit view and "Costos TP" on keeps today's answer: no new key anywhere.
+        _grant(db, rol_admin, "ml_metricas.ver", "ml_metricas.ver_ganancia")
+        db.commit()
+
+        for body in (
+            _get(client, admin_auth_headers, costos_tp="true"),
+            _get(client, admin_auth_headers, "/products/11/publications", costos_tp="true"),
+            _get(client, admin_auth_headers, group_by="group", dimension="tienda", costos_tp="true"),
+        ):
+            assert "costo_tp" not in _all_keys(body)
+
+
+class TestTheCsvCarriesTheCostoToo:
+    # Owner 21/12 (via orchestrator): the export carries "Costo" for tplink.solo exactly like the screen.
+    @pytest.mark.parametrize("params", [{}, {"group_by": "group", "dimension": "tienda"}, {"group_by": "publication"}])
+    def test_the_tp_only_csv_has_costo_before_total(self, client, admin_auth_headers, tp_solo, params) -> None:
+        header = _csv(client, admin_auth_headers, **params)[0]
+
+        assert header.index("Costo") == header.index("Total") - 1
+        assert not [name for name in header if "TP" in name]
+
+    def test_its_values_are_the_tp_cost_and_empty_when_unknown(self, client, admin_auth_headers, tp_solo) -> None:
+        lines = _csv(client, admin_auth_headers)
+        header = lines[0]
+        by_name = {line[0]: line for line in lines[1:]}
+
+        assert by_name["Router AX55"][header.index("Costo")] == "50,00"
+        # No TP cost: an empty cell, never 0.
+        assert by_name["Switch"][header.index("Costo")] == ""
+
+    def test_no_other_users_csv_gains_a_column(self, client, admin_auth_headers, db, rol_admin, tienda) -> None:
+        _grant(db, rol_admin, "ml_metricas.ver", "ml_metricas.ver_ganancia")
+        db.commit()
+
+        header = _csv(client, admin_auth_headers, costos_tp="true")[0]
+
+        assert "Costo" not in header and "Costo TP" not in header
+        assert header[header.index("Total TP") - 1] == "Total Gauss"

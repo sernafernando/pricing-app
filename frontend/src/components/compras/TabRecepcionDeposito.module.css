@@ -445,7 +445,7 @@
   position: sticky;
   top: 0;
   background: var(--cf-bg-hover);
-  text-align: left;
+  text-align: center;
   padding: var(--spacing-xs) var(--spacing-sm);
   font-size: var(--font-xs);
   font-weight: var(--font-semibold);
@@ -461,7 +461,6 @@
   text-align: center;
 }
 
-.itemTable th.thRight,
 .itemTable td.tdRight {
   text-align: right;
 }
@@ -642,4 +641,15 @@
 @keyframes spin {
   from { transform: rotate(0deg); }
   to   { transform: rotate(360deg); }
+}
+
+/* Sobrantes of the OC lines (owner 15/12): read-only for Depósito. */
+.sobrantesAviso {
+  font-size: var(--font-xs);
+  color: var(--cf-text-secondary);
+  background: var(--cf-bg-hover);
+  border: 1px solid var(--cf-border-subtle);
+  border-radius: var(--radius-sm);
+  padding: var(--spacing-xs) var(--spacing-sm);
+  margin-bottom: var(--spacing-sm);
 }

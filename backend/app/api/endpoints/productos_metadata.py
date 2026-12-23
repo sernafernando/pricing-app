@@ -13,6 +13,7 @@ from app.models.producto import ProductoERP, ProductoPricing
 from app.models.usuario import Usuario
 from app.api.deps import get_current_user
 from app.services.marcas_visibles import filter_visible_brands
+from app.services.producto_banlist_filtro import en_venta
 from app.api.endpoints.productos_shared import (  # noqa: F401
     color_slot,
     filtro_colores,
@@ -26,12 +27,16 @@ router = APIRouter()
 @router.get("/categorias")
 def listar_categorias(
     marca: Optional[str] = None,
+    incluir_fuera_de_venta: bool = False,
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_current_user),
 ):
     """Every product category; with `marca`, only the ones that brand has products in (a tactical brand line picks
-    one of them, SISO S3)."""
+    one of them, SISO S3). Only the categories of products for sale, unless `incluir_fuera_de_venta` (the sell-in
+    bonus form: PRODUCCIÓN products are bought and billed too, #2738)."""
     query = db.query(ProductoERP.categoria)
+    if not incluir_fuera_de_venta:
+        query = query.filter(en_venta())
     if marca:
         query = query.filter(ProductoERP.marca == marca)
     categorias = query.distinct().order_by(ProductoERP.categoria).all()
@@ -70,6 +75,7 @@ def listar_marcas(
         db.query(ProductoERP.marca)
         .distinct()
         .join(ProductoPricing, ProductoERP.item_id == ProductoPricing.item_id, isouter=True)
+        .filter(en_venta())
     )
     query = join_color_layer(query, layer_activo)
 
@@ -203,6 +209,7 @@ def listar_subcategorias(
         db.query(ProductoERP.subcategoria_id)
         .distinct()
         .join(ProductoPricing, ProductoERP.item_id == ProductoPricing.item_id, isouter=True)
+        .filter(en_venta())
     )
     query = join_color_layer(query, layer_activo)
 

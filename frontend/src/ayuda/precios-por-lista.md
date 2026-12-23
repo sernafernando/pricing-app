@@ -20,6 +20,8 @@ Mientras carga, la tabla dice **Cargando...**.
 
 Columnas: **Código**, **Descripción**, **Marca**, **Stock**, **Costo**, **Clásica**, **3 Cuotas**, **6 Cuotas**, **9 Cuotas**, **12 Cuotas**.
 
+La columna **Costo** es el costo de lista del ERP, no el costo SI: solo se ve con el permiso **Ver costos** (`productos.ver_costos`). Sin él muestra «***». Con el permiso, un producto sin costo en el ERP muestra «—».
+
 En cada columna de lista se muestra el precio y, si corresponde, el MLA y la cotización del dólar. Si no hay precio, dice **Sin precio**.
 
 ## Botones y acciones

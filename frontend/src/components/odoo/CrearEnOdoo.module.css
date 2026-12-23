@@ -1,0 +1,51 @@
+/* "Crear en Odoo" from a Pricing context. */
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: min(520px, 80vw);
+}
+
+.tipos {
+  display: flex;
+  gap: var(--space-4);
+}
+
+.tipo {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-size: var(--font-sm);
+  color: var(--cf-text-primary);
+}
+
+.fila {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-3);
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  font-size: var(--font-sm);
+  color: var(--cf-text-secondary);
+}
+
+.input {
+  composes: input from '../../styles/forms-tesla.css';
+}
+
+.error {
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--tone-danger-bg);
+  color: var(--cf-text-primary);
+  font-size: var(--font-sm);
+}
+
+.hecho {
+  margin: 0;
+  color: var(--tone-success-fg);
+}

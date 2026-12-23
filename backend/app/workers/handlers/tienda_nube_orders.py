@@ -8,6 +8,8 @@ Schedule-only, every 10 minutes, all day (orders also come at night). Each run:
   overlap absorb clock skew and orders committed late on TN's side; re-reading them is a no-op).
 - Then links the orders' customers to ours (`tn_clientes_match.vincular_clientes`, L60b): new orders now, unlinked
   ones once a day.
+- Then, for the customers just used by an order, the AFIP corrector checks their IVA condition against ARCA and
+  corrects it in Pricing only (`clientes_condicion_iva.verificar_clientes_tn`, afip-corrector-pricing).
 
 The fetch (paged HTTP, no database session open) is bounded by `ctx.deadline`. A partial fetch writes NOTHING: TN does
 not return the list sorted by `updated_at`, so storing half of it could move the cursor past orders that were never
@@ -17,12 +19,15 @@ lower the latency; this poll stays as the safety net.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import UTC, datetime, time, timedelta
 
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.database import get_background_db
+from app.services import afip_service
+from app.services.clientes_condicion_iva import verificar_clientes_tn
 from app.services.tn_clientes_match import vincular_clientes
 from app.services.tn_orders_api import fetch_orders
 from app.services.tn_orders_ingestion import latest_tn_updated_at, upsert_orders
@@ -79,8 +84,32 @@ class TiendaNubeOrdersHandler:
         except (SQLAlchemyError, TypeError, ValueError, KeyError, AttributeError) as exc:
             logger.warning("tienda_nube.orders: customer link failed, orders kept: %s", type(exc).__name__)
             detail["clientes_error"] = type(exc).__name__
+        # AFIP corrector (on use) in its own transactions too: ARCA or a database error never fails the run, and a
+        # customer it could not check stays due for the next one.
+        try:
+            detail["condicion_iva"] = asyncio.run(_verificar_condicion_iva(ctx.deadline))
+        except (
+            SQLAlchemyError,
+            afip_service.AfipServiceError,
+            RuntimeError,
+            TypeError,
+            ValueError,
+            KeyError,
+            AttributeError,
+        ) as exc:
+            logger.warning("tienda_nube.orders: AFIP corrector failed, nothing corrected: %s", type(exc).__name__)
+            detail["condicion_iva_error"] = type(exc).__name__
         logger.info("tienda_nube.orders: %s", detail)
         return JobResult(success=True, detail=detail)
+
+
+async def _verificar_condicion_iva(deadline: datetime) -> dict[str, int]:
+    """The corrector under this run's own event loop, with its own short sessions (none is open while ARCA
+    answers); the shared AFIP HTTP client is closed before the loop ends."""
+    try:
+        return await verificar_clientes_tn(get_background_db, deadline=deadline)
+    finally:
+        await afip_service.cerrar_http_client()
 
 
 orders = TiendaNubeOrdersHandler()

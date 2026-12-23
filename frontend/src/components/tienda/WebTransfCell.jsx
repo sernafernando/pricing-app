@@ -1,8 +1,9 @@
 import PrecioTransfHint from '../PrecioTransfHint';
 import SellInOutLine from '../SellInOutLine';
+import { sellOutResumen } from '../sellInOutResumen';
 import { tiendaSellInOutDe } from '../../utils/tiendaSellInOut';
 import { Pin } from 'lucide-react';
-import { getMarkupColor, sellOutTexto } from './tiendaCellUtils';
+import { getMarkupColor } from './tiendaCellUtils';
 import { CeldaFina } from './CeldaFina';
 
 /** The Tienda Nube prices of a row as tooltip lines ("Filas finas"). */
@@ -16,7 +17,7 @@ function tiendaNubeDetalle(p) {
   return [p.tn_price && `Tienda Nube: $${p.tn_price.toLocaleString('es-AR')}`];
 }
 
-/** "Filas finas": the Web Transf. price and its live markup; "(+x%)", 🔒, 📌, Tienda Nube and c/ SO in the tooltip. */
+/** "Filas finas": Web Transf. price, live markup and c/ SO; "(+x%)", 🔒, 📌, Tienda Nube and caps in the tooltip. */
 function WebTransfFina({ p, ctx }) {
   const { iniciarEdicionWebTransf, puedeEditarWebTransf } = ctx;
   // Same gate as the normal cell: without the save's permission the dense value is read only.
@@ -32,6 +33,7 @@ function WebTransfFina({ p, ctx }) {
   return (
     <CeldaFina
       markup={p.markup_web_real || null}
+      sellOut={sellOutResumen(tiendaSellInOutDe(p.sell_in_out, 'web_transf'), 'web_transf')}
       editable={editable}
       onClick={onClick}
       detalle={[
@@ -39,7 +41,6 @@ function WebTransfFina({ p, ctx }) {
         p.preservar_porcentaje_web && '🔒 Porcentaje preservado en cambios masivos',
         p.web_transf_sigue_clasica === false && 'Precio fijo: no sigue a la clásica',
         ...tiendaNubeDetalle(p),
-        sellOutTexto(tiendaSellInOutDe(p.sell_in_out, 'web_transf'), 'web_transf'),
       ]}
     >
       {p.precio_web_transferencia ? `$${p.precio_web_transferencia.toLocaleString('es-AR')}` : '-'}

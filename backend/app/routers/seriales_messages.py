@@ -9,23 +9,37 @@ Endpoints:
 
 import logging
 from typing import Optional
+from urllib.parse import quote
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, computed_field
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.database import get_db
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, require_algun_permiso
 from app.models.usuario import Usuario
+from app.services.adjuntos_firmados import (
+    PROXY_MENSAJE,
+    PROXY_RECLAMO,
+    TTL_SEGUNDOS,
+    claim_id_seguro,
+    clave_segura,
+    firma_valida,
+    url_adjunto_mensaje,
+)
 from app.routers.seriales_shared import (
     ML_WEBHOOK_RENDER_URL,
     _HTTPX_TIMEOUT,
 )
 
 logger = logging.getLogger(__name__)
+
+# The screens that show these messages (ClaimCards), asked by the backend too (security, same class as #2742): RMA
+# and Claims (`rma.ver`), and Traza (`traza.ver`, through TrazaViewer).
+PERMISOS_MENSAJES = ["rma.ver", "traza.ver"]
 
 router = APIRouter()
 
@@ -63,6 +77,18 @@ class OrderMessageResponse(BaseModel):
     attachments: Optional[list] = None
     is_seller: bool = False
 
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def attachment_urls(self) -> dict[str, str]:
+        """Signed, short-lived proxy URL per attachment key (the <img> sends no login); unsafe keys get none."""
+        urls: dict[str, str] = {}
+        for att in self.attachments or []:
+            clave = att if isinstance(att, str) else (att or {}).get("id") or (att or {}).get("filename")
+            url = url_adjunto_mensaje(clave)
+            if url:
+                urls[clave] = url
+        return urls
+
 
 # Map file extensions to MIME types
 _EXT_TO_MIME = {
@@ -84,6 +110,7 @@ _EXT_TO_MIME = {
 @router.get(
     "/orders/{order_id}/messages",
     response_model=list[OrderMessageResponse],
+    dependencies=[Depends(require_algun_permiso(PERMISOS_MENSAJES))],
 )
 def get_order_messages(
     order_id: str,
@@ -166,15 +193,22 @@ def get_order_messages(
 @router.get("/ml-attachment")
 def get_ml_attachment(
     id: str = Query(..., description="Attachment key from ML message_attachments"),
+    exp: Optional[int] = Query(None, description="Expiry of the signed URL (epoch seconds)"),
+    sig: Optional[str] = Query(None, description="Signature from the messages endpoint"),
 ) -> Response:
     """
     Proxy para descargar adjuntos de mensajes de ML.
     Fetchea /messages/attachments/{id}?tag=post_sale&site_id=MLA
     y devuelve el binario con el content-type correcto.
     Usa query param para evitar que nginx/CDN intercepte la extensión como archivo estático.
+    Sin login (lo pide un <img>): solo sirve una URL firmada y vigente de `GET /orders/{id}/messages`.
     """
+    if not clave_segura(id):
+        raise HTTPException(status_code=400, detail="Adjunto inválido")
+    if not firma_valida(PROXY_MENSAJE, (id,), exp, sig):
+        raise HTTPException(status_code=401, detail="Enlace del adjunto vencido o inválido")
     attachment_id = id
-    resource = f"/messages/attachments/{attachment_id}?tag=post_sale&site_id=MLA"
+    resource = f"/messages/attachments/{quote(attachment_id, safe='')}?tag=post_sale&site_id=MLA"
     try:
         with httpx.Client(timeout=30.0) as client:
             r = client.get(
@@ -206,8 +240,8 @@ def get_ml_attachment(
                 content=r.content,
                 media_type=content_type,
                 headers={
-                    "Cache-Control": "public, max-age=86400",
-                    "Content-Disposition": f'inline; filename="{attachment_id.split("/")[-1]}"',
+                    "Cache-Control": f"private, max-age={TTL_SEGUNDOS}",
+                    "Content-Disposition": f'inline; filename="{attachment_id}"',
                 },
             )
     except HTTPException:
@@ -225,18 +259,25 @@ def get_ml_attachment(
 def get_ml_claim_attachment(
     claim_id: str = Query(..., description="ML claim ID"),
     filename: str = Query(..., description="Attachment filename from claim message"),
+    exp: Optional[int] = Query(None, description="Expiry of the signed URL (epoch seconds)"),
+    sig: Optional[str] = Query(None, description="Signature from the claim messages endpoint"),
 ) -> Response:
     """
     Proxy para descargar adjuntos de mensajes de RECLAMOS de ML.
     Usa /post-purchase/v1/claims/{claim_id}/attachments/{filename}/download
     a través del proxy webhook.
-    Endpoint público (sin auth) — las imágenes se cargan vía <img> tags.
+    Sin login (las imágenes se cargan vía <img> tags): solo sirve una URL firmada y vigente de
+    `GET /claims/{claim_id}/messages`.
 
     NOTE: Claim attachments use a DIFFERENT API than order message attachments.
     Order messages: /messages/attachments/{id} (404 for claim files)
     Claim messages: /post-purchase/v1/claims/{claim_id}/attachments/{filename}/download
     """
-    resource = f"/post-purchase/v1/claims/{claim_id}/attachments/{filename}/download"
+    if not claim_id_seguro(claim_id) or not clave_segura(filename):
+        raise HTTPException(status_code=400, detail="Adjunto inválido")
+    if not firma_valida(PROXY_RECLAMO, (claim_id, filename), exp, sig):
+        raise HTTPException(status_code=401, detail="Enlace del adjunto vencido o inválido")
+    resource = f"/post-purchase/v1/claims/{quote(claim_id, safe='')}/attachments/{quote(filename, safe='')}/download"
     try:
         with httpx.Client(timeout=30.0) as client:
             r = client.get(
@@ -278,7 +319,7 @@ def get_ml_claim_attachment(
                 content=r.content,
                 media_type=content_type,
                 headers={
-                    "Cache-Control": "public, max-age=86400",
+                    "Cache-Control": f"private, max-age={TTL_SEGUNDOS}",
                     "Content-Disposition": f'inline; filename="{filename}"',
                 },
             )

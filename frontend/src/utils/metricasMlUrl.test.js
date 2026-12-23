@@ -1,5 +1,12 @@
 import { describe, it, expect } from 'vitest';
-import { defaultSortFor, defaultView, readMetricasUrl, sortOnGroupChange, writeMetricasUrl } from './metricasMlUrl';
+import {
+  defaultSortFor,
+  defaultView,
+  normalizeMetricasPresetParams,
+  readMetricasUrl,
+  sortOnGroupChange,
+  writeMetricasUrl,
+} from './metricasMlUrl';
 
 const TODAY = new Date(2026, 9, 27);
 const SORT_KEYS = new Set(['gross', 'units_30d', 'title']);
@@ -112,5 +119,22 @@ describe('metricasMlUrl', () => {
       expect(sortOnGroupChange({ key: 'listing_kind', desc: true }, 'publication', 'product')).toEqual({ key: 'listing_kind', desc: true });
       expect(sortOnGroupChange({ key: 'listing_kind', desc: true }, 'publication', 'group')).toEqual(GROSS);
     });
+  });
+});
+
+describe('"Ocultar sin stock" left the board with the stock audit (own screen, owner 16/12)', () => {
+  it('is no board param: the view has no such filter and a preset drops it', () => {
+    const view = readMetricasUrl(new URLSearchParams('sin_stock=ocultar'), { sortKeys: SORT_KEYS, today: TODAY });
+    expect(view).not.toHaveProperty('ocultarSinStock');
+    expect(normalizeMetricasPresetParams(new URLSearchParams('sin_stock=ocultar&marcas=EPSON'))).toEqual({ marcas: 'EPSON' });
+  });
+});
+
+describe('sin-costo-filtro: the "Sin costo" filter', () => {
+  it('round-trips the "Sin costo" alert, so a link to the filtered board opens it filtered', () => {
+    const view = { ...DEFAULTS, alerts: ['sin_costo'] };
+    const url = writeMetricasUrl(view).toString();
+    expect(url).toBe('alertas=sin_costo');
+    expect(read(url)).toEqual(view);
   });
 });

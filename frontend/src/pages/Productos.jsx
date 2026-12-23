@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import ClasicaAutoDeleteProductModal from '../components/clasicaAutoDelete/ClasicaAutoDeleteProductModal';
 import PricingModalTesla from '../components/PricingModalTesla';
 import api from '../services/api';
 import { useAuthStore } from '../store/authStore';
@@ -16,7 +17,7 @@ import { usePrearmadasStats, PREARMADAS_LIMITE } from '../hooks/usePrearmadasSta
 import PrearmadaBadge from '../components/PrearmadaBadge';
 import PxqTramosBadge from '../components/PxqTramosBadge';
 import { NEUTRAL_TONE, catalogState, catalogTooltip } from '../components/catalogStatus';
-import { ChevronDown, ChevronRight, Pin, Users } from 'lucide-react';
+import { ChevronDown, ChevronRight, PackageCheck, Pin, Users } from 'lucide-react';
 import { useExpandedSet } from '../hooks/useExpandedSet';
 import ProductoMLAsPanel from '../components/promociones/ProductoMLAsPanel';
 import EquiposModal from '../components/EquiposModal';
@@ -44,14 +45,19 @@ import { useProductosToggles } from '../hooks/useProductosToggles';
 import { useProductosInlineEditing } from '../hooks/useProductosInlineEditing';
 
 import { useProductosFilters } from '../hooks/useProductosFilters';
+import { opcionesIngresoDias } from '../components/exportFilterParams';
 import { useEquipos } from '../hooks/useEquipos';
 
 import { useProductosData } from '../hooks/useProductosData';
 import { useProductosKeyboard } from '../hooks/useProductosKeyboard';
 import { useSSEChannel } from '../hooks/useSSEChannel';
+import { StockConOc } from '../components/StockOcChip';
+import ClasicaOriginBadge from '../components/clasicaAutoDelete/ClasicaOriginBadge';
+import EnvioClasicaBadge from '../components/envioClasica/EnvioClasicaBadge';
 
-// The list's way to write a cost (`USD $17.04`), for the cost and its cost with sell in alike (S10b).
-const formatCostoLista = (monto, moneda) => `${moneda} $${monto?.toFixed(2)}`;
+// The list's way to write a cost (`USD $17.04`), for the cost and its cost with sell in alike (S10b). No ERP cost
+// (null) reads «—», never 0 (owner rule).
+const formatCostoLista = (monto, moneda) => (monto == null ? '—' : `${moneda} $${monto.toFixed(2)}`);
 
 export default function Productos() {
   const [productoSeleccionado, setProductoSeleccionado] = useState(null);
@@ -69,6 +75,7 @@ export default function Productos() {
   // Modal de configuración individual
   const [mostrarModalConfig, setMostrarModalConfig] = useState(false);
   const [productoConfig, setProductoConfig] = useState(null);
+  const [productoBorradoClasica, setProductoBorradoClasica] = useState(null);
   const [configTemp, setConfigTemp] = useState({
     recalcular_cuotas_auto: null,
     markup_adicional_cuotas_custom: null,
@@ -97,6 +104,7 @@ export default function Productos() {
     filtroOutOfCards, setFiltroOutOfCards,
     filtroMLA, setFiltroMLA, filtroEstadoMLA, setFiltroEstadoMLA,
     filtroNuevos, setFiltroNuevos, filtroTiendaOficial, setFiltroTiendaOficial,
+    filtroIngreso, setFiltroIngreso, ingresoDias, setIngresoDias,
     markupContextos, setMarkupContextos,
     coloresSeleccionados, setColoresSeleccionados,
     equipoActivoId, setEquipoActivoId,
@@ -175,6 +183,9 @@ export default function Productos() {
   const { tienePermiso } = usePermisos();
   const { calcularMarkupConOffset, getMarkupColor } = useProductosOffsets();
   const { auditoriaVisible, setAuditoriaVisible, auditoriaData, usuarios, tiposAccion, verAuditoria } = useProductosAuditoria({ showToast });
+
+  // The ERP list cost (and its PPP) is not costo SI: only with this permission (the server blanks it otherwise).
+  const puedeVerCostos = tienePermiso('productos.ver_costos');
 
   // Permisos granulares de edición
   const puedeEditarPrecioClasica = tienePermiso('productos.editar_precio_clasica');
@@ -427,6 +438,8 @@ export default function Productos() {
       filtroMLA,
       filtroEstadoMLA,
       filtroNuevos,
+      filtroIngreso,
+      ingresoDias,
       equipoActivoId,
     },
   });
@@ -536,7 +549,7 @@ export default function Productos() {
         />
 
         <StatCard
-          label="✨ Nuevos (7 días)"
+          label="✨ Altas (7 días)"
           subItems={[
             {
               label: 'Total:',
@@ -700,12 +713,12 @@ export default function Productos() {
 
           <button
             onClick={() => setMostrarFiltrosAvanzados(!mostrarFiltrosAvanzados)}
-            className={`filter-button ${(filtroRebate || filtroOferta || filtroWebTransf || filtroMarkupClasica || filtroMarkupRebate || filtroMarkupOferta || filtroMarkupWebTransf || filtroOutOfCards || coloresSeleccionados.length > 0 || filtroPromoTipos.length > 0 || filtroPxq) ? 'active' : ''}`}
+            className={`filter-button ${(filtroRebate || filtroOferta || filtroWebTransf || filtroMarkupClasica || filtroMarkupRebate || filtroMarkupOferta || filtroMarkupWebTransf || filtroOutOfCards || coloresSeleccionados.length > 0 || filtroPromoTipos.length > 0 || filtroPxq || filtroIngreso) ? 'active' : ''}`}
           >
             Avanzados
-            {(filtroRebate || filtroOferta || filtroWebTransf || filtroMarkupClasica || filtroMarkupRebate || filtroMarkupOferta || filtroMarkupWebTransf || filtroOutOfCards || coloresSeleccionados.length > 0 || filtroPromoTipos.length > 0 || filtroPxq) && (
+            {(filtroRebate || filtroOferta || filtroWebTransf || filtroMarkupClasica || filtroMarkupRebate || filtroMarkupOferta || filtroMarkupWebTransf || filtroOutOfCards || coloresSeleccionados.length > 0 || filtroPromoTipos.length > 0 || filtroPxq || filtroIngreso) && (
               <span className="filter-badge">
-                {[filtroRebate, filtroOferta, filtroWebTransf, filtroMarkupClasica, filtroMarkupRebate, filtroMarkupOferta, filtroMarkupWebTransf, filtroOutOfCards, filtroPxq].filter(Boolean).length + coloresSeleccionados.length + filtroPromoTipos.length}
+                {[filtroRebate, filtroOferta, filtroWebTransf, filtroMarkupClasica, filtroMarkupRebate, filtroMarkupOferta, filtroMarkupWebTransf, filtroOutOfCards, filtroPxq, filtroIngreso].filter(Boolean).length + coloresSeleccionados.length + filtroPromoTipos.length}
               </span>
             )}
           </button>
@@ -1478,7 +1491,7 @@ export default function Productos() {
                 </div>
 
                 <div className="filter-item">
-                  <label>✨ Productos Nuevos</label>
+                  <label>✨ Altas en el ERP</label>
                   <select
                     value={filtroNuevos || 'todos'}
                     onChange={(e) => { setFiltroNuevos(e.target.value === 'todos' ? null : e.target.value); setPage(1); }}
@@ -1486,6 +1499,32 @@ export default function Productos() {
                   >
                     <option value="todos">Todos</option>
                     <option value="ultimos_7_dias">Últimos 7 días</option>
+                  </select>
+                </div>
+
+                <div className="filter-item">
+                  <label htmlFor="productos-filtro-ingreso">
+                    <PackageCheck size={14} aria-hidden="true" /> Ingresos
+                  </label>
+                  <select
+                    id="productos-filtro-ingreso"
+                    value={filtroIngreso || 'todos'}
+                    onChange={(e) => { setFiltroIngreso(e.target.value === 'todos' ? null : e.target.value); setPage(1); }}
+                    className="filter-select-compact"
+                  >
+                    <option value="todos">Todos</option>
+                    <option value="nuevos">Nuevos ingresos</option>
+                    <option value="reingresos">Reingresos</option>
+                  </select>
+                  <select
+                    aria-label="Período de ingresos"
+                    value={String(ingresoDias)}
+                    onChange={(e) => { setIngresoDias(Number(e.target.value)); setPage(1); }}
+                    className="filter-select-compact"
+                  >
+                    {opcionesIngresoDias(ingresoDias).map((dias) => (
+                      <option key={dias} value={dias}>{dias} días</option>
+                    ))}
                   </select>
                 </div>
 
@@ -1622,9 +1661,13 @@ export default function Productos() {
                   <th onClick={(e) => handleOrdenar('stock', e)}>
                     Stock {getIconoOrden('stock')} {getNumeroOrden('stock') && <span>{getNumeroOrden('stock')}</span>}
                   </th>
-                  <th onClick={(e) => handleOrdenar('costo', e)}>
-                    Costo {getIconoOrden('costo')} {getNumeroOrden('costo') && <span>{getNumeroOrden('costo')}</span>}
-                  </th>
+                  {puedeVerCostos ? (
+                    <th onClick={(e) => handleOrdenar('costo', e)}>
+                      Costo {getIconoOrden('costo')} {getNumeroOrden('costo') && <span>{getNumeroOrden('costo')}</span>}
+                    </th>
+                  ) : (
+                    <th>Costo</th>
+                  )}
                   <th onClick={(e) => handleOrdenar('costo_si', e)}>
                     Costo SI {getIconoOrden('costo_si')} {getNumeroOrden('costo_si') && <span>{getNumeroOrden('costo_si')}</span>}
                   </th>
@@ -1760,14 +1803,18 @@ export default function Productos() {
                       )}
                     </td>
                     <td>{p.marca}</td>
-                    <td>{p.stock}</td>
+                    <td><StockConOc stock={p.stock} ocPendiente={p.oc_pendiente} /></td>
                     <td>
-                      <CostoCell
-                        monto={p.costo}
-                        moneda={p.moneda_costo}
-                        ppp={p.ppp}
-                        format={formatCostoLista}
-                      />
+                      {puedeVerCostos ? (
+                        <CostoCell
+                          monto={p.costo}
+                          moneda={p.moneda_costo}
+                          ppp={p.ppp}
+                          format={formatCostoLista}
+                        />
+                      ) : (
+                        <span className="text-muted">***</span>
+                      )}
                     </td>
                     <td>
                       <CostoSiCell costoSi={p.costo_si} format={formatCostoLista} />
@@ -1818,6 +1865,8 @@ export default function Productos() {
                             ) : (
                               p.precio_lista_ml ? `$${p.precio_lista_ml.toLocaleString('es-AR')}` : 'Sin precio'
                             )}
+                            {modoVista !== 'pvp' && <ClasicaOriginBadge origin={p.clasica_origin} />}
+                            {modoVista !== 'pvp' && <EnvioClasicaBadge rango={p.envio_clasica_rango} />}
                           </div>
                           {modoVista === 'pvp' ? (
                             p.markup_pvp !== null && p.markup_pvp !== undefined && (
@@ -2485,6 +2534,16 @@ export default function Productos() {
                         >
                           <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M14 2H6c-1.1 0-1.99.9-1.99 2L4 20c0 1.1.89 2 1.99 2H18c1.1 0 2-.9 2-2V8l-6-6zm2 16H8v-2h8v2zm0-4H8v-2h8v2zm-3-5V3.5L18.5 9H13z"/></svg>
                         </button>
+                        {puedeEditarPrecioClasica && (
+                          <button
+                            onClick={() => setProductoBorradoClasica(p)}
+                            className="btn-tesla outline-subtle-primary icon-only sm"
+                            title="Borrado automático Clásica"
+                            aria-label="Borrado automático Clásica"
+                          >
+                            <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>
+                          </button>
+                        )}
                         {puedeEditar && (
                           <button
                             onClick={() => abrirModalConfig(p)}
@@ -2713,6 +2772,8 @@ export default function Productos() {
             filtroMLA,
             filtroEstadoMLA,
             filtroNuevos,
+            filtroIngreso,
+            ingresoDias,
             coloresSeleccionados,
             equipoActivoId,
             equipoActivoNombre,
@@ -2757,6 +2818,11 @@ export default function Productos() {
             equipoActivoId,
             equipoActivoNombre,
             filtroTiendaOficial,
+            filtroMLA,
+            filtroEstadoMLA,
+            filtroNuevos,
+            filtroIngreso,
+            ingresoDias,
             promo_tipos: filtroPromoTipos.length > 0 ? filtroPromoTipos.join(',') : null,
             promo_estado: filtroPromoTipos.length > 0 ? filtroPromoEstado : null,
             con_promo_aplicada: filtroPromoTipos.length === 0 && filtroPromoEstado === 'aplicada' ? true : null,
@@ -2807,6 +2873,8 @@ export default function Productos() {
             filtroMLA,
             filtroEstadoMLA,
             filtroNuevos,
+            filtroIngreso,
+            ingresoDias,
             coloresSeleccionados,
             equipoActivoId,
             equipoActivoNombre,
@@ -2966,6 +3034,14 @@ export default function Productos() {
             Cancelar
           </button>
         </div>
+      )}
+
+      {productoBorradoClasica && (
+        <ClasicaAutoDeleteProductModal
+          itemId={productoBorradoClasica.item_id}
+          descripcion={productoBorradoClasica.descripcion}
+          onClose={() => setProductoBorradoClasica(null)}
+        />
       )}
 
       {/* Modal de configuración individual */}

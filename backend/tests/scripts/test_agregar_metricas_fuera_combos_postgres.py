@@ -355,14 +355,29 @@ def _todos_los_listados(db: Session) -> dict:
     desde, hasta = "2026-10-01", "2026-10-31"
     comunes = {"sucursal": None, "vendedor": None, "db": db, "current_user": {}}
     operaciones = ep_fuera.get_operaciones_desde_metricas(
-        from_date=desde, to_date=hasta, marca=None, solo_sin_costo=False, search=None, limit=1000, offset=0, **comunes
+        sm_alcance=None,
+        ocultas=frozenset(),
+        from_date=desde,
+        to_date=hasta,
+        marca=None,
+        solo_sin_costo=False,
+        search=None,
+        limit=1000,
+        offset=0,
+        **comunes,
     )
     count = ep_fuera.get_operaciones_count(
-        from_date=desde, to_date=hasta, marca=None, solo_sin_costo=False, search=None, **comunes
+        sm_alcance=None, from_date=desde, to_date=hasta, marca=None, solo_sin_costo=False, search=None, **comunes
     )
-    stats = ep_fuera.get_ventas_fuera_ml_stats(from_date=desde, to_date=hasta, **comunes)
-    marcas = ep_fuera.get_ventas_fuera_ml_por_marca(from_date=desde, to_date=hasta, limit=50, **comunes)
-    top = ep_fuera.get_top_productos_fuera_ml(from_date=desde, to_date=hasta, limit=20, orden="facturacion", **comunes)
+    stats = ep_fuera.get_ventas_fuera_ml_stats(
+        sm_alcance=None, ocultas=frozenset(), from_date=desde, to_date=hasta, **comunes
+    )
+    marcas = ep_fuera.get_ventas_fuera_ml_por_marca(
+        sm_alcance=None, ocultas=frozenset(), from_date=desde, to_date=hasta, limit=50, **comunes
+    )
+    top = ep_fuera.get_top_productos_fuera_ml(
+        sm_alcance=None, from_date=desde, to_date=hasta, limit=20, orden="facturacion", **comunes
+    )
     return {
         "operaciones": sorted(int(_get(o, "id_operacion")) for o in operaciones),
         "count": _get(count, "total"),

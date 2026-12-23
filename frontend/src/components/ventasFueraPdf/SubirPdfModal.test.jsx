@@ -9,7 +9,7 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Routes, Route, useLocation } from 'react-router-dom';
 import api from '../../services/api';
 import SubirPdfModal from './SubirPdfModal';
-import { CARGA, PREVIEW } from './fixtures';
+import { CARGA, CONTROL_LIMPIO, PREVIEW } from './fixtures';
 
 vi.mock('../../services/api', () => ({
   default: { get: vi.fn(), post: vi.fn() },
@@ -64,6 +64,7 @@ async function hastaResultado(user, carga = CARGA) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  api.get.mockResolvedValue({ data: CONTROL_LIMPIO }); // the result's Control GBP (incident 11/12 B1)
 });
 
 describe('SubirPdfModal: picking and reading the reports (preview)', () => {
@@ -340,5 +341,79 @@ describe('SubirPdfModal: closing', () => {
     expect(onClose).not.toHaveBeenCalled();
     await user.click(screen.getByRole('button', { name: 'Cancelar' }));
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('SubirPdfModal: empresa guard (incident 11/12 B2)', () => {
+  const AVISO = 'Este PDF dice EMPRESA NORTE SRL pero sus facturas ya son de EMPRESA SUR SA';
+
+  it('shows the exact warning, defaults to the existing owner and sends the confirmed empresa', async () => {
+    const user = userEvent.setup();
+    renderModal();
+    api.post.mockResolvedValueOnce({
+      data: { ...PREVIEW, empresa_existente: 'EMPRESA SUR SA', aviso_empresa: AVISO },
+    });
+    await elegirArchivos(user);
+    await user.click(screen.getByRole('button', { name: 'Leer PDF' }));
+
+    const grupo = await screen.findByRole('group', { name: 'Confirmar empresa' });
+    expect(grupo).toHaveTextContent(AVISO);
+    const select = within(grupo).getByRole('combobox');
+    expect(select).toHaveValue('EMPRESA SUR SA');
+    api.post.mockResolvedValueOnce({ data: CARGA });
+    await user.click(screen.getByRole('button', { name: 'Importar 2 vendedores' }));
+    await screen.findByText('Resultado de la carga');
+    expect(api.post.mock.calls[1][1].get('empresa')).toBe('EMPRESA SUR SA');
+  });
+
+  it('sends no empresa when the header matches the owner', async () => {
+    const user = userEvent.setup();
+    renderModal();
+    await hastaPreview(user);
+    expect(screen.queryByRole('group', { name: 'Confirmar empresa' })).toBeNull();
+    api.post.mockResolvedValueOnce({ data: CARGA });
+    await user.click(screen.getByRole('button', { name: 'Importar 2 vendedores' }));
+    await screen.findByText('Resultado de la carga');
+    expect(api.post.mock.calls[1][1].get('empresa')).toBeNull();
+  });
+
+  it('asks for the confirmation when the import answers 409, and the user can keep the PDF one', async () => {
+    const user = userEvent.setup();
+    renderModal();
+    await hastaPreview(user);
+    api.post.mockRejectedValueOnce({
+      response: {
+        status: 409,
+        data: {
+          error: {
+            code: 'CONFLICT',
+            message: AVISO,
+            empresa_pdf: 'EMPRESA NORTE SRL',
+            empresa_existente: 'EMPRESA SUR SA',
+            opciones: ['EMPRESA SUR SA', 'EMPRESA NORTE SRL'],
+          },
+        },
+      },
+    });
+    await user.click(screen.getByRole('button', { name: 'Importar 2 vendedores' }));
+
+    const grupo = await screen.findByRole('group', { name: 'Confirmar empresa' });
+    expect(grupo).toHaveTextContent(AVISO);
+    await user.selectOptions(within(grupo).getByRole('combobox'), 'EMPRESA NORTE SRL');
+    api.post.mockResolvedValueOnce({ data: CARGA });
+    await user.click(screen.getByRole('button', { name: 'Importar 2 vendedores' }));
+    await screen.findByText('Resultado de la carga');
+    expect(api.post.mock.calls[2][1].get('empresa')).toBe('EMPRESA NORTE SRL');
+  });
+});
+
+describe('SubirPdfModal: Control GBP of the upload (incident 11/12 B1)', () => {
+  it('shows the control of the stored upload (`carga_id`) after a successful import', async () => {
+    const user = userEvent.setup();
+    renderModal();
+    await hastaResultado(user);
+
+    expect(await screen.findByRole('region', { name: 'Control GBP de la carga' })).toBeInTheDocument();
+    expect(api.get).toHaveBeenCalledWith(`/ventas-fuera-pdf/cargas/${CARGA.carga_id}/control`);
   });
 });

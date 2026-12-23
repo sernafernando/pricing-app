@@ -38,7 +38,8 @@ function DeltaChip({ value, format }) {
   );
 }
 
-function Card({ label, icon, children }) {
+/** One card of the strip (also the Auditoría's: its KPIs are drawn with the same cards). */
+export function Card({ label, icon, children }) {
   const Icon = icon;
   return (
     <div className={styles.card}>
@@ -68,7 +69,7 @@ function Adjusted({ original }) {
 const pctOf = (part, whole) => (whole ? (part / whole) * 100 : null);
 
 /** canal=todo: one figure per channel under the card's total (`kpis.por_canal`, mockup 1). */
-function Split({ lines }) {
+export function Split({ lines }) {
   return (
     <div className={styles.split}>
       {lines.map(([label, value]) => (
@@ -94,11 +95,12 @@ function FigureLine({ label, children }) {
 }
 
 /** "Costos TP" on: the known Total TP of the TP store group's operations, never 0 when unknown, and how many
- * of their lines lack a TP cost. */
-function TotalTpCard({ tp }) {
+ * of their lines lack a TP cost. With `onSinCosto` (sin-costo-filtro) that count is a toggle: it filters the board
+ * on exactly those lines (the "Sin costo" alert), pressed while the filter is on. */
+function TotalTpCard({ tp, tpSolo = false, costo = null, onSinCosto = null, sinCostoActive = false }) {
   const { known, incompletos, kind } = tpCellState(tp.value, tp.incompletos);
   return (
-    <Card label="Total TP" icon={Coins}>
+    <Card label={tpSolo ? 'Total' : 'Total TP'} icon={Coins}>
       <div className={styles.valueRow}>
         <span
           className={`${styles.value} ${known ? styles[`money_${moneyTone(tp.value)}`] || '' : styles.unknown}`}
@@ -109,14 +111,31 @@ function TotalTpCard({ tp }) {
         </span>
         {kind === 'incomplete' && <span className={styles.unknownHint}>incompleto</span>}
       </div>
+      {/* `tplink.solo` only (`kpis.costo_tp`): the period's TP cost, the one the Total and Markup use. */}
+      {tpSolo && costo != null && <FigureLine label="Costo">{formatSignedMoney(costo)}</FigureLine>}
       <div className={styles.adjustedRow}>
-        {incompletos > 0 ? (
-          <span className={styles.warn} title={tpIncompleteTitle(incompletos)}>
+        {incompletos > 0 && onSinCosto ? (
+          <button
+            type="button"
+            className={`${styles.warn} ${styles.warnToggle}`}
+            title={tpIncompleteTitle(incompletos, tpSolo)}
+            aria-pressed={sinCostoActive}
+            onClick={onSinCosto}
+          >
             <AlertTriangle size={12} aria-hidden="true" />
-            {formatUnits(incompletos)} sin costo TP
+            {formatUnits(incompletos)} {tpSolo ? 'sin costo' : 'sin costo TP'}
+          </button>
+        ) : incompletos > 0 ? (
+          <span className={styles.warn} title={tpIncompleteTitle(incompletos, tpSolo)}>
+            <AlertTriangle size={12} aria-hidden="true" />
+            {formatUnits(incompletos)} {tpSolo ? 'sin costo' : 'sin costo TP'}
           </span>
         ) : (
-          <span className={styles.subtitle}>{kind === 'none' ? 'Sin ventas de la tienda TP-Link' : 'Tienda TP-Link'}</span>
+          (!tpSolo || kind === 'none') && (
+            <span className={styles.subtitle}>
+              {tpSolo ? 'Sin ventas' : kind === 'none' ? 'Sin ventas de la tienda TP-Link' : 'Tienda TP-Link'}
+            </span>
+          )
         )}
       </div>
     </Card>
@@ -143,20 +162,27 @@ function SellOutFlags({ pendientes = 0, estimados = 0 }) {
   );
 }
 
-/** A figure WITH the sell out added to the profit ("c/ SO", Costo SI T3 D1), under the same figure without it. */
-function WithSellInOut({ children, pendientes = 0, estimados = 0 }) {
+/** The same figure WITHOUT the sell out, small under the big one that adds it (metricas-auditoria S9, owner: "que el
+ * número que se vea sea primero el con sell out y en chico esté el sin sell out"), with its comparison chip. */
+function WithoutSellOut({ children, delta = null }) {
   return (
-    // The figure (and its flags) wraps as a whole under the label in a narrow card, never mid-amount.
-    <span className={`${styles.subtitle} ${styles.sellLine}`} data-testid="kpi-sell-in-out">
-      <span>C/ SO:</span>{' '}
+    // The figure wraps as a whole under the label in a narrow card, never mid-amount.
+    <span className={`${styles.subtitle} ${styles.sellLine}`} data-testid="kpi-sin-sell-out">
+      <span>Sin SO:</span>{' '}
       <span className={styles.sellValue}>
         <strong data-money>{children}</strong>
-        {(pendientes > 0 || estimados > 0) && (
-          <span className={styles.sellFlags}>
-            <SellOutFlags pendientes={pendientes} estimados={estimados} />
-          </span>
-        )}
+        {delta}
       </span>
+    </span>
+  );
+}
+
+/** The big figure's "c/ SO" mark and its caveats (sales left out for want of a rate, estimated rates). */
+function ConSellOutMark({ pendientes = 0, estimados = 0 }) {
+  return (
+    <span className={styles.sellFlags} data-testid="kpi-con-sell-out">
+      <span className={styles.conSoTag}>c/ SO</span>
+      <SellOutFlags pendientes={pendientes} estimados={estimados} />
     </span>
   );
 }
@@ -188,6 +214,25 @@ function SellInOutCard({ sell }) {
   );
 }
 
+/** The period's coupon campaign figures (ml-coupon-campaigns S5b): Total Gauss (already net of the seller-funded
+ * coupon) plus the campaigns' aportes, the markup with them, and how much the aportes add. */
+function CuponesCard({ cupones }) {
+  return (
+    <Card label="Cupones" icon={Coins}>
+      <div className={styles.sellFigures}>
+        <SellFigure label="Ganancia con cupones" value={cupones.total_gauss} testId="kpi-ganancia-cupones" />
+        <div className={styles.sellFigure} data-testid="kpi-markup-cupones">
+          <span className={styles.subtitle}>Markup con cupones</span>
+          <span className={styles.sellValue}>
+            <strong>{formatPct(cupones.markup_pct)}</strong>
+          </span>
+        </div>
+        <SellFigure label="Aportes de cupón" value={cupones.cupon_aportes} testId="kpi-aportes-cupones" />
+      </div>
+    </Card>
+  );
+}
+
 /** `tpSolo`: a `tplink.solo` user's board, which has no Total Gauss (the key is absent) and carries Markup TP.
  * `isVisible(id)` leaves out the cards the viewer hid; with none left there is no row at all. */
 /**
@@ -206,6 +251,8 @@ export default function MetricasKpiStrip({
   canal = 'ml',
   costo = 'costo_d',
   conIva = false,
+  onSinCosto = null,
+  sinCostoActive = false,
 }) {
   if (!kpis) return <div className={styles.cards} aria-busy={loading} />;
   const noun = nounOf(groupBy);
@@ -218,6 +265,11 @@ export default function MetricasKpiStrip({
   const tp = canSeeMargin ? (kpis.total_tp ?? null) : null;
   // `kpis.sell_in_out` exists only with the profit view (never for `tplink.solo`).
   const sell = canSeeMargin ? (kpis.sell_in_out ?? null) : null;
+  // With a sell out the big figure adds it and the one without it goes small underneath (metricas-auditoria S9).
+  const tgConSo = sell?.total_gauss != null;
+  const markupConSo = tgConSo && sell.markup_pct != null;
+  const tgShown = tgConSo ? sell.total_gauss : tg?.value;
+  const markupShown = markupConSo ? sell.markup_pct : markup?.value;
   const ageingTotal = ageing.up_to_30 + ageing.from_31_to_60 + ageing.over_60;
   const activePct = pctOf(withSales.value, withSales.of_total);
   const todo = canal === 'todo';
@@ -293,11 +345,20 @@ export default function MetricasKpiStrip({
         {canSeeMargin ? (
           <>
             <div className={styles.valueRow}>
-              <span className={`${styles.value} ${styles[`money_${moneyTone(tg.value)}`] || ''}`} data-money data-kpi-value>
-                {formatSignedMoney(tg.value)}
+              <span className={`${styles.value} ${styles[`money_${moneyTone(tgShown)}`] || ''}`} data-money data-kpi-value>
+                {formatSignedMoney(tgShown)}
               </span>
-              <DeltaChip value={tg.delta_pct} format={formatDeltaPct} />
+              {tgConSo ? (
+                <ConSellOutMark pendientes={sell.sell_out_pendientes} estimados={sell.sell_out_estimados} />
+              ) : (
+                <DeltaChip value={tg.delta_pct} format={formatDeltaPct} />
+              )}
             </div>
+            {tgConSo && (
+              <WithoutSellOut delta={<DeltaChip value={tg.delta_pct} format={formatDeltaPct} />}>
+                {formatSignedMoney(tg.value)}
+              </WithoutSellOut>
+            )}
             {ads && (
               <div className={styles.adjustedRow}>
                 <Adjusted original={originalAmount(tg.value, ads.subtracted_total)} />
@@ -320,7 +381,6 @@ export default function MetricasKpiStrip({
                 {otro?.margin != null && <FigureLine label={otroLabel}>{formatSignedMoney(otro.margin)}</FigureLine>}
               </>
             )}
-            {sell && sell.total_gauss != null && <WithSellInOut pendientes={sell.sell_out_pendientes} estimados={sell.sell_out_estimados}>{formatSignedMoney(sell.total_gauss)}</WithSellInOut>}
             {sparks && <Sparkline values={tg.series} width={200} height={22} tone={deltaTone(tg.delta_pct)} className={styles.spark} label="Total Gauss por día" />}
           </>
         ) : (
@@ -328,23 +388,30 @@ export default function MetricasKpiStrip({
         )}
       </Card>
     ),
-    total_tp: () => <TotalTpCard tp={tp} />,
+    total_tp: () => (
+      <TotalTpCard tp={tp} tpSolo={tpSolo} costo={kpis.costo_tp ?? null} onSinCosto={onSinCosto} sinCostoActive={sinCostoActive} />
+    ),
     markup: () => (
-      <Card label={tpSolo ? 'Markup TP' : 'Markup promedio'} icon={PieChart}>
+      <Card label={tpSolo ? 'Markup' : 'Markup promedio'} icon={PieChart}>
         {canSeeMargin ? (
           <>
             <div className={styles.valueRow}>
-              <span className={`${styles.value} ${styles[`markup_${markupTone(markup.value)}`] || ''}`} data-kpi-value>
-                {formatPct(markup.value)}
+              <span className={`${styles.value} ${styles[`markup_${markupTone(markupShown)}`] || ''}`} data-kpi-value>
+                {formatPct(markupShown)}
               </span>
-              <DeltaChip value={markup.delta_pp} format={formatDeltaPp} />
+              {markupConSo ? <ConSellOutMark /> : <DeltaChip value={markup.delta_pp} format={formatDeltaPp} />}
             </div>
+            {markupConSo && (
+              <WithoutSellOut delta={<DeltaChip value={markup.delta_pp} format={formatDeltaPp} />}>
+                {formatPct(markup.value)}
+              </WithoutSellOut>
+            )}
             {ads && (
               <div className={styles.adjustedRow}>
                 <Adjusted />
               </div>
             )}
-            {tp && <span className={styles.subtitle}>{TP_MARKUP_HINT}</span>}
+            {tp && !tpSolo && <span className={styles.subtitle}>{TP_MARKUP_HINT}</span>}
             {porCanal && (
               <Split
                 lines={[
@@ -359,7 +426,6 @@ export default function MetricasKpiStrip({
                 {otro?.markup_pct != null && <FigureLine label={otroLabel}>{formatPct(otro.markup_pct)}</FigureLine>}
               </>
             )}
-            {sell && sell.total_gauss != null && <WithSellInOut>{formatPct(sell.markup_pct)}</WithSellInOut>}
             {sparks && <Sparkline values={markup.series} width={200} height={22} tone={deltaTone(markup.delta_pp)} className={styles.spark} label="Markup por día" />}
           </>
         ) : (
@@ -368,6 +434,7 @@ export default function MetricasKpiStrip({
       </Card>
     ),
     sell_in_out: () => <SellInOutCard sell={sell} />,
+    cupones: () => <CuponesCard cupones={kpis.cupones} />,
     rows_with_sales: () => (
       <Card label={`${noun} con ventas`} icon={Boxes}>
         <div className={styles.valueRow}>

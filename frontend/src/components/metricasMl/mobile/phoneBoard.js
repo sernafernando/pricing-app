@@ -34,6 +34,7 @@ const ALERT_LABELS = {
   sin_ventas_30d: 'Sin ventas 30d',
   ageing_60d: 'Ageing > 60d',
   margen_cayendo: 'Markup cayendo',
+  sin_costo: 'Sin costo',
 };
 
 const PRODUCT_FILTER_LABELS = [
@@ -95,8 +96,14 @@ export function phoneSortOptions({ canSeeMargin, tpOn, tpSolo }) {
     { value: 'gross', label: 'Facturado' },
     { value: 'units', label: 'Unidades' },
     ...(canSeeMargin ? [{ value: 'markup', label: 'Markup' }] : []),
-    ...(canSeeMargin && !tpSolo ? [{ value: 'total_gauss', label: 'Total Gauss' }] : []),
-    ...(canSeeMargin && (tpOn || tpSolo) ? [{ value: 'total_tp', label: 'Total TP' }] : []),
+    ...(canSeeMargin && !tpSolo
+      ? [
+          { value: 'total_gauss', label: 'Total Gauss' },
+          // ml-coupon-campaigns S5b: Total Gauss plus the coupon campaigns' aportes (on the Gauss basis, never tplink.solo).
+          { value: 'total_gauss_cupones', label: 'Ganancia con cupones' },
+        ]
+      : []),
+    ...(canSeeMargin && (tpOn || tpSolo) ? [{ value: 'total_tp', label: tpSolo ? 'Total' : 'Total TP' }] : []),
     { value: 'stock', label: 'Stock' },
     { value: 'ageing', label: 'Ageing' },
     { value: 'last_sale', label: 'Última venta' },

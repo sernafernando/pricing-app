@@ -20,6 +20,16 @@ import pytest
 from app.models.producto import ProductoERP, ProductoPricing
 from tests.costo_si_lista import costo_si_lista  # noqa: F401  (fixture)
 
+
+@pytest.fixture(autouse=True)
+def _pantallas_de_productos(rol_ventas, rol_admin, grant_permiso):
+    """Audit, price calculators and stats ask for the permission of a screen that calls them (#2742 sweep):
+    Productos, /ultimos-cambios, /test-stats-dinamicos. The test roles get them; cost visibility is unchanged."""
+    for rol in (rol_ventas, rol_admin):
+        for codigo in ("productos.ver", "productos.ver_auditoria", "admin.sincronizar"):
+            grant_permiso(rol, codigo)
+
+
 # Written before costo SI: on SQLite the cost reader answers the list cost ('lista', Q1).
 pytestmark = [*globals().get("pytestmark", []), pytest.mark.usefixtures("costo_si_lista")]
 
@@ -140,7 +150,7 @@ class TestPricingHelpersCostoEnvioParam:
 
     def test_calcular_markup_rebate_accepts_costo_envio_kwarg(self, db, producto_ars):
         """calcular_markup_rebate must accept costo_envio= without raising TypeError."""
-        from app.api.endpoints.pricing import calcular_markup_rebate
+        from app.services.pricing_calculator import calcular_markup_rebate
 
         pricing = ProductoPricing(
             item_id=producto_ars.item_id,
@@ -159,7 +169,7 @@ class TestPricingHelpersCostoEnvioParam:
 
     def test_calcular_markup_oferta_accepts_costo_envio_kwarg(self, db, producto_ars):
         """calcular_markup_oferta must accept costo_envio= without raising TypeError."""
-        from app.api.endpoints.pricing import calcular_markup_oferta
+        from app.services.pricing_calculator import calcular_markup_oferta
 
         try:
             calcular_markup_oferta(db, producto_ars, costo_envio=1500.0)

@@ -77,7 +77,7 @@ def add_product(
 PRICING_DDL = (
     "CREATE TABLE productos_pricing (id serial PRIMARY KEY, item_id integer UNIQUE, precio_lista_ml double precision, "
     "precio_3_cuotas numeric(15,2), precio_6_cuotas numeric(15,2), precio_9_cuotas numeric(15,2), "
-    "precio_12_cuotas numeric(15,2))"
+    "precio_12_cuotas numeric(15,2), clasica_origin_deletion_id integer)"
 )
 
 
@@ -334,7 +334,7 @@ AUDIT_DDL = (
     "CREATE TABLE auditoria (id serial PRIMARY KEY, item_id integer, usuario_id integer NOT NULL REFERENCES "
     "usuarios(id), tipo_accion varchar(50) NOT NULL, valores_anteriores jsonb, valores_nuevos jsonb, "
     "es_masivo boolean DEFAULT false, productos_afectados integer, comentario varchar(500), "
-    "fecha timestamp without time zone NOT NULL DEFAULT now())",
+    "fecha timestamp without time zone NOT NULL DEFAULT now(), entidad_tipo varchar(30), entidad_id bigint)",
     "CREATE TABLE free_shipping_fix_log (id serial PRIMARY KEY, mla_id varchar(30) NOT NULL, success boolean NOT NULL, "
     "skipped boolean NOT NULL DEFAULT false, skip_reason varchar(100), item_price varchar(30), "
     "mandatory_free_shipping boolean NOT NULL DEFAULT false, ml_response_status integer, ml_response_body text, "
@@ -381,14 +381,21 @@ def add_write_log(
 
 
 def add_auditoria(
-    conn, tipo_accion: str, valores_nuevos: dict, at: datetime, usuario_id: int, *, item_id: Optional[int] = None
+    conn,
+    tipo_accion: str,
+    valores_nuevos: dict,
+    at: datetime,
+    usuario_id: int,
+    *,
+    item_id: Optional[int] = None,
+    entidad: Optional[tuple[str, int]] = None,
 ) -> None:
     """One `auditoria` row (`item_id`: the product changed, None for a bulk row); `fecha` naive UTC like
-    `registrar_auditoria` and `links._record_audit` leave it."""
+    `registrar_auditoria` and `links._record_audit` leave it; `entidad`: (entidad_tipo, entidad_id)."""
     conn.execute(
         text(
-            "INSERT INTO auditoria (item_id, usuario_id, tipo_accion, valores_nuevos, fecha) "
-            "VALUES (:item, :user, :tipo, CAST(:nuevos AS jsonb), :fecha)"
+            "INSERT INTO auditoria (item_id, usuario_id, tipo_accion, valores_nuevos, fecha, entidad_tipo, entidad_id) "
+            "VALUES (:item, :user, :tipo, CAST(:nuevos AS jsonb), :fecha, :entidad_tipo, :entidad_id)"
         ),
         {
             "item": item_id,
@@ -396,6 +403,8 @@ def add_auditoria(
             "tipo": tipo_accion,
             "nuevos": json.dumps(valores_nuevos),
             "fecha": at.astimezone(timezone.utc).replace(tzinfo=None),
+            "entidad_tipo": entidad[0] if entidad else None,
+            "entidad_id": entidad[1] if entidad else None,
         },
     )
 

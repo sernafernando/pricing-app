@@ -33,11 +33,164 @@ MAX_STRING_CHARS = 4_000
 # Every GET route under these prefixes must be a tool or be excluded below (parity test).
 PARITY_PREFIXES = ("/api/ml-publications", "/api/ml-metricas", "/api/promociones")
 
+# WhatsApp chats are personal data, and a familiar chat is seen only by its line's owner
+# (handoffs/whatsapp-familiar-plan.md #27): no MCP read, generic or curated.
+WHATSAPP_PERSONAL = "WhatsApp chats and numbers: personal data, familiar chats only for the line's owner"
+
+SESION = "the web session itself (who is signed in and what the web app may show); the MCP has its own"
+MCP_ADMIN = "administration of the MCP itself (connections, write grants); never through an assistant"
+USUARIOS_ADMIN = "user, role and permission administration; never through an assistant"
+CONFIG_KV = "admins' free key/value settings store: nothing keeps credentials out of it"
+ACTIVIDAD_STAFF = "which staff member did what and when (staff activity audit, not business data)"
+ARCHIVO_ZPL = "label file (ZPL) for the printer, not data"
 EXCLUDED_ROUTES: dict[str, str] = {
+    "/api/ventas-ml/exportar-operaciones": "file export (xlsx); the same rows are read through ventas_ml_detalladas",
+    "/api/ml-ventas-ops/sales/export": "file export (xlsx); the same rows are read through the curated ventas_ml tool",
+    "/api/nubimetrics/mercado": (
+        "live call to Nubimetrics that spends the company's request budget; reached only through the curated, "
+        "capped mercado_* tools (app/mcp/mercado.py, owner L5)"
+    ),
+    "/api/nubimetrics/estado": "admin settings of the Nubimetrics integration (nubimetrics.config)",
+    "/api/nubimetrics/categorias": (
+        "live call to Nubimetrics that spends the company's request budget; reached only through curated, capped "
+        "tools (plan PR-MCP ranking_categoria, not built yet)"
+    ),
+    "/api/nubimetrics/categorias/{categoria}/ranking": (
+        "live call to Nubimetrics that spends the company's request budget; reached only through curated, capped "
+        "tools (plan PR-MCP ranking_categoria, not built yet)"
+    ),
+    "/api/menu-personal": "the caller's own sidebar layout (hidden entries, home page): a UI preference, no business data",
+    "/api/crm/clientes": "the opportunity form's customer picker (code, name, city); the customer data has its own tools",
+    "/api/crm/vendedores": "the opportunity form's seller picker (user id and name); crm_oportunidades already names sellers",
+    "/api/odoo/calendario/eventos": "acts in Odoo with the user's own key; the MCP stays out of personal calendars",
+    "/api/odoo/calendario/cumpleanos": "birthday details are outside the login-only badge exception",
+    "/api/odoo/calendario/resumen": "the top bar's calendar icon, read with the user's own key; the MCP stays out of "
+    "personal calendars",
+    "/api/odoo/calendario/eventos/{evento_id}": (
+        "acts in Odoo with the user's own key; the MCP stays out of personal calendars"
+    ),
+    "/api/odoo/calendario/personas": (
+        "who the calendar pickers may invite (people with an Odoo twin): calendar UI only; the MCP stays out of Odoo"
+    ),
+    "/api/rrhh/cuenta-corriente/{empleado_id}": "GET with a side effect: creates the account and commits (rrhh_cuenta_corriente.py:251)",
+    "/api/rrhh/hikvision/usuarios": "live call to the Hikvision device (ISAPI)",
+    "/api/rrhh/empleados/exportar-excel": "file download",
+    "/api/rrhh/documentos/{documento_id}/descargar": "file download",
+    "/api/rrhh/art/{caso_id}/documentos/{doc_id}/download": "file download",
+    "/api/rrhh/horas-extras/exportar": "file download",
+    "/api/rrhh/reportes/exportar/{tipo}": "file download",
+    "/api/rrhh/horas-extras/config": "no screen reads it (screen parity: the MCP reads what the app shows)",
+    "/api/rrhh/reportes/presentismo-diario": "no screen reads it (screen parity: the MCP reads what the app shows)",
+    "/api/rrhh/ubicaciones-oficina": "no screen reads it (screen parity: the MCP reads what the app shows)",
+    "/api/odoo/tareas/proyectos": "acts in Odoo with the user's own key; the MCP stays out of personal task boards",
+    "/api/odoo/tareas/proyectos/{proyecto_id}/tablero": (
+        "acts in Odoo with the user's own key; the MCP stays out of personal task boards"
+    ),
+    "/api/odoo/tareas/mias": "acts in Odoo with the user's own key; the MCP stays out of personal task boards",
+    "/api/odoo/tareas/proyectos/{proyecto_id}": (
+        "acts in Odoo with the user's own key; the MCP stays out of personal task boards"
+    ),
+    "/api/odoo/tareas/{tarea_id}": "acts in Odoo with the user's own key; the MCP stays out of personal task boards",
+    "/api/ventas-fuera-pdf/operaciones/listado": "same PDF operations as the curated ventas_por_fuera tool (curated tool wins)",
+    "/api/ventas-fuera-pdf/cargas/{carga_id}/control": "one upload's PDF-vs-GBP control report (uploads screen, incident"
+    " 11/12); an operator check, not a sales read",
+    "/api/tienda-nube-reconcile/excepciones": "no screen reads it (screen parity: the MCP reads what the app shows)",
+    "/api/tn-measurement-profiles/suggestion": "no screen reads it (screen parity: the MCP reads what the app shows)",
+    "/api/tickets/tickets/{ticket_id}/adjuntos/{adjunto_id}/descargar": "file download",
+    "/api/tickets/tickets/vikunja/estado": "no screen reads it (screen parity: the MCP reads what the app shows)",
+    "/api/tickets/sectores/{sector_id}": "no screen reads it (screen parity: the MCP reads what the app shows)",
+    "/api/tickets/workflows/{workflow_id}": "no screen reads it (screen parity: the MCP reads what the app shows)",
+    "/api/turbo/asignaciones/resumen": "courier names per assignment (staff personal data), same as turbo/motoqueros",
+    "/api/preparacion/etiquetas-ml/impresiones": (
+        "Etiquetas ML print log: which staff member printed what and when (staff activity audit, not business data)"
+    ),
+    "/api/preparacion/etiquetas-ml/impresiones/{impresion_id}": "one entry of the Etiquetas ML print log (staff audit)",
+    "/api/etiquetas-envio/pdf/{pdf_id}/archivo": "a binary PDF of shipping labels (a file to print, not data)",
+    "/api/tienda-nube-reconcile/reporte": (
+        "runs a live GBP SOAP export (report 78, up to 60s) on every call (inventario §3.1 rule 3)"
+    ),
+    "/api/pxq/{item_id}/live": "live call to the ml-webhook proxy on every request (inventario §3.1 rule 3)",
+    "/api/tn-vinculaciones/{tn_variant_id}/tn-en-vivo": (
+        "live Tienda Nube call that spends the store's API budget; not for assistants"
+    ),
+    "/api/extension/ml-sidepanel/descargar": "zip file of the Chrome extension, not data",
+    "/api/productos/tienda/find": "row positions for the screen's in-table find (UI navigation); same rows as the Tienda list",
+    "/api/extension/ml-sidepanel/version": "extension update check (manifest version), not data",
+    "/api/asignaciones/mis-asignaciones": "no screen reads it (screen parity: the MCP reads what the app shows)",
+    "/api/gestion-full/envios/{inbound_id}/export/ops": "file export",
+    # Slice D (RMA, claims, seriales, ml-ads, ml-bot). These GETs call MercadoLibre through the ml-webhook proxy and
+    # write the answer back (rma_claims_ml, RmaClaimMLMessage) inside the GET: live calls stay out (inventario §3.1
+    # rule 3), like /api/pxq/{item_id}/live.
+    "/api/claims-dashboard/{claim_id}": (
+        "live call to the ml-webhook proxy that also writes rma_claims_ml when the claim is not cached (§3.1 rule 3)"
+    ),
+    "/api/clientes/alta/padron": (
+        "live call to ARCA's Padrón A13 (WSAA login + SOAP) to prefill a new customer's identity (§3.1 rule 3)"
+    ),
+    "/api/seriales/traza/{serial}": (
+        "live call to the ml-webhook proxy for the claims, which also writes rma_claims_ml (§3.1 rule 3)"
+    ),
+    "/api/seriales/traza/ml/{ml_id}": (
+        "live call to the ml-webhook proxy and the GBP parser, which also writes rma_claims_ml (§3.1 rule 3)"
+    ),
+    "/api/seriales/claims/{claim_id}/messages": (
+        "live call to the ml-webhook proxy when the cache is empty, which also writes the messages (§3.1 rule 3)"
+    ),
+    "/api/seriales/orders/{order_id}/messages": "live call to MercadoLibre through the ml-webhook proxy (§3.1 rule 3)",
+    "/api/seriales/ml-attachment": "image file proxied live from MercadoLibre (signed link), not data",
+    "/api/seriales/ml-claim-attachment": "claim attachment file proxied live from MercadoLibre (signed link), not data",
+    "/api/ml-bot/config": (
+        "the bot's free key/value settings store (prompt, rosters): nothing keeps credentials or staff data out of it"
+    ),
+    "/api/gestion-full/package/export/ml": "file export",
+    "/api/gestion-full/package/export/ops": "file export",
+    "/api/pedidos-export/estadisticas-sincronizacion": "no screen reads it (screen parity: the MCP reads what the app shows)",
+    "/api/pedidos-export/estadisticas/{export_id}": "no screen reads it (screen parity: the MCP reads what the app shows)",
+    "/api/pedidos-export/por-export/{export_id}": "no screen reads it (screen parity: the MCP reads what the app shows); customer data",
+    "/api/pedidos-export/todos": "no screen reads it (screen parity: the MCP reads what the app shows); customer data",
+    "/api/pedidos-export/{soh_id}/items": "no screen reads it (screen parity: the MCP reads what the app shows)",
+    "/api/pedidos-export-v2": "no screen reads it (screen parity: the MCP reads what the app shows); customer data",
+    "/api/pedidos-export-v2/estadisticas": "no screen reads it (screen parity: the MCP reads what the app shows)",
+    "/api/pedidos-preparacion/estadisticas": "its tab needs ordenes.ver_preparacion AND produccion.ver_preparacion; the allowlist checks any-of",
+    "/api/sale-order-status": "no screen reads it (screen parity: the MCP reads what the app shows)",
+    "/api/sale-order-status/by-category/{category}": "no screen reads it (screen parity: the MCP reads what the app shows)",
+    "/api/turbo/motoqueros": "courier names and phones (staff personal data); owner to decide",
+    "/api/rentabilidad": "no screen reads it any more (TabRentabilidad was removed; Métricas ML is the curated metricas_* tools)",
+    "/api/rentabilidad/filtros": "no screen reads it any more (TabRentabilidad was removed; Métricas ML is the curated metricas_* tools)",
+    "/api/rentabilidad/buscar-productos": "no screen reads it any more (TabRentabilidad was removed; Métricas ML is the curated metricas_* tools)",
+    "/api/calculos/exportar/excel": "xlsx file; same rows as productos_calculos",
+    "/api/precios/historial/{item_id}": "no screen reads it (screen parity: the MCP reads what the app shows)",
+    "/api/precios/variantes-envio": "no screen reads it (screen parity: the MCP reads what the app shows)",
+    "/api/exportar-clasica": "file export (ExportModal); same data as the productos query",
+    "/api/exportar-lista-gremio": "file export (ExportModal); same data as the productos query",
+    "/api/exportar-lista-sugerido": "file export (ExportModal); same data as the productos query",
+    "/api/exportar-lista-web-transferencia": "file export (ExportModal); same data as the productos query",
+    "/api/exportar-vista-actual": "file export (ExportModal); same data as the productos query",
+    "/api/exportar-web-transferencia": "file export (ExportModal); same data as the productos query",
+    "/api/producto-categorias/{categoria_id}/sugerencia-tn": "calls the external embedder service on each request",
+    "/api/producto-categorias/subcategorias/{subcategoria_id}/sugerencia-tn": "calls the external embedder service on each request",
+    "/api/pxq/{item_id}/markup": "may call the ml-webhook proxy and store a shipping refresh (not read-only)",
+    "/api/administracion/compras/adjuntos/{adjunto_id}/descargar": (
+        "file download of an attachment; its metadata is read with the adjuntos lists of pricing_consultar"
+    ),
+    "/api/administracion/compras/oc-match/jobs/{job_id}/excel": "xlsx file; same rows as compras_oc_match_job",
+    "/api/administracion/compras/health": "unauthenticated health check, no data",
     "/api/ml-publications/view/items/export": "xlsx file; same rows as pubml_items",
     "/api/ml-publications/view/products/export": "xlsx file; same rows as pubml_products",
+    "/api/ml-publications/view/items/find": "row positions for the screen's in-table find (UI navigation); same rows as pubml_items",
+    "/api/ml-publications/view/products/find": (
+        "row positions for the screen's in-table find (UI navigation); same rows as pubml_products"
+    ),
     "/api/ml-publications/view/stock-audit/export": "xlsx file; same rows as pubml_stock_audit",
+    "/api/ml-publications/view/stock-audit/facets": (
+        "SPA filter helper: the Marca / Subcategoría option lists of the audit's product filter"
+    ),
     "/api/ml-metricas/board/export": "xlsx file; same rows as metricas_board",
+    "/api/ml-metricas/board/find": "row positions for the screen's in-table find (UI navigation); same rows as metricas_board",
+    "/api/ml-metricas/board/clientes/llamadas/{anura_id}/grabacion": (
+        "audio stream of a call recording for a person to listen to (clientes.escuchar_llamadas, every play "
+        "audited); the call's data, recorded or not, is metricas_board_cliente_llamadas"
+    ),
     "/api/ml-publications/view/product-ids": "SPA bulk-selection helper: ids only",
     "/api/ml-publications/view/facets": "SPA split of pubml_items: the same chip counts as /view/items?facets=true",
     "/api/ml-publications/view/status-item-ids": "SPA bulk-selection helper: ids only",
@@ -45,6 +198,93 @@ EXCLUDED_ROUTES: dict[str, str] = {
     "/api/ml-publications/view/hay-mejores-criterios-item-ids": "SPA bulk-selection helper: ids only",
     "/api/ml-publications/layouts/{vista}": "per-user UI layout/preset preferences, not pricing data",
     "/api/ml-publications/presets": "per-user UI layout/preset preferences, not pricing data",
+    "/api/whatsapp/lineas": WHATSAPP_PERSONAL,
+    "/api/whatsapp/lineas/duenios-posibles": WHATSAPP_PERSONAL,
+    "/api/whatsapp/lineas/{phone_id}/familiares": WHATSAPP_PERSONAL,
+    "/api/whatsapp/chats": WHATSAPP_PERSONAL,
+    # The day's items name each WhatsApp chat's contact; the MCP reads the day's counters (crm_actividad) instead.
+    "/api/crm/actividad/{fecha}/items": WHATSAPP_PERSONAL,
+    "/api/whatsapp/chats/{chat_id}": WHATSAPP_PERSONAL,
+    "/api/whatsapp/chats/{chat_id}/derivar/vista-previa": WHATSAPP_PERSONAL,
+    "/api/whatsapp/chats/{chat_id}/mensajes": WHATSAPP_PERSONAL,
+    "/api/whatsapp/mensajes/{mensaje_id}/media": WHATSAPP_PERSONAL,
+    "/api/whatsapp/accesos": WHATSAPP_PERSONAL,
+    "/api/whatsapp/numeros": WHATSAPP_PERSONAL,
+    "/api/whatsapp/clientes": WHATSAPP_PERSONAL,
+    "/api/whatsapp/numeros-para-vincular": WHATSAPP_PERSONAL,
+    "/api/whatsapp/internos": WHATSAPP_PERSONAL,
+    "/api/whatsapp/chats/{chat_id}/productos": WHATSAPP_PERSONAL,
+    "/api/whatsapp/estado": WHATSAPP_PERSONAL,
+    # a user's own folders and flags of his chats (carpetas PR 1)
+    "/api/whatsapp/carpetas": WHATSAPP_PERSONAL,
+    "/api/whatsapp/etiquetas": WHATSAPP_PERSONAL,
+    "/api/whatsapp/chats/{chat_id}/organizacion": WHATSAPP_PERSONAL,
+    # Company mail (mail-imap E7): reads go through lectura's crm_mail_* entries; these are not for an assistant.
+    "/api/mail/buzones": "Mail: the owner's mailbox ABM (servers, users, assignments); never through an assistant",
+    "/api/gbp/ws-vendedores": "GBP: each seller's web-service login (admin only); never through an assistant",
+    "/api/mail/mensajes/{mensaje_id}/adjuntos/{indice}": "Mail: an attachment's raw bytes, a file download",
+    "/api/mail/vincular/clientes": "Mail: the picker of the manual link, a write the MCP does not do",
+    "/api/mail/vincular/proveedores": "Mail: the picker of the manual link, a write the MCP does not do",
+    "/api/mail/buzones/{buzon_id}/carpetas": "Mail: the server folders to pick for a bulk move, a write the MCP does not do",
+    "/api/mail/dominios": "Mail: the owner's ABM of each domain's servers; never through an assistant",
+    "/api/mail/firmas": "Mail: the admin list of everyone's signatures (mail.administrar); never through an assistant",
+    "/api/mail/firmas/mia": "Mail: my signature, edited on its own screen; the MCP neither edits nor sends with signatures",
+    "/api/mail/firmas/opciones": "Mail: the composer's signature choices for a mailbox; the MCP does not use signatures",
+    "/api/mail/firmas/usuarios/{usuario_id}": "Mail: an admin editing a user's signature; never through an assistant",
+    "/api/mail/firmas/buzones/{buzon_id}": "Mail: an admin editing a mailbox's signature; never through an assistant",
+    "/api/mail/carpetas": "Mail: the inbox's folder tree with unread counts; crm_mail_* entries already read the mail",
+    "/api/mail/seleccion": "Mail: the ids to select for a bulk action in the inbox; crm_mail_* entries already read the mail",
+    # The rest of the app (owner 2026-12-15, "acceso a todo"): kept off on purpose (session, transport, user admin).
+    "/api/auth/me": SESION,
+    "/api/oauth/requests/{req}": "the OAuth consent request of a connecting client; the MCP's own sign-in",
+    "/api/mcp/connections": MCP_ADMIN,
+    "/api/admin/mcp/acciones": MCP_ADMIN,
+    "/api/admin/mcp/connections": MCP_ADMIN,
+    "/api/admin/mcp/escritura": MCP_ADMIN,
+    "/api/sse/stream": "server-sent event stream of the web app; not a read",
+    "/api/sounds": "the web app's notification sounds (audio files)",
+    "/api/weather/current": "live call to the weather service for the top bar",
+    "/api/gbp-parser": "live GBP parser call (ERP SOAP)",
+    "/api/gbp-parser/health": "live GBP parser health check, no data",
+    "/api/integraciones/ml-publicar/padron": (
+        "ML-Publicar Coolify service sync of the tb_item mirror; no UI screen "
+        "(screen parity: the MCP reads what the app shows)"
+    ),
+    "/api/admin/configuracion": CONFIG_KV,
+    "/api/admin/configuracion/{clave}": CONFIG_KV,
+    # clasica-auto-delete: the rule's settings screens (admin menu, per-product modal) and its deletion log with
+    # Restaurar; not offered to the MCP until the owner asks for it.
+    "/api/clasica-auto-delete/settings": "admin setting of the automatic Clásica price deletion (admin menu)",
+    "/api/clasica-auto-delete/products/{item_id}": "per-product setting of the automatic Clásica price deletion",
+    "/api/clasica-auto-delete/deletions": "deletion log of the automatic Clásica price deletion (Restaurar screen)",
+    "/api/permisos/catalogo": USUARIOS_ADMIN,
+    "/api/permisos/mis-permisos": SESION,
+    "/api/permisos/roles/{rol_codigo}/permisos": USUARIOS_ADMIN,
+    "/api/permisos/usuario/{usuario_id}": USUARIOS_ADMIN,
+    "/api/permisos/usuario/{usuario_id}/overrides": USUARIOS_ADMIN,
+    "/api/permisos/verificar/{permiso_codigo}": SESION,
+    "/api/roles": USUARIOS_ADMIN,
+    "/api/roles/{rol_id}": USUARIOS_ADMIN,
+    "/api/roles/{rol_id}/permisos": USUARIOS_ADMIN,
+    "/api/roles/{rol_id}/usuarios": USUARIOS_ADMIN,
+    "/api/usuarios": USUARIOS_ADMIN,
+    "/api/usuarios/vendedores": USUARIOS_ADMIN,
+    "/api/usuarios/{usuario_id}/roles-adicionales": USUARIOS_ADMIN,
+    # Logística: the listings with recipients are read (slice C2, owner opt-in); this one calls Tienda Nube live.
+    "/api/pedidos-local": "live Tienda Nube call for orders missing locally",
+    "/api/etiquetas-envio/estadisticas": "no screen reads it, and it carries shipping cost only the UI hides (envios_flex.config)",
+    "/api/etiquetas-envio/export": "file export (xlsx) of the Envíos Flex listing",
+    "/api/etiquetas-envio/{shipping_id}/etiqueta": "live MercadoLibre call for the shipment label (ZPL)",
+    "/api/etiquetas-envio/{shipping_id}/etiqueta-manual": ARCHIVO_ZPL,
+    "/api/pedidos-simple/{soh_id}/etiqueta-zpl": ARCHIVO_ZPL,
+    "/api/turbo/envios/{shipping_id}/detalle": "live MercadoLibre call that also writes the shipment status",
+    "/api/etiquetas-envio/operaciones-masivas-logistica": ACTIVIDAD_STAFF,
+    "/api/etiquetas-envio/{shipping_id}/logistica/historial": ACTIVIDAD_STAFF,
+    "/api/etiquetas-envio/pistoleado/stats": ACTIVIDAD_STAFF + " (scans per operator)",
+    # Slice C: files.
+    "/api/cuentas-corrientes/exportar": "file export (xlsx) of the current accounts; the rows are read through "
+    "cuentas_corrientes_clientes and cuentas_corrientes_proveedores",
+    "/api/administracion-caja/archivos/{archivo_id}": "file download (an attached document), not data",
 }
 
 SECRET_ARGUMENTS = frozenset({"confirm_token"})
@@ -67,6 +307,13 @@ class ToolSpec:
     # Composite tools: arguments on top of `path`'s and the coroutine that answers instead of a plain GET.
     extra_properties: dict[str, Any] = field(default_factory=dict)
     runner: Callable[[BuiltTool, dict[str, Any], str], Awaitable[Any]] | None = None
+    # Endpoint parameters the tool does not offer (e.g. a refresh that would spend a paid quota).
+    omit: tuple[str, ...] = ()
+    # Response keys dropped at any depth before the answer reaches the client (e.g. a WhatsApp chat id).
+    drop_keys: tuple[str, ...] = ()
+    # For an endpoint with no limit/page_size: the MCP pages the answer itself (limit <= MAX_PAGE, offset). The
+    # value names the rows: "" a top-level list, "group.rows" the rows nested in a list of groups.
+    slice_rows: str | None = None
 
 
 CATALOG: tuple[ToolSpec, ...] = (
@@ -106,9 +353,18 @@ CATALOG: tuple[ToolSpec, ...] = (
         "pubml_stock_audit",
         "/api/ml-publications/view/stock-audit",
         "Auditoría de stock",
-        "Publicaciones ML, vista Auditoría de stock: stock ERP and Full valued in USD and ARS, rows and KPIs; rows "
-        "per brand, category or product (`nivel`, drill with `grupo_marca` / `grupo_categoria`), sales, coverage "
-        "and rotation split into ERP and Full.",
+        "Reportes › Auditoría de stock (Valor stock and the audit table): stock ERP and Full valued in USD and ARS, rows and "
+        "KPIs; rows per brand, category or product (`nivel`, drill with `grupo_marca` / `grupo_categoria`), sales, "
+        "coverage and rotation split into ERP and Full. `canal` (ml, fuera, todo) changes only the sales columns; "
+        "`ocultar_sin_stock` drops the rows whose ERP + Full stock is 0.",
+    ),
+    ToolSpec(
+        "pubml_rotacion",
+        "/api/ml-publications/view/rotacion",
+        "Rotación de productos",
+        "The Auditoría de stock's rotation figures of the products in `item_ids` (comma-separated, up to 500): "
+        "Días de cobertura, Rotación (veces) and Stock promedio of the whole product (ERP + Full stock, ML sales "
+        "of the last 30 days up to today). Needs ml_metricas.ver.",
     ),
     ToolSpec(
         "pubml_mejores_ofertas_count",
@@ -273,6 +529,14 @@ CATALOG: tuple[ToolSpec, ...] = (
         "Métricas ML drill-down by shipping type.",
     ),
     ToolSpec(
+        "metricas_board_ranking_marcas",
+        "/api/ml-metricas/board/ranking-marcas",
+        "Métricas ML: ranking de marcas",
+        "Métricas ML's top 5 brands under the board's filters, by sort operations (number of sales: packs or lone "
+        "orders, each row's `operations`)|gross|gross_sin_iva (money)|units|total_gauss|total_gauss_sell|markup|"
+        "markup_sell (margin sorts only with the profit view).",
+    ),
+    ToolSpec(
         "metricas_board_vendedores",
         "/api/ml-metricas/board/vendedores",
         "Métricas: resumen por vendedor",
@@ -285,7 +549,9 @@ CATALOG: tuple[ToolSpec, ...] = (
         "Métricas: clientes por fuera",
         "Ventas por fuera by customer under the board's filters: units net of returns, sales, purchases, returns, "
         "ticket, change vs the previous period, sale condition, history and rhythm, customer data from the GBP "
-        "mirror; cost, Total Gauss and markup only with the por fuera profit view.",
+        "mirror; cost, Total Gauss and markup only with the por fuera profit view. It is the customers ranking "
+        "(Daniela D1): with `marcas` (one or more brands, comma-separated) every figure counts only those brands' "
+        "lines, so sorting by sales or units gives which customers buy those brands most (the 'ranking por marcas').",
     ),
     ToolSpec(
         "metricas_board_cliente_compras",
@@ -293,6 +559,15 @@ CATALOG: tuple[ToolSpec, ...] = (
         "Métricas: compras de un cliente por fuera",
         "One por fuera customer's documents of the period (`cliente` = the key from metricas_board_clientes), newest "
         "first, each with its products: article, brand, units and Venta without and with VAT; returns negative.",
+    ),
+    ToolSpec(
+        "metricas_board_cliente_llamadas",
+        "/api/ml-metricas/board/clientes/llamadas",
+        "Métricas: llamadas y último contacto de un cliente por fuera",
+        "One por fuera customer's Anura phone calls (`cliente` = the key from metricas_board_clientes), newest first: "
+        "date and time, incoming or outgoing, answered, duration, internal account, recorded; plus the last contact "
+        "by call or WhatsApp and the days since. Whole history: the period filters do not apply. Same permissions "
+        "and PM scope as the customer detail; no phone number or name is returned.",
     ),
     ToolSpec(
         "metricas_board_group_nodes",
@@ -339,6 +614,58 @@ CATALOG: tuple[ToolSpec, ...] = (
         "Reparaciones: eventos",
         "Events of the Publicaciones ML data repair.",
     ),
+    # CRM
+    ToolSpec(
+        "crm_actividad",
+        "/api/crm/actividad",
+        "CRM: actividad diaria",
+        "Each seller's daily activity between `desde` and `hasta` (at most 93 days): every weekday loaded (the manually "
+        "typed meetings/visits, emails, observaciones and segment CF/CORPO) or `sin_cargar`, "
+        "weekends only when loaded. Without crm.ver_equipo only the caller's own days.",
+    ),
+    ToolSpec(
+        "crm_actividad_dia",
+        "/api/crm/actividad/{fecha}",
+        "CRM: mi actividad del día",
+        "The caller's own activity on `fecha`, or `sin_cargar`; with crm.ver_equipo, `usuario_id` reads that "
+        "seller's day instead (nothing is written).",
+    ),
+    # CRM pipeline
+    ToolSpec(
+        "crm_etapas",
+        "/api/crm/etapas",
+        "CRM: etapas del pipeline",
+        "The pipeline's stages in funnel order: name, default probability %, result (abierta, ganada or perdida) "
+        "and whether they are active.",
+    ),
+    ToolSpec(
+        "crm_oportunidades",
+        "/api/crm/oportunidades",
+        "CRM: oportunidades",
+        "The pipeline's opportunities (the caller's own; every seller's with crm.ver_equipo), filtered by seller "
+        "`usuario_id`, stage `etapa_id`, `resultado`, month of creation `mes` (YYYY-MM) or customer `cust_id`: "
+        "customer or company, segment, category, estimated amount ARS, probability, weighted amount, stage, next "
+        "action and its date. Overdue next actions first.",
+        drop_keys=("whatsapp_chat_id",),  # WhatsApp chats never reach the MCP (ecc2 pre-review)
+    ),
+    ToolSpec(
+        "crm_oportunidad",
+        "/api/crm/oportunidades/{oportunidad_id}",
+        "CRM: una oportunidad",
+        "One opportunity with its history of stage, probability, amount and next-action changes (newest first) and "
+        "the customer's last contact by call or WhatsApp.",
+        drop_keys=("whatsapp_chat_id",),
+    ),
+    ToolSpec(
+        "crm_pipeline_metricas",
+        "/api/crm/pipeline/metricas",
+        "CRM: métricas del pipeline",
+        "Close rate and funnel per seller and creation month between `desde` and `hasta` (YYYY-MM, at most 12 months; "
+        "the caller's own, every seller's with crm.ver_equipo): opportunities open, won and lost, close rate "
+        "(won / closed, null with none closed), total, won and open weighted amounts ARS, and the count and amount "
+        "per current stage in funnel order; plus per month the total over the rows returned (the whole team only "
+        "with crm.ver_equipo and no usuario_id).",
+    ),
     # Helpers
     ToolSpec(
         "pms",
@@ -346,6 +673,22 @@ CATALOG: tuple[ToolSpec, ...] = (
         "Product managers",
         "Product managers (id, nombre) to resolve a PM by name for the `pms` filters. If a name matches "
         "several PMs, ask the user which one.",
+    ),
+    # RRHH: the legajo's identity links (CRM D4 §6); the endpoints need rrhh.ver
+    ToolSpec(
+        "rrhh_unificacion",
+        "/api/rrhh/empleados/{empleado_id}/unificacion",
+        "Legajo: vendedor, WhatsApp e internos de Anura",
+        "The legajo's GBP vendedor (sm_id and name), its company WhatsApp numbers and its Anura internos (a person "
+        "may hold several), each with its label. Needs rrhh.ver.",
+    ),
+    ToolSpec(
+        "rrhh_unificacion_opciones",
+        "/api/rrhh/unificacion/opciones",
+        "Legajo: vendedores, números e internos asignables",
+        "The enabled GBP vendedores, the active company WhatsApp numbers and the Anura internos (Anura's accounts and "
+        "those seen in the last 90 days, plus the assigned ones, each with its label), each with the legajo that "
+        "holds it. Needs rrhh.ver.",
     ),
 )
 
@@ -409,6 +752,8 @@ def build_tool(openapi: dict[str, Any], spec: ToolSpec) -> BuiltTool:
         if param.get("in") not in ("path", "query"):
             continue
         name = param["name"]
+        if name in spec.omit:
+            continue
         prop = dict(param.get("schema", {}))
         prop.pop("title", None)
         if param.get("description"):
@@ -424,6 +769,11 @@ def build_tool(openapi: dict[str, Any], spec: ToolSpec) -> BuiltTool:
             if param.get("required") and not (spec.default_period and name in spec.default_period):
                 required.append(name)
     paging = "offset" if "limit" in query_params else "page" if "page_size" in query_params else None
+    if spec.slice_rows is not None and paging is None:
+        # Not query params: they never reach the endpoint, run_tool slices the answer with them.
+        properties["limit"] = _cap({"type": "integer", "minimum": 1, "description": "Rows per page."})
+        properties["offset"] = {"type": "integer", "minimum": 0, "description": "Rows to skip."}
+        paging = "offset"
     companion_params = {
         key: tuple(p["name"] for p in _parameters(openapi, path) if p.get("in") == "query")
         for key, path in spec.companions.items()
@@ -445,9 +795,9 @@ def build_tool(openapi: dict[str, Any], spec: ToolSpec) -> BuiltTool:
 
 def all_specs() -> tuple[ToolSpec, ...]:
     """The endpoint tools plus the composite ones (imported here: they build on this module)."""
-    from app.mcp import promos_bulk
+    from app.mcp import mercado, promos_bulk
 
-    return CATALOG + promos_bulk.SPECS
+    return CATALOG + promos_bulk.SPECS + mercado.SPECS
 
 
 def build_catalog(openapi: dict[str, Any]) -> dict[str, BuiltTool]:
@@ -558,6 +908,14 @@ def drop_costs(value: Any) -> Any:
     return value
 
 
+def drop_keys(value: Any, keys: tuple[str, ...]) -> Any:
+    if isinstance(value, dict):
+        return {k: drop_keys(v, keys) for k, v in value.items() if k not in keys}
+    if isinstance(value, list):
+        return [drop_keys(v, keys) for v in value]
+    return value
+
+
 def _cut_strings(value: Any) -> Any:
     if isinstance(value, str) and len(value) > MAX_STRING_CHARS:
         return value[:MAX_STRING_CHARS] + f"… [recortado: {len(value)} caracteres]"
@@ -614,7 +972,43 @@ async def run_tool(tool: BuiltTool, arguments: dict[str, Any], username: str, ca
         result = merged
     if tool.spec.strip_costs and not can_see_costs:
         result = drop_costs(result)
+    if tool.spec.drop_keys:
+        result = drop_keys(result, tool.spec.drop_keys)
+    if tool.spec.slice_rows is not None and "limit" not in tool.query_params:
+        result = slice_rows(result, tool.spec.slice_rows, args["offset"], args["limit"])
     return fit(result)
+
+
+def slice_rows(value: Any, rows: str, offset: int, limit: int) -> Any:
+    """One page of an answer the endpoint does not page, with total and has_more. Rows are the top-level list (""),
+    the list under one key ("rows", the rest of the answer kept) or nested in groups ("group.rows", counted across
+    groups in order; a group with no row in the page is left out)."""
+    if not rows:
+        filas = value if isinstance(value, list) else []
+        return {
+            "items": filas[offset : offset + limit],
+            "total": len(filas),
+            "offset": offset,
+            "has_more": offset + limit < len(filas),
+        }
+    if "." not in rows:
+        if not isinstance(value, dict) or not isinstance(value.get(rows), list):
+            return value
+        filas = value[rows]
+        pagina = filas[offset : offset + limit]
+        return {**value, rows: pagina, "total": len(filas), "offset": offset, "has_more": offset + limit < len(filas)}
+    grupos_key, filas_key = rows.split(".")
+    if not isinstance(value, dict) or not isinstance(value.get(grupos_key), list):
+        return value
+    grupos, inicio, total = [], 0, 0
+    for grupo in value[grupos_key]:
+        filas = (grupo.get(filas_key) or []) if isinstance(grupo, dict) else []
+        desde, hasta = max(offset - inicio, 0), max(min(offset + limit - inicio, len(filas)), 0)
+        if desde < hasta:
+            grupos.append({**grupo, filas_key: filas[desde:hasta]})
+        inicio += len(filas)
+        total += len(filas)
+    return {**value, grupos_key: grupos, "total": total, "offset": offset, "has_more": offset + limit < total}
 
 
 def summarize_arguments(arguments: dict[str, Any]) -> dict[str, Any]:

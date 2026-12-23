@@ -16,6 +16,8 @@ const notaSinCosto = (n) =>
   `${n} ${n === 1 ? 'venta sin costo' : 'ventas sin costo'}: no suman al costo ni a la ganancia`;
 
 export default function TabRentabilidadTiendaNube({ fechaDesde, fechaHasta, vendedoresSeleccionados = [], puedeVerGanancia = true }) {
+  // Without `ventas_tn.ver_ganancia` the endpoint blanks the cost, ganancia and markups: hidden (***), not "Sin costo".
+  const verCosto = (valor, format) => (puedeVerGanancia ? conCosto(valor, format) : '***');
   const [loading, setLoading] = useState(false);
   const [rentabilidad, setRentabilidad] = useState(null);
   const [filtrosDisponibles, setFiltrosDisponibles] = useState({
@@ -598,18 +600,18 @@ export default function TabRentabilidadTiendaNube({ fechaDesde, fechaHasta, vend
               </div>
               <div className={styles.totalItem}>
                 <span className={styles.totalLabel}>Costo</span>
-                <span className={styles.totalValor}>{conCosto(rentabilidad.totales.costo_total, formatMoney)}</span>
+                <span className={styles.totalValor}>{verCosto(rentabilidad.totales.costo_total, formatMoney)}</span>
               </div>
               <div className={styles.totalItem}>
                 <span className={styles.totalLabel}>Ganancia</span>
                 <span className={styles.totalValor} style={{ color: puedeVerGanancia && rentabilidad.totales.ganancia != null ? (rentabilidad.totales.ganancia >= 0 ? '#22c55e' : '#ef4444') : undefined }}>
-                  {puedeVerGanancia ? conCosto(rentabilidad.totales.ganancia, formatMoney) : '***'}
+                  {verCosto(rentabilidad.totales.ganancia, formatMoney)}
                 </span>
               </div>
               <div className={styles.totalItem}>
                 <span className={styles.totalLabel}>Markup</span>
                 <span className={styles.totalValor} style={{ color: getMarkupColor(rentabilidad.totales.markup_promedio) }}>
-                  {conCosto(rentabilidad.totales.markup_promedio, formatPercent)}
+                  {verCosto(rentabilidad.totales.markup_promedio, formatPercent)}
                 </span>
               </div>
               {rentabilidad.totales.offset_total !== 0 && (
@@ -623,13 +625,13 @@ export default function TabRentabilidadTiendaNube({ fechaDesde, fechaHasta, vend
                   <div className={styles.totalItem}>
                     <span className={styles.totalLabel}>Ganancia c/Offset</span>
                     <span className={styles.totalValor} style={{ color: puedeVerGanancia && rentabilidad.totales.ganancia_con_offset != null ? (rentabilidad.totales.ganancia_con_offset >= 0 ? '#22c55e' : '#ef4444') : undefined }}>
-                      {puedeVerGanancia ? conCosto(rentabilidad.totales.ganancia_con_offset, formatMoney) : '***'}
+                      {verCosto(rentabilidad.totales.ganancia_con_offset, formatMoney)}
                     </span>
                   </div>
                   <div className={styles.totalItem}>
                     <span className={styles.totalLabel}>Markup c/Offset</span>
                     <span className={styles.totalValor} style={{ color: getMarkupColor(rentabilidad.totales.markup_con_offset) }}>
-                      {conCosto(rentabilidad.totales.markup_con_offset, formatPercent)}
+                      {verCosto(rentabilidad.totales.markup_con_offset, formatPercent)}
                     </span>
                   </div>
                 </>
@@ -671,18 +673,18 @@ export default function TabRentabilidadTiendaNube({ fechaDesde, fechaHasta, vend
                   </div>
                   <div className={styles.cardMetrica}>
                     <span>Costo:</span>
-                    <span>{conCosto(card.costo_total, formatMoney)}</span>
+                    <span>{verCosto(card.costo_total, formatMoney)}</span>
                   </div>
                   <div className={styles.cardMetrica}>
                     <span>Ganancia:</span>
                     <span style={{ color: puedeVerGanancia && card.ganancia != null ? (card.ganancia >= 0 ? '#22c55e' : '#ef4444') : undefined }}>
-                      {puedeVerGanancia ? conCosto(card.ganancia, formatMoney) : '***'}
+                      {verCosto(card.ganancia, formatMoney)}
                     </span>
                   </div>
                   <div className={styles.cardMetrica}>
                     <span>Markup:</span>
                     <span style={{ color: getMarkupColor(card.markup_promedio) }}>
-                      {conCosto(card.markup_promedio, formatPercent)}
+                      {verCosto(card.markup_promedio, formatPercent)}
                     </span>
                   </div>
                   {card.ventas_sin_costo > 0 && (
@@ -697,7 +699,7 @@ export default function TabRentabilidadTiendaNube({ fechaDesde, fechaHasta, vend
                       <div className={styles.cardMetricaOffset}>
                         <span>Markup c/Off:</span>
                         <span style={{ color: getMarkupColor(card.markup_con_offset) }}>
-                          {conCosto(card.markup_con_offset, formatPercent)}
+                          {verCosto(card.markup_con_offset, formatPercent)}
                         </span>
                       </div>
                     </>
@@ -711,10 +713,10 @@ export default function TabRentabilidadTiendaNube({ fechaDesde, fechaHasta, vend
                           <div className={styles.desgloseValores}>
                             <span>{formatMoney(dm.monto_venta)}</span>
                             <span style={{ color: puedeVerGanancia && dm.ganancia != null ? (dm.ganancia >= 0 ? '#22c55e' : '#ef4444') : undefined }}>
-                              {puedeVerGanancia ? formatMoney(dm.ganancia) : '***'}
+                              {verCosto(dm.ganancia, formatMoney)}
                             </span>
                             <span style={{ color: getMarkupColor(dm.markup_promedio) }}>
-                              {formatPercent(dm.markup_promedio)}
+                              {verCosto(dm.markup_promedio, formatPercent)}
                             </span>
                           </div>
                         </div>

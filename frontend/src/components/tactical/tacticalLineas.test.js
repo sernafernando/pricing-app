@@ -18,6 +18,8 @@ import {
   modosNoDisponibles,
   nuevaLinea,
   numeroDe,
+  faltantesDeForm,
+  faltantesDeLinea,
   porFactura,
   problemaDe,
   puedeCompartir,
@@ -175,6 +177,21 @@ describe('what stops a save, first thing only', () => {
     const sinTienda = { todasTiendas: false, tiendaKeys: ['ml', 'tienda_nube'] };
     expect(problemaDe({ ...FORM, ...sinTienda, tipo: 'sell_in' }, [lista])).toBeNull();
     expect(problemaDe({ ...FORM, todasTiendas: false, tiendaKeys: ['ml', '57997'] }, [lista])).toBeNull();
+  });
+
+  it('faltantesDeForm and faltantesDeLinea name the incomplete fields for highlighting', () => {
+    expect(faltantesDeForm({ ...FORM, nombre: ' ', marcas: [] }, [lista])).toEqual(['nombre', 'marcas']);
+    expect(faltantesDeForm({ ...FORM, fechaHasta: '' }, [lista])).toEqual(['vigencia']);
+    expect(faltantesDeForm({ ...FORM, tcModo: 'fijo', tipoCambio: '' }, [lista])).toEqual(['tipoCambio']);
+    expect(faltantesDeLinea(FORM, linea({ monto: '1' }))).toEqual(['incluye']);
+    expect(faltantesDeLinea(FORM, { ...lista, monto: '' })).toEqual(['monto']);
+    expect(faltantesDeLinea(FORM, { ...lista, modo: 'monto_total', monto: '1200' })).toEqual(['reparto']);
+    expect(
+      faltantesDeLinea(
+        { ...FORM, tipo: 'sell_in' },
+        linea({ alcance: 'factura', modo: 'monto_total', facturas: [OPERACIONES[0]], monto: '' }),
+      ),
+    ).toEqual(['monto']);
   });
 
   it('a stored sell in total over products in USD needs a fixed rate, as the backend says (S4)', () => {

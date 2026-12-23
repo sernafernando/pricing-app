@@ -161,7 +161,10 @@ def calcular_metricas_locales(db: Session, from_date: date, to_date: date):
             ) as pricelist_id,
 
             -- mlp_id para filtro de tienda oficial
-            tmlod.mlp_id as mlp_id
+            tmlod.mlp_id as mlp_id,
+
+            -- ID de tienda oficial de MercadoLibre (igual que el incremental)
+            tmlip.mlp_official_store_id as mlp_official_store_id
 
         FROM tb_mercadolibre_orders_detail tmlod
 
@@ -571,6 +574,7 @@ def process_and_insert(db: Session, rows):
                 "ganancia": Decimal(str(metricas["ganancia"])),
                 "markup_porcentaje": Decimal(str(metricas["markup_porcentaje"])),
                 "mla_id": str(row.mlp_id) if hasattr(row, "mlp_id") and row.mlp_id else None,
+                "mlp_official_store_id": getattr(row, "mlp_official_store_id", None),
                 "tipo_lista": tipo_lista_nombre,  # Agregar nombre de lista
                 "porcentaje_comision_ml": Decimal(str(comision_porcentaje))
                 if comision_porcentaje is not None

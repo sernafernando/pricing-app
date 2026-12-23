@@ -58,6 +58,9 @@ def _entradas(pg: Engine, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
         wt, "obtener_constantes_pricing", lambda db: {"comision_tienda_nube": COMISION_TN, "varios": VARIOS}
     )
     monkeypatch.setattr(wt, "obtener_grupo_subcategoria", lambda db, sub: 1)
+    # The worker pass's markup half has its own tests (test_web_transferencia_congruente.py); this schema has no
+    # rate or commission tables, so the web-price chunks are what these tests exercise.
+    monkeypatch.setattr(wt, "_recalcular_markups_guardados", lambda db, tamano_lote: None)
     monkeypatch.setattr(
         lote, "actuales", lambda db, ids, tipo_cambio=None: {i: SimpleNamespace(costo_ars=COSTO) for i in ids}
     )
@@ -254,9 +257,20 @@ def test_sync_markup_recompute_and_a_worker_chunk_do_not_deadlock(pg: Engine, mo
     _sembrar(engine, [401])
     monkeypatch.setattr(rms, "obtener_tipo_cambio_actual", lambda db, moneda="USD": 1000.0)
     monkeypatch.setattr(rms, "resolver_costos_envio_batch", lambda db, ids: {})
-    monkeypatch.setattr(rms, "costos_ars_actuales", lambda db, ids, tc: {i: COSTO for i in ids})
-    monkeypatch.setattr(rms, "obtener_grupo_subcategoria", lambda db, sub: 1)
-    monkeypatch.setattr(rms, "_markup_clasica", lambda db, p, e, costo, envio, grupo: 55.0)
+    # The sync rewrites every stored markup through the shared recompute (the cost comes from `lote.actuales`, stubbed
+    # above); the commission tables do not exist in this schema, so every figure but the Clásica one is stubbed.
+    monkeypatch.setattr(
+        rms,
+        "ContextoPricing",
+        lambda db: SimpleNamespace(
+            constantes={"comision_tienda_nube": COMISION_TN, "varios": VARIOS},
+            grupo=lambda s: 1,
+            precargar_ofertas=lambda ids, **k: None,  # no offer tables here; the offer markup is stubbed below
+        ),
+    )
+    monkeypatch.setattr(rms, "calcular_markup_rebate", lambda *a, **k: None)
+    monkeypatch.setattr(rms, "calcular_markup_oferta", lambda *a, **k: None)
+    monkeypatch.setattr(rms, "_markup_clasica", lambda db, p, e, costo, envio, grupo, contexto=None: 55.0)
     Sesion = sessionmaker(bind=engine)
     worker_tiene_401 = threading.Event()
     errores: list[BaseException] = []

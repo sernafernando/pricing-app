@@ -1,10 +1,32 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Check, ChevronDown, Pencil, Save, SlidersHorizontal, Trash2, Users } from 'lucide-react';
 import ModalTesla, { ModalFooterButtons } from '../../ModalTesla';
 import { normalizePresetParams } from '../../../hooks/usePublicacionesMLFilters';
 import styles from './PresetMenu.module.css';
 
 const DEFAULT_NAME = 'Predeterminado';
+// Space between the button and the menu, and the least the menu keeps from the window's edges, in px.
+const GAP = 4;
+const EDGE = 8;
+
+/**
+ * Where the open menu goes, in viewport coordinates: under its button, right edges aligned (as it always opened);
+ * shifted sideways to stay inside the window (so it never runs under the left sidebar or off a phone's screen), and
+ * flipped above the button when there is no room below but there is above.
+ */
+function placeMenu(trigger, size, viewport) {
+  const maxLeft = viewport.width - EDGE - size.width;
+  let left = trigger.right - size.width;
+  if (left < EDGE) left = trigger.left;
+  left = Math.max(EDGE, Math.min(left, maxLeft));
+  let top = trigger.bottom + GAP;
+  const above = trigger.top - GAP - size.height;
+  if (top + size.height > viewport.height - EDGE) {
+    top = above >= EDGE ? above : Math.max(EDGE, viewport.height - EDGE - size.height);
+  }
+  return { top, left };
+}
 
 /** Whether two preset params say the same, once `normalize` keeps only the page's preset params. */
 function sameParams(normalize, a, b) {
@@ -184,6 +206,9 @@ function OverwriteModal({ preset, onCancel, onConfirm }) {
  * `ml_publicaciones.presets_compartidos` permission. `onApplied` is called after a preset sets the URL.
  * `normalizeParams` keeps the page's preset params of a URL or a saved preset (Publicaciones ML's by default; Métricas
  * ML passes its own).
+ * With `vistaLabels` (`{ vista: label }`) the list holds the presets of several views, each tagged with its view; a
+ * preset of a view other than `currentVista` goes through `onSwitchVista(preset)`, which switches the page to it.
+ * `soloCompartidos` (Etiquetas ML): every preset is shared; without `canShare` the presets are only applied.
  */
 export default function PresetMenu({
   presets,
@@ -195,18 +220,53 @@ export default function PresetMenu({
   onApplied,
   normalizeParams = normalizePresetParams,
   buttonClassName = 'btn-tesla outline sm',
+  vistaLabels = null,
+  currentVista = null,
+  onSwitchVista = null,
+  soloCompartidos = false,
 }) {
   const popoverId = useId();
   const [open, setOpen] = useState(false);
   const [dialog, setDialog] = useState(null);
   const [error, setError] = useState(null);
+  const [position, setPosition] = useState(null);
   const containerRef = useRef(null);
   const triggerRef = useRef(null);
+  const popoverRef = useRef(null);
+
+  // The menu lives in document.body (a portal) so no sidebar, sticky bar or clipping parent can cover it (etiquetas
+  // S1): it is placed from its button, and placed again when the window scrolls or resizes or the menu changes size.
+  useLayoutEffect(() => {
+    if (!open) {
+      setPosition(null);
+      return undefined;
+    }
+    function place() {
+      if (!triggerRef.current || !popoverRef.current) return;
+      const next = placeMenu(
+        triggerRef.current.getBoundingClientRect(),
+        { width: popoverRef.current.offsetWidth, height: popoverRef.current.offsetHeight },
+        { width: document.documentElement.clientWidth, height: window.innerHeight },
+      );
+      setPosition((prev) => (prev && prev.top === next.top && prev.left === next.left ? prev : next));
+    }
+    place();
+    window.addEventListener('resize', place);
+    window.addEventListener('scroll', place, true);
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(place);
+    if (observer && popoverRef.current) observer.observe(popoverRef.current);
+    return () => {
+      window.removeEventListener('resize', place);
+      window.removeEventListener('scroll', place, true);
+      observer?.disconnect();
+    };
+  }, [open]);
 
   useEffect(() => {
     if (!open) return undefined;
     function handleClickOutside(event) {
-      if (containerRef.current && !containerRef.current.contains(event.target)) setOpen(false);
+      const inside = containerRef.current?.contains(event.target) || popoverRef.current?.contains(event.target);
+      if (!inside) setOpen(false);
     }
     function handleKeyDown(event) {
       if (event.key === 'Escape') {
@@ -229,7 +289,19 @@ export default function PresetMenu({
     : !view.matches(null) || !sameParams(normalizeParams, presetParams, defaultParams);
   const payload = () => ({ columns: view.current, params: normalizeParams(presetParams) });
 
-  const apply = (preset) => {
+  const apply = async (preset) => {
+    if (preset && onSwitchVista && preset.vista !== currentVista) {
+      setError(null);
+      try {
+        await onSwitchVista(preset);
+      } catch {
+        setError('No se pudo aplicar el preset.');
+        return;
+      }
+      onApplied?.();
+      setOpen(false);
+      return;
+    }
     view.applyLayout(preset?.payload?.columns ?? null, preset?.id ?? null);
     applyPresetParams(preset ? (preset.payload?.params ?? {}) : defaultParams);
     onApplied?.();
@@ -248,7 +320,11 @@ export default function PresetMenu({
   };
 
   const saveNew = async ({ nombre, compartido }) => {
-    const preset = await presets.create({ nombre, compartido: canShare && compartido, payload: payload() });
+    const preset = await presets.create({
+      nombre,
+      compartido: soloCompartidos || (canShare && compartido),
+      payload: payload(),
+    });
     view.setPresetId(preset.id);
     setDialog(null);
   };
@@ -284,8 +360,16 @@ export default function PresetMenu({
         {modified && <span className={styles.modified}>modificado</span>}
         <ChevronDown size={12} aria-hidden="true" />
       </button>
-      {open && (
-        <div id={popoverId} className={styles.popover} role="dialog" aria-label="Presets">
+      {open && createPortal(
+        <div
+          id={popoverId}
+          ref={popoverRef}
+          className={styles.popover}
+          role="dialog"
+          aria-label="Presets"
+          // Measured hidden first, then shown where it fits.
+          style={position ? { top: position.top, left: position.left } : { top: 0, left: 0, visibility: 'hidden' }}
+        >
           <p className={styles.title}>
             Preset activo: <span className={styles.activeName}>{activeName}</span>
             {modified && <span className={styles.modified}>modificado</span>}
@@ -306,6 +390,9 @@ export default function PresetMenu({
                       {isActive && <Check size={14} />}
                     </span>
                     <span className={styles.name} title={preset.nombre}>{preset.nombre}</span>
+                    {vistaLabels && !preset.builtIn && vistaLabels[preset.vista] && (
+                      <span className={styles.tag}>{vistaLabels[preset.vista]}</span>
+                    )}
                     {preset.compartido && (
                       <span className={styles.tag}>
                         <Users size={11} aria-hidden="true" />
@@ -357,14 +444,22 @@ export default function PresetMenu({
                 <span className={styles.saveChangesLabel}>Guardar cambios en {active.nombre}</span>
               </button>
             )}
-            <button type="button" className="btn-tesla ghost sm" onClick={() => openDialog({ kind: 'new' })}>
-              Guardar como nuevo
-            </button>
+            {(!soloCompartidos || canShare) && (
+              <button type="button" className="btn-tesla ghost sm" onClick={() => openDialog({ kind: 'new' })}>
+                Guardar como nuevo
+              </button>
+            )}
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
       {dialog?.kind === 'new' && (
-        <NameModal title="Guardar como nuevo preset" canShare={canShare} onCancel={() => setDialog(null)} onSave={saveNew} />
+        <NameModal
+          title={soloCompartidos ? 'Guardar como nuevo preset compartido' : 'Guardar como nuevo preset'}
+          canShare={canShare && !soloCompartidos}
+          onCancel={() => setDialog(null)}
+          onSave={saveNew}
+        />
       )}
       {dialog?.kind === 'rename' && (
         <NameModal

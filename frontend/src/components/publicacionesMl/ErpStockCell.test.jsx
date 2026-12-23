@@ -22,3 +22,25 @@ describe('ErpStockCell', () => {
     expect(screen.getByTitle('Sin stock ERP')).toHaveTextContent('0');
   });
 });
+
+describe('ErpStockCell — open purchase orders (D3d)', () => {
+  it('shows the pending units apart from the stock, which stays the same figure', () => {
+    render(<ErpStockCell erpStock={{ quantity: 12, ocPendiente: 40 }} />);
+    expect(screen.getByText('12')).toBeInTheDocument();
+    expect(screen.getByText('+40 en OC')).toHaveAttribute(
+      'title',
+      '40 unidades pendientes de ingresar por orden de compra abierta',
+    );
+  });
+
+  it('marks a product at zero that has units coming', () => {
+    render(<ErpStockCell erpStock={{ quantity: 0, ocPendiente: 5 }} />);
+    expect(screen.getByTitle('Sin stock ERP')).toHaveTextContent('0');
+    expect(screen.getByText('+5 en OC')).toBeInTheDocument();
+  });
+
+  it('shows no chip without an open purchase order', () => {
+    render(<ErpStockCell erpStock={{ quantity: 12, ocPendiente: null }} />);
+    expect(screen.queryByText(/en OC/)).not.toBeInTheDocument();
+  });
+});

@@ -112,3 +112,16 @@ describe('ListaUsuarios sorting', () => {
     expect(nombresEnOrden(usuarios)[0]).toBe('Eva Sin Datos');
   });
 });
+
+describe('ListaUsuarios GBP vendedor (usuario-vendedor S4)', () => {
+  it("shows each user's linked GBP vendedor and finds users by it", async () => {
+    const user = userEvent.setup();
+    const usuarios = USUARIOS.map((u) => (u.id === 7 ? { ...u, sm_id: 5, vendedor: 'Vendedora Uno' } : u));
+    renderLista(usuarios);
+
+    const fila = screen.getByText('Ána Pérez').closest('button');
+    expect(within(fila).getByTitle('Vendedor de GBP')).toHaveTextContent('Vendedora Uno');
+    await user.type(screen.getByPlaceholderText('Buscar usuario...'), 'vendedora');
+    expect(nombresEnOrden(usuarios)).toEqual(['Ána Pérez']);
+  });
+});

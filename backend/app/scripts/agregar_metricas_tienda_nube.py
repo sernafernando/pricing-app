@@ -31,6 +31,7 @@ from sqlalchemy import text, and_, or_
 from types import SimpleNamespace
 
 from app.core.database import SessionLocal
+from app.services import costo_d
 from app.services import ventas_gbp_costo_si as costo_si_gbp
 from app.services.costo_si import deriva
 from app.services.ventas_fuera_gbp.lineas import fila_a_escribir, filas_de_lineas
@@ -121,12 +122,14 @@ def obtener_lineas_tienda_nube(db: Session, from_date, to_date, transacciones: O
         COALESCE(tit.it_isassociationgroup, false) as en_grupo,
         tit.it_priceofcost,
         EXISTS (SELECT 1 FROM combo_componentes cc WHERE cc.combo_item_id = {item}) as es_item_combo,
+        -- a Servicios line (discount, shipping): no cost, ganancia = monto - commission (`ventas_gbp_costo_si`)
+        {costo_si_gbp.es_servicio(item)} as es_servicio,
         tit.it_price as monto_unitario,
         tit.it_price * tit.it_qty as monto_total,
 
-        -- Costo SI en pesos (costo_si.lote), con Costo D (x 1.065) encima
-        {costo_si_gbp.costo_unitario_ars("cs", item, "tit.comp_id", "tit.ct_transaction")} * 1.065 as costo_unitario,
-        {costo_si_gbp.costo_unitario_ars("cs", item, "tit.comp_id", "tit.ct_transaction")} * 1.065 * tit.it_qty
+        -- Costo SI en pesos (costo_si.lote), con Costo D (el % vigente a la fecha, app/services/costo_d.py) encima
+        {costo_si_gbp.costo_unitario_ars("cs", item, "tit.comp_id", "tit.ct_transaction")} * {costo_d.factor_sql_texto("tct.ct_date")} as costo_unitario,
+        {costo_si_gbp.costo_unitario_ars("cs", item, "tit.comp_id", "tit.ct_transaction")} * {costo_d.factor_sql_texto("tct.ct_date")} * tit.it_qty
             as costo_total,
 
         -- Moneda del costo SI (owner L18) y cotización del día
@@ -271,16 +274,19 @@ def process_and_insert(db: Session, rows):
             # Calcular valores derivados
             monto_total = float(row.monto_total or 0)
             # None = unknown cost (no costo SI / list cost or no USD rate, interface §7): stored NULL, with no
-            # ganancia or markup, never as 0 (logged by obtener_ventas_tienda_nube)
+            # ganancia or markup, never as 0 (logged by obtener_ventas_tienda_nube). A service line (a discount or
+            # shipping item) has no cost by rule: ganancia = monto - commission, no markup
+            servicio = bool(getattr(row, "es_servicio", False)) and not row.es_combo
             costo = {
-                "costo_unitario": None if row.costo_unitario is None else Decimal(str(row.costo_unitario)),
-                "costo_total": None if row.costo_total is None else Decimal(str(float(row.costo_total))),
+                "costo_unitario": None if servicio or row.costo_unitario is None else Decimal(str(row.costo_unitario)),
+                "costo_total": None if servicio or row.costo_total is None else Decimal(str(float(row.costo_total))),
                 "moneda_costo": row.moneda_costo,
                 "cotizacion_dolar": Decimal(str(row.cotizacion_dolar)) if row.cotizacion_dolar else None,
             }
             # Owner L0212-gbp-18: a sale is re-costed only by a real change of the cost in force on its date; the
             # cents drift of a recomputed costo SI (same currency and rate) keeps the stored cost
-            mismo_costo = deriva.mismo_costo(existente, costo)
+            # A cost typed by hand on the row (`costo_manual`) is kept as is.
+            mismo_costo = (existente is not None and existente.costo_manual) or deriva.mismo_costo(existente, costo)
             if mismo_costo:
                 costo = {campo: getattr(existente, campo) for campo in deriva.CAMPOS_COSTO}
             costo_total = None if costo["costo_total"] is None else float(costo["costo_total"])
@@ -294,8 +300,10 @@ def process_and_insert(db: Session, rows):
             comision_tn_pct = comision_en(row.fecha_venta)
             comision_monto = monto_total * (comision_tn_pct / 100)
 
-            # Ganancia = monto - costo - comisión
+            # Ganancia = monto - costo - comisión (a service line: monto - comisión)
             ganancia = None if costo_total is None else monto_total - costo_total - comision_monto
+            if servicio:
+                ganancia = costo_si_gbp.ganancia_servicio(monto_total, comision_monto)
 
             # Markup = (monto / (costo + comisión)) - 1 (solo si hay costo)
             markup_porcentaje = None

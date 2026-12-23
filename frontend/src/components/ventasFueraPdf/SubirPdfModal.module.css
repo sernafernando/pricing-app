@@ -409,3 +409,8 @@
   font-size: 13px;
   color: var(--cf-text-secondary);
 }
+
+/* Upload guard (incident 11/12 B2): the empresa to store when the PDF header differs from the documents' owner. */
+.empresaSelect {
+  composes: select from '../../styles/forms-tesla.css';
+}

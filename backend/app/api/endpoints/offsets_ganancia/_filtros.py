@@ -7,7 +7,8 @@ from app.core.database import get_db
 from app.models.offset_grupo import OffsetGrupo
 from app.models.offset_grupo_filtro import OffsetGrupoFiltro
 from app.models.usuario import Usuario
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, require_algun_permiso
+from app.api.endpoints.offsets_ganancia._permisos import PERMISOS_LECTURA
 from app.services.permisos_service import verificar_permiso
 from app.services.sell_in import aprobacion
 from app.services.sell_out import campanas
@@ -190,7 +191,7 @@ def actualizar_filtros_grupo(
     }
 
 
-@router.get("/offset-grupos/{grupo_id}/filtros")
+@router.get("/offset-grupos/{grupo_id}/filtros", dependencies=[Depends(require_algun_permiso(PERMISOS_LECTURA))])
 def obtener_filtros_grupo(
     grupo_id: int, db: Session = Depends(get_db), current_user: Usuario = Depends(get_current_user)
 ):
@@ -224,7 +225,7 @@ def obtener_filtros_grupo(
     ]
 
 
-@router.get("/offset-filtros-opciones")
+@router.get("/offset-filtros-opciones", dependencies=[Depends(require_algun_permiso(PERMISOS_LECTURA))])
 def obtener_opciones_filtros(db: Session = Depends(get_db), current_user: Usuario = Depends(get_current_user)):
     """
     Obtiene las opciones disponibles para filtros con sus relaciones.

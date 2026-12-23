@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
-import { Package, ClipboardList, MapPin, Truck, ScanBarcode, ClipboardCheck, MinusCircle, FileText } from 'lucide-react';
+import { Package, ClipboardList, MapPin, Truck, ScanBarcode, ClipboardCheck, MinusCircle, FileText, Printer } from 'lucide-react';
 import api from '../services/api';
 import SearchInput from '../components/SearchInput';
 import styles from './PedidosPreparacion.module.css';
@@ -8,26 +8,14 @@ import TabCodigosPostales from '../components/TabCodigosPostales';
 import TabEnviosFlex from '../components/TabEnviosFlex';
 import TabCheckeoColecta from '../components/TabCheckeoColecta';
 import TabPistoleado from '../components/TabPistoleado';
+import TabEtiquetasML from '../components/TabEtiquetasML';
 import OperadorPinLock from '../components/OperadorPinLock';
 import useOperador from '../hooks/useOperador';
 import { usePermisos } from '../contexts/PermisosContext';
 import ReescribirLHModal from '../components/ReescribirLHModal';
 import { usePrearmadasStats } from '../hooks/usePrearmadasStats';
 import PrearmadaBadge from '../components/PrearmadaBadge';
-import { registrarPagina } from '../registry/tabRegistry';
-
-registrarPagina({
-  pagePath: '/pedidos-preparacion',
-  pageLabel: 'Preparación',
-  tabs: [
-    { tabKey: 'preparacion', label: 'Preparación' },
-    { tabKey: 'export', label: 'Pedidos Pendientes' },
-    { tabKey: 'codigos-postales', label: 'Códigos Postales' },
-    { tabKey: 'envios-flex', label: 'Envíos Flex' },
-    { tabKey: 'checkeo-colecta', label: 'Checkeo Colecta' },
-    { tabKey: 'pistoleado', label: 'Pistoleado' },
-  ],
-});
+import '../registry/preparacionTabs';
 
 // Componente Card para mostrar producto con sus componentes.
 // Exportado para que la página /produccion lo reutilice sin duplicar la lógica.
@@ -159,6 +147,7 @@ export default function PedidosPreparacion() {
   const puedeVerEnviosFlex = tienePermiso('envios_flex.ver');
   const puedeVerCheckeoColecta = tienePermiso('envios_flex.ver');
   const puedeVerPistoleado = tienePermiso('envios_flex.pistoleado');
+  const puedeVerEtiquetasML = tienePermiso('preparacion.etiquetas_ml');
   const puedeReescribirLH = tienePermiso('etiquetas.reescribir_lh');
 
   // Prearmadas stats for visible items in the current pedido
@@ -178,10 +167,11 @@ export default function PedidosPreparacion() {
       { key: 'envios-flex', tiene: puedeVerEnviosFlex },
       { key: 'checkeo-colecta', tiene: puedeVerCheckeoColecta },
       { key: 'pistoleado', tiene: puedeVerPistoleado },
+      { key: 'etiquetas-ml', tiene: puedeVerEtiquetasML },
     ];
     const primera = tabs.find((t) => t.tiene);
     if (primera) setTabActiva(primera.key);
-  }, [tabActiva, puedeVerPreparacion, puedeVerPendientes, puedeVerCodigosPostales, puedeVerEnviosFlex, puedeVerCheckeoColecta, puedeVerPistoleado]);
+  }, [tabActiva, puedeVerPreparacion, puedeVerPendientes, puedeVerCodigosPostales, puedeVerEnviosFlex, puedeVerCheckeoColecta, puedeVerPistoleado, puedeVerEtiquetasML]);
 
   // Abrir modal de pre-armado
   const abrirModalPrearmado = (producto) => {
@@ -555,6 +545,14 @@ export default function PedidosPreparacion() {
             <ScanBarcode size={16} /> Pistoleado
           </button>
         )}
+        {puedeVerEtiquetasML && (
+          <button
+            className={`${styles.tabBtn} ${tabActiva === 'etiquetas-ml' ? styles.tabActiva : ''}`}
+            onClick={() => setTabActiva('etiquetas-ml')}
+          >
+            <Printer size={16} /> Etiquetas ML
+          </button>
+        )}
       </div>
 
       {/* Contenido condicional según tab activa */}
@@ -796,6 +794,14 @@ export default function PedidosPreparacion() {
         </OperadorPinLock>
       ) : tabActiva === 'checkeo-colecta' ? (
         <TabCheckeoColecta />
+      ) : tabActiva === 'etiquetas-ml' ? (
+        <OperadorPinLock
+          tabKey="etiquetas-ml"
+          pagePath="/pedidos-preparacion"
+          operador={operador}
+        >
+          <TabEtiquetasML />
+        </OperadorPinLock>
       ) : (
         <OperadorPinLock
           tabKey="pistoleado"

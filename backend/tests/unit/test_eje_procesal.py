@@ -8,6 +8,7 @@ from decimal import Decimal
 import pytest
 
 from app.models.compra_adjunto import CompraAdjunto
+from app.models.compra_evento import CompraEvento
 from app.models.empresa import Empresa
 from app.models.imputacion import Imputacion
 from app.models.oc_match_job import OcMatchJob
@@ -285,5 +286,45 @@ class TestPedidosNumerosPorOp:
         db.flush()
 
         nums = pedidos_service.pedidos_numeros_por_op_batch(db, [op_linked.id, op_cuenta.id])
-        assert nums[op_linked.id] == ["P-01-2026-00001", "P-01-2026-00002"]
-        assert nums[op_cuenta.id] == []
+        assert nums[op_linked.id].numeros == ["P-01-2026-00001", "P-01-2026-00002"]
+        assert nums[op_linked.id].sin_imputar is False
+        assert nums[op_cuenta.id].numeros == []
+        assert nums[op_cuenta.id].sin_imputar is False
+
+    def test_items_registrados_before_imputacion(self, db, empresa, proveedor, active_user) -> None:
+        p1 = _pedido(db, empresa, proveedor, active_user, numero="P-01-2026-00010")
+        op = OrdenPago(
+            numero="OP-01-2026-00010",
+            empresa_id=empresa.id,
+            proveedor_id=proveedor.id,
+            moneda="ARS",
+            monto_total=Decimal("1000.00"),
+            modo_imputacion="especifica",
+            estado="pendiente",
+            creado_por_id=active_user.id,
+        )
+        db.add(op)
+        db.flush()
+        db.add(
+            CompraEvento(
+                entidad_tipo=CompraEvento.ENTIDAD_TIPO_ORDEN_PAGO,
+                entidad_id=op.id,
+                tipo="items_registrados",
+                usuario_id=active_user.id,
+                payload={
+                    "items": [
+                        {
+                            "tipo": "pedido_compra",
+                            "id": p1.id,
+                            "monto": "1000.00",
+                            "numero_factura": "A-0001-00001234",
+                        }
+                    ]
+                },
+            )
+        )
+        db.flush()
+
+        nums = pedidos_service.pedidos_numeros_por_op_batch(db, [op.id])
+        assert nums[op.id].numeros == ["P-01-2026-00010"]
+        assert nums[op.id].sin_imputar is True

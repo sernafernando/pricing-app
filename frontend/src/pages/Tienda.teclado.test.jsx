@@ -167,7 +167,7 @@ describe('Tienda new view: keyboard navigation', () => {
 
   it('skips a column hidden in the picker', async () => {
     await renderTienda();
-    await alternarColumna('Precio Sugerido');
+    await alternarColumna('Precio Sugerido ARS');
 
     expect(await recorrerColumnas()).toEqual(['precio_clasica', 'precio_gremio', 'web_transf', 'web_tarjeta']);
   });

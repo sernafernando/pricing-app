@@ -78,6 +78,8 @@ beforeEach(() => {
       return Promise.resolve({ data: rolesAdicionalesDe(7, [ROLES[3]]) });
     }
     if (url === '/usuarios/8/roles-adicionales') return Promise.resolve({ data: rolesAdicionalesDe(8, []) });
+    // The viewer lacks usuarios.vincular_vendedor: the GBP vendedor section hides itself.
+    if (url === '/usuarios/vendedores') return Promise.reject({ response: { status: 403 } });
     return Promise.reject(new Error(`unexpected GET ${url}`));
   });
   api.post.mockResolvedValue({ data: {} });
@@ -1071,5 +1073,24 @@ describe('PanelPermisos', () => {
       expect(screen.queryByRole('region', { name: 'Roles adicionales' })).not.toBeInTheDocument();
       expect(api.get).not.toHaveBeenCalledWith('/usuarios/7/roles-adicionales');
     });
+  });
+});
+
+describe('PanelPermisos GBP vendedor (usuario-vendedor S4)', () => {
+  it("linking the selected user to a GBP vendedor shows it on the user's row", async () => {
+    const user = userEvent.setup();
+    api.get.mockImplementation(((original) => (url) => (
+      url === '/usuarios/vendedores' ? Promise.resolve({ data: [{ sm_id: 5, nombre: 'Vendedora Uno' }] }) : original(url)
+    ))(api.get.getMockImplementation()));
+    api.put.mockResolvedValue({ data: { ...USUARIO, sm_id: 5, vendedor: 'Vendedora Uno' } });
+    renderPanel();
+
+    await user.click(await screen.findByText('Ana Pérez'));
+    await user.selectOptions(await screen.findByRole('combobox', { name: 'Vendedor de GBP' }), '5');
+
+    expect(api.put).toHaveBeenCalledWith('/usuarios/7/vendedor', { sm_id: 5 });
+    const lista = screen.getByRole('list', { name: 'Usuarios del sistema' });
+    expect(await within(lista).findByTitle('Vendedor de GBP')).toHaveTextContent('Vendedora Uno');
+    expect(screen.getByRole('combobox', { name: 'Vendedor de GBP' })).toHaveValue('5');
   });
 });

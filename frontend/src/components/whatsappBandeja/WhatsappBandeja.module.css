@@ -1,0 +1,2142 @@
+/* WhatsApp inbox (artboard design/whatsapp-inbox/01): chat list + conversation, full height under the top bar. */
+
+/* The whole inbox: on a desktop screen the folders rail, then the sections' grid. */
+.bandeja {
+  display: flex;
+  /* Edge to edge: cancels AppLayout's .mainContent padding so the panes fill the viewport under the top bar. */
+  margin: -24px;
+  height: calc(100dvh - var(--cf-topbar-height, 56px));
+  min-height: 480px;
+  background: var(--cf-bg-app);
+  color: var(--cf-text-primary);
+}
+
+@media (max-width: 768px) {
+  .bandeja {
+    margin: -16px;
+  }
+}
+
+.pagina {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(280px, 320px) minmax(0, 1fr) minmax(300px, 340px);
+}
+
+.oculto {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+/* Search box and, on a desktop screen, the Secciones menu beside it. */
+.buscarFila {
+  display: flex;
+  gap: 8px;
+  align-items: stretch;
+}
+
+.buscarFila > .buscar {
+  flex: 1;
+  min-width: 0;
+}
+
+/* --- List ------------------------------------------------------------------------------------------------ */
+
+.lista {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-right: 1px solid var(--cf-border-default);
+  background: var(--cf-bg-card);
+}
+
+.listaCabecera {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-bottom: 1px solid var(--cf-border-default);
+}
+
+.lineas {
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  border-radius: var(--radius-xl, 12px);
+  background: var(--cf-bg-hover);
+}
+
+.linea {
+  flex: 1;
+  appearance: none;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  font-size: 13px;
+  color: var(--cf-text-secondary);
+  padding: 7px 8px;
+  border-radius: var(--radius-lg, 8px);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.linea:hover {
+  color: var(--cf-text-primary);
+}
+
+.lineaOn,
+.lineaOn:hover {
+  background: var(--cf-bg-card);
+  color: var(--cf-text-primary);
+  box-shadow: 0 0 0 1px var(--cf-border-default);
+}
+
+.buscar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px;
+  border: 1px solid var(--cf-border-default);
+  border-radius: var(--radius-lg, 8px);
+  color: var(--cf-text-tertiary);
+  background: var(--cf-bg-card);
+}
+
+.buscar:focus-within {
+  border-color: var(--cf-accent-blue);
+}
+
+.buscar input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  font: inherit;
+  font-size: 14px;
+  padding: 9px 0;
+  color: var(--cf-text-primary);
+}
+
+.filtros {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.filtro {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  appearance: none;
+  font: inherit;
+  font-size: 12.5px;
+  color: var(--cf-text-secondary);
+  background: transparent;
+  border: 1px solid var(--cf-border-default);
+  border-radius: 9999px;
+  padding: 4px 10px;
+  cursor: pointer;
+}
+
+.filtro:hover {
+  background: var(--cf-hover-overlay);
+}
+
+.filtroOn,
+.filtroOn:hover {
+  color: var(--cf-accent-blue);
+  border-color: var(--cf-accent-blue);
+  background: var(--cf-accent-blue-light);
+}
+
+.conteo {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 11px;
+  color: var(--cf-text-tertiary);
+}
+
+.filtroOn .conteo {
+  color: inherit;
+}
+
+.listaCuerpo {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.filas {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.fila {
+  display: flex;
+  gap: 10px;
+  width: 100%;
+  text-align: left;
+  appearance: none;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  border-left: 3px solid transparent;
+  border-bottom: 1px solid var(--cf-border-subtle, var(--cf-border-default));
+  padding: 12px 12px 12px 9px;
+  cursor: pointer;
+}
+
+.fila:hover {
+  background: var(--cf-hover-overlay);
+}
+
+.fila:focus-visible {
+  outline: 2px solid var(--cf-accent-blue);
+  outline-offset: -2px;
+}
+
+.filaOn,
+.filaOn:hover {
+  background: var(--cf-accent-blue-light);
+  border-left-color: var(--cf-accent-blue);
+}
+
+.avatar {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: var(--cf-avatar-bg, var(--cf-bg-hover));
+  color: var(--cf-avatar-text, var(--cf-text-secondary));
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.filaCuerpo {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1;
+}
+
+.filaArriba {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.filaTitulo {
+  font-weight: 600;
+  font-size: 14px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.filaHora {
+  flex: none;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 11px;
+  color: var(--cf-text-tertiary);
+}
+
+.filaSub,
+.vista {
+  font-size: 12.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.filaSub {
+  color: var(--cf-text-tertiary);
+}
+
+.vista {
+  color: var(--cf-text-secondary);
+}
+
+.vistaYo {
+  color: var(--cf-text-tertiary);
+}
+
+.vistaIcono {
+  vertical-align: -2px;
+  margin-right: 4px;
+}
+
+.vistaVacia {
+  font-style: italic;
+  color: var(--cf-text-tertiary);
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 2px;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+  padding: 1px 8px;
+  border-radius: 9999px;
+}
+
+.tono_ok {
+  color: var(--cf-accent-green);
+  background: color-mix(in srgb, var(--cf-accent-green) 14%, transparent);
+}
+
+.tono_aviso {
+  color: var(--cf-accent-orange);
+  background: color-mix(in srgb, var(--cf-accent-orange) 14%, transparent);
+}
+
+.tono_info {
+  color: var(--cf-accent-blue);
+  background: var(--cf-accent-blue-light);
+}
+
+.tono_neutro {
+  color: var(--cf-text-secondary);
+  background: var(--cf-bg-hover);
+}
+
+.tono_peligro {
+  color: var(--cf-accent-red);
+  background: color-mix(in srgb, var(--cf-accent-red) 12%, transparent);
+}
+
+.chipLinea {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+  padding: 0 7px;
+  border: 1px solid var(--cf-border-default);
+  border-radius: 6px;
+  color: var(--cf-text-secondary);
+}
+
+.vendedor {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--cf-text-secondary);
+}
+
+.fuente {
+  font-size: 11px;
+  padding: 0 5px;
+  border: 1px solid var(--cf-border-default);
+  border-radius: 4px;
+  color: var(--cf-text-tertiary);
+}
+
+.mas {
+  display: block;
+  width: calc(100% - 24px);
+  margin: 12px;
+  padding: 8px;
+  font: inherit;
+  font-size: 13px;
+  color: var(--cf-accent-blue);
+  background: transparent;
+  border: 1px solid var(--cf-border-default);
+  border-radius: var(--radius-lg, 8px);
+  cursor: pointer;
+}
+
+.nota {
+  margin: 0;
+  padding: 10px 12px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--cf-text-tertiary);
+  border-top: 1px solid var(--cf-border-default);
+}
+
+.vacio {
+  margin: 24px 12px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--cf-text-tertiary);
+}
+
+.error {
+  margin: 12px;
+  padding: 10px 12px;
+  font-size: 13px;
+  color: var(--cf-accent-red);
+  border: 1px solid color-mix(in srgb, var(--cf-accent-red) 40%, transparent);
+  border-radius: var(--radius-lg, 8px);
+}
+
+/* --- Conversation ---------------------------------------------------------------------------------------- */
+
+.conversacion {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+
+.sinChat {
+  grid-column: 2 / -1;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: var(--cf-text-tertiary);
+  font-size: 14px;
+}
+
+.convCabecera {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--cf-border-default);
+  background: var(--cf-bg-card);
+}
+
+.convDatos {
+  min-width: 0;
+}
+
+.convTitulo {
+  margin: 0 0 4px;
+  font-size: 15px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.convSub {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.numero {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 12.5px;
+  color: var(--cf-text-secondary);
+}
+
+.hilo {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px;
+}
+
+.anteriores {
+  align-self: center;
+  font: inherit;
+  font-size: 12.5px;
+  color: var(--cf-accent-blue);
+  background: var(--cf-bg-card);
+  border: 1px solid var(--cf-border-default);
+  border-radius: 9999px;
+  padding: 4px 12px;
+  cursor: pointer;
+}
+
+.dia {
+  display: flex;
+  justify-content: center;
+  margin: 8px 0;
+}
+
+.dia span {
+  font-size: 11.5px;
+  color: var(--cf-text-tertiary);
+  background: var(--cf-bg-card);
+  border: 1px solid var(--cf-border-default);
+  border-radius: 9999px;
+  padding: 2px 10px;
+}
+
+.burbuja {
+  position: relative;
+  align-self: flex-start;
+  max-width: min(560px, 75%);
+  padding: 8px 10px 6px;
+  background: var(--cf-bg-card);
+  border: 1px solid var(--cf-border-default);
+  border-radius: 10px;
+}
+
+/* Reply and forward buttons: on hover or keyboard focus on the computer, always visible on touch screens. */
+.acciones {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  display: inline-flex;
+  gap: 4px;
+  opacity: 0;
+}
+
+.citar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid var(--cf-border-default);
+  border-radius: 50%;
+  background: var(--cf-bg-card);
+  color: var(--cf-text-secondary);
+  cursor: pointer;
+}
+
+.burbuja:hover .acciones,
+.acciones:focus-within {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .acciones {
+    position: static;
+    float: right;
+    margin: -2px -4px 0 6px;
+    opacity: 1;
+  }
+}
+
+.remitente {
+  display: block;
+  margin-bottom: 2px;
+  padding-right: 52px; /* room for the reply and forward buttons */
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--cf-accent-blue);
+}
+
+.burbujaYo {
+  align-self: flex-end;
+  background: var(--cf-accent-blue-light);
+  border-color: color-mix(in srgb, var(--cf-accent-blue) 30%, transparent);
+}
+
+.texto {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.eliminado {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 13px;
+  font-style: italic;
+  color: var(--cf-text-tertiary);
+}
+
+.cita {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin-bottom: 6px;
+  padding: 4px 8px;
+  border-left: 3px solid var(--cf-accent-blue);
+  border-radius: 4px;
+  background: var(--cf-bg-hover);
+  font-size: 12.5px;
+}
+
+.citaQuien {
+  font-weight: 600;
+  color: var(--cf-accent-blue);
+}
+
+.citaTexto {
+  color: var(--cf-text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.media {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 4px;
+  padding: 8px;
+  border-radius: 8px;
+  background: var(--cf-bg-hover);
+}
+
+.mediaIcono {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  color: var(--cf-accent-red);
+  background: color-mix(in srgb, var(--cf-accent-red) 12%, transparent);
+}
+
+.mediaNombre {
+  display: block;
+  font-size: 13.5px;
+}
+
+.mediaDetalle {
+  display: block;
+  font-size: 12px;
+  color: var(--cf-text-tertiary);
+}
+
+.pie {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 11px;
+  color: var(--cf-text-tertiary);
+}
+
+.editado {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-family: var(--font-sans, inherit);
+  font-style: italic;
+}
+
+.tilde {
+  color: var(--cf-text-tertiary);
+}
+
+.tildeLeido {
+  color: var(--cf-accent-blue);
+}
+
+.redactor {
+  position: relative;
+  padding: 12px 16px;
+  border-top: 1px solid var(--cf-border-default);
+  background: var(--cf-bg-card);
+}
+
+.redactorFila {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.caja {
+  flex: 1;
+  resize: none;
+  font: inherit;
+  font-size: 14px;
+  padding: 9px 12px;
+  border: 1px solid var(--cf-border-default);
+  border-radius: 12px;
+  background: var(--cf-bg-hover);
+  color: var(--cf-text-primary);
+}
+
+.enviar {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  border: 1px solid var(--cf-border-default);
+  background: var(--cf-bg-card);
+  color: var(--cf-text-secondary);
+}
+
+.enviar {
+  border-radius: 50%;
+  border: 0;
+  background: var(--cf-accent-blue);
+  color: var(--text-inverse);
+}
+
+.enviar:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.redactorNota {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 12px;
+  color: var(--cf-text-tertiary);
+}
+
+.redactorCita {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.redactorCita .cita {
+  flex: 1;
+  min-width: 0;
+  margin-bottom: 0;
+}
+
+.quitarCita {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--cf-text-secondary);
+  cursor: pointer;
+}
+
+.quitarCita:hover {
+  background: var(--cf-bg-hover);
+}
+
+.redactorEstado {
+  min-height: 16px;
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: var(--cf-text-tertiary);
+}
+
+.redactorError {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 6px;
+  font-size: 12.5px;
+  color: var(--cf-accent-red);
+}
+
+.preguntaAjeno {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--cf-text-primary);
+}
+
+.reintentar {
+  flex: none;
+  padding: 4px 10px;
+  border: 1px solid color-mix(in srgb, var(--cf-accent-red) 40%, transparent);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--cf-accent-red);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+/* Customer panel (B4, artboard 01 right pane); a drawer under 1180 px. */
+.panel {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+  border-left: 1px solid var(--cf-border-default);
+  background: var(--cf-bg-card);
+}
+
+.panelSeccion {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  overflow-x: auto; /* the reused calls table scrolls inside the pane, never the page */
+  padding: 16px;
+  border-bottom: 1px solid var(--cf-border-default);
+}
+
+.panelSeccion h3 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--cf-text-primary);
+}
+
+.panelSeccion > button {
+  align-self: flex-start;
+}
+
+.panelEtiqueta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 12px;
+  color: var(--cf-text-tertiary);
+}
+
+.panelSeccion .panelCliente {
+  font-size: 17px;
+  font-weight: 700;
+}
+
+/* The fuente chips of the reused contact list (ClienteContacto) and the amounts never break in the narrow pane. */
+.panelSeccion li > span + span {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.panelNota {
+  margin: 0;
+  font-size: 12px;
+  color: var(--cf-text-tertiary);
+}
+
+.panelAviso {
+  margin: 8px 16px;
+  font-size: 13px;
+  color: var(--cf-text-secondary);
+}
+
+.deshacer {
+  margin-left: 8px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--cf-accent-blue);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.panelAcciones {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.panelAcciones button,
+.panelSeccion > button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.panelCerrar,
+.verCliente {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border: 1px solid var(--cf-border-default);
+  border-radius: 8px;
+  background: var(--cf-bg-card);
+  color: var(--cf-text-secondary);
+  cursor: pointer;
+}
+
+.verCliente {
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+/* "Pasar a mi WhatsApp" (W5): right of the chat data; "Ver cliente" follows it. */
+.derivarCaja {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.derivarCaja + .verCliente {
+  margin-left: 8px;
+}
+
+.derivar {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.derivarPista {
+  max-width: 200px;
+  font-size: 11.5px;
+  text-align: right;
+  color: var(--cf-text-tertiary);
+}
+
+.derivado {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 6px 16px;
+  border-bottom: 1px solid var(--cf-border-default);
+  background: var(--cf-accent-blue-light);
+  color: var(--cf-text-primary);
+  font-size: 13px;
+}
+
+.derivado svg {
+  flex: none;
+  color: var(--cf-accent-blue);
+}
+
+.derivarTexto {
+  margin: 0 0 12px;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--cf-text-secondary);
+}
+
+.derivarVista {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border-left: 3px solid var(--cf-accent-blue);
+  border-radius: 6px;
+  background: var(--cf-bg-hover);
+  color: var(--cf-text-primary);
+  font-size: 14px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.derivarError {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--cf-accent-red);
+}
+
+.derivarReintentar {
+  flex: none;
+  padding: 4px 10px;
+  border: 1px solid color-mix(in srgb, var(--cf-accent-red) 40%, transparent);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--cf-accent-red);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.panelCerrar {
+  flex-shrink: 0;
+  align-self: flex-end;
+  margin: 8px 8px 0 0;
+}
+
+.kpis {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.kpi {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border: 1px solid var(--cf-border-default);
+  border-radius: 8px;
+}
+
+.kpi span {
+  font-size: 11px;
+  color: var(--cf-text-tertiary);
+}
+
+.kpi strong {
+  font-size: 13px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  color: var(--cf-text-primary);
+}
+
+.documentos,
+.otros {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.documentos li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--cf-border-default);
+  font-size: 13px;
+  color: var(--cf-text-secondary);
+}
+
+.documento {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.importe {
+  font-variant-numeric: tabular-nums;
+  color: var(--cf-text-primary);
+}
+
+.otro {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 0;
+  border: 0;
+  border-bottom: 1px solid var(--cf-border-default);
+  background: none;
+  color: var(--cf-text-primary);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.otroTexto {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+@media (max-width: 1180px) {
+  .pagina {
+    grid-template-columns: minmax(280px, 320px) minmax(0, 1fr);
+  }
+
+  .panel {
+    position: fixed;
+    top: var(--cf-topbar-height, 56px);
+    right: 0;
+    bottom: 0;
+    z-index: 40;
+    width: min(380px, 100vw);
+    box-shadow: var(--cf-shadow-modal);
+    transform: translateX(100%);
+    visibility: hidden;
+    transition:
+      transform 0.2s ease,
+      visibility 0.2s;
+  }
+
+  .panelAbierto {
+    transform: none;
+    visibility: visible;
+  }
+
+  .panelCerrar,
+  .verCliente {
+    display: inline-flex;
+  }
+}
+
+/* Media and links in the thread (B3b). */
+.mediaCuerpo {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.mediaError {
+  font-size: 12px;
+  color: var(--cf-text-tertiary);
+  font-style: italic;
+}
+
+.mediaAcciones {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.mediaBoton {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border: 1px solid var(--cf-border-default);
+  border-radius: 999px;
+  background: var(--cf-bg-card);
+  color: var(--cf-text-primary);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.miniatura {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 240px;
+  max-width: 100%;
+  min-height: 120px;
+  margin-bottom: 6px;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: 8px;
+  background: var(--cf-bg-hover);
+  color: var(--cf-text-tertiary);
+  cursor: zoom-in;
+}
+
+.miniatura img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.video {
+  display: block;
+  width: 280px;
+  max-width: 100%;
+  margin-bottom: 6px;
+  border-radius: 8px;
+}
+
+.audio {
+  display: block;
+  width: 260px;
+  max-width: 100%;
+  margin-bottom: 6px;
+}
+
+.enlace {
+  display: inline;
+  overflow-wrap: anywhere;
+}
+
+.enlace a {
+  color: var(--cf-accent-blue);
+  text-decoration: underline;
+}
+
+.copiar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  margin-left: 4px;
+  padding: 0;
+  border: 1px solid var(--cf-border-default);
+  border-radius: 4px;
+  background: var(--cf-bg-card);
+  color: var(--cf-text-secondary);
+  vertical-align: middle;
+  cursor: pointer;
+}
+
+.visor {
+  position: fixed;
+  inset: 0;
+  z-index: 10000; /* over the top bar and sidebar, like the other full-screen modals */
+  display: flex;
+  flex-direction: column;
+  background: var(--cf-bg-app);
+}
+
+.visorBarra {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--cf-border-default);
+}
+
+.visorBarra button,
+.visorBarra a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border: 1px solid var(--cf-border-default);
+  border-radius: 8px;
+  background: var(--cf-bg-card);
+  color: var(--cf-text-primary);
+  cursor: pointer;
+}
+
+.visorLienzo {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+  padding: 16px;
+  overflow: hidden;
+}
+
+.visorLienzo img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  cursor: zoom-in;
+}
+
+.visorZoom {
+  align-items: flex-start;
+  justify-content: flex-start;
+  overflow: auto;
+}
+
+.visorZoom img {
+  max-width: none;
+  max-height: none;
+  cursor: zoom-out;
+}
+
+.visorNota {
+  color: var(--cf-text-secondary);
+  font-size: 14px;
+}
+
+/* Phone (B5, artboard 02): the list, or the conversation with its customer bar and the customer bottom sheet. */
+.volver,
+.barraCliente {
+  display: flex;
+  align-items: center;
+  border: 0;
+  background: none;
+  color: var(--cf-text-primary);
+  cursor: pointer;
+}
+
+.volver {
+  flex-shrink: 0;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  margin-left: -8px;
+}
+
+.barraCliente {
+  gap: 8px;
+  width: 100%;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--cf-border-default);
+  background: var(--cf-bg-card);
+  font-size: 13px;
+  text-align: left;
+}
+
+.barraTexto {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fondo {
+  position: fixed;
+  inset: 0;
+  z-index: 45;
+  background: var(--cf-bg-app);
+  opacity: 0.7;
+}
+
+.agarre {
+  align-self: center;
+  width: 40px;
+  height: 4px;
+  margin-top: 8px;
+  border-radius: 2px;
+  background: var(--cf-border-default);
+}
+
+.pestanas {
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  gap: 4px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--cf-border-default);
+}
+
+.pestana {
+  padding: 8px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--cf-text-secondary);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.pestanaOn {
+  background: var(--cf-bg-hover);
+  color: var(--cf-accent-blue);
+  font-weight: 600;
+}
+
+@media (max-width: 768px) {
+  .pagina {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .pagina:not(.conChat) > .conversacion {
+    display: none;
+  }
+
+  .conChat > .lista {
+    display: none;
+  }
+
+  .hoja {
+    position: fixed;
+    top: auto;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 50;
+    width: 100%;
+    max-height: 85dvh;
+    border-left: 0;
+    border-radius: 16px 16px 0 0;
+    box-shadow: var(--cf-shadow-modal);
+    transform: none;
+    visibility: visible;
+  }
+
+  .hoja .panelCerrar {
+    position: absolute;
+    top: 16px;
+    right: 12px;
+    display: inline-flex;
+    margin: 0;
+  }
+}
+
+.hoja[hidden] {
+  display: none;
+}
+
+/* --- Sections the user orders and resizes (desktop only, owner 04/12) -------------------------------------- */
+
+@media (min-width: 1181px) {
+  .ajustable {
+    grid-template-columns: var(--wa-columnas, minmax(280px, 320px) minmax(0, 1fr) minmax(300px, 340px));
+  }
+
+  .ajustable .lista {
+    order: var(--wa-orden-lista, 0);
+  }
+
+  .ajustable .conversacion {
+    order: var(--wa-orden-conversacion, 1);
+  }
+
+  .ajustable .panel {
+    order: var(--wa-orden-panel, 2);
+  }
+
+  .ajustable .riel {
+    order: var(--wa-orden-carpetas, 0);
+  }
+
+  /* The empty conversation takes its own slot in the saved order, never a fixed column. */
+  .ajustable .sinChat {
+    grid-column: auto;
+  }
+}
+
+.secciones {
+  position: relative;
+  flex: none;
+}
+
+.seccionesBoton {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 100%;
+  min-height: 36px;
+  padding: 0 9px;
+  border: 1px solid var(--cf-border-default);
+  border-radius: var(--radius-lg, 8px);
+  background: var(--cf-bg-card);
+  color: var(--cf-text-secondary);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.seccionesBoton:hover,
+.seccionesBoton[aria-expanded='true'] {
+  background: var(--cf-bg-hover);
+  color: var(--cf-text-primary);
+}
+
+.seccionesBoton:focus-visible,
+.seccionesMenu button:focus-visible,
+.separador:focus-visible {
+  outline: 2px solid var(--cf-accent-blue);
+  outline-offset: 2px;
+}
+
+.seccionesMenu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 30;
+  width: 260px;
+  padding: 10px;
+  border: 1px solid var(--cf-border-default);
+  border-radius: var(--radius-lg, 8px);
+  background: var(--cf-bg-card);
+  box-shadow: var(--cf-shadow-modal);
+}
+
+.seccionesLista {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.seccionesFila {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 4px 4px 8px;
+  border-radius: var(--radius-md, 6px);
+  color: var(--cf-text-primary);
+  font-size: 13px;
+}
+
+.seccionesFila:hover {
+  background: var(--cf-bg-hover);
+}
+
+.seccionesAcciones {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.seccionesAcciones button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--cf-border-default);
+  border-radius: var(--radius-md, 6px);
+  background: var(--cf-bg-card);
+  color: var(--cf-text-secondary);
+  cursor: pointer;
+}
+
+.seccionesAcciones button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.seccionesAyuda {
+  margin: 8px 0;
+  color: var(--cf-text-tertiary);
+  font-size: 12px;
+}
+
+.seccionesRestablecer {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border: 0;
+  background: none;
+  color: var(--cf-accent-blue);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+/* The drag handle on the edge between a section and the conversation; the line shows on hover, focus and drag. */
+.separador {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 5;
+  width: 9px;
+  transform: translateX(-50%);
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.separadorDerecho {
+  transform: translateX(50%);
+}
+
+.separador::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 4px;
+  width: 1px;
+  background: transparent;
+  transition: background 0.15s;
+}
+
+.separador:hover::after,
+.separador:focus-visible::after {
+  width: 3px;
+  left: 3px;
+  background: var(--cf-accent-blue);
+}
+
+:global(body).arrastrando {
+  cursor: col-resize;
+  user-select: none;
+}
+
+@media (max-width: 1180px) {
+  .separador,
+  .secciones {
+    display: none;
+  }
+}
+
+/* --- Folders and flags (owner L6-L8) ----------------------------------------------------------------------- */
+
+/* My folders as one more section of the grid, like a mailbox's (desktop only; a select below that width). Its width is
+   the grid column's (200 px, 52 px folded); the shadow draws its left edge wherever the user moves it. */
+.riel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  padding: 8px;
+  gap: 8px;
+  overflow: hidden;
+  border-right: 1px solid var(--cf-border-default);
+  box-shadow: -1px 0 0 var(--cf-border-default);
+  background: var(--cf-bg-card);
+}
+
+.rielPlegar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  align-self: flex-end;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  appearance: none;
+  border: 0;
+  border-radius: var(--radius-md, 8px);
+  background: transparent;
+  color: var(--cf-text-tertiary);
+  cursor: pointer;
+}
+
+.rielPlegar:hover {
+  color: var(--cf-text-primary);
+  background: var(--cf-hover-overlay);
+}
+
+.rielPlegar:focus-visible {
+  outline: 2px solid var(--cf-accent-blue);
+  outline-offset: 2px;
+}
+
+.rielPlegado {
+  padding: 8px 6px;
+}
+
+.rielPlegado .rielPlegar {
+  align-self: center;
+}
+
+.rielPlegado .rielItem,
+.rielPlegado .rielOrganizar {
+  position: relative;
+  justify-content: center;
+  padding: 9px 0;
+}
+
+/* Folded: the chats waiting an answer as a badge on the folder's icon. */
+.rielEsperaPlegada {
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  min-width: 16px;
+  padding: 0 4px;
+  border-radius: 9999px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 16px;
+  text-align: center;
+  color: var(--cf-accent-red);
+  background: color-mix(in srgb, var(--cf-accent-red) 16%, var(--cf-bg-card));
+}
+
+.rielLista {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.rielItem {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  appearance: none;
+  border: 0;
+  border-radius: var(--radius-md, 8px);
+  padding: 7px 10px;
+  background: transparent;
+  font: inherit;
+  font-size: 13px;
+  color: var(--cf-text-secondary);
+  text-align: left;
+  cursor: pointer;
+}
+
+.rielItem:hover {
+  background: var(--cf-hover-overlay);
+}
+
+.rielItemOn,
+.rielItemOn:hover {
+  color: var(--cf-accent-blue);
+  background: var(--cf-accent-blue-light);
+  font-weight: 600;
+}
+
+.rielNombre {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rielConteos {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.rielEspera {
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: 9999px;
+  font-size: 11px;
+  font-weight: 600;
+  text-align: center;
+  color: var(--cf-accent-red);
+  background: color-mix(in srgb, var(--cf-accent-red) 12%, transparent);
+}
+
+.rielOrganizar,
+.carpetaOrganizar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  appearance: none;
+  border: 1px solid var(--cf-border-default);
+  border-radius: var(--radius-md, 8px);
+  padding: 7px 10px;
+  background: transparent;
+  font: inherit;
+  font-size: 12.5px;
+  color: var(--cf-text-secondary);
+  cursor: pointer;
+}
+
+.rielOrganizar:hover,
+.carpetaOrganizar:hover {
+  background: var(--cf-hover-overlay);
+}
+
+.carpetaFila {
+  display: flex;
+  gap: 8px;
+}
+
+.carpetaSelect {
+  composes: select from '../../styles/forms-tesla.css';
+  flex: 1;
+  min-width: 0;
+}
+
+.filtroEtiquetas {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* A flag: its palette color as a theme token, on a soft tint. */
+.etiqueta {
+  --etiqueta-color: var(--cf-accent-gray);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  appearance: none;
+  border: 1px solid transparent;
+  border-radius: 9999px;
+  padding: 1px 8px;
+  font: inherit;
+  font-size: 11.5px;
+  color: var(--etiqueta-color);
+  background: color-mix(in srgb, var(--etiqueta-color) 12%, transparent);
+}
+
+button.etiqueta {
+  cursor: pointer;
+}
+
+button.etiqueta:hover {
+  border-color: color-mix(in srgb, var(--etiqueta-color) 45%, transparent);
+}
+
+.etiquetaOn,
+button.etiquetaOn:hover {
+  border-color: var(--etiqueta-color);
+}
+
+.etiquetaPunto {
+  width: 7px;
+  height: 7px;
+  border-radius: 9999px;
+  background: var(--etiqueta-color);
+}
+
+.color_rojo { --etiqueta-color: var(--cf-accent-red); }
+.color_naranja { --etiqueta-color: var(--cf-accent-orange); }
+.color_amarillo { --etiqueta-color: var(--cf-accent-yellow); }
+.color_verde { --etiqueta-color: var(--cf-accent-green); }
+.color_azul { --etiqueta-color: var(--cf-accent-blue); }
+.color_violeta { --etiqueta-color: var(--cf-accent-purple); }
+.color_gris { --etiqueta-color: var(--cf-accent-gray); }
+
+/* The row's flags sit under its button (they filter, the row opens the chat): the divider moves to the item so it
+   closes both, and the selected row's highlight covers both. */
+.filaItem {
+  border-bottom: 1px solid var(--cf-border-subtle, var(--cf-border-default));
+}
+
+.filaItem > .fila {
+  border-bottom: 0;
+}
+
+.filaEtiquetas {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: -6px;
+  padding: 0 12px 10px 55px;
+  border-left: 3px solid transparent;
+}
+
+.filaItemOn .filaEtiquetas {
+  background: var(--cf-accent-blue-light);
+  border-left-color: var(--cf-accent-blue);
+}
+
+/* The open chat's folder and flags, under the conversation header. */
+.organizar {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 16px;
+  border-bottom: 1px solid var(--cf-border-default);
+  background: var(--cf-bg-card);
+}
+
+.organizarMenu {
+  position: relative;
+}
+
+.organizarBoton {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  appearance: none;
+  border: 1px solid var(--cf-border-default);
+  border-radius: 9999px;
+  padding: 2px 10px;
+  background: transparent;
+  font: inherit;
+  font-size: 12.5px;
+  color: var(--cf-text-secondary);
+  cursor: pointer;
+}
+
+.organizarBoton:hover {
+  background: var(--cf-hover-overlay);
+}
+
+.organizarEtiquetas {
+  flex: 1;
+  min-width: 0;
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.organizarVacio {
+  font-size: 12px;
+  color: var(--cf-text-tertiary);
+}
+
+.organizarPopup {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 4px);
+  left: 0;
+  min-width: 220px;
+  max-height: 320px;
+  overflow-y: auto;
+  padding: 6px;
+  border: 1px solid var(--cf-border-default);
+  border-radius: var(--radius-md, 8px);
+  background: var(--cf-bg-card);
+  box-shadow: var(--shadow-md, 0 4px 16px color-mix(in srgb, var(--cf-text-primary) 12%, transparent));
+}
+
+.organizarLista {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.organizarItem {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm, 6px);
+  font-size: 13px;
+  color: var(--cf-text-primary);
+  cursor: pointer;
+}
+
+.organizarItem:hover,
+.organizarItem:focus-visible {
+  background: var(--cf-hover-overlay);
+  outline: none;
+}
+
+.organizarItem[aria-checked='true'] {
+  font-weight: 600;
+}
+
+.organizarItem[aria-disabled='true'] {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.organizarNombre {
+  flex: 1;
+  min-width: 0;
+}
+
+.organizarGlobal {
+  font-size: 11px;
+  color: var(--cf-text-tertiary);
+}
+
+.organizarCrear {
+  width: 100%;
+  margin-top: 4px;
+  appearance: none;
+  border: 0;
+  border-top: 1px solid var(--cf-border-subtle, var(--cf-border-default));
+  padding: 8px;
+  background: transparent;
+  font: inherit;
+  font-size: 12.5px;
+  color: var(--cf-accent-blue);
+  text-align: left;
+  cursor: pointer;
+}
+
+.organizarError {
+  flex-basis: 100%;
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--cf-accent-red);
+}
+
+/* Products the chat mentions (WhatsApp <-> producto) */
+.productos {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.producto {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  border: 1px solid var(--cf-border-default);
+  border-radius: 8px;
+  min-width: 0;
+}
+
+.productoNombre {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--cf-text-primary);
+  overflow-wrap: anywhere;
+}
+
+.productoDatos {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  color: var(--cf-text-secondary);
+}
+
+.productoDatos strong {
+  color: var(--cf-text-primary);
+}
+
+/* "Contactado por mail" / "Listo (no requiere respuesta)" and Deshacer in the conversation header. */
+.cierre {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.cierreBoton {
+  padding: 4px 10px;
+  border: 1px solid var(--cf-border-default);
+  border-radius: 8px;
+  background: var(--cf-bg-card);
+  color: var(--cf-text-primary);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.cierreBoton:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.cierreError {
+  color: var(--cf-accent-red);
+  font-size: 12px;
+}
+
+/* Attachments (owner 22/12): the clip, the picked file above the box, and the drop highlight. */
+.redactorArrastrando {
+  outline: 2px dashed var(--cf-accent-blue);
+  outline-offset: -4px;
+}
+
+.selectorArchivo {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.adjuntar {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--cf-text-secondary);
+  cursor: pointer;
+}
+
+.adjuntar:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.adjunto {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--cf-border-default);
+  border-radius: 8px;
+  font-size: 13px;
+  color: var(--cf-text-secondary);
+}
+
+.adjuntoNombre {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--cf-text-primary);
+}
+
+.adjuntoPeso {
+  flex: none;
+  font-size: 12px;
+}
+
+/* Forward dialog. */
+.reenviar {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.reenviarVista {
+  margin: 0;
+  padding: 8px 10px;
+  border-left: 3px solid var(--cf-accent-blue);
+  border-radius: 6px;
+  background: var(--cf-bg-secondary, var(--cf-bg-card));
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+}
+
+.reenviarBuscar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border: 1px solid var(--cf-border-default);
+  border-radius: 8px;
+  color: var(--cf-text-secondary);
+}
+
+.reenviarBuscar input {
+  flex: 1;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  font: inherit;
+  color: var(--cf-text-primary);
+}
+
+.reenviarLista {
+  max-height: 320px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.reenviarChat {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  column-gap: 10px;
+  padding: 8px 4px;
+  cursor: pointer;
+}
+
+.reenviarChat input {
+  grid-row: span 2;
+  align-self: center;
+}
+
+.reenviarLinea {
+  font-size: 12px;
+  color: var(--cf-text-tertiary);
+}
+
+.reenviarElegidos {
+  margin: 0;
+  font-size: 12px;
+  color: var(--cf-text-secondary);
+}
+
+.reenviarResultado {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 4px;
+  font-size: 13px;
+}
+
+.reenviarOk {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--cf-accent-green, var(--cf-text-secondary));
+}

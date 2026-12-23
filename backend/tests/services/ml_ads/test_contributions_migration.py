@@ -21,22 +21,25 @@ from tests.services.ml_ads.test_account_level_migration import _script_directory
 REVISION = "20261113_ml_ads_campaign_contributions"
 TABLE = "ml_ads_campaign_contributions"
 _PATH = Path(__file__).resolve().parents[3] / "alembic" / "versions" / f"{REVISION}.py"
-# T1c adds `settlement` and ml-ads-display-contributions S2 adds `channel`; the ORM is compared with every
-# migration of the table applied.
+# T1c adds `settlement`, ml-ads-display-contributions S2 adds `channel` and ml-coupon-campaigns T1 widens it with
+# `coupon`; the ORM is compared with every migration of the table applied.
 _SETTLEMENT_PATH = _PATH.with_name("20261116_ml_ads_contribution_settlement.py")
 _CHANNEL_PATH = _PATH.with_name("20261229_ml_ads_contribution_channel.py")
 _SOFT_DELETE_PATH = _PATH.with_name("20261231_ml_ads_contribution_soft_delete.py")
+_COUPON_PATH = _PATH.with_name("20270127_ml_coupon_campaigns.py")
 _INSERT = (
     f"INSERT INTO {TABLE} (advertiser_id, campaign_id, kind, value, date_from, date_to, created_by_id, "
     "updated_by_id) VALUES (714700, 351001, :kind, :value, :desde, :hasta, 7, 7)"
 )
+# Scoped to the contributions table: `20270127_ml_coupon_campaigns` also creates its own tables in the same schema.
 _CATALOG = {
     "columns": "SELECT column_name, data_type, character_maximum_length, numeric_precision, numeric_scale, "
-    "is_nullable, column_default FROM information_schema.columns WHERE table_schema = current_schema()",
+    f"is_nullable, column_default FROM information_schema.columns WHERE table_schema = current_schema() "
+    f"AND table_name = '{TABLE}'",
     "constraints": "SELECT conname, pg_get_constraintdef(oid) FROM pg_constraint "
-    "WHERE connamespace = current_schema()::regnamespace",
+    f"WHERE connamespace = current_schema()::regnamespace AND conrelid = '{TABLE}'::regclass",
     "indexes": "SELECT indexname, replace(indexdef, schemaname || '.', '') FROM pg_indexes "
-    "WHERE schemaname = current_schema()",
+    f"WHERE schemaname = current_schema() AND tablename = '{TABLE}'",
 }
 
 
@@ -81,6 +84,7 @@ def engine():
         run_migration(eng, "upgrade", _SETTLEMENT_PATH)
         run_migration(eng, "upgrade", _CHANNEL_PATH)
         run_migration(eng, "upgrade", _SOFT_DELETE_PATH)
+        run_migration(eng, "upgrade", _COUPON_PATH)
 
     with throwaway_schema(build) as eng:
         yield eng
@@ -111,6 +115,7 @@ def test_migrated_schema_matches_the_orm_and_downgrade_drops_it(engine) -> None:
     assert ("ix_ml_ads_campaign_contributions_campaign",) == tuple(
         n for n, _ in migrated["indexes"] if n.startswith("ix_")
     )
+    run_migration(engine, "downgrade", _COUPON_PATH)
     run_migration(engine, "downgrade", _SOFT_DELETE_PATH)
     run_migration(engine, "downgrade", _CHANNEL_PATH)
     run_migration(engine, "downgrade", _SETTLEMENT_PATH)

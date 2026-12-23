@@ -10,6 +10,8 @@
   padding: var(--spacing-2, 8px) var(--spacing-3, 12px);
   flex-wrap: nowrap;
   overflow-x: auto;
+  /* In the bell's capped column, overflow-x makes the strip shrinkable to nothing; the list scrolls instead. */
+  flex-shrink: 0;
 }
 
 .tab {

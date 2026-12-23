@@ -10,6 +10,7 @@ import pytest
 
 from datetime import UTC, datetime, timedelta
 
+from app.mcp.lectura import NAMES as LECTURA_TOOLS
 from app.mcp.tools import all_specs
 from app.models.mcp_oauth import McpConnection, McpOAuthRequest, McpToken
 from tests.conftest import make_access_token
@@ -94,6 +95,17 @@ def test_mcp_without_token_answers_401_with_resource_metadata(mcp_client):
     challenge = r.headers["www-authenticate"]
     assert challenge.startswith("Bearer ")
     assert f'resource_metadata="{BASE}/.well-known/oauth-protected-resource/api/mcp"' in challenge
+    # Clients pick the scopes to request from the challenge first: advertise write too (consent decides).
+    assert 'scope="pricing.read pricing.write"' in challenge
+
+
+def test_an_invalid_token_challenge_also_carries_the_scopes(mcp_client):
+    r = rpc(mcp_client, {**MCP_HEADERS, "Authorization": "Bearer not-a-token"}, "initialize", INIT)
+    assert r.status_code == 401
+    challenge = r.headers["www-authenticate"]
+    assert 'resource_metadata="' in challenge
+    assert challenge.count("scope=") == 1
+    assert 'scope="pricing.read pricing.write"' in challenge
 
 
 # ---------------------------------------------------------------- happy path
@@ -108,7 +120,7 @@ def test_full_flow_reuses_the_existing_login_and_reaches_the_tools(mcp_client, m
 
     r = rpc(mcp_client, conn.headers, "tools/list", rid=2)
     tools = {t["name"]: t for t in r.json()["result"]["tools"]}
-    assert set(tools) == {spec.name for spec in all_specs()}
+    assert set(tools) == {spec.name for spec in all_specs()} | LECTURA_TOOLS
     for tool in tools.values():
         assert tool["annotations"]["readOnlyHint"] is True
         assert tool["annotations"]["destructiveHint"] is False

@@ -21,6 +21,19 @@ En todos los casos:
 - Para quien solo tiene el permiso **mcp.conectar**, todo es de **solo lectura**: la IA no puede cambiar precios, publicaciones ni ningún otro dato. Para modificar hace falta además **mcp.escribir** (ver más abajo).
 - Trabaja **con tus mismos permisos**: ve lo mismo que ves vos en la aplicación, ni más ni menos. Si no podés ver costos o ganancias, la IA tampoco.
 - Puede consultar publicaciones de Mercado Libre, métricas de Mercado Libre, ventas de Mercado Libre y por fuera, la auditoría de stock, y productos con sus precios.
+- Otras pantallas de Pricing se van sumando de a una. Para esas, la IA primero pide la lista de consultas disponibles y después hace la que necesita. En esa lista solo aparecen las consultas de las pantallas que vos podés abrir: si no tenés el permiso de una pantalla, la IA tampoco la puede consultar.
+- Ya se puede consultar **Compras** (menú Administración): pedidos, órdenes de pago, notas de crédito, imputaciones, cuentas corrientes de proveedores, reconciliación, OC Match, catálogo de documentos, recepción en depósito, papelera, cheques y la pantalla de proveedores. Cada pestaña pide su mismo permiso: por ejemplo, los cheques solo los consulta quien tiene el permiso de la pestaña **Cheques** (tesoreria.gestionar_cheques). Los adjuntos se listan, pero la IA no descarga archivos.
+- Para ver **órdenes de compra pendientes de recepción**, pedile a la IA «OC por recibir». Es el listado de Compras → Depósito → Por recibir, incluidas las órdenes en cuenta corriente. No es lo mismo que pendientes de pago.
+- También **Productos y precios**: el listado de productos y el de Tienda, la ficha (categorías, marcas, especificaciones, vínculo con Tienda Nube), el maestro de productos propios, la calculadora, constantes de pricing, markups de Tienda, banlists, items sin MLA, PM por marca, costos de envío de operaciones. Las exportaciones a archivo no están disponibles desde la IA.
+- Y de **Ventas y métricas**: el dashboard TP-Link, las listas de la reconciliación con Tienda Nube (banlist y categorías; el reporte no, porque se arma en vivo desde el ERP) y los perfiles de medidas de Tienda Nube.
+- De **Sell in y sell out** (pantalla Sell in, permiso sell_in.ver): compras con sell in, bonos de marca, campañas de sell out (además con sell_out.ver), tacticals de los tipos que podés ver, cargas pendientes de aprobación y costos sell in sospechosos. Lo que en la pantalla es para cargar (operaciones del ERP, renovación y reparto de campañas) pide además el permiso de gestionar. Los adjuntos de cobranza se listan, pero la IA no descarga archivos.
+- Los **dashboards de ventas**: ventas de Mercado Libre y su dashboard (la rentabilidad, con el permiso de ver rentabilidad), Ventas por fuera ML con su pestaña Rentabilidad (ves los mismos vendedores y las mismas cifras de costo, ganancia y markup que en la pantalla) y Tienda Nube con su Rentabilidad (la ganancia, solo con su permiso). Las exportaciones a archivo no están disponibles desde la IA.
+- **Configuración y consultas generales**: comisiones y grupos de comisión, tipo de cambio, offsets (con los permisos de las pestañas Rentabilidad, de Productos o de Sell in), alertas, notificaciones (las tuyas; sin el permiso de ver costos no se muestran los costos de la venta), auditoría de cambios de productos (con los mismos costos ocultos que en la pantalla de auditoría), plantillas de documentos, tus sub-PMs y empresas. Cada una con el permiso de su pantalla; lo que la aplicación muestra a todos (la campana, las alertas de la barra, la calculadora) no pide permiso. La administración de usuarios, roles, permisos y conexiones de IA no está disponible desde la IA.
+- De **Logística**: Gestión Full, colectas, logísticas y transportes, equipos, asignaciones de items sin MLA, pedidos en preparación (resumen y componentes), prearmado de combos, el ruteo Turbo (zonas, estadísticas, banlist), códigos postales, los totales por día, lotes e items de Envíos Flex y de Checkeo colecta (también desde Seguimiento de envíos), los totales y filtros de pedidos pendientes y las alertas de envío gratis. También los listados con destinatarios (nombre, dirección, teléfono), igual que en la web y con el permiso de cada pestaña: las etiquetas de Envíos Flex y de colecta (también desde Seguimiento de envíos), la búsqueda de un pedido para armar un envío manual, los pedidos pendientes y los envíos y asignaciones de Turbo (sin los nombres de los motoqueros). El costo de envío solo se ve con el permiso de configuración de Envíos Flex, como en la pantalla. Los pedidos de Tienda Nube que no están en Pricing, las etiquetas para imprimir, la exportación a Excel y quién hizo cada asignación o pistoleo no están disponibles.
+- De **Clientes, Cuentas corrientes, Consultas y Caja**: los clientes con sus datos de contacto (teléfono, mail, dirección, CUIT), igual que en la pantalla Clientes y con su mismo permiso; las opciones y la búsqueda por documento del alta de clientes (con el permiso de crear clientes); los vendedores asignables; los saldos de cuentas corrientes de clientes y proveedores; el ranking de productos con sus totales y filtros (si solo ves tu ranking, la IA también ve solo el tuyo); las cajas y bancos con sus movimientos, categorías, etiquetas y documentos. La exportación a Excel y la descarga de archivos adjuntos no están disponibles.
+- De **RMA, Claims, Traza, ML Ads y ML preguntas**: los casos de RMA con su cliente, sus items y costos (como en la pantalla RMA), las métricas, los proveedores de RMA, Control depósito, los envíos pendientes a proveedores y a clientes (con el permiso de gestionar RMA), los reclamos de Mercado Libre y sus contadores, la traza por cliente y por factura, los aportes y campañas de ML Ads (con el permiso de ver ganancia) y las preguntas, mensajes, ejemplos y pedidos de facturación de ML preguntas, cada pestaña con su permiso. Sin los nombres de quién creó o movió cada caso o aporte. No están disponibles la traza por serie o por venta de Mercado Libre, el detalle de un reclamo y sus mensajes (se consultan en vivo a Mercado Libre), los adjuntos de los reclamos ni la configuración del bot.
+- De **Tickets**: tus tickets y los de tus sectores (los mismos que ves en la pantalla), el tablero, comentarios, historial, adjuntos (la lista, sin descargar archivos), propuestas y sectores. Los comentarios internos y la lista de asignables solo con el permiso para gestionar tickets.
+- De **RRHH**: empleados (legajo, documentos, historial, datos bancarios), cuenta corriente y herramientas, presentismo y ART, sanciones, vacaciones, fichadas y horarios, y los reportes, con el permiso para ver RRHH; las horas extras, con su propio permiso. No incluye descargas de archivos ni exportaciones.
 - Puede armar tablas de promociones por publicación: la promoción actual, las sugeridas por tipo (las mismas que marca el panel como **Sugerida**), la mejor de ellas (la de mayor markup c/ SO, con el sell out), el precio de venta y cuánto mejora el markup, en puntos y en %. Se puede filtrar por PM con el nombre, por ejemplo: *"haceme una tabla con los productos de Eli, promoción actual y mejor promoción con precio de venta y markup c/ SO"*. Si el nombre coincide con más de un PM, la IA pregunta cuál.
 
 ## Cómo se usa
@@ -87,9 +100,11 @@ La dirección del servidor es siempre `https://<dominio de pricing>/api/mcp`, co
 
 La pantalla **Conectar con Pricing** dice qué va a poder hacer la IA:
 
-- **quiere consultar y MODIFICAR Pricing**: la aplicación pidió poder modificar y vos tenés el permiso **mcp.escribir**.
+- **quiere consultar y MODIFICAR Pricing**: tu usuario tiene el permiso **mcp.escribir**. Lo que decide es tu permiso, no lo que pidió la aplicación: aunque la aplicación pida solo consultar (ChatGPT lo hace), la conexión puede modificar.
 - **quiere consultar Pricing** con la nota **Solo lectura: no tenés permiso para modificar (mcp.escribir)**: la aplicación pidió modificar, pero tu usuario no tiene el permiso, así que la conexión queda de solo lectura.
-- **quiere consultar Pricing** sin nota: la aplicación solo pidió consultar.
+- **quiere consultar Pricing** sin nota: la aplicación solo pidió consultar y tu usuario no tiene el permiso **mcp.escribir**.
+
+> Si te dieron el permiso **mcp.escribir** después de conectar, esa conexión sigue siendo de solo lectura. Para que pueda modificar, quitá el conector en tu aplicación de IA y volvé a conectarlo.
 
 > Si tocás **Cancelar**, no se crea ninguna conexión y la IA queda sin acceso.
 
@@ -104,15 +119,25 @@ Solo con el permiso **mcp.escribir** (por ahora, solo administradores) y con la 
 - Aplicar o quitar promociones de Mercado Libre, de a una o "todas las que mejoran x%" (x en puntos de markup: pasar de 12% a 17% es mejorar 5).
 - Pausar o activar publicaciones.
 - Cambiar precios de lista, de a uno o en forma masiva, precios en cuotas y precios mayoristas. No cambia el precio de la publicación en Mercado Libre directamente: se mueve con las promociones o con el precio de lista, como cuando lo hacés vos.
+- En **Tienda**, cambiar el markup **Sugerido** de un producto (con el permiso de gestionar markups de Tienda) y el **%** de **Web Transf.** de un producto que ya participa (con el permiso de Web Transferencia), igual que al editarlos en la pantalla. La IA no activa ni desactiva Web Transferencia y deja como estaban **preservar %** y **sigue Clásica**. Los topes y los límites se miden sobre el precio Sugerido o el precio Web Transf. que resulta. Estos cambios no se pueden deshacer desde **Acciones IA**: si hace falta volver atrás, editalos en Tienda (la acción guarda el valor anterior).
 
 Siempre con estas reglas:
 
 - **Plan y confirmación**: primero la IA arma un plan con exactamente lo que va a cambiar (cada fila con el valor actual y el nuevo) y te lo muestra. Solo aplica cuando vos confirmás; sin confirmación no se escribe nada. Si un precio cambió entre el plan y la confirmación, esa fila se rechaza y el resto sigue.
-- **Cada orden lleva sus propios límites**: al pedir un cambio tenés que decirle a la IA los límites de esa orden: **máximo de items**, **% de cambio máximo** (hasta 10%) y **markup mínimo**. Sin límites la IA no puede armar el plan. Las filas que se salen de los límites aparecen como bloqueadas y no se aplican. Por ejemplo: *"aplicá todas las promos que mejoran 5%, máximo 30 publicaciones, markup mínimo 12%"*.
-- **±10% fijo**: ningún precio cambia más de 10% (para arriba o para abajo) de una sola vez, aunque la orden diga otra cosa.
+- **Cada orden lleva sus propios límites**: al pedir un cambio tenés que decirle a la IA los límites de esa orden: **máximo de items**, **% de cambio máximo** (hasta 100%; las bajas igual nunca pasan de 10%) y **markup mínimo**. Sin límites la IA no puede armar el plan. Las filas que se salen de los límites aparecen como bloqueadas y no se aplican. Por ejemplo: *"aplicá todas las promos que mejoran 5%, máximo 30 publicaciones, markup mínimo 12%"*.
+- **Topes fijos por cambio**: ningún precio baja más de 10% de una sola vez, aunque la orden diga otra cosa. Una suba de más de 10% se permite (hasta +100%): el plan la marca como **sube más del 10%** con el precio anterior, el nuevo y el %, y solo se aplica si la confirmás. Queda registrada con esa marca en **Acciones IA**.
 - **Banda de markup (C1)**: si la publicación tiene la banda C1 activa en los criterios de aplicación de Promociones, el markup después del cambio tiene que quedar dentro de esa banda; si no, la fila queda bloqueada como *fuera de banda*. Para cambios de precio de un producto vale la banda más estrecha de sus publicaciones activas. Si los criterios no se pueden leer, la fila se bloquea.
 - **Tus permisos**: la IA solo puede hacer lo que podés hacer vos en la aplicación.
 - **Deshacer**: cada cambio queda en **Gestión → Acciones IA**, con quién lo pidió, desde qué aplicación, el antes y el después y el motivo. Desde ahí se deshace con **Deshacer** (una acción) o **Deshacer plan** (toda la orden).
+
+## Mail
+
+Si tenés el permiso **Ver mail** (mail.ver), la IA lee los buzones que tenés asignados, y solo esos: busca mails, los abre (cada lectura queda en la auditoría) y ve tus borradores.
+
+Guardar un borrador o enviar es escribir, así que pasa por las mismas reglas que cualquier cambio de la IA: hace falta **mcp.escribir**, una conexión que pidió poder modificar y la escritura de la IA encendida en **Gestión → Acciones IA**. Además:
+
+- **Guardar un borrador** pide **Ver mail** (mail.ver). Aparece en **CRM → Mail → Borradores** marcado **IA**, para que lo revises y lo envíes vos.
+- **Enviar** pide **Enviar mail** (mail.escribir). Sale desde tus buzones, con hasta 10 destinatarios por campo, y queda en la auditoría como hecho desde la IA.
 
 ## Mensajes que pueden aparecer
 
@@ -132,7 +157,7 @@ Si a un usuario se le quita el permiso **mcp.conectar** o se lo desactiva, todas
 Solo si tenés el permiso **mcp.escribir** (por ahora, administradores), la escritura de la IA está encendida y confirmás el plan. Sin ese permiso, todo es de solo lectura.
 
 **¿Cómo deshago algo que hizo la IA?**
-En **Gestión → Acciones IA**, con **Deshacer** en la fila. Una promo que Mercado Libre ya no ofrece no se puede volver a aplicar.
+En **Gestión → Acciones IA**, con **Deshacer** en la fila. Una promo que Mercado Libre ya no ofrece no se puede volver a aplicar. Los cambios de Sugerido y Web Transf. de Tienda no tienen **Deshacer**: se vuelven atrás editándolos en Tienda.
 
 **¿Ve más de lo que veo yo?**
 No. Usa tus mismos permisos, así que ve exactamente lo que ves vos en la aplicación.

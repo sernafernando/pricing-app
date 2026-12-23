@@ -1,7 +1,7 @@
 /**
  * Ventas ML for a `tplink.solo` user (metricas-ml-tplink-mode P7): TP figures
  * in place of every Gauss one, no call to the endpoints that answer 403 for
- * this user, and only the TP stores in the "Tienda:" chips.
+ * this user, and no store filter (pinned to the TP group).
  */
 import { describe, it, expect, vi, beforeEach, afterEach, afterAll } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
@@ -112,14 +112,17 @@ afterEach(() => localStorage.clear());
 afterAll(resetTiendasOficiales);
 
 describe('Ventas ML in TP mode', () => {
-  it('shows Total TP in the table and the KPI strip, and no Gauss wording anywhere', async () => {
+  it('shows Total in the table and the KPI strip, and no Gauss nor TP wording in them', async () => {
     await renderWithRouter(<VentasML />);
     const table = await screen.findByRole('table');
     await waitFor(() => expect(within(table).getByText('811,02', { exact: false })).toBeInTheDocument());
-    expect(within(table).getByRole('columnheader', { name: /Total TP/ })).toBeInTheDocument();
+    expect(within(table).getByRole('columnheader', { name: /^Total/ })).toBeInTheDocument();
+    for (const header of within(table).getAllByRole('columnheader')) expect(header.textContent).not.toMatch(/TP/);
     const kpis = await screen.findByRole('region', { name: 'Métricas principales' });
-    await waitFor(() => expect(kpis).toHaveTextContent('Total TP'));
-    expect(kpis).toHaveTextContent('TP incompleto');
+    await waitFor(() => expect(kpis).toHaveTextContent('Total'));
+    expect(kpis).toHaveTextContent('Incompleto');
+    expect(kpis.textContent).not.toMatch(/TP/);
+    for (const el of table.querySelectorAll('thead [title], [data-testid="tp-incompleto"], [class*="subline"][title]')) expect(el.getAttribute('title')).not.toMatch(/TP/);
     expect(document.body).not.toHaveTextContent(/gauss/i);
   });
 
@@ -131,12 +134,28 @@ describe('Ventas ML in TP mode', () => {
     expect(row).toHaveTextContent('—');
   });
 
-  it('offers only the TP stores the facet returned', async () => {
+  it('offers no store filter: no "Todas" and no store chip, the user is pinned to the TP group', async () => {
     await renderWithRouter(<VentasML />);
-    const group = await screen.findByRole('group', { name: 'Filtrar por tienda oficial' });
-    await waitFor(() => expect(within(group).getByRole('button', { name: /TP-Link/ })).toBeInTheDocument());
-    expect(within(group).queryByRole('button', { name: /Sin tienda/ })).not.toBeInTheDocument();
-    expect(within(group).getByRole('button', { name: 'Todas · 2' })).toBeInTheDocument();
+    await screen.findByRole('table');
+    expect(screen.queryByRole('group', { name: 'Filtrar por tienda oficial' })).not.toBeInTheDocument();
+    expect(screen.queryByText('Tienda:')).not.toBeInTheDocument();
+  });
+
+  it('has no Marca filter, and keeps the other product filters', async () => {
+    await renderWithRouter(<VentasML />);
+    expect(await screen.findByRole('button', { name: 'Categoría' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Marca' })).not.toBeInTheDocument();
+  });
+
+  it('drops a link\'s Marca filter, which he cannot see nor clear', async () => {
+    await renderWithRouter(<VentasML />, { initialEntries: ['/ventas-ml?marcas=EPSON'] });
+    await screen.findByRole('button', { name: 'Categoría' });
+    await waitFor(() => {
+      const conMarca = api.get.mock.calls.filter(([, config]) => config?.params?.marcas);
+      const ultima = api.get.mock.calls.at(-1)?.[1]?.params ?? {};
+      expect(ultima).not.toHaveProperty('marcas');
+      expect(conMarca.length).toBeLessThan(api.get.mock.calls.length);
+    });
   });
 
   it('never sends a sort the backend rejects', async () => {
@@ -161,7 +180,7 @@ describe('Ventas ML in TP mode', () => {
       </MemoryRouter>,
     );
 
-    await waitFor(() => expect(within(table).getByRole('columnheader', { name: /Total TP/ })).toBeInTheDocument());
+    await waitFor(() => expect(within(table).getByRole('columnheader', { name: /^Total/ })).toBeInTheDocument());
     expect(within(table).queryByRole('columnheader', { name: /Gauss/ })).not.toBeInTheDocument();
     const headers = within(table).getAllByRole('columnheader').map((th) => th.dataset.colId || th.textContent);
     expect(headers.some((h) => /gauss/i.test(h))).toBe(false);
@@ -178,7 +197,7 @@ describe('Ventas ML in TP mode', () => {
         <VentasML />
       </MemoryRouter>,
     );
-    await waitFor(() => expect(within(table).getByRole('columnheader', { name: /Total TP/ })).toBeInTheDocument());
+    await waitFor(() => expect(within(table).getByRole('columnheader', { name: /^Total/ })).toBeInTheDocument());
     expect(within(table).queryByRole('columnheader', { name: 'Comprador' })).not.toBeInTheDocument();
   });
 });

@@ -2,6 +2,7 @@ import { useCallback, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { PROMO_TYPES } from '../constants/promoTypes';
 import { COLORES_DISPONIBLES } from '../utils/productosConstants';
+import { INGRESO_DIAS_DEFAULT, ingresoParams, leerIngresoDias } from '../components/exportFilterParams';
 
 /**
  * usePublicacionesMLFilters -- URL state of the Publicaciones ML screen
@@ -75,11 +76,18 @@ const PRESENCE_PARAMS = {
   nuevos: { ultimos_7_dias: { nuevos_ultimos_7_dias: true } },
   // Productos' "Estado MLA": Activas (a product with an active publication) or Pausadas (publications, none active).
   estado_mla: { activa: { estado_mla: 'activa' }, pausada: { estado_mla: 'pausada' } },
+  // Productos' "Ingresos" (D3d): first stock ever arrived, or back from 0, within `ingreso_dias` (INGRESO_DIAS_KEY).
+  ingreso: { nuevos: { ingreso: 'nuevos' }, reingresos: { ingreso: 'reingresos' } },
 };
 export const PRESENCE_VALUES = Object.fromEntries(
   Object.entries(PRESENCE_PARAMS).map(([key, values]) => [key, Object.keys(values)]),
 );
 const PRESENCE_KEYS = Object.keys(PRESENCE_PARAMS);
+/**
+ * The Ingresos period in days, Productos' `ingreso_dias`: '' is the default 7 (never written), else an integer of
+ * 1..365 as a string. Sent only with an `ingreso` type: the period alone is no filter.
+ */
+const INGRESO_DIAS_KEY = 'ingreso_dias';
 /**
  * Productos' markup filters (`mkclasica` ... with `positivo` / `negativo`), its stored markups of the linked product:
  * a filter of the query (every view, the KPIs and the bulk set apply it), but a margin figure, so they are read from
@@ -121,6 +129,7 @@ export const FILTER_KEYS = [
   ...AUDIT_KEYS,
   ...PROMO_KEYS,
   MLA_KEY,
+  INGRESO_DIAS_KEY,
 ];
 // What a product without a publication has nothing to answer: turning Sin MLA on clears them. The audit and the
 // markup sign filters stay: they read the product, and the backend applies them to Sin MLA too. The markup ranges
@@ -136,20 +145,31 @@ export function sinMlaUpdates(filters) {
   return { ...cleared, stock: filters.stock.filter((value) => PRODUCT_STOCK_VALUES.includes(value)), [MLA_KEY]: SIN_MLA };
 }
 
-// `producto` = one row per product, opening into its publications (`/view/products`); `auditoria` = the stock audit,
-// one row per base product with its variants (`/view/stock-audit`, `ml_publicaciones.ver_auditoria_stock`).
-const VISTAS = ['publicacion', 'precios', 'producto', 'agrupado', 'auditoria'];
+// `producto` = one row per product, opening into its publications (`/view/products`). The stock audit is its own
+// screen (owner 16/12): an old `vista=auditoria` link goes there (`auditoriaRedirect`).
+const VISTAS = ['publicacion', 'precios', 'producto', 'agrupado'];
+// The old audit link's filters Auditoría de stock reads under the same names (its search and product filters).
+const AUDITORIA_KEPT_KEYS = ['q', 'marcas', 'categorias', 'subcategorias', 'pms'];
+
+/**
+ * Where an old `/publicaciones-ml?vista=auditoria` link goes now: Auditoría de stock, which reads the same search and
+ * product filters, kept from the link. `null` for any other view.
+ */
+export function auditoriaRedirect(params) {
+  if (params.get('vista') !== 'auditoria') return null;
+  const next = new URLSearchParams();
+  for (const key of AUDITORIA_KEPT_KEYS) {
+    const value = params.get(key);
+    if (value) next.set(key, value);
+  }
+  const query = next.toString();
+  return query ? `/auditoria-stock?${query}` : '/auditoria-stock';
+}
 // The dimensions `GET /ml-publications/view/groups` takes, the default first; the picker offers exactly these.
 // They are Métricas ML's five, in its order (`DIMENSION_OPTIONS`).
 export const AGRUPAR_DIMENSIONS = ['marca', 'categoria', 'subcategoria', 'tienda', 'pm'];
-// The Auditoría de stock's top level (auditoria-stock-niveles S1): its brands, its categories or its products, the
-// brands first. `/view/stock-audit`'s `nivel`.
-export const AUDIT_LEVELS = ['marca', 'categoria', 'producto'];
-// A drill into a brand or a category (a group row's `grupo`): the audit's `grupo_marca` / `grupo_categoria`. It
-// narrows the list like a filter, but "Limpiar filtros" is the way back to the top, not kept.
-const AUDIT_DRILL_KEYS = ['grupo_marca', 'grupo_categoria'];
 // How the result is shown, not what it is made of: kept by "Limpiar filtros".
-const SHAPE_KEYS = ['vista', 'familias', 'agrupar', 'nivel'];
+const SHAPE_KEYS = ['vista', 'familias', 'agrupar'];
 // The team whose color layer paints the rows ('' = the global layer, as in Productos): how the rows are looked at,
 // so it neither resets the page nor goes away with "Limpiar filtros".
 const LAYER_KEY = 'equipo';
@@ -160,16 +180,15 @@ const MODE_KEY = 'modo';
 const KEPT_ON_RESET = [...SHAPE_KEYS, LAYER_KEY, MODE_KEY];
 const DIRECTIONS = ['asc', 'desc'];
 const SORT_KEYS = ['orden', 'dir', 'limite'];
-// `abiertos`: the audit's opened rows (a JSON list of their keys), which a reload keeps and a new list closes.
-const VIEW_KEYS = ['pagina', 'sel', 'tab', 'prod', 'abiertos'];
+const VIEW_KEYS = ['pagina', 'sel', 'tab', 'prod'];
 /**
  * What a column preset saves and applies besides its columns (pubml-columnas-presets S3, S8): the filters, the sort
  * and how the rows are looked at (`modo`, `agrupar`, `familias`, the layer `equipo`) -- never the view itself
  * (`vista`), the page size nor where the user stands (`VIEW_KEYS`).
  */
-const PRESET_PARAM_KEYS = [...FILTER_KEYS, 'orden', 'dir', MODE_KEY, 'agrupar', 'familias', LAYER_KEY, 'nivel', ...AUDIT_DRILL_KEYS];
-// A value equal to its default is no choice: `modo=normal`, `agrupar=marca` and `nivel=marca` read as their absence.
-const PRESET_DEFAULTS = { [MODE_KEY]: 'normal', agrupar: 'marca', nivel: 'marca' };
+const PRESET_PARAM_KEYS = [...FILTER_KEYS, 'orden', 'dir', MODE_KEY, 'agrupar', 'familias', LAYER_KEY];
+// A value equal to its default is no choice: `modo=normal` and `agrupar=marca` read as their absence.
+const PRESET_DEFAULTS = { [MODE_KEY]: 'normal', agrupar: 'marca' };
 // A link carrying any of these is a link that wins over the remembered preset (S6).
 const LIST_PARAM_KEYS = [...FILTER_KEYS, 'orden', 'dir'];
 
@@ -218,21 +237,6 @@ export const DEFAULT_DIRECTION = {
   markup_sell_30d: 'desc',
   facturado_30d: 'desc',
   total_gauss_30d: 'desc',
-  // The stock audit's own figures (`STOCK_AUDIT_SORTS`): the biggest first; its product name A to Z.
-  valor_total: 'desc',
-  valor_erp: 'desc',
-  valor_full: 'desc',
-  unidades_total: 'desc',
-  unidades_erp: 'desc',
-  unidades_full: 'desc',
-  promos_aplicadas: 'desc',
-  descripcion: 'asc',
-  // Its Rotación (rotacion S2): the worst first -- the oldest last sale, the most days of ageing and of coverage
-  // (∞ on top), the lowest rotation.
-  ultima_venta: 'asc',
-  ageing: 'desc',
-  cobertura: 'desc',
-  rotacion: 'asc',
 };
 
 const SALES_SORTS = new Set([
@@ -242,11 +246,6 @@ const SALES_SORTS = new Set([
   'markup_30d',
   'markup_sell_30d',
   'total_gauss_30d',
-  // the audit's Rotación: the Board's figures (ml_metricas.ver)
-  'ultima_venta',
-  'ageing',
-  'cobertura',
-  'rotacion',
 ]);
 const MARGIN_SORTS = new Set(['markup', 'markup_siso', 'markup_30d', 'markup_sell_30d', 'total_gauss_30d', 'costo', 'costo_si', ...PRICE_MARKUP_SORTS]);
 
@@ -271,8 +270,23 @@ const resolved = ({ key, dir }) => ({ key, dir: dir || DEFAULT_DIRECTION[key] ||
  * The URL's sort (`orden` and `dir` as csv, Productos' multi-column sort) as `[{key, dir}]`, paired by position: a
  * blank key takes its direction with it, a repeated key counts once, `dir` is '' where the URL names none.
  */
-// "Stock propio" (the published quantity, not a stock) left the table: an old link sorted by it opens without it.
-const RETIRED_SORTS = new Set(['stock_propio']);
+// "Stock propio" (the published quantity, not a stock) left the table, and the stock audit's own sorts left with the
+// audit (metricas-auditoria S2): an old link sorted by them opens without them.
+const RETIRED_SORTS = new Set([
+  'stock_propio',
+  'valor_total',
+  'valor_erp',
+  'valor_full',
+  'unidades_total',
+  'unidades_erp',
+  'unidades_full',
+  'promos_aplicadas',
+  'descripcion',
+  'ultima_venta',
+  'ageing',
+  'cobertura',
+  'rotacion',
+]);
 
 function askedSort(filters) {
   const dirs = (filters.dir ?? '').split(',');
@@ -294,12 +308,9 @@ const withListingTypeWithinProduct = (sort) =>
     ? [sort[0], { key: 'tipo', dir: '' }, ...sort.slice(1)]
     : sort;
 
-/** The URL's sort keys the user may ask for the publication list: any combination, figures included. The stock
- * audit's own keys (`STOCK_AUDIT_ONLY_SORTS`) mean nothing to `/items`: a link sorted by them opens the list without them. */
+/** The URL's sort keys the user may ask for the publication list: any combination, figures included. */
 function listSort(filters, permissions) {
-  return withListingTypeWithinProduct(
-    askedSort(filters).filter(({ key }) => !STOCK_AUDIT_ONLY_SORTS.has(key) && mayAsk(key, permissions)),
-  );
+  return withListingTypeWithinProduct(askedSort(filters).filter(({ key }) => mayAsk(key, permissions)));
 }
 
 /**
@@ -375,84 +386,7 @@ export function effectiveProductSort(filters, permissions = {}) {
   return effectiveProductSortKeys(filters, permissions)[0];
 }
 
-/**
- * The sorts of the Auditoría de stock view (`/view/stock-audit` `orden`, one key): the stock and its value, the
- * product's name, and the Publicaciones view's sales and margin figures (same permissions, 403 otherwise).
- */
-export const STOCK_AUDIT_SORTS = [
-  'valor_total',
-  'valor_erp',
-  'valor_full',
-  'unidades_total',
-  'unidades_erp',
-  'unidades_full',
-  'promos_aplicadas',
-  'descripcion',
-  'unidades_7d',
-  'unidades_30d',
-  'facturado_30d',
-  'total_gauss_30d',
-  'markup_30d',
-  'markup',
-  'markup_siso',
-  'ultima_venta',
-  'ageing',
-  'cobertura',
-  'rotacion',
-];
-const STOCK_AUDIT_ONLY_SORTS = new Set([
-  'valor_total',
-  'valor_erp',
-  'valor_full',
-  'unidades_total',
-  'unidades_erp',
-  'unidades_full',
-  'promos_aplicadas',
-  'descripcion',
-  'ultima_venta',
-  'ageing',
-  'cobertura',
-  'rotacion',
-]);
-const STOCK_AUDIT_DEFAULT_SORT = 'valor_total';
-
-/** The one sort the audit applies: the URL's first key when the audit sorts by it and the user may ask for it, else
- * the total value, biggest first. */
-export function effectiveAuditSort(filters, permissions = {}) {
-  const asked = askedSort(filters).find(({ key }) => STOCK_AUDIT_SORTS.includes(key) && mayAsk(key, permissions));
-  return resolved(asked ?? { key: STOCK_AUDIT_DEFAULT_SORT, dir: '' });
-}
-
-/** The `GET /ml-publications/view/stock-audit` query: the list's filters (never the markup ones nor the layer, the
- * audit has neither), the audit's sort and the page. */
-export function buildStockAuditParams(filters, pageSize = filters.limite ?? PAGE_SIZE, permissions = {}) {
-  const params = withLayerOnlyForColors(buildItemsParams(filters, pageSize, { canSeeMargin: false }));
-  const sort = effectiveAuditSort(filters, permissions);
-  const level = {};
-  if (filters.nivel) level.nivel = filters.nivel;
-  for (const key of AUDIT_DRILL_KEYS) if (filters[key]) level[key] = filters[key];
-  return { ...params, ...level, orden: sort.key, dir: sort.dir };
-}
-
-/** The `GET /ml-publications/view/stock-audit/export` query: the audit's own, every row (no page). */
-export function buildStockAuditExportParams(filters, permissions = {}) {
-  const { limit, offset, ...params } = buildStockAuditParams(filters, PAGE_SIZE, permissions);
-  void limit, offset;
-  return params;
-}
-
 const csv = (value) => (value ? value.split(',').filter(Boolean) : []);
-
-/** The audit's opened rows from the URL (a JSON list of row keys); anything else opens none. */
-function openedKeys(value) {
-  if (!value) return [];
-  try {
-    const keys = JSON.parse(value);
-    return Array.isArray(keys) ? keys.filter((key) => typeof key === 'string') : [];
-  } catch {
-    return [];
-  }
-}
 
 // "Sin stock ML" (`sin_stock`, ML's available, a sum) and "Sin stock propio" (`propio_sin_stock`, the published
 // quantity) left the screen: a saved or shared link that still carries them opens without them, never an error.
@@ -476,6 +410,8 @@ function readFilters(params, { canSeeMargin = false } = {}) {
     const value = params.get(key);
     filters[key] = canSeeMargin && MARKUP_SIGNS.includes(value) ? value : '';
   }
+  const ingresoDias = leerIngresoDias(params.get(INGRESO_DIAS_KEY));
+  filters[INGRESO_DIAS_KEY] = ingresoDias === INGRESO_DIAS_DEFAULT ? '' : String(ingresoDias);
   for (const key of Object.keys(AUDIT_CSV_PARAMS)) filters[key] = csv(params.get(key));
   for (const key of Object.keys(AUDIT_TEXT_PARAMS)) filters[key] = params.get(key) ?? '';
   filters.promo_tipos = csv(params.get('promo_tipos')).filter((type) => PROMO_TYPE_VALUES.includes(type));
@@ -493,10 +429,6 @@ function readFilters(params, { canSeeMargin = false } = {}) {
   filters.familias = ['1', 'true'].includes(params.get('familias')) ? '1' : '';
   const agrupar = params.get('agrupar');
   filters.agrupar = AGRUPAR_DIMENSIONS.includes(agrupar) ? agrupar : AGRUPAR_DIMENSIONS[0];
-  const nivel = params.get('nivel');
-  filters.nivel = AUDIT_LEVELS.includes(nivel) ? nivel : AUDIT_LEVELS[0];
-  for (const key of AUDIT_DRILL_KEYS) filters[key] = params.get(key) ?? '';
-  filters.abiertos = openedKeys(params.get('abiertos'));
   filters.orden = params.get('orden') ?? '';
   // One direction per `orden` key (csv); one that is not asc / desc is that key's default ('').
   const dirs = (params.get('dir') ?? '').split(',').map((dir) => (DIRECTIONS.includes(dir) ? dir : ''));
@@ -566,6 +498,7 @@ export function buildItemsParams(
   for (const key of PRESENCE_KEYS) {
     if (filters[key]) Object.assign(params, PRESENCE_PARAMS[key][filters[key]]);
   }
+  if (params.ingreso) Object.assign(params, ingresoParams(params.ingreso, filters[INGRESO_DIAS_KEY]));
   for (const key of MARKUP_SIGN_KEYS) {
     if (filters[key]) params[MARKUP_SIGN_PARAMS[key]] = filters[key] === 'positivo';
   }
@@ -697,7 +630,7 @@ export function usePublicacionesMLFilters({ canSeeMargin = false } = {}) {
         }
         const changed = Object.keys(updates);
         const touchesList = changed.some(
-          (key) => FILTER_KEYS.includes(key) || SORT_KEYS.includes(key) || SHAPE_KEYS.includes(key) || AUDIT_DRILL_KEYS.includes(key),
+          (key) => FILTER_KEYS.includes(key) || SORT_KEYS.includes(key) || SHAPE_KEYS.includes(key),
         );
         if (touchesList) {
           for (const key of VIEW_KEYS) if (!changed.includes(key)) next.delete(key);
@@ -724,14 +657,17 @@ export function usePublicacionesMLFilters({ canSeeMargin = false } = {}) {
   const hasListParams = LIST_PARAM_KEYS.some((key) => searchParams.get(key));
 
   // A preset's params replace every preset param of the URL at once (one history entry); the view and the page size
-  // stay, and like any filter change it goes back to page 1 and closes the selection.
+  // stay, and like any filter change it goes back to page 1 and closes the selection. `options.vista` also switches
+  // the view in that same entry (a preset made in another view, owner 2026-12-14).
   const applyPresetParams = useCallback(
-    (params, options) =>
+    (params, { vista, ...options } = {}) =>
       setSearchParams((prev) => {
         const next = new URLSearchParams();
         for (const [key, value] of prev) {
           if (!PRESET_PARAM_KEYS.includes(key) && !VIEW_KEYS.includes(key)) next.append(key, value);
         }
+        if (vista === 'publicacion') next.delete('vista');
+        else if (vista) next.set('vista', vista);
         for (const [key, value] of Object.entries(normalizePresetParams(params))) next.set(key, value);
         return next;
       }, options),

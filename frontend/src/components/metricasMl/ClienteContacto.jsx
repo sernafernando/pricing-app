@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import { X } from 'lucide-react';
 import api from '../../services/api';
 import { usePermisos } from '../../contexts/PermisosContext';
+import VincularWhatsapp from './VincularWhatsapp';
+import VendedorLegajo from '../rrhh/VendedorLegajo';
 import styles from './ClienteContacto.module.css';
 
 const FUENTES = { gbp: 'GBP', manual: 'Manual', whatsapp: 'WhatsApp' };
@@ -44,13 +46,19 @@ function Contactos({ titulo, contactos, editable, onQuitar }) {
 
 function origenVendedor(v) {
   if (v.fuente === 'gbp') return 'De GBP';
-  const gbp = v.gbp_nombre ? `en GBP: ${v.gbp_nombre} (genérico)` : 'sin vendedor en GBP';
-  return v.fuente === 'pricing' ? `Asignado en Pricing · ${gbp}` : gbp.charAt(0).toUpperCase() + gbp.slice(1);
+  if (v.fuente === 'pricing') return `Asignado en Pricing · ${v.gbp_nombre ? `en GBP: ${v.gbp_nombre}` : 'sin vendedor en GBP'}`;
+  // Nothing in Pricing and GBP's is not a person: a generic one, or none.
+  return v.gbp_nombre ? `En GBP: ${v.gbp_nombre} (genérico)` : 'Sin vendedor en GBP';
 }
 
-function Vendedor({ cust, vendedor, puedeAsignar, guardar, guardando }) {
+/**
+ * The customer's vendedor: Pricing's over GBP's (owner 17/12). `vendedor.asignable` is the backend's answer for this
+ * user: `clientes.asignar_vendedor`, or it is their own customer (they hand it to another). Only the permission may
+ * remove Pricing's (`puedeQuitar`).
+ */
+function Vendedor({ cust, vendedor, puedeQuitar, guardar, guardando }) {
   const [opciones, setOpciones] = useState(null);
-  const asignable = puedeAsignar && vendedor.asignable;
+  const asignable = vendedor.asignable;
   useEffect(() => {
     if (!asignable) return undefined;
     let vigente = true;
@@ -67,7 +75,9 @@ function Vendedor({ cust, vendedor, puedeAsignar, guardar, guardando }) {
   return (
     <div className={styles.grupo}>
       <h5>Vendedor del cliente</h5>
-      <p className={styles.vendedor}>{vendedor.nombre ?? 'Sin asignar'}</p>
+      <p className={styles.vendedor}>
+        {vendedor.nombre ? <VendedorLegajo smId={vendedor.sm_id}>{vendedor.nombre}</VendedorLegajo> : 'Sin asignar'}
+      </p>
       <p className={styles.origen}>{origenVendedor(vendedor)}</p>
       {asignable && (
         <select
@@ -77,7 +87,7 @@ function Vendedor({ cust, vendedor, puedeAsignar, guardar, guardando }) {
           disabled={!opciones || guardando}
           onChange={(e) => guardar(() => api.put(`/clientes/${cust}/vendedor`, { sm_id: e.target.value ? Number(e.target.value) : null }))}
         >
-          <option value="">Sin asignar</option>
+          {(puedeQuitar || vendedor.sm_id == null) && <option value="">Sin asignar</option>}
           {(opciones ?? []).map((v) => (
             <option key={v.sm_id} value={v.sm_id}>
               {v.nombre}
@@ -96,9 +106,9 @@ function Vendedor({ cust, vendedor, puedeAsignar, guardar, guardando }) {
 /**
  * A customer's phones, emails and vendedor in the Clientes detail (vpf-vendedores-multi PR3). GBP's values come first
  * and win; ours (typed here or from a WhatsApp chat) are kept in Pricing, never in GBP, and listed after them with
- * their source. Adding/removing ours needs `clientes.editar_contacto`; the vendedor can be assigned
- * (`clientes.asignar_vendedor`) only when GBP's is generic or empty. Each write answers the customer's effective data,
- * handed to `onChange`.
+ * their source. Adding/removing ours needs `clientes.editar_contacto`; the vendedor in Pricing (over GBP's) is changed
+ * with `clientes.asignar_vendedor`, or by the customer's own vendedor. With `whatsapp.vincular`, a WhatsApp chat number
+ * is linked from here too (linker A). Each write answers the customer's effective data, handed to `onChange`.
  */
 export default function ClienteContacto({ row, onChange }) {
   const { tienePermiso } = usePermisos();
@@ -138,7 +148,7 @@ export default function ClienteContacto({ row, onChange }) {
       <div className={styles.grupos}>
         <Contactos titulo="Teléfonos" contactos={row.telefonos ?? []} editable={puedeEditar} onQuitar={quitar} />
         <Contactos titulo="Emails" contactos={row.emails ?? []} editable={puedeEditar} onQuitar={quitar} />
-        <Vendedor cust={cust} vendedor={row.vendedor_cliente} puedeAsignar={tienePermiso('clientes.asignar_vendedor')} guardar={guardar} guardando={guardando} />
+        <Vendedor cust={cust} vendedor={row.vendedor_cliente} puedeQuitar={tienePermiso('clientes.asignar_vendedor')} guardar={guardar} guardando={guardando} />
       </div>
       {puedeEditar && (
         <form className={styles.agregar} onSubmit={agregar}>
@@ -161,6 +171,39 @@ export default function ClienteContacto({ row, onChange }) {
           <span className={styles.nota}>Se guarda en Pricing, no en GBP.</span>
         </form>
       )}
+      {error && (
+        <p role="alert" className={styles.error}>
+          {error}
+        </p>
+      )}
+      {tienePermiso('whatsapp.vincular') && <VincularWhatsapp cust={cust} onChange={onChange} />}
+    </div>
+  );
+}
+
+/**
+ * The customer card's vendedor (Clientes → Ver ficha): the same selector, on its own. `onChange` gets the new
+ * vendedor the backend answers.
+ */
+export function VendedorDelCliente({ custId, vendedor, onChange }) {
+  const { tienePermiso } = usePermisos();
+  const [error, setError] = useState(null);
+  const [guardando, setGuardando] = useState(false);
+  const guardar = async (pedido) => {
+    setGuardando(true);
+    setError(null);
+    try {
+      const { data } = await pedido();
+      onChange(data.vendedor);
+    } catch (e) {
+      setError(motivo(e));
+    } finally {
+      setGuardando(false);
+    }
+  };
+  return (
+    <div className={styles.contacto}>
+      <Vendedor cust={String(custId)} vendedor={vendedor} puedeQuitar={tienePermiso('clientes.asignar_vendedor')} guardar={guardar} guardando={guardando} />
       {error && (
         <p role="alert" className={styles.error}>
           {error}

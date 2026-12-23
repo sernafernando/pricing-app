@@ -252,6 +252,18 @@ async def fetch_shipment_label_zpl(shipping_id: str) -> Dict[str, Any]:
     """
     if not shipping_id:
         return {"ok": False, "error": "shipping_id vacío", "code": "EMPTY_ID"}
+    return await fetch_shipment_labels_zpl([shipping_id])
+
+
+async def fetch_shipment_labels_zpl(shipping_ids: list[str]) -> Dict[str, Any]:
+    """Like `fetch_shipment_label_zpl`, for several shipments in one ML call (ML takes a comma-separated list).
+
+    ML answers with an error for the whole call when any shipment cannot be printed; the caller decides whether to
+    retry them one by one.
+    """
+    if not shipping_ids:
+        return {"ok": False, "error": "shipping_id vacío", "code": "EMPTY_ID"}
+    shipping_id = ",".join(str(s) for s in shipping_ids)
 
     # Embeber query params de ML dentro del resource (el proxy los forwardea)
     resource = f"/shipment_labels?shipment_ids={shipping_id}&response_type=zpl2"
@@ -286,7 +298,7 @@ async def fetch_shipment_label_zpl(shipping_id: str) -> Dict[str, Any]:
                     z = zipfile.ZipFile(io.BytesIO(response.content))
                     txt_files = [n for n in z.namelist() if n.endswith(".txt")]
                     if txt_files:
-                        zpl_text = z.read(txt_files[0]).decode("utf-8", errors="replace")
+                        zpl_text = "\n".join(z.read(n).decode("utf-8", errors="replace") for n in txt_files)
                         if "^XA" in zpl_text:
                             logger.info(f"Etiqueta ZPL extraída de ZIP para {shipping_id} ({len(zpl_text)} chars)")
                             return {"ok": True, "zpl": zpl_text}
@@ -319,6 +331,8 @@ async def fetch_shipment_label_zpl(shipping_id: str) -> Dict[str, Any]:
                     "error": "Error del servidor de ML (reintentá en unos minutos)",
                     "code": "ML_SERVER_ERROR",
                 }
+            if status_code == 429:
+                return {"ok": False, "error": "ML está saturado (demasiados pedidos)", "code": "ML_RATE_LIMITED"}
             if status_code >= 400:
                 return {"ok": False, "error": f"Error de ML (HTTP {status_code})", "code": "ML_CLIENT_ERROR"}
 
@@ -337,6 +351,45 @@ async def fetch_shipment_label_zpl(shipping_id: str) -> Dict[str, Any]:
     except Exception as e:
         logger.error(f"Error inesperado obteniendo etiqueta {shipping_id}: {e}")
         return {"ok": False, "error": str(e), "code": "UNEXPECTED_ERROR"}
+
+
+def fetch_shipment_labels_pdf(shipping_ids: list[str], client: Optional[httpx.Client] = None) -> Dict[str, Any]:
+    """The ML label PDF of several shipments in one call (`response_type=pdf`, up to 50 ids), for the worker that
+    stores the Flex comercial labels (`preparacion_etiquetas/pdf_comerciales.py`). Sync: the worker has no event loop.
+
+    {"ok": True, "pdf": bytes} or {"ok": False, "error", "code"}; ML fails the whole call when any shipment cannot be
+    printed, like the ZPL call. A transport error raises: the worker retries it with backoff."""
+    if not shipping_ids:
+        return {"ok": False, "error": "shipping_id vacío", "code": "EMPTY_ID"}
+    resource = f"/shipment_labels?shipment_ids={','.join(str(s) for s in shipping_ids)}&response_type=pdf"
+    propio = client is None
+    client = client or httpx.Client(timeout=30.0)
+    try:
+        response = client.get(ML_WEBHOOK_RENDER_URL, params={"resource": resource, "format": "json"})
+    finally:
+        if propio:
+            client.close()
+    content_type = response.headers.get("content-type", "")
+    if response.status_code == 200 and response.content.startswith(b"%PDF"):
+        return {"ok": True, "pdf": response.content}
+    # ML unavailable, whatever the body says: never mistaken for a label ML refuses.
+    if response.status_code in (401, 403):
+        return {"ok": False, "error": "Token de ML expirado o sin permisos", "code": "AUTH_ERROR"}
+    if response.status_code >= 500 or response.status_code == 429:
+        return {
+            "ok": False,
+            "error": "ML no responde o está saturado (reintentá en unos minutos)",
+            "code": "ML_SERVER_ERROR",
+        }
+    if "application/json" in content_type:
+        try:
+            data = response.json()
+        except ValueError:
+            data = {}
+        causes = data.get("causes") or []
+        code = causes[0] if causes and isinstance(causes[0], str) else "ML_ERROR"
+        return {"ok": False, "error": data.get("message") or f"Error de ML (HTTP {response.status_code})", "code": code}
+    return {"ok": False, "error": f"ML no devolvió el PDF (HTTP {response.status_code})", "code": "UNKNOWN_RESPONSE"}
 
 
 def extraer_tipo_geocoding(data: Dict[str, Any]) -> str:

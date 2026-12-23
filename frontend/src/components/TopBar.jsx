@@ -11,6 +11,7 @@ import MejoresOfertasBadge from './MejoresOfertasBadge';
 import MejoresOfertasPmsBadge from './MejoresOfertasPmsBadge';
 import TicketBadge from './TicketBadge';
 import BirthdayBadge from './BirthdayBadge';
+import CalendarBadge from './CalendarBadge';
 import { useWeather } from '../hooks/useWeather';
 import { usePermisos } from '../contexts/PermisosContext';
 import api from '../services/api';
@@ -141,7 +142,8 @@ export default function TopBar({ sidebarExpanded = true, sidebarHidden = false, 
           <Menu size={24} />
         </button>
         
-        <Link to="/productos" className={styles.logoLink}>
+        {/* Home: SmartRedirect lands on the user's chosen home page, else where login does, by permissions. */}
+        <Link to="/" className={styles.logoLink}>
           {brand === 'tplink' ? (
             // Global class from brand-tplink.css: the module's .logoIcon inverts
             // the logo in light mode, which the brand header must not do.
@@ -208,7 +210,12 @@ export default function TopBar({ sidebarExpanded = true, sidebarHidden = false, 
         <FreeShippingBadge />
         <MejoresOfertasBadge />
         <MejoresOfertasPmsBadge />
-        <NotificationBell />
+        {/* The calendar icon and the bell share one slot: no gap between them, so the icon costs the bar only its
+            own width. */}
+        <div className={styles.avisos}>
+          <CalendarBadge />
+          <NotificationBell />
+        </div>
         
         <div 
           className={styles.userMenu} 

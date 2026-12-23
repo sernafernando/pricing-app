@@ -1,10 +1,16 @@
 import SellInOutLine from '../SellInOutLine';
+import { sellOutResumen } from '../sellInOutResumen';
 import { tiendaSellInOutDe } from '../../utils/tiendaSellInOut';
 import { costoSiArs } from '../../utils/tiendaGremio';
-import { getMarkupColor, sellOutTexto } from './tiendaCellUtils';
+import { getMarkupColor } from './tiendaCellUtils';
 import { CeldaFina } from './CeldaFina';
+import { enDolares, monto } from '../../utils/tiendaMoneda';
 
-/** "Filas finas": the price without IVA and its total markup; c/IVA, the "(+x%)" and c/ SO in the tooltip. */
+/** The Sugerido amount in the currency of its toggle (utils/tiendaMoneda, the same conversion as Gremio). */
+const montoSugerido = (valor, { vistaModoPrecioSugeridoUSD, dolarVenta }) =>
+  monto(valor, enDolares(vistaModoPrecioSugeridoUSD, dolarVenta), dolarVenta);
+
+/** "Filas finas": price without IVA (ARS or USD), total markup and c/ SO; c/IVA, the "(+x%)" and caps in the tooltip. */
 function SugeridoFina({ p, ctx }) {
   const { puedeEditarMarkupSugerido, iniciarEdicionMarkupSugerido } = ctx;
   if (!p.precio_sugerido_sin_iva) {
@@ -19,21 +25,21 @@ function SugeridoFina({ p, ctx }) {
     <CeldaFina
       markup={p.markup_sugerido_total}
       decimales={1}
+      sellOut={sellOutResumen(tiendaSellInOutDe(p.sell_in_out, 'sugerido'), 'sugerido')}
       editable={puedeEditarMarkupSugerido}
       onClick={puedeEditarMarkupSugerido ? () => iniciarEdicionMarkupSugerido(p) : undefined}
       detalle={[
-        `$ ${p.precio_sugerido_con_iva?.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} c/IVA`,
+        `${montoSugerido(p.precio_sugerido_con_iva, ctx)} c/IVA`,
         individual && `Markup sugerido: +${p.markup_sugerido_valor}%${p.markup_sugerido_origen === 'producto' ? ' (individual)' : ''}`,
-        sellOutTexto(tiendaSellInOutDe(p.sell_in_out, 'sugerido'), 'sugerido'),
         puedeEditarMarkupSugerido && (individual ? 'Clic para editar markup sugerido' : 'Clic para agregar markup sugerido individual'),
       ]}
     >
-      $ {p.precio_sugerido_sin_iva.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+      {montoSugerido(p.precio_sugerido_sin_iva, ctx)}
     </CeldaFina>
   );
 }
 
-/** Precio Sugerido: without/with IVA, total markup, the inline "(+x%)" markup edit and c/ SO. */
+/** Precio Sugerido (ARS/USD): without/with IVA, total markup, the inline "(+x%)" markup edit and c/ SO. */
 export function SugeridoCell({ p, ctx }) {
   const {
     puedeEditarMarkupSugerido, editandoMarkupSugerido, setEditandoMarkupSugerido, markupSugeridoTemp, setMarkupSugeridoTemp, iniciarEdicionMarkupSugerido, guardarMarkupSugerido, densa,
@@ -43,11 +49,9 @@ export function SugeridoCell({ p, ctx }) {
     <>
       {p.precio_sugerido_sin_iva ? (
         <div className="gremio-info">
-          <div className="gremio-price">
-            $ {p.precio_sugerido_sin_iva.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-          </div>
+          <div className="gremio-price">{montoSugerido(p.precio_sugerido_sin_iva, ctx)}</div>
           <div className="gremio-price-iva">
-            $ {p.precio_sugerido_con_iva?.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+            {montoSugerido(p.precio_sugerido_con_iva, ctx)}
             <span className="iva-label"> c/IVA</span>
           </div>
           {p.markup_sugerido_total !== null && p.markup_sugerido_total !== undefined && (

@@ -106,13 +106,16 @@ def _usuario(
 
 
 @pytest.fixture
-def roles_pipeline(db) -> dict[str, Rol]:
-    return {
+def roles_pipeline(db, grant_permiso) -> dict[str, Rol]:
+    roles = {
         "ADMIN": _rol(db, "ADMIN", orden=1),
         "GERENTE": _rol(db, "GERENTE", orden=2),
         "SUPERADMIN": _rol(db, "SUPERADMIN", orden=0),
         "VENTAS": _rol(db, "VENTAS", orden=10),
     }
+    # The notification endpoints need their own permission (`notificaciones.ver`).
+    grant_permiso(roles["VENTAS"], "notificaciones.ver")
+    return roles
 
 
 @pytest.fixture

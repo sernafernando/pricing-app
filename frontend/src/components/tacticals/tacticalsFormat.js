@@ -75,6 +75,22 @@ export function aprobadoDe({ aprobado_por_nombre: nombre, aprobado_at: cuando })
   return `Aprobado por ${nombre} el ${formatDateOnly(cuando, DIA_MES_ANIO)}`;
 }
 
+const DIA_MES_HORA = {
+  day: '2-digit',
+  month: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+  timeZone: 'America/Argentina/Buenos_Aires',
+};
+
+/** The tooltip of a verified payment (siso-pago-verificado S3): "Verificado por X el dd/mm hh:mm"; null unverified. */
+export function verificadoDe(cobranza) {
+  if (!cobranza?.verificado || !cobranza.verificado_at) return null;
+  const cuando = new Date(cobranza.verificado_at).toLocaleString('es-AR', DIA_MES_HORA).replace(', ', ' ');
+  return `Verificado por ${cobranza.verificado_por_nombre || 'alguien'} el ${cuando}`;
+}
+
 /** An invoice of a Compras operation by its ERP number, or by its CT id when the mirror has no number. */
 export const etiquetaFactura = (f) => f.numero || `CT ${f.ct_transaction_id}`;
 
@@ -132,8 +148,9 @@ export function avanceDeTactical(lineas) {
     const avance = medir(usadas, tope);
     if (avance) unidades = { usadas, tope, ...avance };
   }
-  // Each line's amount per currency (a % cost line over USD and ARS products has two, sell in incident S1).
-  const entradas = lineas.flatMap((linea) => montosDeLinea(linea).map((m) => ({ ...m, linea })));
+  // Each line's amount per currency (a % cost line over USD and ARS products has two, sell in incident S1); a % cost
+  // bonus counts what its supplier owes (owner 18/12), not what costo SI took off.
+  const entradas = lineas.flatMap((linea) => montosACobrarDeLinea(linea).map((m) => ({ ...m, linea })));
   const monedas = [...new Set(entradas.map((e) => e.moneda))];
   const monto = monedas
     .map((moneda) => {
@@ -155,6 +172,37 @@ export function avanceDeTactical(lineas) {
  */
 export const montosDeLinea = (linea) =>
   linea.montos_usados?.length ? linea.montos_usados : [{ moneda: linea.moneda, monto: linea.monto_usado }];
+
+/**
+ * What a line counts as owed to us, per currency: a % cost bonus's net owed (`amount_owed.net`, owner 18/12: the
+ * period's purchase invoices less credit notes, never the stock on hand on day one), each currency on its own; any
+ * other line, what it used.
+ */
+export const montosACobrarDeLinea = (linea) =>
+  linea.amount_owed
+    ? linea.amount_owed.net.by_currency.map((r) => ({ moneda: r.currency, monto: r.owed }))
+    : montosDeLinea(linea);
+
+const CENTAVOS = new Intl.NumberFormat('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+/** Money owed always with its cents (`USD 857.837,90`), as the bonus panel shows it. */
+const conCentavos = (value, moneda) => `${moneda} ${CENTAVOS.format(Number(value))}`;
+
+/**
+ * A % cost bonus's "A cobrar" cell (owner 18/12): the net owed per product currency and, for a non-ARS one, its ARS
+ * equivalent (each invoice at its own rate), plus the purchased total of the period. Never added across currencies.
+ */
+export function aCobrarDeLinea(linea) {
+  const net = linea.amount_owed?.net;
+  if (!net) return null;
+  const soloPesos = net.by_currency.every((r) => r.currency === 'ARS');
+  const owed = net.by_currency.map((r) => conCentavos(r.owed, r.currency)).join(' · ');
+  const purchased = net.by_currency.map((r) => conCentavos(r.purchased, r.currency)).join(' · ');
+  return {
+    owed: owed || conCentavos(0, 'ARS'),
+    ars: soloPesos || !net.by_currency.length ? null : conCentavos(net.ars.owed, 'ARS'),
+    purchased: purchased || null,
+  };
+}
 
 /** `USD 11.648,08`, or `ARS 9.668,48 · USD 38,43` when the line used more than one currency. */
 export const usadoDeLinea = (linea) =>

@@ -19,6 +19,14 @@ Muestra todo lo que una IA conectada (ChatGPT, Claude, Cursor o Gemini CLI) camb
 
 > Si aparece el aviso **La escritura de la IA está bloqueada desde el servidor. No se puede encender desde acá.** el interruptor no se puede usar: avisale a quien administra el servidor.
 
+## Por aprobar (primera carga de Clásica)
+
+Cuando una IA propone cargar el **primer** precio Clásica de productos que tienen costo pero no tienen Clásica, el plan no se aplica hasta que alguien con el permiso para aprobar (mcp.aprobar_primera_clasica, lo tienen los administradores) lo apruebe acá. Puede aprobarlo quien lo pidió; la IA nunca aprueba.
+
+1. En **Por aprobar** aparece cada plan con quién lo pidió, desde qué aplicación, el motivo y hasta cuándo vale (24 horas).
+2. Por producto se ve el **costo**, la **Clásica propuesta**, el **markup** y el **Sugerido que resulta**. Los que dicen **No se carga** quedan afuera con el motivo (por ejemplo, ya tienen Clásica: esta vía nunca la pisa).
+3. Tocá **Aprobar**. Aprobar no cambia precios: avisale a quien lo pidió, que lo aplica desde su IA con el mismo plan.
+
 ## Filtros y columnas
 
 Filtros:
@@ -33,11 +41,11 @@ Columnas:
 
 - **Fecha**: día y hora (por ejemplo, 19/11 14:05). Pasá el mouse para ver el año.
 - **Usuario / cliente**: quién pidió el cambio y, debajo, la aplicación de IA.
-- **Acción**: aplicar o quitar promo, pausar, activar, precio de lista, precio en cuotas, markup masivo o precio mayorista. Si la acción deshace otra, dice **Deshace #** con el número de la original.
+- **Acción**: aplicar o quitar promo, pausar, activar, precio de lista, precio en cuotas, markup masivo, precio mayorista o primera Clásica. Si la acción deshace otra, dice **Deshace #** con el número de la original.
 - **Objetivo**: el producto o la publicación. Si el nombre es largo se corta; pasá el mouse para verlo entero.
 - **Antes → después**: los valores que cambiaron.
 - **Motivo**: lo que explicó la IA al hacer el cambio. Se muestran dos líneas; pasá el mouse para leerlo entero.
-- **Resultado**: cómo salió. Debajo puede decir **Deshecha** o el detalle de un rechazo, y están los botones **Deshacer** y **Deshacer plan**. Esta columna queda siempre visible a la derecha.
+- **Resultado**: cómo salió. Debajo puede decir **Deshecha**, el detalle de un rechazo o, en un cambio aplicado, la marca **sube más del 10%** con su %, y están los botones **Deshacer** y **Deshacer plan**. Esta columna queda siempre visible a la derecha.
 
 ## Botones y acciones
 

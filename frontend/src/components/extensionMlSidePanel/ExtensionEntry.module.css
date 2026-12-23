@@ -1,0 +1,46 @@
+/* A text-like button: small and quiet next to the page's header controls. */
+.entry {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-1) var(--space-2);
+  border: 0;
+  border-radius: var(--radius-base);
+  background: none;
+  font: inherit;
+  font-size: var(--font-xs);
+  color: var(--cf-text-secondary);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.entry:hover {
+  background: var(--cf-bg-hover);
+  color: var(--cf-text-primary);
+}
+
+.entry:focus-visible {
+  outline: 2px solid var(--cf-accent-blue);
+  outline-offset: 1px;
+}
+
+/* Installed and up to date: the version only. */
+.minimo {
+  color: var(--cf-text-tertiary);
+}
+
+/* A newer version is served: the icon with a small dot. */
+.aviso {
+  color: var(--cf-text-primary);
+}
+
+.punto {
+  position: absolute;
+  top: var(--space-1);
+  right: var(--space-1);
+  width: 0.375rem;
+  height: 0.375rem;
+  border-radius: var(--radius-full);
+  background: var(--cf-accent-orange);
+}

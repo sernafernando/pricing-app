@@ -1,0 +1,237 @@
+/* The Auditoría de stock view (approved mock v2): its KPI notes and its table cells. Tokens only. */
+
+/* "Valor a costo sin IVA · Dólar BNA de hoy $ 1.455,00 · …" under the cards. */
+.rateLine {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  margin: 0 0 var(--spacing-md);
+  font-size: var(--font-xs);
+  color: var(--cf-text-secondary);
+}
+
+.rate {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--cf-text-primary);
+}
+
+/* "N productos sin costo" under the value cards (L9): the totals leave that stock out, visibly. */
+.kpiNote {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin: calc(var(--spacing-md) * -1 + var(--space-1)) 0 var(--space-2);
+  font-size: var(--font-xs);
+  color: var(--tone-warning-fg);
+}
+
+.error {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  padding: 8px 12px;
+  border: 1px solid var(--tone-danger-border);
+  border-radius: var(--radius-base);
+  font-size: var(--font-sm);
+  color: var(--tone-danger-fg);
+  background: var(--tone-danger-bg);
+}
+
+/* Table cells. */
+.strong {
+  font-weight: var(--font-bold);
+}
+
+.usd {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--font-medium);
+  color: var(--cf-text-primary);
+  white-space: nowrap;
+}
+
+.ars,
+.figureNote {
+  font-family: var(--font-mono);
+  font-size: var(--font-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--cf-text-tertiary);
+  white-space: nowrap;
+}
+
+/* A product without anything to open keeps its name aligned with the others. */
+.togglePlaceholder {
+  flex-shrink: 0;
+  width: 24px;
+}
+
+.nodeNote {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px var(--space-1);
+  font-size: var(--font-xs);
+  color: var(--cf-text-secondary);
+}
+
+.code {
+  font-family: var(--font-mono);
+}
+
+.pcTag,
+.warning {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0 var(--spacing-xs);
+  border: 1px solid var(--tone-neutral-border);
+  border-radius: var(--radius-base);
+  background: var(--tone-neutral-bg);
+  white-space: nowrap;
+}
+
+.warning {
+  border-color: var(--tone-warning-border);
+  background: var(--tone-warning-bg);
+  color: var(--tone-warning-fg);
+}
+
+/* A product's or a variant's name in the regular weight, as the approved mock: its figures carry the emphasis. */
+.nodeName {
+  font-weight: var(--font-medium);
+}
+
+/* Promos aplicadas (promos-fila S2): the "Promo aplicada" badge's tag icon without its text, green with the
+ * publications with an applied promo, red with those without. */
+.promoCounts {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.promoCon,
+.promoSin {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  white-space: nowrap;
+}
+
+.promoCon {
+  color: var(--tone-success-fg);
+}
+
+.promoSin {
+  color: var(--tone-danger-fg);
+}
+
+/* "Ver por: Marca / Categoría / Producto" and the drill's way back (auditoria-stock-niveles S1). */
+.levelBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  margin-bottom: var(--spacing-sm);
+}
+
+.levelLabel {
+  font-size: var(--font-xs);
+  color: var(--cf-text-secondary);
+}
+
+.crumbs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  font-size: var(--font-sm);
+}
+
+.crumb {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--cf-accent-blue);
+  cursor: pointer;
+}
+
+.crumb:hover {
+  text-decoration: underline;
+}
+
+.crumbSep {
+  color: var(--cf-text-tertiary);
+}
+
+.crumbCurrent {
+  font-weight: var(--font-semibold);
+  color: var(--cf-text-primary);
+}
+
+/* A brand's or a category's name: the group's figures sum its products, its name reads a step above theirs. */
+.groupName {
+  font-weight: var(--font-semibold);
+}
+
+/* "Ver categorías" / "Ver productos" in a group's second line. */
+.drill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--cf-accent-blue);
+  cursor: pointer;
+}
+
+.drill:hover {
+  text-decoration: underline;
+}
+
+/* "ERP n · Full n" under the sales, coverage and rotation figures (auditoria-stock-niveles S3, S4). */
+.split {
+  font-family: var(--font-mono);
+  font-size: var(--font-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--cf-text-tertiary);
+  white-space: nowrap;
+}
+
+/* "N productos sin costo" beside a group's values. */
+.noCost {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: var(--font-xs);
+  color: var(--tone-warning-fg);
+  white-space: nowrap;
+}
+
+/* The Auditoría panel in Métricas ML: "Ver por" on the left, presets / columns / export on the right, the table, the pager. */
+.auditoria {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.auditoriaBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.auditoriaTools {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}

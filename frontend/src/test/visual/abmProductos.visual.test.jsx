@@ -21,7 +21,14 @@ import {
 } from '../../services/api';
 import { CAMPOS_SPECS, CATEGORIAS, LISTA, MAESTRO, MARCAS, SPECS_4874, TOTALES, VINCULOS } from './abmProductosFixtures';
 
+// The page asks one permission (nubimetrics.ver, the ficha's Mercado tab): without it, the ficha as before.
+vi.mock('../../contexts/PermisosContext', () => ({
+  usePermisos: () => ({ tienePermiso: () => false, cargandoPermisos: false }),
+}));
+
 vi.mock('../../services/api', () => ({
+  // The product ficha's Mercado tab (Nubimetrics) asks only on a click: never here.
+  nubimetricsAPI: { mercado: vi.fn() },
   // The product ficha reads its costo SI override (costo-si-override): none, read-only.
   costoSiOverrideAPI: {
     leer: vi.fn(() =>

@@ -129,15 +129,18 @@ def _call_vista_actual(db, **kwargs):
 
 
 def _call_gremio(db, **kwargs):
-    return export_mod.exportar_lista_gremio(db=db, current_user=_current_user(), **kwargs)
+    with patch("app.services.permisos_service.verificar_permiso", return_value=True):
+        return export_mod.exportar_lista_gremio(db=db, current_user=_current_user(), **kwargs)
 
 
 def _call_sugerido(db, **kwargs):
-    return export_mod.exportar_lista_sugerido(db=db, current_user=_current_user(), **kwargs)
+    with patch("app.services.permisos_service.verificar_permiso", return_value=True):
+        return export_mod.exportar_lista_sugerido(db=db, current_user=_current_user(), **kwargs)
 
 
 def _call_web_transferencia_lista(db, **kwargs):
-    return export_mod.exportar_lista_web_transferencia(db=db, current_user=_current_user(), **kwargs)
+    with patch("app.services.permisos_service.verificar_permiso", return_value=True):
+        return export_mod.exportar_lista_web_transferencia(db=db, current_user=_current_user(), **kwargs)
 
 
 def _call_web_transferencia(db, **kwargs):
@@ -293,6 +296,20 @@ class TestConMlaEstadoMlaNuevos7DiasAllEndpoints:
 
         codigos = _codigos_in_workbook(_response_bytes(response), codigo_col)
         assert codigos == {"COD1"}
+
+
+class TestIngresosAllExportEndpoints:
+    """D3d: the "Ingresos" filter (`ingreso` + `ingreso_dias`) narrows every export like the list does."""
+
+    @pytest.mark.parametrize("caller,codigo_col", _GET_ENDPOINTS)
+    def test_ingreso_narrows_to_the_reader_s_products(self, db, caller, codigo_col, ingresos_fijos) -> None:
+        _seed_products(db)
+        ingresos_fijos.reingresos = {2}
+
+        response = caller(db, ingreso="reingresos", ingreso_dias=30)
+
+        assert _codigos_in_workbook(_response_bytes(response), codigo_col) == {"COD2"}
+        assert ingresos_fijos.pedidos == [("reingresos", 30)]
 
 
 class TestTiendaOficialNotSilentlyNoop:

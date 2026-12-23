@@ -20,6 +20,9 @@ from sqlalchemy import Engine, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.api.endpoints import ventas_fuera_ml as ep_fuera
+
+# `.__wrapped__`: the Tienda Nube readers without their ventas_tn.ver_ganancia blanking (tested over HTTP in
+# tests/services/metricas_ml_legacy/test_endpoints_http_postgres.py).
 from app.api.endpoints import ventas_tienda_nube as ep_tn
 from app.scripts import agregar_metricas_fuera_ml as cron_fuera
 from app.scripts import agregar_metricas_tienda_nube as cron_tn
@@ -96,11 +99,17 @@ def test_the_old_endpoints_hide_the_rows_already_written_for_a_flagged_document(
     periodo = {"from_date": base.DESDE, "to_date": base.HASTA, "sucursal": None, "vendedor": None}
     filtros = {**periodo, "marca": None, "solo_sin_costo": False, "search": None}
 
-    operaciones = ep_fuera.get_operaciones_desde_metricas(**filtros, limit=100, offset=0, db=db, current_user={})
-    total = ep_fuera.get_operaciones_count(**filtros, db=db, current_user={})
-    stats = ep_fuera.get_ventas_fuera_ml_stats(**periodo, db=db, current_user={})
-    marcas = ep_fuera.get_ventas_fuera_ml_por_marca(**periodo, limit=50, db=db, current_user={})
-    top = ep_fuera.get_top_productos_fuera_ml(**periodo, limit=20, orden="unidades", db=db, current_user={})
+    operaciones = ep_fuera.get_operaciones_desde_metricas(
+        sm_alcance=None, ocultas=frozenset(), **filtros, limit=100, offset=0, db=db, current_user={}
+    )
+    total = ep_fuera.get_operaciones_count(sm_alcance=None, **filtros, db=db, current_user={})
+    stats = ep_fuera.get_ventas_fuera_ml_stats(sm_alcance=None, ocultas=frozenset(), **periodo, db=db, current_user={})
+    marcas = ep_fuera.get_ventas_fuera_ml_por_marca(
+        sm_alcance=None, ocultas=frozenset(), **periodo, limit=50, db=db, current_user={}
+    )
+    top = ep_fuera.get_top_productos_fuera_ml(
+        sm_alcance=None, **periodo, limit=20, orden="unidades", db=db, current_user={}
+    )
 
     assert [o["id_operacion"] for o in operaciones] == [vivo]
     assert total == {"total": 1}
@@ -125,13 +134,17 @@ def test_the_tienda_nube_endpoints_hide_the_rows_already_written_for_a_flagged_d
     sucursal = {**periodo, "sucursal": None, "vendedor": None}
     filtros = {**sucursal, "marca": None, "solo_sin_costo": False, "search": None}
 
-    operaciones = ep_tn.get_operaciones_tn_desde_metricas(**filtros, limit=100, offset=0, db=db, current_user={})
+    operaciones = ep_tn.get_operaciones_tn_desde_metricas.__wrapped__(
+        **filtros, limit=100, offset=0, db=db, current_user={}
+    )
     total = ep_tn.get_operaciones_tn_count(**filtros, db=db, current_user={})
-    stats = ep_tn.get_ventas_tienda_nube_stats(**sucursal, db=db, current_user={})
-    marcas = ep_tn.get_ventas_tienda_nube_por_marca(**sucursal, limit=50, db=db, current_user={})
-    top = ep_tn.get_top_productos_tienda_nube(**sucursal, limit=20, orden="unidades", db=db, current_user={})
-    categorias = ep_tn.get_ventas_tienda_nube_por_categoria(**periodo, limit=50, db=db, current_user={})
-    subcategorias = ep_tn.get_ventas_tienda_nube_por_subcategoria(
+    stats = ep_tn.get_ventas_tienda_nube_stats.__wrapped__(**sucursal, db=db, current_user={})
+    marcas = ep_tn.get_ventas_tienda_nube_por_marca.__wrapped__(**sucursal, limit=50, db=db, current_user={})
+    top = ep_tn.get_top_productos_tienda_nube.__wrapped__(
+        **sucursal, limit=20, orden="unidades", db=db, current_user={}
+    )
+    categorias = ep_tn.get_ventas_tienda_nube_por_categoria.__wrapped__(**periodo, limit=50, db=db, current_user={})
+    subcategorias = ep_tn.get_ventas_tienda_nube_por_subcategoria.__wrapped__(
         **periodo, categoria=None, limit=50, db=db, current_user={}
     )
 

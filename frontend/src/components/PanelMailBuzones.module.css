@@ -1,0 +1,264 @@
+/* Admin → Mail (direction A, owner 15/12): a plain table that stays a table, and the assignments in a side panel
+   that names the mailbox. Buttons come from the mail components so both screens share one control. */
+
+.container {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-md);
+}
+
+.encabezado {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-sm);
+}
+
+.titulo {
+  margin: 0;
+  font-size: var(--font-base);
+  font-weight: var(--font-semibold);
+  color: var(--text-primary);
+}
+
+.boton {
+  composes: boton from './mail/Mail.module.css';
+}
+
+.botonPrimario {
+  composes: botonPrimario from './mail/Mail.module.css';
+}
+
+.botonFantasma {
+  composes: botonFantasma from './mail/Mail.module.css';
+}
+
+.botonIcono {
+  composes: botonIcono from './mail/Mail.module.css';
+}
+
+.botonIconoFantasma {
+  composes: botonIconoFantasma from './mail/Mail.module.css';
+}
+
+/* ---------- Mailbox form ---------- */
+.formulario {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: var(--spacing-md);
+  padding: var(--spacing-lg);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-xl);
+  background: var(--bg-primary);
+}
+
+.campo {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xs);
+  color: var(--text-secondary);
+  font-size: var(--font-xs);
+  font-weight: var(--font-medium);
+}
+
+.input {
+  composes: input from '../styles/forms-tesla.css';
+}
+
+/* The mailbox password: a text input masked here, so no password manager takes this form for a sign-in. */
+.secreto {
+  -webkit-text-security: disc;
+}
+
+.ayuda {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--text-tertiary);
+  font-size: var(--font-xs);
+}
+
+.acciones {
+  width: 1%;
+  white-space: nowrap;
+}
+
+.accionesForm {
+  grid-column: 1 / -1;
+  display: flex;
+  gap: var(--spacing-sm);
+}
+
+/* ---------- Status messages ---------- */
+.mensaje {
+  padding: var(--spacing-sm) var(--spacing-md);
+  border-radius: var(--radius-lg);
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+}
+
+.ok {
+  box-shadow: inset 3px 0 0 var(--success);
+}
+
+.error {
+  box-shadow: inset 3px 0 0 var(--error);
+}
+
+/* ---------- Table: cells stay table cells, so the row borders line up ---------- */
+.tabla {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.tabla th {
+  height: 32px;
+  padding: 0 var(--spacing-md);
+  border-bottom: 1px solid var(--border-color);
+  color: var(--text-tertiary);
+  font-size: var(--font-xs);
+  font-weight: var(--font-medium);
+  text-align: center;
+}
+
+.tabla td {
+  padding: var(--spacing-md);
+  border-bottom: 1px solid var(--border-color);
+  color: var(--text-primary);
+  text-align: left;
+  vertical-align: middle;
+}
+
+.filaActiva td {
+  background: var(--bg-secondary);
+}
+
+.direccion {
+  font-weight: var(--font-medium);
+}
+
+.estado {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+}
+
+.punto {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-full);
+  background: var(--text-tertiary);
+}
+
+.puntoOk {
+  background: var(--success);
+}
+
+.puntoError {
+  background: var(--error);
+}
+
+.secundario {
+  margin: 0;
+  color: var(--text-tertiary);
+  font-size: var(--font-xs);
+}
+
+.errorTexto {
+  margin-top: 2px;
+  color: var(--error);
+  font-family: var(--font-mono);
+  font-size: var(--font-xs);
+}
+
+.personas {
+  color: var(--text-secondary);
+  line-height: 1.5;
+}
+
+.persona:not(:last-child)::after {
+  content: ', ';
+}
+
+.rol {
+  color: var(--text-tertiary);
+}
+
+.botones {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--spacing-xs);
+}
+
+/* ---------- Side panel: who sees a mailbox ---------- */
+.panel {
+  position: fixed;
+  top: var(--cf-topbar-height);
+  right: 0;
+  bottom: 0;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  width: 380px;
+  border-left: 1px solid var(--border-color);
+  background: var(--bg-primary);
+  box-shadow: var(--cf-shadow-modal);
+}
+
+.panelCabecera {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--spacing-sm);
+  padding: var(--spacing-lg);
+  border-bottom: 1px solid var(--border-color);
+}
+
+.panelCabecera > div {
+  flex: 1;
+  min-width: 0;
+}
+
+.panelTitulo {
+  margin: 0 0 var(--spacing-xs);
+  font-size: var(--font-base);
+  font-weight: var(--font-semibold);
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.panelCuerpo {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--spacing-md) var(--spacing-lg);
+  overflow-y: auto;
+}
+
+.grupo {
+  margin: var(--spacing-md) 0 var(--spacing-xs);
+  color: var(--text-tertiary);
+  font-size: var(--font-xs);
+  font-weight: var(--font-medium);
+}
+
+.grupo:first-child {
+  margin-top: 0;
+}
+
+.check {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.panelPie {
+  display: flex;
+  gap: var(--spacing-sm);
+  padding: var(--spacing-md) var(--spacing-lg);
+  border-top: 1px solid var(--border-color);
+}

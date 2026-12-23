@@ -25,7 +25,8 @@ class TestSyncMLAuthGuard:
 class TestSyncMLAuthenticated:
     """ML sync endpoints respond correctly to authenticated requests."""
 
-    def test_listar_listas_returns_pricelists(self, client, auth_headers):
+    def test_listar_listas_returns_pricelists(self, client, auth_headers, rol_ventas, grant_permiso):
+        grant_permiso(rol_ventas, "admin.ver_panel")  # the backend asks for it now (same class as #2742)
         response = client.get("/api/sync-ml/listas", headers=auth_headers)
         assert response.status_code == 200
         body = response.json()

@@ -39,7 +39,7 @@ const FILTER_KEYS = {
 // The search inside a product filter dropdown (`ProductFiltersPanel`'s `data-filter-search`).
 const FILTER_SEARCH = '[data-filter-search]';
 const NO_ROW = 'Posicionate sobre una publicación (flecha abajo) para usar este atajo';
-const NO_EXTENSION =
+export const NO_EXTENSION =
   'Alt+K abre el catálogo en el panel lateral: instalá la extensión ML Side Panel (o recargá la página)';
 
 function copyAction(event) {
@@ -168,7 +168,7 @@ function moveFocus(event) {
  * - The arrows, PageUp/PageDown (ten rows) and Home/End move the focus over the list's rows; ArrowDown with no row
  *   focused (and nothing else focused) enters on the first one. Enter opens the focused row (the table's own key; Ctrl+Enter opens it in ML).
  * - Ctrl+I (Cmd+I) opens Productos' information of the focused row's product (`onShowInfo(key)`), as in Productos.
- * - Ctrl+F focuses the search, Ctrl+E exports (only where the view can: `onExport` absent leaves it to the browser),
+ * - Ctrl+F focuses the search where the table find is not shown (`ctrlFOwnedByFind`: the find takes it), Ctrl+E exports (only where the view can: `onExport` absent leaves it to the browser),
  *   `?` toggles the help.
  * - Ctrl+F1/F2/F3 (or Ctrl+Shift+1/2/3) copy the focused publication's product code and its two ML links.
  * - 0-7 paint the focused row (`onPaintRow(key, color)`, 0 = no color: a publication alone, a product row its
@@ -202,6 +202,7 @@ function moveFocus(event) {
  */
 export default function usePublicacionesMLKeyboard({
   searchRef,
+  ctrlFOwnedByFind,
   findRow,
   onExport,
   onPaintRow,
@@ -223,7 +224,7 @@ export default function usePublicacionesMLKeyboard({
   // No dependency array on purpose (the latest-ref pattern): it copies the values after every render.
   const props = useRef({});
   useLayoutEffect(() => {
-    props.current = { searchRef, findRow, onExport, onPaintRow, onToggleRow, onExtendRow, onCycleLayer, onCycleMode, onBulkAction, onOpenFilter, onToggleAutoRecalc, onShowInfo, onToggleHelp, keepRowOnEscape, showToast };
+    props.current = { searchRef, ctrlFOwnedByFind, findRow, onExport, onPaintRow, onToggleRow, onExtendRow, onCycleLayer, onCycleMode, onBulkAction, onOpenFilter, onToggleAutoRecalc, onShowInfo, onToggleHelp, keepRowOnEscape, showToast };
   });
 
   useEffect(() => {
@@ -284,6 +285,7 @@ export default function usePublicacionesMLKeyboard({
     const handleKeyDown = (event) => {
       const {
         searchRef: search,
+        ctrlFOwnedByFind: findOwnsCtrlF,
         onExport: exportView,
         onToggleHelp: toggleHelp,
         onPaintRow: paintRow,
@@ -316,7 +318,8 @@ export default function usePublicacionesMLKeyboard({
         return;
       }
       // `code`, not `key`: Caps Lock turns the key into 'F' / 'E'.
-      if (event.ctrlKey && !event.shiftKey && !event.altKey && event.code === 'KeyF' && search?.current) {
+      // The table find takes it where it is shown (useTableFind): this one only where it is not.
+      if (event.ctrlKey && !event.shiftKey && !event.altKey && event.code === 'KeyF' && !findOwnsCtrlF && search?.current) {
         event.preventDefault();
         search.current.focus();
         return;

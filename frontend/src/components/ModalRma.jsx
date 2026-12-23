@@ -118,10 +118,12 @@ export default function ModalRma({ caso, onClose }) {
     const buscarProductos = async () => {
       setBuscandoProducto(true);
       try {
-        const { data } = await api.get('/productos', {
-          params: { search: debouncedSearchProducto, page_size: 10, page: 1 },
+        // RMA's own search: it keeps the ERP cost the item price falls back to ('RMA tiene que ver los costos'),
+        // which GET /productos blanks without productos.ver_costos.
+        const { data } = await api.get('/rma-seguimiento/productos/buscar', {
+          params: { search: debouncedSearchProducto, limite: 10 },
         });
-        if (!cancelled) setProductoResults(data.productos || []);
+        if (!cancelled) setProductoResults(data || []);
       } catch {
         if (!cancelled) setProductoResults([]);
       } finally {

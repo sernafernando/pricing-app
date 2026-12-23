@@ -1,0 +1,218 @@
+import { useEffect, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { MessageCircle } from 'lucide-react';
+import api from '../services/api';
+import { useAuthStore } from '../store/authStore';
+import { useDebounce } from '../hooks/useDebounce';
+import ChatLista from '../components/whatsappBandeja/ChatLista';
+import { CarpetasRiel, CarpetasSelect } from '../components/whatsappBandeja/Carpetas';
+import { BANDEJA, TODOS, paramsOrganizacion } from '../components/whatsappBandeja/organizacion';
+import { useOrganizacion } from '../components/whatsappBandeja/useOrganizacion';
+import GestionarOrganizacion from '../components/whatsappBandeja/GestionarOrganizacion';
+import { usePermisos } from '../contexts/PermisosContext';
+import { SeccionesMenu, SeccionesSeparadores } from '../components/whatsappBandeja/Secciones';
+import { ajustar, columnasGrilla, plegarCarpetas } from '../components/whatsappBandeja/secciones';
+import { useAncho, useEscritorio, useSecciones } from '../components/whatsappBandeja/useSecciones';
+import Conversacion from '../components/whatsappBandeja/Conversacion';
+import { motivo } from '../components/whatsappBandeja/formato';
+import styles from '../components/whatsappBandeja/WhatsappBandeja.module.css';
+
+const POR_PAGINA = 50;
+// Filters a link may open the inbox on (the backend's `filtro`).
+const FILTROS_LINK = ['mios', 'sin_responder', 'por_vincular', 'internos'];
+
+/**
+ * WhatsApp inbox (WAHA bandeja B3; owner L20-L21, artboard design/whatsapp-inbox/01): the stored chats the user may
+ * read (`GET /whatsapp/chats`, `whatsapp.ver`, limited to his lines), the selected conversation and its customer panel
+ * (B4). Replying from Pricing comes in B6, so the reply box is shown disabled. On a desktop screen each user orders and
+ * resizes the sections (owner 04/12), saved for him; the phone layout does not change.
+ * Folders and flags (owner L6-L8): my folders beside the list like a mailbox (a select below the desktop width) and
+ * the flags as filters, both combined with the line, filter and search; "Todos los chats" keeps the list as it was.
+ * On a desktop screen the folders are one more section (owner 22/12): moved from Secciones and folded to a rail.
+ */
+export default function WhatsappBandeja() {
+  const [linea, setLinea] = useState(null);
+  // `?filtro=<key>` (Inicio → Mis pendientes): start on that filter; like `?chat=` it then leaves the address.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [filtro, setFiltro] = useState(() => (FILTROS_LINK.includes(searchParams.get('filtro')) ? searchParams.get('filtro') : null));
+  const [q, setQ] = useState('');
+  const [carpeta, setCarpeta] = useState(TODOS);
+  const [etiqueta, setEtiqueta] = useState(null);
+  const [organizando, setOrganizando] = useState(false);
+  const org = useOrganizacion();
+  const { tienePermiso } = usePermisos();
+  const buscado = useDebounce(q.trim(), 300);
+  const [datos, setDatos] = useState(null);
+  const [lineas, setLineas] = useState([]);
+  const [cargando, setCargando] = useState(true);
+  const [error, setError] = useState(null);
+  // `?chat=<id>`: a link from elsewhere in Pricing (the Métricas por fuera Clientes ranking) opens that chat; one the
+  // user may not read says so, like any chat that cannot be opened.
+  // The link then leaves the address, so going back to the list and reloading does not open it again.
+  const [elegido, setElegido] = useState(() => {
+    const chat = searchParams.get('chat');
+    return chat && /^\d+$/.test(chat) ? Number(chat) : null;
+  });
+  const chatLink = searchParams.get('chat');
+  const filtroLink = searchParams.get('filtro');
+  useEffect(() => {
+    if (chatLink === null && filtroLink === null) return;
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.delete('chat');
+        next.delete('filtro');
+        return next;
+      },
+      { replace: true },
+    );
+  }, [chatLink, filtroLink, setSearchParams]);
+  const [ahora] = useState(() => new Date());
+  const [refresco, setRefresco] = useState(0); // bumped after a change in the customer panel
+
+  const consulta = useRef(0); // bumps on every new line / filter / search
+  const paginaRef = useRef(null);
+  const escritorio = useEscritorio();
+  const usuarioId = useAuthStore((state) => state.user?.id);
+  const { secciones, cambiar, restablecer } = useSecciones(escritorio, usuarioId);
+
+  // A folder or flag deleted (here or elsewhere) is no longer asked for: back to every chat / no flag.
+  const carpetaVigente =
+    carpeta === TODOS || carpeta === BANDEJA || org.carpetas.some((c) => c.id === carpeta) ? carpeta : TODOS;
+  const etiquetaVigente = org.etiquetas.some((e) => e.id === etiqueta) ? etiqueta : null;
+  const conOrganizacion = org.disponible ? paramsOrganizacion(carpetaVigente, etiquetaVigente) : {};
+  const claveOrganizacion = JSON.stringify(conOrganizacion);
+
+  const parametros = (offset) => {
+    const params = { limit: POR_PAGINA, offset, ...conOrganizacion };
+    if (linea) params.phone_id = linea;
+    if (filtro) params.filtro = filtro;
+    if (buscado) params.q = buscado;
+    return params;
+  };
+
+  useEffect(() => {
+    let vigente = true;
+    consulta.current += 1;
+    setCargando(true);
+    setError(null);
+    const params = parametros(0);
+    api
+      .get('/whatsapp/chats', { params })
+      .then(({ data }) => {
+        if (!vigente) return;
+        setDatos(data);
+        setLineas(data.lineas);
+      })
+      .catch((e) => vigente && setError(motivo(e, 'No se pudieron traer los chats.')))
+      .finally(() => vigente && setCargando(false));
+    return () => {
+      vigente = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `parametros` reads exactly these
+  }, [linea, filtro, buscado, refresco, claveOrganizacion]);
+
+  const mas = () => {
+    setCargando(true);
+    const params = parametros(datos.items.length);
+    const pedido = consulta.current;
+    api
+      .get('/whatsapp/chats', { params })
+      // A page asked for another line, filter or search arrives late: dropped, never appended to the new list.
+      .then(({ data }) => pedido === consulta.current && setDatos((actual) => ({ ...data, items: [...actual.items, ...data.items] })))
+      .catch((e) => pedido === consulta.current && setError(motivo(e, 'No se pudieron traer más chats.')))
+      .finally(() => pedido === consulta.current && setCargando(false));
+  };
+
+  // Without an open chat there is no customer panel: its column is left out so the empty conversation fills the rest.
+  const anchoPagina = useAncho(paginaRef, escritorio);
+  // The sections offered: the folders only when they can be read.
+  const visibles = secciones.orden.filter((k) => k !== 'carpetas' || org.disponible);
+  // The sections shown (no panel without an open chat), as they fit on the page: the conversation keeps 360 px.
+  const enGrilla = ajustar({ ...secciones, orden: visibles.filter((k) => k !== 'panel' || elegido) }, anchoPagina);
+  const estilo = escritorio
+    ? {
+        '--wa-columnas': columnasGrilla(enGrilla),
+        ...Object.fromEntries(enGrilla.orden.map((k, i) => [`--wa-orden-${k}`, String(i)])),
+      }
+    : undefined;
+
+  const carpetasProps = {
+    carpetas: org.carpetas,
+    conteos: datos?.carpetas,
+    carpeta: carpetaVigente,
+    onCarpeta: setCarpeta,
+    onOrganizar: () => setOrganizando(true),
+  };
+  const plegada = secciones.carpetasPlegada;
+
+  return (
+    <div className={styles.bandeja}>
+    <div
+      ref={paginaRef}
+      data-secciones
+      className={`${styles.pagina} ${escritorio ? styles.ajustable : ''} ${elegido ? styles.conChat : ''}`}
+      style={estilo}
+    >
+      <h1 className={styles.oculto}>WhatsApp</h1>
+      {escritorio && org.disponible && (
+        <CarpetasRiel {...carpetasProps} plegada={plegada} onPlegar={() => cambiar((s) => plegarCarpetas(s, !plegada))} />
+      )}
+      <ChatLista
+        lineas={lineas}
+        linea={linea}
+        onLinea={setLinea}
+        q={q}
+        onQ={setQ}
+        filtro={filtro}
+        onFiltro={setFiltro}
+        datos={datos}
+        cargando={cargando}
+        error={error}
+        elegido={elegido}
+        onElegir={setElegido}
+        onMas={mas}
+        ahora={ahora}
+        acciones={
+          escritorio && <SeccionesMenu secciones={secciones} visibles={visibles} onCambiar={cambiar} onRestablecer={restablecer} />
+        }
+        carpetaSelect={!escritorio && org.disponible && <CarpetasSelect {...carpetasProps} />}
+        etiquetas={org.disponible ? org.etiquetas : []}
+        etiqueta={etiquetaVigente}
+        onEtiqueta={setEtiqueta}
+      />
+      {elegido ? (
+        <Conversacion
+          key={elegido}
+          chatId={elegido}
+          ahora={ahora}
+          onCambio={() => setRefresco((n) => n + 1)}
+          onElegir={setElegido}
+          onVolver={() => setElegido(null)}
+          organizacion={
+            org.disponible
+              ? { carpetas: org.carpetas, etiquetas: org.etiquetas, onEtiqueta: setEtiqueta, onOrganizar: () => setOrganizando(true) }
+              : null
+          }
+        />
+      ) : (
+        <section className={`${styles.conversacion} ${styles.sinChat}`} aria-label="Conversación">
+          <MessageCircle size={32} aria-hidden="true" />
+          <p>Elegí un chat para ver la conversación</p>
+        </section>
+      )}
+      {escritorio && <SeccionesSeparadores secciones={enGrilla} onCambiar={cambiar} contenedor={paginaRef} />}
+    </div>
+      {organizando && (
+        <GestionarOrganizacion
+          org={org}
+          puedeGlobales={tienePermiso('whatsapp.etiquetas_globales')}
+          onClose={() => {
+            setOrganizando(false);
+            setRefresco((n) => n + 1); // the list's flags and folder counts follow the changes
+          }}
+        />
+      )}
+    </div>
+  );
+}

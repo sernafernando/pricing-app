@@ -6,7 +6,7 @@
  * never the live Mercado Libre one.
  */
 import { useEffect, useState } from 'react';
-import api, { productosAPI } from '../../services/api';
+import { productosAPI } from '../../services/api';
 import { Field, Fields, Section } from '../publicacionesMl/panel/PanelParts';
 import ProductPurchases from '../publicacionesMl/panel/ProductPurchases';
 import PublicationStatusPill from '../publicacionesMl/PublicationStatusPill';
@@ -17,12 +17,12 @@ import { SugeridoCell } from './SugeridoCell';
 import { GremioCell } from './GremioCell';
 import { WebTransfCell } from './WebTransfCell';
 import { AccionesCell } from './AccionesCell';
-import { HistorialCambios } from './HistorialCambios';
+import ProductChangesTab from '../publicacionesMl/panel/ProductChangesTab';
 import { COLORES_DISPONIBLES } from './tiendaCellUtils';
 import styles from './TiendaPanel.module.css';
+import { enDolares, montoOtraMoneda } from '../../utils/tiendaMoneda';
 
 const CUOTAS = ['3', '6', '9', '12'];
-const DOS_DECIMALES = { minimumFractionDigits: 2, maximumFractionDigits: 2 };
 
 /** One price line: its name on the left, the table's cell (full detail, never "Filas finas") on the right. */
 function Precio({ label, children }) {
@@ -34,25 +34,25 @@ function Precio({ label, children }) {
   );
 }
 
-/** The Gremio price in the currency the table is not showing, so the panel has both (ARS and USD). */
-function GremioOtraMoneda({ p, ctx }) {
-  const { vistaModoPrecioGremioUSD, dolarVenta } = ctx;
-  if (!p.precio_gremio_sin_iva || !dolarVenta) return null;
-  const texto = vistaModoPrecioGremioUSD
-    ? `$ ${p.precio_gremio_sin_iva.toLocaleString('es-AR', DOS_DECIMALES)}`
-    : `U$S ${(p.precio_gremio_sin_iva / dolarVenta).toLocaleString('es-AR', DOS_DECIMALES)}`;
+/** A price in the currency the table is not showing, so the panel has both (ARS and USD), for Gremio and Sugerido. */
+function OtraMoneda({ valor, toggle, dolarVenta }) {
+  const texto = valor ? montoOtraMoneda(valor, enDolares(toggle, dolarVenta), dolarVenta) : null;
+  if (!texto) return null;
   return <div className={styles.secundario}>{texto} sin IVA</div>;
 }
 
-/** Precios: every price with the detail "Filas finas" hides (c/ SO, rebate block, markups, cards), editable. */
+/** Precios: every price with the detail "Filas finas" hides (c/ SO, the Clásica promo, markups), editable. */
 export function PreciosTab({ p, ctx, puedeVerWebTarjeta }) {
   return (
     <div className={styles.precios}>
       <Precio label="Precio Clásica"><ClasicaCell p={p} ctx={ctx} /></Precio>
-      <Precio label="Precio Sugerido"><SugeridoCell p={p} ctx={ctx} /></Precio>
+      <Precio label="Precio Sugerido">
+        <SugeridoCell p={p} ctx={ctx} />
+        <OtraMoneda valor={p.precio_sugerido_sin_iva} toggle={ctx.vistaModoPrecioSugeridoUSD} dolarVenta={ctx.dolarVenta} />
+      </Precio>
       <Precio label="Precio Gremio">
         <GremioCell p={p} ctx={ctx} />
-        <GremioOtraMoneda p={p} ctx={ctx} />
+        <OtraMoneda valor={p.precio_gremio_sin_iva} toggle={ctx.vistaModoPrecioGremioUSD} dolarVenta={ctx.dolarVenta} />
       </Precio>
       <Precio label="Web Transf."><WebTransfCell p={p} ctx={ctx} /></Precio>
       {/* Same gate as the table's column: without the permission it is not there. */}
@@ -190,18 +190,12 @@ function Estado({ lectura, cargando, error, children }) {
   return children;
 }
 
-const leerHistorial = (itemId) => api.get(`/productos/${itemId}/auditoria`);
-
-/** Historial: the change history the Acciones history button shows, in the panel. */
+/**
+ * Auditoría (auditoria-pestana S2): the product's audit, the same log the Acciones history button and the old Productos
+ * "Historial de Cambios" show, paged, loaded when the tab opens. The Publicaciones ML panels show it too.
+ */
 export function HistorialTab({ p }) {
-  const lectura = useLectura(leerHistorial, p.item_id);
-  return (
-    <Estado lectura={lectura} cargando="Cargando historial…" error="No se pudo cargar el historial.">
-      <div className={styles.historial}>
-        <HistorialCambios datos={Array.isArray(lectura.data) ? lectura.data : []} />
-      </div>
-    </Estado>
-  );
+  return <ProductChangesTab key={p.item_id} productItemId={p.item_id} />;
 }
 
 /** Acciones: today's Acciones column buttons, same handlers and permissions, with their names. */

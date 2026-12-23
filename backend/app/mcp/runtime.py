@@ -1,7 +1,7 @@
 """The MCP endpoint (`/api/mcp`, streamable HTTP, stateless) mounted inside the FastAPI app.
 
 - Auth: the official SDK's bearer middleware with our `TokenVerifier` (opaque tokens from app.mcp.store, bound
-  to this resource). Missing/invalid token -> 401 with `WWW-Authenticate: Bearer resource_metadata=...`.
+  to this resource). Missing/invalid token -> 401 with `WWW-Authenticate: Bearer resource_metadata=..., scope=...`.
 - Tools: app.mcp.tools, listed with schemas derived from the backing endpoints and executed as the user.
 - Write tools (app.mcp.write.tools): listed and callable only with a `pricing.write` token; plan -> confirm -> apply.
 - Every call is rate limited per user and written to `mcp_tool_calls`.
@@ -35,7 +35,7 @@ from starlette.types import Receive, Scope, Send
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.rate_limit import limiter
-from app.mcp import store, tools
+from app.mcp import lectura, store, tools
 from app.mcp.write import tools as write_tools
 from app.mcp.write.context import ORIGEN_MCP, WriteContext, WriteError
 from app.models.mcp_oauth import McpConnection, McpToolCall
@@ -79,7 +79,11 @@ class McpRuntime:
         base = base.rstrip("/")
         try:
             openapi = self._app_getter().openapi()
-            catalog = {**tools.build_catalog(openapi), **write_tools.build_catalog(openapi)}
+            catalog = {
+                **tools.build_catalog(openapi),
+                **write_tools.build_catalog(openapi),
+                **lectura.build(openapi),
+            }
         except Exception:  # noqa: BLE001 - a broken catalog must not take the app down; MCP stays off (404)
             logger.exception("MCP disabled: the tool catalog could not be built")
             yield
@@ -105,7 +109,7 @@ class McpRuntime:
         if self._asgi is None:
             await JSONResponse({"detail": "Not Found"}, status_code=404)(scope, receive, send)
             return
-        await self._asgi(scope, receive, send)
+        await self._asgi(scope, receive, _with_challenge_scope(send))
 
     # ------------------------------------------------------------ token verification
 
@@ -126,6 +130,11 @@ class McpRuntime:
         with self.db_session() as db:
             usuario = store.load_user(db, usuario_id)
             return bool(usuario and store.has_permission(db, usuario, PERMISO_VER_COSTOS))
+
+    def _permisos(self, usuario_id: int, codigos: frozenset[str]) -> frozenset[str]:
+        with self.db_session() as db:
+            usuario = store.load_user(db, usuario_id)
+            return store.granted(db, usuario, codigos) if usuario else frozenset()
 
     def _client_name(self, connection_id: int) -> str:
         with self.db_session() as db:
@@ -166,6 +175,9 @@ class McpRuntime:
                 raise tools.ToolCallError("Demasiadas consultas: esperá un minuto", status="limited")
             if name in write_tools.NAMES:
                 result = await self._call_write(tool, arguments, claims, token.scopes if token else [])
+            elif name in lectura.NAMES:
+                permisos = await anyio.to_thread.run_sync(self._permisos, grant["usuario_id"], lectura.codigos())
+                result = await lectura.run(tool, arguments, claims["username"], permisos)
             else:
                 can_see_costs = tool.spec.strip_costs and await anyio.to_thread.run_sync(
                     self._can_see_costs, grant["usuario_id"]
@@ -210,6 +222,27 @@ def _token_scopes() -> list[str]:
     return list(token.scopes) if token else []
 
 
+# The SDK's 401 challenge names only resource_metadata. MCP clients pick the scopes to request from the challenge's
+# `scope` first (MCP authorization, scope selection), so without it ChatGPT asked for pricing.read only. Advertise
+# every scope we support; what a connection really gets is still decided at consent (store.granted_scope).
+_CHALLENGE_SCOPE = f', scope="{" ".join(store.SUPPORTED_SCOPES)}"'.encode()
+
+
+def _with_challenge_scope(send: Send) -> Send:
+    async def wrapped(message: dict[str, Any]) -> None:
+        if message["type"] == "http.response.start" and message.get("status") == 401:
+            headers = [
+                (name, value + _CHALLENGE_SCOPE)
+                if name.lower() == b"www-authenticate" and b"scope=" not in value
+                else (name, value)
+                for name, value in message.get("headers", [])
+            ]
+            message = {**message, "headers": headers}
+        await send(message)
+
+    return wrapped
+
+
 class _TokenVerifier:
     def __init__(self, runtime: McpRuntime) -> None:
         self._runtime = runtime
@@ -242,13 +275,16 @@ class _PricingMcpServer(MCPServer):
             instructions=(
                 "Pricing app data (Publicaciones ML, Métricas ML, promos, ventas) with the permissions of the "
                 "connected user. Amounts follow the app; ask before assuming a PM when a name is ambiguous. "
+                "Other screens of the app are queried with pricing_catalogo (lists what this user can open, with its "
+                "parameters) and then pricing_consultar (read only). "
                 "Connections with pricing.write also get write tools (promos, list prices, cuotas, mayorista, "
                 "pause/activate, undo). Every write is two calls: modo 'plan' shows exactly what would change and "
                 "returns plan_id + confirm_token; show it to the person and only after they confirm call again with "
                 "modo 'aplicar'. Each order needs a motivo and its limites (max_items, max_cambio_pct, "
-                "min_markup_pct, ...): they come from the person, never invent them; ask if missing. Prices never move "
-                "more than 10% per change. Every applied change is listed in Acciones IA and can be undone "
-                "(acciones_recientes, accion_deshacer)."
+                "min_markup_pct, ...): they come from the person, never invent them; ask if missing. A price never "
+                "drops more than 10% per change; an increase over 10% (up to +100%) is listed in the plan's "
+                "subas_mayores_10 and needs the person's confirmation. Every applied change is listed in Acciones IA "
+                "and can be undone (acciones_recientes, accion_deshacer)."
             ),
             token_verifier=_TokenVerifier(runtime),
             auth=AuthSettings(

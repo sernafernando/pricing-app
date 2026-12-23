@@ -1,8 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
-import { Columns3, X } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { Columns3, IdCard, MessageCircle, X } from 'lucide-react';
 import api from '../../services/api';
+import { usePermisos } from '../../contexts/PermisosContext';
+import { pedirChats } from './clientesChats';
+import { MIN_RESIZE_WIDTH, layoutView, useLayoutStore } from '../../hooks/useColumnLayout';
 import TableShell from '../kit/TableShell';
+import ProductFiltersPanel from '../shared/ProductFiltersPanel';
 import ClienteContacto from './ClienteContacto';
+import ClienteLlamadas from './ClienteLlamadas';
 import { formatMoney } from '../../utils/formatMoney';
 import { formatDeltaPct, formatPct, formatUnits } from '../../utils/metricasMlFormat';
 import { formatDateOnly } from '../../utils/dateUtils';
@@ -33,7 +39,77 @@ const ticket = (row, conIva) => (conIva ? (row.compras ? row.ventas_con_iva / ro
 // A late customer reads in Sin comprar itself (red, with its rhythm in the tooltip): its own column waits in the picker,
 // so the default columns fit a 1440 screen.
 const DEFAULT_VISIBLE = ['vendedores', 'unidades', 'venta', 'compras', 'ticket', 'ultima_compra', 'dias_sin_comprar', 'variacion_pct'];
+
+// The customer's GBP code as a number (company 1 `cust_id`); a customer known only by name has none.
+const custId = (codigo) => (codigo && /^\d+$/.test(codigo.trim()) ? Number(codigo) : null);
+
+// What the ranking can be by (Daniela D1: "por unidades netas de devoluciones o por importe sin IVA").
+const RANKING_POR = ['venta', 'unidades'];
+
+/**
+ * The ranking (metricas-fuera-ranking-clientes L1, Daniela D1): each customer's position, highest first and ties by
+ * name, by the Venta shown (with or without VAT) or by its units net of returns (`por`: the last of the two the table
+ * was sorted by), and its share of the Venta total; both stay put while the table is sorted by another column.
+ */
+function rankear(rows, conIva, por) {
+  const venta = ventaKey(conIva);
+  const key = por === 'unidades' ? 'unidades' : venta;
+  const total = rows.reduce((sum, row) => sum + (row[venta] ?? 0), 0);
+  const orden = [...rows].sort((a, b) => (b[key] ?? 0) - (a[key] ?? 0) || (a.nombre ?? '').localeCompare(b.nombre ?? ''));
+  const puesto = new Map(orden.map((row, index) => [row.cliente, index + 1]));
+  return rows.map((row) => ({
+    ...row,
+    posicion: puesto.get(row.cliente),
+    participacion: total ? ((row[venta] ?? 0) / total) * 100 : null,
+  }));
+}
+
+// A link inside a row: it goes where it says and never opens the row's detail.
+const sinDetalle = (event) => event.stopPropagation();
+
+/**
+ * The Cliente cell: position, name, and the links that tie the customer to the rest of Pricing (L2: "que todo tenga
+ * que ver con todo"): its WhatsApp chat in the inbox when the user reads one, and its ficha in Clientes.
+ */
+function ClienteCelda({ row, conFicha }) {
+  const cust = custId(row.codigo);
+  return (
+    <span className={styles.clienteCelda}>
+      <span className={styles.puesto} aria-label={`Puesto ${row.posicion}`}>
+        {row.posicion}
+      </span>
+      <span className={styles.nombre} title={row.nombre}>
+        {row.nombre}
+      </span>
+      {row.chat_id && (
+        <Link
+          to={`/whatsapp?chat=${row.chat_id}`}
+          className={styles.enlace}
+          aria-label={`WhatsApp de ${row.nombre}`}
+          title="Abrir el chat de WhatsApp"
+          onClick={sinDetalle}
+        >
+          <MessageCircle size={14} aria-hidden="true" />
+        </Link>
+      )}
+      {conFicha && cust && (
+        <Link
+          to={`/clientes?cliente=${cust}`}
+          className={styles.enlace}
+          aria-label={`Ficha de ${row.nombre}`}
+          title="Abrir la ficha del cliente"
+          onClick={sinDetalle}
+        >
+          <IdCard size={14} aria-hidden="true" />
+        </Link>
+      )}
+    </span>
+  );
+}
 const PROFIT = ['costo', 'total_gauss', 'markup_pct'];
+// The view's column widths, per user on the server like the other tables (owner L3: "hacé que las columnas se pueda
+// resizear").
+const CLIENTES_VISTA = 'metricas_clientes';
 
 function Desde({ label, desde }) {
   if (!desde) return label;
@@ -83,25 +159,25 @@ function Condicion({ row }) {
 }
 
 /** Every column of the view; the first (Cliente) is always shown and pinned. */
-function columnas({ costo, conIva, desde }) {
-  const numero = (key, header, render, sortValue) => ({ key, header, sortable: true, align: 'right', fit: true, render, sortValue });
-  const dato = (key, header, render = (row) => texto(row[key])) => ({ key, header, sortable: true, fit: true, render });
+function columnas({ costo, conIva, desde, conFicha }) {
+  // A `width` is the least a fit column takes: with one on every column the table is the sum of its columns from the
+  // first paint, not full width until the browser has measured them.
+  const numero = (key, header, render, sortValue) => ({ key, header, sortable: true, align: 'right', fit: true, width: 72, render, sortValue });
+  const dato = (key, header, render = (row) => texto(row[key])) => ({ key, header, sortable: true, fit: true, width: 96, render });
   return [
     {
       key: 'nombre',
       header: 'Cliente',
       sortable: true,
-      width: 200,
+      width: 207,
       // One line: a long name is cut, the whole of it in the tooltip.
-      render: (row) => (
-        <span className={styles.nombre} title={row.nombre}>
-          {row.nombre}
-        </span>
-      ),
+      render: (row) => <ClienteCelda row={row} conFicha={conFicha} />,
     },
     { key: 'vendedores', header: 'Vendedor', sortable: true, width: 135, render: (row) => <Vendedores row={row} /> },
     numero('unidades', 'Unidades', (row) => formatUnits(row.unidades)),
-    numero('venta', `Venta ${ivaTexto(conIva)}`, (row) => money(row[ventaKey(conIva)]), (row) => row[ventaKey(conIva)]),
+    // Its header ("Venta sin IVA" and the sort arrow) is wider than its figures: its least width keeps it whole.
+    { ...numero('venta', `Venta ${ivaTexto(conIva)}`, (row) => money(row[ventaKey(conIva)]), (row) => row[ventaKey(conIva)]), width: 132 },
+    numero('participacion', '% del total', (row) => formatPct(row.participacion)),
     numero('compras', 'Compras', (row) => INT_FORMAT.format(row.compras)),
     numero('ticket', 'Ticket prom.', (row) => money(ticket(row, conIva)), (row) => ticket(row, conIva)),
     dato('ultima_compra', 'Última compra', (row) => fecha(row.ultima_compra)),
@@ -302,7 +378,8 @@ function Compras({ row, params, conIva }) {
   );
 }
 
-/** A customer's detail (Daniela D1): what it bought, how much and when, and its data from GBP. */
+/** A customer's detail (Daniela D1): what it bought, how much and when, its data from GBP, its own contacts, and its
+ * calls and last contact (anura-etapa1, Daniela D4b). */
 function Detalle({ row, params, conIva, onClose, onContacto }) {
   return (
     <section className={styles.detalle} aria-label={`Cliente ${row.nombre}`}>
@@ -333,6 +410,8 @@ function Detalle({ row, params, conIva, onClose, onContacto }) {
       <ClienteContacto key={row.cliente} row={row} onChange={onContacto} />
       <h4 className={styles.comprasTitulo}>Compras del período</h4>
       <Compras row={row} params={params} conIva={conIva} />
+      <h4 className={styles.comprasTitulo}>Llamadas y último contacto</h4>
+      <ClienteLlamadas cliente={row.cliente} nombre={row.nombre} canal={params?.canal} />
     </section>
   );
 }
@@ -344,24 +423,56 @@ function Detalle({ row, params, conIva, onClose, onContacto }) {
  * switch (`conIva`); cost, Total Gauss and markup are offered only when the backend sends them (the por fuera profit
  * view), on the page's cost basis (`costo`). A row opens the customer's detail.
  */
-export default function ClientesResumen({ params, costo, conIva = false }) {
+// Each profit column's figure in `figurasOcultas` (metricas-vendedor-scope S3).
+const FIGURA = { costo: 'costo', total_gauss: 'total_gauss', markup_pct: 'markup' };
+const SIN_OCULTAS = new Set();
+
+export default function ClientesResumen({ params, costo, conIva = false, ocultas = SIN_OCULTAS, filtroMarcas }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState(false);
   const [sort, setSort] = useState({ key: 'venta', dir: 'desc' });
+  const [rankingPor, setRankingPor] = useState('venta');
   const [visibles, setVisibles] = useState(DEFAULT_VISIBLE);
+  const layoutStore = useLayoutStore(CLIENTES_VISTA);
   const [abierto, setAbierto] = useState(null);
+  // "Mis clientes" (usuario-vendedor S3): only those whose effective vendedor is the GBP vendedor linked to the user.
+  const [mios, setMios] = useState(false);
+  // Daniela D1 "ranking por marcas" (owner L4): the page's Marca filter (`filtroMarcas`, its value / onChange / options),
+  // shown in this bar too; with brands chosen the customers rank by their purchases of those brands only.
+  const marcasElegidas = filtroMarcas?.value?.marcas ?? [];
+  const { tienePermiso } = usePermisos();
+  const verChats = tienePermiso('whatsapp.ver');
+  // `{cust_id: chat_id}`: each customer's newest WhatsApp chat the user may read (L2); only with `whatsapp.ver`.
+  const [chats, setChats] = useState({});
+  const [chatsError, setChatsError] = useState(false);
+  const custIds = data ? [...new Set(data.rows.map((row) => custId(row.codigo)).filter(Boolean))].join(',') : '';
 
   useEffect(() => {
     let vigente = true;
     setError(false);
     api
-      .get(URL, { params })
+      .get(URL, { params: mios ? { ...params, mios: true } : params })
       .then(({ data: body }) => vigente && setData(body))
       .catch(() => vigente && setError(true));
     return () => {
       vigente = false;
     };
-  }, [params]);
+  }, [params, mios]);
+
+  useEffect(() => {
+    let vigente = true;
+    setChats({});
+    setChatsError(false);
+    if (verChats && custIds) {
+      pedirChats(custIds.split(',').map(Number))
+        .then((encontrados) => vigente && setChats(encontrados))
+        // The ranking still works without them; a quiet note says why the WhatsApp icons are missing.
+        .catch(() => vigente && setChatsError(true));
+    }
+    return () => {
+      vigente = false;
+    };
+  }, [verChats, custIds]);
 
   if (error) {
     return (
@@ -372,12 +483,29 @@ export default function ClientesResumen({ params, costo, conIva = false }) {
   }
   if (!data) return <p className={styles.message}>Cargando clientes…</p>;
 
-  const conGanancia = data.rows.some((row) => row.costo !== undefined && row.costo !== null);
-  const todas = columnas({ costo, conIva, desde: data.datos_desde }).filter((c) => conGanancia || !PROFIT.includes(c.key));
+  // The profit view computed (any figure sent), each figure by its own permission (`ocultas`, S3).
+  const calculadas = data.rows.some((row) => PROFIT.some((key) => row[key] !== undefined && row[key] !== null));
+  const todas = columnas({ costo, conIva, desde: data.datos_desde, conFicha: tienePermiso('clientes.ver') }).filter(
+    (c) => !PROFIT.includes(c.key) || (calculadas && !ocultas.has(FIGURA[c.key])),
+  );
   const [cliente, ...resto] = todas;
-  const shown = [cliente, ...resto.filter((c) => visibles.includes(c.key))];
+  // Widths only (the shared layout of Métricas / Tienda): which columns show stays the picker's choice below.
+  const columnLayout = layoutView(
+    layoutStore,
+    todas,
+    Object.fromEntries(resto.map((c) => [c.key, DEFAULT_VISIBLE.includes(c.key)])),
+  );
+  const shown = [cliente, ...resto.filter((c) => visibles.includes(c.key))].map((c) => ({
+    ...c,
+    resizable: true,
+    minWidth: Math.max(c.minWidth ?? 0, MIN_RESIZE_WIDTH),
+  }));
   const rows = ordenar(
-    data.rows.map((row) => ({ ...row, key: row.cliente })),
+    rankear(
+      data.rows.map((row) => ({ ...row, key: row.cliente, chat_id: chats[custId(row.codigo)] ?? null })),
+      conIva,
+      rankingPor,
+    ),
     sort,
     todas,
   );
@@ -403,23 +531,63 @@ export default function ClientesResumen({ params, costo, conIva = false }) {
       ),
     }));
   const toggle = (key) => setVisibles((prev) => (prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]));
-  const onSort = (key) =>
+  const onSort = (key) => {
+    // Sorting by Venta or Unidades also says what the ranking is by; any other column keeps it.
+    if (RANKING_POR.includes(key)) setRankingPor(key);
     setSort((prev) => ({ key, dir: prev.key === key ? (prev.dir === 'desc' ? 'asc' : 'desc') : typeof data.rows[0]?.[key] === 'string' ? 'asc' : 'desc' }));
+  };
 
   return (
     <div className={styles.vista} data-clientes>
       <div className={styles.barra}>
-        <section className={styles.totales} aria-label="Totales de clientes">
-          <strong>{`${INT_FORMAT.format(data.rows.length)} clientes`}</strong>
-          <span>
-            {`Venta ${ivaTexto(conIva)}: `}
-            <strong>{money(venta)}</strong>
-          </span>
-          <span>{`${formatUnits(unidades)} unidades`}</span>
-          {cf > 0 && <span className={styles.secondary}>{`Además ${INT_FORMAT.format(cf)} comprobantes a consumidor final (no son clientes)`}</span>}
+        {/* Stat blocks like Métricas' KPI cards (owner 16/12): a small muted label over its figure. */}
+        <section aria-label="Totales de clientes">
+          <dl className={styles.totales}>
+            <div className={styles.stat}>
+              <dt className={styles.statLabel}>Clientes</dt>
+              <dd className={styles.statValue}>{INT_FORMAT.format(data.rows.length)}</dd>
+            </div>
+            <div className={styles.stat}>
+              <dt className={styles.statLabel}>{`Venta ${ivaTexto(conIva)}`}</dt>
+              <dd className={styles.statValue}>{money(venta)}</dd>
+            </div>
+            <div className={styles.stat}>
+              <dt className={styles.statLabel}>Unidades</dt>
+              <dd className={styles.statValue}>{formatUnits(unidades)}</dd>
+            </div>
+          </dl>
         </section>
-        <Selector columns={resto} visibles={visibles} onToggle={toggle} />
+        <div className={styles.acciones}>
+          {filtroMarcas && (
+            <div role="group" aria-label="Filtrar el ranking por marca">
+              <ProductFiltersPanel
+                value={filtroMarcas.value}
+                onChange={filtroMarcas.onChange}
+                options={filtroMarcas.options}
+                hideCategorias
+                hideSubcategorias
+                hidePm
+              />
+            </div>
+          )}
+          <label className={styles.mios} title="Los clientes cuyo vendedor es el vendedor de GBP vinculado a tu usuario">
+            <input type="checkbox" checked={mios} onChange={(e) => setMios(e.target.checked)} />
+            Mis clientes
+          </label>
+          <Selector columns={resto} visibles={visibles} onToggle={toggle} />
+        </div>
       </div>
+      {(marcasElegidas.length > 0 || cf > 0) && (
+        <p className={styles.notas}>
+          {marcasElegidas.length > 0 && <span>{`Solo compras de ${marcasElegidas.join(', ')}`}</span>}
+          {cf > 0 && <span>{`Además ${INT_FORMAT.format(cf)} comprobantes a consumidor final (no son clientes)`}</span>}
+        </p>
+      )}
+      {chatsError && (
+        <p role="status" className={styles.aviso}>
+          No se pudieron cargar los chats de WhatsApp: los clientes se ven sin su ícono.
+        </p>
+      )}
       {detalle && (
         <Detalle
           row={detalle}
@@ -431,13 +599,19 @@ export default function ClientesResumen({ params, costo, conIva = false }) {
       )}
       <TableShell
         columns={shown}
+        columnWidths={columnLayout.widths}
+        onColumnResize={columnLayout.resize}
         rows={rows}
         getRowKey={(row) => row.key}
         sort={sort}
         onSort={onSort}
         onRowClick={(row) => setAbierto((prev) => (prev === row.key ? null : row.key))}
         ariaLabel="Clientes"
-        emptyMessage="Sin clientes con ventas por fuera en el período"
+        emptyMessage={
+          mios
+            ? 'No tenés clientes en el período. Tus clientes son los del vendedor de GBP vinculado a tu usuario (Admin > Usuarios).'
+            : 'Sin clientes con ventas por fuera en el período'
+        }
       />
     </div>
   );

@@ -27,6 +27,16 @@ from app.services import envio_real_service
 from app.services.pricing_calculator import calcular_comision_ml_total, calcular_limpio, calcular_markup
 from tests.costo_si_lista import costo_si_lista  # noqa: F401  (fixture)
 
+
+@pytest.fixture(autouse=True)
+def _pantallas_de_productos(rol_ventas, rol_admin, grant_permiso):
+    """Audit, price calculators and stats ask for the permission of a screen that calls them (#2742 sweep):
+    Productos, /ultimos-cambios, /test-stats-dinamicos. The test roles get them; cost visibility is unchanged."""
+    for rol in (rol_ventas, rol_admin):
+        for codigo in ("productos.ver", "productos.ver_auditoria", "admin.sincronizar"):
+            grant_permiso(rol, codigo)
+
+
 # Written before costo SI: on SQLite the cost reader answers the list cost ('lista', Q1).
 pytestmark = [*globals().get("pytestmark", []), pytest.mark.usefixtures("costo_si_lista")]
 
@@ -356,9 +366,12 @@ class TestUmbral:
 
 
 class TestEndpointParams:
-    def test_usd_cost_is_converted_with_todays_rate(self, client, auth_headers, producto, db, asked):
+    def test_usd_cost_is_converted_with_todays_rate(
+        self, client, auth_headers, producto, db, asked, rol_ventas, grant_permiso
+    ):
         from app.models.tipo_cambio import TipoCambio
 
+        grant_permiso(rol_ventas, "productos.ver_costos")  # the list-cost fallback is shown only with it
         producto.moneda_costo = "USD"
         producto.costo = 50.0
         db.add(TipoCambio(moneda="USD", fecha=date.today(), compra=990.0, venta=1000.0))

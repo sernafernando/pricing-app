@@ -24,7 +24,7 @@ load_dotenv(dotenv_path=env_path)
 
 from datetime import datetime, date, timedelta
 from decimal import Decimal
-from typing import Optional
+from typing import Any, Optional
 from sqlalchemy.orm import Session
 from sqlalchemy import text
 
@@ -32,6 +32,7 @@ from dataclasses import dataclass
 from types import SimpleNamespace
 
 from app.core.database import SessionLocal
+from app.services import costo_d
 from app.services import ventas_gbp_costo_si as costo_si_gbp
 from app.services.costo_si import deriva
 from app.services.ventas_fuera_gbp.guardia import Descuadre, verificar_documentos
@@ -102,10 +103,19 @@ def get_vendedores_excluidos_str(db: Session) -> str:
     return ",".join(map(str, sorted(todos_excluidos)))
 
 
-def obtener_lineas_fuera_ml(db: Session, from_date, to_date, transacciones: Optional[list[int]] = None) -> list:
+def obtener_lineas_fuera_ml(
+    db: Session,
+    from_date,
+    to_date,
+    transacciones: Optional[list[int]] = None,
+    df_ids: Optional[list[int]] = None,
+    incluir_envios: bool = False,
+) -> list:
     """The eligible GBP lines of por fuera documents (every filter of the metrics: df, sd, customer, salesperson,
     excluded items, "envío" lines), one per `it_transaction` (the JOINs may fan out), each with its own amounts and
-    costo SI. `transacciones`: only these GBP transactions (`ct_transaction`).
+    costo SI. `transacciones`: only these GBP transactions (`ct_transaction`). `df_ids`: the series to read
+    (default `DF_PERMITIDOS`; the live loader adds the ML series, `ventas_fuera_gbp.canales`). `incluir_envios`: keep
+    the "envío" lines (the live loader: owner 11/12, shipping counts as venta por fuera); the metrics leave them out.
     """
     vendedores_excluidos_str = get_vendedores_excluidos_str(db)
     vendedores_excluidos = [int(x) for x in vendedores_excluidos_str.split(",")]
@@ -149,17 +159,22 @@ def obtener_lineas_fuera_ml(db: Session, from_date, to_date, transacciones: Opti
         -- How the line becomes a row (`ventas_fuera_gbp.lineas`): its own amounts and cost; a combo folds its block
         tit.it_order,
         tit.it_price,
+        tit.it_pricewithoothers as precio_sin_recargo,  -- the price without the cheque surcharge (live loader)
         COALESCE(tit.it_isassociationgroup, false) as en_grupo,
         tit.it_priceofcost,
         EXISTS (SELECT 1 FROM combo_componentes cc WHERE cc.combo_item_id = {item}) as es_item_combo,
+        -- a Servicios line (discount, shipping): no cost, ganancia = monto (`ventas_gbp_costo_si.es_servicio`)
+        {costo_si_gbp.es_servicio(item)} as es_servicio,
         tit.it_price as monto_unitario,
         tit.it_price * tit.it_qty as monto_total,
 
-        -- Costo SI en pesos (costo_si.lote), con Costo D (x 1.065) encima
-        {costo_si_gbp.costo_unitario_ars("cs", item, "tit.comp_id", "tit.ct_transaction")} * 1.065 as costo_unitario,
-        {
-        costo_si_gbp.costo_unitario_ars("cs", item, "tit.comp_id", "tit.ct_transaction")
-    } * 1.065 * tit.it_qty as costo_total,
+        -- Costo SI en pesos (costo_si.lote), con Costo D (el % vigente a la fecha, app/services/costo_d.py) encima
+        {costo_si_gbp.costo_unitario_ars("cs", item, "tit.comp_id", "tit.ct_transaction")} * {
+        costo_d.factor_sql_texto("tct.ct_date")
+    } as costo_unitario,
+        {costo_si_gbp.costo_unitario_ars("cs", item, "tit.comp_id", "tit.ct_transaction")} * {
+        costo_d.factor_sql_texto("tct.ct_date")
+    } * tit.it_qty as costo_total,
 
         -- Moneda del costo SI (owner L18) y cotización del día
         COALESCE(cs.costo_si_moneda, 'ARS') as moneda_costo,
@@ -196,14 +211,14 @@ def obtener_lineas_fuera_ml(db: Session, from_date, to_date, transacciones: Opti
         AND tct.sm_id != ALL(:vendedores_excluidos)
         AND tit.it_qty <> 0
         AND tct.sd_id = ANY(:sd_ids)
-        -- Excluir items "Envio" (lógica igual a query original)
-        AND NOT (
+        -- Excluir items "Envio" (lógica igual a query original), salvo incluir_envios
+        AND (:incluir_envios OR NOT (
             CASE
                 WHEN tit.item_id IS NULL AND tit.it_item_id_origin IS NULL
                 THEN COALESCE(titd.itm_desc, '')
                 ELSE COALESCE(ti.item_desc, '')
             END ILIKE '%envio%'
-        )
+        ))
     ORDER BY tct.ct_date, tit.it_transaction
     """)
 
@@ -212,12 +227,13 @@ def obtener_lineas_fuera_ml(db: Session, from_date, to_date, transacciones: Opti
         {
             "from_date": from_date,
             "to_date": to_date,
-            "df_ids": DF_PERMITIDOS,
+            "df_ids": DF_PERMITIDOS if df_ids is None else list(df_ids),
             "items_excluidos": ITEMS_EXCLUIDOS,
             "clientes_excluidos": CLIENTES_EXCLUIDOS,
             "vendedores_excluidos": vendedores_excluidos,
             "sd_ids": SD_TODOS,
             "cts": transacciones or [],
+            "incluir_envios": incluir_envios,
         },
     )
 
@@ -248,9 +264,19 @@ def obtener_ventas_fuera_ml(db: Session, from_date, to_date, transacciones: Opti
     return filas_ventas_fuera_ml(db, obtener_lineas_fuera_ml(db, from_date, to_date, transacciones))
 
 
-def ganancia_y_markup(monto_total: float, costo_total: Optional[float]) -> tuple[Optional[Decimal], Optional[Decimal]]:
+def es_servicio(row: Any) -> bool:
+    """The row is a GBP Servicios line (a discount or shipping item, not a combo): it has no product cost."""
+    return bool(getattr(row, "es_servicio", False)) and not getattr(row, "es_combo", False)
+
+
+def ganancia_y_markup(
+    monto_total: float, costo_total: Optional[float], *, servicio: bool = False
+) -> tuple[Optional[Decimal], Optional[Decimal]]:
     """Stored ganancia and markup of a row: none without a known cost; markup only for a positive cost
-    (Markup = (monto / costo) - 1), limited to the column's range."""
+    (Markup = (monto / costo) - 1), limited to the column's range. A service line (`servicio`) has no cost by rule:
+    its ganancia is its monto (a discount reduces profit one for one), no markup."""
+    if servicio:
+        return costo_si_gbp.ganancia_servicio(monto_total), None
     if costo_total is None:
         return None, None
     ganancia = Decimal(str(monto_total - costo_total))
@@ -266,14 +292,15 @@ def datos_fila(row, fecha_calculo: date) -> dict:
     # Calcular valores derivados
     monto_total = float(row.monto_total or 0)
     # None = unknown cost (no costo SI / list cost or no USD rate, interface §7): stored NULL, with no
-    # ganancia or markup, never as 0 (logged by obtener_ventas_fuera_ml)
-    costo_total = None if row.costo_total is None else float(row.costo_total)
+    # ganancia or markup, never as 0 (logged by obtener_ventas_fuera_ml). A service line has no cost by rule.
+    servicio = es_servicio(row)
+    costo_total = None if servicio or row.costo_total is None else float(row.costo_total)
     iva_porcentaje = float(row.iva_porcentaje or 21)
     signo = row.signo
 
     monto_iva = monto_total * (iva_porcentaje / 100)
     monto_con_iva = monto_total * (1 + iva_porcentaje / 100)
-    ganancia, markup_porcentaje = ganancia_y_markup(monto_total, costo_total)
+    ganancia, markup_porcentaje = ganancia_y_markup(monto_total, costo_total, servicio=servicio)
 
     return {
         "it_transaction": row.it_transaction,
@@ -303,7 +330,7 @@ def datos_fila(row, fecha_calculo: date) -> dict:
         "iva_porcentaje": Decimal(str(iva_porcentaje)),
         "monto_iva": Decimal(str(monto_iva)),
         "monto_con_iva": Decimal(str(monto_con_iva)),
-        "costo_unitario": None if row.costo_unitario is None else Decimal(str(row.costo_unitario)),
+        "costo_unitario": None if servicio or row.costo_unitario is None else Decimal(str(row.costo_unitario)),
         "costo_total": None if costo_total is None else Decimal(str(costo_total)),
         "moneda_costo": row.moneda_costo,
         "cotizacion_dolar": Decimal(str(row.cotizacion_dolar)) if row.cotizacion_dolar else None,
@@ -362,11 +389,16 @@ def process_and_insert(db: Session, rows):
             data = datos_fila(row, fecha_calculo)
             # Owner L0212-gbp-18: a sale is re-costed only by a real change of the cost in force on its date; the
             # cents drift of a recomputed costo SI (same currency and rate) keeps the stored cost
-            mismo_costo = deriva.mismo_costo(existente, {campo: data[campo] for campo in deriva.CAMPOS_COSTO})
+            # A cost typed by hand on the row (`costo_manual`) is kept as is.
+            mismo_costo = (existente is not None and existente.costo_manual) or deriva.mismo_costo(
+                existente, {campo: data[campo] for campo in deriva.CAMPOS_COSTO}
+            )
             if mismo_costo:
                 data.update({campo: getattr(existente, campo) for campo in deriva.CAMPOS_COSTO})
                 costo_total = None if data["costo_total"] is None else float(data["costo_total"])
-                data["ganancia"], data["markup_porcentaje"] = ganancia_y_markup(float(data["monto_total"]), costo_total)
+                data["ganancia"], data["markup_porcentaje"] = ganancia_y_markup(
+                    float(data["monto_total"]), costo_total, servicio=es_servicio(row)
+                )
 
             if mismo_costo and data["monto_total"] == existente.monto_total:
                 # the same sale at the same cost: its ganancia and markup stay as stored (no rounding churn)

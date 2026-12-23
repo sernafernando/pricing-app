@@ -42,8 +42,13 @@ vi.mock('../services/api', () => ({
     },
   },
   productosAPI: {
+    // Through the mocked axios stub, like the real one, so a test's `api.get` mock by URL answers it too.
+    auditoria: vi.fn(async (itemId, params) =>
+      (await import('../services/api')).default.get(`/productos/${itemId}/auditoria`, params ? { params } : undefined),
+    ),
     listar: vi.fn().mockResolvedValue({ data: { productos: [], total: 0 } }),
     listarTienda: vi.fn().mockResolvedValue({ data: { productos: [], total: 0 } }),
+    buscarEnTienda: vi.fn(async (params) => (await import('../services/api')).default.get('/productos/tienda/find', { params })),
     stats: vi.fn().mockResolvedValue({ data: {} }),
     statsDinamicos: vi.fn().mockResolvedValue({ data: {} }),
     marcas: vi.fn().mockResolvedValue({ data: { marcas: [] } }),
@@ -59,6 +64,12 @@ vi.mock('../services/api', () => ({
   },
   promocionesAPI: {
     getPromocionesItem: vi.fn().mockResolvedValue({ data: { promociones: [] } }),
+  },
+  // Personal sidebar menu (ODD menu-personal): nothing saved.
+  menuPersonalAPI: {
+    get: vi.fn().mockResolvedValue({ data: { ocultos: [], inicio: null } }),
+    guardar: vi.fn((menu) => Promise.resolve({ data: menu })),
+    restablecer: vi.fn().mockResolvedValue({ status: 204 }),
   },
   marcasPmAPI: {
     misTitularidades: vi.fn().mockResolvedValue({ data: { pares: [], total: 0 } }),
@@ -83,6 +94,18 @@ vi.mock('../services/api', () => ({
     cambiarMias: vi.fn(),
     deUsuario: vi.fn().mockRejectedValue({ response: { status: 403 } }),
     cambiarDeUsuario: vi.fn(),
+  },
+  // The Mercado modal (Nubimetrics, PR4): the product's master never answers unless a test says so; the market is
+  // asked only on Buscar.
+  productoMaestroAPI: { leer: vi.fn(() => new Promise(() => {})) },
+  nubimetricsAPI: { mercado: vi.fn() },
+  clasicaAutoDeleteAPI: {
+    getSettings: vi.fn().mockResolvedValue({ data: {} }),
+    saveSettings: vi.fn().mockResolvedValue({ data: {} }),
+    getProduct: vi.fn().mockResolvedValue({ data: {} }),
+    saveProduct: vi.fn().mockResolvedValue({ data: {} }),
+    listDeletions: vi.fn().mockResolvedValue({ data: { items: [], total: 0, page: 1, page_size: 50 } }),
+    restore: vi.fn().mockResolvedValue({ data: {} }),
   },
   registerAuthFailureHandler: vi.fn(),
 }));

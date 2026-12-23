@@ -2,11 +2,15 @@
 
 Área: Reportes
 Ruta: Reportes → Métricas (canal **Por fuera**), Reportes → Operaciones por Fuera y Reportes → Cargas de PDF
-Permiso: Pedile a un administrador acceso a las métricas de ventas por fuera (ventas_fuera.ver_metricas_pdf; ver la ganancia pide ventas_fuera.ver_ganancia; subir los PDF y corregir líneas pide ventas_fuera.subir_pdf; cargar, cambiar o quitar un costo a mano pide además ventas.editar_costo).
+Permiso: Pedile a un administrador acceso a las métricas de ventas por fuera (ventas_fuera.ver_metricas_pdf; ver las de todos los vendedores pide ventas_fuera.ver_todos_vendedores (sin él, cada uno ve solo las de su vendedor de GBP); el costo pide ventas_fuera.ver_costo, el Total Gauss ventas_fuera.ver_ganancia y el markup ventas_fuera.ver_markup; subir los PDF y corregir líneas pide ventas_fuera.subir_pdf; cargar, cambiar o quitar un costo a mano pide además ventas.editar_costo y ventas_fuera.ver_costo). Los mismos permisos valen en el dashboard de ventas por fuera y su pestaña de rentabilidad: cada vendedor ve y corrige solo sus ventas, y la cifra que no podés ver aparece como \*\*\*. Quien ve solo sus ventas no ve en la rentabilidad los offsets de monto fijo, con límite o de grupo (son acuerdos sobre el volumen de toda la empresa); los offsets por unidad o por % del costo se calculan sobre sus propias ventas.
 
 ## Para qué sirve
 
-Muestra las ventas hechas por fuera de Mercado Libre, cargadas desde los reportes PDF de GBP. GBP no informa bien estos datos, así que las métricas por fuera salen solo de los PDF que se suben, no del sync de GBP.
+Muestra las ventas hechas por fuera de Mercado Libre. Las ventas desde el **1 de octubre de 2026** pasan a salir de GBP cuando se activa la carga desde GBP: desde ese momento llegan solas, se actualizan cada 5 minutos y no hace falta subir nada. Hasta que se activa, y para las fechas anteriores, salen de los reportes PDF de GBP que se subieron. El cambio es de una sola vez: no hay un período en que las métricas queden vacías.
+
+Las ventas de VENDEDOR TN (son de Tienda Nube) no son ventas por fuera y no se cuentan acá. Una factura de las series de Mercado Libre (129 a 132) que ya cuenta en las métricas de Mercado Libre tampoco; si Mercado Libre no la cuenta, es una venta por fuera y se cuenta acá. Ningún comprobante cuenta en dos canales.
+
+Un comprobante es uno solo aunque aparezca con distinta empresa: se identifica por tipo, letra, punto de venta y número. El vendedor se muestra con su nombre de GBP, así que el mismo vendedor no aparece dos veces con nombres cortados distintos.
 
 Las ventas por fuera se ven en la misma pantalla que las de Mercado Libre: **Métricas**, con el selector **Canal** en **Por fuera**. Ahí se ven las unidades, lo facturado, el Total Gauss y el markup por producto, con los mismos filtros, columnas y exportación que Métricas ML. Está explicado en la ayuda de **Métricas ML**.
 
@@ -14,8 +18,8 @@ Las ventas por fuera se ven en la misma pantalla que las de Mercado Libre: **Mé
 
 1. Entrá a **Reportes → Métricas** y elegí el canal **Por fuera** (si solo tenés acceso a ventas por fuera, ya abre ahí).
 2. Elegí el período, la **Empresa** y el **Vendedor**.
-3. Con **Costo por fuera** elegís el costo del markup y del Total Gauss: **Costo D** (el de siempre: Precio Costo × 1,065) o **Costo** (el Precio Costo sin el 6,5%).
-4. Para cargar ventas nuevas usá **Subir PDF de ventas** (ver abajo).
+3. Con **Costo por fuera** elegís el costo del markup y del Total Gauss: **Costo D** (Precio Costo × (1 + Costo D %), con el **Costo D %** vigente a la fecha del comprobante, que se carga con fecha en **Admin → Constantes Pricing**; si no hay otro cargado, 6,5%) o **Costo** (el Precio Costo sin el Costo D).
+4. Las ventas desde el 1/10/2026 aparecen solas. **Subir PDF de ventas** (ver abajo) queda para fechas anteriores y para controlar.
 
 Si tenés acceso a Métricas ML también podés pasar a **ML** o a **Todo** (las dos ventas sumadas, cada una con su regla). Si solo tenés acceso a ventas por fuera, la pantalla queda en **Por fuera**.
 
@@ -24,10 +28,12 @@ Si tenés acceso a Métricas ML también podés pasar a **ML** o a **Todo** (las
 El Precio Costo de cada línea sale del **costo SI** del producto en el día de la venta (el costo promedio que ya descuenta los sell in de cada factura de compra y el loyalty de la marca; si el producto todavía no tiene costo SI, el de la lista de costos del ERP). Si está en dólares, se pasa a pesos con el dólar de la app de ese día; si ese día no hay dólar cargado, la línea queda sin costo. El Costo D es ese Precio Costo × 1,065.
 
 - Cuando cambia el costo SI de un producto (por ejemplo, entra una compra con fecha anterior), el Precio Costo de sus ventas desde esa fecha se recalcula solo. Las líneas con costo manual no se tocan.
-- **Combos**: si el comprobante trae el combo y también **todos** sus componentes, el combo va con costo 0 y el costo lo llevan los componentes. Si trae el combo con solo algunos componentes, el combo se costea entero.
+- **Combos**: si el comprobante trae el combo y también **todos** sus componentes, el combo va con costo 0 y el costo lo llevan los componentes. Si trae el combo con solo algunos componentes, el combo se costea entero. Esa línea del combo (el PDF la trae en $0 arriba de sus componentes) tampoco cuenta como venta: no suma unidades en Métricas ni en los totales de Operaciones, ni entra en offsets, sell in o sell out, también en una nota de crédito. Sigue apareciendo dentro de su comprobante en Operaciones.
 
-- El "Precio Costo" que trae el PDF ya no se usa como costo: ya venía con un recargo y, con el × 1,065 encima, el margen quedaba más bajo de lo real. Se guarda solo como referencia.
+- El "Precio Costo" que trae el PDF ya no se usa como costo: ya venía con un recargo y, con el Costo D encima, el margen quedaba más bajo de lo real. Se guarda solo como referencia.
 - Una línea sin producto, o con un producto sin costo, queda sin costo y fuera del markup, como en la pantalla anterior. Para darle costo, corregila (ver abajo).
+- **Descuento pago tienda nube** (los ítems 3551, 3540 y 3551-10 de GBP) y **Descuento cupón tienda nube** no son productos: no tienen costo y lo que hacen es bajar el valor de la factura. Su línea se ve **sin costo**, su precio (negativo) resta en la venta y en el Total Gauss del comprobante, y no resta unidades.
+- **Envío tienda nube** y **Gastos de Envío** cuestan lo que cobra el transporte por ese envío: el costo real (etiqueta Flex o cargo EnvioPack) o un estimado por envíos anteriores al mismo código postal, cordón o localidad. Ese costo va en una sola línea por comprobante (Envío tienda nube si están las dos) y **no lleva el 6,5% del Costo D**, porque no es mercadería. En la lista, la marca de envío del comprobante y, en el detalle, el tooltip del costo de esa línea dicen si es real, estimado, desconocido o cargado a mano. Si todavía no se sabe, la línea queda sin costo y no entra en el Total Gauss. Cuando aparece el costo real de un envío estimado, se actualiza al recalcular los costos de envío; si un día no se encuentra el costo, queda el que ya tenía. Un costo cargado a mano en cualquier línea de envío es el de todo el envío: no se toca, y las otras líneas de envío del comprobante quedan en 0.
 
 ### Qué cambia en Por fuera
 
@@ -40,13 +46,17 @@ El Precio Costo de cada línea sale del **costo SI** del producto en el día de 
 
 ## Subir los PDF
 
-**Subir PDF de ventas** (en Métricas y en **Cargas de PDF**) abre la carga. Hace falta el **Reporte de Ventas Detalladas** de GBP. El **Reporte de Ventas** (resumen) es opcional y sirve para controlar los totales. Los dos se exportan de GBP con "Con Impuestos: No".
+**Subir PDF de ventas** (en Métricas y en **Cargas de PDF**) abre la carga. Hace falta el **Reporte de Ventas Detalladas** de GBP. El **Reporte de Ventas** (resumen) es opcional y sirve para controlar los totales. Los dos se exportan de GBP con "Con Impuestos: No". Los importes pueden venir con el formato 18,388.00 o con el de castellano 18.388,00: los dos se leen igual. Tienen que ser de la misma empresa y el mismo vendedor (o los dos de Todos). Las fechas del encabezado pueden ser distintas (por ejemplo, el detallado del 01/12 al 31/12 y el resumen del 01/12 al 05/12): alcanza con que los comprobantes de cada uno caigan dentro del rango del otro. Si no, la carga lo rechaza.
 
 1. Elegí o arrastrá los archivos.
 2. La pantalla lee el PDF y muestra los vendedores que encontró, con sus comprobantes y su monto. Tildá los que querés importar. Los vendedores de la lista de excluidos (por ejemplo, los que en realidad son ventas de Mercado Libre o de Tienda Nube) aparecen sin tildar.
 3. Tocá **Importar**. Solo se guardan los vendedores tildados.
 
 El último PDF manda: lo que ya estaba cargado de esa empresa, de esos vendedores y en ese rango de fechas se reemplaza por lo del PDF nuevo. Así, un comprobante anulado en GBP también desaparece. Se puede subir todos los días sin que nada se duplique.
+
+Una vez activada la carga desde GBP, el PDF de esas fechas solo sirve de control: las métricas las toman de GBP. El PDF se guarda igual (no se borra) y se compara con GBP: el resultado de la carga muestra el **Control GBP de la carga**, con los comprobantes que **faltan** en el PDF (están en GBP), los que **sobran** (están en el PDF pero GBP no los cuenta, con el motivo: por ejemplo, vendedor excluido o borrado en GBP) y los que **difieren** (fecha, cliente, vendedor, líneas, unidades, neto o total; no cuenta como diferencia el redondeo ni el recargo de los cheques).
+
+Si el encabezado del PDF dice otra empresa que la que ya tienen esas facturas, antes de importar aparece el aviso "Este PDF dice <empresa> pero sus facturas ya son de <empresa>" y elegís con qué empresa se guarda. Viene elegida la que ya tenían.
 
 El resultado muestra la empresa, los vendedores, el rango, los comprobantes por tipo, las líneas y unidades, el total, qué se reemplazó, las líneas sin producto y el control con el resumen: si coinciden los comprobantes y los totales, y por qué no (por ejemplo, el recargo de los cheques). Si falta subir el resumen o la detallada de un vendedor y período, lo avisa.
 
@@ -56,7 +66,9 @@ El resultado muestra la empresa, los vendedores, el rango, los comprobantes por 
 
 1. Elegí el período. Podés buscar por cliente, artículo, código o número de comprobante, y filtrar por **Empresa**, **Vendedor**, **Tipo** (Fc, Nc, Nd), **Sin producto** y **Revisar**.
 2. Arriba ves los totales de lo filtrado: comprobantes, unidades, venta, costo, Total Gauss, markup, **Sell out**, **Total c/ SO**, **Markup c/ SO**, líneas sin producto y líneas a revisar. Con **Costo D / Costo** elegís qué costo usar, igual que en Métricas.
-3. Cada fila es un comprobante, con sus marcas: **Nc**, **Cheque** (con el recargo financiero), cuántas líneas **sin producto** tiene y cuántas **a revisar**.
+3. Cada fila es un comprobante, con sus marcas: **Nc**, **Cheque** (con el recargo financiero), cuántas líneas **sin producto** tiene y cuántas **a revisar**. Los pedidos de Tienda Nube suman dos marcas más:
+   - el costo del envío: **Envío real** (etiqueta Flex o cargo EnvioPack), **Envío estimado** (por envíos anteriores al mismo código postal, cordón o localidad), **Envío sin costo** (todavía no se sabe cuánto cobra el transporte), **Envío a recalcular** (el costo guardado ya no es el actual) o **Envío manual** (alguien cargó el costo a mano y es el de todo el envío). Con el mouse encima dice de dónde sale;
+   - **Cupón**, con lo que descontó el cupón de Tienda Nube. Ya está restado de la venta y no tiene costo.
 4. Tocá un comprobante para ver sus líneas al costado: artículo, producto, cantidad, precio, costo, Total Gauss, markup, **Sell out**, **Total c/ SO** y **Markup c/ SO**.
 
 ### Sell out de las ventas por fuera
@@ -93,7 +105,7 @@ En cada línea sin producto se ve también su causa.
 
 Con el permiso ventas_fuera.subir_pdf, cada línea tiene sus botones:
 
-- **Costo**: abre la misma ventana de costo de la pantalla anterior (pesos o dólares con el tipo de cambio y la opción de armar el costo sumando productos del ERP). El **Markup Costo (%)** arranca en 0 y es opcional hasta que gerencia decida cómo se sobrescribe el costo: si lo cargás, se suma al costo. Lo que guardás pasa a ser el Precio Costo de la línea y el listado le suma el Costo D (× 1,065) encima. Debajo del campo ves en vivo "Se guarda … · Costo D …".
+- **Costo**: abre la misma ventana de costo de la pantalla anterior (pesos o dólares con el tipo de cambio y la opción de armar el costo sumando productos del ERP). El **Markup Costo (%)** arranca en 0 y es opcional hasta que gerencia decida cómo se sobrescribe el costo: si lo cargás, se suma al costo. Lo que guardás pasa a ser el Precio Costo de la línea y el listado le suma el Costo D encima (el % vigente a la fecha del comprobante, de **Admin → Constantes Pricing**; la ventana muestra el factor, por ejemplo × 1,065). Debajo del campo ves en vivo "Se guarda … · Costo D …". En una línea de envío de Tienda Nube no hay Costo D: se ve solo "Se guarda …". Si después quitás esa corrección, la línea vuelve al costo del transporte.
 - **Costo en dólares**: al elegir USD, el **Tipo de Cambio** se completa solo con el dólar BNA venta de la **fecha de la factura** (el mismo de la app). Si ese día no hay dólar cargado, usa el del día anterior más cercano y lo avisa; si no hay ninguno, el campo queda vacío y tenés que cargarlo a mano (no se puede guardar sin tipo de cambio). Siempre lo podés cambiar antes de guardar. Debajo ves el **TC actual** como referencia. Esto vale también en la pantalla anterior.
 - **Producto**: buscá el producto real y tocá **Asignar**. Si la línea no tiene costo manual, toma el costo SI de ese producto. Con **Recordar para próximas cargas** tildado, las próximas cargas con el mismo código (o el mismo artículo, si no tiene código) toman ese producto solas.
 - **Quitar corrección**: la línea vuelve al producto que encuentra el sistema y al costo SI de ese producto.
@@ -110,6 +122,8 @@ Las correcciones se guardan aparte de lo que trae el PDF. Si volvés a subir un 
 - Si la línea es la misma (mismo comprobante, renglón, artículo, cantidad y precio), la corrección se vuelve a aplicar sola.
 - Si la línea cambió, la corrección se guarda pero no se aplica, y la línea queda marcada **Revisar**. Revisala y tocá **Confirmar** para aplicarla, o **Quitar corrección**.
 
+Al activarse la carga desde GBP, un costo cargado a mano en una línea del PDF pasa a la línea de GBP del mismo comprobante y el mismo producto. Si el producto está en varias líneas del comprobante GBP, se usa el mismo renglón. Si no se puede (el comprobante no está en GBP, o el producto no está o es ambiguo), la corrección queda guardada en el PDF y se informa.
+
 ## Cargas de PDF
 
 **Cargas de PDF** (**Reportes → Cargas de PDF**) lista cada carga: cuándo se subió, quién la subió, empresa, vendedor, rango, comprobantes, líneas, total, cuánto reemplazó, líneas sin producto y el estado del control. Una carga que después se reemplazó se ve en gris con **reemplazada**. Al tocar una carga se ve su detalle: los archivos, los avisos y qué reemplazó. Los PDF no se guardan: solo queda el nombre del archivo.
@@ -121,13 +135,19 @@ Ahí también se ve qué falta subir: para cada empresa, vendedor y rango, si fa
 ## Preguntas frecuentes
 
 **¿Dónde quedó la pantalla vieja de Ventas por Fuera?**
-Volvió por un tiempo como **Reportes → Ventas por Fuera (anterior)** (`/dashboard-ventas-fuera`, pide ventas_fuera.ver_dashboard), con sus pestañas, la edición de costos y las correcciones de producto. Sus datos siguen saliendo del sync de GBP, no de los PDF, y no tiene columnas de sell in / sell out (siempre quedaban vacías; el sell in ya está dentro del costo SI). La lista de operaciones de los PDF ahora está en **Reportes → Operaciones por Fuera**. En su pestaña **Rentabilidad**, las ventas de productos sin costo conocido suman al monto vendido pero no al costo, la ganancia ni el markup; cada tarjeta (y el total) avisa cuántas son con «N ventas sin costo». Si ninguna venta de la tarjeta tiene costo, Costo, Ganancia y Markup dicen «Sin costo» en lugar de $0.
+Volvió por un tiempo como **Reportes → Ventas por Fuera (anterior)** (`/dashboard-ventas-fuera`, pide ventas_fuera.ver_dashboard), con sus pestañas, la edición de costos y las correcciones de producto. Sus datos siguen saliendo del sync de GBP, no de los PDF, y no tiene columnas de sell in / sell out (siempre quedaban vacías; el sell in ya está dentro del costo SI). La lista de operaciones de los PDF ahora está en **Reportes → Operaciones por Fuera**. Arriba queda fija la barra de fechas (y la búsqueda en las operaciones, resaltada en azul); el resto son **paneles** que se suben, bajan, pliegan (**Ocultar**) o quitan (**✕ Quitar**), y el botón **Paneles** los muestra, ordena y **Restablece**; queda guardado para tu usuario. En su pestaña **Rentabilidad**, las ventas de productos sin costo conocido suman al monto vendido pero no al costo, la ganancia ni el markup; cada tarjeta (y el total) avisa cuántas son con «N ventas sin costo». Si ninguna venta de la tarjeta tiene costo, Costo, Ganancia y Markup dicen «Sin costo» en lugar de $0.
 
 **Un comprobante que se borró o se rehizo en GBP, ¿sigue contando?**
 No. Cuando en GBP se borra un comprobante (por ejemplo, una factura A que se rehizo como B), nuestra copia queda guardada pero marcada como **borrada en GBP**: deja de contar en Ventas por Fuera (anterior), su Rentabilidad, la búsqueda de productos y los filtros, y tampoco aparece en Tienda Nube. Nunca se borra nada: si el comprobante vuelve a aparecer en GBP, se desmarca solo y vuelve a contar. La marca se pone en la sincronización con GBP de los últimos 7, 30 y 90 días, solo para días en los que GBP devolvió comprobantes; si en un mismo día faltaran más del 20 % de los comprobantes, no se marca nada ese día.
 
-**¿Por qué no veo el Total Gauss ni el markup?**
-Piden el permiso ventas_fuera.ver_ganancia (y en **Todo**, también ml_metricas.ver_ganancia).
+**¿Necesito tener marcas asignadas para ver las ventas por fuera en Métricas?**
+No. Las marcas (como PM, o el permiso de ver todas las marcas) solo limitan las ventas de ML. Las ventas por fuera, también sus clientes y llamadas, se ven según los permisos de ventas por fuera.
+
+**¿Por qué veo solo mis ventas, o el aviso "Tu usuario no tiene un vendedor de GBP vinculado"?**
+Sin el permiso ventas_fuera.ver_todos_vendedores, cada usuario ve solo las ventas por fuera de su vendedor de GBP: en Métricas (Por fuera, Todo, Por vendedor y Clientes, y las llamadas y grabaciones de sus clientes), en Operaciones por fuera, en el dashboard de ventas por fuera (también la pestaña de rentabilidad), en el CSV y en el MCP, y el filtro de vendedor lo muestra solo a él. Ese vendedor se elige en **Admin > Usuarios**. Si no tiene uno vinculado, no ve ninguna venta por fuera y aparece ese aviso. El historial de cargas de PDF pide subir PDF o ver todos los vendedores.
+
+**¿Por qué no veo el costo, el Total Gauss o el markup?**
+Cada uno tiene su permiso: el costo pide ventas_fuera.ver_costo, el Total Gauss ventas_fuera.ver_ganancia y el markup ventas_fuera.ver_markup (y en **Todo**, también ml_metricas.ver_ganancia). Sin el permiso, esa columna queda vacía en la pantalla, el listado de operaciones, el CSV y el MCP, y no se puede ordenar por ella. Quien veía la ganancia antes los tiene a los tres.
 
 **¿Por qué no veo Subir PDF de ventas?**
 Pide el permiso ventas_fuera.subir_pdf.

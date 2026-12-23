@@ -1,6 +1,7 @@
 """Notification subscriptions: which notification tipos a user receives (owner L47/L48).
 
-- Anyone sees his own subscriptions (read-only without a permission).
+- With ``notificaciones.ver`` (the module's own permission) a user sees his own subscriptions (read-only without
+  another permission).
 - ``notificaciones.gestionar_propias``: change only your own.
 - ``notificaciones.gestionar``: see and change anyone's.
 
@@ -15,7 +16,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, require_permiso
 from app.core.database import get_db
 from app.core.sse import sse_publish
 from app.models.usuario import Usuario
@@ -26,6 +27,7 @@ from app.services.notificacion_suscripciones import (
     estado_suscripciones,
     guardar_suscripcion,
 )
+from app.services.permisos_modulos import PERMISO_NOTIFICACIONES
 from app.services.permisos_service import PermisosService
 
 router = APIRouter()
@@ -91,7 +93,12 @@ async def _guardar(db: Session, usuario: Usuario, cambio: SuscripcionCambio, act
     return marcadas
 
 
-@router.get("/notificaciones/suscripciones/me", response_model=SuscripcionesUsuario)
+@router.get(
+    "/notificaciones/suscripciones/me",
+    response_model=SuscripcionesUsuario,
+    # Your own subscriptions belong to the Notificaciones module; the Admin panel ones below do not.
+    dependencies=[Depends(require_permiso(PERMISO_NOTIFICACIONES))],
+)
 def mis_suscripciones(
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_current_user),
@@ -100,7 +107,12 @@ def mis_suscripciones(
     return _respuesta(db, current_user, _puede_editar_propias(db, current_user))
 
 
-@router.put("/notificaciones/suscripciones/me", response_model=SuscripcionCambioResultado)
+@router.put(
+    "/notificaciones/suscripciones/me",
+    response_model=SuscripcionCambioResultado,
+    # Your own subscriptions belong to the Notificaciones module; the Admin panel ones below do not.
+    dependencies=[Depends(require_permiso(PERMISO_NOTIFICACIONES))],
+)
 async def cambiar_mis_suscripciones(
     cambio: SuscripcionCambio,
     db: Session = Depends(get_db),

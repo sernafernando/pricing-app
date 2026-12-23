@@ -34,9 +34,9 @@ _ORDER_IDS = iter(range(2000095000000001, 2000095000100000))
 ON = {"costos_tp": "true"}
 
 
-def _sale(db, product, mla, units, gross, tg, costo, costo_tp=None, total_tp=None) -> None:
+def _sale(db, product, mla, units, gross, tg, costo, costo_tp=None, total_tp=None, day=date(2026, 9, 20)) -> None:
     order_id = next(_ORDER_IDS)
-    accredited = datetime.combine(date(2026, 9, 20), datetime.min.time(), tzinfo=timezone.utc) + timedelta(hours=15)
+    accredited = datetime.combine(day, datetime.min.time(), tzinfo=timezone.utc) + timedelta(hours=15)
     seed_sale(db, order_id, accredited, [Line(product, mla, units, Decimal(gross) / units)], tg=tg, costo=costo)
     metrics = db.get(MlOrderMetrics, order_id)
     metrics.costo_tp = Decimal(costo_tp) if costo_tp is not None else None
@@ -90,12 +90,14 @@ def test_on_swaps_the_tp_store_cost_and_adds_total_tp(client, admin_auth_headers
     body = _get(client, admin_auth_headers, **ON)
 
     rows = _by_key(body)
-    # Total Gauss stays; the TP pair's markup is Markup TP: (30 + 70) / (100 + 50).
-    assert (rows["11"]["total_gauss"], rows["11"]["total_tp"], rows["11"]["tp_incompletos"]) == (50.0, 70.0, 0)
+    # The TP pair counts its Total TP in the main total (owner 2026-12-11): 30 + 70; its markup is Markup TP:
+    # (30 + 70) / (100 + 50).
+    assert (rows["11"]["total_gauss"], rows["11"]["total_tp"], rows["11"]["tp_incompletos"]) == (100.0, 70.0, 0)
     assert rows["11"]["markup_pct"] == 66.7
     # No TP cost: no Total TP, no markup (never the Gauss cost), flagged.
     assert (rows["12"]["total_tp"], rows["12"]["tp_incompletos"], rows["12"]["markup_pct"]) == (None, 1, None)
-    assert body["kpis"]["total_gauss"]["value"] == 90.0
+    # 30 (Gauss) + 70 (TP); 12's TP operation has no TP cost, so it counts nothing and is flagged.
+    assert body["kpis"]["total_gauss"]["value"] == 100.0
     assert body["kpis"]["total_tp"] == {"value": 70.0, "incompletos": 1}
 
 
@@ -162,7 +164,8 @@ def test_restar_publicidad_takes_the_ads_off_total_tp_too(db, tp_data) -> None:
 
     ads = row.ads_cost
     assert ads > 0
-    assert (row.tg, row.total_tp, row.mtg, row.costo) == (50 - ads, 70 - ads, 100 - ads, Decimal("150.00"))
+    # Main total with "Costos TP": 30 (Gauss) + 70 (TP), ads off.
+    assert (row.tg, row.total_tp, row.mtg, row.costo) == (100 - ads, 70 - ads, 100 - ads, Decimal("150.00"))
 
 
 def test_the_csv_combines_the_publicidad_position_and_costos_tp(client, admin_auth_headers, db, tp_data) -> None:
@@ -184,7 +187,7 @@ def test_the_csv_combines_the_publicidad_position_and_costos_tp(client, admin_au
         "Markup %",
     ]
     router = {line[0]: line for line in lines[1:]}["Router AX55"]
-    money = [f"{value:.2f}".replace(".", ",") for value in (50 - board_row["ads"]["cost"], board_row["ads"]["cost"])]
+    money = [f"{value:.2f}".replace(".", ",") for value in (100 - board_row["ads"]["cost"], board_row["ads"]["cost"])]
     assert board_row["ads"]["cost"] > 0
     assert router[gauss : gauss + 4] == [*money, f"{board_row['total_tp']:.2f}".replace(".", ","), "0"]
     assert board_row["total_tp"] == 70 - board_row["ads"]["cost"]
@@ -201,5 +204,43 @@ def test_sort_by_total_tp_with_costos_tp(client, admin_auth_headers, tp_data) ->
 def test_sort_by_total_tp_without_costos_tp_is_refused(client, admin_auth_headers, tp_data, path) -> None:
     resp = client.get(URL + path, params={"sort": "total_tp"}, headers=admin_auth_headers)
 
+    assert resp.status_code == 422
+    assert "costos_tp" in resp.text
+
+
+# sin-costo-filtro: the "N sin costo" KPI opens the board on exactly the rows it counts (alert `sin_costo`).
+SIN_COSTO = {"alerts": "sin_costo", **ON}
+
+
+def test_the_sin_costo_alert_keeps_only_the_rows_the_kpi_counts(client, admin_auth_headers, tp_data) -> None:
+    count = _get(client, admin_auth_headers, **ON)["kpis"]["total_tp"]["incompletos"]
+    body = _get(client, admin_auth_headers, **SIN_COSTO)
+
+    assert [row["key"] for row in body["rows"]] == ["12"]
+    assert all("sin_costo" in row["alerts"] for row in body["rows"])
+    # count == rows: the filtered rows carry every line the KPI counts, and the KPI keeps the same count.
+    assert sum(row["tp_incompletos"] for row in body["rows"]) == count == 1
+    assert body["kpis"]["total_tp"]["incompletos"] == count
+    # The chip's own count, like the other alerts.
+    assert body["facets"]["alerts"]["sin_costo"] == 1
+
+
+def test_the_sin_costo_alert_follows_the_date_range(client, admin_auth_headers, db, tp_data) -> None:
+    # Product 11's Gauss MLA in the TP store without a TP cost, but on September 1st only.
+    _sale(db, 11, "MLA2", 1, "200", "20", "100", day=date(2026, 9, 1))
+    db.commit()
+
+    late = _get(client, admin_auth_headers, date_from="2026-09-10", date_to="2026-09-25", **SIN_COSTO)
+    assert [row["key"] for row in late["rows"]] == ["12"]
+    whole = _get(client, admin_auth_headers, date_from="2026-09-01", date_to="2026-09-25", **SIN_COSTO)
+    assert sorted(row["key"] for row in whole["rows"]) == ["11", "12"]
+    assert sum(row["tp_incompletos"] for row in whole["rows"]) == whole["kpis"]["total_tp"]["incompletos"] == 2
+
+
+def test_the_sin_costo_alert_is_not_offered_without_costos_tp(client, admin_auth_headers, tp_data) -> None:
+    body = _get(client, admin_auth_headers)
+    assert "sin_costo" not in body["facets"]["alerts"]
+
+    resp = client.get(URL, params={"alerts": "sin_costo"}, headers=admin_auth_headers)
     assert resp.status_code == 422
     assert "costos_tp" in resp.text

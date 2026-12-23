@@ -246,7 +246,8 @@ class TestFlexHookPreconditionOnBulkLabelUpload:
             file=SimpleNamespace(filename="etiquetas.txt", file=io.BytesIO(b"^XA^XZ")),
             fecha_envio=date(2026, 8, 1),
             db=db,
-            current_user=None,
+            # The route always has the logged-in user (it queues the upload's comercial PDF under it).
+            current_user=_fake_user(),
         )
 
         db.rollback()

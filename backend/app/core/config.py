@@ -133,6 +133,46 @@ class Settings(BaseSettings):
     ML_CLIENT_SECRET: Optional[str] = None
     ML_USER_ID: Optional[str] = None
 
+    # Nubimetrics MCP (handoffs/nubimetrics-plan.md): the company's key; without it the market screens answer 503.
+    # The on/off switch and the daily budget are an admin's, in `configuracion` (app/services/nubimetrics_estado.py).
+    NUBIMETRICS_API_KEY: Optional[str] = None
+    NUBIMETRICS_SEGUNDOS_ENTRE_LLAMADAS: float = 2.0
+
+    # Odoo (handoffs/odoo-calendario-tareas-estudio.md): every user acts in Odoo with his OWN API key (owner L4).
+    # ODOO_URL is the internal TLS endpoint (https only), verified against the internal CA in ODOO_CA_BUNDLE.
+    # ODOO_CREDENTIALS_KEYS: comma-separated Fernet keys, newest first, that encrypt the stored per-user keys
+    # (`app.core.secretos`); separate from SECRET_KEY and never in the database. Unset: Odoo is off (503).
+    ODOO_URL: Optional[str] = None
+    ODOO_DB: Optional[str] = None
+    ODOO_CA_BUNDLE: Optional[str] = None
+    ODOO_CREDENTIALS_KEYS: Optional[str] = None
+    ODOO_TIMEOUT_SEGUNDOS: float = 15.0
+    # Company mail (handoffs/mail-imap-plan.md): comma-separated Fernet keys, newest first, that encrypt the stored
+    # mailbox passwords (`app.core.secretos.cifrador_mail`); never in the database. Unset: no mailbox can be saved.
+    MAIL_CREDENTIALS_KEYS: Optional[str] = None
+    # Days of history the night backfill reads of a folder other than INBOX and Sent (mail-todas-las-carpetas S5);
+    # INBOX and Sent keep their whole history.
+    MAIL_BACKFILL_DIAS: int = 90
+    # Mail signatures (handoffs/mail-firmas-tarea.md): the logo and the website the template prefills (S7, S9).
+    MAIL_FIRMA_LOGO_URL: str = "https://descargas.gaussonline.com.ar/logo-gauss-180.png"
+    MAIL_FIRMA_WEB: str = "https://www.gaussonline.com.ar"
+    # GBP web-service user of each seller (handoffs/odd/tasks/gbp-ws-vendedores.md): comma-separated Fernet keys,
+    # newest first, that encrypt the stored WS passwords (`app.core.secretos.cifrador_gbp_ws`); never in the database.
+    # Unset: no WS user can be saved, so no customer can be created in GBP (each create needs its seller's user).
+    GBP_WS_CREDENTIALS_KEYS: Optional[str] = None
+    # The provisioning credential (study §2.1): uid and API key of a member of `pricing_bridge.group_key_issuer`.
+    # Used ONLY by `app.services.odoo.provision` to create/disable twins and mint/revoke their keys; never logged,
+    # never in the database. Unset: the user sync is off (the worker skips).
+    ODOO_PROVISION_UID: Optional[int] = None
+    ODOO_PROVISION_KEY: Optional[str] = None
+    # The Pricing SYSTEM operator in Odoo (owner L-cumple Q1: "una clave de operador de sistema, como también va a tener
+    # ml la suya y tienda nube la propia"): its res.users id and its own API key, only for system integrations (today
+    # the birthday events). Never printed or logged. Unset: those integrations are off.
+    # INVARIANT: this Odoo user organizes ONLY the birthday events. Personal calendars hide every event it organizes
+    # (`calendario.dominio_eventos`) and the birthday sync deletes its tagged events, so never use it for anything else.
+    ODOO_SISTEMA_UID: Optional[int] = None
+    ODOO_SISTEMA_KEY: Optional[str] = None
+
     # ML Webhook Database (para consultar ml_previews directamente)
     ML_WEBHOOK_DB_URL: Optional[str] = None
     # Base host of the internal ml-webhook microservice (render/preview API).
@@ -142,6 +182,19 @@ class Settings(BaseSettings):
     # WAHA (WhatsApp HTTP API), read-only: base URL and a key scoped to the stage-1 sessions. Unset = no WhatsApp ingest.
     WAHA_URL: Optional[str] = None
     WAHA_API_KEY: Optional[str] = None
+    # The key WAHA signs its webhook with (`config.webhooks[].hmac.key` of the session): `POST /api/whatsapp/webhook/waha`
+    # checks the HMAC-SHA512 of each body with it. Unset = the webhook accepts nothing (503) and the poll alone ingests.
+    WAHA_WEBHOOK_HMAC_KEY: Optional[str] = None
+    # Media of the stored messages (inbox B3b): fetched from WAHA on demand and kept on disk, least recently used
+    # files evicted above the cap; a single file above the size limit is refused.
+    WHATSAPP_MEDIA_DIR: str = "./uploads/whatsapp-media/"
+    WHATSAPP_MEDIA_CACHE_MB: int = 2048
+    WHATSAPP_MEDIA_MAX_MB: int = 25
+    # A file attached from the inbox (POST /whatsapp/chats/{id}/adjuntos): strictly under nginx's /api
+    # client_max_body_size (deploy/nginx/pricing-app.conf, 15M), which answers its own 413 above it.
+    WHATSAPP_ADJUNTO_MAX_MB: int = 14
+    # B3c: the worker brings new messages' media into the cache before WhatsApp drops it (False turns it off).
+    WHATSAPP_MEDIA_PREFETCH: bool = True
     # Master switch for the in-process background tasks started by the API lifespan (ML bot ingest/draft/publish,
     # order syncs, reconcilers...). Default TRUE: production behaviour is unchanged. Set it to false on any copy of
     # the API that shares a database with production (staging, a second host): the per-host lock cannot see another
@@ -196,6 +249,10 @@ class Settings(BaseSettings):
     # with promos/PxQ/everything else, so this must stay opt-in per
     # environment until the sweep is proven safe in production.
     ML_BILLING_ENABLED: bool = False
+    # Live ventas por fuera from GBP (`ventas_fuera.gbp_vivo`). Default OFF (verify #2460 FAIL-1, decided with the
+    # orchestrator): the owner turns it on after `app/scripts/cargar_ventas_fuera_gbp.py --aplicar`, which refuses to
+    # run while it is on; `--restaurar` refuses too, so turn it off to roll the backfill back.
+    VENTAS_FUERA_GBP_VIVO_ENABLED: bool = False
     # Flex BILL / CREDIT_NOTE details in the billing lap (ml-billing-balance PR 5-iii). Default OFF and
     # only effective while ML_BILLING_ENABLED is on: flex units spend the same pacer slot and request budget.
     ML_BILLING_FLEX_ENABLED: bool = False
@@ -309,6 +366,18 @@ class Settings(BaseSettings):
     WABOT_TOKEN: Optional[str] = None
     WABOT_OWNER_TO: Optional[str] = None
 
+    # Anura call history (app/services/anura). The app NEVER requests the offline token (Anura disables the API when
+    # client_credentials is requested repeatedly): ANURA_REFRESH_TOKEN is that offline token, obtained once by hand.
+    # Unset ANURA_REFRESH_TOKEN / ANURA_CLIENT_ID / ANURA_CLIENT_PASSWORD = the `anura.llamadas` handler does nothing.
+    ANURA_CLIENT_ID: Optional[str] = None
+    ANURA_CLIENT_PASSWORD: Optional[str] = None
+    ANURA_REFRESH_TOKEN: Optional[str] = None
+    ANURA_API_URL: str = "https://api.anura.com.ar/GCAPI/rest"
+    ANURA_TOKEN_URL: str = "https://sso.anura.com.ar/auth/realms/anura/protocol/openid-connect/token"
+    # The Anura account name of the sales group: its incoming calls with no known answering extension are the
+    # "Grupo Ventas (sin atribuir)" row of CRM → Actividad del equipo (compared case-insensitively).
+    ANURA_GRUPO_VENTAS: str = "VENTAS"
+
     # Mapbox Geocoding API
     MAPBOX_ACCESS_TOKEN: Optional[str] = None
 
@@ -327,6 +396,9 @@ class Settings(BaseSettings):
     # Public origin of the app, e.g. https://pricing.example.com (no trailing slash). Unset = MCP and its
     # OAuth endpoints answer 404. The MCP resource is <origin>/api/mcp and the OAuth issuer <origin>/api/oauth.
     MCP_PUBLIC_BASE_URL: Optional[str] = None
+    # Shared secret of the internal scripts and crons that call the sync / gbp-parser endpoints without a login
+    # (header `X-Internal-Token`, from a direct localhost connection only). Unset: no anonymous access at all.
+    INTERNAL_SERVICE_TOKEN: Optional[str] = None
     # Allowed OAuth clients (JSON list). Adding a client is config, not code (docs/RUNBOOKS.md section 9):
     # [{"client_id": <https CIMD URL or pre-registered id>, "name": <shown on the consent screen>,
     #   "redirect_uris": [<exact https URL, or loopback http://localhost/<path> declared without port>, ...]}]
@@ -341,7 +413,9 @@ class Settings(BaseSettings):
         ' {"client_id": "pricing-mcp-cursor", "name": "Cursor",'
         ' "redirect_uris": ["http://localhost/callback", "https://www.cursor.com/agents/mcp/oauth/callback"]},'
         ' {"client_id": "pricing-mcp-gemini-cli", "name": "Gemini CLI",'
-        ' "redirect_uris": ["http://localhost/oauth/callback"]}]'
+        ' "redirect_uris": ["http://localhost/oauth/callback"]},'
+        ' {"client_id": "https://antigravity.google/oauth/client-metadata.json", "name": "Antigravity",'
+        ' "redirect_uris": ["https://antigravity.google/oauth-callback"]}]'
     )
     MCP_ACCESS_TOKEN_MINUTES: int = 60
     MCP_REFRESH_TOKEN_DAYS: int = 30
@@ -357,10 +431,18 @@ class Settings(BaseSettings):
     GBP_PASSWORD: Optional[str] = None
     GBP_COMPANY: Optional[str] = None
     GBP_WEBWS: str = "wsBasicQuery"
+    # Creating customers in GBP (Customers_setNEWCustomer) writes to production: GBP has no sandbox. Off until the owner
+    # runs the supervised first write (cargador-clientes).
+    GBP_ALTA_CLIENTES_HABILITADA: bool = False
+    # GBP's "Pricing" seller: the cliente base of the general WS user gives it to every customer created from Pricing
+    # (owner 17/12). A placeholder like Vendedor ML: never a customer's real seller, never a choice.
+    GBP_VENDEDOR_PRICING_SM_ID: Optional[int] = None
 
     # Tienda Nube
     TN_STORE_ID: Optional[str] = None
     TN_ACCESS_TOKEN: Optional[str] = None
+    # Real price/stock pushes of the "Fallan en GBP" pilot (tn-vinculaciones S7); off = shadow log only.
+    TN_PUSH_PILOTO_HABILITADO: bool = False
     # Base URL for the TN admin product-edit link (handle-based subdomain, not
     # the numeric store id). The reconcile UI appends `/{product_id}`. Set it
     # per environment in .env (like TN_STORE_ID/TN_ACCESS_TOKEN above) —
@@ -403,6 +485,8 @@ class Settings(BaseSettings):
     # Tacticals — documents of a collection (cobranza): {TACTICALS_UPLOADS_DIR}/{tactical_id}/{uuid}{ext}
     TACTICALS_UPLOADS_DIR: str = "uploads/tacticals"
     TACTICALS_MAX_FILE_SIZE_MB: int = 10
+    # Etiquetas Flex comercial: the ML PDF of each print batch: {ETIQUETAS_PDF_DIR}/{YYYY-MM}/{pdf_id}.pdf
+    ETIQUETAS_PDF_DIR: str = "uploads/etiquetas_pdf"
     # OC-match (feat-compras-oc-match). Keys stay in Settings — never log them.
     # COMPRAS_OC_MATCH_DIR is a sibling of COMPRAS_UPLOADS_DIR (excel on disk).
     GEMINI_API_KEY: Optional[str] = None
@@ -424,7 +508,11 @@ class Settings(BaseSettings):
     HIKVISION_USERNAME: Optional[str] = None
     HIKVISION_PASSWORD: Optional[str] = None
 
-    # AFIP SDK (afipsdk.com — Padrón A4, Constancia de Inscripción)
+    # AFIP/ARCA direct (WSAA + SOAP): Padrón A13 for base data and the
+    # Constancia de Inscripción (ws_sr_constancia_inscripcion, getPersona_v2,
+    # https://aws.arca.gob.ar/sr-padron/webservices/personaServiceA5) for the
+    # IVA condition. The cert must be authorized in ARCA for both services;
+    # A4 is no longer queried.
     AFIP_CUIT: Optional[str] = None
     # AFIP_ACCESS_TOKEN / AFIP_SDK_BASE_URL fueron eliminados al pasar a la
     # integración directa con ARCA (WSAA + padrón SOAP in-process). Pueden
@@ -433,6 +521,11 @@ class Settings(BaseSettings):
     # redeployando la imagen anterior.
     AFIP_ENVIRONMENT: str = "prod"  # "dev" para testing con CUIT 20409378472
     # Certificado digital de producción (generado con scripts/setup_afip_cert.py)
+    # Accepted PEM formats (afip_service._restore_pem rebuilds them all):
+    # real multi-line PEM, a single line with literal \n (any escaping level,
+    # CRLF too), the systemd EnvironmentFile form where an unquoted \n arrives
+    # as a bare `n`, and header+base64+footer glued with no separator.
+    # CERTIFICATE, PRIVATE KEY and RSA PRIVATE KEY blocks are supported.
     AFIP_CERT: Optional[str] = None
     AFIP_KEY: Optional[str] = None
 

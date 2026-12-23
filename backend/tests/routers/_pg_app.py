@@ -32,6 +32,14 @@ def _sin_semilla(engine: Engine) -> None:
     # The routers' autouse `_bom_sincronizado` seeds the bill of materials in each test, as on SQLite.
     with engine.begin() as conn:
         conn.execute(text("DELETE FROM combo_componentes"))
+        # The ERP mirror's purchase-document view (`compras_014`, a migration, not a model): a plain table here, empty
+        # unless a test fills it (a cost bonus's credit notes, `sell_in.amount_owed`).
+        conn.execute(
+            text(
+                "CREATE TABLE IF NOT EXISTS v_facturas_compra_vigentes "
+                "(ct_transaction BIGINT PRIMARY KEY, clasificacion TEXT)"
+            )
+        )
 
 
 @pytest.fixture(scope="module")

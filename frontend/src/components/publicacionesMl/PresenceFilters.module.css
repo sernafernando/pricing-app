@@ -20,6 +20,9 @@
   top: 100%;
   left: 0;
   z-index: 30;
+  /* Absolutely placed in the narrow button's anchor, it would shrink to that width and squeeze its selects until
+     their values could not be read: it takes its own content's width instead. */
+  width: max-content;
   display: grid;
   grid-template-columns: auto auto;
   align-items: center;

@@ -112,16 +112,25 @@ def _check_algun_permiso(db: Session, user: Usuario, permisos: list[str]) -> Non
 
 def _check_acceso_ticket(db: Session, user: Usuario, ticket: Ticket) -> None:
     """
-    Verifica que el usuario puede acceder a un ticket.
-    - Si tiene tickets.ver → acceso a todos
-    - Si es el creador → acceso a su ticket
-    - Sino → 403
+    The user may open this ticket only if the list would show it to him: the SAME rule as `listar_tickets` and the
+    board (`_visible_tickets_filter`): tickets.admin (and the tickets.agente service user) sees all; tickets.ver its
+    active sectores + what it created; anyone else only what it created. An invisible ticket answers the same 404 as a missing one, so ids cannot be
+    probed. Every route that takes a ticket id (or a proposal or attachment of one) goes through here.
     """
-    if _tiene_permiso(db, user, "tickets.ver"):
+    filtro = _visible_tickets_filter(db, user)
+    if filtro is None:
         return
-    if ticket.creador_id == user.id:
-        return
-    raise HTTPException(status_code=403, detail="No tenés acceso a este ticket")
+    if db.query(Ticket.id).filter(Ticket.id == ticket.id, filtro).first() is None:
+        raise HTTPException(status_code=404, detail=f"Ticket {ticket.id} no encontrado")
+
+
+def _ticket_visible(db: Session, user: Usuario, ticket_id: int) -> Ticket:
+    """The ticket if it exists and the user may open it (`_check_acceso_ticket`); else 404."""
+    ticket = db.query(Ticket).filter(Ticket.id == ticket_id).first()
+    if not ticket:
+        raise HTTPException(status_code=404, detail=f"Ticket {ticket_id} no encontrado")
+    _check_acceso_ticket(db, user, ticket)
+    return ticket
 
 
 def _usuarios_asignables_query(db: Session, ticket: Ticket):
@@ -260,7 +269,9 @@ def _visible_tickets_filter(db: Session, current_user: Usuario):
     lo que crearon; nadie más ve solo lo que creó). Returns `None` for "no
     filter" (admin) or a SQLAlchemy boolean expression to `.filter()`.
     """
-    if _tiene_permiso(db, current_user, "tickets.admin"):
+    # The `agente-ia` service user (`tickets.agente`, seeded by 20260807_seed_agente_ia_service_user without sectores)
+    # triages and moves every ticket, so it sees them all like an admin.
+    if _tiene_permiso(db, current_user, "tickets.admin") or _tiene_permiso(db, current_user, "tickets.agente"):
         return None
     if _tiene_permiso(db, current_user, "tickets.ver"):
         mis_sectores = (
@@ -914,7 +925,7 @@ async def marcar_revisado(
     (comentario, cambio de estado, asignación) invalidará esta marca
     y el badge volverá a contar el ticket.
 
-    Acceso: gestores con tickets.ver O el creador del ticket.
+    Acceso: quien ve el ticket en el listado (`_check_acceso_ticket`); si no lo ve, 404.
     """
     ticket = db.query(Ticket).filter(Ticket.id == ticket_id).first()
     if not ticket:
@@ -1119,34 +1130,13 @@ def listar_tickets(
 
     - Sin tickets.ver → solo ve tickets que creó
     - Con tickets.ver → ve tickets de sus sectores asignados + los que creó
-    - Con tickets.admin → ve todos los tickets
+    - Con tickets.admin → ve todos los tickets (también el usuario de servicio con tickets.agente)
     """
-    puede_ver_sector = _tiene_permiso(db, current_user, "tickets.ver")
-    es_admin = _tiene_permiso(db, current_user, "tickets.admin")
-
+    # The one visibility rule, shared with the board and every per-ticket route.
     query = db.query(Ticket)
-
-    if es_admin:
-        # Admin ve todo
-        pass
-    elif puede_ver_sector:
-        # Ve tickets de sus sectores + los que creó
-        from sqlalchemy import or_
-
-        mis_sectores = (
-            db.query(SectorUsuario.sector_id)
-            .filter(SectorUsuario.usuario_id == current_user.id, SectorUsuario.activo.is_(True))
-            .scalar_subquery()
-        )
-        query = query.filter(
-            or_(
-                Ticket.sector_id.in_(mis_sectores),
-                Ticket.creador_id == current_user.id,
-            )
-        )
-    else:
-        # Solo ve sus propios tickets
-        query = query.filter(Ticket.creador_id == current_user.id)
+    visible_filter = _visible_tickets_filter(db, current_user)
+    if visible_filter is not None:
+        query = query.filter(visible_filter)
 
     # Aplicar filtros
     if sector_id:
@@ -1214,8 +1204,7 @@ def obtener_ticket(
     """
     Obtiene un ticket por ID con todas sus relaciones cargadas.
 
-    - Usuarios con tickets.ver → acceso a cualquier ticket
-    - Creador del ticket → acceso a su ticket
+    Acceso: el mismo alcance que el listado (`_check_acceso_ticket`); si no lo ve, 404.
     """
     ticket = db.query(Ticket).filter(Ticket.id == ticket_id).first()
 
@@ -1238,13 +1227,14 @@ async def actualizar_ticket(
     Actualiza campos de un ticket.
 
     - Creador puede editar su propio ticket
-    - Usuarios con tickets.gestionar pueden editar cualquier ticket
+    - Usuarios con tickets.gestionar pueden editar los tickets que ven (`_check_acceso_ticket`)
     """
     ticket = db.query(Ticket).filter(Ticket.id == ticket_id).first()
 
     if not ticket:
         raise HTTPException(status_code=404, detail=f"Ticket {ticket_id} no encontrado")
 
+    _check_acceso_ticket(db, current_user, ticket)
     es_creador = ticket.creador_id == current_user.id
     puede_gestionar = _tiene_permiso(db, current_user, "tickets.gestionar")
     if not es_creador and not puede_gestionar:
@@ -1352,6 +1342,8 @@ async def cambiar_estado_ticket(
     if not ticket:
         raise HTTPException(status_code=404, detail=f"Ticket {ticket_id} no encontrado")
 
+    _check_acceso_ticket(db, current_user, ticket)
+
     nuevo_estado = db.query(EstadoTicket).filter(EstadoTicket.id == transicion_data.nuevo_estado_id).first()
 
     if not nuevo_estado:
@@ -1440,6 +1432,8 @@ def listar_usuarios_asignables(
     if not ticket:
         raise HTTPException(status_code=404, detail=f"Ticket {ticket_id} no encontrado")
 
+    _check_acceso_ticket(db, current_user, ticket)
+
     return _usuarios_asignables_query(db, ticket).all()
 
 
@@ -1466,6 +1460,8 @@ async def asignar_ticket(
 
     if not ticket:
         raise HTTPException(status_code=404, detail=f"Ticket {ticket_id} no encontrado")
+
+    _check_acceso_ticket(db, current_user, ticket)
 
     usuario_asignar = db.query(Usuario).filter(Usuario.id == asignacion_data.usuario_id).first()
     if not usuario_asignar:
@@ -1529,7 +1525,7 @@ async def agregar_comentario(
     Agrega un comentario a un ticket.
 
     - Creador puede comentar en su propio ticket (solo comentarios públicos)
-    - Usuarios con tickets.ver pueden comentar en cualquier ticket
+    - Usuarios con tickets.ver pueden comentar en los tickets que ven (sus sectores; `_check_acceso_ticket`)
     - Comentarios internos requieren tickets.gestionar
     """
     ticket = db.query(Ticket).filter(Ticket.id == ticket_id).first()
@@ -1581,7 +1577,7 @@ def listar_comentarios(
     Lista los comentarios de un ticket.
 
     - Creador ve solo comentarios públicos de su ticket
-    - Usuarios con tickets.ver ven todos (internos según parámetro)
+    - Usuarios con tickets.ver ven los de los tickets que ven (`_check_acceso_ticket`; internos según parámetro)
     """
     ticket = db.query(Ticket).filter(Ticket.id == ticket_id).first()
 
@@ -1615,7 +1611,7 @@ def obtener_historial(
     Obtiene el historial completo de cambios de un ticket.
 
     - Creador puede ver historial de su ticket
-    - Usuarios con tickets.ver pueden ver historial de cualquier ticket
+    - Usuarios con tickets.ver pueden ver el historial de los tickets que ven (`_check_acceso_ticket`)
     """
     ticket = db.query(Ticket).filter(Ticket.id == ticket_id).first()
 
@@ -1652,7 +1648,7 @@ async def subir_adjunto(
     Tamaño máximo: TICKETS_MAX_FILE_SIZE_MB (default 5MB).
 
     Cualquier usuario logueado puede subir adjuntos a sus propios tickets.
-    Usuarios con tickets.ver pueden subir a cualquier ticket.
+    Usuarios con tickets.ver pueden subir a los tickets que ven (`_check_acceso_ticket`).
     """
     ticket = db.query(Ticket).filter(Ticket.id == ticket_id).first()
     if not ticket:
@@ -1720,7 +1716,7 @@ def listar_adjuntos(
     Lista los adjuntos de un ticket.
 
     - Creador puede ver adjuntos de su ticket
-    - Usuarios con tickets.ver pueden ver adjuntos de cualquier ticket
+    - Usuarios con tickets.ver pueden ver los adjuntos de los tickets que ven (`_check_acceso_ticket`)
     """
     ticket = db.query(Ticket).filter(Ticket.id == ticket_id).first()
     if not ticket:
@@ -1748,9 +1744,10 @@ def descargar_adjunto(
     """
     Descarga un adjunto de ticket. Auth-gated (no StaticFiles).
 
-    Requiere: tickets.ver
+    Requiere: tickets.ver y ver el ticket (`_check_acceso_ticket`)
     """
     _check_permiso(db, current_user, "tickets.ver")
+    _ticket_visible(db, current_user, ticket_id)
 
     adjunto = (
         db.query(AdjuntoTicket).filter(AdjuntoTicket.id == adjunto_id, AdjuntoTicket.ticket_id == ticket_id).first()
@@ -1782,6 +1779,7 @@ async def eliminar_adjunto(
     Requiere: tickets.gestionar
     """
     _check_permiso(db, current_user, "tickets.gestionar")
+    _ticket_visible(db, current_user, ticket_id)
 
     adjunto = (
         db.query(AdjuntoTicket).filter(AdjuntoTicket.id == adjunto_id, AdjuntoTicket.ticket_id == ticket_id).first()

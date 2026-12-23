@@ -306,28 +306,70 @@ def fetch_item_promotions(mla_id: str, active_only: bool = False) -> List[Dict[s
     now = datetime.now(timezone.utc)
     result = []
     for row in rows:
-        item = _item_promotion_row_to_dict(row)
-        # The authoritative human name is ml_promotions.name (catalog). For
-        # SELLER_CAMPAIGN/DEAL, payload.name is empty and ONLY the catalog has
-        # it; SMART fills payload.name. Catalog wins, then payload, then None
-        # (FE falls back to promotion_type). Empty '' is treated as absent.
-        catalog_name = row[12]
-        item["name"] = catalog_name or item["name"]
-        # ADD-2: catalog start_date/finish_date (timestamptz -> datetime) win
-        # over payload's when present; payload wins when catalog is empty
-        # (same catalog-then-payload-then-None precedence as name above).
-        # MUST serialize to ISO string — the ItemPromotion schema field is
-        # Optional[str] and the FE parses it with `new Date(...)`.
-        catalog_start = row[13]
-        catalog_finish = row[14]
-        item["start_date"] = catalog_start.isoformat() if catalog_start else item["start_date"]
-        item["finish_date"] = catalog_finish.isoformat() if catalog_finish else item["finish_date"]
-        # Effective finish (catalog-then-payload, resolved just above) in the
-        # past => expired; hide it from the display read only.
+        item = _item_promotion_joined_row_to_dict(row)
+        # Effective finish (catalog-then-payload) in the past => expired; hide it from the display read only.
         if active_only and _is_expired_finish_date(item["finish_date"], now):
             continue
         result.append(item)
     logger.info("ml_item_promotions: %d promotions read for %s", len(result), mla_id)
+    return result
+
+
+def _item_promotion_joined_row_to_dict(row: Any) -> Dict[str, Any]:
+    """A row of `_ITEM_PROMOTIONS_SELECT_COLUMNS_JOINED` as the panel reads it (catalog name and dates resolved)."""
+    item = _item_promotion_row_to_dict(row)
+    # The authoritative human name is ml_promotions.name (catalog). For
+    # SELLER_CAMPAIGN/DEAL, payload.name is empty and ONLY the catalog has
+    # it; SMART fills payload.name. Catalog wins, then payload, then None
+    # (FE falls back to promotion_type). Empty '' is treated as absent.
+    catalog_name = row[12]
+    item["name"] = catalog_name or item["name"]
+    # ADD-2: catalog start_date/finish_date (timestamptz -> datetime) win
+    # over payload's when present; payload wins when catalog is empty
+    # (same catalog-then-payload-then-None precedence as name above).
+    # MUST serialize to ISO string — the ItemPromotion schema field is
+    # Optional[str] and the FE parses it with `new Date(...)`.
+    catalog_start = row[13]
+    catalog_finish = row[14]
+    item["start_date"] = catalog_start.isoformat() if catalog_start else item["start_date"]
+    item["finish_date"] = catalog_finish.isoformat() if catalog_finish else item["finish_date"]
+    return item
+
+
+def fetch_display_promotions_for_mlas(mla_ids: List[str]) -> Dict[str, List[Dict[str, Any]]]:
+    """`fetch_item_promotions(mla, active_only=True)` for many MLAs in ONE query, grouped by MLA.
+
+    Same rows, same name/date resolution and same expiry filter as the panel's read, so a page of
+    Tienda rows never reads the mirror publication by publication. An MLA without rows is absent.
+
+    Raises:
+        RuntimeError: si ML_WEBHOOK_DB_URL no está configurada.
+    """
+    unicos = sorted({mla for mla in mla_ids if mla})
+    if not unicos:
+        return {}
+    engine = get_mlwebhook_engine()
+    with engine.connect() as conn:
+        rows = conn.execute(
+            text(f"""
+                SELECT {_ITEM_PROMOTIONS_SELECT_COLUMNS_JOINED}
+                FROM ml_item_promotions AS ip
+                LEFT JOIN ml_promotions AS p ON p.promotion_id = ip.promotion_id
+                WHERE ip.mla = ANY(:mlas)
+                AND ip.status IN ('candidate', 'started', 'pending')
+                ORDER BY ip.mla, ip.updated_at DESC, ip.promotion_id
+            """),
+            {"mlas": unicos},
+        ).fetchall()
+
+    now = datetime.now(timezone.utc)
+    result: Dict[str, List[Dict[str, Any]]] = {}
+    for row in rows:
+        item = _item_promotion_joined_row_to_dict(row)
+        if _is_expired_finish_date(item["finish_date"], now):
+            continue
+        result.setdefault(item["mla"], []).append(item)
+    logger.info("ml_item_promotions: promotions read for %d of %d mlas", len(result), len(unicos))
     return result
 
 

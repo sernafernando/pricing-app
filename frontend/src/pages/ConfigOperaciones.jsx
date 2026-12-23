@@ -1,14 +1,16 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   Users, DollarSign, Truck, Plus, ToggleLeft, ToggleRight,
-  Trash2, Save, RefreshCw, Clock, Hash, ChevronDown, Building, Pencil, X,
+  Trash2, Save, RefreshCw, Clock, Hash, ChevronDown, Building, Pencil, X, Package,
 } from 'lucide-react';
 import api from '../services/api';
 import { toLocalDateString } from '../utils/dateUtils';
 import { registrarPagina, getPaginas } from '../registry/tabRegistry';
+import '../registry/preparacionTabs';
 import { useToast } from '../hooks/useToast';
 import Toast from '../components/Toast';
 import styles from './ConfigOperaciones.module.css';
+import TabTamanosBulto from '../components/TabTamanosBulto';
 
 registrarPagina({
   pagePath: '/config-operaciones',
@@ -18,6 +20,7 @@ registrarPagina({
     { tabKey: 'costos', label: 'Costos Envío' },
     { tabKey: 'logisticas', label: 'Logísticas' },
     { tabKey: 'transportes', label: 'Transportes' },
+    { tabKey: 'tamanos-bulto', label: 'Tamaños de bulto' },
   ],
 });
 
@@ -1813,6 +1816,12 @@ export default function ConfigOperaciones() {
         >
           <Building size={16} /> Transportes
         </button>
+        <button
+          className={`${styles.tabBtn} ${tabActiva === 'tamanos-bulto' ? styles.tabActiva : ''}`}
+          onClick={() => setTabActiva('tamanos-bulto')}
+        >
+          <Package size={16} /> Tamaños de bulto
+        </button>
       </div>
 
       {/* Tab content */}
@@ -1820,6 +1829,7 @@ export default function ConfigOperaciones() {
       {tabActiva === 'costos' && <TabCostosEnvio />}
       {tabActiva === 'logisticas' && <TabLogisticas />}
       {tabActiva === 'transportes' && <TabTransportes />}
+      {tabActiva === 'tamanos-bulto' && <TabTamanosBulto />}
     </div>
   );
 }

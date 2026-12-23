@@ -15,7 +15,7 @@ import {
   publicationDescriptor,
   weeklySums,
 } from '../../utils/metricasMlFormat';
-import { COLUMN_GROUPS } from './metricasMlColumns';
+import { COLUMN_GROUPS, VENTANA_ROTACION_CELDA } from './metricasMlColumns';
 import { LEVEL_LABELS, LEVEL_NOUNS, nodeId } from '../../utils/metricasMlLevels';
 import { ADS_ROW_BADGES, adsRowKind } from '../../utils/metricasMlAds';
 import { tpCellState, tpIncompleteTitle } from '../../utils/metricasMlTp';
@@ -25,6 +25,8 @@ import { useVirtualRows } from '../kit/useVirtualRows';
 import { ResizeGrip } from '../kit/TableShell';
 import CostoSiCell from '../CostoSiCell';
 import { formatAmount } from '../../utils/ventasMlFormat';
+import { CoverageCell, RotationCell } from './auditoria/rotationCells';
+import { productoDeFila } from './useBoardRotacion';
 import styles from './BoardTable.module.css';
 
 const rowKey = (row) => row.key;
@@ -68,6 +70,8 @@ const SORT_BY = {
   sell_out: 'sell_out',
   total_gauss_sell: 'total_gauss_sell',
   markup_sell: 'markup_sell',
+  total_gauss_cupones: 'total_gauss_cupones',
+  markup_cupones: 'markup_cupones',
   last_sale: 'last_sale',
   ageing: 'ageing',
   stock: 'stock',
@@ -91,7 +95,7 @@ function StockCell({ value }) {
 
 /** "Costos TP": the row's known Total TP, or a dash -- marked "incompleto" when its TP-store lines lack a TP
  * cost, plain when it has no TP-store sale -- and the count of lines without a TP cost. Never 0 for unknown. */
-function TotalTpCell({ value, incompletos: raw }) {
+function TotalTpCell({ value, incompletos: raw, tpSolo = false }) {
   const { known, incompletos, kind } = tpCellState(value, raw);
   return (
     <div className={styles.gaussCell} data-testid="total-tp-cell" data-tp={kind}>
@@ -100,13 +104,13 @@ function TotalTpCell({ value, incompletos: raw }) {
           {formatSignedMoney(value)}
         </span>
       ) : (
-        <span className={styles.muted} title={kind === 'none' ? 'Sin ventas de la tienda TP-Link' : undefined}>
+        <span className={styles.muted} title={kind === 'none' ? (tpSolo ? 'Sin ventas' : 'Sin ventas de la tienda TP-Link') : undefined}>
           —
         </span>
       )}
       {kind === 'incomplete' && <span className={styles.tpHint}>incompleto</span>}
       {incompletos > 0 && (
-        <span className={styles.tpWarn} title={tpIncompleteTitle(incompletos)}>
+        <span className={styles.tpWarn} title={tpIncompleteTitle(incompletos, tpSolo)}>
           <AlertTriangle size={10} aria-hidden="true" />
           {formatUnits(incompletos)}
         </span>
@@ -383,6 +387,12 @@ function headerGroups(columns) {
   }));
 }
 
+/** A leaf header's tooltip: its whole text (a narrowed column cuts it), then its explanation when it has one. */
+function headerTitle(col) {
+  const header = typeof col.header === 'string' ? col.header : '';
+  return [header, col.title].filter(Boolean).join(' — ') || undefined;
+}
+
 function renderCell(colId, row, ctx) {
   const { isSub } = ctx;
   switch (colId) {
@@ -472,8 +482,15 @@ function renderCell(colId, row, ctx) {
           {isSinProducto(row) ? '—' : formatSignedMoney(row.costo)}
         </span>
       );
+    case 'costo_tp':
+      // `tplink.solo`: the row's TP cost; absent when none of its operations has one (a dash, never 0).
+      return (
+        <span className={`${styles.money} ${row.costo_tp == null ? styles.muted : ''}`} data-money>
+          {row.costo_tp == null ? '—' : formatSignedMoney(row.costo_tp)}
+        </span>
+      );
     case 'total_tp':
-      return <TotalTpCell value={row.total_tp} incompletos={row.tp_incompletos} />;
+      return <TotalTpCell value={row.total_tp} incompletos={row.tp_incompletos} tpSolo={ctx.tpSolo} />;
     case 'ads_cost':
       return (
         <span className={styles.money} data-money>
@@ -498,6 +515,19 @@ function renderCell(colId, row, ctx) {
     case 'stock':
       // `productos_erp.stock` of the row's product; "—" when the ERP has none.
       return <StockCell value={row.stock} />;
+    // The Auditoría de stock's own figures of the row's product (metricas-rotacion L1); "—" for a group row, "sin
+    // producto", or a product without figures (not read yet, a kit, a failed read).
+    case 'cobertura':
+    case 'rotacion': {
+      const id = productoDeFila(row);
+      const ventas = id == null ? null : ctx.rotacion?.get(id);
+      if (!ventas) return <span className={styles.placeholder}>—</span>;
+      return colId === 'cobertura' ? (
+        <CoverageCell ventas={ventas} ventana={VENTANA_ROTACION_CELDA} />
+      ) : (
+        <RotationCell ventas={ventas} ventana={VENTANA_ROTACION_CELDA} />
+      );
+    }
     // Sell out (Costo SI T3 D1: the cost is costo SI, the sell out is added to the profit): null (dashes) when
     // the backend sends none, never a made-up zero. A figure that does not apply to the row (no sold line with a
     // sell out) is left empty so it does not add noise.
@@ -522,6 +552,15 @@ function renderCell(colId, row, ctx) {
       const tone = markupTone(value);
       return <span className={`${styles.markup} ${tone ? styles[`tone_${tone}`] : styles.muted}`}>{formatPct(value)}</span>;
     }
+    // ml-coupon-campaigns S5b: Total Gauss plus the coupon campaigns' aportes, and the markup with them. Dashes when
+    // the backend sends none (no profit view), never a made-up zero.
+    case 'total_gauss_cupones':
+      return <SellMoneyCell value={row.cupones?.total_gauss} strong />;
+    case 'markup_cupones': {
+      const value = row.cupones?.markup_pct ?? null;
+      const tone = markupTone(value);
+      return <span className={`${styles.markup} ${tone ? styles[`tone_${tone}`] : styles.muted}`}>{formatPct(value)}</span>;
+    }
     default:
       return <span className={styles.placeholder}>—</span>;
   }
@@ -538,6 +577,7 @@ const NUMERIC = new Set([
   'gross',
   'total_gauss',
   'costo_canal',
+  'costo_tp',
   'total_tp',
   'ads_cost',
   'costo',
@@ -545,11 +585,15 @@ const NUMERIC = new Set([
   'sell_out',
   'total_gauss_sell',
   'markup_sell',
+  'total_gauss_cupones',
+  'markup_cupones',
   // Figures read right-aligned like the numbers beside them; only the sparklines sit centred.
   'markup_delta',
   'markup_range',
   'ageing',
   'stock',
+  'cobertura',
+  'rotacion',
 ]);
 const CENTERED = new Set(['units_trend', 'markup_trend']);
 
@@ -583,6 +627,9 @@ export default function BoardTable({
   scrollerRef,
   columnWidths = {},
   onColumnResize,
+  markedKey,
+  rotacion,
+  tpSolo = false,
 }) {
   // "Todos" (filas-sin-limite S3): past `virtualizeFrom` rows only the rows in view are in the DOM, each board row
   // with what it opened into in its own measured `<tbody>`. With `scrollerRef` (the page's `.tableScroll`) the
@@ -595,6 +642,7 @@ export default function BoardTable({
     onEndReached,
     scrollerRef,
     listRef: tableRef,
+    markedKey,
   });
   const groups = headerGroups(columns);
   const edges = new Map();
@@ -603,7 +651,7 @@ export default function BoardTable({
     const lastId = group.columns.at(-1).id;
     edges.set(lastId, { ...(edges.get(lastId) || {}), end: true, soon: group.soon });
   }
-  const ctxBase = { groupBy, canSeeMargin, now };
+  const ctxBase = { groupBy, canSeeMargin, now, rotacion, tpSolo };
   // A width the user gave a column (L60, px) holds every cell of it, over the CSS widths; without one the column
   // keeps its own. `columns[].resizable` columns get the header grip (`onColumnResize(id, px | null)`).
   const sizeOf = (colId) => {
@@ -625,6 +673,7 @@ export default function BoardTable({
       <tr
         key={isSub ? `sub-${id}` : row.key}
         data-depth={depth}
+        data-find-match={!isSub && markedKey != null && String(markedKey) === String(row.key) ? '' : undefined}
         className={isSub ? `${styles.subRow} ${expanded.has(id) ? styles.openRow : ''}` : expanded.has(id) ? styles.openRow : ''}
       >
         {columns.map((col) => (
@@ -699,9 +748,15 @@ export default function BoardTable({
               className={`${group.product ? styles.colProducto : styles.groupHead} ${group.soon ? styles.soonHead : ''}`}
               // Over the product column alone it carries the CSS widths too: a hand width must hold it as well.
               style={group.product && group.columns.length === 1 ? sizeOf('producto') : undefined}
+              // Cut with "…" only when its columns are narrower than it: the whole label stays in the tooltip.
+              title={group.label || undefined}
             >
-              {group.label}
-              {group.soon && <span className={styles.soonBadge}>Próximamente</span>}
+              {group.label && (
+                <span className={styles.groupLabel}>
+                  {group.label}
+                  {group.soon && <span className={styles.soonBadge}>Próximamente</span>}
+                </span>
+              )}
             </th>
           ))}
         </tr>
@@ -716,14 +771,15 @@ export default function BoardTable({
                 scope="col"
                 className={colClass(col)}
                 style={sizeOf(col.id)}
-                title={col.title}
+                // A column at its minimum cuts its label with "…": the tooltip says it whole, then what it means.
+                title={headerTitle(col)}
                 // The grip is inside the header: its own name must not become the column's.
                 aria-label={grip && typeof col.header === 'string' ? col.header : undefined}
                 aria-sort={active ? (sortDesc ? 'descending' : 'ascending') : undefined}
               >
                 {sortKey ? (
                   <button type="button" className={styles.sortButton} onClick={() => onSort(sortKey)}>
-                    {col.header}
+                    <span className={styles.headLabel}>{col.header}</span>
                     {active &&
                       (sortDesc ? (
                         <ArrowDown size={11} className={styles.sortArrow} aria-hidden="true" />
@@ -732,7 +788,7 @@ export default function BoardTable({
                       ))}
                   </button>
                 ) : (
-                  col.header
+                  <span className={styles.headLabel}>{col.header}</span>
                 )}
                 {grip && <ResizeGrip column={{ ...col, key: col.id }} onResize={onColumnResize} />}
               </th>

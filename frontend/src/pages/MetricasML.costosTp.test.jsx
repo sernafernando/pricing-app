@@ -5,6 +5,7 @@
 import { describe, it, expect, vi, beforeEach, afterAll } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { useLocation } from 'react-router-dom';
 import { renderWithRouter } from '../test/renderWithRouter';
 import MetricasML from './MetricasML';
 import api, { productosAPI } from '../services/api';
@@ -100,7 +101,7 @@ describe('MetricasML Costos TP toggle', () => {
     expect(screen.getByText('$ 9.850.000,25')).toBeInTheDocument();
     expect(screen.getByRole('columnheader', { name: /Markup act\./ })).toHaveAttribute(
       'title',
-      'Usa el costo TP en las operaciones de la tienda TP-Link',
+      'Markup act. — Usa el costo TP en las operaciones de la tienda TP-Link',
     );
   });
 
@@ -169,25 +170,23 @@ describe('MetricasML Costos TP toggle', () => {
     expect(lastBoardParams()).toMatchObject({ sort: 'listing_kind', sort_dir: 'asc' });
   });
 
-  it('turning it on while sorted by Markup c/ SO falls back to Facturado, and that header stops sorting', async () => {
-    // The sell in lowers the Gauss cost: with "Costos TP" there is no such markup (the backend answers 422).
+  it('turning it on while sorted by Markup c/ SO keeps that sort, and the header keeps sorting', async () => {
+    // Owner 2026-12-11: with "Costos TP" the markup c/ SO is over the TP cost on TP operations.
     await renderWithRouter(<MetricasML />);
     await userEvent.click(await screen.findByRole('button', { name: 'Markup c/ SO' }));
     await waitFor(() => expect(lastBoardParams().sort).toBe('markup_sell'));
     await turnOn();
     await waitFor(() => expect(lastBoardParams().costos_tp).toBe(true));
-    expect(lastBoardParams().sort).toBe('gross');
-    expect(boardCalls().filter(([, config]) => config.params.costos_tp).map(([, c]) => c.params.sort)).not.toContain('markup_sell');
-    expect(screen.queryByRole('button', { name: 'Markup c/ SO' })).toBeNull();
-    expect(screen.getByRole('columnheader', { name: 'Markup c/ SO' })).toBeInTheDocument();
+    expect(lastBoardParams().sort).toBe('markup_sell');
+    expect(screen.getByRole('button', { name: 'Markup c/ SO' })).toBeInTheDocument();
   });
 
-  it('the Markup c/ SO header stops sorting as soon as it is turned on, before the TP board answers', async () => {
+  it('the Markup c/ SO header keeps sorting as soon as it is turned on, before the TP board answers', async () => {
     tpHangs = true;
     await renderWithRouter(<MetricasML />);
     await screen.findByRole('button', { name: 'Markup c/ SO' });
     await turnOn();
-    expect(screen.queryByRole('button', { name: 'Markup c/ SO' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Markup c/ SO' })).toBeInTheDocument();
   });
 
   it('a TP refusal while sorted by Total TP also falls back to Facturado', async () => {
@@ -253,5 +252,68 @@ describe('MetricasML Costos TP toggle', () => {
     // The old board stays on screen until the reload answers: the opened row ends in its error note.
     expect(await screen.findByText('No se pudieron cargar las publicaciones.')).toBeInTheDocument();
     expect(screen.queryByText('Cargando publicaciones…')).not.toBeInTheDocument();
+  });
+});
+
+function LocationProbe() {
+  return <output data-testid="location">{useLocation().search}</output>;
+}
+const location = () => screen.getByTestId('location');
+
+describe('MetricasML "Sin costo" filter (sin-costo-filtro)', () => {
+  it('the KPI count filters the board on its lines, as a chip and in the URL; clicking again clears it', async () => {
+    await renderWithRouter(
+      <>
+        <MetricasML />
+        <LocationProbe />
+      </>,
+    );
+    await turnOn();
+    const count = await screen.findByRole('button', { name: /3 sin costo/ });
+    await userEvent.click(count);
+
+    await waitFor(() => expect(lastBoardParams().alerts).toBe('sin_costo'));
+    expect(lastBoardParams().costos_tp).toBe(true);
+    // The same filter as the bar's chip, labelled without "TP", and in the URL.
+    const chip = screen.getByRole('button', { name: /^Sin costo/ });
+    expect(chip).toHaveAttribute('aria-pressed', 'true');
+    expect(chip.textContent).not.toMatch(/TP/);
+    await waitFor(() => expect(location()).toHaveTextContent('alertas=sin_costo'));
+    expect(screen.getByRole('button', { name: /3 sin costo/ })).toHaveAttribute('aria-pressed', 'true');
+
+    await userEvent.click(screen.getByRole('button', { name: /3 sin costo/ }));
+    await waitFor(() => expect(lastBoardParams()).not.toHaveProperty('alerts'));
+    expect(screen.getByRole('button', { name: /^Sin costo/ })).toHaveAttribute('aria-pressed', 'false');
+    expect(location()).not.toHaveTextContent('sin_costo');
+  });
+
+  it('the chip itself turns the filter on and off', async () => {
+    await renderWithRouter(<MetricasML />);
+    await turnOn();
+    await userEvent.click(await screen.findByRole('button', { name: /^Sin costo/ }));
+    await waitFor(() => expect(lastBoardParams().alerts).toBe('sin_costo'));
+    await userEvent.click(screen.getByRole('button', { name: /^Sin costo/ }));
+    await waitFor(() => expect(lastBoardParams()).not.toHaveProperty('alerts'));
+  });
+
+  it('is not offered without the TP costs, and turning them off clears it', async () => {
+    await renderWithRouter(<MetricasML />);
+    await waitFor(() => expect(boardCalls().length).toBeGreaterThan(0));
+    expect(screen.queryByRole('button', { name: /^Sin costo/ })).not.toBeInTheDocument();
+
+    await turnOn();
+    await userEvent.click(await screen.findByRole('button', { name: /^Sin costo/ }));
+    await waitFor(() => expect(lastBoardParams().alerts).toBe('sin_costo'));
+    await userEvent.click(await toggle());
+    await waitFor(() => expect(lastBoardParams()).not.toHaveProperty('costos_tp'));
+    expect(lastBoardParams()).not.toHaveProperty('alerts');
+    expect(screen.queryByRole('button', { name: /^Sin costo/ })).not.toBeInTheDocument();
+  });
+
+  it('a shared link filtered by "Sin costo" opens with the TP costs on and the filter applied', async () => {
+    await renderWithRouter(<MetricasML />, { initialEntries: ['/metricas-ml?alertas=sin_costo'] });
+    await waitFor(() => expect(lastBoardParams().alerts).toBe('sin_costo'));
+    expect(lastBoardParams().costos_tp).toBe(true);
+    expect(await screen.findByRole('button', { name: /^Sin costo/ })).toHaveAttribute('aria-pressed', 'true');
   });
 });

@@ -45,6 +45,15 @@ vi.mock('react-router-dom', async () => ({
 }));
 
 vi.mock('../../services/api', () => ({
+  // The audit's table imports these from Publicaciones ML's cells; never called here.
+  preciosAPI: {},
+  promocionesAPI: {},
+  offsetsGananciaAPI: {},
+  mlItemOverridesAPI: {},
+  productoBanlistAPI: {},
+  productosPropiosAPI: {},
+  // The stock audit's panels import it; this test denies their permission (MetricasML.auditoria.test.jsx has them).
+  publicacionesMlAPI: { stockAudit: vi.fn(), items: vi.fn() },
   default: {
     get: vi.fn(),
     post: vi.fn(),
@@ -63,7 +72,7 @@ vi.mock('../../services/api', () => ({
 }));
 
 vi.mock('../../contexts/PermisosContext', () => ({
-  usePermisos: () => ({ permisos: [], tienePermiso: () => true, cargandoPermisos: false }),
+  usePermisos: () => ({ permisos: [], tienePermiso: (code) => code !== 'ml_publicaciones.ver_auditoria_stock', cargandoPermisos: false }),
   PermisosProvider: ({ children }) => children,
 }));
 
@@ -72,9 +81,29 @@ const routeGet = (url) => {
     return { data: { ...BOARD_RESPONSE, refreshed_at: new Date(Date.now() - 3 * 60 * 1000).toISOString() } };
   }
   if (url.startsWith('/ml-metricas/board/products/')) return { data: EPSON_PUBLICATIONS };
+  if (url === '/ml-metricas/board/ranking-marcas') return { data: { rows: RANKING_MARCAS } };
   if (url === '/usuarios/pms') return { data: [] };
   return { data: {} };
 };
+
+// Demo brands for the "Ranking de marcas" panel (metricas-auditoria S8), shaped like the board's brand rows.
+const RANKING_MARCAS = [
+  ['Epson', 1650, 1840, 48210300.5, 6120400.2, 14.6, 6402100.2, 15.3],
+  ['TP-Link', 1980, 2310, 18730200, 2410500.3, 14.8, null, null],
+  ['Kingston', 1100, 1205, 9870400.4, 1320600, 15.4, null, null],
+  ['HP', 840, 902, 21450600.75, 2980100.1, 16.1, 3050200.4, 16.5],
+  ['Lenovo', 590, 615, 39120800, 4210300.8, 12.1, null, null],
+].map(([title, operations, units, gross, tg, markup, tgSo, markupSo]) => ({
+  key: title.toLowerCase(),
+  title,
+  operations,
+  units,
+  gross,
+  gross_sin_iva: gross / 1.21,
+  total_gauss: tg,
+  markup_pct: markup,
+  sell_in_out: tgSo == null ? null : { total_gauss: tgSo, markup_pct: markupSo },
+}));
 
 const SHOTS_DIR = import.meta.env.VITE_METRICAS_SHOTS_DIR;
 
@@ -606,7 +635,7 @@ describe('Métricas ML board c/ SO (visual)', () => {
       const headers = [...document.querySelectorAll('thead th')].map((th) => th.textContent.trim());
       expect(headers).toEqual(expect.arrayContaining(['Sell out', 'Total c/ SO', 'Markup c/ SO']));
       expect(document.body.textContent).not.toMatch(/sell in/i);
-      expect(screen.getByTestId('kpi-sell-in-out').first()).toHaveTextContent(/^C\/ SO:/);
+      expect(screen.getByTestId('kpi-sin-sell-out').first()).toHaveTextContent(/^Sin SO:/);
       // The sell out group sits at the far right of the table: scroll the card there for the shot.
       const scroller = document.querySelector('[data-table-scroll]');
       scroller.scrollLeft = scroller.scrollWidth;
@@ -652,6 +681,127 @@ describe('Métricas ML resizable columns (visual, L60)', () => {
       await expect.poll(() => widthOf('tbody td[data-col-id="producto"]')).toBe(productBefore - 100);
       expect(overflowingCells(document.querySelector('table'))).toEqual([]);
       await shot(`board-1440-${theme}-resized`, { width: 1440, height: 900 });
+      screen.unmount();
+    });
+  }
+
+  // The table is as wide as its columns, never stretched to the card: a wide screen leaves room on the right, and
+  // narrowing any column (the last one too) narrows the table by the same amount instead of handing it to the rest.
+  it('2560x1200 light: the table is the sum of its columns, and narrowing the last or the product column shrinks it', async () => {
+    const screen = await renderPage({ width: 2560, height: 1200, theme: 'light' });
+    const table = document.querySelector('table');
+    const scroller = document.querySelector('[data-table-scroll]');
+    const tableWidth = () => table.getBoundingClientRect().width;
+    const leafHeads = () => [...document.querySelectorAll('thead tr:last-child th')];
+    const columnsSum = () => leafHeads().reduce((sum, th) => sum + th.getBoundingClientRect().width, 0);
+    // Cells sit on sub-pixel edges: a width is "the same" within a pixel.
+    const expectNear = (actual, expected) => expect(Math.abs(actual - expected), `${actual} vs ${expected}`).toBeLessThanOrEqual(1);
+
+    expectNear(tableWidth(), columnsSum());
+    expect(tableWidth()).toBeLessThan(scroller.clientWidth);
+
+    // The last column: widened, then narrowed back part of the way; the table follows each step exactly.
+    const lastHead = leafHeads().at(-1);
+    const lastGrip = lastHead.querySelector('[role="separator"]');
+    const lastBefore = Math.round(lastHead.getBoundingClientRect().width);
+    const tableBefore = tableWidth();
+    drag(lastGrip, 80);
+    await expect.poll(() => Math.round(lastHead.getBoundingClientRect().width)).toBe(lastBefore + 80);
+    expectNear(tableWidth(), tableBefore + 80);
+    drag(lastGrip, -50);
+    await expect.poll(() => Math.round(lastHead.getBoundingClientRect().width)).toBe(lastBefore + 30);
+    expectNear(tableWidth(), tableBefore + 30);
+
+    // The product column goes under its default (420 at this width) and takes the table with it.
+    const productBefore = widthOf('tbody td[data-col-id="producto"]');
+    const tableAtProduct = tableWidth();
+    drag(screen.getByRole('separator', { name: 'Ajustar ancho de Detalle / SKU / Marca' }).element(), -150);
+    await expect.poll(() => widthOf('tbody td[data-col-id="producto"]')).toBe(productBefore - 150);
+    expect(widthOf('tbody td[data-col-id="producto"]')).toBeLessThan(360);
+    expectNear(tableWidth(), tableAtProduct - 150);
+    expectNear(tableWidth(), columnsSum());
+    expect(overflowingCells(table)).toEqual([]);
+    await shot('board-2560-light-sum', { width: 2560, height: 1200 });
+    screen.unmount();
+  });
+
+  // With the table no longer stretched, a column at its minimum ends where the table ends: its header label is cut
+  // with "…" inside its own span (the sort arrow stays whole), and no header text runs past the table's edge.
+  it('2560x1200 light: at its minimum the last column cuts its label with "…", keeps its sort arrow and spills nothing', async () => {
+    const screen = await renderPage({ width: 2560, height: 1200, theme: 'light' });
+    const table = document.querySelector('table');
+    const lastHead = () => [...document.querySelectorAll('thead tr:last-child th')].at(-1);
+    lastHead().querySelector('button').click();
+    await expect.poll(() => lastHead().getAttribute('aria-sort')).not.toBeNull();
+    drag(lastHead().querySelector('[role="separator"]'), -600);
+    await expect.poll(() => Math.round(lastHead().getBoundingClientRect().width)).toBeLessThan(80);
+
+    const th = lastHead();
+    const label = th.querySelector('button > span');
+    expect(label.scrollWidth, label.textContent).toBeGreaterThan(label.clientWidth);
+    expect(getComputedStyle(label).textOverflow).toBe('ellipsis');
+    // The whole label is still there to read, as the cell's tooltip.
+    expect(th.title).toBe(th.textContent);
+    const thBox = th.getBoundingClientRect();
+    const arrowBox = th.querySelector('svg').getBoundingClientRect();
+    expect(arrowBox.width).toBeGreaterThan(0);
+    expect(arrowBox.left).toBeGreaterThanOrEqual(thBox.left - 0.5);
+    expect(arrowBox.right).toBeLessThanOrEqual(thBox.right + 0.5);
+
+    // No header text paints past the table's right edge.
+    const edge = table.getBoundingClientRect().right + 0.5;
+    const spilling = [...table.querySelectorAll('thead th')].filter((cell) => {
+      const walker = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        const clip = node.parentElement.closest('span, button, th');
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        const visibleRight = Math.min(range.getBoundingClientRect().right, getComputedStyle(clip).overflow === 'visible' ? Infinity : clip.getBoundingClientRect().right);
+        if (visibleRight > edge) return true;
+      }
+      return false;
+    });
+    expect(spilling.map((cell) => cell.textContent)).toEqual([]);
+    screen.unmount();
+  });
+
+  // A group header is never cut while its label fits: no clipping on the cell, the label span whole, its title too.
+  for (const [width, height] of [[1440, 900], [2560, 1200]]) {
+    it(`${width}x${height} light: at their default widths the group headers are whole, not clipped`, async () => {
+      const screen = await renderPage({ width, height, theme: 'light' });
+      const groups = [...document.querySelectorAll('thead tr:first-child th')].filter((th) => th.textContent);
+      expect(groups.length).toBeGreaterThan(3);
+      for (const th of groups) {
+        expect(getComputedStyle(th).overflowX, th.textContent).toBe('visible');
+        const label = th.querySelector('span');
+        expect(label.scrollWidth, th.textContent).toBeLessThanOrEqual(label.clientWidth);
+        expect(th.title).toBe(label.textContent);
+      }
+      screen.unmount();
+    });
+  }
+});
+
+// metricas-auditoria S7 / S8: the fixed top bar, the panels with their bars and the "Ranking de marcas" panel at 1440.
+describe('Métricas ML panels and Ranking de marcas (visual)', () => {
+  beforeEach(() => {
+    api.get.mockReset();
+    api.get.mockImplementation((url) => Promise.resolve(routeGet(url)));
+  });
+
+  for (const theme of THEMES) {
+    it(`1440x900 ${theme}: the top bar, the panels and the five brands in one row`, async () => {
+      const size = { width: 1440, height: 900 };
+      const screen = await renderPage({ ...size, theme, sidebar: 'open' });
+      await expect.element(screen.getByText('Kingston')).toBeVisible();
+      const ranking = document.querySelector('[data-panel="ranking_marcas"]');
+      const items = [...ranking.querySelectorAll('li')];
+      expect(items).toHaveLength(5);
+      expect(new Set(items.map((li) => Math.round(li.getBoundingClientRect().top))).size).toBe(1);
+      await shot(`paneles-ranking-1440-${theme}`, size);
+      await screen.getByRole('button', { name: 'Ocultar Filtros' }).click();
+      await expect.element(screen.getByRole('button', { name: 'Mostrar Filtros' })).toBeVisible();
+      await shot(`paneles-filtros-plegados-1440-${theme}`, size);
       screen.unmount();
     });
   }

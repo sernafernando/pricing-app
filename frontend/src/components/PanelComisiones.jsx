@@ -14,16 +14,19 @@ export default function PanelComisiones() {
   const [versionSeleccionada, setVersionSeleccionada] = useState(null);
   const [mostrarDetalleVersion, setMostrarDetalleVersion] = useState(false);
   const [cargando, setCargando] = useState(false);
+  // Every commission group (a new one included, with or without a % yet): the form lists them all.
+  const [grupos, setGrupos] = useState([]);
+  // The % typed for a group that some past version still lacks (grupo_id -> value).
+  const [porcentajesFaltantes, setPorcentajesFaltantes] = useState({});
+  // Inline notice of the group actions (no browser dialogs): { tipo: 'ok' | 'error', texto }.
+  const [aviso, setAviso] = useState(null);
 
   // Estado para nueva versión
   const [nuevaVersion, setNuevaVersion] = useState({
     nombre: '',
     descripcion: '',
     fecha_desde: toLocalDateString(),
-    comisiones_base: Array(13).fill(null).map((_, i) => ({
-      grupo_id: i + 1,
-      comision_base: 0
-    })),
+    comisiones_base: [],
     adicionales_cuota: [
       { cuotas: 3, adicional: 0 },
       { cuotas: 6, adicional: 0 },
@@ -51,6 +54,9 @@ export default function PanelComisiones() {
       const todasVersiones = await api.get('/comisiones/versiones');
       setVersiones(todasVersiones.data);
 
+      const todosLosGrupos = await api.get('/admin/grupos-comision');
+      setGrupos(todosLosGrupos.data);
+
     } catch (error) {
       console.error('Error cargando comisiones:', error);
       alert('Error al cargar comisiones');
@@ -59,18 +65,46 @@ export default function PanelComisiones() {
     }
   };
 
-  const copiarDatosActuales = () => {
-    if (!versionActual) return;
+  const nombreGrupo = (grupoId) => grupos.find(g => g.id === grupoId)?.nombre || `Grupo ${grupoId}`;
 
+  // The % of every group for the form: the version's value, or empty for a group it does not have yet.
+  const conTodosLosGrupos = (comisionesBase) => {
+    const porGrupo = new Map(comisionesBase.map(cb => [cb.grupo_id, cb.comision_base]));
+    const ids = [...new Set([...grupos.map(g => g.id), ...porGrupo.keys()])].sort((a, b) => a - b);
+    return ids.map(grupoId => ({ grupo_id: grupoId, comision_base: porGrupo.get(grupoId) ?? null }));
+  };
+
+  const gruposSinHistorial = grupos.filter(g =>
+    versiones.some(v => !v.comisiones_base.some(cb => cb.grupo_id === g.id))
+  );
+
+  const completarHistorial = async (grupo) => {
+    const valor = parseFloat(porcentajesFaltantes[grupo.id]);
+    if (Number.isNaN(valor)) {
+      setAviso({ tipo: 'error', texto: `Ingresá la comisión de ${grupo.nombre}` });
+      return;
+    }
+    setCargando(true);
+    try {
+      const { data } = await api.post(`/admin/grupos-comision/${grupo.id}/commission-rate`, { commission_rate: valor });
+      setAviso({ tipo: 'ok', texto: `${grupo.nombre}: ${valor}% cargado en ${data.versions_filled.length} versiones` });
+      setPorcentajesFaltantes(prev => ({ ...prev, [grupo.id]: '' }));
+      cargarDatos();
+    } catch (error) {
+      console.error('Error al completar comisiones del grupo:', error);
+      setAviso({ tipo: 'error', texto: error.response?.data?.detail || error.message });
+    } finally {
+      setCargando(false);
+    }
+  };
+
+  const copiarDatosActuales = () => {
     setNuevaVersion({
       nombre: `Actualización ${new Date().toLocaleDateString('es-AR')}`,
       descripcion: '',
       fecha_desde: toLocalDateString(),
-      comisiones_base: versionActual.comisiones_base.map(cb => ({
-        grupo_id: cb.grupo_id,
-        comision_base: cb.comision_base
-      })),
-      adicionales_cuota: versionActual.adicionales_cuota.map(ac => ({
+      comisiones_base: conTodosLosGrupos(versionActual?.comisiones_base ?? []),
+      adicionales_cuota: (versionActual?.adicionales_cuota ?? [3, 6, 9, 12].map(cuotas => ({ cuotas, adicional: 0 }))).map(ac => ({
         cuotas: ac.cuotas,
         adicional: ac.adicional
       }))
@@ -81,7 +115,7 @@ export default function PanelComisiones() {
     setNuevaVersion(prev => ({
       ...prev,
       comisiones_base: prev.comisiones_base.map(cb =>
-        cb.grupo_id === grupoId ? { ...cb, comision_base: parseFloat(valor) || 0 } : cb
+        cb.grupo_id === grupoId ? { ...cb, comision_base: valor === '' ? null : parseFloat(valor) || 0 } : cb
       )
     }));
   };
@@ -128,10 +162,7 @@ export default function PanelComisiones() {
       nombre: version.nombre,
       descripcion: version.descripcion || '',
       fecha_desde: version.fecha_desde,
-      comisiones_base: version.comisiones_base.map(cb => ({
-        grupo_id: cb.grupo_id,
-        comision_base: cb.comision_base
-      })),
+      comisiones_base: conTodosLosGrupos(version.comisiones_base),
       adicionales_cuota: version.adicionales_cuota.map(ac => ({
         cuotas: ac.cuotas,
         adicional: ac.adicional
@@ -177,6 +208,13 @@ export default function PanelComisiones() {
       alert('Debe ingresar un nombre para la nueva versión');
       return;
     }
+
+    const sinComision = nuevaVersion.comisiones_base.filter(cb => cb.comision_base === null);
+    if (sinComision.length) {
+      setAviso({ tipo: 'error', texto: `Falta la comisión de: ${sinComision.map(cb => nombreGrupo(cb.grupo_id)).join(', ')}` });
+      return;
+    }
+    setAviso(null);
 
     const esEdicion = versionSeleccionada && versionSeleccionada.activo;
 
@@ -230,6 +268,39 @@ export default function PanelComisiones() {
           ➕ Nueva Versión
         </button>
       </div>
+
+      {aviso && !mostrarFormNuevaVersion && (
+        <div className={`aviso-grupos ${aviso.tipo}`} role="status">{aviso.texto}</div>
+      )}
+
+      {gruposSinHistorial.length > 0 && (
+        <div className="version-actual">
+          <h3>Grupos sin comisión en versiones anteriores</h3>
+          <p>Cargá su comisión clásica (lista 4): se completa en las versiones que no la tienen, las demás no cambian.</p>
+          {gruposSinHistorial.map(grupo => (
+            <div key={grupo.id} className="version-info">
+              <span>{grupo.nombre}</span>
+              <input
+                type="number"
+                step="0.01"
+                aria-label={`Comisión de ${grupo.nombre} en versiones anteriores`}
+                value={porcentajesFaltantes[grupo.id] ?? ''}
+                onChange={(e) => setPorcentajesFaltantes(prev => ({ ...prev, [grupo.id]: e.target.value }))}
+                className="input-comision"
+              />
+              <span>%</span>
+              <button
+                type="button"
+                className="btn-tesla outline-subtle-primary"
+                onClick={() => completarHistorial(grupo)}
+                disabled={cargando}
+              >
+                Completar versiones anteriores
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
 
       {versionActual && (
         <div className="version-actual">
@@ -348,12 +419,13 @@ export default function PanelComisiones() {
                   <tbody>
                     {nuevaVersion.comisiones_base.map(cb => (
                       <tr key={cb.grupo_id}>
-                        <td className="grupo-cell">Grupo {cb.grupo_id}</td>
+                        <td className="grupo-cell">{nombreGrupo(cb.grupo_id)}</td>
                         <td>
                           <input
                             type="number"
                             step="0.01"
-                            value={cb.comision_base}
+                            aria-label={`Comisión base de ${nombreGrupo(cb.grupo_id)}`}
+                            value={cb.comision_base ?? ''}
                             onChange={(e) => actualizarComisionBase(cb.grupo_id, e.target.value)}
                             className="input-comision"
                           />
@@ -369,6 +441,10 @@ export default function PanelComisiones() {
                 </table>
               </div>
             </div>
+
+            {aviso && (
+              <div className={`aviso-grupos ${aviso.tipo}`} role="status">{aviso.texto}</div>
+            )}
 
             <div className="modal-footer">
               <button onClick={() => setMostrarFormNuevaVersion(false)} className="btn-secondary">

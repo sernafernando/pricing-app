@@ -33,8 +33,8 @@ export function kpisTienda(stats, { limpiar, aplicar }) {
     },
     {
       id: 'nuevos',
-      titulo: 'Nuevos (7 días)',
-      label: '✨ Nuevos (7 días)',
+      titulo: 'Altas (7 días)',
+      label: '✨ Altas (7 días)',
       subItems: [
         { label: 'Total:', value: n(stats?.nuevos_ultimos_7_dias), color: 'blue', onClick: () => aplicar({ nuevos: 'ultimos_7_dias' }) },
         {

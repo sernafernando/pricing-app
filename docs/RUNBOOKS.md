@@ -661,9 +661,9 @@ spammed.
 - **Check memory first.** `MemAvailable` is checked before the start notice, i.e. before `git pull`, migrations or `dist`:
   - Below `BUILD_MIN_FREE_MB`, the deploy is cancelled. The group is told "No se tocó nada", and the terminal lists the five biggest processes by RSS.
   - It is checked again right before the build, because memory can drop during `pip` or migrations. A failure there stops before the build, with `dist` intact.
-- **Smaller peak.** The build runs with 2 terser workers (`BUILD_TERSER_WORKERS`, read by `vite.config.js`). Vite's default is one per CPU minus one, each a thread with its own heap. Node's heap is set to the free memory minus a reserve.
+- **Smaller peak.** Node's heap is set to the free memory minus a reserve. Since 2026-12-14 the build minifies with esbuild (`vite.config.js`, `src/buildMinify.js` strips `console.*` and `debugger`); before, terser ran as a pool of worker threads, each with its own heap, capped at 2 by `BUILD_TERSER_WORKERS`.
 
-**Measured peaks.** These are summed RSS of the whole process tree, on Node 24.22.1 with the same lockfile.
+**Measured peaks.** These are summed RSS of the whole process tree, on Node 24.22.1 with the same lockfile. The terser rows are history (2026-11-22, xenon).
 
 | Terser workers | Node heap | Peak RSS | Time |
 | --- | --- | --- | --- |
@@ -671,15 +671,14 @@ spammed.
 | 4 | default | ~6.1 GB | 72 s |
 | 2 | 3072 or 4096 MB | ~5.8 GB | 83 s |
 | 2 | 2560 MB or less | build dies: heap out of memory | — |
+| esbuild, no terser (CT109, 2026-12-14; terser x2 there: ~6.5 GB, 2m21s) | 4096 MB | ~4.7 GB | 1m22s |
 
-The output with 2 workers is byte-identical to vite's default.
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `BUILD_MIN_FREE_MB` | `6600` | `MemAvailable` needed to build. Never lower than the reserve plus the smallest working heap (3072 MB): a lower value is raised to that |
 | `BUILD_MAX_HEAP_MB` | `4096` | Cap of Node's `--max-old-space-size` for the build |
 | `BUILD_MEM_RESERVE_MB` | `3500` | Available memory left out of the heap: ~2.8 GB the build uses outside it, plus a margin |
-| `BUILD_TERSER_WORKERS` | `2` | Terser workers; unset when building by hand, so vite keeps its default |
 
 **If the deploy is cancelled for memory:**
 1. Look at the listed processes: old or hung services, stale `vite` or `node` processes.
@@ -1339,7 +1338,20 @@ the panel refresh), paced with the shared ML `Pacer`.
     `POST /api/promociones/catalogo-competencia/side-panel` (`promos.escribir`: the list decides C2 /
     Auto-aplicación).
   - **The reply:** the page answers `{type: 'ml-catalog-capture-result', catalog_product_id, ok, mlas | error}`.
-    The extension never holds a token.
+    This capture flow never sends a token: the page posts the data with the user's session. (Since 0.8.4 the
+    content script does read the page's token from `localStorage`, only to ask this same origin for
+    `GET /api/extension/ml-sidepanel/version`; it never stores it or sends it elsewhere.)
+  - **A list it cannot read (0.8.5, #2411):** the list is still never sent. After the ~15 s wait the panel sends a
+    `parse_failed` diagnostic through the same relay: `{type: 'ml-catalog-parse-failed', diagnostic}`. The page then
+    posts it to `POST /api/promociones/catalogo-competencia/side-panel/diagnostico` (`promos.ver`), which only logs
+    `side-panel parse_failed {json}`.
+    - **Fields:** `catalog_product_id`, `extension_version` and `reason`. The reasons are `paginated`,
+      `no_row_markers`, `no_prices`, `unreadable_rows`, `marked_without_price`, `empty`, `too_many` and
+      `unsettled` (read in full, but never twice alike).
+    - **`counts`:** markers, prices, money amounts, unreadable, missing, and the kinds of id carriers.
+    - **`root`:** the list's tag and ML class names.
+    - **No seller data:** never listing ids, prices, nicknames or titles; `extra="forbid"`.
+    - **To read them:** `journalctl -u pricing-api | grep "side-panel parse_failed"`.
   - **The request:** one catalog per request, at most 200 sellers, `extra="forbid"`. Each seller
     carries `item_id` (`MLA…`), `price`, and optionally `currency_id` (ARS/USD), `seller_id` (a number or text),
     `seller_nickname`, `listing_type_id`, `listing_label`, `installments`, `shipping_free` and
@@ -1627,10 +1639,10 @@ Sequences are kept (new ids continue after the old ones).
 `sell_in_bonos_marca.offset_origen_id` keeps the id of an offset that no
 longer exists; it has no FK, so this is expected.
 
-## 9) MCP server (ChatGPT, Claude, Cursor, Gemini CLI)
+## 9) MCP server (ChatGPT, Claude, Cursor, Gemini CLI, Antigravity)
 
 ### Overview
-`/api/mcp` lets an AI client (ChatGPT, Claude web/desktop, Claude Code, Cursor, Gemini CLI) query pricing **read-only (writes: see "AI writes" below), as the logged-in user, with that user's permissions** (role, extra roles and overrides; every tool runs the app's own endpoint in process). The client gets OAuth tokens through `/api/oauth/*`, which wraps the normal login screen: the user signs in as usual and approves on `/mcp/autorizar`. Approving needs the `mcp.conectar` permission (seeded to ADMIN). Tokens are opaque, stored hashed, short-lived (access 60 min, refresh 30 days, rotating). Every tool call is logged in `mcp_tool_calls` (user, tool, argument summary, status, size, duration); rows older than `MCP_TOOL_LOG_RETENTION_DAYS` (180) are pruned on token exchanges. Rate limit per user: `MCP_RATE_LIMIT` (60/minute). The OAuth endpoints are limited per IP: `/api/oauth/authorize`, `/token` and `/revoke` 30/minute, the consent decision 20/minute; `/authorize` also drops requests expired over a day ago.
+`/api/mcp` lets an AI client (ChatGPT, Claude web/desktop, Claude Code, Cursor, Gemini CLI, Antigravity) query pricing **read-only (writes: see "AI writes" below), as the logged-in user, with that user's permissions** (role, extra roles and overrides; every tool runs the app's own endpoint in process). The client gets OAuth tokens through `/api/oauth/*`, which wraps the normal login screen: the user signs in as usual and approves on `/mcp/autorizar`. Approving needs the `mcp.conectar` permission (seeded to ADMIN). Tokens are opaque, stored hashed, short-lived (access 60 min, refresh 30 days, rotating). Every tool call is logged in `mcp_tool_calls` (user, tool, argument summary, status, size, duration); rows older than `MCP_TOOL_LOG_RETENTION_DAYS` (180) are pruned on token exchanges. Rate limit per user: `MCP_RATE_LIMIT` (60/minute). The OAuth endpoints are limited per IP: `/api/oauth/authorize`, `/token` and `/revoke` 30/minute, the consent decision 20/minute; `/authorize` also drops requests expired over a day ago.
 
 ### Enabling it (deploy step)
 1. Set `MCP_PUBLIC_BASE_URL=https://<pricing domain>` in the backend environment (no trailing slash). Unset = every MCP/OAuth endpoint answers 404.
@@ -1647,6 +1659,13 @@ longer exists; it has no FK, so this is expected.
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-Proto $scheme;
     }
+    # Every other OAuth/OIDC discovery path answers 404, never the SPA's index.html: clients also probe
+    # /.well-known/openid-configuration[/api/oauth] and the unsuffixed variants, and an HTML 200 there made
+    # ChatGPT give up before /authorize (14/12). The two exact `=` locations above still win over this regex;
+    # /.well-known/acme-challenge is not matched.
+    location ~ ^/\.well-known/(openid-configuration|oauth-authorization-server|oauth-protected-resource) {
+        return 404;
+    }
     # Consent screen of the SPA: never inside a frame (clickjacking)
     location = /mcp/autorizar {
         root /var/www/html/pricing-app/frontend/dist;
@@ -1656,7 +1675,8 @@ longer exists; it has no FK, so this is expected.
     }
 ```
    The backend checks the `Host` header against `MCP_PUBLIC_BASE_URL`, so the proxy must forward the public host (`proxy_set_header Host $host`).
-3. Check: `curl -s https://<pricing domain>/.well-known/oauth-protected-resource/api/mcp` returns JSON with `"resource": "https://<pricing domain>/api/mcp"`, and `curl -si -X POST https://<pricing domain>/api/mcp` returns `401` with a `WWW-Authenticate: Bearer ... resource_metadata="..."` header.
+3. Check: `curl -s https://<pricing domain>/.well-known/oauth-protected-resource/api/mcp` returns JSON with `"resource": "https://<pricing domain>/api/mcp"`; `curl -si -X POST https://<pricing domain>/api/mcp` returns `401` with a `WWW-Authenticate: Bearer ... resource_metadata="...", scope="pricing.read pricing.write"` header; `/.well-known/openid-configuration`, `/.well-known/openid-configuration/api/oauth`, `/.well-known/oauth-authorization-server` and `/.well-known/oauth-protected-resource` return `404` (not HTML).
+   The SPA's service worker must not answer navigations to `/api/*` or `/.well-known/*` with the cached `index.html` (`navigateFallbackDenylist` in `frontend/vite.config.js`, `src/pwaNavigation.js`): otherwise, in a browser that already used Pricing, `/api/oauth/authorize` never reaches the server and the tab hangs on that URL. A browser still running an older service worker gets the fix when the user applies the app update; until then, unregister it (DevTools → Application → Service workers → Unregister) and connect **in that same browser window** — finishing the consent in another window (incognito) makes ChatGPT answer "Faltan datos de la devolución de llamada de OAuth".
 4. Connect a client with URL `https://<pricing domain>/api/mcp` (user guide, step by step per client: Ayuda → "Conectar una IA (ChatGPT, Claude, Cursor o Gemini)"). If the backend environment overrides `MCP_OAUTH_CLIENTS`, replace it with the default list below (or remove the override), otherwise only the clients in the override can connect.
 
 ### Revoking a connection
@@ -1675,6 +1695,7 @@ longer exists; it has no FK, so this is expected.
 | Claude Code | `https://claude.ai/oauth/claude-code-client-metadata` | `http://localhost/callback`, `http://127.0.0.1/callback` (any port) | CIMD |
 | Cursor | `pricing-mcp-cursor` | `http://localhost/callback` (any port; desktop uses 8787), `https://www.cursor.com/agents/mcp/oauth/callback` | pre-registered public id, user sets `auth.CLIENT_ID` in `mcp.json` |
 | Gemini CLI | `pricing-mcp-gemini-cli` | `http://localhost/oauth/callback` (any port) | pre-registered public id, user sets `oauth.clientId` in `settings.json` |
+| Antigravity | `https://antigravity.google/oauth/client-metadata.json` | `https://antigravity.google/oauth-callback` | CIMD |
 
 Not supported: the Gemini app (gemini.google.com: redirect/PKCE undocumented by Google) and Gemini Enterprise (needs a confidential client with secret). Cursor's legacy `cursor://` redirect is not accepted (private-use schemes are refused).
 
@@ -1695,7 +1716,9 @@ All clients are public (`token_endpoint_auth_method: none`), PKCE S256 is mandat
 Tools are derived from the Publicaciones ML / Métricas ML / promos endpoints (their query parameters become the tool arguments). `tests/mcp/test_mcp_parity.py` fails when one of those endpoints is added or gains a parameter or response field the MCP does not expose: add the endpoint to `CATALOG` (or to `EXCLUDED_ROUTES` with a reason) in `app/mcp/tools.py`.
 
 ### AI writes (scope `pricing.write`)
-Writes through MCP need **both** the permission `mcp.escribir` (new, critical, seeded to ADMIN only; separate from `mcp.conectar`) and the OAuth scope `pricing.write` on the token. A user without `mcp.escribir` who connects a client that asks for `pricing.write` gets a read-only token (the consent card says "Solo lectura: no tenés permiso para modificar (mcp.escribir)"). Every write tool goes plan → confirm token (single use, 15 min) → apply, through the app's own endpoints as the user, so the endpoint permissions (`promos.escribir`, `ml_publicaciones.pausar`, price edit, `pxq.escribir`) and the per-action switches (`PROMOS_WRITE_ENABLED`, `ML_ITEM_STATUS_WRITE_ENABLED`, `PXQ_WRITE_ENABLED`) still apply underneath. Each order must carry its own limits (`max_items`, `max_cambio_pct` ≤ 10, `min_markup_pct`); the ±10% per price change is hard-coded. Every write and undo is a row in `mcp_write_actions`.
+Writes through MCP need **both** the permission `mcp.escribir` (new, critical, seeded to ADMIN only; separate from `mcp.conectar`) and the OAuth scope `pricing.write` on the token. The scope is granted at consent **by permission, not by what the client asked**: a user holding `mcp.escribir` gets `pricing.read pricing.write` even when the client asks only for `pricing.read` (ChatGPT does unless the 401 challenge names the scopes, which it now does); a user without it gets a read-only token even when the client asks for `pricing.write` (the consent card says "Solo lectura: no tenés permiso para modificar (mcp.escribir)"). The token response returns the granted `scope`. Connections made before the user got `mcp.escribir` keep their read-only token (refreshes included): to write, the user removes the connector in the client and connects again. Every write tool goes plan → confirm token (single use, 15 min) → apply, through the app's own endpoints as the user, so the endpoint permissions (`promos.escribir`, `ml_publicaciones.pausar`, price edit, `pxq.escribir`, the Tienda ones below) and the per-action switches (`PROMOS_WRITE_ENABLED`, `ML_ITEM_STATUS_WRITE_ENABLED`, `PXQ_WRITE_ENABLED`) still apply underneath. Each order must carry its own limits (`max_items`, `max_cambio_pct` ≤ 100, `min_markup_pct`). Hard-coded caps per price change (owner 22/12, `guards.py`): a decrease over 10% is `bloqueada` (`tope_10`); an increase over 10% is allowed but marked `aviso: sube_mas_10` on the row and listed in the plan's `subas_mayores_10` (old/new values and %) for the person to confirm before the confirm token is used, and the applied row keeps that mark in `mcp_write_actions.detalle`; an increase over +100% is `bloqueada` (`tope_suba`, typo guard). Every write and undo is a row in `mcp_write_actions`.
+
+Tienda prices (`/tienda`): `tienda_sugerido_cambiar` sets a product's individual Sugerido markup through `PATCH /api/markups-tienda/productos/{id}/markup-sugerido` (`productos.gestionar_markups_tienda`); `tienda_web_transferencia_cambiar` sets the Web Transferencia % of a product that already participates through `PATCH /api/productos/{id}/web-transferencia` (`productos.toggle_web_transferencia`), sending its current "preservar %" and "sigue Clásica" switches unchanged (it never turns Web Transferencia on or off; that save also queues the Tienda Nube push, as on the screen). The screen permission is checked when planning (refused as `denegada`, no plan stored) and again by the endpoint at apply (row `denegada` if it was revoked meanwhile). The price caps, `min_markup_pct` and the C1 band apply to the derived price/markup (Sugerido price and total markup; Web Transferencia price and real markup), previewed with the screen's own computation; a product without a computable current price is `bloqueada` (`sin_precio_actual`). The existing `lista_tipo` web / pvp of the list price tools are unchanged.
 
 #### Turning AI writes off
 - Normal path: Gestión → **Acciones IA** → "Escritura de la IA" switch → Apagada. Stored in `ml_pub_settings` key `mcp_write` (`enabled`; without a row the default is `ML_PUB_MCP_WRITE_ENABLED`, OFF), effective on the next call; API `PUT /api/admin/mcp/escritura {"habilitado": false}` (`mcp.escribir`).
@@ -1705,7 +1728,13 @@ Writes through MCP need **both** the permission `mcp.escribir` (new, critical, s
 #### Undoing an agent action
 - Normal path: Gestión → **Acciones IA** → **Deshacer** on the row (or **Deshacer plan** for every row of the same order) → motivo → **Preparar** → review the rows (**Lista** / **Bloqueada** with the reason) → **Confirmar**. The undo runs through the same guards (plan → token → apply, permissions, kill switch) and is logged as a new row with `undo_of_id`; the original shows as "Deshecha".
 - API: `POST /api/admin/mcp/acciones/deshacer/plan` (`{"accion_ids": [..]}` or `{"plan_id": ".."}` + `motivo`) then `POST /api/admin/mcp/acciones/deshacer/aplicar` (`plan_id` + `confirm_token`). 409 = used, expired or foreign token: prepare a new plan.
-- Not undoable (row comes back `bloqueada`): a promo ML no longer offers (cannot be re-enrolled), a price someone changed after the action (never overwritten), an action already undone. Fix those by hand from the normal screens.
+- Not undoable (row comes back `bloqueada`): a promo ML no longer offers (cannot be re-enrolled), a price someone changed after the action (never overwritten), an action already undone, and every Tienda edit (`tienda_sugerido`, `tienda_web_transferencia`, shown without **Deshacer**): clearing a Sugerido deletes the product's whole Tienda row and a Web Transferencia price follows live inputs, so no save restores the exact before. Fix those by hand from the normal screens (the action row keeps the before value).
+
+#### First Clásica load from an AI (approval needed)
+- Tool `clasica_primera_carga` (items `item_id` + `markup`, limits `max_items` + `min_markup_pct`): only products WITH cost (costo SI in pesos) and WITHOUT an ML Clásica price. The price is the bulk-markup calculator's (`precio_por_markup`), written through `POST /api/precios/aplicar-markup-masivo` with `solo_sin_clasica: true`, so the endpoint itself refuses a product whose Clásica appeared meanwhile ("El producto ya tiene precio Clásica: la primera carga no lo pisa"). History: the endpoint's usual `historial_precios` + `auditoria_precios` rows, plus one `mcp_write_actions` row per product (detalle `primera_carga ... (aprobada por usuario #N)`).
+- The plan shows per product cost, proposed Clásica, markup and the Sugerido it yields (Clásica markup + the product's or brand's Sugerido). No % cap (no previous price); the order's minimum markup and the C1 band apply. Not undoable from Acciones IA (clear it from Productos, which keeps a restorable copy).
+- The plan lives 24 h and applies only after approval: Gestión → **Acciones IA** → **Por aprobar** → **Aprobar** (API `GET /api/admin/mcp/acciones?estado=por_aprobar`, `POST /api/admin/mcp/planes/{plan_id}/aprobar`). Before that, apply answers `sin_aprobar` and writes nothing; the approver's permission is re-read at apply.
+- Permission `mcp.aprobar_primera_clasica` (critical) is seeded to the ADMIN role (owner 22/12; SUPERADMIN implicit). The proposer may approve their own plan: the approval is always a human click in the app, no MCP tool approves. Approving also needs `mcp.escribir`, like every Acciones IA route. To take it from someone, revoke it by user override or from the role.
 
 #### Removing `mcp.escribir` from a user
 Admin → Usuarios → the user → permissions: revoke `mcp.escribir` (user override `concedido = false`, or remove it from the role). Their next write is denied; their connections keep reading. To cut reading too, revoke the connection or `mcp.conectar` (see "Revoking a connection").
@@ -1724,3 +1753,112 @@ whoever gets that connection next.
   `BEGIN READ ONLY`) as the first statement of the transaction, or `SET LOCAL ...`, both of which end with it.
 - If it already happened: recycle PgBouncer's server connections (`RECONNECT` on the admin console, or restart
   PgBouncer), then check that no API write fails with `ReadOnlySqlTransaction` (`journalctl -u pricing-api`).
+
+## 11) Internal service token (crons, workers -> /api/gbp-parser and /api/sync*)
+
+Los crons, los workers y la propia API llaman a `/api/gbp-parser` (y pueden llamar a `/api/sync*` y
+`/api/recalcular-markups`) sin login, directo a `127.0.0.1:8002`. Desde el fix de `fix/localhost-bypass` venir de
+localhost **no alcanza**: nginx también está en localhost, así que cualquier pedido de internet lo parecía. Un llamado
+anónimo pasa solo si:
+
+- llega directo a uvicorn (sin `X-Forwarded-For`, `X-Real-IP`, `Forwarded`, `Via` ni ningún `CF-*`), y
+- trae `X-Internal-Token` igual a `INTERNAL_SERVICE_TOKEN`.
+
+Los llamadores no cambian: `app/core/internal_auth.py` agrega el header a todo pedido `httpx` o `requests` al host
+y puerto de `GBP_PARSER_URL` (loopback), en cada proceso que importa `app`. Quien llame a la API de otra forma (curl,
+`urllib`, un script que no importa `app`) tiene que mandar el header él mismo, o un JWT.
+
+**Antes del deploy** (si no, todos los syncs reciben 401):
+
+1. Generar un valor largo al azar (`python3 -c "import secrets; print(secrets.token_urlsafe(48))"`) y agregarlo como
+   `INTERNAL_SERVICE_TOKEN=` en `/srv/apps/pricing-app/backend/.env`. No imprimir el `.env`.
+2. Deploy y reinicio de `pricing-api`, `pricing-worker` y `pricing-worker-ml` (los crons leen el `.env` en cada corrida).
+3. Verificar a los 10 minutos (los crons de `/etc/cron.d/pricing-app` y `pricing-app-faltantes` corren cada 4 a 15
+   minutos, y llaman directo a uvicorn, así que no aparecen en el log de nginx):
+   - `journalctl -u pricing-api --since '-10 min' --no-pager | grep -c 'gbp-parser.* 401'` da 0;
+   - `journalctl -u pricing-api --since '-10 min' --no-pager | grep -c 'gbp-parser.* 200'` da más que 0;
+   - desde afuera, `curl -s -o /dev/null -w '%{http_code}' -X POST https://<host>/api/sync` da 401.
+   Si aparecen 401 de gbp-parser: falta la variable en el `.env` o un servicio no se reinició.
+
+Rotar: cambiar el valor en el `.env` y reiniciar los tres servicios. Sin la variable no hay acceso anónimo (falla
+cerrado).
+
+## 12) ML Side Panel extension: publish a new version
+
+La extensión de Chrome **ML Side Panel** vive en `extensions/ml-sidepanel/` y Pricing la sirve desde su propio
+checkout: `GET /api/extension/ml-sidepanel/descargar` arma el zip en memoria (sin `tests/`, `screenshots/` ni archivos
+ocultos) y lo cachea por versión, y `GET /api/extension/ml-sidepanel/version` devuelve la versión del manifest. Las
+dos piden login.
+
+Para publicar una versión nueva:
+
+1. En el PR que cambia la extensión, subir `version` en `extensions/ml-sidepanel/manifest.json` (por ejemplo
+   0.8.4 → 0.8.5). Sin subir la versión, el zip cacheado no cambia y las extensiones instaladas no avisan.
+2. Correr sus tests: `NODE_PATH=frontend/node_modules node --test extensions/ml-sidepanel/tests/*.test.mjs` y
+   `run_tests.sh frontend frontend/src/test/extensionUpdateCheck.test.js`.
+3. Si cambian las pantallas de `chrome://extensions` de la guía, regenerar las capturas (Chromium headless, en
+   español): `PLAYWRIGHT_FROM=<carpeta con playwright en node_modules> node
+   extensions/ml-sidepanel/tests/screenshots-guia.mjs frontend/src/assets/extensionGuia`.
+4. Mergear y deployar: no hay otro paso. El deploy actualiza el checkout de prod, el endpoint sirve la versión nueva
+   y la extensión instalada (0.8.4 o posterior) muestra "Hay una versión nueva (x.y.z): descargala" la próxima vez
+   que se abre Pricing.
+
+## 13) Repair the cost of Servicios lines in the GBP metrics
+
+GBP's Servicios items (`tb_item.cat_id = 67`: Tienda Nube discounts and shipping, e.g. 2954 "Descuento pago tienda
+nube") have no product cost. Before the rule in `costo_si.lote` (`sql_es_servicio`) they took GBP's placeholder list
+cost (USD 0.50), and a discount line (quantity -1) was stored with a negative cost. The crons now store a service line
+with cost and markup NULL ("sin costo") and ganancia = monto (Tienda Nube: monto minus commission).
+`backend/app/scripts/reparar_costo_servicios_metricas.py` repairs the rows stored before that, in
+`ventas_tienda_nube_metricas` and `ventas_fuera_ml_metricas`. Run it in prod only with the owner's OK.
+
+- **Dry-run (default, read-only transaction, all history):** `python app/scripts/reparar_costo_servicios_metricas.py`
+  (optionally `--desde YYYY-MM-DD --hasta YYYY-MM-DD`). It prints, per table and item, rows, Σ costo and Σ ganancia
+  before -> after, sample rows, totals, and the table's count of `costo_total <= 0` before -> after.
+- **Apply:** add `--apply`. It first copies every row it changes into `<table>_backup_servicios_<YYYYMMDDHHMM>` (one
+  per table, names printed), then rewrites them in one transaction per table. A post-write guard rolls the table back
+  and raises if any service row still has a cost or another ganancia.
+- **Rollback:** `python app/scripts/reparar_costo_servicios_metricas.py --rollback <table>_backup_servicios_<...>`
+  puts the backed-up cost, ganancia and markup of those rows back (one call per backup table).
+- **Check:** a second dry-run finds 0 rows per table.
+
+
+## 14) GBP documents whose lines arrived without their header (costo SI)
+
+The header syncs read GBP by document date (`sync_commercial_transactions_guid --days 7`, the incremental from the
+1st of the month); the lines come by id. An invoice dated weeks back but loaded today gets its lines and not its
+header, so its purchase is out of the costo SI and GBP's list 1 rewrite at its load reads as a manual change (a reset).
+`sync_all_incremental` now runs "Cabeceras faltantes" right after the lines (`app.services.ct_cabeceras_faltantes`):
+it asks GBP for every document with lines in the last 120 days and no header, by `ctTransaction`, and inserts the
+header with the 5-minute sync's own column mapping (`app.services.ct_cabecera_gbp`); the header trigger queues its
+products for the costo SI drain. Only ids below the mirror's `max(ct_transaction)`: the ones above are the 5-minute
+sync's, and inserting one would move its mark past the receipts and payments in between. At most 50 documents and 60 s
+of GBP per run; three failed requests in a row end the run.
+
+For a longer window, or to see the effect first:
+
+- **Dry-run (default, nothing kept):** `python -m app.scripts.costo_si_cabeceras_faltantes --desde 2026-10-01`. It
+  prints the documents with lines and no header and the header GBP returns for each, the ct_transaction gaps since
+  then (with and without lines), the list 1 bursts with no header and which fetched header explains each, and every
+  product whose current costo SI changes, before and after (recomputed inside a transaction it rolls back).
+- **Apply:** add `--aplicar`: prints the same before/after, then inserts the headers in committed batches of 20; the
+  drain recomputes the queued products. Every transaction sets its own `lock_timeout` / `statement_timeout` (`SET
+  LOCAL`, PgBouncer transaction mode).
+- **Check:** a second dry-run lists 0 documents.
+
+## 15) Costo SI L-TAPO-2: list rewrites at an invoice load, and PCs without a bill of materials
+
+Two rule changes (17/12):
+- **L23:** a list 1 row that GBP writes in the same minute as the load (`ct_cd`) of a purchase invoice carrying that
+  product is part of the purchase, so it does not reset the average (`fuentes.SEGUNDOS_REESCRITURA = 60`). Before, the
+  window was 1 s.
+- **L22:** a PC (cat 47) without a bill of materials gets a costo SI from its own purchases, like any other product.
+  A PC with a bill of materials still costs the sum of its parts.
+
+To re-cost the products these changes move, run on `apps` from `/srv/apps/pricing-app/backend`:
+- **Dry-run:** `venv/bin/python -m app.scripts.costo_si_l_tapo_2 --desde 2026-10-01`. It recomputes each product in
+  batches of 50 inside a savepoint that is rolled back, and prints every product whose costo SI changes, before and
+  after, grouped by rule.
+- **Apply:** add `--aplicar`. It prints the same report, then queues the products for the costo SI drain in committed
+  batches of 50. The drain recomputes them and re-costs their sales. Every transaction sets its own limits with
+  `SET LOCAL`.

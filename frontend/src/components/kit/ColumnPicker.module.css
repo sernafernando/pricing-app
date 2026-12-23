@@ -34,7 +34,7 @@
   background: var(--bg-hover);
 }
 
-/* Reorder (opt-in, `onReorder`): a scrollable list of blocks, each a group or a lone column. */
+/* Reorder (opt-in, `onReorder`): one scrollable list of every movable column, each with its group as a tag. */
 .hint {
   margin: 0 0 var(--space-1, 4px);
   padding: 0 var(--space-2, 8px);
@@ -56,15 +56,6 @@
   overflow-y: auto;
 }
 
-.block {
-  border-radius: var(--radius-sm);
-  background: var(--bg-primary);
-}
-
-.block .list {
-  padding-left: var(--space-3, 12px);
-}
-
 .row {
   display: flex;
   align-items: center;
@@ -75,16 +66,21 @@
 
 .row .option {
   flex: 1;
+  min-width: 0;
+  overflow: hidden;
 }
 
-.groupHeader {
-  padding: var(--space-1, 4px) 0;
-}
-
-.groupName {
+.groupTag {
+  flex-shrink: 0;
+  max-width: 96px;
+  overflow: hidden;
+  padding: 0 var(--space-1, 4px);
   font-size: var(--font-xs);
-  font-weight: 600;
   color: var(--text-secondary);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  background: var(--bg-secondary);
+  border-radius: var(--radius-sm);
 }
 
 .dragging {
@@ -125,7 +121,7 @@
 }
 
 .popoverReorder {
-  width: 280px;
+  width: 320px;
 }
 
 .popoverReorder .option {

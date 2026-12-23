@@ -37,6 +37,7 @@ vi.mock('./MejoresOfertasBadge', () => ({ default: () => null }));
 vi.mock('./MejoresOfertasPmsBadge', () => ({ default: () => null }));
 vi.mock('./TicketBadge', () => ({ default: () => null }));
 vi.mock('./BirthdayBadge', () => ({ default: () => null }));
+vi.mock('./CalendarBadge', () => ({ default: () => null }));
 vi.mock('./ThemeToggleSimple', () => ({ default: () => null }));
 
 const renderTopBar = () =>
@@ -80,6 +81,15 @@ describe('TopBar — brand logo', () => {
     const logo = screen.getByRole('img', { name: 'Logo' });
     expect(logo.getAttribute('src')).not.toContain('tplink');
     expect(document.documentElement.hasAttribute('data-brand')).toBe(false);
+  });
+
+  it.each([
+    ['the app logo', [], 'Logo'],
+    ['the TP-Link logo', ['tplink.solo'], 'TP-Link'],
+  ])('%s goes home, where login lands by permissions (SmartRedirect), not to a fixed page', (_, permisos, name) => {
+    permisosStub.permisos = permisos;
+    renderTopBar();
+    expect(screen.getByRole('img', { name }).closest('a').getAttribute('href')).toBe('/');
   });
 
   it('points the TP-Link logo at an asset that exists in public/', () => {

@@ -14,7 +14,12 @@ from sqlalchemy import Engine, Table, create_engine, text
 from app.models.combo_componente import ComboComponenteHistorial
 from app.models.costo_si import CostoSiOverride
 from app.models.sell_in import SellInBonoGrupo
-from app.models.venta_fuera_pdf import VentaFueraOperacion, VentaFueraOperacionLinea, VentaFueraPdfCarga
+from app.models.venta_fuera_pdf import (
+    VentaFueraGbpRespaldo,
+    VentaFueraOperacion,
+    VentaFueraOperacionLinea,
+    VentaFueraPdfCarga,
+)
 from tests.conftest import POSTGRES_TEST_URL, _postgres_reachable, _restore_pristine_pg_types
 
 
@@ -31,8 +36,35 @@ PUBLICADOS = (
 
 # Ventas por fuera from the PDF reports (canal `fuera` since VPF T4): `app.services.sell.queue` puts triggers on them,
 # so every schema that installs the queue needs them. `ventas_fuera_pdf_cargas.usuario_id` needs a `usuarios` table.
-PDF_TABLES = [VentaFueraPdfCarga.__table__, VentaFueraOperacion.__table__, VentaFueraOperacionLinea.__table__]
+# The fuera sales, and the metrics marker `--aplicar` writes (`vigencia.gbp_desde`, incident 11/12).
+PDF_TABLES = [
+    VentaFueraPdfCarga.__table__,
+    VentaFueraOperacion.__table__,
+    VentaFueraOperacionLinea.__table__,
+    VentaFueraGbpRespaldo.__table__,
+]
 USUARIOS = "CREATE TABLE usuarios (id INTEGER PRIMARY KEY)"
+# Every Costo D reads the dated % (`app.services.costo_d`, a correlated subquery on `pricing_constants`): every world
+# gets an empty stand-in (no version = the old 6.5%) unless it builds the real table. A test sets a version with
+# `INSERT INTO pricing_constants (fecha_desde, fecha_hasta, costo_d_porcentaje)`.
+PRICING_CONSTANTS = (
+    "CREATE TABLE IF NOT EXISTS pricing_constants (id SERIAL PRIMARY KEY, fecha_desde DATE NOT NULL, "
+    "fecha_hasta DATE, costo_d_porcentaje NUMERIC(5, 2) NOT NULL DEFAULT 6.5)"
+)
+# The same stand-in for the worlds that share the public schema inside one rolled-back transaction (the Métricas
+# board): a temporary table, dropped at commit or rollback, that shadows any real one left by another fixture.
+PRICING_CONSTANTS_TEMP = (
+    "CREATE TEMP TABLE IF NOT EXISTS pricing_constants (id SERIAL PRIMARY KEY, fecha_desde DATE NOT NULL, "
+    "fecha_hasta DATE, costo_d_porcentaje NUMERIC(5, 2) NOT NULL DEFAULT 6.5) ON COMMIT DROP"
+)
+
+
+_CREDIT_NOTE_STAND_INS = (
+    "CREATE TABLE IF NOT EXISTS tb_commercial_transactions (ct_transaction BIGINT PRIMARY KEY, ct_date TIMESTAMP)",
+    "CREATE TABLE IF NOT EXISTS tb_item_transactions (it_transaction BIGINT PRIMARY KEY, ct_transaction BIGINT, "
+    "item_id INTEGER, it_qty NUMERIC, it_price NUMERIC, curr_id INTEGER)",
+    "CREATE TABLE IF NOT EXISTS v_facturas_compra_vigentes (ct_transaction BIGINT PRIMARY KEY, clasificacion TEXT)",
+)
 
 
 @contextmanager
@@ -64,6 +96,11 @@ def throwaway_schema(
     # (`combo_componentes_historial`, L0212-gbp-18): a world with the bill of materials gets the (empty) history.
     if "combo_componentes" in unicas:
         unicas.setdefault(ComboComponenteHistorial.__table__.name, ComboComponenteHistorial.__table__)
+    # The bonus list reads a cost bonus's supplier credit notes (sell in amount owed S1): a world with cost bonuses
+    # gets empty SQL stand-ins for the ERP transactions and the invoices view, after its own tables (a world that
+    # lists the real models keeps them). Never the ORM tables here: restoring their Postgres types would leak into
+    # the SQLite tests that share those Column objects.
+    bonos = "sell_in_bonos_marca" in unicas
     tables = list(unicas.values())
     # An invoice bonus's item rows name their group (sell in factura items: composite FK to `sell_in_bono_grupos`), so
     # a world with the items gets the (empty) groups table right before them.
@@ -95,11 +132,18 @@ def throwaway_schema(
                     # checkfirst: worlds built from another world's list may name a table twice (`tipo_cambio`, read
                     # by every costo SI reader since sell-in-costo-si T3 PR 5); it is created once
                     table.create(bind=conn, checkfirst=True)
+        if bonos:
+            with engine.begin() as conn:
+                for statement in _CREDIT_NOTE_STAND_INS:
+                    conn.execute(text(statement))
         if any(table.name == "combo_componentes" for table in tables):
             with engine.begin() as conn:
                 conn.execute(text(SEMILLA_COMBOS))
         if after is not None:
             after(engine)
+        # After `after`: a world that builds the real table there (CreateTable, no checkfirst) keeps it.
+        with engine.begin() as conn:
+            conn.execute(text(PRICING_CONSTANTS))
         yield engine
     finally:
         engine.dispose()

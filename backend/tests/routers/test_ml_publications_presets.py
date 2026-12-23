@@ -140,6 +140,24 @@ class TestAccess:
         assert client.put(f"{LAYOUTS}/auditoria", headers=cast["admin"], json={"columns": COLUMNS}).status_code == 200
         assert _layout(db, cast["ids"]["admin"], "auditoria").column_layout == COLUMNS
 
+    def test_auditoria_in_metricas_needs_no_publicaciones_ml_permission(self, client, db, cast, grant_permiso):
+        """The Auditoría moved to Métricas ML (metricas-auditoria): its own permission opens its view there."""
+        from app.models.rol import Rol
+
+        rol = Rol(codigo="AUDITA", nombre="Audita", es_sistema=False, orden=98, activo=True)
+        db.add(rol)
+        db.flush()
+        for codigo in ("ml_metricas.ver", AUDITORIA):
+            grant_permiso(rol, codigo)
+        carla = _user(db, rol, "carla")
+        db.commit()
+        h = _headers(carla)
+        assert client.put(f"{LAYOUTS}/auditoria", headers=h, json={"columns": COLUMNS}).status_code == 200
+        assert _layout(db, carla.id, "auditoria").column_layout == COLUMNS
+        assert client.get(PRESETS, headers=h, params={"vista": "auditoria"}).status_code == 200
+        assert _create(client, h, vista="auditoria").status_code == 201
+        assert client.get(f"{LAYOUTS}/publicacion", headers=h).status_code == 403
+
     def test_an_unknown_vista_is_422(self, client, db, cast):
         h = cast["ana"]
         assert client.get(f"{LAYOUTS}/otra", headers=h).status_code == 422
@@ -412,6 +430,26 @@ class TestPresetVisibility:
         listed = _list(client, cast["ana"])
 
         assert [p["nombre"] for p in listed] == ["Alfa", "zeta", "Aaa", "beta"]
+
+    def test_listing_several_vistas_is_one_list_with_each_presets_vista(self, client, db, cast):
+        _created(client, cast["admin"], nombre="zeta", compartido=True)
+        _created(client, cast["ana"], nombre="beta", vista="producto")
+        _created(client, cast["ana"], nombre="Aaa", vista="agrupado")
+        _created(client, cast["ana"], nombre="Fuera", vista="precios")
+
+        response = client.get(PRESETS, headers=cast["ana"], params={"vista": ["publicacion", "producto", "agrupado"]})
+
+        assert response.status_code == 200, response.text
+        assert [(p["nombre"], p["vista"], p["editable"]) for p in response.json()] == [
+            ("zeta", "publicacion", False),
+            ("Aaa", "agrupado", True),
+            ("beta", "producto", True),
+        ]
+
+    def test_listing_several_vistas_needs_every_one_of_them(self, client, db, cast):
+        response = client.get(PRESETS, headers=cast["ana"], params={"vista": ["publicacion", "auditoria"]})
+
+        assert response.status_code == 403
 
     def test_unknown_preset_is_404(self, client, db, cast):
         assert client.put(f"{PRESETS}/999999", headers=cast["ana"], json={"nombre": "x"}).status_code == 404
@@ -878,3 +916,265 @@ class TestTienda:
         nadie = tienda_cast["nadie"]
         assert client.get(f"{LAYOUTS}/tienda", headers=nadie).status_code == 403
         assert client.get(PRESETS, headers=nadie, params={"vista": "tienda"}).status_code == 403
+
+
+WHATSAPP_VER = "whatsapp.ver"
+# The inbox's sections (owner 04/12: "la vista de whatsapp tendría que poderse mover cada sección a gusto del que la
+# usa"): their order and the width in px of the chat list and the customer panel; the conversation takes the rest.
+WHATSAPP_COLUMNS = {
+    "visibility": {"lista": True, "conversacion": True, "panel": True},
+    "order": ["panel", "conversacion", "lista"],
+    "widths": {"lista": 360, "panel": 420},
+}
+
+
+@pytest.fixture()
+def whatsapp_cast(db, cast, rol_admin, grant_permiso):
+    """`wanda` reads the WhatsApp inbox only; the admin also has it."""
+    from app.models.rol import Rol
+
+    grant_permiso(rol_admin, WHATSAPP_VER)
+    rol = Rol(codigo="WVENTAS", nombre="Wventas", es_sistema=False, orden=91, activo=True)
+    db.add(rol)
+    db.flush()
+    grant_permiso(rol, WHATSAPP_VER)
+    wanda = _user(db, rol, "wanda")
+    db.commit()
+    return {**cast, "wanda": _headers(wanda), "wanda_id": wanda.id}
+
+
+class TestWhatsapp:
+    def test_an_inbox_user_saves_and_resets_the_sections_of_his_own_inbox(self, client, db, whatsapp_cast):
+        wanda = whatsapp_cast["wanda"]
+        assert client.get(f"{LAYOUTS}/whatsapp", headers=wanda).json() == {"columns": None, "preset_activo_id": None}
+        body = {"columns": WHATSAPP_COLUMNS, "preset_activo_id": None}
+        assert client.put(f"{LAYOUTS}/whatsapp", headers=wanda, json=body).status_code == 200
+        assert client.get(f"{LAYOUTS}/whatsapp", headers=wanda).json() == body
+        assert _layout(db, whatsapp_cast["wanda_id"], "whatsapp").column_layout == WHATSAPP_COLUMNS
+        # Each user keeps his own: the admin's inbox is untouched.
+        assert client.get(f"{LAYOUTS}/whatsapp", headers=whatsapp_cast["admin"]).json()["columns"] is None
+        reset = {"columns": None, "preset_activo_id": None}
+        assert client.put(f"{LAYOUTS}/whatsapp", headers=wanda, json=reset).status_code == 200
+        assert _layout(db, whatsapp_cast["wanda_id"], "whatsapp").column_layout is None
+
+    def test_whatsapp_and_the_other_screens_do_not_cross(self, client, db, whatsapp_cast):
+        wanda, ana, nadie = whatsapp_cast["wanda"], whatsapp_cast["ana"], whatsapp_cast["nadie"]
+        body = {"columns": WHATSAPP_COLUMNS, "preset_activo_id": None}
+        # An inbox-only user does not reach the other screens' views, nor writes presets of his own view's screen.
+        assert client.get(f"{LAYOUTS}/publicacion", headers=wanda).status_code == 403
+        assert client.get(f"{LAYOUTS}/tienda", headers=wanda).status_code == 403
+        assert client.get(f"{LAYOUTS}/metricas", headers=wanda).status_code == 403
+        # Without whatsapp.ver nobody reaches the inbox's view.
+        assert client.put(f"{LAYOUTS}/whatsapp", headers=ana, json=body).status_code == 403
+        assert client.get(f"{LAYOUTS}/whatsapp", headers=nadie).status_code == 403
+        assert _count(db, MlPublicacionesLayout) == 0
+        assert _count(db, MlPublicacionesPreset) == 0
+
+    def test_the_inbox_view_has_no_presets_personal_or_shared(self, client, db, whatsapp_cast):
+        # Its layout is the only thing kept for the inbox: the presets endpoints refuse the view (422).
+        for quien in (whatsapp_cast["wanda"], whatsapp_cast["admin"]):
+            assert client.get(PRESETS, headers=quien, params={"vista": "whatsapp"}).status_code == 422
+            for compartido in (False, True):
+                assert _create(client, quien, vista="whatsapp", compartido=compartido).status_code == 422
+        assert _count(db, MlPublicacionesPreset) == 0
+
+    def test_a_section_width_out_of_range_is_refused_and_nothing_is_stored(self, client, db, whatsapp_cast):
+        malo = {**WHATSAPP_COLUMNS, "widths": {"lista": 20}}
+        response = client.put(f"{LAYOUTS}/whatsapp", headers=whatsapp_cast["wanda"], json={"columns": malo})
+        assert response.status_code == 422
+
+
+# Métricas por fuera "Clientes" ranking (metricas-fuera-ranking-clientes, owner L3 "hacé que las columnas se pueda
+# resizear"): its own view `metricas_clientes` keeps each user's column widths, opened with the por fuera screen.
+FUERA_VER = "ventas_fuera.ver_metricas_pdf"
+CLIENTES_COLUMNS = {"visibility": {"cuit": True}, "order": ["nombre", "venta"], "widths": {"nombre": 320}}
+
+
+class TestMetricasClientes:
+    def test_a_por_fuera_user_saves_the_ranking_column_widths(self, client, db, cast, rol_ventas, grant_permiso):
+        grant_permiso(rol_ventas, FUERA_VER)
+        db.commit()
+        body = {"columns": CLIENTES_COLUMNS, "preset_activo_id": None}
+        assert client.put(f"{LAYOUTS}/metricas_clientes", headers=cast["ana"], json=body).status_code == 200
+        assert client.get(f"{LAYOUTS}/metricas_clientes", headers=cast["ana"]).json() == body
+        assert _layout(db, cast["ids"]["ana"], "metricas_clientes").column_layout == CLIENTES_COLUMNS
+
+    def test_only_the_por_fuera_screen_reaches_it(self, client, db, cast, rol_ventas, grant_permiso):
+        # ML metrics alone do not open the por fuera ranking's layout.
+        grant_permiso(rol_ventas, "ml_metricas.ver")
+        db.commit()
+        assert client.get(f"{LAYOUTS}/metricas_clientes", headers=cast["ana"]).status_code == 403
+        assert client.get(f"{LAYOUTS}/metricas_clientes", headers=cast["nadie"]).status_code == 403
+        assert _count(db, MlPublicacionesLayout) == 0
+
+
+# Preparación → Etiquetas ML (handoffs/etiquetas-presets-mensajeria-tarea.md S1): its own view `etiquetas_ml`, opened
+# with the tab's permission. Its presets are shared only: everyone with the tab sees and applies them, and only
+# `envios_flex.config` creates, edits or deletes them.
+ETIQUETAS_VER = "preparacion.etiquetas_ml"
+ETIQUETAS_CONFIG = "envios_flex.config"
+ETIQUETAS_PAYLOAD = {
+    "columns": {"visibility": {}, "order": []},
+    "params": {"tipo": "flex", "precio_max": "150000", "mensajeria": "3"},
+}
+
+
+@pytest.fixture()
+def etiquetas_cast(db, cast, grant_permiso):
+    """`olga` prints labels (tab only), `cata` configures them (tab + envios_flex.config). Mensajerías: 3 Moto Sur
+    (active), 4 Vieja (inactive)."""
+    from app.models.logistica import Logistica
+    from app.models.rol import Rol
+
+    db.add_all([Logistica(id=3, nombre="Moto Sur", activa=True), Logistica(id=4, nombre="Vieja", activa=False)])
+
+    roles = {}
+    for codigo, permisos in {"EOPER": [ETIQUETAS_VER], "ECONFIG": [ETIQUETAS_VER, ETIQUETAS_CONFIG]}.items():
+        rol = Rol(codigo=codigo, nombre=codigo.title(), es_sistema=False, orden=91, activo=True)
+        db.add(rol)
+        db.flush()
+        for permiso in permisos:
+            grant_permiso(rol, permiso)
+        roles[codigo] = rol
+    olga = _user(db, roles["EOPER"], "olga")
+    cata = _user(db, roles["ECONFIG"], "cata")
+    db.commit()
+    return {**cast, "olga": _headers(olga), "cata": _headers(cata)}
+
+
+class TestEtiquetasMl:
+    def test_config_creates_a_shared_preset_that_the_operator_sees_read_only(self, client, db, etiquetas_cast):
+        olga, cata = etiquetas_cast["olga"], etiquetas_cast["cata"]
+        shared = _created(
+            client, cata, vista="etiquetas_ml", compartido=True, nombre="Moto seguro", payload=ETIQUETAS_PAYLOAD
+        )
+        assert shared["compartido"] is True and shared["editable"] is True
+        listed = _list(client, olga, vista="etiquetas_ml")
+        assert [(p["nombre"], p["editable"], p["payload"]["params"]) for p in listed] == [
+            ("Moto seguro", False, ETIQUETAS_PAYLOAD["params"])
+        ]
+        assert client.put(f"{PRESETS}/{shared['id']}", headers=olga, json={"nombre": "Otra"}).status_code == 403
+        assert client.delete(f"{PRESETS}/{shared['id']}", headers=olga).status_code == 403
+        assert _preset(db, shared["id"]).nombre == "Moto seguro"
+
+    def test_the_operator_cannot_create_shared_nor_personal_presets(self, client, db, etiquetas_cast):
+        olga = etiquetas_cast["olga"]
+        assert (
+            _create(client, olga, vista="etiquetas_ml", compartido=True, payload=ETIQUETAS_PAYLOAD).status_code == 403
+        )
+        assert _create(client, olga, vista="etiquetas_ml", payload=ETIQUETAS_PAYLOAD).status_code == 403
+        assert _count(db, MlPublicacionesPreset) == 0
+
+    def test_not_even_config_creates_a_personal_one(self, client, db, etiquetas_cast):
+        response = _create(client, etiquetas_cast["cata"], vista="etiquetas_ml", payload=ETIQUETAS_PAYLOAD)
+        assert response.status_code == 403
+        assert _count(db, MlPublicacionesPreset) == 0
+
+    def test_without_the_tab_nothing_is_reached(self, client, db, etiquetas_cast):
+        ana = etiquetas_cast["ana"]
+        assert client.get(PRESETS, headers=ana, params={"vista": "etiquetas_ml"}).status_code == 403
+        assert _create(client, ana, vista="etiquetas_ml", compartido=True, payload=ETIQUETAS_PAYLOAD).status_code == 403
+        assert _count(db, MlPublicacionesPreset) == 0
+
+    def test_the_mensajeria_must_be_an_active_existing_one(self, client, db, etiquetas_cast):
+        cata = etiquetas_cast["cata"]
+
+        def con(mensajeria):
+            return {**ETIQUETAS_PAYLOAD, "params": {**ETIQUETAS_PAYLOAD["params"], "mensajeria": mensajeria}}
+
+        for invalida in ("4", "999", "moto", "²", "-3"):
+            resp = _create(client, cata, vista="etiquetas_ml", compartido=True, nombre="X", payload=con(invalida))
+            assert resp.status_code == 422, invalida
+        assert _count(db, MlPublicacionesPreset) == 0
+        ok = _created(client, cata, vista="etiquetas_ml", compartido=True, nombre="Moto", payload=con("3"))
+        sin = {**ETIQUETAS_PAYLOAD, "params": {"tipo": "flex"}}
+        assert _created(client, cata, vista="etiquetas_ml", compartido=True, nombre="Sin", payload=sin)["id"]
+        # Overwriting it with an invalid one is refused too, and the preset keeps its mensajería.
+        resp = client.put(f"{PRESETS}/{ok['id']}", headers=cata, json={"payload": con("4")})
+        assert resp.status_code == 422
+        assert _preset(db, ok["id"]).payload["params"]["mensajeria"] == "3"
+
+
+# The Métricas screens' panels (metricas-auditoria S7, owner: "TODOS los paneles sean ocultables y movibles"): each
+# user's panel order, the removed ones (`visibility` false) and the folded ones (`plegados`), one view per screen.
+PANELES_COLUMNS = {
+    "visibility": {"filtros": True, "kpis": False, "ventas_dia": True},
+    "order": ["ventas_dia", "filtros", "kpis"],
+    "plegados": ["filtros"],
+}
+PANEL_SCREENS = {
+    "paneles_metricas": "ml_metricas.ver",
+    "paneles_tienda_nube": "ventas_tn.ver_dashboard",
+    "paneles_ventas_fuera": "ventas_fuera.ver_dashboard",
+    "paneles_tplink": "dashboard_tplink.ver",
+}
+
+
+class TestPaneles:
+    @pytest.mark.parametrize("vista", sorted(PANEL_SCREENS))
+    def test_a_screen_user_saves_and_resets_his_own_panels(self, client, db, cast, rol_ventas, grant_permiso, vista):
+        grant_permiso(rol_ventas, PANEL_SCREENS[vista])
+        db.commit()
+        body = {"columns": PANELES_COLUMNS, "preset_activo_id": None}
+        assert client.get(f"{LAYOUTS}/{vista}", headers=cast["ana"]).json() == {
+            "columns": None,
+            "preset_activo_id": None,
+        }
+        assert client.put(f"{LAYOUTS}/{vista}", headers=cast["ana"], json=body).status_code == 200
+        assert client.get(f"{LAYOUTS}/{vista}", headers=cast["ana"]).json() == body
+        assert _layout(db, cast["ids"]["ana"], vista).column_layout == PANELES_COLUMNS
+        reset = {"columns": None, "preset_activo_id": None}
+        assert client.put(f"{LAYOUTS}/{vista}", headers=cast["ana"], json=reset).status_code == 200
+        assert _layout(db, cast["ids"]["ana"], vista).column_layout is None
+
+    @pytest.mark.parametrize("vista", sorted(PANEL_SCREENS))
+    def test_only_its_screen_reaches_it(self, client, db, cast, rol_ventas, grant_permiso, vista):
+        otra = next(permiso for v, permiso in PANEL_SCREENS.items() if PANEL_SCREENS[vista] != permiso)
+        grant_permiso(rol_ventas, otra)
+        db.commit()
+        body = {"columns": PANELES_COLUMNS, "preset_activo_id": None}
+        assert client.put(f"{LAYOUTS}/{vista}", headers=cast["ana"], json=body).status_code == 403
+        assert client.get(f"{LAYOUTS}/{vista}", headers=cast["nadie"]).status_code == 403
+        assert _count(db, MlPublicacionesLayout) == 0
+
+    def test_panel_views_have_no_presets(self, client, db, cast):
+        for vista in PANEL_SCREENS:
+            assert client.get(PRESETS, headers=cast["admin"], params={"vista": vista}).status_code == 422
+        assert _count(db, MlPublicacionesPreset) == 0
+
+    def test_a_column_layout_without_folded_panels_reads_as_before(self, client, db, cast, rol_ventas, grant_permiso):
+        # `plegados` is optional: a layout without it is stored and read without the key.
+        grant_permiso(rol_ventas, "ml_metricas.ver")
+        db.commit()
+        body = {"columns": CLIENTES_COLUMNS, "preset_activo_id": None}
+        assert client.put(f"{LAYOUTS}/metricas", headers=cast["ana"], json=body).status_code == 200
+        assert client.get(f"{LAYOUTS}/metricas", headers=cast["ana"]).json() == body
+
+
+def test_the_old_dashboard_permission_saves_the_metricas_panels(client, db, cast, rol_ventas, grant_permiso):
+    """`/metricas-ml` also opens with `ventas_ml.ver_dashboard`: that user's panels are saved too."""
+    grant_permiso(rol_ventas, "ventas_ml.ver_dashboard")
+    db.commit()
+    body = {"columns": PANELES_COLUMNS, "preset_activo_id": None}
+    assert client.put(f"{LAYOUTS}/paneles_metricas", headers=cast["ana"], json=body).status_code == 200
+    assert client.get(f"{LAYOUTS}/paneles_metricas", headers=cast["ana"]).json() == body
+    assert client.get(f"{LAYOUTS}/paneles_tplink", headers=cast["ana"]).status_code == 403
+
+
+def test_the_stock_audit_permission_alone_saves_the_metricas_panels(client, db, cast, rol_ventas, grant_permiso):
+    """The stock audit moved to Métricas ML's panels (metricas-auditoria S2): its permission alone opens the page with
+    only the audit's panels, and their order and folds are saved too."""
+    grant_permiso(rol_ventas, "ml_publicaciones.ver_auditoria_stock")
+    db.commit()
+    body = {"columns": PANELES_COLUMNS, "preset_activo_id": None}
+    assert client.put(f"{LAYOUTS}/paneles_metricas", headers=cast["ana"], json=body).status_code == 200
+    assert client.get(f"{LAYOUTS}/paneles_metricas", headers=cast["ana"]).json() == body
+    assert client.get(f"{LAYOUTS}/paneles_tienda_nube", headers=cast["ana"]).status_code == 403
+
+
+def test_folded_panels_do_not_repeat(client, db, cast, rol_ventas, grant_permiso):
+    grant_permiso(rol_ventas, "ml_metricas.ver")
+    db.commit()
+    columns = {**PANELES_COLUMNS, "plegados": ["filtros", "filtros"]}
+    body = {"columns": columns, "preset_activo_id": None}
+    assert client.put(f"{LAYOUTS}/paneles_metricas", headers=cast["ana"], json=body).status_code == 422

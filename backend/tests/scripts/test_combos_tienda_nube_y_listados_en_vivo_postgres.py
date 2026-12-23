@@ -21,6 +21,9 @@ from sqlalchemy import Engine, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.api.endpoints import ventas_fuera_ml as ep_fuera
+
+# `.__wrapped__`: the Tienda Nube readers without their ventas_tn.ver_ganancia blanking (tested over HTTP in
+# tests/services/metricas_ml_legacy/test_endpoints_http_postgres.py).
 from app.api.endpoints import ventas_tienda_nube as ep_tn
 from app.scripts import agregar_metricas_fuera_ml as cron_fuera
 from app.scripts import agregar_metricas_tienda_nube as cron_tn
@@ -250,7 +253,10 @@ def _listado(db: Session, endpoint, **kw) -> list[dict]:
         current_user={},
     )
     args.update(kw)
-    filas = (ep_fuera.get_ventas_fuera_ml if endpoint is ep_fuera else ep_tn.get_ventas_tienda_nube)(**args)
+    if endpoint is ep_fuera:
+        # every seller and every figure (metricas-vendedor-scope S2 and S3 have their own tests)
+        args.update(sm_alcance=None, ocultas=frozenset())
+    filas = (ep_fuera.get_ventas_fuera_ml if endpoint is ep_fuera else ep_tn.get_ventas_tienda_nube.__wrapped__)(**args)
     return [f if isinstance(f, dict) else f.model_dump() for f in filas]
 
 

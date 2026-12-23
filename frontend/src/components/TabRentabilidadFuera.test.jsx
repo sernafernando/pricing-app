@@ -107,3 +107,70 @@ describe('TabRentabilidadFuera with sales without cost', () => {
     }
   });
 });
+
+describe('TabRentabilidadFuera with a figure permission missing', () => {
+  it('a hidden cost and markup show *** (never "Sin costo") and the ganancia $ stays', async () => {
+    const oculto = { costo_total: null, markup_promedio: null, markup_con_offset: null };
+    vi.mocked(api.get).mockImplementation((url) =>
+      Promise.resolve({
+        data: url.endsWith('/filtros')
+          ? { marcas: [], categorias: [], subcategorias: [] }
+          : { ...RESPUESTA, cards: RESPUESTA.cards.map((c) => ({ ...c, ...oculto })) },
+      }),
+    );
+    render(
+      <MemoryRouter>
+        <TabRentabilidadFuera fechaDesde="2026-01-01" fechaHasta="2026-01-31" puedeVerCosto={false} puedeVerMarkup={false} />
+      </MemoryRouter>,
+    );
+    const acme = await cardDe('ACME');
+
+    expect(within(acme).queryAllByLabelText('Sin costo')).toHaveLength(0);
+    expect(within(acme).getAllByText('***')).toHaveLength(2);
+    for (const oculto of within(acme).getAllByText('***')) expect(oculto.style.color).toBe('');
+    expect(texto(acme)).toContain('$ 400');
+  });
+
+  it('without ver_ganancia the offsets are not shown (the backend sends them blank)', async () => {
+    const sinGanancia = { ganancia: null, ganancia_con_offset: null, offset_total: null };
+    vi.mocked(api.get).mockImplementation((url) =>
+      Promise.resolve({
+        data: url.endsWith('/filtros')
+          ? { marcas: [], categorias: [], subcategorias: [] }
+          : { ...RESPUESTA, cards: RESPUESTA.cards.map((c) => ({ ...c, ...sinGanancia })) },
+      }),
+    );
+    render(
+      <MemoryRouter>
+        <TabRentabilidadFuera fechaDesde="2026-01-01" fechaHasta="2026-01-31" puedeVerGanancia={false} />
+      </MemoryRouter>,
+    );
+    const acme = await cardDe('ACME');
+
+    expect(within(acme).queryByText('Offset:')).toBeNull();
+  });
+
+  it('with ver_markup but not ver_ganancia the markup c/offset stays and the offset amount is ***', async () => {
+    const sinGanancia = { ganancia: null, ganancia_con_offset: null, offset_total: null };
+    const conOffset = (c) => (c.nombre === 'ACME' ? { ...c, ...sinGanancia, markup_con_offset: 80 } : { ...c, ...sinGanancia });
+    vi.mocked(api.get).mockImplementation((url) =>
+      Promise.resolve({
+        data: url.endsWith('/filtros')
+          ? { marcas: [], categorias: [], subcategorias: [] }
+          : { ...RESPUESTA, cards: RESPUESTA.cards.map(conOffset) },
+      }),
+    );
+    render(
+      <MemoryRouter>
+        <TabRentabilidadFuera fechaDesde="2026-01-01" fechaHasta="2026-01-31" puedeVerGanancia={false} />
+      </MemoryRouter>,
+    );
+    const acme = await cardDe('ACME');
+    const full = await cardDe('FULL');
+
+    expect(within(acme).getByText('Markup c/Off:')).toBeTruthy();
+    expect(texto(acme)).toContain('80.00%');
+    expect(within(acme).getByText('Offset:').nextSibling.textContent).toBe('***');
+    expect(within(full).queryByText('Markup c/Off:')).toBeNull();
+  });
+});

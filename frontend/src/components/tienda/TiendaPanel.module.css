@@ -98,12 +98,6 @@
   outline-offset: 1px;
 }
 
-/* Historial: the modal's table, scrolling sideways in a narrow panel. */
-.historial {
-  overflow-x: auto;
-  font-size: var(--font-sm);
-}
-
 .publicaciones {
   display: flex;
   flex-direction: column;

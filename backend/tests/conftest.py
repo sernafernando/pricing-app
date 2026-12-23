@@ -63,6 +63,7 @@ bcrypt.gensalt = _cheap_gensalt
 
 from app.core.database import Base, get_async_db, get_db
 from app.core.security import get_password_hash, create_access_token, create_refresh_token
+from tests.ingresos_fijos import ingresos_fijos  # noqa: F401,E402  (D3d arrivals reader stand-in, any test may ask for it)
 from app.core import token_revocation
 from app.main import app
 from app.models.rma_caso import RmaCaso

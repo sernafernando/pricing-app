@@ -77,21 +77,26 @@ describe('buildBoardColumns for a tplink.solo user', () => {
   const tpSolo = (options) =>
     buildBoardColumns({ canSeeMargin: true, periodLabel: 'mes', groupBy: 'product', tpOn: true, tpSolo: true, ...options });
 
-  it('has Total TP and no Total Gauss column at all', () => {
+  it('has Total and no Total Gauss column at all', () => {
     const order = tpSolo().map((col) => col.id);
     expect(order).not.toContain('total_gauss');
-    expect(order.indexOf('total_tp')).toBe(order.indexOf('gross') + 1);
+    // Owner 21/12: the TP cost as "Costo" between Facturado and Total.
+    expect(order.slice(order.indexOf('gross'), order.indexOf('gross') + 3)).toEqual(['gross', 'costo_tp', 'total_tp']);
   });
 
   it('shows Total TP even before the first answer says TP is on', () => {
     expect(tpSolo({ tpOn: false }).map((col) => col.id)).toContain('total_tp');
   });
 
-  it('labels the markup as Markup TP', () => {
-    expect(tpSolo().find((col) => col.id === 'markup')).toMatchObject({
-      header: 'Markup TP',
-      title: 'Usa el costo TP en las operaciones de la tienda TP-Link',
-    });
+  it('labels the markup as Markup, with no TP wording nor the TP hint tooltip', () => {
+    const markup = tpSolo().find((col) => col.id === 'markup');
+    expect(markup.header).toBe('Markup');
+    expect(markup.title).toBeUndefined();
+  });
+
+  it('names the Total column without TP', () => {
+    expect(tpSolo().find((col) => col.id === 'total_tp').header).toBe('Total');
+    expect(tpSolo().some((col) => /TP/.test(String(col.header)))).toBe(false);
   });
 });
 
@@ -112,12 +117,41 @@ describe('buildBoardColumns: sell out c/ SO (Costo SI T3 D1)', () => {
     const columns = buildBoardColumns({ canSeeMargin: true, periodLabel: 'mes', groupBy: 'product' });
     expect(columns.filter((col) => col.group === 'sellin').map((col) => col.id)).toEqual(SELL);
     expect(ids({})).not.toEqual(expect.arrayContaining(['compras_30d']));
-    expect(ids({}).some((id) => ['compras_30d', 'sell_through', 'cobertura'].includes(id))).toBe(false);
+    // The old placeholders are gone (Cobertura is now the Auditoría's own figure, in the Rotación group).
+    expect(ids({}).some((id) => ['compras_30d', 'sell_through'].includes(id))).toBe(false);
   });
 
   it('never shows them without the margin permission nor to tplink.solo', () => {
     expect(ids({ canSeeMargin: false }).some((id) => SELL.includes(id))).toBe(false);
     expect(ids({ tpSolo: true }).some((id) => SELL.includes(id))).toBe(false);
+  });
+});
+
+describe('buildBoardColumns: coupon campaigns (ml-coupon-campaigns S5b)', () => {
+  const CUPONES = ['total_gauss_cupones', 'markup_cupones'];
+
+  it('adds Ganancia and Markup con cupones in their own group, after sell out', () => {
+    const columns = buildBoardColumns({ canSeeMargin: true, periodLabel: 'mes', groupBy: 'product' });
+    const cupones = columns.filter((col) => col.group === 'cupones');
+    expect(cupones.map((col) => [col.id, col.header])).toEqual([
+      ['total_gauss_cupones', 'Ganancia con cupones'],
+      ['markup_cupones', 'Markup con cupones'],
+    ]);
+    expect(COLUMN_GROUPS.find((g) => g.id === 'cupones').label).toBe('Cupones');
+    const order = columns.map((col) => col.id);
+    expect(order.indexOf('total_gauss_cupones')).toBeGreaterThan(order.indexOf('markup_sell'));
+  });
+
+  it('are margin columns: never without the permission, the base margin pair, nor for tplink.solo', () => {
+    expect(CUPONES.every((id) => MARGIN_COLUMNS.has(id))).toBe(true);
+    expect(ids({ canSeeMargin: false }).some((id) => CUPONES.includes(id))).toBe(false);
+    expect(ids({ margenCompleto: false }).some((id) => CUPONES.includes(id))).toBe(false);
+    expect(ids({ tpSolo: true }).some((id) => CUPONES.includes(id))).toBe(false);
+  });
+
+  it('stay with Costos TP and in the Agrupado view', () => {
+    expect(ids({ tpOn: true })).toEqual(expect.arrayContaining(CUPONES));
+    expect(ids({ groupBy: 'group' })).toEqual(expect.arrayContaining(CUPONES));
   });
 });
 
@@ -128,5 +162,28 @@ describe('buildBoardColumns: units of the period', () => {
 
     expect(ventas.slice(0, 2)).toEqual(['units', 'units_24h']);
     expect(columns.find((col) => col.id === 'units')).toMatchObject({ header: 'Unidades mes' });
+  });
+});
+
+describe('buildBoardColumns: the Auditoría de stock rotation figures (metricas-rotacion L1)', () => {
+  it('adds Cobertura and Veces to the Rotación group, after Stock, explained and never as a sort', () => {
+    const cols = buildBoardColumns({ canSeeMargin: true, periodLabel: 'mes', groupBy: 'product', canal: 'ml' });
+    const at = (id) => cols.findIndex((c) => c.id === id);
+    expect(cols.map((c) => c.id).slice(at('stock'), at('stock') + 3)).toEqual(['stock', 'cobertura', 'rotacion']);
+    for (const id of ['cobertura', 'rotacion']) {
+      const col = cols[at(id)];
+      expect(col.group, id).toBe('rotacion');
+      expect(col.sortable, id).toBe(false);
+      expect(col.title, id).toMatch(/30 días/);
+      expect(col.title, id).toMatch(/hasta hoy, no del período/);
+    }
+    // The window is not the board's period: the headers say so.
+    expect(cols[at('cobertura')].header).toBe('Cobertura 30D a hoy');
+    expect(cols[at('rotacion')].header).toBe('Veces 30D a hoy');
+  });
+
+  it('only on the ML board: they are ML sales over ERP + Full stock', () => {
+    expect(ids({ canal: 'fuera' })).not.toContain('cobertura');
+    expect(ids({ canal: 'todo' })).not.toContain('rotacion');
   });
 });

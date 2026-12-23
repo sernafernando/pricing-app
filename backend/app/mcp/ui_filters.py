@@ -28,6 +28,7 @@ PUBML_COMMON: tuple[tuple[str, str], ...] = (
     ("Estado", "estado"),
     ("Estado (excluir)", "estado_excluir"),
     ("Tipo", "tipo"),
+    ("Tipo (excluir)", "tipo_excluir"),
     ("Vínculo", "vinculo"),
     ("Stock", "stock"),
     TIENDA_PUBML,
@@ -59,7 +60,9 @@ PUBML_COMMON: tuple[tuple[str, str], ...] = (
     ("TN no publicado", "tn_no_publicado"),
     ("Out of cards", "out_of_cards"),
     ("Con precio", "con_precio"),
-    ("Nuevos (últimos 7 días)", "nuevos_ultimos_7_dias"),
+    ("Altas en el ERP (últimos 7 días)", "nuevos_ultimos_7_dias"),
+    ("Ingresos (nuevos ingresos / reingresos)", "ingreso"),
+    ("Ingresos: período en días", "ingreso_dias"),
     ("Estado MLA", "estado_mla"),
     ("Sin MLA (vista Producto)", "con_mla"),
     ("Markup clásica positivo", "markup_clasica_positivo"),
@@ -119,6 +122,9 @@ METRICAS_COMMON: tuple[tuple[str, str], ...] = (
     ("Orden (dirección)", "sort_dir"),
 )
 
+# Reportes › Mercado: the search form.
+MERCADO: tuple[tuple[str, str], ...] = (("Título", "titulo"), ("Marca", "marca"), ("Categoría", "categoria"))
+
 
 @dataclass(frozen=True)
 class ToolFilters:
@@ -138,6 +144,8 @@ UI_FILTERS: dict[str, ToolFilters] = {
             **PUBML_ADS,
             "facets": "the list asks for its own facet counts",
             "desglose_envio": "adds each row's 7d / 30d units by ERP and Full (the Auditoría de stock's publications)",
+            "date_from": "sales period of each row's figures (the Auditoría de stock's publications), not a filter",
+            "date_to": "sales period of each row's figures (the Auditoría de stock's publications), not a filter",
         },
         has_tienda=True,
     ),
@@ -164,15 +172,23 @@ UI_FILTERS: dict[str, ToolFilters] = {
         has_tienda=True,
     ),
     "pubml_stock_audit": ToolFilters(
-        "Publicaciones ML › Auditoría de stock",
+        "Reportes › Auditoría de stock",
         PUBML_COMMON
         + PUBML_SORT
         + (
             ("Ver por (Marca / Categoría / Producto)", "nivel"),
             ("Marca abierta (drill)", "grupo_marca"),
             ("Categoría abierta (drill)", "grupo_categoria"),
+            ("Canal (ML / Por fuera / Todo): solo las columnas de ventas", "canal"),
+            ("Ocultar sin stock", "ocultar_sin_stock"),
+            ("Período de las ventas: desde", "date_from"),
+            ("Período de las ventas: hasta", "date_to"),
         ),
         has_tienda=True,
+    ),
+    "pubml_rotacion": ToolFilters(
+        "Métricas ML › columnas Cobertura / Veces 30D a hoy",
+        other={"item_ids": "the products of the rows on screen, not a filter: the board asks for the rows it shows"},
     ),
     "pubml_mejores_ofertas_count": ToolFilters("Publicaciones ML › badge mejores ofertas (tienda fija del servidor)"),
     "pubml_mejores_ofertas_por_pm": ToolFilters("Publicaciones ML › mejores ofertas por PM (tienda fija del servidor)"),
@@ -234,6 +250,8 @@ UI_FILTERS: dict[str, ToolFilters] = {
             **PUBML_ADS,
             "facets": "the list asks for its own facet counts",
             "desglose_envio": "adds each row's 7d / 30d units by ERP and Full (the Auditoría de stock's publications)",
+            "date_from": "sales period of each row's figures (the Auditoría de stock's publications), not a filter",
+            "date_to": "sales period of each row's figures (the Auditoría de stock's publications), not a filter",
         },
         has_tienda=True,
     ),
@@ -251,12 +269,20 @@ UI_FILTERS: dict[str, ToolFilters] = {
         has_tienda=True,
     ),
     "metricas_board_envios": ToolFilters("Métricas ML › Envíos", METRICAS_COMMON, has_tienda=True),
+    "metricas_board_ranking_marcas": ToolFilters("Métricas ML › Ranking de marcas", METRICAS_COMMON, has_tienda=True),
     "metricas_board_vendedores": ToolFilters(
         "Métricas › Por fuera › Vista Por vendedor", METRICAS_COMMON, has_tienda=True
     ),
-    "metricas_board_clientes": ToolFilters("Métricas › Por fuera › Vista Clientes", METRICAS_COMMON, has_tienda=True),
+    "metricas_board_clientes": ToolFilters(
+        "Métricas › Por fuera › Vista Clientes", METRICAS_COMMON + (("Mis clientes", "mios"),), has_tienda=True
+    ),
     "metricas_board_cliente_compras": ToolFilters(
         "Métricas › Por fuera › Vista Clientes › ficha del cliente",
+        METRICAS_COMMON + (("Cliente", "cliente"),),
+        has_tienda=True,
+    ),
+    "metricas_board_cliente_llamadas": ToolFilters(
+        "Métricas › Por fuera › Vista Clientes › ficha del cliente › Llamadas y último contacto",
         METRICAS_COMMON + (("Cliente", "cliente"),),
         has_tienda=True,
     ),
@@ -299,7 +325,41 @@ UI_FILTERS: dict[str, ToolFilters] = {
         "Ventas por fuera › cargas de PDF",
         (("Días", "dias"), ("Empresa", "empresa"), ("Vendedor", "vendedor")),
     ),
+    "crm_etapas": ToolFilters("CRM › Pipeline › Etapas", ()),
+    "crm_oportunidades": ToolFilters(
+        "CRM › Pipeline",
+        (
+            ("Vendedor", "usuario_id"),
+            ("Etapa", "etapa_id"),
+            ("Estado", "resultado"),
+            ("Mes", "mes"),
+            ("Cliente", "cust_id"),
+        ),
+    ),
+    "crm_oportunidad": ToolFilters("CRM › Pipeline › oportunidad", (("Oportunidad", "oportunidad_id"),)),
+    "crm_pipeline_metricas": ToolFilters(
+        "CRM › Pipeline › Métricas", (("Desde", "desde"), ("Hasta", "hasta"), ("Vendedor", "usuario_id"))
+    ),
+    "crm_actividad": ToolFilters(
+        "CRM › Actividad diaria",
+        (("Desde", "desde"), ("Hasta", "hasta"), ("Vendedor", "usuario_id")),
+    ),
+    "crm_actividad_dia": ToolFilters(
+        "CRM › Actividad diaria › mi día", (("Fecha", "fecha"), ("Vendedor", "usuario_id"))
+    ),
     "pms": ToolFilters("Selector de PM", (("Solo PMs con marcas", "solo_con_marcas"),)),
+    "rrhh_unificacion": ToolFilters("RRHH › Empleados › legajo › Unificación", (("Legajo", "empleado_id"),)),
+    "rrhh_unificacion_opciones": ToolFilters("RRHH › Empleados › legajo › Unificación (selectores)"),
+    # Mercado (Nubimetrics); its "Actualizar" button is left out on purpose: it would spend the paid quota.
+    "mercado_buscar": ToolFilters("Reportes › Mercado", MERCADO),
+    "mercado_producto": ToolFilters(
+        "Reportes › Mercado",
+        MERCADO,
+        other={
+            "ean": "our product to find in the answer, not a filter of the search",
+            "modelo": "our product to find in the answer, not a filter of the search",
+        },
+    ),
 }
 
 

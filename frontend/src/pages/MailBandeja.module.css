@@ -1,0 +1,480 @@
+/* CRM → Mail, direction A (owner 15/12): folders | list | reader, full height, quiet chrome on Tesla tokens.
+   Unread carries the color: a brand bar, a tinted row, strong sender and subject, and a count on Recibidos. */
+
+.page {
+  display: flex;
+  flex-direction: column;
+  height: calc(100vh - var(--cf-topbar-height) - var(--spacing-lg) * 2);
+  min-height: 560px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-xl);
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  overflow: hidden;
+}
+
+/* ---------- Top bar ---------- */
+.barra {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-md);
+  height: 56px;
+  padding: 0 var(--spacing-lg);
+  border-bottom: 1px solid var(--border-color);
+}
+
+.titulo {
+  margin: 0 var(--spacing-sm) 0 0;
+  font-size: var(--font-base);
+  font-weight: var(--font-semibold);
+}
+
+.buzonSelect {
+  composes: select from '../styles/forms-tesla.css';
+  flex: 0 0 240px;
+}
+
+.buscar {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 0 1 360px;
+  min-width: 200px;
+  color: var(--text-tertiary);
+}
+
+.buscar svg {
+  position: absolute;
+  left: var(--spacing-md);
+  pointer-events: none;
+}
+
+.buscarInput {
+  composes: input from '../styles/forms-tesla.css';
+  text-indent: var(--spacing-lg);
+}
+
+.nuevo {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  height: 32px;
+  flex: none;
+  margin-left: auto;
+  padding: 0 var(--spacing-md);
+  white-space: nowrap;
+  border: 1px solid var(--brand-primary);
+  border-radius: var(--radius-lg);
+  background: var(--brand-primary);
+  color: var(--text-inverse);
+  font: inherit;
+  font-weight: var(--font-medium);
+  cursor: pointer;
+}
+
+.miFirma {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  height: 32px;
+  flex: none;
+  margin-left: auto;
+  padding: 0 var(--spacing-md);
+  white-space: nowrap;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-lg);
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font: inherit;
+  font-weight: var(--font-medium);
+  cursor: pointer;
+}
+
+.miFirma:hover {
+  background: var(--bg-hover);
+}
+
+/* Next to "Mi firma", "Nuevo mail" no longer pushes itself right: they sit together. */
+.miFirma + .nuevo {
+  margin-left: 0;
+}
+
+.miFirma:focus-visible,
+.nuevo:focus-visible,
+.carpeta:focus-visible,
+.fila:focus-visible,
+.paginaBoton:focus-visible {
+  outline: 2px solid var(--brand-primary);
+  outline-offset: -2px;
+}
+
+.error {
+  flex: none;
+  padding: var(--spacing-sm) var(--spacing-lg);
+  border-bottom: 1px solid var(--border-color);
+  color: var(--error);
+}
+
+/* ---------- Columns ---------- */
+.columnas {
+  position: relative;
+  flex: 1;
+  display: flex;
+  min-height: 0;
+}
+
+/* ---------- Folders ---------- */
+.carpetas {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 200px;
+  padding: var(--spacing-md) var(--spacing-sm);
+  border-right: 1px solid var(--border-color);
+}
+
+.carpeta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 32px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-lg);
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--duration-150) var(--ease-out);
+}
+
+.carpeta:hover {
+  background: var(--bg-hover);
+}
+
+.carpetaActiva {
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font-weight: var(--font-medium);
+}
+
+.carpetaNombre {
+  flex: 1;
+}
+
+.contador {
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: var(--radius-full);
+  background: var(--brand-primary);
+  color: var(--text-inverse);
+  font-size: var(--font-xs);
+  font-weight: var(--font-semibold);
+  font-variant-numeric: tabular-nums;
+  line-height: 20px;
+  text-align: center;
+}
+
+.separador {
+  height: 1px;
+  margin: var(--spacing-sm) 10px;
+  background: var(--border-color);
+}
+
+/* ---------- List ---------- */
+.lista {
+  flex: none;
+  width: 400px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-right: 1px solid var(--border-color);
+  overflow-y: auto;
+}
+
+/* Bulk actions (mail-acciones-masivas S1): the list column holds the select-all row, the actions bar and the list. */
+.columnaLista {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  width: 400px;
+  min-height: 0;
+}
+
+/* The list keeps its own right border, so it still measures the full 400px of the column. */
+.columnaLista .lista {
+  flex: 1;
+  width: auto;
+  min-height: 0;
+}
+
+.seleccionBarra {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  min-height: 36px;
+  border-right: 1px solid var(--border-color);
+  border-bottom: 1px solid var(--border-color);
+  background: var(--bg-primary);
+}
+
+.seleccionarFiltro {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--brand-primary);
+  font: inherit;
+  font-size: var(--font-xs);
+  cursor: pointer;
+}
+
+.filaSeleccionable {
+  display: flex;
+  align-items: stretch;
+}
+
+.filaSeleccionable .fila {
+  flex: 1;
+  min-width: 0;
+}
+
+.check {
+  display: flex;
+  align-items: flex-start;
+  padding: var(--spacing-md) 0 0 var(--spacing-sm);
+  border-bottom: 1px solid var(--border-color);
+  background: var(--bg-primary);
+  cursor: pointer;
+}
+
+.seleccionBarra .check {
+  align-items: center;
+  padding: 0 0 0 var(--spacing-sm);
+  border-bottom: 0;
+}
+
+.fila {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  padding: var(--spacing-md) var(--spacing-md) var(--spacing-md) 20px;
+  border: 0;
+  border-bottom: 1px solid var(--border-color);
+  background: var(--bg-primary);
+  color: var(--text-secondary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--duration-150) var(--ease-out);
+}
+
+.fila:hover {
+  background: var(--bg-hover);
+}
+
+.filaArriba {
+  display: flex;
+  align-items: baseline;
+  gap: var(--spacing-sm);
+  min-width: 0;
+}
+
+.remitente {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.fecha {
+  flex: none;
+  color: var(--text-tertiary);
+  font-size: var(--font-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.asunto {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.asunto svg {
+  flex: none;
+  color: var(--text-tertiary);
+}
+
+.asuntoTexto {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.extracto {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--text-tertiary);
+}
+
+.filaCuenta {
+  display: flex;
+  margin-top: 6px;
+}
+
+/* Unread: the brand bar, a tinted surface and strong text, in light and dark (owner 15/12, S2b). */
+.noLeido {
+  background: color-mix(in srgb, var(--brand-primary) 7%, var(--bg-primary));
+}
+
+.noLeido::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 3px;
+  background: var(--brand-primary);
+}
+
+.noLeido .remitente {
+  color: var(--text-primary);
+  font-weight: var(--font-semibold);
+}
+
+.noLeido .asunto {
+  color: var(--text-primary);
+  font-weight: var(--font-medium);
+}
+
+.noLeido .fecha {
+  color: var(--brand-primary);
+  font-weight: var(--font-semibold);
+}
+
+/* The open mail: a surface step with a hairline, never mistaken for unread. */
+.filaActiva,
+.filaActiva:hover {
+  background: var(--bg-secondary);
+  box-shadow: inset 0 0 0 1px var(--border-secondary);
+}
+
+.origen {
+  flex: none;
+  color: var(--text-tertiary);
+  font-size: var(--font-xs);
+}
+
+.vacio {
+  padding: var(--spacing-xl) var(--spacing-md);
+  color: var(--text-tertiary);
+  text-align: center;
+}
+
+.paginas {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  padding: var(--spacing-sm) var(--spacing-md);
+}
+
+.paginasTexto {
+  flex: 1;
+  color: var(--text-tertiary);
+  font-size: var(--font-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.paginaBoton {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-lg);
+  background: var(--bg-primary);
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.paginaBoton:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+/* ---------- Reader ---------- */
+.panelLector {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.lectorVacio {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--spacing-sm);
+  height: 100%;
+  color: var(--text-tertiary);
+}
+
+/* ---------- Composer dock: bottom-right over the reader, the original stays readable ---------- */
+.dock {
+  position: absolute;
+  right: var(--spacing-lg);
+  bottom: 0;
+  z-index: 30;
+  width: min(600px, calc(100% - var(--spacing-lg) * 2));
+  height: min(520px, 100%);
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+/* Narrow screens: list and reader stack, the folders become a row. */
+@media (max-width: 1100px) {
+  .columnas {
+    flex-wrap: wrap;
+    overflow-y: auto;
+  }
+
+  .carpetas {
+    flex-direction: row;
+    width: 100%;
+    overflow-x: auto;
+    border-right: 0;
+    border-bottom: 1px solid var(--border-color);
+  }
+
+  .separador {
+    width: 1px;
+    height: auto;
+    margin: 0 var(--spacing-xs);
+  }
+
+  .lista,
+  .columnaLista {
+    width: 100%;
+    max-height: 50%;
+    border-right: 0;
+  }
+}

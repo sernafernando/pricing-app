@@ -1,0 +1,571 @@
+/* Mail components (direction A, owner 15/12): reader, composer and link popover, shared by the Mail page and the
+   floating dock that comes next. Quiet chrome on Tesla tokens; one control height (32) and one radius. */
+
+/* ---------- Buttons ---------- */
+.boton {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  height: 32px;
+  padding: 0 var(--spacing-md);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-lg);
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--font-sm);
+  font-weight: var(--font-medium);
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--duration-150) var(--ease-out),
+    border-color var(--duration-150) var(--ease-out);
+}
+
+.boton:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+
+.boton:focus-visible,
+.botonPrimario:focus-visible,
+.botonIcono:focus-visible,
+.opcion:focus-visible,
+.tipo:focus-visible {
+  outline: 2px solid var(--brand-primary);
+  outline-offset: 2px;
+}
+
+.botonPrimario {
+  composes: boton;
+  border-color: var(--brand-primary);
+  background: var(--brand-primary);
+  color: var(--text-inverse);
+}
+
+.botonPrimario:hover:not(:disabled) {
+  background: var(--brand-secondary, var(--brand-primary));
+}
+
+.botonFantasma {
+  composes: boton;
+  border-color: transparent;
+  background: transparent;
+  color: var(--text-secondary);
+}
+
+.botonIcono {
+  composes: boton;
+  width: 32px;
+  padding: 0;
+  justify-content: center;
+  color: var(--text-secondary);
+}
+
+.botonIconoFantasma {
+  composes: botonIcono;
+  border-color: transparent;
+  background: transparent;
+}
+
+.boton:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+/* ---------- Account tag (signature): a small square per kind, never the round dot that means unread ---------- */
+.tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 var(--spacing-sm);
+  border-radius: var(--radius-md);
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+  font-size: var(--font-xs);
+  white-space: nowrap;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tipoCliente,
+.tipoProveedor {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 2px;
+}
+
+.tipoCliente {
+  background: var(--cf-accent-teal);
+}
+
+.tipoProveedor {
+  background: var(--cf-accent-orange);
+}
+
+/* ---------- Reader ---------- */
+.lector {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  overflow-y: auto;
+}
+
+.lectorCabecera {
+  padding: var(--spacing-lg) var(--spacing-lg) var(--spacing-md);
+  border-bottom: 1px solid var(--border-color);
+}
+
+.lectorTitulo {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--spacing-md);
+  margin-bottom: var(--spacing-md);
+}
+
+.lectorAsunto {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: var(--font-lg);
+  font-weight: var(--font-semibold);
+  line-height: 1.3;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.lectorAcciones {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--spacing-sm);
+}
+
+.remite {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-md);
+  min-width: 0;
+}
+
+.avatar {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-full);
+  background: var(--bg-tertiary);
+  color: var(--text-secondary);
+  font-size: var(--font-xs);
+  font-weight: var(--font-semibold);
+}
+
+.remiteTexto {
+  min-width: 0;
+}
+
+.remiteLinea {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--text-tertiary);
+}
+
+.remiteNombre {
+  color: var(--text-primary);
+  font-weight: var(--font-semibold);
+}
+
+.lectorCuerpo {
+  padding: var(--spacing-lg);
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-md);
+  align-items: flex-start;
+}
+
+.texto {
+  margin: 0;
+  max-width: 720px;
+  font-family: inherit;
+  font-size: var(--font-sm);
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--text-primary);
+}
+
+.html {
+  max-width: 720px;
+  line-height: 1.6;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.html table {
+  max-width: 100%;
+}
+
+.adjuntos {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-sm);
+}
+
+.adjunto {
+  composes: boton;
+  height: 40px;
+  font-weight: var(--font-normal);
+}
+
+.adjunto svg {
+  color: var(--text-tertiary);
+}
+
+.hilo {
+  margin: auto var(--spacing-lg) var(--spacing-lg);
+  padding-top: var(--spacing-md);
+  border-top: 1px solid var(--border-color);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.hiloTitulo {
+  margin: 0 0 var(--spacing-xs);
+  font-size: var(--font-xs);
+  font-weight: var(--font-medium);
+  color: var(--text-tertiary);
+}
+
+.hiloFila {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  height: 32px;
+  padding: 0 var(--spacing-sm);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.hiloFila:hover {
+  background: var(--bg-hover);
+}
+
+.hiloActual {
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+}
+
+.hiloAsunto {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.fecha {
+  flex: none;
+  color: var(--text-tertiary);
+  font-size: var(--font-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- Link popover: anchored, floats over the reader, never reflows a list or a table ---------- */
+.vincular {
+  position: relative;
+}
+
+.vincularBoton {
+  composes: boton;
+  border-style: dashed;
+  color: var(--text-secondary);
+}
+
+.popover {
+  position: absolute;
+  top: calc(100% + var(--spacing-xs));
+  right: 0;
+  z-index: 20;
+  width: 360px;
+  padding: var(--spacing-sm);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-xl);
+  background: var(--bg-primary);
+  box-shadow: var(--cf-shadow-modal);
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-sm);
+}
+
+.tipos {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--radius-lg);
+  background: var(--bg-secondary);
+}
+
+.tipo {
+  flex: 1;
+  height: 28px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-weight: var(--font-medium);
+  cursor: pointer;
+}
+
+.tipoActivo {
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-sm);
+}
+
+.buscador {
+  composes: input from '../../styles/forms-tesla.css';
+}
+
+.opciones {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.opcion {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  width: 100%;
+  height: 36px;
+  padding: 0 var(--spacing-sm);
+  border: 0;
+  border-radius: var(--radius-lg);
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.opcion:hover {
+  background: var(--bg-secondary);
+}
+
+.opcionId {
+  margin-left: auto;
+  color: var(--text-tertiary);
+  font-family: var(--font-mono);
+  font-size: var(--font-xs);
+}
+
+.nota {
+  margin: 0;
+  padding: var(--spacing-xs) var(--spacing-sm) 0;
+  border-top: 1px solid var(--border-color);
+  color: var(--text-tertiary);
+  font-size: var(--font-xs);
+  line-height: 1.4;
+}
+
+/* ---------- Composer: a window with its own header, ready to live in the page or in a floating dock ---------- */
+.redactar {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+  background: var(--bg-primary);
+  box-shadow: var(--cf-shadow-modal);
+  overflow: hidden;
+}
+
+.redactarCabecera {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  height: 44px;
+  padding: 0 var(--spacing-sm) 0 var(--spacing-md);
+  background: var(--bg-secondary);
+  font-weight: var(--font-medium);
+  color: var(--text-primary);
+}
+
+.redactarTitulo {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.linea {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-md);
+  min-height: 44px;
+  margin: 0 var(--spacing-md);
+  border-bottom: 1px solid var(--border-color);
+  color: var(--text-tertiary);
+}
+
+.lineaEtiqueta {
+  flex: none;
+  width: 56px;
+}
+
+/* Borderless controls inside the composer lines: the line itself is the field. */
+.lineaInput {
+  composes: input from '../../styles/forms-tesla.css';
+}
+
+.lineaSelect {
+  composes: select from '../../styles/forms-tesla.css';
+}
+
+.lineaInput,
+.lineaSelect {
+  flex: 1;
+  min-width: 0;
+}
+
+/* Doubled class: beats the primitive's border without !important; focus still shows the brand border. */
+.lineaInput.lineaInput,
+.lineaSelect.lineaSelect {
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.lineaInput.lineaInput:focus,
+.lineaSelect.lineaSelect:focus {
+  border-color: var(--brand-primary);
+}
+
+.cuerpoRedactar {
+  flex: 1;
+  display: flex;
+  min-height: 160px;
+  padding: var(--spacing-md);
+}
+
+.cuerpoTextarea {
+  composes: textarea from '../../styles/forms-tesla.css';
+  flex: 1;
+  resize: none;
+  line-height: 1.6;
+}
+
+.avisos {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-sm);
+  padding: 0 var(--spacing-md) var(--spacing-sm);
+}
+
+.whatsapp {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-sm);
+  padding: var(--spacing-md);
+  border-radius: var(--radius-lg);
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+}
+
+.whatsappFila {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-sm);
+}
+
+.redactarPie {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  height: 56px;
+  padding: 0 var(--spacing-md);
+  border-top: 1px solid var(--border-color);
+}
+
+.estado {
+  margin-left: auto;
+  color: var(--text-tertiary);
+  font-size: var(--font-xs);
+}
+
+.error {
+  color: var(--error);
+  font-size: var(--font-sm);
+}
+
+/* ---------- Linked mail in a ficha ---------- */
+.vinculados {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-sm);
+}
+
+.vinculados h3 {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  margin: 0;
+  font-size: var(--font-base);
+  font-weight: var(--font-semibold);
+}
+
+.vinculados ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.vinculados li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-sm);
+  align-items: baseline;
+  padding: var(--spacing-sm) 0;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.vinculados a {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  color: var(--text-primary);
+  text-decoration: none;
+}
+
+.vinculados a:hover {
+  color: var(--brand-primary);
+}
+
+.secundario,
+.vacio {
+  margin: 0;
+  color: var(--text-tertiary);
+  font-size: var(--font-xs);
+}

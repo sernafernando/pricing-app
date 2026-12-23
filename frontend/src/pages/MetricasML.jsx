@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
   Clock,
+  Coins,
   Download,
   FileSpreadsheet,
   FilterX,
@@ -25,9 +26,23 @@ import usePresets from '../components/publicacionesMl/presets/usePresets';
 import usePresetEntry from '../components/publicacionesMl/presets/usePresetEntry';
 import { layoutView, useLayoutStore } from '../hooks/useColumnLayout';
 import Pagination from '../components/ventasMl/Pagination';
+import { TableFind, useFindNavigation, useTableFind } from '../components/kit';
 import SegmentedControl from '../components/metricasMl/SegmentedControl';
 import ToggleChips from '../components/metricasMl/ToggleChips';
 import SwitchChip from '../components/metricasMl/SwitchChip';
+import PromoAplicadaChips from '../components/publicacionesMl/PromoAplicadaChips';
+import {
+  AuditColumnTools,
+  AuditProductFilters,
+  AuditoriaTable,
+  AuditoriaValorStock,
+  OcultarSinStock,
+  useAuditColumns,
+  useAuditFacets,
+  useMetricasAuditoria,
+} from '../components/metricasMl/auditoria';
+import { AUDIT_KPI_OPTIONS, AUDIT_KPIS_STORAGE_KEY } from '../components/metricasMl/auditoria/auditOptions';
+import { AUDITORIA_LAYOUT_VISTA, auditProductScopeParams } from '../components/metricasMl/auditoria/auditParams';
 import PublicidadRestada from '../components/metricasMl/PublicidadRestada';
 import AdsKpiBlock from '../components/metricasMl/AdsKpiBlock';
 import AdsUnattributedPanel from '../components/metricasMl/AdsUnattributedPanel';
@@ -46,7 +61,8 @@ import { PAGE_SIZE_OPTIONS } from './ventasMlTableHelpers';
 import { adsRequestParams } from '../utils/metricasMlAds';
 import { TP_SOLO_DIMENSION, tpErrorMessage, tpRequestParams, tpSoloSortKey } from '../utils/metricasMlTp';
 import { isTpSolo } from '../components/ventasMl/tpMode';
-import { COLUMN_GROUPS, DIMENSION_OPTIONS, MARGIN_COLUMNS, buildBoardColumns } from '../components/metricasMl/metricasMlColumns';
+import { COLUMN_GROUPS, DIMENSION_OPTIONS, MARGIN_COLUMNS, ROTACION_OCULTAS, CUPONES_OCULTAS, buildBoardColumns } from '../components/metricasMl/metricasMlColumns';
+import useBoardRotacion from '../components/metricasMl/useBoardRotacion';
 import { buildStoreChips } from '../constants/tiendasOficiales';
 import { useTiendasOficiales } from '../hooks/useTiendasOficiales';
 import { buildMetricasMLParams } from '../utils/metricasMlParams';
@@ -58,6 +74,7 @@ import {
   formatPdfStamp,
   margenBasePermitido,
   margenPermitido,
+  figurasOcultas,
 } from '../utils/metricasMlCanal';
 import { ivaAplica, ivaLabel, ivaSortKey, ivaSubRows, ivaView } from '../utils/metricasMlIva';
 import {
@@ -97,6 +114,11 @@ import useIsPhone from '../hooks/useIsPhone';
 import MetricasPhone from '../components/metricasMl/mobile/MetricasPhone';
 import FilterSheet, { SheetFold, SheetSection } from '../components/metricasMl/mobile/FilterSheet';
 import { activeFilterChips, phoneSortOptions } from '../components/metricasMl/mobile/phoneBoard';
+import RankingMarcas from '../components/metricasMl/RankingMarcas';
+import usePanelLayout from '../components/metricasPaneles/usePanelLayout';
+import PanelStack, { PanelesPicker } from '../components/metricasPaneles/PanelStack';
+import MetricasTopBar from '../components/metricasPaneles/MetricasTopBar';
+import topBarStyles from '../components/metricasPaneles/MetricasTopBar.module.css';
 import styles from './MetricasML.module.css';
 
 /**
@@ -152,6 +174,31 @@ const VISTA_OPTIONS = [
   { value: RESUMEN_VENDEDORES, label: 'Por vendedor' },
   { value: RESUMEN_CLIENTES, label: 'Clientes' },
 ];
+// The board's panels, in their default order (metricas-auditoria S7): each user moves, folds or removes them.
+const PANELES = [
+  { id: 'filtros', label: 'Filtros' },
+  { id: 'publicidad', label: 'Publicidad restada' },
+  { id: 'kpis', label: 'Resumen' },
+  { id: 'ranking_marcas', label: 'Ranking de marcas' },
+  { id: 'ventas_dia', label: 'Ventas por día' },
+  { id: 'envios', label: 'Envíos' },
+  { id: 'ads', label: 'Publicidad' },
+  { id: 'tabla', label: 'Tablero' },
+  { id: 'sin_atribuir', label: 'Publicidad sin atribuir' },
+];
+// The stock audit is a view of this page, locked (`vistaFija="auditoria"`, mounted at /auditoria-stock): an old link
+// to it here goes there, only for users with the audit's permission -- its permission alone, or a link that is the
+// audit's own ("Ocultar sin stock" or a panel). Without that permission the board ignores those params, as
+// /auditoria-stock would only send them home. In the audit view that redirect never fires.
+const AUDIT_PERMISSION = 'ml_publicaciones.ver_auditoria_stock';
+const AUDIT_TABS = ['auditoria', 'auditoria_valor'];
+// What such a link carries over: the filters the audit screen reads, named the same.
+const AUDIT_LINK_PARAMS = ['q', 'canal', 'marcas', 'categorias', 'subcategorias', 'pms', 'sin_stock'];
+// The audit view's "Promo aplicada" chips (the URL's `promo_aplicada`, as Publicaciones ML names it).
+const PROMO_APLICADA_VALUES = ['con', 'sin'];
+const PROMO_APLICADA_LABELS = { con: 'Con promo aplicada', sin: 'Sin promo aplicada' };
+// The audit view's subtitle: the stock is today's, the sales follow the Período.
+const AUDITORIA_DESCRIPCION = 'Stock a costo en USD y ARS por marca, categoría y producto; las ventas siguen el período elegido';
 const VISTA_NOMBRES = { [RESUMEN_VENDEDORES]: 'Resumen por vendedor', [RESUMEN_CLIENTES]: 'Clientes' };
 const GROUP_OPTIONS = [
   { value: 'product', label: 'Producto' },
@@ -172,7 +219,11 @@ const ALERTS = [
   { value: 'margen_cayendo', label: 'Markup cayendo', icon: TrendingDown, tone: 'danger', margin: true },
   // Fuera lines whose code is no catalog product (vpf-metricas-canal-fe C3): first on Por fuera, last on Todo.
   { value: 'sin_producto', label: 'Sin producto', icon: Package, tone: 'neutral', canales: ['fuera', 'todo'] },
+  // The lines without a TP cost (sin-costo-filtro, owner 21/12): only while the board reads the TP costs. Its label
+  // never says "TP", for the TP-Link role too; the KPI's "N sin costo" count turns it on as well.
+  { value: 'sin_costo', label: 'Sin costo', icon: Coins, tone: 'warning', tp: true },
 ];
+const SIN_COSTO = 'sin_costo';
 // Por fuera's alerts in the approved mockup's order.
 const FUERA_ALERT_ORDER = ['sin_producto', 'margen_cayendo'];
 const alertsOf = (canal) => {
@@ -182,11 +233,14 @@ const alertsOf = (canal) => {
 };
 // What the cost selector's line says on each channel (approved mockups 1 and 2).
 const COSTO_HINTS = {
-  todo: 'Costo D = Precio Costo × 1,065. ML usa su costo de siempre.',
-  fuera: 'Costo D = Precio Costo × 1,065. El markup sale de acá, no del PDF.',
+  todo: 'Costo D = Precio Costo × (1 + Costo D %), el % vigente a la fecha de cada venta (Admin → Constantes Pricing). ML usa su costo de siempre.',
+  fuera: 'Costo D = Precio Costo × (1 + Costo D %), el % vigente a la fecha de cada venta (Admin → Constantes Pricing). El markup sale de acá, no del PDF.',
 };
 
 const ROWS_WITHOUT_OPERATIONS_HINT = 'Sin operaciones en el período, pero hay filas de esta tienda con los filtros actuales';
+
+/** The audit view's "Promo aplicada" of a URL (`con` | `sin`, else none). */
+const promoAplicadaOf = (params) => (PROMO_APLICADA_VALUES.includes(params.get('promo_aplicada')) ? params.get('promo_aplicada') : '');
 
 /** The tooltip of each store chip that counts 0 operations but still selects rows (`stores_with_rows`). */
 function storeChipHints({ options, counts }, facets) {
@@ -212,12 +266,6 @@ function withoutTpSort(sort, groupBy) {
   return sort.key === 'total_tp' ? defaultSortFor(groupBy) : sort;
 }
 
-// "Costos TP" has no markup with sell in / sell out (the sell in is on the Gauss cost; the backend answers 422):
-// turning it on leaves that sort for the grouping's default one.
-function withoutSellTpSort(sort, groupBy) {
-  return sort.key === 'markup_sell' ? defaultSortFor(groupBy) : sort;
-}
-
 // Sorts that need a view mode a link does not carry (Costos TP, Publicidad): the board answers 422 without it.
 const MODE_SORTS = new Set(['total_tp', 'ads_cost']);
 
@@ -233,7 +281,13 @@ const VISTA_DESCRIPCION = {
   todo: 'Todo: Mercado Libre y ventas por fuera, por producto',
 };
 
-export default function MetricasML() {
+/**
+ * `vistaFija="auditoria"` is the Auditoría de stock (owner 21/12: "era usar métricas hacer una vista que cambie la
+ * tabla a la de auditoría"): this same page -- period, search, filters, channel, panels, URL -- with the table and the
+ * KPI cards swapped for the audit's, and the board's requests, controls and exports left out.
+ */
+export default function MetricasML({ vistaFija = null }) {
+  const esAuditoria = vistaFija === 'auditoria';
   const { permisos, tienePermiso } = usePermisos();
   // A `tplink.solo` user (backend P5b): the TP store group with TP costs always on, no Gauss figure, no PM, and
   // "Agrupado" by tienda only. The backend enforces it; the screen offers nothing it would refuse.
@@ -242,7 +296,8 @@ export default function MetricasML() {
   // `ventas_ml.ver_dashboard`, Por fuera with `ventas_fuera.ver_metricas_pdf`, Todo with both. The page opens with any.
   const canales = canalesPermitidos(tienePermiso, { tpSolo });
   const canalesKey = canales.join(',');
-  const puedeVer = canales.length > 0;
+  // The audit view opens with its own permission alone (a viewer without Métricas' channels reads it on ML).
+  const puedeVer = esAuditoria ? tienePermiso(AUDIT_PERMISSION) : canales.length > 0;
   // The PDF upload (T3 wires the modal to this state): only with `ventas_fuera.subir_pdf`.
   const puedeSubirPdf = tienePermiso('ventas_fuera.subir_pdf');
   const [subirPdfAbierto, setSubirPdfAbierto] = useState(false);
@@ -255,6 +310,25 @@ export default function MetricasML() {
   // Bounded table scroller (sticky headers + "Todos" virtualization), same role as TableShell's scroller.
   const tableScrollerRef = useRef(null);
   const [searchParams, setSearchParams] = useSearchParams();
+  // For a user with the audit's permission, an old link to the stock audit (any `sin_stock` or an audit `tab`), or
+  // no Métricas permission, goes to its own screen, with the search, channel and product filters that screen reads
+  // too; the board is never asked for it.
+  const auditoriaLink = useMemo(() => {
+    if (esAuditoria || !tienePermiso(AUDIT_PERMISSION)) return null;
+    const auditLink = searchParams.has('sin_stock') || AUDIT_TABS.includes(searchParams.get('tab'));
+    if (!auditLink && puedeVer) return null;
+    const next = new URLSearchParams();
+    for (const key of AUDIT_LINK_PARAMS) if (searchParams.get(key)) next.set(key, searchParams.get(key));
+    const query = next.toString();
+    return query ? `/auditoria-stock?${query}` : '/auditoria-stock';
+  }, [esAuditoria, tienePermiso, puedeVer, searchParams]);
+  useEffect(() => {
+    if (esAuditoria) document.title = 'Auditoría de stock';
+  }, [esAuditoria]);
+  const navigate = useNavigate();
+  useEffect(() => {
+    if (auditoriaLink) navigate(auditoriaLink, { replace: true });
+  }, [auditoriaLink, navigate]);
   // The view a link describes (period, grouping, filters, sort; `defaultView` where it says nothing): the URL then
   // follows the state, so a reload keeps the view and a filtered view can be shared (U1).
   const [fromUrl] = useState(() => readMetricasUrl(searchParams, { sortKeys: linkSortKeys(puedeVerGanancia), canales }));
@@ -263,8 +337,9 @@ export default function MetricasML() {
 
   // The board's column layout (shown columns and widths) and its presets, per user on the server like Publicaciones
   // ML's (L60/L61): one view, `metricas`. A preset also keeps the board's params of the URL.
-  const layoutStore = useLayoutStore(METRICAS_VISTA);
-  const presets = usePresets(METRICAS_VISTA);
+  const vistaLayout = esAuditoria ? AUDITORIA_LAYOUT_VISTA : METRICAS_VISTA;
+  const layoutStore = useLayoutStore(vistaLayout);
+  const presets = usePresets(vistaLayout);
   const presetParams = useMemo(() => normalizeMetricasPresetParams(searchParams), [searchParams]);
   // A preset's params replace the board's params of the URL at once; the sync below then sets the view from them.
   const applyPresetParams = useCallback(
@@ -279,10 +354,11 @@ export default function MetricasML() {
   );
   // The remembered preset, against a link with the board's params (the link wins): the board waits for it.
   const presetEntry = usePresetEntry({
-    vista: METRICAS_VISTA,
+    vista: vistaLayout,
     store: layoutStore,
     presets,
-    hasListParams: Object.keys(presetParams).length > 0,
+    // The audit view keeps its filters in the URL and has no preset params to apply on entry.
+    hasListParams: esAuditoria || Object.keys(presetParams).length > 0,
     applyPresetParams,
   });
 
@@ -294,12 +370,22 @@ export default function MetricasML() {
   const [searchQuery, setSearchQuery] = useState(fromUrl.searchQuery);
   const [productFilters, setProductFilters] = useState(fromUrl.productFilters);
   const [storeFilter, setStoreFilter] = useState(fromUrl.storeFilter);
+  // A TP-only user has no store nor brand filter on screen: a store or brand that came in a link would narrow the
+  // board with no visible control, so it is dropped (the backend keeps the TP scope).
+  useEffect(() => {
+    if (!tpSolo) return;
+    if (storeFilter) setStoreFilter('');
+    if (productFilters.marcas.length) setProductFilters((actual) => ({ ...actual, marcas: [] }));
+  }, [tpSolo, storeFilter, productFilters.marcas]);
   const { tiendas, getLabel } = useTiendasOficiales();
   const [pubStatus, setPubStatus] = useState(fromUrl.pubStatus);
   const [pubType, setPubType] = useState(fromUrl.pubType);
   const [pubStatusExclude, setPubStatusExclude] = useState(fromUrl.pubStatusExclude);
   const [pubTypeExclude, setPubTypeExclude] = useState(fromUrl.pubTypeExclude);
   const [alerts, setAlerts] = useState(fromUrl.alerts);
+  // The audit view's own two filters, in the URL as Publicaciones ML names them (`sin_stock=ocultar`, `promo_aplicada`).
+  const [ocultarSinStock, setOcultarSinStock] = useState(() => esAuditoria && searchParams.get('sin_stock') === 'ocultar');
+  const [promoAplicada, setPromoAplicada] = useState(() => (esAuditoria ? promoAplicadaOf(searchParams) : ''));
   const [stock, setStock] = useState(fromUrl.stock);
   const [stockExclude, setStockExclude] = useState(fromUrl.stockExclude);
   const [ageing, setAgeing] = useState(fromUrl.ageing);
@@ -311,7 +397,8 @@ export default function MetricasML() {
   const [publicidad, setPublicidad] = useState('off');
   // "Costos TP" (TP cost on the TP store's operations, Total TP next to Total Gauss): off by default, a view mode
   // like the ads toggle. `tpError` says why the board turned it back off (403 / 503) until it is turned on again.
-  const [costosTp, setCostosTp] = useState(false);
+  // A link filtered by "Sin costo" opens with the TP costs on: that filter only exists with them (sin-costo-filtro).
+  const [costosTp, setCostosTp] = useState(() => fromUrl.alerts.includes(SIN_COSTO));
   const [tpError, setTpError] = useState(null);
   const [sort, setSort] = useState(fromUrl.sort);
   // The channel and what only the fuera lines have: the cost they use and their empresa / vendedor filters.
@@ -322,9 +409,15 @@ export default function MetricasML() {
   // Por fuera's "Resumen por vendedor" (vpf-vendedores-multi L1): one row per salesperson instead of the board's rows.
   const [resumen, setResumen] = useState(fromUrl.resumen);
   // The channel shown: the chosen one while the viewer may use it (permissions can arrive after the first render).
+  // With none of Métricas' channels (an audit-only viewer) it is ML, as the audit always had.
   const canal = canalInicial(canalElegido, canales);
   const esFuera = canal === 'fuera';
   const esMl = canal === 'ml';
+  // The Por fuera figures the user lacks (fuera and todo): their columns, KPIs, sorts and Publicidad stay out.
+  const ocultas = useMemo(() => figurasOcultas(canal, tienePermiso), [canal, tienePermiso]);
+  const verRotacion = tienePermiso('ml_metricas.ver');
+  // "Restar publicidad" moves Total Gauss: in todo it needs the por fuera ganancia too (the API answers 403).
+  const adsPermitido = puedeVerGanancia && !esFuera && !ocultas.has('total_gauss');
   const [offset, setOffset] = useState(0);
   const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
 
@@ -344,6 +437,8 @@ export default function MetricasML() {
   // A 422 (a period or filter the board refuses) is the operator's to fix:
   // its message is shown as is, never the generic "error al cargar".
   const [rejectedMessage, setRejectedMessage] = useState(null);
+  // The backend's reason for a 403 (e.g. a seller with no GBP seller linked, metricas-vendedor-scope S2).
+  const [forbiddenMessage, setForbiddenMessage] = useState(null);
   const [expanded, setExpanded] = useState(() => new Set());
   // What each open row opened into, by node id (the path of keys down to it, so
   // the same key under two parents is two nodes): a product's publications or
@@ -383,13 +478,14 @@ export default function MetricasML() {
         ageingExclude,
         soloConVentas,
         tpSolo,
+        costosTp: puedeVerGanancia && costosTp && !esFuera,
         canal,
         costo,
         empresas,
         vendedores,
       }),
       // Publicidad and Costos TP are ML's: Por fuera has neither.
-      ...adsRequestParams(puedeVerGanancia && !esFuera ? publicidad : 'off'),
+      ...adsRequestParams(adsPermitido ? publicidad : 'off'),
       ...tpRequestParams(tpSolo || (puedeVerGanancia && costosTp && !esFuera)),
     }),
     [
@@ -413,6 +509,7 @@ export default function MetricasML() {
       publicidad,
       costosTp,
       puedeVerGanancia,
+      adsPermitido,
       tpSolo,
       canal,
       costo,
@@ -425,6 +522,8 @@ export default function MetricasML() {
   // The URL follows the view (replacing the entry: the filters are no navigation history), and a link to this page
   // followed while it is open (same route, another query) sets the view instead of being written over.
   useEffect(() => {
+    // Leaving for the stock audit: writing this page's URL now would navigate back over it.
+    if (auditoriaLink) return;
     const current = searchParams.toString();
     if (current !== writtenQueryRef.current) {
       writtenQueryRef.current = current;
@@ -452,6 +551,10 @@ export default function MetricasML() {
       setEmpresas(view.empresas);
       setVendedores(view.vendedores);
       setResumen(view.resumen);
+      if (esAuditoria) {
+        setOcultarSinStock(searchParams.get('sin_stock') === 'ocultar');
+        setPromoAplicada(promoAplicadaOf(searchParams));
+      }
       setOffset(0);
       return;
     }
@@ -480,6 +583,13 @@ export default function MetricasML() {
       vendedores,
       resumen,
     }, searchParams);
+    // writeMetricasUrl leaves the audit view's two params alone: they follow their state here.
+    if (esAuditoria) {
+      if (ocultarSinStock) next.set('sin_stock', 'ocultar');
+      else next.delete('sin_stock');
+      if (promoAplicada) next.set('promo_aplicada', promoAplicada);
+      else next.delete('promo_aplicada');
+    }
     if (next.toString() !== current) {
       writtenQueryRef.current = next.toString();
       setSearchParams(next, { replace: true });
@@ -512,6 +622,10 @@ export default function MetricasML() {
     searchParams,
     setSearchParams,
     puedeVerGanancia,
+    auditoriaLink,
+    esAuditoria,
+    ocultarSinStock,
+    promoAplicada,
   ]);
 
   // The sort follows the grouping while it is the default one: by publication, the listing type (Clásica first).
@@ -536,6 +650,12 @@ export default function MetricasML() {
     setOffset(0);
   };
 
+  // Whether this request reads the TP costs (the toggle, or the TP-Link role's lock): the "Sin costo" filter only
+  // exists then (sin-costo-filtro). The KPI's count toggles it like its chip does.
+  const tpPedido = tpSolo || (puedeVerGanancia && costosTp && !esFuera);
+  const toggleSinCosto = () =>
+    withReset(setAlerts)(alerts.includes(SIN_COSTO) ? alerts.filter((a) => a !== SIN_COSTO) : [...alerts, SIN_COSTO]);
+
   // A request with TP costs the API refuses (403 without the profit view, 503 without a TP store): say why and
   // turn the toggle off, which reloads the board without them. True when it handled the failure. A `tplink.solo`
   // user has no toggle: the failure is the board's own.
@@ -551,6 +671,9 @@ export default function MetricasML() {
 
   // A Total Gauss sort picked before `tplink.solo` arrived is a Total TP sort from then on: the stored key follows,
   // so the Total TP header's click flips the direction instead of starting over (set during render, no stale commit).
+  // A sort by a figure the user cannot see on this channel (a link, or a switch to todo) is the default one: the API
+  // answers 403 to it.
+  if (ocultas.has(sort.key)) setSort(defaultSortFor(groupBy === 'publication' ? 'product' : groupBy));
   const normalizedSortKey = tpSoloSortKey(sort.key, tpSolo);
   if (normalizedSortKey !== sort.key) setSort({ ...sort, key: normalizedSortKey });
   const sortKey = normalizedSortKey;
@@ -562,7 +685,8 @@ export default function MetricasML() {
   const requestSortKey = ivaSortKey(sortKey, sinIva);
 
   const cargar = useCallback(async () => {
-    if (!puedeVer) return;
+    // The audit view asks the audit, never the board.
+    if (!puedeVer || auditoriaLink || esAuditoria) return;
     const requestId = ++latestRequestRef.current;
     setLoading(true);
     setErrorKind(null);
@@ -595,13 +719,15 @@ export default function MetricasML() {
         setRejectedMessage(data?.error?.message || data?.detail || PERIOD_LIMIT_MESSAGE);
         setErrorKind('rejected');
       } else {
+        const detail = err?.response?.data?.detail;
+        setForbiddenMessage(status === 403 && typeof detail === 'string' ? detail : null);
         setErrorKind(status === 403 ? 'forbidden' : 'generic');
       }
       setBoard(null);
     } finally {
       if (requestId === latestRequestRef.current) setLoading(false);
     }
-  }, [puedeVer, filterParams, requestSortKey, sort.desc, pageSize, allRows, isPhone, offset, rejectTp]);
+  }, [puedeVer, auditoriaLink, esAuditoria, filterParams, requestSortKey, sort.desc, pageSize, allRows, isPhone, offset, rejectTp]);
 
   // The next part of "Todos": the same params from the next offset, its rows appended (once each, by key). The KPIs,
   // the chips and the total stay the first part's, and so do the open rows. A part of a board that is no longer the
@@ -764,6 +890,8 @@ export default function MetricasML() {
     setSoloConVentas(true);
     setEmpresas([]);
     setVendedores([]);
+    setOcultarSinStock(false);
+    setPromoAplicada('');
     setOffset(0);
   };
 
@@ -771,6 +899,7 @@ export default function MetricasML() {
   // `canSeeMargin`: Total Gauss and markup (the base margin); `margenCompleto`: the rest of the profit view.
   const canSeeMargin = Boolean(board?.can_see_margin) && (esMl || margenBasePermitido(canal, tienePermiso));
   const margenCompleto = canSeeMargin && (tpSolo || margenPermitido(canal, tienePermiso));
+  // Por fuera's figures the user lacks (S3): their columns, sorts, cards and the markup alert go.
   // `kpis.ads` exists only while the board subtracts ads.
   const ads = board?.kpis?.ads ?? null;
   const adsOn = margenCompleto && ads !== null;
@@ -779,22 +908,47 @@ export default function MetricasML() {
   // The KPI cards (and the ads block) the viewer hid, from the "Indicadores" picker; numbers and requests never change.
   // Total Gauss and markup are always in the picker; its TP, sell out and ads cards need the whole profit view.
   const kpiOptions = useMemo(
-    () => metricasKpiOptions(board?.kpis, { canSeeMargin: margenCompleto, groupBy, tpSolo }),
-    [board?.kpis, margenCompleto, groupBy, tpSolo],
+    () => metricasKpiOptions(board?.kpis, { canSeeMargin: margenCompleto, groupBy, tpSolo }).filter((option) => !ocultas.has(option.id)),
+    [board?.kpis, margenCompleto, groupBy, tpSolo, ocultas],
   );
-  const { isVisible: kpiVisible, pickerTable: kpiPicker } = useHiddenKpis('metricas-ml.kpis-ocultos', kpiOptions);
+  const { isVisible: kpiVisible, pickerTable: kpiPicker } = useHiddenKpis(
+    esAuditoria ? AUDIT_KPIS_STORAGE_KEY : 'metricas-ml.kpis-ocultos',
+    esAuditoria ? AUDIT_KPI_OPTIONS : kpiOptions,
+  );
+  const paneles = usePanelLayout('paneles_metricas', PANELES);
+  const kpiVisibleFigura = (id) => kpiVisible(id) && !ocultas.has(id);
   // "Filas finas": the board's Sheets-like density, remembered per browser; only the look changes.
   const { dense, toggleDense } = useRowDensity('metricas-ml.filas-finas');
   const periodLabel = PERIOD_LABELS[range.filtro] || 'período';
+  // The audit view's data: the page's period, search and filters (`auditFilterParams` speaks the audit's vocabulary).
+  const auditFilters = {
+    canal,
+    searchQuery,
+    productFilters,
+    ocultarSinStock,
+    storeFilter,
+    pubStatus,
+    pubType,
+    pubStatusExclude,
+    pubTypeExclude,
+    promoAplicada,
+  };
+  const auditoria = useMetricasAuditoria({ ...auditFilters, dateFrom: range.desde, dateTo: range.hasta, enabled: esAuditoria && puedeVer });
+  const auditFacets = useAuditFacets(auditProductScopeParams(auditFilters), esAuditoria && puedeVer);
+  const auditColumns = useAuditColumns({ audit: auditoria, layoutStore, periodLabel });
   const shownDimension = tpSolo ? TP_SOLO_DIMENSION : dimension;
   const columnDefs = useMemo(
     // `null` while Por fuera's VAT choice is unknown: the header names neither until the layout answers.
     () =>
-      buildBoardColumns({ canSeeMargin, margenCompleto, periodLabel, groupBy, dimension: shownDimension, adsOn, tpOn, tpSolo, costosTp, canal, costo, conIva: esperaIva ? null : conIva }),
-    [canSeeMargin, margenCompleto, periodLabel, groupBy, shownDimension, adsOn, tpOn, tpSolo, costosTp, canal, costo, conIva, esperaIva],
+      buildBoardColumns({ canSeeMargin, margenCompleto, periodLabel, groupBy, dimension: shownDimension, adsOn, tpOn, tpSolo, canal, costo, conIva: esperaIva ? null : conIva }).filter(
+        // The rotation figures are read with `ml_metricas.ver` (the Auditoría's own gate), which the ML board does
+        // not need (the old dashboard's permission opens it too): without it they are not offered.
+        (col) => !ocultas.has(col.id) && (verRotacion || !(col.id in ROTACION_OCULTAS)),
+      ),
+    [canSeeMargin, margenCompleto, periodLabel, groupBy, shownDimension, adsOn, tpOn, tpSolo, canal, costo, conIva, esperaIva, ocultas, verRotacion],
   );
-  // The saved layout over the board's columns: the picker lists them by header group and moves them like Publicaciones
-  // ML's (L75): a group as a block, a column only inside its group, so the header groups keep their columns together.
+  // The saved layout over the board's columns: the picker moves them like Publicaciones ML's (L75): every column but
+  // Producto goes anywhere, out of its group too (owner 09/12), and a split group repeats its header over each run.
   // The table gets the shown ones in that order, each with its header grip.
   const boardColumns = useMemo(
     () => columnDefs.map((col) => ({ ...col, key: col.id, ...(col.id === 'producto' ? { minWidth: PRODUCT_MIN_WIDTH } : {}) })),
@@ -804,7 +958,7 @@ export default function MetricasML() {
     () => boardColumns.map((col) => ({ ...col, group: GROUP_LABELS.get(col.group) ?? null })),
     [boardColumns],
   );
-  const columnLayout = layoutView(layoutStore, pickerColumns);
+  const columnLayout = layoutView(layoutStore, pickerColumns, { ...ROTACION_OCULTAS, ...CUPONES_OCULTAS });
   const visibleColumns = columnLayout.arrange(boardColumns);
 
   const facets = board?.facets;
@@ -826,6 +980,8 @@ export default function MetricasML() {
       ageing.length ||
       ageingExclude.length ||
       (!esMl && (empresas.length || vendedores.length)) ||
+      ocultarSinStock ||
+      promoAplicada ||
       !soloConVentas,
   );
   const noun = { publication: 'publicaciones', group: 'grupos' }[groupBy] ?? 'productos';
@@ -839,6 +995,12 @@ export default function MetricasML() {
   const shownBoard = useMemo(() => ivaView(board, sinIva), [board, sinIva]);
   const shownSubRows = useMemo(() => ivaSubRows(subRows, sinIva), [subRows, sinIva]);
   const rows = shownBoard?.rows || [];
+  // The Auditoría de stock's Cobertura and Veces (metricas-rotacion L1): read only while one of them is shown.
+  const rotacion = useBoardRotacion(
+    rows,
+    subRows,
+    visibleColumns.some((col) => col.id === 'cobertura' || col.id === 'rotacion'),
+  );
   const total = board?.total ?? 0;
   const freshness = timeAgo(board?.refreshed_at);
   // Todo and Por fuera also say when the last PDF came in (`kpis.fuera.ultimo_pdf`, C3).
@@ -856,6 +1018,26 @@ export default function MetricasML() {
   // Por fuera only: the board's rows, one row per salesperson (vpf-vendedores-multi L1) or one per customer (PR2),
   // under the same filters.
   const vista = esFuera && VISTA_NOMBRES[resumen] ? resumen : '';
+  const findOn = puedeVer && !esAuditoria && !isPhone && groupBy !== 'group' && !vista;
+  // buscar-en-tabla: find a text in the WHOLE board (every page, every part of "Todos"), with the board's own filters
+  // and sort; the page goes to the match and the table marks its row. Not in the grouped view (its rows are groups),
+  // the phone cards or the summary views (no table).
+  const findQuery = useMemo(
+    () => ({ ...filterParams, sort: requestSortKey, sort_dir: sort.desc ? 'desc' : 'asc' }),
+    [filterParams, requestSortKey, sort.desc],
+  );
+  const find = useTableFind({
+    fetchMatches: (text) => api.get('/ml-metricas/board/find', { params: { ...findQuery, find: text } }).then(({ data }) => data),
+    resetKey: JSON.stringify(findQuery),
+    enabled: findOn,
+  });
+  useFindNavigation({
+    marked: find.marked,
+    offset,
+    pageSize,
+    setOffset,
+    ...(allRows && { loaded: rows.length, loadMore: loadMoreRows }),
+  });
   const porVendedor = vista === RESUMEN_VENDEDORES;
   const vistaControl = esFuera && (
     <SegmentedControl
@@ -871,8 +1053,17 @@ export default function MetricasML() {
     setResumen(RESUMEN_CLIENTES);
   };
   const resumenVendedores =
-    (porVendedor && <VendedoresResumen params={filterParams} costo={costo} conIva={conIva} onVendedor={verClientes} />) ||
-    (vista === RESUMEN_CLIENTES && <ClientesResumen params={filterParams} costo={costo} conIva={conIva} />);
+    (porVendedor && <VendedoresResumen params={filterParams} costo={costo} conIva={conIva} onVendedor={verClientes} ocultas={ocultas} />) ||
+    (vista === RESUMEN_CLIENTES && (
+      <ClientesResumen
+        params={filterParams}
+        costo={costo}
+        conIva={conIva}
+        ocultas={ocultas}
+        // Daniela D1 "ranking por marcas" (owner L4): the page's own Marca filter, also in the ranking's bar.
+        filtroMarcas={tpSolo ? undefined : { value: productFilters, onChange: withReset(setProductFilters), options: facets?.product }}
+      />
+    ));
   const groupControl = (
     <SegmentedControl
       label="Agrupar por"
@@ -884,7 +1075,7 @@ export default function MetricasML() {
   const dimensionControl = groupBy === 'group' && (
     <SegmentedControl label="Dimensión" options={dimensionOptions} value={shownDimension} onChange={withReset(setDimension)} />
   );
-  const adsControl = puedeVerGanancia && !esFuera && (
+  const adsControl = adsPermitido && (
     <AdsModeControl
       value={publicidad}
       onChange={withReset(setPublicidad)}
@@ -898,12 +1089,14 @@ export default function MetricasML() {
       checked={costosTp}
       onChange={withReset((next) => {
         setCostosTp(next);
-        if (next) {
-          setTpError(null);
-          setSort((prev) => withoutSellTpSort(prev, groupBy));
-        } else setSort((prev) => withoutTpSort(prev, groupBy));
+        if (next) setTpError(null);
+        else {
+          setSort((prev) => withoutTpSort(prev, groupBy));
+          // "Sin costo" only exists with the TP costs: turning them off clears it.
+          setAlerts((prev) => prev.filter((a) => a !== SIN_COSTO));
+        }
       })}
-      title="Muestra el Total TP junto al Total Gauss; el markup usa el costo TP en las operaciones de la tienda TP-Link"
+      title="En las operaciones de la tienda TP-Link, el total, el markup y el markup c/ SO usan el costo TP; el Total TP se muestra aparte"
     />
   );
   const compareControl = (
@@ -913,6 +1106,8 @@ export default function MetricasML() {
     <FacetChips
       label="Filtrar por tienda oficial"
       {...storeChips}
+      // The audit view has no store counts: no chip carries a (false) 0.
+      counts={esAuditoria ? null : storeChips.counts}
       hints={storeChipHints(storeChips, facets)}
       total={facets?.stores_total}
       onChange={withReset(setStoreFilter)}
@@ -961,7 +1156,7 @@ export default function MetricasML() {
     />
   );
   const productControl = (
-    <ProductFiltersPanel value={productFilters} onChange={withReset(setProductFilters)} options={facets?.product} hidePm={tpSolo} />
+    <ProductFiltersPanel value={productFilters} onChange={withReset(setProductFilters)} options={facets?.product} hidePm={tpSolo} hideMarca={tpSolo} />
   );
   const pubStatusControl = (
     <ToggleChips
@@ -1042,13 +1237,15 @@ export default function MetricasML() {
           options={facets?.vendedores ?? []}
           counts={facets?.vendedor_documentos}
           value={vendedores}
-          variant={esFuera ? 'chips' : 'select'}
           onChange={withReset(setVendedores)}
         />
       </div>
     </>
   );
-  const alertChips = alertsOf(canal).filter((alert) => !alert.margin || margenCompleto).map(({ value, label, icon, tone }) => {
+  const alertChips = alertsOf(canal)
+    .filter((alert) => !alert.margin || (margenCompleto && !ocultas.has('markup')))
+    .filter((alert) => !alert.tp || tpPedido)
+    .map(({ value, label, icon, tone }) => {
     const Icon = icon;
     const active = alerts.includes(value);
     const count = facets?.alerts?.[value];
@@ -1072,7 +1269,7 @@ export default function MetricasML() {
     <>
       {errorKind === 'forbidden' && (
         <div className={styles.errorBar}>
-          <ShieldAlert size={16} /> No tenés permiso para ver Métricas.
+          <ShieldAlert size={16} /> {forbiddenMessage || 'No tenés permiso para ver Métricas.'}
         </div>
       )}
       {errorKind === 'rejected' && (
@@ -1099,17 +1296,20 @@ export default function MetricasML() {
     </>
   );
 
+  if (auditoriaLink) return null;
+
   if (!puedeVer) {
     return (
       <div className={styles.container}>
         <div className={styles.errorBar}>
-          <ShieldAlert size={16} /> No tenés permiso para ver Métricas.
+          <ShieldAlert size={16} /> {esAuditoria ? 'No tenés permiso para ver la auditoría de stock.' : 'No tenés permiso para ver Métricas.'}
         </div>
       </div>
     );
   }
 
-  if (isPhone) {
+  // The audit view has no phone board: it draws the desktop layout there.
+  if (isPhone && !esAuditoria) {
     const { chips: filterChips, count: filterCount } = activeFilterChips({
       groupBy,
       storeLabel: storeFilter ? (storeChips.labels?.[storeFilter] ?? getLabel(storeFilter)) : null,
@@ -1137,7 +1337,7 @@ export default function MetricasML() {
           {groupControl}
           {dimensionControl}
         </SheetSection>
-        <SheetSection legend="Tienda">{storeControl}</SheetSection>
+        {!tpSolo && <SheetSection legend="Tienda">{storeControl}</SheetSection>}
         {ivaControl && <SheetSection legend="IVA">{ivaControl}</SheetSection>}
         <SheetSection legend="Stock y ventas">
           {stockControl}
@@ -1150,14 +1350,14 @@ export default function MetricasML() {
             {alertChips}
           </div>
         </SheetSection>
-        <SheetFold title="Producto" hint={tpSolo ? 'Marcas, categorías, subcategorías' : 'Marcas, categorías, subcategorías, PMs'}>
+        <SheetFold title="Producto" hint={tpSolo ? 'Categorías, subcategorías' : 'Marcas, categorías, subcategorías, PMs'}>
           {productControl}
         </SheetFold>
         <SheetFold title="Publicación" hint="Estado y tipo (Clásica, Premium, Catálogo, Full)">
           {pubStatusControl}
           {pubTypeControl}
         </SheetFold>
-        <SheetFold title="Cálculo" hint={puedeVerGanancia ? 'Publicidad, Costos TP, Comparar con' : 'Comparar con'}>
+        <SheetFold title="Cálculo" hint={puedeVerGanancia ? (tpSolo ? 'Publicidad, Comparar con' : 'Publicidad, Costos TP, Comparar con') : 'Comparar con'}>
           {adsControl}
           {costosTpControl}
           {compareControl}
@@ -1178,13 +1378,13 @@ export default function MetricasML() {
         filterCount={filterCount}
         onOpenFilters={() => setFiltersOpen(true)}
         filterSheet={filterSheet}
-        sortOptions={phoneSortOptions({ canSeeMargin: margenCompleto, tpOn, tpSolo })}
+        sortOptions={phoneSortOptions({ canSeeMargin: margenCompleto, tpOn, tpSolo }).filter((option) => !ocultas.has(option.value))}
         sort={{ key: sortKey, desc: sort.desc }}
         onSortChange={withReset(setSort)}
         actions={actions}
         kpis={shownBoard?.kpis}
         grossLabel={ivaAplica(canal) ? `Facturado ${ivaLabel(conIva)}` : undefined}
-        kpiVisible={kpiVisible}
+        kpiVisible={kpiVisibleFigura}
         canSeeMargin={canSeeMargin}
         tpOn={tpOn}
         tpSolo={tpSolo}
@@ -1207,226 +1407,143 @@ export default function MetricasML() {
     );
   }
 
-  return (
-    <div className={styles.container}>
-      <header className={styles.header}>
-        <div className={styles.headerLeft}>
-          {/* One page for every channel (vpf-pdf-metricas L26 A): the subtitle names the chosen view. */}
-          <h1>Métricas</h1>
-          <p className={styles.description}>{VISTA_DESCRIPCION[canal] ?? VISTA_DESCRIPCION.ml}</p>
-        </div>
-        <div className={styles.headerActions}>
-          {freshnessText && (
-            <span className={styles.freshness}>
-              <span className={styles.freshnessDot} aria-hidden="true" />
-              {freshnessText}
-            </span>
-          )}
-          {puedeSubirPdf && (
-            <button
-              type="button"
-              className="btn-tesla outline sm"
-              aria-haspopup="dialog"
-              aria-expanded={subirPdfAbierto}
-              onClick={() => setSubirPdfAbierto(true)}
-            >
-              <Upload size={14} />
-              Subir PDF de ventas
-            </button>
-          )}
-          <PresetMenu
-            presets={presets}
-            view={columnLayout}
-            presetParams={presetParams}
-            applyPresetParams={applyPresetParams}
-            normalizeParams={normalizeMetricasPresetParams}
-            canShare={tienePermiso(SHARED_PRESETS_PERMISSION)}
-          />
-          <ColumnPicker table={columnLayout.pickerTable} onReorder={columnLayout.reorder} onReset={columnLayout.reset} />
-          <ColumnPicker table={kpiPicker} label="Indicadores" icon={Gauge} groupLabel="Elegir indicadores visibles" />
-          <button type="button" className={`btn-tesla outline sm ${styles.densityToggle}`} aria-pressed={dense} onClick={toggleDense}>
-            <Rows4 size={14} />
-            Filas finas
-          </button>
-          <button type="button" className="btn-tesla outline sm" onClick={handleExport} disabled={exporting}>
-            <Download size={14} />
-            {exporting ? 'Exportando…' : 'Exportar CSV'}
-          </button>
-          {sheetsEnabled && (
-            <button type="button" className="btn-tesla outline sm" onClick={handleSheetsExport} disabled={exportingSheets}>
-              <FileSpreadsheet size={14} />
-              {exportingSheets ? 'Exportando a Sheets…' : 'Exportar a Sheets'}
-            </button>
-          )}
-        </div>
-      </header>
-
-      {banners}
-
-      <section className={styles.filterCard} aria-label="Filtros">
-        <div className={styles.filterBand}>
-          <DateRangeFilter
-            fechaDesde={range.desde}
-            fechaHasta={range.hasta}
-            filtroActivo={range.filtro}
-            maxDays={MAX_PERIOD_DAYS}
-            maxDaysMessage={PERIOD_LIMIT_MESSAGE}
-            onChange={({ desde, hasta, filtro }) => withReset(setRange)({ desde, hasta, filtro })}
-          />
-          <div className={styles.searchSlot}>
-            <SearchInput
-              value={searchQuery}
-              onChange={withReset(setSearchQuery)}
-              debounce={400}
-              placeholder={esFuera ? 'Buscar producto o SKU/EAN' : 'Buscar título, MLA, SKU/EAN o producto'}
-            />
-          </div>
-          {/* Todo and Por fuera: the selectors take their own row under the period, from the left (mockups 1 and 2). */}
-          <div className={esMl ? styles.segments : `${styles.segments} ${styles.segmentsRow}`}>
-            {canalControl}
-            {costoControl}
-            {ivaControl}
-            <div className={styles.filterGroup}>
-              <span className={styles.filterLabel}>Agrupar por:</span>
-              {groupControl}
-            </div>
-            {groupBy === 'group' && (
-              <div className={styles.filterGroup}>
-                <span className={styles.filterLabel}>Dimensión:</span>
-                {dimensionControl}
-              </div>
-            )}
-            {adsControl}
-            {costosTpControl}
-            <div className={styles.filterGroup}>
-              <span className={styles.filterLabel}>Comparar con:</span>
-              {compareControl}
-            </div>
-          </div>
-        </div>
-
-        <div className={styles.filterBand}>
-          {!esFuera && (
-            <div className={styles.filterGroup}>
-              <span
-                className={styles.filterLabel}
-                title="Operaciones del período en cada tienda (la tienda oficial ACTUAL de la publicación), como en Ventas ML"
-              >
-                {esMl ? 'Tienda:' : 'Tienda ML:'}
-              </span>
-              {storeControl}
-            </div>
-          )}
-          {canal === 'todo' && <span className={styles.divider} aria-hidden="true" />}
-          {fueraFilters}
-        </div>
-
-        <div className={styles.filterBand}>
+  const filtrosPanel = (
+    <section className={styles.filterCard} aria-label="Filtros">
+      <div className={styles.filterBand}>
+        {/* Todo and Por fuera: the selectors take their own row under the period, from the left (mockups 1 and 2). */}
+        <div className={esMl ? styles.segments : `${styles.segments} ${styles.segmentsRow}`}>
+          {canalControl}
+          {costoControl}
+          {ivaControl}
           <div className={styles.filterGroup}>
-            {soloConVentasControl}
-            {staleHint}
+            <span className={styles.filterLabel}>Agrupar por:</span>
+            {groupControl}
           </div>
+          {groupBy === 'group' && (
+            <div className={styles.filterGroup}>
+              <span className={styles.filterLabel}>Dimensión:</span>
+              {dimensionControl}
+            </div>
+          )}
+          {adsControl}
+          {costosTpControl}
           <div className={styles.filterGroup}>
-            <span className={styles.filterLabel} title="Stock del ERP (depósito 1), el mismo que muestra Productos">
-              Stock:
-            </span>
-            {stockControl}
+            <span className={styles.filterLabel}>Comparar con:</span>
+            {compareControl}
           </div>
+        </div>
+      </div>
+
+      <div className={styles.filterBand}>
+        {!esFuera && !tpSolo && (
           <div className={styles.filterGroup}>
             <span
               className={styles.filterLabel}
-              title="Días desde la última venta (o desde que empezó la publicación, si nunca vendió)"
+              title="Operaciones del período en cada tienda (la tienda oficial ACTUAL de la publicación), como en Ventas ML"
             >
-              Ageing:
+              {esMl ? 'Tienda:' : 'Tienda ML:'}
             </span>
-            {ageingControl}
-          </div>
-          {/* Por fuera has no publication band: the product filters join this one (approved mockup 2). */}
-          {esFuera && (
-            <div className={styles.filterGroup}>
-              <span className={styles.filterLabel}>Producto:</span>
-              {productControl}
-            </div>
-          )}
-        </div>
-
-        {!esFuera && (
-          <div className={styles.filterBand}>
-            <div className={styles.filterGroup}>
-              <span className={styles.filterLabel}>Producto:</span>
-              {productControl}
-            </div>
-            <span className={styles.divider} aria-hidden="true" />
-            <div className={styles.filterGroup}>
-              <span className={styles.filterLabel} title="Último estado informado por el ERP">
-                {esMl ? 'Publicación:' : 'Publicación (solo ML):'}
-              </span>
-              {pubStatusControl}
-              <span className={styles.subLabel}>Tipo:</span>
-              {pubTypeControl}
-            </div>
+            {storeControl}
           </div>
         )}
+        {canal === 'todo' && <span className={styles.divider} aria-hidden="true" />}
+        {fueraFilters}
+      </div>
 
-        <div className={styles.filterBand}>
-          <div className={styles.filterGroup} role="group" aria-label="Alertas">
-            <span className={styles.filterLabel}>Alertas:</span>
-            {alertChips}
-            {recargoCheque > 0 && (
-              <span className={styles.alertChip} data-tone="warning" role="note">
-                <AlertTriangle size={12} aria-hidden="true" />
-                Recargo cheque fuera de la venta: {formatSignedMoney(recargoCheque)}
-              </span>
-            )}
-            {/* Unknown WITH VAT only: in the default sin IVA view of Por fuera their Venta is known and counted. */}
-            {ventaDesconocida > 0 && !sinIva && (
-              <span className={styles.alertChip} data-tone="neutral" role="note" title="Sin una alícuota de IVA conocida, su venta con IVA no suma al Facturado">
-                <AlertTriangle size={12} aria-hidden="true" />
-                {ventaDesconocida === 1
-                  ? '1 línea por fuera sin venta conocida'
-                  : `${formatUnits(ventaDesconocida)} líneas por fuera sin venta conocida`}
-              </span>
-            )}
+      <div className={styles.filterBand}>
+        <div className={styles.filterGroup}>
+          {soloConVentasControl}
+          {staleHint}
+        </div>
+        <div className={styles.filterGroup}>
+          <span className={styles.filterLabel} title="Stock del ERP (depósito 1), el mismo que muestra Productos">
+            Stock:
+          </span>
+          {stockControl}
+        </div>
+        <div className={styles.filterGroup}>
+          <span
+            className={styles.filterLabel}
+            title="Días desde la última venta (o desde que empezó la publicación, si nunca vendió)"
+          >
+            Ageing:
+          </span>
+          {ageingControl}
+        </div>
+        {/* Por fuera has no publication band: the product filters join this one (approved mockup 2). */}
+        {esFuera && (
+          <div className={styles.filterGroup}>
+            <span className={styles.filterLabel}>Producto:</span>
+            {productControl}
           </div>
-          <div className={styles.spacer} />
-          {esFuera && <span className={styles.fueraNote}>Por fuera no tiene comisión ML ni envío: Total Gauss = venta − costo.</span>}
-          {hasActiveFilters && (
-            <button type="button" className={styles.clearFilters} onClick={clearFilters}>
-              <FilterX size={14} /> Limpiar filtros
-            </button>
+        )}
+      </div>
+
+      {!esFuera && (
+        <div className={styles.filterBand}>
+          <div className={styles.filterGroup}>
+            <span className={styles.filterLabel}>Producto:</span>
+            {productControl}
+          </div>
+          <span className={styles.divider} aria-hidden="true" />
+          <div className={styles.filterGroup}>
+            <span className={styles.filterLabel} title="Último estado informado por el ERP">
+              {esMl ? 'Publicación:' : 'Publicación (solo ML):'}
+            </span>
+            {pubStatusControl}
+            <span className={styles.subLabel}>Tipo:</span>
+            {pubTypeControl}
+          </div>
+        </div>
+      )}
+
+      <div className={styles.filterBand}>
+        <div className={styles.filterGroup} role="group" aria-label="Alertas">
+          <span className={styles.filterLabel}>Alertas:</span>
+          {alertChips}
+          {recargoCheque > 0 && (
+            <span className={styles.alertChip} data-tone="warning" role="note">
+              <AlertTriangle size={12} aria-hidden="true" />
+              Recargo cheque fuera de la venta: {formatSignedMoney(recargoCheque)}
+            </span>
+          )}
+          {/* Unknown WITH VAT only: in the default sin IVA view of Por fuera their Venta is known and counted. */}
+          {ventaDesconocida > 0 && !sinIva && (
+            <span className={styles.alertChip} data-tone="neutral" role="note" title="Sin una alícuota de IVA conocida, su venta con IVA no suma al Facturado">
+              <AlertTriangle size={12} aria-hidden="true" />
+              {ventaDesconocida === 1
+                ? '1 línea por fuera sin venta conocida'
+                : `${formatUnits(ventaDesconocida)} líneas por fuera sin venta conocida`}
+            </span>
           )}
         </div>
-      </section>
+        <div className={styles.spacer} />
+        {esFuera && <span className={styles.fueraNote}>Por fuera no tiene comisión ML ni envío: Total Gauss = venta − costo.</span>}
+        {hasActiveFilters && (
+          <button type="button" className={styles.clearFilters} onClick={clearFilters}>
+            <FilterX size={14} /> Limpiar filtros
+          </button>
+        )}
+      </div>
+    </section>
+  );
 
-      <PublicidadRestada ads={ads} />
-
-      <MetricasKpiStrip
-        kpis={shownBoard?.kpis}
-        canSeeMargin={canSeeMargin}
-        groupBy={groupBy}
-        loading={loading}
-        tpSolo={tpSolo}
-        isVisible={kpiVisible}
-        canal={canal}
-        costo={costo}
-        conIva={conIva}
-      />
-
-      <VentasPorDiaChart period={board?.period} kpis={shownBoard?.kpis} canal={canal} conIva={conIva} vendedor={vendedores.length === 1 ? vendedores[0] : null} />
-
-      {/* The shipping types are ML's: none por fuera, the ML sales only on Todo. */}
-      {!esFuera && <MetricasEnviosPanel params={filterParams} note={esMl ? null : '· solo ventas ML'} />}
-
-      {adsOn && kpiVisible('ads') && <AdsKpiBlock ads={ads} />}
-
+  const tablaPanel = (
+    <div className={styles.tablePanel}>
       {vistaControl && <div className={styles.vistaBar}>{vistaControl}</div>}
 
       {vista && <section className={styles.tableCard} aria-label={VISTA_NOMBRES[vista]}>{resumenVendedores}</section>}
 
       {!vista && (
       <section className={styles.tableCard} aria-label={`Tablero de ${noun}`} aria-busy={loading}>
+        {findOn && (
+          <div className={styles.findBar}>
+            <TableFind find={find} />
+          </div>
+        )}
         <div ref={tableScrollerRef} className={styles.tableScroll} data-table-scroll>
           <BoardTable
+            tpSolo={tpSolo}
             rows={rows}
             columns={visibleColumns}
             groupBy={groupBy}
@@ -1443,6 +1560,8 @@ export default function MetricasML() {
             scrollerRef={tableScrollerRef}
             columnWidths={columnLayout.widths}
             onColumnResize={columnLayout.resize}
+            markedKey={findOn ? find.marked?.key : undefined}
+            rotacion={rotacion}
           />
         </div>
         {allRows && moreError && (
@@ -1485,9 +1604,244 @@ export default function MetricasML() {
         </div>
       </section>
       )}
+    </div>
+  );
 
-      {adsOn && <AdsUnattributedPanel unattributed={ads.unattributed} />}
-      {subirPdfAbierto && (
+  // The Auditoría view's panels (S9): the filters it applies, its KPI cards and its table. What the audit cannot apply
+  // (Agrupar, Comparar, Solo con ventas, Stock, Ageing, Alertas, Publicidad, Costos TP, Costo, IVA, Empresa, Vendedor) is
+  // not drawn: a filter is never shown and ignored.
+  const filtrosAuditoriaPanel = (
+    <section className={styles.filterCard} aria-label="Filtros">
+      {canalControl && <div className={styles.filterBand}>{canalControl}</div>}
+      <div className={styles.filterBand}>
+        {!tpSolo && (
+          <div className={styles.filterGroup}>
+            <span
+              className={styles.filterLabel}
+              title="La tienda oficial ACTUAL de la publicación"
+            >
+              Tienda:
+            </span>
+            {storeControl}
+          </div>
+        )}
+        <div className={styles.filterGroup}>
+          <span className={styles.filterLabel}>Promo aplicada:</span>
+          <PromoAplicadaChips
+            options={PROMO_APLICADA_VALUES}
+            labels={PROMO_APLICADA_LABELS}
+            promo={auditFacets.promo}
+            loading={!auditFacets.loaded}
+            activeValue={promoAplicada}
+            onChange={(value) => setPromoAplicada(value)}
+          />
+        </div>
+        <OcultarSinStock value={ocultarSinStock} onChange={setOcultarSinStock} />
+      </div>
+      <div className={styles.filterBand}>
+        <div className={styles.filterGroup} role="group" aria-label="Filtros de producto">
+          <span className={styles.filterLabel}>Producto:</span>
+          <AuditProductFilters
+            value={productFilters}
+            onChange={setProductFilters}
+            facet={auditFacets.product}
+            hidePm={tpSolo}
+            hideMarca={tpSolo}
+          />
+        </div>
+        <span className={styles.divider} aria-hidden="true" />
+        <div className={styles.filterGroup}>
+          <span className={styles.filterLabel} title="Último estado informado por el ERP">
+            Publicación:
+          </span>
+          {pubStatusControl}
+          <span className={styles.subLabel}>Tipo:</span>
+          {pubTypeControl}
+        </div>
+        <div className={styles.spacer} />
+        {hasActiveFilters && (
+          <button type="button" className={styles.clearFilters} onClick={clearFilters}>
+            <FilterX size={14} /> Limpiar filtros
+          </button>
+        )}
+      </div>
+    </section>
+  );
+  const auditItems = [
+    { id: 'filtros', label: 'Filtros', node: filtrosAuditoriaPanel },
+    { id: 'kpis', label: 'Resumen', node: <AuditoriaValorStock audit={auditoria} isVisible={kpiVisible} /> },
+    { id: 'tabla', label: 'Auditoría', node: <AuditoriaTable audit={auditoria} columns={auditColumns} periodLabel={periodLabel} /> },
+  ];
+
+  // The picker lists only the panels this view draws (the same layout, `paneles_metricas`).
+  const auditPaneles = {
+    ...paneles,
+    pickerTable: {
+      getAllLeafColumns: () =>
+        paneles.pickerTable
+          .getAllLeafColumns()
+          .filter((column) => auditItems.some((item) => item.id === column.id))
+          .map((column) => ({ ...column, columnDef: { ...column.columnDef, header: auditItems.find((item) => item.id === column.id).label } })),
+    },
+  };
+
+  return (
+    <div className={styles.container}>
+      <header className={styles.header}>
+        <div className={styles.headerLeft}>
+          {/* One page for every channel (vpf-pdf-metricas L26 A): the subtitle names the chosen view. */}
+          <h1>{esAuditoria ? 'Auditoría de stock' : 'Métricas'}</h1>
+          <p className={styles.description}>{esAuditoria ? AUDITORIA_DESCRIPCION : (VISTA_DESCRIPCION[canal] ?? VISTA_DESCRIPCION.ml)}</p>
+        </div>
+        <div className={styles.headerActions}>
+          {freshnessText && (
+            <span className={styles.freshness}>
+              <span className={styles.freshnessDot} aria-hidden="true" />
+              {freshnessText}
+            </span>
+          )}
+          {puedeSubirPdf && !esAuditoria && (
+            <button
+              type="button"
+              className="btn-tesla outline sm"
+              aria-haspopup="dialog"
+              aria-expanded={subirPdfAbierto}
+              onClick={() => setSubirPdfAbierto(true)}
+            >
+              <Upload size={14} />
+              Subir PDF de ventas
+            </button>
+          )}
+          {esAuditoria ? (
+            <AuditColumnTools presets={presets} columns={auditColumns} />
+          ) : (
+            <>
+              <PresetMenu
+                presets={presets}
+                view={columnLayout}
+                presetParams={presetParams}
+                applyPresetParams={applyPresetParams}
+                normalizeParams={normalizeMetricasPresetParams}
+                canShare={tienePermiso(SHARED_PRESETS_PERMISSION)}
+              />
+              <ColumnPicker table={columnLayout.pickerTable} onReorder={columnLayout.reorder} onReset={columnLayout.reset} />
+            </>
+          )}
+          <ColumnPicker table={kpiPicker} label="Indicadores" icon={Gauge} groupLabel="Elegir indicadores visibles" />
+          <PanelesPicker paneles={esAuditoria ? auditPaneles : paneles} />
+          {!esAuditoria && (
+            <>
+              <button type="button" className={`btn-tesla outline sm ${styles.densityToggle}`} aria-pressed={dense} onClick={toggleDense}>
+                <Rows4 size={14} />
+                Filas finas
+              </button>
+              <button type="button" className="btn-tesla outline sm" onClick={handleExport} disabled={exporting}>
+                <Download size={14} />
+                {exporting ? 'Exportando…' : 'Exportar CSV'}
+              </button>
+              {sheetsEnabled && (
+                <button type="button" className="btn-tesla outline sm" onClick={handleSheetsExport} disabled={exportingSheets}>
+                  <FileSpreadsheet size={14} />
+                  {exportingSheets ? 'Exportando a Sheets…' : 'Exportar a Sheets'}
+                </button>
+              )}
+            </>
+          )}
+        </div>
+      </header>
+
+      {banners}
+
+      <MetricasTopBar
+        dates={
+          <DateRangeFilter
+            fechaDesde={range.desde}
+            fechaHasta={range.hasta}
+            filtroActivo={range.filtro}
+            maxDays={MAX_PERIOD_DAYS}
+            maxDaysMessage={PERIOD_LIMIT_MESSAGE}
+            onChange={({ desde, hasta, filtro }) => withReset(setRange)({ desde, hasta, filtro })}
+          />
+        }
+        search={
+          <SearchInput
+            value={searchQuery}
+            onChange={withReset(setSearchQuery)}
+            debounce={400}
+            inputClassName={topBarStyles.searchInput}
+            placeholder={esFuera ? 'Buscar producto o SKU/EAN' : 'Buscar título, MLA, SKU/EAN o producto'}
+          />
+        }
+      />
+
+      <PanelStack
+        paneles={paneles}
+        items={esAuditoria ? auditItems : [
+          { id: 'filtros', label: 'Filtros', node: filtrosPanel },
+          { id: 'publicidad', label: 'Publicidad restada', node: ads?.waterfall ? <PublicidadRestada ads={ads} /> : null },
+          {
+            id: 'kpis',
+            label: 'Resumen',
+            node: (
+              <MetricasKpiStrip
+                kpis={shownBoard?.kpis}
+                canSeeMargin={canSeeMargin}
+                groupBy={groupBy}
+                loading={loading}
+                tpSolo={tpSolo}
+                isVisible={kpiVisibleFigura}
+                canal={canal}
+                costo={costo}
+                conIva={conIva}
+                onSinCosto={tpPedido ? toggleSinCosto : null}
+                sinCostoActive={alerts.includes(SIN_COSTO)}
+              />
+            ),
+          },
+          {
+            id: 'ranking_marcas',
+            label: 'Ranking de marcas',
+            // A `tplink.solo` user only groups by tienda: no brand ranking for them.
+            node: tpSolo ? null : (
+              <RankingMarcas
+                params={filterParams}
+                canSeeMargin={margenCompleto}
+                ocultas={ocultas}
+                conSellOut={Boolean(canSeeMargin && shownBoard?.kpis?.sell_in_out)}
+                sinIva={sinIva}
+              />
+            ),
+          },
+          {
+            id: 'ventas_dia',
+            label: 'Ventas por día',
+            node:
+              board?.period?.date_from && shownBoard?.kpis?.gross?.series?.length ? (
+                <VentasPorDiaChart
+                  period={board?.period}
+                  kpis={shownBoard?.kpis}
+                  canal={canal}
+                  conIva={conIva}
+                  vendedor={vendedores.length === 1 ? vendedores[0] : null}
+                />
+              ) : null,
+          },
+          // The shipping types are ML's: none por fuera, the ML sales only on Todo.
+          {
+            id: 'envios',
+            label: 'Envíos',
+            node: esFuera ? null : <MetricasEnviosPanel params={filterParams} note={esMl ? null : '· solo ventas ML'} />,
+          },
+          { id: 'ads', label: 'Publicidad', node: adsOn && ads && kpiVisibleFigura('ads') ? <AdsKpiBlock ads={ads} /> : null },
+          { id: 'tabla', label: 'Tablero', node: tablaPanel },
+          {
+            id: 'sin_atribuir',
+            label: 'Publicidad sin atribuir',
+            node: adsOn && ads?.unattributed ? <AdsUnattributedPanel unattributed={ads.unattributed} /> : null,
+          },
+        ]}
+      />
+      {subirPdfAbierto && !esAuditoria && (
         <SubirPdfModal isOpen onClose={() => setSubirPdfAbierto(false)} onCargado={() => cargar()} />
       )}
     </div>

@@ -15,10 +15,11 @@ Rules (owner, vpf-metricas-canal S2-S12):
 - MLA of a line = `FUERA_MLA`: one pair per product, never an ML publication.
 - DAY = the document's `fecha`; `group_date` = that day's business midnight, so the board's ranges and its business
   day read it like an ML accreditation. `group_key` = the document: the operations KPI counts fuera documents (S12).
-- COST = Costo D (`precio_costo` x `COSTO_D_FACTOR`, default) or `precio_costo` (`costo=costo`); `precio_costo_pp` is
+- COST = Costo D (`precio_costo` x the Costo D factor at the document's date, default) or `precio_costo` (`costo=costo`); `precio_costo_pp` is
   never read. Total Gauss = precio - cost, markup = Total Gauss / cost: monto / costo - 1, no commission nor shipping
   (S2). A line with cost 0 counts in Venta and units, never in Total Gauss nor markup (S8); a non-ARS line counts
-  units only (S9).
+  units only (S9). A Tienda Nube discount line, payment or coupon (`ventas.es_descuento`), has no cost, whatever it stores, its
+  precio counts in Total Gauss (owner 09/12: "lo que hace es bajar el valor de la factura") and it counts no unit.
 - VENTA (gross) carries VAT like the ML Venta: `gross_with_vat` (S11). The cheque surcharge (`recargo_financiero`)
   never enters it (parent S12).
 - VENTA SIN IVA (`gross_net`, metricas-fuera-iva): the line's `precio` (the PDF's total without VAT), ARS lines only
@@ -56,8 +57,11 @@ from app.models.commercial_transaction import CommercialTransaction
 from app.models.producto import ProductoERP
 from app.models.venta_fuera_pdf import VentaFueraOperacion, VentaFueraOperacionLinea, VentaFueraPdfCarga
 from app.services.ml_daily_metrics.sales import BUSINESS_TZ, NO_PRODUCT, Range, _in_ranges
+from app.services.ventas_fuera_gbp.vendedores import con_vendedor
+from app.services.ventas_fuera_gbp.vigencia import cuenta_en_metricas
 from app.services.ventas_fuera_pdf.carga import CONDICION_CHEQUE, LARGO_VENDEDOR_IMPRESO, RECARGO_CHEQUE
-from app.services.ventas_fuera_pdf.ventas import COSTO_D_FACTOR
+from app.services import costo_d as costo_d_factores
+from app.services.ventas_fuera_pdf.ventas import combo_desglosado, es_descuento, es_envio
 
 CANALES = ("ml", "fuera", "todo")
 COSTOS = ("costo_d", "costo")
@@ -88,6 +92,22 @@ class FueraScope:
     costo: str = "costo_d"
     empresas: Tuple[str, ...] = ()
     vendedores: Tuple[str, ...] = ()
+    # metricas-vendedor-scope S2: the stored seller names the user may see (None: every seller; empty: none), on
+    # every line, option and count, unlike `vendedores` (the user's own filter).
+    alcance: Optional[Tuple[str, ...]] = None
+
+
+def _en_alcance(query: Any, vendedor: Any, scope: FueraScope) -> Any:
+    """`query` narrowed to the sellers the user may see (`FueraScope.alcance`, stored names: `vendedor` is the
+    `vendedor_guardado` column)."""
+    return query if scope.alcance is None else query.where(vendedor.in_(scope.alcance))
+
+
+def _de_vendedores(d: Any, nombres: Tuple[str, ...]) -> Any:
+    """The vendedor filter: the seller a line counts under or its stored name is one of `nombres` (or their printed
+    12-character cut), so an old link with a PDF's cut name still finds its seller."""
+    guardados = _vendedores_guardados(nombres)
+    return or_(d.c.vendedor.in_(guardados), d.c.vendedor_guardado.in_(guardados))
 
 
 def _money(value: Any) -> Any:
@@ -126,15 +146,22 @@ def gross_with_vat(
 
 
 def _documents() -> Any:
-    """Every loaded fuera line (all history: the "sin producto" keys and the per-document VAT sums must not depend on
-    the period or a filter) with its document, its product and the document's VAT sums."""
+    """Every fuera line that counts in metrics (`vigencia.cuenta_en_metricas`: GBP from `VIVO_DESDE` on, PDF before;
+    a PDF operation of later dates is a control only) with its document, its product and the document's VAT sums. The
+    "sin producto" keys are taken over every loaded line (all history: they must not depend on the period, a filter or
+    the origin). `vendedor` is the seller the line counts under (`vendedores.con_vendedor`: one per GBP salesman);
+    `vendedor_guardado` the stored name, which the user's seller scope (`FueraScope.alcance`) reads."""
     p = ProductoERP.__table__.alias("fuera_producto")
     by_document = {"partition_by": LN.c.operacion_id}
     known = p.c.iva.isnot(None)
     with_vat = LN.c.precio * (literal(1, Numeric) + cast(p.c.iva, Numeric) / literal(100, Numeric))
     no_code_article = case((LN.c.codigo.is_(None), LN.c.articulo))
     sin_producto = -func.min(LN.c.id).over(partition_by=(LN.c.codigo, no_code_article))
-    return (
+    descuento = es_descuento(LN.c.item_id)
+    desde, vendedor = con_vendedor(
+        LN.join(OP, OP.c.id == LN.c.operacion_id).outerjoin(p, p.c.item_id == LN.c.item_id), OP
+    )
+    todas = (
         select(
             LN.c.id.label("linea_id"),
             LN.c.operacion_id,
@@ -143,7 +170,8 @@ def _documents() -> Any:
             OP.c.recargo_financiero,
             OP.c.fecha,
             OP.c.empresa,
-            OP.c.vendedor,
+            vendedor.label("vendedor"),
+            OP.c.vendedor.label("vendedor_guardado"),
             OP.c.cliente,
             OP.c.cliente_codigo,
             LN.c.codigo,
@@ -151,7 +179,10 @@ def _documents() -> Any:
             LN.c.cantidad,
             LN.c.moneda,
             LN.c.precio,
-            LN.c.precio_costo,
+            # A discount line has no cost, whatever it stores, and is no product unit (module docstring).
+            case((descuento, literal(0, Numeric)), else_=LN.c.precio_costo).label("precio_costo"),
+            descuento.label("es_descuento"),
+            es_envio(LN.c.item_id).label("es_envio"),
             # Sin producto = no stored product, as the operations list counts it: a line resolved by
             # `tb_item.item_code` (no productos_erp row) has one and is filed under it.
             func.coalesce(LN.c.item_id, sin_producto).label("product"),
@@ -165,10 +196,14 @@ def _documents() -> Any:
                 func.sum(case((known, with_vat), else_=0)).over(**by_document),
                 func.sum(case((known, 0), else_=LN.c.precio)).over(**by_document),
             ).label("gross_vat"),
+            cuenta_en_metricas(OP.c.origen, OP.c.fecha).label("cuenta"),
         )
-        .select_from(LN.join(OP, OP.c.id == LN.c.operacion_id).outerjoin(p, p.c.item_id == LN.c.item_id))
-        .subquery("fuera_docs")
+        .select_from(desde)
+        # A combo whose document brings its breakdown is no sale (`combo_desglosado`, owner L19).
+        .where(~combo_desglosado(LN))
+        .subquery("fuera_todas")
     )
+    return select(*(c for c in todas.c if c.name != "cuenta")).where(todas.c.cuenta.is_(True)).subquery("fuera_docs")
 
 
 def _group_date(fecha: Any, sqlite: bool) -> Any:
@@ -181,15 +216,30 @@ def _group_date(fecha: Any, sqlite: bool) -> Any:
 
 
 def _cost(d: Any, costo: str) -> Any:
-    """A line's cost on the basis `costo`: Costo D (`precio_costo` x `COSTO_D_FACTOR`) or `precio_costo` (S1)."""
-    return d.c.precio_costo * _money(COSTO_D_FACTOR) if costo == "costo_d" else d.c.precio_costo
+    """A line's cost on the basis `costo`: Costo D (`precio_costo` x the factor valid at the document's `fecha`,
+    `app.services.costo_d`) or `precio_costo` (S1). A
+    shipping line (`ventas.ENVIOS`) costs the carrier's charge as is, on both bases."""
+    if costo != "costo_d":
+        return d.c.precio_costo
+    return case((d.c.es_envio, d.c.precio_costo), else_=d.c.precio_costo * costo_d_factores.factor_sql(d.c.fecha))
+
+
+def _counted(d: Any) -> Any:
+    """A line inside Total Gauss and the markup: ARS with a cost (S8, S9), or a discount line (its precio, no cost)."""
+    return and_(d.c.moneda == "ARS", or_(d.c.precio_costo != 0, d.c.es_descuento))
+
+
+def _units(d: Any) -> Any:
+    """A line's units: its quantity, none on a discount line (a -1 discount is not a returned product)."""
+    return case((d.c.es_descuento, literal(0, Numeric)), else_=d.c.cantidad)
 
 
 def _narrowed(query: Any, d: Any, scope: FueraScope, product: Optional[int]) -> Any:
+    query = _en_alcance(query, d.c.vendedor_guardado, scope)
     if scope.empresas:
         query = query.where(d.c.empresa.in_(scope.empresas))
     if scope.vendedores:
-        query = query.where(d.c.vendedor.in_(_vendedores_guardados(scope.vendedores)))
+        query = query.where(_de_vendedores(d, scope.vendedores))
     if product is not None:
         query = query.where(d.c.product == product)
     return query
@@ -214,8 +264,8 @@ def fuera_lines(
     group_date = _group_date(d.c.fecha, sqlite)
     ars = d.c.moneda == "ARS"
     cost = _cost(d, scope.costo)
-    # In Total Gauss and the markup: ARS and with a cost (S8, S9).
-    counted = and_(ars, d.c.precio_costo != 0)
+    # In Total Gauss and the markup: ARS and with a cost (S8, S9), or a discount line.
+    counted = _counted(d)
     margin = case((counted, d.c.precio - cost), else_=0)
     unknown = cast(null(), Numeric)
     query = select(
@@ -232,7 +282,7 @@ def fuera_lines(
         literal(FUERA_MLA).label("mla"),
         group_date.label("group_date"),
         d.c.fecha.label("day"),
-        d.c.cantidad.label("qty"),
+        _units(d).label("qty"),
         case((ars, d.c.gross_vat), else_=0).label("gross"),
         margin.label("tg"),
         counted.label("tg_known"),
@@ -276,12 +326,12 @@ def fuera_options(scope: FueraScope, *, sqlite: bool, ranges: List[Range]) -> Tu
     in_period = _in_ranges(_group_date(d.c.fecha, sqlite), ranges)
 
     def options(column: Any, other: Any, values: Tuple[str, ...]) -> Any:
-        query = select(column).where(in_period).distinct().order_by(column)
-        return query.where(other.in_(values)) if values else query
+        query = _en_alcance(select(column).where(in_period).distinct().order_by(column), d.c.vendedor_guardado, scope)
+        return query.where(other) if values else query
 
     return (
-        options(d.c.empresa, d.c.vendedor, _vendedores_guardados(scope.vendedores)),
-        options(d.c.vendedor, d.c.empresa, scope.empresas),
+        options(d.c.empresa, _de_vendedores(d, scope.vendedores), scope.vendedores),
+        options(d.c.vendedor, d.c.empresa.in_(scope.empresas), scope.empresas),
     )
 
 
@@ -300,7 +350,7 @@ def fuera_kpi_lines(scope: FueraScope, *, sqlite: bool, ranges: List[Range]) -> 
     d = _documents()
     ars = d.c.moneda == "ARS"
     cost = _cost(d, otro_costo(scope.costo))
-    counted = and_(ars, d.c.precio_costo != 0)
+    counted = _counted(d)
     query = select(
         d.c.operacion_id,
         d.c.tipo,
@@ -327,7 +377,8 @@ def fuera_empresa_documentos(scope: FueraScope, *, sqlite: bool, ranges: List[Ra
         .group_by(d.c.empresa)
         .order_by(d.c.empresa)
     )
-    return query.where(d.c.vendedor.in_(_vendedores_guardados(scope.vendedores))) if scope.vendedores else query
+    query = _en_alcance(query, d.c.vendedor_guardado, scope)
+    return query.where(_de_vendedores(d, scope.vendedores)) if scope.vendedores else query
 
 
 def fuera_vendedor_documentos(scope: FueraScope, *, sqlite: bool, ranges: List[Range]) -> Any:
@@ -340,6 +391,7 @@ def fuera_vendedor_documentos(scope: FueraScope, *, sqlite: bool, ranges: List[R
         .group_by(d.c.vendedor)
         .order_by(d.c.vendedor)
     )
+    query = _en_alcance(query, d.c.vendedor_guardado, scope)
     return query.where(d.c.empresa.in_(scope.empresas)) if scope.empresas else query
 
 
@@ -421,7 +473,7 @@ def fuera_vendedor_lines(scope: FueraScope, *, sqlite: bool, ranges: List[Range]
     group_date = _group_date(d.c.fecha, sqlite)
     ars = d.c.moneda == "ARS"
     cost = _cost(d, scope.costo)
-    counted = and_(ars, d.c.precio_costo != 0)
+    counted = _counted(d)
     query = select(
         d.c.product.label("product"),
         literal(FUERA_MLA).label("mla"),
@@ -429,7 +481,7 @@ def fuera_vendedor_lines(scope: FueraScope, *, sqlite: bool, ranges: List[Range]
         d.c.operacion_id,
         cliente_key(d).label("cliente"),
         consumidor_final(d).label("consumidor_final"),
-        d.c.cantidad.label("qty"),
+        _units(d).label("qty"),
         case((ars, d.c.precio), else_=0).label("venta_sin_iva"),
         case((ars, d.c.gross_vat), else_=0).label("gross"),
         case((counted, cost), else_=0).label("costo"),
@@ -445,7 +497,8 @@ def fuera_vendedor_lines(scope: FueraScope, *, sqlite: bool, ranges: List[Range]
 
 def ultimo_pdf(scope: FueraScope) -> Any:
     """`created_at`, `empresa`, `vendedor` of the newest upload that brought a detailed report (of the filtered
-    companies): how fresh the fuera figures are."""
+    companies, and of the user's own sellers when scoped: an upload names the report header's full name, which
+    starts with the stored one): how fresh the fuera figures are."""
     C = VentaFueraPdfCarga.__table__
     query = (
         select(C.c.created_at, C.c.empresa, C.c.vendedor)
@@ -453,13 +506,17 @@ def ultimo_pdf(scope: FueraScope) -> Any:
         .order_by(C.c.created_at.desc(), C.c.id.desc())
         .limit(1)
     )
+    if scope.alcance is not None:
+        propios = [
+            func.lower(C.c.vendedor).startswith(nombre.strip().lower(), autoescape=True) for nombre in scope.alcance
+        ]
+        query = query.where(or_(*propios) if propios else false())
     return query.where(C.c.empresa.in_(scope.empresas)) if scope.empresas else query
 
 
 __all__ = [
     "CANALES",
     "COSTOS",
-    "COSTO_D_FACTOR",
     "FUERA_MLA",
     "CONSUMIDOR_FINAL",
     "NOTA_CREDITO",

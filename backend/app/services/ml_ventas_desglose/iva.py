@@ -84,6 +84,15 @@ payment-side deduction, at 0% because ML does not invoice it (no IVA credit).
 The buyer-side `coupon_code` and ML's `coupon_rebate` stay out -- the
 full-price goods line already carries them.
 
+## A refund is a negative sale at the refunded product's rate
+
+ML never lowers an item's `quantity` when part of a sale is refunded, while
+`payment_effective_net` already took the refund off `neto`. The refund enters
+as a "Devolución" component at the refunded product's own rate, so a partial
+refund reconciles to the cent. A multi-rate order needs the product to be
+identified (see `devoluciones.leer_devolucion`); when it cannot be, the split stays
+unresolved under `RAZON_DEVOLUCION_SIN_PRODUCTO` instead of guessing a rate.
+
 Nothing here performs fiscal crediting or builds a libro IVA (D13) -- the
 per-component, per-rate figures are a free byproduct of the decomposition,
 not a feature built for a consumer that does not exist yet.
@@ -116,6 +125,13 @@ from app.services.ml_ventas_desglose.breakdown_service import (
     shipping_label,
     tax_label,
 )
+from app.services.ml_ventas_desglose.devoluciones import (
+    LecturaDevolucion,
+    LineaVenta,
+    pagos_con_devolucion,
+    leer_devolucion,
+    linea_venta,
+)
 from app.services.ml_ventas_desglose.tax_treatment import TaxTreatment
 from app.services.ml_ventas_desglose.envio_comprador import (
     EnvioCompradorOrden,
@@ -129,6 +145,15 @@ IVA_ML_PCT = Decimal("21")
 IVA_ML_DIVISOR = Decimal("1") + IVA_ML_PCT / Decimal("100")
 
 CONCEPTO_VENTA_ITEM = "Venta"
+
+# gauss-devoluciones: ML never lowers an item's `quantity` on a refund, but the
+# payment's net already lost the refunded amount. The refund therefore enters as
+# a NEGATIVE sale at the refunded product's own rate (owner, 2026-12-21), and the
+# part of a refund above the goods is the buyer's shipping given back, at ML's
+# 21% like the shipping itself. Units that came back also leave the "% de
+# varios" base (owner: it counts the units the customer kept).
+CONCEPTO_DEVOLUCION_VENTA = "Devolución"
+CONCEPTO_DEVOLUCION_ENVIO = "Devolución de envío"
 
 # The seller-funded coupon carries no IVA credit: ML does not invoice it
 # (owner's accounting decision, 2026-10-14). Zero, not `None`: the rate IS
@@ -152,6 +177,13 @@ CONCEPTO_DEBITOS_CREDITOS_RETIRO = "Impuesto a los débitos y créditos (retiro)
 # unbalanced. Reported by name for the same reason `breakdown_service` names
 # its own incomplete reasons: "it does not reconcile" sends the reader
 # hunting for an arithmetic bug that is not there.
+# A refund whose product cannot be identified (several lines at different
+# rates and an amount no single line explains): the refund's rate is unknown,
+# so the split stays unresolved and says why.
+RAZON_DEVOLUCION_SIN_PRODUCTO = "devolucion_producto_no_identificado"
+# Not a razón any more (an identified refund no longer blocks the split): the
+# stored Total Gauss reason (`compute.py`) for a refunded sale that still does
+# not reconcile, so it never reads "IVA no concilia".
 RAZON_VENTA_CON_DEVOLUCION = "venta_con_devolucion"
 RAZON_ITEM_SIN_CANTIDAD = "item_sin_cantidad"
 RAZON_ITEM_SIN_COSTO_CONGELADO = "item_sin_costo_congelado"
@@ -215,10 +247,11 @@ class DescomposicionNeto:
     # payments, no items at all, or any of `RAZON_ITEM_SIN_COSTO_CONGELADO`,
     # `RAZON_ITEM_SIN_CANTIDAD`, `RAZON_COSTO_SIN_ITEM` fired. Independent
     # of `reconcilia` (design D4): the goods split does not depend on ML's
-    # charges matching the net -- `RAZON_VENTA_CON_DEVOLUCION` withholds
+    # charges matching the net -- `RAZON_DEVOLUCION_SIN_PRODUCTO` withholds
     # `neto_sin_iva` but does NOT, by itself, withhold this base, since the
     # per-item goods split remains exactly known regardless of what the
-    # charges side did.
+    # charges side did. Units that came back leave it (a money-only refund
+    # does not): it is the goods the customer kept.
     base_venta_sin_iva: Optional[Decimal] = None
     # ventas-ml-varios-base-envio: the base of the "% de varios" = the goods
     # without IVA (`base_venta_sin_iva`) + the shipping the buyer paid + the
@@ -235,6 +268,32 @@ class DescomposicionNeto:
     # fallback when no payment carries it. `None` = the buyer paid none (or it
     # is unreadable).
     envio_comprador: Optional[EnvioCompradorOrden] = None
+    # gauss-devoluciones: some relevant payment carries a refund.
+    con_devolucion: bool = False
+    # Every relevant payment refunded in full (`transaction_amount_refunded >=
+    # transaction_amount`). With a cancelled order this is "not a sale"
+    # (`compute.py`, fix b).
+    reembolso_total: bool = False
+
+
+def _componentes_devolucion(lectura: LecturaDevolucion) -> List[ComponenteIVA]:
+    """The refund reading (`devoluciones.leer_devolucion`) as negative
+    components: the goods at each refunded product's rate, the buyer's
+    shipping given back at ML's 21%."""
+    componentes: List[ComponenteIVA] = []
+    for bienes, alicuota in lectura.ventas:
+        base, iva = _split(-bienes, Decimal("1") + alicuota / Decimal("100"))
+        componentes.append(
+            ComponenteIVA(concepto=CONCEPTO_DEVOLUCION_VENTA, alicuota=alicuota, bruto=-bienes, base=base, iva=iva)
+        )
+    if lectura.envio > 0:
+        base, iva = _split(-lectura.envio, IVA_ML_DIVISOR)
+        componentes.append(
+            ComponenteIVA(
+                concepto=CONCEPTO_DEVOLUCION_ENVIO, alicuota=IVA_ML_PCT, bruto=-lectura.envio, base=base, iva=iva
+            )
+        )
+    return componentes
 
 
 def _split(bruto: Decimal, divisor: Decimal) -> Tuple[Decimal, Decimal]:
@@ -365,6 +424,7 @@ def descomponer_neto(db: Session, order_ids: Sequence[int]) -> Dict[int, Descomp
         if items_esperados and len(costos_by_order.get(order_id, [])) < items_esperados:
             razones.append(RAZON_ITEM_SIN_COSTO_CONGELADO)
 
+        lineas_venta: List[LineaVenta] = []
         for costo in costos_by_order.get(order_id, []):
             key = (costo.order_id, costo.item_id, costo.variation_id)
             # `key in` FIRST: `.get()` returns None both when the item row
@@ -396,6 +456,7 @@ def descomponer_neto(db: Session, order_ids: Sequence[int]) -> Dict[int, Descomp
                     iva=iva,
                 )
             )
+            lineas_venta.append(linea_venta(costo, quantity))
 
         # Shipping the BUYER paid is inside `net_received_amount`, so it has
         # to appear on the positive side too or the sum can never reach it.
@@ -421,13 +482,45 @@ def descomponer_neto(db: Session, order_ids: Sequence[int]) -> Dict[int, Descomp
                 )
                 envio_bruto += bruto
                 envio_neto += base
-            if payment.transaction_amount_refunded:
-                # A refund scales `neto` down, but nothing tells us WHICH
-                # items came back -- so the per-rate split of the goods is
-                # not determinable from what we store. Saying so beats a
-                # silent mismatch that looks like a bug in this module.
-                if RAZON_VENTA_CON_DEVOLUCION not in razones:
-                    razones.append(RAZON_VENTA_CON_DEVOLUCION)
+
+        # gauss-devoluciones (fix a): the refund `payment_effective_net`
+        # already took off `neto`, as a negative sale at the refunded
+        # product's rate. `order_relevant` only, like `neto` itself.
+        #
+        # gauss-pago-reemplazado: a payment refunded IN FULL while the other
+        # payments still cover every goods line was superseded (paid again),
+        # not a refund of the sale -- order 2000017412381024 refunded 50030
+        # and was re-paid as 121930 + 50000 for a 171930 item. Its effective
+        # net is already zero, so it only has to stay out of `reembolsado`.
+        reembolsado = sum(
+            (
+                Decimal(str(p.transaction_amount_refunded or 0))
+                for p in pagos_con_devolucion(order_relevant, lineas_venta)
+            ),
+            Decimal("0"),
+        )
+        con_devolucion = reembolsado > 0
+        reembolso_total = con_devolucion and all(
+            p.transaction_amount is not None
+            and p.transaction_amount_refunded is not None
+            and Decimal(str(p.transaction_amount_refunded)) >= Decimal(str(p.transaction_amount))
+            for p in order_relevant
+        )
+        base_bienes_devueltos = Decimal("0")
+        if con_devolucion:
+            lectura = leer_devolucion(reembolsado, lineas_venta, envio_bruto)
+            if lectura is None:
+                razones.append(RAZON_DEVOLUCION_SIN_PRODUCTO)
+            else:
+                devolucion = _componentes_devolucion(lectura)
+                componentes.extend(devolucion)
+                if lectura.unidades != {}:
+                    # Units came back: they leave the "% de varios" base. A
+                    # money-only refund (`{}`) returns no unit -- the
+                    # customer kept everything, so the base keeps it all.
+                    base_bienes_devueltos = sum(
+                        (c.base for c in devolucion if c.concepto == CONCEPTO_DEVOLUCION_VENTA), Decimal("0")
+                    )
 
         for charge in seller_charges:
             name = charge.name or ""
@@ -605,14 +698,17 @@ def descomponer_neto(db: Session, order_ids: Sequence[int]) -> Dict[int, Descomp
         # gate the CHARGES side matching the net; this is the goods side
         # alone). Blocked only by the three item-level razones, which mean
         # the goods themselves are not fully accounted for -- never by
-        # `RAZON_VENTA_CON_DEVOLUCION` alone.
+        # `RAZON_DEVOLUCION_SIN_PRODUCTO` alone.
         item_razones_bloqueantes = {
             RAZON_ITEM_SIN_COSTO_CONGELADO,
             RAZON_ITEM_SIN_CANTIDAD,
             RAZON_COSTO_SIN_ITEM,
         }
         base_venta_sin_iva = (
+            # gauss-devoluciones: the goods the customer KEPT -- units that
+            # came back leave the base (owner: "las que se quedó el cliente").
             sum((c.base for c in componentes if c.concepto == CONCEPTO_VENTA_ITEM), Decimal("0"))
+            + base_bienes_devueltos
             if items_esperados and not (item_razones_bloqueantes & set(razones))
             else None
         )
@@ -635,6 +731,8 @@ def descomponer_neto(db: Session, order_ids: Sequence[int]) -> Dict[int, Descomp
             base_venta_sin_iva=base_venta_sin_iva,
             base_varios=base_varios,
             envio_comprador=envio_comprador,
+            con_devolucion=con_devolucion,
+            reembolso_total=reembolso_total,
         )
 
     return result

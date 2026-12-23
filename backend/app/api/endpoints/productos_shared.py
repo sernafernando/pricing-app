@@ -4,7 +4,7 @@ Shared Pydantic models for the productos module.
 All schemas used across productos sub-modules live here.
 """
 
-from typing import Optional, List, Literal, Tuple
+from typing import Any, Dict, Optional, List, Literal, Tuple
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from datetime import datetime, date
 import logging
@@ -31,7 +31,51 @@ from app.schemas.sell_in_out_producto import SellInOutProducto, SellInOutTienda
 
 logger = logging.getLogger(__name__)
 
+
+def poner_oc_pendiente(db: Session, productos: list) -> None:
+    """Fill each response row's `oc_pendiente` with its units pending on open purchase orders (one query per page)."""
+    from app.services.oc_pendiente import oc_pendiente_por_item
+
+    pendientes = oc_pendiente_por_item(db, [p.item_id for p in productos])
+    for p in productos:
+        pendiente = pendientes.get(p.item_id)
+        p.oc_pendiente = float(pendiente) if pendiente is not None else None
+
+
+def validar_ingreso(ingreso: Optional[str]) -> Optional[str]:
+    """D3d's "Ingresos" filter kind (`nuevos` | `reingresos`); anything else is a 400, never a silent no-op."""
+    from app.services.ingresos_stock import TIPOS
+
+    if ingreso is not None and ingreso not in TIPOS:
+        raise HTTPException(status_code=400, detail=f"ingreso debe ser uno de: {', '.join(TIPOS)}")
+    return ingreso
+
+
 __all__ = ["PppPayload"]  # re-exported for backward compatibility; canonical home is app.schemas.costo_ppp
+
+
+class ClasicaOrigin(BaseModel):
+    """Where the current Clásica price came from when the automatic deletion set it (clasica-auto-delete S7)."""
+
+    kind: str  # average (badge A) | safety (badge B)
+    markup: Optional[float] = None
+    price: float
+    since: datetime
+    reasons: list[str] = []
+    average_sales_count: Optional[int] = None
+    # average action without Clásica operations: the safety markup was used instead
+    average_fallback: bool = False
+
+
+class EnvioClasicaRango(BaseModel):
+    """The shipping costs of the product's active Clásica publications when they differ (badge "Verificar costo de
+    envío"): the cheapest, the dearest and the one its Clásica markup uses (`envio_real_service.RangoEnvioClasica`)."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    minimo: float
+    maximo: float
+    usado: float
 
 
 class ProductoResponse(BaseModel):
@@ -42,11 +86,18 @@ class ProductoResponse(BaseModel):
     categoria: Optional[str]
     subcategoria_id: Optional[int]
     moneda_costo: Optional[str]
-    costo: float
+    # None = the ERP has no cost for it (never 0), or the caller lacks `productos.ver_costos` (`sin_costos_no_si`)
+    costo: Optional[float]
     costo_ars: Optional[float]
     iva: float
     stock: int
+    # D3d: units still pending on open purchase orders ("va a ingresar"); None when nothing is pending
+    oc_pendiente: Optional[float] = None
     precio_lista_ml: Optional[float]
+    # Set when the Clásica price was set by the automatic deletion from a kept markup (badge A/B); None = normal
+    clasica_origin: Optional[ClasicaOrigin] = None
+    # Set when the product's Clásica MLAs have different shipping costs; None = one cost (no badge)
+    envio_clasica_rango: Optional[EnvioClasicaRango] = None
     markup: Optional[float]
     usuario_modifico: Optional[str]
     fecha_modificacion: Optional[datetime]
@@ -143,6 +194,28 @@ class RebateUpdate(BaseModel):
     porcentaje_rebate: float = Field(ge=0, le=100)
 
 
+class PromoClasicaActiva(BaseModel):
+    """A promotion active on the Clásica publication, as the Publicaciones ML panel's "Activa ahora" row reads it
+    (the panel's `ItemPromotion` fields the row shows): prices and markups are numbers, like the panel's."""
+
+    mla: str
+    promotion_id: str
+    promotion_type: Optional[str] = None
+    status: Optional[str] = None
+    application_status: Optional[str] = None
+    name: Optional[str] = None
+    original_price: Optional[float] = None
+    price: Optional[float] = None
+    min_discounted_price: Optional[float] = None
+    max_discounted_price: Optional[float] = None
+    suggested_discounted_price: Optional[float] = None
+    start_date: Optional[str] = None
+    finish_date: Optional[str] = None
+    payload: Dict[str, Any] = {}
+    nuestro_markup: Optional[float] = None
+    markup_sell_in_out: Optional[float] = None
+
+
 class ProductoTiendaResponse(BaseModel):
     item_id: int
     codigo: str
@@ -151,11 +224,17 @@ class ProductoTiendaResponse(BaseModel):
     categoria: Optional[str]
     subcategoria_id: Optional[int]
     moneda_costo: Optional[str]
-    costo: float
+    costo: Optional[float]  # None without `productos.ver_costos` (`sin_costos_no_si`)
     costo_ars: Optional[float]
     iva: float
     stock: int
+    # D3d: units still pending on open purchase orders ("va a ingresar"); None when nothing is pending
+    oc_pendiente: Optional[float] = None
     precio_lista_ml: Optional[float]
+    # Set when the Clásica price was set by the automatic deletion from a kept markup (badge A/B); None = normal
+    clasica_origin: Optional[ClasicaOrigin] = None
+    # Set when the product's Clásica MLAs have different shipping costs; None = one cost (no badge)
+    envio_clasica_rango: Optional[EnvioClasicaRango] = None
     markup: Optional[float]
     usuario_modifico: Optional[str]
     fecha_modificacion: Optional[datetime]
@@ -186,6 +265,9 @@ class ProductoTiendaResponse(BaseModel):
     mejor_oferta_markup: Optional[float] = None
     mejor_oferta_porcentaje_rebate: Optional[float] = None
     mejor_oferta_fecha_hasta: Optional[date] = None
+    # The promotion that set the Clásica price (`producto_precio_origen`, its price == the Clásica price), with the
+    # Publicaciones ML panel's detail (`tienda_promo_clasica`); empty when no promotion set it. Never another promo.
+    promos_clasica_activas: List[PromoClasicaActiva] = []
     out_of_cards: Optional[bool] = False
     color_marcado: Optional[str] = None
     color_marcado_tienda: Optional[str] = None
@@ -226,6 +308,95 @@ class ProductoTiendaListResponse(BaseModel):
     page: int
     page_size: int
     productos: List[ProductoTiendaResponse]
+
+
+# The costs that are NOT costo SI (found reviewing #2505, Productos in #2496): the ERP list cost (`costo`, `costo_ars`,
+# that list cost in pesos) and the ERP weighted-average cost (`ppp`), only with this permission, in Tienda and in
+# Productos. Costo SI, `moneda_costo` and every markup (all over costo SI) stay for every user (owner 09/12: "los
+# vendedores deben ver el costo SI"). RMA reads the raw cost through its own search (owner: "RMA tiene que ver los
+# costos"; `rma_seguimiento.buscar_productos_rma`, #2543).
+VER_COSTOS = "productos.ver_costos"
+
+
+def sin_costos_no_si(producto: ProductoResponse | ProductoTiendaResponse) -> None:
+    """Blank a Productos or Tienda row's costs that are not costo SI, for a caller without `VER_COSTOS`."""
+    producto.costo = None
+    producto.costo_ars = None
+    producto.ppp = None
+
+
+def aplicar_busqueda_productos(query: Query, search: Optional[str]) -> Query:
+    """Aplica el texto de búsqueda sobre ProductoERP (descripcion, marca, codigo); lo usan los exports y la búsqueda
+    de productos de RMA.
+
+    Operadores (los del listado de productos, salvo `mla:` y `promo:`, que no aplica):
+      - `*valor`       → termina en `valor`
+      - `valor*`       → comienza con `valor`
+      - `campo:valor`  → match sobre `ean`/`codigo`/`marca` (exacto) o `desc`/`descripcion` (normalizado)
+      - texto plano    → contiene (normalizado: sin guiones ni espacios, case-insensitive)
+
+    Retorna el query con el filtro aplicado, o el query original si `search` es vacío.
+    """
+    from sqlalchemy import func
+
+    from app.models.producto import ProductoERP
+
+    if not search:
+        return query
+
+    search_filter = None
+
+    if ":" in search and not search.startswith("*") and not search.endswith("*"):
+        parts = search.split(":", 1)
+        if len(parts) == 2:
+            field, value = parts[0].strip().lower(), parts[1].strip()
+            if field in ("ean", "codigo"):
+                search_filter = and_(
+                    ProductoERP.codigo.isnot(None),
+                    ProductoERP.codigo != "",
+                    func.upper(ProductoERP.codigo) == value.upper(),
+                )
+            elif field == "marca":
+                search_filter = and_(
+                    ProductoERP.marca.isnot(None),
+                    ProductoERP.marca != "",
+                    func.upper(ProductoERP.marca) == value.upper(),
+                )
+            elif field in ("desc", "descripcion"):
+                value_normalized = value.replace("-", "").replace(" ", "").upper()
+                search_filter = and_(
+                    ProductoERP.descripcion.isnot(None),
+                    func.replace(func.replace(func.upper(ProductoERP.descripcion), "-", ""), " ", "").like(
+                        f"%{value_normalized}%"
+                    ),
+                )
+    elif search.startswith("*") and not search.endswith("*"):
+        value = search[1:].upper()
+        search_filter = or_(
+            and_(ProductoERP.descripcion.isnot(None), func.upper(ProductoERP.descripcion).like(f"%{value}")),
+            and_(ProductoERP.marca.isnot(None), func.upper(ProductoERP.marca).like(f"%{value}")),
+            and_(ProductoERP.codigo.isnot(None), func.upper(ProductoERP.codigo).like(f"%{value}")),
+        )
+    elif search.endswith("*") and not search.startswith("*"):
+        value = search[:-1].upper()
+        search_filter = or_(
+            and_(ProductoERP.descripcion.isnot(None), func.upper(ProductoERP.descripcion).like(f"{value}%")),
+            and_(ProductoERP.marca.isnot(None), func.upper(ProductoERP.marca).like(f"{value}%")),
+            and_(ProductoERP.codigo.isnot(None), func.upper(ProductoERP.codigo).like(f"{value}%")),
+        )
+    else:
+        search_normalized = search.replace("-", "").replace(" ", "").upper()
+        search_filter = or_(
+            func.replace(func.replace(func.upper(ProductoERP.descripcion), "-", ""), " ", "").like(
+                f"%{search_normalized}%"
+            ),
+            func.replace(func.replace(func.upper(ProductoERP.marca), "-", ""), " ", "").like(f"%{search_normalized}%"),
+            func.replace(func.upper(ProductoERP.codigo), "-", "").like(f"%{search_normalized}%"),
+        )
+
+    if search_filter is not None:
+        query = query.filter(search_filter)
+    return query
 
 
 # =============================================================================
@@ -697,7 +868,8 @@ def aplicar_filtros_cross_db_masivo(query, db: Session, filtros: Optional[dict])
 
     `filtros` mirrors the listing's param names (`promo_tipos`,
     `promo_estado`, `con_promo_aplicada`, `con_promo_sin_aplicar`,
-    `con_pxq`); an absent key means "filter off" and costs no query.
+    `con_pxq`, and D3d's `ingreso` + `ingreso_dias`); an absent key means
+    "filter off" and costs no query.
     """
     from app.models.producto import ProductoERP
     from app.models.publicacion_ml import PublicacionML
@@ -706,6 +878,12 @@ def aplicar_filtros_cross_db_masivo(query, db: Session, filtros: Optional[dict])
 
     if not filtros:
         return query
+
+    # D3d: "Ingresos" (Nuevos ingresos / Reingresos) narrows the write to the products the list shows.
+    if validar_ingreso(filtros.get("ingreso")):
+        from app.services.ingresos_stock import condicion_ingreso
+
+        query = query.filter(condicion_ingreso(ProductoERP.item_id, filtros["ingreso"], filtros.get("ingreso_dias")))
 
     def _fold(resolver, log_context: str, detail: str):
         nonlocal query

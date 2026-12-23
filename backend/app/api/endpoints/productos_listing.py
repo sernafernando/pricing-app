@@ -1,13 +1,16 @@
 import re
+from dataclasses import replace as dc_replace
 from functools import partial
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 from sqlalchemy import or_, func, and_, select, tuple_
 from sqlalchemy import false as sa_false
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.sql.selectable import Subquery
-from typing import Annotated, Optional
+from typing import Annotated, Any, NamedTuple, Optional
+from app.services.clasica_auto_delete import clasica_origins
 from app.core.database import get_db
 from app.models.equipo import Equipo
 from app.models.producto import ProductoERP, ProductoPricing
@@ -16,13 +19,15 @@ from app.models.usuario import Usuario
 from datetime import date
 from app.api.deps import get_current_user, require_algun_permiso
 from app.api.endpoints.pricing import PERMISOS_EDITAR_PRODUCTOS_O_TIENDA
-from app.services.envio_real_service import resolver_costos_envio_batch
+from app.services.envio_real_service import RangoEnvioClasica, resolver_costos_envio_batch
 from app.services.productos_sell_in_out import MarkupCompanions, parse_contextos_query, resolver_sell_in_out_batch
 from app.services.costo_si import columna as costo_si_columna, lote as costo_si_lote
 from app.services.tienda_web_transf import markup_web_vivo_sql, unir_costos_si
-from app.services.producto_banlist_filtro import excluir_baneados
+from app.services.producto_banlist_filtro import en_venta, excluir_baneados, sin_banlist
 from app.services.tienda_nube_filtro import aplicar_filtro_tienda_nube
+from app.services.tienda_promo_clasica import promos_clasica_activas_por_item
 from app.services.tienda_filtros import FiltrosTienda, aplicar_filtros_tienda, filtrar_markup_web_vivo
+from app.services.ingresos_stock import condicion_ingreso
 from app.services.tienda_sell_in_out import (
     CLAVE_GREMIO,
     CLAVE_SUGERIDO,
@@ -32,6 +37,7 @@ from app.services.tienda_sell_in_out import (
     resolver_tienda_batches,
     sell_in_out_tienda,
 )
+from app.services.permisos_service import PermisosService
 from app.services.costo_ppp_service import (
     resolver_ppp_batch,
     PppMarkups,
@@ -74,9 +80,12 @@ from app.services.productos_pricing_view import (
     mejor_oferta_out_of_cards,
 )
 from app.services.pvp_precios_ml import fetch_pvp_precios_ml, pvp_precios_mostrados
+from app.utils.text import LIKE_ESCAPE, like_contains, like_literal
 import logging
 
 from app.api.endpoints.productos_shared import (  # noqa: F401
+    poner_oc_pendiente,
+    validar_ingreso,
     ProductoResponse,
     ProductoListResponse,
     ProductoTiendaResponse,
@@ -90,6 +99,8 @@ from app.api.endpoints.productos_shared import (  # noqa: F401
     get_global_equipo_id,
     parsear_tiendas_oficiales_mla,
     build_filtro_tiendas_oficiales_mla,
+    VER_COSTOS,
+    sin_costos_no_si,
 )
 
 logger = logging.getLogger(__name__)
@@ -343,6 +354,9 @@ def construir_orden_precios_derivados(
 
 @router.get("/productos", response_model=ProductoListResponse)
 def listar_productos(
+    # Purchase pickers (sell-in bonus, sell-out campaigns/reparto, groups): products not for sale (PRODUCCIÓN, #2738)
+    # are bought and billed too, so they are listed; banned products stay out.
+    incluir_fuera_de_venta: bool = False,
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=10000),
     search: Optional[str] = None,
@@ -373,6 +387,8 @@ def listar_productos(
     con_mla: Optional[bool] = None,
     estado_mla: Optional[str] = None,
     nuevos_ultimos_7_dias: Optional[bool] = None,
+    ingreso: Optional[str] = None,
+    ingreso_dias: Optional[int] = None,
     tienda_oficial: Optional[str] = None,
     # Annotated so a direct call (tests call the function) still defaults to None, not to the Query marker.
     markup_contextos: Annotated[
@@ -393,6 +409,8 @@ def listar_productos(
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_current_user),
 ):
+    # Costo SI and the markups go to every user; the costs that are not costo SI only with `productos.ver_costos`.
+    ver_costos = PermisosService(db).tiene_permiso(current_user, VER_COSTOS)
     only_item_ids = parse_listing_item_ids(item_ids)
     if promo_estado is not None and promo_estado not in ("disponible", "aplicada", "sin_aplicar"):
         raise HTTPException(
@@ -415,15 +433,15 @@ def listar_productos(
         query = query.filter(ProductoERP.item_id.in_(only_item_ids))
 
     # EXCLUIR PRODUCTOS BANEADOS (shared with stats, calcular-web-masivo and the exports)
-    query = excluir_baneados(query)
+    query = query.filter(sin_banlist()) if incluir_fuera_de_venta else excluir_baneados(query)
 
     # FILTRADO POR AUDITORÍA
     if audit_usuarios or audit_tipos_accion or audit_fecha_desde or audit_fecha_hasta:
-        from app.models.auditoria import Auditoria
+        from app.models.auditoria import Auditoria, es_de_producto
         from datetime import datetime
 
         # Construir filtros de auditoría base
-        filtros_audit = [Auditoria.item_id.isnot(None)]
+        filtros_audit = [Auditoria.item_id.isnot(None), es_de_producto()]
 
         if audit_usuarios:
             usuarios_ids = [int(u) for u in audit_usuarios.split(",")]
@@ -542,7 +560,7 @@ def listar_productos(
                     search_filter = and_(
                         ProductoERP.descripcion.isnot(None),
                         func.replace(func.replace(func.upper(ProductoERP.descripcion), "-", ""), " ", "").like(
-                            f"%{value_normalized}%"
+                            like_contains(value_normalized), escape=LIKE_ESCAPE
                         ),
                     )
                 elif field == "mla":
@@ -560,12 +578,14 @@ def listar_productos(
                     search_normalized = search.replace("-", "").replace(" ", "").upper()
                     search_filter = or_(
                         func.replace(func.replace(func.upper(ProductoERP.descripcion), "-", ""), " ", "").like(
-                            f"%{search_normalized}%"
+                            like_contains(search_normalized), escape=LIKE_ESCAPE
                         ),
                         func.replace(func.replace(func.upper(ProductoERP.marca), "-", ""), " ", "").like(
-                            f"%{search_normalized}%"
+                            like_contains(search_normalized), escape=LIKE_ESCAPE
                         ),
-                        func.replace(func.upper(ProductoERP.codigo), "-", "").like(f"%{search_normalized}%"),
+                        func.replace(func.upper(ProductoERP.codigo), "-", "").like(
+                            like_contains(search_normalized), escape=LIKE_ESCAPE
+                        ),
                     )
 
         # Detectar wildcards: *valor (termina en) o valor* (comienza con)
@@ -574,29 +594,49 @@ def listar_productos(
             value = search[1:].upper()
             logger.debug(f"Filtrando por TERMINA EN: '{value}'")
             search_filter = or_(
-                and_(ProductoERP.descripcion.isnot(None), func.upper(ProductoERP.descripcion).like(f"%{value}")),
-                and_(ProductoERP.marca.isnot(None), func.upper(ProductoERP.marca).like(f"%{value}")),
-                and_(ProductoERP.codigo.isnot(None), func.upper(ProductoERP.codigo).like(f"%{value}")),
+                and_(
+                    ProductoERP.descripcion.isnot(None),
+                    func.upper(ProductoERP.descripcion).like(f"%{like_literal(value)}", escape=LIKE_ESCAPE),
+                ),
+                and_(
+                    ProductoERP.marca.isnot(None),
+                    func.upper(ProductoERP.marca).like(f"%{like_literal(value)}", escape=LIKE_ESCAPE),
+                ),
+                and_(
+                    ProductoERP.codigo.isnot(None),
+                    func.upper(ProductoERP.codigo).like(f"%{like_literal(value)}", escape=LIKE_ESCAPE),
+                ),
             )
         elif search.endswith("*") and not search.startswith("*"):
             # Comienza con
             value = search[:-1].upper()
             search_filter = or_(
-                and_(ProductoERP.descripcion.isnot(None), func.upper(ProductoERP.descripcion).like(f"{value}%")),
-                and_(ProductoERP.marca.isnot(None), func.upper(ProductoERP.marca).like(f"{value}%")),
-                and_(ProductoERP.codigo.isnot(None), func.upper(ProductoERP.codigo).like(f"{value}%")),
+                and_(
+                    ProductoERP.descripcion.isnot(None),
+                    func.upper(ProductoERP.descripcion).like(f"{like_literal(value)}%", escape=LIKE_ESCAPE),
+                ),
+                and_(
+                    ProductoERP.marca.isnot(None),
+                    func.upper(ProductoERP.marca).like(f"{like_literal(value)}%", escape=LIKE_ESCAPE),
+                ),
+                and_(
+                    ProductoERP.codigo.isnot(None),
+                    func.upper(ProductoERP.codigo).like(f"{like_literal(value)}%", escape=LIKE_ESCAPE),
+                ),
             )
         else:
             # Búsqueda normal (contiene)
             search_normalized = search.replace("-", "").replace(" ", "").upper()
             search_filter = or_(
                 func.replace(func.replace(func.upper(ProductoERP.descripcion), "-", ""), " ", "").like(
-                    f"%{search_normalized}%"
+                    like_contains(search_normalized), escape=LIKE_ESCAPE
                 ),
                 func.replace(func.replace(func.upper(ProductoERP.marca), "-", ""), " ", "").like(
-                    f"%{search_normalized}%"
+                    like_contains(search_normalized), escape=LIKE_ESCAPE
                 ),
-                func.replace(func.upper(ProductoERP.codigo), "-", "").like(f"%{search_normalized}%"),
+                func.replace(func.upper(ProductoERP.codigo), "-", "").like(
+                    like_contains(search_normalized), escape=LIKE_ESCAPE
+                ),
             )
 
         # Aplicar filtro de búsqueda
@@ -902,6 +942,10 @@ def listar_productos(
         fecha_limite = datetime.now(UTC) - timedelta(days=7)
         query = query.filter(ProductoERP.fecha_sync >= fecha_limite)
 
+    # D3d: Nuevos ingresos / Reingresos of the last `ingreso_dias` days (ERP movements of depot 1)
+    if validar_ingreso(ingreso):
+        query = query.filter(condicion_ingreso(ProductoERP.item_id, ingreso, ingreso_dias))
+
     # Filtro de Tienda Oficial (a nivel MLA, vía MercadoLibreItemPublicado).
     # Un producto es visible cuando AL MENOS UNA de sus publicaciones
     # pertenece a alguna de las tiendas seleccionadas. 'sin_tienda' por lo
@@ -936,6 +980,9 @@ def listar_productos(
             elif campo == "moneda_costo":
                 col = ProductoERP.moneda_costo
             elif campo == "costo":
+                # The list cost is not costo SI: without `productos.ver_costos` its order would reveal it.
+                if not ver_costos:
+                    continue
                 col = ProductoERP.costo
             elif campo == "costo_si":
                 # The costo SI column (display only): its pesos, so USD and ARS costs compare as money.
@@ -1012,7 +1059,11 @@ def listar_productos(
     pubs_by_item, ofertas_by_mla, all_mla_list = cargar_ofertas_vigentes(db, all_item_ids_page, hoy)
 
     # ── Batch-resolve real shipping costs (one cross-DB query per page) ──────
-    envio_real_by_item: dict[int, float] = resolver_costos_envio_batch(db, all_item_ids_page, pubs_by_item=pubs_by_item)
+    # Plus the range of the Clásica MLAs' costs when they differ ("Verificar costo de envío"), same read.
+    envio_rango_by_item: dict[int, RangoEnvioClasica] = {}
+    envio_real_by_item: dict[int, float] = resolver_costos_envio_batch(
+        db, all_item_ids_page, pubs_by_item=pubs_by_item, rangos_clasica=envio_rango_by_item
+    )
 
     # ── Batch-resolve PPP (ERP weighted-average cost, informational only) ────
     ppp_by_item = resolver_ppp_batch(db, all_item_ids_page)
@@ -1032,6 +1083,8 @@ def listar_productos(
     _resolve_envio = partial(resolve_envio, ctx, envio_real_by_item)
 
     productos = []
+    # Badge data of the Clásica prices the automatic deletion set from a kept markup (one read per page).
+    clasica_origins_page = clasica_origins(db, [pp for _, pp in results])
     for producto_erp, producto_pricing in results:
         costo_ars = producto_erp.costo if producto_erp.moneda_costo == "ARS" else None
 
@@ -1257,6 +1310,8 @@ def listar_productos(
             iva=producto_erp.iva,
             stock=producto_erp.stock,
             precio_lista_ml=producto_pricing.precio_lista_ml if producto_pricing else None,
+            clasica_origin=clasica_origins_page.get(producto_erp.item_id),
+            envio_clasica_rango=envio_rango_by_item.get(producto_erp.item_id),
             # The stored markup only while the cost is known: the recompute never overwrites it from an unknown
             # cost, so without one it would be a stale figure (interfaz §7: unknown is "—").
             markup=producto_pricing.markup_calculado if producto_pricing and costo_si_fila is not None else None,
@@ -1585,6 +1640,10 @@ def listar_productos(
         # Si no hay filtros dinámicos, usar el total pre-calculado
         total = total_productos if total_productos is not None else len(productos)
 
+    poner_oc_pendiente(db, productos)
+    if not ver_costos:
+        for producto in productos:
+            sin_costos_no_si(producto)
     return ProductoListResponse(total=total, page=page, page_size=page_size, productos=productos)
 
 
@@ -1599,11 +1658,19 @@ def listar_productos_con_precios_listas(
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_current_user),
 ):
-    """Lista productos con sus precios en todas las listas de ML"""
+    """Lista productos con sus precios en todas las listas de ML.
+
+    The ERP list cost is not costo SI: only with `productos.ver_costos` (as Tienda, #2519); None otherwise."""
     from app.models.precio_ml import PrecioML
 
-    # Query base
-    query = db.query(ProductoERP).outerjoin(ProductoPricing, ProductoERP.item_id == ProductoPricing.item_id)
+    ver_costos = PermisosService(db).tiene_permiso(current_user, VER_COSTOS)
+
+    # Query base: only products for sale (a product moved to PRODUCCIÓN is hidden, #2738)
+    query = (
+        db.query(ProductoERP)
+        .outerjoin(ProductoPricing, ProductoERP.item_id == ProductoPricing.item_id)
+        .filter(en_venta())
+    )
 
     # Filtros
     if search:
@@ -1611,12 +1678,14 @@ def listar_productos_con_precios_listas(
         query = query.filter(
             or_(
                 func.replace(func.replace(func.upper(ProductoERP.descripcion), "-", ""), " ", "").like(
-                    f"%{search_normalized}%"
+                    like_contains(search_normalized), escape=LIKE_ESCAPE
                 ),
                 func.replace(func.replace(func.upper(ProductoERP.marca), "-", ""), " ", "").like(
-                    f"%{search_normalized}%"
+                    like_contains(search_normalized), escape=LIKE_ESCAPE
                 ),
-                func.replace(func.upper(ProductoERP.codigo), "-", "").like(f"%{search_normalized}%"),
+                func.replace(func.upper(ProductoERP.codigo), "-", "").like(
+                    like_contains(search_normalized), escape=LIKE_ESCAPE
+                ),
             )
         )
 
@@ -1658,7 +1727,8 @@ def listar_productos_con_precios_listas(
                 "marca": producto_erp.marca,
                 "categoria": producto_erp.categoria,
                 "stock": producto_erp.stock,
-                "costo": float(producto_erp.costo),
+                # None without `productos.ver_costos`, or when the ERP has no cost (never 0).
+                "costo": float(producto_erp.costo) if ver_costos and producto_erp.costo is not None else None,
                 "moneda_costo": producto_erp.moneda_costo,
                 "precios_listas": precios_listas,
             }
@@ -1708,18 +1778,13 @@ def tienda_pricing_context(
     )
 
 
-@router.get("/productos/tienda", response_model=ProductoTiendaListResponse)
-def listar_productos_tienda(
-    page: int = Query(1, ge=1),
-    page_size: int = Query(50, ge=1, le=10000),
+def filtros_tienda_query(
     search: Optional[str] = None,
     categoria: Optional[str] = None,
     marcas: Optional[str] = None,
     subcategorias: Optional[str] = None,
     con_stock: Optional[bool] = None,
     con_precio: Optional[bool] = None,
-    orden_campos: Optional[str] = None,
-    orden_direcciones: Optional[str] = None,
     audit_usuarios: Optional[str] = None,
     audit_tipos_accion: Optional[str] = None,
     audit_fecha_desde: Optional[str] = None,
@@ -1740,22 +1805,74 @@ def listar_productos_tienda(
     con_mla: Optional[bool] = None,
     estado_mla: Optional[str] = None,
     nuevos_ultimos_7_dias: Optional[bool] = None,
-    # TODO(promos-official-store): param declared, filter not applied. Out of
-    # slice A scope (different query shape) — see design section 1.2.
-    tienda_oficial: Optional[str] = None,
-    equipo_id: Optional[int] = None,
-    db: Session = Depends(get_db),
-    current_user: Usuario = Depends(get_current_user),
-):
-    """Endpoint específico para la página de Tienda con precio_gremio."""
-    from app.models.markup_tienda import MarkupTiendaBrand, MarkupTiendaProducto
+    ingreso: Optional[str] = None,
+    ingreso_dias: Optional[int] = None,
+) -> FiltrosTienda:
+    """Every filter of the Tienda list, from its query parameters: `/productos/tienda` and its find read the same."""
+    return FiltrosTienda(
+        search=search,
+        categoria=categoria,
+        marcas=marcas,
+        subcategorias=subcategorias,
+        con_stock=con_stock,
+        con_precio=con_precio,
+        audit_usuarios=audit_usuarios,
+        audit_tipos_accion=audit_tipos_accion,
+        audit_fecha_desde=audit_fecha_desde,
+        audit_fecha_hasta=audit_fecha_hasta,
+        con_rebate=con_rebate,
+        con_oferta=con_oferta,
+        con_web_transf=con_web_transf,
+        tn_con_descuento=tn_con_descuento,
+        tn_sin_descuento=tn_sin_descuento,
+        tn_no_publicado=tn_no_publicado,
+        markup_clasica_positivo=markup_clasica_positivo,
+        markup_rebate_positivo=markup_rebate_positivo,
+        markup_oferta_positivo=markup_oferta_positivo,
+        markup_web_transf_positivo=markup_web_transf_positivo,
+        out_of_cards=out_of_cards,
+        colores=colores,
+        pms=pms,
+        con_mla=con_mla,
+        estado_mla=estado_mla,
+        nuevos_ultimos_7_dias=nuevos_ultimos_7_dias,
+        ingreso=validar_ingreso(ingreso),
+        ingreso_dias=ingreso_dias,
+    )
+
+
+class ConsultaTienda(NamedTuple):
+    """The Tienda list's filtered and ordered query (no page), with what its rows are then computed from."""
+
+    query: Any
+    # The ORDER BY of `query`, in order (the `item_id` tiebreaker last): the find numbers the list by it.
+    orden: tuple
+    query_total: Any
+    constantes_pricing: dict
+    varios_porcentaje: float
+    tipo_cambio_usd: Any
+    global_layer_id: Optional[int]
+    layer_activo: Optional[int]
+
+
+def consulta_tienda(
+    db: Session,
+    current_user: Usuario,
+    filtros: FiltrosTienda,
+    equipo_id: Optional[int],
+    only_item_ids: Optional[list],
+    orden_campos: Optional[str],
+    orden_direcciones: Optional[str],
+    ver_costos: bool,
+) -> Optional[ConsultaTienda]:
+    """The products of the Tienda list for `filtros`, in the list's order (`orden_campos` / `orden_direcciones`, then
+    `item_id`): what `/productos/tienda` pages and `/productos/tienda/find` positions. None when a filter matched
+    nothing."""
     from app.services.pricing_calculator import (
-        limpio_web_transferencia,
-        markup_sobre_costo,
         obtener_constantes_pricing,
         obtener_tipo_cambio_actual,
+        porcentaje_tienda,
     )
-    from sqlalchemy import text
 
     global_layer_id_t = get_global_equipo_id(db)
     layer_activo_t = resolver_layer_activo(equipo_id, current_user, db, global_layer_id_t)
@@ -1770,37 +1887,12 @@ def listar_productos_tienda(
     query = aplicar_filtros_tienda(
         query,
         db,
-        FiltrosTienda(
-            search=search,
-            categoria=categoria,
-            marcas=marcas,
-            subcategorias=subcategorias,
-            con_stock=con_stock,
-            con_precio=con_precio,
-            audit_usuarios=audit_usuarios,
-            audit_tipos_accion=audit_tipos_accion,
-            audit_fecha_desde=audit_fecha_desde,
-            audit_fecha_hasta=audit_fecha_hasta,
-            con_rebate=con_rebate,
-            con_oferta=con_oferta,
-            con_web_transf=con_web_transf,
-            tn_con_descuento=tn_con_descuento,
-            tn_sin_descuento=tn_sin_descuento,
-            tn_no_publicado=tn_no_publicado,
-            markup_clasica_positivo=markup_clasica_positivo,
-            markup_rebate_positivo=markup_rebate_positivo,
-            markup_oferta_positivo=markup_oferta_positivo,
-            markup_web_transf_positivo=markup_web_transf_positivo,
-            out_of_cards=out_of_cards,
-            colores=colores,
-            pms=pms,
-            con_mla=con_mla,
-            estado_mla=estado_mla,
-            nuevos_ultimos_7_dias=nuevos_ultimos_7_dias,
-        ),
+        filtros,
     )
     if query is None:  # the audit filter or the PMs matched nothing
-        return ProductoTiendaListResponse(total=0, page=page, page_size=page_size, productos=[])
+        return None
+    if only_item_ids is not None:
+        query = query.filter(ProductoERP.item_id.in_(only_item_ids))
 
     # ── Ordenamiento ────────────────────────────────────────────────────
     # Mismo patrón que `listar_productos` (arriba en este mismo módulo):
@@ -1820,7 +1912,8 @@ def listar_productos_tienda(
     # una y valen para todo el request, así que adelantarlas no agrega
     # trabajo: más abajo se reutilizan tal cual para el cálculo por fila.
     constantes_pricing = obtener_constantes_pricing(db)
-    varios_porcentaje = constantes_pricing.get("varios", 6.5)
+    # Tienda prices apply the Costo D % where they applied varios (owner 21/12, `porcentaje_tienda`).
+    varios_porcentaje = porcentaje_tienda(constantes_pricing)
     tipo_cambio_usd_t = obtener_tipo_cambio_actual(db, "USD")
 
     # The live Web Transf. markup the rows show (audit: the stored `markup_web_real` goes stale), as SQL for the
@@ -1839,11 +1932,11 @@ def listar_productos_tienda(
     # The live Web Transf. markup filter, shared with calc and the exports (`tienda_filtros`); its costo SI join is
     # the one the sort reuses.
     query, costos_t = filtrar_markup_web_vivo(
-        query, markup_web_transf_positivo, tipo_cambio_usd_t, constantes_pricing, costos_t
+        query, filtros.markup_web_transf_positivo, tipo_cambio_usd_t, constantes_pricing, costos_t
     )
 
-    orden_aplicado = False
     expresiones_derivadas = None
+    orden: list = []  # the list's ORDER BY, also what the find numbers the list by (ROW_NUMBER)
     # The total, counted before the sort: the sort's joins are at most one row per product
     # (`construir_orden_precios_derivados`), so they never change it, and the count need not compute the costo SI.
     query_total = query
@@ -1869,6 +1962,9 @@ def listar_productos_tienda(
             elif campo == "stock":
                 col = ProductoERP.stock
             elif campo == "costo":
+                # The list cost is not costo SI: without `productos.ver_costos` its order would reveal it.
+                if not ver_costos:
+                    continue
                 col = ProductoERP.costo
             elif campo == "costo_si":
                 # The costo SI column (display only), as in `listar_productos`.
@@ -1936,17 +2032,140 @@ def listar_productos_tienda(
             # Sólo "desc" invierte; cualquier otro valor (vacío, basura,
             # mayúsculas raras) cae en ascendente, que es el default del
             # frontend. Nunca lanza.
-            if direccion == "desc":
-                query = query.order_by(col.desc().nullslast())
-            else:
-                query = query.order_by(col.asc().nullslast())
-            orden_aplicado = True
+            orden.append(col.desc().nullslast() if direccion == "desc" else col.asc().nullslast())
 
-    if orden_aplicado:
-        # Desempate estable: sin esto, dos filas con el mismo valor de orden
-        # pueden intercambiarse entre llamadas y aparecer duplicadas o
-        # ausentes al paginar. `item_id` es la PK de productos_erp.
-        query = query.order_by(ProductoERP.item_id.asc())
+    # Desempate estable, y el orden por defecto cuando no se pidió ninguno: sin esto, dos filas con el mismo valor de
+    # orden (o todas, sin orden) pueden intercambiarse entre llamadas y aparecer duplicadas o ausentes al paginar, y
+    # la búsqueda en la tabla (`/productos/tienda/find`) no podría decir en qué posición está cada una. `item_id` es
+    # la PK de productos_erp.
+    orden.append(ProductoERP.item_id.asc())
+    query = query.order_by(*orden)
+    return ConsultaTienda(
+        query=query,
+        orden=tuple(orden),
+        query_total=query_total,
+        constantes_pricing=constantes_pricing,
+        varios_porcentaje=varios_porcentaje,
+        tipo_cambio_usd=tipo_cambio_usd_t,
+        global_layer_id=global_layer_id_t,
+        layer_activo=layer_activo_t,
+    )
+
+
+# buscar-en-tabla: the most matches one find answers (their positions; `total` still counts every match).
+FIND_MAX_MATCHES = 500
+
+
+class TiendaFindMatch(BaseModel):
+    index: int
+    key: str
+
+
+class TiendaFindResponse(BaseModel):
+    total: int
+    matches: list[TiendaFindMatch]
+
+
+@router.get("/productos/tienda/find", response_model=TiendaFindResponse)
+def buscar_en_tienda(
+    find: str = Query(min_length=1, max_length=200),
+    orden_campos: Optional[str] = None,
+    orden_direcciones: Optional[str] = None,
+    equipo_id: Optional[int] = None,
+    # The Notebooks / PCs views: only those products, as in the list.
+    item_ids: Annotated[
+        Optional[str],
+        Query(description=f"csv of product item_ids (at most {MAX_LISTING_ITEM_IDS}): only those products"),
+    ] = None,
+    filtros: FiltrosTienda = Depends(filtros_tienda_query),
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+) -> TiendaFindResponse:
+    """Where the products matching `find` sit in the WHOLE Tienda list (buscar-en-tabla S1/S2): their 0-based index in
+    the list's order (`consulta_tienda`: same filters, search and sort as `/productos/tienda`), so the page jumps to
+    them instead of filtering. A product matches as the list's search does (código/EAN, descripción, marca). At most
+    `FIND_MAX_MATCHES` positions; `total` counts them all."""
+    if not find.replace("-", "").strip():  # the search drops dashes and spaces: blank would match every product
+        raise HTTPException(status_code=422, detail="Escribí qué buscar")
+    only_item_ids = parse_listing_item_ids(item_ids)
+    # Same gate as the list: without it the list-cost sort is ignored, so the positions cannot reveal that cost.
+    ver_costos = PermisosService(db).tiene_permiso(current_user, VER_COSTOS)
+    buscados = consulta_tienda(
+        db, current_user, dc_replace(filtros, search=find), equipo_id, only_item_ids, None, None, ver_costos
+    )
+    consulta = (
+        consulta_tienda(
+            db, current_user, filtros, equipo_id, only_item_ids, orden_campos, orden_direcciones, ver_costos
+        )
+        if buscados
+        else None
+    )
+    if consulta is None:
+        return TiendaFindResponse(total=0, matches=[])
+    # The database numbers the whole list in its own order and answers only the matches: their count, and the first
+    # `FIND_MAX_MATCHES` positions. Nothing of the list but those comes to Python.
+    matching = buscados.query.order_by(None).with_entities(ProductoERP.item_id).subquery()
+    numerada = (
+        consulta.query.order_by(None)
+        .with_entities(
+            ProductoERP.item_id.label("item_id"),
+            (func.row_number().over(order_by=consulta.orden) - 1).label("posicion"),
+        )
+        .subquery()
+    )
+    en_lista = numerada.c.item_id.in_(select(matching.c.item_id))
+    total = db.execute(select(func.count()).select_from(numerada).where(en_lista)).scalar_one()
+    filas = db.execute(
+        select(numerada.c.posicion, numerada.c.item_id)
+        .where(en_lista)
+        .order_by(numerada.c.posicion)
+        .limit(FIND_MAX_MATCHES)
+    ).all()
+    return TiendaFindResponse(
+        total=total, matches=[TiendaFindMatch(index=posicion, key=str(item_id)) for posicion, item_id in filas]
+    )
+
+
+@router.get("/productos/tienda", response_model=ProductoTiendaListResponse)
+def listar_productos_tienda(
+    page: int = Query(1, ge=1),
+    page_size: int = Query(50, ge=1, le=10000),
+    orden_campos: Optional[str] = None,
+    orden_direcciones: Optional[str] = None,
+    filtros: FiltrosTienda = Depends(filtros_tienda_query),
+    # TODO(promos-official-store): param declared, filter not applied. Out of
+    # slice A scope (different query shape) — see design section 1.2.
+    tienda_oficial: Optional[str] = None,
+    equipo_id: Optional[int] = None,
+    # The Notebooks / PCs views list their rows from `/catalogo-equipos` and ask for those products' Tienda figures.
+    item_ids: Annotated[
+        Optional[str],
+        Query(description=f"csv of product item_ids (at most {MAX_LISTING_ITEM_IDS}): only those products"),
+    ] = None,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+):
+    """Endpoint específico para la página de Tienda con precio_gremio."""
+    # Owner 09/12: "los vendedores deben ver el costo SI, ya te lo dije": costo SI and the markups over it go to every
+    # Tienda user; the costs that are not costo SI only with `productos.ver_costos` (`sin_costos_no_si`).
+    ver_costos = PermisosService(db).tiene_permiso(current_user, VER_COSTOS)
+    only_item_ids = parse_listing_item_ids(item_ids)
+    from app.models.markup_tienda import MarkupTiendaBrand, MarkupTiendaProducto
+    from app.services.pricing_calculator import (
+        limpio_web_transferencia,
+        markup_sobre_costo,
+    )
+    from sqlalchemy import text
+
+    consulta = consulta_tienda(
+        db, current_user, filtros, equipo_id, only_item_ids, orden_campos, orden_direcciones, ver_costos
+    )
+    if consulta is None:  # the audit filter or the PMs matched nothing
+        return ProductoTiendaListResponse(total=0, page=page, page_size=page_size, productos=[])
+    query, query_total = consulta.query, consulta.query_total
+    constantes_pricing, varios_porcentaje = consulta.constantes_pricing, consulta.varios_porcentaje
+    tipo_cambio_usd_t = consulta.tipo_cambio_usd
+    global_layer_id_t, layer_activo_t = consulta.global_layer_id, consulta.layer_activo
 
     total = query_total.order_by(None).count()
     offset = (page - 1) * page_size
@@ -2029,7 +2248,6 @@ def listar_productos_tienda(
         precio_gremio_overrides = {o.item_id: o for o in overrides}
 
     from app.services.pricing_calculator import (
-        obtener_tipo_cambio_actual,
         convertir_a_pesos,
         costos_ars_de,
         calcular_comision_ml_total,
@@ -2125,10 +2343,22 @@ def listar_productos_tienda(
 
     # ── T-8/T-7: Batch-load PublicacionML + OfertaML ─────────────────────
     pubs_by_item_t, ofertas_by_mla_t, all_mla_list_t = cargar_ofertas_vigentes(db, item_ids_results, hoy)
+    # The promotion that set each Clásica price (its origin + one mirror read for the page), for Precio Clásica.
+    promos_clasica_t = promos_clasica_activas_por_item(
+        db,
+        pubs_by_item_t,
+        {
+            producto_erp.item_id: float(producto_pricing.precio_lista_ml)
+            for producto_erp, producto_pricing in results
+            if producto_pricing is not None and producto_pricing.precio_lista_ml is not None
+        },
+    )
 
     # ── Batch-resolve real shipping costs (one cross-DB query per page) ──────
+    # Plus the range of the Clásica MLAs' costs when they differ ("Verificar costo de envío"), same read.
+    envio_rango_by_item_t: dict[int, RangoEnvioClasica] = {}
     envio_real_by_item_t: dict[int, float] = resolver_costos_envio_batch(
-        db, item_ids_results, pubs_by_item=pubs_by_item_t
+        db, item_ids_results, pubs_by_item=pubs_by_item_t, rangos_clasica=envio_rango_by_item_t
     )
 
     # ── Batch-resolve PPP (ERP weighted-average cost, informational only) ────
@@ -2167,6 +2397,8 @@ def listar_productos_tienda(
         envio_promedio_by_grupo=envio_promedio_by_grupo_t,
     )
 
+    # Badge data of the Clásica prices the automatic deletion set from a kept markup (one read per page).
+    clasica_origins_page = clasica_origins(db, [pp for _, pp in results])
     for producto_erp, producto_pricing in results:
         # Calcular costo en ARS
         costo_ars = convertir_a_pesos(producto_erp.costo, producto_erp.moneda_costo, tipo_cambio_usd_t)
@@ -2386,6 +2618,8 @@ def listar_productos_tienda(
                 iva=producto_erp.iva,
                 stock=producto_erp.stock,
                 precio_lista_ml=producto_pricing.precio_lista_ml if producto_pricing else None,
+                clasica_origin=clasica_origins_page.get(producto_erp.item_id),
+                envio_clasica_rango=envio_rango_by_item_t.get(producto_erp.item_id),
                 # The stored markup only while the cost is known (interfaz §7), as in the Productos listing.
                 markup=(
                     producto_pricing.markup_calculado
@@ -2472,6 +2706,7 @@ def listar_productos_tienda(
                 ppp=ppp_t.payload(),
                 costo_si=costo_si_columna.payload(costo_si_by_item_t.get(producto_erp.item_id)),
                 sell_in_out=sell_in_out_t,
+                promos_clasica_activas=promos_clasica_t.get(producto_erp.item_id, []),
             )
         )
 
@@ -2529,6 +2764,10 @@ def listar_productos_tienda(
                 producto.tn_promotional_price = tn_dict[producto.item_id]["promotional_price"]
                 producto.tn_has_promotion = tn_dict[producto.item_id]["has_promotion"]
 
+    poner_oc_pendiente(db, productos)
+    if not ver_costos:
+        for producto in productos:
+            sin_costos_no_si(producto)
     return ProductoTiendaListResponse(total=total, page=page, page_size=page_size, productos=productos)
 
 
@@ -2647,6 +2886,7 @@ def obtener_producto(
         producto_pricing and producto_pricing.precio_lista_ml and producto_pricing.participa_rebate
     )
     ctx_markups = None
+    envio_rango_d: dict[int, RangoEnvioClasica] = {}  # filled by the shipping batch below (same read)
     if precios_markup or rebate_u_oferta:
         try:
             ctx_markups = build_pricing_context(db)
@@ -2658,7 +2898,9 @@ def obtener_producto(
                 costo_si_lote.en_pesos(costo_d.costo, costo_d.moneda, ctx_markups.tipo_cambio_usd) if costo_d else None
             )
             costo_markups = None if costo_markups_ars is None else float(costo_markups_ars)
-            envio_real_markups = resolver_costos_envio_batch(db, [producto_erp.item_id], pubs_by_item=pubs_by_item_d)
+            envio_real_markups = resolver_costos_envio_batch(
+                db, [producto_erp.item_id], pubs_by_item=pubs_by_item_d, rangos_clasica=envio_rango_d
+            )
         except Exception as exc:
             if rebate_u_oferta:
                 # The listings fail without these inputs when they price a rebate
@@ -2750,7 +2992,7 @@ def obtener_producto(
     markup_pvp_9_cuotas = markups_pvp[20]
     markup_pvp_12_cuotas = markups_pvp[21]
 
-    return ProductoResponse(
+    producto = ProductoResponse(
         item_id=producto_erp.item_id,
         codigo=producto_erp.codigo,
         descripcion=producto_erp.descripcion,
@@ -2763,6 +3005,8 @@ def obtener_producto(
         iva=producto_erp.iva,
         stock=producto_erp.stock,
         precio_lista_ml=producto_pricing.precio_lista_ml if producto_pricing else None,
+        clasica_origin=clasica_origins(db, [producto_pricing]).get(producto_erp.item_id),
+        envio_clasica_rango=envio_rango_d.get(producto_erp.item_id),
         # The stored markup only while the cost is known (interfaz §7), as in the listings.
         markup=(
             producto_pricing.markup_calculado
@@ -2841,6 +3085,10 @@ def obtener_producto(
         costo_si=costo_si_columna.payload(costo_si_d.get(item_id)),
         sell_in_out=ppp_d.sell_in_out.payload(),
     )
+    # Costo SI and the markups stay; the costs that are not costo SI only with `productos.ver_costos`.
+    if not PermisosService(db).tiene_permiso(current_user, VER_COSTOS):
+        sin_costos_no_si(producto)
+    return producto
 
 
 @router.get("/productos/{item_id}/pricing-stored")

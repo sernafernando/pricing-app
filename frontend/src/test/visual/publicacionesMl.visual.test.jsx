@@ -106,6 +106,8 @@ const API_GETS = vi.hoisted(() => ({
   },
 }));
 vi.mock('../../services/api', () => ({
+  // The product ficha's Mercado tab (Nubimetrics) asks only on a click: never here.
+  nubimetricsAPI: { mercado: vi.fn() },
   // The product ficha reads its costo SI override (costo-si-override): none, read-only.
   costoSiOverrideAPI: {
     leer: vi.fn(() =>
@@ -463,6 +465,29 @@ describe('Publicaciones ML (visual)', () => {
         for (const band of document.querySelectorAll('div[class*="filterBand"]')) {
           expect(band.scrollWidth).toBeLessThanOrEqual(band.clientWidth + 1);
         }
+        screen.unmount();
+      });
+
+      it(`${width}x${height} ${theme}: the Presencia panel's selects are wide enough to read their longest option`, async () => {
+        const screen = await renderPage({ width, height, theme });
+        document.querySelector('button[data-filter="presencia"]').click();
+        await frame();
+        const selects = [...document.querySelectorAll('[role="group"][aria-label="Filtros de presencia"] select')];
+        expect(selects.length).toBeGreaterThan(5);
+        const ctx = document.createElement('canvas').getContext('2d');
+        const short = selects
+          .map((el) => {
+            const style = getComputedStyle(el);
+            ctx.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+            const text = Math.max(...[...el.options].map((o) => ctx.measureText(o.textContent).width));
+            // The box keeps its padding and the arrow: the text alone must fit in what is left.
+            const room = rect(el).width - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+            return room + 1 < text ? `${el.getAttribute('aria-label') || el.name}: ${Math.round(room)} < ${Math.round(text)}` : null;
+          })
+          .filter(Boolean);
+        expect(short).toEqual([]);
+        // Wider now, it still opens inside the screen.
+        expect(rect(document.querySelector('[role="group"][aria-label="Filtros de presencia"]')).right).toBeLessThanOrEqual(width);
         screen.unmount();
       });
 
@@ -1394,12 +1419,12 @@ describe('Publicaciones ML Producto view (visual)', () => {
     }
 
     for (const { width, height } of VIEWPORTS) {
-      it(`${width}x${height} ${theme}: the product panel's Cambios tab lists the app's changes inside the panel`, async () => {
+      it(`${width}x${height} ${theme}: the product panel's Auditoría tab lists the app's changes inside the panel`, async () => {
         const screen = await renderProducts({ width, height, theme });
         await openProductResumen(screen);
         const aside = screen.getByRole('complementary', { name: 'Detalle del producto' });
-        await aside.getByRole('tab', { name: 'Cambios' }).click();
-        await expect.element(aside.getByText('Precio Clásica')).toBeVisible();
+        await aside.getByRole('tab', { name: 'Auditoría' }).click();
+        await expect.element(aside.getByRole('heading', { name: 'Precio Clásica' }).first()).toBeVisible();
         const panel = document.querySelector('[data-split-panel]');
         expect(panel.scrollWidth).toBeLessThanOrEqual(panel.clientWidth + 1);
         expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
@@ -1764,7 +1789,7 @@ describe('Publicaciones ML Producto view (visual)', () => {
           expect(panel.scrollWidth).toBeLessThanOrEqual(panel.clientWidth + 1);
           expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
           const tabs = [...panel.querySelectorAll('[role="tab"]')];
-          expect(tabs.map((tab) => tab.textContent)).toEqual(['Precios', 'Resumen', 'Ficha', 'Promos', 'PxQ', 'Cambios']);
+          expect(tabs.map((tab) => tab.textContent)).toEqual(['Precios', 'Resumen', 'Ficha', 'Promos', 'PxQ', 'Auditoría']);
           for (const tab of tabs) expect(rect(tab).right).toBeLessThanOrEqual(box.right + 0.5);
           expect(panel.textContent).not.toContain('Cifras');
           if (PRODUCT_SHOTS_DIR) await page.screenshot({ path: `${PRODUCT_SHOTS_DIR}/product-precios-${width}-${theme}.png` });

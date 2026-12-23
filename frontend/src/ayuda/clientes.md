@@ -1,20 +1,20 @@
 # Clientes
 
-Área: Operaciones
-Ruta: Operaciones → Clientes
+Área: CRM
+Ruta: CRM → Clientes
 Permiso: Pedile a un administrador acceso a Clientes.
 
 ## Para qué sirve
 
-Sirve para buscar y consultar los clientes de la empresa, ver sus datos completos, editar la información de contacto y la dirección, y exportar el listado a una planilla de Excel.
+Sirve para buscar y consultar los clientes de la empresa, dar de alta clientes nuevos, ver sus datos completos, editar la información de contacto y la dirección, y exportar el listado a una planilla de Excel.
 
-Esta pantalla no oculta botones según permisos: quien tiene acceso ve todas las acciones.
+Algunos botones dependen de permisos: **Nuevo cliente** aparece solo con el permiso para crear clientes (clientes.crear, que tienen vendedores y administración), **Ver ranking** solo con el de las métricas de ventas por fuera, y **Editar** en el detalle solo con el de editar datos de clientes (clientes.editar). El resto de las acciones las ve todo el que tiene acceso.
 
 ## Cómo se usa
 
 Al entrar ves el título **Clientes** y, si hay resultados, un contador con el total de clientes.
 
-1. Buscá por nombre, CUIT, email, ciudad o número de cliente en el buscador Buscar por nombre, CUIT, email, ciudad o N° cliente....
+1. Buscá por nombre, CUIT o DNI (con o sin puntos, guiones o espacios; un DNI también encuentra el CUIT que lo contiene), dirección, email, ciudad o número de cliente en el buscador Buscar por nombre, CUIT/DNI, dirección, email, ciudad o N° cliente.... El **Exportar** a Excel usa la misma búsqueda.
 2. Afiná con los filtros de **Provincia**, Cond. Fiscal, **Sucursal** y **Vendedor**.
 3. Si necesitás más opciones, abrí **Avanzados**.
 4. Hacé clic sobre el nombre de un cliente para abrir su ficha completa.
@@ -47,6 +47,32 @@ Abajo está la paginación: a la izquierda ves el rango y el total (por ejemplo,
 
 ## Botones y acciones
 
+### Crear en Odoo
+
+En el detalle de un cliente, con el permiso de calendario y tareas de Odoo, arriba aparece **Crear en Odoo**. Crea una **tarea** o un **evento** en Odoo ya atado a ese cliente, con el título «Seguir a …» y un enlace en la descripción que vuelve a esta ficha. En una tarea se elige el **Proyecto** (y, si hace falta, **Vence**), y queda asignada a vos. En un evento se eligen **Inicio** y **Fin**, y con **Los invitados pueden editar** (apagado de entrada) los invitados que sumes después en Odoo también pueden cambiarlo.
+
+### Nuevo cliente
+
+Con el permiso para crear clientes, arriba a la derecha aparece **Nuevo cliente**. Abre la ventana **Nuevo cliente**:
+
+1. Primero el documento: elegí el **Tipo de documento** (DNI, CUIT o CUIL), escribí el **Número de documento** (con o sin puntos o guiones) y tocá **Buscar**.
+2. Si ese documento ya tiene cliente, aparece con su número, su nombre y **Ver ficha**: no se puede crear otro con el mismo documento. Para buscar otro documento cambiá el número y tocá **Buscar** de nuevo.
+3. Si no existe, se completa el resto. **Nombre**, **Condición fiscal** y **Vendedor** son obligatorios; con DNI la condición fiscal viene en **Consumidor Final**. **Teléfono** y **Email** son opcionales. Para buscar otro documento tocá **Cambiar documento**.
+   - Con DNI, la ventana busca la persona en ARCA (padrón A13) y completa **Nombre**, **Calle y número**, **Localidad**, **Código postal** y **Provincia** que estén vacíos. Si el DNI tiene varios CUIT/CUIL, aparecen para que elijas cuál es. Si ARCA no tiene datos o no responde, lo avisa y se cargan a mano. Revisá los datos antes de crear.
+   - Con DNI nunca se consulta la condición fiscal en ARCA: queda en **Consumidor Final**, que siempre es válida para cualquier comprador. Si hace falta otra, se cambia a mano.
+4. Tildá **Para envío** si el cliente es para un envío: ahí **Calle y número**, **Localidad**, **Código postal** y **Provincia** son obligatorios. Si no es para envío, la dirección es opcional.
+5. Tocá **Crear cliente**. Se crea primero en GBP, que da el número de cliente, y después en Odoo con el mismo número. Al terminar se ve el número nuevo y **Ver ficha**, que abre su ficha; el listado se actualiza solo.
+
+- **Vendedor**: es el vendedor real del cliente y queda guardado en Pricing. En GBP el cliente nuevo queda con el vendedor «Pricing»; el vendedor correcto va en el pedido. Si tenés un vendedor asignado y no tenés el permiso para asignar vendedor (clientes.asignar_vendedor), aparece el tuyo y no se puede cambiar. Si no tenés vendedor asignado, o tenés ese permiso, elegís cualquiera de la lista; si tenés uno asignado, viene elegido el tuyo.
+- Si GBP rechaza el alta, no se crea nada y se ve el motivo.
+- Si Odoo no respondió, el cliente queda creado igual y se avisa que Odoo se completa automáticamente en unos minutos, con el mismo número.
+- Si no se pudo confirmar el alta en GBP, esperá unos minutos y buscá el documento antes de reintentar.
+- Mientras la creación de clientes no esté habilitada, la ventana lo avisa y **Crear cliente** queda apagado; igual podés buscar un documento.
+
+### Ver ranking
+
+Con el permiso para ver las métricas de ventas por fuera, arriba a la derecha aparece **Ver ranking**: abre **Reportes → Métricas**, canal **Por fuera**, en la vista **Clientes**, el ranking de los clientes que más compran, con sus filtros de período, vendedor y marca. Ahí, con el botón **Marca** de arriba de la tabla, el ranking muestra qué clientes más compran una o varias marcas.
+
 ### Exportar
 
 El botón **Exportar** abre la ventana **Exportar Clientes**. Ahí se explica: Seleccioná los campos a incluir. Se exportarán N clientes con los filtros aplicados. Podés usar **Seleccionar todos** o **Deseleccionar todos**, y tildar los campos que quieras incluir.
@@ -62,11 +88,17 @@ Al hacer clic en el nombre se abre la ficha **Cliente #N** con estas secciones:
 - **Datos Principales**: ID Cliente, Nombre Comercial, Razón Social, CUIT/DNI, Email y Estado.
 - **Contacto**: Teléfono y Celular.
 - **Dirección**: Dirección, Ciudad, Código Postal y Provincia.
-- **Información Fiscal y Comercial**: Condición Fiscal, Sucursal y Vendedor.
+- **Información Fiscal y Comercial**: Condición Fiscal, Sucursal y **Vendedor del cliente**: el asignado en Pricing (si tiene uno) junto al de GBP. Los clientes creados desde Pricing figuran en GBP con el vendedor «Pricing»: acá se ve el real. Con el permiso **Asignar o cambiar el vendedor de clientes** se cambia el de cualquier cliente; el vendedor del cliente también puede pasárselo a otro. Cada cambio queda auditado y nunca se escribe en GBP.
 - **MercadoLibre**: ID ML y Usuario ML, solo si el cliente tiene cuenta vinculada.
 - **Auditoría**: Fecha de Alta y Última Actualización.
 
-El botón **Editar** habilita para modificar **Nombre Comercial**, **Email**, **Teléfono**, **Celular**, **Dirección**, **Ciudad** y **Código Postal**. Mientras editás aparecen **Guardar** y **Cancelar**. Al guardar bien muestra **Cliente actualizado correctamente**; si falla, **Error al actualizar cliente**. Para salir de la ficha usá **Cerrar** o la cruz de arriba.
+Arriba de las secciones, con el permiso para ver los chats de WhatsApp, aparece **Chats de WhatsApp** si el cliente tiene algún chat que podés leer: abre en **CRM → WhatsApp** su chat más reciente, con el panel del cliente al lado.
+
+Con el permiso para editar datos de clientes (clientes.editar, que tiene todo el que ya veía Clientes), el botón **Editar** habilita para modificar **Nombre Comercial**, **Email**, **Teléfono**, **Celular**, **Dirección**, **Ciudad** y **Código Postal**. Mientras editás aparecen **Guardar** y **Cancelar**. Al guardar bien muestra **Cliente actualizado correctamente**; si falla, **Error al actualizar cliente**. Para salir de la ficha usá **Cerrar** o la cruz de arriba.
+
+### Mails
+
+Con el permiso **Ver mail** (mail.ver), la ficha del cliente muestra los mails vinculados a él en tus buzones. Tocá uno para abrirlo en **CRM → Mail**.
 
 ## Preguntas frecuentes
 

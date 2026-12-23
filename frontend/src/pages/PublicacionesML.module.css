@@ -21,6 +21,12 @@
   gap: var(--spacing-md);
 }
 
+.headerTopEnd {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+}
+
 .headerLeft {
   display: flex;
   flex-direction: column;
@@ -249,4 +255,11 @@
 
 .phoneFilters .filterBand[hidden] {
   display: none;
+}
+
+/* Buscar en la tabla: its own row over the list, at the right. */
+.findBar {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: var(--space-2);
 }

@@ -126,6 +126,19 @@ class TestProductosMissingFilters:
         assert listed(db, nuevos_ultimos_7_dias=True) == ["MLA2"]
         assert len(listed(db, nuevos_ultimos_7_dias=False)) == 5  # false is no filter, as in Productos
 
+    def test_ingresos_are_the_products_the_arrivals_reader_lists(self, db, conn, ingresos_fijos) -> None:
+        # D3d: the same reader as Productos and Tienda (`ingresos_stock.items_con_ingreso`), on the linked product.
+        ingresos_fijos.reingresos = {72}
+        ingresos_fijos.nuevos = {70}
+
+        assert listed(db, ingreso="reingresos", ingreso_dias=30) == ["MLA3"]
+        assert listed(db, ingreso="nuevos") == ["MLA1", "MLA5"]
+        assert set(ingresos_fijos.pedidos) == {("reingresos", 30), ("nuevos", 7)}  # the list builds it per query
+
+    def test_an_unknown_ingreso_kind_is_refused(self) -> None:
+        with pytest.raises(FilterError):
+            parse_filter(ingreso="todos")
+
 
 class TestProductosMarkupFilters:
     """P6b: Productos' Markup Clásica / Rebate / Oferta / Web Transf. filters, its stored markups of the linked
@@ -184,6 +197,20 @@ class TestProductosAuditFilter:
         assert listed(db, audit_usuarios=str(ana)) == ["MLA1", "MLA5"]
         assert listed(db, audit_tipos_accion="activar_rebate") == ["MLA2"]
         assert listed(db, audit_usuarios=f"{ana},{beto}", audit_tipos_accion="activar_rebate") == ["MLA2"]
+
+    def test_a_row_of_another_entity_with_a_product_id_is_not_that_products(self, db, conn) -> None:
+        # `auditoria.item_id` is shared: a WhatsApp internal number 71 is not product 71
+        caro = seed.add_user(conn, "Caro", "caro")
+        seed.add_auditoria(conn, "WHATSAPP_INTERNO_AGREGADO", {}, utc(2026, 10, 20, 15, 0), caro, item_id=71)
+        assert listed(db, audit_usuarios=str(caro)) == []
+
+    def test_a_row_of_another_entity_that_also_names_our_product_is_that_products(self, db, conn) -> None:
+        # a Tienda Nube unpublish: TN product 555 (its entity) is a variant of our product 71
+        caro = seed.add_user(conn, "Caro", "caro")
+        seed.add_auditoria(
+            conn, "TN_DESPUBLICAR", {}, utc(2026, 10, 20, 15, 0), caro, item_id=71, entidad=("tn_producto", 555)
+        )
+        assert listed(db, audit_usuarios=str(caro)) == ["MLA2"]
 
     def test_by_date_in_buenos_aires_time(self, db) -> None:
         assert listed(db, audit_fecha_desde="2026-10-21") == ["MLA2"]  # 23:30 on the 21st in BA

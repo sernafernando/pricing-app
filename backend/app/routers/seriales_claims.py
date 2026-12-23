@@ -11,12 +11,12 @@ from typing import Optional
 
 import httpx
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, computed_field
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.core.database import get_background_db, get_db, get_mlwebhook_engine
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, require_algun_permiso
 from app.models.rma_claim_ml import RmaClaimML
 from app.models.rma_claim_ml_message import RmaClaimMLMessage
 from app.models.usuario import Usuario
@@ -29,8 +29,13 @@ from app.routers.seriales_shared import (
     ML_WEBHOOK_RENDER_URL,
     _HTTPX_TIMEOUT,
 )
+from app.services.adjuntos_firmados import url_adjunto_reclamo
 
 logger = logging.getLogger(__name__)
+
+# The screens that show these messages (ClaimCards), asked by the backend too (security, same class as #2742): RMA
+# and Claims (`rma.ver`), and Traza (`traza.ver`, through TrazaViewer).
+PERMISOS_MENSAJES = ["rma.ver", "traza.ver"]
 
 router = APIRouter()
 
@@ -61,6 +66,19 @@ class ClaimMessageResponse(BaseModel):
     ml_date_created: Optional[str] = None
 
     model_config = ConfigDict(from_attributes=True)
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def attachment_urls(self) -> dict[str, str]:
+        """Signed, short-lived proxy URL per attachment file name (the <img> sends no login); unsafe names get none."""
+        urls: dict[str, str] = {}
+        for att in self.attachments or []:
+            # Same key as the frontend: `filename`, else `original_filename`.
+            filename = (att.get("filename") or att.get("original_filename")) if isinstance(att, dict) else None
+            url = url_adjunto_reclamo(self.claim_id, filename)
+            if url:
+                urls[filename] = url
+        return urls
 
 
 # =============================================================================
@@ -1031,6 +1049,7 @@ def _fetch_claims_by_order_ids(order_ids: list[str]) -> list[ClaimML]:
 @router.get(
     "/claims/{claim_id}/messages",
     response_model=list[ClaimMessageResponse],
+    dependencies=[Depends(require_algun_permiso(PERMISOS_MENSAJES))],
 )
 def get_claim_messages(
     claim_id: int,

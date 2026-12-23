@@ -44,6 +44,7 @@ pytestmark = pytest.mark.postgres
 VER = "productos.ver"
 EDITAR = "productos.editar_maestro"
 DEPOSITOS = "gestion_full.depositos"
+VER_COSTOS = "productos.ver_costos"
 BASE = "/api/productos-propios"
 
 UB500 = "BLUETOOTH TPLINK NANO USB UB500 BT 5.0"
@@ -109,6 +110,12 @@ def pg(client, request, admin_user):
 @pytest.fixture()
 def reader(db, rol_admin, admin_auth_headers):
     grant(db, rol_admin, VER)
+    return admin_auth_headers
+
+
+@pytest.fixture()
+def con_costos(db, rol_admin, admin_auth_headers):
+    grant(db, rol_admin, VER, VER_COSTOS)
     return admin_auth_headers
 
 
@@ -189,12 +196,12 @@ def stored(engine, column: str, item_id: int = 455):
 
 
 class TestRead:
-    def test_without_overrides_every_field_shows_its_gbp_value(self, client, pg, reader):
+    def test_without_overrides_every_field_shows_its_gbp_value(self, client, pg, con_costos):
         with pg.begin() as conn:
             product(conn)
             seed.add_pricing(conn, 455, precio_lista_ml=11999)
 
-        body = read(client, reader)
+        body = read(client, con_costos)
 
         campos = body["campos"]
         assert campos["nombre"] == {"valor": UB500, "gbp": UB500, "overrideado": False}
@@ -240,13 +247,13 @@ class TestCostoSi:
     """sell-in-costo-si T3 PR 10 (S13, L6.2): the read-only block shows the costo SI next to the list cost, read
     through the costo SI reader; unknown is null (the screen says "Sin costo"), never 0."""
 
-    def test_the_costo_si_comes_next_to_the_list_cost(self, client, pg, reader):
+    def test_the_costo_si_comes_next_to_the_list_cost(self, client, pg, con_costos):
         with pg.begin() as conn:
             product(conn)
             costo_si_step(conn, 455, 3.8)
             seed.add_usd_rate(conn, 1000, "2026-11-01")
 
-        lectura = read(client, reader)["lectura"]
+        lectura = read(client, con_costos)["lectura"]
 
         assert lectura["costo"] == 4.6606 and lectura["moneda_costo"] == "USD"
         assert lectura["costo_si"] == 3.8
@@ -258,8 +265,11 @@ class TestCostoSi:
 
         lectura = read(client, reader)["lectura"]
 
+        # owner 10/12 (L4.7, one cost everywhere): the list cost standing in for costo SI shows to everyone; only the
+        # raw ERP cost field needs productos.ver_costos
         assert lectura["costo_si"] == 4.6606
         assert lectura["costo_si_moneda"] == "USD" and lectura["costo_si_fuente"] == "lista"
+        assert lectura["costo"] is None
 
     def test_no_cost_at_all_is_null_never_0(self, client, pg, reader):
         with pg.begin() as conn:
@@ -270,6 +280,37 @@ class TestCostoSi:
 
         assert lectura["costo_si"] is None
         assert lectura["costo_si_moneda"] is None and lectura["costo_si_fuente"] is None
+
+
+class TestListCostGate:
+    """The raw ERP list cost needs `productos.ver_costos` (null without it, never 0); the costo SI shows to anyone who
+    reads the master, as in the product detail."""
+
+    def test_without_ver_costos_the_list_cost_is_null_and_the_costo_si_shows(self, client, pg, reader):
+        with pg.begin() as conn:
+            product(conn)
+            costo_si_step(conn, 455, 3.8)
+            seed.add_usd_rate(conn, 1000, "2026-11-01")
+
+        lectura = read(client, reader)["lectura"]
+
+        assert lectura["costo"] is None
+        assert lectura["costo_si"] == 3.8 and lectura["costo_si_fuente"] == "costo_si"
+
+    def test_with_ver_costos_the_list_cost_shows(self, client, pg, con_costos):
+        with pg.begin() as conn:
+            product(conn)
+
+        assert read(client, con_costos)["lectura"]["costo"] == 4.6606
+
+    def test_the_patch_answer_is_gated_the_same(self, client, pg, editor):
+        with pg.begin() as conn:
+            product(conn)
+
+        response = patch(client, editor, {"garantia_dias": 365})
+
+        assert response.status_code == 200
+        assert response.json()["lectura"]["costo"] is None
 
 
 class TestOverrides:

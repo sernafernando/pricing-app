@@ -1,5 +1,5 @@
-import { describe, it, expect } from 'vitest';
-import { render, screen, within } from '@testing-library/react';
+import { describe, it, expect, vi } from 'vitest';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import MetricasKpiStrip from './MetricasKpiStrip';
 import { BOARD_RESPONSE } from '../../test/visual/metricasMlFixtures';
 import { TP_KPIS } from './tpFixtures';
@@ -22,6 +22,11 @@ describe('MetricasKpiStrip with Costos TP', () => {
     expect(within(cardOf('Total TP')).getByText('$ 3.125.400,50')).toBeInTheDocument();
     expect(within(cardOf('Total Gauss')).getByText('$ 14.120.900,10')).toBeInTheDocument();
     expect(within(cardOf('Total TP')).queryByText(/sin costo TP/)).not.toBeInTheDocument();
+  });
+
+  it('never shows a Costo line to a user who is not tplink.solo', () => {
+    strip({ ...OFF, total_tp: TP_KPIS, costo_tp: 2140000 });
+    expect(within(cardOf('Total TP')).queryByText('Costo')).not.toBeInTheDocument();
   });
 
   it('flags the TP lines without a TP cost with a warning count', () => {
@@ -79,19 +84,61 @@ describe('MetricasKpiStrip for a tplink.solo user', () => {
   const soloStrip = (tp = TP_KPIS) =>
     render(<MetricasKpiStrip kpis={{ ...withoutGauss, total_tp: tp }} canSeeMargin groupBy="product" tpSolo />);
 
-  it('has no Total Gauss card, and shows Total TP and Markup TP', () => {
+  it('has no Total Gauss card, and shows Total and Markup, with no TP wording and no hint line', () => {
     soloStrip();
     expect(screen.queryByText('Total Gauss')).not.toBeInTheDocument();
-    expect(within(cardOf('Total TP')).getByText('$ 3.125.400,50')).toBeInTheDocument();
-    expect(cardOf('Markup TP')).not.toBeNull();
+    expect(within(cardOf('Total')).getByText('$ 3.125.400,50')).toBeInTheDocument();
+    expect(cardOf('Markup')).not.toBeNull();
     expect(screen.queryByText('Markup promedio')).not.toBeInTheDocument();
+    expect(screen.queryByText(/Usa el costo/)).not.toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/TP/);
+  });
+
+  it('shows the period TP cost as "Costo" on the Total card, never as 0 when unknown', () => {
+    render(
+      <MetricasKpiStrip kpis={{ ...withoutGauss, total_tp: TP_KPIS, costo_tp: 2140000 }} canSeeMargin groupBy="product" tpSolo />,
+    );
+    expect(within(cardOf('Total')).getByText('Costo')).toBeInTheDocument();
+    expect(within(cardOf('Total')).getByText('$ 2.140.000,00')).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/TP/);
+  });
+
+  it('has no Costo line when the period has no TP cost', () => {
+    soloStrip({ value: null, incompletos: 4 });
+    expect(within(cardOf('Total')).queryByText('Costo')).not.toBeInTheDocument();
   });
 
   it('keeps the incomplete dash and the warning count', () => {
     soloStrip({ value: null, incompletos: 4 });
-    const card = within(cardOf('Total TP'));
+    const card = within(cardOf('Total'));
     expect(card.getByText('—')).toBeInTheDocument();
     expect(card.getByText('incompleto')).toBeInTheDocument();
-    expect(card.getByTitle('4 ventas de la tienda TP-Link sin costo TP: el Total TP está incompleto')).toBeInTheDocument();
+    expect(card.getByTitle('4 ventas sin costo: el Total está incompleto')).toBeInTheDocument();
+  });
+
+  it('reads "N sin costo" for the lines without a cost and nothing TP', () => {
+    soloStrip(TP_KPIS);
+    expect(within(cardOf('Total')).getByText(/3 sin costo$/)).toBeInTheDocument();
+  });
+});
+
+describe('sin-costo-filtro: the "Sin costo" filter', () => {
+  it('turns the "sin costo" count into a toggle that filters the board on those lines', () => {
+    const onSinCosto = vi.fn();
+    const { rerender } = render(
+      <MetricasKpiStrip kpis={{ ...OFF, total_tp: TP_KPIS }} canSeeMargin groupBy="product" onSinCosto={onSinCosto} />,
+    );
+    const toggle = within(cardOf('Total TP')).getByRole('button', { name: /3 sin costo/ });
+    expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(toggle);
+    expect(onSinCosto).toHaveBeenCalledTimes(1);
+
+    rerender(<MetricasKpiStrip kpis={{ ...OFF, total_tp: TP_KPIS }} canSeeMargin groupBy="product" onSinCosto={onSinCosto} sinCostoActive />);
+    expect(within(cardOf('Total TP')).getByRole('button', { name: /3 sin costo/ })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('keeps the count a plain warning when the page offers no filter', () => {
+    strip({ ...OFF, total_tp: TP_KPIS });
+    expect(within(cardOf('Total TP')).queryByRole('button')).not.toBeInTheDocument();
   });
 });

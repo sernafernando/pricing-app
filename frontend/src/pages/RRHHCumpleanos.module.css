@@ -27,7 +27,7 @@
 
 .badge {
   background: var(--cf-accent-blue);
-  color: white;
+  color: var(--text-inverse);
   padding: 2px 8px;
   border-radius: var(--radius-full);
   font-size: var(--font-xs);
@@ -121,12 +121,12 @@
 }
 
 .celdaHoy {
-  background: rgba(59, 130, 246, 0.05);
+  background: color-mix(in srgb, var(--cf-accent-blue) 5%, transparent);
   box-shadow: inset 0 0 0 2px var(--cf-accent-blue);
 }
 
 .celdaCumple {
-  background: rgba(245, 158, 11, 0.04);
+  background: color-mix(in srgb, var(--cf-accent-orange) 4%, transparent);
 }
 
 .diaNumero {
@@ -154,7 +154,7 @@
   align-items: center;
   gap: 3px;
   padding: 1px 4px;
-  background: rgba(245, 158, 11, 0.12);
+  background: color-mix(in srgb, var(--cf-accent-orange) 12%, transparent);
   border-radius: var(--radius-sm);
   font-size: 10px;
   color: var(--cf-accent-orange);
@@ -187,7 +187,7 @@
   display: flex;
   align-items: center;
   gap: var(--spacing-xs);
-  font-size: var(--font-md);
+  font-size: var(--font-base);
   font-weight: 600;
   color: var(--cf-text-primary);
   margin: 0 0 var(--spacing-md) 0;
@@ -214,8 +214,8 @@
 }
 
 .listaItemHoy {
-  background: rgba(245, 158, 11, 0.08);
-  border: 1px solid rgba(245, 158, 11, 0.2);
+  background: color-mix(in srgb, var(--cf-accent-orange) 8%, transparent);
+  border: 1px solid color-mix(in srgb, var(--cf-accent-orange) 20%, transparent);
 }
 
 .listaItemDia {
@@ -266,5 +266,5 @@
   .celda { min-height: 60px; padding: 2px; }
   .celdaVacia { min-height: 60px; }
   .cumpleNombre { max-width: 50px; }
-  .mesLabel { font-size: var(--font-md); min-width: 150px; }
+  .mesLabel { font-size: var(--font-base); min-width: 150px; }
 }

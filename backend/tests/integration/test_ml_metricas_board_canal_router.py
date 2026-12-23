@@ -40,13 +40,16 @@ ENDPOINTS = {
 # sell in" columns, the c/ sell in/out headers renamed c/ SO): the bodies differ from the previous ones only by those.
 # `board`, `board_group` and `publications` re-recorded when each row gained `costo_si` (the product's current unit
 # costo SI, columnas-redimensionables L75): removing that one key from every row gives the previous digests byte for byte.
+# `board`, `board_group`, `publications` and `export` re-recorded when the rows and the KPIs gained `cupones` and the
+# CSV "Ganancia con cupones" / "Markup con cupones %" (ml-coupon-campaigns S5b): removing that key and those two
+# columns gives the previous digests byte for byte (checked once, on the code of this change).
 BEFORE = {
-    "board": "bcba7b6317b6a7254e1d56aae1d4fc345dde08c3430d58c1509c02635eefc3bc",
-    "board_group": "a1d1ef0357d870e9f8b6ff081497b8b7da54ba326d34277f8e9b380223d454e2",
+    "board": "d8f985954a39d4372d88e9b53eb9eaca9597f8751a66ca0160eb7bd44d947b33",
+    "board_group": "52d293fd7ff016cb234c9013a9ac80a668d739381fdc09d686a7735cc420dbb9",
     "group_nodes": "cb5d47e33dd725b7e6ce2a1fdb8b36f73ddbdb0683a900a92bed8603ca567c25",
     "envios": "07fa64de8c9f2a887da307a3a76750d838c85def276035384b301ec41d59cd79",
-    "export": "9131ce80a147a1cb81d6e81b8c31a9939fcd2a8370e1c439967066424e2af5a6",
-    "publications": "f51fa5d0c0ff1b607822458b050e361b083612a46ba0853c400b324f7306b20d",
+    "export": "6029262c20f22540e4ed8428dfe0dda95da4c0309cf9cac5efb78eb6e84e07a7",
+    "publications": "51951d5022c32db9b53521d703bf084557b9284990288cd0a33af5acfa230645",
 }
 
 
@@ -143,7 +146,7 @@ class TestPermissions:
         resp = client.get(URL, params={"canal": canal}, headers=admin_auth_headers)
 
         assert resp.status_code == 403
-        assert "tplink.solo" in resp.text
+        assert "Tu acceso no incluye las ventas por fuera" in resp.text  # no TP wording (owner 21/12)
 
     @pytest.mark.usefixtures("board_data")
     def test_canal_ml_needs_no_fuera_permission(self, client, admin_auth_headers):
@@ -169,6 +172,8 @@ def test_every_route_gated_by_canal_also_validates_canal() -> None:
     rutas = [r for r in router.routes if isinstance(r, APIRoute)]
     con_gate = [r.path for r in rutas if require_ver in _dependencias(r.dependant)]
     # board, export, envios, group-nodes, publications, vendedores, clientes and a customer's compras
-    # (vpf-vendedores-multi).
-    assert len(con_gate) == 8, con_gate
+    # (vpf-vendedores-multi), and a customer's calls (anura-etapa1).
+    assert len(con_gate) == 12, (
+        con_gate
+    )  # + the recording of a customer call (anura stage 2), + the find (buscar-en-tabla), + the brand ranking
     assert [r.path for r in rutas if r.path in con_gate and board_filter not in _dependencias(r.dependant)] == []

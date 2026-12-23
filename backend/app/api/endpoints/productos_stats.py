@@ -1,13 +1,16 @@
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 from sqlalchemy import or_, func, and_, select, tuple_
-from app.services.producto_banlist_filtro import excluir_baneados
+from app.api.endpoints.productos_shared import validar_ingreso
+from app.services.ingresos_stock import condicion_ingreso
+from app.services.producto_banlist_filtro import en_venta, excluir_baneados
 from app.services.tienda_nube_filtro import aplicar_filtro_tienda_nube
 from typing import Optional
 from app.core.database import get_db
 from app.models.producto import ProductoERP, ProductoPricing
 from app.models.usuario import Usuario
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, require_algun_permiso, require_permiso
+from app.api.endpoints._permisos_productos import PERMISOS_STATS_DINAMICOS, PERMISO_STATS
 import logging
 
 from app.api.endpoints.productos_shared import (  # noqa: F401
@@ -24,7 +27,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
-@router.get("/stats")
+@router.get("/stats", dependencies=[Depends(require_permiso(PERMISO_STATS))])
 def obtener_estadisticas(
     # Filtros de búsqueda
     search: Optional[str] = None,
@@ -48,6 +51,8 @@ def obtener_estadisticas(
     audit_fecha_hasta: Optional[str] = None,
     con_mla: Optional[bool] = None,
     nuevos_ultimos_7_dias: Optional[bool] = None,
+    ingreso: Optional[str] = None,
+    ingreso_dias: Optional[int] = None,
     equipo_id: Optional[int] = None,
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_current_user),
@@ -63,9 +68,11 @@ def obtener_estadisticas(
 
     layer_activo = resolver_layer_activo(equipo_id, current_user, db)
 
-    # Query base - seleccionar ambos ProductoERP y ProductoPricing
-    query = db.query(ProductoERP, ProductoPricing).outerjoin(
-        ProductoPricing, ProductoERP.item_id == ProductoPricing.item_id
+    # Query base - seleccionar ambos ProductoERP y ProductoPricing; only products for sale (PRODUCCIÓN is hidden, #2738)
+    query = (
+        db.query(ProductoERP, ProductoPricing)
+        .outerjoin(ProductoPricing, ProductoERP.item_id == ProductoPricing.item_id)
+        .filter(en_venta())
     )
     query = join_color_layer(query, layer_activo)
 
@@ -233,6 +240,9 @@ def obtener_estadisticas(
         fecha_limite = datetime.now(timezone.utc) - timedelta(days=7)
         query = query.filter(ProductoERP.fecha_sync >= fecha_limite)
 
+    if validar_ingreso(ingreso):
+        query = query.filter(condicion_ingreso(ProductoERP.item_id, ingreso, ingreso_dias))
+
     # TODO: tienda_oficial filter — param missing from endpoint signature (dead code)
     # Needs `tienda_oficial: Optional[str] = None` added to function params to activate.
 
@@ -361,7 +371,7 @@ def obtener_estadisticas(
     }
 
 
-@router.get("/stats-dinamicos")
+@router.get("/stats-dinamicos", dependencies=[Depends(require_algun_permiso(PERMISOS_STATS_DINAMICOS))])
 def obtener_stats_dinamicos(
     search: Optional[str] = None,
     categoria: Optional[str] = None,
@@ -385,6 +395,8 @@ def obtener_stats_dinamicos(
     con_mla: Optional[bool] = None,
     estado_mla: Optional[str] = None,
     nuevos_ultimos_7_dias: Optional[bool] = None,
+    ingreso: Optional[str] = None,
+    ingreso_dias: Optional[int] = None,
     tienda_oficial: Optional[str] = None,
     audit_usuarios: Optional[str] = None,
     audit_tipos_accion: Optional[str] = None,
@@ -401,7 +413,7 @@ def obtener_stats_dinamicos(
 
     `markup_web_vivo` (Tienda only): the Web Transf. markup filter and the "markup negativo web" count read the live
     markup the Tienda listing shows (`app.services.tienda_web_transf`), not the stored `markup_web_real`, which goes
-    stale with the USD rate, varios and costo SI. Without it (Productos) they keep reading the stored column.
+    stale with the USD rate, Costo D and costo SI. Without it (Productos) they keep reading the stored column.
     """
     from datetime import datetime, timedelta, date, timezone
     from app.models.oferta_ml import OfertaML
@@ -418,12 +430,16 @@ def obtener_stats_dinamicos(
     query = join_color_layer(query, layer_activo_t)
 
     if markup_web_vivo:
-        from app.services.pricing_calculator import obtener_constantes_pricing, obtener_tipo_cambio_actual
+        from app.services.pricing_calculator import (
+            obtener_constantes_pricing,
+            obtener_tipo_cambio_actual,
+            porcentaje_tienda,
+        )
         from app.services.tienda_web_transf import markup_web_vivo_sql, unir_costos_si
 
         constantes = obtener_constantes_pricing(db)
         query, costos = unir_costos_si(query, obtener_tipo_cambio_actual(db, "USD"))
-        markup_web = markup_web_vivo_sql(costos, constantes["comision_tienda_nube"], constantes.get("varios", 6.5))
+        markup_web = markup_web_vivo_sql(costos, constantes["comision_tienda_nube"], porcentaje_tienda(constantes))
     else:
         markup_web = ProductoPricing.markup_web_real
 
@@ -432,9 +448,9 @@ def obtener_stats_dinamicos(
 
     # FILTRADO POR AUDITORÍA
     if audit_usuarios or audit_tipos_accion or audit_fecha_desde or audit_fecha_hasta:
-        from app.models.auditoria import Auditoria
+        from app.models.auditoria import Auditoria, es_de_producto
 
-        filtros_audit = [Auditoria.item_id.isnot(None)]
+        filtros_audit = [Auditoria.item_id.isnot(None), es_de_producto()]
 
         if audit_usuarios:
             usuarios_ids = [int(u) for u in audit_usuarios.split(",")]
@@ -717,6 +733,10 @@ def obtener_stats_dinamicos(
     if nuevos_ultimos_7_dias:
         fecha_limite = datetime.now(timezone.utc) - timedelta(days=7)
         query = query.filter(ProductoERP.fecha_sync >= fecha_limite)
+
+    # D3d: Nuevos ingresos / Reingresos
+    if validar_ingreso(ingreso):
+        query = query.filter(condicion_ingreso(ProductoERP.item_id, ingreso, ingreso_dias))
 
     # Filtro de Tienda Oficial
     if tienda_oficial:

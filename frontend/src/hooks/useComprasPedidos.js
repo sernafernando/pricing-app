@@ -224,6 +224,26 @@ export default function useComprasPedidos() {
     [wrap]
   );
 
+  // Sobrante of an OC line: only holders of administracion.actualizar_oc_controlada (the backend enforces it).
+  const editarSobrante = useCallback(
+    (id, sobranteId, cantidad) =>
+      wrap(async () => {
+        const { data } = await api.patch(`/administracion/compras/pedidos/${id}/sobrantes/${sobranteId}`, {
+          cantidad,
+        });
+        return data;
+      }),
+    [wrap]
+  );
+
+  const borrarSobrante = useCallback(
+    (id, sobranteId) =>
+      wrap(async () => {
+        await api.delete(`/administracion/compras/pedidos/${id}/sobrantes/${sobranteId}`);
+      }),
+    [wrap]
+  );
+
   // ── Feature D — corregir pedido (clonación append-only) ────────────
   const corregir = useCallback(
     (id, payload) =>
@@ -286,6 +306,8 @@ export default function useComprasPedidos() {
     desvinculaOc,
     fetchOcDetalle,
     syncOcs,
+    editarSobrante,
+    borrarSobrante,
     // Cuenta corriente
     marcarCuentaCorriente,
     revertirCuentaCorriente,

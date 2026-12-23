@@ -15,7 +15,8 @@ const TABS = [
   { key: 'precios', label: 'Precios' },
   { key: 'producto', label: 'Producto' },
   { key: 'stock', label: 'Stock y compras' },
-  { key: 'historial', label: 'Historial' },
+  // Key kept from when it was Historial: a saved link to the tab still opens it.
+  { key: 'historial', label: 'Auditoría' },
   { key: 'acciones', label: 'Acciones' },
   { key: 'publicaciones', label: 'Publicaciones ML' },
 ];

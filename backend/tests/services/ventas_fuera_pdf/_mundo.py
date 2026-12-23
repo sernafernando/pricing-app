@@ -11,6 +11,7 @@ from typing import Optional, Sequence
 from sqlalchemy import text
 from sqlalchemy.engine import Connection, Engine
 
+from app.models.tb_salesman import TBSalesman
 from app.models.auditoria import Auditoria
 from app.models.combo_componente import ComboComponente
 from app.models.costo_si import CostoSiPaso
@@ -24,6 +25,7 @@ from app.models.tb_item import TBItem
 from app.models.tipo_cambio import TipoCambio
 from app.models.vendedor_excluido import VendedorExcluido
 from app.models.venta_fuera_pdf import (
+    VentaFueraGbpRespaldo,
     VentaFueraCodigoMapeo,
     VentaFueraLineaOverride,
     VentaFueraOperacion,
@@ -42,6 +44,8 @@ DESDE, HASTA = date(2026, 10, 1), date(2026, 10, 31)
 TABLAS = [
     VentaFueraPdfCarga.__table__,
     VentaFueraOperacion.__table__,
+    # The metrics marker `--aplicar` writes (`vigencia.gbp_desde`, incident 11/12).
+    VentaFueraGbpRespaldo.__table__,
     VentaFueraOperacionLinea.__table__,
     VentaFueraPdfAlcance.__table__,
     VentaFueraPdfResumenDocumento.__table__,
@@ -65,6 +69,8 @@ TABLAS = [
     SellOutConsumo.__table__,
     # A manual cost writes its audit row (ventas.editar_costo, owner L0212-gbp-14).
     Auditoria.__table__,
+    # The seller a row shows is its GBP salesman's name (incident 11/12 A4, `ventas_fuera_gbp.vendedores`).
+    TBSalesman.__table__,
 ]
 STUBS = [
     "CREATE TABLE usuarios (id INTEGER PRIMARY KEY, nombre VARCHAR(255) NOT NULL)",
@@ -152,10 +158,19 @@ def producto(
     )
 
 
-def item(conn: Connection, item_id: int, item_code: str, comp_id: int = 1, descripcion: str = "Item Ejemplo") -> None:
+def item(
+    conn: Connection,
+    item_id: int,
+    item_code: str,
+    comp_id: int = 1,
+    descripcion: str = "Item Ejemplo",
+    *,
+    cat_id: Optional[int] = None,
+) -> None:
+    """A GBP item (`tb_item`); `cat_id` = its GBP category (`costo_si.lote.CATEGORIA_SERVICIOS`: a Servicios item)."""
     conn.execute(
-        text("INSERT INTO tb_item (comp_id, item_id, item_code, item_desc) VALUES (:co, :i, :c, :d)"),
-        {"co": comp_id, "i": item_id, "c": item_code, "d": descripcion},
+        text("INSERT INTO tb_item (comp_id, item_id, item_code, item_desc, cat_id) VALUES (:co, :i, :c, :d, :cat)"),
+        {"co": comp_id, "i": item_id, "c": item_code, "d": descripcion, "cat": cat_id},
     )
 
 

@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useId, useState } from 'react';
-import { Settings2, X } from 'lucide-react';
+import { Settings2, Wallet, X } from 'lucide-react';
 import { sellInBonosAPI } from '../../services/sellInAPI';
 import { formatDateOnly } from '../../utils/dateUtils';
 import { StatusPill } from '../kit';
 import AprobacionCarga from './AprobacionCarga';
 import SellInBonoAlcance from './SellInBonoAlcance';
+import SellInBonoAmountOwed from './SellInBonoAmountOwed';
 import SellInBonoForm from './SellInBonoForm';
 import {
   BONO_VACIO,
@@ -32,9 +33,32 @@ const MOTIVO_MAX = 500; // backend `SellInBonoAnularIn.motivo` (auditoria.coment
  * joined when several: amounts in different currencies are never added.
  */
 function generadoDe(bono) {
-  const montos = bono.montos_generados ?? [];
+  // A currency it generated nothing in is not listed ("$ 0,00 y USD 57.791,82", owner 18/12).
+  const montos = (bono.montos_generados ?? []).filter((m) => Number(m.monto) !== 0);
+  if (montos.length === 1) return formatMonto(montos[0].monto, montos[0].moneda);
   if (montos.length > 1) return montos.map((m) => formatMonto(m.monto, m.moneda)).join(' y ');
   return formatMonto(bono.monto_generado, bono.moneda_generado ?? bono.moneda);
+}
+
+/** A part's owed amount per product currency (`USD 30.882,16 y $ 1.200,00`), currencies never added. */
+const owedDe = (part) =>
+  (part?.by_currency ?? [])
+    .filter((r) => Number(r.owed) !== 0)
+    .map((r) => formatMonto(r.owed, r.currency))
+    .join(' y ');
+
+/**
+ * What costo SI took off for a cost bonus, said as its effect on the cost and not as what the supplier owes (owner
+ * 18/12): the period's invoices and the stock on hand on day one apart, when the amount owed is known.
+ */
+function efectoCostoSi(bono) {
+  const owed = bono.amount_owed;
+  if (!owed) return `Efecto en el costo SI: ${generadoDe(bono)} descontados (${formatEntero(bono.unidades)} u)`;
+  const partes = [
+    owedDe(owed.invoices) && `${owedDe(owed.invoices)} de facturas del período`,
+    owedDe(owed.stock_on_hand) && `${owedDe(owed.stock_on_hand)} del stock al inicio`,
+  ].filter(Boolean);
+  return `Efecto en el costo SI (no es lo que nos deben): ${partes.join(' · ') || generadoDe(bono)}`;
 }
 
 /**
@@ -231,6 +255,17 @@ export default function SellInBonoPanel({ bonoId = null, marcas, puedeGestionar,
           </p>
         )}
         {!nuevo && !bono && !error && <p className={styles.hint}>Cargando…</p>}
+        {bono && costo && (
+          // What the supplier owes is the headline (owner 18/12): purchased in the period, credit notes, net owed in
+          // its currency and in pesos, and the stock on hand apart.
+          <section className={styles.section} aria-label="Monto a cobrar">
+            <h3>
+              <Wallet size={14} aria-hidden /> Monto a cobrar
+            </h3>
+            <SellInBonoAmountOwed amountOwed={bono.amount_owed} />
+            <p className={styles.hint}>{efectoCostoSi(bono)}</p>
+          </section>
+        )}
         {(nuevo || bono) && (
           <section className={styles.section}>
             <h3>
@@ -244,11 +279,6 @@ export default function SellInBonoPanel({ bonoId = null, marcas, puedeGestionar,
               baseEditable={nuevo}
               montoTotal={bono?.tipo === 'monto_total'}
             />
-            {bono && costo && (
-              <p className={styles.hint}>
-                <strong>{`${formatEntero(bono.unidades)} u en facturas · ${generadoDe(bono)} descontados del costo SI`}</strong>
-              </p>
-            )}
             {bono && !costo && (
               <p className={styles.hint}>
                 <strong>{`${formatEntero(bono.compras_activas)} compras · ${formatEntero(bono.unidades)} u · ${generadoDe(bono)} aplicados`}</strong>

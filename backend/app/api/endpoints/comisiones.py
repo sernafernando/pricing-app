@@ -7,7 +7,8 @@ from datetime import date, timedelta
 from app.core.database import get_db
 from app.models.comision_versionada import ComisionVersion, ComisionBase, ComisionAdicionalCuota
 from app.models.comision_config import GrupoComision
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, require_permiso
+from app.api.endpoints._permisos_productos import PERMISO_ADMIN_PANEL
 from app.models.usuario import Usuario
 
 router = APIRouter()
@@ -62,7 +63,24 @@ class ComisionCalculadaResponse(BaseModel):
     lista_12_cuotas: float
 
 
-@router.get("/comisiones/versiones", response_model=List[ComisionVersionResponse])
+def _validar_grupos(db: Session, comisiones_base: List[ComisionBaseCreate]) -> None:
+    """A version holds the classic % of every commission group, once each: no fixed count (groups can be created)."""
+    pedidos = [cb.grupo_id for cb in comisiones_base]
+    if len(pedidos) != len(set(pedidos)):
+        raise HTTPException(400, "Un grupo aparece más de una vez")
+    existentes = {gid for (gid,) in db.query(GrupoComision.id).all()}
+    faltan, sobran = sorted(existentes - set(pedidos)), sorted(set(pedidos) - existentes)
+    if faltan:
+        raise HTTPException(400, f"Falta la comisión de los grupos {', '.join(map(str, faltan))}")
+    if sobran:
+        raise HTTPException(400, f"No existen los grupos {', '.join(map(str, sobran))}")
+
+
+@router.get(
+    "/comisiones/versiones",
+    dependencies=[Depends(require_permiso(PERMISO_ADMIN_PANEL))],
+    response_model=List[ComisionVersionResponse],
+)
 def listar_versiones_comisiones(db: Session = Depends(get_db), current_user: Usuario = Depends(get_current_user)):
     """Lista todas las versiones de comisiones ordenadas por fecha"""
     versiones = db.query(ComisionVersion).order_by(ComisionVersion.fecha_desde.desc()).all()
@@ -93,7 +111,11 @@ def listar_versiones_comisiones(db: Session = Depends(get_db), current_user: Usu
     return resultado
 
 
-@router.get("/comisiones/version/{version_id}", response_model=ComisionVersionResponse)
+@router.get(
+    "/comisiones/version/{version_id}",
+    dependencies=[Depends(require_permiso(PERMISO_ADMIN_PANEL))],
+    response_model=ComisionVersionResponse,
+)
 def obtener_version_comision(
     version_id: int, db: Session = Depends(get_db), current_user: Usuario = Depends(get_current_user)
 ):
@@ -123,7 +145,11 @@ def obtener_version_comision(
     )
 
 
-@router.get("/comisiones/vigente", response_model=ComisionVersionResponse)
+@router.get(
+    "/comisiones/vigente",
+    dependencies=[Depends(require_permiso(PERMISO_ADMIN_PANEL))],
+    response_model=ComisionVersionResponse,
+)
 def obtener_comisiones_vigentes(
     fecha: Optional[date] = None, db: Session = Depends(get_db), current_user: Usuario = Depends(get_current_user)
 ):
@@ -211,7 +237,10 @@ def obtener_comisiones_calculadas(
     return resultado
 
 
-@router.post("/comisiones/nueva-version", response_model=ComisionVersionResponse)
+@router.post(
+    "/comisiones/nueva-version",
+    response_model=ComisionVersionResponse,
+)
 def crear_nueva_version_comisiones(
     data: ComisionVersionCreate, db: Session = Depends(get_db), current_user: Usuario = Depends(get_current_user)
 ):
@@ -225,9 +254,7 @@ def crear_nueva_version_comisiones(
     if current_user.rol_codigo not in ["ADMIN", "SUPERADMIN"]:
         raise HTTPException(403, "No tienes permisos para crear versiones de comisiones")
 
-    # Validar que haya 13 grupos
-    if len(data.comisiones_base) != 13:
-        raise HTTPException(400, "Deben especificarse comisiones base para los 13 grupos")
+    _validar_grupos(db, data.comisiones_base)
 
     # Validar que haya 4 adicionales (3, 6, 9, 12 cuotas)
     if len(data.adicionales_cuota) != 4:
@@ -319,8 +346,7 @@ def actualizar_version_comisiones(
         raise HTTPException(400, "Solo se puede editar la versión activa actual")
 
     # Validar datos
-    if len(data.comisiones_base) != 13:
-        raise HTTPException(400, "Deben especificarse comisiones base para los 13 grupos")
+    _validar_grupos(db, data.comisiones_base)
 
     if len(data.adicionales_cuota) != 4:
         raise HTTPException(400, "Deben especificarse 4 adicionales (3, 6, 9, 12 cuotas)")
@@ -442,7 +468,7 @@ def eliminar_version_comisiones(
     }
 
 
-@router.get("/comisiones/grupos")
+@router.get("/comisiones/grupos", dependencies=[Depends(require_permiso(PERMISO_ADMIN_PANEL))])
 def listar_grupos(db: Session = Depends(get_db), current_user: Usuario = Depends(get_current_user)):
     """Lista todos los grupos de comisiones disponibles"""
     grupos = db.query(GrupoComision).filter(GrupoComision.activo == True).all()

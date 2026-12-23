@@ -22,6 +22,7 @@ import {
   EyeOff,
 } from 'lucide-react';
 import SearchInput from '../components/SearchInput';
+import MailVinculados from '../components/mail/MailVinculados';
 import { useSSEChannel } from '../hooks/useSSEChannel';
 
 registrarPagina({
@@ -86,6 +87,7 @@ export default function AdministracionProveedores() {
   const [consultandoAfip, setConsultandoAfip] = useState(false);
   const [afipResult, setAfipResult] = useState(null);
   const [afipError, setAfipError] = useState(null);
+  const consultaAfipEnCursoRef = useRef(false);
 
   // ── Estado sync ────────────────────────────────────────────────
   // El sync full se encola en el backend (202) y publica su resultado por SSE:
@@ -179,7 +181,9 @@ export default function AdministracionProveedores() {
   };
 
   const handleConsultarAfip = async () => {
-    if (!selectedId) return;
+    // The ref blocks clicks that land before the re-render disables the button.
+    if (!selectedId || consultaAfipEnCursoRef.current) return;
+    consultaAfipEnCursoRef.current = true;
     setConsultandoAfip(true);
     setAfipResult(null);
     setAfipError(null);
@@ -189,9 +193,17 @@ export default function AdministracionProveedores() {
       // Refrescar detalle para ver datos actualizados
       fetchDetalle(selectedId);
     } catch (err) {
-      const detail = err.response?.data?.detail;
-      setAfipError(typeof detail === 'object' ? detail.message : (detail || 'Error consultando AFIP'));
+      // The backend sends AFIP failures as 424 with `{message, afip_detail}` at the body root.
+      const data = err.response?.data;
+      const detail = data?.detail;
+      setAfipError(
+        data?.message ||
+          (typeof detail === 'object' ? detail?.message : detail) ||
+          data?.error?.message ||
+          'Error consultando AFIP',
+      );
     } finally {
+      consultaAfipEnCursoRef.current = false;
       setConsultandoAfip(false);
     }
   };
@@ -588,7 +600,7 @@ export default function AdministracionProveedores() {
                 {afipResult && (
                   <div className={styles.alertSuccess}>
                     <CheckCircle size={16} />
-                    Consulta exitosa — {afipResult.condicion_iva} | Ganancias: {afipResult.inscripto_ganancias ? 'Sí' : 'No'}
+                    Consulta exitosa — {afipResult.condicion_iva || 'Condición IVA desconocida'} | Ganancias: {afipResult.inscripto_ganancias ? 'Sí' : 'No'}
                   </div>
                 )}
                 {afipError && (
@@ -632,6 +644,9 @@ export default function AdministracionProveedores() {
                 canEdit={tienePermiso('administracion.gestionar_proveedores')}
                 onRefresh={() => fetchDetalle(selectedId)}
               />
+
+              {/* Mails vinculados (mail.ver, solo mis buzones) */}
+              <MailVinculados filtro={{ proveedor_id: detalle.id }} />
 
               {/* Marcas */}
               <MarcasSection proveedorId={detalle.id} />
@@ -734,7 +749,22 @@ function DatosFiscalesView({ datos }) {
       {datos.wsid_consultado === 'ws_sr_padron_a13' && (
         <div className={styles.alertWarning}>
           <AlertCircle size={16} />
-          Datos parciales (Padrón A13). Condición IVA y Ganancias requieren Padrón A4 (pendiente de habilitación en ARCA).
+          Datos parciales (Padrón A13): no se pudo consultar la Constancia de Inscripción, así que Condición IVA y Ganancias quedan sin datos.
+        </div>
+      )}
+      {datos.condicion_iva_mismatch && (
+        <div className={styles.alertWarning}>
+          <AlertCircle size={16} />
+          ARCA informa {datos.condicion_iva_arca}; se mantiene la condición guardada ({datos.condicion_iva}).
+        </div>
+      )}
+      {!datos.condicion_iva_arca && datos.condicion_iva_motivo
+        && datos.wsid_consultado !== 'ws_sr_padron_a13' && (
+        <div className={styles.alertWarning}>
+          <AlertCircle size={16} />
+          {datos.condicion_iva
+            ? `ARCA no permite confirmar la condición guardada: ${datos.condicion_iva_motivo}`
+            : `Condición IVA desconocida: ${datos.condicion_iva_motivo}`}
         </div>
       )}
       <div className={styles.fieldGrid}>

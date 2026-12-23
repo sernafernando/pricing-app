@@ -16,6 +16,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.orm import sessionmaker
 
+from app.core.config import settings
 from app.models.ml_publications import MlItemSalePrice, MlItemSellerPromotions
 from app.models.worker_job_state import WorkerJobState
 from app.services import ml_hay_mejores_pendientes as pendientes
@@ -26,11 +27,18 @@ from app.workers.handlers import ml_hay_mejores as module
 pytestmark = pytest.mark.postgres
 
 T0 = datetime(2026, 11, 13, 15, 0, tzinfo=timezone.utc)
+_HOLDER = text(
+    "SELECT a.pid, a.state FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid "
+    "WHERE l.locktype = 'advisory' AND l.objid = :k AND l.granted"
+)
 
 
 @pytest.fixture()
 def db(mlpub_pg, monkeypatch):
-    from tests.conftest import _restore_pristine_pg_types
+    from tests.conftest import POSTGRES_TEST_URL, _restore_pristine_pg_types
+
+    # The run's lock lives on its own direct connection (never the pooled PgBouncer one): same test database.
+    monkeypatch.setattr(settings, "DATABASE_URL_DIRECT", POSTGRES_TEST_URL)
 
     _restore_pristine_pg_types([WorkerJobState.__table__])
     WorkerJobState.__table__.create(bind=mlpub_pg)
@@ -272,6 +280,36 @@ class TestBoundariesHandler:
         clock = _Clock(T0)
         result = _handler(clock).run(_ctx(clock))
         assert result.success is False and "db down" in result.error
+        with db.get_bind().connect() as other:
+            assert other.execute(_HOLDER, {"k": module.RUN_LOCK_KEY}).all() == []  # a failed run frees the lock
+
+    def test_the_lock_is_held_with_no_transaction_open_while_the_run_works(self, db, mlpub_pg, monkeypatch) -> None:
+        """Through PgBouncer a session lock leaks across transactions; pinning it with an open transaction gets the
+        connection killed by idle_in_transaction_session_timeout (120 s) mid-run, dropping the lock. While the run
+        works, the lock's connection must be idle, not idle in a transaction, and not one the run's sessions use."""
+        seen: dict = {}
+        read_state = module._read_state
+
+        def probe(session):
+            seen["session_pid"] = session.execute(text("SELECT pg_backend_pid()")).scalar()
+            with mlpub_pg.connect() as other:
+                seen["holders"] = other.execute(_HOLDER, {"k": module.RUN_LOCK_KEY}).all()
+            return read_state(session)
+
+        monkeypatch.setattr(module, "_read_state", probe)
+        clock = _Clock(T0)
+        assert _handler(clock).run(_ctx(clock)).success
+        assert len(seen["holders"]) == 1
+        pid, state = seen["holders"][0]
+        assert state == "idle" and pid != seen["session_pid"]
+
+    def test_without_a_direct_url_the_tick_does_nothing(self, db, monkeypatch) -> None:
+        _add(db, "MLA1", [{"id": "C-1", "type": "DOD"}], flag=True)
+        monkeypatch.setattr(settings, "DATABASE_URL_DIRECT", None)
+        clock = _Clock(T0)
+        result = _handler(clock).run(_ctx(clock))
+        assert result.success is False and result.detail == {"skipped": "no_direct_url"}
+        assert _flag(db, "MLA1") is True  # nothing recomputed without a safe lock
 
 
 class TestPendingIds:

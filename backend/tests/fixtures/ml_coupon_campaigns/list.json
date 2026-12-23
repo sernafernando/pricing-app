@@ -1,0 +1,8 @@
+{
+  "results": [
+    {"id": "C-MLA1996251", "type": "SELLER_COUPON_CAMPAIGN", "sub_type": "FIXED_PERCENTAGE", "status": "started", "start_date": "2026-12-03T03:00:00Z", "finish_date": "2027-01-01T02:59:59Z", "name": "TO TP-LINK NEW FOLL"},
+    {"id": "C-MLA1996291", "type": "SELLER_COUPON_CAMPAIGN", "sub_type": "FIXED_PERCENTAGE", "status": "started", "start_date": "2026-12-03T03:00:00Z", "finish_date": "2027-01-01T02:59:59Z", "name": "TO TP-LINK FOLL"},
+    {"id": "P-MLA17325010", "type": "DEAL", "status": "started", "name": "Ofertas"}
+  ],
+  "paging": {"total": 3, "limit": 50, "offset": 0}
+}

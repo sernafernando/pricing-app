@@ -1978,3 +1978,81 @@ describe('Configuración tab — roster card and business variables', () => {
     expect(api.put).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('Pendientes pagination (tech debt 10/12 #2 — same paging as Preguntas/Mensajes)', () => {
+  useDeterministicClock();
+
+  function mockPendingPage({ total, offset }) {
+    api.get.mockImplementation((url, config) => {
+      if (url === '/ml-bot/status') return Promise.resolve({ data: { bot_enabled: true, auto_publish_enabled: false } });
+      if (url === '/ml-bot/questions') return Promise.resolve({ data: { questions: [] } });
+      if (url === '/ml-bot/messages') return Promise.resolve({ data: { messages: [], total: 0 } });
+      if (url === '/ml-bot/admin-pending') {
+        const requestedOffset = config?.params?.offset ?? 0;
+        // Only the configured page answers; any other offset is an empty page, as the server does.
+        return Promise.resolve({
+          data: requestedOffset === offset ? { requests: [PENDING_ROW], total } : { requests: [], total },
+        });
+      }
+      return Promise.resolve({ data: {} });
+    });
+  }
+
+  const ultimaPedida = () => {
+    const calls = api.get.mock.calls.filter((c) => c[0] === '/ml-bot/admin-pending');
+    return calls[calls.length - 1][1].params;
+  };
+
+  async function abrirPendientes(user) {
+    await renderWithRouter(<MLQuestions />);
+    await user.click(await screen.findByRole('button', { name: /Pendientes/i }));
+  }
+
+  it('requests limit=50 and offset=0, never the old limit=100, and shows the honest total', async () => {
+    mockPendingPage({ total: 137, offset: 0 });
+    const user = setupUserWithClock();
+    await abrirPendientes(user);
+
+    await waitFor(() => {
+      expect(ultimaPedida()).toEqual(expect.objectContaining({ limit: 50, offset: 0 }));
+      expect(screen.getByText(/mostrando 1-50 de 137 pendientes/)).toBeInTheDocument();
+    });
+  });
+
+  it('"Siguiente" asks for offset=50', async () => {
+    mockPendingPage({ total: 137, offset: 0 });
+    const user = setupUserWithClock();
+    await abrirPendientes(user);
+    await screen.findByText(/mostrando 1-50 de 137 pendientes/);
+
+    mockPendingPage({ total: 137, offset: 50 });
+    await user.click(screen.getByRole('button', { name: /siguiente/i }));
+
+    await waitFor(() => {
+      expect(ultimaPedida()).toEqual(expect.objectContaining({ limit: 50, offset: 50 }));
+      expect(screen.getByText(/mostrando 51-100 de 137 pendientes/)).toBeInTheDocument();
+    });
+  });
+
+  it.each([
+    ['Estado', 'new'],
+    ['Origen', 'bot_derived'],
+    ['CUIT', 'true'],
+  ])('resets offset to 0 when the %s filter changes', async (filtro, valor) => {
+    mockPendingPage({ total: 137, offset: 0 });
+    const user = setupUserWithClock();
+    await abrirPendientes(user);
+    await screen.findByText(/mostrando 1-50 de 137 pendientes/);
+    mockPendingPage({ total: 137, offset: 50 });
+    await user.click(screen.getByRole('button', { name: /siguiente/i }));
+    await waitFor(() => expect(ultimaPedida().offset).toBe(50));
+
+    mockPendingPage({ total: 3, offset: 0 });
+    await user.selectOptions(screen.getByRole('combobox', { name: filtro }), valor);
+
+    await waitFor(() => {
+      expect(ultimaPedida().offset).toBe(0);
+      expect(screen.getByText(/mostrando 1-3 de 3 pendientes/)).toBeInTheDocument();
+    });
+  });
+});

@@ -6,7 +6,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import appSource from '../App.jsx?raw';
-import sidebarSource from '../components/Sidebar.jsx?raw';
+import sidebarSource from './sidebarMenu.js?raw';
 import {
   SCREENS,
   EXCLUDED_ROUTES,
@@ -216,7 +216,18 @@ describe('Ventas por fuera screens (ODD vpf-metricas-canal-fe S4/S5/C4)', () => 
   });
 
   it('opens Métricas ML with either permission and lists the PDF loads and the excluded-salespeople admin', () => {
-    expect(byPath.get('/metricas-ml').permisos).toEqual(['ml_metricas.ver', 'ventas_ml.ver_dashboard', 'ventas_fuera.ver_metricas_pdf']);
+    expect(byPath.get('/metricas-ml').permisos).toEqual([
+      'ml_metricas.ver',
+      'ventas_ml.ver_dashboard',
+      'ventas_fuera.ver_metricas_pdf',
+      'ml_publicaciones.ver_auditoria_stock',
+    ]);
+    // The stock audit's own screen (owner 16/12), under Reportes, with its own permission.
+    expect(byPath.get('/auditoria-stock')).toMatchObject({
+      label: 'Auditoría de stock',
+      section: 'Reportes',
+      permisos: ['ml_publicaciones.ver_auditoria_stock'],
+    });
     expect(byPath.get('/metricas-ml/cargas')).toMatchObject({
       label: 'Cargas de PDF',
       section: 'Reportes',
@@ -253,6 +264,7 @@ describe('sidebar sections (owner 2026-11-05: Reportes is only for reports)', ()
   it.each([
     ['/ml-publicaciones', 'Productos'],
     ['/ml-repair-control', 'Productos'],
+    ['/tienda-nube/vinculaciones', 'Productos'],
     ['/gestion-full', 'Operaciones'],
     ['/novedades', 'Ayuda'],
     ['/ayuda', 'Ayuda'],
@@ -283,7 +295,7 @@ describe('screen catalog shape', () => {
 
   it('marks the pm_scope-filtered screens as data-scoped', () => {
     const dataPaths = SCREENS.filter((s) => s.scope === 'data').map((s) => s.path).sort();
-    expect(dataPaths).toEqual(['/consultas/ranking', '/dashboard-metricas-ml', '/metricas-ml']);
+    expect(dataPaths).toEqual(['/auditoria-stock', '/consultas/ranking', '/dashboard-metricas-ml', '/metricas-ml']);
   });
 });
 
@@ -292,7 +304,7 @@ describe('permission category labels', () => {
     for (const categoria of [
       'productos', 'ventas_ml', 'ventas_fuera', 'ventas_tn', 'clientes', 'administracion', 'reportes',
       'configuracion', 'alertas', 'envios_flex', 'rrhh', 'tickets', 'documentos', 'administracion_sector',
-      'rma', 'ml_ops', 'consultas', 'promos', 'pxq', 'deposito_sector', 'tesoreria', 'etiquetas',
+      'rma', 'ml_ops', 'consultas', 'promos', 'pxq', 'deposito_sector', 'tesoreria', 'etiquetas', 'odoo', 'crm',
     ]) {
       expect(CATEGORIAS_PERMISO[categoria], categoria).toBeTruthy();
     }
@@ -353,6 +365,9 @@ describe('extra permissions map (PERMISOS_ADICIONALES)', () => {
     // The PxQ tiers show in Publicaciones ML's product panel too (ProductPxq).
     expect(donde('pxq.ver')).toEqual(['/productos', '/ml-publicaciones']);
     expect(donde('deposito.despachar_retiro')).toEqual(['/administracion/compras']);
+    // Vinculaciones TN (tn-vinculaciones S4): corrections follow the tn prefix; the pilot gate acts there too.
+    expect(donde('tn.vinculaciones.corregir')).toEqual(['/tienda-nube/vinculaciones']);
+    expect(donde('admin.gestionar_tn_publicacion')).toEqual(['/tienda-nube/vinculaciones', '/items-sin-mla']);
   });
 
   it('pins the "Otros permisos" set for a realistic payload: one code per mapped prefix plus the known leftovers', () => {

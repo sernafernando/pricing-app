@@ -149,7 +149,6 @@ export const HARDCODED_COLOR_ALLOWLIST = [
   'src/pages/Productos.css',
   'src/pages/Productos.module.css',
   'src/pages/RRHHCuentaCorriente.module.css',
-  'src/pages/RRHHCumpleanos.module.css',
   'src/pages/RRHHHorarios.module.css',
   'src/pages/RRHHHorasExtras.module.css',
   'src/pages/RRHHPresentismo.module.css',

@@ -24,7 +24,9 @@ from app.models.mercadolibre_item_publicado import MercadoLibreItemPublicado
 from app.models.ml_publication_snapshot import MLPublicationSnapshot
 from app.models.publicacion_repair import PublicacionRepairEvent, PublicacionRepairRun
 from app.models.ml_publication_link import MlPublicationLink
+from app.models.clasica_auto_delete import ClasicaAutoDeleteOverride, ClasicaAutoDeleteSettings, ClasicaPriceDeletion
 from app.models.ml_publicaciones_preset import MlPublicacionesLayout, MlPublicacionesPreset
+from app.models.usuario_menu_preferencias import UsuarioMenuPreferencias
 
 from app.models.producto_propio import ProductoPropio
 from app.models.producto_spec import ProductoSpec, ProductoSpecValor
@@ -113,13 +115,17 @@ from app.models.rma_claim_ml import RmaClaimML
 from app.models.rma_claim_ml_message import RmaClaimMLMessage
 from app.models.colecta import Colecta
 from app.models.etiqueta_colecta import EtiquetaColecta
+from app.models.preparacion_etiquetas_config import PreparacionEtiquetasConfig, PreparacionEtiquetasConfigHistorial
+from app.models.preparacion_impresion_lote import PreparacionImpresionLote
+from app.models.preparacion_impresion import PreparacionImpresion, PreparacionImpresionEnvio
+from app.models.etiqueta_pdf import EtiquetaPdf
 from app.models.weather_history import WeatherHistory
 
 # RRHH — Recursos Humanos
 from app.models.empresa import Empresa
 from app.models.ml_tienda_oficial import MlTiendaOficial
 from app.models.marca_visible_excepcion import MarcaVisibleExcepcion
-from app.models.rrhh_empleado import RRHHEmpleado, EstadoEmpleado
+from app.models.rrhh_empleado import RRHHEmpleado, RRHHEmpleadoInterno, EstadoEmpleado
 from app.models.rrhh_schema_legajo import RRHHSchemaLegajo
 from app.models.rrhh_tipo_documento import RRHHTipoDocumento
 from app.models.rrhh_documento import RRHHDocumento
@@ -236,7 +242,23 @@ from app.models.costo_si import (
 )
 from app.models.ml_costo_si import MlCostoSiDirty, MlOrderItemCostoBackup
 from app.models.web_transferencia import WebTransferenciaCambio, WebTransferenciaEstado
-from app.models.whatsapp import WhatsappChat, WhatsappMessage, WhatsappPhone
+from app.models.nubimetrics import NubimetricsCache, NubimetricsCupo
+from app.models.whatsapp import (
+    WhatsappAccesoCliente,
+    WhatsappChat,
+    WhatsappDerivacion,
+    WhatsappEnvio,
+    WhatsappFamiliar,
+    WhatsappMessage,
+    WhatsappNumeroInterno,
+    WhatsappPhone,
+)
+from app.models.whatsapp_carpetas import (
+    WhatsappCarpeta,
+    WhatsappChatCarpeta,
+    WhatsappChatEtiqueta,
+    WhatsappEtiqueta,
+)
 from app.models.sell_in import (
     SellInBonoConsumo,
     SellInBonoDirty,
@@ -265,6 +287,7 @@ from app.models.tactical import (
     TacticalTienda,
 )
 from app.models.sell_dirty import SellDirty
+from app.models.costo_d_dirty import CostoDDirty, CostoDGrupoDirty
 from app.models.combo_componente import ComboComponente, ComboComponenteHistorial
 
 # Compras v2 — NCs locales
@@ -280,6 +303,7 @@ from app.models.purchase_order_detail import PurchaseOrderDetail
 # Compras — Recepción de mercadería por depósito (Slice A)
 from app.models.pedido_compra_ingresos import PedidoCompraIngreso
 from app.models.pedido_compra_arribo_progreso import PedidoCompraArriboProgreso
+from app.models.pedido_compra_sobrante import PedidoCompraSobrante
 from app.models.pedido_compra_linea_facturada import PedidoCompraLineaFacturada
 from app.models.pedido_compra_linea_facturada_ct import PedidoCompraLineaFacturadaCt
 
@@ -302,6 +326,7 @@ from app.models.catalog_competition_refresh_pending import CatalogCompetitionRef
 
 # Per-sale discounts (ml-ads-cupones-display T3a); registered for the same reason.
 from app.models.ml_order_discounts import MlOrderDiscountLine, MlOrderDiscounts, MlOrderDiscountsState
+from app.models.ml_coupon_campaign import MlCouponAssignment, MlCouponCampaign
 
 # MCP server OAuth storage (app/mcp); registered for the same reason.
 from app.models.mcp_oauth import McpConnection, McpOAuthRequest, McpToken, McpToolCall
@@ -309,7 +334,42 @@ from app.models.mcp_write import McpWriteAction, McpWritePlan
 
 from app.models.cliente_contacto import ClienteContacto, ClienteVendedor
 
+# Anura call history (anura-etapa1); registered for the same reason.
+from app.models.anura import AnuraCredencial, AnuraCuenta, AnuraLlamada, AnuraSyncEstado
+from app.models.odoo_credencial import OdooCredencial, OdooSyncPendiente
+from app.models.odoo_cliente import OdooCliente
+from app.models.cliente_condicion_iva import ClienteCondicionIva, ClienteCondicionIvaHistorial
+from app.models.odoo_aviso import OdooAvisoEnviado, OdooAvisoRegistro, OdooAvisoUsuario
+
+# CRM daily activity per seller (crm-d4 D4a); registered for the same reason.
+from app.models.crm_actividad import CrmActividadDiaria
+from app.models.crm_clasificacion import CrmClasificacion
+
+# CRM pipeline: stages, opportunities and their history (crm-d4 D4b); registered for the same reason.
+from app.models.crm_oportunidades import CrmEtapa, CrmOportunidad, CrmOportunidadHistorial
+
+# Company mailboxes (mail-imap E1); registered for the same reason.
+from app.models.mail_buzon import MailBuzon, MailBuzonAsignacion
+from app.models.mail_mensaje import MailAdjunto, MailMensaje, MailSyncEstado
+from app.models.mail_envio import MailBorrador, MailEnvio
+from app.models.mail_borrado import MailBorrado
+from app.models.mail_dominio import MailDominio
+from app.models.mail_firma import MailFirma
+
+# Each seller's GBP web-service user (gbp-ws-vendedores); registered for the same reason.
+from app.models.gbp_ws_vendedor import GbpWsVendedor
+
+# Per-variant TN links, baseline and push log (tn-vinculaciones T1); registered for the same reason.
+from app.models.tn_vinculaciones import TnPushLog, TnPushPendiente, TnSyncCampo, TnVinculoVariante
+
+# The shadow of "Pricing creates each TN order in GBP" (tn-pedidos-sombra); registered for the same reason.
+from app.models.tn_order_gbp import TnOrderGbp
+
 __all__ = [
+    "TnOrderGbp",
+    "ClasicaAutoDeleteOverride",
+    "ClasicaAutoDeleteSettings",
+    "ClasicaPriceDeletion",
     "ProductoERP",
     "ProductoPricing",
     "ProductoPrecioOrigen",
@@ -414,6 +474,7 @@ __all__ = [
     "WeatherHistory",
     # RRHH
     "RRHHEmpleado",
+    "RRHHEmpleadoInterno",
     "EstadoEmpleado",
     "RRHHSchemaLegajo",
     "RRHHTipoDocumento",
@@ -508,6 +569,7 @@ __all__ = [
     # Compras — Recepción de mercadería por depósito
     "PedidoCompraIngreso",
     "PedidoCompraArriboProgreso",
+    "PedidoCompraSobrante",
     "PedidoCompraLineaFacturada",
     "PedidoCompraLineaFacturadaCt",
     # Tesorería — Módulo de Cheques
@@ -527,6 +589,7 @@ __all__ = [
     "RolEquipo",
     "MlPublicationLink",
     "MlPublicacionesLayout",
+    "UsuarioMenuPreferencias",
     "MlPublicacionesPreset",
     "MlItemRelation",
     "MLCatalogCompetition",
@@ -574,6 +637,8 @@ __all__ = [
     "TacticalLineaFactura",
     "TacticalTienda",
     "SellDirty",
+    "CostoDDirty",
+    "CostoDGrupoDirty",
     "ComboComponente",
     "ComboComponenteHistorial",
     "ProductoPropio",
@@ -603,6 +668,8 @@ __all__ = [
     "GestionFullUnidadesCaja",
     "MlFulfillmentLastInbound",
     "MlOrderDiscounts",
+    "MlCouponCampaign",
+    "MlCouponAssignment",
     "MlOrderDiscountLine",
     "MlOrderDiscountsState",
     "McpConnection",
@@ -625,6 +692,55 @@ __all__ = [
     "WebTransferenciaCambio",
     "WebTransferenciaEstado",
     "WhatsappChat",
+    "WhatsappDerivacion",
+    "WhatsappEnvio",
+    "WhatsappFamiliar",
     "WhatsappMessage",
+    "WhatsappNumeroInterno",
     "WhatsappPhone",
+    "WhatsappCarpeta",
+    "WhatsappChatCarpeta",
+    "WhatsappChatEtiqueta",
+    "WhatsappEtiqueta",
+    "NubimetricsCache",
+    "NubimetricsCupo",
+    "WhatsappAccesoCliente",
+    "AnuraCredencial",
+    "AnuraCuenta",
+    "AnuraLlamada",
+    "AnuraSyncEstado",
+    "CrmEtapa",
+    "CrmOportunidad",
+    "CrmOportunidadHistorial",
+    "GbpWsVendedor",
+    "MailBuzon",
+    "MailBuzonAsignacion",
+    "MailAdjunto",
+    "MailMensaje",
+    "MailSyncEstado",
+    "MailBorrador",
+    "MailEnvio",
+    "MailBorrado",
+    "MailDominio",
+    "MailFirma",
+    "TnVinculoVariante",
+    "TnSyncCampo",
+    "TnPushLog",
+    "TnPushPendiente",
+    "CrmActividadDiaria",
+    "CrmClasificacion",
+    "OdooCredencial",
+    "OdooCliente",
+    "ClienteCondicionIva",
+    "ClienteCondicionIvaHistorial",
+    "OdooSyncPendiente",
+    "OdooAvisoUsuario",
+    "OdooAvisoRegistro",
+    "OdooAvisoEnviado",
+    "PreparacionEtiquetasConfig",
+    "PreparacionEtiquetasConfigHistorial",
+    "PreparacionImpresionLote",
+    "PreparacionImpresion",
+    "PreparacionImpresionEnvio",
+    "EtiquetaPdf",
 ]

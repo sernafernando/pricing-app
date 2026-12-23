@@ -23,6 +23,7 @@ from app.tickets.models.sector import Sector
 from app.tickets.models.ticket import PrioridadTicket, Ticket
 from app.tickets.models.tipo_ticket import TipoTicket
 from app.tickets.models.workflow import EstadoTicket, Workflow
+from tests.tickets._visibilidad import ver_ticket
 
 ENDPOINT = "/api/tickets/tickets/{id}/propuestas"
 _seq = [0]
@@ -124,6 +125,7 @@ class TestListarPropuestasPendientes:
         otro_ticket = _make_ticket(db, rol_ventas)
         usuario = _make_usuario(db, rol_ventas)
         _give_permiso(db, usuario, "tickets.ver")
+        ver_ticket(db, usuario, ticket)
 
         pendiente = _make_propuesta(db, ticket, "severidad", "mayor", 0.82)
         # Human-confirmed (`confirmado_por_id` set) — a decision a person
@@ -149,6 +151,7 @@ class TestListarPropuestasPendientes:
         ticket = _make_ticket(db, rol_ventas)
         usuario = _make_usuario(db, rol_ventas)
         _give_permiso(db, usuario, "tickets.ver")
+        ver_ticket(db, usuario, ticket)
 
         pendiente = _make_propuesta(db, ticket, "severidad", "mayor", 0.82)
         ia_auto = _make_propuesta(db, ticket, "urgencia", "alta", 0.91, estado="confirmada", confirmado_por_id=None)
@@ -168,6 +171,7 @@ class TestListarPropuestasPendientes:
         ticket = _make_ticket(db, rol_ventas)
         usuario = _make_usuario(db, rol_ventas)
         _give_permiso(db, usuario, "tickets.ver")
+        ver_ticket(db, usuario, ticket)
         _make_propuesta(db, ticket, "severidad", "mayor", 0.82)
 
         resp = client.get(ENDPOINT.format(id=ticket.id), headers=_headers(usuario))
@@ -185,14 +189,15 @@ class TestListarPropuestasPendientes:
         assert resp.status_code == 200
         assert len(resp.json()) == 1
 
-    def test_unrelated_user_without_tickets_ver_gets_403(self, client, db, rol_ventas):
+    def test_unrelated_user_without_tickets_ver_gets_404(self, client, db, rol_ventas):
+        """A ticket the user cannot open answers like a missing one (no id probing)."""
         ticket = _make_ticket(db, rol_ventas)
         usuario = _make_usuario(db, rol_ventas)
         _make_propuesta(db, ticket, "severidad", "mayor", 0.82)
 
         resp = client.get(ENDPOINT.format(id=ticket.id), headers=_headers(usuario))
 
-        assert resp.status_code == 403
+        assert resp.status_code == 404
 
     def test_unknown_ticket_returns_404(self, client, db, rol_ventas):
         usuario = _make_usuario(db, rol_ventas)
@@ -217,6 +222,7 @@ class TestTicketResponseIncludesProvenance:
         db.commit()
         usuario = _make_usuario(db, rol_ventas)
         _give_permiso(db, usuario, "tickets.ver")
+        ver_ticket(db, usuario, ticket)
 
         resp = client.get(f"/api/tickets/tickets/{ticket.id}", headers=_headers(usuario))
 
@@ -242,6 +248,7 @@ class TestPropuestaResponseExposesEjemplosUsados:
         ticket = _make_ticket(db, rol_ventas)
         usuario = _make_usuario(db, rol_ventas)
         _give_permiso(db, usuario, "tickets.ver")
+        ver_ticket(db, usuario, ticket)
 
         con_ejemplos = _make_propuesta(db, ticket, "severidad", "mayor", 0.82)
         con_ejemplos.ejemplos_usados = 3

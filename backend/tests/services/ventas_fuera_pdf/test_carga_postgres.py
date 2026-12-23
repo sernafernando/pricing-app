@@ -27,6 +27,7 @@ from app.models.producto import ProductoERP
 from app.models.tb_item import TBItem
 from app.models.tipo_cambio import TipoCambio
 from app.models.venta_fuera_pdf import (
+    VentaFueraGbpRespaldo,
     VentaFueraCodigoMapeo,
     VentaFueraLineaOverride,
     VentaFueraOperacion,
@@ -46,6 +47,8 @@ EMPRESA = "GRUPO GAUSS SRL"
 TABLAS = [
     VentaFueraPdfCarga.__table__,
     VentaFueraOperacion.__table__,
+    # The metrics marker `--aplicar` writes (`vigencia.gbp_desde`, incident 11/12).
+    VentaFueraGbpRespaldo.__table__,
     VentaFueraOperacionLinea.__table__,
     VentaFueraPdfAlcance.__table__,
     VentaFueraPdfResumenDocumento.__table__,
@@ -296,6 +299,79 @@ class TestControlConElResumen:
 
         assert _ops(db) == []
 
+    def test_a_summary_with_a_shorter_range_holding_the_same_documents_is_accepted(
+        self, db: Session, detallada, resumen
+    ) -> None:
+        # Owner 09/12: GBP printed the detailed report as 01/12-31/12 and the summary as 01/12-05/12 for the same
+        # documents. The detailed keeps its declared range; the pair matches by the dates of its documents.
+        corte = date(2025, 3, 5)
+        hasta_el_5 = dataclasses.replace(detallada, documentos=[d for d in detallada.documentos if d.fecha <= corte])
+        resumen_corto = dataclasses.replace(
+            resumen, hasta=corte, documentos=[d for d in resumen.documentos if d.fecha <= corte]
+        )
+
+        resultado = _cargar(db, hasta_el_5, resumen_corto)
+
+        assert resultado.documentos == len(hasta_el_5.documentos) > 0
+        assert (resultado.desde, resultado.hasta) == (date(2025, 3, 1), date(2025, 3, 31))
+        assert not any("no está en" in aviso for aviso in resultado.avisos)
+
+    def test_a_summary_document_outside_the_detailed_range_is_refused(self, db: Session, detallada, resumen) -> None:
+        tarde = dataclasses.replace(resumen.documentos[0], numero=99999999, fecha=date(2025, 4, 2))
+        mas_largo = dataclasses.replace(resumen, hasta=date(2025, 4, 30), documentos=[*resumen.documentos, tarde])
+
+        with pytest.raises(CargaInvalida, match="no corresponde al detallado"):
+            _cargar(db, detallada, mas_largo)
+
+        assert _ops(db) == []
+
+    def test_regression_a_shorter_summary_still_replaces_the_whole_detailed_header_range(
+        self, db: Session, detallada, resumen
+    ) -> None:
+        # The detailed's header range (01-31), not its documents' dates nor the summary's range, decides what is
+        # replaced: an operation of the same salesperson on day 20 that the new detailed does not hold is deleted.
+        corte = date(2025, 3, 5)
+        hasta_el_5 = dataclasses.replace(detallada, documentos=[d for d in detallada.documentos if d.fecha <= corte])
+        resumen_corto = dataclasses.replace(
+            resumen, hasta=corte, documentos=[d for d in resumen.documentos if d.fecha <= corte]
+        )
+        primera = _cargar(db, detallada, resumen)
+        _otra(db, primera.carga_id, numero=20, fecha=date(2025, 3, 20))
+
+        _cargar(db, hasta_el_5, resumen_corto)
+        db.expire_all()
+
+        assert [op for op in _ops(db) if op.punto_venta == 99] == []
+        assert all(op.fecha <= corte for op in _ops(db))
+
+    def test_the_refusal_names_the_document_outside_the_other_report_range(
+        self, db: Session, detallada, resumen
+    ) -> None:
+        corto = dataclasses.replace(resumen, hasta=date(2025, 3, 30))
+        fuera = next(d for d in detallada.documentos if d.fecha == date(2025, 3, 31))
+        nombre = f"{fuera.tipo} {fuera.letra} {fuera.punto_venta:05d}-{fuera.numero:08d}"
+
+        with pytest.raises(CargaInvalida) as detallado_fuera:
+            _cargar(db, detallada, corto)
+
+        tarde = dataclasses.replace(resumen.documentos[0], numero=99999999, fecha=date(2025, 4, 2))
+        largo = dataclasses.replace(resumen, hasta=date(2025, 4, 30), documentos=[*resumen.documentos, tarde])
+        with pytest.raises(CargaInvalida) as resumen_fuera:
+            _cargar(db, detallada, largo)
+
+        assert f"el comprobante {nombre} del 31/03/2025 está fuera del rango del resumen" in str(detallado_fuera.value)
+        assert "el comprobante Fc A 00008-99999999 del 02/04/2025 está fuera del rango del detallado" in str(
+            resumen_fuera.value
+        )
+
+    def test_an_empty_summary_of_another_range_is_refused(self, db: Session, detallada, resumen) -> None:
+        vacio = dataclasses.replace(resumen, desde=date(2025, 4, 1), hasta=date(2025, 4, 30), documentos=[])
+
+        with pytest.raises(CargaInvalida, match="no corresponde al detallado"):
+            _cargar(db, detallada, vacio)
+
+        assert _ops(db) == []
+
     def test_documents_missing_in_either_report_are_warned(self, db: Session, detallada, resumen) -> None:
         sin_uno = dataclasses.replace(resumen, documentos=[d for d in resumen.documentos if d.numero != 17982])
         extra = dataclasses.replace(resumen.documentos[0], numero=99999999)
@@ -439,3 +515,101 @@ class TestProducto:
         assert len(listar_operaciones(db, EMPRESA, date(2025, 3, 1), date(2025, 3, 31), "Carla Ejempl")) == 166
         assert listar_operaciones(db, EMPRESA, date(2025, 3, 1), date(2025, 3, 31), "Carla") == []
         assert un_dia and all(op.fecha == date(2025, 3, 13) for op in un_dia)
+
+
+def _gbp(db: Session, doc, numero=None) -> int:
+    """A live GBP operation (origen 'gbp', no upload) of `doc`'s salesperson and date, keyed by `doc` or `numero`."""
+    op = VentaFueraOperacion(
+        carga_id=None,
+        origen="gbp",
+        ct_transaction=990000 + (numero or doc.numero),
+        empresa=EMPRESA,
+        vendedor=doc.vendedor,
+        cliente="Cliente GBP",
+        tipo=doc.tipo,
+        letra=doc.letra,
+        punto_venta=doc.punto_venta,
+        numero=numero or doc.numero,
+        fecha=doc.fecha,
+        importe=Decimal("121"),
+        saldo=0,
+        total_lineas=Decimal("100"),
+        recargo_financiero=0,
+    )
+    db.add(op)
+    db.flush()
+    return op.id
+
+
+def _marcador(db: Session, desde: date) -> None:
+    """The backup `--aplicar` writes with the GBP load: applied, not restored, it switches metrics to GBP from `desde`."""
+    db.execute(
+        text(
+            "INSERT INTO ventas_fuera_gbp_respaldos (desde, hasta, datos, aplicado_at)"
+            " VALUES (:d, '2099-12-31', '{}', now())"
+        ),
+        {"d": desde},
+    )
+    db.flush()
+
+
+def test_before_aplicar_an_upload_never_replaces_nor_duplicates_a_gbp_operation(db: Session, detallada) -> None:
+    """Live-GBP slice 3 (owner L0212-gbp-9 d, "queda para control"): a GBP operation in the PDF's scope stays as it is.
+    Before `--aplicar` switches metrics (no marker) every operation counts, so the PDF's copy of a document GBP already
+    holds is not stored (it would count twice), whatever empresa label holds it (incident 11/12 A2)."""
+    primero = detallada.documentos[0]
+    tomado, aparte = _gbp(db, primero), _gbp(db, primero, numero=99999999)
+
+    resultado = _cargar(db, detallada)
+
+    gbp = {op.id: op for op in _ops(db) if op.origen == "gbp"}
+    assert set(gbp) == {tomado, aparte} and gbp[tomado].cliente == "Cliente GBP"
+    pdf = [op for op in _ops(db) if op.origen == "pdf"]
+    assert len(pdf) == len(detallada.documentos) - 1
+    assert primero.clave not in {(op.tipo, op.letra, op.punto_venta, op.numero) for op in pdf}
+    assert any("ya están cargados desde GBP" in aviso for aviso in resultado.avisos)
+    # GGA: "N nuevos" counts only the documents actually stored, never the ones GBP already holds.
+    assert resultado.reemplazo["nuevos"] == len(detallada.documentos) - 1
+
+
+def test_after_aplicar_every_pdf_document_is_stored_as_control(db: Session, detallada) -> None:
+    """Incident 11/12 (owner: "PDFs are a CONTROL source: don't delete them"): once `--aplicar` switched metrics to GBP
+    from D, an upload stores every document (re-uploading replaces its own previous copy, never a GBP operation); from
+    D on they are a control only, and the result says GBP is the source for them."""
+    _marcador(db, min(doc.fecha for doc in detallada.documentos))
+    _cargar(db, detallada)
+    gbp = _gbp(db, detallada.documentos[0], numero=99999999)
+
+    resultado = _cargar(db, detallada)
+
+    assert len([op for op in _ops(db) if op.origen == "pdf"]) == len(detallada.documentos)
+    assert [op.id for op in _ops(db) if op.origen == "gbp"] == [gbp]
+    assert any(f"{len(detallada.documentos)} documento(s) del PDF se toman de GBP" in a for a in resultado.avisos)
+
+
+def test_a_pdf_of_a_company_gbp_does_not_load_live_still_loads(
+    db: Session, detallada, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """GGA: a GBP operation of another document leaves the PDF's documents alone: before `--aplicar` they all load as
+    always. (Premise changed by incident 11/12: the switch is no longer per company nor per date, it is the marker
+    `--aplicar` writes; see `test_after_aplicar_every_pdf_document_is_stored_as_control`.)"""
+    _gbp(db, detallada.documentos[0], numero=99999999)
+
+    resultado = _cargar(db, detallada)
+
+    assert len([op for op in _ops(db) if op.origen == "pdf"]) == len(detallada.documentos)
+    assert not any("en vivo desde GBP" in aviso for aviso in resultado.avisos)
+
+
+def test_the_summary_never_writes_on_a_live_gbp_operation(db: Session, detallada, resumen) -> None:
+    """GGA: the summary's control fields (customer, condition, summary amount, cheque surcharge) are a PDF's, never
+    written on a GBP operation with the same document."""
+    primero = detallada.documentos[0]
+    assert primero.clave in {doc.clave for doc in resumen.documentos}
+    tomado = _gbp(db, primero)
+
+    _cargar(db, detallada, resumen)
+
+    db.expire_all()
+    op = db.get(VentaFueraOperacion, tomado)
+    assert (op.cliente, op.importe_resumen, op.recargo_financiero) == ("Cliente GBP", None, 0)

@@ -15,23 +15,38 @@ from datetime import time, timedelta
 from typing import List, Optional, Protocol, Tuple
 
 from app.workers.context import JobResult, WorkerContext
+from app.workers.handlers.anura_llamadas import sync as _anura_llamadas
 from app.workers.handlers.combos_sync import sync as _combos_sync
+from app.workers.handlers.mail_idle import idle_handler as _mail_idle
+from app.workers.handlers.mail_sync import sync as _mail_sync
 from app.workers.handlers.compras_factura_cargada import (
     factura_cargada_alerts as _compras_factura_cargada_alerts,
 )
 from app.workers.handlers.ml_orders_quarantine import quarantine_retry as _ml_orders_quarantine_retry
+from app.workers.handlers.ml_shipments_refresh import refresh_open as _ml_shipments_refresh_open
+from app.workers.handlers.odoo_sync import reconcile as _odoo_reconcile
+from app.workers.handlers.odoo_sync import sync_usuario as _odoo_sync_usuario
 from app.workers.handlers.order_metrics import divergence as _order_metrics_divergence
 from app.workers.handlers.order_metrics import drain as _order_metrics_drain
 from app.workers.handlers.order_metrics import reconcile as _order_metrics_reconcile
 from app.workers.handlers.producto_specs_preload import preload as _producto_specs_preload
+from app.workers.handlers.odoo_clientes import handler as _odoo_clientes
+from app.workers.handlers.odoo_cumpleanos import odoo_cumpleanos as _odoo_cumpleanos
 from app.workers.handlers.rrhh_horas_extras import horas_extras as _rrhh_horas_extras
 from app.workers.handlers.sell_drain import drain as _sell_drain
 from app.workers.handlers.sell_in_bono import bono as _sell_in_bono
 from app.workers.handlers.sell_out_drain import drain as _sell_out_drain
 from app.workers.handlers.tienda_nube_orders import orders as _tienda_nube_orders
 from app.workers.handlers.tienda_nube_sync import sync as _tienda_nube_sync
+from app.workers.handlers.tn_pedidos_gbp import handler as _tn_pedidos_gbp
+from app.workers.handlers.tn_pedidos_sombra import handler as _tn_pedidos_sombra
+from app.workers.handlers.tn_vinculaciones import handler as _tn_vinculaciones
+from app.workers.handlers.tn_vinculaciones_push import handler as _tn_vinculaciones_push
+from app.workers.handlers.tn_vinculaciones_revision import handler as _tn_vinculaciones_revision
 from app.workers.handlers.tp_cost_fill import fill as _tp_cost_fill
+from app.workers.handlers.ventas_fuera_gbp_vivo import vivo as _ventas_fuera_gbp_vivo
 from app.workers.handlers.web_transferencia_recalc import web_transferencia_recalc as _web_transferencia_recalc
+from app.workers.handlers.whatsapp_media_prefetch import prefetch as _whatsapp_media_prefetch
 from app.workers.handlers.whatsapp_reconcile import reconcile as _whatsapp_reconcile
 
 
@@ -76,6 +91,21 @@ class JobHandler(Protocol):
 # tn-ventas-directo PR 1 appends `tienda_nube.orders` (every 10 min, all day; TN orders from the TN API, no ERP).
 # web-transf-congruente appends `web_transf.recalc` (notify-driven + every 5 min; web prices follow the dollar).
 # waha-etapa1 PR1 appends `whatsapp.reconcile` (own thread, every 5 min; GET-only WAHA poll, no cron).
+# anura-etapa1 appends `anura.llamadas` (every 5 min, own thread; Anura call history, no cron).
+# waha-bandeja B3c appends `whatsapp.media_prefetch` (own thread, every 2 min; new messages' media into the cache).
+# metricas-fuera-gbp-en-vivo appends `ventas_fuera.gbp_vivo` (every 5 min; por fuera operations live from GBP).
+# odoo P2 appends `odoo_sync_usuario` (notify-driven + every 1 min) and `odoo_reconcile` (daily 03:20).
+# L-cumple appends `odoo.cumpleanos` (notify-driven + daily 03:25; birthday events in Odoo as the system operator).
+# cargador-clientes PR3 appends `odoo.clientes` (notify-driven + every 1 min; Odoo partners of new customers, retried).
+# tn-vinculaciones T1 appends `tienda_nube.vinculaciones` (every hour; GBP's TN links into tn_vinculos_variante).
+# tn-vinculaciones T3 appends `tienda_nube.vinculaciones_push` (every 1 min since the push outbox: drains
+# tn_push_pendiente; pilot price/stock: shadow log, pushes only with TN_PUSH_PILOTO_HABILITADO) and
+# `tienda_nube.vinculaciones_revision` (daily 03:00; enqueues every linked item for that drain).
+# etiquetas-ml-impresas appends `ml_shipments.refresh_open` (every 2 min: re-reads open ML shipments from ML).
+# tn-pedidos-sombra appends `tienda_nube.orders_shadow` (every 10 min; the GBP order Pricing would send for each TN order,
+# compared with GBP's own; writes only tn_order_gbp, nothing to GBP or TN).
+# tn-pedidos-gbp appends `tienda_nube.orders_gbp` (every 5 min; creates the shadow's orders in GBP, only while the switch
+# of the "Pedidos" tab is ON; OFF makes no GBP call).
 REGISTRY: List[JobHandler] = [
     _order_metrics_drain,
     _order_metrics_reconcile,
@@ -93,6 +123,21 @@ REGISTRY: List[JobHandler] = [
     _tienda_nube_orders,
     _web_transferencia_recalc,
     _whatsapp_reconcile,
+    _anura_llamadas,
+    _ventas_fuera_gbp_vivo,
+    _whatsapp_media_prefetch,
+    _odoo_sync_usuario,
+    _odoo_reconcile,
+    _odoo_cumpleanos,
+    _mail_sync,
+    _odoo_clientes,
+    _mail_idle,
+    _tn_vinculaciones,
+    _tn_vinculaciones_push,
+    _tn_vinculaciones_revision,
+    _ml_shipments_refresh_open,
+    _tn_pedidos_sombra,
+    _tn_pedidos_gbp,
 ]
 
 # The ML publications store runs in its OWN process (`pricing-worker-ml.service`,
@@ -113,7 +158,9 @@ def __getattr__(name: str) -> List[JobHandler]:
             from app.workers.handlers.ml_ads import ads
             from app.workers.handlers.ml_billing import billing
             from app.workers.handlers.ml_order_discounts import discounts
+            from app.workers.handlers.ml_coupon_campaigns import coupon_campaigns
             from app.workers.handlers.catalog_competition_refresh import catalog_competition_refresh
+            from app.workers.handlers.clasica_auto_delete import auto_delete as clasica_auto_delete
             from app.workers.handlers.ml_hay_mejores import boundaries as hay_mejores_boundaries
             from app.workers.handlers.ml_promo_refresh import promo_refresh
             from app.workers.handlers.ml_publications import (
@@ -149,6 +196,8 @@ def __getattr__(name: str) -> List[JobHandler]:
                 billing,
                 # ml-ads-cupones-display T3a: per-sale discounts (coupons) of the sales paid with one.
                 discounts,
+                # ml-coupon-campaigns S2: hourly copy of ML's seller coupon campaigns for the Cupones tab.
+                coupon_campaigns,
                 # Gestión Full Target: Sat–Sun drip of INBOUND_RECEPTION snapshots.
                 gestion_full_inbound,
                 # Gestión Full envíos: every 3h reconcile open inbound_ids.
@@ -167,6 +216,9 @@ def __getattr__(name: str) -> List[JobHandler]:
                 # 06:00 in the drain pass; reads the ML store's Full, so it lives in this process, never in REGISTRY;
                 # registered before the repair ticks, which stay last).
                 stock_snapshot,
+                # clasica-auto-delete: the daily automatic Clásica price deletion (06:30, after the stock photo it
+                # reads; reads the ML store's publications, no ML call; registered before the repair ticks).
+                clasica_auto_delete,
                 # publicaciones-repair: conditional envio/sku ticks under the shared Pacer.
                 envio_repair,
                 sku_repair,

@@ -26,6 +26,15 @@ vi.mock('react-router-dom', async () => ({
 }));
 
 vi.mock('../../services/api', () => ({
+  // The audit's table imports these from Publicaciones ML's cells; never called here.
+  preciosAPI: {},
+  promocionesAPI: {},
+  offsetsGananciaAPI: {},
+  mlItemOverridesAPI: {},
+  productoBanlistAPI: {},
+  productosPropiosAPI: {},
+  // The stock audit's panels import it; this test denies their permission (MetricasML.auditoria.test.jsx has them).
+  publicacionesMlAPI: { stockAudit: vi.fn(), items: vi.fn() },
   default: { get: vi.fn(), post: vi.fn(), interceptors: { request: { use: vi.fn() }, response: { use: vi.fn() } } },
   productosAPI: {
     marcas: vi.fn(() => Promise.resolve({ data: { marcas: [] } })),
@@ -38,7 +47,7 @@ vi.mock('../../services/api', () => ({
 }));
 
 vi.mock('../../contexts/PermisosContext', () => ({
-  usePermisos: () => ({ permisos: [], tienePermiso: () => true, cargandoPermisos: false }),
+  usePermisos: () => ({ permisos: [], tienePermiso: (code) => code !== 'ml_publicaciones.ver_auditoria_stock', cargandoPermisos: false }),
   PermisosProvider: ({ children }) => children,
 }));
 
@@ -105,5 +114,20 @@ describe.each(['light', 'dark'])('Métricas ML Costos TP (%s)', (theme) => {
     expect(new Set(tops).size).toBe(1);
     expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(document.documentElement.clientWidth);
     await shot(`costos-tp-${theme}`);
+  });
+
+  it('sin-costo-filtro: the "N sin costo" count and the "Sin costo" alert read as one filter, nothing wraps', async () => {
+    const screen = await renderPage(theme);
+    await userEvent.click(screen.getByRole('switch', { name: 'Costos TP' }));
+    const count = screen.getByRole('button', { name: /3 sin costo/ });
+    await expect.element(count).toBeVisible();
+    await userEvent.click(count);
+    await expect.element(count).toHaveAttribute('aria-pressed', 'true');
+    await expect.element(screen.getByRole('button', { name: /^Sin costo/ })).toHaveAttribute('aria-pressed', 'true');
+    expect(wrappedMoney()).toEqual([]);
+    const kpis = document.querySelector('section[aria-label="Indicadores del período"]');
+    expect(new Set([...kpis.children].map((card) => card.getBoundingClientRect().top)).size).toBe(1);
+    expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(document.documentElement.clientWidth);
+    if (SHOTS_DIR) await page.screenshot({ path: `${SHOTS_DIR}/sin-costo-${theme}.png` });
   });
 });

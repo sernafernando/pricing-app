@@ -59,6 +59,10 @@ def client(engine: Engine) -> Iterator[TestClient]:
 
     app.dependency_overrides[get_db] = db
     app.dependency_overrides[get_current_user] = lambda: {"id": 7}
+    app.dependency_overrides[ventas_fuera_ml.alcance_sm] = lambda: None  # every seller (S2 has its own tests)
+    app.dependency_overrides[ventas_fuera_ml.figuras_ocultas] = lambda: (
+        frozenset()
+    )  # every figure (S3 has its own tests)
     with TestClient(app) as c:
         yield c
 

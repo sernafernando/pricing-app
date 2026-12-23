@@ -1,16 +1,14 @@
 import SellInOutLine from '../SellInOutLine';
+import { sellOutResumen } from '../sellInOutResumen';
 import { tiendaSellInOutDe } from '../../utils/tiendaSellInOut';
 import { DollarSign, BarChart3, Check, X, RotateCcw, Pencil } from 'lucide-react';
-import { sellOutTexto } from './tiendaCellUtils';
 import { CeldaFina } from './CeldaFina';
+import { enDolares, monto as montoEn } from '../../utils/tiendaMoneda';
 
-/** "Filas finas": the price without IVA (ARS or USD) and its markup; c/IVA and c/ SO in the tooltip. */
+/** "Filas finas": price without IVA (ARS or USD), markup and c/ SO; c/IVA and caps in the tooltip. */
 function GremioFina({ p, ctx }) {
   const { puedeEditarPrecioGremioManual, iniciarEdicionPrecioGremio, vistaModoPrecioGremioUSD, dolarVenta } = ctx;
-  const enUsd = vistaModoPrecioGremioUSD && dolarVenta;
-  const monto = (valor) => (enUsd
-    ? `U$S ${(valor / dolarVenta).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
-    : `$ ${valor?.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
+  const monto = (valor) => montoEn(valor, enDolares(vistaModoPrecioGremioUSD, dolarVenta), dolarVenta);
   const onClick = (e) => puedeEditarPrecioGremioManual && iniciarEdicionPrecioGremio(p, e);
   if (!p.precio_gremio_sin_iva) {
     return (
@@ -27,11 +25,11 @@ function GremioFina({ p, ctx }) {
     <CeldaFina
       markup={p.markup_gremio}
       decimales={1}
+      sellOut={sellOutResumen(tiendaSellInOutDe(p.sell_in_out, 'gremio'), 'gremio')}
       editable={puedeEditarPrecioGremioManual}
       onClick={onClick}
       detalle={[
         `${monto(p.precio_gremio_con_iva)} c/IVA`,
-        sellOutTexto(tiendaSellInOutDe(p.sell_in_out, 'gremio'), 'gremio'),
         p.tiene_override_gremio && 'Precio manual',
       ]}
     >
@@ -44,7 +42,7 @@ function GremioFina({ p, ctx }) {
 /** Precio Gremio (ARS/USD): override mark, markup, c/ SO, and the edit by price or, with Ctrl+click, by markup. */
 export function GremioCell({ p, ctx }) {
   const {
-    puedeEditarPrecioGremioManual, editandoPrecioGremio, setEditandoPrecioGremio, modoEdicionGremio, precioGremioTemp, setPrecioGremioTemp, guardarPrecioGremio, eliminarPrecioGremioManual, calcularPrecioDesdeMarkup, variosPorcentaje, iniciarEdicionPrecioGremio, vistaModoPrecioGremioUSD, dolarVenta, densa,
+    puedeEditarPrecioGremioManual, editandoPrecioGremio, setEditandoPrecioGremio, modoEdicionGremio, precioGremioTemp, setPrecioGremioTemp, guardarPrecioGremio, eliminarPrecioGremioManual, calcularPrecioDesdeMarkup, costoDPorcentaje, iniciarEdicionPrecioGremio, vistaModoPrecioGremioUSD, dolarVenta, densa,
   } = ctx;
   if (densa && !(editandoPrecioGremio === p.item_id && puedeEditarPrecioGremioManual)) return <GremioFina p={p} ctx={ctx} />;
   return (
@@ -171,7 +169,7 @@ export function GremioCell({ p, ctx }) {
                 <div className={calcularPrecioDesdeMarkup(p, precioGremioTemp.markup) ? 'success-badge' : 'warning-badge'}>
                   {calcularPrecioDesdeMarkup(p, precioGremioTemp.markup)
                     ? `Preview: $${calcularPrecioDesdeMarkup(p, precioGremioTemp.markup).sin_iva.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} s/IVA`
-                    : variosPorcentaje == null
+                    : costoDPorcentaje == null
                       ? 'Sin constantes de pricing: no se calcula'
                       : 'Sin costo SI en pesos: no se calcula'}
                 </div>
@@ -218,19 +216,11 @@ export function GremioCell({ p, ctx }) {
           {p.precio_gremio_sin_iva ? (
             <div className="gremio-info">
               <div className="gremio-price">
-                {vistaModoPrecioGremioUSD && dolarVenta ? (
-                  <>U$S {(p.precio_gremio_sin_iva / dolarVenta).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</>
-                ) : (
-                  <>$ {p.precio_gremio_sin_iva.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</>
-                )}
+                {montoEn(p.precio_gremio_sin_iva, enDolares(vistaModoPrecioGremioUSD, dolarVenta), dolarVenta)}
                 {p.tiene_override_gremio && <span className="manual-badge" aria-label="Precio manual" title="Precio manual"><Pencil size={12} aria-hidden="true" /></span>}
               </div>
               <div className="gremio-price-iva">
-                {vistaModoPrecioGremioUSD && dolarVenta ? (
-                  <>U$S {(p.precio_gremio_con_iva / dolarVenta).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</>
-                ) : (
-                  <>$ {p.precio_gremio_con_iva?.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</>
-                )}
+                {montoEn(p.precio_gremio_con_iva, enDolares(vistaModoPrecioGremioUSD, dolarVenta), dolarVenta)}
                 <span className="iva-label"> c/IVA</span>
               </div>
               {p.markup_gremio !== null && p.markup_gremio !== undefined && (

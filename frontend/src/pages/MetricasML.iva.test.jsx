@@ -15,7 +15,7 @@ import { FUERA_BOARD_RESPONSE, FUERA_SIN_IVA, TODO_BOARD_RESPONSE } from '../tes
 import { seedTiendasOficiales, resetTiendasOficiales } from '../test/tiendasOficialesFixtures';
 import { formatSignedMoney } from '../utils/ventasMlTone';
 
-const ALL = ['ml_metricas.ver', 'ml_metricas.ver_ganancia', 'ventas_fuera.ver_metricas_pdf', 'ventas_fuera.ver_ganancia'];
+const ALL = ['ml_metricas.ver', 'ml_metricas.ver_ganancia', 'ventas_fuera.ver_metricas_pdf', 'ventas_fuera.ver_ganancia', 'ventas_fuera.ver_costo', 'ventas_fuera.ver_markup'];
 const perms = vi.hoisted(() => ({ granted: [] }));
 
 vi.mock('../utils/ventasMlExport', async (importOriginal) => ({

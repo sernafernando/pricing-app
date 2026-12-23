@@ -14,6 +14,7 @@ from typing import Annotated, Literal, Optional
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.schemas.sell_in_bonos import (
+    AmountOwedOut,
     GRUPOS_MAX,
     SellInBonoGrupoIn,
     SellInBonoGrupoOut,
@@ -200,6 +201,9 @@ class TacticalLineaOut(BaseModel):
     # What it used per currency, ARS first: one entry, `monto_usado` in `moneda`, except a cost bonus's % with no
     # money cap over products costed in USD and in ARS, one per currency, never converted (sell in incident S1).
     montos_usados: list[TacticalMontoUsadoOut] = Field(default_factory=list)
+    # An active cost bonus's purchased total and what its supplier owes (owner 18/12, `sell_in.amount_owed`): the
+    # list shows this as what they owe us, not `montos_usados` (what costo SI took off, stock on hand included).
+    amount_owed: Optional[AmountOwedOut] = None
     # A USD cost line of an `al_cobro` tactical without its collection rate yet whose USD comes from today's BNA (a %
     # line, or a per-unit amount cut to the unit cost): `monto_usado` is an estimate (tactical sell in USD S10).
     monto_estimado: bool = False
@@ -259,6 +263,17 @@ class TacticalCobranzaOut(BaseModel):
     usuario_id: int  # the last user to save it
     created_at: datetime
     updated_at: datetime
+    # siso-pago-verificado S1, S3: checked as verified, by whom and when (the tooltip "Verificado por X el ...").
+    verificado: bool = False
+    verificado_por: Optional[int] = None
+    verificado_por_nombre: Optional[str] = None
+    verificado_at: Optional[datetime] = None
+
+
+class TacticalVerificacionIn(BaseModel):
+    """`PUT /tacticals/{id}/cobranza/verificacion`: check (True) or uncheck (False) the payment as verified."""
+
+    verificado: bool
 
 
 class TacticalCobranzaAdjuntoOut(BaseModel):

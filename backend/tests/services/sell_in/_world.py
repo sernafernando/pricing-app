@@ -28,6 +28,7 @@ from sqlalchemy import Engine, text
 
 from app.models.auditoria import Auditoria
 from app.models.combo_componente import ComboComponente
+from app.models.costo_d_dirty import CostoDDirty, CostoDGrupoDirty
 from app.models.costo_si import CostoSiDirty, CostoSiPaso
 from app.models.cur_exch_history import CurExchHistory
 from app.models.item_cost_list import ItemCostList
@@ -52,7 +53,7 @@ from app.models.tipo_cambio import TipoCambio
 from app.models.venta_fuera_ml_metrica import VentaFueraMLMetrica
 from app.models.venta_tienda_nube_metrica import VentaTiendaNubeMetrica
 from app.services.sell import queue
-from app.services.ventas_fuera_pdf.ventas import COSTO_D_FACTOR
+from app.services.costo_d import FACTOR_DEFAULT as COSTO_D_FACTOR
 from tests.services.sell._schema import PDF_TABLES, PUBLICADOS, throwaway_schema
 
 STUBS = [
@@ -81,6 +82,8 @@ TABLES = [
     SellDirty.__table__,
     CostoSiDirty.__table__,  # sell.drain also drains the costo SI queue (sell-in-costo-si T2)
     MlCostoSiDirty.__table__,  # ... and then the ML sales it re-costs (T3 PR 7)
+    CostoDDirty.__table__,  # ... and the stored metrics a dated Costo D change re-costs
+    CostoDGrupoDirty.__table__,  # ... and then the offset groups it moved
     # The reader's dated list cost (`costo_si.lote`): cost bonuses skip sales at costo SI (D2, T3 PR 7).
     ItemCostListHistory.__table__,
     ItemCostList.__table__,  # a combo component missing from productos_erp takes GBP's list cost (#2373)

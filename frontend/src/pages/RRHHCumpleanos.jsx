@@ -87,13 +87,13 @@ export default function RRHHCumpleanos() {
 
       {/* Nav mes */}
       <div className={styles.mesNav}>
-        <button className={styles.btnNav} onClick={handleMesAnterior}>
+        <button type="button" className={styles.btnNav} onClick={handleMesAnterior} aria-label="Mes anterior">
           <ChevronLeft size={20} />
         </button>
-        <button className={styles.mesLabel} onClick={handleHoy}>
+        <button type="button" className={styles.mesLabel} onClick={handleHoy} title="Volver al mes actual">
           {MESES[mes - 1]} {anio}
         </button>
-        <button className={styles.btnNav} onClick={handleMesSiguiente}>
+        <button type="button" className={styles.btnNav} onClick={handleMesSiguiente} aria-label="Mes siguiente">
           <ChevronRight size={20} />
         </button>
       </div>

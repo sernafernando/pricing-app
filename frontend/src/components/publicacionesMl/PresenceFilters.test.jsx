@@ -16,6 +16,8 @@ describe('presenceFilters', () => {
       outofcards: '',
       precio: '',
       nuevos: '',
+      ingreso: '',
+      ingreso_dias: '',
       estado_mla: '',
       mkclasica: '',
       mkrebate: '',
@@ -50,7 +52,7 @@ describe('PresenceFilters', () => {
     expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
     await openPanel();
     expect(button).toHaveAttribute('aria-expanded', 'true');
-    expect(screen.getAllByRole('combobox')).toHaveLength(8);
+    expect(screen.getAllByRole('combobox')).toHaveLength(10);
   });
 
   it("adds Productos' four markup selects only for a user who may see margins (P6b)", async () => {
@@ -96,7 +98,9 @@ describe('PresenceFilters', () => {
     expect(options('Tienda Nube')).toEqual(['Todos', 'Con Descuento', 'Sin Descuento', 'No Publicado']);
     expect(options('Out of Cards')).toEqual(['Todos', 'Marcados', 'No Marcados']);
     expect(options('Precio')).toEqual(['Todos', 'Con precio', 'Sin precio']);
-    expect(options('Productos Nuevos')).toEqual(['Todos', 'Últimos 7 días']);
+    expect(options('Altas en el ERP')).toEqual(['Todos', 'Últimos 7 días']);
+    expect(options('Ingresos')).toEqual(['Todos', 'Nuevos ingresos', 'Reingresos']);
+    expect(options('Período de ingresos')).toEqual(['7 días', '15 días', '30 días', '60 días', '90 días']);
     expect(options('Estado MLA')).toEqual(['Todos', 'Activas', 'Pausadas']);
   });
 
@@ -130,12 +134,50 @@ describe('PresenceFilters', () => {
     await openPanel();
     expect(container.textContent).not.toMatch(/\p{Extended_Pictographic}/u);
     const icons = container.querySelectorAll('label svg');
-    expect(icons).toHaveLength(5); // Rebate, Web Transferencia, Tienda Nube, Productos Nuevos, Estado MLA, as in Productos
+    expect(icons).toHaveLength(6); // Rebate, Web Transferencia, Tienda Nube, Altas en el ERP, Ingresos, Estado MLA
     icons.forEach((icon) => expect(icon).toHaveAttribute('aria-hidden', 'true'));
   });
 
   it('shows no chips while no toggle is active', () => {
     render(<PresenceFilters filters={filters()} setFilters={vi.fn()} />);
     expect(screen.queryByRole('list', { name: 'Filtros de presencia activos' })).not.toBeInTheDocument();
+  });
+});
+
+describe('PresenceFilters — Ingresos (nuevos ingresos / reingresos)', () => {
+  it('chips the type with its period, and the chip clears both', () => {
+    expect(activePresenceChips(filters({ ingreso: 'nuevos' }))).toEqual([
+      { id: 'ingreso', label: 'Ingresos: Nuevos ingresos (7 días)', remove: { ingreso: '', ingreso_dias: '' } },
+    ]);
+    expect(activePresenceChips(filters({ ingreso: 'reingresos', ingreso_dias: '30' }))).toEqual([
+      { id: 'ingreso', label: 'Ingresos: Reingresos (30 días)', remove: { ingreso: '', ingreso_dias: '' } },
+    ]);
+    // The period alone is no filter, so no chip.
+    expect(activePresenceChips(filters({ ingreso_dias: '30' }))).toEqual([]);
+  });
+
+  it('labels the old ERP-creation select "Altas en el ERP"', () => {
+    expect(activePresenceChips(filters({ nuevos: 'ultimos_7_dias' }))).toEqual([
+      { id: 'nuevos', label: 'Altas en el ERP: Últimos 7 días', remove: { nuevos: '' } },
+    ]);
+  });
+
+  it('writes the type and the period to the URL; 7 days is the default and is not written', async () => {
+    const setFilters = vi.fn();
+    render(<PresenceFilters filters={filters({ ingreso: 'nuevos', ingreso_dias: '30' })} setFilters={setFilters} />);
+    await openPanel();
+    expect(screen.getByRole('combobox', { name: 'Período de ingresos' })).toHaveValue('30');
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Ingresos' }), 'reingresos');
+    expect(setFilters).toHaveBeenLastCalledWith({ ingreso: 'reingresos' });
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Período de ingresos' }), '60');
+    expect(setFilters).toHaveBeenLastCalledWith({ ingreso_dias: '60' });
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Período de ingresos' }), '7');
+    expect(setFilters).toHaveBeenLastCalledWith({ ingreso_dias: '' });
+  });
+
+  it('shows 7 days when no period is set', async () => {
+    render(<PresenceFilters filters={filters()} setFilters={vi.fn()} />);
+    await openPanel();
+    expect(screen.getByRole('combobox', { name: 'Período de ingresos' })).toHaveValue('7');
   });
 });

@@ -1,8 +1,10 @@
 """
 Endpoints de cumpleaños de empleados.
 
-- /rrhh/cumpleanos?mes=3&anio=2026 → empleados activos que cumplen ese mes
+- /rrhh/cumpleanos?mes=3&anio=2026 → empleados activos que cumplen ese mes (pantalla Cumpleaños)
 - /rrhh/cumpleanos/hoy → empleados activos que cumplen hoy (para topbar badge)
+
+The calendar shows the same birthdays as Odoo events (L-cumple): `GET /api/odoo/calendario/cumpleanos`.
 
 Solo incluye empleados activos (estado != 'baja', activo = true)
 con fecha_nacimiento cargada.
@@ -16,9 +18,11 @@ from sqlalchemy import extract
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, require_permiso
 from app.models.rrhh_empleado import RRHHEmpleado
 from app.models.usuario import Usuario
+from app.services.permisos_modulos import PERMISO_CUMPLEANOS
+from app.services.rrhh_cumpleanos import empleados_con_cumpleanos
 
 router = APIRouter(prefix="/rrhh", tags=["rrhh-cumpleanos"])
 
@@ -49,11 +53,7 @@ class CumpleanosHoyResponse(BaseModel):
 
 def _empleados_activos_con_nacimiento(db: Session):
     """Query base: empleados activos, sin baja, con fecha_nacimiento."""
-    return db.query(RRHHEmpleado).filter(
-        RRHHEmpleado.activo.is_(True),
-        RRHHEmpleado.estado != "baja",
-        RRHHEmpleado.fecha_nacimiento.isnot(None),
-    )
+    return empleados_con_cumpleanos(db)
 
 
 def _to_cumpleanos(emp: RRHHEmpleado, anio: int) -> CumpleanosEmpleado:
@@ -74,10 +74,14 @@ def _to_cumpleanos(emp: RRHHEmpleado, anio: int) -> CumpleanosEmpleado:
     )
 
 
-@router.get("/cumpleanos", response_model=list[CumpleanosEmpleado])
+@router.get(
+    "/cumpleanos",
+    response_model=list[CumpleanosEmpleado],
+    dependencies=[Depends(require_permiso(PERMISO_CUMPLEANOS))],
+)
 def listar_cumpleanos_mes(
-    mes: int = Query(default=None, ge=1, le=12, description="Mes (1-12)"),
-    anio: int = Query(default=None, description="Año para calcular edad"),
+    mes: int | None = Query(default=None, ge=1, le=12, description="Mes (1-12)"),
+    anio: int | None = Query(default=None, description="Año para calcular edad"),
     current_user: Usuario = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> list[CumpleanosEmpleado]:
@@ -85,8 +89,7 @@ def listar_cumpleanos_mes(
     Lista empleados activos que cumplen años en el mes indicado.
     Si no se pasa mes, usa el mes actual.
 
-    No requiere permiso especial — es info social accesible
-    para cualquier usuario logueado.
+    Requiere el permiso propio del módulo (`cumpleanos.ver`), no rrhh.ver.
     """
     hoy = date.today()
     if mes is None:
@@ -107,7 +110,11 @@ def listar_cumpleanos_mes(
     return [_to_cumpleanos(e, anio) for e in empleados]
 
 
-@router.get("/cumpleanos/hoy", response_model=CumpleanosHoyResponse)
+@router.get(
+    "/cumpleanos/hoy",
+    response_model=CumpleanosHoyResponse,
+    dependencies=[Depends(require_permiso(PERMISO_CUMPLEANOS))],
+)
 def cumpleanos_hoy(
     current_user: Usuario = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -116,8 +123,7 @@ def cumpleanos_hoy(
     Empleados activos que cumplen años HOY.
     Diseñado para el badge de la topbar — debe ser rápido.
     """
-    # No requiere permiso rrhh.ver — cualquier usuario logueado
-    # puede ver quién cumple hoy (es info social, no sensible)
+    # Requiere cumpleanos.ver (el permiso propio del módulo), no rrhh.ver.
     hoy = date.today()
 
     empleados = (

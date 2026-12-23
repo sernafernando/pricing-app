@@ -650,9 +650,10 @@ def test_a_sort_over_many_products_looks_the_rate_up_once(engine: Engine) -> Non
     assert max(_escaneos(plan, "tb_cur_exch_history"), default=0) == 0
 
 
-def test_the_set_fragment_never_reads_the_pc_category(engine: Engine) -> None:
+def test_the_set_fragment_never_reads_the_category_per_id(engine: Engine) -> None:
     """Timed on prod (#2373): the "not a PC" check read `tb_item` once per id of the whole catalogue (~15 of the ~50
-    ms of a Tienda sort). Since L22 a PC is a combo like any other, so the set fragment has no category check at all."""
+    ms of a Tienda sort). Since L22 a PC is a combo like any other, so there is no PC check; the only category check
+    left is the Servicios one (`lote.sql_es_servicio`), read ONCE for the whole set (an anti-join), never per id."""
     _mundo(engine)
     ids = [A, B, SIN, ARSP, ARSLISTA, NADA, COMBO, COMBO_LISTA, PC]  # 3 with parts: COMBO, COMBO_LISTA, PC
     conjunto = lote.sql_actual_conjunto("SELECT unnest(CAST(:ids AS integer[])) AS item_id")
@@ -662,7 +663,8 @@ def test_the_set_fragment_never_reads_the_pc_category(engine: Engine) -> None:
             text(f"EXPLAIN (ANALYZE, FORMAT JSON) SELECT cs.item_id FROM ({conjunto}) cs"), {"ids": ids}
         ).scalar_one()[0]["Plan"]
 
-    assert sum(_escaneos(plan, "tb_item")) == 0
+    assert sum(_escaneos(plan, "tb_item")) <= 1
+    assert not _por_fila(plan, "tb_item")
 
 
 def _por_fila(plan: dict, tabla: str) -> bool:

@@ -4,11 +4,20 @@
  * the visual suite's job (`src/test/visual/publicacionesMl.visual.test.jsx`).
  */
 import { describe, it, expect, vi, beforeEach, afterEach, afterAll } from 'vitest';
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import userEvent from '@testing-library/user-event';
 import { renderWithRouter } from '../test/renderWithRouter';
 import PublicacionesML from './PublicacionesML';
-import api, { equiposAPI, offsetsGananciaAPI, preciosAPI, productosAPI, publicacionesMlAPI } from '../services/api';
+import api, {
+  equiposAPI,
+  nubimetricsAPI,
+  offsetsGananciaAPI,
+  preciosAPI,
+  productoMaestroAPI,
+  productosAPI,
+  publicacionesMlAPI,
+} from '../services/api';
 import { openInMlPanel } from '../utils/mlSidePanel';
 import { exportPublicacionesCsv, exportPublicacionesSheets } from '../utils/publicacionesMlExport';
 import { loadGoogleIdentity } from '../utils/googleSheetsExport';
@@ -94,6 +103,9 @@ vi.mock('../services/api', () => ({
   },
   // No current offset unless a test says so: Productos' "markup con offsets" stays out of the cells.
   offsetsGananciaAPI: { vigentes: vi.fn(() => Promise.resolve({ data: [] })), grupoFiltros: vi.fn(() => Promise.resolve({ data: [] })) },
+  // The Mercado modal (Nubimetrics, PR4) reads the product's master; Nubimetrics only on Buscar.
+  productoMaestroAPI: { leer: vi.fn(() => new Promise(() => {})) },
+  nubimetricsAPI: { mercado: vi.fn() },
   registerAuthFailureHandler: vi.fn(),
 }));
 
@@ -1762,6 +1774,52 @@ describe('the Producto view', () => {
     expect(screen.getByRole('button', { name: 'Publicaciones' })).toHaveAttribute('aria-pressed', 'true');
   });
 
+  it('has no Auditoría de stock view even with its permission: it moved to Métricas ML (metricas-auditoria S2)', async () => {
+    denied = new Set();
+    await page();
+    const views = within(screen.getByRole('group', { name: 'Vista' })).getAllByRole('button');
+    expect(views.map((button) => button.textContent)).toEqual(['Producto', 'Publicaciones', 'Precios', 'Agrupado']);
+  });
+
+  it('without the audit permission an old vista=auditoria link stays on Publicaciones ML', async () => {
+    denied = new Set(['ml_publicaciones.ver_auditoria_stock']);
+    function Landed() {
+      const { pathname, search } = useLocation();
+      return <p>{`landed ${pathname}${search}`}</p>;
+    }
+    const before = publicacionesMlAPI.items.mock.calls.length;
+    render(
+      <MemoryRouter initialEntries={['/publicaciones-ml?vista=auditoria&q=l3250']}>
+        <Routes>
+          <Route path="/publicaciones-ml" element={<PublicacionesML />} />
+          <Route path="/auditoria-stock" element={<Landed />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    await waitFor(() => expect(publicacionesMlAPI.items.mock.calls.length).toBeGreaterThan(before));
+    expect(screen.queryByText(/^landed/)).toBeNull();
+  });
+
+  it('sends an old vista=auditoria link to Auditoría de stock with its filters, even with Métricas ML too', async () => {
+    denied = new Set(); // both the audit's and Métricas ML's permissions
+    function Landed() {
+      const { pathname, search } = useLocation();
+      return <p>{`landed ${pathname}${search}`}</p>;
+    }
+    const before = publicacionesMlAPI.items.mock.calls.length;
+    render(
+      <MemoryRouter initialEntries={['/publicaciones-ml?vista=auditoria&q=l3250&marcas=EPSON,HP&pms=7&nivel=producto']}>
+        <Routes>
+          <Route path="/publicaciones-ml" element={<PublicacionesML />} />
+          <Route path="/metricas-ml" element={<Landed />} />
+          <Route path="/auditoria-stock" element={<Landed />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText('landed /auditoria-stock?q=l3250&marcas=EPSON%2CHP&pms=7')).toBeInTheDocument();
+    expect(publicacionesMlAPI.items.mock.calls).toHaveLength(before); // the old screen never asked
+  });
+
   it('shows the products for vista=producto, by Facturado 30D, the page in the URL', async () => {
     await products('/ml-publicaciones?vista=producto&estado=active&pagina=2');
     expect(productCalls()).toEqual([{ estado: 'active', orden: 'facturado_30d', dir: 'desc', limit: 50, offset: 50 }]);
@@ -3083,6 +3141,27 @@ describe("Productos' pricing modal from the table (P3c)", () => {
   });
 });
 
+describe('Mercado from the table (Nubimetrics, PR4)', () => {
+  const table = () => screen.getByRole('table', { name: /Publicaciones de Mercado Libre/ });
+
+  it("opens the market of the row's product in a modal, reading its master, without opening the row", async () => {
+    const user = userEvent.setup();
+    await page();
+    await user.click(await within(table()).findByRole('button', { name: 'Ver el mercado de Router Archer AX55' }));
+    expect(await screen.findByRole('heading', { name: 'Mercado · Router Archer AX55' })).toBeInTheDocument();
+    expect(productoMaestroAPI.leer).toHaveBeenCalledWith(4101);
+    expect(nubimetricsAPI.mercado).not.toHaveBeenCalled();
+    expect(table().querySelector('tr[aria-current]')).toBeNull();
+  });
+
+  it('without nubimetrics.ver there is no Mercado column', async () => {
+    denied = new Set(['nubimetrics.ver']);
+    await page();
+    expect(within(table()).queryByRole('button', { name: /Ver el mercado/ })).not.toBeInTheDocument();
+    expect(within(table()).queryByRole('columnheader', { name: 'Mercado' })).not.toBeInTheDocument();
+  });
+});
+
 describe('painting colors (S8)', () => {
   const firstRow = () => screen.getByText('MLA1100000001').closest('tr');
 
@@ -3122,7 +3201,7 @@ describe('painting colors (S8)', () => {
 });
 
 describe('keyboard shortcuts', () => {
-  it('the header button and ? open the help; Ctrl+F goes to the search; ↓ then Enter opens a publication', async () => {
+  it('the header button and ? open the help; Ctrl+F opens the table find; ↓ then Enter opens a publication', async () => {
     const user = userEvent.setup();
     await page();
     await user.click(screen.getByRole('button', { name: 'Atajos de teclado' }));
@@ -3135,9 +3214,10 @@ describe('keyboard shortcuts', () => {
     await waitFor(() => expect(screen.queryByRole('heading', { name: 'Atajos de teclado' })).not.toBeInTheDocument());
 
     await user.keyboard('{Control>}f{/Control}');
-    expect(screen.getByPlaceholderText(/Buscar título/)).toHaveFocus();
+    expect(screen.getByRole('searchbox', { name: 'Buscar en toda la tabla' })).toHaveFocus();
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('searchbox', { name: 'Buscar en toda la tabla' })).not.toBeInTheDocument();
 
-    screen.getByPlaceholderText(/Buscar título/).blur();
     await user.keyboard('{ArrowDown}{Enter}');
     await waitFor(() => expect(publicacionesMlAPI.detail).toHaveBeenCalledWith(ITEMS[0].item_id));
   });
@@ -3621,5 +3701,38 @@ describe('auditoria-stock L8: "Promo aplicada" without the promotions database',
     await page();
     const stock = screen.getByRole('group', { name: 'Filtrar por stock' });
     expect(within(stock).getByRole('button', { name: 'Sin stock ERP · 0' })).toBeInTheDocument();
+  });
+});
+
+describe('the ML Side Panel extension guide (extension-descarga S4, S7)', () => {
+  const guia = () => screen.queryByRole('heading', { name: 'Extensión ML Side Panel' });
+
+  it("the extension's 'Hay una versión nueva' link (?extension=guia) opens the guide", async () => {
+    await page('/ml-publicaciones?extension=guia');
+    expect(guia()).toBeInTheDocument();
+  });
+
+  it("the header's discreet entry opens it; the page alone does not", async () => {
+    const user = userEvent.setup();
+    await page();
+    expect(guia()).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Extensión ML Side Panel' }));
+    expect(guia()).toBeInTheDocument();
+  });
+
+  it("Alt+K without the extension: the toast's 'Cómo instalarla' opens the guide", async () => {
+    const user = userEvent.setup();
+    await page();
+    await user.keyboard('{ArrowDown}{Alt>}k{/Alt}');
+    await user.click(await screen.findByRole('button', { name: 'Cómo instalarla' }));
+    expect(guia()).toBeInTheDocument();
+  });
+
+  it('the shortcuts help links to the guide', async () => {
+    const user = userEvent.setup();
+    await page();
+    await user.click(screen.getByRole('button', { name: 'Atajos de teclado' }));
+    await user.click(await screen.findByRole('button', { name: 'Descargar extensión y cómo instalarla' }));
+    expect(guia()).toBeInTheDocument();
   });
 });

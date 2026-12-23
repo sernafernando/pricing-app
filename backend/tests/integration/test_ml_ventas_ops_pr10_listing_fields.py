@@ -414,9 +414,11 @@ class TestListingReadsStoredMetricsNeverLiveRecompute:
     `calcular_total_gauss` directly, ignoring the stored row entirely)."""
 
     def test_listing_shows_the_stored_value_even_when_live_inputs_would_disagree(
-        self, db, client, admin_auth_headers, rol_admin
+        self, db, client, admin_auth_headers, rol_admin, grant_permiso
     ):
         _grant_ml_ops_ver(db, rol_admin)
+        # The listing's markup is a cost figure: only with `productos.ver_costos`.
+        grant_permiso(rol_admin, "productos.ver_costos")
         order_id = 95040
         _seed_order(db, order_id, date_created=datetime(2026, 9, 1, tzinfo=timezone.utc))
         # Live inputs that WOULD recompute to a real number if the listing
@@ -444,8 +446,12 @@ class TestListingReadsStoredMetricsNeverLiveRecompute:
         # must NOT leak through as a fallback.
         assert order["neto"] is None
 
-    def test_markup_is_a_new_additive_field_never_populated_before(self, db, client, admin_auth_headers, rol_admin):
+    def test_markup_is_a_new_additive_field_never_populated_before(
+        self, db, client, admin_auth_headers, rol_admin, grant_permiso
+    ):
         _grant_ml_ops_ver(db, rol_admin)
+        # The listing's markup is a cost figure: only with `productos.ver_costos`.
+        grant_permiso(rol_admin, "productos.ver_costos")
         order_id = 95041
         _seed_order(db, order_id, date_created=datetime(2026, 9, 1, tzinfo=timezone.utc))
         _stored_metrics(
@@ -594,8 +600,10 @@ class TestPR10DoesNotIntroduceNPlusOne:
         assert resp.status_code == 200
 
         # The page's frozen costs + (ODD `metricas-ml-filtros-dinamicos`) the
-        # product option lists' ONE set-based read of the scope's items.
-        assert counter.matching("ml_order_item_costos") <= 2
+        # product option lists' ONE set-based read of the scope's items + (a
+        # caller without `productos.ver_costos`) ONE page-wide read of which
+        # orders hold a list cost (`_ordenes_con_costo_lista`).
+        assert counter.matching("ml_order_item_costos") <= 3
         # read_stored_metrics + metrics_state_for_orders + (ODD
         # `ventas-ml-ui-pendiente` T5) the "Solo con alertas" counter, which
         # reads the stored metrics once per REQUEST through the group alert

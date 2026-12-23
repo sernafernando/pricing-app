@@ -1,10 +1,14 @@
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy.orm import Session
+from sqlalchemy import and_, or_
+from sqlalchemy.orm import Session, joinedload
 from typing import List, Optional
 from app.core.database import get_db
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, require_algun_permiso, require_permiso
+from app.api.endpoints._permisos_productos import PERMISOS_AUDITORIA_PRODUCTO, PERMISO_AUDITORIA
 from app.models.usuario import Usuario
-from app.models.auditoria import Auditoria, TipoAccion
+from app.models.auditoria import ENTIDAD_TN_PRODUCTO, Auditoria, TipoAccion, es_de_producto
+from app.services.auditoria_costos import ocultas_para
+from app.services.whatsapp_accesos import auditoria_oculta
 from pydantic import BaseModel, ConfigDict
 from datetime import datetime
 
@@ -21,18 +25,51 @@ class AuditoriaResponse(BaseModel):
     valores_nuevos: Optional[dict]
     fecha_cambio: datetime
     comentario: Optional[str] = None
+    es_masivo: bool = False
+    productos_afectados: Optional[int] = None
 
     model_config = ConfigDict(from_attributes=True)
 
 
-@router.get("/productos/{producto_id}/auditoria", response_model=List[AuditoriaResponse])
+@router.get(
+    "/productos/{producto_id}/auditoria",
+    dependencies=[Depends(require_algun_permiso(PERMISOS_AUDITORIA_PRODUCTO))],
+    response_model=List[AuditoriaResponse],
+)
 def obtener_auditoria_producto(
-    producto_id: int, db: Session = Depends(get_db), current_user: Usuario = Depends(get_current_user)
-):
-    """Obtiene el historial de cambios de un producto"""
+    producto_id: int,
+    limit: Optional[int] = Query(None, ge=1, le=500, description="Rows per page (the panel tab); none: every row"),
+    offset: int = Query(0, ge=0),
+    mla: Optional[str] = Query(None, max_length=30, description="Only the rows naming this publication"),
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+) -> list[dict]:
+    """A product's audit history, newest first: the old Productos "Historial de Cambios" and the "Auditoría" tab of
+    the Publicaciones ML and Tienda panels (handoffs/auditoria-pestana-tarea.md). Without `limit` every row, as it
+    always answered; with it one page from `offset`. `mla` keeps the rows whose values before or after name that
+    publication (PxQ, ML links, shipping choice): the audit table has no publication column."""
 
-    # Buscar auditorías de este producto en la tabla general
-    auditorias = db.query(Auditoria).filter(Auditoria.item_id == producto_id).order_by(Auditoria.fecha.desc()).all()
+    consulta = (
+        db.query(Auditoria)
+        .options(joinedload(Auditoria.usuario))
+        .filter(Auditoria.item_id == producto_id, es_de_producto())
+        .order_by(Auditoria.fecha.desc(), Auditoria.id.desc())
+    )
+    if mla:
+        # Before or after: a shipping choice that stops following a publication names it only before.
+        consulta = consulta.filter(
+            or_(
+                Auditoria.valores_nuevos["mla"].as_string() == mla,
+                Auditoria.valores_anteriores["mla"].as_string() == mla,
+            )
+        )
+    if offset:
+        consulta = consulta.offset(offset)
+    if limit is not None:
+        consulta = consulta.limit(limit)
+    auditorias = consulta.all()
+    # The values the web hides from this caller (auditoria-costos-web-bug-tarea.md: see exactly what the web shows).
+    ocultas = ocultas_para(db, current_user)
 
     resultado = []
     for aud in auditorias:
@@ -43,31 +80,43 @@ def obtener_auditoria_producto(
                 "usuario_nombre": aud.usuario.nombre,
                 "usuario_email": aud.usuario.email,
                 "tipo_accion": aud.tipo_accion,
-                "valores_anteriores": aud.valores_anteriores,
-                "valores_nuevos": aud.valores_nuevos,
+                "valores_anteriores": ocultas.valores(aud.tipo_accion, aud.valores_anteriores),
+                "valores_nuevos": ocultas.valores(aud.tipo_accion, aud.valores_nuevos),
                 "fecha_cambio": aud.fecha,
                 "comentario": aud.comentario,
+                "es_masivo": bool(aud.es_masivo),
+                "productos_afectados": aud.productos_afectados,
             }
         )
 
     return resultado
 
 
-@router.get("/auditoria/ultimos-cambios", response_model=List[dict])
+@router.get(
+    "/auditoria/ultimos-cambios", dependencies=[Depends(require_permiso(PERMISO_AUDITORIA))], response_model=List[dict]
+)
 def obtener_ultimos_cambios(
     limit: int = 50, db: Session = Depends(get_db), current_user: Usuario = Depends(get_current_user)
 ):
-    """Obtiene los últimos N cambios de todos los productos"""
+    """Obtiene los últimos N cambios de todos los productos. A Tienda Nube unpublish of a TN product linked to none of
+    ours has no `item_id`, so it is listed by its entity (the TN product id) instead of being dropped."""
 
     from app.models.producto import ProductoERP
 
+    tn_sin_producto = and_(
+        Auditoria.tipo_accion == TipoAccion.TN_DESPUBLICAR,
+        Auditoria.entidad_tipo == ENTIDAD_TN_PRODUCTO,
+        Auditoria.item_id.is_(None),
+    )
     auditorias = (
         db.query(Auditoria, ProductoERP)
         .outerjoin(ProductoERP, Auditoria.item_id == ProductoERP.item_id)
+        .filter(or_(es_de_producto(), tn_sin_producto))
         .order_by(Auditoria.fecha.desc())
         .limit(limit)
         .all()
     )
+    ocultas = ocultas_para(db, current_user)
 
     resultado = []
     for aud, producto in auditorias:
@@ -77,15 +126,20 @@ def obtener_ultimos_cambios(
             "usuario_nombre": aud.usuario.nombre,
             "usuario_email": aud.usuario.email,
             "tipo_accion": aud.tipo_accion,
-            "valores_anteriores": aud.valores_anteriores,
-            "valores_nuevos": aud.valores_nuevos,
+            "valores_anteriores": ocultas.valores(aud.tipo_accion, aud.valores_anteriores),
+            "valores_nuevos": ocultas.valores(aud.tipo_accion, aud.valores_nuevos),
             "es_masivo": aud.es_masivo,
             "productos_afectados": aud.productos_afectados,
             "comentario": aud.comentario,
+            "entidad_tipo": aud.entidad_tipo,
+            "entidad_id": aud.entidad_id,
         }
 
         # Si hay producto asociado, agregar sus datos
-        if producto:
+        if aud.item_id is None and aud.entidad_tipo == ENTIDAD_TN_PRODUCTO:
+            descripcion = f"Producto de Tienda Nube {aud.entidad_id} (sin producto vinculado)"
+            registro.update({"item_id": None, "codigo": None, "descripcion": descripcion, "marca": None})
+        elif producto:
             registro.update(
                 {
                     "item_id": producto.item_id,
@@ -115,6 +169,8 @@ class AuditoriaGeneralResponse(BaseModel):
     productos_afectados: Optional[int]
     comentario: Optional[str]
     fecha: datetime
+    entidad_tipo: Optional[str] = None  # an action about another entity (`ENTIDAD_POR_TIPO`): its kind and id
+    entidad_id: Optional[int] = None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -126,7 +182,9 @@ class AuditoriaListResponse(BaseModel):
     registros: List[AuditoriaGeneralResponse]
 
 
-@router.get("/auditoria", response_model=AuditoriaListResponse)
+@router.get(
+    "/auditoria", dependencies=[Depends(require_permiso(PERMISO_AUDITORIA))], response_model=AuditoriaListResponse
+)
 def listar_auditoria_general(
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=500),
@@ -139,9 +197,14 @@ def listar_auditoria_general(
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_current_user),
 ):
-    """Lista registros de auditoría general con filtros"""
+    """Lista registros de auditoría general con filtros. Las filas de WhatsApp de un chat familiar solo las ve el
+    dueño de su línea (handoffs/whatsapp-familiar-plan.md): el envío nombra la línea y el número del familiar."""
 
-    query = db.query(Auditoria, Usuario).join(Usuario, Auditoria.usuario_id == Usuario.id)
+    query = (
+        db.query(Auditoria, Usuario)
+        .join(Usuario, Auditoria.usuario_id == Usuario.id)
+        .filter(~auditoria_oculta(current_user.id))
+    )
 
     if usuarios:
         usuarios_ids = [int(u) for u in usuarios.split(",")]
@@ -177,6 +240,7 @@ def listar_auditoria_general(
     total = query.count()
     offset = (page - 1) * page_size
     results = query.offset(offset).limit(page_size).all()
+    ocultas = ocultas_para(db, current_user)
 
     registros = [
         AuditoriaGeneralResponse(
@@ -185,12 +249,14 @@ def listar_auditoria_general(
             usuario_id=auditoria.usuario_id,
             usuario_nombre=usuario.nombre,
             tipo_accion=auditoria.tipo_accion,
-            valores_anteriores=auditoria.valores_anteriores,
-            valores_nuevos=auditoria.valores_nuevos,
+            valores_anteriores=ocultas.valores(auditoria.tipo_accion, auditoria.valores_anteriores),
+            valores_nuevos=ocultas.valores(auditoria.tipo_accion, auditoria.valores_nuevos),
             es_masivo=auditoria.es_masivo,
             productos_afectados=auditoria.productos_afectados,
             comentario=auditoria.comentario,
             fecha=auditoria.fecha,
+            entidad_tipo=auditoria.entidad_tipo,
+            entidad_id=auditoria.entidad_id,
         )
         for auditoria, usuario in results
     ]
@@ -198,13 +264,13 @@ def listar_auditoria_general(
     return AuditoriaListResponse(total=total, page=page, page_size=page_size, registros=registros)
 
 
-@router.get("/auditoria/tipos-accion")
+@router.get("/auditoria/tipos-accion", dependencies=[Depends(require_algun_permiso(PERMISOS_AUDITORIA_PRODUCTO))])
 def listar_tipos_accion(db: Session = Depends(get_db), current_user: Usuario = Depends(get_current_user)):
     """Lista todos los tipos de acción disponibles"""
     return {"tipos": [tipo.value for tipo in TipoAccion]}
 
 
-@router.get("/auditoria/usuarios")
+@router.get("/auditoria/usuarios", dependencies=[Depends(require_algun_permiso(PERMISOS_AUDITORIA_PRODUCTO))])
 def listar_usuarios_auditoria(db: Session = Depends(get_db), current_user: Usuario = Depends(get_current_user)):
     """Lista usuarios que han realizado modificaciones"""
     usuarios = db.query(Usuario).join(Auditoria, Usuario.id == Auditoria.usuario_id).distinct().all()

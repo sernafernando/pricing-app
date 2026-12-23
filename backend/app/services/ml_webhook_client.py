@@ -138,6 +138,10 @@ def _describe_exc(exc: BaseException) -> str:
     return f"{type(exc).__name__}: {detail}" if detail else type(exc).__name__
 
 
+class MLRateLimited(Exception):
+    """ML (through the proxy) answered 429: the caller asked to know, to stop and back off instead of a plain None."""
+
+
 class ActivityCursorRejected(Exception):
     """The bridge rejected the stored `activity_cursor` (HTTP 400 from
     `GET /api/ml/activity`), body `{"error": "cursor invalido"}` (verified
@@ -690,11 +694,12 @@ class MLWebhookClient:
         logger.warning(f"Orden {order_id_int}: respuesta inesperada de ML (HTTP {response.status_code})")
         return OrderFetch("error")
 
-    async def get_shipment(self, shipment_id: Union[int, str]) -> Optional[Dict]:
+    async def get_shipment(self, shipment_id: Union[int, str], raise_on_429: bool = False) -> Optional[Dict]:
         """Obtiene un envío de MercadoLibre vía el proxy `preview`.
 
         Args:
             shipment_id: El id numérico del shipment ML.
+            raise_on_429: con True, un 429 levanta `MLRateLimited` en vez de devolver None (para frenar y esperar).
 
         Returns:
             Dict con el payload crudo del shipment, o None si hay
@@ -718,10 +723,14 @@ class MLWebhookClient:
                 if response.status_code == 404:
                     logger.warning(f"Shipment {shipment_id_int} no encontrado en ML")
                     return None
+                if response.status_code == 429 and raise_on_429:
+                    raise MLRateLimited(f"429 obteniendo shipment {shipment_id_int}")
 
                 response.raise_for_status()
                 return response.json()
 
+        except MLRateLimited:
+            raise
         except Exception as e:
             logger.error(f"Error obteniendo shipment {shipment_id_int}: {_describe_exc(e)}")
             return None

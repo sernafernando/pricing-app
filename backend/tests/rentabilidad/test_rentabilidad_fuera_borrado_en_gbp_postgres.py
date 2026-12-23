@@ -50,10 +50,18 @@ def test_fuera_rows_of_a_document_gone_from_gbp_are_left_out(db: Session, monkey
 
     assert _figures(_card(_fuera(db), "ACME")) == before
     found = rentabilidad_fuera_ep.buscar_productos_fuera(
-        q="BORRADA", fecha_desde=DESDE, fecha_hasta=HASTA, sucursal=None, vendedor=None, db=db, current_user=_user()
+        sm_alcance=None,
+        q="BORRADA",
+        fecha_desde=DESDE,
+        fecha_hasta=HASTA,
+        sucursal=None,
+        vendedor=None,
+        db=db,
+        current_user=_user(),
     )
     assert found == []
     filtros = rentabilidad_fuera_ep.obtener_filtros_disponibles_fuera(
+        sm_alcance=None,
         fecha_desde=DESDE,
         fecha_hasta=HASTA,
         sucursal=None,
@@ -72,6 +80,8 @@ def test_tienda_nube_rows_of_a_document_gone_from_gbp_are_left_out(db: Session, 
     """S4 for Tienda Nube: the TN rows already written for a flagged GBP document stay in the table but count nowhere:
     cards, product search, filter options."""
     monkeypatch.setattr(rentabilidad_tn_ep, "filter_visible_brands", lambda db, marcas, keep: marcas)
+    # a user who may see the ganancia (without `ventas_tn.ver_ganancia` it comes blank)
+    monkeypatch.setattr(rentabilidad_tn_ep.PermisosService, "tiene_permiso", lambda *_: True)
     before = _figures(_card(_tn(db), "ACME"))
     db.execute(
         text(

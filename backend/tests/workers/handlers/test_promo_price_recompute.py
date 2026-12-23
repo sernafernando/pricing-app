@@ -7,12 +7,14 @@ so last-write-wins vs a manual price, MIN across promos and frozen-on-end stay i
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from typing import Dict, List
 from unittest.mock import MagicMock, patch
 
 import pytest
 
 from app.core.config import settings
+from app.models.ml_publications import MlItem, MlItemProductLink, MlItemSalePrice
 from app.models.producto import ProductoERP, ProductoPricing, TipoMoneda
 from app.models.producto_precio_origen import ProductoPrecioOrigen
 from app.models.promo_price_recompute_queue import PromoPriceRecomputeQueue
@@ -44,9 +46,9 @@ def _make_item(db, item_id: int, *mlas: str) -> None:
             iva=21.0,
         )
     )
-    db.add(ProductoPricing(item_id=item_id, precio_lista_ml=1234.0))
+    db.add(ProductoPricing(item_id=item_id, precio_3_cuotas=1234.0))
     for mla in mlas:
-        db.add(PublicacionML(mla=mla, item_id=item_id, pricelist_id=4))
+        db.add(PublicacionML(mla=mla, item_id=item_id, pricelist_id=17))
     db.commit()
 
 
@@ -60,9 +62,9 @@ def _row(db, item_id: int):
     return db.query(PromoPriceRecomputeQueue).filter_by(item_id=item_id).one_or_none()
 
 
-def _price(db, item_id: int) -> float:
+def _price(db, item_id: int, column: str = "precio_3_cuotas") -> float:
     db.expire_all()
-    return float(db.query(ProductoPricing).filter_by(item_id=item_id).one().precio_lista_ml)
+    return float(getattr(db.query(ProductoPricing).filter_by(item_id=item_id).one(), column))
 
 
 class _FakeCtx:
@@ -130,7 +132,7 @@ class TestDrain:
         assert result.success is True
         assert result.detail["recomputed"] == 1
         assert _price(db, 8001) == 700.0
-        origen = db.query(ProductoPrecioOrigen).filter_by(item_id=8001, column_key="precio_lista_ml").one()
+        origen = db.query(ProductoPrecioOrigen).filter_by(item_id=8001, column_key="precio_3_cuotas").one()
         assert origen.origen == "promo"
         assert _row(db, 8001) is None
 
@@ -149,7 +151,7 @@ class TestDrain:
         _make_item(db, 8001, "MLA8001")
         db.add(
             ProductoPrecioOrigen(
-                item_id=8001, column_key="precio_lista_ml", origen="manual", fecha=ACTIVATION + timedelta(hours=3)
+                item_id=8001, column_key="precio_3_cuotas", origen="manual", fecha=ACTIVATION + timedelta(hours=3)
             )
         )
         db.commit()
@@ -188,20 +190,46 @@ class TestDrain:
 
         assert result.detail["recomputed"] == 1
         assert _price(db, 8001) == 700.0
-        origen = db.query(ProductoPrecioOrigen).filter_by(item_id=8001, column_key="precio_lista_ml").one()
+        origen = db.query(ProductoPrecioOrigen).filter_by(item_id=8001, column_key="precio_3_cuotas").one()
         assert origen.origen == "promo"
         assert _row(db, 8001) is None
 
-    def test_an_item_without_active_mirror_rows_leaves_the_queue_without_a_recompute(self, db, wired):
+    def test_an_item_without_active_mirror_rows_leaves_the_queue_after_a_clasica_only_recompute(self, db, wired):
         _make_item(db, 8001, "MLA8001")
         _queue(db, 8001)
 
         with patch.object(promo_price_recompute, "recompute_item") as recompute_spy:
             result = handler.run(_ctx())
 
-        recompute_spy.assert_not_called()
+        recompute_spy.assert_called_once_with(db, 8001, promo_columns=False)
         assert result.detail["no_active_promo"] == 1
-        assert _price(db, 8001) == 1234.0
+        assert _price(db, 8001) == 1234.0  # the promo columns stay untouched
+        assert _row(db, 8001) is None
+
+    def test_an_item_without_a_promo_gets_its_clasica_from_the_lowest_active_publication(self, db, wired):
+        _make_item(db, 8001, "MLA8001")
+        db.add(
+            MlItemProductLink(
+                item_id="MLA8101",
+                variation_id=0,
+                source="sku_auto",
+                match_status="linked",
+                producto_item_id=8001,
+                linked_at=datetime(2026, 6, 1, tzinfo=UTC),
+            )
+        )
+        db.add(MlItem(item_id="MLA8101", listing_type_id="gold_special", status="active"))
+        db.add(MlItemSalePrice(item_id="MLA8101", amount=Decimal("45105")))
+        db.commit()
+        _queue(db, 8001)
+
+        result = handler.run(_ctx())
+
+        assert result.detail["no_active_promo"] == 1
+        assert _price(db, 8001, "precio_lista_ml") == 45105.0
+        assert _price(db, 8001) == 1234.0  # the cuotas column is not a promo write
+        origen = db.query(ProductoPrecioOrigen).filter_by(item_id=8001, column_key="precio_lista_ml").one()
+        assert (origen.origen, origen.mla) == ("publicacion", "MLA8101")
         assert _row(db, 8001) is None
 
     def test_the_mirror_is_read_once_per_batch_not_once_per_item(self, db, wired):

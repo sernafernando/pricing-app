@@ -250,6 +250,8 @@ export default function SellIn() {
         open={Boolean(panel)}
         onClose={cerrarPanel}
         width="lg"
+        // Resizable like Publicaciones ML (owner 18/12): the amount-owed table needs the room.
+        resizeKey="sell-in"
         ariaLabel={PANEL_LABELS[panel?.tipo] ?? 'Detalle del sell in'}
         panel={
           // From Tacticals a record opens read only: a child is changed only with its tactical (Editar / Anular).
@@ -307,6 +309,7 @@ export default function SellIn() {
               tipoInicial={tipoDeEnlace}
               puedeGestionar={(tipoTactical) => tienePermiso(`${tipoTactical}.gestionar`)}
               puedeAprobar={tienePermiso('tacticals.aprobar')}
+              puedeVerificar={tienePermiso('tacticals.verificar_pagos')}
               onRenovar={(t) => navigate(`/sell-in/tactical/nuevo?tipo=${t.tipo}&renovar=${t.id}`)}
               onEditar={(t) => navigate(`/sell-in/tactical/nuevo?tipo=${t.tipo}&editar=${t.id}`)}
               onCambio={actualizar}

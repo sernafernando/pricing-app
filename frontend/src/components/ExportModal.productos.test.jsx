@@ -107,3 +107,65 @@ describe('ExportModal without a product set (Productos)', () => {
     expect(api.post).not.toHaveBeenCalled();
   });
 });
+
+describe('ExportModal — Ingresos filter (D3d)', () => {
+  const FILTROS = { search: 'abc', filtroIngreso: 'reingresos', ingresoDias: 30 };
+
+  it('sends ingreso and ingreso_dias with the GET exports', async () => {
+    render(<ExportModal onClose={() => {}} filtrosActivos={FILTROS} showToast={() => {}} />);
+
+    await exportar('Vista Actual', 'Exportar Vista Actual');
+
+    await waitFor(() =>
+      expect(api.get).toHaveBeenCalledWith(
+        '/exportar-vista-actual?page=1&page_size=10000&search=abc&ingreso=reingresos&ingreso_dias=30',
+        { responseType: 'blob' },
+      ),
+    );
+  });
+
+  it('omits ingreso_dias at the default 7 days', async () => {
+    render(<ExportModal onClose={() => {}} filtrosActivos={{ filtroIngreso: 'nuevos', ingresoDias: 7 }} showToast={() => {}} />);
+
+    await exportar('Vista Actual', 'Exportar Vista Actual');
+
+    await waitFor(() =>
+      expect(api.get).toHaveBeenCalledWith('/exportar-vista-actual?page=1&page_size=10000&ingreso=nuevos', { responseType: 'blob' }),
+    );
+  });
+
+  it('sends them in the Rebate export filtros', async () => {
+    render(<ExportModal onClose={() => {}} filtrosActivos={FILTROS} showToast={() => {}} />);
+
+    await exportar('Rebate ML', 'Exportar Rebate');
+
+    await waitFor(() => expect(api.post).toHaveBeenCalledTimes(1));
+    expect(api.post.mock.calls[0][1].filtros).toMatchObject({ ingreso: 'reingresos', ingreso_dias: 30 });
+  });
+
+  it('lists it among the active filters, beside the renamed ERP-creation one', async () => {
+    render(
+      <ExportModal
+        onClose={() => {}}
+        filtrosActivos={{ ...FILTROS, filtroNuevos: 'ultimos_7_dias' }}
+        showToast={() => {}}
+      />,
+    );
+    await userEvent.click(await screen.findByRole('button', { name: 'Vista Actual' }));
+
+    expect(screen.getByText('• Ingresos: Reingresos (30 días)')).toBeInTheDocument();
+    expect(screen.getByText('• Altas en el ERP (últimos 7 días)')).toBeInTheDocument();
+  });
+
+  it('keeps sending the old ERP-creation filter', async () => {
+    render(<ExportModal onClose={() => {}} filtrosActivos={{ filtroNuevos: 'ultimos_7_dias' }} showToast={() => {}} />);
+
+    await exportar('Vista Actual', 'Exportar Vista Actual');
+
+    await waitFor(() =>
+      expect(api.get).toHaveBeenCalledWith('/exportar-vista-actual?page=1&page_size=10000&nuevos_ultimos_7_dias=true', {
+        responseType: 'blob',
+      }),
+    );
+  });
+});

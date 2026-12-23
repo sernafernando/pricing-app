@@ -4,9 +4,9 @@ import styles from './AdsModeControl.module.css';
 
 // A `tplink.solo` user's board has Total TP, not Total Gauss: the ads come off Total TP (backend P4).
 const TP_SOLO_HINTS = {
-  off: 'No se resta publicidad de Total TP ni del markup.',
-  mla: 'Resta del Total TP y del markup solo los Ads atribuidos a cada publicación.',
-  todo: 'Resta del Total TP y del markup los Ads de cada publicación y además Display, Brand Ads y Ads sin producto.',
+  off: 'No se resta publicidad de Total ni del markup.',
+  mla: 'Resta del Total y del markup solo los Ads atribuidos a cada publicación.',
+  todo: 'Resta del Total y del markup los Ads de cada publicación y además Display, Brand Ads y Ads sin producto.',
 };
 
 /**

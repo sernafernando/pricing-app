@@ -51,7 +51,7 @@ describe('loading', () => {
     });
     const { result } = setup();
     await waitFor(() => expect(result.current.loaded).toBe(true));
-    // unidades_7d is not in the save: it moves with its group, at its default place inside it (first).
+    // unidades_7d is not in the save: it joins its group, at its default place inside it (first).
     expect(keys(result.current.arrange(COLUMNS))).toEqual(['titulo', 'codigo', 'unidades_7d', 'unidades_30d']);
     expect(result.current.presetId).toBe(7);
   });

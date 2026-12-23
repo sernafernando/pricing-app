@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- The tag of the birthday events the Pricing system user keeps in sync from the employee files (L-cumple).
+         Data only: Odoo's native tag filter hides them. -->
+    <data noupdate="1">
+        <record id="calendar_event_type_cumpleanos" model="calendar.event.type">
+            <field name="name">Cumpleaños</field>
+        </record>
+    </data>
+</odoo>

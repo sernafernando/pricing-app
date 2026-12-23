@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import PricingModalTesla from '../components/PricingModalTesla';
 import { useToast } from '../hooks/useToast';
 import Toast from '../components/Toast';
@@ -12,12 +12,13 @@ import '../styles/table-tesla.css';
 import '../styles/buttons-tesla.css';
 import '../styles/utilities.css';
 import '../styles/tabla-productos-shared.css';
-import api from '../services/api';
+import api, { productosAPI } from '../services/api';
 import { useAuthStore } from '../store/authStore';
 import { usePermisos } from '../contexts/PermisosContext';
 import ExportModal from '../components/ExportModal';
 import CalcularWebModal from '../components/CalcularWebModal';
 import ModalInfoProducto from '../components/ModalInfoProducto';
+import MercadoModal from '../components/mercado/MercadoModal';
 import SetupMarkups from '../components/SetupMarkups';
 import StatCard from '../components/StatCard';
 import SearchInput from '../components/SearchInput';
@@ -25,23 +26,34 @@ import {
   DescripcionCell, CostoListaCell, CostoSiListaCell, ClasicaCell, WebTarjetaCell, CuotaCell,
 } from '../components/tienda/TiendaCells';
 import { SugeridoCell } from '../components/tienda/SugeridoCell';
+import { enDolares } from '../utils/tiendaMoneda';
 import { GremioCell } from '../components/tienda/GremioCell';
 import { WebTransfCell } from '../components/tienda/WebTransfCell';
 import { AccionesCell } from '../components/tienda/AccionesCell';
 import { COLORES_DISPONIBLES, sinEdicionDe } from '../components/tienda/tiendaCellUtils';
 import TiendaTabla from '../components/tienda/TiendaTabla';
+import { TableFind, useFindNavigation, useTableFind } from '../components/kit';
 import TiendaPanel from '../components/tienda/TiendaPanel';
+import FiltrosEquipos from '../components/tienda/FiltrosEquipos';
+import { abiertosDe, filasDeEquipos, idsDeEquipos } from '../components/tienda/catalogoEquipos';
+import equiposStyles from '../components/tienda/CatalogoEquipos.module.css';
+import { GRUPOS_POR_PAGINA, useCatalogoEquipos } from '../hooks/useCatalogoEquipos';
 import { HistorialCambios } from '../components/tienda/HistorialCambios';
 import { SwitchChip } from '../components/kit';
 import TiendaKpiStrip from '../components/tienda/TiendaKpiStrip';
 import { kpisTienda } from '../components/tienda/tiendaKpis';
 import toolbarStyles from '../components/tienda/TiendaToolbar.module.css';
-import { Keyboard, Package, Settings, SlidersHorizontal } from 'lucide-react';
+import { DollarSign, Keyboard, Package, PackageCheck, Settings, SlidersHorizontal } from 'lucide-react';
+import { INGRESO_DIAS_DEFAULT, opcionesIngresoDias } from '../components/exportFilterParams';
 import { createPortal } from 'react-dom';
 import useIsPhone from '../hooks/useIsPhone';
 import PhoneSheet from '../components/publicacionesMl/mobile/PhoneSheet';
+import { StockConOc } from '../components/StockOcChip';
 
 const VISTA_NUEVA_KEY = 'tienda.vistaNueva';
+// The new view's catalog (catalogo-notebooks-pcs L5): every product, or the Notebooks / PCs views.
+const VISTA_EQUIPOS_KEY = 'tienda.vistaEquipos';
+const VISTAS_EQUIPOS = [['productos', 'Todos'], ['notebook', 'Notebooks'], ['pc', 'PCs']];
 const SIN_COLUMNAS = [];
 
 export default function Tienda() {
@@ -51,6 +63,8 @@ export default function Tienda() {
   // useTiendaData lo recibe como parámetro: leerlo después de esa llamada
   // caería en la TDZ del const.
   const puedeVerWebTarjeta = tienePermiso('tienda.ver_web_tarjeta');
+  // The list cost (Costo) is not costo SI: hidden (***) and not sortable without this permission.
+  const puedeVerCostos = tienePermiso('productos.ver_costos');
   const [tabActivo, setTabActivo] = useState('productos'); // 'productos' o 'setup-markups'
   const [productoSeleccionado, setProductoSeleccionado] = useState(null);
   
@@ -73,6 +87,8 @@ export default function Tienda() {
     filtroMLA, setFiltroMLA,
     filtroEstadoMLA, setFiltroEstadoMLA,
     filtroNuevos, setFiltroNuevos,
+    filtroIngreso, setFiltroIngreso,
+    ingresoDias, setIngresoDias,
     filtroMarkupClasica, setFiltroMarkupClasica,
     filtroMarkupRebate, setFiltroMarkupRebate,
     filtroMarkupOferta, setFiltroMarkupOferta,
@@ -94,8 +110,8 @@ export default function Tienda() {
     setPage(1);
   };
 
-  // "Vista nueva": the new table is the default; per viewer, off only when this browser turned it off ('0'): each
-  // viewer chooses the new or the previous table (owner L5: the previous one stays). Storage may be blocked: never fatal, and the new table shows.
+  // "Vista nueva": the new table is the default; per viewer, off only when this browser turned it off ('0'). The
+  // previous table stays as a choice (owner L5). Storage may be blocked: never fatal, and the new table shows.
   const [vistaNueva, setVistaNueva] = useState(() => {
     try {
       return localStorage.getItem(VISTA_NUEVA_KEY) !== '0';
@@ -105,18 +121,46 @@ export default function Tienda() {
   });
   const cambiarVistaNueva = (on) => {
     setVistaNueva(on);
+    // Notebooks / PCs page by model: leaving them goes back to the listing's first page.
+    if (vistaEquipos !== 'productos') setPage(1);
     try {
       localStorage.setItem(VISTA_NUEVA_KEY, on ? '1' : '0');
     } catch {
       // Not remembered in this browser; the switch still works for this visit.
     }
   };
+  // Productos / Notebooks / PCs (owner L5: "dentro de tienda ... vista de notebooks y lo mismo con pcs"): per browser.
+  const [vistaEquipos, setVistaEquipos] = useState(() => {
+    try {
+      const guardada = localStorage.getItem(VISTA_EQUIPOS_KEY);
+      return VISTAS_EQUIPOS.some(([clave]) => clave === guardada) ? guardada : 'productos';
+    } catch {
+      return 'productos';
+    }
+  });
+  const cambiarVistaEquipos = (vista) => {
+    setVistaEquipos(vista);
+    setPage(1);
+    try {
+      localStorage.setItem(VISTA_EQUIPOS_KEY, vista);
+    } catch {
+      // Not remembered in this browser; the choice still works for this visit.
+    }
+  };
+  const tipoEquipos = vistaNueva && vistaEquipos !== 'productos' ? vistaEquipos : null;
+  const { toast, showToast, hideToast } = useToast();
+  const volverAPrimeraPagina = useCallback(() => setPage(1), []);
+  const catalogo = useCatalogoEquipos({
+    tipo: tipoEquipos, q: debouncedSearch, page, onCambioFiltro: volverAPrimeraPagina, showToast,
+  });
+  const idsEquipos = tipoEquipos ? idsDeEquipos(catalogo.datos.grupos).join(',') : null;
+  // The base -> variants spoilers the user opened or closed; the rest follow the filters (abiertosDe).
+  const [spoilers, setSpoilers] = useState(() => new Map());
+  useEffect(() => setSpoilers(new Map()), [tipoEquipos]);
+
   // The new view decides its remembered preset on entry ("gana el link"): until then the list and its stats wait,
   // so the first request already carries the preset's filters. TiendaTabla reports it; the old view never waits.
   const [presetPendiente, setPresetPendiente] = useState(vistaNueva);
-
-  // Toast notification
-  const { toast, showToast, hideToast } = useToast();
 
   // === DATA HOOK: productos, stats, marcas, subcats, PMs, dólar, web tarjeta ===
   const {
@@ -137,6 +181,49 @@ export default function Tienda() {
     showToast,
     puedeVerWebTarjeta,
     esperarLista: vistaNueva && presetPendiente,
+    itemIds: idsEquipos,
+  });
+
+  // The rows as shown: in the Notebooks / PCs views, each item base and its open variants (with their specs) in the
+  // catalog's order; otherwise the listing. The keyboard and the panel's arrows walk these.
+  const hayFiltroEquipos = Boolean(debouncedSearch || catalogo.conStock || Object.keys(catalogo.filtros).length);
+  const filasEquipos = useMemo(
+    () => (tipoEquipos
+      ? filasDeEquipos(catalogo.datos.grupos, productos, abiertosDe(catalogo.datos.grupos, spoilers, hayFiltroEquipos))
+      : null),
+    [tipoEquipos, catalogo.datos.grupos, productos, spoilers, hayFiltroEquipos],
+  );
+  const filasVisibles = filasEquipos ?? productos;
+  const alternarSpoiler = useCallback((itemId) => {
+    const grupo = catalogo.datos.grupos.find((g) => g.base.item_id === itemId);
+    const abierto = abiertosDe(grupo ? [grupo] : [], spoilers, hayFiltroEquipos).has(itemId);
+    setSpoilers((previos) => new Map(previos).set(itemId, !abierto));
+  }, [catalogo.datos.grupos, spoilers, hayFiltroEquipos]);
+  const esTelefono = useIsPhone();
+  // The page's search box (each view places it): Ctrl+F's when the table find is not shown.
+  const buscadorRef = useRef(null);
+  // Not on a phone (either view) nor in the Notebooks / PCs views: their rows are the catalog's groups, not the
+  // listing's order the find counts in.
+  const findOn = !esTelefono && !tipoEquipos;
+  // buscar-en-tabla: find a text in the WHOLE list (every page), asked with the list's own filters and sort; the page
+  // goes to the match and the table marks its row. Ctrl+F (Cmd+F) opens it wherever it is shown.
+  const findParams = {
+    ...construirFiltrosParams(),
+    ...(ordenColumnas.length > 0 && {
+      orden_campos: ordenColumnas.map((o) => o.columna).join(','),
+      orden_direcciones: ordenColumnas.map((o) => o.direccion).join(','),
+    }),
+  };
+  const find = useTableFind({
+    fetchMatches: (text) => productosAPI.buscarEnTienda({ ...findParams, find: text }).then(({ data }) => data),
+    resetKey: JSON.stringify(findParams),
+    enabled: findOn,
+  });
+  useFindNavigation({
+    marked: find.marked,
+    offset: (page - 1) * pageSize,
+    pageSize,
+    setOffset: (next) => setPage(Math.floor(next / pageSize) + 1),
   });
 
 
@@ -155,7 +242,7 @@ export default function Tienda() {
     cambiarColorProducto, cambiarColorRapido,
     iniciarEdicionCuota, guardarCuota,
     calcularPrecioDesdeMarkup,
-    variosPorcentaje,
+    costoDPorcentaje,
     iniciarEdicionPrecioGremio, guardarPrecioGremio,
     eliminarPrecioGremioManual, eliminarTodosPreciosGremioManuales,
     toggleRebateRapido, toggleWebTransfRapido, toggleOutOfCardsRapido,
@@ -189,13 +276,16 @@ export default function Tienda() {
     return saved === null ? true : JSON.parse(saved);
   });
   const [vistaModoPrecioGremioUSD, setVistaModoPrecioGremioUSD] = useState(false);
+  // Sugerido in dollars (D3e), its own toggle like Gremio's: same dollar (`dolarVenta`) and format.
+  const [vistaModoPrecioSugeridoUSD, setVistaModoPrecioSugeridoUSD] = useState(false);
   // The new table's price columns as shown (picker order, hidden ones out): what its keyboard walks. TiendaTabla
   // reports them; until it does, nothing is navigable.
   const [columnasVistaNueva, setColumnasVistaNueva] = useState(SIN_COLUMNAS);
   // The new view's toolbar spot where TiendaTabla puts its preset / Columnas / Filas finas (S10).
   const [herramientasTabla, setHerramientasTabla] = useState(null);
   // The new view on a phone (S13): cards, and the filters and actions in a bottom sheet. The old view is untouched.
-  const telefono = useIsPhone() && vistaNueva;
+  const telefono = esTelefono && vistaNueva;
+  const markedKey = findOn ? find.marked?.key : undefined;
   const [hojaFiltros, setHojaFiltros] = useState(false);
   // Where the sheet hosts the filters' own panels (Marcas, Avanzados, ...), so they open in it and not behind it.
   const [panelesEnHoja, setPanelesEnHoja] = useState(null);
@@ -212,7 +302,8 @@ export default function Tienda() {
     limpiarSeleccion,
     pintarLote,
   } = useTiendaSelection({
-    productos,
+    // "Seleccionar todos" and shift ranges act on the rows shown (closed spoilers hide their variants).
+    productos: filasVisibles,
     setProductos,
     cargarStats,
     showToast,
@@ -243,6 +334,15 @@ export default function Tienda() {
   const puedeMarcarColor = tienePermiso('productos.marcar_color');
   const puedeMarcarColorLote = tienePermiso('productos.marcar_color_lote');
   const puedeCalcularWebMasivo = tienePermiso('productos.calcular_web_masivo');
+  // Nubimetrics' market of a product (PR4): `{ itemId, producto }` while its modal is open. With access to the product's
+  // ficha the modal reads its master (EAN, model); otherwise it uses the row.
+  const puedeVerMercado = tienePermiso('nubimetrics.ver');
+  const [mercadoProducto, setMercadoProducto] = useState(null);
+  const abrirMercado = (p) =>
+    setMercadoProducto({
+      itemId: p.item_id,
+      producto: { ean: p.codigo, nombre: p.descripcion, marca: p.marca, stock: p.stock, precioLista: p.precio_lista_ml },
+    });
   const puedeEditar =
     tienePermiso('tienda.editar_precio_gremio') ||
     tienePermiso('tienda.editar_precio_web_transf') ||
@@ -262,10 +362,10 @@ export default function Tienda() {
   // The previous / next row of the page, keeping the tab; at either end it stays.
   const moverPanel = useCallback((paso) => {
     setPanelItemId((actual) => {
-      const index = productos.findIndex((p) => p.item_id === actual);
-      return productos[index + paso]?.item_id ?? actual;
+      const index = filasVisibles.findIndex((p) => p.item_id === actual);
+      return filasVisibles[index + paso]?.item_id ?? actual;
     });
-  }, [productos]);
+  }, [filasVisibles]);
   // A row that leaves the list (a filter, another page) closes its panel rather than reopening it if it comes back.
   useEffect(() => {
     if (panelItemId !== null && !loading && !productos.some((p) => p.item_id === panelItemId)) setPanelItemId(null);
@@ -293,7 +393,7 @@ export default function Tienda() {
       toggleRebateRapido, toggleWebTransfRapido, toggleOutOfCardsRapido,
     },
     selection: { toggleSeleccion },
-    data: { productos, setProductos, cargarStats },
+    data: { productos: filasVisibles, setProductos, cargarStats },
     ui: {
       panelFiltroActivo, setPanelFiltroActivo,
       mostrarFiltrosAvanzados, setMostrarFiltrosAvanzados,
@@ -311,6 +411,8 @@ export default function Tienda() {
       panelAbierto, abrirPanel, cerrarPanel, moverPanel,
       // The history modal ("📋 Historial de Cambios"): Esc closes it before anything under it.
       auditoriaVisible, setAuditoriaVisible,
+      // Ctrl+F: the table find's when it is shown, else the search box (the one shown: each view places it).
+      ctrlFAbreBuscarEnTabla: findOn, buscadorRef,
     },
     // `puedeVerWebTarjeta` también acá: decide si la columna Web Tarjeta es
     // navegable, en sintonía con el guard del <th>/<td> más abajo.
@@ -319,7 +421,7 @@ export default function Tienda() {
   });
 
   // While the panel is open, it follows the keyboard's active row.
-  const filaActivaId = modoNavegacion && celdaActiva ? productos[celdaActiva.rowIndex]?.item_id ?? null : null;
+  const filaActivaId = modoNavegacion && celdaActiva ? filasVisibles[celdaActiva.rowIndex]?.item_id ?? null : null;
   useEffect(() => {
     if (filaActivaId !== null) setPanelItemId((actual) => (actual === null ? null : filaActivaId));
   }, [filaActivaId]);
@@ -394,6 +496,12 @@ export default function Tienda() {
 
   // Los productos ya vienen ordenados desde el backend
   const productosOrdenados = productos;
+
+  // buscar-en-tabla, today's table (no TableShell): bring the marked row into view once it is on the page.
+  useEffect(() => {
+    if (vistaNueva || markedKey == null) return;
+    document.querySelector('.table-tesla tr[data-find-match]')?.scrollIntoView?.({ block: 'center' });
+  }, [vistaNueva, markedKey, productos]);
 
   // Filtrar marcas por búsqueda y por PM seleccionado
   const marcasFiltradas = marcas.filter(m => {
@@ -557,14 +665,15 @@ export default function Tienda() {
     editandoMarkupSugerido, setEditandoMarkupSugerido, markupSugeridoTemp, setMarkupSugeridoTemp,
     iniciarEdicionMarkupSugerido, guardarMarkupSugerido,
     editandoPrecioGremio, setEditandoPrecioGremio, modoEdicionGremio, precioGremioTemp, setPrecioGremioTemp,
-    guardarPrecioGremio, eliminarPrecioGremioManual, calcularPrecioDesdeMarkup, variosPorcentaje,
-    iniciarEdicionPrecioGremio, vistaModoPrecioGremioUSD, dolarVenta,
+    guardarPrecioGremio, eliminarPrecioGremioManual, calcularPrecioDesdeMarkup, costoDPorcentaje,
+    iniciarEdicionPrecioGremio, vistaModoPrecioGremioUSD, vistaModoPrecioSugeridoUSD, dolarVenta,
     porcentajeTarjetaTn, editandoWebTransf, setEditandoWebTransf, webTransfTemp, setWebTransfTemp,
     guardarWebTransf, iniciarEdicionWebTransf,
     markupWebTarjeta,
     editandoCuota, setEditandoCuota, cuotaTemp, setCuotaTemp, guardarCuota, iniciarEdicionCuota,
     setProductoInfo, setMostrarModalInfo, setProductoSeleccionado, verAuditoria, abrirModalConfig,
     colorDropdownAbierto, setColorDropdownAbierto, cambiarColorProducto, abrirModalBan,
+    puedeVerMercado, abrirMercado,
   };
 
   // The toolbar's controls (S10): the old view lays them out as always, the new one on one toolbar.
@@ -573,6 +682,7 @@ export default function Tienda() {
   const filtrosActivos = Object.keys(presetParams).filter((key) => key !== 'search').length;
   const buscador = (size) => (
     <SearchInput
+      ref={buscadorRef}
       value={searchInput}
       onChange={(val) => { setSearchInput(val); setPage(1); }}
       placeholder="Buscar productos..."
@@ -649,12 +759,12 @@ export default function Tienda() {
 
       <button
         onClick={() => setMostrarFiltrosAvanzados(!mostrarFiltrosAvanzados)}
-        className={`filter-button ${(filtroRebate || filtroOferta || filtroWebTransfFiltro || filtroMarkupClasica || filtroMarkupRebate || filtroMarkupOferta || filtroMarkupWebTransf || filtroOutOfCards || coloresSeleccionados.length > 0) ? 'active' : ''}`}
+        className={`filter-button ${(filtroRebate || filtroOferta || filtroWebTransfFiltro || filtroMarkupClasica || filtroMarkupRebate || filtroMarkupOferta || filtroMarkupWebTransf || filtroOutOfCards || coloresSeleccionados.length > 0 || filtroIngreso) ? 'active' : ''}`}
       >
         Avanzados
-        {(filtroRebate || filtroOferta || filtroWebTransfFiltro || filtroMarkupClasica || filtroMarkupRebate || filtroMarkupOferta || filtroMarkupWebTransf || filtroOutOfCards || coloresSeleccionados.length > 0) && (
+        {(filtroRebate || filtroOferta || filtroWebTransfFiltro || filtroMarkupClasica || filtroMarkupRebate || filtroMarkupOferta || filtroMarkupWebTransf || filtroOutOfCards || coloresSeleccionados.length > 0 || filtroIngreso) && (
           <span className="filter-badge">
-            {[filtroRebate, filtroOferta, filtroWebTransfFiltro, filtroMarkupClasica, filtroMarkupRebate, filtroMarkupOferta, filtroMarkupWebTransf, filtroOutOfCards].filter(Boolean).length + coloresSeleccionados.length}
+            {[filtroRebate, filtroOferta, filtroWebTransfFiltro, filtroMarkupClasica, filtroMarkupRebate, filtroMarkupOferta, filtroMarkupWebTransf, filtroOutOfCards, filtroIngreso].filter(Boolean).length + coloresSeleccionados.length}
           </span>
         )}
       </button>
@@ -677,6 +787,14 @@ export default function Tienda() {
         title="Alt+D para cambiar"
       >
         {vistaModoPrecioGremioUSD ? '💵 Gremio USD' : '💰 Gremio ARS'}
+      </button>
+
+      {/* Toggle Precio Sugerido ARS/USD */}
+      <button
+        className="filter-button"
+        onClick={() => setVistaModoPrecioSugeridoUSD(!vistaModoPrecioSugeridoUSD)}
+      >
+        <DollarSign size={14} aria-hidden="true" /> {vistaModoPrecioSugeridoUSD ? 'Sugerido USD' : 'Sugerido ARS'}
       </button>
 
       {/* Auto-recalcular */}
@@ -721,9 +839,35 @@ export default function Tienda() {
     </>
   );
 
+  // The Notebooks / PCs views filter by component (their facets) and stock; Productos keeps every Tienda filter.
+  const filtrosDeLaVista = tipoEquipos ? (
+    <FiltrosEquipos
+      facetas={catalogo.datos.facetas}
+      unidades={Object.fromEntries(catalogo.datos.columnas.filter((c) => c.unidad).map((c) => [c.nombre, c.unidad]))}
+      conStock={catalogo.conStock}
+      onToggle={catalogo.toggle}
+      onConStock={catalogo.setConStock}
+      onLimpiar={catalogo.limpiar}
+    />
+  ) : controlesFiltros;
+
   // "Vista nueva" and the page size: beside "Mostrando…", or in the phone's filter sheet.
   const vistaYMostrar = (
     <>
+      {vistaNueva && (
+        <div className={equiposStyles.vistas} role="group" aria-label="Catálogo">
+          {VISTAS_EQUIPOS.map(([clave, etiqueta]) => (
+            <button
+              key={clave}
+              type="button"
+              aria-pressed={vistaEquipos === clave}
+              onClick={() => cambiarVistaEquipos(clave)}
+            >
+              {etiqueta}
+            </button>
+          ))}
+        </div>
+      )}
       <SwitchChip
         label="Vista nueva"
         checked={vistaNueva}
@@ -784,7 +928,7 @@ export default function Tienda() {
         <>
       {telefono ? (
         <>
-          <TiendaKpiStrip kpis={kpis} />
+          {!tipoEquipos && <TiendaKpiStrip kpis={kpis} />}
           {/* A phone (S13): the search and "Filtros"; the filters and actions open in a bottom sheet. */}
           <section className={toolbarStyles.toolbar} aria-label="Filtros y acciones">
             <div className={toolbarStyles.buscar}>{buscador('sm')}</div>
@@ -804,11 +948,13 @@ export default function Tienda() {
             onClose={() => setHojaFiltros(false)}
             footer={(
               <button type="button" className={`btn-tesla primary ${toolbarStyles.hojaVer}`} onClick={() => setHojaFiltros(false)}>
-                Ver {totalProductos.toLocaleString('es-AR')} productos
+                {tipoEquipos
+                  ? `Ver ${catalogo.datos.total.toLocaleString('es-AR')} modelos`
+                  : `Ver ${totalProductos.toLocaleString('es-AR')} productos`}
               </button>
             )}
           >
-            <div className={toolbarStyles.hojaGrupo} role="group" aria-label="Filtros">{controlesFiltros}</div>
+            <div className={toolbarStyles.hojaGrupo} role="group" aria-label="Filtros">{filtrosDeLaVista}</div>
             <div ref={setPanelesEnHoja} className={toolbarStyles.hojaPaneles} />
             <div className={toolbarStyles.hojaGrupo} role="group" aria-label="Acciones">{controlesAcciones}</div>
             <div className={toolbarStyles.hojaGrupo} role="group" aria-label="Vista">{vistaYMostrar}</div>
@@ -816,10 +962,10 @@ export default function Tienda() {
         </>
       ) : vistaNueva ? (
         <>
-          <TiendaKpiStrip kpis={kpis} />
+          {!tipoEquipos && <TiendaKpiStrip kpis={kpis} />}
           <section className={toolbarStyles.toolbar} aria-label="Filtros y acciones">
             <div className={toolbarStyles.buscar}>{buscador('sm')}</div>
-            {controlesFiltros}
+            {filtrosDeLaVista}
             {/* Filters on the first line, actions and the table's tools on the second. */}
             <div className={toolbarStyles.salto} aria-hidden="true" />
             {controlesAcciones}
@@ -1317,6 +1463,8 @@ export default function Tienda() {
                 setFiltroMLA(null);
                 setFiltroEstadoMLA(null);
                 setFiltroNuevos(null);
+                setFiltroIngreso(null);
+                setIngresoDias(INGRESO_DIAS_DEFAULT);
                 setColoresSeleccionados([]);
                 setPage(1);
               }}
@@ -1492,7 +1640,7 @@ export default function Tienda() {
                 </div>
 
                 <div className="filter-item">
-                  <label>✨ Productos Nuevos</label>
+                  <label>✨ Altas en el ERP</label>
                   <select
                     value={filtroNuevos || 'todos'}
                     onChange={(e) => { setFiltroNuevos(e.target.value === 'todos' ? null : e.target.value); setPage(1); }}
@@ -1500,6 +1648,32 @@ export default function Tienda() {
                   >
                     <option value="todos">Todos</option>
                     <option value="ultimos_7_dias">Últimos 7 días</option>
+                  </select>
+                </div>
+
+                <div className="filter-item">
+                  <label htmlFor="tienda-filtro-ingreso">
+                    <PackageCheck size={14} aria-hidden="true" /> Ingresos
+                  </label>
+                  <select
+                    id="tienda-filtro-ingreso"
+                    value={filtroIngreso || 'todos'}
+                    onChange={(e) => { setFiltroIngreso(e.target.value === 'todos' ? null : e.target.value); setPage(1); }}
+                    className="filter-select-compact"
+                  >
+                    <option value="todos">Todos</option>
+                    <option value="nuevos">Nuevos ingresos</option>
+                    <option value="reingresos">Reingresos</option>
+                  </select>
+                  <select
+                    aria-label="Período de ingresos"
+                    value={String(ingresoDias)}
+                    onChange={(e) => { setIngresoDias(Number(e.target.value)); setPage(1); }}
+                    className="filter-select-compact"
+                  >
+                    {opcionesIngresoDias(ingresoDias).map((dias) => (
+                      <option key={dias} value={dias}>{dias} días</option>
+                    ))}
                   </select>
                 </div>
               </div>
@@ -1547,13 +1721,21 @@ export default function Tienda() {
 
       <div className={vistaNueva ? `results-info ${toolbarStyles.resultados}` : 'results-info'}>
         <div>
-          Mostrando {productos.length} de {totalProductos.toLocaleString('es-AR')} productos
+          {tipoEquipos
+            ? `Mostrando ${catalogo.datos.grupos.length} de ${catalogo.datos.total.toLocaleString('es-AR')} modelos`
+            : `Mostrando ${productos.length} de ${totalProductos.toLocaleString('es-AR')} productos`}
           {debouncedSearch && ` (filtrado por "${debouncedSearch}")`}
         </div>
 
         {/* On a phone they live in the filter sheet (S13): the cards start right under "Mostrando". */}
         {!telefono && vistaYMostrar}
       </div>
+
+      {findOn && (
+        <div className="tienda-find-bar">
+          <TableFind find={find} />
+        </div>
+      )}
 
       {/* The new table brings its own scroller (TableShell): its wrapper must not scroll too. It stays mounted while
           the rows load (it shows its own "Cargando..."), so its saved columns and presets are asked once. */}
@@ -1567,8 +1749,9 @@ export default function Tienda() {
       >
         {vistaNueva && (
           <TiendaTabla
-            productos={productosOrdenados}
-            loading={loading}
+            productos={filasEquipos ?? productosOrdenados}
+            loading={loading || (Boolean(tipoEquipos) && catalogo.loading)}
+            equipos={tipoEquipos ? { columnas: catalogo.datos.columnas, onAlternar: alternarSpoiler } : null}
             ordenColumnas={ordenColumnas}
             onOrdenar={handleOrdenar}
             panel={productoPanel && (
@@ -1585,12 +1768,14 @@ export default function Tienda() {
             )}
             filaPanel={productoPanel?.item_id}
             onAbrirFila={abrirPanel}
+            markedKey={markedKey}
             ctx={{
               ...(productoPanel && edicionEnPanel ? sinEdicionDe(cellCtx, productoPanel.item_id) : cellCtx),
               productosSeleccionados, seleccionarTodos, toggleSeleccion,
               puedeVerWebTarjeta,
+              puedeVerCostos,
               navegacion: modoNavegacion && celdaActiva
-                ? { itemId: productos[celdaActiva.rowIndex]?.item_id, columna: columnasEditables[celdaActiva.colIndex] }
+                ? { itemId: filasVisibles[celdaActiva.rowIndex]?.item_id, columna: columnasEditables[celdaActiva.colIndex] }
                 : null,
             }}
             presetParams={presetParams}
@@ -1627,12 +1812,16 @@ export default function Tienda() {
                   <th onClick={(e) => handleOrdenar('marca', e)}>
                     Marca {getIconoOrden('marca')} {getNumeroOrden('marca') && <span>{getNumeroOrden('marca')}</span>}
                   </th>
-                  <th onClick={(e) => handleOrdenar('stock', e)}>
+                  <th className="tienda-stock-cell" onClick={(e) => handleOrdenar('stock', e)}>
                     Stock {getIconoOrden('stock')} {getNumeroOrden('stock') && <span>{getNumeroOrden('stock')}</span>}
                   </th>
-                  <th onClick={(e) => handleOrdenar('costo', e)}>
-                    Costo {getIconoOrden('costo')} {getNumeroOrden('costo') && <span>{getNumeroOrden('costo')}</span>}
-                  </th>
+                  {puedeVerCostos ? (
+                    <th onClick={(e) => handleOrdenar('costo', e)}>
+                      Costo {getIconoOrden('costo')} {getNumeroOrden('costo') && <span>{getNumeroOrden('costo')}</span>}
+                    </th>
+                  ) : (
+                    <th>Costo</th>
+                  )}
                   <th onClick={(e) => handleOrdenar('costo_si', e)}>
                     Costo SI {getIconoOrden('costo_si')} {getNumeroOrden('costo_si') && <span>{getNumeroOrden('costo_si')}</span>}
                   </th>
@@ -1643,7 +1832,7 @@ export default function Tienda() {
                   {!vistaModoCuotas ? (
                     <>
                       <th onClick={(e) => handleOrdenar('precio_sugerido', e)}>
-                        Precio Sugerido {getIconoOrden('precio_sugerido')} {getNumeroOrden('precio_sugerido') && <span>{getNumeroOrden('precio_sugerido')}</span>}
+                        Precio Sugerido {enDolares(vistaModoPrecioSugeridoUSD, dolarVenta) ? 'USD' : 'ARS'} {getIconoOrden('precio_sugerido')} {getNumeroOrden('precio_sugerido') && <span>{getNumeroOrden('precio_sugerido')}</span>}
                       </th>
                       <th onClick={(e) => handleOrdenar('precio_gremio', e)}>
                         Precio Gremio {vistaModoPrecioGremioUSD ? 'USD' : 'ARS'} {getIconoOrden('precio_gremio')} {getNumeroOrden('precio_gremio') && <span>{getNumeroOrden('precio_gremio')}</span>}
@@ -1688,6 +1877,7 @@ export default function Tienda() {
                   <tr
                     key={p.item_id}
                     className={`${colorClass} ${p.color_marcado_tienda ? 'row-colored' : ''} ${isRowActive ? 'keyboard-row-active' : ''}`}
+                    data-find-match={markedKey === String(p.item_id) || undefined}
                   >
                     <td className="text-center">
                       <input
@@ -1703,7 +1893,7 @@ export default function Tienda() {
                       <DescripcionCell p={p} />
                     </td>
                     <td>{p.marca}</td>
-                    <td>{p.stock}</td>
+                    <td className="tienda-stock-cell"><StockConOc stock={p.stock} ocPendiente={p.oc_pendiente} /></td>
                     <td>
                       <CostoListaCell p={p} />
                     </td>
@@ -1789,10 +1979,10 @@ export default function Tienda() {
                 </svg>
                 Anterior
               </button>
-              <span className="pagination-info">Página {page} {totalProductos > 0 && productos.length > 0 && `(${((page - 1) * pageSize + 1).toLocaleString('es-AR')} - ${((page - 1) * pageSize + productos.length).toLocaleString('es-AR')} de ${totalProductos.toLocaleString('es-AR')})`}</span>
+              <span className="pagination-info">Página {page} {tipoEquipos ? `de ${Math.max(1, Math.ceil(catalogo.datos.total / GRUPOS_POR_PAGINA))}` : totalProductos > 0 && productos.length > 0 && `(${((page - 1) * pageSize + 1).toLocaleString('es-AR')} - ${((page - 1) * pageSize + productos.length).toLocaleString('es-AR')} de ${totalProductos.toLocaleString('es-AR')})`}</span>
               <button
                 onClick={() => setPage(p => p + 1)}
-                disabled={productos.length < pageSize}
+                disabled={tipoEquipos ? page * GRUPOS_POR_PAGINA >= catalogo.datos.total : productos.length < pageSize}
                 className="btn-tesla outline-subtle-primary"
               >
                 Siguiente
@@ -1816,6 +2006,14 @@ export default function Tienda() {
         }}
       />
 
+      {mercadoProducto && (
+        <MercadoModal
+          itemId={mercadoProducto.itemId}
+          producto={mercadoProducto.producto}
+          leerMaestro={tienePermiso('productos.ver')}
+          onClose={() => setMercadoProducto(null)}
+        />
+      )}
       {mostrarModalInfo && (
         <ModalInfoProducto
           isOpen={mostrarModalInfo}
@@ -1857,6 +2055,8 @@ export default function Tienda() {
             filtroMLA,
             filtroEstadoMLA,
             filtroNuevos,
+            filtroIngreso,
+            ingresoDias,
             coloresSeleccionados,
             audit_usuarios: filtrosAuditoria.usuarios,
             audit_tipos_accion: filtrosAuditoria.tipos_accion,
@@ -1889,6 +2089,8 @@ export default function Tienda() {
             filtroMLA,
             filtroEstadoMLA,
             filtroNuevos,
+            filtroIngreso,
+            ingresoDias,
             coloresSeleccionados,
             audit_usuarios: filtrosAuditoria.usuarios,
             audit_tipos_accion: filtrosAuditoria.tipos_accion,
@@ -2177,7 +2379,7 @@ export default function Tienda() {
                 <h3>Filtros</h3>
                 <div className="shortcut-item">
                   <kbd>Ctrl</kbd> + <kbd>F</kbd>
-                  <span>Buscar productos</span>
+                  <span>Buscar en la tabla (en Notebooks y PCs, buscar productos)</span>
                 </div>
                 <div className="shortcut-item">
                   <kbd>Alt</kbd> + <kbd>M</kbd>
@@ -2225,7 +2427,7 @@ export default function Tienda() {
                 </div>
                 <div className="shortcut-item">
                   <kbd>Alt</kbd> + <kbd>V</kbd>
-                  <span>Toggle Vista Normal / Vista Cuotas (tabla de siempre; en la vista nueva, con Columnas)</span>
+                  <span>Toggle Vista Normal / Vista Cuotas (tabla anterior; en la vista nueva, con Columnas)</span>
                 </div>
                 <div className="shortcut-item">
                   <kbd>Alt</kbd> + <kbd>D</kbd>

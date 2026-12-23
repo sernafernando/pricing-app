@@ -40,12 +40,12 @@ import logging
 import functools
 from collections import defaultdict
 from dataclasses import dataclass, replace
-from datetime import date
+from datetime import UTC, date, datetime
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, Iterable, Optional
 
 from pydantic import BaseModel, ValidationError
-from sqlalchemy import Select, Subquery, and_, case, exists, func, literal, or_, select, union_all
+from sqlalchemy import Integer, Select, Subquery, and_, case, cast, exists, func, literal, or_, select, union_all
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Query, Session, selectinload
 
@@ -87,7 +87,7 @@ from app.schemas.tacticals import (
     TacticalTiendaIn,
 )
 from app.services.costo_si import generado
-from app.services.sell_in import aprobacion, bono_queue, bonos, bonos_crud, compras, facturas_elegidas
+from app.services.sell_in import aprobacion, amount_owed, bono_queue, bonos, bonos_crud, compras, facturas_elegidas
 from app.services.sell_in.compras import contiene
 from app.services.sell_in.bonos import items_sin_cargar, items_sin_porcentaje
 from app.services.sell_out import alcance as sell_out_alcance, campanas, tienda_scope
@@ -1778,6 +1778,9 @@ def _usado_por_linea(ids: Select) -> Subquery:
     total is its cap; a cost bonus keeps it in ARS, converted at the tactical's fixed rate); NULL without one. A pending
     child applies nothing, so it is left out (tacticals approval S12)."""
     cero = literal(0)
+    # `bono_costo_id`: the cost bonus a row is of (NULL on any other child), so the KPIs can show what its supplier
+    # owes instead of what costo SI took off (owner 18/12).
+    sin_bono = cast(None, Integer)
 
     def tope_de(modelo):
         return func.coalesce(modelo.tope_monto, case((modelo.tipo == "monto_total", modelo.monto_total)))
@@ -1792,6 +1795,7 @@ def _usado_por_linea(ids: Select) -> Subquery:
             func.round(func.coalesce(func.sum(SellOutConsumo.monto), cero), 2).label("monto"),
             tope(SellOutCampana),
             cero.label("estimado"),
+            sin_bono.label("bono_costo_id"),
         )
         .select_from(SellOutCampana)
         .outerjoin(SellOutConsumo, SellOutConsumo.campana_id == SellOutCampana.id)
@@ -1812,6 +1816,9 @@ def _usado_por_linea(ids: Select) -> Subquery:
             func.round(func.coalesce(por_bono.c.monto, cero), 2),
             case((moneda_bono == SellInBonoMarca.moneda, tope_de(SellInBonoMarca))),
             cero,
+            # Only a % bonus reads what its supplier owes (`amount_owed`, per product currency); a per-unit amount
+            # keeps counting in its own currency, as its cap does.
+            case((SellInBonoMarca.tipo == "porcentaje", SellInBonoMarca.id)),
         )
         .select_from(SellInBonoMarca)
         .outerjoin(por_bono, por_bono.c.bono_id == SellInBonoMarca.id)
@@ -1839,6 +1846,7 @@ def _usado_por_linea(ids: Select) -> Subquery:
             func.round(func.coalesce(asignado.c.monto, cero), 2),
             case((moneda_compras == SellInBonoMarca.moneda, tope_de(SellInBonoMarca))),
             cero,
+            sin_bono,
         )
         .select_from(SellInBonoMarca)
         .outerjoin(asignado, asignado.c.bono_id == SellInBonoMarca.id)
@@ -1853,12 +1861,45 @@ def _usado_por_linea(ids: Select) -> Subquery:
             func.round(func.coalesce(por_compra.c.monto, cero), 2),
             SellInCompra.monto_total,  # an invoice total: in the purchase's own currency, its own cap
             cero,
+            sin_bono,
         )
         .select_from(SellInCompra)
         .outerjoin(por_compra, por_compra.c.compra_id == SellInCompra.id)
         .where(SellInCompra.tactical_id.in_(ids), SellInCompra.estado != aprobacion.PENDIENTE)
     )
     return union_all(campanas_, bonos_costo_, bonos_compras, compras_).subquery()
+
+
+def _sumar_lo_que_deben(db: Session, base: Subquery, lineas: Subquery, montos: dict[bool, dict[str, dict]]) -> None:
+    """Adds each active cost bonus's net owed (`sell_in.amount_owed`, per product currency) to the KPI of its tactical
+    (pendiente or cobrado), in that currency only: never converted, never added across currencies."""
+    filas = (
+        db.query(base.c.cobrado, lineas.c.bono_costo_id)
+        .join(lineas, lineas.c.tactical_id == base.c.id)
+        .filter(lineas.c.bono_costo_id.isnot(None))
+        .distinct()
+        .all()
+    )
+    activos = {
+        bono_id
+        for (bono_id,) in db.query(SellInBonoMarca.id).filter(
+            SellInBonoMarca.id.in_([b for _, b in filas]), SellInBonoMarca.estado == aprobacion.ACTIVA
+        )
+    }
+    debidos = amount_owed.for_bonuses(db, sorted(activos))
+    for c, bono_id in filas:
+        for fila in debidos.get(bono_id, {}).get("net", {}).get("by_currency", []):
+            entrada = montos[bool(c)].setdefault(
+                fila["currency"],
+                {
+                    "moneda": fila["currency"],
+                    "monto": Decimal(0),
+                    "tope": None,
+                    "tope_parcial": False,
+                    "estimado": False,
+                },
+            )
+            entrada["monto"] = _cents(entrada["monto"] + fila["owed"])
 
 
 def kpis(db: Session, filtros: Filtros, hoy: Optional[date] = None) -> dict:
@@ -1883,19 +1924,26 @@ def kpis(db: Session, filtros: Filtros, hoy: Optional[date] = None) -> dict:
     # A costo SI step with no cost is left out of the sums below (§7): logged with its item and date.
     generado.avisar_sin_costo(db, select(base.c.id))
     montos: dict[bool, dict[str, dict]] = defaultdict(dict)
-    for c, moneda, monto, tope, con_tope_, lineas_, estimado in (
+    # A cost bonus counts what its supplier owes (owner 18/12, `sell_in.amount_owed`: the period's invoices less its
+    # credit notes), not what costo SI took off (stock on hand included): its rows add nothing here, its net is added
+    # below. Its caps still count, as the list's Avance column shows them.
+    de_otros = case((lineas.c.bono_costo_id.is_(None), lineas.c.monto), else_=0)
+    for c, moneda, monto, tope, con_tope_, lineas_, estimado, de_bonos_costo in (
         db.query(
             base.c.cobrado,
             lineas.c.moneda,
-            func.sum(lineas.c.monto),
+            func.sum(de_otros),
             func.sum(lineas.c.tope),
             func.count(lineas.c.tope),
             func.count(),
             func.max(lineas.c.estimado),
+            func.count(lineas.c.bono_costo_id),
         )
         .join(lineas, lineas.c.tactical_id == base.c.id)
         .group_by(base.c.cobrado, lineas.c.moneda)
     ):
+        if de_bonos_costo == lineas_ and tope is None:
+            continue  # only cost bonuses in this currency, with no cap: their net decides whether it shows
         montos[bool(c)][moneda] = {
             "moneda": moneda,
             "monto": _cents(monto),
@@ -1905,6 +1953,7 @@ def kpis(db: Session, filtros: Filtros, hoy: Optional[date] = None) -> dict:
             # Kept for the client: always False since costo SI values each invoice at its own rate (T5 PR B, L26).
             "estimado": bool(estimado),
         }
+    _sumar_lo_que_deben(db, base, lineas, montos)
     con_tope = (
         select(lineas.c.tactical_id, func.count(lineas.c.tope).label("topes")).group_by(lineas.c.tactical_id).subquery()
     )
@@ -2048,6 +2097,7 @@ def cobrar(db: Session, tactical_id: int, data: TacticalCobranzaIn, usuario_id: 
         if cobranza is None:
             cobranza = TacticalCobranza(tactical_id=tactical_id)
             db.add(cobranza)
+        antes = {c: getattr(cobranza, c) for c in _COBRANZA_EDITABLE}
         cobranza.fecha_cobro = data.fecha_cobro
         if data.tipo_cambio is not None:
             cobranza.tipo_cambio = data.tipo_cambio
@@ -2055,12 +2105,50 @@ def cobrar(db: Session, tactical_id: int, data: TacticalCobranzaIn, usuario_id: 
         for campo in _COBRANZA_TEXTOS:
             setattr(cobranza, campo, _texto(getattr(data, campo)))
         cobranza.usuario_id = usuario_id
+        if cobranza.verificado_at is not None and antes != {c: getattr(cobranza, c) for c in _COBRANZA_EDITABLE}:
+            _desverificar(db, cobranza, usuario_id, MOTIVO_EDITADO)
         db.commit()
     except Exception:
         db.rollback()
         raise
     db.refresh(tactical)
     return tactical
+
+
+_COBRANZA_EDITABLE = ("fecha_cobro", "tipo_cambio", "medio", *_COBRANZA_TEXTOS)
+MOTIVO_EDITADO = "editado"
+MOTIVO_DOCUMENTO = "documento"
+
+
+def _desverificar(db: Session, cobranza: TacticalCobranza, usuario_id: int, motivo: str) -> None:
+    """siso-pago-verificado S6 (owner 16/12, "Sí, editar lo desmarca"): a change to a verified payment unchecks it in
+    the same transaction, audited as an unverify with its reason and who made the change; Ale verifies again."""
+    antes = _verificacion(cobranza)
+    cobranza.verificado_por = None
+    cobranza.verificado_at = None
+    _audit(
+        db,
+        TipoAccion.TACTICAL_COBRANZA_DESVERIFICADA,
+        usuario_id,
+        _verificacion(cobranza),
+        motivo=motivo,
+        antes=antes,
+    )
+
+
+def desverificar_por_documento(db: Session, tactical_id: int, usuario_id: int) -> None:
+    """S6, documents (verifier 16/12): uploading or deleting a payment document changes what Ale verified, so a
+    verified payment is unchecked (reason "documento"). Locks the tactical first, as `cobrar` and `verificar` do;
+    flushes nothing and does not commit: the caller commits it with the document change."""
+    db.query(Tactical).filter(Tactical.id == tactical_id).with_for_update().first()
+    cobranza = (
+        db.query(TacticalCobranza)
+        .filter(TacticalCobranza.tactical_id == tactical_id, TacticalCobranza.verificado_at.isnot(None))
+        .populate_existing()
+        .first()
+    )
+    if cobranza is not None:
+        _desverificar(db, cobranza, usuario_id, MOTIVO_DOCUMENTO)
 
 
 class TacticalPendienteDeCobro(TacticalError):
@@ -2087,11 +2175,75 @@ def _bonos_al_cobro(db: Session, tactical: Tactical) -> list[int]:
     ]
 
 
-def deshacer_cobro(db: Session, tactical_id: int) -> bool:
+class CobranzaInexistente(TacticalError):
+    """The tactical has no payment loaded: there is nothing to verify (a 404)."""
+
+
+SIN_COBRO_A_VERIFICAR = "El tactical no tiene un cobro cargado"
+
+
+def _verificacion(cobranza: TacticalCobranza) -> dict:
+    return {
+        "tactical_id": cobranza.tactical_id,
+        "verificado": cobranza.verificado_at is not None,
+        "verificado_por": cobranza.verificado_por,
+        "verificado_at": cobranza.verificado_at.isoformat() if cobranza.verificado_at else None,
+    }
+
+
+def verificar(db: Session, tactical_id: int, verificado: bool, usuario_id: int) -> Optional[Tactical]:
+    """Check the tactical's payment as verified (who and when) or uncheck it (siso-pago-verificado S1). Each change is
+    audited with the previous value; asking for the state it already has changes nothing (the first check keeps its
+    who and when). None when the tactical is gone; `CobranzaInexistente` when it has no payment."""
+    try:
+        # The tactical first, as `cobrar` locks it: a verify and an edit of the same payment never interleave (S6).
+        tactical = db.query(Tactical).filter(Tactical.id == tactical_id).populate_existing().with_for_update().first()
+        if tactical is None:
+            return None
+        cobranza = (
+            db.query(TacticalCobranza)
+            .filter(TacticalCobranza.tactical_id == tactical_id)
+            .populate_existing()
+            .with_for_update()
+            .first()
+        )
+        if cobranza is None:
+            raise CobranzaInexistente(SIN_COBRO_A_VERIFICAR)
+        if (cobranza.verificado_at is not None) != verificado:
+            antes = _verificacion(cobranza)
+            cobranza.verificado_por = usuario_id if verificado else None
+            cobranza.verificado_at = datetime.now(UTC) if verificado else None
+            tipo = TipoAccion.TACTICAL_COBRANZA_VERIFICADA if verificado else TipoAccion.TACTICAL_COBRANZA_DESVERIFICADA
+            _audit(db, tipo, usuario_id, _verificacion(cobranza), antes=antes)
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    db.refresh(tactical)
+    return tactical
+
+
+MOTIVO_DESHECHO = "cobro deshecho"
+
+
+def deshacer_cobro(db: Session, tactical_id: int, usuario_id: int) -> bool:
     """Undo: delete the tactical's collection record, so it reads "Pendiente" again. False when it had none. A USD
     `al_cobro` cost line goes back to the latest BNA (a cost bonus is no longer applied per sale, L24: nothing to
-    queue)."""
+    queue). A verified record leaves its unverify in the audit trail (reason "cobro deshecho", `usuario_id` who undid
+    it), so the verification does not vanish without a trace."""
     try:
+        # The tactical first, as `cobrar` and `verificar` lock it: a verify in flight finishes before this reads.
+        db.query(Tactical).filter(Tactical.id == tactical_id).with_for_update().first()
+        verificada = (
+            db.query(TacticalCobranza)
+            .filter(TacticalCobranza.tactical_id == tactical_id, TacticalCobranza.verificado_at.isnot(None))
+            .populate_existing()
+            .first()
+        )
+        if verificada is not None:
+            antes = _verificacion(verificada)
+            despues = {**antes, "verificado": False, "verificado_por": None, "verificado_at": None}
+            _audit(db, TipoAccion.TACTICAL_COBRANZA_DESVERIFICADA, usuario_id, despues, MOTIVO_DESHECHO, antes)
         borradas = db.query(TacticalCobranza).filter(TacticalCobranza.tactical_id == tactical_id).delete()
         db.commit()
     except Exception:
@@ -2243,6 +2395,7 @@ def _lineas_bonos(db: Session, ids: list[int]) -> list[dict]:
                 "unidades_usadas": fila["unidades"],
                 "monto_usado": usado,
                 "montos_usados": montos,
+                "amount_owed": fila["amount_owed"] if bono.tipo == "porcentaje" else None,
                 "esperando_factura": bono.alcance == "factura" and bono.pedido_id in sin_factura,
                 "grupos": fila["grupos"],
                 "items": fila["items"],
@@ -2336,8 +2489,18 @@ def _lineas_pendientes(db: Session, ids: list[int]) -> list[dict]:
 def _cobranza(cobranza: Optional[TacticalCobranza]) -> Optional[dict]:
     if cobranza is None:
         return None
-    columnas = ("fecha_cobro", "medio", *_COBRANZA_TEXTOS, "tipo_cambio", "usuario_id", "created_at", "updated_at")
-    return {c: getattr(cobranza, c) for c in columnas}
+    columnas = (
+        "fecha_cobro",
+        "medio",
+        *_COBRANZA_TEXTOS,
+        "tipo_cambio",
+        "usuario_id",
+        "created_at",
+        "updated_at",
+        "verificado_por",
+        "verificado_at",
+    )
+    return {**{c: getattr(cobranza, c) for c in columnas}, "verificado": cobranza.verificado_at is not None}
 
 
 def _con_facturas_elegidas(db: Session, lineas: list[dict]) -> None:
@@ -2360,12 +2523,16 @@ def _con_facturas_elegidas(db: Session, lineas: list[dict]) -> None:
 
 
 def con_aprobadores(db: Session, salida: list[dict]) -> list[dict]:
-    """`serializar`'s tacticals with the approver's name (`aprobado_por_nombre`, S8: "Aprobado por X el ..."), for the
-    API: one query, only when some was approved."""
-    ids = {t["aprobado_por"] for t in salida} - {None}
+    """`serializar`'s tacticals with the approver's name (`aprobado_por_nombre`, S8: "Aprobado por X el ...") and the
+    payment verifier's (`cobranza.verificado_por_nombre`, siso-pago-verificado S3: "Verificado por X el ..."), for the
+    API: one query, only when some was approved or verified."""
+    cobranzas = [t["cobranza"] for t in salida if t.get("cobranza")]
+    ids = ({t["aprobado_por"] for t in salida} | {c["verificado_por"] for c in cobranzas}) - {None}
     nombres = dict(db.query(Usuario.id, Usuario.nombre).filter(Usuario.id.in_(ids))) if ids else {}
     for t in salida:
         t["aprobado_por_nombre"] = nombres.get(t["aprobado_por"])
+    for c in cobranzas:
+        c["verificado_por_nombre"] = nombres.get(c["verificado_por"])
     return salida
 
 

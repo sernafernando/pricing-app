@@ -367,7 +367,7 @@
   background: var(--cf-bg-hover);
   color: var(--cf-text-secondary);
   font-weight: 600;
-  text-align: left;
+  text-align: center;
   padding: var(--spacing-xs) var(--spacing-sm);
   border-bottom: 1px solid var(--cf-border-default);
   font-size: var(--font-xs);
@@ -396,7 +396,7 @@
 }
 
 .thRight {
-  text-align: right;
+  text-align: center;
 }
 
 .thCenter {
@@ -841,4 +841,16 @@
 .resolveFaltantesError {
   font-size: var(--font-xs);
   color: var(--cf-accent-red);
+}
+
+/* Sobrante of an OC line (owner 15/12): read-only for Depósito, correctable with "Actualizar OC controlada". */
+.sobranteEdicion {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+}
+
+.sobranteInput {
+  composes: input inputSm from '../../styles/forms-tesla.css';
+  width: 72px;
 }

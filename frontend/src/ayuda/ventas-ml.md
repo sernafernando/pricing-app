@@ -19,11 +19,17 @@ Afiná con los filtros:
 - **Solo con alertas**: deja únicamente las ventas que tienen algo para revisar.
 - **Incluir**: tildes para mostrar u ocultar ventas A revisar, En disputa, Mixta, Provisorio y Canceladas. Cuando ocultás una categoría, te dice cuántas está escondiendo.
 
+Con **Acceso solo TP-Link** no aparecen **Tienda** ni **Marca**: siempre se ve la tienda TP-Link. La tabla, las tarjetas, el detalle y el CSV dicen **Total**, **Markup**, **Costo** e **Incompleto**, sin "TP".
+
 Mirá las tarjetas de totales: cantidad de ventas, facturado bruto, neto de ML, Total Gauss, markup promedio y las ventas que todavía no tienen Total Gauss utilizable. Las ventas sin cobro efectivo se cuentan aparte.
 
 En la tabla, cada fila muestra el producto (con SKU y MLA; si hay varios, un cartel +N productos), la orden, el comprador, el estado, el envío, el importe, el neto y el Total Gauss. La columna **Sell out** muestra el sell out que se le asignó a la venta (≈ si el tipo de cambio todavía es estimado, "a definir" si no tiene); en un pack, la suma de sus ventas. No hay columna de sell in: el costo de la venta es el **costo SI**, que ya lo tiene descontado, y el sell out se suma a la ganancia.
 
 En el panel de una venta, el detalle del **costo de mercadería** dice de dónde salió el costo de cada producto: **Costo SI (por publicación)**, **Costo SI (por SKU)** o **Costo SI (combo)** cuando es el costo SI vigente el día de la venta; **ERP** o **Histórico** en las ventas que todavía tienen el costo anterior.
+
+**Ventas con devolución:** lo que ML devolvió al comprador aparece en el desglose de IVA como **Devolución** (en negativo, con el IVA del producto devuelto; si también se devolvió el envío, como **Devolución de envío**), y la venta tiene Total Gauss como cualquier otra. El **costo de mercadería** y el **% de varios** cuentan solo las unidades que se quedó el cliente; si ML devolvió plata sin que volviera ninguna unidad, cuentan todas. El detalle del costo de cada producto lo muestra, por ejemplo **(x2 de 3 · devolvió 1)**, y la cuenta usa esas 2. Una venta **cancelada y devuelta entera** tiene Total Gauss **0**, sin costo ni markup: no suma a los totales ni al markup promedio. Solo si la venta tiene varios productos con IVA distinto y no se puede saber cuál volvió, el panel dice **"no se pudo identificar el producto devuelto"** y la venta queda sin Total Gauss.
+
+Las ventas costeadas a **costo SI** se ven completas para todos. Las que tienen algún producto con el costo de lista del ERP (**ERP** o **Histórico**) solo se ven completas con el permiso **Ver costos**: sin él, el costo de ese producto, el costo de mercadería, el markup y el Total Gauss de la venta aparecen como «***» en la tabla, en el panel de la venta y en el del pack. Si el conjunto filtrado tiene alguna de esas ventas, las tarjetas **Total Gauss** y **Markup promedio** también muestran «***». Sin ese permiso tampoco se pueden ordenar las ventas por Total Gauss (por ejemplo, desde la API o una integración): ese orden dejaría estimar el costo de lista.
 
 **Limpiar filtros** vuelve al punto de partida.
 
@@ -41,7 +47,7 @@ Columnas: configurables con el botón de columnas; se pueden redimensionar arras
 - Dentro de un pack abierto, clic en una de sus ventas para ver el detalle puntual.
 - **Ctrl + clic** (o Cmd + clic en Mac) sobre una fila abre esa venta directamente en Mercado Libre.
 - **Columnas**: elige qué columnas mostrar.
-- **Exportar CSV**: baja las ventas filtradas (no solo la página actual).
+- **Exportar CSV**: baja las ventas filtradas (no solo la página actual). Sin el permiso **Ver costos**, en las ventas con costo de lista quedan vacíos el costo_unitario de esos productos y el costo_total, el markup_pct y el total_gauss de la venta.
 - **% de varios**: muestra el historial del porcentaje de varios que se usa para llegar al Total Gauss. Solo quien tiene permiso puede cargar uno nuevo.
 - **Actualizar**: vuelve a cargar la tabla y los totales. Arriba a la derecha ves cuándo se sincronizó por última vez con Mercado Libre.
 - Si tenés permiso (ml_ops.resincronizar), el panel de una venta tiene un botón para resincronizarla con Mercado Libre y recalcular sus números.
@@ -59,3 +65,6 @@ Un paquete. Si una compra tiene varios productos, es una sola fila que se abre p
 
 **¿Qué aviso puedo ver arriba de la tabla?**
 Si el cálculo de métricas está detenido, las tarjetas muestran un aviso de que los totales pueden estar desactualizados.
+
+**¿Qué significa "Costo (precio de lista)" en el detalle de una venta de la tienda TP-Link?**
+Que el producto no tiene costo en la lista de TP-Link, así que se usa su costo de lista de GBP vigente el día de la venta, tal cual está cargado (sin costo SI ni ningún ajuste). Si está en dólares, se pasa a pesos con el tipo de cambio de esa misma venta. Si después se carga el costo en la lista de TP-Link, reemplaza a este.

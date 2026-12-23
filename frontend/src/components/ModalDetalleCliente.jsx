@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { Link } from 'react-router-dom';
 import {
   X,
   Edit3,
@@ -12,9 +13,15 @@ import {
   Clock,
   CheckCircle,
   AlertCircle,
+  MessageCircle,
 } from 'lucide-react';
 import styles from './ModalDetalleCliente.module.css';
+import MailVinculados from './mail/MailVinculados';
+import CrearEnOdoo from './odoo/CrearEnOdoo';
 import api from '../services/api';
+import { usePermisos } from '../contexts/PermisosContext';
+import { pedirChats } from './metricasMl/clientesChats';
+import { VendedorDelCliente } from './metricasMl/ClienteContacto';
 
 export default function ModalDetalleCliente({ cliente, onClose, onActualizar }) {
   const [editando, setEditando] = useState(false);
@@ -77,6 +84,31 @@ export default function ModalDetalleCliente({ cliente, onClose, onActualizar }) 
     });
   };
 
+  // The customer's newest WhatsApp chat the user may read (the same request as the Métricas Clientes ranking): only
+  // with `whatsapp.ver`, and no link when he has none or it cannot be asked.
+  const { tienePermiso } = usePermisos();
+  const verChats = tienePermiso('whatsapp.ver');
+  // The PATCH asks clientes.editar on the backend.
+  const puedeEditar = tienePermiso('clientes.editar');
+  const custId = cliente?.cust_id;
+  const [chat, setChat] = useState(null); // `{ custId, chatId }`: an answer for another customer is not his
+  const chatId = verChats && chat?.custId === custId ? chat.chatId : null;
+  useEffect(() => {
+    if (!verChats || !custId) return undefined;
+    let vigente = true;
+    pedirChats([custId])
+      .then((chats) => vigente && setChat({ custId, chatId: chats[custId] ?? null }))
+      .catch(() => {});
+    return () => {
+      vigente = false;
+    };
+  }, [verChats, custId]);
+
+  // The seller in Pricing over GBP's (owner 17/12); a change answered here belongs to this customer only.
+  const [cambio, setCambio] = useState(null);
+  const setVendedorCambiado = (nuevo) => setCambio({ custId, vendedor: nuevo });
+  const vendedor = cambio?.custId === custId ? cambio.vendedor : cliente?.vendedor_cliente;
+
   const updateField = (field, value) => {
     setDatosEdit(prev => ({ ...prev, [field]: value }));
   };
@@ -99,9 +131,17 @@ export default function ModalDetalleCliente({ cliente, onClose, onActualizar }) 
       <div className={styles.modal} onClick={(e) => e.stopPropagation()}>
         <div className={styles.header}>
           <h2>Cliente #{cliente.cust_id}</h2>
-          <button className={styles.closeBtn} onClick={onClose} aria-label="Cerrar modal">
-            <X size={18} />
-          </button>
+          <div className={styles.headerAcciones}>
+            <CrearEnOdoo
+              nombre={`Seguir a ${cliente.cust_name || `cliente ${cliente.cust_id}`}`}
+              ruta={`/clientes?cliente=${cliente.cust_id}`}
+              custId={cliente.cust_id}
+              detalle={`Cliente ${cliente.cust_id} ${cliente.cust_name || ''}`.trim()}
+            />
+            <button className={styles.closeBtn} onClick={onClose} aria-label="Cerrar modal">
+              <X size={18} />
+            </button>
+          </div>
         </div>
 
         <div className={styles.body}>
@@ -116,11 +156,20 @@ export default function ModalDetalleCliente({ cliente, onClose, onActualizar }) 
             </div>
           )}
 
+          {chatId && (
+            <p>
+              <Link to={`/whatsapp?chat=${chatId}`} className="btn-tesla outline-subtle-primary sm">
+                <MessageCircle size={14} aria-hidden="true" />
+                Chats de WhatsApp
+              </Link>
+            </p>
+          )}
+
           {/* Datos Principales */}
           <div className={styles.section}>
             <div className={styles.sectionHeader}>
               <h3><ClipboardList size={16} /> Datos Principales</h3>
-              {!editando ? (
+              {!puedeEditar ? null : !editando ? (
                 <button
                   className={styles.btnEdit}
                   onClick={() => setEditando(true)}
@@ -237,6 +286,11 @@ export default function ModalDetalleCliente({ cliente, onClose, onActualizar }) 
             </div>
           </div>
 
+          {/* Mails vinculados (mail.ver, solo mis buzones) */}
+          <div className={styles.section}>
+            <MailVinculados filtro={{ cliente_cust_id: cliente.cust_id }} />
+          </div>
+
           {/* Dirección */}
           <div className={styles.section}>
             <h3><MapPin size={16} /> Dirección</h3>
@@ -304,10 +358,16 @@ export default function ModalDetalleCliente({ cliente, onClose, onActualizar }) 
                 <span className={styles.value}>{cliente.bra_desc || '-'}</span>
               </div>
 
-              <div className={styles.field}>
-                <label>Vendedor</label>
-                <span className={styles.value}>{cliente.sm_name || '-'}</span>
-              </div>
+              {vendedor ? (
+                <div className={styles.field}>
+                  <VendedorDelCliente custId={cliente.cust_id} vendedor={vendedor} onChange={setVendedorCambiado} />
+                </div>
+              ) : (
+                <div className={styles.field}>
+                  <label>Vendedor</label>
+                  <span className={styles.value}>{cliente.sm_name || '-'}</span>
+                </div>
+              )}
             </div>
           </div>
 

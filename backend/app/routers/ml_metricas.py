@@ -36,28 +36,53 @@ import logging
 import io
 from dataclasses import replace
 from decimal import Decimal
-from datetime import date, datetime, timedelta
-from typing import Annotated, Any, Callable, Dict, List, NamedTuple, Optional, Sequence, Tuple, Union
+from datetime import UTC, date, datetime
+from typing import Annotated, Any, Callable, Dict, FrozenSet, List, NamedTuple, Optional, Sequence, Tuple, Union
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import Path as FastapiPath
 from fastapi.responses import JSONResponse, StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import and_, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, require_permiso
 from app.core.exceptions import api_error
 from app.core.database import get_background_db, get_db
+from app.models.auditoria import Auditoria, TipoAccion, de_entidad
 from app.models.tb_customer import TBCustomer
 from app.models.tb_fiscal_class import TBFiscalClass
 from app.models.tb_state import TBState
 from app.models.usuario import Usuario
 from app.schemas.cliente_contacto import ContactoOut, VendedorClienteOut, datos_out
 from app.schemas.costo_si import CostoSiPayload
+from app.services.anura import acceso as anura_acceso
+from app.services.anura import contacto_cliente
+from app.services.anura.client import AnuraError, abrir_audio
 from app.services.costo_si import columna, lote
 from app.services.ml_sales_query.params import parse_csv_ids, parse_csv_stores, parse_csv_strings
 from app.services.ml_daily_metrics import board, fuera, groups
+from app.services.ml_daily_metrics import acceso_canal
+
+# What each canal needs, shared with the stock audit (`acceso_canal`).
+from app.services.ml_daily_metrics.acceso_canal import (  # noqa: F401 (re-exported: read as ml_metricas.<name>)
+    PERMISO_VER,
+    PERMISO_GANANCIA,
+    PERMISO_GANANCIA_FUERA,
+    PERMISO_VER_DASHBOARD,
+    PERMISO_GANANCIA_DASHBOARD,
+    VER_ML,
+    VER_FUERA,
+    GANANCIA_ML,
+    MARGEN_BASE_DASHBOARD,
+    GANANCIA_FUERA,
+    PERMISOS_CANAL,
+    GANANCIA_CANAL,
+    cumple as _cumple,
+    can_see_margin as _can_see_margin,
+)
+from app.services.ml_daily_metrics import visibilidad as vis
 from app.services.ml_publications.view.filters import FilterError, normalize_q
 from app.services.ml_promotions_service import (
     KNOWN_PROMOTION_TYPES,
@@ -65,19 +90,19 @@ from app.services.ml_promotions_service import (
     fetch_mlas_with_active_promo_type,
 )
 from app.services.promo_filter_resolver import resolve_promo_term
+from app.services.ml_daily_metrics.periodo import resolve_period
 from app.services.ml_daily_metrics.kpi_strip import (
-    MAX_BOARD_DATE,
-    MAX_PERIOD_DAYS,
-    MIN_BOARD_DATE,
     BoardKpisWithAds,
     BoardPeriod,
     KpiMoney,
     KpiSinIva,
     KpiAgeing,  # noqa: F401 -- part of this router's public surface (its tests import it from here)
+    CuponesFigures,
     SellInOutFigures,
     build_board_kpis,
     build_kpis,
     build_sin_iva_kpis,
+    cupones_of,
     round_money,
     round_pp,
     sell_in_out_of,
@@ -86,33 +111,9 @@ from app.services import cliente_contacto, pm_scope
 from app.services.permisos_service import PermisosService
 from app.services.product_facets import ProductFacetOptions
 from app.services.tiendas_oficiales import TPLINK_CLAVE, StoreClaveNotConfigured, require_store_ids_for_clave
-from app.services.tplink_solo import TPLINK_SOLO, es_tplink_solo, lock_stores
+from app.services.tplink_solo import es_tplink_solo, lock_stores
 from app.routers.ventas_fuera_pdf import PERMISO_VER as PERMISO_FUERA
 from app.utils.csv_cells import csv_text
-
-PERMISO_VER = "ml_metricas.ver"
-PERMISO_GANANCIA = "ml_metricas.ver_ganancia"
-PERMISO_GANANCIA_FUERA = "ventas_fuera.ver_ganancia"
-# The old ML dashboard's permissions (vpf-pdf-metricas L26 A): /dashboard-metricas-ml now redirects to this board's
-# ML view, so its viewers keep ML metrics; with the dashboard's own "ganancia" too they keep its BASE margin.
-PERMISO_VER_DASHBOARD = "ventas_ml.ver_dashboard"
-PERMISO_GANANCIA_DASHBOARD = "ventas_ml.ver_ganancia"
-# What each canal needs (S5) and what its profit view needs (S6): every requirement must hold; a requirement is a tuple
-# of alternatives, each alternative a tuple of codes that must all be held. An unknown canal is the ML board's (it is
-# 422 later). The first code of a requirement names it in a 403.
-VER_ML = ((PERMISO_VER,), (PERMISO_VER_DASHBOARD,))
-VER_FUERA = ((PERMISO_FUERA,),)
-GANANCIA_ML = ((PERMISO_GANANCIA,),)
-# The old dashboard's profit pair: the base margin of canal=ml only (`_margen_base`), never the profit view.
-MARGEN_BASE_DASHBOARD = (PERMISO_VER_DASHBOARD, PERMISO_GANANCIA_DASHBOARD)
-GANANCIA_FUERA = ((PERMISO_GANANCIA_FUERA,),)
-PERMISOS_CANAL = {"ml": (VER_ML,), "fuera": (VER_FUERA,), "todo": (VER_ML, VER_FUERA)}
-GANANCIA_CANAL = {"ml": (GANANCIA_ML,), "fuera": (GANANCIA_FUERA,), "todo": (GANANCIA_ML, GANANCIA_FUERA)}
-
-
-def _cumple(permisos: PermisosService, user: Usuario, requisito: Tuple[Tuple[str, ...], ...]) -> bool:
-    """Whether `user` holds one alternative of `requisito` (each alternative: all its codes)."""
-    return any(all(permisos.tiene_permiso(user, codigo) for codigo in alternativa) for alternativa in requisito)
 
 
 def _nombres(requisitos: Tuple[Tuple[Tuple[str, ...], ...], ...]) -> str:
@@ -120,7 +121,6 @@ def _nombres(requisitos: Tuple[Tuple[Tuple[str, ...], ...], ...]) -> str:
     return " y ".join(requisito[0][0] for requisito in requisitos)
 
 
-DEFAULT_PERIOD_DAYS = 30
 # The CSV streams this many rows per page, each page on its own short DB
 # session: memory and the pooled connection follow ONE page, never the file.
 EXPORT_PAGE_SIZE = 500
@@ -136,8 +136,12 @@ SELL_CSV_HEADER = (
     "Total Gauss c/ SO",
     "Markup c/ SO %",
 )
-TP_SOLO_DENY_KEYS = frozenset({"total_gauss", "sell_in_out", "costo_si"})
-TP_SOLO_DENY_CSV = frozenset({"Total Gauss", *SELL_CSV_HEADER})
+# Coupon campaigns (ml-coupon-campaigns S5b): Total Gauss plus their aportes, and the markup with them.
+COUPON_CSV_HEADER = ("Ganancia con cupones", "Markup con cupones %")
+TP_SOLO_DENY_KEYS = frozenset({"total_gauss", "sell_in_out", "cupones", "costo_si"})
+# The TP-Link user never reads "TP": the TP columns of its file carry neutral names.
+TP_SOLO_CSV_RENAMES = {"Costo TP": "Costo", "Total TP": "Total", "TP incompletas": "Incompletas"}
+TP_SOLO_DENY_CSV = frozenset({"Total Gauss", *SELL_CSV_HEADER, *COUPON_CSV_HEADER})
 
 logger = logging.getLogger(__name__)
 # The code Publicaciones ML answers when the promotions database cannot resolve a `promo:` search.
@@ -199,6 +203,10 @@ class BoardRow(BaseModel):
     publications_count: int
     # Distinct products of a group row (the "Agrupado" view); null elsewhere.
     products_count: Optional[int] = None
+    # Operations of a group row in the period (packs or lone orders, the Operaciones KPI's count): only when the
+    # page is sorted by them (`sort=operations`, the "Ranking de marcas" "Ventas"); absent otherwise, so every other
+    # answer keeps its bytes.
+    operations: Optional[int] = Field(default=None, exclude_if=lambda value: value is None)
     # The tree level of a row of the "Agrupado" view (a level kind, or
     # "product" at the leaf) and what it opens into (null at the leaf);
     # null in the other views.
@@ -224,8 +232,14 @@ class BoardRow(BaseModel):
     # its TP-store sold lines without a TP cost.
     total_tp: Optional[float] = None
     tp_incompletos: Optional[int] = None
+    # `tplink.solo` only (owner 21/12: "la columna de Costo tp como costo"): the TP cost of the row's operations that
+    # have one, the cost its Total and Markup use; null when none has it (never 0). Absent for everyone else, so
+    # their answers keep their bytes.
+    costo_tp: Optional[float] = Field(default=None, exclude_if=lambda value: value is None)
     # Sell out (sell-in-sell-out T11; no sell in, Costo SI T5 PR B): only with `ml_metricas.ver_ganancia`.
     sell_in_out: Optional[SellInOutFigures] = None
+    # Coupon campaigns' aportes, Ganancia and Markup con cupones (ml-coupon-campaigns S5b): same gate as sell out.
+    cupones: Optional[CuponesFigures] = None
     last_sale_at: Optional[datetime] = None
     ageing_days: Optional[int] = None
     # `productos_erp.stock` of the row's product (a publication row: its
@@ -503,6 +517,25 @@ class ComprasClienteResponse(BaseModel):
     compras: List[CompraRow]
 
 
+class LlamadaClienteRow(BaseModel):
+    """One Anura call of the customer (anura-etapa1 S3): never its number or a name."""
+
+    anura_id: int  # the call id the play button sends (stage 2): not a number or a name
+    fecha: datetime
+    entrante: bool
+    atendida: bool
+    duracion_seg: int
+    cuenta: Optional[str] = None
+    grabada: bool
+
+
+class LlamadasClienteResponse(BaseModel):
+    llamadas: List[LlamadaClienteRow]
+    ultimo_contacto: Optional[datetime] = None
+    ultimo_contacto_canal: Optional[str] = None
+    dias_sin_contacto: Optional[int] = None
+
+
 class GroupNodesResponse(BaseModel):
     """One page of the level below a node of the "Agrupado" tree (its child
     nodes, or its products at the last level) and how many it has in all."""
@@ -515,15 +548,6 @@ class GroupNodesResponse(BaseModel):
 
 
 # ── Params ───────────────────────────────────────────────────────
-
-
-def _parse_day(value: Optional[str], field: str) -> Optional[date]:
-    if not value:
-        return None
-    try:
-        return date.fromisoformat(value)
-    except ValueError as e:
-        raise HTTPException(status_code=422, detail=f"{field} inválida (YYYY-MM-DD): {value!r}") from e
 
 
 def _parse_choices(raw: Optional[str], field: str, allowed: Tuple[str, ...]) -> Tuple[str, ...]:
@@ -558,7 +582,37 @@ def _ads_level(publicidad: Optional[str], restar_publicidad: Optional[bool]) -> 
     return publicidad
 
 
+def _board_search(q: Optional[str]) -> Any:
+    """The board's search text, parsed with Publicaciones ML's grammar and its `promo:` resolved: what the `q` filter
+    and the find (`/board/find`) both read, so a text means the same rows in both."""
+    try:
+        search = normalize_q(q)
+    except FilterError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    try:
+        # Publicaciones ML's `promo:`: the same shared resolver, injected with this module's readers (patchable here)
+        return resolve_promo_term(
+            search,
+            by_type=fetch_mlas_with_active_promo_type,
+            by_name=fetch_mlas_by_promo_name,
+            known_types=KNOWN_PROMOTION_TYPES,
+        )
+    except (RuntimeError, SQLAlchemyError) as exc:
+        logger.warning("Operador promo: no disponible en Métricas ML: %s", exc)
+        raise api_error(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            PROMO_SEARCH_UNAVAILABLE,
+            "Búsqueda por promoción no disponible temporalmente",
+        ) from exc
+
+
+# The endpoints that order the "group" view's NODES, the only ones a `board.GROUP_SORTS` sort is taken by: the board
+# (its group view), the brand ranking and the nodes below a node (above the last level). Any other answers 422.
+GROUP_SORT_ROUTES = frozenset({"get_board", "get_ranking_marcas", "get_group_nodes"})
+
+
 def board_filter(
+    request: Request,
     date_from: Optional[str] = Query(default=None, description="YYYY-MM-DD, inclusive (default: hace 29 días)"),
     date_to: Optional[str] = Query(default=None, description="YYYY-MM-DD, inclusive (default: hoy)"),
     comparar_con: str = Query(default="periodo_anterior", description=" | ".join(board.COMPARE)),
@@ -581,7 +635,10 @@ def board_filter(
     ),
     pub_type_exclude: Optional[str] = Query(default=None, description="CSV a ocultar: " + ", ".join(board.PUB_TYPES)),
     alerts: Optional[str] = Query(
-        default=None, description="CSV: " + ", ".join(board.ALERTS_FUERA) + " (sin_producto: canal fuera|todo)"
+        default=None,
+        description="CSV: "
+        + ", ".join(board.ALERTS_FUERA + (board.SIN_COSTO_ALERT,))
+        + " (sin_producto: canal fuera|todo; sin_costo: con costos_tp)",
     ),
     stock: Optional[str] = Query(default=None, description="CSV: " + ", ".join(board.STOCK_BUCKETS)),
     stock_exclude: Optional[str] = Query(default=None, description="CSV a ocultar: " + ", ".join(board.STOCK_BUCKETS)),
@@ -606,7 +663,7 @@ def board_filter(
         description="off | mla | todo: nada, sólo la publicidad de las MLA, o además la que ninguna publicación "
         "posee (Display, Brand Ads) en los totales de la vista sin filtros (requiere ml_metricas.ver_ganancia)",
     ),
-    sort: str = Query(default="gross", description=" | ".join(board.SORTS + board.FUERA_SORTS)),
+    sort: str = Query(default="gross", description=" | ".join(board.SORTS + board.FUERA_SORTS + board.GROUP_SORTS)),
     sort_dir: str = Query(default="desc", description="asc | desc"),
     canal: str = Query(
         default="ml",
@@ -615,7 +672,7 @@ def board_filter(
     ),
     costo: str = Query(
         default="costo_d",
-        description="Costo de las ventas por fuera: costo_d (Precio Costo x 1,065) | costo (Precio Costo)",
+        description="Costo de las ventas por fuera: costo_d (Precio Costo x (1 + Costo D % vigente a la fecha)) | costo (Precio Costo)",
     ),
     empresas: Optional[str] = Query(default=None, description="CSV de empresas de las ventas por fuera"),
     vendedores: Optional[str] = Query(default=None, description="CSV de vendedores de las ventas por fuera"),
@@ -637,29 +694,17 @@ def board_filter(
     if sort in board.FUERA_SORTS and canal != "fuera":
         # Only the PDF lines have a Venta without VAT (metricas-fuera-iva).
         raise HTTPException(status_code=422, detail=f"sort={sort} requiere canal=fuera")
-    if sort not in board.SORTS + board.FUERA_SORTS:
+    if sort not in board.SORTS + board.FUERA_SORTS + board.GROUP_SORTS:
         raise HTTPException(status_code=422, detail=f"sort inválido: {sort!r}")
+    if sort in board.GROUP_SORTS and getattr(request.scope.get("route"), "name", None) not in GROUP_SORT_ROUTES:
+        # Only a node of the grouped view counts its operations: never a 500 where the rows are products.
+        raise HTTPException(status_code=422, detail=f"sort={sort} sólo aplica a la vista agrupada")
     if sort_dir not in ("asc", "desc"):
         raise HTTPException(status_code=422, detail=f"sort_dir inválido: {sort_dir!r}")
     if sort == "listing_kind" and group_by == "group":
         # A node groups publications of every kind: it has no kind to order by, and another order would be a lie.
         raise HTTPException(status_code=422, detail="sort=listing_kind no aplica a la vista agrupada")
-    hasta = _parse_day(date_to, "date_to") or board.today_business()
-    if not MIN_BOARD_DATE <= hasta <= MAX_BOARD_DATE:
-        raise HTTPException(
-            status_code=422,
-            detail=f"Fechas fuera de rango: entre {MIN_BOARD_DATE.isoformat()} y {MAX_BOARD_DATE.isoformat()}",
-        )
-    desde = _parse_day(date_from, "date_from") or hasta - timedelta(days=DEFAULT_PERIOD_DAYS - 1)
-    if desde > hasta:
-        raise HTTPException(status_code=422, detail="date_from es posterior a date_to")
-    if desde < MIN_BOARD_DATE or hasta > MAX_BOARD_DATE:
-        raise HTTPException(
-            status_code=422,
-            detail=f"Fechas fuera de rango: entre {MIN_BOARD_DATE.isoformat()} y {MAX_BOARD_DATE.isoformat()}",
-        )
-    if (hasta - desde).days + 1 > MAX_PERIOD_DAYS:
-        raise HTTPException(status_code=422, detail=f"El período no puede superar {MAX_PERIOD_DAYS} días")
+    desde, hasta = resolve_period(date_from, date_to)
     ads_level = _ads_level(publicidad, restar_publicidad)
     pub_status_in = _parse_choices(pub_status, "pub_status", board.PUB_STATUSES)
     pub_status_out = _parse_choices(pub_status_exclude, "pub_status_exclude", board.PUB_STATUSES)
@@ -673,25 +718,7 @@ def board_filter(
     ageing_in = _parse_choices(ageing, "ageing", board.AGEING_BUCKETS)
     ageing_out = _parse_choices(ageing_exclude, "ageing_exclude", board.AGEING_BUCKETS)
     _no_overlap(ageing_in, ageing_out, "ageing")
-    try:
-        search = normalize_q(q)
-    except FilterError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    try:
-        # Publicaciones ML's `promo:`: the same shared resolver, injected with this module's readers (patchable here)
-        search = resolve_promo_term(
-            search,
-            by_type=fetch_mlas_with_active_promo_type,
-            by_name=fetch_mlas_by_promo_name,
-            known_types=KNOWN_PROMOTION_TYPES,
-        )
-    except (RuntimeError, SQLAlchemyError) as exc:
-        logger.warning("Operador promo: no disponible en Métricas ML: %s", exc)
-        raise api_error(
-            status.HTTP_503_SERVICE_UNAVAILABLE,
-            PROMO_SEARCH_UNAVAILABLE,
-            "Búsqueda por promoción no disponible temporalmente",
-        ) from exc
+    search = _board_search(q)
     return board.BoardFilter(
         date_from=desde,
         date_to=hasta,
@@ -709,7 +736,9 @@ def board_filter(
         pub_type=pub_type_in,
         pub_status_exclude=pub_status_out,
         pub_type_exclude=pub_type_out,
-        alerts=_parse_choices(alerts, "alerts", board.ALERTS if canal == "ml" else board.ALERTS_FUERA),
+        alerts=_parse_choices(
+            alerts, "alerts", (board.ALERTS if canal == "ml" else board.ALERTS_FUERA) + (board.SIN_COSTO_ALERT,)
+        ),
         stock=stock_in,
         stock_exclude=stock_out,
         ageing=ageing_in,
@@ -737,8 +766,8 @@ def board_filter_tp(
     f: board.BoardFilter = Depends(board_filter),
     costos_tp: bool = Query(
         default=False,
-        description="Costo TP en las operaciones de la tienda TP-Link (clave tplink): Markup TP y Total TP junto a "
-        "Total Gauss (requiere ml_metricas.ver_ganancia)",
+        description="Costo TP en las operaciones de la tienda TP-Link (clave tplink): el total, el markup y el markup "
+        "c/ SO de esas operaciones usan el costo TP, y Total TP se informa aparte (requiere ml_metricas.ver_ganancia)",
     ),
     current_user: Usuario = Depends(require_ver),
     db: Session = Depends(get_db),
@@ -752,18 +781,34 @@ def board_filter_tp(
     _fuera_gate(db, current_user, f, tp_solo)
     if tp_solo:
         return _tp_solo_filter(db, f)
+    _figuras_gate(db, current_user, f)
+    f = _alcance_vendedor(db, current_user, f)
     if not costos_tp:
         if f.sort == "total_tp":
             raise HTTPException(status_code=422, detail="sort=total_tp requiere costos_tp=true")
+        if board.SIN_COSTO_ALERT in f.alerts:
+            raise HTTPException(status_code=422, detail="alerts=sin_costo requiere costos_tp=true")
         return f
     if not _can_see_margin(db, current_user, f.canal):
         raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN, detail=f"Costos TP requiere {_nombres(GANANCIA_CANAL[f.canal])}"
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Ver los costos de lista 8 requiere {_nombres(GANANCIA_CANAL[f.canal])}",
         )
-    if f.sort == "markup_sell":
-        # The markup c/ SO is over the Gauss cost: with "Costos TP" there is no such markup to sort by.
-        raise HTTPException(status_code=422, detail="sort=markup_sell no está disponible con costos_tp=true")
     return replace(f, costos_tp=True, tp_store_ids=_tp_store_ids(db))
+
+
+def _alcance_vendedor(db: Session, user: Usuario, f: board.BoardFilter) -> board.BoardFilter:
+    """canal=fuera|todo (metricas-vendedor-scope S2): without `ventas_fuera.ver_todos_vendedores` the fuera lines
+    are only the user's own GBP seller's, on every answer that reads them (board, totals, options, Por vendedor,
+    Clientes, CSV, the MCP); 403 without a linked seller, never everyone's. The ML half of Todo is not by seller."""
+    if f.canal == "ml":
+        return f
+    permisos = PermisosService(db)
+    try:
+        alcance = vis.alcance_vendedor(db, user, lambda codigo: permisos.tiene_permiso(user, codigo))
+    except vis.SinVendedor as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+    return f if alcance is None else replace(f, alcance_vendedores=alcance)
 
 
 def _fuera_gate(db: Session, user: Usuario, f: board.BoardFilter, tp_solo: bool) -> None:
@@ -772,11 +817,39 @@ def _fuera_gate(db: Session, user: Usuario, f: board.BoardFilter, tp_solo: bool)
     if f.canal == "ml":
         return
     if tp_solo:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN, detail=f"{TPLINK_SOLO}: las ventas por fuera no están disponibles"
-        )
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Tu acceso no incluye las ventas por fuera")
     if not PermisosService(db).tiene_permiso(user, PERMISO_FUERA):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=f"Falta el permiso {PERMISO_FUERA}")
+
+
+def _faltan_fuera(db: Session, user: Usuario, canal: str) -> FrozenSet[str]:
+    """The fuera figure permissions (cost, ganancia, markup) the user lacks; none on canal=ml, which has no fuera
+    figure (S3)."""
+    return acceso_canal.faltan_fuera(PermisosService(db), user, canal)
+
+
+def _ocultas(db: Session, user: Usuario, canal: str) -> FrozenSet[str]:
+    """The answer keys blanked for the user on `canal` (`visibilidad.CLAVES`). canal=todo blanks them on the whole
+    answer, the ML rows and `kpis.por_canal.ml` too: its totals mix both channels."""
+    return vis.claves(_faltan_fuera(db, user, canal))
+
+
+def _figuras_gate(db: Session, user: Usuario, f: board.BoardFilter) -> None:
+    """403 for a sort or the falling-markup alert by a fuera figure the user cannot see, naming its permission. With
+    none of the three, `_margin_gate` answers as before."""
+    faltan = _faltan_fuera(db, user, f.canal)
+    if not faltan or faltan == frozenset(vis.FIGURAS):
+        return
+    codigo = vis.sort_prohibido(faltan, f.sort, f.alerts)
+    if codigo is None and f.restar_publicidad and vis.PERMISO_GANANCIA in faltan:
+        codigo = vis.PERMISO_GANANCIA
+    if codigo is not None:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=f"Falta el permiso {codigo}")
+
+
+def _visible(body: dict, ocultas: FrozenSet[str]) -> JSONResponse:
+    """A canal=fuera|todo JSON answer with the figures the user cannot see blanked (S3)."""
+    return JSONResponse(vis.ocultar(body, ocultas))
 
 
 def _tp_store_ids(db: Session) -> Tuple[int, ...]:
@@ -791,11 +864,11 @@ def _tp_solo_filter(db: Session, f: board.BoardFilter) -> board.BoardFilter:
     published there (every count and facet included), "Costos TP" forced on. 422 on a PM filter, a sort by Total
     Gauss or an "Agrupado" view by anything but tienda."""
     if f.pms:
-        raise HTTPException(status_code=422, detail="tplink.solo: el filtro por PM no está disponible")
+        raise HTTPException(status_code=422, detail="Tu acceso no tiene el filtro por PM")
     if f.group_by == "group" and f.dimension != TP_SOLO_DIMENSION:
-        raise HTTPException(status_code=422, detail=f"tplink.solo: sólo se agrupa por {TP_SOLO_DIMENSION}")
-    if f.sort == "total_gauss" or f.sort in board.SELL_SORTS:
-        raise HTTPException(status_code=422, detail="tplink.solo: no se ordena por Total Gauss ni por sell out")
+        raise HTTPException(status_code=422, detail=f"Tu acceso sólo agrupa por {TP_SOLO_DIMENSION}")
+    if f.sort == "total_gauss" or f.sort in board.SELL_SORTS + board.COUPON_SORTS:
+        raise HTTPException(status_code=422, detail="Tu acceso no ordena por Total Gauss, sell out ni cupones")
     tp_ids = _tp_store_ids(db)
     return replace(
         f,
@@ -810,7 +883,8 @@ def _margin_gate(f: board.BoardFilter, can_see_margin: bool) -> board.BoardFilte
     """403 for a margin sort, filter or toggle without the canal's profit view (S6); the filter with the sell out
     figures (profit figures too) read only with it."""
     if can_see_margin:
-        return replace(f, sell_in_out=True)
+        # The coupon campaigns' aportes ("Ganancia / Markup con cupones", ml-coupon-campaigns S5b) go with sell out.
+        return replace(f, sell_in_out=True, cupones=True)
     if f.restar_publicidad or f.sort in board.MARGIN_SORTS or "margen_cayendo" in f.alerts:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -849,9 +923,11 @@ def _row_out(
     leaf: bool = False,
     costos_si: Optional[dict] = None,
     margen_base: bool = False,
+    tp_solo: bool = False,
 ) -> BoardRow:
     """`group_view`: a node of the "Agrupado" tree; `leaf`: a product under one; `costos_si`: `_costos_si` of the
-    page; `margen_base`: Total Gauss and the markup figures without the rest of the profit view (`_margen_base`)."""
+    page; `margen_base`: Total Gauss and the markup figures without the rest of the profit view (`_margen_base`);
+    `tp_solo`: a `tplink.solo` caller's row, which carries its TP cost (`_costo_tp`)."""
     base = can_see_margin or margen_base
     known = [m for m in row.series_markup if m is not None]
     pub = row.pub
@@ -866,6 +942,7 @@ def _row_out(
         marca=row.marca,
         publications_count=row.publications_count,
         products_count=row.products_count if group_view else None,
+        operations=row.operations if group_view else None,
         level=row.level if group_view else (groups.PRODUCT_LEVEL if leaf else None),
         child_level=row.child_level if group_view else None,
         units=row.units,
@@ -886,7 +963,9 @@ def _row_out(
         ads=RowAds(cost=round_money(row.ads_cost)) if can_see_margin and row.ads_cost is not None else None,
         total_tp=round_money(row.total_tp) if can_see_margin else None,
         tp_incompletos=row.tp_incompletos if can_see_margin else None,
+        costo_tp=_costo_tp(row) if tp_solo else None,
         sell_in_out=sell_in_out_of(row) if can_see_margin else None,
+        cupones=cupones_of(row) if can_see_margin else None,
         last_sale_at=row.last_sale_at,
         ageing_days=row.ageing_days,
         stock=row.stock,
@@ -900,6 +979,13 @@ def _row_out(
         thumbnail=row.thumbnail,
         costo_si=columna.payload((costos_si or {}).get(row.product_item_id)),
     )
+
+
+def _costo_tp(x: Union[board.Row, board.Kpis]) -> Optional[float]:
+    """A `tplink.solo` row's or strip's TP cost: the markup's cost, which "Costos TP" (forced for that user) takes
+    from the TP cost of every TP-store operation that has one (`Board._tp_line_sums`). None with no known Total TP:
+    no operation has a TP cost, and an unknown cost is never shown as 0."""
+    return None if x.total_tp is None else round_money(x.costo)
 
 
 def _facets(facets: board.Facets, can_see_margin: bool) -> BoardFacets:
@@ -917,12 +1003,6 @@ def _facets(facets: board.Facets, can_see_margin: bool) -> BoardFacets:
         ageing=facets.ageing,
         product=facets.product,
     )
-
-
-def _can_see_margin(db: Session, user: Usuario, canal: str = "ml") -> bool:
-    """The profit view of `canal` (S6): every requirement of `GANANCIA_CANAL[canal]`."""
-    permisos = PermisosService(db)
-    return all(_cumple(permisos, user, requisito) for requisito in GANANCIA_CANAL[canal])
 
 
 def _viewer(
@@ -981,6 +1061,7 @@ def build_board_response(
     can_see_margin: bool,
     scope_pairs: Optional[Sequence[Tuple[str, str]]],
     margen_base: bool = False,
+    tp_solo: bool = False,
 ) -> BoardResponse:
     """Everything the board endpoint answers, in a FIXED number of SQL
     statements (see `board` module docstring): the page, the KPIs over the
@@ -988,7 +1069,8 @@ def build_board_response(
     Postgres volume test can drive exactly this.
 
     `scope_pairs` is required: callers must choose the visibility explicitly
-    (`None` = full view, `[]` = nothing, a list = only those pairs). `margen_base`: see `_margen_base`."""
+    (`None` = full view, `[]` = nothing, a list = only those pairs). `margen_base`: see `_margen_base`; `tp_solo`: the
+    rows and the strip carry the TP cost (`_costo_tp`)."""
     base = can_see_margin or margen_base
     grouped = f.group_by == "group"
     with board.Board(db, f, scope_pairs=scope_pairs) as b:
@@ -1026,10 +1108,12 @@ def build_board_response(
         offset=offset,
         can_see_margin=base,
         refreshed_at=board.refreshed_at(db),
-        kpis=_board_kpis(kpis, can_see_margin, base),
+        kpis=_board_kpis(kpis, can_see_margin, base, tp_solo=tp_solo),
         facets=_facets(facets, can_see_margin),
         rows=[
-            _row_out(row, can_see_margin, group_view=grouped, costos_si=costos_si, margen_base=margen_base)
+            _row_out(
+                row, can_see_margin, group_view=grouped, costos_si=costos_si, margen_base=margen_base, tp_solo=tp_solo
+            )
             for row in rows
         ],
     )
@@ -1058,13 +1142,15 @@ def build_board_response(
     return BoardFueraResponse.model_validate(body)
 
 
-def _board_kpis(k: board.Kpis, can_see_margin: bool, base: bool) -> BoardKpisWithAds:
+def _board_kpis(k: board.Kpis, can_see_margin: bool, base: bool, tp_solo: bool = False) -> BoardKpisWithAds:
     """The KPI strip; with the base margin only (`_margen_base`), Total Gauss and markup and nothing else of the
-    profit view."""
+    profit view; for `tplink.solo`, its TP cost too (`_costo_tp`)."""
     out = build_board_kpis(k, can_see_margin)
     if base and not can_see_margin:
         figures = build_kpis(k, True)
         out = out.model_copy(update={"total_gauss": figures.total_gauss, "markup": figures.markup})
+    if tp_solo:
+        out = out.model_copy(update={"costo_tp": _costo_tp(k)})
     return out
 
 
@@ -1139,6 +1225,9 @@ def get_board(
     chip count scoped by the other filters. Every number -- money, units, all
     windows, the 24h included -- from the orders themselves
     (`ml_daily_metrics.sales.sale_lines`), the same rules as Ventas ML."""
+    if f.sort in board.GROUP_SORTS and f.group_by != "group":
+        # Only a node counts its operations (the brand ranking's "Ventas"); a product row has no such column.
+        raise HTTPException(status_code=422, detail=f"sort={f.sort} sólo aplica a la vista agrupada")
     tp_solo = _tp_solo_of(tp_solo, db, current_user)
     can_see_margin, scope_pairs = _viewer(db, current_user, tp_solo, f.canal)
     f = _margin_gate(f, can_see_margin)
@@ -1150,13 +1239,123 @@ def get_board(
         can_see_margin=can_see_margin,
         scope_pairs=scope_pairs,
         margen_base=_margen_base(db, current_user, tp_solo, f.canal, can_see_margin),
+        tp_solo=tp_solo,
     )
     if tp_solo:
         return _tp_solo_response(response)
     if isinstance(response, BoardFueraResponse):
         # Its extra fields are not `BoardResponse`'s: answered as they are (the ML board keeps its response model).
-        return JSONResponse(fuera_body(response))
+        return _visible(fuera_body(response), _ocultas(db, current_user, f.canal))
     return response
+
+
+# "Ranking de marcas" (metricas-auditoria S8, owner: "intentemos ver si entran las primeras 5"): the brands one ranking
+# answers. The page shows them all, or four where five do not fit.
+RANKING_MARCAS = 5
+# The sorts the ranking offers: Ventas (operations), Monto (with or without VAT), units, ganancia and markup (with or
+# without sell out).
+RANKING_SORTS = (
+    "operations",
+    "gross",
+    "gross_sin_iva",
+    "units",
+    "total_gauss",
+    "total_gauss_sell",
+    "markup",
+    "markup_sell",
+)
+
+
+def _ranking_sin_tp_solo(
+    current_user: Usuario = Depends(require_ver), db: Session = Depends(get_db), tp_solo: TpSolo = None
+) -> None:
+    """A `tplink.solo` user only groups by tienda: no brand ranking (422), checked before the board filter."""
+    if _tp_solo_of(tp_solo, db, current_user):
+        raise HTTPException(status_code=422, detail=f"Tu acceso sólo agrupa por {TP_SOLO_DIMENSION}")
+
+
+@router.get("/board/ranking-marcas", response_model=BoardResponse)
+def get_ranking_marcas(
+    _sin_tp_solo: None = Depends(_ranking_sin_tp_solo),
+    f: board.BoardFilter = Depends(board_filter_tp),
+    current_user: Usuario = Depends(require_ver),
+    db: Session = Depends(get_db),
+    tp_solo: TpSolo = None,
+) -> Union[BoardResponse, JSONResponse]:
+    """The period's top brands by `sort` (gross, units, total_gauss, markup, or their c/ SO and sin IVA keys): the
+    board grouped by brand, first page of five, over EXACTLY the board's filters and the viewer's scope (S10). The
+    same permissions and answers as `/board` (a margin sort without the profit view is 403). The filter is checked
+    for the product view, so the brand view's own rules are checked here: a `tplink.solo` user only groups by tienda
+    (422), and only the ranking's sorts are taken (422)."""
+    if f.sort not in RANKING_SORTS:
+        raise HTTPException(status_code=422, detail=f"El ranking no se ordena por {f.sort}")
+    return get_board(
+        replace(f, group_by="group", dimension="marca"),
+        limit=RANKING_MARCAS,
+        offset=0,
+        current_user=current_user,
+        db=db,
+        tp_solo=tp_solo,
+    )
+
+
+# buscar-en-tabla: the most matches one find answers (their positions; `total` still counts every match).
+FIND_MAX_MATCHES = 500
+
+
+class FindMatch(BaseModel):
+    index: int
+    key: str
+
+
+class FindResponse(BaseModel):
+    total: int
+    matches: List[FindMatch]
+
+
+@router.get("/board/find", response_model=FindResponse)
+def find_in_board(
+    f: board.BoardFilter = Depends(board_filter_tp),
+    find: str = Query(min_length=1, max_length=200),
+    current_user: Usuario = Depends(require_ver),
+    db: Session = Depends(get_db),
+    tp_solo: TpSolo = None,
+) -> FindResponse:
+    """Where the rows matching `find` sit in the WHOLE board (buscar-en-tabla S1/S2): their 0-based index in the
+    board's own order (same filters, search, sort and scope as `/board`), so the page jumps to them instead of
+    filtering. A row matches when any of its publications matches `find` with the board's search grammar (name,
+    EAN/code, MLA, brand...). At most `FIND_MAX_MATCHES` positions; `total` counts them all. Not in the grouped view
+    (its rows are groups, not products)."""
+    if f.group_by == "group":
+        raise HTTPException(status_code=422, detail="La búsqueda en la tabla no está disponible en la vista agrupada")
+    tp_solo = _tp_solo_of(tp_solo, db, current_user)
+    can_see_margin, scope_pairs = _viewer(db, current_user, tp_solo, f.canal)
+    f = _margin_gate(f, can_see_margin)
+    # The rows with a publication matching `find`: the board's PAIR filters with `find` as its search. The row filters
+    # (alerts, stock, ageing, "solo con ventas") are left out here: `q` narrows the pairs BEFORE a row is summed, so
+    # they would judge only the matching publications; the intersection with the real board's ordered keys applies
+    # them to the whole row, and keeps the board's own search.
+    search = _board_search(find)
+    if search is None:  # blank text is no search: it would match every row
+        raise HTTPException(status_code=422, detail="Escribí qué buscar")
+    matching_f = replace(
+        f,
+        q=search,
+        alerts=(),
+        stock=(),
+        stock_exclude=(),
+        ageing=(),
+        ageing_exclude=(),
+        solo_con_ventas=False,
+    )
+    with board.Board(db, matching_f, scope_pairs=scope_pairs) as b:
+        matching = set(b.ordered_keys(None))
+    if not matching:
+        return FindResponse(total=0, matches=[])
+    with board.Board(db, f, scope_pairs=scope_pairs) as b:
+        ordered = b.ordered_keys(None)
+    positions = [FindMatch(index=i, key=key) for i, key in enumerate(ordered) if key in matching]
+    return FindResponse(total=len(positions), matches=positions[:FIND_MAX_MATCHES])
 
 
 @router.get("/board/products/{product_item_id}/publications", response_model=PublicationsResponse)
@@ -1195,7 +1394,7 @@ def get_product_publications(
         rows = b.page(limit=None, apply_alerts=False)
     costos_si = _costos_si(db, rows, can_see_margin)
     margen_base = _margen_base(db, current_user, tp_solo, f.canal, can_see_margin)
-    out = [_row_out(row, can_see_margin, costos_si=costos_si, margen_base=margen_base) for row in rows]
+    out = [_row_out(row, can_see_margin, costos_si=costos_si, margen_base=margen_base, tp_solo=tp_solo) for row in rows]
 
     def earned(r: board.Row) -> tuple:
         if tp_solo:  # never Total Gauss
@@ -1206,7 +1405,12 @@ def get_product_publications(
     for row, item in zip(rows, out):
         item.is_best = best is not None and row is best and best.units > 0
     response = PublicationsResponse(rows=out)
-    return _tp_solo_response(response) if tp_solo else response
+    if tp_solo:
+        return _tp_solo_response(response)
+    if f.canal == "todo":
+        # Like the board's "todo" rows: a missing fuera figure permission blanks the ML rows' figures too (S3).
+        return _visible(response.model_dump(mode="json"), _ocultas(db, current_user, f.canal))
+    return response
 
 
 # A path is at most as long as the longest tree; each key is a brand, a store
@@ -1259,7 +1463,7 @@ def get_board_vendedores(
     current_user: Usuario = Depends(require_ver),
     db: Session = Depends(get_db),
     tp_solo: TpSolo = None,
-) -> VendedoresResumenResponse:
+) -> Union[VendedoresResumenResponse, JSONResponse]:
     """ "Resumen por vendedor" of Ventas por fuera (vpf-vendedores-multi L1/L2): one row per salesperson of the fuera
     lines the board keeps under the same filters and permissions (operaciones, unidades, clientes, Venta sin and con
     IVA; cost, Total Gauss and markup on the board's `costo` basis, Costo D SI by default, with the por fuera profit view
@@ -1273,9 +1477,10 @@ def get_board_vendedores(
     f = _margin_gate(f, _can_see_margin(db, current_user, f.canal))
     with board.Board(db, f, scope_pairs=scope_pairs) as b:
         rows, total = b.fuera_por_vendedor()
-    return VendedoresResumenResponse(
+    response = VendedoresResumenResponse(
         rows=[_vendedor_row(r, can_see_margin) for r in rows], total=_vendedor_row(total, can_see_margin)
     )
+    return _visible(response.model_dump(mode="json"), _ocultas(db, current_user, "fuera"))
 
 
 def _ficha_clientes(db: Session, codigos: List[Optional[str]]) -> Dict[int, Any]:
@@ -1373,7 +1578,10 @@ def get_board_clientes(
     current_user: Usuario = Depends(require_ver),
     db: Session = Depends(get_db),
     tp_solo: TpSolo = None,
-) -> ClientesResponse:
+    mios: bool = Query(
+        False, description="Solo los clientes cuyo vendedor efectivo es el vendedor GBP vinculado al usuario"
+    ),
+) -> Union[ClientesResponse, JSONResponse]:
     """The "Clientes" view of Ventas por fuera (vpf-vendedores-multi PR2, Daniela D1; L5, L6, L9), read-only: one row
     per customer of the fuera lines the board keeps under the same filters and permissions -- units net of returns,
     Venta sin and con IVA, purchases, returns, average ticket, change vs the previous period, top brands and
@@ -1383,23 +1591,37 @@ def get_board_clientes(
     vendedor (PR3: GBP's first, then ours kept in Pricing, each with its source). Cost, Total Gauss and markup on the
     board's `costo` basis are sent ONLY with the por fuera profit view (`ventas_fuera.ver_ganancia`): without it the
     keys are absent. Consumidor final is no customer: its documents are counted apart. It reads the por fuera lines
-    only (canal=fuera, or todo); 422 with canal=ml."""
+    only (canal=fuera, or todo); 422 with canal=ml. `mios`: only the user's customers ("mis clientes": their effective
+    vendedor is the GBP vendedor linked to the user in Admin > Usuarios)."""
     if f.canal == "ml":
         raise HTTPException(status_code=422, detail="La vista de clientes es de las ventas por fuera (canal=fuera)")
-    tp_solo = _tp_solo_of(tp_solo, db, current_user)
-    _, scope_pairs = _viewer(db, current_user, tp_solo, f.canal)
     can_see_margin = _can_see_margin(db, current_user, "fuera")
     f = _margin_gate(f, _can_see_margin(db, current_user, f.canal))
-    with board.Board(db, f, scope_pairs=scope_pairs) as b:
+    # Por fuera lines only: scoped by seller (`_alcance_vendedor`, in `f`) and figure permissions, NEVER by the
+    # user's PM brands (owner L-new2 09/12, metricas-vendedor-scope: "los vendedores no debería necesitar el permiso
+    # de marca para ver métricas por fuera"). `tplink.solo` never gets here (`_fuera_gate`).
+    with board.Board(db, f, scope_pairs=None) as b:
         rows, desde, cf = b.fuera_por_cliente()
     fichas = _ficha_clientes(db, [r.codigo for r in rows])
-    datos = cliente_contacto.datos_clientes(db, fichas)
+    datos = cliente_contacto.datos_clientes(db, fichas, current_user)
     today = board.today_business()
 
     def cust_id(codigo: Optional[str]) -> Optional[int]:
         return int(codigo) if codigo and codigo.strip().isdigit() else None
 
-    return ClientesResponse(
+    if mios:
+        # "Mis clientes" (usuario-vendedor S3): the customer's effective vendedor (GBP's person, else the one assigned
+        # in Pricing) is the user's linked GBP vendedor. A user with none linked has none.
+        propio = current_user.sm_id
+        rows = [
+            r
+            for r in rows
+            if propio is not None
+            and (d := datos.get(cust_id(r.codigo))) is not None
+            and d.vendedor is not None
+            and d.vendedor.sm_id == propio
+        ]
+    response = ClientesResponse(
         rows=[
             _cliente_row(r, fichas.get(cust_id(r.codigo)), datos.get(cust_id(r.codigo)), today, can_see_margin)
             for r in rows
@@ -1407,6 +1629,8 @@ def get_board_clientes(
         datos_desde=desde,
         consumidor_final_operaciones=cf,
     )
+    # `response_model_exclude_unset`: the keys left out without the profit view stay out.
+    return _visible(response.model_dump(mode="json", exclude_unset=True), _ocultas(db, current_user, "fuera"))
 
 
 @router.get("/board/clientes/compras", response_model=ComprasClienteResponse)
@@ -1425,10 +1649,9 @@ def get_board_cliente_compras(
     figures negative. No cost or margin. It reads the por fuera lines only (canal=fuera, or todo); 422 with canal=ml."""
     if f.canal == "ml":
         raise HTTPException(status_code=422, detail="La vista de clientes es de las ventas por fuera (canal=fuera)")
-    tp_solo = _tp_solo_of(tp_solo, db, current_user)
-    _, scope_pairs = _viewer(db, current_user, tp_solo, f.canal)
     f = _margin_gate(f, _can_see_margin(db, current_user, f.canal))
-    with board.Board(db, f, scope_pairs=scope_pairs) as b:
+    # As /board/clientes: seller scope (in `f`), never the user's PM brands (owner L-new2 09/12).
+    with board.Board(db, f, scope_pairs=None) as b:
         compras = b.fuera_compras_cliente(cliente)
 
     def total(compra: board.CompraCliente, name: str) -> float:
@@ -1458,6 +1681,146 @@ def get_board_cliente_compras(
             )
             for c in compras
         ]
+    )
+
+
+def _hoy_contacto() -> date:
+    return board.today_business()
+
+
+# Contact is the whole history: a seller's visibility of a customer is checked over every date since this one.
+HISTORIA_CONTACTO_DESDE = date(2000, 1, 1)
+
+
+def _cliente_en_alcance(db: Session, f: board.BoardFilter, cliente: str) -> bool:
+    """Whether a seller who sees only their own sales sees `cliente`: it has a fuera purchase among their own documents
+    (`f.alcance_vendedores`, metricas-vendedor-scope S2) on any date -- the same lines /board/clientes/compras reads,
+    over the whole history instead of the period. The brand scope is ML's (owner 09/12: "los vendedores no debería
+    necesitar el permiso de marca para ver métricas por fuera"), so it is not asked: the board would not apply it to
+    fuera lines anyway."""
+    historia = replace(f, date_from=HISTORIA_CONTACTO_DESDE, date_to=_hoy_contacto())
+    with board.Board(db, historia, scope_pairs=None) as b:
+        return bool(b.fuera_compras_cliente(cliente))
+
+
+@router.get("/board/clientes/llamadas", response_model=LlamadasClienteResponse)
+def get_board_cliente_llamadas(
+    cliente: str = Query(
+        ..., min_length=3, max_length=200, description="The customer's key from /board/clientes (`cliente`: c:<code>)"
+    ),
+    f: board.BoardFilter = Depends(board_filter_tp),
+    current_user: Usuario = Depends(require_ver),
+    db: Session = Depends(get_db),
+    tp_solo: TpSolo = None,
+) -> LlamadasClienteResponse:
+    """A customer's Anura calls and last contact for the customer detail of the "Clientes" view (anura-etapa1 S3, S6;
+    Daniela D4b), behind the same gates as that view (`board_filter_tp`: canal validated, `_fuera_gate` 403s
+    `tplink.solo` and a user without the fuera permission): its calls, newest first (date, incoming or outgoing,
+    answered, duration, the internal account, recorded), and the last contact by call or WhatsApp with the days since.
+    Calls are linked by the customer's phones (GBP's and ours). A customer without a GBP code has none. No number or
+    name is returned. Por fuera only, like /board/clientes/compras: 422 without canal or with canal=ml, so the ML
+    permission alone never reads a customer's calls. The period filters do not apply: contact is the whole history.
+    A seller who sees only their own sales (metricas-vendedor-scope S2) sees the calls only of a customer of their own
+    documents (any date); otherwise the answer is empty, as its purchases would be. The brand scope (ML's) never
+    applies: the Clientes view is por fuera's."""
+    cust_id = _cliente_visible(db, f, cliente)
+    if cust_id is None:
+        return LlamadasClienteResponse(llamadas=[])
+    datos = contacto_cliente.contacto(db, cust_id, hoy=_hoy_contacto())
+    return LlamadasClienteResponse(
+        llamadas=[
+            LlamadaClienteRow(
+                anura_id=c.anura_id,
+                fecha=c.fecha,
+                entrante=c.entrante,
+                atendida=c.atendida,
+                duracion_seg=c.duracion_seg,
+                cuenta=c.cuenta,
+                grabada=c.grabada,
+            )
+            for c in datos.llamadas
+        ],
+        ultimo_contacto=datos.ultimo_contacto,
+        ultimo_contacto_canal=datos.ultimo_contacto_canal,
+        dias_sin_contacto=datos.dias_sin_contacto,
+    )
+
+
+def _cliente_visible(db: Session, f: board.BoardFilter, cliente: str) -> Optional[int]:
+    """The GBP cust_id of `cliente` when the caller may see its calls, else None: 422 on canal=ml (the Clientes view
+    is por fuera only), None for a customer without a GBP code or, for a seller who sees only their own sales
+    (`f.alcance_vendedores`, S2), one that never bought from them (as /board/clientes/compras). No brand scope: it is
+    ML's."""
+    if f.canal == "ml":
+        raise HTTPException(status_code=422, detail="La vista de clientes es de las ventas por fuera (canal=fuera)")
+    codigo = cliente[2:] if cliente.startswith("c:") else ""
+    if not codigo.strip().isdigit():
+        return None
+    if f.alcance_vendedores is not None and not _cliente_en_alcance(db, f, cliente):
+        return None
+    return int(codigo)
+
+
+PERMISO_ESCUCHAR_LLAMADAS = "clientes.escuchar_llamadas"
+
+
+@router.get(
+    "/board/clientes/llamadas/{anura_id}/grabacion",
+    response_class=StreamingResponse,
+    responses={200: {"content": {"audio/mpeg": {}}, "description": "The recording's audio, streamed"}},
+)
+def get_board_cliente_llamada_grabacion(
+    anura_id: int = FastapiPath(..., ge=1, description="The call's Anura id (`anura_id` of /board/clientes/llamadas)"),
+    cliente: str = Query(..., min_length=3, max_length=200, description="The customer's key (`cliente`: c:<code>)"),
+    f: board.BoardFilter = Depends(board_filter_tp),
+    current_user: Usuario = Depends(require_ver),
+    _escuchar: Usuario = Depends(require_permiso(PERMISO_ESCUCHAR_LLAMADAS)),
+    db: Session = Depends(get_db),
+    tp_solo: TpSolo = None,
+) -> StreamingResponse:
+    """Play a recorded call from the customer detail of the Clientes view (anura stage 2, S7-S9). Same gates and
+    seller scope as /board/clientes/llamadas, plus `clientes.escuchar_llamadas` (ADMIN only by seed). The call must be a
+    recorded one of that customer (linked by its phones), else 404. Pricing asks Anura for the recording's
+    short-lived URL and streams the audio through (GET only, nothing stored, `Cache-Control: no-store`); the URL never
+    reaches the answer or a log. Every play is audited (who, when, call, customer) before the audio starts. 404 when
+    Anura has no recording, 502 when Anura fails, 503 when Anura is not configured."""
+    cust_id = _cliente_visible(db, f, cliente)
+    if cust_id is None or not contacto_cliente.llamada_grabada(db, cust_id, anura_id):
+        raise HTTPException(status_code=404, detail="Grabación no encontrada")
+    if not anura_acceso.configurado():
+        raise HTTPException(status_code=503, detail="Anura no está configurado")
+    try:
+        anura = anura_acceso.cliente_web()
+    except AnuraError as exc:  # the stored token could not be read, or the token was refused earlier
+        logger.warning("anura recording of call %s: %s", anura_id, exc)
+        raise HTTPException(status_code=502, detail="Anura no devolvió la grabación") from None
+    try:
+        grabacion = anura.grabacion(anura_id)
+        audio = abrir_audio(grabacion) if grabacion is not None else None
+    except AnuraError as exc:  # its text is the call and the status or exception type: never the URL
+        logger.warning("anura recording of call %s: %s", anura_id, exc)
+        raise HTTPException(status_code=502, detail="Anura no devolvió la grabación") from None
+    finally:
+        anura.close()
+    if audio is None:
+        raise HTTPException(status_code=404, detail="Grabación no encontrada")
+    try:
+        db.add(
+            Auditoria(
+                **de_entidad(TipoAccion.LLAMADA_ESCUCHADA, cust_id),
+                usuario_id=current_user.id,
+                tipo_accion=TipoAccion.LLAMADA_ESCUCHADA,
+                valores_nuevos={"anura_id": anura_id, "cliente": cliente},
+                fecha=datetime.now(UTC).replace(tzinfo=None),  # naive UTC, like the column's default
+            )
+        )
+        db.commit()
+    except Exception:
+        audio.close()
+        raise
+    db.close()  # the audio streams for minutes: no database connection held meanwhile (like export_board)
+    return StreamingResponse(
+        audio.chunks(), media_type=audio.mime, headers={"Cache-Control": "no-store", "Content-Disposition": "inline"}
     )
 
 
@@ -1502,13 +1865,16 @@ def get_group_nodes(
     can_see_margin, scope_pairs = _viewer(db, current_user, tp_solo, f.canal)
     f = _margin_gate(f, can_see_margin)
     if tp_solo and f.dimension != TP_SOLO_DIMENSION:
-        raise HTTPException(status_code=422, detail=f"tplink.solo: sólo se agrupa por {TP_SOLO_DIMENSION}")
+        raise HTTPException(status_code=422, detail=f"Tu acceso sólo agrupa por {TP_SOLO_DIMENSION}")
     if f.sort == "listing_kind":
         # The grouped view whatever `group_by` says: the same refusal as the board's (see `board_filter`).
         raise HTTPException(status_code=422, detail="sort=listing_kind no aplica a la vista agrupada")
     scope = _parse_path(path, f.dimension)
     levels = groups.levels_of(f.dimension)
     leaf = len(scope) == len(levels) - 1
+    if leaf and f.sort in board.GROUP_SORTS:
+        # Below the last level the rows are products: they count no operations (never a silent other order).
+        raise HTTPException(status_code=422, detail=f"sort={f.sort} sólo aplica a los nodos de la vista agrupada")
     with board.Board(
         db,
         replace(f, group_by="product" if leaf else "group"),
@@ -1533,6 +1899,7 @@ def get_group_nodes(
                 leaf=leaf,
                 costos_si=costos_si,
                 margen_base=margen_base,
+                tp_solo=tp_solo,
             )
             for row in rows
         ],
@@ -1545,7 +1912,7 @@ def get_group_nodes(
         body = response.model_dump(mode="json")
         for item, row in zip(body["rows"], rows):
             _fuera_row(item, row, can_see_margin, group_view=not leaf)
-        return JSONResponse(body)
+        return _visible(body, _ocultas(db, current_user, f.canal))
     return _tp_solo_response(response) if tp_solo else response
 
 
@@ -1594,6 +1961,7 @@ def _csv_line(
     tp: bool = False,
     sell: bool = False,
     gross_of: Callable[[board.Row], object] = lambda row: row.gross,
+    costo_tp: bool = False,
 ) -> list:
     """One CSV line: the layout's own columns, then the ones every layout
     shares, in the same order (units and windows, money, margin when allowed,
@@ -1602,7 +1970,8 @@ def _csv_line(
     already has it subtracted -- the board's column order and figures. `tp`
     ("Costos TP"): Total TP and the incomplete count after them (Total TP is
     net of the same ads). `sell`: the sell out figures after the
-    markups (`SELL_CSV_HEADER`). `gross_of`: which Facturado the file writes (`_csv_facturado`)."""
+    markups (`SELL_CSV_HEADER`). `gross_of`: which Facturado the file writes (`_csv_facturado`). `costo_tp`
+    (`tplink.solo`): the row's TP cost before Total TP, as on screen (`_costo_tp`, empty when unknown)."""
     line = layout.head_of(row) + [
         row.units,
         row.units_24h,
@@ -1616,6 +1985,7 @@ def _csv_line(
         line += [
             _csv_money(round_money(row.tg)),
             *([_csv_money(round_money(row.ads_cost))] if with_ads else []),
+            *([_csv_money(_costo_tp(row))] if tp and costo_tp else []),
             *([_csv_money(round_money(row.total_tp)), row.tp_incompletos] if tp else []),
             _csv_money(round_pp(row.markup)),
             _csv_money(round_pp(row.markup_prev)),
@@ -1630,6 +2000,11 @@ def _csv_line(
                 "" if figures.sell_out is None else row.sell_out_pendientes,
                 _csv_money(figures.total_gauss),
                 _csv_money(figures.markup_pct),
+            ]
+            cupones = cupones_of(row)  # None when the board read no coupon figure
+            line += [
+                _csv_money(cupones.total_gauss if cupones else None),
+                _csv_money(cupones.markup_pct if cupones else None),
             ]
     line += [
         row.last_sale_at.isoformat() if row.last_sale_at else "",
@@ -1715,6 +2090,9 @@ def export_board(
     tp_solo = _tp_solo_of(tp_solo, db, current_user)
     can_see_margin, scope_pairs = _viewer(db, current_user, tp_solo, f.canal)
     f = _margin_gate(f, can_see_margin)
+    # Fuera: the columns of a figure the user cannot see never reach the file either (S4: never weaker than the
+    # screen). Read here, on the request session, before it is closed.
+    sin_columnas = vis.columnas_csv(_faltan_fuera(db, current_user, f.canal))
     # The CSV follows the board's "Publicidad" position: off keeps the pre-ads file byte for byte.
     with_ads = can_see_margin and f.restar_publicidad
     # `scope_pairs` is resolved ONCE, above, on the request session: every page
@@ -1748,7 +2126,14 @@ def export_board(
         writer = csv.writer(buffer, delimiter=";")
         for row in rows:
             line = _csv_line(
-                row, can_see_margin, layout, with_ads, tp=f.costos_tp, sell=f.sell_in_out, gross_of=gross_of
+                row,
+                can_see_margin,
+                layout,
+                with_ads,
+                tp=f.costos_tp,
+                sell=f.sell_in_out,
+                gross_of=gross_of,
+                costo_tp=tp_solo,
             )
             writer.writerow([line[i] for i in kept])
         return buffer.getvalue()
@@ -1763,17 +2148,24 @@ def export_board(
         header += [
             "Total Gauss",
             *([ADS_CSV_HEADER] if with_ads else []),
+            # `tplink.solo`: its TP cost, named "Costo" in its file (TP_SOLO_CSV_RENAMES), like the screen's column.
+            *(["Costo TP"] if f.costos_tp and tp_solo else []),
             *(["Total TP", "TP incompletas"] if f.costos_tp else []),
             "Markup %",
             "Markup anterior %",
             "Variación pp",
             *(SELL_CSV_HEADER if f.sell_in_out else ()),
+            *(COUPON_CSV_HEADER if f.sell_in_out else ()),
         ]
     header += ["Última venta", "Ageing (días)", "Stock"]
     # `tplink.solo`: the Gauss columns never reach the file (header and every line).
-    kept = [i for i, name in enumerate(header) if not (tp_solo and name in TP_SOLO_DENY_CSV)]
+    kept = [
+        i for i, name in enumerate(header) if not (tp_solo and name in TP_SOLO_DENY_CSV) and name not in sin_columnas
+    ]
     full_header = header
     header = [header[i] for i in kept]
+    if tp_solo:
+        header = [TP_SOLO_CSV_RENAMES.get(name, name) for name in header]
     closing = _csv_remanente_line(full_header, remanente) if "Sell out" in header else None
 
     def stream():

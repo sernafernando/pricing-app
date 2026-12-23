@@ -1033,3 +1033,71 @@ class TestDerivedSortJoinsDoNotChangeTheResultSet:
         assert response.status_code == 200, response.text
         assert response.json()["total"] == len(ALL_IDS)
         assert sorted(_ids(response)) == sorted(ALL_IDS)
+
+
+FIND_ENDPOINT = "/api/productos/tienda/find"
+
+
+def _find(client, auth_headers, **params) -> dict:
+    response = client.get(FIND_ENDPOINT, params=params, headers=auth_headers)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+class TestFind:
+    """buscar-en-tabla S1/S2: where the products matching a text sit in the WHOLE Tienda list (every page), under the
+    list's own filters and sort, so the page jumps to them instead of filtering."""
+
+    def test_without_a_sort_the_list_is_in_item_id_order(self, client, auth_headers, db, catalogo):
+        # The positions need a fixed order: with no sort asked the list pages by item_id, never the database's whim.
+        _guard_incompatible_raw_sql(db)
+
+        response = _get(client, auth_headers, page=1, page_size=50)
+
+        assert response.status_code == 200, response.text
+        assert _ids(response) == ALL_IDS
+
+    def test_finds_a_product_by_its_code_in_the_default_order(self, client, auth_headers, db, catalogo):
+        assert _find(client, auth_headers, find="P-03") == {"total": 1, "matches": [{"index": 3, "key": "104"}]}
+
+    def test_follows_the_requested_sort(self, client, auth_headers, db, catalogo):
+        body = _find(client, auth_headers, find="P01", orden_campos="codigo", orden_direcciones="asc")
+
+        assert body["matches"] == [{"index": 0, "key": "106"}]
+
+    def test_every_match_in_list_order(self, client, auth_headers, db, catalogo):
+        body = _find(client, auth_headers, find="producto", orden_campos="stock", orden_direcciones="desc")
+
+        assert body["total"] == 6
+        assert [m["key"] for m in body["matches"]] == ["106", "101", "103", "102", "105", "104"]
+        assert [m["index"] for m in body["matches"]] == list(range(6))
+
+    def test_keeps_the_list_filters_and_its_search(self, client, auth_headers, db, catalogo):
+        assert _find(client, auth_headers, search="P-05", find="producto") == {
+            "total": 1,
+            "matches": [{"index": 0, "key": "102"}],
+        }
+        assert _find(client, auth_headers, search="P-05", find="P-01") == {"total": 0, "matches": []}
+
+    def test_keeps_the_item_ids_of_the_notebooks_and_pcs_views(self, client, auth_headers, db, catalogo):
+        body = _find(client, auth_headers, item_ids="105,102", find="producto")
+
+        assert body == {"total": 2, "matches": [{"index": 0, "key": "102"}, {"index": 1, "key": "105"}]}
+
+    def test_the_answer_is_bounded(self, client, auth_headers, db, catalogo, monkeypatch):
+        from app.api.endpoints import productos_listing
+
+        monkeypatch.setattr(productos_listing, "FIND_MAX_MATCHES", 2)
+
+        body = _find(client, auth_headers, find="producto")
+
+        assert body["total"] == 6
+        assert [m["key"] for m in body["matches"]] == ["101", "102"]
+
+    @pytest.mark.parametrize("text", ["", "   ", " - "])
+    def test_an_empty_text_is_422(self, client, auth_headers, db, catalogo, text):
+        # Blank text (the search drops spaces and dashes) is no search at all: it would match every product.
+        assert client.get(FIND_ENDPOINT, params={"find": text}, headers=auth_headers).status_code == 422
+
+    def test_needs_a_session(self, client, db, catalogo):
+        assert client.get(FIND_ENDPOINT, params={"find": "P-01"}).status_code in (401, 403)

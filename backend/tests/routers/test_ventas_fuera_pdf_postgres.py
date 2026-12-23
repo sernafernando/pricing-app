@@ -31,6 +31,7 @@ from app.models.producto import ProductoERP
 from app.models.tb_item import TBItem
 from app.models.tipo_cambio import TipoCambio
 from app.models.venta_fuera_pdf import (
+    VentaFueraGbpRespaldo,
     VentaFueraCodigoMapeo,
     VentaFueraLineaOverride,
     VentaFueraOperacion,
@@ -49,6 +50,8 @@ FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "ventas_fuera_pdf"
 DETALLADA = (FIXTURES / "gbp_detallada_anonimizada.pdf").read_bytes()
 RESUMEN = (FIXTURES / "gbp_resumen_anonimizado.pdf").read_bytes()
 SUBIR, VER = "ventas_fuera.subir_pdf", "ventas_fuera.ver_metricas_pdf"
+# Every salesperson's sales (metricas-vendedor-scope S2); the seller scope has its own tests.
+TODOS = "ventas_fuera.ver_todos_vendedores"
 RANGO = {"desde": "2025-03-01", "hasta": "2025-03-31", "empresa": "GRUPO GAUSS SRL"}
 
 
@@ -57,6 +60,8 @@ def engine() -> Iterator[Engine]:
     tablas = [
         VentaFueraPdfCarga.__table__,
         VentaFueraOperacion.__table__,
+        # The metrics marker `--aplicar` writes (`vigencia.gbp_desde`, incident 11/12).
+        VentaFueraGbpRespaldo.__table__,
         VentaFueraOperacionLinea.__table__,
         VentaFueraPdfAlcance.__table__,
         VentaFueraPdfResumenDocumento.__table__,
@@ -134,7 +139,7 @@ class TestPermisos:
         assert _ops(engine) == 0
 
     def test_the_view_permission_does_not_open_the_upload(self, engine: Engine) -> None:
-        assert _subir(_client(engine, {VER})).status_code == 403
+        assert _subir(_client(engine, {VER, TODOS})).status_code == 403
         assert _ops(engine) == 0
 
     def test_operations_without_permission_is_403(self, engine: Engine) -> None:
@@ -212,7 +217,9 @@ class TestOperaciones:
             )
         _subir(_client(engine, {SUBIR}))
 
-        response = _client(engine, {VER}).get("/api/ventas-fuera-pdf/operaciones", params={**RANGO, "page_size": 200})
+        response = _client(engine, {VER, TODOS}).get(
+            "/api/ventas-fuera-pdf/operaciones", params={**RANGO, "page_size": 200}
+        )
 
         assert response.status_code == 200, response.text
         ops = response.json()
@@ -225,10 +232,42 @@ class TestOperaciones:
         unknown = [ln for o in ops for ln in o["lineas"] if ln["codigo"] == "1210002613118"]
         assert unknown and all(ln["sin_producto"] and ln["item_id"] is None for ln in unknown)
 
+    def test_a_discount_line_has_no_cost_whatever_it_stores(self, engine: Engine) -> None:
+        """Owner 09/12: the Tienda Nube discount "no tiene costo técnicamente, lo que hace es bajar el valor de la
+        factura": a discount line (`ventas.DESCUENTOS_SIN_COSTO`) shows no cost, even the negative placeholder cost a line
+        loaded before #2483 still stores; a product line keeps its stored cost."""
+        _subir(_client(engine, {SUBIR}))
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO tb_item (comp_id, item_id, item_code, item_desc, cat_id) "
+                    "VALUES (1, 2954, '3551', 'Descuento pago tienda nube', 67)"
+                )
+            )
+            conn.execute(
+                text(
+                    "UPDATE ventas_fuera_operacion_lineas SET item_id = 2954, precio_costo = -750 "
+                    "WHERE renglon = 2 AND operacion_id = (SELECT id FROM ventas_fuera_operaciones WHERE numero = 17982)"
+                )
+            )
+        try:
+            response = _client(engine, {VER, TODOS, "ventas_fuera.ver_costo"}).get(
+                "/api/ventas-fuera-pdf/operaciones", params={**RANGO, "page_size": 200}
+            )
+        finally:
+            with engine.begin() as conn:
+                conn.execute(text("DELETE FROM tb_item WHERE item_id = 2954"))
+
+        assert response.status_code == 200, response.text
+        op = next(o for o in response.json() if o["numero"] == 17982)
+        producto, descuento = op["lineas"]
+        assert (descuento["precio_costo"], descuento["precio_costo_pp"]) == (None, None)
+        assert producto["precio_costo"] is not None
+
 
 class TestPaginacion:
     def test_an_inverted_range_is_refused_with_422(self, engine: Engine) -> None:
-        response = _client(engine, {VER}).get(
+        response = _client(engine, {VER, TODOS}).get(
             "/api/ventas-fuera-pdf/operaciones", params={**RANGO, "desde": "2025-03-31", "hasta": "2025-03-01"}
         )
 
@@ -238,7 +277,7 @@ class TestPaginacion:
         client = _client(engine, {SUBIR})
         _subir(client, detallada=None)
         _subir(client, resumen=None)
-        ver = _client(engine, {VER})
+        ver = _client(engine, {VER, TODOS})
 
         assert len(ver.get("/api/ventas-fuera-pdf/alcances", params={"page_size": 1}).json()) == 1
         assert ver.get("/api/ventas-fuera-pdf/alcances", params={"page": 2}).json() == []
@@ -246,7 +285,7 @@ class TestPaginacion:
 
     def test_operations_come_in_pages(self, engine: Engine) -> None:
         _subir(_client(engine, {SUBIR}))
-        client = _client(engine, {VER})
+        client = _client(engine, {VER, TODOS})
 
         primera = client.get("/api/ventas-fuera-pdf/operaciones", params=RANGO).json()
         ultima = client.get("/api/ventas-fuera-pdf/operaciones", params={**RANGO, "page": 4}).json()
@@ -260,13 +299,17 @@ class TestPaginacion:
         assert len(set(todas)) == 166
 
     def test_page_size_is_capped(self, engine: Engine) -> None:
-        response = _client(engine, {VER}).get("/api/ventas-fuera-pdf/operaciones", params={**RANGO, "page_size": 501})
+        response = _client(engine, {VER, TODOS}).get(
+            "/api/ventas-fuera-pdf/operaciones", params={**RANGO, "page_size": 501}
+        )
 
         assert response.status_code == 422
 
 
 def _alcances(engine: Engine) -> list[dict]:
-    response = _client(engine, {VER}).get("/api/ventas-fuera-pdf/alcances", params={"empresa": "GRUPO GAUSS SRL"})
+    response = _client(engine, {VER, TODOS}).get(
+        "/api/ventas-fuera-pdf/alcances", params={"empresa": "GRUPO GAUSS SRL"}
+    )
     assert response.status_code == 200, response.text
     return response.json()
 
@@ -714,9 +757,9 @@ def test_rejected_uploads_change_nothing(engine: Engine) -> None:
 
 
 def test_alcances_view_permission_and_empty(engine: Engine) -> None:
-    assert _client(engine, {VER}).get("/api/ventas-fuera-pdf/alcances").json() == []
+    assert _client(engine, {VER, TODOS}).get("/api/ventas-fuera-pdf/alcances").json() == []
     assert _client(engine, {SUBIR}).get("/api/ventas-fuera-pdf/alcances").status_code == 200
-    assert _client(engine, {VER}).get("/api/ventas-fuera-pdf/alcances", params={"page": 0}).status_code == 422
+    assert _client(engine, {VER, TODOS}).get("/api/ventas-fuera-pdf/alcances", params={"page": 0}).status_code == 422
 
 
 def test_routes_are_registered_in_the_app() -> None:

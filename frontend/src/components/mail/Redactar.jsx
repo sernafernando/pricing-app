@@ -1,0 +1,299 @@
+import { useEffect, useRef, useState } from 'react';
+import { Save, Send, X } from 'lucide-react';
+import api from '../../services/api';
+import ComposeAttachments from './ComposeAttachments';
+import ComposeEditor from './ComposeEditor';
+import EditorFirma from './EditorFirma';
+import { errorApi } from './errorApi';
+import styles from './Mail.module.css';
+import estilosFirma from './Firma.module.css';
+
+// Same logo and text: how a reopened draft finds which of the offered signatures it was saved with.
+const mismaFirma = (a, b) => Boolean(a && b) && (a.logo_url || null) === (b.logo_url || null) && a.contenido === b.contenido;
+
+const lista = (texto) =>
+  texto
+    .split(/[,;\s]+/)
+    .map((d) => d.trim())
+    .filter(Boolean);
+
+// CRM → Mail: write a new mail, a reply (`inicial` prefilled) or one of my drafts (`inicial.borrador_id`). A window
+// with its own header and close: the Mail page docks it bottom-right, and the floating dock that comes next reuses it.
+// Sending needs mail.escribir; the parent shows this only then. Saving a draft only needs mail.ver.
+export default function Redactar({ buzones, inicial, onCerrar, onEnviado, puedeEnviar = true, titulo = 'Nuevo mail' }) {
+  const [buzonId, setBuzonId] = useState(inicial.buzon_id ?? buzones[0]?.id ?? '');
+  const [para, setPara] = useState((inicial.para || []).join(', '));
+  const [cc, setCc] = useState((inicial.cc || []).join(', '));
+  const [asunto, setAsunto] = useState(inicial.asunto || '');
+  const [cuerpo, setCuerpo] = useState(inicial.cuerpo || '');
+  // S3: the formatted body (HTML), only while the message has formatting. It travels with the send; a draft keeps
+  // only the plain text `cuerpo`.
+  const [bodyHtml, setBodyHtml] = useState(null);
+  const [borradorId, setBorradorId] = useState(inicial.borrador_id ?? null);
+  const [ocupado, setOcupado] = useState(false);
+  const [mensaje, setMensaje] = useState(null);
+  // Files only travel with the send (multipart); a draft does not keep them, so saving one waits until they are gone.
+  const [archivos, setArchivos] = useState([]);
+  // After sending: the customer's unanswered WhatsApp chats, offered to be marked (owner 14/12: never automatic).
+  const [chats, setChats] = useState([]);
+  const respuesta = inicial.en_respuesta_a ?? null;
+  // The signature (handoffs/mail-firmas-tarea.md): the mailbox's options, which one is chosen and its text, editable
+  // here before sending. `firma` stays undefined until the options arrive: until then the mail goes as before.
+  const [opciones, setOpciones] = useState(null);
+  const [elegida, setElegida] = useState('propia');
+  const [firma, setFirma] = useState(undefined);
+  const [versionFirma, setVersionFirma] = useState(0); // remounts the signature editor when its text is replaced
+  // A draft's signature that is neither mine nor the mailbox's as they are now (edited before saving): one more choice.
+  const [firmaBorrador, setFirmaBorrador] = useState(null);
+  // A draft reopens with the signature it was saved with (null: none), only the first time its options load.
+  const firmaDelBorrador = useRef(Object.prototype.hasOwnProperty.call(inicial, 'firma'));
+
+  useEffect(() => {
+    if (!buzonId) return undefined;
+    let vigente = true;
+    api
+      .get('/mail/firmas/opciones', { params: { buzon_id: Number(buzonId) } })
+      .then(({ data }) => {
+        if (!vigente || !data?.propia) return; // no options: the mail goes without a signature, as before
+        setOpciones(data);
+        if (firmaDelBorrador.current) {
+          firmaDelBorrador.current = false;
+          const guardada = inicial.firma ?? null;
+          const elegidaGuardada = !guardada
+            ? 'ninguna'
+            : ['buzon', 'propia'].find((clave) => mismaFirma(data[clave], guardada)) ?? 'borrador';
+          if (elegidaGuardada === 'borrador') setFirmaBorrador(guardada);
+          setElegida(elegidaGuardada);
+          setFirma(guardada);
+        } else {
+          setElegida(data.predeterminada);
+          setFirma(data[data.predeterminada] ?? null);
+        }
+        setVersionFirma((v) => v + 1);
+      })
+      .catch(() => {}); // without options the mail goes without a signature, as before
+    return () => {
+      vigente = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- reload only when the mailbox changes
+  }, [buzonId]);
+
+  const elegirFirma = (valor) => {
+    setElegida(valor);
+    if (valor === 'ninguna') setFirma(null);
+    else setFirma(valor === 'borrador' ? firmaBorrador : opciones[valor]);
+    setVersionFirma((v) => v + 1);
+  };
+
+  const contenido = () => ({
+    para: lista(para),
+    cc: lista(cc),
+    asunto,
+    cuerpo,
+    ...(firma !== undefined ? { firma } : {}),
+  });
+  const formatPayload = bodyHtml ? { cuerpo_html: bodyHtml } : {};
+
+  const correr = async (accion) => {
+    setOcupado(true);
+    setMensaje(null);
+    try {
+      await accion();
+    } catch (err) {
+      setMensaje({ tipo: 'error', texto: errorApi(err, 'No se pudo completar') });
+    } finally {
+      setOcupado(false);
+    }
+  };
+
+  const guardar = () =>
+    correr(async () => {
+      if (borradorId) {
+        await api.put(`/mail/borradores/${borradorId}`, contenido());
+      } else {
+        const cuerpoBorrador = { buzon_id: Number(buzonId), ...contenido() };
+        if (respuesta) cuerpoBorrador.en_respuesta_a = respuesta;
+        const { data } = await api.post('/mail/borradores', cuerpoBorrador);
+        setBorradorId(data.id);
+      }
+      setMensaje({ tipo: 'ok', texto: 'Borrador guardado' });
+    });
+
+  // Without files, JSON to /mail/enviar as always; with them, the same data as `datos` plus each file.
+  const mandar = (datos) => {
+    if (archivos.length === 0) return api.post('/mail/enviar', datos);
+    const formulario = new FormData();
+    formulario.append('datos', JSON.stringify(datos));
+    archivos.forEach((archivo) => formulario.append('archivos', archivo));
+    return api.post('/mail/enviar-con-adjuntos', formulario);
+  };
+
+  const enviar = () =>
+    correr(async () => {
+      let data;
+      if (borradorId) {
+        await api.put(`/mail/borradores/${borradorId}`, contenido());
+        ({ data } = await mandar({ borrador_id: borradorId, ...formatPayload }));
+      } else {
+        ({ data } = await mandar({
+          buzon_id: Number(buzonId),
+          ...contenido(),
+          ...formatPayload,
+          en_respuesta_a: respuesta,
+        }));
+      }
+      setArchivos([]);
+      setMensaje(
+        data.copia_en_enviados
+          ? { tipo: 'ok', texto: 'Enviado' }
+          : { tipo: 'ok', texto: 'Enviado, pero no se pudo guardar la copia en Enviados del servidor' },
+      );
+      setChats((data.whatsapp_sin_responder || []).map((c) => ({ ...c, marcado: false })));
+      onEnviado(data);
+    });
+
+  const marcarContactado = (chat) =>
+    correr(async () => {
+      await api.put(`/crm/actividad/${chat.fecha}/items/whatsapp/${chat.chat_id}`, { tipo: 'contactado_mail' });
+      setChats((lista) => lista.map((c) => (c.chat_id === chat.chat_id && c.fecha === chat.fecha ? { ...c, marcado: true } : c)));
+    });
+
+  return (
+    <form className={styles.redactar} onSubmit={(e) => e.preventDefault()} aria-label="Redactar mail">
+      <div className={styles.redactarCabecera}>
+        <span className={styles.redactarTitulo}>{asunto.trim() || titulo}</span>
+        <button type="button" className={styles.botonIconoFantasma} aria-label="Cerrar" onClick={onCerrar}>
+          <X size={16} />
+        </button>
+      </div>
+      <label className={styles.linea}>
+        <span className={styles.lineaEtiqueta}>Desde</span>
+        <select
+          aria-label="Desde"
+          className={styles.lineaSelect}
+          value={buzonId}
+          disabled={Boolean(borradorId || respuesta)}
+          onChange={(e) => setBuzonId(e.target.value)}
+        >
+          {buzones.map((b) => (
+            <option key={b.id} value={b.id}>
+              {b.direccion}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className={styles.linea}>
+        <span className={styles.lineaEtiqueta}>Para</span>
+        <input aria-label="Para" className={styles.lineaInput} value={para} onChange={(e) => setPara(e.target.value)} />
+      </label>
+      <label className={styles.linea}>
+        <span className={styles.lineaEtiqueta}>CC</span>
+        <input aria-label="CC" className={styles.lineaInput} value={cc} onChange={(e) => setCc(e.target.value)} />
+      </label>
+      <label className={styles.linea}>
+        <span className={styles.lineaEtiqueta}>Asunto</span>
+        <input aria-label="Asunto" className={styles.lineaInput} value={asunto} onChange={(e) => setAsunto(e.target.value)} />
+      </label>
+      {/* The message and its signature scroll together, so the footer's Enviar always stays in view. */}
+      <div className={estilosFirma.desplazable}>
+        <div className={styles.cuerpoRedactar}>
+          <ComposeEditor
+            initialText={inicial.cuerpo || ''}
+            onChange={({ text, html }) => {
+              setCuerpo(text);
+              setBodyHtml(html);
+            }}
+          />
+        </div>
+        {opciones && firma !== undefined && (
+          <div className={estilosFirma.redactar}>
+            <label className={estilosFirma.redactarLinea}>
+              <span className={estilosFirma.redactarEtiqueta}>Firma</span>
+              <select
+                aria-label="Firma"
+                className={estilosFirma.redactarSelect}
+                value={elegida}
+                onChange={(e) => elegirFirma(e.target.value)}
+              >
+                {firmaBorrador && <option value="borrador">Firma del borrador</option>}
+                <option value="propia">Mi firma</option>
+                {opciones.general && opciones.buzon && <option value="buzon">Firma de la casilla</option>}
+                <option value="ninguna">Sin firma</option>
+              </select>
+            </label>
+            {firma && (
+              <EditorFirma
+                key={versionFirma}
+                valor={firma}
+                onTexto={(texto) => setFirma((f) => ({ ...f, contenido: texto }))}
+              />
+            )}
+          </div>
+        )}
+      </div>
+      <ComposeAttachments archivos={archivos} onCambiar={setArchivos} deshabilitado={ocupado} />
+      {(archivos.length > 0 || bodyHtml) && (
+        <div className={styles.avisos}>
+          {archivos.length > 0 && (
+            <span className={styles.secundario}>
+              Los adjuntos no se guardan en el borrador: enviá el mail o quitalos para guardarlo.
+            </span>
+          )}
+          {bodyHtml && (
+            <span className={styles.secundario}>
+              El formato no se guarda en el borrador: se guarda solo el texto. Al enviar, el mail sale con formato.
+            </span>
+          )}
+        </div>
+      )}
+      {(mensaje?.tipo === 'error' || chats.length > 0) && (
+        <div className={styles.avisos}>
+          {mensaje?.tipo === 'error' && (
+            <div role="alert" className={styles.error}>
+              {mensaje.texto}
+            </div>
+          )}
+          {chats.length > 0 && (
+            <div className={styles.whatsapp}>
+              <span>Este cliente tiene un WhatsApp sin responder. ¿Marcarlo como Contactado por mail?</span>
+              {chats.map((c) => (
+                <div key={`${c.chat_id}-${c.fecha}`} className={styles.whatsappFila}>
+                  <span className={styles.secundario}>
+                    {c.contacto || 'Chat'} · {c.fecha}
+                  </span>
+                  {c.marcado ? (
+                    <span className={styles.secundario}>Marcado como Contactado por mail</span>
+                  ) : (
+                    <button type="button" className={styles.boton} disabled={ocupado} onClick={() => marcarContactado(c)}>
+                      Marcar como Contactado por mail
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+      <div className={styles.redactarPie}>
+        {puedeEnviar && (
+          <button type="button" className={styles.botonPrimario} disabled={ocupado} onClick={enviar}>
+            <Send size={14} /> Enviar
+          </button>
+        )}
+        <button
+          type="button"
+          className={styles.botonFantasma}
+          disabled={ocupado || archivos.length > 0}
+          onClick={guardar}
+        >
+          <Save size={14} /> Guardar borrador
+        </button>
+        {mensaje?.tipo === 'ok' && (
+          <span role="status" className={styles.estado}>
+            {mensaje.texto}
+          </span>
+        )}
+      </div>
+    </form>
+  );
+}

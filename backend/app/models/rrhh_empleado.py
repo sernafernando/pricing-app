@@ -12,6 +12,7 @@ Relaciones opcionales:
 
 import enum
 from sqlalchemy import (
+    BigInteger,
     Column,
     Integer,
     Numeric,
@@ -22,6 +23,8 @@ from sqlalchemy import (
     Text,
     ForeignKey,
     Index,
+    UniqueConstraint,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import relationship
@@ -67,6 +70,9 @@ class RRHHEmpleado(Base):
     longitud = Column(Numeric(11, 8), nullable=True)
 
     telefono = Column(String(50), nullable=True)
+    # The seller's personal WhatsApp, digits with the country code (549...): where "Pasar a mi WhatsApp" sends the
+    # customer (W4). The company's lines live in whatsapp_phones.
+    whatsapp = Column(String(20), nullable=True)
     email_personal = Column(String(255), nullable=True)
     contacto_emergencia = Column(String(255), nullable=True)
     contacto_emergencia_tel = Column(String(50), nullable=True)
@@ -134,10 +140,26 @@ class RRHHEmpleado(Base):
         back_populates="empleado",
         cascade="all, delete-orphan",
     )
+    # Anura internos (CRM D4 §6, owner 14/12): a person may hold several; one interno belongs to one person only.
+    internos = relationship(
+        "RRHHEmpleadoInterno",
+        back_populates="empleado",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        order_by="RRHHEmpleadoInterno.anura_cuenta_id",
+    )
 
     __table_args__ = (
         Index("idx_rrhh_empleados_nombre_apellido", "nombre", "apellido"),
         Index("idx_rrhh_empleados_estado_activo", "estado", "activo"),
+        # W4 (plan §3): a WhatsApp number on one active legajo only (migration 20270112).
+        Index(
+            "uq_rrhh_empleados_whatsapp_activo",
+            "whatsapp",
+            unique=True,
+            postgresql_where=text("whatsapp IS NOT NULL AND activo AND estado <> 'baja'"),
+            sqlite_where=text("whatsapp IS NOT NULL AND activo AND estado <> 'baja'"),
+        ),
     )
 
     @property
@@ -146,3 +168,18 @@ class RRHHEmpleado(Base):
 
     def __repr__(self) -> str:
         return f"<RRHHEmpleado(id={self.id}, legajo='{self.legajo}', nombre='{self.nombre_completo}')>"
+
+
+class RRHHEmpleadoInterno(Base):
+    """One Anura interno of a person (`anura_llamadas.cuenta_id` / `cuenta_atendio_id`): a call on any of a person's
+    internos counts for them. An interno belongs to at most one person (unique `anura_cuenta_id`)."""
+
+    __tablename__ = "rrhh_empleado_internos"
+
+    id = Column(Integer, primary_key=True)
+    empleado_id = Column(Integer, ForeignKey("rrhh_empleados.id", ondelete="CASCADE"), nullable=False, index=True)
+    anura_cuenta_id = Column(BigInteger, nullable=False)
+
+    empleado = relationship("RRHHEmpleado", back_populates="internos")
+
+    __table_args__ = (UniqueConstraint("anura_cuenta_id", name="uq_rrhh_empleado_internos_cuenta"),)

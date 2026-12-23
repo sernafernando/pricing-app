@@ -109,10 +109,13 @@ export default function TnPublishModal({ row, isOpen, onClose, onPublished }) {
     setOffsetPercent,
     loadingOffset,
     offsetError,
+    priceError,
     finalPrice,
     finalPriceIsValid,
     priceBaseSource,
   } = usePublishPricing({ isOpen, row, manualPrice });
+  // The backend price error shows where the offset error does: both mean "no price to publish".
+  const priceOrOffsetError = offsetError ?? priceError;
 
   const { confirming, submitting, submitError, handlePublishClick, handleCancelConfirm, handleConfirm } =
     usePublishSubmit({
@@ -173,7 +176,7 @@ export default function TnPublishModal({ row, isOpen, onClose, onPublished }) {
           offsetPercent={offsetPercent}
           setOffsetPercent={setOffsetPercent}
           loadingOffset={loadingOffset}
-          offsetError={offsetError}
+          offsetError={priceOrOffsetError}
           manualPrice={manualPrice}
           setManualPrice={setManualPrice}
           finalPriceIsValid={finalPriceIsValid}

@@ -41,8 +41,9 @@ pytestmark = [*globals().get("pytestmark", []), pytest.mark.usefixtures("costo_s
 
 @pytest.fixture(autouse=True)
 def _ventas_ve_productos(grant_permiso, rol_ventas):
-    """GET /productos/{item_id} requires productos.ver (or a price-edit code)."""
+    """GET /productos/{item_id} requires productos.ver (or a price-edit code); the PPP, productos.ver_costos."""
     grant_permiso(rol_ventas, "productos.ver")
+    grant_permiso(rol_ventas, "productos.ver_costos")
 
 
 def _guard_incompatible_raw_sql(db):
@@ -191,6 +192,7 @@ class TestNoDataGoldenNoRegression:
         pre_existing_keys = {k for k in data.keys() if k != "ppp"}
         expected_pre_existing_keys = {
             "item_id",
+            "oc_pendiente",  # D3d: units pending on open purchase orders (null on the detail)
             "codigo",
             "descripcion",
             "marca",
@@ -202,6 +204,8 @@ class TestNoDataGoldenNoRegression:
             "iva",
             "stock",
             "precio_lista_ml",
+            "clasica_origin",  # clasica-auto-delete S7: badge data of a rule-set Clásica price (null = normal)
+            "envio_clasica_rango",  # "Verificar costo de envío" badge: Clásica MLAs' shipping range (null = one cost)
             "markup",
             "usuario_modifico",
             "fecha_modificacion",

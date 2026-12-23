@@ -10,20 +10,34 @@ from pydantic import BaseModel, ConfigDict
 from typing import List, Optional
 from datetime import UTC, datetime, date
 import io
+from dataclasses import asdict
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 
 from app.core.database import get_db
-from app.api.deps import get_current_user
+from app.api.deps import require_algun_permiso, require_permiso
 from app.models.usuario import Usuario
 from app.models.tb_customer import TBCustomer
 from app.models.tb_state import TBState
 from app.models.tb_fiscal_class import TBFiscalClass
 from app.models.tb_branch import TBBranch
 from app.models.tb_salesman import TBSalesman
+from app.schemas.cliente_contacto import VendedorClienteOut
+from app.services import cliente_contacto
+from app.services.clientes_busqueda import condicion_busqueda
 
 
 router = APIRouter(prefix="/clientes", tags=["Clientes"])
+
+# The backend asks the permission of the web screen, not only a login (before, only App.jsx gated /clientes).
+PERMISO_VER = "clientes.ver"
+PERMISO_EDITAR = "clientes.editar"  # the card's Editar (migration 20270153)
+# Other screens that read a customer: the manual shipment forms of Envíos Flex and Pedidos, and the remito manual.
+_ENVIO_MANUAL = ["envios_flex.subir_etiquetas", "pedidos.crear_envio_flex"]
+PERMISOS_DETALLE = [PERMISO_VER, *_ENVIO_MANUAL, "documentos.imprimir"]
+PERMISOS_SUCURSALES = [PERMISO_VER, *_ENVIO_MANUAL]
+# The Admin panel of GBP WS sellers picks from the same list.
+PERMISOS_VENDEDORES = [PERMISO_VER, "gbp.ws_vendedores"]
 
 
 # Schemas
@@ -58,6 +72,8 @@ class ClienteResponse(BaseModel):
     tnt_id: Optional[int] = None
     country_id: Optional[int] = None
     prli_id: Optional[int] = None
+    # The card only (one customer): the seller in Pricing over GBP's, and whether this user may change it.
+    vendedor_cliente: Optional[VendedorClienteOut] = None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -126,7 +142,7 @@ CAMPOS_DISPONIBLES = {
 
 
 @router.get("/campos-disponibles")
-def obtener_campos_disponibles(current_user: Usuario = Depends(get_current_user)):
+def obtener_campos_disponibles(current_user: Usuario = Depends(require_permiso(PERMISO_VER))):
     """
     Retorna la lista de campos disponibles para exportación
     """
@@ -137,7 +153,10 @@ def obtener_campos_disponibles(current_user: Usuario = Depends(get_current_user)
 def listar_clientes(
     page: int = Query(1, ge=1, description="Número de página"),
     page_size: int = Query(50, ge=1, le=1000, description="Cantidad de registros por página"),
-    search: Optional[str] = Query(None, description="Buscar por nombre, CUIT, email o ciudad"),
+    search: Optional[str] = Query(
+        None,
+        description="Buscar por nombre, razón social, CUIT/DNI (con o sin puntos), email, ciudad, dirección o código",
+    ),
     state_id: Optional[int] = Query(None, description="Filtrar por provincia"),
     fc_id: Optional[int] = Query(None, description="Filtrar por condición fiscal"),
     bra_id: Optional[int] = Query(None, description="Filtrar por sucursal"),
@@ -152,7 +171,7 @@ def listar_clientes(
     cust_id_hasta: Optional[int] = Query(None, description="ID de cliente hasta (rango)"),
     cust_ids: Optional[str] = Query(None, description="IDs de clientes separados por coma (ej: 123,456,789)"),
     db: Session = Depends(get_db),
-    current_user: Usuario = Depends(get_current_user),
+    current_user: Usuario = Depends(require_permiso(PERMISO_VER)),
 ):
     """
     Lista clientes con filtros y paginación
@@ -197,14 +216,7 @@ def listar_clientes(
 
     # Aplicar filtros
     if search:
-        search_filter = or_(
-            TBCustomer.cust_name.ilike(f"%{search}%"),
-            TBCustomer.cust_name1.ilike(f"%{search}%"),
-            TBCustomer.cust_taxnumber.ilike(f"%{search}%"),
-            TBCustomer.cust_email.ilike(f"%{search}%"),
-            TBCustomer.cust_city.ilike(f"%{search}%"),
-        )
-        query = query.filter(search_filter)
+        query = query.filter(condicion_busqueda(search))
 
     if state_id is not None:
         query = query.filter(TBCustomer.state_id == state_id)
@@ -306,12 +318,17 @@ def listar_clientes(
     return ClienteListResponse(total=total, page=page, page_size=page_size, total_pages=total_pages, clientes=clientes)
 
 
+def _vendedor_cliente(db: Session, cust_id: int, usuario: Usuario) -> Optional[VendedorClienteOut]:
+    datos = cliente_contacto.datos_clientes(db, [cust_id], usuario).get(cust_id)
+    return VendedorClienteOut(**asdict(datos.vendedor)) if datos and datos.vendedor else None
+
+
 @router.get("/{cust_id}", response_model=ClienteResponse)
 def obtener_cliente(
     cust_id: int,
     comp_id: int = Query(1, description="ID de compañía"),
     db: Session = Depends(get_db),
-    current_user: Usuario = Depends(get_current_user),
+    current_user: Usuario = Depends(require_algun_permiso(PERMISOS_DETALLE)),
 ):
     """
     Obtiene un cliente específico por ID
@@ -387,6 +404,7 @@ def obtener_cliente(
         tnt_id=result.tnt_id,
         country_id=result.country_id,
         prli_id=result.prli_id,
+        vendedor_cliente=_vendedor_cliente(db, result.cust_id, current_user) if comp_id == 1 else None,
     )
 
 
@@ -394,7 +412,7 @@ def obtener_cliente(
 def exportar_clientes(
     export_request: ExportClientesRequest,
     db: Session = Depends(get_db),
-    current_user: Usuario = Depends(get_current_user),
+    current_user: Usuario = Depends(require_permiso(PERMISO_VER)),
 ):
     """
     Exporta clientes a CSV con campos seleccionados y filtros aplicados
@@ -438,14 +456,7 @@ def exportar_clientes(
 
     # Aplicar los mismos filtros que en listar_clientes
     if export_request.search:
-        search_filter = or_(
-            TBCustomer.cust_name.ilike(f"%{export_request.search}%"),
-            TBCustomer.cust_name1.ilike(f"%{export_request.search}%"),
-            TBCustomer.cust_taxnumber.ilike(f"%{export_request.search}%"),
-            TBCustomer.cust_email.ilike(f"%{export_request.search}%"),
-            TBCustomer.cust_city.ilike(f"%{export_request.search}%"),
-        )
-        query = query.filter(search_filter)
+        query = query.filter(condicion_busqueda(export_request.search))
 
     if export_request.state_id is not None:
         query = query.filter(TBCustomer.state_id == export_request.state_id)
@@ -606,7 +617,7 @@ def exportar_clientes(
 
 
 @router.get("/filtros/provincias")
-def obtener_provincias(db: Session = Depends(get_db), current_user: Usuario = Depends(get_current_user)):
+def obtener_provincias(db: Session = Depends(get_db), current_user: Usuario = Depends(require_permiso(PERMISO_VER))):
     """
     Retorna lista de provincias para el filtro
     """
@@ -623,7 +634,9 @@ def obtener_provincias(db: Session = Depends(get_db), current_user: Usuario = De
 
 
 @router.get("/filtros/condiciones-fiscales")
-def obtener_condiciones_fiscales(db: Session = Depends(get_db), current_user: Usuario = Depends(get_current_user)):
+def obtener_condiciones_fiscales(
+    db: Session = Depends(get_db), current_user: Usuario = Depends(require_permiso(PERMISO_VER))
+):
     """
     Retorna lista de condiciones fiscales que tienen clientes asignados
     """
@@ -640,7 +653,9 @@ def obtener_condiciones_fiscales(db: Session = Depends(get_db), current_user: Us
 
 
 @router.get("/filtros/sucursales")
-def obtener_sucursales(db: Session = Depends(get_db), current_user: Usuario = Depends(get_current_user)):
+def obtener_sucursales(
+    db: Session = Depends(get_db), current_user: Usuario = Depends(require_algun_permiso(PERMISOS_SUCURSALES))
+):
     """
     Retorna lista de sucursales para el filtro
     """
@@ -655,7 +670,9 @@ def obtener_sucursales(db: Session = Depends(get_db), current_user: Usuario = De
 
 
 @router.get("/filtros/vendedores")
-def obtener_vendedores(db: Session = Depends(get_db), current_user: Usuario = Depends(get_current_user)):
+def obtener_vendedores(
+    db: Session = Depends(get_db), current_user: Usuario = Depends(require_algun_permiso(PERMISOS_VENDEDORES))
+):
     """
     Retorna lista de vendedores para el filtro
     """
@@ -675,7 +692,7 @@ def actualizar_cliente(
     datos: ClienteUpdateRequest,
     comp_id: int = Query(1, description="ID de compañía"),
     db: Session = Depends(get_db),
-    current_user: Usuario = Depends(get_current_user),
+    current_user: Usuario = Depends(require_permiso(PERMISO_EDITAR)),
 ):
     """
     Actualiza campos editables de un cliente
@@ -755,4 +772,5 @@ def actualizar_cliente(
         bra_desc=result.bra_desc,
         sm_id=result.sm_id,
         sm_name=result.sm_name,
+        vendedor_cliente=_vendedor_cliente(db, result.cust_id, current_user) if comp_id == 1 else None,
     )

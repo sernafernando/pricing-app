@@ -58,7 +58,7 @@ class VariantesEnvioResponse(BaseModel):
     codigo: Optional[str]
     descripcion: Optional[str]
     precio: float
-    costo_ars: float
+    costo_ars: Optional[float]  # None: the list-cost fallback for a caller without `productos.ver_costos`
     tipo_cambio: Optional[float]
     umbral_envio_gratis: float
     envio_aplica: bool

@@ -129,7 +129,7 @@ describe('Tienda new view: columns', () => {
 
     const picker = await abrirPicker();
     expect(picker.getByRole('checkbox', { name: '3 Cuotas' })).not.toBeChecked();
-    expect(picker.getByRole('checkbox', { name: 'Precio Sugerido' })).toBeChecked();
+    expect(picker.getByRole('checkbox', { name: 'Precio Sugerido ARS' })).toBeChecked();
     await userEvent.click(picker.getByRole('checkbox', { name: '3 Cuotas' }));
 
     expect(header('3 Cuotas')).toBeInTheDocument();

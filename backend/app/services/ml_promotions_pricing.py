@@ -34,7 +34,7 @@ from app.core.logging import get_logger
 from app.services.ml_publications.view.markup import UnitInputs, UnitMarkup, costo_en_pesos, unit_markup
 from app.services.ml_publications.view.markup_inputs import fetch_inputs
 from app.services.ml_publications.view import markup_service
-from app.services.ml_publications.view.markup_service import detail_unit
+from app.services.ml_publications.view.markup_service import detail_unit, detail_units
 from app.services.pricing_context import PricingContext
 from app.services.productos_sell_in_out import SellInOutBatch, resolver_sell_in_out_batch
 
@@ -267,6 +267,30 @@ def resolver_contexto_promos(db: Session, mla: str) -> Optional[_PricingContext]
     """`mla`'s header unit, for a caller that prices it several times (hay_mejores: the status quo and every
     candidate) and passes it as `context=` to `markups_baseline_vigente` / `enriquecer_markup_por_promo`."""
     return _resolve_pricing_context(db, mla)
+
+
+def resolver_contextos_promos(db: Session, mlas: Iterable[str]) -> Dict[str, Optional[_PricingContext]]:
+    """`resolver_contexto_promos` for many MLAs in ONE store read (`detail_units`), for a caller pricing the promos of
+    a page of publications (Tienda's Precio Clásica). Each MLA maps to its header unit, None when it has none or when
+    the read fails (never raises), like `_resolve_pricing_context`."""
+    unicos = sorted({m for m in mlas if m})
+    if not unicos:
+        return {}
+    try:
+        with db.begin_nested():  # a failed read leaves the request session usable
+            found = detail_units(db, db, unicos, ctx=pricing_context_de_sesion(db))
+    except Exception as e:
+        logger.warning("Error resolving pricing contexts for %d mlas: %s", len(unicos), e)
+        return {mla: None for mla in unicos}
+    contextos: Dict[str, Optional[_PricingContext]] = {}
+    for mla in unicos:
+        unit = found.get(mla)
+        contextos[mla] = (
+            None
+            if unit is None or unit.unit is None
+            else _PricingContext(unit.ctx, unit.unit, unit.envio, unit.envio_propio)
+        )
+    return contextos
 
 
 def _contexto(db: Session, mla: str, context: Any) -> Optional[_PricingContext]:
@@ -513,19 +537,47 @@ def _started_de_raw(mla: Optional[str], raw_promotions: Any) -> List[Dict[str, A
     return started
 
 
-def ingreso_promo_activa(raw_promotions: Any) -> Optional[float]:
-    """What the publication earns today from the promo ML applies ("Activa ahora"): its offer price plus ML's
-    co-funding, the revenue ``nuestro_markup`` prices. Among the started entries ML applies the lowest price
-    (``_started_activas_por_precio``); a tie keeps the best revenue, as ``markups_baseline_vigente`` keeps the best
-    markup. None without a started entry that has an offer price. No statement."""
-    best: Optional[float] = None
+@dataclass(frozen=True)
+class PromoActiva:
+    """The started promo ML applies to an item ("Activa ahora"): what the buyer pays (`precio`, its offer price) and
+    what the publication earns (`ingreso`, offer price plus ML's co-funding)."""
+
+    precio: float
+    ingreso: float
+    promotion_id: Optional[str]
+    promotion_type: Optional[str]
+    original_price: Optional[float]
+
+
+def promo_activa(raw_promotions: Any) -> Optional[PromoActiva]:
+    """The promo ML applies today, from a seller-promotions list (``ml_item_seller_promotions.raw``): among the
+    started entries ML applies the lowest price (``_started_activas_por_precio``); a tie keeps the best revenue, as
+    ``markups_baseline_vigente`` keeps the best markup. None without a started entry that has an offer price. The one
+    rule behind both the publication's markup price (``ingreso_promo_activa``) and its shown price, so they never
+    disagree. No statement."""
+    best: Optional[PromoActiva] = None
     for promo in _started_activas_por_precio(_started_de_raw(None, raw_promotions)):
         offer = precio_de_oferta(promo)
         if offer is None:
             continue
         revenue = offer + _co_funding_amount(promo)
-        best = revenue if best is None else max(best, revenue)
+        if best is None or revenue > best.ingreso:
+            original = promo.get("original_price")
+            best = PromoActiva(
+                precio=float(offer),
+                ingreso=float(revenue),
+                promotion_id=promo.get("promotion_id"),
+                promotion_type=promo.get("promotion_type"),
+                original_price=float(original) if isinstance(original, (int, float)) and original > 0 else None,
+            )
     return best
+
+
+def ingreso_promo_activa(raw_promotions: Any) -> Optional[float]:
+    """What the publication earns today from the promo ML applies ("Activa ahora"): its offer price plus ML's
+    co-funding, the revenue ``nuestro_markup`` prices (``promo_activa``). None without one. No statement."""
+    activa = promo_activa(raw_promotions)
+    return None if activa is None else activa.ingreso
 
 
 def markups_baseline_vigente(

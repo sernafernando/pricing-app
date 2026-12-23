@@ -1170,12 +1170,14 @@ class TestTotalGaussInListing:
             )
         )
 
-    def test_stored_total_gauss_agrees_with_recomputed(self, db, client, admin_auth_headers, rol_admin):
+    def test_stored_total_gauss_agrees_with_recomputed(self, db, client, admin_auth_headers, rol_admin, grant_permiso):
         """Pins design D2: even when the LEGACY `MlOrdersOps.total_gauss`
         mirror is stored with a STALE, WRONG value, the listing shows the
         `ml_order_metrics` stored value (PR10.T7), never that legacy
         column."""
         _grant_ml_ops_ver(db, rol_admin)
+        # The frozen cost here is a list cost (`fuente="sku"`): its Total Gauss only with `productos.ver_costos`.
+        grant_permiso(rol_admin, "productos.ver_costos")
         order_id = 90001
         when = datetime(2026, 9, 1, tzinfo=timezone.utc)
         _seed_order(db, order_id, date_created=when)
@@ -1200,7 +1202,9 @@ class TestTotalGaussInListing:
         # neto_sin_iva(100.00) - costo(10.00) == 90.00
         assert recomputed == pytest.approx(90.00)
 
-    def test_sort_by_total_gauss_actually_orders_and_puts_nulls_last(self, db, client, admin_auth_headers, rol_admin):
+    def test_sort_by_total_gauss_actually_orders_and_puts_nulls_last(
+        self, db, client, admin_auth_headers, rol_admin, grant_permiso
+    ):
         """The previous version of this test seeded ONE order and asserted
         only `status_code == 200`. Its name promised an ordering; its body
         proved the query parameter is not rejected. With the materialised
@@ -1217,6 +1221,8 @@ class TestTotalGaussInListing:
         `_stored_metrics`, not the legacy column, so this test pins the new
         reader path rather than the deprecated one PR8 will retire."""
         _grant_ml_ops_ver(db, rol_admin)
+        # Sorting by Total Gauss is refused without `productos.ver_costos` (test_ml_ventas_ops_costo_permiso.py).
+        grant_permiso(rol_admin, "productos.ver_costos")
         when = datetime(2026, 9, 1, tzinfo=timezone.utc)
         _seed_order(db, 90010, date_created=when)
         _seed_order(db, 90011, date_created=when)
@@ -1331,10 +1337,14 @@ class TestDetailIvaDecompositionAndDeductionChain(TestTotalGaussInListing):
         # number or a zero.
         assert body["cadena_total_gauss"]["markup"] is None
 
-    def test_fully_costed_order_exposes_componentes_and_full_chain(self, db, client, admin_auth_headers, rol_admin):
+    def test_fully_costed_order_exposes_componentes_and_full_chain(
+        self, db, client, admin_auth_headers, rol_admin, grant_permiso
+    ):
         """Happy path: payments synced AND frozen cost present -- every
         component reconciles and the chain resolves end to end."""
         _grant_ml_ops_ver(db, rol_admin)
+        # The goods-cost link and the markup are cost figures: only with `productos.ver_costos`.
+        grant_permiso(rol_admin, "productos.ver_costos")
         order_id = 90032
         _seed_order(db, order_id, date_created=datetime(2026, 9, 1, tzinfo=timezone.utc))
         _payment(db, order_id, order_id, status="approved", net_received_amount=Decimal("121.00"))
@@ -1368,12 +1378,16 @@ class TestDetailReadsStoredMetrics(TestTotalGaussInListing):
     knows when it cannot trust the invariant.
     """
 
-    def test_detail_never_recomputes_live_even_when_stored_disagrees(self, db, client, admin_auth_headers, rol_admin):
+    def test_detail_never_recomputes_live_even_when_stored_disagrees(
+        self, db, client, admin_auth_headers, rol_admin, grant_permiso
+    ):
         """A fully-costed order whose LIVE recompute would answer 90.00,
         but whose STORED row deliberately carries a different number --
         the response must show the STORED one (SM R5: 'none of them
         recompute Total Gauss/neto/markup live')."""
         _grant_ml_ops_ver(db, rol_admin)
+        # The frozen cost here is a list cost (`fuente="sku"`): its Total Gauss only with `productos.ver_costos`.
+        grant_permiso(rol_admin, "productos.ver_costos")
         order_id = 90040
         _seed_order(db, order_id, date_created=datetime(2026, 9, 1, tzinfo=timezone.utc))
         _payment(db, order_id, order_id, status="approved", net_received_amount=Decimal("121.00"))

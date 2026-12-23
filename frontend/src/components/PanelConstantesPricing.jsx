@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { Pencil } from 'lucide-react';
 import api from '../services/api';
+import { apiErrorMessage } from '../utils/apiErrorMessage';
 import { formatDateOnly, toLocalDateString } from '../utils/dateUtils';
 import './PanelConstantesPricing.css';
 import { useModalClickOutside } from '../hooks/useModalClickOutside';
@@ -11,6 +12,13 @@ export default function PanelConstantesPricing() {
   const [versiones, setVersiones] = useState([]);
   const [mostrarFormNuevaVersion, setMostrarFormNuevaVersion] = useState(false);
   const [cargando, setCargando] = useState(false);
+  // A validation error of the version form, shown inside it (never a browser alert).
+  const [errorForm, setErrorForm] = useState(null);
+  // A new version dated before existing ones (backdating): the API answers 409 with the later versions, and the
+  // admin chooses whether they take the new Costo D too (`aplicar_a_posteriores`).
+  const [posteriores, setPosteriores] = useState(null);
+  // The result of the last save, inline (never a browser alert).
+  const [aviso, setAviso] = useState(null);
 
   // null = creando nueva versión, número = editando versión existente
   const [editandoId, setEditandoId] = useState(null);
@@ -24,6 +32,7 @@ export default function PanelConstantesPricing() {
     comision_tier2: 2190,
     comision_tier3: 2628,
     varios_porcentaje: 6.5,
+    costo_d_porcentaje: 6.5,
     grupo_comision_default: 1,
     markup_adicional_cuotas: 4.0,
     comision_tienda_nube: 1.0,
@@ -64,33 +73,57 @@ export default function PanelConstantesPricing() {
     });
   };
 
-  const handleGuardarNuevaVersion = async () => {
+  // A new version dated before an existing one (a backdate) only changes Costo D (owner).
+  const atrasada =
+    !editandoId && Boolean(nuevaVersion.fecha_desde) && versiones.some((v) => v.fecha_desde > nuevaVersion.fecha_desde);
+
+  const handleGuardarNuevaVersion = async (aplicarAPosteriores = null) => {
     if (!nuevaVersion.fecha_desde) {
       alert('Debe especificar una fecha de inicio');
       return;
     }
+    const costoD = nuevaVersion.costo_d_porcentaje;
+    if (!Number.isFinite(costoD) || costoD < 0 || costoD > 100) {
+      setErrorForm('Costo D (%) es obligatorio: un porcentaje entre 0 y 100');
+      return;
+    }
+    setErrorForm(null);
+    setAviso(null);
 
     try {
       setCargando(true);
 
-      const payload = {
-        ...nuevaVersion,
-        offset_flex: nuevaVersion.offset_flex === '' ? null : nuevaVersion.offset_flex,
-      };
+      // A backdate only changes Costo D: just the date and the % (the API keeps the other values of that date).
+      const payload = atrasada
+        ? { fecha_desde: nuevaVersion.fecha_desde, costo_d_porcentaje: nuevaVersion.costo_d_porcentaje }
+        : {
+            ...nuevaVersion,
+            offset_flex: nuevaVersion.offset_flex === '' ? null : nuevaVersion.offset_flex,
+          };
 
       if (editandoId) {
         await api.put(`/pricing-constants/${editandoId}`, payload);
-        alert('Constantes actualizadas correctamente');
-      } else {
+        setAviso('Constantes actualizadas correctamente');
+      } else if (aplicarAPosteriores === null) {
         await api.post('/pricing-constants', payload);
-        alert('Nueva versión de constantes creada correctamente');
+        setAviso('Nueva versión de constantes creada correctamente');
+      } else {
+        await api.post('/pricing-constants', payload, { params: { aplicar_a_posteriores: aplicarAPosteriores } });
+        setAviso('Nueva versión de constantes creada correctamente');
       }
 
+      setPosteriores(null);
       setMostrarFormNuevaVersion(false);
       setEditandoId(null);
       cargarDatos();
     } catch (error) {
-      alert(error?.response?.data?.detail || 'Error al guardar versión');
+      // A dict detail comes as the body itself (app/core/exceptions.py): `{ mensaje, posteriores }`.
+      const datos = error?.response?.data;
+      if (error?.response?.status === 409 && datos?.posteriores) {
+        setPosteriores(datos);
+        return;
+      }
+      setErrorForm(apiErrorMessage(error, 'Error al guardar versión'));
     } finally {
       setCargando(false);
     }
@@ -117,10 +150,27 @@ export default function PanelConstantesPricing() {
     return <div className="panel-constantes-pricing"><p>Cargando...</p></div>;
   }
 
+  const campoCostoD = (
+    <div className="form-group">
+      <label>Costo D (%):</label>
+      <input
+        type="number"
+        step="0.1"
+        min="0"
+        max="100"
+        value={Number.isNaN(nuevaVersion.costo_d_porcentaje) ? '' : nuevaVersion.costo_d_porcentaje}
+        onChange={e => setNuevaVersion({...nuevaVersion, costo_d_porcentaje: parseFloat(e.target.value)})}
+      />
+    </div>
+  );
+
   return (
     <div className="panel-constantes-pricing">
       <div className="constantes-header">
         <h2>Constantes de Pricing</h2>
+        {aviso && (
+          <p className="form-aviso" role="status">{aviso}</p>
+        )}
         <div className="header-buttons">
           <button
             className="btn-secondary"
@@ -181,6 +231,10 @@ export default function PanelConstantesPricing() {
               <span>{constanteActual.varios_porcentaje}%</span>
             </div>
             <div className="constante-item">
+              <label>Costo D (%):</label>
+              <span>{constanteActual.costo_d_porcentaje}%</span>
+            </div>
+            <div className="constante-item">
               <label>Grupo Comisión Default:</label>
               <span>{constanteActual.grupo_comision_default}</span>
             </div>
@@ -233,6 +287,17 @@ export default function PanelConstantesPricing() {
                 />
               </div>
 
+              {atrasada ? (
+                <>
+                  <p className="form-aviso" role="note">
+                    Fecha anterior a otras versiones: solo cambia el Costo D. Los demás valores quedan como estaban en
+                    la versión vigente esa fecha. Para cambiar Varios o los tiers, cargá una versión nueva con la fecha
+                    de hoy.
+                  </p>
+                  {campoCostoD}
+                </>
+              ) : (
+              <>
               <h4>Tiers de Precio</h4>
               <div className="form-row">
                 <div className="form-group">
@@ -302,6 +367,7 @@ export default function PanelConstantesPricing() {
                     onChange={e => setNuevaVersion({...nuevaVersion, varios_porcentaje: parseFloat(e.target.value)})}
                   />
                 </div>
+                {campoCostoD}
                 <div className="form-group">
                   <label>Grupo Comisión Default:</label>
                   <input
@@ -352,18 +418,73 @@ export default function PanelConstantesPricing() {
                   />
                 </div>
               </div>
+              </>
+              )}
             </div>
 
+            {errorForm && (
+              <div className="form-error" role="alert">{errorForm}</div>
+            )}
+            {posteriores && (
+              <div className="posteriores-pregunta" role="dialog" aria-label="Versiones posteriores">
+                <p>{posteriores.mensaje}</p>
+                <table className="version-detail-table">
+                  <thead>
+                    <tr>
+                      <th>Desde</th>
+                      <th>Hasta</th>
+                      <th>Costo D si aplicás a las posteriores</th>
+                      <th>Costo D si no</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td>{nuevaVersion.fecha_desde}</td>
+                      <td>{posteriores.posteriores[0].fecha_desde}</td>
+                      <td>{nuevaVersion.costo_d_porcentaje}%</td>
+                      <td>{nuevaVersion.costo_d_porcentaje}%</td>
+                    </tr>
+                    {posteriores.posteriores.map((v) => (
+                      <tr key={v.id}>
+                        <td>{v.fecha_desde}</td>
+                        <td>{v.fecha_hasta || 'abierta'}</td>
+                        <td>{nuevaVersion.costo_d_porcentaje}%</td>
+                        <td>{v.costo_d_porcentaje}%</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                <div className="modal-actions">
+                  <button className="btn-secondary" onClick={() => setPosteriores(null)}>
+                    Cancelar
+                  </button>
+                  <button
+                    className="btn-secondary"
+                    onClick={() => handleGuardarNuevaVersion(false)}
+                    disabled={cargando}
+                  >
+                    Solo hasta la próxima versión
+                  </button>
+                  <button
+                    className="btn-tesla outline-subtle-primary"
+                    onClick={() => handleGuardarNuevaVersion(true)}
+                    disabled={cargando}
+                  >
+                    Aplicar también a las posteriores
+                  </button>
+                </div>
+              </div>
+            )}
             <div className="modal-actions">
               <button
                 className="btn-secondary"
-                onClick={() => { setMostrarFormNuevaVersion(false); setEditandoId(null); }}
+                onClick={() => { setMostrarFormNuevaVersion(false); setEditandoId(null); setErrorForm(null); setPosteriores(null); }}
               >
                 Cancelar
               </button>
               <button
                 className="btn-tesla outline-subtle-primary"
-                onClick={handleGuardarNuevaVersion}
+                onClick={() => handleGuardarNuevaVersion()}
                 disabled={cargando}
               >
                 {cargando ? 'Guardando...' : 'Guardar'}
@@ -426,6 +547,10 @@ export default function PanelConstantesPricing() {
                 <div className="version-param">
                   <span className="version-param-label">Varios</span>
                   <span className="version-param-value">{version.varios_porcentaje}%</span>
+                </div>
+                <div className="version-param">
+                  <span className="version-param-label">Costo D</span>
+                  <span className="version-param-value">{version.costo_d_porcentaje}%</span>
                 </div>
                 <div className="version-param">
                   <span className="version-param-label">Markup Cuotas</span>

@@ -1,0 +1,96 @@
+/* Admin → Borrado Clásica: same table, messages and buttons as the other Admin panels. */
+
+.container {
+  composes: container from '../PanelMailBuzones.module.css';
+}
+
+.encabezado {
+  composes: encabezado from '../PanelMailBuzones.module.css';
+}
+
+.titulo {
+  composes: titulo from '../PanelMailBuzones.module.css';
+}
+
+.boton {
+  composes: boton from '../PanelMailBuzones.module.css';
+}
+
+.botonPrimario {
+  composes: botonPrimario from '../PanelMailBuzones.module.css';
+}
+
+.mensaje {
+  composes: mensaje from '../PanelMailBuzones.module.css';
+}
+
+.ok {
+  composes: ok from '../PanelMailBuzones.module.css';
+}
+
+.error {
+  composes: error from '../PanelMailBuzones.module.css';
+}
+
+.formulario {
+  composes: formulario from '../PanelMailBuzones.module.css';
+}
+
+.campo {
+  composes: campo from '../PanelMailBuzones.module.css';
+}
+
+.input {
+  composes: input from '../../styles/forms-tesla.css';
+}
+
+.select {
+  composes: select from '../../styles/forms-tesla.css';
+}
+
+.ayuda {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--text-tertiary);
+  font-size: var(--font-xs);
+}
+
+.accionesForm {
+  composes: accionesForm from '../PanelMailBuzones.module.css';
+  align-items: center;
+}
+
+.meta {
+  color: var(--text-tertiary);
+  font-size: var(--font-xs);
+}
+
+.filtro {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  color: var(--text-secondary);
+  font-size: var(--font-xs);
+}
+
+.tablaScroll {
+  overflow-x: auto;
+}
+
+.tabla {
+  composes: tabla from '../PanelMailBuzones.module.css';
+}
+
+.numero {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.paginacion {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--spacing-sm);
+  color: var(--text-secondary);
+  font-size: var(--font-xs);
+}
