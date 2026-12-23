@@ -194,6 +194,14 @@ LECTURA: dict[str, Entrada] = {
     "proveedor_marcas": _compras(f"{_P}/{{proveedor_id}}/marcas", "Brands of a supplier", _PROVEEDORES),
     "impuestos": _compras("/api/administracion/impuestos", "Tax types used by suppliers", _PROVEEDORES),
     "impuesto": _compras("/api/administracion/impuestos/{impuesto_id}", "One tax type", _PROVEEDORES),
+    "padron_arca": _compras(
+        "/api/administracion/padron-arca", "Switch and progress of the ARCA tax registry refresh", _PROVEEDORES
+    ),
+    "padron_arca_revisiones": _compras(
+        "/api/administracion/padron-arca/revisiones",
+        "Customers and suppliers whose stored IVA condition differs from ARCA's",
+        _PROVEEDORES,
+    ),
 }
 
 

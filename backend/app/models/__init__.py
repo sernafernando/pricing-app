@@ -346,6 +346,8 @@ from app.models.anura import (
 from app.models.odoo_credencial import OdooCredencial, OdooSyncPendiente
 from app.models.odoo_cliente import OdooCliente
 from app.models.cliente_condicion_iva import ClienteCondicionIva, ClienteCondicionIvaHistorial
+from app.models.afip_ticket import AfipAccessTicket
+from app.models.partner_tax_status import PartnerTaxConfig, PartnerTaxReview, PartnerTaxStatus
 from app.models.odoo_aviso import OdooAvisoEnviado, OdooAvisoRegistro, OdooAvisoUsuario
 
 # CRM daily activity per seller (crm-d4 D4a); registered for the same reason.
@@ -742,6 +744,10 @@ __all__ = [
     "OdooCliente",
     "ClienteCondicionIva",
     "ClienteCondicionIvaHistorial",
+    "AfipAccessTicket",
+    "PartnerTaxConfig",
+    "PartnerTaxReview",
+    "PartnerTaxStatus",
     "OdooSyncPendiente",
     "OdooAvisoUsuario",
     "OdooAvisoRegistro",

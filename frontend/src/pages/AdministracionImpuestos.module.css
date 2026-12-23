@@ -67,6 +67,38 @@
   cursor: pointer;
 }
 
+/* ── Tabs ────────────────────────────────────────────────────── */
+.tabs {
+  display: flex;
+  gap: var(--spacing-xs);
+  border-bottom: 1px solid var(--cf-border-default);
+  padding-bottom: var(--spacing-xs);
+  margin-bottom: var(--spacing-lg);
+}
+
+.tab,
+.tabActive {
+  padding: var(--spacing-sm) var(--spacing-md);
+  background: none;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  font-size: var(--font-sm);
+  font-weight: 500;
+  color: var(--cf-text-secondary);
+  cursor: pointer;
+}
+
+.tab:hover {
+  color: var(--cf-text-primary);
+}
+
+.tabActive {
+  background: var(--cf-bg-card);
+  border-color: var(--cf-border-default);
+  color: var(--cf-text-primary);
+  font-weight: 600;
+}
+
 /* ── Buttons ─────────────────────────────────────────────────── */
 .btnPrimary {
   display: inline-flex;

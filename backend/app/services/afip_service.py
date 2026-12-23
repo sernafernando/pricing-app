@@ -13,7 +13,8 @@ firma CMS. Esa era la razón de dejar atrás afipsdk.com, que exigía subir la
 clave privada en cada pedido de TA.
 
 Los TA se cachean en memoria por wsid hasta su expiración (con margen de 5
-minutos). Toda la I/O va por un único `httpx.AsyncClient` compartido.
+minutos) y se comparten cifrados entre procesos (`afip_tickets`): WSAA da uno
+solo por certificado y servicio. Toda la I/O va por un único `httpx.AsyncClient` compartido.
 
 En desarrollo NO hay modo sin certificado: sin cert de homologación las
 llamadas reales no pueden funcionar y la corrección se valida con los tests
@@ -44,6 +45,7 @@ from cryptography.hazmat.primitives.serialization import pkcs7
 
 from app.core.config import settings
 from app.core.logging import get_logger
+from app.services import afip_tickets
 
 logger = get_logger(__name__)
 
@@ -78,6 +80,10 @@ _ta_cache: dict[str, dict[str, Any]] = {}
 # vencimiento del TA no dispare N logins simultáneos a WSAA (que rechaza el
 # segundo login con "El CEE ya posee un TA valido...").
 _ta_locks: dict[str, asyncio.Lock] = {}
+
+# Until when a refusal is not waited on again: WSAA refused the wsid and no shared ticket appeared (its owner died
+# before storing it). WSAA is still asked every time, but queued callers do not add the waits one after another.
+_ta_refused_until: dict[str, float] = {}
 
 
 def _ta_lock(wsid: str) -> asyncio.Lock:
@@ -280,6 +286,14 @@ _TRA_WINDOW_SECONDS = 600
 # Margin before the TA's real expiration at which we refetch (matches the
 # pre-existing afipsdk cache semantics).
 _TA_EXPIRY_MARGIN_SECONDS = 300
+
+# WSAA's refusal of a login while another process holds a valid ticket: its fault code, or its text.
+_TA_EN_USO = ("alreadyAuthenticated", "ya posee un TA")
+# Waits before looking for the ticket of the process that won the login, which may still be storing it.
+_TA_EN_USO_WAITS = (0.5, 1.5)
+_TA_REFUSED_SECONDS = 60
+# A ticket that could not be stored is offered to the other processes again after this.
+_TA_SHARE_AGAIN_SECONDS = 300
 
 _DEFAULT_TIMEOUT = 30.0
 
@@ -747,6 +761,17 @@ class AfipServiceError(Exception):
         super().__init__(self.message)
 
 
+class AfipTicketEnUso(AfipServiceError):
+    """WSAA refused the login because another process holds a valid ticket this one cannot see. Not an answer about any
+    CUIT: callers treat it as ARCA not answering, and ask again later."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "ARCA ya dio un ticket de acceso vigente a otro proceso: se reintenta más tarde",
+            detail="coe.alreadyAuthenticated",
+        )
+
+
 class AfipService:
     """Cliente directo de AFIP/ARCA (WSAA + padrón sobre SOAP)."""
 
@@ -786,17 +811,59 @@ class AfipService:
         valido para el acceso al WSN solicitado"), so an unguarded burst
         after expiry would fail every caller but one. The cache is
         re-checked inside the lock so queued callers reuse the TA the winner
-        just stored instead of stampeding.
+        just stored instead of stampeding. Other processes' TA is read from
+        `afip_tickets` before a login, and again when WSAA refuses it.
         """
         cached = _ta_cache.get(wsid)
         if cached and cached["expires_at"] > time.time():
+            if cached.get("share_again_at", float("inf")) <= time.time():
+                await self._share_ta(wsid, cached)
             return {"token": cached["token"], "sign": cached["sign"]}
 
         async with _ta_lock(wsid):
             cached = _ta_cache.get(wsid)
             if cached and cached["expires_at"] > time.time():
                 return {"token": cached["token"], "sign": cached["sign"]}
-            return await self._login_cms(wsid)
+            shared = await afip_tickets.load(self.ENVIRONMENT, wsid, self.CERT, self.KEY)
+            if shared and shared[2].timestamp() - _TA_EXPIRY_MARGIN_SECONDS > time.time():
+                return self._keep_ta(wsid, shared)
+            try:
+                return await self._login_cms(wsid)
+            except AfipTicketEnUso:
+                return await self._ta_in_use(wsid, cached)
+
+    @staticmethod
+    def _keep_ta(wsid: str, ticket: afip_tickets.Ticket) -> dict[str, str]:
+        token, sign, expiration = ticket
+        _ta_cache[wsid] = {
+            "token": token,
+            "sign": sign,
+            "expires_at": expiration.timestamp() - _TA_EXPIRY_MARGIN_SECONDS,
+            "share_again_at": float("inf"),
+        }
+        return {"token": token, "sign": sign}
+
+    async def _share_ta(self, wsid: str, entry: dict[str, Any]) -> None:
+        """Store this process's ticket for the others, and try again later if the database fails now."""
+        entry["share_again_at"] = time.time() + _TA_SHARE_AGAIN_SECONDS  # first, so concurrent callers do not repeat it
+        expiration = datetime.fromtimestamp(entry["expires_at"] + _TA_EXPIRY_MARGIN_SECONDS, timezone.utc)
+        ticket = (entry["token"], entry["sign"], expiration)
+        if await afip_tickets.save(self.ENVIRONMENT, wsid, self.CERT, self.KEY, ticket):
+            entry["share_again_at"] = float("inf")
+
+    async def _ta_in_use(self, wsid: str, cached: Optional[dict[str, Any]]) -> dict[str, str]:
+        """WSAA says a ticket is still valid: use it, wherever it is, even inside the expiry margin."""
+        if cached and cached["expires_at"] + _TA_EXPIRY_MARGIN_SECONDS > time.time():
+            return {"token": cached["token"], "sign": cached["sign"]}
+        waits = () if _ta_refused_until.get(wsid, 0) > time.time() else _TA_EN_USO_WAITS
+        for wait in (0, *waits):
+            await asyncio.sleep(wait)
+            shared = await afip_tickets.load(self.ENVIRONMENT, wsid, self.CERT, self.KEY)
+            if shared:
+                return self._keep_ta(wsid, shared)
+        _ta_refused_until[wsid] = time.time() + _TA_REFUSED_SECONDS
+        logger.warning("WSAA: another process holds the ticket of wsid=%s, trying again later", wsid)
+        raise AfipTicketEnUso()
 
     async def _login_cms(self, wsid: str) -> dict[str, str]:
         """The uncached WSAA round-trip. Callers hold the per-wsid lock."""
@@ -817,6 +884,10 @@ class AfipService:
                 detail=str(exc),
             ) from exc
 
+        # The refusal is a SOAP Fault, which comes with HTTP 500.
+        if any(mark in resp.text for mark in _TA_EN_USO):
+            raise AfipTicketEnUso()
+
         if resp.status_code != 200:
             logger.error("Error obteniendo TA de WSAA: status=%d", resp.status_code)
             raise AfipServiceError(
@@ -824,17 +895,11 @@ class AfipService:
                 detail=_sin_cuits(resp.text)[:500],
             )
 
-        token, sign, expiration = _parse_ta(resp.text)
-
-        _ta_cache[wsid] = {
-            "token": token,
-            "sign": sign,
-            "expires_at": expiration.timestamp() - _TA_EXPIRY_MARGIN_SECONDS,
-        }
-
-        logger.info("TA de WSAA obtenido para wsid=%s, expira=%s", wsid, expiration.isoformat())
-
-        return {"token": token, "sign": sign}
+        ticket = _parse_ta(resp.text)
+        ta = self._keep_ta(wsid, ticket)
+        logger.info("TA de WSAA obtenido para wsid=%s, expira=%s", wsid, ticket[2].isoformat())
+        await self._share_ta(wsid, _ta_cache[wsid])
+        return ta
 
     async def _query_ws(self, wsid: str, cuit_persona: str) -> dict[str, Any]:
         """
