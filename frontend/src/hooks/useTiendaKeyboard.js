@@ -81,8 +81,8 @@ export function useTiendaKeyboard({
     () => ['precio_clasica', 'cuotas_3', 'cuotas_6', 'cuotas_9', 'cuotas_12'],
     []
   );
-  // Vista nueva ("Probar vista nueva"): the page passes the price columns the new table shows, in their order
-  // (`ui.columnasNavegables`, from the column picker), instead of the fixed maps above. Null on today's table.
+  // Vista nueva (the default): the page passes the price columns the new table shows, in their order
+  // (`ui.columnasNavegables`, from the column picker), instead of the fixed maps above. Null on the previous table.
   const vistaNueva = Array.isArray(ui.columnasNavegables);
   const columnasEditables = vistaNueva
     ? ui.columnasNavegables

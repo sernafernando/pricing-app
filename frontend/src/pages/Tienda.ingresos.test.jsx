@@ -33,7 +33,8 @@ async function renderPage(url = '/tienda') {
 }
 
 beforeEach(() => {
-  localStorage.removeItem('tienda.vistaNueva');
+  // The previous table, which a browser keeps by turning "Vista nueva" off.
+  localStorage.setItem('tienda.vistaNueva', '0');
   productosAPI.listarTienda.mockReset();
   productosAPI.statsDinamicos.mockReset();
 });

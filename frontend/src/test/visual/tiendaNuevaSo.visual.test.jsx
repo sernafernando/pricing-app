@@ -290,7 +290,7 @@ describe.each(['light', 'dark'])('Tienda new view S.O per column, %s theme', (th
     await shot(`01-old-normal-1440-${theme}`);
 
     // 2. Toggle to New view — normal density
-    await userEvent.click(page.getByRole('switch', { name: 'Probar vista nueva' }));
+    await userEvent.click(page.getByRole('switch', { name: 'Vista nueva' }));
     await expect.element(page.getByRole('table', { name: 'Productos de Tienda' })).toBeVisible();
     await expect.element(page.getByText('4711636592352-WH').first()).toBeVisible();
 

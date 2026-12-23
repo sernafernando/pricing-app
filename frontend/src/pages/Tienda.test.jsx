@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { screen, waitFor, act } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderWithRouter } from '../test/renderWithRouter';
@@ -19,6 +19,11 @@ function setupApiMocks(productos) {
     return Promise.resolve({ data: {} });
   });
 }
+
+// These tests are about the previous table, which a browser keeps by turning "Vista nueva" off.
+beforeEach(() => {
+  localStorage.setItem('tienda.vistaNueva', '0');
+});
 
 describe('per-product instalment config', () => {
   it('shows a saved 0 extra markup as 0 and saves it back as 0, not null', async () => {

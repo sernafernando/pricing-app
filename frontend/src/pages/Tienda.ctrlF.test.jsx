@@ -29,8 +29,7 @@ beforeEach(() => {
 });
 
 async function abrirTienda({ vistaNueva }) {
-  if (vistaNueva) localStorage.setItem('tienda.vistaNueva', '1');
-  else localStorage.removeItem('tienda.vistaNueva');
+  localStorage.setItem('tienda.vistaNueva', vistaNueva ? '1' : '0');
   await act(async () => {
     renderWithRouter(<Tienda />, { initialEntries: ['/tienda'] });
   });

@@ -33,6 +33,8 @@ function setupApiMocks() {
 }
 
 beforeEach(() => {
+  // The previous table, which a browser keeps by turning "Vista nueva" off.
+  localStorage.setItem('tienda.vistaNueva', '0');
   productosAPI.listarTienda.mockReset();
   setupApiMocks();
 });
