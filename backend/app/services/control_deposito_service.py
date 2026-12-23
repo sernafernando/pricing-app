@@ -104,14 +104,9 @@ class ControlDepositoService:
             .order_by(ControlDepoItem.id)
             .all()
         )
-        # Units of one EAN look the same to the scanner. What came from the old backlog goes last, and in each half
-        # the ones not scanned yet go first: otherwise the next unit would pick again the one just moved to RMA.
-        grupos = [
-            [e for e in matches if e.marcado_viejo is viejo and (e.estado == "pendiente") is pendiente]
-            for viejo in (False, True)
-            for pendiente in (True, False)
-        ]
-        candidatos = next((g for g in grupos if g), [])
+        # What came from the old backlog goes last. Units of one EAN look the same to the scanner, so with more than
+        # one the person says which is in hand, whatever their states: picking one could move a unit nobody scanned.
+        candidatos = [e for e in matches if not e.marcado_viejo] or matches
         if len(candidatos) <= 1:
             return candidatos[0] if candidatos else None
 
@@ -160,8 +155,8 @@ class ControlDepositoService:
 
         Logic:
         1. Try exact serial_number match (only active items, current before old)
-        2. If no serial match, try EAN match: current before old, and pending before already scanned
-        3. Several alike → 409 with the list to choose from; the scan is sent again with the chosen `item_id`
+        2. If no serial match, try EAN match, current before old
+        3. Several units → 409 with the list to choose from; the scan is sent again with the chosen `item_id`
         4. If item is pendiente → set to rma (RMA scan, no operador needed)
         5. If item is rma → require operador_id, set to deposito (Depósito scan)
         6. If item is terminal → 400
@@ -270,7 +265,10 @@ class ControlDepositoService:
             "requires_operador": False,
             "item": self._serialize(entry),
             "action": action,
-            "message": f"Item escaneado → {entry.estado}",
+            "message": (
+                f"{entry.serial_number or 'Sin serie'} · {entry.numero_caso} → "
+                f"{'Depósito' if entry.estado == 'deposito' else 'RMA'}"
+            ),
         }
 
     # ── Mark as "no baja" ─────────────────────────────────

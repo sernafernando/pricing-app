@@ -898,7 +898,15 @@ function ControlDepositoInner() {
               <div className={styles.elegirLista}>
                 {paraElegir.items.map((v) => (
                   <button key={v.id} type="button" className={styles.elegirItem} onClick={() => elegirItem(v.id)}>
-                    <strong>{v.serial_number || 'Sin serie'}</strong>
+                    <span className={styles.elegirTitulo}>
+                      <strong>{v.serial_number || 'Sin serie'}</strong>
+                      <span
+                        className={styles.badge}
+                        style={{ '--badge-color': `var(--cf-badge-${ESTADO_CONFIG[v.estado]?.color || 'gray'})` }}
+                      >
+                        {v.estado === 'rma' ? 'En RMA' : ESTADO_CONFIG[v.estado]?.label || v.estado}
+                      </span>
+                    </span>
                     <span>
                       {v.numero_caso} · enviado el {formatDateTime(v.created_at) || '—'}
                     </span>

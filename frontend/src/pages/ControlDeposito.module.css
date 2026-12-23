@@ -271,6 +271,13 @@
   cursor: pointer;
 }
 
+.elegirTitulo {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
 .elegirItem strong {
   color: var(--cf-text-primary);
 }

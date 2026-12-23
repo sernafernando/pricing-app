@@ -185,14 +185,29 @@ def test_an_ean_of_several_current_ones_offers_only_them(entry, api) -> None:
 
 
 @pytest.mark.parametrize("old", [False, True])
-def test_units_of_one_ean_scanned_one_after_the_other_are_never_picked_twice(entry, api, old) -> None:
-    a, b, c = entry("A", old=old), entry(None, old=old), entry(None, old=old)
+def test_a_unit_in_rma_scanned_again_by_its_ean_never_moves_a_pending_one(entry, api, db, old) -> None:
+    a, b = entry("A", old=old), entry(None, old=old)
+    api.scan("779", item_id=a.id)
 
-    assert api.scan("779", item_id=a.id).json()["item"]["estado"] == "rma"
-    assert _offered(api.scan("779")) == [b.id, c.id]
+    r = api.scan("779")
+
+    assert _offered(r) == [a.id, b.id]
+    assert [i["estado"] for i in r.json()["items"]] == ["rma", "pendiente"]
+    db.refresh(b)
+    assert (b.estado, b.pistoleado_rma_por, b.pistoleado_rma_fecha) == ("pendiente", None, None)
+
+    assert api.scan("779", item_id=a.id).json()["requires_operador"] is True
     assert api.scan("779", item_id=b.id).json()["item"]["estado"] == "rma"
-    last = api.scan("779").json()
-    assert (last["requires_operador"], last["item"]["id"]) == (False, c.id)
+
+
+def test_the_result_names_the_unit_that_moved(entry, api, db) -> None:
+    a, b = entry("A"), entry(None, ean="555")
+    db.add(Operador(id=1, pin="4321", nombre="Operador", activo=True))
+    db.commit()
+
+    assert api.scan("A").json()["message"] == f"A · {a.numero_caso} → RMA"
+    assert api.scan("A", operador_id=1).json()["message"] == f"A · {a.numero_caso} → Depósito"
+    assert api.scan("555").json()["message"] == f"Sin serie · {b.numero_caso} → RMA"
 
 
 def test_with_none_pending_the_ones_in_rma_are_offered_and_the_pin_is_for_the_chosen_one(entry, api, db) -> None:

@@ -312,8 +312,8 @@ describe('ControlDeposito', () => {
 
     describe('an EAN of several items', () => {
       const ITEMS = [
-        { id: 11, serial_number: 'SN-V1', numero_caso: 'RMA-0101', producto_desc: 'Router Viejo', created_at: '2026-04-23T12:00:00+00:00' },
-        { id: 12, serial_number: null, numero_caso: 'RMA-0102', producto_desc: 'Router Viejo', created_at: '2026-05-02T12:00:00+00:00' },
+        { id: 11, estado: 'rma', serial_number: 'SN-V1', numero_caso: 'RMA-0101', producto_desc: 'Router Viejo', created_at: '2026-04-23T12:00:00+00:00' },
+        { id: 12, estado: 'pendiente', serial_number: null, numero_caso: 'RMA-0102', producto_desc: 'Router Viejo', created_at: '2026-05-02T12:00:00+00:00' },
       ];
       const VARIOS = { response: { status: 409, data: { message: 'Hay 2 items con ese EAN', elegir: true, items: ITEMS } } };
 
@@ -325,7 +325,8 @@ describe('ControlDeposito', () => {
 
         escanear('7790000000001');
         const ventana = await screen.findByRole('dialog', { name: '¿Cuál es?' });
-        expect(within(ventana).getByText(/SN-V1/)).toBeInTheDocument();
+        expect(within(ventana).getByRole('button', { name: /SN-V1.*En RMA.*RMA-0101/ })).toBeInTheDocument();
+        expect(within(ventana).getByRole('button', { name: /Sin serie.*Pendiente.*RMA-0102/ })).toBeInTheDocument();
         fireEvent.click(within(ventana).getByRole('button', { name: /RMA-0102/ }));
 
         expect(await screen.findByText('Item escaneado → rma')).toBeInTheDocument();
