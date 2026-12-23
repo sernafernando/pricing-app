@@ -837,7 +837,8 @@ is the summed RSS of the workers:
 
 `deploy.sh` runs `scripts/install-cron.sh` before the backend restart (not with `--skip-backend`). It copies every file
 of `deploy/cron.d/` that differs to `/etc/cron.d` (root:root, 0644), prints the changed lines and keeps the replaced
-file in `/var/backups/pricing-app-cron`. A problem is a warning: it never fails the deploy.
+file in `/var/backups/pricing-app-cron`. A problem never fails the deploy, but
+its final notice says "CON PROBLEMAS" and names the file; the reason is in the deploy's log.
 
 - **To add, change or turn off a job:** edit `deploy/cron.d/` and deploy. Do not edit the server's copy.
 - **"fue editado a mano en el server":** the installed file has changes the repo does not have, so it was left as it is

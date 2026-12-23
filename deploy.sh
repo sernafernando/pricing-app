@@ -188,10 +188,17 @@ install_unit_dropins() {
 }
 
 # Instala los jobs programados del repo (deploy/cron.d/*) en /etc/cron.d. Hasta el 23/12 nadie los copiaba: un job mergeado
-# estuvo nueve días sin correr. Warn, no fail, y con tope de tiempo: un cron sin instalar no frena un deploy.
+# estuvo nueve días sin correr. Warn, no fail, y con tope de tiempo: un cron sin instalar no frena un deploy. Deja en
+# CRON_PROBLEMS una línea `PROBLEM <archivo>: <qué>` por problema, para el aviso final.
+CRON_PROBLEMS=""
 install_cron_files() {
-  as_root timeout 30 bash "$CRON_SCRIPT" ||
-    warn "Hay jobs programados del repo SIN INSTALAR (motivo arriba). Ver docs/RUNBOOKS.md, \"Scheduled jobs\""
+  local rc=0
+  CRON_PROBLEMS=$(as_root timeout 30 bash "$CRON_SCRIPT") || rc=$?
+  # 1 es "hubo problemas" y ya los listó; otra cosa (timeout, script ilegible, sin permiso) es que no terminó.
+  if [ "$rc" -gt 1 ] || { [ "$rc" -eq 1 ] && [ -z "$CRON_PROBLEMS" ]; }; then
+    CRON_PROBLEMS="${CRON_PROBLEMS:+$CRON_PROBLEMS
+}PROBLEM jobs programados: no se terminaron de revisar"
+  fi
   return 0
 }
 
@@ -695,10 +702,33 @@ Se actualizó el frontend: refrescá la app con Ctrl+Shift+R (Cmd+Shift+R en Mac
   fi
 fi
 
+# Un job programado que no quedó instalado no corre y nadie lo nota: va en el título del aviso y en la última línea.
+if [ -n "$CRON_PROBLEMS" ]; then
+  CRON_NOTE="JOBS PROGRAMADOS (cron) CON PROBLEMAS, hay que resolverlos a mano:
+${CRON_PROBLEMS//PROBLEM /- }
+El motivo está en el log del deploy."
+  if [ "$BACKEND_STATUS" = "sin responder" ]; then
+    # La app caída va primero.
+    FINAL_MSG="$FINAL_MSG
+
+$CRON_NOTE"
+  else
+    FINAL_MSG="Pricing App - deploy terminado CON PROBLEMAS
+
+$CRON_NOTE
+
+${FINAL_MSG#*$'\n\n'}"
+  fi
+fi
+
 notify "$FINAL_MSG"
 
 trap - ERR INT TERM
 log "Deploy completado en $DURATION"
+if [ -n "$CRON_PROBLEMS" ]; then
+  err "JOBS PROGRAMADOS (cron) CON PROBLEMAS (motivo más arriba; docs/RUNBOOKS.md, \"Scheduled jobs\"):"
+  err "${CRON_PROBLEMS//PROBLEM /- }"
+fi
 
 }
 

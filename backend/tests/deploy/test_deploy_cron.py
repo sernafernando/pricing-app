@@ -9,15 +9,13 @@ from __future__ import annotations
 import getpass
 import grp
 import os
-import shutil
 import subprocess
 from pathlib import Path
 
 import pytest
 
-from tests.deploy.test_deploy_workers import DEPLOY_SCRIPT, REPO, Env
+from tests.deploy.test_deploy_workers import DEPLOY_SCRIPT, INSTALL_SCRIPT, REPO, Env
 
-INSTALL_SCRIPT = REPO / "scripts" / "install-cron.sh"
 USER = getpass.getuser()
 HEAD = "SHELL=/bin/bash\n"
 OLD = f"0 7 * * * {USER} run nightly\n"
@@ -34,7 +32,6 @@ class Cron(Env):
         self.etc.mkdir()
         self.backups = root / "backups"
         self.dest = self.etc / "jobs"
-        shutil.copy(INSTALL_SCRIPT, self.project / "scripts" / INSTALL_SCRIPT.name)
 
     def commit(self, text: str, name: str = "jobs") -> None:
         (self.source / name).write_text(text)
@@ -238,6 +235,19 @@ class TestRefusals:
         assert env.install().returncode == 1
         assert list(env.etc.iterdir()) == []
 
+    def test_a_check_that_cannot_run_is_a_failed_check(self, env) -> None:
+        env.installed(HEAD + OLD)
+        env.commit(HEAD + OLD + HOURLY)
+        awk = env.stub / "bin" / "awk"
+        awk.write_text("#!/bin/sh\nexit 127\n")
+        awk.chmod(0o755)
+
+        result = env.install()
+
+        assert result.returncode == 1
+        assert env.dest.read_text() == HEAD + OLD
+        assert "no se pudo validar" in output(result)
+
     def test_without_a_backup_nothing_is_replaced(self, env) -> None:
         env.installed(HEAD)
         env.commit(HEAD + OLD)
@@ -277,6 +287,66 @@ class TestDeployIntegration:
         assert result.returncode == 0, output(result)
         assert "Deploy completado" in result.stdout
         assert "pricing-api" in env.restarted()
+
+    def test_a_job_that_was_not_installed_is_in_the_final_notice(self, env) -> None:
+        env.commit(HEAD + OLD)
+        env.commit("nonsense\n", name="broken")
+
+        result = env.deploy_cron()
+
+        final = env.notifications()[-1]
+        assert final.startswith("Pricing App - deploy terminado CON PROBLEMAS\n")
+        assert "- broken: SIN INSTALAR" in final
+        assert "- jobs" not in final
+        assert "broken: SIN INSTALAR" in result.stdout[result.stdout.index("Deploy completado") :] + result.stderr
+
+    def test_the_final_notice_names_the_cron_file_next_to_a_worker_problem(self, env) -> None:
+        env.commit("nonsense\n")
+        env.mark("restart_fails", "pricing-worker")
+
+        env.deploy_cron()
+
+        final = env.notifications()[-1]
+        assert final.count("deploy terminado CON PROBLEMAS") == 1
+        assert "- pricing-worker" in final and "- jobs: SIN INSTALAR" in final
+
+    def test_a_backend_that_is_down_is_told_before_the_cron_problem(self, env) -> None:
+        env.commit("nonsense\n")
+        env.flag("backend_down")
+
+        self.run_with_short_health_check(env)
+
+        final = env.notifications()[-1]
+        assert final.index("Todavía NO usen la app") < final.index("- jobs: SIN INSTALAR")
+
+    @staticmethod
+    def run_with_short_health_check(env) -> None:
+        extra = env.cron_env() | {"HEALTHCHECK_TIMEOUT": "1"}
+        env.run(DEPLOY_SCRIPT, "--skip-pull", "--skip-build", extra_env=extra)
+
+    def test_an_installer_that_cannot_run_is_in_the_final_notice(self, env) -> None:
+        (env.project / "scripts" / INSTALL_SCRIPT.name).unlink()
+
+        result = env.deploy_cron()
+
+        assert result.returncode == 0, output(result)
+        final = env.notifications()[-1]
+        assert "CON PROBLEMAS" in final and "no se terminaron de revisar" in final
+
+    def test_the_final_notice_never_shows_a_line_of_the_server_file(self, env) -> None:
+        env.commit(HEAD + OLD)
+        env.installed(HEAD + OLD + MANUAL)
+
+        env.deploy_cron()
+
+        assert "- jobs: SIN INSTALAR" in env.notifications()[-1]
+        assert "s3cr3t" not in "".join(env.notifications())
+
+    def test_with_every_job_installed_the_final_notice_has_no_problem(self, env) -> None:
+        env.commit(HEAD + OLD)
+
+        env.deploy_cron()
+
         assert env.notifications()[-1].startswith("Pricing App - deploy terminado\n")
 
     def test_a_frontend_only_deploy_does_not_touch_cron(self, env) -> None:

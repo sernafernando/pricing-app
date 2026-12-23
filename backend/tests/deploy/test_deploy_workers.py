@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 
 REPO = Path(__file__).resolve().parents[3]
+INSTALL_SCRIPT = REPO / "scripts" / "install-cron.sh"
 VERIFY_SCRIPT = REPO / "scripts" / "restart-verify-workers.sh"
 DEPLOY_SCRIPT = REPO / "deploy.sh"
 
@@ -99,6 +100,7 @@ class Env:
         (self.project / "backend").mkdir()
         if VERIFY_SCRIPT.exists():
             shutil.copy(VERIFY_SCRIPT, self.project / "scripts" / VERIFY_SCRIPT.name)
+        shutil.copy(INSTALL_SCRIPT, self.project / "scripts" / INSTALL_SCRIPT.name)
         self._write(self.project / "scripts" / "notify-wabot.sh", NOTIFY_STUB)
 
     @staticmethod
@@ -144,6 +146,7 @@ class Env:
         env = {
             "PATH": f"{self.stub / 'bin'}:/usr/bin:/bin",
             "STUB_DIR": str(self.stub),
+            "CRON_DIR": str(self.root / "cron.d"),  # never the host's
             "WORKER_HEARTBEAT_PROBE": str(self.stub / "probe"),
             "WORKER_VERIFY_TIMEOUT": "2",
             "WORKER_VERIFY_POLL": "0.1",
