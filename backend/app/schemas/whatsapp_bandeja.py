@@ -99,6 +99,16 @@ class ChatsListaOut(BaseModel):
     carpetas: List[CarpetaConteoOut] = []
 
 
+class UnreadChatsOut(BaseModel):
+    """The top bar's WhatsApp icon: `available` False = the user sees no line, so there is no icon. No chat is in
+    both `mine` and `shared`."""
+
+    available: bool
+    mine: int
+    shared: int
+    chats: List[ChatOut]
+
+
 def chat_out(chat: ChatBandeja) -> ChatOut:
     return ChatOut.model_validate(asdict(chat))
 

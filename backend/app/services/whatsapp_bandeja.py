@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Literal, Optional, Sequence, Set, Tuple, Union
 
-from sqlalchemy import Date, and_, case, exists, false, func, literal, or_, select, union_all
+from sqlalchemy import Date, and_, case, exists, false, func, literal, not_, or_, select, union_all
 from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.sql.functions import FunctionElement
 from sqlalchemy.orm import Session
@@ -37,7 +37,7 @@ from app.services.cliente_contacto import COMP_ID, ContactoError, genericos
 from app.services.clientes_busqueda import condicion_busqueda
 from app.services.permisos_service import users_with_permissions
 from app.services.whatsapp import unread
-from app.services.whatsapp_accesos import TODAS_LINEAS, Lector, linea_visible, visible
+from app.services.whatsapp_accesos import TODAS_LINEAS, Lector, con_acceso, linea_visible, oculto_familiar, visible
 from app.services.whatsapp_vinculos import busqueda_chat, columnas_estado
 
 Filtro = Literal["mios", "sin_responder", "por_vincular", "internos"]
@@ -318,6 +318,43 @@ def _carpetas(db: Session, desde, filtros, sin_responder, lector: Lector) -> Lis
     return [ConteoCarpeta(carpeta_id, *por_carpeta.get(carpeta_id, (0, 0))) for carpeta_id in [None, *propias]]
 
 
+def _is_mine(lector: Lector, ahora: datetime):
+    """SQL condition on `desde_chats`: the chat is this user's (the "Míos" rule: his customer, or handed off to him) or
+    came in on his own line, whoever the customer belongs to. Never NULL."""
+    mios = _condiciones(columnas_estado()[0], _vendedor_sql()[0], lector.sm_id, ahora, lector.usuario_id)["mios"]
+    own_line = P.sm_id == lector.sm_id if lector.sm_id else false()
+    return func.coalesce(or_(mios, own_line), false())
+
+
+def unread_chats(
+    db: Session, lector: Lector, *, limit: int, ahora: Optional[datetime] = None
+) -> Tuple[bool, int, int, List[ChatBandeja]]:
+    """The top bar's WhatsApp icon: whether this user sees any line, his own unread chats (`_is_mine`), the other unread
+    ones on the shared lines (no owner: unassigned or another seller's) or covered for a colleague while the grant
+    lasts, and the newest of both. The rest of another seller's own line is neither, for who reads every line. A familiar chat is left out for everyone, its line's owner included."""
+    ahora = ahora or datetime.now(timezone.utc)
+    if db.scalar(select(P.id).where(_linea_util(), linea_visible(lector, ahora)).limit(1)) is None:
+        return False, 0, 0, []
+    unread.ensure_start(db, lector.usuario_id)
+    mine = _is_mine(lector, ahora)
+    rows = db.execute(
+        desde_chats(con_ultimo=False)(select(C.id, mine))
+        .where(
+            visible(lector, ahora),
+            not_(oculto_familiar(None)),
+            or_(P.sm_id.is_(None), con_acceso(lector, ahora), mine),
+            unread.is_unread(db, lector.usuario_id),
+        )
+        .order_by(C.last_message_at.desc().nulls_last(), C.id.desc())
+    ).all()
+    if not rows:
+        return True, 0, 0, []
+    own = sum(1 for _, is_mine in rows if is_mine)
+    chats = _chats(db, [C.id.in_([chat_id for chat_id, _ in rows[:limit]])], ahora)
+    _sin_leer(db, chats, lector)
+    return True, own, len(rows) - own, chats
+
+
 def _sin_leer(db: Session, chats: List[ChatBandeja], lector: Lector) -> None:
     """Each chat's unread messages for this reader."""
     por_chat = unread.counts(db, lector.usuario_id, [c.chat_id for c in chats])
@@ -515,6 +552,11 @@ def legibles(db: Session, chat_ids: Sequence[int], lector: Lector, ahora: Option
         return set()
     consulta = desde_chats(con_ultimo=False)(select(C.id)).where(C.id.in_(set(chat_ids)), visible(lector, ahora))
     return set(db.scalars(consulta))
+
+
+def ids_de_cliente(db: Session, cust_id: int) -> List[int]:
+    """The chats linked to a customer, ids only."""
+    return list(db.scalars(select(C.id).where(C.cust_id == cust_id)))
 
 
 _CHATS_PER_READ = 200

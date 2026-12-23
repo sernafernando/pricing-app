@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useLocation, useSearchParams } from 'react-router-dom';
 import {
   ChevronLeft,
   ChevronRight,
@@ -72,6 +72,7 @@ export default function MailBandeja() {
   useEffect(() => () => clearTimeout(cierre.current), []);
   const [buzones, setBuzones] = useState([]);
   const [searchParams] = useSearchParams();
+  const { key: visita } = useLocation(); // another one each time a link is followed, the same address included
   // `?filtro=no_leidos` (Inicio → Mis pendientes): open on the unread received mail; read once, like `?mensaje=`.
   const [filtros, setFiltros] = useState(() => {
     const sinLeer = searchParams.get('filtro') === 'no_leidos';
@@ -263,7 +264,7 @@ export default function MailBandeja() {
 
   useEffect(() => {
     if (pedido) abrir(Number(pedido));
-  }, [pedido]); // open the ficha's mail once per address
+  }, [pedido, visita]); // open the mail the link names, each time it is followed
 
   // Grouped: the reader holds the whole conversation. A mail opened before the switch (or by its address) opens there.
   const leyendo =

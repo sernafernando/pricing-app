@@ -17,7 +17,7 @@
   background: transparent;
   border: none;
   cursor: pointer;
-  padding: 2px;
+  padding: 9px; /* as wide as the mail, WhatsApp and bell buttons beside it */
   border-radius: var(--radius-md);
   color: var(--cf-text-secondary);
   transition: background var(--duration-200) var(--ease-out);
@@ -29,8 +29,8 @@
 
 .cuenta {
   position: absolute;
-  top: -2px;
-  right: -4px;
+  top: 5px;
+  right: 3px;
   background: var(--cf-accent-blue);
   color: var(--text-inverse);
   font-size: 9px;
@@ -46,8 +46,8 @@
 
 .nuevo {
   position: absolute;
-  top: -1px;
-  left: -1px;
+  top: 6px;
+  left: 6px;
   width: 8px;
   height: 8px;
   border-radius: var(--radius-full);

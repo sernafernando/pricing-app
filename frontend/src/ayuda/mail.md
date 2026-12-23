@@ -86,6 +86,10 @@ Con el permiso **Enviar mail** (mail.escribir):
 - Para vincular a un cliente hace falta el permiso para editar contactos de clientes; para un proveedor, el de gestionar proveedores.
 - Los mails vinculados aparecen en la ficha del cliente, del proveedor y en las oportunidades del cliente.
 
+### El ícono de la barra de arriba
+
+El **sobrecito**, al lado de la campana, te avisa desde cualquier pantalla. El número dice cuántos mails sin leer hay en **Recibidos** de tus buzones (hasta **99+**) y se actualiza solo. Al tocarlo se abre la lista de los últimos: quién lo mandó, el asunto y la hora. Tocá uno para abrirlo, o **Ver todo** para ir a la pantalla de Mail. Al leer un mail, el número baja. Solo lo ve quien tiene un buzón asignado.
+
 ## Preguntas frecuentes
 
 **¿Por qué mi firma no tiene el formato que le puse?**

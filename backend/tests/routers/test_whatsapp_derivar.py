@@ -12,6 +12,7 @@ import pytest
 from app.models.auditoria import Auditoria, TipoAccion
 from app.models.rrhh_empleado import RRHHEmpleado
 from app.models.whatsapp import WhatsappDerivacion, WhatsappEnvio, WhatsappFamiliar, WhatsappPhone
+from app.services.whatsapp import live
 from tests.routers import test_whatsapp_envios as w1
 
 # W1's fixtures (fake WAHA, the lines, a responder user, a linked customer) and constants, reused as they are.
@@ -318,3 +319,13 @@ def test_mine_stays_a_filter_on_a_line_without_hand_offs(
 
     assert conteos(lineas["general"])["mios"] == 1
     assert (conteos(lineas["ana"])["mios"], conteos(lineas["ana"])["mios_sin_responder"]) == (0, 0)
+
+
+def test_a_hand_off_tells_the_open_inboxes_once(client, auth_headers, lineas, responder, waha, legajo, db, monkeypatch):
+    legajo()
+    avisados: list = []
+    monkeypatch.setattr(live, "publish_assigned", lambda db, ids: avisados.append(ids))
+    chat = lineas["general"]
+    assert _derivar(client, auth_headers, chat).status_code == 201
+    assert _derivar(client, auth_headers, chat).status_code == 200  # the replay changes nothing
+    assert avisados == [[chat.id]]

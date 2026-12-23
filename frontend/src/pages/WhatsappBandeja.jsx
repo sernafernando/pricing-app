@@ -67,6 +67,7 @@ export default function WhatsappBandeja() {
   const filtroLink = searchParams.get('filtro');
   useEffect(() => {
     if (chatLink === null && filtroLink === null) return;
+    if (/^\d+$/.test(chatLink ?? '')) setElegido(Number(chatLink)); // also with the inbox already open (the top bar)
     setSearchParams(
       (prev) => {
         const next = new URLSearchParams(prev);
