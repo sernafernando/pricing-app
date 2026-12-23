@@ -156,7 +156,7 @@ function Diferencias({ puedeGestionar, veClientes }) {
       .then(({ data }) => {
         // A slower answer to an older filter must not replace the current one.
         if (pedido !== ultimoPedido.current) return;
-        setLista(data);
+        setLista({ ...data, status: filtros.status });
         setError(null);
       })
       .catch((err) => {
@@ -230,7 +230,7 @@ function Diferencias({ puedeGestionar, veClientes }) {
         </p>
       )}
       {lista?.items.length === 0 && (
-        <p className={styles.nota}>{filtros.status === 'open' ? 'No hay diferencias pendientes.' : 'No hay diferencias revisadas.'}</p>
+        <p className={styles.nota}>{lista.status === 'open' ? 'No hay diferencias pendientes.' : 'No hay diferencias revisadas.'}</p>
       )}
       {lista?.items.length > 0 && (
         <div className={styles.tablaScroll}>
@@ -243,7 +243,7 @@ function Diferencias({ puedeGestionar, veClientes }) {
                 <th scope="col">Condición guardada</th>
                 <th scope="col">Según ARCA</th>
                 <th scope="col">Detectada</th>
-                {filtros.status === 'reviewed' && <th scope="col">Revisada por</th>}
+                {lista.status === 'reviewed' && <th scope="col">Revisada por</th>}
                 {puedeGestionar && <th scope="col">Acciones</th>}
               </tr>
             </thead>
@@ -251,12 +251,12 @@ function Diferencias({ puedeGestionar, veClientes }) {
               {lista.items.map((fila) => (
                 <tr key={fila.id}>
                   <td>{TIPO[fila.partner_type]}</td>
-                  <th scope="row">{fila.name ?? `#${fila.partner_id}`}</th>
+                  <td className={styles.nombre}>{fila.name ?? `#${fila.partner_id}`}</td>
                   <td className={styles.fijo}>{formatCuit(fila.cuit)}</td>
                   <td>{fila.stored_condition}</td>
                   <td>{fila.arca_condition}</td>
                   <td className={styles.fijo}>{formatFecha(fila.detected_at)}</td>
-                  {filtros.status === 'reviewed' && (
+                  {lista.status === 'reviewed' && (
                     <td>
                       {fila.reviewed_by ?? '—'}, {formatFecha(fila.reviewed_at)}
                     </td>

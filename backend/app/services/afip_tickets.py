@@ -2,8 +2,7 @@
 private key (`app.core.secretos.cifrador_afip`).
 
 `AfipService` keeps its in-memory ticket and comes here on a miss, before asking WSAA for a new one. Best effort: with
-the database down each process works alone. Nothing here logs a ticket, and an error is
-logged by its class only.
+the database down each process works alone. Nothing here logs a ticket, and an error is logged by its class only.
 """
 
 from __future__ import annotations

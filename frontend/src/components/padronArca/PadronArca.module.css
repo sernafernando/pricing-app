@@ -118,12 +118,8 @@
 }
 
 .select {
-  padding: 6px 10px;
-  border: 1px solid var(--cf-border-default);
-  border-radius: var(--radius-md);
-  background: var(--cf-bg-card);
-  color: var(--cf-text-primary);
-  font-size: var(--font-sm);
+  composes: select selectSm from '../../styles/forms-tesla.css';
+  width: auto;
 }
 
 .conteos,
@@ -155,8 +151,15 @@
 .tabla th,
 .tabla td {
   padding: var(--spacing-sm);
-  text-align: left;
   border-bottom: 1px solid var(--cf-border-default);
+}
+
+.tabla thead th {
+  text-align: center;
+}
+
+.tabla td {
+  text-align: left;
 }
 
 .tabla thead th {
@@ -166,7 +169,7 @@
   background: var(--cf-bg-hover);
 }
 
-.tabla tbody th {
+.nombre {
   font-weight: 500;
 }
 
