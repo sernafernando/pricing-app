@@ -189,6 +189,7 @@ describe('actions', () => {
     expect(screen.getByText('3 mails de 1 conversación')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /^Borrar$/ }));
     expect(screen.getByRole('alertdialog')).toHaveTextContent('¿Borrar 3 mails de 1 conversación?');
+    expect(screen.getByRole('alertdialog')).toHaveTextContent('Incluye 1 que mandamos nosotros.');
     expect(api.post).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Borrar 3 mails' }));
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/mail/acciones/borrar', { ids: [1, 2, 3] }));
@@ -212,6 +213,38 @@ describe('actions', () => {
     fireEvent.click(await screen.findByRole('checkbox', { name: 'Seleccionar Consulta de stock' }));
     expect(screen.getByRole('button', { name: /^Mover$/ })).toBeDisabled();
     expect(screen.getByRole('button', { name: /^Mover$/ })).toHaveAttribute('title', 'Los mails que mandamos nosotros quedan en Enviados');
+  });
+
+  it('linking shows every address, ticks only the outside senders and links nothing before the last click', async () => {
+    const direcciones = [
+      { direccion: 'ana@example.org', nombre: 'Ana Prueba', mails: 2, propia: false, sugerida: true, vinculo: null },
+      { direccion: 'transporte@example.net', nombre: null, mails: 1, propia: false, sugerida: false, vinculo: null },
+      { direccion: 'compras@example.com', nombre: null, mails: 1, propia: true, sugerida: false, vinculo: null },
+      { direccion: 'ya@example.org', nombre: null, mails: 1, propia: false, sugerida: false, vinculo: { tipo: 'cliente', id: 7, nombre: 'Otro SA' } },
+    ];
+    api.post.mockImplementation((url) => Promise.resolve({ data: url.endsWith('/direcciones') ? direcciones : { ok: [1, 3], fallidos: [] } }));
+    const normal = api.get.getMockImplementation();
+    api.get.mockImplementation((url) => (url === '/mail/vincular/clientes' ? Promise.resolve({ data: [{ id: 100, nombre: 'Cliente SA' }] }) : normal(url)));
+    const enlaces = () => api.post.mock.calls.filter(([url]) => url === '/mail/acciones/vincular');
+    abrir();
+    await marcar();
+    fireEvent.click(screen.getByRole('button', { name: /Vincular a cliente/ }));
+    const ana = await screen.findByRole('checkbox', { name: /ana@example.org/ });
+    expect(api.post).toHaveBeenCalledWith('/mail/acciones/direcciones', { ids: [1, 2, 3] });
+    expect(ana).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: /transporte@example.net/ })).not.toBeChecked();
+    expect(screen.getByRole('checkbox', { name: /compras@example.com/ })).toBeDisabled();
+    expect(screen.getByRole('checkbox', { name: /ya@example.org.*Otro SA/ })).not.toBeChecked();
+    fireEvent.change(screen.getByLabelText('Buscar cliente'), { target: { value: 'cliente' } });
+    fireEvent.click(await screen.findByRole('button', { name: 'Cliente SA' }));
+    expect(enlaces()).toEqual([]);
+    fireEvent.click(screen.getByRole('checkbox', { name: /transporte@example.net/ }));
+    fireEvent.click(ana);
+    fireEvent.click(screen.getByRole('checkbox', { name: /transporte@example.net/ }));
+    expect(screen.getByRole('button', { name: /^Vincular 0 direcciones/ })).toBeDisabled();
+    fireEvent.click(ana);
+    fireEvent.click(screen.getByRole('button', { name: 'Vincular 1 dirección a Cliente SA' }));
+    await waitFor(() => expect(enlaces()).toEqual([['/mail/acciones/vincular', { ids: [1, 2, 3], cliente_cust_id: 100, direcciones: ['ana@example.org'] }]]));
   });
 
   it('on an open row are for that mail only', async () => {

@@ -53,6 +53,7 @@ __all__ = [
     "papelera",
     "marcar",
     "vincular",
+    "direcciones",
     "borrar",
     "mover",
     "carpetas_de",
@@ -109,10 +110,55 @@ def marcar(db: Session, usuario: Usuario, ids: list[int], leido: bool) -> Result
     return resultado
 
 
-def vincular(db: Session, usuario: Usuario, ids: list[int], cliente_cust_id: int) -> Resultado:
-    """Each mail through the single-mail link (its address joins the customer's contacts, its mail gets linked)."""
+def _direcciones_propias(db: Session) -> set[str]:
+    """Every mailbox of ours, whoever reads it."""
+    return {d.strip().lower() for (d,) in db.query(MailBuzon.direccion)}
+
+
+def direcciones(db: Session, usuario: Usuario, ids: list[int]) -> list[dict]:
+    """The addresses that linking these mails would link, in the order of the mails, for the user to choose: a whole
+    conversation brings mail they have not seen. Suggested: who wrote to us from outside and is linked to nobody."""
+    filas = [m for m in _visibles(db, usuario, ids, Resultado()) if m.contraparte]
+    propias = _direcciones_propias(db)
+    dominios = {d.rpartition("@")[2] for d in propias}
+    clientes, proveedores = vinculos.nombres(db, filas)
+    por_direccion: dict[str, list[MailMensaje]] = defaultdict(list)
+    for m in filas:
+        por_direccion[m.contraparte].append(m)
+    salida = []
+    for direccion, suyos in por_direccion.items():
+        vinculo = None
+        for m in suyos:
+            if m.cliente_cust_id:
+                vinculo = {"tipo": "cliente", "id": m.cliente_cust_id, "nombre": clientes.get(m.cliente_cust_id)}
+            elif m.proveedor_id:
+                vinculo = {"tipo": "proveedor", "id": m.proveedor_id, "nombre": proveedores.get(m.proveedor_id)}
+            if vinculo:
+                break
+        de_afuera = direccion.rpartition("@")[2] not in dominios
+        salida.append(
+            {
+                "direccion": direccion,
+                "nombre": next((m.de_nombre for m in suyos if m.entrante and m.de_nombre), None),
+                "mails": len(suyos),
+                "propia": direccion in propias,
+                "sugerida": de_afuera and vinculo is None and any(m.entrante for m in suyos),
+                "vinculo": vinculo,
+            }
+        )
+    return salida
+
+
+def vincular(
+    db: Session, usuario: Usuario, ids: list[int], cliente_cust_id: int, solo: Optional[list[str]] = None
+) -> Resultado:
+    """Each mail through the single-mail link (its address joins the customer's contacts, its mail gets linked).
+    `solo`: the addresses the user ticked; the mail of any other, or of a mailbox of ours, is left alone."""
     resultado = Resultado()
     filas = _visibles(db, usuario, ids, resultado)
+    if solo is not None:
+        elegidas = {d.strip().lower() for d in solo} - _direcciones_propias(db)
+        filas = [m for m in filas if m.contraparte in elegidas]
     for m in filas:
         try:
             vinculos.vincular_a_cliente(db, m, cliente_cust_id, usuario.id)
@@ -518,7 +564,11 @@ def mover(db: Session, usuario: Usuario, ids: list[int], destino: str, dejar_env
     """`dejar_enviados`: our own mail among `ids` is neither moved nor reported (moving a whole conversation). Outside
     Enviados it would become received mail, and the CRM would take it for a customer's."""
     if dejar_enviados:
-        enviados = db.query(MailMensaje.id).filter(MailMensaje.id.in_(ids), MailMensaje.entrante.is_(False))
+        enviados = db.query(MailMensaje.id).filter(
+            MailMensaje.id.in_(ids),
+            MailMensaje.entrante.is_(False),
+            MailMensaje.buzon_id.in_(bandeja.buzon_ids(db, usuario)),  # another's mail fails as not found, below
+        )
         propios = {i for (i,) in enviados}
         ids = [i for i in ids if i not in propios]
     return _en_servidor(db, usuario, ids, borrar_=False, destino=destino)

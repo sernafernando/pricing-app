@@ -475,6 +475,10 @@ class TestMover:
         assert servidor.movidos == [("INBOX", [1], "INBOX.Archive")]
         db.expire_all()
         assert (enviado.carpeta, enviado.entrante) == ("INBOX.Sent", False)
+        # Sent mail of a mailbox that is not theirs: not found, as with everything else.
+        ajeno = _mail(db, _buzon(db, "gerencia@example.com"), 9, carpeta="INBOX.Sent", entrante=False)
+        r = _post(client, auth_headers, "mover", {**pedido, "ids": [ajeno.id]})
+        assert r.json()["fallidos"] == [{"id": ajeno.id, "error": "Mail no encontrado"}]
 
     def test_moves_to_a_server_folder_and_the_row_follows_it_under_its_new_uid(
         self, client, db, auth_headers, escribir, buzon, servidor, avisos
@@ -783,6 +787,69 @@ class TestVincular:
             "fallidos": [{"id": dos.id, "error": "El mail no tiene una dirección para vincular"}],
         }
         assert hechos == [(1, 100)]
+
+    def test_the_addresses_a_conversation_would_link_suggesting_only_outside_senders(
+        self, client, db, auth_headers, ver, buzon, rol_ventas, grant_permiso
+    ):
+        """Review A1: a conversation brings mail the user has not seen. Suggested: who wrote from outside, unlinked."""
+        grant_permiso(rol_ventas, "clientes.editar_contacto")
+        _buzon(db, "compras@example.com")
+        casos = [
+            ("ana@cliente.example", True, None),  # wrote: suggested
+            ("ana@cliente.example", True, None),
+            ("transporte@otro.example", False, None),  # we wrote to them, they never did
+            ("compras@example.com", True, None),  # another mailbox of ours
+            ("bruno@example.com", True, None),  # a colleague
+            ("ya@cliente.example", True, 77),  # already somebody's
+            (None, True, None),
+        ]
+        ids = []
+        for uid, (contraparte, entrante, cliente) in enumerate(casos, start=1):
+            m = _mail(db, buzon, uid, entrante=entrante)
+            ids.append(m.id)
+            m.contraparte, m.cliente_cust_id = contraparte, cliente
+            db.add(m)
+        ajeno = _mail(db, _buzon(db, "gerencia@example.com"), 9)
+        id_ajeno = ajeno.id
+        ajeno.contraparte = "secreto@otro.example"
+        db.add(ajeno)
+        db.commit()
+        r = _post(client, auth_headers, "direcciones", {"ids": [*ids, id_ajeno]})
+        assert r.status_code == 200, r.text
+        assert [(d["direccion"], d["mails"], d["propia"], d["sugerida"]) for d in r.json()] == [
+            ("ana@cliente.example", 2, False, True),
+            ("transporte@otro.example", 1, False, False),
+            ("compras@example.com", 1, True, False),
+            ("bruno@example.com", 1, False, False),
+            ("ya@cliente.example", 1, False, False),
+        ]
+        assert r.json()[4]["vinculo"]["id"] == 77
+
+    def test_links_only_the_addresses_ticked_and_never_a_mailbox_of_ours(
+        self, client, db, auth_headers, ver, buzon, rol_ventas, grant_permiso, monkeypatch, avisos
+    ):
+        grant_permiso(rol_ventas, "clientes.editar_contacto")
+        hechos = []
+        monkeypatch.setattr(
+            acciones.vinculos, "vincular_a_cliente", lambda db_, m, cust, u: hechos.append(m.contraparte)
+        )
+        _buzon(db, "compras@example.com")
+        ids = []
+        for uid, contraparte in enumerate(["ana@cliente.example", "transporte@otro.example", "compras@example.com"], 1):
+            m = _mail(db, buzon, uid)
+            ids.append(m.id)
+            m.contraparte = contraparte
+            db.add(m)
+        db.commit()
+        pedido = {"ids": ids, "cliente_cust_id": 100, "direcciones": ["ana@cliente.example", "compras@example.com"]}
+        r = _post(client, auth_headers, "vincular", pedido)
+        assert r.json() == {"ok": [ids[0]], "fallidos": []}
+        assert hechos == ["ana@cliente.example"]
+        assert _post(client, auth_headers, "vincular", {**pedido, "direcciones": []}).status_code == 422
+
+    def test_the_addresses_need_the_contact_permission(self, client, db, auth_headers, ver, buzon):
+        uno = _mail(db, buzon, 1)
+        assert _post(client, auth_headers, "direcciones", {"ids": [uno.id]}).status_code == 403
 
     def test_needs_the_contact_permission(self, client, db, auth_headers, ver, buzon):
         uno = _mail(db, buzon, 1)

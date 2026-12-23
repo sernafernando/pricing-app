@@ -16,7 +16,8 @@ const mails = (n) => `${n} ${n === 1 ? 'mail' : 'mails'}`;
  * `onQuitados(ids)` gets the mail deleted, gone from the list; moved mail stays in Pricing, in its new folder.
  *
  * In the list grouped by conversation the texts say of how many `conversaciones` the mail is (null: not known), and
- * moving always leaves our own `enviados` in Enviados: elsewhere they would become received mail.
+ * moving always leaves our own `enviados` in Enviados: elsewhere they would become received mail. Linking there shows
+ * the addresses first, to choose: a conversation brings mail the user has not seen.
  */
 export default function AccionesMasivas({
   ids,
@@ -134,7 +135,18 @@ export default function AccionesMasivas({
           }}
         />
       )}
-      {vinculando && (
+      {vinculando && agrupado && (
+        <VincularDirecciones
+          key={ids.join()}
+          ids={ids}
+          ocupado={ocupado}
+          onVincular={(cliente, direcciones) => {
+            setVinculando(false);
+            correr('/mail/acciones/vincular', { ids, cliente_cust_id: cliente.id, direcciones });
+          }}
+        />
+      )}
+      {vinculando && !agrupado && (
         <Vincular
           onElegir={(cliente) => {
             setVinculando(false);
@@ -147,7 +159,7 @@ export default function AccionesMasivas({
         <div className={styles.dialogo} role="alertdialog" aria-label="Confirmar borrado">
           <p>
             ¿Borrar {mails(ids.length) + deConversaciones}? Van a la Papelera del servidor de mail y queda registro de lo borrado (quién, cuándo
-            y qué mail).
+            y qué mail).{quedan > 0 && ` Incluye ${quedan} que mandamos nosotros.`}
           </p>
           <div className={styles.dialogoBotones}>
             <button type="button" className={styles.boton} onClick={() => setConfirmar(null)}>
@@ -221,6 +233,69 @@ function Mover({ buzonId, cantidad, quedan, deConversaciones, ocupado, onMover }
           {quedan === 1 ? 'El que mandamos nosotros queda' : `Los ${quedan} que mandamos nosotros quedan`} en Enviados.
         </p>
       )}
+    </div>
+  );
+}
+
+/** A conversation's addresses, the suggested ones ticked: nothing is linked without being seen and confirmed here. */
+function VincularDirecciones({ ids, ocupado, onVincular }) {
+  const [direcciones, setDirecciones] = useState(null);
+  const [elegidas, setElegidas] = useState(new Set());
+  const [cliente, setCliente] = useState(null);
+  const [error, setError] = useState(null);
+  const pedido = ids.join();
+  useEffect(() => {
+    let vigente = true;
+    api
+      .post('/mail/acciones/direcciones', { ids: pedido.split(',').map(Number) })
+      .then(({ data }) => {
+        if (!vigente) return;
+        setDirecciones(data);
+        setElegidas(new Set(data.filter((d) => d.sugerida).map((d) => d.direccion)));
+      })
+      .catch((e) => vigente && setError(errorApi(e, 'No se pudieron leer las direcciones')));
+    return () => {
+      vigente = false;
+    };
+  }, [pedido]);
+  const alternar = (direccion) =>
+    setElegidas((antes) => {
+      const nuevas = new Set(antes);
+      if (!nuevas.delete(direccion)) nuevas.add(direccion);
+      return nuevas;
+    });
+  if (error) return <p className={styles.aviso}>{error}</p>;
+  if (!direcciones) return <p className={styles.nota}>Leyendo las direcciones…</p>;
+  if (!direcciones.length) return <p className={styles.nota}>Estos mails no tienen direcciones para vincular.</p>;
+  const n = elegidas.size;
+  return (
+    <div className={styles.vincular}>
+      <fieldset className={styles.direcciones}>
+        <legend>Direcciones a vincular</legend>
+        {direcciones.map((d) => (
+          <label key={d.direccion} className={styles.direccion}>
+            <input
+              type="checkbox"
+              checked={elegidas.has(d.direccion)}
+              disabled={d.propia || ocupado}
+              onChange={() => alternar(d.direccion)}
+            />
+            <span>
+              {d.nombre ? `${d.nombre} <${d.direccion}>` : d.direccion}{' '}
+              <span className={styles.nota}>
+                {mails(d.mails)}
+                {d.propia && ' · buzón nuestro'}
+                {d.vinculo && ` · ya vinculada a ${d.vinculo.nombre || `#${d.vinculo.id}`}`}
+              </span>
+            </span>
+          </label>
+        ))}
+      </fieldset>
+      <Vincular onElegir={setCliente} />
+      <button type="button" className={styles.boton} disabled={!n || !cliente || ocupado} onClick={() => onVincular(cliente, [...elegidas])}>
+        Vincular {n} {n === 1 ? 'dirección' : 'direcciones'}
+        {cliente && ` a ${cliente.nombre || `#${cliente.id}`}`}
+      </button>
     </div>
   );
 }

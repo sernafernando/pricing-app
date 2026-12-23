@@ -145,6 +145,13 @@ def test_the_list_is_fast_over_ten_times_the_mail_of_production(fabrica, monkeyp
         sync.guardar(db, [_fila("nuevo", 200000, "<p2@x> <p3@x>")])
         tiempos["store one"] = round((time.perf_counter() - desde) * 1000)
         db.rollback()
+        # A night backfill: a full batch, each mail with the References of a long thread (30 ids).
+        lote = [_fila(f"lote{n}", 300000 + n, " ".join(f"<r{n}-{i}@x>" for i in range(30))) for n in range(100)]
+        desde = time.perf_counter()
+        sync.guardar(db, lote)
+        tiempos["store 100"] = round((time.perf_counter() - desde) * 1000)
+        db.rollback()
     print("ms:", tiempos)
     assert max(tiempos[k] for k in ("one mailbox", "all", "inbox", "search")) < 3000, tiempos
     assert max(tiempos[k] for k in ("tree", "store one")) < 1500, tiempos
+    assert tiempos["store 100"] < 15000, tiempos

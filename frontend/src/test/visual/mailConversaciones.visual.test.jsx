@@ -69,11 +69,20 @@ const CONVERSACIONES = [
   ...Array.from({ length: 17 }, (_, i) => conv(i + 3)),
 ];
 
+const DIRECCIONES = [
+  { direccion: 'compras@distribuidora-demo.com', nombre: 'Laura Gómez', mails: 3, propia: false, sugerida: true, vinculo: null },
+  { direccion: 'administracion@distribuidora-demo.com', nombre: 'Administración Distribuidora Demo', mails: 1, propia: false, sugerida: false, vinculo: { tipo: 'cliente', id: 7, nombre: 'Otro Cliente SRL' } },
+  { direccion: 'compras@example.com', nombre: 'Compras', mails: 1, propia: true, sugerida: false, vinculo: null },
+];
+
 let pagina;
 beforeEach(() => {
   vi.clearAllMocks();
   pagina = { total: 128, no_leidos: 2, conversaciones: CONVERSACIONES };
   api.put.mockResolvedValue({ data: {} });
+  api.post.mockImplementation((url) =>
+    Promise.resolve({ data: url === '/mail/acciones/direcciones' ? DIRECCIONES : { ok: [], fallidos: [] } }),
+  );
   api.get.mockImplementation((url) => {
     const uno = url.match(/^\/mail\/mensajes\/(\d+)$/);
     if (uno)
@@ -84,6 +93,7 @@ beforeEach(() => {
     if (url === '/mail/mis-buzones') return Promise.resolve({ data: [{ id: 1, direccion: 'ventas@example.com', nombre: 'Ventas' }] });
     if (url === '/mail/carpetas')
       return Promise.resolve({ data: [['INBOX', false], ['INBOX.Sent', true], ['INBOX.Proveedores', false]].map(([nombre, enviados]) => ({ buzon_id: 1, nombre, delimitador: '.', enviados, papelera: false, no_leidos: 0 })) });
+    if (url === '/mail/vincular/clientes') return Promise.resolve({ data: [{ id: 1180, nombre: 'Distribuidora Demo SA' }] });
     return Promise.resolve({ data: url === '/tipo-cambio/actual' ? null : [] });
   });
 });
@@ -149,6 +159,14 @@ describe.each([
     await userEvent.click(page.getByRole('button', { name: /^Borrar$/ }));
     sinDesborde();
     await shot(`03-borrar-${ancho}-${theme}`);
+    await userEvent.click(page.getByRole('button', { name: 'Cancelar', exact: true }));
+    await userEvent.click(page.getByRole('button', { name: /Vincular a cliente/ }));
+    await expect.element(page.getByRole('checkbox', { name: /compras@distribuidora-demo.com/ })).toBeChecked();
+    await userEvent.fill(page.getByLabelText('Buscar cliente'), 'distribuidora');
+    await userEvent.click(page.getByRole('button', { name: 'Distribuidora Demo SA', exact: true }));
+    await expect.element(page.getByRole('button', { name: 'Vincular 1 dirección a Distribuidora Demo SA' })).toBeEnabled();
+    sinDesborde();
+    await shot(`06-vincular-${ancho}-${theme}`);
   });
 });
 

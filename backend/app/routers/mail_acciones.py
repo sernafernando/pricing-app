@@ -50,6 +50,23 @@ class PedidoMover(_Seleccion):
 
 class PedidoVincular(_Seleccion):
     cliente_cust_id: int
+    # Only these addresses (the ones ticked for a whole conversation); without it, every mail's.
+    direcciones: Optional[List[str]] = Field(None, min_length=1, max_length=acciones.MAX_SELECCION)
+
+
+class VinculoOut(BaseModel):
+    tipo: Literal["cliente", "proveedor"]
+    id: int
+    nombre: Optional[str]
+
+
+class DireccionOut(BaseModel):
+    direccion: str
+    nombre: Optional[str]
+    mails: int
+    propia: bool  # a mailbox of ours: never linked
+    sugerida: bool
+    vinculo: Optional[VinculoOut]
 
 
 class Fallido(BaseModel):
@@ -114,7 +131,14 @@ def mover(pedido: PedidoMover, db: Session = Depends(get_db), usuario: Usuario =
 @router.post("/acciones/vincular", response_model=ResultadoOut)
 def vincular(pedido: PedidoVincular, db: Session = Depends(get_db), usuario: Usuario = Depends(get_current_user)):
     _exigir(db, usuario, PERMISO_CONTACTO_CLIENTE)
-    return _out(acciones.vincular(db, usuario, pedido.ids, pedido.cliente_cust_id))
+    return _out(acciones.vincular(db, usuario, pedido.ids, pedido.cliente_cust_id, pedido.direcciones))
+
+
+@router.post("/acciones/direcciones", response_model=List[DireccionOut])
+def direcciones(pedido: _Seleccion, db: Session = Depends(get_db), usuario: Usuario = Depends(get_current_user)):
+    """The addresses linking these mails would link, to choose from before linking. Changes nothing (POST: up to 1000 ids)."""
+    _exigir(db, usuario, PERMISO_CONTACTO_CLIENTE)
+    return acciones.direcciones(db, usuario, pedido.ids)
 
 
 @router.get("/buzones/{buzon_id}/carpetas", response_model=List[CarpetaOut])
