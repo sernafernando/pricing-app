@@ -11,7 +11,8 @@ Callers (frontend; MCP `lectura.py` asks the same; no worker or cron calls them 
   `/productos/precios-listas`: /precios-listas. `/productos/tienda*`: Tienda.
 - `/productos/{id}/ofertas-vigentes`: the pricing modal. `/productos/{id}/pricing-stored`: /notificaciones.
 - `/usuarios/pms`: the PM filters, /gestion-pm and, for a brand's titular, /mis-sub-pms. `/pms/*`: Productos, Tienda.
-- `/config-operaciones/operadores/validar-pin`: the PIN lock of /pedidos-preparacion.
+- `/config-operaciones/operadores/validar-pin`: the PIN lock of /pedidos-preparacion and the depósito scan of
+  /control-deposito.
 - `/rma-seguimiento/opciones*`, `/depositos`: /rma. `/administracion/compras/sale-documents`: Compras' Catálogo SD tab.
   `/document-templates/contextos`, `/variables`: /document-designer. `/rrhh/motivos-ausencia`,
   `/rrhh/sanciones/placeholders`: RRHH's Presentismo and Sanciones.
@@ -26,6 +27,7 @@ import pytest
 from app.api.endpoints import _permisos_barrido as p
 from app.api.endpoints.pricing import PERMISOS_PRECIOS_CALCULO
 from app.models.marca_pm import MarcaPM
+from app.models.operador import Operador
 
 ADMIN = [p.PERMISO_ADMIN_PANEL]
 SYNC = [p.PERMISO_SINCRONIZAR]
@@ -151,6 +153,19 @@ def test_each_screen_that_calls_it_keeps_it(
     if (metodo, url.split("?")[0]) in FALLAN_SIN_POSTGRES_O_RED:
         esperados.add(500)
     assert r.status_code in esperados, (metodo, url, permiso, r.status_code, r.text[:300])
+
+
+def test_control_deposito_validates_the_operator_pin(client, auth_headers, rol_ventas, grant_permiso, db):
+    """The depósito scan of /control-deposito asks for the operator's PIN; its users may not see Preparación."""
+    operador = Operador(pin="1234", nombre="Operador Inventado", activo=True)
+    db.add(operador)
+    db.commit()
+    grant_permiso(rol_ventas, "rma.control_deposito")
+    url = "/api/config-operaciones/operadores/validar-pin"
+    r = client.post(url, json={"pin": "1234"}, headers=auth_headers)
+    assert r.status_code == 200, r.text[:300]
+    assert r.json() == {"ok": True, "operador_id": operador.id, "nombre": "Operador Inventado"}
+    assert client.post(url, json={"pin": "9999"}, headers=auth_headers).json()["ok"] is False
 
 
 def test_a_brand_titular_without_permissions_still_reads_the_pm_list(client, auth_headers, active_user, db):
