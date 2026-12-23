@@ -54,7 +54,7 @@ describe('Setup Markups: saving the Sugerido', () => {
   });
 
   it('shows why a save was refused', async () => {
-    api.post.mockRejectedValue({ response: { data: { detail: 'Este producto ya no tiene markup propio.' } } });
+    api.post.mockRejectedValue({ response: { data: { error: { message: 'Este producto ya no tiene markup propio.' } } } });
     render(<SetupMarkups />);
     await editar(userEvent.setup(), 'Mouse', '4', '7');
     expect(await screen.findByText('Este producto ya no tiene markup propio.')).toBeInTheDocument();
