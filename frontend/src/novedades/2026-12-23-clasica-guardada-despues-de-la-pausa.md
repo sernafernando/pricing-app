@@ -8,5 +8,6 @@
 
 - Guardar el precio Clásica como siempre: en Productos o Tienda, con una acción masiva, desde la IA o con **Restaurar**.
 - El precio persiste mientras las publicaciones sigan pausadas. Si alguna se reactiva y se vuelve a pausar, hay que volver a guardarlo.
+- También persiste si después un cambio automático (por ejemplo, una promoción) reemplazó el precio guardado.
 - Un precio guardado antes de la pausa se borra como hasta ahora.
 - Las otras dos condiciones no cambian: el precio se sigue borrando por días sin stock y por días sin variación.

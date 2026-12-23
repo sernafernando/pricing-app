@@ -29,6 +29,7 @@ import logging
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
+from itertools import groupby, zip_longest
 from typing import Iterable, Optional, Sequence
 
 from sqlalchemy import DateTime, cast, func, select
@@ -74,6 +75,8 @@ DEFAULT_SAFETY_MARKUP = Decimal("20")
 
 LAST_OPERATIONS = 10
 MOTIVO_AUTO = "Borrado automático Clásica"
+# `set-rapido` writes this historial row for a Clásica AND for a PVP edit (with the PVP price).
+MOTIVO_QUICK_EDIT = "Edición rápida"
 MOTIVO_RESTORE = "Restaurar precio Clásica borrado"
 # ML's listing type of the Clásica publications (`ml_ventas_metricas.tipo_lista`), as pricelist_resolver reads it.
 CLASICA_LISTING_TYPE = "gold_special"
@@ -276,9 +279,46 @@ def items_all_paused(db: Session, rules: dict[int, EffectiveRule], now: datetime
     return set(all_paused_since(db, rules, now))
 
 
+def _same_price(a, b) -> bool:
+    return a is not None and b is not None and abs(float(a) - float(b)) < _PRICE_TOLERANCE
+
+
+def _saved_in_historial(db: Session, item_ids: Sequence[int]) -> dict[int, datetime]:
+    """The last historial row where a person set each product's Clásica, whatever was written automatically after it.
+    A quick edit may be of PVP: it counts only when the next row, or the current price, shows its price became the
+    Clásica. A deletion cancels the saves before it."""
+    rows = (
+        db.query(
+            ProductoPricing.item_id,
+            ProductoPricing.precio_lista_ml,
+            HistorialPrecio.precio_anterior,
+            HistorialPrecio.precio_nuevo,
+            HistorialPrecio.usuario_id,
+            HistorialPrecio.motivo,
+            HistorialPrecio.timestamp,
+        )
+        .join(HistorialPrecio, HistorialPrecio.producto_pricing_id == ProductoPricing.id)
+        .filter(ProductoPricing.item_id.in_(item_ids))
+        .order_by(ProductoPricing.item_id, HistorialPrecio.timestamp, HistorialPrecio.id)
+    )
+    result: dict[int, datetime] = {}
+    for item_id, group in groupby(rows, key=lambda row: row.item_id):
+        history = list(group)
+        for row, following in zip_longest(history, history[1:]):
+            if row.precio_nuevo is None:
+                result.pop(item_id, None)
+                continue
+            became = following.precio_anterior if following is not None else row.precio_lista_ml
+            is_clasica = row.motivo != MOTIVO_QUICK_EDIT or _same_price(row.precio_nuevo, became)
+            if row.usuario_id is not None and row.timestamp is not None and is_clasica:
+                result[item_id] = _aware(row.timestamp)
+    return result
+
+
 def clasica_saved_at(db: Session, item_ids: Sequence[int]) -> dict[int, datetime]:
-    """When a person last saved each product's Clásica (screen, bulk markup, MCP, Restaurar), from the column's current
-    origin. Absent: a price written by the lowest-publication rule, or older than the origin records."""
+    """When a person last saved each product's Clásica (screen, bulk markup, MCP, Restaurar): the newest of the
+    column's origin record, which an automatic write replaces, and the price historial, which keeps every save.
+    Absent: nobody is known to have saved it."""
     fecha = ProductoPrecioOrigen.fecha
     if db.get_bind().dialect.name == "postgresql":
         # The column has no time zone, so it was stored in the session's one: the cast back gives the exact moment.
@@ -291,6 +331,8 @@ def clasica_saved_at(db: Session, item_ids: Sequence[int]) -> dict[int, datetime
             ProductoPrecioOrigen.origen == "manual",
         )
         result.update({item_id: _aware(saved) for item_id, saved in rows})
+        for item_id, saved in _saved_in_historial(db, chunk).items():
+            result[item_id] = max(saved, result.get(item_id, saved))
     return result
 
 

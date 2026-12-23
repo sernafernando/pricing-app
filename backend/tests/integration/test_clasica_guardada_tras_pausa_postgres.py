@@ -20,7 +20,12 @@ SAVED = datetime(2026, 12, 20, 15, 30, tzinfo=UTC)
 
 @pytest.fixture()
 def session() -> Iterator[Session]:
-    stubs = ["CREATE TABLE productos_erp (item_id INTEGER PRIMARY KEY)"]
+    stubs = [
+        "CREATE TABLE productos_erp (item_id INTEGER PRIMARY KEY)",
+        "CREATE TABLE productos_pricing (id INTEGER PRIMARY KEY, item_id INTEGER, precio_lista_ml FLOAT)",
+        "CREATE TABLE historial_precios (id INTEGER PRIMARY KEY, producto_pricing_id INTEGER, precio_anterior FLOAT, "
+        "precio_nuevo FLOAT, usuario_id INTEGER, motivo TEXT, timestamp TIMESTAMPTZ)",
+    ]
     with throwaway_schema("clasica_pausa", [ProductoPrecioOrigen.__table__], stubs) as engine:
         with sessionmaker(bind=engine)() as db:
             yield db

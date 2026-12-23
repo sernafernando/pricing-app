@@ -25,6 +25,7 @@ from app.models.ml_venta_metrica import MLVentaMetrica
 from app.models.producto import HistorialPrecio, ProductoERP, ProductoPricing, TipoMoneda
 from app.models.producto_precio_origen import ProductoPrecioOrigen
 from app.models.stock_diario import StockDiario
+from app.models.usuario import Usuario
 from app.services import clasica_auto_delete as service
 from tests.costo_si_lista import costo_si_lista  # noqa: F401  (fixture)
 from tests.integration.test_pricing_manual_origen import _PatchedPricingDeps
@@ -308,6 +309,30 @@ def _saved(db, item_id: int, at: datetime, *, origen: str = "manual") -> None:
     db.flush()
 
 
+def _historial(
+    db,
+    pricing: ProductoPricing,
+    at: datetime,
+    price: float | None,
+    *,
+    motivo: str,
+    by_person: bool = True,
+    anterior: float = 1200.0,
+) -> None:
+    db.add(
+        HistorialPrecio(
+            producto_pricing_id=pricing.id,
+            precio_anterior=anterior,
+            precio_nuevo=price,
+            usuario_id=db.query(Usuario.id).limit(1).scalar() if by_person else None,
+            motivo=motivo,
+            timestamp=at,
+        )
+    )
+    db.flush()
+
+
+@pytest.mark.usefixtures("admin_user")
 class TestSavedAfterThePause:
     """Owner 23/12: "si el precio se puso después de pausado debería persistir"."""
 
@@ -387,6 +412,53 @@ class TestSavedAfterThePause:
         self._runs(db, pricing)
 
         assert pricing.precio_lista_ml is None
+
+    @pytest.mark.parametrize(("saved_days_ago", "kept"), [(10, False), (8, True)])
+    def test_an_automatic_write_later_does_not_undo_the_persons_save(self, db, rule, saved_days_ago, kept):
+        """Item 4920: saved by a person after the pause, then replaced by a promo that left no historial row."""
+        pricing = self._paused_product(db, since=NOW - timedelta(days=9))
+        _historial(db, pricing, NOW - timedelta(days=saved_days_ago), 1700.0, motivo="Seteo por markup")
+        _saved(db, 1, NOW - timedelta(days=7), origen="promo")
+
+        self._runs(db, pricing)
+
+        assert (pricing.precio_lista_ml is not None) is kept
+
+    def test_an_automatic_write_alone_does_not_count(self, db, rule):
+        pricing = self._paused_product(db, since=NOW - timedelta(days=9))
+        _historial(db, pricing, NOW - timedelta(days=8), 1500.0, motivo="Precio Clásica = publicación", by_person=False)
+        _saved(db, 1, NOW - timedelta(days=8), origen="publicacion")
+
+        self._runs(db, pricing)
+
+        assert pricing.precio_lista_ml is None
+
+    def test_a_quick_edit_counts_only_when_its_price_was_the_clasica(self, db, rule):
+        """A quick edit of PVP leaves the same historial row as one of Clásica, with the PVP price."""
+        clasica, pvp, replaced = (_product(db, item_id) for item_id in (1, 2, 3))
+        at = NOW - timedelta(days=8)
+        for pricing, price in ((clasica, 1500.0), (pvp, 2500.0), (replaced, 1700.0)):
+            _historial(db, pricing, at, price, motivo="Edición rápida")
+        _historial(
+            db, replaced, NOW - timedelta(days=7), 1500.0, motivo="Precio Clásica", by_person=False, anterior=1700.0
+        )
+
+        assert service.clasica_saved_at(db, [1, 2, 3]) == {1: at, 3: at}
+
+    def test_a_deletion_after_the_save_cancels_it(self, db, rule):
+        pricing = _product(db, 1)
+        _historial(db, pricing, NOW - timedelta(days=8), 1500.0, motivo="Seteo por markup")
+        _historial(db, pricing, NOW - timedelta(days=7), None, motivo="Edición rápida")
+
+        assert service.clasica_saved_at(db, [1]) == {}
+
+    def test_the_newest_of_the_origin_and_the_historial_counts(self, db, rule):
+        first, second = _product(db, 1), _product(db, 2)
+        for pricing, days in ((first, 8), (second, 6)):
+            _historial(db, pricing, NOW - timedelta(days=days), 1500.0, motivo="Acción masiva markup ML Clásica")
+            _saved(db, pricing.item_id, NOW - timedelta(days=7))
+
+        assert service.clasica_saved_at(db, [1, 2]) == {1: NOW - timedelta(days=7), 2: NOW - timedelta(days=6)}
 
     def test_the_other_rules_still_delete_it(self, db, rule):
         rule.unchanged_days = 90
