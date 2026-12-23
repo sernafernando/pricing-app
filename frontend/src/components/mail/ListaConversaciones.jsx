@@ -39,7 +39,7 @@ export default function ListaConversaciones({
       api
         .get(`/mail/mensajes/${c.ids[c.ids.length - 1]}/conversacion`)
         .then(({ data }) => vigente && setArboles((a) => ({ ...a, [clave]: { carga, mensajes: data } })))
-        .catch(() => vigente && setArboles((a) => ({ ...a, [clave]: { ...a[clave], carga, error: true } }))) // a tree already shown stays;
+        .catch(() => vigente && setArboles((a) => ({ ...a, [clave]: { ...a[clave], carga, error: true } }))); // a tree already shown stays
     }
     return () => {
       vigente = false;

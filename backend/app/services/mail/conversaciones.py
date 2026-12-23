@@ -110,8 +110,8 @@ class _Grupos:
 
 
 def fusiones(filas: Iterable[Any]) -> dict[str, str]:
-    """{key: the key it joins} for the mail (`COLUMNAS_FUSION`, in id order) whose ids say it is one conversation under several keys. The
-    oldest mail's key stays, so a conversation keeps its key when a new mail joins it."""
+    """{key: the key it joins} for the mail (`COLUMNAS_FUSION`, in id order) whose ids say it is one conversation
+    under several keys. The oldest mail's key stays, so a conversation keeps its key when a new mail joins it."""
     grupos, claves = _Grupos(), []
     for m in filas:
         propia = clave(m)
@@ -128,7 +128,7 @@ def fusiones(filas: Iterable[Any]) -> dict[str, str]:
 
 
 def _nombran(db: Session, ids: list[str]):
-    """The mail naming any of these ids. shortcut: it reads the mailbox's ids once per stored batch (136 ms with 35,000
+    """The mail naming any of these ids. ponytail: it reads the mailbox's ids once per stored batch (136 ms with 35,000
     mails, the biggest has 2,904); a GIN index on the expression takes it to 29 ms if mailboxes grow past that."""
     if db.get_bind().dialect.name == "postgresql":
         return text(f"{_IDS_SQL} && :ids_mail").bindparams(bindparam("ids_mail", ids, type_=ARRAY(Text)))

@@ -13,6 +13,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, model_validator
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, require_permiso
@@ -373,7 +374,9 @@ def preferencias(db: Session = Depends(get_db), usuario: Usuario = Depends(get_c
 def guardar_preferencias(
     pedido: Preferencias, db: Session = Depends(get_db), usuario: Usuario = Depends(get_current_user)
 ) -> Preferencias:
-    db.merge(MailPreferencia(usuario_id=usuario.id, agrupar=pedido.agrupar))
+    # One statement: two tabs saving for the first time at once never clash.
+    fila = insert(MailPreferencia).values(usuario_id=usuario.id, agrupar=pedido.agrupar)
+    db.execute(fila.on_conflict_do_update(index_elements=["usuario_id"], set_={"agrupar": pedido.agrupar}))
     db.commit()
     return pedido
 
