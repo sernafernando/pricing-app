@@ -418,6 +418,12 @@
   text-overflow: ellipsis;
 }
 
+/* Sent mail: its own line, wrapped, so the sender always sees every hidden recipient. */
+.remiteOcultos {
+  color: var(--text-tertiary);
+  overflow-wrap: anywhere;
+}
+
 .linea {
   display: flex;
   align-items: center;

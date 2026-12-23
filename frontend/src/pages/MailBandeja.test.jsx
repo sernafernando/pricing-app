@@ -152,11 +152,22 @@ describe('MailBandeja', () => {
     fireEvent.click(await screen.findByText('Consulta de stock'));
     await screen.findByRole('article');
     fireEvent.click(screen.getByRole('button', { name: 'Responder' }));
-    expect(screen.getByLabelText('Para')).toHaveValue('cliente@example.org');
+    expect(screen.getByRole('button', { name: 'cliente@example.org' })).toBeInTheDocument();
     expect(screen.getByLabelText('Asunto')).toHaveValue('Re: Consulta de stock');
     fireEvent.click(screen.getByRole('button', { name: 'Borradores' }));
     fireEvent.click(await screen.findByRole('button', { name: /Borrador uno/ }));
-    expect(screen.getByLabelText('Para')).toHaveValue('x@example.org');
+    expect(screen.getByRole('button', { name: 'x@example.org' })).toBeInTheDocument();
+  });
+
+  it('a sent mail shows its hidden recipients (CCO) to the sender', async () => {
+    api.get.mockImplementation((url) => {
+      if (url === '/mail/mis-buzones') return Promise.resolve({ data: [{ id: 1, direccion: 'ventas@example.com', nombre: 'Ventas' }] });
+      if (url === '/mail/mensajes/11') return Promise.resolve({ data: { ...COMPLETO, entrante: false, bcc: ['jefe@example.org'] } });
+      return Promise.resolve({ data: { total: 1, mensajes: [RESUMEN] } });
+    });
+    abrir();
+    fireEvent.click(await screen.findByText('Consulta de stock'));
+    expect(await screen.findByRole('article')).toHaveTextContent('CCO: jefe@example.org');
   });
 
   it('reads a message: new text first, sanitized original, attachments and thread', async () => {

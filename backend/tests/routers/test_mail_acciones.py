@@ -82,6 +82,7 @@ def _mail(db, buzon, uid, *, carpeta="INBOX", uidvalidity=7, leido=False, entran
         de_nombre="Cliente Ejemplo",
         para=[buzon.direccion],
         cc=["otro@example.org"],
+        bcc=["oculto@example.org"],
         contraparte="cliente@example.org",
         asunto=f"Asunto {uid}",
         fecha=datetime(2026, 12, 14, 10, abs(uid) % 60, tzinfo=UTC),
@@ -284,11 +285,12 @@ class TestBorrar:
             "INBOX",
             "papelera:INBOX.Trash",
         )
-        assert (log.message_id, log.de, log.para, log.cc, log.asunto) == (
+        assert (log.message_id, log.de, log.para, log.cc, log.bcc, log.asunto) == (
             "<m1@example.org>",
             "cliente@example.org",
             ["ventas@example.com"],
             ["otro@example.org"],
+            ["oculto@example.org"],
             "Asunto 1",
         )
         assert log.fecha.replace(tzinfo=None) == datetime(2026, 12, 14, 10, 1) and log.borrado_at is not None

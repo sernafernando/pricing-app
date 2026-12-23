@@ -59,6 +59,7 @@ export default function MailLector({ mensaje, puedeResponder, onResponder, onCer
               Para: {(mensaje.para || []).join(', ')}
               {mensaje.cc?.length > 0 && ` · CC: ${mensaje.cc.join(', ')}`} · {fechaMail(mensaje.fecha)}
             </div>
+            {mensaje.bcc?.length > 0 && <div className={styles.remiteOcultos}>CCO: {mensaje.bcc.join(', ')}</div>}
           </div>
         </div>
       </header>

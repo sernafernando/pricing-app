@@ -73,6 +73,7 @@ class Redaccion(BaseModel):
     buzon_id: int
     para: Annotated[List[EmailStr], Field(min_length=1, max_length=servicio.MAX_DESTINATARIOS)]
     cc: Destinatarios = Field(default_factory=list)
+    bcc: Destinatarios = Field(default_factory=list)
     asunto: Asunto = ""
     cuerpo: Cuerpo = ""
     en_respuesta_a: Optional[int] = None
@@ -90,6 +91,7 @@ class Envio(BaseModel):
     buzon_id: Optional[int] = None
     para: Optional[Annotated[List[EmailStr], Field(min_length=1, max_length=servicio.MAX_DESTINATARIOS)]] = None
     cc: Destinatarios = Field(default_factory=list)
+    bcc: Destinatarios = Field(default_factory=list)
     asunto: Asunto = ""
     cuerpo: Cuerpo = ""
     en_respuesta_a: Optional[int] = None
@@ -104,6 +106,7 @@ class BorradorCambio(BaseModel):
 
     para: Optional[Destinatarios] = None
     cc: Optional[Destinatarios] = None
+    bcc: Optional[Destinatarios] = None
     asunto: Optional[Asunto] = None
     cuerpo: Optional[Cuerpo] = None
     firma: Optional[FirmaMail] = None
@@ -115,6 +118,7 @@ class BorradorOut(BaseModel):
     en_respuesta_a: Optional[int]
     para: List[str]
     cc: List[str]
+    bcc: List[str]
     asunto: Optional[str]
     cuerpo: Optional[str]
     firma: Optional[dict]
@@ -143,6 +147,7 @@ def _borrador_out(b: MailBorrador) -> BorradorOut:
         en_respuesta_a=b.en_respuesta_a,
         para=b.para or [],
         cc=b.cc or [],
+        bcc=b.bcc or [],
         asunto=b.asunto,
         cuerpo=b.cuerpo,
         firma=b.firma,
@@ -194,6 +199,7 @@ def enviar_ahora(
     firma: Optional[dict] = None,
     adjuntos: Sequence[attachments.Adjunto] = (),
     cuerpo_html: Optional[str] = None,
+    bcc: Sequence[str] = (),
 ) -> EnvioOut:
     """Shared by the inbox and the MCP: HTTP errors without the password."""
     try:
@@ -210,6 +216,7 @@ def enviar_ahora(
             firma=firma,
             adjuntos=adjuntos,
             cuerpo_html=cuerpo_html,
+            bcc=bcc,
         )
     except servicio.EnvioError as e:
         raise HTTPException(status_code=502, detail=f"El servidor de mail no aceptó el envío: {e}") from None
@@ -283,7 +290,7 @@ def _enviar(
         borrador = _mi_borrador(db, usuario, pedido.borrador_id)
         buzon_id, para, cc = borrador.buzon_id, list(borrador.para or []), list(borrador.cc or [])
         asunto, cuerpo, respuesta = borrador.asunto or "", borrador.cuerpo or "", borrador.en_respuesta_a
-        firma = borrador.firma
+        firma, bcc = borrador.firma, list(borrador.bcc or [])
         if not para:
             raise HTTPException(status_code=422, detail="El borrador no tiene destinatario")
     else:
@@ -291,7 +298,7 @@ def _enviar(
             raise HTTPException(status_code=422, detail="Faltan el buzón o el destinatario")
         buzon_id, para, cc = pedido.buzon_id, [str(p) for p in pedido.para], [str(c) for c in pedido.cc]
         asunto, cuerpo, respuesta = pedido.asunto, pedido.cuerpo, pedido.en_respuesta_a
-        firma = _firma_limpia(pedido.firma)
+        firma, bcc = _firma_limpia(pedido.firma), [str(c) for c in pedido.bcc]
     buzon = mi_buzon(db, usuario, buzon_id)
     original = original_de(db, usuario, buzon, respuesta)
     borrador_id = borrador.id if borrador is not None else None
@@ -309,12 +316,13 @@ def _enviar(
         firma=firma,
         adjuntos=adjuntos,
         cuerpo_html=pedido.cuerpo_html,
+        bcc=bcc,
     )
     if borrador_id is not None:
         db.query(MailBorrador).filter(MailBorrador.id == borrador_id).delete()
         db.commit()
     try:
-        resultado.whatsapp_sin_responder = chats_a_ofrecer(db, usuario, para + cc, cliente_original)
+        resultado.whatsapp_sin_responder = chats_a_ofrecer(db, usuario, para + cc + bcc, cliente_original)
     except Exception as e:  # noqa: BLE001 - the mail is out: an offer that fails must not look like a failed send
         db.rollback()
         logger.warning("mail: no se pudieron buscar los WhatsApp sin responder: %s", type(e).__name__)
@@ -356,6 +364,7 @@ def crear_borrador(
         en_respuesta_a=original.id if original else None,
         para=[str(p) for p in pedido.para],
         cc=[str(c) for c in pedido.cc],
+        bcc=[str(c) for c in pedido.bcc],
         asunto=pedido.asunto,
         cuerpo=pedido.cuerpo,
         firma=_firma_limpia(pedido.firma),
@@ -378,7 +387,7 @@ def editar_borrador(
 ) -> BorradorOut:
     b = _mi_borrador(db, usuario, borrador_id)
     for campo, valor in cambio.model_dump(exclude_none=True, exclude={"firma"}).items():
-        setattr(b, campo, [str(v) for v in valor] if campo in ("para", "cc") else valor)
+        setattr(b, campo, [str(v) for v in valor] if campo in ("para", "cc", "bcc") else valor)
     if "firma" in cambio.model_fields_set:
         b.firma = _firma_limpia(cambio.firma)
     db.commit()
