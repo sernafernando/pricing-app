@@ -55,7 +55,7 @@ def _build(eng) -> None:
 
 def test_chains_on_main_head_and_keeps_a_single_head() -> None:
     script = _script_directory()
-    assert script.get_revision(REVISION).down_revision == "20270177_ml_coupon_seed_used"
+    assert script.get_revision(REVISION).down_revision == "20270182_anura_renovacion"
     [head] = script.get_heads()
     assert REVISION in {r.revision for r in script.walk_revisions(base="base", head=head)}
 

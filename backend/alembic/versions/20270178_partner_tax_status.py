@@ -2,7 +2,7 @@
 `afip_access_tickets`.
 
 Revision ID: 20270178_partner_tax_status
-Revises: 20270177_ml_coupon_seed_used
+Revises: 20270182_anura_renovacion
 Create Date: 2026-12-23
 
 Owner 23/12: "hay que hacer el padrón propio". Four new tables, nothing existing is rewritten or locked:
@@ -20,7 +20,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "20270178_partner_tax_status"
-down_revision: Union[str, None] = "20270177_ml_coupon_seed_used"
+down_revision: Union[str, None] = "20270182_anura_renovacion"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
