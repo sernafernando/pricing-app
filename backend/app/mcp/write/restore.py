@@ -79,15 +79,14 @@ def clasica(db: Session, usuario_id: int, item_id: int, antes: dict[str, Any]) -
 
 def sugerido_sin_valor_propio(db: Session, usuario_id: int, item_id: int, antes: dict[str, Any]) -> None:
     """The product had no Sugerido of its own (none, or its brand's): take away the one the action set."""
-    from app.api.endpoints.markups_tienda import _resolver_markup_gremio
+    from app.api.endpoints.markups_tienda import solo_tiene_sugerido
 
     _require(db, usuario_id, tienda.PERMISO_SUGERIDO)
     fila = db.query(MarkupTiendaProducto).filter(MarkupTiendaProducto.item_id == item_id).with_for_update().first()
     if fila is None:
         return
     marca = db.query(ProductoERP.marca).filter(ProductoERP.item_id == item_id).scalar()
-    intacta = not fila.notas and float(fila.markup_porcentaje) == float(_resolver_markup_gremio(db, marca))
-    if antes.get("fila_propia") is False and intacta:
+    if antes.get("fila_propia") is False and solo_tiene_sugerido(db, fila, marca):
         db.delete(fila)  # the row exists only because of the action
     else:
         fila.markup_sugerido = None
