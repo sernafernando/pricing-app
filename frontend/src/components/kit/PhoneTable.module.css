@@ -30,7 +30,7 @@
     z-index: 1;
     box-sizing: border-box;
     min-width: 96px;
-    max-width: 42vw;
+    max-width: var(--phone-table-fixed, 42vw);
     background: var(--cf-bg-card);
     box-shadow: 6px 0 8px -6px var(--cf-border-strong);
     white-space: normal;

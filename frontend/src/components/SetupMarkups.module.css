@@ -608,6 +608,15 @@
 
 /* Responsive */
 @media (max-width: 768px) {
+  /* Tienda's own frame already takes 80px of the phone: the room goes to the tables. */
+  .container {
+    padding: 0;
+  }
+
+  .section {
+    padding: 12px;
+  }
+
   .statsGrid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 8px;
@@ -664,6 +673,7 @@
 
   .tableContainer {
     max-height: 300px;
+    --phone-table-fixed: 120px;
   }
 }
 
@@ -746,6 +756,11 @@
 @media (max-width: 768px) {
   .table .brandName {
     display: table-cell;
+  }
+
+  /* Whole, on the lines it needs: two brands that start alike must not look the same. */
+  .brandName strong {
+    white-space: normal;
   }
 
   .brandName .brandId {

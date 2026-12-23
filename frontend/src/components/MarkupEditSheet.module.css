@@ -1,0 +1,41 @@
+/* The number and its buttons in one line: with the keyboard open they are the part that must stay in sight. */
+.form {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--spacing-sm);
+  margin: 0;
+}
+
+.campo {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  gap: var(--spacing-xs);
+  min-width: 0;
+  color: var(--cf-text-secondary);
+  font-size: var(--font-sm);
+}
+
+/* 16px: iOS zooms in on anything smaller. */
+.input {
+  box-sizing: border-box;
+  width: 100%;
+  height: 44px;
+  padding: 0 var(--spacing-sm);
+  border: 2px solid var(--cf-accent-blue);
+  border-radius: var(--radius-md);
+  background: var(--cf-bg-card);
+  color: var(--cf-text-primary);
+  font-size: 16px;
+  font-weight: var(--font-semibold);
+}
+
+.cancelar {
+  composes: btn-tesla ghost sm from '../styles/buttons-tesla.css';
+  min-height: 44px;
+}
+
+.guardar {
+  composes: btn-tesla outline-subtle-primary sm from '../styles/buttons-tesla.css';
+  min-height: 44px;
+}

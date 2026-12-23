@@ -38,8 +38,8 @@ const CLIENTE = {
   comp_id: 1, cust_id: 1000, cust_name: 'Distribuidora Inventada Del Sur SRL', cust_taxnumber: '30-00000000-0', cust_email: 'persona@example.com', cust_phone1: '11 5555-0000',
   vendedor_cliente: { asignable: true, sm_id: 9, nombre: 'Vendedor Inventado De Nombre Larguísimo Zona Sur Mayoristas' }, cust_city: 'Ciudad Inventada', state_desc: 'Buenos Aires', fc_desc: 'Responsable Inscripto', sm_name: 'Vendedor Inventado', cust_inactive: false,
 };
-const PRODUCTO = { item_id: 5, codigo: '7790000000010', descripcion: 'Router inventado de doble banda', marca: 'Marca Inventada', markup_porcentaje: 12.5, activo: true };
-const MARCA = { comp_id: 1, brand_id: 3, brand_desc: 'Marca Inventada', markup_porcentaje: 21.4, markup_sugerido: 18, activo: true };
+const PRODUCTO = { item_id: 5, codigo: '7790000000010', descripcion: 'Router inventado de doble banda con antenas externas y soporte de pared', markup_id: 11, markup_sugerido: 18, marca: 'Marca Inventada', markup_porcentaje: 12.5, activo: true };
+const MARCA = { comp_id: 1, brand_id: 3, brand_desc: 'Marca Inventada De Nombre Largo', markup_id: 4, markup_activo: true, markup_porcentaje: 21.4, markup_sugerido: 18, activo: true };
 const ITEM = { id: 7, caso_id: 1, numero_caso: 'RMA-0001', serial_number: '7790000001210', producto_desc: 'Router inventado de doble banda', listo_envio_cliente: true, listo_envio_proveedor: true };
 const ENVIO = {
   cust_id: 1000, cliente: { nombre: 'Distribuidora Inventada' }, supp_id: 5, proveedor: { nombre: 'Proveedor Inventado' }, proveedor_nombre: 'Proveedor Inventado',
@@ -196,6 +196,9 @@ describe.each([
     seToca(document.querySelector('[aria-label="Cerrar modal"]'));
     const vendedor = document.querySelector('select[aria-label="Vendedor del cliente"]');
     expect(vendedor.getBoundingClientRect().right).toBeLessThanOrEqual(vendedor.closest('[class*="section"]').getBoundingClientRect().right + 1);
+    // What the browser's bar leaves: the card never fills more than that (its title and Cerrar would be cut).
+    const ficha = document.querySelector('[aria-label="Cerrar modal"]').closest('[class*="modal"]');
+    expect(getComputedStyle(ficha).maxHeight).toBe(`${window.innerHeight - 16}px`);
     vendedor.scrollIntoView({ block: 'center' });
     await shot(`clientes-detalle-${ancho}-${theme}`);
   });
@@ -203,7 +206,7 @@ describe.each([
   it('Setup Markups: fits, and both tables reach their buttons with the brand or the product pinned', async () => {
     const screen = await pantalla(ancho, alto, theme, <div style={{ padding: 32 }}><SetupMarkups /></div>);
     await expect.poll(() => tablas().length).toBe(2);
-    await expect.element(screen.getByText('Marca Inventada').first()).toBeInTheDocument();
+    await expect.element(screen.getByText('Marca Inventada De Nombre Largo').first()).toBeInTheDocument();
     sinAnchoDeMas();
     const cifras = screen.getByText('Markup Promedio').element().closest('[class*="statCard"]');
     expect(cifras.getBoundingClientRect().right).toBeLessThanOrEqual(cifras.parentElement.getBoundingClientRect().right + 1);
@@ -212,6 +215,73 @@ describe.each([
     await shot(`markups-tabla-${ancho}-${theme}`);
     llegaAlFinal(tablas()[1], tablas()[1].querySelectorAll('thead th')[1].textContent.trim());
     expect(api.post).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [0, 'Markup Gremio', '/markups-tienda/brands/1/3/markup', 'markup_porcentaje'],
+    [0, 'Sugerido', '/markups-tienda/brands/1/3/markup', 'markup_sugerido'],
+    [1, 'Markup Gremio', '/markups-tienda/productos/5/markup', 'markup_porcentaje'],
+    [1, 'Sugerido', '/markups-tienda/productos/5/markup', 'markup_sugerido'],
+  ])('Setup Markups, table %i, %s: the number being typed, its Save and its Cancel are on screen together', async (cual, columna, url, campo) => {
+    api.post.mockResolvedValue({ data: {} });
+    const screen = await pantalla(ancho, alto, theme, <div style={{ padding: 32 }}><SetupMarkups /></div>);
+    await expect.poll(() => tablas().length).toBe(2);
+    const tabla = tablas()[cual];
+    const titulos = [...tabla.querySelectorAll('thead th')].map((th) => th.textContent.trim());
+    const fila = tabla.querySelector('tbody tr');
+    const nombre = fila.children[1].querySelector('strong')?.textContent ?? fila.children[1].textContent;
+    const valor = fila.children[titulos.findIndex((t) => t.startsWith(columna))].querySelector('[class*="markupDisplay"]');
+    // The keyboard takes the lower half of a phone: everything must fit in what is left.
+    const abrir = async () => {
+      valor.click();
+      await expect.poll(() => document.activeElement?.tagName).toBe('INPUT');
+      await page.viewport(ancho, Math.round(alto * 0.55));
+    };
+    await abrir();
+    const dialogo = screen.getByRole('dialog', { name: nombre });
+    await expect.element(dialogo).toBeVisible();
+    expect(tabla.querySelectorAll('input:not([type="checkbox"])')).toHaveLength(0);
+    const numero = document.activeElement;
+    const guardar = dialogo.getByRole('button', { name: 'Guardar' });
+    const cancelar = dialogo.getByRole('button', { name: 'Cancelar' });
+    [numero, guardar.element(), cancelar.element()].forEach(seToca);
+    expect(numero.scrollWidth).toBeLessThanOrEqual(numero.clientWidth);
+    await shot(`markups-editar-${cual}-${campo}-${ancho}-${theme}`);
+
+    // Cancel saves nothing.
+    cancelar.element().click();
+    await expect.poll(() => document.querySelector('[role="dialog"]')).toBeNull();
+    expect(api.post).not.toHaveBeenCalled();
+
+    // A comma is a decimal, and letters never get in.
+    await abrir();
+    await dialogo.getByRole('textbox').fill('12,75');
+    await dialogo.getByRole('button', { name: 'Guardar' }).click();
+    await expect.poll(() => api.post.mock.calls.length).toBe(1);
+    expect(api.post.mock.calls[0][0]).toBe(url);
+    expect(api.post.mock.calls[0][1][campo]).toBe(12.75);
+    await expect.poll(() => document.querySelector('[role="dialog"]')).toBeNull();
+  });
+
+  it('Setup Markups: the pencil and the bin of a row can be tapped in both tables', async () => {
+    await pantalla(ancho, alto, theme, <div style={{ padding: 32 }}><SetupMarkups /></div>);
+    await expect.poll(() => tablas().length).toBe(2);
+    for (const tabla of tablas()) {
+      const caja = tabla.parentElement;
+      caja.scrollIntoView({ block: 'center' });
+      caja.scrollLeft = caja.scrollWidth;
+      const fija = tabla.querySelector('tbody tr').children[1].getBoundingClientRect();
+      const botones = [...tabla.querySelectorAll('tbody tr:first-child td:last-child button')];
+      expect(botones).toHaveLength(2);
+      const nombre = tabla.querySelector('tbody tr').children[1];
+      [nombre, ...nombre.querySelectorAll('strong')].forEach((e) => expect(e.scrollWidth).toBeLessThanOrEqual(e.clientWidth || e.scrollWidth));
+      expect(Math.max(...[...nombre.querySelectorAll('strong')].map((e) => e.getBoundingClientRect().right), 0)).toBeLessThanOrEqual(fija.right);
+      botones.forEach((boton) => {
+        expect(boton.getBoundingClientRect().left).toBeGreaterThanOrEqual(fija.right);
+        seToca(boton);
+      });
+    }
+    await shot(`markups-botones-${ancho}-${theme}`);
   });
 
   it('Tienda, the previous table: the advanced filters never widen the page', async () => {

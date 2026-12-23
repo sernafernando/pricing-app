@@ -1,6 +1,7 @@
 /* ModalDetalleCliente - CF Design System */
 
 .overlay {
+  composes: overlay from '../styles/phone.module.css';
   position: fixed;
   inset: 0;
   background: rgba(0, 0, 0, 0.6);
@@ -24,7 +25,7 @@
 }
 
 .modal {
-  composes: fields screen from '../styles/phone.module.css';
+  composes: modal screen from '../styles/phone.module.css';
   background: var(--cf-bg-card);
   border: 1px solid var(--cf-border-subtle);
   border-radius: var(--radius-xl);
@@ -76,6 +77,7 @@
 }
 
 .body {
+  composes: modalBody from '../styles/phone.module.css';
   padding: var(--spacing-lg);
   overflow-y: auto;
   flex: 1;

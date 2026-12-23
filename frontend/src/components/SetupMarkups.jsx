@@ -1,16 +1,19 @@
 import { useState, useEffect } from 'react';
 import api from '../services/api';
+import useIsPhone from '../hooks/useIsPhone';
 import { useToast } from '../hooks/useToast';
 import Toast from './Toast';
 import WebTransfAjustes from './WebTransfAjustes';
 import SearchInput from './SearchInput';
 import { Check, CreditCard, Pencil, Store, X } from 'lucide-react';
+import MarkupEditSheet from './MarkupEditSheet';
 import MarkupMarcasMasivo from './MarkupMarcasMasivo';
 import { claveMarca, formatoNumero } from './claveMarca';
 import PhoneTable from './kit/PhoneTable';
 import styles from './SetupMarkups.module.css';
 
 export default function SetupMarkups() {
+  const telefono = useIsPhone();
   // Estados para marcas
   const [brands, setBrands] = useState([]);
   const [loadingBrands, setLoadingBrands] = useState(false);
@@ -387,6 +390,39 @@ export default function SetupMarkups() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [busquedaMarca, soloConMarkup]);
 
+  // On a phone the markup being edited opens in a sheet instead of inside its cell: the same state and the same saves.
+  const marcaDe = (clave) => clave && brands.find((b) => b.comp_id === clave.comp_id && b.brand_id === clave.brand_id);
+  const edicionEnCurso = () => {
+    const marcaGremio = marcaDe(editandoMarkupMarca);
+    if (marcaGremio) {
+      return {
+        nombre: marcaGremio.brand_desc, campo: 'Markup Gremio', value: markupTempMarca, onChange: setMarkupTempMarca,
+        onSave: () => guardarMarkupMarca(marcaGremio), onClose: cancelarEdicionMarca,
+      };
+    }
+    const marcaSugerido = marcaDe(editandoSugeridoMarca);
+    if (marcaSugerido) {
+      return {
+        nombre: marcaSugerido.brand_desc, campo: 'Sugerido', value: sugeridoTempMarca, onChange: setSugeridoTempMarca,
+        onSave: () => guardarSugeridoMarca(marcaSugerido), onClose: cancelarEdicionSugeridoMarca,
+      };
+    }
+    // A product just picked from the search (no markup yet) keeps its own form above the table.
+    if (editandoMarkupProducto?.markup_id) {
+      return {
+        nombre: editandoMarkupProducto.descripcion, detalle: editandoMarkupProducto.codigo, campo: 'Markup Gremio',
+        value: markupTempProducto, onChange: setMarkupTempProducto,
+        onSave: () => guardarMarkupProducto(editandoMarkupProducto), onClose: () => setEditandoMarkupProducto(null),
+      };
+    }
+    const producto = productosConMarkup.find((p) => p.item_id === editandoSugeridoProducto);
+    return producto && {
+      nombre: producto.descripcion, detalle: producto.codigo, campo: 'Sugerido', value: sugeridoTempProducto,
+      onChange: setSugeridoTempProducto, onSave: () => guardarSugeridoProducto(producto), onClose: () => setEditandoSugeridoProducto(null),
+    };
+  };
+  const edicion = telefono ? edicionEnCurso() : null;
+
   return (
     <div className={styles.container}>
       {/* Header con estadísticas */}
@@ -646,7 +682,7 @@ export default function SetupMarkups() {
                         <span className={styles.brandId}>ID: {brand.brand_id}</span>
                       </td>
                       <td>
-                        {editandoMarkupMarca?.comp_id === brand.comp_id && editandoMarkupMarca?.brand_id === brand.brand_id ? (
+                        {!telefono && editandoMarkupMarca?.comp_id === brand.comp_id && editandoMarkupMarca?.brand_id === brand.brand_id ? (
                           <div className={styles.editInput}>
                             <input
                               type="number"
@@ -679,7 +715,7 @@ export default function SetupMarkups() {
                         )}
                       </td>
                       <td>
-                        {editandoSugeridoMarca?.comp_id === brand.comp_id && editandoSugeridoMarca?.brand_id === brand.brand_id ? (
+                        {!telefono && editandoSugeridoMarca?.comp_id === brand.comp_id && editandoSugeridoMarca?.brand_id === brand.brand_id ? (
                           <div className={styles.editInput}>
                             <input
                               type="number"
@@ -733,7 +769,7 @@ export default function SetupMarkups() {
                         )}
                       </td>
                       <td>
-                        {editandoMarkupMarca?.comp_id === brand.comp_id && editandoMarkupMarca?.brand_id === brand.brand_id ? (
+                        {!telefono && editandoMarkupMarca?.comp_id === brand.comp_id && editandoMarkupMarca?.brand_id === brand.brand_id ? (
                           <div className={styles.actions}>
                             <button
                               onClick={() => guardarMarkupMarca(brand)}
@@ -882,7 +918,7 @@ export default function SetupMarkups() {
                     <td className={styles.descripcionCell}>{producto.descripcion}</td>
                     <td>{producto.marca}</td>
                     <td>
-                      {editandoMarkupProducto?.item_id === producto.item_id ? (
+                      {!telefono && editandoMarkupProducto?.item_id === producto.item_id ? (
                         <div className={styles.editInput}>
                           <input
                             type="number"
@@ -911,7 +947,7 @@ export default function SetupMarkups() {
                       )}
                     </td>
                     <td>
-                      {editandoSugeridoProducto === producto.item_id ? (
+                      {!telefono && editandoSugeridoProducto === producto.item_id ? (
                         <div className={styles.editInput}>
                           <input
                             type="number"
@@ -955,7 +991,7 @@ export default function SetupMarkups() {
                       )}
                     </td>
                     <td>
-                      {editandoMarkupProducto?.item_id === producto.item_id ? (
+                      {!telefono && editandoMarkupProducto?.item_id === producto.item_id ? (
                         <div className={styles.actions}>
                           <button onClick={() => guardarMarkupProducto(producto)} className={`${styles.btn} ${styles.btnSave}`}>✓</button>
                           <button onClick={() => setEditandoMarkupProducto(null)} className={`${styles.btn} ${styles.btnCancel}`}>✕</button>
@@ -980,6 +1016,8 @@ export default function SetupMarkups() {
           </PhoneTable>
         )}
       </div>
+
+      {edicion && <MarkupEditSheet {...edicion} />}
 
       <Toast toast={toast} onClose={hideToast} />
     </div>

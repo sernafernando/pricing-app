@@ -8,7 +8,7 @@
 
 - En **RMA Seguimiento**, la ventana del caso entra en la pantalla: se ven el título, la cruz, todas las solapas y los botones **Guardar**, **Cancelar** y **Eliminar caso**.
 - En **Clientes**, la tabla se corre de costado y se ven todas sus columnas, con el nombre siempre a la vista.
-- En **Tienda → Setup Markups**, se llega a los botones de editar y borrar de cada marca y de cada producto.
+- En **Tienda → Setup Markups**, se llega a los botones de editar y borrar de cada marca y de cada producto. El markup se edita en una ficha que muestra juntos el nombre, el número y **Guardar**.
 
 ## Cómo se usa
 
@@ -17,4 +17,4 @@
 3. Deslizá la tabla de costado para ver más columnas.
 4. Tocá un caso de RMA, o el nombre de un cliente, para abrir su ventana.
 
-> Deslizar una tabla nunca cambia un markup: para editarlo hay que tocar su botón o su valor.
+> Deslizar una tabla nunca cambia un markup: hay que tocarlo, escribir el número y tocar **Guardar**.
