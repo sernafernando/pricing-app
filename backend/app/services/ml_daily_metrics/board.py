@@ -361,7 +361,7 @@ class AuditScope:
     """The Auditoría de stock's own filters on the board (auditoria-kpis-metricas): what "Promo aplicada" and "Ocultar
     sin stock" leave, resolved by the router. It narrows the UNIVERSE of pairs, once, where the PM scope does, so the
     KPIs, their series and every chip count read the same pairs. `None` = that filter is off; an empty set keeps
-    nothing."""
+    nothing, except in `sin_promo`, which leaves out: an empty one keeps everything."""
 
     # "Ocultar sin stock": the products whose audit row has stock (`stock_audit.stocked_products`), on every pair.
     products: Optional[FrozenSet[int]] = None

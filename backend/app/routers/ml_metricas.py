@@ -852,7 +852,8 @@ def _with_audit_scope(
     )
     fuera_products = None
     if f.canal != "ml" and (promo_aplicada is not None or by_publication):
-        # On Todo the store, status and type narrow the ML sales only, as on Métricas.
+        # On Todo the store, status and type narrow the ML sales only, as on Métricas. The search stays out: the board
+        # already applies it to the fuera lines, which can match it with no publication that does.
         fuera_products = stock_audit.filtered_products(db, replace(shown, q=None) if by_publication else promo_only)
     return replace(
         f,
