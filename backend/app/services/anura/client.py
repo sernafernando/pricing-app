@@ -2,8 +2,9 @@
 
 Token rule (handoffs/anura-token-flujo.md): Anura DISABLES the API when the client_credentials (offline) token is
 requested repeatedly, so this module never sends that grant (only `renovacion` does, with its limits). It turns the
-offline token (the stored one, or `ANURA_REFRESH_TOKEN`) into a 300 s access token with `grant_type=refresh_token`, and reuses it until it
-nearly expires. A refused refresh (a 4xx other than 429) raises `AnuraTokenError`: the worker renews the token. A 429 raises `AnuraRateLimitError`: transient, the refresh token is kept and the next run retries.
+offline token (the stored one, or `ANURA_REFRESH_TOKEN`) into a 300 s access token with `grant_type=refresh_token`,
+and reuses it until it nearly expires. A refused refresh (a 4xx other than 429) raises `AnuraTokenError`: the worker
+renews the token. A 429 raises `AnuraRateLimitError`: transient, the refresh token is kept and the next run retries.
 
 Calls: GET only. Errors carry the call name and the HTTP status (or the exception type), never a URL, a body, a token,
 a number or a name, and never chain the original exception. A refused token also carries the OAuth error code and

@@ -26,8 +26,9 @@ from app.services.anura.llamadas import SessionFactory
 logger = logging.getLogger(__name__)
 
 
-def configurado() -> bool:
-    return bool(settings.ANURA_CLIENT_ID and settings.ANURA_CLIENT_PASSWORD)
+def configurado(config: Any = None) -> bool:
+    config = config or settings
+    return bool(config.ANURA_CLIENT_ID and config.ANURA_CLIENT_PASSWORD)
 
 
 def construir_tokens(

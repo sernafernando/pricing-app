@@ -4,14 +4,15 @@ No cron: a schedule-only handler on the main worker (`pricing-worker.service` / 
 slow Anura never delays `order_metrics.drain`. The first runs are the backfill (`app.services.anura.llamadas`).
 Read-only toward Anura. Unset `ANURA_CLIENT_ID` / `ANURA_CLIENT_PASSWORD` = nothing runs.
 
-Token (S5): the access token is cached in this handler across runs. When Anura refuses the offline token (it
-ends the session at about 20 days), `app.services.anura.renovacion` gets a new one, within its hard limits, and the
-sync resumes in the same run; it also renews it ahead, at night. While it cannot, the runs do not call Anura, except
-one plain refresh a day in case the token works again. Only production requests a token. When Anura rotates the refresh token, the new one is stored in `anura_credencial`
-(`app.services.anura.credencial`) and used from then on, also after a restart, until the owner loads a different
-`ANURA_REFRESH_TOKEN`. A 429 on the token is not a refusal: the same token is retried next run, and the owner is alerted of a 429
-only when it lasts `RATE_LIMIT_ALERTA_CORRIDAS` runs in a row. A network error or a failed call is only retried on
-the next run. Errors are reported by status code or exception type: never a token, a number or a name.
+Token (S5): the access token is cached in this handler across runs. When Anura refuses the offline token (it ends the
+session at about 20 days), `app.services.anura.renovacion` gets a new one, within its hard limits, and the sync
+resumes in the same run; it also renews it ahead, at night. While it cannot, the runs do not call Anura, except one
+plain refresh a day in case the token works again. Only production requests a token. When Anura rotates the refresh
+token, the new one is stored in `anura_credencial` (`app.services.anura.credencial`) and used from then on, also after
+a restart, until the owner loads a different `ANURA_REFRESH_TOKEN`. A 429 on the token is not a refusal: the same
+token is retried next run, and the owner is alerted of a 429 only when it lasts `RATE_LIMIT_ALERTA_CORRIDAS` runs in a
+row. A network error or a failed call is only retried on the next run. Errors are reported by status code or exception
+type: never a token, a number or a name.
 """
 
 from __future__ import annotations
@@ -40,10 +41,6 @@ ALERTA_RATE_LIMIT = (
     "Pricing: Anura responde 429 (demasiados pedidos) al renovar el acceso desde hace una hora. La lectura de "
     "llamadas sigue reintentando cada 5 minutos con el mismo token; si no se normaliza, consultar con Anura."
 )
-
-
-def _configured() -> bool:
-    return bool(settings.ANURA_CLIENT_ID and settings.ANURA_CLIENT_PASSWORD)
 
 
 class AnuraLlamadasHandler:
@@ -80,7 +77,7 @@ class AnuraLlamadasHandler:
         return self._tokens
 
     def run(self, ctx: WorkerContext) -> JobResult:
-        if not _configured():
+        if not acceso.configurado(settings):
             return JobResult(success=True, detail={"skipped": "anura_not_configured"})
         if self._rechazado and self._now() - self._rechazado[1] >= REINTENTO_RECHAZADO:
             self._rechazado = None

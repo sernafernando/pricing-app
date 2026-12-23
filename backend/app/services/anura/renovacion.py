@@ -66,10 +66,6 @@ ALERTA_DETENIDA = (
 class Resultado:
     estado: str
 
-    @property
-    def utilizable(self) -> bool:
-        return self.estado in (RENOVADA, YA_RENOVADA)
-
 
 def _pendiente(estado: Optional[AnuraRenovacion], env_token: Optional[str]) -> bool:
     """A new token is stored and still has to be tried (unless a person loaded another one meanwhile)."""
