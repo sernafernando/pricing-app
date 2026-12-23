@@ -43,7 +43,8 @@ from app.models.compra_evento import CompraEvento
 from app.models.pedido_compra import PedidoCompra
 from app.services.oc_mirror_sync_service import reabrir_si_quedo_pendiente
 from app.services.oc_recibido import bloquear_pedidos_de_oc, fijar_sobrante, fmt, recibido_en_pricing_por_pod, sobrante
-from app.scripts._single_run import erp_rows, record_failure, record_rows, single_run
+from app.scripts._single_run import record_failure, record_rows, single_run
+from app.services.gbp.lectura import erp_rows
 
 # URL del endpoint gbp-parser
 GBP_PARSER_URL = "http://localhost:8002/api/gbp-parser"

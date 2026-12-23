@@ -17,7 +17,7 @@ from app.models.tb_item import TBItem
 from app.models.tb_subcategory import TBSubCategory
 from app.services.tn_vinculaciones.encolar import MOTIVO_STOCK, encolar_tn_sin_frenar
 from app.utils.text import decode_html_entities
-from app.scripts._single_run import erp_rows
+from app.services.gbp.lectura import erp_rows
 
 logger = logging.getLogger(__name__)
 

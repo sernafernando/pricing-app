@@ -19,7 +19,7 @@ import requests
 from sqlalchemy.orm import Session
 from app.core.database import SessionLocal
 from app.models.tb_salesman import TBSalesman
-from app.scripts._single_run import erp_rows
+from app.services.gbp.lectura import erp_rows
 import logging
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")

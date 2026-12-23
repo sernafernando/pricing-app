@@ -30,7 +30,7 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.database import SessionLocal, get_background_db
 from app.models.tb_price_list_items import TbPriceListItems
-from app.scripts._single_run import erp_rows
+from app.services.gbp.lectura import erp_rows
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
 logger = logging.getLogger(__name__)

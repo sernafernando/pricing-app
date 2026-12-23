@@ -47,15 +47,6 @@ def record_rows(step: str, failed: int, total: int) -> None:
         record_failure(f"{step}: {failed} de {total} filas con error")
 
 
-def erp_rows(answer: object) -> list:
-    """The rows of a gbp-parser answer. An ERP failure also comes as a 200, with one `error` or `raw` row: it raises."""
-    if not isinstance(answer, list):
-        raise ValueError(f"unexpected ERP answer: {str(answer)[:200]}")
-    if len(answer) == 1 and (not isinstance(answer[0], dict) or {"error", "raw"} & answer[0].keys()):
-        raise ValueError(f"the ERP answered with an error: {str(answer[0])[:200]}")
-    return answer
-
-
 @contextmanager
 def single_run(script: str, *, wait_seconds: float = WAIT_SECONDS, poll_seconds: float = 0.5) -> Iterator[None]:
     path = Path(script).resolve()

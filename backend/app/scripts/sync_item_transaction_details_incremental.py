@@ -25,7 +25,8 @@ from app.core.database import SessionLocal
 import app.models  # noqa
 from app.models.item_transaction import ItemTransaction
 from app.models.item_transaction_detail import ItemTransactionDetail
-from app.scripts._single_run import erp_rows, record_failure
+from app.scripts._single_run import record_failure
+from app.services.gbp.lectura import erp_rows
 
 
 async def sync_details_incremental(db: Session):

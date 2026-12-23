@@ -25,7 +25,8 @@ from app.core.database import SessionLocal
 # Importar todos los modelos para evitar problemas de dependencias circulares
 import app.models  # noqa
 from app.models.mercadolibre_item_publicado import MercadoLibreItemPublicado
-from app.scripts._single_run import erp_rows, record_failure, record_rows
+from app.scripts._single_run import record_failure, record_rows
+from app.services.gbp.lectura import erp_rows
 
 API_URL = "http://localhost:8002/api/gbp-parser"
 

@@ -31,7 +31,8 @@ from sqlalchemy.orm import Session
 from sqlalchemy import and_, text
 from app.core.database import SessionLocal
 from app.models.commercial_transaction import CommercialTransaction
-from app.scripts._single_run import erp_rows, record_failure, record_rows, single_run
+from app.scripts._single_run import record_failure, record_rows, single_run
+from app.services.gbp.lectura import erp_rows
 from app.services.ct_cabecera_gbp import cabecera_desde_gbp, insertar_si_falta
 import logging
 from uuid import UUID

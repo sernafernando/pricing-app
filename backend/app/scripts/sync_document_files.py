@@ -18,7 +18,7 @@ sys.path.insert(0, str(backend_dir))
 import requests
 from app.core.database import SessionLocal
 from app.models.tb_document_file import TBDocumentFile
-from app.scripts._single_run import erp_rows
+from app.services.gbp.lectura import erp_rows
 import logging
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")

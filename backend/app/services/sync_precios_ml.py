@@ -1,7 +1,7 @@
 import requests
 from app.core.database import get_background_db
 from app.models.precio_ml import PrecioML
-from app.scripts._single_run import erp_rows
+from app.services.gbp.lectura import erp_rows
 from datetime import UTC, datetime
 
 PRICELISTS = {4: "Clásica", 17: "ML PREMIUM 3C", 14: "ML PREMIUM 6C", 13: "ML PREMIUM 9C", 23: "ML PREMIUM 12C"}

@@ -25,7 +25,8 @@ from sqlalchemy.orm import Session
 from sqlalchemy import and_
 from app.core.database import SessionLocal
 from app.models.item_cost_list import ItemCostList
-from app.scripts._single_run import erp_rows, record_failure, record_rows
+from app.scripts._single_run import record_failure, record_rows
+from app.services.gbp.lectura import erp_rows
 
 
 def fetch_item_cost_list_from_erp():

@@ -27,7 +27,8 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.logging import get_logger
 from app.models.commercial_transaction import CommercialTransaction
-from app.scripts._single_run import erp_rows, record_rows
+from app.scripts._single_run import record_rows
+from app.services.gbp.lectura import erp_rows
 from app.services.ct_cabecera_gbp import cabecera_desde_gbp, insertar_si_falta
 
 logger = get_logger(__name__)

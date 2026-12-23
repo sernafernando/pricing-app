@@ -26,7 +26,8 @@ from app.core.database import SessionLocal
 import app.models  # noqa
 from app.models.commercial_transaction import CommercialTransaction
 from app.services.ct_cabecera_gbp import cabecera_desde_gbp, insertar_si_falta
-from app.scripts._single_run import erp_rows, record_failure
+from app.scripts._single_run import record_failure
+from app.services.gbp.lectura import erp_rows
 
 
 async def sync_transacciones_incrementales(db: Session, batch_size: int = 1000):

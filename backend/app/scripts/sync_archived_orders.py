@@ -37,7 +37,8 @@ from sqlalchemy.orm import Session
 
 from app.core.database import SessionLocal
 from app.models.sale_order_header import SaleOrderHeader
-from app.scripts._single_run import erp_rows, record_failure, single_run
+from app.scripts._single_run import record_failure, single_run
+from app.services.gbp.lectura import erp_rows
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
 logger = logging.getLogger(__name__)

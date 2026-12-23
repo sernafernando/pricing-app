@@ -39,7 +39,8 @@ from app.models.sale_order_header import SaleOrderHeader
 from app.models.sale_order_detail import SaleOrderDetail
 from app.models.sale_order_header_history import SaleOrderHeaderHistory
 from app.models.sale_order_detail_history import SaleOrderDetailHistory
-from app.scripts._single_run import erp_rows, record_failure, record_rows, single_run
+from app.scripts._single_run import record_failure, record_rows, single_run
+from app.services.gbp.lectura import erp_rows
 from app.services.sale_orders.superseded import detail_tracking_values, mark_superseded_lines
 
 # URL del endpoint gbp-parser

@@ -28,7 +28,8 @@ from app.core.database import SessionLocal
 
 import app.models  # noqa
 from app.models.mercadolibre_user_data import MercadoLibreUserData
-from app.scripts._single_run import erp_rows, record_failure
+from app.scripts._single_run import record_failure
+from app.services.gbp.lectura import erp_rows
 
 API_URL = "http://localhost:8002/api/gbp-parser"
 API_TIMEOUT = 120.0

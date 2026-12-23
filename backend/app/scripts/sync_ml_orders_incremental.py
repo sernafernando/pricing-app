@@ -25,7 +25,8 @@ from app.core.database import SessionLocal
 # Importar todos los modelos para evitar problemas de dependencias circulares
 import app.models  # noqa
 from app.models.mercadolibre_order_header import MercadoLibreOrderHeader
-from app.scripts._single_run import erp_rows, record_failure
+from app.scripts._single_run import record_failure
+from app.services.gbp.lectura import erp_rows
 
 
 async def sync_ml_orders_incremental(db: Session):
