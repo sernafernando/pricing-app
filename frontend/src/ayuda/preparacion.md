@@ -28,7 +28,7 @@ La lista de **Envíos Flex** se actualiza sola cuando cambian las etiquetas o ll
 ### En el celular
 
 - Las pestañas y las tablas se corren de costado con el dedo; en las tablas queda fija la columna que nombra la fila.
-- En **Preparación**, **Pedidos Pendientes**, **Códigos Postales** y la **Banlist**, tocá una fila para verla completa, con sus botones. En **Checkeo Colecta** tocar la fila sigue abriendo sus productos.
+- En **Preparación**, **Códigos Postales** y la **Banlist**, tocá una fila para verla completa, con sus botones. En **Pedidos Pendientes** tocar la fila sigue abriendo el detalle del pedido, y en **Checkeo Colecta**, sus productos.
 - Las ventanas (**Corregir ^LH**, **Banlist**, **+ Pre-armado**) entran en la pantalla con sus botones siempre a mano.
 
 ### Etiquetas ML

@@ -917,7 +917,7 @@ export default function TabPedidosExport() {
       ) : pedidos.length === 0 ? (
         <div className={styles.empty}>No hay pedidos con los filtros seleccionados</div>
       ) : (
-        <PhoneTable className={`table-container-tesla ${styles.tableShell}`} fixed={2} hint>
+        <PhoneTable className={`table-container-tesla ${styles.tableShell}`} fixed={2} rowSheet={false}>
           <table className="table-tesla">
             <thead className="table-tesla-head">
               <tr>
@@ -1124,7 +1124,7 @@ export default function TabPedidosExport() {
           <div className={styles.modalContent} onClick={(e) => e.stopPropagation()}>
             <div className={styles.modalHeader}>
               <h2>Pedido GBP: {pedidoSeleccionado.soh_id}</h2>
-              <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
+              <div className={styles.modalHeaderActions}>
                 {puedeImprimir && (
                   <button
                     onClick={() => setDocGenOpen(true)}
@@ -1425,26 +1425,28 @@ export default function TabPedidosExport() {
                 <div className={styles.cantidadTotal}>
                   Cantidad Total Items: {pedidoSeleccionado.total_items}
                 </div>
-                <table className={styles.itemsTable}>
-                  <thead>
-                    <tr>
-                      <th>Item ID</th>
-                      <th>Código</th>
-                      <th>Descripción</th>
-                      <th>Cantidad</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {pedidoSeleccionado.items && pedidoSeleccionado.items.map((item, idx) => (
-                      <tr key={`${pedidoSeleccionado.soh_id}-${item.item_id}-${idx}`}>
-                        <td>{item.item_id}</td>
-                        <td>{item.item_code || '—'}</td>
-                        <td>{item.item_desc || 'Sin descripción'}</td>
-                        <td className={styles.textCenter}>{item.cantidad}</td>
+                <PhoneTable fixed={3}>
+                  <table className={styles.itemsTable}>
+                    <thead>
+                      <tr>
+                        <th>Item ID</th>
+                        <th>Código</th>
+                        <th>Descripción</th>
+                        <th>Cantidad</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody>
+                      {pedidoSeleccionado.items && pedidoSeleccionado.items.map((item, idx) => (
+                        <tr key={`${pedidoSeleccionado.soh_id}-${item.item_id}-${idx}`}>
+                          <td>{item.item_id}</td>
+                          <td>{item.item_code || '—'}</td>
+                          <td>{item.item_desc || 'Sin descripción'}</td>
+                          <td className={styles.textCenter}>{item.cantidad}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </PhoneTable>
               </div>
             </div>
           </div>

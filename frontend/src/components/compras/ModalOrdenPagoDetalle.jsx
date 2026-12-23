@@ -20,6 +20,7 @@ import useComprasOP from '../../hooks/useComprasOP';
 import AdjuntosPanel from './AdjuntosPanel';
 import EstadoBadge from './_shared/EstadoBadge';
 import PanelNCsProveedor from './_shared/PanelNCsProveedor';
+import PhoneTable from '../kit/PhoneTable';
 import styles from './ModalOrdenPagoDetalle.module.css';
 
 const eventoIcon = (tipo) => {
@@ -261,7 +262,7 @@ export default function ModalOrdenPagoDetalle({ op, onClose, onEjecutarPago, onA
             {!detalle.imputaciones || detalle.imputaciones.length === 0 ? (
               <div className={styles.emptySection}>Sin imputaciones aún.</div>
             ) : (
-              <div className={styles.tableWrapper}>
+              <PhoneTable className={styles.tableWrapper} fixed={2}>
                 <table className={styles.table}>
                   <thead>
                     <tr>
@@ -290,7 +291,7 @@ export default function ModalOrdenPagoDetalle({ op, onClose, onEjecutarPago, onA
                     ))}
                   </tbody>
                 </table>
-              </div>
+              </PhoneTable>
             )}
 
             {/* ── Adjuntos ── */}

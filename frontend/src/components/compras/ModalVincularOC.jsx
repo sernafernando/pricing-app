@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { X, Loader2, Link2, AlertCircle } from 'lucide-react';
 import { usePermisos } from '../../contexts/PermisosContext';
 import api from '../../services/api';
+import PhoneTable from '../kit/PhoneTable';
 import styles from './ModalVincularOC.module.css';
 
 const formatDate = (isoStr) => {
@@ -142,7 +143,7 @@ export default function ModalVincularOC({ pedido, onClose, onVinculada }) {
               Solo se muestran OCs con al menos una línea sin procesar.
             </p>
 
-            <div className={styles.tableWrapper}>
+            <PhoneTable className={styles.tableWrapper} fixed={2} rowSheet={false}>
               <table className={styles.table}>
                 <thead>
                   <tr>
@@ -183,7 +184,7 @@ export default function ModalVincularOC({ pedido, onClose, onVinculada }) {
                   })}
                 </tbody>
               </table>
-            </div>
+            </PhoneTable>
           </>
         )}
 

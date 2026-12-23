@@ -21,6 +21,7 @@ import AdjuntosPanel from './AdjuntosPanel';
 import ModalVincularFacturaNC from './ModalVincularFacturaNC';
 import ModalAplicarNC from './ModalAplicarNC';
 import ModalNCLocal from './ModalNCLocal';
+import PhoneTable from '../kit/PhoneTable';
 import styles from './ModalNCLocalDetalle.module.css';
 
 const eventoIcon = (tipo) => {
@@ -459,7 +460,7 @@ export default function ModalNCLocalDetalle({ ncId, onClose }) {
                 Sin imputaciones aún. Esta NC está en estado crédito disponible.
               </div>
             ) : (
-              <div className={styles.tableWrapper}>
+              <PhoneTable className={styles.tableWrapper} fixed={2}>
                 <table className={styles.table}>
                   <thead>
                     <tr>
@@ -497,7 +498,7 @@ export default function ModalNCLocalDetalle({ ncId, onClose }) {
                     ))}
                   </tbody>
                 </table>
-              </div>
+              </PhoneTable>
             )}
 
             {/* ── Timeline (sección entera colapsable) ── */}

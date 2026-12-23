@@ -10,6 +10,7 @@ import {
 import { usePermisos } from '../../contexts/PermisosContext';
 import useNCsLocales from '../../hooks/useNCsLocales';
 import { formatMoneda, formatMonedaErp, monedaDeCurrId } from './_shared/formatMoneda';
+import PhoneTable from '../kit/PhoneTable';
 import styles from './ModalVincularFacturaNC.module.css';
 
 const formatDate = (isoStr) => {
@@ -181,7 +182,7 @@ export default function ModalVincularFacturaNC({ nc, onClose }) {
               un movimiento de ajuste en cuenta corriente del proveedor).
             </p>
 
-            <div className={styles.tableWrapper}>
+            <PhoneTable className={styles.tableWrapper} fixed={2} rowSheet={false}>
               <table className={styles.table}>
                 <thead>
                   <tr>
@@ -217,7 +218,7 @@ export default function ModalVincularFacturaNC({ nc, onClose }) {
                   ))}
                 </tbody>
               </table>
-            </div>
+            </PhoneTable>
 
             {seleccionada && (
               <div className={styles.comparisonBlock}>

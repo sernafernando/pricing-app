@@ -381,6 +381,7 @@
 }
 
 .modalContent {
+  composes: modal screen from '../styles/phone.module.css';
   background: var(--bg-primary);
   border-radius: var(--radius-xl);
   max-width: 900px;
@@ -921,4 +922,51 @@
   font-size: var(--font-sm);
   font-style: italic;
   padding: var(--spacing-xs) 0;
+}
+
+/* ── Phone: the X stays in the corner, the header's buttons go under the title ── */
+.modalHeaderActions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+@media (max-width: 768px) {
+  .modal {
+    padding: var(--spacing-sm);
+  }
+
+  .modalHeader {
+    position: relative;
+    flex-wrap: wrap;
+    gap: var(--spacing-sm);
+    padding: var(--spacing-md);
+  }
+
+  .modalHeader h2 {
+    padding-right: 48px;
+    font-size: var(--font-xl);
+  }
+
+  .modalHeader .btnClose {
+    position: absolute;
+    top: var(--spacing-sm);
+    right: var(--spacing-sm);
+  }
+
+  .modalBody {
+    padding: var(--spacing-md);
+  }
+
+  .infoGrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .infoRow:has(select) {
+    flex-wrap: wrap;
+  }
+
+  .selectInModal {
+    margin-left: 0;
+  }
 }

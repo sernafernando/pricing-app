@@ -13,6 +13,11 @@ import { setTheme } from './visualHelpers';
 import api from '../../services/api';
 import PedidosPreparacion from '../../pages/PedidosPreparacion';
 import TabRecepcionDeposito from '../../components/compras/TabRecepcionDeposito';
+import TabPedidosExport from '../../components/TabPedidosExport';
+import ModalNCLocalDetalle from '../../components/compras/ModalNCLocalDetalle';
+import ModalNCLocal from '../../components/compras/ModalNCLocal';
+import ModalOrdenPagoDetalle from '../../components/compras/ModalOrdenPagoDetalle';
+import topbar from '../../components/TopBar.module.css';
 
 vi.mock('../../contexts/PermisosContext', () => ({ usePermisos: () => ({ tienePermiso: () => true }) }));
 vi.mock('../../hooks/useSSEChannel', () => ({ useSSEChannel: () => {} }));
@@ -41,6 +46,20 @@ const LINEA = {
   cantidad_arribada: '0', pendiente_arribo: '10.000000', oc_comp_id: 1, oc_bra_id: 1, oc_poh_id: 500,
 };
 
+const PENDIENTE = {
+  soh_id: 880001, comp_id: 1, bra_id: 7, cust_id: 44, nombre_cliente: 'Cliente Inventado', total_items: 5, soh_cd: '2026-12-20T15:18:39', soh_deliverydate: '2026-12-24T00:00:00',
+  soh_mlguia: null, codigo_envio_interno: 'INT-1', tiendanube_number: '5512', items: [{ item_id: 11, cantidad: 5, item_desc: 'Router inventado', item_code: 'SKU11' }],
+};
+const IMPUTACION = {
+  id: 1000, destino_id: 7, destino_tipo: 'pedido_compra', destino_descripcion: 'Pedido PC-0001 de Distribuidora Inventada Del Sur SRL', monto_imputado: '1250000.50', moneda_imputada: 'ARS',
+  created_at: '2026-12-22T14:30:00Z', es_reversal: false,
+};
+const DOCUMENTO = {
+  id: 1, numero: 'DOC-0001', empresa_nombre: 'Empresa Inventada', proveedor_nombre: 'Distribuidora Inventada Del Sur SRL', moneda: 'ARS', monto: '5000000.00', monto_total: '5000000.00',
+  saldo_pendiente: '100.00', estado: 'pendiente', modo_imputacion: 'especifico', motivo: 'Devolución de mercadería', observaciones: 'Texto inventado. '.repeat(40), created_at: '2026-12-22T14:30:00Z',
+  fecha_emision: '2026-12-22', eventos: [], imputaciones: Array.from({ length: 8 }, (_, i) => ({ ...IMPUTACION, id: 1000 + i })),
+};
+
 beforeEach(() => {
   vi.clearAllMocks();
   window.localStorage.clear();
@@ -52,6 +71,9 @@ beforeEach(() => {
     if (url.includes('banlist')) return Promise.resolve({ data: BANLIST });
     if (url === '/administracion/compras/pedidos') return Promise.resolve({ data: { items: [PEDIDO, { ...PEDIDO, id: 2, numero: 'PC-0002' }], total: 2 } });
     if (url.endsWith('/arribo-progreso')) return Promise.resolve({ data: { pedido_id: 1, estado: 'pagado', requiere_envio: true, arribo_en_curso: false, lineas: [LINEA, { ...LINEA, pod_id: 1002 }] } });
+    if (url.startsWith('/pedidos-local?')) return Promise.resolve({ data: [PENDIENTE] });
+    if (url === '/pedidos-local/estadisticas') return Promise.resolve({ data: { total_pedidos: 1 } });
+    if (/\/(ncs-locales|ordenes-pago)\/1$/.test(url)) return Promise.resolve({ data: DOCUMENTO });
     return Promise.resolve({ data: [] });
   });
 });
@@ -62,6 +84,18 @@ const pantalla = async (ancho, alto, theme, children) => {
   document.body.style.background = 'var(--cf-bg-app)';
   return render(<MemoryRouter>{children}</MemoryRouter>);
 };
+/** Every entrance animation is over (a spinner never ends: it does not count). */
+const quieto = () => Promise.all(document.getAnimations().filter((a) => a.effect.getComputedTiming().endTime !== Infinity).map((a) => a.finished.catch(() => {})));
+/** The windows on screen: what covers it whole, counted once each (a window inside another one is the same tap's). */
+const ventanas = () => {
+  const capas = [...document.body.querySelectorAll('*')].filter((e) => {
+    const r = e.getBoundingClientRect();
+    return getComputedStyle(e).position === 'fixed' && r.width >= window.innerWidth && r.height >= window.innerHeight;
+  });
+  return capas.filter((e) => !capas.some((otra) => otra !== e && otra.contains(e)));
+};
+/** The app's top bar as it is on a phone: the layer a window must cover. */
+const Barra = () => <header className={topbar.topbar} style={{ left: 0 }}>Barra</header>;
 const sinAnchoDeMas = () => expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
 /** On screen, whole, and with nothing over it. */
 const seToca = (el) => {
@@ -119,7 +153,7 @@ describe.each([
     await screen.getByRole('button', { name: /Corregir \^LH/ }).click();
     const procesar = screen.getByRole('button', { name: 'Procesar y descargar' });
     await expect.element(procesar).toBeVisible();
-    await Promise.all(document.getAnimations().map((a) => a.finished.catch(() => {})));
+    await quieto();
     seToca(screen.getByRole('button', { name: 'Cerrar modal' }).element());
     procesar.element().scrollIntoView();
     seToca(procesar.element());
@@ -141,6 +175,63 @@ describe.each([
     await expect.element(screen.getByText('SKU-55').first()).toBeVisible();
     sinAnchoDeMas();
     await shot(`deposito-abierto-${ancho}-${theme}`);
+  });
+
+  it('Pedidos Pendientes: a tap on any cell of a row opens one window, the order', async () => {
+    const screen = await pantalla(ancho, alto, theme, <TabPedidosExport />);
+    await expect.element(screen.getByText('GBP: 880001', { exact: true })).toBeVisible();
+    const celdas = () => [...document.querySelectorAll('tbody tr')[0].cells];
+    let abiertas = 0;
+    for (let i = 0; i < celdas().length; i++) {
+      celdas()[i].click();
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      expect(ventanas().length, `cell ${i + 1}`).toBeLessThanOrEqual(1);
+      if (ventanas().length === 0) continue;
+      abiertas++;
+      await expect.element(screen.getByRole('heading', { name: 'Pedido GBP: 880001' })).toBeVisible();
+      seToca(ventanas()[0].querySelector('[aria-label="Cerrar modal"]'));
+      const card = ventanas()[0].firstElementChild;
+      expect(card.scrollWidth, 'the card needs no sideways scroll').toBeLessThanOrEqual(card.clientWidth);
+      if (abiertas === 1) await shot(`pedido-pendiente-${ancho}-${theme}`);
+      ventanas()[0].querySelector('[aria-label="Cerrar modal"]').click();
+      await expect.poll(() => ventanas().length).toBe(0);
+    }
+    expect(abiertas).toBe(7);
+    expect(screen.getByText(/Tocá una fila/).query()).toBeNull();
+  });
+
+  it('Compras, new NC: title and X over the top bar, and every field whole', async () => {
+    const screen = await pantalla(ancho, alto, theme, <><Barra /><ModalNCLocal empresas={[]} onClose={() => {}} /></>);
+    await expect.element(screen.getByRole('button', { name: /Crear NC/ })).toBeInTheDocument();
+    await quieto();
+    const capa = ventanas()[0];
+    seToca(capa.querySelector('[class*="modalTitle"]'));
+    seToca(capa.querySelector('[class*="modalCloseBtn"]'));
+    for (const campo of capa.querySelectorAll('input, select, textarea')) {
+      expect(campo.getBoundingClientRect().right, campo.placeholder || campo.id).toBeLessThanOrEqual(capa.querySelector('form').getBoundingClientRect().right + 1);
+    }
+    await shot(`nc-nueva-${ancho}-${theme}`);
+  });
+
+  it.each([
+    ['OP', <ModalOrdenPagoDetalle key="op" op={{ id: 1 }} onClose={() => {}} />, 'Reversal'],
+    ['NC', <ModalNCLocalDetalle key="nc" ncId={1} onClose={() => {}} />, 'Reversal'],
+  ])('Compras, detail of a %s: title and X over the top bar, and the last column in reach', async (nombre, ventana, ultima) => {
+    await pantalla(ancho, alto, theme, <><Barra />{ventana}</>);
+    const columna = () => [...document.querySelectorAll('th')].find((th) => th.textContent === ultima);
+    await expect.poll(columna).toBeTruthy();
+    await quieto();
+    const capa = ventanas()[0];
+    seToca(capa.querySelector('h1, h2, h3'));
+    seToca(capa.querySelector('button[aria-label^="Cerrar"], button[title^="Cerrar"], [class*="modalCloseBtn"]'));
+    await shot(`detalle-${nombre}-${ancho}-${theme}`);
+    const tabla = columna().closest('table').parentElement;
+    tabla.scrollIntoView({ block: 'center' });
+    tabla.scrollLeft = tabla.scrollWidth;
+    const r = columna().getBoundingClientRect();
+    expect(r.right).toBeLessThanOrEqual(tabla.getBoundingClientRect().right + 1);
+    seToca(columna());
+    await shot(`detalle-${nombre}-tabla-${ancho}-${theme}`);
   });
 });
 

@@ -8,6 +8,7 @@ import PanelNCsProveedor from './_shared/PanelNCsProveedor';
 import PanelCheques from './_shared/PanelCheques';
 import { convertirMonto, convertirMontoNC } from './_shared/formatMoneda';
 import { resolverDestinoItemId, requiereDestino } from './_shared/destinoValores';
+import PhoneTable from '../kit/PhoneTable';
 import styles from './ModalOrdenPagoNueva.module.css';
 
 /**
@@ -2016,7 +2017,7 @@ export default function ModalOrdenPagoNueva({
               <p className={styles.dupMessage}>{duplicadoInfo.mensaje}</p>
 
               {duplicadoInfo.duplicados.length > 0 ? (
-                <div className={styles.dupTableWrapper}>
+                <PhoneTable className={styles.dupTableWrapper} fixed={3}>
                   <table className={styles.dupTable}>
                     <thead>
                       <tr>
@@ -2041,7 +2042,7 @@ export default function ModalOrdenPagoNueva({
                       ))}
                     </tbody>
                   </table>
-                </div>
+                </PhoneTable>
               ) : (
                 <div className={styles.emptyItems}>
                   El backend marcó duplicado pero no envió detalles.

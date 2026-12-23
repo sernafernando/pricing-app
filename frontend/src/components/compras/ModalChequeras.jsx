@@ -4,6 +4,7 @@ import api from '../../services/api';
 import useCheques from '../../hooks/useCheques';
 import FormChequera from './_shared/FormChequera';
 import EmptyState from './_shared/EmptyState';
+import PhoneTable from '../kit/PhoneTable';
 import styles from './ModalChequeras.module.css';
 
 /** Tope del endpoint de chequeras (`Query(50, ge=1, le=200)`). */
@@ -403,7 +404,7 @@ export default function ModalChequeras({ onClose, empresaId = null }) {
             </div>
           ) : (
             <>
-              <div className={styles.tableWrapper}>
+              <PhoneTable className={styles.tableWrapper}>
                 <table className={styles.table}>
                   <thead>
                     <tr>
@@ -435,7 +436,7 @@ export default function ModalChequeras({ onClose, empresaId = null }) {
                     )}
                   </tbody>
                 </table>
-              </div>
+              </PhoneTable>
 
               {totalChequeras > chequeras.length && (
                 <p className={styles.avisoTruncado}>

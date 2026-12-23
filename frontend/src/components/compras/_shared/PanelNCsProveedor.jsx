@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ChevronDown, ChevronRight, Loader2 } from 'lucide-react';
 import useNCsLocales from '../../../hooks/useNCsLocales';
+import PhoneTable from '../../kit/PhoneTable';
 import styles from './PanelNCsProveedor.module.css';
 
 /**
@@ -268,7 +269,7 @@ export default function PanelNCsProveedor({
             </div>
           )}
           {!loading && ncsDisponibles.length > 0 && (
-            <div className={styles.tableWrapper}>
+            <PhoneTable className={styles.tableWrapper} fixed={2} rowSheet={false}>
               <table className={styles.table}>
                 <thead>
                   <tr>
@@ -409,7 +410,7 @@ export default function PanelNCsProveedor({
                   })}
                 </tbody>
               </table>
-            </div>
+            </PhoneTable>
           )}
         </div>
       )}

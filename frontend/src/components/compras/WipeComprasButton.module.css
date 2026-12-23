@@ -22,6 +22,7 @@
 
 /* Modal overlay */
 .overlay {
+  composes: overlay from '../../styles/phone.module.css';
   position: fixed;
   inset: 0;
   background: rgba(0, 0, 0, 0.55);

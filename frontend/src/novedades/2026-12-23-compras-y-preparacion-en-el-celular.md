@@ -7,9 +7,9 @@
 ## Qué cambió
 
 - Las tablas se corren de costado y la columna que nombra la fila queda siempre a la vista.
-- Al tocar una fila se abre completa desde abajo, con todos sus datos y sus botones.
+- Al tocar una fila se abre completa desde abajo, con todos sus datos y sus botones. Donde la fila ya abría algo (el detalle en **Pedidos Pendientes**, los productos en **Checkeo Colecta**), sigue abriendo solo eso.
 - En **Compras → Depósito** se llega a todos los botones de cada pedido, también a **Coordinar retiro**.
-- Las ventanas de **Corregir ^LH**, **Banlist** y el detalle de un pedido entran en la pantalla y se pueden cerrar.
+- Las ventanas de **Corregir ^LH**, **Banlist** y los detalles de pedidos, órdenes de pago y notas de crédito entran en la pantalla y se pueden cerrar.
 
 ## Cómo se usa
 

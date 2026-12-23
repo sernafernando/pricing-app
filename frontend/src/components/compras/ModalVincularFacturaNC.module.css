@@ -1,6 +1,7 @@
 /* ModalVincularFacturaNC — vincular NC local con NC del ERP. CF tokens. */
 
 .modalOverlay {
+  composes: overlay from '../../styles/phone.module.css';
   position: fixed;
   inset: 0;
   background: rgba(0, 0, 0, 0.6);
@@ -12,6 +13,7 @@
 }
 
 .modalContent {
+  composes: modal screen from '../../styles/phone.module.css';
   background: var(--cf-bg-card);
   border: 1px solid var(--cf-border-default);
   border-radius: var(--radius-lg);
