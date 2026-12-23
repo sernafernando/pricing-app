@@ -393,6 +393,30 @@ async def check_precio_lista(ctx: WriteContext, row: dict[str, Any], desde: str)
     return None
 
 
+_MOTIVO_WEB = {
+    "sin_costo": "el producto no tiene costo",
+    "sin_iva": "el producto no tiene IVA cargado",
+    "sin_comision_clasica": "falta la comisión de la lista Clásica",
+    "sin_porcentaje": "el producto no tiene % de Web Transferencia",
+    "sin_precio_valido": "con su % el precio queda en 0 o menos",
+}
+
+
+async def _web_no_recalculada(item_id: int) -> str | None:
+    """What an undo of a Clásica says when the Web Transferencia that follows it could not be recomputed. The undo is
+    already written: a failure here never turns it into an error."""
+    try:
+        pendiente = await in_db(live.web_sin_recalcular, item_id)
+    except Exception:  # noqa: BLE001 - informative only; the log has the trace
+        logger.exception("MCP undo: following web price of item %s not checked", item_id)
+        return "no se pudo comprobar si la Web Transferencia que sigue a la Clásica se recalculó"
+    if pendiente is None:
+        return None
+    motivo, precio = pendiente
+    queda = "sigue sin precio" if precio is None else f"quedó en {_pesos(precio)}"
+    return f"la Web Transferencia que sigue a la Clásica no se recalculó y {queda}: {_MOTIVO_WEB.get(motivo, motivo)}"
+
+
 async def apply_precio_lista(ctx: WriteContext, row: dict[str, Any]) -> Outcome:
     datos = row["datos"]
     if _restores_no_clasica(row):
@@ -425,7 +449,9 @@ async def apply_precio_lista(ctx: WriteContext, row: dict[str, Any]) -> Outcome:
         )
         if status != 200:
             return ERROR, f"precio restaurado pero la cuota {cuota} no: {live.body_detail(resp) or status}", None
-    return OK, None, await in_db(live.list_snapshot, datos["item_id"], datos["lista_tipo"])
+    # Only an undo row carries the cuotas to put back.
+    aviso = await _web_no_recalculada(datos["item_id"]) if "cuotas" in datos and datos["lista_tipo"] == "web" else None
+    return OK, aviso, await in_db(live.list_snapshot, datos["item_id"], datos["lista_tipo"])
 
 
 def _cuota_objetivo(item_id: int, lista: str, cuota: str) -> str:
@@ -773,6 +799,8 @@ async def _restore(ctx: WriteContext, fn: Callable[..., str | None], *args: Any)
 
 async def _restore_clasica(ctx: WriteContext, item_id: int, antes: dict[str, Any]) -> Outcome:
     resultado, detalle, _ = await _restore(ctx, restore.clasica, item_id, antes)
+    if resultado == OK:
+        detalle = await _web_no_recalculada(item_id)
     return resultado, detalle, await in_db(live.list_snapshot, item_id, "web")
 
 
