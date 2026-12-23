@@ -30,6 +30,7 @@ class Deadlock(Exception):
         ("/ordenes-pago/crear-y-pagar", {**NEW, **PAID}, f"{OPS}.crear_y_pagar"),
         ("/ordenes-pago/1/pagar", PAID, f"{OPS}.ejecutar_pago"),
         ("/ordenes-pago/1/anular", {"motivo": "no iba"}, f"{OPS}.anular"),
+        ("/ordenes-pago/1/cancelar-pendiente", {"motivo": "no iba"}, f"{OPS}.cancelar_pendiente"),
         ("/ordenes-pago/1/aplicar-nc", {"nc_id": 1, "monto": "10"}, f"{OPS}.aplicar_nc_desde_op"),
         ("/imputaciones/1/desimputar", {"motivo": "no iba"}, "app.services.imputaciones_service.desimputar"),
         (

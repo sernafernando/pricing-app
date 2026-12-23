@@ -1480,8 +1480,8 @@ def ejecutar_pago(
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=(
-                f"La orden de pago {op.numero} ya está distribuida. "
-                "Desimputala en CC Proveedores antes de pagarla, para que no quede imputada dos veces."
+                f"La orden de pago {op.numero} ya está distribuida: pagarla imputaría la misma plata dos veces. "
+                "Cancelala, que libera lo distribuido, y cargá una nueva."
             ),
         )
 
@@ -2518,7 +2518,7 @@ def editar(
 
 
 # ──────────────────────────────────────────────────────────────────────────
-# cancelar_pendiente (sub-batch 1.2) — transición terminal sin efectos
+# cancelar_pendiente (sub-batch 1.2) — transición terminal
 # ──────────────────────────────────────────────────────────────────────────
 
 
@@ -2535,16 +2535,18 @@ def cancelar_pendiente(
     Es seguro en cuanto a movimientos de fondos porque en `pendiente`:
       - NO hay `caja_movimiento` asociado.
       - NO hay `caja_documento` asociado.
-      - NO hay imputaciones físicas (los items viven solo como payload
-        en `compras_eventos.items_registrados` / `items_editados`).
-      - NO se movió la CC del proveedor.
+      - Los items viven solo como payload en
+        `compras_eventos.items_registrados` / `items_editados`.
 
-    SÍ tiene un efecto colateral sobre cheques: si la OP tiene cheques
+    Si se usó "Distribuir", SÍ hay imputaciones y movimientos en la CC del
+    proveedor: se revierten acá, en la misma transacción.
+
+    También tiene un efecto colateral sobre cheques: si la OP tiene cheques
     (propios) reservados/aplicados (ver `_liberar_cheques_de_op`), cada uno
     se LIBERA — se desvincula (orden_pago_id/proveedor_id se limpian según
     corresponda, el link OrdenPagoCheque se borra) y se registra evento
-    'liberado_de_op'. El cheque sigue siendo un instrumento válido; ningún
-    movimiento de CC se toca porque nunca existió ninguno en `pendiente`.
+    'liberado_de_op'. El cheque sigue siendo un instrumento válido y no tiene
+    movimientos de CC en `pendiente`.
 
     Args:
         session: tx activa.
@@ -2566,6 +2568,10 @@ def cancelar_pendiente(
             detail="motivo es requerido para cancelar una OP pendiente.",
         )
 
+    # El turno de los pedidos, SIEMPRE antes que la fila de la OP (ver `take_payment_turn`).
+    pedidos_en_turno = _orders_paid_by(session, op_id)
+    pedidos_service.take_payment_turn(session, pedidos_en_turno)
+
     op = session.execute(select(OrdenPago).where(OrdenPago.id == op_id).with_for_update()).scalar_one_or_none()
     if op is None:
         raise HTTPException(
@@ -2581,6 +2587,23 @@ def cancelar_pendiente(
             ),
         )
 
+    if not _orders_paid_by(session, op.id) <= pedidos_en_turno:  # se distribuyó mientras esperaba
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"La OP {op.numero} cambió mientras la cancelabas. Reintentá.",
+        )
+
+    # Lo que repartió "Distribuir" vuelve atrás con ella: `desimputar` corrige la cuenta corriente y cada pedido.
+    revertidas = imputaciones_service.revertir_imputaciones_de_origen(
+        session,
+        origen_tipo="orden_pago",
+        origen_id=op.id,
+        user_id=user_id,
+        motivo=f"cancelacion_op: {motivo.strip()}",
+    )
+    pedidos_liberados = {int(r.destino_id) for r in revertidas if r.destino_tipo == "pedido_compra"}
+    _actualizar_tc_efectivo_pedidos_afectados(session, pedidos_liberados, user_id)
+
     _liberar_cheques_de_op(session, op=op, user_id=user_id, motivo=f"Cancelación de OP {op.numero} pendiente")
 
     op.estado = "cancelado"
@@ -2591,7 +2614,11 @@ def cancelar_pendiente(
         op_id=op.id,
         tipo=EVENTO_OP_CANCELADA_PENDIENTE,
         usuario_id=user_id,
-        payload={"motivo": motivo.strip()},
+        payload={
+            "motivo": motivo.strip(),
+            "imputaciones_revertidas": [r.reimputada_desde_id for r in revertidas],
+            "pedidos_afectados": sorted(pedidos_liberados),
+        },
     )
 
     logger.info(

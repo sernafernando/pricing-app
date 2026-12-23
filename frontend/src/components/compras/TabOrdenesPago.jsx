@@ -799,8 +799,8 @@ export default function TabOrdenesPago() {
             {cancelarError && <div className={styles.errorBanner}>{cancelarError}</div>}
             <p className={styles.modalWarning}>
               Esta acción marca la OP como cancelada y no se podrá ejecutar el pago.
-              No hay movimientos de caja ni imputaciones que revertir porque la OP
-              todavía está pendiente.
+              No hay movimientos de caja porque la OP todavía está pendiente. Si se
+              había distribuido, lo imputado se libera.
             </p>
             <div className={styles.formGroup}>
               <label className={styles.formLabel}>Motivo *</label>

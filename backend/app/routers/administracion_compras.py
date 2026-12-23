@@ -2558,7 +2558,7 @@ def editar_orden_pago(
 @router.post(
     "/ordenes-pago/{op_id}/cancelar-pendiente",
     response_model=OrdenPagoResponse,
-    summary="Cancelar OP pendiente (estado terminal, sin efectos colaterales)",
+    summary="Cancelar OP pendiente (estado terminal; libera lo que se había distribuido)",
 )
 def cancelar_orden_pago_pendiente(
     op_id: int,
@@ -2568,8 +2568,8 @@ def cancelar_orden_pago_pendiente(
 ) -> OrdenPagoResponse:
     """Cancelar OP pendiente — sub-batch 1.2.
 
-    Transición segura `pendiente → cancelado` porque no hay imputaciones
-    físicas, caja ni CC. Solo UPDATE + evento auditado.
+    Transición `pendiente → cancelado`: no hubo caja ni banco. Si se había
+    distribuido, libera esas imputaciones en la misma transacción.
 
     Raises:
         409 si OP no está en estado 'pendiente'.
@@ -2588,6 +2588,8 @@ def cancelar_orden_pago_pendiente(
         raise
     except Exception as exc:
         db.rollback()
+        if es_deadlock(exc):
+            raise HTTPException(status_code=409, detail=PAGO_OCUPADO) from exc
         logger.exception("cancelar_orden_pago_pendiente falló: %s", exc)
         raise HTTPException(status_code=500, detail="Error al cancelar la OP.") from exc
 

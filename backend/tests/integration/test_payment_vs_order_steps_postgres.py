@@ -443,7 +443,7 @@ def test_what_was_undone_can_be_shared_out_again(db: Session) -> None:  # noqa: 
     _share(op_id)(db, 0)
     db.commit()
 
-    assert _allocated(db, op_id) == 150
+    assert (_on(db, pedido_id), _allocated(db, op_id)) == ([False, True, False], 150)
 
 
 @pytest.mark.parametrize("state", ["pagado", "cancelado", "anulado"])
@@ -499,3 +499,70 @@ def test_a_payment_order_with_part_still_shared_out_is_not_paid(db: Session) -> 
 
     assert (refused.value.status_code, "ya está distribuida" in refused.value.detail) == (409, True)
     assert _allocated(db, op_id) == 50
+
+
+def _drop(op_id: int) -> Callable[[Session, int], None]:
+    """Cancel a payment order that was never paid."""
+    return lambda s, _: ordenes_pago_service.cancelar_pendiente(s, op_id=op_id, motivo="no va", user_id=1) and None
+
+
+def test_cancelling_a_shared_out_payment_order_gives_everything_back(db: Session) -> None:  # noqa: F811
+    op_id, pedido_id = _payment_order(db, None, 150), _order(db, "aprobado")
+    before = db.execute(text("SELECT coalesce(max(id), 0) FROM cc_proveedor_movimientos")).scalar_one()
+    _share(op_id)(db, 0)
+    db.commit()
+
+    _drop(op_id)(db, 0)
+    db.commit()
+
+    assert (db.get(OrdenPago, op_id).estado, _allocated(db, op_id)) == ("cancelado", 0)
+    assert (_on(db, pedido_id), db.get(PedidoCompra, pedido_id).estado) == ([False, True], "aprobado")
+    moved = text("SELECT tipo, sum(monto) FROM cc_proveedor_movimientos WHERE id > :before GROUP BY tipo")
+    account = db.execute(moved, {"before": before}).all()
+    assert dict(map(tuple, account)) == {"haber": 150, "debe": 150}
+
+
+def test_a_payment_order_is_not_cancelled_when_its_money_cannot_be_given_back(
+    db: Session,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    op_id, _ = _payment_order(db, None, 150), _order(db, "aprobado")
+    _share(op_id)(db, 0)
+    db.commit()
+    undo, done = imputaciones_service.desimputar, []
+
+    def fails_on_the_second(*args: object, **kwargs: object) -> object:
+        if done:
+            raise RuntimeError("boom")
+        done.append(1)
+        return undo(*args, **kwargs)
+
+    monkeypatch.setattr(imputaciones_service, "desimputar", fails_on_the_second)
+    with pytest.raises(RuntimeError):
+        _drop(op_id)(db, 0)
+    db.rollback()
+
+    assert (db.get(OrdenPago, op_id).estado, _allocated(db, op_id)) == ("pendiente", 150)
+
+
+@pytest.mark.parametrize("first", ["share", "drop", "undo"])
+def test_cancelling_a_payment_order_waits_for_whoever_moves_its_money(
+    db: Session,  # noqa: F811
+    pg: Engine,  # noqa: F811
+    first: str,
+) -> None:
+    op_id, pedido_id = _payment_order(db, None, 150), _order(db, "aprobado")
+    if first == "undo":
+        _share(op_id)(db, 0)
+        db.commit()
+    steps = {
+        "share": (_share(op_id), _drop(op_id)),
+        "drop": (_drop(op_id), _share(op_id)),
+        "undo": (_undo_one, _drop(op_id)),
+    }
+
+    refused = _at_once(db, pg, pedido_id, *steps[first])
+
+    # Shared out meanwhile: it did not have those orders' turn, so it asks to retry.
+    expected = {"share": ([409], "pendiente", 150), "drop": ([409], "cancelado", 0), "undo": ([], "cancelado", 0)}
+    assert (_statuses(refused), db.get(OrdenPago, op_id).estado, _allocated(db, op_id)) == expected[first]

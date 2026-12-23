@@ -618,7 +618,7 @@ def distribuir_fifo(
       - Lista las deudas pendientes ordenadas por `created_at ASC`:
           (a) Pedidos de compra en estados `aprobado` / `pagado_parcial`
               del mismo proveedor y **misma moneda que la OP**, con saldo
-              pendiente (monto - sum(imputaciones no-reversal al pedido)).
+              pendiente (lo desimputado vuelve a contar como deuda).
           (b) Facturas ERP vigentes (desde `v_facturas_compra_vigentes`)
               del mismo proveedor y misma moneda, sin imputación previa.
       - Aplica a cada deuda, en orden, lo que la OP todavía no tiene imputado.
@@ -689,13 +689,7 @@ def distribuir_fifo(
     for pedido in pedidos_pendientes:
         if remanente <= Decimal("0"):
             break
-        imputado = monto_imputado_total_al_destino(
-            session,
-            destino_tipo="pedido_compra",
-            destino_id=pedido.id,
-            moneda=op.moneda,  # type: ignore[arg-type]
-        )
-        saldo_pendiente = Decimal(pedido.monto) - imputado
+        saldo_pendiente = pedidos_service.calcular_saldo_pendiente_pedido(session, pedido.id)
         if saldo_pendiente <= Decimal("0"):
             continue
 
