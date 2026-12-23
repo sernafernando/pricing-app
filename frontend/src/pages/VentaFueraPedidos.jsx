@@ -1,0 +1,425 @@
+import { useCallback, useEffect, useState } from 'react';
+import { Plus, UserPlus } from 'lucide-react';
+import ClienteAltaModal from '../components/clientes/ClienteAltaModal';
+import StatusPill from '../components/kit/StatusPill';
+import BuscadorOpciones from '../components/ventaFueraPedido/BuscadorOpciones';
+import LineaVenta from '../components/ventaFueraPedido/LineaVenta';
+import { dinero, fechaHora, mensajeError } from '../components/ventasFueraPdf/formato';
+import { usePermisos } from '../contexts/PermisosContext';
+import api from '../services/api';
+import { ESTADOS, comoPrecio, cuerpoDe, nuevaLinea, porcentaje, problemaDe, subtotalDe, totalesDe } from '../utils/ventaFueraPedido';
+import styles from './VentaFueraPedidos.module.css';
+
+const URL = '/ventas-fuera-pedidos';
+const FALTA_ODOO = 'Falta pasarlo a Odoo';
+const VACIA = { id: null, actualizadoEl: null, cliente: null, vendedor: null, nombreVendedor: null, lineas: [] };
+
+const buscarClientes = (q) => api.get(`${URL}/clientes`, { params: { q } }).then((r) => r.data);
+const buscarProductos = (q) => api.get(`${URL}/productos`, { params: { q } }).then((r) => r.data);
+
+const documentoDe = (c) => [c.documento_tipo, c.documento].filter(Boolean).join(' ');
+
+const opcionCliente = (c) => ({
+  clave: c.cust_id,
+  titulo: `${c.nombre || 'Sin nombre'} · N° ${c.cust_id}`,
+  detalle: [documentoDe(c), c.condicion_iva, c.localidad].filter(Boolean).join(' · '),
+  motivo: c.disponible ? null : FALTA_ODOO,
+});
+
+const opcionProducto = (p) => ({
+  clave: p.item_id,
+  titulo: p.descripcion || p.codigo,
+  detalle: [p.codigo, p.marca, `IVA ${porcentaje(p.iva)}`].filter(Boolean).join(' · '),
+  motivo: p.motivo,
+});
+
+/** The saved sale as the form holds it, with the products as they are now (`GET .../productos/elegidos`). */
+function aFormulario(pedido, productos) {
+  const actuales = new Map(productos.map((p) => [p.item_id, p]));
+  return {
+    id: pedido.id,
+    actualizadoEl: pedido.actualizado_el,
+    cliente: pedido.cliente,
+    vendedor: pedido.vendedor?.sm_id ?? null,
+    nombreVendedor: pedido.vendedor?.nombre ?? null,
+    lineas: pedido.lineas.map((l) => {
+      const producto = actuales.get(l.item_id) ?? {
+        item_id: l.item_id,
+        codigo: l.codigo,
+        descripcion: l.descripcion,
+        iva: l.iva,
+        precio_gremio: null,
+        precio_sugerido: null,
+        motivo: 'Ya no está en Productos: quitalo',
+      };
+      return nuevaLinea(producto, { cantidad: l.cantidad, precio: comoPrecio(l.precio_neto) });
+    }),
+  };
+}
+
+function Cliente({ cliente, puedeCrear, onElegir, onCrear }) {
+  if (cliente) {
+    return (
+      <div className={styles.elegido}>
+        <div className={styles.datosCliente}>
+          <strong>{cliente.nombre || 'Sin nombre'}</strong>
+          <span>{[`N° ${cliente.cust_id}`, documentoDe(cliente)].filter(Boolean).join(' · ')}</span>
+          <span>{[cliente.condicion_iva, cliente.localidad].filter(Boolean).join(' · ')}</span>
+        </div>
+        <button type="button" className="btn-tesla ghost sm" onClick={() => onElegir(null)}>
+          Cambiar cliente
+        </button>
+      </div>
+    );
+  }
+  return (
+    <div className={styles.buscarCliente}>
+      <BuscadorOpciones
+        etiqueta="Cliente"
+        placeholder="Nombre, CUIT/DNI, dirección o N° de cliente"
+        buscar={buscarClientes}
+        opcion={opcionCliente}
+        onElegir={onElegir}
+        vacio="No hay clientes con ese dato."
+      />
+      {puedeCrear && (
+        <button type="button" className="btn-tesla outline-subtle-primary" onClick={onCrear}>
+          <UserPlus size={16} aria-hidden="true" /> Crear cliente
+        </button>
+      )}
+    </div>
+  );
+}
+
+function Totales({ lineas }) {
+  const { neto, iva, total } = totalesDe(lineas);
+  const incompletas = lineas.filter((l) => subtotalDe(l) === null).length;
+  return (
+    <dl className={styles.totales}>
+      <div>
+        <dt>Neto</dt>
+        <dd>{dinero(neto)}</dd>
+      </div>
+      {iva.map(({ tasa, importe }) => (
+        <div key={tasa}>
+          <dt>IVA {porcentaje(tasa)}</dt>
+          <dd>{dinero(importe)}</dd>
+        </div>
+      ))}
+      <div className={styles.total}>
+        <dt>Total</dt>
+        <dd>{dinero(total)}</dd>
+      </div>
+      {incompletas > 0 && (
+        <div className={styles.incompletas}>
+          <dt>Falta completar {incompletas === 1 ? '1 línea: no está' : `${incompletas} líneas: no están`} en el total.</dt>
+        </div>
+      )}
+    </dl>
+  );
+}
+
+function Cargadas({ cargadas, abierta, onAbrir, onReintentar }) {
+  if (cargadas.error) {
+    return (
+      <div role="alert" className={styles.error}>
+        {cargadas.error}{' '}
+        <button type="button" className="btn-tesla ghost sm" onClick={onReintentar}>
+          Reintentar
+        </button>
+      </div>
+    );
+  }
+  if (!cargadas.pedidos) return <p className={styles.nota}>Cargando…</p>;
+  if (cargadas.pedidos.length === 0) return <p className={styles.nota}>Todavía no hay ventas cargadas.</p>;
+  return (
+    <>
+      <ul className={styles.cargadas}>
+        {cargadas.pedidos.map((p) => {
+          const estado = ESTADOS[p.estado] ?? { texto: p.estado, tono: 'neutral' };
+          return (
+            <li key={p.id}>
+              <button
+                type="button"
+                className={styles.cargada}
+                aria-current={p.id === abierta ? 'true' : undefined}
+                aria-label={`Abrir la venta ${p.id} de ${p.cliente.nombre}`}
+                disabled={!p.editable}
+                onClick={() => onAbrir(p)}
+              >
+                <span className={styles.filaCargada}>
+                  <strong>
+                    N° {p.id} · {p.cliente.nombre}
+                  </strong>
+                  <span className={styles.importe}>{dinero(p.total)}</span>
+                </span>
+                <span className={styles.filaCargada}>
+                  <span className={styles.nota}>
+                    {[p.creado_por, fechaHora(p.creado_el)].filter(Boolean).join(' · ')}
+                  </span>
+                  <span className={styles.estado}>
+                    <StatusPill tone={estado.tono} variant="soft">
+                      {estado.texto}
+                    </StatusPill>
+                  </span>
+                </span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+      {cargadas.total > cargadas.pedidos.length && (
+        <p className={styles.nota}>
+          Se ven las últimas {cargadas.pedidos.length} de {cargadas.total}.
+        </p>
+      )}
+    </>
+  );
+}
+
+/** CRM → Venta por fuera (odoo-migracion-plan P5): a sale is entered and kept as a draft. It invoices nothing yet. */
+export default function VentaFueraPedidos() {
+  const { tienePermiso } = usePermisos();
+  const [vendedores, setVendedores] = useState({ vendedores: [], vendedor: null, vendedor_editable: false });
+  const [cargadas, setCargadas] = useState({ pedidos: null, total: 0, error: null });
+  const [venta, setVenta] = useState(VACIA);
+  const [sinGuardar, setSinGuardar] = useState(false);
+  const [intento, setIntento] = useState(false);
+  const [ocupado, setOcupado] = useState(false);
+  const [mensaje, setMensaje] = useState(null);
+  const [creando, setCreando] = useState(false);
+  // What waits for the operator to accept losing the changes.
+  const [pendiente, setPendiente] = useState(null);
+
+  const propio = vendedores.vendedor?.sm_id ?? null;
+  const vendedor = venta.vendedor ?? propio;
+
+  const cargarLista = useCallback(
+    () =>
+      api.get(URL).then(
+        ({ data }) => setCargadas({ ...data, error: null }),
+        (err) =>
+          setCargadas({ pedidos: null, total: 0, error: mensajeError(err, 'No se pudieron leer las ventas cargadas.') }),
+      ),
+    [],
+  );
+
+  useEffect(() => {
+    cargarLista();
+    api.get(`${URL}/opciones`).then(
+      ({ data }) => setVendedores(data),
+      (err) => setMensaje({ tipo: 'error', texto: mensajeError(err, 'No se pudieron leer los vendedores.') }),
+    );
+  }, [cargarLista]);
+
+  const cambiar = (cambio) => {
+    setVenta((v) => ({ ...v, ...cambio }));
+    setSinGuardar(true);
+    setMensaje(null);
+  };
+
+  const cambiarLinea = (clave, cambio) =>
+    cambiar({ lineas: venta.lineas.map((l) => (l.clave === clave ? { ...l, ...cambio } : l)) });
+
+  const mostrar = (formulario) => {
+    setVenta(formulario);
+    setSinGuardar(false);
+    setIntento(false);
+    setPendiente(null);
+    setMensaje(null);
+  };
+
+  const abrir = async (pedido) => {
+    setPendiente(null);
+    setOcupado(true);
+    try {
+      const { data } = await api.get(`${URL}/productos/elegidos`, {
+        params: { item_id: [...new Set(pedido.lineas.map((l) => l.item_id))] },
+        paramsSerializer: { indexes: null },
+      });
+      mostrar(aFormulario(pedido, data));
+    } catch (err) {
+      setMensaje({ tipo: 'error', texto: mensajeError(err, 'No se pudo abrir la venta.') });
+    } finally {
+      setOcupado(false);
+    }
+  };
+
+  const siSePuedePerder = (seguir) => (sinGuardar ? setPendiente(() => seguir) : seguir());
+
+  const elegirPorNumero = async (custId) => {
+    setCreando(false);
+    try {
+      const { data } = await api.get(`${URL}/clientes/${custId}`);
+      if (data.disponible) cambiar({ cliente: data });
+      else setMensaje({ tipo: 'error', texto: `${data.nombre}: falta pasarlo a Odoo, todavía no se puede elegir.` });
+    } catch (err) {
+      setMensaje({ tipo: 'error', texto: mensajeError(err, 'No se pudo leer el cliente.') });
+    }
+  };
+
+  const faltantes = [
+    !venta.cliente && 'el cliente',
+    vendedor === null && 'el vendedor',
+    venta.lineas.length === 0 && 'un producto',
+  ].filter(Boolean);
+
+  const guardar = async () => {
+    setIntento(true);
+    if (faltantes.length > 0) {
+      setMensaje({ tipo: 'error', texto: `Falta elegir ${faltantes.join(', ')}.` });
+      return;
+    }
+    if (venta.lineas.some(problemaDe)) {
+      setMensaje({ tipo: 'error', texto: 'Revisá las líneas marcadas.' });
+      return;
+    }
+    setOcupado(true);
+    setMensaje(null);
+    const cuerpo = cuerpoDe({ ...venta, vendedor });
+    try {
+      const { data } = venta.id
+        ? await api.put(`${URL}/${venta.id}`, { ...cuerpo, actualizado_el: venta.actualizadoEl })
+        : await api.post(URL, cuerpo);
+      setVenta((v) => ({ ...v, id: data.id, actualizadoEl: data.actualizado_el }));
+      setSinGuardar(false);
+      setIntento(false);
+      setMensaje({ tipo: 'ok', texto: `Se guardó el borrador N° ${data.id}.` });
+      cargarLista();
+    } catch (err) {
+      setMensaje({ tipo: 'error', texto: mensajeError(err, 'No se pudo guardar. Probá de nuevo.') });
+      if (err?.response?.status === 409) cargarLista();
+    } finally {
+      setOcupado(false);
+    }
+  };
+
+  return (
+    <div className={styles.container}>
+      <header className={styles.header}>
+        <div className={styles.titulo}>
+          <h1>Venta por fuera</h1>
+          <p>Cargá una venta con su cliente, sus productos y sus precios.</p>
+        </div>
+        <button type="button" className="btn-tesla secondary" onClick={() => siSePuedePerder(() => mostrar(VACIA))}>
+          <Plus size={16} aria-hidden="true" /> Nueva venta
+        </button>
+      </header>
+
+      <p className={styles.pruebas}>
+        <strong>En pruebas.</strong> Guarda borradores: no factura ni descuenta stock. Las ventas de verdad se siguen
+        cargando como hasta ahora.
+      </p>
+
+      {pendiente && (
+        <div role="alertdialog" aria-label="Cambios sin guardar" className={styles.pendiente}>
+          <span>Hay cambios sin guardar en esta venta.</span>
+          <button type="button" className="btn-tesla outline-subtle-danger sm" onClick={pendiente}>
+            Descartar los cambios
+          </button>
+          <button type="button" className="btn-tesla ghost sm" onClick={() => setPendiente(null)}>
+            Seguir con esta venta
+          </button>
+        </div>
+      )}
+
+      <div className={styles.columnas}>
+        <section className={styles.tarjeta} aria-label="Datos de la venta">
+          <h2>{venta.id ? `Borrador N° ${venta.id}` : 'Venta nueva'}</h2>
+
+          {/* What is typed while it is being saved would look saved. */}
+          <fieldset disabled={ocupado} className={styles.campos}>
+            <h3>Cliente</h3>
+            <Cliente
+              cliente={venta.cliente}
+              puedeCrear={tienePermiso('clientes.crear')}
+              onElegir={(cliente) => cambiar({ cliente })}
+              onCrear={() => setCreando(true)}
+            />
+
+            <h3 id="venta-vendedor">Vendedor</h3>
+            <select
+              className={styles.vendedor}
+              aria-labelledby="venta-vendedor"
+              value={vendedor ?? ''}
+              disabled={!vendedores.vendedor_editable}
+              onChange={(e) => cambiar({ vendedor: e.target.value ? Number(e.target.value) : null })}
+            >
+              <option value="">Elegí el vendedor</option>
+              {opcionesDeVendedor(vendedores, venta).map((v) => (
+                <option key={v.sm_id} value={v.sm_id}>
+                  {v.nombre || `Vendedor ${v.sm_id}`}
+                </option>
+              ))}
+            </select>
+
+            <h3>Productos</h3>
+            <BuscadorOpciones
+              etiqueta="Producto"
+              placeholder="Código o descripción"
+              buscar={buscarProductos}
+              opcion={opcionProducto}
+              onElegir={(producto) => cambiar({ lineas: [...venta.lineas, nuevaLinea(producto)] })}
+              vacio="No hay productos con ese código o descripción."
+            />
+            {venta.lineas.length === 0 ? (
+              <p className={styles.nota}>Buscá un producto para agregarlo a la venta.</p>
+            ) : (
+              <ul className={styles.lineas}>
+                {venta.lineas.map((linea) => (
+                  <LineaVenta
+                    key={linea.clave}
+                    linea={linea}
+                    mostrarProblema={intento}
+                    onCambiar={(cambio) => cambiarLinea(linea.clave, cambio)}
+                    onQuitar={() => cambiar({ lineas: venta.lineas.filter((l) => l.clave !== linea.clave) })}
+                  />
+                ))}
+              </ul>
+            )}
+
+          </fieldset>
+
+          <Totales lineas={venta.lineas} />
+
+          {mensaje && (
+            <p role={mensaje.tipo === 'error' ? 'alert' : 'status'} className={styles[mensaje.tipo]}>
+              {mensaje.texto}
+            </p>
+          )}
+          <div className={styles.acciones}>
+            <button type="button" className="btn-tesla primary" disabled={ocupado} onClick={guardar}>
+              {ocupado ? 'Un momento…' : 'Guardar borrador'}
+            </button>
+          </div>
+        </section>
+
+        <section className={styles.tarjeta} aria-label="Ventas cargadas">
+          <h2>Ventas cargadas</h2>
+          <Cargadas
+            cargadas={cargadas}
+            abierta={venta.id}
+            onAbrir={(pedido) => siSePuedePerder(() => abrir(pedido))}
+            onReintentar={cargarLista}
+          />
+        </section>
+      </div>
+
+      {creando && (
+        <ClienteAltaModal
+          isOpen
+          onClose={() => setCreando(false)}
+          onCreated={(c) => elegirPorNumero(c.cust_id)}
+          onElegido={(c) => elegirPorNumero(c.cust_id)}
+        />
+      )}
+    </div>
+  );
+}
+
+/** The choices, plus the seller in use when it is not one of them (disabled since, or the user's own). */
+function opcionesDeVendedor({ vendedores, vendedor }, venta) {
+  const enUso = venta.vendedor ?? vendedor?.sm_id;
+  if (!enUso || vendedores.some((v) => v.sm_id === enUso)) return vendedores;
+  return [{ sm_id: enUso, nombre: vendedor?.sm_id === enUso ? vendedor.nombre : venta.nombreVendedor }, ...vendedores];
+}

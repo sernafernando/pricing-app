@@ -64,6 +64,7 @@ export function buildMenuSections({ tienePermiso, tieneTitularidades = false }) 
     items: [
       { label: 'Mi día', path: '/crm/mi-dia', permiso: 'crm.cargar_actividad,crm.ver_equipo', multiple: true, badge: 'Nuevo' },
       { label: 'Clientes', path: '/clientes', permiso: 'clientes.ver' },
+      { label: 'Venta por fuera', path: '/ventas-fuera-pedidos', permiso: 'ventas_fuera.enter_orders', badge: 'Nuevo' },
       { label: 'WhatsApp', path: '/whatsapp', permiso: 'whatsapp.ver', badge: 'Nuevo' },
       { label: 'Mail', path: '/mail', permiso: 'mail.ver', badge: 'Nuevo' },
       { label: 'Llamadas', path: '/crm/llamadas', permiso: 'clientes.ver_registro_llamadas', badge: 'Nuevo' },

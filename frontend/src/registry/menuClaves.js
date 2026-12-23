@@ -38,6 +38,7 @@ const MENU_CLAVES = {
   '/auditoria-stock': ['stock', 'valor', 'inventario', 'rotación', 'cobertura'],
   '/ml-ads-aportes': ['publicidad', 'ads', 'aportes de marca'],
   '/ml-ventas-listado': ['órdenes', 'ventas mercadolibre'],
+  '/ventas-fuera-pedidos': ['cargar venta', 'pedido', 'factura', 'mostrador'],
   '/ventas-fuera-listado': ['ventas por fuera', 'mostrador', 'gbp'],
   '/metricas-ml/cargas': ['pdf', 'subir', 'control'],
   '/dashboard-tienda-nube': ['tn', 'tiendanube', 'web'],
