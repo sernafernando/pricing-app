@@ -263,6 +263,23 @@ describe.each([
     await expect.poll(() => document.querySelector('[role="dialog"]')).toBeNull();
   });
 
+  it('Setup Markups: the message of a wrong number never covers the sheet', async () => {
+    const screen = await pantalla(ancho, alto, theme, <div style={{ padding: 32 }}><SetupMarkups /></div>);
+    await expect.poll(() => tablas().length).toBe(2);
+    tablas()[0].querySelector('[class*="markupDisplay"]').click();
+    const dialogo = screen.getByRole('dialog');
+    await dialogo.getByRole('textbox').fill('');
+    await page.viewport(ancho, Math.round(alto * 0.55));
+    dialogo.getByRole('button', { name: 'Guardar' }).element().click();
+    const aviso = screen.getByText('Ingresá un markup válido');
+    await expect.element(aviso).toBeVisible();
+    await quieto();
+    seToca(screen.getByRole('button', { name: 'Cerrar notificación' }).element());
+    [dialogo.getByRole('textbox'), dialogo.getByRole('button', { name: 'Guardar' }), dialogo.getByRole('button', { name: 'Cancelar' })].forEach((e) => seToca(e.element()));
+    await shot(`markups-aviso-${ancho}-${theme}`);
+    expect(api.post).not.toHaveBeenCalled();
+  });
+
   it('Setup Markups: the pencil and the bin of a row can be tapped in both tables', async () => {
     await pantalla(ancho, alto, theme, <div style={{ padding: 32 }}><SetupMarkups /></div>);
     await expect.poll(() => tablas().length).toBe(2);

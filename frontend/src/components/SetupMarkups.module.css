@@ -767,3 +767,14 @@
     display: block;
   }
 }
+
+/* Phone: the message goes to the top, because at the bottom it covers the sheet's Guardar. */
+@media (max-width: 768px) {
+  .aviso > * {
+    top: calc(var(--spacing-sm) + env(safe-area-inset-top, 0px));
+    right: var(--spacing-sm);
+    bottom: auto;
+    left: var(--spacing-sm);
+    max-width: none;
+  }
+}

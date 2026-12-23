@@ -1019,7 +1019,9 @@ export default function SetupMarkups() {
 
       {edicion && <MarkupEditSheet {...edicion} />}
 
-      <Toast toast={toast} onClose={hideToast} />
+      <div className={styles.aviso}>
+        <Toast toast={toast} onClose={hideToast} />
+      </div>
     </div>
   );
 }
