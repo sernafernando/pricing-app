@@ -1,0 +1,448 @@
+"""The changes of a pedido, its documents and its stock (`app.models.venta_pedido` explains the states).
+
+Every change goes through here, with the PEDIDO's row locked, whatever part of it changes: that is what makes the rules
+between its documents hold with two workers or two people at once. Nothing here calls Odoo or GBP, and the caller
+commits: before the external call, and again with its answer.
+
+- An invoice never has more than what is left to invoice, nor a credit note more than what its invoice has left.
+- What was credited is not invoiced again in the same pedido: a correction is a credit note and a new pedido.
+- Por fuera, the stock goes after the invoice: whole, given by ARCA's production, and not credited.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime
+from decimal import Decimal
+from typing import Any, Mapping, Optional
+
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session, selectinload
+
+from app.models.venta_pedido import (
+    ANULADO,
+    BORRADOR,
+    CERRADO,
+    COMPROBANTE,
+    CONFIRMADO,
+    CREADO,
+    EMITIDO,
+    ENVIANDO,
+    FACTURA,
+    FUERA,
+    INCIERTO,
+    NO_APLICA,
+    NOTA_CREDITO,
+    PENDIENTE,
+    PRODUCCION,
+    RECHAZADO,
+    TRANSICIONES_DOCUMENTO,
+    TRANSICIONES_STOCK,
+    VIVOS,
+    VentaDocumento,
+    VentaDocumentoLinea,
+    VentaPedido,
+    VentaPedidoLinea,
+)
+
+_LARGO_ERROR = 500
+_SIN_STOCK = (NO_APLICA, PENDIENTE)
+# What each stock step brings with it.
+_DATOS_STOCK = {ENVIANDO: {"gbp_documento"}, CREADO: {"gbp_bra_id", "gbp_soh_id"}}
+# `pendiente` has not called GBP and `incierto` only looks: trying again is safe.
+_STOCK_REINTENTABLE = (PENDIENTE, INCIERTO)
+
+
+class PedidoNoEncontrado(LookupError):
+    """There is no pedido, or no document, with that id."""
+
+
+class CambioInvalido(RuntimeError):
+    """It is not in a state that allows it: somebody else moved it, or it was already sent."""
+
+
+@dataclass(frozen=True)
+class Receptor:
+    """The customer's fiscal data at the moment of invoicing, and the rate: pesos per unit of the pedido's currency."""
+
+    documento_tipo: str
+    documento: str
+    condicion_iva: str
+    cotizacion: Decimal = Decimal(1)
+
+
+# --- The pedido --------------------------------------------------------------------------------------------------
+
+
+def tomar(db: Session, pedido_id: int) -> VentaPedido:
+    """The pedido with its row locked until the caller commits, and its data as it is now."""
+    db.flush()  # the application's sessions do not: reading the row again would lose what the caller edited
+    pedido = db.scalars(
+        select(VentaPedido)
+        .where(VentaPedido.id == pedido_id)
+        .options(selectinload(VentaPedido.lineas))
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).one_or_none()
+    if pedido is None:
+        raise PedidoNoEncontrado(pedido_id)
+    return pedido
+
+
+def confirmar(db: Session, pedido_id: int) -> VentaPedido:
+    """Its content stops changing: from now on it can be invoiced and its stock discounted."""
+    pedido = tomar(db, pedido_id)
+    _exigir(pedido.estado == BORRADOR, f"pedido {pedido_id} is {pedido.estado}, not {BORRADOR}")
+    _exigir(bool(pedido.lineas), f"pedido {pedido_id} has no lines")
+    if pedido.canal == FUERA:
+        _exigir(None not in (pedido.pricing_cust_id, pedido.sm_id), f"pedido {pedido_id} needs customer and seller")
+    pedido.estado = CONFIRMADO
+    db.flush()
+    return pedido
+
+
+def abrir_para_editar(db: Session, pedido_id: int) -> VentaPedido:
+    """The locked pedido in `borrador`, for the caller to change its content."""
+    pedido = tomar(db, pedido_id)
+    _exigir_sin_efectos(db, pedido)
+    pedido.estado = BORRADOR
+    return pedido
+
+
+def anular(db: Session, pedido_id: int) -> VentaPedido:
+    """Abandon it. One already invoiced is not annulled: it is credited."""
+    pedido = tomar(db, pedido_id)
+    _exigir_sin_efectos(db, pedido)
+    pedido.estado = ANULADO
+    pedido.stock_proximo_intento_el = None
+    db.flush()
+    return pedido
+
+
+def _exigir(condicion: bool, mensaje: str) -> None:
+    if not condicion:
+        raise CambioInvalido(mensaje)
+
+
+def _exigir_sin_efectos(db: Session, pedido: VentaPedido) -> None:
+    _exigir(pedido.estado != ANULADO, f"pedido {pedido.id} is {ANULADO}")
+    vivo = db.scalar(
+        select(VentaDocumento.id)
+        .where(VentaDocumento.pedido_id == pedido.id, VentaDocumento.estado.in_(VIVOS))
+        .limit(1)
+    )
+    _exigir(vivo is None, f"pedido {pedido.id} has document {vivo}, issued or maybe issued")
+    _exigir(pedido.stock_estado in _SIN_STOCK, f"the stock of pedido {pedido.id} is {pedido.stock_estado}")
+
+
+# --- Its documents -----------------------------------------------------------------------------------------------
+
+
+def por_facturar(db: Session, pedido_id: int) -> dict[int, Decimal]:
+    """What is left to invoice of each line, by its id; the ones with nothing left are not there."""
+    facturado = _cantidades(db, VentaDocumento.pedido_id == pedido_id, FACTURA)
+    lineas = db.execute(
+        select(VentaPedidoLinea.id, VentaPedidoLinea.cantidad)
+        .where(VentaPedidoLinea.pedido_id == pedido_id)
+        .order_by(VentaPedidoLinea.renglon)
+    )
+    restos = ((linea_id, cantidad - facturado.get(linea_id, 0)) for linea_id, cantidad in lineas)
+    return {linea_id: resto for linea_id, resto in restos if resto > 0}
+
+
+def por_acreditar(db: Session, factura_id: int) -> dict[int, Decimal]:
+    """What is left to credit of an invoice, by the pedido's line id."""
+    acreditado = _cantidades(db, VentaDocumento.origen_id == factura_id, NOTA_CREDITO)
+    lineas = db.execute(
+        select(VentaDocumentoLinea.pedido_linea_id, VentaDocumentoLinea.cantidad)
+        .where(VentaDocumentoLinea.documento_id == factura_id)
+        .order_by(VentaDocumentoLinea.renglon)
+    )
+    restos = ((linea_id, cantidad - acreditado.get(linea_id, 0)) for linea_id, cantidad in lineas)
+    return {linea_id: resto for linea_id, resto in restos if resto > 0}
+
+
+def _cantidades(db: Session, de: Any, clase: str) -> dict[int, Decimal]:
+    """Per line, what the documents of that kind hold; the ones that may have been issued count too."""
+    consulta = (
+        select(VentaDocumentoLinea.pedido_linea_id, func.sum(VentaDocumentoLinea.cantidad))
+        .join(VentaDocumento, VentaDocumento.id == VentaDocumentoLinea.documento_id)
+        .where(de, VentaDocumento.clase == clase, VentaDocumento.estado.in_(VIVOS))
+        .group_by(VentaDocumentoLinea.pedido_linea_id)
+    )
+    return dict(db.execute(consulta).tuples().all())
+
+
+def nueva_factura(
+    db: Session,
+    pedido_id: int,
+    receptor: Receptor,
+    cantidades: Optional[Mapping[int, Decimal]] = None,
+    usuario_id: Optional[int] = None,
+) -> VentaDocumento:
+    """An invoice ready to be sent, of `cantidades` (by the pedido's line id) or of all that is left."""
+    pedido = tomar(db, pedido_id)
+    documento = VentaDocumento(pedido_id=pedido.id, clase=FACTURA, creado_por_usuario_id=usuario_id)
+    _llenar_factura(db, pedido, documento, receptor, cantidades)
+    return documento
+
+
+def nueva_nota_credito(
+    db: Session,
+    factura_id: int,
+    cantidades: Optional[Mapping[int, Decimal]] = None,
+    usuario_id: Optional[int] = None,
+) -> VentaDocumento:
+    """A credit note ready to be sent, with the invoice's own receiver, currency, rate and prices."""
+    pedido, factura = _tomar_documento(db, factura_id)
+    nota = VentaDocumento(
+        pedido_id=pedido.id, clase=NOTA_CREDITO, origen_id=factura.id, creado_por_usuario_id=usuario_id
+    )
+    _llenar_nota(db, factura, nota, cantidades)
+    return nota
+
+
+def reenviar(
+    db: Session,
+    documento_id: int,
+    receptor: Optional[Receptor] = None,
+    cantidades: Optional[Mapping[int, Decimal]] = None,
+) -> VentaDocumento:
+    """A refused document, ready to be sent again with the same `clave` and the content of now. An invoice brings its
+    receiver and rate again; a note takes its invoice's."""
+    pedido, documento = _tomar_documento(db, documento_id)
+    _exigir(documento.estado == RECHAZADO, f"document {documento_id} is {documento.estado}, not {RECHAZADO}")
+    if documento.clase == FACTURA:
+        if receptor is None:
+            raise ValueError("an invoice brings its receiver and its rate every time it is sent")
+        _llenar_factura(db, pedido, documento, receptor, cantidades)
+    elif documento.clase == NOTA_CREDITO:
+        if receptor is not None:
+            raise ValueError("a credit note has its invoice's receiver")
+        _llenar_nota(db, db.get_one(VentaDocumento, documento.origen_id), documento, cantidades)
+    else:
+        raise CambioInvalido(f"document {documento_id}: a {documento.clase} is not made here yet")
+    return documento
+
+
+def registrar_emision(db: Session, documento_id: int, qr: Optional[str] = None, **comprobante: Any) -> VentaDocumento:
+    """ARCA approved it: `comprobante` is all of `COMPROBANTE`."""
+    _, documento = _tomar_documento(db, documento_id)
+    _emitir(documento, qr, comprobante)
+    db.flush()
+    return documento
+
+
+def registrar_rechazo(db: Session, documento_id: int, error: str) -> VentaDocumento:
+    """It was surely not issued, and `error` says why."""
+    _, documento = _tomar_documento(db, documento_id)
+    _mover_documento(documento, RECHAZADO)
+    documento.ultimo_error = error[:_LARGO_ERROR]
+    db.flush()
+    return documento
+
+
+def resolver_a_mano(
+    db: Session,
+    documento_id: int,
+    nota: str,
+    usuario_id: int,
+    qr: Optional[str] = None,
+    **comprobante: Any,
+) -> VentaDocumento:
+    """A person found out what became of a document whose answer never came. With its data, it had been issued. Without
+    it, it was never issued or was undone in ARCA's own page: it is closed for good, Odoo will not send its `clave` again, and what it had can be
+    invoiced or credited with another document."""
+    if not nota.strip():
+        raise ValueError("say what was found and done")
+    _, documento = _tomar_documento(db, documento_id)
+    if comprobante:
+        _emitir(documento, qr, comprobante)
+    else:
+        _mover_documento(documento, CERRADO)
+    documento.resuelto_nota = nota.strip()[:_LARGO_ERROR]
+    documento.resuelto_por_usuario_id = usuario_id
+    db.flush()
+    return documento
+
+
+def reintentar_documento(db: Session, documento_id: int, error: str, cuando: Optional[datetime]) -> None:
+    """There was no answer, and it stays `enviando`: count it, and when to ask again (None: a person)."""
+    _, documento = _tomar_documento(db, documento_id)
+    _exigir(documento.estado == ENVIANDO, f"document {documento_id} is {documento.estado}, not {ENVIANDO}")
+    documento.intentos += 1
+    documento.ultimo_error = error[:_LARGO_ERROR]
+    documento.proximo_intento_el = cuando
+    db.flush()
+
+
+def _tomar_documento(db: Session, documento_id: int) -> tuple[VentaPedido, VentaDocumento]:
+    pedido_id = db.scalar(select(VentaDocumento.pedido_id).where(VentaDocumento.id == documento_id))
+    if pedido_id is None:
+        raise PedidoNoEncontrado(f"document {documento_id}")
+    pedido = tomar(db, pedido_id)
+    documento = db.scalars(
+        select(VentaDocumento).where(VentaDocumento.id == documento_id).execution_options(populate_existing=True)
+    ).one()
+    return pedido, documento
+
+
+def _mover_documento(documento: VentaDocumento, hacia: str) -> None:
+    _exigir(
+        hacia in TRANSICIONES_DOCUMENTO[documento.estado],
+        f"document {documento.id} cannot go from {documento.estado} to {hacia}",
+    )
+    documento.estado = hacia
+    documento.intentos = 0
+    documento.proximo_intento_el = None
+    documento.ultimo_error = None
+
+
+def _emitir(documento: VentaDocumento, qr: Optional[str], comprobante: dict[str, Any]) -> None:
+    if distintos := set(comprobante) ^ set(COMPROBANTE):
+        raise ValueError(f"an issued document has exactly {COMPROBANTE}: check {sorted(distintos)}")
+    _mover_documento(documento, EMITIDO)
+    for campo, valor in comprobante.items():
+        setattr(documento, campo, valor)
+    documento.qr = qr
+
+
+def _llenar_factura(
+    db: Session,
+    pedido: VentaPedido,
+    documento: VentaDocumento,
+    receptor: Receptor,
+    cantidades: Optional[Mapping[int, Decimal]],
+) -> None:
+    _exigir(pedido.estado == CONFIRMADO, f"pedido {pedido.id} is {pedido.estado}, not {CONFIRMADO}")
+    _exigir(pedido.pricing_cust_id is not None, f"pedido {pedido.id} has no customer")
+    pedidas = _elegir(por_facturar(db, pedido.id), cantidades, f"pedido {pedido.id} has nothing left to invoice")
+    documento.receptor_cust_id = pedido.pricing_cust_id
+    documento.receptor_documento_tipo = receptor.documento_tipo
+    documento.receptor_documento = receptor.documento
+    documento.receptor_condicion_iva = receptor.condicion_iva
+    documento.moneda = pedido.moneda
+    documento.cotizacion = receptor.cotizacion
+    _llenar(db, documento, {ln.id: ln for ln in pedido.lineas}, pedidas)
+
+
+def _llenar_nota(
+    db: Session, factura: VentaDocumento, nota: VentaDocumento, cantidades: Optional[Mapping[int, Decimal]]
+) -> None:
+    _exigir((factura.clase, factura.estado) == (FACTURA, EMITIDO), f"document {factura.id} is not an issued invoice")
+    pedidas = _elegir(por_acreditar(db, factura.id), cantidades, f"invoice {factura.id} has nothing left to credit")
+    for campo in (
+        "receptor_cust_id",
+        "receptor_documento_tipo",
+        "receptor_documento",
+        "receptor_condicion_iva",
+        "moneda",
+        "cotizacion",
+    ):
+        setattr(nota, campo, getattr(factura, campo))
+    _llenar(db, nota, {ln.pedido_linea_id: ln for ln in factura.lineas}, pedidas)
+
+
+def _elegir(
+    restos: dict[int, Decimal], cantidades: Optional[Mapping[int, Decimal]], nada: str
+) -> Mapping[int, Decimal]:
+    _exigir(bool(restos), nada)
+    if cantidades is None:
+        return restos
+    if not cantidades or any(cantidad <= 0 for cantidad in cantidades.values()):
+        raise ValueError("every quantity has to be more than zero, and there has to be one")
+    for linea_id, cantidad in cantidades.items():
+        resto = restos.get(linea_id, Decimal(0))
+        _exigir(cantidad <= resto, f"line {linea_id}: {cantidad} is more than the {resto} left")
+    return cantidades
+
+
+def _llenar(
+    db: Session,
+    documento: VentaDocumento,
+    lineas: Mapping[int, VentaPedidoLinea | VentaDocumentoLinea],
+    cantidades: Mapping[int, Decimal],
+) -> None:
+    if documento.id is None:
+        documento.estado = ENVIANDO
+        db.add(documento)
+    else:
+        _mover_documento(documento, ENVIANDO)
+        documento.lineas.clear()
+        db.flush()  # out before the new ones, which have the same numbers
+    for renglon, (linea_id, linea) in enumerate(((i, ln) for i, ln in lineas.items() if i in cantidades), start=1):
+        documento.lineas.append(
+            VentaDocumentoLinea(
+                renglon=renglon,
+                pedido_linea_id=linea_id,
+                item_id=linea.item_id,
+                descripcion=linea.descripcion,
+                cantidad=cantidades[linea_id],
+                precio_neto=linea.precio_neto,
+                iva=linea.iva,
+            )
+        )
+    db.flush()
+
+
+# --- Its stock in GBP --------------------------------------------------------------------------------------------
+
+
+def mover_stock(
+    db: Session,
+    pedido_id: int,
+    desde: str,
+    hacia: str,
+    *,
+    error: Optional[str] = None,
+    proximo_intento_el: Optional[datetime] = None,
+    **datos: Any,
+) -> VentaPedido:
+    """Move the stock step, only if it is still `desde`, with what that step brings (`datos`: which GBP document, or
+    its number). Only from `pendiente` it can be told that none goes with it (`no_aplica`)."""
+    pedido = tomar(db, pedido_id)
+    _exigir(pedido.stock_estado == desde, f"the stock of pedido {pedido_id} is {pedido.stock_estado}, not {desde}")
+    _exigir(hacia in TRANSICIONES_STOCK[desde], f"the stock of pedido {pedido_id} cannot go from {desde} to {hacia}")
+    if ajenos := set(datos) - _DATOS_STOCK.get(hacia, set()):
+        raise ValueError(f"{sorted(ajenos)} do not belong to {hacia}")
+    if hacia == ENVIANDO:
+        _exigir(pedido.estado == CONFIRMADO, f"pedido {pedido_id} is {pedido.estado}, not {CONFIRMADO}")
+        if pedido.canal == FUERA:
+            _exigir_facturado(db, pedido)
+    pedido.stock_estado = hacia
+    if hacia == PENDIENTE:
+        pedido.stock_intentos += 1  # GBP did not take it: the count goes on, so a person is told in the end
+    elif hacia == CREADO:
+        pedido.stock_intentos = 0
+    pedido.stock_ultimo_error = error[:_LARGO_ERROR] if error else None
+    pedido.stock_proximo_intento_el = proximo_intento_el
+    for campo, valor in datos.items():
+        setattr(pedido, campo, valor)
+    db.flush()
+    return pedido
+
+
+def reintentar_stock(db: Session, pedido_id: int, estado: str, error: str, cuando: Optional[datetime]) -> None:
+    """The step failed and stays where it is: count it, and when to try again (None: a person). Not while a GBP
+    document may exist unnoticed: that is `incierto`, never another attempt."""
+    pedido = tomar(db, pedido_id)
+    _exigir(estado in _STOCK_REINTENTABLE, f"{estado} is not a step that can be tried again")
+    _exigir(pedido.stock_estado == estado, f"the stock of pedido {pedido_id} is {pedido.stock_estado}, not {estado}")
+    _exigir(pedido.estado != ANULADO, f"pedido {pedido_id} is {ANULADO}")
+    pedido.stock_intentos += 1
+    pedido.stock_ultimo_error = error[:_LARGO_ERROR]
+    pedido.stock_proximo_intento_el = cuando
+    db.flush()
+
+
+def _exigir_facturado(db: Session, pedido: VentaPedido) -> None:
+    documentos = db.execute(
+        select(VentaDocumento.clase, VentaDocumento.estado, VentaDocumento.ambiente).where(
+            VentaDocumento.pedido_id == pedido.id, VentaDocumento.estado.in_(VIVOS)
+        )
+    ).all()
+    _exigir(not por_facturar(db, pedido.id), f"pedido {pedido.id} is not wholly invoiced")
+    _exigir(
+        all((d.clase, d.estado, d.ambiente) == (FACTURA, EMITIDO, PRODUCCION) for d in documentos),
+        f"pedido {pedido.id} has a document not issued yet, credited or from ARCA's homologation",
+    )
