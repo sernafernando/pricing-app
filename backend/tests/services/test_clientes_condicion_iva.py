@@ -29,6 +29,7 @@ from app.models.tb_customer import TBCustomer
 from app.models.tb_fiscal_class import TBFiscalClass
 from app.models.tn_order import TnOrder
 from app.services import clientes_condicion_iva as corrector
+from app.services.afip_service import canonical_condicion_iva
 from app.services.afip_service import AfipService, AfipServiceError, _parse_persona
 
 CUIT = "20999999999"
@@ -111,9 +112,12 @@ def _propio(
     documento: str = CUIT,
     tipo: str = "CUIT",
     condicion: str | None = "Responsable Monotributo",
+    en_gbp: bool = True,
 ) -> OdooCliente:
-    """A customer with Pricing's own record (created from the loader); its GBP mirror row is there too."""
-    _espejo(db, cust_id, documento=documento, tnt_id=5 if tipo == "DNI" else 1)
+    """A customer with Pricing's own record (created from the loader); its GBP mirror row is there too, unless
+    `en_gbp` is False: the mirror has not read it yet."""
+    if en_gbp:
+        _espejo(db, cust_id, documento=documento, tnt_id=5 if tipo == "DNI" else 1)
     fila = OdooCliente.desde_gbp(
         cust_id,
         nombre="Cliente Inventado",
@@ -180,7 +184,7 @@ def test_a_customer_with_its_pricing_record_is_corrected_there_too(db, clases) -
 
 
 def test_an_empty_condition_is_filled_from_a_positive_registration(db, clases) -> None:
-    fila = _propio(db, condicion=None)
+    fila = _propio(db, condicion=None, en_gbp=False)
 
     assert _verificar(db, FakeAfip({CUIT: EXENTO})) == corrector.CORREGIDA
 
@@ -306,14 +310,33 @@ def test_a_consumidor_final_set_while_arca_answered_wins(db, clases) -> None:
     """The guard is checked again on the fresh customer before writing (GGA review): CF is always valid."""
     fila = _propio(db, condicion="Responsable Monotributo")
     respuesta = corrector.Respuesta(corrector.candidatos(db, [427_001])[427_001], persona=RI)
-    fila.condicion_fiscal = "Consumidor Final"  # changed by someone after the candidate was read
+    # Changed by someone in GBP after the candidate was read.
+    db.query(TBCustomer).update({"fc_id": FC["CF"]})
     db.flush()
 
     resultado = corrector.aplicar(db, respuesta, fuente=corrector.FUENTE_TN_PEDIDO, now=AHORA)
 
     assert resultado == corrector.CF_GUARDADO
-    assert fila.condicion_fiscal == "Consumidor Final"
+    assert fila.condicion_fiscal == "Responsable Monotributo"
+    assert corrector.condicion_iva_efectiva(db, [427_001]) == {427_001: "Consumidor Final"}
     assert _historial(db) == []
+
+
+def test_what_gbp_has_now_wins_over_our_copy(db, clases) -> None:
+    """Our record was copied from GBP and people still edit customers there (owner, 23/12)."""
+    _propio(db, condicion="Consumidor Final", documento="12345678", tipo="DNI")
+    assert corrector.condicion_iva_efectiva(db, [427_001]) == {427_001: "Responsable Monotributo"}
+
+    db.query(TBCustomer).update({"fc_id": FC["RI"], "cust_taxnumber": CUIT, "tnt_id": 1})
+    candidato = corrector.candidatos(db, [427_001])[427_001]
+    assert canonical_condicion_iva(candidato.condicion_fiscal) == canonical_condicion_iva("Responsable Inscripto")
+    assert (candidato.documento_tipo, candidato.documento) == ("CUIT", CUIT)
+
+
+def test_our_copy_fills_what_the_mirror_does_not_have(db, clases) -> None:
+    _propio(db, condicion="Responsable Monotributo", en_gbp=False)
+    candidato = corrector.candidatos(db, [427_001])[427_001]
+    assert (candidato.documento, candidato.condicion_fiscal) == (CUIT, "Responsable Monotributo")
 
 
 class _Sesiones:

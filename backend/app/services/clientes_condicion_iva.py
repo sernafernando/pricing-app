@@ -14,7 +14,7 @@ existing row's `condicion_fiscal` sends nothing to Odoo: there is no trigger, th
 rows, and the partner values (`services/odoo/clientes.valores_partner`) do not carry the field.
 
 `condicion_iva_efectiva` is what an order flow reads: the corrected condition while the source still holds what it held
-when corrected, else the source (Pricing's record, else the mirror's fiscal class). A later change in the source, such
+when corrected, else the source (the mirror's fiscal class, else Pricing's record). A later change in the source, such
 as a Consumidor Final someone set in GBP, wins over an old correction.
 
 The rule "ARCA never overwrites a stored IVA condition" (#2793) stays where it was decided: proveedores.
@@ -161,7 +161,7 @@ class Candidato:
 
 
 def candidatos(db: Session, cust_ids: Iterable[int]) -> dict[int, Candidato]:
-    """The customers Pricing holds among `cust_ids` (its own record first, else the GBP mirror), in three bulk
+    """The customers Pricing holds among `cust_ids` (the GBP mirror first, else its own record), in three bulk
     reads. An id found in neither is left out."""
     ids = sorted({int(i) for i in cust_ids})
     if not ids:
@@ -185,14 +185,19 @@ def candidatos(db: Session, cust_ids: Iterable[int]) -> dict[int, Candidato]:
     for cust_id in ids:
         estado = estados.get(cust_id)
         propio = propios.get(cust_id)
-        if propio is not None:
-            tipo, documento, condicion = propio.documento_tipo, propio.documento or "", propio.condicion_fiscal
-        elif cust_id in espejo:
-            taxnumber, tnt_id, fc_desc = espejo[cust_id]
-            tipo = "DNI" if tnt_id == TIPO_DOCUMENTO_GBP["DNI"] else "CUIT"
-            documento, condicion = _digitos(taxnumber), fc_desc
-        else:
+        if propio is None and cust_id not in espejo:
             continue
+        tipo, documento, condicion = None, "", None
+        if cust_id in espejo:
+            taxnumber, tnt_id, condicion = espejo[cust_id]
+            tipo = "DNI" if tnt_id == TIPO_DOCUMENTO_GBP["DNI"] else "CUIT"
+            documento = _digitos(taxnumber)
+        if propio is not None:
+            # GBP rules while people still edit customers there (owner, 23/12); our record is a copy made from it, and
+            # may be older. It fills what the mirror does not have yet: a customer just created here.
+            if propio.documento and documento in ("", propio.documento):
+                tipo, documento = propio.documento_tipo, propio.documento
+            condicion = condicion or propio.condicion_fiscal
         origen = condicion.strip() if condicion else None
         efectiva = origen
         if estado is not None and estado.condicion_fiscal and _mismo(origen, estado.condicion_origen):
@@ -221,7 +226,7 @@ def _mismo(a: Optional[str], b: Optional[str]) -> bool:
 
 def condicion_iva_efectiva(db: Session, cust_ids: Iterable[int]) -> dict[int, Optional[str]]:
     """The IVA condition an order flow must use for each customer: the corrector's while the source has not changed
-    since, else Pricing's record, else the GBP mirror's fiscal class."""
+    since, else the GBP mirror's fiscal class, else Pricing's record."""
     return {cust_id: c.condicion_fiscal for cust_id, c in candidatos(db, cust_ids).items()}
 
 
