@@ -202,6 +202,7 @@ export default function CrmEquipo() {
                   <td>{mediana(dia.mediana_respuesta_whatsapp_min)}</td>
                   <td>{mediana(dia.mediana_respuesta_mail_min)}</td>
                   <td className={styles.apagado} colSpan={2 + CLASES.length + clientes.length}>
+                    {'Llamadas: no incluye las del Grupo Ventas sin atribuir. '}
                     {dia.mail_respondidos_sin_asignar > 0
                       ? `Mail sin asignar (respondido fuera de Pricing): ${dia.mail_respondidos_sin_asignar}, mediana ${minutos(dia.mediana_respuesta_mail_sin_asignar_min)}`
                       : 'Sin mails respondidos fuera de Pricing'}
