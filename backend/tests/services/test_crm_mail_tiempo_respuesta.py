@@ -142,6 +142,7 @@ class TestS1WhatsappYMailAparte:
         assert equipo == [
             {
                 "fecha": DIA,
+                "llamadas": 0,
                 "mediana_respuesta_whatsapp_min": None,
                 "mediana_respuesta_mail_min": 40,  # 20 and 60
                 "mail_respondidos_sin_asignar": 1,
@@ -302,6 +303,7 @@ class TestListadoDelEquipo:
         assert r.json()["equipo"] == [
             {
                 "fecha": str(DIA),
+                "llamadas": 0,
                 "mediana_respuesta_whatsapp_min": None,
                 "mediana_respuesta_mail_min": 30.0,
                 "mail_respondidos_sin_asignar": 0,

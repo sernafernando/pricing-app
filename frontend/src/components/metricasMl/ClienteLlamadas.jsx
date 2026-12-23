@@ -65,7 +65,7 @@ function useGrabacion(cliente, canal) {
 
 /**
  * A customer's Anura calls in its detail (anura-etapa1 S3, Daniela D4b): the last contact by call or WhatsApp with
- * the days since, and each call, newest first. Linked by the customer's phones in the backend; no number is shown.
+ * the days since, and each real call as CRM → Llamadas shows it, newest first. Linked by the customer's phones in the backend; no number is shown.
  * Only the view's `canal` is sent (the permission), not the period: contact is the whole history. With
  * `clientes.escuchar_llamadas` a recorded call has a play button (stage 2; the backend enforces it and audits it).
  */
@@ -126,9 +126,9 @@ export default function ClienteLlamadas({ cliente, nombre, canal }) {
                   <th scope="col">Tipo</th>
                   <th scope="col">Atendida</th>
                   <th scope="col" className={styles.num}>
-                    Duración
+                    Hablado
                   </th>
-                  <th scope="col">Interno</th>
+                  <th scope="col">Quién</th>
                   <th scope="col">Grabada</th>
                 </tr>
               </thead>
@@ -136,10 +136,13 @@ export default function ClienteLlamadas({ cliente, nombre, canal }) {
                 {data.llamadas.map((llamada) => (
                   <tr key={llamada.anura_id}>
                     <td className={styles.nowrap}>{fechaHora(llamada.fecha)}</td>
-                    <td>{llamada.entrante ? 'Entrante' : 'Saliente'}</td>
+                    <td>
+                      {llamada.entrante ? 'Entrante' : 'Saliente'}
+                      {llamada.suelta && ' (tramo sin unir)'}
+                    </td>
                     <td>{siNo(llamada.atendida)}</td>
                     <td className={styles.num}>{duracion(llamada.duracion_seg)}</td>
-                    <td>{llamada.cuenta || '—'}</td>
+                    <td>{llamada.quien || '—'}</td>
                     <td className={styles.nowrap}>
                       {siNo(llamada.grabada)}
                       {llamada.grabada && puedeEscuchar && (

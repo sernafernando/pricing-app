@@ -13,7 +13,7 @@ import pytest
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.models.anura import AnuraLlamada
+from app.models.anura import AnuraCuenta, AnuraLlamada
 from app.models.commercial_transaction import CommercialTransaction
 from app.models.crm_actividad import CrmActividadDiaria
 from app.models.crm_clasificacion import CrmClasificacion
@@ -28,6 +28,7 @@ pytestmark = pytest.mark.postgres
 
 _TABLES = [
     AnuraLlamada.__table__,
+    AnuraCuenta.__table__,
     WhatsappPhone.__table__,
     WhatsappChat.__table__,
     WhatsappMessage.__table__,
@@ -64,7 +65,11 @@ def db(monkeypatch) -> Iterator[Session]:
         with engine.begin() as conn:
             conn.execute(text("CREATE TABLE usuarios (id INTEGER PRIMARY KEY, sm_id INTEGER, activo BOOLEAN)"))
             conn.execute(text(f"INSERT INTO usuarios (id, sm_id, activo) VALUES (1, {SM_ANA}, true), (2, NULL, true)"))
-            conn.execute(text("CREATE TABLE rrhh_empleados (id SERIAL PRIMARY KEY, usuario_id INTEGER)"))
+            conn.execute(
+                text(
+                    "CREATE TABLE rrhh_empleados (id SERIAL PRIMARY KEY, usuario_id INTEGER, nombre TEXT, apellido TEXT)"
+                )
+            )
             conn.execute(
                 text(
                     "CREATE TABLE rrhh_empleado_internos (id SERIAL PRIMARY KEY, empleado_id INTEGER NOT NULL, "

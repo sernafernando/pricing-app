@@ -34,6 +34,11 @@ export default function ItemFila({ item, actual, editable, guardando, onElegir, 
       <span className={styles.hora}>{hora(item.hora)}</span>
       <span className={styles.contacto}>{item.contacto || 'Sin nombre'}</span>
       <Estado item={item} />
+      {item.suma === false && (
+        <span className={styles.apagado} title="Es un tramo de una llamada que ya está contada o que no se pudo unir con certeza.">
+          No suma en Llamadas
+        </span>
+      )}
       <span className={styles.clases}>
         {item.origen === 'mail' && (
           <Link className={styles.clase} to={`/mail?mensaje=${item.id}`} onClick={(e) => e.stopPropagation()}>

@@ -151,8 +151,9 @@ def _llamadas_de_cualquiera(monkeypatch) -> None:
         entrante=False,
         atendida=True,
         duracion_seg=60,
-        cuenta="X",
+        quien="X",
         grabada=True,
+        suelta=False,
     )
     monkeypatch.setattr(ml_metricas.contacto_cliente, "contacto", lambda db, cust_id, hoy: ContactoCliente([llamada]))
     monkeypatch.setattr(ml_metricas.contacto_cliente, "llamada_grabada", lambda db, cust_id, anura_id: True)

@@ -137,6 +137,14 @@ describe('CrmMiDia', () => {
     expect(screen.getByText('Ferretería Ficticia').closest('li')).toHaveTextContent('Respondió en 12 min');
   });
 
+  it('says when a record adds no call, and only then', async () => {
+    items = [llamada({ suma: true }), llamada({ id: 12, contacto: 'Tramo', suma: false, pendiente: false, tipo: 'cotizacion' })];
+    render(<CrmMiDia />, { wrapper: MemoryRouter });
+    const tramo = (await screen.findByText('Tramo')).closest('li');
+    expect(within(tramo).getByText('No suma en Llamadas')).toBeInTheDocument();
+    expect(screen.getAllByText('No suma en Llamadas')).toHaveLength(1);
+  });
+
   it('classifies the selected item with its number key and jumps to the next pending one', async () => {
     const user = userEvent.setup();
     render(<CrmMiDia />, { wrapper: MemoryRouter });

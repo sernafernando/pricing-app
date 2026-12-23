@@ -14,7 +14,7 @@ import pytest
 from sqlalchemy import Engine, text
 from sqlalchemy.orm import Session
 
-from app.models.anura import AnuraLlamada
+from app.models.anura import AnuraCuenta, AnuraLlamada
 from app.models.tb_customer import TBCustomer
 from app.services.anura import contacto_cliente
 from tests.services.sell._schema import throwaway_schema
@@ -34,7 +34,11 @@ HOY = date(2026, 12, 3)
 
 @pytest.fixture(scope="module")
 def pg() -> Iterator[Engine]:
-    with throwaway_schema("anura_contacto", [TBCustomer.__table__, AnuraLlamada.__table__]) as engine:
+    tablas = [TBCustomer.__table__, AnuraLlamada.__table__, AnuraCuenta.__table__]
+    with throwaway_schema("anura_contacto", tablas) as engine:
+        with engine.begin() as conn:  # who holds each extension: nobody here
+            conn.execute(text("CREATE TABLE rrhh_empleados (id integer, nombre text, apellido text)"))
+            conn.execute(text("CREATE TABLE rrhh_empleado_internos (empleado_id integer, anura_cuenta_id bigint)"))
         yield engine
 
 
@@ -113,8 +117,8 @@ def test_the_calls_of_every_phone_of_the_customer_newest_first(pg: Engine) -> No
     assert [c.anura_id for c in got.llamadas] == [3, 2, 1]
     saliente = got.llamadas[1]
     assert (saliente.entrante, saliente.atendida, saliente.grabada) == (False, False, False)
-    assert (got.llamadas[2].entrante, got.llamadas[2].atendida, got.llamadas[2].duracion_seg) == (True, True, 60)
-    assert got.llamadas[2].cuenta == "Interno 201"
+    assert (got.llamadas[2].entrante, got.llamadas[2].atendida, got.llamadas[2].duracion_seg) == (True, True, 50)
+    assert got.llamadas[2].quien == "Interno 201"
     assert got.ultimo_contacto == datetime(2026, 12, 2, 14, 0, tzinfo=UTC)
     assert (got.ultimo_contacto_canal, got.dias_sin_contacto) == ("llamada", 1)
 

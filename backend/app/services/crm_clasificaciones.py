@@ -1,6 +1,6 @@
 """CRM D4a 2b (handoffs/crm-d4-plan.md §9, owner Rediseño L3): the items of a seller's day and their classes.
 
-An item is an Anura call of any of the seller's internos (legajo → `rrhh_empleado_internos`) on that Buenos Aires day, or a WhatsApp
+An item is a real call (`crm_llamadas`: one each, whatever Anura's records) of any of the seller's internos (legajo → `rrhh_empleado_internos`) on that Buenos Aires day, or a WhatsApp
 conversation of the seller (one chat on one day, `crm_whatsapp_conversaciones`). An answered call and an answered
 chat (or one only the seller wrote in) take a class; an unanswered chat stays pending until answered, or until the
 seller marks it `no_correspondia` (owner L5: no answer was due, so it is left out of response time). The seller marks
@@ -16,31 +16,31 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.models.anura import AnuraLlamada
 from app.models.auditoria import Auditoria, TipoAccion, de_entidad
 from app.models.crm_clasificacion import CIERRES, LLAMADA, MAIL, NO_CORRESPONDIA, WHATSAPP, CrmClasificacion
 from app.models.whatsapp import WhatsappChat
 from app.services import crm_actividad as actividad
+from app.services import crm_llamadas
 from app.services import crm_mail_conversaciones as mail
 from app.services import crm_whatsapp_conversaciones as whatsapp
-from app.services.anura.llamadas import atendida
+from app.services.crm_llamadas import LlamadaDelDia
 
 
 def _clase_de(clase: CrmClasificacion | None, cust_id: int | None = None) -> dict[str, Any]:
     return {"tipo": clase.tipo if clase else None, "cust_id": clase.cust_id if clase else cust_id}
 
 
-def _item_llamada(llamada: AnuraLlamada, clase: CrmClasificacion | None) -> dict[str, Any]:
-    contestada = atendida(llamada.estado, llamada.segundos_facturados, llamada.ultima_accion)
+def _item_llamada(llamada: LlamadaDelDia, clase: CrmClasificacion | None) -> dict[str, Any]:
     return {
         "origen": LLAMADA,
         "id": llamada.id,
         "hora": llamada.fecha,
-        "contacto": llamada.numero_externo,
+        "contacto": llamada.numero,
         "direccion": llamada.direccion,
-        "atendida": contestada,
-        "clasificable": contestada,
-        "pendiente": contestada and clase is None,
+        "atendida": llamada.atendida,
+        "clasificable": llamada.atendida,
+        "pendiente": llamada.atendida and clase is None,
+        "suma": llamada.suma,
         **_clase_de(clase),
     }
 
@@ -92,18 +92,11 @@ def _item_chat(conversacion: whatsapp.Conversacion, clase: CrmClasificacion | No
     }
 
 
-def _llamadas_del_dia(db: Session, usuario_id: int, fecha: date) -> list[AnuraLlamada]:
+def _llamadas_del_dia(db: Session, usuario_id: int, fecha: date) -> list[LlamadaDelDia]:
     propias = actividad.cuentas(db, [usuario_id]).get(usuario_id)
     if not propias:
         return []
-    inicio, fin = actividad.limites(fecha, fecha)
-    return list(
-        db.scalars(
-            select(AnuraLlamada)
-            .where(actividad.CUENTA_DE_LA_LLAMADA.in_(propias), AnuraLlamada.fecha >= inicio, AnuraLlamada.fecha < fin)
-            .order_by(AnuraLlamada.fecha, AnuraLlamada.id)
-        )
-    )
+    return [x for llamada in crm_llamadas.leer(db, *actividad.limites(fecha, fecha)) for x in llamada.items(propias)]
 
 
 def items(db: Session, usuario_id: int, fecha: date) -> dict[str, Any]:
@@ -116,10 +109,6 @@ def items(db: Session, usuario_id: int, fecha: date) -> dict[str, Any]:
             select(CrmClasificacion).where(CrmClasificacion.usuario_id == usuario_id, CrmClasificacion.fecha == fecha)
         )
     )
-    if llamadas:  # a call classified by the extension's previous owner still shows its class
-        clases += db.scalars(
-            select(CrmClasificacion).where(CrmClasificacion.anura_llamada_id.in_([x.id for x in llamadas]))
-        )
     if chats:  # a chat closed from the WhatsApp inbox (anyone's mark) is closed here too
         clases += db.scalars(
             select(CrmClasificacion).where(
@@ -128,7 +117,6 @@ def items(db: Session, usuario_id: int, fecha: date) -> dict[str, Any]:
                 CrmClasificacion.tipo.in_(CIERRES),
             )
         )
-    por_llamada = {c.anura_llamada_id: c for c in clases if c.origen == LLAMADA}
     por_chat = {c.whatsapp_chat_id: c for c in clases if c.origen == WHATSAPP}
     hilos = mail.conversaciones(db, [usuario_id], fecha, fecha)
     por_hilo = {
@@ -146,7 +134,7 @@ def items(db: Session, usuario_id: int, fecha: date) -> dict[str, Any]:
     return {
         "fecha": fecha,
         "editable": actividad.editable(fecha),
-        "items": [_item_llamada(x, por_llamada.get(x.id)) for x in llamadas]
+        "items": [_item_llamada(x, x.clase) for x in llamadas]
         + [_item_chat(c, por_chat.get(c.whatsapp_chat_id)) for c in chats]
         + [_item_mail(c, por_hilo.get(c.mail_id)) for c in hilos],
     }
@@ -194,15 +182,10 @@ def clasificar(
     if origen == MAIL:
         return _cerrar_mail(db, usuario_id, fecha, item_id, tipo, actor=actor)
     if origen == LLAMADA:
-        llamada = db.get(AnuraLlamada, item_id)
-        propias = actividad.cuentas(db, [usuario_id]).get(usuario_id) or []
-        if (
-            llamada is None
-            or (llamada.cuenta_atendio_id or llamada.cuenta_id) not in propias  # as CUENTA_DE_LA_LLAMADA
-            or actividad.dia_de(llamada.fecha) != fecha
-        ):
+        llamada = next((x for x in _llamadas_del_dia(db, usuario_id, fecha) if x.id == item_id), None)
+        if llamada is None:
             raise _no_esta()
-        if not atendida(llamada.estado, llamada.segundos_facturados, llamada.ultima_accion):
+        if not llamada.atendida:
             raise actividad.ActividadError(422, "Solo se clasifican las llamadas atendidas")
 
         def buscar() -> CrmClasificacion | None:

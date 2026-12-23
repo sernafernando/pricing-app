@@ -117,8 +117,9 @@ class TestLlamadasDelVendedor:
             entrante=True,
             atendida=True,
             duracion_seg=30,
-            cuenta="Interno Ejemplo",
+            quien="Interno Ejemplo",
             grabada=True,
+            suelta=False,
         )
         datos = SimpleNamespace(
             llamadas=[llamada], ultimo_contacto=None, ultimo_contacto_canal=None, dias_sin_contacto=None

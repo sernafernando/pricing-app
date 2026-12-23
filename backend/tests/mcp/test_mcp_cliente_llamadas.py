@@ -55,7 +55,7 @@ def test_with_the_permission_it_reads_the_customer_calls(mcp_client, mcp_user, r
 
     assert result["isError"] is False, tool_text(result)
     data = json.loads(tool_text(result))
-    assert [(c["duracion_seg"], c["grabada"]) for c in data["llamadas"]] == [(125, True)]
+    assert [(c["duracion_seg"], c["grabada"]) for c in data["llamadas"]] == [(120, True)]
     assert "1123456789" not in tool_text(result)
 
 
@@ -70,7 +70,7 @@ def test_a_user_without_brands_still_gets_the_calls(mcp_client, mcp_user, rol_ad
     result = call_tool(mcp_client, conn.headers, TOOL, ARGS)
 
     assert result["isError"] is False, tool_text(result)
-    assert [c["duracion_seg"] for c in json.loads(tool_text(result))["llamadas"]] == [125]
+    assert [c["duracion_seg"] for c in json.loads(tool_text(result))["llamadas"]] == [120]
 
 
 @pytest.mark.usefixtures("cliente_con_llamada")

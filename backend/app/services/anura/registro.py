@@ -31,6 +31,7 @@ from app.models.rrhh_empleado import RRHHEmpleado, RRHHEmpleadoInterno
 from app.models.tb_customer import TBCustomer
 from app.services import telefonos
 from app.services.anura import tramos
+from app.services.anura.tramos import MARGEN
 from app.services.anura.llamadas import ART, SOLO_BUZON, atendida
 from app.services.cliente_contacto import COMP_ID
 from app.services.clientes_busqueda import condicion_busqueda
@@ -84,6 +85,8 @@ class Fila:
     suelta: bool
     cuentas: set[int] = field(repr=False)  # every account the call went through
     tramos: set[int] = field(repr=False)  # the Anura ids it joins
+    partes: list[Any] = field(repr=False)  # the stored legs, in order
+    propia: Any = field(repr=False)  # the leg of `quien`
     clientes: list[dict[str, Any]] = field(default_factory=list)
 
 
@@ -204,10 +207,17 @@ class _Lector:
         """The calls that start in [desde, hasta). Their legs are read a little around it, so one that crosses the
         edge is whole."""
         L = AnuraLlamada
+        filas = self.unir(db, (L.fecha >= desde - MARGEN) & (L.fecha < hasta + MARGEN))
+        return [f for f in filas if desde <= f.fecha < hasta]
+
+    def unir(self, db: Session, condicion: Any) -> list[Fila]:
+        """The calls the legs that meet `condicion` form."""
+        L = AnuraLlamada
         self.crudas = {
             r.anura_id: r
             for r in db.execute(
                 select(
+                    L.id,
                     L.anura_id,
                     L.fecha,
                     L.direccion,
@@ -220,7 +230,7 @@ class _Lector:
                     L.cuenta_nombre,
                     L.cuenta_atendio_id,
                     L.grabada,
-                ).where(L.fecha >= desde - tramos.MARGEN, L.fecha < hasta + tramos.MARGEN)
+                ).where(condicion)
             )
         }
         legs = (
@@ -235,8 +245,7 @@ class _Lector:
             )
             for r in self.crudas.values()
         )
-        filas = [self._fila(u) for u in tramos.unir(legs)]
-        return [f for f in filas if desde <= f.fecha < hasta]
+        return [self._fila(u) for u in tramos.unir(legs)]
 
     def _tipo(self, cuenta_id: Optional[int]) -> str:
         cuenta = self.cuentas.get(cuenta_id)
@@ -248,7 +257,7 @@ class _Lector:
 
     def _quien(self, r: Any) -> _Quien:
         """Who is on our side of a leg: the interno that answered it, else the one it was made from or rang on."""
-        cuenta_id = r.cuenta_atendio_id if r.cuenta_atendio_id is not None else r.cuenta_id
+        cuenta_id = cuenta_de(r)
         persona = self.personas.get(cuenta_id)
         if persona:
             return _Quien(persona, True, cuenta_id, False)
@@ -290,6 +299,8 @@ class _Lector:
             suelta=u.suelta,
             cuentas={c for r in partes for c in (r.cuenta_id, r.cuenta_atendio_id) if c is not None},
             tramos={t.anura_id for t in u.tramos},
+            partes=partes,
+            propia=propia,
         )
 
     def _recorrido(self, u: tramos.Union, partes: list[Any]) -> list[str]:
@@ -301,6 +312,12 @@ class _Lector:
                 if not pasos or pasos[-1] != nombre:
                     pasos.append(nombre)
         return pasos
+
+
+def cuenta_de(r: Any) -> Optional[int]:
+    """The account a leg counts for: who answered it when Anura says so (a call through a group is answered by one
+    extension), else the one that made it or it rang on."""
+    return r.cuenta_atendio_id if r.cuenta_atendio_id is not None else r.cuenta_id
 
 
 def _resultado(r: Any) -> str:
@@ -315,6 +332,41 @@ def _resultado(r: Any) -> str:
 def _sin_numero(u: tramos.Union) -> str:
     """Why a call has no number: an entry call without one hid it; for the rest Anura did not tell us."""
     return "Número privado" if u.entrada else "Sin número informado"
+
+
+def entre(db: Session, inicio: datetime, fin: datetime) -> list[Fila]:
+    """Every call that starts in [inicio, fin), as the log shows it."""
+    return _Lector(db).llamadas(db, inicio, fin)
+
+
+def de_numeros(db: Session, numeros: list[str], limite: int) -> list[Fila]:
+    """The newest `limite` calls with these outside numbers, newest first, joined with the legs around each: the same
+    calls the log shows."""
+    L = AnuraLlamada
+    momentos = db.scalars(
+        # A call has at most two legs with its number.
+        select(L.fecha).where(L.numero_externo.in_(numeros)).order_by(L.fecha.desc()).limit(2 * limite)
+    )
+    ventanas: list[tuple[datetime, datetime]] = []
+    for m in sorted(_utc(m) for m in momentos):
+        if ventanas and m - MARGEN <= ventanas[-1][1]:
+            ventanas[-1] = (ventanas[-1][0], m + MARGEN)
+        else:
+            ventanas.append((m - MARGEN, m + MARGEN))
+    if not ventanas:
+        return []
+    filas = _Lector(db).unir(db, or_(*(L.fecha.between(a, b) for a, b in ventanas)))
+    return sorted((f for f in filas if f.numero in numeros), key=lambda f: (f.fecha, f.anura_id), reverse=True)[:limite]
+
+
+def llamada_de(db: Session, anura_id: int) -> Optional[Fila]:
+    """The whole call a recorded leg is part of, or None when there is no such recorded leg."""
+    L = AnuraLlamada
+    fecha = db.scalar(select(L.fecha).where(L.anura_id == anura_id, L.grabada.is_(True)))
+    if fecha is None:
+        return None
+    cerca = entre(db, _utc(fecha) - tramos.MAX_MENU, _utc(fecha) + timedelta(seconds=1))
+    return next((f for f in cerca if anura_id in f.tramos), None)
 
 
 # --- the log ----------------------------------------------------------------------------------------------------
@@ -428,14 +480,10 @@ def opciones_quien(db: Session) -> list[dict[str, str]]:
 def grabada(db: Session, anura_id: int) -> Optional[list[int]]:
     """The customers of a recorded leg's call (maybe none), or None when there is no such recorded leg. The number is
     the whole call's: the leg that talked may not carry it."""
-    L = AnuraLlamada
-    fecha = db.scalar(select(L.fecha).where(L.anura_id == anura_id, L.grabada.is_(True)))
-    if fecha is None:
+    llamada = llamada_de(db, anura_id)
+    if llamada is None:
         return None
-    fecha = _utc(fecha)
-    cerca = _Lector(db).llamadas(db, fecha - tramos.MAX_MENU, fecha + timedelta(seconds=1))
-    numero = next((f.numero for f in cerca if anura_id in f.tramos), None)
-    return [c["cust_id"] for c in clientes_de(db, [numero]).get(numero, [])]
+    return [c["cust_id"] for c in clientes_de(db, [llamada.numero]).get(llamada.numero, [])]
 
 
 def actualizacion(db: Session) -> dict[str, Any]:

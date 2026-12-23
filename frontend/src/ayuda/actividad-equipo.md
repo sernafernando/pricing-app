@@ -12,7 +12,7 @@ Las columnas son:
 
 - **Segmento**, **Reuniones / visitas** y **Emails**: lo que el vendedor cargó a mano. Si un día hábil no lo cargó, **Segmento** dice **Sin cargar** y las otras dos muestran **—**.
 - **Llamadas** y **Conversaciones**: las llamadas de Anura de sus internos (si tiene varios, se suman) y sus chats de WhatsApp del día. Si su legajo no tiene un interno asignado, **Llamadas** dice **Sin interno**.
-  Una llamada entrante que pasó por el grupo Ventas cuenta para la persona cuyo interno la atendió.
+  Una llamada entrante que pasó por el grupo Ventas cuenta para la persona cuyo interno la atendió. Una llamada interna entre dos vendedores está en el día de cada uno; en **Equipo (total)** se cuenta una sola vez, por eso el total puede ser menor que la suma.
 - **Grupo Ventas (sin atribuir)**: una fila aparte, solo con todos los vendedores a la vista, con las llamadas entrantes al grupo Ventas de las que Anura no dice qué interno las atendió (o que nadie atendió). Así no desaparecen.
 - **Sin clasificar** y **Sin responder**: lo que le falta resolver ese día. Cuando hay alguno se marca con un ícono de alerta.
 - **Respondidas por mail** y **Cerradas sin respuesta**: los chats sin responder que el vendedor cerró con **Contactado por mail** o con **Listo (no requiere respuesta)**. No cuentan como sin responder, pero se ven aparte para que no sea trabajo escondido. Los de mail cuentan como que pedían respuesta, sin tiempo de respuesta.

@@ -3,10 +3,11 @@
 A call belongs to a customer when its outside number is exactly one of the customer's normalized phones
 (`app.services.telefonos`; never a suffix match): GBP's `cust_phone1` / `cust_cellphone` and our own contacts
 (`clientes_contactos`, #2456) when that table exists. Linked at read time, so a phone added later links the past calls
-too, and a number several customers share shows in each.
+too, and a number several customers share shows in each. One real call is one row, the same the call log shows
+(`registro`): the Preatendedor's menu is never an answered call of its own.
 
 The last contact is the newest of those calls and of the 1:1 WhatsApp chats (`whatsapp_chats`, #2448, when it exists)
-with the same phones. No number or name is returned.
+with the same phones. No number or customer name is returned.
 """
 
 from __future__ import annotations
@@ -15,13 +16,13 @@ from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from typing import List, Optional, Tuple
 
-from sqlalchemy import Select, bindparam, inspect, select, text
+from sqlalchemy import bindparam, inspect, select, text
 from sqlalchemy.orm import Session
 
-from app.models.anura import AnuraLlamada
 from app.models.tb_customer import TBCustomer
 from app.services import cliente_contacto, telefonos
-from app.services.anura.llamadas import ART, atendida
+from app.services.anura import registro
+from app.services.anura.llamadas import ART
 
 LIMITE_LLAMADAS = 200
 
@@ -32,9 +33,10 @@ class Llamada:
     fecha: datetime
     entrante: bool
     atendida: bool
-    duracion_seg: int
-    cuenta: Optional[str]
+    duracion_seg: int  # what was talked: never the menu, the ringing or a voicemail
+    quien: str  # our side: who talked or, unanswered, the line it rang on
     grabada: bool
+    suelta: bool  # a record of a longer call that could not be joined for sure
 
 
 @dataclass
@@ -90,15 +92,6 @@ def _ultimo_whatsapp(db: Session, numeros: List[str]) -> Optional[datetime]:
     return db.scalar(text(sql).bindparams(bindparam("formas", expanding=True)), {"formas": formas})
 
 
-def _llamadas(db: Session, numeros: List[str]) -> Select:
-    return (
-        select(AnuraLlamada)
-        .where(AnuraLlamada.numero_externo.in_(numeros))
-        .order_by(AnuraLlamada.fecha.desc(), AnuraLlamada.anura_id.desc())
-        .limit(LIMITE_LLAMADAS)
-    )
-
-
 def _mas_reciente(*candidatos: Tuple[Optional[datetime], str]) -> Tuple[Optional[datetime], Optional[str]]:
     presentes = [(momento, canal) for momento, canal in candidatos if momento is not None]
     return max(presentes, key=lambda c: c[0]) if presentes else (None, None)
@@ -107,20 +100,10 @@ def _mas_reciente(*candidatos: Tuple[Optional[datetime], str]) -> Tuple[Optional
 def llamada_grabada(db: Session, cust_id: int, anura_id: int) -> bool:
     """Whether `anura_id` is a recorded call of this customer: linked by its phones exactly like `contacto`, so only
     one of the customer's own calls can be played (anura stage 2, S7). Any of them, also one older than the
-    `LIMITE_LLAMADAS` the panel lists."""
+    `LIMITE_LLAMADAS` the panel lists. The number is the whole call's: a transfer's own leg does not carry it."""
     numeros = telefonos_cliente(db, cust_id)
-    if not numeros:
-        return False
-    return (
-        db.scalar(
-            select(AnuraLlamada.anura_id).where(
-                AnuraLlamada.anura_id == anura_id,
-                AnuraLlamada.grabada.is_(True),
-                AnuraLlamada.numero_externo.in_(numeros),
-            )
-        )
-        is not None
-    )
+    llamada = registro.llamada_de(db, anura_id) if numeros else None
+    return llamada is not None and llamada.numero in numeros
 
 
 def contacto(db: Session, cust_id: int, *, hoy: date) -> ContactoCliente:
@@ -130,15 +113,16 @@ def contacto(db: Session, cust_id: int, *, hoy: date) -> ContactoCliente:
         return ContactoCliente()
     llamadas = [
         Llamada(
-            anura_id=c.anura_id,
-            fecha=_utc(c.fecha),
-            entrante=c.direccion == "IN",
-            atendida=atendida(c.estado, c.segundos_facturados, c.ultima_accion),
-            duracion_seg=c.duracion_seg,
-            cuenta=c.cuenta_nombre,
-            grabada=c.grabada,
+            anura_id=f.anura_id,
+            fecha=f.fecha,
+            entrante=f.direccion == registro.ENTRANTE,
+            atendida=f.resultado == registro.ATENDIDA,
+            duracion_seg=f.hablado_seg,
+            quien=f.quien,
+            grabada=f.grabada,
+            suelta=f.suelta,
         )
-        for c in db.scalars(_llamadas(db, numeros))
+        for f in registro.de_numeros(db, numeros, LIMITE_LLAMADAS)
     ]
     momento, canal = _mas_reciente(
         (llamadas[0].fecha if llamadas else None, "llamada"),
