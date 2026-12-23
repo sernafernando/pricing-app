@@ -24,7 +24,7 @@ Three things that move on their own:
 
        pendiente -> enviando -> creado
            ^            |          ^
-           +---------- incierto ---+    pendiente -> no_aplica: no GBP document goes with it
+           +---------- incierto ---+    pendiente <-> no_aplica: no GBP document goes with it
 
    `enviando` is never sent again blindly: GBP does not recognise a repeated one. With no answer it goes to `incierto`,
    and only a look in GBP takes it out of there.
@@ -94,7 +94,7 @@ PENDIENTE = "pendiente"
 INCIERTO = "incierto"
 CREADO = "creado"
 TRANSICIONES_STOCK: dict[str, tuple[str, ...]] = {
-    NO_APLICA: (),
+    NO_APLICA: (PENDIENTE,),
     PENDIENTE: (ENVIANDO, NO_APLICA),
     ENVIANDO: (CREADO, INCIERTO, PENDIENTE),
     INCIERTO: (CREADO, PENDIENTE),

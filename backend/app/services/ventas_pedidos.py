@@ -5,7 +5,8 @@ between its documents hold with two workers or two people at once. Nothing here 
 commits: before the external call, and again with its answer.
 
 - An invoice never has more than what is left to invoice, nor a credit note more than what its invoice has left.
-- What was credited is not invoiced again in the same pedido: a correction is a credit note and a new pedido.
+- Por fuera, what was credited is not invoiced again in the same pedido: a correction is a credit note and a new one.
+  An order of ML or Tienda Nube comes in once, so there it is invoiced again, once ARCA approved the credit note.
 - Por fuera, the stock goes after the invoice: whole, given by ARCA's production, and not credited.
 """
 
@@ -111,6 +112,7 @@ def abrir_para_editar(db: Session, pedido_id: int) -> VentaPedido:
     pedido = tomar(db, pedido_id)
     _exigir_sin_efectos(db, pedido)
     pedido.estado = BORRADOR
+    _volver_a_descontar(pedido)
     return pedido
 
 
@@ -125,12 +127,21 @@ def anular(db: Session, pedido_id: int) -> VentaPedido:
 
 
 def asignar_cliente(db: Session, pedido_id: int, pricing_cust_id: int) -> VentaPedido:
-    """Who it will be invoiced to. An ML or Tienda Nube order may learn it after its stock went down."""
+    """Who it will be invoiced to. An ML or Tienda Nube order may learn it after its stock went down, or change it
+    once all that was invoiced is credited."""
     pedido = tomar(db, pedido_id)
-    _exigir_sin_documentos(db, pedido)
+    if not _todo_acreditado(db, pedido):
+        _exigir_sin_documentos(db, pedido)
     pedido.pricing_cust_id = pricing_cust_id
     db.flush()
     return pedido
+
+
+def _volver_a_descontar(pedido: VentaPedido) -> None:
+    """That no GBP document goes with it was said of what it was before."""
+    if pedido.stock_estado == NO_APLICA:
+        pedido.stock_estado = PENDIENTE
+        pedido.stock_ultimo_error = None
 
 
 def _exigir(condicion: bool, mensaje: str) -> None:
@@ -158,13 +169,19 @@ def _exigir_sin_documentos(db: Session, pedido: VentaPedido) -> None:
 
 def por_facturar(db: Session, pedido_id: int) -> dict[int, Decimal]:
     """What is left to invoice of each line, by its id; the ones with nothing left are not there."""
-    facturado = _cantidades(db, VentaDocumento.pedido_id == pedido_id, FACTURA)
+    del_pedido = VentaDocumento.pedido_id == pedido_id
+    facturado = _cantidades(db, del_pedido, FACTURA)
+    canal = db.scalar(select(VentaPedido.canal).where(VentaPedido.id == pedido_id))
+    # Not those whose answer is missing: ARCA may never have approved them.
+    acreditado = {} if canal == FUERA else _cantidades(db, del_pedido, NOTA_CREDITO, (EMITIDO,))
     lineas = db.execute(
         select(VentaPedidoLinea.id, VentaPedidoLinea.cantidad)
         .where(VentaPedidoLinea.pedido_id == pedido_id)
         .order_by(VentaPedidoLinea.renglon)
     )
-    restos = ((linea_id, cantidad - facturado.get(linea_id, 0)) for linea_id, cantidad in lineas)
+    restos = (
+        (linea_id, cantidad - facturado.get(linea_id, 0) + acreditado.get(linea_id, 0)) for linea_id, cantidad in lineas
+    )
     return {linea_id: resto for linea_id, resto in restos if resto > 0}
 
 
@@ -180,12 +197,26 @@ def por_acreditar(db: Session, factura_id: int) -> dict[int, Decimal]:
     return {linea_id: resto for linea_id, resto in restos if resto > 0}
 
 
-def _cantidades(db: Session, de: Any, clase: str) -> dict[int, Decimal]:
+def _todo_acreditado(db: Session, pedido: VentaPedido) -> bool:
+    """An order of a channel that had been invoiced and has nothing in force nor being sent."""
+    estados = set(
+        db.scalars(
+            select(VentaDocumento.estado).where(VentaDocumento.pedido_id == pedido.id, VentaDocumento.estado.in_(VIVOS))
+        )
+    )
+    return (
+        pedido.canal != FUERA
+        and estados == {EMITIDO}
+        and por_facturar(db, pedido.id) == {linea.id: linea.cantidad for linea in pedido.lineas}
+    )
+
+
+def _cantidades(db: Session, de: Any, clase: str, estados: tuple[str, ...] = VIVOS) -> dict[int, Decimal]:
     """Per line, what the documents of that kind hold; the ones that may have been issued count too."""
     consulta = (
         select(VentaDocumentoLinea.pedido_linea_id, func.sum(VentaDocumentoLinea.cantidad))
         .join(VentaDocumento, VentaDocumento.id == VentaDocumentoLinea.documento_id)
-        .where(de, VentaDocumento.clase == clase, VentaDocumento.estado.in_(VIVOS))
+        .where(de, VentaDocumento.clase == clase, VentaDocumento.estado.in_(estados))
         .group_by(VentaDocumentoLinea.pedido_linea_id)
     )
     return dict(db.execute(consulta).tuples().all())
@@ -339,6 +370,8 @@ def _llenar_factura(
     if receptor.cotizacion is None and pedido.moneda != PESOS:
         raise ValueError(f"pedido {pedido.id} is in {pedido.moneda}: its rate is missing")
     pedidas = _elegir(por_facturar(db, pedido.id), cantidades, f"pedido {pedido.id} has nothing left to invoice")
+    if _cantidades(db, VentaDocumento.pedido_id == pedido.id, NOTA_CREDITO):
+        _volver_a_descontar(pedido)
     documento.receptor_cust_id = pedido.pricing_cust_id
     documento.receptor_documento_tipo = receptor.documento_tipo
     documento.receptor_documento = receptor.documento
@@ -422,7 +455,7 @@ def mover_stock(
     **datos: Any,
 ) -> VentaPedido:
     """Move the stock step, only if it is still `desde`, with what that step brings (`datos`: which GBP document, or
-    its number). Only from `pendiente` it can be told that none goes with it (`no_aplica`)."""
+    its number). Only from `pendiente` it can be told that none goes with it (`no_aplica`), and it can be taken back."""
     pedido = tomar(db, pedido_id)
     _exigir(pedido.stock_estado == desde, f"the stock of pedido {pedido_id} is {pedido.stock_estado}, not {desde}")
     _exigir(hacia in TRANSICIONES_STOCK[desde], f"the stock of pedido {pedido_id} cannot go from {desde} to {hacia}")
@@ -433,7 +466,7 @@ def mover_stock(
         if pedido.canal == FUERA:
             _exigir_facturado(db, pedido)
     pedido.stock_estado = hacia
-    if hacia == PENDIENTE:
+    if hacia == PENDIENTE and desde != NO_APLICA:
         pedido.stock_intentos += 1  # GBP did not take it: the count goes on, so a person is told in the end
     elif hacia == CREADO:
         pedido.stock_intentos = 0

@@ -477,6 +477,88 @@ def test_an_order_of_the_channel_is_in_gbp_before_it_is_invoiced(db) -> None:
     assert (pedido.stock_estado, pedido.gbp_soh_id, factura.estado) == (CREADO, 5000, EMITIDO)
 
 
+def _acreditar(db: Session, factura: VentaDocumento, numero: int, cantidades=None) -> VentaDocumento:
+    nota = servicio.nueva_nota_credito(db, factura.id, cantidades)
+    servicio.registrar_emision(db, nota.id, **_comprobante(numero, tipo="3", odoo_move_id=200 + numero))
+    db.commit()
+    return nota
+
+
+def test_a_credited_channel_order_is_invoiced_again(db) -> None:
+    """It comes in once, so there is no new order to make: the buyer asked for the invoice with other data."""
+    db.execute(text("INSERT INTO odoo_clientes VALUES (502) ON CONFLICT DO NOTHING"))
+    pedido = _pedido(db, canal="ml", canal_pedido="2000001")
+    router, cable = (ln.id for ln in pedido.lineas)
+    factura = _facturar(db, pedido)
+    nota = servicio.nueva_nota_credito(db, factura.id, {router: Decimal(1)})
+    # A note whose answer is missing frees nothing: it may not exist.
+    assert servicio.por_facturar(db, pedido.id) == {}
+    servicio.registrar_emision(db, nota.id, **_comprobante(1, tipo="3", odoo_move_id=201))
+    assert servicio.por_facturar(db, pedido.id) == {router: 1}
+    with pytest.raises(CambioInvalido, match="document"):
+        servicio.asignar_cliente(db, pedido.id, 502)  # part of it is still invoiced to the first one
+    _acreditar(db, factura, 2)
+    assert servicio.por_facturar(db, pedido.id) == {router: 2, cable: 1}
+
+    servicio.asignar_cliente(db, pedido.id, 502)
+    otra = _facturar(db, pedido, 2)
+    assert (otra.receptor_cust_id, factura.receptor_cust_id) == (502, 501)
+    assert servicio.por_facturar(db, pedido.id) == {}
+    assert servicio.por_acreditar(db, factura.id) == {}
+    assert servicio.por_acreditar(db, otra.id) == {router: 2, cable: 1}
+
+
+def test_a_credited_order_is_not_reassigned_while_something_is_being_sent(db) -> None:
+    pedido = _pedido(db, canal="ml", canal_pedido="2000001")
+    _acreditar(db, _facturar(db, pedido), 1)
+    servicio.nueva_factura(db, pedido.id, RECEPTOR, {pedido.lineas[0].id: Decimal(1)})
+    with pytest.raises(CambioInvalido, match="document"):
+        servicio.asignar_cliente(db, pedido.id, 501)
+
+
+def test_por_fuera_what_was_credited_goes_in_a_new_pedido(db) -> None:
+    pedido = _pedido(db)
+    _acreditar(db, _facturar(db, pedido), 1)
+    for accion in (
+        lambda: servicio.nueva_factura(db, pedido.id, RECEPTOR),
+        lambda: servicio.asignar_cliente(db, pedido.id, 501),
+    ):
+        with pytest.raises(CambioInvalido):
+            accion()
+
+
+def test_a_corrected_pedido_discounts_its_stock_again(db) -> None:
+    pedido = _pedido(db)
+    servicio.mover_stock(db, pedido.id, PENDIENTE, NO_APLICA)
+    assert servicio.abrir_para_editar(db, pedido.id).stock_estado == PENDIENTE
+    servicio.confirmar(db, pedido.id)
+    _facturar(db, pedido)
+    servicio.mover_stock(db, pedido.id, PENDIENTE, ENVIANDO, gbp_documento="remito")
+
+
+def test_a_channel_order_invoiced_again_discounts_its_stock(db) -> None:
+    pedido = _pedido(db, canal="tn", canal_pedido="T1")
+    primera = _facturar(db, pedido)
+    servicio.mover_stock(db, pedido.id, PENDIENTE, NO_APLICA)
+    _acreditar(db, primera, 1)
+    _facturar(db, pedido, 2)
+    assert pedido.stock_estado == PENDIENTE
+
+
+def test_a_channel_order_without_gbp_document_stays_so_when_first_invoiced(db) -> None:
+    pedido = _pedido(db, canal="tn", canal_pedido="T1")
+    servicio.mover_stock(db, pedido.id, PENDIENTE, NO_APLICA)
+    _facturar(db, pedido)
+    assert pedido.stock_estado == NO_APLICA
+
+
+def test_a_stock_marked_by_mistake_goes_back(db) -> None:
+    pedido = _pedido(db)
+    _facturar(db, pedido)
+    servicio.mover_stock(db, pedido.id, PENDIENTE, NO_APLICA)
+    assert servicio.mover_stock(db, pedido.id, NO_APLICA, PENDIENTE).stock_intentos == 0
+
+
 def test_a_channel_order_comes_in_once(db) -> None:
     _pedido(db, canal="ml", canal_pedido="2000001")
     _pedido(db, canal="tn", canal_pedido="2000001")
