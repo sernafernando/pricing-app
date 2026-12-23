@@ -14,7 +14,10 @@ from pathlib import Path
 backend_dir = Path(__file__).parent.parent.parent
 sys.path.insert(0, str(backend_dir))
 
+import argparse
+import asyncio
 import logging
+from typing import Optional
 
 from sqlalchemy.orm import Session
 
@@ -36,16 +39,20 @@ async def sync_customers_incremental(db: Session, batch_size: int = 10000) -> tu
     return (r.nuevos, r.actualizados)
 
 
-if __name__ == "__main__":
-    import argparse
-    import asyncio
-
+def leer_argumentos(argv: Optional[list[str]] = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Clientes de GBP por número")
     parser.add_argument("--from-id", type=int, help="ID de cliente desde")
-    parser.add_argument("--to-id", type=int, help="ID de cliente hasta")
+    parser.add_argument("--to-id", type=int, help="ID de cliente hasta (con --from-id)")
     parser.add_argument("--cust-id", type=int, help="ID de cliente específico")
     parser.add_argument("--batch-size", type=int, default=10000, help="Cantidad de registros por lectura")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
+    if args.to_id and not args.from_id:
+        parser.error("--to-id necesita --from-id")
+    return args
+
+
+if __name__ == "__main__":
+    args = leer_argumentos()
 
     db = SessionLocal()
     try:

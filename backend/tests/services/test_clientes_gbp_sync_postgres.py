@@ -28,7 +28,7 @@ from app.models.tb_customer import TBCustomer
 from app.models.tb_fiscal_class import TBFiscalClass
 from app.models.worker_job_state import WorkerJobState
 from app.scripts.sync_customers_hybrid import sync_customers_hybrid
-from app.scripts.sync_customers_incremental import sync_customers_incremental
+from app.scripts.sync_customers_incremental import leer_argumentos, sync_customers_incremental
 from app.services import clientes_gbp_sync as servicio
 from app.services.clientes_condicion_iva import condicion_iva_efectiva
 from tests.services.sell._schema import USUARIOS, throwaway_schema
@@ -344,6 +344,27 @@ def test_los_datos_editados_en_pricing_no_se_pisan_y_el_resto_entra(db: Session,
     assert (fila.cust_email, fila.sm_id) == ("corregido@example.com", 9)
 
 
+def test_lo_corregido_en_pricing_minutos_despues_del_alta_tampoco_se_pisa(db: Session, gbp: Gbp) -> None:
+    gbp.alta(100, hace(hours=6))
+    por_cambios(db)
+    db.execute(
+        text("UPDATE tb_customer SET cust_email = 'corregido@example.com', updated_at = created_at + interval '5 min'")
+    )
+    db.commit()
+    gbp.editar(100, hace(hours=5), sm_id=9)
+    por_cambios(db)
+    assert (cliente(db, 100).cust_email, cliente(db, 100).sm_id) == ("corregido@example.com", 9)
+
+
+def test_el_guid_que_completaba_el_sync_viejo_no_cuenta_como_edicion_en_pricing(db: Session, gbp: Gbp) -> None:
+    gbp.alta(100, hace(days=30))
+    alta = datetime.now(timezone.utc) - timedelta(days=30)
+    tenemos(db, 100, hace(days=30), created_at=alta, updated_at=alta + timedelta(minutes=15))
+    gbp.editar(100, hace(hours=5), cust_name="Nombre nuevo")
+    por_cambios(db)
+    assert cliente(db, 100).cust_name == "Nombre nuevo"
+
+
 def test_una_edicion_de_gbp_no_marca_al_cliente_como_editado_en_pricing(db: Session, gbp: Gbp) -> None:
     gbp.alta(100, hace(days=30))
     tenemos(db, 100, hace(days=30), created_at=hace(days=30), updated_at=hace(days=30))
@@ -437,3 +458,11 @@ def test_pedir_un_rango_a_mano_no_pisa_lo_editado_en_pricing_ni_mueve_cursores(d
     assert respuesta["rango"] == {"from": 100, "to": 101}
     assert (cliente(db, 100).cust_email, cliente(db, 100).sm_id) == ("corregido@example.com", 9)
     assert cursores(db) == {}
+
+
+def test_to_id_sin_desde_se_rechaza() -> None:
+    """Alone it would be ignored, and the read would go past it."""
+    with pytest.raises(SystemExit) as salida:
+        leer_argumentos(["--to-id", "500"])
+    assert salida.value.code == 2
+    assert leer_argumentos(["--from-id", "1", "--to-id", "500"]).to_id == 500

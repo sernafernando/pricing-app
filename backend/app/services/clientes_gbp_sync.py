@@ -67,7 +67,8 @@ CAMPOS_EDITABLES = (
     "cust_city",
     "cust_zip",
 )
-# Two old bulk loads (UTC days) moved `updated_at` too, and the sync before this module did it within 15 minutes of the creation.
+# Two old bulk loads (UTC days) moved `updated_at` too, and the sync before this module did it within 15 minutes of the creation
+# (so the margin is only for the customers added before the fix).
 CARGAS_MASIVAS = (datetime(2025, 12, 11).date(), datetime(2026, 1, 13).date())
 MARGEN_ALTA = timedelta(minutes=20)
 
@@ -152,8 +153,9 @@ def _upsert(db: Session, filas: list[dict[str, Any]]) -> Resultado:
     """Adds the customers we do not hold and updates those GBP changed after our copy, by the last change: GBP keeps
     the GUID of an edited customer. One statement, so two jobs saving the same customer never collide."""
     alta = insert(_T).values(filas)
+    corte = ARREGLO_DESDE.replace(tzinfo=ZoneInfo(BUSINESS_TIMEZONE))
     editado_en_pricing = and_(
-        _T.c.updated_at > _T.c.created_at + MARGEN_ALTA,
+        _T.c.updated_at > _T.c.created_at + case((_T.c.created_at < corte, MARGEN_ALTA), else_=timedelta(0)),
         cast(func.timezone("UTC", _T.c.updated_at), SqlDate).not_in(CARGAS_MASIVAS),
     )
     cambios = {
