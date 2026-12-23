@@ -4,8 +4,10 @@ import useIsPhone from '../../hooks/useIsPhone';
 import PhoneSheet from '../publicacionesMl/mobile/PhoneSheet';
 import styles from './PhoneTable.module.css';
 
-const CONTROLS = 'button, a[href], input, select, textarea, label, [role="button"]';
-const CELL_ACTIONS = 'button, a[href]';
+const ACTIONS = 'button, a[href], [role="button"]';
+const FIELDS = 'input, select, textarea';
+/** What a tap runs by itself, so it does not open the row. */
+const CONTROLS = `${ACTIONS}, ${FIELDS}, label`;
 
 const clean = (text) => (text || '').replace(/[ \t]+/g, ' ').trim();
 /** `innerText` keeps the line breaks between a cell's blocks; jsdom has only `textContent`. */
@@ -13,21 +15,25 @@ const textOf = (element) => clean(element.innerText ?? element.textContent);
 
 const actionLabel = (element) => clean(element.getAttribute('aria-label') || textOf(element) || element.title);
 
-/** The cell as text, without its buttons (listed apart) and with the value of its fields. */
+function fieldValue(field) {
+  if (field.type === 'checkbox' || field.type === 'radio') return field.checked ? 'Sí' : 'No';
+  return field.tagName === 'SELECT' ? clean(field.selectedOptions[0]?.textContent) : field.value;
+}
+
+/** The cell as text: the values of its fields and then its other text. Its actions are listed apart. */
 function cellText(cell) {
-  const fields = [...cell.querySelectorAll('input, select, textarea')];
+  const fields = [...cell.querySelectorAll(FIELDS)];
   if (fields.length > 0) {
-    return fields
-      .map((field) => {
-        if (field.type === 'checkbox' || field.type === 'radio') return field.checked ? 'Sí' : 'No';
-        return field.tagName === 'SELECT' ? clean(field.selectedOptions[0]?.textContent) : field.value;
-      })
-      .join(' / ');
+    const rest = cell.cloneNode(true);
+    rest.querySelectorAll(`${FIELDS}, ${ACTIONS}`).forEach((element) => element.remove());
+    return `${fields.map(fieldValue).join(' / ')} ${rest.textContent.replace(/\s+/g, ' ')}`.trim();
   }
-  const buttons = [...cell.querySelectorAll(CELL_ACTIONS)].map(textOf).filter(Boolean);
+  const buttons = [...cell.querySelectorAll(ACTIONS)].map(textOf).filter(Boolean);
   const text = textOf(cell);
   return buttons.length > 0 && clean(buttons.join(' ')) === text.replace(/\s+/g, ' ') ? '' : text;
 }
+
+const isSame = (action) => action.element.isConnected && (action.element.disabled === true) === action.disabled;
 
 /** What the sheet shows of a row, read from the table itself: one source for the computer and the phone. */
 function readRow(row, fixed) {
@@ -40,8 +46,12 @@ function readRow(row, fixed) {
     source: row,
     content: row.textContent,
     title: clean(textOf(cells[fixed - 1]).split('\n')[0]) || 'Fila completa',
-    fields: cells.map((cell, i) => ({ label: textOf(headers[i]), text: cellText(cell) })).filter((f) => f.label && f.text),
-    actions: [...row.querySelectorAll(CELL_ACTIONS)].map((element) => ({
+    fields: cells
+      .map((cell, i) => ({ label: textOf(headers[i]), text: cellText(cell), cell }))
+      // Without a header, a field alone is the checkbox that selects the row: not data.
+      .filter(({ label, text, cell }) => text && (label || !cell.querySelector(FIELDS)))
+      .map(({ label, text }) => ({ label, text })),
+    actions: [...row.querySelectorAll(ACTIONS)].map((element) => ({
       element,
       label: actionLabel(element),
       disabled: element.disabled === true,
@@ -70,14 +80,14 @@ export default function PhoneTable({ className = '', fixed = 1, rowSheet = true,
   const [row, setRow] = useState(null);
   const active = isPhone && rowSheet;
 
-  // The sheet runs the row's own buttons: once that row changes under it, they may belong to another one.
+  // The sheet runs the row's own buttons: once that row or one of them changes under it, they may belong to another one.
   useEffect(() => {
     if (!row || !boxRef.current) return undefined;
-    const same = () => row.source.isConnected && row.source.textContent === row.content && row.actions.every((a) => a.element.isConnected);
+    const same = () => row.source.isConnected && row.source.textContent === row.content && row.actions.every(isSame);
     const observer = new MutationObserver(() => {
       if (!same()) setRow(null);
     });
-    observer.observe(boxRef.current, { childList: true, subtree: true, characterData: true });
+    observer.observe(boxRef.current, { childList: true, subtree: true, characterData: true, attributeFilter: ['disabled'] });
     return () => observer.disconnect();
   }, [row]);
 

@@ -113,4 +113,82 @@ describe('PhoneTable', () => {
     expect(screen.queryByText(/Tocá una fila/)).toBeNull();
     expect(container.firstChild).toHaveClass('caja');
   });
+
+  const abrirFila = (fila, encabezado = <th>Dato</th>) => {
+    const tabla = (f) => (
+      <PhoneTable>
+        <table>
+          <thead>
+            <tr>
+              <th>Producto</th>
+              {encabezado}
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Router AX55</td>
+              {f}
+            </tr>
+          </tbody>
+        </table>
+      </PhoneTable>
+    );
+    const vista = render(tabla(fila));
+    abrir();
+    return { hoja: within(screen.getByRole('dialog')), otra: (f) => vista.rerender(tabla(f)) };
+  };
+
+  it('a cell with a field keeps its other text too', () => {
+    const { hoja } = abrirFila(
+      <td>
+        <input defaultValue="4" aria-label="Cantidad" /> de 10 u
+        <select aria-label="Depósito" defaultValue="b">
+          <option value="a">Norte</option>
+          <option value="b">Sur</option>
+        </select>
+      </td>,
+    );
+    expect(hoja.getByText('Dato').nextElementSibling).toHaveTextContent('4 / Sur de 10 u');
+  });
+
+  it('shows a cell without a header, but not the checkbox that selects the row', () => {
+    const { hoja } = abrirFila(
+      <>
+        <td>Vence mañana</td>
+        <td>
+          <input type="checkbox" aria-label="Seleccionar" />
+        </td>
+      </>,
+      <>
+        <th />
+        <th />
+      </>,
+    );
+    expect(hoja.getByText('Vence mañana')).toBeInTheDocument();
+    expect(hoja.queryByText('No')).toBeNull();
+  });
+
+  it('offers an action that is not a <button>', () => {
+    const { hoja } = abrirFila(
+      <td>
+        <span role="button" tabIndex={0}>
+          Ver historial
+        </span>
+      </td>,
+    );
+    expect(hoja.getByRole('button', { name: 'Ver historial' })).toBeEnabled();
+  });
+
+  it('closes when an action of its row gets disabled, so the sheet never offers a dead button', async () => {
+    const boton = (disabled) => (
+      <td>
+        <button type="button" disabled={disabled}>
+          Pagar
+        </button>
+      </td>
+    );
+    const { otra } = abrirFila(boton(false));
+    otra(boton(true));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
 });

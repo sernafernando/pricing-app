@@ -20,7 +20,6 @@
 }
 
 .controlGroup {
-  max-width: 100%;
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -441,4 +440,11 @@
 
 :root[data-theme="dark"] .logComplete {
   background: rgba(5, 150, 105, 0.12);
+}
+
+/* Phone: a long carrier name must not widen the page. */
+@media (max-width: 768px) {
+  .controlGroup {
+    max-width: 100%;
+  }
 }
