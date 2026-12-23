@@ -355,7 +355,10 @@ def test_an_ack_raises_the_stored_ack_and_never_lowers_it(client, sesiones) -> N
     assert _mensajes(sesiones) == [(waha_id, 3, True)]
 
 
-def test_an_ack_for_a_message_not_stored_yet_stores_nothing(client, sesiones) -> None:
+def test_an_ack_for_a_message_not_stored_yet_stores_nothing(client, sesiones, monkeypatch) -> None:
+    from app.routers import whatsapp_webhook
+
+    monkeypatch.setattr(whatsapp_webhook, "ACK_RETRY_SECONDS", 0)
     payload = {"id": f"true_{p.CUSTOMER_LID}_NADA", "from": p.CUSTOMER_LID, "fromMe": True, "ack": 3}
 
     assert _post(client, _evento("message.ack", payload)).status_code == 200
@@ -549,3 +552,128 @@ def test_a_send_another_process_holds_is_skipped_never_waited_for_and_linked_lat
 
     assert _post(client, evento).status_code == 200  # WAHA's retry, or the poll reading it again
     assert _estado_envio(sesiones, envio_id) == ("enviado", waha_id, waha_id)
+
+
+# --- live: who is told, and when it was delivered and read (whatsapp-chat-en-vivo) -----------------------------------
+
+
+@pytest.fixture()
+def cambios(monkeypatch) -> list[dict[int, dict[int, bool]]]:
+    """What each event publishes to the open inboxes: `{chat_id: {message_id: is new}}`."""
+    from app.services.whatsapp import webhook
+
+    publicados: list[dict[int, dict[int, bool]]] = []
+    monkeypatch.setattr(webhook, "publish_changes", lambda _db, c: publicados.append(c.by_chat) if c else None)
+    return publicados
+
+
+def _ack(client, valor: int, *, minuto: int, msg_id: str = "OUT1", propio: Optional[str] = None) -> None:
+    payload = {"id": f"true_{p.CUSTOMER_LID}_{msg_id}", "from": p.CUSTOMER_LID, "fromMe": True, "ack": valor}
+    if propio:
+        payload["_data"] = {"Timestamp": propio}
+    cuando = AHORA + timedelta(minutes=minuto)
+    assert _post(client, _evento("message.ack", payload, cuando=cuando)).status_code == 200
+
+
+def _horas(sesiones) -> tuple[Optional[datetime], Optional[datetime]]:
+    with sesiones() as db:
+        m = db.query(WhatsappMessage).one()
+        return m.delivered_at, m.read_at
+
+
+def _min(minuto: int) -> datetime:
+    return AHORA + timedelta(minutes=minuto)
+
+
+@pytest.fixture()
+def saliente(client) -> None:
+    assert _post(client, _evento("message.any", _entrante("OUT1", from_me=True, ack=1))).status_code == 200
+
+
+def test_a_new_message_and_each_raised_ack_are_told_and_a_repeat_is_not(client, sesiones, cambios) -> None:
+    evento = _evento("message.any", _entrante("OUT1", from_me=True, ack=1))
+    _post(client, evento)
+    _post(client, evento)
+    with sesiones() as db:
+        m = db.query(WhatsappMessage).one()
+        clave = (m.chat_id, m.id)
+    assert cambios == [{clave[0]: {clave[1]: True}}]
+    _ack(client, 3, minuto=1)
+    _ack(client, 3, minuto=2)
+    assert cambios[1:] == [{clave[0]: {clave[1]: False}}]
+
+
+def test_the_first_delivery_and_read_times_are_kept(client, sesiones, saliente) -> None:
+    _ack(client, 2, minuto=1)
+    _ack(client, 3, minuto=2)
+    _ack(client, 2, minuto=3)
+    _ack(client, 3, minuto=4)
+    assert _horas(sesiones) == (_min(1), _min(2))
+
+
+def test_a_read_without_a_delivery_leaves_the_delivery_empty(client, sesiones, saliente) -> None:
+    _ack(client, 3, minuto=2)
+    assert _horas(sesiones) == (None, _min(2))
+    _ack(client, 2, minuto=4)  # another device of the customer, after the read: not when it was delivered
+    assert _horas(sesiones) == (None, _min(2))
+    _ack(client, 2, minuto=1)  # the real delivery, arrived late
+    assert _horas(sesiones) == (_min(1), _min(2))
+
+
+def test_a_played_audio_does_not_invent_a_read_time(client, sesiones, saliente) -> None:
+    _ack(client, 4, minuto=2)
+    assert _horas(sesiones) == (None, None)
+
+
+def test_the_receipts_own_time_wins_over_the_events(client, sesiones, saliente) -> None:
+    propio = (_min(1)).strftime("%Y-%m-%dT%H:%M:%S.123456789Z")
+    _ack(client, 3, minuto=3, propio=propio)
+    assert _horas(sesiones)[1] == _min(1).replace(microsecond=123456)
+
+
+def test_a_receipt_time_no_receipt_can_have_is_not_used(client, sesiones, saliente) -> None:
+    _ack(client, 3, minuto=3, propio="0001-01-01T00:00:00Z")
+    assert _horas(sesiones)[1] == _min(3)
+
+
+@pytest.mark.parametrize("ya", [2, 3])
+def test_a_repeated_tick_never_dates_a_message_whose_time_is_not_known(
+    client, sesiones, saliente, cambios, ya: int
+) -> None:
+    """Delivered or read before the deploy, or raised by the poll: another device confirming it the next morning is not
+    when it happened, so the state stays without a time."""
+    with sesiones() as db:
+        db.query(WhatsappMessage).update({"ack": ya})
+        db.commit()
+    cambios.clear()
+    _ack(client, ya, minuto=5)
+    _ack(client, 2, minuto=6)
+    assert _horas(sesiones) == (None, None)
+    assert cambios == []
+
+
+def test_a_message_delivered_without_a_known_time_still_gets_its_read_time(client, sesiones, saliente) -> None:
+    with sesiones() as db:
+        db.query(WhatsappMessage).update({"ack": 2})
+        db.commit()
+    _ack(client, 3, minuto=2)
+    assert _horas(sesiones) == (None, _min(2))
+
+
+def test_an_ack_that_wins_the_race_with_its_message_is_tried_again(client, sesiones, monkeypatch) -> None:
+    from app.routers import whatsapp_webhook
+
+    async def llega_el_mensaje(_segundos: float) -> None:
+        from app.services.whatsapp.messages import map_message
+        from app.services.whatsapp.reconcile import store_messages
+
+        with sesiones() as db:
+            crudo = _entrante("OUT1", from_me=True, ack=1)
+            phone_id = db.query(WhatsappPhone.id).scalar()
+            store_messages(db, phone_id, [map_message(crudo, {p.CUSTOMER_LID: p.CUSTOMER_PHONE})])
+            db.commit()
+
+    monkeypatch.setattr(whatsapp_webhook, "_pause", llega_el_mensaje)
+    _ack(client, 2, minuto=1)
+    assert _mensajes(sesiones) == [(f"true_{p.CUSTOMER_LID}_OUT1", 2, True)]
+    assert _horas(sesiones)[0] == _min(1)

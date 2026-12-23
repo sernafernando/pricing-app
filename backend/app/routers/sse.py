@@ -42,11 +42,13 @@ VALID_CHANNELS = {
     "publicacion_color:changed",
     "proveedores:sync",
     "mail:nuevo",  # mail.sync stored mail or a read state changed: the open inboxes reload (no mail data in it)
+    "whatsapp:changed",  # messages stored or their ticks raised: ids only (`services/whatsapp/live.py`)
 }
 
 # Delivered per user: a client asking for one is registered on its own `canal_de_usuario`, and the publisher names
-# each user it is for (mail: the users who see the mailbox, `bandeja.usuarios_del_buzon`).
-CANALES_POR_USUARIO = frozenset({"mail:nuevo"})
+# each user it is for (mail: the users who see the mailbox, `bandeja.usuarios_del_buzon`; WhatsApp: the users who may
+# read the chat, `whatsapp_bandeja.readers_by_user`).
+CANALES_POR_USUARIO = frozenset({"mail:nuevo", "whatsapp:changed"})
 
 
 def canales_del_cliente(canales: list[str], usuario_id: int) -> list[str]:
@@ -96,10 +98,10 @@ async def sse_stream(
         )
 
     manager: SSEConnectionManager | None = request.app.state.sse_manager
-    if manager is None:
+    if manager is None or manager.closing:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="SSE not available (Redis not connected)",
+            detail="SSE not available (Redis not connected, or the API is stopping)",
         )
     client_id, queue = manager.register(canales_del_cliente(valid, current_user.id))
 

@@ -10,6 +10,7 @@ import { MemoryRouter, useLocation } from 'react-router-dom';
 import api from '../services/api';
 import WhatsappBandeja from './WhatsappBandeja';
 
+vi.mock('../hooks/useSSEChannel', () => ({ useSSEChannel: vi.fn() }));
 vi.mock('../services/api', () => ({ default: { get: vi.fn() } }));
 vi.mock('../hooks/useDebounce', () => ({ useDebounce: (v) => v }));
 vi.mock('../contexts/PermisosContext', () => ({ usePermisos: () => ({ tienePermiso: () => false }) }));

@@ -15,15 +15,17 @@ import hmac
 from datetime import UTC, datetime, timedelta
 from typing import Any, Callable, Mapping, Optional
 
-from sqlalchemy import update
-
 from app.models.whatsapp import WhatsappChat, WhatsappMessage, WhatsappPhone
+from app.services.whatsapp.live import Changes, publish_changes
 from app.services.whatsapp.messages import chat_jid, map_message
 from app.services.whatsapp.reconcile import SessionFactory, store_messages
 from app.services.whatsapp_accesos import es_familiar
 
 EVENTOS_MENSAJE = frozenset({"message", "message.any"})
 EVENTO_ACK = "message.ack"
+ENTREGADO, LEIDO = 2, 3  # WAHA's ack: DEVICE, READ
+SIN_MENSAJE = "sin_mensaje"  # an ack whose message is not stored (yet)
+_RELOJ = timedelta(minutes=1)  # slack between WhatsApp's clock and WAHA's
 # A signed event older than this is refused (a replay); the timestamp read is the body's, which the HMAC covers.
 MAX_ANTIGUEDAD = timedelta(minutes=10)
 
@@ -58,7 +60,9 @@ def _lid_conocido(db: Any, phone_id: int, jid: str) -> Optional[dict[str, str]]:
     return {jid: telefono} if telefono else None
 
 
-def _guardar_mensaje(db: Any, phone: WhatsappPhone, raw: Mapping[str, Any], client_factory: Callable[[], Any]) -> str:
+def _guardar_mensaje(
+    db: Any, phone: WhatsappPhone, raw: Mapping[str, Any], client_factory: Callable[[], Any], changes: Changes
+) -> str:
     jid = chat_jid(raw)
     lids: Mapping[str, str] = {}
     if jid and jid.endswith("@lid"):
@@ -74,7 +78,7 @@ def _guardar_mensaje(db: Any, phone: WhatsappPhone, raw: Mapping[str, Any], clie
     mensaje = map_message(raw, lids)
     if mensaje is None:
         return "sin_datos"
-    return "nuevo" if store_messages(db, phone.id, [mensaje]) else "repetido"
+    return "nuevo" if store_messages(db, phone.id, [mensaje], changes) else "repetido"
 
 
 def _de_familiar(db: Any, phone_id: int, waha_id: Any) -> bool:
@@ -91,17 +95,56 @@ def _de_familiar(db: Any, phone_id: int, waha_id: Any) -> bool:
     return es_familiar(db, phone_id, numero)
 
 
-def _subir_ack(db: Any, phone: WhatsappPhone, payload: Mapping[str, Any]) -> str:
+def _hora_evento(evento: Mapping[str, Any], ahora: datetime) -> datetime:
+    """When WAHA built the event; the time we got it when it does not say."""
+    hace = firmado_hace(evento, ahora)
+    return ahora if hace is None else ahora - hace
+
+
+def _hora_acuse(payload: Mapping[str, Any], enviado: datetime, evento_at: datetime) -> datetime:
+    """When the customer's phone received or read the message: the receipt's own time when the engine passes it
+    (`_data.Timestamp`; undocumented, so only one between the message and the event is believed), else the event's."""
+    datos = payload.get("_data")
+    propia = datos.get("Timestamp") if isinstance(datos, Mapping) else None
+    try:
+        hora = datetime.fromisoformat(propia) if isinstance(propia, str) else None
+    except ValueError:
+        hora = None
+    if hora is None or hora.tzinfo is None or not enviado - _RELOJ <= hora <= evento_at + _RELOJ:
+        return evento_at
+    return hora
+
+
+def _subir_ack(db: Any, phone: WhatsappPhone, payload: Mapping[str, Any], evento_at: datetime, changes: Changes) -> str:
+    """Raise the message's ack (never lower it: a late DEVICE after READ, as the poller's upsert) and keep when it was
+    first delivered and read. Only the event that raises the tick gives the time: a repeat may be another device of the
+    customer coming online the next day. The one exception is a delivery that arrives after its read and is older than
+    it. A stored time never moves, and one the events do not give stays empty: a message already delivered or read
+    before the times were kept, a tick the poll raised first, a read without a delivery, a played audio."""
     waha_id, ack = payload.get("id"), payload.get("ack")
     if not waha_id or not isinstance(ack, int) or isinstance(ack, bool):
         return "sin_datos"
-    m = WhatsappMessage
-    # only upward: a late DEVICE (2) after READ (3) changes nothing, as the poller's upsert does
-    filas = db.execute(
-        update(m).where(m.phone_id == phone.id, m.waha_id == waha_id, m.ack.is_(None) | (m.ack < ack)).values(ack=ack)
-    ).rowcount
-    # a message not stored yet keeps nothing: its `message.any` (or the poll) brings it with its ack
-    return "ack" if filas else "sin_cambio"
+    m = (
+        db.query(WhatsappMessage)
+        .filter(WhatsappMessage.phone_id == phone.id, WhatsappMessage.waha_id == waha_id)
+        .with_for_update()
+        .one_or_none()
+    )
+    if m is None:
+        return SIN_MENSAJE
+    sube = m.ack is None or m.ack < ack
+    if sube:
+        m.ack = ack
+    hora = _hora_acuse(payload, m.ts, evento_at)
+    entrega_atrasada = m.read_at is not None and hora <= m.read_at
+    if m.from_me and ack == LEIDO and sube:
+        m.read_at = hora
+    elif m.from_me and ack == ENTREGADO and m.delivered_at is None and (sube or entrega_atrasada):
+        m.delivered_at = hora
+    elif not sube:
+        return "sin_cambio"
+    changes.add(m.chat_id, m.id, new=False)
+    return "ack"
 
 
 def procesar_evento(
@@ -124,14 +167,16 @@ def procesar_evento(
         )
         if phone is None:
             return "sesion_desconocida"
+        changes = Changes()
         resultado = (
-            _guardar_mensaje(db, phone, payload, client_factory)
+            _guardar_mensaje(db, phone, payload, client_factory, changes)
             if tipo in EVENTOS_MENSAJE
-            else _subir_ack(db, phone, payload)
+            else _subir_ack(db, phone, payload, _hora_evento(evento, ahora), changes)
         )
         # The poll reads this: a line fed by the webhook is polled every 30 minutes instead of 5. Not for a familiar
         # chat's event: the line's webhook time (and so its poll mode) must never tell anyone a familiar was active.
         if not _de_familiar(db, phone.id, payload.get("id")):
             phone.webhook_last_at = ahora
         db.commit()
+        publish_changes(db, changes)
         return resultado

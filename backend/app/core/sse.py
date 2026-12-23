@@ -20,9 +20,11 @@ Usage:
 from __future__ import annotations
 
 import asyncio
+import signal
+import threading
 from collections import OrderedDict
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Callable
 from uuid import uuid4
 
 import redis
@@ -161,6 +163,10 @@ def sse_publish_any_process(channel: str, data: dict[str, Any] | None = None, *,
         logger.warning("SSE sync publish failed (channel=%s): %s", channel, exc)
 
 
+RESUBSCRIBE_BASE_SECONDS = 1.0
+RESUBSCRIBE_CAP_SECONDS = 30.0
+
+
 # ── Connection Manager ───────────────────────────────────────────
 
 
@@ -194,27 +200,42 @@ class SSEConnectionManager:
         self._connections: OrderedDict[str, _ClientConnection] = OrderedDict()
         self._subscriber_task: asyncio.Task | None = None
         self._event_id: int = 0  # Monotonic event ID counter
+        self.closing = False  # the API is stopping: no new stream
+        self._undo_sigterm: Callable[[], None] = lambda: None
 
     async def start(self) -> None:
-        """Start the Redis subscriber background task."""
+        """Start the Redis subscriber background task, and end the streams as soon as the process is told to stop."""
         self._subscriber_task = asyncio.create_task(self._redis_subscriber())
+        self._undo_sigterm = close_streams_on_sigterm(self, asyncio.get_running_loop())
         logger.info("SSE connection manager started (max_connections=%d)", self._max_connections)
 
     async def stop(self) -> None:
         """Stop subscriber and close all connections."""
+        self._undo_sigterm()
         if self._subscriber_task:
             self._subscriber_task.cancel()
             try:
                 await self._subscriber_task
             except asyncio.CancelledError:
                 pass
-        for conn in list(self._connections.values()):
-            try:
-                conn.queue.put_nowait(None)  # Signal generators to stop
-            except asyncio.QueueFull:
-                pass
+        self.close_streams()
         self._connections.clear()
         logger.info("SSE connection manager stopped")
+
+    def close_streams(self) -> None:
+        """End every open stream now and accept no more: the API is stopping."""
+        self.closing = True
+        self._end_streams()
+
+    def _end_streams(self) -> None:
+        for conn in list(self._connections.values()):
+            self._end_stream(conn)
+
+    @staticmethod
+    def _end_stream(conn: _ClientConnection) -> None:
+        if conn.queue.full():  # the end must fit; the client catches up when it reconnects
+            conn.queue.get_nowait()
+        conn.queue.put_nowait(None)
 
     def register(self, channels: list[str]) -> tuple[str, asyncio.Queue]:
         """
@@ -227,10 +248,7 @@ class SSEConnectionManager:
         """
         while len(self._connections) >= self._max_connections:
             oldest_id, oldest_conn = self._connections.popitem(last=False)
-            try:
-                oldest_conn.queue.put_nowait(None)  # Signal to close
-            except asyncio.QueueFull:
-                pass
+            self._end_stream(oldest_conn)
             logger.warning(
                 "SSE: evicted oldest connection %s (capacity=%d)",
                 oldest_id,
@@ -268,45 +286,78 @@ class SSEConnectionManager:
                 try:
                     conn.queue.put_nowait(sse_payload)
                 except asyncio.QueueFull:
-                    logger.warning(
-                        "SSE: queue full for client %s, dropping event",
-                        client_id,
-                    )
+                    # It fell too far behind: end its stream, so it reconnects and catches up instead of going on
+                    # with events missing.
+                    logger.warning("SSE: queue full for client %s, closing its stream", client_id)
+                    self._connections.pop(client_id, None)
+                    self._end_stream(conn)
 
     async def _redis_subscriber(self) -> None:
-        """Background task: subscribe to sse:* channels and fan out to clients."""
-        pubsub = self._redis.pubsub()
-        try:
-            await pubsub.psubscribe("sse:*")
-        except Exception:
-            logger.warning("SSE: Redis subscriber failed to connect — SSE events disabled")
-            return
-
-        logger.info("SSE: Redis subscriber started (pattern=sse:*)")
-
-        try:
-            async for message in pubsub.listen():
-                if message["type"] != "pmessage":
-                    continue
-
-                redis_channel: str | bytes = message["channel"]
-                if isinstance(redis_channel, bytes):
-                    redis_channel = redis_channel.decode()
-
-                # "sse:etiquetas:changed" → "etiquetas:changed"
-                channel = redis_channel.removeprefix("sse:")
-                raw_data = message["data"]
-                if isinstance(raw_data, bytes):
-                    raw_data = raw_data.decode()
-
-                self._repartir(channel, raw_data)
-        except asyncio.CancelledError:
-            pass
-        except Exception:
-            logger.exception("SSE: Redis subscriber crashed")
-        finally:
+        """Background task: subscribe to sse:* channels and fan out to clients. A lost subscription is taken again
+        (1 s, then up to 30 s between tries), and then the open streams are ended: their clients reconnect and ask
+        for what was published meanwhile, instead of staying connected to a stream that says nothing."""
+        lost = False
+        delay = RESUBSCRIBE_BASE_SECONDS
+        while True:
+            pubsub = self._redis.pubsub()
             try:
-                await pubsub.punsubscribe("sse:*")
-                await pubsub.aclose()
-            except Exception:
-                pass
+                await pubsub.psubscribe("sse:*")
+                logger.info("SSE: Redis subscriber started (pattern=sse:*)")
+                if lost:
+                    self._end_streams()
+                lost, delay = False, RESUBSCRIBE_BASE_SECONDS
+                async for message in pubsub.listen():
+                    if message["type"] == "pmessage":
+                        self._on_message(message)
+            except asyncio.CancelledError:
+                return
+            except Exception as exc:  # noqa: BLE001 - whatever broke it, the subscription is taken again
+                logger.warning("SSE: Redis subscription lost (%s), retrying in %.0f s", type(exc).__name__, delay)
+            finally:
+                try:
+                    await pubsub.punsubscribe("sse:*")
+                    await pubsub.aclose()
+                except Exception:
+                    pass
+            lost = True
+            await asyncio.sleep(delay)
+            delay = min(delay * 2, RESUBSCRIBE_CAP_SECONDS)
+
+    def _on_message(self, message: dict[str, Any]) -> None:
+        redis_channel: str | bytes = message["channel"]
+        if isinstance(redis_channel, bytes):
+            redis_channel = redis_channel.decode()
+        raw_data = message["data"]
+        if isinstance(raw_data, bytes):
+            raw_data = raw_data.decode()
+        # "sse:etiquetas:changed" → "etiquetas:changed"
+        self._repartir(redis_channel.removeprefix("sse:"), raw_data)
+
+
+def close_streams_on_sigterm(manager: SSEConnectionManager, loop: asyncio.AbstractEventLoop) -> Callable[[], None]:
+    """End the open streams as soon as the process is told to stop. uvicorn waits for every connection to finish
+    BEFORE it runs the lifespan's shutdown, so `manager.stop()` there comes too late: each deploy hung 90 s until
+    systemd killed the API (diagnosis 23/12). uvicorn installed its SIGTERM/SIGINT handlers before the lifespan starts;
+    they still run, after ours. Outside the main thread (tests) nothing is installed. Returns the undo."""
+    if threading.current_thread() is not threading.main_thread():
+        return lambda: None
+    previous: dict[int, Any] = {}
+
+    def handler(signum: int, frame: Any) -> None:
+        loop.call_soon_threadsafe(manager.close_streams)
+        if callable(previous[signum]):
+            previous[signum](signum, frame)
+        elif previous[signum] == signal.SIG_DFL:  # nobody else handles it: it still has to stop the process
+            signal.signal(signum, signal.SIG_DFL)
+            signal.raise_signal(signum)
+
+    for signum in (signal.SIGTERM, signal.SIGINT):
+        previous[signum] = signal.getsignal(signum)
+        signal.signal(signum, handler)
+
+    def undo() -> None:
+        for signum, anterior in previous.items():
+            if signal.getsignal(signum) is handler:
+                signal.signal(signum, anterior)
+
+    return undo

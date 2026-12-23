@@ -1,7 +1,8 @@
 import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
-import { ArrowLeft, Ban, Building2, Check, CheckCheck, ChevronUp, Clock, Lock, PanelRightOpen, Pencil, Reply, Forward, Smartphone, User } from 'lucide-react';
+import { ArrowDown, ArrowLeft, Ban, Building2, Check, CheckCheck, ChevronUp, Clock, Info, Lock, PanelRightOpen, Pencil, Reply, Forward, Smartphone, User } from 'lucide-react';
 import api from '../../services/api';
 import useIsPhone from '../../hooks/useIsPhone';
+import { useSSEChannel } from '../../hooks/useSSEChannel';
 import ClientePanel from './ClientePanel';
 import TextoConEnlaces from './TextoConEnlaces';
 import MediaMensaje from './MediaMensaje';
@@ -10,26 +11,48 @@ import PasarAMiWhatsapp, { BannerDerivacion } from './Derivar';
 import OrganizarChat from './OrganizarChat';
 import Redactor from './Redactor';
 import Reenviar from './Reenviar';
-import { ESTADOS, claveDia, dia, hora, iniciales, motivo, nombreMedia, telefono, titulo } from './formato';
+import InfoMensaje from './InfoMensaje';
+import { LIVE_CHANNEL, catchUpParams, mergeMessages } from './live';
+import { useLiveReader } from './useLiveReader';
+import { ESTADOS, claveDia, dia, fechaHora, hora, iniciales, motivo, nombreMedia, telefono, titulo } from './formato';
 import styles from './WhatsappBandeja.module.css';
 
 const POR_PAGINA = 50;
+const LIVE_GAP_MS = 1000; // at most one read per second, however many ticks and messages arrive
+const CATCH_UP_LIMIT = 200;
+const CERCA_DEL_FONDO = 40; // px: still "at the bottom"
 
-function Tilde({ ack }) {
-  // WAHA ack of our messages: 0 pending, 1 sent, 2 delivered, 3 read, 4 played.
+const irAlFondo = (el) => {
+  el.scrollTop = el.scrollHeight;
+};
+
+function Tilde({ m }) {
+  // WAHA ack of our messages: 0 pending, 1 sent, 2 delivered, 3 read, 4 played. The time only when it is known.
+  const { ack } = m;
   if (ack == null) return null;
-  if (ack <= 0) return <Clock size={13} aria-label="Pendiente" className={styles.tilde} />;
-  if (ack === 1) return <Check size={14} aria-label="Enviado" className={styles.tilde} />;
-  return <CheckCheck size={14} aria-label={ack >= 3 ? 'Leído' : 'Entregado'} className={`${styles.tilde} ${ack >= 3 ? styles.tildeLeido : ''}`} />;
+  const [Icono, estado, cuando] =
+    ack <= 0
+      ? [Clock, 'Pendiente', null]
+      : ack === 1
+        ? [Check, 'Enviado', null]
+        : ack === 2
+          ? [CheckCheck, 'Entregado', m.delivered_at]
+          : [CheckCheck, 'Leído', m.read_at];
+  const texto = cuando ? `${estado} ${fechaHora(cuando)}` : estado;
+  return (
+    <span role="img" aria-label={texto} title={texto} className={`${styles.tilde} ${ack >= 3 ? styles.tildeLeido : ''}`}>
+      <Icono size={ack <= 0 ? 13 : 14} aria-hidden="true" />
+    </span>
+  );
 }
 
 // What a quote shows, like WhatsApp: its text, else what kind of file it quotes, else that it is not available.
 const textoCita = (c) => c.texto ?? (c.media_tipo ? nombreMedia(null, c.media_tipo) : 'Mensaje no disponible');
 
-function Burbuja({ m, onCitar, onReenviar }) {
+function Burbuja({ m, entra, onCitar, onReenviar, onInfo }) {
   return (
-    <div className={`${styles.burbuja} ${m.de_mi ? styles.burbujaYo : ''}`} data-mensaje={m.id}>
-      {(onCitar || onReenviar) && !m.eliminado && (
+    <div className={`${styles.burbuja} ${m.de_mi ? styles.burbujaYo : ''} ${entra ? styles.burbujaEntra : ''}`} data-mensaje={m.id}>
+      {(onCitar || onReenviar || m.de_mi) && !m.eliminado && (
         <span className={styles.acciones}>
           {onCitar && (
             <button type="button" className={styles.citar} aria-label="Responder este mensaje" title="Responder" onClick={() => onCitar(m)}>
@@ -39,6 +62,11 @@ function Burbuja({ m, onCitar, onReenviar }) {
           {onReenviar && (
             <button type="button" className={styles.citar} aria-label="Reenviar este mensaje" title="Reenviar" onClick={() => onReenviar(m)}>
               <Forward size={14} aria-hidden="true" />
+            </button>
+          )}
+          {m.de_mi && (
+            <button type="button" className={styles.citar} aria-label="Info. del mensaje" title="Info. del mensaje" onClick={() => onInfo(m)}>
+              <Info size={14} aria-hidden="true" />
             </button>
           )}
         </span>
@@ -76,7 +104,7 @@ function Burbuja({ m, onCitar, onReenviar }) {
           </span>
         )}
         <time dateTime={m.ts}>{hora(m.ts)}</time>
-        {m.de_mi && <Tilde ack={m.ack} />}
+        {m.de_mi && <Tilde m={m} />}
       </span>
     </div>
   );
@@ -86,8 +114,11 @@ function Burbuja({ m, onCitar, onReenviar }) {
  * One chat of the WhatsApp inbox (artboard 01, center pane): header, the stored messages oldest first with day rules,
  * quotes, media cards, edited and deleted marks and our ticks, older pages on demand, and the reply box (`Redactor`)
  * when the user may answer on this line (`puede_responder`), with a quote button on each message.
+ * Live (owner 23/12), like WhatsApp Web: an event names the messages that arrived or changed and only those are asked for
+ * and put in place; the rest of the thread, the scroll and the reply box are not touched. At the bottom it follows the
+ * new message; scrolled up, it stays and offers "N mensajes nuevos".
  */
-export default function Conversacion({ chatId, ahora, onCambio, onElegir, onVolver, organizacion = null }) {
+export default function Conversacion({ chatId, ahora, fila = null, onCambio, onElegir, onVolver, organizacion = null }) {
   const esTelefono = useIsPhone();
   const [detalle, setDetalle] = useState(null);
   const [panelAbierto, setPanelAbierto] = useState(false);
@@ -98,14 +129,29 @@ export default function Conversacion({ chatId, ahora, onCambio, onElegir, onVolv
   const [error, setError] = useState(null);
   const [cita, setCita] = useState(null);
   const [reenviar, setReenviar] = useState(null); // the message being forwarded
+  const [info, setInfo] = useState(null); // the id of the message whose times are shown
+  const [nuevos, setNuevos] = useState(0); // arrived below while reading further up
+  const [entrantes, setEntrantes] = useState(() => new Set()); // arrived live: they come in with a small motion
+  const [reloj, setReloj] = useState(ahora);
   const hilo = useRef(null);
-  const ancla = useRef(null); // the scroll height before prepending older messages
+  const enElFondo = useRef(true);
+  // What the next change of the thread does to the scroll: 'fondo', 'quieto', or the distance to the end to keep
+  // (older messages prepended).
+  const scroll = useRef('fondo');
+  const vigentes = useRef([]); // the thread as last set, for answers that arrive between renders
+  const poner = (lista) => {
+    vigentes.current = lista;
+    setMensajes(lista);
+  };
+  // One message or a page, merged without repeating any.
+  const sumar = (items) => poner(mergeMessages(vigentes.current, items).messages);
 
   useEffect(() => {
     let vigente = true;
     setCargando(true);
     setError(null);
     setDetalle(null);
+    vigentes.current = [];
     setMensajes([]);
     setCita(null);
     Promise.all([
@@ -114,8 +160,9 @@ export default function Conversacion({ chatId, ahora, onCambio, onElegir, onVolv
     ])
       .then(([d, m]) => {
         if (!vigente) return;
-        ancla.current = null;
+        scroll.current = 'fondo';
         setDetalle(d.data);
+        vigentes.current = m.data.items;
         setMensajes(m.data.items);
         setHayMas(m.data.hay_mas);
       })
@@ -129,9 +176,72 @@ export default function Conversacion({ chatId, ahora, onCambio, onElegir, onVolv
   useLayoutEffect(() => {
     const el = hilo.current;
     if (!el) return;
-    // First page: to the newest message. Older pages: keep the message that was on top in place.
-    el.scrollTop = ancla.current == null ? el.scrollHeight : el.scrollHeight - ancla.current;
+    if (scroll.current === 'fondo') {
+      irAlFondo(el);
+      enElFondo.current = true;
+      setNuevos(0);
+    } else if (scroll.current !== 'quieto') {
+      el.scrollTop = el.scrollHeight - scroll.current;
+    }
+    scroll.current = 'quieto';
   }, [mensajes]);
+
+  const alDesplazar = () => {
+    const el = hilo.current;
+    enElFondo.current = el.scrollHeight - el.scrollTop - el.clientHeight <= CERCA_DEL_FONDO;
+    if (enElFondo.current) setNuevos(0);
+  };
+
+  const entrar = (items) => {
+    const { messages, added } = mergeMessages(vigentes.current, items, { hasOlder: hayMas });
+    if (messages === vigentes.current) return;
+    const ultimoPrevio = vigentes.current.at(-1)?.id;
+    const abajo = messages.slice(messages.findIndex((m) => m.id === ultimoPrevio) + 1).length;
+    scroll.current = enElFondo.current ? 'fondo' : 'quieto';
+    poner(messages);
+    setReloj(new Date());
+    if (added.length) setEntrantes((previas) => new Set([...previas, ...added]));
+    if (!enElFondo.current) setNuevos((n) => n + abajo);
+  };
+
+  const leer = async ({ ids, resync }) => {
+    const pedir = (params) => api.get(`/whatsapp/chats/${chatId}/mensajes`, { params }).then(({ data }) => data);
+    try {
+      if (ids.length) entrar((await pedir({ message_ids: ids.join(','), limit: CATCH_UP_LIMIT })).items);
+      if (!resync) return;
+      let params = { ...catchUpParams(vigentes.current), limit: CATCH_UP_LIMIT };
+      for (;;) {
+        const data = await pedir(params);
+        entrar(data.items);
+        if (!data.hay_mas) return;
+        params = { after_id: Math.max(params.after_id, ...data.items.map((m) => m.id)), limit: CATCH_UP_LIMIT };
+      }
+    } catch (e) {
+      const status = e?.response?.status;
+      if (status !== 403 && status !== 404) throw e; // the reader tries again
+      setDetalle(null); // no longer the user's to read
+      poner([]);
+      setError(motivo(e, 'No se pudo abrir el chat.'));
+    }
+  };
+  const vivo = useLiveReader({ read: leer, gapMs: LIVE_GAP_MS, ready: detalle != null });
+  useSSEChannel(
+    LIVE_CHANNEL,
+    ({ data }) => {
+      if (data.resync) vivo.current.resync();
+      else vivo.current.changed(data.chats.find((c) => c.chat_id === chatId)?.message_ids ?? []);
+    },
+    { onOpen: () => vivo.current.resync() },
+  );
+
+  // What a message changes in the header (waiting, closing buttons) follows the chat's row, which the live list already
+  // asked for. Its link and state stay as `recargar` left them: a row read just before an unlink must not undo it.
+  useEffect(() => {
+    if (fila?.chat_id !== chatId) return;
+    const { ultimo_mensaje, ultimo, sin_responder_desde, volvio_a_escribir, cierre } = fila;
+    const nuevo = { ultimo_mensaje, ultimo, sin_responder_desde, volvio_a_escribir, cierre };
+    setDetalle((actual) => (actual ? { ...actual, chat: { ...actual.chat, ...nuevo } } : actual));
+  }, [fila, chatId]);
 
   // After a link, unlink, state or contact change in the panel: the chat again (state, customer, contacts) and the list.
   const recargar = () => {
@@ -146,8 +256,8 @@ export default function Conversacion({ chatId, ahora, onCambio, onElegir, onVolv
   const derivado = ({ derivacion, mensaje }) => {
     setDetalle((actual) => (actual ? { ...actual, derivacion } : actual));
     if (mensaje) {
-      ancla.current = null;
-      setMensajes((actuales) => [...actuales.filter((x) => x.id !== mensaje.id), mensaje]);
+      scroll.current = 'fondo';
+      sumar([mensaje]);
     }
     onCambio();
   };
@@ -157,20 +267,28 @@ export default function Conversacion({ chatId, ahora, onCambio, onElegir, onVolv
     api
       .get(`/whatsapp/chats/${chatId}/mensajes`, { params: { limit: POR_PAGINA, antes_de: mensajes[0].id } })
       .then(({ data }) => {
-        ancla.current = hilo.current ? hilo.current.scrollHeight - hilo.current.scrollTop : 0;
-        setMensajes((actuales) => [...data.items, ...actuales]);
+        scroll.current = hilo.current ? hilo.current.scrollHeight - hilo.current.scrollTop : 0;
+        sumar(data.items);
         setHayMas(data.hay_mas);
       })
       .catch((e) => setError(motivo(e, 'No se pudieron traer los mensajes anteriores.')))
       .finally(() => setCargando(false));
   };
 
+  // After our own message: to the end, also when the live event had put it there already.
+  const irAlFondoYa = () => {
+    scroll.current = 'fondo';
+    enElFondo.current = true;
+    setNuevos(0);
+    if (hilo.current) irAlFondo(hilo.current);
+  };
+
   // Our sent message, stored by W1: at the end of the thread (once), then the list again (state, last message).
   // `null`: accepted (202) but not stored yet; the reconcile brings it, so only the list is asked again.
   const enviado = (m) => {
     if (m) {
-      ancla.current = null;
-      setMensajes((actuales) => [...actuales.filter((x) => x.id !== m.id), m]);
+      irAlFondoYa();
+      sumar([m]);
     }
     onCambio();
   };
@@ -180,9 +298,8 @@ export default function Conversacion({ chatId, ahora, onCambio, onElegir, onVolv
     api
       .get(`/whatsapp/chats/${chatId}/mensajes`, { params: { limit: POR_PAGINA } })
       .then(({ data }) => {
-        ancla.current = null;
-        setMensajes(data.items);
-        setHayMas(data.hay_mas);
+        irAlFondoYa();
+        sumar(data.items);
       })
       .catch((e) => setError(motivo(e, 'No se pudieron traer los mensajes.')));
   };
@@ -206,6 +323,7 @@ export default function Conversacion({ chatId, ahora, onCambio, onElegir, onVolv
   const chat = detalle?.chat;
   const estado = chat && (ESTADOS[chat.estado] || ESTADOS.pendiente);
   const puedeResponder = detalle?.puede_responder === true;
+  const infoMensaje = info != null && mensajes.find((m) => m.id === info); // the live one: its times arrive while open
   return (
     <>
       <section className={styles.conversacion} aria-label="Conversación">
@@ -280,7 +398,14 @@ export default function Conversacion({ chatId, ahora, onCambio, onElegir, onVolv
             <ChevronUp size={16} aria-hidden="true" />
           </button>
         )}
-        <div className={styles.hilo} ref={hilo} aria-live="polite">
+        <div
+          className={styles.hilo}
+          ref={hilo}
+          aria-live="polite"
+          onScroll={alDesplazar}
+          // A photo that finishes loading grows the thread: whoever was at the bottom stays there.
+          onLoadCapture={() => enElFondo.current && irAlFondo(hilo.current)}
+        >
           {hayMas && (
             <button type="button" className={styles.anteriores} onClick={anteriores} disabled={cargando}>
               {cargando ? 'Cargando…' : 'Ver mensajes anteriores'}
@@ -291,10 +416,16 @@ export default function Conversacion({ chatId, ahora, onCambio, onElegir, onVolv
             <Fragment key={m.id}>
               {(i === 0 || claveDia(mensajes[i - 1].ts) !== claveDia(m.ts)) && (
                 <div className={styles.dia}>
-                  <span>{dia(m.ts, ahora)}</span>
+                  <span>{dia(m.ts, reloj)}</span>
                 </div>
               )}
-              <Burbuja m={m} onCitar={puedeResponder ? setCita : null} onReenviar={puedeResponder ? setReenviar : null} />
+              <Burbuja
+                m={m}
+                entra={entrantes.has(m.id)}
+                onCitar={puedeResponder ? setCita : null}
+                onReenviar={puedeResponder ? setReenviar : null}
+                onInfo={(elegido) => setInfo(elegido.id)}
+              />
             </Fragment>
           ))}
           {error && detalle && (
@@ -303,6 +434,13 @@ export default function Conversacion({ chatId, ahora, onCambio, onElegir, onVolv
             </p>
           )}
         </div>
+        {nuevos > 0 && (
+          <div className={styles.nuevosAncla}>
+            <button type="button" className={styles.nuevos} onClick={irAlFondoYa}>
+              <ArrowDown size={14} aria-hidden="true" /> {nuevos === 1 ? '1 mensaje nuevo' : `${nuevos} mensajes nuevos`}
+            </button>
+          </div>
+        )}
         {detalle &&
           (puedeResponder ? (
             <Redactor
@@ -324,6 +462,7 @@ export default function Conversacion({ chatId, ahora, onCambio, onElegir, onVolv
             </footer>
           ))}
       </section>
+      {infoMensaje && <InfoMensaje mensaje={infoMensaje} onCerrar={() => setInfo(null)} />}
       {reenviar && (
         <Reenviar
           mensaje={reenviar}

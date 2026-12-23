@@ -26,6 +26,10 @@ export function cuando(iso, ahora = new Date()) {
   return DIA_CORTO.format(new Date(iso));
 }
 
+/** A moment: "14:32" today, else "22/12 14:32". */
+export const fechaHora = (iso, ahora = new Date()) =>
+  diasAntes(iso, ahora) === 0 ? hora(iso) : `${DIA_CORTO.format(new Date(iso))} ${hora(iso)}`;
+
 /** The thread's day rule: "Hoy", "Ayer", else "Jueves 27 de noviembre". */
 export function dia(iso, ahora = new Date()) {
   const dias = diasAntes(iso, ahora);

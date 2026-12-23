@@ -6,7 +6,7 @@ Permiso: Ver chats de WhatsApp (whatsapp.ver). Para leer las líneas propias de 
 
 ## Para qué sirve
 
-La bandeja muestra los chats de WhatsApp que Pricing guarda de los teléfonos conectados, con su último mensaje, el cliente vinculado y el vendedor que le corresponde. Al elegir un chat se ve la conversación completa.
+La bandeja muestra los chats de WhatsApp que Pricing guarda de los teléfonos conectados, con su último mensaje, el cliente vinculado y el vendedor que le corresponde. Al elegir un chat se ve la conversación completa. Todo se actualiza solo: no hace falta recargar la página.
 
 Cada usuario ve:
 
@@ -45,6 +45,10 @@ En la conversación, los mensajes citados muestran el texto original; los editad
 - WhatsApp borra los archivos viejos. Si ya no lo tiene, la tarjeta dice **Ya no disponible en WhatsApp**. Pasa con archivos viejos que nadie abrió a tiempo.
 
 Los links de los mensajes se pueden tocar y se abren en otra pestaña. Al lado de cada uno hay un botón para copiarlo. Los tildes azules indican que el cliente leyó el mensaje.
+
+**Mensajes que llegan con el chat abierto**: entran solos en un par de segundos, también los que se mandan desde el teléfono o los que manda otro usuario de Pricing. Lo que estés escribiendo, el archivo adjunto y la cita quedan como estaban. Si estás leyendo más arriba, la conversación no se mueve y abajo aparece **N mensajes nuevos**: al tocarlo vas al último. En la lista, el chat sube y se actualizan los contadores. Si se corta la conexión, al volver aparece lo que llegó mientras tanto.
+
+**Cuándo lo recibió y lo leyó el cliente** (solo en los mensajes nuestros): al pasar el mouse sobre los tildes se ve **Entregado 14:30** o **Leído 14:32**. Con el botón **Info. del mensaje** (la **i** al lado del mensaje) se ven las tres horas: **Enviado**, **Entregado** y **Leído**. Los mensajes anteriores a esta función muestran el estado sin la hora. Si el cliente desactivó la confirmación de lectura en su WhatsApp, el mensaje queda en **Entregado**.
 
 ## Responder
 

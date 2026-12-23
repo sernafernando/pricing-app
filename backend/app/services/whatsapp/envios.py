@@ -40,6 +40,7 @@ from app.services.cliente_contacto import ContactoError, DatosCliente, datos_cli
 from app.services import whatsapp_media
 from app.services.whatsapp_accesos import Lector, visible
 from app.services.whatsapp_bandeja import Mensaje, _citados, _linea_util, _mensaje, mensaje_legible
+from app.services.whatsapp.live import Changes, publish_changes
 from app.services.whatsapp.waha_client import WahaError
 from app.services.whatsapp.waha_sender import IMAGENES_EN_LINEA, WahaSender
 
@@ -449,7 +450,12 @@ def enviar_texto(
         )
     )
     db.commit()
-    return _resultado(envio)
+    resultado = _resultado(envio)
+    if resultado.mensaje_id is not None:
+        changes = Changes()
+        changes.add(chat_id, resultado.mensaje_id, new=True)
+        publish_changes(db, changes)
+    return resultado
 
 
 def mensaje(db: Session, mensaje_id: int) -> Mensaje:

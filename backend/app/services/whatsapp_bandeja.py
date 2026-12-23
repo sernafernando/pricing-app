@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Literal, Optional, Sequence, Set, Tuple, Union
 
-from sqlalchemy import Date, and_, case, exists, false, func, or_, select
+from sqlalchemy import Date, and_, case, exists, false, func, literal, or_, select, union_all
 from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.sql.functions import FunctionElement
 from sqlalchemy.orm import Session
@@ -29,12 +29,14 @@ from app.core.constants import BUSINESS_TIMEZONE
 from app.models.cliente_contacto import ClienteVendedor
 from app.models.crm_clasificacion import CIERRES, CrmClasificacion
 from app.models.tb_customer import TBCustomer
+from app.models.usuario import Usuario
 from app.models.whatsapp import WhatsappChat, WhatsappDerivacion, WhatsappMessage, WhatsappPhone
 from app.models.whatsapp_carpetas import WhatsappCarpeta, WhatsappChatCarpeta, WhatsappChatEtiqueta, WhatsappEtiqueta
 from app.services import cliente_contacto
 from app.services.cliente_contacto import COMP_ID, ContactoError, genericos
 from app.services.clientes_busqueda import condicion_busqueda
-from app.services.whatsapp_accesos import Lector, linea_visible, visible
+from app.services.permisos_service import users_with_permissions
+from app.services.whatsapp_accesos import TODAS_LINEAS, Lector, linea_visible, visible
 from app.services.whatsapp_vinculos import busqueda_chat, columnas_estado
 
 Filtro = Literal["mios", "sin_responder", "por_vincular", "internos"]
@@ -131,6 +133,9 @@ class Mensaje:
     editado: bool
     eliminado: bool
     cita: Optional[Cita]
+    # Ours only: when the customer's phone received and read it; None = not yet, or not known (never made up).
+    delivered_at: Optional[datetime] = None
+    read_at: Optional[datetime] = None
 
 
 @dataclass
@@ -374,11 +379,13 @@ def listar_organizado(
     etiqueta: Optional[int] = None,
     ahora: Optional[datetime] = None,
     organizar: bool = True,
+    chat_ids: Optional[Sequence[int]] = None,
 ) -> Tuple[List[ChatBandeja], int, Dict[str, Optional[int]], List[Linea], List[ConteoCarpeta]]:
     """`listar_chats` plus the rail of my folders (carpetas PR 2). `carpeta` (one of my folders or BANDEJA) and
     `etiqueta` narrow the page, its total and the counts; the rail takes every filter but `carpeta`. Everything stays
     within `visible()`, so the chats it hides (e.g. familiar ones) never show nor count. `organizar` False skips the
-    rail and each chat's folder and flags (the plain list of `listar_chats`)."""
+    rail and each chat's folder and flags (the plain list of `listar_chats`). `chat_ids`: only those rows, among the
+    ones matching (the live list updates just what changed); the total and the counts stay whole."""
     ahora = ahora or datetime.now(timezone.utc)
     estado, _, _, _ = columnas_estado()
     sm_id, _ = _vendedor_sql()
@@ -412,7 +419,8 @@ def listar_organizado(
     filtros = sin_carpeta + en_carpeta
 
     total = db.execute(desde(select(func.count(C.id))).where(*filtros)).scalar_one()
-    items = _chats(db, filtros, ahora, limit=limit, offset=offset)
+    solo = [C.id.in_(set(chat_ids))] if chat_ids is not None else []
+    items = _chats(db, filtros + solo, ahora, limit=limit, offset=offset)
     if organizar:
         _organizacion(db, items, lector)
     lineas = [
@@ -498,6 +506,36 @@ def legibles(db: Session, chat_ids: Sequence[int], lector: Lector, ahora: Option
     return set(db.scalars(consulta))
 
 
+_CHATS_PER_READ = 200
+
+
+def readers_by_user(db: Session, chat_ids: Sequence[int]) -> Dict[int, Set[int]]:
+    """Who may read which of `chat_ids`, as `{user_id: {chat_id}}`: every active user with `whatsapp.ver`, each under
+    the inbox's own rule (`visible()`), in one query per `_CHATS_PER_READ` chats. For the live events: a user absent
+    here must not learn that the chat changed."""
+    con_permiso = users_with_permissions(db, ["whatsapp.ver", TODAS_LINEAS])
+    sm_ids = db.execute(select(Usuario.id, Usuario.sm_id).where(Usuario.id.in_(con_permiso["whatsapp.ver"]))).all()
+    lectores = [Lector(uid, sm_id, uid in con_permiso[TODAS_LINEAS]) for uid, sm_id in sm_ids]
+    ids = sorted(set(chat_ids))
+    resultado: Dict[int, Set[int]] = {}
+    if not lectores:
+        return resultado
+    ahora = datetime.now(timezone.utc)
+    for i in range(0, len(ids), _CHATS_PER_READ):
+        tanda = ids[i : i + _CHATS_PER_READ]
+        consulta = union_all(
+            *(
+                desde_chats(con_ultimo=False)(select(literal(x.usuario_id), C.id)).where(
+                    C.id.in_(tanda), visible(x, ahora)
+                )
+                for x in lectores
+            )
+        )
+        for usuario_id, chat_id in db.execute(consulta):
+            resultado.setdefault(usuario_id, set()).add(chat_id)
+    return resultado
+
+
 def chat(
     db: Session, chat_id: int, lector: Lector, ahora: Optional[datetime] = None
 ) -> Tuple[ChatBandeja, List[ChatBandeja]]:
@@ -536,10 +574,20 @@ def chats_de_clientes(
 
 
 def mensajes(
-    db: Session, chat_id: int, lector: Lector, *, antes_de: Optional[int], limit: int
+    db: Session,
+    chat_id: int,
+    lector: Lector,
+    *,
+    antes_de: Optional[int],
+    limit: int,
+    after_id: Optional[int] = None,
+    message_ids: Optional[Sequence[int]] = None,
 ) -> Tuple[List[Mensaje], bool]:
     """The chat's `limit` messages before message `antes_de` (None = the newest), oldest first, and whether older ones
-    exist. Replies carry the quoted message when it is stored. 404 when the chat is not this user's to read."""
+    exist. Replies carry the quoted message when it is stored. 404 when the chat is not this user's to read.
+    The live chat asks instead for `message_ids` (the ones that changed) and/or `after_id` (what it missed while
+    disconnected: the messages stored after that one, whatever their time); then the second value says whether more
+    were stored after the last one returned."""
     legible = desde_chats(con_ultimo=False)(select(C.id)).where(C.id == chat_id, visible(lector))
     if not db.scalar(legible):
         raise ContactoError("Chat no encontrado", status=404)
@@ -549,9 +597,17 @@ def mensajes(
         if cursor is None:
             raise ContactoError("Mensaje no encontrado", status=404)
         consulta = consulta.where(or_(M.ts < cursor, and_(M.ts == cursor, M.id < antes_de)))
-    filas = list(db.scalars(consulta.order_by(M.ts.desc(), M.id.desc()).limit(limit + 1)))
-    hay_mas = len(filas) > limit
-    filas = list(reversed(filas[:limit]))
+    if after_id is not None or message_ids is not None:
+        pedidos = [M.id.in_(message_ids or [])]
+        if after_id is not None:
+            pedidos.append(M.id > after_id)
+        filas = list(db.scalars(consulta.where(or_(*pedidos)).order_by(M.id).limit(limit + 1)))
+        hay_mas = len(filas) > limit
+        filas = sorted(filas[:limit], key=lambda m: (m.ts, m.id))
+    else:
+        filas = list(db.scalars(consulta.order_by(M.ts.desc(), M.id.desc()).limit(limit + 1)))
+        hay_mas = len(filas) > limit
+        filas = list(reversed(filas[:limit]))
 
     citados = _citados(db, chat_id, {m.reply_to_waha_id for m in filas if m.reply_to_waha_id})
     return [_mensaje(m, citados) for m in filas], hay_mas
@@ -668,6 +724,8 @@ def _mensaje(m: WhatsappMessage, citados: Dict[str, List[WhatsappMessage]]) -> M
         editado=m.edited_at is not None,
         eliminado=eliminado,
         cita=cita,
+        delivered_at=m.delivered_at,
+        read_at=m.read_at,
     )
 
 
