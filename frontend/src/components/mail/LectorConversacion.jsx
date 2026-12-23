@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ChevronDown, ChevronRight, Paperclip, Reply, X } from 'lucide-react';
 import api from '../../services/api';
+import { useSSEChannel } from '../../hooks/useSSEChannel';
 import MailCuerpo from './MailCuerpo';
 import VincularMail from './VincularMail';
 import CuentaTag from './CuentaTag';
@@ -11,6 +12,7 @@ const MAX_ABIERTOS = 10; // unread mail opened at once; the rest stays folded an
 
 const cronologico = (a, b) => (a.fecha || '').localeCompare(b.fecha || '') || a.id - b.id;
 const sinLeer = (m) => m.entrante && m.leido === false;
+const conLeidos = (mails, ids) => mails.map((m) => (ids.has(m.id) ? { ...m, leido: true } : m));
 
 /**
  * A whole conversation in the reader (odd/tasks/mail-conversaciones.md S3): its mail in date order, the read ones folded
@@ -40,6 +42,7 @@ export default function LectorConversacion({
   const [error, setError] = useState(null);
   const iniciado = useRef(false);
   const pedidos = useRef(new Set()); // mail being fetched
+  const leidos = useRef(new Set()); // read since the conversation was asked for: its answer may still say unread
   const raiz = useRef(null);
   const avisos = useRef({ onAbrir, onLeido }); // the caller's latest, without fetching again when they change
   useEffect(() => {
@@ -47,6 +50,13 @@ export default function LectorConversacion({
   }, [onAbrir, onLeido]);
   const [intento, setIntento] = useState(0); // "Reintentar"
   const [irA, setIrA] = useState(null); // the mail to bring into view once it is shown
+
+  const marcarLeidos = useCallback((ids) => {
+    ids.forEach((id) => leidos.current.add(id));
+    setLista((l) => l && conLeidos(l, leidos.current));
+  }, []);
+  // Read in another tab or by someone else.
+  useSSEChannel('mail:nuevo', (evento) => evento?.data?.hint === 'leido' && marcarLeidos(evento.data.ids || []));
 
   const cargar = useCallback(
     async (id) => {
@@ -56,7 +66,7 @@ export default function LectorConversacion({
       try {
         const { data } = await api.get(`/mail/mensajes/${id}`);
         setContenidos((c) => ({ ...c, [id]: data }));
-        setLista((l) => l && l.map((m) => (m.id === id ? { ...m, leido: true } : m)));
+        marcarLeidos([id]);
         avisos.current.onLeido(id);
         terminar?.(true);
       } catch {
@@ -67,7 +77,7 @@ export default function LectorConversacion({
         pedidos.current.delete(id);
       }
     },
-    [],
+    [marcarLeidos],
   );
 
   const abrir = useCallback(
@@ -81,11 +91,12 @@ export default function LectorConversacion({
 
   useEffect(() => {
     let vigente = true;
+    leidos.current = new Set();
     api
       .get(`/mail/mensajes/${mensajeId}/conversacion`)
       .then(({ data }) => {
         if (!vigente) return;
-        const mails = [...data].sort(cronologico);
+        const mails = conLeidos([...data].sort(cronologico), leidos.current);
         setLista(mails);
         if (iniciado.current) return;
         iniciado.current = true;
