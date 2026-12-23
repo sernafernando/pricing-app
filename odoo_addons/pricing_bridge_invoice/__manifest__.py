@@ -11,7 +11,7 @@ the answer is lost, the next one in that series first asks ARCA for that number 
 Fixes, without touching BCentral's code, two defects of its foreign currency invoices: the exchange rate sent to ARCA
 (and to the QR) and the VAT amount.
 """,
-    "version": "18.0.1.0.0",
+    "version": "18.0.1.0.1",
     "category": "Hidden",
     "license": "AGPL-3",
     "author": "Grupo Gauss",
