@@ -367,7 +367,7 @@ def test_una_fecha_futura_en_gbp_no_adelanta_el_cursor(db: Session, gbp: Gbp) ->
 
 def cursores(db: Session) -> dict[str, Any]:
     db.expire_all()
-    return {f.name: f.detail for f in db.query(WorkerJobState)}
+    return {f.name: f.detail for f in db.query(WorkerJobState) if "cursor" in f.detail}
 
 
 # --- what was corrected in Pricing ---
@@ -412,13 +412,30 @@ def test_lo_corregido_en_pricing_minutos_despues_del_alta_tampoco_se_pisa(db: Se
     assert (cliente(db, 100).cust_email, cliente(db, 100).sm_id) == ("corregido@example.com", 9)
 
 
-def test_el_guid_que_completaba_el_sync_viejo_no_cuenta_como_edicion_en_pricing(db: Session, gbp: Gbp) -> None:
-    gbp.alta(100, hace(days=30))
-    alta = datetime.now(timezone.utc) - timedelta(days=30)
-    tenemos(db, 100, hace(days=30), created_at=alta, updated_at=alta + timedelta(minutes=15))
-    gbp.editar(100, hace(hours=5), cust_name="Nombre nuevo")
+@pytest.mark.parametrize("creado", [{"days": 30}, {"hours": 26}, {"minutes": 40}], ids=["viejo", "ayer", "recien"])
+@pytest.mark.parametrize("minutos", [15, 31])
+def test_los_que_toco_el_sync_viejo_hasta_el_deploy_no_cuentan_como_editados(
+    db: Session, gbp: Gbp, creado: dict[str, int], minutos: int
+) -> None:
+    """Whenever the deploy is: the old sync completed the GUID up to 30 minutes after adding the customer, and that
+    moved `updated_at`."""
+    alta = datetime.now(timezone.utc) - timedelta(**creado)
+    gbp.alta(100, hace(**creado))
+    tenemos(db, 100, hace(**creado), created_at=alta, updated_at=alta + timedelta(minutes=minutos))
+    gbp.editar(100, hace(minutes=5), cust_name="Nombre nuevo")
     por_cambios(db)
     assert cliente(db, 100).cust_name == "Nombre nuevo"
+
+
+def test_el_corte_se_anota_en_la_primera_corrida_y_no_se_mueve(db: Session, gbp: Gbp) -> None:
+    gbp.alta(100, hace(hours=6))
+    por_cambios(db)
+    db.expire_all()
+    corte = db.get(WorkerJobState, servicio.CORTE).detail
+    por_numero(db)
+    asyncio.run(servicio.sincronizar_completo(db))
+    db.expire_all()
+    assert db.get(WorkerJobState, servicio.CORTE).detail == corte
 
 
 def test_una_edicion_de_gbp_no_marca_al_cliente_como_editado_en_pricing(db: Session, gbp: Gbp) -> None:

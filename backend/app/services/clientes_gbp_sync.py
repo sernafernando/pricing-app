@@ -24,7 +24,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 from zoneinfo import ZoneInfo
 
@@ -50,6 +50,8 @@ ARREGLO_DESDE = datetime(2026, 12, 23, 12, 0)
 # `worker_job_state` rows. Not worker handler names: a handler's row is rewritten by the worker.
 CURSOR_CAMBIOS = "clientes_gbp.por_cambios"
 CURSOR_NUMERO = "clientes_gbp.por_numero"
+# When this module saved for the first time, which is when the old sync stopped moving `updated_at`.
+CORTE = "clientes_gbp.corte"
 
 SOLAPE_NUMEROS = 200
 LOTE_COMPLETO = 10_000
@@ -67,10 +69,10 @@ CAMPOS_EDITABLES = (
     "cust_city",
     "cust_zip",
 )
-# Two old bulk loads (UTC days) moved `updated_at` too, and the sync before this module did it within 15 minutes of the creation
-# (so the margin is only for the customers added before the fix).
+# Two old bulk loads (UTC days) moved `updated_at` too, and so did the old sync up to 30 minutes after adding a customer
+# (23/12: 228 customers; the 55 edited by hand are all past the hour). The margin is only for those added before `CORTE`.
 CARGAS_MASIVAS = (datetime(2025, 12, 11).date(), datetime(2026, 1, 13).date())
-MARGEN_ALTA = timedelta(minutes=20)
+MARGEN_ALTA = timedelta(minutes=35)
 
 _T = TBCustomer.__table__
 _LARGOS = {c.name: c.type.length for c in _T.c if isinstance(c.type, String) and c.type.length}
@@ -149,11 +151,10 @@ def _valores(cust_id: int, fila: dict[str, Any]) -> dict[str, Any]:
     return valores
 
 
-def _upsert(db: Session, filas: list[dict[str, Any]]) -> Resultado:
+def _upsert(db: Session, filas: list[dict[str, Any]], corte: datetime) -> Resultado:
     """Adds the customers we do not hold and updates those GBP changed after our copy, by the last change: GBP keeps
     the GUID of an edited customer. One statement, so two jobs saving the same customer never collide."""
     alta = insert(_T).values(filas)
-    corte = ARREGLO_DESDE.replace(tzinfo=ZoneInfo(BUSINESS_TIMEZONE))
     editado_en_pricing = and_(
         _T.c.updated_at > _T.c.created_at + case((_T.c.created_at < corte, MARGEN_ALTA), else_=timedelta(0)),
         cast(func.timezone("UTC", _T.c.updated_at), SqlDate).not_in(CARGAS_MASIVAS),
@@ -177,18 +178,27 @@ def _upsert(db: Session, filas: list[dict[str, Any]]) -> Resultado:
     return Resultado(nuevos=nuevos.count(True), actualizados=nuevos.count(False))
 
 
+def _corte(db: Session) -> datetime:
+    """`CORTE`, noted by the first run after the deploy, whenever that is, and never moved."""
+    ahora = datetime.now(timezone.utc).isoformat()
+    db.execute(insert(WorkerJobState.__table__).values(name=CORTE, detail={"desde": ahora}).on_conflict_do_nothing())
+    db.commit()
+    return datetime.fromisoformat(db.scalar(select(WorkerJobState.detail).where(WorkerJobState.name == CORTE))["desde"])
+
+
 def guardar(db: Session, filas: Iterable[tuple[int, dict[str, Any]]]) -> Resultado:
     """Saves and commits GBP's customers. One that Postgres refuses is left out and reported, the rest go in."""
     por_clave = {(v["comp_id"], v["cust_id"]): v for v in (_valores(i, f) for i, f in filas)}
     valores = [por_clave[clave] for clave in sorted(por_clave)]
+    corte = _corte(db)
     total = Resultado()
     for i in range(0, len(valores), LOTE_GUARDADO):
         lote = valores[i : i + LOTE_GUARDADO]
         try:
             with db.begin_nested():
-                partes = [_upsert(db, lote)]
+                partes = [_upsert(db, lote, corte)]
         except (DataError, IntegrityError):
-            partes = [_guardar_uno(db, v) for v in lote]
+            partes = [_guardar_uno(db, v, corte) for v in lote]
         for parte in partes:
             total.nuevos += parte.nuevos
             total.actualizados += parte.actualizados
@@ -197,10 +207,10 @@ def guardar(db: Session, filas: Iterable[tuple[int, dict[str, Any]]]) -> Resulta
     return total
 
 
-def _guardar_uno(db: Session, valores: dict[str, Any]) -> Resultado:
+def _guardar_uno(db: Session, valores: dict[str, Any], corte: datetime) -> Resultado:
     try:
         with db.begin_nested():
-            return _upsert(db, [valores])
+            return _upsert(db, [valores], corte)
     except (DataError, IntegrityError) as error:
         # The type only: the message carries the customer's data.
         logger.error("clientes GBP: no se pudo guardar el cliente %s (%s)", valores["cust_id"], type(error).__name__)

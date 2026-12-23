@@ -1915,4 +1915,5 @@ To re-cost the products these changes move, run on `apps` from `/srv/apps/pricin
 - **Old customers:** those lost before 2026-12-23 12:00 (`ARREGLO_DESDE`) are not repaired. The Sunday run counts them:
   `viejos_que_faltan` and `viejos_atrasados` in `customers_hybrid_full.log`.
 - **Edited in Pricing:** a customer whose `updated_at` moved after it was added keeps its contact data. No sync may write
-  `tb_customer.updated_at`.
+  `tb_customer.updated_at`. The old one did, up to 30 minutes after adding a customer: 35 minutes are allowed to those
+  added before the first run of this code, noted in `worker_job_state`, row `clientes_gbp.corte` (never edit it).
