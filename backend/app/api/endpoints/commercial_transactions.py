@@ -29,7 +29,7 @@ class CommercialTransactionResponse(BaseModel):
     cust_id: Optional[int]
     ct_total: Optional[Decimal]
     ct_subtotal: Optional[Decimal]
-    ct_guid: Optional[str]
+    ct_guid: Optional[uuid.UUID]
 
     model_config = ConfigDict(from_attributes=True)
 
