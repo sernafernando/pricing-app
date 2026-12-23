@@ -48,6 +48,7 @@ from app.schemas.whatsapp_bandeja import (
     ReenvioOut,
     ReenvioResultadoOut,
     VistaPreviaOut,
+    UnreadChatsOut,
     chat_out,
 )
 from app.services import cliente_contacto
@@ -581,6 +582,18 @@ def cerrar_chat(
 
 # The browser tab that asks: its own live notice comes back with it, and it skips it.
 _ORIGIN = Query(None, pattern=r"^[A-Za-z0-9_-]{1,40}$", description="La pestaña que avisa: ignora su propio aviso")
+
+
+@router.get("/unread-chats", response_model=UnreadChatsOut)
+def list_unread_chats(
+    limit: int = Query(8, ge=1, le=20),
+    usuario: Usuario = Depends(require_permiso(PERMISO)),
+    db: Session = Depends(get_db),
+) -> UnreadChatsOut:
+    """For the top bar: how many chats this user has unread (or marked as unread) on the lines they see, and the newest
+    ones. Never a familiar chat."""
+    available, total, chats = servicio.unread_chats(db, _lector(db, usuario), limit=limit)
+    return UnreadChatsOut(available=available, total=total, chats=[chat_out(c) for c in chats])
 
 
 class ReadIn(BaseModel):

@@ -34,7 +34,7 @@ Con el permiso **Responder chats de WhatsApp** (whatsapp.responder) se contesta 
 
 - **Estado**: Vinculado, Por vincular, Prospecto, Descartado, Interno o **Volvió a escribir** (un descartado que escribió de nuevo).
 - **Tiempo en rojo**: cuánto hace que el cliente espera respuesta.
-- **Sin leer**: el círculo azul con un número dice cuántos mensajes del cliente no viste (hasta **99+**). Es **tuyo**: cada usuario tiene el suyo, y que otro lea el chat no lo cambia. Cuenta desde la primera vez que abrís la bandeja con esta función: los mensajes anteriores no aparecen como sin leer.
+- **Sin leer**: el círculo azul con un número dice cuántos mensajes del cliente no viste (hasta **99+**). Es **tuyo**: cada usuario tiene el suyo, y que otro lea el chat no lo cambia. Cuenta desde la primera vez que entrás a Pricing con esta función: los mensajes anteriores no aparecen como sin leer.
 - **Vendedor**: el asignado en Pricing al cliente; si no tiene, el del cliente en GBP cuando es una persona; si el chat no tiene cliente, el dueño de la línea; si no, **Sin asignar**.
 
 En la conversación, los mensajes citados muestran el texto original; los editados dicen **editado** y los borrados **Mensaje eliminado**. Los archivos se traen de WhatsApp al abrirlos:
@@ -52,6 +52,12 @@ Los links de los mensajes se pueden tocar y se abren en otra pestaña. Al lado d
 **Mensajes sin leer**: al abrir un chat, su número se borra solo para vos. Con el chat abierto, lo que llega cuenta como leído si lo tenés a la vista: si la pestaña está oculta o estás leyendo más arriba, queda sin leer hasta que vuelvas o bajes al final. Para dejarlo pendiente, tocá **Marcar como no leído** (el círculo con un punto, arriba en la conversación): el chat se cierra y en la lista queda un punto azul hasta que lo vuelvas a abrir. Nada de esto le avisa al cliente: WhatsApp no le muestra que lo leíste.
 
 **Cuándo lo recibió y lo leyó el cliente** (solo en los mensajes nuestros): al pasar el mouse sobre los tildes se ve **Entregado 14:30** o **Leído 14:32**. Con el botón **Info. del mensaje** (la **i** al lado del mensaje) se ven las tres horas: **Enviado**, **Entregado** y **Leído**. Los mensajes anteriores a esta función muestran el estado sin la hora. Si el cliente desactivó la confirmación de lectura en su WhatsApp, el mensaje queda en **Entregado**.
+
+## El ícono de la barra de arriba
+
+El **logo de WhatsApp**, al lado de la campana, te avisa desde cualquier pantalla. El número dice en cuántos **chats** tenés mensajes sin leer o marcados como no leídos (hasta **99+**); sin nada pendiente queda sin número y en gris. Se actualiza solo.
+
+Al tocarlo se abre la lista de los últimos: quién es, el último mensaje y la hora. Tocá uno para abrir ese chat, o **Ver todo** para ir a la bandeja. Al leer el chat, el número baja. Los chats familiares no cuentan ni aparecen. Solo lo ve quien tiene acceso a alguna línea.
 
 ## Responder
 

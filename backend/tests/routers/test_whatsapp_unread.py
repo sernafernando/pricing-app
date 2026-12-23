@@ -165,3 +165,62 @@ def test_a_chat_the_user_may_not_read_is_404_and_bad_input_is_422(client, auth_h
 
 def test_without_the_permission_it_is_403(client, auth_headers, escena):
     assert client.put(UNREAD.format(escena["general"].id), headers=auth_headers).status_code == 403
+
+
+# --- the top bar's WhatsApp icon (owner 23/12) ------------------------------------------------------------------------
+
+UNREAD_CHATS = "/api/whatsapp/unread-chats"
+
+
+def _aviso(client, headers, **params) -> dict:
+    r = client.get(UNREAD_CHATS, params=params, headers=headers)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_the_top_bar_gets_the_chats_with_unread_messages_newest_first(client, auth_headers, ver, escena, llega, db):
+    general, vinculado = escena["general"], escena["de_beto"]
+    vinculado.phone_id = general.phone_id  # a second chat this user reads
+    db.flush()
+    assert _aviso(client, auth_headers) == {"available": True, "total": 0, "chats": []}  # it starts at 0
+    m = llega(general)
+    llega(general)
+    llega(vinculado)
+    vinculado.last_message_at = general.last_message_at + timedelta(minutes=5)
+    db.flush()
+    cuerpo = _aviso(client, auth_headers)
+    assert cuerpo["total"] == 2
+    assert [(c["chat_id"], c["unread"]) for c in cuerpo["chats"]] == [(vinculado.id, 1), (general.id, 2)]
+    assert cuerpo["chats"][1]["ultimo"]["texto"] == "hola"
+    assert [c["chat_id"] for c in _aviso(client, auth_headers, limit=1)["chats"]] == [vinculado.id]
+    assert _aviso(client, auth_headers, limit=1)["total"] == 2
+    client.put(READ.format(general.id), json={"message_id": m.id + 1}, headers=auth_headers)
+    assert _aviso(client, auth_headers)["total"] == 1
+    client.put(UNREAD.format(general.id), headers=auth_headers)  # marked by hand: unread too
+    assert _aviso(client, auth_headers)["total"] == 2
+
+
+def test_the_top_bar_leaves_out_what_the_user_may_not_read_and_familiar_chats_also_for_their_owner(
+    db, gente, escena, llega
+):
+    from app.services.whatsapp_bandeja import unread_chats
+
+    beto, comun = gente["beto"], gente["comun"]
+    for usuario in (beto, comun):
+        unread.ensure_start(db, usuario.id)
+    for nombre in ("general", "de_beto", "familiar", "grupo", "apagada", "prueba"):
+        llega(escena[nombre])
+
+    def ve(usuario) -> set:
+        return {c.chat_id for c in unread_chats(db, lector_de(db, usuario), limit=20)[2]}
+
+    assert ve(beto) == {escena["general"].id, escena["de_beto"].id}
+    assert ve(comun) == {escena["general"].id}
+
+
+def test_the_top_bar_says_when_the_user_has_no_line(client, auth_headers, ver):
+    assert _aviso(client, auth_headers) == {"available": False, "total": 0, "chats": []}
+
+
+def test_the_top_bar_needs_the_permission(client, auth_headers, escena):
+    assert client.get(UNREAD_CHATS, headers=auth_headers).status_code == 403

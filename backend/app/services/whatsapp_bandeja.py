@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Literal, Optional, Sequence, Set, Tuple, Union
 
-from sqlalchemy import Date, and_, case, exists, false, func, literal, or_, select, union_all
+from sqlalchemy import Date, and_, case, exists, false, func, literal, not_, or_, select, union_all
 from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.sql.functions import FunctionElement
 from sqlalchemy.orm import Session
@@ -37,7 +37,7 @@ from app.services.cliente_contacto import COMP_ID, ContactoError, genericos
 from app.services.clientes_busqueda import condicion_busqueda
 from app.services.permisos_service import users_with_permissions
 from app.services.whatsapp import unread
-from app.services.whatsapp_accesos import TODAS_LINEAS, Lector, linea_visible, visible
+from app.services.whatsapp_accesos import TODAS_LINEAS, Lector, linea_visible, oculto_familiar, visible
 from app.services.whatsapp_vinculos import busqueda_chat, columnas_estado
 
 Filtro = Literal["mios", "sin_responder", "por_vincular", "internos"]
@@ -316,6 +316,27 @@ def _carpetas(db: Session, desde, filtros, sin_responder, lector: Lector) -> Lis
         .order_by(WhatsappCarpeta.orden, func.lower(WhatsappCarpeta.nombre))
     )
     return [ConteoCarpeta(carpeta_id, *por_carpeta.get(carpeta_id, (0, 0))) for carpeta_id in [None, *propias]]
+
+
+def unread_chats(
+    db: Session, lector: Lector, *, limit: int, ahora: Optional[datetime] = None
+) -> Tuple[bool, int, List[ChatBandeja]]:
+    """The top bar's WhatsApp icon: whether this user sees any line, how many chats he has unread, and the newest of
+    them. A familiar chat is left out for everyone, its own line's owner included: it is no work to announce."""
+    ahora = ahora or datetime.now(timezone.utc)
+    if db.scalar(select(P.id).where(_linea_util(), linea_visible(lector, ahora)).limit(1)) is None:
+        return False, 0, []
+    unread.ensure_start(db, lector.usuario_id)
+    ids = db.scalars(
+        desde_chats(con_ultimo=False)(select(C.id))
+        .where(visible(lector, ahora), not_(oculto_familiar(None)), unread.is_unread(db, lector.usuario_id))
+        .order_by(C.last_message_at.desc().nulls_last(), C.id.desc())
+    ).all()
+    if not ids:
+        return True, 0, []
+    chats = _chats(db, [C.id.in_(ids[:limit])], ahora)
+    _sin_leer(db, chats, lector)
+    return True, len(ids), chats
 
 
 def _sin_leer(db: Session, chats: List[ChatBandeja], lector: Lector) -> None:

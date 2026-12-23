@@ -12,6 +12,8 @@ import MejoresOfertasPmsBadge from './MejoresOfertasPmsBadge';
 import TicketBadge from './TicketBadge';
 import BirthdayBadge from './BirthdayBadge';
 import CalendarBadge from './CalendarBadge';
+import MailNotice from './topbarNotices/MailNotice';
+import WhatsappNotice from './topbarNotices/WhatsappNotice';
 import { useWeather } from '../hooks/useWeather';
 import { usePermisos } from '../contexts/PermisosContext';
 import api from '../services/api';
@@ -210,10 +212,12 @@ export default function TopBar({ sidebarExpanded = true, sidebarHidden = false, 
         <FreeShippingBadge />
         <MejoresOfertasBadge />
         <MejoresOfertasPmsBadge />
-        {/* The calendar icon and the bell share one slot: no gap between them, so the icon costs the bar only its
-            own width. */}
+        {/* The calendar, mail and WhatsApp icons and the bell share one slot: no gap between them, so each icon costs
+            the bar only its own width. */}
         <div className={styles.avisos}>
           <CalendarBadge />
+          <MailNotice />
+          <WhatsappNotice />
           <NotificationBell />
         </div>
         

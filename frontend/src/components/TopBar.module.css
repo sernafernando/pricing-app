@@ -443,11 +443,11 @@
 /* The narrowest phones (360-400px): a little less padding and gap, so every badge still fits */
 @media (max-width: 400px) {
   .topbar {
-    padding: 0 12px;
+    padding: 0 8px;
   }
 
   .left,
   .right {
-    gap: 5px;
+    gap: 3px;
   }
 }
