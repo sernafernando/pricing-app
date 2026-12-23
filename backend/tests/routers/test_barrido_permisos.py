@@ -11,7 +11,7 @@ Callers (frontend; MCP `lectura.py` asks the same; no worker or cron calls them 
   `/productos/precios-listas`: /precios-listas. `/productos/tienda*`: Tienda.
 - `/productos/{id}/ofertas-vigentes`: the pricing modal. `/productos/{id}/pricing-stored`: /notificaciones.
 - `/usuarios/pms`: the PM filters, /gestion-pm and, for a brand's titular, /mis-sub-pms. `/pms/*`: Productos, Tienda.
-- `/config-operaciones/operadores/validar-pin`: the PIN lock of /pedidos-preparacion and /produccion.
+- `/config-operaciones/operadores/validar-pin`: the PIN lock of /pedidos-preparacion.
 - `/rma-seguimiento/opciones*`, `/depositos`: /rma. `/administracion/compras/sale-documents`: Compras' Catálogo SD tab.
   `/document-templates/contextos`, `/variables`: /document-designer. `/rrhh/motivos-ausencia`,
   `/rrhh/sanciones/placeholders`: RRHH's Presentismo and Sanciones.

@@ -34,5 +34,5 @@ PERMISOS_LISTA_PMS = [
     "ml_publicaciones.ver_auditoria_stock",
     "admin.gestionar_pms",
 ]
-# The operator PIN lock: /pedidos-preparacion and /produccion.
-PERMISOS_PIN_OPERADOR = ["ordenes.ver_preparacion", "produccion.ver_combos"]
+# The operator PIN lock of /pedidos-preparacion.
+PERMISOS_PIN_OPERADOR = ["ordenes.ver_preparacion"]
