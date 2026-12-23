@@ -15,6 +15,8 @@ import PedidosPreparacion from '../../pages/PedidosPreparacion';
 import TabRecepcionDeposito from '../../components/compras/TabRecepcionDeposito';
 import TabPedidosExport from '../../components/TabPedidosExport';
 import ModalNCLocalDetalle from '../../components/compras/ModalNCLocalDetalle';
+import TabCheckeoColecta from '../../components/TabCheckeoColecta';
+import PanelNCsProveedor from '../../components/compras/_shared/PanelNCsProveedor';
 import ModalNCLocal from '../../components/compras/ModalNCLocal';
 import ModalOrdenPagoNueva from '../../components/compras/ModalOrdenPagoNueva';
 import ModalCheque from '../../components/compras/ModalCheque';
@@ -77,6 +79,8 @@ beforeEach(() => {
     if (url.endsWith('/arribo-progreso')) return Promise.resolve({ data: { pedido_id: 1, estado: 'pagado', requiere_envio: true, arribo_en_curso: false, lineas: [LINEA, { ...LINEA, pod_id: 1002 }] } });
     if (url.startsWith('/pedidos-local?')) return Promise.resolve({ data: [PENDIENTE] });
     if (url === '/pedidos-local/estadisticas') return Promise.resolve({ data: { total_pedidos: 1 } });
+    if (url === '/etiquetas-colecta') return Promise.resolve({ data: [{ shipping_id: '45000000001', mlstatus: 'ready_to_ship', items: [] }] });
+    if (url.endsWith('/ncs-locales/disponibles')) return Promise.resolve({ data: [{ id: 5, numero: 'NC-0005', moneda: 'ARS', monto: '900.00', saldo_pendiente: '900.00' }] });
     if (/\/(ncs-locales|ordenes-pago)\/1$/.test(url)) return Promise.resolve({ data: DOCUMENTO });
     return Promise.resolve({ data: [] });
   });
@@ -204,6 +208,33 @@ describe.each([
     }
     expect(abiertas).toBe(7);
     expect(screen.getByText(/Tocá una fila/).query()).toBeNull();
+  });
+
+  it('Checkeo Colecta: moving the ticked labels opens over their bar, whole, and the bar stays usable', async () => {
+    const screen = await pantalla(ancho, alto, theme, <TabCheckeoColecta />);
+    await expect.poll(() => document.querySelector('tbody input[type="checkbox"]')).toBeTruthy();
+    document.querySelector('tbody input[type="checkbox"]').click();
+    const mover = screen.getByRole('button', { name: 'Mover etiquetas seleccionadas a otra colecta' });
+    await expect.element(mover).toBeVisible();
+    await quieto();
+    const barra = ['Mover etiquetas seleccionadas a otra colecta', 'Borrar etiquetas seleccionadas'].map((n) => document.querySelector(`[aria-label="${n}"]`));
+    barra.forEach(seToca);
+    mover.element().click();
+    await expect.element(screen.getByRole('button', { name: 'Mover 1' })).toBeVisible();
+    await shot(`mover-${ancho}-${theme}`);
+    seToca(screen.getByRole('button', { name: 'Mover 1' }).element());
+    const menu = screen.getByText('Fecha colecta destino').element().parentElement.parentElement.getBoundingClientRect();
+    expect(menu.left).toBeGreaterThanOrEqual(0);
+    expect(menu.right).toBeLessThanOrEqual(ancho);
+    expect(menu.bottom).toBeLessThanOrEqual(barra[0].getBoundingClientRect().top);
+  });
+
+  it('NCs of a supplier: the column that names the NC stays pinned', async () => {
+    await pantalla(ancho, alto, theme, <PanelNCsProveedor mode="aplicar" proveedorId={10} opMoneda="ARS" onAplicar={() => {}} />);
+    document.querySelector('button').click(); // it starts folded
+    await expect.poll(() => document.querySelector('tbody td')).toBeTruthy();
+    const fijas = [...document.querySelectorAll('thead th')].filter((th) => getComputedStyle(th).position === 'sticky').map((th) => th.textContent);
+    expect(fijas).toEqual(['NC']);
   });
 
   it.each([

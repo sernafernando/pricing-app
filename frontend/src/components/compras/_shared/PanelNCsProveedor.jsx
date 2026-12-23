@@ -269,7 +269,7 @@ export default function PanelNCsProveedor({
             </div>
           )}
           {!loading && ncsDisponibles.length > 0 && (
-            <PhoneTable className={styles.tableWrapper} fixed={2} rowSheet={false}>
+            <PhoneTable className={styles.tableWrapper} fixed={mode === 'seleccionar' ? 2 : 1} rowSheet={false}>
               <table className={styles.table}>
                 <thead>
                   <tr>
