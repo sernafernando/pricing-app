@@ -8,9 +8,11 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { Link, MemoryRouter } from 'react-router-dom';
 import MailBandeja from './MailBandeja';
+import ComposeWindow from '../components/mail/ComposeWindow';
+import { emptyCompose, useMailComposeStore } from '../store/mailComposeStore';
 import api from '../services/api';
 
-vi.mock('../services/api', () => ({ default: { get: vi.fn(), post: vi.fn() } }));
+vi.mock('../services/api', () => ({ default: { get: vi.fn(), post: vi.fn(), put: vi.fn() } }));
 const sse = vi.hoisted(() => ({ handlers: {} }));
 vi.mock('../hooks/useSSEChannel', () => ({
   useSSEChannel: (channel, handler) => {
@@ -27,6 +29,7 @@ const abrir = (ruta = '/mail') =>
   render(
     <MemoryRouter initialEntries={[ruta]}>
       <MailBandeja />
+      <ComposeWindow />
     </MemoryRouter>,
   );
 
@@ -60,6 +63,7 @@ const COMPLETO = {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  useMailComposeStore.setState(emptyCompose);
   api.get.mockImplementation((url) => {
     if (url === '/mail/mis-buzones') return Promise.resolve({ data: [{ id: 1, direccion: 'ventas@example.com', nombre: 'Ventas' }] });
     if (url === '/mail/mensajes') return Promise.resolve({ data: { total: 1, mensajes: [RESUMEN] } });
@@ -155,6 +159,60 @@ describe('MailBandeja', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
+  it('a draft always opens with its current text, also right after saving it', async () => {
+    const draft = { id: 3, buzon_id: 1, para: ['x@example.org'], cc: [], bcc: [], asunto: 'Viejo', cuerpo: '', origen: 'pricing', en_respuesta_a: null };
+    let drafts = [draft];
+    api.get.mockImplementation((url) => {
+      if (url === '/mail/borradores') return Promise.resolve({ data: drafts });
+      if (url === '/mail/mis-buzones') return Promise.resolve({ data: [{ id: 1, direccion: 'ventas@example.com', nombre: 'Ventas' }] });
+      if (url === '/mail/carpetas') return Promise.resolve({ data: [] });
+      return Promise.resolve({ data: { total: 0, mensajes: [] } });
+    });
+    api.put.mockImplementation((url, { asunto }) => {
+      drafts = [{ ...draft, asunto }];
+      return Promise.resolve({ data: drafts[0] });
+    });
+    abrir();
+    fireEvent.click(screen.getByRole('button', { name: 'Borradores' }));
+    fireEvent.click(await screen.findByRole('button', { name: /Viejo/ }));
+    fireEvent.change(await screen.findByLabelText('Asunto'), { target: { value: 'Corregido' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar borrador' }));
+    const row = await screen.findByRole('button', { name: /Corregido/ }); // the list shows it too
+    fireEvent.click(screen.getByRole('button', { name: 'Cerrar' }));
+    drafts = [{ ...draft, asunto: 'Corregido por la IA' }]; // changed elsewhere since the list loaded
+    fireEvent.click(row);
+    expect(await screen.findByLabelText('Asunto')).toHaveValue('Corregido por la IA');
+    fireEvent.click(screen.getByRole('button', { name: 'Cerrar' }));
+    drafts = []; // sent or deleted elsewhere
+    fireEvent.click(screen.getByRole('button', { name: /Corregido por la IA/ }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Ese borrador ya no está');
+    expect(screen.queryByRole('form', { name: 'Redactar mail' })).not.toBeInTheDocument();
+  });
+
+  it('with a slow answer, the last draft clicked is the one that opens, and a closed list stays closed', async () => {
+    const draft = (id, asunto) => ({ id, buzon_id: 1, para: [], cc: [], bcc: [], asunto, cuerpo: '', origen: 'pricing', en_respuesta_a: null });
+    const data = [draft(3, 'Uno'), draft(4, 'Dos')];
+    const answers = [];
+    let slow = false;
+    api.get.mockImplementation((url) => {
+      if (url === '/mail/borradores') return slow ? new Promise((resolve) => answers.push(() => resolve({ data }))) : Promise.resolve({ data });
+      if (url === '/mail/mis-buzones') return Promise.resolve({ data: [] });
+      if (url === '/mail/carpetas') return Promise.resolve({ data: [] });
+      return Promise.resolve({ data: { total: 0, mensajes: [] } });
+    });
+    abrir();
+    fireEvent.click(screen.getByRole('button', { name: 'Borradores' }));
+    await screen.findByRole('button', { name: /Uno/ });
+    slow = true;
+    fireEvent.click(screen.getByRole('button', { name: /Uno/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Dos/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Recibidos' }));
+    await act(async () => answers[1]());
+    await act(async () => answers[0]());
+    expect(screen.getByLabelText('Asunto')).toHaveValue('Dos');
+    expect(screen.queryByRole('list', { name: 'Borradores' })).not.toBeInTheDocument();
+  });
+
   it('replies from the reader and lists my drafts', async () => {
     api.get.mockImplementation((url) => {
       if (url === '/mail/carpetas') return Promise.resolve({ data: [] });
@@ -172,7 +230,7 @@ describe('MailBandeja', () => {
     expect(screen.getByLabelText('Asunto')).toHaveValue('Re: Consulta de stock');
     fireEvent.click(screen.getByRole('button', { name: 'Borradores' }));
     fireEvent.click(await screen.findByRole('button', { name: /Borrador uno/ }));
-    expect(screen.getByRole('button', { name: 'x@example.org' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'x@example.org' })).toBeInTheDocument();
   });
 
   it('a sent mail shows its hidden recipients (CCO) to the sender', async () => {

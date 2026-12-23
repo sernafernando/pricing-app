@@ -7,6 +7,8 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { Link, MemoryRouter } from 'react-router-dom';
 import MailBandeja from './MailBandeja';
+import ComposeWindow from '../components/mail/ComposeWindow';
+import { emptyCompose, useMailComposeStore } from '../store/mailComposeStore';
 import api from '../services/api';
 
 vi.mock('../services/api', () => ({ default: { get: vi.fn(), post: vi.fn(), put: vi.fn() } }));
@@ -46,6 +48,7 @@ const SOLA = conv({ clave: '<5@x>', asunto: 'Factura', participantes: ['Ana Prue
 let datos;
 beforeEach(() => {
   vi.clearAllMocks();
+  useMailComposeStore.setState(emptyCompose);
   datos = { agrupar: true, pagina: { total: 2, no_leidos: 0, conversaciones: [SOLA, conv()] }, arbol: ARBOL, posicion: 0 };
   api.put.mockResolvedValue({ data: {} });
   api.post.mockResolvedValue({ data: { ok: [], fallidos: [] } });
@@ -79,6 +82,7 @@ const abrir = (ruta = '/mail') =>
   render(
     <MemoryRouter initialEntries={[ruta]}>
       <MailBandeja />
+      <ComposeWindow />
     </MemoryRouter>,
   );
 const lista = () => screen.getByRole('list', { name: 'Mails' });

@@ -399,7 +399,21 @@
   overflow: hidden;
 }
 
+/* Only to lock the fields together: the lines stay the window's own. */
+.redactarCampos {
+  display: contents;
+}
+
+.redactar[data-minimized='true'] > :not(.redactarCabecera) {
+  display: none;
+}
+
+.redactar[data-minimized='true'] .redactarTitulo {
+  cursor: pointer;
+}
+
 .redactarCabecera {
+  flex: none;
   display: flex;
   align-items: center;
   gap: var(--spacing-sm);

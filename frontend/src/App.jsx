@@ -2,6 +2,7 @@ import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useAuthStore } from './store/authStore';
+import { useMailComposeStore } from './store/mailComposeStore';
 import { ThemeProvider } from './contexts/ThemeContext';
 import { PermisosProvider } from './contexts/PermisosContext';
 import Login from './pages/Login';
@@ -57,6 +58,7 @@ const OdooCalendario = lazy(() => import('./pages/OdooCalendario'));
 const WhatsappEstado = lazy(() => import('./pages/WhatsappEstado'));
 const WhatsappBandeja = lazy(() => import('./pages/WhatsappBandeja'));
 const MailBandeja = lazy(() => import('./pages/MailBandeja'));
+const ComposeWindow = lazy(() => import('./components/mail/ComposeWindow'));
 const Llamadas = lazy(() => import('./pages/Llamadas'));
 const CrmMiDia = lazy(() => import('./pages/CrmMiDia'));
 const CrmEquipo = lazy(() => import('./pages/CrmEquipo'));
@@ -287,6 +289,7 @@ function App() {
   const checkAuth = useAuthStore((state) => state.checkAuth);
   const token = useAuthStore((state) => state.token);
   const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
+  const composing = useMailComposeStore((state) => state.mail !== null);
   const [mostrarCalculadora, setMostrarCalculadora] = useState(false);
 
   useEffect(() => {
@@ -324,6 +327,8 @@ function App() {
             isOpen={mostrarCalculadora}
             onClose={() => setMostrarCalculadora(false)}
           />
+          {/* The mail being written, over every page: outside the routes, so navigating never takes it away. */}
+          {composing && lazyElement(ComposeWindow)}
           <Routes>
           <Route path="/login" element={<Login />} />
           <Route path="/fichaje" element={<FichajeMobile />} />

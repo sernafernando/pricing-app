@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { FileText } from 'lucide-react';
 import api from '../../services/api';
 import ModalTesla from '../ModalTesla';
+import { useAuthStore } from '../../store/authStore';
 import TemplateManager from './TemplateManager';
 import styles from './Templates.module.css';
 
@@ -18,6 +19,7 @@ export default function TemplatePicker({ mail }) {
   const [chosen, setChosen] = useState('');
   const [toConfirm, setToConfirm] = useState(null); // it would replace what the user wrote
   const [managing, setManaging] = useState(false);
+  const signedIn = useAuthStore((state) => Boolean(state.user)); // the dialog is not over the login page
 
   useEffect(() => {
     let current = true;
@@ -100,7 +102,7 @@ export default function TemplatePicker({ mail }) {
         </div>
       )}
       <ModalTesla
-        isOpen={managing}
+        isOpen={managing && signedIn}
         onClose={() => setManaging(false)}
         title="Plantillas de mail"
         subtitle="Textos listos para usar, con campos que completás en cada mail"

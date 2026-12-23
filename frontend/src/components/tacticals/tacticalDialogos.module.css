@@ -15,7 +15,7 @@
 .overlay {
   position: fixed;
   inset: 0;
-  z-index: 70;
+  z-index: var(--z-modal-backdrop);
   display: grid;
   place-items: center;
   background: var(--bg-overlay);
