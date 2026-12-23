@@ -53,6 +53,7 @@ from app.schemas.recepcion import (
     SaldosResponse,
 )
 from app.services.oc_recibido import sobrantes_por_pod
+from app.services.sell_in import order_sell_ins
 
 logger = get_logger("services.recepcion_service")
 
@@ -631,6 +632,7 @@ def confirmar_pedido_sin_oc(
         HTTPException 409 — pedido has OC linked (use /recepcion/ingresos instead).
         HTTPException 409 — pedido not in a receptive state.
     """
+    pedido = _lock_pedido_recepcion(session, pedido)
     if pedido.oc_poh_id is not None:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -717,7 +719,9 @@ def confirmar_pedido_sin_oc(
 
 def _lock_pedido_recepcion(session: Session, pedido: PedidoCompra) -> PedidoCompra:
     """Read the pedido row FOR UPDATE (as `revertir_control` does) and refresh it, so concurrent arrival/undo
-    requests serialize and every check below reads the estado committed by the request that went first."""
+    requests serialize and every check below reads the estado committed by the request that went first. The order's own
+    turn comes first: Compras may be correcting it or undoing its cuenta corriente."""
+    order_sell_ins.lock(session, int(pedido.id))
     return session.query(PedidoCompra).filter(PedidoCompra.id == pedido.id).populate_existing().with_for_update().one()
 
 
@@ -948,9 +952,7 @@ def revertir_control(
     or a second revert; estado is re-read under the lock.
     Permission: deposito.recibir_mercaderia (router).
     """
-    pedido = (
-        session.query(PedidoCompra).filter(PedidoCompra.id == pedido.id).populate_existing().with_for_update().one()
-    )
+    pedido = _lock_pedido_recepcion(session, pedido)
     _validar_no_servicio(pedido)
     if pedido.estado not in {"controlado", "con_faltantes"}:
         raise HTTPException(

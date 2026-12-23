@@ -651,6 +651,18 @@ describe('TabPedidosCompra — sell in al cancelar o rechazar', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   });
 
+  it('the second person to approve it sees why it was refused, and how the order was left', async () => {
+    const detail = 'Transición no permitida';
+    api.post.mockRejectedValue({ response: { status: 400, data: { detail } } });
+    renderTab({ ...PENDIENTE });
+    await userEvent.click(await screen.findByRole('button', { name: 'Aprobar' }));
+    const listas = () => api.get.mock.calls.filter(([url]) => url === '/administracion/compras/pedidos').length;
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(detail);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    await waitFor(() => expect(listas()).toBe(2));
+  });
+
   it('an order that was not corrected is approved in one click', async () => {
     api.post.mockResolvedValue({ data: {} });
     renderTab({ ...PENDIENTE, sell_ins: SELL_INS });

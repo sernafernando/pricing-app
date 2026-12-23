@@ -377,9 +377,9 @@ def test_what_changed_since_it_was_read_is_not_approved(client, db, compras, pro
     db.get(SellInCompra, compra).monto_total = 900
     db.commit()
 
-    for body in (leido, {}):
+    for body, dice in ((leido, "cambió"), ({}, "Recargá la página")):
         r = client.post(f"{ruta}/aprobar", json=body, headers=compras)
-        assert (r.status_code, "cambió" in _message(r)) == (409, True)
+        assert (r.status_code, dice in _message(r)) == (409, True)
         db.expire_all()
         assert (db.get(PedidoCompra, pedido.id).estado, db.get(SellInCompra, compra).estado) == (
             "pendiente_aprobacion",

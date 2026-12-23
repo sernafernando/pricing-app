@@ -1104,6 +1104,7 @@ def resolver_varianza_tc(
     """
     from app.models.pedido_compra import PedidoCompra  # noqa: PLC0415
     from app.services import cc_proveedor_service, imputaciones_service, pedidos_service  # noqa: PLC0415
+    from app.services.sell_in import order_sell_ins  # noqa: PLC0415
 
     pedido = session.get(PedidoCompra, pedido_id)
     if pedido is None:
@@ -1112,6 +1113,7 @@ def resolver_varianza_tc(
             detail=f"PedidoCompra id={pedido_id} no encontrado.",
         )
 
+    order_sell_ins.take_turn(session, pedido)
     varianza = pedidos_service.calcular_varianza_tc(session, pedido)
     if abs(varianza) <= VARIANZA_TC_THRESHOLD_ARS:
         raise ValueError(

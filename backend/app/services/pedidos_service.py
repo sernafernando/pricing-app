@@ -970,6 +970,7 @@ def editar_pedido(
         HTTPException 400: si un campo es inválido (moneda/monto).
     """
     pedido = _obtener_pedido_o_404(session, pedido_id)
+    order_sell_ins.take_turn(session, pedido)
 
     tipo_en_payload = "tipo" in campos
     responsable_en_payload = "responsable_id" in campos
@@ -1223,9 +1224,7 @@ def transicionar(
         HTTPException 400: transición inválida (combo estado+accion no existe).
     """
     pedido = _obtener_pedido_o_404(session, pedido_id)
-    # Dos personas a la vez: la segunda espera acá, lee el estado que dejó la primera y no repite sus efectos en la CC.
-    order_sell_ins.lock(session, pedido_id)
-    session.refresh(pedido)
+    order_sell_ins.take_turn(session, pedido)
 
     clave = (pedido.estado, accion)
     if clave not in TRANSICIONES_VALIDAS:
@@ -1295,10 +1294,13 @@ def transicionar(
     elif revisa_sell_in:
         filas, sell_in = order_sell_ins.recheck(session, pedido, user_id)
         if filas and order_sell_ins.fingerprint(filas) != sell_ins_read:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="El sell in de este pedido cambió desde que lo leíste. Revisalo y volvé a aprobar.",
+            # Sin lo leído, la pestaña es de antes de que se pidiera: releer no alcanza, hay que recargarla.
+            detalle = (
+                "El sell in de este pedido cambió desde que lo leíste. Revisalo y volvé a aprobar."
+                if sell_ins_read is not None
+                else "Recargá la página para ver qué pasa con el sell in de este pedido y volvé a aprobar."
             )
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=detalle)
     if sell_in:
         payload["sell_in"] = sell_in
 
@@ -2518,6 +2520,7 @@ def marcar_cuenta_corriente(
     from app.services import ordenes_pago_service  # noqa: PLC0415 (evita import circular)
 
     pedido = _obtener_pedido_o_404(session, pedido_id)
+    order_sell_ins.take_turn(session, pedido)
 
     if pedido.estado != "aprobado":
         raise HTTPException(
@@ -2610,6 +2613,7 @@ def revertir_cuenta_corriente(
         )
 
     pedido = _obtener_pedido_o_404(session, pedido_id)
+    order_sell_ins.take_turn(session, pedido)
 
     if pedido.estado != "en_cuenta_corriente":
         raise HTTPException(
@@ -2626,7 +2630,10 @@ def revertir_cuenta_corriente(
             detail=f"Pedido {pedido.numero} no tiene una OP de cuenta corriente vinculada.",
         )
 
-    op = session.get(ordenes_pago_service.OrdenPago, pedido.op_cuenta_corriente_id)
+    # Bloqueada y releída: si la están pagando, se espera y se ve pagada.
+    op = session.get(
+        ordenes_pago_service.OrdenPago, pedido.op_cuenta_corriente_id, with_for_update=True, populate_existing=True
+    )
     if op is None or op.estado != "pendiente":
         estado_op = op.estado if op is not None else "inexistente"
         raise HTTPException(
@@ -2809,6 +2816,7 @@ def vincular_factura(
     from app.models.pedido_compra_factura import cts_for_pedido  # noqa: PLC0415
 
     pedido = _obtener_pedido_o_404(session, pedido_id)
+    order_sell_ins.take_turn(session, pedido)
     linked = {ct for ct, _fecha in cts_for_pedido(session, pedido)}
     if int(ct_transaction) in linked:
         raise HTTPException(
@@ -2888,6 +2896,7 @@ def desvincular_factura(
     from app.models.pedido_compra_factura import cts_for_pedido  # noqa: PLC0415
 
     pedido = _obtener_pedido_o_404(session, pedido_id)
+    order_sell_ins.take_turn(session, pedido)
     links = cts_for_pedido(session, pedido)
     if not links:
         raise HTTPException(
@@ -2973,6 +2982,7 @@ def vincular_oc(
         )
 
     pedido = _obtener_pedido_o_404(session, pedido_id)
+    order_sell_ins.take_turn(session, pedido)
     if getattr(pedido, "tipo", None) == "servicio":
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -3114,6 +3124,7 @@ def desvincular_oc(
     from app.models.pedido_compra_ingresos import PedidoCompraIngreso  # noqa: PLC0415
 
     pedido = _obtener_pedido_o_404(session, pedido_id)
+    order_sell_ins.take_turn(session, pedido)
     if pedido.oc_poh_id is None:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -3235,6 +3246,7 @@ def ajustar_monto_con_factura(
         )
 
     pedido = _obtener_pedido_o_404(session, pedido_id)
+    order_sell_ins.take_turn(session, pedido)
 
     from app.models.pedido_compra_factura import cts_for_pedido  # noqa: PLC0415
 
@@ -3551,6 +3563,7 @@ def corregir_pedido(
 
     # 1. Validar original existe y está en estado corregible
     original = _obtener_pedido_o_404(session, pedido_original_id)
+    order_sell_ins.take_turn(session, original)
     if original.estado not in ESTADOS_CORREGIBLES:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -3639,7 +3652,6 @@ def corregir_pedido(
 
     # 7. Transferir facturas M:N + sell-in lines; marcar original cancelado + ref cruzada
     original_estado_anterior = original.estado
-    order_sell_ins.lock(session, original.id)
     erp_matching_service.copiar_lineas_facturadas(session, origen_id=original.id, destino_id=clon.id)
     erp_matching_service.copiar_facturas_erp(session, origen_id=original.id, destino_id=clon.id)
     erp_matching_service.asignar_factura_erp(session, original, None)
@@ -4038,6 +4050,7 @@ def actualizar_tipo_cambio_manual(
     motivo = motivo_limpio
 
     pedido = _obtener_pedido_o_404(session, pedido_id)
+    order_sell_ins.take_turn(session, pedido)
 
     # F5 — TC override only applies to USD pedidos (ARS has no TC concept).
     if pedido.moneda != "USD":

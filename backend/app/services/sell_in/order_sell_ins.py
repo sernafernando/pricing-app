@@ -193,6 +193,13 @@ def lock(db: Session, order_id: int) -> None:
     _lock_loose_purchases(db, order_id)  # one saved by the load this waited for
 
 
+def take_turn(db: Session, order: PedidoCompra) -> None:
+    """The start of every step on an order, before looking at it: two people at once go one after the other, and the
+    second one reads what the first one left instead of repeating its effects on the current account."""
+    lock(db, int(order.id))
+    db.refresh(order)
+
+
 def _lock_loose_purchases(db: Session, order_id: int) -> None:
     """The purchases with no tactical to wait on."""
     linked = db.query(SellInCompraPedido.compra_id).filter(SellInCompraPedido.pedido_compra_id == order_id)

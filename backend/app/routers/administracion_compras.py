@@ -1316,6 +1316,8 @@ def editar_pedido(
         raise
     except Exception as exc:
         db.rollback()
+        if es_deadlock(exc):
+            raise HTTPException(status_code=409, detail=SELL_IN_OCUPADO) from exc
         logger.exception("editar_pedido falló: %s", exc)
         raise HTTPException(status_code=500, detail="Error al editar el pedido.") from exc
 
@@ -1640,6 +1642,8 @@ def marcar_cuenta_corriente_endpoint(
         raise
     except Exception as exc:
         db.rollback()
+        if es_deadlock(exc):
+            raise HTTPException(status_code=409, detail=SELL_IN_OCUPADO) from exc
         logger.exception("marcar_cuenta_corriente falló: %s", exc)
         raise HTTPException(status_code=500, detail="Error al marcar 'cuenta corriente'.") from exc
     _commit_or_rollback(db, operacion="marcar_cuenta_corriente")
@@ -1678,6 +1682,8 @@ def revertir_cuenta_corriente_endpoint(
         raise
     except Exception as exc:
         db.rollback()
+        if es_deadlock(exc):
+            raise HTTPException(status_code=409, detail=SELL_IN_OCUPADO) from exc
         logger.exception("revertir_cuenta_corriente falló: %s", exc)
         raise HTTPException(status_code=500, detail="Error al revertir 'cuenta corriente'.") from exc
     _commit_or_rollback(db, operacion="revertir_cuenta_corriente")
@@ -1775,6 +1781,8 @@ def resolver_varianza_tc_endpoint(
         raise
     except Exception as exc:
         db.rollback()
+        if es_deadlock(exc):
+            raise HTTPException(status_code=409, detail=SELL_IN_OCUPADO) from exc
         logger.exception("resolver_varianza_tc falló para pedido_id=%s: %s", pedido_id, exc)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -1825,6 +1833,8 @@ def actualizar_tipo_cambio_manual_endpoint(
         raise
     except Exception as exc:
         db.rollback()
+        if es_deadlock(exc):
+            raise HTTPException(status_code=409, detail=SELL_IN_OCUPADO) from exc
         logger.exception("actualizar_tipo_cambio_manual falló para pedido_id=%s: %s", pedido_id, exc)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -4888,6 +4898,8 @@ def vincular_factura_pedido(
         raise
     except Exception as exc:  # noqa: BLE001
         db.rollback()
+        if es_deadlock(exc):
+            raise HTTPException(status_code=409, detail=SELL_IN_OCUPADO) from exc
         logger.exception("vincular_factura_pedido falló: %s", exc)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -4926,6 +4938,8 @@ def desvincular_factura_pedido(
         raise
     except Exception as exc:  # noqa: BLE001
         db.rollback()
+        if es_deadlock(exc):
+            raise HTTPException(status_code=409, detail=SELL_IN_OCUPADO) from exc
         logger.exception("desvincular_factura_pedido falló: %s", exc)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -5014,6 +5028,8 @@ def vincular_oc_pedido(
         raise
     except Exception as exc:  # noqa: BLE001
         db.rollback()
+        if es_deadlock(exc):
+            raise HTTPException(status_code=409, detail=SELL_IN_OCUPADO) from exc
         logger.exception("vincular_oc_pedido falló: %s", exc)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -5050,6 +5066,8 @@ def desvincular_oc_pedido(
         raise
     except Exception as exc:  # noqa: BLE001
         db.rollback()
+        if es_deadlock(exc):
+            raise HTTPException(status_code=409, detail=SELL_IN_OCUPADO) from exc
         logger.exception("desvincular_oc_pedido falló: %s", exc)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -6414,6 +6432,8 @@ def post_recepcion_ingresos(
         raise
     except Exception as exc:
         db.rollback()
+        if es_deadlock(exc):
+            raise HTTPException(status_code=409, detail=SELL_IN_OCUPADO) from exc
         logger.exception("registrar_ingresos falló: %s", exc)
         raise HTTPException(status_code=500, detail="Error al registrar ingresos.") from exc
 
@@ -6456,6 +6476,8 @@ def post_confirmar_pedido_recepcion(
         raise
     except Exception as exc:
         db.rollback()
+        if es_deadlock(exc):
+            raise HTTPException(status_code=409, detail=SELL_IN_OCUPADO) from exc
         logger.exception("confirmar_pedido falló: %s", exc)
         raise HTTPException(status_code=500, detail="Error al confirmar pedido.") from exc
 
@@ -6499,6 +6521,8 @@ def post_arribo_progreso(
         raise
     except Exception as exc:
         db.rollback()
+        if es_deadlock(exc):
+            raise HTTPException(status_code=409, detail=SELL_IN_OCUPADO) from exc
         logger.exception("registrar_arribo_progreso falló: %s", exc)
         raise HTTPException(status_code=500, detail="Error al registrar arribo/retiro.") from exc
 
@@ -6526,6 +6550,8 @@ def post_deshacer_recibido(
         raise
     except Exception as exc:
         db.rollback()
+        if es_deadlock(exc):
+            raise HTTPException(status_code=409, detail=SELL_IN_OCUPADO) from exc
         logger.exception("deshacer_recibido falló: %s", exc)
         raise HTTPException(status_code=500, detail="Error al deshacer recibido.") from exc
 
@@ -6553,6 +6579,8 @@ def post_revertir_control(
         raise
     except Exception as exc:
         db.rollback()
+        if es_deadlock(exc):
+            raise HTTPException(status_code=409, detail=SELL_IN_OCUPADO) from exc
         logger.exception("revertir_control falló: %s", exc)
         raise HTTPException(status_code=500, detail="Error al revertir el control.") from exc
 
