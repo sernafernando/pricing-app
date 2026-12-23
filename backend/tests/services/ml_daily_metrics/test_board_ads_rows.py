@@ -49,6 +49,8 @@ def _unowned_ads(db, cost: str = "30") -> None:
 # ── is_unfiltered (MA-5 a/b) ──
 
 FILTER_SAMPLES = {
+    # The Auditoría de stock's own filters: even one that keeps nothing is a filter.
+    "audit": board.AuditScope(products=frozenset()),
     "stores": ("57997",),
     "marcas": ("Epson",),
     "categorias": ("Cat",),

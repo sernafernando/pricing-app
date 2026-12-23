@@ -105,7 +105,7 @@ function withOpciones(columns, opciones) {
  * `persist: false`); a save still waiting goes to its own view when the view changes or the page closes. `opciones`
  * (display choices that are not columns) ride along with every save, so a column change or "Restablecer" keeps them;
  * `saveOpciones` shows and writes them right away. A failed load or save is no error on screen: the view shows its
- * defaults, or the choice lasts until the reload.
+ * defaults, or the choice lasts until the reload. Without a `vista` nothing is read.
  */
 export function useLayoutStore(vista) {
   const [state, setState] = useState({ vista: null, ...NOT_LOADED });
@@ -130,6 +130,7 @@ export function useLayoutStore(vista) {
     opcionesRef.current = {};
     loadedRef.current = false;
     earlyOpciones.current = null;
+    if (!vista) return undefined;
     mlPublicationsPresetsAPI
       .getLayout(vista)
       .then((data) => {

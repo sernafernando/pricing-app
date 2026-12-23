@@ -54,6 +54,12 @@ def _figures(body: dict) -> tuple:
     return kpis["units"]["value"], kpis["gross"]["value"], kpis["total_gauss"]["value"], kpis["operations"]["value"]
 
 
+def test_the_audits_request_gives_the_kpis_metricas_shows(client, admin_auth_headers):
+    """The audit asks for one row and no sort; Métricas for a page of its own. The KPIs cover the whole set."""
+    metricas = _get(client, admin_auth_headers, sort="units", sort_dir="asc", limit=50, solo_con_ventas="true")
+    assert _get(client, admin_auth_headers, limit=1, solo_con_ventas="true")["kpis"] == metricas["kpis"]
+
+
 class TestPromoAplicada:
     def test_con_keeps_what_the_publications_with_a_promotion_sold(self, client, admin_auth_headers, promos):
         body = _get(client, admin_auth_headers, promo_aplicada="con")

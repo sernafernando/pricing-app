@@ -1,28 +1,33 @@
 # Auditoría de stock
 
 **Dónde está:** menú lateral → **Reportes** → **Auditoría de stock** (`/auditoria-stock`).
-**Permiso:** **Ver auditoría de stock** (el mismo de siempre). No hace falta el permiso de Métricas.
+**Permiso:** **Ver auditoría de stock** (el mismo de siempre). No hace falta el permiso de Métricas; con él se ven además los indicadores de Métricas.
 
 Muestra cuánto stock hay, cuánto vale y cómo rota, por marca, categoría o producto.
 
-Es la pantalla de **Métricas** en vista de auditoría: la barra de arriba, el **Período**, los filtros, los paneles, **Indicadores** y **Columnas** funcionan igual que en Métricas. Cambian solo los indicadores y la tabla.
+Es la pantalla de **Métricas** en vista de auditoría: la barra de arriba, el **Período**, los filtros, los paneles, **Indicadores** y **Columnas** funcionan igual que en Métricas. Cambia solo la tabla, y a los indicadores de Métricas se suman los del stock.
 
 ## Qué hay en la pantalla
 
 - Arriba, **Buscar** (título, MLA, SKU/EAN o producto) y el **Período**, igual que en Métricas. El período cambia las columnas de ventas (unidades, facturado, Total Gauss y markup del período; las ventanas 7D y 30D terminan en el último día del período). El stock y su valor son siempre los de hoy, y **Última venta**, **Ageing** y **Cobertura** se cuentan siempre hasta hoy.
 - **Filtros**:
   - **Marca**, **Categoría**, **Subcategoría** y **PM**. Cada lista ofrece lo que queda con los demás filtros puestos. Con **Acceso solo TP-Link** no aparece **Marca**: solo se ve TP-Link.
-  - **Canal** (**ML**, **Por fuera**, **Todo**): aparece solo si tenés permiso para más de un canal de Métricas. Cambia solo las columnas de ventas. Sin ese permiso la auditoría usa el canal ML.
+  - **Canal** (**ML**, **Por fuera**, **Todo**): aparece solo si tenés permiso para más de un canal de Métricas. Cambia las columnas de ventas y los indicadores de Métricas; el stock no cambia. Sin ese permiso la auditoría usa el canal ML.
   - **Tienda**, **Estado** y **Tipo** de publicación (también para excluir), como en Métricas.
   - **Promo aplicada**: con o sin una promoción iniciada en ML.
   - **Ocultar sin stock** (apagado al entrar): deja afuera los productos con stock total (ERP + Full) en 0.
-  - Los filtros de Métricas que no aplican a la auditoría (agrupar, comparar, solo con ventas, ageing, alertas, publicidad, costos TP, empresa y vendedor) no aparecen en esta vista.
-- **Indicadores** (todos siguen a los filtros):
+  - **Comparar con**, **Costos TP** y **Publicidad**: solo con el permiso de Métricas (los dos últimos, además, con el de ver ganancia). Funcionan como en Métricas, vienen apagados y cambian los indicadores de Métricas, no la tabla de la auditoría.
+  - Los demás controles de Métricas (agrupar, solo con ventas, stock, ageing, alertas, costo, Con IVA, empresa y vendedor) no aparecen en esta vista. En **Por fuera**, el facturado va con o sin IVA según lo que elegiste con **Con IVA** en Métricas.
+- **Indicadores de Métricas** (con el permiso de Métricas): los mismos de esa pantalla, en el mismo orden, con su comparación. Con el mismo período y los mismos filtros dan el mismo número en las dos.
+  - Siguen a todos los filtros de la pantalla, también a **Promo aplicada** y **Ocultar sin stock**. En las ventas por fuera, que no tienen publicación, esos dos dejan las ventas de los productos que la auditoría muestra.
+  - En **Todo**, **Tienda ML** y **Publicación (solo ML)** achican solo las ventas de ML de estos indicadores, como en Métricas. En **Por fuera** dejan las ventas de los productos que tienen una publicación así.
+  - Se cargan aparte de la tabla: si una de las dos cosas falla, la otra se ve igual.
+- **Indicadores del stock** (todos siguen a los filtros):
   - **Valor stock ERP**, **Valor stock Full** y **Valor stock total**, en USD y abajo en pesos, a costo SI sin IVA con el dólar BNA de hoy. Si hay productos con stock y sin costo, abajo dice cuántos: su stock no suma a esos valores.
   - **Unidades**: ERP, Full y total.
   - **Con stock sin publicación activa**: cuántos productos y cuánto valen.
   - **Productos con stock**: con promo aplicada, sin promo aplicada y total. Si no se puede saber qué promos están aplicadas, muestra **—**.
-  - Con **Indicadores** (arriba a la derecha) ocultás o mostrás cada uno. Todos se ven al entrar; lo que elijas queda guardado en este navegador. Ocultar uno no cambia ningún número.
+  - Con **Indicadores** (arriba a la derecha) ocultás o mostrás cada uno, los de Métricas y los del stock. Todos se ven al entrar; lo que elijas queda guardado en este navegador. Ocultar uno no cambia ningún número.
 - **Auditoría de stock**: la tabla, con **Ver por** (Marca, Categoría o Producto), **Columnas** (cada columna y cada gráfico se puede ocultar), presets y **Exportar** a Excel. Un clic en una marca o categoría baja al nivel siguiente; un clic en una publicación la abre en **Publicaciones ML**, en otra pestaña.
 
 Un PM ve solo los productos de sus marcas y categorías.

@@ -42,7 +42,12 @@ import {
   useMetricasAuditoria,
 } from '../components/metricasMl/auditoria';
 import { AUDIT_KPI_OPTIONS, AUDIT_KPIS_STORAGE_KEY } from '../components/metricasMl/auditoria/auditOptions';
-import { AUDITORIA_LAYOUT_VISTA, auditProductScopeParams } from '../components/metricasMl/auditoria/auditParams';
+import {
+  AUDITORIA_LAYOUT_VISTA,
+  AUDIT_BOARD_DEFAULTS,
+  auditBoardParams,
+  auditProductScopeParams,
+} from '../components/metricasMl/auditoria/auditParams';
 import PublicidadRestada from '../components/metricasMl/PublicidadRestada';
 import AdsKpiBlock from '../components/metricasMl/AdsKpiBlock';
 import AdsUnattributedPanel from '../components/metricasMl/AdsUnattributedPanel';
@@ -283,8 +288,9 @@ const VISTA_DESCRIPCION = {
 
 /**
  * `vistaFija="auditoria"` is the Auditoría de stock (owner 21/12: "era usar métricas hacer una vista que cambie la
- * tabla a la de auditoría"): this same page -- period, search, filters, channel, panels, URL -- with the table and the
- * KPI cards swapped for the audit's, and the board's requests, controls and exports left out.
+ * tabla a la de auditoría"; 23/12: "le falta todos los kpi de métricas"): this same page -- period, search, filters,
+ * channel, KPIs, panels, URL -- with the table swapped for the audit's. The KPIs are Métricas' own strip, from the same
+ * board request (asked for its KPIs only, apart from the audit's), and the audit's stock cards follow them.
  */
 export default function MetricasML({ vistaFija = null }) {
   const esAuditoria = vistaFija === 'auditoria';
@@ -298,6 +304,8 @@ export default function MetricasML({ vistaFija = null }) {
   const canalesKey = canales.join(',');
   // The audit view opens with its own permission alone (a viewer without Métricas' channels reads it on ML).
   const puedeVer = esAuditoria ? tienePermiso(AUDIT_PERMISSION) : canales.length > 0;
+  // Métricas' KPIs need Métricas' own permissions, in the audit view too.
+  const verKpis = canales.length > 0;
   // The PDF upload (T3 wires the modal to this state): only with `ventas_fuera.subir_pdf`.
   const puedeSubirPdf = tienePermiso('ventas_fuera.subir_pdf');
   const [subirPdfAbierto, setSubirPdfAbierto] = useState(false);
@@ -339,6 +347,10 @@ export default function MetricasML({ vistaFija = null }) {
   // ML's (L60/L61): one view, `metricas`. A preset also keeps the board's params of the URL.
   const vistaLayout = esAuditoria ? AUDITORIA_LAYOUT_VISTA : METRICAS_VISTA;
   const layoutStore = useLayoutStore(vistaLayout);
+  // "Con IVA" is Métricas' choice, kept with its layout: the audit's Por fuera KPIs read it there, so both screens say
+  // the same Facturado.
+  const metricasStore = useLayoutStore(esAuditoria && canales.includes('fuera') ? METRICAS_VISTA : null);
+  const ivaStore = esAuditoria ? metricasStore : layoutStore;
   const presets = usePresets(vistaLayout);
   const presetParams = useMemo(() => normalizeMetricasPresetParams(searchParams), [searchParams]);
   // A preset's params replace the board's params of the URL at once; the sync below then sets the view from them.
@@ -398,7 +410,7 @@ export default function MetricasML({ vistaFija = null }) {
   // "Costos TP" (TP cost on the TP store's operations, Total TP next to Total Gauss): off by default, a view mode
   // like the ads toggle. `tpError` says why the board turned it back off (403 / 503) until it is turned on again.
   // A link filtered by "Sin costo" opens with the TP costs on: that filter only exists with them (sin-costo-filtro).
-  const [costosTp, setCostosTp] = useState(() => fromUrl.alerts.includes(SIN_COSTO));
+  const [costosTp, setCostosTp] = useState(() => !esAuditoria && fromUrl.alerts.includes(SIN_COSTO));
   const [tpError, setTpError] = useState(null);
   const [sort, setSort] = useState(fromUrl.sort);
   // The channel and what only the fuera lines have: the cost they use and their empresa / vendedor filters.
@@ -458,6 +470,8 @@ export default function MetricasML({ vistaFija = null }) {
 
   const filterParams = useMemo(
     () => ({
+      ...(esAuditoria &&
+        auditBoardParams({ canal, storeFilter, pubStatus, pubType, pubStatusExclude, pubTypeExclude, promoAplicada, ocultarSinStock })),
       ...buildMetricasMLParams({
         fechaDesde: range.desde,
         fechaHasta: range.hasta,
@@ -483,6 +497,7 @@ export default function MetricasML({ vistaFija = null }) {
         costo,
         empresas,
         vendedores,
+        ...(esAuditoria && AUDIT_BOARD_DEFAULTS),
       }),
       // Publicidad and Costos TP are ML's: Por fuera has neither.
       ...adsRequestParams(adsPermitido ? publicidad : 'off'),
@@ -516,6 +531,9 @@ export default function MetricasML({ vistaFija = null }) {
       empresas,
       vendedores,
       esFuera,
+      esAuditoria,
+      promoAplicada,
+      ocultarSinStock,
     ],
   );
 
@@ -680,30 +698,32 @@ export default function MetricasML({ vistaFija = null }) {
   // Por fuera shows its Venta WITHOUT VAT unless the user turned "Con IVA" on (metricas-fuera-iva; owner: "la vista
   // default debe verse sin IVA"), a choice kept per user on the server with the board's layout. Total Gauss, costs
   // and markup are always without VAT. The Facturado column sorts by the figure it shows.
-  const conIva = layoutStore.opciones?.con_iva === true;
+  const conIva = ivaStore.opciones?.con_iva === true;
   const sinIva = ivaAplica(canal) && !conIva;
   const requestSortKey = ivaSortKey(sortKey, sinIva);
 
   const cargar = useCallback(async () => {
-    // The audit view asks the audit, never the board.
-    if (!puedeVer || auditoriaLink || esAuditoria) return;
+    if (!puedeVer || !verKpis || auditoriaLink) return;
     const requestId = ++latestRequestRef.current;
     setLoading(true);
     setErrorKind(null);
-    const params = {
-      ...filterParams,
-      sort: requestSortKey,
-      sort_dir: sort.desc ? 'desc' : 'asc',
-      limit: isPhone ? PHONE_PAGE : allRows ? BOARD_PART : pageSize,
-      offset: allRows || isPhone ? 0 : offset,
-    };
+    // The audit view shows the board's KPIs and none of its rows: the fewest it answers.
+    const page = esAuditoria
+      ? { limit: 1, offset: 0 }
+      : {
+          sort: requestSortKey,
+          sort_dir: sort.desc ? 'desc' : 'asc',
+          limit: isPhone ? PHONE_PAGE : allRows ? BOARD_PART : pageSize,
+          offset: allRows || isPhone ? 0 : offset,
+        };
+    const params = { ...filterParams, ...page };
     partsRef.current = null;
     setMoreError(false);
     setLoadingMore(false);
     try {
       const { data } = await api.get('/ml-metricas/board', { params });
       if (requestId !== latestRequestRef.current) return;
-      if (allRows || isPhone) {
+      if (!esAuditoria && (allRows || isPhone)) {
         const step = isPhone ? PHONE_PAGE : BOARD_PART;
         partsRef.current = { request: requestId, params, next: step, step, end: data.total ?? 0, busy: false };
       }
@@ -727,7 +747,7 @@ export default function MetricasML({ vistaFija = null }) {
     } finally {
       if (requestId === latestRequestRef.current) setLoading(false);
     }
-  }, [puedeVer, auditoriaLink, esAuditoria, filterParams, requestSortKey, sort.desc, pageSize, allRows, isPhone, offset, rejectTp]);
+  }, [puedeVer, verKpis, auditoriaLink, esAuditoria, filterParams, requestSortKey, sort.desc, pageSize, allRows, isPhone, offset, rejectTp]);
 
   // The next part of "Todos": the same params from the next offset, its rows appended (once each, by key). The KPIs,
   // the chips and the total stay the first part's, and so do the open rows. A part of a board that is no longer the
@@ -758,7 +778,7 @@ export default function MetricasML({ vistaFija = null }) {
 
   // Por fuera's first board waits for the saved VAT choice (its sort and figures depend on it), so a saved Con IVA
   // never goes out sorted without VAT and flashes; a failed load counts as loaded (sin IVA). Other canals never wait.
-  const esperaIva = ivaAplica(canal) && !layoutStore.loaded;
+  const esperaIva = ivaAplica(canal) && !ivaStore.loaded;
   useEffect(() => {
     if (presetEntry.pending || esperaIva) return;
     cargar();
@@ -907,13 +927,17 @@ export default function MetricasML({ vistaFija = null }) {
   const tpOn = margenCompleto && Boolean(board?.kpis?.total_tp);
   // The KPI cards (and the ads block) the viewer hid, from the "Indicadores" picker; numbers and requests never change.
   // Total Gauss and markup are always in the picker; its TP, sell out and ads cards need the whole profit view.
-  const kpiOptions = useMemo(
-    () => metricasKpiOptions(board?.kpis, { canSeeMargin: margenCompleto, groupBy, tpSolo }).filter((option) => !ocultas.has(option.id)),
-    [board?.kpis, margenCompleto, groupBy, tpSolo, ocultas],
-  );
+  // The audit view's: the same ones, then its stock cards. Its KPIs count products, whatever grouping a link asks for.
+  const kpiGroupBy = esAuditoria ? AUDIT_BOARD_DEFAULTS.groupBy : groupBy;
+  const kpiOptions = useMemo(() => {
+    const shown = verKpis
+      ? metricasKpiOptions(board?.kpis, { canSeeMargin: margenCompleto, groupBy: kpiGroupBy, tpSolo }).filter((option) => !ocultas.has(option.id))
+      : [];
+    return esAuditoria ? [...shown, ...AUDIT_KPI_OPTIONS] : shown;
+  }, [board?.kpis, margenCompleto, kpiGroupBy, tpSolo, ocultas, verKpis, esAuditoria]);
   const { isVisible: kpiVisible, pickerTable: kpiPicker } = useHiddenKpis(
     esAuditoria ? AUDIT_KPIS_STORAGE_KEY : 'metricas-ml.kpis-ocultos',
-    esAuditoria ? AUDIT_KPI_OPTIONS : kpiOptions,
+    kpiOptions,
   );
   const paneles = usePanelLayout('paneles_metricas', PANELES);
   const kpiVisibleFigura = (id) => kpiVisible(id) && !ocultas.has(id);
@@ -961,7 +985,8 @@ export default function MetricasML({ vistaFija = null }) {
   const columnLayout = layoutView(layoutStore, pickerColumns, { ...ROTACION_OCULTAS, ...CUPONES_OCULTAS });
   const visibleColumns = columnLayout.arrange(boardColumns);
 
-  const facets = board?.facets;
+  // The board's chip counts are of its rows, not of the audit's: the audit view shows none.
+  const facets = esAuditoria ? undefined : board?.facets;
   const hasActiveFilters = Boolean(
     range.filtro !== DEFAULT_PRESET ||
       searchQuery ||
@@ -994,7 +1019,7 @@ export default function MetricasML({ vistaFija = null }) {
   // What the screen shows: the board with the chosen Venta (`ivaView`), the same for the opened nodes' children.
   const shownBoard = useMemo(() => ivaView(board, sinIva), [board, sinIva]);
   const shownSubRows = useMemo(() => ivaSubRows(subRows, sinIva), [subRows, sinIva]);
-  const rows = shownBoard?.rows || [];
+  const rows = (!esAuditoria && shownBoard?.rows) || [];
   // The Auditoría de stock's Cobertura and Veces (metricas-rotacion L1): read only while one of them is shown.
   const rotacion = useBoardRotacion(
     rows,
@@ -1607,12 +1632,47 @@ export default function MetricasML({ vistaFija = null }) {
     </div>
   );
 
-  // The Auditoría view's panels (S9): the filters it applies, its KPI cards and its table. What the audit cannot apply
-  // (Agrupar, Comparar, Solo con ventas, Stock, Ageing, Alertas, Publicidad, Costos TP, Costo, IVA, Empresa, Vendedor) is
-  // not drawn: a filter is never shown and ignored.
+  // Métricas' KPI strip, the same in both views.
+  const kpiStrip = (
+    <MetricasKpiStrip
+      kpis={shownBoard?.kpis}
+      canSeeMargin={canSeeMargin}
+      groupBy={kpiGroupBy}
+      loading={loading}
+      tpSolo={tpSolo}
+      isVisible={kpiVisibleFigura}
+      canal={canal}
+      costo={esAuditoria ? AUDIT_BOARD_DEFAULTS.costo : costo}
+      conIva={conIva}
+      // The count filters by an alert, which the audit's table does not have.
+      onSinCosto={tpPedido && !esAuditoria ? toggleSinCosto : null}
+      sinCostoActive={!esAuditoria && alerts.includes(SIN_COSTO)}
+    />
+  );
+  const publicidadItem = { id: 'publicidad', label: 'Publicidad restada', node: ads?.waterfall ? <PublicidadRestada ads={ads} /> : null };
+  const adsItem = { id: 'ads', label: 'Publicidad', node: adsOn && ads && kpiVisibleFigura('ads') ? <AdsKpiBlock ads={ads} /> : null };
+  const sinAtribuirItem = {
+    id: 'sin_atribuir',
+    label: 'Publicidad sin atribuir',
+    node: adsOn && ads?.unattributed ? <AdsUnattributedPanel unattributed={ads.unattributed} /> : null,
+  };
+
+  // The Auditoría view's panels (S9): the filters it applies, the KPIs (Métricas' and its stock's) and its table. What
+  // the audit's table cannot apply (Agrupar, Solo con ventas, Stock, Ageing, Alertas, Costo, IVA, Empresa, Vendedor) is
+  // not drawn: a filter is never shown and ignored. Comparar, Publicidad and Costos TP are the KPIs' own.
   const filtrosAuditoriaPanel = (
     <section className={styles.filterCard} aria-label="Filtros">
-      {canalControl && <div className={styles.filterBand}>{canalControl}</div>}
+      {verKpis && (
+        <div className={`${styles.filterBand} ${styles.auditControls}`}>
+          {canalControl}
+          {adsControl}
+          {costosTpControl}
+          <div className={styles.filterGroup}>
+            <span className={styles.filterLabel}>Comparar con:</span>
+            {compareControl}
+          </div>
+        </div>
+      )}
       <div className={styles.filterBand}>
         {!tpSolo && (
           <div className={styles.filterGroup}>
@@ -1620,7 +1680,7 @@ export default function MetricasML({ vistaFija = null }) {
               className={styles.filterLabel}
               title="La tienda oficial ACTUAL de la publicación"
             >
-              Tienda:
+              {canal === 'todo' ? 'Tienda ML:' : 'Tienda:'}
             </span>
             {storeControl}
           </div>
@@ -1652,7 +1712,7 @@ export default function MetricasML({ vistaFija = null }) {
         <span className={styles.divider} aria-hidden="true" />
         <div className={styles.filterGroup}>
           <span className={styles.filterLabel} title="Último estado informado por el ERP">
-            Publicación:
+            {canal === 'todo' ? 'Publicación (solo ML):' : 'Publicación:'}
           </span>
           {pubStatusControl}
           <span className={styles.subLabel}>Tipo:</span>
@@ -1669,8 +1729,20 @@ export default function MetricasML({ vistaFija = null }) {
   );
   const auditItems = [
     { id: 'filtros', label: 'Filtros', node: filtrosAuditoriaPanel },
-    { id: 'kpis', label: 'Resumen', node: <AuditoriaValorStock audit={auditoria} isVisible={kpiVisible} /> },
+    ...(adsPermitido ? [publicidadItem] : []),
+    {
+      id: 'kpis',
+      label: 'Resumen',
+      node: (
+        <div className={styles.auditKpis}>
+          {verKpis && kpiStrip}
+          <AuditoriaValorStock audit={auditoria} isVisible={kpiVisible} />
+        </div>
+      ),
+    },
+    ...(adsPermitido ? [adsItem] : []),
     { id: 'tabla', label: 'Auditoría', node: <AuditoriaTable audit={auditoria} columns={auditColumns} periodLabel={periodLabel} /> },
+    ...(adsPermitido ? [sinAtribuirItem] : []),
   ];
 
   // The picker lists only the panels this view draws (the same layout, `paneles_metricas`).
@@ -1778,26 +1850,8 @@ export default function MetricasML({ vistaFija = null }) {
         paneles={paneles}
         items={esAuditoria ? auditItems : [
           { id: 'filtros', label: 'Filtros', node: filtrosPanel },
-          { id: 'publicidad', label: 'Publicidad restada', node: ads?.waterfall ? <PublicidadRestada ads={ads} /> : null },
-          {
-            id: 'kpis',
-            label: 'Resumen',
-            node: (
-              <MetricasKpiStrip
-                kpis={shownBoard?.kpis}
-                canSeeMargin={canSeeMargin}
-                groupBy={groupBy}
-                loading={loading}
-                tpSolo={tpSolo}
-                isVisible={kpiVisibleFigura}
-                canal={canal}
-                costo={costo}
-                conIva={conIva}
-                onSinCosto={tpPedido ? toggleSinCosto : null}
-                sinCostoActive={alerts.includes(SIN_COSTO)}
-              />
-            ),
-          },
+          publicidadItem,
+          { id: 'kpis', label: 'Resumen', node: kpiStrip },
           {
             id: 'ranking_marcas',
             label: 'Ranking de marcas',
@@ -1832,13 +1886,9 @@ export default function MetricasML({ vistaFija = null }) {
             label: 'Envíos',
             node: esFuera ? null : <MetricasEnviosPanel params={filterParams} note={esMl ? null : '· solo ventas ML'} />,
           },
-          { id: 'ads', label: 'Publicidad', node: adsOn && ads && kpiVisibleFigura('ads') ? <AdsKpiBlock ads={ads} /> : null },
+          adsItem,
           { id: 'tabla', label: 'Tablero', node: tablaPanel },
-          {
-            id: 'sin_atribuir',
-            label: 'Publicidad sin atribuir',
-            node: adsOn && ads?.unattributed ? <AdsUnattributedPanel unattributed={ads.unattributed} /> : null,
-          },
+          sinAtribuirItem,
         ]}
       />
       {subirPdfAbierto && !esAuditoria && (
