@@ -18,9 +18,17 @@ Debajo hay tarjetas de estado (Pendiente, RMA, Depósito, No Baja) que funcionan
 
 La tabla muestra Serie, EAN, Producto, Caso, Estado, fecha de escaneo en RMA y en depósito, y acciones. Si tenés permiso adicional, el botón **No baja** abre una ventana de confirmación donde hay que escribir la palabra indicada y un motivo.
 
+## Los viejos
+
+Lo que había quedado pendiente de antes está marcado como **viejo** y no se ve: ni en la tabla ni en los números de las tarjetas. No se borró nada.
+
+- **Ver viejos (N)**, al lado de la búsqueda, los suma a la tabla con la etiqueta **Viejo**. Aparecen todos, sin importar las fechas elegidas; el estado y la búsqueda sí los filtran.
+- Un viejo se escanea igual que cualquier otro. Con el primer escaneo, o al marcarlo como **No baja**, deja de ser viejo.
+- Para cambiarlos a mano, tildá uno o varios pendientes y tocá **Marcar como viejos** o **Sacar de viejos**. El estado no cambia, y queda en el historial del caso quién lo hizo.
+
 ## Filtros y columnas
 
-Filtros por estado y por rango de fechas (rápidos o personalizados). Búsqueda por texto.
+Filtros por estado y por rango de fechas (rápidos o personalizados), **Ver viejos** y búsqueda por texto.
 
 Columnas: Serie, EAN, Producto, Caso, Estado, Escaneado RMA, Escaneado Depo, Acciones.
 
@@ -29,12 +37,16 @@ Columnas: Serie, EAN, Producto, Caso, Estado, Escaneado RMA, Escaneado Depo, Acc
 - Escanear serie/EAN.
 - Tarjetas de estado: filtrar por estado.
 - **No baja**: marca un item como no baja (con motivo, si tenés permiso).
+- **Marcar como viejos** / **Sacar de viejos**: sobre los pendientes tildados.
 - **Anterior** / **Siguiente**: paginación.
 
 ## Preguntas frecuentes
 
 **¿Qué pide PIN?**
 El escaneo que pasa un item de RMA a Depósito: se pide el PIN de 4 dígitos del operador.
+
+**Escaneé una serie que está dos veces, una vieja y una actual. ¿Cuál avanza?**
+La actual.
 
 **¿Qué es "No Baja"?**
 Marca el item como no baja, con un motivo obligatorio (mín. 3 caracteres).

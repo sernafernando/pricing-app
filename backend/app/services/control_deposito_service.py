@@ -13,8 +13,8 @@ from datetime import UTC, datetime, date
 from typing import Optional
 
 from fastapi import HTTPException
-from sqlalchemy import func, or_
-from sqlalchemy.orm import Session
+from sqlalchemy import and_, func, or_
+from sqlalchemy.orm import Query, Session
 
 from app.models.rma_caso import RmaCaso
 from app.models.rma_caso_historial import RmaCasoHistorial
@@ -96,6 +96,8 @@ class ControlDepositoService:
                 ControlDepoItem.serial_number == codigo,
                 ControlDepoItem.estado.notin_(_TERMINAL_STATES),
             )
+            # The same serie can be waiting twice: the current one goes before the old one.
+            .order_by(ControlDepoItem.viejo, ControlDepoItem.id)
             .first()
         )
 
@@ -280,7 +282,53 @@ class ControlDepositoService:
         )
         return entry
 
+    # ── Mark as old ───────────────────────────────────────
+
+    def marcar_viejos(self, ids: list[int], viejo: bool, user: Usuario) -> dict[str, int]:
+        """Mark pending items as old, or take the mark away, with a record in each case's history. Items that are no
+        longer pending, or already as asked, are left alone and counted as `omitidos`."""
+        pedidos = set(ids)
+        entries = (
+            self.db.query(ControlDepoItem)
+            .filter(
+                ControlDepoItem.id.in_(pedidos),
+                ControlDepoItem.estado == "pendiente",
+                ControlDepoItem.marcado_viejo.is_(not viejo),
+            )
+            .order_by(ControlDepoItem.id)
+            .with_for_update()
+            .all()
+        )
+        for entry in entries:
+            entry.marcado_viejo = viejo
+            self.db.add(
+                RmaCasoHistorial(
+                    caso_id=entry.caso_id,
+                    caso_item_id=entry.rma_caso_item_id,
+                    campo="control_deposito_viejo",
+                    valor_anterior="no" if viejo else "sí",
+                    valor_nuevo="sí" if viejo else "no",
+                    usuario_id=user.id,
+                )
+            )
+        self.db.flush()
+        logger.info("Control depósito: %d items marked viejo=%s by user %d", len(entries), viejo, user.id)
+        return {"cambiados": len(entries), "omitidos": len(pedidos) - len(entries)}
+
     # ── List ──────────────────────────────────────────────
+
+    @staticmethod
+    def _filtrar(query: Query, fecha_desde: Optional[date], fecha_hasta: Optional[date], ver_viejos: bool) -> Query:
+        """What the list and the counters look at: the current items of those dates and, with `ver_viejos`, every old
+        one too, whatever its date (they go back months)."""
+        actuales = [ControlDepoItem.viejo.is_(False)]
+        if fecha_desde:
+            actuales.append(func.date(ControlDepoItem.created_at) >= fecha_desde)
+        if fecha_hasta:
+            actuales.append(func.date(ControlDepoItem.created_at) <= fecha_hasta)
+        if ver_viejos:
+            return query.filter(or_(ControlDepoItem.viejo, and_(*actuales)))
+        return query.filter(*actuales)
 
     def listar(
         self,
@@ -290,14 +338,11 @@ class ControlDepositoService:
         search: Optional[str] = None,
         page: int = 1,
         page_size: int = 50,
+        ver_viejos: bool = False,
     ) -> tuple[list[ControlDepoItem], int]:
         """Paginated list with filters. Returns (items, total_count)."""
-        query = self.db.query(ControlDepoItem)
+        query = self._filtrar(self.db.query(ControlDepoItem), fecha_desde, fecha_hasta, ver_viejos)
 
-        if fecha_desde:
-            query = query.filter(func.date(ControlDepoItem.created_at) >= fecha_desde)
-        if fecha_hasta:
-            query = query.filter(func.date(ControlDepoItem.created_at) <= fecha_hasta)
         if estado:
             query = query.filter(ControlDepoItem.estado == estado)
         if search:
@@ -328,17 +373,14 @@ class ControlDepositoService:
         self,
         fecha_desde: Optional[date] = None,
         fecha_hasta: Optional[date] = None,
+        ver_viejos: bool = False,
     ) -> dict:
-        """Count per estado, optionally filtered by date range."""
+        """Count per estado of what `listar` shows, plus how many old ones there are in all."""
         query = self.db.query(
             ControlDepoItem.estado,
             func.count(ControlDepoItem.id),
         )
-
-        if fecha_desde:
-            query = query.filter(func.date(ControlDepoItem.created_at) >= fecha_desde)
-        if fecha_hasta:
-            query = query.filter(func.date(ControlDepoItem.created_at) <= fecha_hasta)
+        query = self._filtrar(query, fecha_desde, fecha_hasta, ver_viejos)
 
         rows = query.group_by(ControlDepoItem.estado).all()
 
@@ -346,6 +388,7 @@ class ControlDepositoService:
         for estado_val, count in rows:
             result[estado_val] = count
             result["total"] += count
+        result["viejos"] = self.db.query(ControlDepoItem).filter(ControlDepoItem.viejo).count()
 
         return result
 
@@ -363,6 +406,7 @@ class ControlDepositoService:
             "item_id": entry.item_id,
             "producto_desc": entry.producto_desc,
             "estado": entry.estado,
+            "viejo": entry.viejo,
             "pistoleado_rma_por": entry.pistoleado_rma_por,
             "pistoleado_rma_fecha": entry.pistoleado_rma_fecha.isoformat() if entry.pistoleado_rma_fecha else None,
             "pistoleado_depo_por": entry.pistoleado_depo_por,

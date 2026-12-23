@@ -1,0 +1,178 @@
+"""Control Depósito: the old backlog is marked, not lost (owner 23/12: "poneles un tilde como que son viejos para no
+perderlos"). Real endpoints; invented data."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from app.models.operador import Operador
+from app.models.rma_caso import RmaCaso
+from app.models.rma_caso_historial import RmaCasoHistorial
+from app.models.rma_caso_item import RmaCasoItem
+from app.models.rma_control_deposito_item import ControlDepoItem
+from app.services.control_deposito_service import ControlDepositoService
+
+URL = "/api/rma-control-deposito"
+TODAY = datetime.now(UTC)
+RANGE = {"fecha_desde": (TODAY - timedelta(days=1)).date().isoformat()}
+
+
+@pytest.fixture()
+def entry(db):
+    """A checklist entry made by the real service, as RMA makes it."""
+
+    def make(serial: str, *, old: bool = False, estado: str = "pendiente", ean: str = "779", days_ago: int = 0):
+        n = db.query(RmaCaso).count() + 1
+        caso = RmaCaso(numero_caso=f"RMA-2026-{n:04d}")
+        db.add(caso)
+        db.flush()
+        item = RmaCasoItem(caso_id=caso.id, serial_number=serial, ean=ean, producto_desc=f"Producto {serial}")
+        db.add(item)
+        db.flush()
+        row = ControlDepositoService(db).crear_entrada(item, caso)
+        row.estado, row.marcado_viejo, row.created_at = estado, old, TODAY - timedelta(days=days_ago)
+        db.commit()
+        return row
+
+    return make
+
+
+@pytest.fixture()
+def api(client, auth_headers, rol_ventas, grant_permiso):
+    grant_permiso(rol_ventas, "rma.control_deposito")
+
+    class Api:
+        def listar(self, **params):
+            r = client.get(f"{URL}/", params=params, headers=auth_headers)
+            assert r.status_code == 200, r.text
+            return [(i["serial_number"], i["viejo"]) for i in r.json()["items"]]
+
+        def stats(self, **params):
+            r = client.get(f"{URL}/stats", params=params, headers=auth_headers)
+            assert r.status_code == 200, r.text
+            return r.json()
+
+        def scan(self, codigo, **body):
+            return client.post(f"{URL}/scan", json={"codigo": codigo, **body}, headers=auth_headers)
+
+        def marcar(self, ids, viejo):
+            return client.put(f"{URL}/viejos", json={"ids": ids, "viejo": viejo}, headers=auth_headers)
+
+    return Api()
+
+
+def test_a_new_entry_is_current(entry, api) -> None:
+    entry("NUEVO")
+
+    assert api.listar() == [("NUEVO", False)]
+
+
+def test_by_default_the_list_and_the_counters_show_only_the_current_ones(entry, api) -> None:
+    entry("ACTUAL")
+    entry("VIEJO", old=True, days_ago=60)
+
+    assert api.listar() == [("ACTUAL", False)]
+    assert api.stats() == {"pendiente": 1, "rma": 0, "deposito": 0, "no_baja": 0, "total": 1, "viejos": 1}
+
+
+def test_ver_viejos_adds_all_of_them_whatever_the_dates(entry, api) -> None:
+    entry("ACTUAL")
+    entry("FUERA DE FECHA", days_ago=60)
+    entry("VIEJO", old=True, days_ago=60)
+
+    assert api.listar(**RANGE, ver_viejos=True) == [("ACTUAL", False), ("VIEJO", True)]
+    stats = api.stats(**RANGE, ver_viejos=True)
+    assert (stats["pendiente"], stats["total"], stats["viejos"]) == (2, 2, 1)
+
+
+def test_the_count_of_old_ones_does_not_depend_on_the_dates(entry, api) -> None:
+    entry("VIEJO", old=True, days_ago=60)
+
+    assert api.stats(**RANGE)["viejos"] == 1
+
+
+def test_state_and_search_also_filter_the_old_ones(entry, api) -> None:
+    entry("VIEJO-A", old=True)
+    entry("VIEJO-B", old=True)
+
+    assert api.listar(ver_viejos=True, search="VIEJO-B") == [("VIEJO-B", True)]
+    assert api.listar(ver_viejos=True, estado="rma") == []
+
+
+def test_an_old_one_is_scanned_as_usual_and_stops_being_old(entry, api, db) -> None:
+    row = entry("VIEJO", old=True)
+    operador = Operador(pin="1234", nombre="Operador Inventado", activo=True)
+    db.add(operador)
+    db.commit()
+
+    first = api.scan("VIEJO")
+    assert (first.status_code, first.json()["action"], first.json()["item"]["viejo"]) == (200, "rma_scan", False)
+    assert api.listar() == [("VIEJO", False)]
+    assert api.stats()["viejos"] == 0
+    assert api.scan("VIEJO").json()["requires_operador"] is True
+    assert api.scan("VIEJO", operador_id=operador.id).json()["action"] == "deposito_scan"
+    db.refresh(row)
+    assert row.estado == "deposito"
+
+
+def test_a_serie_that_is_both_old_and_current_scans_the_current_one(entry, api, db) -> None:
+    old, current = entry("REPETIDA", old=True), entry("REPETIDA")
+
+    assert api.scan("REPETIDA").json()["item"]["id"] == current.id
+    assert api.scan("REPETIDA").json()["item"]["id"] == current.id  # its second scan, not the old one's first
+    db.refresh(old)
+    assert (old.estado, old.viejo) == ("pendiente", True)
+
+
+def test_no_baja_also_takes_it_out_of_the_old_ones(entry, api, client, auth_headers, rol_ventas, grant_permiso) -> None:
+    grant_permiso(rol_ventas, "rma.control_deposito_no_baja")
+    row = entry("VIEJO", old=True)
+
+    r = client.post(f"{URL}/{row.id}/no-baja", json={"motivo": "Outlet"}, headers=auth_headers)
+
+    assert (r.status_code, r.json()["item"]["viejo"]) == (200, False)
+    assert api.stats()["viejos"] == 0
+
+
+def test_several_are_marked_and_unmarked_with_a_record_of_who(entry, api, db, active_user) -> None:
+    a, b = entry("A"), entry("B")
+
+    r = api.marcar([a.id, b.id], True)
+
+    assert (r.status_code, r.json()) == (200, {"cambiados": 2, "omitidos": 0})
+    assert api.listar() == []
+    log = db.query(RmaCasoHistorial).order_by(RmaCasoHistorial.id).all()
+    assert [(h.caso_item_id, h.campo, h.valor_anterior, h.valor_nuevo, h.usuario_id) for h in log] == [
+        (a.rma_caso_item_id, "control_deposito_viejo", "no", "sí", active_user.id),
+        (b.rma_caso_item_id, "control_deposito_viejo", "no", "sí", active_user.id),
+    ]
+    assert {row.estado for row in db.query(ControlDepoItem)} == {"pendiente"}
+
+    assert api.marcar([a.id], False).json() == {"cambiados": 1, "omitidos": 0}
+    assert api.listar() == [("A", False)]
+
+
+def test_what_cannot_change_is_left_alone_and_reported(entry, api, db) -> None:
+    scanned, already, pending = entry("ESCANEADO", estado="rma"), entry("YA", old=True), entry("P")
+
+    r = api.marcar([scanned.id, already.id, pending.id, pending.id, 999999], True)
+
+    assert r.json() == {"cambiados": 1, "omitidos": 3}
+    assert db.query(RmaCasoHistorial).count() == 1
+    db.refresh(scanned)
+    assert (scanned.marcado_viejo, scanned.viejo) == (False, False)
+
+
+def test_marking_needs_the_permission_of_the_screen(client, auth_headers, entry) -> None:
+    row = entry("A")
+
+    r = client.put(f"{URL}/viejos", json={"ids": [row.id], "viejo": True}, headers=auth_headers)
+
+    assert r.status_code == 403
+
+
+@pytest.mark.parametrize("ids", [[], list(range(1, 202))])
+def test_marking_takes_from_1_to_200(api, ids) -> None:
+    assert api.marcar(ids, True).status_code == 422
