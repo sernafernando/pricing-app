@@ -153,7 +153,7 @@ def customers_by_step(db: Session) -> dict[Step, array[int]]:
 
 
 def repeated_documents(db: Session) -> dict[str, list[int]]:
-    """The valid documents more than one customer has, and whose they are."""
+    """The valid documents more than one customer has, and whose they are: of all of them, also when a run is of one step."""
     digits = func.regexp_replace(_T.c.cust_taxnumber, "[^0-9]", "", "g").label("digits")
     customers = select(_T.c.cust_id, digits).where(_T.c.comp_id == COMP_ID, _T.c.cust_id > 0).subquery()
     groups = (
@@ -224,7 +224,7 @@ class _Odoo:
 
     def fiscal_ids(self) -> FiscalIds:
         fields = self.call(MODELO, "fields_get", [], attributes=["type"])
-        if "pricing_block" not in fields:
+        if "pricing_load_created" not in fields:  # its last addition
             raise OdooNoConfigurado("pricing_bridge_links 18.0.1.5.0 is not installed in Odoo")
         return FiscalIds(
             documents=self._by_code("l10n_latam.identification.type", "l10n_ar_afip_code", CODIGO_DOCUMENTO.values()),

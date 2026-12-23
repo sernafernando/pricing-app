@@ -62,7 +62,7 @@ class FakeOdoo(Contacts):
         return getattr(self, f"_{model.replace('.', '_')}_{method}")(*args)
 
     def _res_partner_fields_get(self, _names) -> dict:
-        return {"name": {}, **({"pricing_block": {}} if self.addon else {})}
+        return {"name": {}, **({"pricing_load_created": {}} if self.addon else {})}
 
     def _l10n_latam_identification_type_search_read(self, domain) -> list[dict]:
         return [{"id": int(code), "l10n_ar_afip_code": code} for code in domain[0][2]]

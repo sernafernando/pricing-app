@@ -304,8 +304,8 @@ class TestLoadCustomers(TransactionCase):
         contact.name = "Demo renamed"
         with self.assertRaises(AccessError):
             contact.pricing_block = False
-        with self.assertRaises(AccessError):
-            contact.create({"name": "Demo", "pricing_load_created": True})
+        contact.write({"pricing_block": "no_document", "pricing_load_created": True})  # as merging contacts does
+        self.assertEqual(contact.pricing_block, "no_document")
 
     def test_the_contact_search_has_its_text_indexes(self):
         self.env.cr.execute("SELECT indexname FROM pg_indexes WHERE indexname LIKE 'res_partner_pricing_%_trgm'")

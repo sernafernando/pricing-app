@@ -1,7 +1,7 @@
 import logging
 
 from odoo import _, api, fields, models
-from odoo.exceptions import AccessError, UserError
+from odoo.exceptions import AccessError, RedirectWarning, UserError
 from psycopg2 import DataError, IntegrityError
 
 from .. import customers
@@ -59,22 +59,12 @@ class ResPartner(models.Model):
         for query in customers.text_indexes():
             self.env.cr.execute(query)
 
-    @api.model_create_multi
-    def create(self, vals_list):
-        for vals in vals_list:
-            self._pricing_check_own_fields(vals)
-        return super().create(vals_list)
-
     def write(self, vals):
-        self._pricing_check_own_fields(vals)
+        # Whoever edits contacts could lift the block otherwise. The same value goes through: merging contacts writes it.
+        if "pricing_block" in vals and not self.env.su and not self.env.user.has_group(LOADER_GROUP):
+            if any(c.pricing_block and c.pricing_block != vals["pricing_block"] for c in self):
+                raise AccessError(_("Only Pricing says when this customer can be invoiced."))
         return super().write(vals)
-
-    @api.model
-    def _pricing_check_own_fields(self, vals):
-        """Only Pricing says who cannot be invoiced: whoever edits contacts could lift the block otherwise."""
-        own = [name for name in ("pricing_block", "pricing_load_created") if name in vals]
-        if own and not self.env.su and not self.env.user.has_group(LOADER_GROUP):
-            raise AccessError(_("Only Pricing changes: %s", ", ".join(own)))
 
     def _pricing_block_text(self):
         """Why this contact, or the company it belongs to, cannot be invoiced; empty when it can."""
@@ -145,7 +135,7 @@ class ResPartner(models.Model):
                     with self.env.cr.savepoint():
                         contact.active = False
                         self.env.flush_all()
-                except (UserError, IntegrityError):
+                except (UserError, RedirectWarning, IntegrityError):
                     result = "kept"
             results.append({"pricing_cust_id": number, "result": result})
         return results
