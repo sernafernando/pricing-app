@@ -8,14 +8,16 @@
 
 - Pantalla nueva **CRM → Venta por fuera**.
 - El cliente se busca como en Clientes, y se puede crear desde ahí con la misma ventana.
-- Cada producto ofrece los precios **Gremio** y **Sugerido** de Tienda, sin IVA. El precio también se puede escribir.
+- El precio se carga **con IVA**, **sin IVA** o **por markup**, y se ven siempre los otros valores. El markup, solo para quien tiene permiso para verlo.
+- Cada producto ofrece los precios **Gremio** y **Sugerido** de Tienda. El precio también se puede escribir.
+- También se puede poner el **total** o el **markup de todo el pedido**: se reparte entre las líneas, y las que tienen el candado puesto no cambian.
 - Los borradores guardados quedan al costado y se pueden volver a abrir y corregir.
 
 ## Cómo se usa
 
 1. Entrá a **CRM → Venta por fuera**.
 2. Elegí el cliente y el vendedor.
-3. Agregá los productos, con su cantidad y su precio sin IVA.
+3. Agregá los productos, con su cantidad y su precio.
 4. Tocá **Guardar borrador**.
 
 > Las ventas de verdad se siguen cargando como hasta ahora.

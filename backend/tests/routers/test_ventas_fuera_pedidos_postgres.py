@@ -36,6 +36,7 @@ pytestmark = pytest.mark.postgres
 
 URL = "/api/ventas-fuera-pedidos"
 PERMISO = "ventas_fuera.enter_orders"
+VER_MARKUP = "ventas_fuera.ver_markup"
 CLIENTE, SOLO_GBP, INACTIVO = 501, 502, 503
 CABLE, MOUSE, SIN_ODOO, EXENTO = 7001, 7002, 7003, 7004
 ANA, BETO = 11, 12
@@ -163,15 +164,31 @@ def _pedido(**cambios) -> dict:
         "pricing_cust_id": CLIENTE,
         "sm_id": ANA,
         "lineas": [
-            {"item_id": CABLE, "cantidad": 3, "precio_neto": "100.50"},
-            {"item_id": MOUSE, "cantidad": 1, "precio_neto": "1000"},
+            _linea("100.50", cantidad=3),
+            _linea("1000", item_id=MOUSE),
         ],
+        "total": "1469.82",
         **cambios,
     }
 
 
+def _linea(valor=None, modo="sin_iva", item_id=CABLE, cantidad=1, **datos) -> dict:
+    return {"item_id": item_id, "cantidad": cantidad, "modo": modo if valor else None, "valor": valor, **datos}
+
+
+def _calcular(client: TestClient, lineas: list[dict], pedido=None) -> dict:
+    r = client.post(f"{URL}/calcular", json={"lineas": lineas, "pedido": pedido})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def _con_total(client: TestClient, cuerpo: dict) -> dict:
+    """With the total the screen was showing."""
+    return cuerpo | {"total": _calcular(client, cuerpo["lineas"])["total"]}
+
+
 def _guardar(client: TestClient, **cambios) -> dict:
-    r = client.post(URL, json=_pedido(**cambios))
+    r = client.post(URL, json=_con_total(client, _pedido(**cambios)))
     assert r.status_code == 201, r.text
     return r.json()
 
@@ -186,7 +203,8 @@ def _mensaje(r) -> str:
 @pytest.mark.parametrize(
     ("metodo", "ruta"),
     [("get", ""), ("post", ""), ("put", "/1"), ("get", "/opciones"), ("get", "/clientes?q=demo")]
-    + [("get", "/productos?q=demo"), ("get", "/productos/elegidos?item_id=1"), ("get", "/clientes/1")],
+    + [("get", "/productos?q=demo"), ("get", "/productos/elegidos?item_id=1"), ("get", "/clientes/1")]
+    + [("post", "/calcular")],
 )
 def test_only_with_its_own_permission(client, usuario, metodo, ruta) -> None:
     """The permissions of the neighbouring screens do not open it."""
@@ -220,7 +238,7 @@ def test_a_customer_is_read_by_its_number(client) -> None:
     assert client.get(f"{URL}/clientes/999").status_code == 404
 
 
-def test_products_carry_the_prices_of_tienda_and_why_one_cannot_be_chosen(client) -> None:
+def test_products_carry_the_prices_of_tienda_and_why_one_cannot_be_chosen(client, usuario) -> None:
     filas = {f["item_id"]: f for f in client.get(f"{URL}/productos", params={"q": "demo"}).json()}
     # Costo D 6.5 % by default: gremio 1000 x 1.065 x 1.20, sugerido 1000 x 1.065 x 1.30.
     assert (filas[CABLE]["precio_gremio"], filas[CABLE]["precio_sugerido"]) == ("1278.00", "1384.50")
@@ -228,7 +246,12 @@ def test_products_carry_the_prices_of_tienda_and_why_one_cannot_be_chosen(client
     assert (filas[MOUSE]["precio_gremio"], filas[MOUSE]["precio_sugerido"]) == (None, None)  # no cost, no price
     assert "Odoo" in filas[SIN_ODOO]["motivo"]
     assert "IVA" in filas[EXENTO]["motivo"]
-    assert not any("costo" in campo or "markup" in campo for campo in filas[CABLE])
+    assert (filas[CABLE]["precio_gremio_con_iva"], filas[CABLE]["precio_sugerido_con_iva"]) == ("1546.38", "1675.25")
+    assert "costo" not in str(filas) and filas[CABLE]["markup_gremio"] is None
+    usuario._permisos_cache = {PERMISO, VER_MARKUP}
+    filas = {f["item_id"]: f for f in client.get(f"{URL}/productos", params={"q": "demo"}).json()}
+    assert (filas[CABLE]["markup_gremio"], filas[CABLE]["markup_sugerido"]) == ("20.00", "30.00")
+    assert filas[MOUSE]["markup_gremio"] is None
 
 
 def test_the_products_of_a_draft_are_read_again(client) -> None:
@@ -288,12 +311,15 @@ def test_a_draft_keeps_the_sale_and_its_totals_by_rate(client, db) -> None:
         ({"sm_id": None}, "vendedor"),
         ({"sm_id": 99}, "endedor"),
         ({"lineas": []}, "lineas"),
-        ({"lineas": [{"item_id": SIN_ODOO, "cantidad": 1, "precio_neto": "1"}]}, "Teclado demo"),
-        ({"lineas": [{"item_id": EXENTO, "cantidad": 1, "precio_neto": "1"}]}, "Libro demo"),
-        ({"lineas": [{"item_id": 1, "cantidad": 1, "precio_neto": "1"}]}, "producto"),
-        ({"lineas": [{"item_id": CABLE, "cantidad": 0, "precio_neto": "1"}]}, "cantidad"),
-        ({"lineas": [{"item_id": CABLE, "cantidad": 1, "precio_neto": "0"}]}, "precio_neto"),
-        ({"lineas": [{"item_id": CABLE, "cantidad": 1, "precio_neto": "1.005"}]}, "precio_neto"),
+        ({"lineas": [_linea("1", item_id=SIN_ODOO)]}, "Teclado demo"),
+        ({"lineas": [_linea("1", item_id=EXENTO)]}, "Libro demo"),
+        ({"lineas": [_linea("1", item_id=1)]}, "producto"),
+        ({"lineas": [_linea("1", cantidad=0)]}, "cantidad"),
+        ({"lineas": [_linea("0")]}, "mayor a cero"),
+        ({"lineas": [_linea("1.005")]}, "dos decimales"),
+        ({"lineas": [_linea("1", modo="con_iva"), _linea()]}, "Cable demo: falta el precio"),
+        ({"lineas": [_linea("0.01", modo="importe_sin_iva", cantidad=99_999, linea_id=1)]}, "guardado"),
+        ({"lineas": [{"item_id": CABLE, "cantidad": 1, "linea_id": 1}]}, "otra venta"),
         ({"estado": "facturado"}, "estado"),
     ],
 )
@@ -322,29 +348,16 @@ def test_a_user_with_a_seller_of_their_own_enters_only_their_sales(client, usuar
 
 def test_the_total_is_the_one_odoo_invoices(client) -> None:
     """The company rounds globally: the IVA of each rate over its whole base. Line by line it would be 69.75."""
-    lineas = [
-        {"item_id": item, "cantidad": 1, "precio_neto": precio}
-        for item, precio in [(CABLE, "10.03"), (MOUSE, "10.05")] * 3
-    ]
+    lineas = [_linea(precio, item_id=item) for item, precio in [(CABLE, "10.03"), (MOUSE, "10.05")] * 3]
     pedido = _guardar(client, lineas=lineas)
     assert pedido["iva"] == [{"tasa": "10.50", "importe": "3.17"}, {"tasa": "21.00", "importe": "6.32"}]
     assert (pedido["neto"], pedido["total"]) == ("60.24", "69.73")
 
 
-def test_the_price_has_two_decimals_before_it_is_multiplied(client, db) -> None:
-    """Odoo keeps two ('Product Price'); the table has room for six."""
-    pedido = _guardar(client, lineas=[{"item_id": CABLE, "cantidad": 10000, "precio_neto": "82.64"}])
-    db.get(VentaPedido, pedido["id"]).lineas[0].precio_neto = Decimal("82.644628")
-    db.commit()
-    (leido,) = client.get(URL).json()["pedidos"]
-    assert (leido["lineas"][0]["precio_neto"], leido["lineas"][0]["subtotal"]) == ("82.64", "826400.00")
-    assert (leido["neto"], leido["total"]) == ("826400.00", "999944.00")
-
-
 def test_a_draft_is_corrected_whole(client) -> None:
     pedido = _guardar(client)
-    lineas = [{"item_id": MOUSE, "cantidad": 2, "precio_neto": "10"}]
-    cuerpo = _pedido(sm_id=BETO, lineas=lineas) | {"actualizado_el": pedido["actualizado_el"]}
+    lineas = [_linea("10", item_id=MOUSE, cantidad=2)]
+    cuerpo = _con_total(client, _pedido(sm_id=BETO, lineas=lineas)) | {"actualizado_el": pedido["actualizado_el"]}
     r = client.put(f"{URL}/{pedido['id']}", json=cuerpo)
     assert r.status_code == 200, r.text
     assert [(ln["item_id"], ln["cantidad"]) for ln in r.json()["lineas"]] == [(MOUSE, 2)]
@@ -355,7 +368,7 @@ def test_a_draft_is_corrected_whole(client) -> None:
 def test_what_somebody_else_saved_meanwhile_is_not_overwritten(client) -> None:
     pedido = _guardar(client)
     cuerpo = _pedido() | {"actualizado_el": pedido["actualizado_el"]}
-    uno = cuerpo | {"lineas": [{"item_id": CABLE, "cantidad": 9, "precio_neto": "5"}]}
+    uno = _con_total(client, cuerpo | {"lineas": [_linea("5", cantidad=9)]})
     assert client.put(f"{URL}/{pedido['id']}", json=uno).status_code == 200  # only the lines changed
     r = client.put(f"{URL}/{pedido['id']}", json=cuerpo)
     assert r.status_code == 409 and "cambió" in _mensaje(r)
@@ -374,3 +387,121 @@ def test_only_a_draft_is_changed_here(client, db) -> None:
 def test_a_sale_that_does_not_exist(client) -> None:
     cuerpo = _pedido() | {"actualizado_el": datetime.now(UTC).isoformat()}
     assert client.put(f"{URL}/999", json=cuerpo).status_code == 404
+
+
+# --- prices ------------------------------------------------------------------------------------------------------
+
+
+def _reabrir(pedido: dict) -> list[dict]:
+    return [{"item_id": ln["item_id"], "cantidad": ln["cantidad"], "linea_id": ln["id"]} for ln in pedido["lineas"]]
+
+
+def _corregir(client: TestClient, pedido: dict, lineas: list[dict], **cambios):
+    cuerpo = _con_total(client, _pedido(lineas=lineas)) | {"actualizado_el": pedido["actualizado_el"]} | cambios
+    return client.put(f"{URL}/{pedido['id']}", json=cuerpo)
+
+
+def test_a_price_with_iva_is_invoiced_as_it_was_typed(client, db) -> None:
+    calculo = _calcular(client, [_linea("1000", "con_iva", cantidad=10)])
+    assert (calculo["neto"], calculo["iva"][0]["importe"], calculo["total"]) == ("8264.46", "1735.54", "10000.00")
+    linea = calculo["lineas"][0]
+    assert (linea["precio_neto"], linea["precio_con_iva"], linea["subtotal_con_iva"]) == (
+        "826.45",
+        "1000.00",
+        "10000.00",
+    )
+    pedido = _guardar(client, lineas=[_linea("1000", "con_iva", cantidad=10)])
+    assert (pedido["total"], pedido["lineas"][0]["modo"], pedido["lineas"][0]["valor"]) == (
+        "10000.00",
+        "con_iva",
+        "1000.00",
+    )
+    guardada = db.get(VentaPedido, pedido["id"]).lineas[0]
+    assert guardada.precio_neto == Decimal("826.4462809917")  # what goes to Odoo
+    # The cost of that moment stays with it, and nobody without the permission is told.
+    assert (guardada.unit_cost, guardada.unit_cost_rate) == (Decimal("1065"), None)
+    assert (linea["markup"], linea["motivo_markup"], calculo["markup"], calculo["sin_costo"]) == (None, None, None, [])
+
+
+def test_nothing_is_saved_with_another_total_than_the_one_shown(client, db) -> None:
+    r = client.post(URL, json=_pedido(total="1469.81"))
+    assert r.status_code == 409 and "importes cambiaron" in _mensaje(r)
+    assert db.query(VentaPedido).count() == 0
+
+
+def test_a_markup_only_with_its_permission_and_with_a_cost(client, usuario) -> None:
+    por_markup = [_linea("30", "markup")]
+    for ruta, cuerpo in (("/calcular", {"lineas": por_markup}), ("", _pedido(lineas=por_markup))):
+        assert client.post(URL + ruta, json=cuerpo).status_code == 403
+    pedido = {"modo": "markup", "valor": "10"}
+    assert client.post(f"{URL}/calcular", json={"lineas": [_linea("1")], "pedido": pedido}).status_code == 403
+    assert client.get(f"{URL}/opciones").json()["ver_markup"] is False
+    usuario._permisos_cache = {PERMISO, VER_MARKUP}
+    assert client.get(f"{URL}/opciones").json()["ver_markup"] is True
+    calculo = _calcular(client, [*por_markup, _linea("900"), _linea(item_id=MOUSE)])
+    primera, segunda, sin_costo = calculo["lineas"]
+    assert (primera["precio_neto"], primera["precio_con_iva"], primera["markup"]) == ("1384.50", "1675.25", "30.00")
+    assert (segunda["markup"], segunda["bajo_costo"], primera["bajo_costo"]) == ("-15.49", True, False)
+    assert "Sin costo" in sin_costo["motivo_markup"]
+    # On the totals: 2284.50 against 2130.00, and not the average of 30 and -15.49.
+    assert (calculo["markup"], calculo["sin_costo"]) == ("7.25", ["Mouse demo"])
+    r = client.post(f"{URL}/calcular", json={"lineas": [_linea("30", "markup", item_id=MOUSE)]})
+    assert r.status_code == 422 and "no tiene costo" in _mensaje(r)
+
+
+def test_a_later_cost_does_not_move_a_saved_price(client, db, usuario) -> None:
+    usuario._permisos_cache = {PERMISO, VER_MARKUP}
+    pedido = _guardar(client, lineas=[_linea("30", "markup")])
+    db.get(ProductoERP, CABLE).costo = 2000.0
+    db.flush()
+    linea = _calcular(client, _reabrir(pedido))["lineas"][0]
+    assert (linea["precio_neto"], linea["markup"]) == ("1384.50", "30.00")
+    usuario._permisos_cache = {PERMISO}  # who may not see markups corrects it too, and sees a price
+    linea = _calcular(client, _reabrir(pedido))["lineas"][0]
+    assert (linea["modo"], linea["valor"], linea["markup"]) == ("sin_iva", "1384.50", None)
+    r = _corregir(client, pedido, [*_reabrir(pedido), _linea("10", item_id=MOUSE)])
+    assert r.status_code == 200, r.text
+    guardada = db.get(VentaPedido, pedido["id"]).lineas[0]
+    assert (guardada.price_mode, guardada.price_entered, guardada.unit_cost) == ("markup", 30, 1065)
+    # Typed again, it is today's cost.
+    usuario._permisos_cache = {PERMISO, VER_MARKUP}
+    assert _calcular(client, [_linea("30", "markup")])["lineas"][0]["precio_neto"] == "2769.00"
+
+
+def test_a_saved_price_is_only_of_its_own_sale(client, usuario) -> None:
+    ajena, propia = _guardar(client), _guardar(client)
+    r = client.put(
+        f"{URL}/{propia['id']}",
+        json=_pedido(lineas=_reabrir(ajena)) | {"actualizado_el": propia["actualizado_el"]},
+    )
+    assert r.status_code == 422 and "otra venta" in _mensaje(r)
+    usuario.sm_id = BETO  # another seller's prices are not read either
+    r = client.post(f"{URL}/calcular", json={"lineas": _reabrir(ajena)})
+    assert r.status_code == 422 and "ya no está" in _mensaje(r)
+
+
+def test_the_price_of_the_whole_order(client, db) -> None:
+    lineas = [_linea("300", "con_iva"), _linea("100", "con_iva", item_id=MOUSE, cantidad=2), _linea("50", fijo=True)]
+    calculo = _calcular(client, lineas, {"modo": "con_iva", "valor": "999.99"})
+    assert calculo["total"] == "999.99"
+    assert [ln["modo"] for ln in calculo["lineas"]] == ["importe_con_iva", "importe_con_iva", "sin_iva"]
+    assert calculo["lineas"][2]["valor"] == "50.00"  # the fixed one
+    nuevas = [ln | {"modo": c["modo"], "valor": c["valor"]} for ln, c in zip(lineas, calculo["lineas"])]
+    pedido = _guardar(client, lineas=nuevas)
+    assert (pedido["total"], [ln["fijo"] for ln in pedido["lineas"]]) == ("999.99", [False, False, True])
+    # Opened again it is the same, and an amount is of the quantity it was given for.
+    assert _calcular(client, _reabrir(pedido))["total"] == "999.99"
+    otra = [_reabrir(pedido)[0] | {"cantidad": 5}]
+    assert "cambió la cantidad" in _mensaje(client.post(f"{URL}/calcular", json={"lineas": otra}))
+    r = client.post(f"{URL}/calcular", json={"lineas": nuevas, "pedido": {"modo": "sin_iva", "valor": "50"}})
+    assert r.status_code == 422 and "líneas fijas" in _mensaje(r)
+
+
+def test_the_markup_of_the_whole_order_leaves_out_what_has_no_cost(client, usuario) -> None:
+    usuario._permisos_cache = {PERMISO, VER_MARKUP}
+    pedido = _guardar(client, lineas=[_linea("30", "markup", cantidad=2), _linea("77", item_id=MOUSE)])
+    calculo = _calcular(client, _reabrir(pedido), {"modo": "markup", "valor": "12.5"})
+    cable, mouse = calculo["lineas"]
+    assert (cable["modo"], Decimal(cable["valor"]), cable["linea_id"]) == ("markup", Decimal("12.5"), None)
+    assert (mouse["valor"], mouse["linea_id"]) == ("77.00", pedido["lineas"][1]["id"])
+    assert (calculo["markup"], calculo["sin_costo"]) == ("12.50", ["Mouse demo"])

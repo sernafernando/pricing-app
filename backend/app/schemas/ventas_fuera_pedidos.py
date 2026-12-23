@@ -4,19 +4,25 @@ from __future__ import annotations
 
 from datetime import datetime
 from decimal import Decimal
-from typing import Annotated, Optional
+from typing import Annotated, Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.schemas.clientes_alta import VendedorOut
 
 Id = Annotated[int, Field(gt=0, lt=2**31)]
+# What was typed: a unit price with or without IVA, a markup, or the line's whole amount left by the order's price.
+Modo = Literal["con_iva", "sin_iva", "markup", "importe_con_iva", "importe_sin_iva"]
+ModoPedido = Literal["con_iva", "sin_iva", "markup"]
+Valor = Annotated[Decimal, Field(max_digits=18, decimal_places=6)]
 
 
 class OpcionesOut(BaseModel):
     vendedores: list[VendedorOut]
     vendedor: Optional[VendedorOut] = None
     vendedor_editable: bool
+    # Whether this user types and sees markups (`ventas_fuera.ver_markup`): a markup tells the cost.
+    ver_markup: bool
 
 
 class ClienteOut(BaseModel):
@@ -36,19 +42,71 @@ class ProductoOut(BaseModel):
     descripcion: Optional[str] = None
     marca: Optional[str] = None
     iva: Optional[Decimal] = None
-    # Per unit, without IVA, in pesos: what Tienda shows today. None: it has no such price.
+    # Per unit, in pesos: what Tienda shows today, without IVA and with it. None: it has no such price.
     precio_gremio: Optional[Decimal] = None
     precio_sugerido: Optional[Decimal] = None
+    precio_gremio_con_iva: Optional[Decimal] = None
+    precio_sugerido_con_iva: Optional[Decimal] = None
+    # Their markups, only for who may see them and with a known cost.
+    markup_gremio: Optional[Decimal] = None
+    markup_sugerido: Optional[Decimal] = None
     # Why it cannot be sold here; None when it can.
     motivo: Optional[str] = None
 
 
+def _valor_valido(modo: Optional[str], valor: Optional[Decimal]) -> None:
+    if (modo is None) != (valor is None):
+        raise ValueError("Un precio lleva su modo y su valor.")
+    if modo is None:
+        return
+    if modo == "markup":
+        if not -100 < valor <= 100_000:
+            raise ValueError("El markup tiene que ser mayor a -100 %.")
+    elif not 0 < valor < 10**12 or valor != round(valor, 2):
+        raise ValueError("El precio tiene que ser mayor a cero y con hasta dos decimales.")
+
+
 class LineaIn(BaseModel):
+    """A line as the screen has it. Its price is what was typed (`modo` and `valor`), or `linea_id`: that saved line's,
+    with the cost it was saved with. None of them: it has no price yet."""
+
     model_config = ConfigDict(extra="forbid")
 
     item_id: Id
     cantidad: int = Field(ge=1, le=99_999)
-    precio_neto: Decimal = Field(gt=0, max_digits=14, decimal_places=2)
+    linea_id: Optional[Id] = None
+    modo: Optional[Modo] = None
+    valor: Optional[Valor] = None
+    # The price of the whole order does not change it.
+    fijo: bool = False
+
+    @model_validator(mode="after")
+    def _un_precio(self) -> LineaIn:
+        _valor_valido(self.modo, self.valor)
+        if self.linea_id is not None and self.modo is not None:
+            raise ValueError("El precio es el guardado o uno nuevo, no los dos.")
+        return self
+
+
+class GlobalIn(BaseModel):
+    """What was typed for the whole order: its total with or without IVA, or its markup."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    modo: ModoPedido
+    valor: Valor
+
+    @model_validator(mode="after")
+    def _posible(self) -> GlobalIn:
+        _valor_valido(self.modo, self.valor)
+        return self
+
+
+class CalculoIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    lineas: list[LineaIn] = Field(max_length=200)
+    pedido: Optional[GlobalIn] = None
 
 
 class PedidoIn(BaseModel):
@@ -57,6 +115,8 @@ class PedidoIn(BaseModel):
     pricing_cust_id: Id
     sm_id: Optional[Id] = None
     lineas: list[LineaIn] = Field(min_length=1, max_length=200)
+    # The total the operator saw: with another one, nothing is saved.
+    total: Decimal
 
 
 class PedidoCambioIn(PedidoIn):
@@ -64,19 +124,54 @@ class PedidoCambioIn(PedidoIn):
     actualizado_el: datetime
 
 
+class IvaOut(BaseModel):
+    tasa: Decimal
+    importe: Decimal
+
+
+class LineaCalculadaOut(BaseModel):
+    """A line with its price in every way. No figure: it has no price, or it is a markup of a product without cost."""
+
+    linea_id: Optional[int] = None
+    modo: Optional[Modo] = None
+    valor: Optional[Decimal] = None
+    fijo: bool = False
+    precio_neto: Optional[Decimal] = None
+    precio_con_iva: Optional[Decimal] = None
+    subtotal: Optional[Decimal] = None
+    subtotal_con_iva: Optional[Decimal] = None
+    # Only for who may see markups: the line's, whether it sells under cost, and why it cannot be typed.
+    markup: Optional[Decimal] = None
+    bajo_costo: bool = False
+    motivo_markup: Optional[str] = None
+
+
+class CalculoOut(BaseModel):
+    lineas: list[LineaCalculadaOut]
+    neto: Decimal
+    iva: list[IvaOut]
+    total: Decimal
+    # The order's, on its totals; `sin_costo`: the products it leaves out.
+    markup: Optional[Decimal] = None
+    sin_costo: list[str] = []
+
+
 class LineaOut(BaseModel):
+    id: int
     item_id: int
     codigo: Optional[str] = None
     descripcion: str
     cantidad: int
+    # What was typed; a markup shows as its price without IVA to who may not see it.
+    modo: Optional[Modo] = None
+    valor: Optional[Decimal] = None
+    fijo: bool = False
+    # Rounded, to be shown: the invoice uses all its decimals.
     precio_neto: Decimal
+    precio_con_iva: Decimal
     iva: Decimal
     subtotal: Decimal
-
-
-class IvaOut(BaseModel):
-    tasa: Decimal
-    importe: Decimal
+    subtotal_con_iva: Decimal
 
 
 class PedidoOut(BaseModel):

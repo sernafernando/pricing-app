@@ -1,17 +1,60 @@
-import { formatPrecioInput, parsePrecioInput } from './precioInput';
+import { formatMarkupInput, formatPrecioInput, parseMarkupInput, parsePrecioInput } from './precioInput';
 
-/** The sale entry's lines and figures. Amounts are added in whole cents, and rounded half up like the backend, so the
- * total on screen is the one that is saved, and the one Odoo invoices (`_totales` in ventas_fuera_pedidos.py). */
+/** The sale entry's lines. What a price is worth in the other ways, and every total, come from the server
+ * (`POST .../calcular`), which is the one that saves and invoices: nothing is added up here. */
 
-const centavos = (valor) => Math.round(Number(valor) * 100);
+export const CON_IVA = 'con_iva';
+export const SIN_IVA = 'sin_iva';
+export const MARKUP = 'markup';
+
+/** The ways of typing a price; `campo`: the figure of a calculated line that shows it. */
+export const VISTAS = [
+  { value: CON_IVA, label: 'Con IVA', nombre: 'Precio con IVA', campo: 'precio_con_iva' },
+  { value: SIN_IVA, label: 'Sin IVA', nombre: 'Precio sin IVA', campo: 'precio_neto' },
+  { value: MARKUP, label: 'Markup %', nombre: 'Markup %', campo: 'markup' },
+];
 
 let ultimaClave = 0;
 
-/** A line of the form: what the operator types stays as text. `producto`: as `GET .../productos` gives it. */
-export function nuevaLinea(producto, { cantidad = 1, precio = '' } = {}) {
+/**
+ * A line of the form. Its price is `texto`, as typed in the way `modo` says, or one that came from the server: exact in
+ * `valor` (the order's price or markup spread over the lines), or the saved line's (`lineaId`), with its cost of then.
+ */
+export function nuevaLinea(producto, datos = {}) {
   ultimaClave += 1;
-  return { clave: ultimaClave, producto, cantidad: String(cantidad), precio };
+  return {
+    clave: ultimaClave,
+    producto,
+    cantidad: '1',
+    modo: null,
+    texto: '',
+    valor: null,
+    lineaId: null,
+    fijo: false,
+    delPedido: null,
+    ...datos,
+  };
 }
+
+/** The change of a line whose price is now this text. */
+export const precioEscrito = (modo, texto) => ({ modo, texto, valor: null, lineaId: null, delPedido: null });
+
+export const comoTexto = (modo, valor) => {
+  const numero = valor === null || valor === undefined ? null : Number(valor);
+  return modo === MARKUP ? formatMarkupInput(numero) : formatPrecioInput(numero);
+};
+
+/** `texto` as the API takes it ("1234.50"), or null when it is not a price or markup that can be used. */
+export function aValor(modo, texto) {
+  const valor = modo === MARKUP ? parseMarkupInput(texto) : parsePrecioInput(texto);
+  if (valor === null || (modo === MARKUP ? valor <= -100 || valor > 100000 : valor <= 0)) return null;
+  return valor.toFixed(2);
+}
+
+export const ejemploDe = (modo) =>
+  modo === MARKUP ? 'Markup: por ejemplo 25 o -3,5' : 'Precio: por ejemplo 1.234,50';
+
+const valorDe = (linea) => linea.valor ?? (linea.modo === null ? null : aValor(linea.modo, linea.texto));
 
 export const cantidadDe = (linea) => {
   const texto = linea.cantidad.trim();
@@ -19,66 +62,40 @@ export const cantidadDe = (linea) => {
   return valor >= 1 ? valor : null;
 };
 
-/** The price in use, with Odoo's two decimals: more of them ("82,644628") are rounded before multiplying. */
-export const precioDe = (linea) => {
-  const texto = linea.precio.trim();
-  const [, corto, tercero] = /^([^,]*,\d{2})(\d)\d*$/.exec(texto) ?? [null, texto, '0'];
-  const valor = parsePrecioInput(corto);
-  if (valor === null) return null;
-  const redondeado = (centavos(valor) + (tercero >= '5' ? 1 : 0)) / 100;
-  return redondeado > 0 ? redondeado : null;
-};
+export const tienePrecio = (linea) => linea.lineaId !== null || valorDe(linea) !== null;
 
 /** What is wrong with a line, or null. */
 export function problemaDe(linea) {
   if (linea.producto.motivo) return linea.producto.motivo;
   if (cantidadDe(linea) === null) return 'Cantidad: un número entero desde 1';
-  if (precioDe(linea) === null) return linea.precio.trim() ? 'Precio: por ejemplo 1.234,50' : 'Falta el precio';
+  if (!tienePrecio(linea)) return linea.texto.trim() ? ejemploDe(linea.modo) : 'Falta el precio';
   return null;
 }
 
-/** The line's amount without IVA, null while it is incomplete. */
-export function subtotalDe(linea) {
+/** The line as the API takes it, or null while it cannot be sent. Without a price it is sent too: what the product has
+ * (whether its markup can be used) does not depend on it. */
+export function cuerpoDeLinea(linea) {
   const cantidad = cantidadDe(linea);
-  const precio = precioDe(linea);
-  return cantidad === null || precio === null ? null : (cantidad * centavos(precio)) / 100;
+  if (linea.producto.motivo || cantidad === null) return null;
+  const comun = { item_id: linea.producto.item_id, cantidad, fijo: linea.fijo };
+  if (linea.lineaId !== null) return { ...comun, linea_id: linea.lineaId };
+  const valor = valorDe(linea);
+  return valor === null ? comun : { ...comun, modo: linea.modo, valor };
 }
 
-/** `{neto, iva: [{tasa, importe}], total}` of the complete lines. */
-export function totalesDe(lineas) {
-  const bases = new Map();
-  for (const linea of lineas) {
-    const subtotal = subtotalDe(linea);
-    if (subtotal !== null) {
-      const tasa = Number(linea.producto.iva);
-      bases.set(tasa, (bases.get(tasa) ?? 0) + centavos(subtotal));
-    }
-  }
-  const neto = [...bases.values()].reduce((suma, base) => suma + base, 0);
-  const iva = [...bases]
-    .sort(([a], [b]) => a - b)
-    .map(([tasa, base]) => ({ tasa, importe: Math.round((base * centavos(tasa)) / 10000) }));
-  const total = iva.reduce((suma, { importe }) => suma + importe, neto);
-  return { neto: neto / 100, iva: iva.map((i) => ({ ...i, importe: i.importe / 100 })), total: total / 100 };
+/**
+ * The change for a new quantity. An amount given by the order's price was for the quantity of then: the line stays with
+ * the unit price it was showing.
+ */
+export function cantidadNueva(linea, cantidad, calculada) {
+  const vista = { importe_con_iva: VISTAS[0], importe_sin_iva: VISTAS[1] }[linea.modo];
+  if (!vista || !calculada) return { cantidad };
+  return { cantidad, ...precioEscrito(vista.value, comoTexto(vista.value, calculada[vista.campo])) };
 }
 
 /** `10,5 %` */
-export const porcentaje = (tasa) => (tasa === null ? '—' : `${String(Number(tasa)).replace('.', ',')} %`);
-
-export const comoPrecio = (valor) => formatPrecioInput(valor === null ? null : Number(valor));
-
-/** The body of `POST` / `PUT`; the money goes as text. */
-export function cuerpoDe({ cliente, vendedor, lineas }) {
-  return {
-    pricing_cust_id: cliente.cust_id,
-    sm_id: vendedor,
-    lineas: lineas.map((linea) => ({
-      item_id: linea.producto.item_id,
-      cantidad: cantidadDe(linea),
-      precio_neto: precioDe(linea).toFixed(2),
-    })),
-  };
-}
+export const porcentaje = (tasa) =>
+  tasa === null || tasa === undefined ? '—' : `${String(Number(tasa)).replace('.', ',')} %`;
 
 export const ESTADOS = {
   borrador: { texto: 'Borrador', tono: 'neutral' },

@@ -1,17 +1,32 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Plus, UserPlus } from 'lucide-react';
 import ClienteAltaModal from '../components/clientes/ClienteAltaModal';
+import SegmentedControl from '../components/kit/SegmentedControl';
 import StatusPill from '../components/kit/StatusPill';
 import BuscadorOpciones from '../components/ventaFueraPedido/BuscadorOpciones';
 import LineaVenta from '../components/ventaFueraPedido/LineaVenta';
+import TotalesVenta from '../components/ventaFueraPedido/TotalesVenta';
 import { dinero, fechaHora, mensajeError } from '../components/ventasFueraPdf/formato';
 import { usePermisos } from '../contexts/PermisosContext';
+import useCalculoVenta from '../hooks/useCalculoVenta';
+import useVistaPrecio from '../hooks/useVistaPrecio';
 import api from '../services/api';
-import { ESTADOS, comoPrecio, cuerpoDe, nuevaLinea, porcentaje, problemaDe, subtotalDe, totalesDe } from '../utils/ventaFueraPedido';
+import {
+  ESTADOS,
+  MARKUP,
+  VISTAS,
+  comoTexto,
+  cuerpoDeLinea,
+  nuevaLinea,
+  porcentaje,
+  problemaDe,
+  tienePrecio,
+} from '../utils/ventaFueraPedido';
 import styles from './VentaFueraPedidos.module.css';
 
 const BASE_URL = '/ventas-fuera-pedidos';
 const VACIA = { id: null, actualizadoEl: null, cliente: null, vendedor: null, nombreVendedor: null, lineas: [] };
+const SIN_VENDEDORES = { vendedores: [], vendedor: null, vendedor_editable: false, ver_markup: false };
 
 const buscarClientes = (q) => api.get(`${BASE_URL}/clientes`, { params: { q } }).then((r) => r.data);
 const buscarProductos = (q) => api.get(`${BASE_URL}/productos`, { params: { q } }).then((r) => r.data);
@@ -49,9 +64,17 @@ function aFormulario(pedido, productos) {
         iva: l.iva,
         precio_gremio: null,
         precio_sugerido: null,
+        precio_gremio_con_iva: null,
+        precio_sugerido_con_iva: null,
         motivo: 'Ya no está en Productos: quitalo',
       };
-      return nuevaLinea(producto, { cantidad: l.cantidad, precio: comoPrecio(l.precio_neto) });
+      return nuevaLinea(producto, {
+        cantidad: String(l.cantidad),
+        modo: l.modo,
+        texto: comoTexto(l.modo, l.valor),
+        lineaId: l.id,
+        fijo: l.fijo,
+      });
     }),
   };
 }
@@ -88,34 +111,6 @@ function Cliente({ cliente, puedeCrear, onElegir, onCrear }) {
         </button>
       )}
     </div>
-  );
-}
-
-function Totales({ lineas }) {
-  const { neto, iva, total } = totalesDe(lineas);
-  const incompletas = lineas.filter((l) => subtotalDe(l) === null).length;
-  return (
-    <dl className={styles.totales}>
-      <div>
-        <dt>Neto</dt>
-        <dd>{dinero(neto)}</dd>
-      </div>
-      {iva.map(({ tasa, importe }) => (
-        <div key={tasa}>
-          <dt>IVA {porcentaje(tasa)}</dt>
-          <dd>{dinero(importe)}</dd>
-        </div>
-      ))}
-      <div className={styles.total}>
-        <dt>Total</dt>
-        <dd>{dinero(total)}</dd>
-      </div>
-      {incompletas > 0 && (
-        <div className={styles.incompletas}>
-          <dt>Falta completar {incompletas === 1 ? '1 línea: no está' : `${incompletas} líneas: no están`} en el total.</dt>
-        </div>
-      )}
-    </dl>
   );
 }
 
@@ -182,7 +177,7 @@ function Cargadas({ cargadas, abierta, ocupado, onAbrir, onReintentar }) {
 /** CRM → Venta por fuera (odoo-migracion-plan P5): a sale is entered and kept as a draft. It invoices nothing yet. */
 export default function VentaFueraPedidos() {
   const { tienePermiso } = usePermisos();
-  const [vendedores, setVendedores] = useState({ vendedores: [], vendedor: null, vendedor_editable: false });
+  const [vendedores, setVendedores] = useState(SIN_VENDEDORES);
   const [errorVendedores, setErrorVendedores] = useState(null);
   const [cargadas, setCargadas] = useState({ pedidos: null, total: 0, error: null });
   const [venta, setVenta] = useState(VACIA);
@@ -193,6 +188,14 @@ export default function VentaFueraPedidos() {
   const [creando, setCreando] = useState(false);
   // What waits for the operator to accept losing the changes.
   const [pendiente, setPendiente] = useState(null);
+
+  // The lines as they were before the last price or markup of the whole order, to go back.
+  const [antes, setAntes] = useState(null);
+  const vez = useRef(0);
+
+  const verMarkup = vendedores.ver_markup;
+  const [vista, elegirVista] = useVistaPrecio(verMarkup);
+  const calculo = useCalculoVenta(venta.lineas);
 
   const propio = vendedores.vendedor?.sm_id ?? null;
   const vendedor = venta.vendedor ?? propio;
@@ -233,8 +236,49 @@ export default function VentaFueraPedidos() {
   const cambiarLinea = (clave, cambio) =>
     cambiar({ lineas: venta.lineas.map((l) => (l.clave === clave ? { ...l, ...cambio } : l)) });
 
+  /** The order's price or markup, spread by the server. Returns what is wrong, or null. */
+  const aplicarAlPedido = async (pedido) => {
+    setOcupado(true);
+    setMensaje(null);
+    try {
+      const { data, claves } = await calculo.calcular(pedido);
+      vez.current += 1;
+      const nuevas = new Map();
+      data.lineas.forEach((l, i) => {
+        // One that was left as it was keeps what it had typed.
+        const linea = venta.lineas.find((v) => v.clave === claves[i]);
+        if (l.modo === null || linea.fijo || (pedido.modo === MARKUP && l.modo !== MARKUP)) return;
+        nuevas.set(claves[i], {
+          modo: l.modo,
+          valor: l.valor,
+          texto: comoTexto(l.modo, l.valor),
+          lineaId: null,
+          delPedido: vez.current,
+        });
+      });
+      setAntes(new Map(venta.lineas.map(({ clave, modo, valor, texto, lineaId }) => [clave, { modo, valor, texto, lineaId }])));
+      cambiar({ lineas: venta.lineas.map((l) => ({ ...l, ...nuevas.get(l.clave) })) });
+      return null;
+    } catch (err) {
+      return mensajeError(err, 'No se pudo aplicar. Probá de nuevo.');
+    } finally {
+      setOcupado(false);
+    }
+  };
+
+  /** Only the lines that still have that price: one typed later is newer. */
+  const deshacer = () => {
+    cambiar({
+      lineas: venta.lineas.map((l) =>
+        l.delPedido === vez.current ? { ...l, ...antes.get(l.clave), delPedido: null } : l,
+      ),
+    });
+    setAntes(null);
+  };
+
   const mostrar = (formulario) => {
     setVenta(formulario);
+    setAntes(null);
     setSinGuardar(false);
     setIntento(false);
     setPendiente(null);
@@ -291,19 +335,35 @@ export default function VentaFueraPedidos() {
     }
     setOcupado(true);
     setMensaje(null);
-    const cuerpo = cuerpoDe({ ...venta, vendedor });
     try {
+      // The total goes with the sale: the server saves it only if it is the same.
+      const { total } = calculo.alDia ? calculo.data : (await calculo.calcular()).data;
+      const cuerpo = {
+        pricing_cust_id: venta.cliente.cust_id,
+        sm_id: vendedor,
+        lineas: venta.lineas.map(cuerpoDeLinea),
+        total,
+      };
       const { data } = venta.id
         ? await api.put(`${BASE_URL}/${venta.id}`, { ...cuerpo, actualizado_el: venta.actualizadoEl })
         : await api.post(BASE_URL, cuerpo);
-      setVenta((v) => ({ ...v, id: data.id, actualizadoEl: data.actualizado_el }));
+      // From now on each price is the saved one, with the cost it was saved with.
+      setVenta((v) => ({
+        ...v,
+        id: data.id,
+        actualizadoEl: data.actualizado_el,
+        lineas: v.lineas.map((l, i) => ({ ...l, lineaId: data.lineas[i].id })),
+      }));
       setSinGuardar(false);
       setIntento(false);
       setMensaje({ tipo: 'ok', texto: `Se guardó el borrador N° ${data.id}.` });
       cargarLista();
     } catch (err) {
       setMensaje({ tipo: 'error', texto: mensajeError(err, 'No se pudo guardar. Probá de nuevo.') });
-      if (err?.response?.status === 409) cargarLista();
+      if (err?.response?.status === 409) {
+        cargarLista();
+        calculo.reintentar();
+      }
     } finally {
       setOcupado(false);
     }
@@ -375,7 +435,15 @@ export default function VentaFueraPedidos() {
             </select>
             {errorVendedores && <NoSePudoLeer error={errorVendedores} onReintentar={cargarVendedores} />}
 
-            <h3>Productos</h3>
+            <div className={styles.tituloProductos}>
+              <h3>Productos</h3>
+              <SegmentedControl
+                label="Cargar los precios"
+                options={VISTAS.filter((v) => v.value !== MARKUP || verMarkup)}
+                value={vista}
+                onChange={elegirVista}
+              />
+            </div>
             <BuscadorOpciones
               etiqueta="Producto"
               placeholder="Código o descripción"
@@ -392,6 +460,9 @@ export default function VentaFueraPedidos() {
                   <LineaVenta
                     key={linea.clave}
                     linea={linea}
+                    vista={vista}
+                    verMarkup={verMarkup}
+                    calculada={calculo.lineaDe(linea)}
                     mostrarProblema={intento}
                     onCambiar={(cambio) => cambiarLinea(linea.clave, cambio)}
                     onQuitar={() => cambiar({ lineas: venta.lineas.filter((l) => l.clave !== linea.clave) })}
@@ -400,9 +471,20 @@ export default function VentaFueraPedidos() {
               </ul>
             )}
 
+            {venta.lineas.length > 0 && (
+              <TotalesVenta
+                calculo={calculo.data}
+                alDia={calculo.alDia}
+                incompletas={venta.lineas.filter((l) => !cuerpoDeLinea(l) || !tienePrecio(l)).length}
+                verMarkup={verMarkup}
+                vista={vista}
+                puedeDeshacer={antes !== null && venta.lineas.some((l) => l.delPedido === vez.current)}
+                onAplicar={aplicarAlPedido}
+                onDeshacer={deshacer}
+              />
+            )}
+            {calculo.error && <NoSePudoLeer error={calculo.error} onReintentar={calculo.reintentar} />}
           </fieldset>
-
-          <Totales lineas={venta.lineas} />
 
           {mensaje && (
             <p role={mensaje.tipo === 'error' ? 'alert' : 'status'} className={styles[mensaje.tipo]}>

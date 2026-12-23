@@ -10,9 +10,10 @@ import { MemoryRouter } from 'react-router-dom';
 import { setTheme } from './visualHelpers';
 import VentaFueraPedidos from '../../pages/VentaFueraPedidos';
 import api from '../../services/api';
-import { responder } from '../ventaFueraPedidosFixtures';
+import { responder, responderPost } from '../ventaFueraPedidosFixtures';
 
 vi.mock('../../contexts/PermisosContext', () => ({ usePermisos: () => ({ tienePermiso: () => true }) }));
+vi.mock('../../store/authStore', () => ({ useAuthStore: (elegir) => elegir({ user: { id: 1 } }) }));
 // The customer window has its own visual test.
 vi.mock('../../components/clientes/ClienteAltaModal', () => ({ default: () => null }));
 vi.mock('../../services/api', () => ({ default: { get: vi.fn(), post: vi.fn(), put: vi.fn() } }));
@@ -20,7 +21,9 @@ vi.mock('../../services/api', () => ({ default: { get: vi.fn(), post: vi.fn(), p
 const SHOTS_DIR = import.meta.env.VITE_VENTA_FUERA_SHOTS_DIR;
 
 beforeEach(() => {
+  localStorage.clear();
   api.get.mockImplementation(responder());
+  api.post.mockImplementation(responderPost());
 });
 
 describe.each([
@@ -50,13 +53,25 @@ describe.each([
     await userEvent.fill(screen.getByRole('searchbox', { name: 'Cliente' }), '');
     await userEvent.click(screen.getByRole('button', { name: /Abrir la venta 41/ }));
     await expect.element(screen.getByRole('heading', { name: 'Borrador N° 41' })).toBeVisible();
-    await userEvent.fill(screen.getByRole('textbox', { name: /Precio sin IVA de Mouse/ }), '12.5');
+    await expect.element(screen.getByText(/^Sin IVA \$ 100,50/)).toBeVisible();
+    await revisar('abierta');
+    await userEvent.click(screen.getByRole('button', { name: /Fijar el precio de Mouse/ }));
+    await userEvent.fill(screen.getByRole('textbox', { name: 'Total del pedido con IVA' }), '6.000');
+    await userEvent.click(screen.getByRole('button', { name: 'Aplicar al pedido' }));
+    await expect.element(screen.getByRole('button', { name: 'Deshacer' })).toBeVisible();
+    await expect.element(screen.getByText('$ 6.000,00')).toBeVisible();
+    await userEvent.click(screen.getByRole('button', { name: 'Markup %' }));
+    await expect.element(screen.getByText(/El markup no cuenta/)).toBeVisible();
+    await revisar('markup');
+    await userEvent.click(screen.getByRole('button', { name: 'Con IVA', exact: true }));
+    await userEvent.fill(screen.getByRole('textbox', { name: /Precio con IVA de Mouse/ }), '12.5');
     await expect.element(screen.getByText('Precio: por ejemplo 1.234,50')).toBeVisible();
+    await vi.waitFor(() => expect(document.querySelector('dl').getAttribute('aria-busy')).toBe('false'));
     // The amounts of a line do not leave its card.
     const tarjeta = screen.getByRole('region', { name: 'Datos de la venta' }).element().getBoundingClientRect();
     for (const boton of screen.getByRole('button', { name: /^Usar / }).elements()) {
       expect(boton.getBoundingClientRect().right).toBeLessThanOrEqual(tarjeta.right);
     }
-    await revisar('abierta');
+    await revisar('error');
   });
 });

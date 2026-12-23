@@ -15,8 +15,25 @@ Sirve para cargar una venta por fuera con su cliente, su vendedor, sus productos
 1. En **Cliente**, buscá por nombre, CUIT o DNI, dirección o número de cliente, y elegilo. Si no existe y tenés permiso, tocá **Crear cliente**: se abre la misma ventana que en Clientes y al terminar queda elegido.
 2. Elegí el **Vendedor**. Si tu usuario tiene un vendedor propio, ya viene puesto.
 3. En **Productos**, buscá por código o descripción y elegí el producto para agregarlo.
-4. En cada producto poné la **Cantidad** y el **Precio sin IVA**. Los botones **Gremio** y **Sugerido** ponen el precio que muestra Tienda hoy; también podés escribirlo. Ningún precio viene puesto. El precio lleva hasta dos decimales: si escribís más, se redondea al salir del campo.
+4. En cada producto poné la **Cantidad** y el **precio**. Los botones **Gremio** y **Sugerido** ponen el precio que muestra Tienda hoy; también podés escribirlo, con hasta dos decimales. Ningún precio viene puesto.
 5. Revisá el **Neto**, el **IVA** y el **Total**, y tocá **Guardar borrador**.
+
+## Con IVA, sin IVA o por markup
+
+Arriba de los productos elegís cómo cargar los precios: **Con IVA**, **Sin IVA** o **Markup %**. La pantalla abre en **Con IVA** y recuerda lo último que elegiste. Cambiar de forma no cambia el precio: debajo de cada campo se ven los otros valores.
+
+Lo que escribís manda: $ 1.000 con IVA por 10 unidades da un total de $ 10.000,00 justos, acá y en la factura.
+
+El **markup** es el mismo de las ventas por fuera: el precio sin IVA contra el Costo D. Lo ven y lo usan solo quienes tienen permiso para ver markups. Si el producto no tiene costo no se puede usar. Si el precio queda por debajo del costo, te avisa, pero te deja guardar. Una vez guardada la venta, el precio no cambia aunque después cambie el costo.
+
+## Precio o markup de todo el pedido
+
+Junto a los totales podés escribir el **total del pedido** (con o sin IVA) o su **markup** y tocar **Aplicar al pedido**:
+
+- El **total** se reparte entre las líneas en proporción a lo que vale cada una. El pedido queda exactamente en lo que escribiste; si sobra algún centavo, va a la línea más grande. Si alguna línea todavía no tiene precio, todas parten del mismo markup sobre su costo.
+- El **markup** pone el mismo en todas las líneas. Las que no tienen costo no se tocan, y te dice cuáles son.
+- El **candado** de una línea la deja fija: el precio del pedido no la cambia y se ajusta el resto.
+- **Deshacer** vuelve atrás lo último que aplicaste. Si después corregís una línea, los totales se recalculan, pero no se vuelve a repartir.
 
 ## Ventas cargadas
 
@@ -33,5 +50,9 @@ Quien tiene un vendedor propio y no puede asignar otros ve solo sus ventas.
 **¿Por qué no puedo elegir un producto?** Debajo del nombre está el motivo: falta pasarlo a Odoo o su IVA no se puede facturar.
 
 **¿Por qué el botón Gremio o Sugerido está apagado?** Porque ese producto no tiene ese precio en Tienda. Escribí el precio a mano.
+
+**Dice que no se puede llegar al total del pedido.** Pasa cuando todas las líneas están fijas o cuando a las demás no les quedaría importe. Soltá alguna con el candado.
+
+**Dice que los importes cambiaron.** Cambió algo del producto mientras cargabas la venta, por ejemplo su costo o su IVA. Revisá los importes y volvé a guardar.
 
 **Dice que alguien cambió la venta.** Otra persona la guardó mientras la tenías abierta y tus cambios no se guardaron. Volvé a abrirla desde **Ventas cargadas** para ver cómo quedó.

@@ -2,8 +2,10 @@
 
 - `GET /ventas-fuera-pedidos/opciones`: the sellers this user may choose, and theirs.
 - `GET /ventas-fuera-pedidos/clientes?q=` and `/clientes/{cust_id}`: customers, and whether they can be chosen.
-- `GET /ventas-fuera-pedidos/productos?q=`: products with Tienda's Gremio and Sugerido without IVA, never their cost;
+- `GET /ventas-fuera-pedidos/productos?q=`: products with Tienda's Gremio and Sugerido, never their cost;
   `/productos/elegidos?item_id=`: the same for those of a draft that is opened again.
+- `POST /ventas-fuera-pedidos/calcular`: what the prices typed are worth, or the order's price or markup spread over
+  its lines. It saves nothing.
 - `GET /ventas-fuera-pedidos`: the loaded sales with their lines and totals.
 - `POST /ventas-fuera-pedidos` and `PUT /ventas-fuera-pedidos/{id}`: save a draft, or correct it whole. 403: another
   seller's; 409: somebody else changed it, or it is not a draft any more; 422: what is wrong, for the operator.
@@ -24,6 +26,8 @@ from app.core.database import get_db
 from app.core.exceptions import ErrorCode, api_error
 from app.models.usuario import Usuario
 from app.schemas.ventas_fuera_pedidos import (
+    CalculoIn,
+    CalculoOut,
     ClienteOut,
     Id,
     OpcionesOut,
@@ -50,7 +54,7 @@ def _errores() -> Iterator[None]:
         yield
     except servicio.DatosInvalidos as error:
         raise api_error(422, ErrorCode.VALIDATION_ERROR, str(error)) from error
-    except servicio.VendedorAjeno as error:
+    except (servicio.VendedorAjeno, servicio.MarkupReservado) as error:
         raise api_error(403, ErrorCode.INSUFFICIENT_PERMISSIONS, str(error)) from error
     except servicio.CambioAjeno as error:
         raise api_error(409, ErrorCode.CONFLICT, str(error)) from error
@@ -61,7 +65,7 @@ def _errores() -> Iterator[None]:
 @router.get("/opciones", response_model=OpcionesOut)
 def opciones(db: Session = Depends(get_db), usuario: Usuario = Depends(_puede)) -> OpcionesOut:
     """The sellers this user may choose, by the same rule as the customer window."""
-    return OpcionesOut(**clientes_alta.opciones_vendedor(db, usuario))
+    return OpcionesOut(**clientes_alta.opciones_vendedor(db, usuario), ver_markup=servicio.ve_markup(db, usuario))
 
 
 @router.get("/clientes", response_model=list[ClienteOut], dependencies=[Depends(_puede)])
@@ -79,18 +83,29 @@ def cliente(cust_id: Id, db: Session = Depends(get_db)) -> ClienteOut:
     return encontrado
 
 
-@router.get("/productos", response_model=list[ProductoOut], dependencies=[Depends(_puede)])
-def productos(q: str = _Busqueda, db: Session = Depends(get_db)) -> list[ProductoOut]:
+@router.get("/productos", response_model=list[ProductoOut])
+def productos(
+    q: str = _Busqueda, db: Session = Depends(get_db), usuario: Usuario = Depends(_puede)
+) -> list[ProductoOut]:
     """Products by code or description, with today's prices of Tienda."""
-    return servicio.buscar_productos(db, q)
+    return servicio.buscar_productos(db, q, servicio.ve_markup(db, usuario))
 
 
-@router.get("/productos/elegidos", response_model=list[ProductoOut], dependencies=[Depends(_puede)])
+@router.get("/productos/elegidos", response_model=list[ProductoOut])
 def productos_elegidos(
-    item_id: list[Id] = Query(min_length=1, max_length=200), db: Session = Depends(get_db)
+    item_id: list[Id] = Query(min_length=1, max_length=200),
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(_puede),
 ) -> list[ProductoOut]:
     """The products of a draft that is opened again, with their prices of now."""
-    return servicio.leer_productos(db, item_id)
+    return servicio.leer_productos(db, item_id, servicio.ve_markup(db, usuario))
+
+
+@router.post("/calcular", response_model=CalculoOut)
+def calcular(datos: CalculoIn, db: Session = Depends(get_db), usuario: Usuario = Depends(_puede)) -> CalculoOut:
+    """The lines' prices in every way and the order's totals, as they will be saved and invoiced."""
+    with _errores():
+        return servicio.calcular(db, usuario, datos)
 
 
 @router.get("", response_model=PedidosOut)

@@ -2,7 +2,7 @@
   display: grid;
   grid-template-columns: 88px minmax(0, 1fr) auto;
   gap: var(--spacing-sm) var(--spacing-md);
-  align-items: end;
+  align-items: start;
   padding: var(--spacing-md) 0;
   border-top: 1px solid var(--cf-border-subtle);
 }
@@ -27,7 +27,9 @@
   color: var(--cf-text-tertiary);
 }
 
-.quitar {
+.botones {
+  display: flex;
+  gap: var(--spacing-xs);
   justify-self: end;
   align-self: start;
 }
@@ -58,6 +60,21 @@
 /* Doubled: the shared `input` is full width and its order in the bundle is not ours. */
 .precio.precio {
   width: 140px;
+}
+
+.fijo.fijo {
+  color: var(--tone-info-fg);
+  background: var(--tone-info-bg);
+}
+
+.otros {
+  min-height: 1.4em;
+  color: var(--cf-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.aviso {
+  color: var(--tone-warning-fg);
 }
 
 .subtotal {
