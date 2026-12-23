@@ -41,6 +41,7 @@ from app.models.ml_orders_ops import MlOrderItemOps, MlOrdersOps
 from app.models.mercadolibre_item_publicado import MercadoLibreItemPublicado
 from app.models.ml_payments import MlPaymentCharge, MlPaymentOps
 from app.models.ml_tienda_oficial import MlTiendaOficial
+from app.models.ml_venta_metrica import MLVentaMetrica
 from app.services.ml_ventas_desglose.breakdown_service import RELEVANT_PAYMENT_STATUSES
 from app.services.ml_coupon_campaigns.attribution import (
     ML_USED,
@@ -252,7 +253,9 @@ def store_names(db: Session) -> dict[int, str]:
 
 def _stores(db: Session, order_ids: set[int]) -> dict[int, Optional[str]]:
     """Each order's store (`store_names`, by the publication of its items); None when unknown or when its items are in
-    more than one store."""
+    more than one store. When the published-items mirror has none of the order's publications (gbs 23/12), the store
+    `ml_ventas_metricas` recorded with the sale, read from the ERP's publication of each order line at that time; what
+    the mirror says, a publication with no store included, is never overridden."""
     names = store_names(db)
     found: dict[int, set[str]] = {}
     rows = (
@@ -260,9 +263,19 @@ def _stores(db: Session, order_ids: set[int]) -> dict[int, Optional[str]]:
         .join(MercadoLibreItemPublicado, MercadoLibreItemPublicado.mlp_publicationID == MlOrderItemOps.item_id)
         .filter(MlOrderItemOps.order_id.in_(order_ids))
     )
+    mirrored: set[int] = set()
     for order_id, store_id in rows:
+        mirrored.add(int(order_id))
         if store_id is not None and int(store_id) in names:
             found.setdefault(int(order_id), set()).add(names[int(store_id)])
+    missing = [str(order_id) for order_id in order_ids if order_id not in mirrored]
+    if missing:
+        recorded = db.query(MLVentaMetrica.ml_order_id, MLVentaMetrica.mlp_official_store_id).filter(
+            MLVentaMetrica.ml_order_id.in_(missing), MLVentaMetrica.mlp_official_store_id.isnot(None)
+        )
+        for order_id, store_id in recorded:
+            if int(store_id) in names:
+                found.setdefault(int(order_id), set()).add(names[int(store_id)])
     return {
         order_id: next(iter(found_names)) if len(found_names) == 1 else None for order_id, found_names in found.items()
     }

@@ -1,8 +1,9 @@
 """The detail of the campaigns table's "Cupón pagado por ML" row (owner 22/12: "cupón pagado por ml está en gauss y está
 en tp, cómo hacemos para identificarlo llegado el caso?"): its sales, per store, newest first. Read-only.
 
-The sales are the ones the row counts (`report.ml_paid_sales`). A sale has no store when none of its publications has a
-known one, or when they are of more than one store: those are listed apart (`tienda` None), never in a store."""
+The sales are the ones the row counts (`report.ml_paid_sales`). A sale has no store when neither its publications nor,
+if they are missing from the mirror, its recorded sale has a known one, or when they are of more than one store: those
+are listed apart (`tienda` None), never in a store."""
 
 from __future__ import annotations
 

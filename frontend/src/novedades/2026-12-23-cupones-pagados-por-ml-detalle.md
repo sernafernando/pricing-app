@@ -11,7 +11,10 @@
 3. Vas a ver sus ventas: orden, fecha, publicación (con link a ML), tienda y ventas brutas, de a 50 por página.
 4. Arriba podés pasar a otra tienda o a **Sin tienda**, que junta las ventas de las que no se pudo saber la tienda.
 
+## Qué cambió
+
+- Las ventas con cupón cuya publicación ya no está en el sistema ahora usan la tienda que quedó guardada con la venta. Antes quedaban en **Sin tienda**, así que los totales por tienda pueden subir un poco.
+
 ## Qué no cambia
 
-- Los totales de la tabla son los mismos.
 - Estos cupones los paga Mercado Libre: no suman en **Presupuesto consumido** ni reciben aportes.
