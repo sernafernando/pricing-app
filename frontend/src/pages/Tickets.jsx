@@ -13,6 +13,7 @@ import {
   Columns3,
   AlarmClock,
 } from 'lucide-react';
+import PhoneTable from '../components/kit/PhoneTable';
 import SearchInput from '../components/SearchInput';
 import TicketCreateModal from '../components/TicketCreateModal';
 import TicketDetail from '../components/TicketDetail';
@@ -325,7 +326,7 @@ export default function Tickets() {
           ) : (
             <>
           {/* Table */}
-          <div className={styles.tableWrapper}>
+          <PhoneTable className={styles.tableWrapper} fixed={2} rowSheet={false}>
             <table className={styles.table}>
               <thead>
                 <tr>
@@ -396,7 +397,7 @@ export default function Tickets() {
                 )}
               </tbody>
             </table>
-          </div>
+          </PhoneTable>
 
           {/* Pagination */}
           {totalPages > 1 && (
@@ -427,6 +428,10 @@ export default function Tickets() {
         {/* Detail Panel */}
         {selectedTicketId && (
           <div className={styles.detailPanel}>
+            <button type="button" className={styles.btnBack} onClick={() => setSelectedTicketId(null)}>
+              <ChevronLeft size={16} />
+              Volver a los tickets
+            </button>
             <TicketDetail
               ticketId={selectedTicketId}
               onClose={() => setSelectedTicketId(null)}

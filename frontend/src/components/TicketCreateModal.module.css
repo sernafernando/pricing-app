@@ -1,6 +1,7 @@
 /* TicketCreateModal */
 
 .formGrid {
+  composes: screen fields from '../styles/phone.module.css';
   display: flex;
   flex-direction: column;
   gap: var(--spacing-md);
@@ -208,4 +209,10 @@
   align-items: center;
   gap: var(--spacing-xs);
   flex-shrink: 0;
+}
+
+@media (max-width: 768px) {
+  .formRow {
+    grid-template-columns: 1fr;
+  }
 }

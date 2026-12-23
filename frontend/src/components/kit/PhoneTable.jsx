@@ -30,7 +30,8 @@ function cellText(cell) {
   }
   const buttons = [...cell.querySelectorAll(ACTIONS)].map(textOf).filter(Boolean);
   const text = textOf(cell);
-  return buttons.length > 0 && clean(buttons.join(' ')) === text.replace(/\s+/g, ' ') ? '' : text;
+  // Side by side, two buttons read as one word.
+  return buttons.length > 0 && buttons.join('').replace(/\s/g, '') === text.replace(/\s/g, '') ? '' : text;
 }
 
 const isSame = (action) => action.element.isConnected && (action.element.disabled === true) === action.disabled;

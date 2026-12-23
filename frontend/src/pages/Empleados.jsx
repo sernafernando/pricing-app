@@ -33,6 +33,7 @@ import {
   Save,
   Link2,
 } from 'lucide-react';
+import PhoneTable from '../components/kit/PhoneTable';
 import SearchInput from '../components/SearchInput';
 import { MapContainer, TileLayer, Marker, Popup } from 'react-leaflet';
 import L from 'leaflet';
@@ -958,7 +959,7 @@ export default function Empleados() {
           ) : tiposConfig.length === 0 ? (
             <div className={styles.emptyCell}>No hay tipos de documento configurados</div>
           ) : (
-            <div className={styles.tableWrapper}>
+            <PhoneTable className={styles.tableWrapper}>
               <table className={styles.table}>
                 <thead>
                   <tr>
@@ -1000,7 +1001,7 @@ export default function Empleados() {
                   ))}
                 </tbody>
               </table>
-            </div>
+            </PhoneTable>
           )}
         </div>
       )}
@@ -1054,7 +1055,7 @@ export default function Empleados() {
           ) : motivosConfig.length === 0 ? (
             <div className={styles.emptyCell}>No hay motivos de baja configurados</div>
           ) : (
-            <div className={styles.tableWrapper}>
+            <PhoneTable className={styles.tableWrapper}>
               <table className={styles.table}>
                 <thead>
                   <tr>
@@ -1096,7 +1097,7 @@ export default function Empleados() {
                   ))}
                 </tbody>
               </table>
-            </div>
+            </PhoneTable>
           )}
         </div>
       )}
@@ -1151,7 +1152,7 @@ export default function Empleados() {
       </div>
 
       {/* Table */}
-      <div className={styles.tableWrapper}>
+      <PhoneTable className={styles.tableWrapper} fixed={2} hint>
         <table className={styles.table}>
           <thead>
             <tr>
@@ -1244,7 +1245,7 @@ export default function Empleados() {
             )}
           </tbody>
         </table>
-      </div>
+      </PhoneTable>
 
       {/* Pagination */}
       {totalPages > 1 && (
@@ -1301,7 +1302,7 @@ export default function Empleados() {
       {/* Modals (always rendered, not inside pageTab conditional) */}
       {modalOpen && (
         <div className="modal-overlay-tesla">
-          <div className="modal-tesla lg">
+          <div className={`modal-tesla lg ${styles.ventana}`}>
             <div className="modal-header-tesla">
               <h2 className="modal-title-tesla">{editando ? 'Editar Empleado' : 'Nuevo Empleado'}</h2>
               <button className="btn-close-tesla" onClick={() => setModalOpen(false)} aria-label="Cerrar"><X size={14} /></button>
@@ -1358,7 +1359,7 @@ export default function Empleados() {
               </div>
             )}
 
-            <div className="modal-body-tesla">
+            <div className={`modal-body-tesla ${styles.ventanaCuerpo}`}>
 
               {/* ─── TAB: Datos ─── */}
               {(modalTab === 'datos' || !editando) && (

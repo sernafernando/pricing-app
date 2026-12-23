@@ -16,6 +16,8 @@ En **Empleados** se listan los empleados con filtros por estado (Todos/Activo/Li
 
 En **Tipos de Documento** se gestionan los tipos de documento. En **Motivos de Baja** se gestionan los motivos de baja.
 
+En el **celular**, corré la tabla de costado para ver las demás columnas: el **Nombre** queda siempre a la vista. Tocá una fila para verla completa en una ficha, con sus mismos botones. En la ventana del empleado, corré las pestañas de costado para llegar a todas.
+
 ## Filtros y columnas
 
 Filtros: estado, área, puesto y búsqueda por nombre, DNI o legajo.

@@ -191,4 +191,15 @@ describe('PhoneTable', () => {
     otra(boton(true));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
+
+  it('two buttons side by side are actions, not a line of data', () => {
+    const { hoja } = abrirFila(
+      <td>
+        <button type="button">Editar</button>
+        <button type="button">Borrar</button>
+      </td>,
+    );
+    expect(hoja.queryByText('EditarBorrar')).toBeNull();
+    expect(hoja.getByRole('button', { name: 'Borrar' })).toBeEnabled();
+  });
 });

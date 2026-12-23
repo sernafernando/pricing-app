@@ -1,8 +1,10 @@
 .container {
+  composes: screen from '../styles/phone.module.css';
   padding: 24px;
 }
 
 .header {
+  composes: wrap from '../styles/phone.module.css';
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
@@ -165,6 +167,7 @@
 }
 
 .formGroup {
+  composes: screen fields from '../styles/phone.module.css';
   display: flex;
   flex-direction: column;
   gap: 6px;

@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import api from '../services/api';
+import PhoneTable from '../components/kit/PhoneTable';
 import styles from './UltimosCambios.module.css';
 
 export default function UltimosCambios() {
@@ -110,7 +111,7 @@ export default function UltimosCambios() {
       ) : cambios.length === 0 ? (
         <div className={styles.empty}>No hay cambios registrados</div>
       ) : (
-        <div className={styles.tableContainer}>
+        <PhoneTable className={styles.tableContainer} fixed={3} hint>
           <table className={styles.table}>
             <thead>
               <tr>
@@ -177,7 +178,7 @@ export default function UltimosCambios() {
               ))}
             </tbody>
           </table>
-        </div>
+        </PhoneTable>
       )}
     </div>
   );

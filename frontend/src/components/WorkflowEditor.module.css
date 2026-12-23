@@ -8,6 +8,7 @@
 }
 
 .sectionHeader {
+  composes: wrap from '../styles/phone.module.css';
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -115,6 +116,7 @@
 }
 
 .workflowName {
+  composes: wrap from '../styles/phone.module.css';
   display: flex;
   align-items: center;
   gap: var(--spacing-sm);
@@ -176,6 +178,7 @@
 }
 
 .subSectionHeader {
+  composes: wrap from '../styles/phone.module.css';
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -198,6 +201,7 @@
 }
 
 .stateItem {
+  composes: wrap from '../styles/phone.module.css';
   display: flex;
   align-items: center;
   gap: var(--spacing-sm);
@@ -243,6 +247,7 @@
 
 /* Transitions */
 .transitionItem {
+  composes: wrap from '../styles/phone.module.css';
   display: flex;
   align-items: center;
   gap: var(--spacing-sm);
@@ -310,6 +315,7 @@
 
 /* Confirm delete bar */
 .confirmBar {
+  composes: wrap from '../styles/phone.module.css';
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -474,4 +480,17 @@
   color: var(--cf-text-secondary);
 }
 
+@media (max-width: 768px) {
+  .container {
+    padding: var(--spacing-md);
+  }
 
+  .workflowName {
+    min-width: 0;
+  }
+
+  .selectorRow .select {
+    flex: 1 1 200px;
+    min-width: 0;
+  }
+}

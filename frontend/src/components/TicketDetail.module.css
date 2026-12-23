@@ -501,3 +501,30 @@
   font-size: var(--font-xs);
   margin-top: var(--spacing-xs);
 }
+
+/* Phone: the page gives the ticket the whole screen, with its own way back (Tickets.module.css). */
+@media (max-width: 768px) {
+  .container {
+    border: none;
+    border-radius: 0;
+  }
+
+  .ticketTitle {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  /* The doubled class wins over the display of the button it composes. */
+  .btnClose.btnClose {
+    display: none;
+  }
+
+  .assignSelect {
+    min-width: 0;
+    flex: 1 1 160px;
+  }
+
+  .tabContent {
+    max-height: none;
+  }
+}

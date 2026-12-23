@@ -117,3 +117,17 @@
   color: var(--cf-text-tertiary);
   font-size: var(--font-sm);
 }
+
+/* Phone: a button keeps the width of its text, and goes under the message when both do not fit. */
+@media (max-width: 768px) {
+  .notice,
+  .error,
+  .linea {
+    flex-wrap: wrap;
+  }
+
+  .notice > button,
+  .error > button {
+    flex-shrink: 0;
+  }
+}
