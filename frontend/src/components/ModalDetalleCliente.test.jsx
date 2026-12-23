@@ -85,3 +85,28 @@ describe('ModalDetalleCliente Editar', () => {
     expect(screen.getByText('Vendedora Uno')).toBeInTheDocument();
   });
 });
+
+describe('ModalDetalleCliente fiscal condition', () => {
+  const conCondicion = (enGbp) =>
+    render(
+      <ModalDetalleCliente
+        cliente={{ ...CLIENTE, fc_desc: 'Consumidor Final', condicion_en_gbp: enGbp }}
+        onClose={vi.fn()}
+        onActualizar={vi.fn()}
+      />,
+      { wrapper: MemoryRouter },
+    );
+
+  it('says what GBP has when ours stands over it, and where to correct it', () => {
+    conCondicion('IVA Responsable Inscripto');
+    expect(screen.getByText('Consumidor Final')).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'En GBP figura como IVA Responsable Inscripto. Corregilo en GBP: sus facturas usan ese dato.',
+    );
+  });
+
+  it('says nothing when GBP agrees', () => {
+    conCondicion(null);
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+  });
+});

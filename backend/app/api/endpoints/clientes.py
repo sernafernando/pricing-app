@@ -23,7 +23,7 @@ from app.models.tb_fiscal_class import TBFiscalClass
 from app.models.tb_branch import TBBranch
 from app.models.tb_salesman import TBSalesman
 from app.schemas.cliente_contacto import VendedorClienteOut
-from app.services import cliente_contacto, clientes_correcciones, clientes_gbp_sync
+from app.services import cliente_contacto, clientes_condicion_iva, clientes_correcciones, clientes_gbp_sync
 from app.services.clientes_busqueda import condicion_busqueda
 from app.services.partner_tax import refresh as partner_tax_refresh
 from app.services.partner_tax import registry as partner_tax_registry
@@ -87,6 +87,8 @@ class ClienteResponse(BaseModel):
     vendedor_cliente: Optional[VendedorClienteOut] = None
     # The card only: what was corrected here and GBP changed afterwards.
     correcciones_reemplazadas: list[CorreccionReemplazadaOut] = []
+    # The card only: the IVA condition GBP has, when the one of this customer is ours (`fc_desc`) and not GBP's.
+    condicion_en_gbp: Optional[str] = None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -424,6 +426,10 @@ def obtener_cliente(
         vendedor_cliente=_vendedor_cliente(db, result.cust_id, current_user) if comp_id == 1 else None,
         correcciones_reemplazadas=clientes_correcciones.reemplazadas(db, cust_id) if comp_id == 1 else [],
     )
+    condicion = clientes_condicion_iva.corregida_sobre_gbp(db, cust_id) if comp_id == 1 else None
+    if condicion is not None:
+        respuesta.fc_id, respuesta.fc_desc = condicion.fc_id, condicion.condicion_fiscal
+        respuesta.condicion_en_gbp = condicion.condicion_origen
     cuit = None
     if comp_id == 1:
         with partner_tax_registry.best_effort(db, "the card refresh"):

@@ -36,7 +36,7 @@ from app.core.constants import BUSINESS_TIMEZONE
 from app.core.logging import get_logger
 from app.models.tb_customer import TBCustomer
 from app.models.worker_job_state import WorkerJobState
-from app.services import clientes_correcciones
+from app.services import clientes_condicion_iva, clientes_correcciones
 from app.services.erp_worker_client import ERPWorkerClient
 from app.services.gbp.lectura import LecturaGbpInvalida, filas_con_id
 
@@ -191,6 +191,11 @@ def guardar(db: Session, filas: Iterable[tuple[int, dict[str, Any]]]) -> Resulta
             total.actualizados += parte.actualizados
             total.rechazados += parte.rechazados
         db.commit()
+    try:
+        clientes_condicion_iva.comparar_con_gbp(db)
+    except Exception:  # noqa: BLE001 - the customers are saved; the next run compares again
+        db.rollback()
+        logger.exception("clientes GBP: no se pudo comparar la condición de los creados en Pricing")
     return total
 
 

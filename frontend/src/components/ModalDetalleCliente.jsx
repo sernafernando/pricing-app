@@ -365,6 +365,11 @@ export default function ModalDetalleCliente({ cliente, onClose, onActualizar }) 
               <div className={styles.field}>
                 <label>Condición Fiscal</label>
                 <span className={styles.value}>{cliente.fc_desc || '-'}</span>
+                {cliente.condicion_en_gbp && (
+                  <p role="status" className={styles.avisoGbp}>
+                    En GBP figura como {cliente.condicion_en_gbp}. Corregilo en GBP: sus facturas usan ese dato.
+                  </p>
+                )}
               </div>
 
               <div className={styles.field}>
