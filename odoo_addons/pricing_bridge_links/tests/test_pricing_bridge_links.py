@@ -304,8 +304,19 @@ class TestLoadCustomers(TransactionCase):
         contact.name = "Demo renamed"
         with self.assertRaises(AccessError):
             contact.pricing_block = False
-        contact.write({"pricing_block": "no_document", "pricing_load_created": True})  # as merging contacts does
-        self.assertEqual(contact.pricing_block, "no_document")
+
+    def test_merging_a_duplicate_leaves_the_block_of_the_contact_that_stays(self):
+        self.partners.pricing_load_customers([self._customer(900001, pricing_block="no_document")])
+        blocked = self._contact(900001)
+        good, other = self.env["res.partner"].create([{"name": "Demo good"}, {"name": "Demo other"}])
+        merge = self.env["base.partner.merge.automatic.wizard"].with_user(self.person)
+        merge._merge([blocked.id, other.id], blocked)
+        self.assertEqual((blocked.pricing_block, blocked.pricing_load_created), ("no_document", True))
+        duplicate = self.env["res.partner"].create(
+            {"name": "Demo", "pricing_block": "no_document", "pricing_load_created": True}
+        )
+        merge._merge([duplicate.id, good.id], good)
+        self.assertEqual((good.pricing_block, good.pricing_load_created), (False, False))
 
     def test_the_contact_search_has_its_text_indexes(self):
         self.env.cr.execute("SELECT indexname FROM pg_indexes WHERE indexname LIKE 'res_partner_pricing_%_trgm'")

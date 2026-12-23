@@ -60,10 +60,15 @@ class ResPartner(models.Model):
             self.env.cr.execute(query)
 
     def write(self, vals):
-        # Whoever edits contacts could lift the block otherwise. The same value goes through: merging contacts writes it.
-        if "pricing_block" in vals and not self.env.su and not self.env.user.has_group(LOADER_GROUP):
-            if any(c.pricing_block and c.pricing_block != vals["pricing_block"] for c in self):
+        """Only Pricing says who cannot be invoiced and which contacts a load made. A person is refused a change of the
+        block; otherwise both fields are left as they are, because merging contacts fills the empty fields of the one
+        that stays with those of its duplicate, and neither is the duplicate's to give."""
+        own = {"pricing_block", customers.CREATED} & vals.keys()
+        if own and not self.env.su and not self.env.user.has_group(LOADER_GROUP):
+            block = vals.get("pricing_block") or False
+            if "pricing_block" in own and any(c.pricing_block and c.pricing_block != block for c in self):
                 raise AccessError(_("Only Pricing says when this customer can be invoiced."))
+            vals = {name: value for name, value in vals.items() if name not in own}
         return super().write(vals)
 
     def _pricing_block_text(self):
@@ -99,7 +104,7 @@ class ResPartner(models.Model):
             lambda new: contacts.create(new).ids,
             lambda contact_id, values: contacts.browse(contact_id).write(values),
             self.env.cr.savepoint,
-            (UserError, IntegrityError, DataError),
+            (UserError, RedirectWarning, IntegrityError, DataError),
             AccessError,
         )
 

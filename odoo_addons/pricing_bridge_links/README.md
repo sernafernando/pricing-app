@@ -40,7 +40,7 @@ Version 18.0.1.5.0 adds, on `res.partner`:
 |---|---|
 | `pricing_load_customers(batch)` | Up to 200 customers, each a dictionary with `pricing_cust_id` and the fields to keep equal. Creates the missing contacts (archived too, with `active`), writes only what changed. Answers one line per customer: its contact's id and whether a load made it, or its error |
 | `pricing_unload_customers(pairs)` | Undo, for `[pricing_cust_id, contact id]` of contacts the load created. Deletes the ones nobody used; archives those with an invoice, a task, an event, a message, an activity, a file or anything else pointing to them. One that cannot be archived (a person signs in with it) stays as it is and is reported as `kept` |
-| `pricing_block` (Char) | Why Pricing does not invoice the customer. `pricing_bridge_invoice` refuses to post its invoices. Only the loader group lifts or changes it |
+| `pricing_block` (Char) | Why Pricing does not invoice the customer. `pricing_bridge_invoice` refuses to post its invoices. Only the loader group changes it; merging contacts leaves the one that stays as it was |
 | `pricing_load_created` (Boolean) | A load created the contact, so undoing it may delete it |
 | Five text indexes (`pg_trgm`) | On the five columns Odoo looks in when a contact is searched. If one is missing, PostgreSQL reads the whole table |
 
