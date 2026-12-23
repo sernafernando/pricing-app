@@ -119,6 +119,10 @@ describe('first load script', () => {
     expect(etiquetas(doc).nombre).toBe('Fichaje');
   });
 
+  it('leaves alone the other pages the dev server transforms, such as the visual tests\' own page', () => {
+    expect(plugin('serve').transformIndexHtml.handler('<html></html>')).toBe('<html></html>');
+  });
+
   it('fails the build when index.html loses the marker', () => {
     expect(() => plugin('build').transformIndexHtml.handler('<html></html>')).toThrow(/pwa-apps/);
   });

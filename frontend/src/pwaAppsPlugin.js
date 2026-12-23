@@ -23,7 +23,11 @@ export function pwaAppsPlugin() {
     transformIndexHtml: {
       order: 'post',
       handler(html) {
-        if (!html.includes(MARCA)) throw new Error(`index.html has no ${MARCA} marker`);
+        if (!html.includes(MARCA)) {
+          // The dev server also transforms pages that are not ours (Vitest's browser tester); a build has only index.html.
+          if (build) throw new Error(`index.html has no ${MARCA} marker`);
+          return html;
+        }
         return html.replace(MARCA, () => (build ? `<script src="/${fileName}"></script>` : `<script>${source}</script>`));
       },
     },
