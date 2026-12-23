@@ -7,6 +7,7 @@
 - `POST /ventas-fuera-pedidos/calcular`: what the prices typed are worth, or the order's price or markup spread over
   its lines. It saves nothing.
 - `GET /ventas-fuera-pedidos`: the loaded sales with their lines and totals.
+- `GET /ventas-fuera-pedidos/{id}`: one of them. Its chat and history: `routers/document_messages`.
 - `POST /ventas-fuera-pedidos` and `PUT /ventas-fuera-pedidos/{id}`: save a draft, or correct it whole. 403: another
   seller's; 409: somebody else changed it, or it is not a draft any more; 422: what is wrong, for the operator.
 
@@ -112,6 +113,13 @@ def calcular(datos: CalculoIn, db: Session = Depends(get_db), usuario: Usuario =
 def listar(db: Session = Depends(get_db), usuario: Usuario = Depends(_puede)) -> PedidosOut:
     """The loaded sales, newest first; a user with a seller of their own sees only theirs."""
     return servicio.listar(db, usuario)
+
+
+@router.get("/{pedido_id}", response_model=PedidoOut)
+def leer(pedido_id: Id, db: Session = Depends(get_db), usuario: Usuario = Depends(_puede)) -> PedidoOut:
+    """One sale, for a link that opens it."""
+    with _errores():
+        return servicio.leer(db, usuario, pedido_id)
 
 
 @router.post("", response_model=PedidoOut, status_code=status.HTTP_201_CREATED)

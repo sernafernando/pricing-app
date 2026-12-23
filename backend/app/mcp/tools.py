@@ -43,9 +43,14 @@ USUARIOS_ADMIN = "user, role and permission administration; never through an ass
 CONFIG_KV = "admins' free key/value settings store: nothing keeps credentials out of it"
 ACTIVIDAD_STAFF = "which staff member did what and when (staff activity audit, not business data)"
 VENTA_EN_PRUEBAS = "sale entry still in tests (Odoo in homologation, admins only); it carries customers' documents"
+CHAT_INTERNO = "what the staff write to each other on a sale still in tests, and its files"
 ARCHIVO_ZPL = "label file (ZPL) for the printer, not data"
 EXCLUDED_ROUTES: dict[str, str] = {
     "/api/ventas-fuera-pedidos": VENTA_EN_PRUEBAS,
+    "/api/ventas-fuera-pedidos/{pedido_id}": VENTA_EN_PRUEBAS,
+    "/api/document-messages/{document_kind}/{document_id}": CHAT_INTERNO,
+    "/api/document-messages/{document_kind}/{document_id}/people": CHAT_INTERNO,
+    "/api/document-messages/attachments/{attachment_id}": CHAT_INTERNO,
     "/api/ventas-fuera-pedidos/opciones": VENTA_EN_PRUEBAS,
     "/api/ventas-fuera-pedidos/clientes": VENTA_EN_PRUEBAS,
     "/api/ventas-fuera-pedidos/clientes/{cust_id}": VENTA_EN_PRUEBAS,
