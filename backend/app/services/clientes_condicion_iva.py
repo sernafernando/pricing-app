@@ -230,9 +230,9 @@ def comparar_con_gbp(db: Session) -> None:
     another condition by itself (23/12: the only one there was, as Responsable Inscripto), and has no service to
     correct it. The first time GBP's own data is seen, a different one leaves ours as a correction over it; the first
     one seen is kept in `condicion_origen` either way. After that, a change in GBP is somebody's and enters (owner's
-    rule). Commits."""
+    rule). With a CUIT in GBP it is no longer a DNI customer: GBP's condition rules. Commits."""
     filas = db.execute(
-        select(OdooCliente, TBFiscalClass.fc_desc, ClienteCondicionIva)
+        select(OdooCliente, TBFiscalClass.fc_desc, TBCustomer.cust_taxnumber, ClienteCondicionIva)
         .join(TBCustomer, (TBCustomer.comp_id == COMP_ID) & (TBCustomer.cust_id == OdooCliente.pricing_cust_id))
         .join(TBFiscalClass, TBFiscalClass.fc_id == TBCustomer.fc_id)
         .outerjoin(ClienteCondicionIva, ClienteCondicionIva.cust_id == OdooCliente.pricing_cust_id)
@@ -244,19 +244,22 @@ def comparar_con_gbp(db: Session) -> None:
             TBFiscalClass.fc_desc.is_not(None),
         )
     ).all()
-    for propio, en_gbp, estado in filas:
+    for propio, en_gbp, documento, estado in filas:
         cust_id = propio.pricing_cust_id
+        con_cuit = len(_digitos(documento)) == 11
         if estado is None:
             if canonical_condicion_iva(propio.condicion_fiscal) != CONDICION_CONSUMIDOR_FINAL:
                 continue
             valores = {"cust_id": cust_id, "condicion_origen": en_gbp}
-            if not _mismo(propio.condicion_fiscal, en_gbp):
+            if con_cuit:
+                propio.condicion_fiscal = en_gbp.strip()[:_LARGO_CONDICION]
+            elif not _mismo(propio.condicion_fiscal, en_gbp):
                 fc_id, nuestra = etiquetas_fiscales(db)[CONDICION_CONSUMIDOR_FINAL]
                 valores |= {"condicion_fiscal": nuestra, "fc_id": fc_id}
                 logger.warning("clientes: GBP stored cust_id=%s as %r, created here as %r", cust_id, en_gbp, nuestra)
             # Two syncs may compare the same customer at once.
             db.execute(insert(ClienteCondicionIva.__table__).values(valores).on_conflict_do_nothing())
-        elif not _mismo(en_gbp, estado.condicion_origen):
+        elif not _mismo(en_gbp, estado.condicion_origen) or (con_cuit and estado.condicion_fiscal):
             propio.condicion_fiscal = en_gbp.strip()[:_LARGO_CONDICION]
             estado.condicion_fiscal, estado.fc_id, estado.condicion_origen = None, None, en_gbp
     db.commit()

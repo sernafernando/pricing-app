@@ -175,3 +175,37 @@ def test_a_new_customer_with_a_nameless_condition_is_not_compared_yet(db: Sessio
     en_gbp(gbp, 99)
     leer(db)
     assert db.get(ClienteCondicionIva, CLIENTE) is None
+
+
+CUIT = "30-12345678-1"
+
+
+def test_a_cuit_put_in_gbp_drops_our_consumidor_final(db: Session, gbp: Gbp) -> None:
+    """It is a company now: invoiced as Consumidor Final it would be wrong, with GBP's condition unchanged too."""
+    creado_en_pricing(db)
+    en_gbp(gbp)
+    leer(db)
+    assert vale(db)[0] == "Consumidor Final"
+    gbp.editar(CLIENTE, hace(minutes=20), cust_taxNumber=CUIT)
+    leer(db)
+    assert vale(db) == ("IVA Responsable Inscripto", "IVA Responsable Inscripto", None)
+    leer(db)  # and it stays dropped
+    assert vale(db) == ("IVA Responsable Inscripto", "IVA Responsable Inscripto", None)
+
+
+def test_a_cuit_already_there_in_the_first_read_leaves_gbps_condition(db: Session, gbp: Gbp) -> None:
+    creado_en_pricing(db)
+    en_gbp(gbp)
+    gbp.editar(CLIENTE, hace(minutes=50), cust_taxNumber=CUIT)
+    leer(db)
+    assert vale(db) == ("IVA Responsable Inscripto", "IVA Responsable Inscripto", None)
+
+
+def test_another_dni_or_none_in_gbp_keeps_ours(db: Session, gbp: Gbp) -> None:
+    creado_en_pricing(db)
+    en_gbp(gbp)
+    leer(db)
+    for minutos, documento in ((20, "12.345.679"), (10, None)):
+        gbp.editar(CLIENTE, hace(minutes=minutos), cust_taxNumber=documento)
+        leer(db)
+        assert vale(db) == ("Consumidor Final", "Consumidor Final", "IVA Responsable Inscripto")
