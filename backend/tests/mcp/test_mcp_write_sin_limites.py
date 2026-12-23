@@ -1064,3 +1064,27 @@ def test_undo_says_nothing_when_no_web_price_was_left_behind(mcp_client, conn, d
     planned = _cambiar(mcp_client, conn, tool, args)
     fila = _deshacer_sin(mcp_client, conn, db, planned["plan_id"], 9100, None if caso == "con_costo" else "costo")
     assert not fila["detalle"]
+
+
+def test_a_failed_check_of_the_web_price_does_not_turn_the_undo_into_an_error(mcp_client, conn, db, monkeypatch):
+    from app.mcp.write import live
+
+    def falla(*args: Any) -> None:
+        raise RuntimeError("boom")
+
+    _con_precio(db, participa=True)
+    before = _precios(db)
+    planned = _cambiar(mcp_client, conn, *CAMBIOS[0][:2])
+    monkeypatch.setattr(live, "web_sin_recalcular", falla)
+    fila = _deshacer_sin(mcp_client, conn, db, planned["plan_id"], 9100, None)
+    assert "no se pudo comprobar" in fila["detalle"] and _precios(db) == before
+
+
+def test_undo_tells_a_following_web_price_that_never_had_a_percentage(mcp_client, conn, db):
+    _con_precio(db)
+    pricing = _pricing(db, 9100)
+    pricing.participa_web_transferencia, pricing.porcentaje_markup_web = True, None
+    db.commit()
+    planned = _cambiar(mcp_client, conn, *CAMBIOS[0][:2])
+    fila = _deshacer_sin(mcp_client, conn, db, planned["plan_id"], 9100, None)
+    assert "sigue sin precio" in fila["detalle"] and "no tiene % de Web Transferencia" in fila["detalle"]
