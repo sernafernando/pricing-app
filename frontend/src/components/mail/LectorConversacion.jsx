@@ -121,7 +121,8 @@ export default function LectorConversacion({
 
   const alternar = (id) => {
     if (abiertos.has(id)) setAbiertos((a) => new Set([...a].filter((x) => x !== id)));
-    else if (contenidos[id]) setAbiertos((a) => new Set([...a, id]));
+    // Marked unread since it was fetched: opening it reads it again.
+    else if (contenidos[id] && !sinLeer(lista.find((m) => m.id === id))) setAbiertos((a) => new Set([...a, id]));
     else abrir([id]);
     onFoco(id);
   };

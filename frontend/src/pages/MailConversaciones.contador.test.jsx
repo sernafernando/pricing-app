@@ -46,6 +46,8 @@ const responder = (url) => {
   if (url === '/mail/buzones/1/carpetas') return NOMBRES.map((nombre) => ({ nombre, destino: true }));
   if (url === '/mail/carpetas')
     return NOMBRES.map((nombre) => ({ buzon_id: 1, nombre, delimitador: '.', papelera: false, enviados: nombre.endsWith('Sent'), no_leidos: contar(nombre) }));
+  if (url === '/mail/posicion') return { offset: 0 };
+  if (url === '/mail/mensajes') return { total: servidor.length, no_leidos: contar('INBOX'), mensajes: servidor.map((m) => ({ ...m })) };
   if (url === '/mail/conversaciones') return { total: 2, no_leidos: contar('INBOX'), conversaciones: conversaciones() };
   const id = Number(url.match(/\d+/)[0]);
   const m = servidor.find((x) => x.id === id);
@@ -165,5 +167,39 @@ describe('grouped, the unread circles', () => {
     await waitFor(() => expect(filaDe('Factura')).toHaveAttribute('data-leido', 'true'));
     await waitFor(() => expect(circulos()).toEqual([2, 2, 1]));
     expect(listas()).toBe(antes);
+  });
+
+  it('a mail marked unread and opened again in the reader is read again', async () => {
+    await abrir();
+    fireEvent.click(filaDe('Factura'));
+    await screen.findByText('cuerpo 5');
+    await waitFor(() => expect(circulos()).toEqual([2, 2, 1]));
+    fireEvent.click(screen.getByRole('checkbox', { name: /^Seleccionar .*Factura/ }));
+    boton('Marcar no leído');
+    await waitFor(() => expect(filaDe('Factura')).toHaveAttribute('data-leido', 'false'));
+    const linea = () => within(screen.getByRole('article')).getByRole('button', { name: /Ana Prueba/ });
+    await waitFor(() => expect(linea()).toHaveTextContent('No leído'));
+    fireEvent.click(linea()); // folded
+    fireEvent.click(linea());
+    await waitFor(() => expect(linea()).not.toHaveTextContent('No leído'));
+    await waitFor(() => expect(circulos()).toEqual([2, 2, 1]));
+    expect(servidor.find((m) => m.id === 5).leido).toBe(true);
+  });
+
+  it('the saved choice arriving late does not undo the one just made', async () => {
+    const p = puerta();
+    frenar['/mail/preferencias'] = p.promesa;
+    render(
+      <MemoryRouter initialEntries={['/mail']}>
+        <MailBandeja />
+      </MemoryRouter>,
+    );
+    const tilde = await screen.findByRole('checkbox', { name: 'Agrupar por conversación' });
+    fireEvent.click(tilde);
+    await waitFor(() => expect(tilde).toBeChecked());
+    fireEvent.click(tilde);
+    await waitFor(() => expect(tilde).not.toBeChecked());
+    await act(async () => p.ok());
+    expect(tilde).not.toBeChecked();
   });
 });

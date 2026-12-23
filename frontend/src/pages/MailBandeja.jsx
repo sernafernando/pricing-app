@@ -106,6 +106,7 @@ export default function MailBandeja() {
   const [conversacion, setConversacion] = useState(null); // open in the reader: {llave, mensajeId, enfocar, foco}
   const [errorVista, setErrorVista] = useState(null); // apart from `error`, which every load clears
   const [irA, setIrA] = useState(null); // {id, agrupar}: the mail to bring into view after switching
+  const eligioVista = useRef(false); // ticked or unticked already: the saved choice, still on its way, no longer counts
   const cargas = useRef(0);
   const columna = useRef(null);
   // What the lists said of each mail: {clave (grouped only), enviado, buzon_id}, for a selection across pages.
@@ -113,7 +114,7 @@ export default function MailBandeja() {
   useEffect(() => {
     api
       .get('/mail/preferencias')
-      .then(({ data }) => data?.agrupar === true && setAgrupar(true))
+      .then(({ data }) => data?.agrupar === true && !eligioVista.current && setAgrupar(true))
       .catch(() => {}); // the plain list, as always
   }, []);
   const [error, setError] = useState(null);
@@ -307,6 +308,7 @@ export default function MailBandeja() {
     return deLaPagina(id)?.coincidencias.at(-1) ?? id;
   };
   const cambiarVista = async (valor) => {
+    eligioVista.current = true;
     const id = mailDeReferencia();
     setCambiando(true);
     setErrorVista(null);
