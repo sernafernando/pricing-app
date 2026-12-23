@@ -4,7 +4,7 @@
 
 ## Resumen ejecutivo
 
-Desde ChatGPT, Claude u otra IA conectada ahora podés pedir cualquier precio: bajas, subas, primeras cargas o markup negativo, en Clásica, cuotas, PVP, mayorista, Sugerido y Web Transferencia. El plan te avisa lo que conviene mirar, confirmás una sola vez y se aplica. Y todo se puede deshacer.
+Desde ChatGPT, Claude u otra IA conectada ahora podés pedir cualquier precio: bajas, subas, primeras cargas o markup negativo, en Clásica, cuotas, PVP, mayorista, Sugerido y Web Transferencia. El plan te avisa lo que conviene mirar, confirmás una sola vez y se aplica. Si te equivocaste, lo deshacés.
 
 ## Qué cambia
 
@@ -14,7 +14,7 @@ Desde ChatGPT, Claude u otra IA conectada ahora podés pedir cualquier precio: b
 - **Sugerido por precio o markup final**: podés pedir "dejalo en $150.000" o "que quede en 37%", además del markup que se suma a la Clásica.
 - **Web Transferencia**: se puede cargar el primer precio y activar la participación, si lo pedís.
 - **Si algo cambió después del plan**, la IA te muestra un plan nuevo listo para confirmar.
-- **Deshacer sirve para todo**: también para Sugerido, Web Transferencia y primera Clásica, de a uno o la orden entera.
+- **Deshacer cubre todas las listas**: también Sugerido, Web Transferencia y primera Clásica, de a uno o la orden entera. No pisa un precio que alguien cambió después.
 
 ## Cómo se usa
 

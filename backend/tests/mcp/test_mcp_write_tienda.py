@@ -391,7 +391,7 @@ def test_a_used_token_writes_nothing_again(mcp_client, conn, db, tool):
     assert stored(db) == before and db.query(McpWriteAction).count() == 1
 
 
-# ---------------------------------------------------------------- undo is not offered, routes, catalog
+# ---------------------------------------------------------------- undo is offered, routes, catalog
 
 
 def test_tienda_actions_are_undoable(mcp_client, conn, db):

@@ -18,10 +18,18 @@ const mensajeError = (err) =>
   (typeof err?.response?.data?.detail === 'string' ? err.response.data.detail : null) ||
   'No se pudo aprobar el plan. Probá de nuevo.';
 
-// One line per product: when a Sugerido order also loads the first Clásica, the Clásica row already shows both.
+// One line per product: when a Sugerido order also loads the first Clásica, the Clásica row already has both prices, so
+// the Sugerido row only adds the notes the Clásica one does not have.
 const filasPorProducto = (filas) => {
-  const conClasica = new Set(filas.filter((f) => f.accion === 'precio_primera_clasica').map((f) => f.objetivo));
-  return filas.filter((f) => f.accion === 'precio_primera_clasica' || !conClasica.has(f.objetivo));
+  const esClasica = (f) => f.accion === 'precio_primera_clasica';
+  const conClasica = new Set(filas.filter(esClasica).map((f) => f.objetivo));
+  return filas
+    .filter((f) => esClasica(f) || !conClasica.has(f.objetivo))
+    .map((fila) => {
+      const sugerido = esClasica(fila) && filas.find((f) => f.objetivo === fila.objetivo && !esClasica(f));
+      const nota = sugerido && (sugerido.detalle || sugerido.aviso);
+      return nota && nota !== fila.detalle ? { ...fila, notaSugerido: `Sugerido: ${nota}` } : fila;
+    });
 };
 
 // What each column shows: the Sugerido row of a product that already has Clásica carries only Sugerido values.
@@ -151,6 +159,7 @@ export default function PlanesPorAprobar() {
                         {fila.estado === 'lista' ? 'Se carga' : 'No se carga'}
                         {fila.detalle && <span className={styles.secundario}>{fila.detalle}</span>}
                         {fila.aviso && <span className={styles.secundario}>{fila.aviso}</span>}
+                        {fila.notaSugerido && <span className={styles.secundario}>{fila.notaSugerido}</span>}
                       </td>
                     </tr>
                   );

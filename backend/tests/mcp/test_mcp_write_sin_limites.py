@@ -8,7 +8,7 @@ endpoints (isolated SQLite test DB, costo SI 'lista' stand-in):
   in between are filled in to match its ranges (2/4/1 and 7/3/4/1).
 - 11 Sugeridos of products with cost and no Clásica: the same order loads the Clásica at the markup the person says
   and the Sugerido on top, on one confirmation.
-- 4 Web Transferencia increases the order's own invented `max_cambio_pct` 10 refused.
+- besides those 33, 4 Web Transferencia increases the order's own invented `max_cambio_pct` 10 refused.
 
 Costs and markups are invented."""
 
@@ -280,9 +280,16 @@ def test_a_clasica_that_was_not_loaded_leaves_its_sugerido_unwritten(mcp_client,
 
 def test_an_existing_clasica_is_not_touched(mcp_client, conn, db, puede_aprobar):
     _seed(db, 9100)
+    _pricing(db, 9100).precio_lista_ml = 1_500_000.0
+    db.commit()
+    before = _estado(db, 9100)
     planned = plan(mcp_client, conn, SUGERIDO, [{"item_id": 9100, "markup_sugerido": 7, "markup_clasica": 30}])
     [fila] = planned["filas"]
     assert fila["accion"] == "tienda_sugerido" and "ya_tiene_clasica" in fila["aviso"]
+    _, result = apply(mcp_client, conn, SUGERIDO, planned)
+    assert result["resumen"] == {"ok": 1}
+    after = _estado(db, 9100)
+    assert after["clasica"] == 1_500_000 and after["markup_calculado"] == before["markup_calculado"]
 
 
 def test_without_the_approver_permission_the_pair_waits_for_the_app(mcp_client, conn, db):

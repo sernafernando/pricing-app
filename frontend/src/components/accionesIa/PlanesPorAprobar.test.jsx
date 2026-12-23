@@ -78,13 +78,14 @@ describe('PlanesPorAprobar', () => {
 
   it('shows one line per product when the order also sets its Sugerido', async () => {
     const [clasica] = PLAN.filas;
-    const sugerido = { ...clasica, accion: 'tienda_sugerido', despues: { precio: 171000, markup_total: 37 } };
+    const sugerido = { ...clasica, accion: 'tienda_sugerido', despues: { precio: 171000, markup_total: 37 }, aviso: 'a_perdida: x' };
     api.get.mockResolvedValue({
       data: { items: [{ ...PLAN, tool: 'tienda_sugerido_cambiar', filas: [clasica, sugerido] }] },
     });
     render(<PlanesPorAprobar />);
     expect(await screen.findByText('Cambiar Sugerido (Tienda)')).toBeInTheDocument();
     expect(screen.getAllByText(clasica.objetivo_label)).toHaveLength(1);
+    expect(screen.getByText('Sugerido: a_perdida: x')).toBeInTheDocument();
   });
 
   it('shows each price in its own column, with the warnings of the plan', async () => {

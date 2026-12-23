@@ -244,8 +244,10 @@ def test_unreadable_band_is_a_warning_on_a_price(mcp_client, conn, fake_app, wri
     assert plan["filas"][0]["aviso"].startswith("banda_no_disponible")
 
 
-@pytest.mark.parametrize("band", [(40.0, 50.0), criteria.UNAVAILABLE])
-def test_the_c1_band_is_a_warning_on_a_promo_too(mcp_client, conn, fake_app, write_enabled, monkeypatch, band):
+@pytest.mark.parametrize(
+    ("band", "aviso"), [((40.0, 50.0), "fuera_de_banda"), (criteria.UNAVAILABLE, "banda_no_disponible")]
+)
+def test_the_c1_band_is_a_warning_on_a_promo_too(mcp_client, conn, fake_app, write_enabled, monkeypatch, band, aviso):
     fake_app.promos["MLA1"] = [promo("P1", "SMART", "candidate", 900.0)]
     seen = []
     monkeypatch.setattr(criteria, "band_for", lambda db, target: seen.append(target) or band)
@@ -256,7 +258,7 @@ def test_the_c1_band_is_a_warning_on_a_promo_too(mcp_client, conn, fake_app, wri
         {"modo": "plan", "items": [{"mla": "MLA1", "promotion_id": "P1", "promotion_type": "SMART"}], "motivo": "x"},
     )
     assert plan["plan_id"] and plan["filas"][0]["estado"] == "lista"
-    assert plan["filas"][0]["aviso"].startswith(("fuera_de_banda", "banda_no_disponible"))
+    assert plan["filas"][0]["aviso"].startswith(aviso)
     assert seen == [{"accion": "promo_aplicar", "objetivo": "MLA1"}]
 
 
