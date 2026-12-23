@@ -1015,7 +1015,7 @@ def _parse_sold_month(sold_month: str) -> Tuple[datetime, datetime]:
         next_month_start = datetime.combine(date(year, month, days_in_month) + timedelta(days=1), time.min, tzinfo=tz)
     except (ValueError, OverflowError) as e:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=f"sold_month inválido (esperado YYYY-MM): {sold_month!r}",
         ) from e
 
@@ -1143,7 +1143,7 @@ def _parse_date_range(date_from: Optional[str], date_to: Optional[str]) -> Optio
             return date(int(year_str), int(month_str), int(day_str))
         except (ValueError, OverflowError, TypeError) as e:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail=f"{field} inválido (esperado YYYY-MM-DD): {value!r}",
             ) from e
 
@@ -1171,7 +1171,7 @@ def _parse_date_range(date_from: Optional[str], date_to: Optional[str]) -> Optio
 
     if start >= end:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=f"date_from ({date_from!r}) es posterior a date_to ({date_to!r})",
         )
     return start, end
@@ -1430,7 +1430,7 @@ def listar_ventas(
     ver_costos = _ve_costos(db, current_user)
     if sort in COST_SORTS and not tp_solo and not ver_costos:
         # Same refusal (status and shape) as `tplink.solo`'s in `_sales_page`.
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=f"sort inválido: {sort!r}")
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=f"sort inválido: {sort!r}")
     response = _sales_page(
         db,
         operation_status_filter=operation_status_filter,
@@ -1529,23 +1529,23 @@ def _sales_page(
 
     if operation_status_filter is not None and operation_status_filter not in OPERATION_STATUSES:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=f"operation_status inválido: {operation_status_filter}",
         )
     if goods_status_filter is not None and goods_status_filter not in GOODS_STATUSES:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=f"goods_status inválido: {goods_status_filter}",
         )
 
     if sort not in SALE_SORTS:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=f"sort inválido: {sort!r} (esperado uno de {', '.join(SALE_SORTS)})",
         )
     if tp_solo and sort == SORT_BY_TOTAL_GAUSS:
         # Sorting by Total Gauss would leak its order even with the figure hidden.
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=f"sort inválido: {sort!r}")
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=f"sort inválido: {sort!r}")
 
     # `date_from`/`date_to` win over `sold_month`. The month filter is the
     # older, coarser shape of the same idea and is kept so a bookmarked URL
@@ -2233,7 +2233,7 @@ def exportar_ventas(
         keys = _sales_page(first_db, **filters, limit=EXPORT_MAX_GROUPS + 1, keys_only=True)
         if len(keys) > EXPORT_MAX_GROUPS:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail=(
                     f"Son más de {EXPORT_MAX_GROUPS} ventas, demasiadas para exportar de una vez. "
                     "Acotá los filtros, por ejemplo con un rango de fechas."
@@ -2736,12 +2736,12 @@ def sales_kpis(
 
     if operation_status_filter is not None and operation_status_filter not in OPERATION_STATUSES:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=f"operation_status inválido: {operation_status_filter}",
         )
     if goods_status_filter is not None and goods_status_filter not in GOODS_STATUSES:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=f"goods_status inválido: {goods_status_filter}",
         )
 

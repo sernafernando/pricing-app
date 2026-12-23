@@ -263,12 +263,12 @@ _SYNC_STATUS_TO_HTTP = {
     # user WITHOUT permission must not get the same answer, or the UI cannot
     # tell "ask for access" from "this is switched off".
     "disabled": status.HTTP_503_SERVICE_UNAVAILABLE,
-    "rejected_not_eligible": status.HTTP_422_UNPROCESSABLE_ENTITY,
+    "rejected_not_eligible": status.HTTP_422_UNPROCESSABLE_CONTENT,
     "rejected_read_unavailable": status.HTTP_503_SERVICE_UNAVAILABLE,
     # Transient, like the read failure — not a 422 about the account.
     "rejected_eligibility_unknown": status.HTTP_503_SERVICE_UNAVAILABLE,
     "divergence": status.HTTP_409_CONFLICT,
-    "rejected_by_proxy": status.HTTP_422_UNPROCESSABLE_ENTITY,
+    "rejected_by_proxy": status.HTTP_422_UNPROCESSABLE_CONTENT,
     # Neither of these is a success: the write's real outcome is unknown and a
     # human has to reconcile before anything else is attempted.
     "submitted_unconfirmed": status.HTTP_502_BAD_GATEWAY,

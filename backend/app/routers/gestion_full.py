@@ -443,7 +443,7 @@ def post_pm_ready(
         ) from None
     except ValueError as exc:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=str(exc),
         ) from None
     return {
@@ -560,7 +560,7 @@ def post_package_line(
     )
     if ready is None:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="la línea debe estar cerrada por el PM (ready)",
         )
     pkg = get_or_create_open_package(db, usuario=current_user)
@@ -583,7 +583,7 @@ def post_package_line(
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from None
     except ValueError as exc:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=str(exc),
         ) from None
     return serialize_package_line(db, line)
@@ -617,7 +617,7 @@ def patch_package_qty_export(
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from None
     except ValueError as exc:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=str(exc),
         ) from None
     return serialize_package_line(db, line)
@@ -722,7 +722,7 @@ def get_envio_export_ops(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from None
     except ValueError as exc:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=str(exc),
         ) from None
     safe = "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in inbound_id.strip())[:48]
@@ -760,7 +760,7 @@ def post_assign_inbound(
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from None
     except ValueError as exc:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=str(exc),
         ) from None
     except LookupError as exc:
@@ -789,7 +789,7 @@ def post_remove_package_lines(
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from None
     except ValueError as exc:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=str(exc),
         ) from None
     except LookupError as exc:
@@ -837,7 +837,7 @@ def get_package_export_ml(
         payload = build_ml_full_xlsx(db, pkg)
     except ValueError as exc:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=str(exc),
         ) from None
     except FileNotFoundError as exc:
@@ -872,7 +872,7 @@ def get_package_export_ops(
         payload = build_ops_ean_xlsx(db, pkg)
     except ValueError as exc:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=str(exc),
         ) from None
     mark_package_exported(db, pkg, usuario_id=int(current_user.id))
@@ -1009,7 +1009,7 @@ def post_refresh_inbound(
 
     if is_synthetic_inventory_id(inventory_id):
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Clave sintética NOINV no tiene Código ML para refrescar inbound",
         )
 

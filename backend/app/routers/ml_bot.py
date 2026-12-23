@@ -744,7 +744,7 @@ def contexto_de_ordenes(
         return OrderContextResponse(contexts={})
     if len(wanted) > _ORDER_CONTEXT_MAX_PACKS:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=f"Demasiados pack_ids (máximo {_ORDER_CONTEXT_MAX_PACKS})",
         )
 

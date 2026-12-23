@@ -183,7 +183,7 @@ def _check_mensajeria(db: Session, vista: str, payload: Optional[dict]) -> None:
     )
     if not activa:
         raise api_error(
-            status.HTTP_422_UNPROCESSABLE_ENTITY, ErrorCode.VALIDATION_ERROR, "La mensajería no existe o está inactiva"
+            status.HTTP_422_UNPROCESSABLE_CONTENT, ErrorCode.VALIDATION_ERROR, "La mensajería no existe o está inactiva"
         )
 
 
