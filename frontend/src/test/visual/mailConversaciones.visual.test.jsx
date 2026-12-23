@@ -8,7 +8,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render } from 'vitest-browser-react';
 import { page, userEvent } from 'vitest/browser';
-import { MemoryRouter } from 'react-router-dom';
+import { BrowserRouter } from 'react-router-dom';
 import { setTheme } from './visualHelpers';
 import api from '../../services/api';
 import MailBandeja from '../../pages/MailBandeja';
@@ -78,6 +78,7 @@ const DIRECCIONES = [
 let pagina;
 beforeEach(() => {
   vi.clearAllMocks();
+  window.history.replaceState(null, '', '/mail');
   pagina = { total: 128, no_leidos: 2, conversaciones: CONVERSACIONES };
   api.put.mockResolvedValue({ data: {} });
   api.post.mockImplementation((url) =>
@@ -93,7 +94,7 @@ beforeEach(() => {
     if (url === '/mail/mis-buzones') return Promise.resolve({ data: [{ id: 1, direccion: 'ventas@example.com', nombre: 'Ventas' }] });
     if (url === '/mail/carpetas')
       return Promise.resolve({ data: [['INBOX', false], ['INBOX.Sent', true], ['INBOX.Proveedores', false]].map(([nombre, enviados]) => ({ buzon_id: 1, nombre, delimitador: '.', enviados, papelera: false, no_leidos: 0 })) });
-    if (url === '/mail/vincular/clientes') return Promise.resolve({ data: [{ id: 1180, nombre: 'Distribuidora Demo SA' }] });
+    if (url === '/mail/vincular/clientes') return Promise.resolve({ data: [{ id: 1180, nombre: 'Distribuidora Demo SA' }, ...Array.from({ length: 6 }, (_, i) => ({ id: i, nombre: `Distribuidora ${i} del Litoral SRL` }))] });
     return Promise.resolve({ data: url === '/tipo-cambio/actual' ? null : [] });
   });
 });
@@ -105,7 +106,7 @@ const shot = async (name) => {
 
 const abrir = (conSidebar = true) =>
   render(
-    <MemoryRouter initialEntries={['/mail']}>
+    <BrowserRouter>
       <div id={ROOT_ID} className={layout.appLayout} style={{ height: '100vh', overflow: 'hidden' }}>
         {conSidebar && <Sidebar />}
         <div className={layout.mainWrapper} data-sidebar-expanded={String(conSidebar)} data-sidebar-hidden={String(!conSidebar)}>
@@ -114,10 +115,10 @@ const abrir = (conSidebar = true) =>
           </main>
         </div>
       </div>
-    </MemoryRouter>,
+    </BrowserRouter>,
   );
 
-const lista = () => page.getByRole('list', { name: 'Mails' }).element();
+const lista = () => document.querySelector('ul[aria-label="Mails"]'); // also while a narrow window covers it
 const desplegar = async () => {
   await userEvent.click(page.getByRole('button', { name: /^Abrir los 5 mails/ }));
   await expect.element(page.getByText(ARBOL[2].extracto, { exact: true }).first()).toBeVisible();
@@ -189,6 +190,99 @@ it('on a phone the list and the conversation fit the width', async () => {
   await shot('05-celular-lector');
   await userEvent.click(page.getByRole('button', { name: 'Cerrar mail' }));
   await expect.element(page.getByRole('list', { name: 'Mails' })).toBeVisible();
+});
+
+// What the user sees at the middle of an element, and not only that it is in the document.
+const seVe = (el) => {
+  const r = el.getBoundingClientRect();
+  return r.width > 0 && el.contains(document.elementFromPoint(r.left + r.width / 2, Math.min(r.top + r.height / 2, window.innerHeight - 1)));
+};
+
+it.each([
+  [360, 740],
+  [390, 844],
+  [768, 1024],
+  [1099, 800],
+])('at %ix%i the open conversation covers the list, and every way back leaves the list as it was', async (ancho, alto) => {
+  await page.viewport(ancho, alto);
+  setTheme('light');
+  abrir(false);
+  await expect.element(page.getByText('Pedido de cotización: 40 routers AX3000')).toBeVisible();
+  await desplegar();
+  await userEvent.click(page.getByRole('checkbox', { name: 'Seleccionar la conversación Consulta 1 por notebooks para oficina' }));
+  await expect.element(page.getByText('2 mails de 1 conversación')).toBeVisible();
+  const hijas = lista().querySelectorAll('li[data-hija]').length;
+  expect(hijas).toBeGreaterThan(0);
+  const lector = page.getByRole('article');
+  const abrirla = async () => {
+    await userEvent.click(page.getByText('Consulta 9 por notebooks para oficina'));
+    await expect.element(lector).toBeVisible();
+    return lista().scrollTop; // the click itself may bring the row fully into view
+  };
+  const comoEstaba = async (lugar) => {
+    await expect.element(lector).not.toBeInTheDocument();
+    expect(seVe(lista())).toBe(true);
+    expect(lista().scrollTop).toBe(lugar);
+    await expect.element(page.getByText('2 mails de 1 conversación')).toBeVisible();
+    expect(lista().querySelectorAll('li[data-hija]').length).toBe(hijas); // still unfolded
+    expect(window.location.pathname).toBe('/mail');
+  };
+
+  let lugar = await abrirla();
+  expect(lugar).toBeGreaterThan(0);
+  expect(seVe(lector.element())).toBe(true);
+  expect(lector.element().getBoundingClientRect().width).toBeGreaterThan(ancho * 0.85);
+  sinDesborde();
+  await shot(`07-angosto-${ancho}`);
+  await userEvent.click(page.getByRole('button', { name: 'Volver a la lista' }));
+  await comoEstaba(lugar);
+  await shot(`08-angosto-lista-${ancho}`);
+  lugar = await abrirla();
+  window.history.back();
+  await comoEstaba(lugar);
+
+  await abrirla();
+  const buscar = page.getByLabelText('Buscar', { exact: true });
+  await userEvent.click(buscar);
+  await userEvent.keyboard('router');
+  await expect.element(lector).not.toBeInTheDocument();
+  await expect.element(buscar).toHaveValue('router');
+  await expect.element(buscar).toHaveFocus();
+});
+
+it('at 360 both ways of linking fit the screen', async () => {
+  await page.viewport(360, 740);
+  setTheme('light');
+  abrir(false);
+  await expect.element(page.getByText('Pedido de cotización: 40 routers AX3000')).toBeVisible();
+  const dentro = (el, caja) => {
+    const [a, b] = [el, caja].map((x) => x.getBoundingClientRect());
+    expect(a.left).toBeGreaterThanOrEqual(b.left);
+    expect(a.right).toBeLessThanOrEqual(b.right);
+  };
+  await userEvent.click(page.getByRole('checkbox', { name: /^Seleccionar la conversación Pedido/ }));
+  await userEvent.click(page.getByRole('button', { name: /Vincular a cliente/ }));
+  await expect.element(page.getByRole('checkbox', { name: /compras@distribuidora-demo.com/ })).toBeChecked();
+  await userEvent.fill(page.getByLabelText('Buscar cliente'), 'distribuidora');
+  await userEvent.click(page.getByRole('button', { name: 'Distribuidora Demo SA', exact: true }));
+  const confirmar = page.getByRole('button', { name: 'Vincular 1 dirección a Distribuidora Demo SA' });
+  await expect.element(confirmar).toBeEnabled();
+  await expect.element(page.getByRole('button', { name: /del Litoral/ })).not.toBeInTheDocument();
+  confirmar.element().scrollIntoView({ block: 'nearest' });
+  await shot('09-vincular-celular');
+  expect(document.querySelector('header').parentElement.scrollTop).toBe(0); // the panel scrolls, the page does not
+  dentro(confirmar.element(), document.querySelector('header'));
+  expect(seVe(confirmar.element())).toBe(true);
+  expect(seVe(lista())).toBe(true); // the list is still there under the panel
+  await userEvent.click(page.getByRole('button', { name: 'Cancelar selección' }));
+  await userEvent.click(lista().querySelector('button[data-fila]'));
+  await expect.element(page.getByRole('article')).toHaveTextContent('5 mails');
+  page.getByRole('article').element().scrollTop = 0;
+  await userEvent.click(page.getByRole('button', { name: 'Vincular', exact: true }));
+  const menu = page.getByRole('dialog', { name: /^Vincular/ });
+  await expect.element(menu).toBeVisible();
+  await shot('10-vincular-lector-celular');
+  dentro(menu.element(), document.querySelector('header'));
 });
 
 it('a mail arriving live does not move the rows under the user', async () => {

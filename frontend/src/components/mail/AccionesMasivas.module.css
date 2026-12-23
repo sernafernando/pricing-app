@@ -9,6 +9,10 @@
   padding: var(--spacing-sm) var(--spacing-md);
   border-bottom: 1px solid var(--border-color);
   background: var(--bg-secondary);
+  /* A tall panel scrolls here, instead of pushing its last button and the list off the page. */
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
 }
 
 .cuenta {
@@ -135,6 +139,13 @@
   align-items: flex-start;
   gap: var(--spacing-sm);
   width: 100%;
+}
+
+/* It names the customer: a long one takes two lines. */
+.vincular > .boton {
+  height: auto;
+  min-height: 28px;
+  text-align: left;
 }
 
 .direcciones {

@@ -712,10 +712,6 @@
     align-items: stretch;
   }
 
-  .lectorAcciones {
-    justify-content: flex-end;
-  }
-
   .remiteLinea {
     white-space: normal;
     overflow-wrap: anywhere;
@@ -724,6 +720,7 @@
   /* Anchored to the row of buttons, not to its own: that one is too close to the left edge. */
   .lectorAcciones {
     position: relative;
+    justify-content: flex-end;
   }
 
   .lectorAcciones .vincular {

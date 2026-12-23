@@ -318,7 +318,15 @@ function Vincular({ onElegir }) {
     <div className={styles.panel}>
       <input aria-label="Buscar cliente" className={styles.input} placeholder="Nombre del cliente" value={q} onChange={(e) => setQ(e.target.value)} />
       {visibles.map((o) => (
-        <button key={o.id} type="button" className={styles.opcion} onClick={() => onElegir(o)}>
+        <button
+          key={o.id}
+          type="button"
+          className={styles.opcion}
+          onClick={() => {
+            onElegir(o);
+            setQ(''); // the results go, so what confirms it is in view
+          }}
+        >
           {o.nombre || `#${o.id}`}
         </button>
       ))}

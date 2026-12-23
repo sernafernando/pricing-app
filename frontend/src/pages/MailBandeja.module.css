@@ -205,11 +205,15 @@
   min-height: 0;
 }
 
+/* Whatever the actions bar takes, a row stays in view. */
+.columnaLista > ul {
+  min-height: 72px;
+}
+
 /* The list keeps its own right border, so it still measures the full 400px of the column. */
 .columnaLista .lista {
   flex: 1;
   width: auto;
-  min-height: 0;
 }
 
 .seleccionBarra {
