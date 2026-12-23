@@ -64,9 +64,13 @@ async def _markup_de_lista(ctx: WriteContext, row: dict[str, Any], item_id: int,
     """The row's markup at `precio`. Unknown is only a warning, except without a commission: the save refuses it."""
     try:
         row["markup_previsto"] = await live.markup_lista(ctx, item_id, precio, lista)
-    except tools.ToolCallError as exc:
-        if "comisión" in str(exc):
-            guards.block(row, f"sin_comision: {exc}. Cargala en comisiones y volvé a planear")
+    except tools.ToolCallError:
+        if not await in_db(live.tiene_comision, item_id, lista):
+            guards.block(
+                row,
+                "sin_comision: no hay comisión configurada para ese producto en esa lista. Cargala en comisiones y "
+                "volvé a planear",
+            )
 
 
 async def _avisar_primera_clasica(row: dict[str, Any], item_id: int) -> None:
@@ -525,10 +529,10 @@ async def _patch_tramos(ctx: WriteContext, mla: str, tramos: list[dict[str, Any]
 
 async def apply_mayorista(ctx: WriteContext, row: dict[str, Any]) -> Outcome:
     mla, tramos = row["datos"]["mla"], row["datos"]["tramos"]
-    restore = [{**t, "anterior": row["antes"][_tramo_key(t["cantidad_minima"])]} for t in tramos]
+    anteriores = [{**t, "anterior": row["antes"][_tramo_key(t["cantidad_minima"])]} for t in tramos]
     status, resp, done = await _patch_tramos(ctx, mla, tramos, "precio")
     if status != 200:
-        await _patch_tramos(ctx, mla, restore[:done], "anterior")
+        await _patch_tramos(ctx, mla, anteriores[:done], "anterior")
         return http_outcome(status, resp)
     path = f"/api/pxq/{tools._path_value('mla', mla)}/sync"
     # A tier whose markup is unknown was planned with that warning and confirmed (or is being put back by an undo): it
@@ -540,7 +544,7 @@ async def apply_mayorista(ctx: WriteContext, row: dict[str, Any]) -> Outcome:
     if status == 502:
         return AMBIGUA, live.body_detail(resp) or "no se sabe si ML tomó los tramos: revisalos en la app", None
     # Not published: put the mirror back so nothing is left pending a later sync.
-    await _patch_tramos(ctx, mla, restore, "anterior")
+    await _patch_tramos(ctx, mla, anteriores, "anterior")
     if status == 200:
         return RECHAZADA, live.body_detail(resp) or "ML no tomó los tramos", None
     return http_outcome(status, resp)

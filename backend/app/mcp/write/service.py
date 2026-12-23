@@ -438,8 +438,8 @@ async def _plan_again(ctx: WriteContext, plan: dict[str, Any], moved: list[dict[
             return {}
         kind = families.FAMILIES[rows[0]["accion"]].kind
         nuevo = await _evaluate_and_store(ctx, plan["tool"], kind, plan["motivo"], plan["limites"], rows)
-    except (tools.ToolCallError, WriteError):
-        logger.warning("MCP write: plan %s could not be planned again", plan["plan_id"], exc_info=True)
+    except Exception:  # noqa: BLE001 - prices were already written: their result must reach the person
+        logger.exception("MCP write: plan %s could not be planned again", plan["plan_id"])
         return {}
     return {
         "plan_nuevo": nuevo,

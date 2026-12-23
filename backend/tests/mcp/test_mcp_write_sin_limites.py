@@ -416,6 +416,32 @@ def test_a_fresh_plan_of_a_mixed_order_keeps_the_big_change_warning(mcp_client, 
     assert guards.AVISO_BAJA in filas[("9100", "tienda_sugerido")]["aviso"]
 
 
+def test_a_plan_that_cannot_be_planned_again_still_returns_what_was_written(mcp_client, conn, db, monkeypatch):
+    from app.mcp.write import families
+
+    for item_id in (9100, 9101):
+        _seed(db, item_id)
+    planned = plan(mcp_client, conn, SUGERIDO, [{"item_id": i, "markup_sugerido": 7} for i in (9100, 9101)])
+    db.query(MarkupTiendaProducto).filter_by(item_id=9100).update({"markup_sugerido": 6.0})
+    db.commit()
+
+    async def broken(ctx, row):
+        raise KeyError("pedido")  # a plan stored before this version
+
+    monkeypatch.setattr(families, "replan", broken)
+    _, result = apply(mcp_client, conn, SUGERIDO, planned)
+    assert result["resumen"] == {"rechazada": 1, "ok": 1} and "plan_nuevo" not in result
+
+
+def test_a_product_without_commission_is_refused_at_plan_time(mcp_client, conn, db):
+    """The save would refuse it after the yes."""
+    _seed(db, 9100)
+    db.query(ComisionBase).delete()
+    db.commit()
+    planned = plan(mcp_client, conn, "precio_lista_cambiar", [{"item_id": 9100, "precio": 2_000_000}])
+    assert planned["plan_id"] is None and planned["filas"][0]["detalle"].startswith("sin_comision"), planned
+
+
 # ---------------------------------------------------------------- undo: everything, exactly, in one go
 
 

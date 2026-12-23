@@ -84,6 +84,14 @@ async def markup_lista(ctx: WriteContext, item_id: int, precio: float, pricelist
     return data.get("markup") if isinstance(data, dict) else None
 
 
+def tiene_comision(db: Session, item_id: int, pricelist_id: int) -> bool:
+    """Whether the product's group has a commission in that price list: without one the save is refused."""
+    from app.services.pricing_calculator import obtener_comision_base, obtener_grupo_subcategoria
+
+    subcategoria_id = db.query(ProductoERP.subcategoria_id).filter(ProductoERP.item_id == item_id).scalar()
+    return obtener_comision_base(db, pricelist_id, obtener_grupo_subcategoria(db, subcategoria_id)) is not None
+
+
 # ---------------------------------------------------------------- stored values
 
 
