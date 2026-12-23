@@ -1018,6 +1018,10 @@ def recalcular_cuotas_masivo(
             if costo_ars is None:  # unknown cost (interfaz §7): nothing priced or written for it (D4)
                 logger.warning("recalcular-cuotas-masivo: item %s skipped: sin_costo", producto_erp.item_id)
                 continue
+            if producto_erp.iva is None:  # still counted, so the result says one product was left as it was
+                logger.warning("recalcular-cuotas-masivo: item %s skipped: sin_iva", producto_erp.item_id)
+                errores += 1
+                continue
             grupo_id = obtener_grupo_subcategoria(db, producto_erp.subcategoria_id)
 
             # Resolve real shipping cost: batch resolver takes priority over ERP envio.

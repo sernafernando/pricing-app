@@ -28,6 +28,7 @@ CLASICA = 200_000.0
 def cliente(client, db, admin_auth_headers, rol_admin, grant_permiso):
     for codigo in (
         "productos.editar_precio_clasica",
+        "productos.editar_precio_cuotas",
         "productos.aplicar_markup_masivo",
         "productos.calcular_pvp_masivo",
         "productos.ver",
@@ -185,3 +186,15 @@ def test_the_bulk_pvp_skips_the_product_without_vat_and_prices_the_others(client
     pvp = {fila.item_id: float(fila.precio_pvp) for fila in db.query(ProductoPricing).all()}
     assert set(pvp) == {SIN_IVA, CON_IVA}  # no empty row for the product that had none
     assert pvp[SIN_IVA] == 250_000 and pvp[CON_IVA] != 250_000
+
+
+@pytest.mark.parametrize("lista_tipo", ["web", "pvp"])
+def test_the_bulk_cuotas_leave_the_product_without_vat_as_it_was_and_count_it(cliente, db, caplog, lista_tipo):
+    body = {"lista_tipo": lista_tipo, "item_ids": [SIN_IVA, CON_IVA]}
+    response = cliente.post("/api/productos/recalcular-cuotas-masivo", json=body)
+    assert response.status_code == 200, response.text
+    assert (response.json()["procesados"], response.json()["errores"]) == (1, 1)
+    assert f"item {SIN_IVA} skipped: sin_iva" in caplog.text
+    db.expire_all()
+    fila = db.query(ProductoPricing).filter_by(item_id=SIN_IVA).one()
+    assert float(fila.precio_6_cuotas) == 230_000 and fila.precio_pvp_6_cuotas is None
