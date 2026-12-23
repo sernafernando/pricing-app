@@ -273,6 +273,7 @@ def corregida_sobre_gbp(db: Session, cust_id: int) -> Optional[ClienteCondicionI
         .where(
             ClienteCondicionIva.cust_id == cust_id,
             ClienteCondicionIva.condicion_fiscal.is_not(None),
+            OdooCliente.origen == "alta",
             OdooCliente.documento_tipo == "DNI",
         )
     )

@@ -209,3 +209,18 @@ def test_another_dni_or_none_in_gbp_keeps_ours(db: Session, gbp: Gbp) -> None:
         gbp.editar(CLIENTE, hace(minutes=minutos), cust_taxNumber=documento)
         leer(db)
         assert vale(db) == ("Consumidor Final", "Consumidor Final", "IVA Responsable Inscripto")
+
+
+def test_an_old_arca_correction_of_a_customer_not_created_here_is_not_shown(db: Session, gbp: Gbp) -> None:
+    """ARCA corrected it when it had a CUIT; now it has a DNI, and every GBP customer has its row in odoo_clientes."""
+    creado_en_pricing(db, origen="backfill")
+    db.add(
+        ClienteCondicionIva(
+            cust_id=CLIENTE, condicion_fiscal="Monotributista", fc_id=MONO, condicion_origen="IVA Responsable Inscripto"
+        )
+    )
+    db.commit()
+    en_gbp(gbp, CF)
+    leer(db)
+    carta = ficha(db)
+    assert (carta.fc_id, carta.fc_desc, carta.condicion_en_gbp) == (CF, "Consumidor Final", None)
