@@ -50,11 +50,12 @@ describe('TemplateManager', () => {
     expect(api.get).not.toHaveBeenCalled(); // who else there is, only for who can share
   });
 
-  it('warns about braces that are not a field', () => {
+  it('finds fields with accents, ñ and spaces', () => {
     show();
     click('Nueva plantilla');
     type('Mensaje', 'Hola {año} {nombre y apellido}');
-    expect(screen.getByRole('status')).toHaveTextContent('{año}, {nombre y apellido}');
+    const found = screen.getByRole('list', { name: 'Campos de la plantilla' });
+    expect(within(found).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['año', 'nombre y apellido']);
   });
 
   it('a received one is read only', () => {

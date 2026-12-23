@@ -59,7 +59,7 @@ Con el permiso **Enviar mail** (mail.escribir):
 - También podés escribir directo en el mensaje: lo que ya completaste queda como texto común y los campos que faltan se siguen completando en su lugar.
 - Si quedan campos sin completar, el mail no sale y el aviso te dice cuáles son. Completalos o borralos del texto; si las llaves van a propósito, tocá **Enviar igual**. También lo podés guardar como borrador y seguir después; en un borrador reabierto los campos no se llenan solos.
 - En una respuesta la plantilla no toca el asunto.
-- **Mis plantillas** abre la lista. **Nueva plantilla** pide **Nombre**, **Asunto (opcional)** y **Mensaje**. Para crear un campo, escribí una palabra entre llaves, sin acentos, ñ ni espacios: `{numero_pedido}`. El lápiz la edita y el tacho la borra, con confirmación. La plantilla guarda solo texto; el formato se lo das en cada mail.
+- **Mis plantillas** abre la lista. **Nueva plantilla** pide **Nombre**, **Asunto (opcional)** y **Mensaje**. Para crear un campo, escribilo entre llaves en un mismo renglón: `{número de pedido}`. El lápiz la edita y el tacho la borra, con confirmación. La plantilla guarda solo texto; el formato se lo das en cada mail.
 - Cada plantilla es solo tuya. Con el permiso **Compartir plantillas de mail** aparece **Compartir con**: marcá usuarios, roles o los dos. Quien la recibe la usa pero no la cambia; quienes tienen ese permiso pueden editar o borrar cualquier plantilla compartida.
 
 ### Firmas

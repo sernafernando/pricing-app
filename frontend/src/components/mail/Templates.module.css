@@ -103,6 +103,8 @@
 
 .fieldText {
   display: inline-block;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .fieldText::first-letter {
@@ -168,11 +170,6 @@
 .hint {
   margin: 0;
   color: var(--text-tertiary);
-  font-size: var(--font-xs);
-}
-
-.warning {
-  color: var(--text-secondary);
   font-size: var(--font-xs);
 }
 

@@ -2,9 +2,8 @@ import { useEffect, useState } from 'react';
 import { Pencil, Plus, Save, Trash2 } from 'lucide-react';
 import api from '../../services/api';
 import { usePermisos } from '../../contexts/PermisosContext';
-import { extractPlaceholders } from '../../hooks/usePlaceholders';
 import { errorApi } from './errorApi';
-import { KNOWN_FIELDS, fieldLabel, isKnownField, wrongFields } from './knownFields';
+import { KNOWN_FIELDS, extractFields, fieldLabel, isKnownField } from './knownFields';
 import styles from './Templates.module.css';
 
 const EMPTY = { name: '', subject: '', body: '', user_ids: [], role_ids: [] };
@@ -14,9 +13,7 @@ function TemplateForm({ initial, people, busy, onSave, onCancel }) {
   const [form, setForm] = useState(initial);
   const [search, setSearch] = useState('');
   const set = (change) => setForm((f) => ({ ...f, ...change }));
-  const text = `${form.subject} ${form.body}`;
-  const fields = extractPlaceholders(text);
-  const wrong = wrongFields(text);
+  const fields = extractFields(`${form.subject} ${form.body}`);
   const matches = ({ name }) => name.toLowerCase().includes(search.trim().toLowerCase());
   const check = (label, key, id) => (
     <label key={`${key}${id}`} className={styles.check}>
@@ -80,14 +77,9 @@ function TemplateForm({ initial, people, busy, onSave, onCancel }) {
           ))}
         </ul>
       )}
-      {wrong.length > 0 && (
-        <span role="status" className={styles.warning}>
-          No es un campo: {wrong.join(', ')}. Usá una sola palabra, sin acentos ni ñ; por ejemplo {'{numero_pedido}'}.
-        </span>
-      )}
       <details className={styles.help}>
         <summary>Cómo se usan los campos</summary>
-        <p>Escribí una palabra entre llaves y al usar la plantilla la completás. Estos se completan solos:</p>
+        <p>Lo que escribís entre llaves, como {'{número de pedido}'}, lo completás al usar la plantilla. Estos se completan solos:</p>
         <ul>
           {Object.entries(KNOWN_FIELDS).map(([name, meaning]) => (
             <li key={name}>

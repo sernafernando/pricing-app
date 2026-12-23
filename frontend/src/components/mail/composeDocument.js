@@ -1,4 +1,4 @@
-import { interpolateText } from '../../hooks/usePlaceholders';
+import { fieldPositions, fillFields } from './knownFields';
 
 // The compose message as a TipTap document: from plain text, to plain text, and with a template's fields filled in.
 
@@ -57,11 +57,11 @@ export const hasFormatting = (node) =>
 // A field with formatting on only a part of it is split in several text nodes: it takes the formatting of its name.
 const joinFields = (nodes) => {
   const chars = nodes.flatMap((node) => (node.text ? [...node.text].map((text) => ({ ...node, text })) : [node]));
-  // One character per item, so positions in the text are positions in the list (a field has only plain letters).
-  const text = chars.map((c) => (c.text?.length === 1 ? c.text : '\n')).join('');
-  for (const { index, 0: field } of text.matchAll(/\{\w+\}/g)) {
+  // One unit per item, so positions in the text are positions in the list: an emoji takes two, any letter does here.
+  const text = chars.map((c) => (!c.text ? '\n' : c.text.length === 1 ? c.text : 'x')).join('');
+  for (const { index, length } of fieldPositions(text)) {
     const { marks } = chars[index + 1];
-    for (let i = index; i < index + field.length; i += 1) chars[i] = { ...chars[i], marks };
+    for (let i = index; i < index + length; i += 1) chars[i] = { ...chars[i], marks };
   }
   const joined = [];
   for (const c of chars) {
@@ -75,6 +75,6 @@ const joinFields = (nodes) => {
 // The document with each {field} that has a value replaced by it, as text; the formatting stays.
 export const fillDocument = (node, values) => ({
   ...node,
-  ...(node.text ? { text: interpolateText(node.text, values) } : {}),
+  ...(node.text ? { text: fillFields(node.text, values) } : {}),
   ...(node.content ? { content: joinFields(node.content).map((child) => fillDocument(child, values)) } : {}),
 });

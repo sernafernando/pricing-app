@@ -1,4 +1,20 @@
-import { extractPlaceholders } from '../../hooks/usePlaceholders';
+// A template's fields: anything between braces on one line. The RRHH sanctions' own pattern (hooks/usePlaceholders.js)
+// takes only plain letters, so {año} or {nombre y apellido} would reach the customer as they are.
+const FIELD = /\{([^{}\n]*[^{}\s][^{}\n]*)\}/g;
+const nameOf = (inside) => inside.trim().normalize('NFC');
+
+/** The names of the fields in a text, once each. */
+export const extractFields = (text) => [...new Set([...text.matchAll(FIELD)].map(([, inside]) => nameOf(inside)))];
+
+/** The text with each field that has a value replaced by it; the others stay as they are. */
+export const fillFields = (text, values) =>
+  text.replace(FIELD, (field, inside) => {
+    const name = nameOf(inside);
+    return Object.hasOwn(values, name) && values[name].trim() ? values[name] : field;
+  });
+
+/** Where each field is: [{index, length}]. */
+export const fieldPositions = (text) => [...text.matchAll(FIELD)].map(({ index, 0: field }) => ({ index, length: field.length }));
 
 // The fields Mail fills in by itself, as the RRHH sanctions do with the employee's; each one can still be changed.
 export const KNOWN_FIELDS = {
@@ -28,8 +44,3 @@ export const knownValues = ({ to, person, from, myName }) => ({
     year: 'numeric',
   }),
 });
-
-/** What is between braces but is not a field: accents, ñ, spaces or signs. */
-export const wrongFields = (text) => [
-  ...new Set((text.match(/\{[^{}\n]+\}/g) || []).filter((found) => extractPlaceholders(found).length === 0)),
-];

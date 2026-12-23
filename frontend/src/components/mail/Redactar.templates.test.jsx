@@ -11,6 +11,10 @@ vi.mock('../../contexts/PermisosContext', () => ({ usePermisos: () => ({ tienePe
 vi.mock('../../store/authStore', () => ({ useAuthStore: (pick) => pick({ user: { nombre: 'Ana Vendedora' } }) }));
 
 const BUZONES = [{ id: 1, direccion: 'ventas@example.com', nombre: 'Ventas' }];
+const SPANISH = {
+  subject: 'Resumen {año}',
+  body: 'Hola { nombre y apellido }, tu teléfono es {teléfono} y pagás {precio/unidad 😀}. {}{ }',
+};
 const own = (t) => ({ mine: true, for_me: true, can_edit: true, shared_by: null, user_ids: [], role_ids: [], ...t });
 const QUOTE = own({
   id: 1,
@@ -19,6 +23,7 @@ const QUOTE = own({
   body: 'Hola {nombre}:\nVa el {numero}, vence en {dias_validez} días.\n{mi_nombre}',
 });
 const THANKS = own({ id: 2, name: 'Gracias', subject: '', body: 'Gracias por escribir.', mine: false, shared_by: 'Jefa' });
+const NATURAL = own({ id: 4, name: 'Resumen', ...SPANISH });
 const FOREIGN = own({ id: 3, name: 'De otro equipo', subject: '', body: 'x', mine: false, for_me: false });
 
 const message = () => screen.getByLabelText('Mensaje');
@@ -38,7 +43,7 @@ const compose = async (initial = {}) => {
 beforeEach(() => {
   vi.clearAllMocks();
   api.get.mockImplementation((url) => {
-    if (url === '/mail/templates') return Promise.resolve({ data: [QUOTE, THANKS, FOREIGN] });
+    if (url === '/mail/templates') return Promise.resolve({ data: [QUOTE, THANKS, NATURAL, FOREIGN] });
     if (url === '/mail/sugerencias') {
       return Promise.resolve({ data: [{ direccion: 'laura@example.org', nombre: 'Laura', empresa: 'López SA', tipo: 'cliente' }] });
     }
@@ -51,7 +56,7 @@ describe('Redactar templates', () => {
   it('offers mine and the ones shared with me, not the ones I only manage', async () => {
     await compose();
     const select = screen.getByLabelText('Plantilla');
-    expect(within(select).getAllByRole('option').map((o) => o.textContent)).toEqual(['Elegir plantilla…', 'Presupuesto', 'Gracias']);
+    expect(within(select).getAllByRole('option').map((o) => o.textContent)).toEqual(['Elegir plantilla…', 'Presupuesto', 'Resumen', 'Gracias']);
     expect(within(select).getAllByRole('group').map((g) => g.label)).toEqual(['Mías', 'Compartidas conmigo']);
   });
 
@@ -85,6 +90,50 @@ describe('Redactar templates', () => {
     expect(api.post).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: /Guardar borrador/ }));
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/mail/borradores', expect.objectContaining({ asunto: 'Presupuesto 0012' })));
+  });
+
+  it('accents, ñ, spaces and signs make fields like any other', async () => {
+    await compose({ para: ['laura@example.org'] });
+    pick(4);
+    send();
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Completá o borrá estos campos: {año}, {nombre y apellido}, {teléfono}, {precio/unidad 😀}',
+    );
+    expect(api.post).not.toHaveBeenCalled();
+    act(() => message().editor.commands.setTextSelection({ from: 8, to: 14 })); // a part of the name
+    fireEvent.click(screen.getByRole('button', { name: 'Negrita' }));
+    fill('año', '2026');
+    fill('nombre y apellido', 'Laura Gómez');
+    fill('teléfono', '11');
+    fill('precio/unidad 😀', '$ 5');
+    expect(subject()).toHaveValue('Resumen 2026');
+    expect(lines()).toEqual(['Hola Laura Gómez, tu teléfono es 11 y pagás $ 5. {}{ }']);
+    send();
+    await waitFor(() => expect(api.post).toHaveBeenCalled());
+  });
+
+  it('the warning always lists what "Enviar igual" lets through', async () => {
+    await compose({ para: ['laura@example.org'] });
+    pick(1);
+    fill('numero', '1');
+    fill('dias validez', '7');
+    send();
+    expect(await screen.findByRole('alert')).toHaveTextContent('campos: {nombre}Enviar igual');
+    pick(4); // another template, with the warning still there
+    fill('año', '2026');
+    expect(screen.getByRole('alert')).toHaveTextContent('{nombre y apellido}, {teléfono}, {precio/unidad 😀}Enviar igual');
+    ['nombre y apellido', 'teléfono', 'precio/unidad 😀'].forEach((name) => fill(name, 'X'));
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(api.post).not.toHaveBeenCalled();
+  });
+
+  it('only spaces do not fill a field', async () => {
+    await compose({ para: ['laura@example.org'] });
+    pick(1);
+    ['nombre', 'numero'].forEach((name) => fill(name, 'X'));
+    fill('dias validez', '  ');
+    send();
+    expect(await screen.findByRole('alert')).toHaveTextContent('{dias_validez}');
   });
 
   it('writing in the message keeps what was written, and the fields left still work', async () => {

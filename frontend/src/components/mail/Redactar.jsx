@@ -161,10 +161,12 @@ export default function Redactar({ buzones, inicial, onCerrar, onEnviado, puedeE
     return api.post('/mail/enviar-con-adjuntos', formulario);
   };
 
+  // Listed as they are now, not when it was asked: "Enviar igual" (the braces may be meant) lets through only what is read.
+  const warnsPending = mensaje?.tipo === 'pending' && template.pending.length > 0;
+
   const enviar = ({ withPending = false } = {}) => {
     if (template.pending.length > 0 && !withPending) {
-      const texto = `Completá o borrá estos campos: ${asFields(template.pending)}`;
-      setMensaje({ tipo: 'error', texto, sendAnyway: true }); // the braces may be meant: the user decides
+      setMensaje({ tipo: 'pending' });
       return;
     }
     conDestinatarios(async () => {
@@ -308,16 +310,19 @@ export default function Redactar({ buzones, inicial, onCerrar, onEnviado, puedeE
           )}
         </div>
       )}
-      {(mensaje?.tipo === 'error' || chats.length > 0) && (
+      {(mensaje?.tipo === 'error' || warnsPending || chats.length > 0) && (
         <div className={styles.avisos}>
           {mensaje?.tipo === 'error' && (
             <div role="alert" className={styles.error}>
               {mensaje.texto}
-              {mensaje.sendAnyway && (
-                <button type="button" className={styles.botonFantasma} disabled={ocupado} onClick={() => enviar({ withPending: true })}>
-                  Enviar igual
-                </button>
-              )}
+            </div>
+          )}
+          {warnsPending && (
+            <div role="alert" className={styles.error}>
+              Completá o borrá estos campos: {asFields(template.pending)}
+              <button type="button" className={styles.botonFantasma} disabled={ocupado} onClick={() => enviar({ withPending: true })}>
+                Enviar igual
+              </button>
             </div>
           )}
           {chats.length > 0 && (
