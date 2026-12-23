@@ -51,6 +51,7 @@ from app.core.config import settings
 from app.core.constants import VARIANZA_TC_THRESHOLD_ARS
 from app.core.database import get_db
 from app.core.logging import get_logger
+from app.models.cc_proveedor_movimiento import ORIGENES_DIRECTOS_PEDIDO
 from app.models.pedido_compra_factura import ct_docnumbers_by_id
 from app.models.caja import CajaMovimiento
 from app.models.compra_adjunto import CompraAdjunto
@@ -3226,33 +3227,20 @@ def reimputar_imputacion(
 # ==========================================================================
 
 
-# F6 — origin types that store origen_id = pedido_compra.id directly.
-# Module-level constant (immutable) — do not rebuild per call.
-_ORIGEN_DIRECTO_PEDIDO_F6: frozenset[str] = frozenset(
-    {
-        "pedido_compra",
-        "cancelacion_pedido",
-        "ajuste_pedido",
-        "cancelacion_pedido_por_correccion",
-        "revaluacion_tc",
-    }
-)
-
-
 def _resolver_pedido_id_para_mov(m: Any, imps_resueltos_destino: dict[int, int | None]) -> int | None:
     """
     F6 — Resolve the pedido_compra_id linked to a CC movement for ARS projection.
 
     Returns the pedido_id if resolvable, else None.
     Sources:
-      - origen_tipo in _ORIGEN_DIRECTO_PEDIDO_F6: origen_id IS the pedido directly.
+      - origen_tipo in ORIGENES_DIRECTOS_PEDIDO: origen_id IS the pedido directly.
       - origen_tipo in ('imputacion','reimputacion'): lookup via imps_resueltos_destino.
     """
     otipo = getattr(m, "origen_tipo", None)
     oid = getattr(m, "origen_id", None)
     if oid is None:
         return None
-    if otipo in _ORIGEN_DIRECTO_PEDIDO_F6:
+    if otipo in ORIGENES_DIRECTOS_PEDIDO:
         return int(oid)
     if otipo in ("imputacion", "reimputacion"):
         return imps_resueltos_destino.get(int(oid))
@@ -3630,7 +3618,6 @@ def obtener_cc_por_pedido(
     )
 
     # origen_tipo cuyo origen_id apunta DIRECTAMENTE al pedido_compra.
-    ORIGEN_DIRECTO_PEDIDO = _ORIGEN_DIRECTO_PEDIDO_F6
 
     # Resolver imputaciones referenciadas en un solo query (batch).
     imp_ids = {
@@ -3648,7 +3635,7 @@ def obtener_cc_por_pedido(
     grupos: dict[int, list] = {}
     for m in movimientos:
         pedido_id: Optional[int] = None
-        if m.origen_tipo in ORIGEN_DIRECTO_PEDIDO and m.origen_id is not None:
+        if m.origen_tipo in ORIGENES_DIRECTOS_PEDIDO and m.origen_id is not None:
             pedido_id = int(m.origen_id)
         elif m.origen_tipo in ("imputacion", "reimputacion") and m.origen_id is not None:
             imp = imps_por_id.get(int(m.origen_id))

@@ -4,9 +4,12 @@ compras_papelera_service — hard-delete auditable de basura.
 Reglas de negocio (scope resuelto):
 
 1. **Qué se puede eliminar** (método `puede_eliminar_pedido/op`):
-   - Pedido: estado ∈ {borrador, cancelado}, NUNCA aprobado, SIN imputaciones.
+   - Pedido: estado ∈ {borrador, cancelado}, NUNCA aprobado, SIN imputaciones ni
+     movimientos en la cuenta corriente del proveedor, ni
+     filas que lo bloqueen (`_BLOQUEOS_PEDIDO`). Sus jobs de OC Match se borran con él.
      Si cancelado, espera `dias_retencion` desde `updated_at`.
-   - OP: estado == 'anulado', SIN imputaciones vivas (no-reversal > reversal),
+   - OP: estado == 'anulado', SIN imputaciones vivas (no-reversal > reversal) ni
+     filas que la bloqueen (`_BLOQUEOS_OP`),
      NUNCA pasó por 'pagado' con movimiento vigente. Espera `dias_retencion`.
      Nota: la anulación de una OP pagada dispara reversals que deben
      cancelar el movimiento; si la suma neta > 0 todavía hay plata asociada
@@ -18,8 +21,8 @@ Reglas de negocio (scope resuelto):
    Los eventos se borran JUNTO con la entidad (ya están en el snapshot).
 
 3. **Opción C — batch puede_eliminar en listados**:
-   `_calcular_puede_eliminar_{pedidos,ops}_batch` hace 3 queries fijas
-   (aprobados, con_imputaciones, retención) sin importar el page size,
+   `_calcular_puede_eliminar_{pedidos,ops}_batch` hace queries fijas
+   (aprobados, con_imputaciones, retención, bloqueos) sin importar el page size,
    devolviendo un dict {entidad_id: bool} para poblar el flag en los
    listados sin N+1.
 
@@ -37,16 +40,24 @@ from typing import Any
 from fastapi import HTTPException, status
 from sqlalchemy import func as sa_func
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import InstrumentedAttribute, Session
 
 from app.core.logging import get_logger
+from app.models.cc_proveedor_movimiento import ORIGENES_DIRECTOS_PEDIDO, CCProveedorMovimiento
+from app.models.cheque import OrdenPagoCheque
 from app.models.compra_evento import CompraEvento
 from app.models.compras_papelera import ComprasPapelera
 from app.models.configuracion import Configuracion
+from app.models.dinero_a_cuenta import DineroACuenta
+from app.models.etiqueta_envio import EtiquetaEnvio
 from app.models.imputacion import Imputacion
 from app.models.orden_pago import OrdenPago
 from app.models.pedido_compra import PedidoCompra
+from app.models.pedido_compra_arribo_progreso import PedidoCompraArriboProgreso
+from app.models.pedido_compra_ingresos import PedidoCompraIngreso
 from app.models.usuario import Usuario
+from app.services.oc_match.enqueue import delete_jobs_for_pedido, lock_jobs_of_pedido
 
 logger = get_logger("services.compras_papelera")
 
@@ -57,6 +68,22 @@ _CLAVE_RETENCION: str = "compras.dias_retencion_cancelados"
 # Estados candidatos para hard-delete
 _ESTADOS_PEDIDO_BORRABLES: frozenset[str] = frozenset({"borrador", "cancelado"})
 _ESTADOS_OP_BORRABLES: frozenset[str] = frozenset({"anulado"})
+
+# Tablas que bloquean el borrado físico (FK RESTRICT) y el motivo que ve el usuario. Una FK RESTRICT nueva hacia
+# pedidos_compra u ordenes_pago se suma acá, o sus filas se borran junto con la entidad: lo exige
+# tests/unit/test_compras_papelera_service.py.
+_BLOQUEOS_PEDIDO: tuple[tuple[InstrumentedAttribute, str], ...] = (
+    (EtiquetaEnvio.pedido_compra_id, "Pedido tiene una etiqueta de retiro generada. No se puede eliminar."),
+    (PedidoCompraIngreso.pedido_id, "Pedido tiene mercadería recibida en Depósito. No se puede eliminar."),
+    (
+        PedidoCompraArriboProgreso.pedido_id,
+        "Pedido tiene retiros o recepciones parciales cargados en Depósito. No se puede eliminar.",
+    ),
+)
+_BLOQUEOS_OP: tuple[tuple[InstrumentedAttribute, str], ...] = (
+    (DineroACuenta.origen_op_id, "OP generó dinero a cuenta del proveedor. No se puede eliminar."),
+    (OrdenPagoCheque.orden_pago_id, "OP tiene cheques asociados. No se puede eliminar."),
+)
 
 
 # ==========================================================================
@@ -93,6 +120,54 @@ def _updated_at_aware(entidad: PedidoCompra | OrdenPago) -> datetime | None:
     if updated.tzinfo is None:
         return updated.replace(tzinfo=UTC)
     return updated
+
+
+def _motivos_bloqueo(
+    session: Session,
+    bloqueos: tuple[tuple[InstrumentedAttribute, str], ...],
+    ids: list[int],
+) -> dict[int, str]:
+    """{id: motivo} de las entidades con filas que bloquean su borrado. Una query por tabla."""
+    motivos: dict[int, str] = {}
+    if not ids:
+        return motivos
+    for columna, motivo in bloqueos:
+        for entidad_id in session.execute(select(columna).where(columna.in_(ids)).distinct()).scalars():
+            motivos.setdefault(int(entidad_id), motivo)
+    return motivos
+
+
+def _pedidos_con_movimientos_cc(session: Session, ids: list[int]) -> set[int]:
+    """Pedidos que movieron la cuenta corriente del proveedor, aunque el neto sea cero.
+
+    Los eventos no alcanzan: un pedido creado por una corrección nace aprobado, con su débito, sin evento 'aprobado'.
+    """
+    if not ids:
+        return set()
+    return set(
+        session.execute(
+            select(CCProveedorMovimiento.origen_id)
+            .where(
+                CCProveedorMovimiento.origen_tipo.in_(ORIGENES_DIRECTOS_PEDIDO),
+                CCProveedorMovimiento.origen_id.in_(ids),
+            )
+            .distinct()
+        ).scalars()
+    )
+
+
+def _borrar_fila(session: Session, entidad: PedidoCompra | OrdenPago) -> None:
+    """Delete físico. Una fila relacionada que nadie previó es un 409 con motivo, nunca un 500."""
+    entidad_id = entidad.id
+    session.delete(entidad)
+    try:
+        session.flush()
+    except IntegrityError as exc:
+        logger.warning("compras_papelera: %s id=%s no se pudo borrar: %s", type(entidad).__name__, entidad_id, exc.orig)
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="No se puede eliminar: hay otros datos del sistema que dependen de este registro.",
+        ) from exc
 
 
 def _paso_ventana_retencion(updated_at: datetime | None, cutoff: datetime) -> bool:
@@ -163,6 +238,13 @@ def puede_eliminar_pedido(
             False,
             "Pedido tiene imputaciones asociadas. No se puede eliminar.",
         )
+
+    if _pedidos_con_movimientos_cc(session, [pedido.id]):
+        return False, "Pedido tiene movimientos en la cuenta corriente del proveedor. No se puede eliminar."
+
+    motivo_bloqueo = _motivos_bloqueo(session, _BLOQUEOS_PEDIDO, [pedido.id]).get(pedido.id)
+    if motivo_bloqueo:
+        return False, motivo_bloqueo
 
     # Si está cancelado, exigir ventana de retención
     if pedido.estado == "cancelado":
@@ -237,6 +319,10 @@ def puede_eliminar_op(
             ("OP anulada todavía referencia un movimiento de caja. Revisá el flujo de anulación antes de eliminar."),
         )
 
+    motivo_bloqueo = _motivos_bloqueo(session, _BLOQUEOS_OP, [op.id]).get(op.id)
+    if motivo_bloqueo:
+        return False, motivo_bloqueo
+
     dias = _leer_dias_retencion(session)
     cutoff = datetime.now(UTC) - timedelta(days=dias)
     if not _paso_ventana_retencion(_updated_at_aware(op), cutoff):
@@ -257,15 +343,16 @@ def _calcular_puede_eliminar_pedidos_batch(
     session: Session,
     pedidos: list[PedidoCompra],
 ) -> dict[int, bool]:
-    """3 queries fijas sin importar el page size. Retorna {pedido_id: puede}.
+    """Queries fijas sin importar el page size. Retorna {pedido_id: puede}.
 
     Diseño (opción C del scope):
       Query 1: set de pedido_ids que tienen evento tipo='aprobado'.
       Query 2: set de pedido_ids con AL MENOS una imputación (cualquier tipo).
       Query 3: lectura única de `dias_retencion` para el cutoff de cancelados.
+      Una más por la cuenta corriente y por cada tabla de `_BLOQUEOS_PEDIDO`, solo si hay pedidos en estado borrable.
 
     Luego iteramos pedidos en memoria comparando contra los sets. Cost:
-    O(N) memoria + 3 queries constantes.
+    O(N) memoria + queries constantes.
     """
     if not pedidos:
         return {}
@@ -302,6 +389,11 @@ def _calcular_puede_eliminar_pedidos_batch(
     dias = _leer_dias_retencion(session)
     cutoff = datetime.now(UTC) - timedelta(days=dias)
 
+    borrables = [p.id for p in pedidos if p.estado in _ESTADOS_PEDIDO_BORRABLES]
+    bloqueados = _pedidos_con_movimientos_cc(session, borrables) | set(
+        _motivos_bloqueo(session, _BLOQUEOS_PEDIDO, borrables)
+    )
+
     resultado: dict[int, bool] = {}
     for p in pedidos:
         if p.estado not in _ESTADOS_PEDIDO_BORRABLES:
@@ -310,7 +402,7 @@ def _calcular_puede_eliminar_pedidos_batch(
         if p.id in aprobados_ids:
             resultado[p.id] = False
             continue
-        if p.id in con_impts_ids:
+        if p.id in con_impts_ids or p.id in bloqueados:
             resultado[p.id] = False
             continue
         if p.estado == "cancelado":
@@ -325,7 +417,7 @@ def _calcular_puede_eliminar_ops_batch(
     session: Session,
     ops: list[OrdenPago],
 ) -> dict[int, bool]:
-    """Análogo para OPs. 3 queries fijas: counts no-reversal / reversal / retención.
+    """Análogo para OPs. Queries fijas: counts no-reversal / reversal / retención / `_BLOQUEOS_OP`.
 
     Una OP es borrable si está 'anulado' y (no_reversal_count == reversal_count)
     y `caja_movimiento_id IS NULL` y updated_at <= cutoff.
@@ -361,6 +453,8 @@ def _calcular_puede_eliminar_ops_batch(
     dias = _leer_dias_retencion(session)
     cutoff = datetime.now(UTC) - timedelta(days=dias)
 
+    bloqueadas = _motivos_bloqueo(session, _BLOQUEOS_OP, [op.id for op in ops if op.estado in _ESTADOS_OP_BORRABLES])
+
     resultado: dict[int, bool] = {}
     for op in ops:
         if op.estado not in _ESTADOS_OP_BORRABLES:
@@ -369,7 +463,7 @@ def _calcular_puede_eliminar_ops_batch(
         if op.caja_movimiento_id is not None:
             resultado[op.id] = False
             continue
-        if no_reversal_map.get(op.id, 0) > reversal_map.get(op.id, 0):
+        if op.id in bloqueadas or no_reversal_map.get(op.id, 0) > reversal_map.get(op.id, 0):
             resultado[op.id] = False
             continue
         resultado[op.id] = _paso_ventana_retencion(_updated_at_aware(op), cutoff)
@@ -524,13 +618,14 @@ def eliminar_pedido(
     """Hard-delete de un pedido con papelera auditable (opción B).
 
     Flujo:
-      1. Cargar pedido o 404.
+      1. Tomar sus jobs de OC Match y el pedido (en ese orden, como el worker) o 404.
       2. Validar puede_eliminar_pedido → 409 con razón si no.
       3. Validar motivo no vacío → 400.
       4. Snapshot con eventos embebidos.
       5. Insertar fila en compras_papelera.
       6. Borrar eventos de compras_eventos (ya copiados en snapshot).
-      7. Delete físico del pedido.
+      7. Borrar sus jobs de OC Match; uno en curso descarta su resultado.
+      8. Delete físico del pedido.
 
     NO commitea — el router orquesta. Flush final para materializar el ID.
 
@@ -539,7 +634,8 @@ def eliminar_pedido(
       HTTPException 409 si reglas de negocio no permiten borrar.
       HTTPException 400 si motivo vacío.
     """
-    pedido = session.get(PedidoCompra, pedido_id)
+    lock_jobs_of_pedido(session, pedido_id)
+    pedido = session.get(PedidoCompra, pedido_id, with_for_update=True, populate_existing=True)
     if pedido is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -579,9 +675,8 @@ def eliminar_pedido(
         CompraEvento.entidad_id == pedido.id,
     ).delete(synchronize_session=False)
 
-    # Delete físico del pedido
-    session.delete(pedido)
-    session.flush()
+    delete_jobs_for_pedido(session, pedido.id)
+    _borrar_fila(session, pedido)
 
     logger.info(
         "Pedido hard-deleted: id=%s numero=%s por user=%s motivo='%s' papelera_id=%s",
@@ -645,8 +740,7 @@ def eliminar_op(
         CompraEvento.entidad_id == op.id,
     ).delete(synchronize_session=False)
 
-    session.delete(op)
-    session.flush()
+    _borrar_fila(session, op)
 
     logger.info(
         "OP hard-deleted: id=%s numero=%s por user=%s motivo='%s' papelera_id=%s",

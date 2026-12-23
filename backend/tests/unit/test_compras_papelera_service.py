@@ -17,7 +17,11 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 import pytest
+from fastapi import HTTPException
 
+from app.core.database import Base
+from app.models.dinero_a_cuenta import DineroACuenta
+from app.models.pedido_compra_ingresos import PedidoCompraIngreso
 from app.models.compra_evento import CompraEvento
 from app.models.compras_papelera import ComprasPapelera
 from app.models.configuracion import Configuracion
@@ -26,6 +30,7 @@ from app.models.imputacion import Imputacion
 from app.models.orden_pago import OrdenPago
 from app.models.pedido_compra import PedidoCompra
 from app.models.proveedor import Proveedor
+from app.services import cc_proveedor_service, pedidos_service
 from app.services import compras_papelera_service as papelera_service
 
 
@@ -181,6 +186,64 @@ class TestPuedeEliminarPedido:
         assert puede is False
         assert "imputacion" in (razon or "").lower()
 
+    def test_aprobado_por_una_correccion_y_cancelado_no_puede(self, db, empresa, proveedor, active_user):
+        """Nace aprobado, sin evento 'aprobado': lo delatan sus movimientos en la cuenta corriente."""
+        original = _crear_pedido(db, empresa, proveedor, active_user.id)
+        pedidos_service.transicionar(db, pedido_id=original.id, accion="enviar_aprobacion", user_id=active_user.id)
+        pedidos_service.transicionar(db, pedido_id=original.id, accion="aprobar", user_id=active_user.id)
+        clon = pedidos_service.corregir_pedido(
+            db,
+            pedido_original_id=original.id,
+            cambios={"observaciones": "otra nota"},
+            motivo_correccion="aclarar la nota",
+            user_id=active_user.id,
+        )
+        pedidos_service.transicionar(
+            db, pedido_id=clon.id, accion="cancelar_aprobado", user_id=active_user.id, motivo="no va más"
+        )
+        clon.updated_at = datetime.now(UTC) - timedelta(days=60)
+        db.flush()
+        tipos = db.query(CompraEvento.tipo).filter_by(entidad_tipo="pedido_compra", entidad_id=clon.id).all()
+        assert ("aprobado",) not in tipos
+        puede, razon = papelera_service.puede_eliminar_pedido(db, clon)
+        assert puede is False
+        assert "cuenta corriente" in razon
+        assert papelera_service._calcular_puede_eliminar_pedidos_batch(db, [clon]) == {clon.id: False}
+        with pytest.raises(HTTPException) as error:
+            papelera_service.eliminar_pedido(db, pedido_id=clon.id, user_id=active_user.id, motivo="prueba")
+        assert error.value.status_code == 409
+
+    @pytest.mark.parametrize(
+        ("origen_tipo", "puede"),
+        [
+            ("pedido_compra", False),
+            ("cancelacion_pedido", False),
+            ("cancelacion_pedido_por_correccion", False),
+            ("ajuste_pedido", False),
+            ("revaluacion_tc", False),
+            ("orden_pago", True),  # mismo número, otra entidad
+        ],
+    )
+    def test_cualquier_movimiento_de_cuenta_corriente_del_pedido_lo_bloquea(
+        self, db, empresa, proveedor, active_user, origen_tipo, puede
+    ):
+        pedido = _crear_pedido(db, empresa, proveedor, active_user.id)
+        cc_proveedor_service.insertar_mov(
+            db,
+            proveedor_id=proveedor.id,
+            empresa_id=empresa.id,
+            fecha_movimiento=datetime.now(UTC).date(),
+            tipo="debe",
+            monto=Decimal("10"),
+            moneda="ARS",
+            origen_tipo=origen_tipo,
+            origen_id=pedido.id,
+            descripcion="prueba",
+            creado_por_id=active_user.id,
+        )
+        assert papelera_service.puede_eliminar_pedido(db, pedido)[0] is puede
+        assert papelera_service._calcular_puede_eliminar_pedidos_batch(db, [pedido]) == {pedido.id: puede}
+
     def test_cancelado_reciente_no_puede(self, db, empresa, proveedor, active_user):
         """Cancelado con updated_at < cutoff → dentro de ventana → NO puede."""
         reciente = datetime.now(UTC) - timedelta(days=5)
@@ -268,6 +331,54 @@ class TestBatchPuedeEliminar:
         assert resultado[p_borrador.id] is True
         assert resultado[p_aprobado.id] is False
         assert resultado[p_cancelado_reciente.id] is False
+
+    def test_el_listado_y_el_borrado_dicen_lo_mismo_de_un_pedido_con_mercaderia(
+        self, db, empresa, proveedor, active_user
+    ):
+        con = _crear_pedido(db, empresa, proveedor, active_user.id)
+        sin = _crear_pedido(db, empresa, proveedor, active_user.id)
+        db.add(PedidoCompraIngreso(id=1, pedido_id=con.id, cantidad_recibida=Decimal("1"), usuario_id=active_user.id))
+        db.flush()
+        assert papelera_service._calcular_puede_eliminar_pedidos_batch(db, [con, sin]) == {con.id: False, sin.id: True}
+        assert papelera_service.puede_eliminar_pedido(db, con)[0] is False
+
+    def test_el_listado_y_el_borrado_dicen_lo_mismo_de_una_op_con_dinero_a_cuenta(
+        self, db, empresa, proveedor, active_user
+    ):
+        vieja = datetime.now(UTC) - timedelta(days=60)
+        con = _crear_op(db, empresa, proveedor, active_user.id, updated_at=vieja)
+        sin = _crear_op(db, empresa, proveedor, active_user.id, updated_at=vieja)
+        db.add(
+            DineroACuenta(
+                id=1,
+                proveedor_id=proveedor.id,
+                empresa_id=empresa.id,
+                monto=Decimal("1"),
+                moneda="ARS",
+                origen_op_id=con.id,
+                creado_por_id=active_user.id,
+            )
+        )
+        db.flush()
+        assert papelera_service._calcular_puede_eliminar_ops_batch(db, [con, sin]) == {con.id: False, sin.id: True}
+        assert papelera_service.puede_eliminar_op(db, con)[0] is False
+
+    @pytest.mark.parametrize(
+        ("tabla", "bloqueos", "borradas"),
+        [
+            ("pedidos_compra", papelera_service._BLOQUEOS_PEDIDO, {"compras_oc_match_jobs.pedido_id"}),
+            ("ordenes_pago", papelera_service._BLOQUEOS_OP, set()),
+        ],
+    )
+    def test_toda_fk_que_bloquea_esta_contemplada(self, tabla, bloqueos, borradas):
+        """Una FK nueva sin CASCADE ni SET NULL vuelve a dar error al eliminar: sumarla a los bloqueos."""
+        bloquean = {
+            f"{t.name}.{fk.parent.name}"
+            for t in Base.metadata.tables.values()
+            for fk in t.foreign_keys
+            if fk.column.table.name == tabla and (fk.ondelete or "").upper() not in ("CASCADE", "SET NULL")
+        }
+        assert bloquean == {f"{c.class_.__tablename__}.{c.key}" for c, _ in bloqueos} | borradas
 
     def test_pedidos_batch_vacio(self, db):
         assert papelera_service._calcular_puede_eliminar_pedidos_batch(db, []) == {}
