@@ -80,6 +80,40 @@ describe('RecipientsInput suggestions', () => {
     expect(chips()).toEqual(['laura@lopez.example.org']);
   });
 
+  const conRespuestaPendiente = async (nuevas) => {
+    render(<Campo />);
+    await escribir('lo');
+    let soltar;
+    api.get.mockImplementation(() => new Promise((r) => (soltar = () => r({ data: nuevas }))));
+    await escribir('lope'); // the list of "lo" stays while this one comes
+    return () => act(async () => soltar());
+  };
+
+  it.each([
+    ['puts someone else in that row', [PEDRO, LAURA]],
+    ['is empty', []],
+  ])('an answer that arrives during a tap or click and %s does not change the row under it', async (_, nuevas) => {
+    const llega = await conRespuestaPendiente(nuevas);
+    const fila = screen.getAllByRole('option')[0];
+    fireEvent.pointerDown(fila);
+    await llega();
+    fireEvent.pointerLeave(screen.getByRole('listbox'), { pointerType: 'touch' }); // a lifted finger, before its click
+    expect(screen.getAllByRole('option')[0]).toBe(fila);
+    fireEvent.click(fila);
+    expect(chips()).toEqual(['laura@lopez.example.org']);
+  });
+
+  it.each([
+    ['the touch turns into a scroll', (lista) => fireEvent.pointerCancel(lista)],
+    ['the mouse leaves the list without choosing', (lista) => fireEvent.pointerLeave(lista, { pointerType: 'mouse' })],
+  ])('when %s the new answer shows', async (_, soltarPuntero) => {
+    const llega = await conRespuestaPendiente([PEDRO]);
+    fireEvent.pointerDown(screen.getAllByRole('option')[0]);
+    await llega();
+    soltarPuntero(screen.getByRole('listbox'));
+    expect(opciones()).toEqual(['pedro@lopez.example.org']);
+  });
+
   it('typing again after the arrows shows the new answer, with nothing chosen', async () => {
     render(<Campo />);
     await escribir('lo');

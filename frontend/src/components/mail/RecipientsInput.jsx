@@ -47,8 +47,8 @@ export default function RecipientsInput({ label, value, onChange, alreadyAdded =
   const { addresses, draft } = value;
   const [focused, setFocused] = useState(false);
   const [dismissed, setDismissed] = useState(null); // the text Escape closed the list on
-  // The arrows' choice, {list, index}: from the first arrow on the list stays as it was, so a later answer never puts
-  // another person under the choice.
+  // The arrows' choice, {list, index}: from the first arrow, or while a row is being pressed (index -1), the list stays
+  // as it was, so a later answer never puts another person under the choice, the finger or the mouse.
   const [choice, setChoice] = useState(null);
   const listId = useId();
   const used = new Set([...addresses, ...alreadyAdded].map((a) => a.toLowerCase()));
@@ -97,6 +97,8 @@ export default function RecipientsInput({ label, value, onChange, alreadyAdded =
     setChoice(null);
     close(direccion);
   };
+
+  const release = () => setChoice((c) => (c && c.index < 0 ? null : c)); // pressed and not chosen: the list goes on
 
   const keyDown = (e) => {
     if (e.nativeEvent.isComposing) return;
@@ -196,7 +198,15 @@ export default function RecipientsInput({ label, value, onChange, alreadyAdded =
         </span>
       </div>
       {open && (
-        <ul id={listId} role="listbox" aria-label={`Sugerencias para ${label}`} className={styles.suggestions}>
+        <ul
+          id={listId}
+          role="listbox"
+          aria-label={`Sugerencias para ${label}`}
+          className={styles.suggestions}
+          onPointerDown={() => setChoice({ list: suggestions, index: active })}
+          onPointerCancel={release} // a touch that became a scroll
+          onPointerLeave={(e) => e.pointerType === 'mouse' && release()} // a lifted finger also leaves, before its click
+        >
           {suggestions.map((s, i) => (
             <li
               key={s.direccion}
