@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import api from '../services/api';
 import { costoSiArs, markupGremioDesdePrecio, precioGremioDesdeMarkup } from '../utils/tiendaGremio';
+import { errorText } from '../components/pricing/priceWrites';
 
 /**
  * Custom hook para manejar TODA la lógica de edición de precios en la vista Tienda.
@@ -184,8 +185,8 @@ export function useTiendaPricing({
 
       setEditandoCuota(null);
       cargarStats();
-    } catch {
-      showToast('Error al guardar precio de cuota', 'error');
+    } catch (error) {
+      showToast(errorText(error, 'Error al guardar precio de cuota'), 'error');
     }
   };
 

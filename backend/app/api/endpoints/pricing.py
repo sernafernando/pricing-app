@@ -35,6 +35,7 @@ from app.services.pricing_calculator import (
     pct,
     redondear,
     SIN_COSTO_ERROR,
+    SIN_IVA_ERROR,
     obtener_tipo_cambio_actual,
     obtener_grupo_subcategoria,
     obtener_comision_base,
@@ -81,6 +82,13 @@ def _costo_expuesto(db: Session, user: Usuario, costo_ars: Optional[float], fuen
     if costo_ars is None or fuente == FUENTE_COSTO_SI or _ve_costos(db, user):
         return costo_ars
     return None
+
+
+def _exigir_iva(producto: ProductoERP) -> None:
+    """400 with the text the screens show when the product has no VAT: no markup, cuota or commission can be computed
+    from a price without it. Called before anything is written; clearing a price does not need it."""
+    if producto.iva is None:
+        raise HTTPException(status_code=400, detail=SIN_IVA_ERROR)
 
 
 def obtener_markup_adicional_cuotas(db: Session, constantes: Optional[dict] = None) -> float:
@@ -223,6 +231,7 @@ def calcular_markup_get(
 
     if not producto:
         raise HTTPException(status_code=404, detail="Producto no encontrado")
+    _exigir_iva(producto)
 
     tipo_cambio = None
     if producto.moneda_costo == "USD":
@@ -277,6 +286,7 @@ def variantes_envio(
     producto = db.query(ProductoERP).filter(ProductoERP.item_id == item_id).first()
     if not producto:
         raise HTTPException(status_code=404, detail="Producto no encontrado")
+    _exigir_iva(producto)
 
     tipo_cambio = None
     if producto.moneda_costo == "USD":
@@ -309,6 +319,7 @@ def calcular_por_precio(
 
     if not producto:
         raise HTTPException(status_code=404, detail="Producto no encontrado")
+    _exigir_iva(producto)
 
     # Obtener TC si es necesario
     tipo_cambio = None
@@ -379,6 +390,7 @@ def setear_precio(request: SetPrecioRequest, db: Session = Depends(get_db), curr
 
     if not producto:
         raise HTTPException(status_code=404, detail="Producto no encontrado")
+    _exigir_iva(producto)
 
     pricing = db.query(ProductoPricing).filter(ProductoPricing.item_id == request.item_id).first()
 
@@ -714,6 +726,7 @@ def setear_precio_rapido(
             raise HTTPException(404, "No hay precios configurados para este producto")
 
     # Continuar con lógica normal si precio > 0
+    _exigir_iva(producto)
 
     # Obtener TC si es USD
     tipo_cambio = None
@@ -987,6 +1000,7 @@ def recalcular_cuotas_desde_clasica(
     producto = db.query(ProductoERP).filter(ProductoERP.item_id == item_id).first()
     if not producto:
         raise HTTPException(404, "Producto no encontrado")
+    _exigir_iva(producto)
 
     pricing = db.query(ProductoPricing).filter(ProductoPricing.item_id == item_id).first()
     if not pricing:
@@ -1184,6 +1198,7 @@ def setear_precio_cuota(
 
         return {campo_precio: None, campo_markup: None}
 
+    _exigir_iva(producto)
     # Mapeo de tipo_cuota a pricelist_id según lista_tipo
     if lista_tipo == "pvp":
         pricelist_map = {

@@ -92,6 +92,11 @@ def tiene_comision(db: Session, item_id: int, pricelist_id: int) -> bool:
     return obtener_comision_base(db, pricelist_id, obtener_grupo_subcategoria(db, subcategoria_id)) is not None
 
 
+def tiene_iva(db: Session, item_id: int) -> bool:
+    """Whether the product has VAT: without it no price can be computed or saved."""
+    return db.query(ProductoERP.iva).filter(ProductoERP.item_id == item_id).scalar() is not None
+
+
 # ---------------------------------------------------------------- stored values
 
 

@@ -105,6 +105,8 @@ def convertir_a_pesos(costo: Optional[float], moneda: str, tipo_cambio: Optional
 
 
 SIN_COSTO_ERROR = "Sin costo en pesos (sin costo, o costo USD sin tipo de cambio): no se calcula"
+# Every net price divides by the VAT: without it there is no markup, no commission and no price.
+SIN_IVA_ERROR = "El producto no tiene IVA cargado y sin IVA no se puede calcular el precio. Cargalo en el ERP"
 
 
 # `costo_ars` default of the markup helpers: the caller has not resolved the cost (they read it). A resolved None is
@@ -749,6 +751,8 @@ def calcular_precio_producto(
 
     if costo is None:  # an unknown cost (interfaz §7): no price is computed from it
         return {"error": SIN_COSTO_ERROR, "costo_ars": None}
+    if iva is None:
+        return {"error": SIN_IVA_ERROR, "costo_ars": None}
     costo_ars = convertir_a_pesos(costo, moneda_costo, tipo_cambio)
 
     # Obtener constantes de pricing de la BD

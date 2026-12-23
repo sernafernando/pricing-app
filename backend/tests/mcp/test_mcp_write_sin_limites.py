@@ -1088,3 +1088,83 @@ def test_undo_tells_a_following_web_price_that_never_had_a_percentage(mcp_client
     planned = _cambiar(mcp_client, conn, *CAMBIOS[0][:2])
     fila = _deshacer_sin(mcp_client, conn, db, planned["plan_id"], 9100, None)
     assert "sigue sin precio" in fila["detalle"] and "no tiene % de Web Transferencia" in fila["detalle"]
+
+
+# ---------------------------------------------------------------- a product without VAT: told when planning
+
+
+SIN_IVA = [
+    ("precio_lista_cambiar", {"items": [{"item_id": 9100, "precio": 1_900_000}]}),
+    ("precio_lista_cambiar", {"items": [{"item_id": 9100, "precio": 1_900_000}], "lista_tipo": "pvp"}),
+    ("precio_cuotas_cambiar", {"items": [{"item_id": 9100, "tipo_cuota": "6", "precio": 1_900_000}]}),
+    ("precios_markup_masivo", {"item_ids": [9100], "markup_objetivo": 25}),
+]
+
+
+def _sin_iva(db) -> None:
+    db.query(ProductoERP).filter_by(item_id=9100).update({"iva": None})
+    db.commit()
+
+
+@pytest.mark.parametrize(("tool", "args"), SIN_IVA)
+def test_a_product_without_vat_is_refused_when_planning(mcp_client, conn, db, tool, args):
+    _con_precio(db)
+    _sin_iva(db)
+    _, planned = write_call(mcp_client, conn.headers, tool, {"modo": "plan", "motivo": "x", **args})
+    [fila] = planned["filas"]
+    assert planned["plan_id"] is None and fila["estado"] == "bloqueada", planned
+    assert fila["detalle"].startswith("sin_iva") and "Cargalo" in fila["detalle"]
+
+
+def test_a_first_clasica_without_vat_is_refused_when_planning(mcp_client, conn, db, puede_aprobar):
+    _seed(db, 9100, clasica=False)
+    _sin_iva(db)
+    items = [{"item_id": 9100, "markup": 30}]
+    planned = plan(mcp_client, conn, "clasica_primera_carga", items)
+    assert planned["filas"][0]["estado"] == "bloqueada" and planned["filas"][0]["detalle"].startswith("sin_iva")
+
+
+def test_undo_of_a_clasica_that_lost_its_vat_is_blocked_with_the_reason_and_writes_nothing(mcp_client, conn, db):
+    _con_precio(db, participa=True)
+    planned = _cambiar(mcp_client, conn, *CAMBIOS[0][:2])
+    _sin_iva(db)
+    before = _precios(db)
+    undo = {"modo": "plan", "motivo": "x", "deshacer_plan_id": planned["plan_id"]}
+    _, body = write_call(mcp_client, conn.headers, "accion_deshacer", undo)
+    assert body["filas"][0]["estado"] == "bloqueada" and body["filas"][0]["detalle"].startswith("sin_iva"), body
+    assert _precios(db) == before
+
+
+def test_a_product_that_loses_its_vat_after_the_plan_is_refused_with_the_reason(mcp_client, conn, db):
+    _con_precio(db)
+    planned = plan(mcp_client, conn, *CAMBIOS[0][:1], CAMBIOS[0][1]["items"])
+    _sin_iva(db)
+    before = _precios(db)
+    _, result = apply(mcp_client, conn, "precio_lista_cambiar", planned)
+    assert result["resumen"] == {"rechazada": 1} and "IVA" in result["resultados"][0]["detalle"], result
+    assert _precios(db) == before
+
+
+def test_undo_of_a_cuota_that_lost_its_vat_is_blocked_with_the_reason_and_writes_nothing(mcp_client, conn, db):
+    _con_precio(db)
+    items = [{"item_id": 9100, "tipo_cuota": "6", "precio": 1_900_000}]
+    planned = _cambiar(mcp_client, conn, "precio_cuotas_cambiar", {"items": items})
+    _sin_iva(db)
+    before = _precios(db)
+    undo = {"modo": "plan", "motivo": "x", "deshacer_plan_id": planned["plan_id"]}
+    _, body = write_call(mcp_client, conn.headers, "accion_deshacer", undo)
+    assert body["filas"][0]["estado"] == "bloqueada" and body["filas"][0]["detalle"].startswith("sin_iva"), body
+    assert _precios(db) == before
+
+
+@pytest.mark.parametrize(("tool", "args"), sorted(CARGAS.items()))
+def test_undo_of_a_first_clasica_works_without_vat_because_it_only_clears(
+    mcp_client, conn, db, puede_aprobar, tool, args
+):
+    _seed(db, 3805, clasica=False)
+    planned = _cambiar(mcp_client, conn, tool, args)
+    db.query(ProductoERP).filter_by(item_id=3805).update({"iva": None})
+    db.commit()
+    deshacer(mcp_client, conn, planned["plan_id"])
+    db.expire_all()
+    assert _pricing(db, 3805).precio_lista_ml is None

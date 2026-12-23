@@ -2,6 +2,7 @@ import { useState, useCallback, useEffect } from 'react';
 import api from '../services/api';
 import { isValidNumericInput } from '../utils/productosFormat';
 import { ingresoParams } from '../components/exportFilterParams';
+import { errorText } from '../components/pricing/priceWrites';
 
 export function useProductosInlineEditing({
   productos,
@@ -43,8 +44,8 @@ export function useProductosInlineEditing({
         }
       );
       return response.data;
-    } catch {
-      showToast('No se pudo validar el markup. Revisa la consola.', 'error');
+    } catch (error) {
+      showToast(errorText(error, 'No se pudo validar el markup. Revisa la consola.'), 'error');
       return null;
     }
   }, [showToast]);
@@ -435,8 +436,8 @@ export function useProductosInlineEditing({
 
       setEditandoPrecio(null);
       cargarStats();
-    } catch {
-      showToast('Error al guardar precio', 'error');
+    } catch (error) {
+      showToast(errorText(error, 'Error al guardar precio'), 'error');
     }
   }, [precioTemp, productos, recalcularCuotasAuto, modoVista, consultarMarkup, setProductos, cargarStats, showToast]);
 

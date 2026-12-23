@@ -690,6 +690,9 @@ def calcular_pvp_masivo(
             if costo_ars is None:  # unknown cost (interfaz §7): nothing priced or written for it (D4)
                 logger.warning("calcular-pvp-masivo: item %s skipped: sin_costo", producto_erp.item_id)
                 continue
+            if producto_erp.iva is None:  # no price can be computed: no empty pricing row either
+                logger.warning("calcular-pvp-masivo: item %s skipped: sin_iva", producto_erp.item_id)
+                continue
 
             # Crear pricing si no existe
             if not producto_pricing:
@@ -1014,6 +1017,10 @@ def recalcular_cuotas_masivo(
             costo_ars = costos.get(producto_erp.item_id)
             if costo_ars is None:  # unknown cost (interfaz §7): nothing priced or written for it (D4)
                 logger.warning("recalcular-cuotas-masivo: item %s skipped: sin_costo", producto_erp.item_id)
+                continue
+            if producto_erp.iva is None:  # still counted, so the result says one product was left as it was
+                logger.warning("recalcular-cuotas-masivo: item %s skipped: sin_iva", producto_erp.item_id)
+                errores += 1
                 continue
             grupo_id = obtener_grupo_subcategoria(db, producto_erp.subcategoria_id)
 

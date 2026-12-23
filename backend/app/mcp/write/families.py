@@ -58,9 +58,21 @@ _SIN_COSTO = (
     "sin_costo: el producto no tiene costo en pesos y sin costo no hay precio. Cargá el costo y volvé a planear"
 )
 
+_SIN_IVA = (
+    "sin_iva: el producto no tiene IVA cargado y sin IVA no se puede calcular el precio. Cargalo y volvé a planear"
+)
+
 
 # An endpoint's own "the price moved" answer, treated like the live re-check (the apply returns a fresh plan).
 PRECIO_CAMBIO = "el precio cambió desde el plan"
+
+
+async def _bloquear_sin_iva(row: dict[str, Any], item_id: int) -> bool:
+    """Block a price row of a product without VAT: its save is refused, so the plan says it before the yes."""
+    if await in_db(live.tiene_iva, item_id):
+        return False
+    guards.block(row, _SIN_IVA)
+    return True
 
 
 async def _markup_de_lista(ctx: WriteContext, row: dict[str, Any], item_id: int, precio: float, lista: int) -> None:
@@ -350,6 +362,8 @@ async def plan_precio_lista(ctx: WriteContext, item: dict[str, Any], lista: str)
     if label is None:
         guards.block(row, "sin_producto: el producto no existe. Revisá el item_id")
         return row
+    if await _bloquear_sin_iva(row, item_id):
+        return row
     snapshot = await in_db(live.list_snapshot, item_id, lista) or live.empty_snapshot(lista)
     row["antes"], row["despues"] = snapshot, {"lista": lista, "precio": precio}
     if snapshot["precio"] is not None:
@@ -471,6 +485,8 @@ async def plan_precio_cuota(ctx: WriteContext, item: dict[str, Any], lista: str)
     if label is None:
         guards.block(row, "sin_producto: el producto no existe. Revisá el item_id")
         return row
+    if await _bloquear_sin_iva(row, item_id):
+        return row
     row["antes"] = {"lista": lista, "cuota": cuota, "precio": actual}
     row["despues"] = {"lista": lista, "cuota": cuota, "precio": precio}
     if actual is not None:
@@ -508,6 +524,8 @@ async def plan_markup_masivo(ctx: WriteContext, item_id: int, markup: float) -> 
     if not snapshot or snapshot.get("precio") is None:
         return await plan_primera_clasica(ctx, {"item_id": item_id, "markup": markup})
     row = new_row("precio_markup_masivo", str(item_id), label)
+    if await _bloquear_sin_iva(row, item_id):
+        return row
     predicted = await in_db(live.precio_por_markup, item_id, markup)
     row["datos"] = {"item_id": item_id, "lista_tipo": "web", "markup_objetivo": markup, "precio_previsto": predicted}
     if predicted is None or predicted <= 0:
@@ -820,7 +838,7 @@ async def apply_suggested(ctx: WriteContext, row: dict[str, Any]) -> Outcome:
 # Why the web price cannot be computed (`web_transferencia` reasons) and what to do about it.
 _SIN_PRECIO_WEB = {
     "sin_costo": _SIN_COSTO,
-    "sin_iva": "sin_iva: el producto no tiene IVA cargado. Cargalo y volvé a planear",
+    "sin_iva": _SIN_IVA,
     "sin_comision_clasica": "sin_comision: falta la comisión de la lista Clásica para este producto. Cargala en "
     "comisiones y volvé a planear",
     "sin_precio_valido": "precio_invalido: con ese % el precio Web Transferencia queda en 0 o menos. Pedí un % mayor",
@@ -946,6 +964,8 @@ async def plan_primera_clasica(ctx: WriteContext, item: dict[str, Any]) -> dict[
     costo = await in_db(tienda.costo_ars, item_id)
     if costo is None:
         guards.block(row, _SIN_COSTO)
+        return row
+    if await _bloquear_sin_iva(row, item_id):
         return row
     precio = await in_db(live.precio_por_markup, item_id, markup)
     if precio is None or precio <= 0:
@@ -1097,6 +1117,9 @@ async def undo_row(ctx: WriteContext, action: dict[str, Any]) -> dict[str, Any]:
             "recalcular_cuotas": False,
             "cuotas": {c: antes[f"cuota_{c}"] for c in live.CUOTAS if f"cuota_{c}" in antes},
         }
+        repone = row["datos"]["precio"] is not None or any(v is not None for v in row["datos"]["cuotas"].values())
+        if repone and not _restores_no_clasica(row) and await _bloquear_sin_iva(row, int(objetivo)):
+            return row
     elif accion == "precio_cuota":
         item_id, lista, cuota = objetivo.split(":")
         row = new_row("precio_cuota", objetivo, action.get("objetivo_label"))
@@ -1106,6 +1129,8 @@ async def undo_row(ctx: WriteContext, action: dict[str, Any]) -> dict[str, Any]:
             "tipo_cuota": cuota,
             "precio": antes.get("precio"),
         }
+        if antes.get("precio") is not None and await _bloquear_sin_iva(row, int(item_id)):
+            return row
     elif accion == "precio_mayorista":
         row = new_row("precio_mayorista", objetivo, action.get("objetivo_label"))
         current = {t["cantidad_minima"]: t["id"] for t in await in_db(live.tramos, objetivo)}
