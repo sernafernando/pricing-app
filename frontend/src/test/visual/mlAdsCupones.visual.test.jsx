@@ -201,10 +201,10 @@ vi.mock('../../services/api', () => ({
             : url === '/ml-ads/cupones'
               ? CUPONES
               : url === '/ml-ads/cupones/pagados-ml'
-              ? PAID_BY_ML
-              : url === '/ml-ads/contributions'
-                ? CONTRIBUTIONS
-                : { campaigns: [] },
+                ? PAID_BY_ML
+                : url === '/ml-ads/contributions'
+                  ? CONTRIBUTIONS
+                  : { campaigns: [] },
       }),
     ),
     post: vi.fn(),
