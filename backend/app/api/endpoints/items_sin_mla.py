@@ -10,7 +10,8 @@ from pydantic import BaseModel, ConfigDict
 
 from app.services.marcas_visibles import filter_visible_brands
 from app.core.database import get_db
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, require_permiso
+from app.api.endpoints._permisos_barrido import PERMISO_ITEMS_SIN_MLA
 from app.models.producto import ProductoERP
 from app.models.mercadolibre_item_publicado import MercadoLibreItemPublicado
 from app.models.item_sin_mla_banlist import ItemSinMLABanlist
@@ -438,7 +439,7 @@ def desbanear_item(
     return {"success": True, "message": f"Item {item_id} removido de la banlist"}
 
 
-@router.get("/listas-precios")
+@router.get("/listas-precios", dependencies=[Depends(require_permiso(PERMISO_ITEMS_SIN_MLA))])
 def get_listas_precios(db: Session = Depends(get_db), current_user: Usuario = Depends(get_current_user)):
     """
     Obtiene las listas de precios relevantes (solo Web, sin PVP duplicado)
@@ -448,7 +449,11 @@ def get_listas_precios(db: Session = Depends(get_db), current_user: Usuario = De
     return [{"prli_id": web_id, "nombre": LISTAS_PRECIOS[web_id]} for web_id in sorted(LISTAS_WEB_A_PVP.keys())]
 
 
-@router.get("/tiendas-oficiales", response_model=List[TiendaOficialResponse])
+@router.get(
+    "/tiendas-oficiales",
+    dependencies=[Depends(require_permiso(PERMISO_ITEMS_SIN_MLA))],
+    response_model=List[TiendaOficialResponse],
+)
 def get_tiendas_oficiales(
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_current_user),
@@ -466,7 +471,7 @@ def get_tiendas_oficiales(
     return [TiendaOficialResponse(id=t.store_id, nombre=t.nombre) for t in tiendas]
 
 
-@router.get("/marcas")
+@router.get("/marcas", dependencies=[Depends(require_permiso(PERMISO_ITEMS_SIN_MLA))])
 def get_marcas_sin_mla(db: Session = Depends(get_db), current_user: Usuario = Depends(get_current_user)):
     """
     Brands the Items sin MLA brand filter may offer: those of active, not banned products, minus the brands

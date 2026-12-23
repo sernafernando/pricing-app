@@ -18,7 +18,8 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, require_algun_permiso
+from app.api.endpoints._permisos_barrido import PERMISOS_PIN_OPERADOR
 from app.models.usuario import Usuario
 from app.models.operador import Operador
 from app.models.operador_config_tab import OperadorConfigTab
@@ -336,6 +337,7 @@ def desactivar_operador(
 
 @router.post(
     "/config-operaciones/operadores/validar-pin",
+    dependencies=[Depends(require_algun_permiso(PERMISOS_PIN_OPERADOR))],
     response_model=ValidarPinResponse,
     summary="Validar PIN de operador",
 )

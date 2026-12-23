@@ -1427,6 +1427,12 @@ def grant_permiso(db):
 
 
 @pytest.fixture()
+def ve_tienda(rol_ventas, grant_permiso) -> None:
+    """The test seller may open Tienda (`productos.ver_tienda`, which its list asks for)."""
+    grant_permiso(rol_ventas, "productos.ver_tienda")
+
+
+@pytest.fixture()
 def active_user(db, rol_ventas) -> Usuario:
     """Create an active user with VENTAS role."""
     user = Usuario(

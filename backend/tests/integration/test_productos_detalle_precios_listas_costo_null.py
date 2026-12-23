@@ -64,7 +64,8 @@ def test_the_detail_answers_with_the_cost_unknown(client, db, active_user, rol_v
 
 
 @pytest.mark.parametrize("moneda", ["USD", "ARS"])
-def test_the_price_lists_answer_with_the_cost_unknown(client, db, auth_headers, moneda):
+def test_the_price_lists_answer_with_the_cost_unknown(client, db, auth_headers, rol_ventas, grant_permiso, moneda):
+    grant_permiso(rol_ventas, "productos.ver")
     _sin_costo(db, moneda)
 
     response = client.get("/api/productos/precios-listas?search=SIN-COSTO-DET", headers=auth_headers)

@@ -50,6 +50,11 @@ def producto_ofertas(db) -> ProductoERP:
     return p
 
 
+@pytest.fixture(autouse=True)
+def _ve_productos(rol_ventas, grant_permiso) -> None:
+    grant_permiso(rol_ventas, "productos.ver")
+
+
 class TestOfertasVigentesUsesResolver:
     """
     GET /productos/{id}/ofertas-vigentes must derive costo_envio from

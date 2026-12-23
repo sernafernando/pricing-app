@@ -21,7 +21,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from app.core.config import settings
 from app.core.database import get_db
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, require_permiso
 from app.models.rrhh_art_caso import EstadoArt, RRHHArtCaso
 from app.models.rrhh_art_documento import RRHHArtDocumento
 from app.models.rrhh_empleado import RRHHEmpleado
@@ -1043,7 +1043,11 @@ class MotivoAusenciaCreate(BaseModel):
     orden: int = 0
 
 
-@router.get("/motivos-ausencia", response_model=list[MotivoAusenciaResponse])
+@router.get(
+    "/motivos-ausencia",
+    dependencies=[Depends(require_permiso("rrhh.ver"))],
+    response_model=list[MotivoAusenciaResponse],
+)
 def listar_motivos_ausencia(
     activo: Optional[bool] = Query(default=None),
     current_user: Usuario = Depends(get_current_user),

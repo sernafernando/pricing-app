@@ -14,14 +14,16 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.core.database import get_db
 from app.services import costo_d
 from app.services.ventas_fuera_gbp.borrado_en_gbp import documento_presente, metrica_presente
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, require_permiso
+from app.api.endpoints._permisos_barrido import PERMISO_VENTAS_FUERA
 from app.services.ml_daily_metrics import visibilidad as vis
 from app.services.permisos_service import PermisosService
 from app.services import ventas_costo_manual as costo_manual
 from app.services import ventas_gbp_costo_si as costo_si_gbp
 from app.services.ventas_fuera_gbp.listado import filas_listado
 
-router = APIRouter()
+# The dashboard's permission on every route; the seller scope below only says whose sales are shown.
+router = APIRouter(dependencies=[Depends(require_permiso(PERMISO_VENTAS_FUERA))])
 
 
 # ============================================================================

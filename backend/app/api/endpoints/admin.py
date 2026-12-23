@@ -6,7 +6,8 @@ from typing import Optional, List
 from datetime import date
 
 from app.core.database import get_db, get_async_db
-from app.api.deps import get_current_user, get_current_admin
+from app.api.deps import get_current_admin, get_current_user, require_permiso
+from app.api.endpoints._permisos_barrido import PERMISO_ADMIN_PANEL
 from app.models.usuario import Usuario
 from app.models.comision_config import SubcategoriaGrupo, ComisionListaGrupo, GrupoComision
 from app.models.comision_versionada import ComisionBase, ComisionVersion
@@ -106,7 +107,7 @@ class GroupCommissionRateResponse(BaseModel):
 # ──────────────────────────────────────────────
 
 
-@router.get("/admin/comisiones/{grupo_id}")
+@router.get("/admin/comisiones/{grupo_id}", dependencies=[Depends(require_permiso(PERMISO_ADMIN_PANEL))])
 def obtener_comisiones_grupo(
     grupo_id: int, db: Session = Depends(get_db), current_user: Usuario = Depends(get_current_user)
 ) -> dict:
@@ -119,7 +120,7 @@ def obtener_comisiones_grupo(
     }
 
 
-@router.get("/admin/comision/{pricelist_id}/{grupo_id}")
+@router.get("/admin/comision/{pricelist_id}/{grupo_id}", dependencies=[Depends(require_permiso(PERMISO_ADMIN_PANEL))])
 def obtener_comision_especifica(
     pricelist_id: int, grupo_id: int, db: Session = Depends(get_db), current_user: Usuario = Depends(get_current_user)
 ) -> dict:
@@ -141,7 +142,11 @@ def obtener_comision_especifica(
 # ──────────────────────────────────────────────
 
 
-@router.get("/admin/subcategorias-grupos", response_model=List[SubcategoriaGrupoResponse])
+@router.get(
+    "/admin/subcategorias-grupos",
+    dependencies=[Depends(require_permiso(PERMISO_ADMIN_PANEL))],
+    response_model=List[SubcategoriaGrupoResponse],
+)
 def listar_subcategorias_grupos(
     categoria: Optional[str] = Query(default=None, description="Filtrar por cat_id"),
     grupo_id: Optional[int] = Query(default=None, description="Filtrar por grupo_id"),
@@ -267,7 +272,11 @@ def toggle_banlist_subcategorias(
 # ──────────────────────────────────────────────
 
 
-@router.get("/admin/grupos-comision", response_model=List[GrupoComisionResponse])
+@router.get(
+    "/admin/grupos-comision",
+    dependencies=[Depends(require_permiso(PERMISO_ADMIN_PANEL))],
+    response_model=List[GrupoComisionResponse],
+)
 def listar_grupos_comision(
     incluir_inactivos: bool = Query(default=False, description="Incluir grupos inactivos"),
     db: Session = Depends(get_db),
@@ -406,7 +415,7 @@ def actualizar_grupo_comision(
     )
 
 
-@router.get("/admin/subcategorias-categorias")
+@router.get("/admin/subcategorias-categorias", dependencies=[Depends(require_permiso(PERMISO_ADMIN_PANEL))])
 def listar_categorias_unicas(
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_current_user),
@@ -433,7 +442,7 @@ async def actualizar_tc_manual(db: Session = Depends(get_async_db), current_user
     return resultado
 
 
-@router.get("/admin/tipo-cambio-actual")
+@router.get("/admin/tipo-cambio-actual", dependencies=[Depends(require_permiso(PERMISO_ADMIN_PANEL))])
 def obtener_tc_actual(db: Session = Depends(get_db), current_user: Usuario = Depends(get_current_user)):
     """Obtiene el tipo de cambio actual"""
     from app.models.tipo_cambio import TipoCambio

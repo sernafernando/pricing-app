@@ -3,7 +3,8 @@ from sqlalchemy.orm import Session
 from pydantic import BaseModel, ConfigDict
 from typing import List, Optional
 from datetime import datetime
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, require_permiso
+from app.api.endpoints._permisos_barrido import PERMISO_BANLIST
 from app.core.database import get_db
 from app.models.usuario import Usuario, RolUsuario
 from app.models.producto_banlist import ProductoBanlist
@@ -40,7 +41,11 @@ class ProductoBanlistResponse(BaseModel):
     usuario_nombre: Optional[str]
 
 
-@router.get("/producto-banlist", response_model=List[ProductoBanlistResponse])
+@router.get(
+    "/producto-banlist",
+    dependencies=[Depends(require_permiso(PERMISO_BANLIST))],
+    response_model=List[ProductoBanlistResponse],
+)
 def listar_banlist(db: Session = Depends(get_db), current_user: Usuario = Depends(get_current_user)):
     """Lista todos los productos baneados"""
     productos = db.query(ProductoBanlist).filter(ProductoBanlist.activo == True).all()

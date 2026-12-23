@@ -19,6 +19,12 @@ SOLD_AT = datetime(2026, 11, 10, 12, 0, tzinfo=timezone.utc)
 SIN_LINK = "Tu usuario no tiene un vendedor de GBP vinculado (Admin > Usuarios)"
 
 
+@pytest.fixture(autouse=True)
+def _ve_el_dashboard(rol_admin, grant_permiso) -> None:
+    """The dashboard's own permission: whose sales it shows is what these tests check."""
+    grant_permiso(rol_admin, "ventas_fuera.ver_dashboard")
+
+
 def _seed(db) -> None:
     """Seller 1 sold a Marca Uno product; seller 2 a Marca Dos one."""
     for n, (sm_id, marca) in enumerate(((1, "Marca Uno"), (2, "Marca Dos"))):

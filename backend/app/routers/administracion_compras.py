@@ -4106,6 +4106,7 @@ def metricas_reconciliacion(
 
 @router.get(
     "/sale-documents",
+    dependencies=[Depends(require_permiso("administracion.ver_ordenes_compra"))],
     response_model=list[SaleDocumentResponse],
     summary="Listar catálogo tb_sale_document con clasificación derivada",
 )
@@ -4115,9 +4116,7 @@ def listar_sale_documents(
 ) -> list[SaleDocumentResponse]:
     """Listado completo del catálogo (seed estático, ~67 filas).
 
-    No requiere permiso específico — es metadata útil para cualquier user
-    autenticado (el frontend F6 lo usa para poblar selects y labels). Si
-    hubiera que restringir, subir a `administracion.ver_ordenes_compra`.
+    Pide `administracion.ver_ordenes_compra`, el permiso de la solapa Catálogo SD de Compras (su única pantalla).
     """
     sds = list(db.execute(select(SaleDocument).order_by(SaleDocument.sd_id.asc())).scalars().all())
     out: list[SaleDocumentResponse] = []

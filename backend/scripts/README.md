@@ -84,7 +84,7 @@ crontab -e
 
 ### sync_catalog_via_api.py
 
-Script alternativo que usa el endpoint HTTP del backend para sincronizar. Requiere autenticación.
+Script alternativo que usa el endpoint HTTP del backend para sincronizar. Requiere un usuario con el permiso `admin.sincronizar`.
 
 **Uso:**
 

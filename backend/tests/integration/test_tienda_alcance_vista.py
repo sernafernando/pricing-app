@@ -41,7 +41,7 @@ import app.models.tb_supplier  # noqa: F401
 import app.models.precio_gremio_override  # noqa: F401
 from tests.costo_si_lista import costo_si_lista  # noqa: F401 (the costo SI reader's SQLite stand-in)
 
-pytestmark = pytest.mark.usefixtures("costo_si_lista")
+pytestmark = pytest.mark.usefixtures("ve_tienda", "costo_si_lista")
 
 # item_id: (codigo, descripcion, marca, stock, precio_lista_ml, participa_web_transferencia)
 CATALOGO = {

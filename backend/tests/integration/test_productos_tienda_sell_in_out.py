@@ -38,6 +38,7 @@ pytestmark = pytest.mark.usefixtures("costo_si_lista")
 def ve_costos(rol_ventas, grant_permiso):
     """These tests read the list cost and the PPP, which Tienda shows only with `productos.ver_costos`."""
     grant_permiso(rol_ventas, "productos.ver_costos")
+    grant_permiso(rol_ventas, "productos.ver_tienda")
 
 
 CON_SELL_IN, SIN_SELL_IN = 9611, 9612

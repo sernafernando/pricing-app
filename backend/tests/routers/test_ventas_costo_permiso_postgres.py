@@ -83,6 +83,7 @@ def _client(engine: Engine, permisos: set[str], usuario_id: int = 7) -> TestClie
     # Every seller's sales and their cost: whose sale (S2) and seeing the cost (S3) have their own tests; Tienda Nube's
     # dashboard and its cost (`ventas_tn.*`, tested in tests/services/metricas_ml_legacy/test_endpoints_http_postgres.py).
     vistas = {
+        "ventas_fuera.ver_dashboard",
         "ventas_fuera.ver_todos_vendedores",
         "ventas_fuera.ver_costo",
         "ventas_tn.ver_dashboard",

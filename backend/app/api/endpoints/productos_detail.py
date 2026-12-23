@@ -16,6 +16,7 @@ from app.core.database import get_db, get_async_db
 from app.models.producto import ProductoERP, ProductoPricing
 from app.models.usuario import Usuario
 from app.api.deps import get_current_user, require_algun_permiso
+from app.api.endpoints.pricing import PERMISOS_PRECIOS_CALCULO
 from app.core.constants import PERMISOS_PUBLICACIONES_ML
 from app.services.permisos_service import PermisosService
 from app.services.envio_real_service import resolver_costo_envio
@@ -745,7 +746,9 @@ def obtener_arbol_ml_producto(
     return result
 
 
-@router.get("/productos/{item_id}/ofertas-vigentes")
+@router.get(
+    "/productos/{item_id}/ofertas-vigentes", dependencies=[Depends(require_algun_permiso(PERMISOS_PRECIOS_CALCULO))]
+)
 def obtener_ofertas_vigentes(
     item_id: int, db: Session = Depends(get_db), current_user: Usuario = Depends(get_current_user)
 ):

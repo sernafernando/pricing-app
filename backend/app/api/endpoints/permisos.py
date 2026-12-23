@@ -8,7 +8,8 @@ from typing import List, Optional
 from pydantic import BaseModel, ConfigDict
 
 from app.core.database import get_db
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, require_permiso
+from app.api.endpoints._permisos_barrido import PERMISO_ADMIN_PANEL
 from app.models.usuario import Usuario
 from app.models.permiso import Permiso, RolPermisoBase
 from app.services.odoo import sync as odoo_sync
@@ -71,7 +72,7 @@ class PermisosUsuarioResponse(BaseModel):
 # =============================================================================
 
 
-@router.get("/catalogo")
+@router.get("/catalogo", dependencies=[Depends(require_permiso(PERMISO_ADMIN_PANEL))])
 def obtener_catalogo(db: Session = Depends(get_db), current_user: Usuario = Depends(get_current_user)):
     """
     Obtiene el catálogo completo de permisos agrupado por categoría.
