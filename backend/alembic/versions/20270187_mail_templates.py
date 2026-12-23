@@ -1,6 +1,7 @@
 """Mail templates: the texts, who they are shared with, and the permission to share them.
 
-Two new tables and one permission, granted to no role: the owner assigns it. No existing data changes. Runs with
+Two new tables and one permission, granted to ADMIN (SUPERADMIN has every one); the owner gives it to others from the
+screen. No existing data changes. Runs with
 `lock_timeout = '5s'` (as 20270184): the foreign keys lock `usuarios` and `roles` for a moment.
 
 Revision ID: 20270187_mail_templates
@@ -72,6 +73,17 @@ def upgrade() -> None:
                     'Crear plantillas de mail para otros, por usuario o por rol, y editar las compartidas',
                     'mail', 4, false, NOW())
             ON CONFLICT (codigo) DO NOTHING
+            """
+        ),
+        {"codigo": PERMISSION},
+    )
+    op.get_bind().execute(
+        sa.text(
+            """
+            INSERT INTO roles_permisos_base (rol_id, permiso_id)
+            SELECT r.id, p.id FROM roles r CROSS JOIN permisos p
+            WHERE r.codigo = 'ADMIN' AND p.codigo = :codigo
+            ON CONFLICT DO NOTHING
             """
         ),
         {"codigo": PERMISSION},

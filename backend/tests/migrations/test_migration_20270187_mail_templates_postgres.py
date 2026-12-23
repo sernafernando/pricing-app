@@ -1,5 +1,5 @@
 """Migration `20270187_mail_templates` on a real Postgres: the two tables, one user or role per assignment and once each,
-the sharing permission without any grant, and a clean downgrade."""
+the sharing permission granted only to ADMIN, and a clean downgrade."""
 
 from __future__ import annotations
 
@@ -41,6 +41,7 @@ def engine() -> Iterator[Engine]:
     try:
         with eng.begin() as conn:
             conn.exec_driver_sql(_DDL)
+            conn.execute(text("INSERT INTO roles (id, codigo) VALUES (2, 'ADMIN'), (3, 'SUPERADMIN')"))
         yield eng
     finally:
         eng.dispose()
@@ -54,7 +55,8 @@ def test_upgrade_and_downgrade(engine) -> None:
     _step(engine, "upgrade")
     with engine.begin() as conn:
         assert conn.execute(text("SELECT codigo, categoria FROM permisos")).all() == [("mail.share_templates", "mail")]
-        assert conn.execute(text("SELECT count(*) FROM roles_permisos_base")).scalar() == 0
+        granted = "SELECT r.codigo FROM roles_permisos_base rp JOIN roles r ON r.id = rp.rol_id"
+        assert conn.execute(text(granted)).scalars().all() == ["ADMIN"]
         conn.execute(text("INSERT INTO mail_templates (name, subject, body, created_by) VALUES ('A', '', 'Hola', 1)"))
         conn.execute(text("INSERT INTO mail_template_assignments (template_id, user_id) VALUES (1, 1)"))
         conn.execute(text("INSERT INTO mail_template_assignments (template_id, role_id) VALUES (1, 1)"))
@@ -74,3 +76,4 @@ def test_upgrade_and_downgrade(engine) -> None:
         assert conn.execute(text("SELECT to_regclass('mail_templates')")).scalar() is None
         assert conn.execute(text("SELECT to_regclass('mail_template_assignments')")).scalar() is None
         assert conn.execute(text("SELECT count(*) FROM permisos")).scalar() == 0
+        assert conn.execute(text("SELECT count(*) FROM roles_permisos_base")).scalar() == 0
