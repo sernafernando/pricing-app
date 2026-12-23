@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import api from '../services/api';
 import useIsPhone from '../hooks/useIsPhone';
 import { useToast } from '../hooks/useToast';
+import { apiErrorMessage } from '../utils/apiErrorMessage';
 import Toast from './Toast';
 import WebTransfAjustes from './WebTransfAjustes';
 import SearchInput from './SearchInput';
@@ -229,6 +230,7 @@ export default function SetupMarkups() {
   };
 
   // ========== FUNCIONES MARKUP SUGERIDO MARCAS ==========
+  // Saving a Sugerido never sends the Gremio on screen: it may be old if someone changed it meanwhile.
   const guardarSugeridoMarca = async (brand) => {
     const valor = sugeridoTempMarca.trim();
     // Permitir vacío para limpiar el sugerido
@@ -245,7 +247,6 @@ export default function SetupMarkups() {
           comp_id: brand.comp_id,
           brand_id: brand.brand_id,
           brand_desc: brand.brand_desc,
-          markup_porcentaje: brand.markup_porcentaje || 0,
           markup_sugerido: parsed,
           activo: true
         }
@@ -255,8 +256,8 @@ export default function SetupMarkups() {
       setEditandoSugeridoMarca(null);
       setSugeridoTempMarca('');
       cargarBrands();
-    } catch {
-      showToast('Error al guardar markup sugerido', 'error');
+    } catch (error) {
+      showToast(apiErrorMessage(error, 'Error al guardar markup sugerido'), 'error');
     }
   };
 
@@ -284,7 +285,6 @@ export default function SetupMarkups() {
         item_id: producto.item_id,
         codigo: producto.codigo,
         descripcion: producto.descripcion,
-        markup_porcentaje: producto.markup_porcentaje || 0,
         markup_sugerido: parsed,
         activo: true
       });
@@ -293,8 +293,8 @@ export default function SetupMarkups() {
       setEditandoSugeridoProducto(null);
       setSugeridoTempProducto('');
       cargarProductosConMarkup();
-    } catch {
-      showToast('Error al guardar markup sugerido', 'error');
+    } catch (error) {
+      showToast(apiErrorMessage(error, 'Error al guardar markup sugerido'), 'error');
     }
   };
 

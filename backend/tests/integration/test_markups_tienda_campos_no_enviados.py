@@ -99,3 +99,40 @@ def test_a_new_row_starts_active_without_sugerido(client, auth_headers, db, url,
 
     r = row(db, url)
     assert (r.markup_porcentaje, r.markup_sugerido, r.notas, r.activo) == (9.0, None, None, True)
+
+
+@both
+def test_saving_the_sugerido_from_an_old_page_keeps_the_gremio_someone_changed(
+    client, auth_headers, db, stored, url, base
+):
+    """The screen's Sugerido save no longer carries the Gremio it shows, which may be an old one."""
+    save(client, auth_headers, url, {**base, "markup_porcentaje": 20})
+    body = save(client, auth_headers, url, {**base, "markup_sugerido": 7, "activo": True})
+
+    r = row(db, url)
+    assert (r.markup_porcentaje, r.markup_sugerido, r.notas) == (20.0, 7.0, "nota")
+    assert (body["markup_porcentaje"], body["markup_sugerido"]) == (20.0, 7.0)
+
+
+def test_the_sugerido_of_a_brand_without_markup_starts_it_with_gremio_0(client, auth_headers, db):
+    save(client, auth_headers, BRAND_URL, {**BRAND, "markup_sugerido": 7, "activo": True})
+
+    r = row(db, BRAND_URL)
+    assert (r.markup_porcentaje, r.markup_sugerido) == (0.0, 7.0)
+
+
+def test_the_sugerido_of_a_product_whose_markup_was_deleted_is_refused(client, auth_headers, db):
+    """Creating it again would put its own Gremio at 0 over its brand's."""
+    response = client.post(PRODUCT_URL, json={**PRODUCT, "markup_sugerido": 7}, headers=auth_headers)
+
+    assert response.status_code == 409
+    assert "ya no tiene markup propio" in response.json()["error"]["message"]
+    assert db.query(MarkupTiendaProducto).count() == 0
+
+
+@both
+def test_a_null_gremio_is_refused(client, auth_headers, db, stored, url, base):
+    response = client.post(url, json={**base, "markup_porcentaje": None}, headers=auth_headers)
+
+    assert response.status_code == 422
+    assert row(db, url).markup_porcentaje == 5.0
