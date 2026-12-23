@@ -320,6 +320,27 @@ def test_a_user_with_a_seller_of_their_own_enters_only_their_sales(client, usuar
     assert _guardar(client, sm_id=ANA)["vendedor"]["sm_id"] == ANA
 
 
+def test_the_total_is_the_one_odoo_invoices(client) -> None:
+    """The company rounds globally: the IVA of each rate over its whole base. Line by line it would be 69.75."""
+    lineas = [
+        {"item_id": item, "cantidad": 1, "precio_neto": precio}
+        for item, precio in [(CABLE, "10.03"), (MOUSE, "10.05")] * 3
+    ]
+    pedido = _guardar(client, lineas=lineas)
+    assert pedido["iva"] == [{"tasa": "10.50", "importe": "3.17"}, {"tasa": "21.00", "importe": "6.32"}]
+    assert (pedido["neto"], pedido["total"]) == ("60.24", "69.73")
+
+
+def test_the_price_has_two_decimals_before_it_is_multiplied(client, db) -> None:
+    """Odoo keeps two ('Product Price'); the table has room for six."""
+    pedido = _guardar(client, lineas=[{"item_id": CABLE, "cantidad": 10000, "precio_neto": "82.64"}])
+    db.get(VentaPedido, pedido["id"]).lineas[0].precio_neto = Decimal("82.644628")
+    db.commit()
+    (leido,) = client.get(URL).json()["pedidos"]
+    assert (leido["lineas"][0]["precio_neto"], leido["lineas"][0]["subtotal"]) == ("82.64", "826400.00")
+    assert (leido["neto"], leido["total"]) == ("826400.00", "999944.00")
+
+
 def test_a_draft_is_corrected_whole(client) -> None:
     pedido = _guardar(client)
     lineas = [{"item_id": MOUSE, "cantidad": 2, "precio_neto": "10"}]

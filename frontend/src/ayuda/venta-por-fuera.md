@@ -15,7 +15,7 @@ Sirve para cargar una venta por fuera con su cliente, su vendedor, sus productos
 1. En **Cliente**, buscá por nombre, CUIT o DNI, dirección o número de cliente, y elegilo. Si no existe y tenés permiso, tocá **Crear cliente**: se abre la misma ventana que en Clientes y al terminar queda elegido.
 2. Elegí el **Vendedor**. Si tu usuario tiene un vendedor propio, ya viene puesto.
 3. En **Productos**, buscá por código o descripción y elegí el producto para agregarlo.
-4. En cada producto poné la **Cantidad** y el **Precio sin IVA**. Los botones **Gremio** y **Sugerido** ponen el precio que muestra Tienda hoy; también podés escribirlo. Ningún precio viene puesto.
+4. En cada producto poné la **Cantidad** y el **Precio sin IVA**. Los botones **Gremio** y **Sugerido** ponen el precio que muestra Tienda hoy; también podés escribirlo. Ningún precio viene puesto. El precio lleva hasta dos decimales: si escribís más, se redondea al salir del campo.
 5. Revisá el **Neto**, el **IVA** y el **Total**, y tocá **Guardar borrador**.
 
 ## Ventas cargadas

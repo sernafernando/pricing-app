@@ -1,7 +1,9 @@
 import { formatPrecioInput, parsePrecioInput } from './precioInput';
 
 /** The sale entry's lines and figures. Amounts are added in whole cents, and rounded half up like the backend, so the
- * total on screen is the one that is saved. */
+ * total on screen is the one that is saved, and the one Odoo invoices (`_totales` in ventas_fuera_pedidos.py). */
+
+const centavos = (valor) => Math.round(Number(valor) * 100);
 
 let ultimaClave = 0;
 
@@ -17,12 +19,15 @@ export const cantidadDe = (linea) => {
   return valor >= 1 ? valor : null;
 };
 
+/** The price in use, with Odoo's two decimals: more of them ("82,644628") are rounded before multiplying. */
 export const precioDe = (linea) => {
-  const valor = parsePrecioInput(linea.precio);
-  return valor > 0 ? valor : null;
+  const texto = linea.precio.trim();
+  const [, corto, tercero] = /^([^,]*,\d{2})(\d)\d*$/.exec(texto) ?? [null, texto, '0'];
+  const valor = parsePrecioInput(corto);
+  if (valor === null) return null;
+  const redondeado = (centavos(valor) + (tercero >= '5' ? 1 : 0)) / 100;
+  return redondeado > 0 ? redondeado : null;
 };
-
-const centavos = (valor) => Math.round(Number(valor) * 100);
 
 /** What is wrong with a line, or null. */
 export function problemaDe(linea) {

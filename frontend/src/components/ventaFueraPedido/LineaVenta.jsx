@@ -1,6 +1,6 @@
 import { Trash2 } from 'lucide-react';
 import { dinero } from '../ventasFueraPdf/formato';
-import { comoPrecio, porcentaje, problemaDe, subtotalDe } from '../../utils/ventaFueraPedido';
+import { comoPrecio, porcentaje, precioDe, problemaDe, subtotalDe } from '../../utils/ventaFueraPedido';
 import styles from './LineaVenta.module.css';
 
 const PRECIOS = [
@@ -12,6 +12,7 @@ const PRECIOS = [
 export default function LineaVenta({ linea, mostrarProblema, onCambiar, onQuitar }) {
   const { producto } = linea;
   const nombre = producto.descripcion || producto.codigo;
+  const precio = precioDe(linea);
   const problema = problemaDe(linea);
   const visible = problema && (mostrarProblema || producto.motivo || linea.precio.trim() !== '');
   const idProblema = `linea-${linea.clave}-problema`;
@@ -54,6 +55,8 @@ export default function LineaVenta({ linea, mostrarProblema, onCambiar, onQuitar
             aria-label={`Precio sin IVA de ${nombre}`}
             value={linea.precio}
             onChange={(e) => onCambiar({ precio: e.target.value })}
+            // More than two decimals: show the rounded one, the one that is used.
+            onBlur={() => precio !== null && /,\d{3}/.test(linea.precio) && onCambiar({ precio: comoPrecio(precio) })}
             {...invalida}
           />
           {PRECIOS.map(({ campo, nombre: lista }) => (

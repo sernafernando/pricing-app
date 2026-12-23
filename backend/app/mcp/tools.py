@@ -42,8 +42,15 @@ MCP_ADMIN = "administration of the MCP itself (connections, write grants); never
 USUARIOS_ADMIN = "user, role and permission administration; never through an assistant"
 CONFIG_KV = "admins' free key/value settings store: nothing keeps credentials out of it"
 ACTIVIDAD_STAFF = "which staff member did what and when (staff activity audit, not business data)"
+VENTA_EN_PRUEBAS = "sale entry still in tests (Odoo in homologation, admins only); it carries customers' documents"
 ARCHIVO_ZPL = "label file (ZPL) for the printer, not data"
 EXCLUDED_ROUTES: dict[str, str] = {
+    "/api/ventas-fuera-pedidos": VENTA_EN_PRUEBAS,
+    "/api/ventas-fuera-pedidos/opciones": VENTA_EN_PRUEBAS,
+    "/api/ventas-fuera-pedidos/clientes": VENTA_EN_PRUEBAS,
+    "/api/ventas-fuera-pedidos/clientes/{cust_id}": VENTA_EN_PRUEBAS,
+    "/api/ventas-fuera-pedidos/productos": VENTA_EN_PRUEBAS,
+    "/api/ventas-fuera-pedidos/productos/elegidos": VENTA_EN_PRUEBAS,
     "/api/ventas-ml/exportar-operaciones": "file export (xlsx); the same rows are read through ventas_ml_detalladas",
     "/api/ml-ventas-ops/sales/export": "file export (xlsx); the same rows are read through the curated ventas_ml tool",
     "/api/nubimetrics/mercado": (

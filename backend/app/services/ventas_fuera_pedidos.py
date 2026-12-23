@@ -354,7 +354,7 @@ def _salida(db: Session, pedidos: list[VentaPedido]) -> list[PedidoOut]:
                 cantidad=int(linea.cantidad),
                 precio_neto=_centavos(linea.precio_neto),
                 iva=_centavos(linea.iva),
-                subtotal=_centavos(linea.cantidad * linea.precio_neto),
+                subtotal=_centavos(linea.cantidad * _centavos(linea.precio_neto)),
             )
             for linea in p.lineas
         ]
@@ -379,7 +379,10 @@ def _salida(db: Session, pedidos: list[VentaPedido]) -> list[PedidoOut]:
 
 
 def _totales(lineas: list[LineaOut]) -> tuple[Decimal, list[IvaOut]]:
-    """The net, and the IVA of each rate over its whole base, as an invoice states it."""
+    """The figures of the Odoo invoice, to the cent (`utils/ventaFueraPedido.js` shows the same ones while it is typed).
+
+    Odoo keeps two decimals of a price ("Product Price"), so each line is quantity x the rounded price, and the company
+    rounds globally (`round_globally`, read 23/12): the IVA of a rate is rounded once, over its whole base."""
     bases: dict[Decimal, Decimal] = defaultdict(Decimal)
     for linea in lineas:
         bases[linea.iva] += linea.subtotal

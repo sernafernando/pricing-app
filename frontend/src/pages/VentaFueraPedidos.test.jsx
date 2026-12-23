@@ -88,6 +88,25 @@ describe('Venta por fuera', () => {
     expect(api.post).toHaveBeenCalledTimes(1);
   });
 
+  it('rounds a price of more than two decimals before multiplying, and shows the one it uses', async () => {
+    const user = userEvent.setup();
+    render(<VentaFueraPedidos />);
+    await abrirBorrador(user);
+    await user.click(screen.getByRole('button', { name: /Quitar Mouse/ }));
+    const cantidad = screen.getByRole('textbox', { name: `Cantidad de ${CABLE.descripcion}` });
+    const precio = screen.getByRole('textbox', { name: `Precio sin IVA de ${CABLE.descripcion}` });
+    await user.clear(cantidad);
+    await user.type(cantidad, '10000');
+    await user.clear(precio);
+    await user.type(precio, '82,644628');
+    expect(screen.getByText('Total').parentElement).toHaveTextContent('$ 999.944,00');
+    await user.tab();
+    expect(precio).toHaveValue('82,64');
+    await user.click(guardar());
+    await screen.findByText('Se guardó el borrador N° 41.');
+    expect(api.put.mock.calls[0][1].lineas).toEqual([{ item_id: 7001, cantidad: 10000, precio_neto: '82.64' }]);
+  });
+
   it('shows what cannot be chosen, with the reason', async () => {
     const user = userEvent.setup();
     render(<VentaFueraPedidos />);
