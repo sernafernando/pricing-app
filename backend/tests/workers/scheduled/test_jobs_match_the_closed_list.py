@@ -1,0 +1,73 @@
+"""No scheduled job gets lost: `SCHEDULED_JOBS` against the server's real cron lines.
+
+`server_cron_lines_2026_12_23.txt` has the lines this worker replaces, as they were on the server (UTC hours, log
+redirections removed). A job that is missing, or whose schedule, command or priority changed, fails here.
+"""
+
+from __future__ import annotations
+
+import re
+import sys
+from datetime import datetime, timedelta
+from pathlib import Path
+
+import pytest
+
+from app.scripts import _single_run
+from app.workers.scheduled.jobs import BACKEND_DIR, SCHEDULED_JOBS, ScheduledJob
+from app.workers.scheduled.schedule import Schedule
+from app.workers.scheduling import ARGENTINA_TZ
+
+LINES = Path(__file__).with_name("server_cron_lines_2026_12_23.txt").read_text(encoding="utf-8").splitlines()
+CRON_LINES = [line for line in LINES if line and not line.startswith("#")]
+LOW_PRIORITY = "nice -n 15 ionice -c2 -n7 "
+
+
+def cron_job(line: str) -> tuple[str, str]:
+    """(schedule as written, in UTC; command without `cd`, `flock` and paths)."""
+    fields = line.split(" ", 5)
+    command = re.sub(r'^flock -n \S+ -c "(.*)"$', r"\1", fields[5])
+    command = re.sub(r"^cd \S+ && ", "", command)
+    command = re.sub(r"\S+/venv/bin/python", "python", command)
+    return " ".join(fields[:5]), command.replace("/srv/apps/pricing-app/backend/", "")
+
+
+def our_command(job: ScheduledJob) -> str:
+    return " ".join(job.command).replace(sys.executable, "python").replace(f"{BACKEND_DIR}/", "")
+
+
+def slots(expression: str, *, utc: bool) -> set[datetime]:
+    """Every slot of two weeks, in Argentina time (UTC-3 all year)."""
+    schedule, found = Schedule(expression), set()
+    moment, start = datetime(2027, 1, 18, tzinfo=ARGENTINA_TZ), datetime(2027, 1, 4, tzinfo=ARGENTINA_TZ)
+    shift = timedelta(hours=3) if utc else timedelta(0)  # read a UTC line on the same clock, then move it
+    while (slot := schedule.latest(after=start + shift, until=moment + shift)) is not None:
+        found.add(slot - shift)
+        moment = slot - shift - timedelta(minutes=1)
+    return found
+
+
+def test_the_list_has_the_16_lines_of_the_first_pr() -> None:
+    assert len(CRON_LINES) == 16
+
+
+def test_every_cron_line_has_its_job_and_no_job_is_extra() -> None:
+    assert sorted(our_command(job) for job in SCHEDULED_JOBS) == sorted(cron_job(line)[1] for line in CRON_LINES)
+
+
+@pytest.mark.parametrize("line", CRON_LINES, ids=lambda line: cron_job(line)[1].removeprefix(LOW_PRIORITY)[:60])
+def test_it_runs_at_the_same_minutes(line) -> None:
+    schedule, command = cron_job(line)
+    (job,) = [job for job in SCHEDULED_JOBS if our_command(job) == command]
+    assert slots(job.schedule, utc=False) == slots(schedule, utc=True)
+
+
+@pytest.mark.parametrize("job", SCHEDULED_JOBS, ids=lambda job: job.name)
+def test_every_job_is_runnable_and_shares_its_lock_with_cron(job) -> None:
+    text = " ".join(job.command)
+    script = re.search(r"app[./]scripts[./](\w+)", text)[1]
+    source = (BACKEND_DIR / "app" / "scripts" / f"{script}.py").read_text(encoding="utf-8")
+    assert "with single_run(__file__):" in source
+    assert job.env["TZ"] == "America/Argentina/Buenos_Aires"
+    assert job.timeout_seconds > _single_run.WAIT_SECONDS, "it would be killed while it waits for the other copy"
+    assert len(job.state_name) <= 64
