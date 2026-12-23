@@ -1,31 +1,13 @@
-import { useEffect, useState } from 'react';
-import { FileText, Inbox, Reply, Send, X } from 'lucide-react';
-import { sanitizeHtml } from '../../utils/sanitizeHtml';
+import { Inbox, Reply, Send, X } from 'lucide-react';
+import MailCuerpo from './MailCuerpo';
 import VincularMail from './VincularMail';
 import CuentaTag from './CuentaTag';
-import { fechaMail } from './formato';
+import { fechaMail, iniciales } from './formato';
 import styles from './Mail.module.css';
-
-// Mail layout tags on top of the shared allowlist; images stay out (remote images track the reader).
-const TAGS_MAIL = ['div', 'span', 'table', 'thead', 'tbody', 'tr', 'td', 'th', 'h1', 'h2', 'h3', 'h4', 'blockquote', 'pre', 'code', 'hr'];
-
-const iniciales = (texto) =>
-  (texto || '?')
-    .replace(/<.*>/, '')
-    .split(/[\s@._-]+/)
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((p) => p[0].toUpperCase())
-    .join('');
-
-const tamano = (bytes) => (bytes ? `${Math.max(1, Math.round(bytes / 1024))} KB` : null);
 
 // One open mail: header with its actions, the new text first (or the sanitized original), attachments and thread.
 // Reusable outside the Mail page (the floating dock): the caller owns fetching and decides what reply/close do.
 export default function MailLector({ mensaje, puedeResponder, onResponder, onCerrar, onVinculado, onAbrir, onBajar }) {
-  const [original, setOriginal] = useState(false);
-  useEffect(() => setOriginal(false), [mensaje.id]);
-
   const de = mensaje.de_nombre || mensaje.de;
   return (
     <article className={styles.lector} aria-label={mensaje.asunto || '(sin asunto)'}>
@@ -64,33 +46,7 @@ export default function MailLector({ mensaje, puedeResponder, onResponder, onCer
         </div>
       </header>
 
-      <div className={styles.lectorCuerpo}>
-        {original && mensaje.html ? (
-          <div
-            data-testid="mail-html"
-            className={styles.html}
-            // Third-party HTML: DOMPurify allowlist, no scripts, styles or images.
-            dangerouslySetInnerHTML={{ __html: sanitizeHtml(mensaje.html, { extraTags: TAGS_MAIL }) }}
-          />
-        ) : (
-          <pre className={styles.texto}>{mensaje.texto_visible || mensaje.texto || ''}</pre>
-        )}
-        {(mensaje.html || mensaje.texto !== mensaje.texto_visible) && (
-          <button type="button" className={styles.botonFantasma} onClick={() => setOriginal(!original)}>
-            {original ? 'Ver solo el texto nuevo' : 'Ver original'}
-          </button>
-        )}
-        {mensaje.adjuntos?.length > 0 && (
-          <div className={styles.adjuntos}>
-            {mensaje.adjuntos.map((a) => (
-              <button key={a.indice} type="button" className={styles.adjunto} onClick={() => onBajar(a)}>
-                <FileText size={16} /> {a.nombre || `adjunto ${a.indice + 1}`}
-                {tamano(a.tamano) && <span className={styles.fecha}>{tamano(a.tamano)}</span>}
-              </button>
-            ))}
-          </div>
-        )}
-      </div>
+      <MailCuerpo mensaje={mensaje} onBajar={onBajar} />
 
       {mensaje.hilo?.length > 1 && (
         <div className={styles.hilo}>

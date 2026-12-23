@@ -14,13 +14,31 @@ const mails = (n) => `${n} ${n === 1 ? 'mail' : 'mails'}`;
  * `onAntes(url, cuerpo)` runs before the request and returns `terminar(ok)`, called when it answers (the unread circles).
  * `onHecho(resultado)` gets `{ok, fallidos}` so the inbox reloads and keeps only what failed selected;
  * `onQuitados(ids)` gets the mail deleted, gone from the list; moved mail stays in Pricing, in its new folder.
+ *
+ * In the list grouped by conversation the texts say of how many `conversaciones` the mail is (null: not known), and
+ * moving leaves our own `enviados` in Enviados, unless they are all there is.
  */
-export default function AccionesMasivas({ ids, buzonUnico, puedeEscribir, puedeVincular, onAntes, onHecho, onQuitados, onLimpiar }) {
+export default function AccionesMasivas({
+  ids,
+  agrupado = false,
+  conversaciones = null,
+  enviados = 0,
+  buzonUnico,
+  puedeEscribir,
+  puedeVincular,
+  onAntes,
+  onHecho,
+  onQuitados,
+  onLimpiar,
+}) {
   const [ocupado, setOcupado] = useState(false);
   const [confirmar, setConfirmar] = useState(null); // null | 'borrar' | {paraSiempre: ids, motivos}
   const [moviendo, setMoviendo] = useState(false);
   const [vinculando, setVinculando] = useState(false);
   const [aviso, setAviso] = useState(null);
+  const de = conversaciones ? ` de ${conversaciones} ${conversaciones === 1 ? 'conversación' : 'conversaciones'}` : '';
+  const dejarEnviados = agrupado && enviados < ids.length;
+  const quedan = dejarEnviados ? enviados : 0;
 
   const correr = async (url, cuerpo) => {
     setOcupado(true);
@@ -67,7 +85,7 @@ export default function AccionesMasivas({ ids, buzonUnico, puedeEscribir, puedeV
   return (
     <div className={styles.barra} role="toolbar" aria-label="Acciones sobre los seleccionados">
       <span className={styles.cuenta}>
-        {ids.length} {ids.length === 1 ? 'seleccionado' : 'seleccionados'}
+        {agrupado ? `${mails(ids.length)}${de}` : `${ids.length} ${ids.length === 1 ? 'seleccionado' : 'seleccionados'}`}
       </span>
       <button type="button" className={styles.boton} disabled={ocupado} onClick={() => correr('/mail/acciones/leido', { ids, leido: true })}>
         <MailCheck size={14} aria-hidden="true" /> Marcar leído
@@ -103,11 +121,13 @@ export default function AccionesMasivas({ ids, buzonUnico, puedeEscribir, puedeV
       {moviendo && buzonUnico && (
         <Mover
           buzonId={buzonUnico}
-          cantidad={ids.length}
+          cantidad={ids.length - quedan}
+          quedan={quedan}
+          de={de}
           ocupado={ocupado}
           onMover={(carpeta) => {
             setMoviendo(false);
-            correr('/mail/acciones/mover', { ids, carpeta });
+            correr('/mail/acciones/mover', { ids, carpeta, ...(dejarEnviados && { dejar_enviados: true }) });
           }}
         />
       )}
@@ -123,7 +143,7 @@ export default function AccionesMasivas({ ids, buzonUnico, puedeEscribir, puedeV
       {confirmar === 'borrar' && (
         <div className={styles.dialogo} role="alertdialog" aria-label="Confirmar borrado">
           <p>
-            ¿Borrar {mails(ids.length)}? Van a la Papelera del servidor de mail y queda registro de lo borrado (quién, cuándo
+            ¿Borrar {mails(ids.length) + de}? Van a la Papelera del servidor de mail y queda registro de lo borrado (quién, cuándo
             y qué mail).
           </p>
           <div className={styles.dialogoBotones}>
@@ -166,7 +186,7 @@ export default function AccionesMasivas({ ids, buzonUnico, puedeEscribir, puedeV
   );
 }
 
-function Mover({ buzonId, cantidad, ocupado, onMover }) {
+function Mover({ buzonId, cantidad, quedan, de, ocupado, onMover }) {
   const [carpetas, setCarpetas] = useState(null);
   const [destino, setDestino] = useState('');
   const [error, setError] = useState(null);
@@ -191,6 +211,13 @@ function Mover({ buzonId, cantidad, ocupado, onMover }) {
       <button type="button" className={styles.boton} disabled={!destino || ocupado} onClick={() => onMover(destino)}>
         Mover {mails(cantidad)}
       </button>
+      {quedan > 0 && (
+        <p className={styles.nota}>
+          Se {cantidad === 1 ? 'mueve' : 'mueven'} {mails(cantidad)}
+          {de}.{' '}
+          {quedan === 1 ? 'El que mandamos nosotros queda' : `Los ${quedan} que mandamos nosotros quedan`} en Enviados.
+        </p>
+      )}
     </div>
   );
 }

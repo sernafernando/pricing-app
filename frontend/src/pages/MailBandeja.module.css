@@ -215,11 +215,25 @@
 .seleccionBarra {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: var(--spacing-sm);
   min-height: 36px;
   border-right: 1px solid var(--border-color);
   border-bottom: 1px solid var(--border-color);
   background: var(--bg-primary);
+}
+
+/* "Agrupar por conversación": the view switch, always at hand on the right of the list's bar. */
+.agrupar {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  padding-right: var(--spacing-md);
+  color: var(--text-secondary);
+  font-size: var(--font-xs);
+  white-space: nowrap;
+  cursor: pointer;
 }
 
 .seleccionarFiltro {

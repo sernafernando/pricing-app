@@ -20,6 +20,17 @@ Muestra el mail de los buzones de la empresa que tenés asignados, con todas sus
 - Los adjuntos se bajan tocando su nombre: se traen del servidor en ese momento.
 - **Conversación** lista los mails del mismo hilo; tocá uno para abrirlo.
 
+### Agrupar por conversación
+
+- El tilde **Agrupar por conversación**, arriba de la lista, junta en una sola fila cada mail con sus respuestas. Viene apagado: sin tildarlo, la lista es la de siempre. Pricing recuerda lo que elegiste, también en otra computadora, y no cambia lo que ven los demás. Al tildarlo o destildarlo seguís en el mismo lugar, con el mail abierto, los filtros y lo que tenías marcado.
+- Cada fila muestra quiénes participan, el asunto, cuántos mails tiene, cuántos están sin leer y la fecha del último. Entran también los que mandaron ustedes (**Enviados**) y los de otras carpetas del mismo buzón; al lado de cada uno dice en qué carpeta está. Los de Papelera y Spam no se suman.
+- La **flecha** abre los mails debajo, cada respuesta corrida a la derecha del mail que contesta. Con el teclado: arriba y abajo cambian de fila, derecha abre, izquierda cierra y Enter la muestra. Moverse por la lista no marca nada como leído.
+- Al tocar una conversación se ven todos sus mails en orden a la derecha: abiertos los que no leíste (o el último, si leíste todo) y los demás plegados en una línea. Tocá uno para abrirlo o plegarlo. Solo queda leído el que se abre. **Responder** contesta ese mail.
+- Si buscás o filtrás, aparece toda conversación que tenga al menos un mail que coincida, con una barra a la derecha en los que coinciden. Las páginas cuentan conversaciones.
+- La casilla de una conversación **cerrada** marca todos sus mails; con la conversación **abierta**, cada casilla marca solo ese mail. Arriba dice cuántos mails son y de cuántas conversaciones. **Borrar** siempre pregunta antes.
+- Al **Mover** una conversación, los mails que mandaron ustedes quedan en Enviados; antes de mover te dice cuántos se mueven y cuántos quedan.
+- Los mails se agrupan por las respuestas, no por el asunto: dos mails con el mismo asunto que no se contestan quedan separados.
+
 ### Responder y escribir
 
 Con el permiso **Enviar mail** (mail.escribir):
