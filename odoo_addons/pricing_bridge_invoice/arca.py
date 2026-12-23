@@ -188,12 +188,13 @@ def changed(sent: dict[str, Any], now: dict[str, Any]) -> list[str]:
     ]
 
 
-def outcome(saved_cae: str | None, busy: bool, last_state: str | None) -> str:
-    """What is known of an invoice that had no CAE when the call began. `saved_cae` and `last_state` are read now;
-    `busy`: another call is sending it."""
-    if busy or saved_cae or last_state in (OPEN, ABSENT, ISSUED, SOLVED):
+def outcome(saved_cae: str | None, busy: bool, states: list[str]) -> str:
+    """What is known of an invoice that had no CAE when the call began. `saved_cae` and `states` (its requests, newest
+    first) are read now; `busy`: another call is sending it. An earlier unresolved request counts more than a later
+    refusal: it may still arrive."""
+    if busy or saved_cae or any(state in (OPEN, ABSENT, ISSUED, SOLVED) for state in states):
         return "incierta"
-    return "rechazada" if last_state == REJECTED else "borrador"
+    return "rechazada" if states[:1] == [REJECTED] else "borrador"
 
 
 def settle(

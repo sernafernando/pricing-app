@@ -207,20 +207,23 @@ def test_an_approved_number_is_never_given_up_for_lost(servicio, emitidos) -> No
 
 
 @pytest.mark.parametrize(
-    ("cae", "ocupada", "ultimo", "esperado"),
+    ("cae", "ocupada", "pedidos", "esperado"),
     [
-        (None, False, None, "borrador"),
-        (None, False, arca.ABSENT, "incierta"),  # its number was free, but it may still arrive
-        (None, False, arca.SOLVED, "incierta"),
-        (None, False, arca.REJECTED, "rechazada"),
-        (None, False, arca.OPEN, "incierta"),
-        (None, False, arca.ISSUED, "incierta"),
-        ("86000000000001", False, arca.ISSUED, "incierta"),  # saved after this call began: the next one reads it
-        (None, True, None, "incierta"),
+        (None, False, [], "borrador"),
+        (None, False, [arca.ABSENT], "incierta"),  # its number was free, but it may still arrive
+        (None, False, [arca.SOLVED], "incierta"),
+        (None, False, [arca.REJECTED], "rechazada"),
+        (None, False, [arca.REJECTED, arca.NOT_ISSUED], "rechazada"),
+        (None, False, [arca.REJECTED, arca.ABSENT], "incierta"),  # the one before it may still arrive
+        (None, False, [arca.NOT_ISSUED, arca.REJECTED], "borrador"),
+        (None, False, [arca.OPEN], "incierta"),
+        (None, False, [arca.ISSUED], "incierta"),
+        ("86000000000001", False, [arca.ISSUED], "incierta"),  # saved after this call began: the next one reads it
+        (None, True, [], "incierta"),
     ],
 )
-def test_what_is_known_of_an_invoice_without_cae(cae, ocupada, ultimo, esperado) -> None:
-    assert arca.outcome(cae, ocupada, ultimo) == esperado
+def test_what_is_known_of_an_invoice_without_cae(cae, ocupada, pedidos, esperado) -> None:
+    assert arca.outcome(cae, ocupada, pedidos) == esperado
 
 
 def test_a_request_that_never_arrived_is_sent_again(servicio, odoo) -> None:
@@ -708,4 +711,3 @@ def test_an_invoice_closed_by_a_person_is_never_sent_again(enviada) -> None:
     with pytest.raises(Exception, match="entered by hand"):
         enviada._pricing_issue()
     assert enviada.hechos == []
-    assert arca.outcome(None, False, arca.SOLVED) == "incierta"

@@ -335,6 +335,18 @@ class TestRpc:
         with pytest.raises(rpc.OdooNoResponde):
             rpc.cliente().execute_kw(Identidad(41, KEY_A), "calendar.event", "read", [[1]])
 
+    def test_a_call_can_wait_longer_than_the_others(self, odoo: FakeOdoo) -> None:
+        esperas: list[float] = []
+
+        def contestar(request: httpx.Request) -> httpx.Response:
+            esperas.append(request.extensions["timeout"]["read"])
+            return httpx.Response(200, json={"jsonrpc": "2.0", "id": 1, "result": True})
+
+        rpc._cliente._client._transport = httpx.MockTransport(contestar)
+        rpc.cliente().execute_kw(Identidad(41, KEY_A), "account.move", "read", [[1]], timeout=90.0)
+        rpc.cliente().execute_kw(Identidad(41, KEY_A), "account.move", "read", [[1]])
+        assert esperas == [90.0, 15.0]
+
     def test_a_response_that_is_not_a_json_rpc_object_is_an_odoo_error(self, odoo: FakeOdoo) -> None:
         for respuesta in (httpx.Response(200, json=[1, 2]), httpx.Response(200, text="<html>")):
             odoo.responder = lambda payload, r=respuesta: r

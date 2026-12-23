@@ -336,7 +336,8 @@ def _preparar(odoo: _Odoo, factura: Factura, estado: dict[str, Any]) -> dict[str
 def emitir(factura: Factura) -> Comprobante:
     """Issue the invoice, or return it if this `clave` was already issued. Blocking (HTTP, up to a couple of minutes):
     call it off the event loop. Raises `FacturaIncierta`, `FacturaNoEmitida`, `ClaveReutilizada`,
-    `AmbienteInesperado`, `OdooNoConfigurado`, `OdooPermiso` or `OdooCredencialesInvalidas`."""
+    `AmbienteInesperado`, `OdooNoConfigurado`, `OdooPermiso`, `OdooCredencialesInvalidas` or
+    `OdooError` (Odoo failed before anything was sent)."""
     odoo = _Odoo()
     try:
         estado = odoo.estado(factura.clave)
@@ -366,7 +367,8 @@ def acreditar(clave: str, clave_origen: str, motivo: str) -> Comprobante:
     odoo = _Odoo()
     pedido = (MOVIMIENTO, "pricing_acreditar", clave, clave_origen, motivo)
     try:
-        odoo.estado(clave)  # which ARCA it is in
+        if odoo.estado(clave).get("huella"):  # only an invoice has it
+            raise ClaveReutilizada(f"{clave} already belongs to an invoice")
         try:
             odoo.llamar(*pedido)
         except OdooValidacion:

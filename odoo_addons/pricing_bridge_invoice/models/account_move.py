@@ -200,9 +200,12 @@ class AccountMove(models.Model):
             with self._pricing_cursor() as now:
                 now.execute("SELECT afip_auth_code FROM account_move WHERE id = %s", (self.id,))
                 saved = (now.fetchone() or [None])[0]
-                domain = [("move_id", "=", self.id)]
-                last = self.env(cr=now)["pricing.afip.request"].sudo().search(domain, order="id desc", limit=1)
-                return arca.outcome(saved, busy, last.state), last.message, last.environment
+                requests = self.env(cr=now)["pricing.afip.request"].sudo()
+                requests = requests.search([("move_id", "=", self.id)], order="id desc")
+                last = requests[:1]
+                # Those of the other ARCA, from before a change of environment, say nothing about this one.
+                states = requests.filtered(lambda request: request.environment == last.environment).mapped("state")
+                return arca.outcome(saved, busy, states), last.message, last.environment
 
     # --- Frozen from the moment it is sent until it is known what became of it --------------------------------------
 
