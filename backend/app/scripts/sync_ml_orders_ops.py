@@ -5,6 +5,10 @@ Runs `sweep_service.run_sweep()`, which is itself a complete no-op (zero
 HTTP calls, zero DB writes/reads) while `ML_ORDERS_OPS_ENABLED` is False --
 this script adds no logic on top of that gate, so it stays a no-op too.
 
+The cron runs it once a night. A pass that stops on its own limits leaves the
+rest of the window unread, so it is followed by one more (`MAX_PASSES_PER_RUN`)
+instead of waiting for the next night.
+
 Run:
     python -m app.scripts.sync_ml_orders_ops
 """
@@ -24,14 +28,25 @@ from dotenv import load_dotenv  # noqa: E402
 env_path = backend_path / ".env"
 load_dotenv(dotenv_path=env_path)
 
-from app.services.ml_orders_ingestion.sweep_service import run_sweep  # noqa: E402
+from app.services.ml_orders_ingestion.sweep_service import SweepResult, run_sweep  # noqa: E402
 
 logger = logging.getLogger(__name__)
+
+# Each pass has its own call and time limits and its own run lock, so this also caps the ML calls of one night
+# (2 x 2,500). One extra pass is enough to absorb the peaks seen in December 2026.
+MAX_PASSES_PER_RUN = 2
 
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO)
-    result = run_sweep()
+    for _ in range(MAX_PASSES_PER_RUN):
+        result = run_sweep()
+        _log_result(result)
+        if not result.ran or result.error or not result.budget_exhausted:
+            return
+
+
+def _log_result(result: SweepResult) -> None:
     if not result.ran:
         # `already running` is neither of those, and saying so sends whoever
         # reads this log looking at the wrong thing.

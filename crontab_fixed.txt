@@ -62,6 +62,9 @@
 # normal path within seconds, and because a receiver that has genuinely
 # stopped shows up as "no sales are appearing" -- which the operator
 # notices far sooner than any polling interval would have caught it.
+#
+# A pass that stops on its call limit is followed by one more on the same
+# run (MAX_PASSES_PER_RUN in the script): up to 5,000 calls that night.
 47 4 * * * cd /var/www/html/pricing-app/backend && /var/www/html/pricing-app/backend/venv/bin/python -m app.scripts.sync_ml_orders_ops >> /var/log/pricing-app/sync_ml_orders_ops.log 2>&1
 
 # ML activity drain (ml-activity-receiver, slice 4) - ONCE A NIGHT, right
