@@ -36,6 +36,16 @@ describe('panelLayout (metricas-auditoria S7)', () => {
     const layout = defaultLayout(IDS);
     expect(toggleFolded(toggleFolded(layout, 'kpis'), 'kpis').plegados).toEqual([]);
     expect(toggleRemoved(layout, 'kpis').quitados).toEqual(['kpis']);
-    expect(reorder(layout, ['tabla', 'filtros']).orden).toEqual(['tabla', 'filtros', 'kpis']);
+    expect(reorder(layout, ['kpis', 'tabla', 'filtros']).orden).toEqual(['kpis', 'tabla', 'filtros']);
+    // A panel the picker does not list (another view's) keeps its place.
+    expect(reorder(layout, ['tabla', 'filtros']).orden).toEqual(['tabla', 'kpis', 'filtros']);
+  });
+
+  it('places a new panel under the one it names, wherever the user has it, and leaves a saved one alone', () => {
+    const ids = ['filtros', 'kpis', 'ranking', 'tabla'];
+    const after = { ranking: 'kpis' };
+    expect(fromColumns({ order: ['tabla', 'kpis', 'filtros'] }, ids, after).orden).toEqual(['tabla', 'kpis', 'ranking', 'filtros']);
+    const saved = { order: ['ranking', 'tabla', 'kpis', 'filtros'], visibility: { ranking: false } };
+    expect(fromColumns(saved, ids, after)).toEqual({ orden: saved.order, quitados: ['ranking'], plegados: [] });
   });
 });

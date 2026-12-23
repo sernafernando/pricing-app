@@ -67,6 +67,18 @@ const PHONE = 390;
 const STRIP = 'section[aria-label="Indicadores del período"]';
 const BRANCHES = { 9001: AUDIT_NOTEBOOK_ITEMS, 9101: AUDIT_CARTRIDGE_ITEMS, 9102: AUDIT_PACK_ITEMS };
 
+// Invented brands.
+const MARCAS = ['Marca Demo Uno', 'Marca Demo Dos', 'Marca Demo Tres', 'Marca Demo Cuatro', 'Marca Demo Cinco'].map((title, i) => ({
+  key: `demo-${i}`,
+  title,
+  operations: 940 - i * 170,
+  units: 1120 - i * 190,
+  gross: 32450000 - i * 5800000,
+  total_gauss: 6120000 - i * 1100000,
+  markup_pct: 27.4 - i * 2.3,
+  sell_in_out: null,
+}));
+
 const frame = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
 
 const shoot = async (name) => {
@@ -105,6 +117,15 @@ const expectStripFits = (width) => {
   }
 };
 
+// "Ranking de marcas" (owner 23/12) comes right after Resumen, its brands whole inside the window.
+const expectRankingUnderResumen = (screen, width) => {
+  const panels = [...document.querySelectorAll('[data-panel]')].map((el) => el.dataset.panel);
+  expect(panels[panels.indexOf('kpis') + 1]).toBe('ranking_marcas_auditoria');
+  const brands = screen.getByRole('region', { name: 'Ranking de marcas' }).element().querySelectorAll('li');
+  expect(brands.length).toBe(MARCAS.length);
+  for (const brand of brands) expect(brand.getBoundingClientRect().right).toBeLessThanOrEqual(width);
+};
+
 beforeEach(() => {
   localStorage.clear();
   seedTiendasOficiales();
@@ -117,6 +138,7 @@ beforeEach(() => {
     if (url === '/ml-publications/view/items') {
       return Promise.resolve({ data: BRANCHES[params?.item_ids] ?? { items: [], total: 0, limit: 100, offset: 0 } });
     }
+    if (url === '/ml-metricas/board/ranking-marcas') return Promise.resolve({ data: { rows: MARCAS } });
     if (url === '/ml-metricas/board') {
       const board = params?.costos_tp ? withTp() : BOARD_RESPONSE;
       return Promise.resolve({ data: params?.publicidad ? { ...board, kpis: { ...board.kpis, ads: ADS_KPIS } } : board });
@@ -149,6 +171,7 @@ describe('Auditoría de stock, the whole page', () => {
       await expect.element(screen.getByRole('region', { name: 'Filtros' })).toBeVisible();
       expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(WIDTH);
       expectStripFits(WIDTH);
+      expectRankingUnderResumen(screen, WIDTH);
       await shoot(`auditoria-escritorio-${theme}`);
       const audit = cardTexts();
       screen.unmount();
@@ -175,6 +198,7 @@ describe('Auditoría de stock, the whole page', () => {
     it(`${PHONE} ${theme}: the KPIs fit the phone`, async () => {
       const screen = await renderPage(theme, PHONE, 2600);
       expectStripFits(PHONE);
+      expectRankingUnderResumen(screen, PHONE);
       // The controls of the KPIs scroll inside their own row.
       const band = screen.getByRole('group', { name: 'Comparar con' }).element().closest('div[class*="auditControls"]');
       for (const control of band.children) expect(control.getBoundingClientRect().right).toBeLessThanOrEqual(PHONE);

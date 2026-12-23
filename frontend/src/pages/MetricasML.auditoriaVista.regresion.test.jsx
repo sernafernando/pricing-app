@@ -113,11 +113,11 @@ function AuditoriaStock() {
 }
 
 describe('the audit view of Métricas ML, verifier probes', () => {
-  it('asks no rotation, sales or ads endpoint, and the board for its KPIs only, even with every channel open', async () => {
+  it('asks no rotation, sales or ads endpoint, and the board for its KPIs and ranking only, even with every channel open', async () => {
     login('ventas_ml.ver_dashboard', 'ventas_fuera.ver_metricas_pdf');
     await renderAudit('/auditoria-stock?canal=todo');
     await screen.findByRole('table', { name: 'Auditoría de stock' });
-    expect([...new Set(allCalls().filter((url) => /ml-metricas|rotacion|ventas|dashboard|ads/i.test(url)))]).toEqual(['/ml-metricas/board']);
+    expect([...new Set(allCalls().filter((url) => /ml-metricas|rotacion|ventas|dashboard|ads/i.test(url)))].sort()).toEqual(['/ml-metricas/board', '/ml-metricas/board/ranking-marcas']);
     for (const [, config] of calls('/ml-metricas/board')) expect(config.params).toMatchObject({ limit: 1, offset: 0 });
   });
 

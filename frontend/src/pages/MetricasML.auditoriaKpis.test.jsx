@@ -59,6 +59,8 @@ const STOCK_KPIS = 'Indicadores de la auditoría de stock';
 const KPIS_KEY = 'publicaciones-ml.auditoria.kpis-ocultos';
 
 const calls = (url) => api.get.mock.calls.filter(([called]) => called === url);
+const RANKING_URL = '/ml-metricas/board/ranking-marcas';
+const rankingParams = () => calls(RANKING_URL).at(-1)[1].params;
 const boardParams = () => calls(BOARD_URL).at(-1)[1].params;
 const strip = () => screen.getByRole('region', { name: METRICAS_KPIS });
 const labels = () => [...strip().children].map((card) => card.querySelector('span').textContent);
@@ -107,7 +109,7 @@ describe('the same number in both screens', () => {
   const visit = async (entry) => {
     const { unmount } = renderAt(entry);
     await loaded();
-    const seen = { params: asked(), cards: [...strip().children].map((card) => card.textContent) };
+    const seen = { params: asked(), ranking: rankingParams(), cards: [...strip().children].map((card) => card.textContent) };
     unmount();
     api.get.mockClear();
     return seen;
@@ -124,6 +126,7 @@ describe('the same number in both screens', () => {
     const metricas = await visit(`/metricas-ml${search}`);
     const audit = await visit(`/auditoria-stock${search}`);
     expect(audit.params).toEqual(metricas.params);
+    expect(audit.ranking).toEqual(metricas.ranking);
     expect(audit.cards).toEqual(metricas.cards);
   });
 
@@ -154,6 +157,7 @@ describe("the audit's filters drive the Métricas KPIs", () => {
     await userEvent.click(within(screen.getByRole('group', { name: 'Filtrar por promo aplicada' })).getByRole('button', { name: /^Con promo aplicada/ }));
     await waitFor(() => expect(boardParams()).toMatchObject({ promo_aplicada: 'con', ocultar_sin_stock: true }));
     expect(calls(AUDIT_URL).at(-1)[1].params).toMatchObject({ promo_aplicada: 'con', ocultar_sin_stock: true });
+    await waitFor(() => expect(rankingParams()).toMatchObject({ promo_aplicada: 'con', ocultar_sin_stock: true }));
   });
 
   it('on Por fuera the store, status and type go by the products with such a publication', async () => {
@@ -161,6 +165,7 @@ describe("the audit's filters drive the Métricas KPIs", () => {
     renderAt('/auditoria-stock?canal=fuera&tienda=57997&estado=active&tipo_excluir=full');
     await loaded();
     expect(boardParams()).toMatchObject({ canal: 'fuera', stores: '57997', pub_status: 'active', pub_type_exclude: 'full', fuera_by_publication: true });
+    expect(rankingParams()).toMatchObject({ canal: 'fuera', stores: '57997', pub_status: 'active', pub_type_exclude: 'full', fuera_by_publication: true });
   });
 
   it('Métricas itself never sends them', async () => {

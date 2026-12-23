@@ -28,6 +28,7 @@ Es la pantalla de **Métricas** en vista de auditoría: la barra de arriba, el *
   - **Con stock sin publicación activa**: cuántos productos y cuánto valen.
   - **Productos con stock**: con promo aplicada, sin promo aplicada y total. Si no se puede saber qué promos están aplicadas, muestra **—**.
   - Con **Indicadores** (arriba a la derecha) ocultás o mostrás cada uno, los de Métricas y los del stock. Todos se ven al entrar; lo que elijas queda guardado en este navegador. Ocultar uno no cambia ningún número.
+- **Ranking de marcas** (con el permiso de Métricas), debajo de los indicadores: las cinco marcas primeras del período por **Ventas**, **Monto**, **Unidades** y, con el permiso de ver ganancia, **Ganancia** o **Markup**. Es el mismo panel de Métricas y sigue al período y a todos los filtros de la pantalla, también a **Promo aplicada** y **Ocultar sin stock**. Con **Paneles** lo quitás o lo movés; quitarlo en Métricas no lo quita acá, ni al revés. Con **Acceso solo TP-Link** no aparece.
 - **Auditoría de stock**: la tabla, con **Ver por** (Marca, Categoría o Producto), **Columnas** (cada columna y cada gráfico se puede ocultar), presets y **Exportar** a Excel. Un clic en una marca o categoría baja al nivel siguiente; un clic en una publicación la abre en **Publicaciones ML**, en otra pestaña.
 
 Un PM ve solo los productos de sus marcas y categorías.

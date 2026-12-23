@@ -327,9 +327,58 @@ describe('the panels picker (S5)', () => {
     await renderAudit();
     await userEvent.click(screen.getByRole('button', { name: 'Paneles' }));
     const group = within(screen.getByRole('group', { name: 'Elegir y ordenar paneles' }));
-    expect(group.getAllByRole('checkbox').map((box) => box.getAttribute('aria-label') ?? box.closest('label')?.textContent)).toHaveLength(6);
-    for (const name of ['Filtros', 'Publicidad restada', 'Resumen', 'Publicidad', 'Auditoría', 'Publicidad sin atribuir']) expect(group.getByRole('checkbox', { name })).toBeChecked();
-    expect(group.queryByRole('checkbox', { name: 'Ranking de marcas' })).toBeNull();
+    expect(group.getAllByRole('checkbox').map((box) => box.getAttribute('aria-label') ?? box.closest('label')?.textContent)).toHaveLength(7);
+    for (const name of ['Filtros', 'Publicidad restada', 'Resumen', 'Ranking de marcas', 'Publicidad', 'Auditoría', 'Publicidad sin atribuir']) expect(group.getByRole('checkbox', { name })).toBeChecked();
+    expect(group.queryByRole('checkbox', { name: 'Ventas por día' })).toBeNull();
+  });
+});
+
+describe('Ranking de marcas (owner 23/12: "a la auditoría le falta el ranking de marcas")', () => {
+  const LAYOUT = '/ml-publications/layouts/paneles_metricas';
+  const panels = () => [...document.querySelectorAll('[data-panel]')].map((el) => el.dataset.panel);
+  const saved = (columns) => {
+    const answerAll = api.get.getMockImplementation();
+    api.get.mockImplementation((url, config) => (url === LAYOUT ? Promise.resolve({ data: { columns } }) : answerAll(url, config)));
+  };
+  const RANKING = 'ranking_marcas_auditoria';
+
+  it('sits right under Resumen, visible', async () => {
+    await renderAudit();
+    expect(panels().slice(0, 3)).toEqual(['filtros', 'kpis', RANKING]);
+    screen.getByRole('region', { name: 'Ranking de marcas' });
+  });
+
+  it('is visible and under Resumen for who saved a layout before, even with the one of Métricas removed', async () => {
+    saved({ order: ['kpis', 'tabla', 'filtros', 'ranking_marcas'], visibility: { ranking_marcas: false }, plegados: ['ranking_marcas'] });
+    await renderAudit();
+    await waitFor(() => expect(panels()).toEqual(['kpis', RANKING, 'tabla', 'filtros']));
+    screen.getByRole('region', { name: 'Ranking de marcas' });
+  });
+
+  it('removed in the audit, it stays removed', async () => {
+    saved({ order: ['kpis', RANKING, 'tabla'], visibility: { [RANKING]: false } });
+    await renderAudit();
+    await waitFor(() => expect(panels()).not.toContain(RANKING));
+  });
+
+  it("Métricas lists and draws its own only, not the audit's", async () => {
+    granted.set = new Set(['ml_metricas.ver', 'ml_metricas.ver_ganancia']);
+    renderAt('/metricas-ml', null);
+    await screen.findByRole('region', { name: 'Ranking de marcas' });
+    expect(panels()).toContain('ranking_marcas');
+    expect(panels()).not.toContain(RANKING);
+    await userEvent.click(screen.getByRole('button', { name: 'Paneles' }));
+    expect(within(screen.getByRole('group', { name: 'Elegir y ordenar paneles' })).getAllByRole('checkbox', { name: 'Ranking de marcas' })).toHaveLength(1);
+  });
+
+  it.each([
+    ['the audit permission alone', [AUDIT]],
+    ['tplink.solo', [AUDIT, 'ml_metricas.ver', 'tplink.solo']],
+  ])('with %s there is none, nor its request', async (_, codes) => {
+    granted.set = new Set(codes);
+    await renderAudit();
+    expect(screen.queryByRole('region', { name: 'Ranking de marcas' })).toBeNull();
+    expect(calls('/ml-metricas/board/ranking-marcas')).toEqual([]);
   });
 });
 
@@ -352,11 +401,11 @@ describe('the table and its tools (S3)', () => {
 });
 
 describe('the view is the audit and nothing else (S5)', () => {
-  it('of the board it asks the KPIs alone: no rotation, search, ranking nor board layout', async () => {
+  it('of the board it asks the KPIs and the brand ranking: no rotation, search nor board layout', async () => {
     await renderAudit();
     await screen.findByRole('table', { name: 'Auditoría de stock' });
     const urls = api.get.mock.calls.map(([url]) => String(url));
-    expect([...new Set(urls.filter((url) => url.startsWith('/ml-metricas')))]).toEqual(['/ml-metricas/board']);
+    expect([...new Set(urls.filter((url) => url.startsWith('/ml-metricas')))].sort()).toEqual(['/ml-metricas/board', '/ml-metricas/board/ranking-marcas']);
     expect(urls.filter((url) => url.includes('/view/rotacion'))).toEqual([]);
     expect(urls).not.toContain('/ml-publications/layouts/metricas');
     expect(api.get.mock.calls.filter(([url, config]) => url === '/ml-publications/presets' && config?.params?.vista === 'metricas')).toEqual([]);
