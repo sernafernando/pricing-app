@@ -85,6 +85,11 @@ def _make_banco(
     return banco
 
 
+def _no_cancelled_orders(session: MagicMock) -> None:
+    """The answer of `pedidos_service.refuse_cancelled`'s query."""
+    session.query.return_value.filter.return_value.order_by.return_value.limit.return_value.scalar.return_value = None
+
+
 def _make_movimiento(id: int = 99) -> MagicMock:
     mov = MagicMock()
     mov.id = id
@@ -108,6 +113,7 @@ class TestEjecutarPagoConBanco:
         session = MagicMock()
         # SELECT FOR UPDATE returns op
         session.execute.return_value.scalar_one_or_none.return_value = op
+        _no_cancelled_orders(session)
         # DELIBERATELY EMPTY — do not "fix" this to return links.
         # `ejecutar_pago` runs a merge step that pulls the OrdenPagoCheque rows
         # already RESERVED against this OP (ordenes_pago_service, "Paso 1.5")
@@ -202,6 +208,7 @@ class TestEjecutarPagoConBanco:
 
         session = MagicMock()
         session.execute.return_value.scalar_one_or_none.return_value = op
+        _no_cancelled_orders(session)
 
         def _get(cls: Any, pk: Any) -> Any:
             if cls is Caja:
@@ -250,6 +257,7 @@ class TestEjecutarPagoConBanco:
         op = _make_op(estado="pendiente")
         session = MagicMock()
         session.execute.return_value.scalar_one_or_none.return_value = op
+        _no_cancelled_orders(session)
 
         def _get(cls: Any, pk: Any) -> Any:
             from app.models.banco_empresa import BancoEmpresa  # noqa: PLC0415
@@ -421,12 +429,14 @@ class TestAnularOpPagadaConBanco:
             mock_banco_svc.registrar_movimiento.return_value = banco_movimiento_reverso
 
             # Sequential execute calls:
-            # 1) SELECT FOR UPDATE → op
-            # 2) _verificar_cheques_bloqueantes_para_anulacion → empty (no cheques cobrados)
-            # 3) imputaciones query → empty
-            # 4) OrdenPagoCheque query (Slice 2 des-endoso terceros) → empty
-            # 5) OrdenPagoCheque query (Fix 1 revertir propios) → empty
+            # 1) orders it paid → empty
+            # 2) SELECT FOR UPDATE → op
+            # 3) _verificar_cheques_bloqueantes_para_anulacion → empty (no cheques cobrados)
+            # 4) imputaciones query → empty
+            # 5) OrdenPagoCheque query (Slice 2 des-endoso terceros) → empty
+            # 6) OrdenPagoCheque query (Fix 1 revertir propios) → empty
             session.execute.side_effect = [
+                _mock_execute_scalars([]),  # the orders it paid: their turn comes before the payment order
                 _mock_execute_scalar(op),
                 _mock_execute_scalars([]),  # verificar bloqueantes
                 _mock_execute_scalars([]),
@@ -485,6 +495,7 @@ class TestAnularOpPagadaConBanco:
 
             session = MagicMock()
             session.execute.side_effect = [
+                _mock_execute_scalars([]),  # the orders it paid: their turn comes before the payment order
                 _mock_execute_scalar(op),
                 _mock_execute_scalars([]),  # verificar bloqueantes
                 _mock_execute_scalars([]),

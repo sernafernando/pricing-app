@@ -29,10 +29,11 @@ from __future__ import annotations
 
 from datetime import date, datetime, timezone
 from decimal import Decimal
+from collections.abc import Iterable
 from typing import Any, Final, Literal, Optional
 
 from fastapi import HTTPException, status
-from sqlalchemy import select, text
+from sqlalchemy import and_, or_, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -743,6 +744,9 @@ def crear(
             },
         )
 
+    if ncs_aplicadas:  # imputan ya mismo; sin NCs, crear la OP no toca los pedidos
+        pedidos_service.take_payment_turn(session, _orders_in(items_norm, ncs_aplicadas))
+
     # Generar número correlativo
     numero, _ = numeracion_service.generar_siguiente_numero(
         session,
@@ -972,6 +976,27 @@ def _leer_items_de_op(session: Session, op_id: int) -> list[dict]:
 # ──────────────────────────────────────────────────────────────────────────
 # ejecutar_pago (COMPRAS-4.6) — LA transacción crítica
 # ──────────────────────────────────────────────────────────────────────────
+
+
+def _orders_in(items: Iterable[dict], *others: Iterable[dict]) -> set[int]:
+    """The purchase orders that a payment order's items, and its cheques or credit notes (`others`), put money on."""
+    ids = {item.get("id") for item in items if item.get("tipo") == "pedido_compra"}
+    ids |= {
+        item.get("destino_id")
+        for item in items
+        if item.get("tipo") == "dinero_a_cuenta" and (item.get("destino_tipo") or "pedido_compra") == "pedido_compra"
+    }
+    ids |= {row.get("pedido_id") for rows in others for row in rows}
+    return {int(i) for i in ids if i is not None}
+
+
+def _orders_of(session: Session, op_id: int, cheques: Iterable[dict]) -> set[int]:
+    """The purchase orders that paying this payment order touches, its reserved cheques included."""
+    from app.models.cheque import OrdenPagoCheque  # noqa: PLC0415
+
+    reserved = session.execute(select(OrdenPagoCheque.cheque_id).where(OrdenPagoCheque.orden_pago_id == op_id))
+    applied = [_resolver_aplicacion_preexistente(session, cheque_id=int(i)) or {} for i in reserved.scalars().all()]
+    return _orders_in(_leer_items_de_op(session, op_id), cheques, applied)
 
 
 def _imputar_cheque_en_op(
@@ -1417,6 +1442,10 @@ def ejecutar_pago(
         HTTPException 422: banco inactivo, sin empresa, fuente moneda mismatch sin TC, o sin fuente.
         HTTPException 409: fuente.empresa_id != op.empresa_id (caja o banco).
     """
+    # Paso 0: el turno de los pedidos, SIEMPRE antes que la fila de la OP (ver `take_payment_turn`).
+    pedidos_en_turno = _orders_of(session, orden_pago_id, cheques or [])
+    pedidos_service.take_payment_turn(session, pedidos_en_turno)
+
     # Paso 1: SELECT FOR UPDATE y validación de estado
     stmt = select(OrdenPago).where(OrdenPago.id == orden_pago_id).with_for_update()
     op = session.execute(stmt).scalar_one_or_none()
@@ -1430,6 +1459,14 @@ def ejecutar_pago(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"OP {op.numero} en estado '{op.estado}' — solo se pueden pagar OPs en 'pendiente'.",
         )
+
+    pedidos_a_pagar = _orders_of(session, op.id, cheques or [])
+    if not pedidos_a_pagar <= pedidos_en_turno:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"La OP {op.numero} cambió mientras la pagabas. Reintentá.",
+        )
+    pedidos_service.refuse_cancelled(session, pedidos_a_pagar)
 
     # Service-level XOR guard (duplica la validación del schema para callers directos).
     if (caja_id is not None) and (banco_id is not None):
@@ -2940,6 +2977,19 @@ def anular(
             detail="motivo es requerido para anular una OP.",
         )
 
+    # El turno de los pedidos que pagó, antes que la fila de la OP (ver `take_payment_turn`).
+    from app.models.cheque import OrdenPagoCheque  # noqa: PLC0415
+
+    sus_cheques = select(OrdenPagoCheque.cheque_id).where(OrdenPagoCheque.orden_pago_id == orden_pago_id)
+    pagados = select(Imputacion.destino_id).where(
+        Imputacion.destino_tipo == "pedido_compra",
+        or_(
+            and_(Imputacion.origen_tipo == "orden_pago", Imputacion.origen_id == orden_pago_id),
+            and_(Imputacion.origen_tipo == "cheque", Imputacion.origen_id.in_(sus_cheques)),
+        ),
+    )
+    pedidos_service.take_payment_turn(session, session.execute(pagados).scalars().all())
+
     stmt = select(OrdenPago).where(OrdenPago.id == orden_pago_id).with_for_update()
     op = session.execute(stmt).scalar_one_or_none()
     if op is None:
@@ -3191,6 +3241,9 @@ def crear_y_pagar(
             `crear()`, `ejecutar_pago()`, o de la aplicación de NCs.
             El caller debe hacer rollback.
     """
+    # El turno de todos los pedidos de una vez, antes de numerar la OP.
+    pedidos_service.take_payment_turn(session, _orders_in(items, ncs_aplicadas or [], cheques or []))
+
     # Paso 1: crear la OP (sin NCs — se aplican después del pago).
     op = crear(
         session,
@@ -3607,6 +3660,7 @@ def aplicar_nc_desde_op(
         )
 
     # Cargar pedido destino.
+    pedidos_service.take_payment_turn(session, [target_pedido_id])
     pedido = session.get(PedidoCompra, target_pedido_id)
     if pedido is None:
         raise HTTPException(

@@ -649,6 +649,9 @@ def distribuir_fifo(
         )
         .order_by(PedidoCompra.created_at.asc(), PedidoCompra.id.asc())
     )
+    from app.services import pedidos_service  # noqa: PLC0415
+
+    pedidos_service.take_payment_turn(session, [p.id for p in session.execute(stmt_pedidos).scalars()])
     pedidos_pendientes = list(session.execute(stmt_pedidos).scalars().all())
 
     for pedido in pedidos_pendientes:
@@ -769,6 +772,15 @@ def desimputar(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=(f"No se puede desimputar un reversal (imputacion_id={imputacion_id} ya tiene es_reversal=True)."),
         )
+    if original.destino_tipo == "pedido_compra":
+        from app.services import pedidos_service  # noqa: PLC0415
+
+        pedidos_service.take_payment_turn(session, [original.destino_id])
+    if session.execute(select(Imputacion.id).where(Imputacion.reimputada_desde_id == original.id).limit(1)).first():
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Esta imputación ya se desimputó o se movió. Actualizá la página.",
+        )
 
     # Un reversal devuelve el importe ORIGEN al origen y el importe DESTINO al
     # destino: copiamos LAS DOS patas verbatim.
@@ -882,6 +894,14 @@ def reimputar(
                 f"{original.reimputada_desde_id}. D13: reimputación en cadena prohibida."
             ),
         )
+
+    from app.services import pedidos_service  # noqa: PLC0415
+
+    nuevo_pedido = nuevo_destino_id if nuevo_destino_tipo == "pedido_compra" else None
+    pedidos_service.take_payment_turn(
+        session, [original.destino_id if original.destino_tipo == "pedido_compra" else None, nuevo_pedido]
+    )
+    pedidos_service.refuse_cancelled(session, [nuevo_pedido])
 
     # También: si YA existe un reversal apuntando a esta imputación, no
     # permitimos reimputar tampoco (el origen ya fue "consumido" por

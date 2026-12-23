@@ -46,8 +46,11 @@ from app.schemas.cheque import (
     TransicionEcheqRequest,
 )
 from app.services import cheques_service
+from app.services.sell_in.aprobacion import es_deadlock
 
 logger = get_logger("routers.administracion_cheques")
+
+CHEQUE_OCUPADO = "Alguien está modificando el pedido que paga este cheque. Reintentá en unos segundos."
 
 router = APIRouter(
     prefix="/administracion/cheques",
@@ -308,6 +311,8 @@ def anular_cheque(
         raise
     except Exception as exc:
         db.rollback()
+        if es_deadlock(exc):
+            raise HTTPException(status_code=409, detail=CHEQUE_OCUPADO) from exc
         logger.error("❌ Error anulando cheque id=%d: %s", cheque_id, exc)
         raise HTTPException(status_code=500, detail="Error interno al anular cheque.") from exc
 
@@ -365,6 +370,8 @@ def transicionar_echeq(
         raise
     except Exception as exc:
         db.rollback()
+        if es_deadlock(exc):
+            raise HTTPException(status_code=409, detail=CHEQUE_OCUPADO) from exc
         logger.error("❌ Error transición e-cheq id=%d accion=%s: %s", cheque_id, payload.accion, exc)
         raise HTTPException(status_code=500, detail="Error interno al procesar transición e-cheq.") from exc
 
