@@ -100,6 +100,12 @@ class TestEnqueue:
         assert stored["lane"] == 1
         assert stored["not_before"] > NOW() + timedelta(minutes=30)
 
+    def test_a_person_asking_again_does_not_wait_for_a_delay_the_entry_already_had(self, mlpub_pg) -> None:
+        enqueue([entry("MLA1", lane=0, not_before=NOW() + timedelta(seconds=60))])
+        enqueue([entry("MLA1", lane=0, resources=("core",))])
+        (claimed,) = claim(limit=5, worker_id="w", kinds=["item"])
+        assert claimed.resources == ("bundle", "core")
+
     def test_a_notification_naming_only_auxiliaries_does_not_unpark_but_a_manual_one_does(self, mlpub_pg) -> None:
         enqueue([entry("MLA1", lane=1, resources=("performance",))])
         sql(mlpub_pg, "UPDATE ml_pub_refresh_queue SET parked_at = now(), attempts = 8, last_error = 'boom'")
