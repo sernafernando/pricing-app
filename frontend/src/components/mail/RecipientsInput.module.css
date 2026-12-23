@@ -103,6 +103,77 @@
   max-width: 100%;
 }
 
+/* The list hangs from the whole line, over the ones below it. */
+.line {
+  position: relative;
+}
+
+.suggestions {
+  position: absolute;
+  top: calc(100% + 2px);
+  right: 0;
+  left: 0;
+  z-index: 20;
+  max-height: 240px;
+  margin: 0;
+  padding: var(--spacing-xs);
+  overflow-y: auto;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-lg);
+  background: var(--bg-primary);
+  box-shadow: var(--cf-shadow-modal);
+  list-style: none;
+}
+
+.suggestion {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  min-height: 44px;
+  padding: var(--spacing-xs) var(--spacing-sm);
+  border-radius: var(--radius-base);
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.suggestion:hover,
+.suggestion[aria-selected='true'] {
+  background: var(--bg-hover);
+}
+
+/* The keyboard's choice reads apart from the mouse's hover. */
+.suggestion[aria-selected='true'] {
+  outline: 2px solid var(--brand-primary);
+  outline-offset: -2px;
+}
+
+.who {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+
+.name,
+.detail {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.name {
+  font-size: var(--font-sm);
+}
+
+.detail,
+.kind {
+  color: var(--text-secondary);
+  font-size: var(--font-xs);
+}
+
+.kind {
+  flex: none;
+}
+
 .srOnly {
   position: absolute;
   width: 1px;

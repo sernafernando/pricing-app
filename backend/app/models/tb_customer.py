@@ -2,7 +2,7 @@
 Modelo para tbCustomer - Clientes (versión reducida)
 """
 
-from sqlalchemy import Column, Integer, String, Boolean, DateTime
+from sqlalchemy import Boolean, Column, DateTime, Index, Integer, String, text
 from sqlalchemy.sql import func
 from app.core.database import Base
 
@@ -56,6 +56,11 @@ class TBCustomer(Base):
     # Auditoría local
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+    # The few customers with an email (mail suggestions, linking a mail): never a scan of the whole table.
+    __table_args__ = (
+        Index("ix_tb_customer_con_email", "comp_id", "cust_id", postgresql_where=text("cust_email <> ''")),
+    )
 
     def __repr__(self):
         return f"<TBCustomer(cust_id={self.cust_id}, cust_name='{self.cust_name}', cust_taxnumber='{self.cust_taxnumber}')>"
