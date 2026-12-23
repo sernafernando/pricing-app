@@ -344,20 +344,6 @@ def _reset_rate_limiter():
     app.state.limiter.reset()
 
 
-@pytest.fixture(autouse=True)
-def _no_shared_afip_tickets(monkeypatch):
-    """ARCA's shared tickets live in the app's own database: here that lookup fails at once, as with the database down,
-    so no test reads or stores one. `test_afip_tickets.py` puts its test session back."""
-
-    @contextmanager
-    def unavailable():
-        raise sa.exc.OperationalError("shared AFIP tickets are off in tests", {}, Exception())
-        yield
-
-    monkeypatch.setattr("app.services.afip_tickets.get_background_db", unavailable)
-    monkeypatch.setattr("app.services.afip_service._TA_EN_USO_WAITS", ())
-
-
 @pytest.fixture()
 def client(db):
     """FastAPI TestClient using the test database session."""

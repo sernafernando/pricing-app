@@ -18,6 +18,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.exc import StaleDataError
 
 from app.api.deps import require_permiso
 from app.core.database import get_db
@@ -42,6 +43,7 @@ from app.services.permisos_service import PermisosService
 
 router = APIRouter(prefix="/administracion/padron-arca", tags=["Administración - Padrón ARCA"])
 
+GONE = "Esa diferencia ya no está en la lista."
 PERMISO_VER = "administracion.ver_proveedores"
 PERMISO_GESTIONAR = "administracion.gestionar_padron"
 PERMISO_CLIENTES = "clientes.ver"
@@ -175,10 +177,14 @@ def put_review(
     """Mark a difference as reviewed, or open it again. The IVA condition does not change."""
     row = db.get(PartnerTaxReview, review_id)
     if row is None or row.partner_type not in _visible_types(db, user):
-        raise HTTPException(status_code=404, detail="Esa diferencia ya no está en la lista.")
+        raise HTTPException(status_code=404, detail=GONE)
     done = data.status == REVIEWED
     row.status = data.status
     row.reviewed_at = datetime.now(UTC) if done else None
     row.reviewed_by_id = user.id if done else None
-    db.commit()
+    try:
+        db.commit()
+    except StaleDataError:  # the job or the corrector removed the row meanwhile
+        db.rollback()
+        raise HTTPException(status_code=404, detail=GONE) from None
     return _items(db, [row])[0]

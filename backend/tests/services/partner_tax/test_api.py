@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import pytest
+from sqlalchemy.orm.exc import StaleDataError
 
 from app.models.partner_tax_status import PartnerTaxReview
 from app.models.tb_customer import TBCustomer
@@ -111,3 +112,20 @@ def test_marking_reviewed_moves_the_row_and_changes_no_condition(
 
     again = client.put(path, json={"status": "open"}, headers=auth_headers).json()
     assert (again["status"], again["reviewed_at"], again["reviewed_by"]) == ("open", None, None)
+
+
+def test_a_difference_the_job_just_removed_answers_404(
+    client, db, auth_headers, can_manage, differences, monkeypatch
+) -> None:
+    path = f"{URL}/revisiones/{_id(db, 'supplier')}"
+
+    commit = db.commit
+
+    def gone() -> None:
+        if any(isinstance(row, PartnerTaxReview) for row in db.dirty):
+            raise StaleDataError("0 rows matched")
+        commit()
+
+    monkeypatch.setattr(db, "commit", gone)
+
+    assert client.put(path, json={"status": "reviewed"}, headers=auth_headers).status_code == 404

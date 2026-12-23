@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Callable
 from datetime import UTC, datetime, time, timedelta
 from typing import Any
 
@@ -77,7 +78,7 @@ class PadronArcaHandler:
         return JobResult(success=True, detail=detail)
 
 
-async def _run(keep_going, local: datetime) -> refresh.NightSummary | None:
+async def _run(keep_going: Callable[[], bool], local: datetime) -> refresh.NightSummary | None:
     """The run under its own event loop; the shared AFIP HTTP client is closed before the loop ends."""
     try:
         return await refresh.run_night(get_background_db, today=local.date(), keep_going=keep_going)
