@@ -23,7 +23,7 @@ const sameValues = (a, b) => JSON.stringify(a) === JSON.stringify(b);
  */
 export default function useMailTemplate({ subject, setSubject, body, isReply, isDraft, initialKnown }) {
   const [base, setBase] = useState(() =>
-    isDraft && extractFields(`${isReply ? '' : subject} ${body}`).length > 0
+    isDraft && extractFields(`${isReply ? '' : subject}\n${body}`).length > 0
       ? { subject: isReply ? null : subject, doc: toDocument(body), auto: false }
       : null,
   );
@@ -32,8 +32,8 @@ export default function useMailTemplate({ subject, setSubject, body, isReply, is
   const [replacement, setReplacement] = useState(null); // what the editor shows next
   const [byHand, setByHand] = useState({ subject: true, body: true }); // written by the user, not by a template
 
-  const namesIn = (b) => (b ? extractFields(`${b.subject ?? ''} ${plainText(b.doc)}`) : []);
-  const pending = base ? extractFields(`${base.subject === null ? '' : subject} ${body}`) : [];
+  const namesIn = (b) => (b ? extractFields(`${b.subject ?? ''}\n${plainText(b.doc)}`) : []);
+  const pending = base ? extractFields(`${base.subject === null ? '' : subject}\n${body}`) : [];
 
   const fill = (nextBase, nextTyped, nextKnown) => {
     const values = Object.fromEntries(

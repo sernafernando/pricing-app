@@ -13,7 +13,7 @@ function TemplateForm({ initial, people, busy, onSave, onCancel }) {
   const [form, setForm] = useState(initial);
   const [search, setSearch] = useState('');
   const set = (change) => setForm((f) => ({ ...f, ...change }));
-  const fields = extractFields(`${form.subject} ${form.body}`);
+  const fields = extractFields(`${form.subject}\n${form.body}`);
   const matches = ({ name }) => name.toLowerCase().includes(search.trim().toLowerCase());
   const check = (label, key, id) => (
     <label key={`${key}${id}`} className={styles.check}>

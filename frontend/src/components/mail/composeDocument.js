@@ -60,7 +60,8 @@ const joinFields = (nodes) => {
   // One unit per item, so positions in the text are positions in the list: an emoji takes two, any letter does here.
   const text = chars.map((c) => (!c.text ? '\n' : c.text.length === 1 ? c.text : 'x')).join('');
   for (const { index, length } of fieldPositions(text)) {
-    const { marks } = chars[index + 1];
+    const nameStart = index + 1 + text.slice(index + 1).search(/\S/);
+    const { marks } = chars[nameStart];
     for (let i = index; i < index + length; i += 1) chars[i] = { ...chars[i], marks };
   }
   const joined = [];

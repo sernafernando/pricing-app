@@ -15,6 +15,7 @@ const SPANISH = {
   subject: 'Resumen {año}',
   body: 'Hola { nombre y apellido }, tu teléfono es {teléfono} y pagás {precio/unidad 😀}. {}{ }',
 };
+const LOOSE = { subject: 'Oferta {', body: 'Hola } { nombre }' };
 const own = (t) => ({ mine: true, for_me: true, can_edit: true, shared_by: null, user_ids: [], role_ids: [], ...t });
 const QUOTE = own({
   id: 1,
@@ -24,6 +25,7 @@ const QUOTE = own({
 });
 const THANKS = own({ id: 2, name: 'Gracias', subject: '', body: 'Gracias por escribir.', mine: false, shared_by: 'Jefa' });
 const NATURAL = own({ id: 4, name: 'Resumen', ...SPANISH });
+const BRACES = own({ id: 5, name: 'Llaves sueltas', ...LOOSE });
 const FOREIGN = own({ id: 3, name: 'De otro equipo', subject: '', body: 'x', mine: false, for_me: false });
 
 const message = () => screen.getByLabelText('Mensaje');
@@ -125,6 +127,19 @@ describe('Redactar templates', () => {
     ['nombre y apellido', 'teléfono', 'precio/unidad 😀'].forEach((name) => fill(name, 'X'));
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     expect(api.post).not.toHaveBeenCalled();
+  });
+
+  it('a loose brace in the subject and another in the message are not a field; the formatting is the name\'s', async () => {
+    api.get.mockImplementation((url) => Promise.resolve({ data: url === '/mail/templates' ? [QUOTE, BRACES] : [] }));
+    await compose({ para: ['laura@example.org'] });
+    pick(5);
+    send();
+    expect(await screen.findByRole('alert')).toHaveTextContent('campos: {nombre}Enviar igual');
+    act(() => message().editor.commands.setTextSelection({ from: 10, to: 16 })); // "nombre", without its spaces
+    fireEvent.click(screen.getByRole('button', { name: 'Negrita' }));
+    fill('nombre', 'Laura');
+    expect(message().querySelector('p').innerHTML).toBe('Hola } <strong>Laura</strong>');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
   it('only spaces do not fill a field', async () => {
