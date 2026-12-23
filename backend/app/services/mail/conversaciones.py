@@ -51,6 +51,15 @@ _COLUMNAS = (
     MailMensaje.cliente_cust_id,
     MailMensaje.proveedor_id,
 )
+# What `fusiones` reads of each mail.
+COLUMNAS_FUSION = (
+    MailMensaje.id,
+    MailMensaje.conversacion,
+    MailMensaje.hilo_id,
+    MailMensaje.message_id,
+    MailMensaje.in_reply_to,
+    MailMensaje.referencias,
+)
 CLAVE = func.coalesce(MailMensaje.conversacion, MailMensaje.hilo_id, literal("#") + cast(MailMensaje.id, String))
 
 
@@ -101,7 +110,7 @@ class _Grupos:
 
 
 def fusiones(filas: Iterable[Any]) -> dict[str, str]:
-    """{key: the key it joins} for the mail (in id order) whose ids say it is one conversation under several keys. The
+    """{key: the key it joins} for the mail (`COLUMNAS_FUSION`, in id order) whose ids say it is one conversation under several keys. The
     oldest mail's key stays, so a conversation keeps its key when a new mail joins it."""
     grupos, claves = _Grupos(), []
     for m in filas:
@@ -147,14 +156,7 @@ def enlazar(db: Session, buzon_id: int, nuevas: list[MailMensaje]) -> None:
     if not ids:
         return
     relacionadas = (
-        db.query(
-            MailMensaje.id,
-            MailMensaje.conversacion,
-            MailMensaje.hilo_id,
-            MailMensaje.message_id,
-            MailMensaje.in_reply_to,
-            MailMensaje.referencias,
-        )
+        db.query(*COLUMNAS_FUSION)
         .filter(MailMensaje.buzon_id == buzon_id, _nombran(db, ids))
         .order_by(MailMensaje.id)
         .all()

@@ -33,3 +33,4 @@ Performance: server-side grouping, state the query time with the real mailbox si
 - Measured on PostgreSQL with 140,000 mails (35,000 in the biggest mailbox, ten times production), in ms: one mailbox 161, all 815, received 326, search 386, a tree 44, storing one mail 150, dry-run recalculation 3,007; the plain list 109. A covering index and a GIN index over the ids were tried and dropped: they saved nothing worth their writes.
 - The counters come from the server (`no_leidos`), as in the plain list; the live fix of the unread circle is another PR.
 - Below 1100px the plain view shows no reader (as before, untouched); grouped, the open conversation covers the list.
+- Review of the first two commits: approved, 12 non-blocking observations; all handled in the follow-up commit, without another round. Decision: grouped, our own mail never leaves Enviados (not even a conversation made only of it); the plain list still moves it.

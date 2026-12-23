@@ -35,14 +35,7 @@ def recalcular(db: Session, *, apply: bool) -> Iterator[dict]:
         if apply:
             sync.bloquear_conversaciones(db, buzon_id)
         filas = (
-            db.query(
-                MailMensaje.id,
-                MailMensaje.conversacion,
-                MailMensaje.hilo_id,
-                MailMensaje.message_id,
-                MailMensaje.in_reply_to,
-                MailMensaje.referencias,
-            )
+            db.query(*conversaciones.COLUMNAS_FUSION)
             .filter(MailMensaje.buzon_id == buzon_id)
             .order_by(MailMensaje.id)
             .all()

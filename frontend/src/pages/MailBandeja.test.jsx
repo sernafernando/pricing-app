@@ -187,6 +187,15 @@ describe('MailBandeja', () => {
     expect(screen.getByText('Re: Consulta de stock')).toBeInTheDocument();
   });
 
+  it('keeps showing the new text of a text-only mail after Ver original (as before the grouped view)', async () => {
+    const normal = api.get.getMockImplementation();
+    api.get.mockImplementation((url) => (url === '/mail/mensajes/11' ? Promise.resolve({ data: { ...COMPLETO, html: null } }) : normal(url)));
+    abrir();
+    fireEvent.click(await screen.findByText('Consulta de stock'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Ver original' }));
+    expect(screen.getByRole('article')).not.toHaveTextContent('viejo');
+  });
+
   describe('downloading an attachment (mail-attachments-formatting S1)', () => {
     const URL_ADJUNTO = '/mail/mensajes/11/adjuntos/0';
     let bajados;

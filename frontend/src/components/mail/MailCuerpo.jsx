@@ -9,7 +9,8 @@ const TAGS_MAIL = ['div', 'span', 'table', 'thead', 'tbody', 'tr', 'td', 'th', '
 const tamano = (bytes) => (bytes ? `${Math.max(1, Math.round(bytes / 1024))} KB` : null);
 
 // What a mail says: the new text first (the quoted text or the sanitized original behind a button) and its attachments.
-export default function MailCuerpo({ mensaje, onBajar }) {
+// `conCitado`: a text-only mail shows its quoted text too on "Ver original"; the plain reader never did.
+export default function MailCuerpo({ mensaje, onBajar, conCitado = false }) {
   const [original, setOriginal] = useState(false);
   useEffect(() => setOriginal(false), [mensaje.id]);
   return (
@@ -22,7 +23,7 @@ export default function MailCuerpo({ mensaje, onBajar }) {
           dangerouslySetInnerHTML={{ __html: sanitizeHtml(mensaje.html, { extraTags: TAGS_MAIL }) }}
         />
       ) : (
-        <pre className={styles.texto}>{(!original && mensaje.texto_visible) || mensaje.texto || ''}</pre>
+        <pre className={styles.texto}>{(!(original && conCitado) && mensaje.texto_visible) || mensaje.texto || ''}</pre>
       )}
       {(mensaje.html || mensaje.texto !== mensaje.texto_visible) && (
         <button type="button" className={styles.botonFantasma} onClick={() => setOriginal(!original)}>

@@ -5,7 +5,7 @@
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { Link, MemoryRouter } from 'react-router-dom';
 import MailBandeja from './MailBandeja';
 import api from '../services/api';
 
@@ -78,7 +78,12 @@ const abrir = (ruta = '/mail') =>
 const lista = () => screen.getByRole('list', { name: 'Mails' });
 const filas = () => [...lista().querySelectorAll('button[data-fila]')];
 // The list on screen is replaced when the view changes: look for it again on every try.
-const fila = (texto) => waitFor(() => within(lista()).getByText(texto).closest('button[data-fila]'));
+const fila = (texto) =>
+  waitFor(() => {
+    const boton = within(lista()).getByText(texto).closest('button[data-fila]');
+    expect(boton).not.toBeNull(); // still the plain list
+    return boton;
+  });
 const tilde = () => screen.getByRole('checkbox', { name: 'Agrupar por conversación' });
 const pedidos = (url) => api.get.mock.calls.filter(([u]) => u === url);
 const desplegar = async () => {
@@ -126,6 +131,8 @@ describe('the switch', () => {
     await screen.findByText('Factura');
     fireEvent.click(tilde());
     expect(await screen.findByRole('alert')).toHaveTextContent('No se pudo guardar');
+    await fila('Factura'); // the grouped list is in: its load does not wipe the warning
+    expect(screen.getByRole('alert')).toHaveTextContent('No se pudo guardar');
     expect(tilde()).toBeChecked();
   });
 });
@@ -199,6 +206,14 @@ describe('actions', () => {
     );
   });
 
+  it('never move our own mail out of Enviados, not even a conversation made only of it', async () => {
+    datos.pagina = { total: 1, no_leidos: 0, conversaciones: [conv({ ids: [2], cantidad: 1, ids_no_leidos: [], ids_enviados: [2], solo_enviados: true })] };
+    abrir();
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Seleccionar Consulta de stock' }));
+    expect(screen.getByRole('button', { name: /^Mover$/ })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /^Mover$/ })).toHaveAttribute('title', 'Los mails que mandamos nosotros quedan en Enviados');
+  });
+
   it('on an open row are for that mail only', async () => {
     abrir();
     await desplegar();
@@ -219,6 +234,11 @@ describe('actions', () => {
     expect(screen.getByText('4 mails de 2 conversaciones')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Seleccionar las 60 conversaciones' }));
     expect(await screen.findByText('6 mails de 4 conversaciones')).toBeInTheDocument();
+    // Unticking one keeps knowing which of the rest, never listed, are ours: 1, 2, 3, 8 and 9, with 2 and 9 sent.
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Seleccionar Factura' }));
+    expect(screen.getByText('5 mails')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /^Mover$/ }));
+    expect(await screen.findByText(/Los 2 que mandamos nosotros quedan en Enviados/)).toBeInTheDocument();
   });
 });
 
@@ -279,9 +299,56 @@ describe('the reader', () => {
     fireEvent.click(screen.getByRole('checkbox', { name: /Seleccionar Ventas/ }));
     fireEvent.click(screen.getByRole('button', { name: /^Borrar$/ }));
     datos.arbol = [ARBOL[0], ARBOL[2]];
+    datos.pagina = { total: 2, no_leidos: 0, conversaciones: [SOLA, conv({ ids: [1, 3], cantidad: 2, ids_enviados: [] })] };
     fireEvent.click(screen.getByRole('button', { name: 'Borrar 1 mail' }));
     await waitFor(() => expect(screen.queryByText('cuerpo 2')).not.toBeInTheDocument());
     expect(screen.getByRole('article')).toHaveTextContent('2 mails');
+    // And the rest of it, once the list knows the first one is gone.
+    await within(lista()).findByTitle('2 mails');
+    api.post.mockResolvedValue({ data: { ok: [1, 3], fallidos: [] } });
+    datos.pagina = { total: 1, no_leidos: 0, conversaciones: [SOLA] };
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Seleccionar Consulta de stock' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: /Seleccionar Ana Prueba/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Borrar$/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Borrar 2 mails' }));
+    await waitFor(() => expect(screen.queryByRole('article')).not.toBeInTheDocument());
+  });
+
+  it('a conversation that could not be loaded can be closed or tried again', async () => {
+    const normal = api.get.getMockImplementation();
+    api.get.mockImplementation((url) => (url.endsWith('/conversacion') ? Promise.reject(new Error('x')) : normal(url)));
+    abrir();
+    fireEvent.click(await fila('Consulta de stock'));
+    expect(await screen.findByText('No se pudo abrir la conversación')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Cerrar mail' })).toBeInTheDocument();
+    api.get.mockImplementation(normal);
+    fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }));
+    expect(await screen.findByText('cuerpo 3')).toBeInTheDocument();
+  });
+
+  it('a tree that could not be loaded is asked for again on reopening the row', async () => {
+    const normal = api.get.getMockImplementation();
+    api.get.mockImplementation((url) => (url.endsWith('/conversacion') ? Promise.reject(new Error('x')) : normal(url)));
+    abrir();
+    fireEvent.click(await screen.findByRole('button', { name: /^Abrir los 3 mails/ }));
+    await screen.findByText('No se pudo abrir la conversación');
+    api.get.mockImplementation(normal);
+    fireEvent.click(screen.getByRole('button', { name: /^Cerrar los 3 mails/ }));
+    await desplegar();
+    expect(screen.queryByText('No se pudo abrir la conversación')).not.toBeInTheDocument();
+  });
+
+  it('a mail asked for by the address replaces the open conversation', async () => {
+    render(
+      <MemoryRouter initialEntries={['/mail']}>
+        <Link to="/mail?mensaje=5">ir al 5</Link>
+        <MailBandeja />
+      </MemoryRouter>,
+    );
+    fireEvent.click(await fila('Consulta de stock'));
+    await screen.findByText('cuerpo 3');
+    fireEvent.click(screen.getByRole('link', { name: 'ir al 5' }));
+    expect(await screen.findByText('cuerpo 5')).toBeInTheDocument();
   });
 
   it('opens in its conversation the mail given in the address', async () => {

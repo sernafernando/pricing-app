@@ -27,7 +27,7 @@ export default function ListaConversaciones({
   children,
 }) {
   const [desplegadas, setDesplegadas] = useState(() => new Set());
-  const [arboles, setArboles] = useState({}); // {key: {carga, mensajes} | {carga, error}}
+  const [arboles, setArboles] = useState({}); // {key: {carga, mensajes, error}}; one that failed is asked for again
   const lista = useRef(null);
   const ancla = useRef(null); // {clave, top, vista}: the first row in view
 
@@ -35,11 +35,11 @@ export default function ListaConversaciones({
     let vigente = true;
     for (const c of conversaciones) {
       const clave = claveDe(c);
-      if (!desplegadas.has(clave) || arboles[clave]?.carga === carga) continue;
+      if (!desplegadas.has(clave) || (arboles[clave]?.carga === carga && !arboles[clave].error)) continue;
       api
         .get(`/mail/mensajes/${c.ids[c.ids.length - 1]}/conversacion`)
         .then(({ data }) => vigente && setArboles((a) => ({ ...a, [clave]: { carga, mensajes: data } })))
-        .catch(() => vigente && setArboles((a) => ({ ...a, [clave]: { carga, error: true } })));
+        .catch(() => vigente && setArboles((a) => ({ ...a, [clave]: { ...a[clave], carga, error: true } }))) // a tree already shown stays;
     }
     return () => {
       vigente = false;

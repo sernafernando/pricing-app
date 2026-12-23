@@ -115,6 +115,7 @@ export default function MailBandeja() {
   const [agrupar, setAgrupar] = useState(false);
   const [cambiando, setCambiando] = useState(false);
   const [conversacion, setConversacion] = useState(null); // open in the reader: {llave, mensajeId, enfocar, foco}
+  const [errorVista, setErrorVista] = useState(null); // apart from `error`, which every load clears
   const [irA, setIrA] = useState(null); // {id, agrupar}: the mail to bring into view after switching
   const cargas = useRef(0);
   const columna = useRef(null);
@@ -207,7 +208,14 @@ export default function MailBandeja() {
       const { data } = await api.get(agrupada ? '/mail/seleccion-conversaciones' : '/mail/seleccion', { params: parametros(filtros) });
       const ids = new Set(data.ids);
       setSeleccion(ids);
-      if (agrupada) setDelFiltro({ ids, conversaciones: data.conversaciones, enviados: data.ids_enviados.length });
+      if (!agrupada) return;
+      setDelFiltro({ ids, conversaciones: data.conversaciones });
+      const enviados = new Set(data.ids_enviados);
+      setConocidos((antes) => {
+        const c = new Map(antes);
+        for (const id of data.ids) c.set(id, { ...c.get(id), enviado: enviados.has(id) });
+        return c;
+      });
     } catch {
       setError('No se pudo seleccionar todo el filtro');
     }
@@ -245,6 +253,7 @@ export default function MailBandeja() {
     try {
       const { data } = await api.get(`/mail/mensajes/${id}`);
       setAbierto(data);
+      setConversacion(null); // grouped, its conversation replaces the one open
       setError(null);
       // Opening it marks it read (the server gets its \Seen on the next sync): the list shows it without a reload.
       marcarLeidos([id]);
@@ -305,6 +314,7 @@ export default function MailBandeja() {
   const cambiarVista = async (valor) => {
     const id = mailDeReferencia();
     setCambiando(true);
+    setErrorVista(null);
     let lugar = null;
     if (id) {
       try {
@@ -325,7 +335,7 @@ export default function MailBandeja() {
     try {
       await api.put('/mail/preferencias', { agrupar: valor });
     } catch {
-      setError('No se pudo guardar cómo ver la lista: la próxima vez se abre como antes');
+      setErrorVista('No se pudo guardar cómo ver la lista: la próxima vez se abre como antes');
     }
   };
 
@@ -458,9 +468,9 @@ export default function MailBandeja() {
         )}
       </header>
 
-      {error && (
+      {(error || errorVista) && (
         <div className={styles.error} role="alert">
-          {error}
+          {error || errorVista}
         </div>
       )}
 
@@ -540,7 +550,7 @@ export default function MailBandeja() {
                 ids={[...seleccion]}
                 agrupado={agrupada}
                 conversaciones={agrupada ? conversacionesElegidas() : null}
-                enviados={todoElFiltro ? todoElFiltro.enviados : seleccionados.filter((m) => m?.enviado).length}
+                enviados={seleccionados.filter((m) => m?.enviado).length}
                 buzonUnico={buzonUnico}
                 puedeEscribir={puedeEscribir}
                 puedeVincular={puedeVincular}

@@ -28,7 +28,7 @@ Muestra el mail de los buzones de la empresa que tenés asignados, con todas sus
 - Al tocar una conversación se ven todos sus mails en orden a la derecha: abiertos los que no leíste (o el último, si leíste todo) y los demás plegados en una línea. Tocá uno para abrirlo o plegarlo. Solo queda leído el que se abre. **Responder** contesta ese mail.
 - Si buscás o filtrás, aparece toda conversación que tenga al menos un mail que coincida, con una barra a la derecha en los que coinciden. Las páginas cuentan conversaciones.
 - La casilla de una conversación **cerrada** marca todos sus mails; con la conversación **abierta**, cada casilla marca solo ese mail. Arriba dice cuántos mails son y de cuántas conversaciones. **Borrar** siempre pregunta antes.
-- Al **Mover** una conversación, los mails que mandaron ustedes quedan en Enviados; antes de mover te dice cuántos se mueven y cuántos quedan.
+- Al **Mover** una conversación, los mails que mandaron ustedes quedan en Enviados; antes de mover te dice cuántos se mueven y cuántos quedan. Para mover uno enviado, destildá **Agrupar por conversación** y movelo desde la lista.
 - Los mails se agrupan por las respuestas, no por el asunto: dos mails con el mismo asunto que no se contestan quedan separados.
 
 ### Responder y escribir

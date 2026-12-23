@@ -14,7 +14,8 @@ const sinLeer = (m) => m.entrante && m.leido === false;
 
 /**
  * A whole conversation in the reader (odd/tasks/mail-conversaciones.md S3): its mail in date order, the read ones folded
- * to one line, the unread ones (or the newest) open. `mensajeId` is any mail of it; with `enfocar` that one opens. Only
+ * to one line, the unread ones (or the newest) open. `mensajeId` is any mail of it. `enfocar` is 0, or a counter that
+ * grows each time the user chooses that mail, so choosing the same one again opens it again. Only
  * the mail shown open is fetched, and so marked read: `onLeido(mail)`. A new `version` brings what arrived, folded,
  * without touching what is open. The caller gives a new `key` per conversation.
  */
@@ -38,6 +39,7 @@ export default function LectorConversacion({
   const iniciado = useRef(false);
   const pedidos = useRef(new Set()); // mail being fetched
   const raiz = useRef(null);
+  const [intento, setIntento] = useState(0); // "Reintentar"
   const [irA, setIrA] = useState(null); // the mail to bring into view once it is shown
 
   const cargar = useCallback(
@@ -93,7 +95,7 @@ export default function LectorConversacion({
       vigente = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- a chosen mail (`enfocar`) opens below, without a reload
-  }, [mensajeId, version, abrir]);
+  }, [mensajeId, version, intento, abrir]);
 
   useEffect(() => {
     if (!enfocar) return;
@@ -120,7 +122,25 @@ export default function LectorConversacion({
     onVinculado(data);
   };
 
-  if (!lista) return error ? <div role="alert" className={styles.conversacionError}>{error}</div> : null;
+  if (!lista)
+    return error ? (
+      <div role="alert" className={styles.conversacionError}>
+        <p>{error}</p>
+        <button
+          type="button"
+          className={styles.boton}
+          onClick={() => {
+            setError(null);
+            setIntento((n) => n + 1);
+          }}
+        >
+          Reintentar
+        </button>{' '}
+        <button type="button" className={styles.boton} aria-label="Cerrar mail" onClick={onCerrar}>
+          Cerrar
+        </button>
+      </div>
+    ) : null;
   const asunto = lista[0]?.asunto || '(sin asunto)';
   const vinculo = [...lista].reverse().find((m) => m.vinculo)?.vinculo || Object.values(contenidos).find((m) => m.vinculo)?.vinculo;
   const aVincular = [...lista].reverse().find((m) => m.contraparte);
@@ -191,7 +211,7 @@ export default function LectorConversacion({
                   </div>
                   {mail.bcc?.length > 0 && <div className={styles.remiteOcultos}>CCO: {mail.bcc.join(', ')}</div>}
                 </div>
-                <MailCuerpo mensaje={mail} onBajar={(a) => onBajar(mail.id, a)} />
+                <MailCuerpo conCitado mensaje={mail} onBajar={(a) => onBajar(mail.id, a)} />
               </>
             )}
           </section>
