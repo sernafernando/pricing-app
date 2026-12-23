@@ -45,7 +45,7 @@ class OdooProductosHandler:
         except OdooError as exc:
             logger.warning("%s: %s", self.name, _descripcion_error(exc))
             return JobResult(success=False, error=_descripcion_error(exc))
-        except (OdooNoConfigurado, CombosNoSincronizados) as exc:
+        except (OdooNoConfigurado, CombosNoSincronizados, productos.CambioSospechoso) as exc:
             logger.warning("%s: %s", self.name, exc)
             return JobResult(success=False, error=str(exc))
         error = f"{resumen.fallidos} products refused by Odoo" if resumen.fallidos else None

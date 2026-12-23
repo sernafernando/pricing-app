@@ -85,6 +85,8 @@ class FakeOdoo:
             raise self.fallar[operacion].pop(0)
         if method in ("create", "write"):
             self.escrituras.append(operacion)
+        if operacion == "product.product.search_read":
+            args = (*args, (kwargs or {}).get("context") or {})
         return getattr(self, f"_{model.replace('.', '_')}_{method}")(*args)
 
     def por_numero(self, item_id: int) -> dict[str, Any]:
@@ -96,12 +98,12 @@ class FakeOdoo:
         campos += ["product_brand_id"] * (self.marcas is not None)
         return {campo: {"type": "x"} for campo in campos}
 
-    def _product_product_search_read(self, dominio) -> list[dict]:
+    def _product_product_search_read(self, dominio, contexto) -> list[dict]:
         assert dominio == [("pricing_item_id", ">", 0)]
         return [
             {**p, "product_tmpl_id": [p["product_tmpl_id"], "x"]}
             for p in self.productos.values()
-            if "pricing_item_id" in p
+            if "pricing_item_id" in p and (p["active"] or contexto.get("active_test") is False)
         ]
 
     def _validar(self) -> None:
@@ -532,6 +534,80 @@ def test_a_renamed_category_is_renamed_in_odoo(sesion, odoo) -> None:
     servicio.ejecutar(aplicar=True)
 
     assert sorted(c["name"] for c in odoo.categorias.values()) == ["Conectividad", "ROUTERS"]
+
+
+@pytest.mark.parametrize("cambio", [{"raw": {"item_disabled": "1"}}, {"cat_id": 72}])
+def test_a_disabled_product_is_archived_even_with_a_doubtful_vat(sesion, odoo, cambio) -> None:
+    _item(sesion, 1)
+    servicio.ejecutar(aplicar=True)
+    _cambiar(sesion, 1, item_desc="otro nombre", **cambio)
+    with sesion() as db:
+        db.query(TBItemTaxes).delete()
+
+    assert servicio.ejecutar(aplicar=False).a_archivar == 1
+    assert odoo.por_numero(1)["active"] is True
+    assert servicio.ejecutar(aplicar=True).a_archivar == 1
+
+    # Only the archiving: the rest waits for its VAT.
+    assert (odoo.por_numero(1)["active"], odoo.por_numero(1)["name"]) == (False, "PRODUCTO 1")
+    assert servicio.ejecutar(aplicar=True).a_archivar == 0
+
+
+def test_two_products_swap_their_barcodes_in_one_run(sesion, odoo) -> None:
+    _item(sesion, 1, EAN_A)
+    _item(sesion, 2, EAN_B)
+    servicio.ejecutar(aplicar=True)
+    _cambiar(sesion, 1, item_code=EAN_B)
+    _cambiar(sesion, 2, item_code=EAN_A)
+
+    assert servicio.ejecutar(aplicar=True).fallidos == 0
+    assert (odoo.por_numero(1)["barcode"], odoo.por_numero(2)["barcode"]) == (EAN_B, EAN_A)
+    assert servicio.ejecutar(aplicar=True).sin_cambios == 2
+
+
+def test_a_run_stops_when_too_many_products_disappear_from_odoo(sesion, odoo, monkeypatch) -> None:
+    monkeypatch.setattr(servicio, "SALTO_MINIMO", 1)
+    for item_id in (1, 2, 3):
+        _item(sesion, item_id)
+    servicio.ejecutar(aplicar=True)
+    antes = _filas(sesion)
+    odoo.productos.clear()
+    ctx = WorkerContext(deadline=datetime.now(UTC) + timedelta(minutes=5))
+
+    assert servicio.ejecutar().perdidos == 3
+    assert "3" in (handler.run(ctx).error or "")
+    assert (odoo.productos, _filas(sesion)) == ({}, antes)
+
+    assert script.main(["--aplicar"]) == 1
+    assert script.main(["--aplicar", "--aceptar-cambios"]) == 0
+    assert len(odoo.productos) == 3
+
+
+def test_a_run_stops_when_too_many_products_lose_their_vat(sesion, odoo, monkeypatch) -> None:
+    monkeypatch.setattr(servicio, "SALTO_MINIMO", 1)
+    for item_id in (1, 2, 3):
+        _item(sesion, item_id)
+    servicio.ejecutar(aplicar=True)
+    antes = _filas(sesion)
+    odoo.impuestos.clear()  # e.g. the VAT tax archived by mistake
+
+    with pytest.raises(servicio.CambioSospechoso):
+        servicio.ejecutar(aplicar=True)
+    assert _filas(sesion) == antes
+
+
+def test_the_deadline_is_checked_between_updates(sesion, odoo) -> None:
+    for item_id in (1, 2, 3):
+        _item(sesion, item_id)
+    servicio.ejecutar(aplicar=True)
+    for item_id in (1, 2, 3):
+        _cambiar(sesion, item_id, item_desc="nuevo")
+    respuestas = iter([True, True, False])
+
+    resumen = servicio.ejecutar(aplicar=True, seguir=lambda: next(respuestas, False))
+
+    assert (resumen.actualizados, resumen.pendientes) == (1, 2)
+    assert servicio.ejecutar(aplicar=True).actualizados == 2
 
 
 def test_the_worker_waits_for_a_full_load(sesion, odoo) -> None:

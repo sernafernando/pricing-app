@@ -6,7 +6,8 @@
     python -m app.scripts.odoo_productos --aplicar               # sends the rest
 
 Safe to stop and repeat: each batch is saved and a product is never created twice. A full `--aplicar` with no failures
-turns on the `odoo.productos` worker, which keeps Odoo up to date from then on. It needs the addon
+turns on the `odoo.productos` worker, which keeps Odoo up to date from then on. When too many products vanished from
+Odoo or lost their VAT at once it sends nothing, unless `--aceptar-cambios`. It needs the addon
 `pricing_bridge_links` 18.0.1.4.0 in Odoo and the system operator in the group "Products / Create".
 Exit code: 0 done, 1 something failed or could not start.
 """
@@ -57,15 +58,30 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     modo.add_argument("--aplicar", action="store_true", help="crea y actualiza en Odoo")
     modo.add_argument("--solo-datos", action="store_true", help="no llama a Odoo")
     parser.add_argument("--limite", type=_positivo, help="cantidad máxima de productos a enviar (con --aplicar)")
+    parser.add_argument(
+        "--aceptar-cambios",
+        action="store_true",
+        help="sigue aunque muchos productos falten en Odoo o hayan perdido el IVA (con --aplicar)",
+    )
     parser.add_argument("--detalle", action="store_true", help="lista todos los productos con problemas")
     args = parser.parse_args(argv)
     if args.limite is not None and not args.aplicar:
         parser.error("--limite va con --aplicar")
+    if args.aceptar_cambios and not args.aplicar:
+        parser.error("--aceptar-cambios va con --aplicar")
     try:
-        resumen = productos.ejecutar(aplicar=args.aplicar, limite=args.limite, solo_datos=args.solo_datos)
+        resumen = productos.ejecutar(
+            aplicar=args.aplicar,
+            limite=args.limite,
+            solo_datos=args.solo_datos,
+            aceptar_cambios=args.aceptar_cambios,
+        )
     except productos.Interrumpida as exc:
         _imprimir(exc.resumen, args.detalle)
         print(f"INTERRUMPIDA: {exc}. Lo hecho quedó guardado; se puede volver a correr.")
+        return 1
+    except productos.CambioSospechoso as exc:
+        print(f"NO SE ENVIÓ NADA: {exc}. Si es correcto, repetir con --aceptar-cambios.")
         return 1
     except (OdooNoConfigurado, CombosNoSincronizados, productos.OtraCorridaEnCurso, OdooError) as exc:
         print(f"NO SE PUDO: {type(exc).__name__}: {exc}")

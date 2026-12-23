@@ -68,6 +68,10 @@ SIN_MAILS = {"tracking_disable": True, "mail_create_nolog": True, "mail_create_n
 CON_ARCHIVADOS = {"active_test": False}
 
 LOTE = 50
+# A run stops when more linked products than this vanish from Odoo, or lose their VAT, at once: that is a broken source
+# (addon reinstalled, empty tax mirror), not work to do.
+SALTO_MINIMO = 20
+SALTO_PORCENTAJE = 5
 RUN_LOCK_KEY = 84_217_042  # next free key of the project's 84_217_xxx series
 CLAVE_ACTIVA = "odoo.productos_sync"
 ACTIVA = "activa"
@@ -86,6 +90,10 @@ IVA_NO_ESTA_EN_ODOO = "iva_no_esta_en_odoo"
 
 class OtraCorridaEnCurso(RuntimeError):
     """Another run holds the lock."""
+
+
+class CambioSospechoso(RuntimeError):
+    """Too many products changed at once; nothing was sent. `aceptar_cambios` goes on anyway."""
 
 
 class Interrumpida(RuntimeError):
@@ -128,6 +136,7 @@ class EnOdoo:
     product_id: int
     template_id: int
     activo: bool
+    barcode: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -144,6 +153,8 @@ class Resumen:
     a_crear: int = 0
     a_actualizar: int = 0
     sin_cambios: int = 0
+    a_archivar: int = 0  # observed products whose disabling is sent anyway
+    perdidos: int = 0  # linked here, no longer in Odoo
     no_corresponde: int = 0
     creados: int = 0
     actualizados: int = 0
@@ -320,12 +331,14 @@ class _Odoo:
         if "pricing_item_id" not in campos:
             raise OdooNoConfigurado("pricing_bridge_links 18.0.1.4.0 is not installed in Odoo")
         productos = {
-            int(fila["pricing_item_id"]): EnOdoo(int(fila["id"]), int(fila["product_tmpl_id"][0]), bool(fila["active"]))
+            int(fila["pricing_item_id"]): EnOdoo(
+                int(fila["id"]), int(fila["product_tmpl_id"][0]), bool(fila["active"]), fila["barcode"] or None
+            )
             for fila in self.llamar(
                 PRODUCTO,
                 "search_read",
                 [("pricing_item_id", ">", 0)],
-                fields=["pricing_item_id", "product_tmpl_id", "active"],
+                fields=["pricing_item_id", "product_tmpl_id", "active", "barcode"],
                 context=CON_ARCHIVADOS,
             )
         }
@@ -402,8 +415,23 @@ class _Odoo:
         }
         archivar = [plantillas[i] for t, i in zip(tareas, ids, strict=True) if not t.valores["active"]]
         if archivar:
-            self.llamar(PLANTILLA, "write", archivar, {"active": False}, context=SIN_MAILS)
+            self.archivar(archivar)
         return [EnOdoo(i, plantillas[i], bool(t.valores["active"])) for t, i in zip(tareas, ids, strict=True)]
+
+    def archivar(self, template_ids: Sequence[int]) -> None:
+        self.llamar(PLANTILLA, "write", list(template_ids), {"active": False}, context=SIN_MAILS)
+
+    def liberar_barcodes(self, tareas: Sequence[Tarea], elegidas: Sequence[Tarea]) -> None:
+        """Clear each barcode `elegidas` need that another product is about to give up: Odoo refuses a barcode another
+        product still has, and two products may be swapping theirs."""
+        pedidos = {t.valores["barcode"]: t.item_id for t in elegidas if t.valores["barcode"]}
+        ceden = [
+            t.odoo.product_id
+            for t in tareas
+            if t.odoo and t.odoo.barcode != t.valores["barcode"] and pedidos.get(t.odoo.barcode, t.item_id) != t.item_id
+        ]
+        if ceden:
+            self.llamar(PRODUCTO, "write", ceden, {"barcode": False}, context=SIN_MAILS)
 
     def actualizar(self, tarea: Tarea) -> EnOdoo:
         actual = tarea.odoo
@@ -495,7 +523,7 @@ def _planificar(
     enviados: dict[int, tuple[str, Optional[str], Optional[int], Optional[int]]],
     resumen: Resumen,
 ) -> list[Tarea]:
-    """What has to be sent, barcode releases first (Odoo refuses a barcode another product still has)."""
+    """What has to be sent, updates first."""
     barcodes, resumen.ean_repetidos = repartir_ean(productos)
     tareas: list[Tarea] = []
     for producto in productos:
@@ -517,7 +545,20 @@ def _planificar(
         tareas.append(Tarea(producto.item_id, campos, huella, odoo))
     resumen.a_crear = sum(1 for t in tareas if t.odoo is None)
     resumen.a_actualizar = len(tareas) - resumen.a_crear
-    return sorted(tareas, key=lambda t: (t.odoo is None, bool(t.valores["barcode"]), t.item_id))
+    return sorted(tareas, key=lambda t: (t.odoo is None, t.item_id))
+
+
+def _exigir_cambio_normal(
+    enviados: dict[int, tuple[str, Optional[str], Optional[int], Optional[int]]], resumen: Resumen
+) -> None:
+    """Raise `CambioSospechoso` when too many linked products vanished from Odoo, or stopped being sendable."""
+    vinculados = sum(1 for _, _, product_id, _ in enviados.values() if product_id is not None)
+    maximo = max(SALTO_MINIMO, vinculados * SALTO_PORCENTAJE // 100)
+    nuevos = sum(1 for item_id in resumen.observados if enviados.get(item_id, ("",))[0] == SINCRONIZADO)
+    if resumen.perdidos > maximo:
+        raise CambioSospechoso(f"{resumen.perdidos} linked products are no longer in Odoo")
+    if nuevos > maximo:
+        raise CambioSospechoso(f"{nuevos} synchronized products can no longer be sent (VAT or name)")
 
 
 def _fila(db: Session, item_id: int) -> OdooProducto:
@@ -565,11 +606,17 @@ _GENERALES = (OdooNoResponde, OdooCredencialesInvalidas, OdooPermiso)
 
 
 def _enviar(
-    odoo: _Odoo, tareas: Sequence[Tarea], hechos: list[tuple[Tarea, EnOdoo]], fallos: list[tuple[Tarea, OdooError]]
+    odoo: _Odoo,
+    tareas: Sequence[Tarea],
+    hechos: list[tuple[Tarea, EnOdoo]],
+    fallos: list[tuple[Tarea, OdooError]],
+    seguir: Callable[[], bool],
 ) -> None:
     """Send one batch, all creates or all updates, filling `hechos` and `fallos`. Raises only a `_GENERALES` error."""
     if tareas[0].odoo is not None:
         for tarea in tareas:
+            if not seguir():
+                return
             try:
                 hechos.append((tarea, odoo.actualizar(tarea)))
             except _GENERALES:
@@ -586,7 +633,9 @@ def _enviar(
             fallos.append((tareas[0], exc))
             return
         for tarea in tareas:
-            _enviar(odoo, [tarea], hechos, fallos)
+            if not seguir():
+                return
+            _enviar(odoo, [tarea], hechos, fallos, seguir)
         return
     try:
         hechos.extend(zip(tareas, odoo.terminar(tareas, ids), strict=True))
@@ -607,13 +656,15 @@ def ejecutar(
     aplicar: bool = False,
     limite: Optional[int] = None,
     solo_datos: bool = False,
+    aceptar_cambios: bool = False,
     seguir: Callable[[], bool] = lambda: True,
 ) -> Resumen:
     """One run. Without `aplicar` nothing is written, in Odoo or here; `solo_datos` does not call Odoo at all.
 
-    `limite` caps the products sent; `seguir` is asked before each batch. A full run (no limit, nothing left, nothing
-    failed) turns the worker on. Raises `OdooNoConfigurado`, `OtraCorridaEnCurso`, `CombosNoSincronizados`, an
-    `OdooError` while reading, or `Interrumpida` while sending.
+    `limite` caps the products sent; `seguir` is asked before each batch and each update. A full run (no limit, nothing
+    left, nothing failed) turns the worker on. Raises `OdooNoConfigurado`, `OtraCorridaEnCurso`,
+    `CombosNoSincronizados`, `CambioSospechoso` (unless `aceptar_cambios`), an `OdooError` before the batches, or
+    `Interrumpida` while sending them.
     """
     if aplicar and solo_datos:
         raise ValueError("solo_datos never writes")
@@ -646,12 +697,25 @@ def ejecutar(
                 marcas = {p.marca for p in productos if p.marca and p.item_id not in resumen.observados}
                 odoo.asegurar_marcas(sorted(marcas), catalogo.marcas)
         tareas = _planificar(productos, categorias, catalogo, enviados, resumen)
+        # Disabling needs no VAT: an observed product must not stay for sale in Odoo.
+        archivar = [
+            en_odoo[p.item_id].template_id
+            for p in productos
+            if p.item_id in resumen.observados and not p.activo and p.item_id in en_odoo and en_odoo[p.item_id].activo
+        ]
+        resumen.a_archivar = len(archivar)
+        resumen.perdidos = sum(1 for f in enviados if enviados[f][2] is not None and f not in en_odoo)
         if not aplicar:
             return resumen
+        if not aceptar_cambios:
+            _exigir_cambio_normal(enviados, resumen)
 
         _soltar_perdidos(catalogo)
         _guardar_observados(resumen.observados)
         elegidas = tareas if limite is None else tareas[:limite]
+        if archivar:
+            odoo.archivar(archivar)
+        odoo.liberar_barcodes(tareas, elegidas)
         intentadas = 0
         for lote in _lotes(elegidas):
             if not seguir():
@@ -660,7 +724,7 @@ def ejecutar(
             fallos: list[tuple[Tarea, OdooError]] = []
             general: Optional[OdooError] = None
             try:
-                _enviar(odoo, lote, hechos, fallos)
+                _enviar(odoo, lote, hechos, fallos, seguir)
             except _GENERALES as exc:
                 general = exc
             _guardar(hechos, fallos)
