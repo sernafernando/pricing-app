@@ -14,6 +14,8 @@ Arriba dice **Sanciones**. Si tenés permiso de gestión, el botón **Nueva sanc
 
 Los filtros son: empleado (legajo o ID), tipo de sanción, fecha desde/hasta y mostrar anuladas. La tabla lista las sanciones con fecha, empleado, tipo, motivo, suspensión y estado. Con el ícono de ver se abre el detalle, donde se puede generar el documento PDF; la anulación (con motivo) se hace desde el ícono de prohibido de la fila.
 
+En el **celular**, corré la tabla de costado para ver las demás columnas: el **Empleado** queda siempre a la vista. Tocá una fila para verla completa en una ficha, con sus mismos botones.
+
 ## Filtros y columnas
 
 Filtros: empleado, tipo de sanción, fecha desde/hasta, mostrar anuladas.

@@ -1,6 +1,7 @@
 /* RRHHVacaciones - Gestión de períodos y solicitudes de vacaciones */
 
 .container {
+  composes: screen from '../styles/phone.module.css';
   padding: var(--spacing-lg);
   max-width: 1600px;
   margin: 0 auto;
@@ -43,6 +44,7 @@
 
 /* Tabs */
 .tabs {
+  composes: slide from '../styles/phone.module.css';
   display: flex;
   gap: var(--spacing-xs);
   margin-bottom: var(--spacing-lg);
@@ -255,6 +257,15 @@
  * - .modal-footer-tesla
  */
 
+/* Its windows on a phone */
+.ventana {
+  composes: modal from '../styles/phone.module.css';
+}
+
+.ventanaCuerpo {
+  composes: modalBody from '../styles/phone.module.css';
+}
+
 /* Form */
 .formGroup {
   margin-bottom: var(--spacing-md);
@@ -340,9 +351,12 @@
   .header { flex-direction: column; align-items: flex-start; gap: var(--spacing-sm); }
   .headerTitle h1 { font-size: var(--font-lg); }
   .filters { flex-direction: column; align-items: stretch; }
-  .table th, .table td { padding: var(--spacing-xs) var(--spacing-sm); font-size: 11px; white-space: nowrap; }
+  .table th, .table td { padding: var(--spacing-xs) var(--spacing-sm); font-size: var(--font-sm); white-space: nowrap; }
+  /* The form holds the fields and the buttons: it is what has to fit, so the fields scroll and the buttons stay. */
+  .ventana > .ventanaForm.ventanaForm { display: flex; flex: 0 1 auto; flex-direction: column; min-height: 0; }
   .tabs { overflow-x: auto; flex-wrap: nowrap; }
   .tab { white-space: nowrap; font-size: var(--font-xs); }
-  .formRow { grid-template-columns: 1fr; }
+  .formRow { grid-template-columns: minmax(0, 1fr); }
+  .formGroup :is(.input, .select) { width: 100%; }
   .generateCard { flex-direction: column; align-items: stretch; }
 }

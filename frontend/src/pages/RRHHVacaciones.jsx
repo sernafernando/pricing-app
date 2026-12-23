@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { usePermisos } from '../contexts/PermisosContext';
 import { rrhhAPI } from '../services/api';
 import { Palmtree, Plus, RefreshCw, Check, X, Ban, Calendar } from 'lucide-react';
+import PhoneTable from '../components/kit/PhoneTable';
 import styles from './RRHHVacaciones.module.css';
 
 const CURRENT_YEAR = new Date().getFullYear();
@@ -328,47 +329,49 @@ export default function RRHHVacaciones() {
           ) : periodos.length === 0 ? (
             <div className={styles.empty}>No hay periodos para mostrar</div>
           ) : (
-            <table className={styles.table}>
-              <thead>
-                <tr>
-                  <th>Empleado</th>
-                  <th>Ano</th>
-                  <th>Antiguedad</th>
-                  <th>Dias Correspondientes</th>
-                  <th>Dias Gozados</th>
-                  <th>Dias Pendientes</th>
-                  <th>Progreso</th>
-                </tr>
-              </thead>
-              <tbody>
-                {periodos.map((p) => {
-                  const pct = p.dias_correspondientes > 0
-                    ? Math.round((p.dias_gozados / p.dias_correspondientes) * 100)
-                    : 0;
-                  return (
-                    <tr key={p.id}>
-                      <td>{p.empleado_nombre || `#${p.empleado_id}`}</td>
-                      <td>{p.anio}</td>
-                      <td>{p.antiguedad_anios} {p.antiguedad_anios === 1 ? 'año' : 'años'}</td>
-                      <td>{p.dias_correspondientes}</td>
-                      <td>{p.dias_gozados}</td>
-                      <td>{p.dias_pendientes}</td>
-                      <td>
-                        <div className={styles.daysProgress}>
-                          <div className={styles.daysBar}>
-                            <div
-                              className={styles.daysBarFill}
-                              style={{ width: `${pct}%` }}
-                            />
+            <PhoneTable hint>
+              <table className={styles.table}>
+                <thead>
+                  <tr>
+                    <th>Empleado</th>
+                    <th>Ano</th>
+                    <th>Antiguedad</th>
+                    <th>Dias Correspondientes</th>
+                    <th>Dias Gozados</th>
+                    <th>Dias Pendientes</th>
+                    <th>Progreso</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {periodos.map((p) => {
+                    const pct = p.dias_correspondientes > 0
+                      ? Math.round((p.dias_gozados / p.dias_correspondientes) * 100)
+                      : 0;
+                    return (
+                      <tr key={p.id}>
+                        <td>{p.empleado_nombre || `#${p.empleado_id}`}</td>
+                        <td>{p.anio}</td>
+                        <td>{p.antiguedad_anios} {p.antiguedad_anios === 1 ? 'año' : 'años'}</td>
+                        <td>{p.dias_correspondientes}</td>
+                        <td>{p.dias_gozados}</td>
+                        <td>{p.dias_pendientes}</td>
+                        <td>
+                          <div className={styles.daysProgress}>
+                            <div className={styles.daysBar}>
+                              <div
+                                className={styles.daysBarFill}
+                                style={{ width: `${pct}%` }}
+                              />
+                            </div>
+                            <span className={styles.daysText}>{pct}%</span>
                           </div>
-                          <span className={styles.daysText}>{pct}%</span>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </PhoneTable>
           )}
         </>
       )}
@@ -411,69 +414,72 @@ export default function RRHHVacaciones() {
             <div className={styles.empty}>No hay solicitudes para mostrar</div>
           ) : (
             <>
-              <table className={styles.table}>
-                <thead>
-                  <tr>
-                    <th>Empleado</th>
-                    <th>Periodo</th>
-                    <th>Desde</th>
-                    <th>Hasta</th>
-                    <th>Dias</th>
-                    <th>Estado</th>
-                    <th>Motivo Rechazo</th>
-                    {puedeGestionar && <th>Acciones</th>}
-                  </tr>
-                </thead>
-                <tbody>
-                  {solicitudes.map((s) => {
-                    const st = STATUS_MAP[s.estado] || { label: s.estado, className: 'statusBadge' };
-                    return (
-                      <tr key={s.id}>
-                        <td>{s.empleado_nombre || `#${s.empleado_id}`}</td>
-                        <td>{s.periodo_anio || '-'}</td>
-                        <td>{formatDate(s.fecha_desde)}</td>
-                        <td>{formatDate(s.fecha_hasta)}</td>
-                        <td>{s.dias_solicitados}</td>
-                        <td><span className={styles[st.className]}>{st.label}</span></td>
-                        <td>{s.motivo_rechazo || '-'}</td>
-                        {puedeGestionar && (
-                          <td>
-                            <div className={styles.actions}>
-                              {s.estado === 'pendiente' && (
-                                <>
+              <PhoneTable hint>
+                <table className={styles.table}>
+                  <thead>
+                    <tr>
+                      <th>Empleado</th>
+                      <th>Periodo</th>
+                      <th>Desde</th>
+                      <th>Hasta</th>
+                      <th>Dias</th>
+                      <th>Estado</th>
+                      <th>Motivo Rechazo</th>
+                      {puedeGestionar && <th>Acciones</th>}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {solicitudes.map((s) => {
+                      const st = STATUS_MAP[s.estado] || { label: s.estado, className: 'statusBadge' };
+                      return (
+                        <tr key={s.id}>
+                          <td>{s.empleado_nombre || `#${s.empleado_id}`}</td>
+                          <td>{s.periodo_anio || '-'}</td>
+                          <td>{formatDate(s.fecha_desde)}</td>
+                          <td>{formatDate(s.fecha_hasta)}</td>
+                          <td>{s.dias_solicitados}</td>
+                          <td><span className={styles[st.className]}>{st.label}</span></td>
+                          <td>{s.motivo_rechazo || '-'}</td>
+                          {puedeGestionar && (
+                            <td>
+                              <div className={styles.actions}>
+                                {s.estado === 'pendiente' && (
+                                  <>
+                                    <button
+                                      className={styles.btnApprove}
+                                      onClick={() => handleAprobar(s.id)}
+                                      title="Aprobar"
+                                    >
+                                      <Check size={14} /> Aprobar
+                                    </button>
+                                    <button
+                                      className={styles.btnReject}
+                                      onClick={() => openRechazar(s.id)}
+                                      title="Rechazar"
+                                    >
+                                      <X size={14} /> Rechazar
+                                    </button>
+                                  </>
+                                )}
+                                {(s.estado === 'pendiente' || s.estado === 'aprobada') && (
                                   <button
-                                    className={styles.btnApprove}
-                                    onClick={() => handleAprobar(s.id)}
-                                    title="Aprobar"
+                                    className={styles.btnCancelAction}
+                                    onClick={() => openCancelar(s)}
+                                    title="Cancelar"
+                                    aria-label="Cancelar solicitud"
                                   >
-                                    <Check size={14} /> Aprobar
+                                    <Ban size={14} /> Cancelar
                                   </button>
-                                  <button
-                                    className={styles.btnReject}
-                                    onClick={() => openRechazar(s.id)}
-                                    title="Rechazar"
-                                  >
-                                    <X size={14} /> Rechazar
-                                  </button>
-                                </>
-                              )}
-                              {(s.estado === 'pendiente' || s.estado === 'aprobada') && (
-                                <button
-                                  className={styles.btnCancelAction}
-                                  onClick={() => openCancelar(s)}
-                                  title="Cancelar"
-                                >
-                                  <Ban size={14} /> Cancelar
-                                </button>
-                              )}
-                            </div>
-                          </td>
-                        )}
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+                                )}
+                              </div>
+                            </td>
+                          )}
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </PhoneTable>
 
               {/* Pagination */}
               {totalSolPages > 1 && (
@@ -505,13 +511,13 @@ export default function RRHHVacaciones() {
       {/* ── Modal: Crear Solicitud ── */}
       {crearModalOpen && (
         <div className="modal-overlay-tesla" onClick={() => setCrearModalOpen(false)}>
-          <div className="modal-tesla lg" onClick={(e) => e.stopPropagation()}>
+          <div className={`modal-tesla lg ${styles.ventana}`} onClick={(e) => e.stopPropagation()}>
             <div className="modal-header-tesla">
               <h2 className="modal-title-tesla">Nueva Solicitud de Vacaciones</h2>
               <button className="btn-close-tesla" onClick={() => setCrearModalOpen(false)} aria-label="Cerrar">✕</button>
             </div>
-            <form onSubmit={handleCrear}>
-              <div className="modal-body-tesla">
+            <form className={styles.ventanaForm} onSubmit={handleCrear}>
+              <div className={`modal-body-tesla ${styles.ventanaCuerpo}`}>
                 {crearError && <div className={styles.errorMsg}>{crearError}</div>}
 
                 <div className={styles.formGroup}>
@@ -588,13 +594,13 @@ export default function RRHHVacaciones() {
       {/* ── Modal: Rechazar ── */}
       {rechazarModalOpen && (
         <div className="modal-overlay-tesla" onClick={() => setRechazarModalOpen(false)}>
-          <div className="modal-tesla" onClick={(e) => e.stopPropagation()}>
+          <div className={`modal-tesla ${styles.ventana}`} onClick={(e) => e.stopPropagation()}>
             <div className="modal-header-tesla">
               <h2 className="modal-title-tesla">Rechazar Solicitud</h2>
               <button className="btn-close-tesla" onClick={() => setRechazarModalOpen(false)} aria-label="Cerrar">✕</button>
             </div>
-            <form onSubmit={handleRechazar}>
-              <div className="modal-body-tesla">
+            <form className={styles.ventanaForm} onSubmit={handleRechazar}>
+              <div className={`modal-body-tesla ${styles.ventanaCuerpo}`}>
                 <div className={styles.formGroup}>
                   <label>Motivo del rechazo</label>
                   <textarea
@@ -622,12 +628,12 @@ export default function RRHHVacaciones() {
       {/* ── Modal: Confirmar Cancelación ── */}
       {confirmCancel && (
         <div className="modal-overlay-tesla" onClick={() => setConfirmCancel(null)}>
-          <div className="modal-tesla" onClick={(e) => e.stopPropagation()}>
+          <div className={`modal-tesla ${styles.ventana}`} onClick={(e) => e.stopPropagation()}>
             <div className="modal-header-tesla">
               <h2 className="modal-title-tesla">Confirmar cancelación</h2>
               <button className="btn-close-tesla" onClick={() => setConfirmCancel(null)} aria-label="Cerrar">✕</button>
             </div>
-            <div className="modal-body-tesla">
+            <div className={`modal-body-tesla ${styles.ventanaCuerpo}`}>
               <p style={{ color: 'var(--cf-text-secondary)', fontSize: 'var(--font-sm)' }}>
                 ¿Cancelar la solicitud de vacaciones de <strong>{confirmCancel.empleado_nombre || `#${confirmCancel.empleado_id}`}</strong>?
                 ({confirmCancel.fecha_desde} - {confirmCancel.fecha_hasta})

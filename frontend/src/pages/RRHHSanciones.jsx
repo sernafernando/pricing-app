@@ -4,6 +4,7 @@ import { rrhhAPI } from '../services/api';
 import { Shield, Plus, RotateCcw, Ban, Eye, FileDown, X, Settings } from 'lucide-react';
 import DocumentGeneratorModal from '../components/DocumentGeneratorModal';
 import SancionesConfigModal from '../components/SancionesConfigModal';
+import PhoneTable from '../components/kit/PhoneTable';
 import CrearSancionModal from '../components/CrearSancionModal';
 import usePlaceholders from '../hooks/usePlaceholders';
 import useSancionesConfig from '../hooks/useSancionesConfig';
@@ -182,46 +183,48 @@ export default function RRHHSanciones() {
       ) : sanciones.length === 0 ? (
         <div className={styles.empty}>No se encontraron sanciones</div>
       ) : (
-        <table className={styles.table}>
-          <thead>
-            <tr>
-              <th>Fecha</th>
-              <th>Empleado</th>
-              <th>Tipo sancion</th>
-              <th>Motivo</th>
-              <th>Suspension</th>
-              <th>Estado</th>
-              <th>Acciones</th>
-            </tr>
-          </thead>
-          <tbody>
-            {sanciones.map((s) => (
-              <tr key={s.id}>
-                <td>{formatDate(s.fecha)}</td>
-                <td>{s.empleado_nombre || `#${s.empleado_id}`}</td>
-                <td>{getTipoNombre(s.tipo_sancion_id)}</td>
-                <td>{s.motivo}</td>
-                <td>{s.fecha_desde ? `${formatDate(s.fecha_desde)} - ${formatDate(s.fecha_hasta)}` : '-'}</td>
-                <td>
-                  {s.anulada ? (
-                    <span className={styles.statusAnulada}>Anulada</span>
-                  ) : (
-                    <span className={styles.statusActiva}>Activa</span>
-                  )}
-                </td>
-                <td>
-                  <div className={styles.actions}>
-                    <button className={styles.btnView} onClick={() => setDetalleOpen(s)} title="Ver detalle"><Eye size={14} /></button>
-                    <button className={styles.btnView} onClick={() => setPdfTarget(s)} title="Generar PDF"><FileDown size={14} /></button>
-                    {puedeGestionar && !s.anulada && (
-                      <button className={styles.btnAnular} onClick={() => openAnular(s)} title="Anular sancion"><Ban size={14} /></button>
-                    )}
-                  </div>
-                </td>
+        <PhoneTable fixed={2} hint>
+          <table className={styles.table}>
+            <thead>
+              <tr>
+                <th>Fecha</th>
+                <th>Empleado</th>
+                <th>Tipo sancion</th>
+                <th>Motivo</th>
+                <th>Suspension</th>
+                <th>Estado</th>
+                <th>Acciones</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {sanciones.map((s) => (
+                <tr key={s.id}>
+                  <td>{formatDate(s.fecha)}</td>
+                  <td>{s.empleado_nombre || `#${s.empleado_id}`}</td>
+                  <td>{getTipoNombre(s.tipo_sancion_id)}</td>
+                  <td>{s.motivo}</td>
+                  <td>{s.fecha_desde ? `${formatDate(s.fecha_desde)} - ${formatDate(s.fecha_hasta)}` : '-'}</td>
+                  <td>
+                    {s.anulada ? (
+                      <span className={styles.statusAnulada}>Anulada</span>
+                    ) : (
+                      <span className={styles.statusActiva}>Activa</span>
+                    )}
+                  </td>
+                  <td>
+                    <div className={styles.actions}>
+                      <button className={styles.btnView} onClick={() => setDetalleOpen(s)} title="Ver detalle"><Eye size={14} /></button>
+                      <button className={styles.btnView} onClick={() => setPdfTarget(s)} title="Generar PDF"><FileDown size={14} /></button>
+                      {puedeGestionar && !s.anulada && (
+                        <button className={styles.btnAnular} onClick={() => openAnular(s)} title="Anular sancion"><Ban size={14} /></button>
+                      )}
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </PhoneTable>
       )}
 
       {/* Pagination */}
@@ -248,12 +251,12 @@ export default function RRHHSanciones() {
       {/* Anular modal */}
       {anularTarget && (
         <div className="modal-overlay-tesla">
-          <div className="modal-tesla" onClick={(e) => e.stopPropagation()}>
+          <div className={`modal-tesla ${styles.ventana}`} onClick={(e) => e.stopPropagation()}>
             <div className="modal-header-tesla">
               <h2 className="modal-title-tesla">Anular sancion</h2>
               <button className="btn-close-tesla" onClick={() => setAnularTarget(null)} aria-label="Cerrar modal"><X size={14} /></button>
             </div>
-            <div className="modal-body-tesla">
+            <div className={`modal-body-tesla ${styles.ventanaCuerpo}`}>
               <p className={styles.hintText}>
                 Se anulara la sancion del empleado {anularTarget.empleado_nombre || `#${anularTarget.empleado_id}`}.
                 Esta accion no se puede deshacer.
@@ -277,12 +280,12 @@ export default function RRHHSanciones() {
       {/* Detail modal */}
       {detalleOpen && (
         <div className="modal-overlay-tesla">
-          <div className="modal-tesla lg" onClick={(e) => e.stopPropagation()}>
+          <div className={`modal-tesla lg ${styles.ventana}`} onClick={(e) => e.stopPropagation()}>
             <div className="modal-header-tesla">
               <h2 className="modal-title-tesla">Detalle de sancion</h2>
               <button className="btn-close-tesla" onClick={() => setDetalleOpen(null)} aria-label="Cerrar modal"><X size={14} /></button>
             </div>
-            <div className="modal-body-tesla">
+            <div className={`modal-body-tesla ${styles.ventanaCuerpo}`}>
               <div className={styles.formRow}>
                 <div className={styles.formGroup}>
                   <label>Empleado</label>
@@ -366,18 +369,18 @@ export default function RRHHSanciones() {
       {/* Placeholder help modal */}
       {placeholders.showPlaceholderHelp && (
         <div className="modal-overlay-tesla">
-          <div className="modal-tesla" onClick={(e) => e.stopPropagation()}>
+          <div className={`modal-tesla ${styles.ventana}`} onClick={(e) => e.stopPropagation()}>
             <div className="modal-header-tesla">
               <h2 className="modal-title-tesla">Placeholders disponibles</h2>
               <button className="btn-close-tesla" onClick={() => placeholders.setShowPlaceholderHelp(false)} aria-label="Cerrar modal">
                 <X size={14} />
               </button>
             </div>
-            <div className="modal-body-tesla">
+            <div className={`modal-body-tesla ${styles.ventanaCuerpo}`}>
               <p className={styles.hintText}>
                 Usa estos nombres entre llaves en el texto predefinido. Los marcados como <strong>auto</strong> se completan automaticamente.
               </p>
-              <table className={styles.table}>
+              <table className={`${styles.table} ${styles.textTable}`}>
                 <thead>
                   <tr><th>Placeholder</th><th>Descripcion</th></tr>
                 </thead>

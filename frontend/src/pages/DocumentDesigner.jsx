@@ -5,14 +5,15 @@
  */
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { documentTemplatesAPI } from '../services/api';
-import { FileText, Save, Plus, Trash2, ChevronDown, Loader2, AlertCircle } from 'lucide-react';
+import { FileText, Save, Plus, Trash2, ChevronDown, Loader2, AlertCircle, Monitor } from 'lucide-react';
+import useIsPhone from '../hooks/useIsPhone';
 import ModalTesla from '../components/ModalTesla';
 import styles from './DocumentDesigner.module.css';
 
 const BLANK_PDF =
   'data:application/pdf;base64,JVBERi0xLjcKCjEgMCBvYmoKPDwKL1R5cGUgL0NhdGFsb2cKL1BhZ2VzIDIgMCBSCj4+CmVuZG9iagoKMiAwIG9iago8PAovVHlwZSAvUGFnZXMKL0tpZHMgWzMgMCBSXQovQ291bnQgMQo+PgplbmRvYmoKCjMgMCBvYmoKPDwKL1R5cGUgL1BhZ2UKL1BhcmVudCAyIDAgUgovTWVkaWFCb3ggWzAgMCA1OTUuMjggODQxLjg5XQo+PgplbmRvYmoKCnhyZWYKMCA0CjAwMDAwMDAwMDAgNjU1MzUgZiAKMDAwMDAwMDAwOSAwMDAwMCBuIAowMDAwMDAwMDU4IDAwMDAwIG4gCjAwMDAwMDAxMTUgMDAwMDAgbiAKCnRyYWlsZXIKPDwKL1NpemUgNAovUm9vdCAxIDAgUgo+PgpzdGFydHhyZWYKMjA2CiUlRU9GCg==';
 
-export default function DocumentDesigner() {
+function Editor({ oculto }) {
   const designerRef = useRef(null);
   const containerRef = useRef(null);
 
@@ -259,7 +260,7 @@ export default function DocumentDesigner() {
   }, []);
 
   return (
-    <div className={styles.container}>
+    <div className={oculto ? styles.oculto : styles.container}>
       {/* Toolbar */}
       <div className={styles.toolbar}>
         <div className={styles.toolbarLeft}>
@@ -440,5 +441,26 @@ export default function DocumentDesigner() {
         <p className={styles.deleteNote}>El template se desactivará (soft-delete), no se pierde data.</p>
       </ModalTesla>
     </div>
+  );
+}
+
+/** The editor needs a computer (owner, 23/12): a phone gets a notice and never loads it. */
+export default function DocumentDesigner() {
+  const isPhone = useIsPhone();
+  // Once open, a computer window made narrow only hides it: closing it would lose what is not saved.
+  const [abierto, setAbierto] = useState(!isPhone);
+  if (!isPhone && !abierto) setAbierto(true);
+
+  return (
+    <>
+      {isPhone && (
+        <div className={styles.aviso}>
+          <Monitor size={40} aria-hidden="true" />
+          <h1>Document Designer se usa desde la computadora</h1>
+          <p>Para crear o editar una plantilla hace falta una pantalla grande. Abrí esta misma pantalla en la computadora.</p>
+        </div>
+      )}
+      {abierto && <Editor oculto={isPhone} />}
+    </>
   );
 }

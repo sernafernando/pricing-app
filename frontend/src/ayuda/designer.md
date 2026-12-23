@@ -14,6 +14,8 @@ Arriba dice **Designer**. Se elige un contexto (ventas, RRHH, etc.) y se cargan 
 
 El editor permite arrastrar y soltar elementos, definir variables y previsualizar el documento.
 
+Se usa desde la **computadora**: en el celular aparece un aviso en lugar del editor.
+
 ## Filtros y columnas
 
 Sin filtros. Selector de contexto.

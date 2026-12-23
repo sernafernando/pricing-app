@@ -1,5 +1,6 @@
 import { RotateCcw, Ban, Pencil, Trash2, HelpCircle, X } from 'lucide-react';
 import { extractPlaceholders } from '../hooks/usePlaceholders';
+import PhoneTable from './kit/PhoneTable';
 import styles from '../pages/RRHHSanciones.module.css';
 
 /**
@@ -21,14 +22,14 @@ export default function SancionesConfigModal({ config, knownPlaceholders, onShow
   return (
     <>
       <div className="modal-overlay-tesla">
-        <div className="modal-tesla lg" onClick={(e) => e.stopPropagation()}>
+        <div className={`modal-tesla lg ${styles.ventana}`} onClick={(e) => e.stopPropagation()}>
           <div className="modal-header-tesla">
             <h2 className="modal-title-tesla">Configurar sanciones</h2>
             <button className="btn-close-tesla" onClick={closeConfigModal} aria-label="Cerrar modal">
               <X size={14} />
             </button>
           </div>
-          <div className="modal-body-tesla">
+          <div className={`modal-body-tesla ${styles.ventanaCuerpo}`}>
             {/* Tabs */}
             <div className={styles.configTabs}>
               <button
@@ -48,45 +49,47 @@ export default function SancionesConfigModal({ config, knownPlaceholders, onShow
             {/* Tab: Tipos */}
             {configTab === 'tipos' && (
               <div className={styles.tabContent}>
-                <table className={styles.table}>
-                  <thead>
-                    <tr>
-                      <th>Orden</th>
-                      <th>Nombre</th>
-                      <th>Descuento</th>
-                      <th>Estado</th>
-                      <th>Acciones</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {tiposSancion.map((t) => (
-                      <tr key={t.id} className={t.activo ? undefined : styles.rowInactive}>
-                        <td>{t.orden}</td>
-                        <td>{t.nombre}</td>
-                        <td>{t.requiere_descuento ? 'Si' : 'No'}</td>
-                        <td>
-                          <span className={t.activo ? styles.statusActiva : styles.statusAnulada}>
-                            {t.activo ? 'Activo' : 'Inactivo'}
-                          </span>
-                        </td>
-                        <td>
-                          <div className={styles.actions}>
-                            <button className={styles.btnView} onClick={() => openEditTipo(t)} title="Editar">
-                              <Pencil size={14} />
-                            </button>
-                            <button
-                              className={t.activo ? styles.btnAnular : styles.btnView}
-                              onClick={() => handleToggleTipoActivo(t)}
-                              title={t.activo ? 'Desactivar' : 'Activar'}
-                            >
-                              {t.activo ? <Ban size={14} /> : <RotateCcw size={14} />}
-                            </button>
-                          </div>
-                        </td>
+                <PhoneTable fixed={2}>
+                  <table className={styles.table}>
+                    <thead>
+                      <tr>
+                        <th>Orden</th>
+                        <th>Nombre</th>
+                        <th>Descuento</th>
+                        <th>Estado</th>
+                        <th>Acciones</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody>
+                      {tiposSancion.map((t) => (
+                        <tr key={t.id} className={t.activo ? undefined : styles.rowInactive}>
+                          <td>{t.orden}</td>
+                          <td>{t.nombre}</td>
+                          <td>{t.requiere_descuento ? 'Si' : 'No'}</td>
+                          <td>
+                            <span className={t.activo ? styles.statusActiva : styles.statusAnulada}>
+                              {t.activo ? 'Activo' : 'Inactivo'}
+                            </span>
+                          </td>
+                          <td>
+                            <div className={styles.actions}>
+                              <button className={styles.btnView} onClick={() => openEditTipo(t)} title="Editar">
+                                <Pencil size={14} />
+                              </button>
+                              <button
+                                className={t.activo ? styles.btnAnular : styles.btnView}
+                                onClick={() => handleToggleTipoActivo(t)}
+                                title={t.activo ? 'Desactivar' : 'Activar'}
+                              >
+                                {t.activo ? <Ban size={14} /> : <RotateCcw size={14} />}
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </PhoneTable>
                 <div className={styles.configForm}>
                   <h3 className={styles.configFormTitle}>
                     {editingTipo ? `Editar: ${editingTipo.nombre}` : 'Nuevo tipo de sancion'}
@@ -126,52 +129,54 @@ export default function SancionesConfigModal({ config, knownPlaceholders, onShow
                 {textosPredLoading ? (
                   <div className={styles.loading}>Cargando textos...</div>
                 ) : (
-                  <table className={styles.table}>
-                    <thead>
-                      <tr>
-                        <th>Orden</th>
-                        <th>Nombre</th>
-                        <th>Placeholders</th>
-                        <th>Estado</th>
-                        <th>Acciones</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {textosPredefinidos.map((t) => (
-                        <tr key={t.id} className={t.activo ? undefined : styles.rowInactive}>
-                          <td>{t.orden}</td>
-                          <td>{t.nombre}</td>
-                          <td>
-                            <div className={styles.phBadges}>
-                              {extractPlaceholders(t.texto).map((ph) => (
-                                <code key={ph} className={ph in knownPlaceholders ? styles.phKnown : styles.phCustom}>
-                                  {ph}
-                                </code>
-                              ))}
-                              {extractPlaceholders(t.texto).length === 0 && <span className={styles.hintSmall}>sin placeholders</span>}
-                            </div>
-                          </td>
-                          <td>
-                            <span className={t.activo ? styles.statusActiva : styles.statusAnulada}>
-                              {t.activo ? 'Activo' : 'Inactivo'}
-                            </span>
-                          </td>
-                          <td>
-                            <div className={styles.actions}>
-                              <button className={styles.btnView} onClick={() => openEditTexto(t)} title="Editar">
-                                <Pencil size={14} />
-                              </button>
-                              {t.activo && (
-                                <button className={styles.btnAnular} onClick={() => setDeleteConfirmTexto(t)} title="Desactivar">
-                                  <Trash2 size={14} />
-                                </button>
-                              )}
-                            </div>
-                          </td>
+                  <PhoneTable fixed={2}>
+                    <table className={styles.table}>
+                      <thead>
+                        <tr>
+                          <th>Orden</th>
+                          <th>Nombre</th>
+                          <th>Placeholders</th>
+                          <th>Estado</th>
+                          <th>Acciones</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                      </thead>
+                      <tbody>
+                        {textosPredefinidos.map((t) => (
+                          <tr key={t.id} className={t.activo ? undefined : styles.rowInactive}>
+                            <td>{t.orden}</td>
+                            <td>{t.nombre}</td>
+                            <td>
+                              <div className={styles.phBadges}>
+                                {extractPlaceholders(t.texto).map((ph) => (
+                                  <code key={ph} className={ph in knownPlaceholders ? styles.phKnown : styles.phCustom}>
+                                    {ph}
+                                  </code>
+                                ))}
+                                {extractPlaceholders(t.texto).length === 0 && <span className={styles.hintSmall}>sin placeholders</span>}
+                              </div>
+                            </td>
+                            <td>
+                              <span className={t.activo ? styles.statusActiva : styles.statusAnulada}>
+                                {t.activo ? 'Activo' : 'Inactivo'}
+                              </span>
+                            </td>
+                            <td>
+                              <div className={styles.actions}>
+                                <button className={styles.btnView} onClick={() => openEditTexto(t)} title="Editar">
+                                  <Pencil size={14} />
+                                </button>
+                                {t.activo && (
+                                  <button className={styles.btnAnular} onClick={() => setDeleteConfirmTexto(t)} title="Desactivar">
+                                    <Trash2 size={14} />
+                                  </button>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </PhoneTable>
                 )}
                 <div className={styles.configForm}>
                   <h3 className={styles.configFormTitle}>
@@ -239,12 +244,12 @@ export default function SancionesConfigModal({ config, knownPlaceholders, onShow
       {/* Delete confirm texto modal */}
       {deleteConfirmTexto && (
         <div className="modal-overlay-tesla">
-          <div className="modal-tesla" onClick={(e) => e.stopPropagation()}>
+          <div className={`modal-tesla ${styles.ventana}`} onClick={(e) => e.stopPropagation()}>
             <div className="modal-header-tesla">
               <h2 className="modal-title-tesla">Desactivar texto predefinido</h2>
               <button className="btn-close-tesla" onClick={() => setDeleteConfirmTexto(null)} aria-label="Cerrar modal"><X size={14} /></button>
             </div>
-            <div className="modal-body-tesla">
+            <div className={`modal-body-tesla ${styles.ventanaCuerpo}`}>
               <p className={styles.hintText}>
                 Se desactivara el texto <strong>{deleteConfirmTexto.nombre}</strong>. Las sanciones existentes que lo usen no se veran afectadas.
               </p>

@@ -3,12 +3,14 @@ import {
   DndContext,
   KeyboardSensor,
   PointerSensor,
+  TouchSensor,
   closestCorners,
   useDroppable,
   useSensor,
   useSensors,
 } from '@dnd-kit/core';
 import { SortableContext, sortableKeyboardCoordinates, verticalListSortingStrategy } from '@dnd-kit/sortable';
+import useIsPhone from '../../hooks/useIsPhone';
 import { odooTareasAPI } from '../../services/odooTareas';
 import TareaTarjeta from './TareaTarjeta';
 import { aplicarMovimiento, destinoDeArrastre, enColumna, idColumna, idTarjeta, motivo } from './tablero';
@@ -57,8 +59,12 @@ export default function Tablero({ proyectoId, recarga, onAbrir, onNueva }) {
   const [datos, setDatos] = useState(null);
   const [plegadas, setPlegadas] = useState(false);
   const [error, setError] = useState(null);
+  const isPhone = useIsPhone();
+  const arrastre = useSensor(PointerSensor, { activationConstraint: { distance: 5 } }); // a click still opens the card
+  // On a phone a card is picked up by holding it: a finger that moves at once is scrolling, not moving a task
+  const mantener = useSensor(TouchSensor, { activationConstraint: { delay: 250, tolerance: 8 } });
   const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 5 } }), // a click still opens the card
+    isPhone ? mantener : arrastre,
     // Space picks a card up; Enter stays the button's own key, so it opens the card
     useSensor(KeyboardSensor, {
       coordinateGetter: sortableKeyboardCoordinates,

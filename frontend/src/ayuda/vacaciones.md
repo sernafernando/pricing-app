@@ -16,6 +16,8 @@ En **Períodos** se listan los períodos de vacaciones por año. Si tenés permi
 
 En **Solicitudes** se listan las solicitudes de vacaciones con filtro por año y estado (Pendiente, Aprobada, Rechazada, Cancelada, Gozada). Si tenés permiso de gestión, podés crear una solicitud (elegir empleado, período, fechas), aprobar, rechazar (con motivo) o cancelar.
 
+En el **celular**, corré las tablas de costado para ver las demás columnas: el **Empleado** queda siempre a la vista. Tocá una fila para verla completa en una ficha; en **Solicitudes**, desde ahí también la aprobás, la rechazás o la cancelás.
+
 ## Filtros y columnas
 
 Períodos: filtro por año.

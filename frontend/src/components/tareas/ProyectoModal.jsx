@@ -138,7 +138,7 @@ export default function ProyectoModal({ proyectoId, onGuardado, onCerrar }) {
   );
 
   return (
-    <ModalTesla isOpen onClose={onCerrar} title={nuevo ? 'Nuevo proyecto' : 'Editar proyecto'} size="md" closeOnOverlay={false} footer={pie}>
+    <ModalTesla isOpen onClose={onCerrar} title={nuevo ? 'Nuevo proyecto' : 'Editar proyecto'} size="md" className={styles.ventana} bodyClassName={styles.ventanaCuerpo} closeOnOverlay={false} footer={pie}>
       <form className={styles.formulario} onSubmit={guardar}>
         {error && (
           <div role="alert" className={styles.error}>
