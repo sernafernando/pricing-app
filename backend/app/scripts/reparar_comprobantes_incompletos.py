@@ -53,11 +53,11 @@ WITH inc AS MATERIALIZED (
     FROM {TABLA} ct
     WHERE ct.ct_date >= :desde AND ct.ct_date < CAST(:hasta AS date) + 1 AND {_INCOMPLETO}
 ), pedidos AS (
-    SELECT i.ct_transaction, 1 AS fuente, h.bra_id, h.soh_id
+    SELECT i.ct_transaction, h.bra_id, h.soh_id
     FROM inc i JOIN tb_sale_order_header_history h ON h.ct_transaction = i.ct_transaction AND h.comp_id = i.comp_id
     WHERE h.soh_id > 0
     UNION
-    SELECT i.ct_transaction, 2, l.bra_id, l.it_soh_id
+    SELECT i.ct_transaction, l.bra_id, l.it_soh_id
     FROM inc i JOIN tb_item_transactions l ON l.ct_transaction = i.ct_transaction AND l.comp_id = i.comp_id
     JOIN tb_sale_order_header s ON s.comp_id = l.comp_id AND s.bra_id = l.bra_id AND s.soh_id = l.it_soh_id
     WHERE l.it_soh_id > 0

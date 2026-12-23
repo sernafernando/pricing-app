@@ -67,7 +67,7 @@ _USOS = {
     "rma_casos": "cust_id",
     "etiquetas_envio": "manual_cust_id",
 }
-# GBP field -> our column, where the name differs beyond the case.
+# GBP fields; our column is the same name in lower case.
 _TEXTOS = (
     "cust_name cust_name1 cust_taxNumber cust_address cust_city cust_zip cust_phone1 cust_cellPhone cust_email"
     " cust_MercadoLibreNickName cust_MercadoLibreID cust_GBPComunityID"
