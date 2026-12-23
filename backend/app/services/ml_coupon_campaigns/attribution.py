@@ -5,8 +5,8 @@ ML never links a sale to its `C-MLA…` campaign (`/orders/{id}/discounts` carri
 - only seller-funded lines (`amount_seller > 0`: the report gives each line its share of the payment's `coupon_fee`
   charge) are attributed: ML-funded coupons are not ours;
 - a campaign is a candidate when it was live at the sale (`start <= sold_at <= finish`, an open bound counts as live),
-  belongs to the order's store (a campaign or an order with no known store matches any), the order's cart reaches its
-  minimum purchase (`min_purchase_amount`, as ML applies it), the cart's coupon is not above its cap
+  belongs to the order's store (a campaign or an order with no known store matches any), the cart reaches its minimum
+  purchase (`min_purchase_amount`, as ML applies it), the cart's coupon is not above its cap
   (`max_discount`: ML never charges more; the cart is every order of the pack), and either its percentage matches the
   line (`amount_total / base` between `SHARE_FLOOR` of it and `TOLERANCE_PP` points above) or the cart's whole coupon
   is exactly its cap and its percentage of the cart reaches that cap;
@@ -14,9 +14,10 @@ ML never links a sale to its `C-MLA…` campaign (`/orders/{id}/discounts` carri
   - when ML counted the uses of any candidate (`used_coupons`, cupones-igualar-ml S1: same-start campaigns with the same
     cap matched alike, and the age rule gave NEW FOLL's capped sales to Recompra, which ML says was used once), ML's
     count decides (`ml_used`): first a candidate with room left (its count, which is of distinct buyers, minus the other
-    buyers already in it: those of automatic sales and of picks live at the sale first, then these, by sale time), then one ML never read (a seed), then the largest count; a
-    candidate ML says was never used comes last; the oldest breaks a tie inside each of those tiers; the other lines
-    of a sale already in one of the candidates stay with it (one coupon per sale);
+    buyers already in it: those of automatic sales and of picks live at the sale first, then these, by sale time), then
+    one with no count, then the largest count; a candidate ML says was never used comes last; the oldest breaks a tie
+    inside each of those tiers; the other lines of a sale already in one of the candidates stay with it (one coupon
+    per sale);
   - otherwise the oldest of them takes it (`oldest`, owner 21/12: the earliest start, an open start first, the lowest
     id on a tie);
 - a manual pick (the newest one of the line, else of its order: one coupon per sale) wins (`manual`); a pick of no
@@ -52,9 +53,7 @@ class CampaignRule:
     max_discount: Optional[Decimal]
     min_purchase: Optional[Decimal] = None
     tienda: Optional[str] = None  # the store the campaign runs in (`ml_tiendas_oficiales.nombre`); None: unknown
-    used_coupons: Optional[int] = (
-        None  # ML's count of the buyers who used the campaign's coupon; None: ML never read it (a seed)
-    )
+    used_coupons: Optional[int] = None  # ML's count of the buyers who used the campaign's coupon; None: not known
 
 
 @dataclass(frozen=True)
@@ -67,9 +66,10 @@ class CouponLine:
     amount_total: Decimal
     base: Optional[Decimal]  # what the percentage applies to: the item's price × quantity (or the order's total)
     item_id: Optional[str] = None
-    cart: Optional[Decimal] = None  # the order's items total: what ML checks the minimum purchase against
+    cart: Optional[Decimal] = None  # the order's items total
     tienda: Optional[str] = None  # the order's store (`ml_tiendas_oficiales.nombre`); None: unknown
-    # ML caps the coupon of the whole cart (gbs, PR 2832: two orders of one pack sum the $30.000 cap):
+    # ML caps the coupon of the whole cart (gbs, PR 2832: two orders of one pack sum the $30.000 cap), so its minimum
+    # purchase is checked on the whole cart too:
     pack_coupon: Optional[Decimal] = None  # the seller-funded coupon of the cart's orders; None: the line's own
     pack_total: Optional[Decimal] = None  # the items total of those orders; None: `cart`
     buyer_id: Optional[int] = None  # ML's `used_coupons` counts buyers; None: unknown, the order counts as one
@@ -97,10 +97,11 @@ def _live(rule: CampaignRule, when: datetime) -> bool:
 def _matches(rule: CampaignRule, line: CouponLine) -> bool:
     if rule.tienda is not None and line.tienda is not None and rule.tienda != line.tienda:
         return False
-    if rule.min_purchase is not None and line.cart is not None and line.cart < rule.min_purchase:
+    bought = line.pack_total if line.pack_total is not None else line.cart
+    if rule.min_purchase is not None and bought is not None and bought < rule.min_purchase:
         return False
     coupon = line.pack_coupon if line.pack_coupon is not None else line.amount_total
-    whole = next((total for total in (line.pack_total, line.cart, line.base) if total is not None), None)
+    whole = bought if bought is not None else line.base
     if rule.max_discount is not None and coupon > rule.max_discount:
         # ML never charges a coupon above its cap (gbs 22/12: $30.000 coupons went to FOLL, capped at $24.000).
         return False
@@ -131,7 +132,7 @@ def _oldest(found: tuple[int, ...], by_id: Mapping[int, CampaignRule]) -> int:
 
 
 def _by_ml_use(found: tuple[int, ...], by_id: Mapping[int, CampaignRule], taken: Mapping[int, int]) -> int:
-    """The candidate ML's counts point to: room left, then never read by ML, then the largest count, never-used last;
+    """The candidate ML's counts point to: room left, then with no count, then the largest count, never-used last;
     the oldest inside a tier. `taken`: the other buyers each campaign already has."""
 
     def rank(number: int) -> tuple[int, int, tuple[bool, datetime, int]]:
