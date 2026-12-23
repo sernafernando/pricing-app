@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- Who may load Pricing's customers in batches: Pricing's own system user, added by hand after installing. The
+         people's users have the right to create contacts too, so that right alone is not enough here. -->
+    <record id="group_customer_loader" model="res.groups">
+        <field name="name">Pricing: load customers</field>
+        <field name="category_id" ref="base.module_category_hidden"/>
+    </record>
+</odoo>

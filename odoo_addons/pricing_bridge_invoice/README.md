@@ -58,6 +58,12 @@ env.cr.commit()
 That invoice is closed for good, whatever was found: its draft is never sent nor deleted, and Pricing keeps seeing its key
 as `incierta`, with the note. If the sale turned out not to be invoiced, it is invoiced again with another key.
 
+## Customers Pricing does not invoice
+
+A contact with `pricing_block` (from `pricing_bridge_links`: its document is missing or wrong, for example) gets no new
+invoice, from Pricing or by hand, electronic or not, nor do the contacts under it. The error says why. Pricing removes
+the mark when the customer is corrected. Credit notes, and invoices ARCA already approved, go through.
+
 ## Credit notes
 
 - Always with the letter, the customer's document and VAT condition, and the number ARCA approved in the invoice. If the

@@ -3,6 +3,7 @@
 
 from datetime import datetime, timedelta
 
+from odoo.exceptions import AccessError
 from odoo.tests import new_test_user, tagged
 from odoo.tests.common import TransactionCase
 from odoo.tools import mute_logger
@@ -229,6 +230,69 @@ class TestPartnerCustomerNumber(TransactionCase):
         self.assertTrue(field.index)
         self.assertFalse(field.copy)
         self.assertEqual(self._partner(pricing_cust_id=427003).copy().pricing_cust_id, 0)
+
+
+@tagged("post_install", "-at_install", "pricing_bridge_links")
+class TestLoadCustomers(TransactionCase):
+    """The rules one by one are in Pricing's `backend/tests/services/odoo/test_odoo_clientes_addon*.py`; here, that
+    Odoo is wired to them."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        groups = "base.group_user,base.group_partner_manager"
+        cls.loader = new_test_user(
+            cls.env, login="pbl_loader", groups=f"{groups},pricing_bridge_links.group_customer_loader"
+        )
+        cls.person = new_test_user(cls.env, login="pbl_person", groups=groups)
+        cls.partners = cls.env["res.partner"].with_user(cls.loader)
+
+    def _customer(self, number, **values):
+        return {"pricing_cust_id": number, "name": f"Demo {number}", "ref": str(number), "active": True, **values}
+
+    def _contact(self, number):
+        return self.env["res.partner"].with_context(active_test=False).search([("pricing_cust_id", "=", number)])
+
+    def test_creates_updates_and_repeats_without_changing_anything(self):
+        batch = [self._customer(900001, email="demo@example.com"), self._customer(900002, active=False)]
+        first = self.partners.pricing_load_customers(batch)
+        self.assertEqual([r["created"] for r in first], [True, True])
+        self.assertFalse(self._contact(900002).active)
+        self.assertFalse(self._contact(900001).message_ids)
+        self.assertFalse(self._contact(900001).message_follower_ids)
+        again = self.partners.pricing_load_customers(batch)
+        self.assertEqual(
+            [(r["id"], r["created"], r["changed"]) for r in again], [(r["id"], False, False) for r in first]
+        )
+        batch[1].update(active=True, pricing_block="no_document")
+        self.assertEqual([r["changed"] for r in self.partners.pricing_load_customers(batch)], [False, True])
+        self.assertTrue(self._contact(900002).active)
+        self.assertIn("no document", self._contact(900002)._pricing_block_text())
+
+    def test_a_refused_customer_does_not_stop_the_others(self):
+        batch = [self._customer(900001), self._customer(900002, name=False), self._customer(900003)]
+        with mute_logger("odoo.sql_db"):
+            results = self.partners.pricing_load_customers(batch)
+        self.assertEqual(["error" in r for r in results], [False, True, False])
+        self.assertTrue(self._contact(900003))
+
+    def test_only_the_loader_group(self):
+        for method, argument in (("pricing_load_customers", []), ("pricing_unload_customers", [])):
+            with self.assertRaises(AccessError):
+                getattr(self.env["res.partner"].with_user(self.person), method)(argument)
+
+    def test_undoing_deletes_what_nobody_used_and_archives_the_rest(self):
+        results = self.partners.pricing_load_customers([self._customer(n) for n in (900001, 900002, 900003)])
+        ids = {r["pricing_cust_id"]: r["id"] for r in results}
+        self.env["res.partner"].create({"name": "Demo child", "parent_id": ids[900002]})
+        undone = self.partners.pricing_unload_customers([*map(list, ids.items()), [900004, ids[900003]]])
+        self.assertEqual([r["result"] for r in undone], ["deleted", "archived", "deleted", "missing"])
+        self.assertFalse(self._contact(900001))
+        self.assertFalse(self._contact(900002).active)
+
+    def test_the_contact_search_has_its_text_indexes(self):
+        self.env.cr.execute("SELECT indexname FROM pg_indexes WHERE indexname LIKE 'res_partner_pricing_%_trgm'")
+        self.assertEqual(self.env.cr.rowcount, 5)
 
 
 @tagged("post_install", "-at_install", "pricing_bridge_links")

@@ -32,6 +32,25 @@ normal, editable Odoo field. Nothing in Odoo's behaviour changes.
 
 **Upgrade:** run `-u pricing_bridge_links` before deploying the Pricing backend that creates customers.
 
+## Loading all the customers
+
+Version 18.0.1.5.0 adds, on `res.partner`:
+
+| What | Meaning |
+|---|---|
+| `pricing_load_customers(batch)` | Up to 200 customers, each a dictionary with `pricing_cust_id` and the fields to keep equal. Creates the missing contacts (archived too, with `active`), writes only what changed. Answers one line per customer: its contact's id, or its error |
+| `pricing_unload_customers(pairs)` | Undo, for `[pricing_cust_id, contact id]` of contacts the load created. Deletes the ones nobody used; archives those with an invoice, a task, an event, a message or anything else pointing to them |
+| `pricing_block` (Char) | Why Pricing does not invoice the customer. `pricing_bridge_invoice` refuses to post its invoices |
+| Five text indexes (`pg_trgm`) | On the five columns Odoo looks in when a contact is searched. If one is missing, PostgreSQL reads the whole table |
+
+- **Safe to repeat:** the second time it changes nothing. A customer Odoo refuses does not stop the others of its batch.
+- **Quiet:** no message, follower, tracking or mail.
+- **Errors carry no customer data:** the kind of error and, when it is the database's, the rule.
+- **Who:** only the group "Pricing: load customers" (`group_customer_loader`), which starts empty.
+
+**Upgrade:** with a backup, `-u pricing_bridge_links`, then add Pricing's system user to that group. The indexes are made
+then, over the few contacts there are. If the log says that `pg_trgm` is not installed, stop: install it and upgrade again.
+
 ## Products
 
 Version 18.0.1.4.0 adds:

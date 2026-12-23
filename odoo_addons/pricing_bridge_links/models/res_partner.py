@@ -1,8 +1,39 @@
-from odoo import fields, models
+import logging
+
+from odoo import _, api, fields, models
+from odoo.exceptions import AccessError, UserError
+from psycopg2 import DataError, IntegrityError
+
+from .. import customers
+
+_logger = logging.getLogger(__name__)
+
+LOADER_GROUP = "pricing_bridge_links.group_customer_loader"
+LOADED_FIELDS = (
+    "name",
+    "ref",
+    "email",
+    "phone",
+    "street",
+    "city",
+    "zip",
+    "active",
+    "vat",
+    "l10n_latam_identification_type_id",
+    "l10n_ar_afip_responsibility_type_id",
+    "pricing_block",
+)
+QUIET = {
+    "tracking_disable": True,
+    "mail_create_nolog": True,
+    "mail_create_nosubscribe": True,
+    "mail_notrack": True,
+    "active_test": False,
+}
 
 
 class ResPartner(models.Model):
-    """The Pricing customer number on its Odoo contact (cargador-clientes S5, S7).
+    """The Pricing customer number on its Odoo contact (cargador-clientes S5, S7), and the load of all of them.
 
     Pricing creates each new customer in GBP first and then here, with the SAME number in `pricing_cust_id` and in
     the native Internal Reference (`ref`). Only `pricing_cust_id` is unique: it is the key Pricing searches by.
@@ -11,6 +42,7 @@ class ResPartner(models.Model):
     _inherit = "res.partner"
 
     pricing_cust_id = fields.Integer("Pricing customer", index=True, copy=False)
+    pricing_block = fields.Char("Why Pricing does not invoice it", copy=False)
 
     def init(self):
         super().init()
@@ -19,3 +51,77 @@ class ResPartner(models.Model):
             "CREATE UNIQUE INDEX IF NOT EXISTS res_partner_pricing_cust_id_uniq"
             " ON res_partner (pricing_cust_id) WHERE pricing_cust_id > 0"
         )
+        self.env.cr.execute("SELECT 1 FROM pg_extension WHERE extname = 'pg_trgm'")
+        if not self.env.cr.fetchone():
+            _logger.warning("pg_trgm is not installed: searching a contact will be slow with all the customers")
+            return
+        for query in customers.text_indexes():
+            self.env.cr.execute(query)
+
+    def _pricing_block_text(self):
+        """Why this contact, or the company it belongs to, cannot be invoiced; empty when it can."""
+        self.ensure_one()
+        code = self.pricing_block or self.commercial_partner_id.pricing_block
+        return customers.BLOCKS.get(code, code) if code else ""
+
+    @api.model
+    def _pricing_check_loader(self):
+        if not self.env.user.has_group(LOADER_GROUP):
+            raise AccessError(_("Only Pricing's own user loads customers."))
+
+    @api.model
+    def pricing_load_customers(self, batch):
+        """Up to 200 customers, each with `pricing_cust_id` and the fields to keep equal. Safe to repeat. Returns one
+        answer per customer, in order: `{pricing_cust_id, id, created, changed}` or `{pricing_cust_id, error}`."""
+        self._pricing_check_loader()
+        try:
+            customers.check(batch, [name for name in LOADED_FIELDS if name in self._fields])
+        except customers.BadBatch as error:
+            raise UserError(str(error)) from error
+        contacts = self.with_context(**QUIET)
+        names = sorted({name for customer in batch for name in customer})
+
+        def read(numbers):
+            found = contacts.search([("pricing_cust_id", "in", numbers)])
+            return {row["pricing_cust_id"]: row for row in found.read(names, load=None)}
+
+        return customers.load(
+            batch,
+            read,
+            lambda new: contacts.create(new).ids,
+            lambda contact_id, values: contacts.browse(contact_id).write(values),
+            self.env.cr.savepoint,
+            (UserError, IntegrityError, DataError),
+            AccessError,
+        )
+
+    @api.model
+    def pricing_unload_customers(self, pairs):
+        """Undo a load: `[pricing_cust_id, contact id]` of up to 200 contacts IT created. Deletes the ones nobody used
+        and archives the rest. Returns `{pricing_cust_id, result}`: `deleted`, `archived` or `missing`."""
+        self._pricing_check_loader()
+        if len(pairs) > customers.MAX_BATCH:
+            raise UserError(_("A batch has at most %s customers.", customers.MAX_BATCH))
+        self.env.flush_all()
+        contacts = self.with_context(**QUIET)
+        found = {c.id: c for c in contacts.search([("id", "in", [contact_id for _number, contact_id in pairs])])}
+        # The number has to be the same one: an id alone could be another contact's after a restore.
+        mine = {n: found[i] for n, i in pairs if i in found and found[i].pricing_cust_id == n}
+        used = customers.in_use(self.env.cr, [c.id for c in mine.values()])
+        results = []
+        for number, _contact_id in pairs:
+            contact = mine.get(number)
+            if contact is None:
+                results.append({"pricing_cust_id": number, "result": "missing"})
+                continue
+            result = "archived" if contact.id in used else "deleted"
+            if result == "deleted":
+                try:
+                    with self.env.cr.savepoint():
+                        contact.unlink()
+                except (UserError, IntegrityError):
+                    result = "archived"
+            if result == "archived":
+                contact.active = False
+            results.append({"pricing_cust_id": number, "result": result})
+        return results

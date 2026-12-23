@@ -123,6 +123,19 @@ class AccountMove(models.Model):
             move._pricing_issue()
         return result
 
+    def _post(self, soft=True):
+        # Here and not in `action_post`: Odoo's scheduled posting only comes this way. A credit note is let through, and
+        # so is an invoice ARCA already approved: what was issued must be possible to finish and to credit.
+        for move in self:
+            if move.move_type == "out_invoice" and not move.afip_auth_code:
+                why = move.partner_id._pricing_block_text() if move.partner_id else ""
+                if why:
+                    name = move.partner_id.display_name
+                    raise UserError(
+                        _("%(name)s cannot be invoiced: %(why)s. Correct it in Pricing.", name=name, why=why)
+                    )
+        return super()._post(soft=soft)
+
     def do_pyafipws_request_cae(self):
         self._pricing_refuse_elsewhere()
         # It is public in BCentral: called directly, ARCA would issue without the request being written down.
