@@ -725,7 +725,8 @@ function TabCostosEnvio() {
     setSaving(true);
     setError(null);
     try {
-      const cuerpos = logisticasConCambios.flatMap((log) => armarCostos(log.id, `${log.nombre} — `));
+      // Every row, not only the changed ones: a row whose only edit is not a number looks unchanged
+      const cuerpos = logisticas.flatMap((log) => armarCostos(log.id, `${log.nombre} — `));
       await Promise.all(cuerpos.map((cuerpo) => api.post('/config-operaciones/costos', cuerpo)));
       await cargarDatos();
       showToast(`${logisticasConCambios.length} logística(s) guardada(s)`);

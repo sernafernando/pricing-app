@@ -129,4 +129,15 @@ describe('Costos Envío, Guardar todo', () => {
     expect(await screen.findByText('Costo turbo inválido en Brisa — CABA')).toBeInTheDocument();
     expect(api.post).not.toHaveBeenCalled();
   });
+
+  it('refuses text that is not a number when it is the only edit of another logística', async () => {
+    vi.clearAllMocks();
+    api.post.mockResolvedValue({ data: {} });
+    await openCosts();
+    type(cell('Andes').cost, '1500');
+    typeGarbage(cell('Brisa').turbo);
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar todos los cambios' }));
+    expect(await screen.findByText('Costo turbo inválido en Brisa — CABA')).toBeInTheDocument();
+    expect(api.post).not.toHaveBeenCalled();
+  });
 });
