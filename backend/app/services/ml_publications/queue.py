@@ -180,8 +180,7 @@ _FOLLOW_UP_SQL = text(
         version = version + CASE WHEN resources && CAST(:resources AS text[]) THEN 1 ELSE 0 END,
         resources = ARRAY(SELECT x FROM unnest(resources || CAST(:resources AS text[])) AS x GROUP BY x ORDER BY x),
         lane = LEAST(lane, :lane),
-        not_before = CASE WHEN lane = 0 AND last_enqueued_at > claimed_at THEN not_before
-                          ELSE GREATEST(not_before, :not_before) END
+        not_before = GREATEST(not_before, :not_before)
     WHERE kind = :kind AND entity_id = :entity_id AND claimed_at IS NOT NULL
     """
 )
@@ -196,8 +195,8 @@ def enqueue_follow_up(entry: EnqueueEntry, session: Session) -> None:
     fetched and leaves them, due at `not_before`. When the claim already asked for one of them the version does move,
     so the read done beside the change never counts as the follow-up.
 
-    A notification landing later still moves the version, so nothing newer is lost; on the same lane it waits for the
-    follow-up with it. A person's enqueue made since the claim keeps its own due time. `last_enqueued_at` stays: it
+    A notification landing meanwhile still moves the version, so nothing newer is lost; it waits for the follow-up
+    with it. A person asking after this makes the entry due at once (`enqueue`). `last_enqueued_at` stays: it
     is the time of the last notification, which `ml_core_first` compares with the item core."""
     params = {
         "kind": entry.kind,
@@ -390,12 +389,12 @@ def release(
 
     `pending` may narrow an entry's resources to what is still to do; the narrowing is
     skipped when a notification bumped the version meanwhile, so nothing newer is lost. What a
-    follow-up added since the claim (`enqueue_follow_up`) always stays."""
+    follow-up added since the claim (`enqueue_follow_up`) always stays, with its own later due time."""
     if not claims:
         return
     statement = text(
         _UPDATE_OWNED_SQL.format(
-            assignments=f"not_before = :not_before, "
+            assignments=f"not_before = GREATEST(not_before, :not_before), "
             f"resources = CASE WHEN :narrow AND version = :version THEN ARRAY("
             f"SELECT x FROM unnest(resources) AS x WHERE x <> ALL(CAST(:claimed AS text[])) UNION SELECT unnest(CAST(:resources AS text[])) ORDER BY 1) "
             f"ELSE resources END, {_CLEAR_CLAIM}"

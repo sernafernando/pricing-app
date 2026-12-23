@@ -365,11 +365,13 @@ class TestPriceReadsAfterAPromotionChange:
         walk(started_campaign(), ITEM, resources=("promotions", "description"), limited="/description")
 
         assert queue_row(env, ITEM)["resources"] == ["description", "prices", "sale_price"]
+        assert 50 < seconds_to_due(env) <= 60  # the 1 s of the 429 does not shorten the settle wait
 
-    def test_a_notice_that_lands_while_the_promos_are_read_is_not_lost(self, env) -> None:
+    @pytest.mark.parametrize("lane", [LANE_MANUAL, LANE_NOTIFICATION])
+    def test_a_notice_that_lands_while_the_promos_are_read_is_not_lost(self, env, lane) -> None:
         enable_refresh(**WITH_PRICES)
         walk(CANDIDATES, ITEM)
-        enqueue_items(ITEM, lane=LANE_NOTIFICATION, resources=("promotions",))
+        enqueue_items(ITEM, lane=lane, resources=("promotions",))
         answer = ml(started_campaign())
 
         def responder(request, call):
@@ -379,6 +381,7 @@ class TestPriceReadsAfterAPromotionChange:
         make_handler(ScriptedTransport(responder)).run(context())
 
         assert queue_row(env, ITEM)["resources"] == ["prices", "promotions", "sale_price"]
+        assert 50 < seconds_to_due(env) <= 60
 
     @pytest.mark.parametrize("lane", [LANE_MANUAL, LANE_NOTIFICATION])
     def test_a_person_goes_before_the_waiting_price_read_and_before_a_flood(self, env, lane) -> None:
