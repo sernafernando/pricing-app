@@ -516,6 +516,15 @@ def test_a_credited_order_is_not_reassigned_while_something_is_being_sent(db) ->
         servicio.asignar_cliente(db, pedido.id, 501)
 
 
+def test_the_customer_of_a_confirmed_venta_por_fuera_is_changed_by_correcting_it(db) -> None:
+    db.execute(text("INSERT INTO odoo_clientes VALUES (502) ON CONFLICT DO NOTHING"))
+    pedido = _pedido(db)
+    with pytest.raises(CambioInvalido, match="borrador"):
+        servicio.asignar_cliente(db, pedido.id, 502)
+    servicio.abrir_para_editar(db, pedido.id)
+    assert servicio.asignar_cliente(db, pedido.id, 502).pricing_cust_id == 502
+
+
 def test_por_fuera_what_was_credited_goes_in_a_new_pedido(db) -> None:
     pedido = _pedido(db)
     _acreditar(db, _facturar(db, pedido), 1)

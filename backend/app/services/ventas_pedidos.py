@@ -128,8 +128,10 @@ def anular(db: Session, pedido_id: int) -> VentaPedido:
 
 def asignar_cliente(db: Session, pedido_id: int, pricing_cust_id: int) -> VentaPedido:
     """Who it will be invoiced to. An ML or Tienda Nube order may learn it after its stock went down, or change it
-    once all that was invoiced is credited."""
+    once all that was invoiced is credited. A venta por fuera changes it only as a borrador."""
     pedido = tomar(db, pedido_id)
+    if pedido.canal == FUERA:
+        _exigir(pedido.estado == BORRADOR, f"pedido {pedido_id} is {pedido.estado}, not {BORRADOR}")
     if not _todo_acreditado(db, pedido):
         _exigir_sin_documentos(db, pedido)
     pedido.pricing_cust_id = pricing_cust_id
@@ -300,8 +302,8 @@ def resolver_a_mano(
     **comprobante: Any,
 ) -> VentaDocumento:
     """A person found out what became of a document whose answer never came. With its data, it had been issued. Without
-    it, it was never issued or was undone in ARCA's own page: it is closed for good, Odoo will not send its `clave` again, and what it had can be
-    invoiced or credited with another document."""
+    it, it was never issued or was undone in ARCA's own page: it is closed for good, Odoo will not send its `clave`
+    again, and what it had can be invoiced or credited with another document."""
     if not nota.strip():
         raise ValueError("say what was found and done")
     if qr and not comprobante:
