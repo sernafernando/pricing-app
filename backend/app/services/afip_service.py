@@ -861,7 +861,8 @@ class AfipService:
             shared = await afip_tickets.load(self.ENVIRONMENT, wsid, self.CERT, self.KEY)
             if shared:
                 return self._keep_ta(wsid, shared)
-        _ta_refused_until[wsid] = time.time() + _TA_REFUSED_SECONDS
+        if waits:  # only a refusal that did wait: otherwise steady queries would renew the mark for ever
+            _ta_refused_until[wsid] = time.time() + _TA_REFUSED_SECONDS
         logger.warning("WSAA: another process holds the ticket of wsid=%s, trying again later", wsid)
         raise AfipTicketEnUso()
 
