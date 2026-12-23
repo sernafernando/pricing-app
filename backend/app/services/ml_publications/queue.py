@@ -325,8 +325,8 @@ def complete(
 
     - failures: the entry keeps only the failed resources, is charged one attempt
       and backed off; at `max_attempts` it is parked. The attempt is charged even if a
-      notification bumped the version meanwhile (the failure is real); resources added by
-      that notification stay queued with the failed ones and inherit the charged attempt;
+      notification bumped the version meanwhile (the failure is real); then, as below, the
+      merged resources are kept with the failed ones and inherit the charged attempt;
     - a notification landed meanwhile (`version` moved): the claim is cleared and the
       merged resources kept so the entry is refetched;
     - everything succeeded and the version is unchanged: the entry is deleted;
@@ -340,6 +340,8 @@ def complete(
             return OUTCOME_NOT_OWNER
         remaining = (set(owned.resources) - set(succeeded)) | set(failed)
         if failed:
+            if owned.version != claim_.version:  # asked for again since the claim: what was read is not enough
+                remaining = set(owned.resources) | set(failed)
             attempts = owned.attempts + 1
             parked = attempts >= max_attempts
             session.execute(

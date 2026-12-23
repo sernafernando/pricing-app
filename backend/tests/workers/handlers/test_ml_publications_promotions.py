@@ -379,6 +379,22 @@ class TestPriceReadsAfterAPromotionChange:
         assert (row["resources"], row["attempts"]) == (["description", "prices", "sale_price"], 1)
         assert 50 < seconds_to_due(env) <= 60
 
+    @pytest.mark.parametrize("failing", ["/prices", "/sale_price"])
+    def test_a_price_read_that_fails_beside_the_change_does_not_lose_the_other_one(self, env, failing) -> None:
+        enable_refresh(**WITH_PRICES)
+        three = ("promotions", "prices", "sale_price")
+        walk(CANDIDATES, ITEM, resources=three)
+
+        walk(started_campaign(), ITEM, resources=three, limited=failing, status=500)
+
+        row = queue_row(env, ITEM)
+        assert {"prices", "sale_price"} <= set(row["resources"]) and row["attempts"] == 1
+        assert 50 < seconds_to_due(env) <= 60
+
+        release_backoff(env)
+        assert {f"/items/{ITEM}/prices", f"/items/{ITEM}/sale_price"} <= set(walk(started_campaign()))
+        assert queue_row(env, ITEM) is None
+
     @pytest.mark.parametrize("lane", [LANE_MANUAL, LANE_NOTIFICATION])
     def test_a_notice_that_lands_while_the_promos_are_read_is_not_lost(self, env, lane) -> None:
         enable_refresh(**WITH_PRICES)
