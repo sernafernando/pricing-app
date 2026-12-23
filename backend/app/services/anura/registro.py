@@ -339,13 +339,16 @@ def entre(db: Session, inicio: datetime, fin: datetime) -> list[Fila]:
     return _Lector(db).llamadas(db, inicio, fin)
 
 
+# The most legs of one call that carry its number: `tramos.Union.entrada` and `.destino` (its `salida` then has none).
+TRAMOS_CON_NUMERO = 2
+
+
 def de_numeros(db: Session, numeros: list[str], limite: int) -> list[Fila]:
     """The newest `limite` calls with these outside numbers, newest first, joined with the legs around each: the same
     calls the log shows."""
     L = AnuraLlamada
     momentos = db.scalars(
-        # A call has at most two legs with its number.
-        select(L.fecha).where(L.numero_externo.in_(numeros)).order_by(L.fecha.desc()).limit(2 * limite)
+        select(L.fecha).where(L.numero_externo.in_(numeros)).order_by(L.fecha.desc()).limit(TRAMOS_CON_NUMERO * limite)
     )
     ventanas: list[tuple[datetime, datetime]] = []
     for m in sorted(_utc(m) for m in momentos):

@@ -198,3 +198,19 @@ def test_the_unattributed_row_counts_a_missed_transfer_once(db, mundo, monkeypat
     _tramo(db, 22, 5010, "OUT", PREAT, 30)
     _tramo(db, 23, 5010, "IN", VENTAS, 30, "1160000000", **perdida)
     assert actividad.listar(db, DIA, DIA, None)["sin_atribuir"] == [{"fecha": DIA, "llamadas": 1}]
+
+
+def test_the_customer_detail_keeps_the_newest_whole_calls_at_its_limit(db, mundo) -> None:
+    """Each transferred call has two records with the number: the limit counts calls, not records."""
+    for n in range(4):
+        inicio = 10_000 + n * 9000
+        _tramo(db, 100 + n * 3, inicio, "IN", PREAT, 15, NUMERO, ultima_accion="IVR")
+        _tramo(db, 101 + n * 3, inicio + 15, "OUT", PREAT, 60 + n)
+        _tramo(db, 102 + n * 3, inicio + 15, "IN", VENTAS, 60 + n, NUMERO, cuenta_atendio_id=ANA)
+    assert [(f.hablado_seg, len(f.partes)) for f in registro.de_numeros(db, [NUMERO], 3)] == [(63, 3), (62, 3), (61, 3)]
+
+
+def test_a_seller_without_interno_never_reads_the_calls(db, mundo, rol_ventas, monkeypatch) -> None:
+    sin_interno = _usuario(db, rol_ventas, "Caro Tres", sm_id=7)
+    monkeypatch.setattr(actividad.crm_llamadas, "leer", lambda *_a: pytest.fail("the calls were read"))
+    assert "llamadas" not in actividad.leer_dia(db, sin_interno.id, DIA)

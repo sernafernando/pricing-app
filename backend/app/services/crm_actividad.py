@@ -273,9 +273,10 @@ def cierres_de_mail(db: Session, mail_ids: list[int]) -> dict[tuple[int, date], 
 class _Derivados:
     """What a range's days carry besides what was typed, read once for every seller of the range."""
 
-    def __init__(self, db: Session, usuario_ids: list[int], desde: date, hasta: date) -> None:
+    def __init__(self, db: Session, usuario_ids: list[int], desde: date, hasta: date, *, equipo: bool = False) -> None:
         self.cuentas = cuentas(db, usuario_ids)
-        self.llamadas = crm_llamadas.leer(db, *limites(desde, hasta))
+        # The whole team's view also needs the calls that are nobody's (`sin_atribuir`).
+        self.llamadas = crm_llamadas.leer(db, *limites(desde, hasta)) if self.cuentas or equipo else []
         self.dias_llamadas, self.llamadas_equipo = _llamadas_por_dia(self.llamadas, self.cuentas)
         self.clases_chats: dict[tuple[int, date], Counter[str]] = {}
         self.nuevos, self.conversiones_clientes = nuevos.conteo(nuevos.primeras_compras(db, desde, hasta))
@@ -463,7 +464,7 @@ def listar(db: Session, desde: date, hasta: date, usuario_id: int | None) -> dic
     for fila in filas:
         por_usuario.setdefault(fila.usuario_id, {})[fila.fecha] = fila
     tope = hoy()
-    derivados = _Derivados(db, [v.id for v in vendedores], desde, hasta)
+    derivados = _Derivados(db, [v.id for v in vendedores], desde, hasta, equipo=usuario_id is None)
     return {
         "desde": desde,
         "hasta": hasta,
