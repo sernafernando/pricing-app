@@ -232,3 +232,43 @@ def test_the_dry_run_is_read_only_and_the_undo_only_takes_its_own_table(
         correr(engine, *PERIODO)
     with pytest.raises(ValueError, match="not a backup"):
         correr(engine, "--rollback", "tb_customer")
+
+
+def test_the_undo_spares_a_document_another_job_completed_with_the_same_values(
+    engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    add(engine, *(documento(ct) for ct in (1, 2, 3)), *(historia(ct, 69 + ct) for ct in (1, 2, 3)))
+    monkeypatch.setattr(reparar, "LOTE", 1)
+
+    def complete(ct: int, exchange: str) -> None:
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "UPDATE tb_commercial_transactions SET ct_soh_id = :s, ct_soh_bra_id = 1, ct_dfexchange = :e"
+                    " WHERE ct_transaction = :ct"
+                ),
+                {"ct": ct, "s": 69 + ct, "e": exchange if exchange else None},
+            )
+
+    monkeypatch.setattr(reparar.time, "sleep", lambda _s: complete(2, ""))  # before its batch: the repair skips it
+    correr(engine, *PERIODO, "--apply")
+    complete(3, "1450")  # after the repair
+
+    correr(engine, "--rollback", backups(engine)[0])
+
+    assert enlaces(engine) == {1: (None, None, None), 2: (71, 1, None), 3: (72, 1, None)}
+
+
+def test_a_run_that_is_cut_already_said_how_to_undo_it(
+    engine: Engine, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    add(engine, documento(1), historia(1, 70))
+
+    def cut(_segundos: float) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(reparar.time, "sleep", cut)
+    with pytest.raises(KeyboardInterrupt):
+        correr(engine, *PERIODO, "--apply")
+
+    assert f"--rollback {backups(engine)[0]}" in capsys.readouterr().out

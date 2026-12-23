@@ -204,6 +204,8 @@ def reparar(
     if backup:
         db.execute(text(f"CREATE TABLE {backup} (LIKE tb_customer)"))
     db.commit()  # no transaction is held while GBP answers
+    if backup:
+        print(f"Copia de los que se agregan, para deshacer: --rollback {backup}", flush=True)
     errores = 0
     for a, b in tramos(faltan):
         if time.monotonic() > limite or errores >= MAX_ERRORES_SEGUIDOS:
@@ -229,7 +231,11 @@ def reparar(
         resultado.encontrados += len(nuevas)
         resultado.por_mes.update(f"{f['cust_cd']:%Y-%m}" if f["cust_cd"] else "sin fecha" for f in nuevas)
         if backup and nuevas:
-            _agregar(db, backup, nuevas, resultado)
+            try:
+                _agregar(db, backup, nuevas, resultado)
+            except Exception:
+                print(f"Se cortó con {resultado.agregados} agregados. Para seguir: --desde-id {a}", flush=True)
+                raise
         else:
             db.commit()
         time.sleep(pausa)
@@ -286,12 +292,15 @@ def main(argv: Sequence[str] | None = None, sesion: Callable[[], Session] | None
             print(f"  alta {mes}: {cantidad}")
         print(f"Consultas a GBP: {r.pedidos}. Clientes que faltan: {r.encontrados}")
         if backup:
-            print(
-                f"Agregados: {r.agregados}. Rechazados por la base: {r.rechazados}. Para deshacer: --rollback {backup}"
-            )
+            print(f"Agregados: {r.agregados}. Rechazados por la base: {r.rechazados}")
         if r.sin_respuesta:
             print("Rangos sin respuesta de GBP, para repetir:", ", ".join(f"{a}-{b}" for a, b in r.sin_respuesta))
-        print(f"Falta seguir: --desde-id {r.seguir_desde}" if r.seguir_desde else "Rango completo")
+        if r.seguir_desde:
+            print(f"Falta seguir: --desde-id {r.seguir_desde}")
+        elif not r.sin_respuesta:
+            print("Rango completo")
+        if r.sin_respuesta:
+            raise SystemExit(1)
     finally:
         db.rollback()
         db.close()

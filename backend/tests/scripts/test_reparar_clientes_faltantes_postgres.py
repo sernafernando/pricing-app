@@ -174,10 +174,27 @@ def test_a_range_gbp_does_not_answer_is_said_and_the_rest_goes_on(
     servidor.fallan = {2}
     monkeypatch.setattr(reparar, "tramos", lambda faltan: iter(faltan))
 
-    correr(engine, servidor, monkeypatch, "--apply")
+    with pytest.raises(SystemExit) as salida:
+        correr(engine, servidor, monkeypatch, "--apply")
 
+    assert salida.value.code == 1
     assert 6000 in clientes(engine) and 2 not in clientes(engine)
-    assert "sin respuesta de GBP, para repetir: 2-4999" in capsys.readouterr().out
+    dicho = capsys.readouterr().out
+    assert "sin respuesta de GBP, para repetir: 2-4999" in dicho and "Rango completo" not in dicho
+
+
+def test_a_run_that_is_cut_says_how_to_undo_it_and_where_to_go_on(
+    engine: Engine, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    tenemos(engine, 1, 4)
+    monkeypatch.setattr(reparar, "_agregar", lambda *_a: 1 / 0)
+
+    with pytest.raises(ZeroDivisionError):
+        correr(engine, Gbp(gbp(2)), monkeypatch, "--apply")
+
+    dicho = capsys.readouterr().out
+    assert f"--rollback {backups(engine)[0]}" in dicho
+    assert "--desde-id 2" in dicho
 
 
 def test_it_stops_when_time_is_up_and_says_where_to_go_on(

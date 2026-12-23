@@ -43,8 +43,9 @@ LOTE = 500
 PAUSA_SEGUNDOS = 0.5
 
 # What the short sync never wrote. A complete document always has at least the exchange rate.
-_INCOMPLETO = """num_nonnulls(ct.ct_dfexchange, ct.fc_id, ct.mlo_id, ct.ct_soh_id, ct.ct_soh_bra_id, ct.ws_cust_id,
-    ct.ct_documentnumber, ct.ct_cai, ct.pt_id, ct.disc_id) = 0"""
+_RESTO_VACIO = """num_nonnulls(ct.ct_dfexchange, ct.fc_id, ct.ws_cust_id, ct.ct_documentnumber, ct.ct_cai, ct.pt_id,
+    ct.disc_id) = 0"""
+_INCOMPLETO = f"num_nonnulls(ct.mlo_id, ct.ct_soh_id, ct.ct_soh_bra_id) = 0 AND {_RESTO_VACIO}"
 
 _PLAN = f"""
 WITH inc AS MATERIALIZED (
@@ -119,8 +120,8 @@ def imprimir_plan(db: Session, desde: date, hasta: date) -> int:
     return total[1]
 
 
-def aplicar(db: Session, desde: date, hasta: date, ahora: datetime, pausa: float = PAUSA_SEGUNDOS) -> tuple[str, int]:
-    """Save the values to write, then write them in batches. Returns the backup table and the documents written."""
+def aplicar(db: Session, desde: date, hasta: date, ahora: datetime, pausa: float = PAUSA_SEGUNDOS) -> int:
+    """Save the values to write, then write them in batches. Returns the documents written."""
     backup = f"{TABLA}_backup_incompletos_{ahora:%Y%m%d%H%M}"
     _acotar(db, 120)
     db.execute(
@@ -134,21 +135,29 @@ def aplicar(db: Session, desde: date, hasta: date, ahora: datetime, pausa: float
     db.commit()
     cts = list(db.scalars(text(f"SELECT ct_transaction FROM {backup} ORDER BY 1")))
     db.commit()
+    print(f"Copia de lo que se escribe, para deshacer: --rollback {backup}", flush=True)
     escritos = 0
     for n in range(0, len(cts), LOTE):
         _acotar(db, 30)
-        escritos += db.execute(
+        lote = cts[n : n + LOTE]
+        hechos = db.scalars(
             text(
                 f"UPDATE {TABLA} ct SET ct_soh_id = b.ct_soh_id, ct_soh_bra_id = b.ct_soh_bra_id, mlo_id = b.mlo_id"
                 f" FROM {backup} b WHERE b.ct_transaction = ct.ct_transaction AND ct.ct_transaction = ANY(:cts)"
-                f" AND {_INCOMPLETO}"
+                f" AND {_INCOMPLETO} RETURNING ct.ct_transaction"
             ),
-            {"cts": cts[n : n + LOTE]},
-        ).rowcount
+            {"cts": lote},
+        ).all()
+        # Completed by another job meanwhile: not ours to undo.
+        db.execute(
+            text(f"DELETE FROM {backup} WHERE ct_transaction = ANY(:cts) AND ct_transaction <> ALL(:hechos)"),
+            {"cts": lote, "hechos": list(hechos)},
+        )
+        escritos += len(hechos)
         db.commit()
         print(f"  {min(n + LOTE, len(cts))}/{len(cts)}")
         time.sleep(pausa)
-    return backup, escritos
+    return escritos
 
 
 def revertir(db: Session, backup: str) -> tuple[int, int]:
@@ -166,7 +175,7 @@ def revertir(db: Session, backup: str) -> tuple[int, int]:
                 f"UPDATE {TABLA} ct SET ct_soh_id = NULL, ct_soh_bra_id = NULL, mlo_id = NULL FROM {backup} b"
                 " WHERE b.ct_transaction = ct.ct_transaction AND ct.ct_transaction = ANY(:cts)"
                 " AND (ct.ct_soh_id, ct.ct_soh_bra_id, ct.mlo_id)"
-                " IS NOT DISTINCT FROM (b.ct_soh_id, b.ct_soh_bra_id, b.mlo_id)"
+                f" IS NOT DISTINCT FROM (b.ct_soh_id, b.ct_soh_bra_id, b.mlo_id) AND {_RESTO_VACIO}"
             ),
             {"cts": cts[n : n + LOTE]},
         ).rowcount
@@ -205,8 +214,7 @@ def main(argv: Sequence[str] | None = None, sesion: Callable[[], Session] | None
         a_completar = imprimir_plan(db, args.desde, hasta)
         db.rollback()
         if args.apply and a_completar:
-            backup, escritos = aplicar(db, args.desde, hasta, datetime.now())
-            print(f"Comprobantes completados: {escritos}. Para deshacer: --rollback {backup}")
+            print(f"Comprobantes completados: {aplicar(db, args.desde, hasta, datetime.now())}")
         elif args.apply:
             print("Nada que completar")
     finally:
