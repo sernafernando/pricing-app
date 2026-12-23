@@ -92,7 +92,8 @@ def compare(
 ) -> int:
     """Bring the review rows of these CUITs up to date with what is stored now, on both sides. ARCA is not asked.
     `written_as`: how each CUIT is written in the partners' records, for the ones with unusual separators; a partner
-    already in the list is found by its id. `listed_only`: update or remove the rows there are, add none. Returns how many differ. Flushes, never commits."""
+    already in the list is found by its id. `listed_only`: update or remove the rows there are, add none.
+    Returns how many differ. Flushes, never commits."""
     written_as = written_as or {}
     total = 0
     for batch in _chunks(sorted(set(cuits))):
