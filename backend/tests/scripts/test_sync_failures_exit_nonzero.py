@@ -25,6 +25,7 @@ from app.scripts import (
     sync_purchase_orders_all,
     sync_sale_orders_all,
 )
+from app.services import ct_cabeceras_faltantes, erp_sync, sync_precios_ml
 from app.scripts._single_run import record_failure, record_rows, recorded_failures, single_run
 
 
@@ -225,7 +226,19 @@ MASTERS = [
     ("app.scripts.sync_erp_master_tables_incremental", name)
     for name in ("sync_brands", "sync_categories", "sync_subcategories", "sync_tax_names", "sync_items_incremental")
 ]
-EVERY_READ = [(module.__name__, name) for module, name in ERP_SYNCS] + STEPS + MASTERS
+SMALL_TABLES = [
+    (f"app.scripts.{name}", name)
+    for name in (
+        "sync_branches",
+        "sync_salesmen",
+        "sync_states",
+        "sync_document_files",
+        "sync_fiscal_classes",
+        "sync_tax_number_types",
+        "sync_item_associations",
+    )
+]
+EVERY_READ = [(module.__name__, name) for module, name in ERP_SYNCS] + STEPS + MASTERS + SMALL_TABLES
 
 
 @pytest.mark.parametrize("answer", [[{"error": "No se encontró el tag result"}], [{"raw": "503"}], {"detail": "x"}])
@@ -251,7 +264,7 @@ def test_an_erp_error_dressed_as_an_answer_is_a_failed_run(module, name, answer,
 
     def work() -> None:
         try:
-            result = getattr(source, name)(db)
+            result = getattr(source, name)(*(() if (module, name) in SMALL_TABLES else (db,)))
             if inspect.isawaitable(result):
 
                 async def wait():
@@ -333,3 +346,29 @@ def test_a_failure_matching_the_invoices_of_purchases_is_seen(error, script, mon
 
     assert exit_code(script, work) == 1
     assert any("no catalog" in failure for failure in failures)
+
+
+def test_an_erp_error_never_reads_as_stock_zero(monkeypatch) -> None:
+    """`sincronizar_erp` takes 0 for an item without stock data: an error row would empty the whole stock."""
+    response = MagicMock()
+    response.json.return_value = [{"error": "No se encontró el tag result"}]
+    monkeypatch.setattr(httpx.AsyncClient, "get", AsyncMock(return_value=response))
+    with pytest.raises(ValueError, match="ERP"):
+        run(erp_sync.fetch_stock_erp())
+
+
+def test_price_lists_the_erp_answers_with_an_error_are_counted(monkeypatch) -> None:
+    response = MagicMock(status_code=200)
+    response.json.return_value = [{"error": "No se encontró el tag result"}]
+    monkeypatch.setattr("requests.get", MagicMock(return_value=response))
+    monkeypatch.setattr(sync_precios_ml, "get_background_db", lambda: nullcontext(MagicMock()))
+    result = sync_precios_ml.sincronizar_precios_ml()
+    assert result["errores"] > 0 and result["exitosos"] == 0
+
+
+def test_missing_headers_gbp_cannot_answer_are_a_failed_run(script, monkeypatch) -> None:
+    response = MagicMock()
+    response.json.return_value = [{"error": "No se encontró el tag result"}]
+    monkeypatch.setattr(httpx.AsyncClient, "get", AsyncMock(return_value=response))
+    monkeypatch.setattr(ct_cabeceras_faltantes, "faltantes", lambda *_: [7, 8])
+    assert exit_code(script, lambda: run(ct_cabeceras_faltantes.sync_cabeceras_faltantes(MagicMock()))) == 1

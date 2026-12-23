@@ -105,6 +105,4 @@ def fetch_snapshot(timeout: float) -> Snapshot:
     The whole budget is the helper's total bound, which holds whatever the
     network does (DNS, connect, a server dripping bytes). Strict: a response
     that is not a list raises instead of reading as "no combos"."""
-    return snapshot_desde_registros(
-        fetch_item_associations_from_erp(timeout=timeout, total_timeout=timeout, strict=True)
-    )
+    return snapshot_desde_registros(fetch_item_associations_from_erp(timeout=timeout, total_timeout=timeout))

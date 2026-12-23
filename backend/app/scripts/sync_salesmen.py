@@ -19,6 +19,7 @@ import requests
 from sqlalchemy.orm import Session
 from app.core.database import SessionLocal
 from app.models.tb_salesman import TBSalesman
+from app.scripts._single_run import erp_rows
 import logging
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
@@ -55,13 +56,7 @@ def fetch_salesmen_from_erp(sm_id: int = None, from_sm_id: int = None, to_sm_id:
         response = requests.get(WORKER_URL, params=params, timeout=60)
         response.raise_for_status()
 
-        data = response.json()
-
-        if isinstance(data, list):
-            return data
-        else:
-            logger.error(f"Respuesta inesperada del worker: {type(data)}")
-            return []
+        return erp_rows(response.json())
 
     except requests.exceptions.RequestException as e:
         logger.error(f"Error al consultar el worker: {e}")

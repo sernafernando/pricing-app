@@ -27,6 +27,7 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.logging import get_logger
 from app.models.commercial_transaction import CommercialTransaction
+from app.scripts._single_run import erp_rows, record_rows
 from app.services.ct_cabecera_gbp import cabecera_desde_gbp, insertar_si_falta
 
 logger = get_logger(__name__)
@@ -82,8 +83,11 @@ async def _pedir_a_gbp(ct: int) -> List[Dict[str, Any]]:
     async with httpx.AsyncClient(timeout=timeout) as client:
         response = await client.get(settings.GBP_PARSER_URL, params=params)
         response.raise_for_status()
-        data = response.json()
-    if not isinstance(data, list) or (len(data) == 1 and "Column1" in data[0]):
+        try:
+            data = erp_rows(response.json())
+        except ValueError as exc:  # an ERP error inside a 200 is a failed request too
+            raise httpx.DecodingError(str(exc)) from exc
+    if len(data) == 1 and "Column1" in data[0]:
         return []
     return data
 
@@ -172,4 +176,6 @@ async def sincronizar(db: Session, desde: Optional[date] = None, hoy: Optional[d
 async def sync_cabeceras_faltantes(db: Session) -> tuple:
     """`sync_all_incremental`'s step, in its (inserted, updated, errors) shape."""
     resultado = await sincronizar(db)
+    errores = len(resultado["errores"])
+    record_rows("cabeceras faltantes", errores, errores + resultado["insertadas"] + len(resultado["sin_respuesta"]))
     return resultado["insertadas"], 0, len(resultado["errores"])

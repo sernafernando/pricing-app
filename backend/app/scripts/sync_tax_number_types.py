@@ -17,6 +17,7 @@ sys.path.insert(0, str(backend_dir))
 import requests
 from app.core.database import SessionLocal
 from app.models.tb_tax_number_type import TBTaxNumberType
+from app.scripts._single_run import erp_rows
 import logging
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
@@ -47,13 +48,7 @@ def fetch_tax_number_types_from_erp(tnt_id: int = None):
         response = requests.get(WORKER_URL, params=params, timeout=60)
         response.raise_for_status()
 
-        data = response.json()
-
-        if isinstance(data, list):
-            return data
-        else:
-            logger.error(f"Respuesta inesperada del worker: {type(data)}")
-            return []
+        return erp_rows(response.json())
 
     except requests.exceptions.RequestException as e:
         logger.error(f"Error al consultar el worker: {e}")
