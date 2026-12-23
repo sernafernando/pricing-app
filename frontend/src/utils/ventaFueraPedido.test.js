@@ -27,13 +27,15 @@ describe('ventaFueraPedido', () => {
 
   it('an amount of the whole line becomes its unit price when the quantity changes', () => {
     const del = linea({ cantidad: '3', modo: 'importe_con_iva', valor: '100.00', texto: '100', lineaId: 4 });
-    expect(cantidadNueva(del, '6', { precio_con_iva: '33.33', precio_neto: '27.55' })).toMatchObject({
+    expect(cantidadNueva(del, '6')).toMatchObject({
       cantidad: '6',
       modo: 'con_iva',
       texto: '33,33',
       valor: null,
       lineaId: null,
     });
-    expect(cantidadNueva(linea({ modo: 'markup', texto: '30', lineaId: 4 }), '6', {})).toEqual({ cantidad: '6', delPedido: null });
+    // Opened again, its amount is only in the text.
+    expect(cantidadNueva({ ...del, valor: null, modo: 'importe_sin_iva' }, '')).toMatchObject({ modo: 'sin_iva', texto: '33,33' });
+    expect(cantidadNueva(linea({ modo: 'markup', texto: '30', lineaId: 4 }), '6')).toEqual({ cantidad: '6', delPedido: null });
   });
 });

@@ -84,7 +84,7 @@ export default function LineaVenta({ linea, vista, verMarkup, calculada, mostrar
           inputMode="numeric"
           aria-label={`Cantidad de ${nombre}`}
           value={linea.cantidad}
-          onChange={(e) => onCambiar(cantidadNueva(linea, e.target.value, calculada))}
+          onChange={(e) => onCambiar(cantidadNueva(linea, e.target.value))}
         />
       </label>
       <div className={styles.campo}>

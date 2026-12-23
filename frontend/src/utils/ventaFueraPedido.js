@@ -85,13 +85,13 @@ export function cuerpoDeLinea(linea) {
 
 /**
  * The change for a new quantity. An amount given by the order's price was for the quantity of then: the line stays with
- * the unit price it was showing.
+ * the unit price it had. It does not wait for the server's figures, which may still be coming.
  */
-export function cantidadNueva(linea, cantidad, calculada) {
-  const vista = { importe_con_iva: VISTAS[0], importe_sin_iva: VISTAS[1] }[linea.modo];
+export function cantidadNueva(linea, cantidad) {
+  const modo = { importe_con_iva: CON_IVA, importe_sin_iva: SIN_IVA }[linea.modo];
   // `delPedido`: undoing the order's price would bring back the one of another quantity.
-  if (!vista || !calculada) return { cantidad, delPedido: null };
-  return { cantidad, ...precioEscrito(vista.value, comoTexto(vista.value, calculada[vista.campo])) };
+  if (!modo) return { cantidad, delPedido: null };
+  return { cantidad, ...precioEscrito(modo, comoTexto(modo, Number(valorDe(linea)) / cantidadDe(linea))) };
 }
 
 /** `10,5 %` */
