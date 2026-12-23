@@ -47,7 +47,7 @@ Al abrir una venta guardada aparece su chat, con lo más nuevo arriba. **Es inte
 
 - **Escribir:** poné el mensaje y tocá **Enviar** (o Ctrl + Enter).
 - **Mencionar a alguien:** escribí **@** y elegí su nombre. Le llega un aviso a la campana que abre esa venta. Se ofrecen solo personas que pueden ver la venta y tienen la campana de notificaciones.
-- **Adjuntar:** PDF, imágenes (JPG, PNG, WebP), Word o Excel, hasta 10 archivos por mensaje y 20 MB cada uno.
+- **Adjuntar:** PDF, imágenes (JPG, PNG, WebP), Word o Excel, hasta 10 archivos y 14 MB en total por mensaje.
 - **Editar o eliminar:** solo tus mensajes. Queda la marca **editado** o **Mensaje eliminado**; al eliminarlo se borran también sus archivos.
 - **Historial:** se escribe solo y nadie lo puede cambiar. Dice quién creó, corrigió o confirmó la venta, y en cada corrección el valor anterior y el nuevo del cliente, el vendedor, los productos, las cantidades y los precios.
 

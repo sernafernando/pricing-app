@@ -9,7 +9,7 @@
 - Al abrir una venta guardada aparece **Mensajes e historial**: al costado en la computadora, debajo de la venta en el celular. Lo más nuevo va arriba.
 - El **historial** se escribe solo y no se puede cambiar: creación, confirmación, y cada corrección con el valor **anterior y el nuevo** (cliente, vendedor, productos, cantidades y precios).
 - Con **@** se menciona a otra persona que puede ver la venta. Le llega un aviso a la **campana**, y al tocarlo se abre esa venta.
-- Se pueden **adjuntar** PDF, imágenes, Word y Excel: hasta 10 archivos por mensaje, de 20 MB cada uno.
+- Se pueden **adjuntar** PDF, imágenes, Word y Excel: hasta 10 archivos y 14 MB en total por mensaje.
 - Cada uno puede **editar o eliminar** solo sus mensajes, y queda la marca.
 - Los mensajes nuevos aparecen **solos**, sin recargar la pantalla.
 

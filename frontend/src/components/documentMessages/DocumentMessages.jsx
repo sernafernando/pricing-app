@@ -10,12 +10,10 @@ import styles from './DocumentMessages.module.css';
 // What the API takes (`services/document_messages`); it looks at the content again.
 const EXTENSIONS = ['pdf', 'jpg', 'jpeg', 'png', 'webp', 'docx', 'xlsx', 'doc', 'xls'];
 const MAX_FILES = 10;
-const MAX_MB = 20;
+const MAX_MB = 14; // all the files of a message together
 
-const refused = (file) => {
-  if (!EXTENSIONS.includes(file.name.split('.').pop().toLowerCase())) return 'no es un PDF, una imagen, un Word o un Excel';
-  return file.size > MAX_MB * 1024 * 1024 ? `pesa más de ${MAX_MB} MB` : null;
-};
+const allowed = (file) => EXTENSIONS.includes(file.name.split('.').pop().toLowerCase());
+const TOO_BIG = `Los archivos de un mensaje pesan hasta ${MAX_MB} MB en total.`;
 
 const size = (bytes) =>
   bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / (1024 * 1024)).toFixed(1).replace('.', ',')} MB`;
@@ -34,14 +32,17 @@ async function openAttachment({ id, filename, mime_type: type }) {
   setTimeout(() => URL.revokeObjectURL(link.href), 60_000); // the new tab is still reading it
 }
 
+/** An amount does not leave its `$` on another line. */
+const together = (text) => text.replace(/\$ /g, '$\u00a0');
+
 function Changes({ changes }) {
   return (
     <ul className={styles.changes}>
       {changes.map(({ label, before, after }) => (
         <li key={`${label}-${before}-${after}`}>
-          <span className={styles.label}>{label}:</span> {before && <span className={styles.before}>{before}</span>}
+          <span className={styles.label}>{label}:</span> {before && <span className={styles.before}>{together(before)}</span>}
           {before && after && <ArrowRight size={12} role="img" aria-label="ahora" />}
-          {after && <span className={styles.after}>{after}</span>}
+          {after && <span className={styles.after}>{together(after)}</span>}
         </li>
       ))}
     </ul>
@@ -190,12 +191,18 @@ function Composer({ chat }) {
   const empty = !text.trim() && files.length === 0;
 
   const add = (chosen) => {
-    const wrong = chosen.map((file) => [file, refused(file)]).filter(([, reason]) => reason);
-    const good = [...files, ...chosen.filter((file) => !refused(file))];
-    if (wrong.length > 0) setError(wrong.map(([file, reason]) => `«${file.name}» ${reason}.`).join(' '));
-    else if (good.length > MAX_FILES) setError(`Se adjuntan hasta ${MAX_FILES} archivos por mensaje.`);
-    else setError(null);
-    setFiles(good.slice(0, MAX_FILES));
+    const wrong = chosen.filter((file) => !allowed(file));
+    const next = [...files, ...chosen];
+    if (wrong.length > 0) {
+      setError(`${wrong.map((file) => `«${file.name}»`).join(', ')}: solo se adjuntan PDF, imágenes, Word o Excel.`);
+    } else if (next.length > MAX_FILES) {
+      setError(`Se adjuntan hasta ${MAX_FILES} archivos por mensaje.`);
+    } else if (next.reduce((total, file) => total + file.size, 0) > MAX_MB * 1024 * 1024) {
+      setError(TOO_BIG);
+    } else {
+      setError(null);
+      setFiles(next);
+    }
   };
 
   const send = async () => {
@@ -208,7 +215,8 @@ function Composer({ chat }) {
       setText('');
       setFiles([]);
     } catch (err) {
-      setError(mensajeError(err, 'No se pudo enviar el mensaje. Probá de nuevo.'));
+      const tooBig = err?.response?.status === 413; // the proxy's, which has no text of ours
+      setError(tooBig ? TOO_BIG : mensajeError(err, 'No se pudo enviar el mensaje. Probá de nuevo.'));
     } finally {
       setBusy(false);
     }
@@ -256,7 +264,7 @@ function Composer({ chat }) {
           className="btn-tesla ghost sm"
           onClick={() => picker.current.click()}
           disabled={busy}
-          title={`PDF, imágenes, Word o Excel · hasta ${MAX_FILES} de ${MAX_MB} MB`}
+          title={`PDF, imágenes, Word o Excel · hasta ${MAX_FILES} archivos y ${MAX_MB} MB en total`}
         >
           <Paperclip size={14} aria-hidden /> Adjuntar
         </button>

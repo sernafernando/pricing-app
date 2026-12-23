@@ -15,6 +15,7 @@ from app.models.usuario import AuthProvider, RolUsuario, Usuario
 from app.services import document_history, document_messages, ventas_pedidos
 from app.services.permisos_service import PermisosService
 from tests.routers._pg_app import engine  # noqa: F401 - Postgres instead of the conftest's SQLite
+from tests.routers.test_whatsapp_adjuntos import _tope_nginx_api_mb
 from tests.routers.test_ventas_fuera_pedidos_postgres import (  # noqa: F401 - fixtures, by name
     ANA,
     BETO,
@@ -266,16 +267,21 @@ def test_a_file_is_saved_and_given_back_as_what_it_is(client) -> None:  # noqa: 
         (("virus.exe", b"MZ demo demo", "application/pdf"), "no es un PDF"),
         (("datos.zip", b"PK\x03\x04 demo demo", "application/zip"), "no es un PDF"),
         (("vacio.pdf", b"", "application/pdf"), "está vacío"),
-        (("grande.pdf", b"%PDF-" + b"0" * (1024 * 1024), "application/pdf"), "pesa más de 1 MB"),
+        (("grande.pdf", b"%PDF-".ljust(1024 * 1024), "application/pdf"), "pesan hasta 1 MB en total"),  # with the other
     ],
 )
 def test_a_refused_file_saves_nothing(client, db, monkeypatch, archivo, dice) -> None:  # noqa: F811
-    monkeypatch.setattr(settings, "COMPRAS_MAX_FILE_SIZE_MB", 1)
+    monkeypatch.setattr(document_messages, "MAX_MB", 1)
     pedido = _guardar(client)["id"]
     r = client.post(f"{CHAT}/sales_order/{pedido}", data={"body": "va"}, files=[("files", PDF), ("files", archivo)])
     assert (r.status_code, dice in _mensaje(r)) == (422, True)
     assert db.query(DocumentMessage).filter(DocumentMessage.kind == "message").count() == 0
     assert list(Path(settings.COMPRAS_UPLOADS_DIR).rglob("*.pdf")) == []
+
+
+def test_a_full_message_stays_under_the_proxys_body_cap() -> None:
+    """nginx answers its own 413 above it, with no reason to read."""
+    assert document_messages.MAX_MB < _tope_nginx_api_mb()
 
 
 # --- who -----------------------------------------------------------------------------------------------------------

@@ -89,11 +89,15 @@ describe('DocumentMessages', () => {
     expect(api.post).not.toHaveBeenCalled();
   });
 
-  it('refuses a file of another kind before sending it', async () => {
+  it('refuses a file of another kind, or too much at once, before sending it', async () => {
     await open();
     const user = userEvent.setup({ applyAccept: false });
     await user.upload(screen.getByLabelText('Archivos'), new File(['MZ'], 'programa.exe'));
-    expect(screen.getByRole('alert')).toHaveTextContent('«programa.exe» no es un PDF');
+    expect(screen.getByRole('alert')).toHaveTextContent('«programa.exe»: solo se adjuntan PDF');
+    const big = new File(['%PDF'], 'grande.pdf');
+    Object.defineProperty(big, 'size', { value: 8 * 1024 * 1024 });
+    await user.upload(screen.getByLabelText('Archivos'), [big, big]);
+    expect(screen.getByRole('alert')).toHaveTextContent('hasta 14 MB en total');
     expect(screen.getByRole('button', { name: 'Enviar' })).toBeDisabled();
   });
 

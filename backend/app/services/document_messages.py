@@ -5,7 +5,8 @@
 - It is internal: nothing here sends a mail or reaches a customer. A mention is a notice in Pricing's bell, only for who
   may see the document and has the bell.
 - Only the author edits or deletes a message, and the mark stays. The history (`services/document_history`) never changes.
-- Files: the folder, the size limit and the formats of the Compras attachments, told by their content.
+- Files: the folder and the formats of the Compras attachments, told by their content. Their 20 MB never get through: the
+  proxy stops a request at 15 MB, so all the files of a message share `MAX_MB`, as a WhatsApp attachment.
 """
 
 from __future__ import annotations
@@ -41,6 +42,7 @@ logger = logging.getLogger(__name__)
 PAGE = 50
 MAX_BODY = 5000
 MAX_FILES = 10
+MAX_MB = 14
 FOLDER = "document_messages"
 BELL = "notificaciones.ver"
 _OFFICE = (".docx", ".xlsx", ".doc", ".xls")
@@ -195,7 +197,6 @@ def post(
     if len(files) > MAX_FILES:
         raise Invalid(f"Se adjuntan hasta {MAX_FILES} archivos por mensaje.")
     mentions = _mentions(db, document_kind, document_id, text, mention_ids)
-    contents = [_check(file) for file in files]
 
     row = DocumentMessage(
         document_kind=document_kind,
@@ -209,8 +210,11 @@ def post(
     written: list[Path] = []
     try:
         db.flush()
-        for name, extension, mime_type, content in contents:
-            row.attachments.append(_store(row.id, name, extension, mime_type, content, written))
+        room = MAX_MB * 1024 * 1024
+        for file in files:  # one in memory at a time
+            attached = _store(row.id, *_check(file, room), written)
+            room -= attached.size_bytes
+            row.attachments.append(attached)
         notified = _notify(db, user, kind, document_id, text, [m["id"] for m in mentions])
         db.commit()
     except Exception:
@@ -338,15 +342,14 @@ def _path(row: DocumentMessageAttachment) -> Optional[Path]:
     return path
 
 
-def _check(file: UploadFile) -> tuple[str, str, str, bytes]:
+def _check(file: UploadFile, room: int) -> tuple[str, str, str, bytes]:
     """Its name, extension on disk, type and content, or `Invalid`."""
     name = nombre_seguro(file.filename)
-    limit = settings.COMPRAS_MAX_FILE_SIZE_MB * 1024 * 1024
-    content = file.file.read(limit + 1)
+    content = file.file.read(room + 1)
     if not content:
         raise Invalid(f"«{name}» está vacío.")
-    if len(content) > limit:
-        raise Invalid(f"«{name}» pesa más de {settings.COMPRAS_MAX_FILE_SIZE_MB} MB.")
+    if len(content) > room:
+        raise Invalid(f"Los archivos de un mensaje pesan hasta {MAX_MB} MB en total.")
     if (known := formato_de(content)) is not None:
         return name, known[1], known[0], content
     extension = Path(name).suffix.lower()

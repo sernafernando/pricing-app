@@ -217,7 +217,13 @@
 }
 
 button.file {
+  font-family: inherit;
+  letter-spacing: inherit;
   cursor: pointer;
+}
+
+.file .meta {
+  flex-shrink: 0;
 }
 
 .file svg {
