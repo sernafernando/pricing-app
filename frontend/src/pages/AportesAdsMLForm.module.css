@@ -140,6 +140,13 @@
   color: var(--cf-text-tertiary);
 }
 
+/* Two dates do not fit side by side on a phone. */
+@media (max-width: 768px) {
+  .dates {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 /* Label / value pairs: each figure on its own line, never wrapped mid-number. */
 .preview {
   display: grid;

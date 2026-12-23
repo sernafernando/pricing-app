@@ -25,6 +25,7 @@ import api from '../services/api';
 import { usePermisos } from '../contexts/PermisosContext';
 import { apiErrorMessage } from '../utils/apiErrorMessage';
 import ModalTesla from '../components/ModalTesla';
+import PhoneTable from '../components/kit/PhoneTable';
 import AportesAdsMLForm from './AportesAdsMLForm';
 import CuponPagadoMLDetalle from './CuponPagadoMLDetalle';
 import { SIN_TIENDA, formatDay, formatWhen, money } from './cuponesFormat';
@@ -64,7 +65,7 @@ const EXPLICIT = {
  */
 function FiguresRow({ label, figures, className, aportes, onOpen }) {
   return (
-    <tr className={onOpen ? styles.openRow : className} onClick={onOpen}>
+    <tr className={onOpen ? styles.openRow : className} onClick={onOpen} data-opens={onOpen ? '' : undefined}>
       <td>
         {onOpen ? (
           <button type="button" className={styles.openBtn}>
@@ -235,7 +236,7 @@ function PickSection({ pending, campaigns, canManage, onPick, error }) {
           <AlertTriangle size={16} /> {error}
         </div>
       )}
-      <div className={shell.tableCard}>
+      <PhoneTable className={shell.tableCard}>
         <table className={shell.table}>
           <thead>
             <tr>
@@ -259,7 +260,7 @@ function PickSection({ pending, campaigns, canManage, onPick, error }) {
             ))}
           </tbody>
         </table>
-      </div>
+      </PhoneTable>
       {pending.length > shown.length && (
         <p className={shell.muted}>{`Se muestran ${shown.length} de ${INT.format(pending.length)} líneas.`}</p>
       )}
@@ -375,7 +376,7 @@ function CampaignAportes({ campaign, desde, hasta, onClose, onSaved }) {
       {aportes === null && <p className={shell.muted}>Cargando…</p>}
       {aportes?.length === 0 && !error && <p className={shell.muted}>Esta campaña no tiene aportes en el rango.</p>}
       {aportes?.length > 0 && (
-        <div className={shell.tableCard}>
+        <PhoneTable className={shell.tableCard}>
           <table className={shell.table}>
             <thead>
               <tr>
@@ -404,7 +405,7 @@ function CampaignAportes({ campaign, desde, hasta, onClose, onSaved }) {
               ))}
             </tbody>
           </table>
-        </div>
+        </PhoneTable>
       )}
     </ModalTesla>
   );
@@ -484,7 +485,7 @@ export default function CuponesCampanias({ desde, hasta, sinTienda = false }) {
         </div>
       )}
 
-      <div className={styles.campaniasCard}>
+      <PhoneTable className={styles.campaniasCard}>
         <table className={shell.table}>
           <thead>
             <tr>
@@ -523,7 +524,7 @@ export default function CuponesCampanias({ desde, hasta, sinTienda = false }) {
               )}
           </tbody>
         </table>
-      </div>
+      </PhoneTable>
 
       {!loading && pending.length > 0 && (
         <PickSection

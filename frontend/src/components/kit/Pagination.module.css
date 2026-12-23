@@ -34,3 +34,10 @@
   color: var(--text-primary);
   font-size: var(--font-sm);
 }
+
+/* On a phone the page buttons take the lines they need: seven of them would widen the page. */
+@media (max-width: 768px) {
+  .pages {
+    flex-wrap: wrap;
+  }
+}

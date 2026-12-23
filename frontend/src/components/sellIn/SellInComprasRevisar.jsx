@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { AlertTriangle } from 'lucide-react';
 import ModalTesla from '../ModalTesla';
+import PhoneTable from '../kit/PhoneTable';
 import { costoSiSospechasAPI } from '../../services/sellInAPI';
 import { formatEntero, ratioLabel } from './sellInFormat';
 import { aTipoCambio, precio } from './sellInMoneda';
@@ -109,7 +110,7 @@ export default function SellInComprasRevisar({ puedeRevisar, onDecidido, version
         ) : read.filas.length === 0 ? (
           <p className={styles.nota}>No hay compras {estado ? ESTADOS.find((e) => e.value === estado).label.toLowerCase() : ''}.</p>
         ) : (
-          <div className={styles.scroller}>
+          <PhoneTable className={styles.scroller} hint>
             <table className={styles.table} aria-label="Compras con precio sospechoso">
               <thead>
                 <tr>
@@ -204,7 +205,7 @@ export default function SellInComprasRevisar({ puedeRevisar, onDecidido, version
                 ))}
               </tbody>
             </table>
-          </div>
+          </PhoneTable>
         )}
       </section>
 

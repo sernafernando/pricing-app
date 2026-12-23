@@ -556,3 +556,32 @@
   border-right-color: var(--cf-accent-blue);
   outline: none;
 }
+
+@media (max-width: 768px) {
+  .headerActions {
+    margin-left: 0;
+  }
+
+  .freshness {
+    flex-wrap: wrap;
+    white-space: normal;
+  }
+
+  /* Each column as wide as it needs, sliding in the card: squeezed into the screen, no figure could be read. */
+  .table {
+    table-layout: auto;
+  }
+
+  .searchSlot {
+    min-width: 0;
+  }
+
+  /* Under 16px an iPhone zooms the page when a field takes the focus. */
+  .sheetFilters input {
+    font-size: var(--font-base);
+  }
+
+  .sheetFilters .filterBand {
+    padding-inline: 0;
+  }
+}

@@ -1,5 +1,6 @@
 import { ChevronDown, ChevronRight, Wallet } from 'lucide-react';
 import { StatusPill } from '../kit';
+import PhoneTable from '../kit/PhoneTable';
 import {
   COLUMNAS_TACTICAL,
   alcanceDe,
@@ -95,65 +96,67 @@ function Lineas({ tactical, onVerLinea }) {
   return (
     <div className={styles.sub}>
       <p className={styles.subTitulo}>Líneas del tactical ({lineas.length})</p>
-      <table className={styles.subTabla}>
-        <thead>
-          <tr>
-            <th scope="col">Qué incluye</th>
-            <th scope="col" className={styles.num}>Monto</th>
-            <th scope="col" className={styles.num}>Tope unidades</th>
-            <th scope="col" className={styles.num}>Usadas</th>
-            <th scope="col" className={styles.num}>Tope monto</th>
-            <th scope="col" className={styles.num}>Usado</th>
-            <th scope="col">Avance</th>
-            {onVerLinea && <th scope="col">Ventas</th>}
-          </tr>
-        </thead>
-        <tbody>
-          {lineas.map((linea, i) => {
-            const avance = avanceDeLinea(linea);
-            return (
-              <tr key={linea.id}>
-                <td>
-                  <QueIncluye linea={linea} />
-                </td>
-                <td className={styles.num}>{valorDeLinea(linea, tactical.tipo_cambio)}</td>
-                <td className={styles.num}>{vacio(linea.tope_unidades) ? GUION : formatUnidades(linea.tope_unidades)}</td>
-                <td className={styles.num}>{vacio(linea.unidades_usadas) ? GUION : formatUnidades(linea.unidades_usadas)}</td>
-                <td className={styles.num}>{vacio(linea.tope_monto) ? GUION : formatMontoTactical(linea.tope_monto, linea.moneda)}</td>
-                <td className={styles.num} title={linea.monto_estimado ? 'Estimado: tipo de cambio a definir' : undefined}>
-                  <UsadoOACobrar linea={linea} />
-                </td>
-                <td>
-                  {avance ? (
-                    <div className={styles.subAvance}>
-                      <Barra avance={avance} etiqueta={vacio(linea.tope_unidades) ? 'del tope de monto' : 'del tope de unidades'} />
-                      {avance.tono === 'full' && <span className={styles.tag}>Tope alcanzado</span>}
-                    </div>
-                  ) : (
-                    GUION
-                  )}
-                </td>
-                {onVerLinea && (
+      <PhoneTable>
+        <table className={styles.subTabla}>
+          <thead>
+            <tr>
+              <th scope="col">Qué incluye</th>
+              <th scope="col" className={styles.num}>Monto</th>
+              <th scope="col" className={styles.num}>Tope unidades</th>
+              <th scope="col" className={styles.num}>Usadas</th>
+              <th scope="col" className={styles.num}>Tope monto</th>
+              <th scope="col" className={styles.num}>Usado</th>
+              <th scope="col">Avance</th>
+              {onVerLinea && <th scope="col">Ventas</th>}
+            </tr>
+          </thead>
+          <tbody>
+            {lineas.map((linea, i) => {
+              const avance = avanceDeLinea(linea);
+              return (
+                <tr key={linea.id}>
                   <td>
-                    {linea.origen === SIN_VENTAS ? (
-                      GUION
+                    <QueIncluye linea={linea} />
+                  </td>
+                  <td className={styles.num}>{valorDeLinea(linea, tactical.tipo_cambio)}</td>
+                  <td className={styles.num}>{vacio(linea.tope_unidades) ? GUION : formatUnidades(linea.tope_unidades)}</td>
+                  <td className={styles.num}>{vacio(linea.unidades_usadas) ? GUION : formatUnidades(linea.unidades_usadas)}</td>
+                  <td className={styles.num}>{vacio(linea.tope_monto) ? GUION : formatMontoTactical(linea.tope_monto, linea.moneda)}</td>
+                  <td className={styles.num} title={linea.monto_estimado ? 'Estimado: tipo de cambio a definir' : undefined}>
+                    <UsadoOACobrar linea={linea} />
+                  </td>
+                  <td>
+                    {avance ? (
+                      <div className={styles.subAvance}>
+                        <Barra avance={avance} etiqueta={vacio(linea.tope_unidades) ? 'del tope de monto' : 'del tope de unidades'} />
+                        {avance.tono === 'full' && <span className={styles.tag}>Tope alcanzado</span>}
+                      </div>
                     ) : (
-                      <button
-                        type="button"
-                        className={styles.verVentas}
-                        aria-label={`Ver ventas de la línea ${i + 1}`}
-                        onClick={() => onVerLinea(linea)}
-                      >
-                        Ver ventas
-                      </button>
+                      GUION
                     )}
                   </td>
-                )}
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
+                  {onVerLinea && (
+                    <td>
+                      {linea.origen === SIN_VENTAS ? (
+                        GUION
+                      ) : (
+                        <button
+                          type="button"
+                          className={styles.verVentas}
+                          aria-label={`Ver ventas de la línea ${i + 1}`}
+                          onClick={() => onVerLinea(linea)}
+                        >
+                          Ver ventas
+                        </button>
+                      )}
+                    </td>
+                  )}
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </PhoneTable>
     </div>
   );
 }

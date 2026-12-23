@@ -202,4 +202,84 @@ describe('PhoneTable', () => {
     expect(hoja.queryByText('EditarBorrar')).toBeNull();
     expect(hoja.getByRole('button', { name: 'Borrar' })).toBeEnabled();
   });
+
+  it('reads a checkbox with a name by its name, never as a "No" beside the state', () => {
+    const { hoja } = abrirFila(
+      <td>
+        <span>Cobrado</span>
+        <label>
+          <input type="checkbox" readOnly checked={false} />
+          Verificado
+        </label>
+      </td>,
+    );
+    expect(hoja.getByText('Dato').nextElementSibling).toHaveTextContent(/^Cobrado\s*Verificado: No$/);
+  });
+
+  it('an aria-disabled action stays disabled in the sheet', () => {
+    const { hoja } = abrirFila(
+      <td>
+        <button type="button" aria-disabled="true">
+          Aceptar
+        </button>
+      </td>,
+    );
+    expect(hoja.getByRole('button', { name: 'Aceptar' })).toBeDisabled();
+  });
+
+  it('a row that opens something of its own (data-opens) gets no sheet', () => {
+    render(
+      <PhoneTable>
+        <table>
+          <thead>
+            <tr>
+              <th>Cupón</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr data-opens>
+              <td>Pagado por ML</td>
+            </tr>
+          </tbody>
+        </table>
+      </PhoneTable>,
+    );
+    fireEvent.click(screen.getByText('Pagado por ML'));
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('a table inside another opens only its own row', () => {
+    const head = (
+      <thead>
+        <tr>
+          <th>Nombre</th>
+        </tr>
+      </thead>
+    );
+    render(
+      <PhoneTable>
+        <table>
+          {head}
+          <tbody>
+            <tr>
+              <td>
+                <PhoneTable>
+                  <table>
+                    {head}
+                    <tbody>
+                      <tr>
+                        <td>Línea inventada</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </PhoneTable>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </PhoneTable>,
+    );
+    fireEvent.click(screen.getByText('Línea inventada'));
+    expect(screen.getAllByRole('dialog')).toHaveLength(1);
+  });
 });

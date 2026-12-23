@@ -2,6 +2,7 @@
    its own container (AportesAdsML's shell). */
 
 .page {
+  composes: screen from '../styles/phone.module.css';
   display: flex;
   flex-direction: column;
 }
@@ -43,6 +44,7 @@
 }
 
 .tabs {
+  composes: slide from '../styles/phone.module.css';
   display: flex;
   gap: var(--spacing-sm);
   margin-top: var(--spacing-md);
@@ -86,4 +88,20 @@
   font-family: var(--font-mono);
   font-size: 11px;
   font-weight: var(--font-semibold);
+}
+
+/* The app already leaves a margin around the page: on a phone that room is for the data. */
+@media (max-width: 768px) {
+  .header {
+    margin: 0;
+    padding: var(--spacing-md);
+  }
+
+  .headerSlot {
+    width: 100%;
+  }
+
+  .tab {
+    padding: 8px 14px;
+  }
 }

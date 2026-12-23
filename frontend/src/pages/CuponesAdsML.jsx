@@ -13,6 +13,7 @@ import { usePermisos } from '../contexts/PermisosContext';
 import { isTpSolo } from '../components/ventasMl/tpMode';
 import api from '../services/api';
 import { SegmentedControl } from '../components/kit';
+import PhoneTable from '../components/kit/PhoneTable';
 import { apiErrorMessage } from '../utils/apiErrorMessage';
 import { formatSignedMoney } from '../utils/ventasMlTone';
 import { daysOf, isoDay } from '../utils/displayAds';
@@ -217,7 +218,7 @@ export default function CuponesAdsML({ headerSlot = null }) {
         <SegmentedControl label="Agrupar por" options={agruparOpciones} value={agrupar} onChange={setAgrupar} />
       </div>
 
-      <div className={shell.tableCard}>
+      <PhoneTable className={shell.tableCard} hint>
         <table className={shell.table}>
           <thead>
             <tr>
@@ -266,7 +267,7 @@ export default function CuponesAdsML({ headerSlot = null }) {
             </tfoot>
           )}
         </table>
-      </div>
+      </PhoneTable>
 
       {rangoValido && <CuponesCampanias desde={range.from} hasta={range.to} sinTienda={tpSolo} />}
     </div>

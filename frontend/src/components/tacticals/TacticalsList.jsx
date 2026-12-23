@@ -1,6 +1,9 @@
 import { useEffect, useState } from 'react';
+import useIsPhone from '../../hooks/useIsPhone';
 import SearchInput from '../SearchInput';
 import { Pagination, SegmentedControl } from '../kit';
+import PhoneTable from '../kit/PhoneTable';
+import PhoneFilters from '../kit/PhoneFilters';
 import { tacticalsAPI } from '../../services/tacticalsAPI';
 import { apiErrorMessage } from '../../utils/apiErrorMessage';
 import CargasPendientes from './CargasPendientes';
@@ -99,6 +102,7 @@ function KpisCobranza({ kpis, pendientesAprobacion, onVerPendientes }) {
  */
 export default function TacticalsList({ marcas = [], version = 0, puedeGestionar = () => false, puedeAprobar = false, puedeVerificar = false, onRenovar, onEditar, onCambio, onVerLinea, tipoInicial = 'todos' }) {
   const [filtros, setFiltros] = useState(() => ({ ...FILTROS_VACIOS, tipo: tipoInicial }));
+  const isPhone = useIsPhone();
   const [offset, setOffset] = useState(0);
   const [pageSize, setPageSize] = useState(FILAS_POR_PAGINA);
   // The last answer with the query it answers: a new query shows the loading message until its own answer arrives.
@@ -186,80 +190,110 @@ export default function TacticalsList({ marcas = [], version = 0, puedeGestionar
       );
   };
 
+  const cortos = (
+    <>
+      <div className={styles.campo}>
+        <span className={styles.label}>Tipo</span>
+        <SegmentedControl label="Tipo" options={TIPOS} value={filtros.tipo} onChange={(tipo) => filtrar({ tipo })} />
+      </div>
+      <label className={styles.campo}>
+        <span className={styles.label}>Marca</span>
+        <select className={styles.control} value={filtros.marca} onChange={(e) => filtrar({ marca: e.target.value })}>
+          <option value="">Todas</option>
+          {marcas.map((marca) => (
+            <option key={marca} value={marca}>
+              {marca}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className={styles.campo}>
+        <span className={styles.label}>Moneda</span>
+        <select className={styles.control} value={filtros.moneda} onChange={(e) => filtrar({ moneda: e.target.value })}>
+          <option value="">Todas</option>
+          <option value="ARS">ARS</option>
+          <option value="USD">USD</option>
+        </select>
+      </label>
+      <label className={styles.campo}>
+        <span className={styles.label}>Contiene</span>
+        <select className={styles.control} value={filtros.contiene} onChange={(e) => filtrar({ contiene: e.target.value })}>
+          {CONTIENE.map(({ value, label }) => (
+            <option key={value} value={value}>
+              {label}
+            </option>
+          ))}
+        </select>
+      </label>
+      <div className={styles.campo}>
+        <span className={styles.label}>Estado</span>
+        <SegmentedControl label="Estado" options={ESTADOS} value={filtros.estado} onChange={(estado) => filtrar({ estado })} />
+      </div>
+      <div className={styles.campo}>
+        <span className={styles.label}>Cobranza</span>
+        <SegmentedControl label="Cobranza" options={COBRANZAS} value={filtros.cobranza} onChange={(cobranza) => filtrar({ cobranza })} />
+      </div>
+      {/* Desde/Hasta are inline prefixes (as Nuevo tactical's Vigencia, #2177): one label line like the other filters,
+          so every control shares the same baseline. */}
+      <div className={styles.campo} role="group" aria-labelledby="tacticals-vigencia">
+        <span id="tacticals-vigencia" className={styles.label}>
+          Vigencia
+        </span>
+        <div className={styles.vigencia}>
+          <label className={styles.fecha}>
+            <span className={styles.prefix}>Desde</span>
+            <input type="date" className={`${styles.control} ${styles.fechaControl}`} value={filtros.desde} onChange={(e) => filtrar({ desde: e.target.value })} />
+          </label>
+          <label className={styles.fecha}>
+            <span className={styles.prefix}>Hasta</span>
+            <input type="date" className={`${styles.control} ${styles.fechaControl}`} value={filtros.hasta} onChange={(e) => filtrar({ hasta: e.target.value })} />
+          </label>
+        </div>
+      </div>
+    </>
+  );
+  const buscar = (
+    <div className={`${styles.campo} ${styles.buscar}`}>
+      <span className={styles.label}>Buscar</span>
+      <SearchInput value={filtros.q} onChange={(q) => filtrar({ q })} debounce={300} placeholder="Buscar por nombre o referencia" />
+    </div>
+  );
+  // SISO S2: the tacticals one of whose lines reaches a product with this code or description, however the line
+  // reaches it (the product itself, its brand, its category or an invoice that has it).
+  // On a phone it lives in the sheet: a wait would lose what was typed right before closing it.
+  const producto = (
+    <div className={`${styles.campo} ${styles.buscar}`}>
+      <span className={styles.label}>Producto</span>
+      <SearchInput value={filtros.producto} onChange={(producto) => filtrar({ producto })} debounce={isPhone ? 0 : 300} placeholder="Buscar por código o descripción" />
+    </div>
+  );
+  const limpiar = (
+    <button type="button" className={styles.limpiar} onClick={() => filtrar(FILTROS_VACIOS)}>
+      Limpiar filtros
+    </button>
+  );
+  // On a phone the search stays on the page and the rest opens in a sheet, so the list is not three screens below.
+  const puestos = Object.keys(FILTROS_VACIOS).filter((k) => k !== 'q' && filtros[k] !== FILTROS_VACIOS[k]).length;
+
   return (
     <>
       <section className={styles.filtros} aria-label="Filtros de tacticals">
-        <div className={styles.campo}>
-          <span className={styles.label}>Tipo</span>
-          <SegmentedControl label="Tipo" options={TIPOS} value={filtros.tipo} onChange={(tipo) => filtrar({ tipo })} />
-        </div>
-        <label className={styles.campo}>
-          <span className={styles.label}>Marca</span>
-          <select className={styles.control} value={filtros.marca} onChange={(e) => filtrar({ marca: e.target.value })}>
-            <option value="">Todas</option>
-            {marcas.map((marca) => (
-              <option key={marca} value={marca}>
-                {marca}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className={styles.campo}>
-          <span className={styles.label}>Moneda</span>
-          <select className={styles.control} value={filtros.moneda} onChange={(e) => filtrar({ moneda: e.target.value })}>
-            <option value="">Todas</option>
-            <option value="ARS">ARS</option>
-            <option value="USD">USD</option>
-          </select>
-        </label>
-        <label className={styles.campo}>
-          <span className={styles.label}>Contiene</span>
-          <select className={styles.control} value={filtros.contiene} onChange={(e) => filtrar({ contiene: e.target.value })}>
-            {CONTIENE.map(({ value, label }) => (
-              <option key={value} value={value}>
-                {label}
-              </option>
-            ))}
-          </select>
-        </label>
-        <div className={styles.campo}>
-          <span className={styles.label}>Estado</span>
-          <SegmentedControl label="Estado" options={ESTADOS} value={filtros.estado} onChange={(estado) => filtrar({ estado })} />
-        </div>
-        <div className={styles.campo}>
-          <span className={styles.label}>Cobranza</span>
-          <SegmentedControl label="Cobranza" options={COBRANZAS} value={filtros.cobranza} onChange={(cobranza) => filtrar({ cobranza })} />
-        </div>
-        {/* Desde/Hasta are inline prefixes (as Nuevo tactical's Vigencia, #2177): one label line like the other filters,
-            so every control shares the same baseline. */}
-        <div className={styles.campo} role="group" aria-labelledby="tacticals-vigencia">
-          <span id="tacticals-vigencia" className={styles.label}>
-            Vigencia
-          </span>
-          <div className={styles.vigencia}>
-            <label className={styles.fecha}>
-              <span className={styles.prefix}>Desde</span>
-              <input type="date" className={`${styles.control} ${styles.fechaControl}`} value={filtros.desde} onChange={(e) => filtrar({ desde: e.target.value })} />
-            </label>
-            <label className={styles.fecha}>
-              <span className={styles.prefix}>Hasta</span>
-              <input type="date" className={`${styles.control} ${styles.fechaControl}`} value={filtros.hasta} onChange={(e) => filtrar({ hasta: e.target.value })} />
-            </label>
-          </div>
-        </div>
-        <div className={`${styles.campo} ${styles.buscar}`}>
-          <span className={styles.label}>Buscar</span>
-          <SearchInput value={filtros.q} onChange={(q) => filtrar({ q })} debounce={300} placeholder="Buscar por nombre o referencia" />
-        </div>
-        {/* SISO S2: the tacticals one of whose lines reaches a product with this code or description, however the line
-            reaches it (the product itself, its brand, its category or an invoice that has it). */}
-        <div className={`${styles.campo} ${styles.buscar}`}>
-          <span className={styles.label}>Producto</span>
-          <SearchInput value={filtros.producto} onChange={(producto) => filtrar({ producto })} debounce={300} placeholder="Buscar por código o descripción" />
-        </div>
-        <button type="button" className={styles.limpiar} onClick={() => filtrar(FILTROS_VACIOS)}>
-          Limpiar filtros
-        </button>
+        {!isPhone && cortos}
+        {buscar}
+        {isPhone ? (
+          <PhoneFilters count={puestos} done={datos ? `Ver ${cantidadDe(datos.total)}` : 'Ver tacticals'}>
+            <div className={styles.hoja}>
+              {cortos}
+              {producto}
+              {limpiar}
+            </div>
+          </PhoneFilters>
+        ) : (
+          <>
+            {producto}
+            {limpiar}
+          </>
+        )}
       </section>
 
       {error && (
@@ -282,7 +316,7 @@ export default function TacticalsList({ marcas = [], version = 0, puedeGestionar
       )}
       {!error && datos && (
         <div className={styles.lista}>
-          <div className={styles.scroller}>
+          <PhoneTable className={styles.scroller} fixed={2} hint>
             <table className={tablaStyles.tabla}>
               <thead>
                 <tr>
@@ -334,7 +368,7 @@ export default function TacticalsList({ marcas = [], version = 0, puedeGestionar
                 />
               ))}
             </table>
-          </div>
+          </PhoneTable>
           <Pagination
             total={datos.total}
             offset={offset}

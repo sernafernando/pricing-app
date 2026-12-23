@@ -40,3 +40,11 @@
   color: var(--cf-text-tertiary);
   cursor: not-allowed;
 }
+
+/* On a phone the options take the lines they need: a long set would widen the page. */
+@media (max-width: 768px) {
+  .group {
+    flex-wrap: wrap;
+    max-width: 100%;
+  }
+}

@@ -409,3 +409,54 @@
 .note {
   font-style: italic;
 }
+
+@media (max-width: 768px) {
+  .rangeBox,
+  .kpiFoot,
+  .kpiValueRow {
+    flex-wrap: wrap;
+  }
+
+  .rangeDash {
+    display: none;
+  }
+
+  .chip {
+    white-space: normal;
+  }
+
+  .tableHead {
+    padding: var(--spacing-md);
+  }
+
+  .tableHead + p {
+    margin: 0;
+    padding: var(--spacing-sm) var(--spacing-md);
+  }
+
+  .campaign {
+    min-width: 0;
+  }
+
+  /* An open campaign's trend stays on screen, as wide as the card, while the table slides under it. */
+  .tableBox {
+    container-type: inline-size;
+  }
+
+  .trendRow > td {
+    padding: 0;
+  }
+
+  .trend {
+    position: sticky;
+    left: 0;
+    box-sizing: border-box;
+    width: 100cqw;
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .trendSpark {
+    align-items: flex-start;
+  }
+}

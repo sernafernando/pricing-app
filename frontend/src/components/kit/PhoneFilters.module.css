@@ -1,0 +1,18 @@
+.open {
+  composes: btn-tesla outline sm from '../../styles/buttons-tesla.css';
+  gap: var(--space-2);
+}
+
+.count {
+  padding: 0 6px;
+  border-radius: var(--radius-full);
+  background: var(--cf-accent-blue);
+  color: var(--text-inverse);
+  font-size: var(--font-xs);
+}
+
+.done {
+  composes: btn-tesla primary from '../../styles/buttons-tesla.css';
+  width: 100%;
+  min-height: 44px;
+}

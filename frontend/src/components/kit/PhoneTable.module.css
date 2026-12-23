@@ -8,6 +8,8 @@
 
 @media (max-width: 768px) {
   .box.box {
+    /* A header hidden for the eye (`position: absolute`) stays inside the box instead of widening the page. */
+    position: relative;
     overflow-x: auto;
     overscroll-behavior-x: contain;
   }
@@ -88,8 +90,13 @@
   gap: var(--spacing-sm);
 }
 
+/* Two classes: the Tesla button keeps its text on one line, and an action's name can be long. */
+.actions .action {
+  height: auto;
+  white-space: normal;
+}
+
 .action {
   composes: btn-tesla outline from '../../styles/buttons-tesla.css';
   min-height: 44px;
-  white-space: normal;
 }

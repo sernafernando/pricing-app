@@ -13,6 +13,7 @@ import { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Clock, Info, Pencil, Search, Trash2 } from 'lucide-react';
 import api from '../services/api';
 import { SegmentedControl, StatusPill } from '../components/kit';
+import PhoneTable from '../components/kit/PhoneTable';
 import { apiErrorMessage } from '../utils/apiErrorMessage';
 import { formatSignedMoney } from '../utils/ventasMlTone';
 import { scopeOf } from '../utils/aportesScope';
@@ -273,7 +274,7 @@ export default function AportesPorAporte({ range, canManage, refreshKey, onEdit,
         </div>
       )}
 
-      <div className={shell.tableCard}>
+      <PhoneTable className={shell.tableCard} hint>
         <table className={shell.table} aria-label="Aportes del período">
           <thead>
             <tr>
@@ -326,7 +327,7 @@ export default function AportesPorAporte({ range, canManage, refreshKey, onEdit,
             </tfoot>
           )}
         </table>
-      </div>
+      </PhoneTable>
 
       <p className={shell.footnote}>
         <Info size={14} aria-hidden="true" /> Un aporte borrado deja de contar y sale de la lista; queda guardado quién

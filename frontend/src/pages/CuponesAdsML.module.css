@@ -191,3 +191,13 @@
   font-size: var(--font-sm);
   color: var(--cf-text-tertiary);
 }
+
+@media (max-width: 768px) {
+  .campaignCell {
+    flex-wrap: wrap;
+  }
+
+  .pickSelect {
+    min-width: 0;
+  }
+}

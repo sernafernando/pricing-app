@@ -34,6 +34,7 @@ import {
 import { usePermisos } from '../contexts/PermisosContext';
 import api from '../services/api';
 import { SegmentedControl, Sparkline, StatusPill } from '../components/kit';
+import PhoneTable from '../components/kit/PhoneTable';
 import { apiErrorMessage } from '../utils/apiErrorMessage';
 import { formatSignedMoney } from '../utils/ventasMlTone';
 import { StackedDailyCost } from './DisplayAdsMLCharts';
@@ -379,125 +380,127 @@ export default function DisplayAdsML({ headerSlot = null, onActiveCount }) {
             />
           </label>
         </div>
-        <table className={shell.table}>
-          <thead>
-            <tr>
-              <th>Campaña</th>
-              <th>Estado</th>
-              <th>Objetivo</th>
-              <th>Vigencia</th>
-              <th className={shell.num}>Costo</th>
-              <th className={shell.num}>Impresiones</th>
-              <th className={shell.num} title="Suma del alcance de cada día: una persona alcanzada dos días cuenta dos veces">
-                Alcance
-              </th>
-              <th className={shell.num}>Clics</th>
-              <th className={shell.num}>CTR</th>
-              <th className={shell.num}>CPM</th>
-              <th className={shell.num}>CPC</th>
-              <th className={shell.num}>Ventas atrib.</th>
-              <th className={shell.num}>Unid.</th>
-              <th className={shell.num}>ROAS</th>
-            </tr>
-          </thead>
-          <tbody>
-            {loading && (
+        <PhoneTable className={styles.tableBox} hint>
+          <table className={shell.table}>
+            <thead>
               <tr>
-                <td colSpan={COLUMNS} className={shell.muted}>Cargando...</td>
+                <th>Campaña</th>
+                <th>Estado</th>
+                <th>Objetivo</th>
+                <th>Vigencia</th>
+                <th className={shell.num}>Costo</th>
+                <th className={shell.num}>Impresiones</th>
+                <th className={shell.num} title="Suma del alcance de cada día: una persona alcanzada dos días cuenta dos veces">
+                  Alcance
+                </th>
+                <th className={shell.num}>Clics</th>
+                <th className={shell.num}>CTR</th>
+                <th className={shell.num}>CPM</th>
+                <th className={shell.num}>CPC</th>
+                <th className={shell.num}>Ventas atrib.</th>
+                <th className={shell.num}>Unid.</th>
+                <th className={shell.num}>ROAS</th>
               </tr>
+            </thead>
+            <tbody>
+              {loading && (
+                <tr>
+                  <td colSpan={COLUMNS} className={shell.muted}>Cargando...</td>
+                </tr>
+              )}
+              {!loading && campaigns.length > 0 && visible.length === 0 && (
+                <tr>
+                  <td colSpan={COLUMNS} className={shell.muted}>Ninguna campaña coincide con los filtros.</td>
+                </tr>
+              )}
+              {!loading && rangoValido && campaigns.length === 0 && !loadError && (
+                <tr>
+                  <td colSpan={COLUMNS} className={shell.muted}>Todavía no hay campañas de Display sincronizadas.</td>
+                </tr>
+              )}
+              {!loading &&
+                visible.map((c) => {
+                  const status = STATUS_PILLS[c.status];
+                  const idle = !c.cost && !c.prints;
+                  const key = keyOf(c);
+                  const expanded = open.has(key);
+                  const name = campaignName(c);
+                  return (
+                    <Fragment key={key}>
+                      <tr className={idle ? styles.idle : undefined}>
+                        <td>
+                          <div className={styles.campaign}>
+                            <button
+                              type="button"
+                              className={styles.expand}
+                              aria-expanded={expanded}
+                              aria-label={`Ver tendencia diaria de ${name}`}
+                              onClick={() => toggle(key)}
+                            >
+                              {expanded ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
+                            </button>
+                            <span className={styles.campaignText}>
+                              <span className={shell.campaignName}>{name}</span>
+                              <span className={shell.campaignId}>ID {c.campaign_id}</span>
+                            </span>
+                          </div>
+                        </td>
+                        <td>
+                          {status ? (
+                            <span className={shell.keep}>
+                              <StatusPill tone={status.tone}>{status.text}</StatusPill>
+                            </span>
+                          ) : (
+                            <span className={shell.muted}>{c.status || '—'}</span>
+                          )}
+                        </td>
+                        <td className={styles.nowrap}>{GOALS[c.goal] || c.goal || '—'}</td>
+                        <td className={styles.date}>
+                          {/* Breaks only after the dash, as in the screen: never inside a date. */}
+                          {c.start_date || c.end_date ? `${formatDate(c.start_date)}\u00a0– ${formatDate(c.end_date)}` : '—'}
+                        </td>
+                        <td className={shell.num}>{formatSignedMoney(c.cost)}</td>
+                        <td className={shell.num}>{formatInt(c.prints)}</td>
+                        <td className={shell.num}>{formatInt(c.reach)}</td>
+                        <td className={shell.num}>{formatInt(c.clicks)}</td>
+                        <td className={shell.num}>{formatCtr(c.ctr)}</td>
+                        <td className={shell.num}>{formatRatioMoney(c.cpm)}</td>
+                        <td className={shell.num}>{formatRatioMoney(c.cpc)}</td>
+                        <td className={shell.num}>{formatSignedMoney(c.attributed_amount)}</td>
+                        <td className={shell.num}>{formatInt(c.attributed_units)}</td>
+                        <td className={shell.num}>{formatRoas(c.roas)}</td>
+                      </tr>
+                      {expanded && <TrendRow campaign={c} report={shown} />}
+                    </Fragment>
+                  );
+                })}
+            </tbody>
+            {!loading && visible.length > 0 && (
+              <tfoot>
+                <tr>
+                  <td>Total</td>
+                  <td className={shell.muted}>{`${formatInt(visible.length)} camp.`}</td>
+                  <td className={`${shell.muted} ${styles.nowrap}`}>
+                    {`${formatInt(visible.filter((c) => c.status === 'active').length)} act. · ${formatInt(
+                      visible.filter((c) => c.status === 'paused').length,
+                    )} paus.`}
+                  </td>
+                  <td className={shell.muted}>—</td>
+                  <td className={shell.num}>{formatSignedMoney(totals.cost)}</td>
+                  <td className={shell.num}>{formatInt(totals.prints)}</td>
+                  <td className={shell.num}>{formatInt(totals.reach)}</td>
+                  <td className={shell.num}>{formatInt(totals.clicks)}</td>
+                  <td className={shell.num}>{formatCtr(totals.ctr)}</td>
+                  <td className={shell.num}>{formatRatioMoney(totals.cpm)}</td>
+                  <td className={shell.num}>{formatRatioMoney(totals.cpc)}</td>
+                  <td className={shell.num}>{formatSignedMoney(totals.attributed_amount)}</td>
+                  <td className={shell.num}>{formatInt(totals.attributed_units)}</td>
+                  <td className={shell.num}>{formatRoas(totals.roas)}</td>
+                </tr>
+              </tfoot>
             )}
-            {!loading && campaigns.length > 0 && visible.length === 0 && (
-              <tr>
-                <td colSpan={COLUMNS} className={shell.muted}>Ninguna campaña coincide con los filtros.</td>
-              </tr>
-            )}
-            {!loading && rangoValido && campaigns.length === 0 && !loadError && (
-              <tr>
-                <td colSpan={COLUMNS} className={shell.muted}>Todavía no hay campañas de Display sincronizadas.</td>
-              </tr>
-            )}
-            {!loading &&
-              visible.map((c) => {
-                const status = STATUS_PILLS[c.status];
-                const idle = !c.cost && !c.prints;
-                const key = keyOf(c);
-                const expanded = open.has(key);
-                const name = campaignName(c);
-                return (
-                  <Fragment key={key}>
-                    <tr className={idle ? styles.idle : undefined}>
-                      <td>
-                        <div className={styles.campaign}>
-                          <button
-                            type="button"
-                            className={styles.expand}
-                            aria-expanded={expanded}
-                            aria-label={`Ver tendencia diaria de ${name}`}
-                            onClick={() => toggle(key)}
-                          >
-                            {expanded ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
-                          </button>
-                          <span className={styles.campaignText}>
-                            <span className={shell.campaignName}>{name}</span>
-                            <span className={shell.campaignId}>ID {c.campaign_id}</span>
-                          </span>
-                        </div>
-                      </td>
-                      <td>
-                        {status ? (
-                          <span className={shell.keep}>
-                            <StatusPill tone={status.tone}>{status.text}</StatusPill>
-                          </span>
-                        ) : (
-                          <span className={shell.muted}>{c.status || '—'}</span>
-                        )}
-                      </td>
-                      <td className={styles.nowrap}>{GOALS[c.goal] || c.goal || '—'}</td>
-                      <td className={styles.date}>
-                        {/* Breaks only after the dash, as in the screen: never inside a date. */}
-                        {c.start_date || c.end_date ? `${formatDate(c.start_date)}\u00a0– ${formatDate(c.end_date)}` : '—'}
-                      </td>
-                      <td className={shell.num}>{formatSignedMoney(c.cost)}</td>
-                      <td className={shell.num}>{formatInt(c.prints)}</td>
-                      <td className={shell.num}>{formatInt(c.reach)}</td>
-                      <td className={shell.num}>{formatInt(c.clicks)}</td>
-                      <td className={shell.num}>{formatCtr(c.ctr)}</td>
-                      <td className={shell.num}>{formatRatioMoney(c.cpm)}</td>
-                      <td className={shell.num}>{formatRatioMoney(c.cpc)}</td>
-                      <td className={shell.num}>{formatSignedMoney(c.attributed_amount)}</td>
-                      <td className={shell.num}>{formatInt(c.attributed_units)}</td>
-                      <td className={shell.num}>{formatRoas(c.roas)}</td>
-                    </tr>
-                    {expanded && <TrendRow campaign={c} report={shown} />}
-                  </Fragment>
-                );
-              })}
-          </tbody>
-          {!loading && visible.length > 0 && (
-            <tfoot>
-              <tr>
-                <td>Total</td>
-                <td className={shell.muted}>{`${formatInt(visible.length)} camp.`}</td>
-                <td className={`${shell.muted} ${styles.nowrap}`}>
-                  {`${formatInt(visible.filter((c) => c.status === 'active').length)} act. · ${formatInt(
-                    visible.filter((c) => c.status === 'paused').length,
-                  )} paus.`}
-                </td>
-                <td className={shell.muted}>—</td>
-                <td className={shell.num}>{formatSignedMoney(totals.cost)}</td>
-                <td className={shell.num}>{formatInt(totals.prints)}</td>
-                <td className={shell.num}>{formatInt(totals.reach)}</td>
-                <td className={shell.num}>{formatInt(totals.clicks)}</td>
-                <td className={shell.num}>{formatCtr(totals.ctr)}</td>
-                <td className={shell.num}>{formatRatioMoney(totals.cpm)}</td>
-                <td className={shell.num}>{formatRatioMoney(totals.cpc)}</td>
-                <td className={shell.num}>{formatSignedMoney(totals.attributed_amount)}</td>
-                <td className={shell.num}>{formatInt(totals.attributed_units)}</td>
-                <td className={shell.num}>{formatRoas(totals.roas)}</td>
-              </tr>
-            </tfoot>
-          )}
-        </table>
+          </table>
+        </PhoneTable>
         {!loading && campaigns.length > 0 && (
           <p className={styles.tableFoot}>
             Mostrando <strong>{formatInt(visible.length)}</strong> de <strong>{formatInt(campaigns.length)}</strong>{' '}

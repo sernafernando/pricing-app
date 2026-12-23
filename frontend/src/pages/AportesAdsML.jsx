@@ -15,6 +15,7 @@ import { usePermisos } from '../contexts/PermisosContext';
 import api from '../services/api';
 import ModalTesla from '../components/ModalTesla';
 import { SegmentedControl, StatusPill } from '../components/kit';
+import PhoneTable from '../components/kit/PhoneTable';
 import AportesAdsMLForm from './AportesAdsMLForm';
 import AportesPorAporte from './AportesPorAporte';
 import { apiErrorMessage } from '../utils/apiErrorMessage';
@@ -349,7 +350,7 @@ export default function AportesAdsML() {
             </div>
           )}
 
-          <div className={styles.tableCard}>
+          <PhoneTable className={styles.tableCard} hint>
             <table className={`${styles.table} ${styles.campaignTable}`}>
               <thead>
                 <tr>
@@ -460,7 +461,7 @@ export default function AportesAdsML() {
                 </tfoot>
               )}
             </table>
-          </div>
+          </PhoneTable>
 
           <p className={styles.footnote}>
             <Info size={14} aria-hidden="true" /> El aporte de monto fijo se reparte por costo entre los días del rango.
