@@ -1,0 +1,219 @@
+/* The mail list grouped by conversation: the rows of MailBandeja.module.css, plus the arrow, the count and the replies
+   indented under the mail they answer. */
+
+.lista {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-right: 1px solid var(--border-color);
+  overflow-y: auto;
+  overflow-anchor: none; /* the component keeps the row in view itself, on every browser */
+}
+
+.item {
+  display: flex;
+  align-items: stretch;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.check {
+  display: flex;
+  align-items: flex-start;
+  padding: var(--spacing-md) 0 0 var(--spacing-sm);
+  cursor: pointer;
+}
+
+.flecha {
+  flex: none;
+  display: flex;
+  justify-content: center;
+  width: 24px;
+  padding: var(--spacing-md) 0 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-tertiary);
+}
+
+button.flecha {
+  cursor: pointer;
+}
+
+button.flecha:hover {
+  color: var(--text-primary);
+}
+
+.fila {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: var(--spacing-md) var(--spacing-md) var(--spacing-md) var(--spacing-sm);
+  border: 0;
+  background: var(--bg-primary);
+  color: var(--text-secondary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--duration-150) var(--ease-out);
+}
+
+.fila:hover {
+  background: var(--bg-hover);
+}
+
+.fila:focus-visible,
+.flecha:focus-visible {
+  outline: 2px solid var(--brand-primary);
+  outline-offset: -2px;
+}
+
+/* A reply: indented by how deep it answers, one line of sender and one of text. */
+.hija .check {
+  padding-left: calc(var(--spacing-sm) + 24px + (var(--nivel) - 1) * 14px);
+  padding-top: var(--spacing-sm);
+}
+
+.hija .fila {
+  padding-top: var(--spacing-sm);
+  padding-bottom: var(--spacing-sm);
+  border-left: 1px solid var(--border-color);
+  margin-left: var(--spacing-sm);
+}
+
+.arriba,
+.asunto {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.arriba svg,
+.asunto svg {
+  flex: none;
+  color: var(--text-tertiary);
+}
+
+.de,
+.corte,
+.extracto {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.cuenta {
+  flex: none;
+  min-width: 20px;
+  padding: 0 6px;
+  border-radius: var(--radius-full);
+  background: var(--bg-tertiary);
+  color: var(--text-secondary);
+  font-size: var(--font-xs);
+  font-variant-numeric: tabular-nums;
+  line-height: 18px;
+  text-align: center;
+}
+
+.sinLeer {
+  flex: none;
+  color: var(--brand-primary);
+  font-size: var(--font-xs);
+  font-weight: var(--font-semibold);
+}
+
+.carpeta {
+  flex: none;
+  max-width: 40%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--text-tertiary);
+  font-size: var(--font-xs);
+}
+
+.fecha {
+  flex: none;
+  margin-left: auto;
+  color: var(--text-tertiary);
+  font-size: var(--font-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.extracto {
+  color: var(--text-tertiary);
+}
+
+.cuentaCliente {
+  display: flex;
+  margin-top: 6px;
+}
+
+/* What the search or filter matched, apart from unread (brand bar on the left): a warning-toned bar on the right. */
+.coincide {
+  box-shadow: inset -3px 0 0 var(--warning);
+}
+
+.coinciden {
+  color: var(--text-secondary);
+  font-size: var(--font-xs);
+}
+
+.noLeido {
+  background: color-mix(in srgb, var(--brand-primary) 7%, var(--bg-primary));
+}
+
+.noLeido::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 3px;
+  background: var(--brand-primary);
+}
+
+.noLeido .de {
+  color: var(--text-primary);
+  font-weight: var(--font-semibold);
+}
+
+.noLeido .asunto {
+  color: var(--text-primary);
+  font-weight: var(--font-medium);
+}
+
+.noLeido .fecha {
+  color: var(--brand-primary);
+  font-weight: var(--font-semibold);
+}
+
+.activa,
+.activa:hover {
+  background: var(--bg-secondary);
+  outline: 1px solid var(--border-secondary);
+  outline-offset: -1px;
+}
+
+.aviso {
+  padding: var(--spacing-sm) var(--spacing-md);
+  border-bottom: 1px solid var(--border-color);
+  color: var(--error);
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}

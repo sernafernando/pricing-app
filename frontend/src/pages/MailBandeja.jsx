@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useLocation, useSearchParams } from 'react-router-dom';
 import {
   ChevronLeft,
@@ -18,8 +18,12 @@ import api from '../services/api';
 import Redactar from '../components/mail/Redactar';
 import AccionesMasivas from '../components/mail/AccionesMasivas';
 import ArbolCarpetas from '../components/mail/ArbolCarpetas';
+import LectorConversacion from '../components/mail/LectorConversacion';
+import ListaConversaciones from '../components/mail/ListaConversaciones';
 import MailLector from '../components/mail/MailLector';
 import PanelLector from '../components/mail/PanelLector';
+import { claveDe, conLeidos, filasDe } from '../components/mail/conversaciones';
+import { fechaCorta } from '../components/mail/formato';
 import { downloadAttachment } from '../components/mail/downloadAttachment';
 import CuentaTag from '../components/mail/CuentaTag';
 import FirmaForm from '../components/mail/FirmaForm';
@@ -38,15 +42,6 @@ const CARPETAS = [
   { key: 'enviados', label: 'Enviados', Icono: Send },
 ];
 
-// The list shows the hour for today's mail and the day otherwise: the column stays narrow and scannable.
-const fechaCorta = (iso) => {
-  if (!iso) return '';
-  const d = new Date(iso);
-  const hoy = new Date();
-  return d.toDateString() === hoy.toDateString()
-    ? d.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' })
-    : d.toLocaleDateString('es-AR', { day: 'numeric', month: 'short' });
-};
 const remitente = (m) => (m.entrante ? m.de_nombre || m.de : `Para: ${(m.para || []).join(', ')}`);
 
 // The list's filters as API params, in a fixed order; also what "select every mail of this filter" sends.
@@ -62,17 +57,6 @@ const parametros = (filtros) => {
 };
 
 const asuntoRespuesta = (asunto) => (/^re:/i.test(asunto || '') ? asunto : `Re: ${asunto || ''}`.trim());
-
-// The page with those mails read, and its own unread count (Recibidos shows it while the folder tree never loaded).
-const conLeidos = (pagina, ids) => {
-  const nuevos = pagina.mensajes.filter((m) => ids.has(m.id) && m.leido === false);
-  if (nuevos.length === 0) return pagina;
-  return {
-    ...pagina,
-    no_leidos: Math.max(0, (pagina.no_leidos || 0) - nuevos.filter((m) => m.entrante).length),
-    mensajes: pagina.mensajes.map((m) => (nuevos.includes(m) ? { ...m, leido: true } : m)),
-  };
-};
 
 // CRM → Mail: the mail of the mailboxes assigned to me (mail.ver); with mail.escribir, write, reply and my drafts.
 // Three panes (owner 15/12, direction A): folders with the unread count, the list, and the open mail; the composer
@@ -117,6 +101,23 @@ export default function MailBandeja() {
   };
   useSSEChannel('mail:nuevo', alLlegar, { onOpen: ponerseAlDia });
   const [abierto, setAbierto] = useState(null);
+  // "Agrupar por conversación" (odd/tasks/mail-conversaciones.md S5): each user's own choice, off until they tick it.
+  const [agrupar, setAgrupar] = useState(false);
+  const [cambiando, setCambiando] = useState(false);
+  const [conversacion, setConversacion] = useState(null); // open in the reader: {llave, mensajeId, enfocar, foco}
+  const [errorVista, setErrorVista] = useState(null); // apart from `error`, which every load clears
+  const [irA, setIrA] = useState(null); // {id, agrupar}: the mail to bring into view after switching
+  const eligioVista = useRef(false); // ticked or unticked already: the saved choice, still on its way, no longer counts
+  const cargas = useRef(0);
+  const columna = useRef(null);
+  // What the lists said of each mail: {clave (grouped only), enviado, buzon_id}, for a selection across pages.
+  const [conocidos, setConocidos] = useState(() => new Map());
+  useEffect(() => {
+    api
+      .get('/mail/preferencias')
+      .then(({ data }) => data?.agrupar === true && !eligioVista.current && setAgrupar(true))
+      .catch(() => {}); // the plain list, as always
+  }, []);
   const [error, setError] = useState(null);
 
   useEffect(() => {
@@ -128,14 +129,24 @@ export default function MailBandeja() {
 
   useEffect(() => {
     const ordenados = { ...parametros(filtros), offset, limit: LIMITE };
-    let vigente = true; // a slow answer to earlier filters (one mailbox) must not replace this list ("Todos")
+    let vigente = true; // a slow answer to earlier filters, or for the other view, must not replace this list
     const t = setTimeout(() => {
       leidosRef.current = new Set();
       api
-        .get('/mail/mensajes', { params: ordenados })
+        .get(agrupar ? '/mail/conversaciones' : '/mail/mensajes', { params: ordenados })
         .then(({ data }) => {
           if (!vigente) return;
-          setPagina(conLeidos(data, leidosRef.current));
+          cargas.current += 1;
+          setPagina(
+            conLeidos(agrupar ? { mensajes: [], ...data, carga: cargas.current, vista: JSON.stringify(ordenados) } : data, leidosRef.current),
+          );
+          setConocidos((antes) => {
+            const c = new Map(antes);
+            for (const x of data.conversaciones || [])
+              for (const id of x.ids) c.set(id, { clave: claveDe(x), enviado: x.ids_enviados.includes(id), buzon_id: x.buzon_id });
+            for (const m of data.mensajes || []) c.set(m.id, { ...c.get(m.id), enviado: !m.entrante, buzon_id: m.buzon_id });
+            return c;
+          });
           setError(null);
         })
         .catch(() => vigente && setError('No se pudo cargar el mail'));
@@ -144,7 +155,17 @@ export default function MailBandeja() {
       vigente = false;
       clearTimeout(t);
     };
-  }, [filtros, offset, version]);
+  }, [filtros, offset, version, agrupar]);
+
+  // The list on screen is the one loaded, which may still be the other view's for a moment.
+  const agrupada = Boolean(pagina.conversaciones);
+  useLayoutEffect(() => {
+    if (!irA || irA.agrupar !== agrupada) return;
+    const ul = columna.current?.querySelector('ul');
+    const fila = [...(ul?.querySelectorAll('li[data-ids]') || [])].find((li) => li.dataset.ids.split(' ').includes(String(irA.id)));
+    if (fila) ul.scrollTop += fila.getBoundingClientRect().top - ul.getBoundingClientRect().top;
+    setIrA(null);
+  }, [pagina, agrupada, irA]);
 
   // Bulk actions (mail-acciones-masivas S1): the selected mail ids; a filter change starts over.
   const [seleccion, setSeleccion] = useState(() => new Set());
@@ -156,12 +177,38 @@ export default function MailBandeja() {
       else nueva.add(id);
       return nueva;
     });
-  const idsPagina = pagina.mensajes.map((m) => m.id);
+  const seleccionar = (ids, marcar) =>
+    setSeleccion((s) => {
+      const nueva = new Set(s);
+      ids.forEach((id) => (marcar ? nueva.add(id) : nueva.delete(id)));
+      return nueva;
+    });
+  const idsPagina = agrupada ? pagina.conversaciones.flatMap((c) => c.ids) : pagina.mensajes.map((m) => m.id);
   const paginaEntera = idsPagina.length > 0 && idsPagina.every((id) => seleccion.has(id));
+  const [delFiltro, setDelFiltro] = useState(null); // the last "select the whole filter": good while nothing else is ticked
+  const todoElFiltro = delFiltro?.ids === seleccion ? delFiltro : null;
+  const faltanDelFiltro = agrupada
+    ? pagina.total > pagina.conversaciones.length && !todoElFiltro
+    : pagina.total > idsPagina.length && seleccion.size < pagina.total;
+  const seleccionados = agrupada ? [...seleccion].map((id) => conocidos.get(id)) : [];
+  // Of how many conversations the ticked mail is; null when some of it was ticked where that is not known.
+  const conversacionesElegidas = () => {
+    if (todoElFiltro) return todoElFiltro.conversaciones;
+    return seleccionados.every((m) => m?.clave) ? new Set(seleccionados.map((m) => m.clave)).size : null;
+  };
   const seleccionarFiltro = async () => {
     try {
-      const { data } = await api.get('/mail/seleccion', { params: parametros(filtros) });
-      setSeleccion(new Set(data.ids));
+      const { data } = await api.get(agrupada ? '/mail/seleccion-conversaciones' : '/mail/seleccion', { params: parametros(filtros) });
+      const ids = new Set(data.ids);
+      setSeleccion(ids);
+      if (!agrupada) return;
+      setDelFiltro({ ids, conversaciones: data.conversaciones });
+      const enviados = new Set(data.ids_enviados);
+      setConocidos((antes) => {
+        const c = new Map(antes);
+        for (const id of data.ids) c.set(id, { ...c.get(id), enviado: enviados.has(id) });
+        return c;
+      });
     } catch {
       setError('No se pudo seleccionar todo el filtro');
     }
@@ -170,6 +217,10 @@ export default function MailBandeja() {
   const buzonUnico = (() => {
     if (filtros.buzon_id) return Number(filtros.buzon_id);
     if (buzones.length === 1) return buzones[0].id;
+    if (agrupada) {
+      const suyos = new Set(seleccionados.map((m) => m?.buzon_id));
+      return suyos.size === 1 ? [...suyos][0] || null : null;
+    }
     const deSeleccion = pagina.mensajes.filter((m) => seleccion.has(m.id));
     const distintos = new Set(deSeleccion.map((m) => m.buzon_id));
     return deSeleccion.length === seleccion.size && distintos.size === 1 ? [...distintos][0] : null;
@@ -185,16 +236,22 @@ export default function MailBandeja() {
   // A bulk action's change in the unread circles, before the server answers.
   const anticiparAccion = (url, { ids, leido, carpeta }) =>
     conteo.anticipar(
-      pagina.mensajes.filter((m) => ids.includes(m.id)),
+      filasDe(pagina).filter((m) => ids.includes(m.id)),
       { leido, carpeta, borrar: url.endsWith('/borrar') },
     );
 
+  // Opening a mail reads it: the circles change at once. Null when it was read already.
+  const anticiparLectura = (id) => {
+    const fila = filasDe(pagina).find((m) => m.id === id);
+    return fila?.leido === true ? null : conteo.anticipar(fila ? [fila] : [], { leido: true });
+  };
+
   const abrir = async (id) => {
-    const fila = pagina.mensajes.find((m) => m.id === id);
-    const terminar = fila?.leido === true ? null : conteo.anticipar(fila ? [fila] : [], { leido: true });
+    const terminar = anticiparLectura(id);
     try {
       const { data } = await api.get(`/mail/mensajes/${id}`);
       setAbierto(data);
+      setConversacion(null); // grouped, its conversation replaces the one open
       setError(null);
       // Opening it marks it read (the server gets its \Seen on the next sync): the list shows it without a reload.
       marcarLeidos([id]);
@@ -208,6 +265,77 @@ export default function MailBandeja() {
   useEffect(() => {
     if (pedido) abrir(Number(pedido));
   }, [pedido, visita]); // open the mail the link names, each time it is followed
+
+  // Grouped: the reader holds the whole conversation. A mail opened before the switch (or by its address) opens there.
+  const leyendo =
+    conversacion || (agrupar && abierto ? { llave: `mail-${abierto.id}`, mensajeId: abierto.id, enfocar: 1, foco: abierto.id } : null);
+  const deLaPagina = (id) => pagina.conversaciones?.find((c) => c.ids.includes(id));
+  const abrirConversacion = (c, mensajeId) => {
+    const misma = leyendo && c.ids.includes(leyendo.mensajeId);
+    const id = mensajeId ?? c.ids[c.ids.length - 1];
+    setError(null);
+    setAbierto(null);
+    setConversacion({
+      llave: misma ? leyendo.llave : `${claveDe(c)}-${id}`,
+      mensajeId: id,
+      enfocar: mensajeId === null ? 0 : (leyendo?.enfocar || 0) + 1,
+      foco: id,
+    });
+  };
+  const suya = leyendo && deLaPagina(leyendo.foco);
+  const abierta = suya ? { clave: claveDe(suya), mensajeId: leyendo.foco } : null;
+  const cerrarLector = () => {
+    setAbierto(null);
+    setConversacion(null);
+  };
+  // INBOX goes unmarked: only the mail of another folder says which one.
+  const nombreCarpeta = (m) => {
+    if (m.carpeta === 'INBOX') return '';
+    const c = conteo.carpetas.find((x) => x.buzon_id === m.buzon_id && x.nombre === m.carpeta);
+    if (c?.enviados || (!c && !m.entrante)) return 'Enviados';
+    return c?.delimitador ? m.carpeta.split(c.delimitador).pop() : m.carpeta || '';
+  };
+
+  // The mail that keeps its place when the view changes: the open one if it is in the list, or the first row in view.
+  const mailDeReferencia = () => {
+    const ul = columna.current?.querySelector('ul');
+    const filas = [...(ul?.querySelectorAll('li[data-ids]') || [])];
+    const abiertoId = leyendo?.foco ?? abierto?.id;
+    if (idsPagina.includes(abiertoId)) return abiertoId;
+    const arriba = ul?.getBoundingClientRect().top;
+    const fila = filas.find((li) => li.getBoundingClientRect().bottom > arriba) || filas[0];
+    if (!fila) return null;
+    const id = Number(fila.dataset.ids.split(' ').pop());
+    return deLaPagina(id)?.coincidencias.at(-1) ?? id;
+  };
+  const cambiarVista = async (valor) => {
+    eligioVista.current = true;
+    const id = mailDeReferencia();
+    setCambiando(true);
+    setErrorVista(null);
+    let lugar = null;
+    if (id) {
+      try {
+        const { data } = await api.get('/mail/posicion', { params: { mensaje_id: id, agrupar: valor, ...parametros(filtros) } });
+        lugar = data.offset;
+      } catch {
+        // without its place, the new view starts at the top
+      }
+    }
+    if (!valor && leyendo) {
+      setConversacion(null);
+      abrir(leyendo.foco);
+    }
+    setOffset(Math.floor((lugar ?? 0) / LIMITE) * LIMITE);
+    setIrA(lugar === null ? null : { id, agrupar: valor });
+    setAgrupar(valor);
+    setCambiando(false);
+    try {
+      await api.put('/mail/preferencias', { agrupar: valor });
+    } catch {
+      setErrorVista('No se pudo guardar cómo ver la lista: la próxima vez se abre como antes');
+    }
+  };
 
   const verBorradores = async () => {
     if (borradores) {
@@ -230,20 +358,20 @@ export default function MailBandeja() {
     }));
   };
 
-  const bajar = async (adjunto) => {
+  const bajar = async (mensajeId, adjunto) => {
     try {
-      await downloadAttachment(abierto.id, adjunto, 'No se pudo bajar el adjunto');
+      await downloadAttachment(mensajeId, adjunto, 'No se pudo bajar el adjunto');
     } catch (err) {
       setError(err.message);
     }
   };
 
-  const responder = () =>
+  const responder = (mail) =>
     setRedactando({
-      buzon_id: abierto.buzon_id,
-      para: abierto.contraparte ? [abierto.contraparte] : [],
-      asunto: asuntoRespuesta(abierto.asunto),
-      en_respuesta_a: abierto.id,
+      buzon_id: mail.buzon_id,
+      para: mail.contraparte ? [mail.contraparte] : [],
+      asunto: asuntoRespuesta(mail.asunto),
+      en_respuesta_a: mail.id,
     });
 
   const recibidosSinLeer = conteo.recibidos(filtros.buzon_id) ?? pagina.no_leidos; // the list's own, without the tree
@@ -264,6 +392,37 @@ export default function MailBandeja() {
         </span>
       )}
     </button>
+  );
+
+  const pie = (
+    <>
+      {idsPagina.length === 0 && <li className={styles.vacio}>No hay mails</li>}
+      {pagina.total > LIMITE && (
+        <li className={styles.paginas}>
+          <span className={styles.paginasTexto}>
+            {offset + 1}–{Math.min(offset + LIMITE, pagina.total)} de {pagina.total}
+          </span>
+          <button
+            type="button"
+            className={styles.paginaBoton}
+            aria-label="Anteriores"
+            disabled={offset === 0}
+            onClick={() => setOffset(Math.max(0, offset - LIMITE))}
+          >
+            <ChevronLeft size={16} />
+          </button>
+          <button
+            type="button"
+            className={styles.paginaBoton}
+            aria-label="Siguientes"
+            disabled={offset + LIMITE >= pagina.total}
+            onClick={() => setOffset(offset + LIMITE)}
+          >
+            <ChevronRight size={16} />
+          </button>
+        </li>
+      )}
+    </>
   );
 
   return (
@@ -307,9 +466,9 @@ export default function MailBandeja() {
         )}
       </header>
 
-      {error && (
+      {(error || errorVista) && (
         <div className={styles.error} role="alert">
-          {error}
+          {error || errorVista}
         </div>
       )}
 
@@ -362,33 +521,34 @@ export default function MailBandeja() {
             {borradores.length === 0 && <li className={styles.vacio}>No tenés borradores</li>}
           </ul>
         ) : (
-          <div className={styles.columnaLista}>
-            {pagina.mensajes.length > 0 && (
-              <div className={styles.seleccionBarra}>
+          <div ref={columna} className={styles.columnaLista}>
+            <div className={styles.seleccionBarra}>
+              {idsPagina.length > 0 && (
                 <label className={styles.check}>
                   <input
                     type="checkbox"
                     aria-label="Seleccionar todos"
                     checked={paginaEntera}
-                    onChange={() =>
-                      setSeleccion((s) => {
-                        const nueva = new Set(s);
-                        idsPagina.forEach((id) => (paginaEntera ? nueva.delete(id) : nueva.add(id)));
-                        return nueva;
-                      })
-                    }
+                    onChange={() => seleccionar(idsPagina, !paginaEntera)}
                   />
                 </label>
-                {paginaEntera && pagina.total > idsPagina.length && seleccion.size < pagina.total && (
-                  <button type="button" className={styles.seleccionarFiltro} onClick={seleccionarFiltro}>
-                    Seleccionar los {pagina.total} de este filtro
-                  </button>
-                )}
-              </div>
-            )}
+              )}
+              {paginaEntera && faltanDelFiltro && (
+                <button type="button" className={styles.seleccionarFiltro} onClick={seleccionarFiltro}>
+                  {agrupada ? `Seleccionar las ${pagina.total} conversaciones` : `Seleccionar los ${pagina.total} de este filtro`}
+                </button>
+              )}
+              <label className={styles.agrupar}>
+                <input type="checkbox" checked={agrupar} disabled={cambiando} onChange={(e) => cambiarVista(e.target.checked)} />
+                Agrupar por conversación
+              </label>
+            </div>
             {seleccion.size > 0 && (
               <AccionesMasivas
                 ids={[...seleccion]}
+                agrupado={agrupada}
+                conversaciones={agrupada ? conversacionesElegidas() : null}
+                enviados={seleccionados.filter((m) => m?.enviado).length}
                 buzonUnico={buzonUnico}
                 puedeEscribir={puedeEscribir}
                 puedeVincular={puedeVincular}
@@ -399,89 +559,100 @@ export default function MailBandeja() {
                 }}
                 onQuitados={(ids) => {
                   if (abierto && ids.includes(abierto.id)) setAbierto(null);
+                  if (!leyendo || !ids.includes(leyendo.mensajeId)) return;
+                  // The rest of the conversation stays open.
+                  const resto = (deLaPagina(leyendo.mensajeId)?.ids || []).filter((id) => !ids.includes(id));
+                  const id = resto[resto.length - 1];
+                  setConversacion(id ? { ...leyendo, mensajeId: id, enfocar: 0, foco: id } : null);
                 }}
                 onLimpiar={() => setSeleccion(new Set())}
               />
             )}
-            <ul className={styles.lista} aria-label="Mails">
-              {pagina.mensajes.map((m) => {
-                const noLeido = m.leido === false;
-                return (
-                  <li key={m.id} className={styles.filaSeleccionable}>
-                    <label className={styles.check}>
-                      <input
-                        type="checkbox"
-                        aria-label={`Seleccionar ${m.asunto || '(sin asunto)'}`}
-                        checked={seleccion.has(m.id)}
-                        onChange={() => alternar(m.id)}
-                      />
-                    </label>
-                    <button
-                      type="button"
-                      className={`${styles.fila} ${abierto?.id === m.id ? styles.filaActiva : ''} ${noLeido ? styles.noLeido : ''}`}
-                      data-leido={noLeido ? 'false' : 'true'}
-                      onClick={() => abrir(m.id)}
-                    >
-                      {noLeido && <span className={styles.srOnly}>No leído</span>}
-                      <span className={styles.filaArriba}>
-                        <span className={styles.remitente}>{remitente(m)}</span>
-                        <span className={styles.fecha}>{fechaCorta(m.fecha)}</span>
-                      </span>
-                      <span className={styles.asunto}>
-                        {!m.entrante && <Send size={12} aria-label="Enviado" />}
-                        <span className={styles.asuntoTexto}>{m.asunto || '(sin asunto)'}</span>
-                        {m.tiene_adjuntos && <Paperclip size={12} aria-label="Con adjuntos" />}
-                      </span>
-                      <span className={styles.extracto}>{m.extracto}</span>
-                      {m.vinculo && (
-                        <span className={styles.filaCuenta}>
-                          <CuentaTag vinculo={m.vinculo} />
+            {agrupada ? (
+              <ListaConversaciones
+                conversaciones={pagina.conversaciones}
+                carga={pagina.carga}
+                vista={pagina.vista}
+                seleccion={seleccion}
+                onSeleccionar={seleccionar}
+                abierta={abierta}
+                onAbrir={abrirConversacion}
+                nombreCarpeta={nombreCarpeta}
+              >
+                {pie}
+              </ListaConversaciones>
+            ) : (
+              <ul className={styles.lista} aria-label="Mails">
+                {pagina.mensajes.map((m) => {
+                  const noLeido = m.leido === false;
+                  return (
+                    <li key={m.id} data-ids={m.id} className={styles.filaSeleccionable}>
+                      <label className={styles.check}>
+                        <input
+                          type="checkbox"
+                          aria-label={`Seleccionar ${m.asunto || '(sin asunto)'}`}
+                          checked={seleccion.has(m.id)}
+                          onChange={() => alternar(m.id)}
+                        />
+                      </label>
+                      <button
+                        type="button"
+                        className={`${styles.fila} ${abierto?.id === m.id ? styles.filaActiva : ''} ${noLeido ? styles.noLeido : ''}`}
+                        data-leido={noLeido ? 'false' : 'true'}
+                        onClick={() => abrir(m.id)}
+                      >
+                        {noLeido && <span className={styles.srOnly}>No leído</span>}
+                        <span className={styles.filaArriba}>
+                          <span className={styles.remitente}>{remitente(m)}</span>
+                          <span className={styles.fecha}>{fechaCorta(m.fecha)}</span>
                         </span>
-                      )}
-                    </button>
-                  </li>
-                );
-              })}
-              {pagina.mensajes.length === 0 && <li className={styles.vacio}>No hay mails</li>}
-              {pagina.total > LIMITE && (
-                <li className={styles.paginas}>
-                  <span className={styles.paginasTexto}>
-                    {offset + 1}–{Math.min(offset + LIMITE, pagina.total)} de {pagina.total}
-                  </span>
-                  <button
-                    type="button"
-                    className={styles.paginaBoton}
-                    aria-label="Anteriores"
-                    disabled={offset === 0}
-                    onClick={() => setOffset(Math.max(0, offset - LIMITE))}
-                  >
-                    <ChevronLeft size={16} />
-                  </button>
-                  <button
-                    type="button"
-                    className={styles.paginaBoton}
-                    aria-label="Siguientes"
-                    disabled={offset + LIMITE >= pagina.total}
-                    onClick={() => setOffset(offset + LIMITE)}
-                  >
-                    <ChevronRight size={16} />
-                  </button>
-                </li>
-              )}
-            </ul>
+                        <span className={styles.asunto}>
+                          {!m.entrante && <Send size={12} aria-label="Enviado" />}
+                          <span className={styles.asuntoTexto}>{m.asunto || '(sin asunto)'}</span>
+                          {m.tiene_adjuntos && <Paperclip size={12} aria-label="Con adjuntos" />}
+                        </span>
+                        <span className={styles.extracto}>{m.extracto}</span>
+                        {m.vinculo && (
+                          <span className={styles.filaCuenta}>
+                            <CuentaTag vinculo={m.vinculo} />
+                          </span>
+                        )}
+                      </button>
+                    </li>
+                  );
+                })}
+                {pie}
+              </ul>
+            )}
           </div>
         )}
 
-        <PanelLector abierto={Boolean(abierto)} filtros={filtros} onVolver={() => setAbierto(null)}>
-          {abierto ? (
+        <PanelLector abierto={Boolean(leyendo || abierto)} filtros={filtros} onVolver={cerrarLector}>
+          {leyendo ? (
+            <LectorConversacion
+              key={leyendo.llave}
+              mensajeId={leyendo.mensajeId}
+              enfocar={leyendo.enfocar}
+              version={version}
+              nombreCarpeta={nombreCarpeta}
+              puedeResponder={puedeEscribir}
+              onResponder={responder}
+              onCerrar={cerrarLector}
+              onVinculado={() => setVersion((v) => v + 1)}
+              onBajar={bajar}
+              onAbrir={anticiparLectura}
+              onLeido={(id) => marcarLeidos([id])}
+              onFoco={(id) => setConversacion({ ...leyendo, foco: id })}
+            />
+          ) : abierto ? (
             <MailLector
               mensaje={abierto}
               puedeResponder={puedeEscribir}
-              onResponder={responder}
-              onCerrar={() => setAbierto(null)}
+              onResponder={() => responder(abierto)}
+              onCerrar={cerrarLector}
               onVinculado={vinculado}
               onAbrir={abrir}
-              onBajar={bajar}
+              onBajar={(adjunto) => bajar(abierto.id, adjunto)}
             />
           ) : (
             <div className={styles.lectorVacio}>

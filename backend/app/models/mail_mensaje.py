@@ -59,6 +59,9 @@ class MailMensaje(Base):
     referencias = Column(Text, nullable=True)
     # The thread: the first Message-ID of References, else In-Reply-To, else its own Message-ID.
     hilo_id = Column(String(255), nullable=True, index=True)
+    # The conversation of the grouped list, only when it differs from `hilo_id`: a mail of the mailbox whose ids chain
+    # joins two threads (`conversaciones.enlazar`). `hilo_id` stays: the CRM joins threads across mailboxes by it.
+    conversacion = Column(String(255), nullable=True)
     entrante = Column(Boolean, nullable=False)  # the Sent folder = sent, every other folder = received
     de = Column(String(320), nullable=True, index=True)  # lower-cased address
     de_nombre = Column(String(255), nullable=True)
@@ -112,3 +115,12 @@ class MailAdjunto(Base):
     nombre = Column(String(255), nullable=True)
     tipo = Column(String(255), nullable=True)
     tamano = Column(Integer, nullable=True)
+
+
+class MailPreferencia(Base):
+    """What a user chose for their own Mail screen. No row: the defaults."""
+
+    __tablename__ = "mail_preferencias"
+
+    usuario_id = Column(Integer, ForeignKey("usuarios.id", ondelete="CASCADE"), primary_key=True)
+    agrupar = Column(Boolean, nullable=False, default=False, server_default="false")  # "Agrupar por conversación"

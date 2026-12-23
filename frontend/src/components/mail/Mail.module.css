@@ -576,15 +576,140 @@
   font-size: var(--font-xs);
 }
 
+/* ---------- A whole conversation in the reader ---------- */
+.conversacionTitulo {
+  margin-bottom: 0;
+}
+
+.conversacionCuenta {
+  color: var(--text-tertiary);
+  font-size: var(--font-sm);
+  font-weight: var(--font-normal);
+  white-space: nowrap;
+}
+
+.conversacionError {
+  padding: var(--spacing-sm) var(--spacing-lg);
+  color: var(--error);
+}
+
+.conversacionMail {
+  flex: none;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.conversacionLinea {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  padding-right: var(--spacing-lg);
+}
+
+.conversacionPliegue {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--spacing-sm);
+  min-width: 0;
+  min-height: 48px;
+  padding: 0 0 0 var(--spacing-lg);
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.conversacionPliegue:hover {
+  background: var(--bg-hover);
+}
+
+.conversacionPliegue:focus-visible {
+  outline: 2px solid var(--brand-primary);
+  outline-offset: -2px;
+}
+
+.conversacionPliegue svg {
+  flex: none;
+  color: var(--text-tertiary);
+}
+
+.conversacionDe {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--text-primary);
+}
+
+.conversacionNoLeido .conversacionDe {
+  font-weight: var(--font-semibold);
+}
+
+.conversacionNoLeido .fecha {
+  color: var(--brand-primary);
+  font-weight: var(--font-semibold);
+}
+
+.conversacionCarpeta {
+  flex: none;
+  color: var(--text-tertiary);
+  font-size: var(--font-xs);
+}
+
+.conversacionExtracto {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--text-tertiary);
+}
+
+.conversacionRemite {
+  min-width: 0;
+  padding: 0 var(--spacing-lg);
+}
+
+.conversacionRemite .remiteLinea {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+/* On a phone "Responder" goes under the sender, which keeps the whole line. */
+@media (max-width: 600px) {
+  .conversacionLinea {
+    flex-wrap: wrap;
+  }
+
+  .conversacionPliegue {
+    flex-basis: 100%;
+  }
+
+  .conversacionLinea .boton {
+    margin: 0 0 var(--spacing-sm) var(--spacing-lg);
+  }
+}
+
 /* On a phone the reader's subject and the sender's lines take the whole width, with the buttons above. */
 @media (max-width: 600px) {
   .lectorTitulo {
     flex-flow: column-reverse nowrap;
     align-items: stretch;
-  }
-
-  .lectorAcciones {
-    justify-content: flex-end;
   }
 
   .remiteLinea {
@@ -595,6 +720,7 @@
   /* Anchored to the row of buttons, not to its own: that one is too close to the left edge. */
   .lectorAcciones {
     position: relative;
+    justify-content: flex-end;
   }
 
   .lectorAcciones .vincular {

@@ -20,6 +20,17 @@ Muestra el mail de los buzones de la empresa que tenés asignados, con todas sus
 - Los adjuntos se bajan tocando su nombre: se traen del servidor en ese momento.
 - **Conversación** lista los mails del mismo hilo; tocá uno para abrirlo.
 
+### Agrupar por conversación
+
+- El tilde **Agrupar por conversación**, arriba de la lista, junta en una sola fila cada mail con sus respuestas. Viene apagado: sin tildarlo, la lista es la de siempre. Pricing recuerda lo que elegiste, también en otra computadora, y no cambia lo que ven los demás. Al tildarlo o destildarlo seguís en el mismo lugar, con el mail abierto, los filtros y lo que tenías marcado.
+- Cada fila muestra quiénes participan, el asunto, cuántos mails tiene, cuántos están sin leer y la fecha del último. Entran también los que mandaron ustedes (**Enviados**) y los de otras carpetas del mismo buzón; al lado de cada uno dice en qué carpeta está. Los de Papelera y Spam no se suman.
+- La **flecha** abre los mails debajo, cada respuesta corrida a la derecha del mail que contesta. Con el teclado: arriba y abajo cambian de fila, derecha abre, izquierda cierra y Enter la muestra. Moverse por la lista no marca nada como leído.
+- Al tocar una conversación se ven todos sus mails en orden a la derecha: abiertos los que no leíste (o el último, si leíste todo) y los demás plegados en una línea. Tocá uno para abrirlo o plegarlo. Solo queda leído el que se abre. **Responder** contesta ese mail.
+- Si buscás o filtrás, aparece toda conversación que tenga al menos un mail que coincida, con una barra a la derecha en los que coinciden. Las páginas cuentan conversaciones.
+- La casilla de una conversación **cerrada** marca todos sus mails; con la conversación **abierta**, cada casilla marca solo ese mail. Arriba dice cuántos mails son y de cuántas conversaciones. **Borrar** siempre pregunta antes.
+- Al **Mover** una conversación, los mails que mandaron ustedes quedan en Enviados; antes de mover te dice cuántos se mueven y cuántos quedan. Para mover uno enviado, destildá **Agrupar por conversación** y movelo desde la lista.
+- Los mails se agrupan por las respuestas, no por el asunto: dos mails con el mismo asunto que no se contestan quedan separados.
+
 ### Responder y escribir
 
 Con el permiso **Enviar mail** (mail.escribir):
@@ -64,7 +75,7 @@ Con el permiso **Enviar mail** (mail.escribir):
   - **Marcar leído** y **Marcar no leído**: cambia en Pricing en el momento, y en la web de Ferozo y en el celular en el próximo repaso (dos minutos como mucho).
   - **Mover** (permiso Enviar mail): elegí cualquier carpeta del servidor, también INBOX para sacar un mail de Spam o de Archivo. Hace falta que los mails sean de un solo buzón: elegilo arriba si tenés varios. El mail pasa a verse en su carpeta nueva, sin perder si estaba leído ni a qué cliente está vinculado. La Papelera no es destino: para eso está **Borrar**. Lo que está en la Papelera no se mueve desde Pricing.
   - **Borrar** (permiso Enviar mail): pide confirmación y manda los mails a la Papelera del servidor. Si el servidor no tiene Papelera, o si el mail ya está en la Papelera, se borra para siempre: te avisa por qué y lo pide confirmar de nuevo. Cada mail borrado queda registrado: quién, cuándo, de qué buzón y carpeta, remitente, destinatarios, asunto y fecha.
-  - **Vincular a cliente** (permiso para editar contactos de clientes): vincula todos los seleccionados al cliente que elijas, igual que vincular de a uno.
+  - **Vincular a cliente** (permiso para editar contactos de clientes): vincula todos los seleccionados al cliente que elijas, igual que vincular de a uno. Con **Agrupar por conversación** primero ves todas las direcciones de esos mails, con un tilde cada una: vienen tildadas solo las de quienes escribieron de afuera y no están vinculadas a nadie. Las que ya son de otro cliente o proveedor lo dicen, y nuestros buzones no se pueden tildar. Elegí el cliente y confirmá con **Vincular**: se vinculan solo las tildadas.
 - Si algún mail no se pudo, te lo dice y queda seleccionado; los demás se hacen igual.
 
 ### Vinculación con clientes y proveedores

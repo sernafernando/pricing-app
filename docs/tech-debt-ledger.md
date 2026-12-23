@@ -54,6 +54,7 @@ Deliberate shortcuts marked with `ponytail:` in the codebase, harvested here so 
 | `backend/app/services/ml_ads/contributions.py:44` (advertiser names) | Advertiser names are hardcoded, not stored | When the catalogue sync gains them from the Ads API: persist and read them | 2026-10-26 |
 | `backend/app/services/ml_promotions_pricing.py:420` (sell in/out batch) | With MLAs of mixed official stores the batch keeps the global read instead of one per store | When a caller needs mixed-store accuracy in one batch: split the read per store | 2026-11-07 |
 | `backend/app/services/ml_publications/view/kpis.py:44` (Ads KPIs) | The Publicaciones ML KPI strip has no Ads KPIs (absent, not zero) | When the Ads adapter (P15) lands | 2026-10-09 |
+| `backend/app/services/mail/conversaciones.py` (`_nombran`) | Storing a batch of mail reads the ids of the whole mailbox once, without an index: 136 ms with 35,000 mails (the biggest mailbox has 2,904) | If a mailbox grows past 35,000 mails: a GIN index on the expression takes it to 29 ms | 2026-12-23 |
 
 ## Resolved
 
