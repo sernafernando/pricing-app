@@ -6,7 +6,7 @@ Links Odoo tasks and calendar events to a Pricing customer and to a Pricing empl
 
 The Pricing app shows, in the customer file and in the employee file, the Odoo tasks and events linked to them, and creates new ones already linked. It reads and writes them with each person's own API key, so Odoo's own access rules still decide who sees what.
 
-This module depends only on `calendar` and `project`, not on `pricing_bridge`, so it can be installed on its own. It is API only: it adds no views.
+This module depends only on `calendar`, `project` and `product`, not on `pricing_bridge`, so it can be installed on its own. It is API only: it adds no views.
 
 ## Fields
 
@@ -31,6 +31,21 @@ gbp y en odoo, tendrían que tener el mismo número igual"). Pricing searches by
 normal, editable Odoo field. Nothing in Odoo's behaviour changes.
 
 **Upgrade:** run `-u pricing_bridge_links` before deploying the Pricing backend that creates customers.
+
+## Products
+
+Version 18.0.1.4.0 adds:
+
+| Model | Field | Meaning |
+|---|---|---|
+| `product.product` | `pricing_item_id` (Integer, unique above 0, not copied) | Pricing product number |
+| `product.category` | `pricing_clave` (Char, unique, not copied) | `C<id>` for a Pricing category, `S<id>` for a subcategory |
+
+Pricing creates and updates the products as its system user and looks them up by `pricing_item_id` first, so it never
+makes a product twice. Odoo assigns its own ids; Pricing keeps the pair in its `odoo_productos` table.
+
+**Upgrade:** run `-u pricing_bridge_links` before the first product load, and add the Pricing system user to the group
+`product.group_product_manager` (create and edit products and categories).
 
 ## Who may edit an event made by Pricing
 

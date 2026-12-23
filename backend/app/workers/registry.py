@@ -33,6 +33,7 @@ from app.workers.handlers.padron_arca import handler as _padron_arca
 from app.workers.handlers.producto_specs_preload import preload as _producto_specs_preload
 from app.workers.handlers.odoo_clientes import handler as _odoo_clientes
 from app.workers.handlers.odoo_cumpleanos import odoo_cumpleanos as _odoo_cumpleanos
+from app.workers.handlers.odoo_productos import handler as _odoo_productos
 from app.workers.handlers.rrhh_horas_extras import horas_extras as _rrhh_horas_extras
 from app.workers.handlers.sell_drain import drain as _sell_drain
 from app.workers.handlers.sell_in_bono import bono as _sell_in_bono
@@ -109,6 +110,7 @@ class JobHandler(Protocol):
 # of the "Pedidos" tab is ON; OFF makes no GBP call).
 # padron-propio-arca appends `padron.arca` (every 2 min, 01-06 h; ARCA's tax data of the active partners into
 # partner_tax_status, only while its switch in Administración → Impuestos is ON).
+# odoo-roadmap P3 appends `odoo.productos` (every 30 min; Pricing products into Odoo, only after the first full load).
 REGISTRY: List[JobHandler] = [
     _order_metrics_drain,
     _order_metrics_reconcile,
@@ -142,6 +144,7 @@ REGISTRY: List[JobHandler] = [
     _tn_pedidos_sombra,
     _tn_pedidos_gbp,
     _padron_arca,
+    _odoo_productos,
 ]
 
 # The ML publications store runs in its OWN process (`pricing-worker-ml.service`,

@@ -13,13 +13,16 @@ On events the Pricing app creates it stores the organizer's choice of who may ed
 Adds the Pricing customer number to contacts (pricing_cust_id, unique). Pricing creates each new customer with
 the same number there and in the native Internal Reference (ref).
 
+Adds the Pricing product number to products (pricing_item_id, unique) and the Pricing category key to product
+categories (pricing_clave, unique).
+
 Ships the "Cumpleaños" event tag that the Pricing system user puts on the birthday events it keeps in sync.
 """,
-    "version": "18.0.1.3.0",
+    "version": "18.0.1.4.0",
     "category": "Hidden",
     "license": "LGPL-3",
     "author": "Grupo Gauss",
-    "depends": ["calendar", "project"],
+    "depends": ["calendar", "project", "product"],
     "data": ["data/calendar_event_type.xml"],
     "installable": True,
     "application": False,
