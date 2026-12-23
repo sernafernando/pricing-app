@@ -226,6 +226,33 @@ describe('ComposeWindow', () => {
     expect(form()).toBeInTheDocument();
   });
 
+  it('nothing can be typed during a send, which would not go out; a failed one unlocks the fields', async () => {
+    let fail;
+    api.post.mockImplementation(() => new Promise((_, reject) => (fail = reject)));
+    render(<App />);
+    open({ buzon_id: 1, para: ['laura@example.org'], asunto: 'Hola' });
+    const fields = () => [subject(), message(), screen.getByLabelText('Para')];
+    fireEvent.click(screen.getByRole('button', { name: 'Enviar' }));
+    await waitFor(() => expect(api.post).toHaveBeenCalled());
+    fields().forEach((el) => expect(el.closest('[inert]')).not.toBeNull());
+    await act(async () => fail(new Error('red')));
+    fields().forEach((el) => expect(el.closest('[inert]')).toBeNull());
+  });
+
+  it('what is typed while a draft is saved stays, as unsaved', async () => {
+    let finish;
+    api.post.mockImplementation(() => new Promise((resolve) => (finish = resolve)));
+    render(<App />);
+    open({ buzon_id: 1, para: ['laura@example.org'], asunto: 'Hola' });
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar borrador' }));
+    await waitFor(() => expect(api.post).toHaveBeenCalled());
+    expect(subject().closest('[inert]')).toBeNull();
+    fireEvent.change(subject(), { target: { value: 'Otro asunto' } });
+    await act(async () => finish({ data: { id: 9 } }));
+    expect(subject()).toHaveValue('Otro asunto');
+    expect(store().mail).toMatchObject({ draftId: 9, unsaved: true });
+  });
+
   it('once sent it cannot be sent, saved or changed again', async () => {
     api.post.mockResolvedValue({
       data: { copia_en_enviados: true, whatsapp_sin_responder: [{ chat_id: 3, fecha: '2026-12-23', contacto: 'Laura' }] },

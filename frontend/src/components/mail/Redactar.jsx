@@ -58,6 +58,7 @@ export default function Redactar({
   const written = JSON.stringify([para, cc, bcc, asunto, cuerpo, signatureEdits]);
   const [saved, setSaved] = useState(written); // as it was opened, or as the draft was last saved
   const [sent, setSent] = useState(false);
+  const [sending, setSending] = useState(false);
   const [failed, setFailed] = useState(false); // a send or a save that did not go: there is something to lose, even as it was opened
   const unsaved = !sent && (failed || written !== saved || Boolean(bodyHtml) || archivos.length > 0);
   useEffect(() => onState?.({ unsaved, busy: ocupado }), [unsaved, ocupado, onState]);
@@ -157,6 +158,7 @@ export default function Redactar({
       setMensaje({ tipo: 'error', texto: errorApi(err, 'No se pudo completar') });
       onMinimize?.(false);
     } finally {
+      setSending(false);
       setOcupado(false);
     }
   };
@@ -199,6 +201,7 @@ export default function Redactar({
     }
     conDestinatarios(async () => {
       let data;
+      setSending(true);
       setFailed(true); // until the server says it left
       if (borradorId) {
         await api.put(`/mail/borradores/${borradorId}`, contenido());
@@ -249,8 +252,9 @@ export default function Redactar({
           <X size={16} />
         </button>
       </div>
-      {/* Once sent there is nothing left to change; `inert` as text, React 18 does not know it as a boolean. */}
-      <div className={styles.redactarCampos} inert={sent ? '' : undefined}>
+      {/* Locked from Enviar on: what is typed during a send would not go out. A failed one unlocks it. `inert` as text,
+          React 18 does not know it as a boolean. */}
+      <div className={styles.redactarCampos} inert={sending || sent ? '' : undefined}>
         <label className={styles.linea}>
           <span className={styles.lineaEtiqueta}>Desde</span>
           <select
