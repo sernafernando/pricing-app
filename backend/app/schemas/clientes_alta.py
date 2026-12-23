@@ -117,6 +117,8 @@ class RevisarPendienteOut(BaseModel):
     puede_liberar: bool
     # Minutes left before GBP's "not found" can be trusted (0: none).
     minutos_para_liberar: int
+    # The number GBP gave this create, when only saving it in Pricing failed: it is never released.
+    cust_id_gbp: Optional[int] = None
 
 
 class ResolverPendienteOut(BaseModel):

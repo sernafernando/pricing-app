@@ -34,6 +34,14 @@ function Revision({ revision, ocupado, onVincular, onLiberar }) {
       </div>
     );
   }
+  if (revision.cust_id_gbp) {
+    return (
+      <p className={styles.nota}>
+        GBP creó este cliente con el N° {revision.cust_id_gbp}, pero ahora no lo muestra. El documento no se puede
+        liberar: probá de nuevo en unos minutos.
+      </p>
+    );
+  }
   if (!revision.puede_liberar) {
     return (
       <p className={styles.nota}>

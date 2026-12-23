@@ -71,6 +71,7 @@ Con el permiso para crear clientes, arriba a la derecha aparece **Nuevo cliente*
 - **Revisar en GBP** (en ese aviso) consulta GBP en el momento, sin crear nada:
   - Si GBP tiene clientes con ese documento, tocá **Vincular N° …** en el que corresponde: queda en Pricing con ese número.
   - Si GBP responde que no tiene ninguno, tocá **Liberar documento** para poder darlo de alta otra vez. Recién se puede a los 30 minutos del alta, porque antes GBP puede estar creándolo.
+  - Si GBP ya le había dado número al cliente, el documento no se libera aunque GBP no lo muestre: la ventana dice el número y se sigue reintentando.
   - Si GBP no responde bien, no se cambia nada: probá más tarde.
   - Queda registrado quién vinculó o liberó.
 - Mientras la creación de clientes no esté habilitada, la ventana lo avisa y **Crear cliente** queda apagado; igual podés buscar un documento.

@@ -130,6 +130,7 @@ class TestRevisar:
             ],
             "puede_liberar": False,
             "minutos_para_liberar": 0,
+            "cust_id_gbp": None,
         }
         assert _bloqueado(db) and _auditorias(db) == []
 
@@ -314,7 +315,8 @@ class TestGuardadoFallido:
 
         assert (r.status_code, r.json()["codigo"]) == (500, "registro_local_fallido")
         assert str(NUEVO) in r.json()["detail"]
-        assert db.get(AltaClienteEnCurso, DOCUMENTO).estado == ALTA_INCIERTA
+        reclamo = db.get(AltaClienteEnCurso, DOCUMENTO)
+        assert (reclamo.estado, reclamo.datos["gbp_cust_id"]) == (ALTA_INCIERTA, NUEVO)
 
         monkeypatch.setattr(clientes_alta, "agregar_cliente", original)
         erp.filas = [_fila(NUEVO)]
@@ -323,3 +325,51 @@ class TestGuardadoFallido:
         assert r.status_code == 200, r.text
         assert db.get(OdooCliente, NUEVO) is not None
         assert len(gbp.altas) == 1
+
+
+class TestNumeroDeGbpConocido:
+    """GBP answered the new number and only the local save failed (review #2834 A1): the customer exists, whatever a
+    later read says."""
+
+    @pytest.mark.parametrize("filas", [[], [_fila(777)]], ids=["empty", "another-customer"])
+    def test_a_read_without_it_never_releases_nor_links_another(self, db, post, erp, filas) -> None:
+        _reclamo(db, gbp_cust_id=NUEVO)
+        erp.filas = filas
+
+        assert post(REVISAR).json() == {
+            "documento": DOCUMENTO,
+            "coincidencias": [],
+            "puede_liberar": False,
+            "minutos_para_liberar": 0,
+            "cust_id_gbp": NUEVO,
+        }
+        r = post(RESOLVER, accion="liberar")
+        assert (r.status_code, r.json()["codigo"]) == (409, "creado_en_gbp")
+        assert str(NUEVO) in r.json()["detail"]
+        r = post(RESOLVER, accion="vincular", cust_id=777)
+        assert (r.status_code, r.json()["codigo"]) == (409, "cliente_no_coincide")
+        assert _bloqueado(db) and _auditorias(db) == []
+
+    def test_a_number_kept_while_gbp_was_read_stops_the_release(self, db, post, erp, monkeypatch) -> None:
+        _reclamo(db)
+        original = clientes_alta.leer_gbp_por_documento
+
+        async def leer(documento, reclamado_el):
+            filas = await original(documento, reclamado_el)
+            clientes_alta.marcar_incierto(db, documento, RuntimeError(), NUEVO)
+            return filas
+
+        monkeypatch.setattr(clientes_alta, "leer_gbp_por_documento", leer)
+
+        assert post(RESOLVER, accion="liberar").status_code == 404
+        assert _bloqueado(db)
+
+    def test_it_is_the_one_linked_among_several(self, db, post, erp) -> None:
+        _reclamo(db, gbp_cust_id=NUEVO)
+        erp.filas = [_fila(777), _fila(NUEVO)]
+
+        assert [c["cust_id"] for c in post(REVISAR).json()["coincidencias"]] == [NUEVO]
+        r = post(RESOLVER, accion="vincular", cust_id=NUEVO)
+
+        assert r.status_code == 200, r.text
+        assert db.get(OdooCliente, NUEVO) is not None and not _bloqueado(db)

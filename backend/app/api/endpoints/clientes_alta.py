@@ -125,7 +125,7 @@ async def resolver_pendiente(
 ) -> dict:
     """Link an unconfirmed create to a customer GBP has, or release its document; GBP is read again first and never
     written. Audited. The errors of `revisar`, and 409 `cliente_no_coincide` (GBP has not that number with this
-    document), `existe_en_gbp` or `liberar_muy_pronto` (not releasable), 500 `resolucion_fallida`."""
+    document), `existe_en_gbp`, `creado_en_gbp` or `liberar_muy_pronto` (not releasable), 500 `resolucion_fallida`."""
     try:
         return await clientes_alta_pendiente.resolver(
             db, _normalizar(datos.documento), datos.accion, datos.cust_id, user.id

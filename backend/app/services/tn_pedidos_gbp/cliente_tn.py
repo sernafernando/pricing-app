@@ -218,7 +218,7 @@ async def crear_cliente_para_pedido(db: Session, order: TnOrder, sm_id: int, now
             tn_order_id,
             type(error).__name__,
         )
-        clientes_alta.marcar_incierto(db, alta.documento, error)
+        clientes_alta.marcar_incierto(db, alta.documento, error, cust_id)
         raise ClienteTnError("registro_local_fallido") from error
     logger.info("tn_pedidos_gbp: created cust_id %s for TN order %s", cust_id, tn_order_id)
     return cust_id

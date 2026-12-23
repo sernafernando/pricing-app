@@ -588,6 +588,18 @@ describe('ClienteAltaModal: a create to be confirmed in GBP', () => {
     expect(screen.queryByRole('button', { name: 'Liberar documento' })).toBeNull();
   });
 
+  it('never offers to release a customer GBP gave a number to', async () => {
+    altaPendiente = true;
+    revision = { ...revision, puede_liberar: false, cust_id_gbp: 90001 };
+    const user = userEvent.setup();
+    renderModal();
+    await buscar(user);
+    await user.click(await screen.findByRole('button', { name: 'Revisar en GBP' }));
+
+    expect(await screen.findByText(/GBP creó este cliente con el N° 90001/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Liberar|Vincular/ })).toBeNull();
+  });
+
   it('shows the reason and offers nothing when GBP does not answer', async () => {
     altaPendiente = true;
     api.post.mockRejectedValue(errorHttp(503, { codigo: 'gbp_sin_lectura', detail: 'GBP no respondió bien' }));

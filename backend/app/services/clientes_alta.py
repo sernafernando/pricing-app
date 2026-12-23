@@ -115,6 +115,9 @@ CLAIM_VENCIDO = timedelta(minutes=10)
 # With no match in GBP this long after the claim, the customer was not created: the document can be created again.
 PLAZO_AUSENCIA = timedelta(minutes=30)
 
+# Where a claim's `datos` keeps the number GBP gave, next to the `AltaValida` fields.
+CLAVE_NUMERO_GBP = "gbp_cust_id"
+
 _EMAIL = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
 
 MENSAJE_ENVIO = "Para envío, calle, localidad, CP y provincia son obligatorios"
@@ -402,20 +405,40 @@ def _soltar(db: Session, documento: str) -> None:
         logger.error("clientes.alta: claim not released (%s)", type(error).__name__)
 
 
-def _marcar_incierto(db: Session, documento: str, error: Exception) -> None:
-    """Keep the claim as `incierto` for the worker (S11) and wake it. If even that fails, the claim stays `en_curso`,
+def numero_gbp(reclamo: AltaClienteEnCurso) -> Optional[int]:
+    """The number GBP gave this create, when only saving it here failed; None while its GBP outcome is unknown."""
+    return (reclamo.datos or {}).get(CLAVE_NUMERO_GBP)
+
+
+def recordar_numero_gbp(reclamo: AltaClienteEnCurso, cust_id: int) -> None:
+    reclamo.datos = {**(reclamo.datos or {}), CLAVE_NUMERO_GBP: cust_id}
+
+
+def alta_del_reclamo(reclamo: AltaClienteEnCurso) -> AltaValida:
+    """The validated create a claim keeps."""
+    return AltaValida(**{campo: valor for campo, valor in reclamo.datos.items() if campo != CLAVE_NUMERO_GBP})
+
+
+def solo_el_creado(reclamo: AltaClienteEnCurso, encontrados: dict[int, Any]) -> dict[int, Any]:
+    """GBP's matches this claim may be settled with: only its own number once GBP gave it, else all of them."""
+    propio = numero_gbp(reclamo)
+    return encontrados if propio is None else {c: v for c, v in encontrados.items() if c == propio}
+
+
+def _marcar_incierto(db: Session, documento: str, error: Exception, cust_id: Optional[int] = None) -> None:
+    """Keep the claim as `incierto` for the worker (S11) and wake it, with the number GBP gave (`cust_id`) when it did:
+    the customer exists, so a later GBP read without it never releases the document (review #2834 A1). If even that fails, the claim stays `en_curso`,
     goes stale, and is confirmed by the worker anyway."""
     try:
         momento = ahora_utc()
-        db.query(AltaClienteEnCurso).filter(AltaClienteEnCurso.documento == documento).update(
-            {
-                AltaClienteEnCurso.estado: ALTA_INCIERTA,
-                AltaClienteEnCurso.proximo_intento_el: momento + backoff(0),
-                AltaClienteEnCurso.ultimo_error: _descripcion_error(error),
-                AltaClienteEnCurso.actualizado_el: momento,
-            },
-            synchronize_session=False,
-        )
+        reclamo = db.get(AltaClienteEnCurso, documento, populate_existing=True, with_for_update=True)
+        if reclamo is not None:
+            reclamo.estado = ALTA_INCIERTA
+            reclamo.proximo_intento_el = momento + backoff(0)
+            reclamo.ultimo_error = _descripcion_error(error)
+            reclamo.actualizado_el = momento
+            if cust_id is not None:
+                recordar_numero_gbp(reclamo, cust_id)
         partner.notificar(db)
         db.commit()
     except SQLAlchemyError as fallo:
@@ -582,7 +605,7 @@ def _guardar(db: Session, alta: AltaValida, cust_id: int, usuario_id: int) -> Od
         logger.error(
             "clientes.alta: cust_id %s created in GBP but not saved in Pricing (%s)", cust_id, type(error).__name__
         )
-        _marcar_incierto(db, alta.documento, error)
+        _marcar_incierto(db, alta.documento, error, cust_id)
         raise AltaError(
             500,
             "registro_local_fallido",
@@ -662,9 +685,10 @@ def soltar_reclamo(db: Session, documento: str) -> None:
     _soltar(db, documento)
 
 
-def marcar_incierto(db: Session, documento: str, error: Exception) -> None:
-    """Leave the claim of a customer GBP created but Pricing could not save to the `odoo.clientes` worker."""
-    _marcar_incierto(db, documento, error)
+def marcar_incierto(db: Session, documento: str, error: Exception, cust_id: int) -> None:
+    """Leave the claim of the customer GBP created with `cust_id`, but Pricing could not save, to the `odoo.clientes`
+    worker."""
+    _marcar_incierto(db, documento, error, cust_id)
 
 
 async def crear_en_gbp(db: Session, alta: AltaValida, reclamado_el: datetime) -> int:

@@ -541,6 +541,7 @@ def test_a_customer_that_cannot_be_saved_backs_off_and_rings_the_bell_once(db, m
     reclamo = db.query(AltaClienteEnCurso).one()
     assert (reclamo.estado, reclamo.ultimo_error) == (ALTA_INCIERTA, "ValueError")
     assert reclamo.intentos == odoo_clientes.MAX_INTENTOS + 1
+    assert reclamo.datos["gbp_cust_id"] == NUEVO
     (aviso,) = _avisos_alta(db)
     assert "ValueError" in aviso.mensaje
     assert DOCUMENTO not in aviso.mensaje and "Cliente Inventado" not in aviso.mensaje
@@ -548,3 +549,54 @@ def test_a_customer_that_cannot_be_saved_backs_off_and_rings_the_bell_once(db, m
 
 def test_a_long_failing_claim_keeps_its_six_hour_backoff() -> None:
     assert odoo_clientes.backoff(5000) == timedelta(hours=6)
+
+
+@pytest.mark.parametrize("filas", [[], [_fila_gbp(777)]], ids=["empty", "another-customer"])
+def test_a_create_gbp_confirmed_is_never_released_nor_taken_for_another(db, monkeypatch, erp, filas) -> None:
+    """The local save failed after GBP gave the number (review #2834 A1): a valid read without it settles nothing."""
+    instalar(monkeypatch)
+    _reclamo(db, hace=timedelta(hours=2), datos={**_datos(), "gbp_cust_id": NUEVO})
+    erp.filas = filas
+
+    with patch(MODULO, _Sesiones(db)):
+        resultado = OdooClientesHandler().run(_ctx())
+
+    assert resultado.detail["gbp"]["pendientes"] == 1
+    reclamo = db.query(AltaClienteEnCurso).one()
+    assert (reclamo.estado, reclamo.intentos, reclamo.ultimo_error) == (ALTA_INCIERTA, 1, "ClienteNoVisibleEnGbp")
+    assert _utc(reclamo.proximo_intento_el) > datetime.now(UTC)
+    assert db.query(OdooCliente).count() == 0
+
+
+def test_a_create_gbp_confirmed_is_saved_with_its_number_among_several(db, monkeypatch, erp) -> None:
+    instalar(monkeypatch)
+    _reclamo(db, datos={**_datos(), "gbp_cust_id": NUEVO})
+    erp.filas = [_fila_gbp(777), _fila_gbp(NUEVO)]
+
+    with patch(MODULO, _Sesiones(db)):
+        resultado = OdooClientesHandler().run(_ctx())
+
+    assert resultado.detail["gbp"]["confirmadas"] == 1
+    assert [c.pricing_cust_id for c in db.query(OdooCliente)] == [NUEVO]
+    assert db.query(AltaClienteEnCurso).count() == 0
+
+
+def test_a_claim_renewed_while_gbp_was_read_is_left_alone(db, monkeypatch, erp) -> None:
+    """A person released the document and a new create took it during the worker's read (review #2834 A2)."""
+    instalar(monkeypatch)
+    _reclamo(db, hace=timedelta(hours=2))
+    original = odoo_clientes._leer_gbp
+
+    def leer(documento, creado_el):
+        encontrados = original(documento, creado_el)
+        db.query(AltaClienteEnCurso).delete()
+        _reclamo(db, hace=timedelta(hours=1))
+        return encontrados
+
+    monkeypatch.setattr(odoo_clientes, "_leer_gbp", leer)
+
+    with patch(MODULO, _Sesiones(db)):
+        resultado = OdooClientesHandler().run(_ctx())
+
+    assert "gbp" not in resultado.detail
+    assert db.query(AltaClienteEnCurso).count() == 1

@@ -146,6 +146,8 @@ def test_a_customer_created_in_gbp_but_not_saved_keeps_its_claim_for_the_worker(
     assert fallo.value.codigo == "registro_local_fallido"
     reclamo = db.get(AltaClienteEnCurso, "30111222")
     assert (reclamo.estado, reclamo.proximo_intento_el is not None) == ("incierto", True)
+    # The number GBP gave stays in the claim, so an empty GBP read never releases the document (review #2834 A1).
+    assert reclamo.datos["gbp_cust_id"] == NUEVO
     assert str(NUEVO) in caplog.text and "Persona Inventada" not in caplog.text
     # Asked again before the worker saves it: never created twice.
     with pytest.raises(ClienteTnError) as otra:
