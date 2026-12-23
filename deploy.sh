@@ -13,11 +13,12 @@
 # letras, porque un botón de pánico que a veces no funciona es peor que no
 # tenerlo.
 #
-# Avisa por WhatsApp (wabot) al arrancar y al terminar. El aviso es best-effort:
+# Avisa por WhatsApp (wabot) justo antes de reiniciar el backend y al terminar. El aviso es best-effort:
 # nunca puede romper ni frenar el deploy.
 #
 # Variables de entorno opcionales:
-#   DEPLOY_ETA_MIN      minutos estimados que se comunican al equipo (default 5)
+#   RESTART_ETA_MIN     minutos sin respuesta que se comunican justo antes del restart (default 2)
+#   DEPLOY_ETA_MIN      minutos estimados de un deploy de solo frontend (default 5)
 #   HEALTHCHECK_URL     URL que se consulta para confirmar que el backend levantó
 #   HEALTHCHECK_TIMEOUT segundos máximos de espera del health check (default 120)
 #   WABOT_TOKEN         token del servicio; si falta, el helper no manda nada
@@ -48,6 +49,7 @@ VETO_SCRIPT="$PROJECT_DIR/scripts/check-deploy-veto.sh"
 # Cada cuánto se le pregunta a wabot si alguien frenó el deploy.
 VETO_POLL_SECONDS="${VETO_POLL_SECONDS:-10}"
 DEPLOY_ETA_MIN="${DEPLOY_ETA_MIN:-5}"
+RESTART_ETA_MIN="${RESTART_ETA_MIN:-2}"
 # El /health se sirve por el reverse proxy. El puerto crudo del backend
 # (8000) devuelve 404 en esa ruta, así que no sirve para verificar nada.
 HEALTHCHECK_URL="${HEALTHCHECK_URL:-https://pricing.gaussonline.com.ar/health}"
@@ -180,6 +182,19 @@ install_unit_dropins() {
   done
   if [ "$changed" = yes ]; then
     as_root systemctl daemon-reload || warn "Falló systemctl daemon-reload: los drop-ins nuevos no se aplican hasta que se recargue systemd"
+  fi
+  return 0
+}
+
+# Genera el documento OpenAPI del commit que se está por arrancar (backend/app/core/openapi_cache.py). Cada worker
+# tardaba unos 15 s en generarlo antes de atender, con la app caída; acá se hace una vez, con la app andando. Warn, no
+# fail: sin el archivo los workers lo generan al arrancar, como antes. El del deploy anterior se borra siempre primero.
+prepare_openapi_cache() {
+  local cache="$BACKEND_DIR/.openapi-cache.json"
+  rm -f "$cache"
+  if ! (cd "$BACKEND_DIR" && timeout 120 "$BACKEND_DIR/venv/bin/python" -m app.scripts.build_openapi_cache); then
+    rm -f "$cache"
+    warn "No se pudo preparar el documento OpenAPI: los workers lo generan al arrancar (unos 15 s más de restart)"
   fi
   return 0
 }
@@ -455,15 +470,9 @@ if [ "$SKIP_BUILD" = false ]; then
   log "Memoria disponible: ${AVAIL_MB:-?} MB (mínimo para el build: ${BUILD_NEED_MB:-$BUILD_MIN_FREE_MB} MB)"
 fi
 
-# 1) Aviso de inicio
-if [ "$SKIP_BACKEND" = false ]; then
-  notify "Pricing App - arranca el deploy
-
-Vamos a reiniciar el backend, así que la app puede quedar sin responder un rato.
-Demora estimada: ~${DEPLOY_ETA_MIN} min.
-
-Les avisamos cuando esté todo arriba de nuevo."
-else
+# 1) Aviso de inicio, solo si el backend no se reinicia. Si se reinicia, el aviso sale en el paso 6, justo antes del
+# corte: hasta ahí (pull, migraciones, build) la app anda normal y avisar antes la daba por caída de más.
+if [ "$SKIP_BACKEND" = true ]; then
   notify "Pricing App - arranca el deploy
 
 Solo se actualiza el frontend, el backend no se reinicia.
@@ -580,6 +589,16 @@ if [ "$SKIP_BACKEND" = false ]; then
   CURRENT_STEP="límites de memoria de los servicios"
   log "Revisando los drop-ins de systemd (deploy/systemd/*.service.d)..."
   install_unit_dropins
+
+  CURRENT_STEP="documento OpenAPI para los workers"
+  log "Preparando el documento OpenAPI (~30 s, la app sigue andando)..."
+  prepare_openapi_cache
+
+  notify "Pricing App - se reinicia el backend
+
+La app puede quedar sin responder ~${RESTART_ETA_MIN} min.
+
+Les avisamos cuando esté todo arriba de nuevo."
 
   CURRENT_STEP="restart del backend"
   log "Reiniciando backend..."

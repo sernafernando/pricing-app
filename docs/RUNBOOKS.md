@@ -500,7 +500,7 @@ CRUD).
 ### Overview
 
 `deploy.sh` announces itself to the internal WhatsApp group through the wabot
-service: one message when it starts, one when it finishes. Sending is
+service: one message right before the backend restarts, one when it finishes. Sending is
 best-effort via `scripts/notify-wabot.sh`, which always exits 0 — a WhatsApp
 outage can never break or delay a deploy.
 
@@ -509,7 +509,8 @@ Messages sent:
 | Moment | Content |
 | --- | --- |
 | Heads-up (`--minutes N` only) | A deploy is coming in ~N minutes; the app may be unresponsive |
-| Start | Backend is going to restart, estimated duration, "we'll tell you when it's up" |
+| Right before the backend restart | The app may not respond for ~`RESTART_ETA_MIN` min, "we'll tell you when it's up". Nothing is sent earlier: during the pull, the migrations and the build the app works normally |
+| Start (`--skip-backend` only) | Only the frontend is updated, estimated duration |
 | End (OK) | Backend confirmed up via health check, real duration, and — only when the frontend was rebuilt — the Ctrl+Shift+R reminder |
 | End (degraded) | Deploy finished but `/health` never answered; tells people **not** to use the app yet |
 | Failure / Ctrl+C | Which step it died on and how long it ran, so nobody waits for an "it's up" that will never arrive |
@@ -636,7 +637,8 @@ the helper prints `unreachable (timeout or firewall)`.
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `DEPLOY_ETA_MIN` | `5` | Estimated minutes announced in the start message |
+| `RESTART_ETA_MIN` | `2` | Minutes without answer announced right before the backend restart |
+| `DEPLOY_ETA_MIN` | `5` | Estimated minutes announced at the start of a `--skip-backend` deploy |
 | `HEALTHCHECK_URL` | `https://pricing.gaussonline.com.ar/health` | Polled to confirm the backend is really up |
 | `HEALTHCHECK_TIMEOUT` | `120` | Seconds to wait before declaring the backend degraded |
 
@@ -658,7 +660,7 @@ spammed.
 
 - **Build into `dist.new`, publish only on success.** `dist` keeps serving the previous version during the whole build. After a build that exits 0 and leaves `dist.new/index.html`, `dist.new` and `dist` are swapped atomically with `mv --exchange` (coreutils >= 9.5). Older coreutils fall back to two renames in a row. The previous build stays in `dist.prev`.
 - **A failed build never touches `dist`.** On an OOM, a heap error or Ctrl+C, the failure message says "El frontend publicado no se tocó". Whatever the build left is in `dist.new`, and the next build empties it.
-- **Check memory first.** `MemAvailable` is checked before the start notice, i.e. before `git pull`, migrations or `dist`:
+- **Check memory first.** `MemAvailable` is checked before `git pull`, migrations or `dist`:
   - Below `BUILD_MIN_FREE_MB`, the deploy is cancelled. The group is told "No se tocó nada", and the terminal lists the five biggest processes by RSS.
   - It is checked again right before the build, because memory can drop during `pip` or migrations. A failure there stops before the build, with `dist` intact.
 - **Smaller peak.** Node's heap is set to the free memory minus a reserve. Since 2026-12-14 the build minifies with esbuild (`vite.config.js`, `src/buildMinify.js` strips `console.*` and `debugger`); before, terser ran as a pool of worker threads, each with its own heap, capped at 2 by `BUILD_TERSER_WORKERS`.
@@ -693,6 +695,24 @@ Lowering `BUILD_MIN_FREE_MB` only moves the failure into the build, and `dist` s
 cd frontend && mv -T --exchange dist.prev dist
 # coreutils < 9.5 (no --exchange): mv dist dist.bad && mv dist.prev dist
 ```
+
+### Backend Restart: How Long Pricing Is Down
+
+Pricing is down only between the stop of pricing-api and its first answer. Measured on the five deploys of
+2026-12-18 to 2026-12-22: 122 s each, 90 s stopping and 32 s starting.
+
+- **Stop.** uvicorn waits for every open connection, and the live-update (SSE) streams never end by themselves, so
+  systemd killed the API after its default 90 s. `TimeoutStopSec=60` in the pricing-api drop-in shortens that wait.
+  It is not lower on purpose: in 14 days of logs, 649 writes that succeeded took over 15 s and the longest took 57 s.
+  uvicorn's `--timeout-graceful-shutdown` is not used either: it cancels the request while its thread may still be
+  writing to the database.
+- **Start.** Importing the app takes about 15 s. Generating the OpenAPI document, which the MCP tool catalog needs,
+  took each worker another 15 s. `deploy.sh` now generates it once before the restart, into
+  `backend/.openapi-cache.json` (`app/core/openapi_cache.py`).
+  - The file names its commit. If it is missing, broken or from another commit, the worker generates the document
+    itself, so a start is slower but never wrong.
+  - A failure to generate it only warns, and the deploy goes on.
+  - To discard it by hand: `rm backend/.openapi-cache.json`.
 
 ### Service Memory Limits
 

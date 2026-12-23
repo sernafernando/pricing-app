@@ -32,6 +32,7 @@ from sqlalchemy.orm import Session
 from starlette.responses import JSONResponse
 from starlette.types import Receive, Scope, Send
 
+from app.core import openapi_cache
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.rate_limit import limiter
@@ -78,7 +79,7 @@ class McpRuntime:
             return
         base = base.rstrip("/")
         try:
-            openapi = self._app_getter().openapi()
+            openapi = openapi_cache.document(self._app_getter())
             catalog = {
                 **tools.build_catalog(openapi),
                 **write_tools.build_catalog(openapi),

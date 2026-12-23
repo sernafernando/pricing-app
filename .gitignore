@@ -23,6 +23,8 @@ dist/
 # deploy.sh builds the frontend into dist.new and keeps the previous build in dist.prev
 dist.new/
 dist.prev/
+# deploy.sh writes it before restarting the API (app/core/openapi_cache.py)
+backend/.openapi-cache.json*
 downloads/
 eggs/
 .eggs/
