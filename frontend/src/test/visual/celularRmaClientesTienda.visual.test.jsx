@@ -255,6 +255,8 @@ describe.each([
 
     // A comma is a decimal, and letters never get in.
     await abrir();
+    expect(dialogo.getByRole('textbox').element().getBoundingClientRect().height).toBe(44);
+    expect(getComputedStyle(dialogo.getByRole('textbox').element()).fontSize).toBe('16px');
     await dialogo.getByRole('textbox').fill('12,75');
     await dialogo.getByRole('textbox').fill('12,75x');
     await expect.element(dialogo.getByRole('textbox')).not.toHaveValue('12,75x');

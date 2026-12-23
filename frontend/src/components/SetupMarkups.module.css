@@ -770,11 +770,53 @@
 
 /* Phone: the message goes to the top, because at the bottom it covers the sheet's Guardar. */
 @media (max-width: 768px) {
-  .aviso > * {
+  .aviso.aviso > * {
     top: calc(var(--spacing-sm) + env(safe-area-inset-top, 0px));
     right: var(--spacing-sm);
     bottom: auto;
     left: var(--spacing-sm);
     max-width: none;
   }
+}
+
+/* The phone sheet (MarkupEditSheet). Its rules live here on purpose: another file composing the shared input adds a
+   second copy of it to the page, after the rules above, and undoes them on the computer. */
+/* The number and its buttons in one line: with the keyboard open they are the part that must stay in sight. */
+.fichaForm {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--spacing-sm);
+  margin: 0;
+}
+
+.fichaCampo {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  gap: var(--spacing-xs);
+  min-width: 0;
+  color: var(--cf-text-secondary);
+  font-size: var(--font-sm);
+}
+
+.fichaInput {
+  composes: input from '../styles/forms-tesla.css';
+}
+
+/* 16px: iOS zooms in on anything smaller. The doubled class wins over the shared input, whatever the order. */
+.fichaInput.fichaInput {
+  height: 44px;
+  border-color: var(--cf-accent-blue);
+  font-size: 16px;
+  font-weight: var(--font-semibold);
+}
+
+.fichaCancelar {
+  composes: btn-tesla ghost sm from '../styles/buttons-tesla.css';
+  min-height: 44px;
+}
+
+.fichaGuardar {
+  composes: btn-tesla outline-subtle-primary sm from '../styles/buttons-tesla.css';
+  min-height: 44px;
 }

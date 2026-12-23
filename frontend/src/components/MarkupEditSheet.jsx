@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import PhoneSheet from './publicacionesMl/mobile/PhoneSheet';
-import styles from './MarkupEditSheet.module.css';
+import styles from './SetupMarkups.module.css';
 
 const NUMERO = /^-?\d*\.?\d*$/;
 
@@ -39,8 +39,8 @@ export default function MarkupEditSheet({ nombre, detalle, campo, value, onChang
 
   return (
     <PhoneSheet open title={nombre} onClose={onClose}>
-      <form className={styles.form} onSubmit={handleSubmit}>
-        <label className={styles.campo}>
+      <form className={styles.fichaForm} onSubmit={handleSubmit}>
+        <label className={styles.fichaCampo}>
           <span>
             {campo} (%){detalle && ` · ${detalle}`}
           </span>
@@ -52,13 +52,13 @@ export default function MarkupEditSheet({ nombre, detalle, campo, value, onChang
             value={value}
             onChange={handleChange}
             placeholder="0.0"
-            className={styles.input}
+            className={styles.fichaInput}
           />
         </label>
-        <button type="button" className={styles.cancelar} onClick={onClose}>
+        <button type="button" className={styles.fichaCancelar} onClick={onClose}>
           Cancelar
         </button>
-        <button type="submit" className={styles.guardar}>
+        <button type="submit" className={styles.fichaGuardar}>
           Guardar
         </button>
       </form>
