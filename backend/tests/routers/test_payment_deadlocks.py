@@ -26,6 +26,7 @@ class Deadlock(Exception):
 @pytest.mark.parametrize(
     ("path", "body", "step"),
     [
+        ("/ordenes-pago", {**NEW, "ncs_aplicadas": [{"nc_id": 1, "monto": "1"}]}, f"{OPS}.crear"),
         ("/ordenes-pago/crear-y-pagar", {**NEW, **PAID}, f"{OPS}.crear_y_pagar"),
         ("/ordenes-pago/1/pagar", PAID, f"{OPS}.ejecutar_pago"),
         ("/ordenes-pago/1/anular", {"motivo": "no iba"}, f"{OPS}.anular"),

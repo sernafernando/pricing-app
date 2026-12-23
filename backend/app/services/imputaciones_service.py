@@ -729,6 +729,12 @@ def distribuir_fifo(
     return creadas
 
 
+def _hold_row(session: Session, imputacion_id: int) -> None:
+    """Before asking whether it was already undone or moved: money on account has no order whose turn to wait for. After
+    the orders' turn, never before."""
+    session.execute(select(Imputacion.id).where(Imputacion.id == imputacion_id).with_for_update())
+
+
 def desimputar(
     session: Session,
     *,
@@ -778,6 +784,7 @@ def desimputar(
         from app.services import pedidos_service  # noqa: PLC0415
 
         pedidos_service.take_payment_turn(session, [original.destino_id])
+    _hold_row(session, original.id)
     if session.execute(select(Imputacion.id).where(Imputacion.reimputada_desde_id == original.id).limit(1)).first():
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -904,6 +911,7 @@ def reimputar(
         session, [original.destino_id if original.destino_tipo == "pedido_compra" else None, nuevo_pedido]
     )
     pedidos_service.refuse_cancelled(session, [nuevo_pedido])
+    _hold_row(session, original.id)
 
     # También: si YA existe un reversal apuntando a esta imputación, no
     # permitimos reimputar tampoco (el origen ya fue "consumido" por

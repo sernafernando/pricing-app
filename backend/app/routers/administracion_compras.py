@@ -2485,6 +2485,8 @@ def crear_orden_pago(
         raise
     except Exception as exc:
         db.rollback()
+        if es_deadlock(exc):
+            raise HTTPException(status_code=409, detail=PAGO_OCUPADO) from exc
         logger.exception("crear_orden_pago falló: %s", exc)
         raise HTTPException(status_code=500, detail="Error al crear la OP.") from exc
 

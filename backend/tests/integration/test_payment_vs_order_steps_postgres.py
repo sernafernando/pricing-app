@@ -207,6 +207,63 @@ def test_undoing_an_allocation_twice_is_refused(db: Session, pg: Engine) -> None
     assert _on(db, pedido_id) == [False, True]
 
 
+def _on_account(db: Session) -> tuple[int, int]:  # noqa: F811
+    """A paid payment order whose whole amount is on account: no purchase order whose turn to wait for."""
+    op_id = _payment_order(db, None)
+    imputaciones_service.distribuir_fifo(db, orden_pago_id=op_id, user_id=1)
+    db.commit()
+    return op_id, int(db.query(Imputacion.id).filter(Imputacion.origen_id == op_id).scalar())
+
+
+def _undo(imputacion_id: int) -> Callable[[Session, int], None]:
+    return lambda s, _: imputaciones_service.desimputar(s, imputacion_id=imputacion_id, user_id=1) and None
+
+
+def _move(imputacion_id: int, order_id: int) -> Callable[[Session, int], None]:
+    def step(s: Session, _: int) -> None:
+        imputaciones_service.reimputar(
+            s,
+            imputacion_id=imputacion_id,
+            nuevo_destino_tipo="pedido_compra",
+            nuevo_destino_id=order_id,
+            user_id=1,
+        )
+
+    return step
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "status"),
+    [("undo", "undo", 409), ("undo", "void", 409), ("void", "undo", 409), ("move", "undo", 409), ("undo", "move", 400)],
+)
+def test_money_on_account_is_taken_off_once(
+    db: Session,  # noqa: F811
+    pg: Engine,  # noqa: F811
+    first: str,
+    second: str,
+    status: int,
+) -> None:
+    op_id, imputacion_id = _on_account(db)
+    pedido_id = _order(db, "aprobado")
+    steps = {"undo": _undo(imputacion_id), "void": _void(op_id), "move": _move(imputacion_id, pedido_id)}
+
+    refused = _at_once(db, pg, pedido_id, steps[first], steps[second])
+
+    assert _statuses(refused) == [status]
+    reversals = db.query(Imputacion.id).filter(Imputacion.origen_id == op_id, Imputacion.es_reversal.is_(True))
+    assert reversals.count() == 1
+
+
+def test_money_on_account_is_moved_to_one_order(db: Session, pg: Engine) -> None:  # noqa: F811
+    _, imputacion_id = _on_account(db)
+    one, other = _order(db, "aprobado"), _order_number(db, "P-01-2026-00435")
+
+    refused = _at_once(db, pg, one, _move(imputacion_id, one), _move(imputacion_id, other))
+
+    assert _statuses(refused) == [400]
+    assert (_on(db, one), _on(db, other)) == ([False], [])
+
+
 def test_voiding_the_payment_of_an_order_being_corrected_does_not_bring_it_back(db: Session) -> None:  # noqa: F811
     pedido_id = _order(db, "aprobado")
     op_id = _paid(db, pedido_id)
