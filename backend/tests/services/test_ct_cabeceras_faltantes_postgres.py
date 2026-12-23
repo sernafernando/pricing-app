@@ -426,3 +426,24 @@ def test_the_step_stops_asking_gbp_once_its_time_budget_is_spent(
     resultado = _sincronizar(engine, lambda pedido: [_registro(pedido)], monkeypatch)
 
     assert len(resultado["pedidos"]) == 1
+
+
+def test_a_header_the_database_refuses_does_not_drop_the_others(
+    engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    refused = _factura_sin_cabecera(engine)
+    good = w.factura(engine, ITEM, date(2026, 11, 10), datetime(2026, 12, 16), 5, "21", previo=300)
+    w.run(engine, "DELETE FROM tb_commercial_transactions WHERE ct_transaction = :ct", ct=good)
+    _posterior(engine)
+
+    resultado = _sincronizar(
+        engine, lambda ct: [_registro(ct) | ({"ct_CAI": "x" * 500} if ct == refused else {})], monkeypatch
+    )
+
+    assert sorted(resultado["pedidos"]) == sorted([refused, good])
+    assert resultado["insertadas"] == 1
+    assert w.rows(
+        engine,
+        "SELECT ct_transaction FROM tb_commercial_transactions WHERE ct_transaction = ANY(:c)",
+        c=[refused, good],
+    ) == [(good,)]

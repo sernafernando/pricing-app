@@ -137,11 +137,16 @@ def guardar(db: Session, registros: Dict[int, Dict[str, Any]]) -> List[int]:
             CommercialTransaction.ct_transaction.in_(list(registros))
         )
     }
-    return [
-        ct
-        for ct, registro in sorted(registros.items())
-        if ct not in ya and insertar_si_falta(db, cabecera_desde_gbp(registro))
-    ]
+    insertadas = []
+    for ct, registro in sorted(registros.items()):
+        if ct in ya:
+            continue
+        try:
+            if insertar_si_falta(db, cabecera_desde_gbp(registro)):
+                insertadas.append(ct)
+        except ValueError as error:
+            logger.warning("ct_cabeceras_faltantes: document %s not saved: %s", ct, error)
+    return insertadas
 
 
 async def sincronizar(db: Session, desde: Optional[date] = None, hoy: Optional[date] = None) -> Dict[str, Any]:
