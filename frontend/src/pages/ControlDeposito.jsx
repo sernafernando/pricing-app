@@ -277,7 +277,7 @@ function ControlDepositoInner() {
   // ── PIN modal handlers ──────────────────────────────────────
 
   const handlePinSubmit = async () => {
-    if (pinValue.length !== 4) return;
+    if (pinLoading || pinValue.length !== 4) return;
 
     setPinLoading(true);
     setPinError(null);

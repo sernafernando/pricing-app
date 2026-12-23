@@ -123,6 +123,24 @@ describe('ControlDeposito', () => {
     expect(scans().at(-1)).toEqual({ codigo: 'SN-123', operador_id: 7 });
   });
 
+  it('sends the scan once when Enter is pressed twice in the PIN window', async () => {
+    api.post.mockImplementation((url, body) => {
+      if (url === PIN) return Promise.resolve({ data: { ok: true, operador_id: 7, nombre: 'Operador' } });
+      return Promise.resolve({ data: body.operador_id ? EN_DEPOSITO : NECESITA_PIN });
+    });
+    render(<ControlDeposito />);
+
+    escanear('SN-123');
+    const pin = await screen.findByPlaceholderText('••••');
+    fireEvent.change(pin, { target: { value: '1234' } });
+    fireEvent.keyDown(pin, { key: 'Enter' });
+    fireEvent.keyDown(pin, { key: 'Enter' });
+
+    expect(await screen.findByText('Item escaneado → deposito')).toBeInTheDocument();
+    expect(api.post.mock.calls.filter(([url]) => url === PIN)).toHaveLength(1);
+    expect(scans()).toEqual([{ codigo: 'SN-123' }, { codigo: 'SN-123', operador_id: 7 }]);
+  });
+
   it('shows the message of a rejected scan', async () => {
     const detail = "No se encontró item activo con código 'NADA'";
     api.post.mockRejectedValue({ response: { status: 404, data: { detail } } });
