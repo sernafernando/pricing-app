@@ -130,7 +130,7 @@ class MarkupProductoResponse(BaseModel):
 class MarkupSugeridoUpdate(BaseModel):
     """Request body for PATCH /productos/{item_id}/markup-sugerido.
 
-    Set markup_sugerido to a float to upsert; pass null/None to clear (delete) the product row.
+    Set markup_sugerido to a float to upsert; pass null/None to clear it.
     """
 
     markup_sugerido: Optional[float] = None
@@ -150,6 +150,14 @@ class MarkupSugeridoResponse(BaseModel):
 # =============================================================================
 # ENDPOINTS
 # =============================================================================
+
+
+def _guardar_enviados(fila: MarkupTiendaBrand | MarkupTiendaProducto, data: BaseModel, campos: tuple[str, ...]) -> None:
+    """Write on an existing row only the `campos` the request carries: Setup Markups saves the Gremio without the
+    Sugerido nor the notes, and a field that was not sent keeps its value. One sent as null is cleared."""
+    for campo in campos:
+        if campo in data.model_fields_set:
+            setattr(fila, campo, getattr(data, campo))
 
 
 @router.get("/brands", response_model=List[BrandWithMarkup])
@@ -245,11 +253,7 @@ def crear_o_actualizar_markup_brand(
 
     if existing:
         # Actualizar existente
-        existing.markup_porcentaje = data.markup_porcentaje
-        existing.markup_sugerido = data.markup_sugerido
-        existing.activo = data.activo
-        existing.notas = data.notas
-        existing.brand_desc = data.brand_desc
+        _guardar_enviados(existing, data, ("markup_porcentaje", "markup_sugerido", "activo", "notas", "brand_desc"))
         existing.updated_by_id = current_user.id
         db.commit()
         db.refresh(existing)
@@ -452,13 +456,11 @@ def crear_o_actualizar_markup_producto(
 
     if existing:
         # Actualizar existente
-        existing.markup_porcentaje = data.markup_porcentaje
-        existing.markup_sugerido = data.markup_sugerido
-        existing.activo = data.activo
-        existing.notas = data.notas
-        existing.codigo = data.codigo
-        existing.descripcion = data.descripcion
-        existing.marca = data.marca
+        _guardar_enviados(
+            existing,
+            data,
+            ("markup_porcentaje", "markup_sugerido", "activo", "notas", "codigo", "descripcion", "marca"),
+        )
         existing.updated_by_id = current_user.id
         db.commit()
         db.refresh(existing)
@@ -542,8 +544,9 @@ def actualizar_markup_sugerido(
     - The payload only touches `markup_sugerido`; `markup_porcentaje` (gremio) and all
       other fields (codigo, descripcion, marca, activo, notas) are PRESERVED on an
       existing row and are not exposed in this endpoint's request body.
-    - Clear path (markup_sugerido is None): the markups_tienda_producto row is deleted,
-      causing the listing to fall back to brand-level or null sugerido.
+    - Clear path (markup_sugerido is None): the listing falls back to brand-level or null
+      sugerido. The product's own gremio and notes stay; a row that held nothing else
+      (`solo_tiene_sugerido`) is deleted, so the product follows its brand's gremio again.
       Clearing a non-existent row is idempotent (returns 200, no error).
     - Set path: rounds the value to 2 decimal places before persisting.
       When no product row exists yet, it is created and markup_porcentaje is set to the
@@ -575,7 +578,11 @@ def actualizar_markup_sugerido(
     # --- Clear path ---
     if data.markup_sugerido is None:
         if existing:
-            db.delete(existing)
+            if solo_tiene_sugerido(db, existing, producto.marca):
+                db.delete(existing)
+            else:
+                existing.markup_sugerido = None
+                existing.updated_by_id = current_user.id
             db.commit()
         # After clear: resolve origin and sugerido from brand (if any)
         markup_sugerido_valor, markup_sugerido_origen = _resolver_sugerido_marca(db, producto.marca)
@@ -647,6 +654,12 @@ def _resolver_markup_gremio(db: Session, marca: Optional[str]) -> float:
         if brand_row:
             return brand_row.markup_porcentaje
     return 0.0
+
+
+def solo_tiene_sugerido(db: Session, fila: MarkupTiendaProducto, marca: Optional[str]) -> bool:
+    """Whether the product row holds nothing of its own but the Sugerido: no notes, and the gremio the product has
+    without it (the one a first Sugerido save copies)."""
+    return not fila.notas and float(fila.markup_porcentaje) == float(_resolver_markup_gremio(db, marca))
 
 
 def _costo_si_ars(db: Session, producto: ProductoERP) -> Optional[float]:

@@ -10,7 +10,7 @@ Covers:
 - T-6a (preserves): codigo/descripcion/activo/notas unchanged after PATCH
 - T-5 (rounding): input 7.555 → persisted 7.56
 - T-11 (negative): input -5.0 → HTTP 200, persisted -5.0
-- T-3: null markup_sugerido deletes row, origin resolves to 'marca'
+- T-3: null markup_sugerido clears it and keeps the product's own Gremio; a row with nothing else of its own goes
 - T-4: clear when no row → idempotent 200, no error
 - T-6b (zero): explicit 0 → stored 0.0, origin='producto'
 - T-4b: clear with no brand row → origin null
@@ -362,17 +362,32 @@ class TestRoundingAndEdgeCases:
 class TestClearSemantics:
     """T-3, T-4, T-6b (zero), T-4b."""
 
-    def test_t3_null_deletes_row(
-        self, client, auth_headers, db, producto_erp, markup_producto_existente, con_permiso_markups
+    def test_t3_null_keeps_the_own_gremio(
+        self, client, auth_headers, db, producto_erp, markup_producto_existente, markup_brand, con_permiso_markups
     ):
-        """T-3: markup_sugerido: null deletes the row."""
+        """T-3: clearing the Sugerido leaves the product's own Gremio and notes; the brand's Sugerido applies."""
+        markup_producto_existente.notas = None  # the Gremio alone is enough to keep the row
+        db.flush()
         url = ENDPOINT.format(item_id=ITEM_ID)
         response = client.patch(url, json={"markup_sugerido": None}, headers=auth_headers)
         assert response.status_code == 200
+        data = response.json()
+        assert (data["markup_sugerido_valor"], data["markup_sugerido_origen"]) == (3.0, "marca")
 
         db.expire_all()
-        row = db.query(MarkupTiendaProducto).filter_by(item_id=ITEM_ID).first()
-        assert row is None
+        row = db.query(MarkupTiendaProducto).filter_by(item_id=ITEM_ID).one()
+        assert (row.markup_porcentaje, row.markup_sugerido, row.activo) == (15.0, None, True)
+
+    def test_t3b_null_deletes_the_row_that_only_held_the_sugerido(
+        self, client, auth_headers, db, producto_erp, markup_brand, con_permiso_markups
+    ):
+        """T-3b: a row the Sugerido save created goes away, so the product follows its brand's Gremio again."""
+        url = ENDPOINT.format(item_id=ITEM_ID)
+        assert client.patch(url, json={"markup_sugerido": 8}, headers=auth_headers).status_code == 200
+        assert client.patch(url, json={"markup_sugerido": None}, headers=auth_headers).status_code == 200
+
+        db.expire_all()
+        assert db.query(MarkupTiendaProducto).filter_by(item_id=ITEM_ID).first() is None
 
     def test_t4_clear_when_no_row_is_idempotent(self, client, auth_headers, db, producto_erp, con_permiso_markups):
         """T-4: clearing when no row exists → idempotent 200, no error."""
