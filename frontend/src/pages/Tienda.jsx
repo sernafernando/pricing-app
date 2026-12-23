@@ -1475,7 +1475,7 @@ export default function Tienda() {
             </button>
           </div>
 
-          <div className="advanced-filters-grid">
+          <div className="advanced-filters-grid tienda-avanzados">
             {/* Filtros de Presencia */}
             <div className="filter-group">
               <div className="filter-group-title">💰 Filtros de Presencia</div>

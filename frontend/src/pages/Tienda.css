@@ -2062,3 +2062,10 @@
 .table-tesla tbody.table-tesla-body tr[data-find-match] > td:first-child {
   box-shadow: inset 3px 0 0 var(--tone-warning-border);
 }
+
+/* Phone: one column, so the advanced filters do not widen the page (tablas-celular). */
+@media (max-width: 768px) {
+  .advanced-filters-grid.tienda-avanzados {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

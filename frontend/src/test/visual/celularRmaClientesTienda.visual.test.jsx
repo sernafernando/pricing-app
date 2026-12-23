@@ -13,6 +13,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { setTheme } from './visualHelpers';
 import api from '../../services/api';
 import Rma from '../../pages/Rma';
+import Tienda from '../../pages/Tienda';
 import Clientes from '../../pages/Clientes';
 import SetupMarkups from '../../components/SetupMarkups';
 
@@ -211,5 +212,17 @@ describe.each([
     await shot(`markups-tabla-${ancho}-${theme}`);
     llegaAlFinal(tablas()[1], tablas()[1].querySelectorAll('thead th')[1].textContent.trim());
     expect(api.post).not.toHaveBeenCalled();
+  });
+
+  it('Tienda, the previous table: the advanced filters never widen the page', async () => {
+    window.localStorage.setItem('tienda.vistaNueva', '0');
+    const screen = await pantalla(ancho, alto, theme, <Tienda />);
+    const avanzados = screen.getByRole('button', { name: /Avanzados/ }).first();
+    await expect.element(avanzados).toBeVisible();
+    sinAnchoDeMas();
+    avanzados.element().click();
+    await expect.poll(() => document.querySelector('.advanced-filters-grid')).toBeTruthy();
+    sinAnchoDeMas();
+    await shot(`tienda-avanzados-${ancho}-${theme}`);
   });
 });
