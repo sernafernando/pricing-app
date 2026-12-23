@@ -71,7 +71,7 @@ from app.schemas.sell_in_bonos import (
 from app.services.combos.componentes import componentes_de
 from app.services.combos.pcs import sin_pcs
 from app.services.costo_si import generado
-from app.services.sell_in import amount_owed, aprobacion, bono_queue
+from app.services.sell_in import amount_owed, aprobacion, bono_queue, pedidos_anulados
 from app.services.sell_in.bonos_alcance import alcanza_marcas, del_alcance
 from app.services.sell_in.compras import contiene
 from app.services.sell_out import criterio as criterio_reparto
@@ -750,6 +750,13 @@ def _valor_nuevo(campos: Campos, item_id: int) -> dict:
     return {"monto_unit": monto_unit, "porcentaje": porcentaje}
 
 
+def _exigir_pedido_vivo(db: Session, pedido_id: Optional[int]) -> None:
+    """Refuses a cancelled or rejected operation, naming it (`pedidos_anulados`)."""
+    mensaje = pedidos_anulados.rechazo(db, [pedido_id])
+    if mensaje is not None:
+        raise SellInBonoError(mensaje)
+
+
 def crear_bono(
     db: Session,
     data: SellInBonoIn,
@@ -761,6 +768,7 @@ def crear_bono(
     """`offset_origen_id`: the legacy offset a migration loads this bonus from (the offsets script only; the API
     never takes it), set before the first flush so the audit row carries it. `estado`: `pendiente` for a load that
     waits for approval (the API, tacticals approval S6)."""
+    _exigir_pedido_vivo(db, data.pedido_id)
     bono = crear_bono_sin_commit(db, data, usuario_id, offset_origen_id=offset_origen_id, estado=estado)
     db.commit()
     db.refresh(bono)
@@ -845,6 +853,8 @@ def editar_bono_sin_commit(
     if data.moneda != bono.moneda and bono.tope_monto is not None and "tope_monto" not in data.model_fields_set:
         # The stored money cap is in the old currency: kept as is it would silently mean another amount.
         raise SellInBonoError("Al cambiar la moneda hay que volver a indicar el tope de monto")
+    if campos.pedido_id != bono.pedido_id:  # the operation it already has stays, cancelled later or not
+        _exigir_pedido_vivo(db, campos.pedido_id)
     antes = _valores(db, bono)
     _asignar(db, bono, data, campos)
     despues = _valores(db, bono)

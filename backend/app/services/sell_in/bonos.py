@@ -151,12 +151,12 @@ from app.services.costo_si import fuentes as costo_si_fuentes
 from app.services.costo_si.overrides_vigentes import OverrideVigente, vigente_en
 from app.services.sell_in import facturas_elegidas
 from app.services.sell_in.compras import SellInError, audit, costo_en_moneda, moneda
+from app.services.sell_in.pedidos_anulados import ESTADOS_EXCLUIDOS
 from app.services.sell_in.split import CENT, Line, SellInSplitError, split
 from app.services.sell_out import tope
 
 # First key of the two-key advisory lock; the second is the bonus id. Distinct from costing's 0x5E11.
 LOCK_NAMESPACE = 0x5E12
-ESTADOS_EXCLUIDOS = frozenset({"cancelado", "rechazado"})
 ORIGEN = "bono_marca"
 
 LOCK_SQL = text(

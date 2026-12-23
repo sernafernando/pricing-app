@@ -1,0 +1,56 @@
+"""Compras operations that take no sell in: cancelled or rejected (owner 23/12: "en sellin te deja aplicar sellins a
+pedidos anulados o rechazados").
+
+Checked where a sell in is put on an operation (a load, an edit that brings a new operation in) and where it starts
+applying (an approval), by the callers and not by the engines' shared steps: an operation cancelled AFTER it got its
+sell in keeps it, so editing what is around it still works.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from typing import Optional
+
+from sqlalchemy.orm import Session
+
+from app.models.pedido_compra import PedidoCompra
+
+ESTADOS_EXCLUIDOS = frozenset({"cancelado", "rechazado"})
+
+
+def _reemplazo(db: Session, pedido_id: int) -> Optional[str]:
+    """The number of the operation that replaced this one when it was corrected (the last one, corrected again or
+    not); None when nothing did."""
+    numero, vistos = None, set()
+    while pedido_id not in vistos:
+        vistos.add(pedido_id)
+        siguiente = db.query(PedidoCompra.corregido_a_id).filter(PedidoCompra.id == pedido_id).scalar()
+        if siguiente is None:
+            break
+        pedido_id = siguiente
+        numero = db.query(PedidoCompra.numero).filter(PedidoCompra.id == pedido_id).scalar()
+    return numero
+
+
+def rechazo(db: Session, pedido_ids: Iterable[Optional[int]]) -> Optional[str]:
+    """The message that refuses these operations, naming every cancelled or rejected one with its state and the
+    operation that replaced it; None when all may take a sell in. One that does not exist is not this check's."""
+    ids = {i for i in pedido_ids if i is not None}
+    if not ids:
+        return None
+    anulados = (
+        db.query(PedidoCompra.id, PedidoCompra.numero, PedidoCompra.estado)
+        .filter(PedidoCompra.id.in_(ids), PedidoCompra.estado.in_(ESTADOS_EXCLUIDOS))
+        .order_by(PedidoCompra.id)
+        .all()
+    )
+    if not anulados:
+        return None
+    detalles = []
+    for pedido_id, numero, estado in anulados:
+        reemplazo = _reemplazo(db, pedido_id) if estado == "cancelado" else None
+        detalles.append((numero, estado, f", lo reemplaza {reemplazo}" if reemplazo else ""))
+    if len(detalles) == 1:
+        numero, estado, extra = detalles[0]
+        return f"El pedido {numero} está {estado}{extra}: no puede llevar sell in"
+    return "Estos pedidos no pueden llevar sell in: " + ", ".join(f"{n} ({e}{x})" for n, e, x in detalles)

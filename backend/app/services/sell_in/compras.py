@@ -42,6 +42,7 @@ from app.models.producto import ProductoERP
 from app.models.proveedor import Proveedor
 from app.models.sell_in import SellInCompra, SellInCompraItem, SellInCompraPedido
 from app.schemas.sell_in import SellInCompraCreate, SellInLineaIn, SellInPreviewIn
+from app.services.sell_in import pedidos_anulados
 from app.services.sell_in.costing import LOCK_NAMESPACE, LOCK_SQL
 from app.services.sell_in.split import CENT, UNIT_PRECISION, Line, SellInSplitError, preview, unit_discount
 
@@ -233,6 +234,7 @@ def _calcular(db: Session, data: SellInPreviewIn, pedido_ids: list[int]) -> _Cal
 def calcular_preview(db: Session, data: SellInPreviewIn) -> dict:
     """The split the purchase would get, without writing anything."""
     ids = list(dict.fromkeys(data.pedido_compra_ids))
+    exigir_pedidos_vivos(db, ids)
     if data.tipo == "porcentaje":
         operaciones(db, ids)  # the same existence, supplier and currency checks as the load
     try:
@@ -335,6 +337,13 @@ def operaciones(db: Session, ids: list[int]) -> Optional[Operaciones]:
     return Operaciones(ordenados, ordenados[0].proveedor_id, monedas[0])
 
 
+def exigir_pedidos_vivos(db: Session, ids: list[int]) -> None:
+    """Refuses cancelled or rejected operations, naming them (`pedidos_anulados`)."""
+    mensaje = pedidos_anulados.rechazo(db, ids)
+    if mensaje is not None:
+        raise SellInError(mensaje)
+
+
 def _validar_contra_operaciones(data: SellInCompraCreate, ops: Operaciones) -> None:
     """The purchase's own supplier, when given, must be the operations' one. Its currency is its
     own: a credit in ARS on USD operations is fine, costs convert at the purchase's `tipo_cambio`."""
@@ -350,6 +359,7 @@ def crear_compra(db: Session, data: SellInCompraCreate, usuario_id: int, *, esta
     is allocated to it any more (sell-in-costo-si T5 PR A). `estado`: `pendiente` for a load that waits for
     approval (the API, tacticals approval S6).
     """
+    exigir_pedidos_vivos(db, ids_pedidos(data))
     compra = crear_compra_sin_commit(db, data, usuario_id, estado=estado)
     try:
         db.commit()

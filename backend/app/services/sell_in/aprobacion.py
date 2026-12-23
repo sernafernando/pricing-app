@@ -33,8 +33,9 @@ from sqlalchemy.orm import Session
 
 from app.models.auditoria import Auditoria, TipoAccion
 from app.models.offset_ganancia import OffsetGanancia
-from app.models.sell_in import SellInBonoMarca, SellInCompra
+from app.models.sell_in import SellInBonoMarca, SellInCompra, SellInCompraPedido
 from app.models.sell_out import SellOutCampana, SellOutCampanaGrupo
+from app.services.sell_in import pedidos_anulados
 
 ACTIVA = "activa"
 PENDIENTE = "pendiente"
@@ -74,6 +75,10 @@ class DeUnTactical(AprobacionError):
 
 class Anulada(AprobacionError):
     pass
+
+
+class PedidoAnulado(AprobacionError):
+    """Its Compras operation is cancelled or rejected: it takes no sell in."""
 
 
 class Ocupada(AprobacionError):
@@ -192,11 +197,20 @@ def a_pendiente_si_cambia(
     return True
 
 
+def pedidos_de(db: Session, bono_ids: Iterable[int], compra_ids: Iterable[int]) -> set[int]:
+    """The Compras operations these invoice bonuses and purchases were put on."""
+    de_bonos = db.query(SellInBonoMarca.pedido_id).filter(SellInBonoMarca.id.in_(list(bono_ids)))
+    de_compras = db.query(SellInCompraPedido.pedido_compra_id).filter(
+        SellInCompraPedido.compra_id.in_(list(compra_ids))
+    )
+    return {i for (i,) in [*de_bonos, *de_compras] if i is not None}
+
+
 def aprobar_linea(db: Session, modelo: type, fila_id: int, usuario_id: int) -> Optional[Linea]:
     """Approve one standalone pending row (`POST /sell-in/bonos/{id}/aprobar`, `/sell-in/compras/{id}/aprobar`,
     `/sell-out/campanas/{id}/aprobar`, `/offsets-ganancia/{id}/aprobar`) and commit: it starts applying. None when it does not exist; `DeUnTactical`
     for a tactical's line (approved with its tactical); `Anulada` / `YaAprobada` otherwise. Self-approval is allowed
-    (L31)."""
+    (L31). `PedidoAnulado` when its Compras operation is cancelled or rejected."""
     try:
         fila = db.query(modelo).filter(modelo.id == fila_id).populate_existing().with_for_update().first()
         if fila is None:
@@ -212,7 +226,11 @@ def aprobar_linea(db: Session, modelo: type, fila_id: int, usuario_id: int) -> O
             )
         if fila.estado == ACTIVA:
             raise YaAprobada(f"{nombre} {fila_id} ya está aprobad{'o' if modelo in _MASCULINO else 'a'}")
-        cambiar_lineas(db, **_ids(fila), de=PENDIENTE, a=ACTIVA)
+        propia = _ids(fila)
+        mensaje = pedidos_anulados.rechazo(db, pedidos_de(db, propia.get("bono_ids", ()), propia.get("compra_ids", ())))
+        if mensaje is not None:
+            raise PedidoAnulado(mensaje)
+        cambiar_lineas(db, **propia, de=PENDIENTE, a=ACTIVA)
         auditar(db, TipoAccion.TACTICAL_APROBADO, usuario_id, {_CLAVE[modelo]: fila_id})
         db.commit()
     except Exception as exc:
