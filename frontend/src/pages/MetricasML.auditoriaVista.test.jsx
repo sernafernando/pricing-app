@@ -386,6 +386,8 @@ describe('the table tools of Métricas', () => {
     remembered();
     await renderAudit('/auditoria-stock?ageing=over_60');
     await waitFor(() => expect(auditParams().ageing).toBe('over_60'));
+    // The preset is known by now: it shows as modified, and none of its filters was asked.
+    await screen.findByRole('button', { name: /^Preset: Parado.*modificado/ });
     for (const [, config] of calls(AUDIT_URL)) expect(config.params).not.toHaveProperty('product_stock');
   });
 
