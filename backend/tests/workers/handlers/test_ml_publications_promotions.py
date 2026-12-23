@@ -16,6 +16,8 @@ import pytest
 from sqlalchemy import text
 
 from app.core.config import settings
+from app.services.ml_publications import queue
+from app.services.ml_publications.queue import LANE_MANUAL, LANE_NOTIFICATION, EnqueueEntry, claim, enqueue
 from tests.services.ml_publications.conftest import subresource_body, subresource_call
 from tests.workers.handlers.test_ml_publications_bundle_policy import (
     paths,
@@ -273,3 +275,151 @@ class TestStoreAndEvents:
         assert paths(retry) == [f"/seller-promotions/items/{ITEM}"]  # no core call on the retry
         assert sub_row(env, TABLE)["raw"] == STARTED
         assert queue_row(env, ITEM) is None
+
+
+PRICES = subresource_body("prices", "prices_started_MLA2146576013")
+SALE_PRICE = subresource_body("sale_price", "sale_price_started_MLA2146576013")
+WITH_PRICES = {"bundle_resources": ["core", "promotions", "prices", "sale_price"], "promotions__enabled": True}
+
+
+def ml(promotions, *, limited=None, status=429):
+    """ML for a promotions + prices walk; `limited` is a path ending that answers `status`."""
+
+    def responder(request, call):
+        path = request.url.path
+        if limited and path.endswith(limited):
+            return json_response({"message": "too many"}, status=status, headers={"Retry-After": "1"})
+        if path == "/items/bulk":
+            return bulk_responder(request, call)
+        if path.endswith("/prices"):
+            return json_response(copy.deepcopy(PRICES))
+        if path.endswith("/sale_price"):
+            return json_response(copy.deepcopy(SALE_PRICE))
+        assert PROMOTIONS_PATH.match(path), path
+        return json_response(copy.deepcopy(promotions))
+
+    return responder
+
+
+def walk(promotions, *items, resources=("promotions",), **kwargs) -> list[str]:
+    if items:
+        enqueue_items(*items, resources=resources)
+    transport = ScriptedTransport(ml(promotions, **kwargs))
+    make_handler(transport).run(context())
+    return paths(transport)
+
+
+def seconds_to_due(engine, item: str = ITEM) -> float:
+    sql = "SELECT extract(epoch FROM not_before - now()) FROM ml_pub_refresh_queue WHERE entity_id = :i"
+    return float(sql_scalar(engine, sql, i=item))
+
+
+class TestPriceReadsAfterAPromotionChange:
+    """2026-12-23: the refresh of a flood of offers must cost one call per listing, and the price read of a real
+    change must wait for ML to settle. The worker holds the claim while it stores the promotions, so the price read
+    is queued on a CLAIMED entry: it used to keep `promotions` (read twice) and lose the 60 s wait."""
+
+    ITEMS = ("MLA935110613", "MLA934406852", "MLA874027718")
+
+    def test_a_campaign_withdrawn_and_offered_again_costs_one_call_per_listing_each_time(self, env) -> None:
+        enable_refresh(**WITH_PRICES)
+        walk(CANDIDATES, *self.ITEMS)
+        withdrawn = [e for e in CANDIDATES if e.get("id") != CAMPAIGN]
+        one_each = sorted(f"/seller-promotions/items/{i}" for i in self.ITEMS)
+
+        assert sorted(walk(withdrawn, *self.ITEMS)) == one_each
+        assert sorted(walk(CANDIDATES, *self.ITEMS)) == one_each
+        assert sql_scalar(env, "SELECT count(*) FROM ml_change_log") == 6
+        assert sql_scalar(env, "SELECT count(*) FROM ml_pub_refresh_queue") == 0
+
+    def test_an_activated_promo_reads_the_prices_once_after_the_settle_wait_and_not_the_promos(self, env) -> None:
+        enable_refresh(**WITH_PRICES)
+        walk(CANDIDATES, ITEM)
+
+        assert walk(started_campaign(), ITEM) == [f"/seller-promotions/items/{ITEM}"]
+        assert queue_row(env, ITEM)["resources"] == ["prices", "sale_price"]
+        assert 50 < seconds_to_due(env) <= 60
+
+        release_backoff(env)
+        assert walk(started_campaign()) == [f"/items/{ITEM}/prices", f"/items/{ITEM}/sale_price"]
+        assert queue_row(env, ITEM) is None
+
+    def test_prices_read_beside_the_promo_that_changed_are_read_again_after_the_wait(self, env) -> None:
+        """A user's promo write asks for the three at once: ML may still have the old price at that moment."""
+        enable_refresh(**WITH_PRICES)
+        three = ("promotions", "prices", "sale_price")
+        walk(CANDIDATES, ITEM, resources=three)
+
+        assert len(walk(started_campaign(), ITEM, resources=three)) == 3
+        assert {"prices", "sale_price"} <= set(queue_row(env, ITEM)["resources"])
+        assert 50 < seconds_to_due(env) <= 60
+
+        release_backoff(env)
+        walk(started_campaign())
+        assert queue_row(env, ITEM) is None  # nothing changed the second time: it ends there
+
+    def test_a_rate_limit_later_in_the_batch_does_not_lose_the_price_read(self, env) -> None:
+        enable_refresh(**WITH_PRICES)
+        walk(CANDIDATES, ITEM)
+        enable_refresh(**{**WITH_PRICES, "bundle_resources": [*WITH_PRICES["bundle_resources"], "description"]})
+
+        walk(started_campaign(), ITEM, resources=("promotions", "description"), limited="/description")
+
+        assert queue_row(env, ITEM)["resources"] == ["description", "prices", "sale_price"]
+        assert 50 < seconds_to_due(env) <= 60  # the 1 s of the 429 does not shorten the settle wait
+
+    def test_another_resource_that_fails_does_not_shorten_the_settle_wait(self, env, monkeypatch) -> None:
+        monkeypatch.setattr(queue, "_backoff_seconds", lambda attempts, rng: 30.0)  # the shortest first backoff
+        enable_refresh(**{**WITH_PRICES, "bundle_resources": [*WITH_PRICES["bundle_resources"], "description"]})
+        walk(CANDIDATES, ITEM)
+
+        walk(started_campaign(), ITEM, resources=("promotions", "description"), limited="/description", status=500)
+
+        row = queue_row(env, ITEM)
+        assert (row["resources"], row["attempts"]) == (["description", "prices", "sale_price"], 1)
+        assert 50 < seconds_to_due(env) <= 60
+
+    @pytest.mark.parametrize("failing", ["/prices", "/sale_price"])
+    def test_a_price_read_that_fails_beside_the_change_does_not_lose_the_other_one(self, env, failing) -> None:
+        enable_refresh(**WITH_PRICES)
+        three = ("promotions", "prices", "sale_price")
+        walk(CANDIDATES, ITEM, resources=three)
+
+        walk(started_campaign(), ITEM, resources=three, limited=failing, status=500)
+
+        row = queue_row(env, ITEM)
+        assert {"prices", "sale_price"} <= set(row["resources"]) and row["attempts"] == 1
+        assert 50 < seconds_to_due(env) <= 60
+
+        release_backoff(env)
+        assert {f"/items/{ITEM}/prices", f"/items/{ITEM}/sale_price"} <= set(walk(started_campaign()))
+        assert queue_row(env, ITEM) is None
+
+    @pytest.mark.parametrize("lane", [LANE_MANUAL, LANE_NOTIFICATION])
+    def test_a_notice_that_lands_while_the_promos_are_read_is_not_lost(self, env, lane) -> None:
+        enable_refresh(**WITH_PRICES)
+        walk(CANDIDATES, ITEM)
+        enqueue_items(ITEM, lane=lane, resources=("promotions",))
+        answer = ml(started_campaign())
+
+        def responder(request, call):
+            enqueue_items(ITEM, lane=LANE_NOTIFICATION, resources=("promotions",))
+            return answer(request, call)
+
+        make_handler(ScriptedTransport(responder)).run(context())
+
+        assert queue_row(env, ITEM)["resources"] == ["prices", "promotions", "sale_price"]
+        assert 50 < seconds_to_due(env) <= 60
+
+    @pytest.mark.parametrize("lane", [LANE_MANUAL, LANE_NOTIFICATION])
+    def test_a_person_goes_before_the_waiting_price_read_and_before_a_flood(self, env, lane) -> None:
+        enable_refresh(**WITH_PRICES)
+        walk(CANDIDATES, ITEM)
+        enqueue_items(ITEM, lane=lane, resources=("promotions",))
+        walk(started_campaign())  # its price read now waits for the settle
+        flood = [EnqueueEntry("item", f"MLA{n}", LANE_NOTIFICATION, ("promotions",)) for n in range(1, 60)]
+        enqueue(flood)
+        enqueue([EnqueueEntry("item", ITEM, LANE_MANUAL, ("core",))])
+
+        (first,) = claim(limit=1, worker_id="t", kinds=["item"])
+        assert (first.entity_id, first.resources) == (ITEM, ("core", "prices", "sale_price"))

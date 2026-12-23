@@ -7,7 +7,8 @@ Every function runs in its OWN short transaction through `get_background_db()`
 Lifecycle of an entry, keyed `(kind, entity_id)`:
 
 - `enqueue` is idempotent and collapses repeats: resources are merged, the lane
-  only ever moves to a higher priority, `version` is bumped. A `core`/`bundle`
+  only ever moves to a higher priority, `version` is bumped. A person's request
+  (lane 0) never waits for a delay the entry already had. A `core`/`bundle`
   trigger supersedes the failure state of an unclaimed entry (`CORE_TRIGGERS`).
 - `claim` hands out entries single-flight (`SKIP LOCKED`) under a fresh
   `claim_token`; a claim older than the lease is charged one attempt and becomes
@@ -136,7 +137,7 @@ _ENQUEUE_SQL = text(
         last_enqueued_at = now(),
         source_received_at = LEAST(q.source_received_at, EXCLUDED.source_received_at),
         not_before = CASE WHEN {_SUPERSEDES} THEN LEAST(EXCLUDED.not_before, now())
-                          WHEN EXCLUDED.lane < q.lane THEN LEAST(q.not_before, EXCLUDED.not_before)
+                          WHEN EXCLUDED.lane < q.lane OR EXCLUDED.lane = 0 THEN LEAST(q.not_before, EXCLUDED.not_before)
                           ELSE q.not_before END,
         parked_at = CASE WHEN EXCLUDED.lane = 0 OR {_SUPERSEDES} THEN NULL ELSE q.parked_at END,
         attempts = CASE WHEN {_SUPERSEDES} THEN 0
@@ -171,6 +172,41 @@ def enqueue(entries: Sequence[EnqueueEntry], session: Optional[Session] = None) 
         with database.get_background_db() as own:
             own.execute(_ENQUEUE_SQL, params)
     return len(entries)
+
+
+_FOLLOW_UP_SQL = text(
+    """
+    UPDATE ml_pub_refresh_queue SET
+        version = version + CASE WHEN resources && CAST(:resources AS text[]) THEN 1 ELSE 0 END,
+        resources = ARRAY(SELECT x FROM unnest(resources || CAST(:resources AS text[])) AS x GROUP BY x ORDER BY x),
+        lane = LEAST(lane, :lane),
+        not_before = GREATEST(not_before, :not_before)
+    WHERE kind = :kind AND entity_id = :entity_id AND claimed_at IS NOT NULL
+    """
+)
+
+
+def enqueue_follow_up(entry: EnqueueEntry, session: Session) -> None:
+    """Queue `entry`, asked for by the store while it applies a fetch of that same entity (its caller's transaction).
+
+    The worker holds the claim at that moment. A plain `enqueue` would move the version, so `complete` would keep
+    everything the claim asked for (fetched again for nothing) and the entry would be due at once, losing the
+    `not_before` of the follow-up. On a claimed entry this only adds the resources: `complete` drops what the claim
+    fetched and leaves them, due at `not_before`. When the claim already asked for one of them the version does move,
+    so the read done beside the change never counts as the follow-up.
+
+    A notification landing meanwhile still moves the version, so nothing newer is lost; it waits for the follow-up
+    with it. A person asking after this makes the entry due at once (`enqueue`). `last_enqueued_at` stays: it
+    is the time of the last notification, which `ml_core_first` compares with the item core."""
+    params = {
+        "kind": entry.kind,
+        "entity_id": entry.entity_id,
+        "resources": sorted(set(entry.resources)),
+        "lane": entry.lane,
+        "not_before": entry.not_before,
+    }
+    if session.execute(_FOLLOW_UP_SQL, params).rowcount == 0:
+        enqueue([entry], session=session)
 
 
 _CHARGE_EXPIRED_SQL = text(
@@ -289,8 +325,8 @@ def complete(
 
     - failures: the entry keeps only the failed resources, is charged one attempt
       and backed off; at `max_attempts` it is parked. The attempt is charged even if a
-      notification bumped the version meanwhile (the failure is real); resources added by
-      that notification stay queued with the failed ones and inherit the charged attempt;
+      notification bumped the version meanwhile (the failure is real); then, as below, the
+      merged resources are kept with the failed ones and inherit the charged attempt;
     - a notification landed meanwhile (`version` moved): the claim is cleared and the
       merged resources kept so the entry is refetched;
     - everything succeeded and the version is unchanged: the entry is deleted;
@@ -304,13 +340,16 @@ def complete(
             return OUTCOME_NOT_OWNER
         remaining = (set(owned.resources) - set(succeeded)) | set(failed)
         if failed:
+            if owned.version != claim_.version:  # asked for again since the claim: what was read is not enough
+                remaining = set(owned.resources) | set(failed)
             attempts = owned.attempts + 1
             parked = attempts >= max_attempts
             session.execute(
                 text(
                     _UPDATE_OWNED_SQL.format(
                         assignments=f"resources = CAST(:resources AS text[]), attempts = :attempts, "
-                        f"last_error = :error, not_before = now() + (:delay * interval '1 second'), "
+                        f"last_error = :error, "
+                        f"not_before = GREATEST(not_before, now() + (:delay * interval '1 second')), "
                         f"parked_at = CASE WHEN :parked THEN now() ELSE parked_at END, {_CLEAR_CLAIM}"
                     )
                 ),
@@ -352,13 +391,16 @@ def release(
     """Give claims back UNCHARGED (429 cooldown, deadline), delayed until `not_before`.
 
     `pending` may narrow an entry's resources to what is still to do; the narrowing is
-    skipped when a notification bumped the version meanwhile, so nothing newer is lost."""
+    skipped when a notification bumped the version meanwhile, so nothing newer is lost. What a
+    follow-up added since the claim (`enqueue_follow_up`) always stays, with its own later due time."""
     if not claims:
         return
     statement = text(
         _UPDATE_OWNED_SQL.format(
-            assignments=f"not_before = :not_before, "
-            f"resources = CASE WHEN :narrow AND version = :version THEN CAST(:resources AS text[]) "
+            assignments=f"not_before = GREATEST(not_before, :not_before), "
+            f"resources = CASE WHEN :narrow AND version = :version THEN ARRAY("
+            f"SELECT x FROM unnest(resources) AS x WHERE x <> ALL(CAST(:claimed AS text[])) "
+            f"UNION SELECT unnest(CAST(:resources AS text[])) ORDER BY 1) "
             f"ELSE resources END, {_CLEAR_CLAIM}"
         )
     )
@@ -369,6 +411,7 @@ def release(
             narrow=bool(pending.get(claim_.key)),
             version=claim_.version,
             resources=sorted(pending.get(claim_.key) or ()),
+            claimed=sorted(claim_.resources),
         )
         for claim_ in claims
     ]

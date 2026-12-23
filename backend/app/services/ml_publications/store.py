@@ -427,7 +427,7 @@ def _log_change(
     or family's, which are not items and leave the row's `item_id` empty.
 
     A change of an active catalog listing also queues its catalog-competition snapshot refresh
-    (`catalog_competition_on_change`), and a promotions change queues the item's prices and sale price
+    (`catalog_competition_on_change`), and an active promotion's change queues the item's prices and sale price
     (`promotion_price_refresh`), each in this transaction and its own savepoint."""
     entry = MlChangeLog(
         resource_type=spec.name,
@@ -448,6 +448,6 @@ def _log_change(
     from app.services.catalog_competition_on_change import enqueue_after_change
 
     enqueue_after_change(db, entry)
-    # A promotions change moves what the buyer pays: re-read the item's prices and sale price.
+    # An active promotion moves what the buyer pays: re-read the item's prices and sale price.
     promotion_price_refresh.enqueue_after_change(db, entry)
     return entry
