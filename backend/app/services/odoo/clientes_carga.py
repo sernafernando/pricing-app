@@ -406,6 +406,8 @@ def _save(sent: Sequence[tuple[Customer, dict[str, Any], int, bool]], started: d
     first = _O.c.sent_hash.is_(None)
     changes = {name: new[name] for name in rows[0] if name not in ("pricing_cust_id", "origen")}
     changes |= {name: case((keeps, _O.c[name]), else_=new[name]) for name in ("documento", "documento_tipo")}
+    # Nor lose the condition it was created with: `comparar_con_gbp` corrects GBP's from it.
+    changes["condicion_fiscal"] = case((_O.c.origen == "alta", _O.c.condicion_fiscal), else_=new.condicion_fiscal)
     changes |= {
         "load_run": case((first, new.load_run), else_=_O.c.load_run),
         "actualizado_el": now,

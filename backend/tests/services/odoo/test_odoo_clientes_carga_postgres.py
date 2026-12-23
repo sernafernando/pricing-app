@@ -279,6 +279,44 @@ def test_a_customer_created_from_pricing_is_brought_up_to_date_and_keeps_its_doc
     assert (row.odoo_partner_id, row.created_by_load) == (contact, False)
 
 
+def test_a_dni_created_here_that_gbp_stored_as_ri_can_be_invoiced(opened, odoo) -> None:
+    """GBP stores it as Responsable Inscripto by itself; `cliente_condicion_iva` keeps our Consumidor Final over it."""
+    contact = odoo.add(pricing_cust_id=PERSON, name="Demo")
+    with opened() as db:
+        db.add(
+            OdooCliente.desde_gbp(
+                PERSON,
+                nombre="Demo",
+                documento_tipo="DNI",
+                documento="12345678",
+                origen="alta",
+                condicion_fiscal="Consumidor Final",
+                odoo_estado=ODOO_CREADO,
+                odoo_partner_id=contact,
+            )  # fmt: skip
+        )
+    _edit(opened, PERSON, fc_id=1)
+    # GBP was read and the correction is not there yet: what we sent has to stay, the correction is made from it.
+    load.run(apply=True)
+    assert odoo.contacts[contact]["pricing_block"] == "needs_cuit"
+    assert _row(opened, PERSON).condicion_fiscal == "Consumidor Final"
+    with opened() as db:
+        db.add(
+            ClienteCondicionIva(
+                cust_id=PERSON, condicion_fiscal="Consumidor Final", condicion_origen="IVA Responsable Inscripto"
+            )
+        )
+    assert load.run(apply=True).updated == 1
+    assert odoo.contacts[contact]["pricing_block"] is False
+    assert odoo.contacts[contact]["l10n_ar_afip_responsibility_type_id"] == 205
+    # Somebody changes it in GBP afterwards: that one enters.
+    with opened() as db:
+        db.add(TBFiscalClass(fc_id=7, fc_desc="Responsable Monotributo"))
+    _edit(opened, PERSON, fc_id=7)
+    load.run(apply=True)
+    assert odoo.contacts[contact]["pricing_block"] == "needs_cuit"
+
+
 def test_steps_and_limit(opened, odoo) -> None:
     summary = load.run(apply=True, step=Step.REST, limit=2)
     assert (summary.customers, summary.created, summary.pending) == (3, 2, 1)
