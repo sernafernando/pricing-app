@@ -186,6 +186,47 @@ describe('grouped, the unread circles', () => {
     expect(servidor.find((m) => m.id === 5).leido).toBe(true);
   });
 
+  const lineas = () => within(screen.getByRole('article')).getAllByRole('button', { name: /Ana Prueba/ });
+
+  it('the conversation answering after its mail was read does not bring its "No leído" back', async () => {
+    await abrir();
+    fireEvent.click(screen.getByRole('button', { name: 'Abrir los 4 mails de Consulta' }));
+    const enElArbol = await within(screen.getByRole('list', { name: 'Mails' })).findByText('extracto 1');
+    const p = puerta();
+    const responde = api.get.getMockImplementation();
+    api.get.mockImplementation(async (url) => {
+      if (url !== '/mail/mensajes/1/conversacion') return responde(url);
+      const data = responder(url); // read before the mail, answered after it
+      await p.promesa;
+      return { data };
+    });
+    fireEvent.click(enElArbol);
+    await waitFor(() => expect(circulos()).toEqual([2, 2, 1]));
+    await waitFor(() => expect(servidor.find((m) => m.id === 1).leido).toBe(true));
+    await act(async () => p.ok());
+    await screen.findByText('cuerpo 1');
+    expect(lineas()[0]).not.toHaveTextContent('No leído');
+    expect(lineas()[2]).toHaveTextContent('No leído'); // the others stay as they are
+  });
+
+  it('a mail of the open conversation read in another tab loses its "No leído" there too', async () => {
+    servidor = servidor.map((m) => ({ ...m, leido: true }));
+    render(
+      <MemoryRouter initialEntries={['/mail']}>
+        <MailBandeja />
+      </MemoryRouter>,
+    );
+    await waitFor(() => expect(filaDe('Consulta')).toBeInTheDocument());
+    fireEvent.click(filaDe('Consulta'));
+    await screen.findByText('cuerpo 4');
+    servidor.find((m) => m.id === 1).leido = false;
+    act(() => canal.oyentes.forEach((cb) => cb({ channel: 'mail:nuevo', data: { hint: 'nuevo' } })));
+    await waitFor(() => expect(lineas()[0]).toHaveTextContent('No leído'));
+    servidor.find((m) => m.id === 1).leido = true;
+    act(() => canal.oyentes.forEach((cb) => cb({ channel: 'mail:nuevo', data: { hint: 'leido', ids: [1] } })));
+    await waitFor(() => expect(lineas()[0]).not.toHaveTextContent('No leído'));
+  });
+
   it('the saved choice arriving late does not undo the one just made', async () => {
     const p = puerta();
     frenar['/mail/preferencias'] = p.promesa;

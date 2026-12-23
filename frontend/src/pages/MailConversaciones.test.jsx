@@ -10,12 +10,17 @@ import MailBandeja from './MailBandeja';
 import api from '../services/api';
 
 vi.mock('../services/api', () => ({ default: { get: vi.fn(), post: vi.fn(), put: vi.fn() } }));
-const sse = vi.hoisted(() => ({ handlers: {} }));
-vi.mock('../hooks/useSSEChannel', () => ({
-  useSSEChannel: (channel, handler) => {
-    sse.handlers[channel] = handler;
-  },
-}));
+const sse = vi.hoisted(() => ({ oyentes: new Set() })); // every listener of the page, as the real channel
+vi.mock('../hooks/useSSEChannel', async () => {
+  const { useEffect } = await import('react');
+  return {
+    useSSEChannel: (_, handler) =>
+      useEffect(() => {
+        sse.oyentes.add(handler);
+        return () => sse.oyentes.delete(handler);
+      }, [handler]),
+  };
+});
 vi.mock('../contexts/PermisosContext', () => ({ usePermisos: () => ({ tienePermiso: () => true }) }));
 
 const mail = (id, over) => ({
@@ -317,7 +322,7 @@ describe('the reader', () => {
     const nuevo = mail(4, { leido: false, de_nombre: 'Beto Prueba', extracto: 'recién llegado', nivel: 3 });
     datos.arbol = [...ARBOL.map((m) => ({ ...m, leido: true })), nuevo];
     datos.pagina = { total: 2, no_leidos: 1, conversaciones: [conv({ ids: [1, 2, 3, 4], cantidad: 4, ids_no_leidos: [4] }), SOLA] };
-    act(() => sse.handlers['mail:nuevo']({}));
+    act(() => sse.oyentes.forEach((oir) => oir({})));
     expect(await within(screen.getByRole('article')).findByText('recién llegado')).toBeInTheDocument();
     expect(pliegues().map((b) => b.getAttribute('aria-expanded'))).toEqual(['false', 'false', 'true', 'false']);
     expect(pedidos('/mail/mensajes/4')).toEqual([]);
