@@ -26,12 +26,13 @@ vi.mock('../hooks/useSSEChannel', async () => {
     },
   };
 });
-vi.mock('../services/api', () => ({ default: { get: vi.fn(), post: vi.fn() } }));
+vi.mock('../services/api', () => ({ default: { get: vi.fn(), post: vi.fn(), put: vi.fn() } }));
 vi.mock('../hooks/useDebounce', () => ({ useDebounce: (v) => v }));
 vi.mock('../contexts/PermisosContext', () => ({ usePermisos: () => ({ tienePermiso: () => false }) }));
 
 const emit = (data) =>
   act(async () => sse.listeners.forEach((l) => l.current.channel === 'whatsapp:changed' && l.current.handler({ data })));
+const falla = (status, message) => ({ response: { status, data: { detail: message } } });
 const reopen = () => act(async () => sse.listeners.forEach((l) => l.current.onOpen?.()));
 
 const chat = (chat_id, nombre, extra) => ({
@@ -83,12 +84,13 @@ beforeEach(() => {
   api.get.mockImplementation(async (url, config) => {
     const p = config?.params ?? {};
     if (url === '/whatsapp/chats') {
+      if (server.errorLista) throw server.errorLista;
       const pedidas = p.chat_ids?.split(',').map(Number);
       const filtrados = server.chats.filter((c) => !p.filtro || !server.filtra || server.filtra(c));
       const items = filtrados.sort((a, b) => b.ultimo_mensaje.localeCompare(a.ultimo_mensaje));
       return {
         data: {
-          items: pedidas ? items.filter((c) => pedidas.includes(c.chat_id)) : items,
+          items: pedidas ? items.filter((c) => pedidas.includes(c.chat_id)) : items.slice(0, server.tope),
           total: items.length,
           conteos: { todos: 3, mios: null, sin_responder: server.sinResponder ?? 0, por_vincular: 3, internos: 0 },
           lineas: [{ phone_id: 1, linea: 'Ventas general' }],
@@ -246,6 +248,53 @@ describe('WhatsappBandeja live', () => {
     await llega(mensaje(13, 'Ya te contesté', { de_mi: true, ack: 1 }));
     await waitFor(() => expect(lista.querySelectorAll('li')).toHaveLength(0), { timeout: 4000 });
     await waitFor(() => expect(within(conv).queryByRole('button', listo)).not.toBeInTheDocument());
+  });
+
+  it('stops asking for the list once the user may no longer read it', async () => {
+    await abrir();
+    server.errorLista = falla(403, 'Sin permiso');
+    await emit({ chats: [{ chat_id: 3, message_ids: [99], new: true }] });
+    expect(await screen.findByText('Sin permiso')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Pedro/ })).not.toBeInTheDocument();
+    await reopen();
+    await new Promise((resolve) => setTimeout(resolve, 2500)); // past the first retry
+    expect(pedidos('/whatsapp/chats')).toHaveLength(1);
+  });
+
+  it('an event during a full load of the list waits for it, so the older answer never undoes it', async () => {
+    const { user } = await abrir();
+    const lista = screen.getByRole('region', { name: 'Chats' });
+    const normal = api.get.getMockImplementation();
+    let soltar;
+    api.get.mockImplementationOnce(async (url, config) => {
+      const vieja = await normal(url, config); // the server had already computed it
+      await new Promise((resolve) => (soltar = resolve));
+      return vieja;
+    });
+    await user.click(screen.getByRole('button', { name: /Sin responder/ }));
+    server.chats[2] = chat(3, 'Pedro', { ultimo: { ...server.chats[2].ultimo, texto: 'Recién llegado' } });
+    await emit({ chats: [{ chat_id: 3, message_ids: [99], new: true }] });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(within(lista).queryByText('Recién llegado')).not.toBeInTheDocument();
+    await act(async () => soltar());
+    expect(await within(lista).findByText('Recién llegado')).toBeInTheDocument();
+  });
+
+  it('a change made in the open chat refreshes its row, also beyond the rows one page brings', async () => {
+    server.chats = Array.from({ length: 120 }, (_, i) =>
+      chat(i + 1, i === 0 ? 'Martín' : `Demo ${i}`, { ultimo_mensaje: new Date(Date.UTC(2026, 11, 3) - i * 60000).toISOString() }),
+    );
+    server.chats[0].ultimo_mensaje = '2026-11-01T00:00:00Z'; // the open chat is the last row
+    server.chats[0].sin_responder_desde = '2026-11-01T00:00:00Z';
+    api.put.mockImplementation(async () => {
+      server.chats[0] = { ...server.chats[0], sin_responder_desde: null, nombre: 'Martín cerrado' };
+      return { data: {} };
+    });
+    const { user, conv } = await abrir();
+    server.tope = 100;
+    await user.click(within(conv).getByRole('button', { name: /Listo \(no requiere respuesta\)/ }));
+    const lista = screen.getByRole('region', { name: 'Chats' });
+    expect(await within(lista).findByRole('button', { name: /Martín cerrado/ })).toBeInTheDocument();
   });
 
   it('a reconnection also drops the last chat that no longer matches', async () => {

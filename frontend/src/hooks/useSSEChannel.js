@@ -11,6 +11,7 @@ import { useSSE } from '../contexts/SSEContext';
  * @param {boolean} [options.enabled=true] - Set to false to skip subscription
  * @param {Function} [options.onOpen] - Called each time the stream opens (first connection and every reconnection):
  *   events published while it was down are lost, so this is where to ask for what was missed.
+ *   While the stream cannot open it is called about once a minute, as a slow fallback.
  *
  * Usage:
  *   useSSEChannel('etiquetas:changed', () => {

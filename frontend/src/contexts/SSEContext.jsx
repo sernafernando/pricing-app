@@ -16,6 +16,8 @@ const FAILURE_WINDOW_MS = 60000;
 const FAILURE_THRESHOLD = 3;
 // Degraded is not forever: a deploy takes longer than the first tries, so it keeps trying at this pace.
 const DEGRADED_RETRY_MS = 15000;
+// Meanwhile the screens that ask for what they missed on each opening do it at this pace instead.
+const DEGRADED_CATCH_UP_MS = 60000;
 
 // The server sends a heartbeat every 30 s. Nothing for this long = a dead connection the browser has not noticed
 // (the computer slept, the wifi changed): open another one.
@@ -66,11 +68,23 @@ export function SSEProvider({ children }) {
   const isConnectingRef = useRef(false);
   const openListenersRef = useRef(new Set());
   const lastActivityRef = useRef(0);
+  const lastCatchUpRef = useRef(0);
 
   const getToken = useCallback(() => localStorage.getItem('token'), []);
 
   const getActiveChannels = useCallback(() => {
     return Array.from(subscribersRef.current.keys());
+  }, []);
+
+  const notifyOpen = useCallback(() => {
+    lastCatchUpRef.current = Date.now();
+    openListenersRef.current.forEach((cb) => {
+      try {
+        cb();
+      } catch (err) {
+        console.error('[SSE] Open listener error:', err);
+      }
+    });
   }, []);
 
   const connect = useCallback(() => {
@@ -138,13 +152,7 @@ export function SSEProvider({ children }) {
             debugLog('SSE recovered from degraded mode');
           }
 
-          openListenersRef.current.forEach((cb) => {
-            try {
-              cb();
-            } catch (err) {
-              console.error('[SSE] Open listener error:', err);
-            }
-          });
+          notifyOpen();
         } else {
           debugLog('Connection failed, status:', response.status);
           throw new Error(`SSE connection failed: ${response.status}`);
@@ -202,11 +210,13 @@ export function SSEProvider({ children }) {
 
         // Check degradation threshold
         if (retryStateRef.current.failures.length >= FAILURE_THRESHOLD) {
+          if (!retryStateRef.current.degraded) lastCatchUpRef.current = now;
           retryStateRef.current.degraded = true;
           debugLog('Entering degraded mode (polling fallback) after', FAILURE_THRESHOLD, 'failures');
           // Components fall back to polling; the stream is tried again at a slower pace until it opens
           clearTimeout(reconnectTimerRef.current);
           reconnectTimerRef.current = setTimeout(() => connect(), DEGRADED_RETRY_MS + Math.random() * 5 * JITTER_MAX_MS);
+          if (now - lastCatchUpRef.current >= DEGRADED_CATCH_UP_MS) notifyOpen();
           throw new Error('SSE degraded'); // This tells fetchEventSource to stop
         }
 
@@ -264,7 +274,7 @@ export function SSEProvider({ children }) {
       // This is expected — we handle retry ourselves
       isConnectingRef.current = false;
     });
-  }, [getToken, getActiveChannels]);
+  }, [getToken, getActiveChannels, notifyOpen]);
 
   const disconnect = useCallback(() => {
     if (connectDebounceRef.current) {

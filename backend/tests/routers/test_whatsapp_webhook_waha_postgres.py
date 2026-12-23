@@ -636,13 +636,26 @@ def test_a_receipt_time_no_receipt_can_have_is_not_used(client, sesiones, salien
     assert _horas(sesiones)[1] == _min(3)
 
 
-def test_the_read_time_arrives_after_the_poll_raised_the_tick(client, sesiones, saliente) -> None:
+@pytest.mark.parametrize("ya", [2, 3])
+def test_a_repeated_tick_never_dates_a_message_whose_time_is_not_known(
+    client, sesiones, saliente, cambios, ya: int
+) -> None:
+    """Delivered or read before the deploy, or raised by the poll: another device confirming it the next morning is not
+    when it happened, so the state stays without a time."""
     with sesiones() as db:
-        db.query(WhatsappMessage).update({"ack": 3})
+        db.query(WhatsappMessage).update({"ack": ya})
         db.commit()
-    assert _horas(sesiones) == (None, None)  # the poll knows no time
-    _ack(client, 2, minuto=1)  # read already, at an unknown time: this may be another device's delivery
+    cambios.clear()
+    _ack(client, ya, minuto=5)
+    _ack(client, 2, minuto=6)
     assert _horas(sesiones) == (None, None)
+    assert cambios == []
+
+
+def test_a_message_delivered_without_a_known_time_still_gets_its_read_time(client, sesiones, saliente) -> None:
+    with sesiones() as db:
+        db.query(WhatsappMessage).update({"ack": 2})
+        db.commit()
     _ack(client, 3, minuto=2)
     assert _horas(sesiones) == (None, _min(2))
 

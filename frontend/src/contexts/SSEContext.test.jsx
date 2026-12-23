@@ -58,6 +58,24 @@ describe('SSEProvider', () => {
     expect(onOpen).toHaveBeenCalledTimes(1);
   });
 
+  it('while it cannot connect, screens are told to ask once a minute', async () => {
+    fetchEventSource.mockImplementation((_url, opciones) => {
+      try {
+        opciones.onerror(new Error('503'));
+      } catch {
+        // what the library does: it gives up
+      }
+      return Promise.reject(new Error('503'));
+    });
+    render(<SSEProvider><Pantalla /></SSEProvider>);
+    await pass(30000);
+    const previos = onOpen.mock.calls.length;
+    await pass(300000);
+    const avisos = onOpen.mock.calls.length - previos;
+    expect(avisos).toBeGreaterThanOrEqual(3);
+    expect(avisos).toBeLessThanOrEqual(5);
+  });
+
   it('replaces a stream without heartbeats, not one that has them', async () => {
     render(<SSEProvider><Pantalla /></SSEProvider>);
     await pass(60);

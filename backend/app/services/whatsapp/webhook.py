@@ -117,8 +117,10 @@ def _hora_acuse(payload: Mapping[str, Any], enviado: datetime, evento_at: dateti
 
 def _subir_ack(db: Any, phone: WhatsappPhone, payload: Mapping[str, Any], evento_at: datetime, changes: Changes) -> str:
     """Raise the message's ack (never lower it: a late DEVICE after READ, as the poller's upsert) and keep when it was
-    first delivered and read. A stored time never moves, and one the events do not give stays empty: a read without a
-    delivery, a played audio, or a delivery later than the read (another device of the customer coming online)."""
+    first delivered and read. Only the event that raises the tick gives the time: a repeat may be another device of the
+    customer coming online the next day. The one exception is a delivery that arrives after its read and is older than
+    it. A stored time never moves, and one the events do not give stays empty: a message already delivered or read
+    before the times were kept, a tick the poll raised first, a read without a delivery, a played audio."""
     waha_id, ack = payload.get("id"), payload.get("ack")
     if not waha_id or not isinstance(ack, int) or isinstance(ack, bool):
         return "sin_datos"
@@ -130,18 +132,16 @@ def _subir_ack(db: Any, phone: WhatsappPhone, payload: Mapping[str, Any], evento
     )
     if m is None:
         return SIN_MENSAJE
-    previo, cambio = m.ack, False
-    if previo is None or previo < ack:
-        m.ack, cambio = ack, True
-    if m.from_me:
-        hora = _hora_acuse(payload, m.ts, evento_at)
-        if ack == LEIDO and m.read_at is None:
-            m.read_at, cambio = hora, True
-        elif ack == ENTREGADO and m.delivered_at is None:
-            leido = previo is not None and previo >= LEIDO
-            if not leido or (m.read_at is not None and hora <= m.read_at):
-                m.delivered_at, cambio = hora, True
-    if not cambio:
+    sube = m.ack is None or m.ack < ack
+    if sube:
+        m.ack = ack
+    hora = _hora_acuse(payload, m.ts, evento_at)
+    entrega_atrasada = m.read_at is not None and hora <= m.read_at
+    if m.from_me and ack == LEIDO and sube:
+        m.read_at = hora
+    elif m.from_me and ack == ENTREGADO and m.delivered_at is None and (sube or entrega_atrasada):
+        m.delivered_at = hora
+    elif not sube:
         return "sin_cambio"
     changes.add(m.chat_id, m.id, new=False)
     return "ack"

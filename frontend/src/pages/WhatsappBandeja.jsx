@@ -139,32 +139,46 @@ export default function WhatsappBandeja() {
 
   // Live: only the rows an event names (or, after a disconnection, the loaded page again), merged in place: no loading
   // state, and the rows that did not change keep their DOM nodes. A failure is retried by the reader, without a message.
+  // It waits for a full load of the list to land: that older answer would undo what an event just brought.
   const leer = async ({ ids, resync }) => {
     const pedido = consulta.current;
-    const cargadas = datos.items.length;
-    const params = resync
-      ? { ...parametros(0), limit: Math.min(MAX_PAGINA, Math.max(POR_PAGINA, cargadas)) }
-      : { ...parametros(0), limit: MAX_PAGINA, chat_ids: ids.join(',') };
-    const { data } = await api.get('/whatsapp/chats', { params });
-    if (pedido !== consulta.current) return; // another line, filter or search meanwhile: it asked for its own list
-    setDatos((actual) => ({
-      ...data,
-      items: resync
-        ? mergePage(actual.items, data.items, { total: data.total })
-        : mergeRows(actual.items, ids, data.items, { hasMore: actual.items.length < actual.total }),
-    }));
-    setLineas(data.lineas);
-    setAhoraLista(new Date());
-    const abierta = data.items.find((c) => c.chat_id === elegido);
-    if (abierta) {
-      setFilaViva(abierta);
-    } else if (elegido && (resync || ids.includes(elegido))) {
-      // The open chat is not in the filtered list (it was just answered, say): its header still follows it.
-      const sola = await api.get('/whatsapp/chats', { params: { limit: 1, offset: 0, chat_ids: String(elegido) } });
-      if (sola.data.items[0]?.chat_id === elegido) setFilaViva(sola.data.items[0]);
+    const pedir = (params) =>
+      api.get('/whatsapp/chats', { params: { ...parametros(0), ...params } }).then(({ data }) => {
+        if (pedido !== consulta.current) return null; // another line, filter or search meanwhile: it asked for its own list
+        setLineas(data.lineas);
+        setAhoraLista(new Date());
+        return data;
+      });
+    let abierta = null;
+    try {
+      if (resync) {
+        const data = await pedir({ limit: Math.min(MAX_PAGINA, Math.max(POR_PAGINA, datos.items.length)) });
+        if (!data) return;
+        setDatos((actual) => ({ ...data, items: mergePage(actual.items, data.items, { total: data.total }) }));
+        abierta = data.items.find((c) => c.chat_id === elegido);
+      }
+      if (ids.length) {
+        const data = await pedir({ limit: MAX_PAGINA, chat_ids: ids.join(',') });
+        if (!data) return;
+        setDatos((actual) => ({
+          ...data,
+          items: mergeRows(actual.items, ids, data.items, { hasMore: actual.items.length < actual.total }),
+        }));
+        abierta = data.items.find((c) => c.chat_id === elegido) ?? abierta;
+      }
+      if (!abierta && elegido && (resync || ids.includes(elegido))) {
+        // The open chat is not in the filtered list (it was just answered, say): its header still follows it.
+        const { data } = await api.get('/whatsapp/chats', { params: { limit: 1, offset: 0, chat_ids: String(elegido) } });
+        abierta = data.items.find((c) => c.chat_id === elegido);
+      }
+      if (abierta) setFilaViva(abierta);
+    } catch (e) {
+      if (e?.response?.status !== 403) throw e; // the reader tries again
+      setDatos(null); // no longer the user's to read: nothing else is asked for
+      setError(motivo(e, 'No se pudieron traer los chats.'));
     }
   };
-  const vivo = useLiveReader({ read: leer, gapMs: LIVE_GAP_MS, maxIds: MAX_PAGINA, ready: datos != null });
+  const vivo = useLiveReader({ read: leer, gapMs: LIVE_GAP_MS, maxIds: MAX_PAGINA, ready: datos != null && !cargando });
   useSSEChannel(
     LIVE_CHANNEL,
     ({ data }) => {
@@ -237,7 +251,10 @@ export default function WhatsappBandeja() {
           chatId={elegido}
           ahora={ahora}
           fila={filaViva}
-          onCambio={() => vivo.current.resync()}
+          onCambio={() => {
+            vivo.current.changed([elegido]); // its own row, wherever it is in the list
+            vivo.current.resync(); // and the others: the change may reach other chats of the same customer
+          }}
           onElegir={setElegido}
           onVolver={() => setElegido(null)}
           organizacion={
