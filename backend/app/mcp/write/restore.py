@@ -70,6 +70,8 @@ def clasica(db: Session, usuario_id: int, item_id: int, antes: dict[str, Any]) -
         pricing.fecha_modificacion = datetime.now(UTC)
         upsert_origen_manual(db, item_id, ["precio_lista_ml"], fecha=pricing.fecha_modificacion)
     for cuota in live.CUOTAS:
+        if f"cuota_{cuota}" not in antes:
+            continue  # stored before the snapshot had cuotas: the deletion took the ones the load set (with its copy)
         setattr(pricing, f"precio_{cuota}_cuotas", antes.get(f"cuota_{cuota}"))
     recalcular_tras_cambio_de_precio(db, [item_id], MOTIVO_CLASICA, usuario_id=usuario_id)
     db.commit()
@@ -134,8 +136,8 @@ def web_transferencia(
                 )
             )
     encolar_tn(db, [item_id], MOTIVO_WEB_TRANSFERENCIA)
-    db.commit()
-    registrar_auditoria(
+    db.flush()
+    registrar_auditoria(  # commits: the restore and its audit go together
         db=db,
         usuario_id=usuario_id,
         tipo_accion=TipoAccion.MODIFICAR_PRECIO_WEB if antes["participa"] else TipoAccion.DESACTIVAR_WEB_TRANSFERENCIA,

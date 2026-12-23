@@ -432,8 +432,6 @@ async def plan_markup_masivo(ctx: WriteContext, item_id: int, markup: float) -> 
     row["antes"], row["despues"] = snapshot, {"lista": "web", "precio": predicted}
     row["cambios_pct"] = [guards.pct_change(snapshot["precio"], predicted)]
     await _markup_de_lista(ctx, row, item_id, predicted, live.PRICELIST_CLASICA["web"])
-    if row["markup_previsto"] is None:
-        row["markup_previsto"] = markup
     _avisar_markup_distinto(row, markup)
     return row
 
@@ -494,7 +492,7 @@ async def plan_mayorista(ctx: WriteContext, mla: str, wanted: list[dict[str, Any
         pcts.append(guards.pct_change(existing["precio_unitario"], precio))
     row["datos"] = {"mla": mla, "tramos": tramos}
     row["antes"], row["despues"] = antes, despues
-    row["cambios_pct"] = None if any(p is None for p in pcts) else pcts
+    row["cambios_pct"] = [p for p in pcts if p is not None] or None
     row["markup_previsto"] = await _markup_tramos(mla, tramos)
     return row
 
@@ -589,7 +587,7 @@ async def _valor_sugerido(
         valor = round(float(item["markup_sugerido"]), 2)  # the endpoint rounds to 2
         return valor, f"se pidió el markup que se suma a la Clásica: {valor:+g}%"
     cero, cien = await calcular(0.0), await calcular(100.0)
-    if not cero or not cien or cero["precio"] is None or cien["precio"] is None:
+    if not cero or not cien or None in (cero["precio"], cien["precio"]) or cero["precio"] == cien["precio"]:
         return 0.0, ""  # no price can be calculated: the caller blocks the row
     if item.get("markup_total") is not None:
         pedido = float(item["markup_total"])
@@ -844,8 +842,8 @@ async def plan_primera_clasica(ctx: WriteContext, item: dict[str, Any]) -> dict[
     except tools.ToolCallError:
         markup_real = None
     sugerido = await in_db(tienda.sugerido_con_clasica, item_id, markup_real) if markup_real is not None else None
-    # The cuotas it may already have: an undo leaves them as they were.
-    row["antes"] = {k: v for k, v in (snapshot or {}).items() if v is not None} | {"lista": "web", "precio": None}
+    # With the cuotas it may already have: an undo leaves them as they were.
+    row["antes"] = snapshot or live.empty_snapshot("web")
     row["despues"] = {
         "lista": "web",
         "precio": precio,
@@ -865,8 +863,12 @@ async def check_primera_clasica(ctx: WriteContext, row: dict[str, Any], desde: s
     datos = row["datos"]
     snapshot = await in_db(live.list_snapshot, datos["item_id"], "web")
     if datos.get("restaurar"):
-        igual = same_money((snapshot or {}).get("precio"), row["antes"].get("precio"))
-        return None if igual else f"el precio cambió desde {desde}"
+        actual = snapshot or live.empty_snapshot("web")
+        # The cuotas too: the restore writes them, and must not erase one edited since.
+        movidas = [k for k, v in row["antes"].items() if k in actual and k != "lista" and not same_money(actual[k], v)]
+        if not movidas:
+            return None
+        return f"{'el precio cambió' if 'precio' in movidas else 'las cuotas cambiaron'} desde {desde}"
     if snapshot and snapshot.get("precio") is not None:
         return (
             f"el producto ya tiene precio Clásica ({snapshot['precio']:g}) desde {desde}: la primera carga no lo pisa"
@@ -1011,8 +1013,9 @@ async def undo_row(ctx: WriteContext, action: dict[str, Any]) -> dict[str, Any]:
         row["datos"] = {
             "item_id": int(objetivo),
             "restaurar": True,
-            "markup_sugerido": antes.get("markup_sugerido"),
         }
+        if accion == SUGERIDO:
+            row["datos"]["markup_sugerido"] = antes.get("markup_sugerido")
     else:
         row = new_row(accion, objetivo, action.get("objetivo_label"))
         guards.block(row, "no_deshacible: esta acción no se puede deshacer")

@@ -408,7 +408,7 @@ def _finish(db: Session, plan_id: str, resultado: dict[str, Any]) -> None:
 
 
 async def _apply_row(ctx: WriteContext, row: dict[str, Any]) -> tuple[families.Outcome, bool]:
-    """(outcome, whether the row was refused because its value moved since the plan)."""
+    """(outcome, whether planning the row again may help: its value moved since the plan, or could not be read)."""
     enabled, _ = await in_db(lambda db: guards.write_status(db))
     if not enabled:
         return (families.BLOQUEADA, "la escritura desde IA se deshabilitó durante la aplicación", None), False
@@ -457,6 +457,7 @@ async def apply_plan(ctx: WriteContext, tool: str, plan_id: Any, token: Any) -> 
         raise WriteError("ya_aplicado", "ese plan ya se está aplicando o se aplicó", 409)
     resultados = []
     moved: list[dict[str, Any]] = []
+    failed: set[str] = set()  # products whose Clásica was refused for a reason a fresh plan would not change
     for row in plan["filas"]:
         if row.get("estado") != guards.ESTADO_LISTA:
             resultados.append(
@@ -471,8 +472,10 @@ async def apply_plan(ctx: WriteContext, tool: str, plan_id: Any, token: Any) -> 
             )
             continue
         (resultado, detalle, despues), row_moved = await _apply_row(ctx, row)
-        if row_moved:
+        if row_moved and row["objetivo"] not in failed:
             moved.append(row)
+        elif resultado != families.OK:
+            failed.add(row["objetivo"])
         action_id = await in_db(_record, ctx, plan, row, resultado, detalle, despues)
         resultados.append(
             {

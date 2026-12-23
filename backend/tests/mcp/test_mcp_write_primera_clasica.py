@@ -114,7 +114,7 @@ def test_plan_shows_proposed_clasica_and_resulting_sugerido_and_needs_approval(m
     planned = plan(mcp_client, conn, [{"item_id": ITEM, "markup": 30}])
     [fila] = planned["filas"]
     assert fila["estado"] == "lista" and fila["accion"] == "precio_primera_clasica"
-    assert fila["antes"] == {"lista": "web", "precio": None}
+    assert fila["antes"] == {"lista": "web", "precio": None, **{f"cuota_{c}": None for c in (3, 6, 9, 12)}}
     despues = fila["despues"]
     assert despues["precio"] == PRECIO and despues["markup"] == 30.0  # the FakeApp markup read at that price
     assert despues["costo"] == 100_000.0

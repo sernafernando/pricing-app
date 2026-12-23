@@ -458,3 +458,24 @@ def test_kill_switch_turned_on_mid_apply_blocks_the_remaining_rows(mcp_client, c
     assert body["resultados"][0]["resultado"] == "bloqueada"
     assert "se deshabilitó durante la aplicación" in body["resultados"][0]["detalle"]
     assert fake_app.writes == []
+
+
+def test_a_tier_without_previous_price_keeps_the_checks_of_the_others(mcp_client, conn, fake_app):
+    fake_app.tramos["MLA1"] = [
+        {"id": 7, "cantidad_minima": 10, "precio_unitario": 100.0},
+        {"id": 8, "cantidad_minima": 20, "precio_unitario": None},
+    ]
+    tramos = [{"cantidad_minima": 10, "precio_unitario": 60}, {"cantidad_minima": 20, "precio_unitario": 50}]
+    planned = plan(mcp_client, conn, "precio_mayorista_cambiar", mla="MLA1", tramos=tramos)
+    assert "baja_mas_10" in planned["filas"][0]["aviso"]
+    limites = {"max_baja_pct": 20}
+    planned = plan(mcp_client, conn, "precio_mayorista_cambiar", mla="MLA1", tramos=tramos, limites=limites)
+    assert planned["filas"][0]["detalle"].startswith("max_baja_pct")
+
+
+def test_markup_masivo_with_an_unknown_markup_says_so(mcp_client, conn, fake_app):
+    fake_app.product(102, 1000.0)
+    fake_app.precio_markup[102] = 1050.0
+    fake_app.markup = None
+    planned = plan(mcp_client, conn, "precios_markup_masivo", item_ids=[102], markup_objetivo=25)
+    assert planned["filas"][0]["markup_previsto"] is None and "sin_markup" in planned["filas"][0]["aviso"]

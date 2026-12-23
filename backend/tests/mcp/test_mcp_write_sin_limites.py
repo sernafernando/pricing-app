@@ -510,6 +510,47 @@ def test_undo_of_the_pair_leaves_no_clasica_and_no_sugerido(mcp_client, conn, db
     assert [redone[i]["sugerido"] for i in ids] == [7, 7]
 
 
+def _primera_clasica(client, conn, db) -> dict:
+    _seed(db, 3805, clasica=False)
+    planned = plan(client, conn, "clasica_primera_carga", [{"item_id": 3805, "markup": 30}])
+    _, result = apply(client, conn, "clasica_primera_carga", planned)
+    assert result["resumen"] == {"ok": 1}, result
+    return planned
+
+
+def test_undo_of_a_first_clasica_does_not_erase_a_cuota_edited_since(mcp_client, conn, db, puede_aprobar):
+    planned = _primera_clasica(mcp_client, conn, db)
+    _pricing(db, 3805).precio_6_cuotas = 888.0
+    db.commit()
+    args = {"modo": "plan", "motivo": "x", "deshacer_plan_id": planned["plan_id"]}
+    _, body = write_call(mcp_client, conn.headers, "accion_deshacer", args)
+    assert body["plan_id"] is None and "cuotas" in body["filas"][0]["detalle"], body
+    assert float(_pricing(db, 3805).precio_6_cuotas) == 888.0
+
+
+def test_undo_of_a_first_clasica_stored_without_cuotas_takes_the_ones_it_set(mcp_client, conn, db, puede_aprobar):
+    """Actions written before the snapshot had cuotas: the ones the load calculated go away with its Clásica."""
+    planned = _primera_clasica(mcp_client, conn, db)
+    action = db.query(McpWriteAction).filter_by(plan_id=planned["plan_id"]).one()
+    action.antes = {"lista": "web", "precio": None}
+    db.commit()
+    deshacer(mcp_client, conn, planned["plan_id"])
+    assert _estado(db, 3805)["clasica"] is None and _estado(db, 3805)["cuotas"] == [None] * 4
+
+
+def test_a_clasica_refused_for_another_reason_does_not_offer_the_same_plan_again(
+    mcp_client, conn, db, rol_admin, puede_aprobar
+):
+    _seed(db, 3805, clasica=False)
+    planned = plan(mcp_client, conn, SUGERIDO, [{"item_id": 3805, "markup_sugerido": 7}], markup_clasica=30)
+    permiso = db.query(Permiso).filter_by(codigo="productos.aplicar_markup_masivo").one()
+    db.query(RolPermisoBase).filter_by(rol_id=rol_admin.id, permiso_id=permiso.id).delete()
+    db.commit()
+    _, result = apply(mcp_client, conn, SUGERIDO, planned)
+    assert [r["resultado"] for r in result["resultados"]] == ["denegada", "rechazada"], result
+    assert "plan_nuevo" not in result
+
+
 def test_undo_of_a_sugerido_puts_back_the_products_own_or_its_brands(mcp_client, conn, db):
     _seed(db, 9100)
     _seed(db, 9101)
