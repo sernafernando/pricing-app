@@ -90,6 +90,7 @@ class Odoo:
         self.pedidos: list[dict] = []
         self.caes: dict[str, str] = {}
         self.cotizacion: Optional[float] = None
+        self.caerse = False  # Odoo dies after ARCA's approval and before the CAE is saved
         self.entre_medio = lambda: None  # what happens in ARCA between asking the last number and sending
 
     def _abrir(self, clave: str):
@@ -107,12 +108,18 @@ class Odoo:
                     otro["estado"] = arca.NOT_ISSUED
 
     def emitir(self, clave: str, **cambios) -> Optional[str]:
-        pendientes = [p for p in self.pedidos if p["estado"] in arca.PENDING]
+        pendientes = [
+            {**p, "state": p["estado"]}
+            for p in self.pedidos
+            if p["estado"] in arca.PENDING or (p["estado"] == arca.ISSUED and p["clave"] not in self.caes)
+        ]
         esperado = None
         if pendientes:
             resultados, esperado = arca.settle(Ws(self.servicio), "6", 1, pendientes)
             for pedido, estado, comprobante in resultados:
-                pedido["estado"] = estado
+                next(p for p in self.pedidos if p["number"] == pedido["number"] and p["estado"] == pedido["state"])[
+                    "estado"
+                ] = estado
                 if comprobante:
                     self.caes[pedido["clave"]] = comprobante["cae"]
         if clave in self.caes:
@@ -123,6 +130,9 @@ class Odoo:
         arca.guard(ws, self.cotizacion, esperado, self._abrir(clave), self._cerrar)
         self.entre_medio()
         ws.CAESolicitar()
+        if self.caerse:
+            self.caerse = False
+            return None
         if ws.Resultado == "A":
             self.caes[clave] = ws.CAE
         return self.caes.get(clave)
@@ -166,6 +176,44 @@ def test_an_approval_that_got_lost_is_recovered_and_not_repeated(servicio, odoo)
 
     assert odoo.emitir("a") == "86000000000001"
     assert len(servicio.emitidos) == 1
+
+
+def test_an_approval_that_odoo_did_not_get_to_save_is_recovered(servicio, odoo) -> None:
+    odoo.caerse = True
+    assert odoo.emitir("a") is None
+    assert odoo.pedidos[0]["estado"] == arca.ISSUED
+
+    assert odoo.emitir("a") == "86000000000001"
+    assert len(servicio.emitidos) == 1
+
+
+@pytest.mark.parametrize("emitidos", [0, 1])
+def test_an_approved_number_is_never_given_up_for_lost(servicio, emitidos) -> None:
+    """ARCA approved it: neither other data nor a missing number may end in sending it again."""
+    pedido = {**arca.as_request(_factura(1)), "state": arca.ISSUED}
+    if not emitidos:
+        with pytest.raises(arca.NoAnswer):
+            arca.settle(Ws(servicio), "6", 1, [pedido])
+        return
+    servicio.procesar(_factura(1, imp_total="999.00"))
+    (resultado,), _ = arca.settle(Ws(servicio), "6", 1, [pedido])
+    assert resultado[1] == arca.ISSUED
+
+
+@pytest.mark.parametrize(
+    ("cae", "ocupada", "ultimo", "esperado"),
+    [
+        (None, False, None, "borrador"),
+        (None, False, arca.ABSENT, "borrador"),
+        (None, False, arca.REJECTED, "rechazada"),
+        (None, False, arca.OPEN, "incierta"),
+        (None, False, arca.ISSUED, "incierta"),
+        ("86000000000001", False, arca.ISSUED, "incierta"),  # saved after this call began: the next one reads it
+        (None, True, None, "incierta"),
+    ],
+)
+def test_what_is_known_of_an_invoice_without_cae(cae, ocupada, ultimo, esperado) -> None:
+    assert arca.outcome(cae, ocupada, ultimo) == esperado
 
 
 def test_a_request_that_never_arrived_is_sent_again(servicio, odoo) -> None:

@@ -102,8 +102,13 @@ class AccountMove(models.Model):
                 return  # recovered
             if not self.invoice_date:
                 self.invoice_date = self._pricing_today()
-            # A concurrent change to this invoice must fail now, not after ARCA approved it.
+            # If another call changed or issued this invoice after this one began, this fails now, before ARCA is
+            # asked, and Odoo repeats the call with the current data.
             self.env.flush_all()
+            self.env.cr.execute("SELECT afip_auth_code FROM account_move WHERE id = %s FOR UPDATE NOWAIT", (self.id,))
+            if self.env.cr.fetchone()[0]:
+                self.invalidate_recordset()
+                return
             self.with_context(pricing_afip_move=self.id, pricing_afip_number=next_number).action_post()
 
     @api.model
@@ -120,9 +125,16 @@ class AccountMove(models.Model):
         cr.execute("SELECT pg_try_advisory_xact_lock(%s, %s)", (SERIES_LOCK, series))
         return cr.fetchone()[0]
 
-    def _pricing_busy(self):
+    def _pricing_outcome(self):
+        """See `arca.outcome`. Read in new transactions: this one may have started before the last answer."""
         with self._pricing_cursor() as cr:
-            return not self._pricing_enter(cr)
+            busy = bool(self.l10n_latam_document_type_id) and not self._pricing_enter(cr)
+            with self._pricing_cursor() as now:
+                now.execute("SELECT afip_auth_code FROM account_move WHERE id = %s", (self.id,))
+                saved = (now.fetchone() or [None])[0]
+                domain = [("move_id", "=", self.id)]
+                last = self.env(cr=now)["pricing.afip.request"].sudo().search(domain, order="id desc", limit=1)
+                return arca.outcome(saved, busy, last.state), last.message
 
     @contextmanager
     def _pricing_series(self):
@@ -164,24 +176,15 @@ class AccountMove(models.Model):
         arca.guard(ws, self._pricing_rate(), self.env.context.get("pricing_afip_number"), opening, closing)
 
     def _pricing_settle(self):
-        """Find out what became of this series' unanswered requests, recovering the issued ones. Returns the number
-        that has to be sent next, or None when nothing was pending."""
+        """Find out what became of this series' unsettled requests, recovering the issued ones. Returns the number
+        that has to be sent next, or None when there was none."""
         self.ensure_one()
         doc_type = self.l10n_latam_document_type_id.code
         # Read in a new transaction: this one may have started before the request was written.
         with self._pricing_cursor() as cr:
-            pending = (
-                self.env(cr=cr)["pricing.afip.request"]
-                .sudo()
-                .search_read(
-                    [
-                        ("journal_id", "=", self.journal_id.id),
-                        ("doc_type", "=", doc_type),
-                        ("state", "in", arca.PENDING),
-                    ],
-                    ["move_id", *REQUEST_FIELDS],
-                )
-            )
+            cr.execute(arca.UNSETTLED, (self.journal_id.id, doc_type))
+            requests = self.env(cr=cr)["pricing.afip.request"].sudo().browse([row[0] for row in cr.fetchall()])
+            pending = requests.read(["move_id", "state", *REQUEST_FIELDS])
         if not pending:
             return None
         ws = self.company_id.get_connection("wsfe").connect()
@@ -250,18 +253,12 @@ class AccountMove(models.Model):
         move = self.search([("pricing_clave", "=", clave)], limit=1) if clave else self.browse()
         if not move:
             return {"estado": "inexistente"}
-        last = self.env["pricing.afip.request"].sudo().search([("move_id", "=", move.id)], order="id desc", limit=1)
-        if move.afip_auth_code:
-            estado = "emitida"
-        else:
-            estado = {arca.OPEN: "incierta", arca.REJECTED: "rechazada"}.get(last.state, "borrador")
-            if move.l10n_latam_document_type_id and move._pricing_busy():
-                estado = "incierta"  # an earlier call may still be sending it
+        estado, mensaje = ("emitida", None) if move.afip_auth_code else move._pricing_outcome()
         return {
             "estado": estado,
             "id": move.id,
             "huella": move.pricing_huella or None,
-            "mensaje": last.message or None,
+            "mensaje": mensaje or None,
             "numero": move.document_number or None,
             "tipo": move.l10n_latam_document_type_id.code or None,
             "letra": move.l10n_latam_document_type_id.l10n_ar_letter or None,

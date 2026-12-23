@@ -12,7 +12,7 @@ ARCA only refuses a number already taken; it cannot tell that a request is a rep
 
 1. Each request is written in `pricing.afip.request`, in its own transaction, before it is sent.
 2. One invoice at a time enters each series (journal and document type).
-3. If an answer was lost, the next invoice of that series first asks ARCA for that number. If it was issued, its CAE
+3. If an answer was lost, or Odoo stopped before saving the CAE, the next invoice of that series first asks ARCA for that number. If it was issued, its CAE
    is given to its invoice. If ARCA does not answer, nothing is sent.
 
 **What a person may see:** "ARCA does not answer whether an earlier invoice was issued" (try again later), or "It needs

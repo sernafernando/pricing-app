@@ -21,6 +21,19 @@ REJECTED = "rejected"
 NOT_ISSUED = "not_issued"  # its number belongs to another voucher
 PENDING = (OPEN, ABSENT)
 
+# The requests of a series (journal, document type) to settle before sending: the unanswered ones, and the approved ones
+# whose CAE did not reach the invoice, because Odoo's own transaction was lost after ARCA's answer.
+UNSETTLED = """
+    SELECT request.id
+      FROM pricing_afip_request request
+      LEFT JOIN account_move move ON move.id = request.move_id
+     WHERE request.journal_id = %s
+       AND request.doc_type = %s
+       AND (request.state IN ('open', 'absent')
+            OR (request.state = 'issued' AND COALESCE(move.afip_auth_code, '') = ''))
+     ORDER BY request.id
+"""
+
 # "The number is not the next one": the only refusal that may hide an earlier approval of the same request.
 NUMBER_TAKEN = "10016"
 
@@ -71,10 +84,18 @@ def same(request: dict[str, Any], other: dict[str, Any]) -> bool:
     return exact and all(abs(request[key] - other[key]) < 0.005 for key in ("total", "net", "vat"))
 
 
+def outcome(saved_cae: str | None, busy: bool, last_state: str | None) -> str:
+    """What is known of an invoice that had no CAE when the call began. `saved_cae` and `last_state` are read now;
+    `busy`: its series is being sent."""
+    if busy or saved_cae or last_state in (OPEN, ISSUED):
+        return "incierta"
+    return "rechazada" if last_state == REJECTED else "borrador"
+
+
 def settle(
     ws: Any, doc_type: str, pos: int, requests: list[dict[str, Any]]
 ) -> tuple[list[tuple[dict[str, Any], str, dict[str, Any] | None]], int]:
-    """What became of the unanswered requests of one series, and the only number that may be sent next.
+    """What became of the unsettled requests of one series, and the only number that may be sent next.
 
     Each result is `(request, state, voucher)`; `voucher` only when it was issued. Raises `NoAnswer`: nothing may be
     sent in this series until ARCA answers.
@@ -82,11 +103,14 @@ def settle(
     last = last_number(ws, doc_type, pos)
     results: list[tuple[dict[str, Any], str, dict[str, Any] | None]] = []
     for request in requests:
+        approved = request.get("state") == ISSUED  # ARCA said so: nothing it says now makes it not issued
         if request["number"] > last:
+            if approved:
+                raise NoAnswer(f"it approved number {request['number']} and now says the last one is {last}")
             results.append((request, ABSENT, None))
             continue
         found = voucher(ws, doc_type, pos, request["number"])
-        results.append((request, ISSUED, found) if same(request, found) else (request, NOT_ISSUED, None))
+        results.append((request, ISSUED, found) if approved or same(request, found) else (request, NOT_ISSUED, None))
     return results, last + 1
 
 

@@ -149,11 +149,18 @@ class TestPricingBridgeInvoice(TestAr):
         self.assertEqual(len(self.issued), 1)
 
     def test_a_lost_approval_is_recovered(self):
+        self._recover("open")
+
+    def test_an_approval_whose_cae_was_not_saved_is_recovered(self):
+        self._recover("issued")
+
+    def _recover(self, state):
         """What a lost answer leaves: ARCA has the voucher, Odoo a draft and the request written down."""
         move = self._draft("ARS-1")
         move.invoice_date = self.env["account.move"]._pricing_today()
         self.env["pricing.afip.request"].sudo().create(
             {
+                "state": state,
                 "move_id": move.id,
                 "journal_id": move.journal_id.id,
                 "doc_type": move.l10n_latam_document_type_id.code,
