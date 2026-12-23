@@ -30,7 +30,7 @@ El **markup** es el mismo de las ventas por fuera: el precio sin IVA contra el C
 
 Junto a los totales podés escribir el **total del pedido** (con o sin IVA) o su **markup** y tocar **Aplicar al pedido**:
 
-- El **total** se reparte entre las líneas en proporción a lo que vale cada una. El pedido queda exactamente en lo que escribiste; si sobra algún centavo, va a la línea más grande. Si alguna línea todavía no tiene precio, todas parten del mismo markup sobre su costo.
+- El **total** se reparte entre las líneas en proporción a lo que vale cada una. El pedido queda exactamente en lo que escribiste; si sobra algún centavo, va a la línea más grande. Si alguna línea todavía no tiene precio: quien ve los markups parte del mismo markup sobre el costo en todas; el resto parte del precio Gremio de hoy en las que faltan. Si alguna tampoco tiene Gremio, te dice cuál, para que le pongas un precio primero.
 - El **markup** pone el mismo en todas las líneas. Las que no tienen costo no se tocan, y te dice cuáles son.
 - El **candado** de una línea la deja fija: el precio del pedido no la cambia y se ajusta el resto.
 - **Deshacer** vuelve atrás lo último que aplicaste, mientras no guardes. Si después corregís una línea, los totales se recalculan, pero no se vuelve a repartir.

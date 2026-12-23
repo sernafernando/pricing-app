@@ -7,7 +7,8 @@ comes after are in `services/ventas_pedidos`.
   what the invoice is made with. The rest is found too, marked, so nobody thinks it does not exist.
 - Gremio and Sugerido are Tienda's, by its own SQL.
 - What a price typed is worth is in `ventas_fuera_precios`: the screen asks `calcular` and saving computes it again.
-- The cost never comes out of here, and a markup, which tells it, only for who has `ventas_fuera.ver_markup`.
+- The cost never comes out of here, and a markup, which tells it, only for who has `ventas_fuera.ver_markup`. For the
+  rest the price of an order is never spread by cost either: a line without a price starts from its Gremio.
 - A user with a seller of their own and without `clientes.asignar_vendedor` sees and enters only their sales.
 """
 
@@ -306,7 +307,10 @@ def calcular(db: Session, usuario: Usuario, datos: CalculoIn) -> CalculoOut:
             if r.linea.modo == precios.MARKUP and r.linea.neto is not None:
                 r.linea.modo, r.linea.valor = precios.SIN_IVA, r.linea.neto
             r.costo = de_hoy.get(r.pedida.item_id, _SIN_COSTO)
-            r.linea.costo = r.costo.unitario
+            # Without it nothing of the spread can come from the cost: who may not see a markup could work it out.
+            r.linea.costo = r.costo.unitario if con_markup else None
+        if not con_markup and datos.pedido.modo != precios.MARKUP:
+            _partir_de_gremio(db, renglones)
         antes = {id(r): (r.linea.modo, r.linea.valor) for r in renglones}
         try:
             precios.repartir([r.linea for r in renglones], datos.pedido.modo, datos.pedido.valor)
@@ -329,6 +333,22 @@ def calcular(db: Session, usuario: Usuario, datos: CalculoIn) -> CalculoOut:
         else None,
         sin_costo=list(dict.fromkeys(r.linea.nombre for r in renglones if not r.linea.costo)) if con_markup else [],
     )
+
+
+def _partir_de_gremio(db: Session, renglones: Sequence[_Renglon]) -> None:
+    """The free lines without a price start from today's Gremio. Raises `DatosInvalidos` naming those without one."""
+    faltan = [r for r in renglones if not r.linea.fijo and r.linea.neto is None]
+    gremios = _precios(db, [r.pedida.item_id for r in faltan])
+    sin_gremio = []
+    for r in faltan:
+        gremio = gremios.get(r.pedida.item_id, (None, None))[0]
+        if gremio and gremio > 0:
+            r.linea.modo, r.linea.valor = precios.SIN_IVA, gremio
+        else:
+            sin_gremio.append(r.linea.nombre)
+    if sin_gremio:
+        nombres = ", ".join(dict.fromkeys(sin_gremio))
+        raise DatosInvalidos(f"Poné primero un precio en {nombres}: no tiene precio Gremio para calcularlo.")
 
 
 def _renglones(db: Session, usuario: Usuario, pedidas: Sequence[LineaIn], con_markup: bool) -> list[_Renglon]:

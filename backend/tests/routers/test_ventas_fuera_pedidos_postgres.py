@@ -497,6 +497,41 @@ def test_the_price_of_the_whole_order(client, db) -> None:
     assert r.status_code == 422 and "líneas fijas" in _mensaje(r)
 
 
+def test_who_cannot_see_markups_never_gets_a_spread_by_cost(client, db, usuario) -> None:
+    db.add(
+        ProductoERP(
+            item_id=77,
+            codigo="C77",
+            descripcion="Funda demo",
+            marca="DEMO",
+            costo=1000.0,
+            moneda_costo="ARS",
+            iva=21.0,
+            activo=True,
+        )  # fmt: skip
+    )
+    db.add(
+        OdooProducto(pricing_item_id=77, odoo_product_id=77, odoo_template_id=77, estado=SINCRONIZADO, hash_enviado="x")
+    )
+    # The same cost and brand, but its Gremio was typed: 2556, twice the cable's 1278.
+    db.add(PrecioGremioOverride(item_id=77, precio_gremio_sin_iva_manual=2556, precio_gremio_con_iva_manual=3092.76))
+    db.flush()
+    assert client.get(f"{URL}/productos/elegidos", params={"item_id": [77]}).json()[0]["precio_gremio"] == "2556.00"
+    pedido = {"modo": "sin_iva", "valor": "3000"}
+    sin_precio = [_linea(), _linea(item_id=77)]
+    assert [ln["valor"] for ln in _calcular(client, sin_precio, pedido)["lineas"]] == ["1000.00", "2000.00"]
+    # One already priced keeps its weight next to the other's Gremio.
+    con_uno = [_linea("5112"), _linea(item_id=77)]
+    assert [ln["valor"] for ln in _calcular(client, con_uno, pedido)["lineas"]] == ["2000.00", "1000.00"]
+    # Without a Gremio its price is asked for, by name and without a word about its cost.
+    r = client.post(f"{URL}/calcular", json={"lineas": [_linea(), _linea(item_id=MOUSE)], "pedido": pedido})
+    assert r.status_code == 422 and "Poné primero un precio en Mouse demo" in _mensaje(r)
+    assert "costo" not in _mensaje(r) and "Cable" not in _mensaje(r)
+    # Who may see markups keeps the same markup for all.
+    usuario._permisos_cache = {PERMISO, VER_MARKUP}
+    assert [ln["valor"] for ln in _calcular(client, sin_precio, pedido)["lineas"]] == ["1500.00", "1500.00"]
+
+
 def test_the_markup_of_the_whole_order_leaves_out_what_has_no_cost(client, usuario) -> None:
     usuario._permisos_cache = {PERMISO, VER_MARKUP}
     pedido = _guardar(client, lineas=[_linea("30", "markup", cantidad=2), _linea("77", item_id=MOUSE)])
