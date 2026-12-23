@@ -54,6 +54,7 @@ describe('ClasicaAutoDeleteProductModal', () => {
     renderModal();
     expect(await screen.findByLabelText('Días sin stock (N)')).toHaveValue(10);
     const paused = screen.getByLabelText('Días con todas las publicaciones pausadas (N1)');
+    expect(screen.getByText(/salvo que alguien haya guardado el precio después de la pausa/)).toBeInTheDocument();
     expect(paused).toHaveValue(null);
     expect(paused).toHaveAttribute('placeholder', 'Global: 45');
     expect(screen.getByLabelText('Días sin variación de precio (N2, 0 = no borrar)')).toHaveAttribute('placeholder', 'Global: 30');

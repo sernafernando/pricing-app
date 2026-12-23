@@ -60,6 +60,7 @@ describe('ClasicaAutoDeletePanel', () => {
     expect(screen.getByLabelText('Días sin variación de precio (N2, 0 = no borrar)')).toHaveValue(60);
     expect(screen.getByText(/Se borra el precio Clásica cuando el producto lleva N días sin stock O/)).toBeInTheDocument();
     expect(screen.getByText(/O el precio no varía en N2 días/)).toBeInTheDocument();
+    expect(screen.getByText(/salvo que alguien haya guardado el precio después de la pausa/)).toBeInTheDocument();
   });
 
   it('keeps the safety markup editable whatever the action is (products can override the action)', async () => {
