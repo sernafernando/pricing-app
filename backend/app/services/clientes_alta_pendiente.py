@@ -164,6 +164,7 @@ async def resolver(db: Session, documento: str, accion: str, cust_id: Optional[i
         cliente = None
         if accion == "vincular":
             cliente = _vincular(db, reclamo, cust_id, usuario_id)
+            cliente["chat_vinculado"] = whatsapp_alta.vincular_chat(db, chat_id, cust_id, creador or usuario_id)
         else:
             _auditar(db, TipoAccion.CLIENTE_ALTA_LIBERADA, int(documento), usuario_id, reclamo, None)
             db.delete(reclamo)
@@ -177,7 +178,5 @@ async def resolver(db: Session, documento: str, accion: str, cust_id: Optional[i
         raise AltaError(
             500, "resolucion_fallida", "No se pudo guardar. El alta sigue pendiente: probá de nuevo en unos minutos."
         ) from error
-    if cliente is not None:
-        cliente["chat_vinculado"] = whatsapp_alta.vincular_chat(db, chat_id, cust_id, creador or usuario_id)
     logger.info("clientes.alta: pending create resolved by user %s (%s, cust_id %s)", usuario_id, accion, cust_id)
     return {"resultado": "vinculado" if accion == "vincular" else "liberado", "cliente": cliente}

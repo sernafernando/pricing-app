@@ -7,6 +7,7 @@ GBP and Odoo are faked. Every name, number and document here is invented."""
 
 from __future__ import annotations
 
+import time
 from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
@@ -16,6 +17,7 @@ from app.models.cliente_contacto import ClienteContacto
 from app.models.odoo_cliente import ALTA_INCIERTA, AltaClienteEnCurso, OdooCliente
 from app.models.tb_customer import TBCustomer
 from app.models.whatsapp import WhatsappChat, WhatsappFamiliar, WhatsappMessage
+from app.services import whatsapp_vinculos
 from app.services.gbp.clientes import GbpAltaIncierta
 from app.workers.handlers.odoo_clientes import OdooClientesHandler
 from tests.api.endpoints.test_clientes_alta import (  # noqa: F401 - fixtures
@@ -105,6 +107,14 @@ class TestSugerencias:
         _mensaje(db, bandeja["suelto"], "s1", body, **extra)
         r = self._pedir(client, auth_headers, bandeja["suelto"])
         assert (r["documentos"], r["emails"]) == ([], [])
+
+    def test_a_huge_message_without_spaces_does_not_stall_the_server(
+        self, client, db, auth_headers, bandeja, ver, vincular
+    ):
+        _mensaje(db, bandeja["suelto"], "s1", "a" * 60_000)
+        inicio = time.perf_counter()
+        assert self._pedir(client, auth_headers, bandeja["suelto"])["emails"] == []
+        assert time.perf_counter() - inicio < 1.5
 
     def test_the_customers_that_already_have_the_phone(self, client, db, auth_headers, bandeja, ver, vincular):
         # The chat's number is 5491100000004: written another way in GBP, and kept as our own contact.
@@ -214,6 +224,44 @@ class TestAltaQueTerminaDespues:
         assert (fila.cust_id, fila.linked_by) == (NUEVO, active_user.id)
         assert db.get(AltaClienteEnCurso, DOCUMENTO) is None
         assert len(gbp.altas) == 1
+
+    def test_a_worker_that_dies_while_linking_leaves_the_create_to_the_next_run(
+        self, crear, db, bandeja, vincular, gbp, erp, monkeypatch
+    ) -> None:
+        class Muerte(BaseException):
+            pass
+
+        def muere(*_a, **_k):
+            raise Muerte
+
+        chat_id = bandeja["suelto"].id
+        self._incierta(crear, gbp, bandeja["suelto"])
+        erp.filas = [self._fila_gbp()]
+        with monkeypatch.context() as m:
+            m.setattr(whatsapp_vinculos, "vincular", muere)
+            with pytest.raises(Muerte):
+                self._correr(db)
+        db.rollback()
+        assert db.get(AltaClienteEnCurso, DOCUMENTO) is not None
+        assert db.get(OdooCliente, NUEVO) is None
+
+        self._correr(db)
+        assert _chat(db, chat_id).cust_id == NUEVO
+
+    def test_a_link_that_breaks_never_blocks_the_customer(
+        self, crear, db, bandeja, vincular, gbp, erp, monkeypatch
+    ) -> None:
+        def falla(sesion, *_a, **_k):
+            sesion.query(WhatsappChat).update({"cust_id": 1})
+            raise RuntimeError("boom")
+
+        chat_id = bandeja["suelto"].id
+        self._incierta(crear, gbp, bandeja["suelto"])
+        erp.filas = [self._fila_gbp()]
+        monkeypatch.setattr(whatsapp_vinculos, "vincular", falla)
+        self._correr(db)
+        assert db.get(OdooCliente, NUEVO) is not None
+        assert _chat(db, chat_id).cust_id is None
 
     def test_the_worker_never_moves_a_chat_linked_meanwhile(self, crear, db, bandeja, vincular, gbp, erp) -> None:
         chat = bandeja["suelto"]

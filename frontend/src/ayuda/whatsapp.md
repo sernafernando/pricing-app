@@ -126,7 +126,7 @@ Sirve para seguir la conversación desde tu propio WhatsApp. Pricing le avisa al
   - si el teléfono ya es de un cliente, aparece ese cliente: **Usar este cliente** vincula el chat a él en lugar de crear otro. Lo mismo si el documento ya tiene cliente;
   - al tocar **Crear cliente**, el número se agrega a los teléfonos del cliente y aparece **Deshacer**, igual que con **Elegir**;
   - si el cliente se creó pero el chat no se pudo vincular, el panel lo dice y ofrece **Vincular N° …**: no hace falta crearlo de nuevo;
-  - si GBP no confirmó el alta en el momento, el chat se vincula solo cuando se confirma. No crees el cliente otra vez.
+  - si GBP no confirmó el alta en el momento, el chat se vincula solo cuando se confirma. No crees el cliente otra vez. Si GBP no lo creó, el panel lo avisa y podés crearlo de nuevo.
 
   Cómo se completa la ventana está en la ayuda de **Clientes**.
 - **Prospecto**: todavía no compra. **Descartar**: no es cliente. Un chat prospecto o descartado se puede devolver con **Volver a Por vincular**.

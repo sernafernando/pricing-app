@@ -7,7 +7,7 @@ taken for this run by a conditional bump of `proximo_intento_el` (committed), th
 document (`services/clientes_alta._reconciliar_gbp`) with no transaction open, then settled in a short transaction:
 - exactly one match Pricing does not hold (`clientes_alta.confirmable`): the customer is saved as the create would
   have (`agregar_cliente`, origin `alta`, its creator, its real seller), the claim deleted in the same commit, and
-  its Odoo partner made by the phase below. The WhatsApp chat it was created from, if any, is then linked to it;
+  its Odoo partner made by the phase below. The WhatsApp chat it was created from, if any, is linked to it in that commit;
 - no match `PLAZO_AUSENCIA` after the claim: GBP did not create it; the claim is deleted and the document is free;
 - no match yet, or the read failed (an answer that is not GBP's customers included): retried with the Odoo backoff
   (only the error type is kept);
@@ -242,7 +242,6 @@ def _aplicar_alta(
             logger.info(
                 "%s: lost GBP create confirmed as cust_id %s (type %s)", HANDLER_NAME, cust_id, alta.documento_tipo
             )
-            db.commit()  # the customer is saved before (and whatever happens to) the link
             whatsapp_alta.vincular_chat(db, chat_id, cust_id, creador)
             return CONFIRMADA
         if not encontrados:

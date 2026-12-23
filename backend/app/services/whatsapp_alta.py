@@ -9,9 +9,11 @@ ones) among the chat's latest `ULTIMOS`:
 - an email.
 It also answers the customers that already have the chat's phone, to link one instead of creating a duplicate.
 
-`vincular_chat` runs after the customer is committed, whoever ended the create (the request, the `odoo.clientes` worker
-or a person resolving it), with the permission and the rules of the manual link (`whatsapp_vinculos.vincular`). It never
-raises: a link that fails leaves the customer as created and the chat as it was.
+`vincular_chat` runs in the transaction that saves the customer, whoever ends the create (the request, the
+`odoo.clientes` worker or a person resolving it), with the permission and the rules of the manual link
+(`whatsapp_vinculos.vincular`): both are saved or, if the process dies, neither, and the claim that keeps the chat is
+still there. It works in a savepoint and never raises: a link that fails leaves the customer to be saved and the chat
+as it was.
 """
 
 from __future__ import annotations
@@ -42,7 +44,8 @@ _CUIT = re.compile(
 )
 _DNI = re.compile(rf"\bdni\b[^0-9]{{0,15}}({_NUMERO_DNI})(?![0-9])", re.IGNORECASE)
 _SOLO_DNI = re.compile(rf"\s*({_NUMERO_DNI})\s*\.?\s*")
-_EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+", re.ASCII)
+# Bounded and tried only where a word starts: a customer can send a huge text without spaces.
+_EMAIL = re.compile(r"(?<![\w.+-])[\w.+-]{1,64}@[\w-]{1,63}(?:\.[\w-]{1,63}){1,8}", re.ASCII)
 
 
 def _digitos(texto: str) -> str:
@@ -87,9 +90,10 @@ def sugerencias(db: Session, chat_id: int, telefono: str) -> dict[str, Any]:
 
 def vincular_chat(db: Session, chat_id: Optional[int], cust_id: int, usuario_id: Optional[int]) -> Optional[int]:
     """Link the chat a create started from to its customer, on behalf of `usuario_id`; the chat id when it is linked to
-    that customer, else None. Call it with nothing pending in the session: it commits or rolls back."""
+    that customer, else None. The caller commits."""
     if chat_id is None or usuario_id is None:
         return None
+    db.flush()  # outside the savepoint: a customer that cannot be saved is the caller's error, not a failed link
     try:
         usuario = db.get(Usuario, usuario_id)
         if usuario is None or not usuario.activo or not verificar_permiso(db, usuario, PERMISO_VINCULAR):
@@ -97,12 +101,11 @@ def vincular_chat(db: Session, chat_id: Optional[int], cust_id: int, usuario_id:
         chat = db.get(WhatsappChat, chat_id)
         if chat is not None and chat.cust_id == cust_id:
             return chat_id
-        whatsapp_vinculos.vincular(db, chat_id, cust_id, usuario_id)
+        with db.begin_nested():
+            whatsapp_vinculos.vincular(db, chat_id, cust_id, usuario_id, commit=False)
         return chat_id
     except ContactoError as error:
-        db.rollback()
         logger.warning("whatsapp.alta: chat %s not linked to new cust_id %s (%s)", chat_id, cust_id, error.status)
     except Exception as error:  # noqa: BLE001 - the customer is created: a failed link never fails the create
-        db.rollback()
         logger.error("whatsapp.alta: chat %s not linked to new cust_id %s (%s)", chat_id, cust_id, type(error).__name__)
     return None

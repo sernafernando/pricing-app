@@ -312,12 +312,13 @@ def _auditar(db: Session, usuario_id: int, chat_id: int, antes: dict, despues: d
 
 
 def vincular(
-    db: Session, chat_id: int, cust_id: int, usuario_id: int
+    db: Session, chat_id: int, cust_id: int, usuario_id: int, commit: bool = True
 ) -> "tuple[cliente_contacto.DatosCliente, list[int]]":
     """Link a chat's number to a GBP customer (a pending or prospect chat, or a discarded one). The phone is kept as
     the customer's contact (source whatsapp) when the customer lacks it. Audited. Commits and answers the customer's
     effective contact data, read before the commit (a customer gone meanwhile is a 404 with nothing linked), and the
-    ids of every chat it linked, the number's on our other lines included."""
+    ids of every chat it linked, the number's on our other lines included. With `commit` False it neither commits nor
+    rolls back: the caller does (a customer's create, in a savepoint)."""
     chat = chat_individual(db, chat_id, usuario_id)
     if es_familiar(db, chat.phone_id, chat.peer_phone):
         raise ChatFamiliar()
@@ -362,10 +363,12 @@ def vincular(
     db.flush()
     datos = cliente_contacto.datos_clientes(db, [cust_id]).get(cust_id)
     if datos is None:  # gone from the company 1 mirror since it was checked
-        db.rollback()
+        if commit:
+            db.rollback()
         raise ContactoError("Cliente no encontrado", status=404)
     ids = [c.id for c in chats]
-    db.commit()
+    if commit:
+        db.commit()
     return datos, ids
 
 

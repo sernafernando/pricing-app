@@ -18,7 +18,7 @@ const PERMISO_COMPRAS = 'ventas_fuera.ver_metricas_pdf';
 const ULTIMAS = 5;
 // The customer's ficha in Clientes (`?cliente=` opens it on arrival), for who may open that screen.
 const PERMISO_FICHA = 'clientes.ver';
-// While a create waits for GBP, how often the chat is asked whether it is linked already.
+// While a create waits for GBP, how often it is asked whether it ended.
 const REVISAR_ALTA_MS = 30_000;
 
 /** The day one year before `ahora`, as YYYY-MM-DD in Buenos Aires. */
@@ -206,8 +206,8 @@ export default function ClientePanel({ id, detalle, abierto, onCerrar, onCambio,
   const puedeCrear = tienePermiso('clientes.crear');
   const [alta, setAlta] = useState(false);
   const [sugerencias, setSugerencias] = useState(null);
-  const [porVincular, setPorVincular] = useState(null); // created, its link failed
-  const [altaPendiente, setAltaPendiente] = useState(false); // left to GBP: the backend links the chat when it ends
+  const [porVincular, setPorVincular] = useState(null); // created, not linked
+  const [altaPendiente, setAltaPendiente] = useState(null); // its document, left to GBP: the backend links the chat
   const abrirAlta = () => {
     setAlta(true);
     setSugerencias(null);
@@ -236,14 +236,28 @@ export default function ClientePanel({ id, detalle, abierto, onCerrar, onCambio,
     if (!hecho) onCambio();
     setPorVincular(hecho ? null : { ...cliente, chat_vinculado: null });
   };
-  const recargarChat = useRef(onCambio);
+  // The wait ends when the document no longer waits for GBP: created (the reload shows it linked, or "Vincular" is
+  // offered) or never made there.
+  const revisarAlta = async () => {
+    try {
+      const { data } = await api.get('/clientes/alta/buscar', { params: { documento: altaPendiente } });
+      if (data.alta_pendiente) return;
+      setAltaPendiente(null);
+      if (data.existentes.length) setPorVincular(data.existentes[0]);
+      else setAviso('GBP no creó el cliente. Podés crearlo de nuevo.');
+      onCambio();
+    } catch {
+      // Asked again on the next turn.
+    }
+  };
+  const revisar = useRef(revisarAlta);
   useEffect(() => {
-    recargarChat.current = onCambio;
+    revisar.current = revisarAlta;
   });
-  const esperandoAlta = altaPendiente && !chat.cust_id;
+  const esperandoAlta = Boolean(altaPendiente) && !chat.cust_id;
   useEffect(() => {
     if (!esperandoAlta) return undefined;
-    const reloj = setInterval(() => recargarChat.current(), REVISAR_ALTA_MS);
+    const reloj = setInterval(() => revisar.current(), REVISAR_ALTA_MS);
     return () => clearInterval(reloj);
   }, [esperandoAlta]);
   const estado = (nuevo, mensaje) => accion(() => api.put(`/whatsapp/chats/${chat.chat_id}/estado`, { estado: nuevo }), mensaje);

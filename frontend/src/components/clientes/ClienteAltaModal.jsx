@@ -121,7 +121,7 @@ function Sugeridos({ texto, opciones, onUsar }) {
  * (`vendedor_editable` false); anyone else picks one of the sellers with a GBP user, by default their own.
  *
  * - `onCreated(cliente)`: after a successful creation (`{cust_id, nombre, documento, odoo_estado, chat_vinculado}`).
- * - `onPendiente(pendiente)`: optional; this create was left to be confirmed in GBP (true), or it ended here (false).
+ * - `onPendiente(documento)`: optional; this create was left to be confirmed in GBP (its document), or it ended here (null).
  * - `onElegido(existente)`: optional; when given, an existing customer can be picked ("Usar este cliente").
  * - `inicial`: optional prefill from a WhatsApp chat, `{telefono, nombre, vendedor, chatId}`. The name is a suggestion
  *   (ARCA's replaces it unless the person edited it), the seller counts when the creator may choose it, and the backend
@@ -315,7 +315,7 @@ export default function ClienteAltaModal({
         setExistentes([]);
         setPaso('documento');
         setPendiente({ mensaje: data.detail || null });
-        if (CODIGOS_PROPIOS.includes(data.codigo)) onPendiente?.(true);
+        if (CODIGOS_PROPIOS.includes(data.codigo)) onPendiente?.(documento);
       } else {
         setError(motivo(e, 'No se pudo crear el cliente. Probá de nuevo.'));
       }
@@ -326,7 +326,7 @@ export default function ClienteAltaModal({
 
   const vinculado = (cliente) => {
     setPendiente(null);
-    onPendiente?.(false);
+    onPendiente?.(null);
     setCreado({ ...cliente, vinculado: true });
     setPaso('creado');
     onCreated?.(cliente);
@@ -334,7 +334,7 @@ export default function ClienteAltaModal({
 
   // Free again: the search goes on to the form, with what was already typed.
   const liberado = () => {
-    onPendiente?.(false);
+    onPendiente?.(null);
     return buscar();
   };
 

@@ -32,7 +32,7 @@ igual"):
 6. The Odoo partner with the same number, as the system operator. If that fails, the row stays `pendiente` and the
    `odoo.clientes` worker retries it; GBP is never called again for it.
 
-7. A create started from a WhatsApp chat (`whatsapp_chat_id`) links that chat to the new customer
+7. A create started from a WhatsApp chat (`whatsapp_chat_id`) links that chat to the new customer in the commit of 5
    (`services/whatsapp_alta.vincular_chat`). The claim keeps the chat, so a create that ends later links it too.
 
 A claim nobody could settle is resolved by a person from the screen (`services/clientes_alta_pendiente`).
@@ -604,12 +604,16 @@ def agregar_cliente(
     return fila
 
 
-def _guardar(db: Session, alta: AltaValida, cust_id: int, usuario_id: int) -> OdooCliente:
-    """The Pricing row and the `tb_customer` mirror, committed together with the claim's deletion. On failure the
+def _guardar(
+    db: Session, alta: AltaValida, cust_id: int, usuario_id: int, chat_id: Optional[int]
+) -> tuple[OdooCliente, Optional[int]]:
+    """The Pricing row, the `tb_customer` mirror and the link of the WhatsApp chat, committed together with the claim's
+    deletion; the row and the chat linked. On failure the
     claim stays (as `incierto` when that can still be saved), so the worker finds the customer in GBP and saves it."""
     try:
         # Not due for the worker while this request is still making the Odoo partner.
         fila = agregar_cliente(db, alta, cust_id, usuario_id, ahora_utc() + backoff(1))
+        chat_vinculado = whatsapp_alta.vincular_chat(db, chat_id, cust_id, usuario_id)
         # Keeps the loaded values usable without a reload, so no transaction is open during the Odoo call.
         release_connection(db)
     except Exception as error:  # noqa: BLE001 - GBP already has the customer: whatever failed, it must be recovered
@@ -624,7 +628,7 @@ def _guardar(db: Session, alta: AltaValida, cust_id: int, usuario_id: int) -> Od
             f"El cliente se creó en GBP con el número {cust_id}, pero no se pudo guardar en Pricing. "
             "No lo vuelvas a crear: va a aparecer al buscar el documento en unos minutos.",
         ) from error
-    return fila
+    return fila, chat_vinculado
 
 
 async def _crear_en_odoo(db: Session, fila: OdooCliente) -> str:
@@ -681,11 +685,9 @@ async def crear(db: Session, datos: AltaClienteIn, usuario: Usuario) -> dict[str
         raise
 
     cust_id = await _crear_en_gbp(db, alta, reclamado_el)
-    fila = _guardar(db, alta, cust_id, usuario_id)
+    fila, chat_vinculado = _guardar(db, alta, cust_id, usuario_id, datos.whatsapp_chat_id)
     odoo_estado = await _crear_en_odoo(db, fila)
     logger.info("clientes.alta: created cust_id %s (type %s), Odoo %s", cust_id, alta.documento_tipo, odoo_estado)
-    # Last: it commits, and no transaction may be open during the Odoo call.
-    chat_vinculado = whatsapp_alta.vincular_chat(db, datos.whatsapp_chat_id, cust_id, usuario_id)
     return {
         "cust_id": cust_id,
         "nombre": alta.nombre,
