@@ -165,6 +165,7 @@ describe('MailBandeja', () => {
     api.get.mockImplementation((url) => {
       if (url === '/mail/borradores') return Promise.resolve({ data: drafts });
       if (url === '/mail/mis-buzones') return Promise.resolve({ data: [{ id: 1, direccion: 'ventas@example.com', nombre: 'Ventas' }] });
+      if (url === '/mail/carpetas') return Promise.resolve({ data: [] });
       return Promise.resolve({ data: { total: 0, mensajes: [] } });
     });
     api.put.mockImplementation((url, { asunto }) => {
@@ -196,6 +197,7 @@ describe('MailBandeja', () => {
     api.get.mockImplementation((url) => {
       if (url === '/mail/borradores') return slow ? new Promise((resolve) => answers.push(() => resolve({ data }))) : Promise.resolve({ data });
       if (url === '/mail/mis-buzones') return Promise.resolve({ data: [] });
+      if (url === '/mail/carpetas') return Promise.resolve({ data: [] });
       return Promise.resolve({ data: { total: 0, mensajes: [] } });
     });
     abrir();

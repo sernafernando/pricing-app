@@ -7,10 +7,11 @@ import path from 'node:path';
 
 const SRC = path.resolve(import.meta.dirname, '../..');
 const OWN = 'components/mail/ComposeWindow.module.css';
-const NOT_OVER_A_PAGE = [
+const EXCEPTIONS = [
   'pages/Login.module.css', // whole pages without a session or without the app around them
   'pages/McpAutorizar.module.css',
   'pages/TacticalNuevo.module.css', // the form's own button bar: minimize the window to use it
+  'components/topbarNotices/TopbarNotice.module.css', // inside the top bar, which is above the window as a whole
 ];
 
 const read = (file) => fs.readFileSync(path.join(SRC, file), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
@@ -27,7 +28,7 @@ describe('compose window layer', () => {
     const below = fs
       .readdirSync(SRC, { recursive: true })
       .map((file) => file.replaceAll('\\', '/'))
-      .filter((file) => file.endsWith('.css') && file !== OWN && !NOT_OVER_A_PAGE.includes(file))
+      .filter((file) => file.endsWith('.css') && file !== OWN && !EXCEPTIONS.includes(file))
       .flatMap((file) => fixedLayers(read(file)).filter(({ z }) => !z || Number(z) <= own).map(({ selector }) => `${file} ${selector}`));
     expect(below).toEqual([]);
   });
