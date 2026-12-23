@@ -28,6 +28,7 @@ from app.core.database import SessionLocal
 
 import app.models  # noqa
 from app.models.mercadolibre_user_data import MercadoLibreUserData
+from app.scripts._single_run import record_failure
 
 API_URL = "http://localhost:8002/api/gbp-parser"
 API_TIMEOUT = 120.0
@@ -93,6 +94,7 @@ async def sync_ml_users_data_incremental(
 
         if not isinstance(users_data, list):
             print("❌ Respuesta inválida del endpoint externo")
+            record_failure("usuarios de ML: respuesta inválida del ERP")
             return 0, 0, 0
 
         if _is_empty_response(users_data):
@@ -153,6 +155,8 @@ async def sync_ml_users_data_incremental(
                 continue
 
         db.commit()
+        if errores:
+            record_failure(f"usuarios de ML: {errores} filas con error")
 
         nueva_fecha = db.query(func.max(MercadoLibreUserData.mlu_cd)).scalar()
 
@@ -165,10 +169,12 @@ async def sync_ml_users_data_incremental(
 
     except httpx.HTTPError as e:
         print(f"❌ Error al consultar API externa: {e}")
+        record_failure(f"usuarios de ML: {e}")
         return 0, 0, 0
     except Exception as e:
         db.rollback()
         print(f"❌ Error en sincronización: {e}")
+        record_failure(f"usuarios de ML: {e}")
         import traceback
 
         traceback.print_exc()

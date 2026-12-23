@@ -25,6 +25,7 @@ from app.core.database import SessionLocal
 import app.models  # noqa
 from app.models.item_transaction import ItemTransaction
 from app.models.item_transaction_detail import ItemTransactionDetail
+from app.scripts._single_run import record_failure
 
 
 async def sync_details_incremental(db: Session):
@@ -78,6 +79,7 @@ async def sync_details_incremental(db: Session):
 
         if not isinstance(details_data, list):
             print("❌ Respuesta inválida del endpoint externo")
+            record_failure("detalles de líneas: respuesta inválida del ERP")
             return 0, 0, 0
 
         # Verificar si el API devuelve error
@@ -139,6 +141,8 @@ async def sync_details_incremental(db: Session):
 
         # Commit final
         db.commit()
+        if details_errores:
+            record_failure(f"detalles de líneas: {details_errores} filas con error")
 
         # Obtener nuevo máximo
         nuevo_max = db.query(func.max(ItemTransactionDetail.it_transaction)).scalar()
@@ -152,10 +156,12 @@ async def sync_details_incremental(db: Session):
 
     except httpx.HTTPError as e:
         print(f"❌ Error al consultar API externa: {str(e)}")
+        record_failure(f"detalles de líneas: {e}")
         return 0, 0, 0
     except Exception as e:
         db.rollback()
         print(f"❌ Error en sincronización: {str(e)}")
+        record_failure(f"detalles de líneas: {e}")
         import traceback
 
         traceback.print_exc()

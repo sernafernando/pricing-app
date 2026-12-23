@@ -40,6 +40,7 @@ from app.services.tb_item_row import upsert_tb_item
 from app.models.tb_tax_name import TBTaxName
 from app.models.tb_item_taxes import TBItemTaxes
 from app.services.producto_categorias import sembrar_desde_gbp
+from app.scripts._single_run import record_failure
 
 # URL del endpoint local que proxea al ERP
 GBP_PARSER_URL = "http://localhost:8002/api/gbp-parser"
@@ -111,6 +112,7 @@ async def sync_brands(db: Session):
 
     except Exception as e:
         print(f"❌ Error: {str(e)}")
+        record_failure(f"tablas maestras: {e}")
         db.rollback()
         return {"nuevos": 0, "actualizados": 0, "error": str(e)}
 
@@ -158,6 +160,7 @@ async def sync_categories(db: Session):
 
     except Exception as e:
         print(f"❌ Error: {str(e)}")
+        record_failure(f"tablas maestras: {e}")
         db.rollback()
         return {"nuevos": 0, "actualizados": 0, "error": str(e)}
 
@@ -214,6 +217,7 @@ async def sync_subcategories(db: Session):
 
     except Exception as e:
         print(f"❌ Error: {str(e)}")
+        record_failure(f"tablas maestras: {e}")
         db.rollback()
         return {"nuevos": 0, "actualizados": 0, "error": str(e)}
 
@@ -263,6 +267,7 @@ async def sync_tax_names(db: Session):
 
     except Exception as e:
         print(f"❌ Error: {str(e)}")
+        record_failure(f"tablas maestras: {e}")
         db.rollback()
         return {"nuevos": 0, "actualizados": 0, "error": str(e)}
 
@@ -329,6 +334,7 @@ async def sync_items_incremental(db: Session, minutes: int = 15, usar_dia_comple
 
     except Exception as e:
         print(f"❌ Error: {str(e)}")
+        record_failure(f"tablas maestras: {e}")
         db.rollback()
         return {"nuevos": 0, "actualizados": 0, "items": [], "error": str(e)}
 
@@ -393,6 +399,7 @@ async def sync_item_taxes_for_items(db: Session, item_ids: list):
 
     except Exception as e:
         print(f"❌ Error: {str(e)}")
+        record_failure(f"tablas maestras: {e}")
         db.rollback()
         return {"reemplazados": 0, "sin_cambios": 0, "error": str(e)}
 
@@ -463,6 +470,7 @@ async def verificar_items_faltantes(db: Session):
 
     except Exception as e:
         print(f"❌ Error: {str(e)}")
+        record_failure(f"tablas maestras: {e}")
         db.rollback()
         return {"sincronizados": 0, "error": str(e)}
 
@@ -476,6 +484,7 @@ def sembrar_maestros(db: Session) -> None:
         print(f"✓ ({counts})")
     except SQLAlchemyError as e:
         print(f"❌ Error: {str(e)}")
+        record_failure(f"tablas maestras: {e}")
         db.rollback()
 
 

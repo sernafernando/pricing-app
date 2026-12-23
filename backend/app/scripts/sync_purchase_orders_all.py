@@ -43,6 +43,7 @@ from app.models.compra_evento import CompraEvento
 from app.models.pedido_compra import PedidoCompra
 from app.services.oc_mirror_sync_service import reabrir_si_quedo_pendiente
 from app.services.oc_recibido import bloquear_pedidos_de_oc, fijar_sobrante, fmt, recibido_en_pricing_por_pod, sobrante
+from app.scripts._single_run import record_failure, record_rows, single_run
 
 # URL del endpoint gbp-parser
 GBP_PARSER_URL = "http://localhost:8002/api/gbp-parser"
@@ -239,12 +240,15 @@ async def sync_purchase_order_header(db: Session, days: int = 7) -> tuple[int, i
         except Exception as e:
             db.rollback()
             print(f"\n  ❌ Error en commit final (header): {str(e)[:400]}")
+            record_failure(f"commit final (header): {e}")
         print(f"✓ ({nuevos} nuevos, {actualizados} actualizados, {errores} errores)")
+        record_rows("sync_purchase_order_header", errores, len(data))
         return (nuevos, actualizados, errores)
 
     except Exception as e:
         print(f"❌ Error: {str(e)}")
         db.rollback()
+        record_failure(f"sync_purchase_order_header: {e}")
         return (0, 0, 0)
 
 
@@ -531,14 +535,17 @@ async def sync_purchase_order_detail(db: Session, days: int = 7) -> tuple[int, i
         except Exception as e:
             db.rollback()
             print(f"\n  ❌ Error en commit final (detail): {str(e)[:400]}")
+            record_failure(f"commit final (detail): {e}")
             if errores_por_tipo:
                 print(f"  📊 Errores por tipo: {errores_por_tipo}")
         print(f"✓ ({nuevos} nuevos, {actualizados} actualizados, {errores} errores)")
+        record_rows("sync_purchase_order_detail", errores, len(data))
         return (nuevos, actualizados, errores)
 
     except Exception as e:
         print(f"❌ Error: {str(e)}")
         db.rollback()
+        record_failure(f"sync_purchase_order_detail: {e}")
         return (0, 0, 0)
 
 
@@ -609,4 +616,5 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    with single_run(__file__):
+        main()

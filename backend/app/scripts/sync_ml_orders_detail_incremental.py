@@ -25,6 +25,7 @@ from app.core.database import SessionLocal
 # Importar todos los modelos para evitar problemas de dependencias circulares
 import app.models  # noqa
 from app.models.mercadolibre_order_detail import MercadoLibreOrderDetail
+from app.scripts._single_run import record_failure
 
 
 async def sync_ml_orders_detail_incremental(db: Session):
@@ -58,6 +59,7 @@ async def sync_ml_orders_detail_incremental(db: Session):
 
         if not isinstance(details_data, list):
             print("❌ Respuesta inválida del endpoint externo")
+            record_failure("detalles de órdenes de ML: respuesta inválida del ERP")
             return 0, 0, 0
 
         # Verificar si el API devuelve error
@@ -169,6 +171,8 @@ async def sync_ml_orders_detail_incremental(db: Session):
 
         # Commit final
         db.commit()
+        if details_errores:
+            record_failure(f"detalles de órdenes de ML: {details_errores} filas con error")
 
         # Obtener nuevo máximo
         nuevo_max = db.query(func.max(MercadoLibreOrderDetail.mlod_id)).scalar()
@@ -182,10 +186,12 @@ async def sync_ml_orders_detail_incremental(db: Session):
 
     except httpx.HTTPError as e:
         print(f"❌ Error al consultar API externa: {str(e)}")
+        record_failure(f"detalles de órdenes de ML: {e}")
         return 0, 0, 0
     except Exception as e:
         db.rollback()
         print(f"❌ Error en sincronización: {str(e)}")
+        record_failure(f"detalles de órdenes de ML: {e}")
         import traceback
 
         traceback.print_exc()

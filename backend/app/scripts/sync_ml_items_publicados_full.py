@@ -38,6 +38,7 @@ from app.core.database import SessionLocal
 # Importar todos los modelos para evitar problemas de dependencias circulares
 import app.models  # noqa
 from app.models.mercadolibre_item_publicado import MercadoLibreItemPublicado
+from app.scripts._single_run import record_failure, record_rows, single_run
 
 API_URL = "http://localhost:8002/api/gbp-parser"
 
@@ -249,6 +250,7 @@ async def sync_items_publicados_full(db: Session, smart_mode: bool = False, days
                                 db.rollback()
                                 print(f"   ❌ Error en commit: {str(e)}")
                                 errores += 1
+                                record_failure(f"publicaciones {current_id}-{batch_end}: {e}")
 
                     except Exception as e:
                         print(f"   ❌ Error procesando item: {str(e)}")
@@ -264,17 +266,21 @@ async def sync_items_publicados_full(db: Session, smart_mode: bool = False, days
                 except Exception as e:
                     db.rollback()
                     print(f"   ❌ Error en commit final del lote: {str(e)}")
+                    record_failure(f"publicaciones {current_id}-{batch_end}: {e}")
 
                 total_insertados += insertados
                 total_actualizados += actualizados
                 total_errores += errores
+                record_rows(f"publicaciones {current_id}-{batch_end}", errores, len(data))
 
             except httpx.HTTPStatusError as e:
                 print(f"   ❌ Error HTTP en lote: {e}")
                 total_errores += 1
+                record_failure(f"publicaciones {current_id}-{batch_end}: {e}")
             except Exception as e:
                 print(f"   ❌ Error en lote: {str(e)}")
                 total_errores += 1
+                record_failure(f"publicaciones {current_id}-{batch_end}: {e}")
 
             # Siguiente lote
             current_id = batch_end + 1
@@ -290,29 +296,32 @@ async def sync_items_publicados_full(db: Session, smart_mode: bool = False, days
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Sincronización de Items Publicados ML - Modo FULL o SMART")
-    parser.add_argument(
-        "--smart", action="store_true", help="Modo SMART: sincroniza solo items modificados recientemente (más rápido)"
-    )
-    parser.add_argument("--days", type=int, default=30, help="Días hacia atrás para modo SMART (default: 30)")
+    with single_run(__file__):
+        parser = argparse.ArgumentParser(description="Sincronización de Items Publicados ML - Modo FULL o SMART")
+        parser.add_argument(
+            "--smart",
+            action="store_true",
+            help="Modo SMART: sincroniza solo items modificados recientemente (más rápido)",
+        )
+        parser.add_argument("--days", type=int, default=30, help="Días hacia atrás para modo SMART (default: 30)")
 
-    args = parser.parse_args()
+        args = parser.parse_args()
 
-    modo = "SMART" if args.smart else "FULL"
+        modo = "SMART" if args.smart else "FULL"
 
-    print("=" * 60)
-    print(f"📦 Sincronización de Items Publicados ML - Modo {modo}")
-    if args.smart:
-        print(f"🧠 Filtro: Items modificados en últimos {args.days} días")
-    print(f"🕐 Inicio: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
-    print("=" * 60)
+        print("=" * 60)
+        print(f"📦 Sincronización de Items Publicados ML - Modo {modo}")
+        if args.smart:
+            print(f"🧠 Filtro: Items modificados en últimos {args.days} días")
+        print(f"🕐 Inicio: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
+        print("=" * 60)
 
-    db = SessionLocal()
-    try:
-        result = asyncio.run(sync_items_publicados_full(db, smart_mode=args.smart, days=args.days))
-    finally:
-        db.close()
+        db = SessionLocal()
+        try:
+            result = asyncio.run(sync_items_publicados_full(db, smart_mode=args.smart, days=args.days))
+        finally:
+            db.close()
 
-    print("=" * 60)
-    print(f"🕐 Fin: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
-    print("=" * 60)
+        print("=" * 60)
+        print(f"🕐 Fin: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
+        print("=" * 60)

@@ -42,6 +42,7 @@ from app.scripts.sync_fiscal_classes import sync_fiscal_classes
 from app.scripts.sync_tax_number_types import sync_tax_number_types
 from app.scripts.sync_item_associations import sync_item_associations
 from app.scripts.sync_suppliers import sync_suppliers
+from app.scripts._single_run import single_run
 
 
 def main():
@@ -122,18 +123,19 @@ def main():
 
 
 if __name__ == "__main__":
-    print("🚀 Iniciando sincronización de tablas maestras pequeñas...")
+    with single_run(__file__):
+        print("🚀 Iniciando sincronización de tablas maestras pequeñas...")
 
-    try:
-        exit_code = main()
-        sys.exit(exit_code)
+        try:
+            exit_code = main()
+            sys.exit(exit_code)
 
-    except KeyboardInterrupt:
-        print("\n\n⚠️  Sincronización interrumpida por el usuario")
-        sys.exit(130)
-    except Exception as e:
-        print(f"\n\n❌ Error crítico: {str(e)}")
-        import traceback
+        except KeyboardInterrupt:
+            print("\n\n⚠️  Sincronización interrumpida por el usuario")
+            sys.exit(130)
+        except Exception as e:
+            print(f"\n\n❌ Error crítico: {str(e)}")
+            import traceback
 
-        traceback.print_exc()
-        sys.exit(1)
+            traceback.print_exc()
+            sys.exit(1)

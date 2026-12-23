@@ -26,6 +26,7 @@ from app.core.database import SessionLocal
 import app.models  # noqa
 from app.models.commercial_transaction import CommercialTransaction
 from app.services.ct_cabecera_gbp import cabecera_desde_gbp, insertar_si_falta
+from app.scripts._single_run import record_failure
 
 
 async def sync_transacciones_incrementales(db: Session, batch_size: int = 1000):
@@ -74,6 +75,7 @@ async def sync_transacciones_incrementales(db: Session, batch_size: int = 1000):
 
         if not isinstance(transacciones_data, list):
             print("❌ Respuesta inválida del endpoint externo")
+            record_failure("transacciones: respuesta inválida del ERP")
             return 0, 0, 0
 
         # Verificar si el API devuelve error
@@ -117,6 +119,8 @@ async def sync_transacciones_incrementales(db: Session, batch_size: int = 1000):
 
         # Commit final
         db.commit()
+        if transacciones_errores:
+            record_failure(f"transacciones: {transacciones_errores} filas con error")
 
         # Obtener nuevo máximo
         nuevo_max = db.query(func.max(CommercialTransaction.ct_transaction)).scalar()
@@ -130,10 +134,12 @@ async def sync_transacciones_incrementales(db: Session, batch_size: int = 1000):
 
     except httpx.HTTPError as e:
         print(f"❌ Error al consultar API externa: {str(e)}")
+        record_failure(f"transacciones: {e}")
         return 0, 0, 0
     except Exception as e:
         db.rollback()
         print(f"❌ Error en sincronización: {str(e)}")
+        record_failure(f"transacciones: {e}")
         return 0, 0, 0
 
 

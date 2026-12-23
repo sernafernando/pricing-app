@@ -31,6 +31,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import and_, text
 from app.core.database import SessionLocal
 from app.models.commercial_transaction import CommercialTransaction
+from app.scripts._single_run import record_failure, record_rows, single_run
 from app.services.ct_cabecera_gbp import cabecera_desde_gbp, insertar_si_falta
 import logging
 from uuid import UUID
@@ -152,7 +153,9 @@ async def _leer_gbp(fecha_desde: datetime, fecha_hasta: datetime) -> list[dict]:
         )
         response.raise_for_status()
         data = response.json()
-    if not isinstance(data, list) or len(data) == 0:
+    if not isinstance(data, list):
+        raise ValueError(f"unexpected ERP answer: {str(data)[:200]}")
+    if not data:
         return []
     if len(data) == 1 and "Column1" in data[0]:
         return []
@@ -539,6 +542,7 @@ async def sync_commercial_transactions_guid(
         # 10. Commit final
         db.commit()
         logger.info(f"✓ ({nuevos} nuevos, {actualizados} actualizados, {errores} errores)")
+        record_rows("transacciones", errores, len(data))
 
         # 11. Sale documents GBP stopped returning: flagged, never deleted (study §7.2, §7.8). Own scope after the
         # sync's commit: a failure here rolls back only the flags and never breaks the sync.
@@ -649,124 +653,130 @@ async def sync_commercial_transactions_guid(
     except httpx.HTTPError as e:
         logger.error(f"Error HTTP consultando ERP: {e}", exc_info=True)
         db.rollback()
+        record_failure(f"transacciones: {e}")
         return {"nuevos": 0, "actualizados": 0, "errores": 0, "error": f"HTTP Error: {str(e)}"}
     except (ValueError, KeyError, TypeError) as e:
         logger.error(f"Error procesando respuesta del ERP: {e}", exc_info=True)
         db.rollback()
+        record_failure(f"transacciones: {e}")
         return {"nuevos": 0, "actualizados": 0, "errores": 0, "error": f"Parse Error: {str(e)}"}
     except Exception as e:
         logger.error(f"Error inesperado en sync_commercial_transactions_guid: {e}", exc_info=True)
         db.rollback()
+        record_failure(f"transacciones: {e}")
         return {"nuevos": 0, "actualizados": 0, "errores": 0, "error": str(e)}
 
 
 if __name__ == "__main__":
-    import argparse
-    import asyncio
-    from datetime import datetime
+    with single_run(__file__):
+        import argparse
+        import asyncio
+        from datetime import datetime
 
-    parser = argparse.ArgumentParser(description="Sync GUID de commercial transactions")
-    parser.add_argument("--days", type=int, default=None, help="Días hacia atrás para traer (default 30)")
-    parser.add_argument("--from-date", type=str, default=None, help="Fecha desde (YYYY-MM-DD)")
-    parser.add_argument("--to-date", type=str, default=None, help="Fecha hasta (YYYY-MM-DD)")
-    parser.add_argument(
-        "--chunk-days", type=int, default=None, help="Dividir en chunks de N días para no saturar memoria"
-    )
-    parser.add_argument(
-        "--dry-run",
-        action="store_true",
-        help="Solo lectura: lista por dia que marcaria/desmarcaria borrado_en_gbp_at (requiere --from-date/--to-date)",
-    )
+        parser = argparse.ArgumentParser(description="Sync GUID de commercial transactions")
+        parser.add_argument("--days", type=int, default=None, help="Días hacia atrás para traer (default 30)")
+        parser.add_argument("--from-date", type=str, default=None, help="Fecha desde (YYYY-MM-DD)")
+        parser.add_argument("--to-date", type=str, default=None, help="Fecha hasta (YYYY-MM-DD)")
+        parser.add_argument(
+            "--chunk-days", type=int, default=None, help="Dividir en chunks de N días para no saturar memoria"
+        )
+        parser.add_argument(
+            "--dry-run",
+            action="store_true",
+            help="Solo lectura: lista por dia que marcaria/desmarcaria borrado_en_gbp_at (requiere --from-date/--to-date)",
+        )
 
-    args = parser.parse_args()
+        args = parser.parse_args()
 
-    if args.dry_run:
-        if not (args.from_date and args.to_date):
-            parser.error("--dry-run requiere --from-date y --to-date")
-        db = SessionLocal()
-        try:
-            dias = asyncio.run(
-                simular_borrados_en_gbp(
-                    db,
-                    datetime.strptime(args.from_date, "%Y-%m-%d").date(),
-                    datetime.strptime(args.to_date, "%Y-%m-%d").date(),
-                )
-            )
-            imprimir_simulacion(db, dias)
-        finally:
-            db.rollback()
-            db.close()
-        sys.exit(0)
-
-    # Validar parámetros
-    if args.from_date and args.to_date:
-        # Modo rango específico
-        fecha_desde = datetime.strptime(args.from_date, "%Y-%m-%d")
-        fecha_hasta = datetime.strptime(args.to_date, "%Y-%m-%d")
-        days = (fecha_hasta - fecha_desde).days
-
-        if args.chunk_days and days > args.chunk_days:
-            # Dividir en chunks
-            logger.info(f"Dividiendo {days} días en chunks de {args.chunk_days} días")
-
+        if args.dry_run:
+            if not (args.from_date and args.to_date):
+                parser.error("--dry-run requiere --from-date y --to-date")
             db = SessionLocal()
             try:
-                total_nuevos = 0
-                total_actualizados = 0
-                total_errores = 0
+                dias = asyncio.run(
+                    simular_borrados_en_gbp(
+                        db,
+                        datetime.strptime(args.from_date, "%Y-%m-%d").date(),
+                        datetime.strptime(args.to_date, "%Y-%m-%d").date(),
+                    )
+                )
+                imprimir_simulacion(db, dias)
+            finally:
+                db.rollback()
+                db.close()
+            sys.exit(0)
 
-                current_date = fecha_desde
-                chunk_num = 1
-                while current_date < fecha_hasta:
-                    chunk_end = min(current_date + timedelta(days=args.chunk_days), fecha_hasta)
+        # Validar parámetros
+        if args.from_date and args.to_date:
+            # Modo rango específico
+            fecha_desde = datetime.strptime(args.from_date, "%Y-%m-%d")
+            fecha_hasta = datetime.strptime(args.to_date, "%Y-%m-%d")
+            days = (fecha_hasta - fecha_desde).days
+
+            if args.chunk_days and days > args.chunk_days:
+                # Dividir en chunks
+                logger.info(f"Dividiendo {days} días en chunks de {args.chunk_days} días")
+
+                db = SessionLocal()
+                try:
+                    total_nuevos = 0
+                    total_actualizados = 0
+                    total_errores = 0
+
+                    current_date = fecha_desde
+                    chunk_num = 1
+                    while current_date < fecha_hasta:
+                        chunk_end = min(current_date + timedelta(days=args.chunk_days), fecha_hasta)
+
+                        logger.info(f"\n{'=' * 60}")
+                        logger.info(f"CHUNK {chunk_num}: {current_date.date()} a {chunk_end.date()}")
+                        logger.info(f"{'=' * 60}")
+
+                        chunk_days_count = (chunk_end - current_date).days
+                        result = asyncio.run(
+                            sync_commercial_transactions_guid(
+                                db, chunk_days_count, fecha_desde=current_date, fecha_hasta=chunk_end
+                            )
+                        )
+
+                        total_nuevos += result.get("nuevos", 0)
+                        total_actualizados += result.get("actualizados", 0)
+                        total_errores += result.get("errores", 0)
+
+                        current_date = chunk_end
+                        chunk_num += 1
 
                     logger.info(f"\n{'=' * 60}")
-                    logger.info(f"CHUNK {chunk_num}: {current_date.date()} a {chunk_end.date()}")
-                    logger.info(f"{'=' * 60}")
-
-                    chunk_days_count = (chunk_end - current_date).days
-                    result = asyncio.run(
-                        sync_commercial_transactions_guid(
-                            db, chunk_days_count, fecha_desde=current_date, fecha_hasta=chunk_end
-                        )
+                    logger.info(
+                        f"TOTAL: {total_nuevos} nuevos, {total_actualizados} actualizados, {total_errores} errores"
                     )
-
-                    total_nuevos += result.get("nuevos", 0)
-                    total_actualizados += result.get("actualizados", 0)
-                    total_errores += result.get("errores", 0)
-
-                    current_date = chunk_end
-                    chunk_num += 1
-
-                logger.info(f"\n{'=' * 60}")
-                logger.info(f"TOTAL: {total_nuevos} nuevos, {total_actualizados} actualizados, {total_errores} errores")
-                logger.info(f"{'=' * 60}")
-            finally:
-                db.close()
-        else:
-            # Sin chunks
+                    logger.info(f"{'=' * 60}")
+                finally:
+                    db.close()
+            else:
+                # Sin chunks
+                db = SessionLocal()
+                try:
+                    result = asyncio.run(
+                        sync_commercial_transactions_guid(db, days, fecha_desde=fecha_desde, fecha_hasta=fecha_hasta)
+                    )
+                    logger.info(f"Resultado final: {result}")
+                finally:
+                    db.close()
+        elif args.days:
+            # Modo --days (legacy)
             db = SessionLocal()
             try:
-                result = asyncio.run(
-                    sync_commercial_transactions_guid(db, days, fecha_desde=fecha_desde, fecha_hasta=fecha_hasta)
-                )
+                result = asyncio.run(sync_commercial_transactions_guid(db, args.days))
                 logger.info(f"Resultado final: {result}")
             finally:
                 db.close()
-    elif args.days:
-        # Modo --days (legacy)
-        db = SessionLocal()
-        try:
-            result = asyncio.run(sync_commercial_transactions_guid(db, args.days))
-            logger.info(f"Resultado final: {result}")
-        finally:
-            db.close()
-    else:
-        # Default: 30 días
-        logger.info("Usando default: últimos 30 días")
-        db = SessionLocal()
-        try:
-            result = asyncio.run(sync_commercial_transactions_guid(db, 30))
-            logger.info(f"Resultado final: {result}")
-        finally:
-            db.close()
+        else:
+            # Default: 30 días
+            logger.info("Usando default: últimos 30 días")
+            db = SessionLocal()
+            try:
+                result = asyncio.run(sync_commercial_transactions_guid(db, 30))
+                logger.info(f"Resultado final: {result}")
+            finally:
+                db.close()

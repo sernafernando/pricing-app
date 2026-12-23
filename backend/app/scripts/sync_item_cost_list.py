@@ -25,6 +25,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import and_
 from app.core.database import SessionLocal
 from app.models.item_cost_list import ItemCostList
+from app.scripts._single_run import record_failure
 
 
 def fetch_item_cost_list_from_erp():
@@ -44,6 +45,7 @@ def fetch_item_cost_list_from_erp():
 
     except requests.exceptions.RequestException as e:
         print(f"  ❌ Error consultando ERP: {e}")
+        record_failure(f"lista de costos: {e}")
         return []
 
 

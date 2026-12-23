@@ -32,6 +32,7 @@ if __name__ == "__main__":
 
 from app.core.database import SessionLocal  # noqa: E402
 from app.services.tipo_cambio_service import actualizar_tipo_cambio_bna  # noqa: E402
+from app.scripts._single_run import single_run  # noqa: E402
 
 
 def main() -> None:
@@ -50,4 +51,5 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    with single_run(__file__):
+        main()
