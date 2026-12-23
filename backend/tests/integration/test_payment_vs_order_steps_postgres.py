@@ -517,6 +517,9 @@ def test_cancelling_a_shared_out_payment_order_gives_everything_back(db: Session
 
     assert (db.get(OrdenPago, op_id).estado, _allocated(db, op_id)) == ("cancelado", 0)
     assert (_on(db, pedido_id), db.get(PedidoCompra, pedido_id).estado) == ([False, True], "aprobado")
+    event = text("SELECT payload FROM compras_eventos WHERE entidad_id = :op AND tipo = :tipo ORDER BY id DESC LIMIT 1")
+    told = db.execute(event, {"op": op_id, "tipo": ordenes_pago_service.EVENTO_OP_CANCELADA_PENDIENTE}).scalar_one()
+    assert (told["pedidos_afectados"], len(told["imputaciones_revertidas"])) == ([pedido_id], 2)
     moved = text("SELECT tipo, sum(monto) FROM cc_proveedor_movimientos WHERE id > :before GROUP BY tipo")
     account = db.execute(moved, {"before": before}).all()
     assert dict(map(tuple, account)) == {"haber": 150, "debe": 150}
