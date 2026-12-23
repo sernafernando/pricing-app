@@ -21,7 +21,7 @@ def test_an_approved_request_without_its_cae_saved_is_still_unsettled(pg_db) -> 
             "INSERT INTO pricing_afip_request VALUES (10, 1, 8, '6', 'issued'), (11, 2, 8, '6', 'issued'), "
             "(12, 3, 8, '6', 'open'), (13, 3, 8, '6', 'absent'), (14, 3, 8, '6', 'rejected'), "
             "(15, 3, 8, '6', 'not_issued'), (16, 3, 8, '1', 'open'), (17, 3, 9, '6', 'open'), "
-            "(18, 99, 8, '6', 'issued')"  # its invoice is gone: a person has to know
+            "(19, 2, 8, '6', 'solved'), (18, 99, 8, '6', 'issued')"  # its invoice is gone: a person has to know
         )
     )
     filas = pg_db.connection().exec_driver_sql(arca.UNSETTLED, (8, "6")).fetchall()

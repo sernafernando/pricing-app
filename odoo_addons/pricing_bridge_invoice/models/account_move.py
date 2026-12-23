@@ -10,8 +10,9 @@ from odoo.exceptions import UserError
 
 from .. import arca
 
-# First key of the advisory lock that lets one invoice at a time into each ARCA series.
+# First keys of the advisory locks: one invoice at a time into each ARCA series, and one call at a time per invoice.
 SERIES_LOCK = 842170
+INVOICE_LOCK = 842171
 ARGENTINA = ZoneInfo("America/Argentina/Buenos_Aires")
 REQUEST_FIELDS = ("number", "receiver_type", "receiver", "date", "currency", "total", "net", "vat")
 
@@ -122,13 +123,17 @@ class AccountMove(models.Model):
     def _pricing_enter(self, cr):
         """Whether `cr` got this invoice's series; it is held until `cr` closes."""
         series = self.journal_id.id * 1000 + int(self.l10n_latam_document_type_id.code)
-        cr.execute("SELECT pg_try_advisory_xact_lock(%s, %s)", (SERIES_LOCK, series))
+        return self._pricing_lock(cr, INVOICE_LOCK, self.id) and self._pricing_lock(cr, SERIES_LOCK, series)
+
+    @api.model
+    def _pricing_lock(self, cr, kind, key):
+        cr.execute("SELECT pg_try_advisory_xact_lock(%s, %s)", (kind, key))
         return cr.fetchone()[0]
 
     def _pricing_outcome(self):
         """See `arca.outcome`. Read in new transactions: this one may have started before the last answer."""
         with self._pricing_cursor() as cr:
-            busy = bool(self.l10n_latam_document_type_id) and not self._pricing_enter(cr)
+            busy = not self._pricing_lock(cr, INVOICE_LOCK, self.id)
             with self._pricing_cursor() as now:
                 now.execute("SELECT afip_auth_code FROM account_move WHERE id = %s", (self.id,))
                 saved = (now.fetchone() or [None])[0]

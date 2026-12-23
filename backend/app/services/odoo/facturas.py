@@ -344,8 +344,13 @@ def acreditar(clave: str, clave_origen: str, motivo: str) -> Comprobante:
     """Issue the credit note for the whole of an issued invoice, at the invoice's own exchange rate, or return it if
     this `clave` was already issued. Raises as `emitir`."""
     odoo = _Odoo()
+    pedido = (MOVIMIENTO, "pricing_acreditar", clave, clave_origen, motivo)
     try:
-        odoo.llamar(MOVIMIENTO, "pricing_acreditar", clave, clave_origen, motivo)
+        try:
+            odoo.llamar(*pedido)
+        except OdooValidacion:
+            # Two calls at once: the other one created it first, and now it is found. Any other refusal is repeated.
+            odoo.llamar(*pedido)
     except OdooNoResponde as exc:
         _incierta(exc)
     except OdooValidacion as exc:

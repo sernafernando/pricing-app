@@ -1,6 +1,7 @@
-from odoo import fields, models
+from odoo import _, fields, models
+from odoo.exceptions import AccessError
 
-from ..arca import ABSENT, ISSUED, NOT_ISSUED, OPEN, REJECTED
+from ..arca import ABSENT, ISSUED, NOT_ISSUED, OPEN, REJECTED, SOLVED
 
 
 class PricingAfipRequest(models.Model):
@@ -30,8 +31,17 @@ class PricingAfipRequest(models.Model):
             (ISSUED, "Issued"),
             (REJECTED, "Rejected"),
             (NOT_ISSUED, "Not issued"),
+            (SOLVED, "Solved by a person"),
         ],
         required=True,
         default=OPEN,
         index=True,
     )
+
+    def solve(self, note):
+        """Let the series go on after a person found out what happened to these requests (see the README)."""
+        if not self.env.su and not self.env.user.has_group("account.group_account_manager"):
+            raise AccessError(_("Only an accounting manager can do this."))
+        for request in self:
+            message = f"{request.message or ''}\n{self.env.user.login}: {note}".strip()
+            request.sudo().write({"state": SOLVED, "message": message})

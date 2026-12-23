@@ -19,6 +19,7 @@ ABSENT = "absent"  # sent, no answer, and its number was still free when ARCA wa
 ISSUED = "issued"
 REJECTED = "rejected"
 NOT_ISSUED = "not_issued"  # its number belongs to another voucher
+SOLVED = "solved"  # a person found out what happened and dealt with it
 PENDING = (OPEN, ABSENT)
 
 # The requests of a series (journal, document type) to settle before sending: the unanswered ones, and the approved ones
@@ -34,7 +35,8 @@ UNSETTLED = """
      ORDER BY request.id
 """
 
-# "The number is not the next one": the only refusal that may hide an earlier approval of the same request.
+# "The number or the date does not follow the last voucher": the only refusal that may hide an approval of the same
+# request, because the HTTP library repeats by itself a request whose connection failed.
 NUMBER_TAKEN = "10016"
 
 
@@ -86,8 +88,8 @@ def same(request: dict[str, Any], other: dict[str, Any]) -> bool:
 
 def outcome(saved_cae: str | None, busy: bool, last_state: str | None) -> str:
     """What is known of an invoice that had no CAE when the call began. `saved_cae` and `last_state` are read now;
-    `busy`: its series is being sent."""
-    if busy or saved_cae or last_state in (OPEN, ISSUED):
+    `busy`: another call is sending it."""
+    if busy or saved_cae or last_state in (OPEN, ABSENT, ISSUED):
         return "incierta"
     return "rechazada" if last_state == REJECTED else "borrador"
 
@@ -112,6 +114,17 @@ def settle(
         found = voucher(ws, doc_type, pos, request["number"])
         results.append((request, ISSUED, found) if approved or same(request, found) else (request, NOT_ISSUED, None))
     return results, last + 1
+
+
+def _number_taken(ws: Any, number: int) -> bool:
+    """Whether ARCA has already used `number`, or it cannot be known. Leaves in `ws` the answer it had."""
+    answer = dict(vars(ws))
+    try:
+        return last_number(ws, answer["factura"]["tipo_cbte"], answer["factura"]["punto_vta"]) >= number
+    except NoAnswer:
+        return True
+    finally:
+        vars(ws).update(answer)
 
 
 def guard(
@@ -141,7 +154,7 @@ def guard(
         detail = " ".join(str(t) for t in (ws.Obs, ws.ErrMsg) if t)
         if ws.Resultado == "A" and ws.CAE:
             closing(entry, ISSUED, detail)
-        elif ws.Resultado == "R" and NUMBER_TAKEN not in detail:
+        elif ws.Resultado == "R" and (NUMBER_TAKEN not in detail or not _number_taken(ws, request["number"])):
             closing(entry, REJECTED, detail)
         return cae
 

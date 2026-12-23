@@ -16,7 +16,21 @@ ARCA only refuses a number already taken; it cannot tell that a request is a rep
    is given to its invoice. If ARCA does not answer, nothing is sent.
 
 **What a person may see:** "ARCA does not answer whether an earlier invoice was issued" (try again later), or "It needs
-a person": ARCA issued a number whose invoice was changed or deleted in Odoo.
+a person": ARCA issued a number whose invoice was changed or deleted in Odoo. Until that is solved, no invoice of that
+series is sent.
+
+**How a person solves it:**
+
+1. Look the number up in ARCA's own page, and see which sale it belongs to.
+2. Enter that voucher in the accounting, or credit it, as the accountant says.
+3. In the Odoo shell, with a backup, let the series go on. The number is in the message; the note is kept.
+
+```python
+requests = env["pricing.afip.request"].search([("number", "=", NUMBER), ("state", "in", ["open", "absent", "issued"])])
+print(requests.read(["journal_id", "doc_type", "move_id", "state"]))  # it has to be only the one in the message
+requests.solve("what was done, and who did it")
+env.cr.commit()
+```
 
 ## Foreign currency
 

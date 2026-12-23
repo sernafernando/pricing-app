@@ -332,6 +332,13 @@ def test_a_credit_note_is_issued_once(odoo) -> None:
     assert (nota.clave, nota.numero, odoo.emitidas) == ("NC-1", "00001-00000002", 2)
 
 
+def test_two_credit_calls_at_once_share_one_note(odoo) -> None:
+    facturas.emitir(FACTURA)
+    odoo.despues = {f"{M}.pricing_acreditar": OdooValidacion(f"{M}.pricing_acreditar", "repeated key")}
+    assert facturas.acreditar("NC-1", "PED-1", "Devolución").numero == "00001-00000002"
+    assert odoo.emitidas == 2
+
+
 def test_only_an_issued_invoice_is_credited(odoo) -> None:
     with pytest.raises(FacturaNoEmitida, match="issued"):
         facturas.acreditar("NC-1", "PED-1", "Devolución")

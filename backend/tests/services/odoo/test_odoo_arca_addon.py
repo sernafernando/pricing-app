@@ -29,6 +29,7 @@ class Arca:
         self.perder_pedido = False
         self.demorado: Optional[dict] = None  # a request that ARCA has not processed yet
         self.rechazar: Optional[str] = None
+        self.doble_envio = False  # the HTTP library repeats the request by itself
 
     def procesar(self, factura: dict) -> tuple[str, str, str]:
         """(result, CAE, message)"""
@@ -73,6 +74,8 @@ class Ws:
             servicio.perder_pedido, servicio.demorado = False, dict(self.factura)
             self.Excepcion = "timed out"
             return None
+        if servicio.doble_envio:
+            servicio.procesar(self.factura)
         resultado, cae, mensaje = servicio.procesar(self.factura)
         if servicio.perder_respuesta:
             servicio.perder_respuesta = False
@@ -141,6 +144,8 @@ class Odoo:
 def _factura(numero: int, **cambios) -> dict:
     return {
         "cbt_desde": numero,
+        "tipo_cbte": "6",
+        "punto_vta": 1,
         "tipo_doc": "80",
         "nro_doc": "20000000001",
         "fecha_cbte": "20261223",
@@ -204,7 +209,8 @@ def test_an_approved_number_is_never_given_up_for_lost(servicio, emitidos) -> No
     ("cae", "ocupada", "ultimo", "esperado"),
     [
         (None, False, None, "borrador"),
-        (None, False, arca.ABSENT, "borrador"),
+        (None, False, arca.ABSENT, "incierta"),  # its number was free, but it may still arrive
+        (None, False, arca.SOLVED, "borrador"),
         (None, False, arca.REJECTED, "rechazada"),
         (None, False, arca.OPEN, "incierta"),
         (None, False, arca.ISSUED, "incierta"),
@@ -268,6 +274,28 @@ def test_a_rejection_is_final_and_keeps_the_reason(servicio, odoo) -> None:
 
     servicio.rechazar = None
     assert odoo.emitir("a") == "86000000000001"
+
+
+def test_a_refused_date_is_a_rejection_and_its_message_is_kept(servicio) -> None:
+    """ARCA uses 10016 for the number and for the date: with the number still free, it is the date."""
+    servicio.rechazar = "10016: El numero o fecha del comprobante no se corresponde con el proximo a autorizar"
+    cierres: list[tuple] = []
+    ws = Ws(servicio)
+    ws.factura = _factura(1)
+    arca.guard(ws, None, None, lambda pedido: 7, lambda *cierre: cierres.append(cierre))
+    ws.CAESolicitar()
+    assert cierres == [(7, arca.REJECTED, servicio.rechazar)]
+    assert (ws.Resultado, ws.Obs) == ("R", servicio.rechazar)  # what BCentral shows
+
+
+def test_a_request_repeated_by_the_http_library_is_recovered(servicio, odoo) -> None:
+    servicio.doble_envio = True
+    assert odoo.emitir("a") is None
+    assert odoo.pedidos[0]["estado"] == arca.OPEN
+
+    servicio.doble_envio = False
+    assert odoo.emitir("a") == "86000000000001"
+    assert len(servicio.emitidos) == 1
 
 
 def test_a_number_issued_outside_is_not_taken_for_ours(servicio, odoo) -> None:

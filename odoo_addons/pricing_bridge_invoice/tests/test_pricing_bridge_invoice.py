@@ -194,6 +194,36 @@ class TestPricingBridgeInvoice(TestAr):
         self.assertTrue(state["numero"].endswith("-00000001"))
         self.assertEqual((move.state, len(self.issued)), ("posted", 1))
 
+    def test_an_issued_number_without_its_invoice_stops_the_series_until_it_is_solved(self):
+        move = self._draft("ARS-1")
+        request = (
+            self.env["pricing.afip.request"]
+            .sudo()
+            .create(
+                {
+                    "state": "issued",
+                    "move_id": 2**31 - 1,
+                    "journal_id": move.journal_id.id,
+                    "doc_type": move.l10n_latam_document_type_id.code,
+                    "number": 1,
+                }
+            )
+        )
+        self.issued.append(
+            {
+                **dict.fromkeys(("imp_total", "imp_neto", "imp_iva"), 1.0),
+                **{"cbt_desde": 1, "tipo_doc": 80, "nro_doc": 1, "fecha_cbte": "20261223", "moneda_id": "PES"},
+            }
+        )
+        with self.assertRaises(UserError):
+            self._issue("ARS-1")
+        self.assertEqual(len(self.issued), 1)
+
+        request.solve("Demo")
+
+        self.assertEqual(request.state, "solved")
+        self.assertTrue(self._issue("ARS-1")["numero"].endswith("-00000002"))
+
     def test_the_credit_note_names_its_invoice_and_keeps_its_rate(self):
         invoice = self._dollars("USD-1")
         self._issue("USD-1")
