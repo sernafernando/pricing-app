@@ -27,9 +27,10 @@ from app.core.database import get_async_db, get_db
 from app.main import app
 from app.models.anura import AnuraLlamada
 from app.models.auditoria import Auditoria
-from app.models.cliente_contacto import ClienteVendedor
+from app.models.cliente_contacto import ClienteContacto, ClienteVendedor
 from app.models.crm_clasificacion import CrmClasificacion
 from app.models.empresa import Empresa
+from app.models.odoo_cliente import AltaClienteEnCurso
 from app.models.rrhh_empleado import RRHHEmpleado
 from app.models.rrhh_motivo_baja import RRHHMotivoBaja
 from app.models.tb_customer import TBCustomer
@@ -56,6 +57,7 @@ _TABLES = [
     TBCustomer.__table__,
     TBSalesman.__table__,
     ClienteVendedor.__table__,
+    ClienteContacto.__table__,
     WhatsappPhone.__table__,
     WhatsappChat.__table__,
     WhatsappMessage.__table__,
@@ -74,6 +76,7 @@ _TABLES = [
     WhatsappEtiqueta.__table__,
     WhatsappChatEtiqueta.__table__,
     WhatsappUnreadStart.__table__,
+    AltaClienteEnCurso.__table__,  # the chat detail tells a create still going on
     WhatsappChatRead.__table__,
     Auditoria.__table__,
     AnuraLlamada.__table__,
@@ -464,6 +467,8 @@ _LECTORES = {
     "app/services/crm_nuevos_clientes.py",  # CRM conversions: joins chats only to leave familiar ones out
     "app/services/crm_whatsapp_conversaciones.py",
     "app/services/whatsapp_accesos.py",
+    # create the customer of a chat: reads its messages after the inbox's `chat` (visible), links through the linker
+    "app/services/whatsapp_alta.py",
     "app/services/whatsapp_bandeja.py",
     "app/services/whatsapp/derivar.py",
     "app/services/whatsapp/envios.py",
@@ -500,6 +505,15 @@ def test_no_export_report_or_other_module_reads_the_whatsapp_chats():
     assert lectores <= _LECTORES, (
         f"new readers of the WhatsApp chats, review them for familiar chats: {lectores - _LECTORES}"
     )
+
+
+@PERSONAS
+def test_what_a_familiar_chat_offers_to_create_its_customer_is_only_for_the_owner(como, escena, persona):
+    """`GET .../alta` reads the chat's messages for documents and emails."""
+    for chat_id in escena.familiares:
+        respuesta = como(NO_DUENOS[persona]).get(f"/api/whatsapp/chats/{chat_id}/alta")
+        assert _negado(respuesta), f"{persona} read what chat {chat_id} offers: {respuesta.status_code}"
+    assert como(DUENO).get(f"/api/whatsapp/chats/{escena.pendiente}/alta").status_code == 200
 
 
 # --- notifications: ingest never tells anyone about a familiar message ---------------------------------------------------

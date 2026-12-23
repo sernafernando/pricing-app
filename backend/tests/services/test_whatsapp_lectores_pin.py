@@ -37,6 +37,8 @@ PERMITIDOS = {
     "services/crm_whatsapp_conversaciones.py": "CRM daily activity: familiar and internal chats excluded, reads only ts/from_me",
     "services/anura/contacto_cliente.py": "last contact by WhatsApp: familiar chats excluded (plan #22)",
     "services/whatsapp_accesos.py": "the visibility predicate",
+    "services/whatsapp_alta.py": "create the customer of a chat: its messages only after the inbox's `chat` (visible); "
+    "links through whatsapp_vinculos (familiar refused)",
     "services/whatsapp_bandeja.py": "inbox reads, all through `visible` (plan #1-#12)",
     "services/whatsapp/derivar.py": "hand-off (W4): chat checked through `visible`, a familiar chat is a 409 es_familiar",
     "services/whatsapp/envios.py": "send: chat checked through `visible` (plan #13)",
