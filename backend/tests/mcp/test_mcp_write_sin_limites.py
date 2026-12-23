@@ -481,6 +481,29 @@ def test_undo_goes_back_to_the_floor_and_ends_the_exception(mcp_client, conn, db
     assert wt.con_orden_bajo_piso(db, [9100]) == set()
 
 
+@pytest.mark.parametrize(("campo", "motivo"), [("costo", "sin_costo"), ("iva", "sin_iva")])
+def test_undo_of_a_web_price_that_cannot_be_recomputed_puts_the_old_one_back(
+    mcp_client, conn, db, con_piso, campo, motivo
+):
+    """The price moved since (so it would be recomputed) and the product then lost its cost or VAT."""
+    before = _estado(db, 9100)
+    planned = _bajo_piso(mcp_client, conn)
+    _cambia_el_costo(db)
+    wt.recalcular_precios_web(db, [9100], wt.MOTIVO_COSTO_SI)
+    db.query(ProductoERP).filter_by(item_id=9100).update({campo: None})
+    db.commit()
+    movido = _estado(db, 9100)["web"]
+    undo = {"modo": "plan", "motivo": "x", "deshacer_plan_id": planned["plan_id"]}
+    _, body = write_call(mcp_client, conn.headers, "accion_deshacer", undo)
+    _, result = apply(mcp_client, conn, "accion_deshacer", body)
+    [fila] = result["resultados"]
+    assert fila["resultado"] == "ok", result
+    assert "precio de antes" in fila["detalle"] and motivo in fila["detalle"]
+    assert _estado(db, 9100) == before and before["web"] != movido
+    ultimo = db.query(WebTransferenciaCambio).filter_by(item_id=9100).order_by(WebTransferenciaCambio.id.desc()).first()
+    assert (float(ultimo.precio_anterior), float(ultimo.precio_nuevo)) == (movido, before["web"])
+
+
 def test_undo_of_a_later_order_goes_back_to_the_exception(mcp_client, conn, db, con_piso):
     _bajo_piso(mcp_client, conn)
     before = _estado(db, 9100)

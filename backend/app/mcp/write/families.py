@@ -762,12 +762,13 @@ async def check_suggested(ctx: WriteContext, row: dict[str, Any], desde: str) ->
     return None
 
 
-async def _restore(ctx: WriteContext, fn: Callable[..., None], *args: Any) -> Outcome:
+async def _restore(ctx: WriteContext, fn: Callable[..., str | None], *args: Any) -> Outcome:
+    """Run a `restore` function; the text it returns, if any, is what the person has to know about the undo."""
     try:
-        await in_db(fn, ctx.usuario_id, *args)
+        detalle = await in_db(fn, ctx.usuario_id, *args)
     except restore.SinPermiso as exc:
         return DENEGADA, f"falta el permiso {exc}", None
-    return OK, None, None
+    return OK, detalle, None
 
 
 async def _restore_clasica(ctx: WriteContext, item_id: int, antes: dict[str, Any]) -> Outcome:

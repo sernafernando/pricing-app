@@ -97,9 +97,10 @@ def sugerido_sin_valor_propio(db: Session, usuario_id: int, item_id: int, antes:
 
 def web_transferencia(
     db: Session, usuario_id: int, item_id: int, antes: dict[str, Any], precio_aplicado: float | None
-) -> None:
+) -> str | None:
     """Switches and % as they were. The price too, unless something moved it since the action (the dollar, the cost,
-    the Clásica): then it is recomputed for the restored %, never set back to a price of other inputs."""
+    the Clásica): then it is recomputed for the restored %, not set back to a price of other inputs. When it
+    cannot be recomputed (no cost, no VAT...) the old price goes back too, and the returned text says why."""
     from app.models.auditoria import TipoAccion
     from app.models.web_transferencia import WebTransferenciaCambio
     from app.services.auditoria_service import registrar_auditoria
@@ -122,9 +123,12 @@ def web_transferencia(
     guardar_orden_bajo_piso(db, [item_id], bool(antes.get("bajo_piso")))
     pricing.usuario_id = usuario_id
     pricing.fecha_modificacion = datetime.now(UTC)
-    if antes["participa"] and actual.get("precio") != precio_aplicado:
-        recalcular_precios_web(db, [item_id], MOTIVO_N, forzar=True, usuario_id=usuario_id)
-    else:
+    recalcular = antes["participa"] and actual.get("precio") != precio_aplicado
+    omitido: str | None = None
+    if recalcular:
+        resumen = recalcular_precios_web(db, [item_id], MOTIVO_N, forzar=True, usuario_id=usuario_id)
+        omitido = next((motivo for _, motivo in resumen.omitidos), None)
+    if not recalcular or omitido is not None:
         pricing.precio_web_transferencia, pricing.markup_web_real = antes["precio"], antes["markup"]
         if antes["precio"] is not None:
             db.add(
@@ -153,3 +157,6 @@ def web_transferencia(
         valores_nuevos=tienda.web_snapshot(db, item_id),
         comentario=MOTIVO,
     )
+    if omitido is None:
+        return None
+    return f"volvió al precio de antes sin recalcularlo: hoy no se puede calcular ({omitido})"
