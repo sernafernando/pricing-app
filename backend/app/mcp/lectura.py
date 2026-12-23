@@ -2175,6 +2175,9 @@ LECTURA.update(
         "ml_ads_cupones_campanias": _d(
             f"{_MA}/cupones/campanias", "ML Ads", "Coupon campaigns", _ADS_CUPONES, slice_rows="campaigns"
         ),
+        "ml_ads_cupones_pagados_ml": _d(
+            f"{_MA}/cupones/pagados-ml", "ML Ads", "Sales whose coupon MercadoLibre paid, per store", _ADS_CUPONES
+        ),
         "ml_ads_campaigns": _ads("/campaigns", "Ads campaigns with their brand contributions", slice_rows="campaigns"),
         "ml_ads_contributions": _ads("/contributions", "Brand contributions to ads", slice_rows="contributions"),
         "ml_ads_contribution_history": _ads(

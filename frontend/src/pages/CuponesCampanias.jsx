@@ -16,6 +16,8 @@
  * one ML's used-coupon count points to (`ml_used`), or to the oldest when ML counted none (`oldest`); those lines and
  * the ones with no campaign are listed under "Elegir campaña", where that permission picks another
  * (`POST /ml-ads/cupones/asignaciones`).
+ *
+ * A "Cupón pagado por ML" row opens its sales (`CuponPagadoMLDetalle`, owner 22/12).
  */
 import { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Coins } from 'lucide-react';
@@ -24,33 +26,20 @@ import { usePermisos } from '../contexts/PermisosContext';
 import { apiErrorMessage } from '../utils/apiErrorMessage';
 import ModalTesla from '../components/ModalTesla';
 import AportesAdsMLForm from './AportesAdsMLForm';
+import CuponPagadoMLDetalle from './CuponPagadoMLDetalle';
+import { SIN_TIENDA, formatDay, formatWhen, money } from './cuponesFormat';
 import shell from './AportesAdsML.module.css';
 import styles from './CuponesAdsML.module.css';
 
 const INT = new Intl.NumberFormat('es-AR', { maximumFractionDigits: 0 });
-const MONEY = new Intl.NumberFormat('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const PCT = new Intl.NumberFormat('es-AR', { maximumFractionDigits: 2 });
 const ROI = new Intl.NumberFormat('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-// Buenos Aires is UTC-3 all year (no daylight saving), so its wall clock is the UTC one moved back 3 hours.
-const BA_OFFSET_MS = 3 * 60 * 60 * 1000;
-const pad = (n) => String(n).padStart(2, '0');
-const baClock = (iso) => new Date(Date.parse(iso) - BA_OFFSET_MS);
-const formatDay = (iso) => {
-  const d = baClock(iso);
-  return `${pad(d.getUTCDate())}/${pad(d.getUTCMonth() + 1)}`;
-};
-const formatWhen = (iso) => {
-  const d = baClock(iso);
-  return `${formatDay(iso)} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;
-};
 
-const SIN_TIENDA = 'Sin tienda';
 /** The table's columns without the aportes pair (Aportes, Neto), which a TP-Link-only view does not have. */
 const COLUMNS = 10;
 // "Elegir campaña" shows this many lines; the rest are counted.
 const PICK_LIMIT = 50;
 
-const money = (value) => `$ ${MONEY.format(value || 0)}`;
 const day = (iso) => (iso ? formatDay(iso) : '…');
 
 function periodo(c) {
@@ -69,11 +58,22 @@ const EXPLICIT = {
   pagado_ml: 'Cupón pagado por ML',
 };
 
-/** A row that is not one campaign: an explicit bucket or the store's total, with ML's four figure columns. */
-function FiguresRow({ label, figures, className, aportes }) {
+/**
+ * A row that is not one campaign: an explicit bucket or the store's total, with ML's four figure columns. `onOpen`: the
+ * whole row opens its detail; the button is what the keyboard reaches, and its click bubbles to the row.
+ */
+function FiguresRow({ label, figures, className, aportes, onOpen }) {
   return (
-    <tr className={className}>
-      <td>{label}</td>
+    <tr className={onOpen ? styles.openRow : className} onClick={onOpen}>
+      <td>
+        {onOpen ? (
+          <button type="button" className={styles.openBtn}>
+            {label}
+          </button>
+        ) : (
+          label
+        )}
+      </td>
       <td />
       <td />
       <td />
@@ -123,7 +123,7 @@ function CampaignRow({ c, aportes, onAporte }) {
 }
 
 /** One store's rows: its campaigns, the explicit rows and its total; `sinTienda` drops the store's name. */
-function storeRows(section, campaigns, sinTienda, onAporte) {
+function storeRows(section, campaigns, sinTienda, onAporte, onPaidByMl) {
   const tienda = section.tienda || SIN_TIENDA;
   const byId = new Map(campaigns.map((c) => [c.campaign_id, c]));
   return [
@@ -135,7 +135,13 @@ function storeRows(section, campaigns, sinTienda, onAporte) {
     ...section.rows.map((r) => {
       if (r.kind !== 'campaign') {
         return (
-          <FiguresRow key={`${tienda}-${r.kind}`} label={EXPLICIT[r.kind] ?? r.kind} figures={r} aportes={!sinTienda} />
+          <FiguresRow
+            key={`${tienda}-${r.kind}`}
+            label={EXPLICIT[r.kind] ?? r.kind}
+            figures={r}
+            aportes={!sinTienda}
+            onOpen={r.kind === 'pagado_ml' ? () => onPaidByMl({ tienda: section.tienda }) : undefined}
+          />
         );
       }
       const c = byId.get(r.campaign_id);
@@ -410,6 +416,8 @@ export default function CuponesCampanias({ desde, hasta, sinTienda = false }) {
   const canManage = !sinTienda && tienePermiso('ml_metricas.gestionar_aportes_ads');
   const [report, setReport] = useState(null);
   const [aporteFor, setAporteFor] = useState(null);
+  // The "Cupón pagado por ML" row whose sales are open: `{ tienda }`, null for the sales with no store.
+  const [paidByMl, setPaidByMl] = useState(null);
   const [pickError, setPickError] = useState(null);
   // Bumped after a saved aporte or a pick, so the table is read again.
   const [reload, setReload] = useState(0);
@@ -510,7 +518,9 @@ export default function CuponesCampanias({ desde, hasta, sinTienda = false }) {
               </tr>
             )}
             {!loading &&
-              sections.flatMap((section) => storeRows(section, campaigns, sinTienda, canManage ? setAporteFor : null))}
+              sections.flatMap((section) =>
+                storeRows(section, campaigns, sinTienda, canManage ? setAporteFor : null, setPaidByMl),
+              )}
           </tbody>
         </table>
       </div>
@@ -522,6 +532,16 @@ export default function CuponesCampanias({ desde, hasta, sinTienda = false }) {
           canManage={canManage}
           onPick={pick}
           error={pickError}
+        />
+      )}
+
+      {paidByMl && (
+        <CuponPagadoMLDetalle
+          desde={desde}
+          hasta={hasta}
+          tienda={paidByMl.tienda}
+          sinTienda={sinTienda}
+          onClose={() => setPaidByMl(null)}
         />
       )}
 

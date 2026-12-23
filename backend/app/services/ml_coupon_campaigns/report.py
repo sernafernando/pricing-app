@@ -611,6 +611,27 @@ def _ml_funded_orders(db: Session, order_ids: set[int]) -> set[int]:
     return {int(order_id) for (order_id,) in rows.distinct()}
 
 
+def _paid_by_ml(db: Session, order_ids: set[int]) -> list[CouponSale]:
+    """The sales of these ML-funded coupon orders, each in its order's store."""
+    figures = _order_figures(db, order_ids)
+    stores = _stores(db, order_ids) if order_ids else {}
+    out: list[CouponSale] = []
+    for order_id in order_ids:
+        order = figures.get(order_id, Order(gross=Decimal("0"), units=0))
+        store = stores.get(order_id)
+        out.append(CouponSale(order_id, store, PAGADO_ML, None, Decimal("0"), order.units, order.gross, store))
+    return out
+
+
+def ml_paid_sales(db: Session, desde: date, hasta: date) -> tuple[list[CouponSale], dict[int, datetime]]:
+    """The range's "Cupón pagado por ML" sales, the same ones `range_sales` counts, and when each was sold. They have no
+    `coupon_fee`, so no campaign is read nor attributed."""
+    start, end = _bounds(desde, hasta)
+    sales = _sales(db, start, end, None)
+    found = _paid_by_ml(db, _ml_funded_orders(db, set(sales) - set(_fees(db, set(sales)))))
+    return found, {s.order_id: sales[s.order_id].sold_at for s in found}
+
+
 def range_sales(db: Session, desde: date, hasta: date) -> RangeSales:
     """The range's coupon sales (approved in `[desde, hasta]`, Buenos Aires days), each in its one bucket."""
     start, end = _bounds(desde, hasta)
@@ -619,8 +640,7 @@ def range_sales(db: Session, desde: date, hasta: date) -> RangeSales:
     lines, sales, attributed = attributed_lines(db, start, end, [_rule(c) for c in stored])
     fee_orders = {line.order_id for line in lines}
     ml_funded = _ml_funded_orders(db, set(sales) - fee_orders)
-    figures = _order_figures(db, fee_orders | ml_funded)
-    ml_stores = _stores(db, ml_funded)
+    figures = _order_figures(db, fee_orders)
 
     by_order: dict[int, list[CouponLine]] = {}
     for line in lines:
@@ -648,20 +668,7 @@ def range_sales(db: Session, desde: date, hasta: date) -> RangeSales:
         order = figures.get(order_id, Order(gross=Decimal("0"), units=0))
         gross = order.gross if sale.refunded else (order.gross * sale.net_share).quantize(CENT)
         out.append(CouponSale(order_id, tienda, kind, campaign_id, amount, order.units, gross, order_lines[0].tienda))
-    for order_id in ml_funded:
-        order = figures.get(order_id, Order(gross=Decimal("0"), units=0))
-        out.append(
-            CouponSale(
-                order_id,
-                ml_stores.get(order_id),
-                PAGADO_ML,
-                None,
-                Decimal("0"),
-                order.units,
-                order.gross,
-                ml_stores.get(order_id),
-            )
-        )
+    out.extend(_paid_by_ml(db, ml_funded))
     out.sort(key=lambda s: s.order_id)
     return RangeSales(sales=out, lines=lines, attributed=attributed, line_amounts=line_amounts, ml_funded=ml_funded)
 
