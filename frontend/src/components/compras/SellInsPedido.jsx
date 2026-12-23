@@ -8,7 +8,7 @@ const MOTIVO_REVISION = {
 };
 
 /** What a sell in gives on this order; an invoice bonus with nothing generated yet reads as it was loaded. */
-export function montoDeSellIn({ amount, value, mode, currency }) {
+function montoDeSellIn({ amount, value, mode, currency }) {
   if (amount != null) return formatMoneda(amount, currency);
   if (value == null) return 'sin monto todavía';
   if (mode === 'porcentaje') return `${Number(value).toLocaleString('es-AR')} %`;
