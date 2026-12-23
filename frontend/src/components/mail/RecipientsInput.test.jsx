@@ -82,10 +82,12 @@ describe('RecipientsInput', () => {
     fireEvent.change(edicion, { target: { value: 'bien@example.org' } });
     fireEvent.keyDown(edicion, { key: 'Enter' });
     expect(chips()).toEqual(['a@example.org', 'bien@example.org', 'c@example.org']);
+    expect(input()).toHaveFocus(); // the keyboard goes on from the field
     fireEvent.doubleClick(screen.getByRole('button', { name: 'a@example.org' }));
     fireEvent.change(screen.getByLabelText('Editar a@example.org'), { target: { value: 'otra' } });
     fireEvent.keyDown(screen.getByLabelText('Editar a@example.org'), { key: 'Escape' });
     expect(chips()[0]).toBe('a@example.org');
+    expect(input()).toHaveFocus();
   });
 
   it('from the keyboard: Enter on a chip edits it, Delete removes it; one mouse click does nothing', () => {

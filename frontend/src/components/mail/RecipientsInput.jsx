@@ -8,10 +8,10 @@ import styles from './RecipientsInput.module.css';
 function ChipEditor({ address, onDone }) {
   const [text, setText] = useState(address);
   const done = useRef(false); // closing it also blurs it: answer once
-  const finish = (value) => {
+  const finish = (value, byKey) => {
     if (done.current) return;
     done.current = true;
-    onDone(value);
+    onDone(value, byKey);
   };
   return (
     <input
@@ -21,12 +21,12 @@ function ChipEditor({ address, onDone }) {
       size={Math.max(12, text.length + 1)}
       value={text}
       onChange={(e) => setText(e.target.value)}
-      onBlur={() => finish(text)}
+      onBlur={() => finish(text, false)}
       onKeyDown={(e) => {
-        if (e.key !== 'Enter' && e.key !== 'Escape') return;
+        if (e.nativeEvent.isComposing || (e.key !== 'Enter' && e.key !== 'Escape')) return;
         e.preventDefault();
         e.stopPropagation();
-        finish(e.key === 'Enter' ? text : address);
+        finish(e.key === 'Enter' ? text : address, true);
       }}
     />
   );
@@ -53,8 +53,9 @@ export default function RecipientsInput({ label, value, onChange }) {
     input.current.focus();
   };
 
-  const edited = (index, text) => {
+  const edited = (index, text, byKey) => {
     setEditing(null);
+    if (byKey) input.current.focus(); // a blur already took the focus where the user went
     const all = [...addresses.slice(0, index), ...parseRecipients(text), ...addresses.slice(index + 1)];
     onChange({ ...value, addresses: addressesOf({ addresses: all, draft: '' }) });
   };
@@ -93,7 +94,7 @@ export default function RecipientsInput({ label, value, onChange }) {
               return (
                 <li key={address} className={editing === address ? undefined : `${styles.chip} ${valid ? '' : styles.invalid}`}>
                   {editing === address ? (
-                    <ChipEditor address={address} onDone={(text) => edited(i, text)} />
+                    <ChipEditor address={address} onDone={(text, byKey) => edited(i, text, byKey)} />
                   ) : (
                     <>
                       <button
