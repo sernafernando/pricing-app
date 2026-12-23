@@ -196,6 +196,97 @@
   align-items: center;
 }
 
+/* ── Old backlog ───────────────────────────────────────────── */
+
+.verViejos {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--cf-text-secondary);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.seleccionBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+  color: var(--cf-text-secondary);
+}
+
+.cellCheck {
+  width: 36px;
+  text-align: center;
+}
+
+.cellEstado {
+  white-space: nowrap;
+}
+
+.tagViejo {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 2px 8px;
+  border: 1px solid var(--cf-border-default);
+  border-radius: 12px;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--cf-text-secondary);
+}
+
+.elegirModal {
+  max-height: 80vh;
+}
+
+.elegirModal:focus {
+  outline: none;
+}
+
+.pinItem {
+  margin: 0 0 16px;
+  font-weight: 600;
+  color: var(--cf-text-primary);
+}
+
+.elegirLista {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.elegirItem {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px;
+  border: 1px solid var(--cf-border-default);
+  border-radius: 8px;
+  background: var(--cf-bg-app);
+  color: var(--cf-text-secondary);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.elegirTitulo {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.elegirItem strong {
+  color: var(--cf-text-primary);
+}
+
+.elegirItem:hover,
+.elegirItem:focus-visible {
+  border-color: var(--cf-accent-blue);
+}
+
 /* ── Date quick filters ────────────────────────────────────── */
 
 .dateQuickFilters {
@@ -522,6 +613,7 @@
 }
 
 .pinModal,
+.elegirModal,
 .challengeModal {
   background: var(--cf-bg-card);
   border-radius: 16px;

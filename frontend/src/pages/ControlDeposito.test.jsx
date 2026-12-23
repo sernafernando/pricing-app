@@ -100,7 +100,7 @@ describe('ControlDeposito', () => {
 
     expect(await screen.findByText('Item escaneado → deposito')).toBeInTheDocument();
     expect(api.post).toHaveBeenCalledWith(PIN, { pin: '1234' });
-    expect(scans()).toEqual([{ codigo: 'SN-123' }, { codigo: 'SN-123', operador_id: 7 }]);
+    expect(scans()).toEqual([{ codigo: 'SN-123' }, { codigo: 'SN-123', item_id: 5, operador_id: 7 }]);
     expect(screen.queryByText('Operador requerido')).not.toBeInTheDocument();
   });
 
@@ -120,7 +120,7 @@ describe('ControlDeposito', () => {
 
     await ingresarPin('1234');
     expect(await screen.findByText('Item escaneado → deposito')).toBeInTheDocument();
-    expect(scans().at(-1)).toEqual({ codigo: 'SN-123', operador_id: 7 });
+    expect(scans().at(-1)).toEqual({ codigo: 'SN-123', item_id: 5, operador_id: 7 });
   });
 
   it('sends the scan once when Enter is pressed twice in the PIN window', async () => {
@@ -138,7 +138,7 @@ describe('ControlDeposito', () => {
 
     expect(await screen.findByText('Item escaneado → deposito')).toBeInTheDocument();
     expect(api.post.mock.calls.filter(([url]) => url === PIN)).toHaveLength(1);
-    expect(scans()).toEqual([{ codigo: 'SN-123' }, { codigo: 'SN-123', operador_id: 7 }]);
+    expect(scans()).toEqual([{ codigo: 'SN-123' }, { codigo: 'SN-123', item_id: 5, operador_id: 7 }]);
   });
 
   it('shows the message of a rejected scan', async () => {
@@ -198,5 +198,194 @@ describe('ControlDeposito', () => {
 
     const info = screen.getByText('Serie:').closest('p');
     expect(info).toHaveTextContent('SN-123');
+  });
+
+  describe('old backlog', () => {
+    const VIEJOS = '/rma-control-deposito/viejos';
+    const ACTUAL = { ...ITEM, id: 1, serial_number: 'SN-ACTUAL', estado: 'pendiente', viejo: false };
+    const VIEJO = { ...ITEM, id: 2, serial_number: 'SN-VIEJO', estado: 'pendiente', viejo: true };
+    const EN_RMA = { ...ITEM, id: 3, serial_number: 'SN-RMA', estado: 'rma', viejo: false };
+
+    beforeEach(() => {
+      api.put.mockReset();
+      api.put.mockResolvedValue({ data: { cambiados: 1, omitidos: 0 } });
+      api.get.mockImplementation((url) => {
+        const ver = url.includes('ver_viejos=true');
+        if (url.includes('/stats')) {
+          return Promise.resolve({ data: { pendiente: ver ? 2 : 1, rma: 1, deposito: 0, no_baja: 0, total: 2, viejos: 1837 } });
+        }
+        const items = ver ? [ACTUAL, EN_RMA, VIEJO] : [ACTUAL, EN_RMA];
+        return Promise.resolve({ data: { items, total: items.length, page: 1, page_size: 50, total_pages: 1 } });
+      });
+    });
+
+    const fila = (serie) => screen.getByText(serie).closest('tr');
+
+    it('hides the old ones and says how many there are; the checkbox shows them with a tag', async () => {
+      render(<ControlDeposito />);
+      await screen.findByText('SN-ACTUAL');
+      expect(screen.queryByText('SN-VIEJO')).not.toBeInTheDocument();
+
+      fireEvent.click(await screen.findByRole('checkbox', { name: 'Ver viejos (1837)' }));
+
+      await screen.findByText('SN-VIEJO');
+      expect(within(fila('SN-VIEJO')).getByText('Viejo')).toBeInTheDocument();
+      expect(within(fila('SN-ACTUAL')).queryByText('Viejo')).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /^2\s*Pendiente$/ })).toBeInTheDocument();
+    });
+
+    it('marks the selected pending items as old and reloads', async () => {
+      render(<ControlDeposito />);
+      await screen.findByText('SN-ACTUAL');
+      expect(within(fila('SN-RMA')).queryByRole('checkbox')).not.toBeInTheDocument();
+      const cargas = api.get.mock.calls.length;
+
+      fireEvent.click(screen.getByRole('checkbox', { name: 'Seleccionar SN-ACTUAL' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Marcar como viejos (1)' }));
+
+      await screen.findByText('1 item marcado como viejo');
+      expect(api.put).toHaveBeenCalledWith(VIEJOS, { ids: [1], viejo: true });
+      expect(api.get.mock.calls.length).toBeGreaterThan(cargas);
+      expect(screen.queryByRole('button', { name: /Marcar como viejos/ })).not.toBeInTheDocument();
+    });
+
+    it('with both kinds selected, each button acts only on its own', async () => {
+      api.put.mockResolvedValue({ data: { cambiados: 0, omitidos: 1 } });
+      render(<ControlDeposito />);
+      fireEvent.click(await screen.findByRole('checkbox', { name: /^Ver viejos/ }));
+      await screen.findByText('SN-VIEJO');
+
+      fireEvent.click(screen.getByRole('checkbox', { name: 'Seleccionar todos los pendientes' }));
+      expect(screen.getByRole('button', { name: 'Marcar como viejos (1)' })).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Sacar de viejos (1)' }));
+
+      await screen.findByText('Sin cambios: 1 ya había cambiado');
+      expect(api.put).toHaveBeenCalledWith(VIEJOS, { ids: [2], viejo: false });
+    });
+
+    it('a slower answer to the previous view does not replace the current one', async () => {
+      const respuestas = [];
+      const responder = api.get.getMockImplementation();
+      render(<ControlDeposito />);
+      await screen.findByText('SN-ACTUAL');
+      api.get.mockImplementation((url) =>
+        url.includes('/stats') ? responder(url) : new Promise((r) => respuestas.push(() => responder(url).then(r))),
+      );
+      const ver = screen.getByRole('checkbox', { name: /^Ver viejos/ });
+      fireEvent.click(ver);
+      await waitFor(() => expect(respuestas).toHaveLength(1));
+      fireEvent.click(ver);
+      await waitFor(() => expect(respuestas).toHaveLength(2));
+
+      await act(async () => respuestas[1]());
+      await act(async () => respuestas[0]());
+
+      expect(screen.getByText('SN-ACTUAL')).toBeInTheDocument();
+      expect(screen.queryByText('SN-VIEJO')).not.toBeInTheDocument();
+    });
+
+    it('reloads with the filters of now when they changed while a mark was being saved', async () => {
+      let terminar;
+      api.put.mockReturnValue(new Promise((r) => (terminar = r)));
+      render(<ControlDeposito />);
+      fireEvent.click(await screen.findByRole('checkbox', { name: 'Seleccionar SN-ACTUAL' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Marcar como viejos (1)' }));
+      fireEvent.click(screen.getByRole('checkbox', { name: /^Ver viejos/ }));
+      await screen.findByText('SN-VIEJO');
+      api.get.mockClear();
+
+      await act(async () => terminar({ data: { cambiados: 1, omitidos: 0 } }));
+
+      await waitFor(() => expect(api.get).toHaveBeenCalledTimes(2));
+      for (const [url] of api.get.mock.calls) expect(url).toContain('ver_viejos=true');
+      expect(screen.getByText('SN-VIEJO')).toBeInTheDocument();
+    });
+
+    it('does not say there are none while the count is unknown', async () => {
+      const responder = api.get.getMockImplementation();
+      api.get.mockImplementation((url) => (url.includes('/stats') ? Promise.reject(new Error('offline')) : responder(url)));
+      render(<ControlDeposito />);
+      await screen.findByText('SN-ACTUAL');
+
+      expect(screen.getByRole('checkbox', { name: 'Ver viejos' })).toBeInTheDocument();
+    });
+
+    describe('an EAN of several items', () => {
+      const ITEMS = [
+        { id: 11, estado: 'rma', serial_number: 'SN-V1', numero_caso: 'RMA-0101', producto_desc: 'Router Viejo', created_at: '2026-04-23T12:00:00+00:00' },
+        { id: 12, estado: 'pendiente', serial_number: null, numero_caso: 'RMA-0102', producto_desc: 'Router Viejo', created_at: '2026-05-02T12:00:00+00:00' },
+      ];
+      const VARIOS = { response: { status: 409, data: { message: 'Hay 2 items con ese EAN', elegir: true, items: ITEMS } } };
+
+      it('offers them, and scans the chosen one', async () => {
+        api.post.mockRejectedValueOnce(VARIOS).mockResolvedValueOnce({
+          data: { requires_operador: false, item: ITEM, action: 'rma_scan', message: 'Item escaneado → rma' },
+        });
+        render(<ControlDeposito />);
+
+        escanear('7790000000001');
+        const ventana = await screen.findByRole('dialog', { name: '¿Cuál es?' });
+        expect(within(ventana).getByRole('button', { name: /SN-V1.*En RMA.*RMA-0101/ })).toBeInTheDocument();
+        expect(within(ventana).getByRole('button', { name: /Sin serie.*Pendiente.*RMA-0102/ })).toBeInTheDocument();
+        fireEvent.click(within(ventana).getByRole('button', { name: /RMA-0102/ }));
+
+        expect(await screen.findByText('Item escaneado → rma')).toBeInTheDocument();
+        expect(scans()).toEqual([{ codigo: '7790000000001' }, { codigo: '7790000000001', item_id: 12 }]);
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      });
+
+      it('the PIN window says which one was chosen, and finishes that one', async () => {
+        const elegido = { ...ITEM, id: 12, serial_number: null, numero_caso: 'RMA-0102' };
+        api.post
+          .mockRejectedValueOnce(VARIOS)
+          .mockResolvedValueOnce({ data: { ...NECESITA_PIN, item: elegido } })
+          .mockResolvedValueOnce({ data: { ok: true, operador_id: 7 } })
+          .mockResolvedValueOnce({ data: EN_DEPOSITO });
+        render(<ControlDeposito />);
+
+        escanear('7790000000001');
+        fireEvent.click(await screen.findByRole('button', { name: /RMA-0102/ }));
+        expect(await screen.findByText('Sin serie · RMA-0102')).toBeInTheDocument();
+        await ingresarPin('1234');
+
+        expect(await screen.findByText('Item escaneado → deposito')).toBeInTheDocument();
+        expect(scans().at(-1)).toEqual({ codigo: '7790000000001', item_id: 12, operador_id: 7 });
+      });
+
+      it('takes the focus, so another scan does not go through behind it, and Escape closes it', async () => {
+        api.post.mockRejectedValueOnce(VARIOS);
+        render(<ControlDeposito />);
+
+        escanear('7790000000001');
+        const ventana = await screen.findByRole('dialog', { name: '¿Cuál es?' });
+        expect(ventana).toHaveFocus();
+        fireEvent.keyDown(ventana, { key: 'Escape' });
+
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+        expect(screen.getByPlaceholderText('Escanear serie o EAN...')).toHaveFocus();
+      });
+
+      it('closing it scans nothing', async () => {
+        api.post.mockRejectedValueOnce(VARIOS);
+        render(<ControlDeposito />);
+
+        escanear('7790000000001');
+        const ventana = await screen.findByRole('dialog', { name: '¿Cuál es?' });
+        fireEvent.click(within(ventana).getByRole('button', { name: 'Cancelar' }));
+
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+        expect(scans()).toHaveLength(1);
+      });
+    });
+
+    it('shows why a mark failed and keeps the selection', async () => {
+      api.put.mockRejectedValue({ response: { data: { detail: 'Sin permiso' } } });
+      render(<ControlDeposito />);
+      fireEvent.click(await screen.findByRole('checkbox', { name: 'Seleccionar SN-ACTUAL' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Marcar como viejos (1)' }));
+
+      expect(await screen.findByText('Sin permiso')).toBeInTheDocument();
+      expect(screen.getByRole('checkbox', { name: 'Seleccionar SN-ACTUAL' })).toBeChecked();
+    });
   });
 });

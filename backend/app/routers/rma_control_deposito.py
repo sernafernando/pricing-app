@@ -5,6 +5,7 @@ Endpoints:
 - GET  /rma-control-deposito/         — listar items (paginado, filtrado)
 - GET  /rma-control-deposito/stats    — contadores por estado
 - POST /rma-control-deposito/scan     — escanear serie/EAN
+- PUT  /rma-control-deposito/viejos   — marcar o desmarcar items como viejos
 - POST /rma-control-deposito/{id}/no-baja — marcar excepción "no baja"
 """
 
@@ -40,10 +41,21 @@ def _check_permiso(db: Session, user: Usuario, codigo: str) -> None:
 class ScanRequest(BaseModel):
     codigo: str = Field(min_length=1, max_length=200, description="Serie o EAN a escanear")
     operador_id: Optional[int] = Field(None, description="ID de operador (requerido para scan de depósito)")
+    item_id: Optional[int] = Field(None, description="El item elegido cuando varios comparten el EAN escaneado")
 
 
 class NoBajaRequest(BaseModel):
     motivo: str = Field(min_length=3, max_length=1000, description="Motivo por el que no baja a depósito")
+
+
+class ViejosRequest(BaseModel):
+    ids: list[int] = Field(min_length=1, max_length=200, description="Items de control a marcar o desmarcar")
+    viejo: bool
+
+
+class ViejosResponse(BaseModel):
+    cambiados: int
+    omitidos: int = Field(description="Ya no estaban pendientes, o ya estaban así")
 
 
 # ── Endpoints ─────────────────────────────────────────
@@ -56,6 +68,9 @@ def listar_control_deposito(
     fecha_hasta: Optional[date] = Query(None, description="Filtrar hasta fecha (inclusive)"),
     estado: Optional[str] = Query(None, description="Filtrar por estado: pendiente, rma, deposito, no_baja"),
     search: Optional[str] = Query(None, description="Buscar por serie, EAN, caso o producto"),
+    ver_viejos: bool = Query(
+        False, description="Sumar todos los pendientes marcados como viejos, sin importar la fecha"
+    ),
     page: int = Query(1, ge=1, description="Número de página"),
     page_size: int = Query(50, ge=1, le=200, description="Items por página"),
     db: Session = Depends(get_db),
@@ -72,6 +87,7 @@ def listar_control_deposito(
         search=search,
         page=page,
         page_size=page_size,
+        ver_viejos=ver_viejos,
     )
 
     return {
@@ -87,14 +103,15 @@ def listar_control_deposito(
 def stats_control_deposito(
     fecha_desde: Optional[date] = Query(None),
     fecha_hasta: Optional[date] = Query(None),
+    ver_viejos: bool = Query(False, description="Contar también los viejos, como en el listado"),
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_current_user),
 ) -> dict:
-    """Contadores por estado, opcionalmente filtrado por rango de fechas."""
+    """Contadores por estado de lo que muestra el listado, y `viejos`: cuántos viejos hay en total."""
     _check_permiso(db, current_user, "rma.control_deposito")
 
     svc = ControlDepositoService(db)
-    return svc.stats(fecha_desde=fecha_desde, fecha_hasta=fecha_hasta)
+    return svc.stats(fecha_desde=fecha_desde, fecha_hasta=fecha_hasta, ver_viejos=ver_viejos)
 
 
 @router.post("/scan")
@@ -115,10 +132,25 @@ def scan_control_deposito(
         codigo=data.codigo,
         user=current_user,
         operador_id=data.operador_id,
+        item_id=data.item_id,
     )
 
     db.commit()
     return result
+
+
+@router.put("/viejos", response_model=ViejosResponse)
+def marcar_viejos(
+    data: ViejosRequest,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+) -> ViejosResponse:
+    """Marcar items pendientes como viejos, o sacarles la marca. No cambia el estado; queda en el historial del caso."""
+    _check_permiso(db, current_user, "rma.control_deposito")
+
+    result = ControlDepositoService(db).marcar_viejos(data.ids, data.viejo, current_user)
+    db.commit()
+    return ViejosResponse(**result)
 
 
 @router.post("/{item_id}/no-baja")

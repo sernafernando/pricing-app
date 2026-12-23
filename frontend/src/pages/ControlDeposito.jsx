@@ -4,7 +4,7 @@ import { toLocalDateString } from '../utils/dateUtils';
 import { usePermisos } from '../contexts/PermisosContext';
 import {
   ScanBarcode, X, ShieldAlert, Ban, Lock,
-  Clock, CheckCircle, AlertCircle, Package, RefreshCw,
+  Clock, CheckCircle, AlertCircle, Package, RefreshCw, Archive, RotateCcw,
 } from 'lucide-react';
 import api from '../services/api';
 import SearchInput from '../components/SearchInput';
@@ -37,6 +37,18 @@ const extractChallengeWord = (text) => {
 // The 409 of an EAN shared by several items is a dict without `code`: its message is the root of the body, not `detail`.
 const scanErrorMessage = (err) =>
   err.response?.data?.detail || err.response?.data?.message || 'Error procesando escaneo';
+
+const plural = (n, uno, varios) => `${n} ${n === 1 ? uno : varios}`;
+
+// `omitidos`: someone scanned or marked them meanwhile.
+const mensajeViejos = ({ cambiados, omitidos }, viejo) => {
+  const yaCambiados = plural(omitidos, 'ya había cambiado', 'ya habían cambiado');
+  if (!cambiados) return `Sin cambios: ${yaCambiados}`;
+  const hecho = viejo
+    ? plural(cambiados, 'item marcado como viejo', 'items marcados como viejos')
+    : plural(cambiados, 'item sacado de viejos', 'items sacados de viejos');
+  return omitidos ? `${hecho}; ${yaCambiados}` : hecho;
+};
 
 // ── Component ───────────────────────────────────────────────
 
@@ -102,6 +114,7 @@ function ControlDepositoInner() {
   const [search, setSearch] = useState('');
   const debouncedSearch = useDebounce(search, 400);
   const [filtroEstado, setFiltroEstado] = useState('all');
+  const [verViejos, setVerViejos] = useState(false);
 
   // ── Data ────────────────────────────────────────────────────
   const [items, setItems] = useState([]);
@@ -112,7 +125,15 @@ function ControlDepositoInner() {
   const [totalItems, setTotalItems] = useState(0);
 
   // ── Stats ───────────────────────────────────────────────────
-  const [stats, setStats] = useState({ pendiente: 0, rma: 0, deposito: 0, no_baja: 0 });
+  const [stats, setStats] = useState({ pendiente: 0, rma: 0, deposito: 0, no_baja: 0, viejos: null });
+
+  // A slower answer to older filters must not replace the current one.
+  const pedidoDatos = useRef(0);
+  const pedidoStats = useRef(0);
+
+  // ── Selection, to mark or unmark as old ─────────────────────
+  const [seleccion, setSeleccion] = useState([]);
+  const [marcando, setMarcando] = useState(false);
 
   // ── Scanner ─────────────────────────────────────────────────
   const [scanInput, setScanInput] = useState('');
@@ -124,8 +145,11 @@ function ControlDepositoInner() {
   const [pinValue, setPinValue] = useState('');
   const [pinLoading, setPinLoading] = useState(false);
   const [pinError, setPinError] = useState(null);
-  const [pendingScanPayload, setPendingScanPayload] = useState(null);
+  const [pendingScanPayload, setPendingScanPayload] = useState(null); // `{codigo, item}`, the item the PIN is for
   const pinInputRef = useRef(null);
+
+  // ── Items that share a scanned EAN: `{codigo, items}` ────────
+  const [paraElegir, setParaElegir] = useState(null);
 
   // ── No Baja challenge modal ─────────────────────────────────
   const [showNoBajaModal, setShowNoBajaModal] = useState(false);
@@ -154,45 +178,58 @@ function ControlDepositoInner() {
     if (fechaHasta) p.append('fecha_hasta', fechaHasta);
     if (debouncedSearch) p.append('search', debouncedSearch);
     if (filtroEstado !== 'all') p.append('estado', filtroEstado);
+    if (verViejos) p.append('ver_viejos', 'true');
     p.append('page', String(page));
     p.append('page_size', String(PAGE_SIZE));
     return p;
-  }, [fechaDesde, fechaHasta, debouncedSearch, filtroEstado, page]);
+  }, [fechaDesde, fechaHasta, debouncedSearch, filtroEstado, verViejos, page]);
 
   // ── Load table data ─────────────────────────────────────────
   const cargarDatos = useCallback(async () => {
+    const pedido = ++pedidoDatos.current;
     setLoading(true);
     setError(null);
     try {
       const params = buildParams();
       const { data } = await api.get(`/rma-control-deposito/?${params}`);
-      setItems(data.items || []);
-      setTotalPages(data.total_pages || 1);
+      if (pedido !== pedidoDatos.current) return;
+      const nuevos = data.items || [];
+      const paginas = data.total_pages || 1;
+      setItems(nuevos);
+      setTotalPages(paginas);
       setTotalItems(data.total || 0);
+      const pendientes = new Set(nuevos.filter((i) => i.estado === 'pendiente').map((i) => i.id));
+      setSeleccion((prev) => prev.filter((id) => pendientes.has(id)));
+      // Marking the last page's items can empty it.
+      setPage((p) => Math.min(p, paginas));
     } catch (err) {
-      setError(err.response?.data?.detail || 'Error cargando datos');
+      if (pedido === pedidoDatos.current) setError(err.response?.data?.detail || 'Error cargando datos');
     } finally {
-      setLoading(false);
+      if (pedido === pedidoDatos.current) setLoading(false);
     }
   }, [buildParams]);
 
   // ── Load stats ──────────────────────────────────────────────
   const cargarStats = useCallback(async () => {
+    const pedido = ++pedidoStats.current;
     try {
       const p = new URLSearchParams();
       if (fechaDesde) p.append('fecha_desde', fechaDesde);
       if (fechaHasta) p.append('fecha_hasta', fechaHasta);
+      if (verViejos) p.append('ver_viejos', 'true');
       const { data } = await api.get(`/rma-control-deposito/stats?${p}`);
+      if (pedido !== pedidoStats.current) return;
       setStats({
         pendiente: data.pendiente || 0,
         rma: data.rma || 0,
         deposito: data.deposito || 0,
         no_baja: data.no_baja || 0,
+        viejos: data.viejos ?? null,
       });
     } catch {
       // Silencioso — stats no son críticos
     }
-  }, [fechaDesde, fechaHasta]);
+  }, [fechaDesde, fechaHasta, verViejos]);
 
   // ── Effects ─────────────────────────────────────────────────
   useEffect(() => {
@@ -203,10 +240,20 @@ function ControlDepositoInner() {
     cargarStats();
   }, [cargarStats]);
 
+  // After an action: with the filters of now, which may have changed while it was being saved.
+  const cargas = useRef(null);
+  useEffect(() => {
+    cargas.current = { cargarDatos, cargarStats };
+  }, [cargarDatos, cargarStats]);
+  const recargar = () => {
+    cargas.current.cargarDatos();
+    cargas.current.cargarStats();
+  };
+
   // Reset page when filters change
   useEffect(() => {
     setPage(1);
-  }, [fechaDesde, fechaHasta, debouncedSearch, filtroEstado]);
+  }, [fechaDesde, fechaHasta, debouncedSearch, filtroEstado, verViejos]);
 
   // ── Scanner ─────────────────────────────────────────────────
 
@@ -223,9 +270,8 @@ function ControlDepositoInner() {
     return trimmed;
   };
 
-  const executeScan = async (codigo, operadorId = null) => {
-    const body = { codigo };
-    if (operadorId) body.operador_id = operadorId;
+  const executeScan = async (codigo, extra = {}) => {
+    const body = { codigo, ...extra };
 
     const { data } = await api.post('/rma-control-deposito/scan', body);
     return data;
@@ -235,15 +281,18 @@ function ControlDepositoInner() {
     const raw = scanInput.trim();
     if (!raw) return;
 
-    const parsed = parseScanInput(raw);
     setScanInput('');
+    await escanearCodigo(parseScanInput(raw));
+  };
+
+  const escanearCodigo = async (parsed, extra) => {
     setScanFeedback(null);
 
     try {
-      const data = await executeScan(parsed);
+      const data = await executeScan(parsed, extra);
 
       if (data.requires_operador) {
-        setPendingScanPayload(parsed);
+        setPendingScanPayload({ codigo: parsed, item: data.item });
         setPinValue('');
         setPinError(null);
         setShowPinModal(true);
@@ -256,14 +305,35 @@ function ControlDepositoInner() {
         message: data.message || 'Escaneado correctamente',
       });
 
-      cargarDatos();
-      cargarStats();
+      recargar();
     } catch (err) {
+      const respuesta = err.response?.data;
+      if (respuesta?.elegir) {
+        setParaElegir({ codigo: parsed, items: respuesta.items });
+        return;
+      }
       setScanFeedback({
         type: 'error',
         message: scanErrorMessage(err),
       });
     }
+    scanRef.current?.focus();
+  };
+
+  const elegirItem = (id) => {
+    const { codigo } = paraElegir;
+    setParaElegir(null);
+    escanearCodigo(codigo, { item_id: id });
+  };
+
+  // The window takes the focus from the scanner box, so a scan cannot go through behind it.
+  const elegirRef = useRef(null);
+  useEffect(() => {
+    if (paraElegir) elegirRef.current?.focus();
+  }, [paraElegir]);
+
+  const closeElegir = () => {
+    setParaElegir(null);
     scanRef.current?.focus();
   };
 
@@ -299,14 +369,16 @@ function ControlDepositoInner() {
       setPendingScanPayload(null);
 
       try {
-        const data = await executeScan(pendingScanPayload, pinData.operador_id);
+        const data = await executeScan(pendingScanPayload.codigo, {
+          item_id: pendingScanPayload.item.id,
+          operador_id: pinData.operador_id,
+        });
         setScanFeedback({
           type: 'success',
           message: data.message || 'Escaneado correctamente',
         });
 
-        cargarDatos();
-        cargarStats();
+        recargar();
       } catch (err) {
         setScanFeedback({
           type: 'error',
@@ -358,8 +430,7 @@ function ControlDepositoInner() {
 
       setShowNoBajaModal(false);
       setNoBajaItem(null);
-      cargarDatos();
-      cargarStats();
+      recargar();
     } catch (err) {
       setScanFeedback({
         type: 'error',
@@ -381,6 +452,30 @@ function ControlDepositoInner() {
     noBajaChallengeInput.toLowerCase() !== noBajaChallengeWord.toLowerCase() ||
     noBajaMotivo.trim().length < 3 ||
     noBajaLoading;
+
+  // ── Mark / unmark as old ────────────────────────────────────
+
+  const pendientes = items.filter((i) => i.estado === 'pendiente');
+  const elegidos = pendientes.filter((i) => seleccion.includes(i.id));
+  const aMarcar = elegidos.filter((i) => !i.viejo).map((i) => i.id);
+  const aSacar = elegidos.filter((i) => i.viejo).map((i) => i.id);
+
+  const alternar = (id) =>
+    setSeleccion((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+
+  const marcarViejos = async (ids, viejo) => {
+    setMarcando(true);
+    try {
+      const { data } = await api.put('/rma-control-deposito/viejos', { ids, viejo });
+      setSeleccion((prev) => prev.filter((id) => !ids.includes(id)));
+      setScanFeedback({ type: data.cambiados ? 'success' : 'error', message: mensajeViejos(data, viejo) });
+      recargar();
+    } catch (err) {
+      setScanFeedback({ type: 'error', message: err.response?.data?.detail || 'No se pudo guardar el cambio' });
+    } finally {
+      setMarcando(false);
+    }
+  };
 
   // ── Stat click → filter ─────────────────────────────────────
 
@@ -505,6 +600,10 @@ function ControlDepositoInner() {
         </div>
 
         <div className={styles.filtersRight}>
+          <label className={styles.verViejos} title="Pendientes marcados como viejos, de cualquier fecha">
+            <input type="checkbox" checked={verViejos} onChange={(e) => setVerViejos(e.target.checked)} />
+            {stats.viejos === null ? 'Ver viejos' : `Ver viejos (${stats.viejos})`}
+          </label>
           <SearchInput
             value={search}
             onChange={setSearch}
@@ -515,10 +614,7 @@ function ControlDepositoInner() {
           <button
             type="button"
             className={styles.btnRefresh}
-            onClick={() => {
-              cargarDatos();
-              cargarStats();
-            }}
+            onClick={recargar}
             aria-label="Recargar datos"
           >
             <RefreshCw size={16} />
@@ -561,10 +657,47 @@ function ControlDepositoInner() {
         </div>
       ) : (
         <>
+          {elegidos.length > 0 && (
+            <div className={styles.seleccionBar}>
+              <span>{plural(elegidos.length, 'seleccionado', 'seleccionados')}</span>
+              {aMarcar.length > 0 && (
+                <button
+                  type="button"
+                  className="btn-tesla outline sm"
+                  disabled={marcando}
+                  onClick={() => marcarViejos(aMarcar, true)}
+                >
+                  <Archive size={14} />
+                  Marcar como viejos ({aMarcar.length})
+                </button>
+              )}
+              {aSacar.length > 0 && (
+                <button
+                  type="button"
+                  className="btn-tesla outline sm"
+                  disabled={marcando}
+                  onClick={() => marcarViejos(aSacar, false)}
+                >
+                  <RotateCcw size={14} />
+                  Sacar de viejos ({aSacar.length})
+                </button>
+              )}
+            </div>
+          )}
           <div className={styles.tableContainer}>
             <table className="table-tesla striped">
               <thead>
                 <tr className="table-tesla-head">
+                  <th className={styles.cellCheck}>
+                    {pendientes.length > 0 && (
+                      <input
+                        type="checkbox"
+                        aria-label="Seleccionar todos los pendientes"
+                        checked={elegidos.length === pendientes.length}
+                        onChange={(e) => setSeleccion(e.target.checked ? pendientes.map((i) => i.id) : [])}
+                      />
+                    )}
+                  </th>
                   <th>Serie</th>
                   <th>EAN</th>
                   <th>Producto</th>
@@ -578,13 +711,23 @@ function ControlDepositoInner() {
               <tbody>
                 {items.map((item) => (
                   <tr key={item.id}>
+                    <td className={styles.cellCheck}>
+                      {item.estado === 'pendiente' && (
+                        <input
+                          type="checkbox"
+                          aria-label={`Seleccionar ${item.serial_number || item.numero_caso}`}
+                          checked={seleccion.includes(item.id)}
+                          onChange={() => alternar(item.id)}
+                        />
+                      )}
+                    </td>
                     <td className={styles.cellMono}>{item.serial_number || '—'}</td>
                     <td className={styles.cellMono}>{item.ean || '—'}</td>
                     <td className={styles.cellProducto} title={item.producto_desc}>
                       {item.producto_desc || '—'}
                     </td>
                     <td>{item.numero_caso || '—'}</td>
-                    <td>
+                    <td className={styles.cellEstado}>
                       <span
                         className={styles.badge}
                         style={{
@@ -593,6 +736,7 @@ function ControlDepositoInner() {
                       >
                         {ESTADO_CONFIG[item.estado]?.label || item.estado}
                       </span>
+                      {item.viejo && <span className={styles.tagViejo}>Viejo</span>}
                     </td>
                     <td className={styles.cellDate}>
                       {item.pistoleado_rma_fecha ? (
@@ -683,6 +827,11 @@ function ControlDepositoInner() {
               <p className={styles.pinInstructions}>
                 Ingresá tu PIN de 4 digitos para continuar.
               </p>
+              {pendingScanPayload?.item && (
+                <p className={styles.pinItem}>
+                  {pendingScanPayload.item.serial_number || 'Sin serie'} · {pendingScanPayload.item.numero_caso}
+                </p>
+              )}
               <input
                 ref={pinInputRef}
                 type="password"
@@ -721,6 +870,54 @@ function ControlDepositoInner() {
                 disabled={pinValue.length !== 4 || pinLoading}
               >
                 {pinLoading ? 'Validando...' : 'Confirmar'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ── Choose among the items of an EAN ─────────────────── */}
+      {paraElegir && (
+        <div className={styles.sheetOverlay}>
+          <div
+            className={styles.elegirModal}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="elegir-titulo"
+            tabIndex={-1}
+            ref={elegirRef}
+            onKeyDown={(e) => e.key === 'Escape' && closeElegir()}
+          >
+            <div className={styles.modalHeader}>
+              <h3 id="elegir-titulo">¿Cuál es?</h3>
+            </div>
+            <div className={styles.modalBody}>
+              <p className={styles.pinInstructions}>
+                Hay {paraElegir.items.length} items con el EAN {paraElegir.codigo}. Elegí el que tenés en la mano.
+              </p>
+              <div className={styles.elegirLista}>
+                {paraElegir.items.map((v) => (
+                  <button key={v.id} type="button" className={styles.elegirItem} onClick={() => elegirItem(v.id)}>
+                    <span className={styles.elegirTitulo}>
+                      <strong>{v.serial_number || 'Sin serie'}</strong>
+                      <span
+                        className={styles.badge}
+                        style={{ '--badge-color': `var(--cf-badge-${ESTADO_CONFIG[v.estado]?.color || 'gray'})` }}
+                      >
+                        {v.estado === 'rma' ? 'En RMA' : ESTADO_CONFIG[v.estado]?.label || v.estado}
+                      </span>
+                    </span>
+                    <span>
+                      {v.numero_caso} · enviado el {formatDateTime(v.created_at) || '—'}
+                    </span>
+                    <span>{v.producto_desc || '—'}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className={styles.modalFooter}>
+              <button type="button" className={styles.btnCancelar} onClick={closeElegir}>
+                Cancelar
               </button>
             </div>
           </div>

@@ -2160,7 +2160,12 @@ LECTURA.update(
         "rma_proveedores": _d("/api/rma-proveedores", "RMA", "RMA suppliers with their contact data", _RMA),
         "rma_proveedor": _d("/api/rma-proveedores/{proveedor_id}", "RMA", "One RMA supplier", _RMA),
         # Control depósito: the scanners are user ids, no names.
-        "rma_control_deposito": _d("/api/rma-control-deposito/", "RMA", "Control depósito items, filterable", _CD),
+        "rma_control_deposito": _d(
+            "/api/rma-control-deposito/",
+            "RMA",
+            "Control depósito items, filterable (ver_viejos adds the old backlog)",
+            _CD,
+        ),
         "rma_control_deposito_stats": _d("/api/rma-control-deposito/stats", "RMA", "Control depósito counters", _CD),
         # Traza (/traza). By serial and by ML order call MercadoLibre live: excluded (tools.EXCLUDED_ROUTES).
         "traza_cliente": _d(f"{_TZ}/cliente/{{cust_id}}", "Traza", "A customer's sales, orders and RMAs", _TRAZA),

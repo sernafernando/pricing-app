@@ -9,7 +9,9 @@ Estado machine: pendiente → rma → deposito | pendiente/rma → no_baja
 """
 
 from sqlalchemy import (
+    ColumnElement,
     BigInteger,
+    Boolean,
     CheckConstraint,
     Column,
     DateTime,
@@ -17,7 +19,10 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    and_,
+    false,
 )
+from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
 
@@ -51,6 +56,10 @@ class ControlDepoItem(Base):
     # State machine: pendiente → rma → deposito | pendiente/rma → no_baja
     estado = Column(String(20), nullable=False, server_default="pendiente")
 
+    # Backlog from before the scan worked (owner 23/12: "poneles un tilde como que son viejos para no perderlos").
+    # Read `viejo`, not this column: only a pending item can be old.
+    marcado_viejo = Column(Boolean, nullable=False, default=False, server_default=false())
+
     # RMA team scan
     pistoleado_rma_por = Column(Integer, ForeignKey("usuarios.id"), nullable=True)
     pistoleado_rma_fecha = Column(DateTime(timezone=True), nullable=True)
@@ -76,6 +85,16 @@ class ControlDepoItem(Base):
             name="ck_control_depo_estado",
         ),
     )
+
+    @hybrid_property
+    def viejo(self) -> bool:
+        """Old and still waiting: any step forward (a scan, a No Baja) ends it."""
+        return bool(self.marcado_viejo) and self.estado == "pendiente"
+
+    @viejo.inplace.expression
+    @classmethod
+    def _viejo_sql(cls) -> ColumnElement[bool]:
+        return and_(cls.marcado_viejo.is_(True), cls.estado == "pendiente")
 
     # Relationships
     rma_caso_item = relationship("RmaCasoItem", foreign_keys=[rma_caso_item_id])
