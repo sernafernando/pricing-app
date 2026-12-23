@@ -264,6 +264,7 @@ export default function TopBar({ sidebarExpanded = true, sidebarHidden = false, 
                   <div className={styles.dropdownDivider}></div>
                   <Link
                     to="/fichaje"
+                    state={{ desdePricing: true }}
                     className={styles.fichajeLink}
                     onClick={() => setUserMenuOpen(false)}
                   >

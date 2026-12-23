@@ -5,7 +5,8 @@ import { safeReturnPath } from '../utils/safeReturnPath';
 import logoIcon from '../assets/white-g-logo.png';
 import styles from './Login.module.css';
 
-export default function Login() {
+/** `destino`: where to go after the login when no page asked for it. */
+export default function Login({ destino: destinoPropio = '/' }) {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
@@ -27,8 +28,8 @@ export default function Login() {
       setLoginExitoso(true);
       // Pequeña pausa para mostrar feedback antes de navegar
       // Back to the page that asked for the login (e.g. /mcp/autorizar),
-      // only when it is a safe app path; otherwise home, as always.
-      const destino = safeReturnPath(location.state?.from) ?? '/';
+      // only when it is a safe app path; otherwise the login's own destination.
+      const destino = safeReturnPath(location.state?.from) ?? destinoPropio;
       setTimeout(() => {
         navigate(destino);
       }, 300);

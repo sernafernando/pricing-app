@@ -61,7 +61,7 @@ export default function SmartRedirect() {
   // User has zero permissions but is authenticated → likely FICHAJE role → redirect to /fichaje
   const token = localStorage.getItem('token');
   if (token) {
-    return <Navigate to="/fichaje" replace />;
+    return <Navigate to="/fichaje" replace state={{ desdePricing: true }} />;
   }
 
   // Not authenticated at all

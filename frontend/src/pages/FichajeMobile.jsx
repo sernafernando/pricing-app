@@ -1,7 +1,8 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { LogIn, LogOut, CheckCircle, MapPin, AlertTriangle, ArrowLeft } from 'lucide-react';
 import { useAuthStore } from '../store/authStore';
+import { PWA_LOGIN_FICHAJE } from '../pwaApps';
 import { rrhhAPI } from '../services/api';
 import styles from './FichajeMobile.module.css';
 
@@ -61,6 +62,8 @@ const formatDistance = (meters) => {
 export default function FichajeMobile() {
   const token = useAuthStore((state) => state.token);
   const navigate = useNavigate();
+  // Opened from Pricing (user menu, home redirect): its own login, as always. Otherwise the one inside the Fichaje app.
+  const loginPath = useLocation().state?.desdePricing ? '/login' : PWA_LOGIN_FICHAJE;
 
   // Estado from backend
   const [estado, setEstado] = useState(null);
@@ -83,9 +86,9 @@ export default function FichajeMobile() {
   // Redirect to login if no token
   useEffect(() => {
     if (!token) {
-      navigate('/login', { replace: true });
+      navigate(loginPath, { replace: true });
     }
-  }, [token, navigate]);
+  }, [token, navigate, loginPath]);
 
   // Live clock tick
   useEffect(() => {
@@ -189,7 +192,7 @@ export default function FichajeMobile() {
         <AlertTriangle size={48} color="#f87171" />
         <div className={styles.errorTitle}>No se puede fichar</div>
         <div className={styles.errorDesc}>{initError}</div>
-        <button className={styles.retryButton} onClick={() => navigate('/login')}>
+        <button className={styles.retryButton} onClick={() => navigate(loginPath)}>
           <ArrowLeft size={14} /> Volver
         </button>
       </div>
