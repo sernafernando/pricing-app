@@ -466,8 +466,6 @@ export default function TabPedidosCompra() {
         // Lo que pasa con su sell in cambió desde que se leyó (su factura, por ejemplo): se vuelve a leer.
         setAprobarModal(pedido);
         await cargarSellIns(pedido.id);
-      } else {
-        fetchPedidos(); // otra persona pudo haberlo aprobado antes: la lista muestra cómo quedó
       }
     } finally {
       setAprobarLoading(false);
@@ -1045,9 +1043,6 @@ export default function TabPedidosCompra() {
         <div className={styles.errorBanner}>{pedidosError}</div>
       )}
 
-      {aprobarError && !aprobarModal && (
-        <div className={styles.errorBanner} role="alert">{aprobarError}</div>
-      )}
       {ccError && <div className={styles.errorBanner}>{ccError}</div>}
 
       {/* Table */}

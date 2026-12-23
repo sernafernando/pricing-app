@@ -268,6 +268,57 @@ def test_a_deadlock_with_another_writer_asks_to_retry(
     assert (r.status_code, "Reintentá" in _message(r)) == (409, True)
 
 
+OC = {"oc_comp_id": 1, "oc_bra_id": 1, "oc_poh_id": 1}
+FACTURA = {"ct_transaction": 1}
+
+
+@pytest.mark.parametrize(
+    ("metodo", "paso", "cuerpo"),
+    [
+        ("PUT", "", {"observaciones": "otra"}),
+        ("POST", "/cuenta-corriente", {}),
+        ("POST", "/cuenta-corriente/revertir", {"motivo": "no iba"}),
+        ("POST", "/corregir", {"observaciones": "otra", "motivo_correccion": "estaba mal"}),
+        ("POST", "/resolver-varianza-tc", {}),
+        ("PUT", "/tipo-cambio", {"tipo_cambio": "1100", "motivo": "ajuste"}),
+        ("POST", "/vincular-factura", FACTURA),
+        ("POST", "/vincular-factura", {**FACTURA, "ajustar_monto": True, "nuevo_monto": "9", "motivo_ajuste": "f"}),
+        ("POST", "/desvincular-factura", {}),
+        ("POST", "/vincular-oc", OC),
+        ("DELETE", "/desvincular-oc", {}),
+        ("POST", "/recepcion/ingresos", {"lineas": []}),
+        ("POST", "/recepcion/confirmar-pedido", {"completo": True}),
+        ("POST", "/recepcion/arribo-progreso", {"lineas": [{"pod_id": 1, "cantidad": 1}]}),
+        ("POST", "/recepcion/deshacer-recibido", {}),
+        ("POST", "/recepcion/revertir-control", {}),
+    ],
+)
+def test_every_step_waits_its_turn_and_a_deadlock_there_asks_to_retry(
+    client, db, compras, rol_admin, grant_permiso, pedidos, monkeypatch, metodo, paso, cuerpo
+) -> None:
+    from sqlalchemy.exc import OperationalError
+
+    class Deadlock(Exception):
+        pgcode = "40P01"
+
+    def abortado(*_args, **_kwargs):
+        raise OperationalError("SELECT", {}, Deadlock())
+
+    (pedido,) = pedidos("aprobado")
+    db.commit()
+    for permiso in (
+        "administracion.ajustar_cc_proveedor_manual",
+        "administracion.ajustar_monto_pedido",
+        "deposito.recibir_mercaderia",
+    ):
+        grant_permiso(rol_admin, permiso)
+    monkeypatch.setattr("app.services.sell_in.order_sell_ins.lock", abortado)
+
+    r = client.request(metodo, f"{PEDIDOS}/{pedido.id}{paso}", json=cuerpo, headers=compras)
+
+    assert (r.status_code, "Reintentá" in _message(r)) == (409, True), r.text
+
+
 def test_who_only_reads_orders_does_not_get_their_sell_in(
     client, rol_admin, grant_permiso, gestor, admin_user, productos, pedidos, db
 ) -> None:
