@@ -20,12 +20,13 @@ const keepKeys = (event) => {
  * files, while the user goes through Pricing. On phones it takes the whole page.
  */
 export default function ComposeWindow() {
-  const { mail, next, minimized, mailboxes, replace, keep, close, setMinimized, setUnsaved, markSent } = useMailComposeStore();
+  const { mail, next, closing, minimized, mailboxes, askClose, keep, discard, close, setMinimized, report, markSaved, markSent } =
+    useMailComposeStore();
   const { tienePermiso } = usePermisos();
-  const closing = useRef(null);
+  const timer = useRef(null);
 
-  useEffect(() => () => clearTimeout(closing.current), []);
-  useWarnBeforeUnload(Boolean(mail?.unsaved)); // a reload is the one way out that would lose it
+  useEffect(() => () => clearTimeout(timer.current), []);
+  useWarnBeforeUnload(Boolean(mail?.unsaved || mail?.busy)); // a reload would lose it, or how the send ended
 
   if (!mail) return null;
 
@@ -33,20 +34,22 @@ export default function ComposeWindow() {
     markSent(mail.id);
     // Stay open while it offers to mark the customer's unanswered WhatsApp chats.
     if (data.whatsapp_sin_responder?.length) setMinimized(false);
-    else closing.current = setTimeout(() => close(mail.id), CLOSE_AFTER_SEND_MS);
+    else timer.current = setTimeout(() => close(mail.id), CLOSE_AFTER_SEND_MS);
   };
 
   return (
     <div className={styles.window} data-minimized={minimized} onKeyDown={keepKeys}>
-      {next && (
+      {(next || closing) && (
         <div role="alert" className={styles.ask}>
-          <span>Tenés un mail sin guardar.</span>
+          <span>{mail.busy ? 'Se está enviando o guardando este mail. Cuando termine se abre el otro.' : 'Tenés un mail sin guardar.'}</span>
           <button type="button" className={styles.button} onClick={keep}>
             Seguir con este
           </button>
-          <button type="button" className={styles.quietButton} onClick={replace}>
-            Descartar este
-          </button>
+          {!mail.busy && (
+            <button type="button" className={styles.quietButton} onClick={discard}>
+              Descartar este
+            </button>
+          )}
         </div>
       )}
       <Redactar
@@ -57,8 +60,9 @@ export default function ComposeWindow() {
         titulo={mail.initial.en_respuesta_a ? 'Respuesta' : 'Nuevo mail'}
         minimized={minimized}
         onMinimize={setMinimized}
-        onUnsaved={setUnsaved}
-        onCerrar={() => close(mail.id)}
+        onState={report}
+        onSaved={markSaved}
+        onCerrar={askClose}
         onEnviado={sent}
       />
     </div>

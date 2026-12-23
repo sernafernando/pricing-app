@@ -197,7 +197,7 @@
   top: var(--cf-topbar-height);
   right: 0;
   bottom: 0;
-  z-index: 40;
+  z-index: var(--z-dropdown);
   display: flex;
   flex-direction: column;
   width: 380px;

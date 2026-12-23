@@ -170,6 +170,103 @@ describe('ComposeWindow', () => {
     expect(screen.queryByText('Enviado')).not.toBeInTheDocument();
   });
 
+  it('the X asks too when something would be lost, and closes at once when nothing would', () => {
+    render(<App />);
+    open({ buzon_id: 1 });
+    write('Sin guardar');
+    click('Minimizar');
+    click('Cerrar');
+    expect(form()).toHaveAttribute('data-minimized', 'false');
+    expect(screen.getByRole('alert')).toHaveTextContent('Tenés un mail sin guardar');
+    click('Seguir con este');
+    expect(subject()).toHaveValue('Sin guardar');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    click('Cerrar');
+    click('Descartar este');
+    expect(form()).not.toBeInTheDocument();
+    open({ buzon_id: 1 });
+    click('Cerrar');
+    expect(form()).not.toBeInTheDocument();
+  });
+
+  it('nothing closes or replaces a mail being sent, and a failure is shown with the text kept', async () => {
+    let fail;
+    api.post.mockReturnValue(new Promise((_, reject) => { fail = reject; }));
+    render(<App />);
+    const reply = { buzon_id: 1, para: ['laura@example.org'], asunto: 'Re: Precio', en_respuesta_a: 9 };
+    open(reply); // sent as it opened: nothing written, but a failed send is still something to lose
+    click('Enviar');
+    expect(screen.getByRole('button', { name: 'Cerrar' })).toBeDisabled();
+    const leave = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(leave);
+    expect(leave.defaultPrevented).toBe(true);
+    click('Minimizar');
+    open({ buzon_id: 1, asunto: 'Otro' });
+    expect(subject()).toHaveValue('Re: Precio');
+    expect(screen.getByRole('alert')).toHaveTextContent('Se está enviando');
+    expect(screen.queryByRole('button', { name: 'Descartar este' })).not.toBeInTheDocument();
+    await act(async () => fail({ response: { data: { detail: 'El servidor no respondió' } } }));
+    expect(subject()).toHaveValue('Re: Precio');
+    expect(screen.getByText('El servidor no respondió')).toBeInTheDocument();
+    expect(screen.getByText('Tenés un mail sin guardar.')).toBeInTheDocument(); // now it can be decided
+    click('Seguir con este');
+    click('Cerrar');
+    expect(form()).toBeInTheDocument(); // it asks
+  });
+
+  it('a question to close it does not survive sending or saving it', async () => {
+    api.post.mockResolvedValue({ data: { id: 5 } });
+    render(<App />);
+    open({ buzon_id: 1 });
+    write('Presupuesto');
+    click('Cerrar');
+    click('Guardar borrador');
+    await screen.findByText('Borrador guardado');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(form()).toBeInTheDocument();
+  });
+
+  it('once sent it cannot be sent, saved or changed again', async () => {
+    api.post.mockResolvedValue({
+      data: { copia_en_enviados: true, whatsapp_sin_responder: [{ chat_id: 3, fecha: '2026-12-23', contacto: 'Laura' }] },
+    });
+    render(<App />);
+    open({ buzon_id: 1, para: ['laura@example.org'] });
+    expect(subject().closest('[inert]')).toBeNull();
+    click('Enviar');
+    await screen.findByText('Enviado');
+    click('Enviar');
+    click('Guardar borrador');
+    expect(api.post).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('button', { name: 'Enviar' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Guardar borrador' })).toBeDisabled();
+    [subject(), message(), screen.getByLabelText('Para')].forEach((el) => expect(el.closest('[inert]')).not.toBeNull());
+    const offer = screen.getByRole('button', { name: 'Marcar como Contactado por mail' });
+    expect(offer).toBeEnabled();
+    expect(offer.closest('[inert]')).toBeNull();
+    click('Cerrar'); // nothing left to lose
+    expect(form()).not.toBeInTheDocument();
+  });
+
+  it('a draft is the same mail however its text changed, and a saved new mail is no longer "the new one"', async () => {
+    api.put.mockResolvedValue({ data: {} });
+    api.post.mockResolvedValue({ data: { id: 5 } });
+    render(<App />);
+    open({ buzon_id: 1, borrador_id: 3, asunto: 'Viejo' });
+    write('Con cambios');
+    open({ buzon_id: 1, borrador_id: 3, asunto: 'Viejo, leído de nuevo' });
+    expect(subject()).toHaveValue('Con cambios');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    click('Guardar borrador');
+    await screen.findByText('Borrador guardado');
+    open({ buzon_id: 1 });
+    write('Nuevo');
+    click('Guardar borrador');
+    await screen.findByText('Borrador guardado');
+    open({ buzon_id: 1 });
+    expect(subject()).toHaveValue('');
+  });
+
   it('another mail asked for while one is being sent opens when that one is sent', async () => {
     let finish;
     api.post.mockReturnValue(new Promise((resolve) => { finish = resolve; }));

@@ -21,7 +21,8 @@ const mismaFirma = (a, b) => Boolean(a && b) && (a.logo_url || null) === (b.logo
 
 // CRM → Mail: write a new mail, a reply (`inicial` prefilled) or one of my drafts (`inicial.borrador_id`). A window
 // with its own header: ComposeWindow floats it over every page. `onMinimize(bool)`: the window can shrink to its header,
-// and an error brings it back. `onUnsaved(bool)`: whether closing it now would lose something.
+// and an error brings it back. `onState({unsaved, busy})`: whether closing it now would lose something, and
+// whether a send or a save is in progress. `onSaved(draftId)`: a draft was saved.
 // Sending needs mail.escribir; the parent shows this only then. Saving a draft only needs mail.ver.
 export default function Redactar({
   buzones,
@@ -32,7 +33,8 @@ export default function Redactar({
   titulo = 'Nuevo mail',
   minimized = false,
   onMinimize,
-  onUnsaved,
+  onState,
+  onSaved,
 }) {
   const [buzonId, setBuzonId] = useState(inicial.buzon_id ?? buzones[0]?.id ?? '');
   const [para, setPara] = useState(() => recipientsField(inicial.para));
@@ -55,8 +57,9 @@ export default function Redactar({
   const written = JSON.stringify([para, cc, bcc, asunto, cuerpo]);
   const [saved, setSaved] = useState(written); // as it was opened, or as the draft was last saved
   const [sent, setSent] = useState(false);
-  const unsaved = !sent && (written !== saved || Boolean(bodyHtml) || archivos.length > 0);
-  useEffect(() => onUnsaved?.(unsaved), [unsaved, onUnsaved]);
+  const [failed, setFailed] = useState(false); // a send that did not go: it is still to be sent, even as it was opened
+  const unsaved = !sent && (failed || written !== saved || Boolean(bodyHtml) || archivos.length > 0);
+  useEffect(() => onState?.({ unsaved, busy: ocupado }), [unsaved, ocupado, onState]);
   // The template and its fields (owner 17/12: as the RRHH sanctions). Some fill in by themselves: from my user, the mailbox and the first Para address,
   // whose name is known when it was picked from the suggestions.
   const myName = useAuthStore((state) => state.user?.nombre);
@@ -158,15 +161,19 @@ export default function Redactar({
 
   const guardar = () =>
     conDestinatarios(async () => {
-      if (borradorId) {
-        await api.put(`/mail/borradores/${borradorId}`, contenido());
+      let id = borradorId;
+      if (id) {
+        await api.put(`/mail/borradores/${id}`, contenido());
       } else {
         const cuerpoBorrador = { buzon_id: Number(buzonId), ...contenido() };
         if (respuesta) cuerpoBorrador.en_respuesta_a = respuesta;
         const { data } = await api.post('/mail/borradores', cuerpoBorrador);
-        setBorradorId(data.id);
+        id = data.id;
+        setBorradorId(id);
       }
       setSaved(written);
+      setFailed(false);
+      onSaved?.(id);
       setMensaje({ tipo: 'ok', texto: 'Borrador guardado' });
     });
 
@@ -189,6 +196,7 @@ export default function Redactar({
     }
     conDestinatarios(async () => {
       let data;
+      setFailed(true); // until the server says it left
       if (borradorId) {
         await api.put(`/mail/borradores/${borradorId}`, contenido());
         ({ data } = await mandar({ borrador_id: borradorId, ...formatPayload }));
@@ -234,99 +242,102 @@ export default function Redactar({
             {minimized ? <Maximize2 size={16} /> : <Minus size={16} />}
           </button>
         )}
-        <button type="button" className={styles.botonIconoFantasma} aria-label="Cerrar" onClick={onCerrar}>
+        <button type="button" className={styles.botonIconoFantasma} aria-label="Cerrar" disabled={ocupado} onClick={onCerrar}>
           <X size={16} />
         </button>
       </div>
-      <label className={styles.linea}>
-        <span className={styles.lineaEtiqueta}>Desde</span>
-        <select
-          aria-label="Desde"
-          className={styles.lineaSelect}
-          value={buzonId}
-          disabled={Boolean(borradorId || respuesta)}
-          onChange={(e) => {
-            setBuzonId(e.target.value);
-            template.changeKnown(knownValues(knownFor(para, e.target.value)));
+      {/* Once sent there is nothing left to change; `inert` as text, React 18 does not know it as a boolean. */}
+      <div className={styles.redactarCampos} inert={sent ? '' : undefined}>
+        <label className={styles.linea}>
+          <span className={styles.lineaEtiqueta}>Desde</span>
+          <select
+            aria-label="Desde"
+            className={styles.lineaSelect}
+            value={buzonId}
+            disabled={Boolean(borradorId || respuesta)}
+            onChange={(e) => {
+              setBuzonId(e.target.value);
+              template.changeKnown(knownValues(knownFor(para, e.target.value)));
+            }}
+          >
+            {buzones.map((b) => (
+              <option key={b.id} value={b.id}>
+                {b.direccion}
+              </option>
+            ))}
+          </select>
+        </label>
+        <RecipientsInput
+          label="Para"
+          value={para}
+          onChange={(next) => {
+            setPara(next);
+            template.changeKnown(knownValues(knownFor(next, buzonId)));
           }}
-        >
-          {buzones.map((b) => (
-            <option key={b.id} value={b.id}>
-              {b.direccion}
-            </option>
-          ))}
-        </select>
-      </label>
-      <RecipientsInput
-        label="Para"
-        value={para}
-        onChange={(next) => {
-          setPara(next);
-          template.changeKnown(knownValues(knownFor(next, buzonId)));
-        }}
-        alreadyAdded={agregadas}
-        onPick={(s) => {
-          people.current[s.direccion] = s;
-        }}
-      />
-      <RecipientsInput label="CC" value={cc} onChange={setCc} alreadyAdded={agregadas} />
-      <RecipientsInput label="CCO" value={bcc} onChange={setBcc} alreadyAdded={agregadas} />
-      <label className={styles.linea}>
-        <span className={styles.lineaEtiqueta}>Asunto</span>
-        <input
-          aria-label="Asunto"
-          className={styles.lineaInput}
-          value={asunto}
-          onChange={(e) => {
-            setAsunto(e.target.value);
-            template.subjectWritten(e.target.value);
+          alreadyAdded={agregadas}
+          onPick={(s) => {
+            people.current[s.direccion] = s;
           }}
         />
-      </label>
-      {/* The message and its signature scroll together, so the footer's Enviar always stays in view. */}
-      <div className={estilosFirma.desplazable}>
-        <TemplatePicker mail={template} />
-        <div className={`${estilosPlantilla.message} ${estilosFirma.crece}`}>
-          <TemplateFields mail={template} />
-          <div className={`${styles.cuerpoRedactar} ${estilosPlantilla.body}`}>
-            <ComposeEditor
-              initialText={inicial.cuerpo || ''}
-              replacement={template.replacement}
-              onChange={({ text, html, doc, byHand }) => {
-                setCuerpo(text);
-                setBodyHtml(html);
-                if (byHand) template.bodyWritten(doc);
-              }}
-            />
-          </div>
-        </div>
-        {opciones && firma !== undefined && (
-          <div className={estilosFirma.redactar}>
-            <label className={estilosFirma.redactarLinea}>
-              <span className={estilosFirma.redactarEtiqueta}>Firma</span>
-              <select
-                aria-label="Firma"
-                className={estilosFirma.redactarSelect}
-                value={elegida}
-                onChange={(e) => elegirFirma(e.target.value)}
-              >
-                {firmaBorrador && <option value="borrador">Firma del borrador</option>}
-                <option value="propia">Mi firma</option>
-                {opciones.general && opciones.buzon && <option value="buzon">Firma de la casilla</option>}
-                <option value="ninguna">Sin firma</option>
-              </select>
-            </label>
-            {firma && (
-              <EditorFirma
-                key={versionFirma}
-                valor={firma}
-                onTexto={(texto) => setFirma((f) => ({ ...f, contenido: texto }))}
+        <RecipientsInput label="CC" value={cc} onChange={setCc} alreadyAdded={agregadas} />
+        <RecipientsInput label="CCO" value={bcc} onChange={setBcc} alreadyAdded={agregadas} />
+        <label className={styles.linea}>
+          <span className={styles.lineaEtiqueta}>Asunto</span>
+          <input
+            aria-label="Asunto"
+            className={styles.lineaInput}
+            value={asunto}
+            onChange={(e) => {
+              setAsunto(e.target.value);
+              template.subjectWritten(e.target.value);
+            }}
+          />
+        </label>
+        {/* The message and its signature scroll together, so the footer's Enviar always stays in view. */}
+        <div className={estilosFirma.desplazable}>
+          <TemplatePicker mail={template} />
+          <div className={`${estilosPlantilla.message} ${estilosFirma.crece}`}>
+            <TemplateFields mail={template} />
+            <div className={`${styles.cuerpoRedactar} ${estilosPlantilla.body}`}>
+              <ComposeEditor
+                initialText={inicial.cuerpo || ''}
+                replacement={template.replacement}
+                onChange={({ text, html, doc, byHand }) => {
+                  setCuerpo(text);
+                  setBodyHtml(html);
+                  if (byHand) template.bodyWritten(doc);
+                }}
               />
-            )}
+            </div>
           </div>
-        )}
+          {opciones && firma !== undefined && (
+            <div className={estilosFirma.redactar}>
+              <label className={estilosFirma.redactarLinea}>
+                <span className={estilosFirma.redactarEtiqueta}>Firma</span>
+                <select
+                  aria-label="Firma"
+                  className={estilosFirma.redactarSelect}
+                  value={elegida}
+                  onChange={(e) => elegirFirma(e.target.value)}
+                >
+                  {firmaBorrador && <option value="borrador">Firma del borrador</option>}
+                  <option value="propia">Mi firma</option>
+                  {opciones.general && opciones.buzon && <option value="buzon">Firma de la casilla</option>}
+                  <option value="ninguna">Sin firma</option>
+                </select>
+              </label>
+              {firma && (
+                <EditorFirma
+                  key={versionFirma}
+                  valor={firma}
+                  onTexto={(texto) => setFirma((f) => ({ ...f, contenido: texto }))}
+                />
+              )}
+            </div>
+          )}
+        </div>
+        <ComposeAttachments archivos={archivos} onCambiar={setArchivos} deshabilitado={ocupado} />
       </div>
-      <ComposeAttachments archivos={archivos} onCambiar={setArchivos} deshabilitado={ocupado} />
       {(archivos.length > 0 || bodyHtml) && (
         <div className={styles.avisos}>
           {archivos.length > 0 && (
@@ -379,14 +390,14 @@ export default function Redactar({
       )}
       <div className={styles.redactarPie}>
         {puedeEnviar && (
-          <button type="button" className={styles.botonPrimario} disabled={ocupado} onClick={() => enviar()}>
+          <button type="button" className={styles.botonPrimario} disabled={ocupado || sent} onClick={() => enviar()}>
             <Send size={14} /> Enviar
           </button>
         )}
         <button
           type="button"
           className={styles.botonFantasma}
-          disabled={ocupado || archivos.length > 0}
+          disabled={ocupado || sent || archivos.length > 0}
           onClick={guardar}
         >
           <Save size={14} /> Guardar borrador

@@ -12,7 +12,7 @@ import ComposeWindow from '../components/mail/ComposeWindow';
 import { emptyCompose, useMailComposeStore } from '../store/mailComposeStore';
 import api from '../services/api';
 
-vi.mock('../services/api', () => ({ default: { get: vi.fn(), post: vi.fn() } }));
+vi.mock('../services/api', () => ({ default: { get: vi.fn(), post: vi.fn(), put: vi.fn() } }));
 const sse = vi.hoisted(() => ({ handlers: {} }));
 vi.mock('../hooks/useSSEChannel', () => ({
   useSSEChannel: (channel, handler) => {
@@ -159,6 +159,35 @@ describe('MailBandeja', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
+  it('a draft always opens with its current text, also right after saving it', async () => {
+    const draft = { id: 3, buzon_id: 1, para: ['x@example.org'], cc: [], bcc: [], asunto: 'Viejo', cuerpo: '', origen: 'pricing', en_respuesta_a: null };
+    let drafts = [draft];
+    api.get.mockImplementation((url) => {
+      if (url === '/mail/borradores') return Promise.resolve({ data: drafts });
+      if (url === '/mail/mis-buzones') return Promise.resolve({ data: [{ id: 1, direccion: 'ventas@example.com', nombre: 'Ventas' }] });
+      return Promise.resolve({ data: { total: 0, mensajes: [] } });
+    });
+    api.put.mockImplementation((url, { asunto }) => {
+      drafts = [{ ...draft, asunto }];
+      return Promise.resolve({ data: drafts[0] });
+    });
+    abrir();
+    fireEvent.click(screen.getByRole('button', { name: 'Borradores' }));
+    fireEvent.click(await screen.findByRole('button', { name: /Viejo/ }));
+    fireEvent.change(await screen.findByLabelText('Asunto'), { target: { value: 'Corregido' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar borrador' }));
+    const row = await screen.findByRole('button', { name: /Corregido/ }); // the list shows it too
+    fireEvent.click(screen.getByRole('button', { name: 'Cerrar' }));
+    drafts = [{ ...draft, asunto: 'Corregido por la IA' }]; // changed elsewhere since the list loaded
+    fireEvent.click(row);
+    expect(await screen.findByLabelText('Asunto')).toHaveValue('Corregido por la IA');
+    fireEvent.click(screen.getByRole('button', { name: 'Cerrar' }));
+    drafts = []; // sent or deleted elsewhere
+    fireEvent.click(screen.getByRole('button', { name: /Corregido por la IA/ }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Ese borrador ya no está');
+    expect(screen.queryByRole('form', { name: 'Redactar mail' })).not.toBeInTheDocument();
+  });
+
   it('replies from the reader and lists my drafts', async () => {
     api.get.mockImplementation((url) => {
       if (url === '/mail/carpetas') return Promise.resolve({ data: [] });
@@ -176,7 +205,7 @@ describe('MailBandeja', () => {
     expect(screen.getByLabelText('Asunto')).toHaveValue('Re: Consulta de stock');
     fireEvent.click(screen.getByRole('button', { name: 'Borradores' }));
     fireEvent.click(await screen.findByRole('button', { name: /Borrador uno/ }));
-    expect(screen.getByRole('button', { name: 'x@example.org' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'x@example.org' })).toBeInTheDocument();
   });
 
   it('a sent mail shows its hidden recipients (CCO) to the sender', async () => {

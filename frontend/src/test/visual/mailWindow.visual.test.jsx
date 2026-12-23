@@ -13,6 +13,12 @@ import api from '../../services/api';
 import ComposeWindow from '../../components/mail/ComposeWindow';
 import ModalTesla from '../../components/ModalTesla';
 import { emptyCompose, useMailComposeStore } from '../../store/mailComposeStore';
+import docs from '../../components/compras/TabRecepcionDeposito.module.css';
+import imputaciones from '../../components/compras/PanelImputaciones.module.css';
+import discard from '../../components/tactical/TacticalDescartar.module.css';
+import tacticals from '../../components/tacticals/tacticalDialogos.module.css';
+import whatsapp from '../../components/whatsappBandeja/WhatsappBandeja.module.css';
+import mailboxes from '../../components/PanelMailBuzones.module.css';
 import layout from '../../components/AppLayout.module.css';
 import '../../styles/design-tokens.css';
 import '../../styles/components.css';
@@ -30,10 +36,21 @@ vi.mock('../../contexts/PermisosContext', () => ({ usePermisos: () => ({ tienePe
 const SHOTS_DIR = import.meta.env.VITE_MAIL_CHIPS_SHOTS_DIR;
 const TOP_BAR = 56;
 
-const App = ({ dialog = false }) => (
+// The app's own overlays that used to sit lower than the window, by their real class.
+const LAYERS = {
+  'Recepción de depósito, documentos': docs.docsOverlay,
+  Imputaciones: imputaciones.modalOverlay,
+  'Tactical, descartar': discard.overlay,
+  'Tacticals, aprobar o anular': tacticals.overlay,
+  'WhatsApp, ficha del cliente': `${whatsapp.panel} ${whatsapp.hoja} ${whatsapp.panelAbierto}`,
+  'Admin → Mail, quién ve el buzón': mailboxes.panel,
+};
+
+const App = ({ dialog = false, layer }) => (
   <MemoryRouter>
     <div className={layout.mainContent}>
       <h1>Clientes</h1>
+      {layer && <div className={LAYERS[layer]} data-testid="layer" style={{ minHeight: 200 }} />}
       <table className="table-tesla">
         <tbody>
           {Array.from({ length: 14 }, (_, i) => (
@@ -69,6 +86,22 @@ describe.each([
   const shot = (name) => SHOTS_DIR && page.screenshot({ path: `${SHOTS_DIR}/ventana-${name}-${width}-${theme}.png` });
   const phone = width < 600;
   const box = () => page.getByRole('form', { name: 'Redactar mail' }).element().getBoundingClientRect();
+
+  it.each(Object.keys(LAYERS))('stays under: %s', async (layer) => {
+    await page.viewport(width, height);
+    setTheme(theme);
+    await render(<App layer={layer} />);
+    useMailComposeStore.getState().open({ buzon_id: 1 });
+    await expect.element(page.getByRole('button', { name: 'Enviar', exact: true })).toBeInTheDocument();
+    const over = page.getByTestId('layer').element();
+    const a = over.getBoundingClientRect();
+    const b = box();
+    // The middle of where both are: the WhatsApp sheet and its side panel leave part of the window in view.
+    const x = (Math.max(a.left, b.left) + Math.min(a.right, b.right)) / 2;
+    const y = (Math.max(a.top, b.top) + Math.min(a.bottom, b.bottom)) / 2;
+    if (getComputedStyle(over).position !== 'fixed') return; // WhatsApp on a wide screen: a column, not a layer
+    await expect.poll(() => over.contains(document.elementFromPoint(x, y))).toBe(true);
+  });
 
   it('floats inside the screen, shrinks to a bar and stays under a dialog', async () => {
     await page.viewport(width, height);

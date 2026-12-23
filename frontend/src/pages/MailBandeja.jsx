@@ -66,6 +66,7 @@ export default function MailBandeja() {
   const puedeEscribir = tienePermiso('mail.escribir');
   const compose = useMailComposeStore((state) => state.open);
   const setMailboxes = useMailComposeStore((state) => state.setMailboxes);
+  const savedDrafts = useMailComposeStore((state) => state.saves);
   const [editandoFirma, setEditandoFirma] = useState(false); // "Mi firma": every mail user edits their own
   const yo = useAuthStore((state) => state.user);
   const [borradores, setBorradores] = useState(null); // my drafts, when that list is open
@@ -351,14 +352,35 @@ export default function MailBandeja() {
     }
   };
 
+  const loadDrafts = async () => {
+    const { data } = await api.get('/mail/borradores');
+    setBorradores(data);
+    return data;
+  };
+  // A draft saved from the floating window shows in the open list; if it cannot reload, opening one reads it again.
+  const draftsOpen = Boolean(borradores);
+  useEffect(() => {
+    if (savedDrafts > 0 && draftsOpen) loadDrafts().catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only after a save, not when the list opens
+  }, [savedDrafts]);
+  // With the text it has now: the window, another tab or the assistant may have changed it since the list loaded.
+  const openDraft = async (id) => {
+    try {
+      const draft = (await loadDrafts()).find((b) => b.id === id);
+      setError(draft ? null : 'Ese borrador ya no está');
+      if (draft) compose({ ...draft, borrador_id: id });
+    } catch {
+      setError('No se pudo abrir el borrador');
+    }
+  };
+
   const verBorradores = async () => {
     if (borradores) {
       setBorradores(null);
       return;
     }
     try {
-      const { data } = await api.get('/mail/borradores');
-      setBorradores(data);
+      await loadDrafts();
     } catch {
       setError('No se pudieron cargar tus borradores');
     }
@@ -523,7 +545,7 @@ export default function MailBandeja() {
           <ul className={styles.lista} aria-label="Borradores">
             {borradores.map((b) => (
               <li key={b.id}>
-                <button type="button" className={styles.fila} onClick={() => compose({ ...b, borrador_id: b.id })}>
+                <button type="button" className={styles.fila} onClick={() => openDraft(b.id)}>
                   <span className={styles.filaArriba}>
                     <span className={styles.remitente}>{(b.para || []).join(', ') || '(sin destinatario)'}</span>
                     {b.origen === 'mcp' && <span className={styles.origen}>IA</span>}

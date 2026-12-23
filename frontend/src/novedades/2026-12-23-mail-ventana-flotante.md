@@ -8,5 +8,5 @@
 
 - Entrá a **CRM → Mail** y tocá **Nuevo mail** o **Responder**. La ventana queda abajo a la derecha aunque cambies de página, y desde ahí mismo lo enviás.
 - **Minimizar** la deja como una barra abajo. **Restaurar**, o un clic en el título, la vuelve a abrir.
-- Si abrís otro mail con uno sin guardar, te pregunta antes de descartarlo.
+- Si cerrás la ventana o abrís otro mail con uno sin guardar, te pregunta antes de descartarlo.
 - En el celular ocupa toda la pantalla: minimizala para ver la página de atrás.

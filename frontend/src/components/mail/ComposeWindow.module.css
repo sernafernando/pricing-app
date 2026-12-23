@@ -1,4 +1,4 @@
-/* Bottom-right over any page. Under every dialog of the app (the oldest ones use 1000) and over the pages' own bars. */
+/* Bottom-right over any page. Under every fixed layer of the app, 1000 or more (composeWindowLayer.test.js) and over the pages' own bars. */
 .window {
   position: fixed;
   right: var(--spacing-lg);
