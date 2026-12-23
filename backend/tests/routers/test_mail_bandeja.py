@@ -14,6 +14,7 @@ from app.models.auditoria import Auditoria, TipoAccion
 from app.models.mail_buzon import MailBuzon, MailBuzonAsignacion
 from app.models.mail_mensaje import MailAdjunto, MailMensaje, MailSyncEstado
 from app.models.usuario_rol_adicional import UsuarioRolAdicional
+from app.services.mail import avisos as avisos_mail
 from app.services.mail import bandeja as servicio
 
 VER = "mail.ver"
@@ -218,6 +219,35 @@ class TestLeidos:
         assert client.get(f"/api/mail/mensajes/{m1.id}", headers=auth_headers).json()["leido"] is True
         lista = client.get("/api/mail/mensajes", headers=auth_headers).json()
         assert {m["id"]: m["leido"] for m in lista["mensajes"]}[m1.id] is True
+
+    def test_reading_tells_who_sees_the_mailbox_once_and_only_them(
+        self, client, db, auth_headers, ver, datos, active_user, admin_user, monkeypatch
+    ):
+        """Owner 23/12: the unread circle of the other tabs and users changes without a refresh."""
+        avisos = []
+        monkeypatch.setattr(
+            avisos_mail,
+            "sse_publish_any_process",
+            lambda canal, data=None, *, usuario_id=None: avisos.append((canal, data, usuario_id)),
+        )
+        m1 = datos["m1"]
+        db.add(MailBuzonAsignacion(buzon_id=datos["ajeno"].id, usuario_id=admin_user.id))  # another mailbox only
+        db.commit()
+        assert client.get(f"/api/mail/mensajes/{m1.id}", headers=auth_headers).status_code == 200
+        assert avisos == [("mail:nuevo", {"hint": "leido", "ids": [m1.id]}, active_user.id)]
+        assert client.get(f"/api/mail/mensajes/{m1.id}", headers=auth_headers).status_code == 200  # already read
+        assert client.get(f"/api/mail/mensajes/{datos['m2'].id}", headers=auth_headers).status_code == 200  # sent
+        assert len(avisos) == 1
+
+    def test_a_failed_notice_never_breaks_the_read(self, client, db, auth_headers, ver, datos, monkeypatch):
+        def falla(*a, **k):
+            raise RuntimeError("caído")
+
+        monkeypatch.setattr(servicio, "usuarios_del_buzon", falla)
+        r = client.get(f"/api/mail/mensajes/{datos['m1'].id}", headers=auth_headers)
+        assert r.status_code == 200, r.text
+        db.refresh(datos["m1"])
+        assert datos["m1"].leido is True
 
 
 class TestSinLeer:

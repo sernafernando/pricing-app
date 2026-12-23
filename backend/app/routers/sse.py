@@ -41,7 +41,7 @@ VALID_CHANNELS = {
     "producto_color:changed",
     "publicacion_color:changed",
     "proveedores:sync",
-    "mail:nuevo",  # mail.sync stored mail or a read state changed: the open inboxes reload (no mail data in it)
+    "mail:nuevo",  # mail.sync stored mail or a read state changed: the open inboxes update (at most mail ids in it)
     "whatsapp:changed",  # messages stored or their ticks raised: ids only (`services/whatsapp/live.py`)
 }
 

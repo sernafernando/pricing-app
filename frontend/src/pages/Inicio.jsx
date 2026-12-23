@@ -3,6 +3,8 @@ import { Link } from 'react-router-dom';
 import { CheckSquare, ClipboardList, Mail, MessageCircle } from 'lucide-react';
 import api from '../services/api';
 import { usePermisos } from '../contexts/PermisosContext';
+import { useResync } from '../hooks/useResync';
+import { useSSEChannel } from '../hooks/useSSEChannel';
 import { SCREENS } from '../registry/screenCatalog';
 import styles from './Inicio.module.css';
 
@@ -16,8 +18,9 @@ const esFinDeSemana = (dia) => [0, 6].includes(new Date(`${dia}T12:00:00Z`).getU
 /**
  * Reads one part: `null` while loading, `{datos}` when it answered, `{fallo: true}` on a server or network failure, and
  * `{oculto: true}` when the API refuses or does not exist yet (any 4xx: not deployed, no permission, no Odoo key).
+ * A new `version` reads it again, in place: a failure then keeps what it showed, a refusal hides it.
  */
-function useParte(pedir, activa) {
+function useParte(pedir, activa, version = 0) {
   const [estado, setEstado] = useState(null);
   useEffect(() => {
     if (!activa) return undefined;
@@ -27,14 +30,15 @@ function useParte(pedir, activa) {
       .catch((e) => {
         if (!vigente) return;
         const status = e?.response?.status;
-        setEstado(status >= 400 && status < 500 ? { oculto: true } : { fallo: true });
+        const nuevo = status >= 400 && status < 500 ? { oculto: true } : { fallo: true };
+        setEstado((previo) => (previo?.datos && nuevo.fallo ? previo : nuevo));
       });
     return () => {
       vigente = false;
     };
     // The request is fixed for the page's life.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activa]);
+  }, [activa, version]);
   return estado;
 }
 
@@ -79,9 +83,14 @@ export default function Inicio() {
   const tareas = useParte(() => api.get('/odoo/tareas/mias'), conTareas);
   const actividad = useParte(() => api.get(`/crm/actividad/${hoy}`), conActividad);
   // Owner 15/12: the unread received mail of the mailboxes the user sees (the API applies the Mail inbox's rule).
+  // It follows the inbox live: a mail read here, in another tab or by someone else changes the number (owner 23/12).
+  const [versionMail, setVersionMail] = useState(0);
+  const releerMail = useResync(() => setVersionMail((v) => v + 1));
+  useSSEChannel('mail:nuevo', releerMail, { enabled: conMail, onOpen: releerMail });
   const mail = useParte(
     () => api.get('/mail/mensajes', { params: { carpeta: 'recibidos', no_leidos: true, limit: MAILS_A_MOSTRAR } }),
     conMail,
+    versionMail,
   );
 
   return (

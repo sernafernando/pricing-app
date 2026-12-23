@@ -18,7 +18,8 @@ of the folder, leaving alone the mail still pending, so a mail opened during the
 
 The send stores its own copy of a sent mail (`envio.guardar_en_enviados`) through `guardar`, which takes a per-folder
 lock: whichever of the send and the sync stores the message second finds it by UID or Message-ID. A pass that stores
-new mail or changes a read state tells the open inboxes to reload (SSE `CANAL_SSE`, no mail data in the event).
+new mail or changes a read state tells the open inboxes to reload (SSE `CANAL_SSE`, no mail data in the event;
+`avisos` sends the id of a mail just read).
 
 A new UIDVALIDITY (the server renumbered the folder) starts the folder over; a message already stored under the same
 Message-ID in that folder is not stored again. The password is decrypted per mailbox right before the login and no

@@ -26,6 +26,8 @@ import FirmaForm from '../components/mail/FirmaForm';
 import ModalTesla from '../components/ModalTesla';
 import { useAuthStore } from '../store/authStore';
 import { usePermisos } from '../contexts/PermisosContext';
+import { useMailUnread } from '../hooks/useMailUnread';
+import { useResync } from '../hooks/useResync';
 import { useSSEChannel } from '../hooks/useSSEChannel';
 import styles from './MailBandeja.module.css';
 
@@ -86,7 +88,19 @@ export default function MailBandeja() {
   // Bumped when mail.sync stores mail or a read state changes (SSE), and after a send: the list reloads in place,
   // keeping the folder, the open mail and the scroll (owner 15/12: "no actualiza sola la sección").
   const [version, setVersion] = useState(0);
-  useSSEChannel('mail:nuevo', () => setVersion((v) => v + 1));
+  // Every folder of my mailboxes and every unread circle (mail-todas-las-carpetas S2), shared with the rest of the app.
+  const conteo = useMailUnread();
+  const marcarLeidos = (ids) =>
+    setPagina((p) => ({ ...p, mensajes: p.mensajes.map((m) => (ids.includes(m.id) ? { ...m, leido: true } : m)) }));
+  // Back from a hidden tab or a lost channel: list and circles together.
+  const ponerseAlDia = useResync(() => setVersion((v) => v + 1));
+  const alLlegar = (evento) => {
+    if (evento?.data?.hint === 'leido') {
+      // Someone (or my other tab) read a mail: its row, never the whole list.
+      marcarLeidos(evento.data.ids || []);
+    } else setVersion((v) => v + 1);
+  };
+  useSSEChannel('mail:nuevo', alLlegar, { onOpen: ponerseAlDia });
   const [abierto, setAbierto] = useState(null);
   const [error, setError] = useState(null);
 
@@ -96,15 +110,6 @@ export default function MailBandeja() {
       .then(({ data }) => setBuzones(data || []))
       .catch(() => setError('No se pudieron cargar tus buzones'));
   }, []);
-
-  // Every folder of my mailboxes with its unread count (mail-todas-las-carpetas S2); reloads with the list.
-  const [carpetasServidor, setCarpetasServidor] = useState([]);
-  useEffect(() => {
-    api
-      .get('/mail/carpetas')
-      .then(({ data }) => setCarpetasServidor(data || []))
-      .catch(() => setCarpetasServidor([])); // the fixed views keep working without the tree
-  }, [version]);
 
   useEffect(() => {
     const ordenados = { ...parametros(filtros), offset, limit: LIMITE };
@@ -156,22 +161,25 @@ export default function MailBandeja() {
     setFiltros((f) => ({ ...f, ...cambio }));
   };
 
+  // A bulk action's change in the unread circles, before the server answers.
+  const anticiparAccion = (url, { ids, leido, carpeta }) =>
+    conteo.anticipar(
+      pagina.mensajes.filter((m) => ids.includes(m.id)),
+      { leido, carpeta, borrar: url.endsWith('/borrar') },
+    );
+
   const abrir = async (id) => {
+    const fila = pagina.mensajes.find((m) => m.id === id);
+    const terminar = fila?.leido === true ? null : conteo.anticipar(fila ? [fila] : [], { leido: true });
     try {
       const { data } = await api.get(`/mail/mensajes/${id}`);
       setAbierto(data);
       setError(null);
       // Opening it marks it read (the server gets its \Seen on the next sync): the list shows it without a reload.
-      setPagina((p) => {
-        const fila = p.mensajes.find((m) => m.id === id);
-        if (!fila || fila.leido !== false) return p;
-        return {
-          ...p,
-          no_leidos: Math.max(0, (p.no_leidos || 0) - (fila.entrante ? 1 : 0)),
-          mensajes: p.mensajes.map((m) => (m.id === id ? { ...m, leido: true } : m)),
-        };
-      });
+      marcarLeidos([id]);
+      terminar?.(true);
     } catch {
+      terminar?.(false);
       setError('No se pudo abrir el mail');
     }
   };
@@ -217,6 +225,7 @@ export default function MailBandeja() {
       en_respuesta_a: abierto.id,
     });
 
+  const recibidosSinLeer = conteo.recibidos(filtros.buzon_id) ?? pagina.no_leidos; // the list's own, without the tree
   const carpeta = (key, label, Icono, activo, onClick) => (
     <button
       key={label}
@@ -228,9 +237,9 @@ export default function MailBandeja() {
     >
       <Icono size={16} aria-hidden="true" />
       <span className={styles.carpetaNombre}>{label}</span>
-      {key === 'recibidos' && pagina.no_leidos > 0 && (
-        <span className={styles.contador} aria-label={`${pagina.no_leidos} sin leer`}>
-          {pagina.no_leidos}
+      {key === 'recibidos' && recibidosSinLeer > 0 && (
+        <span className={styles.contador} aria-label={`${recibidosSinLeer} sin leer`}>
+          {recibidosSinLeer}
         </span>
       )}
     </button>
@@ -291,7 +300,8 @@ export default function MailBandeja() {
               c.label,
               c.Icono,
               !borradores && !filtros.carpeta_servidor && filtros.carpeta === c.key,
-              () => filtrar({ carpeta: c.key, carpeta_servidor: '' }),
+              // "Todos" is every mailbox: a folder of the tree had chosen one (owner 23/12).
+              () => filtrar({ carpeta: c.key, carpeta_servidor: '', ...(c.key === '' && { buzon_id: '' }) }),
             ),
           )}
           <div className={styles.separador} />
@@ -300,11 +310,11 @@ export default function MailBandeja() {
             filtrar({ vinculo: filtros.vinculo ? '' : 'sin_vincular' }),
           )}
           {carpeta('borradores', 'Borradores', FileText, Boolean(borradores), verBorradores)}
-          {carpetasServidor.length > 0 && (
+          {conteo.carpetas.length > 0 && (
             <>
               <div className={styles.separador} />
               <ArbolCarpetas
-                carpetas={carpetasServidor}
+                carpetas={conteo.carpetas}
                 buzones={buzones}
                 activa={!borradores && filtros.carpeta_servidor ? { buzon_id: Number(filtros.buzon_id), nombre: filtros.carpeta_servidor } : null}
                 onElegir={(c) =>
@@ -361,6 +371,7 @@ export default function MailBandeja() {
                 buzonUnico={buzonUnico}
                 puedeEscribir={puedeEscribir}
                 puedeVincular={puedeVincular}
+                onAntes={anticiparAccion}
                 onHecho={(data) => {
                   setSeleccion(new Set((data.fallidos || []).map((f) => f.id))); // what failed stays selected
                   setVersion((v) => v + 1);
@@ -471,6 +482,7 @@ export default function MailBandeja() {
               onEnviado={(data) => {
                 setBorradores(null);
                 setVersion((v) => v + 1); // the sent mail is already in Enviados
+                conteo.pedir();
                 // Stay open while it offers to mark the customer's unanswered WhatsApp chats.
                 if (!data.whatsapp_sin_responder?.length) cierre.current = setTimeout(() => setRedactando(null), 1500);
               }}

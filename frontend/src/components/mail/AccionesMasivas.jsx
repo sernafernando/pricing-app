@@ -11,10 +11,11 @@ const mails = (n) => `${n} ${n === 1 ? 'mail' : 'mails'}`;
  * Mail bulk actions (handoffs/mail-acciones-masivas-tarea.md S1-S2) on the selected mail: read / unread for anyone who
  * sees it; delete and move for who can send (owner: "si puede escribir puede borrar, pero queda un log con lo
  * borrado"); link to one customer with the contact permission. Moving needs the selection to be of one mailbox.
+ * `onAntes(url, cuerpo)` runs before the request and returns `terminar(ok)`, called when it answers (the unread circles).
  * `onHecho(resultado)` gets `{ok, fallidos}` so the inbox reloads and keeps only what failed selected;
  * `onQuitados(ids)` gets the mail deleted, gone from the list; moved mail stays in Pricing, in its new folder.
  */
-export default function AccionesMasivas({ ids, buzonUnico, puedeEscribir, puedeVincular, onHecho, onQuitados, onLimpiar }) {
+export default function AccionesMasivas({ ids, buzonUnico, puedeEscribir, puedeVincular, onAntes, onHecho, onQuitados, onLimpiar }) {
   const [ocupado, setOcupado] = useState(false);
   const [confirmar, setConfirmar] = useState(null); // null | 'borrar' | {paraSiempre: ids, motivos}
   const [moviendo, setMoviendo] = useState(false);
@@ -24,8 +25,11 @@ export default function AccionesMasivas({ ids, buzonUnico, puedeEscribir, puedeV
   const correr = async (url, cuerpo) => {
     setOcupado(true);
     setAviso(null);
+    const terminar = onAntes?.(url, cuerpo);
+    let ok = false;
     try {
       const { data } = await api.post(url, cuerpo);
+      ok = true;
       const fallidos = data.fallidos || [];
       if (fallidos.length) {
         const errores = [...new Set(fallidos.map((f) => f.error))].join(' · ');
@@ -38,6 +42,7 @@ export default function AccionesMasivas({ ids, buzonUnico, puedeEscribir, puedeV
       setAviso(errorApi(e, 'No se pudo hacer la acción'));
       return null;
     } finally {
+      terminar?.(ok);
       setOcupado(false);
     }
   };
