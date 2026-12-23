@@ -112,7 +112,10 @@ def abrir_para_editar(db: Session, pedido_id: int) -> VentaPedido:
     pedido = tomar(db, pedido_id)
     _exigir_sin_efectos(db, pedido)
     pedido.estado = BORRADOR
-    _volver_a_descontar(pedido)
+    if pedido.stock_estado == NO_APLICA:
+        # That no GBP document goes with it was said of the goods it had before.
+        pedido.stock_estado = PENDIENTE
+        pedido.stock_ultimo_error = None
     return pedido
 
 
@@ -137,13 +140,6 @@ def asignar_cliente(db: Session, pedido_id: int, pricing_cust_id: int) -> VentaP
     pedido.pricing_cust_id = pricing_cust_id
     db.flush()
     return pedido
-
-
-def _volver_a_descontar(pedido: VentaPedido) -> None:
-    """That no GBP document goes with it was said of what it was before."""
-    if pedido.stock_estado == NO_APLICA:
-        pedido.stock_estado = PENDIENTE
-        pedido.stock_ultimo_error = None
 
 
 def _exigir(condicion: bool, mensaje: str) -> None:
@@ -372,8 +368,6 @@ def _llenar_factura(
     if receptor.cotizacion is None and pedido.moneda != PESOS:
         raise ValueError(f"pedido {pedido.id} is in {pedido.moneda}: its rate is missing")
     pedidas = _elegir(por_facturar(db, pedido.id), cantidades, f"pedido {pedido.id} has nothing left to invoice")
-    if _cantidades(db, VentaDocumento.pedido_id == pedido.id, NOTA_CREDITO):
-        _volver_a_descontar(pedido)
     documento.receptor_cust_id = pedido.pricing_cust_id
     documento.receptor_documento_tipo = receptor.documento_tipo
     documento.receptor_documento = receptor.documento

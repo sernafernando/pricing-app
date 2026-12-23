@@ -545,13 +545,15 @@ def test_a_corrected_pedido_discounts_its_stock_again(db) -> None:
     servicio.mover_stock(db, pedido.id, PENDIENTE, ENVIANDO, gbp_documento="remito")
 
 
-def test_a_channel_order_invoiced_again_discounts_its_stock(db) -> None:
+@pytest.mark.parametrize("cantidad", [None, Decimal(1)])
+def test_a_channel_order_invoiced_again_keeps_what_a_person_said_of_its_stock(db, cantidad) -> None:
+    """Other invoice data does not change the goods: GBP may have that sale by another way, and it would go down twice."""
     pedido = _pedido(db, canal="tn", canal_pedido="T1")
     primera = _facturar(db, pedido)
     servicio.mover_stock(db, pedido.id, PENDIENTE, NO_APLICA)
-    _acreditar(db, primera, 1)
+    _acreditar(db, primera, 1, cantidad and {pedido.lineas[0].id: cantidad})
     _facturar(db, pedido, 2)
-    assert pedido.stock_estado == PENDIENTE
+    assert pedido.stock_estado == NO_APLICA
 
 
 def test_a_channel_order_without_gbp_document_stays_so_when_first_invoiced(db) -> None:
