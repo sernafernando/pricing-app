@@ -1,4 +1,5 @@
 .container {
+  composes: fields screen from '../styles/phone.module.css';
   padding: 20px;
   max-width: 1400px;
   margin: 0 auto;
@@ -654,6 +655,7 @@
 
 /* ========== CONFIG GLOBAL SECTION ========== */
 .configRow {
+  composes: wrap from '../styles/phone.module.css';
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -695,6 +697,7 @@
 }
 
 .configValue {
+  composes: wrap from '../styles/phone.module.css';
   display: flex;
   align-items: center;
   gap: 8px;
@@ -723,4 +726,15 @@
   composes: input inputSm from '../styles/forms-tesla.css';
   width: 80px;
   text-align: right;
+}
+
+/* Phone: the pinned brand cell must be as tall as its row, which a flex cell is not. */
+@media (max-width: 768px) {
+  .table .brandName {
+    display: table-cell;
+  }
+
+  .brandName .brandId {
+    display: block;
+  }
 }

@@ -20,6 +20,7 @@ import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { X, ChevronDown, ChevronUp, Clock, ArrowRight } from 'lucide-react';
 import api from '../../services/api';
+import PhoneTable from '../../components/kit/PhoneTable';
 import styles from './DrilldownModal.module.css';
 
 const DIMENSION_LABELS = {
@@ -198,7 +199,7 @@ export default function DrilldownModal({
           )}
 
           {data && equiposCount > 0 && (
-            <div className="table-container-tesla">
+            <PhoneTable className="table-container-tesla" rowSheet={false}>
               <table className="table-tesla striped">
                 <thead className="table-tesla-head">
                   <tr>
@@ -215,7 +216,7 @@ export default function DrilldownModal({
                   ))}
                 </tbody>
               </table>
-            </div>
+            </PhoneTable>
           )}
         </div>
 

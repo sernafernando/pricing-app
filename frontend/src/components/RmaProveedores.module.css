@@ -6,6 +6,7 @@
 
 /* Header */
 .header {
+  composes: wrap from '../styles/phone.module.css';
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -300,4 +301,11 @@
 .textarea {
   resize: vertical;
   min-height: 60px;
+}
+
+@media (max-width: 768px) {
+  .searchBox {
+    flex-basis: 100%;
+    min-width: 0;
+  }
 }

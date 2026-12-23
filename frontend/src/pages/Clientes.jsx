@@ -18,6 +18,7 @@ import {
 import { useDebounce } from '../hooks/useDebounce';
 import { useQueryFilters } from '../hooks/useQueryFilters';
 import { usePermisos } from '../contexts/PermisosContext';
+import PhoneTable from '../components/kit/PhoneTable';
 import styles from './Clientes.module.css';
 import api from '../services/api';
 import ModalDetalleCliente from '../components/ModalDetalleCliente';
@@ -533,7 +534,7 @@ export default function Clientes() {
       )}
 
       {/* Table */}
-      <div className={styles.tableWrapper}>
+      <PhoneTable className={styles.tableWrapper} fixed={2} rowSheet={false}>
         {loading ? (
           <div className={styles.loading}>Cargando clientes...</div>
         ) : (
@@ -600,7 +601,7 @@ export default function Clientes() {
             </tbody>
           </table>
         )}
-      </div>
+      </PhoneTable>
 
       {/* Pagination */}
       <div className={styles.pagination}>

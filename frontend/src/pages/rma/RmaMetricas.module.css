@@ -44,6 +44,7 @@
 
 /* Date range */
 .dateRange {
+  composes: wrap from '../../styles/phone.module.css';
   display: flex;
   align-items: center;
   gap: var(--spacing-sm);
@@ -157,5 +158,12 @@
 @media (max-width: 640px) {
   .chartsGrid {
     grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 768px) {
+  .dateRange {
+    flex-shrink: 1;
+    max-width: 100%;
   }
 }

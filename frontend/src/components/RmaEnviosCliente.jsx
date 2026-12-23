@@ -24,6 +24,7 @@ import {
   Loader,
 } from 'lucide-react';
 import api from '../services/api';
+import PhoneTable from './kit/PhoneTable';
 import styles from './RmaEnviosCliente.module.css';
 
 const todayStr = () => new Date().toISOString().split('T')[0];
@@ -211,7 +212,7 @@ export default function RmaEnviosCliente() {
                 )}
 
                 {/* Items table */}
-                <div className="table-container-tesla">
+                <PhoneTable className="table-container-tesla" rowSheet={false}>
                   <table className="table-tesla striped">
                     <thead className="table-tesla-head">
                       <tr>
@@ -285,7 +286,7 @@ export default function RmaEnviosCliente() {
                       })}
                     </tbody>
                   </table>
-                </div>
+                </PhoneTable>
 
                 {/* Action bar */}
                 <div className={styles.actionBar}>

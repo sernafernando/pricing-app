@@ -9,6 +9,7 @@
 import { useState, useEffect } from 'react';
 import { Plus, Pencil, Check, X, ToggleLeft, ToggleRight, Settings } from 'lucide-react';
 import api from '../services/api';
+import PhoneTable from './kit/PhoneTable';
 import styles from './RmaAdminOpciones.module.css';
 
 const COLORES_DISPONIBLES = [
@@ -332,131 +333,133 @@ export default function RmaAdminOpciones() {
           <p>No hay opciones en esta categoría</p>
         </div>
       ) : (
-        <table className={styles.opcionesTable}>
-          <thead>
-            <tr>
-              <th>Orden</th>
-              <th>Valor</th>
-              <th>Color</th>
-              <th>Estado</th>
-              <th>Acciones</th>
-            </tr>
-          </thead>
-          <tbody>
-            {opciones
-              .sort((a, b) => a.orden - b.orden)
-              .map((opcion) => (
-                <tr key={opcion.id}>
-                  {editandoId === opcion.id ? (
-                    <>
-                      <td>
-                        <input
-                          type="number"
-                          value={editOrden}
-                          onChange={(e) => setEditOrden(parseInt(e.target.value, 10) || 0)}
-                          onKeyDown={(e) => handleKeyDown(e, () => guardarEdicion(opcion.id))}
-                          className={`${styles.inlineInput} ${styles.ordenInput}`}
-                        />
-                      </td>
-                      <td>
-                        <input
-                          type="text"
-                          value={editValor}
-                          onChange={(e) => setEditValor(e.target.value)}
-                          onKeyDown={(e) => handleKeyDown(e, () => guardarEdicion(opcion.id))}
-                          className={styles.inlineInput}
-                          autoFocus
-                        />
-                      </td>
-                      <td>
-                        <div className={styles.colorOptions}>
-                          {COLORES_DISPONIBLES.map((c) => (
-                            <button
-                              key={c.nombre}
-                              type="button"
-                              className={`${styles.colorOption} ${editColor === c.nombre ? styles.colorOptionSelected : ''}`}
-                              style={{ backgroundColor: c.hex }}
-                              onClick={() => setEditColor(c.nombre)}
-                              title={c.nombre}
-                              aria-label={`Color ${c.nombre}`}
-                            />
-                          ))}
-                        </div>
-                      </td>
-                      <td>{opcion.activo ? 'Activo' : 'Inactivo'}</td>
-                      <td>
-                        <div className={styles.rowActions}>
-                          <button
-                            className={styles.iconBtn}
-                            onClick={() => guardarEdicion(opcion.id)}
-                            title="Guardar"
-                            aria-label="Guardar cambios"
-                          >
-                            <Check size={16} />
-                          </button>
-                          <button
-                            className={styles.iconBtn}
-                            onClick={cancelarEdicion}
-                            title="Cancelar"
-                            aria-label="Cancelar edición"
-                          >
-                            <X size={16} />
-                          </button>
-                        </div>
-                      </td>
-                    </>
-                  ) : (
-                    <>
-                      <td>{opcion.orden}</td>
-                      <td className={opcion.activo ? '' : styles.estadoInactivo}>
-                        {opcion.valor}
-                      </td>
-                      <td>
-                        <span
-                          className={styles.colorBadge}
-                          style={{
-                            backgroundColor: `${getColorHex(opcion.color)}20`,
-                            color: getColorHex(opcion.color),
-                          }}
-                        >
-                          <span
-                            className={styles.colorDot}
-                            style={{ backgroundColor: getColorHex(opcion.color) }}
+        <PhoneTable rowSheet={false}>
+          <table className={styles.opcionesTable}>
+            <thead>
+              <tr>
+                <th>Orden</th>
+                <th>Valor</th>
+                <th>Color</th>
+                <th>Estado</th>
+                <th>Acciones</th>
+              </tr>
+            </thead>
+            <tbody>
+              {opciones
+                .sort((a, b) => a.orden - b.orden)
+                .map((opcion) => (
+                  <tr key={opcion.id}>
+                    {editandoId === opcion.id ? (
+                      <>
+                        <td>
+                          <input
+                            type="number"
+                            value={editOrden}
+                            onChange={(e) => setEditOrden(parseInt(e.target.value, 10) || 0)}
+                            onKeyDown={(e) => handleKeyDown(e, () => guardarEdicion(opcion.id))}
+                            className={`${styles.inlineInput} ${styles.ordenInput}`}
                           />
-                          {opcion.color || 'sin color'}
-                        </span>
-                      </td>
-                      <td>
-                        <span className={opcion.activo ? styles.estadoActivo : styles.estadoInactivo}>
-                          {opcion.activo ? 'Activo' : 'Inactivo'}
-                        </span>
-                      </td>
-                      <td>
-                        <div className={styles.rowActions}>
-                          <button
-                            className={styles.iconBtn}
-                            onClick={() => iniciarEdicion(opcion)}
-                            title="Editar"
-                            aria-label="Editar opción"
+                        </td>
+                        <td>
+                          <input
+                            type="text"
+                            value={editValor}
+                            onChange={(e) => setEditValor(e.target.value)}
+                            onKeyDown={(e) => handleKeyDown(e, () => guardarEdicion(opcion.id))}
+                            className={styles.inlineInput}
+                            autoFocus
+                          />
+                        </td>
+                        <td>
+                          <div className={styles.colorOptions}>
+                            {COLORES_DISPONIBLES.map((c) => (
+                              <button
+                                key={c.nombre}
+                                type="button"
+                                className={`${styles.colorOption} ${editColor === c.nombre ? styles.colorOptionSelected : ''}`}
+                                style={{ backgroundColor: c.hex }}
+                                onClick={() => setEditColor(c.nombre)}
+                                title={c.nombre}
+                                aria-label={`Color ${c.nombre}`}
+                              />
+                            ))}
+                          </div>
+                        </td>
+                        <td>{opcion.activo ? 'Activo' : 'Inactivo'}</td>
+                        <td>
+                          <div className={styles.rowActions}>
+                            <button
+                              className={styles.iconBtn}
+                              onClick={() => guardarEdicion(opcion.id)}
+                              title="Guardar"
+                              aria-label="Guardar cambios"
+                            >
+                              <Check size={16} />
+                            </button>
+                            <button
+                              className={styles.iconBtn}
+                              onClick={cancelarEdicion}
+                              title="Cancelar"
+                              aria-label="Cancelar edición"
+                            >
+                              <X size={16} />
+                            </button>
+                          </div>
+                        </td>
+                      </>
+                    ) : (
+                      <>
+                        <td>{opcion.orden}</td>
+                        <td className={opcion.activo ? '' : styles.estadoInactivo}>
+                          {opcion.valor}
+                        </td>
+                        <td>
+                          <span
+                            className={styles.colorBadge}
+                            style={{
+                              backgroundColor: `${getColorHex(opcion.color)}20`,
+                              color: getColorHex(opcion.color),
+                            }}
                           >
-                            <Pencil size={14} />
-                          </button>
-                          <button
-                            className={styles.iconBtn}
-                            onClick={() => toggleActivo(opcion)}
-                            title={opcion.activo ? 'Desactivar' : 'Activar'}
-                            aria-label={opcion.activo ? 'Desactivar opción' : 'Activar opción'}
-                          >
-                            {opcion.activo ? <ToggleRight size={16} /> : <ToggleLeft size={16} />}
-                          </button>
-                        </div>
-                      </td>
-                    </>
-                  )}
-                </tr>
-              ))}
-          </tbody>
-        </table>
+                            <span
+                              className={styles.colorDot}
+                              style={{ backgroundColor: getColorHex(opcion.color) }}
+                            />
+                            {opcion.color || 'sin color'}
+                          </span>
+                        </td>
+                        <td>
+                          <span className={opcion.activo ? styles.estadoActivo : styles.estadoInactivo}>
+                            {opcion.activo ? 'Activo' : 'Inactivo'}
+                          </span>
+                        </td>
+                        <td>
+                          <div className={styles.rowActions}>
+                            <button
+                              className={styles.iconBtn}
+                              onClick={() => iniciarEdicion(opcion)}
+                              title="Editar"
+                              aria-label="Editar opción"
+                            >
+                              <Pencil size={14} />
+                            </button>
+                            <button
+                              className={styles.iconBtn}
+                              onClick={() => toggleActivo(opcion)}
+                              title={opcion.activo ? 'Desactivar' : 'Activar'}
+                              aria-label={opcion.activo ? 'Desactivar opción' : 'Activar opción'}
+                            >
+                              {opcion.activo ? <ToggleRight size={16} /> : <ToggleLeft size={16} />}
+                            </button>
+                          </div>
+                        </td>
+                      </>
+                    )}
+                  </tr>
+                ))}
+            </tbody>
+          </table>
+        </PhoneTable>
       )}
     </div>
   );

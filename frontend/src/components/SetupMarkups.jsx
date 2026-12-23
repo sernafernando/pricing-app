@@ -7,6 +7,7 @@ import SearchInput from './SearchInput';
 import { Check, CreditCard, Pencil, Store, X } from 'lucide-react';
 import MarkupMarcasMasivo from './MarkupMarcasMasivo';
 import { claveMarca, formatoNumero } from './claveMarca';
+import PhoneTable from './kit/PhoneTable';
 import styles from './SetupMarkups.module.css';
 
 export default function SetupMarkups() {
@@ -601,7 +602,7 @@ export default function SetupMarkups() {
             <p>Cargando marcas...</p>
           </div>
         ) : (
-          <div className={styles.tableContainer}>
+          <PhoneTable className={styles.tableContainer} fixed={2} rowSheet={false}>
             <table className={styles.table}>
               <thead>
                 <tr>
@@ -775,7 +776,7 @@ export default function SetupMarkups() {
                 )}
               </tbody>
             </table>
-          </div>
+          </PhoneTable>
         )}
       </div>
 
@@ -862,7 +863,7 @@ export default function SetupMarkups() {
         ) : productosConMarkup.length === 0 ? (
           <div className={styles.noData}>No hay productos con markup individual</div>
         ) : (
-          <div className={styles.tableContainer}>
+          <PhoneTable className={styles.tableContainer} fixed={2} rowSheet={false}>
             <table className={styles.table}>
               <thead>
                 <tr>
@@ -976,7 +977,7 @@ export default function SetupMarkups() {
                 ))}
               </tbody>
             </table>
-          </div>
+          </PhoneTable>
         )}
       </div>
 

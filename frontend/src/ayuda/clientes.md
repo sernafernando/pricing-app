@@ -45,6 +45,8 @@ Si no hay coincidencias, la tabla muestra **No se encontraron clientes**.
 
 Abajo está la paginación: a la izquierda ves el rango y el total (por ejemplo, **1–50 de 120**), en el medio los botones de primera página, anterior, siguiente y última, y a la derecha **Por página:** con las opciones **25**, **50**, **100** y **200**. Si no hay resultados, dice **Sin resultados**.
 
+En el **celular**, corré la tabla de costado para ver las demás columnas: el **Nombre** queda siempre a la vista. Tocá el nombre para abrir la ficha del cliente.
+
 ## Botones y acciones
 
 ### Crear en Odoo

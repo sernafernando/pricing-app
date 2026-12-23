@@ -1,6 +1,7 @@
 /* Clientes ABM - CF Design System */
 
 .container {
+  composes: screen from '../styles/phone.module.css';
   padding: var(--spacing-lg);
   max-width: 1600px;
   margin: 0 auto;
@@ -37,6 +38,7 @@
 }
 
 .headerActions {
+  composes: wrap from '../styles/phone.module.css';
   display: flex;
   gap: var(--spacing-sm);
   align-items: center;
@@ -428,6 +430,7 @@
 }
 
 .modalContent {
+  composes: modal screen from '../styles/phone.module.css';
   background: var(--cf-bg-card);
   border: 1px solid var(--cf-border-subtle);
   border-radius: var(--radius-xl);
