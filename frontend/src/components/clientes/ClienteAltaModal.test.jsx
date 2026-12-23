@@ -616,6 +616,22 @@ describe('ClienteAltaModal: a create to be confirmed in GBP', () => {
     expect(screen.queryByRole('button', { name: 'Crear cliente' })).toBeNull();
   });
 
+  it('the document cannot change while GBP is being asked', async () => {
+    altaPendiente = true;
+    let responder;
+    api.post.mockImplementation(() => new Promise((resolve) => (responder = resolve)));
+    const user = userEvent.setup();
+    renderModal();
+    await buscar(user);
+    await user.click(await screen.findByRole('button', { name: 'Revisar en GBP' }));
+
+    expect(screen.getByLabelText('Número de documento')).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Buscar' })).toBeDisabled();
+    responder({ data: revision });
+    expect(await screen.findByRole('button', { name: 'Liberar documento' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Número de documento')).toBeEnabled();
+  });
+
   it('typing another document hides it', async () => {
     altaPendiente = true;
     const user = userEvent.setup();

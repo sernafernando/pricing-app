@@ -328,6 +328,7 @@ export default function ClienteAltaModal({ isOpen = true, onClose, onCreated, on
     );
   } else {
     const enDocumento = paso === 'documento';
+    const resolviendo = ocupado && pendiente !== null;
     cuerpo = (
       <div className={styles.form}>
         {!habilitada && (
@@ -336,7 +337,7 @@ export default function ClienteAltaModal({ isOpen = true, onClose, onCreated, on
         <div className={styles.documento}>
           <label className={styles.campo}>
             <span className={styles.required}>Tipo de documento</span>
-            <select className={styles.select} value={tipo} onChange={(e) => setTipo(e.target.value)} disabled={!enDocumento}>
+            <select className={styles.select} value={tipo} onChange={(e) => setTipo(e.target.value)} disabled={!enDocumento || resolviendo}>
               {opciones.tipos_documento.map((t) => (
                 <option key={t} value={t}>
                   {t}
@@ -354,7 +355,7 @@ export default function ClienteAltaModal({ isOpen = true, onClose, onCreated, on
                 setPendiente(null);
               }}
               onKeyDown={(e) => e.key === 'Enter' && enDocumento && numero.trim() && buscar()}
-              disabled={!enDocumento}
+              disabled={!enDocumento || resolviendo}
               inputMode="numeric"
               autoFocus
             />
@@ -378,7 +379,13 @@ export default function ClienteAltaModal({ isOpen = true, onClose, onCreated, on
         )}
 
         {enDocumento && pendiente && (
-          <AltaPendiente documento={documento} mensaje={pendiente.mensaje} onVinculado={vinculado} onLiberado={liberado} />
+          <AltaPendiente
+            documento={documento}
+            mensaje={pendiente.mensaje}
+            onVinculado={vinculado}
+            onLiberado={liberado}
+            onOcupado={setOcupado}
+          />
         )}
 
         {!enDocumento && padron && (

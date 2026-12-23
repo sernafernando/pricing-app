@@ -59,14 +59,16 @@ function Revision({ revision, ocupado, onVincular, onLiberar }) {
  *
  * - `onVinculado(cliente)`: the customer is in Pricing (`{cust_id, nombre, documento, odoo_estado}`).
  * - `onLiberado()`: the document is free again.
+ * - `onOcupado(ocupado)`: a request is running: the document must not change meanwhile.
  */
-export default function AltaPendiente({ documento, mensaje, onVinculado, onLiberado }) {
+export default function AltaPendiente({ documento, mensaje, onVinculado, onLiberado, onOcupado }) {
   const [revision, setRevision] = useState(null);
   const [ocupado, setOcupado] = useState(false);
   const [error, setError] = useState(null);
 
   const ejecutar = async (accion, porDefecto) => {
     setOcupado(true);
+    onOcupado?.(true);
     setError(null);
     try {
       await accion();
@@ -76,6 +78,7 @@ export default function AltaPendiente({ documento, mensaje, onVinculado, onLiber
       setError(motivo(e, porDefecto));
     } finally {
       setOcupado(false);
+      onOcupado?.(false);
     }
   };
 
@@ -89,7 +92,7 @@ export default function AltaPendiente({ documento, mensaje, onVinculado, onLiber
     ejecutar(async () => {
       const { data } = await api.post('/clientes/alta/pendiente/resolver', { documento, ...cuerpo });
       if (data.resultado === 'vinculado') onVinculado(data.cliente);
-      else onLiberado();
+      else await onLiberado();
     }, ERROR_RESOLVER);
 
   return (
