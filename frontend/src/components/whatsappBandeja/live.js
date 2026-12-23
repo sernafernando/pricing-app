@@ -82,20 +82,25 @@ export function mergeRows(rows, asked, incoming, { hasMore = false } = {}) {
   return [...rest, ...fresh].sort(newestFirst);
 }
 
-/** The first page asked again after a disconnection, on top of the longer list already loaded. */
-export function mergePage(rows, page) {
+/**
+ * The first page asked again (after a disconnection or a change), in place of the rows it covers: one that is not in it
+ * no longer matches the filter. When more exist than it brings, the rows loaded after its last one stay.
+ */
+export function mergePage(rows, page, { total }) {
   const previous = new Map(rows.map((r) => [r.chat_id, r]));
   const fresh = page.map((r) => (same(previous.get(r.chat_id), r) ? previous.get(r.chat_id) : r));
   const ids = new Set(page.map((r) => r.chat_id));
-  return [...fresh, ...rows.slice(page.length).filter((r) => !ids.has(r.chat_id))];
+  const last = page.at(-1);
+  const rest = last && total > page.length ? rows.filter((r) => !ids.has(r.chat_id) && newestFirst(r, last) > 0) : [];
+  return [...fresh, ...rest];
 }
 
 /**
  * One read at a time for what the events name: the first goes out at once, the ones that arrive meanwhile (a burst of
  * ticks) go together in the next, at least `gapMs` later. Idle = no requests. `read({ ids, resync })` returns a
- * promise; when it fails, the same ids are asked again (2 s, then up to 30 s apart).
+ * promise (at most `maxIds` at once); when it fails, the same ids are asked again (2 s, then up to 30 s apart).
  */
-export function createLiveReader({ read, gapMs }) {
+export function createLiveReader({ read, gapMs, maxIds = 200 }) {
   let ids = new Set();
   let resync = false;
   let ready = false;
@@ -114,7 +119,7 @@ export function createLiveReader({ read, gapMs }) {
     timer = null;
     running = true;
     last = Date.now();
-    const taken = { ids: [...ids].slice(0, 200), resync };
+    const taken = { ids: [...ids].slice(0, maxIds), resync };
     taken.ids.forEach((id) => ids.delete(id));
     resync = false;
     try {

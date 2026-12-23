@@ -66,11 +66,19 @@ describe('the list', () => {
   });
 
   it('refreshes the first page over a longer list', () => {
-    const merged = mergePage(rows, [row(3, 40), { ...rows[0] }]);
+    const merged = mergePage(rows, [row(3, 40), { ...rows[0] }], { total: 2 });
     expect(ids(merged)).toEqual([3, 1]);
     expect(merged[1]).toBe(rows[0]);
-    expect(ids(mergePage([...rows, row(4, 6)], [row(9, 50), { ...rows[0] }, { ...rows[1] }]))).toEqual([9, 1, 2, 4]);
+    expect(ids(mergePage([...rows, row(4, 6)], [row(9, 50), { ...rows[0] }, { ...rows[1] }], { total: 5 }))).toEqual([9, 1, 2, 3, 4]);
   });
+});
+
+it('the page drops the chats the filter no longer matches, wherever they were', () => {
+  const rows = [row(1, 9), row(2, 8), row(3, 7)];
+  expect(mergePage([rows[0]], [], { total: 0 })).toEqual([]);
+  expect(ids(mergePage(rows, [rows[0], rows[1]], { total: 2 }))).toEqual([1, 2]);
+  // more rows exist than the page brings: only what comes after its last one stays
+  expect(ids(mergePage(rows, [rows[1]], { total: 8 }))).toEqual([2, 3]);
 });
 
 describe('createLiveReader', () => {
@@ -96,6 +104,15 @@ describe('createLiveReader', () => {
     expect(read).toHaveBeenLastCalledWith({ ids: [2, 3, 4, 5, 6], resync: false });
     await pass(600000);
     expect(read).toHaveBeenCalledTimes(2);
+  });
+
+  it('never asks for more ids at once than one answer brings', async () => {
+    const read = vi.fn().mockResolvedValue();
+    const reader = createLiveReader({ read, gapMs: 1000, maxIds: 2 });
+    reader.changed([1, 2, 3]);
+    reader.setReady(true);
+    await pass(1000);
+    expect(read.mock.calls.map(([p]) => p.ids)).toEqual([[1, 2], [3]]);
   });
 
   it('asks again for what a failed read left out', async () => {

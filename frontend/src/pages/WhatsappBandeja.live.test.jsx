@@ -84,7 +84,8 @@ beforeEach(() => {
     const p = config?.params ?? {};
     if (url === '/whatsapp/chats') {
       const pedidas = p.chat_ids?.split(',').map(Number);
-      const items = [...server.chats].sort((a, b) => b.ultimo_mensaje.localeCompare(a.ultimo_mensaje));
+      const filtrados = server.chats.filter((c) => !p.filtro || !server.filtra || server.filtra(c));
+      const items = filtrados.sort((a, b) => b.ultimo_mensaje.localeCompare(a.ultimo_mensaje));
       return {
         data: {
           items: pedidas ? items.filter((c) => pedidas.includes(c.chat_id)) : items,
@@ -229,6 +230,31 @@ describe('WhatsappBandeja live', () => {
     await emit({ chats: [{ chat_id: 1, message_ids: [13], new: true }] });
     expect(await screen.findByRole('alert')).toHaveTextContent('Chat no encontrado');
     expect(within(conv).queryByText('Tercero')).not.toBeInTheDocument();
+  });
+
+  it('a chat that left the filter goes from the list, and the open one keeps its header up to date', async () => {
+    const { user, conv } = await abrir();
+    server.chats = [chat(1, 'Martín', { sin_responder_desde: '2026-12-03T13:42:00Z' })];
+    server.filtra = (c) => c.sin_responder_desde;
+    await user.click(screen.getByRole('button', { name: /Sin responder/ }));
+    const lista = screen.getByRole('region', { name: 'Chats' });
+    await waitFor(() => expect(lista.querySelectorAll('li')).toHaveLength(1));
+    await reopen();
+    const listo = { name: /Listo \(no requiere respuesta\)/ };
+    expect(await within(conv).findByRole('button', listo)).toBeInTheDocument();
+    server.chats = [chat(1, 'Martín')]; // answered from the phone
+    await llega(mensaje(13, 'Ya te contesté', { de_mi: true, ack: 1 }));
+    await waitFor(() => expect(lista.querySelectorAll('li')).toHaveLength(0), { timeout: 4000 });
+    await waitFor(() => expect(within(conv).queryByRole('button', listo)).not.toBeInTheDocument());
+  });
+
+  it('a reconnection also drops the last chat that no longer matches', async () => {
+    await abrir();
+    const lista = screen.getByRole('region', { name: 'Chats' });
+    server.chats = server.chats.slice(0, 2);
+    await reopen();
+    await waitFor(() => expect(lista.querySelectorAll('li')).toHaveLength(2));
+    expect(within(lista).queryByRole('button', { name: /Pedro/ })).not.toBeInTheDocument();
   });
 
   it('moves only the affected row of the list, with the counts', async () => {

@@ -229,9 +229,13 @@ class SSEConnectionManager:
 
     def _end_streams(self) -> None:
         for conn in list(self._connections.values()):
-            if conn.queue.full():  # the end must fit; the client catches up when it reconnects
-                conn.queue.get_nowait()
-            conn.queue.put_nowait(None)
+            self._end_stream(conn)
+
+    @staticmethod
+    def _end_stream(conn: _ClientConnection) -> None:
+        if conn.queue.full():  # the end must fit; the client catches up when it reconnects
+            conn.queue.get_nowait()
+        conn.queue.put_nowait(None)
 
     def register(self, channels: list[str]) -> tuple[str, asyncio.Queue]:
         """
@@ -244,10 +248,7 @@ class SSEConnectionManager:
         """
         while len(self._connections) >= self._max_connections:
             oldest_id, oldest_conn = self._connections.popitem(last=False)
-            try:
-                oldest_conn.queue.put_nowait(None)  # Signal to close
-            except asyncio.QueueFull:
-                pass
+            self._end_stream(oldest_conn)
             logger.warning(
                 "SSE: evicted oldest connection %s (capacity=%d)",
                 oldest_id,
@@ -285,10 +286,11 @@ class SSEConnectionManager:
                 try:
                     conn.queue.put_nowait(sse_payload)
                 except asyncio.QueueFull:
-                    logger.warning(
-                        "SSE: queue full for client %s, dropping event",
-                        client_id,
-                    )
+                    # It fell too far behind: end its stream, so it reconnects and catches up instead of going on
+                    # with events missing.
+                    logger.warning("SSE: queue full for client %s, closing its stream", client_id)
+                    self._connections.pop(client_id, None)
+                    self._end_stream(conn)
 
     async def _redis_subscriber(self) -> None:
         """Background task: subscribe to sse:* channels and fan out to clients. A lost subscription is taken again
@@ -345,6 +347,9 @@ def close_streams_on_sigterm(manager: SSEConnectionManager, loop: asyncio.Abstra
         loop.call_soon_threadsafe(manager.close_streams)
         if callable(previous[signum]):
             previous[signum](signum, frame)
+        elif previous[signum] == signal.SIG_DFL:  # nobody else handles it: it still has to stop the process
+            signal.signal(signum, signal.SIG_DFL)
+            signal.raise_signal(signum)
 
     for signum in (signal.SIGTERM, signal.SIGINT):
         previous[signum] = signal.getsignal(signum)

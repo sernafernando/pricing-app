@@ -150,15 +150,21 @@ export default function WhatsappBandeja() {
     setDatos((actual) => ({
       ...data,
       items: resync
-        ? mergePage(actual.items, data.items)
+        ? mergePage(actual.items, data.items, { total: data.total })
         : mergeRows(actual.items, ids, data.items, { hasMore: actual.items.length < actual.total }),
     }));
     setLineas(data.lineas);
     setAhoraLista(new Date());
     const abierta = data.items.find((c) => c.chat_id === elegido);
-    if (abierta) setFilaViva(abierta);
+    if (abierta) {
+      setFilaViva(abierta);
+    } else if (elegido && (resync || ids.includes(elegido))) {
+      // The open chat is not in the filtered list (it was just answered, say): its header still follows it.
+      const sola = await api.get('/whatsapp/chats', { params: { limit: 1, offset: 0, chat_ids: String(elegido) } });
+      if (sola.data.items[0]?.chat_id === elegido) setFilaViva(sola.data.items[0]);
+    }
   };
-  const vivo = useLiveReader({ read: leer, gapMs: LIVE_GAP_MS, ready: datos != null });
+  const vivo = useLiveReader({ read: leer, gapMs: LIVE_GAP_MS, maxIds: MAX_PAGINA, ready: datos != null });
   useSSEChannel(
     LIVE_CHANNEL,
     ({ data }) => {

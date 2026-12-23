@@ -103,6 +103,22 @@ def test_a_real_server_with_an_open_stream_stops_in_seconds():
         proceso.wait()
 
 
+def test_a_client_that_fell_behind_is_ended_so_it_catches_up_instead_of_missing_events():
+    async def escenario():
+        manager = SSEConnectionManager(redis=None)
+        _, lenta = manager.register(["mail:nuevo"])
+        _, al_dia = manager.register(["mail:nuevo"])
+        for _ in range(lenta.maxsize):
+            manager._repartir("mail:nuevo", "{}")
+            al_dia.get_nowait()
+        manager._repartir("mail:nuevo", "{}")
+        manager._repartir("mail:nuevo", "{}")
+        assert [lenta.get_nowait() for _ in range(lenta.qsize())][-1] is None
+        assert al_dia.qsize() == 2 and None not in [al_dia.get_nowait(), al_dia.get_nowait()]
+
+    asyncio.run(escenario())
+
+
 class _PubSub:
     def __init__(self, redis):
         self.redis = redis
