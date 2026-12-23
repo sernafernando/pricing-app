@@ -1220,6 +1220,9 @@ def transicionar(
         HTTPException 400: transición inválida (combo estado+accion no existe).
     """
     pedido = _obtener_pedido_o_404(session, pedido_id)
+    # Dos personas a la vez: la segunda espera acá, lee el estado que dejó la primera y no repite sus efectos en la CC.
+    order_sell_ins.lock(session, pedido_id)
+    session.refresh(pedido)
 
     clave = (pedido.estado, accion)
     if clave not in TRANSICIONES_VALIDAS:
@@ -1279,8 +1282,6 @@ def transicionar(
         )
 
     revisa_sell_in = accion == "aprobar" and bool(paused(session, [pedido.id]))
-    if revisa_sell_in or nuevo_estado in ("cancelado", "rechazado"):
-        order_sell_ins.lock(session, pedido.id)
     pedido.estado = nuevo_estado
     session.flush()
     sell_in = {}
