@@ -331,14 +331,16 @@ def aplicar(
     estado = _estado(db, cust_id)
     estado.verificada_el = now
     if respuesta.resultado == SIN_PERSONA_ARCA:
-        registry.record_unknown_person(db, respuesta.candidato.documento, source=_REGISTRY_SOURCE[fuente], now=now)
+        with registry.best_effort(db):
+            registry.record_unknown_person(db, respuesta.candidato.documento, source=_REGISTRY_SOURCE[fuente], now=now)
     if respuesta.resultado is not None:  # CF_GUARDADO, CUIT_INVALIDO, SIN_PERSONA_ARCA: settled until the next period
         db.flush()
         return respuesta.resultado
 
-    registry.record_answer(
-        db, respuesta.candidato.documento, respuesta.persona or {}, source=_REGISTRY_SOURCE[fuente], now=now
-    )
+    with registry.best_effort(db):
+        registry.record_answer(
+            db, respuesta.candidato.documento, respuesta.persona or {}, source=_REGISTRY_SOURCE[fuente], now=now
+        )
     arca, motivo = AfipService.derivar_condicion_iva(respuesta.persona or {})
     if arca is None or arca == CONDICION_CONSUMIDOR_FINAL_ARCA:
         db.flush()
@@ -362,7 +364,8 @@ def aplicar(
     propio = db.get(OdooCliente, cust_id)
     if propio is not None:
         propio.condicion_fiscal = nueva
-    registry.close_for_customer(db, cust_id)
+    with registry.best_effort(db):
+        registry.close_for_customer(db, cust_id)
     db.add(
         ClienteCondicionIvaHistorial(
             cust_id=cust_id,

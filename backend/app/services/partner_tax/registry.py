@@ -6,6 +6,8 @@ Every path that gets an answer from ARCA stores it here. Nothing here commits, e
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, Optional
@@ -13,8 +15,10 @@ from typing import Any, Optional
 from sqlalchemy import delete
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from app.core.logging import get_logger
 from app.models.partner_tax_status import (
     CONFIG_ID,
     CUSTOMER,
@@ -27,8 +31,14 @@ from app.models.partner_tax_status import (
 )
 from app.services.afip_service import IMPUESTO_MONOTRIBUTO, AfipService, validar_cuit
 
+logger = get_logger(__name__)
+
+# What storing an answer can raise: the database, or an answer with an unexpected shape.
+STORE_ERRORS = (SQLAlchemyError, TypeError, ValueError, KeyError, AttributeError)
+
 # `last_error` / `vat_reason` when ARCA did not answer, or does not know the CUIT.
 ERROR_ARCA = "error_arca"
+ERROR_INVALID_ANSWER = "respuesta_invalida"
 REASON_UNKNOWN_PERSON = "ARCA no conoce este CUIT"
 
 # Prefixes of a real person or company. Foreign country CUITs (50, 51, 55) and fillers such as 00000000000, which pass
@@ -89,6 +99,17 @@ def normalize_cuit(value: Optional[str]) -> Optional[str]:
     loaded under other types, and other documents under CUIT."""
     digits = re.sub(r"[^0-9]", "", value or "")
     return digits if len(digits) == 11 and digits[:2] in _PREFIXES and validar_cuit(digits) else None
+
+
+@contextmanager
+def best_effort(db: Session) -> Iterator[None]:
+    """For the flows that store their answer here as a side effect: a failure undoes only this block (a savepoint),
+    never the caller's own work. Logs the class only, since a database error's text can carry a CUIT."""
+    try:
+        with db.begin_nested():
+            yield
+    except STORE_ERRORS as error:
+        logger.warning("partner_tax: the answer was not stored in the registry (%s)", type(error).__name__)
 
 
 def ensure_rows(db: Session, cuits: list[str]) -> None:

@@ -106,6 +106,33 @@ describe('PadronArca', () => {
     );
   });
 
+  it('keeps the filter chosen while a mark was being saved', async () => {
+    let terminar;
+    padronArcaAPI.marcar.mockReturnValue(new Promise((resolve) => (terminar = resolve)));
+    render(<PadronArca />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Marcar revisada' }));
+    fireEvent.change(screen.getByLabelText('Tipo'), { target: { value: 'supplier' } });
+    await waitFor(() => expect(padronArcaAPI.revisiones).toHaveBeenCalledTimes(2));
+
+    terminar({ data: {} });
+
+    await waitFor(() => expect(padronArcaAPI.revisiones).toHaveBeenCalledTimes(3));
+    expect(padronArcaAPI.revisiones).toHaveBeenLastCalledWith(
+      expect.objectContaining({ partner_type: 'supplier', page: 1 }),
+    );
+  });
+
+  it('goes back one page after marking the only row of the last page', async () => {
+    padronArcaAPI.revisiones.mockResolvedValue(lista([FILA], 51));
+    render(<PadronArca />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Página siguiente' }));
+    await waitFor(() => expect(padronArcaAPI.revisiones).toHaveBeenLastCalledWith(expect.objectContaining({ page: 2 })));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Marcar revisada' }));
+
+    await waitFor(() => expect(padronArcaAPI.revisiones).toHaveBeenLastCalledWith(expect.objectContaining({ page: 1 })));
+  });
+
   it('is read-only without the permission, and says that customers are hidden', async () => {
     padronArcaAPI.estado.mockResolvedValue({ data: { ...ESTADO, can_manage: false, can_see_customers: false } });
     render(<PadronArca />);

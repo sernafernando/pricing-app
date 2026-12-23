@@ -556,10 +556,11 @@ class ProveedoresService:
 
             # The own tax registry keeps ARCA's answer per CUIT, and its review list any difference.
             now = datetime.now(UTC)
-            registry.record_answer(self.db, prov.cuit, persona, source=SOURCE_SUPPLIER, now=now)
-            cuit = registry.normalize_cuit(prov.cuit)
-            if cuit:
-                review.compare(self.db, [cuit], now=now)
+            with registry.best_effort(self.db):
+                registry.record_answer(self.db, prov.cuit, persona, source=SOURCE_SUPPLIER, now=now)
+                cuit = registry.normalize_cuit(prov.cuit)
+                if cuit:
+                    review.compare(self.db, [cuit], now=now)
 
             self.db.commit()
             self.db.refresh(datos)

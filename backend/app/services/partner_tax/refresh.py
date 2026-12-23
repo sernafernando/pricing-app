@@ -62,8 +62,8 @@ class NightSummary:
     arca_down: bool = False
 
 
-def active_cuits(db: Session, *, today: date, active_days: int) -> set[str]:
-    """The CUITs of the partners with movement in the last `active_days` days. A document that is not a CUIT ARCA can
+def active_numbers(db: Session, *, today: date, active_days: int) -> dict[str, set[str]]:
+    """The CUITs of the partners with movement in the last `active_days` days, each with how it is written. A document that is not a CUIT ARCA can
     be asked for is left out, whatever type it was loaded with."""
     since = datetime.combine(today - timedelta(days=active_days), datetime.min.time())
     customers = (
@@ -92,14 +92,19 @@ def active_cuits(db: Session, *, today: date, active_days: int) -> set[str]:
         Proveedor.cuit.is_not(None),
         or_(Proveedor.supp_id.in_(purchases), Proveedor.id.in_(orders)),
     )
-    numbers = [*db.scalars(customers), *db.scalars(suppliers)]
-    return {cuit for cuit in map(registry.normalize_cuit, numbers) if cuit}
+    found: dict[str, set[str]] = {}
+    for number in [*db.scalars(customers), *db.scalars(suppliers)]:
+        cuit = registry.normalize_cuit(number)
+        if cuit:
+            found.setdefault(cuit, set()).add(number)
+    return found
 
 
 def mark_active(db: Session, *, today: date, active_days: int, now: datetime) -> int:
     """Mark tonight's CUITs and compare them, and every CUIT already in the review list, with what is stored now: a
     condition changed since ARCA answered enters or leaves the list without asking again."""
-    cuits = sorted(active_cuits(db, today=today, active_days=active_days))
+    numbers = active_numbers(db, today=today, active_days=active_days)
+    cuits = sorted(numbers)
     for start in range(0, len(cuits), MARK_BATCH):
         batch = cuits[start : start + MARK_BATCH]
         registry.ensure_rows(db, batch)
@@ -109,7 +114,7 @@ def mark_active(db: Session, *, today: date, active_days: int, now: datetime) ->
             .values(active_on=today)
             .execution_options(synchronize_session=False)
         )
-    review.compare(db, {*cuits, *review.reviewed_cuits(db)}, now=now)
+    review.compare(db, {*cuits, *review.reviewed_cuits(db)}, now=now, written_as=numbers)
     return len(cuits)
 
 
@@ -151,6 +156,20 @@ def _store(open_session: OpenSession, cuit: str, answer: corrector.Respuesta, *,
         return True
 
 
+async def _refresh_one(open_session: OpenSession, cuit: str, afip: corrector.ConsultaPadron, now: datetime) -> bool:
+    """Ask and store one CUIT of the night. An answer that cannot be processed counts as a failure of that CUIT only;
+    with the database down, stamping it raises too and ends the run."""
+    try:
+        answer = await _ask(cuit, afip, now)
+        return _store(open_session, cuit, answer, source=SOURCE_NIGHTLY, now=now)
+    except registry.STORE_ERRORS as error:
+        logger.warning("padron.arca: an answer could not be processed (%s)", type(error).__name__)
+        with open_session() as db:
+            registry.record_error(db, cuit, now=now, error=registry.ERROR_INVALID_ANSWER)
+            db.commit()
+        return False
+
+
 async def run_night(
     open_session: OpenSession,
     *,
@@ -174,7 +193,8 @@ async def run_night(
             db.scalars(
                 select(PartnerTaxStatus.cuit)
                 .where(*due)
-                .order_by(PartnerTaxStatus.checked_at.asc().nulls_first(), PartnerTaxStatus.cuit)
+                # Last asked, last served: a CUIT that keeps failing never holds up the ones after it.
+                .order_by(PartnerTaxStatus.attempted_at.asc().nulls_first(), PartnerTaxStatus.cuit)
                 .limit(RUN_LIMIT)
             )
         )
@@ -190,9 +210,8 @@ async def run_night(
     for cuit in batch:
         if not keep_going():
             break
-        answer = await _ask(cuit, afip, started)
         summary.asked += 1
-        if _store(open_session, cuit, answer, source=SOURCE_NIGHTLY, now=now or datetime.now(UTC)):
+        if await _refresh_one(open_session, cuit, afip, now or datetime.now(UTC)):
             in_a_row = 0
         else:
             summary.failed += 1

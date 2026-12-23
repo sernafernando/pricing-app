@@ -20,6 +20,10 @@ from tests.services.partner_tax.conftest import CUIT, NOW, RI, FakeAfip, custome
 pytestmark = pytest.mark.usefixtures("fiscal_classes")
 
 
+def _broken(*args, **kwargs):
+    raise TypeError("dato privado")
+
+
 def _use(db, afip, now=NOW) -> str:
     return asyncio.run(corrector.verificar_al_usar(db, 1, fuente=corrector.FUENTE_TN_PEDIDO, afip=afip, now=now))
 
@@ -38,6 +42,14 @@ def test_the_corrector_stores_its_answer_and_closes_the_difference(db) -> None:
     assert corrector.condicion_iva_efectiva(db, [1]) == {1: "IVA Responsable Inscripto"}
 
 
+def test_a_registry_failure_does_not_stop_the_corrector(db, monkeypatch) -> None:
+    customer(db, 1)
+    monkeypatch.setattr(registry, "_record", _broken)
+
+    assert _use(db, FakeAfip({CUIT: RI})) == corrector.CORREGIDA
+    assert corrector.condicion_iva_efectiva(db, [1]) == {1: "IVA Responsable Inscripto"}
+
+
 @pytest.mark.parametrize(("ttl_days", "outcome"), [(30, corrector.RECIENTE), (5, corrector.CORREGIDA)])
 def test_the_corrector_uses_the_same_period(db, ttl_days, outcome) -> None:
     customer(db, 1)
@@ -47,8 +59,7 @@ def test_the_corrector_uses_the_same_period(db, ttl_days, outcome) -> None:
     assert _use(db, FakeAfip({CUIT: RI})) == outcome
 
 
-def test_the_supplier_button_stores_its_answer_and_lists_the_difference(db) -> None:
-    prov = supplier(db, 9)
+def _press_the_supplier_button(db, prov):
 
     async def answer(self, cuit):
         return dict(RI), "ws_sr_constancia_inscripcion"
@@ -57,8 +68,24 @@ def test_the_supplier_button_stores_its_answer_and_lists_the_difference(db) -> N
         patch.object(AfipService, "__init__", lambda self: None),
         patch.object(AfipService, "get_persona", answer),
     ):
-        datos = asyncio.run(ProveedoresService(db).consultar_afip(prov.id))
+        return asyncio.run(ProveedoresService(db).consultar_afip(prov.id))
+
+
+def test_the_supplier_button_stores_its_answer_and_lists_the_difference(db) -> None:
+    prov = supplier(db, 9)
+
+    datos = _press_the_supplier_button(db, prov)
 
     assert datos.condicion_iva == "Monotributista"
     assert db.get(PartnerTaxStatus, CUIT).source == "supplier"
     assert db.query(PartnerTaxReview).one().partner_id == prov.id
+
+
+def test_a_registry_failure_does_not_lose_the_supplier_answer(db, monkeypatch, caplog) -> None:
+    prov = supplier(db, 9, condition=None)
+    monkeypatch.setattr(registry, "_record", _broken)
+
+    datos = _press_the_supplier_button(db, prov)
+
+    assert (datos.condicion_iva, datos.ultimo_error_afip) == ("Responsable Inscripto", None)
+    assert "dato privado" not in caplog.text

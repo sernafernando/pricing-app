@@ -8,7 +8,7 @@ It only compares and lists. The stored condition of a customer is the one order 
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator
+from collections.abc import Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -43,18 +43,19 @@ def _chunks(values: list[str]) -> Iterator[list[str]]:
 
 
 def _spellings(cuits: list[str]) -> list[str]:
-    """Each CUIT as digits and as XX-XXXXXXXX-X, the two ways it is stored; both can use the column's index."""
+    """Each CUIT as digits and as XX-XXXXXXXX-X, the two usual ways it is stored; both can use the column's index."""
     return cuits + [f"{c[:2]}-{c[2:10]}-{c[10]}" for c in cuits]
 
 
-def _partners(db: Session, cuits: list[str]) -> list[_Partner]:
-    spellings = _spellings(cuits)
+def _partners(
+    db: Session, spellings: Collection[str], customer_ids: Collection[int], supplier_ids: Collection[int]
+) -> list[_Partner]:
     customers = {
         int(cust_id): normalize_cuit(number)
         for cust_id, number in db.execute(
             select(TBCustomer.cust_id, TBCustomer.cust_taxnumber).where(
                 TBCustomer.comp_id == COMP_ID,
-                TBCustomer.cust_taxnumber.in_(spellings),
+                or_(TBCustomer.cust_taxnumber.in_(spellings), TBCustomer.cust_id.in_(customer_ids)),
                 or_(TBCustomer.cust_inactive.is_(None), TBCustomer.cust_inactive.is_(False)),
             )
         )
@@ -64,7 +65,7 @@ def _partners(db: Session, cuits: list[str]) -> list[_Partner]:
     suppliers = db.execute(
         select(Proveedor.id, Proveedor.cuit, ProveedorDatosFiscales.condicion_iva)
         .join(ProveedorDatosFiscales, ProveedorDatosFiscales.proveedor_id == Proveedor.id)
-        .where(Proveedor.cuit.in_(spellings), Proveedor.activo.is_(True))
+        .where(or_(Proveedor.cuit.in_(spellings), Proveedor.id.in_(supplier_ids)), Proveedor.activo.is_(True))
     )
     for supplier_id, number, stored in suppliers:
         cuit = normalize_cuit(number)
@@ -78,26 +79,38 @@ def _differs(stored: str | None, arca: str | None) -> bool:
     return bool(stored_canonical and arca_canonical and stored_canonical != arca_canonical)
 
 
-def compare(db: Session, cuits: Iterable[str], *, now: datetime) -> int:
+def compare(
+    db: Session, cuits: Iterable[str], *, now: datetime, written_as: Mapping[str, Collection[str]] | None = None
+) -> int:
     """Bring the review rows of these CUITs up to date with what is stored now, on both sides. ARCA is not asked.
-    Returns how many differ. Flushes, never commits."""
+    `written_as`: how each CUIT is written in the partners' records, for the ones with unusual separators; a partner
+    already in the list is found by its id. Returns how many differ. Flushes, never commits."""
+    written_as = written_as or {}
     total = 0
     for batch in _chunks(sorted(set(cuits))):
-        total += _compare_batch(db, batch, now)
+        spellings = {*_spellings(batch), *(number for cuit in batch for number in written_as.get(cuit, ()))}
+        total += _compare_batch(db, batch, spellings, now)
     return total
 
 
-def _compare_batch(db: Session, cuits: list[str], now: datetime) -> int:
+def _compare_batch(db: Session, cuits: list[str], spellings: Collection[str], now: datetime) -> int:
     arca = dict(
         db.execute(
             select(PartnerTaxStatus.cuit, PartnerTaxStatus.vat_condition).where(PartnerTaxStatus.cuit.in_(cuits))
         ).all()
     )
-    different = {
-        (p.partner_type, p.partner_id): p for p in _partners(db, cuits) if _differs(p.stored, arca.get(p.cuit))
-    }
-    rows = select(PartnerTaxReview).where(PartnerTaxReview.cuit.in_(cuits))
-    for row in db.scalars(rows, execution_options={"populate_existing": True}).all():
+    listed = db.scalars(
+        select(PartnerTaxReview).where(PartnerTaxReview.cuit.in_(cuits)),
+        execution_options={"populate_existing": True},
+    ).all()
+    partners = _partners(
+        db,
+        spellings,
+        [row.partner_id for row in listed if row.partner_type == CUSTOMER],
+        [row.partner_id for row in listed if row.partner_type == SUPPLIER],
+    )
+    different = {(p.partner_type, p.partner_id): p for p in partners if _differs(p.stored, arca.get(p.cuit))}
+    for row in listed:
         if (row.partner_type, row.partner_id) not in different:
             db.delete(row)
     db.flush()

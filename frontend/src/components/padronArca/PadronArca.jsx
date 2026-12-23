@@ -147,7 +147,7 @@ function Diferencias({ puedeGestionar, veClientes }) {
   const cargar = useCallback(() => {
     const pedido = ++ultimoPedido.current;
     const { partner_type: tipo, ...resto } = filtros;
-    return padronArcaAPI
+    padronArcaAPI
       .revisiones({ ...resto, page_size: POR_PAGINA, ...(tipo && { partner_type: tipo }) })
       .then(({ data }) => {
         // A slower answer to an older filter must not replace the current one.
@@ -173,9 +173,10 @@ function Diferencias({ puedeGestionar, veClientes }) {
     setMarcando(fila.id);
     try {
       await padronArcaAPI.marcar(fila.id, fila.status === 'open' ? 'reviewed' : 'open');
-      // The last row of a page left the list: go back one page instead of showing an empty one.
-      if (lista.items.length === 1 && filtros.page > 1) setFiltros((prev) => ({ ...prev, page: prev.page - 1 }));
-      else await cargar();
+      // A new object reloads the list with the filters of now, which may have changed while this was saving. If they did
+      // not and the last row of a page left the list, go back one page instead of showing an empty one.
+      const paginaVacia = lista.items.length === 1 && filtros.page > 1;
+      setFiltros((prev) => ({ ...prev, page: prev === filtros && paginaVacia ? prev.page - 1 : prev.page }));
     } catch (err) {
       setError(mensajeError(err, 'No se pudo marcar la diferencia.'));
     } finally {
