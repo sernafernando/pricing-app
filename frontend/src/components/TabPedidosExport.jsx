@@ -7,6 +7,7 @@ import { usePermisos } from '../contexts/PermisosContext';
 import Toast from './Toast';
 import DocumentGeneratorModal from './DocumentGeneratorModal';
 import SearchInput from './SearchInput';
+import PhoneTable from './kit/PhoneTable';
 import styles from './TabPedidosExport.module.css';
 
 // Constantes de user_id del ERP
@@ -916,7 +917,7 @@ export default function TabPedidosExport() {
       ) : pedidos.length === 0 ? (
         <div className={styles.empty}>No hay pedidos con los filtros seleccionados</div>
       ) : (
-        <div className={`table-container-tesla ${styles.tableShell}`}>
+        <PhoneTable className={`table-container-tesla ${styles.tableShell}`} fixed={2} hint>
           <table className="table-tesla">
             <thead className="table-tesla-head">
               <tr>
@@ -1114,7 +1115,7 @@ export default function TabPedidosExport() {
               ))}
             </tbody>
           </table>
-        </div>
+        </PhoneTable>
       )}
 
       {/* Modal de detalle */}

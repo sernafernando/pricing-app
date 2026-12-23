@@ -26,6 +26,7 @@
 import { Fragment } from 'react';
 import EmptyState from './EmptyState';
 import LoadingBlock from './LoadingBlock';
+import PhoneTable from '../../kit/PhoneTable';
 import styles from './DataTable.module.css';
 
 /**
@@ -64,7 +65,7 @@ export default function DataTable({
   const isEmpty = !rows || rows.length === 0;
 
   return (
-    <div className={styles.tableWrapper}>
+    <PhoneTable className={styles.tableWrapper} rowSheet={!onRowClick} hint={!isEmpty}>
       <table className={styles.table} style={{ minWidth }}>
         <colgroup>
           {columns.map((col) => (
@@ -148,6 +149,6 @@ export default function DataTable({
           )}
         </tbody>
       </table>
-    </div>
+    </PhoneTable>
   );
 }

@@ -1,0 +1,95 @@
+/* A table's scroll box on a phone: it scrolls sideways inside itself, with one column pinned. Nothing here applies on a
+   computer. The doubled class wins over the page's own `overflow: hidden`, whatever the order of the stylesheets. */
+.hint {
+  margin: 0 0 var(--spacing-sm);
+  color: var(--cf-text-secondary);
+  font-size: var(--font-sm);
+}
+
+@media (max-width: 768px) {
+  .box.box {
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+  }
+
+  /* As wide as its columns need, and no more: a page's fixed width would go to the pinned column too. */
+  .box.box > table {
+    width: max-content;
+    min-width: 100%;
+  }
+
+  .box.box > table > tbody > tr > td:not([colspan], :last-child) {
+    max-width: 70vw;
+  }
+
+  .box.box[data-fixed='1'] > table > :is(thead, tbody, tfoot) > tr > :nth-child(1):not([colspan]),
+  .box.box[data-fixed='2'] > table > :is(thead, tbody, tfoot) > tr > :nth-child(2):not([colspan]),
+  .box.box[data-fixed='3'] > table > :is(thead, tbody, tfoot) > tr > :nth-child(3):not([colspan]) {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    box-sizing: border-box;
+    min-width: 96px;
+    max-width: 42vw;
+    background: var(--cf-bg-card);
+    box-shadow: 6px 0 8px -6px var(--cf-border-strong);
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .box.box[data-fixed] > table > thead > tr > :is(th, td) {
+    z-index: 2;
+  }
+
+  .box.box[data-fixed='1'] > table > thead > tr > :nth-child(1):not([colspan]),
+  .box.box[data-fixed='2'] > table > thead > tr > :nth-child(2):not([colspan]),
+  .box.box[data-fixed='3'] > table > thead > tr > :nth-child(3):not([colspan]) {
+    z-index: 3;
+    background: var(--cf-bg-hover);
+  }
+}
+
+/* The sheet's own layer, on the body: over any modal the table is in (Preparación's sit at 9999). */
+.sheetLayer {
+  position: relative;
+  z-index: 10000;
+}
+
+.fields {
+  margin: 0;
+}
+
+.field {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--spacing-md);
+  padding: 10px 0;
+  border-bottom: 1px solid var(--cf-border-subtle);
+}
+
+.field dt {
+  flex-shrink: 0;
+  max-width: 45%;
+  color: var(--cf-text-secondary);
+}
+
+.field dd {
+  margin: 0;
+  min-width: 0;
+  font-weight: var(--font-medium);
+  text-align: right;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.actions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: var(--spacing-sm);
+}
+
+.action {
+  composes: btn-tesla outline from '../../styles/buttons-tesla.css';
+  min-height: 44px;
+  white-space: normal;
+}

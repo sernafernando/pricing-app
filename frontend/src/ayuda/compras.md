@@ -14,6 +14,12 @@ Arriba dice **Compras**. Las pestañas (según permisos) son: **Pedidos**, **Ór
 
 Cada pestaña carga su propio contenido. La pestaña activa se puede cambiar por la URL (?tab=...).
 
+### En el celular
+
+- Cada tabla se corre de costado con el dedo dentro de su recuadro; la primera columna queda fija.
+- En **Pedidos**, **Órdenes de Pago**, **Cheques** y las demás listas, tocá una fila para verla completa, con todas sus columnas y sus botones.
+- En **Depósito** los datos y botones de cada pedido (**Docs**, **Coordinar retiro** y los demás) ocupan varias líneas, y las solapas de arriba se corren de costado.
+
 ## Filtros y columnas
 
 Varían por pestaña.

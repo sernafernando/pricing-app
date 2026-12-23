@@ -27,6 +27,7 @@ import ModalCheque from './ModalCheque';
 import ModalChequeras from './ModalChequeras';
 import SelectorListaModal from './_shared/SelectorListaModal';
 import selectorStyles from './_shared/SelectorListaModal.module.css';
+import PhoneTable from '../kit/PhoneTable';
 import styles from './TabCheques.module.css';
 
 /**
@@ -674,7 +675,7 @@ export default function TabCheques() {
           <p>No se encontraron cheques con los filtros actuales.</p>
         </div>
       ) : (
-        <div className={styles.tableWrapper}>
+        <PhoneTable className={styles.tableWrapper}>
           <table className={styles.table}>
             <thead>
               {vista === VISTAS.CARTERA ? (
@@ -885,7 +886,7 @@ export default function TabCheques() {
               ))}
             </tbody>
           </table>
-        </div>
+        </PhoneTable>
       )}
 
       {/* Pagination */}
@@ -938,7 +939,7 @@ export default function TabCheques() {
                 {reporte.en_cartera?.length === 0 ? (
                   <p className={styles.reporteEmpty}>Sin cheques en cartera.</p>
                 ) : (
-                  <div className={styles.tableWrapper}>
+                  <PhoneTable className={styles.tableWrapper}>
                     <table className={styles.table}>
                       <thead>
                         <tr>
@@ -965,7 +966,7 @@ export default function TabCheques() {
                         ))}
                       </tbody>
                     </table>
-                  </div>
+                  </PhoneTable>
                 )}
               </section>
 
@@ -977,7 +978,7 @@ export default function TabCheques() {
                 {reporte.a_debitar?.length === 0 ? (
                   <p className={styles.reporteEmpty}>Sin cheques a debitar.</p>
                 ) : (
-                  <div className={styles.tableWrapper}>
+                  <PhoneTable className={styles.tableWrapper}>
                     <table className={styles.table}>
                       <thead>
                         <tr>
@@ -1002,7 +1003,7 @@ export default function TabCheques() {
                         ))}
                       </tbody>
                     </table>
-                  </div>
+                  </PhoneTable>
                 )}
               </section>
 
@@ -1014,7 +1015,7 @@ export default function TabCheques() {
                 {reporte.vencidos?.length === 0 ? (
                   <p className={styles.reporteEmpty}>Sin cheques vencidos.</p>
                 ) : (
-                  <div className={styles.tableWrapper}>
+                  <PhoneTable className={styles.tableWrapper}>
                     <table className={styles.table}>
                       <thead>
                         <tr>
@@ -1041,7 +1042,7 @@ export default function TabCheques() {
                         ))}
                       </tbody>
                     </table>
-                  </div>
+                  </PhoneTable>
                 )}
               </section>
             </>

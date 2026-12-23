@@ -1,5 +1,6 @@
 /* Modal overlay — matches PedidosPreparacion.jsx modalOverlay pattern */
 .modalOverlay {
+  composes: overlay from '../styles/phone.module.css';
   position: fixed;
   inset: 0;
   z-index: 1000;
@@ -19,6 +20,7 @@
 }
 
 .modalContent {
+  composes: modal screen from '../styles/phone.module.css';
   position: relative;
   width: 100%;
   max-width: 520px;
@@ -106,6 +108,7 @@
 
 /* Body */
 .modalBody {
+  composes: modalBody from '../styles/phone.module.css';
   padding: var(--spacing-lg);
 }
 

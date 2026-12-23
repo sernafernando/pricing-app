@@ -39,6 +39,7 @@ import { ejeProcesalLabel } from './_shared/ejeProcesalLabel';
 import ModalVincularFactura from './ModalVincularFactura';
 import ModalVincularOC from './ModalVincularOC';
 import ModalCorregirPedido from './ModalCorregirPedido';
+import PhoneTable from '../kit/PhoneTable';
 import styles from './ModalPedidoDetalle.module.css';
 
 // Estados desde los que se puede corregir un pedido (feature D).
@@ -1343,7 +1344,7 @@ export default function ModalPedidoDetalle({ pedidoId, onClose }) {
                   ocBlocks.map((block) => (
                     <div key={`${block.oc_comp_id}-${block.oc_bra_id}-${block.oc_poh_id}`} className={styles.ocDetalleBlock}>
                       <h4 className={styles.ocDetalleTitle}>OC #{block.oc_poh_id}</h4>
-                      <div className={styles.tableWrapper}>
+                      <PhoneTable className={styles.tableWrapper}>
                         <table className={styles.table}>
                           <caption className="sr-only">
                             Ítems de la OC #{block.oc_poh_id} (solo lectura)
@@ -1461,7 +1462,7 @@ export default function ModalPedidoDetalle({ pedidoId, onClose }) {
                             ))}
                           </tbody>
                         </table>
-                      </div>
+                      </PhoneTable>
                     </div>
                   ))
                 ) : ocDetalle ? (
@@ -1484,7 +1485,7 @@ export default function ModalPedidoDetalle({ pedidoId, onClose }) {
                 se fueron imputando al pedido.
               </div>
             ) : (
-              <div className={styles.tableWrapper}>
+              <PhoneTable className={styles.tableWrapper} fixed={2}>
                 <table className={styles.table}>
                   <thead>
                     <tr>
@@ -1511,7 +1512,7 @@ export default function ModalPedidoDetalle({ pedidoId, onClose }) {
                     ))}
                   </tbody>
                 </table>
-              </div>
+              </PhoneTable>
             )}
 
             {/* ── Adjuntos ── */}
@@ -1531,7 +1532,7 @@ export default function ModalPedidoDetalle({ pedidoId, onClose }) {
             {(!pedido.imputaciones || pedido.imputaciones.length === 0) ? (
               <div className={styles.emptySection}>Sin imputaciones aún.</div>
             ) : (
-              <div className={styles.tableWrapper}>
+              <PhoneTable className={styles.tableWrapper} fixed={2}>
                 <table className={styles.table}>
                   <thead>
                     <tr>
@@ -1566,7 +1567,7 @@ export default function ModalPedidoDetalle({ pedidoId, onClose }) {
                     ))}
                   </tbody>
                 </table>
-              </div>
+              </PhoneTable>
             )}
 
             {/* ── Timeline de eventos (sección entera colapsable) ── */}

@@ -1,4 +1,5 @@
 .container {
+  composes: screen from '../styles/phone.module.css';
   padding: 24px;
   min-height: 100vh;
   background: var(--bg-secondary);
@@ -13,6 +14,7 @@
 
 /* Tabs */
 .tabsContainer {
+  composes: slide from '../styles/phone.module.css';
   display: flex;
   gap: 8px;
   margin-bottom: 24px;
@@ -795,7 +797,16 @@
   }
 
   .statsGrid {
-    grid-template-columns: repeat(2, 1fr);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .statCard {
+    padding: 16px 8px;
+    overflow-wrap: anywhere;
+  }
+
+  .statValue {
+    font-size: 24px;
   }
 
   .cardsContainer {
@@ -810,6 +821,7 @@
 
 /* Controles del tab */
 .tabControls {
+  composes: wrap from '../styles/phone.module.css';
   display: flex;
   gap: 10px;
   margin-bottom: 20px;
@@ -907,6 +919,7 @@
 }
 
 .modalContent {
+  composes: modal from '../styles/phone.module.css';
   background: var(--bg-primary);
   border-radius: 8px;
   width: 90%;
@@ -947,6 +960,7 @@
 }
 
 .modalBody {
+  composes: modalBody from '../styles/phone.module.css';
   padding: 20px;
 }
 
