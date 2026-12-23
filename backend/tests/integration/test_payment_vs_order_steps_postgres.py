@@ -59,7 +59,7 @@ def _payment_order(db: Session, pedido_id: int | None, amount: int = 100, number
         moneda="ARS",
         monto_total=Decimal(amount),
         modo_imputacion="especifica" if pedido_id else "a_cuenta",
-        estado="pendiente" if pedido_id else "pagado",
+        estado="pendiente",
         creado_por_id=1,
     )
     db.add(op)
@@ -211,6 +211,7 @@ def _on_account(db: Session) -> tuple[int, int]:  # noqa: F811
     """A paid payment order whose whole amount is on account: no purchase order whose turn to wait for."""
     op_id = _payment_order(db, None)
     imputaciones_service.distribuir_fifo(db, orden_pago_id=op_id, user_id=1)
+    db.get(OrdenPago, op_id).estado = "pagado"
     db.commit()
     return op_id, int(db.query(Imputacion.id).filter(Imputacion.origen_id == op_id).scalar())
 
@@ -405,3 +406,83 @@ def test_a_payment_order_edited_while_it_is_paid_is_read_again(
         _pay(op_id)(db, pedido_id)
 
     assert (refused.value.status_code, "Reintentá" in refused.value.detail) == (409, True)
+
+
+def _share(op_id: int) -> Callable[[Session, int], None]:
+    return lambda s, _: imputaciones_service.distribuir_fifo(s, orden_pago_id=op_id, user_id=1) and None
+
+
+def _allocated(db: Session, op_id: int) -> Decimal:  # noqa: F811
+    rows = db.query(Imputacion.monto_origen, Imputacion.es_reversal).filter(Imputacion.origen_id == op_id)
+    return sum((-m if back else m for m, back in rows), Decimal("0"))
+
+
+def test_a_second_click_shares_nothing_out(db: Session, pg: Engine) -> None:  # noqa: F811
+    pedido_id, op_id = _order(db, "aprobado"), _payment_order(db, None, 150)
+
+    refused = _at_once(db, pg, pedido_id, _share(op_id), _share(op_id))
+
+    assert (_statuses(refused), "ya está distribuida" in refused[0].detail) == ([409], True)
+    assert (_on(db, pedido_id), _allocated(db, op_id)) == ([False], 150)
+
+
+def test_without_orders_a_second_click_waits_too(db: Session, pg: Engine) -> None:  # noqa: F811
+    op_id = _payment_order(db, None)
+
+    refused = _at_once(db, pg, _order(db, "borrador"), _share(op_id), _share(op_id))
+
+    assert (_statuses(refused), _allocated(db, op_id)) == ([409], 100)
+
+
+def test_what_was_undone_can_be_shared_out_again(db: Session) -> None:  # noqa: F811
+    op_id = _payment_order(db, None, 150)
+    pedido_id = _order(db, "aprobado")
+    _share(op_id)(db, 0)
+    _undo_one(db, pedido_id)
+
+    _share(op_id)(db, 0)
+    db.commit()
+
+    assert _allocated(db, op_id) == 150
+
+
+@pytest.mark.parametrize("state", ["pagado", "cancelado", "anulado"])
+def test_only_a_pending_payment_order_is_shared_out(db: Session, state: str) -> None:  # noqa: F811
+    op_id = _payment_order(db, None)
+    db.get(OrdenPago, op_id).estado = state
+    db.commit()
+
+    with pytest.raises(HTTPException) as refused:
+        _share(op_id)(db, 0)
+
+    assert (refused.value.status_code, _allocated(db, op_id)) == (409, 0)
+
+
+def _shared_or_paid(db: Session) -> tuple[int, int]:  # noqa: F811
+    pedido_id = _order(db, "aprobado")
+    op_id = _payment_order(db, pedido_id, 40)
+    db.get(OrdenPago, op_id).modo_imputacion = "mixta"
+    db.commit()
+    return pedido_id, op_id
+
+
+def test_a_shared_out_payment_order_is_paid_only_after_undoing_it(db: Session, pg: Engine) -> None:  # noqa: F811
+    pedido_id, op_id = _shared_or_paid(db)
+
+    refused = _at_once(db, pg, pedido_id, _share(op_id), _pay(op_id))
+
+    assert (_statuses(refused), "ya está distribuida" in refused[0].detail) == ([409], True)
+    assert (db.get(OrdenPago, op_id).estado, _allocated(db, op_id)) == ("pendiente", 40)
+
+    _undo_one(db, pedido_id)
+    _pay(op_id)(db, pedido_id)
+    db.commit()
+    assert (db.get(OrdenPago, op_id).estado, _allocated(db, op_id)) == ("pagado", 40)
+
+
+def test_a_payment_order_paid_meanwhile_is_not_shared_out(db: Session, pg: Engine) -> None:  # noqa: F811
+    pedido_id, op_id = _shared_or_paid(db)
+
+    refused = _at_once(db, pg, pedido_id, _pay(op_id), _share(op_id))
+
+    assert (_statuses(refused), _allocated(db, op_id)) == ([409], 40)

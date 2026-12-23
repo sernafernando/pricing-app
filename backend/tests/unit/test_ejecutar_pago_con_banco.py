@@ -85,8 +85,12 @@ def _make_banco(
     return banco
 
 
-def _no_cancelled_orders(session: MagicMock) -> None:
-    """The answer of `pedidos_service.refuse_cancelled`'s query."""
+NOTHING_ALLOCATED = {"allocated_from_payment_order.return_value": 0}
+
+
+def _payable(session: MagicMock) -> None:
+    """No cancelled order (`pedidos_service.refuse_cancelled`) and nothing allocated from the payment order yet."""
+    session.execute.return_value.scalar_one.return_value = 0
     session.query.return_value.filter.return_value.order_by.return_value.limit.return_value.scalar.return_value = None
 
 
@@ -113,7 +117,7 @@ class TestEjecutarPagoConBanco:
         session = MagicMock()
         # SELECT FOR UPDATE returns op
         session.execute.return_value.scalar_one_or_none.return_value = op
-        _no_cancelled_orders(session)
+        _payable(session)
         # DELIBERATELY EMPTY — do not "fix" this to return links.
         # `ejecutar_pago` runs a merge step that pulls the OrdenPagoCheque rows
         # already RESERVED against this OP (ordenes_pago_service, "Paso 1.5")
@@ -162,7 +166,7 @@ class TestEjecutarPagoConBanco:
             patch("app.services.ordenes_pago_service._leer_items_de_op", return_value=[]),
             patch("app.services.ordenes_pago_service.validar_balance_op"),
             patch("app.services.ordenes_pago_service._validar_items_cross_moneda_con_tc"),
-            patch("app.services.ordenes_pago_service.imputaciones_service"),
+            patch("app.services.ordenes_pago_service.imputaciones_service", **NOTHING_ALLOCATED),
             patch("app.services.cc_proveedor_service"),
             patch("app.services.ordenes_pago_service.pedidos_service"),
             patch("app.services.ordenes_pago_service._actualizar_tc_efectivo_pedidos_afectados"),
@@ -208,7 +212,7 @@ class TestEjecutarPagoConBanco:
 
         session = MagicMock()
         session.execute.return_value.scalar_one_or_none.return_value = op
-        _no_cancelled_orders(session)
+        _payable(session)
 
         def _get(cls: Any, pk: Any) -> Any:
             if cls is Caja:
@@ -226,7 +230,7 @@ class TestEjecutarPagoConBanco:
             patch("app.services.ordenes_pago_service._leer_items_de_op", return_value=[]),
             patch("app.services.ordenes_pago_service.validar_balance_op"),
             patch("app.services.ordenes_pago_service._validar_items_cross_moneda_con_tc"),
-            patch("app.services.ordenes_pago_service.imputaciones_service"),
+            patch("app.services.ordenes_pago_service.imputaciones_service", **NOTHING_ALLOCATED),
             patch("app.services.cc_proveedor_service"),
             patch("app.services.ordenes_pago_service.pedidos_service"),
             patch("app.services.ordenes_pago_service._actualizar_tc_efectivo_pedidos_afectados"),
@@ -257,7 +261,7 @@ class TestEjecutarPagoConBanco:
         op = _make_op(estado="pendiente")
         session = MagicMock()
         session.execute.return_value.scalar_one_or_none.return_value = op
-        _no_cancelled_orders(session)
+        _payable(session)
 
         def _get(cls: Any, pk: Any) -> Any:
             from app.models.banco_empresa import BancoEmpresa  # noqa: PLC0415
@@ -363,7 +367,7 @@ class TestEjecutarPagoConBanco:
             patch("app.services.ordenes_pago_service._leer_items_de_op", return_value=[]),
             patch("app.services.ordenes_pago_service.validar_balance_op"),
             patch("app.services.ordenes_pago_service._validar_items_cross_moneda_con_tc"),
-            patch("app.services.ordenes_pago_service.imputaciones_service"),
+            patch("app.services.ordenes_pago_service.imputaciones_service", **NOTHING_ALLOCATED),
             patch("app.services.cc_proveedor_service"),
             patch("app.services.ordenes_pago_service.pedidos_service"),
             patch("app.services.ordenes_pago_service._actualizar_tc_efectivo_pedidos_afectados"),

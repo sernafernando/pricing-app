@@ -1455,7 +1455,7 @@ def ejecutar_pago(
         HTTPException 400: OP en estado distinto a `pendiente`.
         HTTPException 404: OP o fuente inexistente.
         HTTPException 422: banco inactivo, sin empresa, fuente moneda mismatch sin TC, o sin fuente.
-        HTTPException 409: fuente.empresa_id != op.empresa_id (caja o banco).
+        HTTPException 409: fuente.empresa_id != op.empresa_id (caja o banco), u OP ya distribuida.
     """
     # Paso 0: el turno de los pedidos, SIEMPRE antes que la fila de la OP (ver `take_payment_turn`).
     pedidos_en_turno = _orders_of(session, orden_pago_id, cheques or [])
@@ -1473,6 +1473,16 @@ def ejecutar_pago(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"OP {op.numero} en estado '{op.estado}' — solo se pueden pagar OPs en 'pendiente'.",
+        )
+
+    if imputaciones_service.allocated_from_payment_order(session, op.id) > Decimal("0"):
+        # Pagar imputa los ítems: sobre lo que repartió "Distribuir", la misma plata quedaría imputada dos veces.
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                f"La orden de pago {op.numero} ya está distribuida. "
+                "Desimputala en CC Proveedores antes de pagarla, para que no quede imputada dos veces."
+            ),
         )
 
     pedidos_a_pagar = _orders_of(session, op.id, cheques or [])
