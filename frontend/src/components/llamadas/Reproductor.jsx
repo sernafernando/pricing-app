@@ -9,13 +9,14 @@ const VELOCIDADES = [1, 1.25, 1.5, 2];
 /**
  * The recording open in a row: play, pause, seek and speed. The audio comes through Pricing as a blob (the request
  * carries the session; Anura's address never reaches the browser) and is freed when the row closes. The page keeps
- * one open at a time, so opening another stops this one.
+ * one open at a time, so opening another stops this one; `onSonar` tells it whether this one is sounding.
  */
-export default function Reproductor({ llamada }) {
+export default function Reproductor({ llamada, onSonar }) {
   const audio = useRef(null);
   const [src, setSrc] = useState(null);
   const [error, setError] = useState(false);
   const [sonando, setSonando] = useState(false);
+  const [intento, setIntento] = useState(0);
   const [posicion, setPosicion] = useState(0);
   const [total, setTotal] = useState(llamada.hablado_seg);
   const [velocidad, setVelocidad] = useState(1);
@@ -36,20 +37,39 @@ export default function Reproductor({ llamada }) {
       pedido.abort();
       if (url) window.URL.revokeObjectURL(url);
     };
-  }, [id]);
+  }, [id, intento]);
 
+  useEffect(() => {
+    onSonar(sonando);
+    return () => onSonar(false);
+  }, [sonando, onSonar]);
+
+  const fallar = () => {
+    setSonando(false);
+    setError(true);
+  };
+  const reintentar = () => {
+    setSrc(null);
+    setError(false);
+    setIntento((n) => n + 1);
+  };
   if (error) {
     return (
-      <span role="alert" className={styles.sinAudio}>
-        No se pudo reproducir
-      </span>
+      <div className={styles.reproductor}>
+        <span role="alert" className={styles.sinAudio}>
+          No se pudo reproducir
+        </span>
+        <button type="button" className={styles.vincular} onClick={reintentar}>
+          Reintentar
+        </button>
+      </div>
     );
   }
   if (!src) return <span className={styles.sinAudio}>Cargando…</span>;
 
   const alternar = () => {
     if (sonando) audio.current.pause();
-    else audio.current.play()?.catch(() => setError(true));
+    else audio.current.play()?.catch(fallar);
   };
   const cambiarVelocidad = (e) => {
     const nueva = Number(e.target.value);
@@ -65,7 +85,7 @@ export default function Reproductor({ llamada }) {
         onPlay={() => setSonando(true)}
         onPause={() => setSonando(false)}
         onEnded={() => setSonando(false)}
-        onError={() => setError(true)}
+        onError={fallar}
         onTimeUpdate={(e) => setPosicion(e.currentTarget.currentTime)}
         onLoadedMetadata={(e) => Number.isFinite(e.currentTarget.duration) && setTotal(e.currentTarget.duration)}
       />

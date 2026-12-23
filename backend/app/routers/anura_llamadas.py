@@ -168,7 +168,7 @@ def exportar(
             "Línea",
             "Cliente",
             "Código de cliente",
-            "Número",
+            "Número o interno",
             "Resultado",
             "Recorrido",
         ]
@@ -183,7 +183,7 @@ def exportar(
                 _celda(fila.linea or ""),
                 _celda(" / ".join(c["nombre"] for c in fila.clientes)),
                 " / ".join(str(c["cust_id"]) for c in fila.clientes),
-                fila.numero or fila.otra_punta,
+                _celda(fila.numero or fila.otra_punta or ""),
                 RESULTADOS[fila.resultado],
                 _celda(" → ".join(fila.recorrido)),
                 fila.hablado_seg,

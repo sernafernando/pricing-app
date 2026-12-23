@@ -327,7 +327,8 @@ def _numeros_de_clientes(db: Session, q: str) -> set[str]:
 def _filtradas(db: Session, f: Filtro, ver_clientes: bool) -> list[Fila]:
     if f.desde > f.hasta:
         raise RegistroError("'desde' no puede ser posterior a 'hasta'")
-    filas = _Lector(db).llamadas(db, _inicio(f.desde), _inicio(f.hasta + timedelta(days=1)))
+    hasta = min(f.hasta, hoy())  # no call is in the future
+    filas = _Lector(db).llamadas(db, _inicio(f.desde), _inicio(hasta + timedelta(days=1)))
     if f.direccion:
         filas = [x for x in filas if x.direccion == f.direccion]
     if f.resultado:

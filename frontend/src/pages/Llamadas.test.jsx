@@ -191,6 +191,8 @@ describe('Llamadas', () => {
     api.get.mockRejectedValueOnce(new Error('502'));
     fireEvent.click(within(fila(1)).getByRole('button', { name: /Escuchar/ }));
     expect(await within(fila(1)).findByRole('alert')).toHaveTextContent('No se pudo reproducir');
+    fireEvent.click(within(fila(1)).getByRole('button', { name: 'Reintentar' }));
+    expect(await within(fila(1)).findByRole('group')).toBeInTheDocument();
   });
 
   it('with the log only: no player and no linking', async () => {
@@ -235,15 +237,23 @@ describe('Llamadas', () => {
     );
   });
 
-  it('reads again every minute, but not while a recording is open', async () => {
+  it('reads again every minute, but not while a recording sounds', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     await abrir();
     const antes = listados().length;
     await act(() => vi.advanceTimersByTimeAsync(60_000));
     expect(listados().length).toBe(antes + 1);
     fireEvent.click(within(fila(1)).getByRole('button', { name: /Escuchar/ }));
+    const grupo = await within(fila(1)).findByRole('group');
+    fireEvent.play(grupo.querySelector('audio'));
+    const alSonar = listados().length;
     await act(() => vi.advanceTimersByTimeAsync(180_000));
-    expect(listados().length).toBe(antes + 1);
+    expect(listados().length).toBe(alSonar);
+    fireEvent.ended(grupo.querySelector('audio'));
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    expect(listados().length).toBe(alSonar + 1);
+    expect(within(fila(1)).getByRole('group')).toBeInTheDocument(); // the player stays, to hear it again
+    expect(api.get.mock.calls.filter(([url]) => url === '/crm/llamadas/quienes')).toHaveLength(1);
   });
 
   it('exports the filter, not the page', async () => {

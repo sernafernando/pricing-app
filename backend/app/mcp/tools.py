@@ -642,7 +642,8 @@ CATALOG: tuple[ToolSpec, ...] = (
         "CRM: registro de llamadas",
         "Every phone call (Anura), one row per real call, between `desde` and `hasta` (Buenos Aires days, the last 7 by "
         "default), filtered by `direccion` (entrante, saliente, interna), `resultado` (atendida, perdida, buzon, menu), "
-        "`q` (customer or number), `minimo_seg` of talk or `grabada`: who talked, the customer or number, the path, talk "
+        "`q` (customer or number), `quien` (`c` plus the `cuenta_id` of a row: that line's calls), `minimo_seg` of "
+        "talk or `grabada`: who talked, the customer or number, the path, talk "
         "and wait seconds; plus the totals of the whole filter. Needs clientes.ver_registro_llamadas; the customers' "
         "names show only with clientes.ver.",
     ),

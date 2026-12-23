@@ -8,7 +8,7 @@ Each run of the `anura.llamadas` handler:
    info, at most `ATENDIO_POR_CORRIDA` calls per run, and
 3. walks the backfill back one Buenos Aires day at a time, at most `BACKFILL_DIAS_POR_PASADA` days per run, until
    `BACKFILL_DIAS_VACIOS` empty days in a row mark the start of Anura's history; then it is never read again, and
-4. once per finished day, compares its number of calls with Anura's own report (`controlar_dia`), and
+4. compares each finished day's number of calls with Anura's own report, once per day (`controlar_dia`), and
 5. at most once a day, stores Anura's accounts with their extension (`refrescar_cuentas`, the internos' labels).
 
 Every call is upserted by Anura's `id`, so re-reading a window never duplicates. Only what the customer panel shows is
@@ -60,6 +60,8 @@ CUENTAS_TIMEOUT_SEG = 20.0
 # A finished day is compared with Anura's report from this Buenos Aires hour on: its last calls are stored by then.
 CONTROL_DESDE_HORA = 3
 CONTROL_TIMEOUT_SEG = 20.0
+# How many finished days back an unchecked one is still compared (an outage, a report that failed all day).
+CONTROL_DIAS = 7
 
 SessionFactory = Callable[[], AbstractContextManager[Session]]
 
@@ -373,21 +375,24 @@ def controlar_dia(
     should_stop: Callable[[], bool],
     tiempo_restante: Callable[[], float],
 ) -> Optional[dict[str, Any]]:
-    """Compare yesterday's calls with Anura's own report, once (`anura_control_diario`), with this run's token: no
-    refresh of its own. When they differ the day is read again first, so a call that reached Anura late is stored
+    """Compare the calls of the newest finished day not checked yet, at most `CONTROL_DIAS` back, with Anura's own
+    report: one day per run, each day once (`anura_control_diario`), with this run's token. When they differ the day is read again first, so a call that reached Anura late is stored
     and only a real difference stays. A failure is logged by status and retried on the next run; a report Anura
     refuses (a 4xx other than 429) is stored as unknown, never asked again for that day. Only a refused token
     propagates. Returns what was compared, or None."""
     local = now.astimezone(ART)
     if should_stop() or local.hour < CONTROL_DESDE_HORA:
         return None
-    dia = local.date() - timedelta(days=1)
+    ultimos = [local.date() - timedelta(days=n) for n in range(1, CONTROL_DIAS + 1)]
     with session_factory() as db:
-        if db.get(AnuraControlDiario, dia) is not None:
+        hechos = set(db.scalars(select(AnuraControlDiario.dia).where(AnuraControlDiario.dia.in_(ultimos))))
+        dia = next((d for d in ultimos if d not in hechos), None)
+        if dia is None:
             return None
         nuestras = _nuestras(db, dia)
     total: Optional[int] = None
     internas: Optional[int] = None
+    cdrs: list[dict[str, Any]] = []
     try:
         for direccion in ("all", "internal"):
             espera = _espera(tiempo_restante, CONTROL_TIMEOUT_SEG)
@@ -398,7 +403,6 @@ def controlar_dia(
                 total = valor
             else:
                 internas = valor
-        cdrs: list[dict[str, Any]] = []
         if total != nuestras:
             espera = _espera(tiempo_restante)
             if espera is None:
@@ -412,7 +416,9 @@ def controlar_dia(
         logger.warning("anura daily check: %s", exc)
         if exc.status is None or exc.status == 429 or not 400 <= exc.status < 500:
             return None
-        total, internas, cdrs = None, None, []
+        # Only the re-read is allowed to fail with the report in hand: the difference it showed is kept.
+        if internas is None:
+            total = None
     with session_factory() as db:
         if cdrs:
             guardar(db, cdrs)

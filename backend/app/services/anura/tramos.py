@@ -114,17 +114,27 @@ class _Unidor:
                 out += [Union(None, salida, d) for d in destinos if d.numero is None]
         return out
 
-    def _parciales(self, fin: int) -> list[Union]:
-        """What is left: an entry and its destination with the same number, or an entry and its transfer alone."""
-        out = [
+    def _entrada_y_destino(self, fin: int) -> list[Union]:
+        """What is left: an entry and its destination, with the same number."""
+        return [
             Union(e, None, d)
             for d in self.destinos
             if d.anura_id not in self.usados and d.numero is not None
             for e in self._entradas_de(d, fin)
             if e.numero == d.numero
         ]
-        return out or [
-            Union(e, s, None)
+
+    def _entrada_y_salida(self, fin: int) -> list[Union]:
+        """An entry and its transfer alone. When a leg that rang with the transfer is still free, it may be its
+        destination: then the call is marked too."""
+        juntos = timedelta(seconds=HOLGURAS[-1][0])
+        return [
+            Union(
+                e,
+                s,
+                None,
+                suelta=bool(self._libres(self.destinos, self._inicio_destinos, s.fecha - juntos, s.fecha + juntos)),
+            )
             for s in self.salidas
             if s.preatendedor and s.anura_id not in self.usados
             for e in self._entradas_de(s, fin)
@@ -138,16 +148,18 @@ class _Unidor:
         for u in seguras:
             self.usados.update(t.anura_id for t in u.tramos)
         self.uniones += seguras
-        self.dudosos.update(i for i, n in veces.items() if n > 1)
+        # Every leg of a contested candidate is doubtful, not only the shared one; a later pass may still settle it.
+        self.dudosos.update(t.anura_id for u in candidatas if u not in seguras for t in u.tramos)
         return bool(seguras)
 
     def unir(self) -> list[Union]:
         for juntos, duracion, fin in HOLGURAS:
             while self._tomar(self._candidatas(juntos, duracion, fin)):
                 pass
-        for _, _, fin in HOLGURAS:
-            while self._tomar(self._parciales(fin)):
-                pass
+        for parciales in (self._entrada_y_destino, self._entrada_y_salida):
+            for _, _, fin in HOLGURAS:
+                while self._tomar(parciales(fin)):
+                    pass
         for t in self.tramos:
             if t.anura_id in self.usados:
                 continue

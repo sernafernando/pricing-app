@@ -34,7 +34,7 @@ El botón de reproducir abre la grabación en la misma fila: pausa, adelantar o 
 
 ## Cada cuánto se actualiza
 
-Las llamadas nuevas se leen de Anura cada 5 minutos y aparecen solas. Mientras hay una grabación abierta la lista no se mueve.
+Las llamadas nuevas se leen de Anura cada 5 minutos y aparecen solas. Mientras suena una grabación la lista no se mueve.
 
 - **Lectura detenida desde…:** Pricing no está pudiendo leer Anura desde esa hora. Las llamadas posteriores no se pierden: aparecen cuando la lectura vuelve.
 - Una vez por día se compara la cantidad de registros con el informe de Anura. Si algún día no coincide, se avisa arriba. Ese número cuenta los registros de Anura, que son más que las llamadas: una llamada transferida son tres.

@@ -143,3 +143,22 @@ def test_a_small_difference_still_joins_when_nothing_else_fits() -> None:
 def test_the_same_customer_calling_twice_is_two_calls() -> None:
     a, b = transferencia(100, 0, UNO), transferencia(200, 600, UNO)
     assert grupos(*a, *b) == {frozenset({100, 101, 102}), frozenset({200, 201, 202})}
+
+
+def test_an_ambiguous_call_never_splits_another_one() -> None:
+    """A missed transfer is one call whatever else happened in the period."""
+    perdida = [leg(1, 0, "IN", PREAT, 15, UNO), leg(2, 15, "OUT", PREAT, 0)]
+    ambigua = [
+        leg(10, 1800, "IN", PREAT, 10, DOS),
+        leg(11, 1800, "IN", PREAT, 10, DOS),
+        leg(12, 1810, "IN", VENTAS, 30, DOS),
+    ]
+    assert frozenset({1, 2}) in grupos(*perdida, *ambigua)
+    assert sueltas(*perdida, *ambigua) == {10, 11, 12}
+
+
+def test_a_transfer_with_a_doubtful_destination_next_to_it_is_marked_too() -> None:
+    """The destination rang with the transfer but its duration does not fit: both rows say they are not certain."""
+    legs = [leg(1, 0, "IN", PREAT, 15), leg(2, 15, "OUT", PREAT, 100), leg(3, 15, "IN", VENTAS, 96)]
+    assert grupos(*legs) == {frozenset({1, 2}), frozenset({3})}
+    assert sueltas(*legs) == {1, 2, 3}

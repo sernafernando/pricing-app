@@ -95,11 +95,11 @@ function Totales({ totales }) {
   );
 }
 
-function Orden({ campo, orden, onOrdenar, className, children }) {
+function Orden({ campo, orden, onOrdenar, children }) {
   const activo = orden.campo === campo;
   const Flecha = orden.descendente ? ArrowDown : ArrowUp;
   return (
-    <th scope="col" className={className} aria-sort={activo ? (orden.descendente ? 'descending' : 'ascending') : 'none'}>
+    <th scope="col" aria-sort={activo ? (orden.descendente ? 'descending' : 'ascending') : 'none'}>
       <button type="button" className={styles.ordenar} onClick={() => onOrdenar(campo)}>
         {children}
         {activo && <Flecha size={12} aria-hidden="true" />}
@@ -129,7 +129,7 @@ function OtraPunta({ llamada, permisos, onVinculado }) {
   );
 }
 
-function Fila({ llamada, abierta, onAbrir, permisos, onVinculado }) {
+function Fila({ llamada, abierta, onAbrir, onSonar, permisos, onVinculado }) {
   const Icono = ICONOS[llamada.direccion];
   const camino = llamada.recorrido.length > 1 ? llamada.recorrido.join(' → ') : llamada.linea;
   return (
@@ -175,7 +175,7 @@ function Fila({ llamada, abierta, onAbrir, permisos, onVinculado }) {
       <td data-label="Grabación" className={styles.grabacion}>
         {!llamada.grabada && <span className={styles.sinAudio}>Sin grabación</span>}
         {llamada.grabada && !permisos.escuchar && <span className={styles.sinAudio}>Grabada</span>}
-        {llamada.grabada && permisos.escuchar && abierta && <Reproductor llamada={llamada} />}
+        {llamada.grabada && permisos.escuchar && abierta && <Reproductor llamada={llamada} onSonar={onSonar} />}
         {llamada.grabada && permisos.escuchar && !abierta && (
           <button
             type="button"
@@ -196,7 +196,7 @@ function Fila({ llamada, abierta, onAbrir, permisos, onVinculado }) {
  * CRM → Llamadas (owner 23/12): every Anura call, one row per real call, with who talked, the other side, how it
  * ended, the talk and the recording; the filters, the totals of the whole filter and the Excel. Opened by
  * `clientes.ver_registro_llamadas`; listening also needs `clientes.escuchar_llamadas` (the backend enforces both).
- * New calls appear by themselves: it reads again every minute, except while a recording is open.
+ * New calls appear by themselves: it reads again every minute, except while a recording sounds.
  */
 export default function Llamadas() {
   const { tienePermiso } = usePermisos();
@@ -215,7 +215,9 @@ export default function Llamadas() {
   const [datos, setDatos] = useState(null);
   const [error, setError] = useState(null);
   const [recarga, setRecarga] = useState(0);
-  const [abierta, setAbierta] = useState(null); // the anura_id playing: one at a time
+  const [vinculos, setVinculos] = useState(0);
+  const [abierta, setAbierta] = useState(null); // the anura_id with the player open: one at a time
+  const [sonando, setSonando] = useState(false);
   const [exportando, setExportando] = useState(false);
 
   // A change of what is listed goes back to the first page and closes the player.
@@ -227,7 +229,10 @@ export default function Llamadas() {
   const filtrar = (campo) => (valor) => cambiar(() => setFiltro((f) => ({ ...f, [campo]: valor })));
   const ordenar = (campo) =>
     cambiar(() => setOrden((o) => ({ campo, descendente: o.campo === campo ? !o.descendente : true })));
-  const releer = () => setRecarga((n) => n + 1);
+  const vinculado = () => {
+    setRecarga((n) => n + 1);
+    setVinculos((n) => n + 1);
+  };
 
   useEffect(() => {
     if (texto === q) return undefined;
@@ -240,7 +245,7 @@ export default function Llamadas() {
       .get('/crm/llamadas/quienes')
       .then(({ data }) => setQuienes(data))
       .catch(() => {}); // the filter stays with "Todos"; the list itself says when the API fails
-  }, [recarga]);
+  }, [vinculos]);
 
   useEffect(() => {
     let vigente = true;
@@ -259,10 +264,10 @@ export default function Llamadas() {
   }, [rango, filtro, q, orden, pagina, recarga]);
 
   useEffect(() => {
-    if (abierta != null) return undefined;
+    if (sonando) return undefined;
     const reloj = setInterval(() => !document.hidden && setRecarga((n) => n + 1), REFRESCO_MS);
     return () => clearInterval(reloj);
-  }, [abierta]);
+  }, [sonando]);
 
   const exportar = async () => {
     setExportando(true);
@@ -385,10 +390,10 @@ export default function Llamadas() {
                       <th scope="col">Quién</th>
                       <th scope="col">Con quién</th>
                       <th scope="col">Resultado</th>
-                      <Orden campo="hablado" orden={orden} onOrdenar={ordenar} className={styles.num}>
+                      <Orden campo="hablado" orden={orden} onOrdenar={ordenar}>
                         Hablado
                       </Orden>
-                      <Orden campo="espera" orden={orden} onOrdenar={ordenar} className={styles.num}>
+                      <Orden campo="espera" orden={orden} onOrdenar={ordenar}>
                         Espera
                       </Orden>
                       <th scope="col">Grabación</th>
@@ -402,7 +407,8 @@ export default function Llamadas() {
                         permisos={permisos}
                         abierta={abierta === llamada.anura_id}
                         onAbrir={() => setAbierta(llamada.anura_id)}
-                        onVinculado={releer}
+                        onSonar={setSonando}
+                        onVinculado={vinculado}
                       />
                     ))}
                   </tbody>

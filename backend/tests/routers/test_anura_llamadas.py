@@ -239,6 +239,17 @@ class TestRegistro:
         assert datos["detenida"] is detenida
         assert datetime.fromisoformat(datos["leido_hasta"].replace("Z", "+00:00")) == ultima
 
+    def test_a_period_to_the_end_of_the_calendar_is_read_up_to_today(self, client, auth_headers):
+        assert _pedir(client, auth_headers, hasta="9999-12-31")["totales"]["llamadas"] == 7
+        assert _pedir(client, auth_headers, desde="9999-12-31", hasta="9999-12-31")["items"] == []
+
+    def test_an_interno_named_like_a_formula_stays_text_in_the_excel(self, client, auth_headers, db):
+        db.get(AnuraCuenta, DEPOSITO).nombre = "=DEPOSITO"
+        db.flush()
+        r = client.get(f"{URL}/exportar", params={**DIA, "direccion": "interna"}, headers=auth_headers)
+        [_, fila] = load_workbook(io.BytesIO(r.content)).active.iter_rows(values_only=True)
+        assert fila[6] == "'=DEPOSITO"
+
     def test_before_the_first_read_nothing_is_said_to_be_stopped(self, client, auth_headers):
         datos = _pedir(client, auth_headers)["actualizacion"]
         assert (datos["leido_hasta"], datos["detenida"]) == (None, False)

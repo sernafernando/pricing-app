@@ -876,7 +876,8 @@ def _control(pg: Engine) -> list[tuple[Any, ...]]:
         return [(c.dia, c.anura, c.nuestras) for c in db.query(AnuraControlDiario).order_by(AnuraControlDiario.dia)]
 
 
-def test_a_day_that_matches_is_checked_once_without_reading_it_again(pg: Engine) -> None:
+def test_a_day_that_matches_is_checked_once_without_reading_it_again(pg: Engine, monkeypatch) -> None:
+    monkeypatch.setattr(llamadas, "CONTROL_DIAS", 1)
     with Session(pg) as db:
         llamadas.guardar(db, [cdr(1), cdr(2), cdr(3, dialTime="2026-12-03T00:00:00-03:00")])
         db.commit()
@@ -896,6 +897,23 @@ def test_a_day_that_differs_is_read_again_first_and_only_a_real_difference_stays
     manana = NOW + timedelta(days=1)
     _controlar(pg, ControlClient(4), now=manana)
     assert _control(pg)[1] == (date(2026, 12, 3), 4, 0)
+
+
+def test_the_days_an_outage_left_unchecked_are_checked_afterwards_one_per_run(pg: Engine) -> None:
+    client = ControlClient(0)
+    for _ in range(llamadas.CONTROL_DIAS + 2):
+        _controlar(pg, client)
+    dias = [dia for dia, direccion in client.informes if direccion == "all"]
+    assert dias == [AYER - timedelta(days=n) for n in range(7)]
+
+
+def test_a_difference_survives_a_refused_re_read(pg: Engine) -> None:
+    class SinRelectura(ControlClient):
+        def cdrs(self, desde: datetime, hasta: datetime, *, timeout: float | None = None) -> list[dict[str, Any]]:
+            raise AnuraError("cdrs", status=403)
+
+    _controlar(pg, SinRelectura(4))
+    assert _control(pg) == [(AYER, 4, 0)]
 
 
 @pytest.mark.parametrize(
