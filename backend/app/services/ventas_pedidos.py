@@ -12,7 +12,7 @@ commits: before the external call, and again with its answer.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any, Mapping, Optional
 
@@ -34,6 +34,7 @@ from app.models.venta_pedido import (
     NO_APLICA,
     NOTA_CREDITO,
     PENDIENTE,
+    PESOS,
     PRODUCCION,
     RECHAZADO,
     TRANSICIONES_DOCUMENTO,
@@ -46,6 +47,9 @@ from app.models.venta_pedido import (
 )
 
 _LARGO_ERROR = 500
+# With no news of what was being sent by then, the process died: a worker asks Odoo again with the same `clave`, or
+# takes the stock to `incierto`.
+_SIN_NOTICIAS = timedelta(minutes=5)
 _SIN_STOCK = (NO_APLICA, PENDIENTE)
 # What each stock step brings with it.
 _DATOS_STOCK = {ENVIANDO: {"gbp_documento"}, CREADO: {"gbp_bra_id", "gbp_soh_id"}}
@@ -63,12 +67,13 @@ class CambioInvalido(RuntimeError):
 
 @dataclass(frozen=True)
 class Receptor:
-    """The customer's fiscal data at the moment of invoicing, and the rate: pesos per unit of the pedido's currency."""
+    """The customer's fiscal data at the moment of invoicing, and the rate: pesos per unit of the pedido's currency.
+    Only a pedido in pesos may leave it out."""
 
     documento_tipo: str
     documento: str
     condicion_iva: str
-    cotizacion: Decimal = Decimal(1)
+    cotizacion: Optional[Decimal] = None
 
 
 # --- The pedido --------------------------------------------------------------------------------------------------
@@ -119,12 +124,26 @@ def anular(db: Session, pedido_id: int) -> VentaPedido:
     return pedido
 
 
+def asignar_cliente(db: Session, pedido_id: int, pricing_cust_id: int) -> VentaPedido:
+    """Who it will be invoiced to. An ML or Tienda Nube order may learn it after its stock went down."""
+    pedido = tomar(db, pedido_id)
+    _exigir_sin_documentos(db, pedido)
+    pedido.pricing_cust_id = pricing_cust_id
+    db.flush()
+    return pedido
+
+
 def _exigir(condicion: bool, mensaje: str) -> None:
     if not condicion:
         raise CambioInvalido(mensaje)
 
 
 def _exigir_sin_efectos(db: Session, pedido: VentaPedido) -> None:
+    _exigir_sin_documentos(db, pedido)
+    _exigir(pedido.stock_estado in _SIN_STOCK, f"the stock of pedido {pedido.id} is {pedido.stock_estado}")
+
+
+def _exigir_sin_documentos(db: Session, pedido: VentaPedido) -> None:
     _exigir(pedido.estado != ANULADO, f"pedido {pedido.id} is {ANULADO}")
     vivo = db.scalar(
         select(VentaDocumento.id)
@@ -132,7 +151,6 @@ def _exigir_sin_efectos(db: Session, pedido: VentaPedido) -> None:
         .limit(1)
     )
     _exigir(vivo is None, f"pedido {pedido.id} has document {vivo}, issued or maybe issued")
-    _exigir(pedido.stock_estado in _SIN_STOCK, f"the stock of pedido {pedido.id} is {pedido.stock_estado}")
 
 
 # --- Its documents -----------------------------------------------------------------------------------------------
@@ -255,6 +273,8 @@ def resolver_a_mano(
     invoiced or credited with another document."""
     if not nota.strip():
         raise ValueError("say what was found and done")
+    if qr and not comprobante:
+        raise ValueError("a QR is of an issued document: its data is missing")
     _, documento = _tomar_documento(db, documento_id)
     if comprobante:
         _emitir(documento, qr, comprobante)
@@ -316,13 +336,15 @@ def _llenar_factura(
 ) -> None:
     _exigir(pedido.estado == CONFIRMADO, f"pedido {pedido.id} is {pedido.estado}, not {CONFIRMADO}")
     _exigir(pedido.pricing_cust_id is not None, f"pedido {pedido.id} has no customer")
+    if receptor.cotizacion is None and pedido.moneda != PESOS:
+        raise ValueError(f"pedido {pedido.id} is in {pedido.moneda}: its rate is missing")
     pedidas = _elegir(por_facturar(db, pedido.id), cantidades, f"pedido {pedido.id} has nothing left to invoice")
     documento.receptor_cust_id = pedido.pricing_cust_id
     documento.receptor_documento_tipo = receptor.documento_tipo
     documento.receptor_documento = receptor.documento
     documento.receptor_condicion_iva = receptor.condicion_iva
     documento.moneda = pedido.moneda
-    documento.cotizacion = receptor.cotizacion
+    documento.cotizacion = Decimal(1) if receptor.cotizacion is None else receptor.cotizacion
     _llenar(db, documento, {ln.id: ln for ln in pedido.lineas}, pedidas)
 
 
@@ -370,6 +392,7 @@ def _llenar(
         _mover_documento(documento, ENVIANDO)
         documento.lineas.clear()
         db.flush()  # out before the new ones, which have the same numbers
+    documento.proximo_intento_el = datetime.now(UTC) + _SIN_NOTICIAS
     for renglon, (linea_id, linea) in enumerate(((i, ln) for i, ln in lineas.items() if i in cantidades), start=1):
         documento.lineas.append(
             VentaDocumentoLinea(
@@ -415,6 +438,8 @@ def mover_stock(
     elif hacia == CREADO:
         pedido.stock_intentos = 0
     pedido.stock_ultimo_error = error[:_LARGO_ERROR] if error else None
+    if hacia == ENVIANDO and proximo_intento_el is None:
+        proximo_intento_el = datetime.now(UTC) + _SIN_NOTICIAS
     pedido.stock_proximo_intento_el = proximo_intento_el
     for campo, valor in datos.items():
         setattr(pedido, campo, valor)

@@ -470,8 +470,10 @@ def test_an_order_of_the_channel_is_in_gbp_before_it_is_invoiced(db) -> None:
     servicio.mover_stock(db, pedido.id, ENVIANDO, CREADO, **GBP)
     with pytest.raises(CambioInvalido, match="customer"):
         servicio.nueva_factura(db, pedido.id, RECEPTOR)
-    pedido.pricing_cust_id = 501
+    servicio.asignar_cliente(db, pedido.id, 501)
     factura = _facturar(db, pedido)
+    with pytest.raises(CambioInvalido, match="document"):
+        servicio.asignar_cliente(db, pedido.id, 501)
     assert (pedido.stock_estado, pedido.gbp_soh_id, factura.estado) == (CREADO, 5000, EMITIDO)
 
 
@@ -573,6 +575,33 @@ def test_a_gbp_document_belongs_to_one_pedido(db) -> None:
             _stock(db, pedido, CREADO)
     with pytest.raises(exc.IntegrityError):
         _stock(db, pedido, CREADO)
+
+
+def test_an_interrupted_step_does_not_stay_forgotten(db) -> None:
+    """The process may die right after it was written down that it is being sent."""
+    pedido = _pedido(db, canal="tn", canal_pedido="T1")
+    factura = servicio.nueva_factura(db, pedido.id, RECEPTOR)
+    servicio.mover_stock(db, pedido.id, PENDIENTE, ENVIANDO, gbp_documento="remito")
+    for vence in (factura.proximo_intento_el, pedido.stock_proximo_intento_el):
+        assert timedelta(minutes=4) < vence - datetime.now(UTC) <= timedelta(minutes=5)
+    servicio.registrar_rechazo(db, factura.id, "CUIT inválido")
+    assert factura.proximo_intento_el is None
+    assert servicio.reenviar(db, factura.id, RECEPTOR).proximo_intento_el is not None
+
+
+def test_dollars_are_never_sent_without_their_rate(db) -> None:
+    pedido = _pedido(db, moneda="USD")
+    with pytest.raises(ValueError, match="rate"):
+        servicio.nueva_factura(db, pedido.id, RECEPTOR)
+    con_cotizacion = Receptor("CUIT", "20000000001", "Responsable Inscripto", Decimal(1200))
+    assert servicio.nueva_factura(db, pedido.id, con_cotizacion).cotizacion == 1200
+
+
+def test_a_qr_without_the_rest_does_not_close_the_document(db) -> None:
+    factura = servicio.nueva_factura(db, _pedido(db).id, RECEPTOR)
+    with pytest.raises(ValueError):
+        servicio.resolver_a_mano(db, factura.id, "It is there", 1, qr="https://example.com/qr")
+    assert factura.estado == ENVIANDO
 
 
 # --- Its lines ---------------------------------------------------------------------------------------------------
