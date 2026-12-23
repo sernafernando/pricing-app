@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   Users, DollarSign, Truck, Plus, ToggleLeft, ToggleRight,
   Trash2, Save, RefreshCw, Clock, Hash, ChevronDown, Building, Pencil, X, Package,
@@ -553,6 +553,8 @@ function TabCostosEnvio() {
   const [vigenteMap, setVigenteMap] = useState({});
   const [origVigenteMap, setOrigVigenteMap] = useState({});
   const defaultDate = () => toLocalDateString();
+  // Turbo inputs by cell key, to ask the browser whether what was typed is a number
+  const turboInputs = useRef({});
 
   // ── Lluvia offset config ──────────────────────────────────────
   const [lluviaTipo, setLluviaTipo] = useState('fijo');
@@ -654,53 +656,57 @@ function TabCostosEnvio() {
   const rowHasChanges = (logisticaId) =>
     CORDONES.some((cordon) => hasChanges(logisticaId, cordon));
 
+  // Request bodies for the changed cells of a logística. Throws on the first wrong value, so callers build
+  // every body before sending any.
+  const armarCostos = (logisticaId, prefijo = '') => {
+    const fecha = vigenteMap[logisticaId] || defaultDate();
+    const cuerpos = [];
+    for (const cordon of CORDONES) {
+      const key = `${logisticaId}-${cordon}`;
+      // A number input reports text that is not a number as '': without this it would be saved as empty
+      if (turboInputs.current[key]?.validity.badInput) {
+        throw new Error(`Costo turbo inválido en ${prefijo}${cordon}`);
+      }
+      if (!hasChanges(logisticaId, cordon)) continue;
+
+      const costo = parseFloat(matrix[key]);
+      if (isNaN(costo) || costo < 0) {
+        throw new Error(`Costo inválido en ${prefijo}${cordon}`);
+      }
+      // The turbo cost is optional: empty is stored as empty
+      const turboRaw = turboMatrix[key] ?? '';
+      const costoTurbo = turboRaw === '' ? null : parseFloat(turboRaw);
+      if (costoTurbo !== null && (isNaN(costoTurbo) || costoTurbo < 0)) {
+        throw new Error(`Costo turbo inválido en ${prefijo}${cordon}`);
+      }
+      cuerpos.push({
+        logistica_id: logisticaId,
+        cordon,
+        costo,
+        costo_turbo: costoTurbo,
+        vigente_desde: fecha,
+      });
+    }
+    return cuerpos;
+  };
+
   // Save all changed cells for a logística row
   const guardarFila = async (logisticaId) => {
-    const fecha = vigenteMap[logisticaId] || defaultDate();
-    const cordonesConCambios = CORDONES.filter((c) => hasChanges(logisticaId, c));
-
-    if (cordonesConCambios.length === 0) return;
-
-    // Validate all before saving
-    for (const cordon of cordonesConCambios) {
-      const key = `${logisticaId}-${cordon}`;
-      const valor = parseFloat(matrix[key]);
-      if (isNaN(valor) || valor < 0) {
-        setError(`Costo inválido en ${cordon}`);
-        return;
-      }
-      const turboRaw = turboMatrix[key];
-      if (turboRaw !== '') {
-        const tv = parseFloat(turboRaw);
-        if (isNaN(tv) || tv < 0) {
-          setError(`Costo turbo inválido en ${cordon}`);
-          return;
-        }
-      }
+    let cuerpos;
+    try {
+      cuerpos = armarCostos(logisticaId);
+    } catch (err) {
+      setError(err.message);
+      return;
     }
+    if (cuerpos.length === 0) return;
 
     setSaving(true);
     setError(null);
     try {
-      const promises = cordonesConCambios.map((cordon) => {
-        const key = `${logisticaId}-${cordon}`;
-        const valor = parseFloat(matrix[key]);
-        const turboRaw = turboMatrix[key];
-        const actual = getCostoActual(logisticaId, cordon);
-        const turboVal = turboRaw !== '' ? parseFloat(turboRaw) : actual?.costo_turbo ?? null;
-
-        return api.post('/config-operaciones/costos', {
-          logistica_id: logisticaId,
-          cordon,
-          costo: valor,
-          costo_turbo: turboVal,
-          vigente_desde: fecha,
-        });
-      });
-
-      await Promise.all(promises);
+      await Promise.all(cuerpos.map((cuerpo) => api.post('/config-operaciones/costos', cuerpo)));
       await cargarDatos();
-      showToast(`${cordonesConCambios.length} cordón(es) guardado(s)`);
+      showToast(`${cuerpos.length} cordón(es) guardado(s)`);
     } catch (err) {
       setError(err.response?.data?.detail || 'Error al guardar costos');
     } finally {
@@ -719,35 +725,8 @@ function TabCostosEnvio() {
     setSaving(true);
     setError(null);
     try {
-      const allPromises = logisticasConCambios.flatMap((log) => {
-        const fecha = vigenteMap[log.id] || defaultDate();
-        return CORDONES.filter((c) => hasChanges(log.id, c)).map((cordon) => {
-          const key = `${log.id}-${cordon}`;
-          const valor = parseFloat(matrix[key]);
-          if (isNaN(valor) || valor < 0) {
-            throw new Error(`Costo inválido en ${log.nombre} — ${cordon}`);
-          }
-          const turboRaw = turboMatrix[key];
-          if (turboRaw !== '') {
-            const tv = parseFloat(turboRaw);
-            if (isNaN(tv) || tv < 0) {
-              throw new Error(`Costo turbo inválido en ${log.nombre} — ${cordon}`);
-            }
-          }
-          const actual = getCostoActual(log.id, cordon);
-          const turboVal = turboRaw !== '' ? parseFloat(turboRaw) : actual?.costo_turbo ?? null;
-
-          return api.post('/config-operaciones/costos', {
-            logistica_id: log.id,
-            cordon,
-            costo: valor,
-            costo_turbo: turboVal,
-            vigente_desde: fecha,
-          });
-        });
-      });
-
-      await Promise.all(allPromises);
+      const cuerpos = logisticasConCambios.flatMap((log) => armarCostos(log.id, `${log.nombre} — `));
+      await Promise.all(cuerpos.map((cuerpo) => api.post('/config-operaciones/costos', cuerpo)));
       await cargarDatos();
       showToast(`${logisticasConCambios.length} logística(s) guardada(s)`);
     } catch (err) {
@@ -908,6 +887,9 @@ function TabCostosEnvio() {
                             <div className={styles.costoInputGroup}>
                               <span className={styles.costoPrefixTurbo}>T$</span>
                               <input
+                                ref={(el) => {
+                                  turboInputs.current[key] = el;
+                                }}
                                 type="number"
                                 min={0}
                                 step="0.01"
