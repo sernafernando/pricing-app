@@ -381,8 +381,20 @@ class TestBcc:
         assert b"bcc" not in crudo.lower()
         assert not any(d.encode() in crudo for d in self.BCC)
         assert db.query(MailEnvio).one().bcc == self.BCC
-        audit = db.query(Auditoria).filter(Auditoria.tipo_accion == TipoAccion.MAIL_ENVIADO).one()
-        assert audit.valores_nuevos["bcc"] == self.BCC
+
+    def test_the_audit_log_says_how_many_never_who(
+        self, client, db, auth_headers, escribir, buzon, servidor, rol_ventas, grant_permiso
+    ):
+        """Review of #2838: `productos.ver_auditoria` reads every audit row, whoever the mailbox belongs to."""
+        r = client.post(ENVIAR, json={**CUERPO, "buzon_id": buzon.id, "bcc": self.BCC}, headers=auth_headers)
+        assert r.status_code == 200, r.text
+        db.query(MailBuzonAsignacion).delete()  # the reader has no mailbox
+        db.commit()
+        grant_permiso(rol_ventas, "productos.ver_auditoria")
+        r = client.get("/api/auditoria", headers=auth_headers)
+        assert r.status_code == 200, r.text
+        assert '"bcc_count":2' in r.text.replace(" ", "")  # the row is there
+        assert not any(d in r.text for d in self.BCC)
 
     def test_the_sender_sees_them_in_enviados_at_once_and_after_the_sync(
         self, client, db, auth_headers, escribir, buzon, servidor

@@ -242,7 +242,7 @@ def enviar(
             valores_nuevos={
                 "para": para,
                 "cc": cc,
-                "bcc": bcc,
+                "bcc_count": len(bcc),  # never who: the audit log is read without the mailbox
                 "asunto": asunto,
                 "origen": origen,
                 "en_respuesta_a": original_id,
