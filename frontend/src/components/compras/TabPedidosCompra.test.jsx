@@ -553,3 +553,86 @@ describe('TabPedidosCompra — OC, producto/EAN and creado por filters', () => {
     });
   });
 });
+
+describe('TabPedidosCompra — sell in al cancelar o rechazar', () => {
+  const SELL_INS = [
+    { kind: 'bonus', id: 1, description: 'Bono por factura', mode: 'porcentaje', value: '10.0000', amount: null, currency: 'ARS', tactical_name: 'Tactical octubre', review_reason: null },
+    { kind: 'purchase', id: 2, description: 'Sell in de la factura', mode: 'monto_total', value: '1500.00', amount: '1500.00', currency: 'USD', review_reason: null },
+    { kind: 'purchase', id: 3, description: 'Sell in de la factura', mode: 'monto_total', value: '900.00', amount: '900.00', currency: 'ARS', tactical_name: 'Tactical cobrado', review_reason: 'collected' },
+  ];
+  const abrir = async (sellIns, detalle) => {
+    renderTab({ ...PEDIDO_CON_NUMERO, sell_ins: sellIns });
+    const listas = api.get.getMockImplementation();
+    if (detalle) api.get.mockImplementation((url) => (url === '/administracion/compras/pedidos/1' ? detalle() : listas(url)));
+    await userEvent.click(await screen.findByRole('button', { name: 'Cancelar aprobado' }));
+  };
+
+  it('says which ones are voided, with their amounts, and which are left to review', async () => {
+    await abrir(SELL_INS);
+
+    expect(await screen.findByText('Se van a anular 2 sell in')).toBeInTheDocument();
+    expect(screen.getByText('Tactical octubre · Bono por factura').closest('li')).toHaveTextContent('10 %');
+    expect(screen.getByText('US$1.500,00')).toBeInTheDocument();
+    expect(screen.getByText('No se anulan, quedan a revisar')).toBeInTheDocument();
+    expect(screen.getByText('$900,00').closest('li')).toHaveTextContent('Tactical cobrado · Sell in de la factura (ya cobrado)');
+  });
+
+  it('says nothing about sell in when the order has none', async () => {
+    await abrir([]);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Confirmar' })).toBeEnabled());
+    expect(screen.queryByText(/sell in/i)).not.toBeInTheDocument();
+  });
+
+  it('does not let confirm until they were read', async () => {
+    let responder = () => Promise.reject(new Error('red'));
+    await abrir([], () => responder());
+
+    expect(await screen.findByText(/No se pudo leer el sell in del pedido/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Confirmar' })).toBeDisabled();
+    responder = () => Promise.resolve({ data: { sell_ins: SELL_INS } });
+    await userEvent.click(screen.getByRole('button', { name: 'Reintentar' }));
+    expect(await screen.findByText('Se van a anular 2 sell in')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Confirmar' })).toBeEnabled();
+  });
+
+  const PENDIENTE = { ...PEDIDO_CON_NUMERO, estado: 'pendiente_aprobacion', eje_procesal: null };
+
+  it('sending it back to draft keeps them, cancelling for good voids them', async () => {
+    renderTab({ ...PENDIENTE, sell_ins: SELL_INS });
+    await userEvent.click(await screen.findByRole('button', { name: 'Rechazar' }));
+
+    expect(await screen.findByText('Conserva sus 2 sell in, en pausa')).toBeInTheDocument();
+    expect(screen.queryByText(/Se van a anular/)).not.toBeInTheDocument();
+    await userEvent.selectOptions(screen.getByDisplayValue('Devolver a borrador'), 'cancelar_definitivo');
+    expect(screen.getByText('Se van a anular 2 sell in')).toBeInTheDocument();
+  });
+
+  it('a corrected order says what happens to each one before it is approved', async () => {
+    api.post.mockResolvedValue({ data: {} });
+    renderTab({
+      ...PENDIENTE,
+      sell_ins: [
+        { ...SELL_INS[0], check: 'voided', check_reason: 'Ningún producto de la factura lo recibe' },
+        { ...SELL_INS[1], check: 'partial', check_reason: '1 producto ya no está en el pedido' },
+        { ...SELL_INS[2], check: 'applies' },
+      ],
+    });
+    await userEvent.click(await screen.findByRole('button', { name: 'Aprobar' }));
+
+    const seAnula = (await screen.findByText('Ya no aplica: se anula al aprobar')).closest('section');
+    expect(seAnula).toHaveTextContent('Ningún producto de la factura lo recibe');
+    expect(screen.getByText(/Aplica en parte/).closest('section')).toHaveTextContent('1 producto ya no está');
+    expect(screen.getByText('Ya cobrado: queda como está').closest('section')).toHaveTextContent('Tactical cobrado');
+    expect(api.post).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole('button', { name: 'Aprobar pedido' }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/administracion/compras/pedidos/1/aprobar', expect.anything()));
+  });
+
+  it('an order that was not corrected is approved in one click', async () => {
+    api.post.mockResolvedValue({ data: {} });
+    renderTab({ ...PENDIENTE, sell_ins: SELL_INS });
+    await userEvent.click(await screen.findByRole('button', { name: 'Aprobar' }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/administracion/compras/pedidos/1/aprobar', expect.anything()));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+});

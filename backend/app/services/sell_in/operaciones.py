@@ -10,6 +10,7 @@ operation: number, supplier, date, currency, total, estado and invoice.
   matches the operation id, which is what the panel's chips show.
 - `proveedor_id`/`moneda` keep only the operations a sell in may still
   combine (owner decisions c and f); `excluir` drops the ones already linked.
+- A cancelled or rejected operation is never offered: it takes no sell in (`pedidos_anulados`).
 - Newest first (`created_at`, then id), at most `OPERACIONES_LIMITE`. One
   query with the supplier joined in, no per-row lookups. The text match is a
   substring scan over a table of a few thousand rows; filters by supplier use
@@ -28,6 +29,7 @@ from app.models.proveedor import Proveedor
 from app.schemas.sell_in import OPERACIONES_LIMITE
 from app.services.sell_in import facturas_elegidas
 from app.services.sell_in.compras import contiene
+from app.services.sell_in.pedidos_anulados import ESTADOS_EXCLUIDOS
 from app.services.sell_in.prefill import fecha_local
 
 
@@ -40,6 +42,7 @@ def buscar_operaciones(
 ) -> list[dict]:
     """The newest operations matching the text and filters, as the picker shows them."""
     query = db.query(PedidoCompra, Proveedor.nombre).outerjoin(Proveedor, Proveedor.id == PedidoCompra.proveedor_id)
+    query = query.filter(PedidoCompra.estado.notin_(ESTADOS_EXCLUIDOS))
     texto = (q or "").strip()
     if texto:
         condiciones = [

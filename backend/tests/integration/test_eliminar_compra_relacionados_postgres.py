@@ -35,6 +35,8 @@ from app.models.pedido_compra_ingresos import PedidoCompraIngreso
 from app.models.pedido_compra_oc import PedidoCompraOc
 from app.models.pedido_factura_documento import PedidoFacturaDocumento
 from app.models.rol import Rol
+from app.models.sell_in import SellInBonoMarca, SellInCompra, SellInCompraItem, SellInCompraPedido
+from app.models.tactical import Tactical, TacticalCobranza, TacticalFacturaPendiente
 from app.models.usuario import Usuario
 from app.services import compras_papelera_service as papelera
 from app.services.oc_match import worker
@@ -47,6 +49,7 @@ PARENTS = ("empresas", "proveedores", "cajas", "caja_movimientos", "caja_documen
 STUBS = [
     *[f"CREATE TABLE {t} (id INTEGER PRIMARY KEY)" for t in PARENTS],
     *[f"INSERT INTO {t} (id) VALUES (1)" for t in PARENTS],
+    "CREATE TABLE productos_erp (item_id INTEGER PRIMARY KEY)",
 ]
 TABLES = [
     m.__table__
@@ -54,6 +57,8 @@ TABLES = [
         Rol, Usuario, OrdenPago, PedidoCompra, PedidoCompraOc, PedidoCompraFactura, PedidoFacturaDocumento, PedidoCompraIngreso,
         PedidoCompraArriboProgreso, CompraAdjunto, OcMatchJob, OcMatchRenglon, CompraEvento, ComprasPapelera,
         Configuracion, Imputacion, CCProveedorMovimiento, DineroACuenta, OrdenPagoCheque,
+        Tactical, TacticalCobranza, SellInBonoMarca, SellInCompra, SellInCompraItem, SellInCompraPedido,
+        TacticalFacturaPendiente,
     )
 ]  # fmt: skip
 # etiquetas_envio belongs to Envíos and drags its whole module: only the columns this reads, with the real constraint.

@@ -19,6 +19,7 @@ from typing import Dict, Iterator, List, Optional, Tuple
 
 from sqlalchemy import Engine, text
 
+from app.models.compra_evento import CompraEvento
 from app.models.pedido_compra_linea_facturada import PedidoCompraLineaFacturada
 from app.models.sell_in import (
     SellInBonoConsumo,
@@ -72,6 +73,7 @@ TABLES = [
     PedidoCompraFactura.__table__,
     PedidoCompraLineaFacturadaCt.__table__,
     TacticalLineaFactura.__table__,
+    CompraEvento.__table__,  # which operations were sent back to be corrected (`pedidos_anulados.paused`)
     TipoCambio.__table__,
     SellInBonoDirty.__table__,
 ]
@@ -117,6 +119,7 @@ def clean(engine: Engine) -> None:
     w.clean(engine)
     with engine.begin() as conn:
         for table in (
+            "compras_eventos",
             "sell_in_compras",
             "sell_in_bonos_marca",
             "pedido_compra_lineas_facturadas",

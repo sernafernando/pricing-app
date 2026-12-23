@@ -23,7 +23,7 @@ Four groups, each capped at `limite` rows with its full count:
   line of the scope when the snapshot has none; otherwise "En cola" (the worker
   has not run on it yet). Units are the brand's invoiced ones; latest invoice first.
 
-Cancelled or rejected operations never show (`bonos.ESTADOS_EXCLUIDOS`; a
+Cancelled or rejected operations never show (`pedidos_anulados.ESTADOS_EXCLUIDOS`; a
 corrected operation is cancelled). The brand match is exact on
 `productos_erp.marca`, like the reconcile. Read-only, two queries per group
 (three for `sin_aplicar`: rows, count, and one for the queue), none per row.
@@ -47,7 +47,8 @@ from app.models.producto import ProductoERP
 from app.models.proveedor import Proveedor
 from app.models.sell_in import SellInBonoDirty, SellInBonoItem, SellInBonoMarca, SellInCompra, SellInCompraItem
 from app.schemas.sell_in_bonos import BASE_COSTO_VENTA
-from app.services.sell_in.bonos import ESTADOS_EXCLUIDOS, ORIGEN
+from app.services.sell_in.bonos import ORIGEN
+from app.services.sell_in.pedidos_anulados import ESTADOS_EXCLUIDOS
 
 
 def _grupo(query: Query, limite: int, fila) -> dict:

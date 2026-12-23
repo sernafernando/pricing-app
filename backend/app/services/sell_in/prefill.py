@@ -41,7 +41,7 @@ from app.models.pedido_compra_oc import triples_for_pedido
 from app.models.producto import ProductoERP
 from app.models.proveedor import Proveedor
 from app.models.purchase_order_detail import PurchaseOrderDetail
-from app.services.sell_in.compras import Facturado, SellInError, facturado, operaciones
+from app.services.sell_in.compras import Facturado, SellInError, facturado, exigir_pedidos_vivos, operaciones
 
 _TZ_LOCAL = ZoneInfo("America/Argentina/Buenos_Aires")
 
@@ -129,6 +129,7 @@ def productos_operacion(db: Session, pedido_id: int) -> Optional[list[dict]]:
 def prefill(db: Session, pedido_compra_ids: list[int]) -> dict:
     """Supplier, currency, receipt date and products of the operations; `SellInError` when they do not fit."""
     ids = list(dict.fromkeys(pedido_compra_ids))
+    exigir_pedidos_vivos(db, ids)
     ops = operaciones(db, ids)
     if ops is None:
         raise SellInError("Indicá al menos una operación de compra")

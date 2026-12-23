@@ -42,6 +42,7 @@ from app.models.producto import ProductoERP
 from app.models.proveedor import Proveedor
 from app.models.sell_in import SellInCompra, SellInCompraItem, SellInCompraPedido
 from app.schemas.sell_in import SellInCompraCreate, SellInLineaIn, SellInPreviewIn
+from app.services.sell_in import pedidos_anulados
 from app.services.sell_in.costing import LOCK_NAMESPACE, LOCK_SQL
 from app.services.sell_in.split import CENT, UNIT_PRECISION, Line, SellInSplitError, preview, unit_discount
 
@@ -233,6 +234,7 @@ def _calcular(db: Session, data: SellInPreviewIn, pedido_ids: list[int]) -> _Cal
 def calcular_preview(db: Session, data: SellInPreviewIn) -> dict:
     """The split the purchase would get, without writing anything."""
     ids = list(dict.fromkeys(data.pedido_compra_ids))
+    exigir_pedidos_vivos(db, ids)
     if data.tipo == "porcentaje":
         operaciones(db, ids)  # the same existence, supplier and currency checks as the load
     try:
@@ -335,6 +337,13 @@ def operaciones(db: Session, ids: list[int]) -> Optional[Operaciones]:
     return Operaciones(ordenados, ordenados[0].proveedor_id, monedas[0])
 
 
+def exigir_pedidos_vivos(db: Session, ids: list[int], *, lock: bool = False) -> None:
+    """Refuses cancelled or rejected operations, naming them (`pedidos_anulados`)."""
+    mensaje = pedidos_anulados.rechazo(db, ids, lock=lock)
+    if mensaje is not None:
+        raise SellInError(mensaje)
+
+
 def _validar_contra_operaciones(data: SellInCompraCreate, ops: Operaciones) -> None:
     """The purchase's own supplier, when given, must be the operations' one. Its currency is its
     own: a credit in ARS on USD operations is fine, costs convert at the purchase's `tipo_cambio`."""
@@ -350,6 +359,7 @@ def crear_compra(db: Session, data: SellInCompraCreate, usuario_id: int, *, esta
     is allocated to it any more (sell-in-costo-si T5 PR A). `estado`: `pendiente` for a load that waits for
     approval (the API, tacticals approval S6).
     """
+    exigir_pedidos_vivos(db, ids_pedidos(data), lock=True)
     compra = crear_compra_sin_commit(db, data, usuario_id, estado=estado)
     try:
         db.commit()
@@ -564,6 +574,63 @@ def repartir_compra_sin_commit(
         calculo = _calcular(db, data, [])
     except SellInSplitError as exc:
         raise SellInError(str(exc)) from exc
+    _reescribir(db, compra, actuales, calculo, usuario_id)
+    return compra
+
+
+def actualizar_compra_sin_commit(
+    db: Session,
+    compra: SellInCompra,
+    lineas: List[Tuple[int, int]],
+    pedido_id: int,
+    usuario_id: int,
+    **cabecera,
+) -> None:
+    """Bring a purchase loaded by hand or by a tactical to its operation as it is now, with the calculation and checks
+    of a load (`_calcular`): its units `[(item_id, cantidad)]` and `cabecera` (supplier, date, rate). Same id. A fixed
+    total is split again, a % is taken over what is invoiced now, and amounts given line by line keep the lines left.
+    `SellInError`, with nothing changed, when a load would be refused. Does not commit."""
+    actuales = list(
+        db.query(SellInCompraItem).filter(SellInCompraItem.compra_id == compra.id).order_by(SellInCompraItem.id)
+    )
+    antes = {i.item_id: i for i in actuales}
+    tasa = cabecera.get("tipo_cambio", compra.tipo_cambio)
+    por_linea = compra.tipo == "monto" and compra.formula == "manual"
+    data_lineas = [
+        SellInLineaIn(
+            item_id=item_id,
+            cantidad=cantidad,
+            # a stored cost was converted at the stored rate
+            costo_base_unit=antes[item_id].costo_base_unit if item_id in antes and tasa == compra.tipo_cambio else None,
+            monto_manual=antes[item_id].monto_asignado if por_linea and item_id in antes else None,
+        )
+        for item_id, cantidad in sorted(lineas)
+    ]
+    if compra.tipo == "porcentaje":
+        valores = {"tipo": "porcentaje", "porcentaje": compra.porcentaje}
+    else:
+        total = sum(ln.monto_manual or Decimal("0") for ln in data_lineas) if por_linea else compra.monto_total
+        valores = {"tipo": "monto", "monto_total": total, "formula": compra.formula}
+    try:
+        calculo = _calcular(
+            db, SellInPreviewIn(moneda=compra.moneda, tipo_cambio=tasa, lineas=data_lineas, **valores), [pedido_id]
+        )
+    except SellInSplitError as exc:
+        raise SellInError(str(exc)) from exc
+    nuevas = {ln["item_id"]: (ln["cantidad"], ln["monto_asignado"]) for ln in calculo.lineas}
+    iguales = nuevas == {i.item_id: (i.cantidad, i.monto_asignado) for i in actuales}
+    if iguales and all(getattr(compra, k) == v for k, v in cabecera.items()):
+        return
+    for campo, valor in cabecera.items():
+        setattr(compra, campo, valor)
+    compra.monto_total = calculo.monto_total
+    _reescribir(db, compra, actuales, calculo, usuario_id)
+
+
+def _reescribir(
+    db: Session, compra: SellInCompra, actuales: List[SellInCompraItem], calculo: _Calculo, usuario_id: int
+) -> None:
+    """The purchase's lines become the calculated ones, in place, audited (`SELL_IN_COMPRA_REPARTIDA`)."""
     deseadas = {linea["item_id"]: linea for linea in calculo.lineas}
     for item in actuales:
         if item.item_id not in deseadas:
@@ -583,7 +650,6 @@ def repartir_compra_sin_commit(
     audit(db, compra, nuevos, TipoAccion.SELL_IN_COMPRA_REPARTIDA, usuario_id)
     db.flush()
     # T5 PR A: no FIFO allocation any more (costo SI replaced the lots, S14); costo SI's triggers queue the products.
-    return compra
 
 
 def aplica_condicion():

@@ -136,6 +136,7 @@ from app.schemas.pedido_compra import (
     DocumentoERPImputado,
     FacturaCandidataResponse,
     PedidoCompraCreate,
+    OrderSellInOut,
     PedidoCompraDetalle,
     PedidoCompraFacturaLink,
     PedidoCompraOcLink,
@@ -175,9 +176,15 @@ from app.services.oc_match.enqueue import (
 from app.services.oc_match.refresh_doc_refs import refresh_doc_refs_job
 from app.services.permisos_service import PermisosService
 from app.services.sale_document_classifier import clasificar_documento_compra
+from app.services.sell_in import order_sell_ins
+from app.services.sell_in.pedidos_anulados import paused
+from app.services.sell_in.aprobacion import es_deadlock
 from app.services.wipe_compras_service import wipe_compras as _wipe_compras
 
 logger = get_logger("routers.administracion_compras")
+
+SELL_IN_PERMISOS = ["administracion.gestionar_ordenes_compra", "administracion.aprobar_ordenes_compra"]
+SELL_IN_OCUPADO = "Alguien está modificando el sell in de este pedido. Reintentá en unos segundos."
 
 router = APIRouter(
     prefix="/administracion/compras",
@@ -1123,7 +1130,7 @@ def listar_pedidos_pendientes_pago(
 def obtener_pedido(
     pedido_id: int,
     db: Session = Depends(get_db),
-    _user: Usuario = Depends(require_permiso("administracion.ver_ordenes_compra")),
+    user: Usuario = Depends(require_permiso("administracion.ver_ordenes_compra")),
 ) -> PedidoCompraDetalle:
     """Detalle completo del pedido. REQ-PED-001, design §9.1."""
     # joinedload para poblar empresa_nombre/proveedor_nombre sin N+1.
@@ -1207,6 +1214,13 @@ def obtener_pedido(
     )
     detalle.eventos = [CompraEventoResponse.model_validate(e) for e in eventos]
     detalle.imputaciones = _enriquecer_imputaciones(db, list(imputaciones))
+    # Only who can cancel or reject it: its sell in is commercial data the order's readers do not get.
+    if PermisosService(db).tiene_algun_permiso(user, SELL_IN_PERMISOS):
+        en_correccion = bool(paused(db, [pedido.id]))
+        sell_ins = (
+            order_sell_ins.preview(db, pedido, user.id) if en_correccion else order_sell_ins.to_review(db, pedido.id)
+        )
+        detalle.sell_ins = [OrderSellInOut.model_validate(s) for s in sell_ins]
     return detalle
 
 
@@ -1422,6 +1436,8 @@ def _transicionar_y_commit(
         raise
     except Exception as exc:
         db.rollback()
+        if es_deadlock(exc):
+            raise HTTPException(status_code=409, detail=SELL_IN_OCUPADO) from exc
         logger.exception("%s falló: %s", operacion, exc)
         raise HTTPException(status_code=500, detail=f"Error en transición {accion}.") from exc
 
@@ -1694,6 +1710,8 @@ def corregir_pedido_endpoint(
         raise
     except Exception as exc:
         db.rollback()
+        if es_deadlock(exc):
+            raise HTTPException(status_code=409, detail=SELL_IN_OCUPADO) from exc
         logger.exception("corregir_pedido falló: %s", exc)
         raise HTTPException(status_code=500, detail="Error al corregir el pedido.") from exc
     _commit_or_rollback(db, operacion="corregir_pedido")

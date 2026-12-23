@@ -151,12 +151,12 @@ from app.services.costo_si import fuentes as costo_si_fuentes
 from app.services.costo_si.overrides_vigentes import OverrideVigente, vigente_en
 from app.services.sell_in import facturas_elegidas
 from app.services.sell_in.compras import SellInError, audit, costo_en_moneda, moneda
+from app.services.sell_in.pedidos_anulados import ESTADOS_EXCLUIDOS, frozen, paused
 from app.services.sell_in.split import CENT, Line, SellInSplitError, split
 from app.services.sell_out import tope
 
 # First key of the two-key advisory lock; the second is the bonus id. Distinct from costing's 0x5E11.
 LOCK_NAMESPACE = 0x5E12
-ESTADOS_EXCLUIDOS = frozenset({"cancelado", "rechazado"})
 ORIGEN = "bono_marca"
 
 LOCK_SQL = text(
@@ -177,6 +177,8 @@ class ReconcileResult:
     anuladas: int = 0
     # (bono_id, pedido_id) -> why that pair could not be reconciled (left as it was).
     fallidas: Dict[Par, str] = field(default_factory=dict)
+    # Already collected, left as it was, though the operation now gives something else: someone reviews it.
+    distintas: Set[Par] = field(default_factory=set)
 
 
 @dataclass(frozen=True)
@@ -760,11 +762,12 @@ def reconciliar(db: Session, *, bono_ids: Iterable[int] = (), pedido_ids: Iterab
         .populate_existing()
     }
     pids = {pid for _, pid in pares}
+    en_pausa = paused(db, pids)  # sent back to be corrected: like a rejected one until it is approved
     pedidos = {
         row.id: _Pedido(
             row.id,
             row.proveedor_id,
-            row.estado,
+            "rechazado" if row.id in en_pausa else row.estado,
             Decimal(row.tipo_cambio) if row.tipo_cambio is not None else None,
             row.fecha_factura,
         )
@@ -809,6 +812,7 @@ def reconciliar(db: Session, *, bono_ids: Iterable[int] = (), pedido_ids: Iterab
 
     modelos, listas = _modelos_y_listas(db, bonos)
     repartir = _repartidor(db)
+    congelados = frozen(db, {(bonos[bid].tactical_id, pid) for bid, pid in pares})
     existentes: Dict[Par, SellInCompra] = {
         (c.bono_id, c.bono_pedido_id): c
         for c in db.query(SellInCompra).filter(
@@ -844,7 +848,9 @@ def reconciliar(db: Session, *, bono_ids: Iterable[int] = (), pedido_ids: Iterab
         try:
             deseadas[par] = _deseada(
                 bonos[bono_id],
-                pedidos.get(pedido_id),
+                _como_vigente(
+                    pedidos.get(pedido_id), existentes.get(par), (bonos[bono_id].tactical_id, pedido_id) in congelados
+                ),
                 lineas_del_par(par),
                 tasas_bna,
                 modelos[bono_id],
@@ -860,7 +866,10 @@ def reconciliar(db: Session, *, bono_ids: Iterable[int] = (), pedido_ids: Iterab
         deseada = deseadas[par]
         compra = existentes.get(par)
         actuales = items_por_compra.get(compra.id, []) if compra is not None else []
-        if compra is None and deseada is not None:
+        if (bonos[bono_id].tactical_id, pedido_id) in congelados and compra is not None and compra.estado == "activa":
+            if deseada is None or _lineas_de(actuales) != deseada.lineas:
+                result.distintas.add(par)
+        elif compra is None and deseada is not None:
             _crear(db, bonos[bono_id], pedido_id, deseada, lineas_del_par(par))
             result.creadas += 1
         elif compra is not None and deseada is None:
@@ -882,6 +891,14 @@ def reconciliar(db: Session, *, bono_ids: Iterable[int] = (), pedido_ids: Iterab
     db.flush()
     # T5 PR A: no FIFO allocation any more (costo SI replaced the lots, S14); costo SI's triggers queue the products.
     return result
+
+
+def _como_vigente(pedido: Optional[_Pedido], compra: Optional[SellInCompra], congelado: bool) -> Optional[_Pedido]:
+    """An operation cancelled or sent back keeps counting for the sell in already collected on it: that money is not
+    touched, someone reviews it (`pedidos_anulados.frozen`). Never a reason to generate a new one."""
+    if pedido is None or not congelado or pedido.estado not in ESTADOS_EXCLUIDOS:
+        return pedido
+    return replace(pedido, estado="aprobado") if compra is not None and compra.estado == "activa" else pedido
 
 
 def _modelos_y_listas(
