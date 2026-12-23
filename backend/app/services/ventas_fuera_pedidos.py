@@ -26,6 +26,8 @@ from app.models.venta_fuera_pedido import (
 )
 
 _LARGO_ERROR = 500
+# Trying again is safe here: Odoo recognises the key, `facturado` has not called GBP, and `gbp_incierto` only looks.
+_REINTENTABLES = (ODOO_ENVIANDO, FACTURADO, GBP_INCIERTO)
 # What each step may write along with the new state; the content is only written by `abrir_para_editar`'s caller.
 _DATOS: dict[str, frozenset[str]] = {
     ODOO_ENVIANDO: frozenset({"cotizacion", "receptor_documento_tipo", "receptor_documento", "receptor_condicion_iva"}),
@@ -56,6 +58,7 @@ class CambioInvalido(RuntimeError):
 
 def tomar(db: Session, pedido_id: int) -> VentaFueraPedido:
     """The pedido with its row locked until the caller commits, and its data as it is now."""
+    db.flush()  # the application's sessions do not: reading the row again would lose what the caller edited
     pedido = db.scalars(
         select(VentaFueraPedido)
         .where(VentaFueraPedido.id == pedido_id)
@@ -75,6 +78,8 @@ def abrir_para_editar(db: Session, pedido_id: int) -> VentaFueraPedido:
         raise CambioInvalido(f"pedido {pedido_id} is {pedido.estado}: its content cannot change any more")
     if pedido.estado == ERROR:
         _mover(pedido, BORRADOR)
+        for campo in _DATOS[ODOO_ENVIANDO]:
+            setattr(pedido, campo, None)  # of the refused invoice: they are set again when it is sent
     return pedido
 
 
@@ -95,6 +100,10 @@ def cambiar_estado(
         raise CambioInvalido(f"pedido {pedido_id} is {pedido.estado}, not {desde}")
     if ajenos := set(datos) - _DATOS.get(hacia, frozenset()):
         raise ValueError(f"{sorted(ajenos)} do not belong to {hacia}")
+    if hacia == FACTURADO and desde != ODOO_ENVIANDO and datos:
+        raise ValueError(f"{sorted(datos)}: the invoice was already issued")
+    if hacia == ODOO_ENVIANDO and desde in EDITABLES and (faltan := _DATOS[hacia] - set(datos)):
+        raise ValueError(f"{sorted(faltan)} are set every time it is sent")
     if hacia == ODOO_ENVIANDO and not pedido.lineas:
         raise CambioInvalido(f"pedido {pedido_id} has no lines")
     _mover(pedido, hacia, error=error, proximo_intento_el=proximo_intento_el)
@@ -105,7 +114,10 @@ def cambiar_estado(
 
 
 def reintentar_despues(db: Session, pedido_id: int, estado: str, error: str, cuando: Optional[datetime]) -> None:
-    """The step failed and the pedido stays where it is: count it, and when to try again (None: a person)."""
+    """The step failed and the pedido stays where it is: count it, and when to try again (None: a person).
+    Not while a GBP document may exist unnoticed: that is `gbp_incierto`, never another attempt."""
+    if estado not in _REINTENTABLES:
+        raise CambioInvalido(f"{estado} is not a step that can be tried again")
     pedido = tomar(db, pedido_id)
     if pedido.estado != estado:
         raise CambioInvalido(f"pedido {pedido_id} is {pedido.estado}, not {estado}")

@@ -302,3 +302,36 @@ def test_a_customer_with_pedidos_is_not_deleted(db) -> None:
     _pedido(db)
     with pytest.raises(exc.IntegrityError):
         db.execute(text("DELETE FROM odoo_clientes WHERE pricing_cust_id = 501"))
+
+
+@pytest.mark.parametrize("desde", [GBP_ENVIANDO, GBP_INCIERTO])
+def test_an_issued_invoice_is_never_replaced(db, desde) -> None:
+    pedido_id = _pedido(db, desde)
+    with pytest.raises(ValueError, match="cae"):
+        cambiar_estado(db, pedido_id, desde, FACTURADO, **OTRA_FACTURA)
+
+
+def test_a_corrected_pedido_brings_its_receiver_and_rate_again(db) -> None:
+    pedido_id = _pedido(db, ERROR)
+    with pytest.raises(ValueError, match="cotizacion"):
+        cambiar_estado(db, pedido_id, ERROR, ODOO_ENVIANDO)
+    pedido = servicio.abrir_para_editar(db, pedido_id)
+    assert (pedido.cotizacion, pedido.receptor_documento) == (None, None)
+    pedido.moneda = "USD"
+    cambiar_estado(db, pedido_id, BORRADOR, ODOO_ENVIANDO, **{**RECEPTOR, "cotizacion": Decimal(1200)})
+    assert pedido.cotizacion == 1200
+
+
+@pytest.mark.parametrize("estado", [BORRADOR, ERROR, GBP_ENVIANDO, GBP_CREADO])
+def test_nothing_is_retried_by_itself_where_that_is_not_safe(db, estado) -> None:
+    pedido_id = _pedido(db, estado)
+    with pytest.raises(CambioInvalido):
+        servicio.reintentar_despues(db, pedido_id, estado, "x", datetime.now(UTC))
+
+
+def test_what_was_edited_is_kept_in_a_session_without_autoflush(db, engine) -> None:
+    """The application's sessions are like this."""
+    pedido_id = _pedido(db)
+    with sessionmaker(bind=engine, autoflush=False)() as sesion:
+        servicio.abrir_para_editar(sesion, pedido_id).sm_id = 9
+        assert cambiar_estado(sesion, pedido_id, BORRADOR, ODOO_ENVIANDO, **RECEPTOR).sm_id == 9
