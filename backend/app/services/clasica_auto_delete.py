@@ -10,7 +10,7 @@ average markup of the product's last 10 ML operations, or at a safety markup. A 
 `delete_clasica_prices` is THE deletion: the daily job and the manual `set-rapido` (precio=0, web) both call it, so both
 write the same snapshot (`clasica_price_deletions`) that `restore_deletion` puts back.
 
-Both conditions fail closed when their history is incomplete:
+The conditions fail closed when their history is incomplete:
 - without stock: every day of the window must have its daily stock photo (`producto_stock_diario`, the
   `stock.snapshot` job; a product with stock that day has a row with stock_erp + stock_full > 0). A missing photo means
   the day is unknown, so no product qualifies through that window.
