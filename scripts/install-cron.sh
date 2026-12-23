@@ -81,6 +81,11 @@ install_file() {
     return
   fi
 
+  if [ ! -e "$dest" ] && [ -e "$last" ]; then
+    problem "$name fue sacado a mano de $CRON_DIR: no se vuelve a instalar (para reponerlo, borrar $last y redeployar)"
+    return
+  fi
+
   if [ -e "$dest" ] && ! cmp -s "$src" "$dest"; then
     if [ -e "$last" ]; then
       edited=no
@@ -119,6 +124,10 @@ done
 # Jobs of this app that live only on the server: reported, never touched.
 for file in "$CRON_DIR"/*; do
   [ -f "$file" ] && [ ! -e "$PROJECT_DIR/deploy/cron.d/$(basename "$file")" ] || continue
+  if [ -e "$BACKUP_DIR/$(basename "$file").last" ]; then
+    problem "$file ya no está en deploy/cron.d pero sigue corriendo en el server: borrarlo a mano, junto con su copia .last de $BACKUP_DIR"
+    continue
+  fi
   grep -qF "$PROJECT_DIR" "$file" || continue
   log "$file no está en deploy/cron.d ($(grep -cE '^[[:space:]]*[0-9*@]' "$file") jobs): no se toca, sus cambios se instalan a mano"
 done

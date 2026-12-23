@@ -843,6 +843,9 @@ file in `/var/backups/pricing-app-cron`. A problem is a warning: it never fails 
 - **"fue editado a mano en el server":** the installed file has changes the repo does not have, so it was left as it is
   and the repo's new jobs are NOT installed. Move the change to `deploy/cron.d/` (never a secret: the repo is public),
   or drop it, then copy the repo's file over it by hand. The next deploy takes it from there.
+- **A whole file:** the deploy never deletes one. After removing or renaming it in the repo, delete the old one from
+  `/etc/cron.d` by hand, with its `.last` copy (the deploy warns until then, and its jobs keep running). A file deleted
+  only on the server stays deleted: to bring it back, delete its `.last` copy and deploy.
 - **`/etc/cron.d/pricing-app` is server-only.** It is a translation of `crontab_fixed.txt` (UTC hours, user column, other
   paths, a token). Never copy `crontab_fixed.txt` over it. The deploy only reports it: a change in `crontab_fixed.txt` is
   installed by hand, so put new jobs in `deploy/cron.d/`.

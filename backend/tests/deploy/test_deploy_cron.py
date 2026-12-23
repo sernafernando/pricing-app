@@ -160,6 +160,28 @@ class TestServerOnlyJobs:
         assert env.install().returncode == 1
         assert env.dest.read_text() == HEAD + OLD
 
+    def test_a_whole_file_removed_by_hand_is_not_brought_back(self, env) -> None:
+        env.commit(HEAD + OLD)
+        env.install()
+        env.dest.unlink()
+
+        result = env.install()
+
+        assert result.returncode == 1
+        assert not env.dest.exists()
+        assert "sacado a mano" in output(result)
+
+    def test_a_file_removed_from_the_repo_is_a_problem_because_its_jobs_still_run(self, env) -> None:
+        env.commit(HEAD + OLD)
+        env.install()
+        (env.source / "jobs").unlink()
+
+        result = env.install()
+
+        assert result.returncode == 1
+        assert env.dest.read_text() == HEAD + OLD
+        assert "sigue corriendo" in output(result)
+
     def test_a_repo_file_installed_by_hand_counts_as_installed(self, env) -> None:
         env.commit(HEAD + OLD)
         env.install()
