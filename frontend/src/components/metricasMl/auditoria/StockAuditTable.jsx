@@ -136,7 +136,10 @@ function NodeTitleCell({ row, onToggle }) {
           )}
           {node.codigo && <span className={styles.code}>{node.codigo}</span>}
           <span>· {parts.join(' · ')}</span>
-          {product && !node.publicacion_activa && (
+          {node.not_published && (
+            <span title="Está en la lista de productos que no se publican en Mercado Libre. Su stock cuenta igual.">· No se publica</span>
+          )}
+          {product && !node.not_published && !node.publicacion_activa && node.total.unidades > 0 && (
             <span className={styles.warning}>
               <TriangleAlert size={11} aria-hidden="true" />
               Con stock sin publicación activa
@@ -145,6 +148,16 @@ function NodeTitleCell({ row, onToggle }) {
         </span>
       </div>
     </div>
+  );
+}
+
+// Why a product's ERP stock reads "—": GBP's number for an item whose stock it does not control is no quantity.
+function UnknownErp({ node }) {
+  if (node.unlimited_stock == null) return dash;
+  return (
+    <span className={styles.nodeNote} title={`GBP tiene cargado ${formatUnits(node.unlimited_stock)}: no es una cantidad real y no suma`}>
+      Sin dato
+    </span>
   );
 }
 
@@ -339,7 +352,10 @@ function buildAuditColumns({ canSeeSales, canSeeMargin, rate, nivel, onToggle, o
       sortable: true,
       align: 'center',
       fit: true,
-      render: (row) => (own(row) ? <StockQuantity value={row.node.erp_sin_dato ? null : row.node.erp.unidades} /> : row.node || row.item ? dash : null),
+      render: (row) => {
+        if (own(row)) return row.node.erp_sin_dato ? <UnknownErp node={row.node} /> : <StockQuantity value={row.node.erp.unidades} />;
+        return row.node || row.item ? dash : null;
+      },
     },
     {
       key: 'unidades_full',

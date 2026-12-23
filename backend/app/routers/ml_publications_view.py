@@ -990,6 +990,8 @@ class StockAuditRowOut(BaseModel):
     total: StockMoneyOut
     # the ERP does not say this product's stock: its ERP units are unknown, never 0 (and the total's, without Full)
     erp_sin_dato: bool = False
+    unlimited_stock: Optional[int] = None  # the number GBP has where it does not control the stock: never units
+    not_published: bool = False  # in the "Sin MLA" ban list: its stock counts, it is not to be published
     sin_costo: bool = False  # some of its stock (own, or a variant's Full) has no cost: values unknown (L9)
     publications_count: int
     publicacion_activa: bool

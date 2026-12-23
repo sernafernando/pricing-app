@@ -71,6 +71,26 @@ describe('Markup actual c/ SO on Auditoría de stock', () => {
     expect(totalValue).toContain('70');
   });
 
+  it('a stock GBP does not control says "Sin dato", with the number GBP has', () => {
+    const nothing = { unidades: 0, usd: null, ars: null };
+    const node = { ...AUDIT_NOTEBOOK, publicacion_activa: false, erp_sin_dato: true, unlimited_stock: 99999999, erp: nothing, full: nothing, total: nothing };
+    const { container } = renderAudit(flattenAudit([node], new Set(), {}));
+    const cell = container.querySelector('tbody td[data-column="unidades_erp"]');
+    expect(within(cell).getByText('Sin dato')).toHaveAttribute('title', expect.stringContaining('GBP tiene cargado 99.999.999'));
+    expect(container.querySelector('tbody td[data-column="valor_total"]')).toHaveTextContent('—');
+    expect(screen.queryByText('Con stock sin publicación activa')).toBeNull();
+  });
+
+  it('a product not to be published says so, instead of asking for a publication', () => {
+    const node = { ...AUDIT_NOTEBOOK, publicacion_activa: false };
+    const { unmount } = renderAudit(flattenAudit([node], new Set(), {}));
+    screen.getByText('Con stock sin publicación activa');
+    unmount();
+    renderAudit(flattenAudit([{ ...node, not_published: true }], new Set(), {}));
+    screen.getByText('· No se publica');
+    expect(screen.queryByText('Con stock sin publicación activa')).toBeNull();
+  });
+
   it('a row without a value reads "—"', () => {
     const { container } = renderAudit(flattenAudit([{ ...AUDIT_NOTEBOOK, markup_siso: null }], new Set(), {}));
     expect(sisoCell(container)).toHaveTextContent('—');
