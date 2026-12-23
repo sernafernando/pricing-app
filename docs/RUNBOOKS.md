@@ -833,6 +833,22 @@ is the summed RSS of the workers:
 - **Absolute times:** they are lower than in the table above because this was a different session on
   the same machine. Compare the rows of each table with each other, not across tables.
 
+### Scheduled jobs (`/etc/cron.d`)
+
+`deploy.sh` runs `scripts/install-cron.sh` before the backend restart (not with `--skip-backend`). It copies every file
+of `deploy/cron.d/` that differs to `/etc/cron.d` (root:root, 0644), prints the changed lines and keeps the replaced
+file in `/var/backups/pricing-app-cron`. A problem is a warning: it never fails the deploy.
+
+- **To add, change or turn off a job:** edit `deploy/cron.d/` and deploy. Do not edit the server's copy.
+- **"fue editado a mano en el server":** the installed file has changes the repo does not have, so it was left as it is
+  and the repo's new jobs are NOT installed. Move the change to `deploy/cron.d/` (never a secret: the repo is public),
+  or drop it, then copy the repo's file over it by hand. The next deploy takes it from there.
+- **`/etc/cron.d/pricing-app` is server-only.** It is a translation of `crontab_fixed.txt` (UTC hours, user column, other
+  paths, a token). Never copy `crontab_fixed.txt` over it. The deploy only reports it: a change in `crontab_fixed.txt` is
+  installed by hand, so put new jobs in `deploy/cron.d/`.
+- **Not installed, on purpose:** the worker units of `deploy/systemd` (their paths are not the server's; only the
+  `*.service.d` drop-ins are) and `deploy/nginx`.
+
 ### First Deploy After `deploy.sh` Itself Changed
 
 `deploy.sh` runs `git pull` on itself while bash is still reading it, so the

@@ -46,6 +46,7 @@ NOTIFY_SCRIPT="$PROJECT_DIR/scripts/notify-wabot.sh"
 ANNOUNCE_SCRIPT="$PROJECT_DIR/scripts/announce-deploy.sh"
 WORKERS_SCRIPT="$PROJECT_DIR/scripts/restart-verify-workers.sh"
 VETO_SCRIPT="$PROJECT_DIR/scripts/check-deploy-veto.sh"
+CRON_SCRIPT="$PROJECT_DIR/scripts/install-cron.sh"
 # Cada cuánto se le pregunta a wabot si alguien frenó el deploy.
 VETO_POLL_SECONDS="${VETO_POLL_SECONDS:-10}"
 DEPLOY_ETA_MIN="${DEPLOY_ETA_MIN:-5}"
@@ -183,6 +184,14 @@ install_unit_dropins() {
   if [ "$changed" = yes ]; then
     as_root systemctl daemon-reload || warn "Falló systemctl daemon-reload: los drop-ins nuevos no se aplican hasta que se recargue systemd"
   fi
+  return 0
+}
+
+# Instala los jobs programados del repo (deploy/cron.d/*) en /etc/cron.d. Hasta el 23/12 nadie los copiaba: un job mergeado
+# estuvo nueve días sin correr. Warn, no fail, y con tope de tiempo: un cron sin instalar no frena un deploy.
+install_cron_files() {
+  as_root timeout 30 bash "$CRON_SCRIPT" ||
+    warn "Hay jobs programados del repo SIN INSTALAR (motivo arriba). Ver docs/RUNBOOKS.md, \"Scheduled jobs\""
   return 0
 }
 
@@ -590,6 +599,10 @@ if [ "$SKIP_BACKEND" = false ]; then
   CURRENT_STEP="límites de memoria de los servicios"
   log "Revisando los drop-ins de systemd (deploy/systemd/*.service.d)..."
   install_unit_dropins
+
+  CURRENT_STEP="jobs programados (cron)"
+  log "Revisando los jobs programados (deploy/cron.d)..."
+  install_cron_files
 
   CURRENT_STEP="documento OpenAPI para los workers"
   log "Preparando el documento OpenAPI (~30 s, la app sigue andando)..."
