@@ -4,6 +4,7 @@
    ══════════════════════════════════════════════════════════════════ */
 
 .container {
+  composes: screen from '../styles/phone.module.css';
   max-width: 1400px;
   margin: 0 auto;
   padding: var(--spacing-lg);
@@ -60,6 +61,7 @@
 
 /* ── Tabs ────────────────────────────────────────────────────── */
 .tabsNav {
+  composes: slide from '../styles/phone.module.css';
   display: flex;
   gap: 2px;
   border-bottom: 1px solid var(--cf-border-default);

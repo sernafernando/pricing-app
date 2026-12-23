@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { Upload, MapPin, ExternalLink, RefreshCw, AlertCircle, CheckCircle } from 'lucide-react';
 import api from '../services/api';
 import SearchInput from './SearchInput';
+import PhoneTable from './kit/PhoneTable';
 import styles from './TabCodigosPostales.module.css';
 
 const CORDONES = ['CABA', 'Cordón 1', 'Cordón 2', 'Cordón 3'];
@@ -248,7 +249,7 @@ export default function TabCodigosPostales() {
       ) : error ? (
         <div className={styles.error}>{error}</div>
       ) : (
-        <div className={styles.tableContainer}>
+        <PhoneTable className={styles.tableContainer}>
           <table className={styles.table}>
             <thead>
               <tr>
@@ -305,7 +306,7 @@ export default function TabCodigosPostales() {
               )}
             </tbody>
           </table>
-        </div>
+        </PhoneTable>
       )}
 
       {/* Footer */}

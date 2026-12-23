@@ -21,6 +21,7 @@ import useRecepcionDeposito, { readFocusQuery, readPedidoQuery, readEjeQuery } f
 import { usePermisos } from '../../contexts/PermisosContext';
 import AdjuntosPanel from './AdjuntosPanel';
 import ModalCargarRetiro from './ModalCargarRetiro';
+import PhoneTable from '../kit/PhoneTable';
 import styles from './TabRecepcionDeposito.module.css';
 
 // ponytail: this file is 884+ lines and already violates the ~200-line
@@ -580,7 +581,7 @@ function AccordionBodyConOcArribo({ pedido, onRefreshList }) {
             {erpMissing ? (
               <p className={styles.ocErpMissing}>{OC_ERP_MISSING_COPY}</p>
             ) : (
-            <div className={styles.tableWrapper}>
+            <PhoneTable className={styles.tableWrapper}>
               <table className={styles.itemTable}>
                 <caption className="sr-only">
                   Progreso de arribo/retiro OC{oc ? ` #${oc.oc_poh_id}` : ''}
@@ -628,7 +629,7 @@ function AccordionBodyConOcArribo({ pedido, onRefreshList }) {
                   })}
                 </tbody>
               </table>
-            </div>
+            </PhoneTable>
             )}
           </section>
         );
@@ -888,7 +889,7 @@ function AccordionBodyConOc({ pedido, onRefreshList }) {
         {erpMissing ? (
           <p className={styles.ocErpMissing}>{OC_ERP_MISSING_COPY}</p>
         ) : isControlado ? (
-      <div className={styles.tableWrapper}>
+      <PhoneTable className={styles.tableWrapper}>
         <table className={styles.itemTable}>
           <caption className="sr-only">
             Ítems de la orden de compra{oc ? ` #${oc.oc_poh_id}` : ''} (solo lectura)
@@ -922,9 +923,9 @@ function AccordionBodyConOc({ pedido, onRefreshList }) {
             })}
           </tbody>
         </table>
-      </div>
+      </PhoneTable>
         ) : (
-      <div className={styles.tableWrapper}>
+      <PhoneTable className={styles.tableWrapper} fixed={2}>
         <table className={styles.itemTable}>
           <thead>
             <tr>
@@ -1012,7 +1013,7 @@ function AccordionBodyConOc({ pedido, onRefreshList }) {
             })}
           </tbody>
         </table>
-      </div>
+      </PhoneTable>
         )}
       </section>
         );

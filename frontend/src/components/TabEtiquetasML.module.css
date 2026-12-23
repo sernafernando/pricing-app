@@ -212,6 +212,7 @@
 
 /* Precio de venta ML: min and max. */
 .rango {
+  composes: wrap from '../styles/phone.module.css';
   display: inline-flex;
   align-items: center;
   gap: 6px;

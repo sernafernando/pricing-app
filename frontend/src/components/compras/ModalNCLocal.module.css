@@ -1,6 +1,7 @@
 /* ModalNCLocal — form alta/edición NC local. CF tokens. */
 
 .modalOverlay {
+  composes: overlay from '../../styles/phone.module.css';
   position: fixed;
   inset: 0;
   background: rgba(0, 0, 0, 0.6);
@@ -12,6 +13,7 @@
 }
 
 .modalContent {
+  composes: modal screen from '../../styles/phone.module.css';
   background: var(--cf-bg-card);
   border: 1px solid var(--cf-border-default);
   border-radius: var(--radius-lg);
@@ -144,4 +146,11 @@
   font-size: var(--font-sm);
   margin-bottom: var(--spacing-md);
   border: 1px solid rgba(245, 158, 11, 0.25);
+}
+
+@media (max-width: 768px) {
+  .formRow {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
 }

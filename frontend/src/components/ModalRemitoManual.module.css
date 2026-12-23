@@ -1,5 +1,6 @@
 /* ModalRemitoManual */
 .container {
+  composes: fields screen from '../styles/phone.module.css';
   display: flex;
   flex-direction: column;
   gap: var(--spacing-md);
@@ -200,6 +201,7 @@
 
 /* Manual item row */
 .manualItemRow {
+  composes: wrap from '../styles/phone.module.css';
   display: flex;
   gap: var(--spacing-xs);
   align-items: center;
@@ -328,4 +330,15 @@
   display: flex;
   align-items: center;
   gap: var(--spacing-xs);
+}
+
+/* Phone: one field per line. */
+@media (max-width: 768px) {
+  .formGrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .searchInput {
+    min-width: 0;
+  }
 }

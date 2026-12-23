@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useMemo } from 'react';
 import { Package, ClipboardList, MapPin, Truck, ScanBarcode, ClipboardCheck, MinusCircle, FileText, Printer } from 'lucide-react';
 import api from '../services/api';
 import SearchInput from '../components/SearchInput';
+import PhoneTable from '../components/kit/PhoneTable';
 import styles from './PedidosPreparacion.module.css';
 import TabPedidosExport from '../components/TabPedidosExport';
 import TabCodigosPostales from '../components/TabCodigosPostales';
@@ -689,7 +690,7 @@ export default function PedidosPreparacion() {
           {loading ? (
             <div className={styles.loading}>Cargando pedidos...</div>
           ) : modoVista === 'lista' ? (
-            <div className={styles.tableContainer}>
+            <PhoneTable className={styles.tableContainer} hint>
               <table className={styles.table}>
                 <thead>
                   <tr>
@@ -756,7 +757,7 @@ export default function PedidosPreparacion() {
                   )}
                 </tbody>
               </table>
-            </div>
+            </PhoneTable>
           ) : (
             <div className={styles.cardsContainer}>
               {resumen.length === 0 ? (
@@ -881,7 +882,7 @@ export default function PedidosPreparacion() {
                   No hay productos en el banlist
                 </div>
               ) : (
-                <div className={styles.banlistTable}>
+                <PhoneTable className={styles.banlistTable}>
                   <table>
                     <thead>
                       <tr>
@@ -909,7 +910,7 @@ export default function PedidosPreparacion() {
                       ))}
                     </tbody>
                   </table>
-                </div>
+                </PhoneTable>
               )}
             </div>
             

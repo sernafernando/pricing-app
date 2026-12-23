@@ -1,0 +1,82 @@
+/* Phone rules a page adopts with `composes` (tablas-celular). Every rule lives under 768px: a computer never sees them.
+   They are opt-in on purpose: the global Tesla files are also used by pages that must not change on a phone. The
+   doubled class wins over the page's own rule, whatever the order of the stylesheets. */
+.screen,
+.wrap,
+.slide,
+.overlay,
+.modal,
+.modalBody,
+.fields {
+  /* `composes` needs each name as a plain class; the rules are below. */
+}
+
+@media (max-width: 768px) {
+  /* A page (or a modal) whose fields and buttons a thumb can use. iOS zooms in on any field under 16px. */
+  .screen.screen :is(input:not([type='checkbox'], [type='radio']), select, textarea) {
+    font-size: 16px;
+  }
+
+  .screen.screen :is(input, select, textarea) {
+    max-width: 100%;
+  }
+
+  .screen.screen :is(button, select) {
+    min-height: 40px;
+  }
+
+  .screen.screen button {
+    min-width: 40px;
+  }
+
+  /* A row of buttons, filters or figures: it takes the lines it needs instead of widening the page. */
+  .wrap.wrap {
+    flex-wrap: wrap;
+  }
+
+  /* A row of tabs: one line that slides inside itself. */
+  .slide.slide {
+    overflow: auto hidden;
+    max-width: 100%;
+    scrollbar-width: none;
+    overscroll-behavior-x: contain;
+  }
+
+  .slide.slide > * {
+    flex-shrink: 0;
+    margin-bottom: 0;
+    white-space: nowrap;
+  }
+
+  /* A modal's backdrop: over the top bar, which would hide the card's title and its X. */
+  .overlay.overlay {
+    z-index: var(--z-modal-backdrop);
+    padding: var(--spacing-sm);
+  }
+
+  /* A modal's card: never taller than what the browser leaves visible; its body scrolls and its buttons stay. */
+  .modal.modal {
+    display: flex;
+    flex-direction: column;
+    max-width: calc(100vw - 16px);
+    max-height: calc(100dvh - 16px);
+  }
+
+  .modal.modal > * {
+    flex-shrink: 0;
+  }
+
+  /* A field never goes past its card (`fields` alone: a window that already scrolls its own way). */
+  .modal.modal :is(input:not([type='checkbox'], [type='radio']), select, textarea),
+  .fields.fields :is(input:not([type='checkbox'], [type='radio']), select, textarea) {
+    box-sizing: border-box;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .modal.modal > .modalBody.modalBody {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+  }
+}

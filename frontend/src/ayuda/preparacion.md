@@ -25,6 +25,12 @@ Las pestañas **Envíos Flex**, **Pistoleado** y **Etiquetas ML** piden identifi
 
 La lista de **Envíos Flex** se actualiza sola cuando cambian las etiquetas o llega un envío de MercadoLibre: como mucho una vez cada 5 segundos, aunque lleguen muchos cambios juntos. Si la pestaña del navegador está oculta, no se actualiza hasta que volvés a ella.
 
+### En el celular
+
+- Las pestañas y las tablas se corren de costado con el dedo; en las tablas queda fija la columna que nombra la fila.
+- En **Preparación**, **Códigos Postales** y la **Banlist**, tocá una fila para verla completa, con sus botones. En **Pedidos Pendientes** tocar la fila sigue abriendo el detalle del pedido, y en **Checkeo Colecta**, sus productos.
+- Las ventanas (**Corregir ^LH**, **Banlist**, **+ Pre-armado**) entran en la pantalla con sus botones siempre a mano.
+
 ### Etiquetas ML
 
 Imprime las etiquetas de envío de MercadoLibre sin entrar al panel de ML, agrupadas para preparar más rápido.

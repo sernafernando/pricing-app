@@ -39,6 +39,7 @@ import LoadingBlock from './_shared/LoadingBlock';
 import MetricTile from './_shared/MetricTile';
 import DataTable from './_shared/DataTable';
 import SeccionDineroACuenta from './SeccionDineroACuenta';
+import PhoneTable from '../kit/PhoneTable';
 import styles from './TabCCProveedores.module.css';
 
 const formatMoneda = (value, moneda = 'ARS') => {
@@ -955,7 +956,7 @@ const NAVEGABLE_TIPOS = ['pedido_compra', 'orden_pago', 'nota_credito_local'];
 function LedgerTable({ movimientos, onMovClick, emptyIcon, emptyText }) {
   const filas = enriquecerConDebeHaberYSaldo(movimientos);
   return (
-    <div className={styles.tableWrapper}>
+    <PhoneTable className={styles.tableWrapper} fixed={2}>
       <table className={styles.table}>
         <colgroup>
           <col className={styles.colFecha} />
@@ -1075,7 +1076,7 @@ function LedgerTable({ movimientos, onMovClick, emptyIcon, emptyText }) {
           )}
         </tbody>
       </table>
-    </div>
+    </PhoneTable>
   );
 }
 

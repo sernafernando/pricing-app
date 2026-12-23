@@ -17,6 +17,7 @@ import {
   formatTC,
   monedaDeCurrId,
 } from './_shared/formatMoneda';
+import PhoneTable from '../kit/PhoneTable';
 import styles from './ModalVincularFactura.module.css';
 
 /**
@@ -229,7 +230,7 @@ export default function ModalVincularFactura({ pedido, onClose }) {
               un movimiento de ajuste en cuenta corriente del proveedor).
             </p>
 
-            <div className={styles.tableWrapper}>
+            <PhoneTable className={styles.tableWrapper} fixed={2} rowSheet={false}>
               <table className={styles.table}>
                 <thead>
                   <tr>
@@ -265,7 +266,7 @@ export default function ModalVincularFactura({ pedido, onClose }) {
                   ))}
                 </tbody>
               </table>
-            </div>
+            </PhoneTable>
 
             {seleccionada && (
               <div className={styles.comparisonBlock}>

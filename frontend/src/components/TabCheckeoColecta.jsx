@@ -10,6 +10,7 @@ import api from '../services/api';
 import { toLocalDateString } from '../utils/dateUtils';
 import { usePermisos } from '../contexts/PermisosContext';
 import SearchInput from './SearchInput';
+import PhoneTable from './kit/PhoneTable';
 import styles from './TabCheckeoColecta.module.css';
 
 const ML_STATUS_LABELS = {
@@ -924,7 +925,7 @@ export default function TabCheckeoColecta() {
                 : 'No hay etiquetas para los filtros aplicados.'}
             </div>
           ) : (
-            <div className={styles.tableWrapper}>
+            <PhoneTable className={styles.tableWrapper} fixed={3} rowSheet={false}>
               <table className={styles.table}>
                 <thead>
                   <tr>
@@ -1068,7 +1069,7 @@ export default function TabCheckeoColecta() {
                   })}
                 </tbody>
               </table>
-            </div>
+            </PhoneTable>
           )}
 
           {!loading && etiquetas.length > 0 && (

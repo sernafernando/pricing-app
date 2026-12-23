@@ -15,6 +15,7 @@
 }
 
 .container {
+  composes: fields screen from '../../styles/phone.module.css';
   background: var(--cf-bg-card);
   border: 1px solid var(--cf-border-default);
   border-radius: var(--radius-lg);
@@ -474,4 +475,12 @@
 .btnInlineAdd:disabled {
   opacity: 0.4;
   cursor: not-allowed;
+}
+
+/* Phone: one field per line, so a date shows whole. */
+@media (max-width: 768px) {
+  .grid2,
+  .grid3 {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }

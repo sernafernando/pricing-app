@@ -9,6 +9,7 @@
 
 /* ── Toolbar ──────────────────────────────────────────────── */
 .toolbar {
+  composes: wrap from '../../styles/phone.module.css';
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -24,6 +25,7 @@
 
 /* ── Segmented control (vista) ────────────────────────────── */
 .segmented {
+  composes: slide from '../../styles/phone.module.css';
   display: flex;
   background: var(--cf-bg-app);
   border: 1px solid var(--cf-border-default);
@@ -591,6 +593,7 @@
 
 /* ── Acciones de toolbar (Chequeras + Cargar cheque) ──────── */
 .toolbarActions {
+  composes: wrap from '../../styles/phone.module.css';
   display: flex;
   align-items: center;
   gap: var(--spacing-sm);

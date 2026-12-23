@@ -18,6 +18,7 @@
 
 /* ── Filter tabs ─────────────────────────────────────────────── */
 .filterTabs {
+  composes: slide from '../../styles/phone.module.css';
   display: flex;
   gap: var(--spacing-xs);
   padding-bottom: var(--spacing-sm);
@@ -182,6 +183,7 @@
 /* ── Accordion header ────────────────────────────────────────── */
 /* Plain container: the toggle button and the header actions are siblings. */
 .accordionHeader {
+  composes: wrap from '../../styles/phone.module.css';
   display: flex;
   align-items: center;
   gap: var(--spacing-sm);
@@ -255,6 +257,7 @@
 }
 
 .headerBadges {
+  composes: wrap from '../../styles/phone.module.css';
   display: flex;
   align-items: center;
   gap: var(--spacing-xs);
@@ -652,4 +655,29 @@
   border-radius: var(--radius-sm);
   padding: var(--spacing-xs) var(--spacing-sm);
   margin-bottom: var(--spacing-sm);
+}
+
+/* Phone: the pedido on its own line, its badges and buttons on the lines below. */
+@media (max-width: 768px) {
+  .filterBar > .filterField {
+    min-width: 8rem;
+  }
+
+  .accordionHeader {
+    padding: var(--spacing-md);
+  }
+
+  .accordionToggle {
+    flex: 1 1 100%;
+    flex-wrap: wrap;
+  }
+
+  .pedidoProveedor {
+    white-space: normal;
+  }
+
+  .headerBadges {
+    flex-shrink: 1;
+    gap: var(--spacing-sm);
+  }
 }
