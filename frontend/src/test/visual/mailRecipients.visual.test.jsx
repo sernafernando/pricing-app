@@ -84,11 +84,11 @@ describe.each([
     await shot(`enviado-cco-${width}-${theme}`);
     await userEvent.click(page.getByRole('button', { name: 'Nuevo mail' }));
     await shot(`vacio-${width}-${theme}`);
-    const para = page.getByRole('textbox', { name: 'Para', exact: true });
+    const para = page.getByRole('combobox', { name: 'Para', exact: true });
     await userEvent.type(para, 'compras@distribuidora-demo.com laura.gomez@distribuidora-demo.com,martin.ruiz@cliente-demo.com;sofia@{Enter}');
-    await userEvent.type(page.getByRole('textbox', { name: 'CC', exact: true }), 'administracion@distribuidora-demo.com');
+    await userEvent.type(page.getByRole('combobox', { name: 'CC', exact: true }), 'administracion@distribuidora-demo.com');
     await userEvent.keyboard('{Tab}'); // closes it and moves on to CCO
-    await expect.element(page.getByRole('textbox', { name: 'CCO', exact: true })).toHaveFocus();
+    await expect.element(page.getByRole('combobox', { name: 'CCO', exact: true })).toHaveFocus();
     await userEvent.keyboard('gerencia@example.com ');
     await userEvent.click(page.getByRole('button', { name: 'Enviar' }));
     await expect.element(page.getByRole('alert')).toHaveTextContent('Corregí o quitá esta dirección de Para: sofia@');

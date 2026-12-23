@@ -21,6 +21,7 @@ export default function Redactar({ buzones, inicial, onCerrar, onEnviado, puedeE
   const [para, setPara] = useState(() => recipientsField(inicial.para));
   const [cc, setCc] = useState(() => recipientsField(inicial.cc));
   const [bcc, setBcc] = useState(() => recipientsField(inicial.bcc));
+  const agregadas = [para, cc, bcc].flatMap((campo) => campo.addresses);
   const [asunto, setAsunto] = useState(inicial.asunto || '');
   const [cuerpo, setCuerpo] = useState(inicial.cuerpo || '');
   // S3: the formatted body (HTML), only while the message has formatting. It travels with the send; a draft keeps
@@ -187,9 +188,9 @@ export default function Redactar({ buzones, inicial, onCerrar, onEnviado, puedeE
           ))}
         </select>
       </label>
-      <RecipientsInput label="Para" value={para} onChange={setPara} />
-      <RecipientsInput label="CC" value={cc} onChange={setCc} />
-      <RecipientsInput label="CCO" value={bcc} onChange={setBcc} />
+      <RecipientsInput label="Para" value={para} onChange={setPara} alreadyAdded={agregadas} />
+      <RecipientsInput label="CC" value={cc} onChange={setCc} alreadyAdded={agregadas} />
+      <RecipientsInput label="CCO" value={bcc} onChange={setBcc} alreadyAdded={agregadas} />
       <label className={styles.linea}>
         <span className={styles.lineaEtiqueta}>Asunto</span>
         <input aria-label="Asunto" className={styles.lineaInput} value={asunto} onChange={(e) => setAsunto(e.target.value)} />
