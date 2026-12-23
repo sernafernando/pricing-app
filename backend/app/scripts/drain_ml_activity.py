@@ -47,6 +47,7 @@ from dotenv import load_dotenv  # noqa: E402
 env_path = backend_path / ".env"
 load_dotenv(dotenv_path=env_path)
 
+from app.scripts._single_run import record_failure, single_run  # noqa: E402
 from app.services.ml_orders_ingestion.activity_receiver_service import drain_activity  # noqa: E402
 
 logger = logging.getLogger(__name__)
@@ -55,6 +56,8 @@ logger = logging.getLogger(__name__)
 def main() -> None:
     logging.basicConfig(level=logging.INFO)
     result = drain_activity()
+    if result.error:  # with the flag off there is no error: nothing to do
+        record_failure(f"actividad de ML: {result.error}")
     if not result.ran:
         # Three different facts hide behind `ran=False`: the flag is off,
         # another pass holds the lock, or something was misconfigured.
@@ -122,6 +125,7 @@ def main() -> None:
         result.orders_upserted + result.orders_skipped_stale + result.orders_out_of_window + result.orders_write_error
     )
     if unaccounted > 0:
+        record_failure(f"actividad de ML: {unaccounted} de {result.orders_resolved} órdenes no se guardaron")
         logger.error(
             "drain_ml_activity: %s of %s order(s) fetched from ML were written NOWHERE and no "
             "outcome accounts for them (upserted=%s stale=%s out_of_window=%s write_error=%s "
@@ -138,4 +142,5 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    with single_run(__file__):
+        main()

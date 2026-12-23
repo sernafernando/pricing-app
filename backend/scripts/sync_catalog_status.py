@@ -3,47 +3,43 @@
 Script para sincronizar el estado de competencia en catálogos de MercadoLibre
 Consulta directamente la BD del ml-webhook para obtener los status actualizados
 """
+
 import sys
 import os
 
 # Agregar el directorio backend al path para imports
-backend_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
+backend_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, backend_dir)
 
 # Cargar variables de entorno del .env (buscar en el directorio backend)
 from dotenv import load_dotenv
-dotenv_path = os.path.join(backend_dir, '.env')
+
+dotenv_path = os.path.join(backend_dir, ".env")
 load_dotenv(dotenv_path)
 
 from sqlalchemy import create_engine, text
-from sqlalchemy.orm import Session
-from app.core.database import SessionLocal, engine
+from app.core.database import SessionLocal
 from app.models.mercadolibre_item_publicado import MercadoLibreItemPublicado
 from app.models.ml_catalog_status import MLCatalogStatus
+from app.scripts._single_run import record_rows, single_run
 from datetime import datetime
 import logging
+import re
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
-# Obtener la URL de la BD pricing
-DATABASE_URL = os.getenv("DATABASE_URL")
-if not DATABASE_URL:
-    logger.error("❌ No se encontró DATABASE_URL en las variables de entorno")
-    sys.exit(1)
 
-# Construir URL para ml_webhook usando la misma conexión pero diferente DB
-# Asumimos que mlwebhook está en el mismo servidor que pricing_db
-import re
-match = re.match(r'postgresql://([^:]+):([^@]+)@([^/]+)/(.+)', DATABASE_URL)
-if match:
-    user, password, host, db = match.groups()
-    # Usar el mismo usuario/password/host pero DB mlwebhook
-    ML_WEBHOOK_DB_URL = f"postgresql://{user}:{password}@{host}/mlwebhook"
-    logger.info(f"Conectando a ml-webhook en: {host}/mlwebhook")
-else:
-    logger.error("❌ No se pudo parsear DATABASE_URL")
-    sys.exit(1)
+def ml_webhook_db_url() -> str:
+    """La base de ml-webhook está en el mismo servidor que pricing_db: misma conexión, otra base."""
+    database_url = os.getenv("DATABASE_URL")
+    if not database_url:
+        sys.exit("❌ No se encontró DATABASE_URL en las variables de entorno")
+    match = re.match(r"postgresql://([^:]+):([^@]+)@([^/]+)/(.+)", database_url)
+    if not match:
+        sys.exit("❌ No se pudo parsear DATABASE_URL")
+    user, password, host, _db = match.groups()
+    return f"postgresql://{user}:{password}@{host}/mlwebhook"
 
 
 def sync_catalog_status(mla_id: str = None):
@@ -60,7 +56,7 @@ def sync_catalog_status(mla_id: str = None):
         # Obtener publicaciones de catálogo desde itempublicados
         query = db_pricing.query(MercadoLibreItemPublicado).filter(
             MercadoLibreItemPublicado.mlp_catalog_listing == True,
-            MercadoLibreItemPublicado.mlp_catalog_product_id.isnot(None)
+            MercadoLibreItemPublicado.mlp_catalog_product_id.isnot(None),
         )
 
         if mla_id:
@@ -75,15 +71,12 @@ def sync_catalog_status(mla_id: str = None):
         errores = []
 
         # Conectar a la BD del webhook
-        engine_webhook = create_engine(ML_WEBHOOK_DB_URL)
+        engine_webhook = create_engine(ml_webhook_db_url())
 
         logger.info("Consultando ml_previews en batch...")
 
         # Crear lista de MLAs
         mla_list = [pub.mlp_publicationID for pub in publicaciones]
-
-        # Crear diccionario de catalog_product_id por MLA
-        catalog_dict = {pub.mlp_publicationID: pub.mlp_catalog_product_id for pub in publicaciones}
 
         with engine_webhook.connect() as conn_webhook:
             # Hacer una sola query para todos los MLAs
@@ -99,7 +92,7 @@ def sync_catalog_status(mla_id: str = None):
                     WHERE resource LIKE '/items/%/price_to_win%'
                     AND SUBSTRING(resource FROM '/items/(.+)/price_to_win') = ANY(:mla_list)
                 """),
-                {"mla_list": mla_list}
+                {"mla_list": mla_list},
             ).fetchall()
 
             logger.info(f"Encontrados {len(results)} registros con status en ml_previews")
@@ -110,10 +103,10 @@ def sync_catalog_status(mla_id: str = None):
                 mla, price, status, winner, winner_price = row
                 if status:  # Solo si tiene status
                     results_dict[mla] = {
-                        'price': price,
-                        'status': status,
-                        'winner': winner,
-                        'winner_price': winner_price
+                        "price": price,
+                        "status": status,
+                        "winner": winner,
+                        "winner_price": winner_price,
                     }
 
             # Procesar cada publicación
@@ -133,15 +126,15 @@ def sync_catalog_status(mla_id: str = None):
                     catalog_status = MLCatalogStatus(
                         mla=mla,
                         catalog_product_id=pub.mlp_catalog_product_id,
-                        status=data['status'],
-                        current_price=float(data['price']) if data['price'] else None,
+                        status=data["status"],
+                        current_price=float(data["price"]) if data["price"] else None,
                         price_to_win=None,
                         visit_share=None,
                         consistent=None,
                         competitors_sharing_first_place=None,
-                        winner_mla=data['winner'],
-                        winner_price=float(data['winner_price']) if data['winner_price'] else None,
-                        fecha_consulta=fecha_consulta
+                        winner_mla=data["winner"],
+                        winner_price=float(data["winner_price"]) if data["winner_price"] else None,
+                        fecha_consulta=fecha_consulta,
                     )
 
                     db_pricing.add(catalog_status)
@@ -158,19 +151,21 @@ def sync_catalog_status(mla_id: str = None):
 
         db_pricing.commit()
 
-        logger.info(f"\n{'='*60}")
-        logger.info(f"Sincronización completada:")
+        logger.info(f"\n{'=' * 60}")
+        logger.info("Sincronización completada:")
         logger.info(f"  - Total publicaciones de catálogo: {len(publicaciones)}")
         logger.info(f"  - Sincronizadas: {sincronizadas}")
         logger.info(f"  - Sin datos en webhook: {sin_datos}")
         logger.info(f"  - Errores: {len(errores)}")
 
         if errores[:5]:  # Mostrar primeros 5 errores
-            logger.error(f"\nPrimeros errores:")
+            logger.error("\nPrimeros errores:")
             for err in errores[:5]:
                 logger.error(f"  - {err}")
 
-        logger.info(f"{'='*60}\n")
+        logger.info(f"{'=' * 60}\n")
+
+        record_rows("estado de catálogo", len(errores), len(errores) + sincronizadas)
 
     finally:
         db_pricing.close()
@@ -179,9 +174,10 @@ def sync_catalog_status(mla_id: str = None):
 if __name__ == "__main__":
     import argparse
 
-    parser = argparse.ArgumentParser(description='Sincronizar catalog status de MercadoLibre')
-    parser.add_argument('--mla', type=str, help='MLA específico a sincronizar (opcional)')
+    parser = argparse.ArgumentParser(description="Sincronizar catalog status de MercadoLibre")
+    parser.add_argument("--mla", type=str, help="MLA específico a sincronizar (opcional)")
 
     args = parser.parse_args()
 
-    sync_catalog_status(args.mla)
+    with single_run(__file__):
+        sync_catalog_status(args.mla)

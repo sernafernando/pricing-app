@@ -1325,6 +1325,8 @@ The old cron lines, run by our own worker: same command, arguments, Argentina ti
 - Two copies of the same script never run at once, whoever starts them (cron, the worker or a person): the second waits up
   to 10 minutes for the first. So do different scripts that insert into the same table: the ML metrics (incremental, daily,
   7 and 30 days) and the TP-Link ones.
+- `backfill_promotions`, `pxq_tiers` and `shipping_costs` are scripts of ml-webhook: they run in the `ml-webhook` folder next
+  to this repo, with its own Python. Two of them never overlap either: the script or ml-webhook itself refuses the second.
 - After a restart, a run that was missed or cut runs once.
 - The command gets the time it was scheduled for in `SCHEDULED_FOR`. `reprogramar_envios` (23:45) uses its date: retried
   after midnight, it still moves the shipments to the day after that date, not one day further.
@@ -1403,12 +1405,20 @@ copy. Same user means both take the same lock as cron.
 6. From now on every deploy restarts and checks it with the other workers.
 
 **A deploy that adds a group of jobs** needs no installation: they start at their next time, next to their cron lines.
-At the start of an hour up to 15 jobs run together. Before such a deploy, read the process's real peak and compare it with
+At the start of an hour up to 19 jobs run together. Before such a deploy, read the process's real peak and compare it with
 its `MemoryMax`; with less than half free, raise the limit first (`memory.conf` in the repo):
 
 ```bash
 systemctl show pricing-worker-jobs -p MemoryPeak -p MemoryMax
 ```
+
+**The jobs that never had a cron line** (approved on 2026-12-23):
+
+- `stock_por_deposito`, every night at 3: the stock per depot of Consultas. One commit per depot; a depot the ERP does not
+  answer keeps its last stock and the run fails.
+- `shipping_costs`, every hour at :50: 100 active publications, the ones without a cost first and then the oldest, only if
+  their cost is over 3 days old. It stops at ML's first 429. All the active ones (about 8,700) take 4 days. The order and
+  the 429 come with ml-webhook's own deploy; before it, the job is harmless but always looks at the same 100.
 
 **Take a line out of cron, one at a time.** The line and the job can run together, so there is never a gap.
 
