@@ -20,6 +20,8 @@ Todo se hace en Odoo con tu propio usuario: ves los proyectos y tareas que Odoo 
 4. Con el teclado: pasá a la tarjeta con Tab, apretá **Espacio** para tomarla, movela con las flechas y soltala con **Espacio**.
 5. Las columnas plegadas en Odoo (por ejemplo "Hecho") aparecen cerradas: apretá **Ver tareas** para cargarlas.
 
+En el **celular** o en una **tablet**, para mover una tarea **mantené apretada la tarjeta** un instante y después arrastrala; si deslizás el dedo sin esperar, solo se corre la pantalla y no se mueve nada.
+
 ### Crear y editar
 
 1. **Nueva tarea** crea la tarea en el proyecto elegido, en la primera columna. El **+** de una columna la crea directamente en esa columna.
@@ -29,7 +31,7 @@ Todo se hace en Odoo con tu propio usuario: ves los proyectos y tareas que Odoo 
 
 ### Mis tareas
 
-Apretá **Mis tareas** para ver todas tus tareas abiertas de todos los proyectos, ordenadas por vencimiento. Las vencidas dicen **Vencida**. Hacé clic en el nombre para editarla.
+Apretá **Mis tareas** para ver todas tus tareas abiertas de todos los proyectos, ordenadas por vencimiento. Las vencidas dicen **Vencida**. Hacé clic en el nombre para editarla. En el **celular**, corré la tabla de costado para ver el proyecto, el vencimiento y el estado: el nombre queda siempre a la vista.
 
 ### Proyectos
 

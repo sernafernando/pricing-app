@@ -1,4 +1,5 @@
 .pagina {
+  composes: screen from '../../styles/phone.module.css';
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
@@ -157,7 +158,10 @@
   text-align: left;
   font: inherit;
   cursor: grab;
-  touch-action: none;
+  /* A finger scrolls over it; held still, it picks it up (useDragSensors) */
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-touch-callout: none;
 }
 
 .tarjeta:hover {
@@ -246,6 +250,15 @@
   cursor: pointer;
 }
 
+/* Its window on a phone */
+.ventana {
+  composes: modal screen from '../../styles/phone.module.css';
+}
+
+.ventanaCuerpo {
+  composes: modalBody from '../../styles/phone.module.css';
+}
+
 /* Modal form */
 .formulario {
   display: flex;
@@ -327,6 +340,7 @@ fieldset.campo legend {
 
   .selector {
     flex: 1 1 100%;
+    min-width: 0;
   }
 
   .selector .entrada {
@@ -338,11 +352,16 @@ fieldset.campo legend {
     flex: 0 0 80vw;
   }
 
-  .colSecundaria {
-    display: none;
-  }
-
   .fila {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* The stage's name keeps a readable width: its buttons go below when they do not fit. */
+  .etapaFila {
+    flex-wrap: wrap;
+  }
+
+  .etapaFila .entrada {
+    flex: 1 1 8rem;
   }
 }

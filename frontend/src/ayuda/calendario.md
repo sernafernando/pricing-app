@@ -14,7 +14,7 @@ Muestra tu calendario de Odoo dentro de Pricing: reuniones, visitas y llamadas. 
 2. Para crear un evento usá **Nuevo evento**, o hacé clic en un día (vista Mes) o en una media hora (vistas Semana y Día).
 3. En el formulario completá **Nombre**, el **Día** y el horario (**Desde** y **Hasta**), o tildá **Todo el día** y elegí **Desde el día** y **Hasta el día**. Podés invitar a otras personas en **Invitados** (tildalas de a una o buscalas por nombre en **Buscar persona...**), poner **Ubicación** y **Descripción**, y marcarlo **Privado**. Si querés que los invitados también puedan cambiarlo, prendé **Los invitados pueden editar** (viene apagado). Después tocá **Guardar**.
 4. Para cambiar un evento hacé clic sobre él, modificá lo que quieras y tocá **Guardar**. Solo se manda lo que cambiaste.
-5. Para moverlo, arrastralo a otro día o a otro horario. La duración no cambia.
+5. Para moverlo, arrastralo a otro día o a otro horario. La duración no cambia. En el **celular** o en una **tablet**, **mantené apretado el evento** un instante y después arrastralo; si deslizás el dedo sin esperar, solo se corre la pantalla y no se mueve nada.
 6. Para borrarlo, abrilo, tocá **Eliminar** y confirmá con **Sí, eliminar**. Se borra para todos los invitados. Solo quien lo organiza puede borrarlo.
 
 ## Pegar o arrastrar una invitación

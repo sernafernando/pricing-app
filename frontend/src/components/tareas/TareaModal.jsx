@@ -123,7 +123,7 @@ export default function TareaModal({ tarea, proyectoId, etapaId, proyectos, onGu
   );
 
   return (
-    <ModalTesla isOpen onClose={onCerrar} title={nueva ? 'Nueva tarea' : 'Editar tarea'} size="md" closeOnOverlay={false} footer={pie}>
+    <ModalTesla isOpen onClose={onCerrar} title={nueva ? 'Nueva tarea' : 'Editar tarea'} size="md" className={styles.ventana} bodyClassName={styles.ventanaCuerpo} closeOnOverlay={false} footer={pie}>
       <form className={styles.formulario} onSubmit={guardar}>
         {error && (
           <div role="alert" className={styles.error}>

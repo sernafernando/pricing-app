@@ -1,6 +1,7 @@
 /* RRHHSanciones - Sanciones disciplinarias */
 
 .container {
+  composes: screen from '../styles/phone.module.css';
   padding: var(--spacing-lg);
   max-width: 1600px;
   margin: 0 auto;
@@ -204,6 +205,15 @@
  * - .modal-footer-tesla
  */
 
+/* Its windows on a phone */
+.ventana {
+  composes: modal from '../styles/phone.module.css';
+}
+
+.ventanaCuerpo {
+  composes: modalBody from '../styles/phone.module.css';
+}
+
 /* Form */
 .formGroup {
   margin-bottom: var(--spacing-md);
@@ -264,6 +274,7 @@
 
 /* Header actions */
 .headerActions {
+  composes: wrap from '../styles/phone.module.css';
   display: flex;
   gap: var(--spacing-sm);
   align-items: center;
@@ -275,6 +286,7 @@
 
 /* Config tabs */
 .configTabs {
+  composes: slide from '../styles/phone.module.css';
   display: flex;
   gap: 0;
   border-bottom: 1px solid var(--cf-border-default);
@@ -517,9 +529,13 @@
   .header { flex-direction: column; align-items: flex-start; gap: var(--spacing-sm); }
   .headerTitle h1 { font-size: var(--font-lg); }
   .filters { flex-direction: column; align-items: stretch; }
-  .table th, .table td { padding: var(--spacing-xs) var(--spacing-sm); font-size: 11px; white-space: nowrap; }
-  .formRow { grid-template-columns: 1fr; }
+  .table th, .table td { padding: var(--spacing-xs) var(--spacing-sm); font-size: var(--font-sm); white-space: nowrap; }
+  .textTable th, .textTable td { padding: var(--spacing-xs); }
+  .textTable td { white-space: normal; }
+  .textTable code { font-size: var(--font-xs); }
+  .formRow { grid-template-columns: minmax(0, 1fr); }
+  .formGroup :is(.input, .select) { width: 100%; }
   .configTabs { overflow-x: auto; flex-wrap: nowrap; }
   .configTab, .configTabActive { white-space: nowrap; font-size: var(--font-xs); }
-  .placeholderGrid { grid-template-columns: 1fr; }
+  .placeholderGrid { grid-template-columns: minmax(0, 1fr); }
 }

@@ -1,14 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
-import {
-  DndContext,
-  KeyboardSensor,
-  PointerSensor,
-  closestCorners,
-  useDroppable,
-  useSensor,
-  useSensors,
-} from '@dnd-kit/core';
+import { DndContext, closestCorners, useDroppable } from '@dnd-kit/core';
 import { SortableContext, sortableKeyboardCoordinates, verticalListSortingStrategy } from '@dnd-kit/sortable';
+import useDragSensors from '../../hooks/useDragSensors';
 import { odooTareasAPI } from '../../services/odooTareas';
 import TareaTarjeta from './TareaTarjeta';
 import { aplicarMovimiento, destinoDeArrastre, enColumna, idColumna, idTarjeta, motivo } from './tablero';
@@ -57,14 +50,14 @@ export default function Tablero({ proyectoId, recarga, onAbrir, onNueva }) {
   const [datos, setDatos] = useState(null);
   const [plegadas, setPlegadas] = useState(false);
   const [error, setError] = useState(null);
-  const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 5 } }), // a click still opens the card
+  const sensors = useDragSensors({
+    distance: 5,
     // Space picks a card up; Enter stays the button's own key, so it opens the card
-    useSensor(KeyboardSensor, {
+    keyboard: {
       coordinateGetter: sortableKeyboardCoordinates,
       keyboardCodes: { start: ['Space'], cancel: ['Escape'], end: ['Space', 'Enter'] },
-    }),
-  );
+    },
+  });
 
   const cargar = useCallback(async () => {
     try {

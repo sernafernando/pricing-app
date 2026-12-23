@@ -110,12 +110,12 @@ export default function CrearSancionModal({
 
   return (
     <div className="modal-overlay-tesla">
-      <div className="modal-tesla lg" onClick={(e) => e.stopPropagation()}>
+      <div className={`modal-tesla lg ${styles.ventana}`} onClick={(e) => e.stopPropagation()}>
         <div className="modal-header-tesla">
           <h2 className="modal-title-tesla">Nueva sancion</h2>
           <button className="btn-close-tesla" onClick={onClose} aria-label="Cerrar modal"><X size={14} /></button>
         </div>
-        <div className="modal-body-tesla">
+        <div className={`modal-body-tesla ${styles.ventanaCuerpo}`}>
           <div className={styles.formRow}>
             <div className={styles.formGroup}>
               <label>Empleado (Legajo)</label>
