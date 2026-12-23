@@ -62,6 +62,26 @@ describe('Fichaje without a session', () => {
   });
 });
 
+describe('Fichaje with a session', () => {
+  it('goes to its own login when the session expires while it is open', async () => {
+    token = 'x';
+    abrir('/fichaje');
+    await screen.findByText('No se puede fichar');
+    token = null; // what the API client does on a rejected refresh; the clock renders again every second
+    expect(await screen.findByText('EN /fichaje/login', {}, { timeout: 3000 })).toBeInTheDocument();
+  });
+
+  it('can retry when the status fails, without leaving the window', async () => {
+    token = 'x';
+    abrir('/fichaje');
+    const reintentar = await screen.findByRole('button', { name: /Reintentar/ });
+    getEstadoFichaje.mockResolvedValue({ data: { empleado_nombre: 'Ana Prueba', sugerencia: 'entrada', fichadas_hoy: [] } });
+    await userEvent.click(reintentar);
+    expect(await screen.findByText('Ana Prueba')).toBeInTheDocument();
+    expect(screen.queryByText('No se puede fichar')).toBeNull();
+  });
+});
+
 describe('the Fichaje login', () => {
   it('returns to the clock-in screen, not to the user home page', async () => {
     render(

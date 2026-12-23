@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { LogIn, LogOut, CheckCircle, MapPin, AlertTriangle, ArrowLeft } from 'lucide-react';
+import { LogIn, LogOut, CheckCircle, MapPin, AlertTriangle, ArrowLeft, RotateCw } from 'lucide-react';
 import { useAuthStore } from '../store/authStore';
 import { PWA_LOGIN_FICHAJE } from '../pwaApps';
 import { rrhhAPI } from '../services/api';
@@ -192,6 +192,9 @@ export default function FichajeMobile() {
         <AlertTriangle size={48} color="#f87171" />
         <div className={styles.errorTitle}>No se puede fichar</div>
         <div className={styles.errorDesc}>{initError}</div>
+        <button className={styles.retryButton} onClick={fetchEstado}>
+          <RotateCw size={14} /> Reintentar
+        </button>
         <button className={styles.retryButton} onClick={() => navigate(loginPath)}>
           <ArrowLeft size={14} /> Volver
         </button>

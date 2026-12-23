@@ -183,15 +183,18 @@ describe('TopBar — Fichaje link', () => {
     // The global stub (test/setup.js) hands out one stable user object.
     const user = useAuthStore((s) => s.user);
     user.tiene_empleado = true;
-    renderWithRouter(
-      <ThemeProvider>
-        <TopBar />
-        <Origen />
-      </ThemeProvider>,
-    );
-    fireEvent.click(document.querySelector('[data-user-menu]'));
-    fireEvent.click(screen.getByRole('link', { name: 'Fichaje' }));
-    expect(screen.getByText('/fichaje desde Pricing')).toBeInTheDocument();
-    delete user.tiene_empleado;
+    try {
+      renderWithRouter(
+        <ThemeProvider>
+          <TopBar />
+          <Origen />
+        </ThemeProvider>,
+      );
+      fireEvent.click(document.querySelector('[data-user-menu]'));
+      fireEvent.click(screen.getByRole('link', { name: 'Fichaje' }));
+      expect(screen.getByText('/fichaje desde Pricing')).toBeInTheDocument();
+    } finally {
+      delete user.tiene_empleado;
+    }
   });
 });
