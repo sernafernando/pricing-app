@@ -21,7 +21,8 @@ from __future__ import annotations
 
 import logging
 import time
-from collections import Counter, defaultdict
+from array import array
+from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -30,7 +31,7 @@ from enum import IntEnum
 from typing import Any, Optional
 
 from sqlalchemy import and_, case, delete, func, or_, select, text, update
-from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.dialects.postgresql import aggregate_order_by, insert
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -51,7 +52,9 @@ from app.workers.handlers.odoo_sync import _descripcion_error
 logger = logging.getLogger(__name__)
 
 BATCH = 200  # the addon's `MAX_BATCH`
-PAGE = 5000
+# Read and compared at once. It runs inside the worker that handles the sales: only the numbers of the customers are kept
+# for all of them (`array`), never their data.
+PAGE = 1000
 TIMEOUT = 120.0
 # Odoo is one process: between batches the people using it get their turn.
 PAUSE = 0.5
@@ -134,20 +137,47 @@ def _digits(value: Optional[str]) -> str:
     return "".join(c for c in value or "" if c in "0123456789")
 
 
-def customers_by_step(db: Session) -> dict[int, Step]:
-    """Every customer that has to be in Odoo, in the order it goes."""
+def customers_by_step(db: Session) -> dict[Step, array[int]]:
+    """The numbers of every customer that has to be in Odoo, in the order they go."""
     own = _digits(settings.AFIP_CUIT)
     por_fuera = set(db.scalars(_POR_FUERA))
-    steps = {}
-    for cust_id, document in db.execute(
-        select(_T.c.cust_id, _T.c.cust_taxnumber).where(_T.c.comp_id == COMP_ID, _T.c.cust_id > 0)
-    ):
+    steps = {step: array("i") for step in Step}
+    everybody = select(_T.c.cust_id, _T.c.cust_taxnumber).where(_T.c.comp_id == COMP_ID, _T.c.cust_id > 0)
+    for cust_id, document in db.execute(everybody.order_by(_T.c.cust_id).execution_options(yield_per=PAGE)):
         digits = _digits(document)
         if own and digits == own:
             continue
         rest = Step.ELEVEN_DIGITS if len(digits) == 11 else Step.REST
-        steps[cust_id] = Step.POR_FUERA if cust_id in por_fuera else rest
-    return dict(sorted(steps.items(), key=lambda item: (item[1], item[0])))
+        steps[Step.POR_FUERA if cust_id in por_fuera else rest].append(cust_id)
+    return steps
+
+
+def repeated_documents(db: Session) -> dict[str, list[int]]:
+    """The valid documents more than one customer has, and whose they are."""
+    digits = func.regexp_replace(_T.c.cust_taxnumber, "[^0-9]", "", "g").label("digits")
+    customers = select(_T.c.cust_id, digits).where(_T.c.comp_id == COMP_ID, _T.c.cust_id > 0).subquery()
+    groups = (
+        select(customers.c.digits, func.array_agg(aggregate_order_by(customers.c.cust_id, customers.c.cust_id)))
+        .where(func.length(customers.c.digits).in_((7, 8, 11)), customers.c.digits != _digits(settings.AFIP_CUIT))
+        .group_by(customers.c.digits)
+        .having(func.count() > 1)
+    )
+    return {document: ids for document, ids in db.execute(groups) if read_document(document, None).number}
+
+
+_READ = (
+    "cust_id",
+    "cust_name",
+    "cust_taxnumber",
+    "tnt_id",
+    "cust_inactive",
+    "cust_email",
+    "cust_cellphone",
+    "cust_phone1",
+    "cust_address",
+    "cust_city",
+    "cust_zip",
+)
 
 
 def read_customers(db: Session, ids: Sequence[int]) -> list[Customer]:
@@ -159,7 +189,8 @@ def read_customers(db: Session, ids: Sequence[int]) -> list[Customer]:
     )
     for cust_id, kind, value in db.execute(contacts.order_by(ClienteContacto.id)):
         added.setdefault((cust_id, kind), value)
-    rows = {c.cust_id: c for c in db.execute(select(_T).where(_T.c.comp_id == COMP_ID, _T.c.cust_id.in_(ids)))}
+    columns = [_T.c[name] for name in _READ]
+    rows = {c.cust_id: c for c in db.execute(select(*columns).where(_T.c.comp_id == COMP_ID, _T.c.cust_id.in_(ids)))}
     return [
         Customer(
             pricing_cust_id=c.cust_id,
@@ -277,24 +308,23 @@ def _set_switch(value: str) -> None:
 
 def _pages(ids: Sequence[int], size: int) -> Iterator[Sequence[int]]:
     for start in range(0, len(ids), size):
-        yield ids[start : start + size]
+        yield list(ids[start : start + size])
 
 
 def _plan(
-    steps: dict[int, Step],
+    steps: dict[Step, array[int]],
     odoo: Optional[_Odoo],
     verify: bool,
     summary: Summary,
     keep_going: Callable[[], bool],
-) -> list[int]:
+) -> array[int]:
     """Who has to be sent, in order. Reads page by page; nothing of a customer but its number is kept."""
     unlinked = odoo.unlinked() if odoo else {}
-    documents: dict[str, list[int]] = defaultdict(list)
-    plan = []
-    for page in _pages(list(steps), PAGE):
+    plan = array("i")
+    for step, page in ((step, page) for step, numbers in steps.items() for page in _pages(numbers, PAGE)):
         if not keep_going():
             summary.unfinished = True
-            return []
+            return array("i")
         with get_background_db() as db:
             sent = {
                 row.pricing_cust_id: row
@@ -309,8 +339,6 @@ def _plan(
         for customer in customers:
             number = customer.pricing_cust_id
             document = read_document(customer.document, customer.gbp_document_type).number
-            if document:
-                documents[document].append(number)
             if reason := block(customer):
                 summary.blocked[number] = reason
             summary.inactive += not customer.active
@@ -329,9 +357,8 @@ def _plan(
                 summary.to_update += 1
             else:
                 summary.to_create += 1
-            summary.by_step[int(steps[number])] += 1
+            summary.by_step[int(step)] += 1
             plan.append(number)
-    summary.repeated = {d: ids for d, ids in documents.items() if len(ids) > 1}
     return plan
 
 
@@ -436,8 +463,8 @@ def run(
     """One run. Without `apply` nothing is written, in Odoo or here; `only_data` does not call Odoo at all.
 
     `step`: only those customers. `limit` caps the ones sent. `verify` also asks Odoo whether it still has the ones sent
-    before. `keep_going` is asked before each page compared and each batch sent. A full run with nothing left turns the worker
-    on, unless `turns_on` is false (the worker's own runs: it may have been turned off meanwhile). Raises
+    before. `keep_going` is asked before each page compared and each batch sent. A full run with nothing left turns the
+    worker on, unless `turns_on` is false (the worker's own runs: it may have been turned off meanwhile). Raises
     `OdooNoConfigurado`, `AnotherRun`, `SuspiciousChange`, an `OdooError` before the batches, or `Interrupted` while
     sending them.
     """
@@ -451,10 +478,11 @@ def run(
         fiscal = odoo.fiscal_ids() if odoo else None
         with get_background_db() as db:
             steps = customers_by_step(db)
+            repeated = repeated_documents(db)
             linked = db.scalar(select(func.count()).select_from(_O).where(_O.c.sent_hash.is_not(None)))
         if step is not None:
-            steps = {number: s for number, s in steps.items() if s == step}
-        summary = Summary(customers=len(steps))
+            steps = {step: steps[step]}
+        summary = Summary(customers=sum(map(len, steps.values())), repeated=repeated)
         plan = _plan(steps, odoo, verify, summary, keep_going)
         if not apply or odoo is None or fiscal is None or summary.unfinished:
             return summary
@@ -497,7 +525,8 @@ def load_runs(db: Session) -> list[tuple[datetime, int, int]]:
 def undo(load_run: datetime, *, apply: bool = False, keep_going: Callable[[], bool] = lambda: True) -> Counter:
     """Undo one run and turn the worker off. Its contacts nobody used are deleted from Odoo and the used ones archived;
     a contact it only linked stays, with the data it was given. Then its rows here. A customer with a sale in Pricing, or
-    whose contact Odoo refuses to archive (`kept`), is left as it is. Without `apply` it only counts. Repeating it goes on where it stopped."""
+    whose contact Odoo refuses to archive (`kept`), is left as it is. Without `apply` it only counts. Repeating it goes
+    on where it stopped."""
     with _lock():
         with get_background_db() as db:
             with_sale = _O.c.pricing_cust_id.in_(select(VentaPedido.pricing_cust_id))

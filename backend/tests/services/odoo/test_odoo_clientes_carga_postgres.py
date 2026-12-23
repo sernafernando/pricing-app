@@ -310,7 +310,7 @@ def test_out_of_time_it_sends_nothing_or_only_whole_batches(opened, odoo, monkey
     with opened() as db:
         assert not load.is_on(db)
     monkeypatch.setattr(load, "BATCH", 2)
-    turns = iter([True, True, False])  # the comparison, one batch, and no more
+    turns = iter([True] * 3 + [True, False])  # comparing the three steps, one batch, and no more
     summary = load.run(apply=True, keep_going=lambda: next(turns))
     assert (summary.unfinished, summary.created, summary.pending, _rows(opened)) == (False, 2, 3, 2)
 
@@ -336,8 +336,11 @@ def test_a_contact_without_its_number_waits_for_a_person(opened, odoo) -> None:
 
 def test_repeated_documents_are_only_listed(opened, odoo) -> None:
     _edit(opened, SHOP, cust_taxnumber=CUIT)
+    with opened() as db:  # not a document: filler, a wrong CUIT, and our own company
+        for number, document in enumerate(["0000000", "0-000-000", "30000000008", "30000000008", OWN_CUIT, None], 20):
+            db.add(_customer(number, document, 5))
     summary = load.run(apply=True)
-    assert summary.repeated == {CUIT: [SHOP, COMPANY]} and summary.created == 5
+    assert summary.repeated == {CUIT: [COMPANY, SHOP]} and summary.created == 10
     assert COMPANY not in summary.blocked and SHOP not in summary.blocked
 
 
