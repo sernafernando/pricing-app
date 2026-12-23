@@ -24,6 +24,7 @@
 }
 
 .modal {
+  composes: fields screen from '../styles/phone.module.css';
   background: var(--cf-bg-card);
   border: 1px solid var(--cf-border-subtle);
   border-radius: var(--radius-xl);
@@ -280,5 +281,16 @@
   .btnSave,
   .btnCancel {
     flex: 1;
+  }
+}
+
+/* Phone: one column that never asks for more than the card. */
+@media (max-width: 768px) {
+  .header {
+    gap: var(--spacing-sm);
+  }
+
+  .grid {
+    grid-template-columns: minmax(0, 1fr);
   }
 }

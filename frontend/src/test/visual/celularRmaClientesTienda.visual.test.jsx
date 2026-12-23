@@ -35,15 +35,21 @@ const CASO = {
 };
 const CLIENTE = {
   comp_id: 1, cust_id: 1000, cust_name: 'Distribuidora Inventada Del Sur SRL', cust_taxnumber: '30-00000000-0', cust_email: 'persona@example.com', cust_phone1: '11 5555-0000',
-  cust_city: 'Ciudad Inventada', state_desc: 'Buenos Aires', fc_desc: 'Responsable Inscripto', sm_name: 'Vendedor Inventado', cust_inactive: false,
+  vendedor_cliente: { asignable: true, sm_id: 9, nombre: 'Vendedor Inventado De Nombre Larguísimo Zona Sur Mayoristas' }, cust_city: 'Ciudad Inventada', state_desc: 'Buenos Aires', fc_desc: 'Responsable Inscripto', sm_name: 'Vendedor Inventado', cust_inactive: false,
 };
 const PRODUCTO = { item_id: 5, codigo: '7790000000010', descripcion: 'Router inventado de doble banda', marca: 'Marca Inventada', markup_porcentaje: 12.5, activo: true };
 const MARCA = { comp_id: 1, brand_id: 3, brand_desc: 'Marca Inventada', markup_porcentaje: 21.4, markup_sugerido: 18, activo: true };
+const ITEM = { id: 7, caso_id: 1, numero_caso: 'RMA-0001', serial_number: '7790000001210', producto_desc: 'Router inventado de doble banda', listo_envio_cliente: true, listo_envio_proveedor: true };
+const ENVIO = {
+  cust_id: 1000, cliente: { nombre: 'Distribuidora Inventada' }, supp_id: 5, proveedor: { nombre: 'Proveedor Inventado' }, proveedor_nombre: 'Proveedor Inventado',
+  cantidad_items: 1, items: [ITEM], items_enviados: [],
+};
 const varios = (fila, clave) => Array.from({ length: 8 }, (_, i) => ({ ...fila, [clave]: fila[clave] + i }));
 
 const RESPUESTAS = [
   [/^\/rma-seguimiento$/, { items: varios(CASO, 'id'), total: 8, total_pages: 1 }],
   [/^\/rma-seguimiento\/stats\/resumen$/, { total: 8, abiertos: 8, por_estado: [] }],
+  [/^\/rma-seguimiento\/envios-(cliente|proveedor)\/pendientes$/, [ENVIO]],
   [/^\/rma-seguimiento\/para-borrar$/, { items: [], counts: { pendientes: 0, revisados: 0, todos: 0 } }],
   [/^\/rma-seguimiento\/stats\/detallado$/, { totales: { items: 9, casos: 8, abiertos: 5, cerrados: 3 }, dimensiones: {} }],
   [/^\/rma-seguimiento\/\d+$/, CASO],
@@ -132,6 +138,18 @@ describe.each([
     await shot(`rma-metricas-${ancho}-${theme}`);
   });
 
+  it('RMA: the shipments keep the case pinned, not its checkbox', async () => {
+    const screen = await pantalla(ancho, alto, theme, <Rma />);
+    for (const [solapa, nombre] of [['Envios a Cliente', 'Distribuidora Inventada'], ['Envios a Proveedor', 'Proveedor Inventado']]) {
+      screen.getByRole('button', { name: solapa }).element().click();
+      const grupo = screen.getByText(nombre, { exact: true }).first();
+      await expect.element(grupo).toBeVisible();
+      if (!tablas().length) grupo.element().click();
+      await expect.poll(() => tablas().length).toBe(1);
+      llegaAlFinal(tablas()[0], 'Caso');
+    }
+  });
+
   it('RMA: a tap on a case opens its window alone, with its X and its buttons in reach', async () => {
     const screen = await pantalla(ancho, alto, theme, <Rma />);
     await expect.element(screen.getByText('RMA-0001').first()).toBeVisible();
@@ -175,14 +193,19 @@ describe.each([
     await quieto();
     sinAnchoDeMas();
     seToca(document.querySelector('[aria-label="Cerrar modal"]'));
+    const vendedor = document.querySelector('select[aria-label="Vendedor del cliente"]');
+    expect(vendedor.getBoundingClientRect().right).toBeLessThanOrEqual(vendedor.closest('[class*="section"]').getBoundingClientRect().right + 1);
+    vendedor.scrollIntoView({ block: 'center' });
     await shot(`clientes-detalle-${ancho}-${theme}`);
   });
 
   it('Setup Markups: fits, and both tables reach their buttons with the brand or the product pinned', async () => {
-    const screen = await pantalla(ancho, alto, theme, <SetupMarkups />);
+    const screen = await pantalla(ancho, alto, theme, <div style={{ padding: 32 }}><SetupMarkups /></div>);
     await expect.poll(() => tablas().length).toBe(2);
     await expect.element(screen.getByText('Marca Inventada').first()).toBeInTheDocument();
     sinAnchoDeMas();
+    const cifras = screen.getByText('Markup Promedio').element().closest('[class*="statCard"]');
+    expect(cifras.getBoundingClientRect().right).toBeLessThanOrEqual(cifras.parentElement.getBoundingClientRect().right + 1);
     await shot(`markups-${ancho}-${theme}`);
     llegaAlFinal(tablas()[0], 'Marca');
     await shot(`markups-tabla-${ancho}-${theme}`);

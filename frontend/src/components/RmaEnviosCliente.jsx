@@ -212,7 +212,7 @@ export default function RmaEnviosCliente() {
                 )}
 
                 {/* Items table */}
-                <PhoneTable className="table-container-tesla" rowSheet={false}>
+                <PhoneTable className="table-container-tesla" fixed={2} rowSheet={false}>
                   <table className="table-tesla striped">
                     <thead className="table-tesla-head">
                       <tr>
