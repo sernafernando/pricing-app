@@ -1,4 +1,5 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { usePermisos } from '../../contexts/PermisosContext';
 import useWarnBeforeUnload from '../../hooks/useWarnBeforeUnload';
 import { useMailComposeStore } from '../../store/mailComposeStore';
@@ -20,10 +21,19 @@ const keepKeys = (event) => {
  * files, while the user goes through Pricing. On phones it takes the whole page.
  */
 export default function ComposeWindow() {
-  const { mail, next, closing, minimized, mailboxes, askClose, keep, discard, close, setMinimized, report, markSaved, markSent } =
+  const { mail, next, closing, minimized, waitingFor, mailboxes, askClose, keep, discard, close, setMinimized, report, markSaved, markSent } =
     useMailComposeStore();
   const { tienePermiso } = usePermisos();
   const timer = useRef(null);
+  // Its own element, taken out of the page while the session is expired: the composer stays alive with its text and
+  // files, and whoever sits at the login page has nothing to look at.
+  const [host] = useState(() => document.createElement('div'));
+  const inPage = waitingFor === null;
+  useLayoutEffect(() => {
+    if (!inPage) return undefined;
+    document.body.append(host);
+    return () => host.remove();
+  }, [host, inPage]);
 
   useEffect(() => () => clearTimeout(timer.current), []);
   useWarnBeforeUnload(Boolean(mail?.unsaved || mail?.busy)); // a reload would lose it, or how the send ended
@@ -37,7 +47,7 @@ export default function ComposeWindow() {
     else timer.current = setTimeout(() => close(mail.id), CLOSE_AFTER_SEND_MS);
   };
 
-  return (
+  return createPortal(
     <div className={styles.window} data-minimized={minimized} onKeyDown={keepKeys}>
       {(next || closing) && (
         <div role="alert" className={styles.ask}>
@@ -65,6 +75,7 @@ export default function ComposeWindow() {
         onCerrar={askClose}
         onEnviado={sent}
       />
-    </div>
+    </div>,
+    host,
   );
 }

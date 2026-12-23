@@ -96,6 +96,7 @@ export const useAuthStore = create((set, get) => {
     user: null,
     token: localStorage.getItem('token'),
     isAuthenticated: false,
+    loggedOut: false, // the user closed the session, it did not expire (mailComposeStore tells them apart)
 
     login: async (username, password) => {
       try {
@@ -106,7 +107,7 @@ export const useAuthStore = create((set, get) => {
         localStorage.setItem('refresh_token', refresh_token);
         // The personal menu read so far belonged to the previous session, if any.
         reiniciarMenuPersonal();
-        set({ token: access_token, user: usuario, isAuthenticated: true });
+        set({ token: access_token, user: usuario, isAuthenticated: true, loggedOut: false });
 
         // Arrancar proactive refresh
         scheduleProactiveRefresh(access_token, () => silentRefresh(set, get));
@@ -143,7 +144,7 @@ export const useAuthStore = create((set, get) => {
       localStorage.removeItem('refresh_token');
       clearStoredBrand();
       reiniciarMenuPersonal();
-      set({ token: null, user: null, isAuthenticated: false });
+      set({ token: null, user: null, isAuthenticated: false, loggedOut: true });
     },
 
     checkAuth: async () => {

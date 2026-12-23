@@ -2,13 +2,14 @@ import { create } from 'zustand';
 import { useAuthStore } from './authStore';
 
 // The mail being written, in the floating window (components/mail/ComposeWindow.jsx). It lives here and not in the Mail
-// page, so it stays open on every page. Only in memory: its text and files stay in the mounted composer.
+// page, so it stays open on every page. Only in memory: its text and files stay in the mounted composer, never on the disk.
 
 export const emptyCompose = {
   mail: null, // {id, initial, draftId, unsaved, busy, sent}; busy: a send or a save is in progress
   next: null, // the initial values of another mail, asked for while this one is unsaved or busy
   closing: false, // the user wants to close it and it is unsaved: asked first
   minimized: false,
+  waitingFor: null, // the id of the user whose session expired with this mail unsaved: hidden until they are back
   mailboxes: [], // mine, as the Mail page loaded them
   changes: 0, // one more after each send: the Mail page reloads its list
   saves: 0, // one more after each saved draft: the Mail page reloads its drafts
@@ -73,7 +74,14 @@ export const useMailComposeStore = create((set) => ({
     })),
 }));
 
-// It ends with the session: the next user of this tab never sees this one's mail or mailboxes.
+// The session ended. Cerrar sesión drops the mail; an expired session keeps an unsaved one, only in this tab's memory and
+// out of the page (ComposeWindow), until the same user is back. Anybody else who logs in starts empty.
 useAuthStore.subscribe((now, before) => {
-  if (before.user && now.user?.id !== before.user.id) useMailComposeStore.setState(emptyCompose);
+  const id = now.user?.id;
+  if (id === before.user?.id) return;
+  const { mail, waitingFor } = useMailComposeStore.getState();
+  const atStake = !now.loggedOut && (mail?.unsaved || mail?.busy);
+  if (!now.user && atStake) useMailComposeStore.setState({ waitingFor: before.user.id });
+  else if (now.user && waitingFor === id) useMailComposeStore.setState({ waitingFor: null, minimized: false });
+  else useMailComposeStore.setState(emptyCompose);
 });
