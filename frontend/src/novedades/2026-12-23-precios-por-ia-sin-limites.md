@@ -9,12 +9,13 @@ Desde ChatGPT, Claude u otra IA conectada ahora podés pedir cualquier precio: b
 ## Qué cambia
 
 - **Sin topes**: ya no hay máximo de baja ni de suba, ni markup mínimo. Los cambios de más de 10%, las primeras cargas, los precios por debajo del costo y los que quedan fuera de la banda de markup salen primero en el plan, con el precio anterior, el nuevo, el % y el markup.
+- **Las cuotas y la Web Transferencia que se mueven con la Clásica** también aparecen en el plan, antes de confirmar.
 - **Los límites son opcionales**: valen solo si los pedís vos.
 - **Sugerido de productos sin Clásica**: decí en el mismo pedido con qué markup cargar la Clásica y se cargan los dos precios con una sola confirmación. Si no lo decís, la IA te lo pregunta.
 - **Sugerido por precio o markup final**: podés pedir "dejalo en $150.000" o "que quede en 37%", además del markup que se suma a la Clásica.
-- **Web Transferencia**: se puede cargar el primer precio y activar la participación, si lo pedís.
+- **Web Transferencia**: se puede cargar el primer precio y activar la participación, si lo pedís. También se puede pedir un % debajo del piso de Setup Markups: el plan avisa, se guarda el que pediste y los recálculos lo respetan. Vuelve al piso cuando alguien lo guarda desde la pantalla.
 - **Si algo cambió después del plan**, la IA te muestra un plan nuevo listo para confirmar.
-- **Deshacer cubre todas las listas**: también Sugerido, Web Transferencia y primera Clásica, de a uno o la orden entera. No pisa un precio que alguien cambió después.
+- **Deshacer cubre todas las listas**: también Sugerido, Web Transferencia y primera Clásica, de a uno o la orden entera. No pisa un precio ni una cuota que alguien cambió después.
 
 ## Cómo se usa
 

@@ -159,6 +159,9 @@ export default function PlanesPorAprobar() {
                         {fila.estado === 'lista' ? 'Se carga' : 'No se carga'}
                         {fila.detalle && <span className={styles.secundario}>{fila.detalle}</span>}
                         {fila.aviso && <span className={styles.secundario}>{fila.aviso}</span>}
+                        {fila.tambien_cambia && (
+                          <span className={styles.secundario}>También cambia: {fila.tambien_cambia}</span>
+                        )}
                         {fila.notaSugerido && <span className={styles.secundario}>{fila.notaSugerido}</span>}
                       </td>
                     </tr>

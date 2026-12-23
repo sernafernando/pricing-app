@@ -5,7 +5,7 @@ undone and goes back to the exact previous state):
   restore, price history, origin), and the cuotas and the Web Transferencia the product had stay;
 - a product's own Sugerido that did not exist: the row the save created goes away (or only its value, when the row was
   there before or was edited since), so the brand's Sugerido and gremio apply again;
-- a Web Transferencia: its switches, its % and its price.
+- a Web Transferencia: its switches, its %, its price and whether it was ordered under the floor.
 
 Only the undo path calls this, after the live re-check, as the user and with the permission of the screen that edits
 the same value. Everything else is undone through the app's own endpoints (`families`).
@@ -104,7 +104,13 @@ def web_transferencia(
     from app.models.web_transferencia import WebTransferenciaCambio
     from app.services.auditoria_service import registrar_auditoria
     from app.services.tn_vinculaciones.encolar import MOTIVO_WEB_TRANSFERENCIA, encolar_tn
-    from app.services.web_transferencia import MOTIVO_N, bloquear_filas, leer_ajustes, recalcular_precios_web
+    from app.services.web_transferencia import (
+        MOTIVO_N,
+        bloquear_filas,
+        guardar_orden_bajo_piso,
+        leer_ajustes,
+        recalcular_precios_web,
+    )
 
     _require(db, usuario_id, tienda.PERMISO_WEB)
     pricing: ProductoPricing = bloquear_filas(db, [item_id])[item_id]
@@ -113,6 +119,7 @@ def web_transferencia(
     pricing.porcentaje_markup_web = antes["porcentaje_markup"]
     pricing.preservar_porcentaje_web = antes["preservar_porcentaje"]
     pricing.web_transf_sigue_clasica = antes["sigue_clasica"]
+    guardar_orden_bajo_piso(db, [item_id], bool(antes.get("bajo_piso")))
     pricing.usuario_id = usuario_id
     pricing.fecha_modificacion = datetime.now(UTC)
     if antes["participa"] and actual.get("precio") != precio_aplicado:

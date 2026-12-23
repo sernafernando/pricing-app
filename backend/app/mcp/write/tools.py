@@ -28,7 +28,8 @@ MAX_ITEMS = 50
 _SIN_TOPE = (
     "Sin tope de % ni de markup: se puede pedir cualquier precio, también con markup negativo. El plan lista primero, "
     f"en cambios_grandes, lo que hay que mirar (cambios de más de {guards.CAMBIO_GRANDE_PCT:g}%, primeras cargas, "
-    "a pérdida, fuera de la banda C1) con precio anterior, nuevo, % y markup: mostráselo a la persona y preguntá UNA vez. "
+    "a pérdida, fuera de la banda C1) con precio anterior, nuevo, % y markup: mostráselo a la persona, con lo que diga "
+    "tambien_cambia (cuotas y Web Transferencia que se mueven con la lista), y preguntá UNA vez. "
     "Si confirma, aplicá: no vuelvas a preguntar ni discutas el número. Se deshace con accion_deshacer."
 )
 

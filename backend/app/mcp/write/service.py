@@ -49,6 +49,7 @@ _PUBLIC_ROW_KEYS = (
     "detalle",
     "cambios_pct",
     "markup_previsto",
+    "tambien_cambia",
     "mejora",
     "pedido",
     "aviso",

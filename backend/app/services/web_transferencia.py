@@ -18,7 +18,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Dict, Iterable, List, Optional, Tuple
 
 from sqlalchemy import or_, text
@@ -26,6 +26,7 @@ from sqlalchemy.orm import Session
 
 from app.models.markup_tienda import TiendaConfig
 from app.models.producto import ProductoERP, ProductoPricing
+from app.models.producto_precio_origen import ProductoPrecioOrigen
 from app.models.web_transferencia import WebTransferenciaCambio, WebTransferenciaEstado
 from app.services.envio_real_service import resolver_costos_envio_batch
 from app.services.pricing_calculator import (
@@ -56,6 +57,11 @@ MOTIVO_N = "porcentaje_web"
 MOTIVO_MASIVO = "masivo"
 MOTIVO_SCRIPT = "script"
 MOTIVO_PROMO = "promo"
+
+# A product whose Web Transferencia was ordered under the Setup Markups floor through the MCP (owner 23/12): its row in
+# `producto_precio_origen` keeps every recompute from lifting it back. Any other save of that price ends it.
+COLUMNA_WEB = "precio_web_transferencia"
+ORIGEN_BAJO_PISO = "mcp_bajo_piso"
 
 # The worker channel and the state row of the full recompute (`web_transferencia_estado`).
 CANAL = "web_transf_recalc"
@@ -116,6 +122,33 @@ def leer_ajustes(db: Session) -> AjustesWeb:
         logger.warning("web transferencia: stored floor %s out of range, ignored", piso)
         piso = None
     return AjustesWeb(redondeo=redondeo, piso=piso)
+
+
+def con_orden_bajo_piso(db: Session, item_ids: Iterable[int]) -> set[int]:
+    """Which of `item_ids` were explicitly ordered under the floor: the floor does not apply to them."""
+    return {
+        item_id
+        for (item_id,) in db.query(ProductoPrecioOrigen.item_id).filter(
+            ProductoPrecioOrigen.item_id.in_(list(item_ids)),
+            ProductoPrecioOrigen.column_key == COLUMNA_WEB,
+            ProductoPrecioOrigen.origen == ORIGEN_BAJO_PISO,
+        )
+    }
+
+
+def guardar_orden_bajo_piso(db: Session, item_ids: Iterable[int], bajo_piso: bool) -> None:
+    """Start (True) or end (False) the floor exception of `item_ids`, before their recompute. The caller commits."""
+    ids = set(item_ids)
+    if not bajo_piso:
+        db.query(ProductoPrecioOrigen).filter(
+            ProductoPrecioOrigen.item_id.in_(ids),
+            ProductoPrecioOrigen.column_key == COLUMNA_WEB,
+            ProductoPrecioOrigen.origen == ORIGEN_BAJO_PISO,
+        ).delete(synchronize_session=False)
+        return
+    for item_id in sorted(ids - con_orden_bajo_piso(db, ids)):
+        db.add(ProductoPrecioOrigen(item_id=item_id, column_key=COLUMNA_WEB, origen=ORIGEN_BAJO_PISO))
+    db.flush()
 
 
 def markup_objetivo(markup_clasica: Optional[float], porcentaje_web: float, piso: Optional[float]) -> float:
@@ -184,10 +217,19 @@ def _precio_web(
     return PrecioWeb(precio_nuevo, resultado["markup_real"], markup_clasica, costo_ars)
 
 
-def precio_web_previsto(db: Session, item_id: int, porcentaje_web: float) -> "PrecioWeb | str":
+def precio_web_previsto(
+    db: Session,
+    item_id: int,
+    porcentaje_web: float,
+    *,
+    precio_clasica: Optional[float] = None,
+    bajo_piso: Optional[bool] = None,
+) -> "PrecioWeb | str":
     """The price `recalcular_precios_web` would write for `item_id` with n = `porcentaje_web` (what the Tienda screen's
     Web Transf. save computes), without locking or writing anything. A product with no `productos_pricing` row yet is
-    priced like the row that save creates. A reason string when it cannot be computed."""
+    priced like the row that save creates. `precio_clasica`: as if the Clásica price were that one (the preview of a
+    Clásica change). `bajo_piso`: True ignores the floor (an order under it), False applies it, None does what the
+    product's stored exception says. A reason string when it cannot be computed."""
     from app.services.costo_si import lote
 
     fila = (
@@ -202,9 +244,17 @@ def precio_web_previsto(db: Session, item_id: int, porcentaje_web: float) -> "Pr
     pricing, producto = fila
     if pricing is None:
         pricing = ProductoPricing(item_id=item_id)  # never added to the session
+    if precio_clasica is not None:
+        # A detached stand-in: the stored row is never touched. Its Clásica price is the only thing the price reads.
+        pricing = ProductoPricing(item_id=item_id, precio_lista_ml=precio_clasica)
     tipo_cambio = obtener_tipo_cambio_actual(db, "USD")
     costos = lote.actuales(db, [item_id], tipo_cambio=tipo_cambio)
     envios = resolver_costos_envio_batch(db, [item_id])
+    ajustes = leer_ajustes(db)
+    if bajo_piso is None:
+        bajo_piso = bool(con_orden_bajo_piso(db, [item_id]))
+    if bajo_piso:
+        ajustes = replace(ajustes, piso=None)
     return _precio_web(
         db,
         pricing,
@@ -213,7 +263,7 @@ def precio_web_previsto(db: Session, item_id: int, porcentaje_web: float) -> "Pr
         costos.get(item_id),
         envios.get(item_id),
         obtener_constantes_pricing(db),
-        leer_ajustes(db),
+        ajustes,
         lambda subcategoria_id: obtener_grupo_subcategoria(db, subcategoria_id),
     )
 
@@ -280,7 +330,9 @@ def recalcular_precios_web(
     costos = lote.actuales(db, [p.item_id for p, _ in filas], tipo_cambio=tipo_cambio)
     envios = resolver_costos_envio_batch(db, [p.item_id for p, _ in filas])
     constantes = contexto.constantes if contexto is not None else obtener_constantes_pricing(db)
-    ajustes = leer_ajustes(db)
+    ajustes_piso = leer_ajustes(db)
+    ajustes_sin_piso = replace(ajustes_piso, piso=None)
+    sin_piso = con_orden_bajo_piso(db, [p.item_id for p, _ in filas])  # read under the row locks taken above
     grupos: Dict[Optional[int], int] = {}
     del_lote = (contexto,) if contexto is not None else ()  # the batch memo, when the caller has one
 
@@ -301,6 +353,7 @@ def recalcular_precios_web(
             omitir(item_id, SIN_PORCENTAJE)
             return
         porcentaje_web = float(pricing.porcentaje_markup_web)
+        ajustes = ajustes_sin_piso if item_id in sin_piso else ajustes_piso
         calculo = _precio_web(
             db,
             pricing,

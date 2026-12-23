@@ -25,6 +25,8 @@ from app.services.web_transferencia import (
     MOTIVO_CLASICA,
     SIN_COSTO,
     bloquear_filas,
+    con_orden_bajo_piso,
+    guardar_orden_bajo_piso,
     recalcular_precios_web,
     recalcular_tras_cambio_de_precio,
 )
@@ -197,6 +199,7 @@ def actualizar_web_transferencia(
     porcentaje_markup: float = 6.0,
     preservar_porcentaje: bool = False,
     sigue_clasica: Optional[bool] = None,
+    bajo_piso: bool = False,
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_current_user),
 ):
@@ -204,7 +207,9 @@ def actualizar_web_transferencia(
 
     The price is the live Clásica markup + `porcentaje_markup` (web-transf-congruente), computed now even when the
     product's switch is off: editing n is an explicit request. `sigue_clasica` sets the switch (None keeps it): on,
-    the price follows every later change of Clásica, costo SI or the dollar; off, it moves only when edited."""
+    the price follows every later change of Clásica, costo SI or the dollar; off, it moves only when edited.
+    `bajo_piso` (only the MCP sends it, for a confirmed order under the Setup Markups floor): the floor does not apply to
+    this product until its price is saved again without it, as the screens do."""
     from app.services.permisos_service import verificar_permiso
 
     if not verificar_permiso(db, current_user, "productos.toggle_web_transferencia"):
@@ -236,6 +241,7 @@ def actualizar_web_transferencia(
         if pricing and pricing.precio_web_transferencia
         else None,
         "web_transf_sigue_clasica": bool(pricing.web_transf_sigue_clasica) if pricing else True,
+        "web_transf_bajo_piso": bool(con_orden_bajo_piso(db, [item_id])),
     }
 
     if not pricing:
@@ -259,6 +265,7 @@ def actualizar_web_transferencia(
     precio_web = None
     markup_web_real = None
 
+    guardar_orden_bajo_piso(db, [item_id], participa and bajo_piso)
     if participa:
         resumen = recalcular_precios_web(db, [item_id], MOTIVO_N, forzar=True, usuario_id=current_user.id)
         omitido = next((motivo for omitido_id, motivo in resumen.omitidos if omitido_id == item_id), None)
@@ -299,6 +306,7 @@ def actualizar_web_transferencia(
             "precio_web_transferencia": precio_web,
             "markup_web_real": markup_web_real,
             "web_transf_sigue_clasica": bool(pricing.web_transf_sigue_clasica),
+            "web_transf_bajo_piso": participa and bajo_piso,
         },
     )
 
@@ -510,6 +518,7 @@ def calcular_web_masivo(
         a_calcular.append(producto_erp.item_id)
         filas_calculadas[producto_erp.item_id] = producto_pricing
 
+    guardar_orden_bajo_piso(db, a_calcular, False)  # a bulk save puts them back under the floor's rule
     resumen = recalcular_precios_web(db, a_calcular, MOTIVO_MASIVO, forzar=True, usuario_id=current_user.id)
     procesados = len(a_calcular)  # as before: every product with a cost the run set n on
     encolar_tn(

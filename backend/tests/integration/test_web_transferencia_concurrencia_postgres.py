@@ -22,6 +22,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.models.markup_tienda import TiendaConfig
 from app.models.producto import ProductoERP, ProductoPricing
+from app.models.producto_precio_origen import ProductoPrecioOrigen
 from app.models.web_transferencia import WebTransferenciaCambio, WebTransferenciaEstado
 from app.services import recalcular_markups_service as rms
 from app.services import web_transferencia as wt
@@ -37,6 +38,7 @@ STUBS = ["CREATE TABLE usuarios (id INTEGER PRIMARY KEY, nombre TEXT)"]
 TABLES = [
     ProductoERP.__table__,
     ProductoPricing.__table__,
+    ProductoPrecioOrigen.__table__,
     TiendaConfig.__table__,
     WebTransferenciaCambio.__table__,
     WebTransferenciaEstado.__table__,

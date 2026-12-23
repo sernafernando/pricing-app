@@ -262,6 +262,40 @@ def test_the_c1_band_is_a_warning_on_a_promo_too(mcp_client, conn, fake_app, wri
     assert seen == [{"accion": "promo_aplicar", "objetivo": "MLA1"}]
 
 
+def _plan_promo(client, conn, tool: str = "promo_aplicar", **extra) -> dict:
+    item = {"mla": "MLA1", "promotion_id": "P1", "promotion_type": "SMART"}
+    _, plan = write_call(client, conn.headers, tool, {"modo": "plan", "items": [item], "motivo": "x", **extra})
+    return plan
+
+
+@pytest.mark.parametrize(
+    ("otras", "antes", "pct"),
+    [([], 1000.0, -20.0), ([promo("P0", "SMART", "started", 950.0)], 950.0, -15.7895)],
+)
+def test_a_promo_tells_how_much_it_moves_the_price(
+    mcp_client, conn, fake_app, band_ok, write_enabled, otras, antes, pct
+):
+    """Against the price of now: the applied promo's, else the price without promo."""
+    fake_app.promos["MLA1"] = [promo("P1", "SMART", "candidate", 800.0), *otras]
+    plan = _plan_promo(mcp_client, conn)
+    [fila] = plan["filas"]
+    assert fila["cambios_pct"] == [pct] and fila["antes"]["precio"] == antes
+    assert "baja_mas_10" in fila["aviso"]
+    assert plan["cambios_grandes"][0]["cambio_pct"] == pct
+
+
+def test_a_small_promo_change_has_no_big_change_mark(mcp_client, conn, fake_app, band_ok, write_enabled):
+    fake_app.promos["MLA1"] = [promo("P1", "SMART", "candidate", 950.0)]
+    [fila] = _plan_promo(mcp_client, conn)["filas"]
+    assert fila["cambios_pct"] == [-5.0] and not fila.get("aviso")
+
+
+def test_removing_a_promo_tells_how_much_the_price_goes_up(mcp_client, conn, fake_app, band_ok, write_enabled):
+    fake_app.promos["MLA1"] = [promo("P1", "SMART", "started", 800.0)]
+    [fila] = _plan_promo(mcp_client, conn, "promo_quitar")["filas"]
+    assert fila["cambios_pct"] == [25.0] and "sube_mas_10" in fila["aviso"]
+
+
 def test_pause_needs_no_markup_nor_band(mcp_client, conn, fake_app, write_enabled):
     fake_app.estados["MLA1"] = "active"
     _, plan = write_call(

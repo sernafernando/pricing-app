@@ -374,14 +374,121 @@ def test_a_loss_is_a_loud_warning_and_is_written_once_confirmed(mcp_client, conn
     assert result["resumen"] == {"ok": 1} and _estado(db, 9100)["n"] == -60
 
 
-def test_a_web_floor_of_setup_markups_is_told(mcp_client, conn, db):
-    _seed(db, 9100, participa=True)
-    db.add_all([TiendaConfig(clave=wt.CLAVE_PISO_ACTIVO, valor=1), TiendaConfig(clave=wt.CLAVE_PISO, valor=15)])
+# The Setup Markups floor does not stop an explicit order (owner 23/12: "que el mcp lo pueda modificar, sí").
+
+
+@pytest.fixture()
+def con_piso(db, conn):
+    """Floor 2 %; two products whose n = 1.5 is under it, saved like the screen does (so they sit at the floor)."""
+    db.add_all([TiendaConfig(clave=wt.CLAVE_PISO_ACTIVO, valor=1), TiendaConfig(clave=wt.CLAVE_PISO, valor=2)])
+    for item_id in (9100, 9101):
+        _seed(db, item_id, participa=True)
+        _pricing(db, item_id).porcentaje_markup_web = 1.5
+        db.flush()
+        wt.recalcular_precios_web(db, [item_id], wt.MOTIVO_N, forzar=True)
     db.commit()
-    planned = plan(mcp_client, conn, WEB, [{"item_id": 9100, "porcentaje_markup": 1}])
-    assert "piso_web" in planned["filas"][0]["aviso"] and "piso" not in planned["filas"][0]["despues"]
-    planned = plan(mcp_client, conn, WEB, [{"item_id": 9100, "porcentaje_markup": 16}])
-    assert "piso_web" not in (planned["filas"][0].get("aviso") or "")
+    assert _markup_web(db, 9100) == _markup_web(db, 9101) == pytest.approx(2, abs=0.01)
+
+
+def _markup_web(db, item_id: int) -> float:
+    return _estado(db, item_id)["markup_web"]
+
+
+def _bajo_piso(client, conn, porcentaje: float = 1) -> dict:
+    planned = plan(client, conn, WEB, [{"item_id": 9100, "porcentaje_markup": porcentaje}])
+    _, result = apply(client, conn, WEB, planned)
+    assert result["resumen"] == {"ok": 1}, result
+    return planned
+
+
+def _guardar_en_pantalla(client, headers, n: float = 1) -> None:
+    params = {"participa": "true", "porcentaje_markup": n}
+    response = client.patch("/api/productos/9100/web-transferencia", params=params, headers=headers)
+    assert response.status_code == 200, response.text
+
+
+def _cambia_el_costo(db) -> None:
+    db.query(ProductoERP).filter(ProductoERP.item_id.in_([9100, 9101])).update({"costo": COSTO * 1.2})
+    db.commit()
+
+
+def test_an_order_under_the_floor_is_warned_and_saved_at_the_number_asked(mcp_client, conn, db, con_piso):
+    planned = _bajo_piso(mcp_client, conn)
+    [fila] = planned["filas"]
+    assert "bajo_piso" in fila["aviso"] and "debajo del piso de 2%" in fila["aviso"]
+    assert planned["cambios_grandes"]
+    assert _markup_web(db, 9100) == pytest.approx(1, abs=0.01)
+    assert _estado(db, 9100)["web"] == fila["despues"]["precio"]
+
+
+def test_an_order_over_the_floor_is_not_an_exception(mcp_client, conn, db, con_piso):
+    planned = _bajo_piso(mcp_client, conn, 16)
+    assert "bajo_piso" not in (planned["filas"][0].get("aviso") or "")
+    assert wt.con_orden_bajo_piso(db, [9100]) == set()
+
+
+@pytest.mark.parametrize("pasada", ["costo", "dolar", "clasica"])
+def test_a_recompute_keeps_the_order_and_the_floor_of_the_others(mcp_client, conn, db, con_piso, pasada):
+    _bajo_piso(mcp_client, conn)
+    antes = _estado(db, 9100)["web"]
+    _cambia_el_costo(db)
+    if pasada == "costo":
+        wt.recalcular_precios_web(db, [9100, 9101], wt.MOTIVO_COSTO_SI)
+    elif pasada == "dolar":
+        wt.invalidar_firma(db)
+        wt.recalcular_si_cambio_global(db)
+    else:
+        wt.recalcular_tras_cambio_de_precio(db, [9100, 9101], wt.MOTIVO_CLASICA)
+    db.commit()
+    assert _estado(db, 9100)["web"] > antes * 1.15  # it was recomputed, not frozen
+    assert _markup_web(db, 9100) == pytest.approx(1, abs=0.01)
+    assert _markup_web(db, 9101) == pytest.approx(2, abs=0.01)
+
+
+def test_a_save_on_the_screen_ends_the_exception(mcp_client, conn, db, con_piso, admin_auth_headers):
+    _bajo_piso(mcp_client, conn)
+    _guardar_en_pantalla(mcp_client, admin_auth_headers)
+    assert _markup_web(db, 9100) == pytest.approx(2, abs=0.01)
+    assert wt.con_orden_bajo_piso(db, [9100]) == set()
+
+
+def test_the_bulk_calculation_ends_the_exception(
+    mcp_client, conn, db, con_piso, admin_auth_headers, rol_admin, grant_permiso
+):
+    grant_permiso(rol_admin, "productos.calcular_web_masivo")
+    _bajo_piso(mcp_client, conn)
+    body = {"porcentaje_con_precio": 1, "porcentaje_sin_precio": 1, "item_ids": [9100]}
+    response = mcp_client.post("/api/productos/calcular-web-masivo", json=body, headers=admin_auth_headers)
+    assert response.status_code == 200, response.text
+    assert _markup_web(db, 9100) == pytest.approx(2, abs=0.01)
+
+
+def test_undo_goes_back_to_the_floor_and_ends_the_exception(mcp_client, conn, db, con_piso):
+    before = _estado(db, 9100)
+    planned = _bajo_piso(mcp_client, conn)
+    deshacer(mcp_client, conn, planned["plan_id"])
+    assert _estado(db, 9100) == before
+    assert wt.con_orden_bajo_piso(db, [9100]) == set()
+
+
+def test_undo_of_a_later_order_goes_back_to_the_exception(mcp_client, conn, db, con_piso):
+    _bajo_piso(mcp_client, conn)
+    before = _estado(db, 9100)
+    planned = _bajo_piso(mcp_client, conn, 30)
+    deshacer(mcp_client, conn, planned["plan_id"])
+    assert _estado(db, 9100) == before
+    _cambia_el_costo(db)
+    wt.recalcular_precios_web(db, [9100], wt.MOTIVO_COSTO_SI)
+    db.commit()
+    assert _markup_web(db, 9100) == pytest.approx(1, abs=0.01)
+
+
+def test_undo_does_not_overwrite_a_save_that_went_back_to_the_floor(mcp_client, conn, db, con_piso, admin_auth_headers):
+    planned = _bajo_piso(mcp_client, conn)
+    _guardar_en_pantalla(mcp_client, admin_auth_headers)
+    undo = {"modo": "plan", "motivo": "x", "deshacer_plan_id": planned["plan_id"]}
+    _, body = write_call(mcp_client, conn.headers, "accion_deshacer", undo)
+    assert body["filas"][0]["estado"] == "bloqueada" and "cambió desde la acción" in body["filas"][0]["detalle"]
 
 
 # ---------------------------------------------------------------- the price moved: a fresh plan, not a dead end
@@ -750,3 +857,120 @@ def test_the_tools_and_instructions_announce_no_limits(mcp_client, conn):
     instructions = rpc(mcp_client, conn.headers, "initialize", init).json()["result"]["instructions"]
     assert "never drops more" not in instructions and "+100%" not in instructions
     assert "no fixed limits" in instructions and "never invent" in instructions
+
+
+# ---------------------------------------------------------------- an EXISTING list: cuotas and what moves with it
+
+
+def _con_precio(db, item_id: int = 9100, participa: bool = False) -> None:
+    """A product whose Clásica and PVP, with their cuotas, were loaded on the screens."""
+    _seed(db, item_id, participa=participa)
+    pricing = _pricing(db, item_id)
+    for campo in ("precio_lista_ml", "precio_pvp"):
+        setattr(pricing, campo, 2_000_000.0)
+    for cuota in (3, 6, 9, 12):
+        setattr(pricing, f"precio_{cuota}_cuotas", 2_100_000.0 + cuota)
+        setattr(pricing, f"precio_pvp_{cuota}_cuotas", 2_200_000.0 + cuota)
+    db.flush()
+    wt.recalcular_tras_cambio_de_precio(db, [item_id], wt.MOTIVO_CLASICA)
+    db.commit()
+
+
+def _precios(db, item_id: int = 9100) -> dict[str, float | None]:
+    pricing = _pricing(db, item_id)
+    campos = [f"precio_{p}{c}_cuotas" for p in ("", "pvp_") for c in (3, 6, 9, 12)]
+    campos += ["precio_lista_ml", "precio_pvp", "precio_web_transferencia"]
+    return {c: None if getattr(pricing, c) is None else float(getattr(pricing, c)) for c in campos}
+
+
+CAMBIOS = [
+    ("precio_lista_cambiar", {"items": [{"item_id": 9100, "precio": 1_900_000}]}, "precio_6_cuotas"),
+    (
+        "precio_lista_cambiar",
+        {"items": [{"item_id": 9100, "precio": 1_900_000}], "lista_tipo": "pvp"},
+        "precio_pvp_6_cuotas",
+    ),
+    ("precios_markup_masivo", {"item_ids": [9100], "markup_objetivo": 25}, "precio_6_cuotas"),
+]
+
+
+def _cambiar(client, conn, tool: str, args: dict) -> dict:
+    result, planned = write_call(client, conn.headers, tool, {"modo": "plan", "motivo": "x", **args})
+    assert result["isError"] is False and planned["filas"][0]["estado"] == "lista", planned
+    _, applied = apply(client, conn, tool, planned)
+    assert applied["resumen"] == {"ok": 1}, applied
+    return planned
+
+
+@pytest.mark.parametrize(("tool", "args", "campo"), CAMBIOS)
+def test_undo_of_an_existing_list_does_not_erase_a_cuota_edited_since(mcp_client, conn, db, tool, args, campo):
+    _con_precio(db)
+    planned = _cambiar(mcp_client, conn, tool, args)
+    setattr(_pricing(db, 9100), campo, 888.0)
+    db.commit()
+    editado = _precios(db)
+    undo = {"modo": "plan", "motivo": "x", "deshacer_plan_id": planned["plan_id"]}
+    _, body = write_call(mcp_client, conn.headers, "accion_deshacer", undo)
+    [fila] = body["filas"]
+    assert body["plan_id"] is None and fila["estado"] == "bloqueada", body
+    assert "cuotas cambiaron desde la acción" in fila["detalle"] and "6 cuotas: ahora 888" in fila["detalle"]
+    assert _precios(db) == editado and editado[campo] == 888.0
+
+
+@pytest.mark.parametrize(("tool", "args", "campo"), CAMBIOS)
+def test_a_cuota_edited_between_the_undo_plan_and_its_yes_stays(mcp_client, conn, db, tool, args, campo):
+    _con_precio(db)
+    planned = _cambiar(mcp_client, conn, tool, args)
+    undo = {"modo": "plan", "motivo": "x", "deshacer_plan_id": planned["plan_id"]}
+    _, body = write_call(mcp_client, conn.headers, "accion_deshacer", undo)
+    setattr(_pricing(db, 9100), campo, 888.0)
+    db.commit()
+    editado = _precios(db)
+    _, result = apply(mcp_client, conn, "accion_deshacer", body)
+    assert result["resumen"] == {"rechazada": 1} and "cuotas cambiaron" in result["resultados"][0]["detalle"]
+    assert _precios(db) == editado
+
+
+@pytest.mark.parametrize(("tool", "args", "campo"), CAMBIOS)
+def test_undo_of_an_existing_list_nobody_touched_restores_every_price(mcp_client, conn, db, tool, args, campo):
+    _con_precio(db, participa=True)
+    before = _precios(db)
+    planned = _cambiar(mcp_client, conn, tool, args)
+    assert _precios(db)[campo] != before[campo]
+    deshacer(mcp_client, conn, planned["plan_id"])
+    assert _precios(db) == before
+
+
+def _texto(valor: float) -> str:
+    return f"{valor:.2f}".removesuffix(".00")
+
+
+@pytest.mark.parametrize("sigue", [True, False])
+@pytest.mark.parametrize(("tool", "args", "campo"), CAMBIOS)
+def test_the_plan_tells_the_cuotas_and_web_price_that_move_with_the_list(
+    mcp_client, conn, db, tool, args, campo, sigue
+):
+    """The prediction is what the real endpoint then writes, to the cent."""
+    _con_precio(db, participa=True)
+    _pricing(db, 9100).web_transf_sigue_clasica = sigue
+    db.commit()
+    before = _precios(db)
+    planned = _cambiar(mcp_client, conn, tool, args)
+    after = _precios(db)
+    texto = planned["filas"][0]["tambien_cambia"]
+    prefijo = campo.removesuffix("6_cuotas")
+    for cuota in (3, 6, 9, 12):
+        columna = f"{prefijo}{cuota}_cuotas"
+        assert f"{cuota}: {_texto(before[columna])} → {_texto(after[columna])}" in texto, texto
+    web = "precio_web_transferencia"
+    assert ("Web Transferencia" in texto) is (sigue and "pvp" not in campo)
+    if "Web Transferencia" in texto:
+        assert f"Web Transferencia: {_texto(before[web])} → {_texto(after[web])}" in texto
+    else:
+        assert after[web] == before[web]
+
+
+def test_a_first_clasica_tells_its_cuotas_too(mcp_client, conn, db, puede_aprobar):
+    planned = _primera_clasica(mcp_client, conn, db)
+    cuotas = _estado(db, 3805)["cuotas"]
+    assert f"3: sin precio → {_texto(cuotas[0])}" in planned["filas"][0]["tambien_cambia"]

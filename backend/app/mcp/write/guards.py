@@ -216,8 +216,7 @@ def evaluate_rows(db: Session, rows: list[dict[str, Any]], limites: dict[str, fl
     for row in rows:
         if row.get("estado") != ESTADO_LISTA:
             continue
-        if kind in (KIND_PRECIO, KIND_PRIMERA):  # an order can mix first loads and changes
-            mark_big_change(row)
+        mark_big_change(row)  # nothing to mark in a row without a % (a first load, a pause)
         problem = _row_problem(db, row, limites, kind)
         if problem is None and row["objetivo"] not in ready and len(ready) >= limites.get("max_items", math.inf):
             problem = f"max_items: la orden permite {int(limites['max_items'])} cambios ({_LIMITE_DE_LA_ORDEN})"

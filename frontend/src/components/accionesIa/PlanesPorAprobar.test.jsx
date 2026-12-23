@@ -98,6 +98,7 @@ describe('PlanesPorAprobar', () => {
       markup_previsto: -12,
       estado: 'lista',
       aviso: 'a_perdida: por debajo del costo',
+      tambien_cambia: 'cuotas 3: sin precio → 95000',
     };
     const sugerido = {
       objetivo: '2',
@@ -119,6 +120,7 @@ describe('PlanesPorAprobar', () => {
     expect(primera[2]).toContain('90.000');
     expect(primera[3]).toContain('-12');
     expect(primera[5]).toContain('a_perdida: por debajo del costo');
+    expect(primera[5]).toContain('También cambia: cuotas 3: sin precio → 95000');
     const segunda = await celdas('Ya tiene Clásica');
     expect(segunda[2]).not.toContain('171.000');
     expect(segunda[3]).not.toContain('37');

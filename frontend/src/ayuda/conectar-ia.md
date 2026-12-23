@@ -127,10 +127,12 @@ Siempre con estas reglas:
 
 - **Plan y confirmación**: primero la IA arma un plan con exactamente lo que va a cambiar (cada fila con el valor actual y el nuevo) y te lo muestra. Solo aplica cuando vos confirmás; sin confirmación no se escribe nada. La confirmación es una sola: después del sí, la IA no vuelve a preguntar. Si un precio cambió entre el plan y la confirmación, esa fila no se escribe, el resto sigue y la IA te muestra un plan nuevo con los valores de ahora, listo para confirmar.
 - **Los precios no tienen tope**: podés pedir cualquier suba, baja o primera carga, también con markup negativo. El plan muestra primero lo que conviene mirar, con el precio anterior, el nuevo, el % y el markup: cambios de más de 10% para arriba o para abajo, primeras cargas, precios por debajo del costo y precios o promociones que quedan fuera de la banda de markup (C1) de Promociones. Son avisos: si confirmás, se aplican, y el aviso queda en **Acciones IA**.
+- **Lo que se mueve junto con la lista**: al cambiar una Clásica o un PVP se recalculan sus cuotas y, con la Clásica, la Web Transferencia que la sigue. El plan lo dice en una línea, con el precio de ahora y el que queda.
+- **Piso de Web Transferencia**: si pedís un % que queda debajo del piso de Setup Markups, el plan avisa y, si confirmás, se guarda el que pediste. Los recálculos (costo, dólar, Clásica) lo respetan. El producto vuelve al piso cuando alguien guarda su Web Transf. desde la pantalla, usa **Calcular Web Transf.** o deshace el cambio.
 - **Límites solo si los pedís vos**: si querés, agregá límites a una orden (máximo de items, % de cambio máximo, markup mínimo). Las filas que se pasan quedan bloqueadas. Por ejemplo: *"aplicá todas las promos que mejoran 5%, máximo 30 publicaciones, markup mínimo 12%"*. Si la IA pone un límite que no pediste, decile que repita el plan sin él.
 - **Lo que no se puede calcular no se aplica**: por ejemplo, un producto sin costo o un markup que deja el precio en 0 o menos. La fila bloqueada dice qué falta.
 - **Tus permisos**: la IA solo puede hacer lo que podés hacer vos en la aplicación.
-- **Deshacer**: cada cambio queda en **Gestión → Acciones IA**, con quién lo pidió, desde qué aplicación, el antes y el después y el motivo. Desde ahí se deshace con **Deshacer** (una acción) o **Deshacer plan** (toda la orden), y vuelve al valor de antes. Si el producto no tenía precio, vuelve a quedar sin precio. Hay tres excepciones: un precio que alguien cambió después no se pisa, una promo que Mercado Libre ya no ofrece no se puede volver a aplicar y, si el dólar o el costo cambiaron, la Web Transferencia vuelve a su % de antes con el precio recalculado.
+- **Deshacer**: cada cambio queda en **Gestión → Acciones IA**, con quién lo pidió, desde qué aplicación, el antes y el después y el motivo. Desde ahí se deshace con **Deshacer** (una acción) o **Deshacer plan** (toda la orden), y vuelve al valor de antes. Si el producto no tenía precio, vuelve a quedar sin precio. Hay tres excepciones: un precio que alguien cambió después no se pisa (tampoco una cuota: si alguien editó una, la Clásica o el PVP no se deshacen y la fila dice cuál), una promo que Mercado Libre ya no ofrece no se puede volver a aplicar y, si el dólar o el costo cambiaron, la Web Transferencia vuelve a su % de antes con el precio recalculado.
 
 ### Si la IA sigue hablando de topes o límites
 
@@ -169,7 +171,7 @@ Si a un usuario se le quita el permiso **mcp.conectar** o se lo desactiva, todas
 Solo si tenés el permiso **mcp.escribir** (por ahora, administradores), la escritura de la IA está encendida y confirmás el plan. Sin ese permiso, todo es de solo lectura.
 
 **¿Cómo deshago algo que hizo la IA?**
-En **Gestión → Acciones IA**, con **Deshacer** en la fila. Una promo que Mercado Libre ya no ofrece no se puede volver a aplicar. Los cambios de Sugerido y Web Transf. de Tienda no tienen **Deshacer**: se vuelven atrás editándolos en Tienda.
+En **Gestión → Acciones IA**, con **Deshacer** en la fila. Una promo que Mercado Libre ya no ofrece no se puede volver a aplicar. Los cambios de Sugerido y Web Transf. de Tienda también se deshacen desde ahí.
 
 **¿Ve más de lo que veo yo?**
 No. Usa tus mismos permisos, así que ve exactamente lo que ves vos en la aplicación.

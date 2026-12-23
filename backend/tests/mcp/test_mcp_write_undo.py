@@ -55,11 +55,10 @@ def undo_apply(client, conn, planned: dict) -> dict:
 
 def test_undo_a_list_price_restores_price_and_cuotas(mcp_client, conn, db, fake_app):
     fake_app.product(101, 1000.0, c3=1100.0)
+    fake_app.cuotas_recalculadas[101] = {"3": 1045.0}
     applied = run(mcp_client, conn, "precio_lista_cambiar", items=[{"item_id": 101, "precio": 950}], limites=PRECIO)
     action_id = applied["resultados"][0]["nueva_accion_id"]
-    pricing = fake_app.pricing(101)
-    pricing.precio_3_cuotas = 1045.0  # what the recalculation left
-    db.commit()
+    assert float(fake_app.pricing(101).precio_3_cuotas) == 1045.0
 
     planned = undo_plan(mcp_client, conn, accion_ids=[action_id])
     [fila] = planned["filas"]

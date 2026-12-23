@@ -24,7 +24,7 @@ Muestra todo lo que una IA conectada (ChatGPT, Claude, Cursor o Gemini CLI) camb
 Quien tiene el permiso para aprobar la primera Clásica (mcp.aprobar_primera_clasica, lo tienen los administradores) la confirma en el chat con la IA, como cualquier otro precio, y no pasa por acá. Cuando la pide alguien **sin** ese permiso, el plan no se aplica hasta que alguien que lo tenga lo apruebe acá. La IA nunca aprueba.
 
 1. En **Por aprobar** aparece cada plan con quién lo pidió, desde qué aplicación, el motivo y hasta cuándo vale (24 horas).
-2. Por producto se ve el **costo**, la **Clásica propuesta**, el **markup** y el **Sugerido que resulta**. Los que dicen **No se carga** quedan afuera con el motivo (por ejemplo, ya tienen Clásica: esta vía nunca la pisa). Si el pedido era un Sugerido, con la aprobación se habilitan los dos precios. Debajo del estado aparecen los avisos del plan, por ejemplo si el precio queda por debajo del costo.
+2. Por producto se ve el **costo**, la **Clásica propuesta**, el **markup** y el **Sugerido que resulta**. Los que dicen **No se carga** quedan afuera con el motivo (por ejemplo, ya tienen Clásica: esta vía nunca la pisa). Si el pedido era un Sugerido, con la aprobación se habilitan los dos precios. Debajo del estado aparecen los avisos del plan, por ejemplo si el precio queda por debajo del costo, y las cuotas que se cargan con la Clásica.
 3. Tocá **Aprobar**. Aprobar no cambia precios: avisale a quien lo pidió, que lo aplica desde su IA con el mismo plan.
 
 ## Filtros y columnas
@@ -60,7 +60,7 @@ Columnas:
 - **El plan venció o ya se usó. Prepará uno nuevo.** Pasaron más de 15 minutos o el plan ya se confirmó. Tocá **Preparar** otra vez.
 - **La escritura de la IA está apagada: no se puede deshacer ahora.** Deshacer también es una escritura: encendé la escritura o esperá a que el servidor la libere.
 - **No tenés permiso para ver ni deshacer las acciones de la IA (mcp.escribir).** Tu usuario no tiene el permiso.
-- Filas **Bloqueadas** al preparar: por ejemplo **el precio cambió desde la acción** (alguien lo cambió después, así que no se pisa), **ML ya no ofrece esa promo** (no se puede volver a aplicar) o **ya deshecha**.
+- Filas **Bloqueadas** al preparar: por ejemplo **el precio cambió desde la acción** (alguien lo cambió después, así que no se pisa), **las cuotas cambiaron desde la acción** (alguien editó una cuota después de que la IA cambiara la Clásica o el PVP; dice cuál), **ML ya no ofrece esa promo** (no se puede volver a aplicar) o **ya deshecha**.
 
 ## Preguntas frecuentes
 

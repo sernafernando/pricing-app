@@ -9,6 +9,7 @@ A row is a plain dict (stored in the plan as JSON):
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
@@ -30,6 +31,8 @@ RESULTADOS = (OK, RECHAZADA, BLOQUEADA, AMBIGUA, ERROR, DENEGADA)
 # it moved. The others take our `deal_price`.
 SMART_LIKE = {"SMART", "PRE_NEGOTIATED", "PRICE_MATCHING"}
 APPLIED_STATUSES = ("started", "pending")
+
+logger = logging.getLogger(__name__)
 
 Outcome = tuple[str, str | None, dict[str, Any] | None]  # resultado, detalle, despues read back (or None)
 
@@ -88,6 +91,33 @@ def _avisar_markup_distinto(row: dict[str, Any], pedido: float) -> None:
     real = row.get("markup_previsto")
     if real is not None and abs(real - pedido) > 1:
         guards.warn(row, f"markup_distinto: se pidió {pedido:g}% y el cálculo de la app llega a {real:.2f}%")
+
+
+def _pesos(valor: float | None) -> str:
+    return "sin precio" if valor is None else f"{valor:.2f}".removesuffix(".00")
+
+
+async def _tambien_cambia(row: dict[str, Any], markup_objetivo: float | None = None) -> None:
+    """One line with what the save moves along with the list price: its cuotas and, with the Clásica, the Web
+    Transferencia that follows it. It only informs: when it cannot be computed the plan stays, and says so."""
+    item_id, lista, precio = row["datos"]["item_id"], row["despues"]["lista"], row["despues"]["precio"]
+    try:
+        cuotas = await in_db(live.cuotas_previstas, item_id, lista, precio, markup_objetivo)
+        web = await in_db(live.web_que_sigue, item_id, precio) if lista == "web" else None
+    except Exception:  # noqa: BLE001 - informative only; the log has the trace
+        logger.exception("MCP write plan: cuotas and web price of item %s not previewed", item_id)
+        row["tambien_cambia"] = "no se pudo calcular cómo quedan las cuotas y la Web Transferencia"
+        return
+    partes = [
+        f"{cuota}: {_pesos(row['antes'].get(f'cuota_{cuota}'))} → {_pesos(valor)}"
+        for cuota, valor in cuotas.items()
+        if not same_money(row["antes"].get(f"cuota_{cuota}"), valor)
+    ]
+    textos = [f"cuotas {', '.join(partes)}"] if partes else []
+    if web is not None and not same_money(*web):
+        textos.append(f"Web Transferencia: {_pesos(web[0])} → {_pesos(web[1])}")
+    if textos:
+        row["tambien_cambia"] = "; ".join(textos)
 
 
 def is_first_clasica(row: dict[str, Any]) -> bool:
@@ -169,9 +199,12 @@ async def plan_promo_aplicar(ctx: WriteContext, item: dict[str, Any]) -> dict[st
     row["antes"] = {
         "promotion_id": current.get("promotion_id") if current else None,
         "promotion_type": current.get("promotion_type") if current else None,
-        "precio": promo_pick.promo_display_price(current) if current else None,
+        # Without a promo applied, the price of now is the publication's own.
+        "precio": promo_pick.promo_display_price(current or {})
+        or promo_pick.finite_or_none(promo.get("original_price")),
     }
     row["despues"] = {"promotion_id": pid, "promotion_type": ptype, "precio": precio}
+    row["cambios_pct"] = [guards.pct_change(row["antes"]["precio"], precio)]
     row["datos"]["precio"] = precio
     if ptype in SMART_LIKE:
         markup = promo.get("markup_sell_in_out")
@@ -236,6 +269,7 @@ async def plan_promo_quitar(ctx: WriteContext, item: dict[str, Any]) -> dict[str
     original = promo_pick.finite_or_none(promo.get("original_price"))
     row["antes"] = {"promotion_id": pid, "promotion_type": ptype, "precio": promo_pick.promo_display_price(promo)}
     row["despues"] = {"promotion_id": None, "promotion_type": None, "precio": original}
+    row["cambios_pct"] = [guards.pct_change(row["antes"]["precio"], original)]
     if original:
         try:
             row["markup_previsto"] = await live.markup_promo_precio(ctx, mla, original)
@@ -326,30 +360,34 @@ async def plan_precio_lista(ctx: WriteContext, item: dict[str, Any], lista: str)
     else:
         guards.warn(row, f"{guards.AVISO_PRIMERA}: no tenía precio PVP")
     await _markup_de_lista(ctx, row, item_id, precio, live.PRICELIST_CLASICA[lista])
+    await _tambien_cambia(row)
     return row
 
 
 def _restores_no_clasica(row: dict[str, Any]) -> bool:
     """The undo of a first Clásica loaded with the list price tool."""
     datos = row["datos"]
-    # A bulk markup row shares the check and has no "precio" at all; only an undo row carries it as None.
-    return datos["lista_tipo"] == "web" and "precio" in datos and datos["precio"] is None
+    return datos["lista_tipo"] == "web" and datos["precio"] is None
 
 
-def _clasica_movida(row: dict[str, Any], snapshot: dict[str, Any] | None, desde: str) -> str | None:
-    """Why the Clásica of an undo row is not the one the action left, or None. The cuotas too: `restore.clasica`
-    writes them, and must not erase one edited since."""
+def _lista_movida(row: dict[str, Any], snapshot: dict[str, Any] | None, desde: str) -> str | None:
+    """Why the list of an undo row is not the one the action left, or None. The cuotas too: the undo writes them, and
+    must not erase one somebody edited since."""
     actual = snapshot or live.empty_snapshot("web")
-    movidas = [k for k, v in row["antes"].items() if k in actual and k != "lista" and not same_money(actual[k], v)]
-    if not movidas:
-        return None
-    return f"{'el precio cambió' if 'precio' in movidas else 'las cuotas cambiaron'} desde {desde}"
+    if not same_money(actual["precio"], row["antes"].get("precio")):
+        return f"el precio cambió desde {desde}"
+    movidas = [
+        f"{cuota} cuotas: ahora {_pesos(actual[key])}"
+        for cuota in live.CUOTAS
+        if (key := f"cuota_{cuota}") in row["antes"] and not same_money(actual[key], row["antes"][key])
+    ]
+    return f"las cuotas cambiaron desde {desde} ({', '.join(movidas)}): no se pisan" if movidas else None
 
 
 async def check_precio_lista(ctx: WriteContext, row: dict[str, Any], desde: str) -> str | None:
     snapshot = await in_db(live.list_snapshot, row["datos"]["item_id"], row["datos"]["lista_tipo"])
-    if _restores_no_clasica(row):
-        return _clasica_movida(row, snapshot, desde)
+    if "cuotas" in row["datos"]:  # only an undo row carries the cuotas to put back
+        return _lista_movida(row, snapshot, desde)
     if not same_money((snapshot or {}).get("precio"), row["antes"].get("precio")):
         return f"el precio cambió desde {desde}"
     return None
@@ -452,6 +490,7 @@ async def plan_markup_masivo(ctx: WriteContext, item_id: int, markup: float) -> 
     row["antes"], row["despues"] = snapshot, {"lista": "web", "precio": predicted}
     row["cambios_pct"] = [guards.pct_change(snapshot["precio"], predicted)]
     await _markup_de_lista(ctx, row, item_id, predicted, live.PRICELIST_CLASICA["web"])
+    await _tambien_cambia(row, markup)
     _avisar_markup_distinto(row, markup)
     return row
 
@@ -593,10 +632,10 @@ async def apply_mayorista(ctx: WriteContext, row: dict[str, Any]) -> Outcome:
 SUGERIDO = "tienda_sugerido"
 WEB_TRANSFER = "tienda_web_transferencia"
 _SUGERIDO_KEYS = ("markup_sugerido", "origen", "markup_total", "precio")
-_WEB_KEYS = ("participa", "porcentaje_markup", "preservar_porcentaje", "sigue_clasica", "precio")
+_WEB_KEYS = ("participa", "porcentaje_markup", "preservar_porcentaje", "sigue_clasica", "precio", "bajo_piso")
 # What an undo compares: what the person sets. The derived price also moves with the dollar and the cost.
 _SUGERIDO_PROPIO = ("markup_sugerido", "origen")
-_WEB_PROPIO = ("participa", "porcentaje_markup", "preservar_porcentaje", "sigue_clasica")
+_WEB_PROPIO = ("participa", "porcentaje_markup", "preservar_porcentaje", "sigue_clasica", "bajo_piso")
 
 
 def _same_snapshot(current: dict[str, Any] | None, before: dict[str, Any], keys: tuple[str, ...]) -> bool:
@@ -604,7 +643,7 @@ def _same_snapshot(current: dict[str, Any] | None, before: dict[str, Any], keys:
     if not current:
         return False
     for key in keys:
-        a, b = current.get(key), before.get(key)
+        a, b = current.get(key), before.get(key, False if key == "bajo_piso" else None)  # stored before it existed
         numbers = all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in (a, b))
         if not (same_money(a, b) if numbers else a == b):
             return False
@@ -783,11 +822,17 @@ async def plan_web_transfer(ctx: WriteContext, item: dict[str, Any]) -> dict[str
     if piso is not None:
         guards.warn(
             row,
-            f"piso_web: Setup Markups tiene un piso de {piso:g}% para Web Transferencia; con ese % daría menos, así "
-            "que el precio sale al piso",
+            f"bajo_piso: queda debajo del piso de {piso:g}% que Setup Markups tiene para Web Transferencia. Se guarda "
+            "igual y los recálculos lo respetan, hasta que alguien lo guarde desde la pantalla",
         )
     row["antes"] = snapshot
-    row["despues"] = {**snapshot, "participa": True, "porcentaje_markup": porcentaje, **previsto}
+    row["despues"] = {
+        **snapshot,
+        "participa": True,
+        "porcentaje_markup": porcentaje,
+        "bajo_piso": piso is not None,
+        **previsto,
+    }
     row["markup_previsto"] = previsto["markup"]
     if not snapshot["participa"]:
         guards.warn(row, "activa_web_transferencia: hoy no participa y este plan la activa")
@@ -800,6 +845,7 @@ async def plan_web_transfer(ctx: WriteContext, item: dict[str, Any]) -> dict[str
         preservar_porcentaje=snapshot["preservar_porcentaje"],
         sigue_clasica=snapshot["sigue_clasica"],
         precio_previsto=previsto["precio"],
+        bajo_piso=piso is not None,
     )
     return row
 
@@ -812,6 +858,8 @@ async def check_web_transfer(ctx: WriteContext, row: dict[str, Any], desde: str)
     if datos.get("restaurar"):
         return None
     previsto = await in_db(tienda.web_previsto, datos["item_id"], datos["porcentaje_markup"])
+    if not isinstance(previsto, str) and (previsto["piso"] is not None) != bool(datos.get("bajo_piso")):
+        return f"el piso de Web Transferencia cambió desde {desde}"
     if isinstance(previsto, str) or not same_money(previsto["precio"], datos["precio_previsto"]):
         return f"el precio previsto cambió desde {desde} (costo, dólar o Clásica distintos)"
     return None
@@ -829,6 +877,7 @@ async def apply_web_transfer(ctx: WriteContext, row: dict[str, Any]) -> Outcome:
         "porcentaje_markup": datos["porcentaje_markup"],
         "preservar_porcentaje": "true" if datos["preservar_porcentaje"] else "false",
         "sigue_clasica": "true" if datos["sigue_clasica"] else "false",
+        "bajo_piso": "true" if datos.get("bajo_piso") else "false",
     }
     path = f"/api/productos/{int(datos['item_id'])}/web-transferencia"
     status, resp = await live.write(ctx, "PATCH", path, params=params)
@@ -892,6 +941,7 @@ async def plan_primera_clasica(ctx: WriteContext, item: dict[str, Any]) -> dict[
     row["datos"]["precio_previsto"] = precio
     await _avisar_primera_clasica(row, item_id)
     _avisar_markup_distinto(row, markup)
+    await _tambien_cambia(row, markup)
     return row
 
 
@@ -899,7 +949,7 @@ async def check_primera_clasica(ctx: WriteContext, row: dict[str, Any], desde: s
     datos = row["datos"]
     snapshot = await in_db(live.list_snapshot, datos["item_id"], "web")
     if datos.get("restaurar"):
-        return _clasica_movida(row, snapshot, desde)
+        return _lista_movida(row, snapshot, desde)
     if snapshot and snapshot.get("precio") is not None:
         return (
             f"el producto ya tiene precio Clásica ({snapshot['precio']:g}) desde {desde}: la primera carga no lo pisa"

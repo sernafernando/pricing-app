@@ -80,6 +80,8 @@ def web_snapshot(db: Session, item_id: int) -> dict[str, Any] | None:
         if db.query(ProductoERP.item_id).filter(ProductoERP.item_id == item_id).first() is None:
             return None
         pricing = ProductoPricing(item_id=item_id, preservar_porcentaje_web=False, web_transf_sigue_clasica=True)
+    from app.services.web_transferencia import con_orden_bajo_piso
+
     return {
         "participa": bool(pricing.participa_web_transferencia),
         "porcentaje_markup": _money(pricing.porcentaje_markup_web),
@@ -87,20 +89,24 @@ def web_snapshot(db: Session, item_id: int) -> dict[str, Any] | None:
         "sigue_clasica": bool(pricing.web_transf_sigue_clasica),
         "precio": _money(pricing.precio_web_transferencia),
         "markup": _money(pricing.markup_web_real),
+        "bajo_piso": bool(con_orden_bajo_piso(db, [item_id])),
     }
 
 
 def web_previsto(db: Session, item_id: int, porcentaje: float) -> dict[str, Any] | str:
-    """{"precio", "markup", "piso"} the screen's save would write for n = `porcentaje`, or why it cannot be computed.
-    `piso`: the Setup Markups floor, only when it is what sets the price."""
+    """{"precio", "markup", "piso"} an order of n = `porcentaje` writes, or why it cannot be computed. `piso`: the
+    Setup Markups floor when the order goes under it (it is written at the number asked), else None."""
     from app.services.web_transferencia import leer_ajustes, markup_objetivo, precio_web_previsto
 
-    calculo = precio_web_previsto(db, item_id, porcentaje)
+    calculo = precio_web_previsto(db, item_id, porcentaje, bajo_piso=True)
     if isinstance(calculo, str):
         return calculo
     piso = leer_ajustes(db).piso
     if piso is not None and markup_objetivo(calculo.markup_clasica, porcentaje, None) >= piso:
-        piso = None
+        piso = None  # over the floor: an ordinary save, whose rounding never goes under it
+        calculo = precio_web_previsto(db, item_id, porcentaje, bajo_piso=False)
+        if isinstance(calculo, str):
+            return calculo
     return {"precio": _money(calculo.precio), "markup": _money(calculo.markup_real), "piso": piso}
 
 
