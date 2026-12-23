@@ -8,7 +8,8 @@ Each run of the `anura.llamadas` handler:
    info, at most `ATENDIO_POR_CORRIDA` calls per run, and
 3. walks the backfill back one Buenos Aires day at a time, at most `BACKFILL_DIAS_POR_PASADA` days per run, until
    `BACKFILL_DIAS_VACIOS` empty days in a row mark the start of Anura's history; then it is never read again, and
-4. at most once a day, stores Anura's accounts with their extension (`refrescar_cuentas`, the internos' labels).
+4. once per finished day, compares its number of calls with Anura's own report (`controlar_dia`), and
+5. at most once a day, stores Anura's accounts with their extension (`refrescar_cuentas`, the internos' labels).
 
 Every call is upserted by Anura's `id`, so re-reading a window never duplicates. Only what the customer panel shows is
 kept: no names, no price; a recording only as the `grabada` flag.
@@ -27,10 +28,11 @@ from sqlalchemy import bindparam, func, or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
-from app.models.anura import AnuraCuenta, AnuraLlamada, AnuraSyncEstado
+from app.models.anura import AnuraControlDiario, AnuraCuenta, AnuraLlamada, AnuraSyncEstado
 from app.models.rrhh_empleado import RRHHEmpleadoInterno
 from app.services import telefonos
 from app.services.anura.client import AnuraError, AnuraRateLimitError, AnuraTokenError
+from app.services.anura.informes import total_llamadas
 
 logger = logging.getLogger(__name__)
 
@@ -55,6 +57,9 @@ CLAVE_ATENDIO = "CDRX_DIAL_ACCOUNT_NAME"
 # Anura's accounts (the internos' labels) change rarely: read at most once a day, waiting at most this long.
 CUENTAS_CADA = timedelta(days=1)
 CUENTAS_TIMEOUT_SEG = 20.0
+# A finished day is compared with Anura's report from this Buenos Aires hour on: its last calls are stored by then.
+CONTROL_DESDE_HORA = 3
+CONTROL_TIMEOUT_SEG = 20.0
 
 SessionFactory = Callable[[], AbstractContextManager[Session]]
 
@@ -337,10 +342,88 @@ def sincronizar(
             estado.actualizado_at = now
             db.commit()
 
+    control = controlar_dia(session_factory, client, now=now, should_stop=should_stop, tiempo_restante=tiempo_restante)
     cuentas = refrescar_cuentas(
         session_factory, client, now=now, should_stop=should_stop, tiempo_restante=tiempo_restante
     )
-    return {"nuevas": nuevas, "atendio_atribuidas": atendio, "cuentas_anura": cuentas, **_avance(session_factory)}
+    return {
+        "nuevas": nuevas,
+        "atendio_atribuidas": atendio,
+        "cuentas_anura": cuentas,
+        **({"control": control} if control else {}),
+        **_avance(session_factory),
+    }
+
+
+def _nuestras(db: Session, dia: date) -> int:
+    """How many calls we store of one Buenos Aires day."""
+    desde = datetime.combine(dia, time.min, tzinfo=ART)
+    return db.scalar(
+        select(func.count())
+        .select_from(AnuraLlamada)
+        .where(AnuraLlamada.fecha >= desde, AnuraLlamada.fecha < desde + timedelta(days=1))
+    )
+
+
+def controlar_dia(
+    session_factory: SessionFactory,
+    client: Client,
+    *,
+    now: datetime,
+    should_stop: Callable[[], bool],
+    tiempo_restante: Callable[[], float],
+) -> Optional[dict[str, Any]]:
+    """Compare yesterday's calls with Anura's own report, once (`anura_control_diario`), with this run's token: no
+    refresh of its own. When they differ the day is read again first, so a call that reached Anura late is stored
+    and only a real difference stays. A failure is logged by status and retried on the next run; a report Anura
+    refuses (a 4xx other than 429) is stored as unknown, never asked again for that day. Only a refused token
+    propagates. Returns what was compared, or None."""
+    local = now.astimezone(ART)
+    if should_stop() or local.hour < CONTROL_DESDE_HORA:
+        return None
+    dia = local.date() - timedelta(days=1)
+    with session_factory() as db:
+        if db.get(AnuraControlDiario, dia) is not None:
+            return None
+        nuestras = _nuestras(db, dia)
+    total: Optional[int] = None
+    internas: Optional[int] = None
+    try:
+        for direccion in ("all", "internal"):
+            espera = _espera(tiempo_restante, CONTROL_TIMEOUT_SEG)
+            if espera is None:
+                return None
+            valor = total_llamadas(client, dia, direccion, timeout=espera)
+            if direccion == "all":
+                total = valor
+            else:
+                internas = valor
+        cdrs: list[dict[str, Any]] = []
+        if total != nuestras:
+            espera = _espera(tiempo_restante)
+            if espera is None:
+                return None
+            cdrs = client.cdrs(
+                datetime.combine(dia, time.min), datetime.combine(dia + timedelta(days=1), time.min), timeout=espera
+            )
+    except AnuraTokenError:
+        raise
+    except AnuraError as exc:
+        logger.warning("anura daily check: %s", exc)
+        if exc.status is None or exc.status == 429 or not 400 <= exc.status < 500:
+            return None
+        total, internas, cdrs = None, None, []
+    with session_factory() as db:
+        if cdrs:
+            guardar(db, cdrs)
+            nuestras = _nuestras(db, dia)
+        db.execute(
+            insert(AnuraControlDiario)
+            .values(dia=dia, anura=total, internas=internas, nuestras=nuestras, controlado_at=now)
+            .on_conflict_do_nothing()
+        )
+        db.commit()
+    return {"dia": dia.isoformat(), "anura": total, "internas": internas, "nuestras": nuestras}
 
 
 def refrescar_cuentas(

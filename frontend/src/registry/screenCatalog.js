@@ -50,6 +50,7 @@ export const SCREENS = [
   { path: '/clientes', label: 'Clientes', section: 'CRM', permisos: ['clientes.ver'], scope: 'permiso' },
   { path: '/whatsapp', label: 'WhatsApp', section: 'CRM', permisos: ['whatsapp.ver'], scope: 'permiso' },
   { path: '/mail', label: 'Mail', section: 'CRM', permisos: ['mail.ver'], scope: 'permiso' },
+  { path: '/crm/llamadas', label: 'Llamadas', section: 'CRM', permisos: ['clientes.ver_registro_llamadas'], scope: 'permiso' },
   { path: '/whatsapp/numeros', label: 'Números para vincular', section: 'CRM', permisos: ['whatsapp.vincular', 'whatsapp.config'], scope: 'permiso' },
   { path: '/calendario', label: 'Calendario', section: 'Organización', permisos: ['calendario.ver'], scope: 'permiso' },
   { path: '/tareas', label: 'Tareas', section: 'Organización', permisos: ['odoo.calendario_tareas'], scope: 'permiso' },
@@ -264,6 +265,7 @@ export const PERMISOS_ADICIONALES = {
     reportes: [],
     sell_in: ['/sell-in'], // Also opens Nuevo tactical; its gestionar codes act on both, the list first.
     crm: ['/crm/mi-dia'], // Also opens Actividad del equipo, Oportunidades, Métricas and Etapas del pipeline; each screen's access code is its own.
+    clientes: ['/clientes'], // Also opens Llamadas; its other codes act on the customer card.
     mail: ['/mail'], // mail.administrar opens the Admin → Mail tab; escribir acts on the inbox.
     whatsapp: ['/whatsapp'], // Also opens Números para vincular and Estado de WhatsApp; responder / ver_todas_lineas act on the inbox.
     // Prefixes no access permission uses.

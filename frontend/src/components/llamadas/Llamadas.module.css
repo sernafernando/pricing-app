@@ -1,0 +1,378 @@
+/* CRM → Llamadas. Tesla tokens only. */
+
+.pagina {
+  composes: pagina from '../crmOportunidades/Oportunidades.module.css';
+}
+
+.encabezado {
+  composes: encabezado from '../crmOportunidades/Oportunidades.module.css';
+}
+
+.nota {
+  composes: nota from '../crmOportunidades/Oportunidades.module.css';
+}
+
+.error {
+  composes: error from '../crmOportunidades/Oportunidades.module.css';
+}
+
+.enlace {
+  composes: enlace from '../crmOportunidades/Oportunidades.module.css';
+}
+
+.aviso {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0;
+  font-size: 13px;
+  color: var(--cf-text-secondary);
+}
+
+.aviso svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--cf-accent-orange);
+}
+
+.detenida {
+  composes: aviso;
+  padding: 10px 12px;
+  font-weight: 600;
+  color: var(--cf-text-primary);
+  background: var(--cf-flag-mal-pasado-bg);
+  border-radius: var(--cf-card-radius);
+}
+
+.detenida svg {
+  color: var(--cf-accent-red);
+}
+
+.filtros {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
+}
+
+.campo {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--cf-text-secondary);
+}
+
+.select {
+  composes: select selectSm from '../../styles/forms-tesla.css';
+  max-width: 200px;
+}
+
+.input {
+  composes: input inputSm from '../../styles/forms-tesla.css';
+}
+
+.casilla {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  font-size: 13px;
+  color: var(--cf-text-primary);
+}
+
+.totales {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 28px;
+  margin: 0;
+}
+
+.totales dt {
+  font-size: 12px;
+  color: var(--cf-text-secondary);
+}
+
+.totales dd {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--cf-text-primary);
+}
+
+.contenedor {
+  max-width: 100%;
+  overflow-x: auto;
+  background: var(--cf-card-bg);
+  border: 1px solid var(--cf-card-border);
+  border-radius: var(--cf-card-radius);
+}
+
+.tabla {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  color: var(--cf-text-primary);
+}
+
+.tabla th,
+.tabla td {
+  padding: 8px;
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid var(--cf-border-default);
+}
+
+.tabla thead th {
+  font-weight: 500;
+  white-space: nowrap;
+  color: var(--cf-text-secondary);
+}
+
+.tabla tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.tabla tbody tr:hover {
+  background: var(--cf-hover-overlay);
+}
+
+.tabla .num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.ordenar {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: none;
+  cursor: pointer;
+}
+
+.ordenar:hover,
+.ordenar:focus-visible {
+  color: var(--cf-text-primary);
+}
+
+/* The hour goes under the date when the column is narrow; neither is ever cut. */
+.fecha {
+  font-variant-numeric: tabular-nums;
+}
+
+.fecha span {
+  white-space: nowrap;
+}
+
+.direccion {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.direccion svg {
+  color: var(--cf-text-tertiary);
+}
+
+/* `break-word`, not `anywhere`: a name or a number breaks only when it alone is wider than the column. */
+.nombre {
+  display: block;
+  font-weight: 500;
+  overflow-wrap: break-word;
+}
+
+.detalle {
+  display: block;
+  font-size: 12px;
+  color: var(--cf-text-secondary);
+  overflow-wrap: break-word;
+}
+
+.perdida {
+  font-weight: 600;
+  color: var(--cf-accent-red);
+}
+
+.sinAudio {
+  font-size: 12px;
+  color: var(--cf-text-secondary);
+  white-space: nowrap;
+}
+
+.vincular {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  font-size: 12px;
+  text-align: left;
+  color: var(--cf-accent-blue);
+  background: none;
+  border: none;
+  cursor: pointer;
+}
+
+.vincular svg {
+  flex-shrink: 0;
+}
+
+.vincular:hover,
+.vincular:focus-visible {
+  text-decoration: underline;
+}
+
+.boton {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  color: var(--cf-text-primary);
+  background: var(--cf-bg-hover);
+  border: 1px solid var(--cf-border-default);
+  border-radius: 50%;
+  cursor: pointer;
+}
+
+.boton:hover,
+.boton:focus-visible {
+  color: var(--cf-accent-blue);
+  border-color: var(--cf-accent-blue);
+}
+
+/* The recording column keeps its width whether or not a row is playing, so opening one never moves the table. */
+.grabacion {
+  width: 216px;
+  min-width: 216px;
+}
+
+.reproductor {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.barra {
+  flex: 1;
+  min-width: 40px;
+  accent-color: var(--cf-accent-blue);
+}
+
+.tiempo {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--cf-text-secondary);
+}
+
+.velocidad {
+  width: 58px;
+  padding: 2px 4px;
+  font-size: 12px;
+  color: var(--cf-text-primary);
+  background: var(--cf-card-bg);
+  border: 1px solid var(--cf-border-default);
+  border-radius: 4px;
+}
+
+.opciones {
+  max-height: 280px;
+  margin: 10px 0 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.opcion {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding: 8px;
+  font-size: 13px;
+  text-align: left;
+  color: var(--cf-text-primary);
+  background: none;
+  border: none;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.opcion:hover,
+.opcion:focus-visible {
+  background: var(--cf-bg-hover);
+}
+
+/* On a phone each call is a card: its cells stack, each with its column's name. */
+@media (max-width: 768px) {
+  .pagina {
+    padding: 16px 12px;
+  }
+
+  .periodo > div {
+    flex-wrap: wrap;
+  }
+
+  .filtros .campo {
+    flex: 1 1 45%;
+  }
+
+  .select {
+    max-width: none;
+  }
+
+  .tabla thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .tabla,
+  .tabla tbody,
+  .tabla tr,
+  .tabla td {
+    display: block;
+    width: 100%;
+    box-sizing: border-box;
+  }
+
+  .tabla tr {
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--cf-border-default);
+  }
+
+  .tabla tbody tr:last-child {
+    border-bottom: none;
+  }
+
+  .tabla td,
+  .tabla .num {
+    display: grid;
+    grid-template-columns: 96px minmax(0, 1fr);
+    gap: 8px;
+    min-width: 0;
+    padding: 3px 0;
+    text-align: left;
+    border-bottom: none;
+  }
+
+  .tabla .fecha {
+    grid-template-columns: 96px auto 1fr;
+  }
+
+  .tabla td::before {
+    content: attr(data-label);
+    font-size: 12px;
+    color: var(--cf-text-secondary);
+  }
+}

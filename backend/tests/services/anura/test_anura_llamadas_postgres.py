@@ -16,13 +16,13 @@ import pytest
 from sqlalchemy import Engine, text
 from sqlalchemy.orm import Session
 
-from app.models.anura import AnuraCuenta, AnuraLlamada, AnuraSyncEstado
+from app.models.anura import AnuraControlDiario, AnuraCuenta, AnuraLlamada, AnuraSyncEstado
 from app.services.anura import llamadas
 from app.services.anura.client import AnuraClient, AnuraError, AnuraTokenError
 from tests.services.sell._schema import throwaway_schema
 
 NOW = datetime(2026, 12, 3, 15, 0, tzinfo=UTC)  # 12:00 in Buenos Aires
-TABLES = [AnuraLlamada.__table__, AnuraSyncEstado.__table__, AnuraCuenta.__table__]
+TABLES = [AnuraLlamada.__table__, AnuraSyncEstado.__table__, AnuraCuenta.__table__, AnuraControlDiario.__table__]
 ACCOUNTS_INFO = Path(__file__).resolve().parents[2] / "fixtures" / "anura" / "accounts_info.json"
 
 
@@ -151,7 +151,11 @@ def pg() -> Iterator[Engine]:
 def _clean(pg: Engine) -> Iterator[None]:
     yield
     with pg.begin() as conn:
-        conn.execute(text("TRUNCATE anura_llamadas, anura_sync_estado, anura_cuentas, rrhh_empleado_internos"))
+        conn.execute(
+            text(
+                "TRUNCATE anura_llamadas, anura_sync_estado, anura_cuentas, anura_control_diario, rrhh_empleado_internos"
+            )
+        )
 
 
 def _factory(pg: Engine):
@@ -207,6 +211,9 @@ class FakeClient:
     def cuentas_info(self, *, timeout: float | None = None) -> list[dict[str, Any]]:
         return []
 
+    def _get_json(self, what: str, path: str, timeout: float | None) -> Any:
+        raise AnuraError(what, status=404)  # no report: the daily check has its own tests
+
 
 def _sync(pg: Engine, client: FakeClient, now: datetime = NOW, stop=lambda: False, restante=None) -> dict[str, Any]:
     extra = {} if restante is None else {"tiempo_restante": restante}
@@ -255,6 +262,7 @@ def test_the_first_run_reads_the_last_day_then_walks_back_one_day_at_a_time(pg: 
         "nuevas": 1,
         "atendio_atribuidas": 0,
         "cuentas_anura": 0,
+        "control": {"dia": "2026-12-02", "anura": None, "internas": None, "nuestras": 0},
         "backfill_hasta": "2026-11-30",
         "backfill_completo": False,
     }
@@ -828,3 +836,89 @@ def test_the_accounts_are_not_read_without_time_left_or_after_a_stop(pg: Engine)
     _sync(pg, detenido, stop=lambda: True)
 
     assert sin_tiempo.pedidas == [] and detenido.pedidas == []
+
+
+# --- the daily check against Anura's own report (anura-registro-llamadas) ----------------------------------------
+
+AYER = date(2026, 12, 2)
+
+
+class ControlClient(FakeClient):
+    """Anura with a report of `total` calls for a day; `tarde` are calls its history lists only when read again."""
+
+    def __init__(self, total: Any, tarde: list[dict[str, Any]] | None = None) -> None:
+        super().__init__({})
+        self.total = total
+        self.tarde = tarde or []
+        self.informes: list[tuple[date, str]] = []
+        self.releidos = 0
+
+    def cdrs(self, desde: datetime, hasta: datetime, *, timeout: float | None = None) -> list[dict[str, Any]]:
+        self.releidos += 1
+        return self.tarde
+
+    def _get_json(self, what: str, path: str, timeout: float | None) -> Any:
+        params = httpx.URL(path).params
+        self.informes.append((date.fromisoformat(params["startDate"][:10]), params["direction"]))
+        if isinstance(self.total, Exception):
+            raise self.total
+        return [{"name": "ANSWER", "value": float(self.total)}] if params["direction"] == "all" else None
+
+
+def _controlar(pg: Engine, client: Any, now: datetime = NOW, restante: float = 200.0) -> Any:
+    return llamadas.controlar_dia(
+        _factory(pg), client, now=now, should_stop=lambda: False, tiempo_restante=lambda: restante
+    )
+
+
+def _control(pg: Engine) -> list[tuple[Any, ...]]:
+    with Session(pg) as db:
+        return [(c.dia, c.anura, c.nuestras) for c in db.query(AnuraControlDiario).order_by(AnuraControlDiario.dia)]
+
+
+def test_a_day_that_matches_is_checked_once_without_reading_it_again(pg: Engine) -> None:
+    with Session(pg) as db:
+        llamadas.guardar(db, [cdr(1), cdr(2), cdr(3, dialTime="2026-12-03T00:00:00-03:00")])
+        db.commit()
+    client = ControlClient(2)
+
+    _controlar(pg, client)
+    _controlar(pg, client)
+
+    assert client.informes == [(AYER, "all"), (AYER, "internal")] and client.releidos == 0
+    assert _control(pg) == [(AYER, 2, 2)]
+
+
+def test_a_day_that_differs_is_read_again_first_and_only_a_real_difference_stays(pg: Engine) -> None:
+    _controlar(pg, ControlClient(1, tarde=[cdr(5)]))
+    assert _control(pg) == [(AYER, 1, 1)]  # the late call is stored: nothing to warn about
+
+    manana = NOW + timedelta(days=1)
+    _controlar(pg, ControlClient(4), now=manana)
+    assert _control(pg)[1] == (date(2026, 12, 3), 4, 0)
+
+
+@pytest.mark.parametrize(
+    ("error", "guardado"),
+    [
+        (AnuraError("calls-status", status=404), [(AYER, None, 0)]),  # refused: unknown, never asked again
+        (AnuraError("calls-status", status=429), []),
+        (AnuraError("calls-status", status=500), []),
+        (AnuraError("calls-status", kind="ReadTimeout"), []),
+    ],
+)
+def test_a_failed_report_never_breaks_the_sync(pg: Engine, error: AnuraError, guardado: list[Any]) -> None:
+    assert llamadas.sincronizar(_factory(pg), ControlClient(error), now=NOW, should_stop=lambda: False)
+    assert _control(pg) == guardado
+
+
+def test_a_refused_token_on_the_report_propagates(pg: Engine) -> None:
+    with pytest.raises(AnuraTokenError):
+        _controlar(pg, ControlClient(AnuraTokenError("token", status=400)))
+
+
+def test_the_day_is_not_checked_before_three_in_the_morning_nor_without_time(pg: Engine) -> None:
+    client = ControlClient(0)
+    assert _controlar(pg, client, now=datetime(2026, 12, 3, 5, 59, tzinfo=UTC)) is None  # 02:59 in Buenos Aires
+    assert _controlar(pg, client, restante=5.0) is None
+    assert client.informes == [] and _control(pg) == []

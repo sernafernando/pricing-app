@@ -69,6 +69,20 @@ class AnuraCuenta(Base):
     actualizado_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
 
 
+class AnuraControlDiario(Base):
+    """One day's calls in Anura's own report against ours (the "Llamadas" screen warns when they differ). Written once
+    per finished day by the `anura.llamadas` sync; `anura` is NULL when Anura refused the report. `internas` is the
+    part of Anura's total it reports as internal, to explain a difference."""
+
+    __tablename__ = "anura_control_diario"
+
+    dia = Column(Date, primary_key=True)
+    anura = Column(Integer, nullable=True)
+    internas = Column(Integer, nullable=True)
+    nuestras = Column(Integer, nullable=False)
+    controlado_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
 class AnuraCredencial(Base):
     """The refresh token Anura rotated to (one row, id 1; anura-etapa1 S5). Secret: never logged nor returned.
     `origen_env` is the sha256 of the `ANURA_REFRESH_TOKEN` it descends from: when the owner loads a new token in
