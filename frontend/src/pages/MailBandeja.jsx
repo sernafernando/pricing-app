@@ -19,6 +19,7 @@ import Redactar from '../components/mail/Redactar';
 import AccionesMasivas from '../components/mail/AccionesMasivas';
 import ArbolCarpetas from '../components/mail/ArbolCarpetas';
 import MailLector from '../components/mail/MailLector';
+import PanelLector from '../components/mail/PanelLector';
 import { downloadAttachment } from '../components/mail/downloadAttachment';
 import CuentaTag from '../components/mail/CuentaTag';
 import FirmaForm from '../components/mail/FirmaForm';
@@ -439,7 +440,7 @@ export default function MailBandeja() {
           </div>
         )}
 
-        <section className={styles.panelLector} aria-label="Lector">
+        <PanelLector abierto={Boolean(abierto)} onVolver={() => setAbierto(null)}>
           {abierto ? (
             <MailLector
               mensaje={abierto}
@@ -456,7 +457,7 @@ export default function MailBandeja() {
               <span>Elegí un mail para leerlo</span>
             </div>
           )}
-        </section>
+        </PanelLector>
 
         {redactando && (
           <div className={styles.dock}>

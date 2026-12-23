@@ -11,6 +11,7 @@ Muestra el mail de los buzones de la empresa que tenés asignados, con todas sus
 ## Cómo se usa
 
 - La pantalla tiene tres columnas: a la izquierda las carpetas, en el medio la lista y a la derecha el mail abierto.
+- En el celular o en una ventana angosta no entran las tres columnas: las carpetas quedan arriba de la lista y el mail que abrís ocupa su lugar. **Volver a la lista**, la **X** o el botón atrás del navegador te devuelven a la lista en el mismo lugar, con lo que tenías marcado.
 - Arriba elegí un **Buzón** (o **Todos mis buzones**). En la columna de la izquierda elegí **Todos**, **Recibidos** o **Enviados**; **Sin leer**, **Sin vincular** y **Borradores** están debajo.
 - Más abajo están **las carpetas del servidor**, como en la web de Ferozo: INBOX, Enviados, Spam, Papelera y las demás, cada una con cuántos mails sin leer tiene. Las subcarpetas aparecen corridas a la derecha. Si tenés varios buzones, cada uno muestra sus carpetas debajo de su dirección. **Recibidos** y **Sin leer** siguen mostrando solo el INBOX; dentro de una carpeta, **Sin leer** muestra los no leídos de esa carpeta. Lo que está en la Papelera o en Spam se ve solo en su carpeta: no aparece en **Todos**, en **Sin vincular** ni en la ficha del cliente.
 - **Buscar** filtra por asunto o remitente.

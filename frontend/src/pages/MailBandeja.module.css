@@ -412,12 +412,6 @@
 }
 
 /* ---------- Reader ---------- */
-.panelLector {
-  flex: 1;
-  min-width: 0;
-  min-height: 0;
-}
-
 .lectorVacio {
   display: flex;
   flex-direction: column;
@@ -450,17 +444,17 @@
   white-space: nowrap;
 }
 
-/* Narrow screens: list and reader stack, the folders become a row. */
+/* Narrow screens: the folders become a row over the list, and the open mail covers both (PanelLector). */
 @media (max-width: 1100px) {
   .columnas {
-    flex-wrap: wrap;
-    overflow-y: auto;
+    flex-direction: column;
   }
 
   .carpetas {
     flex-direction: row;
-    width: 100%;
-    overflow-x: auto;
+    width: auto;
+    max-height: 40%;
+    overflow: auto;
     border-right: 0;
     border-bottom: 1px solid var(--border-color);
   }
@@ -473,8 +467,16 @@
 
   .lista,
   .columnaLista {
-    width: 100%;
-    max-height: 50%;
+    flex: 1;
+    width: auto;
+    min-height: 0;
     border-right: 0;
+  }
+
+  /* Covered, not removed: they keep their scroll, and the keyboard does not reach them. */
+  .columnas:has([data-lector-abierto]) > .carpetas,
+  .columnas:has([data-lector-abierto]) > .lista,
+  .columnas:has([data-lector-abierto]) > .columnaLista {
+    visibility: hidden;
   }
 }

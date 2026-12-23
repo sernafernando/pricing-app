@@ -569,3 +569,20 @@
   color: var(--text-tertiary);
   font-size: var(--font-xs);
 }
+
+/* On a phone the reader's subject and the sender's lines take the whole width, with the buttons above. */
+@media (max-width: 600px) {
+  .lectorTitulo {
+    flex-flow: column-reverse nowrap;
+    align-items: stretch;
+  }
+
+  .lectorAcciones {
+    justify-content: flex-end;
+  }
+
+  .remiteLinea {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
