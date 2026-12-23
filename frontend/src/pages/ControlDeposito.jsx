@@ -135,6 +135,13 @@ function ControlDepositoInner() {
   const [noBajaMotivo, setNoBajaMotivo] = useState('');
   const [noBajaLoading, setNoBajaLoading] = useState(false);
 
+  // ── Each scan message lasts 3 s of its own ──────────────────
+  useEffect(() => {
+    if (!scanFeedback) return undefined;
+    const timer = setTimeout(() => setScanFeedback(null), 3000);
+    return () => clearTimeout(timer);
+  }, [scanFeedback]);
+
   // ── Auto-focus scanner on mount ─────────────────────────────
   useEffect(() => {
     scanRef.current?.focus();
@@ -257,8 +264,6 @@ function ControlDepositoInner() {
         message: scanErrorMessage(err),
       });
     }
-
-    setTimeout(() => setScanFeedback(null), 3000);
     scanRef.current?.focus();
   };
 
@@ -308,8 +313,6 @@ function ControlDepositoInner() {
           message: scanErrorMessage(err),
         });
       }
-
-      setTimeout(() => setScanFeedback(null), 3000);
       scanRef.current?.focus();
     } catch (err) {
       setPinError(err.response?.data?.detail || 'Error validando PIN');
@@ -362,7 +365,6 @@ function ControlDepositoInner() {
         type: 'error',
         message: err.response?.data?.detail || 'Error al marcar no baja',
       });
-      setTimeout(() => setScanFeedback(null), 3000);
     } finally {
       setNoBajaLoading(false);
     }

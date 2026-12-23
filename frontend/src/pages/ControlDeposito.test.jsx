@@ -1,5 +1,5 @@
-import { describe, it, expect, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import ControlDeposito from './ControlDeposito';
 import api from '../services/api';
 
@@ -65,6 +65,10 @@ beforeEach(() => {
         : { items: [ITEM], total: 1, page: 1, page_size: 50, total_pages: 1 },
     }),
   );
+});
+
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 describe('ControlDeposito', () => {
@@ -138,6 +142,25 @@ describe('ControlDeposito', () => {
     escanear('7790000000001');
 
     expect(await screen.findByText(message)).toBeInTheDocument();
+  });
+
+  it('keeps the second message for its full time when two items are scanned in a row', async () => {
+    vi.useFakeTimers();
+    api.post.mockImplementation((url, { codigo }) =>
+      Promise.resolve({ data: { requires_operador: false, item: ITEM, message: `Listo ${codigo}` } }),
+    );
+    render(<ControlDeposito />);
+
+    escanear('SN-1');
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    await act(() => vi.advanceTimersByTimeAsync(2000));
+    escanear('SN-2');
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    await act(() => vi.advanceTimersByTimeAsync(2000));
+    expect(screen.getByText('Listo SN-2')).toBeInTheDocument();
+
+    await act(() => vi.advanceTimersByTimeAsync(1500));
+    expect(screen.queryByText('Listo SN-2')).not.toBeInTheDocument();
   });
 
   it('shows serie, caso and both scan dates of each item', async () => {
