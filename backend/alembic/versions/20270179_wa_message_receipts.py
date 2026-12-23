@@ -1,7 +1,7 @@
 """whatsapp_messages.delivered_at / read_at: when the customer's phone received and read each message of ours
 
 Revision ID: 20270179_wa_message_receipts
-Revises: 20270177_ml_coupon_seed_used
+Revises: 20270180_mail_bcc
 Create Date: 2026-12-23
 
 Owner 23/12: "podemos traer si el cliente leyó el mensaje?". WAHA's `message.ack` event sets them, once each. Nullable,
@@ -19,7 +19,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "20270179_wa_message_receipts"
-down_revision: Union[str, None] = "20270177_ml_coupon_seed_used"
+down_revision: Union[str, None] = "20270180_mail_bcc"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
