@@ -120,6 +120,7 @@ def _vincular(db: Session, reclamo: AltaClienteEnCurso, cust_id: int, usuario_id
         creador = reclamo.creado_por_usuario_id
         fila = clientes_alta.agregar_cliente(db, alta, cust_id, creador, clientes_alta.ahora_utc())
         partner.notificar(db)
+        db.flush()  # SessionLocal has autoflush off: the column defaults of the answer (odoo_estado) are set here
     return {"cust_id": cust_id, "nombre": fila.nombre, "documento": documento, "odoo_estado": fila.odoo_estado}
 
 

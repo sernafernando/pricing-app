@@ -149,6 +149,7 @@ class TestRevisar:
 class TestVincular:
     def test_links_the_chosen_customer_without_creating_in_gbp(self, db, post, erp, gbp, active_user) -> None:
         _reclamo(db)
+        db.autoflush = False  # as production's SessionLocal: the answer cannot rely on an implicit flush
         erp.filas = [_fila(NUEVO), _fila(NUEVO + 1)]
 
         r = post(RESOLVER, accion="vincular", cust_id=NUEVO)
