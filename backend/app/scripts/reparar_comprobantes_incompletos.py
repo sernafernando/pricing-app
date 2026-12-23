@@ -3,9 +3,9 @@ owner 23/12: "dale", dry run shown to him first).
 
 Until PR #2878 the 7-day documents sync inserted only part of the columns, and nothing filled the others later: 95,865
 documents of 2026, about half of them with an order or an ML sale in GBP. This fills the three columns some screen
-reads (`ct_soh_id`, `ct_soh_bra_id`, `mlo_id`) from our own mirror: the order's history, which names the document, else
-the document's lines. On the complete documents of December both agree with GBP (1 difference in 15,831). GBP is not
-asked: nobody reads the other empty columns.
+reads (`ct_soh_id`, `ct_soh_bra_id`, `mlo_id`) from our own mirror: the order's history and the document's lines
+(both; a document they disagree on is left alone). On the complete documents of December both agree with GBP (1
+difference in 15,831). GBP is not asked: nobody reads the other empty columns.
 
 Only documents that still have the short sync's whole set of empty columns are touched, and only empty columns are
 written. A document whose sources name more than one order or ML sale is reported and left alone.

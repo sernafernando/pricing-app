@@ -39,7 +39,7 @@ class Gbp:
     """Answers `scriptCustomer` by number range and keeps what was asked."""
 
     def __init__(self, *clientes: dict[str, Any]) -> None:
-        self.clientes, self.pedidos, self.fallan = clientes, [], set()
+        self.clientes, self.pedidos, self.fallan, self.vacio = clientes, [], set(), False
 
     def get(self, _url: str, params: dict[str, Any], timeout: float) -> httpx.Response:
         a, b = params["fromCustID"], params["toCustID"]
@@ -47,7 +47,7 @@ class Gbp:
         request = httpx.Request("GET", "http://gbp.test")
         if a in self.fallan:
             return httpx.Response(500, request=request)
-        filas = [c for c in self.clientes if a <= c["cust_id"] <= b]
+        filas = [c for c in self.clientes if a <= c["cust_id"] <= b and not self.vacio]
         return httpx.Response(200, json=filas or [{"Column1": "-9"}], request=request)
 
 
@@ -213,10 +213,48 @@ def test_a_refused_customer_does_not_drop_the_others(
 ) -> None:
     tenemos(engine, 1, 4)
 
-    correr(engine, Gbp(gbp(2, cust_zip="x" * 50), gbp(3)), monkeypatch, "--apply")
+    correr(engine, Gbp(gbp(2, fc_id=2**40), gbp(3)), monkeypatch, "--apply")
 
     assert list(clientes(engine)) == [1, 3, 4]
-    assert "Agregados: 1. Rechazados por la base: 1" in capsys.readouterr().out
+    dicho = capsys.readouterr().out
+    assert "Agregados: 1" in dicho and "Rechazados por la base: 1 (números 2)" in dicho
+
+
+def test_a_text_longer_than_its_column_is_cut_not_refused(engine: Engine, monkeypatch: pytest.MonkeyPatch) -> None:
+    tenemos(engine, 1, 3)
+
+    correr(engine, Gbp(gbp(2, cust_zip="1234567890" * 5)), monkeypatch, "--apply")
+
+    with engine.connect() as conn:
+        assert conn.scalar(text("SELECT cust_zip FROM tb_customer WHERE cust_id = 2")) == "1234567890" * 2
+
+
+@pytest.mark.parametrize("ids", [(1, 4), (1, 3, 6)], ids=["a hole alone", "a read that has ours inside"])
+def test_an_empty_gbp_stops_the_run_instead_of_saying_nobody_is_missing(
+    engine: Engine, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], ids: tuple[int, ...]
+) -> None:
+    tenemos(engine, *ids)
+    servidor = Gbp(*(gbp(i) for i in range(1, 7)))
+    servidor.vacio = True
+
+    with pytest.raises(SystemExit) as salida:
+        correr(engine, servidor, monkeypatch)
+
+    assert salida.value.code == 1
+    dicho = capsys.readouterr().out
+    assert "Falta seguir: --desde-id 2" in dicho
+    assert "Rango completo" not in dicho
+
+
+def test_numbers_gbp_never_used_are_not_an_error(
+    engine: Engine, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    tenemos(engine, 1, 4)
+
+    correr(engine, Gbp(gbp(1), gbp(4)), monkeypatch)
+
+    dicho = capsys.readouterr().out
+    assert "Clientes que faltan: 0" in dicho and "Rango completo" in dicho
 
 
 def test_the_undo_removes_the_added_ones_except_changed_or_in_use(

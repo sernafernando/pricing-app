@@ -51,7 +51,7 @@ SEGUNDOS = 50
 PAUSA_SEGUNDOS = 0.5
 TIMEOUT_GBP = 30.0
 MAX_ERRORES_SEGUIDOS = 3
-# Where Pricing keeps what people or jobs attach to a customer.
+# Where Pricing keeps what people or jobs attach to a customer. The undo only asks whether a row exists; it shows none.
 _USOS = {
     "odoo_clientes": "pricing_cust_id",
     "cliente_condicion_iva": "cust_id",
@@ -72,7 +72,12 @@ _TEXTOS = (
     "cust_name cust_name1 cust_taxNumber cust_address cust_city cust_zip cust_phone1 cust_cellPhone cust_email"
     " cust_MercadoLibreNickName cust_MercadoLibreID cust_GBPComunityID"
 ).split()
+_LARGOS = {campo.lower(): TBCustomer.__table__.c[campo.lower()].type.length for campo in _TEXTOS}
 _ENTEROS = "bra_id fc_id tnt_id country_id state_id sm_id sm_id_2 prli_id".split()
+
+
+class GbpVacio(RuntimeError):
+    """GBP answers with nothing even for customers we hold: "nobody is missing" would be false."""
 
 
 class RespuestaInvalida(RuntimeError):
@@ -84,7 +89,7 @@ class Resultado:
     pedidos: int = 0
     encontrados: int = 0
     agregados: int = 0
-    rechazados: int = 0
+    rechazados: list[int] = field(default_factory=list)
     por_mes: Counter[str] = field(default_factory=Counter)
     sin_respuesta: list[tuple[int, int]] = field(default_factory=list)
     seguir_desde: int | None = None
@@ -105,11 +110,13 @@ def _fecha(valor: Any) -> datetime | None:
 
 
 def cliente_desde_gbp(registro: dict[str, Any]) -> dict[str, Any]:
-    """The `tb_customer` row of a `scriptCustomer` record, with the columns the customers sync writes."""
+    """The `tb_customer` row of a `scriptCustomer` record, with the columns the customers sync writes. A text longer than
+    its column is cut, as that sync does."""
+    textos = {campo.lower(): registro.get(campo) for campo in _TEXTOS}
     return {
         "comp_id": COMP_ID,
         "cust_id": int(registro["cust_id"]),
-        **{campo.lower(): registro.get(campo) for campo in _TEXTOS},
+        **{campo: valor if valor is None else str(valor)[: _LARGOS[campo]] for campo, valor in textos.items()},
         **{campo: registro.get(campo) for campo in _ENTEROS},
         "cust_inactive": str(registro.get("cust_inactive")).lower() in ("true", "1", "yes"),
         "cust_cd": _fecha(registro.get("cust_cd")),
@@ -168,6 +175,21 @@ def tramos(faltan: Sequence[tuple[int, int]], maximo: int = MAX_NUMEROS) -> Iter
         yield inicio, fin
 
 
+def _comprobar_vacio(db: Session, desde: int, hasta: int) -> None:
+    """GBP answered with nobody: right only if we hold nobody there either and it still knows our nearest customer."""
+    adentro, vecino = db.execute(
+        text(
+            "SELECT count(*) FILTER (WHERE cust_id BETWEEN :a AND :b),"
+            " COALESCE(max(cust_id) FILTER (WHERE cust_id < :a), min(cust_id) FILTER (WHERE cust_id > :b))"
+            " FROM tb_customer WHERE comp_id = :comp"
+        ),
+        {"comp": COMP_ID, "a": desde, "b": hasta},
+    ).one()
+    db.commit()
+    if adentro or not pedir_a_gbp(vecino, vecino):
+        raise GbpVacio(f"no devolvió a nadie entre {desde} y {hasta}, ni a clientes que ya tenemos")
+
+
 def _agregar(db: Session, backup: str, filas: list[dict[str, Any]], resultado: Resultado) -> None:
     db.execute(text("SET LOCAL lock_timeout = '5s'"))
     db.execute(text("SET LOCAL statement_timeout = '30s'"))
@@ -179,7 +201,7 @@ def _agregar(db: Session, backup: str, filas: list[dict[str, Any]], resultado: R
                 if db.execute(alta).rowcount:
                     agregados.append(fila["cust_id"])
         except DataError:
-            resultado.rechazados += 1
+            resultado.rechazados.append(fila["cust_id"])
     db.execute(
         text(f"INSERT INTO {backup} SELECT * FROM tb_customer WHERE comp_id = :comp AND cust_id = ANY(:ids)"),
         {"comp": COMP_ID, "ids": agregados},
@@ -214,6 +236,13 @@ def reparar(
         resultado.pedidos += 1
         try:
             registros = pedir_a_gbp(a, b)
+            if not registros:
+                _comprobar_vacio(db, a, b)
+        except GbpVacio as error:
+            print(f"  Se detiene: GBP {error}")
+            resultado.sin_respuesta.append((a, b))
+            resultado.seguir_desde = a
+            break
         except (httpx.HTTPError, ValueError, RespuestaInvalida) as error:
             print(f"  GBP no respondió bien por {a}-{b}: {type(error).__name__}")
             resultado.sin_respuesta.append((a, b))
@@ -292,7 +321,8 @@ def main(argv: Sequence[str] | None = None, sesion: Callable[[], Session] | None
             print(f"  alta {mes}: {cantidad}")
         print(f"Consultas a GBP: {r.pedidos}. Clientes que faltan: {r.encontrados}")
         if backup:
-            print(f"Agregados: {r.agregados}. Rechazados por la base: {r.rechazados}")
+            numeros = f" (números {', '.join(map(str, r.rechazados))})" if r.rechazados else ""
+            print(f"Agregados: {r.agregados}. Rechazados por la base: {len(r.rechazados)}{numeros}")
         if r.sin_respuesta:
             print("Rangos sin respuesta de GBP, para repetir:", ", ".join(f"{a}-{b}" for a, b in r.sin_respuesta))
         if r.seguir_desde:
