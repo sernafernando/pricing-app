@@ -690,6 +690,9 @@ def calcular_pvp_masivo(
             if costo_ars is None:  # unknown cost (interfaz §7): nothing priced or written for it (D4)
                 logger.warning("calcular-pvp-masivo: item %s skipped: sin_costo", producto_erp.item_id)
                 continue
+            if producto_erp.iva is None:  # no price can be computed: no empty pricing row either
+                logger.warning("calcular-pvp-masivo: item %s skipped: sin_iva", producto_erp.item_id)
+                continue
 
             # Crear pricing si no existe
             if not producto_pricing:
