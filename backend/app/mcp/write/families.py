@@ -491,9 +491,14 @@ async def plan_mayorista(ctx: WriteContext, mla: str, wanted: list[dict[str, Any
     row["datos"] = {"mla": mla, "tramos": tramos}
     row["antes"], row["despues"] = antes, despues
     row["cambios_pct"] = None if any(p is None for p in pcts) else pcts
-    markups = [await in_db(live.markup_mayorista, mla, t["tier_id"], t["precio"]) for t in tramos]
-    row["markup_previsto"] = None if not markups or any(m is None for m in markups) else min(markups)
+    row["markup_previsto"] = await _markup_tramos(mla, tramos)
     return row
+
+
+async def _markup_tramos(mla: str, tramos: list[dict[str, Any]]) -> float | None:
+    """The lowest markup of the tiers; None when any of them cannot be calculated."""
+    markups = [await in_db(live.markup_mayorista, mla, t["tier_id"], t["precio"]) for t in tramos]
+    return None if not markups or any(m is None for m in markups) else min(markups)
 
 
 async def check_mayorista(ctx: WriteContext, row: dict[str, Any], desde: str) -> str | None:
@@ -526,8 +531,9 @@ async def apply_mayorista(ctx: WriteContext, row: dict[str, Any]) -> Outcome:
         await _patch_tramos(ctx, mla, restore[:done], "anterior")
         return http_outcome(status, resp)
     path = f"/api/pxq/{tools._path_value('mla', mla)}/sync"
-    # A tier whose markup is unknown was planned with that warning and confirmed: it is published anyway.
-    sin_markup = row.get("markup_previsto") is None and not row.get("accion_id")
+    # A tier whose markup is unknown was planned with that warning and confirmed (or is being put back by an undo): it
+    # is published anyway.
+    sin_markup = row.get("markup_previsto") is None
     status, resp = await live.write(ctx, "POST", path, body={"allow_clear": False, "publicar_sin_markup": sin_markup})
     if status == 200 and isinstance(resp, dict) and resp.get("synced"):
         return OK, None, None
@@ -995,6 +1001,7 @@ async def undo_row(ctx: WriteContext, action: dict[str, Any]) -> dict[str, Any]:
                 return row
             tramos.append({"tier_id": current[cantidad], "cantidad_minima": cantidad, "precio": precio})
         row["datos"] = {"mla": objetivo, "tramos": tramos}
+        row["markup_previsto"] = await _markup_tramos(objetivo, tramos)
     elif accion in (SUGERIDO, WEB_TRANSFER, PRIMERA_CLASICA):
         row = new_row(accion, objetivo, action.get("objetivo_label"))
         row["datos"] = {

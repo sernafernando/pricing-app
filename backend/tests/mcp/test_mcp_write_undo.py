@@ -213,6 +213,18 @@ def test_undo_cuota_and_mayorista_and_markup_masivo(mcp_client, conn, db, fake_a
     assert float(fake_app.pricing(102).precio_lista_ml) == 1000.0
 
 
+@pytest.mark.parametrize(("markup", "publica"), [(None, True), (30.0, False)])
+def test_undo_of_a_tier_with_unknown_markup_is_published_too(mcp_client, conn, fake_app, markup, publica):
+    """The sync leaves out a tier without a resolved markup unless told otherwise: the undo has to tell it as well."""
+    fake_app.tramos["MLA1"] = [{"id": 7, "cantidad_minima": 10, "precio_unitario": 100.0}]
+    fake_app.markup = markup
+    tramos = [{"cantidad_minima": 10, "precio_unitario": 95}]
+    applied = run(mcp_client, conn, "precio_mayorista_cambiar", mla="MLA1", tramos=tramos)
+    undo_apply(mcp_client, conn, undo_plan(mcp_client, conn, deshacer_plan_id=applied["plan_id"]))
+    assert fake_app.tramos["MLA1"][0]["precio_unitario"] == 100.0
+    assert [w["body"]["publicar_sin_markup"] for w in fake_app.writes_to("/sync")] == [publica, publica]
+
+
 def test_mcp_undo_only_reaches_your_own_actions(mcp_client, conn, db, fake_app, active_user):
     other = McpWriteAction(
         plan_id="p_other",

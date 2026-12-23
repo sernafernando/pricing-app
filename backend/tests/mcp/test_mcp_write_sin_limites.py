@@ -19,7 +19,7 @@ from typing import Any
 
 import pytest
 
-from app.mcp.write import criteria
+from app.mcp.write import criteria, guards
 from app.mcp.write import tienda as tienda_reads
 from app.models.comision_versionada import ComisionBase, ComisionVersion
 from app.models.markup_tienda import MarkupTiendaProducto, TiendaConfig
@@ -398,6 +398,22 @@ def test_a_moved_value_returns_a_fresh_plan_ready_to_confirm(mcp_client, conn, d
     _, result = apply(mcp_client, conn, SUGERIDO, nuevo)
     assert result["resumen"] == {"ok": 1} and "plan_nuevo" not in result
     assert _estado(db, 9100)["sugerido"] == 7
+
+
+def test_a_fresh_plan_of_a_mixed_order_keeps_the_big_change_warning(mcp_client, conn, db, puede_aprobar):
+    """A first Clásica in front must not take the warning away from the products that change a price."""
+    _seed(db, 3805, clasica=False)
+    _seed(db, 9100)
+    items = [{"item_id": i, "markup_sugerido": 7} for i in (3805, 9100)]
+    planned = plan(mcp_client, conn, SUGERIDO, items, markup_clasica=30)
+    for item_id in (3805, 9100):
+        db.query(ProductoERP).filter_by(item_id=item_id).update({"costo": COSTO * 1.01})
+    db.query(MarkupTiendaProducto).filter_by(item_id=9100).update({"markup_sugerido": 60.0})
+    db.commit()
+    _, result = apply(mcp_client, conn, SUGERIDO, planned)
+    filas = {(f["objetivo"], f["accion"]): f for f in result["plan_nuevo"]["filas"]}
+    assert ("3805", "precio_primera_clasica") in filas, result
+    assert guards.AVISO_BAJA in filas[("9100", "tienda_sugerido")]["aviso"]
 
 
 # ---------------------------------------------------------------- undo: everything, exactly, in one go
