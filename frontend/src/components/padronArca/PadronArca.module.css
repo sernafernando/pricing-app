@@ -154,15 +154,12 @@
   border-bottom: 1px solid var(--cf-border-default);
 }
 
-.tabla thead th {
-  text-align: center;
-}
-
 .tabla td {
   text-align: left;
 }
 
 .tabla thead th {
+  text-align: center;
   font-size: var(--font-xs);
   font-weight: 600;
   color: var(--cf-text-secondary);

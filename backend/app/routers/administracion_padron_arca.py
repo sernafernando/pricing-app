@@ -183,8 +183,10 @@ def put_review(
     row.reviewed_at = datetime.now(UTC) if done else None
     row.reviewed_by_id = user.id if done else None
     try:
+        db.flush()
+        item = _items(db, [row])[0]
         db.commit()
     except StaleDataError:  # the job or the corrector removed the row meanwhile
         db.rollback()
         raise HTTPException(status_code=404, detail=GONE) from None
-    return _items(db, [row])[0]
+    return item

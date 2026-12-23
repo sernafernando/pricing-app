@@ -176,7 +176,10 @@ function Diferencias({ puedeGestionar, veClientes }) {
   const marcar = async (fila) => {
     setMarcando(fila.id);
     try {
-      await padronArcaAPI.marcar(fila.id, fila.status === 'open' ? 'reviewed' : 'open');
+      await padronArcaAPI.marcar(fila.id, fila.status === 'open' ? 'reviewed' : 'open').catch((err) => {
+        // The job already took it out: the reload below removes it from the screen.
+        if (err.response?.status !== 404) throw err;
+      });
       // A new object reloads the list with the filters of now, which may have changed while this was saving. If they did
       // not and the last row of a page left the list, go back one page instead of showing an empty one.
       const paginaVacia = lista.items.length === 1 && filtros.page > 1;

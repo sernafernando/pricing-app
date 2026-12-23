@@ -164,6 +164,18 @@ class TestNight:
         assert (summary.asked, summary.failed, summary.arca_down) == (3, 1, False)
         assert db.get(PartnerTaxStatus, CUIT).last_error == "respuesta_invalida"
 
+    def test_a_storage_error_is_not_reported_as_an_invalid_answer(self, db, open_session, monkeypatch) -> None:
+        def broken(*args, **kwargs):
+            raise OperationalError("dato privado", {}, Exception())
+
+        switch_on(db)
+        _three(db)
+        monkeypatch.setattr(review, "compare", lambda db, cuits, **kw: broken() if len(set(cuits)) == 1 else 0)
+
+        _run(open_session, FakeAfip({CUIT: RI, CUIT_2: RI, CUIT_3: RI}))
+
+        assert db.get(PartnerTaxStatus, CUIT_3).last_error == "error_guardado"
+
     def test_cuits_that_failed_go_after_the_ones_never_asked(self, db, open_session) -> None:
         switch_on(db)
         _three(db)

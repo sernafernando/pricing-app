@@ -331,13 +331,13 @@ def aplicar(
     estado = _estado(db, cust_id)
     estado.verificada_el = now
     if respuesta.resultado == SIN_PERSONA_ARCA:
-        with registry.best_effort(db):
+        with registry.best_effort(db, "ARCA's unknown person"):
             registry.record_unknown_person(db, respuesta.candidato.documento, source=_REGISTRY_SOURCE[fuente], now=now)
     if respuesta.resultado is not None:  # CF_GUARDADO, CUIT_INVALIDO, SIN_PERSONA_ARCA: settled until the next period
         db.flush()
         return respuesta.resultado
 
-    with registry.best_effort(db):
+    with registry.best_effort(db, "ARCA's answer"):
         registry.record_answer(
             db, respuesta.candidato.documento, respuesta.persona or {}, source=_REGISTRY_SOURCE[fuente], now=now
         )
@@ -364,7 +364,7 @@ def aplicar(
     propio = db.get(OdooCliente, cust_id)
     if propio is not None:
         propio.condicion_fiscal = nueva
-    with registry.best_effort(db):
+    with registry.best_effort(db, "closing the review row"):
         registry.close_for_customer(db, cust_id)
     db.add(
         ClienteCondicionIvaHistorial(

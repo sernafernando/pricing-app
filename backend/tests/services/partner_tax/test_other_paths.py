@@ -10,7 +10,7 @@ from unittest.mock import patch
 import pytest
 
 from app.models.cliente_condicion_iva import ClienteCondicionIva
-from app.models.partner_tax_status import PartnerTaxReview, PartnerTaxStatus
+from app.models.partner_tax_status import PartnerTaxConfig, PartnerTaxReview, PartnerTaxStatus
 from app.services import clientes_condicion_iva as corrector
 from app.services.afip_service import AfipService
 from app.services.partner_tax import registry, review
@@ -97,3 +97,17 @@ def test_a_registry_failure_does_not_lose_the_supplier_answer(db, monkeypatch, c
 
     assert (datos.condicion_iva, datos.ultimo_error_afip) == ("Responsable Inscripto", None)
     assert "dato privado" not in caplog.text
+
+
+def test_with_the_switch_off_the_supplier_button_still_takes_a_solved_difference_out(db) -> None:
+    switch_on(db)
+    prov = supplier(db, 9)
+    datos = _press_the_supplier_button(db, prov)
+    assert db.query(PartnerTaxReview).count() == 1
+    db.query(PartnerTaxConfig).update({"enabled": False})
+    datos.condicion_iva = "Responsable Inscripto"
+    db.flush()
+
+    _press_the_supplier_button(db, prov)
+
+    assert db.query(PartnerTaxReview).count() == 0

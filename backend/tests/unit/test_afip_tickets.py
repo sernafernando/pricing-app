@@ -81,6 +81,7 @@ def _new_process() -> None:
     """Another process starts with nothing in memory."""
     afip_service._ta_cache.clear()
     afip_service._ta_locks.clear()
+    afip_service._ta_refused_until.clear()
 
 
 def _another_private_key() -> str:
@@ -171,6 +172,41 @@ def test_a_refusal_with_no_shared_ticket_is_try_later(wsaa) -> None:
         _ask()
     assert isinstance(error.value, AfipServiceError)
     assert "más tarde" in error.value.message
+
+
+def test_only_the_first_refusal_waits_for_the_other_process(wsaa, monkeypatch) -> None:
+    looks: list[str] = []
+    monkeypatch.setattr(afip_tickets, "_read", lambda *a: looks.append("look"))
+    wsaa.granted = True
+
+    for expected in (4, 6):  # before the login and after the refusal, plus the two waits the first time only
+        with pytest.raises(AfipTicketEnUso):
+            _ask()
+        assert len(looks) == expected
+    assert wsaa.logins == 2  # WSAA is still asked every time
+
+    wsaa.granted = False  # the orphan ticket expired
+    assert _ask() == TICKET
+
+
+def test_a_ticket_that_could_not_be_shared_is_shared_later(wsaa, monkeypatch, db) -> None:
+    session = afip_tickets.get_background_db
+
+    @contextmanager
+    def broken():
+        raise OperationalError("dato privado", {}, Exception())
+        yield
+
+    monkeypatch.setattr(afip_tickets, "get_background_db", broken)
+    _ask()
+    monkeypatch.setattr(afip_tickets, "get_background_db", session)
+    _ask()
+    assert db.query(AfipAccessTicket).count() == 0  # not on every call
+
+    afip_service._ta_cache[WSID]["share_again_at"] = 0.0
+    assert _ask() == TICKET
+    assert db.query(AfipAccessTicket).count() == 1
+    assert wsaa.logins == 1
 
 
 def test_a_database_failure_does_not_stop_the_login(wsaa, monkeypatch, caplog) -> None:

@@ -45,7 +45,8 @@ OpenSession = Callable[[], AbstractContextManager[Session]]
 # Sales documents in GBP: invoices, credit notes, receipts and delivery notes (padron-propio-diseno.md §5).
 SALES_DF_IDS = (105, 132)
 
-# Shared with the card: a CUIT whose card failed after 18:00 waits for the next night, which is harmless.
+# Both count from `attempted_at`, which the night and the card share: a CUIT whose card failed after 18:00 waits for
+# the next night, which is harmless.
 RETRY_NIGHT = timedelta(hours=12)
 RETRY_CARD = timedelta(hours=1)
 FAILURES_TO_STOP = 3
@@ -160,9 +161,9 @@ def _store(open_session: OpenSession, cuit: str, answer: corrector.Respuesta, *,
         return True
 
 
-def _store_invalid(open_session: OpenSession, cuit: str, now: datetime) -> None:
+def _store_failure(open_session: OpenSession, cuit: str, now: datetime, error: str) -> None:
     with open_session() as db:
-        registry.record_error(db, cuit, now=now, error=registry.ERROR_INVALID_ANSWER)
+        registry.record_error(db, cuit, now=now, error=error)
         db.commit()
 
 
@@ -176,7 +177,9 @@ async def _refresh_one(
         return await run_in_threadpool(_store, open_session, cuit, answer, source=source, now=now)
     except registry.STORE_ERRORS as error:
         logger.warning("padron.arca: an answer could not be processed (%s)", type(error).__name__)
-        await run_in_threadpool(_store_invalid, open_session, cuit, now)
+        # Our own database failing is not ARCA answering something odd: the stored code tells them apart.
+        code = registry.ERROR_STORING if isinstance(error, SQLAlchemyError) else registry.ERROR_INVALID_ANSWER
+        await run_in_threadpool(_store_failure, open_session, cuit, now, code)
         return False
 
 

@@ -83,20 +83,25 @@ def _differs(stored: str | None, arca: str | None) -> bool:
 
 
 def compare(
-    db: Session, cuits: Iterable[str], *, now: datetime, written_as: Mapping[str, Collection[str]] | None = None
+    db: Session,
+    cuits: Iterable[str],
+    *,
+    now: datetime,
+    written_as: Mapping[str, Collection[str]] | None = None,
+    listed_only: bool = False,
 ) -> int:
     """Bring the review rows of these CUITs up to date with what is stored now, on both sides. ARCA is not asked.
     `written_as`: how each CUIT is written in the partners' records, for the ones with unusual separators; a partner
-    already in the list is found by its id. Returns how many differ. Flushes, never commits."""
+    already in the list is found by its id. `listed_only`: update or remove the rows there are, add none. Returns how many differ. Flushes, never commits."""
     written_as = written_as or {}
     total = 0
     for batch in _chunks(sorted(set(cuits))):
         spellings = {*_spellings(batch), *(number for cuit in batch for number in written_as.get(cuit, ()))}
-        total += _compare_batch(db, batch, spellings, now)
+        total += _compare_batch(db, batch, spellings, now, listed_only)
     return total
 
 
-def _compare_batch(db: Session, cuits: list[str], spellings: Collection[str], now: datetime) -> int:
+def _compare_batch(db: Session, cuits: list[str], spellings: Collection[str], now: datetime, listed_only: bool) -> int:
     arca = dict(
         db.execute(
             select(PartnerTaxStatus.cuit, PartnerTaxStatus.vat_condition).where(PartnerTaxStatus.cuit.in_(cuits))
@@ -113,6 +118,9 @@ def _compare_batch(db: Session, cuits: list[str], spellings: Collection[str], no
         [row.partner_id for row in listed if row.partner_type == SUPPLIER],
     )
     different = {(p.partner_type, p.partner_id): p for p in partners if _differs(p.stored, arca.get(p.cuit))}
+    if listed_only:
+        keys = {(row.partner_type, row.partner_id) for row in listed}
+        different = {key: partner for key, partner in different.items() if key in keys}
     for row in listed:
         if (row.partner_type, row.partner_id) not in different:
             db.delete(row)

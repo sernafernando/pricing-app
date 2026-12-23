@@ -556,12 +556,13 @@ class ProveedoresService:
 
             # The own tax registry keeps ARCA's answer per CUIT, and its review list any difference.
             now = datetime.now(UTC)
-            with registry.best_effort(self.db):
+            with registry.best_effort(self.db, "the supplier's answer"):
                 registry.record_answer(self.db, prov.cuit, persona, source=SOURCE_SUPPLIER, now=now)
                 cuit = registry.normalize_cuit(prov.cuit)
-                # With the switch off nothing would take the row out of the list again.
-                if cuit and registry.read_config(self.db).enabled:
-                    review.compare(self.db, [cuit], now=now)
+                if cuit:
+                    # With the switch off nothing would take a new row out of the list again.
+                    listed_only = not registry.read_config(self.db).enabled
+                    review.compare(self.db, [cuit], now=now, listed_only=listed_only)
 
             self.db.commit()
             self.db.refresh(datos)

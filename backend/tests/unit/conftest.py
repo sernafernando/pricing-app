@@ -56,3 +56,4 @@ def _no_shared_afip_tickets(monkeypatch):
 
     monkeypatch.setattr("app.services.afip_tickets.get_background_db", unavailable)
     monkeypatch.setattr("app.services.afip_service._TA_EN_USO_WAITS", ())
+    monkeypatch.setattr("app.services.afip_service._ta_refused_until", {})

@@ -73,9 +73,11 @@ async def load(environment: str, wsid: str, cert_pem: str, key_pem: str) -> Opti
         return None
 
 
-async def save(environment: str, wsid: str, cert_pem: str, key_pem: str, ticket: Ticket) -> None:
-    """Share a ticket WSAA just gave. A failure is only logged: this process already has its own."""
+async def save(environment: str, wsid: str, cert_pem: str, key_pem: str, ticket: Ticket) -> bool:
+    """Share a ticket WSAA gave. A failure is only logged, and returns False: this process already has its own."""
     try:
         await run_in_threadpool(_write, environment, wsid, cert_pem, key_pem, ticket)
     except (SQLAlchemyError, SecretosNoConfigurados) as error:
         logger.warning("AFIP: the ticket of %s could not be shared (%s)", wsid, type(error).__name__)
+        return False
+    return True

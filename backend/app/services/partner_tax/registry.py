@@ -39,6 +39,7 @@ STORE_ERRORS = (SQLAlchemyError, TypeError, ValueError, KeyError, AttributeError
 # `last_error` / `vat_reason` when ARCA did not answer, or does not know the CUIT.
 ERROR_ARCA = "error_arca"
 ERROR_INVALID_ANSWER = "respuesta_invalida"
+ERROR_STORING = "error_guardado"
 REASON_UNKNOWN_PERSON = "ARCA no conoce este CUIT"
 
 # Prefixes of a real person or company. Foreign country CUITs (50, 51, 55) and fillers such as 00000000000, which pass
@@ -102,14 +103,15 @@ def normalize_cuit(value: Optional[str]) -> Optional[str]:
 
 
 @contextmanager
-def best_effort(db: Session) -> Iterator[None]:
+def best_effort(db: Session, what: str) -> Iterator[None]:
     """For the flows that use the registry as a side effect: a failure undoes only this block (a savepoint),
-    never the caller's own work. Logs the class only, since a database error's text can carry a CUIT."""
+    never the caller's own work. Logs the class only, since a database error's text can carry a CUIT; `what`
+    says which step was skipped."""
     try:
         with db.begin_nested():
             yield
     except STORE_ERRORS as error:
-        logger.warning("partner_tax: the registry was skipped (%s)", type(error).__name__)
+        logger.warning("partner_tax: %s was skipped (%s)", what, type(error).__name__)
 
 
 def ensure_rows(db: Session, cuits: list[str]) -> None:

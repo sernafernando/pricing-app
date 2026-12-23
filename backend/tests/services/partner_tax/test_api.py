@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import pytest
+from sqlalchemy import delete
 from sqlalchemy.orm.exc import StaleDataError
 
 from app.models.partner_tax_status import PartnerTaxReview
@@ -119,13 +120,31 @@ def test_a_difference_the_job_just_removed_answers_404(
 ) -> None:
     path = f"{URL}/revisiones/{_id(db, 'supplier')}"
 
-    commit = db.commit
+    flush = db.flush
 
-    def gone() -> None:
+    def gone(*args) -> None:
         if any(isinstance(row, PartnerTaxReview) for row in db.dirty):
             raise StaleDataError("0 rows matched")
-        commit()
+        flush(*args)
 
-    monkeypatch.setattr(db, "commit", gone)
+    monkeypatch.setattr(db, "flush", gone)
 
     assert client.put(path, json={"status": "reviewed"}, headers=auth_headers).status_code == 404
+
+
+def test_a_difference_removed_right_after_the_mark_does_not_fail(
+    client, db, auth_headers, can_manage, differences, monkeypatch
+) -> None:
+    review_id = _id(db, "supplier")
+    commit = db.commit
+
+    def commit_then_gone() -> None:
+        marked = any(isinstance(row, PartnerTaxReview) for row in db.identity_map.values())
+        commit()
+        if marked:
+            db.execute(delete(PartnerTaxReview).where(PartnerTaxReview.id == review_id))
+
+    monkeypatch.setattr(db, "commit", commit_then_gone)
+
+    response = client.put(f"{URL}/revisiones/{review_id}", json={"status": "reviewed"}, headers=auth_headers)
+    assert (response.status_code, response.json()["status"]) == (200, "reviewed")

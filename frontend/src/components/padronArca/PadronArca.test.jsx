@@ -122,6 +122,17 @@ describe('PadronArca', () => {
     );
   });
 
+  it('reloads the list when the marked difference no longer exists', async () => {
+    padronArcaAPI.marcar.mockRejectedValue({ response: { status: 404, data: { detail: 'Ya no está.' } } });
+    render(<PadronArca />);
+    const boton = await screen.findByRole('button', { name: 'Marcar revisada' });
+    padronArcaAPI.revisiones.mockResolvedValue(lista([]));
+
+    fireEvent.click(boton);
+
+    await waitFor(() => expect(screen.queryByText('Cliente Inventado')).not.toBeInTheDocument());
+  });
+
   it('goes back one page after marking the only row of the last page', async () => {
     padronArcaAPI.revisiones.mockResolvedValue(lista([FILA], 51));
     render(<PadronArca />);

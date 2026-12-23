@@ -414,7 +414,7 @@ def obtener_cliente(
     )
     cuit = None
     if comp_id == 1:
-        with partner_tax_registry.best_effort(db):
+        with partner_tax_registry.best_effort(db, "the card refresh"):
             cuit = partner_tax_refresh.card_cuit_due(db, cust_id)
     if cuit:
         background_tasks.add_task(partner_tax_refresh.refresh_from_card, cust_id, cuit)
