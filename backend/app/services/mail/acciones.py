@@ -135,6 +135,7 @@ class _Fila:
     de: Optional[str]
     para: list
     cc: list
+    bcc: Optional[list]
     asunto: Optional[str]
     fecha: object
     entrante: bool
@@ -142,7 +143,7 @@ class _Fila:
 
 def _fila(m: MailMensaje) -> _Fila:
     return _Fila(m.id, m.buzon_id, m.carpeta, m.uidvalidity, m.uid, m.message_id, m.de, list(m.para or []),
-                 list(m.cc or []), m.asunto, m.fecha, m.entrante)  # fmt: skip
+                 list(m.cc or []), m.bcc, m.asunto, m.fecha, m.entrante)  # fmt: skip
 
 
 def _registrar(db: Session, usuario_id: int, direccion: str, filas: list[_Fila], destino_log: str) -> dict[int, int]:
@@ -160,6 +161,7 @@ def _registrar(db: Session, usuario_id: int, direccion: str, filas: list[_Fila],
             de=f.de,
             para=f.para,
             cc=f.cc,
+            bcc=f.bcc,
             asunto=f.asunto,
             fecha=f.fecha,
             destino=destino_log,

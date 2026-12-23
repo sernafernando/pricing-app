@@ -429,7 +429,7 @@
   bottom: 0;
   z-index: 30;
   width: min(600px, calc(100% - var(--spacing-lg) * 2));
-  height: min(520px, 100%);
+  height: min(564px, 100%);
 }
 
 .srOnly {

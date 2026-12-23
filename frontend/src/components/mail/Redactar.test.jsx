@@ -42,7 +42,7 @@ describe('Redactar', () => {
     api.post.mockResolvedValue({ data: { message_id: '<x@example.com>', copia_en_enviados: true } });
     const onEnviado = vi.fn();
     render(<Redactar buzones={BUZONES} inicial={RESPUESTA} onCerrar={vi.fn()} onEnviado={onEnviado} />);
-    expect(screen.getByLabelText('Para')).toHaveValue('cliente@example.org');
+    expect(screen.getByRole('button', { name: 'cliente@example.org' })).toBeInTheDocument();
     escribir('Sí, hay stock.');
     fireEvent.click(screen.getByRole('button', { name: /Enviar/ }));
     // Without formatting the send is the same plain-text JSON as always: no `cuerpo_html`.
@@ -51,6 +51,7 @@ describe('Redactar', () => {
         buzon_id: 1,
         para: ['cliente@example.org'],
         cc: [],
+        bcc: [],
         asunto: 'Re: Consulta',
         cuerpo: 'Sí, hay stock.',
         en_respuesta_a: 11,
@@ -72,6 +73,7 @@ describe('Redactar', () => {
         buzon_id: 1,
         para: ['a@example.org', 'b@example.org'],
         cc: [],
+        bcc: [],
         asunto: '',
         cuerpo: '',
       }),
@@ -81,10 +83,53 @@ describe('Redactar', () => {
     expect(api.put).toHaveBeenCalledWith('/mail/borradores/3', {
       para: ['a@example.org', 'b@example.org'],
       cc: [],
+      bcc: [],
       asunto: '',
       cuerpo: '',
     });
     expect(await screen.findByRole('status')).toHaveTextContent('no se pudo guardar la copia en Enviados');
+  });
+
+  it('CCO goes apart, in the send and in the draft, and a draft reopens with Para, CC and CCO', async () => {
+    api.post.mockResolvedValue({ data: { id: 3, copia_en_enviados: true } });
+    api.put.mockResolvedValue({ data: { id: 3 } });
+    const inicial = { buzon_id: 1, borrador_id: 3, para: ['a@example.org'], cc: ['b@example.org'], bcc: ['c@example.org'] };
+    render(<Redactar buzones={BUZONES} inicial={inicial} onCerrar={vi.fn()} onEnviado={vi.fn()} />);
+    expect(screen.getAllByRole('list').map((l) => [l.getAttribute('aria-label'), l.textContent])).toEqual([
+      ['Direcciones en Para', 'a@example.org'],
+      ['Direcciones en CC', 'b@example.org'],
+      ['Direcciones en CCO', 'c@example.org'],
+    ]);
+    fireEvent.change(screen.getByLabelText('CCO'), { target: { value: 'd@example.org' } }); // not closed yet: it counts
+    fireEvent.click(screen.getByRole('button', { name: /Guardar borrador/ }));
+    await waitFor(() =>
+      expect(api.put).toHaveBeenCalledWith(
+        '/mail/borradores/3',
+        expect.objectContaining({ para: ['a@example.org'], cc: ['b@example.org'], bcc: ['c@example.org', 'd@example.org'] }),
+      ),
+    );
+  });
+
+  it('an invalid address blocks sending and saving, and says which one and where', async () => {
+    api.post.mockResolvedValue({ data: { copia_en_enviados: true } });
+    render(<Redactar buzones={BUZONES} inicial={RESPUESTA} onCerrar={vi.fn()} onEnviado={vi.fn()} />);
+    fireEvent.change(screen.getByLabelText('CCO'), { target: { value: 'juan@,' } });
+    fireEvent.click(screen.getByRole('button', { name: /Enviar/ }));
+    expect(screen.getByRole('alert')).toHaveTextContent('Corregí o quitá esta dirección de CCO: juan@');
+    fireEvent.click(screen.getByRole('button', { name: /Guardar borrador/ }));
+    expect(api.post).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Quitar juan@' }));
+    fireEvent.click(screen.getByRole('button', { name: /Enviar/ }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/mail/enviar', expect.objectContaining({ bcc: [] })));
+  });
+
+  it('more than 10 addresses in a field are said before sending', () => {
+    render(<Redactar buzones={BUZONES} inicial={RESPUESTA} onCerrar={vi.fn()} onEnviado={vi.fn()} />);
+    const once = Array.from({ length: 11 }, (_, i) => `c${i}@example.org`).join(', ');
+    fireEvent.change(screen.getByLabelText('CC'), { target: { value: `${once},` } });
+    fireEvent.click(screen.getByRole('button', { name: /Enviar/ }));
+    expect(screen.getByRole('alert')).toHaveTextContent('CC acepta hasta 10 direcciones y tiene 11');
+    expect(api.post).not.toHaveBeenCalled();
   });
 
   it('after sending, offers to mark the customer\'s unanswered WhatsApp as contacted by mail, one click', async () => {
@@ -134,6 +179,7 @@ describe('Redactar', () => {
         buzon_id: 1,
         para: ['cliente@example.org'],
         cc: [],
+        bcc: [],
         asunto: 'Re: Consulta',
         cuerpo: 'Sí, hay stock.',
         cuerpo_html: '<p><strong>Sí, hay stock.</strong></p>',
@@ -152,6 +198,7 @@ describe('Redactar', () => {
           buzon_id: 1,
           para: ['a@example.org'],
           cc: [],
+          bcc: [],
           asunto: '',
           cuerpo: 'Hola',
         }),
@@ -212,7 +259,7 @@ describe('Redactar', () => {
       expect(screen.getByText('lista.pdf')).toBeInTheDocument();
       fireEvent.click(screen.getByRole('button', { name: /Enviar/ }));
       expect(await envioConAdjuntos()).toEqual({
-        datos: { buzon_id: 1, para: ['cliente@example.org'], cc: [], asunto: 'Re: Consulta', cuerpo: '', en_respuesta_a: 11 },
+        datos: { buzon_id: 1, para: ['cliente@example.org'], cc: [], bcc: [], asunto: 'Re: Consulta', cuerpo: '', en_respuesta_a: 11 },
         nombres: ['lista.pdf', 'foto.jpg'],
       });
       expect(api.post).not.toHaveBeenCalledWith('/mail/enviar', expect.anything());

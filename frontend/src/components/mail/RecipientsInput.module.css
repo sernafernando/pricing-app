@@ -1,0 +1,113 @@
+/* Para / CC / CCO of the composer: address chips and the input that follows them, wrapping inside the line. */
+
+.field {
+  flex: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-xs);
+  min-width: 0;
+  max-height: 112px;
+  padding: 2px 0;
+  overflow-y: auto;
+  cursor: text;
+}
+
+/* The chips wrap together with the input, as one flow. */
+.chips {
+  display: contents;
+  list-style: none;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  min-height: 26px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-full);
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font-size: var(--font-sm);
+}
+
+.invalid {
+  border-color: var(--error);
+  color: var(--error);
+}
+
+.address,
+.remove {
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.address {
+  min-width: 0;
+  padding: 2px 0 2px 10px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.remove {
+  display: inline-flex;
+  flex: none;
+  padding: 6px;
+  border-radius: var(--radius-full);
+}
+
+.remove:hover {
+  background: var(--bg-hover);
+}
+
+.address:focus-visible,
+.remove:focus-visible {
+  outline: 2px solid var(--brand-primary);
+  outline-offset: 1px;
+  border-radius: var(--radius-full);
+}
+
+.input {
+  composes: input from '../../styles/forms-tesla.css';
+}
+
+/* Doubled class: beats the primitive without !important, like the composer's other borderless lines. */
+.input.input {
+  flex: 1;
+  width: auto;
+  min-width: 140px;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+/* The wrong address is marked on its chip, not on the input that follows it. */
+.input.input[aria-invalid='true']:not(:focus) {
+  border-color: transparent;
+}
+
+.input.input:focus {
+  border-color: var(--brand-primary);
+}
+
+/* The chip being edited: the dense control takes its place. */
+.editInput {
+  composes: input inputSm from '../../styles/forms-tesla.css';
+}
+
+.editInput.editInput {
+  width: auto;
+  max-width: 100%;
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

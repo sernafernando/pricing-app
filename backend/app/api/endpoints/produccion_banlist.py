@@ -166,29 +166,3 @@ def desmarcar_prearmado(item_id: int, db: Session = Depends(get_db), current_use
     db.commit()
 
     return {"message": "Marca de pre-armado removida", "item_id": item_id}
-
-
-@router.post("/produccion-prearmado/limpiar-desaparecidos", dependencies=[Depends(require_permiso(PERMISO_PREARMADO))])
-def limpiar_prearmados_desaparecidos(db: Session = Depends(get_db), current_user=Depends(get_current_user)):
-    """
-    Limpia marcas de pre-armado de productos que ya no existen en el ERP.
-    Esto se ejecuta automáticamente o manualmente.
-    """
-    # Obtener todos los prearmados
-    prearmados = db.query(ProduccionPrearmado).all()
-
-    eliminados = []
-    for prearmado in prearmados:
-        # Verificar si el producto existe en ERP
-        producto = db.query(ProductoERP).filter(ProductoERP.item_id == prearmado.item_id).first()
-        if not producto:
-            eliminados.append(prearmado.item_id)
-            db.delete(prearmado)
-
-    db.commit()
-
-    return {
-        "message": f"Limpieza completada: {len(eliminados)} productos pre-armados eliminados",
-        "eliminados": eliminados,
-        "total_revisados": len(prearmados),
-    }

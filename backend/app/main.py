@@ -86,6 +86,7 @@ from app.routers import (
     administracion_cheques,
     administracion_compras,
     administracion_impuestos,
+    administracion_padron_arca,
     administracion_proveedores,
     alertas,
     claims_dashboard,
@@ -548,6 +549,7 @@ app.include_router(empresas.router, prefix="/api", tags=["admin-empresas"])
 app.include_router(administracion_proveedores.router, prefix="/api", tags=["Administración - Proveedores"])
 app.include_router(administracion_bancos.router, prefix="/api", tags=["Administración - Bancos"])
 app.include_router(administracion_impuestos.router, prefix="/api", tags=["Administración - Impuestos"])
+app.include_router(administracion_padron_arca.router, prefix="/api")
 app.include_router(administracion_caja.router, prefix="/api", tags=["Administración - Caja"])
 app.include_router(administracion_compras.router, prefix="/api", tags=["Administración - Compras"])
 app.include_router(administracion_cheques.router, prefix="/api", tags=["Administración - Cheques"])

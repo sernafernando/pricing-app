@@ -3,6 +3,7 @@ import { usePermisos } from '../contexts/PermisosContext';
 import api from '../services/api';
 import styles from './AdministracionImpuestos.module.css';
 import { registrarPagina } from '../registry/tabRegistry';
+import PadronArca from '../components/padronArca/PadronArca';
 import {
   Receipt,
   Plus,
@@ -35,9 +36,15 @@ const APLICA_OPTIONS = [
   { value: 'ventas', label: 'Ventas' },
 ];
 
+const TABS = [
+  { key: 'impuestos', label: 'Impuestos' },
+  { key: 'padron', label: 'Padrón ARCA' },
+];
+
 export default function AdministracionImpuestos() {
   const { tienePermiso } = usePermisos();
   const canEdit = tienePermiso('administracion.gestionar_proveedores');
+  const [tab, setTab] = useState('impuestos');
 
   const [impuestos, setImpuestos] = useState([]);
   const [total, setTotal] = useState(0);
@@ -160,99 +167,122 @@ export default function AdministracionImpuestos() {
         <div className={styles.headerLeft}>
           <Receipt size={28} />
           <h1 className={styles.title}>Impuestos</h1>
-          <span className={styles.badge}>{total}</span>
+          {tab === 'impuestos' && <span className={styles.badge}>{total}</span>}
         </div>
-        <div className={styles.headerActions}>
-          <select
-            className={styles.filterSelect}
-            value={filtroTipo}
-            onChange={(e) => setFiltroTipo(e.target.value)}
-          >
-            <option value="">Todos los tipos</option>
-            {TIPOS.map((t) => (
-              <option key={t.value} value={t.value}>{t.label}</option>
-            ))}
-          </select>
-          <label className={styles.checkLabel}>
-            <input
-              type="checkbox"
-              checked={soloActivos}
-              onChange={(e) => setSoloActivos(e.target.checked)}
-            />
-            Solo activos
-          </label>
-          {canEdit && (
-            <button className={styles.btnPrimary} onClick={handleOpenCreate}>
-              <Plus size={16} /> Nuevo
-            </button>
-          )}
-        </div>
+        {tab === 'impuestos' && (
+          <div className={styles.headerActions}>
+            <select
+              className={styles.filterSelect}
+              value={filtroTipo}
+              onChange={(e) => setFiltroTipo(e.target.value)}
+            >
+              <option value="">Todos los tipos</option>
+              {TIPOS.map((t) => (
+                <option key={t.value} value={t.value}>{t.label}</option>
+              ))}
+            </select>
+            <label className={styles.checkLabel}>
+              <input
+                type="checkbox"
+                checked={soloActivos}
+                onChange={(e) => setSoloActivos(e.target.checked)}
+              />
+              Solo activos
+            </label>
+            {canEdit && (
+              <button className={styles.btnPrimary} onClick={handleOpenCreate}>
+                <Plus size={16} /> Nuevo
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
-      {loading ? (
-        <div className={styles.loadingState}>
-          <Loader2 size={24} className={styles.spinning} />
-          Cargando...
-        </div>
-      ) : impuestos.length === 0 ? (
-        <div className={styles.emptyState}>No se encontraron impuestos</div>
-      ) : (
-        <div className={styles.groupedContainer}>
-          {sortedTypes.map((tipo) => (
-            <div key={tipo} className={styles.group}>
-              <h2 className={styles.groupTitle}>{TIPO_LABELS[tipo] || tipo}</h2>
-              <table className={styles.table}>
-                <thead>
-                  <tr>
-                    <th>Nombre</th>
-                    <th>Jurisdicción</th>
-                    <th>Alícuota</th>
-                    <th>No Inscr.</th>
-                    <th>Conv. ML</th>
-                    <th>Mínimos</th>
-                    <th>Aplica a</th>
-                    {canEdit && <th></th>}
-                  </tr>
-                </thead>
-                <tbody>
-                  {grouped[tipo].map((imp) => (
-                    <tr key={imp.id} className={!imp.activo ? styles.rowInactive : ''}>
-                      <td className={styles.cellName}>
-                        {imp.nombre}
-                        {imp.segun_padron && <span className={styles.tagPadron}>Según padrón</span>}
-                      </td>
-                      <td className={styles.cellJurisdiccion}>{imp.jurisdiccion || '—'}</td>
-                      <td className={styles.cellAlicuota}>{imp.segun_padron && Number(imp.alicuota) === 0 ? 'Padrón' : `${Number(imp.alicuota).toFixed(2)}%`}</td>
-                      <td className={styles.cellAlicuota}>{imp.alicuota_no_inscripto != null ? `${Number(imp.alicuota_no_inscripto).toFixed(2)}%` : '—'}</td>
-                      <td className={styles.cellAlicuota}>{imp.alicuota_convenio != null && Number(imp.alicuota_convenio) > 0 ? `${Number(imp.alicuota_convenio).toFixed(2)}%` : '—'}</td>
-                      <td className={styles.cellMinimos}>
-                        {imp.base_imponible_minima != null && (
-                          <span>Base: ${Number(imp.base_imponible_minima).toLocaleString('es-AR')}{imp.minimo_incluye_iva ? ' +IVA' : ''}</span>
-                        )}
-                        {imp.percepcion_minima != null && (
-                          <span>Perc. mín: ${Number(imp.percepcion_minima).toLocaleString('es-AR')}</span>
-                        )}
-                        {imp.base_imponible_minima == null && imp.percepcion_minima == null && '—'}
-                      </td>
-                      <td className={styles.cellAplica}>{imp.aplica_a}</td>
-                      {canEdit && (
-                        <td className={styles.cellActions}>
-                          <button className={styles.btnIcon} onClick={() => handleOpenEdit(imp)} title="Editar">
-                            <Pencil size={14} />
-                          </button>
-                          <button className={styles.btnIcon} onClick={() => handleToggle(imp)} title={imp.activo ? 'Deshabilitar' : 'Habilitar'}>
-                            {imp.activo ? <EyeOff size={14} /> : <Eye size={14} />}
-                          </button>
-                        </td>
-                      )}
+      <div className={styles.tabs} role="tablist" aria-label="Impuestos">
+        {TABS.map(({ key, label }) => (
+          <button
+            key={key}
+            type="button"
+            role="tab"
+            id={`tab-${key}`}
+            aria-controls={key === tab ? `panel-${key}` : undefined}
+            aria-selected={tab === key}
+            className={tab === key ? styles.tabActive : styles.tab}
+            onClick={() => setTab(key)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      <div role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`}>
+        {tab === 'padron' ? (
+          <PadronArca />
+        ) : loading ? (
+          <div className={styles.loadingState}>
+            <Loader2 size={24} className={styles.spinning} />
+            Cargando...
+          </div>
+        ) : impuestos.length === 0 ? (
+          <div className={styles.emptyState}>No se encontraron impuestos</div>
+        ) : (
+          <div className={styles.groupedContainer}>
+            {sortedTypes.map((tipo) => (
+              <div key={tipo} className={styles.group}>
+                <h2 className={styles.groupTitle}>{TIPO_LABELS[tipo] || tipo}</h2>
+                <table className={styles.table}>
+                  <thead>
+                    <tr>
+                      <th>Nombre</th>
+                      <th>Jurisdicción</th>
+                      <th>Alícuota</th>
+                      <th>No Inscr.</th>
+                      <th>Conv. ML</th>
+                      <th>Mínimos</th>
+                      <th>Aplica a</th>
+                      {canEdit && <th></th>}
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          ))}
-        </div>
-      )}
+                  </thead>
+                  <tbody>
+                    {grouped[tipo].map((imp) => (
+                      <tr key={imp.id} className={!imp.activo ? styles.rowInactive : ''}>
+                        <td className={styles.cellName}>
+                          {imp.nombre}
+                          {imp.segun_padron && <span className={styles.tagPadron}>Según padrón</span>}
+                        </td>
+                        <td className={styles.cellJurisdiccion}>{imp.jurisdiccion || '—'}</td>
+                        <td className={styles.cellAlicuota}>{imp.segun_padron && Number(imp.alicuota) === 0 ? 'Padrón' : `${Number(imp.alicuota).toFixed(2)}%`}</td>
+                        <td className={styles.cellAlicuota}>{imp.alicuota_no_inscripto != null ? `${Number(imp.alicuota_no_inscripto).toFixed(2)}%` : '—'}</td>
+                        <td className={styles.cellAlicuota}>{imp.alicuota_convenio != null && Number(imp.alicuota_convenio) > 0 ? `${Number(imp.alicuota_convenio).toFixed(2)}%` : '—'}</td>
+                        <td className={styles.cellMinimos}>
+                          {imp.base_imponible_minima != null && (
+                            <span>Base: ${Number(imp.base_imponible_minima).toLocaleString('es-AR')}{imp.minimo_incluye_iva ? ' +IVA' : ''}</span>
+                          )}
+                          {imp.percepcion_minima != null && (
+                            <span>Perc. mín: ${Number(imp.percepcion_minima).toLocaleString('es-AR')}</span>
+                          )}
+                          {imp.base_imponible_minima == null && imp.percepcion_minima == null && '—'}
+                        </td>
+                        <td className={styles.cellAplica}>{imp.aplica_a}</td>
+                        {canEdit && (
+                          <td className={styles.cellActions}>
+                            <button className={styles.btnIcon} onClick={() => handleOpenEdit(imp)} title="Editar">
+                              <Pencil size={14} />
+                            </button>
+                            <button className={styles.btnIcon} onClick={() => handleToggle(imp)} title={imp.activo ? 'Deshabilitar' : 'Habilitar'}>
+                              {imp.activo ? <EyeOff size={14} /> : <Eye size={14} />}
+                            </button>
+                          </td>
+                        )}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
 
       {/* Modal crear/editar */}
       {showModal && (

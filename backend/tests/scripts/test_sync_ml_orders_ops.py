@@ -60,3 +60,40 @@ class TestCronLogSurfacesTheEscapeHatch:
 
         assert "flag off" not in caplog.text
         assert "already running" in caplog.text
+
+
+class TestSecondPassWhenBehind:
+    """The cron runs once a night: a pass that stopped on its limit left the rest for 24 h later, and a busy day kept
+    the audit behind for days (15/12 and 22/12). It now gets one more pass, with its own limits, on the same run."""
+
+    @staticmethod
+    def _run(*results: sweep_service.SweepResult):
+        with patch.object(sync_ml_orders_ops, "run_sweep", side_effect=results) as mock_run_sweep:
+            sync_ml_orders_ops.main()
+        return mock_run_sweep
+
+    def test_a_pass_that_stopped_early_is_followed_by_one_more(self, caplog) -> None:
+        import logging
+
+        with caplog.at_level(logging.INFO):
+            mock = self._run(
+                sweep_service.SweepResult(ran=True, budget_exhausted=True, orders_seen=111),
+                sweep_service.SweepResult(ran=True, orders_seen=222),
+            )
+        assert mock.call_count == 2
+        assert "stopped early (fetch budget) — seen=111" in caplog.text
+        assert "sweep complete — seen=222" in caplog.text
+
+    def test_two_passes_is_the_most_a_run_makes(self) -> None:
+        behind = sweep_service.SweepResult(ran=True, budget_exhausted=True)
+        assert self._run(behind, behind, behind).call_count == 2
+
+    def test_a_complete_pass_is_not_repeated(self) -> None:
+        assert self._run(sweep_service.SweepResult(ran=True)).call_count == 1
+
+    def test_a_failed_pass_is_not_repeated(self) -> None:
+        failed = sweep_service.SweepResult(ran=True, budget_exhausted=True, error="proxy down")
+        assert self._run(failed).call_count == 1
+
+    def test_a_pass_that_did_not_run_is_not_repeated(self) -> None:
+        assert self._run(sweep_service.SweepResult(ran=False, error="already running")).call_count == 1
