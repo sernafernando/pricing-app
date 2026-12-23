@@ -472,6 +472,22 @@ def test_what_was_collected_stays_as_it_was_and_the_change_is_told(db, engine, m
     assert [f.check for f in order_sell_ins.to_review(db, pedido)] == ["review"]
 
 
+@pytest.mark.parametrize(("unidades", "check"), [(10, "applies"), (4, "review")])
+def test_collected_while_its_operation_was_corrected_it_counts_again_as_it_was(db, engine, unidades, check) -> None:  # noqa: F811
+    pedido, otro = (bw.pedido(engine, {ITEM: 10}, FECHA) for _ in range(2))
+    tactical_id = _cargar(db, _linea(pedido, "monto_total"), _linea(otro, "monto_total"))
+    _correr(db, pedido, otro)
+    antes = _activas(engine, pedido)
+    _devolver(db, pedido)
+    _cobrar(db, tactical_id)
+    _facturar(engine, pedido, {ITEM: unidades})
+
+    assert [f[1] for f in _previa(db, pedido)] == [check]
+    assert _activas(engine, pedido) == []
+    _aprobar(db, pedido)
+    assert _activas(engine, pedido) == antes != []
+
+
 def test_a_brand_bonus_is_recalculated_and_told_when_it_is_gone(db, engine) -> None:  # noqa: F811
     bono = bw.bono(engine)
     pedido = bw.pedido(engine, {ITEM: 10}, FECHA)

@@ -330,7 +330,11 @@ def recheck(
         )
     }
     for row in before:
-        if row.kind != PURCHASE or row.review_reason is not None:
+        if row.kind != PURCHASE:
+            continue
+        if row.review_reason is not None:
+            if (PURCHASE, row.id) in was_paused:  # collected while it was paused: it counts again, as it was
+                aprobacion.cambiar_lineas(db, compra_ids=[row.id], de=aprobacion.PENDIENTE, a=aprobacion.ACTIVA)
             continue
         purchase = db.get(SellInCompra, row.id)
         starts = (
