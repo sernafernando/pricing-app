@@ -22,6 +22,7 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Optional
 
 from sqlalchemy import func, or_, select, update
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
@@ -63,8 +64,8 @@ class NightSummary:
 
 
 def active_numbers(db: Session, *, today: date, active_days: int) -> dict[str, set[str]]:
-    """The CUITs of the partners with movement in the last `active_days` days, each with how it is written. A document that is not a CUIT ARCA can
-    be asked for is left out, whatever type it was loaded with."""
+    """The CUITs of the partners with movement in the last `active_days` days, each with how it is written. A
+    document that is not a CUIT ARCA can be asked for is left out, whatever type it was loaded with."""
     since = datetime.combine(today - timedelta(days=active_days), datetime.min.time())
     customers = (
         select(TBCustomer.cust_taxnumber)
@@ -156,17 +157,23 @@ def _store(open_session: OpenSession, cuit: str, answer: corrector.Respuesta, *,
         return True
 
 
-async def _refresh_one(open_session: OpenSession, cuit: str, afip: corrector.ConsultaPadron, now: datetime) -> bool:
-    """Ask and store one CUIT of the night. An answer that cannot be processed counts as a failure of that CUIT only;
-    with the database down, stamping it raises too and ends the run."""
+def _store_invalid(open_session: OpenSession, cuit: str, now: datetime) -> None:
+    with open_session() as db:
+        registry.record_error(db, cuit, now=now, error=registry.ERROR_INVALID_ANSWER)
+        db.commit()
+
+
+async def _refresh_one(
+    open_session: OpenSession, cuit: str, afip: Optional[corrector.ConsultaPadron], *, source: str, now: datetime
+) -> bool:
+    """Ask and store one CUIT. An answer that cannot be processed counts as a failure of that CUIT only; with the
+    database down, stamping it raises too."""
     try:
         answer = await _ask(cuit, afip, now)
-        return _store(open_session, cuit, answer, source=SOURCE_NIGHTLY, now=now)
+        return await run_in_threadpool(_store, open_session, cuit, answer, source=source, now=now)
     except registry.STORE_ERRORS as error:
         logger.warning("padron.arca: an answer could not be processed (%s)", type(error).__name__)
-        with open_session() as db:
-            registry.record_error(db, cuit, now=now, error=registry.ERROR_INVALID_ANSWER)
-            db.commit()
+        await run_in_threadpool(_store_invalid, open_session, cuit, now)
         return False
 
 
@@ -211,7 +218,7 @@ async def run_night(
         if not keep_going():
             break
         summary.asked += 1
-        if await _refresh_one(open_session, cuit, afip, now or datetime.now(UTC)):
+        if await _refresh_one(open_session, cuit, afip, source=SOURCE_NIGHTLY, now=now or datetime.now(UTC)):
             in_a_row = 0
         else:
             summary.failed += 1
@@ -246,7 +253,10 @@ def card_cuit_due(db: Session, tax_number: Optional[str], *, now: Optional[datet
 
 async def refresh_from_card(cust_id: int, cuit: str) -> None:
     """Background task of the customer's card, after its response. ARCA failing only leaves the known data as it is."""
-    now = datetime.now(UTC)
-    answer = await _ask(cuit, None, now)
-    stored = await run_in_threadpool(_store, get_background_db, cuit, answer, source=SOURCE_CUSTOMER_CARD, now=now)
+    try:
+        stored = await _refresh_one(get_background_db, cuit, None, source=SOURCE_CUSTOMER_CARD, now=datetime.now(UTC))
+    except SQLAlchemyError as error:
+        # The class only: a database error's text can carry the CUIT.
+        logger.warning("padron.arca: card of cust_id=%s not stored (%s)", cust_id, type(error).__name__)
+        return
     logger.info("padron.arca: card of cust_id=%s, answer stored=%s", cust_id, stored)

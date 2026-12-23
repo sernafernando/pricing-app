@@ -33,8 +33,12 @@ DOWN = AfipServiceError("sin respuesta")
 
 
 @pytest.fixture(autouse=True)
-def _no_pause(monkeypatch) -> None:
+def _inline(monkeypatch) -> None:
+    async def inline(func, *args, **kwargs):
+        return func(*args, **kwargs)
+
     monkeypatch.setattr(refresh, "PAUSE_SECONDS", 0)
+    monkeypatch.setattr(refresh, "run_in_threadpool", inline)
 
 
 def _run(open_session, afip, *, now=NOW, today=TODAY, keep_going=lambda: True):
@@ -235,10 +239,6 @@ class TestCard:
     def test_the_background_refresh_stores_and_lists(self, db, open_session, monkeypatch) -> None:
         customer(db, 1)
 
-        async def inline(func, *args, **kwargs):
-            return func(*args, **kwargs)
-
-        monkeypatch.setattr(refresh, "run_in_threadpool", inline)
         monkeypatch.setattr(refresh, "get_background_db", open_session)
         monkeypatch.setattr(refresh.corrector, "AfipService", lambda: FakeAfip({CUIT: RI}))
 
@@ -246,3 +246,17 @@ class TestCard:
 
         assert db.get(PartnerTaxStatus, CUIT).source == "customer_card"
         assert db.query(PartnerTaxReview).one().partner_id == 1
+
+    def test_an_answer_that_cannot_be_processed_is_stamped_and_not_raised(
+        self, db, open_session, monkeypatch, caplog
+    ) -> None:
+        monkeypatch.setattr(refresh, "get_background_db", open_session)
+        broken = {**RI, "categoria": ["not an object"]}
+        monkeypatch.setattr(refresh.corrector, "AfipService", lambda: FakeAfip({CUIT: broken}))
+        switch_on(db)
+
+        asyncio.run(refresh.refresh_from_card(1, CUIT))
+
+        assert db.get(PartnerTaxStatus, CUIT).last_error == "respuesta_invalida"
+        assert refresh.card_cuit_due(db, CUIT) is None
+        assert CUIT not in caplog.text

@@ -5,9 +5,9 @@
 - GET /administracion/padron-arca/revisiones       partners whose stored IVA condition differs from ARCA's
 - PUT /administracion/padron-arca/revisiones/{id}  mark one as reviewed, or open it again
 
-Reading needs the page's permission (`administracion.ver_proveedores`); the customers' differences are
-listed and counted only for who also has `clientes.ver` (the progress is one total of CUITs, customers included). Changing anything needs `administracion.gestionar_padron`. Nothing here changes an IVA
-condition.
+Reading needs the page's permission (`administracion.ver_proveedores`); the customers' differences are listed and
+counted only for who also has `clientes.ver` (the progress is one total of CUITs, customers included). Changing
+anything needs `administracion.gestionar_padron`. Nothing here changes an IVA condition.
 """
 
 from __future__ import annotations
