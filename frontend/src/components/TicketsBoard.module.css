@@ -91,3 +91,10 @@
 .error {
   color: var(--cf-accent-red);
 }
+
+/* Phone: the page's minimum height for a button would let the cards shrink under their own text. */
+@media (max-width: 768px) {
+  .columnItems > * {
+    flex-shrink: 0;
+  }
+}

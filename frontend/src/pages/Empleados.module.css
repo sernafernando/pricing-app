@@ -1,6 +1,7 @@
 /* Empleados - RRHH Module */
 
 .container {
+  composes: screen from '../styles/phone.module.css';
   padding: var(--spacing-lg);
   max-width: 1400px;
   margin: 0 auto;
@@ -342,12 +343,23 @@
 
 /* Header actions */
 .headerActions {
+  composes: wrap from '../styles/phone.module.css';
   display: flex;
   gap: var(--spacing-sm);
 }
 
+/* The employee's window on a phone */
+.ventana {
+  composes: modal from '../styles/phone.module.css';
+}
+
+.ventanaCuerpo {
+  composes: modalBody from '../styles/phone.module.css';
+}
+
 /* Page tabs */
 .pageTabs {
+  composes: slide from '../styles/phone.module.css';
   display: flex;
   gap: var(--spacing-xs);
   border-bottom: 1px solid var(--cf-border-default);
@@ -411,6 +423,7 @@
 
 /* Modal tabs */
 .modalTabs {
+  composes: slide from '../styles/phone.module.css';
   display: flex;
   gap: var(--spacing-xs);
   padding: 0 var(--spacing-lg);
@@ -890,9 +903,11 @@
   .header { flex-direction: column; align-items: flex-start; gap: var(--spacing-sm); }
   .headerTitle h1 { font-size: var(--font-lg); }
   .filters { flex-direction: column; align-items: stretch; }
-  .table th, .table td { padding: var(--spacing-xs) var(--spacing-sm); font-size: 11px; white-space: nowrap; }
+  .table th, .table td { padding: var(--spacing-xs) var(--spacing-sm); font-size: var(--font-sm); white-space: nowrap; }
+  .filterSelect { max-width: 100%; }
+  .nameCell > svg { flex-shrink: 0; }
   .formGrid { grid-template-columns: 1fr; }
-  .searchBox { max-width: 100%; flex-basis: 100%; }
+  .searchBox { box-sizing: border-box; max-width: 100%; flex-basis: 100%; }
   .pageTabs { overflow-x: auto; flex-wrap: nowrap; }
   .pageTab { white-space: nowrap; font-size: var(--font-xs); }
   .modalTabs { overflow-x: auto; flex-wrap: nowrap; }

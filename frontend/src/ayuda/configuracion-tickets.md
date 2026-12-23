@@ -14,6 +14,8 @@ Arriba hay cuatro pestañas: **Sectores**, **Usuarios por Sector**, **Tipos de T
 
 En **Sectores** se gestionan los sectores (nombre, código, descripción, color, activo). En **Usuarios por Sector** se asignan usuarios a sectores. En **Tipos de Ticket** se gestionan los tipos. En **Workflows** se editan los flujos de trabajo.
 
+En el **celular**, corré las pestañas y las tablas de costado; el **Nombre** queda siempre a la vista.
+
 ## Filtros y columnas
 
 Varían por pestaña.

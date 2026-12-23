@@ -16,6 +16,8 @@ La tabla muestra Fecha y Hora, Usuario, Producto, Tipo de Cambio, Valores Anteri
 
 Los tipos de cambio incluyen precio clásica, precio web, activar/desactivar rebate, modificar porcentaje de rebate, marcar/desmarcar out of cards, activar/desactivar web transferencia y modificación masiva. También aparece cuando se despublica un producto en Tienda Nube: en la columna Producto figura el producto nuestro vinculado o, si el producto de Tienda Nube no está vinculado a ninguno nuestro, dice **Producto de Tienda Nube N (sin producto vinculado)**.
 
+En el **celular**, corré la tabla de costado para ver las demás columnas: el **Producto** queda siempre a la vista. Tocá una fila para verla completa en una ficha.
+
 ## Filtros y columnas
 
 Sin filtros. Columnas: Fecha y Hora, Usuario, Producto, Tipo de Cambio, Valores Anteriores, Valores Nuevos, Comentario.

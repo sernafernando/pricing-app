@@ -126,3 +126,17 @@
 }
 
 /* Button styling handled by btn-tesla outline-subtle-primary sm */
+
+/* Phone: beside the button there is no room for the name and the description in one line. */
+@media (max-width: 768px) {
+  .templateText {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .templateName,
+  .templateDesc {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}

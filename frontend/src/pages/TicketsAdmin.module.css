@@ -4,6 +4,7 @@
    render wide configuration tables (sectors, ticket types, workflows) that
    read better with the full viewport than centred inside dead gutters. */
 .container {
+  composes: screen fields from '../styles/phone.module.css';
   padding: var(--spacing-lg);
 }
 
@@ -24,6 +25,7 @@
 
 /* Tabs */
 .tabs {
+  composes: slide from '../styles/phone.module.css';
   display: flex;
   gap: var(--spacing-xs);
   margin-bottom: var(--spacing-lg);
@@ -69,6 +71,7 @@
 }
 
 .sectionHeader {
+  composes: wrap from '../styles/phone.module.css';
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -309,6 +312,7 @@
 
 /* Sector selector */
 .selectorRow {
+  composes: wrap from '../styles/phone.module.css';
   display: flex;
   align-items: center;
   gap: var(--spacing-md);
@@ -541,4 +545,24 @@
 .fieldCount {
   font-size: var(--font-xs);
   color: var(--cf-text-tertiary);
+}
+
+@media (max-width: 768px) {
+  .container {
+    padding: var(--spacing-md);
+  }
+
+  .section {
+    padding: var(--spacing-md);
+  }
+
+  .selectorRow .select {
+    flex: 1 1 200px;
+    min-width: 0;
+  }
+
+  .userInfo {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
 }

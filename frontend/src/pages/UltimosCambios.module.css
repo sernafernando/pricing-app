@@ -1,4 +1,5 @@
 .container {
+  composes: screen from '../styles/phone.module.css';
   padding: 24px;
   max-width: 1400px;
   margin: 0 auto;
@@ -7,6 +8,7 @@
 }
 
 .header {
+  composes: wrap from '../styles/phone.module.css';
   display: flex;
   justify-content: space-between;
   align-items: center;

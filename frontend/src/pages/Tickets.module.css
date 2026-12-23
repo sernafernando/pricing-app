@@ -6,11 +6,13 @@
    more columns visible before scrolling is the whole point. Do not
    reintroduce a max-width without also solving it for the board. */
 .container {
+  composes: screen from '../styles/phone.module.css';
   padding: var(--spacing-lg);
 }
 
 /* Header */
 .header {
+  composes: wrap from '../styles/phone.module.css';
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -40,12 +42,14 @@
 }
 
 .headerActions {
+  composes: wrap from '../styles/phone.module.css';
   display: flex;
   gap: var(--spacing-sm);
 }
 
 /* Segmented view control (tickets-ai-triage PR 5b) — flat, not nested. */
 .viewSwitch {
+  composes: slide from '../styles/phone.module.css';
   display: inline-flex;
   align-items: center;
   background: var(--cf-bg-hover);
@@ -321,5 +325,47 @@
   .detailPanel {
     flex: none;
     max-height: none;
+  }
+}
+
+/* Phone only: the ticket covers the screen, so it needs its own way back to the list, whatever it managed to load. */
+.btnBack {
+  display: none;
+}
+
+@media (max-width: 768px) {
+  .container {
+    padding: var(--spacing-md);
+  }
+
+  .headerActions {
+    width: 100%;
+  }
+
+  /* Under the list, nobody would see it open. */
+  .detailPanel {
+    position: fixed;
+    inset: 0;
+    z-index: var(--z-modal-backdrop);
+    overscroll-behavior: contain;
+    background: var(--cf-bg-card);
+  }
+
+  .btnBack {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-xs);
+    width: 100%;
+    min-height: 48px;
+    padding: 0 var(--spacing-md);
+    border: none;
+    border-bottom: 1px solid var(--cf-border-default);
+    background: var(--cf-bg-card);
+    color: var(--cf-accent-blue);
+    font-size: var(--font-base);
+    font-weight: 500;
   }
 }

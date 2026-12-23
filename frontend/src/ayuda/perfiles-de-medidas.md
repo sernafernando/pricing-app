@@ -14,6 +14,8 @@ Arriba dice **Perfiles de medidas**. La tabla lista los perfiles con nombre, pes
 
 Al eliminar, si el perfil está en uso por categorías, se avisa cuántas categorías se verían afectadas.
 
+En el **celular**, corré la tabla de costado para ver las demás columnas: el **Perfil** queda siempre a la vista. Tocá una fila para verla completa en una ficha, con **Editar** y **Borrar**.
+
 ## Filtros y columnas
 
 Sin filtros.

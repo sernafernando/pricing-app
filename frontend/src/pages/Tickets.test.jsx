@@ -10,8 +10,9 @@
  * wiring, not board rendering (covered in TicketsBoard.test.jsx).
  */
 
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { screen, waitFor, fireEvent } from '@testing-library/react';
+import { Route, Routes, useNavigate } from 'react-router-dom';
 import { renderWithRouter } from '../test/renderWithRouter';
 import Tickets from './Tickets';
 import { ticketsAPI, sectoresAPI } from '../services/api';
@@ -118,5 +119,80 @@ describe('Tickets — estado board sector selector', () => {
     fireEvent.change(screen.getByLabelText('Sector del tablero'), { target: { value: '2' } });
 
     await waitFor(() => expect(screen.getByTestId('board')).toHaveTextContent('board:estado:2'));
+  });
+});
+
+describe('Tickets — the back button of the phone', () => {
+  const TICKETS = [1000, 1001].map((id) => ({ id, titulo: `Ticket inventado ${id}`, created_at: '2026-12-22T14:30:00Z' }));
+  const matchMedia = window.matchMedia;
+  let ancho;
+
+  function Atras() {
+    const navigate = useNavigate();
+    return <button type="button" onClick={() => navigate(-1)}>Atrás del teléfono</button>;
+  }
+  const abrirPagina = async () => {
+    renderWithRouter(
+      <>
+        <Atras />
+        <Routes>
+          <Route path="/tickets" element={<Tickets />} />
+          <Route path="*" element={<p>Otra pantalla</p>} />
+        </Routes>
+      </>,
+      { initialEntries: ['/primera', '/anterior', '/tickets?vista=tabla'] },
+    );
+    fireEvent.click(await screen.findByText('Ticket inventado 1000'));
+    return screen.findByText('Volver a los tickets');
+  };
+  const atras = () => fireEvent.click(screen.getByText('Atrás del teléfono'));
+  const cerrado = () => waitFor(() => expect(screen.queryByText('Volver a los tickets')).toBeNull());
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    localStorage.clear();
+    ticketsAPI.listar.mockResolvedValue({ data: { items: TICKETS, total: 2 } });
+    sectoresAPI.listar.mockResolvedValue({ data: [] });
+    ancho = 390;
+    window.matchMedia = (query) => ({ matches: ancho <= Number(query.match(/max-width: (\d+)px/)?.[1] ?? 0), media: query, addEventListener: () => {}, removeEventListener: () => {} });
+  });
+  afterEach(() => {
+    window.matchMedia = matchMedia;
+  });
+
+  it('closes the open ticket and stays in Tickets; the next one leaves', async () => {
+    await abrirPagina();
+    atras();
+    await cerrado();
+    expect(screen.getByText('Ticket inventado 1000')).toBeInTheDocument();
+    atras();
+    expect(await screen.findByText('Otra pantalla')).toBeInTheDocument();
+  });
+
+  it('after "Volver a los tickets", even tapped twice, there is no step left behind', async () => {
+    const volver = await abrirPagina();
+    fireEvent.click(volver);
+    fireEvent.click(volver);
+    await cerrado();
+    expect(screen.getByText('Ticket inventado 1000')).toBeInTheDocument();
+    atras();
+    expect(await screen.findByText('Otra pantalla')).toBeInTheDocument();
+  });
+
+  it('opens again after closing', async () => {
+    await abrirPagina();
+    atras();
+    await cerrado();
+    fireEvent.click(screen.getByText('Ticket inventado 1001'));
+    fireEvent.click(await screen.findByText('Volver a los tickets'));
+    await cerrado();
+    expect(screen.getByText('Ticket inventado 1001')).toBeInTheDocument();
+  });
+
+  it('on a computer nothing changes: back leaves Tickets', async () => {
+    ancho = 1366;
+    await abrirPagina();
+    atras();
+    expect(await screen.findByText('Otra pantalla')).toBeInTheDocument();
   });
 });

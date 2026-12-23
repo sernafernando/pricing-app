@@ -2,6 +2,9 @@ import { useState, useEffect } from 'react';
 import api from '../services/api';
 import { useDebounce } from '../hooks/useDebounce';
 import styles from './Productos.module.css';
+import phone from '../styles/phone.module.css';
+import PhoneTable from '../components/kit/PhoneTable';
+import useIsPhone from '../hooks/useIsPhone';
 import SearchInput from '../components/SearchInput';
 import { usePermisos } from '../contexts/PermisosContext';
 
@@ -24,6 +27,7 @@ function costoListaTexto(p, puedeVerCostos) {
 }
 
 export default function PreciosListas() {
+  const esCelular = useIsPhone();
   const { tienePermiso } = usePermisos();
   const puedeVerCostos = tienePermiso('productos.ver_costos');
   const [productos, setProductos] = useState([]);
@@ -67,7 +71,7 @@ export default function PreciosListas() {
   };
 
   return (
-    <div className={styles.container}>
+    <div className={`${styles.container} ${phone.screen}`}>
       <h1 style={{ fontSize: '28px', fontWeight: '700', marginBottom: '24px' }}>
         💰 Precios por Lista ML
       </h1>
@@ -107,6 +111,7 @@ export default function PreciosListas() {
 
       <div style={{ color: '#6b7280', marginBottom: '16px' }}>
         Mostrando {productos.length} de {totalProductos.toLocaleString('es-AR')} productos
+        {esCelular && '. Tocá una fila para verla completa.'}
       </div>
 
       <div className={styles.tableContainer}>
@@ -114,76 +119,78 @@ export default function PreciosListas() {
           <div className={styles.loading}>Cargando...</div>
         ) : (
           <>
-            <table className={styles.table}>
-              <thead className={styles.tableHead}>
-                <tr>
-                  <th style={{ minWidth: '100px' }}>Código</th>
-                  <th style={{ minWidth: '200px' }}>Descripción</th>
-                  <th>Marca</th>
-                  <th>Stock</th>
-                  <th>Costo</th>
-                  {Object.entries(LISTAS).map(([id, nombre]) => (
-                    <th key={id}>{nombre}</th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody className={styles.tableBody}>
-                {productos.map((p) => (
-                  <tr key={p.item_id}>
-                    <td style={{ fontFamily: 'monospace', fontSize: '13px' }}>{p.codigo}</td>
-                    <td>{p.descripcion}</td>
-                    <td>{p.marca}</td>
-                    <td style={{ textAlign: 'center' }}>
-                      <span style={{
-                        padding: '2px 8px',
-                        borderRadius: '4px',
-                        fontSize: '12px',
-                        fontWeight: '600',
-                        background: p.stock > 0 ? '#d1fae5' : '#fee2e2',
-                        color: p.stock > 0 ? '#065f46' : '#991b1b'
-                      }}>
-                        {p.stock}
-                      </span>
-                    </td>
-                    <td style={{ fontFamily: 'monospace' }}>
-                      {costoListaTexto(p, puedeVerCostos)}
-                    </td>
-                    {Object.keys(LISTAS).map((listId) => {
-                      const precio = p.precios_listas?.[listId];
-                      return (
-                        <td key={listId}>
-                          {precio?.precio ? (
-                            <div 
-                              style={{ position: 'relative' }}
-                              title={precio.cotizacion_dolar ? `💵 Cotización USD: $${precio.cotizacion_dolar.toLocaleString('es-AR')}` : ''}
-                            >
-                              <div style={{ fontWeight: '600', fontSize: '14px' }}>
-                                ${precio.precio.toLocaleString('es-AR', {
-                                  minimumFractionDigits: 2,
-                                  maximumFractionDigits: 2
-                                })}
-                              </div>
-                              {precio.mla && (
-                                <div style={{ fontSize: '10px', color: '#6b7280', fontFamily: 'monospace' }}>
-                                  {precio.mla}
-                                </div>
-                              )}
-                              {precio.cotizacion_dolar && (
-                                <div style={{ fontSize: '9px', color: '#9ca3af', marginTop: '2px' }}>
-                                  💵 ${precio.cotizacion_dolar.toLocaleString('es-AR')}
-                                </div>
-                              )}
-                            </div>
-                          ) : (
-                            <span style={{ color: '#9ca3af', fontSize: '12px' }}>Sin precio</span>
-                          )}
-                        </td>
-                      );
-                    })}
+            <PhoneTable>
+              <table className={styles.table}>
+                <thead className={styles.tableHead}>
+                  <tr>
+                    <th style={{ minWidth: '100px' }}>Código</th>
+                    <th style={{ minWidth: '200px' }}>Descripción</th>
+                    <th>Marca</th>
+                    <th>Stock</th>
+                    <th>Costo</th>
+                    {Object.entries(LISTAS).map(([id, nombre]) => (
+                      <th key={id}>{nombre}</th>
+                    ))}
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody className={styles.tableBody}>
+                  {productos.map((p) => (
+                    <tr key={p.item_id}>
+                      <td style={{ fontFamily: 'monospace', fontSize: '13px' }}>{p.codigo}</td>
+                      <td>{p.descripcion}</td>
+                      <td>{p.marca}</td>
+                      <td style={{ textAlign: 'center' }}>
+                        <span style={{
+                          padding: '2px 8px',
+                          borderRadius: '4px',
+                          fontSize: '12px',
+                          fontWeight: '600',
+                          background: p.stock > 0 ? '#d1fae5' : '#fee2e2',
+                          color: p.stock > 0 ? '#065f46' : '#991b1b'
+                        }}>
+                          {p.stock}
+                        </span>
+                      </td>
+                      <td style={{ fontFamily: 'monospace' }}>
+                        {costoListaTexto(p, puedeVerCostos)}
+                      </td>
+                      {Object.keys(LISTAS).map((listId) => {
+                        const precio = p.precios_listas?.[listId];
+                        return (
+                          <td key={listId}>
+                            {precio?.precio ? (
+                              <div 
+                                style={{ position: 'relative' }}
+                                title={precio.cotizacion_dolar ? `💵 Cotización USD: $${precio.cotizacion_dolar.toLocaleString('es-AR')}` : ''}
+                              >
+                                <div style={{ fontWeight: '600', fontSize: '14px' }}>
+                                  ${precio.precio.toLocaleString('es-AR', {
+                                    minimumFractionDigits: 2,
+                                    maximumFractionDigits: 2
+                                  })}
+                                </div>
+                                {precio.mla && (
+                                  <div style={{ fontSize: '10px', color: '#6b7280', fontFamily: 'monospace' }}>
+                                    {precio.mla}
+                                  </div>
+                                )}
+                                {precio.cotizacion_dolar && (
+                                  <div style={{ fontSize: '9px', color: '#9ca3af', marginTop: '2px' }}>
+                                    💵 ${precio.cotizacion_dolar.toLocaleString('es-AR')}
+                                  </div>
+                                )}
+                              </div>
+                            ) : (
+                              <span style={{ color: '#9ca3af', fontSize: '12px' }}>Sin precio</span>
+                            )}
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </PhoneTable>
 
             <div className={styles.pagination}>
               <button

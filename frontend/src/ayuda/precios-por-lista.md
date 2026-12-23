@@ -16,6 +16,8 @@ La tabla muestra los productos con sus precios por lista. Si pasás el mouse sob
 
 Mientras carga, la tabla dice **Cargando...**.
 
+En el **celular**, corré la tabla de costado para ver las demás columnas: el **Código** queda siempre a la vista. Tocá una fila para verla completa en una ficha, con el precio y la cotización de cada lista.
+
 ## Filtros y columnas
 
 Columnas: **Código**, **Descripción**, **Marca**, **Stock**, **Costo**, **Clásica**, **3 Cuotas**, **6 Cuotas**, **9 Cuotas**, **12 Cuotas**.

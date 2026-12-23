@@ -16,6 +16,7 @@ import {
   Trash2,
   Lock,
 } from 'lucide-react';
+import PhoneTable from '../components/kit/PhoneTable';
 import WorkflowEditor from '../components/WorkflowEditor';
 import { registrarPagina } from '../registry/tabRegistry';
 import styles from './TicketsAdmin.module.css';
@@ -226,7 +227,7 @@ function TabSectores() {
       ) : sectores.length === 0 ? (
         <div className={styles.emptyState}>No hay sectores configurados</div>
       ) : (
-        <div className={styles.tableWrapper}>
+        <PhoneTable className={styles.tableWrapper}>
           <table className={styles.table}>
             <thead>
               <tr>
@@ -270,7 +271,7 @@ function TabSectores() {
               ))}
             </tbody>
           </table>
-        </div>
+        </PhoneTable>
       )}
     </div>
   );
@@ -722,7 +723,7 @@ function TabTiposTicket() {
           No hay tipos de ticket para este sector
         </div>
       ) : tipos.length > 0 ? (
-        <div className={styles.tableWrapper}>
+        <PhoneTable className={styles.tableWrapper}>
           <table className={styles.table}>
             <thead>
               <tr>
@@ -787,7 +788,7 @@ function TabTiposTicket() {
               ))}
             </tbody>
           </table>
-        </div>
+        </PhoneTable>
       ) : null}
     </div>
   );
