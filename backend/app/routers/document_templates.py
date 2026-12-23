@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from typing import List, Optional
 
 from app.core.database import get_db
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, require_permiso
 from app.models.usuario import Usuario
 from app.schemas.document_template import (
     DocumentTemplateCreate,
@@ -50,18 +50,22 @@ def require_permission(permission: str):
 # =============================================================================
 
 
-@router.get("/contextos", response_model=List[str])
+@router.get("/contextos", dependencies=[Depends(require_permiso("documentos.disenar"))], response_model=List[str])
 def listar_contextos(
     current_user: Usuario = Depends(get_current_user),
 ) -> List[str]:
     """
     Lista los contextos disponibles para templates de documentos.
-    Cualquier usuario autenticado puede consultar.
+    Pide `documentos.disenar`, el permiso del diseñador.
     """
     return obtener_contextos_disponibles()
 
 
-@router.get("/variables/{contexto}", response_model=ContextVariablesResponse)
+@router.get(
+    "/variables/{contexto}",
+    dependencies=[Depends(require_permiso("documentos.disenar"))],
+    response_model=ContextVariablesResponse,
+)
 def obtener_variables(
     contexto: str,
     current_user: Usuario = Depends(get_current_user),

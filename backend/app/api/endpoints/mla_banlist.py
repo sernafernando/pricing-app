@@ -3,7 +3,8 @@ from sqlalchemy.orm import Session
 from pydantic import BaseModel, ConfigDict
 from typing import List, Optional
 from datetime import datetime
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, require_permiso
+from app.api.endpoints._permisos_barrido import PERMISO_BANLIST
 from app.core.database import get_db
 from app.models.usuario import Usuario, RolUsuario
 from app.models.mla_banlist import MLABanlist
@@ -48,7 +49,9 @@ def normalizar_mla(mla_input: str) -> str:
     return None
 
 
-@router.get("/mla-banlist", response_model=List[MLABanlistResponse])
+@router.get(
+    "/mla-banlist", dependencies=[Depends(require_permiso(PERMISO_BANLIST))], response_model=List[MLABanlistResponse]
+)
 def listar_banlist(db: Session = Depends(get_db), current_user: Usuario = Depends(get_current_user)):
     """Lista todos los MLAs baneados"""
     mlas = db.query(MLABanlist).filter(MLABanlist.activo == True).all()
@@ -70,11 +73,11 @@ def listar_banlist(db: Session = Depends(get_db), current_user: Usuario = Depend
     return resultado
 
 
-@router.post("/mla-banlist")
+@router.post("/mla-banlist", dependencies=[Depends(require_permiso(PERMISO_BANLIST))])
 def agregar_a_banlist(
     datos: MLABanlistCreate, db: Session = Depends(get_db), current_user: Usuario = Depends(get_current_user)
 ):
-    """Agrega uno o múltiples MLAs a la banlist (todos los usuarios)"""
+    """Agrega uno o múltiples MLAs a la banlist (`admin.gestionar_mla_banlist`)"""
 
     # Separar por comas, espacios, saltos de línea
     mlas_input = re.split(r"[,\s\n]+", datos.mlas)
@@ -134,7 +137,7 @@ def eliminar_de_banlist(mla_id: int, db: Session = Depends(get_db), current_user
     return {"mensaje": f"MLA {mla.mla} eliminado de la banlist"}
 
 
-@router.get("/mla-banlist/check/{mla}")
+@router.get("/mla-banlist/check/{mla}", dependencies=[Depends(require_permiso(PERMISO_BANLIST))])
 def verificar_mla_baneado(mla: str, db: Session = Depends(get_db), current_user: Usuario = Depends(get_current_user)):
     """Verifica si un MLA está en la banlist"""
     mla_normalizado = normalizar_mla(mla)

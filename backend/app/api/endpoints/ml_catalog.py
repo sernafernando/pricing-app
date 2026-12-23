@@ -4,7 +4,8 @@ from app.core.database import get_db, get_async_db
 from app.models.ml_catalog_status import MLCatalogStatus
 from app.models.publicacion_ml import PublicacionML
 from app.services.ml_webhook_client import ml_webhook_client
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, require_permiso
+from app.api.endpoints._permisos_barrido import PERMISO_ADMIN_PANEL, PERMISO_SINCRONIZAR
 from app.models.usuario import Usuario
 from datetime import UTC, datetime
 import logging
@@ -13,7 +14,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
-@router.post("/sync-catalog-status")
+@router.post("/sync-catalog-status", dependencies=[Depends(require_permiso(PERMISO_SINCRONIZAR))])
 async def sync_catalog_status(
     mla_id: str = Query(None, description="Sincronizar solo este MLA"),
     db: Session = Depends(get_async_db),
@@ -82,7 +83,7 @@ async def sync_catalog_status(
     }
 
 
-@router.get("/catalog-status/{mla_id}")
+@router.get("/catalog-status/{mla_id}", dependencies=[Depends(require_permiso(PERMISO_ADMIN_PANEL))])
 def get_catalog_status(mla_id: str, db: Session = Depends(get_db), current_user: Usuario = Depends(get_current_user)):
     """Obtiene el último estado de catálogo de un MLA"""
 
@@ -108,7 +109,7 @@ def get_catalog_status(mla_id: str, db: Session = Depends(get_db), current_user:
     }
 
 
-@router.get("/catalog-status")
+@router.get("/catalog-status", dependencies=[Depends(require_permiso(PERMISO_ADMIN_PANEL))])
 def get_all_catalog_status(db: Session = Depends(get_db), current_user: Usuario = Depends(get_current_user)):
     """Obtiene el último estado de catálogo de todos los MLAs"""
 

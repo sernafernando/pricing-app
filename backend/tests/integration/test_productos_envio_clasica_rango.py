@@ -40,6 +40,7 @@ COSTOS = {
 @pytest.fixture(autouse=True)
 def _ventas_ve_productos(grant_permiso, rol_ventas):
     grant_permiso(rol_ventas, "productos.ver")
+    grant_permiso(rol_ventas, "productos.ver_tienda")
     grant_permiso(rol_ventas, "productos.ver_costos")
 
 

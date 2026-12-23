@@ -37,6 +37,8 @@ from tests.integration.test_productos_tienda_costo_si import (  # noqa: F401 (fi
     lector,
 )
 
+pytestmark = pytest.mark.usefixtures("ve_tienda")
+
 VARIOS, COSTO_D = 7.2, 7.0
 COSTO_B = 50_000.0
 

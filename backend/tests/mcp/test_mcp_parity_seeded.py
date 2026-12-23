@@ -156,6 +156,7 @@ def ve_todo_productos(mcp_user, rol_admin, grant_permiso):
     for codigo in ("productos.ver_info_basica", "productos.ver_info_pricing", "productos.ver_info_compras"):
         grant_permiso(rol_admin, codigo)
     grant_permiso(rol_admin, "productos.ver_costos")
+    grant_permiso(rol_admin, "productos.ver")
     return mcp_user
 
 

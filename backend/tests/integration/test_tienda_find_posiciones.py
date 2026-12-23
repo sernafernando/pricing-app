@@ -12,7 +12,7 @@ from app.api.endpoints import productos_listing
 from tests.costo_si_lista import costo_si_lista  # noqa: F401 (the costo SI reader's SQLite stand-in)
 from tests.integration.test_productos_tienda_orden import ALL_IDS, _guard_incompatible_raw_sql, catalogo  # noqa: F401
 
-pytestmark = pytest.mark.usefixtures("costo_si_lista", "catalogo")
+pytestmark = pytest.mark.usefixtures("ve_tienda", "costo_si_lista", "catalogo")
 
 ORDENES = [("codigo", "asc"), ("codigo", "desc"), ("stock", "desc"), ("stock", "asc"), (None, None)]
 

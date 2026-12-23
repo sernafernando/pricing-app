@@ -36,6 +36,8 @@ import app.models.item_cost_list_history  # noqa: F401
 import app.models.commercial_transaction  # noqa: F401
 import app.models.tb_supplier  # noqa: F401
 
+pytestmark = pytest.mark.usefixtures("ve_tienda")
+
 X, T, A, B, U = 9701, 9702, 9703, 9704, 9705
 TC = 1000.0
 CUOTAS = ("markup_3_cuotas", "markup_6_cuotas", "markup_9_cuotas", "markup_12_cuotas")

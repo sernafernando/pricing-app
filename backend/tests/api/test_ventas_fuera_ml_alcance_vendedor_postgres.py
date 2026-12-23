@@ -17,7 +17,7 @@ from sqlalchemy.orm import sessionmaker
 
 from app.api.deps import get_current_user
 from app.api.endpoints import ventas_fuera_ml
-from app.core.database import get_db
+from app.core.database import get_async_db, get_db
 from tests.services import test_sell_in_out_ventas_postgres as w
 from tests.services.sell_in import _world as w_in
 
@@ -50,8 +50,9 @@ def _client(engine: Engine, sm_id, permisos=frozenset()) -> TestClient:
             yield session
 
     app.dependency_overrides[get_db] = db
+    app.dependency_overrides[get_async_db] = db
     app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(
-        id=7, es_superadmin=False, activo=True, sm_id=sm_id, _permisos_cache=set(permisos)
+        id=7, es_superadmin=False, activo=True, sm_id=sm_id, _permisos_cache={"ventas_fuera.ver_dashboard", *permisos}
     )
     return TestClient(app)
 

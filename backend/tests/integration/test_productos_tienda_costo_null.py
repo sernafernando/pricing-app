@@ -26,6 +26,7 @@ ENDPOINT = "/api/productos/tienda?page=1&page_size=50"
 def ve_costos(rol_ventas, grant_permiso):
     """These tests read the list cost, which Tienda shows only with `productos.ver_costos`."""
     grant_permiso(rol_ventas, "productos.ver_costos")
+    grant_permiso(rol_ventas, "productos.ver_tienda")
 
 
 def _producto(db, item_id: int, moneda: str, costo):

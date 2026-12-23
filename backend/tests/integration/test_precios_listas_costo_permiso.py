@@ -14,6 +14,12 @@ ITEM = 9821
 VER_COSTOS = "productos.ver_costos"
 
 
+@pytest.fixture(autouse=True)
+def _ve_precios_por_lista(rol_ventas, grant_permiso) -> None:
+    """The screen's own permission; the cost is what these tests check."""
+    grant_permiso(rol_ventas, "productos.ver")
+
+
 @pytest.fixture()
 def producto(db):
     db.add(

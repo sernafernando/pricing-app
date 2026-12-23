@@ -2086,7 +2086,7 @@ class TestReconciliacion:
 
 
 class TestSaleDocumentsYHealth:
-    def test_listar_sale_documents(self, client, auth_headers, sale_documents_seed):
+    def test_listar_sale_documents(self, client, auth_headers, sale_documents_seed, con_todos_los_permisos):
         r = client.get(f"{BASE}/sale-documents", headers=auth_headers)
         assert r.status_code == 200
         data = r.json()

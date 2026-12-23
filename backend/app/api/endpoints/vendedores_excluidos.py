@@ -13,7 +13,8 @@ from datetime import datetime
 from app.core.database import get_db
 from app.models.vendedor_excluido import VendedorExcluido
 from app.models.usuario import Usuario
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, require_permiso
+from app.api.endpoints._permisos_barrido import PERMISO_VENTAS_FUERA
 
 router = APIRouter()
 
@@ -162,7 +163,7 @@ def eliminar_vendedor_excluido(
     return {"message": f"Vendedor {sm_id} eliminado de la lista de excluidos"}
 
 
-@router.get("/vendedores-excluidos/ids")
+@router.get("/vendedores-excluidos/ids", dependencies=[Depends(require_permiso(PERMISO_VENTAS_FUERA))])
 def obtener_ids_excluidos(db: Session = Depends(get_db), current_user: Usuario = Depends(get_current_user)):
     """Obtiene solo los IDs de vendedores excluidos (para uso interno)"""
     vendedores = db.query(VendedorExcluido.sm_id).all()

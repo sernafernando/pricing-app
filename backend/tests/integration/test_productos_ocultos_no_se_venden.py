@@ -29,7 +29,7 @@ def _pantallas_de_productos(rol_ventas, rol_admin, grant_permiso):
     """Audit, price calculators and stats ask for the permission of a screen that calls them (#2742 sweep):
     Productos, /ultimos-cambios, /test-stats-dinamicos. The test roles get them; cost visibility is unchanged."""
     for rol in (rol_ventas, rol_admin):
-        for codigo in ("productos.ver", "productos.ver_auditoria", "admin.sincronizar"):
+        for codigo in ("productos.ver", "productos.ver_tienda", "productos.ver_auditoria", "admin.sincronizar"):
             grant_permiso(rol, codigo)
 
 

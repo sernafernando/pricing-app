@@ -44,6 +44,7 @@ CUOTAS = ("3", "6", "9", "12")
 def _ventas_ve_productos(grant_permiso, rol_ventas):
     """GET /productos/{item_id} requires productos.ver (or a price-edit code); its cost, productos.ver_costos."""
     grant_permiso(rol_ventas, "productos.ver")
+    grant_permiso(rol_ventas, "productos.ver_tienda")
     grant_permiso(rol_ventas, "productos.ver_costos")
 
 
