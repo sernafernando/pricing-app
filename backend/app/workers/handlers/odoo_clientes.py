@@ -222,10 +222,14 @@ def _cobrar_alta(
 
 
 def _aplicar_alta(
-    documento: str, creado_el: datetime, encontrados: dict[int, Optional[int]] | Exception, ahora: datetime
+    documento: str,
+    creado_el: datetime,
+    encontrados: dict[int, Optional[int]] | Exception,
+    ahora: datetime,
+    vinculados: list[int],
 ) -> Optional[str]:
     """Settle a claim from its GBP read, in one short transaction (module docstring); None when it was settled
-    meanwhile."""
+    meanwhile. The WhatsApp chat it links is added to `vinculados`, to be told once committed."""
     with get_background_db() as db:
         reclamo = _vigente(db, documento, creado_el)
         if reclamo is None:
@@ -242,7 +246,9 @@ def _aplicar_alta(
             logger.info(
                 "%s: lost GBP create confirmed as cust_id %s (type %s)", HANDLER_NAME, cust_id, alta.documento_tipo
             )
-            whatsapp_alta.vincular_chat(db, chat_id, cust_id, creador)
+            chat_vinculado = whatsapp_alta.vincular_chat(db, chat_id, cust_id, creador)
+            if chat_vinculado is not None:
+                vinculados.append(chat_vinculado)
             return CONFIRMADA
         if not encontrados:
             if servicio_alta.numero_gbp(reclamo) is not None:
@@ -265,6 +271,18 @@ def _aplicar_alta(
         return A_REVISAR
 
 
+def _avisar_vinculos(chat_ids: list[int]) -> None:
+    """After the commit, outside the claim's failure handling: the claim is settled."""
+    if not chat_ids:
+        return
+    try:
+        with get_background_db() as db:
+            for chat_id in chat_ids:
+                whatsapp_alta.avisar_vinculo(db, chat_id)
+    except Exception as exc:  # noqa: BLE001 - a lost notice never stops the queue
+        logger.warning("%s: WhatsApp link not told: %s", HANDLER_NAME, _descripcion_error(exc))
+
+
 def _confirmar_altas(ctx: WorkerContext) -> dict[str, int]:
     """The GBP phase; the count per outcome, empty when no claim was due."""
     conteo = {CONFIRMADA: 0, AUSENTE: 0, PENDIENTE: 0, A_REVISAR: 0}
@@ -276,12 +294,15 @@ def _confirmar_altas(ctx: WorkerContext) -> dict[str, int]:
         if creado_el is None:
             continue
         encontrados = _leer_gbp(documento, creado_el)
+        vinculados: list[int] = []
         try:
-            resultado = _aplicar_alta(documento, creado_el, encontrados, datetime.now(timezone.utc))
+            resultado = _aplicar_alta(documento, creado_el, encontrados, datetime.now(timezone.utc), vinculados)
         except Exception as exc:  # noqa: BLE001 - one claim's failure never stops the queue
             logger.warning("%s: lost GBP create not settled: %s", HANDLER_NAME, _descripcion_error(exc))
             _cobrar_alta(documento, creado_el, encontrados, exc)
             resultado = PENDIENTE
+        else:
+            _avisar_vinculos(vinculados)
         if resultado is not None:
             conteo[resultado] += 1
             procesadas += 1

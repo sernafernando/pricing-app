@@ -62,7 +62,7 @@ const llamadas = (url) => api.post.mock.calls.filter(([u]) => u === url);
 
 function panel(chat = {}, extra = {}) {
   const detalle = { ...SIN_VINCULAR, ...extra, chat: { ...SIN_VINCULAR.chat, ...chat } };
-  const props = { detalle, abierto: false, onCerrar: vi.fn(), onCambio: vi.fn(), onElegir: vi.fn(), ahora: AHORA };
+  const props = { detalle, abierto: false, onCerrar: vi.fn(), onCambio: vi.fn(), onRevisar: vi.fn(), onElegir: vi.fn(), ahora: AHORA };
   const { rerender } = render(<ClientePanel {...props} />, { wrapper: MemoryRouter });
   return { ...props, rerender: (cambios) => rerender(<ClientePanel {...props} {...cambios} />) };
 }
@@ -324,14 +324,15 @@ describe('ClientePanel: "Crear cliente"', () => {
     };
 
     it('asks for the chat until it ends, and shows the customer once it is linked', async () => {
-      const { onCambio, termina } = pendiente();
+      const { onCambio, onRevisar, termina } = pendiente();
       await pasan(30_000);
-      expect(onCambio).toHaveBeenCalledTimes(1);
+      expect(onRevisar).toHaveBeenCalledTimes(1);
       termina({ cust_id: 90001, cliente: 'Martín Prueba', estado: 'vinculado' });
       expect(screen.getByRole('heading', { name: 'Martín Prueba' })).toBeInTheDocument();
       expect(screen.queryByText(/se vincula solo/)).toBeNull();
       await pasan(120_000);
-      expect(onCambio).toHaveBeenCalledTimes(1);
+      expect(onRevisar).toHaveBeenCalledTimes(1);
+      expect(onCambio).not.toHaveBeenCalled(); // the inbox list is told by itself
       expect(screen.queryByRole('button', { name: 'Vincular N° 90001' })).toBeNull();
     });
 

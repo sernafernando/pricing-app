@@ -25,9 +25,10 @@ import logging
 import re
 from typing import Any, Iterable, Optional
 
-from sqlalchemy import select, text
-from sqlalchemy.orm import Session
+from sqlalchemy import or_, select, text
+from sqlalchemy.orm import Session, aliased
 
+from app.core.database import release_connection
 from app.models.odoo_cliente import AltaClienteEnCurso
 from app.models.usuario import Usuario
 from app.models.whatsapp import WhatsappChat, WhatsappMessage
@@ -36,6 +37,7 @@ from app.services.afip_service import validar_cuit
 from app.services.anura.registro import clientes_de
 from app.services.cliente_contacto import ContactoError
 from app.services.permisos_service import verificar_permiso
+from app.services.whatsapp import live
 
 logger = logging.getLogger(__name__)
 
@@ -147,3 +149,23 @@ def vincular_chat(db: Session, chat_id: Optional[int], cust_id: int, usuario_id:
     except Exception as error:  # noqa: BLE001 - the customer is created: a failed link never fails the create
         logger.error("whatsapp.alta: chat %s not linked to new cust_id %s (%s)", chat_id, cust_id, type(error).__name__)
     return None
+
+
+def avisar_vinculo(db: Session, chat_id: Optional[int]) -> None:
+    """Tell the open inboxes and top bars that a create linked this chat (`vincular_chat`'s answer) and its number's
+    chats on our other lines. Call it after the commit; best-effort, and it leaves no transaction open."""
+    if chat_id is None:
+        return
+    try:
+        otro = aliased(WhatsappChat)
+        mismo_numero = or_(otro.id == WhatsappChat.id, otro.peer_phone == WhatsappChat.peer_phone)
+        vinculados = db.scalars(
+            select(otro.id)
+            .join(WhatsappChat, mismo_numero)
+            .where(WhatsappChat.id == chat_id, otro.cust_id == WhatsappChat.cust_id, otro.is_group.is_(False))
+        ).all()
+        live.publish_assigned(db, vinculados)
+        release_connection(db)
+    except Exception as error:  # noqa: BLE001 - the link is saved: the notice never fails the create
+        db.rollback()
+        logger.warning("whatsapp.alta: link of chat %s not told to the inboxes (%s)", chat_id, type(error).__name__)

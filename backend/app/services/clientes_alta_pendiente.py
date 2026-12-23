@@ -23,6 +23,7 @@ from datetime import datetime
 from typing import Any, Optional
 
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 
 from app.core.database import release_connection
 from app.models.auditoria import Auditoria, TipoAccion, de_entidad
@@ -186,5 +187,7 @@ async def resolver(db: Session, documento: str, accion: str, cust_id: Optional[i
         raise AltaError(
             500, "resolucion_fallida", "No se pudo guardar. El alta sigue pendiente: probá de nuevo en unos minutos."
         ) from error
+    if cliente is not None:
+        await run_in_threadpool(whatsapp_alta.avisar_vinculo, db, cliente["chat_vinculado"])
     logger.info("clientes.alta: pending create resolved by user %s (%s, cust_id %s)", usuario_id, accion, cust_id)
     return {"resultado": "vinculado" if accion == "vincular" else "liberado", "cliente": cliente}

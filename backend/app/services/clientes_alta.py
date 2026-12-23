@@ -745,6 +745,7 @@ async def crear(db: Session, datos: AltaClienteIn, usuario: Usuario) -> dict[str
 
     cust_id = await _crear_en_gbp(db, alta, reclamado_el)
     fila, chat_vinculado = _guardar(db, alta, cust_id, usuario_id, datos.whatsapp_chat_id)
+    await run_in_threadpool(whatsapp_alta.avisar_vinculo, db, chat_vinculado)
     odoo_estado = await _crear_en_odoo(db, fila)
     logger.info("clientes.alta: created cust_id %s (type %s), Odoo %s", cust_id, alta.documento_tipo, odoo_estado)
     return {

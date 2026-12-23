@@ -18,6 +18,7 @@ from app.models.odoo_cliente import ALTA_INCIERTA, AltaClienteEnCurso, OdooClien
 from app.models.tb_customer import TBCustomer
 from app.models.whatsapp import WhatsappChat, WhatsappFamiliar, WhatsappMessage
 from app.services import whatsapp_alta, whatsapp_vinculos
+from app.services.whatsapp import live
 from app.services.gbp.clientes import GbpAltaIncierta, GbpAltaRechazada
 from app.workers.handlers.odoo_clientes import OdooClientesHandler
 from tests.api.endpoints.test_clientes_alta import (  # noqa: F401 - fixtures
@@ -356,6 +357,20 @@ class TestUnAltaPorChat:
         assert crear(whatsapp_chat_id=bandeja["suelto"].id).status_code == 201
 
 
+@pytest.fixture()
+def avisos(db, monkeypatch) -> list:
+    """The chats told to the open inboxes, each notice with whether its link was already committed."""
+    llamadas = []
+
+    def publicar(sesion, chat_ids):
+        sesion.rollback()  # a link not committed yet would be lost here
+        duenos = sesion.query(WhatsappChat.cust_id).filter(WhatsappChat.id.in_(chat_ids))
+        llamadas.append((sorted(chat_ids), all(cust_id == NUEVO for (cust_id,) in duenos)))
+
+    monkeypatch.setattr(live, "publish_assigned", publicar)
+    return llamadas
+
+
 class TestAltaQueTerminaDespues:
     """The create answered `gbp_incierto`: its claim keeps the chat, and whoever ends it links it."""
 
@@ -468,3 +483,48 @@ class TestAltaQueTerminaDespues:
         self._correr(db)
         assert db.get(AltaClienteEnCurso, DOCUMENTO) is None
         assert _chat(db, bandeja["suelto"].id).cust_id is None
+
+
+class TestAvisoALasOtrasPantallas:
+    """The automatic link tells the open inboxes and top bars, like the link made by hand (review A2)."""
+
+    _incierta = TestAltaQueTerminaDespues._incierta
+    _fila_gbp = TestAltaQueTerminaDespues._fila_gbp
+    _correr = TestAltaQueTerminaDespues._correr
+
+    def test_the_create_tells_every_line_of_the_number(self, crear, db, bandeja, vincular, avisos) -> None:
+        otro = _en_otra_linea(db, bandeja)
+        ids = sorted([bandeja["suelto"].id, otro.id])
+        assert crear(whatsapp_chat_id=bandeja["suelto"].id).status_code == 201
+        assert avisos == [(ids, True)]
+
+    def test_the_worker_tells_it(self, crear, db, bandeja, vincular, gbp, erp, avisos) -> None:
+        chat_id = bandeja["suelto"].id
+        self._incierta(crear, gbp, bandeja["suelto"])
+        erp.filas = [self._fila_gbp()]
+        self._correr(db)
+        assert avisos == [([chat_id], True)]
+
+    def test_the_resolution_tells_it(
+        self, client, auth_headers, crear, db, bandeja, vincular, gbp, erp, avisos
+    ) -> None:
+        chat_id = bandeja["suelto"].id
+        self._incierta(crear, gbp, bandeja["suelto"])
+        erp.filas = [self._fila_gbp()]
+        cuerpo = {"documento": DOCUMENTO, "accion": "vincular", "cust_id": NUEVO}
+        r = client.post(f"{URL}/pendiente/resolver", json=cuerpo, headers=auth_headers)
+        assert r.status_code == 200, r.text
+        assert avisos == [([chat_id], True)]
+
+    def test_nothing_linked_tells_nobody(self, crear, db, bandeja, avisos) -> None:
+        assert crear(whatsapp_chat_id=bandeja["suelto"].id).status_code == 201  # no permission to link
+        assert avisos == []
+
+    def test_a_notice_that_fails_never_fails_the_create(self, crear, db, bandeja, vincular, monkeypatch) -> None:
+        def falla(*_a):
+            raise RuntimeError("boom")
+
+        monkeypatch.setattr(live, "publish_assigned", falla)
+        r = crear(whatsapp_chat_id=bandeja["suelto"].id)
+        assert r.status_code == 201 and r.json()["odoo_estado"] == "creado"
+        assert _chat(db, bandeja["suelto"].id).cust_id == NUEVO

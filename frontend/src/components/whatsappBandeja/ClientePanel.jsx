@@ -143,9 +143,10 @@ function OtrosChats({ chats, onElegir }) {
  * its purchases and calls when the user may see Métricas por fuera, its other chats and "Desvincular". An unlinked
  * chat shows the customer search to link it, "Crear cliente" (preloaded from the chat, linked by itself), Prospecto, Descartar and "Marcar como interno". Under 1180 px it is a
  * drawer (`abierto`, `onCerrar`); on a phone (`hoja`, B5) a bottom sheet with the linked customer in tabs. `onCambio`
- * reloads the chat and the list after a change.
+ * reloads the chat and the list after a change; `onRevisar` only the chat, while a create of its customer goes on (its
+ * link reaches the list by itself).
  */
-export default function ClientePanel({ id, detalle, abierto, onCerrar, onCambio, onElegir, ahora, hoja = false }) {
+export default function ClientePanel({ id, detalle, abierto, onCerrar, onCambio, onRevisar, onElegir, ahora, hoja = false }) {
   const ids = useId();
   const { tienePermiso } = usePermisos();
   const [ocupado, setOcupado] = useState(false);
@@ -278,9 +279,9 @@ export default function ClientePanel({ id, detalle, abierto, onCerrar, onCambio,
   // The create of this chat's number still going on, whoever started it (the backend takes no other): asked again until
   // it ends.
   const enCurso = chat.cust_id ? null : (detalle.alta_pendiente ?? null);
-  const recargarChat = useRef(onCambio);
+  const recargarChat = useRef(onRevisar);
   useEffect(() => {
-    recargarChat.current = onCambio;
+    recargarChat.current = onRevisar;
   });
   const esperandoAlta = enCurso !== null;
   useEffect(() => {
