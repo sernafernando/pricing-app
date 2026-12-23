@@ -49,10 +49,8 @@ BANNED, BANNED_PC, BANNED_EMPTY, BANNED_KIT = 210, 211, 212, 213  # in the "Sin 
 BANNED_ON_SALE = 214  # in the list, and published all the same
 
 
-def _fill(conn, *, extra: bool = True) -> None:
+def _fill(conn) -> None:
     fill(conn)
-    if not extra:
-        return
     product(conn, UNLIMITED, 358, "USD", STOCK_SENTINEL, 47)
     product(conn, UNLIMITED_IN_FULL, 40, "USD", STOCK_SENTINEL, 60)
     publication(conn, "MLA201", UNLIMITED_IN_FULL, "UP201")
@@ -133,7 +131,9 @@ class TestUnlimitedStock:
         assert response.status_code == 200
         sheet = load_workbook(BytesIO(response.content)).active
         lines = [[cell.value for cell in line] for line in sheet.iter_rows()]
-        assert any(f"C{UNLIMITED}" in line for line in lines)
+        header = next(line for line in lines if "Stock ERP" in line)
+        row = dict(zip(header, next(line for line in lines if f"C{UNLIMITED}" in line)))
+        assert [row[c] for c in ("Stock ERP", "Stock total", "Valor ERP USD", "Valor total ARS")] == [None] * 4
         assert not any(isinstance(v, (int, float)) and v >= STOCK_SENTINEL for line in lines for v in line)
 
     def test_an_old_photo_with_that_number_adds_no_average(self, session) -> None:
@@ -162,6 +162,15 @@ class TestNotPublished:
 
     def test_one_that_is_published_is_not_said_to_be_unpublished(self, client, auditor) -> None:
         assert rows(client, auditor)[BANNED_ON_SALE]["not_published"] is False
+
+    def test_the_stock_without_an_active_publication_is_the_rows_that_say_so(self, client, auditor) -> None:
+        # owner's side, 23/12: it counts the ones not to be published too; their row says "No se publica"
+        body = audit(client, auditor, limit=200)
+        idle = [r for r in body["rows"] if r["total"]["unidades"] > 0 and not r["publicacion_activa"]]
+        assert {BANNED, BANNED_PC} <= {r["product_item_id"] for r in idle}
+        assert UNLIMITED not in {r["product_item_id"] for r in idle}
+        assert body["kpis"]["productos_sin_publicacion_activa"] == len(idle)
+        assert body["kpis"]["valor_sin_publicacion_activa"]["usd"] == sum(r["total"]["usd"] or 0 for r in idle)
 
     def test_the_filters_reach_it(self, client, auditor) -> None:
         assert BANNED in rows(client, auditor, product_stock="con_stock")

@@ -578,7 +578,9 @@ class Row:
     summary: Summary = EMPTY_SUMMARY
     average: Optional["Average"] = None  # its ERP + Full + its variants' Full in base units (`add_rotation`)
     whole: Optional["Whole"] = None  # the whole product's rotation figures, whatever the filter (`add_rotation`)
-    not_published: bool = False  # in the "Sin MLA" ban list: its stock counts, it is not to be published
+    # In the "Sin MLA" ban list and with no publication of its own: its stock counts, it is not to be published. Only
+    # told when no publication filter is on; a ban-listed product that is published all the same reads False.
+    not_published: bool = False
     group: Optional["GroupKeys"] = None  # its base product's brand and category (`add_groups`)
     # False: the base product itself does not pass the filter's products (`PublicationFilter.products`), only some
     # variant does, so its own fuera sales are not the row's.
@@ -686,11 +688,17 @@ def _products(db: Session, ids: Iterable[int]) -> dict[int, Product]:
         return {}
     rows = db.execute(catalog_products_select(ids)).all()
     return {
-        r[0]: Product(
-            *(r[0], r[1], r[2], r[3], _erp_stock(r[4]), r[5], moneda_de(r[6])),
-            unlimited_stock=r[4] if is_unlimited(r[4]) else None,
+        item: Product(
+            item_id=item,
+            codigo=codigo,
+            descripcion=descripcion,
+            marca=marca,
+            stock=_erp_stock(stock),
+            costo=costo,
+            moneda=moneda_de(moneda),
+            unlimited_stock=stock if is_unlimited(stock) else None,
         )
-        for r in rows
+        for item, codigo, descripcion, marca, stock, costo, moneda in rows
     }
 
 

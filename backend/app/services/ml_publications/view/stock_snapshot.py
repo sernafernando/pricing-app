@@ -59,7 +59,8 @@ class Averages:
 
 def averages(db: Session, items: Iterable[int], today: date) -> Averages:
     """The average ERP and Full stock of `items` over the days photographed in the last `WINDOW_DAYS` days.
-    GBP's "does not control stock" number, which old photos hold as units, adds none."""
+    GBP's "does not control stock" number, which the photos keep as GBP has it (`take`), adds no units: the audit shows
+    that stock as unknown, and its average is its Full."""
     since = today - timedelta(days=WINDOW_DAYS - 1)
     window = (S.fecha >= since, S.fecha <= today)
     dias = db.execute(select(func.count(func.distinct(S.fecha))).where(*window)).scalar_one()
