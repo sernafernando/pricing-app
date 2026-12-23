@@ -88,7 +88,7 @@ def test_a_tactical_with_only_that_operation_is_voided_whole(db, engine, modo, f
 
     assert _vivos(engine, pedido) == 0
     assert _estado(engine, tactical_id) == "anulado"
-    assert [(s["tactical_id"], s["review_reason"]) for s in salida["anulados"]] == [(tactical_id, None)]
+    assert [s["tactical_id"] for s in salida["anulados"]] == [tactical_id]
     assert salida["a_revisar"] == []
     motivos = {m for (m,) in _sql(engine, "SELECT comentario FROM auditoria WHERE tipo_accion::text ILIKE '%anulad%'")}
     assert motivos == {f"Pedido OC-{pedido} {estado}: no se compra"}
@@ -132,7 +132,8 @@ def test_what_was_collected_is_not_touched_even_by_the_worker(db, engine) -> Non
     for pedido in (con_factura, por_total, espera):
         salida = _sacar(db, pedido)
         assert salida["anulados"] == []
-        assert [s["review_reason"] for s in salida["a_revisar"]] == ["collected"]
+        assert len(salida["a_revisar"]) == 1
+        assert [s.review_reason for s in order_sell_ins.of_order(db, pedido)] == ["collected"]
     _correr(db, con_factura, por_total, espera)
 
     assert (bw.generadas(engine), _lineas(db, tactical_id)) == antes

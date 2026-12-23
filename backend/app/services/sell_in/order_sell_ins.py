@@ -18,7 +18,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Iterable
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from decimal import Decimal
 from typing import Optional
 
@@ -208,8 +208,8 @@ def void_for_order(db: Session, order: PedidoCompra, user_id: int, reason: Optio
     for tactical_id in sorted(lines):
         _take_out_of_tactical(db, tactical_id, lines[tactical_id], user_id, comment)
     return {
-        "anulados": [_json(r) for r in voided],
-        "a_revisar": [_json(r) for r in rows if r.review_reason is not None],
+        "anulados": [_ref(r) for r in voided],
+        "a_revisar": [_ref(r) for r in rows if r.review_reason is not None],
     }
 
 
@@ -244,7 +244,7 @@ def move_to_order(
         moved = {"tactical_id": tactical_id, "pedido_compra_id": replacement.id}
         before = {"tactical_id": tactical_id, "pedido_compra_id": order.id}
         tacticals._audit(db, TipoAccion.TACTICAL_EDITADO, user_id, moved, comment, before)
-    return [_json(r) for r in rows]
+    return [_ref(r) for r in rows]
 
 
 # --- steps --------------------------------------------------------------------------------------------------------
@@ -388,5 +388,7 @@ def _renumber(db: Session, tactical_id: int) -> None:
     db.flush()
 
 
-def _json(row: OrderSellIn) -> dict:
-    return {k: str(v) if isinstance(v, Decimal) else v for k, v in asdict(row).items()}
+def _ref(row: OrderSellIn) -> dict:
+    """What the operation's event keeps: which one, never its values, since every reader of the operation gets its
+    events. The audit rows hold the rest."""
+    return {"kind": row.kind, "id": row.id, "tactical_id": row.tactical_id}

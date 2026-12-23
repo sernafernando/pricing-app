@@ -11,6 +11,7 @@ import pytest
 
 from app.models.pedido_compra import PedidoCompra
 from app.models.sell_in import SellInBonoMarca, SellInCompra
+from app.services import pedidos_service
 from tests.routers.test_sell_in_operaciones import (  # noqa: F401 - fixtures
     _body,
     _message,
@@ -252,11 +253,25 @@ def test_a_deadlock_with_another_writer_asks_to_retry(client, db, compras, pedid
 
 
 def test_who_only_reads_orders_does_not_get_their_sell_in(
-    client, rol_admin, grant_permiso, gestor, productos, pedidos
+    client, rol_admin, grant_permiso, gestor, admin_user, productos, pedidos, db
 ) -> None:
-    (pedido,) = pedidos("aprobado")
-    client.post(COMPRAS, json=_body(pedido_compra_ids=[pedido.id]), headers=gestor)
+    vigente, cancelado, corregido = pedidos("aprobado", "aprobado", "aprobado")
+    for pedido in (vigente, cancelado, corregido):
+        client.post(COMPRAS, json=_body(pedido_compra_ids=[pedido.id], monto_total="7654.00"), headers=gestor)
+    pedidos_service.transicionar(
+        db, pedido_id=cancelado.id, accion="cancelar_aprobado", user_id=admin_user.id, motivo="no va"
+    )
+    pedidos_service.corregir_pedido(
+        db,
+        pedido_original_id=corregido.id,
+        cambios={"observaciones": "otra"},
+        motivo_correccion="estaba mal",
+        user_id=admin_user.id,
+    )
+    db.commit()
     grant_permiso(rol_admin, "administracion.ver_ordenes_compra")
 
-    r = client.get(f"{PEDIDOS}/{pedido.id}", headers=gestor)
-    assert (r.status_code, r.json()["sell_ins"]) == (200, [])
+    for pedido in (vigente, cancelado, corregido):
+        r = client.get(f"{PEDIDOS}/{pedido.id}", headers=gestor)
+        assert (r.status_code, r.json()["sell_ins"]) == (200, [])
+        assert "7654" not in r.text  # nor in the events, which name the sell in without its values
