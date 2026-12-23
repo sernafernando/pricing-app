@@ -3,8 +3,8 @@
 A promo price set or moved in Mercado Libre changes what the buyer pays, but ML sends no `prices` / `sale_price`
 notification for it, so those rows could stay at the price before the change (owner 2026-12-17, MLA1211214965: the
 campaign went 47999 -> 57000 two minutes after the sale price was stored at 47999, and it stayed at 47999). The
-trigger is the change-log row of an active promotion (a real change, never a first sighting or an unchanged body); it queues
-`prices` + `sale_price` for that item in the ml_publications refresh queue. The refresh it queues never queues
+trigger is the change-log row of an active promotion (a real change, never a first sighting or an unchanged body); it
+queues `prices` + `sale_price` for that item in the ml_publications refresh queue. The refresh it queues never queues
 another one (only the promotions resource triggers it).
 
 Called from `store._log_change`, inside the store's transaction, in a SAVEPOINT: a queue problem never costs the

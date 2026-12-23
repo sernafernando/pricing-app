@@ -16,6 +16,7 @@ import pytest
 from sqlalchemy import text
 
 from app.core.config import settings
+from app.services.ml_publications import queue
 from app.services.ml_publications.queue import LANE_MANUAL, LANE_NOTIFICATION, EnqueueEntry, claim, enqueue
 from tests.services.ml_publications.conftest import subresource_body, subresource_call
 from tests.workers.handlers.test_ml_publications_bundle_policy import (
@@ -281,13 +282,13 @@ SALE_PRICE = subresource_body("sale_price", "sale_price_started_MLA2146576013")
 WITH_PRICES = {"bundle_resources": ["core", "promotions", "prices", "sale_price"], "promotions__enabled": True}
 
 
-def ml(promotions, *, limited=None):
-    """ML for a promotions + prices walk; `limited` is a path ending that answers 429."""
+def ml(promotions, *, limited=None, status=429):
+    """ML for a promotions + prices walk; `limited` is a path ending that answers `status`."""
 
     def responder(request, call):
         path = request.url.path
         if limited and path.endswith(limited):
-            return json_response({"message": "too many"}, status=429, headers={"Retry-After": "1"})
+            return json_response({"message": "too many"}, status=status, headers={"Retry-After": "1"})
         if path == "/items/bulk":
             return bulk_responder(request, call)
         if path.endswith("/prices"):
@@ -366,6 +367,17 @@ class TestPriceReadsAfterAPromotionChange:
 
         assert queue_row(env, ITEM)["resources"] == ["description", "prices", "sale_price"]
         assert 50 < seconds_to_due(env) <= 60  # the 1 s of the 429 does not shorten the settle wait
+
+    def test_another_resource_that_fails_does_not_shorten_the_settle_wait(self, env, monkeypatch) -> None:
+        monkeypatch.setattr(queue, "_backoff_seconds", lambda attempts, rng: 30.0)  # the shortest first backoff
+        enable_refresh(**{**WITH_PRICES, "bundle_resources": [*WITH_PRICES["bundle_resources"], "description"]})
+        walk(CANDIDATES, ITEM)
+
+        walk(started_campaign(), ITEM, resources=("promotions", "description"), limited="/description", status=500)
+
+        row = queue_row(env, ITEM)
+        assert (row["resources"], row["attempts"]) == (["description", "prices", "sale_price"], 1)
+        assert 50 < seconds_to_due(env) <= 60
 
     @pytest.mark.parametrize("lane", [LANE_MANUAL, LANE_NOTIFICATION])
     def test_a_notice_that_lands_while_the_promos_are_read_is_not_lost(self, env, lane) -> None:

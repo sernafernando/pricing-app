@@ -346,7 +346,8 @@ def complete(
                 text(
                     _UPDATE_OWNED_SQL.format(
                         assignments=f"resources = CAST(:resources AS text[]), attempts = :attempts, "
-                        f"last_error = :error, not_before = now() + (:delay * interval '1 second'), "
+                        f"last_error = :error, "
+                        f"not_before = GREATEST(not_before, now() + (:delay * interval '1 second')), "
                         f"parked_at = CASE WHEN :parked THEN now() ELSE parked_at END, {_CLEAR_CLAIM}"
                     )
                 ),
@@ -396,7 +397,8 @@ def release(
         _UPDATE_OWNED_SQL.format(
             assignments=f"not_before = GREATEST(not_before, :not_before), "
             f"resources = CASE WHEN :narrow AND version = :version THEN ARRAY("
-            f"SELECT x FROM unnest(resources) AS x WHERE x <> ALL(CAST(:claimed AS text[])) UNION SELECT unnest(CAST(:resources AS text[])) ORDER BY 1) "
+            f"SELECT x FROM unnest(resources) AS x WHERE x <> ALL(CAST(:claimed AS text[])) "
+            f"UNION SELECT unnest(CAST(:resources AS text[])) ORDER BY 1) "
             f"ELSE resources END, {_CLEAR_CLAIM}"
         )
     )
