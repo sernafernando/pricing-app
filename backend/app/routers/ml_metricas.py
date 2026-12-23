@@ -80,11 +80,13 @@ from app.services.ml_daily_metrics.acceso_canal import (  # noqa: F401 (re-expor
     can_see_margin as _can_see_margin,
 )
 from app.services.ml_daily_metrics import visibilidad as vis
-from app.services.ml_publications.view.filters import FilterError, normalize_q
+from app.services.ml_publications.view import stock_audit
+from app.services.ml_publications.view.filters import FilterError, PublicationFilter, normalize_q
 from app.services.ml_promotions_service import (
     KNOWN_PROMOTION_TYPES,
     fetch_mlas_by_promo_name,
     fetch_mlas_with_active_promo_type,
+    fetch_mlas_with_started,
 )
 from app.services.promo_filter_resolver import resolve_promo_term
 from app.services.ml_daily_metrics.periodo import resolve_period
@@ -143,6 +145,8 @@ TP_SOLO_DENY_CSV = frozenset({"Total Gauss", *SELL_CSV_HEADER, *COUPON_CSV_HEADE
 logger = logging.getLogger(__name__)
 # The code Publicaciones ML answers when the promotions database cannot resolve a `promo:` search.
 PROMO_SEARCH_UNAVAILABLE = "filtro_no_disponible"
+# "Promo aplicada", the Auditoría de stock's filter: with a started promotion, or without one.
+PROMO_APLICADA = ("con", "sin")
 
 router = APIRouter(prefix="/ml-metricas", tags=["ML Métricas"])
 
@@ -767,6 +771,20 @@ def board_filter_tp(
         description="Costo TP en las operaciones de la tienda TP-Link (clave tplink): el total, el markup y el markup "
         "c/ SO de esas operaciones usan el costo TP, y Total TP se informa aparte (requiere ml_metricas.ver_ganancia)",
     ),
+    promo_aplicada: Optional[str] = Query(
+        default=None,
+        description="con | sin: sólo lo vendido por publicaciones con (sin) una promoción iniciada; por fuera, de los "
+        "productos que tienen una así (filtro de la Auditoría de stock)",
+    ),
+    ocultar_sin_stock: bool = Query(
+        default=False,
+        description="Deja afuera los productos sin stock (ERP + Full en 0), como la Auditoría de stock",
+    ),
+    fuera_by_publication: bool = Query(
+        default=False,
+        description="Con canal=fuera: tienda, estado y tipo de publicación dejan las ventas de los productos que "
+        "tienen una publicación así (lo que lista la Auditoría de stock); sin esto no cambian las ventas por fuera",
+    ),
     current_user: Usuario = Depends(require_ver),
     db: Session = Depends(get_db),
     tp_solo: TpSolo = None,
@@ -777,6 +795,7 @@ def board_filter_tp(
     (`_fuera_gate`)."""
     tp_solo = _tp_solo_of(tp_solo, db, current_user)
     _fuera_gate(db, current_user, f, tp_solo)
+    f = _with_audit_scope(db, f, promo_aplicada, ocultar_sin_stock, fuera_by_publication)
     if tp_solo:
         return _tp_solo_filter(db, f)
     _figuras_gate(db, current_user, f)
@@ -793,6 +812,69 @@ def board_filter_tp(
             detail=f"Ver los costos de lista 8 requiere {_nombres(GANANCIA_CANAL[f.canal])}",
         )
     return replace(f, costos_tp=True, tp_store_ids=_tp_store_ids(db))
+
+
+def _with_audit_scope(
+    db: Session,
+    f: board.BoardFilter,
+    promo_aplicada: Optional[str],
+    ocultar_sin_stock: bool,
+    fuera_by_publication: bool,
+) -> board.BoardFilter:
+    """`f` with the Auditoría de stock's own filters resolved (`board.AuditScope`), as that screen resolves them: the
+    started promotions, and the products of its rows under the same publication filters. `f` itself when none is on.
+    422 on an unknown value; 503 when the promotions cannot be read, never the unfiltered figures."""
+    if promo_aplicada is not None and promo_aplicada not in PROMO_APLICADA:
+        raise HTTPException(
+            status_code=422, detail=f"promo_aplicada inválido: {promo_aplicada!r} ({' | '.join(PROMO_APLICADA)})"
+        )
+    by_publication = (
+        fuera_by_publication
+        and f.canal == "fuera"
+        and bool(f.stores or f.pub_status or f.pub_type or f.pub_status_exclude or f.pub_type_exclude)
+    )
+    if promo_aplicada is None and not ocultar_sin_stock and not by_publication:
+        return f
+    con = sin = None
+    if promo_aplicada is not None:
+        started = _started_promotions()
+        con, sin = (started, None) if promo_aplicada == "con" else (None, started)
+    promo_only = PublicationFilter(mla_scope=con, mla_exclude=sin)
+    shown = replace(
+        promo_only,
+        q=f.q,
+        stores=tuple(int(s) for s in f.stores if s != board.NO_STORE),
+        no_store=board.NO_STORE in f.stores,
+        status=f.pub_status,
+        status_exclude=f.pub_status_exclude,
+        listing=f.pub_type,
+        listing_exclude=f.pub_type_exclude,
+    )
+    fuera_products = None
+    if f.canal != "ml" and (promo_aplicada is not None or by_publication):
+        # On Todo the store, status and type narrow the ML sales only, as on Métricas.
+        fuera_products = stock_audit.filtered_products(db, replace(shown, q=None) if by_publication else promo_only)
+    return replace(
+        f,
+        audit=board.AuditScope(
+            products=stock_audit.stocked_products(db, shown) if ocultar_sin_stock else None,
+            fuera_products=fuera_products,
+            con_promo=con,
+            sin_promo=sin,
+        ),
+    )
+
+
+def _started_promotions() -> FrozenSet[str]:
+    try:
+        return frozenset(fetch_mlas_with_started())
+    except (RuntimeError, SQLAlchemyError) as exc:
+        logger.warning("Filtro de promo aplicada no disponible en Métricas ML: %s", exc)
+        raise api_error(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            PROMO_SEARCH_UNAVAILABLE,
+            "Filtro de promo aplicada no disponible temporalmente",
+        ) from exc
 
 
 def _alcance_vendedor(db: Session, user: Usuario, f: board.BoardFilter) -> board.BoardFilter:
