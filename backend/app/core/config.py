@@ -366,12 +366,14 @@ class Settings(BaseSettings):
     WABOT_TOKEN: Optional[str] = None
     WABOT_OWNER_TO: Optional[str] = None
 
-    # Anura call history (app/services/anura). The app NEVER requests the offline token (Anura disables the API when
-    # client_credentials is requested repeatedly): ANURA_REFRESH_TOKEN is that offline token, obtained once by hand.
-    # Unset ANURA_REFRESH_TOKEN / ANURA_CLIENT_ID / ANURA_CLIENT_PASSWORD = the `anura.llamadas` handler does nothing.
+    # Anura call history (app/services/anura). Unset ANURA_CLIENT_ID / ANURA_CLIENT_PASSWORD = the `anura.llamadas`
+    # handler does nothing. The worker renews the offline token by itself (`renovacion`, with hard limits: Anura
+    # disables the API when it is requested repeatedly), so ANURA_REFRESH_TOKEN is optional: one loaded by hand wins
+    # over the stored one. ANURA_RENOVAR_DIAS: session age to renew it ahead (Anura ended one at 20 days).
     ANURA_CLIENT_ID: Optional[str] = None
     ANURA_CLIENT_PASSWORD: Optional[str] = None
     ANURA_REFRESH_TOKEN: Optional[str] = None
+    ANURA_RENOVAR_DIAS: int = 18
     ANURA_API_URL: str = "https://api.anura.com.ar/GCAPI/rest"
     ANURA_TOKEN_URL: str = "https://sso.anura.com.ar/auth/realms/anura/protocol/openid-connect/token"
     # The Anura account name of the sales group: its incoming calls with no known answering extension are the

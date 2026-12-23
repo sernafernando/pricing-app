@@ -20,6 +20,7 @@ from app.api.deps import get_current_user
 from app.models.marca_pm import MarcaPM
 from app.models.marca_sub_pm import MarcaSubPM
 from app.routers import ml_metricas
+from app.services.anura import reproduccion
 from app.services.ml_daily_metrics import board
 from app.services.sell_out.resumen import Remanente
 from tests.services.ml_daily_metrics.test_board_canal_postgres import (  # noqa: F401 -- fixtures
@@ -125,7 +126,7 @@ class TestLlamadasDelVendedor:
         monkeypatch.setattr(ml_metricas.contacto_cliente, "contacto", lambda *_a, **_k: datos)
         monkeypatch.setattr(ml_metricas.contacto_cliente, "llamada_grabada", lambda *_a: True)
         # Past the scope the recording asks Anura: unconfigured here, so reaching it answers 503.
-        monkeypatch.setattr(ml_metricas.anura_acceso, "configurado", lambda: False)
+        monkeypatch.setattr(reproduccion.acceso, "configurado", lambda: False)
 
     def test_their_customer_gets_its_calls_and_another_sellers_none(self, vendedor_uno) -> None:
         propio = _get(vendedor_uno, f"{URL}/clientes/llamadas", canal="fuera", cliente=PROPIO)

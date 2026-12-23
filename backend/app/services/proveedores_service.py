@@ -18,11 +18,13 @@ from sqlalchemy.orm import Session, joinedload
 from starlette.concurrency import run_in_threadpool
 
 from app.core.logging import get_logger
+from app.models.partner_tax_status import SOURCE_SUPPLIER
 from app.models.proveedor import OrigenProveedor, Proveedor
 from app.models.proveedor_datos_fiscales import ProveedorDatosFiscales
 from app.models.rma_proveedor import RmaProveedor
 from app.models.tb_supplier import TBSupplier
 from app.services.afip_service import AfipService, AfipServiceError
+from app.services.partner_tax import registry, review
 
 logger = get_logger(__name__)
 
@@ -552,13 +554,22 @@ class ProveedoresService:
             for field, value in campos.items():
                 setattr(datos, field, value)
 
+            # The own tax registry keeps ARCA's answer per CUIT, and its review list any difference.
+            now = datetime.now(UTC)
+            with registry.best_effort(self.db, "the supplier's answer"):
+                registry.record_answer(self.db, prov.cuit, persona, source=SOURCE_SUPPLIER, now=now)
+                cuit = registry.normalize_cuit(prov.cuit)
+                if cuit:
+                    # With the switch off nothing would take a new row out of the list again.
+                    listed_only = not registry.read_config(self.db).enabled
+                    review.compare(self.db, [cuit], now=now, listed_only=listed_only)
+
             self.db.commit()
             self.db.refresh(datos)
 
             logger.info(
-                "AFIP consultado OK para proveedor=%d, cuit=%s, wsid=%s, condicion_iva=%s",
+                "AFIP consultado OK para proveedor=%d, wsid=%s, condicion_iva=%s",
                 proveedor_id,
-                prov.cuit,
                 wsid,
                 datos.condicion_iva,
             )
@@ -571,9 +582,8 @@ class ProveedoresService:
             self.db.commit()
             self.db.refresh(datos)
             logger.error(
-                "Error AFIP para proveedor=%d, cuit=%s: %s",
+                "Error AFIP para proveedor=%d: %s",
                 proveedor_id,
-                prov.cuit,
                 e.message,
             )
             raise

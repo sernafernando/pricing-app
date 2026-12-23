@@ -1,6 +1,6 @@
 """`anura.llamadas` (anura-etapa1 S1, S5): every 5 min on the main worker, no cron.
 
-A refused refresh token is logged and alerted ONCE and stops the polling; the app never asks for a new offline token.
+A refused refresh token is handed to `renovacion.renovar` (its rules: tests/services/anura/test_anura_renovacion_postgres).
 A network error or a failed call is retried on the next run. Nothing it reports carries a token."""
 
 from __future__ import annotations
@@ -8,6 +8,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
+from app.services.anura import renovacion
 from app.services.anura.client import AnuraError, AnuraRateLimitError, AnuraTokenError
 from app.workers.context import WorkerContext
 from app.workers.handlers import anura_llamadas as module
@@ -21,6 +22,8 @@ CONFIGURED = SimpleNamespace(
     ANURA_REFRESH_TOKEN="offline-refresh-secret",
     ANURA_API_URL="https://api.test/GCAPI/rest",
     ANURA_TOKEN_URL="https://sso.test/token",
+    ANURA_RENOVAR_DIAS=18,
+    is_dev_or_test=False,
 )
 
 
@@ -67,7 +70,7 @@ def test_registered_on_the_main_worker_every_five_minutes_in_its_own_thread() ->
 
 
 def test_without_anura_settings_it_does_nothing(monkeypatch) -> None:
-    monkeypatch.setattr(module, "settings", SimpleNamespace(**{**vars(CONFIGURED), "ANURA_REFRESH_TOKEN": None}))
+    monkeypatch.setattr(module, "settings", SimpleNamespace(**{**vars(CONFIGURED), "ANURA_CLIENT_PASSWORD": None}))
     handler = AnuraLlamadasHandler(client_factory=lambda tokens: (_ for _ in ()).throw(AssertionError("no client")))
     result = handler.run(_ctx())
     assert (result.success, result.detail) == (True, {"skipped": "anura_not_configured"})
@@ -79,22 +82,65 @@ def test_a_run_reports_what_the_sync_stored(monkeypatch) -> None:
     assert (result.success, result.detail) == (True, detail)
 
 
-def test_a_refused_token_alerts_once_and_stops_polling(monkeypatch) -> None:
+OK = {"nuevas": 1, "backfill_hasta": None, "backfill_completo": True}
+
+
+def _renovaciones(monkeypatch, estados: list[str]) -> list[str]:
+    """Answer each `renovar` with the next state; returns the refused tokens it was called with."""
+    pedidas: list[str] = []
+
+    def renovar(session_factory, config, *, rechazado, now, transport, alertar):
+        pedidas.append(rechazado)
+        return renovacion.Resultado(estados.pop(0))
+
+    monkeypatch.setattr(module.renovacion, "renovar", renovar)
+    return pedidas
+
+
+def test_a_refused_token_is_renewed_and_the_sync_resumes_in_the_same_run(monkeypatch) -> None:
     alerts: list[str] = []
-    outcomes: list = [AnuraTokenError("token", status=400)]
-    handler = _handler(monkeypatch, outcomes, alerts)
+    outcomes: list = [AnuraTokenError("token", status=400), dict(OK)]
+    pedidas = _renovaciones(monkeypatch, [renovacion.RENOVADA])
+
+    result = _handler(monkeypatch, outcomes, alerts).run(_ctx())
+
+    assert (result.success, result.detail) == (True, {**OK, "acceso_renovado_at": NOW.isoformat()})
+    assert pedidas == ["offline-refresh-secret"]
+    assert (outcomes, alerts) == ([], [])  # both syncs ran; a renewal that works tells nobody
+
+
+def test_while_it_cannot_renew_it_does_not_call_anura_and_resumes_when_it_can(monkeypatch) -> None:
+    outcomes: list = [AnuraTokenError("token", status=400), dict(OK)]
+    estados = [renovacion.FALLO, renovacion.ESPERA, renovacion.DETENIDA, renovacion.YA_RENOVADA]
+    _renovaciones(monkeypatch, estados)
+    handler = _handler(monkeypatch, outcomes, [])
 
     first = handler.run(_ctx())
-    second = handler.run(_ctx())
+    assert (first.success, first.error) == (False, "Anura token: HTTP 400")
+    for estado in (renovacion.ESPERA, renovacion.DETENIDA):
+        assert handler.run(_ctx()).detail == {"skipped": "anura_token_refused", "renovacion": estado}
+    assert len(outcomes) == 1  # the waiting runs never reached Anura
+    assert handler.run(_ctx()).success is True
+    assert outcomes == []
 
-    assert first.success is False
-    assert first.error == "Anura token: HTTP 400"
-    assert second.detail == {"skipped": "anura_token_refused"}
-    assert outcomes == []  # the second run never reached Anura
-    assert len(alerts) == 1
-    assert "ANURA_REFRESH_TOKEN" in alerts[0]
-    for text in (*alerts, first.error, str(first.detail)):
-        assert "offline-refresh-secret" not in text and "client-password-secret" not in text
+
+def test_the_refused_token_is_tried_again_after_a_day(monkeypatch) -> None:
+    # Anura may enable the client again: a plain refresh (never a new token) once a day finds out.
+    outcomes: list = [AnuraTokenError("token", status=401), dict(OK)]
+    _renovaciones(monkeypatch, [renovacion.DETENIDA])
+    handler = _handler(monkeypatch, outcomes, [])
+    handler.run(_ctx())
+    monkeypatch.setattr(handler, "_now", lambda: NOW + timedelta(hours=24))
+    ctx = WorkerContext(deadline=NOW + timedelta(hours=24, seconds=240))
+    assert handler.run(ctx).success is True
+
+
+def test_a_development_environment_never_requests_a_token(monkeypatch) -> None:
+    pedidas = _renovaciones(monkeypatch, [])
+    handler = _handler(monkeypatch, [AnuraTokenError("token", status=400)], [])
+    monkeypatch.setattr(module, "settings", SimpleNamespace(**{**vars(CONFIGURED), "is_dev_or_test": True}))
+    assert handler.run(_ctx()).success is False
+    assert pedidas == []
 
 
 def test_a_transient_error_is_retried_on_the_next_run_without_an_alert(monkeypatch) -> None:

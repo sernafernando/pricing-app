@@ -22,6 +22,7 @@ class MailBorrado(Base):
     de = Column(String(320), nullable=True)
     para = Column(JSON, nullable=False, default=list)
     cc = Column(JSON, nullable=False, default=list)
+    bcc = Column(JSON, nullable=True)
     asunto = Column(String(998), nullable=True)
     fecha = Column(DateTime(timezone=True), nullable=True)  # the mail's own date
     destino = Column(String(270), nullable=False)  # "papelera:<folder>" | "expunge" (gone for good)

@@ -6,7 +6,9 @@ from __future__ import annotations
 
 import pytest
 
+from app.models.mercadolibre_item_publicado import MercadoLibreItemPublicado
 from app.models.ml_coupon_campaign import MlCouponAssignment
+from app.models.ml_orders_ops import MlOrderItemOps
 from tests.routers.test_ml_publications_links import grant
 from tests.services.test_ml_coupon_campaigns_report import seed
 
@@ -338,3 +340,107 @@ def test_the_coupons_permission_cannot_pick_a_campaign(client, db, rol_admin, ad
     db.commit()
 
     assert _pick(client, admin_auth_headers, 1, 1996251).status_code == 403
+
+
+# ── Detail of "Cupón pagado por ML" (owner 22/12: "cómo hacemos para identificarlo llegado el caso?") ─────────────
+
+DETALLE = f"{BASE}/pagados-ml"
+
+
+def _paid_by_ml(db) -> None:
+    """ML-funded coupon sales: 1 and 3 of TP-Link, 2 of Gauss, 4 with a publication we do not know, 5 with items of both
+    stores; 6 is a coupon of ours."""
+    from tests.services.test_ml_coupon_campaigns_ml_mirror import GAUSS_STORE, sale, stores
+
+    stores(db)
+    ml = ("0", "5000")
+    sale(db, 1, [("MLA1", 2, "100000")], None, line=ml)
+    sale(db, 2, [("MLA9", 1, "160000")], None, line=ml, store=GAUSS_STORE)
+    sale(db, 3, [("MLA1", 1, "100000")], None, line=ml)
+    sale(db, 4, [("MLA404", 1, "70000")], None, line=ml)
+    sale(db, 5, [("MLA1", 1, "10000"), ("MLA9", 1, "20000")], None, line=ml)
+    sale(db, 6, [("MLA1", 1, "100000")], "15000", line=("15000", "15000"))
+    db.flush()
+    db.query(MercadoLibreItemPublicado).filter_by(mlp_publicationID="MLA404").delete()
+    db.query(MlOrderItemOps).filter_by(item_id="MLA9").update({"title": "Router de prueba"})
+
+
+def test_the_ml_paid_detail_lists_each_stores_sales_and_equals_its_row(
+    client, db, rol_admin, admin_auth_headers
+) -> None:
+    _paid_by_ml(db)
+    grant(db, rol_admin, ML_ADS, GANANCIA, CUPONES)
+    db.commit()
+
+    def detail(**params) -> dict:
+        res = client.get(DETALLE, headers=admin_auth_headers, params={**RANGE, **params})
+        assert res.status_code == 200
+        return res.json()
+
+    everything = detail()
+    assert (everything["total"], [s["order_id"] for s in everything["sales"]]) == (5, [5, 4, 3, 2, 1])
+    # The sales with no store come last; the counts and the gross are those of each store's row of the table.
+    assert everything["stores"] == [
+        {"tienda": "Gauss", "orders": 1, "gross": 160000.0},
+        {"tienda": "TP-Link", "orders": 2, "gross": 300000.0},
+        {"tienda": None, "orders": 2, "gross": 100000.0},
+    ]
+    sections = client.get(f"{BASE}/campanias", headers=admin_auth_headers, params=RANGE).json()["sections"]
+    rows = {s["tienda"]: r for s in sections for r in s["rows"] if r["kind"] == "pagado_ml"}
+    assert {s["tienda"]: (s["orders"], s["gross"]) for s in everything["stores"]} == {
+        tienda: (r["orders"], r["gross"]) for tienda, r in rows.items()
+    }
+
+    [gauss] = detail(tienda="Gauss")["sales"]
+    assert (gauss["order_id"], gauss["tienda"], gauss["gross"], gauss["units"]) == (2, "Gauss", 160000.0, 1)
+    assert gauss["sold_at"].startswith("2026-12-06T15:00:00")
+    assert gauss["items"] == [{"item_id": "MLA9", "title": "Router de prueba"}]
+    unknown = detail(sin_tienda=True)
+    assert (unknown["total"], [s["order_id"] for s in unknown["sales"]]) == (2, [5, 4])
+    assert [i["item_id"] for i in unknown["sales"][0]["items"]] == ["MLA1", "MLA9"]
+    # The stores are always every store's, so a filter never hides the others.
+    assert unknown["stores"] == everything["stores"]
+
+
+def test_the_ml_paid_detail_is_paginated(client, db, rol_admin, admin_auth_headers) -> None:
+    _paid_by_ml(db)
+    grant(db, rol_admin, ML_ADS, GANANCIA, CUPONES)
+    db.commit()
+
+    def page(number: int) -> dict:
+        params = {**RANGE, "page": number, "page_size": 2}
+        return client.get(DETALLE, headers=admin_auth_headers, params=params).json()
+
+    assert [[s["order_id"] for s in page(n)["sales"]] for n in (1, 2, 3, 4)] == [[5, 4], [3, 2], [1], []]
+    assert (page(3)["total"], page(3)["page"], page(3)["page_size"]) == (5, 3, 2)
+
+
+def test_a_tp_link_only_user_gets_only_its_stores_ml_paid_sales(client, db, rol_admin, admin_auth_headers) -> None:
+    _paid_by_ml(db)
+    grant(db, rol_admin, CUPONES, "tplink.solo")
+    db.commit()
+
+    for asked in ({}, {"tienda": "Gauss"}, {"sin_tienda": True}):
+        body = client.get(DETALLE, headers=admin_auth_headers, params={**RANGE, **asked}).json()
+        assert [s["order_id"] for s in body["sales"]] == [3, 1]
+        assert body["stores"] == [{"tienda": "TP-Link", "orders": 2, "gross": 300000.0}]
+
+
+def test_the_ml_paid_detail_has_the_permissions_and_limits_of_the_campaigns_table(
+    client, db, rol_admin, admin_auth_headers
+) -> None:
+    _paid_by_ml(db)
+    db.commit()
+    assert client.get(DETALLE, headers=admin_auth_headers, params=RANGE).status_code == 403
+    grant(db, rol_admin, CUPONES)  # no store lock: every store needs all of ML Ads
+    db.commit()
+    assert client.get(DETALLE, headers=admin_auth_headers, params=RANGE).status_code == 403
+    grant(db, rol_admin, ML_ADS, GANANCIA)
+    db.commit()
+    for wrong in (
+        {"desde": "2026-12-31", "hasta": "2026-12-01"},
+        {"desde": "2025-01-01", "hasta": "2026-12-31"},
+        {**RANGE, "page_size": 101},
+        {**RANGE, "page": 0},
+    ):
+        assert client.get(DETALLE, headers=admin_auth_headers, params=wrong).status_code == 422

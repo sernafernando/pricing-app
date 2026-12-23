@@ -8,8 +8,7 @@ Callers (frontend; MCP `lectura.py` keeps the same permissions; no script, worke
   (`produccion.ver_combos`) read them and sync; components on click.
 - `/produccion-banlist` (GET), `/produccion-prearmado` (GET): /pedidos-preparacion on mount; the MCP asks
   `ordenes.ver_preparacion`. Marking pre-armed: the tab's button, `produccion.marcar_prearmado`. The banlist writes
-  already asked for an admin. `POST /produccion-prearmado/limpiar-desaparecidos` is unreachable (the earlier
-  `POST /produccion-prearmado/{item_id}` takes the path and answers 422), so it is gated through that route.
+  already asked for an admin.
 - `/codigos-postales/*`: the Códigos postales tab (`envios_flex.ver_codigos_postales`), which also edits and imports.
 - `/logisticas`, `/transportes`: read by the Envíos Flex, Etiquetas ML, Export and Pistoleado tabs and
   /config-operaciones; written by Envíos Flex's Logísticas modal (`envios_flex.gestionar_logisticas`) and
@@ -35,6 +34,7 @@ from app.api.endpoints._permisos_preparacion import (
     PERMISOS_TRANSPORTES_LECTURA,
 )
 from app.api.endpoints.offsets_ganancia._permisos import PERMISOS_BUSCAR_PRODUCTOS_ERP
+from app.main import app
 
 ADMIN = "admin"  # only an admin (`get_current_admin`)
 PENDIENTES = [PERMISO_PEDIDOS_EXPORT]
@@ -92,6 +92,13 @@ def test_a_user_without_any_of_its_screens_gets_403(client, auth_headers, metodo
     r = llamar(client, auth_headers, metodo, url, body, IDS_FALSOS)
     assert r.status_code == 403, (metodo, url, r.status_code, r.text[:200])
     assert r.json()["error"]["code"] == "INSUFFICIENT_PERMISSIONS"
+
+
+def test_the_unreachable_prearmado_cleanup_is_gone():
+    """`POST /produccion-prearmado/{item_id}` took its path (422) and no screen, script or cron called it."""
+    rutas = app.openapi()["paths"]
+    assert "post" in rutas["/api/produccion-prearmado/{item_id}"]
+    assert "/api/produccion-prearmado/limpiar-desaparecidos" not in rutas
 
 
 def test_the_cp_import_asks_the_tab_permission_too(client, auth_headers):

@@ -4,26 +4,23 @@ import api from '../../services/api';
 import ComposeAttachments from './ComposeAttachments';
 import ComposeEditor from './ComposeEditor';
 import EditorFirma from './EditorFirma';
+import RecipientsInput from './RecipientsInput';
 import { errorApi } from './errorApi';
+import { addressesOf, recipientsError, recipientsField } from './recipients';
 import styles from './Mail.module.css';
 import estilosFirma from './Firma.module.css';
 
 // Same logo and text: how a reopened draft finds which of the offered signatures it was saved with.
 const mismaFirma = (a, b) => Boolean(a && b) && (a.logo_url || null) === (b.logo_url || null) && a.contenido === b.contenido;
 
-const lista = (texto) =>
-  texto
-    .split(/[,;\s]+/)
-    .map((d) => d.trim())
-    .filter(Boolean);
-
 // CRM → Mail: write a new mail, a reply (`inicial` prefilled) or one of my drafts (`inicial.borrador_id`). A window
 // with its own header and close: the Mail page docks it bottom-right, and the floating dock that comes next reuses it.
 // Sending needs mail.escribir; the parent shows this only then. Saving a draft only needs mail.ver.
 export default function Redactar({ buzones, inicial, onCerrar, onEnviado, puedeEnviar = true, titulo = 'Nuevo mail' }) {
   const [buzonId, setBuzonId] = useState(inicial.buzon_id ?? buzones[0]?.id ?? '');
-  const [para, setPara] = useState((inicial.para || []).join(', '));
-  const [cc, setCc] = useState((inicial.cc || []).join(', '));
+  const [para, setPara] = useState(() => recipientsField(inicial.para));
+  const [cc, setCc] = useState(() => recipientsField(inicial.cc));
+  const [bcc, setBcc] = useState(() => recipientsField(inicial.bcc));
   const [asunto, setAsunto] = useState(inicial.asunto || '');
   const [cuerpo, setCuerpo] = useState(inicial.cuerpo || '');
   // S3: the formatted body (HTML), only while the message has formatting. It travels with the send; a draft keeps
@@ -86,13 +83,21 @@ export default function Redactar({ buzones, inicial, onCerrar, onEnviado, puedeE
   };
 
   const contenido = () => ({
-    para: lista(para),
-    cc: lista(cc),
+    para: addressesOf(para),
+    cc: addressesOf(cc),
+    bcc: addressesOf(bcc),
     asunto,
     cuerpo,
     ...(firma !== undefined ? { firma } : {}),
   });
   const formatPayload = bodyHtml ? { cuerpo_html: bodyHtml } : {};
+
+  // Sending or saving waits until every address is right: the API refuses the whole mail for a wrong one.
+  const conDestinatarios = (accion) => {
+    const error = recipientsError({ Para: para, CC: cc, CCO: bcc });
+    if (error) setMensaje({ tipo: 'error', texto: error });
+    else correr(accion);
+  };
 
   const correr = async (accion) => {
     setOcupado(true);
@@ -107,7 +112,7 @@ export default function Redactar({ buzones, inicial, onCerrar, onEnviado, puedeE
   };
 
   const guardar = () =>
-    correr(async () => {
+    conDestinatarios(async () => {
       if (borradorId) {
         await api.put(`/mail/borradores/${borradorId}`, contenido());
       } else {
@@ -129,7 +134,7 @@ export default function Redactar({ buzones, inicial, onCerrar, onEnviado, puedeE
   };
 
   const enviar = () =>
-    correr(async () => {
+    conDestinatarios(async () => {
       let data;
       if (borradorId) {
         await api.put(`/mail/borradores/${borradorId}`, contenido());
@@ -182,14 +187,9 @@ export default function Redactar({ buzones, inicial, onCerrar, onEnviado, puedeE
           ))}
         </select>
       </label>
-      <label className={styles.linea}>
-        <span className={styles.lineaEtiqueta}>Para</span>
-        <input aria-label="Para" className={styles.lineaInput} value={para} onChange={(e) => setPara(e.target.value)} />
-      </label>
-      <label className={styles.linea}>
-        <span className={styles.lineaEtiqueta}>CC</span>
-        <input aria-label="CC" className={styles.lineaInput} value={cc} onChange={(e) => setCc(e.target.value)} />
-      </label>
+      <RecipientsInput label="Para" value={para} onChange={setPara} />
+      <RecipientsInput label="CC" value={cc} onChange={setCc} />
+      <RecipientsInput label="CCO" value={bcc} onChange={setBcc} />
       <label className={styles.linea}>
         <span className={styles.lineaEtiqueta}>Asunto</span>
         <input aria-label="Asunto" className={styles.lineaInput} value={asunto} onChange={(e) => setAsunto(e.target.value)} />

@@ -337,6 +337,20 @@ UI_FILTERS: dict[str, ToolFilters] = {
         ),
     ),
     "crm_oportunidad": ToolFilters("CRM › Pipeline › oportunidad", (("Oportunidad", "oportunidad_id"),)),
+    "crm_llamadas": ToolFilters(
+        "CRM › Llamadas",
+        (
+            ("Desde", "desde"),
+            ("Hasta", "hasta"),
+            ("Cliente o número", "q"),
+            ("Dirección", "direccion"),
+            ("Quién", "quien"),
+            ("Resultado", "resultado"),
+            ("Tiempo hablado", "minimo_seg"),
+            ("Con grabación", "grabada"),
+        ),
+        other={"orden": "the sorted column", "descendente": "the sort direction"},
+    ),
     "crm_pipeline_metricas": ToolFilters(
         "CRM › Pipeline › Métricas", (("Desde", "desde"), ("Hasta", "hasta"), ("Vendedor", "usuario_id"))
     ),

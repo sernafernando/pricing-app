@@ -24,14 +24,18 @@ Muestra el mail de los buzones de la empresa que tenés asignados, con todas sus
 Con el permiso **Enviar mail** (mail.escribir):
 
 - **Responder** en un mail abierto arma la respuesta al mismo hilo, desde el mismo buzón. La ventana para escribir se abre abajo a la derecha, así seguís viendo el mail original; la **X** de su cabecera la cierra.
-- **Nuevo mail** escribe desde uno de tus buzones. Para y CC aceptan hasta 10 direcciones cada uno, separadas por coma.
+- **Nuevo mail** escribe desde uno de tus buzones. **Para**, **CC** y **CCO** aceptan hasta 10 direcciones cada uno.
+- Cada dirección queda separada en su propia ficha: escribila y tocá Enter, Tab, espacio, coma o punto y coma, o salí del campo. Si pegás varias juntas (también como `Ana Gómez <ana@ejemplo.com>`), se arma una ficha por cada una.
+- Para quitar una dirección tocá su **X**, o Backspace con el campo vacío para quitar la última. Doble clic en una dirección la corrige ahí mismo: Enter guarda el cambio y Escape lo descarta. Con el teclado, Shift+Tab llega a cada dirección: Enter la edita y Suprimir la quita.
+- Una dirección mal escrita queda en rojo. El mail no sale ni se guarda como borrador hasta que la corrijas o la quites, y el aviso te dice cuál es.
+- **CCO** (copia oculta): esas personas reciben el mail, pero los demás no las ven, tampoco en las respuestas. Vos las ves en **Enviados**, al lado de Para y CC; también las ve quien tenga asignado el mismo buzón. Siempre hace falta al menos una dirección en **Para**.
 - **Enviar** lo manda por el servidor de la empresa y aparece en **Enviados** en el momento. También guarda una copia en Enviados de Ferozo, que se ve en la web. Si esa copia falla, el mail igual sale, queda en Enviados de Pricing y te avisa.
 - Arriba del mensaje está la barra de **formato**: **Negrita**, **Cursiva**, **Lista con viñetas**, **Lista numerada** y **Link**. Marcá el texto y tocá el botón. Para un link, tocá la cadena, escribí la dirección (tiene que ser http:// o https://; si escribís solo `ejemplo.com` se completa con https://) y tocá **Aplicar** o Enter; Escape la cierra. Sin texto marcado, el link se agrega con la dirección como texto. Dejá la dirección vacía y tocá **Aplicar** para sacar el link.
 - El mail sale con formato y también en texto plano, para quien no ve el formato: las listas van con guiones o números y cada link lleva su dirección entre paréntesis.
 - El formato no se guarda en el borrador: al guardar queda solo el texto, y la ventana te lo avisa. Si enviás ese mismo mail sin cerrarlo, sale con formato.
 - **Adjuntar**, debajo del mensaje, suma archivos al mail nuevo o a la respuesta; podés elegir varios a la vez. Entran hasta 10 archivos y 10 MB en total: el contador al lado lo muestra. Si lo que elegiste se pasa, no se agrega ninguno y te dice por qué. La **X** de cada archivo lo quita. Mientras se envía no se pueden cambiar.
 - Los adjuntos no se guardan en el borrador: con archivos adjuntos, **Guardar borrador** queda apagado hasta que los quites. Un borrador que reabrís sí se puede enviar con adjuntos: agregalos y tocá **Enviar**.
-- **Guardar borrador** lo deja en **Borradores** para seguir después. Ahí también aparecen los borradores que armó tu asistente de IA (marcados **IA**): revisalos y enviálos vos.
+- **Guardar borrador** lo deja en **Borradores** para seguir después, con sus direcciones de Para, CC y CCO. Ahí también aparecen los borradores que armó tu asistente de IA (marcados **IA**): revisalos y enviálos vos.
 - Cada envío queda en la auditoría.
 - Si el cliente al que le escribiste tiene un WhatsApp sin responder, después de enviar te ofrece marcarlo como **Contactado por mail** con un clic (queda en la auditoría). Nunca se marca solo.
 

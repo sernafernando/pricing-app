@@ -14,6 +14,7 @@ from app.models.anura import AnuraLlamada
 from app.models.auditoria import Auditoria, TipoAccion
 from app.models.tb_customer import TBCustomer
 from app.routers import ml_metricas
+from app.services.anura import reproduccion
 from app.services.anura.client import AnuraError, Grabacion
 from tests.integration.test_ml_metricas_board_router import _grant
 
@@ -82,14 +83,14 @@ class FakeAudio:
 def anura(monkeypatch):
     fake = FakeAnura(Grabacion(url=AUDIO_URL, mime="audio/mpeg"))
     abiertas: list[str] = []
-    monkeypatch.setattr(ml_metricas.anura_acceso, "configurado", lambda: True)
-    monkeypatch.setattr(ml_metricas.anura_acceso, "cliente_web", lambda: fake)
+    monkeypatch.setattr(reproduccion.acceso, "configurado", lambda: True)
+    monkeypatch.setattr(reproduccion.acceso, "cliente_web", lambda: fake)
 
     def abrir(grabacion):
         abiertas.append(grabacion.url)
         return FakeAudio()
 
-    monkeypatch.setattr(ml_metricas, "abrir_audio", abrir)
+    monkeypatch.setattr(reproduccion, "abrir_audio", abrir)
     fake.abiertas = abiertas
     return fake
 
@@ -210,7 +211,7 @@ def test_an_anura_failure_is_502_without_the_url_and_not_audited(
         def falla(grabacion):
             raise AnuraError("audio", status=403)
 
-        monkeypatch.setattr(ml_metricas, "abrir_audio", falla)
+        monkeypatch.setattr(reproduccion, "abrir_audio", falla)
 
     resp = client.get(URL.format(1), params=PARAMS, headers=admin_auth_headers)
 
@@ -228,7 +229,7 @@ def test_failing_to_build_the_anura_client_is_502_and_not_audited(
     def sin_token():
         raise AnuraError("token", kind="OperationalError")
 
-    monkeypatch.setattr(ml_metricas.anura_acceso, "cliente_web", sin_token)
+    monkeypatch.setattr(reproduccion.acceso, "cliente_web", sin_token)
 
     resp = client.get(URL.format(1), params=PARAMS, headers=admin_auth_headers)
 
@@ -239,7 +240,7 @@ def test_failing_to_build_the_anura_client_is_502_and_not_audited(
 @pytest.mark.usefixtures("llamadas")
 def test_without_anura_configured_is_503(client, admin_auth_headers, db, rol_admin, anura, monkeypatch):
     _grant(db, rol_admin, FUERA, TODOS, ESCUCHAR)
-    monkeypatch.setattr(ml_metricas.anura_acceso, "configurado", lambda: False)
+    monkeypatch.setattr(reproduccion.acceso, "configurado", lambda: False)
     resp = client.get(URL.format(1), params=PARAMS, headers=admin_auth_headers)
     assert resp.status_code == 503
     assert anura.pedidas == []

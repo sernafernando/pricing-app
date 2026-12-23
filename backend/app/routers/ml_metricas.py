@@ -36,7 +36,7 @@ import logging
 import io
 from dataclasses import replace
 from decimal import Decimal
-from datetime import UTC, date, datetime
+from datetime import date, datetime
 from typing import Annotated, Any, Callable, Dict, FrozenSet, List, NamedTuple, Optional, Sequence, Tuple, Union
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
@@ -50,16 +50,13 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_current_user, require_permiso
 from app.core.exceptions import api_error
 from app.core.database import get_background_db, get_db
-from app.models.auditoria import Auditoria, TipoAccion, de_entidad
 from app.models.tb_customer import TBCustomer
 from app.models.tb_fiscal_class import TBFiscalClass
 from app.models.tb_state import TBState
 from app.models.usuario import Usuario
 from app.schemas.cliente_contacto import ContactoOut, VendedorClienteOut, datos_out
 from app.schemas.costo_si import CostoSiPayload
-from app.services.anura import acceso as anura_acceso
-from app.services.anura import contacto_cliente
-from app.services.anura.client import AnuraError, abrir_audio
+from app.services.anura import contacto_cliente, reproduccion
 from app.services.costo_si import columna, lote
 from app.services.ml_sales_query.params import parse_csv_ids, parse_csv_stores, parse_csv_strings
 from app.services.ml_daily_metrics import board, fuera, groups
@@ -1761,7 +1758,7 @@ def _cliente_visible(db: Session, f: board.BoardFilter, cliente: str) -> Optiona
     return int(codigo)
 
 
-PERMISO_ESCUCHAR_LLAMADAS = "clientes.escuchar_llamadas"
+PERMISO_ESCUCHAR_LLAMADAS = reproduccion.PERMISO_ESCUCHAR
 
 
 @router.get(
@@ -1787,40 +1784,12 @@ def get_board_cliente_llamada_grabacion(
     cust_id = _cliente_visible(db, f, cliente)
     if cust_id is None or not contacto_cliente.llamada_grabada(db, cust_id, anura_id):
         raise HTTPException(status_code=404, detail="Grabación no encontrada")
-    if not anura_acceso.configurado():
-        raise HTTPException(status_code=503, detail="Anura no está configurado")
-    try:
-        anura = anura_acceso.cliente_web()
-    except AnuraError as exc:  # the stored token could not be read, or the token was refused earlier
-        logger.warning("anura recording of call %s: %s", anura_id, exc)
-        raise HTTPException(status_code=502, detail="Anura no devolvió la grabación") from None
-    try:
-        grabacion = anura.grabacion(anura_id)
-        audio = abrir_audio(grabacion) if grabacion is not None else None
-    except AnuraError as exc:  # its text is the call and the status or exception type: never the URL
-        logger.warning("anura recording of call %s: %s", anura_id, exc)
-        raise HTTPException(status_code=502, detail="Anura no devolvió la grabación") from None
-    finally:
-        anura.close()
-    if audio is None:
-        raise HTTPException(status_code=404, detail="Grabación no encontrada")
-    try:
-        db.add(
-            Auditoria(
-                **de_entidad(TipoAccion.LLAMADA_ESCUCHADA, cust_id),
-                usuario_id=current_user.id,
-                tipo_accion=TipoAccion.LLAMADA_ESCUCHADA,
-                valores_nuevos={"anura_id": anura_id, "cliente": cliente},
-                fecha=datetime.now(UTC).replace(tzinfo=None),  # naive UTC, like the column's default
-            )
-        )
-        db.commit()
-    except Exception:
-        audio.close()
-        raise
-    db.close()  # the audio streams for minutes: no database connection held meanwhile (like export_board)
-    return StreamingResponse(
-        audio.chunks(), media_type=audio.mime, headers={"Cache-Control": "no-store", "Content-Disposition": "inline"}
+    return reproduccion.reproducir(
+        db,
+        anura_id,
+        usuario_id=current_user.id,
+        entidad=reproduccion.entidad(anura_id, [cust_id]),
+        valores={"cliente": cliente},
     )
 
 

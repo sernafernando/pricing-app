@@ -11,12 +11,11 @@ from datetime import UTC, datetime
 from pydantic import BaseModel, ConfigDict
 import logging
 import re
-import httpx
 import json
 from pathlib import Path
 from fastapi.responses import Response
 
-from app.core.database import get_db, get_async_db
+from app.core.database import get_db
 from app.api.deps import get_current_user, require_permiso
 from app.models.usuario import Usuario
 from app.models.sale_order_header import SaleOrderHeader, presente_en_gbp
@@ -594,40 +593,6 @@ def eliminar_override_direccion(
     logger.info(f"🗑️ Override de dirección eliminado para pedido {soh_id}")
 
     return {"mensaje": "Override eliminado, usando datos originales", "soh_id": soh_id}
-
-
-@router.post("/pedidos-simple/sincronizar", dependencies=[Depends(require_permiso(PERMISO_PEDIDOS_PENDIENTES))])
-async def sincronizar_pedidos(db: Session = Depends(get_async_db), current_user: Usuario = Depends(get_current_user)):
-    """
-    Sincroniza pedidos desde el Export 87 del ERP.
-    Llama al endpoint existente que ya tiene toda la lógica.
-    """
-    logger.info("🔄 Iniciando sincronización desde Export 87...")
-
-    try:
-        # Llamar al endpoint existente de sincronización
-        from app.core.config import settings
-
-        sync_url = settings.GBP_PARSER_URL.replace("/gbp-parser", "/pedidos-export/sincronizar-export-80")
-        async with httpx.AsyncClient(timeout=300.0) as client:
-            response = await client.post(sync_url)
-            response.raise_for_status()
-            data = response.json()
-
-        logger.info(f"✅ Sincronización completada: {data}")
-
-        return {
-            "mensaje": "Sincronización completada exitosamente",
-            "registros_obtenidos": data.get("registros_obtenidos", 0),
-            "detalle": data,
-        }
-
-    except httpx.HTTPError as e:
-        logger.error(f"❌ Error en sincronización: {e}")
-        raise HTTPException(500, f"Error en sincronización: {str(e)}")
-    except Exception as e:
-        logger.error(f"❌ Error inesperado: {e}", exc_info=True)
-        raise HTTPException(500, f"Error inesperado: {str(e)}")
 
 
 @router.get(
