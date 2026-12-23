@@ -111,10 +111,14 @@ def visible(lector: Lector, ahora: Optional[datetime] = None):
     if lector.todas_lineas:
         return propio
     ahora = ahora or datetime.now(timezone.utc)
-    concedido = exists().where(
+    return and_(or_(_linea_abierta(lector), and_(C.cust_id.isnot(None), con_acceso(lector, ahora))), propio)
+
+
+def con_acceso(lector: Lector, ahora: datetime):
+    """SQL condition on `C`: the user has a live grant on this chat's customer on its line (covering a colleague)."""
+    return exists().where(
         A.usuario_id == lector.usuario_id, A.cust_id == C.cust_id, A.phone_id == C.phone_id, _vigente(ahora)
     )
-    return and_(or_(_linea_abierta(lector), and_(C.cust_id.isnot(None), concedido)), propio)
 
 
 def linea_visible(lector: Lector, ahora: Optional[datetime] = None):
@@ -256,10 +260,8 @@ def otorgar(
     return acceso
 
 
-def revocar(
-    db: Session, usuario: Usuario, acceso_id: int, *, es_config: bool, ahora: Optional[datetime] = None
-) -> None:
-    """End a grant now. Only the line's owner or `whatsapp.config`. Audited; commits."""
+def revocar(db: Session, usuario: Usuario, acceso_id: int, *, es_config: bool, ahora: Optional[datetime] = None) -> int:
+    """End a grant now. Only the line's owner or `whatsapp.config`. Audited; commits. Answers whose grant it was."""
     ahora = ahora or datetime.now(timezone.utc)
     acceso = db.get(A, acceso_id)
     if acceso is None:
@@ -281,4 +283,6 @@ def revocar(
             valores_nuevos=None,
         )
     )
+    usuario_id = acceso.usuario_id
     db.commit()
+    return usuario_id

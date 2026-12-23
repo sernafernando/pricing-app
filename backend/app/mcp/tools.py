@@ -209,6 +209,7 @@ EXCLUDED_ROUTES: dict[str, str] = {
     "/api/whatsapp/lineas/duenios-posibles": WHATSAPP_PERSONAL,
     "/api/whatsapp/lineas/{phone_id}/familiares": WHATSAPP_PERSONAL,
     "/api/whatsapp/chats": WHATSAPP_PERSONAL,
+    "/api/whatsapp/unread-chats": WHATSAPP_PERSONAL,
     # The day's items name each WhatsApp chat's contact; the MCP reads the day's counters (crm_actividad) instead.
     "/api/crm/actividad/{fecha}/items": WHATSAPP_PERSONAL,
     "/api/whatsapp/chats/{chat_id}": WHATSAPP_PERSONAL,

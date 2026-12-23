@@ -311,10 +311,13 @@ def _auditar(db: Session, usuario_id: int, chat_id: int, antes: dict, despues: d
     )
 
 
-def vincular(db: Session, chat_id: int, cust_id: int, usuario_id: int) -> "cliente_contacto.DatosCliente":
+def vincular(
+    db: Session, chat_id: int, cust_id: int, usuario_id: int
+) -> "tuple[cliente_contacto.DatosCliente, list[int]]":
     """Link a chat's number to a GBP customer (a pending or prospect chat, or a discarded one). The phone is kept as
     the customer's contact (source whatsapp) when the customer lacks it. Audited. Commits and answers the customer's
-    effective contact data, read before the commit: a customer gone meanwhile is a 404 with nothing linked."""
+    effective contact data, read before the commit (a customer gone meanwhile is a 404 with nothing linked), and the
+    ids of every chat it linked, the number's on our other lines included."""
     chat = chat_individual(db, chat_id, usuario_id)
     if es_familiar(db, chat.phone_id, chat.peer_phone):
         raise ChatFamiliar()
@@ -361,8 +364,9 @@ def vincular(db: Session, chat_id: int, cust_id: int, usuario_id: int) -> "clien
     if datos is None:  # gone from the company 1 mirror since it was checked
         db.rollback()
         raise ContactoError("Cliente no encontrado", status=404)
+    ids = [c.id for c in chats]
     db.commit()
-    return datos
+    return datos, ids
 
 
 def _estado_previo(chat: WhatsappChat) -> dict:
@@ -424,11 +428,12 @@ def _restaurado(db: Session, chat: WhatsappChat, usuario_id: int, ahora: datetim
     }
 
 
-def desvincular(db: Session, chat_id: int, usuario_id: int, quitar_contacto: bool = False) -> None:
+def desvincular(db: Session, chat_id: int, usuario_id: int, quitar_contacto: bool = False) -> list[int]:
     """Unlink a chat and its number's chats on our other lines linked to the same customer: back to pending. The phone
     stays as the customer's contact (removed from there if wrong), unless `quitar_contacto` (the "Deshacer" right after
     a link): then only the chats that link linked are undone, each back to the state and note it had before, and the
-    contact that link added is removed too, never one the customer already had. Audited. Commits."""
+    contact that link added is removed too, never one the customer already had. Audited. Commits and
+    answers the ids of every chat it unlinked."""
     chat = chat_individual(db, chat_id, usuario_id)
     if chat.link_status != "vinculado":
         raise ContactoError("El chat no está vinculado", status=409)
@@ -460,7 +465,9 @@ def desvincular(db: Session, chat_id: int, usuario_id: int, quitar_contacto: boo
         if estado["link_status_note"]:
             despues["nota"] = estado["link_status_note"]
         _auditar(db, usuario_id, c.id, antes, despues)
+    ids = [c.id for c in chats]
     db.commit()
+    return ids
 
 
 def cambiar_estado(db: Session, chat_id: int, estado: str, nota: Optional[str], usuario_id: int) -> None:

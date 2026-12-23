@@ -38,6 +38,7 @@ vi.mock('../../services/api', async (importOriginal) => {
     '/ml-publications/view/mejores-ofertas/count': { pm_id: 17, count: 128, tienda_id: 57997 },
     '/ml-metricas/board': { kpis: { gross: { value: 187654321.5 } } },
     '/notificaciones/agrupadas': [],
+    '/mail/carpetas': [], // no mailbox
     '/notificaciones/stats': { total: 3, no_leidas: 3 },
     // The calendar icon at its widest: a count and the new-invitations dot.
     '/odoo/calendario/resumen': { hoy: 3, nuevos: 1, eventos_hoy: [], eventos_nuevos: [] },

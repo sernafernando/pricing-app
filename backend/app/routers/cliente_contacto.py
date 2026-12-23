@@ -21,6 +21,8 @@ from app.schemas.cliente_contacto import (
     datos_out,
 )
 from app.services import cliente_contacto as servicio
+from app.services import whatsapp_bandeja
+from app.services.whatsapp import live
 
 router = APIRouter(prefix="/clientes", tags=["clientes"])
 
@@ -93,4 +95,5 @@ def asignar_vendedor(
         servicio.asignar_vendedor(db, cust_id, datos.sm_id, user)
     except servicio.ContactoError as error:
         raise _rechazo(error) from error
+    live.publish_assigned(db, whatsapp_bandeja.ids_de_cliente(db, cust_id))
     return _respuesta(db, cust_id, user)

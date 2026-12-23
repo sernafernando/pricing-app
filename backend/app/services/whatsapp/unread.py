@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from typing import Dict, Sequence, Tuple
 
-from sqlalchemy import and_, case, false, func, or_, select, true
+from sqlalchemy import and_, case, exists, false, func, or_, select, true
 from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.orm import Session
 
@@ -64,6 +64,26 @@ def counts(db: Session, user_id: int, chat_ids: Sequence[int]) -> Dict[int, Tupl
         .where(c.id.in_(chat_ids))
     )
     return {chat_id: (n, marked) for chat_id, n, marked in rows if n or marked}
+
+
+def is_unread(db: Session, user_id: int):
+    """SQL condition on a query over the chats: the user has something unread there, or marked it by hand. The rule of
+    `counts`, stopping at the first message."""
+    c, m, r = WhatsappChat, WhatsappMessage, WhatsappChatRead
+    mine = select(r.last_read_message_id).where(r.user_id == user_id, r.chat_id == c.id).correlate(c).scalar_subquery()
+    marked = exists().where(r.user_id == user_id, r.chat_id == c.id, r.marked_unread.is_(True))
+    start = db.get(WhatsappUnreadStart, user_id)
+    if start is None:
+        return marked
+    unseen = exists().where(
+        m.chat_id == c.id,
+        m.id > start.start_message_id,
+        m.id > func.coalesce(mine, 0),
+        func.coalesce(m.ts, m.created_at) >= start.started_at,
+        m.from_me.is_(False),
+        m.revoked_at.is_(None),
+    )
+    return or_(marked, unseen)
 
 
 def mark_read(db: Session, user_id: int, chat_id: int, message_id: int) -> bool:

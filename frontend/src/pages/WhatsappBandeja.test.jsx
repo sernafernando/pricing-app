@@ -6,7 +6,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter, useLocation } from 'react-router-dom';
+import { Link, MemoryRouter, useLocation } from 'react-router-dom';
 import api from '../services/api';
 import WhatsappBandeja from './WhatsappBandeja';
 
@@ -206,6 +206,20 @@ describe('WhatsappBandeja', () => {
     expect(screen.queryByText('Elegí un chat para ver la conversación')).toBeNull();
     // Back to the list and reloading does not open it again.
     expect(screen.getByLabelText('ubicacion')).not.toHaveTextContent('chat=');
+  });
+
+  it('opens the chat of a link followed with the inbox already open (the top bar)', async () => {
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter initialEntries={['/whatsapp']}>
+        <Link to="/whatsapp?chat=1">Aviso</Link>
+        <WhatsappBandeja />
+      </MemoryRouter>,
+    );
+    await screen.findByText('Elegí un chat para ver la conversación');
+    await user.click(screen.getByRole('link', { name: 'Aviso' }));
+    const conv = await screen.findByRole('region', { name: 'Conversación' });
+    expect(await within(conv).findByRole('heading', { name: 'Martín · Electricidad Quiroga SRL' })).toBeInTheDocument();
   });
 
   // Inicio → Mis pendientes links its count to the inbox already filtered (`/whatsapp?filtro=sin_responder`).

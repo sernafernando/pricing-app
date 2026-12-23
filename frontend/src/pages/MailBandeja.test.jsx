@@ -6,7 +6,7 @@
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { Link, MemoryRouter } from 'react-router-dom';
 import MailBandeja from './MailBandeja';
 import api from '../services/api';
 
@@ -113,6 +113,21 @@ describe('MailBandeja', () => {
 
   it('opens the message given in the address (from a ficha)', async () => {
     abrir('/mail?mensaje=11');
+    expect(await screen.findByRole('article')).toHaveTextContent('¿Tienen stock?');
+  });
+
+  it('opens it again when the same link is followed again (the top bar)', async () => {
+    render(
+      <MemoryRouter initialEntries={['/mail']}>
+        <Link to="/mail?mensaje=11">Aviso</Link>
+        <MailBandeja />
+      </MemoryRouter>,
+    );
+    fireEvent.click(await screen.findByRole('link', { name: 'Aviso' }));
+    await screen.findByRole('article');
+    fireEvent.click(screen.getByRole('button', { name: 'Cerrar mail' }));
+    await waitFor(() => expect(screen.queryByRole('article')).not.toBeInTheDocument());
+    fireEvent.click(screen.getByRole('link', { name: 'Aviso' }));
     expect(await screen.findByRole('article')).toHaveTextContent('¿Tienen stock?');
   });
 

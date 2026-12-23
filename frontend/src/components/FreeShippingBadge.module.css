@@ -60,3 +60,10 @@
     display: none;
   }
 }
+
+/* The narrowest phones: room for the mail and WhatsApp icons */
+@media (max-width: 400px) {
+  .badge {
+    padding: 6px 4px;
+  }
+}
