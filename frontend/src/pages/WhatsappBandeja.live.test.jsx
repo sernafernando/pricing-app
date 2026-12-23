@@ -261,6 +261,20 @@ describe('WhatsappBandeja live', () => {
     expect(pedidos('/whatsapp/chats')).toHaveLength(1);
   });
 
+  it('a late 403 of the previous filter does not empty the list now shown', async () => {
+    const { user } = await abrir();
+    const lista = screen.getByRole('region', { name: 'Chats' });
+    let rechazar;
+    api.get.mockImplementationOnce(() => new Promise((_, reject) => (rechazar = reject)));
+    await emit({ chats: [{ chat_id: 3, message_ids: [99], new: true }] });
+    await waitFor(() => expect(rechazar).toBeDefined());
+    await user.click(screen.getByRole('button', { name: /Sin responder/ }));
+    await waitFor(() => expect(pedidos('/whatsapp/chats').some((p) => p.filtro)).toBe(true));
+    await act(async () => rechazar(falla(403, 'Sin permiso')));
+    expect(lista.querySelectorAll('li')).toHaveLength(3);
+    expect(screen.queryByText('Sin permiso')).not.toBeInTheDocument();
+  });
+
   it('an event during a full load of the list waits for it, so the older answer never undoes it', async () => {
     const { user } = await abrir();
     const lista = screen.getByRole('region', { name: 'Chats' });

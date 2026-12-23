@@ -173,6 +173,7 @@ export default function WhatsappBandeja() {
       }
       if (abierta) setFilaViva(abierta);
     } catch (e) {
+      if (pedido !== consulta.current) return;
       if (e?.response?.status !== 403) throw e; // the reader tries again
       setDatos(null); // no longer the user's to read: nothing else is asked for
       setError(motivo(e, 'No se pudieron traer los chats.'));

@@ -76,7 +76,7 @@ export function SSEProvider({ children }) {
     return Array.from(subscribersRef.current.keys());
   }, []);
 
-  const notifyOpen = useCallback(() => {
+  const notifyCatchUp = useCallback(() => {
     lastCatchUpRef.current = Date.now();
     openListenersRef.current.forEach((cb) => {
       try {
@@ -152,7 +152,7 @@ export function SSEProvider({ children }) {
             debugLog('SSE recovered from degraded mode');
           }
 
-          notifyOpen();
+          notifyCatchUp();
         } else {
           debugLog('Connection failed, status:', response.status);
           throw new Error(`SSE connection failed: ${response.status}`);
@@ -216,7 +216,7 @@ export function SSEProvider({ children }) {
           // Components fall back to polling; the stream is tried again at a slower pace until it opens
           clearTimeout(reconnectTimerRef.current);
           reconnectTimerRef.current = setTimeout(() => connect(), DEGRADED_RETRY_MS + Math.random() * 5 * JITTER_MAX_MS);
-          if (now - lastCatchUpRef.current >= DEGRADED_CATCH_UP_MS) notifyOpen();
+          if (now - lastCatchUpRef.current >= DEGRADED_CATCH_UP_MS) notifyCatchUp();
           throw new Error('SSE degraded'); // This tells fetchEventSource to stop
         }
 
@@ -274,7 +274,7 @@ export function SSEProvider({ children }) {
       // This is expected — we handle retry ourselves
       isConnectingRef.current = false;
     });
-  }, [getToken, getActiveChannels, notifyOpen]);
+  }, [getToken, getActiveChannels, notifyCatchUp]);
 
   const disconnect = useCallback(() => {
     if (connectDebounceRef.current) {
