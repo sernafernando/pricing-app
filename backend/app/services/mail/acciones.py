@@ -514,7 +514,13 @@ def borrar(db: Session, usuario: Usuario, ids: list[int], para_siempre: bool = F
     return _en_servidor(db, usuario, ids, borrar_=True, para_siempre=para_siempre)
 
 
-def mover(db: Session, usuario: Usuario, ids: list[int], destino: str) -> Resultado:
+def mover(db: Session, usuario: Usuario, ids: list[int], destino: str, dejar_enviados: bool = False) -> Resultado:
+    """`dejar_enviados`: our own mail among `ids` is neither moved nor reported (moving a whole conversation). Outside
+    Enviados it would become received mail, and the CRM would take it for a customer's."""
+    if dejar_enviados:
+        enviados = db.query(MailMensaje.id).filter(MailMensaje.id.in_(ids), MailMensaje.entrante.is_(False))
+        propios = {i for (i,) in enviados}
+        ids = [i for i in ids if i not in propios]
     return _en_servidor(db, usuario, ids, borrar_=False, destino=destino)
 
 

@@ -360,7 +360,7 @@ from app.models.crm_oportunidades import CrmEtapa, CrmOportunidad, CrmOportunida
 
 # Company mailboxes (mail-imap E1); registered for the same reason.
 from app.models.mail_buzon import MailBuzon, MailBuzonAsignacion
-from app.models.mail_mensaje import MailAdjunto, MailMensaje, MailSyncEstado
+from app.models.mail_mensaje import MailAdjunto, MailMensaje, MailPreferencia, MailSyncEstado
 from app.models.mail_envio import MailBorrador, MailEnvio
 from app.models.mail_borrado import MailBorrado
 from app.models.mail_dominio import MailDominio
@@ -731,6 +731,7 @@ __all__ = [
     "MailBuzonAsignacion",
     "MailAdjunto",
     "MailMensaje",
+    "MailPreferencia",
     "MailSyncEstado",
     "MailBorrador",
     "MailEnvio",

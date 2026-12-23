@@ -241,6 +241,11 @@ EXCLUDED_ROUTES: dict[str, str] = {
     "/api/mail/firmas/buzones/{buzon_id}": "Mail: an admin editing a mailbox's signature; never through an assistant",
     "/api/mail/carpetas": "Mail: the inbox's folder tree with unread counts; crm_mail_* entries already read the mail",
     "/api/mail/seleccion": "Mail: the ids to select for a bulk action in the inbox; crm_mail_* entries already read the mail",
+    "/api/mail/seleccion-conversaciones": "Mail: the ids to select for a bulk action in the inbox, by conversation",
+    "/api/mail/conversaciones": "Mail: the inbox grouped by conversation; crm_mail_mensajes already lists the same mail",
+    "/api/mail/mensajes/{mensaje_id}/conversacion": "Mail: the tree of the grouped inbox; crm_mail_mensaje brings the thread",
+    "/api/mail/posicion": "Mail: a mail's place in the inbox list; screen only",
+    "/api/mail/preferencias": "Mail: the user's own inbox switch; screen only",
     # The rest of the app (owner 2026-12-15, "acceso a todo"): kept off on purpose (session, transport, user admin).
     "/api/auth/me": SESION,
     "/api/oauth/requests/{req}": "the OAuth consent request of a connecting client; the MCP's own sign-in",

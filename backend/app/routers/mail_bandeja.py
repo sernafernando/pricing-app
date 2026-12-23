@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import mimetypes
 from datetime import datetime
-from typing import List, Literal, Optional
+from typing import Any, List, Literal, Optional
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_current_user, require_permiso
 from app.core.database import get_db
 from app.core.secretos import SecretoIlegible, SecretosNoConfigurados
-from app.models.mail_mensaje import MailMensaje
+from app.models.mail_mensaje import MailMensaje, MailPreferencia
 from app.models.usuario import Usuario
 from app.services.mail import avisos
 from app.services.mail import bandeja as servicio
@@ -26,7 +26,7 @@ from app.services.mail.sync import UIDVALIDITY_LOCAL, UIDVALIDITY_MOVIENDO
 from app.models.proveedor import Proveedor
 from app.services import crm_oportunidades
 from app.services.cliente_contacto import texto
-from app.services.mail import vinculos
+from app.services.mail import conversaciones, vinculos
 from app.services.permisos_service import PermisosService
 
 PERMISO_VER = "mail.ver"
@@ -111,6 +111,45 @@ class Pagina(BaseModel):
     no_leidos: int = 0  # received mail not read yet, in the mailbox asked for or all of the user's
 
 
+class ConversacionResumen(BaseModel):
+    """One row of the grouped list: a whole conversation of one mailbox."""
+
+    clave: str
+    buzon_id: int
+    asunto: Optional[str]  # of its first mail
+    participantes: List[str]
+    solo_enviados: bool  # nobody wrote to us in it: `participantes` are who we wrote to
+    cantidad: int
+    ids_no_leidos: List[int]  # received and not read
+    fecha: Optional[datetime]  # of its newest mail
+    extracto: str
+    tiene_adjuntos: bool
+    vinculo: Optional[Vinculo] = None
+    ids: List[int]  # oldest first
+    ids_enviados: List[int]  # our own mail among them: a move leaves it in Enviados
+    coincidencias: List[int]  # the mail the search or filter matched
+
+
+class PaginaConversaciones(BaseModel):
+    total: int  # conversations
+    no_leidos: int = 0  # the same count as the plain list
+    conversaciones: List[ConversacionResumen]
+
+
+class MensajeDelArbol(MensajeResumen):
+    nivel: int  # 0 = the first mail, 1 = an answer to it...
+
+
+class Posicion(BaseModel):
+    offset: Optional[int]  # None: the mail is not in that list
+
+
+class Preferencias(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    agrupar: bool = False  # "Agrupar por conversación"
+
+
 class Adjunto(BaseModel):
     indice: int
     nombre: Optional[str]
@@ -140,7 +179,11 @@ def _vinculo(m: MailMensaje, nombres: Nombres) -> Optional[Vinculo]:
 
 
 def _resumen(m: MailMensaje, nombres: Nombres = ({}, {})) -> MensajeResumen:
-    return MensajeResumen(
+    return MensajeResumen(**_datos(m, nombres, servicio.extracto(m.texto)))
+
+
+def _datos(m: Any, nombres: Nombres, extracto: str) -> dict[str, Any]:
+    return dict(
         id=m.id,
         buzon_id=m.buzon_id,
         entrante=m.entrante,
@@ -151,7 +194,7 @@ def _resumen(m: MailMensaje, nombres: Nombres = ({}, {})) -> MensajeResumen:
         fecha=m.fecha,
         tiene_adjuntos=m.tiene_adjuntos,
         hilo_id=m.hilo_id,
-        extracto=servicio.extracto(m.texto),
+        extracto=extracto,
         leido=bool(m.leido) or not m.entrante,
         contraparte=m.contraparte,
         vinculo=_vinculo(m, nombres),
@@ -213,6 +256,124 @@ def listar(
     nombres = vinculos.nombres(db, pagina)
     sin_leer = servicio.no_leidos(db, usuario, buzon_id)
     return Pagina(total=total, mensajes=[_resumen(m, nombres) for m in pagina], no_leidos=sin_leer)
+
+
+def _conversacion(c: conversaciones.Conversacion, nombres: Nombres) -> ConversacionResumen:
+    recibidos = [m for m in c.mensajes if m.entrante]
+    if recibidos:
+        participantes = [m.de_nombre or m.de or "" for m in c.mensajes]
+    else:
+        participantes = [d for m in c.mensajes for d in m.para or []]
+    vinculado = next((m for m in reversed(c.mensajes) if m.cliente_cust_id or m.proveedor_id), None)
+    return ConversacionResumen(
+        clave=c.clave,
+        buzon_id=c.buzon_id,
+        asunto=c.mensajes[0].asunto,
+        participantes=[p for p in dict.fromkeys(participantes) if p],
+        solo_enviados=not recibidos,
+        cantidad=len(c.mensajes),
+        ids_no_leidos=[m.id for m in recibidos if not m.leido],
+        fecha=c.mensajes[-1].fecha,
+        extracto=c.extracto,
+        tiene_adjuntos=any(m.tiene_adjuntos for m in c.mensajes),
+        vinculo=_vinculo(vinculado, nombres) if vinculado else None,
+        ids=[m.id for m in c.mensajes],
+        ids_enviados=[m.id for m in c.mensajes if not m.entrante],
+        coincidencias=c.coincidencias,
+    )
+
+
+@router.get("/conversaciones", response_model=PaginaConversaciones)
+def listar_conversaciones(
+    buzon_id: Optional[int] = None,
+    carpeta: Optional[Literal["recibidos", "enviados"]] = None,
+    q: Optional[str] = Query(None, max_length=200),
+    offset: int = Query(0, ge=0),
+    limit: int = Query(50, ge=1, le=200),
+    vinculo: Optional[Literal["sin_vincular"]] = None,
+    no_leidos: bool = False,
+    carpeta_servidor: Optional[str] = Query(None, max_length=255),
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(get_current_user),
+) -> PaginaConversaciones:
+    """The list grouped by conversation, under the same filters: a conversation shows when any of its mail matches."""
+    resultado = conversaciones.listar(
+        db,
+        usuario,
+        offset=offset,
+        limit=limit,
+        buzon_id=buzon_id,
+        carpeta=carpeta,
+        q=q,
+        vinculo=vinculo,
+        no_leidos=no_leidos,
+        carpeta_servidor=carpeta_servidor,
+    )
+    if resultado is None:
+        raise HTTPException(status_code=404, detail="Buzón no encontrado")
+    total, pagina = resultado
+    nombres = vinculos.nombres(db, [m for c in pagina for m in c.mensajes])
+    return PaginaConversaciones(
+        total=total,
+        no_leidos=servicio.no_leidos(db, usuario, buzon_id),
+        conversaciones=[_conversacion(c, nombres) for c in pagina],
+    )
+
+
+@router.get("/mensajes/{mensaje_id}/conversacion", response_model=List[MensajeDelArbol])
+def conversacion(
+    mensaje_id: int, db: Session = Depends(get_db), usuario: Usuario = Depends(get_current_user)
+) -> List[MensajeDelArbol]:
+    """The conversation of a mail as a tree in reading order. Only the summaries: nothing is marked read."""
+    arbol = conversaciones.arbol(db, _mensaje(db, usuario, mensaje_id))
+    nombres = vinculos.nombres(db, [m for m, _, _ in arbol])
+    return [MensajeDelArbol(**_datos(m, nombres, extracto), nivel=nivel) for m, nivel, extracto in arbol]
+
+
+@router.get("/posicion", response_model=Posicion)
+def posicion(
+    mensaje_id: int,
+    agrupar: bool,
+    buzon_id: Optional[int] = None,
+    carpeta: Optional[Literal["recibidos", "enviados"]] = None,
+    q: Optional[str] = Query(None, max_length=200),
+    vinculo: Optional[Literal["sin_vincular"]] = None,
+    no_leidos: bool = False,
+    carpeta_servidor: Optional[str] = Query(None, max_length=255),
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(get_current_user),
+) -> Posicion:
+    """Where a mail is in the plain or the grouped list: switching views stays at the same mail."""
+    return Posicion(
+        offset=conversaciones.posicion(
+            db,
+            usuario,
+            mensaje_id,
+            agrupar=agrupar,
+            buzon_id=buzon_id,
+            carpeta=carpeta,
+            q=q,
+            vinculo=vinculo,
+            no_leidos=no_leidos,
+            carpeta_servidor=carpeta_servidor,
+        )
+    )
+
+
+@router.get("/preferencias", response_model=Preferencias)
+def preferencias(db: Session = Depends(get_db), usuario: Usuario = Depends(get_current_user)) -> Preferencias:
+    """My own choices for this screen, on any computer."""
+    fila = db.get(MailPreferencia, usuario.id)
+    return Preferencias(agrupar=bool(fila and fila.agrupar))
+
+
+@router.put("/preferencias", response_model=Preferencias)
+def guardar_preferencias(
+    pedido: Preferencias, db: Session = Depends(get_db), usuario: Usuario = Depends(get_current_user)
+) -> Preferencias:
+    db.merge(MailPreferencia(usuario_id=usuario.id, agrupar=pedido.agrupar))
+    db.commit()
+    return pedido
 
 
 @router.get("/mensajes/{mensaje_id}", response_model=MensajeCompleto)

@@ -47,7 +47,7 @@ from app.core.secretos import cifrador_mail
 from app.core.sse import sse_publish_any_process
 from app.models.mail_buzon import MailBuzon
 from app.models.mail_mensaje import MailAdjunto, MailMensaje, MailSyncEstado
-from app.services.mail import bandeja, vinculos
+from app.services.mail import bandeja, conversaciones, vinculos
 from app.services.mail.buzones import CARPETAS_ENVIADOS
 
 logger = logging.getLogger(__name__)
@@ -590,7 +590,7 @@ def guardar(db: Session, filas: list[MailMensaje]) -> int:
         if huellas
         else {}
     )
-    nuevos = 0
+    nuevos: list[MailMensaje] = []
     for fila in filas:
         if fila.uid in vistos_uid:
             continue
@@ -634,8 +634,26 @@ def guardar(db: Session, filas: list[MailMensaje]) -> int:
             continue
         if fila.message_id:
             vistos_id[fila.message_id] = (fila.id, fila.uidvalidity, fila.carpeta)
-        nuevos += 1
-    return nuevos
+        nuevos.append(fila)
+    if nuevos:
+        _enlazar(db, base.buzon_id, nuevos)
+    return len(nuevos)
+
+
+def bloquear_conversaciones(db: Session, buzon_id: int) -> None:
+    """The mailbox's conversations: taken after its folders' locks, always last."""
+    bloquear_carpeta(db, buzon_id, "//conversaciones")  # no server folder is named so
+
+
+def _enlazar(db: Session, buzon_id: int, nuevos: list[MailMensaje]) -> None:
+    """Join the new mail to its conversations. A failure never loses the mail: it stays in the conversation of its
+    `hilo_id`."""
+    try:
+        with db.begin_nested():
+            bloquear_conversaciones(db, buzon_id)
+            conversaciones.enlazar(db, buzon_id, nuevos)
+    except Exception as e:  # noqa: BLE001 - logged by type; `mail_conversaciones_recalcular` joins it later
+        logger.warning("mail.sync: buzón %s, %s mails sin conversación: %s", buzon_id, len(nuevos), type(e).__name__)
 
 
 def _leer(

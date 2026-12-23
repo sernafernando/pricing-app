@@ -463,6 +463,19 @@ class TestBorrar:
 
 
 class TestMover:
+    def test_a_whole_conversation_leaves_our_sent_mail_in_enviados(
+        self, client, db, auth_headers, escribir, buzon, servidor, avisos
+    ):
+        """mail-conversaciones: out of Enviados it would become received mail and break the CRM's "sin responder"."""
+        recibido, enviado = _mail(db, buzon, 1), _mail(db, buzon, 2, carpeta="INBOX.Sent", entrante=False)
+        pedido = {"ids": [recibido.id, enviado.id], "carpeta": "INBOX.Archive", "dejar_enviados": True}
+        r = _post(client, auth_headers, "mover", pedido)
+        assert r.status_code == 200, r.text
+        assert r.json() == {"ok": [recibido.id], "fallidos": []}
+        assert servidor.movidos == [("INBOX", [1], "INBOX.Archive")]
+        db.expire_all()
+        assert (enviado.carpeta, enviado.entrante) == ("INBOX.Sent", False)
+
     def test_moves_to_a_server_folder_and_the_row_follows_it_under_its_new_uid(
         self, client, db, auth_headers, escribir, buzon, servidor, avisos
     ):

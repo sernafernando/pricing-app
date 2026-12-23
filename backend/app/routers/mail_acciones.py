@@ -18,7 +18,7 @@ from app.core.database import get_db
 from app.core.secretos import SecretoIlegible, SecretosNoConfigurados
 from app.models.mail_buzon import MailBuzon
 from app.models.usuario import Usuario
-from app.services.mail import acciones, bandeja
+from app.services.mail import acciones, bandeja, conversaciones
 from app.services.permisos_service import PermisosService
 
 PERMISO_VER = "mail.ver"
@@ -45,6 +45,7 @@ class PedidoBorrar(_Seleccion):
 
 class PedidoMover(_Seleccion):
     carpeta: str = Field(..., min_length=1, max_length=255)
+    dejar_enviados: bool = False  # a whole conversation: our own mail stays in Enviados
 
 
 class PedidoVincular(_Seleccion):
@@ -70,6 +71,11 @@ class CarpetaOut(BaseModel):
 class SeleccionOut(BaseModel):
     ids: List[int]
     total: int
+
+
+class SeleccionConversacionesOut(SeleccionOut):
+    conversaciones: int  # how many are in `ids`, whole; `total` is how many the filter has
+    ids_enviados: List[int]  # our own mail among them: a move leaves it in Enviados
 
 
 def _exigir(db: Session, usuario: Usuario, permiso: str) -> None:
@@ -102,7 +108,7 @@ def borrar(pedido: PedidoBorrar, db: Session = Depends(get_db), usuario: Usuario
 @router.post("/acciones/mover", response_model=ResultadoOut)
 def mover(pedido: PedidoMover, db: Session = Depends(get_db), usuario: Usuario = Depends(get_current_user)):
     _exigir(db, usuario, PERMISO_ESCRIBIR)
-    return _servidor(acciones.mover, db, usuario, pedido.ids, pedido.carpeta)
+    return _servidor(acciones.mover, db, usuario, pedido.ids, pedido.carpeta, pedido.dejar_enviados)
 
 
 @router.post("/acciones/vincular", response_model=ResultadoOut)
@@ -146,3 +152,30 @@ def seleccion(
         raise HTTPException(status_code=404, detail="Buzón no encontrado")
     total, ids = r
     return SeleccionOut(ids=ids, total=total)
+
+
+@router.get("/seleccion-conversaciones", response_model=SeleccionConversacionesOut)
+def seleccion_conversaciones(
+    buzon_id: Optional[int] = None,
+    carpeta: Optional[Literal["recibidos", "enviados"]] = None,
+    q: Optional[str] = Query(None, max_length=200),
+    vinculo: Optional[Literal["sin_vincular"]] = None,
+    no_leidos: bool = False,
+    carpeta_servidor: Optional[str] = Query(None, max_length=255),
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(get_current_user),
+) -> SeleccionConversacionesOut:
+    """The same for the grouped list: the mail of its newest whole conversations, up to `MAX_SELECCION` mails."""
+    r = conversaciones.seleccion(
+        db, usuario, tope=acciones.MAX_SELECCION, buzon_id=buzon_id, carpeta=carpeta, q=q, vinculo=vinculo,
+        no_leidos=no_leidos, carpeta_servidor=carpeta_servidor,
+    )  # fmt: skip
+    if r is None:
+        raise HTTPException(status_code=404, detail="Buzón no encontrado")
+    total, tomadas, mails = r
+    return SeleccionConversacionesOut(
+        ids=[m.id for m in mails],
+        total=total,
+        conversaciones=tomadas,
+        ids_enviados=[m.id for m in mails if not m.entrante],
+    )
