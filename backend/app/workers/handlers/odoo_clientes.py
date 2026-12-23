@@ -7,7 +7,7 @@ taken for this run by a conditional bump of `proximo_intento_el` (committed), th
 document (`services/clientes_alta._reconciliar_gbp`) with no transaction open, then settled in a short transaction:
 - exactly one match Pricing does not hold (`clientes_alta.confirmable`): the customer is saved as the create would
   have (`agregar_cliente`, origin `alta`, its creator, its real seller), the claim deleted in the same commit, and
-  its Odoo partner made by the phase below;
+  its Odoo partner made by the phase below. The WhatsApp chat it was created from, if any, is linked to it in that commit;
 - no match `PLAZO_AUSENCIA` after the claim: GBP did not create it; the claim is deleted and the document is free;
 - no match yet, or the read failed (an answer that is not GBP's customers included): retried with the Odoo backoff
   (only the error type is kept);
@@ -43,6 +43,7 @@ from app.core.database import get_background_db
 from app.models.notificacion import SeveridadNotificacion
 from app.models.odoo_cliente import ALTA_INCIERTA, ODOO_PENDIENTE, AltaClienteEnCurso, OdooCliente
 from app.services import clientes_alta as servicio_alta
+from app.services import whatsapp_alta
 from app.services.notificacion_service import crear_notificaciones_para_permisos
 from app.services.odoo import clientes as partner
 from app.services.odoo.credenciales import PERMISO_GESTIONAR
@@ -221,10 +222,14 @@ def _cobrar_alta(
 
 
 def _aplicar_alta(
-    documento: str, creado_el: datetime, encontrados: dict[int, Optional[int]] | Exception, ahora: datetime
+    documento: str,
+    creado_el: datetime,
+    encontrados: dict[int, Optional[int]] | Exception,
+    ahora: datetime,
+    vinculados: list[int],
 ) -> Optional[str]:
     """Settle a claim from its GBP read, in one short transaction (module docstring); None when it was settled
-    meanwhile."""
+    meanwhile. The WhatsApp chat it links is added to `vinculados`, to be told once committed."""
     with get_background_db() as db:
         reclamo = _vigente(db, documento, creado_el)
         if reclamo is None:
@@ -235,11 +240,15 @@ def _aplicar_alta(
         cust_id = servicio_alta.confirmable(db, encontrados)
         if cust_id is not None:
             alta = servicio_alta.alta_del_reclamo(reclamo)
-            servicio_alta.agregar_cliente(db, alta, cust_id, reclamo.creado_por_usuario_id, ahora)
+            chat_id, creador = servicio_alta.chat_del_reclamo(reclamo), reclamo.creado_por_usuario_id
+            servicio_alta.agregar_cliente(db, alta, cust_id, creador, ahora)
             partner.notificar(db)
             logger.info(
                 "%s: lost GBP create confirmed as cust_id %s (type %s)", HANDLER_NAME, cust_id, alta.documento_tipo
             )
+            chat_vinculado = whatsapp_alta.vincular_chat(db, chat_id, cust_id, creador)
+            if chat_vinculado is not None:
+                vinculados.append(chat_vinculado)
             return CONFIRMADA
         if not encontrados:
             if servicio_alta.numero_gbp(reclamo) is not None:
@@ -262,6 +271,18 @@ def _aplicar_alta(
         return A_REVISAR
 
 
+def _avisar_vinculos(chat_ids: list[int]) -> None:
+    """After the commit, outside the claim's failure handling: the claim is settled."""
+    if not chat_ids:
+        return
+    try:
+        with get_background_db() as db:
+            for chat_id in chat_ids:
+                whatsapp_alta.avisar_vinculo(db, chat_id)
+    except Exception as exc:  # noqa: BLE001 - a lost notice never stops the queue
+        logger.warning("%s: WhatsApp link not told: %s", HANDLER_NAME, _descripcion_error(exc))
+
+
 def _confirmar_altas(ctx: WorkerContext) -> dict[str, int]:
     """The GBP phase; the count per outcome, empty when no claim was due."""
     conteo = {CONFIRMADA: 0, AUSENTE: 0, PENDIENTE: 0, A_REVISAR: 0}
@@ -273,12 +294,15 @@ def _confirmar_altas(ctx: WorkerContext) -> dict[str, int]:
         if creado_el is None:
             continue
         encontrados = _leer_gbp(documento, creado_el)
+        vinculados: list[int] = []
         try:
-            resultado = _aplicar_alta(documento, creado_el, encontrados, datetime.now(timezone.utc))
+            resultado = _aplicar_alta(documento, creado_el, encontrados, datetime.now(timezone.utc), vinculados)
         except Exception as exc:  # noqa: BLE001 - one claim's failure never stops the queue
             logger.warning("%s: lost GBP create not settled: %s", HANDLER_NAME, _descripcion_error(exc))
             _cobrar_alta(documento, creado_el, encontrados, exc)
             resultado = PENDIENTE
+        else:
+            _avisar_vinculos(vinculados)
         if resultado is not None:
             conteo[resultado] += 1
             procesadas += 1

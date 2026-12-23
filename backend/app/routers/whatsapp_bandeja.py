@@ -51,11 +51,11 @@ from app.schemas.whatsapp_bandeja import (
     UnreadChatsOut,
     chat_out,
 )
-from app.services import cliente_contacto
+from app.services import cliente_contacto, clientes_alta_pendiente
 from app.services import crm_clasificaciones as clasificaciones
 from app.services import whatsapp_bandeja as servicio
 from app.services import whatsapp_accesos as accesos
-from app.services import whatsapp_media
+from app.services import whatsapp_alta, whatsapp_media
 from app.services import whatsapp_productos
 from app.services.whatsapp import derivar as derivaciones
 from app.services.whatsapp import envios, estado, live, unread
@@ -169,6 +169,8 @@ def ver_chat(
     puede_responder = responde and linea is None
     familiar = accesos.es_familiar(db, actual.phone_id, actual.telefono)
     motivo = derivaciones.motivo_sin_derivar(db, usuario, responde, str(linea) if linea else None, familiar)
+    puede_vincular = verificar_permiso(db, usuario, whatsapp_alta.PERMISO_VINCULAR)
+    alta = clientes_alta_pendiente.del_chat(db, chat_id) if puede_vincular and not actual.cust_id else None
     return ChatDetalleOut(
         chat=chat_out(actual),
         cliente=datos_out(datos) if datos else None,
@@ -180,6 +182,7 @@ def ver_chat(
         derivar=DerivarEstadoOut(puede=motivo is None, motivo=motivo),
         adjunto_max_mb=_adjunto_max_mb(),
         derivacion=_derivacion_out(derivaciones.ultima(db, actual.chat_id)),
+        alta_pendiente=alta,
     )
 
 

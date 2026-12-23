@@ -163,6 +163,7 @@ class TestVincular:
                 "nombre": "Cliente Inventado",
                 "documento": DOCUMENTO,
                 "odoo_estado": "pendiente",
+                "chat_vinculado": None,
             },
         }
         assert gbp.altas == []

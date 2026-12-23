@@ -293,11 +293,14 @@ export default function Conversacion({ chatId, ahora, fila = null, onCambio, onV
   }, [fila, chatId]);
 
   // After a link, unlink, state or contact change in the panel: the chat again (state, customer, contacts) and the list.
-  const recargar = () => {
+  const recargarDetalle = () => {
     api
       .get(`/whatsapp/chats/${chatId}`)
       .then(({ data }) => setDetalle(data))
       .catch((e) => setError(motivo(e, 'No se pudo actualizar el chat.')));
+  };
+  const recargar = () => {
+    recargarDetalle();
     onCambio();
   };
 
@@ -541,6 +544,7 @@ export default function Conversacion({ chatId, ahora, fila = null, onCambio, onV
           abierto={panelAbierto}
           onCerrar={() => setPanelAbierto(false)}
           onCambio={recargar}
+          onRevisar={recargarDetalle}
           onElegir={onElegir}
           ahora={ahora}
         />

@@ -57,8 +57,9 @@ Con el permiso para crear clientes, arriba a la derecha aparece **Nuevo cliente*
 
 1. Primero el documento: elegí el **Tipo de documento** (DNI, CUIT o CUIL), escribí el **Número de documento** (con o sin puntos o guiones) y tocá **Buscar**.
 2. Si ese documento ya tiene cliente, aparece con su número, su nombre y **Ver ficha**: no se puede crear otro con el mismo documento. Para buscar otro documento cambiá el número y tocá **Buscar** de nuevo.
-3. Si no existe, se completa el resto. **Nombre**, **Condición fiscal** y **Vendedor** son obligatorios; con DNI la condición fiscal viene en **Consumidor Final**. **Teléfono** y **Email** son opcionales. Para buscar otro documento tocá **Cambiar documento**.
+3. Si no existe, se completa el resto. **Nombre**, **Condición fiscal** y **Vendedor** son obligatorios; con DNI la condición fiscal viene en **Consumidor Final**. **Teléfono** y **Email** son opcionales. Para buscar otro documento tocá **Cambiar documento**: se borra lo que ARCA completó para el anterior y queda lo que escribiste a mano.
    - Con DNI, la ventana busca la persona en ARCA (padrón A13) y completa **Nombre**, **Calle y número**, **Localidad**, **Código postal** y **Provincia** que estén vacíos. Si el DNI tiene varios CUIT/CUIL, aparecen para que elijas cuál es. Si ARCA no tiene datos o no responde, lo avisa y se cargan a mano. Revisá los datos antes de crear.
+   - Con CUIT o CUIL también se buscan el nombre y la dirección en ARCA. La condición fiscal la elegís vos.
    - Con DNI nunca se consulta la condición fiscal en ARCA: queda en **Consumidor Final**, que siempre es válida para cualquier comprador. Si hace falta otra, se cambia a mano.
 4. Tildá **Para envío** si el cliente es para un envío: ahí **Calle y número**, **Localidad**, **Código postal** y **Provincia** son obligatorios. Si no es para envío, la dirección es opcional.
 5. Tocá **Crear cliente**. Se crea primero en GBP, que da el número de cliente, y después en Odoo con el mismo número. Al terminar se ve el número nuevo y **Ver ficha**, que abre su ficha; el listado se actualiza solo.

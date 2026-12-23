@@ -58,8 +58,8 @@ class PersonaPadronOut(BaseModel):
     provincia_id: Optional[int] = None
 
 
-class PadronDniOut(BaseModel):
-    """ARCA A13 prefill for a DNI: identity and address only, never a fiscal condition (a DNI is Consumidor Final).
+class PadronOut(BaseModel):
+    """ARCA A13 prefill for a DNI or a CUIT/CUIL: identity and address only, never a fiscal condition.
     `motivo` says why `personas` is empty (nothing found, or ARCA failed): the data is then loaded by hand."""
 
     documento: str
@@ -84,6 +84,8 @@ class AltaClienteIn(BaseModel):
     email: Optional[str] = None
     # The seller (`tb_salesman.sm_id`); left out, the creator's own (gbp-ws-vendedores S1).
     sm_id: Optional[int] = None
+    # The WhatsApp chat it is created from: linked to the customer once created, now or when GBP confirms it.
+    whatsapp_chat_id: Optional[int] = None
 
 
 class AltaClienteOut(BaseModel):
@@ -91,6 +93,8 @@ class AltaClienteOut(BaseModel):
     nombre: str
     documento: str
     odoo_estado: Literal["creado", "pendiente"]
+    # The WhatsApp chat now linked to this customer; None: not created from one, or it could not be linked.
+    chat_vinculado: Optional[int] = None
 
 
 class RevisarPendienteIn(BaseModel):

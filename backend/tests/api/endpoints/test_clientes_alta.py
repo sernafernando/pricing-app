@@ -514,6 +514,7 @@ class TestIncierta:
             "nombre": "Cliente Inventado",
             "documento": "12345678",
             "odoo_estado": ODOO_CREADO,
+            "chat_vinculado": None,
         }
         assert len(gbp.altas) == 1
         assert len(erp.llamadas) == 1
@@ -707,6 +708,7 @@ class TestAlta:
             "nombre": "Cliente Inventado",
             "documento": "20123456789",
             "odoo_estado": ODOO_CREADO,
+            "chat_vinculado": None,
         }
         alta = gbp.altas[0]
         assert (alta.nombre, alta.documento_tipo, alta.documento, alta.condicion_fiscal_id) == (
@@ -1168,8 +1170,50 @@ class TestPadronDni:
         assert r.json()["personas"] == [] and r.json()["motivo"] == "No se pudo consultar ARCA. Cargá los datos a mano."
         assert arca.pedidos == []
 
-    @pytest.mark.parametrize("documento", ["20-12345678-6", "123456", "sin números"])
-    def test_only_a_dni_is_looked_up(self, client, auth_headers, con_permiso, arca, documento) -> None:
+    def test_a_cuit_is_looked_up_directly_and_never_brings_a_fiscal_condition(
+        self, client, auth_headers, con_permiso, arca, provincias_ar
+    ) -> None:
+        r = client.get(f"{URL}/padron", params={"documento": "20-12345678-6"}, headers=auth_headers)
+
+        assert r.status_code == 200, r.text
+        assert [(p["cuit"], p["nombre"], p["provincia_id"]) for p in r.json()["personas"]] == [
+            (CUIT_1, "PEREZ JUAN CARLOS", 54019)
+        ]
+        assert "condicion_fiscal_id" not in r.text
+        assert arca.operaciones == ["persona"]
+        _solo_a13(arca)
+
+    @pytest.mark.parametrize(
+        "documento,respuesta,motivo,llamadas",
+        [
+            ("20123456786", _fault("La Clave (CUIT/CUIL) consultada es inexistente"), "sin_datos", 1),
+            ("20123456786", _fault("Error interno"), "error", 1),
+            # Wrong check digit: ARCA is not asked.
+            ("20123456789", None, "invalido", 0),
+        ],
+    )
+    def test_a_cuit_without_data_answers_the_reason(
+        self, client, auth_headers, con_permiso, arca, documento, respuesta, motivo, llamadas
+    ) -> None:
+        if respuesta:
+            arca.personas[CUIT_1] = (500, respuesta)
+
+        r = client.get(f"{URL}/padron", params={"documento": documento}, headers=auth_headers)
+
+        assert r.status_code == 200, r.text
+        assert r.json()["personas"] == []
+        assert (
+            r.json()["motivo"]
+            == {
+                "sin_datos": "ARCA no tiene datos para ese CUIT/CUIL. Cargalos a mano.",
+                "error": "No se pudo consultar ARCA. Cargá los datos a mano.",
+                "invalido": "El CUIT/CUIL no es válido: revisá el número.",
+            }[motivo]
+        )
+        assert len(arca.pedidos) == llamadas
+
+    @pytest.mark.parametrize("documento", ["123456", "123456789", "sin números"])
+    def test_only_a_dni_or_a_cuit_is_looked_up(self, client, auth_headers, con_permiso, arca, documento) -> None:
         r = client.get(f"{URL}/padron", params={"documento": documento}, headers=auth_headers)
 
         assert r.status_code == 400, r.text

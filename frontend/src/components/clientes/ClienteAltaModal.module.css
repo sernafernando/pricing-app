@@ -68,6 +68,13 @@
   color: var(--cf-accent-red);
 }
 
+.sugeridos {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-xs) var(--spacing-sm);
+}
+
 .existentes {
   list-style: none;
   margin: var(--spacing-sm) 0 0;
@@ -79,9 +86,10 @@
 
 .existente {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
-  gap: var(--spacing-md);
+  gap: var(--spacing-sm) var(--spacing-md);
   padding: var(--spacing-sm) var(--spacing-md);
   border: 1px solid var(--cf-border-default);
   border-radius: var(--radius-md);

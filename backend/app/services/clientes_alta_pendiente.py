@@ -23,11 +23,12 @@ from datetime import datetime
 from typing import Any, Optional
 
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 
 from app.core.database import release_connection
 from app.models.auditoria import Auditoria, TipoAccion, de_entidad
-from app.models.odoo_cliente import ALTA_EN_CURSO, AltaClienteEnCurso, OdooCliente
-from app.services import clientes_alta
+from app.models.odoo_cliente import AltaClienteEnCurso, OdooCliente
+from app.services import clientes_alta, whatsapp_alta
 from app.services.clientes_alta import AltaError
 from app.services.odoo import clientes as partner
 
@@ -37,22 +38,30 @@ MENSAJE_SIN_PENDIENTE = "Ya no hay un alta por confirmar de ese documento. Busca
 MENSAJE_SIN_LECTURA = "GBP no respondió bien, así que no se cambió nada. Probá de nuevo en unos minutos."
 
 
-def _en_curso(reclamo: AltaClienteEnCurso) -> bool:
-    """Its create is still running (a stale one died: its outcome is unknown)."""
-    limite = clientes_alta.ahora_utc() - clientes_alta.CLAIM_VENCIDO
-    return reclamo.estado == ALTA_EN_CURSO and clientes_alta.como_utc(reclamo.creado_el) > limite
-
-
 def hay_pendiente(db: Session, documento: str) -> bool:
     """Whether an earlier create of this document is waiting to be confirmed."""
     reclamo = db.get(AltaClienteEnCurso, documento)
-    return reclamo is not None and not _en_curso(reclamo)
+    return reclamo is not None and not clientes_alta.en_curso(reclamo)
+
+
+def del_chat(db: Session, chat_id: int) -> Optional[dict[str, Any]]:
+    """The create still going on for this chat's number, from any of our lines: who is creating it and its state."""
+    reclamo = whatsapp_alta.reclamo_del_numero(db, chat_id)
+    if reclamo is None:
+        return None
+    return {
+        "documento_tipo": (reclamo.datos or {}).get("documento_tipo"),
+        "documento": reclamo.documento,
+        "estado": "en_curso" if clientes_alta.en_curso(reclamo) else "por_confirmar",
+        "creado_por": clientes_alta.nombre_creador(db, reclamo),
+        "creado_el": clientes_alta.como_utc(reclamo.creado_el),
+    }
 
 
 def _exigir(reclamo: Optional[AltaClienteEnCurso]) -> AltaClienteEnCurso:
     if reclamo is None:
         raise AltaError(404, "alta_no_pendiente", MENSAJE_SIN_PENDIENTE)
-    if _en_curso(reclamo):
+    if clientes_alta.en_curso(reclamo):
         raise AltaError(409, "alta_en_curso", clientes_alta.MENSAJE_EN_CURSO)
     return reclamo
 
@@ -159,9 +168,12 @@ async def resolver(db: Session, documento: str, accion: str, cust_id: Optional[i
         if reclamo is not None and (reclamo.creado_el, clientes_alta.numero_gbp(reclamo)) != (creado_el, numero):
             reclamo = None  # taken again, or given its GBP number, while GBP was read: this answer is not about it
         reclamo = _exigir(reclamo)
+        # The chat it was created from is linked as its creator would have.
+        chat_id, creador = clientes_alta.chat_del_reclamo(reclamo), reclamo.creado_por_usuario_id
         cliente = None
         if accion == "vincular":
             cliente = _vincular(db, reclamo, cust_id, usuario_id)
+            cliente["chat_vinculado"] = whatsapp_alta.vincular_chat(db, chat_id, cust_id, creador or usuario_id)
         else:
             _auditar(db, TipoAccion.CLIENTE_ALTA_LIBERADA, int(documento), usuario_id, reclamo, None)
             db.delete(reclamo)
@@ -175,5 +187,7 @@ async def resolver(db: Session, documento: str, accion: str, cust_id: Optional[i
         raise AltaError(
             500, "resolucion_fallida", "No se pudo guardar. El alta sigue pendiente: probá de nuevo en unos minutos."
         ) from error
+    if cliente is not None:
+        await run_in_threadpool(whatsapp_alta.avisar_vinculo, db, cliente["chat_vinculado"])
     logger.info("clientes.alta: pending create resolved by user %s (%s, cust_id %s)", usuario_id, accion, cust_id)
     return {"resultado": "vinculado" if accion == "vincular" else "liberado", "cliente": cliente}

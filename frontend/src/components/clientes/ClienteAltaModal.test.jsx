@@ -7,7 +7,7 @@
  * theirs read-only; anyone else picks one of the sellers with a GBP web-service user, by default their own.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import api from '../../services/api';
@@ -451,13 +451,16 @@ describe('ClienteAltaModal DNI prefill from ARCA A13', () => {
     expect(api.post).toHaveBeenCalledWith('/clientes/alta', expect.objectContaining({ nombre: 'Ana Prueba', condicion_fiscal_id: 2 }));
   });
 
-  it('never looks up a CUIT', async () => {
+  it('looks a CUIT up too: its legal name, never a fiscal condition', async () => {
+    padron = { personas: [{ ...JUAN, cuit: '30711111115', nombre: 'INVENTADA SRL' }], motivo: null };
     const user = userEvent.setup();
     renderModal();
     await buscar(user, '30-71111111-5', 'CUIT');
 
-    expect(await screen.findByLabelText('Nombre')).toBeInTheDocument();
-    expect(padronLlamado()).toEqual([]);
+    expect(await screen.findByLabelText('Nombre')).toHaveValue('INVENTADA SRL');
+    expect(padronLlamado()).toEqual([['/clientes/alta/padron', { params: { documento: '30711111115' } }]]);
+    expect(screen.getByLabelText('Condición fiscal')).toHaveValue('');
+    expect(screen.getByText(/Elegí la condición fiscal/)).toBeInTheDocument();
   });
 
   it('keeps a condition changed by hand after the prefill', async () => {
@@ -473,14 +476,114 @@ describe('ClienteAltaModal DNI prefill from ARCA A13', () => {
     expect(api.post).toHaveBeenCalledWith('/clientes/alta', expect.objectContaining({ condicion_fiscal_id: 3 }));
   });
 
-  it('keeps a name the placement already gave', async () => {
+  it('replaces the suggested name the placement gave with the one ARCA has', async () => {
     padron = { personas: [JUAN], motivo: null };
     const user = userEvent.setup();
-    renderModal({ inicial: { nombre: 'Ana' } });
+    renderModal({ inicial: { nombre: 'Juancito' } });
     await buscar(user);
 
     expect(await screen.findByLabelText('Calle y número')).toHaveValue('CALLE INVENTADA 742');
-    expect(screen.getByLabelText('Nombre')).toHaveValue('Ana');
+    expect(screen.getByLabelText('Nombre')).toHaveValue('PEREZ JUAN');
+  });
+
+  it('keeps the suggested name, told as such, when ARCA has nothing', async () => {
+    const user = userEvent.setup();
+    renderModal({ inicial: { nombre: 'Juancito' } });
+    await buscar(user);
+
+    expect(await screen.findByLabelText('Nombre')).toHaveValue('Juancito');
+    expect(screen.getByText(/nombre de WhatsApp/i)).toBeInTheDocument();
+    await user.type(screen.getByLabelText('Nombre'), ' Prueba');
+    expect(screen.queryByText(/nombre de WhatsApp/i)).toBeNull();
+  });
+
+  // Review A1: another document is another person.
+  const cambiarA = async (user, documento, tipo) => {
+    await user.click(screen.getByRole('button', { name: 'Cambiar documento' }));
+    await user.clear(screen.getByLabelText('Número de documento'));
+    await buscar(user, documento, tipo);
+    await screen.findByLabelText('Nombre');
+  };
+
+  it('another document clears what ARCA filled for the previous person', async () => {
+    padron = { personas: [JUAN], motivo: null };
+    const user = userEvent.setup();
+    renderModal({ inicial: { nombre: 'Juancito', telefono: '11 0000' } });
+    await buscar(user);
+    expect(await screen.findByLabelText('Calle y número')).toHaveValue('CALLE INVENTADA 742');
+
+    padron = { personas: [], motivo: 'ARCA no tiene datos para ese CUIT/CUIL. Cargalos a mano.' };
+    await cambiarA(user, '30-71111111-5', 'CUIT');
+
+    expect(screen.getByLabelText('Nombre')).toHaveValue('Juancito');
+    for (const campo of ['Calle y número', 'Localidad', 'Código postal', 'Provincia', 'Condición fiscal']) {
+      expect(screen.getByLabelText(campo)).toHaveValue('');
+    }
+    expect(screen.getByLabelText('Teléfono')).toHaveValue('11 0000');
+  });
+
+  it('another document takes its own ARCA data and keeps what was typed by hand', async () => {
+    padron = { personas: [JUAN], motivo: null };
+    const user = userEvent.setup();
+    renderModal();
+    await buscar(user);
+    await user.clear(await screen.findByLabelText('Localidad'));
+    await user.type(screen.getByLabelText('Localidad'), 'Escrita a mano');
+
+    padron = { personas: [{ cuit: '30711111115', nombre: 'INVENTADA SRL', direccion: 'AV OTRA 1' }], motivo: null };
+    await cambiarA(user, '30711111115', 'CUIT');
+
+    await waitFor(() => expect(screen.getByLabelText('Nombre')).toHaveValue('INVENTADA SRL'));
+    expect(screen.getByLabelText('Calle y número')).toHaveValue('AV OTRA 1');
+    expect(screen.getByLabelText('Código postal')).toHaveValue('');
+    expect(screen.getByLabelText('Localidad')).toHaveValue('Escrita a mano');
+  });
+
+  it('picking another of the persons of a DNI leaves nothing of the first one', async () => {
+    padron = { personas: [JUAN, { cuit: '27301112220', nombre: 'PEREZ JUANA' }], motivo: null };
+    const user = userEvent.setup();
+    renderModal();
+    await buscar(user);
+    await user.click(await screen.findByRole('button', { name: /PEREZ JUAN ·/ }));
+    expect(screen.getByLabelText('Localidad')).toHaveValue('VILLA INVENTADA');
+    await user.click(screen.getByRole('button', { name: /PEREZ JUANA/ }));
+    expect(screen.getByLabelText('Nombre')).toHaveValue('PEREZ JUANA');
+    expect(screen.getByLabelText('Localidad')).toHaveValue('');
+    expect(screen.getByLabelText('Condición fiscal')).toHaveValue('2');
+  });
+
+  it('never replaces a name typed by hand with the ARCA one', async () => {
+    const user = userEvent.setup();
+    renderModal({ inicial: { nombre: 'Juancito' } });
+    await buscar(user);
+    await user.type(await screen.findByLabelText('Nombre'), ' Prueba');
+    await user.click(screen.getByRole('button', { name: 'Cambiar documento' }));
+    padron = { personas: [JUAN], motivo: null };
+    await user.click(screen.getByRole('button', { name: 'Buscar' }));
+
+    expect(await screen.findByLabelText('Calle y número')).toHaveValue('CALLE INVENTADA 742');
+    expect(screen.getByLabelText('Nombre')).toHaveValue('Juancito Prueba');
+  });
+});
+
+describe('ClienteAltaModal: the seller of the placement', () => {
+  it('is preselected when the creator may choose it', async () => {
+    opciones = { ...OPCIONES, vendedor_editable: true };
+    const user = userEvent.setup();
+    renderModal({ inicial: { vendedor: 10 } });
+    await buscar(user);
+    expect(await screen.findByLabelText('Vendedor')).toHaveValue('10');
+  });
+
+  it.each([
+    ['the creator may not choose it', { vendedor_editable: false }, 10, 'Vendedora Prueba'],
+    ['it is not one of the sellers', { vendedor_editable: true }, 99, '7'],
+  ])('gives way to the default when %s', async (_caso, cambios, vendedor, valor) => {
+    opciones = { ...OPCIONES, ...cambios };
+    const user = userEvent.setup();
+    renderModal({ inicial: { vendedor } });
+    await buscar(user);
+    expect(await screen.findByLabelText('Vendedor')).toHaveValue(valor);
   });
 });
 
