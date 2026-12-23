@@ -1,7 +1,7 @@
 """The full call log ("Llamadas"): its permission and the daily check against Anura.
 
 Revision ID: 20270181_anura_registro_llamadas
-Revises: 20270177_ml_coupon_seed_used
+Revises: 20270182_anura_renovacion
 Create Date: 2026-12-23
 
 - `clientes.ver_registro_llamadas`, for ADMIN and SUPERADMIN only (owner 23/12; the owner assigns the rest). Hearing a
@@ -15,7 +15,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "20270181_anura_registro_llamadas"
-down_revision: Union[str, None] = "20270177_ml_coupon_seed_used"
+down_revision: Union[str, None] = "20270182_anura_renovacion"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

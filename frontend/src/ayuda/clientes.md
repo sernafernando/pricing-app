@@ -66,7 +66,14 @@ Con el permiso para crear clientes, arriba a la derecha aparece **Nuevo cliente*
 - **Vendedor**: es el vendedor real del cliente y queda guardado en Pricing. En GBP el cliente nuevo queda con el vendedor «Pricing»; el vendedor correcto va en el pedido. Si tenés un vendedor asignado y no tenés el permiso para asignar vendedor (clientes.asignar_vendedor), aparece el tuyo y no se puede cambiar. Si no tenés vendedor asignado, o tenés ese permiso, elegís cualquiera de la lista; si tenés uno asignado, viene elegido el tuyo.
 - Si GBP rechaza el alta, no se crea nada y se ve el motivo.
 - Si Odoo no respondió, el cliente queda creado igual y se avisa que Odoo se completa automáticamente en unos minutos, con el mismo número.
-- Si no se pudo confirmar el alta en GBP, esperá unos minutos y buscá el documento antes de reintentar.
+- **Largo de los datos**: **Calle y número** hasta 500 caracteres, **Localidad** hasta 255, **Teléfono** hasta 100 y **Código postal** hasta 20. Si alguno se pasa, la ventana avisa cuál y no se crea nada.
+- Si no se pudo confirmar el alta en GBP, o GBP creó el cliente pero no se pudo guardar en Pricing, la ventana lo avisa. No lo cargues de nuevo: se completa solo en unos minutos. Mientras tanto, al buscar ese documento se ve el aviso de alta sin confirmar.
+- **Revisar en GBP** (en ese aviso) consulta GBP en el momento, sin crear nada:
+  - Si GBP tiene clientes con ese documento, tocá **Vincular N° …** en el que corresponde: queda en Pricing con ese número.
+  - Si GBP responde que no tiene ninguno, tocá **Liberar documento** para poder darlo de alta otra vez. Recién se puede a los 30 minutos del alta, porque antes GBP puede estar creándolo.
+  - Si GBP ya le había dado número al cliente, el documento no se libera aunque GBP no lo muestre: la ventana dice el número y se sigue reintentando.
+  - Si GBP no responde bien, no se cambia nada: probá más tarde.
+  - Queda registrado quién vinculó o liberó.
 - Mientras la creación de clientes no esté habilitada, la ventana lo avisa y **Crear cliente** queda apagado; igual podés buscar un documento.
 
 ### Ver ranking

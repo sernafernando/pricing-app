@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Literal, Optional
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class CondicionFiscalOut(BaseModel):
@@ -28,6 +28,8 @@ class OpcionesAltaOut(BaseModel):
     provincias: list[ProvinciaOut]
     condicion_fiscal_dni: int
     habilitada: bool
+    # The most characters each free text takes (Pricing's columns).
+    largos: dict[str, int]
     # gbp-ws-vendedores S1: the sellers with an active GBP WS user, the creator's default and whether they may change it.
     vendedores: list[VendedorOut]
     vendedor: Optional[VendedorOut] = None
@@ -43,6 +45,8 @@ class ClienteExistenteOut(BaseModel):
 class BuscarDocumentoOut(BaseModel):
     documento: str
     existentes: list[ClienteExistenteOut]
+    # An earlier create of this document whose GBP outcome is unknown: it is resolved, never created again.
+    alta_pendiente: bool
 
 
 class PersonaPadronOut(BaseModel):
@@ -87,3 +91,36 @@ class AltaClienteOut(BaseModel):
     nombre: str
     documento: str
     odoo_estado: Literal["creado", "pendiente"]
+
+
+class RevisarPendienteIn(BaseModel):
+    # In the body, never in the URL: a document does not go to the access logs.
+    documento: str = Field("", max_length=100)
+
+
+class ResolverPendienteIn(RevisarPendienteIn):
+    accion: Literal["vincular", "liberar"]
+    # The GBP customer to link (`vincular`).
+    cust_id: Optional[int] = None
+
+
+class CoincidenciaGbpOut(BaseModel):
+    cust_id: int
+    nombre: Optional[str] = None
+    # Pricing already holds this customer: linking only closes the pending create.
+    en_pricing: bool
+
+
+class RevisarPendienteOut(BaseModel):
+    documento: str
+    coincidencias: list[CoincidenciaGbpOut]
+    puede_liberar: bool
+    # Minutes left before GBP's "not found" can be trusted (0: none).
+    minutos_para_liberar: int
+    # The number GBP gave this create, when only saving it in Pricing failed: it is never released.
+    cust_id_gbp: Optional[int] = None
+
+
+class ResolverPendienteOut(BaseModel):
+    resultado: Literal["vinculado", "liberado"]
+    cliente: Optional[AltaClienteOut] = None

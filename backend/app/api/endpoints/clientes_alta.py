@@ -20,13 +20,24 @@ from app.schemas.clientes_alta import (
     BuscarDocumentoOut,
     OpcionesAltaOut,
     PadronDniOut,
+    ResolverPendienteIn,
+    ResolverPendienteOut,
+    RevisarPendienteIn,
+    RevisarPendienteOut,
 )
 from app.services import clientes_alta as servicio
-from app.services import clientes_alta_padron
+from app.services import clientes_alta_padron, clientes_alta_pendiente
 
 PERMISO = "clientes.crear"
 
 router = APIRouter(prefix="/clientes/alta", tags=["clientes-alta"])
+
+
+def _normalizar(documento: str) -> str:
+    try:
+        return normalizar_documento(documento)
+    except DocumentoInvalido as error:
+        raise HTTPException(status_code=400, detail={"codigo": "documento_invalido", "detail": str(error)}) from error
 
 
 @router.get("/opciones", response_model=OpcionesAltaOut)
@@ -45,12 +56,14 @@ def buscar(
     _user: Usuario = Depends(require_permiso(PERMISO)),
     db: Session = Depends(get_db),
 ) -> dict:
-    """Customers with exactly this document (digits only), in Pricing and in GBP. 400 when it has no digits."""
-    try:
-        normalizado = normalizar_documento(documento)
-    except DocumentoInvalido as error:
-        raise HTTPException(status_code=400, detail={"codigo": "documento_invalido", "detail": str(error)}) from error
-    return {"documento": normalizado, "existentes": servicio.buscar(db, normalizado)}
+    """Customers with exactly this document (digits only), in Pricing and in GBP, and whether an earlier create of it is
+    still to be confirmed. 400 when it has no digits."""
+    normalizado = _normalizar(documento)
+    return {
+        "documento": normalizado,
+        "existentes": servicio.buscar(db, normalizado),
+        "alta_pendiente": clientes_alta_pendiente.hay_pendiente(db, normalizado),
+    }
 
 
 @router.get("/padron", response_model=PadronDniOut)
@@ -63,10 +76,7 @@ async def padron(
     picks) with each one's name and address. Never the Constancia (A5) and never a fiscal condition: a DNI customer
     is Consumidor Final. Nothing found or ARCA failing answers 200 with no personas and a `motivo` (load by hand).
     400 `documento_invalido` when it is not a DNI (7 or 8 digits)."""
-    try:
-        normalizado = normalizar_documento(documento)
-    except DocumentoInvalido as error:
-        raise HTTPException(status_code=400, detail={"codigo": "documento_invalido", "detail": str(error)}) from error
+    normalizado = _normalizar(documento)
     if not normalizado.isdigit() or len(normalizado) not in servicio.LARGOS_DOCUMENTO["DNI"]:
         raise HTTPException(
             status_code=400, detail={"codigo": "documento_invalido", "detail": "El DNI tiene que tener 7 u 8 dígitos."}
@@ -89,5 +99,36 @@ async def crear(
     `pendiente` when Odoo failed: the worker retries it."""
     try:
         return await servicio.crear(db, datos, user)
+    except servicio.AltaError as error:
+        raise HTTPException(status_code=error.status, detail=error.cuerpo()) from error
+
+
+@router.post("/pendiente/revisar", response_model=RevisarPendienteOut)
+async def revisar_pendiente(
+    datos: RevisarPendienteIn,
+    _user: Usuario = Depends(require_permiso(PERMISO)),
+    db: Session = Depends(get_async_db),
+) -> dict:
+    """What GBP has, read live, with the document of an unconfirmed create. Changes nothing. 404 `alta_no_pendiente`;
+    409 `alta_en_curso` (its create is still running); 503 `gbp_sin_lectura` (GBP did not answer OK)."""
+    try:
+        return await clientes_alta_pendiente.revisar(db, _normalizar(datos.documento))
+    except servicio.AltaError as error:
+        raise HTTPException(status_code=error.status, detail=error.cuerpo()) from error
+
+
+@router.post("/pendiente/resolver", response_model=ResolverPendienteOut)
+async def resolver_pendiente(
+    datos: ResolverPendienteIn,
+    user: Usuario = Depends(require_permiso(PERMISO)),
+    db: Session = Depends(get_async_db),
+) -> dict:
+    """Link an unconfirmed create to a customer GBP has, or release its document; GBP is read again first and never
+    written. Audited. The errors of `revisar`, and 409 `cliente_no_coincide` (GBP has not that number with this
+    document), `existe_en_gbp`, `creado_en_gbp` or `liberar_muy_pronto` (not releasable), 500 `resolucion_fallida`."""
+    try:
+        return await clientes_alta_pendiente.resolver(
+            db, _normalizar(datos.documento), datos.accion, datos.cust_id, user.id
+        )
     except servicio.AltaError as error:
         raise HTTPException(status_code=error.status, detail=error.cuerpo()) from error

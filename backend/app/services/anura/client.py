@@ -1,13 +1,14 @@
 """Read-only Anura client (anura-etapa1 S4, S5).
 
 Token rule (handoffs/anura-token-flujo.md): Anura DISABLES the API when the client_credentials (offline) token is
-requested repeatedly, so this module never sends that grant. It turns the offline token from settings
-(`ANURA_REFRESH_TOKEN`, no expiry) into a 300 s access token with `grant_type=refresh_token`, and reuses it until it
-nearly expires. A refused refresh (a 4xx other than 429) raises `AnuraTokenError`: the caller stops polling, it never
-falls back. A 429 raises `AnuraRateLimitError`: transient, the refresh token is kept and the next run retries.
+requested repeatedly, so this module never sends that grant (only `renovacion` does, with its limits). It turns the
+offline token (the stored one, or `ANURA_REFRESH_TOKEN`) into a 300 s access token with `grant_type=refresh_token`,
+and reuses it until it nearly expires. A refused refresh (a 4xx other than 429) raises `AnuraTokenError`: the worker
+renews the token. A 429 raises `AnuraRateLimitError`: transient, the refresh token is kept and the next run retries.
 
 Calls: GET only. Errors carry the call name and the HTTP status (or the exception type), never a URL, a body, a token,
-a number or a name, and never chain the original exception.
+a number or a name, and never chain the original exception. A refused token also carries the OAuth error code and
+description (`detalle`), for the log.
 """
 
 from __future__ import annotations
@@ -29,14 +30,30 @@ _INVALID = object()
 class AnuraError(Exception):
     """An Anura call failed: `what` names it, `status` is the HTTP code (None for a network or decode error)."""
 
-    def __init__(self, what: str, *, status: Optional[int] = None, kind: Optional[str] = None) -> None:
+    def __init__(
+        self,
+        what: str,
+        *,
+        status: Optional[int] = None,
+        kind: Optional[str] = None,
+        codigo: Optional[str] = None,
+        descripcion: Optional[str] = None,
+    ) -> None:
         self.what = what
         self.status = status
+        self.codigo = codigo
+        self.descripcion = descripcion
         super().__init__(f"Anura {what}: HTTP {status}" if status is not None else f"Anura {what}: {kind}")
+
+    @property
+    def detalle(self) -> str:
+        """The error with the OAuth code and description Anura gave, for the log."""
+        motivo = ": ".join(t for t in (self.codigo, self.descripcion) if t)
+        return f"{self} ({motivo})" if motivo else str(self)
 
 
 class AnuraTokenError(AnuraError):
-    """Anura refused the offline token: polling stops until the token in settings is replaced (never re-requested)."""
+    """Anura refused the refresh token, or there is none: it needs another one (`renovacion`)."""
 
 
 class AnuraRateLimitError(AnuraError):
@@ -78,6 +95,11 @@ class AnuraTokens:
         self._token: Optional[str] = None
         self._expires_at: Optional[datetime] = None
 
+    @property
+    def refresh_en_uso(self) -> str:
+        """The refresh token the last refresh sent (a secret): what a refusal refers to."""
+        return self._refresh
+
     def invalidate(self) -> None:
         self._token = None
         self._expires_at = None
@@ -102,6 +124,8 @@ class AnuraTokens:
         if self._token and self._expires_at and now < self._expires_at - EXPIRY_MARGIN:
             return self._token
         self._releer_refresh()
+        if not self._refresh:
+            raise AnuraTokenError("token", kind="NoToken")
         form = {"grant_type": "refresh_token", "refresh_token": self._refresh, "client_id": self._client_id}
         try:
             with httpx.Client(transport=self._transport, timeout=self._timeout) as http:
@@ -111,7 +135,10 @@ class AnuraTokens:
         if response.status_code == 429:
             raise AnuraRateLimitError("token", status=429) from None
         if 400 <= response.status_code < 500:
-            raise AnuraTokenError("token", status=response.status_code) from None
+            codigo, descripcion = detalle_oauth(response, (self._refresh, self._auth[1]))
+            raise AnuraTokenError(
+                "token", status=response.status_code, codigo=codigo, descripcion=descripcion
+            ) from None
         if response.status_code != 200:
             raise AnuraError("token", status=response.status_code) from None
         token, expires_in, refresh = _token_of(response)
@@ -123,6 +150,26 @@ class AnuraTokens:
             if self._on_rotate and self._on_rotate(refresh):
                 self._leido = refresh  # stored: the store now holds it, so it is the stored token last seen
         return token
+
+
+def detalle_oauth(response: httpx.Response, secretos: tuple[str, ...]) -> tuple[Optional[str], Optional[str]]:
+    """The `error` and `error_description` of a refused token request, one line each, without the secrets sent."""
+    try:
+        body = response.json()
+    except ValueError:
+        return None, None
+    if not isinstance(body, dict):
+        return None, None
+
+    def limpio(valor: Any, largo: int) -> Optional[str]:
+        if not isinstance(valor, str):
+            return None
+        for secreto in secretos:
+            if secreto:
+                valor = valor.replace(secreto, "***")
+        return " ".join(valor.split())[:largo] or None
+
+    return limpio(body.get("error"), 80), limpio(body.get("error_description"), 200)
 
 
 def _token_of(response: httpx.Response) -> tuple[str, int, Optional[str]]:

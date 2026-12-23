@@ -983,5 +983,5 @@ def test_a_difference_is_kept_when_the_re_read_never_works(pg: Engine) -> None:
         def cdrs(self, desde: datetime, hasta: datetime, *, timeout: float | None = None) -> list[dict[str, Any]]:
             raise AnuraError("cdrs", kind="ReadTimeout")
 
-    _intentar(pg, SinRelectura(4), range(0, 32 * 60, 30))
+    _intentar(pg, SinRelectura(4), range(0, 48 * 60, 30))
     assert (AYER, 4, 0) in _control(pg)

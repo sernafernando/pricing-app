@@ -89,13 +89,35 @@ class AnuraControlDiario(Base):
 class AnuraCredencial(Base):
     """The refresh token Anura rotated to (one row, id 1; anura-etapa1 S5). Secret: never logged nor returned.
     `origen_env` is the sha256 of the `ANURA_REFRESH_TOKEN` it descends from: when the owner loads a new token in
-    the .env, its hash differs and the env token wins over this row."""
+    the .env, its hash differs and the env token wins over this row. `sesion_desde` is when that session started (NULL
+    = unknown): a rotation does not change it, and Anura ends the session at about 20 days."""
 
     __tablename__ = "anura_credencial"
 
     id = Column(Integer, primary_key=True)
     refresh_token = Column(Text, nullable=False)
     origen_env = Column(String(64), nullable=False)
+    sesion_desde = Column(DateTime(timezone=True), nullable=True)
     actualizado_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
 
     __table_args__ = (CheckConstraint("id = 1", name="ck_anura_credencial_unica"),)
+
+
+class AnuraRenovacion(Base):
+    """The limits of the offline token request (one row, id 1; `app.services.anura.renovacion`): Anura disables the
+    API when it is repeated, so they must survive restarts. `fallos_seguidos` is raised BEFORE each request and
+    cleared when the new token works. `candidato` is a new token not tried yet. Secret: never logged nor returned."""
+
+    __tablename__ = "anura_renovacion"
+
+    id = Column(Integer, primary_key=True)
+    origen_env = Column(String(64), nullable=False)
+    intento_at = Column(DateTime(timezone=True), nullable=True)
+    fallos_seguidos = Column(Integer, nullable=False, server_default="0")
+    error_codigo = Column(String(80), nullable=True)
+    candidato = Column(Text, nullable=True)
+    candidato_at = Column(DateTime(timezone=True), nullable=True)
+    renovado_at = Column(DateTime(timezone=True), nullable=True)
+    alerta = Column(String(20), nullable=True)
+
+    __table_args__ = (CheckConstraint("id = 1", name="ck_anura_renovacion_unica"),)

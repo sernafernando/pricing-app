@@ -1607,6 +1607,7 @@ SLICE_D_GATES = {
     "/api/ml-ads/display": _ADS,
     "/api/ml-ads/cupones": _CUPONES,
     "/api/ml-ads/cupones/campanias": _CUPONES,
+    "/api/ml-ads/cupones/pagados-ml": _CUPONES,
     "/api/ml-ads/campaigns": _ADS,
     "/api/ml-ads/contributions": _ADS,
     "/api/ml-ads/contributions/{contribution_id}/history": _ADS,
