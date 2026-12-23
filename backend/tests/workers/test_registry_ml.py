@@ -17,6 +17,7 @@ from app.workers.handlers import (
 )
 from app.workers.handlers.combos_sync import sync as combos_sync
 from app.workers.handlers.compras_factura_cargada import factura_cargada_alerts
+from app.workers.handlers.item_taxes_sync import sync as item_taxes_sync
 from app.workers.handlers.ml_orders_quarantine import quarantine_retry
 from app.workers.handlers.ml_shipments_refresh import refresh_open as ml_shipments_refresh_open
 from app.workers.handlers.order_metrics import divergence, drain, reconcile
@@ -85,6 +86,7 @@ class TestExistingRegistryIsUntouched:
             tn_pedidos_gbp_handler,
             padron_arca_handler,
             odoo_productos.handler,
+            item_taxes_sync,
         ]
         assert [h.name for h in registry.REGISTRY] == [
             "order_metrics.drain",
@@ -120,6 +122,7 @@ class TestExistingRegistryIsUntouched:
             "tienda_nube.orders_gbp",
             "padron.arca",
             "odoo.productos",
+            "item_taxes.sync",
         ]
 
     def test_no_ml_publications_handler_leaks_into_the_default_registry(self) -> None:

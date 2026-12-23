@@ -1281,6 +1281,21 @@ neither enabled nor active is left alone. Read a heartbeat by hand with
 `cd backend && venv/bin/python -m app.scripts.worker_heartbeat worker-ml`
 (prints the epoch seconds, or `none`).
 
+### Item taxes (VAT) sync: `item_taxes.sync`
+
+Handler of `pricing-worker`, in its own thread (no cron). It reads every item's taxes from the ERP at 04:00 and at minute
+20 of every hour from 06 to 21, Argentina time, and once more when the worker starts. A failed run is retried after 5
+minutes, then each time twice as late, up to an hour. From 00:00 to 03:59 nothing runs, not even at the start.
+
+- **Check it:** `worker_job_state`, row `item_taxes.sync`. `detail.last_result` has the last run: its error if it failed,
+  or the last real sync under `ultima`.
+- **Run it now:** the "sync IVA" button in Admin, or `python -m app.scripts.sync_item_taxes`. Only one run writes at a
+  time: the other one ends with "otra corrida está escribiendo".
+- **First deploy (change-over):**
+  1. Right before `./deploy.sh`, back up `/etc/cron.d/pricing-app-faltantes` and remove its two `sync_item_taxes` lines.
+  2. Deploy. The worker syncs as soon as it restarts, so no hour is lost (between 00:00 and 03:59 it waits for 04:00).
+  3. Check the row above. If the deploy is cancelled or the worker does not start, put the backup back.
+
 ### ML publications worker (`pricing-worker-ml`)
 
 Same code as `pricing-worker`, its own registry
