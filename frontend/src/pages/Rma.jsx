@@ -14,6 +14,7 @@ import { Plus, RotateCcw, ChevronLeft, ChevronRight, Settings, Truck, PackageChe
 import SearchInput from '../components/SearchInput';
 import DocumentGeneratorModal from '../components/DocumentGeneratorModal';
 import RmaParaBorrar from './rma/RmaParaBorrar';
+import PhoneTable from '../components/kit/PhoneTable';
 import styles from './Rma.module.css';
 
 // Lazy-load the Métricas feature (pulls in recharts ~100kb gz only when the tab is opened)
@@ -293,7 +294,7 @@ export default function Rma() {
           </div>
 
           {/* Tabla */}
-          <div className="table-container-tesla">
+          <PhoneTable className="table-container-tesla" rowSheet={false}>
             <table className="table-tesla striped">
               <thead className="table-tesla-head">
                 <tr>
@@ -371,7 +372,7 @@ export default function Rma() {
                 )}
               </tbody>
             </table>
-          </div>
+          </PhoneTable>
 
           {/* Paginacion */}
           {totalPages > 1 && (

@@ -70,6 +70,7 @@ function readRow(row, fixed) {
  * @param {object} props
  * @param {string} [props.className] The page's own wrapper class.
  * @param {1 | 2 | 3} [props.fixed] The column that names the row, which stays pinned.
+ *   A page whose box is narrow sets its width with `--phone-table-fixed` (42vw by default).
  * @param {boolean} [props.rowSheet] false when the row already does something on a tap.
  * @param {boolean} [props.hint] Say above the table that a row opens. Off by default: one hint per screen is enough.
  * @param {import('react').ReactNode} props.children

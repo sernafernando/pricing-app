@@ -125,6 +125,10 @@ Cada gráfico muestra el total en items, los porcentajes por sector y una leyend
 
 La tabla de cada categoría tiene las columnas **Orden**, **Valor**, **Color**, **Estado** y **Acciones**. Si la categoría no tiene opciones: **No hay opciones en esta categoría**.
 
+### En el celular
+
+Corré las solapas de arriba, y las de la ventana del caso, con el dedo para ver las que no entran. Las tablas se corren de costado y la primera columna queda siempre a la vista. Tocar un caso abre su ventana, igual que en la computadora.
+
 ## Botones y acciones
 
 ### Cabecera de la pantalla

@@ -6,6 +6,7 @@ import ModalTesla, { ModalSection, ModalFooterButtons, ModalLoading } from './Mo
 import ClaimCards from './ClaimCards';
 import ProveedorAutocomplete from './ProveedorAutocomplete';
 import { Search, Plus, Trash2, ExternalLink, Clock, User, PenLine, ShoppingCart, FileText, CalendarDays, Tag, Phone, Mail, Hash } from 'lucide-react';
+import phone from '../styles/phone.module.css';
 import styles from './ModalRma.module.css';
 
 // Accumulates text locally, fires onCommit on blur to avoid per-keystroke API calls
@@ -451,6 +452,7 @@ export default function ModalRma({ caso, onClose }) {
       title={esNuevo ? 'Nuevo Caso RMA' : `Caso ${casoData.numero_caso || ''}`}
       subtitle={casoData.cliente_nombre || 'Sin cliente'}
       size="xl"
+      className={`${phone.fields} ${phone.screen}`}
       tabs={tabs}
       activeTab={activeTab}
       onTabChange={setActiveTab}

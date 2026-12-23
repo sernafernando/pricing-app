@@ -29,6 +29,7 @@ import {
   Loader,
 } from 'lucide-react';
 import api from '../services/api';
+import PhoneTable from './kit/PhoneTable';
 import styles from './RmaEnviosProveedor.module.css';
 
 const todayStr = () => new Date().toISOString().split('T')[0];
@@ -245,7 +246,7 @@ export default function RmaEnviosProveedor() {
                 )}
 
                 {/* Items table */}
-                <div className="table-container-tesla">
+                <PhoneTable className="table-container-tesla" fixed={2} rowSheet={false}>
                   <table className="table-tesla striped">
                     <thead className="table-tesla-head">
                       <tr>
@@ -319,7 +320,7 @@ export default function RmaEnviosProveedor() {
                       })}
                     </tbody>
                   </table>
-                </div>
+                </PhoneTable>
 
                 {/* Action bar */}
                 <div className={styles.actionBar}>
@@ -354,7 +355,7 @@ export default function RmaEnviosProveedor() {
                       <Truck size={14} />
                       <span>Items en proceso ({enviadosCount})</span>
                     </div>
-                    <div className="table-container-tesla">
+                    <PhoneTable className="table-container-tesla" rowSheet={false}>
                       <table className="table-tesla striped">
                         <thead className="table-tesla-head">
                           <tr>
@@ -386,7 +387,7 @@ export default function RmaEnviosProveedor() {
                           ))}
                         </tbody>
                       </table>
-                    </div>
+                    </PhoneTable>
                   </div>
                 )}
               </div>

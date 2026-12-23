@@ -1,4 +1,5 @@
 .container {
+  composes: fields screen from '../styles/phone.module.css';
   padding: 20px;
   max-width: 1400px;
   margin: 0 auto;
@@ -607,8 +608,31 @@
 
 /* Responsive */
 @media (max-width: 768px) {
+  /* Tienda's own frame already takes 80px of the phone: the room goes to the tables. */
+  .container {
+    padding: 0;
+  }
+
+  .section {
+    padding: 12px;
+  }
+
   .statsGrid {
-    grid-template-columns: repeat(2, 1fr);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .statCard {
+    padding: 12px;
+    gap: 8px;
+  }
+
+  .statIcon {
+    font-size: 24px;
+  }
+
+  .statValue {
+    font-size: 20px;
   }
 
   .filters {
@@ -649,11 +673,13 @@
 
   .tableContainer {
     max-height: 300px;
+    --phone-table-fixed: 120px;
   }
 }
 
 /* ========== CONFIG GLOBAL SECTION ========== */
 .configRow {
+  composes: wrap from '../styles/phone.module.css';
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -695,6 +721,7 @@
 }
 
 .configValue {
+  composes: wrap from '../styles/phone.module.css';
   display: flex;
   align-items: center;
   gap: 8px;
@@ -723,4 +750,73 @@
   composes: input inputSm from '../styles/forms-tesla.css';
   width: 80px;
   text-align: right;
+}
+
+/* Phone: the pinned brand cell must be as tall as its row, which a flex cell is not. */
+@media (max-width: 768px) {
+  .table .brandName {
+    display: table-cell;
+  }
+
+  /* Whole, on the lines it needs: two brands that start alike must not look the same. */
+  .brandName strong {
+    white-space: normal;
+  }
+
+  .brandName .brandId {
+    display: block;
+  }
+}
+
+/* Phone: the message goes to the top, because at the bottom it covers the sheet's Guardar. */
+@media (max-width: 768px) {
+  .aviso.aviso > * {
+    top: calc(var(--spacing-sm) + env(safe-area-inset-top, 0px));
+    right: var(--spacing-sm);
+    bottom: auto;
+    left: var(--spacing-sm);
+    max-width: none;
+  }
+}
+
+/* The phone sheet (MarkupEditSheet). Its rules live here on purpose: another file composing the shared input adds a
+   second copy of it to the page, after the rules above, and undoes them on the computer. */
+/* The number and its buttons in one line: with the keyboard open they are the part that must stay in sight. */
+.fichaForm {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--spacing-sm);
+  margin: 0;
+}
+
+.fichaCampo {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  gap: var(--spacing-xs);
+  min-width: 0;
+  color: var(--cf-text-secondary);
+  font-size: var(--font-sm);
+}
+
+.fichaInput {
+  composes: input from '../styles/forms-tesla.css';
+}
+
+/* 16px: iOS zooms in on anything smaller. The doubled class wins over the shared input, whatever the order. */
+.fichaInput.fichaInput {
+  height: 44px;
+  border-color: var(--cf-accent-blue);
+  font-size: 16px;
+  font-weight: var(--font-semibold);
+}
+
+.fichaCancelar {
+  composes: btn-tesla ghost sm from '../styles/buttons-tesla.css';
+  min-height: 44px;
+}
+
+.fichaGuardar {
+  composes: btn-tesla outline-subtle-primary sm from '../styles/buttons-tesla.css';
+  min-height: 44px;
 }

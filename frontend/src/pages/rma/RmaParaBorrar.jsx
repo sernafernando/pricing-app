@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import api from '../../services/api';
 import rmaStyles from '../Rma.module.css';
+import PhoneTable from '../../components/kit/PhoneTable';
 import styles from './RmaParaBorrar.module.css';
 
 // "Para borrar": cases marked "Marcado para borrar pedido", one row per ML operation (two RMAs of the same sale are
@@ -127,7 +128,7 @@ export default function RmaParaBorrar({ puedeGestionar }) {
         </p>
       )}
 
-      <div className="table-container-tesla">
+      <PhoneTable className="table-container-tesla" rowSheet={false}>
         <table className="table-tesla striped" aria-busy={loading}>
           <thead className="table-tesla-head">
             <tr>
@@ -198,7 +199,7 @@ export default function RmaParaBorrar({ puedeGestionar }) {
             )}
           </tbody>
         </table>
-      </div>
+      </PhoneTable>
     </>
   );
 }

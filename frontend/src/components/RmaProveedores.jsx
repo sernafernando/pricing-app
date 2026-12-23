@@ -30,6 +30,7 @@ import {
 import { useDebounce } from '../hooks/useDebounce';
 import api from '../services/api';
 import SearchInput from './SearchInput';
+import PhoneTable from './kit/PhoneTable';
 import styles from './RmaProveedores.module.css';
 
 const PAGE_SIZE = 25;
@@ -225,7 +226,7 @@ export default function RmaProveedores() {
       </div>
 
       {/* Table */}
-      <div className="table-container-tesla">
+      <PhoneTable className="table-container-tesla" rowSheet={false}>
         <table className="table-tesla striped">
           <thead className="table-tesla-head">
             <tr>
@@ -283,7 +284,7 @@ export default function RmaProveedores() {
             )}
           </tbody>
         </table>
-      </div>
+      </PhoneTable>
 
       {/* Pagination */}
       {totalPages > 1 && (

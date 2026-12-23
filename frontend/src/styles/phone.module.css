@@ -29,6 +29,12 @@
     min-width: 40px;
   }
 
+  /* A Tesla modal's tabs: that minimum would let them shrink under their own text. They slide instead. */
+  .screen.screen :global(.modal-tabs),
+  .screen.screen :global(.modal-tab) {
+    flex-shrink: 0;
+  }
+
   /* A row of buttons, filters or figures: it takes the lines it needs instead of widening the page. */
   .wrap.wrap {
     flex-wrap: wrap;

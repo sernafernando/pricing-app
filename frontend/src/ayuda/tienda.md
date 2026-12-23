@@ -52,6 +52,8 @@ Las columnas, los anchos y el último preset se guardan en tu usuario (los ves i
 
 En el **celular**, la vista nueva muestra una **tarjeta por producto** en lugar de la tabla: código, marca, stock, la descripción y los precios principales (Clásica, Sugerido, Gremio y Web Transf., los que tengas prendidos en **Columnas** desde la computadora), cada uno con su importe (todos con el mismo formato, por ejemplo $ 90.000,00), su markup debajo y su **c/ SO** si tiene sell out; el lápiz al lado del Gremio indica un precio manual. La tarjeta toma el color de la fila. Tocá una tarjeta para abrir su panel en toda la pantalla (empieza en **Precios**, donde se ve el detalle y se edita); **‹ Tienda** vuelve a la lista. Arriba quedan los indicadores (deslizalos de costado), el buscador y el botón **Filtros**, que abre una hoja con los mismos filtros y acciones de la barra (Stock, Precio, Marcas, Avanzados, Limpiar, Exportar, …), más **Vista nueva** (apagado muestra la tabla anterior) y **Mostrar** (cuántos productos por página); el número al lado de **Filtros** dice cuántos tenés puestos. La paginación es la misma de siempre. En el celular no se seleccionan filas.
 
+En el **celular**, las tablas de **Setup Markups** se corren de costado, con la marca o el producto siempre a la vista, para llegar a los botones de editar y borrar. Al tocar un markup (o su lápiz) se abre una ficha abajo con el nombre, el número y los botones **Guardar** y **Cancelar** juntos; podés escribir los decimales con coma o con punto.
+
 ## Filtros y columnas
 
 Una marca sin ningún producto en stock no aparece en el filtro de marca, salvo que esté en **Admin → Marcas sin stock**. Si ya la tenías elegida, el filtro sigue funcionando y la marca se ve tildada.

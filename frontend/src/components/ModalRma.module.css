@@ -1011,6 +1011,7 @@
 
 /* ── Footer row: delete button left + save/cancel right ── */
 .footerRow {
+  composes: wrap from '../styles/phone.module.css';
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1047,4 +1048,30 @@
 .confirmField {
   display: block;
   margin-bottom: 12px;
+}
+
+/* Phone: one field per line. */
+@media (max-width: 768px) {
+  .grid2,
+  .grid3,
+  .manualFormGrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  /* The three buttons in one line: stacked, they leave the form a third less on a small phone. */
+  .footerRow {
+    gap: var(--spacing-sm);
+  }
+
+  .footerRow.footerRow :global(.btn-group-tesla) {
+    flex: 2 1 auto;
+    flex-direction: row;
+    width: auto;
+  }
+
+  .footerRow.footerRow :global(.btn-tesla) {
+    flex: 1 1 auto;
+    width: auto;
+    margin-left: 0;
+    padding-inline: var(--spacing-sm);
+  }
 }

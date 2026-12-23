@@ -1,6 +1,7 @@
 /* ModalDetalleCliente - CF Design System */
 
 .overlay {
+  composes: overlay from '../styles/phone.module.css';
   position: fixed;
   inset: 0;
   background: rgba(0, 0, 0, 0.6);
@@ -24,6 +25,7 @@
 }
 
 .modal {
+  composes: modal screen from '../styles/phone.module.css';
   background: var(--cf-bg-card);
   border: 1px solid var(--cf-border-subtle);
   border-radius: var(--radius-xl);
@@ -75,6 +77,7 @@
 }
 
 .body {
+  composes: modalBody from '../styles/phone.module.css';
   padding: var(--spacing-lg);
   overflow-y: auto;
   flex: 1;
@@ -280,5 +283,16 @@
   .btnSave,
   .btnCancel {
     flex: 1;
+  }
+}
+
+/* Phone: one column that never asks for more than the card. */
+@media (max-width: 768px) {
+  .header {
+    gap: var(--spacing-sm);
+  }
+
+  .grid {
+    grid-template-columns: minmax(0, 1fr);
   }
 }

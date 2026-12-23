@@ -42,6 +42,7 @@ import { HistorialCambios } from '../components/tienda/HistorialCambios';
 import { SwitchChip } from '../components/kit';
 import TiendaKpiStrip from '../components/tienda/TiendaKpiStrip';
 import { kpisTienda } from '../components/tienda/tiendaKpis';
+import phone from '../styles/phone.module.css';
 import toolbarStyles from '../components/tienda/TiendaToolbar.module.css';
 import { DollarSign, Keyboard, Package, PackageCheck, Settings, SlidersHorizontal } from 'lucide-react';
 import { INGRESO_DIAS_DEFAULT, opcionesIngresoDias } from '../components/exportFilterParams';
@@ -880,7 +881,7 @@ export default function Tienda() {
         className="tienda-vista-nueva-switch"
       />
 
-      <div className="page-size-selector">
+      <div className={`page-size-selector ${phone.wrap}`}>
         <span>Mostrar:</span>
         <select
           aria-label="Mostrar"
@@ -903,7 +904,7 @@ export default function Tienda() {
   return (
     <div className="productos-container">
       {/* Tabs de navegación */}
-      <div className="tabs-container">
+      <div className={`tabs-container ${phone.slide}`}>
         <button
           className={`tab-button tienda-tab ${tabActivo === 'productos' ? 'tab-active' : ''}`}
           onClick={() => setTabActivo('productos')}
@@ -1474,7 +1475,7 @@ export default function Tienda() {
             </button>
           </div>
 
-          <div className="advanced-filters-grid">
+          <div className="advanced-filters-grid tienda-avanzados">
             {/* Filtros de Presencia */}
             <div className="filter-group">
               <div className="filter-group-title">💰 Filtros de Presencia</div>

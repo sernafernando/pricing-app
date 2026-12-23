@@ -1,10 +1,12 @@
 .container {
+  composes: screen from '../styles/phone.module.css';
   padding: var(--spacing-lg);
   max-width: 1600px;
   margin: 0 auto;
 }
 
 .header {
+  composes: wrap from '../styles/phone.module.css';
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -13,6 +15,7 @@
 }
 
 .headerLeft {
+  composes: wrap from '../styles/phone.module.css';
   display: flex;
   align-items: center;
   gap: var(--spacing-sm);
@@ -30,6 +33,7 @@
 }
 
 .statsChips {
+  composes: wrap from '../styles/phone.module.css';
   display: flex;
   gap: var(--spacing-xs);
   margin-left: var(--spacing-sm);
@@ -211,6 +215,7 @@
 
 /* Tab bar */
 .tabBar {
+  composes: slide from '../styles/phone.module.css';
   display: flex;
   gap: var(--spacing-xs);
   border-bottom: 2px solid var(--cf-border-default);
@@ -271,4 +276,15 @@
 .btnAction:hover {
   background: var(--cf-bg-hover);
   color: var(--cf-accent-blue);
+}
+
+@media (max-width: 768px) {
+  .container {
+    padding: var(--spacing-md);
+  }
+
+  .searchBox {
+    flex-basis: 100%;
+    min-width: 0;
+  }
 }
