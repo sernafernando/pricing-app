@@ -4,7 +4,7 @@ New empty table only: nothing is loaded here and nothing is sent to Odoo. The do
 their `pricing_item_id`, so a later run links them again). See `app/models/odoo_producto.py`.
 
 Revision ID: 20270188_odoo_productos
-Revises: 20270186_customer_email_index
+Revises: 20270187_mail_templates
 """
 
 from typing import Sequence, Union
@@ -13,7 +13,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "20270188_odoo_productos"
-down_revision: Union[str, None] = "20270186_customer_email_index"
+down_revision: Union[str, None] = "20270187_mail_templates"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
