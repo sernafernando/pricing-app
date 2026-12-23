@@ -4,7 +4,7 @@ import api from '../../services/api';
 import { usePermisos } from '../../contexts/PermisosContext';
 import { extractPlaceholders } from '../../hooks/usePlaceholders';
 import { errorApi } from './errorApi';
-import { KNOWN_FIELDS, fieldLabel, isKnownField, wrongFields } from './templateFields';
+import { KNOWN_FIELDS, fieldLabel, isKnownField, wrongFields } from './knownFields';
 import styles from './Templates.module.css';
 
 const EMPTY = { name: '', subject: '', body: '', user_ids: [], role_ids: [] };
@@ -107,6 +107,7 @@ function TemplateForm({ initial, people, busy, onSave, onCancel }) {
             className={styles.input}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
+            onKeyDown={(e) => e.key === 'Enter' && e.preventDefault()} // it would save the template
           />
           <div className={styles.people}>
             {people.roles.filter(matches).map((r) => check(`Rol ${r.name}`, 'role_ids', r.id))}
@@ -131,9 +132,10 @@ function TemplateForm({ initial, people, busy, onSave, onCancel }) {
  *
  * @param {object} props
  * @param {object[]} props.templates As GET /mail/templates sends them.
+ * @param {boolean} [props.failed] They could not be loaded.
  * @param {() => void} props.onChange Something was saved or deleted: load them again.
  */
-export default function TemplateManager({ templates, onChange }) {
+export default function TemplateManager({ templates, failed = false, onChange }) {
   const { tienePermiso } = usePermisos();
   const canShare = tienePermiso('mail.share_templates');
   const [people, setPeople] = useState(null); // {users, roles}: who a template can be shared with
@@ -211,7 +213,8 @@ export default function TemplateManager({ templates, onChange }) {
         <Plus size={14} aria-hidden="true" /> Nueva plantilla
       </button>
       {alert}
-      {templates.length === 0 && <p className={styles.hint}>Todavía no tenés plantillas. Creá la primera.</p>}
+      {failed && <p className={styles.hint}>No se pudieron cargar las plantillas. Cerrá y volvé a abrir.</p>}
+      {!failed && templates.length === 0 && <p className={styles.hint}>Todavía no tenés plantillas. Creá la primera.</p>}
       <ul className={styles.list}>
         {templates.map((t) => (
           <li key={t.id} className={styles.row}>

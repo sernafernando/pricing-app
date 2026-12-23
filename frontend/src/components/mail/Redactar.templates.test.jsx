@@ -7,6 +7,7 @@ import Redactar from './Redactar';
 import api from '../../services/api';
 
 vi.mock('../../services/api', () => ({ default: { get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() } }));
+vi.mock('../../contexts/PermisosContext', () => ({ usePermisos: () => ({ tienePermiso: () => false }) }));
 vi.mock('../../store/authStore', () => ({ useAuthStore: (pick) => pick({ user: { nombre: 'Ana Vendedora' } }) }));
 
 const BUZONES = [{ id: 1, direccion: 'ventas@example.com', nombre: 'Ventas' }];
@@ -110,6 +111,24 @@ describe('Redactar templates', () => {
     expect(api.post.mock.calls[0][1].cuerpo_html).toContain('<strong>Hola X:</strong>');
   });
 
+  it('fills a field with formatting on only a part of it', async () => {
+    await compose();
+    pick(1);
+    act(() => message().editor.commands.setTextSelection({ from: 7, to: 13 })); // "nombre", without its braces
+    fireEvent.click(screen.getByRole('button', { name: 'Negrita' }));
+    fill('nombre', 'Laura');
+    expect(message().querySelector('p').innerHTML).toBe('Hola <strong>Laura</strong>:');
+  });
+
+  it('a template without a subject leaves the one already completed', async () => {
+    await compose();
+    pick(1);
+    fill('numero', '0012');
+    pick(2);
+    expect(subject()).toHaveValue('Presupuesto 0012');
+    expect(screen.queryByLabelText('numero')).not.toBeInTheDocument();
+  });
+
   it('a value is only text, never HTML', async () => {
     await compose();
     pick(1);
@@ -201,6 +220,10 @@ describe('Redactar templates', () => {
     );
     render(<Redactar buzones={BUZONES} inicial={{ buzon_id: 1, para: ['a@example.org'] }} onCerrar={vi.fn()} onEnviado={vi.fn()} />);
     expect(await screen.findByText('No se pudieron cargar las plantillas')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Mis plantillas' }));
+    await waitFor(() => expect(api.get.mock.calls.filter(([url]) => url === '/mail/templates')).toHaveLength(2)); // tries again
+    expect(screen.queryByText(/Todavía no tenés plantillas/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Cerrar modal' }));
     send();
     await waitFor(() => expect(api.post).toHaveBeenCalled());
   });

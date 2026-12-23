@@ -19,7 +19,7 @@ const sameValues = (a, b) => JSON.stringify(a) === JSON.stringify(b);
  * @param {string} props.body The message as plain text.
  * @param {boolean} props.isReply A reply keeps its own subject.
  * @param {boolean} props.isDraft A reopened draft may have been saved with fields still to fill.
- * @param {object} props.initialKnown The automatic values (templateFields.js).
+ * @param {object} props.initialKnown The automatic values (knownFields.js).
  */
 export default function useMailTemplate({ subject, setSubject, body, isReply, isDraft, initialKnown }) {
   const [base, setBase] = useState(() =>
@@ -45,6 +45,12 @@ export default function useMailTemplate({ subject, setSubject, body, isReply, is
 
   const usesSubject = (template) => Boolean(template.subject) && !isReply;
 
+  // Without a subject of its own, a template leaves the one there as it is, completed or not.
+  const nextSubject = (template) => {
+    if (usesSubject(template)) return template.subject;
+    return base && base.subject !== null ? subject : null;
+  };
+
   return {
     replacement,
     pending,
@@ -57,7 +63,7 @@ export default function useMailTemplate({ subject, setSubject, body, isReply, is
     wouldReplace: (template) =>
       Boolean((byHand.body && body.trim()) || (usesSubject(template) && byHand.subject && subject.trim())),
     apply: (template) => {
-      const next = { subject: usesSubject(template) ? template.subject : base?.subject ?? null, doc: toDocument(template.body), auto: true };
+      const next = { subject: nextSubject(template), doc: toDocument(template.body), auto: true };
       setBase(next);
       setTyped({});
       setByHand({ subject: usesSubject(template) ? false : byHand.subject, body: false });

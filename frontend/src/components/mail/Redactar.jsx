@@ -9,7 +9,7 @@ import TemplateFields from './TemplateFields';
 import TemplatePicker from './TemplatePicker';
 import { errorApi } from './errorApi';
 import { addressesOf, recipientsError, recipientsField } from './recipients';
-import { asFields, knownValues } from './templateFields';
+import { asFields, knownValues } from './knownFields';
 import useMailTemplate from './useMailTemplate';
 import { useAuthStore } from '../../store/authStore';
 import styles from './Mail.module.css';

@@ -96,6 +96,7 @@ describe('TemplateManager', () => {
     fireEvent.click(screen.getByLabelText('Bruno'));
     type('Buscar usuario o rol', 'car');
     expect(screen.queryByLabelText('Rol Ventas')).not.toBeInTheDocument();
+    expect(fireEvent.keyDown(screen.getByLabelText('Buscar usuario o rol'), { key: 'Enter' })).toBe(false); // it would save
     fireEvent.click(screen.getByLabelText('Carla'));
     click('Guardar plantilla');
     await waitFor(() => expect(onChange).toHaveBeenCalled());

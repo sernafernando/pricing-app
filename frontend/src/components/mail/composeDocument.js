@@ -54,9 +54,27 @@ export const hasFormatting = (node) =>
   (node.marks?.length ?? 0) > 0 ||
   (node.content || []).some(hasFormatting);
 
+// A field with formatting on only a part of it is split in several text nodes: it takes the formatting of its name.
+const joinFields = (nodes) => {
+  const chars = nodes.flatMap((node) => (node.text ? [...node.text].map((text) => ({ ...node, text })) : [node]));
+  // One character per item, so positions in the text are positions in the list (a field has only plain letters).
+  const text = chars.map((c) => (c.text?.length === 1 ? c.text : '\n')).join('');
+  for (const { index, 0: field } of text.matchAll(/\{\w+\}/g)) {
+    const { marks } = chars[index + 1];
+    for (let i = index; i < index + field.length; i += 1) chars[i] = { ...chars[i], marks };
+  }
+  const joined = [];
+  for (const c of chars) {
+    const last = joined.at(-1);
+    if (c.text && last?.text && JSON.stringify(c.marks) === JSON.stringify(last.marks)) last.text += c.text;
+    else joined.push({ ...c });
+  }
+  return joined;
+};
+
 // The document with each {field} that has a value replaced by it, as text; the formatting stays.
 export const fillDocument = (node, values) => ({
   ...node,
   ...(node.text ? { text: interpolateText(node.text, values) } : {}),
-  ...(node.content ? { content: node.content.map((child) => fillDocument(child, values)) } : {}),
+  ...(node.content ? { content: joinFields(node.content).map((child) => fillDocument(child, values)) } : {}),
 });

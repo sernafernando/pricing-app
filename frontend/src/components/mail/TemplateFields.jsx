@@ -1,4 +1,4 @@
-import { KNOWN_FIELDS, fieldLabel, isKnownField } from './templateFields';
+import { KNOWN_FIELDS, fieldLabel, isKnownField } from './knownFields';
 import styles from './Templates.module.css';
 
 /** The fields of the mail's template, next to the message they fill in (useMailTemplate.js). */

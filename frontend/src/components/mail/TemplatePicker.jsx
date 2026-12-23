@@ -14,7 +14,7 @@ import styles from './Templates.module.css';
 export default function TemplatePicker({ mail }) {
   const [templates, setTemplates] = useState([]);
   const [failed, setFailed] = useState(false);
-  const [version, setVersion] = useState(0); // reloads after a change in "Mis plantillas"
+  const [version, setVersion] = useState(0); // reloads on opening "Mis plantillas" and after a change there
   const [chosen, setChosen] = useState('');
   const [toConfirm, setToConfirm] = useState(null); // it would replace what the user wrote
   const [managing, setManaging] = useState(false);
@@ -44,6 +44,12 @@ export default function TemplatePicker({ mail }) {
     if (!template) return;
     if (mail.wouldReplace(template)) setToConfirm(template);
     else applyTemplate(template);
+  };
+
+  const reload = () => setVersion((v) => v + 1);
+  const openManager = () => {
+    reload(); // someone else may have changed a shared one
+    setManaging(true);
   };
 
   const groups = [
@@ -77,7 +83,7 @@ export default function TemplatePicker({ mail }) {
             ))}
           </select>
         </label>
-        <button type="button" className={styles.quietButton} onClick={() => setManaging(true)}>
+        <button type="button" className={styles.quietButton} onClick={openManager}>
           <FileText size={14} aria-hidden="true" /> Mis plantillas
         </button>
       </div>
@@ -102,7 +108,7 @@ export default function TemplatePicker({ mail }) {
         closeOnOverlay={false}
         closeOnEsc={false}
       >
-        <TemplateManager templates={templates} onChange={() => setVersion((v) => v + 1)} />
+        <TemplateManager templates={templates} failed={failed} onChange={reload} />
       </ModalTesla>
     </div>
   );
