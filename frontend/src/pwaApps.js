@@ -27,15 +27,20 @@ export const PWA_APPS = {
 };
 
 /**
- * Points the page's tags at the app `pathname` belongs to. Does nothing when they already do, so a title set by a page
+ * Points the page's tags at the app `pathname` belongs to, linking its manifest. Does nothing when they already do, so a title set by a page
  * stays. Self-contained on purpose: pwaAppsPlugin.js serializes it into the script that runs before the first paint.
  */
 export function marcarApp(doc, pathname, apps) {
   const app = /^\/fichaje(\/|$)/i.test(pathname) ? apps.fichaje : apps.pricing;
-  const manifest = doc.querySelector('link[rel="manifest"]');
-  if (!manifest || manifest.getAttribute('href') === app.manifest) return;
+  let manifest = doc.querySelector('link[rel="manifest"]');
+  if (manifest?.getAttribute('href') === app.manifest) return;
+  if (!manifest) {
+    manifest = doc.createElement('link');
+    manifest.rel = 'manifest';
+  }
   manifest.setAttribute('href', app.manifest);
-  doc.querySelector('link[rel="apple-touch-icon"]').setAttribute('href', app.icono);
-  doc.querySelector('meta[name="apple-mobile-web-app-title"]').setAttribute('content', app.nombre);
+  doc.head.appendChild(manifest);
+  doc.querySelector('link[rel="apple-touch-icon"]')?.setAttribute('href', app.icono);
+  doc.querySelector('meta[name="apple-mobile-web-app-title"]')?.setAttribute('content', app.nombre);
   doc.title = app.titulo;
 }

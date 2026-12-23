@@ -51,7 +51,12 @@ describe('manifests', () => {
 });
 
 describe('page tags', () => {
-  it('index.html names Pricing', () => {
+  it('index.html links no manifest itself: Chrome may read a first one before the script corrects it', () => {
+    expect(doc.querySelector('link[rel="manifest"]')).toBeNull();
+  });
+
+  it('any page of Pricing names Pricing', () => {
+    marcarApp(doc, '/', PWA_APPS);
     expect(etiquetas(doc)).toEqual({
       manifest: '/pricing.webmanifest',
       icono: '/pricing-apple-180.png',
@@ -78,6 +83,7 @@ describe('page tags', () => {
   });
 
   it('leaves a title a page set for itself while the app does not change', () => {
+    marcarApp(doc, '/productos', PWA_APPS);
     doc.title = 'Auditoría de stock';
     marcarApp(doc, '/auditoria-stock', PWA_APPS);
     expect(doc.title).toBe('Auditoría de stock');
@@ -104,6 +110,7 @@ describe('first load script', () => {
 
     correr(emitidos[0].source, '/fichaje');
     expect(etiquetas(doc).manifest).toBe('/manifest.webmanifest');
+    expect(doc.querySelectorAll('link[rel="manifest"]')).toHaveLength(1);
   });
 
   it('runs inline on the dev server, where no asset is emitted', () => {
