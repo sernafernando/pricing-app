@@ -148,6 +148,9 @@ function NodeTitleCell({ row, onToggle }) {
   );
 }
 
+// The ERP does not say its stock and it has none in Full: its total is unknown, never 0.
+const unknownTotal = (node) => Boolean(node.erp_sin_dato) && !(node.full.unidades > 0);
+
 const GROUP_KINDS = { marca: 'Marca', categoria: 'Categoría' };
 
 /** The first cell of a brand or a category: toggle, name, how many products, and the way into it. */
@@ -267,9 +270,10 @@ function AuditBranchState({ row, onMore }) {
   return <BranchState row={row} onMore={onMore} onRetry={onMore} />;
 }
 
-function buildAuditColumns({ canSeeSales, canSeeMargin, rate, nivel, onToggle, onDrill, onMore, arrange, periodLabel }) {
+function buildAuditColumns({ canSeeSales, canSeeMargin, rate, nivel, onToggle, onDrill, onMore, arrange, periodLabel, ivaLabel }) {
   // With a period (`periodLabel`, Métricas' own) the sales figures that follow it say so instead of "30D".
   const when = (text) => periodLabel ? text.replace('30D', periodLabel) : text;
+  const facturado = ivaLabel ? `${when('Facturado 30D')} ${ivaLabel}` : when('Facturado 30D');
   // A publication draws the list's own cells (Tipo, Estado, sales, markups, Total Gauss).
   const list = Object.fromEntries(buildColumns({ eventsEnabled: false, canSeeSales, canSeeMargin }).map((column) => [column.key, column]));
   const item = (key, row) => list[key].render(row.item);
@@ -335,7 +339,7 @@ function buildAuditColumns({ canSeeSales, canSeeMargin, rate, nivel, onToggle, o
       sortable: true,
       align: 'center',
       fit: true,
-      render: (row) => (own(row) ? <StockQuantity value={row.node.erp.unidades} /> : row.node || row.item ? dash : null),
+      render: (row) => (own(row) ? <StockQuantity value={row.node.erp_sin_dato ? null : row.node.erp.unidades} /> : row.node || row.item ? dash : null),
     },
     {
       key: 'unidades_full',
@@ -369,7 +373,7 @@ function buildAuditColumns({ canSeeSales, canSeeMargin, rate, nivel, onToggle, o
       align: 'center',
       fit: true,
       render: (row) => {
-        if (own(row)) return units(row.node.total.unidades, true);
+        if (own(row)) return unknownTotal(row.node) ? dash : units(row.node.total.unidades, true);
         if (row.type === 'variant') return units(row.node.full_unidades_base, true);
         return row.item ? dash : null;
       },
@@ -383,7 +387,7 @@ function buildAuditColumns({ canSeeSales, canSeeMargin, rate, nivel, onToggle, o
       sortable: true,
       align: 'center',
       fit: true,
-      render: (row) => (own(row) ? <Value money={row.node.erp} /> : row.node || row.item ? dash : null),
+      render: (row) => (own(row) ? <Value money={row.node.erp_sin_dato ? null : row.node.erp} /> : row.node || row.item ? dash : null),
     },
     {
       key: 'valor_full',
@@ -411,7 +415,7 @@ function buildAuditColumns({ canSeeSales, canSeeMargin, rate, nivel, onToggle, o
       fit: true,
       render: (row) => {
         if (row.type === 'group') return <Value money={row.node.total} strong note={<NoCostNote count={row.node.productos_sin_costo} />} />;
-        if (row.type === 'product') return <Value money={row.node.total} strong />;
+        if (row.type === 'product') return <Value money={unknownTotal(row.node) ? null : row.node.total} strong />;
         if (row.type === 'variant') return <Value money={row.node.full} strong />;
         return row.item ? dash : null;
       },
@@ -567,8 +571,8 @@ function buildAuditColumns({ canSeeSales, canSeeMargin, rate, nivel, onToggle, o
     columns.push({
       key: 'facturado_30d',
       group: RESULTADO,
-      header: when('Facturado 30D'),
-      label: when('Facturado 30D'),
+      header: facturado,
+      label: facturado,
       width: 130,
       sortable: true,
       align: 'center',
@@ -655,6 +659,9 @@ export default function StockAuditTable({
   columnWidths,
   onColumnResize,
   periodLabel,
+  ivaLabel,
+  dense = false,
+  markedProduct,
 }) {
   const columns = buildAuditColumns({
     canSeeSales,
@@ -666,7 +673,9 @@ export default function StockAuditTable({
     onMore: audit.loadMore,
     arrange,
     periodLabel,
+    ivaLabel,
   });
+  const markedKey = markedProduct == null ? undefined : audit.rows.find((row) => row.type === 'product' && String(row.node.product_item_id) === String(markedProduct))?.id;
   const selectedRowId = selectedKey ? audit.rows.find((row) => row.type === 'item' && row.item.item_id === selectedKey)?.id : undefined;
   return (
     <TableShell
@@ -683,6 +692,8 @@ export default function StockAuditTable({
         else if (row.node) audit.toggle(row);
       }}
       selectedKey={selectedRowId}
+      markedKey={markedKey}
+      density={dense ? 'dense' : 'normal'}
       offset={offset}
       emptyMessage={emptyMessage}
       ariaLabel="Auditoría de stock"

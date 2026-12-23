@@ -88,8 +88,11 @@ describe('Métricas ML "Todos"', () => {
     await waitFor(() => expect(todosCalls()).toHaveLength(3));
     const [first, second, third] = todosCalls();
     expect(first).toMatchObject({ limit: 2000, offset: 0, sort: 'gross', sort_dir: 'desc' });
-    expect(second).toEqual({ ...first, offset: 2000 });
-    expect(third).toEqual({ ...first, offset: 4000 });
+    // Only the first part carries the facets' extra count.
+    const { stock_anywhere_count: counted, ...query } = first;
+    expect(counted).toBe(true);
+    expect(second).toEqual({ ...query, offset: 2000 });
+    expect(third).toEqual({ ...query, offset: 4000 });
     expect(await screen.findByText('Producto 4001')).toBeInTheDocument();
     expect(screen.getByText('Producto 2000')).toBeInTheDocument();
     expect(screen.getByText(/^Mostrando/).textContent.replace(/\s+/g, ' ')).toMatch(/^Mostrando 1–4500 de 4\.500 productos/);

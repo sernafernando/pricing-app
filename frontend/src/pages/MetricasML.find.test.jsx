@@ -49,8 +49,8 @@ describe('Métricas ML: buscar en la tabla', () => {
     await waitFor(() => expect(calls('/ml-metricas/board/find')).toHaveLength(1));
     const [board] = calls('/ml-metricas/board');
     const [find] = calls('/ml-metricas/board/find');
-    const { limit, offset, ...boardQuery } = board;
-    void limit, offset;
+    const { limit, offset, stock_anywhere_count, ...boardQuery } = board;
+    void limit, offset, stock_anywhere_count;
     expect(find).toEqual({ ...boardQuery, find: 'router' });
 
     expect(await screen.findByText('1 de 2')).toBeInTheDocument();

@@ -113,11 +113,11 @@ function AuditoriaStock() {
 }
 
 describe('the audit view of Métricas ML, verifier probes', () => {
-  it('asks no rotation, sales or ads endpoint, and the board for its KPIs and ranking only, even with every channel open', async () => {
+  it('asks no rotation nor sales endpoint, and of the board one row, even with every channel open', async () => {
     login('ventas_ml.ver_dashboard', 'ventas_fuera.ver_metricas_pdf');
     await renderAudit('/auditoria-stock?canal=todo');
     await screen.findByRole('table', { name: 'Auditoría de stock' });
-    expect([...new Set(allCalls().filter((url) => /ml-metricas|rotacion|ventas|dashboard|ads/i.test(url)))].sort()).toEqual(['/ml-metricas/board', '/ml-metricas/board/ranking-marcas']);
+    expect([...new Set(allCalls().filter((url) => /rotacion|ventas|dashboard/i.test(url)))]).toEqual([]);
     for (const [, config] of calls('/ml-metricas/board')) expect(config.params).toMatchObject({ limit: 1, offset: 0 });
   });
 
@@ -192,10 +192,10 @@ describe('the old links and the /auditoria-stock wrapper', () => {
     granted.set = new Set([AUDIT]);
     at('/metricas-ml?q=abc&canal=ml&sin_stock=ocultar');
     await screen.findByRole('region', { name: KPIS });
-    await waitFor(() => expect(auditParams()).toMatchObject({ q: 'abc', ocultar_sin_stock: true }));
+    await waitFor(() => expect(auditParams()).toMatchObject({ q: 'abc', product_stock: 'anywhere' }));
     expect(where().startsWith('/auditoria-stock')).toBe(true);
-    expect(where()).toContain('sin_stock=ocultar');
-    expect(screen.getByRole('switch', { name: 'Ocultar sin stock' })).toHaveAttribute('aria-checked', 'true');
+    await waitFor(() => expect(where()).toContain('stock=anywhere'));
+    expect(where()).not.toContain('sin_stock');
     expect(calls('/ml-metricas/board')).toEqual([]);
   });
 

@@ -12,9 +12,9 @@ const INT_FORMAT = new Intl.NumberFormat('es-AR');
  * `onChange(selected, excluded)` always hands over BOTH lists, so a chip can
  * never end up in both. Counts come from the backend's facets, never
  * recomputed here (they ignore this group's own include AND exclude, so an
- * excluded chip still shows how many it is hiding).
+ * excluded chip still shows how many it is hiding). `hints` ({ value: text }) says what a chip means, as its tooltip.
  */
-export default function ToggleChips({ label, options, labels, counts, selected, excluded = [], onChange, dotFor }) {
+export default function ToggleChips({ label, options, labels, counts, selected, excluded = [], onChange, dotFor, hints = {} }) {
   const cycle = (value) => {
     if (excluded.includes(value)) return onChange(selected, excluded.filter((v) => v !== value));
     if (selected.includes(value)) return onChange(selected.filter((v) => v !== value), [...excluded, value]);
@@ -39,7 +39,7 @@ export default function ToggleChips({ label, options, labels, counts, selected, 
                 ? `Ocultar ${name}${counts ? ` · ${INT_FORMAT.format(counts[value] ?? 0)}` : ''}`
                 : undefined
             }
-            title={state === 'exclude' ? 'Oculta: clic para quitar el filtro' : undefined}
+            title={state === 'exclude' ? 'Oculta: clic para quitar el filtro' : hints[value]}
             onClick={() => cycle(value)}
           >
             {state === 'exclude' ? (

@@ -13,7 +13,8 @@ vi.mock('../../../contexts/PermisosContext', () => ({
 }));
 
 const NO_FILTERS = { marcas: [], categorias: [], subcategorias: [], pms: [] };
-const BASE = { canal: 'ml', searchQuery: '', productFilters: NO_FILTERS, ocultarSinStock: false, enabled: true };
+const BASE = { canal: 'ml', searchQuery: '', productFilters: NO_FILTERS, enabled: true };
+const ROWS = { product_stock: 'anywhere', solo_con_ventas: true };
 
 const setup = (props = {}) =>
   renderHook((current) => useMetricasAuditoria(current), { initialProps: { ...BASE, ...props } });
@@ -51,10 +52,19 @@ describe('useMetricasAuditoria request (metricas-auditoria S1, S6)', () => {
     expect(lastParams()).toMatchObject({ q: 'mouse', marcas: 'LOGI,HP', categorias: 'Mouse', subcategorias: '12', pms: '7' });
   });
 
-  it('"Ocultar sin stock" goes to the server (S6)', async () => {
-    setup({ ocultarSinStock: true });
+  it("Métricas' row filters go to the server as given", async () => {
+    setup({ rowParams: ROWS });
     await waitFor(() => expect(publicacionesMlAPI.stockAudit).toHaveBeenCalledTimes(1));
-    expect(lastParams().ocultar_sin_stock).toBe(true);
+    expect(lastParams()).toMatchObject(ROWS);
+  });
+
+  it('a find asks the whole list, with every filter and the sort, and answers its matches', async () => {
+    const { result } = setup({ rowParams: ROWS, searchQuery: 'tv' });
+    await waitFor(() => expect(publicacionesMlAPI.stockAudit).toHaveBeenCalledTimes(1));
+    publicacionesMlAPI.stockAudit.mockReturnValueOnce(Promise.resolve({ data: { find: { total: 1, matches: [] } } }));
+    expect(await result.current.findRows('mouse')).toEqual({ total: 1, matches: [] });
+    expect(lastParams()).toEqual({ ...result.current.exportParams, find: 'mouse' });
+    expect(lastParams()).toMatchObject({ ...ROWS, q: 'tv' });
   });
 
   it('asks nothing while disabled', async () => {

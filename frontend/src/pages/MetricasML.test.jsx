@@ -280,7 +280,7 @@ describe('MetricasML page', () => {
     await screen.findByText('Impresora Multifunción Epson EcoTank L3250 Color Negro');
     const group = screen.getByRole('group', { name: 'Filtrar por stock' });
     expect(within(group).getByRole('button', { name: /^Sin stock/ })).toHaveTextContent('61');
-    expect(within(group).getByRole('button', { name: /^Con stock/ })).toHaveTextContent('402');
+    expect(within(group).getByRole('button', { name: /^Con stock ·/ })).toHaveTextContent('402');
     expect(within(group).getByRole('button', { name: /^Sin dato/ })).toHaveTextContent('8');
 
     await userEvent.click(within(group).getByRole('button', { name: /^Sin stock/ }));
@@ -295,13 +295,13 @@ describe('MetricasML page', () => {
     await renderWithRouter(<MetricasML />);
     await screen.findByText('Impresora Multifunción Epson EcoTank L3250 Color Negro');
     const group = screen.getByRole('group', { name: 'Filtrar por stock' });
-    await userEvent.click(within(group).getByRole('button', { name: /^Con stock/ }));
+    await userEvent.click(within(group).getByRole('button', { name: /^Con stock ·/ }));
     await waitFor(() => expect(lastBoardParams().stock).toBe('con_stock'));
 
     await userEvent.click(screen.getByRole('button', { name: /Limpiar filtros/ }));
 
     await waitFor(() => expect(lastBoardParams()).not.toHaveProperty('stock'));
-    expect(within(group).getByRole('button', { name: /^Con stock/ })).toHaveAttribute('data-state', 'neutral');
+    expect(within(group).getByRole('button', { name: /^Con stock ·/ })).toHaveAttribute('data-state', 'neutral');
   });
 
   it('the Stock column shows the row stock, "—" when unknown, and is no longer "coming soon"', async () => {
