@@ -132,7 +132,7 @@ def _oldest(found: tuple[int, ...], by_id: Mapping[int, CampaignRule]) -> int:
 
 
 def _by_ml_use(found: tuple[int, ...], by_id: Mapping[int, CampaignRule], taken: Mapping[int, int]) -> int:
-    """The candidate ML's counts point to: room left, then never read by ML, then the largest count, never-used last;
+    """The candidate ML's counts point to: room left, then with no count, then the largest count, never-used last;
     the oldest inside a tier. `taken`: the other buyers each campaign already has."""
 
     def rank(number: int) -> tuple[int, int, tuple[bool, datetime, int]]:
