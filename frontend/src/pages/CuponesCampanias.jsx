@@ -12,7 +12,8 @@
  * aportes) and, with `ml_metricas.gestionar_aportes_ads`, an "Aportes" button in the campaign's own cell (owner 22/12:
  * "en cupones no pusieron botón": a last column scrolled off-screen at 1366). It opens the campaign's detail: its
  * coupon aportes of the range (`GET /ml-ads/contributions`), each with Editar (`PUT`), and "Agregar aporte" (`POST`),
- * with the ML Ads aporte form on that campaign (channel Cupón, its seller). An order several campaigns match goes to the oldest of them; those lines and
+ * with the ML Ads aporte form on that campaign (channel Cupón, its seller). An order several campaigns match goes to the
+ * one ML's used-coupon count points to (`ml_used`), or to the oldest when ML counted none (`oldest`); those lines and
  * the ones with no campaign are listed under "Elegir campaña", where that permission picks another
  * (`POST /ml-ads/cupones/asignaciones`).
  */
@@ -162,8 +163,11 @@ function storeRows(section, campaigns, sinTienda, onAporte) {
 /** A line's key carries its campaign: a reload that moves it remounts its row, so the select shows the new one. */
 const lineKey = (p) => `${p.order_id}-${p.detail_index}-${p.item_index}-${p.campaign_id ?? 'none'}`;
 
+/** What decided the campaign of a line several campaigns match. */
+const DECIDED_BY = { oldest: 'la más antigua', ml_used: 'según uso en ML' };
+
 /**
- * One line to pick: its order, day, coupon, the campaign the rule gave it ("(la más antigua)") or "Sin asignar", and,
+ * One line to pick: its order, day, coupon, the campaign a rule gave it (with `DECIDED_BY`) or "Sin asignar", and,
  * with the permission, a select of the campaigns it may take (its candidates; any campaign when it has none).
  */
 function PickRow({ line, names, campaigns, canManage, onPick }) {
@@ -184,7 +188,7 @@ function PickRow({ line, names, campaigns, canManage, onPick }) {
       <td>{line.order_id}</td>
       <td>{formatDay(line.sold_at)}</td>
       <td className={shell.num}>{money(line.amount_seller)}</td>
-      <td>{line.how === 'oldest' ? `${name(line.campaign_id)} (la más antigua)` : 'Sin asignar'}</td>
+      <td>{DECIDED_BY[line.how] ? `${name(line.campaign_id)} (${DECIDED_BY[line.how]})` : 'Sin asignar'}</td>
       {canManage && (
         <td>
           <span className={styles.pickControls}>
@@ -217,8 +221,8 @@ function PickSection({ pending, campaigns, canManage, onPick, error }) {
     <section className={styles.picks} aria-label="Elegir campaña">
       <h3 className={styles.campaniasTitle}>Elegir campaña</h3>
       <p className={shell.muted}>
-        Una orden que entra en varias campañas va a la más antigua; acá se puede pasar a otra. Las órdenes sin campaña
-        también se pueden asignar.
+        Una orden que entra en varias campañas va a la que indica la cantidad de cupones usados que informa ML, o a la
+        más antigua si ML no la informa; acá se puede pasar a otra. Las órdenes sin campaña también se pueden asignar.
       </p>
       {error && (
         <div className={shell.alertError} role="alert">

@@ -7,7 +7,7 @@
  * Coupon aportes (owner 21/12, mirror of ML Ads): each campaign shows its Aportes and Neto and, with
  * `ml_metricas.gestionar_aportes_ads`, an "Aportes" button in the campaign's cell (owner 22/12: "en cupones no pusieron
  * botón") that opens the campaign's aportes detail, where they are added and edited. The lines
- * the oldest-campaign rule decided and those with no campaign are listed under "Elegir campaña" for a manual pick
+ * a tie-break decided (ML's used coupons, or the oldest campaign) and those with no campaign are listed under "Elegir campaña" for a manual pick
  * (`POST /ml-ads/cupones/asignaciones`).
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -364,6 +364,16 @@ describe('CuponesCampanias', () => {
     const ruled = () => within(picks).getByRole('cell', { name: '2000001' }).closest('tr');
     await waitFor(() => expect(within(ruled()).getByText('Campaña 7 (la más antigua)')).toBeInTheDocument());
     expect(within(ruled()).getByRole('combobox', { name: 'Campaña de la orden 2000001' })).toHaveValue('7');
+  });
+
+  it("a line ML's used-coupon count decided shows its campaign, not Sin asignar", async () => {
+    const byMl = { ...REPORT, pending: [{ ...REPORT.pending[0], how: 'ml_used' }] };
+    api.get.mockResolvedValue({ data: byMl });
+    render(<CuponesCampanias desde="2026-12-01" hasta="2026-12-31" />);
+    const picks = await screen.findByRole('region', { name: 'Elegir campaña' });
+
+    expect(within(picks).getByText('Recompra (según uso en ML)')).toBeInTheDocument();
+    expect(within(picks).queryByText('Sin asignar')).not.toBeInTheDocument();
   });
 
   it('lists the lines to pick with the campaign the rule gave them, and records a pick', async () => {
