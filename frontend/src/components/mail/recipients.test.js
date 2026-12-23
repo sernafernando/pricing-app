@@ -8,6 +8,16 @@ describe('parseRecipients', () => {
     ['Ana Gómez <ana@example.org>, <b@example.org>', ['ana@example.org', 'b@example.org']],
     ['"Gómez, Ana" <ana@example.org>; Beto <b@example.org>', ['ana@example.org', 'b@example.org']],
     ['Ana <ana@example.org> Beto <b@example.org>', ['ana@example.org', 'b@example.org']],
+    // Never lose an address silently (review of #2838).
+    ['a@example.org Beto <b@example.org>', ['a@example.org', 'b@example.org']],
+    ['a@example.org, 5" caños <b@example.org>, Carla <c@example.org>', ['a@example.org', 'b@example.org', 'c@example.org']],
+    ['Ana "la jefa <ana@example.org>, Beto <b@example.org>', ['ana@example.org', 'b@example.org']],
+    ['5" caños <a@example.org>, 7" tubos <b@example.org>', ['a@example.org', 'b@example.org']],
+    ['juan@ Beto <b@example.org>', ['juan@', 'b@example.org']],
+    ['a@example.org <Ana>', ['a@example.org', 'Ana']],
+    ['Ana <a@example.org b@example.org>', ['a@example.org', 'b@example.org']],
+    ['Ana <a@example.org, Beto <b@example.org>', ['a@example.org', 'b@example.org']],
+    ['"ana@vieja.example" <ana@example.org>', ['ana@vieja.example', 'ana@example.org']],
     ['no es un mail', ['no es un mail']],
     [' ,; ', []],
   ])('%j', (text, expected) => expect(parseRecipients(text)).toEqual(expected));

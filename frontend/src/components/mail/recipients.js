@@ -17,14 +17,26 @@ const segments = (text) => {
       part = '';
     } else part += c;
   }
-  return { parts: [...parts, part], open: quoted || angle };
+  return { parts: [...parts, part], quoted, open: quoted || angle };
 };
 
+// Everything with an @ in a piece of text, without the punctuation around it.
+const addressLike = (text) =>
+  text
+    .split(/[\s,;<>"()]+/)
+    .map((word) => word.replace(/^'+|'+$/g, ''))
+    .filter((word) => word.includes('@') && word !== '@');
+
+// Nothing that looks like an address is ever dropped: at worst it becomes a chip to fix.
 export const parseRecipients = (text) =>
-  segments(text)
+  // A quote that never closes is a plain character: it must not swallow the commas after it.
+  segments(segments(text).quoted ? text.replaceAll('"', '') : text)
     .parts.flatMap((part) => {
-      const angle = part.match(/<([^<>]*)>?\s*$/);
-      if (angle) return angle[1].trim();
+      const angle = part.match(/^(.*)<([^<>]*)>?\s*$/s);
+      if (angle) {
+        const [, name, address] = angle;
+        return [...addressLike(name), ...(address.includes('@') ? addressLike(address) : [address.trim()])];
+      }
       // Spaces separate addresses; words without any @ stay together, as one thing to fix.
       return part.includes('@') ? part.trim().split(/\s+/) : part.trim();
     })

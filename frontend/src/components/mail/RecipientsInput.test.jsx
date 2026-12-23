@@ -41,6 +41,12 @@ describe('RecipientsInput', () => {
     expect(chips()).toEqual(['ana@example.org', 'b@example.org', 'c@example.org']);
   });
 
+  it('a paste where the name hides another address keeps both, and the usual Outlook name is not repeated', () => {
+    render(<Campo />);
+    pegar('a@example.org Beto <b@example.org>, "c@example.org" <c@example.org>');
+    expect(chips()).toEqual(['a@example.org', 'b@example.org', 'c@example.org']);
+  });
+
   it('pasting one plain address leaves it to the input, still editable', () => {
     render(<Campo />);
     expect(pegar('a@example.org')).toBe(true);
