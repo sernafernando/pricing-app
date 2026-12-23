@@ -3,7 +3,7 @@
 
 It is the only writer of most of these columns (the sale order, fiscal and web-shop links: `ct_soh_id`,
 `ct_documentNumber`, `ct_FEIdNumber`, `ws_internalID`...); nothing fills them in later, so every insert of a header goes
-through here, and through `insertar_si_falta`.
+through here, and through `insertar_si_falta` (the admin sync by dates and the 2025 load keep their own full mapping).
 """
 
 from __future__ import annotations
@@ -14,6 +14,7 @@ from typing import Any, Dict, Optional
 
 from sqlalchemy import inspect
 from sqlalchemy.dialects import postgresql, sqlite
+from sqlalchemy.exc import DataError, DBAPIError, StatementError
 from sqlalchemy.orm import Session
 
 from app.models.commercial_transaction import CommercialTransaction
@@ -44,8 +45,9 @@ def insertar_si_falta(db: Session, cabecera: CommercialTransaction) -> bool:
     """Insert the header unless its document is already there; True when inserted. No commit.
 
     Several jobs bring the same documents at the same time: the later one waits for the other's transaction and skips
-    the row, instead of losing its whole run to a duplicate key. Insert in ascending `ct_transaction`, so two jobs
-    never wait for each other."""
+    the row, instead of losing its whole run to a duplicate key. Go in ascending `ct_transaction`, so two jobs never
+    wait for each other: the savepoint also writes the updates still pending, which keeps that order. A value the
+    database refuses raises ValueError and leaves the transaction usable."""
     # As an ORM insert does: a column without a value takes its default.
     valores = {
         atributo.columns[0]: valor
@@ -53,7 +55,13 @@ def insertar_si_falta(db: Session, cabecera: CommercialTransaction) -> bool:
         if (valor := getattr(cabecera, atributo.key)) is not None
     }
     insert = (postgresql if db.get_bind().dialect.name == "postgresql" else sqlite).insert
-    return db.execute(insert(CommercialTransaction).values(valores).on_conflict_do_nothing()).rowcount > 0
+    try:
+        with db.begin_nested():
+            return db.execute(insert(CommercialTransaction).values(valores).on_conflict_do_nothing()).rowcount > 0
+    except StatementError as error:
+        if isinstance(error, DBAPIError) and not isinstance(error, DataError):
+            raise  # the connection, a lock, the disk: not this row's fault
+        raise ValueError(str(error.orig or error)) from error
 
 
 def cabecera_desde_gbp(trans_json: Dict[str, Any]) -> CommercialTransaction:

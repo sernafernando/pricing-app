@@ -131,7 +131,11 @@ def upsert_cts_from_records(session: Session, records: list[dict[str, Any]]) -> 
             nuevo = cabecera_desde_gbp(record)
             for key, value in datos.items():
                 setattr(nuevo, key, value)
-            insertar_si_falta(session, nuevo)
+            try:
+                insertar_si_falta(session, nuevo)
+            except ValueError as error:
+                logger.warning("ct_mirror_sync: document %s not saved: %s", ct_transaction, error)
+                continue
         cts_synced.append(ct_transaction)
     session.flush()
     return cts_synced

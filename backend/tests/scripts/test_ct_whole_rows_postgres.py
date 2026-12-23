@@ -12,7 +12,7 @@ from typing import Iterator
 
 import asyncio
 import pytest
-from sqlalchemy import Engine, text
+from sqlalchemy import Engine, event, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.models.commercial_transaction import CommercialTransaction
@@ -192,3 +192,31 @@ def test_a_row_the_database_refuses_does_not_end_the_seven_day_run(engine, db, m
     assert "error" not in result
     assert (result["nuevos"], result["errores"]) == (2, 1)
     assert [row[0] for row in links(engine)] == [8301, 8303]
+
+
+def test_the_on_demand_sync_skips_a_row_the_database_refuses(engine, db):
+    records = [record(8401), record(8402) | {"ct_CAI": "x" * 500}, record(8403)]
+
+    assert ct_mirror_sync_service.upsert_cts_from_records(db, records) == [8401, 8403]
+    db.commit()
+
+    assert [row[0] for row in links(engine)] == [8401, 8403]
+
+
+def test_an_update_waiting_to_be_written_goes_before_the_next_insert(engine, db):
+    """Otherwise the insert of 8502 would be locked before 8501, against the order of the other jobs: a deadlock."""
+    local(engine, 8501, HOY)
+    statements: list[str] = []
+
+    def keep(conn, cursor, statement, *args) -> None:
+        if statement.startswith(("UPDATE", "INSERT")):
+            statements.append(statement.split()[0])
+
+    event.listen(engine, "before_cursor_execute", keep)
+    try:
+        ct_mirror_sync_service.upsert_cts_from_records(db, [record(8502), record(8501) | {"ct_total": "250"}])
+    finally:
+        event.remove(engine, "before_cursor_execute", keep)
+    db.rollback()
+
+    assert statements == ["UPDATE", "INSERT"]

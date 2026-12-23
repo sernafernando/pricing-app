@@ -102,9 +102,8 @@ async def sync_transacciones_incrementales(db: Session, batch_size: int = 1000):
         for trans_json in sorted(transacciones_nuevas, key=lambda t: t["ct_transaction"]):
             try:
                 # Una fila con error no descarta las anteriores; una que ya trajo otro job no es un error.
-                with db.begin_nested():
-                    if not insertar_si_falta(db, cabecera_desde_gbp(trans_json)):
-                        continue
+                if not insertar_si_falta(db, cabecera_desde_gbp(trans_json)):
+                    continue
                 transacciones_insertadas += 1
 
                 # Commit cada 50 transacciones
