@@ -179,11 +179,14 @@ const VISTA_OPTIONS = [
   { value: RESUMEN_VENDEDORES, label: 'Por vendedor' },
   { value: RESUMEN_CLIENTES, label: 'Clientes' },
 ];
+const AUDIT_RANKING = 'ranking_marcas_auditoria';
 // The board's panels, in their default order (metricas-auditoria S7): each user moves, folds or removes them.
 const PANELES = [
   { id: 'filtros', label: 'Filtros' },
   { id: 'publicidad', label: 'Publicidad restada' },
   { id: 'kpis', label: 'Resumen' },
+  // The audit's own (owner 23/12): the layout is shared, and one hidden in Métricas must not arrive hidden there.
+  { id: AUDIT_RANKING, label: 'Ranking de marcas', after: 'kpis' },
   { id: 'ranking_marcas', label: 'Ranking de marcas' },
   { id: 'ventas_dia', label: 'Ventas por día' },
   { id: 'envios', label: 'Envíos' },
@@ -1727,6 +1730,16 @@ export default function MetricasML({ vistaFija = null }) {
       </div>
     </section>
   );
+  const rankingMarcas = (
+    <RankingMarcas
+      params={filterParams}
+      canSeeMargin={margenCompleto}
+      ocultas={ocultas}
+      conSellOut={Boolean(canSeeMargin && shownBoard?.kpis?.sell_in_out)}
+      sinIva={sinIva}
+    />
+  );
+
   const auditItems = [
     { id: 'filtros', label: 'Filtros', node: filtrosAuditoriaPanel },
     ...(adsPermitido ? [publicidadItem] : []),
@@ -1740,20 +1753,24 @@ export default function MetricasML({ vistaFija = null }) {
         </div>
       ),
     },
+    // The sales are Métricas', with its permission; a `tplink.solo` user only groups by tienda: no brand ranking.
+    ...(verKpis && !tpSolo ? [{ id: AUDIT_RANKING, label: 'Ranking de marcas', node: rankingMarcas }] : []),
     ...(adsPermitido ? [adsItem] : []),
     { id: 'tabla', label: 'Auditoría', node: <AuditoriaTable audit={auditoria} columns={auditColumns} periodLabel={periodLabel} /> },
     ...(adsPermitido ? [sinAtribuirItem] : []),
   ];
 
   // The picker lists only the panels this view draws (the same layout, `paneles_metricas`).
-  const auditPaneles = {
+  const pickerPaneles = {
     ...paneles,
     pickerTable: {
-      getAllLeafColumns: () =>
-        paneles.pickerTable
-          .getAllLeafColumns()
+      getAllLeafColumns: () => {
+        const columns = paneles.pickerTable.getAllLeafColumns();
+        if (!esAuditoria) return columns.filter((column) => column.id !== AUDIT_RANKING);
+        return columns
           .filter((column) => auditItems.some((item) => item.id === column.id))
-          .map((column) => ({ ...column, columnDef: { ...column.columnDef, header: auditItems.find((item) => item.id === column.id).label } })),
+          .map((column) => ({ ...column, columnDef: { ...column.columnDef, header: auditItems.find((item) => item.id === column.id).label } }));
+      },
     },
   };
 
@@ -1800,7 +1817,7 @@ export default function MetricasML({ vistaFija = null }) {
             </>
           )}
           <ColumnPicker table={kpiPicker} label="Indicadores" icon={Gauge} groupLabel="Elegir indicadores visibles" />
-          <PanelesPicker paneles={esAuditoria ? auditPaneles : paneles} />
+          <PanelesPicker paneles={pickerPaneles} />
           {!esAuditoria && (
             <>
               <button type="button" className={`btn-tesla outline sm ${styles.densityToggle}`} aria-pressed={dense} onClick={toggleDense}>
@@ -1856,15 +1873,7 @@ export default function MetricasML({ vistaFija = null }) {
             id: 'ranking_marcas',
             label: 'Ranking de marcas',
             // A `tplink.solo` user only groups by tienda: no brand ranking for them.
-            node: tpSolo ? null : (
-              <RankingMarcas
-                params={filterParams}
-                canSeeMargin={margenCompleto}
-                ocultas={ocultas}
-                conSellOut={Boolean(canSeeMargin && shownBoard?.kpis?.sell_in_out)}
-                sinIva={sinIva}
-              />
-            ),
+            node: tpSolo ? null : rankingMarcas,
           },
           {
             id: 'ventas_dia',

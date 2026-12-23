@@ -10,12 +10,14 @@ export function defaultLayout(ids) {
 }
 
 /** The layout from a saved column layout: unknown panels are dropped, panels the save does not know (new ones) keep
- * their default place after the saved ones; nothing saved is the defaults. */
-export function fromColumns(columns, ids) {
+ * their default place after the saved ones, or go right under the panel `after` names for them ({ id: panel });
+ * nothing saved is the defaults. */
+export function fromColumns(columns, ids, after = {}) {
   if (!columns || !Array.isArray(columns.order)) return defaultLayout(ids);
   const known = new Set(ids);
   const saved = columns.order.filter((id, i, all) => known.has(id) && all.indexOf(id) === i);
-  const orden = [...saved, ...ids.filter((id) => !saved.includes(id))];
+  const orden = [...saved, ...ids.filter((id) => !saved.includes(id) && !after[id])];
+  for (const id of ids) if (!orden.includes(id)) orden.splice(orden.indexOf(after[id]) + 1, 0, id);
   const quitados = Object.entries(columns.visibility ?? {})
     .filter(([id, shown]) => shown === false && known.has(id))
     .map(([id]) => id);
@@ -51,8 +53,10 @@ export function move(layout, id, step, present = layout.orden) {
   return { ...layout, orden };
 }
 
-/** `layout` with the panels in `ids` (the picker's new order) first, the others after them. */
+/** `layout` with the panels in `ids` (the picker's new order) in that order; the ones the picker does not list (another
+ * view's) keep their place. */
 export function reorder(layout, ids) {
   const moved = ids.filter((id) => layout.orden.includes(id));
-  return { ...layout, orden: [...moved, ...layout.orden.filter((id) => !moved.includes(id))] };
+  const next = [...moved];
+  return { ...layout, orden: layout.orden.map((id) => (moved.includes(id) ? next.shift() : id)) };
 }

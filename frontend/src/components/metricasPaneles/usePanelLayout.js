@@ -8,12 +8,14 @@ export const layoutUrl = (vista) => `/ml-publications/layouts/${vista}`;
 /**
  * A Métricas screen's panels for the signed-in user (metricas-auditoria S7): read from the server once, every change
  * shown at once and saved half a second after the last one (or when the page closes); "Restablecer" returns to the
- * defaults. `panels` is `[{id, label}]` in their default order. A failed read keeps the defaults; a failed save keeps
+ * defaults. `panels` is `[{id, label, after}]` in their default order (`after`: the panel a new one goes under in a layout
+ * saved before it existed). A failed read keeps the defaults; a failed save keeps
  * the change on screen.
  */
 export default function usePanelLayout(vista, panels) {
   const ids = useMemo(() => panels.map((p) => p.id), [panels]);
   const idsKey = ids.join(',');
+  const afterKey = JSON.stringify(Object.fromEntries(panels.filter((p) => p.after).map((p) => [p.id, p.after])));
   const [layout, setLayout] = useState(() => defaultLayout(ids));
   const touched = useRef(false);
   const pending = useRef(null);
@@ -24,13 +26,13 @@ export default function usePanelLayout(vista, panels) {
     Promise.resolve()
       .then(() => api.get(layoutUrl(vista)))
       .then(({ data }) => {
-        if (alive && !touched.current) setLayout(fromColumns(data?.columns, idsKey.split(',')));
+        if (alive && !touched.current) setLayout(fromColumns(data?.columns, idsKey.split(','), JSON.parse(afterKey)));
       })
       .catch(() => {});
     return () => {
       alive = false;
     };
-  }, [vista, idsKey]);
+  }, [vista, idsKey, afterKey]);
 
   const send = useCallback(
     (columns) =>
