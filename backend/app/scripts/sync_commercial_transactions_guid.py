@@ -27,10 +27,12 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from typing import Any
 import httpx
+from sqlalchemy.exc import DataError
 from sqlalchemy.orm import Session
 from sqlalchemy import and_, text
 from app.core.database import SessionLocal
 from app.models.commercial_transaction import CommercialTransaction
+from app.services.ct_cabecera_gbp import cabecera_desde_gbp, insertar_si_falta
 import logging
 from uuid import UUID
 
@@ -422,7 +424,8 @@ async def sync_commercial_transactions_guid(
         cts_synced: list[int] = []  # IDs procesados para el hook de matching (F3)
 
         # 5. Procesar transacciones
-        for record in data:
+        # Ascending, as every writer of this table: two jobs never wait for each other.
+        for record in sorted(data, key=lambda r: parse_int(r.get("ct_transaction")) or 0):
             try:
                 ct_transaction = parse_int(record.get("ct_transaction"))
                 ct_guid = parse_uuid(record.get("ct_guid"))
@@ -512,10 +515,13 @@ async def sync_commercial_transactions_guid(
                     existente.borrado_en_gbp_at = None
                     actualizados += 1
                 else:
-                    # 8. INSERT - Crear nuevo
-                    nuevo = CommercialTransaction(**datos)
-                    db.add(nuevo)
-                    nuevos += 1
+                    # 8. INSERT - the whole row: nothing fills the other columns later
+                    nuevo = cabecera_desde_gbp(record)
+                    for key, value in datos.items():
+                        setattr(nuevo, key, value)
+                    with db.begin_nested():
+                        insertado = insertar_si_falta(db, nuevo)
+                    nuevos += insertado
 
                 # Track para el hook de matching (F3 modulo-compras)
                 cts_synced.append(ct_transaction)
@@ -525,7 +531,7 @@ async def sync_commercial_transactions_guid(
                     db.commit()
                     logger.info(f"  Procesados: {nuevos + actualizados} ({nuevos} nuevos, {actualizados} actualizados)")
 
-            except (ValueError, KeyError, AttributeError) as e:
+            except (ValueError, KeyError, AttributeError, DataError) as e:
                 logger.error(
                     f"Error procesando registro (ct_transaction={record.get('ct_transaction')}): {e}", exc_info=True
                 )

@@ -27,6 +27,7 @@ from app.scripts.sync_commercial_transactions_guid import (
     parse_int,
     parse_uuid,
 )
+from app.services.ct_cabecera_gbp import cabecera_desde_gbp, insertar_si_falta
 
 logger = get_logger(__name__)
 
@@ -79,7 +80,7 @@ def _fetch_window(*, days: int, timeout_s: float) -> list[dict[str, Any]]:
 
 
 def _row_datos(record: dict[str, Any], *, ct_transaction: int, ct_guid: UUID) -> dict[str, Any]:
-    """Map GBP payload → columns needed for matching + a consistent mirror row."""
+    """The columns needed for matching, refreshed on a document already mirrored."""
     return {
         "comp_id": parse_int(record.get("comp_id")),
         "bra_id": parse_int(record.get("bra_id")),
@@ -114,7 +115,7 @@ def upsert_cts_from_records(session: Session, records: list[dict[str, Any]]) -> 
         existing_map = {int(row.ct_transaction): row for row in existing}
 
     cts_synced: list[int] = []
-    for record in records:
+    for record in sorted(records, key=lambda r: parse_int(r.get("ct_transaction")) or 0):
         ct_transaction = parse_int(record.get("ct_transaction"))
         ct_guid = parse_uuid(record.get("ct_guid"))
         if not ct_transaction or not ct_guid:
@@ -126,9 +127,11 @@ def upsert_cts_from_records(session: Session, records: list[dict[str, Any]]) -> 
                 if key != "ct_transaction":
                     setattr(existente, key, value)
         else:
-            nuevo = CommercialTransaction(**datos)
-            session.add(nuevo)
-            existing_map[ct_transaction] = nuevo
+            # The whole row: nothing fills the other columns later.
+            nuevo = cabecera_desde_gbp(record)
+            for key, value in datos.items():
+                setattr(nuevo, key, value)
+            insertar_si_falta(session, nuevo)
         cts_synced.append(ct_transaction)
     session.flush()
     return cts_synced
