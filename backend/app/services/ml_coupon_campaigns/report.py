@@ -41,6 +41,7 @@ from app.models.ml_orders_ops import MlOrderItemOps, MlOrdersOps
 from app.models.mercadolibre_item_publicado import MercadoLibreItemPublicado
 from app.models.ml_payments import MlPaymentCharge, MlPaymentOps
 from app.models.ml_tienda_oficial import MlTiendaOficial
+from app.models.ml_venta_metrica import MLVentaMetrica
 from app.services.ml_ventas_desglose.breakdown_service import RELEVANT_PAYMENT_STATUSES
 from app.services.ml_coupon_campaigns.attribution import (
     ML_USED,
@@ -252,7 +253,9 @@ def store_names(db: Session) -> dict[int, str]:
 
 def _stores(db: Session, order_ids: set[int]) -> dict[int, Optional[str]]:
     """Each order's store (`store_names`, by the publication of its items); None when unknown or when its items are in
-    more than one store."""
+    more than one store. When the published-items mirror has none of the order's publications (gbs 23/12), the store
+    `ml_ventas_metricas` recorded with the sale, read from the ERP's publication of each order line at that time; what
+    the mirror says, a publication with no store included, is never overridden."""
     names = store_names(db)
     found: dict[int, set[str]] = {}
     rows = (
@@ -260,9 +263,19 @@ def _stores(db: Session, order_ids: set[int]) -> dict[int, Optional[str]]:
         .join(MercadoLibreItemPublicado, MercadoLibreItemPublicado.mlp_publicationID == MlOrderItemOps.item_id)
         .filter(MlOrderItemOps.order_id.in_(order_ids))
     )
+    mirrored: set[int] = set()
     for order_id, store_id in rows:
+        mirrored.add(int(order_id))
         if store_id is not None and int(store_id) in names:
             found.setdefault(int(order_id), set()).add(names[int(store_id)])
+    missing = [str(order_id) for order_id in order_ids if order_id not in mirrored]
+    if missing:
+        recorded = db.query(MLVentaMetrica.ml_order_id, MLVentaMetrica.mlp_official_store_id).filter(
+            MLVentaMetrica.ml_order_id.in_(missing), MLVentaMetrica.mlp_official_store_id.isnot(None)
+        )
+        for order_id, store_id in recorded:
+            if int(store_id) in names:
+                found.setdefault(int(order_id), set()).add(names[int(store_id)])
     return {
         order_id: next(iter(found_names)) if len(found_names) == 1 else None for order_id, found_names in found.items()
     }
@@ -611,6 +624,27 @@ def _ml_funded_orders(db: Session, order_ids: set[int]) -> set[int]:
     return {int(order_id) for (order_id,) in rows.distinct()}
 
 
+def _paid_by_ml(db: Session, order_ids: set[int]) -> list[CouponSale]:
+    """The sales of these ML-funded coupon orders, each in its order's store."""
+    figures = _order_figures(db, order_ids)
+    stores = _stores(db, order_ids) if order_ids else {}
+    out: list[CouponSale] = []
+    for order_id in order_ids:
+        order = figures.get(order_id, Order(gross=Decimal("0"), units=0))
+        store = stores.get(order_id)
+        out.append(CouponSale(order_id, store, PAGADO_ML, None, Decimal("0"), order.units, order.gross, store))
+    return out
+
+
+def ml_paid_sales(db: Session, desde: date, hasta: date) -> tuple[list[CouponSale], dict[int, datetime]]:
+    """The range's "Cupón pagado por ML" sales, the same ones `range_sales` counts, and when each was sold. They have no
+    `coupon_fee`, so no campaign is read nor attributed."""
+    start, end = _bounds(desde, hasta)
+    sales = _sales(db, start, end, None)
+    found = _paid_by_ml(db, _ml_funded_orders(db, set(sales) - set(_fees(db, set(sales)))))
+    return found, {s.order_id: sales[s.order_id].sold_at for s in found}
+
+
 def range_sales(db: Session, desde: date, hasta: date) -> RangeSales:
     """The range's coupon sales (approved in `[desde, hasta]`, Buenos Aires days), each in its one bucket."""
     start, end = _bounds(desde, hasta)
@@ -619,8 +653,7 @@ def range_sales(db: Session, desde: date, hasta: date) -> RangeSales:
     lines, sales, attributed = attributed_lines(db, start, end, [_rule(c) for c in stored])
     fee_orders = {line.order_id for line in lines}
     ml_funded = _ml_funded_orders(db, set(sales) - fee_orders)
-    figures = _order_figures(db, fee_orders | ml_funded)
-    ml_stores = _stores(db, ml_funded)
+    figures = _order_figures(db, fee_orders)
 
     by_order: dict[int, list[CouponLine]] = {}
     for line in lines:
@@ -648,20 +681,7 @@ def range_sales(db: Session, desde: date, hasta: date) -> RangeSales:
         order = figures.get(order_id, Order(gross=Decimal("0"), units=0))
         gross = order.gross if sale.refunded else (order.gross * sale.net_share).quantize(CENT)
         out.append(CouponSale(order_id, tienda, kind, campaign_id, amount, order.units, gross, order_lines[0].tienda))
-    for order_id in ml_funded:
-        order = figures.get(order_id, Order(gross=Decimal("0"), units=0))
-        out.append(
-            CouponSale(
-                order_id,
-                ml_stores.get(order_id),
-                PAGADO_ML,
-                None,
-                Decimal("0"),
-                order.units,
-                order.gross,
-                ml_stores.get(order_id),
-            )
-        )
+    out.extend(_paid_by_ml(db, ml_funded))
     out.sort(key=lambda s: s.order_id)
     return RangeSales(sales=out, lines=lines, attributed=attributed, line_amounts=line_amounts, ml_funded=ml_funded)
 
