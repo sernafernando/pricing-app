@@ -8,5 +8,5 @@
 
 - Tocá un mail: se abre sobre la lista.
 - Para volver, tocá **Volver a la lista** o el botón atrás del navegador. La lista sigue en el mismo lugar y con lo que tenías marcado.
-- El buscador, **Mi firma** y **Nuevo mail**, que en el celular quedaban cortados, ahora se ven enteros arriba de la lista.
+- El buscador, **Mi firma** y **Nuevo mail**, que en el celular quedaban cortados, ahora se ven enteros arriba de la lista. Al escribir un mail, el redactor ocupa toda la pantalla de Mail.
 - En una pantalla ancha no cambia nada.

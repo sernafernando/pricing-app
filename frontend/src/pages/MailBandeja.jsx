@@ -440,7 +440,7 @@ export default function MailBandeja() {
           </div>
         )}
 
-        <PanelLector abierto={Boolean(abierto)} onVolver={() => setAbierto(null)}>
+        <PanelLector abierto={Boolean(abierto)} filtros={filtros} onVolver={() => setAbierto(null)}>
           {abierto ? (
             <MailLector
               mensaje={abierto}

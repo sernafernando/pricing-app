@@ -1,7 +1,7 @@
 /**
  * CRM → Mail on a phone or a narrow window: opening a mail shows it over the list, and "Volver a la lista" or the
- * browser's back return to the list where it was. The top bar wraps, so nothing in it is cut. From 1101px on, the three panes stay side by side. Real page, real
- * CSS, real Chromium, invented data.
+ * browser's back return to the list where it was. The top bar wraps, so nothing in it is cut. From 1101px on, the
+ * three panes stay side by side. Real page, real CSS, real Chromium, invented data.
  *
  *   VITE_MAIL_ANGOSTO_SHOTS_DIR=<dir> run_tests.sh frontend src/test/visual/mailLectorAngosto.visual.test.jsx
  */
@@ -140,6 +140,83 @@ describe.each([
   });
 });
 
+describe.each([
+  [360, 740],
+  [390, 844],
+])('on a phone, %ix%i', (ancho, alto) => {
+  it('searching or changing the mailbox with a mail open shows the list, without taking the keyboard away', async () => {
+    await page.viewport(ancho, alto);
+    setTheme('light');
+    abrir();
+    const lector = page.getByRole('article');
+    const buscar = page.getByLabelText('Buscar', { exact: true });
+    await userEvent.click(fila(1));
+    await expect.element(lector).toBeVisible();
+    await userEvent.click(buscar);
+    await userEvent.keyboard('router');
+    await expect.element(lector).not.toBeInTheDocument();
+    await expect.element(buscar).toHaveValue('router'); // every letter got there
+    await expect.element(buscar).toHaveFocus();
+    expect(seVe(lista())).toBe(true);
+    await userEvent.click(fila(1));
+    await expect.element(lector).toBeVisible();
+    await userEvent.selectOptions(page.getByLabelText('Buzón'), '1');
+    await expect.element(lector).not.toBeInTheDocument();
+    expect(window.location.pathname).toBe('/mail');
+  });
+
+  it('the menu to link the mail opens inside the screen', async () => {
+    await page.viewport(ancho, alto);
+    setTheme('light');
+    abrir();
+    await userEvent.click(fila(1));
+    await userEvent.click(page.getByRole('button', { name: 'Vincular', exact: true }));
+    const menu = page.getByRole('dialog', { name: /^Vincular/ });
+    await expect.element(menu).toBeVisible();
+    await shot(`vincular-${ancho}`);
+    const c = menu.element().getBoundingClientRect();
+    const lector = page.getByRole('article').element().getBoundingClientRect();
+    expect(c.left).toBeGreaterThanOrEqual(lector.left);
+    expect(c.right).toBeLessThanOrEqual(lector.right);
+  });
+
+  it('a mail can be written, given a file and sent', async () => {
+    await page.viewport(ancho, alto);
+    setTheme('light');
+    abrir();
+    await expect.element(fila(1)).toBeVisible();
+    await userEvent.click(page.getByRole('button', { name: 'Nuevo mail' }));
+    const redactar = page.getByRole('form', { name: 'Redactar mail' });
+    await expect.element(redactar).toBeVisible();
+    await shot(`redactar-${ancho}`);
+    const cuerpo = redactar.element().querySelector('[contenteditable="true"]');
+    await userEvent.click(cuerpo);
+    await userEvent.keyboard('Hola, te paso el precio.');
+    expect(cuerpo.textContent).toContain('Hola, te paso el precio.');
+    await userEvent.upload(redactar.element().querySelector('input[type="file"]'), new File(['x'], 'lista-de-precios-diciembre-2026-mayorista.pdf'));
+    await expect.element(page.getByText(/lista-de-precios/)).toBeVisible();
+    await shot(`redactar-adjunto-${ancho}`);
+    const caja = redactar.element().getBoundingClientRect();
+    expect(caja.width).toBeGreaterThan(ancho * 0.85);
+    const zona = cuerpo.closest('[class*="desplazable"]').getBoundingClientRect();
+    expect(zona.height).toBeGreaterThan(120); // room to write
+    [...redactar.element().querySelectorAll('button, select, input:not([type="file"])')]
+      .filter((el) => !el.closest('[class*="desplazable"]'))
+      .forEach((el) => {
+        const c = el.getBoundingClientRect();
+        const nombre = el.getAttribute('aria-label') || el.textContent;
+        expect(c.left, nombre).toBeGreaterThanOrEqual(caja.left);
+        expect(c.right, nombre).toBeLessThanOrEqual(caja.right);
+        expect(c.bottom, nombre).toBeLessThanOrEqual(Math.min(caja.bottom, window.innerHeight));
+        expect(el.contains(document.elementFromPoint(c.left + c.width / 2, c.top + c.height / 2)), nombre).toBe(true);
+      });
+    const [enviar, guardar] = ['Enviar', 'Guardar borrador'].map((name) => page.getByRole('button', { name }).element().getBoundingClientRect());
+    expect(guardar.top).toBe(enviar.top);
+    expect(redactar.element().scrollWidth).toBeLessThanOrEqual(redactar.element().clientWidth);
+    expect(cuerpo.closest('[class*="desplazable"]').scrollWidth).toBeLessThanOrEqual(cuerpo.closest('[class*="desplazable"]').clientWidth);
+  });
+});
+
 it('at 1366 the mail opens next to the list, with no back button', async () => {
   await page.viewport(1366, 768);
   setTheme('light');
@@ -151,5 +228,8 @@ it('at 1366 the mail opens next to the list, with no back button', async () => {
   await expect.element(page.getByRole('article')).toBeVisible();
   expect(seVe(lista())).toBe(true);
   await expect.element(page.getByRole('button', { name: 'Volver a la lista' })).not.toBeInTheDocument();
+  await userEvent.fill(page.getByLabelText('Buscar', { exact: true }), 'router');
+  await new Promise((r) => setTimeout(r, 400));
+  await expect.element(page.getByRole('article')).toBeVisible(); // both fit: searching leaves the mail open, as always
   await shot('mail-1366-light');
 });

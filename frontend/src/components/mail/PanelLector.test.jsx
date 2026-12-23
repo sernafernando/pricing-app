@@ -15,6 +15,7 @@ afterEach(() => {
 
 function Pantalla() {
   const [mail, setMail] = useState(null);
+  const [filtros, setFiltros] = useState({ q: '' });
   const { state } = useLocation();
   return (
     <>
@@ -22,7 +23,8 @@ function Pantalla() {
       <button type="button" onClick={() => setMail('uno')}>
         abrir
       </button>
-      <PanelLector abierto={Boolean(mail)} onVolver={() => setMail(null)}>
+      <input aria-label="Buscar" value={filtros.q} onChange={(e) => setFiltros({ q: e.target.value })} />
+      <PanelLector abierto={Boolean(mail)} filtros={filtros} onVolver={() => setMail(null)}>
         {mail && (
           <article>
             {mail}
@@ -106,6 +108,22 @@ describe('narrow', () => {
     router.navigate(-1);
     await waitFor(() => expect(screen.queryByRole('article')).not.toBeInTheDocument());
   });
+});
+
+it('searching closes the mail that covers the result, and only then', async () => {
+  const { pantalla } = montar(false);
+  const buscar = screen.getByLabelText('Buscar');
+  abrir();
+  buscar.focus();
+  fireEvent.change(buscar, { target: { value: 'a' } });
+  expect(screen.getByRole('article')).toBeInTheDocument(); // side by side: it stays
+  pantalla(true);
+  await screen.findByText('estado: {"lector":true}');
+  expect(buscar).toHaveFocus(); // narrowing the window does not take the keyboard away
+  fireEvent.change(buscar, { target: { value: 'ab' } });
+  expect(screen.queryByRole('article')).not.toBeInTheDocument();
+  expect(buscar).toHaveFocus();
+  await screen.findByText('estado: null');
 });
 
 it('a window narrowed or widened with a mail open keeps it open, and closing leaves no entry behind', async () => {

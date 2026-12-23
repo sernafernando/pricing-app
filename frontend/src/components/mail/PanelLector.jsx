@@ -10,13 +10,16 @@ const suscribir = (avisar) => {
   return () => mql.removeEventListener('change', avisar);
 };
 
+const escribiendo = () => Boolean(document.activeElement?.closest('input:not([type="checkbox"]), textarea, select, [contenteditable="true"]'));
+
 /**
  * The reader's pane of the Mail page. Wide, it sits next to the list. On a phone or a narrow window there is no room
  * for both: it shows only while something is `abierto`, over the list, which stays mounted underneath with its scroll
  * and selection. Opening there adds one entry to the browser's history, so back closes the mail instead of leaving Mail;
- * `onVolver` is what closes it.
+ * `onVolver` is what closes it. The top bar stays usable over an open mail, so a change of `filtros` there closes it too:
+ * otherwise the result would be hidden behind it.
  */
-export default function PanelLector({ abierto, onVolver, children }) {
+export default function PanelLector({ abierto, filtros, onVolver, children }) {
   const angosto = useSyncExternalStore(suscribir, () => window.matchMedia(ANGOSTO).matches);
   const navigate = useNavigate();
   const location = useLocation();
@@ -45,12 +48,22 @@ export default function PanelLector({ abierto, onVolver, children }) {
   }, [abierto, enHistorial, angosto]);
 
   const cubre = abierto && angosto;
+  const vistos = useRef(filtros);
+  useEffect(() => {
+    if (vistos.current === filtros) return;
+    vistos.current = filtros;
+    if (cubre) onVolver();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only a change of the filters closes it
+  }, [filtros]);
+
+  // The focus follows the mail, but never leaves a field the user is typing in (the search, a reply when the window
+  // narrows): on a phone that also closes the keyboard.
   useLayoutEffect(() => {
     if (!cubre) return undefined;
     origen.current = document.activeElement;
-    volver.current?.focus({ preventScroll: true });
+    if (!escribiendo()) volver.current?.focus({ preventScroll: true });
     return () => {
-      if (origen.current?.isConnected) origen.current.focus({ preventScroll: true });
+      if (!escribiendo() && origen.current?.isConnected) origen.current.focus({ preventScroll: true });
     };
   }, [cubre]);
 

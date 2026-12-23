@@ -522,4 +522,15 @@
   .carpetas {
     max-height: 104px;
   }
+
+  /* Writing takes the whole page: with the top bar there, an attached file would leave no room for the message. */
+  .page:has(.dock) > .barra {
+    display: none;
+  }
+
+  .dock {
+    right: 0;
+    width: 100%;
+    height: 100%;
+  }
 }
