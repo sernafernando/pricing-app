@@ -31,6 +31,18 @@ from sqlalchemy.sql import func
 from app.core.database import Base
 
 
+# `origen_tipo` values whose `origen_id` is a pedido (`pedidos_compra.id`) directly.
+ORIGENES_DIRECTOS_PEDIDO: frozenset[str] = frozenset(
+    {
+        "pedido_compra",
+        "cancelacion_pedido",
+        "ajuste_pedido",
+        "cancelacion_pedido_por_correccion",
+        "revaluacion_tc",
+    }
+)
+
+
 class CCProveedorMovimiento(Base):
     """Movimiento del libro mayor de CC por proveedor (append-only)."""
 

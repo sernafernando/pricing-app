@@ -18,6 +18,7 @@ from fastapi import HTTPException
 from sqlalchemy import Engine, text
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.models.cc_proveedor_movimiento import CCProveedorMovimiento
 from app.models.cheque import OrdenPagoCheque
 from app.models.compra_adjunto import CompraAdjunto
 from app.models.compra_evento import CompraEvento
@@ -52,7 +53,7 @@ TABLES = [
     for m in (
         Rol, Usuario, OrdenPago, PedidoCompra, PedidoCompraOc, PedidoCompraFactura, PedidoFacturaDocumento, PedidoCompraIngreso,
         PedidoCompraArriboProgreso, CompraAdjunto, OcMatchJob, OcMatchRenglon, CompraEvento, ComprasPapelera,
-        Configuracion, Imputacion, DineroACuenta, OrdenPagoCheque,
+        Configuracion, Imputacion, CCProveedorMovimiento, DineroACuenta, OrdenPagoCheque,
     )
 ]  # fmt: skip
 # etiquetas_envio belongs to Envíos and drags its whole module: only the columns this reads, with the real constraint.

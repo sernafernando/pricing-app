@@ -5,6 +5,7 @@ Reglas de negocio (scope resuelto):
 
 1. **Qué se puede eliminar** (método `puede_eliminar_pedido/op`):
    - Pedido: estado ∈ {borrador, cancelado}, NUNCA aprobado, SIN imputaciones ni
+     movimientos en la cuenta corriente del proveedor, ni
      filas que lo bloqueen (`_BLOQUEOS_PEDIDO`). Sus jobs de OC Match se borran con él.
      Si cancelado, espera `dias_retencion` desde `updated_at`.
    - OP: estado == 'anulado', SIN imputaciones vivas (no-reversal > reversal) ni
@@ -43,6 +44,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import InstrumentedAttribute, Session
 
 from app.core.logging import get_logger
+from app.models.cc_proveedor_movimiento import ORIGENES_DIRECTOS_PEDIDO, CCProveedorMovimiento
 from app.models.cheque import OrdenPagoCheque
 from app.models.compra_evento import CompraEvento
 from app.models.compras_papelera import ComprasPapelera
@@ -135,6 +137,25 @@ def _motivos_bloqueo(
     return motivos
 
 
+def _pedidos_con_movimientos_cc(session: Session, ids: list[int]) -> set[int]:
+    """Pedidos que movieron la cuenta corriente del proveedor, aunque el neto sea cero.
+
+    Los eventos no alcanzan: un pedido creado por una corrección nace aprobado, con su débito, sin evento 'aprobado'.
+    """
+    if not ids:
+        return set()
+    return set(
+        session.execute(
+            select(CCProveedorMovimiento.origen_id)
+            .where(
+                CCProveedorMovimiento.origen_tipo.in_(ORIGENES_DIRECTOS_PEDIDO),
+                CCProveedorMovimiento.origen_id.in_(ids),
+            )
+            .distinct()
+        ).scalars()
+    )
+
+
 def _borrar_fila(session: Session, entidad: PedidoCompra | OrdenPago) -> None:
     """Delete físico. Una fila relacionada que nadie previó es un 409 con motivo, nunca un 500."""
     entidad_id = entidad.id
@@ -217,6 +238,9 @@ def puede_eliminar_pedido(
             False,
             "Pedido tiene imputaciones asociadas. No se puede eliminar.",
         )
+
+    if _pedidos_con_movimientos_cc(session, [pedido.id]):
+        return False, "Pedido tiene movimientos en la cuenta corriente del proveedor. No se puede eliminar."
 
     motivo_bloqueo = _motivos_bloqueo(session, _BLOQUEOS_PEDIDO, [pedido.id]).get(pedido.id)
     if motivo_bloqueo:
@@ -325,7 +349,7 @@ def _calcular_puede_eliminar_pedidos_batch(
       Query 1: set de pedido_ids que tienen evento tipo='aprobado'.
       Query 2: set de pedido_ids con AL MENOS una imputación (cualquier tipo).
       Query 3: lectura única de `dias_retencion` para el cutoff de cancelados.
-      Una más por tabla de `_BLOQUEOS_PEDIDO`, solo si hay pedidos en estado borrable.
+      Una más por la cuenta corriente y por cada tabla de `_BLOQUEOS_PEDIDO`, solo si hay pedidos en estado borrable.
 
     Luego iteramos pedidos en memoria comparando contra los sets. Cost:
     O(N) memoria + queries constantes.
@@ -365,8 +389,9 @@ def _calcular_puede_eliminar_pedidos_batch(
     dias = _leer_dias_retencion(session)
     cutoff = datetime.now(UTC) - timedelta(days=dias)
 
-    bloqueados = _motivos_bloqueo(
-        session, _BLOQUEOS_PEDIDO, [p.id for p in pedidos if p.estado in _ESTADOS_PEDIDO_BORRABLES]
+    borrables = [p.id for p in pedidos if p.estado in _ESTADOS_PEDIDO_BORRABLES]
+    bloqueados = _pedidos_con_movimientos_cc(session, borrables) | set(
+        _motivos_bloqueo(session, _BLOQUEOS_PEDIDO, borrables)
     )
 
     resultado: dict[int, bool] = {}

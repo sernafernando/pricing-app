@@ -17,6 +17,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 import pytest
+from fastapi import HTTPException
 
 from app.core.database import Base
 from app.models.dinero_a_cuenta import DineroACuenta
@@ -29,6 +30,7 @@ from app.models.imputacion import Imputacion
 from app.models.orden_pago import OrdenPago
 from app.models.pedido_compra import PedidoCompra
 from app.models.proveedor import Proveedor
+from app.services import cc_proveedor_service, pedidos_service
 from app.services import compras_papelera_service as papelera_service
 
 
@@ -183,6 +185,64 @@ class TestPuedeEliminarPedido:
         puede, razon = papelera_service.puede_eliminar_pedido(db, pedido)
         assert puede is False
         assert "imputacion" in (razon or "").lower()
+
+    def test_aprobado_por_una_correccion_y_cancelado_no_puede(self, db, empresa, proveedor, active_user):
+        """Nace aprobado, sin evento 'aprobado': lo delatan sus movimientos en la cuenta corriente."""
+        original = _crear_pedido(db, empresa, proveedor, active_user.id)
+        pedidos_service.transicionar(db, pedido_id=original.id, accion="enviar_aprobacion", user_id=active_user.id)
+        pedidos_service.transicionar(db, pedido_id=original.id, accion="aprobar", user_id=active_user.id)
+        clon = pedidos_service.corregir_pedido(
+            db,
+            pedido_original_id=original.id,
+            cambios={"observaciones": "otra nota"},
+            motivo_correccion="aclarar la nota",
+            user_id=active_user.id,
+        )
+        pedidos_service.transicionar(
+            db, pedido_id=clon.id, accion="cancelar_aprobado", user_id=active_user.id, motivo="no va más"
+        )
+        clon.updated_at = datetime.now(UTC) - timedelta(days=60)
+        db.flush()
+        tipos = db.query(CompraEvento.tipo).filter_by(entidad_tipo="pedido_compra", entidad_id=clon.id).all()
+        assert ("aprobado",) not in tipos
+        puede, razon = papelera_service.puede_eliminar_pedido(db, clon)
+        assert puede is False
+        assert "cuenta corriente" in razon
+        assert papelera_service._calcular_puede_eliminar_pedidos_batch(db, [clon]) == {clon.id: False}
+        with pytest.raises(HTTPException) as error:
+            papelera_service.eliminar_pedido(db, pedido_id=clon.id, user_id=active_user.id, motivo="prueba")
+        assert error.value.status_code == 409
+
+    @pytest.mark.parametrize(
+        ("origen_tipo", "puede"),
+        [
+            ("pedido_compra", False),
+            ("cancelacion_pedido", False),
+            ("cancelacion_pedido_por_correccion", False),
+            ("ajuste_pedido", False),
+            ("revaluacion_tc", False),
+            ("orden_pago", True),  # mismo número, otra entidad
+        ],
+    )
+    def test_cualquier_movimiento_de_cuenta_corriente_del_pedido_lo_bloquea(
+        self, db, empresa, proveedor, active_user, origen_tipo, puede
+    ):
+        pedido = _crear_pedido(db, empresa, proveedor, active_user.id)
+        cc_proveedor_service.insertar_mov(
+            db,
+            proveedor_id=proveedor.id,
+            empresa_id=empresa.id,
+            fecha_movimiento=datetime.now(UTC).date(),
+            tipo="debe",
+            monto=Decimal("10"),
+            moneda="ARS",
+            origen_tipo=origen_tipo,
+            origen_id=pedido.id,
+            descripcion="prueba",
+            creado_por_id=active_user.id,
+        )
+        assert papelera_service.puede_eliminar_pedido(db, pedido)[0] is puede
+        assert papelera_service._calcular_puede_eliminar_pedidos_batch(db, [pedido]) == {pedido.id: puede}
 
     def test_cancelado_reciente_no_puede(self, db, empresa, proveedor, active_user):
         """Cancelado con updated_at < cutoff → dentro de ventana → NO puede."""
