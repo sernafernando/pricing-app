@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { Bell } from 'lucide-react';
 import styles from './NotificationBell.module.css';
 import NotificacionFamiliaTabs from './NotificacionFamiliaTabs';
@@ -7,7 +7,7 @@ import api from '../services/api';
 import { usePermisos } from '../contexts/PermisosContext';
 import { useSSEChannel } from '../hooks/useSSEChannel';
 import { useSSE } from '../contexts/SSEContext';
-import { esNotificacionMarkup, tituloDeTipo } from '../utils/notificacionFamilias';
+import { enlaceDeNotificacion, esNotificacionMarkup, tituloDeTipo } from '../utils/notificacionFamilias';
 import NotificacionIcono from './NotificacionIcono';
 
 /** The bell: only with the Notificaciones module's own permission (owner 21/12, TP-Link role). */
@@ -164,12 +164,26 @@ function NotificationBellContenido() {
                       {!esNotificacionMarkup(grupo.tipo) && (
                         <div className={styles.notifTitulo}>{tituloDeTipo(grupo.tipo)}</div>
                       )}
-                      <div className={styles.notifMensaje}>
-                        {grupo.notificacion_reciente.mensaje}
-                        {grupo.count > 1 && (
-                          <span className={styles.grupoCount}> ({grupo.count})</span>
-                        )}
-                      </div>
+                      {enlaceDeNotificacion(grupo) ? (
+                        <Link
+                          to={enlaceDeNotificacion(grupo)}
+                          className={`${styles.notifMensaje} ${styles.notifEnlace}`}
+                          onClick={() => {
+                            if (!grupo.notificacion_reciente.leida) marcarComoLeida(grupo.notificaciones_ids);
+                            setDropdownOpen(false);
+                          }}
+                        >
+                          {grupo.notificacion_reciente.mensaje}
+                          {grupo.count > 1 && <span className={styles.grupoCount}> ({grupo.count})</span>}
+                        </Link>
+                      ) : (
+                        <div className={styles.notifMensaje}>
+                          {grupo.notificacion_reciente.mensaje}
+                          {grupo.count > 1 && (
+                            <span className={styles.grupoCount}> ({grupo.count})</span>
+                          )}
+                        </div>
+                      )}
                       {esNotificacionMarkup(grupo.tipo) && grupo.codigo_producto && (
                         <div className={styles.notifProducto}>
                           <span>{grupo.codigo_producto} - {grupo.descripcion_producto}</span>

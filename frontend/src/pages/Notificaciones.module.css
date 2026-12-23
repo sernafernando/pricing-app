@@ -541,3 +541,15 @@
 .seccion {
   margin-bottom: var(--space-4);
 }
+
+/* A notice that opens its record. */
+.enlace {
+  display: block;
+  text-decoration: none;
+}
+
+.enlace:hover,
+.enlace:focus-visible {
+  color: var(--cf-accent-blue);
+  text-decoration: underline;
+}

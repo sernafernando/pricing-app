@@ -1,4 +1,4 @@
-import { AlertTriangle, Bell, DollarSign, Package, Receipt, Wrench } from 'lucide-react';
+import { AlertTriangle, Bell, DollarSign, MessageSquare, Package, Receipt, Wrench } from 'lucide-react';
 
 /**
  * Notification families shown as tabs in the bell and in /notificaciones.
@@ -23,12 +23,13 @@ const TITULOS_POR_TIPO = {
   'tickets.vikunja_sync_error': 'Tickets: error de sincronización',
   'odoo.sync_error': 'Odoo: no se pudo sincronizar un usuario',
   'odoo.reconcile_drift': 'Odoo: usuarios desalineados',
+  'chat.sales_order': 'Te mencionaron en una venta',
   stock_bajo: 'Stock bajo',
   precio_desactualizado: 'Precio desactualizado',
 };
 
 const ICONOS_POR_FAMILIA = { compras: Receipt, markup: AlertTriangle, tecnicas: Wrench };
-const ICONOS_OTRAS = { stock_bajo: Package, precio_desactualizado: DollarSign };
+const ICONOS_OTRAS = { stock_bajo: Package, precio_desactualizado: DollarSign, 'chat.sales_order': MessageSquare };
 
 export function familiaDeTipo(tipo = '') {
   if (tipo.startsWith('compras.')) return 'compras';
@@ -50,6 +51,13 @@ export function tituloDeTipo(tipo) {
   if (TITULOS_POR_TIPO[tipo]) return TITULOS_POR_TIPO[tipo];
   const familia = FAMILIAS_NOTIFICACION.find((f) => f.key === familiaDeTipo(tipo));
   return familia ? familia.label : 'Notificación';
+}
+
+/** Where a click on a notice goes, or null when it opens nothing. A mention carries its document in `item_id`. */
+export function enlaceDeNotificacion({ tipo = '', item_id: id } = {}) {
+  if (id == null) return null;
+  if (tipo === 'chat.sales_order') return `/ventas-fuera-pedidos?venta=${id}`;
+  return null;
 }
 
 /** Unread count of a tab: the total for "Todas", the family count otherwise. */

@@ -272,3 +272,15 @@
     line-height: 16px;
   }
 }
+
+/* A notice that opens its record. */
+.notifEnlace {
+  display: block;
+  text-decoration: none;
+}
+
+.notifEnlace:hover,
+.notifEnlace:focus-visible {
+  color: var(--cf-accent-blue);
+  text-decoration: underline;
+}

@@ -1,11 +1,12 @@
 import { useState, useEffect } from 'react';
+import { Link } from 'react-router-dom';
 import api from '../services/api';
 import styles from './Notificaciones.module.css';
 import NotificacionFamiliaTabs from '../components/NotificacionFamiliaTabs';
 import NotificacionIcono from '../components/NotificacionIcono';
 import SuscripcionesNotificaciones from '../components/notificaciones/SuscripcionesNotificaciones';
 import { SegmentedControl } from '../components/kit';
-import { esNotificacionMarkup, tituloDeTipo } from '../utils/notificacionFamilias';
+import { enlaceDeNotificacion, esNotificacionMarkup, tituloDeTipo } from '../utils/notificacionFamilias';
 
 const ITEMS_PER_PAGE = 20;
 
@@ -518,7 +519,20 @@ export default function Notificaciones() {
                     ) : (
                       <>
                         <div className={styles.grupoProducto}>{tituloDeTipo(grupo.tipo)}</div>
-                        <div className={styles.grupoMensaje}>{grupo.notificacion_reciente.mensaje}</div>
+                        {enlaceDeNotificacion(grupo) ? (
+                          <Link
+                            to={enlaceDeNotificacion(grupo)}
+                            className={`${styles.grupoMensaje} ${styles.enlace}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (!grupo.notificacion_reciente.leida) accionGrupo(grupo.notificaciones_ids, 'leida');
+                            }}
+                          >
+                            {grupo.notificacion_reciente.mensaje}
+                          </Link>
+                        ) : (
+                          <div className={styles.grupoMensaje}>{grupo.notificacion_reciente.mensaje}</div>
+                        )}
                       </>
                     )}
                     <div className={styles.grupoInfo}>
@@ -748,7 +762,20 @@ export default function Notificaciones() {
                     {!esNotificacionMarkup(notif.tipo) && (
                       <div className={styles.notifTitulo}>{tituloDeTipo(notif.tipo)}</div>
                     )}
-                    <div className={styles.notifMensaje}>{notif.mensaje}</div>
+                    {enlaceDeNotificacion(notif) ? (
+                      <Link
+                        to={enlaceDeNotificacion(notif)}
+                        className={`${styles.notifMensaje} ${styles.enlace}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (!notif.leida) marcarComoLeida(notif.id);
+                        }}
+                      >
+                        {notif.mensaje}
+                      </Link>
+                    ) : (
+                      <div className={styles.notifMensaje}>{notif.mensaje}</div>
+                    )}
                     {esNotificacionMarkup(notif.tipo) && notif.codigo_producto && (
                       <div className={styles.notifProducto}>
                         {notif.codigo_producto} - {notif.descripcion_producto}
