@@ -486,3 +486,16 @@ def test_a_payment_order_paid_meanwhile_is_not_shared_out(db: Session, pg: Engin
     refused = _at_once(db, pg, pedido_id, _pay(op_id), _share(op_id))
 
     assert (_statuses(refused), _allocated(db, op_id)) == ([409], 40)
+
+
+def test_a_payment_order_with_part_still_shared_out_is_not_paid(db: Session) -> None:  # noqa: F811
+    op_id, pedido_id = _payment_order(db, None, 150), _order(db, "aprobado")
+    _share(op_id)(db, 0)
+    _undo_one(db, pedido_id)  # the 50 on account stay
+    db.commit()
+
+    with pytest.raises(HTTPException) as refused:
+        _pay(op_id)(db, pedido_id)
+
+    assert (refused.value.status_code, "ya está distribuida" in refused.value.detail) == (409, True)
+    assert _allocated(db, op_id) == 50
