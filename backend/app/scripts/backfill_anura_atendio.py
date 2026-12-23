@@ -98,8 +98,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if args.dry_run:
         print(f"Pendientes: {len(sin_atender(SessionLocal, ahora - timedelta(days=args.dias), None))}")
         return 0
-    if not (settings.ANURA_CLIENT_ID and settings.ANURA_CLIENT_PASSWORD and settings.ANURA_REFRESH_TOKEN):
-        print("Anura no está configurado (ANURA_CLIENT_ID / ANURA_CLIENT_PASSWORD / ANURA_REFRESH_TOKEN).")
+    if not acceso.configurado():
+        print("Anura no está configurado (ANURA_CLIENT_ID / ANURA_CLIENT_PASSWORD).")
         return 2
     tokens = acceso.construir_tokens(SessionLocal, origen=ORIGEN, config=settings)
     client = AnuraClient(settings.ANURA_API_URL, tokens)

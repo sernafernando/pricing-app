@@ -60,6 +60,13 @@ EXCLUDED_ROUTES: dict[str, str] = {
         "tools (plan PR-MCP ranking_categoria, not built yet)"
     ),
     "/api/menu-personal": "the caller's own sidebar layout (hidden entries, home page): a UI preference, no business data",
+    "/api/crm/llamadas/quienes": "SPA filter helper: the person / line option list of the call log",
+    "/api/crm/llamadas/clientes": "SPA customer picker to link a number; clientes searches customers",
+    "/api/crm/llamadas/exportar": "xlsx file; same rows as crm_llamadas",
+    "/api/crm/llamadas/{anura_id}/grabacion": (
+        "audio stream of a call recording for a person to listen to (clientes.escuchar_llamadas, every play audited); "
+        "the call's data, recorded or not, is crm_llamadas"
+    ),
     "/api/crm/clientes": "the opportunity form's customer picker (code, name, city); the customer data has its own tools",
     "/api/crm/vendedores": "the opportunity form's seller picker (user id and name); crm_oportunidades already names sellers",
     "/api/odoo/calendario/eventos": "acts in Odoo with the user's own key; the MCP stays out of personal calendars",
@@ -629,6 +636,17 @@ CATALOG: tuple[ToolSpec, ...] = (
         "CRM: mi actividad del día",
         "The caller's own activity on `fecha`, or `sin_cargar`; with crm.ver_equipo, `usuario_id` reads that "
         "seller's day instead (nothing is written).",
+    ),
+    ToolSpec(
+        "crm_llamadas",
+        "/api/crm/llamadas",
+        "CRM: registro de llamadas",
+        "Every phone call (Anura), one row per real call, between `desde` and `hasta` (Buenos Aires days, the last 7 by "
+        "default), filtered by `direccion` (entrante, saliente, interna), `resultado` (atendida, perdida, buzon, menu), "
+        "`q` (customer or number), `quien` (`c` plus the `cuenta_id` of a row: that line's calls), `minimo_seg` of "
+        "talk or `grabada`: who talked, the customer or number, the path, talk "
+        "and wait seconds; plus the totals of the whole filter. Needs clientes.ver_registro_llamadas; the customers' "
+        "names show only with clientes.ver.",
     ),
     # CRM pipeline
     ToolSpec(

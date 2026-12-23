@@ -55,6 +55,7 @@ const OdooCalendario = lazy(() => import('./pages/OdooCalendario'));
 const WhatsappEstado = lazy(() => import('./pages/WhatsappEstado'));
 const WhatsappBandeja = lazy(() => import('./pages/WhatsappBandeja'));
 const MailBandeja = lazy(() => import('./pages/MailBandeja'));
+const Llamadas = lazy(() => import('./pages/Llamadas'));
 const CrmMiDia = lazy(() => import('./pages/CrmMiDia'));
 const CrmEquipo = lazy(() => import('./pages/CrmEquipo'));
 const CrmOportunidades = lazy(() => import('./pages/CrmOportunidades'));
@@ -203,6 +204,7 @@ const protectedRoutes = [
   { path: '/tareas', component: Tareas, permiso: 'odoo.calendario_tareas' },
   { path: '/whatsapp', component: WhatsappBandeja, permiso: 'whatsapp.ver' },
   { path: '/mail', component: MailBandeja, permiso: 'mail.ver' },
+  { path: '/crm/llamadas', component: Llamadas, permiso: 'clientes.ver_registro_llamadas' },
   { path: '/mercado', component: Mercado, permiso: 'nubimetrics.ver' },
   { path: '/whatsapp/numeros', component: WhatsappNumeros, permisos: ['whatsapp.vincular', 'whatsapp.config'] },
   // CRM D4b pipeline: your opportunities (crm.oportunidades; crm.ver_equipo sees every seller's) and its stages.

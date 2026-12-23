@@ -91,7 +91,8 @@ def cupones_report(
     db: Session, desde: date, hasta: date, agrupar: Agrupar, store_ids: Optional[set[int]] = None
 ) -> CuponesReport:
     """Coupon lines of sales whose accreditation day falls in `[desde, hasta]`, grouped as asked. `store_ids` (a
-    TP-Link-only user): only lines of MLAs currently in those stores; a line with no known store is left out.
+    TP-Link-only user): only lines of MLAs currently in those stores, or, for an MLA missing from the published-items
+    mirror, of sales of those stores; a line with no known store is left out.
 
     "Cargo vendedor" is the seller-funded coupon as the campaigns table counts it (`report.range_sales`, the one source
     of both, owner 21/12): the payment's `coupon_fee` spread over the order's coupon lines, net of a partial refund (a
@@ -151,7 +152,19 @@ def cupones_report(
     mlas = {str(row.item_id) for row in rows if row.item_id}
     if store_ids is not None:
         stores = stores_por_mla(db, mlas)
-        rows = [row for row in rows if stores.get(str(row.item_id)) in store_ids]
+        # A publication missing from the mirror: its sale's store, as the campaigns table reads it (`report._stores`).
+        names = coupon_report.store_names(db)
+        own = {names[store_id] for store_id in store_ids if store_id in names}
+        of_sale = {sale.order_id: sale.order_tienda for sale in ranged.sales}
+        rows = [
+            row
+            for row in rows
+            if (
+                stores[str(row.item_id)] in store_ids
+                if str(row.item_id) in stores
+                else of_sale.get(row.order_id) in own
+            )
+        ]
     if agrupar == "tienda":
         grupos = _by_store(ranged.sales, rows)
     else:

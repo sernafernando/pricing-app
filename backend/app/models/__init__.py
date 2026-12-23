@@ -335,10 +335,19 @@ from app.models.mcp_write import McpWriteAction, McpWritePlan
 from app.models.cliente_contacto import ClienteContacto, ClienteVendedor
 
 # Anura call history (anura-etapa1); registered for the same reason.
-from app.models.anura import AnuraCredencial, AnuraCuenta, AnuraLlamada, AnuraSyncEstado
+from app.models.anura import (
+    AnuraControlDiario,
+    AnuraCredencial,
+    AnuraCuenta,
+    AnuraLlamada,
+    AnuraRenovacion,
+    AnuraSyncEstado,
+)
 from app.models.odoo_credencial import OdooCredencial, OdooSyncPendiente
 from app.models.odoo_cliente import OdooCliente
 from app.models.cliente_condicion_iva import ClienteCondicionIva, ClienteCondicionIvaHistorial
+from app.models.afip_ticket import AfipAccessTicket
+from app.models.partner_tax_status import PartnerTaxConfig, PartnerTaxReview, PartnerTaxStatus
 from app.models.odoo_aviso import OdooAvisoEnviado, OdooAvisoRegistro, OdooAvisoUsuario
 
 # CRM daily activity per seller (crm-d4 D4a); registered for the same reason.
@@ -706,8 +715,10 @@ __all__ = [
     "NubimetricsCupo",
     "WhatsappAccesoCliente",
     "AnuraCredencial",
+    "AnuraControlDiario",
     "AnuraCuenta",
     "AnuraLlamada",
+    "AnuraRenovacion",
     "AnuraSyncEstado",
     "CrmEtapa",
     "CrmOportunidad",
@@ -733,6 +744,10 @@ __all__ = [
     "OdooCliente",
     "ClienteCondicionIva",
     "ClienteCondicionIvaHistorial",
+    "AfipAccessTicket",
+    "PartnerTaxConfig",
+    "PartnerTaxReview",
+    "PartnerTaxStatus",
     "OdooSyncPendiente",
     "OdooAvisoUsuario",
     "OdooAvisoRegistro",

@@ -194,6 +194,14 @@ LECTURA: dict[str, Entrada] = {
     "proveedor_marcas": _compras(f"{_P}/{{proveedor_id}}/marcas", "Brands of a supplier", _PROVEEDORES),
     "impuestos": _compras("/api/administracion/impuestos", "Tax types used by suppliers", _PROVEEDORES),
     "impuesto": _compras("/api/administracion/impuestos/{impuesto_id}", "One tax type", _PROVEEDORES),
+    "padron_arca": _compras(
+        "/api/administracion/padron-arca", "Switch and progress of the ARCA tax registry refresh", _PROVEEDORES
+    ),
+    "padron_arca_revisiones": _compras(
+        "/api/administracion/padron-arca/revisiones",
+        "Customers and suppliers whose stored IVA condition differs from ARCA's",
+        _PROVEEDORES,
+    ),
 }
 
 
@@ -2174,6 +2182,9 @@ LECTURA.update(
         "ml_ads_cupones": _d(f"{_MA}/cupones", "ML Ads", "Coupon campaigns grouped", _ADS_CUPONES, slice_rows="grupos"),
         "ml_ads_cupones_campanias": _d(
             f"{_MA}/cupones/campanias", "ML Ads", "Coupon campaigns", _ADS_CUPONES, slice_rows="campaigns"
+        ),
+        "ml_ads_cupones_pagados_ml": _d(
+            f"{_MA}/cupones/pagados-ml", "ML Ads", "Sales whose coupon MercadoLibre paid, per store", _ADS_CUPONES
         ),
         "ml_ads_campaigns": _ads("/campaigns", "Ads campaigns with their brand contributions", slice_rows="campaigns"),
         "ml_ads_contributions": _ads("/contributions", "Brand contributions to ads", slice_rows="contributions"),

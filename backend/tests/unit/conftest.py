@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -9,6 +10,7 @@ from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import NameOID
+from sqlalchemy.exc import OperationalError
 
 
 @pytest.fixture(scope="session")
@@ -40,3 +42,18 @@ def cert_and_key() -> tuple[str, str]:
         encryption_algorithm=serialization.NoEncryption(),
     ).decode()
     return cert_pem, key_pem
+
+
+@pytest.fixture(autouse=True)
+def _no_shared_afip_tickets(monkeypatch):
+    """ARCA's shared tickets live in the app's own database: here that lookup fails at once, as with the database down,
+    so no test reads or stores one. `test_afip_tickets.py` puts its test session back."""
+
+    @contextmanager
+    def unavailable():
+        raise OperationalError("shared AFIP tickets are off in tests", {}, Exception())
+        yield
+
+    monkeypatch.setattr("app.services.afip_tickets.get_background_db", unavailable)
+    monkeypatch.setattr("app.services.afip_service._TA_EN_USO_WAITS", ())
+    monkeypatch.setattr("app.services.afip_service._ta_refused_until", {})

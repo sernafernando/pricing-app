@@ -29,6 +29,7 @@ from app.workers.handlers.odoo_sync import sync_usuario as _odoo_sync_usuario
 from app.workers.handlers.order_metrics import divergence as _order_metrics_divergence
 from app.workers.handlers.order_metrics import drain as _order_metrics_drain
 from app.workers.handlers.order_metrics import reconcile as _order_metrics_reconcile
+from app.workers.handlers.padron_arca import handler as _padron_arca
 from app.workers.handlers.producto_specs_preload import preload as _producto_specs_preload
 from app.workers.handlers.odoo_clientes import handler as _odoo_clientes
 from app.workers.handlers.odoo_cumpleanos import odoo_cumpleanos as _odoo_cumpleanos
@@ -106,6 +107,8 @@ class JobHandler(Protocol):
 # compared with GBP's own; writes only tn_order_gbp, nothing to GBP or TN).
 # tn-pedidos-gbp appends `tienda_nube.orders_gbp` (every 5 min; creates the shadow's orders in GBP, only while the switch
 # of the "Pedidos" tab is ON; OFF makes no GBP call).
+# padron-propio-arca appends `padron.arca` (every 2 min, 01-06 h; ARCA's tax data of the active partners into
+# partner_tax_status, only while its switch in Administración → Impuestos is ON).
 REGISTRY: List[JobHandler] = [
     _order_metrics_drain,
     _order_metrics_reconcile,
@@ -138,6 +141,7 @@ REGISTRY: List[JobHandler] = [
     _ml_shipments_refresh_open,
     _tn_pedidos_sombra,
     _tn_pedidos_gbp,
+    _padron_arca,
 ]
 
 # The ML publications store runs in its OWN process (`pricing-worker-ml.service`,

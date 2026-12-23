@@ -4,7 +4,7 @@ A call is linked to a customer at query time by its outside number (`app.service
 customer later links its past calls too. Names are never stored; recordings only as the `grabada` flag (stage 2 plays
 them)."""
 
-from sqlalchemy import BigInteger, Boolean, CheckConstraint, Column, Date, DateTime, Integer, String, Text
+from sqlalchemy import BigInteger, Boolean, CheckConstraint, Column, Date, DateTime, Integer, String, Text, false, text
 from sqlalchemy.sql import func
 
 from app.core.database import Base
@@ -69,16 +69,55 @@ class AnuraCuenta(Base):
     actualizado_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
 
 
+class AnuraControlDiario(Base):
+    """One day's calls in Anura's own report against ours (the "Llamadas" screen warns when they differ). One row per
+    finished day, by the `anura.llamadas` sync: `listo` once it is settled, after at most `CONTROL_INTENTOS` failed
+    tries (`intentos`, the last one at `controlado_at`). `anura` is NULL when its report could not be read. `internas`
+    is the part of Anura's total it reports as internal, to explain a difference."""
+
+    __tablename__ = "anura_control_diario"
+
+    dia = Column(Date, primary_key=True)
+    anura = Column(Integer, nullable=True)
+    internas = Column(Integer, nullable=True)
+    nuestras = Column(Integer, nullable=False)
+    intentos = Column(Integer, nullable=False, server_default=text("0"))
+    listo = Column(Boolean, nullable=False, server_default=false())
+    controlado_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
 class AnuraCredencial(Base):
     """The refresh token Anura rotated to (one row, id 1; anura-etapa1 S5). Secret: never logged nor returned.
     `origen_env` is the sha256 of the `ANURA_REFRESH_TOKEN` it descends from: when the owner loads a new token in
-    the .env, its hash differs and the env token wins over this row."""
+    the .env, its hash differs and the env token wins over this row. `sesion_desde` is when that session started (NULL
+    = unknown): a rotation does not change it, and Anura ends the session at about 20 days."""
 
     __tablename__ = "anura_credencial"
 
     id = Column(Integer, primary_key=True)
     refresh_token = Column(Text, nullable=False)
     origen_env = Column(String(64), nullable=False)
+    sesion_desde = Column(DateTime(timezone=True), nullable=True)
     actualizado_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
 
     __table_args__ = (CheckConstraint("id = 1", name="ck_anura_credencial_unica"),)
+
+
+class AnuraRenovacion(Base):
+    """The limits of the offline token request (one row, id 1; `app.services.anura.renovacion`): Anura disables the
+    API when it is repeated, so they must survive restarts. `fallos_seguidos` is raised BEFORE each request and
+    cleared when the new token works. `candidato` is a new token not tried yet. Secret: never logged nor returned."""
+
+    __tablename__ = "anura_renovacion"
+
+    id = Column(Integer, primary_key=True)
+    origen_env = Column(String(64), nullable=False)
+    intento_at = Column(DateTime(timezone=True), nullable=True)
+    fallos_seguidos = Column(Integer, nullable=False, server_default="0")
+    error_codigo = Column(String(80), nullable=True)
+    candidato = Column(Text, nullable=True)
+    candidato_at = Column(DateTime(timezone=True), nullable=True)
+    renovado_at = Column(DateTime(timezone=True), nullable=True)
+    alerta = Column(String(20), nullable=True)
+
+    __table_args__ = (CheckConstraint("id = 1", name="ck_anura_renovacion_unica"),)

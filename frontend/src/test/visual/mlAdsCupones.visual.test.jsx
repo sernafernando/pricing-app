@@ -134,6 +134,7 @@ CAMPAIGNS.sections = [
   section('TP-Link', [
     { kind: 'sin_asignar', campaign_id: null, amount: 7000, orders: 1, units: 1, gross: 100000 },
     { kind: 'devueltas', campaign_id: null, amount: 182000, orders: 16, units: 17, gross: 1540000 },
+    { kind: 'pagado_ml', campaign_id: null, amount: 0, orders: 120, units: 131, gross: 9800000 },
   ]),
 ];
 
@@ -158,6 +159,31 @@ const CONTRIBUTIONS = {
   totals: { product_ads_cost: 0, display_cost: 0, no_campaign_cost: 0 },
 };
 
+// The sales behind "Cupón pagado por ML", with a two-publication cart and long titles.
+const PAID_BY_ML = {
+  desde: '2026-12-01',
+  hasta: '2026-12-21',
+  page: 1,
+  page_size: 50,
+  total: 120,
+  stores: [
+    { tienda: 'Gauss', orders: 340, gross: 51000000 },
+    { tienda: 'TP-Link', orders: 120, gross: 9800000 },
+    { tienda: null, orders: 3, gross: 210000 },
+  ],
+  sales: Array.from({ length: 50 }, (_, i) => ({
+    order_id: 2000020000000000 + i,
+    sold_at: SYNC,
+    tienda: 'TP-Link',
+    gross: 1234567.89,
+    units: 1,
+    items: [
+      { item_id: 'MLA1234567890', title: 'Router inalámbrico de prueba con un título largo como los de la publicación' },
+      ...(i === 1 ? [{ item_id: 'MLA1234567891', title: 'Placa de red de prueba' }] : []),
+    ],
+  })),
+};
+
 const CUPONES = { desde: '2026-12-01', hasta: '2026-12-21', agrupar: 'cupon', amount_seller: 0, amount_total: 0, ventas: 0, unidades: 0, grupos: [] };
 
 vi.mock('../../contexts/PermisosContext', () => ({
@@ -174,9 +200,11 @@ vi.mock('../../services/api', () => ({
             ? CAMPAIGNS
             : url === '/ml-ads/cupones'
               ? CUPONES
-              : url === '/ml-ads/contributions'
-                ? CONTRIBUTIONS
-                : { campaigns: [] },
+              : url === '/ml-ads/cupones/pagados-ml'
+                ? PAID_BY_ML
+                : url === '/ml-ads/contributions'
+                  ? CONTRIBUTIONS
+                  : { campaigns: [] },
       }),
     ),
     post: vi.fn(),
@@ -253,6 +281,31 @@ describe('ML Ads Cupones tab, coupon campaigns (visual)', () => {
         await expect.element(screen.getByRole('button', { name: 'Editar' })).toBeVisible();
         await expect.element(screen.getByRole('button', { name: 'Agregar aporte' })).toBeVisible();
         if (SHOTS_DIR) await page.screenshot({ path: `${SHOTS_DIR}/cupones-aportes-detalle-${width}-${theme}.png` });
+      });
+
+      it(`opens the sales of "Cupón pagado por ML" at ${width}px, ${theme}`, async () => {
+        await page.viewport(width, height);
+        setTheme(theme);
+        document.body.style.background = 'var(--cf-bg-app)';
+        const screen = await render(
+          <div data-shell>
+            <MemoryRouter initialEntries={['/ml-ads-aportes?tab=cupones']}>
+              <Routes>
+                <Route path="/ml-ads-aportes" element={<MlAds />} />
+              </Routes>
+            </MemoryRouter>
+          </div>,
+        );
+        await screen.getByRole('button', { name: 'Cupón pagado por ML' }).click();
+        await expect.element(screen.getByText('1–50 de 120 ventas')).toBeVisible();
+        await expect.element(screen.getByRole('button', { name: 'Sin tienda (3)' })).toBeVisible();
+        const table = document.querySelector('.modal-tesla table');
+        const card = table.parentElement;
+        expect(card.scrollWidth).toBeLessThanOrEqual(card.clientWidth + 1); // nothing hidden sideways
+        for (const cell of table.querySelectorAll('td[class*="num"]')) {
+          expect(cell.scrollWidth).toBeLessThanOrEqual(cell.clientWidth + 1);
+        }
+        if (SHOTS_DIR) await page.screenshot({ path: `${SHOTS_DIR}/cupones-pagado-ml-${width}-${theme}.png` });
       });
     }
   }
