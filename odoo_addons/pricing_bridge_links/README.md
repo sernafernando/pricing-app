@@ -39,7 +39,7 @@ Version 18.0.1.5.0 adds, on `res.partner`:
 | What | Meaning |
 |---|---|
 | `pricing_load_customers(batch)` | Up to 200 customers, each a dictionary with `pricing_cust_id` and the fields to keep equal. Creates the missing contacts (archived too, with `active`), writes only what changed. Answers one line per customer: its contact's id, or its error |
-| `pricing_unload_customers(pairs)` | Undo, for `[pricing_cust_id, contact id]` of contacts the load created. Deletes the ones nobody used; archives those with an invoice, a task, an event, a message or anything else pointing to them |
+| `pricing_unload_customers(pairs)` | Undo, for `[pricing_cust_id, contact id]` of contacts the load created. Deletes the ones nobody used; archives those with an invoice, a task, an event, a message, an activity, a file or anything else pointing to them |
 | `pricing_block` (Char) | Why Pricing does not invoice the customer. `pricing_bridge_invoice` refuses to post its invoices |
 | Five text indexes (`pg_trgm`) | On the five columns Odoo looks in when a contact is searched. If one is missing, PostgreSQL reads the whole table |
 

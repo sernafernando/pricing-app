@@ -104,9 +104,12 @@ _REFERENCES = """
     WHERE c.contype = 'f' AND c.confrelid = %s::regclass
     ORDER BY 1, 2
 """
-# Links that are not foreign keys: a message on the contact, and Pricing's own number on tasks and events.
+# Links that are not foreign keys: a message, an activity or a file on the contact (deleting it deletes them too), and
+# Pricing's own number on tasks and events.
 _LOOSE = (
     ("mail_message", "SELECT res_id FROM mail_message WHERE model = 'res.partner' AND res_id = ANY(%s)"),
+    ("mail_activity", "SELECT res_id FROM mail_activity WHERE res_model = 'res.partner' AND res_id = ANY(%s)"),
+    ("ir_attachment", "SELECT res_id FROM ir_attachment WHERE res_model = 'res.partner' AND res_id = ANY(%s)"),
     ("project_task", "SELECT p.id FROM project_task x JOIN res_partner p USING (pricing_cust_id) WHERE p.id = ANY(%s)"),
     (
         "calendar_event",

@@ -49,13 +49,20 @@ def test_a_contact_anything_points_to_is_in_use(cr) -> None:
     cr.execute("CREATE TABLE project_task (id int, pricing_cust_id int)")
     cr.execute(
         "INSERT INTO res_partner (id, pricing_cust_id, parent_id, commercial_partner_id)"
-        " VALUES (1, 11, NULL, 1), (2, 12, NULL, 2), (3, 13, NULL, 3), (4, 14, NULL, 4), (5, 15, NULL, 5), (6, NULL, 2, 2)"
+        " VALUES (1, 11, NULL, 1), (2, 12, NULL, 2), (3, 13, NULL, 3), (4, 14, NULL, 4), (5, 15, NULL, 5), (6, NULL, 2, 2),"
+        " (7, 17, NULL, 7), (8, 18, NULL, 8)"
     )
     cr.execute('INSERT INTO "order" VALUES (1, 3), (2, NULL)')
     cr.execute("INSERT INTO mail_message VALUES ('res.partner', 4), ('project.task', 1)")
     cr.execute("INSERT INTO project_task VALUES (1, 15), (2, NULL)")
+    for table, contact_id in (("mail_activity", 7), ("ir_attachment", 8)):
+        cr.execute(f"CREATE TABLE {table} (res_model varchar, res_id int)")
+        cr.execute(
+            f"INSERT INTO {table} VALUES ('res.partner', {contact_id}), ('project.task', 1), ('res.partner', NULL)"
+        )
     # 1: only itself. 2: has a contact under it. 3: an order. 4: a message. 5: a task linked by Pricing's number.
-    assert customers.in_use(cr, [1, 2, 3, 4, 5]) == {2, 3, 4, 5}
+    # 7: an activity to do. 8: a file.
+    assert customers.in_use(cr, [1, 2, 3, 4, 5, 7, 8]) == {2, 3, 4, 5, 7, 8}
     assert customers.in_use(cr, [1]) == set()
     assert customers.in_use(cr, []) == set()
 
