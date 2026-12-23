@@ -19,11 +19,12 @@ const CAMPOS_LARGOS = [
   ['telefono', 'telefono', 'El teléfono'],
 ];
 // The create may exist in GBP: it is confirmed or resolved, never repeated.
-// The first two are this very create, still going on; the last one is an earlier create of the document.
-const CODIGOS_PROPIOS = ['gbp_incierto', 'registro_local_fallido'];
-const CODIGOS_PENDIENTE = [...CODIGOS_PROPIOS, 'alta_por_confirmar'];
+const CODIGOS_PENDIENTE = ['gbp_incierto', 'registro_local_fallido', 'alta_por_confirmar'];
+// The chat has a customer, or someone is creating it with another document: this create cannot go on.
+const CODIGOS_CHAT_OCUPADO = ['chat_ya_vinculado', 'chat_con_alta_pendiente'];
 const PADRON_ERROR = 'No se pudo consultar ARCA. Cargá los datos a mano.';
 
+const CAMPOS_PERSONA = ['nombre', 'direccion', 'localidad', 'codigoPostal', 'provincia'];
 /** ARCA A13 data -> form fields; only what ARCA has. Never the fiscal condition. */
 const camposPadron = (persona) => {
   const campos = {
@@ -34,6 +35,17 @@ const camposPadron = (persona) => {
     provincia: persona.provincia_id != null ? String(persona.provincia_id) : null,
   };
   return Object.fromEntries(Object.entries(campos).filter(([, valor]) => valor));
+};
+
+/** The form with `campos` filled by ARCA or by the document's rule, remembered until the person edits them. */
+const rellenar = (form, campos) => ({ ...form, ...campos, automaticos: { ...form.automaticos, ...campos } });
+/** The form without the `campos` filled for the previous person; what was edited by hand stays. */
+const sinAutomaticos = (form, nombreInicial = '', campos = Object.keys(form.automaticos)) => {
+  const vacios = campos
+    .filter((clave) => clave in form.automaticos && form[clave] === form.automaticos[clave])
+    .map((clave) => [clave, clave === 'nombre' ? nombreInicial : '']);
+  const quedan = Object.entries(form.automaticos).filter(([clave]) => !campos.includes(clave));
+  return { ...form, ...Object.fromEntries(vacios), automaticos: Object.fromEntries(quedan) };
 };
 
 /** Several CUIT/CUIL for one DNI: the user picks which person it is. */
@@ -121,7 +133,8 @@ function Sugeridos({ texto, opciones, onUsar }) {
  * (`vendedor_editable` false); anyone else picks one of the sellers with a GBP user, by default their own.
  *
  * - `onCreated(cliente)`: after a successful creation (`{cust_id, nombre, documento, odoo_estado, chat_vinculado}`).
- * - `onPendiente(documento)`: optional; this create was left to be confirmed in GBP (its document), or it ended here (null).
+ * - `onPendiente()`: optional; a create of the document is going on or waits for GBP, or stopped waiting here.
+ * - `onChatOcupado(motivo)`: optional; the backend refused it because the chat has a customer or another create.
  * - `onElegido(existente)`: optional; when given, an existing customer can be picked ("Usar este cliente").
  * - `inicial`: optional prefill from a WhatsApp chat, `{telefono, nombre, vendedor, chatId}`. The name is a suggestion
  *   (ARCA's replaces it unless the person edited it), the seller counts when the creator may choose it, and the backend
@@ -142,6 +155,7 @@ export default function ClienteAltaModal({
   onCreated,
   onElegido,
   onPendiente,
+  onChatOcupado,
   inicial = {},
   sugerencias = null,
   ctaCreado,
@@ -164,6 +178,7 @@ export default function ClienteAltaModal({
     codigoPostal: '',
     provincia: '',
     vendedor: '',
+    automaticos: {},
   });
   // An earlier create of the document to be confirmed in GBP: {mensaje} (null: the default text).
   const [pendiente, setPendiente] = useState(null);
@@ -208,11 +223,14 @@ export default function ClienteAltaModal({
     try {
       const { data } = await api.get('/clientes/alta/buscar', { params: { documento: numero } });
       setDocumento(data.documento);
+      if (data.documento !== documento) setForm((prev) => sinAutomaticos(prev, inicial.nombre));
       setExistentes(data.existentes ?? []);
       if (data.alta_pendiente) {
         setPendiente({ mensaje: null });
       } else if (!data.existentes?.length) {
-        if (tipo === 'DNI' && !form.condicion) setForm((prev) => ({ ...prev, condicion: String(opciones.condicion_fiscal_dni) }));
+        if (tipo === 'DNI') {
+          setForm((prev) => (prev.condicion ? prev : rellenar(prev, { condicion: String(opciones.condicion_fiscal_dni) })));
+        }
         setPaso('formulario');
         consultarPadron(data.documento);
       }
@@ -233,13 +251,8 @@ export default function ClienteAltaModal({
       if (personas.length === 1) {
         // Only the empty fields and the suggested name: what was typed, also meanwhile, stays.
         const campos = camposPadron(personas[0]);
-        setForm((prev) => ({
-          ...prev,
-          ...Object.fromEntries(Object.entries(campos).filter(
-              ([clave]) => !String(prev[clave] ?? '').trim() || (clave === 'nombre' && prev.nombre === inicial.nombre),
-            ),
-          ),
-        }));
+        const libre = (prev, clave) => !String(prev[clave] ?? '').trim() || (clave === 'nombre' && prev.nombre === inicial.nombre);
+        setForm((prev) => rellenar(prev, Object.fromEntries(Object.entries(campos).filter(([clave]) => libre(prev, clave)))));
       }
       setPadron({ cargando: false, personas, motivo: data.motivo ?? null, cuit: personas.length === 1 ? personas[0].cuit : null });
     } catch {
@@ -248,7 +261,8 @@ export default function ClienteAltaModal({
   };
 
   const elegirPersona = (persona) => {
-    setForm((prev) => ({ ...prev, ...camposPadron(persona) }));
+    // Only the person's own fields: the condition is the document's.
+    setForm((prev) => rellenar(sinAutomaticos(prev, inicial.nombre, CAMPOS_PERSONA), camposPadron(persona)));
     setPadron((prev) => ({ ...prev, cuit: persona.cuit }));
   };
 
@@ -315,9 +329,12 @@ export default function ClienteAltaModal({
         setExistentes([]);
         setPaso('documento');
         setPendiente({ mensaje: data.detail || null });
-        if (CODIGOS_PROPIOS.includes(data.codigo)) onPendiente?.(documento);
+        onPendiente?.();
+      } else if (onChatOcupado && CODIGOS_CHAT_OCUPADO.includes(data?.codigo)) {
+        onChatOcupado(data.detail);
       } else {
         setError(motivo(e, 'No se pudo crear el cliente. Probá de nuevo.'));
+        if (data?.codigo === 'alta_en_curso') onPendiente?.();
       }
     } finally {
       setOcupado(false);
@@ -326,7 +343,7 @@ export default function ClienteAltaModal({
 
   const vinculado = (cliente) => {
     setPendiente(null);
-    onPendiente?.(null);
+    onPendiente?.();
     setCreado({ ...cliente, vinculado: true });
     setPaso('creado');
     onCreated?.(cliente);
@@ -334,7 +351,7 @@ export default function ClienteAltaModal({
 
   // Free again: the search goes on to the form, with what was already typed.
   const liberado = () => {
-    onPendiente?.(null);
+    onPendiente?.();
     return buscar();
   };
 

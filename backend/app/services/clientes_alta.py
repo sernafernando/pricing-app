@@ -33,7 +33,9 @@ igual"):
    `odoo.clientes` worker retries it; GBP is never called again for it.
 
 7. A create started from a WhatsApp chat (`whatsapp_chat_id`) links that chat to the new customer in the commit of 5
-   (`services/whatsapp_alta.vincular_chat`). The claim keeps the chat, so a create that ends later links it too.
+   (`services/whatsapp_alta.vincular_chat`). The claim keeps the chat, so a create that ends later links it too. Only one
+   create at a time per number: 2 is refused, before GBP, with 409 `chat_ya_vinculado` or `chat_con_alta_pendiente`
+   (`_exigir_chat_libre`). The claim's deletion frees the number, as it frees the document.
 
 A claim nobody could settle is resolved by a person from the screen (`services/clientes_alta_pendiente`).
 
@@ -48,7 +50,7 @@ from dataclasses import asdict, dataclass, fields, replace
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
-from sqlalchemy import func
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
@@ -121,7 +123,7 @@ PLAZO_AUSENCIA = timedelta(minutes=30)
 # Where a claim's `datos` keeps the number GBP gave, next to the `AltaValida` fields.
 CLAVE_NUMERO_GBP = "gbp_cust_id"
 # And the WhatsApp chat the create started from, to link it whenever the create ends.
-CLAVE_CHAT = "whatsapp_chat_id"
+CLAVE_CHAT = whatsapp_alta.CLAVE_CHAT
 
 _EMAIL = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
 
@@ -132,6 +134,8 @@ MENSAJE_INCIERTO = (
 )
 MENSAJE_EN_CURSO = "Otro usuario está dando de alta este documento"
 MENSAJE_POR_CONFIRMAR = "Se está confirmando en GBP un alta anterior de este documento. Probá de nuevo en unos minutos."
+MENSAJE_CHAT_CON_ALTA = "Ya se está creando el cliente de este chat. No se creó otro."
+MENSAJE_CHAT_VINCULADO = "Este chat ya está vinculado a un cliente. No se creó otro."
 PERMISO_ASIGNAR_VENDEDOR = "clientes.asignar_vendedor"
 
 
@@ -350,11 +354,57 @@ def como_utc(valor: datetime) -> datetime:
     return valor if valor.tzinfo else valor.replace(tzinfo=timezone.utc)
 
 
+def en_curso(reclamo: AltaClienteEnCurso) -> bool:
+    """Its create is still running (a stale one died: its outcome is unknown)."""
+    return reclamo.estado == ALTA_EN_CURSO and como_utc(reclamo.creado_el) > ahora_utc() - CLAIM_VENCIDO
+
+
+def nombre_creador(db: Session, reclamo: AltaClienteEnCurso) -> Optional[str]:
+    return db.scalar(select(Usuario.nombre).where(Usuario.id == reclamo.creado_por_usuario_id))
+
+
+def _puede_vincular(db: Session, usuario_id: Optional[int]) -> bool:
+    usuario = db.get(Usuario, usuario_id) if usuario_id is not None else None
+    return usuario is not None and PermisosService(db).tiene_permiso(usuario, whatsapp_alta.PERMISO_VINCULAR)
+
+
+def _exigir_chat_libre(db: Session, chat_id: int, documento: str, usuario_id: Optional[int]) -> None:
+    """409 when the chat has a customer, or its number a create of another document (the same document is `reclamar`'s
+    own conflict). Whose they are is told only to who may link chats. Holds the number until the claim is committed."""
+    whatsapp_alta.bloquear_numero(db, chat_id)
+    cust_id = whatsapp_alta.cliente_del_chat(db, chat_id)
+    if cust_id is not None:
+        detalle = MENSAJE_CHAT_VINCULADO
+        if _puede_vincular(db, usuario_id):
+            nombre = db.scalar(
+                select(TBCustomer.cust_name).where(TBCustomer.comp_id == COMP_ID, TBCustomer.cust_id == cust_id)
+            )
+            quien = f"N° {cust_id} · {nombre}" if nombre else f"N° {cust_id}"
+            detalle = f"Este chat ya está vinculado al cliente {quien}. No se creó otro."
+        raise AltaError(409, "chat_ya_vinculado", detalle)
+    reclamo = whatsapp_alta.reclamo_del_numero(db, chat_id, salvo_documento=documento)
+    if reclamo is not None:
+        detalle = MENSAJE_CHAT_CON_ALTA
+        if _puede_vincular(db, usuario_id):
+            quien = nombre_creador(db, reclamo) or "Otro usuario"
+            estado = "está creando" if en_curso(reclamo) else "ya creó"
+            falta = "" if en_curso(reclamo) else " y falta que GBP lo confirme"
+            detalle = f"{quien} {estado} el cliente de este chat con otro documento{falta}. No se creó otro."
+        raise AltaError(409, "chat_con_alta_pendiente", detalle)
+
+
 def reclamar(db: Session, alta: AltaValida, usuario_id: Optional[int], chat_id: Optional[int] = None) -> datetime:
     """Claim the document for this create, committed at once (S12), with the WhatsApp chat it started from; returns the
     claim's time. Raises 409
     `alta_en_curso` while another create holds it, or `alta_por_confirmar` while an unknown GBP outcome of it is
-    being confirmed (a stale `en_curso` claim is turned `incierto` here so the worker checks it)."""
+    being confirmed (a stale `en_curso` claim is turned `incierto` here so the worker checks it), or what
+    `_exigir_chat_libre` raises."""
+    if chat_id is not None:
+        try:
+            _exigir_chat_libre(db, chat_id, alta.documento, usuario_id)
+        except AltaError:
+            db.rollback()  # frees the number
+            raise
     momento = ahora_utc()
     db.add(
         AltaClienteEnCurso(
@@ -372,7 +422,7 @@ def reclamar(db: Session, alta: AltaValida, usuario_id: Optional[int], chat_id: 
     except IntegrityError:
         db.rollback()
     reclamo = db.get(AltaClienteEnCurso, alta.documento)
-    if reclamo is None or (reclamo.estado == ALTA_EN_CURSO and como_utc(reclamo.creado_el) > momento - CLAIM_VENCIDO):
+    if reclamo is None or en_curso(reclamo):
         db.rollback()
         # Gone meanwhile: the other create just ended; trying again finds its customer or a free document.
         raise AltaError(409, "alta_en_curso", MENSAJE_EN_CURSO)

@@ -105,7 +105,8 @@ async def crear(
     (`alta_por_confirmar`); 502 GBP refused; 503 GBP write off, or outcome unknown (`gbp_incierto`: the
     `odoo.clientes` worker confirms it by a live GBP read, and the document stays blocked meanwhile). `odoo_estado` is
     `pendiente` when Odoo failed: the worker retries it. With `whatsapp_chat_id` the chat is linked to the customer
-    (`chat_vinculado`), needing `whatsapp.vincular`; a link that fails never fails the create."""
+    (`chat_vinculado`), needing `whatsapp.vincular`; a link that fails never fails the create. A chat takes one create
+    at a time: 409 `chat_ya_vinculado`, or `chat_con_alta_pendiente` while its number has one of another document."""
     try:
         return await servicio.crear(db, datos, user)
     except servicio.AltaError as error:

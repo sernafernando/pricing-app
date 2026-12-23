@@ -7,6 +7,7 @@ from typing import Annotated, Dict, List, Literal, Optional
 from pydantic import BaseModel, Field, field_validator
 
 from app.schemas.cliente_contacto import DatosClienteOut
+from app.schemas.whatsapp_vinculos import AltaPendienteChatOut
 from app.services.whatsapp_bandeja import ChatBandeja
 
 
@@ -214,6 +215,8 @@ class ChatDetalleOut(BaseModel):
     # W4: "Pasar a mi WhatsApp" (whether the user may, and why not) and the chat's latest hand-off.
     derivar: DerivarEstadoOut = DerivarEstadoOut()
     derivacion: Optional[DerivacionOut] = None
+    # "Crear cliente" still going on for this unlinked chat's number, for who may link chats.
+    alta_pendiente: Optional[AltaPendienteChatOut] = None
 
 
 MAX_CLIENTES_CHATS = 5000  # customers asked at once: a long period of the Clientes ranking

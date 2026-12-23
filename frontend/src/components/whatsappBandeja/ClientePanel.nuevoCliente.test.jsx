@@ -5,7 +5,7 @@
  * creates the customer twice. Invented data.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { act, render, screen, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import userEvent from '@testing-library/user-event';
 import api from '../../services/api';
@@ -49,17 +49,19 @@ const OPCIONES = {
 };
 let existentes;
 let sugerencias;
-let pendiente; // whether the document still waits for GBP
 let alta; // what POST /clientes/alta answers
 let vinculo; // what POST .../vincular answers
 
 const errorHttp = (status, data) => Object.assign(new Error(`HTTP ${status}`), { response: { status, data } });
 const responder = (valor) => (valor instanceof Error ? Promise.reject(valor) : Promise.resolve({ data: valor }));
 const CREADO = { cust_id: 90001, nombre: 'Martín Prueba', documento: '30111222', odoo_estado: 'creado', chat_vinculado: 1 };
+// A create of the chat's number still going on, as the backend tells everybody.
+const EN_CURSO = { documento_tipo: 'DNI', documento: '30111222', estado: 'en_curso', creado_por: 'Carla Prueba', creado_el: '2026-12-15T14:55:00Z' };
+const POR_CONFIRMAR = { ...EN_CURSO, estado: 'por_confirmar' };
 const llamadas = (url) => api.post.mock.calls.filter(([u]) => u === url);
 
-function panel(chat = {}) {
-  const detalle = { ...SIN_VINCULAR, chat: { ...SIN_VINCULAR.chat, ...chat } };
+function panel(chat = {}, extra = {}) {
+  const detalle = { ...SIN_VINCULAR, ...extra, chat: { ...SIN_VINCULAR.chat, ...chat } };
   const props = { detalle, abierto: false, onCerrar: vi.fn(), onCambio: vi.fn(), onElegir: vi.fn(), ahora: AHORA };
   const { rerender } = render(<ClientePanel {...props} />, { wrapper: MemoryRouter });
   return { ...props, rerender: (cambios) => rerender(<ClientePanel {...props} {...cambios} />) };
@@ -68,8 +70,7 @@ function panel(chat = {}) {
 beforeEach(() => {
   perms.granted = ['whatsapp.vincular', 'clientes.crear'];
   existentes = [];
-  sugerencias = { clientes: [], documentos: [], emails: [] };
-  pendiente = false;
+  sugerencias = { clientes: [], documentos: [], emails: [], alta_pendiente: null };
   alta = CREADO;
   vinculo = {};
   for (const m of [api.get, api.post, api.put, api.delete]) m.mockReset();
@@ -79,7 +80,7 @@ beforeEach(() => {
     if (url === '/whatsapp/chats/1/alta') return responder(sugerencias);
     if (url === '/clientes/alta/padron') return Promise.resolve({ data: { documento: '30111222', personas: [], motivo: 'ARCA no tiene datos' } });
     if (url === '/clientes/alta/opciones') return Promise.resolve({ data: OPCIONES });
-    if (url === '/clientes/alta/buscar') return Promise.resolve({ data: { documento: '30111222', existentes, alta_pendiente: pendiente } });
+    if (url === '/clientes/alta/buscar') return Promise.resolve({ data: { documento: '30111222', existentes, alta_pendiente: false } });
     return Promise.reject(new Error(url));
   });
   api.post.mockImplementation((url) => {
@@ -239,58 +240,117 @@ describe('ClientePanel: "Crear cliente"', () => {
     expect(screen.queryByText(/se vincula solo/)).toBeNull();
   });
 
+  it('a create left to GBP reloads the chat, so its state is shown', async () => {
+    alta = errorHttp(503, { codigo: 'gbp_incierto', detail: 'No se pudo confirmar el alta en GBP.' });
+    const user = userEvent.setup();
+    const { onCambio } = panel();
+    await crear(user);
+    await screen.findByRole('button', { name: 'Revisar en GBP' });
+    expect(onCambio).toHaveBeenCalledTimes(1);
+  });
+
+  describe('one create at a time per chat', () => {
+    it('shows everybody who is creating it, also after a reload, and offers no other', () => {
+      panel({}, { alta_pendiente: EN_CURSO });
+      expect(screen.getByText(/Carla Prueba está creando el cliente de este chat \(DNI 30111222\)/)).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Crear cliente' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Revisar en GBP' })).toBeNull();
+    });
+
+    it('left to GBP: says so, and anyone who creates customers can check it there', async () => {
+      const previo = api.post.getMockImplementation();
+      api.post.mockImplementation((url, cuerpo) => {
+        if (url === '/clientes/alta/pendiente/revisar')
+          return Promise.resolve({
+            data: { documento: '30111222', coincidencias: [{ cust_id: 90001, nombre: 'Martín Prueba', en_pricing: false }], puede_liberar: false, minutos_para_liberar: 30, cust_id_gbp: null },
+          });
+        if (url === '/clientes/alta/pendiente/resolver') return Promise.resolve({ data: { resultado: 'vinculado', cliente: CREADO } });
+        return previo(url, cuerpo);
+      });
+      const user = userEvent.setup();
+      panel({}, { alta_pendiente: POR_CONFIRMAR });
+      expect(screen.getByText(/Carla Prueba creó el cliente de este chat.*falta que GBP lo confirme/)).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Crear cliente' })).toBeNull();
+      await user.click(screen.getByRole('button', { name: 'Revisar en GBP' }));
+      await user.click(await screen.findByRole('button', { name: 'Vincular N° 90001' }));
+      expect(await screen.findByText(/Vinculado a Martín Prueba/)).toBeInTheDocument();
+      expect(llamadas('/clientes/alta')).toEqual([]);
+    });
+
+    it('without clientes.crear it only tells the state', () => {
+      perms.granted = ['whatsapp.vincular'];
+      panel({}, { alta_pendiente: POR_CONFIRMAR });
+      expect(screen.getByText(/Carla Prueba creó el cliente/)).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Revisar en GBP' })).toBeNull();
+    });
+
+    it('started by someone else since the panel loaded: the window closes and the chat is asked again', async () => {
+      sugerencias = { ...sugerencias, alta_pendiente: EN_CURSO };
+      const user = userEvent.setup();
+      const { onCambio } = panel();
+      await user.click(screen.getByRole('button', { name: 'Crear cliente' }));
+      await waitFor(() => expect(onCambio).toHaveBeenCalledTimes(1));
+      expect(screen.queryByRole('heading', TITULO)).toBeNull();
+    });
+
+    it('the same document at once: keeps the window, says so and reloads the chat', async () => {
+      alta = errorHttp(409, { codigo: 'alta_en_curso', detail: 'Otro usuario está dando de alta este documento' });
+      const user = userEvent.setup();
+      const { onCambio } = panel();
+      await crear(user);
+      expect(await screen.findByRole('alert')).toHaveTextContent('Otro usuario está dando de alta este documento');
+      expect(screen.getByRole('heading', TITULO)).toBeInTheDocument();
+      expect(onCambio).toHaveBeenCalledTimes(1);
+    });
+
+    it.each(['chat_con_alta_pendiente', 'chat_ya_vinculado'])('refused with %s: closes, says why and reloads', async (codigo) => {
+      alta = errorHttp(409, { codigo, detail: 'Carla Prueba está creando el cliente de este chat. No se creó otro.' });
+      const user = userEvent.setup();
+      const { onCambio } = panel();
+      await crear(user);
+      expect(await screen.findByRole('alert')).toHaveTextContent('Carla Prueba está creando');
+      expect(screen.queryByRole('heading', TITULO)).toBeNull();
+      expect(onCambio).toHaveBeenCalledTimes(1);
+    });
+  });
+
   describe('a create that ends later', () => {
     beforeEach(() => vi.useFakeTimers({ shouldAdvanceTime: true }));
     afterEach(() => vi.useRealTimers());
-
-    const dejarPendiente = async () => {
-      alta = errorHttp(503, { codigo: 'gbp_incierto', detail: 'No se pudo confirmar el alta en GBP.' });
-      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-      const props = panel();
-      await crear(user);
-      await screen.findByRole('button', { name: 'Revisar en GBP' });
-      await user.click(within(await ventana()).getByRole('button', { name: 'Cerrar' }));
-      expect(screen.getByText(/Cuando GBP confirme el alta, este chat se vincula solo/)).toBeInTheDocument();
-      return { ...props, user };
-    };
     const pasan = (ms) => act(() => vi.advanceTimersByTimeAsync(ms));
+    const pendiente = () => {
+      const props = panel({}, { alta_pendiente: POR_CONFIRMAR });
+      return { ...props, termina: (chat = {}) => props.rerender({ detalle: { ...props.detalle, alta_pendiente: null, chat: { ...props.detalle.chat, ...chat } } }) };
+    };
 
-    it('says the chat links by itself, and shows the customer once it is linked', async () => {
-      const { onCambio, detalle, rerender } = await dejarPendiente();
-      pendiente = true;
-      await pasan(30_000);
-      expect(onCambio).not.toHaveBeenCalled();
-      expect(screen.getByText(/se vincula solo/)).toBeInTheDocument();
-
-      pendiente = false;
-      existentes = [{ cust_id: 90001, nombre: 'Martín Prueba', documento: '30111222' }];
+    it('asks for the chat until it ends, and shows the customer once it is linked', async () => {
+      const { onCambio, termina } = pendiente();
       await pasan(30_000);
       expect(onCambio).toHaveBeenCalledTimes(1);
-      rerender({ detalle: { ...detalle, chat: { ...detalle.chat, cust_id: 90001, cliente: 'Martín Prueba', estado: 'vinculado' } } });
+      termina({ cust_id: 90001, cliente: 'Martín Prueba', estado: 'vinculado' });
       expect(screen.getByRole('heading', { name: 'Martín Prueba' })).toBeInTheDocument();
       expect(screen.queryByText(/se vincula solo/)).toBeNull();
-      expect(screen.queryByRole('button', { name: 'Vincular N° 90001' })).toBeNull();
       await pasan(120_000);
       expect(onCambio).toHaveBeenCalledTimes(1);
+      expect(screen.queryByRole('button', { name: 'Vincular N° 90001' })).toBeNull();
     });
 
     it('confirmed but still not linked: offers "Vincular"', async () => {
-      existentes = [];
-      const { user } = await dejarPendiente();
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      const { termina } = pendiente();
       existentes = [{ cust_id: 90001, nombre: 'Martín Prueba', documento: '30111222' }];
-      await pasan(30_000);
-      expect(screen.queryByText(/se vincula solo/)).toBeNull();
+      termina();
+      const vincular = await screen.findByRole('button', { name: 'Vincular N° 90001' });
       expect(screen.queryByRole('button', { name: 'Crear cliente' })).toBeNull();
-      await user.click(screen.getByRole('button', { name: 'Vincular N° 90001' }));
+      await user.click(vincular);
       expect(await screen.findByText(/Vinculado a Martín Prueba/)).toBeInTheDocument();
-      expect(llamadas('/clientes/alta')).toHaveLength(1);
+      expect(llamadas('/clientes/alta')).toEqual([]);
     });
 
     it('never made in GBP: says so and lets create it again', async () => {
-      await dejarPendiente();
-      await pasan(30_000);
-      expect(screen.queryByText(/se vincula solo/)).toBeNull();
-      expect(screen.getByText(/GBP no creó el cliente/)).toBeInTheDocument();
+      const { termina } = pendiente();
+      termina();
+      expect(await screen.findByText(/El cliente no se creó/)).toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Crear cliente' })).toBeEnabled();
     });
   });

@@ -26,7 +26,7 @@ from sqlalchemy.orm import Session
 
 from app.core.database import release_connection
 from app.models.auditoria import Auditoria, TipoAccion, de_entidad
-from app.models.odoo_cliente import ALTA_EN_CURSO, AltaClienteEnCurso, OdooCliente
+from app.models.odoo_cliente import AltaClienteEnCurso, OdooCliente
 from app.services import clientes_alta, whatsapp_alta
 from app.services.clientes_alta import AltaError
 from app.services.odoo import clientes as partner
@@ -37,22 +37,30 @@ MENSAJE_SIN_PENDIENTE = "Ya no hay un alta por confirmar de ese documento. Busca
 MENSAJE_SIN_LECTURA = "GBP no respondió bien, así que no se cambió nada. Probá de nuevo en unos minutos."
 
 
-def _en_curso(reclamo: AltaClienteEnCurso) -> bool:
-    """Its create is still running (a stale one died: its outcome is unknown)."""
-    limite = clientes_alta.ahora_utc() - clientes_alta.CLAIM_VENCIDO
-    return reclamo.estado == ALTA_EN_CURSO and clientes_alta.como_utc(reclamo.creado_el) > limite
-
-
 def hay_pendiente(db: Session, documento: str) -> bool:
     """Whether an earlier create of this document is waiting to be confirmed."""
     reclamo = db.get(AltaClienteEnCurso, documento)
-    return reclamo is not None and not _en_curso(reclamo)
+    return reclamo is not None and not clientes_alta.en_curso(reclamo)
+
+
+def del_chat(db: Session, chat_id: int) -> Optional[dict[str, Any]]:
+    """The create still going on for this chat's number, from any of our lines: who is creating it and its state."""
+    reclamo = whatsapp_alta.reclamo_del_numero(db, chat_id)
+    if reclamo is None:
+        return None
+    return {
+        "documento_tipo": (reclamo.datos or {}).get("documento_tipo"),
+        "documento": reclamo.documento,
+        "estado": "en_curso" if clientes_alta.en_curso(reclamo) else "por_confirmar",
+        "creado_por": clientes_alta.nombre_creador(db, reclamo),
+        "creado_el": clientes_alta.como_utc(reclamo.creado_el),
+    }
 
 
 def _exigir(reclamo: Optional[AltaClienteEnCurso]) -> AltaClienteEnCurso:
     if reclamo is None:
         raise AltaError(404, "alta_no_pendiente", MENSAJE_SIN_PENDIENTE)
-    if _en_curso(reclamo):
+    if clientes_alta.en_curso(reclamo):
         raise AltaError(409, "alta_en_curso", clientes_alta.MENSAJE_EN_CURSO)
     return reclamo
 

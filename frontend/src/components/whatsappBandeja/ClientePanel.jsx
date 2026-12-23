@@ -8,9 +8,10 @@ import ClienteContacto from '../metricasMl/ClienteContacto';
 import ClienteLlamadas from '../metricasMl/ClienteLlamadas';
 import CrearEnOdoo from '../odoo/CrearEnOdoo';
 import BuscarCliente from '../whatsappNumeros/BuscarCliente';
+import AltaPendiente from '../clientes/AltaPendiente';
 import ClienteAltaModal from '../clientes/ClienteAltaModal';
 import ProductosMencionados from './ProductosMencionados';
-import { ESTADOS, claveDia, cuando, motivo, pesos, telefono, titulo } from './formato';
+import { ESTADOS, claveDia, cuando, fechaHora, motivo, pesos, telefono, titulo } from './formato';
 import styles from './WhatsappBandeja.module.css';
 
 // Purchases and calls are the Métricas "Clientes" data (por fuera), behind its own permission (plan F7).
@@ -18,8 +19,33 @@ const PERMISO_COMPRAS = 'ventas_fuera.ver_metricas_pdf';
 const ULTIMAS = 5;
 // The customer's ficha in Clientes (`?cliente=` opens it on arrival), for who may open that screen.
 const PERMISO_FICHA = 'clientes.ver';
-// While a create waits for GBP, how often it is asked whether it ended.
+// While a create of the chat's customer is going on, how often it is asked whether it ended.
 const REVISAR_ALTA_MS = 30_000;
+
+/**
+ * "Crear cliente" still going on for the chat's number, told to everybody who may link it: who is creating it and its
+ * state. One left to GBP is checked there by who creates customers (`AltaPendiente`).
+ */
+function AltaEnCurso({ pendiente, ahora, puedeRevisar, onVinculado, onLiberado }) {
+  const quien = pendiente.creado_por || 'Otro usuario';
+  const cual = `(${[pendiente.documento_tipo, pendiente.documento].filter(Boolean).join(' ')})`;
+  const desde = fechaHora(pendiente.creado_el, ahora);
+  if (pendiente.estado === 'en_curso') {
+    return (
+      <p className={styles.panelNota} role="status">
+        {`${quien} está creando el cliente de este chat ${cual}. Empezó: ${desde}. Cuando termine, el chat se vincula solo.`}
+      </p>
+    );
+  }
+  const texto = `${quien} creó el cliente de este chat ${cual} y falta que GBP lo confirme. Empezó: ${desde}. Cuando GBP lo confirme, el chat se vincula solo.`;
+  return puedeRevisar ? (
+    <AltaPendiente documento={pendiente.documento} mensaje={texto} onVinculado={onVinculado} onLiberado={onLiberado} />
+  ) : (
+    <p className={styles.panelNota} role="status">
+      {texto}
+    </p>
+  );
+}
 
 /** The day one year before `ahora`, as YYYY-MM-DD in Buenos Aires. */
 function haceUnAnio(ahora) {
@@ -207,18 +233,31 @@ export default function ClientePanel({ id, detalle, abierto, onCerrar, onCambio,
   const [alta, setAlta] = useState(false);
   const [sugerencias, setSugerencias] = useState(null);
   const [porVincular, setPorVincular] = useState(null); // created, not linked
-  const [altaPendiente, setAltaPendiente] = useState(null); // its document, left to GBP: the backend links the chat
   const abrirAlta = () => {
     setAlta(true);
     setSugerencias(null);
     api
       .get(`/whatsapp/chats/${chat.chat_id}/alta`)
-      .then(({ data }) => setSugerencias(data))
+      .then(({ data }) => {
+        setSugerencias(data);
+        if (data.alta_pendiente) {
+          // Someone started it since this panel loaded: the reload tells who.
+          setAlta(false);
+          onCambio();
+        }
+      })
       .catch(() => setSugerencias({ error: true }));
   };
   const elegirExistente = (cliente) => {
     setAlta(false);
     vincular(cliente);
+  };
+  const chatOcupado = (motivoRechazo) => {
+    setAlta(false);
+    setAviso(null);
+    setDeshacer(false);
+    setError(motivoRechazo);
+    onCambio();
   };
   const vincularCreado = async (cliente) => {
     setAlta(false);
@@ -236,30 +275,35 @@ export default function ClientePanel({ id, detalle, abierto, onCerrar, onCambio,
     if (!hecho) onCambio();
     setPorVincular(hecho ? null : { ...cliente, chat_vinculado: null });
   };
-  // The wait ends when the document no longer waits for GBP: created (the reload shows it linked, or "Vincular" is
-  // offered) or never made there.
-  const revisarAlta = async () => {
-    try {
-      const { data } = await api.get('/clientes/alta/buscar', { params: { documento: altaPendiente } });
-      if (data.alta_pendiente) return;
-      setAltaPendiente(null);
-      if (data.existentes.length) setPorVincular(data.existentes[0]);
-      else setAviso('GBP no creó el cliente. Podés crearlo de nuevo.');
-      onCambio();
-    } catch {
-      // Asked again on the next turn.
-    }
-  };
-  const revisar = useRef(revisarAlta);
+  // The create of this chat's number still going on, whoever started it (the backend takes no other): asked again until
+  // it ends.
+  const enCurso = chat.cust_id ? null : (detalle.alta_pendiente ?? null);
+  const recargarChat = useRef(onCambio);
   useEffect(() => {
-    revisar.current = revisarAlta;
+    recargarChat.current = onCambio;
   });
-  const esperandoAlta = Boolean(altaPendiente) && !chat.cust_id;
+  const esperandoAlta = enCurso !== null;
   useEffect(() => {
     if (!esperandoAlta) return undefined;
-    const reloj = setInterval(() => revisar.current(), REVISAR_ALTA_MS);
+    const reloj = setInterval(() => recargarChat.current(), REVISAR_ALTA_MS);
     return () => clearInterval(reloj);
   }, [esperandoAlta]);
+  // It ended and the chat has no customer: created without the link ("Vincular" is offered), or never created.
+  const documentoEnCurso = enCurso?.documento ?? null;
+  const documentoPrevio = useRef(null);
+  const sinCliente = !chat.cust_id;
+  useEffect(() => {
+    const terminado = documentoPrevio.current;
+    documentoPrevio.current = documentoEnCurso;
+    if (!terminado || documentoEnCurso || !sinCliente || alta || !puedeCrear) return;
+    api
+      .get('/clientes/alta/buscar', { params: { documento: terminado } })
+      .then(({ data }) => {
+        if (data.existentes.length) setPorVincular(data.existentes[0]);
+        else if (!data.alta_pendiente) setAviso('El cliente no se creó. Podés crearlo de nuevo.');
+      })
+      .catch(() => {}); // the chat is free again anyway: the document is checked when creating
+  }, [documentoEnCurso, sinCliente, alta, puedeCrear]);
   const estado = (nuevo, mensaje) => accion(() => api.put(`/whatsapp/chats/${chat.chat_id}/estado`, { estado: nuevo }), mensaje);
 
   // Familiar (owner L10): only the owner of the chat's line marks it; the backend hides it from everyone else.
@@ -390,10 +434,14 @@ export default function ClientePanel({ id, detalle, abierto, onCerrar, onCambio,
             ocupado={ocupado}
             onElegir={vincular}
           />
-          {esperandoAlta && (
-            <p className={styles.panelNota} role="status">
-              Cuando GBP confirme el alta, este chat se vincula solo. No crees el cliente de nuevo.
-            </p>
+          {enCurso && !alta && (
+            <AltaEnCurso
+              pendiente={enCurso}
+              ahora={ahora}
+              puedeRevisar={puedeCrear}
+              onVinculado={vincularCreado}
+              onLiberado={onCambio}
+            />
           )}
           <div className={styles.panelAcciones}>
             {porVincular && (
@@ -401,7 +449,7 @@ export default function ClientePanel({ id, detalle, abierto, onCerrar, onCambio,
                 <Building2 size={14} aria-hidden="true" /> Vincular N° {porVincular.cust_id}
               </button>
             )}
-            {puedeCrear && !porVincular && (
+            {puedeCrear && !porVincular && !enCurso && (
               <button type="button" className="btn-tesla outline-subtle-primary sm" disabled={ocupado} onClick={abrirAlta}>
                 <UserPlus size={14} aria-hidden="true" /> Crear cliente
               </button>
@@ -437,7 +485,8 @@ export default function ClientePanel({ id, detalle, abierto, onCerrar, onCambio,
               onClose={() => setAlta(false)}
               onCreated={vincularCreado}
               onElegido={elegirExistente}
-              onPendiente={setAltaPendiente}
+              onPendiente={onCambio}
+              onChatOcupado={chatOcupado}
               inicial={{
                 telefono: telefono(chat.telefono),
                 nombre: chat.nombre ?? '',

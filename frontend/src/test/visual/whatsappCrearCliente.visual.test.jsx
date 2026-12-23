@@ -108,4 +108,18 @@ describe.each([
     entra(ancho);
     await shot(`03-formulario-${ancho}-${theme}`);
   });
+
+  it('shows who is creating it and its state, inside the panel', async () => {
+    const nada = () => {};
+    const alta_pendiente = { documento_tipo: 'CUIT', documento: '20123456786', estado: 'por_confirmar', creado_por: 'Carla Demo', creado_el: '2026-12-15T14:40:00Z' };
+    render(
+      <MemoryRouter>
+        <ClientePanel detalle={{ ...DETALLE, alta_pendiente }} abierto hoja={ancho < 768} onCerrar={nada} onCambio={nada} onElegir={nada} ahora={new Date('2026-12-15T15:00:00Z')} />
+      </MemoryRouter>,
+    );
+    const revisar = page.getByRole('button', { name: 'Revisar en GBP' });
+    await expect.element(revisar).toBeVisible();
+    expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(ancho);
+    await shot(`04-pendiente-${ancho}-${theme}`);
+  });
 });

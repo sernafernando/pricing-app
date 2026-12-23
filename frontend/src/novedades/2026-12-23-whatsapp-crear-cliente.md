@@ -10,6 +10,7 @@
 - Si el cliente escribió su CUIT, su DNI o su email en el chat, aparecen para usarlos con un clic. Nunca se cargan solos.
 - Si ese teléfono ya es de un cliente, la ventana lo muestra para vincular el chat a ese cliente en lugar de crear otro.
 - Con CUIT o CUIL también se buscan el nombre y la dirección en ARCA. El nombre de ARCA reemplaza al de WhatsApp, salvo que lo hayas cambiado a mano. La condición fiscal la elegís vos.
+- Se crea un cliente por vez para cada número: si otra persona ya lo está creando, el panel muestra quién y en qué estado, y no deja crear otro.
 - Si GBP tarda en confirmar el alta, el chat se vincula solo cuando se confirma, aunque hayas cerrado la página.
 
 ## Cómo se usa

@@ -32,7 +32,7 @@ from app.schemas.whatsapp_vinculos import (
     interno_out,
     numero_out,
 )
-from app.services import whatsapp_accesos, whatsapp_alta, whatsapp_bandeja, whatsapp_internos
+from app.services import clientes_alta_pendiente, whatsapp_accesos, whatsapp_alta, whatsapp_bandeja, whatsapp_internos
 from app.services import whatsapp_vinculos as servicio
 from app.services.permisos_service import verificar_permiso
 from app.services import cliente_contacto
@@ -119,7 +119,12 @@ def sugerencias_alta(
         chat, _otros = whatsapp_bandeja.chat(db, chat_id, whatsapp_accesos.lector_de(db, user))
     except ContactoError as error:
         raise _rechazo(error) from error
-    return SugerenciasAltaOut.model_validate(whatsapp_alta.sugerencias(db, chat_id, chat.telefono))
+    return SugerenciasAltaOut.model_validate(
+        {
+            **whatsapp_alta.sugerencias(db, chat_id, chat.telefono),
+            "alta_pendiente": clientes_alta_pendiente.del_chat(db, chat_id),
+        }
+    )
 
 
 @router.post("/chats/{chat_id}/vincular", response_model=VinculoOut)

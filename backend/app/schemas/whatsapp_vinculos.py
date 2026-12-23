@@ -65,6 +65,17 @@ class DocumentoSugeridoOut(BaseModel):
     numero: str
 
 
+class AltaPendienteChatOut(BaseModel):
+    """A customer create still going on for the chat's number: `en_curso` while its request runs, `por_confirmar` while
+    GBP's answer is unknown. No other create is taken meanwhile."""
+
+    documento_tipo: Optional[str] = None
+    documento: str
+    estado: Literal["en_curso", "por_confirmar"]
+    creado_por: Optional[str] = None
+    creado_el: datetime
+
+
 class SugerenciasAltaOut(BaseModel):
     """What a chat offers to create its customer: the customers that already have its phone, and the documents and
     emails the customer wrote. Suggestions a person accepts, never confirmed data."""
@@ -72,6 +83,7 @@ class SugerenciasAltaOut(BaseModel):
     clientes: List[ClienteDelTelefonoOut]
     documentos: List[DocumentoSugeridoOut]
     emails: List[str]
+    alta_pendiente: Optional[AltaPendienteChatOut] = None
 
 
 class VincularIn(BaseModel):

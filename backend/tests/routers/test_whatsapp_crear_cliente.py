@@ -18,7 +18,7 @@ from app.models.odoo_cliente import ALTA_INCIERTA, AltaClienteEnCurso, OdooClien
 from app.models.tb_customer import TBCustomer
 from app.models.whatsapp import WhatsappChat, WhatsappFamiliar, WhatsappMessage
 from app.services import whatsapp_vinculos
-from app.services.gbp.clientes import GbpAltaIncierta
+from app.services.gbp.clientes import GbpAltaIncierta, GbpAltaRechazada
 from app.workers.handlers.odoo_clientes import OdooClientesHandler
 from tests.api.endpoints.test_clientes_alta import (  # noqa: F401 - fixtures
     NUEVO,
@@ -88,6 +88,7 @@ class TestSugerencias:
                 {"tipo": "DNI", "numero": "30111222"},
             ],
             "emails": ["ana@example.com"],
+            "alta_pendiente": None,
         }
 
     @pytest.mark.parametrize(
@@ -173,9 +174,9 @@ class TestCrearYVincular:
         assert r.status_code == 201 and r.json()["chat_vinculado"] is None
         assert db.query(WhatsappChat).filter(WhatsappChat.cust_id == NUEVO).count() == 0
 
-    @pytest.mark.parametrize("caso", ["otro_cliente", "interno", "familiar", "inexistente"])
+    @pytest.mark.parametrize("caso", ["interno", "familiar", "inexistente"])
     def test_a_chat_that_cannot_be_linked_never_undoes_the_customer(self, crear, db, bandeja, vincular, gbp, caso):
-        chat = bandeja[{"otro_cliente": "gbp", "interno": "interno"}.get(caso, "suelto")]
+        chat = bandeja["interno" if caso == "interno" else "suelto"]
         chat_id, antes = chat.id, chat.cust_id
         if caso == "familiar":
             db.add(WhatsappFamiliar(phone_id=chat.phone_id, numero=chat.peer_phone))
@@ -193,6 +194,131 @@ class TestCrearYVincular:
         r = crear(whatsapp_chat_id=bandeja["suelto"].id)
         assert r.status_code == 201 and r.json()["chat_vinculado"] is None
         assert _chat(db, bandeja["suelto"].id).cust_id is None
+
+
+OTRO_DOCUMENTO = {"documento_tipo": "CUIT", "documento": "20-12345678-6"}
+
+
+def _en_otra_linea(db, bandeja) -> WhatsappChat:
+    """The number of `suelto` on Beto's line."""
+    chat = bandeja["suelto"]
+    otro = WhatsappChat(
+        phone_id=bandeja["de_beto"].phone_id,
+        chat_key=chat.peer_phone,
+        jid=chat.jid,
+        peer_phone=chat.peer_phone,
+        is_group=False,
+        last_message_at=AHORA,
+        link_status="pendiente",
+    )
+    db.add(otro)
+    db.commit()
+    return otro
+
+
+class TestUnAltaPorChat:
+    """One create at a time per number (review B1): GBP cannot undo a second customer."""
+
+    def _detalle(self, client, auth_headers, chat_id):
+        r = client.get(f"/api/whatsapp/chats/{chat_id}", headers=auth_headers)
+        assert r.status_code == 200, r.text
+        return r.json()["alta_pendiente"]
+
+    def _en_curso(self, db, chat_id, usuario_id, documento=DOCUMENTO, hace=timedelta(0)) -> None:
+        momento = datetime.now(UTC) - hace
+        db.add(
+            AltaClienteEnCurso(
+                documento=documento,
+                datos={"documento_tipo": "DNI", "whatsapp_chat_id": chat_id},
+                creado_por_usuario_id=usuario_id,
+                creado_el=momento,
+                actualizado_el=momento,
+            )
+        )
+        db.commit()
+
+    @pytest.mark.parametrize("otra_linea", [False, True])
+    def test_a_second_person_with_another_document_is_told_who_is_creating_it(
+        self, client, auth_headers, crear, db, bandeja, ver, vincular, gbp, active_user, otra_linea
+    ) -> None:
+        self._en_curso(db, bandeja["suelto"].id, active_user.id)
+        chat_id = _en_otra_linea(db, bandeja).id if otra_linea else bandeja["suelto"].id
+
+        r = crear(**OTRO_DOCUMENTO, whatsapp_chat_id=chat_id)
+
+        assert (r.status_code, r.json()["codigo"]) == (409, "chat_con_alta_pendiente")
+        assert active_user.nombre in r.json()["detail"]
+        assert gbp.altas == []
+        assert db.query(AltaClienteEnCurso).count() == 1
+        pendiente = self._detalle(client, auth_headers, chat_id)
+        assert pendiente.pop("creado_el")
+        assert pendiente == {
+            "documento_tipo": "DNI",
+            "documento": DOCUMENTO,
+            "estado": "en_curso",
+            "creado_por": active_user.nombre,
+        }
+        assert client.get(ALTA.format(chat_id), headers=auth_headers).json()["alta_pendiente"]["estado"] == "en_curso"
+
+    def test_a_retry_with_another_document_after_an_unknown_outcome_is_refused(
+        self, client, auth_headers, crear, db, bandeja, ver, vincular, gbp
+    ) -> None:
+        chat_id = bandeja["suelto"].id
+        gbp.resultado = GbpAltaIncierta("sin respuesta")
+        assert crear(whatsapp_chat_id=chat_id).status_code == 503
+
+        r = crear(**OTRO_DOCUMENTO, whatsapp_chat_id=chat_id)
+
+        assert (r.status_code, r.json()["codigo"]) == (409, "chat_con_alta_pendiente")
+        assert len(gbp.altas) == 1
+        assert self._detalle(client, auth_headers, chat_id)["estado"] == "por_confirmar"
+
+    def test_a_create_that_died_is_shown_as_to_be_confirmed(
+        self, client, auth_headers, db, bandeja, ver, vincular, active_user
+    ) -> None:
+        self._en_curso(db, bandeja["suelto"].id, active_user.id, hace=timedelta(hours=1))
+        assert self._detalle(client, auth_headers, bandeja["suelto"].id)["estado"] == "por_confirmar"
+
+    def test_the_same_document_keeps_its_own_answer(self, crear, db, bandeja, vincular, active_user) -> None:
+        self._en_curso(db, bandeja["suelto"].id, active_user.id)
+        assert crear(whatsapp_chat_id=bandeja["suelto"].id).json()["codigo"] == "alta_en_curso"
+
+    def test_a_create_gbp_refuses_frees_the_chat(
+        self, client, auth_headers, crear, db, bandeja, ver, vincular, gbp
+    ) -> None:
+        chat_id = bandeja["suelto"].id
+        gbp.resultado = GbpAltaRechazada("no", codigo=-4)
+        assert crear(whatsapp_chat_id=chat_id).status_code == 502
+        assert self._detalle(client, auth_headers, chat_id) is None
+
+        gbp.resultado = NUEVO
+        assert crear(**OTRO_DOCUMENTO, whatsapp_chat_id=chat_id).status_code == 201
+
+    def test_a_chat_already_linked_creates_nothing(self, crear, db, bandeja, vincular, gbp) -> None:
+        r = crear(whatsapp_chat_id=bandeja["gbp"].id)
+        assert (r.status_code, r.json()["codigo"]) == (409, "chat_ya_vinculado")
+        assert "N° 100" in r.json()["detail"] and "FERRETERIA EL TALLER SRL" in r.json()["detail"]
+        assert gbp.altas == [] and db.query(AltaClienteEnCurso).count() == 0
+
+    def test_without_the_permission_to_link_it_is_refused_without_naming_anyone(
+        self, crear, db, bandeja, active_user
+    ) -> None:
+        self._en_curso(db, bandeja["suelto"].id, active_user.id, documento="99999999")
+        pendiente = crear(whatsapp_chat_id=bandeja["suelto"].id)
+        vinculado = crear(whatsapp_chat_id=bandeja["gbp"].id)
+        assert (pendiente.status_code, vinculado.status_code) == (409, 409)
+        assert active_user.nombre not in pendiente.json()["detail"] and "99999999" not in pendiente.json()["detail"]
+        assert "FERRETERIA" not in vinculado.json()["detail"]
+
+    def test_only_who_may_link_sees_the_pending_create(
+        self, client, auth_headers, db, bandeja, ver, active_user
+    ) -> None:
+        self._en_curso(db, bandeja["suelto"].id, active_user.id)
+        assert self._detalle(client, auth_headers, bandeja["suelto"].id) is None
+
+    def test_another_number_is_not_blocked(self, crear, db, bandeja, vincular, active_user) -> None:
+        self._en_curso(db, bandeja["de_beto"].id, active_user.id, documento="99999999")
+        assert crear(whatsapp_chat_id=bandeja["suelto"].id).status_code == 201
 
 
 class TestAltaQueTerminaDespues:

@@ -9,6 +9,9 @@ ones) among the chat's latest `ULTIMOS`:
 - an email.
 It also answers the customers that already have the chat's phone, to link one instead of creating a duplicate.
 
+A number has one create at a time (`bloquear_numero`, `reclamo_del_numero`): the link covers its chats on every line of
+ours, and GBP cannot undo a second customer.
+
 `vincular_chat` runs in the transaction that saves the customer, whoever ends the create (the request, the
 `odoo.clientes` worker or a person resolving it), with the permission and the rules of the manual link
 (`whatsapp_vinculos.vincular`): both are saved or, if the process dies, neither, and the claim that keeps the chat is
@@ -22,8 +25,10 @@ import logging
 import re
 from typing import Any, Iterable, Optional
 
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
+from app.models.odoo_cliente import AltaClienteEnCurso
 from app.models.usuario import Usuario
 from app.models.whatsapp import WhatsappChat, WhatsappMessage
 from app.services import telefonos, whatsapp_vinculos
@@ -35,6 +40,8 @@ from app.services.permisos_service import verificar_permiso
 logger = logging.getLogger(__name__)
 
 PERMISO_VINCULAR = "whatsapp.vincular"
+# Where a create's claim (`AltaClienteEnCurso.datos`) keeps the chat it started from.
+CLAVE_CHAT = "whatsapp_chat_id"
 ULTIMOS = 200
 MAX_POR_TIPO = 3
 
@@ -86,6 +93,37 @@ def sugerencias(db: Session, chat_id: int, telefono: str) -> dict[str, Any]:
         "documentos": [{"tipo": tipo, "numero": n} for tipo, n in list(documentos)[:MAX_POR_TIPO]],
         "emails": list(emails)[:MAX_POR_TIPO],
     }
+
+
+def _telefono(db: Session, chat_id: int) -> Optional[str]:
+    return db.scalar(select(WhatsappChat.peer_phone).where(WhatsappChat.id == chat_id))
+
+
+def cliente_del_chat(db: Session, chat_id: int) -> Optional[int]:
+    return db.scalar(select(WhatsappChat.cust_id).where(WhatsappChat.id == chat_id))
+
+
+def bloquear_numero(db: Session, chat_id: int) -> None:
+    """Hold the chat's number until this transaction ends: two creates of it, from any line, never check at once.
+    PostgreSQL only (the unit tests' SQLite has a single writer)."""
+    if db.get_bind().dialect.name == "postgresql":
+        numero = _telefono(db, chat_id) or f"chat:{chat_id}"
+        db.execute(text("SELECT pg_advisory_xact_lock(hashtextextended('whatsapp_alta:' || :n, 0))"), {"n": numero})
+
+
+def reclamo_del_numero(
+    db: Session, chat_id: int, salvo_documento: Optional[str] = None
+) -> Optional[AltaClienteEnCurso]:
+    """The claim of the create started from this chat or from another chat of its number, the oldest one."""
+    chat_del_reclamo = AltaClienteEnCurso.datos[CLAVE_CHAT].as_integer()
+    telefono = _telefono(db, chat_id)
+    del_numero = select(WhatsappChat.id).where(
+        WhatsappChat.id == chat_id if telefono is None else WhatsappChat.peer_phone == telefono
+    )
+    consulta = select(AltaClienteEnCurso).where(chat_del_reclamo.in_(del_numero))
+    if salvo_documento is not None:
+        consulta = consulta.where(AltaClienteEnCurso.documento != salvo_documento)
+    return db.scalars(consulta.order_by(AltaClienteEnCurso.creado_el).limit(1)).first()
 
 
 def vincular_chat(db: Session, chat_id: Optional[int], cust_id: int, usuario_id: Optional[int]) -> Optional[int]:
