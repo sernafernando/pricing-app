@@ -32,6 +32,11 @@ function Donde() {
   return <div>{`EN ${location.pathname}${location.search}`}</div>;
 }
 
+// `desdePricing` tells Fichaje to use Pricing's login (FichajeMobile.jsx).
+function Fichaje() {
+  return <div>{useLocation().state?.desdePricing ? 'FICHAJE' : 'FICHAJE SIN ORIGEN'}</div>;
+}
+
 function renderAt() {
   return render(
     <MemoryRouter initialEntries={['/']}>
@@ -40,7 +45,7 @@ function renderAt() {
         <Route path="/productos" element={<div>PRODUCTOS</div>} />
         <Route path="/ml-publicaciones" element={<div>PUBLICACIONES</div>} />
         <Route path="/tienda" element={<div>TIENDA</div>} />
-        <Route path="/fichaje" element={<div>FICHAJE</div>} />
+        <Route path="/fichaje" element={<Fichaje />} />
         <Route path="/login" element={<div>LOGIN</div>} />
         <Route path="/metricas-ml" element={<Donde />} />
         <Route path="/dashboard-ventas-fuera" element={<Donde />} />

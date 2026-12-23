@@ -1,0 +1,17 @@
+{
+  "id": "/pricing",
+  "name": "Pricing",
+  "short_name": "Pricing",
+  "description": "Sistema de gestión de Gauss Online",
+  "lang": "es",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "theme_color": "#1a1a2e",
+  "background_color": "#1a1a2e",
+  "icons": [
+    { "src": "/pricing-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/pricing-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "/pricing-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

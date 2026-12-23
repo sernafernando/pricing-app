@@ -12,6 +12,8 @@ import ModalCalculadora from './components/ModalCalculadora';
 import SmartRedirect from './components/SmartRedirect';
 import PwaUpdatePrompt from './components/PwaUpdatePrompt';
 import FichajeMobile from './pages/FichajeMobile';
+import PwaApp from './components/PwaApp';
+import { PWA_LOGIN_FICHAJE } from './pwaApps';
 import './styles/design-tokens.css';
 import './styles/components.css';
 import './styles/buttons-tesla.css';
@@ -317,6 +319,7 @@ function App() {
             v7_relativeSplatPath: true
           }}
         >
+          <PwaApp />
           <ModalCalculadora
             isOpen={mostrarCalculadora}
             onClose={() => setMostrarCalculadora(false)}
@@ -324,6 +327,8 @@ function App() {
           <Routes>
           <Route path="/login" element={<Login />} />
           <Route path="/fichaje" element={<FichajeMobile />} />
+          {/* The same login inside the Fichaje app's scope (src/pwaApps.js), back to the clock-in screen. */}
+          <Route path={PWA_LOGIN_FICHAJE} element={<Login destino="/fichaje" />} />
           <Route path="/" element={<ProtectedRoute><SmartRedirect /></ProtectedRoute>} />
           {/* OAuth consent for MCP clients (ChatGPT). Session required (the login returns here),
               no page permission: approving checks mcp.conectar and the page explains a 403. */}

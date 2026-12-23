@@ -6,6 +6,7 @@ import { VitePWA } from 'vite-plugin-pwa'
 import { playwright } from '@vitest/browser-playwright'
 import { NAVIGATE_FALLBACK_DENYLIST } from './src/pwaNavigation.js'
 import { dropConsoleInBuild } from './src/buildMinify.js'
+import { pwaAppsPlugin } from './src/pwaAppsPlugin.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
@@ -111,6 +112,7 @@ export default defineConfig({
   },
   plugins: [
     dropConsoleInBuild(),
+    pwaAppsPlugin(),
     react(),
     VitePWA({
       // 'prompt' (not autoUpdate): a new build does NOT silently reload the
@@ -122,7 +124,7 @@ export default defineConfig({
         // never to the cached index.html. See src/pwaNavigation.js.
         navigateFallbackDenylist: NAVIGATE_FALLBACK_DENYLIST,
         maximumFileSizeToCacheInBytes: 5 * 1024 * 1024, // 5 MiB — app bundles exceed default 2 MiB
-        globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
+        globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2,webmanifest}'],
         // Precache the app shell, but NOT the lazy route chunks or their heavy
         // vendor deps (pdf libs). These are code-split to load on demand, yet
         // the SW was downloading them for every user on install — e.g. the
@@ -164,19 +166,9 @@ export default defineConfig({
           },
         ],
       },
-      manifest: {
-        name: 'Gauss Online - Fichaje',
-        short_name: 'Fichaje',
-        description: 'Fichaje de entrada/salida para empleados',
-        theme_color: '#1a1a2e',
-        background_color: '#1a1a2e',
-        display: 'standalone',
-        start_url: '/fichaje',
-        icons: [
-          { src: '/favicon.png', sizes: '192x192', type: 'image/png' },
-          { src: '/favicon.png', sizes: '512x512', type: 'image/png', purpose: 'any maskable' },
-        ],
-      },
+      // Two apps, two manifests: public/manifest.webmanifest (Fichaje) and public/pricing.webmanifest. The page picks
+      // one, see src/pwaApps.js; the plugin would link a single one in every page.
+      manifest: false,
     }),
   ],
   server: {

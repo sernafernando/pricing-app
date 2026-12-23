@@ -5,7 +5,8 @@
  * PermisosProvider on every authenticated page.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { useLocation } from 'react-router-dom';
 import axios from 'axios';
 import { renderWithRouter } from '../test/renderWithRouter';
 import { ThemeProvider } from '../contexts/ThemeContext';
@@ -15,6 +16,7 @@ import { fileURLToPath } from 'node:url';
 import api from '../services/api';
 import { businessToday } from '../utils/dateRangePresets';
 import { toLocalDateString } from '../utils/dateUtils';
+import { useAuthStore } from '../store/authStore';
 import TopBar, { TPLINK_LOGO_SRC } from './TopBar';
 
 const permisosStub = {
@@ -168,5 +170,31 @@ describe('TopBar — Facturado hoy', () => {
     expect(screen.queryByRole('link', { name: /Facturado ML Hoy/ })).not.toBeInTheDocument();
     await waitFor(() => expect(consoleError).toHaveBeenCalledWith(expect.stringContaining('Facturado ML Hoy'), error));
     consoleError.mockRestore();
+  });
+});
+
+describe('TopBar — Fichaje link', () => {
+  function Origen() {
+    const { pathname, state } = useLocation();
+    return <div>{`${pathname} ${state?.desdePricing ? 'desde Pricing' : ''}`}</div>;
+  }
+
+  it('says it comes from Pricing, so an expired session returns to the Pricing login', () => {
+    // The global stub (test/setup.js) hands out one stable user object.
+    const user = useAuthStore((s) => s.user);
+    user.tiene_empleado = true;
+    try {
+      renderWithRouter(
+        <ThemeProvider>
+          <TopBar />
+          <Origen />
+        </ThemeProvider>,
+      );
+      fireEvent.click(document.querySelector('[data-user-menu]'));
+      fireEvent.click(screen.getByRole('link', { name: 'Fichaje' }));
+      expect(screen.getByText('/fichaje desde Pricing')).toBeInTheDocument();
+    } finally {
+      delete user.tiene_empleado;
+    }
   });
 });
