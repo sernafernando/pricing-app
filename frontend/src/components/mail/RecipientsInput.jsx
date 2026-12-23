@@ -47,16 +47,19 @@ export default function RecipientsInput({ label, value, onChange, alreadyAdded =
   const { addresses, draft } = value;
   const [focused, setFocused] = useState(false);
   const [dismissed, setDismissed] = useState(null); // the text Escape closed the list on
-  const [active, setActive] = useState(-1);
+  // The arrows' choice, {list, index}: from the first arrow on the list stays as it was, so a later answer never puts
+  // another person under the choice.
+  const [choice, setChoice] = useState(null);
   const listId = useId();
   const used = new Set([...addresses, ...alreadyAdded].map((a) => a.toLowerCase()));
   const found = useRecipientSuggestions(draft).filter((s) => !used.has(s.direccion));
-  const suggestions = focused && dismissed !== draft ? found.slice(0, MAX_SHOWN) : [];
+  const suggestions = focused && dismissed !== draft ? (choice?.list ?? found.slice(0, MAX_SHOWN)) : [];
   const open = suggestions.length > 0;
+  const active = choice?.index ?? -1;
   const chosen = suggestions[active];
 
   const type = (text) => {
-    setActive(-1);
+    setChoice(null);
     setDismissed(null);
     onChange({ ...value, draft: text });
   };
@@ -91,7 +94,7 @@ export default function RecipientsInput({ label, value, onChange, alreadyAdded =
   };
 
   const pick = ({ direccion }) => {
-    setActive(-1);
+    setChoice(null);
     close(direccion);
   };
 
@@ -100,14 +103,14 @@ export default function RecipientsInput({ label, value, onChange, alreadyAdded =
     if (open && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
       e.preventDefault();
       const n = suggestions.length;
-      setActive(e.key === 'ArrowDown' ? (active + 1) % n : (active <= 0 ? n : active) - 1);
+      setChoice({ list: suggestions, index: e.key === 'ArrowDown' ? (active + 1) % n : (active <= 0 ? n : active) - 1 });
     } else if (chosen && (e.key === 'Enter' || (e.key === 'Tab' && !e.shiftKey))) {
       e.preventDefault();
       pick(chosen);
     } else if (open && e.key === 'Escape') {
       e.preventDefault();
       e.stopPropagation();
-      setActive(-1);
+      setChoice(null);
       setDismissed(draft);
     } else if (e.key === 'Enter') {
       e.preventDefault();
@@ -184,6 +187,7 @@ export default function RecipientsInput({ label, value, onChange, alreadyAdded =
           onFocus={() => setFocused(true)}
           onBlur={() => {
             setFocused(false);
+            setChoice(null);
             if (draft) close(draft);
           }}
         />

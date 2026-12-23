@@ -64,6 +64,32 @@ describe('RecipientsInput suggestions', () => {
     expect(opciones()).toEqual([]);
   });
 
+  it.each([
+    ['puts someone else in that place', [PEDRO, LAURA]],
+    ['is shorter', []],
+  ])('an answer that arrives while choosing and %s does not change the choice', async (_, nuevas) => {
+    render(<Campo />);
+    await escribir('lo');
+    let soltar;
+    api.get.mockImplementation(() => new Promise((r) => (soltar = () => r({ data: nuevas }))));
+    await escribir('lope'); // the list of "lo" stays while this one comes
+    tecla('ArrowDown');
+    await act(async () => soltar());
+    expect(screen.getByRole('option', { selected: true })).toHaveTextContent('laura@');
+    tecla('Enter');
+    expect(chips()).toEqual(['laura@lopez.example.org']);
+  });
+
+  it('typing again after the arrows shows the new answer, with nothing chosen', async () => {
+    render(<Campo />);
+    await escribir('lo');
+    tecla('ArrowDown');
+    api.get.mockResolvedValue({ data: [PEDRO] });
+    await escribir('lope');
+    expect(opciones()).toEqual(['pedro@lopez.example.org']);
+    expect(screen.queryByRole('option', { selected: true })).not.toBeInTheDocument();
+  });
+
   it('a click picks one, never what was typed so far', async () => {
     render(<Campo />);
     await escribir('lope');
