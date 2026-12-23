@@ -22,7 +22,9 @@ from app.workers.scheduled.schedule import Schedule
 from app.workers.scheduling import ARGENTINA_TZ
 
 LINES = Path(__file__).with_name("server_cron_lines_2026_12_23.txt").read_text(encoding="utf-8").splitlines()
-CRON_LINES = [line for line in LINES if line and not line.startswith("#")]
+RETIRED_FROM = next(number for number, line in enumerate(LINES) if line.startswith("# Retired"))
+CRON_LINES = [line for line in LINES[:RETIRED_FROM] if line and not line.startswith("#")]
+RETIRED_LINES = [line for line in LINES[RETIRED_FROM:] if line and not line.startswith("#")]
 LOW_PRIORITY = "nice -n 15 ionice -c2 -n7 "
 # Approved by the owner on 2026-12-23; no cron line ran them.
 NEW_JOBS = {"stock_por_deposito", "shipping_costs"}
@@ -57,9 +59,17 @@ def slots(expression: str, *, utc: bool) -> set[datetime]:
 
 
 def test_the_list_has_every_line_and_the_two_new_jobs() -> None:
-    assert len(CRON_LINES) == 16 + 27 + 11
+    assert len(CRON_LINES) == 16 + 27 + 10
     assert {job.name for job in SCHEDULED_JOBS} >= NEW_JOBS
-    assert len(SCHEDULED_JOBS) == 16 + 27 + 11 + 2
+    assert len(SCHEDULED_JOBS) == 16 + 27 + 10 + 2
+
+
+def test_the_retired_line_has_no_job_and_its_replacement_does() -> None:
+    (line,) = RETIRED_LINES
+    commands = {our_command(job) for job in SCHEDULED_JOBS}
+    assert cron_job(line)[1] == "python -m app.scripts.sync_ml_publications_incremental"
+    assert cron_job(line)[1] not in commands
+    assert f"{LOW_PRIORITY}python -m app.scripts.sync_ml_publications_full" in commands
 
 
 def test_every_cron_line_has_its_job_and_no_job_is_extra() -> None:

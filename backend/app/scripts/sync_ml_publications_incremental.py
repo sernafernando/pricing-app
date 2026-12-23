@@ -29,7 +29,6 @@ from sqlalchemy import func
 from app.core.database import SessionLocal
 from app.models.ml_publication_snapshot import MLPublicationSnapshot
 from app.models.mercadolibre_item_publicado import MercadoLibreItemPublicado
-from app.scripts._single_run import record_rows, single_run
 from app.scripts.sync_ml_publications_full import (
     extraer_datos_publicacion,
     sanitizar_datos_ml,
@@ -170,8 +169,6 @@ async def traer_detalles_batch(ids: list, db: Session):
         for err in errores_detalle:
             print(err)
 
-    record_rows("publicaciones de ML (activas)", total_errors, total_errors + total_saved + total_updated)
-
     # Fail-closed: si TODO falló (nada guardado/actualizado y hubo errores),
     # no reportar como si hubiera sido un éxito silencioso.
     if total_errors > 0 and (total_saved + total_updated) == 0:
@@ -229,5 +226,4 @@ async def sync_ml_publications_incremental(db: Session = None):
 
 
 if __name__ == "__main__":
-    with single_run(__file__):
-        asyncio.run(sync_ml_publications_incremental())
+    asyncio.run(sync_ml_publications_incremental())

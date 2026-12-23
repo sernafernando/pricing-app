@@ -15,7 +15,6 @@ from app.scripts import (
     drain_promo_refresh,
     sync_ml_orders_ops,
     sync_ml_publications_full,
-    sync_ml_publications_incremental,
     sync_promo_prices,
     sync_publication_links,
     sync_stock_por_deposito,
@@ -130,17 +129,11 @@ def _publications(module, bad: int, monkeypatch) -> None:
 @pytest.mark.parametrize(("bad", "code"), [(0, 0), (1, 0), (2, 1), (4, 1)])
 def test_publications_that_ml_does_not_answer(bad, code, script, monkeypatch) -> None:
     ids = AsyncMock(return_value=["MLA0", "MLA1", "MLA2", "MLA3"])
-    full, incremental = sync_ml_publications_full, sync_ml_publications_incremental
+    full = sync_ml_publications_full
     _publications(full, bad, monkeypatch)
     monkeypatch.setattr(full, "obtener_todos_mla_ids", ids)
     monkeypatch.setattr(full, "precargar_snapshots_hoy", lambda *_a: {})
     assert exit_code(script, lambda: asyncio.run(full.sync_ml_publications_full(MagicMock()))) == code
-
-    _publications(incremental, bad, monkeypatch)
-    monkeypatch.setattr(incremental, "obtener_mla_ids_activos", ids)
-    db = MagicMock()
-    db.query.return_value.filter.return_value.first.return_value = None
-    assert exit_code(script, lambda: asyncio.run(incremental.sync_ml_publications_incremental(db))) == code
 
 
 @pytest.mark.parametrize(

@@ -221,9 +221,6 @@ SCHEDULED_JOBS: tuple[ScheduledJob, ...] = (
     # Mercado Libre: publications, orders, promotions
     ScheduledJob("catalog_status", "0 6-21 * * *", _file("sync_catalog_status", folder="scripts"), 30 * _MINUTE),
     ScheduledJob(
-        "ml_publications_incremental", "0 6-21 * * *", _module("sync_ml_publications_incremental"), 55 * _MINUTE
-    ),
-    ScheduledJob(
         "ml_publications_full", "30 3 * * *", _module("sync_ml_publications_full", low_priority=True), 180 * _MINUTE
     ),
     ScheduledJob("publication_links", "0 1,5,9,13,17,21 * * *", _module("sync_publication_links"), 30 * _MINUTE),

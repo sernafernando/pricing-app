@@ -13,7 +13,7 @@ A third process, `pricing-worker-jobs`, runs today's cron commands as they are.
 - S8 (orchestrator, after the review of #2872): "use that same pattern for every job, correct the runbook ('right before ./deploy.sh' is wrong), and A1 (a partial GBP answer must not show green)."
 
 ## Tasks
-- [x] T1 (S2) closed list with gbs's data: 57 lines = 16 (PR 1) + 27 (PR 2) + 11 (PR 3) + 2 (#2872) + 1 Turbo off. Inline.
+- [x] T1 (S2) closed list with gbs's data: 57 lines = 16 (PR 1) + 27 (PR 2) + 10 (PR 3) + 1 retired (P9) + 2 (#2872) + 1 Turbo off. Inline.
 - [x] T2 (S3, S4, S6) engine: schedule, runs, state, retries, alerts. Inline.
 - [x] T3 (S4, S6, S8) PR 1 scripts: one run at a time, honest exit code, short answers are failures. Inline.
 - [x] T4 (S4) unit, memory limits, deploy restart/verify, runbook. Inline.
@@ -23,7 +23,7 @@ A third process, `pricing-worker-jobs`, runs today's cron commands as they are.
 - [x] T7 (S6) `scheduled_jobs.watch` in the main worker: tells when the jobs process stops. Inline.
 - [x] T8 documents collision fix, PR #2878. Repairs of old data, PR #2881 (run only with the owner's OK, after both fixes are deployed).
 - [x] T9 PR 2 (S3, S4, S6), branch `feat/worker-scheduled-jobs-2` on top of PR 1: 27 lines, their scripts with one run at a time and an honest exit code. Inline. Local, menu PASS @092486a4c + `ae4b80d06`; pushed when #2885 merges.
-- [x] T10 PR 3, branch `feat/worker-scheduled-jobs-3` on top of PR 2, and `fix/scheduled-sweeps` in ml-webhook. Inline. Local: 11 lines + `sweep_shipping_costs` (active publications first, oldest first, spread along the day inside ML's limits, never competing with sales) + `sync_stock_por_deposito`.
+- [x] T10 PR 3, branch `feat/worker-scheduled-jobs-3` on top of PR 2, and `fix/scheduled-sweeps` in ml-webhook. Inline. Local: 10 lines + `sweep_shipping_costs` (active publications first, oldest first, spread along the day inside ML's limits, never competing with sales) + `sync_stock_por_deposito`.
 
 ## Log
 - L1 2026-12-23, original request: "The owner said YES to the crons, 'mientras no te comas ninguno'. Read the last section of /mnt/kingston/sistema/dev/handoffs/crons-al-worker-tarea.md and start: closed list first, then PR 1. Ask gbs through me."
@@ -38,6 +38,8 @@ A third process, `pricing-worker-jobs`, runs today's cron commands as they are.
 - 2026-12-23, gbs on PR 2: 0 metrics rows with errors, but 8 runs crashed on a duplicate key of `ml_ventas_metricas` and `fuera_ml_30d` was cancelled twice by the statement timeout. Orchestrator: "two runs writing the same row at once? then the worker must not run them together". Cause: the incremental (every 5 min) and the daily (every 30) always start in the same minute, both see a new sale missing and both insert it; the read has one row per sale, so a run cannot collide with itself. Reproduced on Postgres with one run inside the other: `UniqueViolation`, the whole run lost. Fix: `single_run(group=...)`, one lock for the ML metrics scripts and one for the TP-Link ones (same pattern, no crash seen yet). Outside ML and Tienda Nube use one script each, already excluded. The commercial transactions pair was fixed in PR 1 (`insertar_si_falta`).
 - `fuera_ml_30d`: its limit was the connection's 60 s per statement, not the job's 90 min. Now 5 min per statement, only inside its transactions. No day was left out: the 7-day run was good every night (47 of 47) and the 30-day one of 6/12 read again from 6/11.
 - PR 2, menu's recommendation: the orders export refuses an answer where no row has IDPedido.
-- PR 3: `sync_ml_publications_incremental` has no `cd` in cron, so it always failed; here it runs in the backend. The three ml-webhook jobs run with that repo's folder and Python; their lock and exit code are in ml-webhook (its own PR, any deploy order).
+- PR 3: the three ml-webhook jobs run with that repo's folder and Python; their lock and exit code are in ml-webhook (its own PR, any deploy order).
 - `sweep_shipping_costs`: ml-webhook cut ML's list at `--limit` before looking at the ages, so small batches always took the same publications. Fixed there: never stored first, then the oldest; stops at the first 429. Only active publications: a paused one is quoted by the items webhook when it comes back (assumption).
 - `sync_stock_por_deposito`: one commit per depot. It kept a transaction open during ERP calls of up to 5 minutes, and Postgres closes one left idle for 2.
+- 2026-12-23, orchestrator: "take sync_ml_publications_incremental OUT. It was decided to retire it, not fix it: it never ran since 04/11, the 03:30 full run covers that snapshot, and ~435 new ML calls an hour must not compete with sales." P9 is retired: PR 3 has 10 lines, and 55 jobs in all = 53 cron lines + 2 new. The test keeps the retired line and checks its replacement.
+- 2026-12-23, orchestrator (gbs): "pxq_tiers has 1 to 5 errors of ~8,500 in 19 of 45 nights [...] a few errors = good run with the count logged as a warning; fail when nothing was processed or errors pass a sensible share (say 5%). [...] the server has NO sudo: check no runbook step uses it." PxQ: done in ml-webhook `sweep_pxq_tiers.py`, plus `stopped` when the sweep ends early, because a cut sweep also counts one single error. Runbook: `sudo` removed from every step (also the older sections); `runuser` where a step needs the worker's user.
