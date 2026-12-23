@@ -103,6 +103,21 @@ Only after the owner's OK, in homologation first, with a fresh backup. Update th
 
 ## Tests
 
-Odoo `TransactionCase`, tag `/pricing_bridge_invoice`; ARCA is a stand-in. Never run them on the real database.
+Odoo `TransactionCase`, tag `/pricing_bridge_invoice`; ARCA is a stand-in. Do not run them on the real database
+(one exception, below).
 `arca.py` and the foreign currency fix also run in Pricing's own CI
 (`backend/tests/services/odoo/test_odoo_arca_addon*.py`), and the credit limit there on Postgres with two sessions.
+
+**One exception on the real database**, agreed on 23/12/2026 because this Odoo has no test copy: the runs before the
+pilot of the customers' load. All of this has to hold:
+
+- inside the installation window, with Odoo stopped, after that window's backup and after installing this version;
+- before the pilot, and before Odoo is started again;
+- only `--test-tags pricing_bridge_invoice`, without `-i` or `-u`, with `--no-http --workers=0 --stop-after-init`;
+- everything is rolled back: Odoo undoes each test and forbids saving inside one. The rows are counted before and after,
+  and if they differ the backup is restored;
+- the run says how many tests passed, and it is all of them;
+- somebody read the tests of the exact commit installed and confirmed that they call neither ARCA nor mail and use up no
+  real numbering. A change in the tests, in BCentral or in Odoo asks for reading them again.
+
+Any other time, use a throwaway database.

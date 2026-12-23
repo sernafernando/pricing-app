@@ -311,6 +311,9 @@ class TestLoadCustomers(TransactionCase):
         good, other = self.env["res.partner"].create([{"name": "Demo good"}, {"name": "Demo other"}])
         by_hand = self.env["res.partner"].with_user(self.person).create({"name": "Demo", "pricing_load_created": True})
         self.assertFalse(by_hand.pricing_load_created)
+        defaults = {"default_pricing_block": "no_document", "default_pricing_load_created": True}
+        by_api = self.env["res.partner"].with_user(self.person).with_context(**defaults).create({"name": "Demo"})
+        self.assertEqual((by_api.pricing_block, by_api.pricing_load_created), (False, False))
         merge = self.env["base.partner.merge.automatic.wizard"].with_user(self.person)
         merge._merge([blocked.id, other.id], blocked)
         self.assertEqual((blocked.pricing_block, blocked.pricing_load_created), ("no_document", True))

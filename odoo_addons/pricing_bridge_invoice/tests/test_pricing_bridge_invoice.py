@@ -8,7 +8,7 @@ from contextlib import contextmanager
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
-from odoo.addons.l10n_ar.tests.common import TestAr
+from odoo.addons.l10n_ar.tests.common import TestArCommon
 from odoo.exceptions import UserError
 from odoo.tests import tagged
 
@@ -60,7 +60,7 @@ class FakeWs:
 
 
 @tagged("post_install", "post_install_l10n", "-at_install", "pricing_bridge_invoice")
-class TestPricingBridgeInvoice(TestAr):
+class TestPricingBridgeInvoice(TestArCommon):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
@@ -69,6 +69,14 @@ class TestPricingBridgeInvoice(TestAr):
             [("company_id", "=", cls.env.company.id), ("type", "=", "sale")], limit=1
         )
         cls.journal.write({"l10n_ar_afip_pos_system": "RLI_RLM", "afip_ws": "wsfe"})
+        # BCentral refuses to issue without one per document type, and only reads it. They are made by hand in Odoo.
+        types = cls.env["l10n_latam.document.type"].search(
+            [("code", "in", ["1", "2", "3", "6", "7", "8"]), ("country_id.code", "=", "AR")]
+        )
+        sequence = {"journal_id": cls.journal.id, "company_id": cls.env.company.id, "implementation": "no_gap"}
+        cls.env["ir.sequence"].create(
+            [{**sequence, "name": f"Demo {kind.code}", "l10n_latam_document_type_id": kind.id} for kind in types]
+        )
         cls.params = cls.env["ir.config_parameter"].sudo()
         cls.params.set_param("afip.ws.env.type", "homologation")
         cls.params.search([("key", "=", "pricing_bridge_invoice.environment")]).unlink()

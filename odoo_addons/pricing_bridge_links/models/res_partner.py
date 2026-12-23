@@ -9,6 +9,8 @@ from .. import customers
 _logger = logging.getLogger(__name__)
 
 LOADER_GROUP = "pricing_bridge_links.group_customer_loader"
+# Only Pricing says who cannot be invoiced and which contacts a load made.
+PRICING_FIELDS = ("pricing_block", customers.CREATED)
 LOADED_FIELDS = (
     "name",
     "ref",
@@ -61,25 +63,31 @@ class ResPartner(models.Model):
 
     @api.model_create_multi
     def create(self, vals_list):
-        return super().create([self._pricing_without_own_fields(vals) for vals in vals_list])
+        if self._pricing_is_person():
+            asked = {f for f in PRICING_FIELDS if f"default_{f}" in self.env.context or any(f in v for v in vals_list)}
+            self._pricing_log_left_out(asked)
+            # Written empty, and not only left out: Odoo fills what is missing with the caller's default values.
+            vals_list = [{**vals, **dict.fromkeys(PRICING_FIELDS, False)} for vals in vals_list]
+        return super().create(vals_list)
 
     def write(self, vals):
         """A person is refused a change of the block. Otherwise the fields of Pricing stay as they are and the rest is
         written: merging contacts fills the empty fields of the one that stays with those of its duplicate."""
-        kept = self._pricing_without_own_fields(vals)
-        if "pricing_block" in vals and "pricing_block" not in kept:
-            block = vals["pricing_block"] or False
-            if any(c.pricing_block and c.pricing_block != block for c in self):
+        asked = vals.keys() & set(PRICING_FIELDS)
+        if asked and self._pricing_is_person():
+            block = vals.get("pricing_block") or False
+            if "pricing_block" in asked and any(c.pricing_block and c.pricing_block != block for c in self):
                 raise AccessError(_("Only Pricing says when this customer can be invoiced."))
-        return super().write(kept)
+            self._pricing_log_left_out(asked)
+            vals = {name: value for name, value in vals.items() if name not in asked}
+        return super().write(vals)
 
-    def _pricing_without_own_fields(self, vals):
-        """Only Pricing says who cannot be invoiced and which contacts a load made: `vals` without them for the rest."""
-        own = {"pricing_block", customers.CREATED} & vals.keys()
-        if not own or self.env.su or self.env.user.has_group(LOADER_GROUP):
-            return vals
-        _logger.info("res.partner %s: only Pricing sets %s, left out", self.ids, ", ".join(sorted(own)))
-        return {name: value for name, value in vals.items() if name not in own}
+    def _pricing_is_person(self):
+        return not self.env.su and not self.env.user.has_group(LOADER_GROUP)
+
+    def _pricing_log_left_out(self, names):
+        if names:
+            _logger.info("res.partner %s: only Pricing sets %s, left out", self.ids, ", ".join(sorted(names)))
 
     def _pricing_block_text(self):
         """Why this contact, or the company it belongs to, cannot be invoiced; empty when it can."""

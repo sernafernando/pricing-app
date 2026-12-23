@@ -97,7 +97,19 @@ Install only after the owner's OK, and in homologación first.
 
 ## Tests
 
-The tests are Odoo `TransactionCase`. Run them in a throwaway database, never the real one:
+The tests are Odoo `TransactionCase`. Run them in a throwaway database, not the real one (one exception, below):
 
     odoo -c <conf> -d <throwaway_db> --addons-path=<odoo addons>,<dir with pricing_bridge_links> -i pricing_bridge_links \
       --test-tags /pricing_bridge_links --stop-after-init --http-interface=127.0.0.1 --http-port=<free port>
+
+**One exception on the real database**, agreed on 23/12/2026 because this Odoo has no test copy: the runs before the
+pilot of the customers' load. All of this has to hold:
+
+- inside the installation window, with Odoo stopped, after that window's backup and after installing this version;
+- before the pilot, and before Odoo is started again;
+- only `--test-tags pricing_bridge_links`, without `-i` or `-u`, with `--no-http --workers=0 --stop-after-init`;
+- everything is rolled back: Odoo undoes each test and forbids saving inside one. The rows are counted before and after,
+  and if they differ the backup is restored;
+- the run says how many tests passed, and it is all of them.
+
+Any other time, use a throwaway database.

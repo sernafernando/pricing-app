@@ -32,11 +32,11 @@ class RedirectWarning(Exception):  # noqa: N818 - Odoo's name; it is not a UserE
 class Model:
     """Contacts as one record or several, with the plain `write` of Odoo."""
 
-    def __init__(self, *rows: dict[str, Any], loader: bool = False, su: bool = False) -> None:
+    def __init__(self, *rows: dict[str, Any], loader: bool = False, su: bool = False, **context: Any) -> None:
         self.rows = rows
         self.ids = list(range(1, len(rows) + 1))
         user = SimpleNamespace(has_group=lambda _group: loader)
-        self.env = SimpleNamespace(su=su, user=user, cr=SimpleNamespace(savepoint=None))
+        self.env = SimpleNamespace(su=su, user=user, context=context, cr=SimpleNamespace(savepoint=None))
         self._fields = dict.fromkeys(MERGED)
 
     def __iter__(self) -> Iterator[SimpleNamespace]:
@@ -46,7 +46,8 @@ class Model:
         return self
 
     def create(self, vals_list: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        return [contact(**vals) for vals in vals_list]
+        given = {name: self.env.context[f"default_{name}"] for name in MERGED if f"default_{name}" in self.env.context}
+        return [contact(**{**given, **vals}) for vals in vals_list]
 
     def write(self, vals: dict[str, Any]) -> bool:
         for row in self.rows:
@@ -116,6 +117,30 @@ def test_a_contact_a_person_creates_is_neither_blocked_nor_made_by_a_load(module
     assert module.ResPartner().create([values, {"name": "Other"}]) == [contact(), contact(name="Other")]
     assert "pricing_block" in caplog.text and "Demo" not in caplog.text
     assert module.ResPartner(loader=True).create([values]) == [contact(**values)]
+
+
+def test_neither_do_the_default_values_a_person_calls_with(module, caplog) -> None:
+    """Odoo fills what is missing with `default_<field>` of the context, which whoever calls its API chooses."""
+    caplog.set_level("INFO")
+    defaults = {"default_pricing_block": "no_document", "default_pricing_load_created": True, "default_vat": "1"}
+    assert module.ResPartner(**defaults).create([{"name": "Demo"}]) == [contact(vat="1")]
+    assert "pricing_block, pricing_load_created" in caplog.text
+    loaded = module.ResPartner(loader=True, **defaults).create([{"name": "Demo"}])
+    assert loaded == [contact(vat="1", pricing_block="no_document", pricing_load_created=True)]
+
+
+def test_an_ordinary_contact_leaves_no_line_in_the_log(module, caplog) -> None:
+    caplog.set_level("INFO")
+    module.ResPartner().create([{"name": "Demo"}])
+    module.ResPartner(contact()).write({"name": "New"})
+    assert not caplog.text
+
+
+def test_a_refused_change_does_not_say_the_rest_was_written(module, caplog) -> None:
+    caplog.set_level("INFO")
+    with pytest.raises(AccessError):
+        module.ResPartner(contact(pricing_block="no_document")).write({"name": "New", "pricing_block": False})
+    assert not caplog.text
 
 
 def test_a_value_left_out_is_told_in_the_log(module, caplog) -> None:
