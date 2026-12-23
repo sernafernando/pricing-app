@@ -56,7 +56,7 @@ def fetch_salesmen_from_erp(sm_id: int = None, from_sm_id: int = None, to_sm_id:
         response = requests.get(WORKER_URL, params=params, timeout=60)
         response.raise_for_status()
 
-        return erp_rows(response.json())
+        return erp_rows(response.json(), always_has_data=not (sm_id or from_sm_id or to_sm_id))
 
     except requests.exceptions.RequestException as e:
         logger.error(f"Error al consultar el worker: {e}")

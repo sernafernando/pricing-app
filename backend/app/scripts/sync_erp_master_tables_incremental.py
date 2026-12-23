@@ -75,7 +75,7 @@ async def sync_brands(db: Session):
         async with httpx.AsyncClient(timeout=60.0) as client:
             response = await client.get(GBP_PARSER_URL, params={"strScriptLabel": "scriptBrand"})
             response.raise_for_status()
-            data = erp_rows(response.json())
+            data = erp_rows(response.json(), always_has_data=True)
 
         if not data:
             print("✓ (sin datos)")
@@ -126,7 +126,7 @@ async def sync_categories(db: Session):
         async with httpx.AsyncClient(timeout=60.0) as client:
             response = await client.get(GBP_PARSER_URL, params={"strScriptLabel": "scriptCategory"})
             response.raise_for_status()
-            data = erp_rows(response.json())
+            data = erp_rows(response.json(), always_has_data=True)
 
         if not data:
             print("✓ (sin datos)")
@@ -174,7 +174,7 @@ async def sync_subcategories(db: Session):
         async with httpx.AsyncClient(timeout=60.0) as client:
             response = await client.get(GBP_PARSER_URL, params={"strScriptLabel": "scriptSubCategory"})
             response.raise_for_status()
-            data = erp_rows(response.json())
+            data = erp_rows(response.json(), always_has_data=True)
 
         if not data:
             print("✓ (sin datos)")
@@ -231,7 +231,7 @@ async def sync_tax_names(db: Session):
         async with httpx.AsyncClient(timeout=60.0) as client:
             response = await client.get(GBP_PARSER_URL, params={"strScriptLabel": "scriptTaxName"})
             response.raise_for_status()
-            data = erp_rows(response.json())
+            data = erp_rows(response.json(), always_has_data=True)
 
         if not data:
             print("✓ (sin datos)")

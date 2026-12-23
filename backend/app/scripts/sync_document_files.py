@@ -52,7 +52,7 @@ def fetch_document_files_from_erp(df_id: int = None, bra_id: int = None):
         response = requests.get(WORKER_URL, params=params, timeout=60)
         response.raise_for_status()
 
-        return erp_rows(response.json())
+        return erp_rows(response.json(), always_has_data=not (df_id or bra_id))
 
     except requests.exceptions.RequestException as e:
         logger.error(f"Error al consultar el worker: {e}")

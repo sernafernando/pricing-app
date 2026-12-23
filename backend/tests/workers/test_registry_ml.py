@@ -33,6 +33,7 @@ from app.workers.handlers.publicacion_repair import envio_repair, sku_repair
 from app.workers.handlers.stock_snapshot import snapshot as stock_snapshot
 from app.workers.handlers.clasica_auto_delete import auto_delete as clasica_auto_delete
 from app.workers.handlers.rrhh_horas_extras import horas_extras
+from app.workers.handlers.scheduled_jobs_watch import watch as scheduled_jobs_watch
 from app.workers.handlers.sell_drain import drain as sell_drain
 from app.workers.handlers.sell_in_bono import bono as sell_in_bono
 from app.workers.handlers.sell_out_drain import drain as sell_out_drain
@@ -87,6 +88,7 @@ class TestExistingRegistryIsUntouched:
             padron_arca_handler,
             odoo_productos.handler,
             item_taxes_sync,
+            scheduled_jobs_watch,
         ]
         assert [h.name for h in registry.REGISTRY] == [
             "order_metrics.drain",
@@ -123,6 +125,7 @@ class TestExistingRegistryIsUntouched:
             "padron.arca",
             "odoo.productos",
             "item_taxes.sync",
+            "scheduled_jobs.watch",
         ]
 
     def test_no_ml_publications_handler_leaks_into_the_default_registry(self) -> None:

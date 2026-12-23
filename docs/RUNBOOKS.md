@@ -1327,20 +1327,66 @@ FROM worker_job_state WHERE name LIKE 'cron.%' ORDER BY name;
 - **The owner gets a WhatsApp** after 3 failed runs in a row and when the job is back. If the whole process stops for 15
   minutes, `pricing-worker` tells them (`scheduled_jobs.watch`).
 
-**Install (once, with the owner's go).** Until then a deploy only warns that the unit is missing, and cron goes on as today.
+**When GBP answers without rows.** `[{"Column1": "-9"}]` is how it says "nothing in that range". In stock, whole tables
+and windows of 30 days or more that is impossible, so the run fails and is retried. In a short window (orders, documents)
+it is a quiet period and the run is good. Any other negative code is a failure.
 
-1. Start from the unit already installed on the server, because its paths can differ from the repo's copy:
+**Install (once, with the owner's go, after the deploy that brings it).** Until then a deploy only warns that the unit is
+missing, and cron goes on as today. No cron line is touched here.
+
+The new unit is made from the one already running on the server, because its paths and user can differ from the repo's
+copy. Same user means both take the same lock as cron.
+
+1. Prepare. The first command must print the backend folder; the second must print `1`:
 
    ```bash
-   sudo sed -e 's/^Description=.*/Description=Pricing App - scheduled jobs/' \
+   BACKEND=$(systemctl show -p WorkingDirectory --value pricing-worker); echo "$BACKEND"
+   UNIT=$(systemctl show -p FragmentPath --value pricing-worker)
+   grep -c '^ExecStart=.* -m app\.workers\.run' "$UNIT"
+   cd "$BACKEND/.." && ls backend/app/workers/scheduled/jobs.py
+   ```
+
+2. Write the unit and its memory limit:
+
+   ```bash
+   sed -e 's/^Description=.*/Description=Pricing App - scheduled jobs/' \
      -e '/^ExecStart=/s/ -m app\.workers\.run.*/ -m app.workers.run --registry scheduled_jobs --worker-name worker-jobs/' \
-     /etc/systemd/system/pricing-worker.service | sudo tee /etc/systemd/system/pricing-worker-jobs.service
+     "$UNIT" | sudo tee /etc/systemd/system/pricing-worker-jobs.service >/dev/null
    sudo install -D -m 644 deploy/systemd/pricing-worker-jobs.service.d/memory.conf \
      /etc/systemd/system/pricing-worker-jobs.service.d/memory.conf
    ```
 
-2. Read both files, then `sudo systemctl daemon-reload && sudo systemctl enable --now pricing-worker-jobs`.
-3. Check the heartbeat: `cd backend && venv/bin/python -m app.scripts.worker_heartbeat worker-jobs`.
+3. Check before starting. The first command must show only the two changed lines (`Description` and `ExecStart`), the
+   second nothing:
+
+   ```bash
+   diff "$UNIT" /etc/systemd/system/pricing-worker-jobs.service
+   sudo systemd-analyze verify /etc/systemd/system/pricing-worker-jobs.service
+   ls "$UNIT.d"
+   ```
+
+   If `ls` shows a file other than `memory.conf`, read it: a setting the worker needs there must be copied too.
+
+4. Start it:
+
+   ```bash
+   sudo systemctl daemon-reload
+   sudo systemctl enable --now pricing-worker-jobs
+   ```
+
+5. Check it, one minute later. It must say `active`, and the heartbeat must be within 15 seconds of the clock:
+
+   ```bash
+   systemctl is-active pricing-worker-jobs
+   (cd "$BACKEND" && sudo -u "$(systemctl show -p User --value pricing-worker)" \
+     venv/bin/python -m app.scripts.worker_heartbeat worker-jobs); date +%s
+   sudo journalctl -u pricing-worker-jobs -n 30 --no-pager
+   ```
+
+   Starting does not run every job: each one waits for its next time. Between 6 and 22 the first ones run within 10
+   minutes; the query above shows them.
+
+6. From now on every deploy restarts and checks it with the other workers.
 
 **Take a line out of cron, one at a time.** The line and the job can run together, so there is never a gap.
 

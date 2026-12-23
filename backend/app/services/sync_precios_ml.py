@@ -36,7 +36,7 @@ def sincronizar_precios_ml(pricelist_id: int = None):
                 resultados["errores"] += 1
                 continue
 
-            datos = erp_rows(response.json())
+            datos = erp_rows(response.json(), always_has_data=True)
             items_procesados = 0
 
             # Sesión propia por pricelist — se cierra al terminar cada lista

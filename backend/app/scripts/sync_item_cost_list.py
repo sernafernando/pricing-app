@@ -39,7 +39,7 @@ def fetch_item_cost_list_from_erp():
     try:
         response = requests.get(url, params=params, timeout=120)
         response.raise_for_status()
-        data = erp_rows(response.json())
+        data = erp_rows(response.json(), always_has_data=True)
 
         print(f"  ✓ Obtenidos {len(data)} registros")
         return data

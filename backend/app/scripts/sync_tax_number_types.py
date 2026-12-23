@@ -48,7 +48,7 @@ def fetch_tax_number_types_from_erp(tnt_id: int = None):
         response = requests.get(WORKER_URL, params=params, timeout=60)
         response.raise_for_status()
 
-        return erp_rows(response.json())
+        return erp_rows(response.json(), always_has_data=not tnt_id)
 
     except requests.exceptions.RequestException as e:
         logger.error(f"Error al consultar el worker: {e}")

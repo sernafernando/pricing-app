@@ -242,7 +242,9 @@ SMALL_TABLES = [
 EVERY_READ = [(module.__name__, name) for module, name in ERP_SYNCS] + STEPS + MASTERS + SMALL_TABLES
 
 
-@pytest.mark.parametrize("answer", [[{"error": "No se encontró el tag result"}], [{"raw": "503"}], {"detail": "x"}])
+@pytest.mark.parametrize(
+    "answer", [[{"error": "No se encontró el tag result"}], [{"raw": "503"}], [{"Column1": "-3"}], {"detail": "x"}]
+)
 @pytest.mark.parametrize(("module", "name"), EVERY_READ, ids=[name for _, name in EVERY_READ])
 def test_an_erp_error_dressed_as_an_answer_is_a_failed_run(module, name, answer, script, monkeypatch) -> None:
     """The parser answers 200 with an error row when the ERP fails: it is not "nothing new"."""
@@ -387,3 +389,86 @@ def test_the_full_read_of_customers_ends_in_error_when_a_block_failed(error, cod
         ended = exc.code
     assert ended == code
     assert (error in capsys.readouterr().err) if error else True
+
+
+NOTHING = [{"Column1": "-9"}]  # GBP's answer when a range has no rows (commit b9764ff32)
+
+
+def answer_with(monkeypatch, rows) -> None:
+    response = MagicMock(status_code=200)
+    response.json.return_value = rows
+    monkeypatch.setattr(httpx.AsyncClient, "get", AsyncMock(return_value=response))
+    monkeypatch.setattr("requests.get", MagicMock(return_value=response))
+
+
+@pytest.mark.parametrize("answer", [NOTHING, []])
+class TestAnAnswerWithoutRows:
+    """-9 fails wherever "nothing" is impossible, and is a good run where a quiet period is normal."""
+
+    def test_stock_is_never_read_as_zero(self, answer, monkeypatch) -> None:
+        answer_with(monkeypatch, answer)
+        with pytest.raises(ValueError, match="ERP"):
+            run(erp_sync.fetch_stock_erp())
+
+    def test_price_lists_count_it_as_an_error(self, answer, monkeypatch) -> None:
+        answer_with(monkeypatch, answer)
+        monkeypatch.setattr(sync_precios_ml, "get_background_db", lambda: nullcontext(MagicMock()))
+        result = sync_precios_ml.sincronizar_precios_ml()
+        assert result["errores"] > 0 and result["exitosos"] == 0
+
+    @pytest.mark.parametrize(
+        ("module", "name"),
+        [(module, name) for module, name in MASTERS if name != "sync_items_incremental"]
+        + SMALL_TABLES
+        + [("app.scripts.sync_item_cost_list", "sync_item_cost_list_incremental")],
+    )
+    def test_a_whole_table_is_a_failed_run(self, module, name, answer, script, monkeypatch) -> None:
+        answer_with(monkeypatch, answer)
+        source = importlib.import_module(module)
+        monkeypatch.setattr(source, "SessionLocal", MagicMock())
+
+        def work() -> None:
+            try:
+                result = getattr(source, name)(*(() if (module, name) in SMALL_TABLES else (MagicMock(),)))
+                if inspect.isawaitable(result):
+                    run(result)
+            except ValueError as exc:  # `sync_all_incremental` and `sync_master_tables_small` record it
+                record_failure(str(exc))
+
+        assert exit_code(script, work) == 1
+
+    @pytest.mark.parametrize(("module", "name"), ERP_SYNCS[:7], ids=[name for _, name in ERP_SYNCS[:7]])
+    def test_a_quiet_period_of_orders_is_a_good_run(self, module, name, answer, script, monkeypatch) -> None:
+        answer_with(monkeypatch, answer)
+        db = MagicMock()
+        db.execute.return_value.all.return_value = [(1, 10)]
+        assert exit_code(script, lambda: run(getattr(module, name)(db, days=3))) == 0
+
+    @pytest.mark.parametrize(("module", "name"), ERP_SYNCS[:7], ids=[name for _, name in ERP_SYNCS[:7]])
+    def test_a_month_without_orders_is_a_failed_run(self, module, name, answer, script, monkeypatch) -> None:
+        answer_with(monkeypatch, answer)
+        db = MagicMock()
+        db.execute.return_value.all.return_value = [(1, 10)]
+        assert exit_code(script, lambda: run(getattr(module, name)(db, days=30))) == 1
+
+    def test_no_publication_in_any_block_is_a_failed_run(self, answer, script, monkeypatch) -> None:
+        answer_with(monkeypatch, answer)
+        db = MagicMock()
+        db.query.return_value.first.return_value = (1, 10)
+        assert exit_code(script, lambda: run(sync_ml_items_publicados_full.sync_items_publicados_full(db))) == 1
+
+
+def test_one_branch_without_lines_does_not_count_as_a_bad_row(monkeypatch, script, capsys) -> None:
+    """GBP's empty row, joined with the real lines, was the "1 errores" of the nightly purchase orders."""
+    answers = [ROW, None]
+    response = MagicMock()
+    response.json.side_effect = lambda: [answers.pop(0)] if answers[0] else NOTHING
+    monkeypatch.setattr(httpx.AsyncClient, "get", AsyncMock(return_value=response))
+    db = MagicMock()
+    db.execute.return_value.all.return_value = [(1, 10), (2, 20)]
+    seen = []
+    monkeypatch.setattr(sync_purchase_orders_all, "record_rows", lambda step, failed, total: seen.append(total))
+
+    exit_code(script, lambda: run(sync_purchase_orders_all.sync_purchase_order_detail(db)))
+
+    assert seen == [1]

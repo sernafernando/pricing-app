@@ -44,7 +44,7 @@ from app.models.pedido_compra import PedidoCompra
 from app.services.oc_mirror_sync_service import reabrir_si_quedo_pendiente
 from app.services.oc_recibido import bloquear_pedidos_de_oc, fijar_sobrante, fmt, recibido_en_pricing_por_pod, sobrante
 from app.scripts._single_run import record_failure, record_rows, single_run
-from app.services.gbp.lectura import erp_rows
+from app.services.gbp.lectura import DIAS_SIEMPRE_CON_DATOS, erp_rows
 
 # URL del endpoint gbp-parser
 GBP_PARSER_URL = "http://localhost:8002/api/gbp-parser"
@@ -137,7 +137,7 @@ async def sync_purchase_order_header(db: Session, days: int = 7) -> tuple[int, i
         merged: dict[tuple, dict] = {}
         for rec in data_edit + data_new:
             merged[(rec.get("comp_id"), rec.get("bra_id"), rec.get("poh_id"))] = rec
-        data = list(merged.values())
+        data = erp_rows(list(merged.values()), always_has_data=days >= DIAS_SIEMPRE_CON_DATOS)
 
         if not data:
             print("✓ (sin datos)")
@@ -318,7 +318,7 @@ async def sync_purchase_order_detail(db: Session, days: int = 7) -> tuple[int, i
         merged: dict[tuple, dict] = {}
         for rec in data_edit + data_poh:
             merged[(rec.get("comp_id"), rec.get("bra_id"), rec.get("poh_id"), rec.get("pod_id"))] = rec
-        data = list(merged.values())
+        data = erp_rows(list(merged.values()), always_has_data=days >= DIAS_SIEMPRE_CON_DATOS)
 
         if not data:
             print("✓ (sin datos)")

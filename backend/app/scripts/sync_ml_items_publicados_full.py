@@ -145,6 +145,7 @@ async def sync_items_publicados_full(db: Session, smart_mode: bool = False, days
     total_insertados = 0
     total_actualizados = 0
     total_errores = 0
+    total_recibidos = 0
 
     # Procesar por lotes
     current_id = 1  # Empezar desde 1 para incluir items nuevos
@@ -184,6 +185,7 @@ async def sync_items_publicados_full(db: Session, smart_mode: bool = False, days
                     current_id = batch_end + 1
                     continue
 
+                total_recibidos += len(data)
                 print(f"   📦 Recibidos {len(data)} items de GBP")
 
                 insertados = 0
@@ -287,6 +289,8 @@ async def sync_items_publicados_full(db: Session, smart_mode: bool = False, days
             current_id = batch_end + 1
 
     print(f"\n{'=' * 60}")
+    if not smart_mode and not total_recibidos:
+        record_failure("publicaciones: GBP no devolvió ninguna")
     print("✅ Sincronización FULL completada!")
     print(f"   Insertados: {total_insertados}")
     print(f"   Actualizados: {total_actualizados}")

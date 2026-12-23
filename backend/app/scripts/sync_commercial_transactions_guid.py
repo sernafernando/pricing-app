@@ -32,7 +32,7 @@ from sqlalchemy import and_, text
 from app.core.database import SessionLocal
 from app.models.commercial_transaction import CommercialTransaction
 from app.scripts._single_run import record_failure, record_rows, single_run
-from app.services.gbp.lectura import erp_rows
+from app.services.gbp.lectura import DIAS_SIEMPRE_CON_DATOS, erp_rows
 from app.services.ct_cabecera_gbp import cabecera_desde_gbp, insertar_si_falta
 import logging
 from uuid import UUID
@@ -153,11 +153,8 @@ async def _leer_gbp(fecha_desde: datetime, fecha_hasta: datetime) -> list[dict]:
             },
         )
         response.raise_for_status()
-        data = erp_rows(response.json())
-    if not data:
-        return []
-    if len(data) == 1 and "Column1" in data[0]:
-        return []
+        ventana = (fecha_hasta - fecha_desde).days
+        data = erp_rows(response.json(), always_has_data=ventana >= DIAS_SIEMPRE_CON_DATOS)
     return data
 
 
@@ -291,7 +288,7 @@ async def simular_borrados_en_gbp(db: Session, desde: date, hasta: date) -> list
             data = await _leer_gbp(inicio, fin)
             # only what the decision reads, so a long range stays small in memory
             respuestas.append((inicio, fin, [{k: r.get(k) for k in ("ct_transaction", "ct_date")} for r in data]))
-        except httpx.HTTPError as e:
+        except (httpx.HTTPError, ValueError) as e:
             logger.error("[borrado_en_gbp] %s: GBP fallo, dia omitido: %s", dia.isoformat(), e)
         dia += timedelta(days=1)
     devueltos = [parse_int(r["ct_transaction"]) or 0 for _, _, data in respuestas for r in data]

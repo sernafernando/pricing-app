@@ -56,7 +56,7 @@ def fetch_branches_from_erp(bra_id: int = None, from_bra_id: int = None, to_bra_
         response = requests.get(WORKER_URL, params=params, timeout=60)
         response.raise_for_status()
 
-        return erp_rows(response.json())
+        return erp_rows(response.json(), always_has_data=not (bra_id or from_bra_id or to_bra_id))
 
     except requests.exceptions.RequestException as e:
         logger.error(f"Error al consultar el worker: {e}")

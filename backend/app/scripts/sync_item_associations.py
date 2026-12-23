@@ -358,6 +358,8 @@ def sync_item_associations(
         logger.info(f"Recibidos {len(registros_erp)} registros del ERP")
 
         if not registros_erp:
+            if not (itema_id or itema_id_4update or item_id or item1_id):
+                raise ValueError("the ERP answered without associations, and there always are")
             logger.info("No hay registros para sincronizar")
             return (0, 0)
 

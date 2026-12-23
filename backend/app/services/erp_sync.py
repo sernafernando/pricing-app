@@ -162,7 +162,7 @@ async def fetch_productos_erp() -> List[Dict]:
     async with httpx.AsyncClient(timeout=ERP_FETCH_TIMEOUT) as client:
         response = await client.post(settings.GBP_PARSER_URL, json={"intExpgr_id": 64})
         response.raise_for_status()
-        data = erp_rows(response.json())
+        data = erp_rows(response.json(), always_has_data=True)
     elapsed = time.monotonic() - start
     logger.info("fetch_productos_erp: %d items en %.1fs", len(data), elapsed)
     return data
@@ -176,7 +176,7 @@ async def fetch_stock_erp() -> Dict[int, int]:
             settings.GBP_PARSER_URL, params={"opName": "ItemStorage_funGetXMLData", "intStor_id": 1, "intItem_id": -1}
         )
         response.raise_for_status()
-        data = erp_rows(response.json())
+        data = erp_rows(response.json(), always_has_data=True)
 
         stock_dict = {}
         for item in data:

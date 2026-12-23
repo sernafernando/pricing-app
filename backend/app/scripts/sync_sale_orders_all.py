@@ -40,7 +40,7 @@ from app.models.sale_order_detail import SaleOrderDetail
 from app.models.sale_order_header_history import SaleOrderHeaderHistory
 from app.models.sale_order_detail_history import SaleOrderDetailHistory
 from app.scripts._single_run import record_failure, record_rows, single_run
-from app.services.gbp.lectura import erp_rows
+from app.services.gbp.lectura import DIAS_SIEMPRE_CON_DATOS, erp_rows
 from app.services.sale_orders.superseded import detail_tracking_values, mark_superseded_lines
 
 # URL del endpoint gbp-parser
@@ -93,7 +93,7 @@ async def sync_sale_order_header(db: Session, days: int = 7):
                 },
             )
             response.raise_for_status()
-            data = erp_rows(response.json())
+            data = erp_rows(response.json(), always_has_data=days >= DIAS_SIEMPRE_CON_DATOS)
 
         if not data:
             print("✓ (sin datos)")
@@ -231,7 +231,7 @@ async def sync_sale_order_detail(db: Session, days: int = 7):
                 },
             )
             response.raise_for_status()
-            data = erp_rows(response.json())
+            data = erp_rows(response.json(), always_has_data=days >= DIAS_SIEMPRE_CON_DATOS)
 
         if not data:
             print("✓ (sin datos)")
@@ -384,7 +384,7 @@ async def sync_sale_order_header_history(db: Session, days: int = 7):
                 },
             )
             response.raise_for_status()
-            data = erp_rows(response.json())
+            data = erp_rows(response.json(), always_has_data=days >= DIAS_SIEMPRE_CON_DATOS)
 
         if not data:
             print("✓ (sin datos)")
@@ -525,7 +525,7 @@ async def sync_sale_order_detail_history(db: Session, days: int = 7):
                 params={"strScriptLabel": "scriptSaleOrderDetailHistory", "fromDate": from_date, "toDate": to_date},
             )
             response.raise_for_status()
-            data = erp_rows(response.json())
+            data = erp_rows(response.json(), always_has_data=days >= DIAS_SIEMPRE_CON_DATOS)
 
         if not data:
             print("✓ (sin datos)")
