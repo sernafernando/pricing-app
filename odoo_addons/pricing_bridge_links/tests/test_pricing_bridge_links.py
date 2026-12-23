@@ -59,7 +59,9 @@ class TestPricingBridgeLinks(TransactionCase):
         ):
             duplicate = record.copy()
             self.assertEqual(
-                (duplicate.pricing_cust_id, duplicate.pricing_legajo_id, duplicate.pricing_ref), (0, 0, False), record._name
+                (duplicate.pricing_cust_id, duplicate.pricing_legajo_id, duplicate.pricing_ref),
+                (0, 0, False),
+                record._name,
             )
 
     def test_link_ids_are_indexed_and_not_copied(self):
@@ -227,3 +229,42 @@ class TestPartnerCustomerNumber(TransactionCase):
         self.assertTrue(field.index)
         self.assertFalse(field.copy)
         self.assertEqual(self._partner(pricing_cust_id=427003).copy().pricing_cust_id, 0)
+
+
+@tagged("post_install", "-at_install", "pricing_bridge_links")
+class TestProductNumber(TransactionCase):
+    """The keys Pricing finds its products and categories by (odoo-roadmap P3)."""
+
+    def _product(self, **values):
+        return self.env["product.product"].create({"name": "Demo producto", **values})
+
+    def test_a_product_keeps_its_number(self):
+        product = self._product(pricing_item_id=900001)
+        product.invalidate_recordset()
+        self.assertEqual(product.pricing_item_id, 900001)
+        self.assertEqual(self.env["product.product"].search([("pricing_item_id", "=", 900001)]), product)
+
+    def test_two_products_never_share_a_number_even_archived(self):
+        self._product(pricing_item_id=900002).product_tmpl_id.active = False
+        with mute_logger("odoo.sql_db"), self.assertRaises(IntegrityError), self.cr.savepoint():
+            self._product(pricing_item_id=900002)
+
+    def test_many_products_have_no_number_and_a_copy_takes_none(self):
+        self._product()
+        self._product(pricing_item_id=0)
+        self._product(pricing_item_id=0)
+        self.assertEqual(self._product(pricing_item_id=900003).copy().pricing_item_id, 0)
+
+    def test_archiving_and_restoring_the_template_carries_its_only_variant(self):
+        product = self._product(pricing_item_id=900004)
+        product.product_tmpl_id.write({"active": False})
+        self.assertFalse(product.active)
+        product.product_tmpl_id.write({"active": True})
+        self.assertTrue(product.active)
+        self.assertEqual(product.product_tmpl_id.with_context(active_test=False).product_variant_ids, product)
+
+    def test_two_categories_never_share_a_key(self):
+        categories = self.env["product.category"]
+        categories.create([{"name": "Demo A"}, {"name": "Demo B"}, {"name": "Demo C", "pricing_clave": "C900"}])
+        with mute_logger("odoo.sql_db"), self.assertRaises(IntegrityError), self.cr.savepoint():
+            categories.create({"name": "Demo D", "pricing_clave": "C900"})

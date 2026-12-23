@@ -1,0 +1,681 @@
+"""Pricing products -> Odoo products (odoo-roadmap track C, slice P3).
+
+`ejecutar` compares every product with what Odoo last accepted (`odoo_productos.hash_enviado`) and creates or updates
+only the ones that differ, as the Pricing system operator (`ODOO_SISTEMA_*`). Callers: `scripts/odoo_productos.py` (dry
+run by default) and the `odoo.productos` worker, which stays idle until the first full load turns it on (`activa`).
+
+Idempotent and restartable:
+- Each run first reads the `pricing_item_id` of every Odoo product (unique there, addon `pricing_bridge_links` 1.4.0).
+  That list, not our table, says what exists: a create whose answer was lost is linked, never repeated, and a product
+  missing after an Odoo restore is created again.
+- Batches of `LOTE`, each saved in its own transaction. A refused batch is retried one product at a time, so a bad
+  product stops nobody. When Odoo does not answer or refuses the operator, the run stops (`Interrumpida`).
+- One run at a time (advisory lock). No database transaction is open during an Odoo call, except the lock's own.
+
+What is sent (`valores`): the Pricing master's name, EAN, brand and category (GBP's when not overridden), the GBP code,
+the sale and purchase VAT, type, serial tracking and active. No cost and no price. Special cases:
+- VAT: a product with no rate, several rates or 0 % (zero, exempt and untaxed are different taxes) is `observado` and
+  not sent: a guessed VAT would end in an invoice.
+- Barcode: only a code that is a real GTIN; the code itself always goes as the Internal Reference. Odoo refuses a
+  repeated barcode, so of the products sharing one only the single enabled one gets it; with several, none does.
+- Combos: a plain product with no stock of its own. Services: GBP category 67.
+- GBP categories 1 (unclassified) and 72 (PRODUCCIÓN) are not for sale: never created, archived if already in Odoo.
+- Serial tracking exists in Odoo only with the `stock` module, and the brand only with OCA's `product_brand`: each is
+  sent once its field is there, and the changed hash then sends every product again by itself. Brands go by name.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+from collections import Counter, defaultdict
+from collections.abc import Callable, Iterable, Iterator, Sequence
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from decimal import Decimal
+from typing import Any, Optional
+
+from sqlalchemy import text
+from sqlalchemy.orm import Session
+
+from app.core.database import get_background_db
+from app.models.configuracion import Configuracion
+from app.models.odoo_producto import OBSERVADO, PENDIENTE, SINCRONIZADO, OdooProducto
+from app.services.combos.componentes import exigir_combos_disponibles
+from app.services.ml_publicar_padron import DEFAULT_COMP_ID, _parse_gbp_bool
+from app.services.odoo.cumpleanos import identidad_sistema
+from app.services.odoo.rpc import (
+    OdooCredencialesInvalidas,
+    OdooError,
+    OdooNoConfigurado,
+    OdooNoResponde,
+    OdooPermiso,
+    cliente,
+)
+from app.utils.text import decode_html_entities
+from app.workers.handlers.odoo_sync import _descripcion_error
+
+logger = logging.getLogger(__name__)
+
+PRODUCTO = "product.product"
+PLANTILLA = "product.template"
+CATEGORIA = "product.category"
+MARCA = "product.brand"
+IMPUESTO = "account.tax"
+SIN_MAILS = {"tracking_disable": True, "mail_create_nolog": True, "mail_create_nosubscribe": True}
+CON_ARCHIVADOS = {"active_test": False}
+
+LOTE = 50
+RUN_LOCK_KEY = 84_217_042  # next free key of the project's 84_217_xxx series
+CLAVE_ACTIVA = "odoo.productos_sync"
+ACTIVA = "activa"
+
+CATEGORIA_SERVICIOS = 67
+CATEGORIAS_NO_VENTA = (1, 72)
+# ARCA VAT codes with a rate above zero: 10.5, 21, 27, 5 and 2.5 %.
+CODIGOS_IVA = ["4", "5", "6", "8", "9"]
+
+SIN_NOMBRE = "sin_nombre"
+SIN_IVA = "sin_iva"
+VARIOS_IVA = "varios_iva"
+IVA_CERO = "iva_cero"
+IVA_NO_ESTA_EN_ODOO = "iva_no_esta_en_odoo"
+
+
+class OtraCorridaEnCurso(RuntimeError):
+    """Another run holds the lock."""
+
+
+class Interrumpida(RuntimeError):
+    """Odoo stopped answering, or refused the operator: what was done is saved, the next run goes on."""
+
+    def __init__(self, resumen: "Resumen", causa: OdooError) -> None:
+        self.resumen = resumen
+        super().__init__(_descripcion_error(causa))
+
+
+@dataclass(frozen=True)
+class Producto:
+    """One product as Pricing knows it. `ean` is None unless it is a real GTIN."""
+
+    item_id: int
+    codigo: Optional[str]
+    nombre: Optional[str]
+    ean: Optional[str]
+    marca: Optional[str]
+    categoria_id: Optional[int]
+    subcategoria_id: Optional[int]
+    ivas: tuple[Decimal, ...]
+    servicio: bool
+    combo: bool
+    con_serie: bool
+    activo: bool
+    vendible: bool
+    fuera_de_venta: bool  # its GBP category is not for sale
+
+
+@dataclass(frozen=True)
+class Categoria:
+    clave: str  # C<id> for a category, S<id> for a subcategory
+    nombre: str
+    padre: Optional[str] = None
+
+
+@dataclass(frozen=True)
+class EnOdoo:
+    product_id: int
+    template_id: int
+    activo: bool
+
+
+@dataclass(frozen=True)
+class Tarea:
+    item_id: int
+    valores: dict[str, Any]
+    hash: str
+    odoo: Optional[EnOdoo]  # None: to be created
+
+
+@dataclass
+class Resumen:
+    productos: int = 0
+    a_crear: int = 0
+    a_actualizar: int = 0
+    sin_cambios: int = 0
+    no_corresponde: int = 0
+    creados: int = 0
+    actualizados: int = 0
+    fallidos: int = 0
+    pendientes: int = 0  # planned and not tried (limit, or out of time)
+    categorias_nuevas: int = 0
+    observados: dict[int, str] = field(default_factory=dict)
+    ean_repetidos: dict[str, list[int]] = field(default_factory=dict)
+    errores: dict[int, str] = field(default_factory=dict)
+
+    def contadores(self) -> dict[str, Any]:
+        """Counts only, for the job's detail and the log."""
+        numeros = {clave: valor for clave, valor in vars(self).items() if isinstance(valor, int)}
+        return {
+            **numeros,
+            "observados": dict(Counter(self.observados.values())),
+            "ean_repetidos": len(self.ean_repetidos),
+        }
+
+
+# --- Pricing side --------------------------------------------------------------------------------------------------
+
+_FUENTE_SQL = text("""
+    SELECT t.item_id, t.item_code, t.item_desc, t.cat_id AS cat_gbp, t.item_expser,
+           t.raw ->> 'item_disabled' AS deshabilitado,
+           COALESCE(t.raw ->> 'item_not4Sale', t.raw ->> 'item_not4sale') AS no_vender,
+           p.nombre, p.ean,
+           COALESCE(p.categoria_id, t.cat_id) AS categoria_id,
+           COALESCE(p.subcategoria_id, t.subcat_id) AS subcategoria_id,
+           COALESCE(m.nombre, b.brand_desc) AS marca,
+           ARRAY(SELECT DISTINCT n.tax_percentage FROM tb_item_taxes i
+                 JOIN tb_tax_name n ON n.comp_id = i.comp_id AND n.tax_id = i.tax_id
+                 WHERE i.comp_id = t.comp_id AND i.item_id = t.item_id AND n.tax_percentage IS NOT NULL
+                 ORDER BY 1) AS ivas,
+           EXISTS (SELECT 1 FROM combo_componentes c WHERE c.combo_item_id = t.item_id AND c.cantidad > 0) AS combo
+    FROM tb_item t
+    LEFT JOIN productos_propios p ON p.item_id = t.item_id
+    LEFT JOIN producto_marcas m ON m.id = COALESCE(p.marca_id, t.brand_id)
+    LEFT JOIN tb_brand b ON b.comp_id = t.comp_id AND b.brand_id = COALESCE(p.marca_id, t.brand_id)
+    WHERE t.comp_id = :comp_id AND t.item_id > 0
+    ORDER BY t.item_id
+""")
+
+_CATEGORIAS_SQL = text("""
+    SELECT c.id, COALESCE(c.nombre, (SELECT MIN(g.cat_desc) FROM tb_category g WHERE g.cat_id = c.id)) AS nombre
+    FROM producto_categorias c
+""")
+
+_SUBCATEGORIAS_SQL = text("""
+    SELECT s.id, s.categoria_id,
+           COALESCE(s.nombre, (SELECT MIN(g.subcat_desc) FROM tb_subcategory g WHERE g.subcat_id = s.id)) AS nombre
+    FROM producto_subcategorias s
+""")
+
+
+def es_gtin(codigo: Optional[str]) -> bool:
+    """True for an EAN-8, UPC-A, EAN-13 or GTIN-14 with a valid check digit."""
+    if not codigo or not (codigo.isascii() and codigo.isdigit()) or len(codigo) not in (8, 12, 13, 14):
+        return False
+    if not int(codigo):
+        return False
+    suma = sum(int(d) * (3 if i % 2 == 0 else 1) for i, d in enumerate(reversed(codigo[:-1])))
+    return (10 - suma % 10) % 10 == int(codigo[-1])
+
+
+def _limpio(valor: Optional[str]) -> Optional[str]:
+    return (decode_html_entities(valor) or "").strip() or None
+
+
+def _producto(fila: Any) -> Producto:
+    codigo = _limpio((fila["item_code"] or "").replace('"', ""))
+    ean = _limpio(fila["ean"]) or codigo
+    servicio = fila["cat_gbp"] == CATEGORIA_SERVICIOS
+    fuera = fila["cat_gbp"] in CATEGORIAS_NO_VENTA
+    return Producto(
+        item_id=int(fila["item_id"]),
+        codigo=codigo,
+        # Upper case as the rest of Pricing shows GBP's names (`erp_sync`); an own name is kept as typed.
+        nombre=_limpio(fila["nombre"]) or _limpio((fila["item_desc"] or "").upper()),
+        ean=ean if es_gtin(ean) else None,
+        marca=_limpio(fila["marca"]),
+        categoria_id=fila["categoria_id"],
+        subcategoria_id=fila["subcategoria_id"],
+        ivas=tuple(Decimal(str(iva)).normalize() for iva in fila["ivas"]),
+        servicio=servicio,
+        combo=bool(fila["combo"]),
+        # An empty flag needs a serial, as in Prearmado. A combo's serials are its components'.
+        con_serie=fila["item_expser"] is not False and not servicio and not fila["combo"],
+        activo=not _parse_gbp_bool(fila["deshabilitado"]) and not fuera,
+        vendible=not _parse_gbp_bool(fila["no_vender"]),
+        fuera_de_venta=fuera,
+    )
+
+
+def leer_productos(db: Session) -> list[Producto]:
+    """Every product of the company. Raises `CombosNoSincronizados` when combos cannot be told from plain items."""
+    exigir_combos_disponibles(db)
+    return [_producto(fila) for fila in db.execute(_FUENTE_SQL, {"comp_id": DEFAULT_COMP_ID}).mappings()]
+
+
+def leer_categorias(db: Session) -> dict[str, Categoria]:
+    categorias = {
+        f"C{fila.id}": Categoria(f"C{fila.id}", _limpio(fila.nombre) or f"Categoría {fila.id}")
+        for fila in db.execute(_CATEGORIAS_SQL)
+    }
+    for fila in db.execute(_SUBCATEGORIAS_SQL):
+        nombre = _limpio(fila.nombre) or f"Subcategoría {fila.id}"
+        categorias[f"S{fila.id}"] = Categoria(f"S{fila.id}", nombre, f"C{fila.categoria_id}")
+    return categorias
+
+
+def clave_categoria(producto: Producto, categorias: dict[str, Categoria]) -> Optional[str]:
+    """The subcategory when it belongs to the product's category, else the category, else None (Odoo's default)."""
+    categoria, subcategoria = f"C{producto.categoria_id}", f"S{producto.subcategoria_id}"
+    if subcategoria in categorias and categorias[subcategoria].padre == categoria:
+        return subcategoria
+    return categoria if categoria in categorias else None
+
+
+def observacion(producto: Producto) -> Optional[str]:
+    """Why the product cannot be sent, or None."""
+    if not producto.nombre:
+        return SIN_NOMBRE
+    if not producto.ivas:
+        return SIN_IVA
+    if len(producto.ivas) > 1:
+        return VARIOS_IVA
+    return IVA_CERO if producto.ivas[0] <= 0 else None
+
+
+def repartir_ean(productos: Iterable[Producto]) -> tuple[dict[int, str], dict[str, list[int]]]:
+    """`{item_id: barcode}` with no repeated barcode, and the repeated ones with every product that has them."""
+    por_ean: dict[str, list[Producto]] = defaultdict(list)
+    for producto in productos:
+        if producto.ean:
+            por_ean[producto.ean].append(producto)
+    asignados: dict[int, str] = {}
+    repetidos: dict[str, list[int]] = {}
+    for ean, duenios in por_ean.items():
+        if len(duenios) > 1:
+            repetidos[ean] = [p.item_id for p in duenios]
+            duenios = [p for p in duenios if p.activo]
+        if len(duenios) == 1:
+            asignados[duenios[0].item_id] = ean
+    return asignados, repetidos
+
+
+# --- Odoo side -----------------------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Catalogo:
+    """What Odoo has at the start of the run."""
+
+    productos: dict[int, EnOdoo]
+    impuestos: dict[tuple[str, Decimal], int]
+    categorias: dict[str, dict[str, Any]]
+    marcas: Optional[dict[str, int]]  # by name; None without `product_brand`
+    con_stock: bool
+
+
+class _Odoo:
+    """The operator's calls. Resolving them raises `OdooNoConfigurado` when Odoo or the operator is not set."""
+
+    def __init__(self) -> None:
+        self._identidad = identidad_sistema()
+        self._rpc = cliente()
+
+    def llamar(self, modelo: str, metodo: str, *args: Any, **kwargs: Any) -> Any:
+        return self._rpc.execute_kw(self._identidad, modelo, metodo, args, kwargs)
+
+    def catalogo(self) -> Catalogo:
+        campos = self.llamar(PRODUCTO, "fields_get", [], attributes=["type"])
+        if "pricing_item_id" not in campos:
+            raise OdooNoConfigurado("pricing_bridge_links 18.0.1.4.0 is not installed in Odoo")
+        productos = {
+            int(fila["pricing_item_id"]): EnOdoo(int(fila["id"]), int(fila["product_tmpl_id"][0]), bool(fila["active"]))
+            for fila in self.llamar(
+                PRODUCTO,
+                "search_read",
+                [("pricing_item_id", ">", 0)],
+                fields=["pricing_item_id", "product_tmpl_id", "active"],
+                context=CON_ARCHIVADOS,
+            )
+        }
+        categorias = {
+            fila["pricing_clave"]: fila
+            for fila in self.llamar(
+                CATEGORIA,
+                "search_read",
+                [("pricing_clave", "!=", False)],
+                fields=["pricing_clave", "name", "parent_id"],
+            )
+        }
+        marcas = None
+        if "product_brand_id" in campos:
+            # Lowest id first in the end: a name repeated by hand in Odoo always gives the same brand.
+            filas = self.llamar(MARCA, "search_read", [], fields=["name"], order="id desc")
+            marcas = {fila["name"]: int(fila["id"]) for fila in filas}
+        con_stock = "tracking" in campos and "is_storable" in campos
+        return Catalogo(productos, self._impuestos(), categorias, marcas, con_stock)
+
+    def _impuestos(self) -> dict[tuple[str, Decimal], int]:
+        filas = self.llamar(
+            IMPUESTO,
+            "search_read",
+            [
+                ("type_tax_use", "in", ["sale", "purchase"]),
+                ("amount_type", "=", "percent"),
+                ("tax_group_id.l10n_ar_vat_afip_code", "in", CODIGOS_IVA),
+            ],
+            fields=["type_tax_use", "amount"],
+        )
+        impuestos: dict[tuple[str, Decimal], int] = {}
+        for fila in filas:
+            clave = (fila["type_tax_use"], Decimal(str(fila["amount"])).normalize())
+            if clave in impuestos:
+                raise OdooNoConfigurado(f"Odoo has two {clave[0]} VAT taxes of {clave[1]:f} %: archive one")
+            impuestos[clave] = int(fila["id"])
+        return impuestos
+
+    def asegurar_categorias(self, necesarias: Sequence[Categoria], existentes: dict[str, dict[str, Any]]) -> None:
+        """Create or correct the categories, parents first; `existentes` ends with all of them."""
+        for categoria in sorted(necesarias, key=lambda c: c.padre is not None):
+            padre = existentes[categoria.padre]["id"] if categoria.padre else False
+            valores = {"name": categoria.nombre, "parent_id": padre}
+            actual = existentes.get(categoria.clave)
+            if actual is None:
+                creada = self.llamar(
+                    CATEGORIA, "create", [{**valores, "pricing_clave": categoria.clave}], context=SIN_MAILS
+                )
+                existentes[categoria.clave] = {"id": int(creada[0]), "name": categoria.nombre, "parent_id": [padre]}
+            elif actual["name"] != categoria.nombre or (actual["parent_id"] or [False])[0] != padre:
+                self.llamar(CATEGORIA, "write", [actual["id"]], valores, context=SIN_MAILS)
+                actual.update(name=categoria.nombre, parent_id=[padre] if padre else False)
+
+    def asegurar_marcas(self, nombres: Sequence[str], existentes: dict[str, int]) -> None:
+        """Create the brands Odoo does not have; `existentes` ends with all of them."""
+        faltan = [nombre for nombre in nombres if nombre not in existentes]
+        if faltan:
+            ids = self.llamar(MARCA, "create", [{"name": nombre} for nombre in faltan])
+            existentes.update(zip(faltan, map(int, ids), strict=True))
+
+    def crear(self, tareas: Sequence[Tarea]) -> list[int]:
+        # Odoo's own default list price is 1.00: a product nobody priced must not sell for a peso.
+        nuevos = [
+            {**_sin_active(t.valores), "pricing_item_id": t.item_id, "list_price": 0.0} for t in tareas
+        ]  # archived in `terminar`: a new template is always active, whatever its variant says
+        return [int(i) for i in self.llamar(PRODUCTO, "create", nuevos, context=SIN_MAILS)]
+
+    def terminar(self, tareas: Sequence[Tarea], ids: Sequence[int]) -> list[EnOdoo]:
+        """The template of each product just created, archiving the disabled ones."""
+        plantillas = {
+            int(fila["id"]): int(fila["product_tmpl_id"][0])
+            for fila in self.llamar(PRODUCTO, "read", list(ids), fields=["product_tmpl_id"])
+        }
+        archivar = [plantillas[i] for t, i in zip(tareas, ids, strict=True) if not t.valores["active"]]
+        if archivar:
+            self.llamar(PLANTILLA, "write", archivar, {"active": False}, context=SIN_MAILS)
+        return [EnOdoo(i, plantillas[i], bool(t.valores["active"])) for t, i in zip(tareas, ids, strict=True)]
+
+    def actualizar(self, tarea: Tarea) -> EnOdoo:
+        actual = tarea.odoo
+        assert actual is not None
+        self.llamar(PRODUCTO, "write", [actual.product_id], _sin_active(tarea.valores), context=SIN_MAILS)
+        activo = bool(tarea.valores["active"])
+        if activo != actual.activo:
+            # On the template: it carries its variant both ways, the variant alone would leave an empty template.
+            self.llamar(PLANTILLA, "write", [actual.template_id], {"active": activo}, context=SIN_MAILS)
+        return EnOdoo(actual.product_id, actual.template_id, activo)
+
+
+def _sin_active(valores: dict[str, Any]) -> dict[str, Any]:
+    return {campo: valor for campo, valor in valores.items() if campo != "active"}
+
+
+def valores(
+    producto: Producto,
+    barcode: Optional[str],
+    impuestos: tuple[int, int],
+    categ_id: Optional[int],
+    catalogo: Catalogo,
+) -> dict[str, Any]:
+    """The Odoo fields Pricing keeps up to date."""
+    campos: dict[str, Any] = {
+        "name": producto.nombre,
+        "default_code": producto.codigo or False,
+        "barcode": barcode or False,
+        "type": "service" if producto.servicio else "consu",
+        "sale_ok": producto.vendible,
+        "taxes_id": [[6, 0, [impuestos[0]]]],
+        "supplier_taxes_id": [[6, 0, [impuestos[1]]]],
+        "active": producto.activo,
+    }
+    if categ_id is not None:
+        campos["categ_id"] = categ_id
+    if catalogo.marcas is not None:
+        # A dry run does not create the missing brands: 0 stands for them.
+        campos["product_brand_id"] = catalogo.marcas.get(producto.marca, 0) if producto.marca else False
+    if catalogo.con_stock:
+        campos["is_storable"] = not producto.servicio and not producto.combo
+        campos["tracking"] = "serial" if producto.con_serie else "none"
+    return campos
+
+
+def _hash(campos: dict[str, Any]) -> str:
+    return hashlib.sha256(json.dumps(campos, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+
+# --- The run -------------------------------------------------------------------------------------------------------
+
+
+@contextmanager
+def _bloqueo() -> Iterator[None]:
+    """One run at a time. The lock's session waits through the Odoo calls, so the pool's idle-in-transaction kill is off
+    for that transaction only (as in the birthdays handler). SQLite unit tests have no other process to exclude."""
+    with get_background_db() as db:
+        if db.get_bind().dialect.name != "postgresql":
+            yield
+            return
+        db.execute(text("SET LOCAL idle_in_transaction_session_timeout = 0"))
+        if not db.execute(text("SELECT pg_try_advisory_xact_lock(:key)"), {"key": RUN_LOCK_KEY}).scalar():
+            raise OtraCorridaEnCurso("another odoo.productos run is in progress")
+        yield
+
+
+def activa(db: Session) -> bool:
+    """True once a full load finished: until then the worker sends nothing."""
+    fila = db.get(Configuracion, CLAVE_ACTIVA)
+    return fila is not None and fila.valor == ACTIVA
+
+
+def _activar() -> None:
+    with get_background_db() as db:
+        db.merge(
+            Configuracion(
+                clave=CLAVE_ACTIVA,
+                valor=ACTIVA,
+                descripcion="El worker mantiene los productos de Odoo. Lo enciende la primera carga completa.",
+                tipo="string",
+            )
+        )
+
+
+def _planificar(
+    productos: Sequence[Producto],
+    categorias: dict[str, Categoria],
+    catalogo: Catalogo,
+    enviados: dict[int, tuple[str, Optional[str], Optional[int], Optional[int]]],
+    resumen: Resumen,
+) -> list[Tarea]:
+    """What has to be sent, barcode releases first (Odoo refuses a barcode another product still has)."""
+    barcodes, resumen.ean_repetidos = repartir_ean(productos)
+    tareas: list[Tarea] = []
+    for producto in productos:
+        if producto.item_id in resumen.observados:
+            continue
+        iva = producto.ivas[0]
+        venta, compra = catalogo.impuestos.get(("sale", iva)), catalogo.impuestos.get(("purchase", iva))
+        if venta is None or compra is None:
+            resumen.observados[producto.item_id] = IVA_NO_ESTA_EN_ODOO
+            continue
+        clave = clave_categoria(producto, categorias)
+        # A dry run does not create the missing categories: 0 stands for them.
+        categ_id = int(catalogo.categorias.get(clave, {}).get("id", 0)) if clave else None
+        campos = valores(producto, barcodes.get(producto.item_id), (venta, compra), categ_id, catalogo)
+        huella, odoo = _hash(campos), catalogo.productos.get(producto.item_id)
+        if odoo and enviados.get(producto.item_id) == (SINCRONIZADO, huella, odoo.product_id, odoo.template_id):
+            resumen.sin_cambios += 1
+            continue
+        tareas.append(Tarea(producto.item_id, campos, huella, odoo))
+    resumen.a_crear = sum(1 for t in tareas if t.odoo is None)
+    resumen.a_actualizar = len(tareas) - resumen.a_crear
+    return sorted(tareas, key=lambda t: (t.odoo is None, bool(t.valores["barcode"]), t.item_id))
+
+
+def _fila(db: Session, item_id: int) -> OdooProducto:
+    fila = db.get(OdooProducto, item_id)
+    if fila is None:
+        fila = OdooProducto(pricing_item_id=item_id, gbp_item_id=item_id, estado=PENDIENTE, intentos=0)
+        db.add(fila)
+    return fila
+
+
+def _soltar_perdidos(catalogo: Catalogo) -> None:
+    """Forget the Odoo ids Odoo no longer confirms (a restored backup may give the same id to another product)."""
+    with get_background_db() as db:
+        for fila in db.query(OdooProducto).filter(OdooProducto.odoo_product_id.isnot(None)):
+            odoo = catalogo.productos.get(fila.pricing_item_id)
+            if odoo is None or (odoo.product_id, odoo.template_id) != (fila.odoo_product_id, fila.odoo_template_id):
+                fila.odoo_product_id = fila.odoo_template_id = fila.hash_enviado = None
+                fila.estado = PENDIENTE
+
+
+def _guardar_observados(observados: dict[int, str]) -> None:
+    with get_background_db() as db:
+        for item_id, motivo in observados.items():
+            fila = _fila(db, item_id)
+            fila.estado, fila.ultimo_error = OBSERVADO, motivo
+
+
+def _guardar(hechos: Sequence[tuple[Tarea, EnOdoo]], fallos: Sequence[tuple[Tarea, OdooError]]) -> None:
+    ahora = datetime.now(timezone.utc)
+    with get_background_db() as db:
+        for tarea, odoo in hechos:
+            fila = _fila(db, tarea.item_id)
+            fila.odoo_product_id, fila.odoo_template_id = odoo.product_id, odoo.template_id
+            fila.hash_enviado, fila.estado = tarea.hash, SINCRONIZADO
+            fila.intentos, fila.ultimo_error = 0, None
+            fila.ultimo_intento_el = fila.sincronizado_el = ahora
+        for tarea, exc in fallos:
+            fila = _fila(db, tarea.item_id)
+            fila.estado, fila.ultimo_error = PENDIENTE, _descripcion_error(exc)
+            fila.intentos, fila.ultimo_intento_el = int(fila.intentos or 0) + 1, ahora
+
+
+# Not one product's fault: going on would only repeat it for each of the others.
+_GENERALES = (OdooNoResponde, OdooCredencialesInvalidas, OdooPermiso)
+
+
+def _enviar(
+    odoo: _Odoo, tareas: Sequence[Tarea], hechos: list[tuple[Tarea, EnOdoo]], fallos: list[tuple[Tarea, OdooError]]
+) -> None:
+    """Send one batch, all creates or all updates, filling `hechos` and `fallos`. Raises only a `_GENERALES` error."""
+    if tareas[0].odoo is not None:
+        for tarea in tareas:
+            try:
+                hechos.append((tarea, odoo.actualizar(tarea)))
+            except _GENERALES:
+                raise
+            except OdooError as exc:
+                fallos.append((tarea, exc))
+        return
+    try:
+        ids = odoo.crear(tareas)
+    except _GENERALES:
+        raise
+    except OdooError as exc:
+        if len(tareas) == 1:
+            fallos.append((tareas[0], exc))
+            return
+        for tarea in tareas:
+            _enviar(odoo, [tarea], hechos, fallos)
+        return
+    try:
+        hechos.extend(zip(tareas, odoo.terminar(tareas, ids), strict=True))
+    except _GENERALES:
+        raise
+    except OdooError as exc:  # already created: the next run finds and finishes them
+        fallos.extend((tarea, exc) for tarea in tareas)
+
+
+def _lotes(tareas: Sequence[Tarea]) -> Iterator[Sequence[Tarea]]:
+    for grupo in ([t for t in tareas if t.odoo is not None], [t for t in tareas if t.odoo is None]):
+        for inicio in range(0, len(grupo), LOTE):
+            yield grupo[inicio : inicio + LOTE]
+
+
+def ejecutar(
+    *,
+    aplicar: bool = False,
+    limite: Optional[int] = None,
+    solo_datos: bool = False,
+    seguir: Callable[[], bool] = lambda: True,
+) -> Resumen:
+    """One run. Without `aplicar` nothing is written, in Odoo or here; `solo_datos` does not call Odoo at all.
+
+    `limite` caps the products sent; `seguir` is asked before each batch. A full run (no limit, nothing left, nothing
+    failed) turns the worker on. Raises `OdooNoConfigurado`, `OtraCorridaEnCurso`, `CombosNoSincronizados`, an
+    `OdooError` while reading, or `Interrumpida` while sending.
+    """
+    if aplicar and solo_datos:
+        raise ValueError("solo_datos never writes")
+    if limite is not None and limite <= 0:
+        raise ValueError("limite must be positive")
+    with _bloqueo():
+        odoo = None if solo_datos else _Odoo()
+        catalogo = odoo.catalogo() if odoo else None
+        with get_background_db() as db:
+            leidos = leer_productos(db)
+            categorias = leer_categorias(db)
+            filas = db.query(OdooProducto).all()
+            enviados = {
+                f.pricing_item_id: (f.estado, f.hash_enviado, f.odoo_product_id, f.odoo_template_id) for f in filas
+            }
+        en_odoo = catalogo.productos if catalogo else {}
+        productos = [p for p in leidos if not p.fuera_de_venta or p.item_id in en_odoo]
+        resumen = Resumen(productos=len(productos), no_corresponde=len(leidos) - len(productos))
+        resumen.observados = {p.item_id: motivo for p in productos if (motivo := observacion(p))}
+        if odoo is None or catalogo is None:
+            _, resumen.ean_repetidos = repartir_ean(productos)
+            return resumen
+
+        claves = {clave_categoria(p, categorias) for p in productos if p.item_id not in resumen.observados} - {None}
+        claves |= {categorias[c].padre for c in claves if categorias[c].padre}
+        resumen.categorias_nuevas = len(claves - set(catalogo.categorias))
+        if aplicar:
+            odoo.asegurar_categorias([categorias[c] for c in sorted(claves)], catalogo.categorias)
+            if catalogo.marcas is not None:
+                marcas = {p.marca for p in productos if p.marca and p.item_id not in resumen.observados}
+                odoo.asegurar_marcas(sorted(marcas), catalogo.marcas)
+        tareas = _planificar(productos, categorias, catalogo, enviados, resumen)
+        if not aplicar:
+            return resumen
+
+        _soltar_perdidos(catalogo)
+        _guardar_observados(resumen.observados)
+        elegidas = tareas if limite is None else tareas[:limite]
+        intentadas = 0
+        for lote in _lotes(elegidas):
+            if not seguir():
+                break
+            hechos: list[tuple[Tarea, EnOdoo]] = []
+            fallos: list[tuple[Tarea, OdooError]] = []
+            general: Optional[OdooError] = None
+            try:
+                _enviar(odoo, lote, hechos, fallos)
+            except _GENERALES as exc:
+                general = exc
+            _guardar(hechos, fallos)
+            intentadas += len(hechos) + len(fallos)
+            if lote[0].odoo is None:
+                resumen.creados += len(hechos)
+            else:
+                resumen.actualizados += len(hechos)
+            resumen.fallidos += len(fallos)
+            resumen.errores.update((t.item_id, _descripcion_error(exc)) for t, exc in fallos)
+            resumen.pendientes = len(tareas) - intentadas
+            if general is not None:
+                raise Interrumpida(resumen, general)
+        resumen.pendientes = len(tareas) - intentadas
+        if limite is None and not resumen.pendientes and not resumen.fallidos:
+            _activar()
+        logger.info("odoo.productos: %s", resumen.contadores())
+        return resumen

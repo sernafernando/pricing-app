@@ -346,6 +346,7 @@ from app.models.anura import (
 )
 from app.models.odoo_credencial import OdooCredencial, OdooSyncPendiente
 from app.models.odoo_cliente import OdooCliente
+from app.models.odoo_producto import OdooProducto
 from app.models.cliente_condicion_iva import ClienteCondicionIva, ClienteCondicionIvaHistorial
 from app.models.afip_ticket import AfipAccessTicket
 from app.models.partner_tax_status import PartnerTaxConfig, PartnerTaxReview, PartnerTaxStatus
@@ -749,6 +750,7 @@ __all__ = [
     "CrmClasificacion",
     "OdooCredencial",
     "OdooCliente",
+    "OdooProducto",
     "ClienteCondicionIva",
     "ClienteCondicionIvaHistorial",
     "AfipAccessTicket",
