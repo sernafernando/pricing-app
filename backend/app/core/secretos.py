@@ -78,3 +78,10 @@ def cifrador_gbp_ws() -> Cifrador:
     from app.core.config import settings
 
     return Cifrador(settings.GBP_WS_CREDENTIALS_KEYS)
+
+
+def cifrador_afip() -> Cifrador:
+    """The cipher of ARCA's shared access tickets (`AFIP_CREDENTIALS_KEYS`)."""
+    from app.core.config import settings
+
+    return Cifrador(settings.AFIP_CREDENTIALS_KEYS)

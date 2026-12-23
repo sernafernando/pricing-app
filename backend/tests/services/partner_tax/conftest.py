@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 
 from app.models.commercial_transaction import CommercialTransaction
+from app.models.odoo_cliente import ORIGENES, OdooCliente
 from app.models.partner_tax_status import CONFIG_ID, PartnerTaxConfig
 from app.models.proveedor import OrigenProveedor, Proveedor
 from app.models.proveedor_datos_fiscales import ProveedorDatosFiscales
@@ -87,6 +88,21 @@ def customer(db, cust_id: int, number: str | None = CUIT, *, fc: str = "MONO", t
             tnt_id=tnt_id,
             fc_id=FC[fc],
             **extra,
+        )
+    )
+    db.flush()
+
+
+def own_record(db, cust_id: int, number: str) -> None:
+    """Pricing's own record of a customer: its document and condition win over the GBP mirror's."""
+    db.add(
+        OdooCliente.desde_gbp(
+            cust_id,
+            nombre=f"Cliente {cust_id}",
+            documento_tipo="CUIT",
+            documento=number,
+            condicion_fiscal="Responsable Monotributo",
+            origen=ORIGENES[0],
         )
     )
     db.flush()

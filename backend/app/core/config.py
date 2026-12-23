@@ -528,6 +528,10 @@ class Settings(BaseSettings):
     # CERTIFICATE, PRIVATE KEY and RSA PRIVATE KEY blocks are supported.
     AFIP_CERT: Optional[str] = None
     AFIP_KEY: Optional[str] = None
+    # Comma-separated Fernet keys, newest first, that encrypt the ARCA access tickets the processes share
+    # (`app.core.secretos.cifrador_afip`); never in the database. Unset: tickets are not stored, each process logs in
+    # alone and ARCA refuses all but the first for about 12 hours.
+    AFIP_CREDENTIALS_KEYS: Optional[str] = None
 
     # LLM providers (ml-bot Slice D — drafting pipeline, design §11/ADR-4/ADR-6;
     # provider rotation follow-up, sdd/ml-questions-ai/provider-rotation).

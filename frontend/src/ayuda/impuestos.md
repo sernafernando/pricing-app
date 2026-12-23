@@ -17,7 +17,7 @@ Si tenés permiso de gestión de proveedores, podés crear, editar y deshabilita
 ### Pestaña Padrón ARCA
 
 - **Consultar ARCA automáticamente**: viene apagado. Encendido, entre la 1 y las 6 de la mañana consulta en ARCA a los clientes con ventas y a los proveedores con compras recientes. También consulta al abrir la ficha de un cliente si el dato está vencido.
-- **Volver a consultar cada (días)**: cuánto vale una respuesta de ARCA antes de pedirla de nuevo (30 por defecto). También la usa la revisión de clientes de los pedidos de Tienda Nube.
+- **Volver a consultar cada (días)**: cuánto vale una respuesta de ARCA antes de pedirla de nuevo (30 por defecto). También la usa la corrección de clientes de los pedidos de Tienda Nube, aunque la consulta automática esté apagada.
 - **Con movimiento en los últimos (días)**: qué clientes y proveedores entran en la consulta de la noche (90 por defecto).
 - Debajo se ve cuántos CUIT tuvieron movimiento, cuántos están al día, en cuántos ARCA no respondió y cuándo fue la última respuesta.
 - **Diferencias con ARCA**: clientes y proveedores cuya condición de IVA guardada no coincide con la de ARCA. Desde acá no se cambia ninguna condición. **Marcar revisada** la pasa a **Revisadas**; vuelve sola a **Pendientes** si cambia la condición guardada o la de ARCA. Si las dos pasan a coincidir, sale de la lista.

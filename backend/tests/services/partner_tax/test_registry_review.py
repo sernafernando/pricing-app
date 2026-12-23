@@ -13,7 +13,7 @@ from app.models.proveedor_datos_fiscales import ProveedorDatosFiscales
 from app.models.tb_customer import TBCustomer
 from app.services.clientes_condicion_iva import condicion_iva_efectiva
 from app.services.partner_tax import registry, review
-from tests.services.partner_tax.conftest import CUIT, CUIT_2, FC, MONO, NOW, RI, customer, supplier
+from tests.services.partner_tax.conftest import CUIT, CUIT_2, FC, MONO, NOW, RI, customer, own_record, supplier
 
 pytestmark = pytest.mark.usefixtures("fiscal_classes")
 
@@ -130,6 +130,16 @@ class TestReview:
         _known(db)
 
         assert review.compare(db, [CUIT], now=NOW) == 0
+
+    def test_compares_the_document_of_pricings_own_record(self, db) -> None:
+        customer(db, 1, CUIT)
+        own_record(db, 1, CUIT_2)
+        _known(db, RI, CUIT)
+        assert review.compare(db, [CUIT], now=NOW) == 0  # that CUIT is not this record's
+
+        _known(db, RI, CUIT_2)
+        assert review.compare(db, [CUIT_2], now=NOW) == 1
+        assert _reviews(db)[0].cuit == CUIT_2
 
     def test_an_inactive_customer_is_not_listed(self, db) -> None:
         customer(db, 1, cust_inactive=True)

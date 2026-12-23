@@ -71,7 +71,15 @@ def _press_the_supplier_button(db, prov):
         return asyncio.run(ProveedoresService(db).consultar_afip(prov.id))
 
 
+def test_the_supplier_button_lists_nothing_with_the_switch_off(db) -> None:
+    _press_the_supplier_button(db, supplier(db, 9))
+
+    assert db.get(PartnerTaxStatus, CUIT) is not None
+    assert db.query(PartnerTaxReview).count() == 0
+
+
 def test_the_supplier_button_stores_its_answer_and_lists_the_difference(db) -> None:
+    switch_on(db)
     prov = supplier(db, 9)
 
     datos = _press_the_supplier_button(db, prov)

@@ -73,6 +73,10 @@ function Ajustes({ estado, onGuardado }) {
         un cliente con el dato vencido. Nunca cambia la condición de IVA guardada: las diferencias quedan en la lista de
         abajo.
       </p>
+      <p className={styles.nota}>
+        El plazo para volver a consultar también vale para la corrección de clientes de los pedidos de Tienda Nube, aunque
+        esta consulta esté apagada.
+      </p>
       <form
         className={styles.campos}
         onSubmit={(e) => {

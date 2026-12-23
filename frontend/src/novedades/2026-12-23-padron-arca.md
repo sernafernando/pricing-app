@@ -20,5 +20,5 @@
 ## Qué no cambia
 
 - La condición de IVA guardada no se modifica desde esta pantalla ni por la consulta de la noche.
-- La corrección de clientes al entrar un pedido de Tienda Nube sigue funcionando como hasta ahora.
+- La corrección de clientes al entrar un pedido de Tienda Nube sigue funcionando como hasta ahora, esté encendida o no esta consulta. Solo comparte el plazo para volver a consultar (30 días, como hoy): si lo cambiás, cambia también ahí.
 - Si ARCA no responde, nada se frena: queda el último dato y se reintenta.

@@ -29,6 +29,7 @@ from starlette.concurrency import run_in_threadpool
 from app.core.database import get_background_db
 from app.core.logging import get_logger
 from app.models.commercial_transaction import CommercialTransaction
+from app.models.odoo_cliente import OdooCliente
 from app.models.partner_tax_status import SOURCE_CUSTOMER_CARD, SOURCE_NIGHTLY, PartnerTaxStatus
 from app.models.pedido_compra import PedidoCompra
 from app.models.proveedor import Proveedor
@@ -44,6 +45,7 @@ OpenSession = Callable[[], AbstractContextManager[Session]]
 # Sales documents in GBP: invoices, credit notes, receipts and delivery notes (padron-propio-diseno.md §5).
 SALES_DF_IDS = (105, 132)
 
+# Shared with the card: a CUIT whose card failed after 18:00 waits for the next night, which is harmless.
 RETRY_NIGHT = timedelta(hours=12)
 RETRY_CARD = timedelta(hours=1)
 FAILURES_TO_STOP = 3
@@ -68,7 +70,9 @@ def active_numbers(db: Session, *, today: date, active_days: int) -> dict[str, s
     document that is not a CUIT ARCA can be asked for is left out, whatever type it was loaded with."""
     since = datetime.combine(today - timedelta(days=active_days), datetime.min.time())
     customers = (
-        select(TBCustomer.cust_taxnumber)
+        select(func.coalesce(OdooCliente.documento, TBCustomer.cust_taxnumber))
+        .select_from(TBCustomer)
+        .outerjoin(OdooCliente, OdooCliente.pricing_cust_id == TBCustomer.cust_id)
         .join(
             CommercialTransaction,
             (CommercialTransaction.cust_id == TBCustomer.cust_id)
@@ -76,7 +80,6 @@ def active_numbers(db: Session, *, today: date, active_days: int) -> dict[str, s
         )
         .where(
             TBCustomer.comp_id == corrector.COMP_ID,
-            TBCustomer.cust_taxnumber.is_not(None),
             CommercialTransaction.ct_date >= since,
             CommercialTransaction.df_id.between(*SALES_DF_IDS),
         )
@@ -233,14 +236,15 @@ async def run_night(
     return summary
 
 
-def card_cuit_due(db: Session, tax_number: Optional[str], *, now: Optional[datetime] = None) -> Optional[str]:
+def card_cuit_due(db: Session, cust_id: int, *, now: Optional[datetime] = None) -> Optional[str]:
     """The CUIT to refresh because its customer's card was opened, or None: switch off, not a CUIT, recent answer, or
     ARCA failed for it in the last hour."""
-    cuit = registry.normalize_cuit(tax_number)
-    if cuit is None:
-        return None
     config = registry.read_config(db)
     if not config.enabled:
+        return None
+    customer = corrector.candidatos(db, [cust_id]).get(cust_id)
+    cuit = registry.normalize_cuit(customer.documento) if customer else None
+    if cuit is None:
         return None
     row = db.get(PartnerTaxStatus, cuit)
     now = now or datetime.now(UTC)

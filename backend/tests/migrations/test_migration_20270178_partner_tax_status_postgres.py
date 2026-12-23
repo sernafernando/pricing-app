@@ -4,15 +4,19 @@ runs here too, against the migration's own table."""
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
+from cryptography.fernet import Fernet
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.models.partner_tax_status import PartnerTaxReview, PartnerTaxStatus
+from app.services import afip_tickets
 from app.services.partner_tax import registry, review
 from tests.services.ml_ads.test_account_level_migration import _script_directory
 from tests.services.ml_ads.test_contributions_migration import run_migration, throwaway_schema
@@ -20,7 +24,7 @@ from tests.services.ml_ads.test_contributions_migration import run_migration, th
 REVISION = "20270178_partner_tax_status"
 _PATH = Path(__file__).resolve().parents[2] / "alembic" / "versions" / f"{REVISION}.py"
 PERMISO = "administracion.gestionar_padron"
-TABLES = {"partner_tax_status", "partner_tax_review", "partner_tax_config"}
+TABLES = {"afip_access_tickets", "partner_tax_status", "partner_tax_review", "partner_tax_config"}
 CUIT = "20999999999"
 NOW = datetime(2026, 12, 23, 5, 0, tzinfo=UTC)
 
@@ -114,6 +118,25 @@ def test_the_upserts_work_on_postgres() -> None:
         review._upsert(db, [{**values, "stored_condition": "IVA Sujeto Exento"}])
         db.expire_all()
         assert db.query(PartnerTaxReview).one().status == "open"
+
+
+@pytest.mark.postgres
+def test_the_shared_ticket_is_replaced_by_the_newest(monkeypatch) -> None:
+    monkeypatch.setattr(settings, "AFIP_CREDENTIALS_KEYS", Fernet.generate_key().decode())
+    later = datetime.now(UTC) + timedelta(hours=12)
+    with throwaway_schema(_build) as eng:
+
+        @contextmanager
+        def session():
+            with Session(eng) as db:
+                yield db
+                db.commit()
+
+        monkeypatch.setattr(afip_tickets, "get_background_db", session)
+        afip_tickets._write("prod", "ws", "cert", ("T1", "S1", later))
+        afip_tickets._write("prod", "ws", "cert", ("T2", "S2", later))
+
+        assert afip_tickets._read("prod", "ws", "cert") == ("T2", "S2", later)
 
 
 @pytest.mark.postgres

@@ -24,6 +24,7 @@ from tests.services.partner_tax.conftest import (
     FakeAfip,
     customer,
     document,
+    own_record,
     supplier,
     switch_on,
 )
@@ -197,21 +198,33 @@ class TestNight:
 
 class TestCard:
     def test_due_only_with_the_switch_on_and_old_data(self, db) -> None:
-        assert refresh.card_cuit_due(db, CUIT, now=NOW) is None  # off
+        customer(db, 1, "20-99999999-9")
+        customer(db, 2, "30111222", tnt_id=5)
+        assert refresh.card_cuit_due(db, 1, now=NOW) is None  # off
         switch_on(db)
-        assert refresh.card_cuit_due(db, "20-99999999-9", now=NOW) == CUIT
-        assert refresh.card_cuit_due(db, "30111222", now=NOW) is None
+        assert refresh.card_cuit_due(db, 1, now=NOW) == CUIT
+        assert refresh.card_cuit_due(db, 2, now=NOW) is None
 
         registry.record_answer(db, CUIT, RI, source="nightly", now=NOW)
-        assert refresh.card_cuit_due(db, CUIT, now=NOW + timedelta(days=29)) is None
-        assert refresh.card_cuit_due(db, CUIT, now=NOW + timedelta(days=31)) == CUIT
+        assert refresh.card_cuit_due(db, 1, now=NOW + timedelta(days=29)) is None
+        assert refresh.card_cuit_due(db, 1, now=NOW + timedelta(days=31)) == CUIT
 
     def test_a_recent_failure_is_not_retried_on_every_open(self, db) -> None:
         switch_on(db)
+        customer(db, 1)
         registry.record_error(db, CUIT, now=NOW)
 
-        assert refresh.card_cuit_due(db, CUIT, now=NOW + timedelta(minutes=59)) is None
-        assert refresh.card_cuit_due(db, CUIT, now=NOW + timedelta(hours=2)) == CUIT
+        assert refresh.card_cuit_due(db, 1, now=NOW + timedelta(minutes=59)) is None
+        assert refresh.card_cuit_due(db, 1, now=NOW + timedelta(hours=2)) == CUIT
+
+    def test_the_document_is_the_one_the_condition_belongs_to(self, db) -> None:
+        switch_on(db)
+        customer(db, 1)
+        own_record(db, 1, CUIT_2)
+        document(db, 1, cust_id=1)
+
+        assert refresh.card_cuit_due(db, 1, now=NOW) == CUIT_2
+        assert set(refresh.active_numbers(db, today=TODAY, active_days=90)) == {CUIT_2}
 
     @pytest.fixture()
     def card(self, client, db, auth_headers, rol_ventas, grant_permiso, monkeypatch):
@@ -254,9 +267,10 @@ class TestCard:
         broken = {**RI, "categoria": ["not an object"]}
         monkeypatch.setattr(refresh.corrector, "AfipService", lambda: FakeAfip({CUIT: broken}))
         switch_on(db)
+        customer(db, 1)
 
         asyncio.run(refresh.refresh_from_card(1, CUIT))
 
         assert db.get(PartnerTaxStatus, CUIT).last_error == "respuesta_invalida"
-        assert refresh.card_cuit_due(db, CUIT) is None
+        assert refresh.card_cuit_due(db, 1) is None
         assert CUIT not in caplog.text

@@ -1,13 +1,15 @@
-"""Own tax registry, part 1 (ARCA): `partner_tax_status`, `partner_tax_review`, `partner_tax_config`.
+"""Own tax registry, part 1 (ARCA): `partner_tax_status`, `partner_tax_review`, `partner_tax_config`,
+`afip_access_tickets`.
 
 Revision ID: 20270178_partner_tax_status
 Revises: 20270177_ml_coupon_seed_used
 Create Date: 2026-12-23
 
-Owner 23/12: "hay que hacer el padrón propio". Three new tables, nothing existing is rewritten or locked:
+Owner 23/12: "hay que hacer el padrón propio". Four new tables, nothing existing is rewritten or locked:
 - `partner_tax_status`: ARCA's last answer per CUIT;
 - `partner_tax_review`: partners whose stored IVA condition differs from ARCA's;
-- `partner_tax_config`: one row (id 1), the nightly job's switch OFF, 30-day TTL, 90-day active window.
+- `partner_tax_config`: one row (id 1), the nightly job's switch OFF, 30-day TTL, 90-day active window;
+- `afip_access_tickets`: ARCA's access tickets, encrypted, shared by the processes that ask ARCA.
 Permission `administracion.gestionar_padron` (switch, periods, mark reviewed), granted to ADMIN only; SUPERADMIN has
 it implicitly. The downgrade drops the tables and the permission with its grants.
 """
@@ -93,6 +95,15 @@ def upgrade() -> None:
         sa.Column("updated_by_id", sa.Integer(), sa.ForeignKey("usuarios.id", ondelete="SET NULL"), nullable=True),
     )
     op.execute("INSERT INTO partner_tax_config (id) VALUES (1)")
+    op.create_table(
+        "afip_access_tickets",
+        sa.Column("environment", sa.String(20), primary_key=True),
+        sa.Column("wsid", sa.String(64), primary_key=True),
+        sa.Column("cert_sha256", sa.String(64), primary_key=True),
+        sa.Column("ticket_encrypted", sa.LargeBinary(), nullable=False),
+        sa.Column("expires_at", sa.DateTime(timezone=True), nullable=False),
+        sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
+    )
 
     conn = op.get_bind()
     conn.execute(_INSERT_PERMISO, PERMISO)
@@ -103,6 +114,7 @@ def downgrade() -> None:
     conn = op.get_bind()
     for statement in _DELETES:
         conn.execute(sa.text(statement), {"codigo": PERMISO["codigo"]})
+    op.drop_table("afip_access_tickets")
     op.drop_table("partner_tax_config")
     op.drop_index("ix_partner_tax_review_cuit", table_name="partner_tax_review")
     op.drop_index("ix_partner_tax_review_status", table_name="partner_tax_review")

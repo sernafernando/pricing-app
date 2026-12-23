@@ -1,7 +1,7 @@
 """The review list: customers and suppliers whose stored IVA condition differs from ARCA's (`partner_tax_review`).
 
 It only compares and lists. The stored condition of a customer is the one order flows use
-(`clientes_condicion_iva.condicion_iva_efectiva`, corrections included); a supplier's is
+(`clientes_condicion_iva`, corrections included); a supplier's is
 `proveedor_datos_fiscales.condicion_iva`. Both sides must be known to differ, as in
 `AfipService.comparar_condicion_iva`. A stored Consumidor Final is listed too: nothing changes it, a person decides.
 """
@@ -17,12 +17,13 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
+from app.models.odoo_cliente import OdooCliente
 from app.models.partner_tax_status import CUSTOMER, OPEN, SUPPLIER, PartnerTaxReview, PartnerTaxStatus
 from app.models.proveedor import Proveedor
 from app.models.proveedor_datos_fiscales import ProveedorDatosFiscales
 from app.models.tb_customer import TBCustomer
 from app.services.afip_service import canonical_condicion_iva
-from app.services.clientes_condicion_iva import COMP_ID, condicion_iva_efectiva
+from app.services.clientes_condicion_iva import COMP_ID, candidatos
 from app.services.partner_tax.registry import normalize_cuit
 
 # CUITs compared per batch of queries.
@@ -50,18 +51,20 @@ def _spellings(cuits: list[str]) -> list[str]:
 def _partners(
     db: Session, spellings: Collection[str], customer_ids: Collection[int], supplier_ids: Collection[int]
 ) -> list[_Partner]:
-    customers = {
-        int(cust_id): normalize_cuit(number)
-        for cust_id, number in db.execute(
-            select(TBCustomer.cust_id, TBCustomer.cust_taxnumber).where(
-                TBCustomer.comp_id == COMP_ID,
-                or_(TBCustomer.cust_taxnumber.in_(spellings), TBCustomer.cust_id.in_(customer_ids)),
-                or_(TBCustomer.cust_inactive.is_(None), TBCustomer.cust_inactive.is_(False)),
-            )
+    own_ids = db.scalars(select(OdooCliente.pricing_cust_id).where(OdooCliente.documento.in_(spellings))).all()
+    active = db.scalars(
+        select(TBCustomer.cust_id).where(
+            TBCustomer.comp_id == COMP_ID,
+            or_(TBCustomer.cust_taxnumber.in_(spellings), TBCustomer.cust_id.in_([*customer_ids, *own_ids])),
+            or_(TBCustomer.cust_inactive.is_(None), TBCustomer.cust_inactive.is_(False)),
         )
-    }
-    conditions = condicion_iva_efectiva(db, customers)
-    found = [_Partner(CUSTOMER, i, cuit, conditions.get(i)) for i, cuit in customers.items() if cuit]
+    ).all()
+    # Document and condition come from the same source, Pricing's own record when there is one.
+    found = [
+        _Partner(CUSTOMER, i, cuit, c.condicion_fiscal)
+        for i, c in candidatos(db, active).items()
+        if (cuit := normalize_cuit(c.documento))
+    ]
     suppliers = db.execute(
         select(Proveedor.id, Proveedor.cuit, ProveedorDatosFiscales.condicion_iva)
         .join(ProveedorDatosFiscales, ProveedorDatosFiscales.proveedor_id == Proveedor.id)
