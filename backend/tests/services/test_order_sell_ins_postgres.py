@@ -422,6 +422,20 @@ def test_a_purchase_loaded_by_hand_starts_again_only_if_it_was_approved(db, engi
     ]
 
 
+@pytest.mark.parametrize(("cargadas", "facturadas", "quedan"), [(10, 20, 20), (10, 4, 4), (5, 20, 5), (5, 4, 4)])
+def test_units_by_hand_grow_only_if_they_were_all(db, engine, cargadas, facturadas, quedan) -> None:  # noqa: F811
+    pedido = bw.pedido(engine, {ITEM: 10}, FECHA)
+    compra_id = _compra_compartida(db, pedido)
+    db.add(
+        SellInCompraItem(compra_id=compra_id, item_id=ITEM, cantidad=cargadas, costo_base_unit=1, monto_asignado=1000)
+    )
+    db.commit()
+    _devolver(db, pedido)
+    _facturar(engine, pedido, {ITEM: facturadas})
+    _aprobar(db, pedido)
+    assert [(i, c) for i, c, _ in _activas(engine, pedido)] == [(ITEM, quedan)]
+
+
 def test_a_tactical_is_not_approved_while_its_operation_is_corrected(db, engine) -> None:  # noqa: F811
     pedido = bw.pedido(engine, {ITEM: 10}, FECHA)
     tactical_id = _cargar(db, _linea(pedido, "monto_total"), aprobado=False)

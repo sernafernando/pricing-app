@@ -304,8 +304,13 @@ def pause(db: Session, order: PedidoCompra, user_id: int, reason: Optional[str])
         comment,
     )
     db.flush()
+    invoiced = dict(tacticals._facturado(db, order.id))
+    paused_refs = [_ref(r) for r in mine if r.kind != PURCHASE or r.id in moved]
+    for ref in paused_refs:
+        if ref["kind"] == PURCHASE:
+            ref["whole_items"] = [i for i, n in _units(db, ref["id"]).items() if invoiced.get(i) == n]
     return {
-        "en_pausa": [_ref(r) for r in mine if r.kind != PURCHASE or r.id in moved],
+        "en_pausa": paused_refs,
         "a_revisar": [_ref(r) for r in rows if r.review_reason is not None],
     }
 
@@ -318,7 +323,9 @@ def recheck(
     with its reason (`void=False`: only told, nothing is lost unseen). What was collected is not touched. Returns every
     one with its `check`, and what the event keeps."""
     lock(db, order.id)
-    was_paused = {(r["kind"], r["id"]) for r in _event_refs(db, order.id, "en_pausa")}
+    was_paused: dict[tuple[str, int], dict] = {}
+    for ref in _event_refs(db, order.id, "en_pausa"):  # newest first: the last pause counts
+        was_paused.setdefault((ref["kind"], ref["id"]), ref)
     had = {c.bono_id: (c.id, _items(db, c.id)) for c in _generated(db, order.id, any_state=True)}
     checks: dict[tuple[str, int], tuple[str, Optional[str]]] = {}
     refused: list[OrderSellIn] = []
@@ -343,7 +350,8 @@ def recheck(
             or (row.tactical_id is None and (PURCHASE, row.id) in was_paused)
         )
         try:
-            key, lost = _update_purchase(db, order, purchase, user_id)
+            whole = set(was_paused.get((PURCHASE, row.id), {}).get("whole_items", []))
+            key, lost = _update_purchase(db, order, purchase, whole, user_id)
         except (SellInError, tacticals.TacticalError) as exc:
             refused.append(replace(row, check=VOIDED, check_reason=str(exc)))
             continue
@@ -451,6 +459,11 @@ def _generated(db: Session, order_id: int, *, any_state: bool = False) -> list[S
     return query.order_by(SellInCompra.id).all()
 
 
+def _units(db: Session, purchase_id: int) -> dict[int, int]:
+    rows = db.query(SellInCompraItem.item_id, SellInCompraItem.cantidad)
+    return {item_id: units for item_id, units in rows.filter(SellInCompraItem.compra_id == purchase_id)}
+
+
 def _items(db: Session, purchase_id: int) -> set[int]:
     return {i for (i,) in db.query(SellInCompraItem.item_id).filter(SellInCompraItem.compra_id == purchase_id)}
 
@@ -478,26 +491,25 @@ def _applied(lost: set[int], starts: bool) -> tuple[str, Optional[str]]:
 
 
 def _update_purchase(
-    db: Session, order: PedidoCompra, purchase: SellInCompra, user_id: int
+    db: Session, order: PedidoCompra, purchase: SellInCompra, whole: set[int], user_id: int
 ) -> tuple[tuple[str, int], set[int]]:
     """Brings the purchase to the operation's supplier, invoice date, rate, products and units, by the steps of a load.
     Returns which row holds it now and the products it lost. A tactical's total whose operation has no invoice any
-    more waits for it again. Raises what a load would answer when it cannot apply."""
-    before = _items(db, purchase.id)
+    more waits for it again. Units loaded by hand follow the invoice up only for `whole` products, the ones it covered
+    entirely: a sell in given for some units is never made bigger. Raises what a load would answer when it cannot apply."""
+    units = _units(db, purchase.id)
+    before = set(units)
     picked = facturas_elegidas.de_linea(db, purchase.tactical_id, purchase.tactical_linea)
     lines = tacticals._facturado(db, order.id, picked) if order.fecha_factura is not None else []
     header = {"proveedor_id": order.proveedor_id}
     if order.fecha_factura is None or not tacticals._facturado(db, order.id):
         if purchase.tactical_id is not None:
             return (WAITING_TOTAL, _back_to_waiting(db, order, purchase, user_id)), set()
-        lines = [
-            (i.item_id, i.cantidad)
-            for i in db.query(SellInCompraItem).filter(SellInCompraItem.compra_id == purchase.id)
-        ]  # nothing invoiced to compare with: the units loaded by hand stay
+        lines = list(units.items())  # nothing invoiced to compare with: the units loaded by hand stay
     else:
         header["fecha_compra"] = order.fecha_factura
         if purchase.tactical_id is None:
-            lines = [(item_id, units) for item_id, units in lines if item_id in before]
+            lines = [(i, now if i in whole else min(now, units[i])) for i, now in lines if i in units]
         elif purchase.moneda == "ARS":
             header["tipo_cambio"] = order.tipo_cambio
     if not lines:

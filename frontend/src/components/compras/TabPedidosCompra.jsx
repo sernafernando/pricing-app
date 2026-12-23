@@ -443,6 +443,7 @@ export default function TabPedidosCompra() {
   };
 
   const handleAprobar = async (pedido) => {
+    setAprobarError(null);
     // Un pedido que se devolvió para corregir trae qué pasa con cada sell in: se lee antes de aprobar.
     const sellIns = await cargarSellIns(pedido.id);
     if (sellIns?.length === 0 || sellIns?.every((s) => !s.check)) {
