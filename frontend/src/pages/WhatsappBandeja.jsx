@@ -4,6 +4,7 @@ import { MessageCircle } from 'lucide-react';
 import api from '../services/api';
 import { useAuthStore } from '../store/authStore';
 import { useDebounce } from '../hooks/useDebounce';
+import { useSSEChannel } from '../hooks/useSSEChannel';
 import ChatLista from '../components/whatsappBandeja/ChatLista';
 import { CarpetasRiel, CarpetasSelect } from '../components/whatsappBandeja/Carpetas';
 import { BANDEJA, TODOS, paramsOrganizacion } from '../components/whatsappBandeja/organizacion';
@@ -13,13 +14,20 @@ import { usePermisos } from '../contexts/PermisosContext';
 import { SeccionesMenu, SeccionesSeparadores } from '../components/whatsappBandeja/Secciones';
 import { ajustar, columnasGrilla, plegarCarpetas } from '../components/whatsappBandeja/secciones';
 import { useAncho, useEscritorio, useSecciones } from '../components/whatsappBandeja/useSecciones';
+import { LIVE_CHANNEL, mergePage, mergeRows } from '../components/whatsappBandeja/live';
+import { useLiveReader } from '../components/whatsappBandeja/useLiveReader';
 import Conversacion from '../components/whatsappBandeja/Conversacion';
 import { motivo } from '../components/whatsappBandeja/formato';
 import styles from '../components/whatsappBandeja/WhatsappBandeja.module.css';
 
 const POR_PAGINA = 50;
+const MAX_PAGINA = 100; // the most rows the API gives at once
+const LIVE_GAP_MS = 2000; // a busy inbox asks for its changed rows at most this often
 // Filters a link may open the inbox on (the backend's `filtro`).
 const FILTROS_LINK = ['mios', 'sin_responder', 'por_vincular', 'internos'];
+
+// The next page after the rows shown; a chat that moved between pages meanwhile is not shown twice.
+const agregar = (filas, pagina) => [...filas, ...pagina.filter((c) => !filas.some((f) => f.chat_id === c.chat_id))];
 
 /**
  * WhatsApp inbox (WAHA bandeja B3; owner L20-L21, artboard design/whatsapp-inbox/01): the stored chats the user may
@@ -28,6 +36,8 @@ const FILTROS_LINK = ['mios', 'sin_responder', 'por_vincular', 'internos'];
  * resizes the sections (owner 04/12), saved for him; the phone layout does not change.
  * Folders and flags (owner L6-L8): my folders beside the list like a mailbox (a select below the desktop width) and
  * the flags as filters, both combined with the line, filter and search; "Todos los chats" keeps the list as it was.
+ * Live (owner 23/12): an event names the chats with new messages and only those rows are asked for and replaced; the open
+ * chat does the same with its messages (`Conversacion`).
  * On a desktop screen the folders are one more section (owner 22/12): moved from Secciones and folded to a rail.
  */
 export default function WhatsappBandeja() {
@@ -68,7 +78,9 @@ export default function WhatsappBandeja() {
     );
   }, [chatLink, filtroLink, setSearchParams]);
   const [ahora] = useState(() => new Date());
-  const [refresco, setRefresco] = useState(0); // bumped after a change in the customer panel
+  const [ahoraLista, setAhoraLista] = useState(ahora); // the list's times follow its live changes
+  const [filaViva, setFilaViva] = useState(null); // the open chat's row, as the last event left it
+  const [refresco, setRefresco] = useState(0); // bumped after the folders or flags change
 
   const consulta = useRef(0); // bumps on every new line / filter / search
   const paginaRef = useRef(null);
@@ -103,6 +115,7 @@ export default function WhatsappBandeja() {
         if (!vigente) return;
         setDatos(data);
         setLineas(data.lineas);
+        setAhoraLista(new Date());
       })
       .catch((e) => vigente && setError(motivo(e, 'No se pudieron traer los chats.')))
       .finally(() => vigente && setCargando(false));
@@ -119,10 +132,41 @@ export default function WhatsappBandeja() {
     api
       .get('/whatsapp/chats', { params })
       // A page asked for another line, filter or search arrives late: dropped, never appended to the new list.
-      .then(({ data }) => pedido === consulta.current && setDatos((actual) => ({ ...data, items: [...actual.items, ...data.items] })))
+      .then(({ data }) => pedido === consulta.current && setDatos((actual) => ({ ...data, items: agregar(actual.items, data.items) })))
       .catch((e) => pedido === consulta.current && setError(motivo(e, 'No se pudieron traer más chats.')))
       .finally(() => pedido === consulta.current && setCargando(false));
   };
+
+  // Live: only the rows an event names (or, after a disconnection, the loaded page again), merged in place: no loading
+  // state, and the rows that did not change keep their DOM nodes. A failure is retried by the reader, without a message.
+  const leer = async ({ ids, resync }) => {
+    const pedido = consulta.current;
+    const cargadas = datos.items.length;
+    const params = resync
+      ? { ...parametros(0), limit: Math.min(MAX_PAGINA, Math.max(POR_PAGINA, cargadas)) }
+      : { ...parametros(0), limit: MAX_PAGINA, chat_ids: ids.join(',') };
+    const { data } = await api.get('/whatsapp/chats', { params });
+    if (pedido !== consulta.current) return; // another line, filter or search meanwhile: it asked for its own list
+    setDatos((actual) => ({
+      ...data,
+      items: resync
+        ? mergePage(actual.items, data.items)
+        : mergeRows(actual.items, ids, data.items, { hasMore: actual.items.length < actual.total }),
+    }));
+    setLineas(data.lineas);
+    setAhoraLista(new Date());
+    const abierta = data.items.find((c) => c.chat_id === elegido);
+    if (abierta) setFilaViva(abierta);
+  };
+  const vivo = useLiveReader({ read: leer, gapMs: LIVE_GAP_MS, ready: datos != null });
+  useSSEChannel(
+    LIVE_CHANNEL,
+    ({ data }) => {
+      if (data.resync) vivo.current.resync();
+      else vivo.current.changed(data.chats.filter((c) => c.new).map((c) => c.chat_id)); // ticks do not show in the list
+    },
+    { onOpen: () => vivo.current.resync() },
+  );
 
   // Without an open chat there is no customer panel: its column is left out so the empty conversation fills the rest.
   const anchoPagina = useAncho(paginaRef, escritorio);
@@ -172,7 +216,7 @@ export default function WhatsappBandeja() {
         elegido={elegido}
         onElegir={setElegido}
         onMas={mas}
-        ahora={ahora}
+        ahora={ahoraLista}
         acciones={
           escritorio && <SeccionesMenu secciones={secciones} visibles={visibles} onCambiar={cambiar} onRestablecer={restablecer} />
         }
@@ -186,7 +230,8 @@ export default function WhatsappBandeja() {
           key={elegido}
           chatId={elegido}
           ahora={ahora}
-          onCambio={() => setRefresco((n) => n + 1)}
+          fila={filaViva}
+          onCambio={() => vivo.current.resync()}
           onElegir={setElegido}
           onVolver={() => setElegido(null)}
           organizacion={

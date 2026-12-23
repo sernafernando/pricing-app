@@ -9,6 +9,8 @@ import { useSSE } from '../contexts/SSEContext';
  *   Receives the parsed event data: { channel, data, timestamp }
  * @param {Object} [options]
  * @param {boolean} [options.enabled=true] - Set to false to skip subscription
+ * @param {Function} [options.onOpen] - Called each time the stream opens (first connection and every reconnection):
+ *   events published while it was down are lost, so this is where to ask for what was missed.
  *
  * Usage:
  *   useSSEChannel('etiquetas:changed', () => {
@@ -18,14 +20,16 @@ import { useSSE } from '../contexts/SSEContext';
  *   useSSEChannel('notificaciones:updated', fetchNotificaciones);
  */
 export function useSSEChannel(channel, callback, options = {}) {
-  const { enabled = true } = options;
-  const { subscribe } = useSSE();
+  const { enabled = true, onOpen } = options;
+  const { subscribe, subscribeOpen } = useSSE();
   const callbackRef = useRef(callback);
+  const onOpenRef = useRef(onOpen);
 
   // Keep callback ref fresh without re-subscribing
   useEffect(() => {
     callbackRef.current = callback;
-  }, [callback]);
+    onOpenRef.current = onOpen;
+  }, [callback, onOpen]);
 
   useEffect(() => {
     if (!enabled || !channel) return;
@@ -36,4 +40,10 @@ export function useSSEChannel(channel, callback, options = {}) {
 
     return unsubscribe;
   }, [channel, enabled, subscribe]);
+
+  const listensOpen = Boolean(onOpen);
+  useEffect(() => {
+    if (!enabled || !channel || !listensOpen) return;
+    return subscribeOpen(() => onOpenRef.current?.());
+  }, [channel, enabled, listensOpen, subscribeOpen]);
 }
