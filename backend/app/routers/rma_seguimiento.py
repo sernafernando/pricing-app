@@ -19,7 +19,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session, aliased, selectinload
 
 from app.core.database import get_db
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, require_permiso
 from app.api.endpoints.productos_shared import aplicar_busqueda_productos
 from app.models.etiqueta_envio import EtiquetaEnvio
 from app.models.producto import ProductoERP, ProductoPricing
@@ -509,7 +509,7 @@ def _build_item_query(db: Session) -> object:
 # ──────────────────────────────────────────────
 
 
-@router.get("/opciones", response_model=list[OpcionResponse])
+@router.get("/opciones", dependencies=[Depends(require_permiso("rma.ver"))], response_model=list[OpcionResponse])
 def listar_opciones(
     categoria: Optional[str] = Query(None, description="Filtrar por categoría"),
     solo_activas: bool = Query(True, description="Solo opciones activas"),
@@ -525,7 +525,7 @@ def listar_opciones(
     return query.order_by(RmaSeguimientoOpcion.categoria, RmaSeguimientoOpcion.orden).all()
 
 
-@router.get("/opciones/categorias")
+@router.get("/opciones/categorias", dependencies=[Depends(require_permiso("rma.ver"))])
 def listar_categorias(
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_current_user),
@@ -593,7 +593,7 @@ def actualizar_opcion(
 # ──────────────────────────────────────────────
 
 
-@router.get("/depositos", response_model=list[DepositoResponse])
+@router.get("/depositos", dependencies=[Depends(require_permiso("rma.ver"))], response_model=list[DepositoResponse])
 def listar_depositos(
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_current_user),

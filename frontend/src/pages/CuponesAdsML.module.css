@@ -145,3 +145,49 @@
   composes: input from '../styles/forms-tesla.css';
   min-width: 12rem;
 }
+
+/* "Cupón pagado por ML": the row opens the detail of its sales. */
+.openRow {
+  cursor: pointer;
+}
+
+.openBtn {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  text-align: left;
+  color: var(--cf-accent-blue);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.paidBody {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.paidStores {
+  align-self: flex-start;
+}
+
+.paidLink {
+  color: var(--cf-accent-blue);
+}
+
+.paidItem {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+}
+
+.paidTitle {
+  color: var(--cf-text-secondary);
+}
+
+.pageInfo {
+  align-self: center;
+  font-size: var(--font-sm);
+  color: var(--cf-text-tertiary);
+}

@@ -8,6 +8,7 @@ Invented data only (the repo is public).
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import Iterator
 
 import pytest
@@ -18,7 +19,7 @@ from sqlalchemy.orm import sessionmaker
 
 from app.api.deps import get_current_user
 from app.api.endpoints import ventas_fuera_ml
-from app.core.database import get_db
+from app.core.database import get_async_db, get_db
 from tests.services import test_sell_in_out_ventas_postgres as w
 from tests.services.sell_in import _world as w_in
 
@@ -58,7 +59,10 @@ def client(engine: Engine) -> Iterator[TestClient]:
             yield session
 
     app.dependency_overrides[get_db] = db
-    app.dependency_overrides[get_current_user] = lambda: {"id": 7}
+    app.dependency_overrides[get_async_db] = db
+    app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(
+        id=7, es_superadmin=False, _permisos_cache={"ventas_fuera.ver_dashboard"}
+    )
     app.dependency_overrides[ventas_fuera_ml.alcance_sm] = lambda: None  # every seller (S2 has its own tests)
     app.dependency_overrides[ventas_fuera_ml.figuras_ocultas] = lambda: (
         frozenset()

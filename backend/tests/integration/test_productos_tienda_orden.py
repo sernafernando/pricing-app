@@ -33,7 +33,7 @@ from app.models.producto import ProductoERP, ProductoPricing
 from app.models.tb_brand import TBBrand
 from tests.costo_si_lista import costo_si_lista  # noqa: F401 (the costo SI reader's SQLite stand-in)
 
-pytestmark = pytest.mark.usefixtures("costo_si_lista")
+pytestmark = pytest.mark.usefixtures("ve_tienda", "costo_si_lista")
 
 
 ENDPOINT = "/api/productos/tienda"

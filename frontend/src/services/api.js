@@ -465,8 +465,8 @@ export const menuPersonalAPI = {
 // Sub-PM scope delegation (sub-pm-scope-marcas PR3). Non-admin titular-only
 // surface: a titular of a (marca, categoria) pair can grant/revoke sub-PMs on
 // their own pairs. `listarUsuariosPM` intentionally hits `/usuarios/pms` (NOT
-// the admin-only `/usuarios`) — it has no role gate, so it works for any
-// authenticated titular as the grant-target picker source.
+// the admin-only `/usuarios`) — it opens to the titular of any
+// pair without a permission, as the grant-target picker source.
 export const marcasPmAPI = {
   misTitularidades: () => api.get('/marcas-pm/mis-titularidades'),
   // Admin-only (ADMIN/SUPERADMIN): every (marca, categoria) pair, including

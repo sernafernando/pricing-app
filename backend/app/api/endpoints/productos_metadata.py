@@ -11,7 +11,8 @@ from typing import Optional
 from app.core.database import get_db
 from app.models.producto import ProductoERP, ProductoPricing
 from app.models.usuario import Usuario
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, require_permiso
+from app.api.endpoints._permisos_barrido import PERMISO_SINCRONIZAR
 from app.services.marcas_visibles import filter_visible_brands
 from app.services.producto_banlist_filtro import en_venta
 from app.api.endpoints.productos_shared import (  # noqa: F401
@@ -325,7 +326,7 @@ def listar_subcategorias(
     return {"categorias": [{"nombre": cat, "subcategorias": subs} for cat, subs in sorted(agrupadas.items())]}
 
 
-@router.post("/sincronizar-subcategorias")
+@router.post("/sincronizar-subcategorias", dependencies=[Depends(require_permiso(PERMISO_SINCRONIZAR))])
 def sincronizar_subcategorias_endpoint(current_user: Usuario = Depends(get_current_user)):
     """Sincroniza subcategorías desde el worker"""
     from app.scripts.sync_subcategorias import sincronizar_subcategorias

@@ -17,7 +17,13 @@ from app.models.producto import ProductoERP, ProductoPricing
 from app.models.publicacion_ml import PublicacionML
 from app.models.usuario import Usuario
 from datetime import date
-from app.api.deps import get_current_user, require_algun_permiso
+from app.api.deps import get_current_user, require_algun_permiso, require_permiso
+from app.api.endpoints._permisos_barrido import (
+    PERMISO_NOTIFICACIONES_PRECIO,
+    PERMISO_PRODUCTOS,
+    PERMISO_TIENDA,
+    PERMISOS_LISTA_PRODUCTOS,
+)
 from app.api.endpoints.pricing import PERMISOS_EDITAR_PRODUCTOS_O_TIENDA
 from app.services.envio_real_service import RangoEnvioClasica, resolver_costos_envio_batch
 from app.services.productos_sell_in_out import MarkupCompanions, parse_contextos_query, resolver_sell_in_out_batch
@@ -352,7 +358,11 @@ def construir_orden_precios_derivados(
     return joins, {"precio_gremio": expr_gremio, "precio_sugerido": expr_sugerido}
 
 
-@router.get("/productos", response_model=ProductoListResponse)
+@router.get(
+    "/productos",
+    dependencies=[Depends(require_algun_permiso(PERMISOS_LISTA_PRODUCTOS))],
+    response_model=ProductoListResponse,
+)
 def listar_productos(
     # Purchase pickers (sell-in bonus, sell-out campaigns/reparto, groups): products not for sale (PRODUCCIÓN, #2738)
     # are bought and billed too, so they are listed; banned products stay out.
@@ -1647,7 +1657,7 @@ def listar_productos(
     return ProductoListResponse(total=total, page=page, page_size=page_size, productos=productos)
 
 
-@router.get("/productos/precios-listas")
+@router.get("/productos/precios-listas", dependencies=[Depends(require_permiso(PERMISO_PRODUCTOS))])
 def listar_productos_con_precios_listas(
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=200),
@@ -2066,7 +2076,9 @@ class TiendaFindResponse(BaseModel):
     matches: list[TiendaFindMatch]
 
 
-@router.get("/productos/tienda/find", response_model=TiendaFindResponse)
+@router.get(
+    "/productos/tienda/find", dependencies=[Depends(require_permiso(PERMISO_TIENDA))], response_model=TiendaFindResponse
+)
 def buscar_en_tienda(
     find: str = Query(min_length=1, max_length=200),
     orden_campos: Optional[str] = None,
@@ -2126,7 +2138,11 @@ def buscar_en_tienda(
     )
 
 
-@router.get("/productos/tienda", response_model=ProductoTiendaListResponse)
+@router.get(
+    "/productos/tienda",
+    dependencies=[Depends(require_permiso(PERMISO_TIENDA))],
+    response_model=ProductoTiendaListResponse,
+)
 def listar_productos_tienda(
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=10000),
@@ -3091,7 +3107,9 @@ def obtener_producto(
     return producto
 
 
-@router.get("/productos/{item_id}/pricing-stored")
+@router.get(
+    "/productos/{item_id}/pricing-stored", dependencies=[Depends(require_permiso(PERMISO_NOTIFICACIONES_PRECIO))]
+)
 def obtener_precio_stored(
     item_id: int, db: Session = Depends(get_db), current_user: Usuario = Depends(get_current_user)
 ):

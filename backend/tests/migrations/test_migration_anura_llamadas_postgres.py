@@ -23,6 +23,7 @@ _REVISION = "20261212_anura_llamadas"
 POSTERIORES = {
     "anura_llamadas": {"cuenta_atendio_id", "atendio_leido_at"},
     "anura_sync_estado": {"cuentas_leidas_at"},  # 20270138
+    "anura_credencial": {"sesion_desde"},  # 20270182
 }
 
 

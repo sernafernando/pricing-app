@@ -335,7 +335,7 @@ from app.models.mcp_write import McpWriteAction, McpWritePlan
 from app.models.cliente_contacto import ClienteContacto, ClienteVendedor
 
 # Anura call history (anura-etapa1); registered for the same reason.
-from app.models.anura import AnuraCredencial, AnuraCuenta, AnuraLlamada, AnuraSyncEstado
+from app.models.anura import AnuraCredencial, AnuraCuenta, AnuraLlamada, AnuraRenovacion, AnuraSyncEstado
 from app.models.odoo_credencial import OdooCredencial, OdooSyncPendiente
 from app.models.odoo_cliente import OdooCliente
 from app.models.cliente_condicion_iva import ClienteCondicionIva, ClienteCondicionIvaHistorial
@@ -710,6 +710,7 @@ __all__ = [
     "AnuraCredencial",
     "AnuraCuenta",
     "AnuraLlamada",
+    "AnuraRenovacion",
     "AnuraSyncEstado",
     "CrmEtapa",
     "CrmOportunidad",

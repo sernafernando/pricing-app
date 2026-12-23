@@ -9,7 +9,8 @@ from pydantic import BaseModel, ConfigDict
 import logging
 
 from app.core.database import get_db
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, require_permiso
+from app.api.endpoints._permisos_barrido import PERMISO_ADMIN_PANEL
 from app.models.tb_user import TBUser
 
 router = APIRouter()
@@ -28,7 +29,11 @@ class UsuarioERPResponse(BaseModel):
     user_isactive: Optional[bool]
 
 
-@router.get("/usuarios-erp", response_model=List[UsuarioERPResponse])
+@router.get(
+    "/usuarios-erp",
+    dependencies=[Depends(require_permiso(PERMISO_ADMIN_PANEL))],
+    response_model=List[UsuarioERPResponse],
+)
 def listar_usuarios_erp(
     db: Session = Depends(get_db), current_user: dict = Depends(get_current_user), solo_activos: bool = True
 ):
@@ -48,7 +53,11 @@ def listar_usuarios_erp(
     return usuarios
 
 
-@router.get("/usuarios-erp/{user_id}", response_model=UsuarioERPResponse)
+@router.get(
+    "/usuarios-erp/{user_id}",
+    dependencies=[Depends(require_permiso(PERMISO_ADMIN_PANEL))],
+    response_model=UsuarioERPResponse,
+)
 def obtener_usuario_erp(user_id: int, db: Session = Depends(get_db), current_user: dict = Depends(get_current_user)):
     """Obtiene un usuario específico del ERP por su ID"""
     usuario = db.query(TBUser).filter(TBUser.user_id == user_id).first()

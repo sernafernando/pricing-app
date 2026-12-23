@@ -16,7 +16,8 @@ from app.models.offset_grupo_consumo import OffsetGrupoConsumo
 from app.models.offset_individual_consumo import OffsetIndividualConsumo
 from app.models.offset_grupo_filtro import OffsetGrupoFiltro
 from app.models.usuario import Usuario
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, require_permiso
+from app.api.endpoints._permisos_barrido import PERMISO_VENTAS_FUERA
 from app.api.endpoints.ventas_fuera_ml import alcance_sm, figuras_ocultas, visibles, y_alcance
 from app.services.marcas_visibles import filter_visible_brands
 from app.services.ventas_fuera_gbp.borrado_en_gbp import metrica_presente
@@ -25,7 +26,7 @@ from app.services.offset_resumen_service import (
     fetch_resumenes_individuales,
 )
 
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(require_permiso(PERMISO_VENTAS_FUERA))])
 
 
 # ============================================================================

@@ -12,12 +12,17 @@ What this pins:
 from __future__ import annotations
 
 import json
+import uuid
+from datetime import datetime
 from pathlib import Path
 
 import pytest
+from sqlalchemy import event
+from sqlalchemy.orm.attributes import set_committed_value
 
 from app.main import app
 from app.mcp import lectura, tools
+from app.models.commercial_transaction import CommercialTransaction
 from app.models.mcp_oauth import McpToolCall
 from tests.mcp.conftest import call_tool, connect, tool_text
 
@@ -1602,6 +1607,7 @@ SLICE_D_GATES = {
     "/api/ml-ads/display": _ADS,
     "/api/ml-ads/cupones": _CUPONES,
     "/api/ml-ads/cupones/campanias": _CUPONES,
+    "/api/ml-ads/cupones/pagados-ml": _CUPONES,
     "/api/ml-ads/campaigns": _ADS,
     "/api/ml-ads/contributions": _ADS,
     "/api/ml-ads/contributions/{contribution_id}/history": _ADS,
@@ -1783,3 +1789,41 @@ def test_the_rma_case_history_is_sliced_by_the_mcp(mcp_client, mcp_user, rol_adm
     assert len(ultima["items"]) == 20 and ultima["has_more"] is False
     assert "Staff Name" not in leer({})
     assert "limit" in leer({"limit": 51})
+
+
+@pytest.fixture()
+def guid_de_postgres():
+    """SQLite has no UUID type: the row is stored without its `ct_guid` and read with one, like Postgres gives it."""
+    guid = uuid.uuid4()
+
+    def _con_guid(fila, *_) -> None:
+        set_committed_value(fila, "ct_guid", guid)
+
+    for evento in ("load", "refresh"):
+        event.listen(CommercialTransaction, evento, _con_guid)
+    yield guid
+    for evento in ("load", "refresh"):
+        event.remove(CommercialTransaction, evento, _con_guid)
+
+
+def test_erp_transactions_answer_through_the_mcp_with_the_admin_panel_permission(
+    db, mcp_client, mcp_user, rol_admin, grant_permiso, guid_de_postgres
+):
+    """The assistant is their only caller: the endpoints ask for the same permission as these entries, and a stored
+    `ct_guid` (a UUID on every synced row) comes back as text."""
+    db.add(CommercialTransaction(comp_id=1, ct_transaction=7101, ct_date=datetime(2026, 12, 1)))
+    db.commit()
+    conn = connect(mcp_client, mcp_user)
+
+    def consultar(clave: str) -> dict:
+        return call_tool(mcp_client, conn.headers, lectura.CONSULTAR, {"endpoint": clave, "argumentos": {}})
+
+    assert "Sin permiso" in tool_text(consultar("commercial_transactions"))
+
+    grant_permiso(rol_admin, "admin.ver_panel")
+    filas, stats = consultar("commercial_transactions"), consultar("commercial_transactions_stats")
+
+    assert filas["isError"] is False, tool_text(filas)
+    assert f'"ct_guid":"{guid_de_postgres}"' in tool_text(filas).replace(": ", ":")
+    assert stats["isError"] is False, tool_text(stats)
+    assert '"total_transacciones":1' in tool_text(stats).replace(": ", ":")

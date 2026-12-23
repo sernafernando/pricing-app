@@ -7,8 +7,11 @@ from sqlalchemy.exc import IntegrityError
 from pydantic import BaseModel, ConfigDict
 from typing import List, Optional, Dict
 from app.services.marcas_visibles import filter_visible_brands
-from app.api.deps import get_current_user
+from app.services.permisos_service import PermisosService
+from app.api.deps import get_current_user, require_algun_permiso
+from app.api.endpoints._permisos_barrido import PERMISOS_FILTRO_PM, PERMISOS_LISTA_PMS
 from app.core.database import get_db
+from app.core.exceptions import ErrorCode, api_error
 from app.models.usuario import Usuario, RolUsuario
 from app.models.marca_pm import MarcaPM
 from app.models.marca_sub_pm import MarcaSubPM
@@ -366,7 +369,11 @@ def sincronizar_marcas(
     return SyncMarcasResponse(mensaje="Sincronización completada", pares_nuevos=pares_nuevos)
 
 
-@router.get("/pms/marcas", response_model=MarcasCategoriasListResponse)
+@router.get(
+    "/pms/marcas",
+    dependencies=[Depends(require_algun_permiso(PERMISOS_FILTRO_PM))],
+    response_model=MarcasCategoriasListResponse,
+)
 def obtener_marcas_por_pms(
     pm_ids: str, db: Session = Depends(get_db), current_user: Usuario = Depends(get_current_user)
 ) -> MarcasCategoriasListResponse:
@@ -376,7 +383,7 @@ def obtener_marcas_por_pms(
     Args:
         pm_ids: IDs de usuarios PM separados por coma (ejemplo: "1,2,3")
 
-    Acceso: Todos los usuarios autenticados
+    Acceso: quien usa el filtro de PM de Productos o Tienda
     """
     try:
         pm_ids_list = [int(pm.strip()) for pm in pm_ids.split(",")]
@@ -393,7 +400,11 @@ def obtener_marcas_por_pms(
     return MarcasCategoriasListResponse(marcas=marcas_unicas, pares=pares_list, total=len(pares_list))
 
 
-@router.get("/pms/subcategorias", response_model=SubcategoriasListResponse)
+@router.get(
+    "/pms/subcategorias",
+    dependencies=[Depends(require_algun_permiso(PERMISOS_FILTRO_PM))],
+    response_model=SubcategoriasListResponse,
+)
 def obtener_subcategorias_por_pms(
     pm_ids: str, db: Session = Depends(get_db), current_user: Usuario = Depends(get_current_user)
 ) -> SubcategoriasListResponse:
@@ -404,7 +415,7 @@ def obtener_subcategorias_por_pms(
     Args:
         pm_ids: IDs de usuarios PM separados por coma (ejemplo: "1,2,3")
 
-    Acceso: Todos los usuarios autenticados
+    Acceso: quien usa el filtro de PM de Productos o Tienda
     """
     try:
         pm_ids_list = [int(pm.strip()) for pm in pm_ids.split(",")]
@@ -438,11 +449,20 @@ def obtener_subcategorias_por_pms(
     return SubcategoriasListResponse(subcategorias=subcategorias_list, total=len(subcategorias_list))
 
 
-@router.get("/usuarios/pms", response_model=List[UsuarioPMResponse])
+def _exigir_lista_pms(db: Session = Depends(get_db), current_user: Usuario = Depends(get_current_user)) -> None:
+    """Names and emails of the users: for a screen with the PM filter, /gestion-pm, or a brand's titular, who picks a
+    sub-PM in /mis-sub-pms (that screen has no permission of its own)."""
+    if PermisosService(db).tiene_algun_permiso(current_user, PERMISOS_LISTA_PMS):
+        return
+    if db.query(MarcaPM.id).filter(MarcaPM.usuario_id == current_user.id).first() is None:
+        raise api_error(403, ErrorCode.INSUFFICIENT_PERMISSIONS, f"Requiere alguno de: {PERMISOS_LISTA_PMS}")
+
+
+@router.get("/usuarios/pms", dependencies=[Depends(_exigir_lista_pms)], response_model=List[UsuarioPMResponse])
 def listar_usuarios_pm(
     solo_con_marcas: bool = False, db: Session = Depends(get_db), current_user: Usuario = Depends(get_current_user)
 ) -> List[UsuarioPMResponse]:
-    """Lista usuarios disponibles para filtrar como PMs (todos los usuarios)."""
+    """Lista usuarios disponibles para filtrar como PMs (todos los usuarios). Acceso: `_exigir_lista_pms`."""
     if solo_con_marcas:
         usuarios_con_marcas = (
             db.query(Usuario)

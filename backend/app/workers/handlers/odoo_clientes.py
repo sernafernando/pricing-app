@@ -11,8 +11,13 @@ document (`services/clientes_alta._reconciliar_gbp`) with no transaction open, t
 - no match `PLAZO_AUSENCIA` after the claim: GBP did not create it; the claim is deleted and the document is free;
 - no match yet, or the read failed (an answer that is not GBP's customers included): retried with the Odoo backoff
   (only the error type is kept);
+- the customer is in GBP but could not be saved here: retried with the same backoff, and its number kept in the claim;
+- the claim has the number GBP gave (`clientes_alta.numero_gbp`): only that customer settles it; a read without it is
+  retried and never releases the document;
+- the `MAX_INTENTOS`-th failed read or save rings the bell once; the retries go on;
 - several matches, or one Pricing already holds: kept `incierto` and no longer retried; the
-  `usuarios.gestionar_odoo` holders get ONE bell notice (cust_ids and document type only) to check it by hand.
+  `usuarios.gestionar_odoo` holders get ONE bell notice (cust_ids and document type only) to resolve it from
+  "Nuevo cliente" (`services/clientes_alta_pendiente`).
 
 Second phase, Odoo:
 A customer is created in GBP first; when its Odoo partner could not be made right then, its `odoo_clientes` row stays
@@ -49,6 +54,9 @@ logger = logging.getLogger(__name__)
 HANDLER_NAME = "odoo.clientes"
 TIPO_AVISO = "odoo.cliente_error"
 TIPO_AVISO_ALTA = "clientes.alta_por_revisar"
+COMO_RESOLVER = "Para resolverla: Clientes → Nuevo cliente, buscá el documento y tocá Revisar en GBP."
+# `ultimo_error` of a claim whose customer GBP created but does not show.
+NO_VISIBLE = "ClienteNoVisibleEnGbp"
 # How long a claim taken by one run is hidden from another run while its GBP read is in flight.
 TOMA = timedelta(minutes=5)
 
@@ -158,25 +166,75 @@ def _leer_gbp(documento: str, creado_el: datetime) -> dict[int, Optional[int]] |
         return exc
 
 
-def _reintentar(reclamo: AltaClienteEnCurso, ahora: datetime, error: Optional[str]) -> str:
+def _avisar_alta(db, mensaje: str) -> None:
+    crear_notificaciones_para_permisos(
+        db,
+        permisos_requeridos=[PERMISO_GESTIONAR],
+        tipo=TIPO_AVISO_ALTA,
+        mensaje=mensaje,
+        severidad=SeveridadNotificacion.WARNING,
+    )
+
+
+def _tipo_documento(reclamo: AltaClienteEnCurso) -> str:
+    return (reclamo.datos or {}).get("documento_tipo") or "documento"
+
+
+def _reintentar(db, reclamo: AltaClienteEnCurso, ahora: datetime, error: Optional[str]) -> str:
     reclamo.intentos = int(reclamo.intentos or 0) + 1
     reclamo.proximo_intento_el = ahora + backoff(reclamo.intentos)
     reclamo.ultimo_error = error
+    if error is not None and reclamo.intentos == MAX_INTENTOS:
+        _avisar_alta(
+            db,
+            f"Un alta de cliente ({_tipo_documento(reclamo)}) sigue sin confirmarse tras {reclamo.intentos} intentos "
+            f"({error}). Se sigue reintentando; mientras tanto ese documento no se puede volver a dar de alta. "
+            f"{COMO_RESOLVER}",
+        )
     return PENDIENTE
 
 
-def _aplicar_alta(documento: str, encontrados: dict[int, Optional[int]] | Exception, ahora: datetime) -> Optional[str]:
+def _vigente(db, documento: str, creado_el: datetime) -> Optional[AltaClienteEnCurso]:
+    """The claim this run read GBP for, locked; None when it was settled meanwhile, even if a new create took the
+    document since (a person can settle it from the screen)."""
+    reclamo = db.get(AltaClienteEnCurso, documento, populate_existing=True, with_for_update=True)
+    if reclamo is None or reclamo.estado != ALTA_INCIERTA or reclamo.creado_el != creado_el:
+        return None
+    return reclamo
+
+
+def _cobrar_alta(
+    documento: str, creado_el: datetime, encontrados: dict[int, Optional[int]] | Exception, exc: Exception
+) -> None:
+    """Charge a failed save to its claim (error type only) and keep the number GBP showed, in its own transaction."""
+    try:
+        with get_background_db() as db:
+            reclamo = _vigente(db, documento, creado_el)
+            if reclamo is not None:
+                if not isinstance(encontrados, Exception):
+                    cust_id = servicio_alta.confirmable(db, servicio_alta.solo_el_creado(reclamo, encontrados))
+                    if cust_id is not None:
+                        servicio_alta.recordar_numero_gbp(reclamo, cust_id)
+                _reintentar(db, reclamo, datetime.now(timezone.utc), _descripcion_error(exc))
+    except Exception as fallo:  # noqa: BLE001 - the claim is due again after TOMA anyway
+        logger.error("%s: lost GBP create failure not recorded: %s", HANDLER_NAME, _descripcion_error(fallo))
+
+
+def _aplicar_alta(
+    documento: str, creado_el: datetime, encontrados: dict[int, Optional[int]] | Exception, ahora: datetime
+) -> Optional[str]:
     """Settle a claim from its GBP read, in one short transaction (module docstring); None when it was settled
     meanwhile."""
     with get_background_db() as db:
-        reclamo = db.get(AltaClienteEnCurso, documento)
-        if reclamo is None or reclamo.estado != ALTA_INCIERTA:
+        reclamo = _vigente(db, documento, creado_el)
+        if reclamo is None:
             return None
         if isinstance(encontrados, Exception):
-            return _reintentar(reclamo, ahora, _descripcion_error(encontrados))
+            return _reintentar(db, reclamo, ahora, _descripcion_error(encontrados))
+        encontrados = servicio_alta.solo_el_creado(reclamo, encontrados)
         cust_id = servicio_alta.confirmable(db, encontrados)
         if cust_id is not None:
-            alta = servicio_alta.AltaValida(**reclamo.datos)
+            alta = servicio_alta.alta_del_reclamo(reclamo)
             servicio_alta.agregar_cliente(db, alta, cust_id, reclamo.creado_por_usuario_id, ahora)
             partner.notificar(db)
             logger.info(
@@ -184,25 +242,21 @@ def _aplicar_alta(documento: str, encontrados: dict[int, Optional[int]] | Except
             )
             return CONFIRMADA
         if not encontrados:
+            if servicio_alta.numero_gbp(reclamo) is not None:
+                return _reintentar(db, reclamo, ahora, NO_VISIBLE)
             if ahora - servicio_alta.como_utc(reclamo.creado_el) >= servicio_alta.PLAZO_AUSENCIA:
                 db.delete(reclamo)
                 logger.info("%s: lost GBP create confirmed absent, document released", HANDLER_NAME)
                 return AUSENTE
-            return _reintentar(reclamo, ahora, None)
+            return _reintentar(db, reclamo, ahora, None)
         reclamo.proximo_intento_el = None
         reclamo.ultimo_error = "RevisionManual"
-        tipo = (reclamo.datos or {}).get("documento_tipo") or "documento"
         numeros = ", ".join(str(c) for c in sorted(encontrados))
-        crear_notificaciones_para_permisos(
+        _avisar_alta(
             db,
-            permisos_requeridos=[PERMISO_GESTIONAR],
-            tipo=TIPO_AVISO_ALTA,
-            mensaje=(
-                f"No se pudo confirmar solo un alta de cliente ({tipo}) cuya respuesta de GBP se perdió: hay que "
-                f"revisarla a mano. Clientes de GBP con ese documento: {numeros}. Hasta resolverla, ese documento "
-                "no se puede volver a dar de alta."
-            ),
-            severidad=SeveridadNotificacion.WARNING,
+            f"No se pudo confirmar solo un alta de cliente ({_tipo_documento(reclamo)}) cuya respuesta de GBP se "
+            f"perdió: hay que revisarla a mano. Clientes de GBP con ese documento: {numeros}. Hasta resolverla, ese "
+            f"documento no se puede volver a dar de alta. {COMO_RESOLVER}",
         )
         logger.warning("%s: lost GBP create needs a manual check (%s matches)", HANDLER_NAME, len(encontrados))
         return A_REVISAR
@@ -220,9 +274,10 @@ def _confirmar_altas(ctx: WorkerContext) -> dict[str, int]:
             continue
         encontrados = _leer_gbp(documento, creado_el)
         try:
-            resultado = _aplicar_alta(documento, encontrados, datetime.now(timezone.utc))
-        except Exception as exc:  # noqa: BLE001 - one claim's failure never stops the queue; retried after TOMA
+            resultado = _aplicar_alta(documento, creado_el, encontrados, datetime.now(timezone.utc))
+        except Exception as exc:  # noqa: BLE001 - one claim's failure never stops the queue
             logger.warning("%s: lost GBP create not settled: %s", HANDLER_NAME, _descripcion_error(exc))
+            _cobrar_alta(documento, creado_el, encontrados, exc)
             resultado = PENDIENTE
         if resultado is not None:
             conteo[resultado] += 1

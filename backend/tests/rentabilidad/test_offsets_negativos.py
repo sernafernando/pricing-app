@@ -23,6 +23,7 @@ def _ve_todos_los_vendedores(rol_admin, grant_permiso) -> None:
     # The old Métricas ML screen's API (/rentabilidad, /dashboard-ml) with its cost, and Tienda Nube's Rentabilidad tab.
     for codigo in (
         "ventas_ml.ver_dashboard",
+        "ventas_fuera.ver_dashboard",
         "ventas_ml.ver_rentabilidad",
         "ventas_tn.ver_dashboard",
         "ventas_tn.ver_ganancia",

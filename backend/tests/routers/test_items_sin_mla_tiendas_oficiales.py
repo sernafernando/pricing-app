@@ -6,7 +6,8 @@ from __future__ import annotations
 from app.models.ml_tienda_oficial import MlTiendaOficial
 
 
-def test_serves_active_stores_from_the_table_in_order(db, client, auth_headers) -> None:
+def test_serves_active_stores_from_the_table_in_order(db, client, auth_headers, rol_ventas, grant_permiso) -> None:
+    grant_permiso(rol_ventas, "admin.ver_items_sin_mla")
     db.add_all(
         [
             MlTiendaOficial(store_id=20, nombre="Segunda", orden=2),

@@ -14,7 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session, joinedload
 
 from app.core.database import get_db
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, require_permiso
 from app.models.rrhh_empleado import RRHHEmpleado
 from app.models.rrhh_sancion import (
     RRHHSancion,
@@ -209,7 +209,7 @@ def _sancion_to_response(s: RRHHSancion) -> SancionResponse:
 # ──────────────────────────────────────────────
 
 
-@router.get("/sanciones/placeholders")
+@router.get("/sanciones/placeholders", dependencies=[Depends(require_permiso("rrhh.ver"))])
 def get_placeholders_sancion(
     current_user: Usuario = Depends(get_current_user),
 ) -> dict[str, str]:

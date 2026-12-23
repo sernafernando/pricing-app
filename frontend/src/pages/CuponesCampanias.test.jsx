@@ -231,6 +231,30 @@ describe('CuponesCampanias', () => {
     expect(screen.queryByText(/fuera de las columnas/)).not.toBeInTheDocument();
   });
 
+  it('opens the sales behind "Cupón pagado por ML" by clicking anywhere on its row, or from the keyboard', async () => {
+    const detail = { page: 1, page_size: 50, total: 0, stores: [], sales: [] };
+    api.get.mockImplementation((url) =>
+      Promise.resolve({ data: url === '/ml-ads/cupones/pagados-ml' ? detail : REPORT }),
+    );
+    render(<CuponesCampanias desde="2026-12-01" hasta="2026-12-31" />);
+    await screen.findByText('Recompra', { selector: 'td > span > span' });
+    const opened = () => api.get.mock.calls.filter(([url]) => url === '/ml-ads/cupones/pagados-ml');
+
+    await userEvent.click(within(row('Cupón pagado por ML')).getByRole('cell', { name: '$ 100.000,00' }));
+    expect(await screen.findByRole('heading', { name: 'Cupón pagado por ML' })).toBeInTheDocument();
+    expect(opened()).toHaveLength(1);
+    expect(opened()[0][1].params).toMatchObject({ desde: '2026-12-01', hasta: '2026-12-31', tienda: 'TP-Link' });
+    await userEvent.click(screen.getByRole('button', { name: 'Cerrar' }));
+    expect(screen.queryByRole('heading', { name: 'Cupón pagado por ML' })).not.toBeInTheDocument();
+
+    screen.getByRole('button', { name: 'Cupón pagado por ML' }).focus();
+    await userEvent.keyboard('{Enter}');
+    expect(await screen.findByRole('heading', { name: 'Cupón pagado por ML' })).toBeInTheDocument();
+    expect(opened()).toHaveLength(2);
+    // Only that row opens something.
+    expect(within(row('Sin asignar')).queryByRole('button')).not.toBeInTheDocument();
+  });
+
   it('says so when no campaign ran in the range', async () => {
     api.get.mockResolvedValue({
       data: { ...REPORT, campaigns: [], pending: [], por_regla_orders: 0, devueltas_orders: 0, sections: [] },

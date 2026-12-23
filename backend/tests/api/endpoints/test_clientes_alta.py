@@ -196,6 +196,8 @@ class TestPermiso:
             ("get", f"{URL}/buscar?documento=123"),
             ("get", f"{URL}/padron?documento=12345678"),
             ("post", URL),
+            ("post", f"{URL}/pendiente/revisar"),
+            ("post", f"{URL}/pendiente/resolver"),
         ],
     )
     def test_every_route_needs_clientes_crear(self, client, auth_headers, metodo, ruta, gbp) -> None:
@@ -251,6 +253,7 @@ class TestOpciones:
             ],
             "condicion_fiscal_dni": 2,
             "habilitada": False,
+            "largos": {"nombre": 100, "direccion": 500, "localidad": 255, "codigo_postal": 20, "telefono": 100},
             # Every enabled person, by name; this creator has no seller and picks one.
             "vendedores": [
                 {"sm_id": OTRO, "nombre": "Ana Otra"},
@@ -293,6 +296,7 @@ class TestBuscar:
         assert r.status_code == 200, r.text
         assert r.json() == {
             "documento": "20123456789",
+            "alta_pendiente": False,
             "existentes": [
                 {"cust_id": 10, "nombre": "Cliente Pricing", "documento": "20123456789"},
                 {"cust_id": 11, "nombre": "CLIENTE DUPLICADO GBP", "documento": "20123456789"},
@@ -304,7 +308,7 @@ class TestBuscar:
         r = client.get(f"{URL}/buscar", params={"documento": "99.999.999"}, headers=auth_headers)
 
         assert r.status_code == 200, r.text
-        assert r.json() == {"documento": "99999999", "existentes": []}
+        assert r.json() == {"documento": "99999999", "existentes": [], "alta_pendiente": False}
 
     def test_at_most_20(self, client, db, auth_headers, con_permiso) -> None:
         db.add_all(
@@ -340,6 +344,11 @@ class TestValidacion:
             ({"documento_tipo": "CUIT", "documento": "20-1234567-9"}, "El CUIT tiene que tener 11 dígitos."),
             ({"documento_tipo": "CUIL", "documento": "201234567890"}, "El CUIL tiene que tener 11 dígitos."),
             ({"email": "no-es-un-mail"}, "El email no es válido."),
+            # Longer than Pricing's columns: GBP would create it and the local save would fail (review #2829 R5-2).
+            ({"codigo_postal": "1" * 21}, "El código postal puede tener hasta 20 caracteres."),
+            ({"telefono": "1" * 101}, "El teléfono puede tener hasta 100 caracteres."),
+            ({"direccion": "x" * 501}, "La dirección puede tener hasta 500 caracteres."),
+            ({"localidad": "x" * 256}, "La localidad puede tener hasta 255 caracteres."),
             ({"condicion_fiscal_id": None}, "La condición fiscal es obligatoria."),
             ({"condicion_fiscal_id": 99}, "La condición fiscal no existe."),
             ({"provincia_id": 55001}, "La provincia no existe."),
@@ -354,6 +363,19 @@ class TestValidacion:
         assert r.json() == {"codigo": "datos_invalidos", "detail": mensaje}
         assert gbp.altas == [] and odoo.llamadas == []
         _nada_escrito(db)
+
+    def test_the_longest_values_that_fit_are_created_as_typed(
+        self, client, db, auth_headers, con_permiso, catalogos, habilitada, gbp, odoo
+    ) -> None:
+        largos = {"codigo_postal": "1" * 20, "telefono": "1" * 100, "direccion": "x" * 500, "localidad": "y" * 255}
+
+        # The spaces around a value are not part of it.
+        r = client.post(URL, json=_cuerpo(**{k: f" {v} " for k, v in largos.items()}), headers=auth_headers)
+
+        assert r.status_code == 201, r.text
+        fila = db.get(OdooCliente, NUEVO)
+        assert {campo: getattr(fila, campo) for campo in largos} == largos
+        assert {campo: getattr(gbp.altas[0], campo) for campo in largos} == largos
 
     @pytest.mark.parametrize("falta", ["direccion", "localidad", "codigo_postal", "provincia_id"])
     def test_shipping_needs_street_city_zip_and_province(

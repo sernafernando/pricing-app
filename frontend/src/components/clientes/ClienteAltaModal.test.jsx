@@ -27,6 +27,7 @@ const OPCIONES = {
     { state_id: 5, state_desc: 'Córdoba' },
   ],
   condicion_fiscal_dni: 2,
+  largos: { nombre: 100, direccion: 500, localidad: 255, codigo_postal: 20, telefono: 100 },
   habilitada: true,
   vendedores: [
     { sm_id: 10, nombre: 'Ana Otra' },
@@ -39,18 +40,20 @@ const OPCIONES = {
 let opciones;
 let existentes;
 let padron;
+let altaPendiente;
 
 const errorHttp = (status, data) => Object.assign(new Error(`HTTP ${status}`), { response: { status, data } });
 
 beforeEach(() => {
   opciones = { ...OPCIONES };
   existentes = [];
+  altaPendiente = false;
   padron = { personas: [], motivo: 'ARCA no tiene datos para ese DNI. Cargalos a mano.' };
   api.get.mockReset().mockImplementation((url, config) => {
     if (url === '/clientes/alta/opciones') return Promise.resolve({ data: opciones });
     if (url === '/clientes/alta/buscar') {
       const documento = String(config?.params?.documento ?? '').replace(/\D/g, '');
-      return Promise.resolve({ data: { documento, existentes } });
+      return Promise.resolve({ data: { documento, existentes, alta_pendiente: altaPendiente } });
     }
     if (url === '/clientes/alta/padron') {
       if (padron instanceof Error) return Promise.reject(padron);
@@ -478,5 +481,177 @@ describe('ClienteAltaModal DNI prefill from ARCA A13', () => {
 
     expect(await screen.findByLabelText('Calle y número')).toHaveValue('CALLE INVENTADA 742');
     expect(screen.getByLabelText('Nombre')).toHaveValue('Ana');
+  });
+});
+
+describe('ClienteAltaModal: lengths', () => {
+  it.each([
+    ['Código postal', '1'.repeat(21), 'El código postal puede tener hasta 20 caracteres.'],
+    ['Teléfono', '1'.repeat(101), 'El teléfono puede tener hasta 100 caracteres.'],
+    ['Calle y número', 'x'.repeat(501), 'La dirección puede tener hasta 500 caracteres.'],
+    ['Localidad', 'x'.repeat(256), 'La localidad puede tener hasta 255 caracteres.'],
+  ])('refuses a too long %s before calling the backend', async (campo, valor, mensaje) => {
+    const user = userEvent.setup();
+    renderModal({ inicial: { nombre: 'Ana Prueba' } });
+    await buscar(user);
+    await user.click(await screen.findByLabelText(campo));
+    await user.paste(valor);
+    await user.click(screen.getByRole('button', { name: 'Crear cliente' }));
+
+    expect(screen.getByRole('alert')).toHaveTextContent(mensaje);
+    expect(api.post).not.toHaveBeenCalled();
+  });
+
+  it('does not count the spaces around the value', async () => {
+    const user = userEvent.setup();
+    renderModal({ inicial: { nombre: 'Ana Prueba' } });
+    await buscar(user);
+    await user.click(await screen.findByLabelText('Código postal'));
+    await user.paste(` ${'1'.repeat(20)} `);
+    await user.click(screen.getByRole('button', { name: 'Crear cliente' }));
+
+    expect(api.post).toHaveBeenCalledWith('/clientes/alta', expect.objectContaining({ codigo_postal: '1'.repeat(20) }));
+  });
+});
+
+describe('ClienteAltaModal: a create to be confirmed in GBP', () => {
+  const REVISAR = '/clientes/alta/pendiente/revisar';
+  const RESOLVER = '/clientes/alta/pendiente/resolver';
+  const CLIENTE = { cust_id: 90001, nombre: 'Ana Prueba', documento: '30111222', odoo_estado: 'pendiente' };
+  let revision;
+
+  beforeEach(() => {
+    revision = { documento: '30111222', coincidencias: [], puede_liberar: true, minutos_para_liberar: 0 };
+    api.post.mockImplementation((url, cuerpo) => {
+      if (url === REVISAR) return Promise.resolve({ data: revision });
+      if (url === RESOLVER) {
+        const vincular = cuerpo.accion === 'vincular';
+        return Promise.resolve({
+          data: vincular ? { resultado: 'vinculado', cliente: CLIENTE } : { resultado: 'liberado', cliente: null },
+        });
+      }
+      return Promise.reject(new Error(`unexpected POST ${url}`));
+    });
+  });
+
+  it('the search shows it instead of the form, and the chosen GBP customer is linked', async () => {
+    altaPendiente = true;
+    revision = {
+      ...revision,
+      puede_liberar: false,
+      coincidencias: [
+        { cust_id: 90001, nombre: 'ANA PRUEBA', en_pricing: false },
+        { cust_id: 90002, nombre: 'ANA P', en_pricing: true },
+      ],
+    };
+    const user = userEvent.setup();
+    const { onCreated } = renderModal();
+    await buscar(user);
+
+    expect(await screen.findByText(/sin confirmar en GBP/)).toBeInTheDocument();
+    expect(screen.queryByLabelText('Nombre')).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Revisar en GBP' }));
+
+    expect(api.post).toHaveBeenCalledWith(REVISAR, { documento: '30111222' });
+    expect(await screen.findByText(/ya está en Pricing/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Liberar documento' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Vincular N° 90001' }));
+
+    expect(api.post).toHaveBeenCalledWith(RESOLVER, { documento: '30111222', accion: 'vincular', cust_id: 90001 });
+    expect(await screen.findByText(/Cliente vinculado/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Ver ficha' })).toHaveAttribute('href', '/clientes?cliente=90001');
+    expect(onCreated).toHaveBeenCalledWith(CLIENTE);
+  });
+
+  it('releasing goes on to the form', async () => {
+    altaPendiente = true;
+    const user = userEvent.setup();
+    renderModal();
+    await buscar(user);
+    await user.click(await screen.findByRole('button', { name: 'Revisar en GBP' }));
+    altaPendiente = false;
+    await user.click(await screen.findByRole('button', { name: 'Liberar documento' }));
+
+    expect(api.post).toHaveBeenCalledWith(RESOLVER, { documento: '30111222', accion: 'liberar' });
+    expect(await screen.findByLabelText('Nombre')).toBeInTheDocument();
+  });
+
+  it('cannot release while GBP may still be creating it', async () => {
+    altaPendiente = true;
+    revision = { ...revision, puede_liberar: false, minutos_para_liberar: 12 };
+    const user = userEvent.setup();
+    renderModal();
+    await buscar(user);
+    await user.click(await screen.findByRole('button', { name: 'Revisar en GBP' }));
+
+    expect(await screen.findByText(/Se puede liberar en 12 min/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Liberar documento' })).toBeNull();
+  });
+
+  it('never offers to release a customer GBP gave a number to', async () => {
+    altaPendiente = true;
+    revision = { ...revision, puede_liberar: false, cust_id_gbp: 90001 };
+    const user = userEvent.setup();
+    renderModal();
+    await buscar(user);
+    await user.click(await screen.findByRole('button', { name: 'Revisar en GBP' }));
+
+    expect(await screen.findByText(/GBP creó este cliente con el N° 90001/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Liberar|Vincular/ })).toBeNull();
+  });
+
+  it('shows the reason and offers nothing when GBP does not answer', async () => {
+    altaPendiente = true;
+    api.post.mockRejectedValue(errorHttp(503, { codigo: 'gbp_sin_lectura', detail: 'GBP no respondió bien' }));
+    const user = userEvent.setup();
+    renderModal();
+    await buscar(user);
+    await user.click(await screen.findByRole('button', { name: 'Revisar en GBP' }));
+
+    expect(await screen.findByText('GBP no respondió bien')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Liberar|Vincular/ })).toBeNull();
+  });
+
+  it.each([
+    [500, 'registro_local_fallido'],
+    [503, 'gbp_incierto'],
+    [409, 'alta_por_confirmar'],
+  ])('a create answering %s %s shows it and cannot be sent again', async (status, codigo) => {
+    api.post.mockRejectedValue(errorHttp(status, { codigo, detail: 'Se creó en GBP con el número 90001' }));
+    const user = userEvent.setup();
+    renderModal({ inicial: { nombre: 'Ana Prueba' } });
+    await buscar(user);
+    await user.click(await screen.findByRole('button', { name: 'Crear cliente' }));
+
+    expect(await screen.findByText('Se creó en GBP con el número 90001')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Revisar en GBP' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Crear cliente' })).toBeNull();
+  });
+
+  it('the document cannot change while GBP is being asked', async () => {
+    altaPendiente = true;
+    let responder;
+    api.post.mockImplementation(() => new Promise((resolve) => (responder = resolve)));
+    const user = userEvent.setup();
+    renderModal();
+    await buscar(user);
+    await user.click(await screen.findByRole('button', { name: 'Revisar en GBP' }));
+
+    expect(screen.getByLabelText('Número de documento')).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Buscar' })).toBeDisabled();
+    responder({ data: revision });
+    expect(await screen.findByRole('button', { name: 'Liberar documento' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Número de documento')).toBeEnabled();
+  });
+
+  it('typing another document hides it', async () => {
+    altaPendiente = true;
+    const user = userEvent.setup();
+    renderModal();
+    await buscar(user);
+    await screen.findByRole('button', { name: 'Revisar en GBP' });
+    await user.type(screen.getByLabelText('Número de documento'), '9');
+
+    expect(screen.queryByRole('button', { name: 'Revisar en GBP' })).toBeNull();
   });
 });

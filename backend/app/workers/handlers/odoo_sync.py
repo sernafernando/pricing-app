@@ -48,7 +48,8 @@ def _configurado() -> bool:
 
 
 def backoff(intentos: int) -> timedelta:
-    return min(timedelta(minutes=2**intentos), BACKOFF_MAXIMO)
+    # The exponent is capped too: a claim retried for days would overflow timedelta (review #2829 R5-4).
+    return min(timedelta(minutes=2 ** min(intentos, 20)), BACKOFF_MAXIMO)
 
 
 def _descripcion_error(exc: Exception) -> str:

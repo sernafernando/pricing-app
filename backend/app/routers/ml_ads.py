@@ -27,7 +27,9 @@ writes are the brand contributions the team loads and the manual pick of a coupo
   payment statuses, dated by approval); fully refunded ones come apart (`refunded_*`, `devueltas_orders`).
   `POST /ml-ads/cupones/asignaciones` records a manual pick (S8) and also needs `ml_metricas.gestionar_aportes_ads`;
   it writes only `ml_coupon_assignments`.
-- The two coupon reads above live on `cupones_router`, gated by their own `ml_ads.ver_cupones` alone (owner 21/12:
+- `GET /ml-ads/cupones/pagados-ml`: the sales behind the campaigns table's "Cupón pagado por ML" row (owner 22/12), per
+  store and paginated, with the ones whose store is not known apart.
+- The three coupon reads above live on `cupones_router`, gated by their own `ml_ads.ver_cupones` alone (owner 21/12:
   "tp-link no carga nada"): the TP-Link role reads its store's coupons without the rest of ML Ads nor
   `ml_metricas.ver_ganancia`, and a TP-Link-only user never gets the brands' `aportes` nor the `net_amount` they leave.
   Everything else here, the pick included, keeps `ml_ads.ver` + `ml_metricas.ver_ganancia`.
@@ -69,6 +71,7 @@ from app.models.usuario import Usuario
 from app.services import tplink_solo
 from app.services.ml_ads import contributions, cupones, read
 from app.services.ml_ads.iva import amount_without_iva
+from app.services.ml_coupon_campaigns import ml_paid
 from app.services.ml_coupon_campaigns import report as coupon_report
 from app.services.permisos_modulos import PERMISO_ML_ADS, PERMISO_ML_ADS_CUPONES
 from app.services.permisos_service import PermisosService
@@ -557,6 +560,36 @@ def _section_row(row: coupon_report.SectionRow) -> CouponSectionRowOut:
     return CouponSectionRowOut(**{**asdict(row), "amount": _money(row.amount), "gross": _money(row.gross)})
 
 
+class PaidByMlItemOut(BaseModel):
+    item_id: str
+    title: Optional[str]
+
+
+class PaidByMlSaleOut(BaseModel):
+    order_id: int
+    sold_at: datetime  # the payment's accreditation, as every coupon sale is dated
+    tienda: Optional[str]  # None: no known store, or items of more than one
+    gross: float
+    units: int
+    items: list[PaidByMlItemOut]
+
+
+class PaidByMlStoreOut(BaseModel):
+    tienda: Optional[str]
+    orders: int
+    gross: float
+
+
+class PaidByMlOut(BaseModel):
+    desde: date
+    hasta: date
+    page: int
+    page_size: int
+    total: int  # the sales of the store asked for, on every page
+    stores: list[PaidByMlStoreOut]  # every store the user sees, whatever store is asked
+    sales: list[PaidByMlSaleOut]
+
+
 class CouponPickIn(BaseModel):
     order_id: int
     # -1: a line built from the payment's `coupon_fee` alone (ML never gave the order's discounts), one per item.
@@ -682,6 +715,41 @@ def get_coupon_campaigns(
             )
             for section in got.sections
         ],
+    )
+
+
+@cupones_router.get("/cupones/pagados-ml", response_model=PaidByMlOut)
+def get_coupons_paid_by_ml(
+    desde: date = Query(..., description="Sale day from (accreditation)"),
+    hasta: date = Query(..., description="Sale day to (accreditation)"),
+    tienda: Optional[str] = Query(None, max_length=100, description="Only this store's sales"),
+    sin_tienda: bool = Query(False, description="Only the sales whose store is not known (wins over `tienda`)"),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(50, ge=1, le=100),
+    user: Usuario = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> PaidByMlOut:
+    """The sales of the campaigns table's "Cupón pagado por ML" row (a coupon with no `coupon_fee`), newest first: order,
+    day, publications, store and gross. With no store filter, every sale. A TP-Link-only user (`tplink.solo`) gets only
+    the TP-Link store's, never one of unknown store, whatever it asks. Report only."""
+    if desde > hasta:
+        raise _unprocessable("desde", "desde must not be after hasta")
+    if (hasta - desde).days + 1 > MAX_DAYS:
+        raise _unprocessable("hasta", f"the range is at most {MAX_DAYS} days")
+    only = _locked_tienda(db, user)
+    if only is None:
+        _require_every_store(db, user)
+    got = ml_paid.ml_paid_detail(
+        db, desde, hasta, only=only, tienda=tienda, sin_tienda=sin_tienda, page=page, page_size=page_size
+    )
+    return PaidByMlOut(
+        desde=desde,
+        hasta=hasta,
+        page=page,
+        page_size=page_size,
+        total=got.total,
+        stores=[PaidByMlStoreOut(tienda=s.tienda, orders=s.orders, gross=_money(s.gross)) for s in got.stores],
+        sales=[PaidByMlSaleOut(**{**asdict(s), "gross": _money(s.gross)}) for s in got.sales],
     )
 
 

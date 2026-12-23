@@ -35,7 +35,6 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.database import release_connection
-from app.models.odoo_cliente import OdooCliente
 from app.models.tn_order import TnOrder
 from app.models.tn_order_gbp import TnOrderGbp
 from app.schemas.clientes_alta import AltaClienteIn
@@ -54,12 +53,6 @@ from app.services.odoo import clientes as partner
 logger = logging.getLogger(__name__)
 
 MATCH_SOURCE = "alta_tn"
-# The buyer's free text the alta does not limit, cut to its column (`tb_customer` has the same lengths): longer text
-# would be created in GBP and then fail to be saved here.
-LARGOS = {
-    campo: OdooCliente.__table__.c[campo].type.length
-    for campo in ("direccion", "localidad", "codigo_postal", "telefono")
-}
 
 
 class ClienteTnError(RuntimeError):
@@ -77,7 +70,9 @@ def _texto(valor: Any) -> str | None:
 
 
 def _recortar(datos: AltaClienteIn) -> AltaClienteIn:
-    return datos.model_copy(update={campo: (getattr(datos, campo) or "")[:largo] for campo, largo in LARGOS.items()})
+    """The buyer's text cut to Pricing's columns: the alta refuses longer text, and nobody is there to shorten it."""
+    largos = clientes_alta.LARGOS
+    return datos.model_copy(update={campo: (getattr(datos, campo) or "")[:largo] for campo, largo in largos.items()})
 
 
 def _documento(order: TnOrder) -> str:
@@ -223,7 +218,7 @@ async def crear_cliente_para_pedido(db: Session, order: TnOrder, sm_id: int, now
             tn_order_id,
             type(error).__name__,
         )
-        clientes_alta.marcar_incierto(db, alta.documento, error)
+        clientes_alta.marcar_incierto(db, alta.documento, error, cust_id)
         raise ClienteTnError("registro_local_fallido") from error
     logger.info("tn_pedidos_gbp: created cust_id %s for TN order %s", cust_id, tn_order_id)
     return cust_id

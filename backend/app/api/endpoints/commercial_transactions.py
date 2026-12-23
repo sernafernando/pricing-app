@@ -12,7 +12,8 @@ from pydantic import BaseModel, ConfigDict
 
 from app.core.database import get_db, get_async_db
 from app.models.commercial_transaction import CommercialTransaction
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, require_permiso
+from app.api.endpoints._permisos_barrido import PERMISO_ADMIN_PANEL, PERMISO_SINCRONIZAR
 
 logger = logging.getLogger(__name__)
 
@@ -28,7 +29,7 @@ class CommercialTransactionResponse(BaseModel):
     cust_id: Optional[int]
     ct_total: Optional[Decimal]
     ct_subtotal: Optional[Decimal]
-    ct_guid: Optional[str]
+    ct_guid: Optional[uuid.UUID]
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -41,7 +42,7 @@ class SyncCommercialTransactionsRequest(BaseModel):
 # Endpoints
 
 
-@router.post("/commercial-transactions/sync")
+@router.post("/commercial-transactions/sync", dependencies=[Depends(require_permiso(PERMISO_SINCRONIZAR))])
 async def sync_commercial_transactions(
     request: SyncCommercialTransactionsRequest,
     db: Session = Depends(get_async_db),
@@ -266,7 +267,11 @@ async def sync_commercial_transactions(
         raise HTTPException(status_code=500, detail=f"Error en sincronización: {str(e)}")
 
 
-@router.get("/commercial-transactions", response_model=List[CommercialTransactionResponse])
+@router.get(
+    "/commercial-transactions",
+    dependencies=[Depends(require_permiso(PERMISO_ADMIN_PANEL))],
+    response_model=List[CommercialTransactionResponse],
+)
 def get_commercial_transactions(
     from_date: Optional[str] = Query(None),
     to_date: Optional[str] = Query(None),
@@ -300,7 +305,7 @@ def get_commercial_transactions(
     return transactions
 
 
-@router.get("/commercial-transactions/stats")
+@router.get("/commercial-transactions/stats", dependencies=[Depends(require_permiso(PERMISO_ADMIN_PANEL))])
 def get_commercial_transactions_stats(
     from_date: Optional[str] = Query(None),
     to_date: Optional[str] = Query(None),
