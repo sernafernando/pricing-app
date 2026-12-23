@@ -38,10 +38,20 @@ class OdooClientesCargaHandler:
     own_thread = True
     deadline_seconds = 900
 
+    def __init__(self) -> None:
+        self._refused: set[int] = set()
+
     def run(self, ctx: WorkerContext) -> JobResult:
         with get_background_db() as db:
             if not load.is_on(db):
                 return JobResult(success=True, detail={"skipped": "first load not done"})
+
+        def keep_going() -> bool:
+            if datetime.now(UTC) >= ctx.deadline or ctx.stop_requested():
+                return False
+            with get_background_db() as db:  # turned off, or a load undone, while this ran
+                return load.is_on(db)
+
         now = datetime.now(ZoneInfo(BUSINESS_TIMEZONE))
         if BACKUPS[0] <= now.time() < BACKUPS[1]:
             return JobResult(success=True, detail={"skipped": "backups"})
@@ -49,7 +59,8 @@ class OdooClientesCargaHandler:
             summary = load.run(
                 apply=True,
                 verify=now.hour == VERIFY_HOUR,
-                keep_going=lambda: datetime.now(UTC) < ctx.deadline and not ctx.stop_requested(),
+                turns_on=False,
+                keep_going=keep_going,
             )
         except load.AnotherRun:
             return JobResult(success=True, detail={"skipped": "locked"})
@@ -63,8 +74,11 @@ class OdooClientesCargaHandler:
             logger.warning("%s: %s", self.name, exc)
             return JobResult(success=False, error=str(exc))
         if summary.unfinished:
-            return JobResult(success=False, detail=summary.counts(), error="no time to compare every customer")
-        error = f"{len(summary.refused)} customers refused by Odoo" if summary.refused else None
+            return JobResult(success=False, detail=summary.counts(), error="stopped before comparing every customer")
+        # One Odoo keeps refusing is told once, and stays in the detail: every run failing would hide a real failure.
+        new = summary.refused.keys() - self._refused
+        self._refused = set(summary.refused)
+        error = f"{len(new)} more customers refused by Odoo" if new else None
         return JobResult(success=error is None, detail=summary.counts(), error=error)
 
 

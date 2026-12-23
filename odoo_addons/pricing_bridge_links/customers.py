@@ -2,6 +2,9 @@
 (`backend/tests/services/odoo/test_odoo_clientes_addon*.py`). `models/res_partner.py` gives them the real contacts."""
 
 NUMBER = "pricing_cust_id"
+# Set on the contacts a load creates. Pricing may never get the answer of the call that created one, and has to know it
+# to undo the load.
+CREATED = "pricing_load_created"
 MAX_BATCH = 200
 # The columns Odoo looks in, all at once, when a person searches a contact: PostgreSQL reads the whole table unless
 # every one of them has a text index.
@@ -42,7 +45,8 @@ def changes(current, wanted):
 
 def load(customers, read, create, write, savepoint, refused, stops=()):
     """Create the missing contacts and write what changed in the rest. Returns, in the same order, each customer's
-    number with its contact's `id` and whether it was `created` or `changed`, or its `error`.
+    number with its contact's `id`, whether it was `created` or `changed` now and whether a load made it (`loaded`), or
+    its `error`.
 
     `read(numbers)` gives `{number: current values, id included}`; `create(list of values)` the new ids, in order. When
     Odoo refuses the batch (`refused`), each customer goes again alone: a bad one does not stop the others. An error of
@@ -54,8 +58,8 @@ def load(customers, read, create, write, savepoint, refused, stops=()):
         new = [c for c in batch if c[NUMBER] not in current]
         done = {}
         if new:
-            for customer, contact_id in zip(new, create(new), strict=True):
-                done[customer[NUMBER]] = {"id": contact_id, "created": True, "changed": True}
+            for customer, contact_id in zip(new, create([c | {CREATED: True} for c in new]), strict=True):
+                done[customer[NUMBER]] = {"id": contact_id, "created": True, "changed": True, "loaded": True}
         for customer in batch:
             contact = current.get(customer[NUMBER])
             if contact is None:
@@ -63,7 +67,12 @@ def load(customers, read, create, write, savepoint, refused, stops=()):
             changed = changes(contact, customer)
             if changed:
                 write(contact["id"], changed)
-            done[customer[NUMBER]] = {"id": contact["id"], "created": False, "changed": bool(changed)}
+            done[customer[NUMBER]] = {
+                "id": contact["id"],
+                "created": False,
+                "changed": bool(changed),
+                "loaded": bool(contact[CREATED]),
+            }
         return done
 
     if not customers:

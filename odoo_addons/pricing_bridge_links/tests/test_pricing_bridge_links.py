@@ -290,6 +290,23 @@ class TestLoadCustomers(TransactionCase):
         self.assertFalse(self._contact(900001))
         self.assertFalse(self._contact(900002).active)
 
+    def test_undoing_keeps_a_contact_somebody_signs_in_with(self):
+        (result,) = self.partners.pricing_load_customers([self._customer(900001)])
+        contact = self._contact(900001)
+        self.env["res.users"].create({"name": "Demo", "login": "pbl_customer", "partner_id": contact.id})
+        undone = self.partners.pricing_unload_customers([[900001, result["id"]]])
+        self.assertEqual([r["result"] for r in undone], ["kept"])
+        self.assertTrue(contact.active)
+
+    def test_only_pricing_says_who_cannot_be_invoiced(self):
+        self.partners.pricing_load_customers([self._customer(900001, pricing_block="no_document")])
+        contact = self._contact(900001).with_user(self.person)
+        contact.name = "Demo renamed"
+        with self.assertRaises(AccessError):
+            contact.pricing_block = False
+        with self.assertRaises(AccessError):
+            contact.create({"name": "Demo", "pricing_load_created": True})
+
     def test_the_contact_search_has_its_text_indexes(self):
         self.env.cr.execute("SELECT indexname FROM pg_indexes WHERE indexname LIKE 'res_partner_pricing_%_trgm'")
         self.assertEqual(self.env.cr.rowcount, 5)

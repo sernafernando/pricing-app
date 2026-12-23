@@ -235,6 +235,14 @@ class _Odoo:
         return {int(a["pricing_cust_id"]): a["result"] for a in answers}
 
 
+# ARCA's codes in place of Odoo's ids: comparing does not need Odoo.
+_CODES = FiscalIds({c: int(c) for c in CODIGO_DOCUMENTO.values()}, {c: int(c) for c in CODIGO_CONDICION.values()})
+
+
+def _hash(customer: Customer) -> str:
+    return fingerprint(odoo_values(customer, _CODES))
+
+
 # --- The run -------------------------------------------------------------------------------------------------------
 
 
@@ -274,7 +282,6 @@ def _pages(ids: Sequence[int], size: int) -> Iterator[Sequence[int]]:
 
 def _plan(
     steps: dict[int, Step],
-    fiscal: FiscalIds,
     odoo: Optional[_Odoo],
     verify: bool,
     summary: Summary,
@@ -312,7 +319,7 @@ def _plan(
             sent_before = linked and previous.sent_hash is not None
             if sent_before and in_odoo is not None and in_odoo.get(number) != previous.odoo_partner_id:
                 summary.lost += 1
-            elif sent_before and previous.sent_hash == fingerprint(odoo_values(customer, fiscal)):
+            elif sent_before and previous.sent_hash == _hash(customer):
                 summary.unchanged += 1
                 continue
             if not linked and document in unlinked:
@@ -329,7 +336,7 @@ def _plan(
 
 
 def _save(sent: Sequence[tuple[Customer, dict[str, Any], int, bool]], started: datetime) -> None:
-    """The customers Odoo accepted: `(customer, values, contact id, whether it was created now)`."""
+    """The customers Odoo accepted: `(customer, values, contact id, whether a load created it)`."""
     now = datetime.now(UTC)
     rows = []
     for customer, values, contact_id, created in sent:
@@ -339,7 +346,7 @@ def _save(sent: Sequence[tuple[Customer, dict[str, Any], int, bool]], started: d
                 "pricing_cust_id": customer.pricing_cust_id,
                 "gbp_cust_id": customer.pricing_cust_id,
                 "odoo_partner_id": contact_id,
-                "nombre": values["name"][:500],
+                "nombre": values["name"],
                 "documento_tipo": document.type,
                 "documento": document.number,
                 "email": values["email"] or None,
@@ -347,29 +354,33 @@ def _save(sent: Sequence[tuple[Customer, dict[str, Any], int, bool]], started: d
                 "direccion": values["street"] or None,
                 "localidad": values["city"] or None,
                 "codigo_postal": values["zip"] or None,
-                "condicion_fiscal": (customer.condition or "")[: _O.c.condicion_fiscal.type.length] or None,
+                "condicion_fiscal": customer.condition or None,
                 "odoo_estado": ODOO_CREADO,
                 "odoo_ultimo_error": None,
                 "origen": "backfill",
                 "active": customer.active,
                 "block_reason": values["pricing_block"] or None,
-                "sent_hash": fingerprint(values),
+                "sent_hash": _hash(customer),
                 "synced_at": now,
                 "load_run": started,
                 "created_by_load": created,
             }
         )
+    for row in rows:
+        for name, value in row.items():
+            # Odoo has it whole; ours is a copy, and a text too long for it must not stop the load.
+            if isinstance(value, str) and (size := getattr(_O.c[name].type, "length", None)):
+                row[name] = value[:size]
     statement = insert(_O).values(rows)
     new = statement.excluded
     # A customer created here must keep a document, whatever GBP says now.
     keeps = and_(_O.c.origen == "alta", new.documento.is_(None))
-    # Which run linked it, and whether it made the contact, is told once.
+    # Which run linked it is told once.
     first = _O.c.sent_hash.is_(None)
     changes = {name: new[name] for name in rows[0] if name not in ("pricing_cust_id", "origen")}
     changes |= {name: case((keeps, _O.c[name]), else_=new[name]) for name in ("documento", "documento_tipo")}
     changes |= {
         "load_run": case((first, new.load_run), else_=_O.c.load_run),
-        "created_by_load": case((first, new.created_by_load), else_=_O.c.created_by_load),
         "actualizado_el": now,
     }
     with get_background_db() as db:
@@ -404,11 +415,11 @@ def _send(odoo: _Odoo, ids: Sequence[int], fiscal: FiscalIds, started: datetime,
         if "error" in answer:
             summary.refused[customer.pricing_cust_id] = str(answer["error"])
             continue
-        accepted.append((customer, sent, int(answer["id"]), bool(answer["created"])))
+        accepted.append((customer, sent, int(answer["id"]), bool(answer["loaded"])))
+        summary.created += bool(answer["created"])
+        summary.updated += not answer["created"]
     if accepted:
         _save(accepted, started)
-    summary.created += sum(1 for *_, created in accepted if created)
-    summary.updated += sum(1 for *_, created in accepted if not created)
 
 
 def run(
@@ -419,12 +430,14 @@ def run(
     only_data: bool = False,
     verify: bool = False,
     accept_changes: bool = False,
+    turns_on: bool = True,
     keep_going: Callable[[], bool] = lambda: True,
 ) -> Summary:
     """One run. Without `apply` nothing is written, in Odoo or here; `only_data` does not call Odoo at all.
 
     `step`: only those customers. `limit` caps the ones sent. `verify` also asks Odoo whether it still has the ones sent
-    before. `keep_going` is asked before each page compared and each batch sent. A full run with nothing left turns the worker on. Raises
+    before. `keep_going` is asked before each page compared and each batch sent. A full run with nothing left turns the worker
+    on, unless `turns_on` is false (the worker's own runs: it may have been turned off meanwhile). Raises
     `OdooNoConfigurado`, `AnotherRun`, `SuspiciousChange`, an `OdooError` before the batches, or `Interrupted` while
     sending them.
     """
@@ -435,15 +448,15 @@ def run(
     started = datetime.now(UTC)
     with _lock():
         odoo = None if only_data else _Odoo()
-        fiscal = odoo.fiscal_ids() if odoo else _NO_IDS
+        fiscal = odoo.fiscal_ids() if odoo else None
         with get_background_db() as db:
             steps = customers_by_step(db)
             linked = db.scalar(select(func.count()).select_from(_O).where(_O.c.sent_hash.is_not(None)))
         if step is not None:
             steps = {number: s for number, s in steps.items() if s == step}
         summary = Summary(customers=len(steps))
-        plan = _plan(steps, fiscal, odoo, verify, summary, keep_going)
-        if not apply or odoo is None or summary.unfinished:
+        plan = _plan(steps, odoo, verify, summary, keep_going)
+        if not apply or odoo is None or fiscal is None or summary.unfinished:
             return summary
         most = max(JUMP_MIN, linked * JUMP_PERCENT // 100)
         if summary.to_update > most and not accept_changes:
@@ -460,14 +473,10 @@ def run(
             except OdooError as error:
                 raise Interrupted(summary, error) from error
             summary.pending -= len(batch)
-        if step is None and not summary.pending:
+        if turns_on and step is None and not summary.pending:
             _set_switch(ON)
         logger.info("odoo.clientes_carga: %s", summary.counts())
         return summary
-
-
-# `only_data` compares nothing with Odoo: any id does.
-_NO_IDS = FiscalIds(dict.fromkeys(CODIGO_DOCUMENTO.values(), 0), dict.fromkeys(CODIGO_CONDICION.values(), 0))
 
 
 # --- Undoing -------------------------------------------------------------------------------------------------------
@@ -487,8 +496,8 @@ def load_runs(db: Session) -> list[tuple[datetime, int, int]]:
 
 def undo(load_run: datetime, *, apply: bool = False, keep_going: Callable[[], bool] = lambda: True) -> Counter:
     """Undo one run and turn the worker off. Its contacts nobody used are deleted from Odoo and the used ones archived;
-    a contact it only linked stays, with the data it was given. Then its rows here. A customer with a sale in Pricing is
-    left as it is. Without `apply` it only counts. Repeating it goes on where it stopped."""
+    a contact it only linked stays, with the data it was given. Then its rows here. A customer with a sale in Pricing, or
+    whose contact Odoo refuses to archive (`kept`), is left as it is. Without `apply` it only counts. Repeating it goes on where it stopped."""
     with _lock():
         with get_background_db() as db:
             with_sale = _O.c.pricing_cust_id.in_(select(VentaPedido.pricing_cust_id))
@@ -517,8 +526,9 @@ def undo(load_run: datetime, *, apply: bool = False, keep_going: Callable[[], bo
             made = [
                 (r.pricing_cust_id, r.odoo_partner_id) for r in batch if r.created_by_load and r.origen == "backfill"
             ]
-            result.update(odoo.unload(made).values() if made else ())
-            ids = [r.pricing_cust_id for r in batch]
+            answers = odoo.unload(made) if made else {}
+            result.update(answers.values())
+            ids = [r.pricing_cust_id for r in batch if answers.get(r.pricing_cust_id) != "kept"]
             with get_background_db() as db:
                 # One created from Pricing is not this load's to delete: it goes back to how it was before it.
                 db.execute(

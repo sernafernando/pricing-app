@@ -155,7 +155,7 @@ class TestPricingBridgeInvoice(TestAr):
     def test_a_blocked_customer_gets_no_invoice_and_keeps_its_credit_notes(self):
         self._draft("ARS-1")
         self._issue("ARS-1")
-        self.res_partner_adhoc.pricing_block = "bad_document"
+        self.res_partner_adhoc.sudo().pricing_block = "bad_document"
         move = self._draft("ARS-2")
         for post in (lambda: self._issue("ARS-2"), move.action_post, move._post):
             with self.assertRaisesRegex(UserError, "its document is wrong"):
@@ -163,7 +163,7 @@ class TestPricingBridgeInvoice(TestAr):
         self.assertEqual((len(self.issued), move.state), (1, "draft"))
         self.env["account.move"].pricing_acreditar("NC-1", "ARS-1", "Demo")
         self.assertEqual(self._issue("NC-1")["estado"], "emitida")
-        self.res_partner_adhoc.pricing_block = False
+        self.res_partner_adhoc.sudo().pricing_block = False
         self.assertEqual(self._issue("ARS-2")["estado"], "emitida")
 
     def test_a_repeated_call_returns_the_same_invoice(self):

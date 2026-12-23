@@ -43,6 +43,7 @@ class ResPartner(models.Model):
 
     pricing_cust_id = fields.Integer("Pricing customer", index=True, copy=False)
     pricing_block = fields.Char("Why Pricing does not invoice it", copy=False)
+    pricing_load_created = fields.Boolean("Created by Pricing's load of customers", copy=False)
 
     def init(self):
         super().init()
@@ -58,6 +59,23 @@ class ResPartner(models.Model):
         for query in customers.text_indexes():
             self.env.cr.execute(query)
 
+    @api.model_create_multi
+    def create(self, vals_list):
+        for vals in vals_list:
+            self._pricing_check_own_fields(vals)
+        return super().create(vals_list)
+
+    def write(self, vals):
+        self._pricing_check_own_fields(vals)
+        return super().write(vals)
+
+    @api.model
+    def _pricing_check_own_fields(self, vals):
+        """Only Pricing says who cannot be invoiced: whoever edits contacts could lift the block otherwise."""
+        own = [name for name in ("pricing_block", "pricing_load_created") if name in vals]
+        if own and not self.env.su and not self.env.user.has_group(LOADER_GROUP):
+            raise AccessError(_("Only Pricing changes: %s", ", ".join(own)))
+
     def _pricing_block_text(self):
         """Why this contact, or the company it belongs to, cannot be invoiced; empty when it can."""
         self.ensure_one()
@@ -72,7 +90,7 @@ class ResPartner(models.Model):
     @api.model
     def pricing_load_customers(self, batch):
         """Up to 200 customers, each with `pricing_cust_id` and the fields to keep equal. Safe to repeat. Returns one
-        answer per customer, in order: `{pricing_cust_id, id, created, changed}` or `{pricing_cust_id, error}`."""
+        answer per customer, in order: `{pricing_cust_id, id, created, changed, loaded}` or `{pricing_cust_id, error}`."""
         self._pricing_check_loader()
         try:
             customers.check(batch, [name for name in LOADED_FIELDS if name in self._fields])
@@ -83,7 +101,7 @@ class ResPartner(models.Model):
 
         def read(numbers):
             found = contacts.search([("pricing_cust_id", "in", numbers)])
-            return {row["pricing_cust_id"]: row for row in found.read(names, load=None)}
+            return {row["pricing_cust_id"]: row for row in found.read([*names, customers.CREATED], load=None)}
 
         return customers.load(
             batch,
@@ -98,7 +116,8 @@ class ResPartner(models.Model):
     @api.model
     def pricing_unload_customers(self, pairs):
         """Undo a load: `[pricing_cust_id, contact id]` of up to 200 contacts IT created. Deletes the ones nobody used
-        and archives the rest. Returns `{pricing_cust_id, result}`: `deleted`, `archived` or `missing`."""
+        and archives the rest. Returns `{pricing_cust_id, result}`: `deleted`, `archived`, `missing` or `kept` (Odoo
+        refuses to archive it: a person signs in with it)."""
         self._pricing_check_loader()
         if len(pairs) > customers.MAX_BATCH:
             raise UserError(_("A batch has at most %s customers.", customers.MAX_BATCH))
@@ -122,6 +141,11 @@ class ResPartner(models.Model):
                 except (UserError, IntegrityError):
                     result = "archived"
             if result == "archived":
-                contact.active = False
+                try:
+                    with self.env.cr.savepoint():
+                        contact.active = False
+                        self.env.flush_all()
+                except (UserError, IntegrityError):
+                    result = "kept"
             results.append({"pricing_cust_id": number, "result": result})
         return results

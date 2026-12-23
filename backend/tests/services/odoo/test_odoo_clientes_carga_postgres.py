@@ -6,7 +6,7 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, time, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -49,6 +49,7 @@ class FakeOdoo(Contacts):
         self.lose_answer = False
         self.addon = True
         self.used: set[int] = set()
+        self.signs_in: set[int] = set()
         self.batches: list[int] = []
 
     def add(self, **values: Any) -> int:
@@ -95,7 +96,8 @@ class FakeOdoo(Contacts):
                 if result == "deleted":
                     del self.contacts[contact_id]
                 else:
-                    contact["active"] = False
+                    contact["active"] = contact_id in self.signs_in
+                    result = "kept" if contact["active"] else result
             results.append({"pricing_cust_id": number, "result": result})
         return results
 
@@ -298,6 +300,8 @@ def test_it_stops_at_the_first_failure_and_goes_on_where_it_was(opened, odoo, mo
     assert (len(odoo.contacts), _rows(opened)) == (4, 2)
     summary = load.run(apply=True)
     assert (summary.created, summary.updated, len(odoo.contacts), _rows(opened)) == (1, 2, 5, 5)
+    with opened() as db:  # the two whose answer was lost were made by the load too: undoing it takes them out
+        assert [(linked, made) for _, linked, made in load.load_runs(db)] == [(2, 2), (3, 3)]
 
 
 def test_out_of_time_it_sends_nothing_or_only_whole_batches(opened, odoo, monkeypatch) -> None:
@@ -386,6 +390,32 @@ def test_undoing_a_run(opened, odoo) -> None:
     assert linked in odoo.contacts and _rows(opened) == 1
 
 
+def test_a_contact_odoo_refuses_to_archive_does_not_stop_the_undo(opened, odoo) -> None:
+    load.run(apply=True)
+    odoo.used = odoo.signs_in = {_row(opened, SHOP).odoo_partner_id}
+    with opened() as db:
+        run = load.load_runs(db)[0][0]
+    result = load.undo(run, apply=True)
+    assert (result["kept"], result["deleted"], _rows(opened)) == (1, 4, 1)
+    assert _row(opened, SHOP).sent_hash
+
+
+def test_only_data_after_a_load_sees_only_what_changed(opened, odoo) -> None:
+    load.run(apply=True)
+    _edit(opened, COMPANY, cust_name="Nuevo")
+    summary = load.run(only_data=True)
+    assert (summary.to_update, summary.unchanged) == (1, 4)
+
+
+def test_a_text_longer_than_our_column_does_not_stop_the_load(opened, odoo) -> None:
+    with opened() as db:
+        db.execute(text("ALTER TABLE tb_customer ALTER COLUMN cust_zip TYPE text, ALTER COLUMN cust_phone1 TYPE text"))
+        db.execute(text("UPDATE tb_customer SET cust_zip = repeat('9', 400), cust_phone1 = repeat('8', 400)"))
+    assert load.run(apply=True).created == 5
+    assert len(_row(opened, COMPANY).codigo_postal) == 20
+    assert load.run(apply=True).unchanged == 5
+
+
 def test_odoo_has_to_be_ready(opened, odoo) -> None:
     odoo.addon = False
     with pytest.raises(OdooNoConfigurado, match="1.5.0"):
@@ -429,7 +459,39 @@ def test_the_worker_waits_for_the_first_load_and_keeps_away_from_the_backups(ope
     assert not result.success and "secret" not in result.error
 
 
-def test_the_script_tells_numbers_and_never_data(opened, odoo, capsys) -> None:
+def test_turned_off_while_the_worker_runs_it_stays_off(opened, odoo, monkeypatch) -> None:
+    load.run(apply=True)
+    monkeypatch.setattr("app.workers.handlers.odoo_clientes_carga.BACKUPS", (time(0), time(0)))
+    monkeypatch.setattr(load, "BATCH", 1)
+    with opened() as db:
+        db.query(TBCustomer).update({"cust_name": "Otro"})
+    send = odoo.load
+
+    def turned_off_meanwhile(*batch):
+        load._set_switch("apagada")
+        return send(*batch)
+
+    monkeypatch.setattr(odoo, "load", turned_off_meanwhile)
+    assert handler.run(_context()).detail["updated"] == 1
+    with opened() as db:
+        assert not load.is_on(db)
+
+
+def test_a_customer_odoo_keeps_refusing_fails_the_job_once(opened, odoo, monkeypatch) -> None:
+    load.run(apply=True)
+    monkeypatch.setattr("app.workers.handlers.odoo_clientes_carga.BACKUPS", (time(0), time(0)))
+    values = load.odoo_values
+    monkeypatch.setattr(load, "odoo_values", lambda c, ids: values(c, ids) | {"vat": "bad"})
+    results = [handler.run(_context()) for _ in range(2)]
+    assert [r.success for r in results] == [False, True]
+    assert results[1].detail["refused"] == 5
+
+
+def _raise(error: Exception) -> None:
+    raise error
+
+
+def test_the_script_tells_numbers_and_never_data(opened, odoo, capsys, monkeypatch) -> None:
     assert script.main([]) == 0
     assert not odoo.contacts
     assert script.main(["--aplicar"]) == 0
@@ -442,6 +504,9 @@ def test_the_script_tells_numbers_and_never_data(opened, odoo, capsys) -> None:
     assert script.main(["--deshacer", run, "--aplicar"]) == 0 and not odoo.contacts
     odoo.addon = False
     assert script.main([]) == 1
+    monkeypatch.setattr(load._Odoo, "unlinked", lambda _self: _raise(OdooPermiso("x", "secret")))
+    odoo.addon = True
+    assert script.main([]) == 1 and "secret" not in capsys.readouterr().out
     for wrong in (["--limite", "5"], ["--aplicar", "--solo-datos"], ["--deshacer", "2026-01-01"]):
         with pytest.raises(SystemExit):
             script.main(wrong)

@@ -16,6 +16,7 @@ _PATH = Path(__file__).resolve().parents[4] / "odoo_addons" / "pricing_bridge_li
 _spec = importlib.util.spec_from_file_location("pricing_bridge_links_customers", _PATH)
 customers = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(customers)
+CREATED = customers.CREATED
 
 
 class Refused(Exception):
@@ -59,7 +60,14 @@ class Odoo:
         for values in new:
             self._check(values)
             self.next_id += 1
-            self.contacts[self.next_id] = {"name": False, "vat": False, "active": True, **values, "id": self.next_id}
+            self.contacts[self.next_id] = {
+                "name": False,
+                "vat": False,
+                "active": True,
+                CREATED: False,
+                **values,
+                "id": self.next_id,
+            }
             ids.append(self.next_id)
         return ids
 
@@ -87,14 +95,14 @@ def customer(number: int, **values: Any) -> dict[str, Any]:
 def test_a_batch_is_one_create_and_repeated_it_does_nothing(odoo) -> None:
     batch = [customer(1), customer(2, active=False, vat="")]
     assert odoo.load(*batch) == [
-        {"pricing_cust_id": 1, "id": 101, "created": True, "changed": True},
-        {"pricing_cust_id": 2, "id": 102, "created": True, "changed": True},
+        {"pricing_cust_id": 1, "id": 101, "created": True, "changed": True, "loaded": True},
+        {"pricing_cust_id": 2, "id": 102, "created": True, "changed": True, "loaded": True},
     ]
     assert odoo.calls == ["create 2"]
     odoo.contacts[102]["vat"] = False  # how Odoo gives back an empty text
     assert odoo.load(*batch) == [
-        {"pricing_cust_id": 1, "id": 101, "created": False, "changed": False},
-        {"pricing_cust_id": 2, "id": 102, "created": False, "changed": False},
+        {"pricing_cust_id": 1, "id": 101, "created": False, "changed": False, "loaded": True},
+        {"pricing_cust_id": 2, "id": 102, "created": False, "changed": False, "loaded": True},
     ]
     assert odoo.calls == []
     assert odoo.load() == []
@@ -125,6 +133,12 @@ def test_without_permission_the_whole_call_fails(odoo) -> None:
     with pytest.raises(Forbidden):
         odoo.load(customer(1), customer(2))
     assert odoo.calls == ["create 2"] and not odoo.contacts
+
+
+def test_who_made_the_contact_is_known_even_if_the_first_answer_was_lost(odoo) -> None:
+    odoo.create([customer(1)])  # not by a load
+    odoo.load(customer(2))
+    assert [(r["created"], r["loaded"]) for r in odoo.load(customer(1), customer(2))] == [(False, False), (False, True)]
 
 
 def test_the_rule_of_the_database_is_told() -> None:

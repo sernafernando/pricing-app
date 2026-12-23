@@ -30,6 +30,7 @@ from typing import Optional
 from app.core.database import get_background_db
 from app.services.odoo import clientes_carga as load
 from app.services.odoo.rpc import OdooError, OdooNoConfigurado
+from app.workers.handlers.odoo_sync import _descripcion_error
 
 SAMPLE = 20
 REASONS = {
@@ -121,7 +122,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     except load.SuspiciousChange as exc:
         print(f"NO SE ENVIÓ NADA: {exc}. Si es correcto, repetir con --aceptar-cambios.")
         return 1
-    except (OdooNoConfigurado, load.AnotherRun, OdooError) as exc:
+    except OdooError as exc:
+        print(f"NO SE PUDO: {_descripcion_error(exc)}")
+        return 1
+    except (OdooNoConfigurado, load.AnotherRun) as exc:
         print(f"NO SE PUDO: {type(exc).__name__}: {exc}")
         return 1
     _print(summary, args.detalle)
