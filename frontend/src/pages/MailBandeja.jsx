@@ -127,17 +127,22 @@ export default function MailBandeja() {
 
   useEffect(() => {
     const ordenados = { ...parametros(filtros), offset, limit: LIMITE };
+    let vigente = true; // a slow answer to earlier filters (one mailbox) must not replace this list ("Todos")
     const t = setTimeout(() => {
       leidosRef.current = new Set();
       api
         .get('/mail/mensajes', { params: ordenados })
         .then(({ data }) => {
+          if (!vigente) return;
           setPagina(conLeidos(data, leidosRef.current));
           setError(null);
         })
-        .catch(() => setError('No se pudo cargar el mail'));
+        .catch(() => vigente && setError('No se pudo cargar el mail'));
     }, 250);
-    return () => clearTimeout(t);
+    return () => {
+      vigente = false;
+      clearTimeout(t);
+    };
   }, [filtros, offset, version]);
 
   // Bulk actions (mail-acciones-masivas S1): the selected mail ids; a filter change starts over.
