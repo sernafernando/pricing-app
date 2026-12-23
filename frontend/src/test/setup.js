@@ -126,10 +126,13 @@ const __authStoreState = {
   setToken: vi.fn(),
 };
 vi.mock('../store/authStore', () => ({
-  useAuthStore: (selector) => {
-    if (typeof selector === 'function') return selector(__authStoreState);
-    return __authStoreState;
-  },
+  useAuthStore: Object.assign(
+    (selector) => {
+      if (typeof selector === 'function') return selector(__authStoreState);
+      return __authStoreState;
+    },
+    { subscribe: () => () => {} }, // mailComposeStore listens for the end of the session
+  ),
 }));
 
 // ---------------------------------------------------------------------------

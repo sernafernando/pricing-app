@@ -1,7 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef } from 'react';
 import { usePermisos } from '../../contexts/PermisosContext';
 import useWarnBeforeUnload from '../../hooks/useWarnBeforeUnload';
-import { useAuthStore } from '../../store/authStore';
 import { useMailComposeStore } from '../../store/mailComposeStore';
 import Redactar from './Redactar';
 import styles from './ComposeWindow.module.css';
@@ -23,18 +22,12 @@ const keepKeys = (event) => {
 export default function ComposeWindow() {
   const { mail, next, minimized, mailboxes, replace, keep, close, setMinimized, setUnsaved, markSent } = useMailComposeStore();
   const { tienePermiso } = usePermisos();
-  const userId = useAuthStore((state) => state.user?.id);
-  const [owner] = useState(userId);
   const closing = useRef(null);
 
-  // It ends with the session: the next user of this tab never sees it.
-  useEffect(() => {
-    if (userId !== owner) close();
-  }, [userId, owner, close]);
   useEffect(() => () => clearTimeout(closing.current), []);
   useWarnBeforeUnload(Boolean(mail?.unsaved)); // a reload is the one way out that would lose it
 
-  if (!mail || userId !== owner) return null;
+  if (!mail) return null;
 
   const sent = (data) => {
     markSent(mail.id);
@@ -52,7 +45,7 @@ export default function ComposeWindow() {
             Seguir con este
           </button>
           <button type="button" className={styles.quietButton} onClick={replace}>
-            Descartarlo y abrir el otro
+            Descartar este
           </button>
         </div>
       )}

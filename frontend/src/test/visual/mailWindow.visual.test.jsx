@@ -30,7 +30,6 @@ vi.mock('../../contexts/PermisosContext', () => ({ usePermisos: () => ({ tienePe
 const SHOTS_DIR = import.meta.env.VITE_MAIL_CHIPS_SHOTS_DIR;
 const TOP_BAR = 56;
 
-// eslint-disable-next-line react/prop-types
 const App = ({ dialog = false }) => (
   <MemoryRouter>
     <div className={layout.mainContent}>
@@ -81,8 +80,8 @@ describe.each([
     expect(box().bottom).toBeLessThanOrEqual(height);
     expect(box().right).toBeLessThanOrEqual(width);
     expect(box().top).toBeGreaterThanOrEqual(TOP_BAR);
-    const send = page.getByRole('button', { name: 'Enviar', exact: true }).element().getBoundingClientRect();
-    expect(send.bottom).toBeLessThanOrEqual(height);
+    const send = () => page.getByRole('button', { name: 'Enviar', exact: true }).element().getBoundingClientRect();
+    expect(send().bottom).toBeLessThanOrEqual(height);
     if (phone) {
       expect(box().width).toBe(width);
       expect(Math.round(box().height)).toBe(height - TOP_BAR);
@@ -97,7 +96,7 @@ describe.each([
     useMailComposeStore.getState().open({ buzon_id: 1, asunto: 'Otro' });
     await expect.element(page.getByText('Tenés un mail sin guardar.')).toBeVisible();
     await shot('pregunta');
-    expect(send.bottom).toBeLessThanOrEqual(height);
+    expect(send().bottom).toBeLessThanOrEqual(height);
     await userEvent.click(page.getByRole('button', { name: 'Seguir con este' }));
 
     await userEvent.click(page.getByRole('button', { name: 'Minimizar' }));

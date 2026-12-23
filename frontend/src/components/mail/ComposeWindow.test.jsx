@@ -5,14 +5,14 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { Link, MemoryRouter, Route, Routes } from 'react-router-dom';
 import ComposeWindow from './ComposeWindow';
+import { useAuthStore } from '../../store/authStore';
 import { emptyCompose, useMailComposeStore } from '../../store/mailComposeStore';
 import api from '../../services/api';
 import appSource from '../../App.jsx?raw';
 
 vi.mock('../../services/api', () => ({ default: { get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() } }));
+vi.mock('../../store/authStore', async () => ({ useAuthStore: (await import('zustand')).create(() => ({ user: null })) }));
 vi.mock('../../contexts/PermisosContext', () => ({ usePermisos: () => ({ tienePermiso: (p) => p === 'mail.escribir' }) }));
-const session = vi.hoisted(() => ({ user: { id: 7, nombre: 'Ana Vendedora' } }));
-vi.mock('../../store/authStore', () => ({ useAuthStore: (pick) => pick(session) }));
 
 const store = () => useMailComposeStore.getState();
 const open = (initial) => act(() => store().open(initial));
@@ -35,7 +35,7 @@ const attach = (file) => fireEvent.change(document.querySelector('input[type="fi
 
 beforeEach(() => {
   vi.clearAllMocks();
-  session.user = { id: 7, nombre: 'Ana Vendedora' };
+  act(() => useAuthStore.setState({ user: { id: 7, nombre: 'Ana Vendedora' } }));
   act(() => useMailComposeStore.setState({ ...emptyCompose, mailboxes: [{ id: 1, direccion: 'ventas@example.com' }] }));
   api.get.mockImplementation((url) => (url === '/mail/templates' ? Promise.resolve({ data: [] }) : new Promise(() => {})));
   api.post.mockResolvedValue({ data: { copia_en_enviados: true } });
@@ -105,7 +105,7 @@ describe('ComposeWindow', () => {
     expect(subject()).toHaveValue('Sin guardar');
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     open({ buzon_id: 1, asunto: 'Re: Consulta', en_respuesta_a: 9 });
-    click('Descartarlo y abrir el otro');
+    click('Descartar este');
     expect(subject()).toHaveValue('Re: Consulta');
     open({ buzon_id: 1 }); // nothing written in the reply: nothing to ask
     expect(subject()).toHaveValue('');
@@ -170,6 +170,21 @@ describe('ComposeWindow', () => {
     expect(screen.queryByText('Enviado')).not.toBeInTheDocument();
   });
 
+  it('another mail asked for while one is being sent opens when that one is sent', async () => {
+    let finish;
+    api.post.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+    render(<App />);
+    open({ buzon_id: 1, para: ['laura@example.org'] });
+    write('El primero');
+    click('Enviar');
+    open({ buzon_id: 1, asunto: 'Re: Consulta', en_respuesta_a: 9 });
+    expect(subject()).toHaveValue('El primero');
+    await act(async () => finish({ data: { copia_en_enviados: true } }));
+    expect(subject()).toHaveValue('Re: Consulta');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(store().changes).toBe(1);
+  });
+
   it('warns before reloading the page only while something is unsaved', () => {
     const leave = () => {
       const event = new Event('beforeunload', { cancelable: true });
@@ -184,12 +199,16 @@ describe('ComposeWindow', () => {
   });
 
   it('ends with the session: the next user never sees it', () => {
-    const { rerender } = render(<App />);
+    render(<App />);
     open({ buzon_id: 1 });
     write('De Ana');
-    session.user = { id: 8, nombre: 'Bruno' };
-    rerender(<App />);
+    act(() => useAuthStore.setState({ user: { id: 7, nombre: 'Ana V.' } })); // the same user, read again
+    expect(subject()).toHaveValue('De Ana');
+    act(() => useAuthStore.setState({ user: null }));
     expect(form()).not.toBeInTheDocument();
-    expect(store().mail).toBeNull();
+    act(() => useAuthStore.setState({ user: { id: 8, nombre: 'Bruno' } }));
+    open({});
+    expect(subject()).toHaveValue('');
+    expect(screen.queryByText('ventas@example.com')).not.toBeInTheDocument(); // nor its mailboxes
   });
 });

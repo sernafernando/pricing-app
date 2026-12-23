@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { useAuthStore } from './authStore';
 
 // The mail being written, in the floating window (components/mail/ComposeWindow.jsx). It lives here and not in the Mail
 // page, so it stays open on every page. Only in memory: its text and files stay in the mounted composer.
@@ -36,9 +37,15 @@ export const useMailComposeStore = create((set) => ({
 
   setMinimized: (minimized) => set({ minimized }),
   setUnsaved: (unsaved) => set(({ mail }) => (mail && mail.unsaved !== unsaved ? { mail: { ...mail, unsaved } } : {})),
+  /** Mail `id` left. Another one asked for meanwhile takes its place: there is nothing to lose any more. */
   markSent: (id) =>
-    set(({ mail, changes }) => ({
+    set(({ mail, next, changes }) => ({
       changes: changes + 1,
-      ...(mail?.id === id ? { mail: { ...mail, sent: true, unsaved: false } } : {}),
+      ...(mail?.id === id && (next ? started(next) : { mail: { ...mail, sent: true, unsaved: false } })),
     })),
 }));
+
+// It ends with the session: the next user of this tab never sees this one's mail or mailboxes.
+useAuthStore.subscribe((now, before) => {
+  if (before.user && now.user?.id !== before.user.id) useMailComposeStore.setState(emptyCompose);
+});
