@@ -1,0 +1,56 @@
+/* Bottom-right over any page. Under every dialog of the app (the oldest ones use 1000) and over the pages' own bars. */
+.window {
+  position: fixed;
+  right: var(--spacing-lg);
+  bottom: 0;
+  z-index: 990;
+  display: flex;
+  flex-direction: column;
+  width: min(600px, calc(100vw - var(--spacing-lg) * 2));
+  height: min(640px, calc(100dvh - var(--cf-topbar-height) - var(--spacing-md)));
+}
+
+.window > form {
+  flex: 1;
+}
+
+.window[data-minimized='true'] {
+  width: min(320px, calc(100vw - var(--spacing-lg) * 2));
+  height: auto;
+}
+
+.ask {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-sm);
+  margin-bottom: var(--spacing-xs);
+  padding: var(--spacing-sm) var(--spacing-md);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-lg);
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font-size: var(--font-sm);
+}
+
+.button {
+  composes: button from './Templates.module.css';
+}
+
+.quietButton {
+  composes: quietButton from './Templates.module.css';
+}
+
+/* Phones: writing takes the whole page, under the app's top bar. */
+@media (max-width: 600px) {
+  .window {
+    right: 0;
+    width: 100%;
+    height: calc(100dvh - var(--cf-topbar-height));
+  }
+
+  .window[data-minimized='true'] {
+    width: 100%;
+    border-top: 1px solid var(--border-color);
+  }
+}

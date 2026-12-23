@@ -8,6 +8,8 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { Link, MemoryRouter } from 'react-router-dom';
 import MailBandeja from './MailBandeja';
+import ComposeWindow from '../components/mail/ComposeWindow';
+import { emptyCompose, useMailComposeStore } from '../store/mailComposeStore';
 import api from '../services/api';
 
 vi.mock('../services/api', () => ({ default: { get: vi.fn(), post: vi.fn() } }));
@@ -27,6 +29,7 @@ const abrir = (ruta = '/mail') =>
   render(
     <MemoryRouter initialEntries={[ruta]}>
       <MailBandeja />
+      <ComposeWindow />
     </MemoryRouter>,
   );
 
@@ -60,6 +63,7 @@ const COMPLETO = {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  useMailComposeStore.setState(emptyCompose);
   api.get.mockImplementation((url) => {
     if (url === '/mail/mis-buzones') return Promise.resolve({ data: [{ id: 1, direccion: 'ventas@example.com', nombre: 'Ventas' }] });
     if (url === '/mail/mensajes') return Promise.resolve({ data: { total: 1, mensajes: [RESUMEN] } });

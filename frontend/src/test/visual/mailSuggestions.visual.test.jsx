@@ -10,6 +10,8 @@ import { MemoryRouter } from 'react-router-dom';
 import { rgba, setTheme } from './visualHelpers';
 import api from '../../services/api';
 import MailBandeja from '../../pages/MailBandeja';
+import ComposeWindow from '../../components/mail/ComposeWindow';
+import { emptyCompose, useMailComposeStore } from '../../store/mailComposeStore';
 import layout from '../../components/AppLayout.module.css';
 
 vi.mock('../../contexts/PermisosContext', () => ({
@@ -35,6 +37,7 @@ const SUGERENCIAS = [
 
 beforeEach(() => {
   vi.clearAllMocks();
+  useMailComposeStore.setState(emptyCompose);
   api.get.mockImplementation((url) => {
     if (url === '/mail/mis-buzones') return Promise.resolve({ data: [{ id: 1, direccion: 'ventas@example.com', nombre: 'Ventas' }] });
     if (url === '/mail/mensajes') return Promise.resolve({ data: { total: 0, no_leidos: 0, mensajes: [] } });
@@ -62,6 +65,7 @@ describe.each([
             </main>
           </div>
         </div>
+        <ComposeWindow />
       </MemoryRouter>,
     );
     await userEvent.click(page.getByRole('button', { name: 'Nuevo mail' }));

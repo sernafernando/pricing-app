@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Save, Send, X } from 'lucide-react';
+import { Maximize2, Minus, Save, Send, X } from 'lucide-react';
 import api from '../../services/api';
 import ComposeAttachments from './ComposeAttachments';
 import ComposeEditor from './ComposeEditor';
@@ -20,9 +20,20 @@ import estilosPlantilla from './Templates.module.css';
 const mismaFirma = (a, b) => Boolean(a && b) && (a.logo_url || null) === (b.logo_url || null) && a.contenido === b.contenido;
 
 // CRM → Mail: write a new mail, a reply (`inicial` prefilled) or one of my drafts (`inicial.borrador_id`). A window
-// with its own header and close: the Mail page docks it bottom-right, and the floating dock that comes next reuses it.
+// with its own header: ComposeWindow floats it over every page. `onMinimize(bool)`: the window can shrink to its header,
+// and an error brings it back. `onUnsaved(bool)`: whether closing it now would lose something.
 // Sending needs mail.escribir; the parent shows this only then. Saving a draft only needs mail.ver.
-export default function Redactar({ buzones, inicial, onCerrar, onEnviado, puedeEnviar = true, titulo = 'Nuevo mail' }) {
+export default function Redactar({
+  buzones,
+  inicial,
+  onCerrar,
+  onEnviado,
+  puedeEnviar = true,
+  titulo = 'Nuevo mail',
+  minimized = false,
+  onMinimize,
+  onUnsaved,
+}) {
   const [buzonId, setBuzonId] = useState(inicial.buzon_id ?? buzones[0]?.id ?? '');
   const [para, setPara] = useState(() => recipientsField(inicial.para));
   const [cc, setCc] = useState(() => recipientsField(inicial.cc));
@@ -41,6 +52,11 @@ export default function Redactar({ buzones, inicial, onCerrar, onEnviado, puedeE
   // After sending: the customer's unanswered WhatsApp chats, offered to be marked (owner 14/12: never automatic).
   const [chats, setChats] = useState([]);
   const respuesta = inicial.en_respuesta_a ?? null;
+  const written = JSON.stringify([para, cc, bcc, asunto, cuerpo]);
+  const [saved, setSaved] = useState(written); // as it was opened, or as the draft was last saved
+  const [sent, setSent] = useState(false);
+  const unsaved = !sent && (written !== saved || Boolean(bodyHtml) || archivos.length > 0);
+  useEffect(() => onUnsaved?.(unsaved), [unsaved, onUnsaved]);
   // The template and its fields (owner 17/12: as the RRHH sanctions). Some fill in by themselves: from my user, the mailbox and the first Para address,
   // whose name is known when it was picked from the suggestions.
   const myName = useAuthStore((state) => state.user?.nombre);
@@ -134,6 +150,7 @@ export default function Redactar({ buzones, inicial, onCerrar, onEnviado, puedeE
       await accion();
     } catch (err) {
       setMensaje({ tipo: 'error', texto: errorApi(err, 'No se pudo completar') });
+      onMinimize?.(false);
     } finally {
       setOcupado(false);
     }
@@ -149,6 +166,7 @@ export default function Redactar({ buzones, inicial, onCerrar, onEnviado, puedeE
         const { data } = await api.post('/mail/borradores', cuerpoBorrador);
         setBorradorId(data.id);
       }
+      setSaved(written);
       setMensaje({ tipo: 'ok', texto: 'Borrador guardado' });
     });
 
@@ -182,6 +200,7 @@ export default function Redactar({ buzones, inicial, onCerrar, onEnviado, puedeE
           en_respuesta_a: respuesta,
         }));
       }
+      setSent(true);
       setArchivos([]);
       setMensaje(
         data.copia_en_enviados
@@ -200,9 +219,21 @@ export default function Redactar({ buzones, inicial, onCerrar, onEnviado, puedeE
     });
 
   return (
-    <form className={styles.redactar} onSubmit={(e) => e.preventDefault()} aria-label="Redactar mail">
+    <form className={styles.redactar} onSubmit={(e) => e.preventDefault()} aria-label="Redactar mail" data-minimized={minimized}>
       <div className={styles.redactarCabecera}>
-        <span className={styles.redactarTitulo}>{asunto.trim() || titulo}</span>
+        <span className={styles.redactarTitulo} onClick={minimized ? () => onMinimize(false) : undefined}>
+          {asunto.trim() || titulo}
+        </span>
+        {onMinimize && (
+          <button
+            type="button"
+            className={styles.botonIconoFantasma}
+            aria-label={minimized ? 'Restaurar' : 'Minimizar'}
+            onClick={() => onMinimize(!minimized)}
+          >
+            {minimized ? <Maximize2 size={16} /> : <Minus size={16} />}
+          </button>
+        )}
         <button type="button" className={styles.botonIconoFantasma} aria-label="Cerrar" onClick={onCerrar}>
           <X size={16} />
         </button>

@@ -13,6 +13,8 @@ import { MemoryRouter } from 'react-router-dom';
 import { rgba, setTheme } from './visualHelpers';
 import api from '../../services/api';
 import MailBandeja from '../../pages/MailBandeja';
+import ComposeWindow from '../../components/mail/ComposeWindow';
+import { emptyCompose, useMailComposeStore } from '../../store/mailComposeStore';
 import Admin from '../../pages/Admin';
 import Sidebar from '../../components/Sidebar';
 import layout from '../../components/AppLayout.module.css';
@@ -67,6 +69,7 @@ const ABIERTO = {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  useMailComposeStore.setState(emptyCompose);
   api.get.mockImplementation((url) => {
     if (url === '/mail/mis-buzones') return Promise.resolve({ data: BUZONES.slice(0, 2) });
     if (url === '/mail/mensajes') return Promise.resolve({ data: { total: 128, no_leidos: 3, mensajes: MENSAJES } });
@@ -97,6 +100,7 @@ const renderEn = (ruta, pantalla) =>
           </main>
         </div>
       </div>
+      <ComposeWindow />
     </MemoryRouter>,
   );
 

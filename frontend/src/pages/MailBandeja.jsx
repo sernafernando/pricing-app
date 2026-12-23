@@ -15,7 +15,6 @@ import {
   Unlink,
 } from 'lucide-react';
 import api from '../services/api';
-import Redactar from '../components/mail/Redactar';
 import AccionesMasivas from '../components/mail/AccionesMasivas';
 import ArbolCarpetas from '../components/mail/ArbolCarpetas';
 import LectorConversacion from '../components/mail/LectorConversacion';
@@ -29,6 +28,7 @@ import CuentaTag from '../components/mail/CuentaTag';
 import FirmaForm from '../components/mail/FirmaForm';
 import ModalTesla from '../components/ModalTesla';
 import { useAuthStore } from '../store/authStore';
+import { useMailComposeStore } from '../store/mailComposeStore';
 import { usePermisos } from '../contexts/PermisosContext';
 import { useMailUnread } from '../hooks/useMailUnread';
 import { useResync } from '../hooks/useResync';
@@ -60,16 +60,15 @@ const asuntoRespuesta = (asunto) => (/^re:/i.test(asunto || '') ? asunto : `Re: 
 
 // CRM → Mail: the mail of the mailboxes assigned to me (mail.ver); with mail.escribir, write, reply and my drafts.
 // Three panes (owner 15/12, direction A): folders with the unread count, the list, and the open mail; the composer
-// docks bottom-right so the original stays readable.
+// is the floating window App keeps over every page (ComposeWindow), so the original stays readable.
 export default function MailBandeja() {
   const { tienePermiso } = usePermisos();
   const puedeEscribir = tienePermiso('mail.escribir');
-  const [redactando, setRedactando] = useState(null); // the composer's initial values
+  const compose = useMailComposeStore((state) => state.open);
+  const setMailboxes = useMailComposeStore((state) => state.setMailboxes);
   const [editandoFirma, setEditandoFirma] = useState(false); // "Mi firma": every mail user edits their own
   const yo = useAuthStore((state) => state.user);
   const [borradores, setBorradores] = useState(null); // my drafts, when that list is open
-  const cierre = useRef(null); // the composer's close after a send
-  useEffect(() => () => clearTimeout(cierre.current), []);
   const [buzones, setBuzones] = useState([]);
   const [searchParams] = useSearchParams();
   const { key: visita } = useLocation(); // another one each time a link is followed, the same address included
@@ -100,6 +99,18 @@ export default function MailBandeja() {
     } else setVersion((v) => v + 1);
   };
   useSSEChannel('mail:nuevo', alLlegar, { onOpen: ponerseAlDia });
+  // Sent from the floating window: the mail is already in Enviados.
+  const { pedir } = conteo;
+  useEffect(
+    () =>
+      useMailComposeStore.subscribe((now, before) => {
+        if (now.changes <= before.changes) return;
+        setBorradores(null);
+        setVersion((v) => v + 1);
+        pedir();
+      }),
+    [pedir],
+  );
   const [abierto, setAbierto] = useState(null);
   // "Agrupar por conversación" (odd/tasks/mail-conversaciones.md S5): each user's own choice, off until they tick it.
   const [agrupar, setAgrupar] = useState(false);
@@ -123,9 +134,12 @@ export default function MailBandeja() {
   useEffect(() => {
     api
       .get('/mail/mis-buzones')
-      .then(({ data }) => setBuzones(data || []))
+      .then(({ data }) => {
+        setBuzones(data || []);
+        setMailboxes(data || []);
+      })
       .catch(() => setError('No se pudieron cargar tus buzones'));
-  }, []);
+  }, [setMailboxes]);
 
   useEffect(() => {
     const ordenados = { ...parametros(filtros), offset, limit: LIMITE };
@@ -367,7 +381,7 @@ export default function MailBandeja() {
   };
 
   const responder = (mail) =>
-    setRedactando({
+    compose({
       buzon_id: mail.buzon_id,
       para: mail.contraparte ? [mail.contraparte] : [],
       asunto: asuntoRespuesta(mail.asunto),
@@ -459,7 +473,7 @@ export default function MailBandeja() {
           <button
             type="button"
             className={styles.nuevo}
-            onClick={() => setRedactando({ buzon_id: filtros.buzon_id ? Number(filtros.buzon_id) : undefined })}
+            onClick={() => compose({ buzon_id: filtros.buzon_id ? Number(filtros.buzon_id) : undefined })}
           >
             <PenLine size={14} aria-hidden="true" /> Nuevo mail
           </button>
@@ -509,7 +523,7 @@ export default function MailBandeja() {
           <ul className={styles.lista} aria-label="Borradores">
             {borradores.map((b) => (
               <li key={b.id}>
-                <button type="button" className={styles.fila} onClick={() => setRedactando({ ...b, borrador_id: b.id })}>
+                <button type="button" className={styles.fila} onClick={() => compose({ ...b, borrador_id: b.id })}>
                   <span className={styles.filaArriba}>
                     <span className={styles.remitente}>{(b.para || []).join(', ') || '(sin destinatario)'}</span>
                     {b.origen === 'mcp' && <span className={styles.origen}>IA</span>}
@@ -661,26 +675,6 @@ export default function MailBandeja() {
             </div>
           )}
         </PanelLector>
-
-        {redactando && (
-          <div className={styles.dock}>
-            <Redactar
-              key={JSON.stringify(redactando)}
-              buzones={buzones}
-              inicial={redactando}
-              puedeEnviar={puedeEscribir}
-              titulo={redactando.en_respuesta_a ? 'Respuesta' : 'Nuevo mail'}
-              onCerrar={() => setRedactando(null)}
-              onEnviado={(data) => {
-                setBorradores(null);
-                setVersion((v) => v + 1); // the sent mail is already in Enviados
-                conteo.pedir();
-                // Stay open while it offers to mark the customer's unanswered WhatsApp chats.
-                if (!data.whatsapp_sin_responder?.length) cierre.current = setTimeout(() => setRedactando(null), 1500);
-              }}
-            />
-          </div>
-        )}
       </div>
       <ModalTesla
         isOpen={editandoFirma}

@@ -440,16 +440,6 @@
   color: var(--text-tertiary);
 }
 
-/* ---------- Composer dock: bottom-right over the reader, the original stays readable ---------- */
-.dock {
-  position: absolute;
-  right: var(--spacing-lg);
-  bottom: 0;
-  z-index: 30;
-  width: min(600px, calc(100% - var(--spacing-lg) * 2));
-  height: min(564px, 100%);
-}
-
 .srOnly {
   position: absolute;
   width: 1px;
@@ -539,16 +529,5 @@
   /* The folders leave the room to the list; they scroll. */
   .carpetas {
     max-height: 104px;
-  }
-
-  /* Writing takes the whole page: with the top bar there, an attached file would leave no room for the message. */
-  .page:has(.dock) > .barra {
-    display: none;
-  }
-
-  .dock {
-    right: 0;
-    width: 100%;
-    height: 100%;
   }
 }

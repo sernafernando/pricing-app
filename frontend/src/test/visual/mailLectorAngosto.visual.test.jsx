@@ -12,6 +12,8 @@ import { BrowserRouter } from 'react-router-dom';
 import { setTheme } from './visualHelpers';
 import api from '../../services/api';
 import MailBandeja from '../../pages/MailBandeja';
+import ComposeWindow from '../../components/mail/ComposeWindow';
+import { emptyCompose, useMailComposeStore } from '../../store/mailComposeStore';
 import layout from '../../components/AppLayout.module.css';
 
 vi.mock('../../contexts/PermisosContext', () => ({ usePermisos: () => ({ tienePermiso: () => true }) }));
@@ -34,6 +36,7 @@ const CARPETAS = ['INBOX', 'INBOX.Sent', 'INBOX.Archivo', 'INBOX.Proveedores', '
 
 beforeEach(() => {
   vi.clearAllMocks();
+  useMailComposeStore.setState(emptyCompose);
   window.history.replaceState(null, '', '/mail');
   api.get.mockImplementation((url) => {
     if (url === '/mail/mis-buzones') return Promise.resolve({ data: [{ id: 1, direccion: 'ventas@example.com', nombre: 'Ventas' }] });
@@ -61,6 +64,7 @@ const abrir = () =>
           </main>
         </div>
       </div>
+      <ComposeWindow />
     </BrowserRouter>,
   );
 const lista = () => document.querySelector('ul[aria-label="Mails"]');

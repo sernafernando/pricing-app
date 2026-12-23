@@ -399,7 +399,16 @@
   overflow: hidden;
 }
 
+.redactar[data-minimized='true'] > :not(.redactarCabecera) {
+  display: none;
+}
+
+.redactar[data-minimized='true'] .redactarTitulo {
+  cursor: pointer;
+}
+
 .redactarCabecera {
+  flex: none;
   display: flex;
   align-items: center;
   gap: var(--spacing-sm);
