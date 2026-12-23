@@ -32,6 +32,8 @@ igual"):
 6. The Odoo partner with the same number, as the system operator. If that fails, the row stays `pendiente` and the
    `odoo.clientes` worker retries it; GBP is never called again for it.
 
+A claim nobody could settle is resolved by a person from the screen (`services/clientes_alta_pendiente`).
+
 Logs carry the cust_id and the document type only, never the document, name, phone or email.
 """
 
@@ -90,6 +92,18 @@ COMP_ID = 1
 CONSUMIDOR_FINAL = 2
 MAX_EXISTENTES = 20
 NOMBRE_MAX = 100
+# Free text and the length of its `odoo_clientes` column (`tb_customer` has the same ones): a longer value would be
+# created in GBP and then fail to be saved here (review #2829 R5-2).
+LARGOS = {
+    campo: OdooCliente.__table__.c[campo].type.length
+    for campo in ("direccion", "localidad", "codigo_postal", "telefono")
+}
+ETIQUETAS_LARGOS = {
+    "direccion": "La dirección",
+    "localidad": "La localidad",
+    "codigo_postal": "El código postal",
+    "telefono": "El teléfono",
+}
 LARGOS_DOCUMENTO = {"DNI": (7, 8), "CUIT": (11,), "CUIL": (11,)}
 # How far before the claim the unknown-outcome check looks in GBP's changed customers. GBP filters `lastUpdate` on
 # its own clock and timezone: a full day of margin means a skew between the servers can never hide a customer GBP did
@@ -186,6 +200,7 @@ def opciones(db: Session, usuario: Usuario) -> dict[str, Any]:
         "provincias": [{"state_id": p.state_id, "state_desc": p.state_desc} for p in provincias],
         "condicion_fiscal_dni": CONSUMIDOR_FINAL,
         "habilitada": bool(settings.GBP_ALTA_CLIENTES_HABILITADA),
+        "largos": {"nombre": NOMBRE_MAX, **LARGOS},
         **_vendedores(db, usuario),
     }
 
@@ -265,7 +280,11 @@ def validar(db: Session, datos: AltaClienteIn) -> AltaValida:
     if condicion is None:
         raise _invalido("La condición fiscal no existe.")
 
-    direccion, localidad, codigo_postal = _texto(datos.direccion), _texto(datos.localidad), _texto(datos.codigo_postal)
+    textos = {campo: _texto(getattr(datos, campo)) for campo in LARGOS}
+    for campo, largo in LARGOS.items():
+        if len(textos[campo] or "") > largo:
+            raise _invalido(f"{ETIQUETAS_LARGOS[campo]} puede tener hasta {largo} caracteres.")
+    direccion, localidad, codigo_postal = textos["direccion"], textos["localidad"], textos["codigo_postal"]
     if datos.para_envio and not (direccion and localidad and codigo_postal and datos.provincia_id is not None):
         raise _invalido(MENSAJE_ENVIO)
     provincia = None
@@ -289,7 +308,7 @@ def validar(db: Session, datos: AltaClienteIn) -> AltaValida:
         codigo_postal=codigo_postal,
         provincia_id=datos.provincia_id,
         provincia=_descripcion(provincia.state_desc, 100) if provincia is not None else None,
-        telefono=_texto(datos.telefono),
+        telefono=textos["telefono"],
         email=email,
     )
 
@@ -411,22 +430,28 @@ def _entero(valor: Any) -> Optional[int]:
         return None
 
 
-async def _reconciliar_gbp(documento: str, reclamado_el: datetime) -> dict[int, Optional[int]]:
+async def leer_gbp_por_documento(documento: str, reclamado_el: datetime) -> dict[int, dict[str, Any]]:
     """The GBP customers with this document changed since `VENTANA_RECONCILIACION` before the claim, as
-    `{cust_id: sm_id}`, read LIVE from GBP through the customer sync's `scriptCustomer` + `lastUpdate` read (never the
-    local copy). Raises when the read fails or answers anything but GBP's customers (`filas_con_id`): an error row is
+    `{cust_id: GBP's row}`, read LIVE from GBP through the customer sync's `scriptCustomer` + `lastUpdate` read (never
+    the local copy). Raises when the read fails or answers anything but GBP's customers (`filas_con_id`): an error row is
     never "GBP has no such customer", which would release the document for a duplicate."""
     # GBP's lastUpdate is in its local time, as the customer sync sends it.
     desde = (como_utc(reclamado_el) - VENTANA_RECONCILIACION).astimezone().strftime("%Y-%m-%d %H:%M:%S")
     filas = await ERPWorkerClient()._fetch("scriptCustomer", {"lastUpdate": desde})
-    encontrados: dict[int, Optional[int]] = {}
+    encontrados: dict[int, dict[str, Any]] = {}
     for cust_id, fila in filas_con_id(filas, "cust_id"):
         try:
             if normalizar_documento(str(fila.get("cust_taxNumber") or "")) == documento:
-                encontrados[cust_id] = _entero(fila.get("sm_id"))
+                encontrados[cust_id] = fila
         except DocumentoInvalido:
             continue
     return encontrados
+
+
+async def _reconciliar_gbp(documento: str, reclamado_el: datetime) -> dict[int, Optional[int]]:
+    """`leer_gbp_por_documento` as `{cust_id: sm_id}`, for `confirmable`."""
+    filas = await leer_gbp_por_documento(documento, reclamado_el)
+    return {cust_id: _entero(fila.get("sm_id")) for cust_id, fila in filas.items()}
 
 
 def confirmable(db: Session, encontrados: dict[int, Optional[int]]) -> Optional[int]:
@@ -494,7 +519,9 @@ def agregar_cliente(
 ) -> OdooCliente:
     """Add the Pricing row, the customer's real seller (`cliente_vendedor`, when the claim has one), the `tb_customer`
     mirror (unless the sync already brought it) and the claim's deletion to the session, to be committed together.
-    Shared by the create and the `odoo.clientes` worker. Does not commit."""
+    Shared by the create, the `odoo.clientes` worker and the screen's resolution. Text longer than its column is cut:
+    only a claim taken before `validar` limited it has any, and GBP keeps it whole. Does not commit."""
+    alta = replace(alta, **{campo: (getattr(alta, campo) or "")[:largo] or None for campo, largo in LARGOS.items()})
     fila = OdooCliente.desde_gbp(
         cust_id,
         origen="alta",
@@ -550,7 +577,7 @@ def _guardar(db: Session, alta: AltaValida, cust_id: int, usuario_id: int) -> Od
         fila = agregar_cliente(db, alta, cust_id, usuario_id, ahora_utc() + backoff(1))
         # Keeps the loaded values usable without a reload, so no transaction is open during the Odoo call.
         release_connection(db)
-    except SQLAlchemyError as error:
+    except Exception as error:  # noqa: BLE001 - GBP already has the customer: whatever failed, it must be recovered
         db.rollback()
         logger.error(
             "clientes.alta: cust_id %s created in GBP but not saved in Pricing (%s)", cust_id, type(error).__name__

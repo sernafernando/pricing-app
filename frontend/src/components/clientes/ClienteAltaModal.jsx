@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import api from '../../services/api';
 import ModalTesla, { ModalAlert, ModalFooterButtons, ModalLoading } from '../ModalTesla';
+import AltaPendiente from './AltaPendiente';
 import { motivo } from '../whatsappBandeja/formato';
 import styles from './ClienteAltaModal.module.css';
 
@@ -9,6 +10,16 @@ import styles from './ClienteAltaModal.module.css';
 const ENVIO_INCOMPLETO = 'Para envío, calle, localidad, CP y provincia son obligatorios';
 const fichaUrl = (custId) => `/clientes?cliente=${custId}`;
 const textoONull = (valor) => (valor.trim() ? valor.trim() : null);
+// The free texts with a limit (`opciones.largos`, the backend's), by form field.
+const CAMPOS_LARGOS = [
+  ['nombre', 'nombre', 'El nombre'],
+  ['direccion', 'direccion', 'La dirección'],
+  ['localidad', 'localidad', 'La localidad'],
+  ['codigoPostal', 'codigo_postal', 'El código postal'],
+  ['telefono', 'telefono', 'El teléfono'],
+];
+// The create may exist in GBP: it is confirmed or resolved, never repeated.
+const CODIGOS_PENDIENTE = ['gbp_incierto', 'registro_local_fallido', 'alta_por_confirmar'];
 const PADRON_ERROR = 'No se pudo consultar ARCA. Cargá los datos a mano.';
 
 /** ARCA A13 data -> form fields; only what ARCA has. Never the fiscal condition: a DNI stays Consumidor Final. */
@@ -80,6 +91,9 @@ function Existentes({ existentes, onElegido, onIrFicha }) {
  * - `inicial`: optional prefill `{telefono, nombre}` (e.g. from a WhatsApp chat).
  * - `ctaCreado`: optional `{label, onClick(cliente)}` extra action once created.
  *
+ * A create GBP may have made but Pricing could not confirm or save shows `AltaPendiente`, right after the create or when
+ * its document is searched later: it is linked or released there, never created again.
+ *
  * A DNI (owner 21/12) is always Consumidor Final: the tax condition is never looked up. ARCA's Padrón A13 only
  * prefills the identity (`GET /clientes/alta/padron`): one person fills the empty name and address fields; several
  * CUIT/CUIL are offered to pick; nothing found or a failure leaves the form for manual entry.
@@ -104,6 +118,8 @@ export default function ClienteAltaModal({ isOpen = true, onClose, onCreated, on
     provincia: '',
     vendedor: '',
   });
+  // An earlier create of the document to be confirmed in GBP: {mensaje} (null: the default text).
+  const [pendiente, setPendiente] = useState(null);
   const [ocupado, setOcupado] = useState(false);
   const [error, setError] = useState(null);
   const [aviso, setAviso] = useState(null);
@@ -136,11 +152,14 @@ export default function ClienteAltaModal({ isOpen = true, onClose, onCreated, on
     setOcupado(true);
     setError(null);
     setAviso(null);
+    setPendiente(null);
     try {
       const { data } = await api.get('/clientes/alta/buscar', { params: { documento: numero } });
       setDocumento(data.documento);
       setExistentes(data.existentes ?? []);
-      if (!data.existentes?.length) {
+      if (data.alta_pendiente) {
+        setPendiente({ mensaje: null });
+      } else if (!data.existentes?.length) {
         if (tipo === 'DNI' && !form.condicion) setForm((prev) => ({ ...prev, condicion: String(opciones.condicion_fiscal_dni) }));
         setPaso('formulario');
         if (tipo === 'DNI') consultarPadron(data.documento);
@@ -183,12 +202,17 @@ export default function ClienteAltaModal({ isOpen = true, onClose, onCreated, on
     setPadron(null);
     setPaso('documento');
     setExistentes([]);
+    setPendiente(null);
     setError(null);
     setAviso(null);
   };
 
   const validar = () => {
     if (!form.nombre.trim()) return 'El nombre es obligatorio';
+    for (const [clave, campoApi, etiqueta] of CAMPOS_LARGOS) {
+      const largo = opciones.largos?.[campoApi];
+      if (largo && form[clave].trim().length > largo) return `${etiqueta} puede tener hasta ${largo} caracteres.`;
+    }
     if (!form.condicion) return 'Elegí la condición fiscal';
     if (!form.vendedor) return 'Elegí el vendedor';
     if (form.paraEnvio && (!form.direccion.trim() || !form.localidad.trim() || !form.codigoPostal.trim() || !form.provincia)) {
@@ -231,6 +255,10 @@ export default function ClienteAltaModal({ isOpen = true, onClose, onCreated, on
         setExistentes(data.existentes ?? []);
         setPaso('documento');
         setAviso(data.detail || 'Ya existe un cliente con ese documento');
+      } else if (CODIGOS_PENDIENTE.includes(data?.codigo)) {
+        setExistentes([]);
+        setPaso('documento');
+        setPendiente({ mensaje: data.detail || null });
       } else {
         setError(motivo(e, 'No se pudo crear el cliente. Probá de nuevo.'));
       }
@@ -238,6 +266,16 @@ export default function ClienteAltaModal({ isOpen = true, onClose, onCreated, on
       setOcupado(false);
     }
   };
+
+  const vinculado = (cliente) => {
+    setPendiente(null);
+    setCreado({ ...cliente, vinculado: true });
+    setPaso('creado');
+    onCreated?.(cliente);
+  };
+
+  // Free again: the search goes on to the form, with what was already typed.
+  const liberado = () => buscar();
 
   const habilitada = opciones?.habilitada === true;
 
@@ -278,7 +316,7 @@ export default function ClienteAltaModal({ isOpen = true, onClose, onCreated, on
     cuerpo = (
       <div className={styles.form}>
         <ModalAlert type="success">
-          Cliente creado: <strong>N° {creado.cust_id}</strong> · {creado.nombre}
+          Cliente {creado.vinculado ? 'vinculado' : 'creado'}: <strong>N° {creado.cust_id}</strong> · {creado.nombre}
         </ModalAlert>
         {creado.odoo_estado === 'pendiente' && (
           <p className={styles.nota}>Odoo se completa automáticamente en unos minutos, con el mismo número.</p>
@@ -311,7 +349,10 @@ export default function ClienteAltaModal({ isOpen = true, onClose, onCreated, on
             <input
               className={styles.input}
               value={numero}
-              onChange={(e) => setNumero(e.target.value)}
+              onChange={(e) => {
+                setNumero(e.target.value);
+                setPendiente(null);
+              }}
               onKeyDown={(e) => e.key === 'Enter' && enDocumento && numero.trim() && buscar()}
               disabled={!enDocumento}
               inputMode="numeric"
@@ -334,6 +375,10 @@ export default function ClienteAltaModal({ isOpen = true, onClose, onCreated, on
             <p className={styles.nota}>{aviso || 'Ese documento ya tiene cliente. No se puede crear otro.'}</p>
             <Existentes existentes={existentes} onElegido={onElegido} onIrFicha={onClose} />
           </div>
+        )}
+
+        {enDocumento && pendiente && (
+          <AltaPendiente documento={documento} mensaje={pendiente.mensaje} onVinculado={vinculado} onLiberado={liberado} />
         )}
 
         {!enDocumento && padron && (

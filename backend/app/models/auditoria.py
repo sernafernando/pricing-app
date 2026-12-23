@@ -158,6 +158,11 @@ class TipoAccion(str, enum.Enum):
     # TN's status code in `comentario`). Same entity: TN's variant id.
     TN_VINCULO_PILOTO = "tn_vinculo_piloto"
     TN_VINCULO_EMPUJADO = "tn_vinculo_empujado"
+    # A customer create whose GBP outcome was unknown, resolved by a person from "Nuevo cliente": linked to the
+    # customer GBP has (entidad_id = its cust_id) or its document released because GBP has none (entidad_id = the
+    # document's number). Both keep the document in `valores_nuevos`.
+    CLIENTE_ALTA_VINCULADA = "cliente_alta_vinculada"
+    CLIENTE_ALTA_LIBERADA = "cliente_alta_liberada"
 
 
 # Actions about another entity, and which one: they record its id in `entidad_tipo`/`entidad_id`, never in `item_id`
@@ -176,6 +181,7 @@ ENTIDAD_TN_VINCULO = "tn_vinculo"  # Tienda Nube's own variant id (tn_vinculos_v
 ENTIDAD_MAIL_BUZON = "mail_buzon"
 ENTIDAD_MAIL_MENSAJE = "mail_mensaje"
 ENTIDAD_GBP_WS_VENDEDOR = "gbp_ws_vendedor"
+ENTIDAD_CLIENTE_ALTA = "cliente_alta"  # a create in progress (clientes_altas_en_curso), by its document
 ENTIDAD_POR_TIPO = {
     TipoAccion.CLIENTE_CONTACTO_AGREGADO: ENTIDAD_CLIENTE,
     TipoAccion.CLIENTE_CONTACTO_BORRADO: ENTIDAD_CLIENTE,
@@ -217,6 +223,8 @@ ENTIDAD_POR_TIPO = {
     TipoAccion.TN_VINCULO_DUDA: ENTIDAD_TN_VINCULO,
     TipoAccion.TN_VINCULO_PILOTO: ENTIDAD_TN_VINCULO,
     TipoAccion.TN_VINCULO_EMPUJADO: ENTIDAD_TN_VINCULO,
+    TipoAccion.CLIENTE_ALTA_VINCULADA: ENTIDAD_CLIENTE,
+    TipoAccion.CLIENTE_ALTA_LIBERADA: ENTIDAD_CLIENTE_ALTA,
 }
 TIPOS_DE_OTRA_ENTIDAD = frozenset(ENTIDAD_POR_TIPO)
 # The actions whose `item_id` is a product (or NULL): the only rows a product's history and the product filters read.

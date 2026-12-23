@@ -503,3 +503,48 @@ def test_a_claim_not_due_yet_is_left_alone(db, monkeypatch, erp) -> None:
     assert "gbp" not in resultado.detail
     assert erp.llamadas == []
     assert db.query(AltaClienteEnCurso).one().intentos == 0
+
+
+def test_a_claim_with_text_longer_than_pricings_columns_is_saved_cut(db, monkeypatch, erp) -> None:
+    """Claims taken before the form limited the lengths (review #2829 R5-2): GBP has the whole text."""
+    instalar(monkeypatch)
+    _reclamo(db, datos={**_datos(), "codigo_postal": "1" * 30, "telefono": "2" * 130})
+    erp.filas = [_fila_gbp(NUEVO)]
+
+    with patch(MODULO, _Sesiones(db)):
+        resultado = OdooClientesHandler().run(_ctx())
+
+    assert resultado.detail["gbp"]["confirmadas"] == 1
+    fila = db.get(OdooCliente, NUEVO)
+    assert (fila.codigo_postal, fila.telefono) == ("1" * 20, "2" * 100)
+
+
+def test_a_customer_that_cannot_be_saved_backs_off_and_rings_the_bell_once(db, monkeypatch, erp, admin_odoo) -> None:
+    """GBP has the customer but saving it here always fails: never a silent retry every five minutes."""
+    instalar(monkeypatch)
+    _reclamo(db)
+    db.query(AltaClienteEnCurso).update({"intentos": odoo_clientes.MAX_INTENTOS - 1})
+    db.commit()
+    erp.filas = [_fila_gbp(NUEVO)]
+
+    def falla(*_args, **_kwargs):
+        raise ValueError("Cliente Inventado")
+
+    monkeypatch.setattr(odoo_clientes.servicio_alta, "agregar_cliente", falla)
+
+    for _ in range(2):
+        with patch(MODULO, _Sesiones(db)):
+            OdooClientesHandler().run(_ctx())
+        db.query(AltaClienteEnCurso).update({"proximo_intento_el": datetime.now(UTC) - timedelta(minutes=1)})
+        db.commit()
+
+    reclamo = db.query(AltaClienteEnCurso).one()
+    assert (reclamo.estado, reclamo.ultimo_error) == (ALTA_INCIERTA, "ValueError")
+    assert reclamo.intentos == odoo_clientes.MAX_INTENTOS + 1
+    (aviso,) = _avisos_alta(db)
+    assert "ValueError" in aviso.mensaje
+    assert DOCUMENTO not in aviso.mensaje and "Cliente Inventado" not in aviso.mensaje
+
+
+def test_a_long_failing_claim_keeps_its_six_hour_backoff() -> None:
+    assert odoo_clientes.backoff(5000) == timedelta(hours=6)
