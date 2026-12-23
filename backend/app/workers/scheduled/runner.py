@@ -181,9 +181,9 @@ class ScheduledJobsHandler:
         assert slot is not None
         try:
             process = subprocess.Popen(  # noqa: S603 -- fixed commands of `jobs.py`, no shell
-                job.command,
+                job.command_for(slot),
                 cwd=job.cwd,
-                env=dict(job.env),
+                env={**job.env, "SCHEDULED_FOR": slot.isoformat()},
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,

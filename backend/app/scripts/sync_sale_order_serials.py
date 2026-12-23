@@ -39,6 +39,8 @@ from sqlalchemy.dialects.postgresql import insert
 
 from app.core.database import SessionLocal
 from app.models.tb_sale_order_serial import TbSaleOrderSerial
+from app.scripts._single_run import error_text, record_failure, record_rows, single_run
+from app.services.gbp.lectura import erp_rows
 
 # URL del gbp-parser
 GBP_PARSER_URL = "http://localhost:8002/api/gbp-parser"
@@ -48,31 +50,12 @@ VALID_FIELDS = {"comp_id", "is_id", "sose_id", "bra_id", "soh_id", "sose_guid"}
 UPDATE_FIELDS = {"is_id", "soh_id", "sose_guid"}
 
 
-def is_erp_error(data: list) -> bool:
-    """Detecta respuestas de error del ERP (ej: [{"Column1":"-9"}])"""
-    if len(data) == 1 and isinstance(data[0], dict):
-        first = data[0]
-        # Error code en Column1 (valor negativo = error ERP)
-        if "Column1" in first:
-            try:
-                return int(first["Column1"]) < 0
-            except (ValueError, TypeError):
-                return False
-        # Respuesta sin ningún campo válido de la tabla
-        if not any(field in first for field in VALID_FIELDS):
-            return True
-    return False
-
-
 async def fetch_from_erp(params: dict) -> list:
-    """Consulta el ERP vía gbp-parser. Retorna lista vacía si el ERP devuelve error."""
+    """Consulta el ERP vía gbp-parser; un error del ERP levanta ValueError (`erp_rows`)."""
     async with httpx.AsyncClient(timeout=120.0) as client:
         response = await client.get(GBP_PARSER_URL, params=params)
         response.raise_for_status()
-        data = response.json()
-        if not data or not isinstance(data, list) or is_erp_error(data):
-            return []
-        return data
+        return erp_rows(response.json())
 
 
 def normalize_row(row: dict) -> dict | None:
@@ -194,11 +177,10 @@ def _run_post_sync_hooks(db: Session) -> None:
             f"✅ Post-sync matcher: matched={result['matched']}/"
             f"{result['total_checked']} errors={len(result['errors'])}"
         )
+        record_rows("cruce de prearmados", len(result["errors"]), result["total_checked"])
     except Exception as e:
-        print(f"❌ Post-sync matcher falló (sync OK, no aborta): {e}")
-        import traceback
-
-        traceback.print_exc()
+        print(f"❌ Post-sync matcher falló (sync OK, no aborta): {error_text(e)}")
+        record_failure(f"cruce de prearmados: {error_text(e)}")
 
 
 def sync_full(db: Session) -> None:
@@ -254,13 +236,16 @@ def sync_full(db: Session) -> None:
 
         except httpx.HTTPStatusError as e:
             print(f"   ❌ Error HTTP: {e.response.status_code} - {e.response.text[:200]}")
+            record_failure(f"seriales de pedidos: HTTP {e.response.status_code}")
             break
         except Exception as e:
-            print(f"   ❌ Error: {str(e)}")
-            import traceback
-
-            traceback.print_exc()
+            db.rollback()
+            print(f"   ❌ Error: {error_text(e)}")
+            record_failure(f"seriales de pedidos: {error_text(e)}")
             break
+
+    if not total_procesado and get_max_sose_id(db):
+        record_failure("seriales de pedidos: el ERP no devolvió ninguno, y acá hay")
 
     print("\n✅ Sincronización completa finalizada")
     print(f"   Total procesado: {total_procesado} registros")
@@ -403,4 +388,5 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    with single_run(__file__):
+        main()

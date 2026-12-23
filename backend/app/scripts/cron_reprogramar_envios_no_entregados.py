@@ -27,13 +27,8 @@ Estrategia:
   - Loguea cada cambio individualmente para trazabilidad (shipping_id, fecha
     anterior → nueva).
 
-Cron entry (NO se autoinstala — agregar manualmente al crontab del
-usuario `www-data` o equivalente):
-
-  45 23 * * * cd /var/www/html/pricing-app/backend && \\
-    /var/www/html/pricing-app/backend/venv/bin/python \\
-    -m app.scripts.cron_reprogramar_envios_no_entregados \\
-    >> /var/log/pricing-app/reprogramar_envios.log 2>&1
+Lo corre `pricing-worker-jobs` a las 23:45 (`app/workers/scheduled/jobs.py`). Si falla y se
+reintenta pasada la medianoche, sigue trabajando para el día en que estaba programado.
 
 Justificación del horario 23:45:
   - Cierre del día operativo: ya no se pistolean más envíos.
@@ -78,6 +73,7 @@ from app.core.database import SessionLocal  # noqa: E402
 from app.core.logging import get_logger  # noqa: E402
 from app.models.etiqueta_envio import EtiquetaEnvio  # noqa: E402
 from app.models.mercadolibre_order_shipping import MercadoLibreOrderShipping  # noqa: E402
+from app.scripts._single_run import single_run  # noqa: E402
 from app.utils.business_day import next_business_day  # noqa: E402
 
 logger = get_logger("scripts.cron_reprogramar_envios_no_entregados")
@@ -141,7 +137,9 @@ def _reprogramar(db) -> dict[str, int]:
     Returns:
         Dict con counts: {procesados, reprogramados, nueva_fecha}.
     """
-    hoy = datetime.now(ART_TZ).date()
+    # The day it was scheduled for: retried after midnight, "tomorrow" must not move one day further.
+    slot = os.environ.get("SCHEDULED_FOR")
+    hoy = (datetime.fromisoformat(slot) if slot else datetime.now(ART_TZ)).astimezone(ART_TZ).date()
     nueva_fecha = next_business_day(hoy, db)
     logger.info("🗓️ Hoy=%s — próximo día hábil=%s", hoy, nueva_fecha)
 
@@ -239,4 +237,5 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    with single_run(__file__):
+        sys.exit(main())

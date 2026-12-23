@@ -37,6 +37,7 @@ from datetime import datetime, timedelta
 from sqlalchemy import func as sql_func
 
 from app.core.database import SessionLocal
+from app.scripts._single_run import error_text, record_rows, single_run
 from app.models.rrhh_fichada import RRHHFichada
 from app.services.rrhh_hikvision_client import ART_TZ, HikvisionClient
 
@@ -100,6 +101,9 @@ def main() -> None:
             f"errores={result['errores']}"
         )
 
+        record_rows(
+            "fichadas", result["errores"], sum(result[k] for k in ("nuevas", "duplicadas", "sin_empleado", "errores"))
+        )
         if not result["lectura_completa"]:
             print(
                 f"[{datetime.now()}] ADVERTENCIA: la lectura del dispositivo Hikvision fue INCOMPLETA — "
@@ -109,11 +113,12 @@ def main() -> None:
 
     except Exception as e:
         db.rollback()
-        print(f"[{datetime.now()}] ERROR: {e}")
-        raise
+        print(f"[{datetime.now()}] ERROR: {error_text(e)}")
+        sys.exit(1)
     finally:
         db.close()
 
 
 if __name__ == "__main__":
-    main()
+    with single_run(__file__):
+        main()

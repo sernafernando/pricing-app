@@ -53,6 +53,8 @@ from app.core.database import SessionLocal
 # Import all models to avoid circular dependency issues
 import app.models  # noqa
 from app.models.tb_item_transaction_serials import TbItemTransactionSerial
+from app.scripts._single_run import record_failure, single_run
+from app.services.gbp.lectura import erp_rows
 
 SCRIPT_LABEL = "scriptItemTransactionSerials"
 
@@ -142,11 +144,7 @@ async def _fetch_from_erp(params: dict[str, str | int]) -> list:
     if _is_erp_error_sentinel(data):
         raise ErpPayloadError(f"gbp-parser devolvió un sentinel de error del ERP: {data[0]!r}")
 
-    # GBP sometimes returns [{"Column1": "..."}] when there's no data
-    if len(data) == 1 and isinstance(data[0], dict) and "Column1" in data[0]:
-        return []
-
-    return data
+    return erp_rows(data)
 
 
 def _normalize_row(row: dict) -> dict | None:
@@ -330,6 +328,9 @@ def sync_full(db: Session, batch_size: int = 10000, max_id: int | None = None) -
         # the only thing left to stop it.
         batch_num += 1
 
+    if not total_processed and db.query(func.max(TbItemTransactionSerial.its_id)).scalar():
+        record_failure("seriales de transacciones: el ERP no devolvió ninguno, y acá hay")
+
     print(f"\nSync full finalizado. Total: {total_processed} registros")
 
 
@@ -432,4 +433,5 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    with single_run(__file__):
+        main()

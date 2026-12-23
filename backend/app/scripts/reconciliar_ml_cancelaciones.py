@@ -30,6 +30,7 @@ from dotenv import load_dotenv
 load_dotenv(dotenv_path=backend_dir / ".env")
 
 from app.core.database import SessionLocal
+from app.scripts._single_run import single_run
 from app.services.ml_cancelacion_reconciliacion_service import reconciliar_cancelaciones
 
 
@@ -68,4 +69,5 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    with single_run(__file__):
+        main()

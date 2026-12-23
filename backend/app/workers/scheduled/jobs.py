@@ -7,9 +7,11 @@
 from __future__ import annotations
 
 import os
+import re
 import sys
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta
 from pathlib import Path
 
 BACKEND_DIR = Path(__file__).resolve().parents[3]
@@ -38,13 +40,21 @@ class ScheduledJob:
         """Its row in `worker_job_state`."""
         return f"cron.{self.name}"
 
+    def command_for(self, slot: datetime) -> tuple[str, ...]:
+        """The command of one slot: `{days_ago:30}` is that date, as cron's `$(date -d '30 days ago' +%Y-%m-%d)`."""
+        return tuple(
+            re.sub(r"\{days_ago:(\d+)\}", lambda found: f"{slot.date() - timedelta(days=int(found[1]))}", part)
+            for part in self.command
+        )
+
 
 def _module(script: str, *arguments: str, low_priority: bool = False) -> tuple[str, ...]:
     return (*(LOW_PRIORITY if low_priority else ()), sys.executable, "-m", f"app.scripts.{script}", *arguments)
 
 
-def _file(script: str) -> tuple[str, ...]:
-    return (sys.executable, str(BACKEND_DIR / "app" / "scripts" / f"{script}.py"))
+def _file(script: str, *arguments: str, folder: str = "app/scripts", low_priority: bool = False) -> tuple[str, ...]:
+    path = str(BACKEND_DIR / folder / f"{script}.py")
+    return (*(LOW_PRIORITY if low_priority else ()), sys.executable, path, *arguments)
 
 
 # Each limit is well over the script's real time and over the 10 minutes it may wait for another copy (`single_run`).
@@ -95,4 +105,111 @@ SCHEDULED_JOBS: tuple[ScheduledJob, ...] = (
         60 * _MINUTE,
     ),
     ScheduledJob("customers_full", "20 2 * * 0", _module("sync_customers_hybrid"), 90 * _MINUTE),
+    # Metrics
+    ScheduledJob("metricas_ml_incremental", "*/5 6-21 * * *", _module("agregar_metricas_ml_incremental"), 20 * _MINUTE),
+    ScheduledJob("metricas_ml_diario", "*/30 6-21 * * *", _module("agregar_metricas_ml_diario"), 30 * _MINUTE),
+    ScheduledJob("metricas_ml_7d", "0 4 * * *", _module("agregar_metricas_ml_local", "--days", "7"), 60 * _MINUTE),
+    ScheduledJob("metricas_ml_30d", "30 3 * * 0", _module("agregar_metricas_ml_local", "--days", "30"), 90 * _MINUTE),
+    ScheduledJob(
+        "metricas_fuera_ml_incremental",
+        "*/5 * * * *",
+        _file("agregar_metricas_fuera_ml", "--minutes", "10"),
+        20 * _MINUTE,
+    ),
+    ScheduledJob("metricas_fuera_ml_7d", "10 4 * * *", _file("agregar_metricas_fuera_ml", "--days", "7"), 60 * _MINUTE),
+    ScheduledJob(
+        "metricas_fuera_ml_30d", "40 3 * * 0", _file("agregar_metricas_fuera_ml", "--days", "30"), 90 * _MINUTE
+    ),
+    ScheduledJob(
+        "metricas_tienda_nube_incremental",
+        "*/5 6-21 * * *",
+        _module("agregar_metricas_tienda_nube", "--minutes", "10"),
+        20 * _MINUTE,
+    ),
+    ScheduledJob(
+        "metricas_tienda_nube_7d", "20 4 * * *", _module("agregar_metricas_tienda_nube", "--days", "7"), 60 * _MINUTE
+    ),
+    ScheduledJob(
+        "metricas_tienda_nube_30d", "50 3 * * 0", _module("agregar_metricas_tienda_nube", "--days", "30"), 90 * _MINUTE
+    ),
+    ScheduledJob(
+        "metricas_tplink_incremental",
+        "*/5 6-21 * * *",
+        _file("agregar_metricas_tplink_incremental", low_priority=True),
+        20 * _MINUTE,
+    ),
+    ScheduledJob(
+        "metricas_tplink_30d",
+        "10 5 * * *",
+        _module("agregar_metricas_tplink", "--from-date", "{days_ago:30}", low_priority=True),
+        60 * _MINUTE,
+    ),
+    ScheduledJob(
+        "metricas_tplink_90d",
+        "10 4 * * 0",
+        _module("agregar_metricas_tplink", "--from-date", "{days_ago:90}", low_priority=True),
+        90 * _MINUTE,
+    ),
+    ScheduledJob(
+        "ml_cancelaciones_3d",
+        "13,28,43,58 6-21 * * *",
+        _module("reconciliar_ml_cancelaciones", "--lookback-days", "3", low_priority=True),
+        30 * _MINUTE,
+    ),
+    ScheduledJob(
+        "ml_cancelaciones_90d",
+        "30 4 * * *",
+        _module("reconciliar_ml_cancelaciones", "--lookback-days", "90", low_priority=True),
+        60 * _MINUTE,
+    ),
+    # Orders, warehouse, serials and time clock
+    ScheduledJob("pedidos_export", "*/5 * * * *", _file("sync_pedidos_export", folder="scripts"), 20 * _MINUTE),
+    ScheduledJob(
+        "tiendanube_orders",
+        "9,24,39,54 6-21 * * *",
+        _file("sync_tiendanube_orders", folder="scripts", low_priority=True),
+        30 * _MINUTE,
+    ),
+    ScheduledJob(
+        "sale_order_times",
+        "6,16,26,36,46,56 6-21 * * *",
+        _module("sync_sale_order_times", low_priority=True),
+        45 * _MINUTE,
+    ),
+    ScheduledJob(
+        "item_serials",
+        "4,9,14,19,24,29,34,39,44,49,54,59 6-21 * * *",
+        _module("sync_item_serials", "--incremental", low_priority=True),
+        30 * _MINUTE,
+    ),
+    ScheduledJob(
+        "sale_order_serials",
+        "*/5 6-21 * * *",
+        _module("sync_sale_order_serials", "--incremental", low_priority=True),
+        30 * _MINUTE,
+    ),
+    ScheduledJob(
+        "sale_order_serials_full",
+        "40 2 * * *",
+        _module("sync_sale_order_serials", "--full", low_priority=True),
+        120 * _MINUTE,
+    ),
+    ScheduledJob(
+        "item_transaction_serials",
+        "45 6-21 * * *",
+        _module("sync_item_transaction_serials", "--incremental", low_priority=True),
+        30 * _MINUTE,
+    ),
+    ScheduledJob(
+        "item_transaction_serials_full",
+        "50 2 * * *",
+        _module("sync_item_transaction_serials", "--full", low_priority=True),
+        180 * _MINUTE,
+    ),
+    ScheduledJob("rma", "50 6-21 * * *", _module("sync_rma_all", "--incremental", low_priority=True), 45 * _MINUTE),
+    ScheduledJob("rma_full", "10 3 * * *", _module("sync_rma_all", "--full", low_priority=True), 45 * _MINUTE),
+    ScheduledJob(
+        "hikvision_fichadas", "0 1-23/2 * * *", _module("sync_hikvision_fichadas", low_priority=True), 45 * _MINUTE
+    ),
+    ScheduledJob("reprogramar_envios", "45 23 * * *", _module("cron_reprogramar_envios_no_entregados"), 20 * _MINUTE),
 )

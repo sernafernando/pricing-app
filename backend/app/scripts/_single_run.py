@@ -42,6 +42,13 @@ def recorded_failures() -> tuple[str, ...]:
     return tuple(_failures.get() or ())
 
 
+def error_text(exc: BaseException) -> str:
+    """An error to print or record. The text of a database error carries the row, with people's data: only its name."""
+    if type(exc).__module__.startswith("sqlalchemy"):
+        return type(getattr(exc, "orig", None) or exc).__name__
+    return f"{type(exc).__name__}: {exc}"
+
+
 def record_rows(step: str, failed: int, total: int) -> None:
     if failed and failed >= total * BAD_ROWS_SHARE:
         record_failure(f"{step}: {failed} de {total} filas con error")

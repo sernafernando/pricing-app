@@ -18,6 +18,7 @@ from app.api.endpoints._permisos_preparacion import PERMISO_PEDIDOS_EXPORT
 from app.models.sale_order_header import SaleOrderHeader, presente_en_gbp
 from app.models.sale_order_detail import SaleOrderDetail, de_pedido_presente
 from app.models.export_87_snapshot import Export87Snapshot
+from app.services.gbp.lectura import erp_rows
 from app.services.tienda_nube_order_client import TiendaNubeOrderClient
 
 router = APIRouter()
@@ -405,10 +406,8 @@ async def sincronizar_export_80(
         async with httpx.AsyncClient(timeout=300.0) as client:
             response = await client.post("http://localhost:8002/api/gbp-parser", json={"intExpgr_id": 87})
             response.raise_for_status()
-            data = response.json()
-
-        if not data or not isinstance(data, list):
-            raise HTTPException(500, "No se obtuvieron datos del export 87")
+            # Every active order missing from the answer is archived below: an error or empty answer must stop here.
+            data = erp_rows(response.json(), always_has_data=True)
 
         logger.info(f"Obtenidos {len(data)} registros desde export_id=87")
 

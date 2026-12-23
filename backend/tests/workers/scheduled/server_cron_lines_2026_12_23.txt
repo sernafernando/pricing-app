@@ -1,5 +1,6 @@
 # The server's cron lines that pricing-worker-jobs replaces, read on 2026-12-23. Hours in UTC. Variables expanded,
-# log redirections removed. Lines from two files: pricing-app (12) and pricing-app-faltantes (4).
+# log redirections removed. Lines from two files: pricing-app and pricing-app-faltantes.
+# PR 1: 16 lines.
 */10 9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,0 * * * /srv/apps/pricing-app/backend/venv/bin/python /srv/apps/pricing-app/backend/app/scripts/sync_completo.py
 */5 9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,0 * * * /srv/apps/pricing-app/backend/venv/bin/python /srv/apps/pricing-app/backend/app/scripts/sync_all_incremental.py
 */10 9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,0 * * * cd /srv/apps/pricing-app/backend && /srv/apps/pricing-app/backend/venv/bin/python -m app.scripts.sync_commercial_transactions_guid --days 7
@@ -16,3 +17,31 @@
 */4 9-23,0 * * * flock -n /tmp/sync_purchase_orders.lock -c "cd /srv/apps/pricing-app/backend && nice -n 15 ionice -c2 -n7 /srv/apps/pricing-app/backend/venv/bin/python -m app.scripts.sync_purchase_orders_all"
 10 6 * * * cd /srv/apps/pricing-app/backend && nice -n 15 ionice -c2 -n7 /srv/apps/pricing-app/backend/venv/bin/python -m app.scripts.sync_purchase_orders_all --days 30
 15 6 * * * cd /srv/apps/pricing-app/backend && nice -n 15 ionice -c2 -n7 /srv/apps/pricing-app/backend/venv/bin/python -m app.scripts.sync_archived_orders
+# PR 2: 27 lines.
+*/5 9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,0 * * * cd /srv/apps/pricing-app/backend && /srv/apps/pricing-app/backend/venv/bin/python -m app.scripts.agregar_metricas_ml_incremental
+*/30 9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,0 * * * cd /srv/apps/pricing-app/backend && /srv/apps/pricing-app/backend/venv/bin/python -m app.scripts.agregar_metricas_ml_diario
+0 7 * * * cd /srv/apps/pricing-app/backend && /srv/apps/pricing-app/backend/venv/bin/python -m app.scripts.agregar_metricas_ml_local --days 7
+30 6 * * 0 cd /srv/apps/pricing-app/backend && /srv/apps/pricing-app/backend/venv/bin/python -m app.scripts.agregar_metricas_ml_local --days 30
+*/5 * * * * cd /srv/apps/pricing-app/backend && /srv/apps/pricing-app/backend/venv/bin/python app/scripts/agregar_metricas_fuera_ml.py --minutes 10
+10 7 * * * cd /srv/apps/pricing-app/backend && /srv/apps/pricing-app/backend/venv/bin/python app/scripts/agregar_metricas_fuera_ml.py --days 7
+40 6 * * 0 cd /srv/apps/pricing-app/backend && /srv/apps/pricing-app/backend/venv/bin/python app/scripts/agregar_metricas_fuera_ml.py --days 30
+*/5 9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,0 * * * cd /srv/apps/pricing-app/backend && /srv/apps/pricing-app/backend/venv/bin/python -m app.scripts.agregar_metricas_tienda_nube --minutes 10
+20 7 * * * cd /srv/apps/pricing-app/backend && /srv/apps/pricing-app/backend/venv/bin/python -m app.scripts.agregar_metricas_tienda_nube --days 7
+50 6 * * 0 cd /srv/apps/pricing-app/backend && /srv/apps/pricing-app/backend/venv/bin/python -m app.scripts.agregar_metricas_tienda_nube --days 30
+*/5 * * * * cd /srv/apps/pricing-app/backend && /srv/apps/pricing-app/backend/venv/bin/python scripts/sync_pedidos_export.py
+4,9,14,19,24,29,34,39,44,49,54,59 9-23,0 * * * cd /srv/apps/pricing-app/backend && nice -n 15 ionice -c2 -n7 /srv/apps/pricing-app/backend/venv/bin/python -m app.scripts.sync_item_serials --incremental
+6,16,26,36,46,56 9-23,0 * * * cd /srv/apps/pricing-app/backend && nice -n 15 ionice -c2 -n7 /srv/apps/pricing-app/backend/venv/bin/python -m app.scripts.sync_sale_order_times
+9,24,39,54 9-23,0 * * * cd /srv/apps/pricing-app/backend && nice -n 15 ionice -c2 -n7 /srv/apps/pricing-app/backend/venv/bin/python scripts/sync_tiendanube_orders.py
+13,28,43,58 9-23,0 * * * cd /srv/apps/pricing-app/backend && nice -n 15 ionice -c2 -n7 /srv/apps/pricing-app/backend/venv/bin/python -m app.scripts.reconciliar_ml_cancelaciones --lookback-days 3
+*/5 9-23,0 * * * flock -n /tmp/sync_sale_order_serials.lock -c "cd /srv/apps/pricing-app/backend && nice -n 15 ionice -c2 -n7 /srv/apps/pricing-app/backend/venv/bin/python -m app.scripts.sync_sale_order_serials --incremental"
+*/5 9-23,0 * * * cd /srv/apps/pricing-app/backend && nice -n 15 ionice -c2 -n7 /srv/apps/pricing-app/backend/venv/bin/python app/scripts/agregar_metricas_tplink_incremental.py
+45 9-23,0 * * * cd /srv/apps/pricing-app/backend && nice -n 15 ionice -c2 -n7 /srv/apps/pricing-app/backend/venv/bin/python -m app.scripts.sync_item_transaction_serials --incremental
+50 9-23,0 * * * cd /srv/apps/pricing-app/backend && nice -n 15 ionice -c2 -n7 /srv/apps/pricing-app/backend/venv/bin/python -m app.scripts.sync_rma_all --incremental
+0 */2 * * * cd /srv/apps/pricing-app/backend && nice -n 15 ionice -c2 -n7 /srv/apps/pricing-app/backend/venv/bin/python -m app.scripts.sync_hikvision_fichadas
+40 5 * * * cd /srv/apps/pricing-app/backend && nice -n 15 ionice -c2 -n7 /srv/apps/pricing-app/backend/venv/bin/python -m app.scripts.sync_sale_order_serials --full
+50 5 * * * cd /srv/apps/pricing-app/backend && nice -n 15 ionice -c2 -n7 /srv/apps/pricing-app/backend/venv/bin/python -m app.scripts.sync_item_transaction_serials --full
+10 6 * * * cd /srv/apps/pricing-app/backend && nice -n 15 ionice -c2 -n7 /srv/apps/pricing-app/backend/venv/bin/python -m app.scripts.sync_rma_all --full
+30 7 * * * cd /srv/apps/pricing-app/backend && nice -n 15 ionice -c2 -n7 /srv/apps/pricing-app/backend/venv/bin/python -m app.scripts.reconciliar_ml_cancelaciones --lookback-days 90
+10 8 * * * cd /srv/apps/pricing-app/backend && nice -n 15 ionice -c2 -n7 /srv/apps/pricing-app/backend/venv/bin/python -m app.scripts.agregar_metricas_tplink --from-date $(date -d '30 days ago' +\%Y-\%m-\%d)
+10 7 * * 0 cd /srv/apps/pricing-app/backend && nice -n 15 ionice -c2 -n7 /srv/apps/pricing-app/backend/venv/bin/python -m app.scripts.agregar_metricas_tplink --from-date $(date -d '90 days ago' +\%Y-\%m-\%d)
+45 2 * * * cd /srv/apps/pricing-app/backend && /srv/apps/pricing-app/backend/venv/bin/python -m app.scripts.cron_reprogramar_envios_no_entregados

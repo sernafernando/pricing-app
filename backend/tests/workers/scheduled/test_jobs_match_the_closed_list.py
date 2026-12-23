@@ -30,6 +30,7 @@ def cron_job(line: str) -> tuple[str, str]:
     command = re.sub(r'^flock -n \S+ -c "(.*)"$', r"\1", fields[5])
     command = re.sub(r"^cd \S+ && ", "", command)
     command = re.sub(r"\S+/venv/bin/python", "python", command)
+    command = re.sub(r"\$\(date -d '(\d+) days ago' \+\\%Y-\\%m-\\%d\)", r"{days_ago:\1}", command)
     return " ".join(fields[:5]), command.replace("/srv/apps/pricing-app/backend/", "")
 
 
@@ -48,8 +49,8 @@ def slots(expression: str, *, utc: bool) -> set[datetime]:
     return found
 
 
-def test_the_list_has_the_16_lines_of_the_first_pr() -> None:
-    assert len(CRON_LINES) == 16
+def test_the_list_has_the_lines_of_the_first_two_prs() -> None:
+    assert len(CRON_LINES) == 16 + 27
 
 
 def test_every_cron_line_has_its_job_and_no_job_is_extra() -> None:
@@ -66,8 +67,8 @@ def test_it_runs_at_the_same_minutes(line) -> None:
 @pytest.mark.parametrize("job", SCHEDULED_JOBS, ids=lambda job: job.name)
 def test_every_job_is_runnable_and_shares_its_lock_with_cron(job) -> None:
     text = " ".join(job.command)
-    script = re.search(r"app[./]scripts[./](\w+)", text)[1]
-    source = (BACKEND_DIR / "app" / "scripts" / f"{script}.py").read_text(encoding="utf-8")
+    script = re.search(r"((?:app[./])?scripts[./]\w+)(?:\.py)?(?: |$)", text)[1].replace(".", "/")
+    source = (BACKEND_DIR / f"{script}.py").read_text(encoding="utf-8")
     assert "with single_run(__file__):" in source
     assert job.timeout_seconds > _single_run.WAIT_SECONDS, "it would be killed while it waits for the other copy"
     assert len(job.state_name) <= 64

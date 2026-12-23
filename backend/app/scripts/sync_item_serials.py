@@ -19,14 +19,19 @@ import argparse
 import asyncio
 import httpx
 from datetime import datetime, timedelta
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 from sqlalchemy.dialects.postgresql import insert
 
 from app.core.database import SessionLocal
 from app.models.tb_item_serials import TbItemSerial
+from app.scripts._single_run import error_text, record_failure, single_run
+from app.services.gbp.lectura import erp_rows
 
 # URL del gbp-parser
 GBP_PARSER_URL = "http://localhost:8002/api/gbp-parser"
+
+MAX_BATCHES = 2000  # a full run against an ERP that only answers errors would never end
 
 
 async def fetch_from_erp(params: dict) -> list:
@@ -34,7 +39,7 @@ async def fetch_from_erp(params: dict) -> list:
     async with httpx.AsyncClient(timeout=120.0) as client:
         response = await client.get(GBP_PARSER_URL, params=params)
         response.raise_for_status()
-        return response.json()
+        return erp_rows(response.json())
 
 
 def sync_full(db: Session, batch_size: int = 10000):
@@ -50,6 +55,8 @@ def sync_full(db: Session, batch_size: int = 10000):
     max_consecutive_empty = 3
 
     while True:
+        if batch_num > MAX_BATCHES:
+            raise RuntimeError(f"se alcanzó el tope de {MAX_BATCHES} lotes (is_id {current_from})")
         current_to = current_from + batch_size - 1
         print(f"Lote #{batch_num} (is_id: {current_from} - {current_to})...", end=" ")
 
@@ -57,10 +64,6 @@ def sync_full(db: Session, batch_size: int = 10000):
 
         try:
             data = asyncio.run(fetch_from_erp(params))
-
-            # GBP empty response
-            if data and len(data) == 1 and "Column1" in data[0]:
-                data = []
 
             if not data:
                 consecutive_empty += 1
@@ -79,10 +82,15 @@ def sync_full(db: Session, batch_size: int = 10000):
                 print(f"{len(normalized)} registros (acum: {total_procesado})")
 
         except Exception as e:
-            print(f"ERROR: {e}")
+            db.rollback()
+            print(f"ERROR: {error_text(e)}")
+            record_failure(f"seriales {current_from}-{current_to}: {error_text(e)}")
 
         current_from = current_to + 1
         batch_num += 1
+
+    if not total_procesado and db.query(func.max(TbItemSerial.is_id)).scalar():
+        record_failure("seriales: el ERP no devolvió ninguno, y acá hay")
 
     print(f"\n Sincronización completa finalizada. Total: {total_procesado} registros")
 
@@ -154,8 +162,6 @@ def _upsert_batch(db: Session, rows: list[dict]) -> int:
 
 def sync_incremental(db: Session, days_back: int = 7):
     """Sincronización incremental: por fecha + por is_id (gap fill)."""
-    from sqlalchemy import func
-
     print("\n Sincronización INCREMENTAL de tb_item_serials")
     print("=" * 60)
 
@@ -192,24 +198,18 @@ def sync_incremental(db: Session, days_back: int = 7):
         try:
             data_gap = asyncio.run(fetch_from_erp(params_gap))
         except Exception as e:
-            print(f"  Error consultando gap fill: {e}")
+            print(f"  Error consultando gap fill: {error_text(e)}")
+            record_failure(f"seriales nuevos: {error_text(e)}")
             data_gap = None
 
         if data_gap:
-            # Filtrar respuesta vacía de GBP
-            if len(data_gap) == 1 and "Column1" in data_gap[0]:
-                data_gap = []
-
-            if data_gap:
-                normalized_gap = [r for row in data_gap if (r := _normalize_row(row)) is not None]
-                gap_count = 0
-                for i in range(0, len(normalized_gap), 500):
-                    gap_count += _upsert_batch(db, normalized_gap[i : i + 500])
-                total_updated += gap_count
-                new_max = db.query(func.max(TbItemSerial.is_id)).scalar()
-                print(f"  Actualizados {gap_count} registros por is_id (nuevo max: {new_max})")
-            else:
-                print("  Sin datos nuevos por is_id")
+            normalized_gap = [r for row in data_gap if (r := _normalize_row(row)) is not None]
+            gap_count = 0
+            for i in range(0, len(normalized_gap), 500):
+                gap_count += _upsert_batch(db, normalized_gap[i : i + 500])
+            total_updated += gap_count
+            new_max = db.query(func.max(TbItemSerial.is_id)).scalar()
+            print(f"  Actualizados {gap_count} registros por is_id (nuevo max: {new_max})")
         else:
             print("  Sin datos nuevos por is_id")
 
@@ -250,4 +250,5 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    with single_run(__file__):
+        main()

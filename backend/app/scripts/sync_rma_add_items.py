@@ -39,6 +39,8 @@ from sqlalchemy.dialects.postgresql import insert
 
 from app.core.database import SessionLocal
 from app.models.tb_rma_add_items import TbRMAAddItems
+from app.scripts._single_run import error_text, record_failure, single_run
+from app.services.gbp.lectura import erp_rows
 
 # URL del gbp-parser
 GBP_PARSER_URL = "http://localhost:8002/api/gbp-parser"
@@ -59,29 +61,12 @@ PK_FIELDS = {"comp_id", "rmah_id", "rmad_id", "rmaai_id"}
 UPDATE_FIELDS = VALID_FIELDS - PK_FIELDS
 
 
-def is_erp_error(data: list) -> bool:
-    """Detecta respuestas de error del ERP (ej: [{"Column1":"-9"}])"""
-    if len(data) == 1 and isinstance(data[0], dict):
-        first = data[0]
-        if "Column1" in first:
-            try:
-                return int(first["Column1"]) < 0
-            except (ValueError, TypeError):
-                return False
-        if not any(field in first for field in VALID_FIELDS):
-            return True
-    return False
-
-
 async def fetch_from_erp(params: dict) -> list:
-    """Consulta el ERP vía gbp-parser. Retorna lista vacía si el ERP devuelve error."""
+    """Consulta el ERP vía gbp-parser; un error del ERP levanta ValueError (`erp_rows`)."""
     async with httpx.AsyncClient(timeout=120.0) as client:
         response = await client.get(GBP_PARSER_URL, params=params)
         response.raise_for_status()
-        data = response.json()
-        if not data or not isinstance(data, list) or is_erp_error(data):
-            return []
-        return data
+        return erp_rows(response.json())
 
 
 def clean_value(value: str | None) -> str | None:
@@ -172,13 +157,16 @@ def sync_full(db: Session) -> None:
 
         except httpx.HTTPStatusError as e:
             print(f"   ❌ Error HTTP: {e.response.status_code} - {e.response.text[:200]}")
+            record_failure(f"RMA ítems agregados: HTTP {e.response.status_code}")
             break
         except Exception as e:
-            print(f"   ❌ Error: {str(e)}")
-            import traceback
-
-            traceback.print_exc()
+            db.rollback()
+            print(f"   ❌ Error: {error_text(e)}")
+            record_failure(f"RMA ítems agregados: {error_text(e)}")
             break
+
+    if not total_procesado and get_max_rmaai_id(db):
+        record_failure("RMA ítems agregados: el ERP no devolvió ninguno, y acá hay")
 
     print("\n✅ Sincronización completa finalizada")
     print(f"   Total procesado: {total_procesado} registros")
@@ -301,4 +289,5 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    with single_run(__file__):
+        main()

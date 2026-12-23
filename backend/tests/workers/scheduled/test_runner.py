@@ -277,3 +277,20 @@ def test_a_database_that_is_down_does_not_stop_the_jobs(make_job, tmp_path) -> N
 def test_two_jobs_with_the_same_name_are_refused(make_job) -> None:
     with pytest.raises(ValueError):
         Bench(make_job("pass"), make_job("pass"))
+
+
+def test_a_late_run_still_knows_its_slot(make_job, tmp_path) -> None:
+    """A 23:45 job that runs after midnight works for the day it was scheduled for."""
+    code = "import os,sys; open('n','a').write(os.environ['SCHEDULED_FOR'] + '\\n'); sys.exit(not os.path.exists('ok'))"
+    bench = Bench(make_job(code, schedule="45 23 * * *"), now=datetime(2026, 12, 23, 23, 44, tzinfo=ARGENTINA_TZ))
+    bench.tick()
+    assert bench.run_slot(minutes=1)["last_result"]["success"] is False
+    (tmp_path / "ok").touch()
+    assert bench.run_slot(minutes=30)["last_result"]["success"] is True
+    assert set((tmp_path / "n").read_text().split()) == {"2026-12-23T23:45:00-03:00"}
+
+
+def test_the_days_ago_of_a_command_are_counted_from_the_slot() -> None:
+    job = ScheduledJob("job", "10 5 * * *", ("python", "--from-date", "{days_ago:30}"), 20)
+    slot = datetime(2027, 1, 15, 5, 10, tzinfo=ARGENTINA_TZ)
+    assert job.command_for(slot) == ("python", "--from-date", "2026-12-16")
