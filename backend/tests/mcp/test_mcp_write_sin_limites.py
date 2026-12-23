@@ -463,6 +463,16 @@ def test_the_bulk_calculation_ends_the_exception(
     assert _markup_web(db, 9100) == pytest.approx(2, abs=0.01)
 
 
+def test_clearing_every_web_price_ends_the_exception(
+    mcp_client, conn, db, con_piso, admin_auth_headers, rol_admin, grant_permiso
+):
+    grant_permiso(rol_admin, "admin.limpieza_masiva")
+    _bajo_piso(mcp_client, conn)
+    response = mcp_client.post("/api/productos/limpiar-web-transferencia", headers=admin_auth_headers)
+    assert response.status_code == 200, response.text
+    assert wt.con_orden_bajo_piso(db, [9100]) == set()
+
+
 def test_undo_goes_back_to_the_floor_and_ends_the_exception(mcp_client, conn, db, con_piso):
     before = _estado(db, 9100)
     planned = _bajo_piso(mcp_client, conn)

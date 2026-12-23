@@ -1159,6 +1159,7 @@ def limpiar_web_transferencia(db: Session = Depends(get_db), current_user: Usuar
             ProductoPricing.markup_web_real: None,
         }
     )
+    guardar_orden_bajo_piso(db, con_web, False)
     encolar_tn(db, con_web, MOTIVO_WEB_TRANSFERENCIA)
     db.commit()
 
