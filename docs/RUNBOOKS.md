@@ -1417,8 +1417,9 @@ systemctl show pricing-worker-jobs -p MemoryPeak -p MemoryMax
 - `stock_por_deposito`, every night at 3: the stock per depot of Consultas. One commit per depot; a depot the ERP does not
   answer keeps its last stock and the run fails.
 - `shipping_costs`, every hour at :50: 100 active publications, the ones without a cost first and then the oldest, only if
-  their cost is over 3 days old. It stops at ML's first 429. All the active ones (about 8,700) take 4 days. The order and
-  the 429 come with ml-webhook's own deploy; before it, the job is harmless but always looks at the same 100.
+  their cost is over 3 days old. It stops at ML's first 429. All the active ones (about 8,700) take 4 days. Deploy
+  ml-webhook first: the order and the stop at a 429 are there. In the other order nothing breaks, but until then the job
+  asks ML for the same 100 every hour and does not stop at a 429.
 
 **Retired:** the hourly `sync_ml_publications_incremental` has no job. Its line has no `cd`, so it never ran since 04/11,
 and the 03:30 full run (`ml_publications_full`) covers that snapshot. Its line goes once `ml_publications_full` has a

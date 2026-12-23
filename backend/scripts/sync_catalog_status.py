@@ -21,7 +21,7 @@ from sqlalchemy import create_engine, text
 from app.core.database import SessionLocal
 from app.models.mercadolibre_item_publicado import MercadoLibreItemPublicado
 from app.models.ml_catalog_status import MLCatalogStatus
-from app.scripts._single_run import record_rows, single_run
+from app.scripts._single_run import record_failure, record_rows, single_run
 from datetime import datetime
 import logging
 import re
@@ -166,6 +166,8 @@ def sync_catalog_status(mla_id: str = None):
         logger.info(f"{'=' * 60}\n")
 
         record_rows("estado de catálogo", len(errores), len(errores) + sincronizadas)
+        if sin_datos and sin_datos == len(publicaciones):
+            record_failure(f"ml-webhook no tiene el estado de ninguna de las {sin_datos} publicaciones de catálogo")
 
     finally:
         db_pricing.close()

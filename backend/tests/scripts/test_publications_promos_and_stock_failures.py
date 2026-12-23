@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import importlib.util
 from contextlib import nullcontext
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -172,3 +174,32 @@ def test_no_transaction_is_open_while_the_erp_answers(monkeypatch) -> None:
     monkeypatch.setattr(sync_stock_por_deposito, "_fetch_stock_for_depot", fetch)
     asyncio.run(sync_stock_por_deposito.run_sync())
     assert seen == ["commit", "commit"]
+
+
+@pytest.mark.parametrize(
+    ("publications", "answers", "code"),
+    [
+        (["MLA1", "MLA2"], {"MLA1": 100}, 0),  # one without an answer is normal
+        (["MLA1", "MLA2"], {}, 1),  # ml-webhook has nothing for any of them
+        (["MLA1", "MLA2"], {"MLA1": "not a price", "MLA2": 100}, 1),
+        ([], {}, 0),
+    ],
+)
+def test_the_catalog_status(publications, answers, code, script, monkeypatch) -> None:
+    path = Path(__file__).parents[2] / "scripts/sync_catalog_status.py"
+    spec = importlib.util.spec_from_file_location("sync_catalog_status", path)
+    catalog = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(catalog)
+
+    rows = [SimpleNamespace(mlp_publicationID=mla, mlp_catalog_product_id="P") for mla in publications]
+    db, engine = MagicMock(), MagicMock()
+    query = db.query.return_value
+    query.filter.return_value = query
+    query.all.return_value = rows
+    engine.connect.return_value.__enter__.return_value.execute.return_value.fetchall.return_value = [
+        (mla, price, "winning", None, None) for mla, price in answers.items()
+    ]
+    monkeypatch.setattr(catalog, "SessionLocal", lambda: db)
+    monkeypatch.setattr(catalog, "ml_webhook_db_url", lambda: "postgresql://fake")
+    monkeypatch.setattr(catalog, "create_engine", lambda url: engine)
+    assert exit_code(script, catalog.sync_catalog_status) == code
