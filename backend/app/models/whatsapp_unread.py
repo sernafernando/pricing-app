@@ -7,13 +7,14 @@ from app.core.database import Base
 
 
 class WhatsappUnreadStart(Base):
-    """From when the user's messages count: the deploy, or for a later user the first time they opened the inbox. Only
-    what customers wrote after it can be unread, so everybody starts at 0."""
+    """The first time the user opened the inbox: only messages stored and written after it can be unread, so everybody
+    starts at 0, whenever they get WhatsApp."""
 
     __tablename__ = "whatsapp_unread_starts"
 
     user_id = Column(Integer, ForeignKey("usuarios.id", ondelete="CASCADE"), primary_key=True)
     started_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    start_message_id = Column(BigInteger, nullable=False)  # the last message stored then (0 = none)
 
 
 class WhatsappChatRead(Base):

@@ -142,6 +142,16 @@ def test_the_other_tabs_of_that_user_are_told_and_nobody_else_and_a_repeat_is_si
     assert avisos == [(live.CHANNEL, esperado, active_user.id)] * 2
 
 
+def test_the_event_says_which_tab_did_it_so_that_one_skips_it(client, auth_headers, ver, escena, llega, avisos):
+    chat = escena["general"]
+    m = llega(chat)
+    client.put(READ.format(chat.id), params={"origin": "tab1"}, json={"message_id": m.id}, headers=auth_headers)
+    client.put(UNREAD.format(chat.id), params={"origin": "tab2"}, headers=auth_headers)
+    assert [data["origin"] for _, data, _ in avisos] == ["tab1", "tab2"]
+    r = client.put(UNREAD.format(chat.id), params={"origin": "a b" * 30}, headers=auth_headers)
+    assert r.status_code == 422
+
+
 def test_a_chat_the_user_may_not_read_is_404_and_bad_input_is_422(client, auth_headers, ver, escena, avisos):
     for nombre in ("de_beto", "familiar", "grupo"):
         assert (

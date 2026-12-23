@@ -8,6 +8,7 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import api from '../services/api';
 import WhatsappBandeja from './WhatsappBandeja';
+import { TAB_ID } from '../components/whatsappBandeja/live';
 
 const sse = vi.hoisted(() => ({ listeners: new Set() }));
 vi.mock('../hooks/useSSEChannel', async () => {
@@ -201,7 +202,7 @@ describe('WhatsappBandeja unread', () => {
     const { user, conv } = await abrir();
     await waitFor(() => expect(leidos()).toEqual([12]));
     await user.click(within(conv).getByRole('button', { name: 'Marcar como no leído' }));
-    await waitFor(() => expect(api.put).toHaveBeenCalledWith('/whatsapp/chats/1/unread'));
+    await waitFor(() => expect(api.put).toHaveBeenCalledWith('/whatsapp/chats/1/unread', null, { params: { origin: TAB_ID } }));
     expect(await screen.findByText('Elegí un chat para ver la conversación')).toBeInTheDocument();
     const fila = screen.getByRole('button', { name: /Martín/ });
     expect(within(fila).getByLabelText('Marcado como no leído')).toBeInTheDocument();
@@ -250,5 +251,40 @@ describe('WhatsappBandeja unread', () => {
     expect(orden).toEqual([LEIDO, '/whatsapp/chats/1/unread']);
     await act(async () => pendientes[1]({ data: null }));
     expect(await screen.findByLabelText('Marcado como no leído')).toBeInTheDocument();
+  });
+
+  it('the notice of its own read asks for nothing; the one of another tab asks for that row', async () => {
+    await abrir();
+    await waitFor(() => expect(leidos()).toEqual([12]));
+    expect(api.put).toHaveBeenCalledWith(LEIDO, { message_id: 12 }, { params: { origin: TAB_ID } });
+    const visto = (origin) => emit({ origin, chats: [{ chat_id: 2, message_ids: [], new: true }] });
+    const filas = () => pedidos('/whatsapp/chats').filter((p) => p.chat_ids);
+    await visto(TAB_ID);
+    await new Promise((r) => setTimeout(r, 1500));
+    expect(filas()).toEqual([]);
+    await visto('otra');
+    await waitFor(() => expect(filas().map((p) => p.chat_ids)).toEqual(['2']), { timeout: 3000 });
+  });
+
+  it('a list answer computed before the chat was seen does not bring its number back', async () => {
+    const { user, conv } = await abrir();
+    await waitFor(() => expect(leidos()).toEqual([12]));
+    const normal = api.get.getMockImplementation();
+    let soltar;
+    api.get.mockImplementation(async (url, config) => {
+      if (url !== '/whatsapp/chats' || !config.params.chat_ids) return normal(url, config);
+      const { data } = await normal(url, config);
+      const vieja = { data: { ...data, items: data.items.map((c) => ({ ...c, unread: 1 })) } };
+      return new Promise((r) => (soltar = () => r(vieja)));
+    });
+    let leido;
+    api.put.mockImplementation(() => new Promise((r) => (leido = r)));
+    await llega(mensaje(13, 'A la vista'));
+    await within(conv).findByText('A la vista');
+    await waitFor(() => expect(soltar && leido).toBeTruthy(), { timeout: 3000 });
+    await act(async () => leido({ data: null }));
+    await act(async () => soltar());
+    await user.click(screen.getByRole('button', { name: /Lucía/ }));
+    expect(screen.queryByLabelText(/sin leer/)).not.toBeInTheDocument();
   });
 });

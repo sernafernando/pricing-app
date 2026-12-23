@@ -12,7 +12,7 @@ import OrganizarChat from './OrganizarChat';
 import Redactor from './Redactor';
 import Reenviar from './Reenviar';
 import InfoMensaje from './InfoMensaje';
-import { LIVE_CHANNEL, catchUpParams, mergeMessages } from './live';
+import { LIVE_CHANNEL, TAB_ID, catchUpParams, mergeMessages } from './live';
 import { useLiveReader } from './useLiveReader';
 import { ESTADOS, claveDia, dia, fechaHora, hora, iniciales, motivo, nombreMedia, telefono, titulo } from './formato';
 import styles from './WhatsappBandeja.module.css';
@@ -200,7 +200,7 @@ export default function Conversacion({ chatId, ahora, fila = null, onCambio, onV
     const ultimo = lista.reduce((max, m) => Math.max(max, m.id), 1);
     visto.current = ultimo;
     leyendo.current = api
-      .put(`/whatsapp/chats/${chatId}/read`, { message_id: ultimo })
+      .put(`/whatsapp/chats/${chatId}/read`, { message_id: ultimo }, { params: { origin: TAB_ID } })
       .then(() => onVisto(chatId))
       .catch(() => {
         if (visto.current === ultimo) visto.current = previo;
@@ -222,7 +222,7 @@ export default function Conversacion({ chatId, ahora, fila = null, onCambio, onV
     setError(null);
     pausado.current = true;
     leyendo.current
-      .then(() => api.put(`/whatsapp/chats/${chatId}/unread`))
+      .then(() => api.put(`/whatsapp/chats/${chatId}/unread`, null, { params: { origin: TAB_ID } }))
       .then(() => onNoLeido(chatId))
       .catch((e) => {
         setError(motivo(e, 'No se pudo marcar como no leído.'));

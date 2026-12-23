@@ -4,8 +4,10 @@ Revision ID: 20270184_wa_unread
 Revises: 20270179_wa_message_receipts
 Create Date: 2026-12-23
 
-Owner 23/12: each user has their own unread count per chat. New tables; no existing data changes. It starts at 0
-for everybody on the deploy day: today's users get their start here, later ones the first time they open the inbox.
+Owner 23/12: each user has their own unread count per chat. Two new tables; no existing data changes. The tables
+start empty: each user's count starts, at 0, the first time they open the inbox (so also for whoever gets WhatsApp
+later). The index bounds the count of a chat to what the user has not seen; without it a chat already read is gone
+through whole. Runs with `lock_timeout = '5s'` (as 20270179): it fails fast instead of queueing the ingest behind it.
 """
 
 from typing import Sequence, Union
@@ -18,16 +20,35 @@ down_revision: Union[str, None] = "20270179_wa_message_receipts"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
+INDEX = "ix_whatsapp_messages_chat_id_id"
+
 
 def _user_id() -> sa.Column:
     return sa.Column("user_id", sa.Integer(), sa.ForeignKey("usuarios.id", ondelete="CASCADE"), primary_key=True)
 
 
+def _is_postgres() -> bool:
+    return op.get_bind().dialect.name == "postgresql"
+
+
+def _set_lock_timeout() -> None:
+    op.execute("SELECT set_config('wa_unread.lock_timeout_previous', current_setting('lock_timeout'), true)")
+    op.execute("SELECT set_config('lock_timeout', '5s', true)")
+
+
+def _restore_lock_timeout() -> None:
+    op.execute("SELECT set_config('lock_timeout', current_setting('wa_unread.lock_timeout_previous'), true)")
+
+
 def upgrade() -> None:
+    postgres = _is_postgres()
+    if postgres:
+        _set_lock_timeout()
     op.create_table(
         "whatsapp_unread_starts",
         _user_id(),
         sa.Column("started_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
+        sa.Column("start_message_id", sa.BigInteger(), nullable=False),
     )
     op.create_table(
         "whatsapp_chat_reads",
@@ -37,10 +58,18 @@ def upgrade() -> None:
         sa.Column("marked_unread", sa.Boolean(), nullable=False, server_default=sa.false()),
         sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
     )
-    op.execute("INSERT INTO whatsapp_unread_starts (user_id) SELECT id FROM usuarios")
     op.create_index("ix_whatsapp_chat_reads_chat_id", "whatsapp_chat_reads", ["chat_id"])
+    op.create_index(INDEX, "whatsapp_messages", ["chat_id", "id"])
+    if postgres:
+        _restore_lock_timeout()
 
 
 def downgrade() -> None:
+    postgres = _is_postgres()
+    if postgres:
+        _set_lock_timeout()
+    op.drop_index(INDEX, table_name="whatsapp_messages")
     op.drop_table("whatsapp_chat_reads")
     op.drop_table("whatsapp_unread_starts")
+    if postgres:
+        _restore_lock_timeout()

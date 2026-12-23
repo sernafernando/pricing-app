@@ -579,6 +579,10 @@ def cerrar_chat(
     )
 
 
+# The browser tab that asks: its own live notice comes back with it, and it skips it.
+_ORIGIN = Query(None, pattern=r"^[A-Za-z0-9_-]{1,40}$", description="La pestaña que avisa: ignora su propio aviso")
+
+
 class ReadIn(BaseModel):
     """The newest message the user has on screen."""
 
@@ -596,6 +600,7 @@ def _own_chat(db: Session, chat_id: int, usuario: Usuario) -> None:
 def mark_chat_read(
     datos: ReadIn,
     chat_id: int = Path(..., ge=1),
+    origin: Optional[str] = _ORIGIN,
     usuario: Usuario = Depends(require_permiso(PERMISO)),
     db: Session = Depends(get_db),
 ) -> Response:
@@ -603,18 +608,19 @@ def mark_chat_read(
     view; WhatsApp is not told, so the customer gets no read receipt."""
     _own_chat(db, chat_id, usuario)
     if unread.mark_read(db, usuario.id, chat_id, datos.message_id):
-        live.publish_seen(usuario.id, chat_id)
+        live.publish_seen(usuario.id, chat_id, origin)
     return Response(status_code=204)
 
 
 @router.put("/chats/{chat_id}/unread", status_code=204)
 def mark_chat_unread(
     chat_id: int = Path(..., ge=1),
+    origin: Optional[str] = _ORIGIN,
     usuario: Usuario = Depends(require_permiso(PERMISO)),
     db: Session = Depends(get_db),
 ) -> Response:
     """Mark the chat as unread ("Marcar como no leído"): a mark on the chat, only for this user, until they see it again."""
     _own_chat(db, chat_id, usuario)
     if unread.mark_unread(db, usuario.id, chat_id):
-        live.publish_seen(usuario.id, chat_id)
+        live.publish_seen(usuario.id, chat_id, origin)
     return Response(status_code=204)

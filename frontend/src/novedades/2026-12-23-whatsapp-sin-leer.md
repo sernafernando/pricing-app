@@ -9,7 +9,7 @@
 - Cada chat con mensajes nuevos del cliente muestra un **círculo azul con el número**.
 - Al abrir el chat y verlo, el número se borra **solo para vos**. Si la pestaña está oculta, no se borra.
 - El botón **Marcar como no leído** deja un punto azul en el chat para volver después.
-- La cuenta empieza en cero: los mensajes anteriores a este cambio no aparecen como sin leer.
+- La cuenta empieza en cero la primera vez que abrís la bandeja: los mensajes anteriores no aparecen como sin leer.
 
 ## Cómo se usa
 

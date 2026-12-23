@@ -6,11 +6,11 @@ from __future__ import annotations
 
 from typing import Dict, Sequence, Tuple
 
-from sqlalchemy import case, false, func, literal, or_, select, true, union_all
+from sqlalchemy import and_, case, false, func, or_, select, true
 from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.orm import Session
 
-from app.models.whatsapp import WhatsappMessage
+from app.models.whatsapp import WhatsappChat, WhatsappMessage
 from app.models.whatsapp_unread import WhatsappChatRead, WhatsappUnreadStart
 
 MAX_UNREAD = 100  # shown as "99+": a long-ignored chat is not counted to the end
@@ -24,7 +24,10 @@ def ensure_start(db: Session, user_id: int) -> None:
     """The user's count starts now, at 0, unless it started already."""
     if db.get(WhatsappUnreadStart, user_id) is not None:
         return
-    db.execute(_insert(db, WhatsappUnreadStart).values(user_id=user_id).on_conflict_do_nothing())
+    newest = select(func.coalesce(func.max(WhatsappMessage.id), 0)).scalar_subquery()
+    db.execute(
+        _insert(db, WhatsappUnreadStart).values(user_id=user_id, start_message_id=newest).on_conflict_do_nothing()
+    )
     db.commit()
 
 
@@ -34,37 +37,33 @@ def counts(db: Session, user_id: int, chat_ids: Sequence[int]) -> Dict[int, Tupl
     start, so an old line's history loaded later does not count."""
     if not chat_ids:
         return {}
-    marks = {
-        r.chat_id: r
-        for r in db.execute(
-            select(
-                WhatsappChatRead.chat_id, WhatsappChatRead.last_read_message_id, WhatsappChatRead.marked_unread
-            ).where(WhatsappChatRead.user_id == user_id, WhatsappChatRead.chat_id.in_(chat_ids))
+    c, m, r, start = WhatsappChat, WhatsappMessage, WhatsappChatRead, WhatsappUnreadStart
+    # Counted chat by chat, up to the limit. One statement of a fixed shape: its cost is the rows, not the planning.
+    # Only ids after both the start and the last one seen are read (`ix_whatsapp_messages_chat_id_id`).
+    after = case(
+        (r.last_read_message_id > start.start_message_id, r.last_read_message_id), else_=start.start_message_id
+    )
+    unseen = (
+        select(m.id)
+        .where(m.chat_id == c.id, m.id > after)
+        # An old line's history stored later. Through `coalesce` (`ts` is never null) so that PostgreSQL does not take the
+        # (chat_id, ts) index for it: that one goes through every message since the start, read ones included.
+        .where(func.coalesce(m.ts, m.created_at) >= start.started_at)
+        .where(m.from_me.is_(False), m.revoked_at.is_(None))
+        .limit(MAX_UNREAD)
+        .correlate(c, r, start)
+        .subquery()
+    )
+    rows = db.execute(
+        select(
+            c.id, select(func.count()).select_from(unseen).scalar_subquery(), func.coalesce(r.marked_unread, false())
         )
-    }
-    unread: Dict[int, int] = {}
-    started_at = db.scalar(select(WhatsappUnreadStart.started_at).where(WhatsappUnreadStart.user_id == user_id))
-    if started_at is not None:
-        m = WhatsappMessage
-
-        def capped(chat_id: int):
-            last = marks[chat_id].last_read_message_id if chat_id in marks else 0
-            unseen = (
-                select(m.id)
-                .where(m.chat_id == chat_id, m.id > last, m.ts >= started_at)
-                .where(m.from_me.is_(False), m.revoked_at.is_(None))
-                .limit(MAX_UNREAD)
-                .subquery()
-            )
-            return select(literal(chat_id), func.count()).select_from(unseen)
-
-        # One limited count per chat (a page has at most 100): the database stops at the limit too.
-        unread = {chat_id: n for chat_id, n in db.execute(union_all(*map(capped, chat_ids))) if n}
-    return {
-        c: (unread.get(c, 0), bool(c in marks and marks[c].marked_unread))
-        for c in chat_ids
-        if c in unread or c in marks
-    }
+        .select_from(c)
+        .outerjoin(r, and_(r.chat_id == c.id, r.user_id == user_id))
+        .outerjoin(start, start.user_id == user_id)  # no start yet: nothing counts
+        .where(c.id.in_(chat_ids))
+    )
+    return {chat_id: (n, marked) for chat_id, n, marked in rows if n or marked}
 
 
 def mark_read(db: Session, user_id: int, chat_id: int, message_id: int) -> bool:

@@ -1,4 +1,5 @@
-"""`20270184_wa_unread` (unread per user): two new tables, every current user starting at the deploy, one row per user and chat, gone with the user or the chat;
+"""`20270184_wa_unread` (unread per user): two new tables, nobody's count started (it does when
+they first open the inbox, so whoever gets WhatsApp later starts at 0 too), and the index the count reads, one row per user and chat, gone with the user or the chat;
 the downgrade removes both. Runs in a throwaway Postgres schema."""
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ def _build(eng) -> None:
         for sentencia in (
             "CREATE TABLE usuarios (id SERIAL PRIMARY KEY)",
             "CREATE TABLE whatsapp_chats (id BIGSERIAL PRIMARY KEY)",
+            "CREATE TABLE whatsapp_messages (id BIGSERIAL PRIMARY KEY, chat_id BIGINT)",
             "INSERT INTO usuarios DEFAULT VALUES",
             "INSERT INTO whatsapp_chats DEFAULT VALUES",
         ):
@@ -38,8 +40,9 @@ def test_the_chain_keeps_a_single_head() -> None:
 def test_one_row_per_user_and_chat_removed_with_them_and_on_downgrade() -> None:
     with throwaway_schema(_build) as eng:
         with eng.begin() as conn:
-            starts = conn.execute(text("SELECT user_id, started_at <= now() FROM whatsapp_unread_starts")).all()
-            assert [tuple(r) for r in starts] == [(1, True)]
+            assert conn.execute(text("SELECT count(*) FROM whatsapp_unread_starts")).scalar_one() == 0
+            assert conn.execute(text("SELECT to_regclass('ix_whatsapp_messages_chat_id_id')")).scalar_one() is not None
+            conn.execute(text("INSERT INTO whatsapp_unread_starts (user_id, start_message_id) VALUES (1, 0)"))
             conn.execute(text("INSERT INTO whatsapp_chat_reads (user_id, chat_id) VALUES (1, 1)"))
             fila = conn.execute(text("SELECT last_read_message_id, marked_unread FROM whatsapp_chat_reads")).one()
             assert tuple(fila) == (0, False)
@@ -54,3 +57,4 @@ def test_one_row_per_user_and_chat_removed_with_them_and_on_downgrade() -> None:
         with eng.connect() as conn:
             assert conn.execute(text("SELECT to_regclass('whatsapp_chat_reads')")).scalar_one() is None
             assert conn.execute(text("SELECT to_regclass('whatsapp_unread_starts')")).scalar_one() is None
+            assert conn.execute(text("SELECT to_regclass('ix_whatsapp_messages_chat_id_id')")).scalar_one() is None

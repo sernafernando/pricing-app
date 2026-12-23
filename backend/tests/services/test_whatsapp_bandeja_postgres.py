@@ -359,5 +359,10 @@ def test_unread_per_user_on_postgres(db):
     assert (unread.mark_unread(db, 1, chat.id), unread.mark_unread(db, 1, chat.id)) == (True, False)
     assert unread.counts(db, 1, [chat.id]) == {chat.id: (1, True)}
     assert unread.mark_read(db, 1, chat.id, ids[2]) is True
-    assert unread.counts(db, 1, [chat.id]) == {chat.id: (0, False)}
+    assert unread.counts(db, 1, [chat.id]) == {}
     assert unread.counts(db, 2, [chat.id]) == {chat.id: (3, False)}
+    # Someone who gets WhatsApp now: nothing before their first opening counts.
+    db.execute(text("INSERT INTO usuarios (id) VALUES (3)"))
+    assert unread.counts(db, 3, [chat.id]) == {}
+    unread.ensure_start(db, 3)
+    assert unread.counts(db, 3, [chat.id]) == {}

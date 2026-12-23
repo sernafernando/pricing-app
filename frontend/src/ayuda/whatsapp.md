@@ -34,7 +34,7 @@ Con el permiso **Responder chats de WhatsApp** (whatsapp.responder) se contesta 
 
 - **Estado**: Vinculado, Por vincular, Prospecto, Descartado, Interno o **Volvió a escribir** (un descartado que escribió de nuevo).
 - **Tiempo en rojo**: cuánto hace que el cliente espera respuesta.
-- **Sin leer**: el círculo azul con un número dice cuántos mensajes del cliente no viste (hasta **99+**). Es **tuyo**: cada usuario tiene el suyo, y que otro lea el chat no lo cambia. Cuenta desde que se activó esta función, así que los mensajes anteriores no aparecen como sin leer.
+- **Sin leer**: el círculo azul con un número dice cuántos mensajes del cliente no viste (hasta **99+**). Es **tuyo**: cada usuario tiene el suyo, y que otro lea el chat no lo cambia. Cuenta desde la primera vez que abrís la bandeja con esta función: los mensajes anteriores no aparecen como sin leer.
 - **Vendedor**: el asignado en Pricing al cliente; si no tiene, el del cliente en GBP cuando es una persona; si el chat no tiene cliente, el dueño de la línea; si no, **Sin asignar**.
 
 En la conversación, los mensajes citados muestran el texto original; los editados dicen **editado** y los borrados **Mensaje eliminado**. Los archivos se traen de WhatsApp al abrirlos:
