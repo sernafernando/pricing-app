@@ -131,21 +131,25 @@ describe.each(['light', 'dark'])('Tienda Precio Sugerido in USD, %s theme', (the
     setTheme(theme);
   });
 
-  it('the Sugerido toggle shows it in dollars, as Gremio shows its own', async () => {
+  it.each([
+    ['new', '1'],
+    ['previous', '0'],
+  ])('%s table: the Sugerido toggle shows it in dollars, as Gremio shows its own', async (vista, guardada) => {
+    localStorage.setItem('tienda.vistaNueva', guardada);
     renderTienda();
     await expect.element(page.getByText('CONSI-USD', { exact: false }).first()).toBeVisible();
     // Sugerido = 25000 x 1.065 x (1 + 47% + 5%) = $ 40.470,00, at a dollar of 1000
     expect(fila('CONSI-USD').textContent).toContain('$ 40.470,00');
-    await shot(`tienda-sugerido-ars-1440-${theme}`);
+    await shot(`tienda-sugerido-ars-${vista}-1440-${theme}`);
 
-    await page.getByRole('button', { name: /Sugerido ARS/ }).click();
+    await page.getByRole('button', { name: 'Sugerido ARS', exact: true }).click();
     await expect.element(page.getByText(/Precio Sugerido USD/).first()).toBeVisible();
     expect(fila('CONSI-USD').textContent).toContain('U$S 40,47');
     expect(fila('CONSI-USD').textContent).toContain('U$S 48,97'); // c/IVA
     expect(fila('SIN-TC').textContent).toContain('Sin costo en pesos: no se calcula');
 
-    await page.getByRole('button', { name: /Gremio ARS/ }).click();
+    await page.getByRole('button', { name: '💰 Gremio ARS', exact: true }).click();
     expect(fila('CONSI-USD').textContent).toContain('U$S 31,95'); // Gremio 25000 x 1.065 x 1.2
-    await shot(`tienda-sugerido-usd-1440-${theme}`);
+    await shot(`tienda-sugerido-usd-${vista}-1440-${theme}`);
   });
 });

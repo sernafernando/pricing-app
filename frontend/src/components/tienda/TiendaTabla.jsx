@@ -1,5 +1,5 @@
 /**
- * The new Tienda table ("Probar vista nueva", tienda-a-pubml S7/S8): the kit's TableShell with Tienda's columns in
+ * The new Tienda table ("Vista nueva", the default, tienda-a-pubml S7/S8): the kit's TableShell with Tienda's columns in
  * groups, the page's server sort (Shift+click adds a column), its selection and its row colors. Above it, the view's
  * own tools, the way Métricas ML mounts them: presets (vista `tienda`), the column picker (shown columns, order and
  * widths saved per user on the server) and "Filas finas". The page keeps every other piece (stats, filters,

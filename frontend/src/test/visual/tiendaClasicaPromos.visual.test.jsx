@@ -173,7 +173,7 @@ describe.each(['light', 'dark'])('Tienda Precio Clásica promos and centered sto
     expectCentrado(filaPorCodigo('SIN-PROMO').querySelector('td.tienda-stock-cell'));
     await shot(`01-vista-vieja-1440-${theme}`);
 
-    await userEvent.click(page.getByRole('switch', { name: 'Probar vista nueva' }));
+    await userEvent.click(page.getByRole('switch', { name: 'Vista nueva' }));
     await expect.element(page.getByRole('table', { name: 'Productos de Tienda' })).toBeVisible();
     const nueva = filaPorCodigo('CON-PROMO');
     expect(nueva.querySelector('td[data-column="precio_clasica"] [data-rol="promo-clasica"]')).not.toBeNull();

@@ -98,7 +98,7 @@ const PRODUCTOS = [
 ];
 
 beforeEach(() => {
-  // Another visual file may leave Tienda's new view on (`tienda.vistaNueva`); this one checks today's table.
+  // Another visual file may leave a stored view (`tienda.vistaNueva`); this one checks the default table.
   localStorage.clear();
   vi.spyOn(api, 'get').mockImplementation((url) => {
     if (url === '/productos' || url === '/productos/tienda') {
