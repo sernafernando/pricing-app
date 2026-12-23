@@ -575,3 +575,50 @@
   color: var(--text-tertiary);
   font-size: var(--font-xs);
 }
+
+/* On a phone the reader's subject and the sender's lines take the whole width, with the buttons above. */
+@media (max-width: 600px) {
+  .lectorTitulo {
+    flex-flow: column-reverse nowrap;
+    align-items: stretch;
+  }
+
+  .lectorAcciones {
+    justify-content: flex-end;
+  }
+
+  .remiteLinea {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  /* Anchored to the row of buttons, not to its own: that one is too close to the left edge. */
+  .lectorAcciones {
+    position: relative;
+  }
+
+  .lectorAcciones .vincular {
+    position: static;
+  }
+
+  .lectorAcciones .popover {
+    width: 100%;
+  }
+
+  /* The composer fills the page: no frame of its own, and a footer that wraps its messages. */
+  .redactar {
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+
+  .redactarPie {
+    flex-wrap: wrap;
+    height: auto;
+    padding-block: var(--spacing-sm);
+  }
+
+  .redactarPie > button {
+    padding: 0 var(--spacing-sm);
+  }
+}
