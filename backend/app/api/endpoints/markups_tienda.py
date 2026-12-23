@@ -43,7 +43,8 @@ class MarkupBrandCreate(BaseModel):
     comp_id: int
     brand_id: int
     brand_desc: Optional[str] = None
-    markup_porcentaje: float
+    # Not sent when only the Sugerido is saved: a stored Gremio stays, a new brand starts at 0.
+    markup_porcentaje: float = 0
     markup_sugerido: Optional[float] = None
     activo: bool = True
     notas: Optional[str] = None
@@ -106,7 +107,8 @@ class MarkupProductoCreate(BaseModel):
     codigo: Optional[str] = None
     descripcion: Optional[str] = None
     marca: Optional[str] = None
-    markup_porcentaje: float
+    # Not sent when only the Sugerido is saved: a stored Gremio stays, and there is no new row (409).
+    markup_porcentaje: float = 0
     markup_sugerido: Optional[float] = None
     activo: bool = True
     notas: Optional[str] = None
@@ -154,7 +156,8 @@ class MarkupSugeridoResponse(BaseModel):
 
 def _guardar_enviados(fila: MarkupTiendaBrand | MarkupTiendaProducto, data: BaseModel, campos: tuple[str, ...]) -> None:
     """Write on an existing row only the `campos` the request carries: Setup Markups saves the Gremio without the
-    Sugerido nor the notes, and a field that was not sent keeps its value. One sent as null is cleared."""
+    Sugerido nor the notes, and the Sugerido without the Gremio, which may be old on a page left open. A
+    field that was not sent keeps its value; one sent as null is cleared."""
     for campo in campos:
         if campo in data.model_fields_set:
             setattr(fila, campo, getattr(data, campo))
@@ -475,6 +478,14 @@ def crear_o_actualizar_markup_producto(
             activo=existing.activo,
             notas=existing.notas,
             markup_id=existing.id,
+        )
+    elif "markup_porcentaje" not in data.model_fields_set:
+        # The Sugerido of a product whose own markup was deleted since the page was loaded: creating it here would
+        # put its own Gremio at 0 over its brand's.
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Este producto ya no tiene markup propio: lo borraron mientras tenías la página abierta. "
+            "Actualizá la página y agregalo de nuevo si hace falta.",
         )
     else:
         # Crear nuevo

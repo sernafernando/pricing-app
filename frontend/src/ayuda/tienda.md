@@ -62,6 +62,8 @@ En **⚙️ Setup Markups** tampoco aparece una marca sin stock, salvo que ya te
 
 En **Markups por marca** se puede poner el mismo **Markup Gremio** a varias marcas juntas: tildá las marcas (o usá **Seleccionar filtradas** para las de la búsqueda actual, o **Seleccionar todas**), escribí el % y tocá **Aplicar a N marcas**. La app pide confirmar diciendo cuántas marcas cambian. La selección se mantiene aunque cambies la búsqueda. Solo cambia el Markup Gremio: el Sugerido de cada marca queda como estaba.
 
+En **⚙️ Setup Markups**, guardar el **Sugerido** de una marca o de un producto cambia solo el Sugerido: el **Markup Gremio** queda como esté guardado, aunque la página muestre uno viejo porque otra persona lo cambió. Si a un producto le borraron su markup propio mientras tenías la página abierta, no se guarda y un mensaje lo avisa.
+
 **Sugerido en dólares.** El botón **Sugerido ARS** pasa la columna **Precio Sugerido** a dólares (**Sugerido USD**), igual que **Gremio ARS/USD** con el Gremio y con el mismo dólar (el de venta del día): el precio sin IVA y con IVA se ven como **U$S 40,47**. Los dos botones son independientes. Si no hay dólar del día, el Sugerido sigue en pesos y la columna dice **ARS**. El markup no cambia. En las tarjetas del celular el precio dice **Sugerido USD**, y en el panel de la fila se ve también en la otra moneda.
 
 Columnas principales: código, descripción, marca, stock (centrado), costo, precio sugerido y precio gremio (cada uno en ARS o USD según su botón), cuotas y web/transferencia. En vista cuotas se muestran las cuotas.
