@@ -54,10 +54,14 @@ export default function ModalDetalleCliente({ cliente, onClose, onActualizar }) 
   const handleGuardar = async () => {
     setGuardando(true);
     setMensaje(null);
+    // Only what the user changed: each field sent is kept as a correction over GBP's value.
+    const cambios = Object.fromEntries(
+      Object.entries(datosEdit).filter(([campo, valor]) => valor !== (cliente[campo] || ''))
+    );
     try {
       const response = await api.patch(
         `/clientes/${cliente.cust_id}?comp_id=${cliente.comp_id}`,
-        datosEdit
+        cambios
       );
 
       setEditando(false);

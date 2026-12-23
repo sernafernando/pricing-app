@@ -106,7 +106,7 @@ Arriba de las secciones, con el permiso para ver los chats de WhatsApp, aparece 
 
 Con el permiso para editar datos de clientes (clientes.editar, que tiene todo el que ya veía Clientes), el botón **Editar** habilita para modificar **Nombre Comercial**, **Email**, **Teléfono**, **Celular**, **Dirección**, **Ciudad** y **Código Postal**. Mientras editás aparecen **Guardar** y **Cancelar**. Al guardar bien muestra **Cliente actualizado correctamente**; si falla, **Error al actualizar cliente**. Para salir de la ficha usá **Cerrar** o la cruz de arriba.
 
-Los clientes nuevos y los cambios hechos en GBP entran solos, también los de la noche. Si acá se editó un cliente, se conservan su nombre, email, teléfonos, dirección, ciudad y código postal, aunque después cambien en GBP; los demás datos sí se actualizan.
+Los clientes nuevos y los cambios hechos en GBP entran solos, también los de la noche. Un dato que corregiste acá se mantiene mientras GBP conserve el que tenía en ese momento: si después lo cambian en GBP, entra el nuevo. Cada dato va por separado: corregir el email no frena los cambios de teléfono.
 
 ### Mails
 

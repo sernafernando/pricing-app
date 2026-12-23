@@ -2026,6 +2026,12 @@ To re-cost the products these changes move, run on `apps` from `/srv/apps/pricin
   where it was. To read again from further back, set an older `cursor`.
 - **Old customers:** those lost before 2026-12-23 12:00 (`ARREGLO_DESDE`) are not repaired. The Sunday run counts them:
   `viejos_que_faltan` and `viejos_atrasados` in `customers_hybrid_full.log`.
-- **Edited in Pricing:** a customer whose `updated_at` moved after it was added keeps its contact data. No sync may write
-  `tb_customer.updated_at`. The old one did, up to 30 minutes after adding a customer: 35 minutes are allowed to those
-  added before the first run of this code, noted in `worker_job_state`, row `clientes_gbp.corte` (never edit it).
+- **Edited in Pricing** (`cliente_correcciones`, one row per field): a correction stands while GBP keeps the value it
+  had then (`valor_gbp`). If GBP changes it later, GBP's enters and the row stays with `reemplazada_el` and
+  `valor_gbp_nuevo`. To list those: `SELECT cust_id, campo, reemplazada_el FROM cliente_correcciones WHERE
+  reemplazada_el IS NOT NULL ORDER BY reemplazada_el DESC`.
+- **Edited before that table existed:** only `tb_customer.updated_at` tells them, so all their contact data stays until
+  the Sunday run compares them with GBP. It logs `correcciones_reconocidas`, and in `clientes_a_revisar` the customers
+  GBP changed after our copy, where nothing says which value is newer (ours stays). No sync nor edit may write
+  `updated_at`. The old sync did, up to 30 minutes after adding a customer: 35 minutes are allowed to those added before
+  the first run of this code, noted in `worker_job_state`, row `clientes_gbp.corte` (never edit it).

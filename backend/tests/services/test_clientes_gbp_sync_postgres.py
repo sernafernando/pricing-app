@@ -22,10 +22,15 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.api.endpoints.erp_sync import sync_customers
 from app.core.constants import BUSINESS_TIMEZONE
 from app.models.cliente_condicion_iva import ClienteCondicionIva
+from app.models.cliente_contacto import ClienteContacto, ClienteVendedor
+from app.models.cliente_correccion import ClienteCorreccion
 from app.models.odoo_cliente import OdooCliente
 from app.models.partner_tax_status import PartnerTaxConfig
+from app.models.tb_branch import TBBranch
 from app.models.tb_customer import TBCustomer
 from app.models.tb_fiscal_class import TBFiscalClass
+from app.models.tb_salesman import TBSalesman
+from app.models.tb_state import TBState
 from app.models.worker_job_state import WorkerJobState
 from app.scripts.sync_customers_hybrid import sync_customers_hybrid
 from app.scripts.sync_customers_incremental import leer_argumentos, sync_customers_incremental
@@ -36,7 +41,21 @@ from tests.services.sell._schema import USUARIOS, throwaway_schema
 pytestmark = pytest.mark.postgres
 
 TABLAS = [
-    m.__table__ for m in (TBCustomer, WorkerJobState, ClienteCondicionIva, OdooCliente, PartnerTaxConfig, TBFiscalClass)
+    m.__table__
+    for m in (
+        TBCustomer,
+        ClienteCorreccion,
+        ClienteContacto,
+        ClienteVendedor,
+        WorkerJobState,
+        ClienteCondicionIva,
+        OdooCliente,
+        PartnerTaxConfig,
+        TBFiscalClass,
+        TBState,
+        TBBranch,
+        TBSalesman,
+    )
 ]
 AHORA = datetime.now(ZoneInfo(BUSINESS_TIMEZONE)).replace(tzinfo=None, microsecond=0)
 AYER_2155 = AHORA - timedelta(hours=8, minutes=5)

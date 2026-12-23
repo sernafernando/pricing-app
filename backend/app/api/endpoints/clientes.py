@@ -23,7 +23,7 @@ from app.models.tb_fiscal_class import TBFiscalClass
 from app.models.tb_branch import TBBranch
 from app.models.tb_salesman import TBSalesman
 from app.schemas.cliente_contacto import VendedorClienteOut
-from app.services import cliente_contacto
+from app.services import cliente_contacto, clientes_correcciones, clientes_gbp_sync
 from app.services.clientes_busqueda import condicion_busqueda
 from app.services.partner_tax import refresh as partner_tax_refresh
 from app.services.partner_tax import registry as partner_tax_registry
@@ -711,17 +711,21 @@ def actualizar_cliente(
     """
     Actualiza campos editables de un cliente
     Solo permite editar: nombre, email, teléfonos, dirección, ciudad, código postal
+    Cada campo corregido queda mientras GBP conserve el valor que tenía (`clientes_correcciones`)
     """
-    cliente = db.query(TBCustomer).filter(TBCustomer.comp_id == comp_id, TBCustomer.cust_id == cust_id).first()
+    corte = clientes_gbp_sync.leer_corte(db)  # commits: before locking the customer
+    cliente = (
+        db.query(TBCustomer)
+        .filter(TBCustomer.comp_id == comp_id, TBCustomer.cust_id == cust_id)
+        .with_for_update()
+        .first()
+    )
 
     if not cliente:
         raise HTTPException(status_code=404, detail="Cliente no encontrado")
 
     # Actualizar solo los campos que vienen en el request
-    update_data = datos.dict(exclude_unset=True)
-    for field, value in update_data.items():
-        setattr(cliente, field, value)
-
+    clientes_correcciones.registrar(db, cliente, datos.model_dump(exclude_unset=True), current_user.id, corte)
     db.commit()
     db.refresh(cliente)
 

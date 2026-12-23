@@ -15,9 +15,8 @@ Dates are GBP's own, in Argentina's time whatever the process's timezone is (the
 
 What Pricing corrected is kept:
 - the IVA condition lives in `cliente_condicion_iva`, which this module never touches;
-- the contact data Clientes edits (`CAMPOS_EDITABLES`) lives in `tb_customer` with no trace of which field changed, so
-  a customer edited in Pricing keeps all of it and GBP's edits bring the rest. `updated_at` tells those customers: only
-  an edit in Pricing moves it, so nothing here writes it.
+- the contact data edited in Clientes stands field by field while GBP keeps the value it had (`clientes_correcciones`).
+  A customer edited before those were kept keeps all of it until the full compares it with GBP.
 """
 
 from __future__ import annotations
@@ -28,16 +27,17 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import String, and_, case, cast, func, literal_column, or_, select
-from sqlalchemy import Date as SqlDate
+from sqlalchemy import String, and_, case, func, literal_column, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import DataError, IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.constants import BUSINESS_TIMEZONE
 from app.core.logging import get_logger
+from app.models.cliente_correccion import CAMPOS_EDITABLES
 from app.models.tb_customer import TBCustomer
 from app.models.worker_job_state import WorkerJobState
+from app.services import clientes_correcciones
 from app.services.erp_worker_client import ERPWorkerClient
 from app.services.gbp.lectura import LecturaGbpInvalida, filas_con_id
 
@@ -58,21 +58,6 @@ LOTE_COMPLETO = 10_000
 LOTE_GUARDADO = 500
 # A read after a long outage brings many customers (a year of changes took 49 s).
 TIMEOUT_SEGUNDOS = 120.0
-
-# What `PATCH /clientes/{id}` edits.
-CAMPOS_EDITABLES = (
-    "cust_name",
-    "cust_email",
-    "cust_phone1",
-    "cust_cellphone",
-    "cust_address",
-    "cust_city",
-    "cust_zip",
-)
-# Two old bulk loads (UTC days) moved `updated_at` too, and so did the old sync up to 30 minutes after adding a customer
-# (23/12: 228 customers; the 55 edited by hand are all past the hour). The margin is only for those added before `CORTE`.
-CARGAS_MASIVAS = (datetime(2025, 12, 11).date(), datetime(2026, 1, 13).date())
-MARGEN_ALTA = timedelta(minutes=35)
 
 _T = TBCustomer.__table__
 _LARGOS = {c.name: c.type.length for c in _T.c if isinstance(c.type, String) and c.type.length}
@@ -154,13 +139,11 @@ def _valores(cust_id: int, fila: dict[str, Any]) -> dict[str, Any]:
 def _upsert(db: Session, filas: list[dict[str, Any]], corte: datetime) -> Resultado:
     """Adds the customers we do not hold and updates those GBP changed after our copy, by the last change: GBP keeps
     the GUID of an edited customer. One statement, so two jobs saving the same customer never collide."""
+    filas = clientes_correcciones.fusionar(db, filas)
     alta = insert(_T).values(filas)
-    editado_en_pricing = and_(
-        _T.c.updated_at > _T.c.created_at + case((_T.c.created_at < corte, MARGEN_ALTA), else_=timedelta(0)),
-        cast(func.timezone("UTC", _T.c.updated_at), SqlDate).not_in(CARGAS_MASIVAS),
-    )
+    editado_antes = clientes_correcciones.editado_antes(corte)
     cambios = {
-        campo: case((editado_en_pricing, _T.c[campo]), else_=alta.excluded[campo])
+        campo: case((editado_antes, _T.c[campo]), else_=alta.excluded[campo])
         if campo in CAMPOS_EDITABLES
         else alta.excluded[campo]
         for campo in filas[0]
@@ -178,7 +161,7 @@ def _upsert(db: Session, filas: list[dict[str, Any]], corte: datetime) -> Result
     return Resultado(nuevos=nuevos.count(True), actualizados=nuevos.count(False))
 
 
-def _corte(db: Session) -> datetime:
+def leer_corte(db: Session) -> datetime:
     """`CORTE`, noted by the first run after the deploy, whenever that is, and never moved."""
     ahora = datetime.now(timezone.utc).isoformat()
     db.execute(insert(WorkerJobState.__table__).values(name=CORTE, detail={"desde": ahora}).on_conflict_do_nothing())
@@ -190,7 +173,7 @@ def guardar(db: Session, filas: Iterable[tuple[int, dict[str, Any]]]) -> Resulta
     """Saves and commits GBP's customers. One that Postgres refuses is left out and reported, the rest go in."""
     por_clave = {(v["comp_id"], v["cust_id"]): v for v in (_valores(i, f) for i, f in filas)}
     valores = [por_clave[clave] for clave in sorted(por_clave)]
-    corte = _corte(db)
+    corte = leer_corte(db)
     total = Resultado()
     for i in range(0, len(valores), LOTE_GUARDADO):
         lote = valores[i : i + LOTE_GUARDADO]
@@ -311,7 +294,8 @@ async def sincronizar_completo(db: Session, lote: int = LOTE_COMPLETO) -> dict[s
 
     Customers missing or behind since before `ARREGLO_DESDE` are only counted."""
     total = Resultado()
-    faltan = atrasados = 0
+    faltan = atrasados = reconocidas = 0
+    a_revisar: list[int] = []
     fallidos: list[str] = []
     ultimo_nuestro = db.scalar(select(func.max(_T.c.cust_id))) or 0
     desde = 1
@@ -348,6 +332,10 @@ async def sincronizar_completo(db: Session, lote: int = LOTE_COMPLETO) -> dict[s
         total.nuevos += resultado.nuevos
         total.actualizados += resultado.actualizados
         total.rechazados += resultado.rechazados
+        de_gbp = {v["cust_id"]: v for v in (_valores(i, f) for i, f in filas)}
+        agregadas, dudosos = clientes_correcciones.reconocer(db, de_gbp, leer_corte(db))
+        reconocidas += agregadas
+        a_revisar += dudosos
         desde = hasta + 1
     errores = []
     if fallidos:
@@ -359,5 +347,7 @@ async def sincronizar_completo(db: Session, lote: int = LOTE_COMPLETO) -> dict[s
         "actualizados": total.actualizados,
         "viejos_que_faltan": faltan,
         "viejos_atrasados": atrasados,
+        "correcciones_reconocidas": reconocidas,
+        "clientes_a_revisar": a_revisar,
         "error": "; ".join(errores) or None,
     }
