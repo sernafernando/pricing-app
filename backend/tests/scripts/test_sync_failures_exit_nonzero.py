@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib
 import inspect
+import runpy
 from contextlib import nullcontext
 from datetime import datetime
 from itertools import count, repeat
@@ -25,7 +26,7 @@ from app.scripts import (
     sync_purchase_orders_all,
     sync_sale_orders_all,
 )
-from app.services import ct_cabeceras_faltantes, erp_sync, sync_precios_ml
+from app.services import clientes_gbp_sync, ct_cabeceras_faltantes, erp_sync, sync_precios_ml
 from app.scripts._single_run import record_failure, record_rows, recorded_failures, single_run
 
 
@@ -202,6 +203,7 @@ def test_a_step_of_the_complete_sync_that_saved_nothing_is_a_failure(script, ste
     assert exit_code(script, lambda: sync_completo.check_result(step, nothing | {"actualizados": 50})) == 0
 
 
+# The customers step has its own reader and its own test (test_clientes_gbp_sync_postgres.py).
 STEPS = [
     (getattr(sync_all_incremental, name).__module__, name)
     for name in vars(sync_all_incremental)
@@ -216,7 +218,6 @@ STEPS = [
         "sync_items_publicados_incremental",
         "sync_item_cost_history_incremental",
         "sync_item_cost_list_incremental",
-        "sync_customers_incremental",
         "sync_ml_users_data_incremental",
         "sync_price_list_items_incremental",
         "sync_item_storage_incremental",
@@ -372,3 +373,17 @@ def test_missing_headers_gbp_cannot_answer_are_a_failed_run(script, monkeypatch)
     monkeypatch.setattr(httpx.AsyncClient, "get", AsyncMock(return_value=response))
     monkeypatch.setattr(ct_cabeceras_faltantes, "faltantes", lambda *_: [7, 8])
     assert exit_code(script, lambda: run(ct_cabeceras_faltantes.sync_cabeceras_faltantes(MagicMock()))) == 1
+
+
+@pytest.mark.parametrize(("error", "code"), [("tramos sin leer: 1-2000", 1), (None, 0)])
+def test_the_full_read_of_customers_ends_in_error_when_a_block_failed(error, code, monkeypatch, capsys) -> None:
+    monkeypatch.setattr("app.core.database.SessionLocal", MagicMock())
+    monkeypatch.setattr(clientes_gbp_sync, "sincronizar_completo", AsyncMock(return_value={"error": error}))
+    monkeypatch.setattr("sys.argv", ["sync_customers_hybrid"])
+    ended = 0
+    try:
+        runpy.run_path(sync_customers_hybrid.__file__, run_name="__main__")
+    except SystemExit as exc:
+        ended = exc.code
+    assert ended == code
+    assert (error in capsys.readouterr().err) if error else True
